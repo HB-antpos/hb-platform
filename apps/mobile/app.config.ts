@@ -24,11 +24,32 @@ const nativeIosUpdateCenterUrl = process.env.EXPO_PUBLIC_IOS_UPDATE_CENTER_URL?.
 // 有值才写入 android.googleServicesFile；没有（本地开发、OTA 发布、没配置的构建）就不写，保持原行为，
 // 这类构建里 Android 推送令牌取不到，JS 侧静默跳过。密钥文件本身绝不入库（见 .gitignore）。
 const googleServicesFile = process.env.GOOGLE_SERVICES_JSON?.trim() || "";
+// 澳洲供应商订货里的 TXK 整站只有 http（没有 https 版本），只给这一个域名开明文例外，其余网站仍强制 https。
+// 这一整块会替换 Expo 模板生成的默认值，所以模板里的两项必须原样写回：
+// NSAllowsArbitraryLoads=false（不全局放开明文）、NSAllowsLocalNetworking=true（开发包连 Metro）。
+// 写在这里而不是 app.json：JSON 写不了注释；与 apps/pos-ipad/app.config.ts 那份保持一致。
+const appTransportSecurity = {
+  NSAllowsArbitraryLoads: false,
+  NSAllowsLocalNetworking: true,
+  NSExceptionDomains: {
+    "txkorders.inzantsales.com": {
+      NSExceptionAllowsInsecureHTTPLoads: true,
+      NSIncludesSubdomains: false,
+    },
+  },
+};
 
 export default {
   expo: {
     ...baseExpoConfig,
     runtimeVersion: nativeRuntimeVersion,
+    ios: {
+      ...baseExpoConfig.ios,
+      infoPlist: {
+        ...baseExpoConfig.ios.infoPlist,
+        NSAppTransportSecurity: appTransportSecurity,
+      },
+    },
     android: {
       ...baseExpoConfig.android,
       ...(googleServicesFile ? { googleServicesFile } : {}),
