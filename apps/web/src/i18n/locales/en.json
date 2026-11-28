@@ -4932,6 +4932,7 @@
       "relayServer": "Relay Server",
       "rustdeskArtifact": "RustDesk client",
       "statusAgentArtifact": "Status agent",
+      "rustdeskAndroidArtifact": "RustDesk Android (tablet POS)",
       "downloadArtifact": "Download component",
       "onlineStatuses": {
         "online": "Online",

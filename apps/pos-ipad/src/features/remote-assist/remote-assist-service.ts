@@ -1,0 +1,234 @@
+import { HbposApiError, type HbposTransport } from "@hb/pos-api-client/transport";
+
+import {
+  normalizeRemoteAssistClientConfig,
+  REMOTE_ASSIST_APK_FILE_NAME,
+  REMOTE_ASSIST_ARTIFACT_PATH,
+  REMOTE_ASSIST_CLIENT_CONFIG_PATH,
+  type RemoteAssistArtifact,
+  type RemoteAssistClientConfig,
+} from "./remote-assist-contract";
+
+/** 原生模块 HBRemoteAssist 的 JS 视图；iPad 与没带该模块的旧安卓原生包上为 null。 */
+export type RemoteAssistNativePort = Readonly<{
+  getClientStatus(): Promise<RemoteAssistInstalledStatus>;
+  getInstallPermissionStatus(): Promise<"granted" | "denied">;
+  openInstallPermissionSettings(): Promise<void>;
+  removeDownloadedClient(): Promise<void>;
+  installVerifiedClient(request: Readonly<{
+    expectedSha256Hex: string;
+    expectedVersionCode: number;
+    expectedVersionName: string;
+    expectedSigningCertificateSha256: string;
+  }>): Promise<unknown>;
+  launchClient(): Promise<void>;
+}>;
+
+export type RemoteAssistInstalledStatus = Readonly<{
+  installed: boolean;
+  versionCode: number | null;
+  versionName: string | null;
+  signingCertificateSha256: string | null;
+  officialClientInstalled: boolean;
+}>;
+
+/** 只用到目录缓存存储的这几个方法（ExpoCatalogFileStore 已实现）。 */
+export type RemoteAssistFileStorePort = Readonly<{
+  size(name: string): Promise<number | null>;
+  append(name: string, bytes: Uint8Array): Promise<void>;
+  truncate(name: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  delete(name: string): Promise<void>;
+}>;
+
+export type RemoteAssistServerState =
+  | Readonly<{ status: "ready"; config: RemoteAssistClientConfig }>
+  /** 中心没配安卓包 / 功能关闭 / 设备不符：只能打开已装的版本，不能安装。 */
+  | Readonly<{ status: "not-ready" }>
+  /** 网络或其他错误：可重试。 */
+  | Readonly<{ status: "unreachable" }>;
+
+export type RemoteAssistView =
+  | Readonly<{ kind: "native-missing" }>
+  | Readonly<{
+      kind: "loaded";
+      installed: RemoteAssistInstalledStatus;
+      server: RemoteAssistServerState;
+      /** install＝未装可装；update＝有新版；open＝已是最新或服务器暂不可用但已装；conflict＝签名不同须先卸载；none＝未装且服务器不可用。 */
+      action: "install" | "update" | "open" | "conflict" | "none";
+    }>;
+
+export type RemoteAssistInstallOutcome =
+  /** 已调起系统安装器，等店员点「安装」。 */
+  | "installer-opened"
+  /** 系统尚未允许本 App 安装应用，已打开授权设置页，店员打开开关后回来再点一次。 */
+  | "permission-settings-opened";
+
+export type RemoteAssistProgress = Readonly<{ bytesWritten: number; totalBytes: number }>;
+
+/** 分段大小：门店 Wi-Fi 断线时最多重下 4 MB。 */
+const SEGMENT_BYTES = 4 * 1024 * 1024;
+
+export class RemoteAssistService {
+  public constructor(
+    private readonly options: Readonly<{
+      transport: HbposTransport;
+      native: RemoteAssistNativePort | null;
+      files: RemoteAssistFileStorePort;
+    }>,
+  ) {}
+
+  public get supported(): boolean {
+    return this.options.native !== null;
+  }
+
+  /** 读本机安装状态 + 服务器下发的版本，算出界面该给哪个按钮。 */
+  public async load(): Promise<RemoteAssistView> {
+    const native = this.options.native;
+    if (!native) return { kind: "native-missing" };
+    const [installed, server] = await Promise.all([
+      native.getClientStatus(),
+      this.loadServer(),
+    ]);
+    return { kind: "loaded", installed, server, action: resolveAction(installed, server) };
+  }
+
+  /**
+   * 下载（可续传）→ 交给原生层核验并调起系统安装器。
+   * 下载完成的整包统一改名为 hb-rustdesk.apk，原生层只认这个文件。
+   */
+  public async install(
+    config: RemoteAssistClientConfig,
+    onProgress?: (progress: RemoteAssistProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<RemoteAssistInstallOutcome> {
+    const native = requireNative(this.options.native);
+    // 先确认安装权限，免得下完几十 MB 才发现装不了；授权页回来后再点一次即可（已下载部分会续传）。
+    if ((await native.getInstallPermissionStatus()) !== "granted") {
+      await native.openInstallPermissionSettings();
+      return "permission-settings-opened";
+    }
+    await this.download(config.artifact, onProgress, signal);
+    await native.installVerifiedClient({
+      expectedSha256Hex: config.artifact.sha256,
+      expectedVersionCode: config.artifact.versionCode,
+      expectedVersionName: config.artifact.versionName,
+      expectedSigningCertificateSha256: config.artifact.signingCertificateSha256,
+    });
+    return "installer-opened";
+  }
+
+  public async open(): Promise<void> {
+    await requireNative(this.options.native).launchClient();
+  }
+
+  /** 已装到最新版后清掉缓存里的安装包；失败不影响使用。 */
+  public async cleanupDownloadedPackage(): Promise<void> {
+    try {
+      await this.options.native?.removeDownloadedClient();
+    } catch {
+      // 清理只是省空间，失败下次再试。
+    }
+  }
+
+  private async loadServer(): Promise<RemoteAssistServerState> {
+    try {
+      const response = await this.options.transport.request<unknown>({
+        method: "GET",
+        url: REMOTE_ASSIST_CLIENT_CONFIG_PATH,
+        // 这里的 401 只表示「当前收银员不能用远程协助」，不能顺手把收银员登出。
+        authenticationFailurePolicy: "suppress-unauthorized",
+      });
+      return { status: "ready", config: normalizeRemoteAssistClientConfig(response.data) };
+    } catch (error) {
+      if (error instanceof HbposApiError && error.kind === "http" && error.status !== undefined) {
+        // 4xx/503：中心没配好或本机不是登记过的安卓平板，重试也没用。
+        if (error.status === 503 || (error.status >= 400 && error.status < 500)) {
+          return { status: "not-ready" };
+        }
+      }
+      if (error instanceof TypeError) return { status: "not-ready" };
+      return { status: "unreachable" };
+    }
+  }
+
+  private async download(
+    artifact: RemoteAssistArtifact,
+    onProgress: ((progress: RemoteAssistProgress) => void) | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const files = this.options.files;
+    // 残片按内容哈希命名：服务器换了新版本时旧残片不会被拼进来。
+    const partName = `hb-rustdesk-${artifact.sha256.slice(0, 16)}.apk.part`;
+    const total = artifact.sizeBytes;
+    let offset = (await files.size(partName)) ?? 0;
+    if (offset > total) {
+      await files.truncate(partName);
+      offset = 0;
+    }
+    onProgress?.({ bytesWritten: offset, totalBytes: total });
+    while (offset < total) {
+      if (signal?.aborted) throw new Error("Remote assist download was cancelled.");
+      const end = Math.min(offset + SEGMENT_BYTES, total) - 1;
+      const response = await this.options.transport.request<ArrayBuffer>({
+        method: "GET",
+        url: REMOTE_ASSIST_ARTIFACT_PATH,
+        headers: { Range: `bytes=${offset}-${end}` },
+        responseType: "arraybuffer",
+        timeoutMs: 0,
+        authenticationFailurePolicy: "suppress-unauthorized",
+        ...(signal ? { signal } : {}),
+      });
+      const bytes = new Uint8Array(response.data);
+      if (response.status === 200) {
+        // 服务端忽略了 Range、回了整包：整包长度对得上就直接用。
+        if (bytes.length !== total) throw downloadError("Remote assist package length does not match.");
+        await files.truncate(partName);
+        await files.append(partName, bytes);
+        offset = total;
+      } else if (response.status === 206 && bytes.length === end - offset + 1) {
+        await files.append(partName, bytes);
+        offset += bytes.length;
+      } else {
+        await files.delete(partName);
+        throw downloadError("Remote assist package segment is invalid.");
+      }
+      onProgress?.({ bytesWritten: offset, totalBytes: total });
+    }
+    if ((await files.size(partName)) !== total) {
+      await files.delete(partName);
+      throw downloadError("Remote assist package size does not match.");
+    }
+    // SHA-256 由原生层校验；不一致时它会拒装，这里删掉坏包让下次重下。
+    await files.rename(partName, REMOTE_ASSIST_APK_FILE_NAME);
+  }
+}
+
+export function resolveAction(
+  installed: RemoteAssistInstalledStatus,
+  server: RemoteAssistServerState,
+): "install" | "update" | "open" | "conflict" | "none" {
+  if (server.status !== "ready") return installed.installed ? "open" : "none";
+  const artifact = server.config.artifact;
+  if (!installed.installed) return "install";
+  if (
+    installed.signingCertificateSha256 !== null &&
+    installed.signingCertificateSha256 !== artifact.signingCertificateSha256
+  ) {
+    // 只拦「明确不同」的签名；读不出时交给原生层安装前再判断（它看得到签名轮换历史）。
+    return "conflict";
+  }
+  if ((installed.versionCode ?? 0) < artifact.versionCode) return "update";
+  return "open";
+}
+
+function requireNative(native: RemoteAssistNativePort | null): RemoteAssistNativePort {
+  if (!native) throw new Error("Remote assist native module is unavailable.");
+  return native;
+}
+
+function downloadError(message: string): Error {
+  const error = new Error(message) as Error & { code: string };
+  error.code = "REMOTE_ASSIST_DOWNLOAD_INVALID";
+  return error;
+}

@@ -64,5 +64,37 @@ const manifest = normalizeRemoteMaintenanceManifest({
 })
 assertEqual(manifest.rustdesk.fileName, 'rustdesk.exe', 'manifest artifact should be normalized')
 assertEqual(manifest.statusAgent.fileName, 'agent.exe', 'status agent artifact should use statusAgent DTO field')
+// 旧版后端或安卓包未就绪：没有 rustdeskAndroid 字段，页面不显示安卓行。
+assertEqual(manifest.rustdeskAndroid, null, 'missing android artifact should normalize to null')
+
+const withAndroid = normalizeRemoteMaintenanceManifest({
+  idServer: 'https://id.example',
+  rustdesk: { version: '1.0.0', fileName: 'rustdesk.exe', sizeBytes: 10 },
+  statusAgent: { version: '1.0.0', fileName: 'agent.exe', sizeBytes: 20 },
+  rustdeskAndroid: {
+    version: '1.4.9-hb1',
+    versionCode: 1004009,
+    versionName: '1.4.9',
+    fileName: 'rustdesk-android.apk',
+    sha256: 'ab',
+    sizeBytes: 30,
+    packageName: 'com.hbweb.rustdesk',
+    signingCertificateSha256: 'CD',
+    downloadUrl: '/api/remote-maintenance/admin/artifacts/rustdesk-android',
+  },
+})
+assertEqual(withAndroid.rustdeskAndroid?.fileName, 'rustdesk-android.apk', 'android artifact should be normalized')
+assertEqual(withAndroid.rustdeskAndroid?.versionCode, 1004009, 'android versionCode should be preserved')
+assertEqual(withAndroid.rustdeskAndroid?.packageName, 'com.hbweb.rustdesk', 'android packageName should be preserved')
+assertEqual(
+  withAndroid.rustdeskAndroid?.downloadUrl,
+  '/api/remote-maintenance/admin/artifacts/rustdesk-android',
+  'android admin download url should be preserved',
+)
+assertEqual(
+  normalizeRemoteMaintenanceManifest({ rustdeskAndroid: null }).rustdeskAndroid,
+  null,
+  'explicit null android artifact should stay null',
+)
 
 console.log('remoteMaintenanceService.test: ok')

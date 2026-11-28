@@ -6260,6 +6260,35 @@
         }
       }
     },
+    "/api/remote-maintenance/android-client": {
+      "get": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/remote-maintenance/artifacts/{kind}": {
       "get": {
         "tags": [
@@ -14253,6 +14282,69 @@
           "Unknown"
         ],
         "type": "string"
+      },
+      "RemoteMaintenanceAndroidArtifact": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "versionCode": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "versionName": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileName": {
+            "type": "string",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "packageName": {
+            "type": "string",
+            "nullable": true
+          },
+          "signingCertificateSha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "downloadUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceAndroidClientResponse": {
+        "type": "object",
+        "properties": {
+          "idServer": {
+            "type": "string",
+            "nullable": true
+          },
+          "relayServer": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/RemoteMaintenanceAndroidArtifact"
+          }
+        },
+        "additionalProperties": false
       },
       "RemoteMaintenanceCommitRequest": {
         "type": "object",

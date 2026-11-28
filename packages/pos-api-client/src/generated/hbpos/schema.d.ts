@@ -5053,6 +5053,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-maintenance/android-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                        "application/json": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                        "text/json": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-maintenance/artifacts/{kind}": {
         parameters: {
             query?: never;
@@ -8297,6 +8334,25 @@ export interface components {
         };
         /** @enum {string} */
         ProviderSubmissionState: "NotSubmitted" | "Submitted" | "Unknown";
+        RemoteMaintenanceAndroidArtifact: {
+            version?: string | null;
+            /** Format: int64 */
+            versionCode?: number;
+            versionName?: string | null;
+            fileName?: string | null;
+            sha256?: string | null;
+            /** Format: int64 */
+            sizeBytes?: number;
+            packageName?: string | null;
+            signingCertificateSha256?: string | null;
+            downloadUrl?: string | null;
+        };
+        RemoteMaintenanceAndroidClientResponse: {
+            idServer?: string | null;
+            relayServer?: string | null;
+            publicKey?: string | null;
+            artifact?: components["schemas"]["RemoteMaintenanceAndroidArtifact"];
+        };
         RemoteMaintenanceCommitRequest: {
             /** Format: uuid */
             operationId?: string;

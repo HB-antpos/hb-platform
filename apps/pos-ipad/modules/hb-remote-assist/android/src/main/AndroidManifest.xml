@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- 安装公司定制版 RustDesk；每次安装仍需店员在系统安装器里确认。 -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+  <!-- Android 11+ 包可见性：只声明要检测的两个 RustDesk 包，不申请 QUERY_ALL_PACKAGES。 -->
+  <queries>
+    <package android:name="com.hbweb.rustdesk" />
+    <package android:name="com.carriez.flutter_hbb" />
+  </queries>
+
+  <application>
+    <!-- 用子类避免和其他依赖声明的 androidx FileProvider 在清单合并时按 android:name 撞车。 -->
+    <provider
+      android:name="expo.modules.hbremoteassist.HBRemoteAssistFileProvider"
+      android:authorities="${applicationId}.hbremoteassist.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/hb_remote_assist_paths" />
+    </provider>
+  </application>
+</manifest>

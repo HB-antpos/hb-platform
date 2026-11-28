@@ -19,6 +19,20 @@ public sealed record RemoteMaintenanceGatewayResult<T>(bool Success, T? Data, st
     public static RemoteMaintenanceGatewayResult<T> Fail(string code, string message, int statusCode = 0) => new(false, default, code, message, statusCode);
 }
 
+/// <summary>
+/// 安卓 RustDesk APK 的一次下载（整包或分段）。StatusCode 为中心原状态码（200 / 206 / 416），
+/// 与 Content-Length、Content-Range、Accept-Ranges、ETag、Last-Modified 一起原样透传给平板；
+/// Content 释放时一并释放中心响应。
+/// </summary>
+public sealed record RemoteMaintenanceArtifactDownload(
+    Stream Content,
+    int StatusCode,
+    long? ContentLength,
+    string? ContentRange,
+    string? AcceptRanges,
+    string? ETag,
+    DateTimeOffset? LastModified);
+
 public interface IRemoteMaintenanceGateway
 {
     Task<RemoteMaintenanceGatewayResult<RemoteMaintenancePrepareResponse>> PrepareAsync(
@@ -27,6 +41,12 @@ public interface IRemoteMaintenanceGateway
         string hardwareId, RemoteMaintenanceCommitRequest request, CancellationToken cancellationToken);
     Task<RemoteMaintenanceGatewayResult<Stream>> DownloadArtifactAsync(
         string hardwareId, string kind, CancellationToken cancellationToken);
+    /// <summary>安卓平板 POS 拉取 RustDesk 配置与 APK 信息（转发中心 GET android-client）。</summary>
+    Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceAndroidClientResponse>> GetAndroidClientAsync(
+        string hardwareId, CancellationToken cancellationToken);
+    /// <summary>下载安卓 RustDesk APK；Range / If-Range 原样转发给中心，支持平板分段续传。</summary>
+    Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>> DownloadAndroidArtifactAsync(
+        string hardwareId, string? range, string? ifRange, CancellationToken cancellationToken);
 }
 
 public sealed class RemoteMaintenanceGateway(
@@ -35,14 +55,68 @@ public sealed class RemoteMaintenanceGateway(
     ILogger<RemoteMaintenanceGateway> logger) : IRemoteMaintenanceGateway
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public const string AndroidRustdeskArtifactKind = "rustdesk-android";
 
     public Task<RemoteMaintenanceGatewayResult<RemoteMaintenancePrepareResponse>> PrepareAsync(
         string hardwareId, RemoteMaintenancePrepareRequest request, CancellationToken cancellationToken) =>
-        SendAsync<RemoteMaintenancePrepareResponse>(hardwareId, "prepare", request, cancellationToken);
+        SendAsync<RemoteMaintenancePrepareResponse>(hardwareId, HttpMethod.Post, "prepare", request, cancellationToken);
 
     public Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceCommitResponse>> CommitAsync(
         string hardwareId, RemoteMaintenanceCommitRequest request, CancellationToken cancellationToken) =>
-        SendAsync<RemoteMaintenanceCommitResponse>(hardwareId, "commit", request, cancellationToken);
+        SendAsync<RemoteMaintenanceCommitResponse>(hardwareId, HttpMethod.Post, "commit", request, cancellationToken);
+
+    public Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceAndroidClientResponse>> GetAndroidClientAsync(
+        string hardwareId, CancellationToken cancellationToken) =>
+        SendAsync<RemoteMaintenanceAndroidClientResponse>(hardwareId, HttpMethod.Get, "android-client", null, cancellationToken);
+
+    public async Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>> DownloadAndroidArtifactAsync(
+        string hardwareId, string? range, string? ifRange, CancellationToken cancellationToken)
+    {
+        var configuration = options.Value;
+        if (!configuration.Enabled || string.IsNullOrWhiteSpace(configuration.CenterBaseUrl) || string.IsNullOrWhiteSpace(configuration.InterApiKey))
+            return RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未配置", 503);
+        if (!Uri.TryCreate(configuration.CenterBaseUrl, UriKind.Absolute, out var baseUri))
+            return RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Fail("REMOTE_MAINTENANCE_GATEWAY_INVALID", "远程维护中心地址无效", 503);
+        HttpResponseMessage? response = null;
+        using var message = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "api/remote-maintenance/artifacts/" + AndroidRustdeskArtifactKind));
+        message.Headers.TryAddWithoutValidation("X-HBPOS-Remote-Maintenance-Key", configuration.InterApiKey);
+        message.Headers.TryAddWithoutValidation("X-HBPOS-Hardware-Id", hardwareId.Trim());
+        // 分段下载：Range / If-Range 原样交给中心（PhysicalFile + enableRangeProcessing）判断，网关不自行解析。
+        if (!string.IsNullOrWhiteSpace(range)) message.Headers.TryAddWithoutValidation("Range", range);
+        if (!string.IsNullOrWhiteSpace(ifRange)) message.Headers.TryAddWithoutValidation("If-Range", ifRange);
+        try
+        {
+            response = await httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var status = (int)response.StatusCode;
+            // 200 整包、206 分段、416 范围越界都按中心原样回给平板（416 要带 Content-Range: bytes */总长，平板据此重来）。
+            if (status is 200 or 206 or 416)
+            {
+                var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                var download = new RemoteMaintenanceArtifactDownload(
+                    new ResponseOwnedStream(stream, response),
+                    status,
+                    response.Content.Headers.ContentLength,
+                    RawHeader(response.Content.Headers, "Content-Range"),
+                    RawHeader(response.Headers, "Accept-Ranges"),
+                    RawHeader(response.Headers, "ETag"),
+                    response.Content.Headers.LastModified);
+                return RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Ok(download);
+            }
+            var code = await TryReadCodeAsync(response, cancellationToken);
+            response.Dispose();
+            return RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Fail(code ?? "REMOTE_MAINTENANCE_GATEWAY_REJECTED", "远程维护文件下载失败", status);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { response?.Dispose(); throw; }
+        catch (Exception ex)
+        {
+            response?.Dispose();
+            logger.LogWarning(ex, "Remote maintenance gateway android artifact download failed");
+            return RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Fail("REMOTE_MAINTENANCE_GATEWAY_UNAVAILABLE", "远程维护中心暂不可用", 503);
+        }
+    }
+
+    private static string? RawHeader(System.Net.Http.Headers.HttpHeaders headers, string name) =>
+        headers.TryGetValues(name, out var values) ? string.Join(", ", values) : null;
 
     public async Task<RemoteMaintenanceGatewayResult<Stream>> DownloadArtifactAsync(
         string hardwareId, string kind, CancellationToken cancellationToken)
@@ -80,7 +154,7 @@ public sealed class RemoteMaintenanceGateway(
     }
 
     private async Task<RemoteMaintenanceGatewayResult<TResponse>> SendAsync<TResponse>(
-        string hardwareId, string operation, object request, CancellationToken cancellationToken)
+        string hardwareId, HttpMethod method, string operation, object? request, CancellationToken cancellationToken)
     {
         var configuration = options.Value;
         if (!configuration.Enabled || string.IsNullOrWhiteSpace(configuration.CenterBaseUrl) || string.IsNullOrWhiteSpace(configuration.InterApiKey))
@@ -88,9 +162,10 @@ public sealed class RemoteMaintenanceGateway(
         if (!Uri.TryCreate(configuration.CenterBaseUrl, UriKind.Absolute, out var baseUri))
             return RemoteMaintenanceGatewayResult<TResponse>.Fail("REMOTE_MAINTENANCE_GATEWAY_INVALID", "远程维护中心地址无效");
         var endpoint = new Uri(baseUri, "api/remote-maintenance/" + operation);
-        using var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        // GET（android-client）不带请求体；POST 维持原来的 JSON 请求体。
+        using var message = new HttpRequestMessage(method, endpoint)
         {
-            Content = JsonContent.Create(request, options: JsonOptions)
+            Content = request is null ? null : JsonContent.Create(request, options: JsonOptions)
         };
         message.Headers.TryAddWithoutValidation("X-HBPOS-Remote-Maintenance-Key", configuration.InterApiKey);
         message.Headers.TryAddWithoutValidation("X-HBPOS-Hardware-Id", hardwareId.Trim());

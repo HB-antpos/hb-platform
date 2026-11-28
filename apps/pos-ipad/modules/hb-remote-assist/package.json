@@ -1,0 +1,6 @@
+{
+  "name": "hb-remote-assist",
+  "version": "0.1.0",
+  "description": "HB POS Android tablet remote assistance (managed RustDesk client) installer module",
+  "private": true
+}

@@ -427,6 +427,37 @@ export const settingsEnglishCopy = {
     "Changing stores requires a one-time device activation code created for the target store in Web. Queued business records are retained and block the final change.",
   "eyebrow.currentBinding": "CURRENT BINDING",
   "device.currentBinding": "Current",
+  "remoteAssist.title": "Remote assistance",
+  "remoteAssist.hint":
+    "Installs the company RustDesk build, already set to the company server. When head office needs to help: open it, tap Start service, allow screen capture, then read out the ID and one-time password shown on screen.",
+  "remoteAssist.server": "Server: {{server}}",
+  "remoteAssist.loading": "Checking…",
+  "remoteAssist.status.notInstalled": "Not installed",
+  "remoteAssist.status.installed": "Installed {{version}}",
+  "remoteAssist.status.updateAvailable": "Update available {{version}}",
+  "remoteAssist.status.conflict": "Not the company build",
+  "remoteAssist.action.install": "Download & install",
+  "remoteAssist.action.update": "Update",
+  "remoteAssist.action.open": "Open RustDesk",
+  "remoteAssist.action.retry": "Retry",
+  "remoteAssist.downloading": "Downloading {{percent}}%",
+  "remoteAssist.installerOpened":
+    "Tap Install in the system window, then come back here.",
+  "remoteAssist.permissionOpened":
+    "Allow HB POS to install unknown apps in the settings that just opened, then come back and tap again.",
+  "remoteAssist.conflictHint":
+    "This tablet has a RustDesk that was not signed by head office. Uninstall it in system Settings › Apps, then install again.",
+  "remoteAssist.officialHint":
+    "The official RustDesk (public servers) is also installed. Head office cannot reach this tablet through it; uninstall it to avoid mix-ups.",
+  "remoteAssist.notReady":
+    "Head office has not published the tablet remote assistance package yet.",
+  "remoteAssist.unreachable":
+    "Could not reach the server. Check the network and retry.",
+  "remoteAssist.nativeMissing":
+    "This HB POS install is too old for remote assistance. Ask head office for the latest installer.",
+  "remoteAssist.error.corrupt":
+    "The downloaded package failed verification. Tap again to download it afresh.",
+  "remoteAssist.error.generic": "Install failed ({{code}}). Please retry.",
   "metric.store": "Store",
   "metric.storeName": "Store name",
   "metric.device": "Device",
@@ -1070,6 +1101,33 @@ export const settingsChineseCopy = {
   "device.subtitle": "更换分店需要 Web 端为目标分店创建的一次性设备开通码。本地待处理记录会保留，并阻止最终换店。",
   "eyebrow.currentBinding": "当前绑定",
   "device.currentBinding": "当前绑定",
+  "remoteAssist.title": "远程协助",
+  "remoteAssist.hint":
+    "安装公司版 RustDesk，已默认连公司服务器。需要总部远程帮忙时：打开它 → 点「启动服务」→ 允许屏幕录制，再把屏幕上的 ID 和一次性密码告诉总部。",
+  "remoteAssist.server": "服务器：{{server}}",
+  "remoteAssist.loading": "正在检查…",
+  "remoteAssist.status.notInstalled": "未安装",
+  "remoteAssist.status.installed": "已安装 {{version}}",
+  "remoteAssist.status.updateAvailable": "有新版本 {{version}}",
+  "remoteAssist.status.conflict": "不是公司版",
+  "remoteAssist.action.install": "下载并安装",
+  "remoteAssist.action.update": "更新",
+  "remoteAssist.action.open": "打开 RustDesk",
+  "remoteAssist.action.retry": "重试",
+  "remoteAssist.downloading": "正在下载 {{percent}}%",
+  "remoteAssist.installerOpened": "请在系统弹窗里点「安装」，装好后回到这里。",
+  "remoteAssist.permissionOpened":
+    "请在刚打开的设置里允许 HB POS「安装未知应用」，然后回来再点一次。",
+  "remoteAssist.conflictHint":
+    "本机装的 RustDesk 不是总部签名的版本，请先到系统「设置 › 应用」卸载，再回来安装。",
+  "remoteAssist.officialHint":
+    "本机另装了官方 RustDesk（连公网服务器），总部通过它连不上本机，建议卸载以免混用。",
+  "remoteAssist.notReady": "总部尚未发布平板远程协助安装包。",
+  "remoteAssist.unreachable": "连不上服务器，请检查网络后重试。",
+  "remoteAssist.nativeMissing":
+    "当前 HB POS 安装包版本过旧，不支持远程协助，请联系总部获取最新安装包。",
+  "remoteAssist.error.corrupt": "安装包校验没通过，请再点一次重新下载。",
+  "remoteAssist.error.generic": "安装失败（{{code}}），请重试。",
   "metric.store": "门店",
   "metric.storeName": "门店名称",
   "metric.device": "设备",

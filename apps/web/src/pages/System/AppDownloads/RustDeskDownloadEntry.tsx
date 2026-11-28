@@ -6,10 +6,14 @@ import {
   getRemoteMaintenanceArtifactUrl,
   getRemoteMaintenanceManifest,
 } from '../../../services/remoteMaintenanceService'
-import type { RemoteMaintenanceArtifact, RemoteMaintenanceManifest } from '../../../types/remoteMaintenance'
+import type {
+  RemoteMaintenanceArtifact,
+  RemoteMaintenanceArtifactKind,
+  RemoteMaintenanceManifest,
+} from '../../../types/remoteMaintenance'
 import { formatRemoteMaintenanceFileSize } from '../RemoteMaintenance/remoteMaintenanceLogic'
 
-function artifactUrl(artifact: RemoteMaintenanceArtifact, kind: 'rustdesk' | 'status-agent') {
+function artifactUrl(artifact: RemoteMaintenanceArtifact, kind: RemoteMaintenanceArtifactKind) {
   return artifact.downloadUrl || getRemoteMaintenanceArtifactUrl(kind)
 }
 
@@ -36,7 +40,7 @@ export default function RustDeskDownloadEntry() {
     void loadManifest()
   }, [])
 
-  const renderArtifact = (label: string, artifact: RemoteMaintenanceArtifact, kind: 'rustdesk' | 'status-agent') => (
+  const renderArtifact = (label: string, artifact: RemoteMaintenanceArtifact, kind: RemoteMaintenanceArtifactKind) => (
     <Descriptions.Item label={label}>
       <Space direction="vertical" size={2}>
         <Typography.Text>{artifact.fileName || '--'} · {artifact.version || '--'} · {formatRemoteMaintenanceFileSize(artifact.sizeBytes)}</Typography.Text>
@@ -67,6 +71,10 @@ export default function RustDeskDownloadEntry() {
           <Descriptions.Item label={t('system.remoteMaintenance.relayServer')}>{manifest.relayServer || '--'}</Descriptions.Item>
           {renderArtifact(t('system.remoteMaintenance.rustdeskArtifact'), manifest.rustdesk, 'rustdesk')}
           {renderArtifact(t('system.remoteMaintenance.statusAgentArtifact'), manifest.statusAgent, 'status-agent')}
+          {/* 中心配置并校验通过安卓 APK 后才有这一行 */}
+          {manifest.rustdeskAndroid
+            ? renderArtifact(t('system.remoteMaintenance.rustdeskAndroidArtifact'), manifest.rustdeskAndroid, 'rustdesk-android')
+            : null}
         </Descriptions>
       ) : (
         <Typography.Text type="secondary">{t('system.remoteMaintenance.manifestUnavailable')}</Typography.Text>

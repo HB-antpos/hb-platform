@@ -26,6 +26,7 @@ import {
 
 import { useApiEntrySettings } from "./api-entry-settings";
 import { BleScannerCard } from "./ble-scanner-settings";
+import { RemoteAssistCard } from "./remote-assist-settings";
 import {
   resolveSettingsLocale,
   settingsText,
@@ -61,6 +62,7 @@ import {
   DEFAULT_REMOTE_HBPOS_API_BASE_URL,
 } from "@hb/pos-domain/core/security/pos-api-addresses";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
+import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { CameraScannerModal } from "@/features/scanner-camera/camera-scanner-modal";
 import { zellerSettingsText } from "@/features/zeller-terminal/zeller-settings-copy";
 import { ZellerSettingsPanel } from "@/features/zeller-terminal/zeller-settings-panel";
@@ -183,6 +185,8 @@ type SettingsScreenProps = Readonly<{
   scanner?: HidScannerRouter;
   /** BLE 扫码枪服务；旧原生包（没有 ble-plx）不传，外设页不显示蓝牙扫码枪卡片。 */
   bleScanner?: BleScannerService;
+  /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，设备页不显示该卡片。 */
+  remoteAssist?: RemoteAssistService;
 }>;
 
 const NAV_ITEMS: readonly Readonly<{
@@ -240,6 +244,7 @@ export function SettingsScreen({
   onOpenNetworkCheck,
   onOpenSyncHistory,
   presenter,
+  remoteAssist,
   scanner,
 }: SettingsScreenProps) {
   usePosThemeVersion();
@@ -392,6 +397,7 @@ export function SettingsScreen({
               <SettingsPaneContent
                 apiEntry={apiEntry}
                 bleScanner={bleScanner}
+                remoteAssist={remoteAssist}
                 locale={locale}
                 onBack={onBack}
                 onOpenNetworkCheck={onOpenNetworkCheck}
@@ -498,11 +504,13 @@ function SettingsPaneContent({
   onOpenNetworkCheck,
   onOpenSyncHistory,
   presenter,
+  remoteAssist,
   scanner,
   state,
 }: Readonly<{
   apiEntry: ApiEntrySettingsController | undefined;
   bleScanner: BleScannerService | undefined;
+  remoteAssist: RemoteAssistService | undefined;
   locale: SettingsLocale;
   onBack: (() => void) | undefined;
   onOpenNetworkCheck: (() => void) | undefined;
@@ -534,6 +542,7 @@ function SettingsPaneContent({
           onBack={onBack}
           onOpenSyncHistory={onOpenSyncHistory}
           presenter={presenter}
+          remoteAssist={remoteAssist}
           scanner={scanner}
           state={state}
         />
@@ -3425,6 +3434,7 @@ function DevicePane({
   onBack,
   onOpenSyncHistory,
   presenter,
+  remoteAssist,
   scanner,
   state,
 }: Readonly<{
@@ -3432,6 +3442,7 @@ function DevicePane({
   onBack: (() => void) | undefined;
   onOpenSyncHistory: (() => void) | undefined;
   presenter: SettingsScreenPresenter;
+  remoteAssist: RemoteAssistService | undefined;
   scanner: HidScannerRouter | undefined;
   state: SettingsState;
 }>) {
@@ -3474,6 +3485,8 @@ function DevicePane({
             />
           </View>
         </SectionCard>
+        {/* 远程协助只在安卓平板构建里有（组合根按平台注入）；放在当前绑定下面，店员找设备信息时顺手可见。 */}
+        {remoteAssist ? <RemoteAssistCard locale={locale} service={remoteAssist} /> : null}
         <SectionCard title={t("device.reregister")}>
           {/* 开通码一行：输入框 + 扫码 + 预览目标分店。 */}
           <View style={styles.fieldGroup}>
