@@ -47,20 +47,69 @@ public sealed class RemoteMaintenanceController(
         return Ok(result.Data);
     }
 
+    /// <summary>
+    /// 安卓平板 POS 拉取 RustDesk 服务器配置与 APK 信息；中心只认 AndroidTablet 设备。
+    /// 下载地址改写成相对本 POS API 的路径，平板经本地接口分段下载。
+    /// </summary>
+    [HttpGet("android-client")]
+    [ProducesResponseType(typeof(RemoteMaintenanceAndroidClientResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AndroidClient(CancellationToken cancellationToken)
+    {
+        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
+        var result = await gateway.GetAndroidClientAsync(hardwareId, cancellationToken);
+        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        var data = result.Data!;
+        Response.Headers.CacheControl = "no-store";
+        return Ok(data with { Artifact = data.Artifact with { DownloadUrl = "api/remote-maintenance/artifacts/" + RemoteMaintenanceGateway.AndroidRustdeskArtifactKind } });
+    }
+
     [HttpGet("artifacts/{kind}")]
     public async Task<IActionResult> Artifact(string kind, CancellationToken cancellationToken)
     {
         var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
+        // 安卓 APK 走支持 Range 的透传路径；rustdesk / status-agent 维持原来的整包下载。
+        if (kind == RemoteMaintenanceGateway.AndroidRustdeskArtifactKind)
+            return await AndroidArtifactAsync(hardwareId, cancellationToken);
         var result = await gateway.DownloadArtifactAsync(hardwareId, kind, cancellationToken);
         if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
         Response.Headers.CacheControl = "no-store";
         return File(result.Data!, "application/octet-stream");
     }
 
+    private async Task<IActionResult> AndroidArtifactAsync(string hardwareId, CancellationToken cancellationToken)
+    {
+        var range = Request.Headers.Range.ToString();
+        var ifRange = Request.Headers.IfRange.ToString();
+        var result = await gateway.DownloadAndroidArtifactAsync(
+            hardwareId,
+            string.IsNullOrWhiteSpace(range) ? null : range,
+            string.IsNullOrWhiteSpace(ifRange) ? null : ifRange,
+            cancellationToken);
+        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        var download = result.Data!;
+        await using (download.Content)
+        {
+            // 状态码与分段相关响应头按中心原样透传，平板按 206 + Content-Range 拼接、按 416 重新开始。
+            Response.StatusCode = download.StatusCode;
+            Response.Headers.CacheControl = "no-store";
+            if (!string.IsNullOrWhiteSpace(download.ContentRange)) Response.Headers.ContentRange = download.ContentRange;
+            if (!string.IsNullOrWhiteSpace(download.AcceptRanges)) Response.Headers.AcceptRanges = download.AcceptRanges;
+            if (!string.IsNullOrWhiteSpace(download.ETag)) Response.Headers.ETag = download.ETag;
+            if (download.LastModified is { } lastModified) Response.Headers.LastModified = lastModified.ToString("R");
+            if (download.StatusCode != StatusCodes.Status416RangeNotSatisfiable) Response.ContentType = ApkContentType;
+            if (download.ContentLength is { } length) Response.ContentLength = length;
+            await download.Content.CopyToAsync(Response.Body, cancellationToken);
+        }
+        return new EmptyResult();
+    }
+
+    private const string ApkContentType = "application/vnd.android.package-archive";
+
     private static int MapStatus(int statusCode, string? code) => statusCode > 0 ? statusCode : code switch
     {
-        "REMOTE_MAINTENANCE_DISABLED" or "REMOTE_MAINTENANCE_NOT_READY" => 503,
+        "REMOTE_MAINTENANCE_DISABLED" or "REMOTE_MAINTENANCE_NOT_READY" or "REMOTE_MAINTENANCE_ANDROID_NOT_READY" => 503,
         "REMOTE_MAINTENANCE_PASSWORD_MISMATCH" or "REMOTE_MAINTENANCE_OPERATION_INVALID" => 409,
         _ => 400
     };

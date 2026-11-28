@@ -353,6 +353,172 @@ public sealed class RemoteMaintenanceGatewayTests
         AssertFailure(result, "REMOTE_MAINTENANCE_GATEWAY_UNAVAILABLE", 503);
     }
 
+    [Fact]
+    public async Task Android_client_gets_center_endpoint_without_body_and_returns_center_data()
+    {
+        var center = AndroidClientResponse();
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, center));
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.GetAndroidClientAsync(" HW-TAB-1 ", CancellationToken.None);
+
+        Assert.True(result.Success);
+        // 网关原样返回；下载地址改写由控制器负责。
+        Assert.Equal(center, result.Data);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal(new Uri("https://center.example.test/api/remote-maintenance/android-client"), request.Uri);
+        Assert.Equal(InterApiKey, request.Headers["X-HBPOS-Remote-Maintenance-Key"]);
+        Assert.Equal("HW-TAB-1", request.Headers["X-HBPOS-Hardware-Id"]);
+        Assert.Null(request.Body);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "REMOTE_MAINTENANCE_ANDROID_NOT_READY")]
+    [InlineData(HttpStatusCode.Forbidden, "REMOTE_MAINTENANCE_DEVICE_DISABLED")]
+    public async Task Android_client_center_rejection_passes_through_code_and_status(HttpStatusCode status, string code)
+    {
+        var gateway = CreateGateway(new RecordingHandler(_ => JsonText(status, $$"""{"code":"{{code}}","message":"center detail"}""")));
+
+        var result = await gateway.GetAndroidClientAsync("HW-TAB-1", CancellationToken.None);
+
+        AssertFailure(result, code, (int)status);
+    }
+
+    [Fact]
+    public async Task Android_client_and_download_fail_without_calling_center_when_unconfigured()
+    {
+        var handler = new RecordingHandler(_ => throw new InvalidOperationException("center must not be called"));
+        var gateway = CreateGateway(handler, enabled: false);
+
+        var client = await gateway.GetAndroidClientAsync("HW-TAB-1", CancellationToken.None);
+        var download = await gateway.DownloadAndroidArtifactAsync("HW-TAB-1", "bytes=0-", null, CancellationToken.None);
+
+        AssertFailure(client, "REMOTE_MAINTENANCE_DISABLED", statusCode: 0);
+        AssertFailure(download, "REMOTE_MAINTENANCE_DISABLED", statusCode: 503);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Android_download_forwards_range_and_passes_through_206_headers()
+    {
+        var partial = new byte[] { 5, 6, 7, 8 };
+        var lastModified = new DateTimeOffset(2026, 11, 29, 1, 2, 3, TimeSpan.Zero);
+        TrackingResponse? response = null;
+        var handler = new RecordingHandler(_ =>
+        {
+            response = new TrackingResponse(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent(partial)
+            };
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(4194304, 4194307, 9000000);
+            response.Content.Headers.LastModified = lastModified;
+            response.Headers.AcceptRanges.Add("bytes");
+            response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"apk-v1\"");
+            return response;
+        });
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.DownloadAndroidArtifactAsync(
+            " HW-TAB-1 ", "bytes=4194304-8388607", "\"apk-v1\"", CancellationToken.None);
+
+        Assert.True(result.Success);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal(new Uri("https://center.example.test/api/remote-maintenance/artifacts/rustdesk-android"), request.Uri);
+        Assert.Equal(InterApiKey, request.Headers["X-HBPOS-Remote-Maintenance-Key"]);
+        Assert.Equal("HW-TAB-1", request.Headers["X-HBPOS-Hardware-Id"]);
+        // Range / If-Range 原样转发给中心。
+        Assert.Equal("bytes=4194304-8388607", request.Headers["Range"]);
+        Assert.Equal("\"apk-v1\"", request.Headers["If-Range"]);
+
+        var download = result.Data!;
+        Assert.Equal(206, download.StatusCode);
+        Assert.Equal(partial.Length, download.ContentLength);
+        Assert.Equal("bytes 4194304-4194307/9000000", download.ContentRange);
+        Assert.Equal("bytes", download.AcceptRanges);
+        Assert.Equal("\"apk-v1\"", download.ETag);
+        Assert.Equal(lastModified, download.LastModified);
+        using (var copy = new MemoryStream())
+        {
+            await download.Content.CopyToAsync(copy);
+            Assert.Equal(partial, copy.ToArray());
+        }
+        Assert.False(response!.IsDisposed);
+        await download.Content.DisposeAsync();
+        Assert.True(response.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Android_download_without_range_sends_no_range_and_returns_full_length()
+    {
+        var payload = new byte[] { 1, 2, 3, 4, 5 };
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) });
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.DownloadAndroidArtifactAsync("HW-TAB-1", null, null, CancellationToken.None);
+
+        Assert.True(result.Success);
+        var request = Assert.Single(handler.Requests);
+        Assert.False(request.Headers.ContainsKey("Range"));
+        Assert.False(request.Headers.ContainsKey("If-Range"));
+        Assert.Equal(200, result.Data!.StatusCode);
+        Assert.Equal(payload.Length, result.Data.ContentLength);
+        Assert.Null(result.Data.ContentRange);
+        await result.Data.Content.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Android_download_passes_through_416_with_content_range()
+    {
+        var handler = new RecordingHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable) { Content = new ByteArrayContent([]) };
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(9000000);
+            return response;
+        });
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.DownloadAndroidArtifactAsync("HW-TAB-1", "bytes=9999999-", null, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(416, result.Data!.StatusCode);
+        Assert.Equal("bytes */9000000", result.Data.ContentRange);
+        await result.Data.Content.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Android_download_rejection_disposes_response_and_passes_through_code()
+    {
+        TrackingResponse? response = null;
+        var handler = new RecordingHandler(_ => response = new TrackingResponse(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("""{"code":"REMOTE_MAINTENANCE_DEVICE_DISABLED"}""", Encoding.UTF8, "application/json")
+        });
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.DownloadAndroidArtifactAsync("HW-TAB-1", null, null, CancellationToken.None);
+
+        AssertFailure(result, "REMOTE_MAINTENANCE_DEVICE_DISABLED", 403);
+        Assert.True(response!.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Android_download_network_failure_is_unavailable()
+    {
+        var gateway = CreateGateway(new RecordingHandler(_ => throw new HttpRequestException("dns failure")));
+
+        var result = await gateway.DownloadAndroidArtifactAsync("HW-TAB-1", "bytes=0-", null, CancellationToken.None);
+
+        AssertFailure(result, "REMOTE_MAINTENANCE_GATEWAY_UNAVAILABLE", 503);
+    }
+
+    private static RemoteMaintenanceAndroidClientResponse AndroidClientResponse() => new(
+        "id.example.test", "relay.example.test", "public-key",
+        new RemoteMaintenanceAndroidArtifact(
+            "1.4.9-hb1", 1004009, "1.4.9", "rustdesk-android.apk", new string('a', 64), 9000000,
+            "com.hbweb.rustdesk", new string('B', 64), "/api/remote-maintenance/artifacts/rustdesk-android"));
+
     private static RemoteMaintenanceGateway CreateGateway(
         RecordingHandler handler,
         bool enabled = true,

@@ -8,7 +8,7 @@ import * as Crypto from "expo-crypto";
 import * as ExpoNetwork from "expo-network";
 import Storage from "expo-sqlite/kv-store";
 import * as Updates from "expo-updates";
-import { Linking } from "react-native";
+import { Linking, Platform } from "react-native";
 
 import { AppUpdateCoordinator } from "../../features/app-updates/app-update-coordinator";
 import { AppUpdateOrchestrator } from "../../features/app-updates/app-update-orchestrator";
@@ -35,6 +35,8 @@ import {
 } from "../../features/customer-display";
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
+import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
+import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
 import type { SettingsPaymentSettingsInput } from "../../features/settings";
 import { getApiEntryModeCoordinator } from "../api/api-entry-mode-store";
 import {
@@ -1076,6 +1078,17 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           }
         : {}),
       connectivity: network,
+      // 安卓平板「远程协助」：装 / 开公司定制版 RustDesk（默认连自建服务器）；iPad 不提供（RustDesk 在 iOS 不能被控）。
+      ...(Platform.OS === "android"
+        ? {
+            remoteAssist: new RemoteAssistService({
+              transport,
+              // 旧安卓原生包没有该模块时为 null，设置页提示更新安装包。
+              native: loadRemoteAssistNativeModule(),
+              files: new ExpoCatalogFileStore("hb-remote-assist"),
+            }),
+          }
+        : {}),
       cashierAuthentication,
       cashierSessionSecurity: {
         getDeviceIdentity: () => deviceSession.getDeviceIdentity(),

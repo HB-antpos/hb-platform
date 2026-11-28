@@ -4932,6 +4932,7 @@
       "relayServer": "Relay Server",
       "rustdeskArtifact": "RustDesk 客户端",
       "statusAgentArtifact": "状态 Agent",
+      "rustdeskAndroidArtifact": "RustDesk 安卓版（平板 POS）",
       "downloadArtifact": "下载组件",
       "onlineStatuses": {
         "online": "在线",

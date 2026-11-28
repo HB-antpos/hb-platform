@@ -11,6 +11,11 @@ public sealed class RemoteMaintenanceOptions
     public string? ArtifactRootPath { get; set; }
     public RemoteMaintenanceArtifactOptions RustdeskArtifact { get; set; } = new();
     public RemoteMaintenanceArtifactOptions StatusAgentArtifact { get; set; } = new();
+    /// <summary>
+    /// 安卓平板 POS（设备系统 AndroidTablet）用的定制版 RustDesk APK；可选。
+    /// 没配或不完整时只影响安卓接口，Windows 的 manifest / prepare / commit / 下载完全不受影响。
+    /// </summary>
+    public RemoteMaintenanceAndroidArtifactOptions? AndroidRustdeskArtifact { get; set; }
     public string InterApiKey { get; set; } = string.Empty;
     public int OnlineThresholdSeconds { get; set; } = 60;
     public int HeartbeatMinIntervalSeconds { get; set; } = 10;
@@ -25,6 +30,24 @@ public sealed class RemoteMaintenanceArtifactOptions
     public string Path { get; set; } = string.Empty;
     public string Sha256 { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
+}
+
+public sealed class RemoteMaintenanceAndroidArtifactOptions
+{
+    /// <summary>中心下发版本，如 1.4.9-hb1。</summary>
+    public string Version { get; set; } = string.Empty;
+    /// <summary>APK 内 versionCode，平板据此判断是否需要升级。</summary>
+    public long VersionCode { get; set; }
+    /// <summary>APK 内 versionName（上游版本号），如 1.4.9。</summary>
+    public string VersionName { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    /// <summary>必须等于 com.hbweb.rustdesk，否则视为未就绪（防止误配成上游 RustDesk 包）。</summary>
+    public string PackageName { get; set; } = string.Empty;
+    /// <summary>APK 签名证书 SHA-256（64 位十六进制，可带冒号），平板安装前核对签名。</summary>
+    public string SigningCertificateSha256 { get; set; } = string.Empty;
 }
 
 public sealed record RemoteMaintenanceArtifactFile(

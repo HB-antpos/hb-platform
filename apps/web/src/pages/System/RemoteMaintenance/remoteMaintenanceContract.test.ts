@@ -18,6 +18,8 @@ assert(serviceSource.includes('`${BASE_PATH}/manifest`'), 'manifest endpoint mus
 assert(serviceSource.includes("cache: 'no-store'"), 'credential request must disable browser caching')
 assert(requestSource.includes('cache?: RequestCache') && requestSource.includes('cache,') , 'request layer must pass through optional cache mode')
 assert(serviceSource.includes("'status-agent'"), 'status agent artifact kind must match contract')
+assert(serviceSource.includes("'rustdesk-android'"), 'android rustdesk artifact kind must match contract')
+assert(serviceSource.includes('raw.rustdeskAndroid'), 'manifest must read the optional rustdeskAndroid DTO field')
 assert(!pageSource.includes('password='), 'password must never be placed in a URL')
 assert(pageSource.includes('requestGateRef.current.isCurrent(requestId)'), 'late device requests must be ignored')
 assert(pageSource.includes('new AbortController()'), 'device and credential requests must be cancellable')

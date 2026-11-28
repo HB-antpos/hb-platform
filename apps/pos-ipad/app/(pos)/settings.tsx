@@ -9,6 +9,7 @@ import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
 } from "@/features/cashier-login";
+import { resolveRemoteAssistService } from "@/features/remote-assist/remote-assist-runtime";
 import {
   resolveSettingsAccess,
   resolveSettingsRuntimeFactory,
@@ -51,6 +52,10 @@ export default function SettingsRoute() {
   );
   const factory = runtime.services
     ? resolveSettingsRuntimeFactory(runtime.services)
+    : null;
+  // 安卓平板组合根才会挂 remoteAssist；iPad 上为 null，设备页不显示「远程协助」。
+  const remoteAssist = runtime.services
+    ? resolveRemoteAssistService(runtime.services)
     : null;
   const [binding, setBinding] = useState<SettingsBinding | null>(null);
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
@@ -164,6 +169,7 @@ export default function SettingsRoute() {
       {...(runtime.services?.scanner?.ble
         ? { bleScanner: runtime.services.scanner.ble }
         : {})}
+      {...(remoteAssist ? { remoteAssist } : {})}
     />
   );
 }
