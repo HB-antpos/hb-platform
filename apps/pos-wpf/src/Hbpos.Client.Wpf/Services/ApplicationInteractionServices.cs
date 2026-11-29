@@ -23,6 +23,9 @@ public interface IConfirmationDialogService
 
     Task<bool> ConfirmLinklySettlementAsync(DateTime businessDate);
 
+    /// <summary>日结保存前的营业日期 / 重复保存确认；message 由日结页按语言拼好。默认不确认（不保存）。</summary>
+    Task<bool> ConfirmDailyCloseSaveAsync(string message) => Task.FromResult(false);
+
     Task<bool> ConfirmHeldOrderCancellationAsync();
 
     Task<bool> ConfirmLinklyTerminalAssignmentAsync(string message) => Task.FromResult(false);
@@ -197,6 +200,14 @@ public sealed class WpfConfirmationDialogService :
             "dailyClose.linklySettlement.settleAndPrint",
             isDestructive: true,
             messageFormatArguments: [businessDate]);
+
+    public Task<bool> ConfirmDailyCloseSaveAsync(string message) =>
+        ShowAsync(
+            "dailyClose.saveConfirm.title",
+            "dailyClose.saveConfirm.question",
+            "dailyClose.saveConfirm.action",
+            isDestructive: true,
+            messageOverride: message);
 
     public Task<bool> ConfirmHeldOrderCancellationAsync() =>
         ShowAsync(

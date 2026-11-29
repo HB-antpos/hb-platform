@@ -1553,6 +1553,13 @@
   <data name="dailyClose.status.reportChanged" xml:space="preserve"><value>Sales changed while counting. Figures were refreshed and nothing was saved - check Expected Cash and the difference, then save again.</value></data>
   <data name="dailyClose.status.draftPreserved" xml:space="preserve"><value>Daily close draft preserved. Select Continue Daily Close when you are ready.</value></data>
   <data name="dailyClose.status.draftDiscarded" xml:space="preserve"><value>Daily close draft discarded.</value></data>
+  <data name="dailyClose.status.staleDraftDiscarded" xml:space="preserve"><value>An unsaved daily close draft for {0:d}, opened on an earlier day, was discarded. The business date is back to today.</value></data>
+  <data name="dailyClose.status.saveCancelled" xml:space="preserve"><value>Daily close not saved. Check the business date.</value></data>
+  <data name="dailyClose.saveConfirm.title" xml:space="preserve"><value>Check the business date</value></data>
+  <data name="dailyClose.saveConfirm.action" xml:space="preserve"><value>Save anyway</value></data>
+  <data name="dailyClose.saveConfirm.notToday" xml:space="preserve"><value>You are saving the daily close for {0:d}, but today is {1:d}.</value></data>
+  <data name="dailyClose.saveConfirm.alreadySaved" xml:space="preserve"><value>The daily close for {0:d} was already saved {1} time(s) on this terminal (latest {2}). Saving again adds another record.</value></data>
+  <data name="dailyClose.saveConfirm.question" xml:space="preserve"><value>Check the business date before saving. Save anyway?</value></data>
   <data name="dailyClose.status.draftIdentityChanged" xml:space="preserve"><value>The daily close draft was discarded because the store, terminal, or cashier changed.</value></data>
   <data name="cardRecovery.center.value.unknown" xml:space="preserve"><value>Unknown</value></data>
   <data name="cardRecovery.center.type.sale" xml:space="preserve"><value>Card sale</value></data>

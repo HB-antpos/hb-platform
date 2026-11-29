@@ -395,7 +395,8 @@ internal sealed class ScreenNavigator
         DailyClose ??= _factory.CreateDailyCloseViewModel(
             Session,
             ShowPos,
-            _confirmationDialogService.ConfirmLinklySettlementAsync);
+            _confirmationDialogService.ConfirmLinklySettlementAsync,
+            _confirmationDialogService.ConfirmDailyCloseSaveAsync);
         DailyClose.Session = Session;
         await DailyClose.LoadAsync();
         SetCurrentScreen(DailyClose);
