@@ -461,7 +461,8 @@ internal sealed class MainChildViewModelFactory
     public DailyCloseViewModel CreateDailyCloseViewModel(
         PosSessionState session,
         Action? returnToPos = null,
-        Func<DateTime, Task<bool>>? confirmLinklySettlementAsync = null)
+        Func<DateTime, Task<bool>>? confirmLinklySettlementAsync = null,
+        Func<string, Task<bool>>? confirmDailyCloseSaveAsync = null)
     {
         return new DailyCloseViewModel(
             _dailyCloseService,
@@ -476,7 +477,8 @@ internal sealed class MainChildViewModelFactory
             _linklySettlementService,
             confirmLinklySettlementAsync,
             RestartCoordinatorProvider,
-            RequestAutoLogoutAfterDailyClose);
+            RequestAutoLogoutAfterDailyClose,
+            confirmDailyCloseSaveAsync);
     }
 
     public SettingsViewModel CreateSettingsViewModel(

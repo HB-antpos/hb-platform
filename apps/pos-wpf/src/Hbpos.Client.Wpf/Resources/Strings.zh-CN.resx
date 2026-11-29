@@ -3791,6 +3791,13 @@
   <data name="dailyClose.status.reportChanged" xml:space="preserve"><value>点钞期间销售有变化，数据已刷新，本次未保存。请核对应有现金和差额后再次保存。</value></data>
   <data name="dailyClose.status.draftPreserved" xml:space="preserve"><value>日结草稿已保留，准备好后请选择“继续日结”。</value></data>
   <data name="dailyClose.status.draftDiscarded" xml:space="preserve"><value>日结草稿已放弃。</value></data>
+  <data name="dailyClose.status.staleDraftDiscarded" xml:space="preserve"><value>之前某天打开、未保存的 {0:d} 日结草稿已作废，营业日期已切回今天。</value></data>
+  <data name="dailyClose.status.saveCancelled" xml:space="preserve"><value>日结未保存，请核对营业日期。</value></data>
+  <data name="dailyClose.saveConfirm.title" xml:space="preserve"><value>请核对营业日期</value></data>
+  <data name="dailyClose.saveConfirm.action" xml:space="preserve"><value>仍然保存</value></data>
+  <data name="dailyClose.saveConfirm.notToday" xml:space="preserve"><value>正在保存的是 {0:d} 的日结，今天是 {1:d}。</value></data>
+  <data name="dailyClose.saveConfirm.alreadySaved" xml:space="preserve"><value>{0:d} 本机已保存过 {1} 次日结（最近一次 {2}），再保存会多一条记录。</value></data>
+  <data name="dailyClose.saveConfirm.question" xml:space="preserve"><value>保存前请确认营业日期，仍要保存吗？</value></data>
   <data name="dailyClose.status.draftIdentityChanged" xml:space="preserve"><value>门店、终端或收银员已变化，原日结草稿已清除。</value></data>
   <data name="cardRecovery.center.value.unknown" xml:space="preserve"><value>未知</value></data>
   <data name="cardRecovery.center.type.sale" xml:space="preserve"><value>卡收款</value></data>

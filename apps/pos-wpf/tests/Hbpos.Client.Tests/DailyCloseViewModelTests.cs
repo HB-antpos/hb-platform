@@ -797,6 +797,177 @@ public sealed class DailyCloseViewModelTests
     }
 
     [Fact]
+    public async Task LoadAsync_discards_draft_opened_on_an_earlier_day_and_saves_today()
+    {
+        // 复现 11-29 POS_1013_0222：11-28 日结后又开了一张空白草稿没保存，客户端不重启，
+        // 11-29 进日结页继续那张草稿，今天点的钱被存成 11-28 的第 2 次日结。
+        var today = new DateTime(2026, 11, 28);
+        var service = new FakeDailyCloseService();
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            todayProvider: () => today);
+        await viewModel.LoadAsync();
+        await OpenNewDailyCloseDraftAsync(viewModel);
+        viewModel.CloseCashCountWorkspaceCommand.Execute(null);
+
+        today = new DateTime(2026, 11, 29);
+        await viewModel.LoadAsync();
+
+        Assert.False(viewModel.HasDailyCloseDraft);
+        Assert.Equal(today, viewModel.SelectedDate);
+        Assert.Equal(today, service.LastArchivesRequestedDate);
+        Assert.Contains("discarded", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+
+        await OpenNewDailyCloseDraftAsync(viewModel);
+        viewModel.Denominations.Single(item => item.Label == "$50").Count = 2;
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Equal(today, service.LastSavedDate);
+    }
+
+    [Fact]
+    public async Task ContinueDailyClose_discards_draft_from_earlier_day_when_page_stayed_open()
+    {
+        // 日结页隔夜一直开着（没有经过 LoadAsync），第二天直接点「继续日结」。
+        var today = new DateTime(2026, 11, 28);
+        var service = new FakeDailyCloseService();
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            todayProvider: () => today);
+        await OpenNewDailyCloseDraftAsync(viewModel);
+        var note = viewModel.Denominations.Single(item => item.Label == "$50");
+        note.Count = 3;
+        viewModel.CloseCashCountWorkspaceCommand.Execute(null);
+
+        today = new DateTime(2026, 11, 29);
+        await OpenNewDailyCloseDraftAsync(viewModel);
+
+        Assert.Equal(today, viewModel.SelectedDate);
+        Assert.Equal(today, service.LastRequestedDate);
+        Assert.Equal(0, note.Count);
+        Assert.Contains("discarded", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Equal(today, service.LastSavedDate);
+    }
+
+    [Fact]
+    public async Task ContinueDailyClose_keeps_same_day_draft()
+    {
+        var today = new DateTime(2026, 11, 28);
+        var service = new FakeDailyCloseService();
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            todayProvider: () => today);
+        await OpenNewDailyCloseDraftAsync(viewModel);
+        var note = viewModel.Denominations.Single(item => item.Label == "$50");
+        note.Count = 3;
+        viewModel.CloseCashCountWorkspaceCommand.Execute(null);
+
+        await viewModel.LoadAsync();
+        await OpenNewDailyCloseDraftAsync(viewModel);
+
+        Assert.Equal(today, viewModel.SelectedDate);
+        Assert.Equal(3, note.Count);
+    }
+
+    [Fact]
+    public async Task SaveAndPrint_confirms_past_business_date_and_cancel_keeps_draft()
+    {
+        var today = new DateTime(2026, 11, 29);
+        var service = new FakeDailyCloseService { WithoutArchives = true };
+        var prompts = new List<string>();
+        var answer = false;
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            confirmDailyCloseSaveAsync: message =>
+            {
+                prompts.Add(message);
+                return Task.FromResult(answer);
+            },
+            todayProvider: () => today)
+        {
+            SelectedDate = new DateTime(2026, 11, 28)
+        };
+        await OpenNewDailyCloseDraftAsync(viewModel);
+        var note = viewModel.Denominations.Single(item => item.Label == "$50");
+        note.Count = 2;
+
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, service.SaveCallCount);
+        Assert.True(viewModel.HasDailyCloseDraft);
+        Assert.Equal(2, note.Count);
+        Assert.Contains("but today is", Assert.Single(prompts));
+        Assert.DoesNotContain("already saved", prompts[0]);
+
+        answer = true;
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, service.SaveCallCount);
+        Assert.Equal(new DateTime(2026, 11, 28), service.LastSavedDate);
+    }
+
+    [Fact]
+    public async Task SaveAndPrint_confirms_when_business_date_already_saved_on_this_terminal()
+    {
+        var today = new DateTime(2026, 11, 28);
+        var service = new FakeDailyCloseService();
+        var prompts = new List<string>();
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            confirmDailyCloseSaveAsync: message =>
+            {
+                prompts.Add(message);
+                return Task.FromResult(true);
+            },
+            todayProvider: () => today);
+        await OpenNewDailyCloseDraftAsync(viewModel);
+
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, service.SaveCallCount);
+        var prompt = Assert.Single(prompts);
+        Assert.Contains("already saved 1 time(s)", prompt);
+        Assert.DoesNotContain("but today is", prompt);
+    }
+
+    [Fact]
+    public async Task SaveAndPrint_does_not_confirm_first_save_for_today()
+    {
+        var today = new DateTime(2026, 11, 28);
+        var service = new FakeDailyCloseService { WithoutArchives = true };
+        var prompts = new List<string>();
+        var viewModel = new DailyCloseViewModel(
+            service,
+            new FakeDailyClosePrintService(),
+            CreateSession(),
+            confirmDailyCloseSaveAsync: message =>
+            {
+                prompts.Add(message);
+                return Task.FromResult(false);
+            },
+            todayProvider: () => today);
+        await OpenNewDailyCloseDraftAsync(viewModel);
+
+        await viewModel.SaveAndPrintCommand.ExecuteAsync(null);
+
+        Assert.Empty(prompts);
+        Assert.Equal(1, service.SaveCallCount);
+    }
+
+    [Fact]
     public async Task LoadAsync_selects_newest_archive_after_save_returned_to_pos()
     {
         var service = new FakeDailyCloseService();
@@ -1682,6 +1853,18 @@ public sealed class DailyCloseViewModelTests
         public FakeDailyCloseService()
         {
             _archives.Add(CreateArchive(140m, -1.25m, new DateTimeOffset(2026, 5, 27, 17, 35, 0, TimeSpan.Zero)));
+        }
+
+        /// <summary>为 true 时去掉默认的那条存档，模拟这个营业日本机还没保存过日结。</summary>
+        public bool WithoutArchives
+        {
+            init
+            {
+                if (value)
+                {
+                    _archives.Clear();
+                }
+            }
         }
 
         public IReadOnlyList<CashDenomination> Denominations => DailyCloseService.AustralianDenominations;
