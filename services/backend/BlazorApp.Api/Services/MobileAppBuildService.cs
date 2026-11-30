@@ -347,7 +347,9 @@ namespace BlazorApp.Api.Services
                 ?? NormalizeOptionalText(_options.AllowedProjectName)
                 ?? string.Empty;
             var appKey = ResolveAppKeyForProject(projectName);
-            if (appKey == null)
+            // 关键逻辑：安卓平板（pos-ipad）的项目映射只用于 APK 构建登记；旧 OTA 登记表仍只服务
+            // Mobile / 手持 POS，映射存在也按「未映射」拒绝，保持放开前的错误码与不写库行为。
+            if (appKey == null || !IsOtaRegistrationAppKey(appKey))
             {
                 return ApiResponse<MobileAppOtaUpdateDto>.Error(
                     "ProjectName 未映射到受控 AppKey",
@@ -467,7 +469,9 @@ namespace BlazorApp.Api.Services
             var runtimeVersion = NormalizeOptionalText(query.RuntimeVersion);
             var projectName = NormalizeOptionalText(query.ProjectName);
             var platform = NormalizeOptionalText(query.Platform)?.ToLowerInvariant();
+            // pos-ipad 不在旧 OTA 登记表里（iPad OTA 走独立 PosIpadOta* 表），查询直接返回空，与放开前一致。
             if (!MobileAppKeys.TryNormalizeOrLegacyMobile(query.AppKey, out var appKey)
+                || !IsOtaRegistrationAppKey(appKey)
                 || projectName != null
                     && !string.Equals(
                         ResolveAppKeyForProject(projectName),
@@ -555,6 +559,14 @@ namespace BlazorApp.Api.Services
                 && !string.Equals(payload.BuildProfile, "production", StringComparison.OrdinalIgnoreCase)
             )
                 return "profile_not_accepted";
+            // 安卓平板（hb-pos-ipad）只登记 preview / production 两种 APK；同项目的 production-zeller、
+            // android-internal、development 等一律不进镜像与下载链路。
+            if (
+                appKey == MobileAppKeys.PosIpad
+                && payload.BuildProfile is not ("preview" or "production")
+            )
+                return "profile_not_accepted";
+            // 只登记安卓 APK：同一 EAS 项目的 iOS（App Store）构建在此被忽略，不写 MobileAppBuild。
             if (!string.Equals(payload.Platform, "android", StringComparison.OrdinalIgnoreCase))
                 return "platform_not_android";
             if (!string.Equals(payload.Status, "finished", StringComparison.OrdinalIgnoreCase))
@@ -601,6 +613,12 @@ namespace BlazorApp.Api.Services
                 ? MobileAppKeys.Mobile
                 : null;
         }
+
+        /// <summary>
+        /// 旧 OTA 登记表（MobileAppOtaUpdate）只服务 Mobile 与手持 POS；pos-ipad 仅开放 APK 构建。
+        /// </summary>
+        private static bool IsOtaRegistrationAppKey(string appKey) =>
+            appKey is MobileAppKeys.Mobile or MobileAppKeys.PosHandheld;
 
         private string[] AcceptedProfiles()
         {

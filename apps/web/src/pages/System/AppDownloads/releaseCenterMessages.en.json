@@ -12,6 +12,8 @@
         "mobileSub": "iOS · Android · OTA",
         "ipad": "iPad POS",
         "ipadSub": "iOS · OTA",
+        "android-pad": "Android Pad POS",
+        "android-padSub": "Android APK",
         "handheld": "Handheld POS",
         "handheldSub": "Android · iOS · OTA",
         "wpf": "WPF POS",
@@ -22,6 +24,7 @@
       "terminalDesc": {
         "mobile": "Staff and store manager app. Native builds and OTA roll out on separate lanes; OTA is split into production and preview.",
         "ipad": "iPad POS. App Store native builds plus EAS OTA.",
+        "android-pad": "Android tablet POS (Galaxy Tab, etc.). APKs built by EAS and installed manually; no OTA.",
         "handheld": "Handheld POS. OTA covers production only and decisions are sent after device authentication.",
         "wpf": "Windows POS client. Installers are uploaded from the web and can target stores or devices."
       },
@@ -59,6 +62,7 @@
       "enterLaneAria": "{{lane}}, open lane",
       "noTarget": "No target selected",
       "notEnabled": "Not enabled",
+      "buildOnlyHint": "Manual install · no update policy",
       "modes": {
         "optional": "Optional",
         "minimum": "Min version required",

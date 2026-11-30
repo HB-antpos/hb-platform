@@ -1,4 +1,5 @@
-export const MOBILE_APP_KEYS = ['mobile', 'pos-handheld'] as const
+// pos-ipad = 大屏收银 EAS 项目 hb-pos-ipad；后端只为它登记安卓平板 APK（不含 OTA / 更新策略）。
+export const MOBILE_APP_KEYS = ['mobile', 'pos-handheld', 'pos-ipad'] as const
 
 export type MobileAppKey = (typeof MOBILE_APP_KEYS)[number]
 

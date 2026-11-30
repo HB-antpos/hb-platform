@@ -305,6 +305,111 @@ namespace BlazorApp.Api.Controllers
                 : Redirect(result.Data.ArtifactUrl);
         }
 
+        // ---- 安卓平板大屏收银（EAS 项目 hb-pos-ipad 的安卓 APK）匿名入口 ----
+        // 门店平板浏览器直接下载用；profile 只开放 production / preview（与 Mobile 匿名白名单相同），
+        // 不开放 android-internal 等内部轨道。只读 pos-ipad 分区，不会串到 Mobile / 手持 POS 的构建。
+
+        [HttpGet("pos-ipad/android-latest")]
+        [AllowAnonymous]
+        public async Task<IActionResult> PosIpadAndroidLatest(
+            [FromQuery] string profile = "production"
+        )
+        {
+            var normalizedProfile = NormalizePublicProfile(profile);
+            if (normalizedProfile == null)
+            {
+                return Ok(ApiResponse<MobileAppBuildPublicDto?>.OK(null));
+            }
+
+            var result = await _service.GetLatestAsync(MobileAppKeys.PosIpad, normalizedProfile);
+            if (!result.Success)
+            {
+                return Ok(
+                    ApiResponse<MobileAppBuildPublicDto?>.Error(
+                        result.Message,
+                        result.ErrorCode,
+                        result.Details
+                    )
+                );
+            }
+
+            var latest = result.Data == null
+                ? null
+                : new MobileAppBuildPublicDto
+                {
+                    EasBuildId = result.Data.EasBuildId,
+                    BuildProfile = result.Data.BuildProfile,
+                    AppVersion = result.Data.AppVersion,
+                    AppBuildVersion = result.Data.AppBuildVersion,
+                    ArtifactUrl = result.Data.ArtifactUrl,
+                    CosArtifactUrl = result.Data.CosArtifactUrl,
+                    ArtifactSha256 = result.Data.ArtifactSha256,
+                    ArtifactSize = result.Data.ArtifactSize,
+                };
+
+            return Ok(ApiResponse<MobileAppBuildPublicDto?>.OK(latest));
+        }
+
+        [HttpGet("pos-ipad/android-latest/download")]
+        [AllowAnonymous]
+        public async Task<IActionResult> PosIpadAndroidLatestDownload(
+            [FromQuery] string profile = "production"
+        )
+        {
+            var normalizedProfile = NormalizePublicProfile(profile);
+            if (normalizedProfile == null)
+            {
+                return NotFound(
+                    ApiResponse<object>.Error("未找到可下载的安装包", "APK_NOT_FOUND")
+                );
+            }
+
+            var result = await _service.GetLatestAsync(MobileAppKeys.PosIpad, normalizedProfile);
+            if (!result.Success)
+            {
+                return BadRequest(
+                    ApiResponse<object>.Error(result.Message, result.ErrorCode, result.Details)
+                );
+            }
+
+            // 每次点击都重新解析最新地址（优先 COS 镜像），避免收藏的旧 EAS 地址过期。
+            return string.IsNullOrWhiteSpace(result.Data?.ArtifactUrl)
+                ? NotFound(ApiResponse<object>.Error("未找到可下载的安装包", "APK_NOT_FOUND"))
+                : Redirect(result.Data.ArtifactUrl);
+        }
+
+        [HttpGet("pos-ipad/android/{easBuildId}/download")]
+        [AllowAnonymous]
+        public async Task<IActionResult> PosIpadAndroidBuildDownload(
+            string easBuildId,
+            [FromQuery] string profile = "production"
+        )
+        {
+            var normalizedProfile = NormalizePublicProfile(profile);
+            if (normalizedProfile == null || string.IsNullOrWhiteSpace(easBuildId))
+            {
+                return NotFound(
+                    ApiResponse<object>.Error("未找到可下载的安装包", "APK_NOT_FOUND")
+                );
+            }
+
+            var result = await _service.GetByBuildIdAsync(
+                MobileAppKeys.PosIpad,
+                easBuildId,
+                normalizedProfile
+            );
+            if (!result.Success)
+            {
+                return BadRequest(
+                    ApiResponse<object>.Error(result.Message, result.ErrorCode, result.Details)
+                );
+            }
+
+            return string.IsNullOrWhiteSpace(result.Data?.ArtifactUrl)
+                ? NotFound(ApiResponse<object>.Error("未找到可下载的安装包", "APK_NOT_FOUND"))
+                : Redirect(result.Data.ArtifactUrl);
+        }
+
         [HttpGet]
         [Authorize(Policy = Permissions.System.ViewAppDownloads)]
         public async Task<IActionResult> History([FromQuery] MobileAppBuildQueryDto query)

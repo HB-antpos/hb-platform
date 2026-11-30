@@ -7,6 +7,7 @@ import {
   RELEASE_MATRIX_COLUMNS,
   RELEASE_TERMINALS,
   buildRecentLaneChanges,
+  findReleaseBuildOnlyCell,
   getReleaseLaneDefinition,
   type ReleaseLaneAttention,
   type ReleaseLaneKey,
@@ -103,6 +104,47 @@ export default function ReleaseOverview({ lanes, onOpenLane }: ReleaseOverviewPr
       borderLeft: cellBorder,
       minHeight: 104,
       minWidth: 0,
+    }
+    const buildOnly = definition ? null : findReleaseBuildOnlyCell(terminal, column)
+    if (buildOnly) {
+      // 只有安装包、没有更新策略的终端（安卓 Pad）：固定显示未启用，点击进入构建列表。
+      return (
+        <button
+          key={column}
+          type="button"
+          className="release-center-cell"
+          aria-label={t('system.releaseCenter.enterLaneAria', {
+            lane: `${terminalName(terminal)} · ${t(`system.releaseCenter.lanes.${buildOnly.lane}`)}`,
+          })}
+          onClick={() => onOpenLane(buildOnly.terminal, buildOnly.lane)}
+          style={{
+            ...baseStyle,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: 6,
+            padding: '12px 14px',
+            border: 'none',
+            borderLeft: cellBorder,
+            background: token.colorBgContainer,
+            textAlign: 'left',
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            fontSize: 'inherit',
+            color: 'inherit',
+          }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+            <span style={dot(token.colorTextQuaternary)} />
+            <Typography.Text strong ellipsis style={{ fontSize: 15 }}>
+              {t('system.releaseCenter.notEnabled')}
+            </Typography.Text>
+          </span>
+          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, maxWidth: '100%' }}>
+            {t('system.releaseCenter.buildOnlyHint')}
+          </Typography.Text>
+        </button>
+      )
     }
     if (!definition) {
       return (

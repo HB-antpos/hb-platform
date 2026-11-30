@@ -443,6 +443,7 @@
     <Compile Include="MobileAppBuildServiceTests.cs" />
     <Compile Include="MobileAppBuildCosChecksumSqlServerTests.cs" />
     <Compile Include="MobileAppBuildAppKeyIsolationTests.cs" />
+    <Compile Include="MobileAppBuildPosIpadAndroidTests.cs" />
     <Compile Include="MobileAppDeviceStatusServiceTests.cs" />
     <Compile Include="DeviceVersionStateResolverTests.cs" />
     <Compile Include="DeviceVersionFilterTests.cs" />

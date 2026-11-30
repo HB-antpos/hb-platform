@@ -9,6 +9,13 @@ public static class MobileAppKeys
 
     public const string PosHandheld = "pos-handheld";
 
+    /// <summary>
+    /// HB POS 大屏收银（EAS 项目 hb-pos-ipad）。这里只用于安卓平板 APK 构建的登记、列表与下载；
+    /// OTA 登记、OTA 发布事实与更新策略仍只认 Mobile / PosHandheld（各调用点显式限制），
+    /// iPad 的 OTA 走独立的 PosIpadOta* 表，不经过本分区键。
+    /// </summary>
+    public const string PosIpad = "pos-ipad";
+
     public static bool TryNormalize(string? value, out string normalized)
     {
         var candidate = (value ?? string.Empty).Trim();
@@ -21,6 +28,12 @@ public static class MobileAppKeys
         if (string.Equals(candidate, PosHandheld, StringComparison.OrdinalIgnoreCase))
         {
             normalized = PosHandheld;
+            return true;
+        }
+
+        if (string.Equals(candidate, PosIpad, StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = PosIpad;
             return true;
         }
 

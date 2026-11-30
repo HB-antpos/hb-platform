@@ -43,6 +43,7 @@ registerPageMessages({ zh: releaseCenterMessagesZh, en: releaseCenterMessagesEn 
 const TERMINAL_ICONS: Record<ReleaseTerminal, ReactNode> = {
   mobile: <MobileOutlined />,
   ipad: <TabletOutlined />,
+  'android-pad': <TabletOutlined />,
   handheld: <ScanOutlined />,
   wpf: <DesktopOutlined />,
 }
@@ -194,6 +195,9 @@ export default function AppDownloadsPage() {
         return <AppUpdatePolicyPanel {...common} lane="ipad-native" />
       case 'ipad:ota':
         return <AppUpdatePolicyPanel {...common} lane="ipad-ota" />
+      case 'android-pad:apk':
+        // 安卓 Pad 与 iPad 同属 EAS 项目 hb-pos-ipad，后端按 AppKey pos-ipad 只登记安卓 APK；没有策略 / OTA。
+        return <AndroidApkBuildsPanel appKey="pos-ipad" refreshVersion={refreshVersion} />
       case 'handheld:android-native':
       case 'handheld:ios-native':
       case 'handheld:android-ota':
