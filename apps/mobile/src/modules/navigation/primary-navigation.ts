@@ -229,7 +229,7 @@ export const PRIMARY_TAB_BADGE_MAX = 99;
 
 /** 供底部导航徽标使用的各类计数；目前只有「工作台」页签挂「黑名单命中未读数」。 */
 export interface PrimaryTabBadgeCounts {
-  /** 当前登录人还没看的「黑名单命中」通知数（只有持 FaceMatch.Unwelcome.Review 的人才会 > 0）。 */
+  /** 当前登录人还没看的「不受欢迎命中」通知数（只有持 FaceMatch.Unwelcome.Notify 的人才会 > 0）。 */
   faceHitUnreadCount: number;
   /** 员工操作日志圆点级别（红 = 有危险操作待核查，橙 = 有异常待核查）；没有权限或没有待核查时为 null / 缺省。 */
   legacyLogBadgeLevel?: LogBadgeLevel | null;

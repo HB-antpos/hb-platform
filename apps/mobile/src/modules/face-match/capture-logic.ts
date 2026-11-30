@@ -1,5 +1,5 @@
-// 「抓拍与比对」页面的纯逻辑：筛选 → 查询参数、时间范围换算、判定与通知状态文案映射、黑名单命中流（筛选 / 汇总 / 卡片标签）、
-// 列表行模型、缩略图显示判定、详情时间线、去复核判定。
+// 「抓拍」与「命中」两个页签（同一个 CapturePanel 的两种模式）的纯逻辑：筛选 → 查询参数、时间范围换算、判定与通知状态文案映射、
+// 不受欢迎命中流（筛选 / 汇总 / 卡片标签）、列表行模型、缩略图显示判定、详情时间线、去复核判定、详情底部的复核入口 / 只读提示。
 // 不依赖 React Native，可在 Node 下直接测试；文案只返回键（faceMatch 命名空间），由页面翻译。
 // 口径：分数是相似度，不等于是同一个人的概率；任何位置都不单独出现一个裸百分比。
 import { REVIEW_STATUS_CONFIRMED, REVIEW_STATUS_DISMISSED, REVIEW_STATUS_PENDING } from "./constants";
@@ -14,28 +14,37 @@ import type {
   FaceHitSummary,
   FaceHitSummaryQuery,
   FaceMatchPage,
+  FaceThumbnailKind,
 } from "./types";
 
 /** 与 ui.tsx 的 FaceTone 结构一致（这里不引入 RN 组件文件，保持可在 Node 下测试）。 */
 export type CaptureTone = "neutral" | "info" | "success" | "warning" | "danger";
 
-// ───────────── 筛选 chip → 查询参数 ─────────────
+// ───────────── 面板模式 ─────────────
 
-/** blacklist = 「黑名单」：数据源换成命中流（listHits），不走抓拍流的任何查询参数。 */
-export type CaptureFilterKey = "all" | "blacklist" | "staff" | "newVisitor" | "repeatVisitor";
+/**
+ * CapturePanel 的两种模式（「人脸比对」合并页的两个页签）：
+ * - captures = 「抓拍」页签：留存抓拍流，判定 chip 筛选（需 FaceCapture.Images.View）；
+ * - hits = 「命中」页签：不受欢迎命中流，状态筛选（Images.View / Hits.View / Review / Notify 任一）。
+ * 2026-11-30 前命中流是抓拍页签里的「黑名单」chip；拆出来后只有 Hits.View 的店员也能看命中，而看不到全部抓拍。
+ */
+export type CapturePanelMode = "captures" | "hits";
 
+// ───────────── 筛选 chip → 查询参数（抓拍模式） ─────────────
+
+export type CaptureFilterKey = "all" | "staff" | "newVisitor" | "repeatVisitor";
+
+/** 抓拍模式的判定 chip（命中流已独立成「命中」页签，这里不再有「黑名单」chip）。 */
 export const CAPTURE_FILTERS: readonly { key: CaptureFilterKey; labelKey: string }[] = [
   { key: "all", labelKey: "capture.filters.all" },
-  { key: "blacklist", labelKey: "capture.filters.blacklist" },
   { key: "staff", labelKey: "capture.filters.staff" },
   { key: "newVisitor", labelKey: "capture.filters.newVisitor" },
   { key: "repeatVisitor", labelKey: "capture.filters.repeatVisitor" },
 ];
 
 /**
- * 五个 chip 互斥：员工 / 新访客 / 回头客按判定（decision）筛，全部不带任何条件；
- * 「黑名单」走命中流（见 resolveCaptureSource），对抓拍流不产生任何参数。
- * 原来的「仅命中」chip 已由「黑名单」取代（hitOnly 参数仍保留在接口层，页面不再使用）。
+ * 四个 chip 互斥：员工 / 新访客 / 回头客按判定（decision）筛，全部不带任何条件。
+ * 原来的「仅命中」chip 已去掉（hitOnly 参数仍保留在接口层，页面不再使用）。
  */
 export function captureFilterParams(key: CaptureFilterKey): { decision?: string; hitOnly?: boolean } {
   switch (key) {
@@ -48,11 +57,7 @@ export function captureFilterParams(key: CaptureFilterKey): { decision?: string;
   }
 }
 
-export function isBlacklistFilter(key: CaptureFilterKey): boolean {
-  return key === "blacklist";
-}
-
-// ───────────── 黑名单命中流的状态筛选与汇总 ─────────────
+// ───────────── 命中流的状态筛选与汇总（命中模式） ─────────────
 
 export const HIT_STATUS_KEYS: readonly FaceHitStatusKey[] = ["all", "unread", "pending", "autoConfirmed", "confirmed", "dismissed"];
 
@@ -71,19 +76,13 @@ export function normalizeHitStatusKey(value: unknown): FaceHitStatusKey {
   return HIT_STATUS_KEYS.find((key) => key === value) ?? "all";
 }
 
-/** 首次进入时选中什么：只有 initialFilter 为 blacklist 时 initialHitStatus 才有意义。 */
-export function resolveInitialSelection(initialFilter: "all" | "blacklist" | undefined, initialHitStatus: unknown): { filterKey: CaptureFilterKey; hitStatus: FaceHitStatusKey } {
-  if (initialFilter === "blacklist") return { filterKey: "blacklist", hitStatus: normalizeHitStatusKey(initialHitStatus) };
-  return { filterKey: "all", hitStatus: "all" };
-}
-
-/** 数据源：黑名单 → 命中流（带状态筛选）；其余 → 抓拍流（带判定参数）。 */
+/** 数据源：命中模式 → 命中流（带状态筛选）；抓拍模式 → 抓拍流（带判定参数）。 */
 export type CaptureSource =
   | { kind: "captures"; params: { decision?: string; hitOnly?: boolean } }
   | { kind: "hits"; hitStatus: FaceHitStatusKey };
 
-export function resolveCaptureSource(filterKey: CaptureFilterKey, hitStatus: FaceHitStatusKey): CaptureSource {
-  return isBlacklistFilter(filterKey) ? { kind: "hits", hitStatus } : { kind: "captures", params: captureFilterParams(filterKey) };
+export function resolveCaptureSource(mode: CapturePanelMode, filterKey: CaptureFilterKey, hitStatus: FaceHitStatusKey): CaptureSource {
+  return mode === "hits" ? { kind: "hits", hitStatus } : { kind: "captures", params: captureFilterParams(filterKey) };
 }
 
 /** 汇总里某个状态对应的条数；没有汇总返回 null。 */
@@ -110,11 +109,6 @@ export function formatHitCount(count: number | null | undefined, cap = 99): stri
   if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) return null;
   const whole = Math.trunc(count);
   return whole > cap ? `${cap}+` : String(whole);
-}
-
-/** 「黑名单」chip 上的红色数字 = 汇总里的未读数（0 / 没有时不显示）。 */
-export function blacklistChipBadge(summary: FaceHitSummary | null | undefined): string | null {
-  return formatHitCount(summary?.unread, 99);
 }
 
 /** 二级筛选 chip：文案键 + 数字（0 或没有时不带数字）。 */
@@ -439,6 +433,17 @@ export function hitResultToRow(hit: FaceHitResult): CaptureRow {
 
 // ───────────── 缩略图：每行要不要请求、显示什么 ─────────────
 
+/**
+ * 各模式允许请求的缩略图种类：命中模式只取 kind=hit——只有 Hits.View / Notify（没有 Images.View）的人
+ * 请求 capture 会被服务端整批 403（FACE_MATCH_FORBIDDEN）；抓拍模式两种都可以（持 Images.View）。
+ */
+export const ALL_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["capture", "hit"];
+export const HIT_ONLY_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["hit"];
+
+export function thumbnailKindsForMode(mode: CapturePanelMode): readonly FaceThumbnailKind[] {
+  return mode === "hits" ? HIT_ONLY_THUMBNAIL_KINDS : ALL_THUMBNAIL_KINDS;
+}
+
 export type RowThumbnailPlan =
   /** 需要向服务端取（kind + 编号）。 */
   | { type: "request"; target: ThumbnailTarget }
@@ -451,12 +456,13 @@ export type RowThumbnailPlan =
  * 决定一行的缩略图来源（不发请求）：
  * - 抓拍流行：抓拍有人脸小图编号才取抓拍缩略图（没有就占位，不请求）；
  * - 没有人脸小图但带命中（或命中流行）：取命中图——Match 模式不留存抓拍，命中图仍在；imageAvailable=false 直接显示「已删除」。
+ * allowedKinds 不含的种类一律不请求（命中模式只允许 hit：抓拍图被跳过，退到命中图或占位）。
  */
-export function planRowThumbnail(row: CaptureRow): RowThumbnailPlan {
-  if (row.source === "capture" && row.captureId && row.faceImageId) {
+export function planRowThumbnail(row: CaptureRow, allowedKinds: readonly FaceThumbnailKind[] = ALL_THUMBNAIL_KINDS): RowThumbnailPlan {
+  if (allowedKinds.includes("capture") && row.source === "capture" && row.captureId && row.faceImageId) {
     return { type: "request", target: { kind: "capture", id: row.captureId } };
   }
-  if (row.hit) {
+  if (row.hit && allowedKinds.includes("hit")) {
     return row.hit.imageAvailable && row.hit.taskId
       ? { type: "request", target: { kind: "hit", id: row.hit.taskId } }
       : { type: "gone" };
@@ -469,12 +475,13 @@ export const THUMBNAIL_PREFETCH = { before: 2, after: 4 } as const;
 
 /**
  * 由「当前可见的行下标」算出要向服务端取的缩略图：可见的在前，其后是向下预取的，最后是向上预取的；
- * 没有可取图的行（占位 / 已删除）与重复项不进入；没有可见行返回空数组。
+ * 没有可取图的行（占位 / 已删除）与重复项不进入；没有可见行返回空数组；allowedKinds 之外的种类不进入（见 planRowThumbnail）。
  */
 export function collectThumbnailTargets(
   rows: readonly CaptureRow[],
   visibleIndexes: readonly number[],
   prefetch: { before: number; after: number } = THUMBNAIL_PREFETCH,
+  allowedKinds: readonly FaceThumbnailKind[] = ALL_THUMBNAIL_KINDS,
 ): ThumbnailTarget[] {
   const visible = [...new Set(visibleIndexes.filter((index) => Number.isInteger(index) && index >= 0))].sort((a, b) => a - b);
   if (visible.length === 0) return [];
@@ -488,7 +495,7 @@ export function collectThumbnailTargets(
   for (const index of order) {
     const row = rows[index];
     if (!row) continue;
-    const plan = planRowThumbnail(row);
+    const plan = planRowThumbnail(row, allowedKinds);
     if (plan.type !== "request") continue;
     const key = thumbnailKey(plan.target);
     if (seen.has(key)) continue;
@@ -594,6 +601,44 @@ export function resolveDetailReviewAction(row: Pick<CaptureRow, "source" | "hit"
   }
   const jump = resolveReviewJump(row.hit, access.canOpenUnwelcome);
   return { visible: true, enabled: jump.enabled, hintKey: jump.hintKey, href };
+}
+
+// ───────────── 命中详情：底部入口与名单参考照片 ─────────────
+
+export type HitDetailFooter =
+  /** 有复核权限且服务端说这条能复核：保留原「去复核」入口。 */
+  | { kind: "review"; action: DetailReviewAction }
+  /** 没有复核权限（只读看命中 / 只收通知的店员）：灰色提示「有查看权限，没有复核权限……」。 */
+  | { kind: "readOnlyHint"; hintKey: string }
+  /** 有复核权限但这条不能复核（已处理、自动确认等）：底部什么都不显示。 */
+  | { kind: "none" };
+
+/** 只读提示的文案键（faceMatch 命名空间）。 */
+export const HIT_READ_ONLY_HINT_KEY = "capture.detail.readOnlyHint";
+
+/**
+ * 详情底部（只针对命中流的行）：
+ * - 没有 FaceMatch.Unwelcome.Review：显示只读提示，不给任何处置入口；
+ * - 有 Review 且服务端 canReview 为 true：沿用 resolveDetailReviewAction 的「去复核」；
+ * - 其余不显示。
+ * 抓拍流的行不走这里（仍用 resolveDetailReviewAction）。
+ */
+export function resolveHitDetailFooter(
+  row: Pick<CaptureRow, "source" | "hit">,
+  access: { canOpenUnwelcome: boolean; hasReviewPermission: boolean },
+): HitDetailFooter {
+  if (!access.hasReviewPermission) return { kind: "readOnlyHint", hintKey: HIT_READ_ONLY_HINT_KEY };
+  const action = resolveDetailReviewAction(row, access);
+  return action.visible ? { kind: "review", action } : { kind: "none" };
+}
+
+/**
+ * 命中详情要不要读名单参考照片：只有命中流的行、服务端 config 说 referenceView（Hits.View / Review / Notify 任一）时才读；
+ * 只有 Images.View 的人看不到参考照片（保持现状），详情只显示现场图。返回要读的命中任务编号，不读返回 null。
+ */
+export function resolveHitReferenceTaskId(row: Pick<CaptureRow, "source" | "hit">, referenceView: boolean): string | null {
+  if (!referenceView || row.source !== "hit" || !row.hit?.taskId) return null;
+  return row.hit.taskId;
 }
 
 // ───────────── 时间展示（手机本地时区） ─────────────

@@ -31,14 +31,30 @@ public sealed record FaceMatchPageDto<T>
 
 public sealed record FaceMatchPermissionFlagsDto
 {
+    /// <summary>FaceMatch.Manage：员工同意、登记照、审计（门店档案已拆到 <see cref="SettingsManage"/>）。</summary>
     public bool Manage { get; init; }
+
+    /// <summary>FaceMatch.Settings.Manage：门店档案（运行模式、开关、阈值、时区、合规记录）。</summary>
+    public bool SettingsManage { get; init; }
+
+    /// <summary>StoreTraffic.View（过渡期也认已下线的 FaceMatch.Traffic.View）。</summary>
     public bool TrafficView { get; init; }
+
     public bool UnwelcomeManage { get; init; }
     public bool UnwelcomeApprove { get; init; }
     public bool UnwelcomeReview { get; init; }
 
     /// <summary>可看「抓拍与比对结果」页（持有 FaceCapture.Images.View：结果里的照片是生物识别信息）。</summary>
     public bool ResultsView { get; init; }
+
+    /// <summary>可看命中流（Images.View / Hits.View / Review / Notify 任一）。</summary>
+    public bool HitsView { get; init; }
+
+    /// <summary>接收命中通知、显示红色数字（FaceMatch.Unwelcome.Notify）。</summary>
+    public bool HitsNotify { get; init; }
+
+    /// <summary>可在命中详情里看名单参考照片（Hits.View / Review / Notify 任一）。</summary>
+    public bool ReferenceView { get; init; }
 }
 
 /// <summary>

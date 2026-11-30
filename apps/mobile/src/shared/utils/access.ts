@@ -30,17 +30,28 @@ export const PERMISSIONS = {
     View: "PricingStrategy.View",
     Edit: "PricingStrategy.Edit",
   },
-  // 人脸比对（不受欢迎人员名单、门店档案）与摄像机管理：后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage，Admin 靠角色放行。
+  // 分店客流统计（只读计数，不含照片与生物信息）：移动端「客流统计」页与后端 /face-match/traffic* 同一权限，
+  // 取代已下线的 FaceMatch.Traffic.View（2026-11-30 人脸权限拆分），归「报表」分类。
+  StoreTraffic: {
+    View: "StoreTraffic.View",
+  },
+  // 人脸比对（不受欢迎人员名单、命中、门店档案）与摄像机管理：后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage，Admin 靠角色放行。
   FaceMatch: {
+    // 现在只管员工同意 / 登记照 / 审计（手机上没有这些界面）；门店档案改由 Settings.Manage 负责。
     Manage: "FaceMatch.Manage",
-    // 客流统计（只读计数，不含生物信息）：移动端「客流统计」页与后端 /face-match/traffic* 同一权限。
-    Traffic: {
-      View: "FaceMatch.Traffic.View",
+    Settings: {
+      Manage: "FaceMatch.Settings.Manage",
     },
     Unwelcome: {
       Manage: "FaceMatch.Unwelcome.Manage",
       Approve: "FaceMatch.Unwelcome.Approve",
       Review: "FaceMatch.Unwelcome.Review",
+      // 接收命中通知（推送 + 红色数字），隐含查看命中。
+      Notify: "FaceMatch.Unwelcome.Notify",
+      Hits: {
+        // 只读查看命中列表与详情（现场图 + 名单参考照片），不能复核。
+        View: "FaceMatch.Unwelcome.Hits.View",
+      },
     },
   },
   FaceCapture: {

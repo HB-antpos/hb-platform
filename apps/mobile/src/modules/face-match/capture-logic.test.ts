@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import {
   CAPTURE_FILTERS,
   CAPTURE_RANGES,
+  ALL_THUMBNAIL_KINDS,
   FACE_HUB_LIST_HREF,
   FACE_HUB_REVIEW_HREF,
+  HIT_ONLY_THUMBNAIL_KINDS,
+  HIT_READ_ONLY_HINT_KEY,
   HIT_STATUS_FILTERS,
   HIT_STATUS_KEYS,
-  blacklistChipBadge,
   buildCaptureListParams,
   buildHitListParams,
   buildHitSummaryParams,
@@ -28,7 +30,6 @@ import {
   formatHitCount,
   hitResultToRow,
   hitStatusCount,
-  isBlacklistFilter,
   mapPagesItems,
   markCaptureResultHitRead,
   markHitResultRead,
@@ -37,9 +38,11 @@ import {
   resolveCaptureRange,
   resolveCaptureSource,
   resolveDetailReviewAction,
-  resolveInitialSelection,
+  resolveHitDetailFooter,
+  resolveHitReferenceTaskId,
   resolveReviewJump,
   reviewHref,
+  thumbnailKindsForMode,
   type CaptureRow,
 } from "./capture-logic";
 import { normalizeFaceCaptureResult, normalizeFaceHitResult } from "./normalize";
@@ -89,14 +92,10 @@ const hitResult = (patch: Partial<FaceHitResult> = {}): FaceHitResult =>
 const summary = (patch: Partial<FaceHitSummary> = {}): FaceHitSummary => ({ total: 5, unread: 3, pending: 2, autoConfirmed: 2, confirmed: 0, dismissed: 1, ...patch });
 
 // ───────── 筛选 chip → 查询参数 ─────────
-// 第 2 个 chip 是「黑名单」（取代原来的「仅命中」），与 员工 / 新访客 / 回头客 互斥
-assert.deepEqual(CAPTURE_FILTERS.map((filter) => filter.key), ["all", "blacklist", "staff", "newVisitor", "repeatVisitor"]);
-assert.equal(CAPTURE_FILTERS[1].labelKey, "capture.filters.blacklist");
+// 抓拍模式只有判定 chip（命中流已独立成「命中」页签，不再有「黑名单」chip），四个互斥
+assert.deepEqual(CAPTURE_FILTERS.map((filter) => filter.key), ["all", "staff", "newVisitor", "repeatVisitor"]);
+assert.equal(CAPTURE_FILTERS.some((filter) => filter.labelKey === "capture.filters.blacklist"), false);
 assert.deepEqual(captureFilterParams("all"), {});
-assert.deepEqual(captureFilterParams("blacklist"), {}, "黑名单走命中流，不产生抓拍流参数");
-assert.equal(isBlacklistFilter("blacklist"), true);
-assert.equal(isBlacklistFilter("all"), false);
-assert.equal(isBlacklistFilter("staff"), false);
 assert.deepEqual(captureFilterParams("staff"), { decision: "staff" });
 assert.deepEqual(captureFilterParams("newVisitor"), { decision: "newVisitor" });
 assert.deepEqual(captureFilterParams("repeatVisitor"), { decision: "repeatVisitor" });
@@ -196,18 +195,16 @@ assert.deepEqual(resolveReviewJump(hit({ imageAvailable: false }), true), { enab
 assert.deepEqual(resolveReviewJump(hit(), false), { enabled: false, hintKey: "capture.detail.reviewHint.noPermission" });
 assert.equal(resolveReviewJump(hit({ imageAvailable: false }), false).hintKey, "capture.detail.reviewHint.imageGone", "图片已删除优先于权限提示");
 
-// ───────── 数据源：黑名单 → 命中流；其余 → 抓拍流 ─────────
-assert.deepEqual(resolveCaptureSource("blacklist", "unread"), { kind: "hits", hitStatus: "unread" });
-assert.deepEqual(resolveCaptureSource("blacklist", "all"), { kind: "hits", hitStatus: "all" });
-assert.deepEqual(resolveCaptureSource("staff", "unread"), { kind: "captures", params: { decision: "staff" } }, "不是黑名单时命中状态筛选不起作用");
-assert.deepEqual(resolveCaptureSource("all", "all"), { kind: "captures", params: {} });
+// ───────── 数据源：命中模式 → 命中流；抓拍模式 → 抓拍流 ─────────
+assert.deepEqual(resolveCaptureSource("hits", "all", "unread"), { kind: "hits", hitStatus: "unread" });
+assert.deepEqual(resolveCaptureSource("hits", "staff", "all"), { kind: "hits", hitStatus: "all" }, "命中模式不看判定 chip");
+assert.deepEqual(resolveCaptureSource("captures", "staff", "unread"), { kind: "captures", params: { decision: "staff" } }, "抓拍模式命中状态筛选不起作用");
+assert.deepEqual(resolveCaptureSource("captures", "all", "all"), { kind: "captures", params: {} });
 
-// ───────── 初始选中：只有 blacklist 时 initialHitStatus 才有意义 ─────────
-assert.deepEqual(resolveInitialSelection(undefined, undefined), { filterKey: "all", hitStatus: "all" });
-assert.deepEqual(resolveInitialSelection("all", "unread"), { filterKey: "all", hitStatus: "all" }, "initialFilter 不是 blacklist 时忽略 initialHitStatus");
-assert.deepEqual(resolveInitialSelection("blacklist", "unread"), { filterKey: "blacklist", hitStatus: "unread" });
-assert.deepEqual(resolveInitialSelection("blacklist", undefined), { filterKey: "blacklist", hitStatus: "all" });
-assert.deepEqual(resolveInitialSelection("blacklist", "weird"), { filterKey: "blacklist", hitStatus: "all" }, "不认识的状态回落到全部");
+// ───────── 命中模式的初始状态：入口参数里的 hitStatus，不认识的回落到全部 ─────────
+assert.equal(normalizeHitStatusKey("unread"), "unread");
+assert.equal(normalizeHitStatusKey(undefined), "all");
+assert.equal(normalizeHitStatusKey("weird"), "all", "不认识的状态回落到全部");
 assert.equal(normalizeHitStatusKey("autoConfirmed"), "autoConfirmed");
 assert.equal(normalizeHitStatusKey(42), "all");
 assert.deepEqual(HIT_STATUS_FILTERS.map((filter) => filter.key), [...HIT_STATUS_KEYS], "二级筛选与取值集合一致，顺序固定");
@@ -254,11 +251,6 @@ assert.deepEqual(buildHitSummaryParams({ storeCode: "", fromUtc: "a", toUtc: "" 
   assert.equal(formatHitCount(99), "99");
   assert.equal(formatHitCount(100), "99+");
   assert.equal(formatHitCount(3.9), "3");
-  // 「黑名单」chip 上的红色数字 = summary.unread
-  assert.equal(blacklistChipBadge(summary()), "3");
-  assert.equal(blacklistChipBadge(summary({ unread: 0 })), null);
-  assert.equal(blacklistChipBadge(null), null);
-  assert.equal(blacklistChipBadge(summary({ unread: 250 })), "99+");
 }
 
 // ───────── 列表条：共 N 条 · 未读 M + 全部标为已读 ─────────
@@ -376,6 +368,35 @@ assert.deepEqual(buildHitSummaryParams({ storeCode: "", fromUtc: "a", toUtc: "" 
   assert.deepEqual(collectThumbnailTargets(mixed, [0, 1, 2, 3]), [{ kind: "hit", id: "h2" }, { kind: "capture", id: "a2" }], "占位与已删除的行不请求");
 }
 
+// ───────── 命中模式的缩略图只请求 kind=hit（只有 Hits.View / Notify 的人请求 capture 会被整批 403） ─────────
+{
+  assert.deepEqual([...thumbnailKindsForMode("hits")], ["hit"]);
+  assert.deepEqual([...thumbnailKindsForMode("captures")], ["capture", "hit"]);
+  assert.equal(thumbnailKindsForMode("hits"), HIT_ONLY_THUMBNAIL_KINDS, "引用稳定（作 useCallback 依赖不抖动）");
+  assert.equal(thumbnailKindsForMode("captures"), ALL_THUMBNAIL_KINDS);
+  const withFace = captureResultToRow(normalizeFaceCaptureResult({ captureId: "c1", faceImageId: "f1" }));
+  const withFaceAndHit = captureResultToRow(normalizeFaceCaptureResult({ captureId: "c2", faceImageId: "f2", hit: { taskId: "t2", imageAvailable: true } }));
+  assert.deepEqual(planRowThumbnail(withFace, HIT_ONLY_THUMBNAIL_KINDS), { type: "placeholder" }, "只允许 hit 时不请求抓拍缩略图");
+  assert.deepEqual(planRowThumbnail(withFaceAndHit, HIT_ONLY_THUMBNAIL_KINDS), { type: "request", target: { kind: "hit", id: "t2" } }, "有命中时退到命中图");
+  assert.deepEqual(planRowThumbnail(hitResultToRow(hitResult({ captureId: "c9" })), HIT_ONLY_THUMBNAIL_KINDS), { type: "request", target: { kind: "hit", id: "t1" } });
+  assert.deepEqual(planRowThumbnail(withFaceAndHit, ["capture"]), { type: "request", target: { kind: "capture", id: "c2" } });
+  assert.deepEqual(planRowThumbnail(hitResultToRow(hitResult()), ["capture"]), { type: "placeholder" }, "不允许 hit 时命中行也不请求");
+  const mixed = [
+    withFace,
+    hitResultToRow(hitResult({ taskId: "h1" })),
+    withFaceAndHit,
+    hitResultToRow(hitResult({ taskId: "h3", imageAvailable: false })),
+  ];
+  const targets = collectThumbnailTargets(mixed, [0, 1, 2, 3], undefined, thumbnailKindsForMode("hits"));
+  assert.deepEqual(targets, [{ kind: "hit", id: "h1" }, { kind: "hit", id: "t2" }]);
+  assert.equal(targets.every((target) => target.kind === "hit"), true, "命中模式一个 capture 项都不发");
+  assert.deepEqual(
+    collectThumbnailTargets(mixed, [0, 1, 2, 3]),
+    [{ kind: "capture", id: "c1" }, { kind: "hit", id: "h1" }, { kind: "capture", id: "c2" }],
+    "默认（抓拍模式）两种都取",
+  );
+}
+
 // ───────── 标记已读后就地更新缓存里的行 ─────────
 {
   const unread = hitResult();
@@ -424,6 +445,39 @@ assert.deepEqual(buildHitSummaryParams({ storeCode: "", fromUtc: "a", toUtc: "" 
   assert.equal(FACE_HUB_REVIEW_HREF, "/(shell)/face-hub?tab=list&sub=review");
   assert.equal(reviewHref(true), FACE_HUB_REVIEW_HREF);
   assert.equal(reviewHref(false), FACE_HUB_LIST_HREF);
+}
+
+// ───────── 命中详情底部：没有 Review 给只读提示；有 Review 且 canReview 保留「去复核」 ─────────
+{
+  const reviewable = hitResultToRow(hitResult({ canReview: true }));
+  const notReviewable = hitResultToRow(hitResult({ canReview: false }));
+  const reviewer = { canOpenUnwelcome: true, hasReviewPermission: true };
+  const viewer = { canOpenUnwelcome: false, hasReviewPermission: false };
+  assert.equal(HIT_READ_ONLY_HINT_KEY, "capture.detail.readOnlyHint");
+  assert.deepEqual(resolveHitDetailFooter(reviewable, viewer), { kind: "readOnlyHint", hintKey: "capture.detail.readOnlyHint" }, "只读看命中的店员：灰色提示，不给入口");
+  assert.deepEqual(resolveHitDetailFooter(notReviewable, viewer), { kind: "readOnlyHint", hintKey: "capture.detail.readOnlyHint" });
+  assert.deepEqual(
+    resolveHitDetailFooter(reviewable, { canOpenUnwelcome: true, hasReviewPermission: false }),
+    { kind: "readOnlyHint", hintKey: "capture.detail.readOnlyHint" },
+    "能进名单页但没有 Review（名单维护 / 批准）同样只给提示",
+  );
+  assert.deepEqual(resolveHitDetailFooter(reviewable, reviewer), {
+    kind: "review",
+    action: { visible: true, enabled: true, hintKey: null, href: FACE_HUB_REVIEW_HREF },
+  }, "有 Review 且 canReview：保留「去复核」");
+  assert.deepEqual(resolveHitDetailFooter(notReviewable, reviewer), { kind: "none" }, "有 Review 但这条不能复核（已处理 / 自动确认）：什么都不显示");
+}
+
+// ───────── 命中详情的名单参考照片：只有命中流的行 + referenceView ─────────
+{
+  const hitRow = hitResultToRow(hitResult({ taskId: "t7" }));
+  assert.equal(resolveHitReferenceTaskId(hitRow, true), "t7");
+  assert.equal(resolveHitReferenceTaskId(hitRow, false), null, "没有 referenceView（只有 Images.View）：不读参考照片，只显示现场图");
+  const captureWithHit = captureResultToRow(normalizeFaceCaptureResult({ captureId: "c1", hit: { taskId: "t1", imageAvailable: true } }));
+  assert.equal(resolveHitReferenceTaskId(captureWithHit, true), null, "抓拍流的行不读参考照片");
+  assert.equal(resolveHitReferenceTaskId(hitResultToRow(hitResult({ taskId: "" })), true), null, "没有任务编号不读");
+  // 命中图过了保留期，参考照片仍可读（名单条目照片与抓拍保留期无关）
+  assert.equal(resolveHitReferenceTaskId(hitResultToRow(hitResult({ taskId: "t8", imageAvailable: false })), true), "t8");
 }
 
 // ───────── 时间展示 ─────────

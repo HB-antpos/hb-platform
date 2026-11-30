@@ -10,8 +10,9 @@ namespace BlazorApp.Api.Controllers.React;
 
 /// <summary>
 /// 门店人脸比对服务管理端（Web 后台 /system/face-match，设计 13.4、14.5）。
-/// 五个权限互相独立：FaceMatch.Manage（档案 / 同意 / 登记 / 审计）、FaceMatch.Traffic.View（客流统计）、
-/// FaceMatch.Unwelcome.Manage / Approve / Review（名单提交 / 批准 / 复核与看图）。Admin 角色靠角色放行。
+/// 权限互相独立：FaceMatch.Manage（员工同意 / 登记 / 审计）、FaceMatch.Settings.Manage（门店档案）、StoreTraffic.View（客流统计）、
+/// FaceMatch.Unwelcome.Manage / Approve / Review（名单提交 / 批准 / 复核）、Hits.View / Notify（只读看命中 / 收命中通知）。
+/// Admin 角色靠角色放行。
 /// 所有响应都带 no-store；图片只经服务端转发字节（Content-Type 只会是 image/jpeg 或 image/png，nosniff）。
 /// 业务错误统一转成 ApiResponse（errorCode 是 Web 文案映射的契约），消息固定，不含图片、对象键、密钥。
 /// </summary>
@@ -31,15 +32,22 @@ public sealed class FaceMatchController(
 {
     private const int MaxFormFiles = 6;
 
+    /// <summary>
+    /// 已下线的旧客流权限码（2026-11-30 被 StoreTraffic.View 取代，迁移 20261130_SplitFacePermissions.sql 停用）。
+    /// 不再是 Permissions 常量（种子与常量必须一一对应），只在 <see cref="CanViewTrafficAsync"/> 里过渡期兼容，下个版本删除。
+    /// </summary>
+    internal const string RetiredTrafficPermission = "FaceMatch.Traffic.View";
+
     // ---------- 配置 ----------
 
-    /// <summary>功能开关与当前账号的权限标志；只要持有五个权限之一即可读取。</summary>
+    /// <summary>功能开关与当前账号的权限标志；持有任一人脸比对相关权限（含分店客流）即可读取。</summary>
     [HttpGet("config")]
     public async Task<IActionResult> Config(CancellationToken cancellationToken)
     {
         var flags = await ResolveFlagsAsync();
-        if (!flags.Manage && !flags.TrafficView && !flags.UnwelcomeManage && !flags.UnwelcomeApprove && !flags.UnwelcomeReview
-            && !flags.ResultsView)
+        // HitsView 已涵盖 Images.View / Hits.View / Review / Notify。
+        if (!flags.Manage && !flags.SettingsManage && !flags.TrafficView && !flags.UnwelcomeManage && !flags.UnwelcomeApprove
+            && !flags.HitsView)
         {
             return Forbidden();
         }
@@ -47,27 +55,27 @@ public sealed class FaceMatchController(
         return await RunAsync(() => profileService.GetConfigAsync(flags, cancellationToken));
     }
 
-    // ---------- 门店档案 ----------
+    // ---------- 门店档案（FaceMatch.Settings.Manage：2026-11-30 从 FaceMatch.Manage 拆出） ----------
 
     [HttpGet("profiles")]
-    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    [Authorize(Policy = Permissions.FaceMatch.Settings.Manage)]
     public Task<IActionResult> ListProfiles(CancellationToken cancellationToken) =>
         RunAsync(() => profileService.ListAsync(cancellationToken));
 
     [HttpGet("profiles/{storeCode}")]
-    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    [Authorize(Policy = Permissions.FaceMatch.Settings.Manage)]
     public Task<IActionResult> GetProfile(string storeCode, CancellationToken cancellationToken) =>
         RunAsync(() => profileService.GetAsync(storeCode, cancellationToken));
 
     /// <summary>只算闸门、不保存：表单实时提示「哪些项仍阻塞保存」和「哪些合规记录还没补（警告，不阻塞）」。</summary>
     [HttpPost("profiles/{storeCode}/check")]
-    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    [Authorize(Policy = Permissions.FaceMatch.Settings.Manage)]
     public Task<IActionResult> CheckProfile(
         string storeCode, [FromBody] FaceStoreProfileUpdateRequest? request, CancellationToken cancellationToken) =>
         RunAsync(() => profileService.CheckAsync(storeCode, request ?? new(), cancellationToken));
 
     [HttpPut("profiles/{storeCode}")]
-    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    [Authorize(Policy = Permissions.FaceMatch.Settings.Manage)]
     public Task<IActionResult> UpdateProfile(
         string storeCode, [FromBody] FaceStoreProfileUpdateRequest? request, CancellationToken cancellationToken) =>
         RunAsync(() => profileService.UpdateAsync(storeCode, request ?? new(), ResolveActor(), cancellationToken));
@@ -143,18 +151,31 @@ public sealed class FaceMatchController(
 
     // ---------- 客流统计与审计 ----------
 
+    /// <summary>客流统计（只有计数）：StoreTraffic.View；过渡期也接受已下线的旧码（见 <see cref="CanViewTrafficAsync"/>）。</summary>
     [HttpGet("traffic")]
-    [Authorize(Policy = Permissions.FaceMatch.Traffic.View)]
-    public Task<IActionResult> Traffic(
-        [FromQuery] string? store, [FromQuery] string? from, [FromQuery] string? to, CancellationToken cancellationToken) =>
-        RunAsync(() => trafficService.GetTrafficAsync(store ?? string.Empty, from, to, ResolveActor(), cancellationToken));
+    public async Task<IActionResult> Traffic(
+        [FromQuery] string? store, [FromQuery] string? from, [FromQuery] string? to, CancellationToken cancellationToken)
+    {
+        if (!await CanViewTrafficAsync())
+        {
+            return Forbidden();
+        }
+
+        return await RunAsync(() => trafficService.GetTrafficAsync(store ?? string.Empty, from, to, ResolveActor(), cancellationToken));
+    }
 
     /// <summary>移动端客流统计总览：period = day / week / month，anchor 缺省为门店本地今天；一次返回当期与对照期。</summary>
     [HttpGet("traffic/overview")]
-    [Authorize(Policy = Permissions.FaceMatch.Traffic.View)]
-    public Task<IActionResult> TrafficOverview(
-        [FromQuery] string? store, [FromQuery] string? period, [FromQuery] string? anchor, CancellationToken cancellationToken) =>
-        RunAsync(() => trafficService.GetOverviewAsync(store ?? string.Empty, period, anchor, ResolveActor(), cancellationToken));
+    public async Task<IActionResult> TrafficOverview(
+        [FromQuery] string? store, [FromQuery] string? period, [FromQuery] string? anchor, CancellationToken cancellationToken)
+    {
+        if (!await CanViewTrafficAsync())
+        {
+            return Forbidden();
+        }
+
+        return await RunAsync(() => trafficService.GetOverviewAsync(store ?? string.Empty, period, anchor, ResolveActor(), cancellationToken));
+    }
 
     [HttpGet("audit")]
     [Authorize(Policy = Permissions.FaceMatch.Manage)]
@@ -303,15 +324,16 @@ public sealed class FaceMatchController(
         return await RunImageAsync(() => resultService.GetImageAsync(captureId, imageId, ResolveActor(), canView, cancellationToken));
     }
 
-    // ---------- 命中流（「人脸比对」合并入口的「黑名单」视图） ----------
+    // ---------- 命中流（「人脸比对」合并入口的「命中」页签） ----------
     // 以命中任务为主表：Match 模式不留存抓拍、但命中通知照发，所以不能依赖上面的抓拍流，否则会「红色写 3、点进去是空的」。
+    // 权限：Permissions.FaceMatch.Unwelcome.HitViewPermissions 任一（Images.View / Hits.View / Review / Notify），在动作内判定；
+    // 只读看命中的人不必拿到「看所有顾客抓拍」的 Images.View。门店范围仍由服务层按 FaceMatchScope 收口。
 
     /// <summary>
-    /// 命中流列表（权限 FaceCapture.Images.View，门店范围同抓拍流）。hitStatus：all（默认）/ unread / pending / autoConfirmed / confirmed / dismissed，
+    /// 命中流列表（门店范围同抓拍流）。hitStatus：all（默认）/ unread / pending / autoConfirmed / confirmed / dismissed，
     /// 其它值 400；unread 只看<b>当前登录人</b>自己的命中通知。canReview 按 FaceMatch.Unwelcome.Review 单独判定。
     /// </summary>
     [HttpGet("results/hits")]
-    [Authorize(Policy = Permissions.FaceCapture.Images.View)]
     public async Task<IActionResult> ListHits(
         [FromQuery] string? storeCode,
         [FromQuery] string? hitStatus,
@@ -321,6 +343,11 @@ public sealed class FaceMatchController(
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
     {
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
+        {
+            return Forbidden();
+        }
+
         var canReview = await HasAsync(Permissions.FaceMatch.Unwelcome.Review);
         return await RunAsync(() => hitService.ListAsync(
             new FaceHitResultQuery
@@ -339,26 +366,31 @@ public sealed class FaceMatchController(
 
     /// <summary>命中流各状态的数量（total / unread / pending / autoConfirmed / confirmed / dismissed），门店与时间条件同列表。</summary>
     [HttpGet("results/hits/summary")]
-    [Authorize(Policy = Permissions.FaceCapture.Images.View)]
-    public Task<IActionResult> HitSummary(
+    public async Task<IActionResult> HitSummary(
         [FromQuery] string? storeCode,
         [FromQuery] DateTime? fromUtc,
         [FromQuery] DateTime? toUtc,
-        CancellationToken cancellationToken = default) =>
-        RunAsync(() => hitService.GetSummaryAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
+        {
+            return Forbidden();
+        }
+
+        return await RunAsync(() => hitService.GetSummaryAsync(
             new FaceHitResultQuery { StoreCode = storeCode, FromUtc = fromUtc, ToUtc = toUtc },
             ResolveActor(),
             cancellationToken));
+    }
 
     /// <summary>
     /// 把当前登录人那条命中通知标为已读（幂等，只改本人的未读行），返回命中通知类型的剩余未读数。
-    /// 权限在动作内判定：持有 FaceCapture.Images.View 或 FaceMatch.Unwelcome.Review 任一即可（命中通知本来只发给持有 Review 的人，
-    /// 他们不一定有看图权限，所以不能只认看图权限）；都没有返回 403。
+    /// 权限在动作内判定：命中流的查看权限任一即可（命中通知发给持有 Notify 的人，Notify 隐含查看）；都没有返回 403。
     /// </summary>
     [HttpPost("results/hits/{taskId}/read")]
     public async Task<IActionResult> MarkHitRead(string taskId, CancellationToken cancellationToken)
     {
-        if (!await HasAsync(Permissions.FaceCapture.Images.View) && !await HasAsync(Permissions.FaceMatch.Unwelcome.Review))
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
         {
             return Forbidden();
         }
@@ -367,34 +399,77 @@ public sealed class FaceMatchController(
     }
 
     /// <summary>
-    /// 单条命中的详情补充（Web 抓拍详情抽屉用）：名单目标图张数 + 命中通知的收件人展示名与已读状态。
-    /// 权限 FaceCapture.Images.View，门店范围同命中流；任务编号格式不对 / 不存在 / 不在门店范围统一 404。
+    /// 单条命中的详情补充（Web 抓拍详情抽屉 / App 命中详情用）：名单目标图张数 + 命中通知的收件人展示名与已读状态。
+    /// 权限同命中流，门店范围同命中流；任务编号格式不对 / 不存在 / 不在门店范围统一 404。
     /// 不读图、不写审计（只有姓名与已读状态，没有生物识别信息）；响应不含 UserGUID、用户名、邮箱。
-    /// 目标图本身仍走复核页的参考照片接口（需 FaceMatch.Unwelcome.Review，每次查看写审计），本接口只告诉前端有几张。
+    /// 目标图本身走 <see cref="HitReferencePhoto"/>（或复核页的参考照片接口），每次查看写审计，本接口只告诉前端有几张。
     /// </summary>
     [HttpGet("results/hits/{taskId}/detail")]
-    [Authorize(Policy = Permissions.FaceCapture.Images.View)]
-    public Task<IActionResult> HitDetail(string taskId, CancellationToken cancellationToken) =>
-        RunAsync(() => hitService.GetDetailAsync(taskId, ResolveActor(), cancellationToken));
+    public async Task<IActionResult> HitDetail(string taskId, CancellationToken cancellationToken)
+    {
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
+        {
+            return Forbidden();
+        }
+
+        return await RunAsync(() => hitService.GetDetailAsync(taskId, ResolveActor(), cancellationToken));
+    }
 
     /// <summary>
-    /// 命中图原图（服务端转发字节）：权限 FaceCapture.Images.View，复用复核页同一套读取（门店范围校验、对象键只来自数据库、
+    /// 命中图原图（服务端转发字节）：权限同命中流，复用复核页同一套读取（门店范围校验、对象键只来自数据库、
     /// 类型与大小校验、<see cref="FaceMatchAuditActions.TaskViewCapture"/> 每次读取写持久审计，被拒绝的尝试同样记）；图已删除返回同一个「已删除」错误。
+    /// 无权限在动作内判定后直接 403（不进服务层，因而不写看图审计，与原来 [Authorize] 拦截时一致）。
     /// </summary>
     [HttpGet("results/hits/{taskId}/image")]
-    [Authorize(Policy = Permissions.FaceCapture.Images.View)]
-    public Task<IActionResult> HitImage(string taskId, CancellationToken cancellationToken) =>
-        RunImageAsync(() => unwelcomeService.GetTaskImageAsync(taskId, ResolveActor(), cancellationToken));
+    public async Task<IActionResult> HitImage(string taskId, CancellationToken cancellationToken)
+    {
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
+        {
+            return Forbidden();
+        }
+
+        return await RunImageAsync(() => unwelcomeService.GetTaskImageAsync(taskId, ResolveActor(), cancellationToken));
+    }
+
+    /// <summary>
+    /// 命中详情里的名单参考照片原图（index 从 0 起，张数见 detail 的 targetPhotoCount）。
+    /// 权限 <see cref="Permissions.FaceMatch.Unwelcome.ReferenceViewPermissions"/> 任一（Hits.View / Review / Notify）：
+    /// 只读看命中的店员需要对照名单照片才认得出人；只有 Images.View 的人原本就看不到名单照片，保持现状。
+    /// 复用复核页同一套读取：门店范围校验、条目须仍有效、对象键只来自数据库、<see cref="FaceMatchAuditActions.TaskViewReference"/> 每次写审计。
+    /// </summary>
+    [HttpGet("results/hits/{taskId}/reference/{index:int}")]
+    public async Task<IActionResult> HitReferencePhoto(string taskId, int index, CancellationToken cancellationToken)
+    {
+        if (!await HasAnyAsync(Permissions.FaceMatch.Unwelcome.ReferenceViewPermissions))
+        {
+            return Forbidden();
+        }
+
+        return await RunImageAsync(() => unwelcomeService.GetReferencePhotoAsync(taskId, index, ResolveActor(), cancellationToken));
+    }
 
     /// <summary>
     /// 缩略图批量接口：1–30 项，最长边 128 像素的 JPEG（base64）；单项失败不影响整批；<b>一次请求恰好一条审计</b>（capture.thumbnails.view，不逐张记、不含编号）。
     /// 响应带 no-store（控制器级过滤器）；请求体很小，限制 16KB。
+    /// 权限：持 FaceCapture.Images.View 可请求 capture / hit 两种；只有命中查看权限（Hits.View / Review / Notify）的人只能请求 hit，
+    /// 请求里出现 capture 项整批 403（抓拍缩略图是所有经过镜头的人，不在他们的授权范围内）。
     /// </summary>
     [HttpPost("results/thumbnails")]
-    [Authorize(Policy = Permissions.FaceCapture.Images.View)]
     [RequestSizeLimit(16 * 1024)]
-    public Task<IActionResult> Thumbnails([FromBody] FaceThumbnailRequest? request, CancellationToken cancellationToken) =>
-        RunAsync(() => thumbnailService.GetThumbnailsAsync(request ?? new FaceThumbnailRequest(), ResolveActor(), cancellationToken));
+    public async Task<IActionResult> Thumbnails([FromBody] FaceThumbnailRequest? request, CancellationToken cancellationToken)
+    {
+        if (!await HasAsync(Permissions.FaceCapture.Images.View))
+        {
+            var onlyHits = request?.Items?.All(item =>
+                string.Equals(item?.Kind?.Trim(), FaceThumbnailKinds.Hit, StringComparison.Ordinal)) ?? true;
+            if (!onlyHits || !await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions))
+            {
+                return Forbidden();
+            }
+        }
+
+        return await RunAsync(() => thumbnailService.GetThumbnailsAsync(request ?? new FaceThumbnailRequest(), ResolveActor(), cancellationToken));
+    }
 
     /// <summary>误报统计（只有计数与驳回率，没有照片）：Manage / Approve / Review 任一即可。</summary>
     [HttpGet("unwelcome/stats")]
@@ -414,12 +489,36 @@ public sealed class FaceMatchController(
     private async Task<FaceMatchPermissionFlagsDto> ResolveFlagsAsync() => new()
     {
         Manage = await HasAsync(Permissions.FaceMatch.Manage),
-        TrafficView = await HasAsync(Permissions.FaceMatch.Traffic.View),
+        SettingsManage = await HasAsync(Permissions.FaceMatch.Settings.Manage),
+        TrafficView = await CanViewTrafficAsync(),
         UnwelcomeManage = await HasAsync(Permissions.FaceMatch.Unwelcome.Manage),
         UnwelcomeApprove = await HasAsync(Permissions.FaceMatch.Unwelcome.Approve),
         UnwelcomeReview = await HasAsync(Permissions.FaceMatch.Unwelcome.Review),
         ResultsView = await HasAsync(Permissions.FaceCapture.Images.View),
+        HitsView = await HasAnyAsync(Permissions.FaceMatch.Unwelcome.HitViewPermissions),
+        HitsNotify = await HasAsync(Permissions.FaceMatch.Unwelcome.Notify),
+        ReferenceView = await HasAnyAsync(Permissions.FaceMatch.Unwelcome.ReferenceViewPermissions),
     };
+
+    /// <summary>
+    /// 客流统计：新码 StoreTraffic.View；过渡期同时接受已下线的 FaceMatch.Traffic.View
+    /// （迁移已停用该码、生产无人持有，留着只为防止迁移前后的旧会话 / 直授残留突然失去入口，下个版本可删）。
+    /// </summary>
+    private async Task<bool> CanViewTrafficAsync() =>
+        await HasAsync(Permissions.StoreTraffic.View) || await HasAsync(RetiredTrafficPermission);
+
+    private async Task<bool> HasAnyAsync(IEnumerable<string> permissions)
+    {
+        foreach (var permission in permissions)
+        {
+            if (await HasAsync(permission))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private async Task<bool> HasAsync(string permission) =>
         (await authorizationService.AuthorizeAsync(User, null, permission)).Succeeded;

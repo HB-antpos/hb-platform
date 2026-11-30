@@ -11,6 +11,7 @@ import type {
   FaceCaptureResult,
   FaceGateFacet,
   FaceGateReport,
+  FaceHitDetail,
   FaceHitReadAllResult,
   FaceHitResult,
   FaceHitSummary,
@@ -68,10 +69,15 @@ export function normalizeFaceMatchConfig(value: unknown): FaceMatchConfig {
     captureRetentionDays: asNumber(raw.captureRetentionDays),
     permissions: {
       manage: permissions.manage === true,
+      settingsManage: permissions.settingsManage === true,
       trafficView: permissions.trafficView === true,
       unwelcomeManage: permissions.unwelcomeManage === true,
       unwelcomeApprove: permissions.unwelcomeApprove === true,
       unwelcomeReview: permissions.unwelcomeReview === true,
+      // 拆分后新增的三个标志：旧后端没有这些字段时一律 false（不放大授权）。
+      hitsView: permissions.hitsView === true,
+      hitsNotify: permissions.hitsNotify === true,
+      referenceView: permissions.referenceView === true,
     },
   };
 }
@@ -331,6 +337,12 @@ export function normalizeFaceHitSummary(value: unknown): FaceHitSummary {
 export function normalizeFaceHitReadAllResult(value: unknown): FaceHitReadAllResult {
   const raw = asRecord(value);
   return { updated: asCount(raw.updated), unreadCount: asCount(raw.unreadCount) };
+}
+
+/** 命中详情补充信息：只取参考照片张数（收件人展示名等其余字段一律丢弃，App 不显示姓名）。 */
+export function normalizeFaceHitDetail(value: unknown): FaceHitDetail {
+  const raw = asRecord(value);
+  return { taskId: asString(raw.taskId), targetPhotoCount: asCount(raw.targetPhotoCount) };
 }
 
 /** POST /results/hits/{taskId}/read 只返回 { unreadCount }。 */

@@ -39,33 +39,33 @@ assert.equal(isHighPriority(item("a", { priority: 0 })), false);
 assert.equal(NOTIFICATION_TYPE_FACE_UNWELCOME_HIT, "face.unwelcome-hit");
 const hit = { type: "face.unwelcome-hit" };
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewCapture: true, canViewList: true }),
-  { kind: "route", routeName: "face-hub", params: { tab: "capture", filter: "blacklist", hitStatus: "unread" } },
-  "有抓拍权限：进抓拍页签，选中黑名单并只看未读",
+  resolveNotificationTarget(hit, { canViewHits: true, canViewList: true }),
+  { kind: "route", routeName: "face-hub", params: { tab: "hits", hitStatus: "unread" } },
+  "能看命中流：进命中页签并只看未读",
 );
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewCapture: true, canViewList: false }),
-  { kind: "route", routeName: "face-hub", params: { tab: "capture", filter: "blacklist", hitStatus: "unread" } },
-  "只有抓拍权限同样进抓拍页签",
+  resolveNotificationTarget(hit, { canViewHits: true, canViewList: false }),
+  { kind: "route", routeName: "face-hub", params: { tab: "hits", hitStatus: "unread" } },
+  "只有命中页签（只读看命中 / 收通知的店员）同样进命中页签",
 );
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewCapture: false, canViewList: true }),
+  resolveNotificationTarget(hit, { canViewHits: false, canViewList: true }),
   { kind: "route", routeName: "face-hub", params: { tab: "list", sub: "review" } },
-  "没有抓拍权限：进名单页签的命中复核",
+  "没有命中页签（兜底）：进名单页签的命中复核",
 );
-assert.deepEqual(resolveNotificationTarget(hit, { canViewCapture: false, canViewList: false }), { kind: "none" }, "两个页签都打不开的账号不跳转");
+assert.deepEqual(resolveNotificationTarget(hit, { canViewHits: false, canViewList: false }), { kind: "none" }, "两个页签都打不开的账号不跳转");
 for (const type of ["system.test", "face.unwelcome-expiring", "approval.submitted", "", "FACE.UNWELCOME-HIT", "face.unwelcome-hit.v2"]) {
-  assert.deepEqual(resolveNotificationTarget({ type }, { canViewCapture: true, canViewList: true }), { kind: "none" }, `${type || "(空)"} 按未知类型兜底`);
+  assert.deepEqual(resolveNotificationTarget({ type }, { canViewHits: true, canViewList: true }), { kind: "none" }, `${type || "(空)"} 按未知类型兜底`);
 }
 // 跳转参数能被合并页原样解析（页签 / 筛选 / 状态都在白名单内）
 {
-  const target = resolveNotificationTarget(hit, { canViewCapture: true, canViewList: true });
+  const target = resolveNotificationTarget(hit, { canViewHits: true, canViewList: true });
   assert.equal(target.kind, "route");
   if (target.kind === "route") {
     assert.deepEqual(parseFaceHubParams(target.params), target.params);
     assert.deepEqual(buildFaceHubRoute(target.params), {
       pathname: "/(shell)/face-hub",
-      params: { tab: "capture", filter: "blacklist", hitStatus: "unread" },
+      params: { tab: "hits", hitStatus: "unread" },
     });
   }
 }

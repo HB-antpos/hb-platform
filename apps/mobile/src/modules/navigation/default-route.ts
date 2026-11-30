@@ -165,7 +165,7 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   "seasonal-product-insights",
   "device-management",
   "reports",
-  // 客流统计按账号的 FaceMatch.Traffic.View 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
+  // 客流统计按账号的 StoreTraffic.View 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "traffic-stats",
   "user-admin",
   "roles",

@@ -6,8 +6,11 @@
 // 2. 图片只以 base64 data URI 的形式存在于本组件 state 里，不由应用自己写磁盘缓存、不进 react-query、不进日志；
 //    详情关闭 / 卸载 / 应用离开前台（切后台、下拉通知栏、应用切换器）时立即丢弃；
 //    iOS 系统网络层会自行把响应写进缓存目录（即使 no-store），所以读取后另有清理器删除这些文件（缓解，非根治）；
-// 3. 不显示姓名与事件细节；通知发送情况只有人数；服务端没有给出的时间不显示，不编造；
-// 4. 「去复核」只跳转到合并页的名单分区（命中复核），复核本身仍在那里完成；命中流的行只在服务端说 canReview 时才显示这个按钮。
+// 3. 不显示姓名、名单事件类别与细节；通知发送情况只有人数；服务端没有给出的时间不显示，不编造；
+// 4. 「去复核」只跳转到合并页的名单分区（命中复核），复核本身仍在那里完成；命中流的行只在有 Review 且服务端说 canReview 时才显示这个按钮，
+//    没有 Review（只读看命中 / 只收通知的店员）在底部显示灰色只读提示，不给任何处置入口；
+// 5. 命中流的行另读名单参考照片（GET results/hits/{taskId}/reference/0，需 referenceView = Hits.View / Review / Notify 任一）：
+//    先取 detail 的参考照片张数，0 张就不显示；没有 referenceView 只显示现场图。
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, Image, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -17,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
-import { canViewFaceUnwelcome } from "./access";
+import { canViewFaceUnwelcome, canViewHitReference } from "./access";
 import { faceMatchApi } from "./api";
 import {
   buildHitTimeline,
@@ -26,6 +29,8 @@ import {
   describeHitStatusTag,
   formatCaptureFullTime,
   resolveDetailReviewAction,
+  resolveHitDetailFooter,
+  resolveHitReferenceTaskId,
   type CaptureRow,
   type HitTimelineStep,
 } from "./capture-logic";
@@ -65,6 +70,8 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
   // 命中流的行只有命中图可读；命中图已过保留期（imageAvailable=false）时不请求，直接显示「已被清理」。
   const hitTaskId = result.source === "hit" && result.hit?.imageAvailable ? result.hit.taskId : null;
   const hitGone = result.source === "hit" && !hitTaskId;
+  // 名单参考照片：只有命中流的行、账号有 referenceView 才读（只有 Images.View 的人看不到参考照片）。
+  const referenceTaskId = resolveHitReferenceTaskId(result, canViewHitReference(hasPermission));
 
   useEffect(() => {
     // iOS 的系统 HTTP 缓存会把图片响应写进应用缓存目录（即使 no-store），读取后由清理器删掉（局限见 http-cache-scrub.ts）。
@@ -74,6 +81,15 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
         face: captureId && faceImageId ? (signal) => scrubber.wrap(() => faceMatchApi.fetchCaptureImage(captureId, faceImageId, signal)) : null,
         scene: captureId && sceneImageId ? (signal) => scrubber.wrap(() => faceMatchApi.fetchCaptureImage(captureId, sceneImageId, signal)) : null,
         hit: hitTaskId ? (signal) => scrubber.wrap(() => faceMatchApi.fetchHitImage(hitTaskId, signal)) : null,
+        // 先问参考照片张数（结构化数据、不写审计），0 张（条目已撤回 / 过期 / 照片已清空）返回 null：槽位移除、不显示；
+        // 有照片才读第 1 张（每次读取服务端写审计）。
+        reference: referenceTaskId
+          ? async (signal) => {
+              const detail = await faceMatchApi.getHitDetail(referenceTaskId, signal);
+              if (detail.targetPhotoCount <= 0) return null;
+              return scrubber.wrap(() => faceMatchApi.fetchHitReferenceImage(referenceTaskId, 0, signal));
+            }
+          : null,
       },
       onChange: setStates,
     });
@@ -84,7 +100,7 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
       void scrubber.release();
       setStates(new Map());
     };
-  }, [captureId, faceImageId, sceneImageId, hitTaskId]);
+  }, [captureId, faceImageId, sceneImageId, hitTaskId, referenceTaskId]);
 
   // 应用离开前台（含 iOS 的 inactive：下拉通知、应用切换器快照前）就关闭详情，图片随之丢弃。
   useEffect(() => {
@@ -101,15 +117,21 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
   const scoreParts = captureScoreParts(result);
   const { hit } = result;
   const statusTag = hit ? describeHitStatusTag(hit) : null;
-  const reviewAction = resolveDetailReviewAction(result, {
+  const reviewAccess = {
     canOpenUnwelcome: canViewFaceUnwelcome(isAuthenticated, hasPermission, false),
     hasReviewPermission: hasPermission(FACE_MATCH_PERMISSIONS.unwelcomeReview),
-  });
+  };
+  // 底部：命中流的行按 resolveHitDetailFooter（没有 Review 给只读提示）；抓拍流的行沿用原「去复核」判定。
+  const footer = isHitRow ? resolveHitDetailFooter(result, reviewAccess) : { kind: "review" as const, action: resolveDetailReviewAction(result, reviewAccess) };
+  const reviewAction = footer.kind === "review" && footer.action.visible ? footer.action : null;
+  // 参考照片槽位：读取中 / 已读到 / 失败都会在状态里；确认没有参考照片时槽位被移除，页面只显示现场图。
+  const referenceState = referenceTaskId ? states.get("reference") : undefined;
   const timeline = hit ? buildHitTimeline(hit) : [];
   // 命中图已过保留期：不发请求，直接给出「图片已被清理」的状态。
   const hitState = hitGone ? ({ status: "error", kind: "gone" } as const) : states.get("hit");
 
   const goReview = () => {
+    if (!reviewAction) return;
     onClose();
     router.push(reviewAction.href as Href);
   };
@@ -137,7 +159,19 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
         <ScrollView contentContainerStyle={styles.body}>
           <Notice tone="warning" text={t("capture.detail.sensitiveNotice")} icon="shield-lock-outline" />
 
-          {isHitRow ? (
+          {isHitRow && referenceState ? (
+            // 现场图与名单参考照片并排（只有图，不显示姓名与事件细节）。
+            <View style={styles.imageRow}>
+              <View style={styles.pairBox}>
+                <ImageSlot state={hitState} hasId alt={t("capture.detail.hitImage")} isBroken={broken.has("hit")} onBroken={() => markBroken("hit")} onPress={() => setZoomSlot("hit")} />
+                <Text style={styles.pairCaption}>{t("capture.detail.hitImage")}</Text>
+              </View>
+              <View style={styles.pairBox}>
+                <ImageSlot state={referenceState} hasId alt={t("capture.detail.referenceImage")} isBroken={broken.has("reference")} onBroken={() => markBroken("reference")} onPress={() => setZoomSlot("reference")} />
+                <Text style={styles.pairCaption}>{t("capture.detail.referenceImage")}</Text>
+              </View>
+            </View>
+          ) : isHitRow ? (
             <View style={styles.hitImageRow}>
               <ImageSlot state={hitState} hasId alt={t("capture.detail.hitImage")} isBroken={broken.has("hit")} onBroken={() => markBroken("hit")} onPress={() => setZoomSlot("hit")} />
             </View>
@@ -210,12 +244,17 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
           </View>
         </ScrollView>
 
-        {reviewAction.visible ? (
+        {reviewAction ? (
           <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
             {reviewAction.hintKey ? <Text style={styles.muted}>{t(reviewAction.hintKey)}</Text> : null}
             <Button mode="contained" disabled={!reviewAction.enabled} onPress={goReview}>
               {t("capture.detail.goReview")}
             </Button>
+          </View>
+        ) : footer.kind === "readOnlyHint" ? (
+          // 只读看命中 / 只收通知的店员：只给灰色提示，按店内流程通知店长，不提供任何处置入口。
+          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
+            <Text style={styles.muted}>{t(footer.hintKey)}</Text>
           </View>
         ) : null}
 
@@ -228,7 +267,7 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
               state={zoomSlot === "hit" ? hitState : states.get(zoomSlot)}
               hasId
               isBroken={broken.has(zoomSlot)}
-              alt={zoomSlot === "face" ? t("capture.detail.faceImage") : zoomSlot === "hit" ? t("capture.detail.hitImage") : t("capture.detail.sceneImage")}
+              alt={t(ZOOM_ALT_KEYS[zoomSlot])}
               onBroken={() => markBroken(zoomSlot)}
               onPress={() => setZoomSlot(null)}
             />
@@ -238,6 +277,14 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
     </Modal>
   );
 }
+
+/** 放大查看时各槽位的图片说明文案键。 */
+const ZOOM_ALT_KEYS = {
+  face: "capture.detail.faceImage",
+  scene: "capture.detail.sceneImage",
+  hit: "capture.detail.hitImage",
+  reference: "capture.detail.referenceImage",
+} as const satisfies Record<CaptureImageSlot, string>;
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -326,6 +373,9 @@ const styles = StyleSheet.create({
   hitImageRow: { height: 220, borderRadius: HB_RADIUS.control, overflow: "hidden", backgroundColor: HB_COLORS.surfaceMuted },
   faceBox: { width: 135, borderRadius: HB_RADIUS.control, overflow: "hidden", backgroundColor: HB_COLORS.surfaceMuted },
   sceneBox: { flex: 1, borderRadius: HB_RADIUS.control, overflow: "hidden", backgroundColor: HB_COLORS.surfaceMuted },
+  // 现场图 / 参考照片并排：各占一半，下方小字说明是哪一张。
+  pairBox: { flex: 1, borderRadius: HB_RADIUS.control, overflow: "hidden", backgroundColor: HB_COLORS.surfaceMuted },
+  pairCaption: { paddingVertical: 4, fontSize: 12, textAlign: "center", color: HB_COLORS.textSecondary, backgroundColor: HB_COLORS.white },
   imageFill: { flex: 1, width: "100%" },
   imageLarge: { flex: 1, width: "100%" },
   image: { width: "100%", height: "100%" },

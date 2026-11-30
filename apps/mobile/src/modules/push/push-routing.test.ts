@@ -10,9 +10,9 @@ import {
 } from "./push-routing";
 
 const INBOX = { kind: "notifications" } as const;
-const HIT_PARAMS = { tab: "capture", filter: "blacklist", hitStatus: "unread", sub: "review" } as const;
+const HIT_PARAMS = { tab: "hits", hitStatus: "unread", sub: "review" } as const;
 
-// 疑似命中 → 「抓拍」页签 · 黑名单 · 未读命中（没有抓拍权限时退回「名单」页签 · 命中复核）
+// 疑似命中 → 「命中」页签 · 未读命中（推送只发给持 Notify 的人，一定有命中页签；万一没有，退回「名单」页签 · 命中复核）
 assert.deepEqual(resolvePushTarget("face.unwelcome-hit", { notificationId: "n1", type: "face.unwelcome-hit" }), {
   kind: "face-hub",
   params: HIT_PARAMS,
@@ -56,9 +56,9 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
     assert.equal(route.pathname, "/(shell)/face-hub");
     assert.deepEqual(route.params, HIT_PARAMS);
     assert.deepEqual(parseFaceHubParams(route.params), target.params);
-    // 没有「抓拍」页签权限时，合并页的既有逻辑退回第一个可见页签（这里不重复做权限判断）
-    assert.equal(resolveFaceHubActiveTab(["capture"], target.params.tab), "capture");
-    assert.equal(resolveFaceHubActiveTab(["capture", "list"], target.params.tab), "capture");
+    // 没有「命中」页签权限时，合并页的既有逻辑退回第一个可见页签（这里不重复做权限判断）
+    assert.equal(resolveFaceHubActiveTab(["hits"], target.params.tab), "hits");
+    assert.equal(resolveFaceHubActiveTab(["hits", "capture", "list"], target.params.tab), "hits");
     assert.equal(resolveFaceHubActiveTab(["list"], target.params.tab), "list");
     assert.equal(resolveFaceHubActiveTab([], target.params.tab), null);
   }
@@ -70,13 +70,13 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
   assert.equal(pushTarget.kind, "face-hub");
   if (pushTarget.kind === "face-hub") {
     const combos = [
-      { canViewCapture: true, canViewList: true },
-      { canViewCapture: true, canViewList: false },
-      { canViewCapture: false, canViewList: true },
+      { canViewHits: true, canViewList: true },
+      { canViewHits: true, canViewList: false },
+      { canViewHits: false, canViewList: true },
     ];
     for (const access of combos) {
       const visibleTabs: FaceHubTabKey[] = [];
-      if (access.canViewCapture) visibleTabs.push("capture");
+      if (access.canViewHits) visibleTabs.push("hits");
       if (access.canViewList) visibleTabs.push("list");
       const inboxTarget = resolveNotificationTarget({ type: "face.unwelcome-hit" }, access);
       assert.equal(inboxTarget.kind, "route");
@@ -84,8 +84,7 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
       const label = JSON.stringify(access);
       const pushTab = resolveFaceHubActiveTab(visibleTabs, pushTarget.params.tab);
       assert.equal(pushTab, inboxTarget.params.tab, `${label}：推送与收件箱落在同一个一级页签`);
-      if (pushTab === "capture") {
-        assert.equal(pushTarget.params.filter, inboxTarget.params.filter, `${label}：同一个筛选`);
+      if (pushTab === "hits") {
         assert.equal(pushTarget.params.hitStatus, inboxTarget.params.hitStatus, `${label}：同一个命中状态`);
       } else {
         assert.equal(pushTarget.params.sub, inboxTarget.params.sub, `${label}：名单页签里同一个二级分段`);
