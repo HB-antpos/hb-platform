@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Button, Text, TextInput } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { PERMISSIONS } from "@/shared/utils/access";
 import type { DraftIssue } from "./logic";
 import { parseDecimal } from "./logic";
+import type { FieldFlushRegistry } from "./field-flush";
 import type { PricingIssue } from "./pricing-intervals";
 
 export const PRICING_COLORS = {
@@ -83,10 +84,14 @@ export function useApiErrorText() {
   );
 }
 
+/** 所在面板的草稿登记表（见 field-flush.ts）；面板「完成」/ 关闭前用它提交还没失焦的输入。 */
+export const FieldFlushContext = createContext<FieldFlushRegistry | null>(null);
+
 /**
  * 数字输入框：输入过程中只保存草稿、不校验，失焦或按键盘「完成」才提交。
  * 与 Web 的 NumberField 同一个理由：每敲一个字符就校验，会把「想输 20、敲到 2 时小于下限」这类中间状态拒掉，输入像被锁死。
  * onCommit 返回 false（校验不通过）时还原为原值，错误由外层显示。
+ * 放在 FieldFlushContext 里时会登记自己，面板关闭前即使没失焦也能把草稿提交上去。
  */
 export function CommitNumberField({
   value,
@@ -112,14 +117,20 @@ export function CommitNumberField({
     draftRef.current = next;
     setDraftState(next);
   };
-  const commit = () => {
+  /** 返回 false 表示有草稿但校验不通过；没有草稿、无法识别（还原原值）或提交成功都返回 true。 */
+  const commit = (): boolean => {
     const text = draftRef.current;
     setDraft(null);
-    if (text === null) return;
+    if (text === null) return true;
     const parsed = parseDecimal(text);
-    if (Number.isNaN(parsed) || Math.abs(parsed - value) < 1e-9) return;
-    onCommit(parsed);
+    if (Number.isNaN(parsed) || Math.abs(parsed - value) < 1e-9) return true;
+    return onCommit(parsed);
   };
+  // 登记表里放的是「调用最新 commit」的包装：commit 闭包里的 value / onCommit 每次渲染都会变。
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const flushRegistry = useContext(FieldFlushContext);
+  useEffect(() => flushRegistry?.register(() => commitRef.current()), [flushRegistry]);
   return (
     <TextInput
       mode="outlined"
