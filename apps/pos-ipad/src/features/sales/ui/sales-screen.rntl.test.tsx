@@ -1486,6 +1486,41 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("应收大字按应收列宽挑字号，不用 adjustsFontSizeToFit；列很窄时降到最小档，变宽后恢复 34 号", async () => {
+    setWindowSize(1440, 900);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot(1_000)));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const amount = () => screen.getByTestId("sales-summary-total-amount");
+    expect(amount()).toHaveTextContent(formatAud(1_000, "zh"));
+    // 安卓 RN 0.81 的 adjustsFontSizeToFit 会缩过头且不回弹（12-01 安卓平板 AU$10.00 缩成小字），这里不能再用。
+    expect(amount().props.adjustsFontSizeToFit).toBeUndefined();
+    expect(amount().props.numberOfLines).toBe(1);
+    // 列宽量出来之前用最大档。
+    expect(flattenedStyle(amount()).fontSize).toBe(34);
+
+    const layoutTotal = async (width: number) => {
+      await fireEvent(screen.getByTestId("sales-summary-total"), "layout", {
+        nativeEvent: { layout: { height: 60, width, x: 0, y: 0 } },
+      });
+    };
+    await layoutTotal(60);
+    expect(flattenedStyle(amount()).fontSize).toBe(18);
+    // 列再变宽时字号跟着回到 34，不会停在缩小后的字号上。
+    await layoutTotal(400);
+    expect(flattenedStyle(amount()).fontSize).toBe(34);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("横屏主工作区为双栏：购物车在左、下方是应收与收款按钮的结算条，右栏是录入、编辑与快捷折扣", async () => {
     const resolveCartProductImage = jest.fn(
       async (_input: { productCode: string; lookupCode: string }) =>
