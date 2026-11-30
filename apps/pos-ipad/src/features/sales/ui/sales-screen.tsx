@@ -27,6 +27,7 @@ import {
   type TextInput as NativeTextInput,
 } from "react-native";
 
+import { pickCheckoutTotalFontSize } from "./checkout-total-font";
 import {
   drawerWarningCopyKey,
   resolveSalesLocale,
@@ -412,6 +413,10 @@ export function SalesScreen({
   // 键盘区实际高度（onLayout 量出）；量出之前各行按 flex 均分。
   const [keypadHeight, setKeypadHeight] = useState<number | null>(null);
   const [keypadWidth, setKeypadWidth] = useState<number | null>(null);
+  // 结算条「应收」列宽（onLayout 量出），用来给应收大字挑字号；不靠 adjustsFontSizeToFit（安卓会缩过头且不回弹）。
+  const [checkoutTotalWidth, setCheckoutTotalWidth] = useState<number | null>(
+    null,
+  );
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   // 横屏宽度够（安卓平板、iPad Air / 10 代 / Pro / 13 寸）用三栏：购物车 | 键盘 | 功能键；
   // 更窄的窗口（iPad mini、10.2 寸 iPad、分屏）保持原来的两栏 + 导航栏。
@@ -1803,6 +1808,10 @@ export function SalesScreen({
   const checkoutAccessibilityLabel = checkoutAmountOnNewLine
     ? `${checkoutActionLabel} · ${checkoutAmountLabel}`
     : null;
+  const checkoutTotalFontSize = pickCheckoutTotalFontSize(
+    checkoutAmountLabel,
+    checkoutTotalWidth,
+  );
 
   return (
     <PosScreenFrame
@@ -2034,15 +2043,27 @@ export function SalesScreen({
                   </View>
                 </>
               )}
-              <View style={styles.checkoutTotal}>
+              <View
+                onLayout={(event) => {
+                  // 应收列是 flex:1 分到的剩余宽度，不随金额字号变化，量一次不会来回抖。
+                  const width = Math.floor(event.nativeEvent.layout.width);
+                  setCheckoutTotalWidth((current) =>
+                    current === width ? current : width,
+                  );
+                }}
+                style={styles.checkoutTotal}
+                testID="sales-summary-total"
+              >
                 <Text style={styles.checkoutCellLabel}>{t("summary.total")}</Text>
                 <Text
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.6}
                   numberOfLines={1}
-                  style={styles.checkoutTotalAmount}
+                  style={[
+                    styles.checkoutTotalAmount,
+                    { fontSize: checkoutTotalFontSize },
+                  ]}
+                  testID="sales-summary-total-amount"
                 >
-                  {formatAud(state.cart.actualAmount.cents, locale)}
+                  {checkoutAmountLabel}
                 </Text>
               </View>
             </View>
@@ -5011,6 +5032,7 @@ const styles = createPosStyles((colors) => ({
   },
   checkoutTotalAmount: {
     color: colors.ink,
+    // 默认 34；实际字号由 pickCheckoutTotalFontSize 按列宽覆盖（letterSpacing 与 checkout-total-font.ts 同步）。
     fontSize: 34,
     fontVariant: ["tabular-nums"],
     fontWeight: "900",
