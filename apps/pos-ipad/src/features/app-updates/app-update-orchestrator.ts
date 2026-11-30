@@ -49,6 +49,19 @@ export type AppUpdateActionResult =
   | Readonly<{ action: "open-app-store"; url: string }>
   | Readonly<{ action: "ota"; result: ExpoOtaUpdateApplyResult }>;
 
+/**
+ * 安卓平板 OTA 后台下载状态。高频进度走这条独立通道，不触发门禁与展示重算。
+ * percent 为 null 表示进度未知（原生还没上报），界面保持不确定状态，不伪造百分比。
+ */
+export type AppUpdateBackgroundDownload =
+  | Readonly<{ state: "idle" }>
+  | Readonly<{ state: "downloading"; key: string; percent: number | null }>
+  | Readonly<{ state: "failed"; key: string }>;
+
+const IDLE_BACKGROUND_DOWNLOAD: AppUpdateBackgroundDownload = Object.freeze({
+  state: "idle",
+});
+
 /** 「立即重启」的结果；成功时进程会被替换，Promise 不再返回。 */
 export type AppUpdateRestartActionResult = Readonly<{
   action: "blocked";
@@ -108,10 +121,22 @@ export type AppUpdateOrchestratorOptions = Readonly<{
     isAvailable(): boolean;
     reload(): Promise<void>;
   }>;
+  /**
+   * 安卓平板专用：发现 OTA 就在后台自动下载。下载不进更新租约、不封新交易、也不要求当前无交易，
+   * 只有「立即重启」才在租约里核验交易安全。下载完成后即使不重启，下次冷启动也会生效。
+   * 不传 = iPad 现有行为：店员点「安装更新」才在租约内、确认无交易后下载。
+   */
+  backgroundDownload?: Readonly<{
+    /** 订阅原生下载进度（0–1）；返回取消订阅。不传则界面只显示不确定状态。 */
+    subscribeProgress?(listener: (fraction: number) => void): () => void;
+  }>;
 }>;
 
 type GateListener = (gate: NewTransactionGate) => void;
 type PresentationListener = (presentation: AppUpdatePresentation) => void;
+type BackgroundDownloadListener = (
+  download: AppUpdateBackgroundDownload,
+) => void;
 
 /**
  * 原生与 OTA 各自刷新、缓存和失败回退；这里只合并交易准入与用户展示优先级。
@@ -126,9 +151,14 @@ export class AppUpdateOrchestrator {
   private downloadedOtaKey: string | null = null;
   private safetyInFlight: Promise<AppUpdatePresentation> | null = null;
   private refreshInFlight: Promise<AppUpdatePresentation> | null = null;
+  private backgroundDownload: AppUpdateBackgroundDownload =
+    IDLE_BACKGROUND_DOWNLOAD;
+  private backgroundDownloadInFlight: Promise<void> | null = null;
   private readonly gateListeners = new Set<GateListener>();
   private readonly presentationListeners =
     new Set<PresentationListener>();
+  private readonly backgroundDownloadListeners =
+    new Set<BackgroundDownloadListener>();
   private readonly unsubscribeNative: () => void;
   private readonly unsubscribeOta: () => void;
   private readonly unsubscribeTransition: () => void;
@@ -229,6 +259,40 @@ export class AppUpdateOrchestrator {
     return () => {
       this.presentationListeners.delete(listener);
     };
+  }
+
+  /** 是否启用了安卓平板的 OTA 后台下载（iPad 恒为 false，界面据此决定是否显示顶栏更新胶囊）。 */
+  public isBackgroundDownloadEnabled(): boolean {
+    return this.options.backgroundDownload !== undefined;
+  }
+
+  public getBackgroundDownload(): AppUpdateBackgroundDownload {
+    return this.backgroundDownload;
+  }
+
+  public subscribeBackgroundDownload(
+    listener: BackgroundDownloadListener,
+  ): () => void {
+    this.backgroundDownloadListeners.add(listener);
+    this.notifyBackgroundDownload(listener);
+    return () => {
+      this.backgroundDownloadListeners.delete(listener);
+    };
+  }
+
+  /** 顶栏「更新失败 · 重试」：只重试当前目标；成功、进行中或目标已变时什么都不做。 */
+  public retryBackgroundDownload(): void {
+    if (this.backgroundDownload.state !== "failed") return;
+    this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
+    this.startBackgroundDownloadIfNeeded();
+  }
+
+  /**
+   * 只读一次交易安全判定（不进租约、不改任何状态），供界面决定「交易结束后再弹提示卡」。
+   * 读失败按不安全处理。
+   */
+  public readApplySafety(): Promise<AppUpdateRestartDecision> {
+    return this.readSafetyDecision();
   }
 
   public refreshOnStartup(): Promise<AppUpdatePresentation> {
@@ -408,6 +472,7 @@ export class AppUpdateOrchestrator {
     this.unsubscribeTransition();
     this.gateListeners.clear();
     this.presentationListeners.clear();
+    this.backgroundDownloadListeners.clear();
   }
 
   private refresh(
@@ -438,6 +503,8 @@ export class AppUpdateOrchestrator {
           : this.options.ota.refreshOnNetworkAvailable();
     await Promise.all([nativeRefresh, otaRefresh]);
     this.recompute();
+    // 安卓后台下载失败后，启动 / 回到前台 / 网络恢复时自动再试一次当前目标。
+    this.retryBackgroundDownload();
     if (this.presentation.requirement === "required") {
       return this.refreshSafety();
     }
@@ -520,6 +587,123 @@ export class AppUpdateOrchestrator {
     for (const listener of this.gateListeners) this.notifyGate(listener);
     for (const listener of this.presentationListeners) {
       this.notifyPresentation(listener);
+    }
+    this.startBackgroundDownloadIfNeeded();
+  }
+
+  /**
+   * 安卓平板：当前选中的是尚未下载的 OTA 时，在后台下载它。
+   * 同一时刻只跑一个下载；跑完后再看一次当前选择（期间后台改投了新目标就接着下新的）。
+   * 刻意不进更新租约：租约会把新交易门禁关掉，下载期间必须能照常收银。
+   */
+  private startBackgroundDownloadIfNeeded(): void {
+    if (!this.options.backgroundDownload) return;
+    const selected = this.presentation;
+    const current = this.backgroundDownload;
+    if (current.state === "failed" && current.key !== selected.key) {
+      // 失败的是旧目标（已改投或已撤回）：不再显示「更新失败」。
+      this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
+    }
+    if (this.backgroundDownloadInFlight) return;
+    if (selected.kind !== "ota" || selected.phase === "restart-pending") {
+      return;
+    }
+    if (
+      this.backgroundDownload.state === "failed" &&
+      this.backgroundDownload.key === selected.key
+    ) {
+      // 失败后不自动连环重试，等店员点「重试」或下一次启动 / 前台 / 联网刷新。
+      return;
+    }
+    const policy = this.options.ota.getPolicy();
+    if (!policy || policy.state === "none") return;
+    const operation = this.runBackgroundDownload(selected.key, policy).finally(
+      () => {
+        if (this.backgroundDownloadInFlight === operation) {
+          this.backgroundDownloadInFlight = null;
+        }
+        this.startBackgroundDownloadIfNeeded();
+      },
+    );
+    this.backgroundDownloadInFlight = operation;
+  }
+
+  private async runBackgroundDownload(
+    key: string,
+    policy: PosIpadOtaUpdatePolicy,
+  ): Promise<void> {
+    this.setBackgroundDownload(
+      Object.freeze({ state: "downloading", key, percent: null }),
+    );
+    let lastPercent = -1;
+    let unsubscribe: () => void = () => undefined;
+    try {
+      unsubscribe =
+        this.options.backgroundDownload?.subscribeProgress?.((fraction) => {
+          if (!Number.isFinite(fraction)) return;
+          const percent = Math.min(
+            100,
+            Math.max(0, Math.floor(fraction * 100)),
+          );
+          // 只在整数百分比前进时推送，一次下载最多约 101 次界面更新。
+          if (percent <= lastPercent) return;
+          const download = this.backgroundDownload;
+          if (download.state !== "downloading" || download.key !== key) return;
+          lastPercent = percent;
+          this.setBackgroundDownload(
+            Object.freeze({ state: "downloading", key, percent }),
+          );
+        }) ?? (() => undefined);
+    } catch {
+      // 进度订阅失败只影响展示，下载照常进行。
+    }
+    let result: ExpoOtaUpdateApplyResult | null = null;
+    try {
+      result = await this.options.ota.apply(policy, () =>
+        // fetch 前最后确认：仍是同一目标才下载；不核验交易安全（下载不打断收银）。
+        this.presentation.key === key &&
+        sameOtaPolicy(this.options.ota.getPolicy(), policy)
+          ? true
+          : "selection-changed",
+      );
+    } catch {
+      result = null;
+    } finally {
+      try {
+        unsubscribe();
+      } catch {
+        // 取消订阅失败只会多收几次无人处理的进度事件。
+      }
+    }
+    if (result?.state === "downloaded") {
+      this.downloadedOtaKey = key;
+      this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
+      this.recompute();
+      return;
+    }
+    if (result?.state === "rejected" && result.reason === "selection-changed") {
+      // 目标在下载前变了：不算失败，finally 里会按新目标重新开始。
+      this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
+      return;
+    }
+    this.setBackgroundDownload(Object.freeze({ state: "failed", key }));
+  }
+
+  private setBackgroundDownload(next: AppUpdateBackgroundDownload): void {
+    if (sameBackgroundDownload(this.backgroundDownload, next)) return;
+    this.backgroundDownload = next;
+    for (const listener of this.backgroundDownloadListeners) {
+      this.notifyBackgroundDownload(listener);
+    }
+  }
+
+  private notifyBackgroundDownload(
+    listener: BackgroundDownloadListener,
+  ): void {
+    try {
+      listener(this.backgroundDownload);
+    } catch {
+      // 顶栏胶囊订阅故障不能影响下载或交易准入。
     }
   }
 
@@ -667,6 +851,19 @@ function sameGate(left: NewTransactionGate, right: NewTransactionGate): boolean 
     left.canStartNewTransaction === right.canStartNewTransaction &&
     left.canContinueRecovery === right.canContinueRecovery
   );
+}
+
+function sameBackgroundDownload(
+  left: AppUpdateBackgroundDownload,
+  right: AppUpdateBackgroundDownload,
+): boolean {
+  if (left.state !== right.state) return false;
+  if (left.state === "idle" || right.state === "idle") return true;
+  if (left.key !== right.key) return false;
+  if (left.state === "downloading" && right.state === "downloading") {
+    return left.percent === right.percent;
+  }
+  return true;
 }
 
 function sameOtaPolicy(

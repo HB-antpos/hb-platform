@@ -17,6 +17,7 @@ import {
   createAppUpdateRecoveryRuntimeSnapshot,
 } from "../../features/app-updates/app-update-recovery-contract";
 import { createExpoOtaChannelBindingStore } from "../../features/app-updates/expo-ota-channel-binding";
+import { createExpoOtaDownloadProgressSubscriber } from "../../features/app-updates/expo-ota-download-progress";
 import { ExpoOtaUpdatePort } from "../../features/app-updates/expo-ota-update-port";
 import { HbposPosIpadOtaUpdateApi } from "../../features/app-updates/hbpos-pos-ipad-ota-update-api";
 import { HbposPosIpadUpdateApi } from "../../features/app-updates/hbpos-pos-ipad-update-api";
@@ -837,6 +838,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     });
     const appUpdateTransition =
       new UpdateTransitionLeaseCoordinator();
+    // 安卓平板：OTA 发现即后台下载、顶栏显示进度，下完给「立即重启」。iPad 一律维持原流程。
+    const isAndroidTablet = HBPOS_DEVICE_SYSTEM === "AndroidTablet";
     const appUpdates = new AppUpdateOrchestrator({
       installedVersion: appVersion,
       native: nativeAppUpdates,
@@ -845,11 +848,23 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       appStore: {
         open: (url) => Linking.openURL(url),
       },
-      // 只有带 reload 修复补丁的原生包（build ≥ 23）才提供「立即重启」，旧包仍提示上滑重开。
+      // iPad：只有带 reload 修复补丁的原生包（build ≥ 23）才提供「立即重启」，旧包仍提示上滑重开。
+      // 安卓：iPad 闪退的根源是 iOS 版 SharedObjectRegistry 拆运行时后异步析构，
+      // 安卓 expo-modules-core 没有这条异步清理路径，所以直接提供；reload 失败时界面仍提示手动重开。
       restart: {
-        isAvailable: () => Updates.isEnabled && hasSafeRuntimeReload(),
+        isAvailable: () =>
+          Updates.isEnabled && (isAndroidTablet || hasSafeRuntimeReload()),
         reload: () => Updates.reloadAsync(),
       },
+      ...(isAndroidTablet
+        ? {
+            backgroundDownload: {
+              subscribeProgress: createExpoOtaDownloadProgressSubscriber(
+                Updates,
+              ),
+            },
+          }
+        : {}),
       safety: {
         getSafetySnapshot: () => {
           if (!appUpdateSafety) {

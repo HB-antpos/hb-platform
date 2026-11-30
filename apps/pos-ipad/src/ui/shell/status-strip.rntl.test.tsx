@@ -65,6 +65,11 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.sync.checking": "Checking",
       "status.sync.pending": "0 pending",
       "status.sync.unavailable": "Unavailable",
+      "status.appUpdate": "App update",
+      "status.appUpdate.downloading": "Updating",
+      "status.appUpdate.downloadingPercent": "Updating {{percent}}%",
+      "status.appUpdate.ready": "Update ready",
+      "status.appUpdate.failed": "Retry update",
     },
     zh: {
       "status.languageSwitchHint": "将所有界面文字显示为英文。",
@@ -91,6 +96,11 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.sync.checking": "检查中",
       "status.sync.pending": "0 笔待处理",
       "status.sync.unavailable": "不可用",
+      "status.appUpdate": "应用更新",
+      "status.appUpdate.downloading": "下载更新",
+      "status.appUpdate.downloadingPercent": "下载更新 {{percent}}%",
+      "status.appUpdate.ready": "新版已就绪",
+      "status.appUpdate.failed": "更新失败 · 重试",
     },
   };
 
@@ -521,6 +531,58 @@ test("蓝牙枪休眠时顶栏胶囊可点，点一下即重连；已连接时�
   expect(screen.getByText("已连接 80%")).toBeTruthy();
 });
 
+test("更新胶囊：store 为空时不出现；下载中显示百分比与进度条且不可点；已就绪 / 失败可点", async () => {
+  const screen = await render(<PosStatusStrip language="zh" />);
+  expect(screen.queryByTestId("status-strip-app-update")).toBeNull();
+
+  await act(async () => {
+    usePosShellStore
+      .getState()
+      .setAppUpdate({ state: "downloading", percent: null }, null);
+  });
+  expect(screen.getByText("下载更新")).toBeTruthy();
+  expect(screen.queryByTestId("status-strip-app-update-fill")).toBeNull();
+
+  await act(async () => {
+    usePosShellStore
+      .getState()
+      .setAppUpdate({ state: "downloading", percent: 42 }, null);
+  });
+  const chip = screen.getByTestId("status-strip-app-update");
+  expect(chip.props.accessibilityValue).toEqual({ min: 0, max: 100, now: 42 });
+  expect(screen.getByText("下载更新 42%")).toBeTruthy();
+  expect(
+    StyleSheet.flatten(
+      screen.getByTestId("status-strip-app-update-fill").props.style,
+    ).width,
+  ).toBe("42%");
+
+  const open = jest.fn();
+  await act(async () => {
+    usePosShellStore.getState().setAppUpdate({ state: "ready" }, open);
+  });
+  expect(screen.getByText("新版已就绪")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("status-strip-app-update"));
+  });
+  expect(open).toHaveBeenCalledTimes(1);
+
+  const retry = jest.fn();
+  await act(async () => {
+    usePosShellStore.getState().setAppUpdate({ state: "failed" }, retry);
+  });
+  expect(screen.getByText("更新失败 · 重试")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("status-strip-app-update"));
+  });
+  expect(retry).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    usePosShellStore.getState().setAppUpdate(null, null);
+  });
+  expect(screen.queryByTestId("status-strip-app-update")).toBeNull();
+});
+
 test("没有注册重连入口时，休眠状态也只显示、不可点", async () => {
   usePosShellStore
     .getState()
@@ -631,6 +693,7 @@ test("英文状态文案保持简短，避免 iPad 横屏顶栏放不下", () =>
     "status.peripheral.",
     "status.scanner.",
     "status.bleScanner.",
+    "status.appUpdate.",
   ];
   const NON_STRIP_KEYS = new Set([
     // 下面这些是提示条 / 无障碍文案，不显示在顶栏胶囊里。
@@ -639,6 +702,8 @@ test("英文状态文案保持简短，避免 iPad 横屏顶栏放不下", () =>
     "status.bleScanner.reconnectHint",
     "status.bleScanner.pairLabel",
     "status.bleScanner.pairHint",
+    "status.appUpdate.readyHint",
+    "status.appUpdate.failedHint",
   ]);
   const tooLong = Object.entries(en as Record<string, string>)
     .filter(
@@ -646,7 +711,13 @@ test("英文状态文案保持简短，避免 iPad 横屏顶栏放不下", () =>
         STATUS_VALUE_PREFIXES.some((prefix) => key.startsWith(prefix)) &&
         !NON_STRIP_KEYS.has(key),
     )
-    .map(([key, value]) => [key, value.replace("{{count}}", "99")] as const)
+    .map(
+      ([key, value]) =>
+        [
+          key,
+          value.replace("{{count}}", "99").replace("{{percent}}", "100"),
+        ] as const,
+    )
     .filter(([, value]) => value.length > 13);
 
   expect(tooLong).toEqual([]);
