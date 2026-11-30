@@ -8,6 +8,8 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -472,12 +474,15 @@ export function AttendanceQrRailTile({
   language,
   onPress,
   state,
+  style,
 }: Readonly<{
   active: boolean;
   disabled?: boolean;
   language?: string;
   onPress(): void;
   state: AttendanceQrState;
+  /** 放进宽屏收银页最右栏的功能键网格时，由收银页覆盖尺寸（不再按侧栏预留的最小高度）。 */
+  style?: StyleProp<ViewStyle>;
 }>) {
   usePosThemeVersion();
   const t = useAttendanceQrCopy(language);
@@ -494,6 +499,7 @@ export function AttendanceQrRailTile({
       sound="navigate"
       style={({ pressed }) => [
         styles.railTile,
+        style,
         active && styles.railTileActive,
         pressed && !disabled && styles.railTilePressed,
       ]}

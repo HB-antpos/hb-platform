@@ -84,7 +84,7 @@ export type PosAppRailProps = Readonly<{
  * 侧栏高度 = 窗口高度 − 上下安全区 − 顶栏；用窗口尺寸而不是 onLayout，
  * 是因为每个页面各自渲染侧栏，onLayout 会让每次换页先显示 5 个再跳成 6 个。
  */
-function usePinnedCapacity(): number {
+export function usePinnedCapacity(): number {
   const { height } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext);
   const railHeight =
@@ -259,10 +259,15 @@ function RailTile({
   );
 }
 
-type PosMorePanelProps = Readonly<{
+export type PosMorePanelProps = Readonly<{
   active: PosActiveDestination;
   /** 侧栏能固定几个，固定到上限时提示先取消一个。 */
   capacity: number;
+  /**
+   * 面板右边缘离屏幕右边多远：默认让出导航栏宽度，贴着导航栏展开；
+   * 宽屏三栏收银页不显示导航栏、从最右栏的「更多」打开时传 0，贴屏幕右边。
+   */
+  edgeOffset?: number;
   language: string;
   model: PosNavModel;
   onClose(): void;
@@ -270,9 +275,10 @@ type PosMorePanelProps = Readonly<{
 }>;
 
 /** 「全部功能」面板：所有入口按用途分组一屏展开，并在这里固定常用项、换语言和主题。 */
-function PosMorePanel({
+export function PosMorePanel({
   active,
   capacity,
+  edgeOffset = POS_RAIL_WIDTH,
   language,
   model,
   onClose,
@@ -329,6 +335,7 @@ function PosMorePanel({
           style={[
             styles.sheet,
             {
+              marginRight: edgeOffset,
               marginTop: topInset + POS_TOP_BAR_HEIGHT,
               paddingBottom: 18 + bottomInset,
             },
@@ -683,8 +690,9 @@ const styles = createPosStyles((colors) => ({
   },
   rail: {
     backgroundColor: colors.surface,
-    borderRightColor: colors.border,
-    borderRightWidth: 1,
+    // 导航栏在屏幕右侧，分隔线画在左边。
+    borderLeftColor: colors.border,
+    borderLeftWidth: 1,
     gap: POS_RAIL_METRICS.gap,
     paddingHorizontal: 8,
     paddingVertical: POS_RAIL_METRICS.paddingVertical,
@@ -703,10 +711,12 @@ const styles = createPosStyles((colors) => ({
   },
   sheet: {
     backgroundColor: colors.canvas,
-    borderRightColor: colors.border,
-    borderRightWidth: 1,
+    borderLeftColor: colors.border,
+    borderLeftWidth: 1,
     gap: 10,
-    marginLeft: POS_RAIL_WIDTH,
+    // 「全部功能」面板贴着右侧导航栏从右边展开。
+    marginLeft: "auto",
+    marginRight: POS_RAIL_WIDTH,
     maxWidth: 790,
     paddingHorizontal: 20,
     paddingVertical: 18,
@@ -756,6 +766,7 @@ const styles = createPosStyles((colors) => ({
   },
   tileActiveBar: {
     backgroundColor: colors.accent,
+    // 选中标记贴在导航栏靠内容的一侧（左边）。
     borderBottomRightRadius: 4,
     borderTopRightRadius: 4,
     bottom: 12,

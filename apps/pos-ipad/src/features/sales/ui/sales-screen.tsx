@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactElement,
 } from "react";
 import {
   ActivityIndicator,
@@ -80,11 +81,14 @@ import { PosPanResponderView } from "@/ui/controls/pos-pan-responder-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSwitch } from "@/ui/controls/pos-switch";
 import {
+  PosMorePanel,
+  usePinnedCapacity,
   type PosNavEntry,
   type PosNavModel,
 } from "@/ui/shell/pos-app-rail";
 import {
   DEFAULT_PINNED_DESTINATIONS,
+  POS_DESTINATION_META,
   type PosDestinationId,
 } from "@/ui/shell/pos-navigation";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
@@ -255,6 +259,9 @@ type NumericValueDisplayProps = Readonly<{
   value: string;
 }>;
 
+/** 宽高比达到这个值才切到三栏；4:3 的 iPad 是 1.33，16:10 的安卓平板是 1.6。 */
+const THREE_COLUMN_MIN_ASPECT_RATIO = 1.5;
+
 export function SalesScreen({
   appVersionLabel,
   attendanceQr = null,
@@ -316,7 +323,10 @@ export function SalesScreen({
   // 键盘区实际高度（onLayout 量出）；量出之前各行按 flex 均分。
   const [keypadHeight, setKeypadHeight] = useState<number | null>(null);
   const [keypadWidth, setKeypadWidth] = useState<number | null>(null);
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  // 宽屏（如三星 Tab S10 FE 的 16:10）用三栏：购物车 | 键盘 | 功能键；iPad（4:3）保持原来的两栏。
+  const threeColumn =
+    windowHeight > 0 && windowWidth / windowHeight >= THREE_COLUMN_MIN_ASPECT_RATIO;
   const paneSizes =
     windowHeight >= LARGE_PANE_MIN_WINDOW_HEIGHT
       ? LARGE_PANE_SIZES
@@ -335,6 +345,13 @@ export function SalesScreen({
     // 离开收银页（考勤码随之销毁）或锁屏后弹窗自动关闭，回来时不会自己弹出。
     if (!attendanceQr) setAttendanceQrModalVisible(false);
   }, [attendanceQr]);
+  // 宽屏三栏不显示导航栏，最右栏的「更多」自己打开「全部功能」面板；
+  // 转回窄屏（导航栏重新出现、它有自己的面板）时关掉，避免再转回来时面板自己弹出。
+  const [morePanelVisible, setMorePanelVisible] = useState(false);
+  const pinnedCapacity = usePinnedCapacity();
+  useEffect(() => {
+    if (!threeColumn) setMorePanelVisible(false);
+  }, [threeColumn]);
   const [searchDrawerVisible, setSearchDrawerVisible] = useState(false);
   const [searchDrawerQuery, setSearchDrawerQuery] = useState("");
   const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(
@@ -1302,13 +1319,341 @@ export function SalesScreen({
       ? quickDiscountApplied.basisPoints
       : null;
 
+  // 搜索行：窄屏（iPad）放在右侧功能区顶部；宽屏三栏时移到购物车上方，与 v3 设计图一致。
+  // 搜索行包在不滚动的键盘感知容器里：唤起系统键盘时仍能把输入框滚到键盘上沿，
+  // 同时满足「系统软键盘输入都在键盘感知容器内」的约束。
+  const searchRowElement = (
+    <PosKeyboardAwareScrollView
+      contentContainerStyle={styles.searchHostContent}
+      scrollEnabled={false}
+      showsVerticalScrollIndicator={false}
+      style={[styles.searchHost, { height: paneSizes.search }]}
+      testID="sales-search-keyboard-host"
+    >
+      <View
+        style={[styles.searchInputRow, { height: paneSizes.search }]}
+        testID="sales-search-input-row"
+      >
+        <View style={styles.searchBox} testID="sales-search-box">
+          <CatalogIconButton
+            accessibilityLabel={t("catalog.searchAndAdd")}
+            disabled={catalogActionsDisabled || combinedSearchPending}
+            icon="magnify"
+            iconTestID="sales-search-icon"
+            loading={combinedSearchPending}
+            onPress={runCombinedProductSearch}
+            testID="sales-search-button"
+          />
+          <PosKeyboardAwareTextInput
+            ref={searchInputRef}
+            accessibilityLabel={t("catalog.searchPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!catalogActionsDisabled}
+            onBlur={handleSearchInputBlur}
+            onChangeText={(value) => presenter.setQuery(value)}
+            onFocus={handleSearchInputFocus}
+            onSubmitEditing={() => {
+              resetSearchInputToHidMode();
+              void presenter.addLookupCode();
+            }}
+            placeholder={t("catalog.searchPlaceholder")}
+            placeholderTextColor={posColors.placeholder}
+            returnKeyType="done"
+            selectionColor={posColors.accent}
+            showSoftInputOnFocus={searchSoftInputOnFocus}
+            style={styles.searchInput}
+            submitBehavior="blurAndSubmit"
+            testID="sales-search-input"
+            value={state.query}
+          />
+          {/* 核验提示放在搜索框里：只占横向空间，出现 / 消失不改变任何一行的高度。 */}
+          {catalogVerifyingVisible ? (
+            <View
+              style={styles.verifyingIndicator}
+              testID="sales-catalog-verifying-indicator"
+            >
+              <ActivityIndicator color={posColors.mutedInk} size="small" />
+              <Text
+                accessibilityLiveRegion="polite"
+                numberOfLines={1}
+                style={styles.verifyingMessage}
+                testID="sales-catalog-verifying"
+              >
+                {t("catalog.verifying")}
+              </Text>
+            </View>
+          ) : null}
+          <CatalogIconButton
+            accessibilityLabel={t("catalog.keyboard")}
+            disabled={catalogActionsDisabled}
+            icon="keyboard-outline"
+            iconTestID="sales-keyboard-icon"
+            onPress={toggleSearchKeyboard}
+            testID="sales-show-keyboard"
+          />
+        </View>
+        {cameraScanner ? (
+          cameraScanner.active ? (
+            // 连续扫码打开时相机键变成「关闭」，单次扫码由弹窗自己关闭。
+            <SearchRowIconKey
+              accessibilityLabel={t("catalog.cameraClose")}
+              disabled={false}
+              icon="camera-off-outline"
+              label={t("catalog.cameraClose")}
+              onPress={cameraScanner.onClose}
+              size={paneSizes.search}
+              testID="sales-close-camera-scanner"
+            />
+          ) : (
+            <SearchRowIconKey
+              accessibilityLabel={t("catalog.cameraScanner")}
+              disabled={catalogActionsDisabled}
+              icon="camera-outline"
+              label={t("catalog.cameraShort")}
+              onPress={openCameraScanner}
+              size={paneSizes.search}
+              testID="sales-open-camera-scanner"
+            />
+          )
+        ) : null}
+        {cameraScanner ? (
+          <SearchRowIconKey
+            accessibilityLabel={t("catalog.cameraModeSwitch")}
+            accessibilityValue={t(
+              cameraScanner.mode === "continuous"
+                ? "catalog.cameraModeContinuous"
+                : "catalog.cameraModeSingle",
+            )}
+            checked={cameraScanner.mode === "continuous"}
+            disabled={catalogActionsDisabled}
+            icon="repeat"
+            label={t("catalog.cameraModeContinuous")}
+            onPress={() =>
+              cameraScanner.onModeChange(
+                cameraScanner.mode === "continuous"
+                  ? "single"
+                  : "continuous",
+              )
+            }
+            size={paneSizes.search}
+            testID="sales-camera-mode-toggle"
+          />
+        ) : null}
+      </View>
+    </PosKeyboardAwareScrollView>
+  );
+  // 交易功能键：每个键只定义一次。窄屏（iPad）排成功能区里的一横排；
+  // 宽屏三栏时放进最右栏的 2 列网格（grid），开箱 / 钱箱换成浅绿底，与 WPF 右栏一致。
+  const specialProductsTile = onOpenSpecialProducts ? (
+    <FunctionTile
+      key="special-products"
+      grid={threeColumn}
+      disabled={catalogActionsDisabled}
+      icon="star-outline"
+      label={t("catalog.specialProducts")}
+      onPress={onOpenSpecialProducts}
+      sound="navigate"
+      testID="sales-open-special-products"
+      tone="info"
+    />
+  ) : null;
+  const holdTile = (
+    <FunctionTile
+      key="hold"
+      grid={threeColumn}
+      disabled={
+        !state.capabilities.hold || cartEmpty || transactionActionsDisabled
+      }
+      icon="pause-circle-outline"
+      label={t("functions.hold")}
+      onPress={() => {
+        void presenter.holdCart();
+      }}
+      testID="sales-hold"
+    />
+  );
+  const reprintTile = (
+    <FunctionTile
+      key="reprint"
+      grid={threeColumn}
+      disabled={
+        transactionActionsDisabled ||
+        !onReprintReceipt ||
+        utilityActionPending !== null
+      }
+      icon="printer-outline"
+      label={
+        utilityActionPending === "reprint"
+          ? t("functions.reprinting")
+          : t("functions.reprintReceipt")
+      }
+      onPress={() => runUtilityAction("reprint", onReprintReceipt)}
+      testID="sales-reprint-receipt"
+      tone={threeColumn ? "default" : "quiet"}
+    />
+  );
+  const cashDrawerTile = (
+    <FunctionTile
+      key="cash-drawer"
+      grid={threeColumn}
+      disabled={
+        transactionActionsDisabled ||
+        !onOpenCashDrawer ||
+        utilityActionPending !== null
+      }
+      icon="archive-arrow-up-outline"
+      label={
+        utilityActionPending === "drawer"
+          ? t("functions.openingDrawer")
+          : t("functions.openDrawer")
+      }
+      onPress={() => runUtilityAction("drawer", onOpenCashDrawer)}
+      testID="sales-open-cash-drawer"
+      tone={threeColumn ? "cash" : "quiet"}
+    />
+  );
+  const cashMovementTile = onOpenCashMovement ? (
+    <FunctionTile
+      key="cash-movement"
+      grid={threeColumn}
+      disabled={transactionActionsDisabled || utilityActionPending !== null}
+      hint={t("functions.cashMovementHint")}
+      icon="cash-plus"
+      label={t("functions.cashMovement")}
+      onPress={onOpenCashMovement}
+      sound="navigate"
+      testID="sales-cash-movement"
+      tone={threeColumn ? "cash" : "quiet"}
+    />
+  ) : null;
+  // 窄屏：原来的一横排。
+  const functionTilesElement = (
+    <View
+      style={[styles.functionTileRow, { height: paneSizes.functions }]}
+      testID="sales-transaction-functions"
+    >
+      {specialProductsTile}
+      {holdTile}
+      {reprintTile}
+      {cashDrawerTile}
+      {cashMovementTile}
+    </View>
+  );
+
+  // 宽屏三栏的最右栏（对照 WPF 收银页右侧 2 列功能键）：收银页不再单独显示导航栏，
+  // 导航栏里的入口直接排进这里；没有权限的入口路由层不会传回调，对应的键就不出现，后面的键顺次补位。
+  const navEntryById = new Map(navEntries.map((entry) => [entry.id, entry]));
+  const navTile = (
+    id: PosDestinationId,
+    tone: FunctionTileTone = "default",
+  ): ReactElement | null => {
+    const entry = navEntryById.get(id);
+    if (!entry) return null;
+    return (
+      <FunctionTile
+        key={id}
+        disabled={entry.disabled === true}
+        grid
+        icon={POS_DESTINATION_META[id].icon as PosIconName}
+        label={entry.label}
+        onPress={entry.onPress}
+        sound="navigate"
+        testID={entry.testID ?? `sales-open-${id}`}
+        tone={tone}
+      />
+    );
+  };
+  // 直接放在最右栏的导航入口；其余入口（远程历史、同步历史、考勤与审计、目录更新）收进「更多」。
+  const railDirectDestinations = new Set<PosDestinationId>([
+    "held-orders",
+    "returns",
+    "payment-recovery",
+    "local-history",
+    "daily-close",
+    "installments",
+    "settings",
+  ]);
+  const moreHint = navEntries
+    .filter((entry) => !railDirectDestinations.has(entry.id))
+    .map((entry) => entry.label)
+    .join(" · ");
+  const salesGroupTiles = threeColumn
+    ? compactTiles([
+        specialProductsTile,
+        holdTile,
+        navTile("held-orders"),
+        navTile("returns"),
+        reprintTile,
+        cashDrawerTile,
+        cashMovementTile,
+        navTile("payment-recovery", "warn"),
+      ])
+    : [];
+  const recordsGroupTiles = threeColumn
+    ? compactTiles([
+        navTile("local-history"),
+        navTile("daily-close"),
+        navTile("installments"),
+        navTile("settings"),
+        attendanceQrState ? (
+          <AttendanceQrRailTile
+            key="attendance-qr"
+            active={attendanceQrModalVisible}
+            language={locale}
+            onPress={() => setAttendanceQrModalVisible(true)}
+            state={attendanceQrState}
+            style={styles.functionRailAttendance}
+          />
+        ) : null,
+        <FunctionTile
+          key="more"
+          disabled={false}
+          grid
+          hint={moreHint}
+          icon="dots-horizontal"
+          label={t("functions.more")}
+          onPress={() => setMorePanelVisible(true)}
+          sound="navigate"
+          testID="sales-open-more"
+        />,
+      ])
+    : [];
+  const functionRailElement = threeColumn ? (
+    <View style={styles.functionRail} testID="sales-function-rail">
+      <Text style={styles.functionRailHeading}>{t("functions.groupSales")}</Text>
+      <FunctionRailGroup
+        testID="sales-transaction-functions"
+        tiles={salesGroupTiles}
+      />
+      <Text style={styles.functionRailHeading}>
+        {t("functions.groupRecords")}
+      </Text>
+      <FunctionRailGroup testID="sales-record-functions" tiles={recordsGroupTiles} />
+      <FunctionTile
+        disabled={!state.capabilities.lock}
+        grid
+        icon="lock-outline"
+        label={t("header.lock")}
+        onPress={() => {
+          void presenter.lockTerminal();
+        }}
+        sound="navigate"
+        testID="sales-lock"
+        tone="danger"
+        wide
+      />
+    </View>
+  ) : null;
+
   return (
     <PosScreenFrame
       active="sales"
       appVersionLabel={appVersionLabel ?? null}
       language={locale}
       {...(onSwitchLanguage ? { onSwitchLanguage } : {})}
-      rail={navModel}
+      // 宽屏三栏：导航入口已并进最右栏，不再单独显示导航栏（其它页面照旧显示）。
+      rail={threeColumn ? "none" : navModel}
       testID="sales-screen"
       topBar={showStatusStrip ? undefined : false}
     >
@@ -1382,6 +1727,7 @@ export function SalesScreen({
 
       <View style={styles.workspaceRow}>
         <View style={styles.cartColumn}>
+        {threeColumn ? searchRowElement : null}
         <View style={styles.cartPane} testID="sales-transaction-pane">
           <View style={styles.cartHeader}>
             <Text style={styles.paneTitle}>{t("cart.title")}</Text>
@@ -1543,129 +1889,7 @@ export function SalesScreen({
           style={[styles.functionPane, { gap: paneSizes.gap }]}
           testID="sales-function-pane"
         >
-          {/*
-            搜索行包在不滚动的键盘感知容器里：唤起系统键盘时仍能把输入框滚到键盘上沿，
-            同时满足「系统软键盘输入都在键盘感知容器内」的约束。
-          */}
-          <PosKeyboardAwareScrollView
-            contentContainerStyle={styles.searchHostContent}
-            scrollEnabled={false}
-            showsVerticalScrollIndicator={false}
-            style={[styles.searchHost, { height: paneSizes.search }]}
-            testID="sales-search-keyboard-host"
-          >
-            <View
-              style={[styles.searchInputRow, { height: paneSizes.search }]}
-              testID="sales-search-input-row"
-            >
-              <View style={styles.searchBox} testID="sales-search-box">
-                <CatalogIconButton
-                  accessibilityLabel={t("catalog.searchAndAdd")}
-                  disabled={catalogActionsDisabled || combinedSearchPending}
-                  icon="magnify"
-                  iconTestID="sales-search-icon"
-                  loading={combinedSearchPending}
-                  onPress={runCombinedProductSearch}
-                  testID="sales-search-button"
-                />
-                <PosKeyboardAwareTextInput
-                  ref={searchInputRef}
-                  accessibilityLabel={t("catalog.searchPlaceholder")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!catalogActionsDisabled}
-                  onBlur={handleSearchInputBlur}
-                  onChangeText={(value) => presenter.setQuery(value)}
-                  onFocus={handleSearchInputFocus}
-                  onSubmitEditing={() => {
-                    resetSearchInputToHidMode();
-                    void presenter.addLookupCode();
-                  }}
-                  placeholder={t("catalog.searchPlaceholder")}
-                  placeholderTextColor={posColors.placeholder}
-                  returnKeyType="done"
-                  selectionColor={posColors.accent}
-                  showSoftInputOnFocus={searchSoftInputOnFocus}
-                  style={styles.searchInput}
-                  submitBehavior="blurAndSubmit"
-                  testID="sales-search-input"
-                  value={state.query}
-                />
-                {/* 核验提示放在搜索框里：只占横向空间，出现 / 消失不改变任何一行的高度。 */}
-                {catalogVerifyingVisible ? (
-                  <View
-                    style={styles.verifyingIndicator}
-                    testID="sales-catalog-verifying-indicator"
-                  >
-                    <ActivityIndicator color={posColors.mutedInk} size="small" />
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      numberOfLines={1}
-                      style={styles.verifyingMessage}
-                      testID="sales-catalog-verifying"
-                    >
-                      {t("catalog.verifying")}
-                    </Text>
-                  </View>
-                ) : null}
-                <CatalogIconButton
-                  accessibilityLabel={t("catalog.keyboard")}
-                  disabled={catalogActionsDisabled}
-                  icon="keyboard-outline"
-                  iconTestID="sales-keyboard-icon"
-                  onPress={toggleSearchKeyboard}
-                  testID="sales-show-keyboard"
-                />
-              </View>
-              {cameraScanner ? (
-                cameraScanner.active ? (
-                  // 连续扫码打开时相机键变成「关闭」，单次扫码由弹窗自己关闭。
-                  <SearchRowIconKey
-                    accessibilityLabel={t("catalog.cameraClose")}
-                    disabled={false}
-                    icon="camera-off-outline"
-                    label={t("catalog.cameraClose")}
-                    onPress={cameraScanner.onClose}
-                    size={paneSizes.search}
-                    testID="sales-close-camera-scanner"
-                  />
-                ) : (
-                  <SearchRowIconKey
-                    accessibilityLabel={t("catalog.cameraScanner")}
-                    disabled={catalogActionsDisabled}
-                    icon="camera-outline"
-                    label={t("catalog.cameraShort")}
-                    onPress={openCameraScanner}
-                    size={paneSizes.search}
-                    testID="sales-open-camera-scanner"
-                  />
-                )
-              ) : null}
-              {cameraScanner ? (
-                <SearchRowIconKey
-                  accessibilityLabel={t("catalog.cameraModeSwitch")}
-                  accessibilityValue={t(
-                    cameraScanner.mode === "continuous"
-                      ? "catalog.cameraModeContinuous"
-                      : "catalog.cameraModeSingle",
-                  )}
-                  checked={cameraScanner.mode === "continuous"}
-                  disabled={catalogActionsDisabled}
-                  icon="repeat"
-                  label={t("catalog.cameraModeContinuous")}
-                  onPress={() =>
-                    cameraScanner.onModeChange(
-                      cameraScanner.mode === "continuous"
-                        ? "single"
-                        : "continuous",
-                    )
-                  }
-                  size={paneSizes.search}
-                  testID="sales-camera-mode-toggle"
-                />
-              ) : null}
-            </View>
-          </PosKeyboardAwareScrollView>
+          {threeColumn ? null : searchRowElement}
 
           {continuousCameraVisible && cameraScanner ? (
             // 连续扫码：相机占据「交易功能 + 选中行提示条」的位置，键盘随之变矮。
@@ -1680,80 +1904,7 @@ export function SalesScreen({
             </View>
           ) : (
             <>
-              <View
-                style={[styles.functionTileRow, { height: paneSizes.functions }]}
-                testID="sales-transaction-functions"
-              >
-                {onOpenSpecialProducts ? (
-                  <FunctionTile
-                    disabled={catalogActionsDisabled}
-                    icon="star-outline"
-                    label={t("catalog.specialProducts")}
-                    onPress={onOpenSpecialProducts}
-                    sound="navigate"
-                    testID="sales-open-special-products"
-                    tone="info"
-                  />
-                ) : null}
-                <FunctionTile
-                  disabled={
-                    !state.capabilities.hold ||
-                    cartEmpty ||
-                    transactionActionsDisabled
-                  }
-                  icon="pause-circle-outline"
-                  label={t("functions.hold")}
-                  onPress={() => {
-                    void presenter.holdCart();
-                  }}
-                  testID="sales-hold"
-                />
-                <FunctionTile
-                  disabled={
-                    transactionActionsDisabled ||
-                    !onReprintReceipt ||
-                    utilityActionPending !== null
-                  }
-                  icon="printer-outline"
-                  label={
-                    utilityActionPending === "reprint"
-                      ? t("functions.reprinting")
-                      : t("functions.reprintReceipt")
-                  }
-                  onPress={() => runUtilityAction("reprint", onReprintReceipt)}
-                  testID="sales-reprint-receipt"
-                  tone="quiet"
-                />
-                <FunctionTile
-                  disabled={
-                    transactionActionsDisabled ||
-                    !onOpenCashDrawer ||
-                    utilityActionPending !== null
-                  }
-                  icon="archive-arrow-up-outline"
-                  label={
-                    utilityActionPending === "drawer"
-                      ? t("functions.openingDrawer")
-                      : t("functions.openDrawer")
-                  }
-                  onPress={() => runUtilityAction("drawer", onOpenCashDrawer)}
-                  testID="sales-open-cash-drawer"
-                  tone="quiet"
-                />
-                {onOpenCashMovement ? (
-                  <FunctionTile
-                    disabled={
-                      transactionActionsDisabled || utilityActionPending !== null
-                    }
-                    icon="cash-plus"
-                    label={t("functions.cashMovement")}
-                    onPress={onOpenCashMovement}
-                    sound="navigate"
-                    testID="sales-cash-movement"
-                    tone="quiet"
-                  />
-                ) : null}
-              </View>
+              {threeColumn ? null : functionTilesElement}
               {/* 选中行提示条：固定 40 高；重打 / 开箱结果、取单恢复提示临时借用这个位置，不推挤键盘。 */}
               {utilityActionResult ? (
                 <PosPressable
@@ -2153,6 +2304,7 @@ export function SalesScreen({
             </View>
           </View>
         </View>
+        {functionRailElement}
       </View>
 
       {state.errorCode ? (
@@ -2533,6 +2685,17 @@ export function SalesScreen({
         state={attendanceQrState}
         visible={attendanceQrModalVisible}
       />
+      {threeColumn ? (
+        <PosMorePanel
+          active="sales"
+          capacity={pinnedCapacity}
+          edgeOffset={0}
+          language={locale}
+          model={navModel}
+          onClose={() => setMorePanelVisible(false)}
+          visible={morePanelVisible}
+        />
+      ) : null}
     </PosScreenFrame>
   );
 }
@@ -3331,15 +3494,26 @@ function ActionButton({
   );
 }
 
+/**
+ * quiet：窄屏一横排里打印、开箱、钱箱这类辅助操作用浅底；info：特殊商品用信息色。
+ * 以下只用于宽屏最右栏：cash 开箱 / 钱箱浅绿底；warn 支付恢复中心浅黄底；danger 锁屏浅红底。
+ */
+type FunctionTileTone = "default" | "quiet" | "info" | "cash" | "warn" | "danger";
+
 type FunctionTileProps = Readonly<{
   disabled: boolean;
   icon: PosIconName;
   label: string;
   onPress(): void;
+  /** 宽屏三栏时放在最右栏的 2 列网格里：图标放进方块、文字放大，高度跟随所在行。 */
+  grid?: boolean;
+  /** 网格里文字下方的灰色小字（「钱箱」的用途、「更多」里收了哪些入口）。 */
+  hint?: string;
   sound?: "tap" | "navigate";
   testID: string;
-  /** quiet：打印、开箱、钱箱这类辅助操作用浅底；info：特殊商品用信息色。 */
-  tone?: "default" | "quiet" | "info";
+  tone?: FunctionTileTone;
+  /** 网格里占满整行、图标在左文字在右（锁屏）。 */
+  wide?: boolean;
 }>;
 
 /** 交易功能小按钮：图标在上、文字在下，一排均分宽度，高度跟随所在行。 */
@@ -3348,18 +3522,29 @@ function FunctionTile({
   icon,
   label,
   onPress,
+  grid = false,
+  hint,
   sound = "tap",
   testID,
   tone = "default",
+  wide = false,
 }: FunctionTileProps) {
   usePosThemeVersion();
   const inkColor = disabled
     ? posColors.disabledInk
     : tone === "info"
       ? posColors.blue
-      : posColors.ink;
+      : tone === "warn"
+        ? posColors.yellowInk
+        : tone === "danger"
+          ? posColors.red
+          : posColors.ink;
+  // 浅绿底的键只把图标染成绿色，文字保持正文色，读起来不刺眼。
+  const iconColor = !disabled && tone === "cash" ? posColors.green : inkColor;
+  const toned = tone !== "default" && tone !== "quiet";
   return (
     <PosPressable
+      {...(grid && hint ? { accessibilityHint: hint } : {})}
       accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
@@ -3368,28 +3553,95 @@ function FunctionTile({
       sound={sound}
       style={({ pressed }) => [
         styles.functionTile,
+        grid && styles.functionTileGridItem,
+        grid && wide && styles.functionTileWide,
         tone === "quiet" && styles.functionTileQuiet,
         tone === "info" && styles.functionTileInfo,
+        tone === "cash" && styles.functionTileCash,
+        tone === "warn" && styles.functionTileWarn,
+        tone === "danger" && styles.functionTileDanger,
         disabled && styles.actionButtonDisabled,
         pressed && !disabled && styles.actionButtonPressed,
       ]}
       testID={testID}
     >
-      <MaterialCommunityIcons
-        accessible={false}
-        color={inkColor}
-        name={icon}
-        size={21}
-      />
+      {grid ? (
+        <View
+          style={[
+            styles.functionTileIconBox,
+            wide && styles.functionTileIconBoxWide,
+            toned && !disabled && styles.functionTileIconBoxToned,
+          ]}
+        >
+          <MaterialCommunityIcons
+            accessible={false}
+            color={iconColor}
+            name={icon}
+            size={wide ? 20 : 24}
+          />
+        </View>
+      ) : (
+        <MaterialCommunityIcons
+          accessible={false}
+          color={iconColor}
+          name={icon}
+          size={21}
+        />
+      )}
       <Text
         adjustsFontSizeToFit
         minimumFontScale={0.75}
         numberOfLines={1}
-        style={[styles.functionTileLabel, { color: inkColor }]}
+        style={[
+          styles.functionTileLabel,
+          grid && styles.functionTileGridLabel,
+          { color: inkColor },
+        ]}
       >
         {label}
       </Text>
+      {grid && hint && !wide ? (
+        <Text numberOfLines={1} style={styles.functionTileHint}>
+          {hint}
+        </Text>
+      ) : null}
     </PosPressable>
+  );
+}
+
+/** 去掉不显示的键（没有权限或本机没开的入口是 null），后面的键顺次补位。 */
+function compactTiles(
+  tiles: readonly (ReactElement | null)[],
+): ReactElement[] {
+  return tiles.filter((tile): tile is ReactElement => tile !== null);
+}
+
+/**
+ * 宽屏最右栏的一组功能键：两个一行，每行等高、平分这一组的高度；
+ * 组的 flexGrow 等于行数，两组的行因此一样高（锁屏行是固定高度，不参与平分）。
+ */
+function FunctionRailGroup({
+  testID,
+  tiles,
+}: Readonly<{ testID: string; tiles: readonly ReactElement[] }>) {
+  const rows: ReactElement[][] = [];
+  for (let index = 0; index < tiles.length; index += 2) {
+    rows.push(tiles.slice(index, index + 2));
+  }
+  if (rows.length === 0) return null;
+  return (
+    <View
+      style={[styles.functionRailGroup, { flexGrow: rows.length }]}
+      testID={testID}
+    >
+      {rows.map((row, rowIndex) => (
+        <View key={rowIndex} style={styles.functionRailRow}>
+          {row}
+          {/* 奇数个键时最后一行补一个空位，保持两列对齐。 */}
+          {row.length === 1 ? <View style={styles.functionRailSpacer} /> : null}
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -3907,15 +4159,92 @@ const styles = createPosStyles((colors) => ({
     minHeight: MIN_TOUCH_TARGET,
     paddingHorizontal: 4,
   },
+  // 宽屏三栏的最右栏（v6 设计图）：固定 300 宽，「收银操作」「记录与门店」两组 2 列功能键，
+  // 各行等高铺满整栏，底部整行锁屏。
+  functionRail: {
+    flexBasis: 300,
+    flexGrow: 0,
+    flexShrink: 0,
+    gap: 7,
+    minHeight: 0,
+  },
+  functionRailHeading: {
+    color: colors.mutedInk,
+    fontSize: 12,
+    fontWeight: "700",
+    paddingHorizontal: 4,
+  },
+  functionRailGroup: {
+    flexBasis: 0,
+    gap: 7,
+    minHeight: 0,
+  },
+  functionRailRow: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 7,
+    minHeight: 0,
+  },
+  functionRailSpacer: { flex: 1 },
+  // 考勤二维码格放进网格：跟着行高走，不再按侧栏预留的最小高度。
+  functionRailAttendance: {
+    flex: 1,
+    gap: 4,
+    minHeight: 0,
+    paddingVertical: 4,
+  },
+  functionTileGridItem: {
+    gap: 6,
+    minHeight: 0,
+    paddingVertical: 4,
+  },
+  functionTileWide: {
+    flexBasis: 50,
+    flexDirection: "row",
+    flexGrow: 0,
+    flexShrink: 0,
+    gap: 10,
+  },
+  functionTileIconBox: {
+    alignItems: "center",
+    backgroundColor: colors.surfaceSunken,
+    borderRadius: 10,
+    height: 38,
+    justifyContent: "center",
+    width: 38,
+  },
+  functionTileIconBoxWide: { borderRadius: 8, height: 32, width: 32 },
+  functionTileIconBoxToned: { backgroundColor: colors.surface },
   functionTileQuiet: { backgroundColor: colors.surfaceAlt },
   functionTileInfo: {
     backgroundColor: colors.blueSoft,
     borderColor: colors.blueBorder,
   },
+  functionTileCash: {
+    backgroundColor: colors.greenSoft,
+    borderColor: colors.greenBorder,
+  },
+  functionTileWarn: {
+    backgroundColor: colors.yellowSoft,
+    borderColor: colors.yellowBorder,
+  },
+  functionTileDanger: {
+    backgroundColor: colors.redSoft,
+    borderColor: colors.redBorder,
+  },
   functionTileLabel: {
     color: colors.ink,
     fontSize: 13,
     fontWeight: "900",
+  },
+  functionTileGridLabel: { fontSize: 15 },
+  functionTileHint: {
+    color: colors.mutedInk,
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: -3,
+    maxWidth: "100%",
+    paddingHorizontal: 6,
   },
   selectionBar: {
     alignItems: "center",
