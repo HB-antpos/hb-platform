@@ -583,6 +583,36 @@ test("更新胶囊：store 为空时不出现；下载中显示百分比与进�
   expect(screen.queryByTestId("status-strip-app-update")).toBeNull();
 });
 
+test("更新胶囊：APK 与 OTA 同时有状态时只显示 APK，点按走 APK 的动作", async () => {
+  const otaPress = jest.fn();
+  const apkPress = jest.fn();
+  usePosShellStore.getState().setAppUpdate({ state: "ready" }, otaPress);
+  usePosShellStore
+    .getState()
+    .setApkUpdate({ state: "downloading", percent: 7 }, null);
+
+  const screen = await render(<PosStatusStrip language="zh" />);
+  expect(screen.getAllByTestId("status-strip-app-update")).toHaveLength(1);
+  expect(screen.getByText("下载更新 7%")).toBeTruthy();
+
+  await act(async () => {
+    usePosShellStore.getState().setApkUpdate({ state: "ready" }, apkPress);
+  });
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("status-strip-app-update"));
+  });
+  expect(apkPress).toHaveBeenCalledTimes(1);
+  expect(otaPress).not.toHaveBeenCalled();
+
+  await act(async () => {
+    usePosShellStore.getState().setApkUpdate(null, null);
+  });
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("status-strip-app-update"));
+  });
+  expect(otaPress).toHaveBeenCalledTimes(1);
+});
+
 test("没有注册重连入口时，休眠状态也只显示、不可点", async () => {
   usePosShellStore
     .getState()

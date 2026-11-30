@@ -15,7 +15,10 @@ import {
   PosRuntimeProvider,
   usePosRuntime,
 } from "@/core/runtime/pos-runtime-context";
-import { AppUpdateGateBridge } from "@/features/app-updates";
+import {
+  AndroidApkUpdateBridge,
+  AppUpdateGateBridge,
+} from "@/features/app-updates";
 import { CashierSessionInvalidationBridge } from "@/features/cashier-login";
 import { OperationAuthorizationModal } from "@/features/operation-authorization/operation-authorization-modal";
 import { setOpenItemTimingSink } from "@/features/sales/runtime/open-item-timing";
@@ -91,6 +94,8 @@ export function AppProviders({ children }: PropsWithChildren) {
                 {children}
                 {/* BLE 扫码枪扫到码但当前页面不收时的轻提示，浮在页面之上、不拦截触摸。 */}
                 <BleScanNoticeBridge />
+                {/* 安卓平板 APK 更新提示卡；iPad 与旧安卓包上不渲染。放在 OTA 门之前，强制 OTA 全屏门仍盖在最上层。 */}
+                <AndroidApkUpdateBridge />
                 <AppUpdateGateBridge />
               </ApplicationErrorObservationBridge>
             </PosRuntimeProvider>

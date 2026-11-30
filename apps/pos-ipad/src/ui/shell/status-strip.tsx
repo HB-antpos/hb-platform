@@ -322,6 +322,8 @@ export function PosStatusStrip({
   }, []);
   const closeThemePanel = useCallback(() => setThemePanelVisible(false), []);
   const {
+    apkUpdate,
+    apkUpdatePress,
     appUpdate,
     appUpdatePress,
     connectivity,
@@ -477,7 +479,10 @@ export function PosStatusStrip({
         tone={display === "ready" ? "good" : display === "failed" ? "danger" : "neutral"}
         value={t(`status.peripheral.${display}`)}
       />
-      {appUpdate ? (
+      {apkUpdate ? (
+        // APK 与 OTA 同时有动作时只显示 APK：装新安装包会连带换上新的内嵌 JS。
+        <AppUpdateIndicator onPress={apkUpdatePress} snapshot={apkUpdate} />
+      ) : appUpdate ? (
         <AppUpdateIndicator onPress={appUpdatePress} snapshot={appUpdate} />
       ) : null}
       {showThemeSwitch ? (

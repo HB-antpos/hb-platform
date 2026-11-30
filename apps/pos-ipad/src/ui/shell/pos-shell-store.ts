@@ -52,6 +52,12 @@ type PosShellState = {
   appUpdate: AppUpdateIndicatorSnapshot | null;
   /** 点按「更新」胶囊的动作；null = 当前状态不可点（下载中）。 */
   appUpdatePress: (() => void) | null;
+  /**
+   * 安卓平板 APK（原生包）更新的胶囊状态，由 AndroidApkUpdateBridge 写入；
+   * 与 OTA 同时存在时顶栏优先显示它（装新 APK 会连带换上新的内嵌 JS）。
+   */
+  apkUpdate: AppUpdateIndicatorSnapshot | null;
+  apkUpdatePress: (() => void) | null;
   setConnectivity(status: ConnectivityStatus): void;
   setDeviceGate(status: DeviceGateStatus): void;
   setPendingSync(status: PendingSyncStatus): void;
@@ -66,6 +72,10 @@ type PosShellState = {
   ): void;
   setAppUpdate(
     appUpdate: AppUpdateIndicatorSnapshot | null,
+    press: (() => void) | null,
+  ): void;
+  setApkUpdate(
+    apkUpdate: AppUpdateIndicatorSnapshot | null,
     press: (() => void) | null,
   ): void;
   reset(): void;
@@ -84,6 +94,8 @@ const initialStatus = {
   terminalPresentation: null,
   appUpdate: null,
   appUpdatePress: null,
+  apkUpdate: null,
+  apkUpdatePress: null,
 } as const;
 
 export const usePosShellStore = create<PosShellState>((set) => ({
@@ -110,5 +122,7 @@ export const usePosShellStore = create<PosShellState>((set) => ({
   // 状态与点按动作一起写，避免顶栏出现「新版已就绪」却点不开的中间帧。
   setAppUpdate: (appUpdate, appUpdatePress) =>
     set({ appUpdate, appUpdatePress }),
+  setApkUpdate: (apkUpdate, apkUpdatePress) =>
+    set({ apkUpdate, apkUpdatePress }),
   reset: () => set(initialStatus),
 }));
