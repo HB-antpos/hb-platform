@@ -3314,6 +3314,79 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("商品目录后台更新时提示扫码可能稍慢，核验提示出现时让位", async () => {
+    usePosShellStore.getState().setConnectivity("online");
+    // 结账核验一直挂起：只验证提示互斥，不推进到付款。
+    const settlement = new Promise<Readonly<{ timedOut: boolean }>>(
+      () => undefined,
+    );
+    let pendingCount = 0;
+    const pendingListeners = new Set<() => void>();
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()), {
+      workflow: {
+        ...workflow(),
+        getPendingCatalogWorkCount: () => pendingCount,
+        subscribePendingCatalogWork(listener) {
+          pendingListeners.add(listener);
+          return () => pendingListeners.delete(listener);
+        },
+        settlePendingCatalogWork: () => settlement,
+      },
+    });
+    const onOpenPayment = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        catalogUpdating
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(screen.getByTestId("sales-catalog-updating").props.children).toBe(
+      "商品目录更新中，扫码可能稍慢",
+    );
+
+    await screen.rerender(
+      <SalesScreen
+        catalogUpdating={false}
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByTestId("sales-catalog-updating")).toBeNull();
+
+    await screen.rerender(
+      <SalesScreen
+        catalogUpdating
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    await act(async () => {
+      pendingCount = 1;
+      pendingListeners.forEach((listener) => listener());
+      await Promise.resolve();
+    });
+    await fireEvent.press(screen.getByTestId("sales-open-payment"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 核验是本枪的即时反馈，占用同一位置时优先显示。
+    expect(screen.getByTestId("sales-catalog-verifying")).toBeTruthy();
+    expect(screen.queryByTestId("sales-catalog-updating")).toBeNull();
+    expect(onOpenPayment).not.toHaveBeenCalled();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("目录核验使用轻量状态提示，结账等待时禁止扫码和重复结账", async () => {
     usePosShellStore.getState().setConnectivity("online");
     let resolveSettlement:

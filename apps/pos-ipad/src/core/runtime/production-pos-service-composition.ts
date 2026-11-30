@@ -220,6 +220,7 @@ import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
 } from "../db/sqlite-repositories";
+import { foregroundActivityPacer } from "../performance/foreground-activity-pacer";
 import type {
   CashierAuthenticationService,
 } from "../security/cashier-authentication";
@@ -1183,6 +1184,8 @@ export function createProductionPosRuntimeServices(
         storage: catalogCodeConflicts,
       }),
       ...(input.catalogFileSync ? { fileSync: input.catalogFileSync } : {}),
+      // 中文注释：目录导入 / 清理每批写入前给前台收银让路（扫码、加购时等安静并切小批）。
+      batchPacer: foregroundActivityPacer,
     },
   );
   catalogue.resumeRetiredCleanup();
@@ -1227,8 +1230,10 @@ export function createProductionPosRuntimeServices(
       signal,
       observer,
     ).then((outcome) => {
-      void catalogLookupOverlay
-        .cleanupOldGenerations()
+      // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+      void foregroundActivityPacer
+        .beforeBatch()
+        .then(() => catalogLookupOverlay.cleanupOldGenerations())
         .catch(() => undefined);
       return outcome;
     });
@@ -1826,8 +1831,10 @@ export function createProductionPosRuntimeServices(
             signal,
             onProgress,
           );
-          void catalogLookupOverlay
-            .cleanupOldGenerations()
+          // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+          void foregroundActivityPacer
+            .beforeBatch()
+            .then(() => catalogLookupOverlay.cleanupOldGenerations())
             .catch(() => undefined);
           return outcome;
         },

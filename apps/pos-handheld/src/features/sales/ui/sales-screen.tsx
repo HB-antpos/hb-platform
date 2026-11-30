@@ -66,6 +66,7 @@ import {
 
 import type { CartLine, CartSnapshot } from "@/core/contracts";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import { MAX_MANUAL_UNIT_PRICE_DISPLAY } from "@/features/sales/domain";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 import {
@@ -120,6 +121,11 @@ type SalesUtilityAction = "reprint" | "drawer";
 
 export type SalesScreenProps = Readonly<{
   presenter: SalesPresenter;
+  /**
+   * 商品目录正在后台更新（含注册后首次全量导入）。导入会给收银让路，但首枪仍可能稍慢，
+   * 状态区给一条不打扰的提示；不传等同未在更新。
+   */
+  catalogUpdating?: boolean;
   locale?: SalesLocale;
   newTransactionGate?: NewTransactionGate;
   resolveCartProductImage?: (input: {
@@ -173,6 +179,7 @@ type NumericValueDisplayProps = Readonly<{
 
 export function SalesScreen({
   presenter,
+  catalogUpdating = false,
   locale: localeOverride,
   newTransactionGate,
   resolveCartProductImage,
@@ -424,6 +431,18 @@ export function SalesScreen({
           },
         ]
       : []),
+    // 目录更新提示与核验提示互斥：核验是本枪的即时反馈，优先显示。
+    ...(catalogUpdating && !(state.pendingLookupCount > 0 || checkoutVerifying)
+      ? [
+          {
+            accessibilityLiveRegion: "polite" as const,
+            key: "catalog-updating",
+            label: t("status.scanner"),
+            tone: "info" as const,
+            value: t("catalog.updating"),
+          },
+        ]
+      : []),
     ...(lastScanFeedback
       ? [
           {
@@ -615,6 +634,7 @@ export function SalesScreen({
   const handleSearchInputChange = (value: string): void => {
     // 可见查询框临时接管 HID 时，同样从最后一个字符开始计算端到端耗时。
     scanTiming.noteHidCharacter();
+    foregroundActivityPacer.noteForegroundActivity();
     hidScanStateRef.current = reduceSalesHidScanChange(
       hidScanStateRef.current,
       {
@@ -1873,6 +1893,17 @@ export function SalesScreen({
                 testID="sales-catalog-verifying"
               >
                 {t("catalog.verifying")}
+              </Text>
+            ) : null}
+                  {!compactSalesLayout &&
+                  catalogUpdating &&
+                  !(state.pendingLookupCount > 0 || checkoutVerifying) ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={styles.verifyingMessage}
+                testID="sales-catalog-updating"
+              >
+                {t("catalog.updating")}
               </Text>
             ) : null}
                   {!compactSalesLayout && lastScanFeedback ? (

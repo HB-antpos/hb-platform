@@ -1,4 +1,5 @@
 import type { ScanEvent, ScannerContext, ScannerPort } from "../../contracts/scanner";
+import { foregroundActivityPacer } from "../../performance/foreground-activity-pacer";
 
 import type {
   RoutedScanEvent,
@@ -109,6 +110,8 @@ export class HidScannerRouter implements ScannerPort {
     if (!this.captureActive) {
       return { valueToRender: "", emitted: false, overflowed: false };
     }
+    // 中文注释：扫码首个字符一到就通知后台目录导入让路，比整码提交更早腾出数据库队列。
+    foregroundActivityPacer.noteForegroundActivity();
     this.resetIfStale(receivedAt);
     return this.appendFragment(fragment, "hid", receivedAt);
   }
@@ -118,6 +121,7 @@ export class HidScannerRouter implements ScannerPort {
       this.textInputValue = "";
       return { valueToRender: "", emitted: false, overflowed: false };
     }
+    foregroundActivityPacer.noteForegroundActivity();
     this.resetIfStale(receivedAt);
     const fragment = nextValue.startsWith(this.textInputValue)
       ? nextValue.slice(this.textInputValue.length)
@@ -173,6 +177,7 @@ export class HidScannerRouter implements ScannerPort {
     if (!this.cameraActive) {
       return false;
     }
+    foregroundActivityPacer.noteForegroundActivity();
     const normalized = normalizeScanValue(value);
     if (!normalized) {
       return false;
