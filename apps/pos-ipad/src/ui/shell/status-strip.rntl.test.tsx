@@ -4,10 +4,12 @@ import {
   cleanup,
   fireEvent,
   render,
+  within,
 } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 
 import { usePosShellStore } from "./pos-shell-store";
+import { placeThemeQuickPanel } from "./pos-theme-quick-panel";
 import {
   POS_TOP_BAR_STORE_MIN_WIDTH,
   POS_TOP_BAR_VERSION_MAX_WIDTH,
@@ -16,6 +18,8 @@ import {
 
 import en from "@/i18n/locales/en.json";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
+import { POS_THEMES } from "@/ui/theme";
+import { PosThemeControllerContext } from "@/ui/theme-controller";
 
 jest.mock("@/ui/feedback/pos-sound-context", () => ({ usePosSound: jest.fn() }));
 
@@ -39,6 +43,9 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
     en: {
       "status.languageSwitchHint": "Show all interface text in Chinese.",
       "status.languageSwitchLabel": "Switch interface language to Chinese",
+      "status.themeSwitchHint": "Opens the theme panel. Tap a swatch to apply it.",
+      "status.themeSwitchLabel": "Change interface theme",
+      "theme.title": "Appearance",
       "status.device": "Device",
       "status.device.authorized": "Authorized",
       "status.deviceCode": "Device code",
@@ -62,6 +69,9 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
     zh: {
       "status.languageSwitchHint": "将所有界面文字显示为英文。",
       "status.languageSwitchLabel": "将界面语言切换为英文",
+      "status.themeSwitchHint": "打开主题面板，点色样立即换色。",
+      "status.themeSwitchLabel": "切换界面主题",
+      "theme.title": "界面主题",
       "status.device": "设备",
       "status.device.authorized": "已授权",
       "status.deviceCode": "设备代码",
@@ -302,6 +312,135 @@ test("英文界面显示目标中文字形图标，并使用英文无障碍文�
     screen.getByTestId("status-strip-language-icon").props.children,
   ).toBe("中");
   expect(screen.queryByText("中文")).toBeNull();
+});
+
+test("主题键只在开启时显示，排在语言键左边，尺寸与语言键一致，小圆点是当前主题色", async () => {
+  const plain = await render(
+    <PosStatusStrip language="zh" onSwitchLanguage={jest.fn()} />,
+  );
+  expect(plain.queryByTestId("status-strip-theme-switch")).toBeNull();
+  await plain.unmount();
+
+  const screen = await render(
+    <PosStatusStrip
+      language="zh"
+      onSwitchLanguage={jest.fn()}
+      showThemeSwitch
+    />,
+  );
+  const themeButton = screen.getByTestId("status-strip-theme-switch");
+  const languageButton = screen.getByTestId("status-strip-language-switch");
+  expect(themeButton.props.accessibilityLabel).toBe("切换界面主题");
+  expect(themeButton.props.accessibilityHint).toBe("打开主题面板，点色样立即换色。");
+  const themeStyle = StyleSheet.flatten(themeButton.props.style);
+  const languageStyle = StyleSheet.flatten(languageButton.props.style);
+  expect(themeStyle.minHeight).toBe(languageStyle.minHeight);
+  expect(themeStyle.minWidth).toBe(languageStyle.minWidth);
+  expect(themeStyle.minHeight).toBeGreaterThanOrEqual(44);
+  expect(
+    StyleSheet.flatten(screen.getByTestId("status-strip-theme-dot").props.style)
+      .backgroundColor,
+  ).toBe(POS_THEMES.classic.palette.accent);
+
+  // 主题键在语言键左边：按渲染顺序找两个按钮的先后。
+  const order = screen
+    .getAllByRole("button")
+    .map((node) => node.props.testID as string | undefined)
+    .filter(
+      (id) =>
+        id === "status-strip-theme-switch" ||
+        id === "status-strip-language-switch",
+    );
+  expect(order).toEqual([
+    "status-strip-theme-switch",
+    "status-strip-language-switch",
+  ]);
+});
+
+test("点主题键打开面板：10 套主题分浅色 8 / 深色 2，点色样立即换色且面板不收起，点 ✕ 或面板外收起", async () => {
+  const selectTheme = jest.fn();
+  const screen = await render(
+    <PosThemeControllerContext.Provider value={{ selectTheme }}>
+      <PosStatusStrip language="zh" showThemeSwitch />
+    </PosThemeControllerContext.Provider>,
+  );
+  expect(screen.queryByTestId("pos-theme-quick-panel")).toBeNull();
+
+  await fireEvent.press(screen.getByTestId("status-strip-theme-switch"));
+  expect(play).toHaveBeenCalledWith("navigate");
+  expect(screen.getByTestId("pos-theme-quick-panel")).toBeTruthy();
+  expect(
+    screen.getByTestId("status-strip-theme-switch").props.accessibilityState,
+  ).toMatchObject({ expanded: true });
+  expect(
+    within(screen.getByTestId("pos-theme-quick-panel-group-light")).getAllByRole(
+      "radio",
+    ),
+  ).toHaveLength(8);
+  expect(
+    within(screen.getByTestId("pos-theme-quick-panel-group-dark")).getAllByRole(
+      "radio",
+    ),
+  ).toHaveLength(2);
+  // 当前主题（默认经典暖色）标为选中，其余未选中。
+  expect(
+    screen.getByTestId("pos-theme-quick-panel-classic").props.accessibilityState,
+  ).toMatchObject({ checked: true });
+  expect(
+    screen.getByTestId("pos-theme-quick-panel-dark").props.accessibilityState,
+  ).toMatchObject({ checked: false });
+  expect(screen.getByText("经典暖色")).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId("pos-theme-quick-panel-dark"));
+  expect(selectTheme).toHaveBeenCalledWith("dark");
+  // 选完不自动收起，方便对比效果。
+  expect(screen.getByTestId("pos-theme-quick-panel")).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId("pos-theme-quick-panel-close"));
+  expect(screen.queryByTestId("pos-theme-quick-panel")).toBeNull();
+  expect(
+    screen.getByTestId("status-strip-theme-switch").props.accessibilityState,
+  ).toMatchObject({ expanded: false });
+
+  await fireEvent.press(screen.getByTestId("status-strip-theme-switch"));
+  // 面板设了 accessibilityViewIsModal，旁边的点外关闭层对读屏是隐藏的（读屏用户用 ✕ 关），查询时要带上隐藏元素。
+  await fireEvent.press(
+    screen.getByTestId("pos-theme-quick-panel-backdrop", {
+      includeHiddenElements: true,
+    }),
+  );
+  expect(screen.queryByTestId("pos-theme-quick-panel")).toBeNull();
+  expect(selectTheme).toHaveBeenCalledTimes(1);
+});
+
+test("主题面板摆放：右缘对齐主题键（略外伸）、小三角对准按钮中心，越界时贴屏幕边距且不画小三角", () => {
+  // 三星 Tab S10 FE 横屏 1440pt，主题键约在 x=1238、宽 52。
+  expect(placeThemeQuickPanel(1440, { width: 52, x: 1238 })).toEqual({
+    caretRight: 34,
+    panelRight: 134,
+    panelWidth: 600,
+    tileWidth: 132,
+  });
+  // 量不到按钮位置：贴右边距，不画小三角。
+  expect(placeThemeQuickPanel(1180, null)).toEqual({
+    caretRight: null,
+    panelRight: 12,
+    panelWidth: 600,
+    tileWidth: 132,
+  });
+  // 一行 4 块 + 3 个间距 + 两侧内边距 20 + 两侧描边 1 必须放得下（真机曾因漏扣描边折成一行 3 块）。
+  for (const width of [1440, 1366, 1180, 400]) {
+    const placement = placeThemeQuickPanel(width, null);
+    expect(placement.tileWidth * 4 + 10 * 3 + 20 * 2 + 1 * 2).toBeLessThanOrEqual(
+      placement.panelWidth,
+    );
+  }
+  // 按钮贴着屏幕右边：面板不出屏，小三角会落到圆角外，不画。
+  const nearEdge = placeThemeQuickPanel(1180, { width: 52, x: 1170 });
+  expect(nearEdge.panelRight).toBe(12);
+  expect(nearEdge.caretRight).toBeNull();
+  // 屏幕比面板还窄：面板收窄到屏宽减两侧边距。
+  expect(placeThemeQuickPanel(400, null).panelWidth).toBe(376);
 });
 
 test("顶栏可显示品牌名与版本号，未传时两者都不占位", async () => {

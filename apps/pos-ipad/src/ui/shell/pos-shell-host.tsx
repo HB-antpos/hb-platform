@@ -207,6 +207,7 @@ function PosShellStatusOutlet({
       appVersionLabel={chrome?.appVersionLabel ?? null}
       showBrand
       showTerminalIdentity
+      showThemeSwitch
       {...(chrome?.language ? { language: chrome.language } : {})}
       {...(chrome?.onSwitchLanguage
         ? { onSwitchLanguage: chrome.onSwitchLanguage }

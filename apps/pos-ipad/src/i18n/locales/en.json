@@ -157,6 +157,8 @@
   "status.display": "Display",
   "status.languageSwitchLabel": "Switch interface language to Chinese",
   "status.languageSwitchHint": "Show all interface text in Chinese.",
+  "status.themeSwitchLabel": "Change interface theme",
+  "status.themeSwitchHint": "Opens the theme panel. Tap a swatch to apply it.",
   "status.peripheral.unavailable": "N/A",
   "status.peripheral.disconnected": "Offline",
   "status.peripheral.scanning": "Scanning",
@@ -257,5 +259,9 @@
   "nav.desc.lock": "Lock this terminal",
   "theme.title": "Appearance",
   "theme.hint": "Themes only change colours. Functions and data stay the same.",
+  "theme.quickHint": "This device only · applies instantly and never affects the current sale",
+  "theme.groupLight": "Light",
+  "theme.groupDark": "Dark · for dimly lit stores",
+  "theme.quickFooter": "Same setting as Settings › Appearance. Change it in either place.",
   "shell.routeLoading": "Opening…"
 }

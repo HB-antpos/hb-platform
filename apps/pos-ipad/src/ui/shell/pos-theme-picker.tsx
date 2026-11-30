@@ -80,8 +80,14 @@ export function PosThemePicker({
   );
 }
 
-/** 色样固定用各主题自己的颜色，不跟随当前主题，所以写内联样式而不是主题样式表。 */
-function ThemeSwatch({ themeId }: Readonly<{ themeId: PosThemeId }>) {
+/**
+ * 色样固定用各主题自己的颜色，不跟随当前主题，所以写内联样式而不是主题样式表。
+ * 顶栏的主题面板复用它，用 style 放大成整块宽度的预览。
+ */
+export function ThemeSwatch({
+  style,
+  themeId,
+}: Readonly<{ style?: StyleProp<ViewStyle>; themeId: PosThemeId }>) {
   const palette = POS_THEMES[themeId].palette;
   return (
     <View
@@ -89,6 +95,7 @@ function ThemeSwatch({ themeId }: Readonly<{ themeId: PosThemeId }>) {
       style={[
         styles.swatch,
         { backgroundColor: palette.canvas, borderColor: palette.border },
+        style,
       ]}
     >
       <View style={[styles.swatchChrome, { backgroundColor: palette.chrome }]} />

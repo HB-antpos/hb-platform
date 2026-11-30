@@ -1,4 +1,5 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
@@ -7,6 +8,10 @@ import {
   isBleScannerReconnectable,
 } from "./ble-scanner-indicator";
 import { usePosShellStore } from "./pos-shell-store";
+import {
+  PosThemeQuickPanel,
+  type PosThemeQuickPanelAnchor,
+} from "./pos-theme-quick-panel";
 
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
@@ -29,6 +34,8 @@ type PosStatusStripProps = Readonly<{
   appVersionLabel?: string | null;
   /** 在最左侧显示品牌名「HB POS」。 */
   showBrand?: boolean;
+  /** 在语言键左边显示主题键，点开主题面板（常驻外壳与页面外壳的默认顶栏都打开）。 */
+  showThemeSwitch?: boolean;
 }>;
 
 type ReconnectableIndicatorProps = StatusIndicatorProps &
@@ -180,7 +187,7 @@ function StaticIdentity({
 }
 
 /**
- * 顶栏：品牌、门店与设备身份、各项设备状态、语言切换。
+ * 顶栏：品牌、门店与设备身份、各项设备状态、主题与语言切换。
  * 所有页面共用同一条，状态一眼可见，不再占用单独一行。
  */
 export function PosStatusStrip({
@@ -189,9 +196,23 @@ export function PosStatusStrip({
   onSwitchLanguage,
   showBrand = false,
   showTerminalIdentity = false,
+  showThemeSwitch = false,
 }: PosStatusStripProps = {}) {
   usePosThemeVersion();
   const { i18n, t } = useTranslation();
+  const themeButtonRef = useRef<View>(null);
+  const [themePanelVisible, setThemePanelVisible] = useState(false);
+  const [themePanelAnchor, setThemePanelAnchor] =
+    useState<PosThemeQuickPanelAnchor | null>(null);
+  // 先打开面板（量不到位置时贴右边显示），再量主题键的位置把面板挪到按钮正下方；
+  // 量位置是异步回调，不能等它回来才打开，否则量不到（单测、旧设备）时面板永远打不开。
+  const openThemePanel = useCallback(() => {
+    setThemePanelVisible(true);
+    themeButtonRef.current?.measureInWindow?.((x, _y, width) => {
+      if (Number.isFinite(x) && width > 0) setThemePanelAnchor({ width, x });
+    });
+  }, []);
+  const closeThemePanel = useCallback(() => setThemePanelVisible(false), []);
   const {
     connectivity,
     bleScanner,
@@ -346,6 +367,42 @@ export function PosStatusStrip({
         tone={display === "ready" ? "good" : display === "failed" ? "danger" : "neutral"}
         value={t(`status.peripheral.${display}`)}
       />
+      {showThemeSwitch ? (
+        <PosPressable
+          accessibilityHint={t("status.themeSwitchHint")}
+          accessibilityLabel={t("status.themeSwitchLabel")}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: themePanelVisible }}
+          hitSlop={4}
+          onPress={openThemePanel}
+          ref={themeButtonRef}
+          sound="navigate"
+          style={({ pressed }) => [
+            styles.languageButton,
+            pressed && styles.languageButtonPressed,
+            themePanelVisible && styles.themeButtonOpen,
+          ]}
+          testID="status-strip-theme-switch"
+        >
+          <MaterialCommunityIcons
+            accessible={false}
+            color={posColors.chromeInk}
+            name="palette-outline"
+            size={22}
+          />
+          {/* 右下角小圆点 = 当前主题的主色，换主题后跟着变。 */}
+          <View style={styles.themeButtonDot} testID="status-strip-theme-dot" />
+        </PosPressable>
+      ) : null}
+      {showThemeSwitch ? (
+        <PosThemeQuickPanel
+          anchor={themePanelAnchor}
+          language={currentLanguage}
+          onClose={closeThemePanel}
+          topBarHeight={POS_TOP_BAR_HEIGHT}
+          visible={themePanelVisible}
+        />
+      ) : null}
       {onSwitchLanguage ? (
         <PosPressable
           accessibilityHint={t("status.languageSwitchHint")}
@@ -515,6 +572,22 @@ const styles = createPosStyles((colors) => ({
     // 外框只用来分组（测试 / 无障碍定位），本身不参与布局：
     // 分店名、设备代码直接作为顶栏这一行的弹性子项分配宽度，避免嵌套收缩失效。
     display: "contents",
+  },
+  themeButtonDot: {
+    backgroundColor: colors.accent,
+    borderColor: colors.chrome,
+    borderRadius: 6,
+    borderWidth: 2,
+    bottom: 8,
+    height: 11,
+    position: "absolute",
+    right: 10,
+    width: 11,
+  },
+  // 面板打开时按钮底色变亮、描边变白，和面板上的小三角对上。
+  themeButtonOpen: {
+    backgroundColor: colors.chromeChip,
+    borderColor: colors.chromeInk,
   },
   value: {
     color: colors.chromeInk,
