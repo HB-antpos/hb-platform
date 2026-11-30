@@ -473,6 +473,7 @@ export function AttendanceQrRailTile({
   disabled = false,
   language,
   onPress,
+  qrSize = RAIL_QR_SIZE,
   state,
   style,
 }: Readonly<{
@@ -480,6 +481,8 @@ export function AttendanceQrRailTile({
   disabled?: boolean;
   language?: string;
   onPress(): void;
+  /** 缩略码边长；iPad 紧凑三栏的功能键只有约 79 高，收银页传更小的值。 */
+  qrSize?: number;
   state: AttendanceQrState;
   /** 放进宽屏收银页最右栏的功能键网格时，由收银页覆盖尺寸（不再按侧栏预留的最小高度）。 */
   style?: StyleProp<ViewStyle>;
@@ -488,6 +491,9 @@ export function AttendanceQrRailTile({
   const t = useAttendanceQrCopy(language);
   const warning =
     state.kind === "clock-invalid" || state.kind === "setup-failed";
+  // 倒计时徽标跟着缩略码等比缩小（默认 46 码配 20 徽标），避免小码被徽标盖住太多。
+  const badgeSize = Math.max(14, Math.round((qrSize * 20) / RAIL_QR_SIZE));
+  const placeholderBox = { height: qrSize + 6, width: qrSize + 6 };
   return (
     <PosPressable
       accessibilityHint={t("panel.railHint")}
@@ -508,20 +514,20 @@ export function AttendanceQrRailTile({
       {hasImage(state) ? (
         <View style={styles.railQrFrame}>
           <QrWithCountdown
-            badgeSize={20}
+            badgeSize={badgeSize}
             imageTestID="sales-attendance-qr-rail-image"
-            qrSize={RAIL_QR_SIZE}
+            qrSize={qrSize}
             state={state}
             t={t}
           />
         </View>
       ) : (
-        <View style={styles.railIconBox}>
+        <View style={[styles.railIconBox, placeholderBox]}>
           <MaterialCommunityIcons
             accessible={false}
             color={warning ? posColors.red : posColors.mutedInk}
             name="qrcode"
-            size={34}
+            size={Math.round((qrSize * 34) / RAIL_QR_SIZE)}
           />
           <View
             style={[
