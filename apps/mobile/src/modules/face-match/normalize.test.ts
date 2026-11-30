@@ -24,11 +24,23 @@ import {
   assert.equal(empty.enabled, false);
   assert.deepEqual(empty.permissions, {
     manage: false,
+    settingsManage: false,
     trafficView: false,
     unwelcomeManage: false,
     unwelcomeApprove: false,
     unwelcomeReview: false,
+    hitsView: false,
+    hitsNotify: false,
+    referenceView: false,
   });
+  // 拆分后新增的标志：严格 true 才算有权限，旧后端缺字段为 false
+  const split = normalizeFaceMatchConfig({
+    permissions: { settingsManage: true, hitsView: true, hitsNotify: "true", referenceView: 1 },
+  });
+  assert.equal(split.permissions.settingsManage, true);
+  assert.equal(split.permissions.hitsView, true);
+  assert.equal(split.permissions.hitsNotify, false, "非 true 的值不算有权限");
+  assert.equal(split.permissions.referenceView, false, "非 true 的值不算有权限");
   const partial = normalizeFaceMatchConfig({ enabled: true, region: "ap-singapore", permissions: { unwelcomeReview: true, manage: "yes" } });
   assert.equal(partial.enabled, true);
   assert.equal(partial.region, "ap-singapore");

@@ -18,6 +18,7 @@
     "POS 钱箱": "POS 钱箱",
     "POS 销售": "POS 销售",
     "仓库管理": "仓库管理",
+    "人脸比对": "人脸比对",
     "促销管理": "促销管理",
     "分店商品管理": "分店商品管理",
     "分店管理": "分店管理",
@@ -367,12 +368,12 @@
       "description": "Web 页面 /system/face-cameras「最近抓拍」- 查看人脸抓拍的人脸图与背景图（敏感生物识别信息，每次查看都会记审计日志；与管理摄像机权限分开授予，进入该页面仍需管理人脸抓拍摄像机权限）"
     },
     "FaceMatch.Manage": {
-      "name": "管理人脸比对",
-      "description": "Web 页面 /system/face-match - 维护门店人脸比对档案与启用前置条件、记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）"
+      "name": "管理员工人脸登记",
+      "description": "Web 页面 /system/face-match - 记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）；门店档案改由「管理人脸比对设置」负责"
     },
-    "FaceMatch.Traffic.View": {
-      "name": "查看人脸比对客流统计",
-      "description": "Web 页面 /system/face-match「客流统计」- 查看按门店汇总的抓拍、员工、唯一访客（估算）、重复、低质量计数（只有计数，没有任何生物信息）"
+    "FaceMatch.Settings.Manage": {
+      "name": "管理人脸比对设置",
+      "description": "Web 页面 /system/face-match「门店档案」与移动端「人脸比对 → 设置」- 维护门店运行模式、各项开关、命中自动确认阈值、允许拍摄对象、时区与合规记录，执行启用前置检查"
     },
     "FaceMatch.Unwelcome.Manage": {
       "name": "管理不受欢迎人员名单",
@@ -383,8 +384,16 @@
       "description": "Web 页面 /system/face-match「不受欢迎人员名单」- 批准条目入名单；批准人必须不同于提交人，「其他」类别需要两位不同的批准人"
     },
     "FaceMatch.Unwelcome.Review": {
-      "name": "复核不受欢迎人员名单命中",
-      "description": "Web 页面 /system/face-match「复核任务」- 接收所属门店的疑似命中提示，并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）"
+      "name": "复核不受欢迎命中",
+      "description": "Web 页面 /system/face-match「复核任务」与移动端命中详情 - 并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）；已包含查看不受欢迎命中"
+    },
+    "FaceMatch.Unwelcome.Hits.View": {
+      "name": "查看不受欢迎命中",
+      "description": "Web 页面 /system/face-match「命中」与移动端「人脸比对 → 命中」- 只读查看所属分店的命中列表与详情（现场抓拍 + 名单参考照片，不显示姓名与事件细节；敏感生物识别信息，每次看图都会记审计）"
+    },
+    "FaceMatch.Unwelcome.Notify": {
+      "name": "接收不受欢迎命中通知",
+      "description": "移动端推送与通知中心 - 所属分店出现疑似命中时接收提醒并显示红色数字；已包含查看不受欢迎命中"
     },
     "Permissions.PosTerminal.CashDrawer.Open": {
       "name": "打开钱箱",
@@ -805,6 +814,10 @@
     "StoreProducts.View": {
       "name": "查看分店商品",
       "description": "Web 页面 /pos-admin/store-product-price 与移动端「商品查询」「商品洞察」- 查看分店商品价格"
+    },
+    "StoreTraffic.View": {
+      "name": "查看分店客流统计",
+      "description": "Web 页面 /pos-admin/store-traffic 与移动端「分店客流」- 查看所属分店的进店人次、员工、估算访客等计数（只有计数，没有任何照片或生物信息）"
     },
     "Stores.Create": {
       "name": "创建分店",

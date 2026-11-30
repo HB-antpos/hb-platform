@@ -18,6 +18,7 @@
     "POS 钱箱": "POS cash drawer",
     "POS 销售": "POS sales",
     "仓库管理": "Warehouse management",
+    "人脸比对": "Face matching",
     "促销管理": "Promotion management",
     "分店商品管理": "Store product management",
     "分店管理": "Store management",
@@ -367,12 +368,12 @@
       "description": "View the face and background images of face captures in the recent captures drawer on the web admin page /system/face-cameras. Images are sensitive biometric information and every view is logged. Granted separately from managing the cameras; the page itself also needs the manage permission."
     },
     "FaceMatch.Manage": {
-      "name": "Manage face matching",
-      "description": "On the web admin page /system/face-match: maintain per-store face matching profiles and their enablement prerequisites, record staff consent, enrol and withdraw staff enrolment photos, and view the face matching audit log (sensitive biometric information)."
+      "name": "Manage staff face enrollment",
+      "description": "On the web admin page /system/face-match: record staff consent, enrol and withdraw staff enrolment photos, and view the face matching audit log (sensitive biometric information). Store profiles are now managed by Manage face matching settings."
     },
-    "FaceMatch.Traffic.View": {
-      "name": "View face matching traffic statistics",
-      "description": "On the web admin page /system/face-match (Traffic tab): view per-store counts of captures, staff, unique visitors (estimate), repeats and low-quality captures. Counts only, no biometric information."
+    "FaceMatch.Settings.Manage": {
+      "name": "Manage face matching settings",
+      "description": "On the web admin page /system/face-match (Store profiles) and in the mobile app under Face matching > Settings: maintain each store's run mode, switches, auto-confirm threshold for hits, allowed subjects, time zone and compliance records, and run the enablement checks."
     },
     "FaceMatch.Unwelcome.Manage": {
       "name": "Manage unwelcome list",
@@ -383,8 +384,16 @@
       "description": "On the web admin page /system/face-match (Unwelcome list tab): approve entries onto the list. The approver must differ from the submitter, and entries in the Other category need two different approvers."
     },
     "FaceMatch.Unwelcome.Review": {
-      "name": "Review unwelcome list matches",
-      "description": "On the web admin page /system/face-match (Review tasks tab): receive possible-match alerts for assigned stores, compare the live capture and reference photo side by side, and decide whether they are the same person (sensitive biometric information, every view is logged)."
+      "name": "Review unwelcome-list matches",
+      "description": "On the web admin page /system/face-match (Review tasks tab) and in the mobile hit details: compare the live capture and reference photo side by side and decide whether they are the same person (sensitive biometric information, every view is logged). Includes viewing unwelcome-list matches."
+    },
+    "FaceMatch.Unwelcome.Hits.View": {
+      "name": "View unwelcome-list matches",
+      "description": "On the web admin page /system/face-match (Hits) and in the mobile app under Face matching > Hits: view the hit list and details for assigned stores, read-only (live capture and list reference photo; no names or incident details; sensitive biometric information, every image view is logged)."
+    },
+    "FaceMatch.Unwelcome.Notify": {
+      "name": "Receive unwelcome-list match alerts",
+      "description": "Mobile push notifications and the notification centre: receive an alert with a red count when a possible match appears at an assigned store. Includes viewing unwelcome-list matches."
     },
     "Permissions.PosTerminal.CashDrawer.Open": {
       "name": "Open cash drawer",
@@ -805,6 +814,10 @@
     "StoreProducts.View": {
       "name": "View store products",
       "description": "View store product prices on the web admin and in the app's product pages."
+    },
+    "StoreTraffic.View": {
+      "name": "View store traffic",
+      "description": "On the web admin page /pos-admin/store-traffic and in the mobile app's store traffic page: view counts for assigned stores such as visits, staff and estimated visitors. Counts only, no photos or biometric information."
     },
     "Stores.Create": {
       "name": "Create stores",

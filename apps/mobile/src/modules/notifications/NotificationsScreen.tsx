@@ -42,9 +42,9 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
   const markAllRead = useMarkAllNotificationsRead();
   const [refreshing, setRefreshing] = useState(false);
   const [snack, setSnack] = useState("");
-  // 合并页的页签各按各自权限显示：抓拍页签、名单页签各自能不能打开决定点开命中通知后去哪一页。
+  // 合并页的页签各按各自权限显示：命中页签、名单页签各自能不能打开决定点开命中通知后去哪一页。
   const hubTabs = isAuthenticated ? resolveFaceHubTabs(hasPermission) : [];
-  const targetAccess = { canViewCapture: hubTabs.includes("capture"), canViewList: hubTabs.includes("list") };
+  const targetAccess = { canViewHits: hubTabs.includes("hits"), canViewList: hubTabs.includes("list") };
 
   const describeError = (error: unknown) =>
     resolveLocalizedErrorMessage(error, { t, language, fallbackKey: "errors.generic", allowRawMessageInChinese: false });

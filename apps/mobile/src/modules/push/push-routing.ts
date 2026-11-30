@@ -1,8 +1,8 @@
 // 点击推送后的去向：把推送 data.type 映射成路由目标。纯函数，不依赖 React Native。
 //
 // 规则：
-// - face.unwelcome-hit（疑似命中）→ 「人脸比对」合并入口的「抓拍」页签 · 黑名单 · 未读命中，与通知收件箱点同一条通知的去向一致
-//   （没有抓拍页签权限时，合并页退回「名单」页签，sub=review 让它落在「命中复核」）。
+// - face.unwelcome-hit（疑似命中）→ 「人脸比对」合并入口的「命中」页签 · 未读命中，与通知收件箱点同一条通知的去向一致
+//   （推送只发给持 Notify 的人，Notify 隐含查看命中，所以一定有命中页签；万一没有，合并页退回「名单」页签，sub=review 让它落在「命中复核」）。
 //   不能直接去「命中复核 · 待复核」：高相似度命中会在提示发出后被系统自动确认（FaceMatchMaintenance.AutoConfirmHitsAsync），
 //   用户点开推送时待复核往往已是空的，刚推送的那条在「已确认」里；「未读命中」按通知是否已读列出，不论它此刻是什么复核状态都能看到；
 // - face.unwelcome-expiring（名单条目将到期）→ 「名单」页签 · 名单条目；
@@ -24,12 +24,11 @@ const INBOX: PushTarget = { kind: "notifications" };
 
 /**
  * 疑似命中推送的落点参数。本函数看不到权限，所以把两种落点一起带上，交给合并页按权限选：
- * 有抓拍页签 → tab/filter/hitStatus 生效（黑名单 · 未读）；没有 → 退回名单页签，sub=review 生效（命中复核）。
+ * 有命中页签 → tab/hitStatus 生效（命中 · 未读）；没有 → 退回第一个可见页签，若是名单页签则 sub=review 生效（命中复核）。
  * 与 notifications/logic.ts 的 resolveNotificationTarget 在各权限组合下的最终落点一致（有测试守着）。
  */
 export const FACE_HIT_PUSH_PARAMS: FaceHubParams = Object.freeze({
-  tab: "capture",
-  filter: "blacklist",
+  tab: "hits",
   hitStatus: "unread",
   sub: "review",
 });

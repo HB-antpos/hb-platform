@@ -1,7 +1,7 @@
 {
-  "title": "客流统计",
+  "title": "分店客流",
   "messages": {
-    "notAllowed": "没有查看客流统计的权限。需要「客流统计查看」权限。",
+    "notAllowed": "没有查看客流统计的权限。需要「查看分店客流统计」权限。",
     "reviewUnavailable": "审核演示模式不提供客流统计。"
   },
   "store": {
