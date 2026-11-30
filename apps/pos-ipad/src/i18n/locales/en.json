@@ -51,6 +51,7 @@
   "bootstrap.databaseState.ready": "Encrypted ledger ready",
   "bootstrap.databaseState.failed": "Encrypted ledger failed",
   "bootstrap.footer": "iPadOS 17+ · Landscape · Development Build",
+  "bootstrap.footerAndroidTablet": "Android 10+ · Landscape · Development Build",
   "registration.eyebrow": "DEVICE REGISTRATION",
   "registration.title": "Register this {{device}} with a device code",
   "registration.subtitle": "Scan or enter a device registration code supplied by HB POS. The app identifies its type and guides you through binding this device.",

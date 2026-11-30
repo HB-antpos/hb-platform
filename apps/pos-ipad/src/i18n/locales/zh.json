@@ -51,6 +51,7 @@
   "bootstrap.databaseState.ready": "加密账本已就绪",
   "bootstrap.databaseState.failed": "加密账本打开失败",
   "bootstrap.footer": "iPadOS 17+ · 横屏 · Development Build",
+  "bootstrap.footerAndroidTablet": "安卓 10+ · 横屏 · Development Build",
   "registration.eyebrow": "设备注册",
   "registration.title": "使用设备注册码绑定这台 {{device}}",
   "registration.subtitle": "扫描或输入 HB POS 提供的设备注册码；系统会自动识别注册码类型并引导完成绑定。",
