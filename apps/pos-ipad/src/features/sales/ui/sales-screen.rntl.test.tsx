@@ -103,6 +103,23 @@ function descendantTestIds(root: unknown): string[] {
   return result;
 }
 
+/** 快捷折扣每一行里的折扣键 testID（按渲染顺序）；`getRow` 按行号取行容器，没有这一行时返回 null。 */
+function quickDiscountKeyRows(getRow: (testID: string) => unknown): string[][] {
+  const rows: string[][] = [];
+  for (let row = 1; ; row += 1) {
+    const container = getRow(`sales-quick-discount-row-${row}`);
+    if (!container) return rows;
+    rows.push(
+      descendantTestIds(container).filter((id) => /^sales-discount-\d+$/.test(id)),
+    );
+  }
+}
+
+const QUICK_DISCOUNT_TWO_ROWS = [
+  ["sales-discount-0", "sales-discount-1000", "sales-discount-2000"],
+  ["sales-discount-3000", "sales-discount-4000", "sales-discount-5000"],
+];
+
 function cartLinePanEvent(
   previousX: number,
   currentX: number,
@@ -1254,6 +1271,10 @@ describe("SalesScreen", () => {
     expect(descendantTestIds(functionPane)).toEqual(
       expect.arrayContaining(["sales-keypad", "sales-quick-discount"]),
     );
+    // 快捷折扣 3 个一行、共两行（一行 6 个时真机会把「10%」截成「10…」）。
+    expect(quickDiscountKeyRows((id) => wide.queryByTestId(id))).toEqual(
+      QUICK_DISCOUNT_TWO_ROWS,
+    );
     // 结算条仍在购物车下方。
     expect(descendantTestIds(wide.getByTestId("sales-checkout-bar"))).toContain(
       "sales-open-payment",
@@ -1318,7 +1339,10 @@ describe("SalesScreen", () => {
       expect(descendantTestIds(navRail)).toEqual(
         expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
       );
-      // 两栏照旧：购物车有缩略图，小计 / 折扣横排，支付键文字一行。
+      // 两栏照旧：快捷折扣一行 6 个，购物车有缩略图，小计 / 折扣横排，支付键文字一行。
+      expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual([
+        QUICK_DISCOUNT_TWO_ROWS.flat(),
+      ]);
       expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
       expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
       expect(
@@ -1361,6 +1385,10 @@ describe("SalesScreen", () => {
       ).toBe(340);
       expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).not.toContain(
         "sales-search-input-row",
+      );
+      // 快捷折扣 3 个一行、共两行。
+      expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual(
+        QUICK_DISCOUNT_TWO_ROWS,
       );
 
       // 功能键只有约 79 高：不画灰色提示小字（读屏提示仍在）。
@@ -1420,6 +1448,9 @@ describe("SalesScreen", () => {
       flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
     ).toBe(372);
     expect(screen.getByText("现金存入 / 取出")).toBeTruthy();
+    expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual(
+      QUICK_DISCOUNT_TWO_ROWS,
+    );
     expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
     expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
     const payment = screen.getByTestId("sales-open-payment");
@@ -3611,11 +3642,12 @@ describe("SalesScreen", () => {
       digitWidth,
       openItemWidth,
     ] of [
-      // Air / 10 代：中栏约 700 高 − 提示条 40 − 输入 56 − 快捷折扣 85 − 3 个间距 8 ≈ 495 给键盘；
+      // Air / 10 代：中栏约 700 高 − 提示条 40 − 输入 56 − 两行快捷折扣（标题 26 + 2 × 52 + 2 × 7）144 − 3 个间距 8 ≈ 436 给键盘；
       // 数字列 = (340 − 104 − 3 × 6) ÷ 3 = 72，「无码商品」= 340 − 2 × 72 − 2 × 6 = 184。
-      [1180, 820, 340, 495, 94, 72, 184],
-      // 13 寸：中栏约 904 高 − 40 − 64 − 89 − 3 × 10 ≈ 681；数字列 = (372 − 122) ÷ 3 = 83，「无码商品」= 372 − 166 − 12 = 194。
-      [1366, 1024, 372, 681, 131, 83, 194],
+      [1180, 820, 340, 436, 82, 72, 184],
+      // 13 寸：中栏约 904 高 − 40 − 64 − 两行快捷折扣（26 + 2 × 56 + 2 × 7）152 − 3 × 10 ≈ 618；
+      // 数字列 = (372 − 122) ÷ 3 = 83，「无码商品」= 372 − 166 − 12 = 194。
+      [1366, 1024, 372, 618, 118, 83, 194],
     ] as const) {
       setWindowSize(windowWidth, windowHeight);
       const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
