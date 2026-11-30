@@ -332,6 +332,7 @@ export default function PaymentRoute() {
         onOpenRecoveryCenter={() => push("/payment-recovery" as Href)}
         onComplete={() => dismissTo("/sales" as Href)}
         presenter={presenter}
+        scanner={runtime.services?.scanner?.router ?? null}
         {...(installmentModeControl ? { installmentModeControl } : {})}
         {...(printCurrentReceipt ? { onPrintReceipt: printCurrentReceipt } : {})}
       />

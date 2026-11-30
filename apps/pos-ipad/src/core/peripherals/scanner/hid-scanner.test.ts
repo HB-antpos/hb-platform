@@ -340,6 +340,40 @@ assert.equal(events.at(-1)?.value, "GOOD", "超长缓冲必须丢弃，不能污
   assert.equal(received.length, 2);
 }
 
+// 弹窗里的员工条码、券码：同样只交给弹窗，设置页扫码测试订阅的 dialog 场景也收不到。
+{
+  let dialogNow = 120_000;
+  const dialogRouter = new HidScannerRouter({ now: () => dialogNow });
+  const broadcast: string[] = [];
+  dialogRouter.subscribeRouted((event) => broadcast.push(event.value));
+  dialogRouter.subscribe((event) => broadcast.push(event.value));
+  const releasePage = dialogRouter.acquireContext("dialog");
+  const received: string[] = [];
+  const releaseDialog = dialogRouter.captureDialogBarcode((value) => received.push(value));
+
+  assert.equal(dialogRouter.acceptBleText("STAFF-0001\r\r"), true);
+  assert.deepEqual(received, ["STAFF-0001"]);
+  assert.equal(dialogRouter.acceptBleText("HBDEV1-SECRET"), false);
+  assert.deepEqual(broadcast, [], "员工条码与券码不得进入任何共享订阅");
+
+  // 主管授权弹窗叠在上面时让给它，关掉后收回。
+  const supervisorReceived: string[] = [];
+  const releaseSupervisor = dialogRouter.captureSupervisorBarcode((value) => supervisorReceived.push(value));
+  dialogNow += 1_000;
+  dialogRouter.acceptBleText("SUP-ON-TOP");
+  assert.deepEqual(supervisorReceived, ["SUP-ON-TOP"]);
+  assert.equal(received.length, 1);
+  releaseSupervisor();
+  dialogNow += 1_000;
+  dialogRouter.acceptBleText("STAFF-0002");
+  assert.deepEqual(received, ["STAFF-0001", "STAFF-0002"]);
+
+  releaseDialog();
+  releasePage();
+  assert.equal(dialogRouter.acceptBleText("AFTER-CLOSE"), false);
+  assert.deepEqual(broadcast, []);
+}
+
 console.log("hid-scanner.test.ts: ok");
 
 function scanSummary(event: (typeof events)[number] | undefined) {

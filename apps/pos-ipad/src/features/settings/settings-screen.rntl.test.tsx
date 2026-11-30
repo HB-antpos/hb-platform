@@ -49,6 +49,7 @@ import {
   DEFAULT_RECEIPT_PRINTER_SETTINGS,
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
+import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 import {
@@ -2611,6 +2612,78 @@ describe("SettingsScreen", () => {
     await waitFor(() => {
       expect(port.deviceResetBarcodes).toEqual(["9900000000001"]);
     });
+  });
+
+  it("清除设备注册确认框接收蓝牙扫码枪的员工条码：只填入输入框、不广播、不自动执行，关闭后释放", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const scanner = new HidScannerRouter();
+    const broadcast: string[] = [];
+    scanner.subscribeRouted((event) => broadcast.push(event.value));
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} scanner={scanner} />,
+    );
+    await fireEvent.press(screen.getByTestId("settings-nav-device"));
+    await fireEvent.press(
+      screen.getByTestId("settings-device-registration-reset-request"),
+    );
+
+    await act(async () => {
+      expect(scanner.acceptBleText("9900000000001\r\r")).toBe(true);
+    });
+    expect(
+      screen.getByTestId("settings-device-registration-reset-barcode").props
+        .value,
+    ).toBe("9900000000001");
+    expect(port.deviceResetBarcodes).toEqual([]);
+    expect(broadcast).toEqual([]);
+
+    // 取消后弹窗不再收码，扫码场景还给设置页。
+    await fireEvent.press(screen.getByTestId("settings-confirm-cancel"));
+    await act(async () => {
+      scanner.acceptBleText("AFTER-CANCEL");
+    });
+    expect(broadcast).toEqual(["AFTER-CANCEL"]);
+
+    await fireEvent.press(
+      screen.getByTestId("settings-device-registration-reset-request"),
+    );
+    expect(
+      screen.getByTestId("settings-device-registration-reset-barcode").props
+        .value,
+    ).toBe("");
+    await act(async () => {
+      scanner.acceptBleText("9900000000002");
+    });
+    await fireEvent.press(screen.getByTestId("settings-confirm"));
+    await waitFor(() => {
+      expect(port.deviceResetBarcodes).toEqual(["9900000000002"]);
+    });
+    expect(broadcast).toEqual(["AFTER-CANCEL"]);
+  });
+
+  it("清除设备注册确认框在设置页挂载时就已打开，蓝牙员工条码仍进输入框", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    await act(async () => {
+      presenter.requestDeviceRegistrationReset();
+    });
+    const scanner = new HidScannerRouter();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} scanner={scanner} />,
+    );
+
+    await act(async () => {
+      expect(scanner.acceptBleText("9900000000003")).toBe(true);
+    });
+    expect(
+      screen.getByTestId("settings-device-registration-reset-barcode").props
+        .value,
+    ).toBe("9900000000003");
+    await screen.unmount();
+    expect(scanner.acceptBleText("AFTER-UNMOUNT")).toBe(false);
   });
 
   it("小票门店资料卡片提供六字段、44pt 载入按钮且载入只更新草稿", async () => {
