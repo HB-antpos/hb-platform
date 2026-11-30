@@ -203,6 +203,9 @@ const styles = createPosStyles((colors) => ({
     alignItems: "center",
     borderRadius: posRadius.medium,
     borderWidth: 1.5,
+    // 底边宽度必须始终显式给出：disabled / primary 会单独改底边，状态切回来时这个属性被移除，
+    // 安卓新架构会把底边宽度置 0（不回落到 borderWidth），按钮就少一条底边框（iOS 会正确回落）。
+    borderBottomWidth: 1.5,
     flexDirection: "row",
     gap: 8,
     justifyContent: "center",
@@ -215,6 +218,8 @@ const styles = createPosStyles((colors) => ({
   },
   disabled: {
     backgroundColor: colors.disabledSurface,
+    // primary 的底边单独着色（台阶），禁用时要连同底边颜色一起盖掉，否则残留一条橙线。
+    borderBottomColor: colors.disabledBorder,
     borderBottomWidth: 1.5,
     borderColor: colors.disabledBorder,
   },

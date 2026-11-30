@@ -154,6 +154,11 @@ export function PosScreenFrame({
             />
           ))}
       <View style={styles.body}>
+        {/* 功能导航栏放在右侧：收银员右手操作，和收银页右侧的键盘、功能键在同一边。 */}
+        <View style={[styles.content, contentStyle]}>
+          {header}
+          {children}
+        </View>
         {model ? (
           <PosAppRail
             active={active}
@@ -162,10 +167,6 @@ export function PosScreenFrame({
             model={model}
           />
         ) : null}
-        <View style={[styles.content, contentStyle]}>
-          {header}
-          {children}
-        </View>
       </View>
     </SafeAreaView>
     </View>

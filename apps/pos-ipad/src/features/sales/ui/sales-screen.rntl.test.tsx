@@ -1146,6 +1146,179 @@ describe("SalesScreen", () => {
     await withoutNavigation.unmount();
   });
 
+  it("宽屏（16:10 安卓平板）切成三栏：搜索行在购物车上方，键盘居中，最右栏按 WPF 排两组功能键 + 整行锁屏，不再显示导航栏", async () => {
+    // 三星 Galaxy Tab S10 FE 横屏的逻辑尺寸（2880×1800 / 2）。
+    setWindowSize(1440, 900);
+    const handlers = {
+      onOpenAttendanceAudit: jest.fn(),
+      onOpenCashMovement: jest.fn(),
+      onOpenCatalogMaintenance: jest.fn(),
+      onOpenDailyClose: jest.fn(),
+      onOpenHeldOrders: jest.fn(),
+      onOpenInstallments: jest.fn(),
+      onOpenLocalHistory: jest.fn(),
+      onOpenPaymentRecovery: jest.fn(),
+      onOpenRemoteHistory: jest.fn(),
+      onOpenReturns: jest.fn(),
+      onOpenSettings: jest.fn(),
+      onOpenSpecialProducts: jest.fn(),
+      onOpenSyncHistory: jest.fn(),
+    };
+    const attendanceSource = new FakeAttendanceQrSource(readyAttendanceQr());
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        attendanceQr={attendanceSource}
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+        {...handlers}
+      />,
+    );
+
+    // 导航入口并进最右栏，收银页不再单独显示导航栏。
+    expect(wide.queryByTestId("pos-rail")).toBeNull();
+    const rail = wide.getByTestId("sales-function-rail");
+    expect(StyleSheet.flatten(rail.props.style).flexBasis).toBe(300);
+    expect(wide.getByText("收银操作")).toBeTruthy();
+    expect(wide.getByText("记录与门店")).toBeTruthy();
+
+    // 「收银操作」：特殊商品、挂单、挂单管理、退货、重新打印、开箱、钱箱、支付恢复中心，两个一行。
+    expect(
+      descendantTestIds(wide.getByTestId("sales-transaction-functions")).filter(
+        (testID) => testID !== "sales-transaction-functions",
+      ),
+    ).toEqual([
+      "sales-open-special-products",
+      "sales-hold",
+      "sales-open-held-orders",
+      "sales-open-returns",
+      "sales-reprint-receipt",
+      "sales-open-cash-drawer",
+      "sales-cash-movement",
+      "sales-open-payment-recovery",
+    ]);
+    // 「记录与门店」：本机历史、日结、分期管理、设置、考勤二维码、更多。
+    expect(
+      descendantTestIds(wide.getByTestId("sales-record-functions")).filter(
+        (testID) =>
+          testID.startsWith("sales-open-") || testID === "sales-attendance-qr-rail",
+      ),
+    ).toEqual([
+      "sales-open-local-history",
+      "sales-open-daily-close",
+      "sales-open-installments",
+      "sales-open-settings",
+      "sales-attendance-qr-rail",
+      "sales-open-more",
+    ]);
+    expect(descendantTestIds(rail)).toContain("sales-lock");
+    expect(wide.getByText("锁屏")).toBeTruthy();
+    expect(wide.getByText("现金存入 / 取出")).toBeTruthy();
+
+    // 网格里的键跟着行高走（flex: 1）。
+    expect(flattenedStyle(wide.getByTestId("sales-hold")).flex).toBe(1);
+
+    // 直接放在右栏的导航入口点了就跳转。
+    for (const [testID, handler] of [
+      ["sales-open-held-orders", handlers.onOpenHeldOrders],
+      ["sales-open-returns", handlers.onOpenReturns],
+      ["sales-open-payment-recovery", handlers.onOpenPaymentRecovery],
+      ["sales-open-local-history", handlers.onOpenLocalHistory],
+      ["sales-open-daily-close", handlers.onOpenDailyClose],
+      ["sales-open-installments", handlers.onOpenInstallments],
+      ["sales-open-settings", handlers.onOpenSettings],
+    ] as const) {
+      await fireEvent.press(wide.getByTestId(testID));
+      expect(handler).toHaveBeenCalledTimes(1);
+    }
+
+    // 其余入口收进「更多」：键上的小字列出它们，点开是「全部功能」面板，点进去后面板关闭。
+    expect(
+      wide.getByText("远程历史 · 同步历史 · 考勤与审计 · 目录更新"),
+    ).toBeTruthy();
+    expect(wide.queryByTestId("sales-open-remote-history")).toBeNull();
+    await fireEvent.press(wide.getByTestId("sales-open-more"));
+    expect(wide.getByTestId("pos-more")).toBeTruthy();
+    await fireEvent.press(wide.getByTestId("pos-more-remote-history"));
+    expect(handlers.onOpenRemoteHistory).toHaveBeenCalledTimes(1);
+    expect(wide.queryByTestId("pos-more")).toBeNull();
+
+    // 考勤格在最右栏，点开放大弹窗。
+    await fireEvent.press(wide.getByTestId("sales-attendance-qr-rail"));
+    expect(wide.getByTestId("sales-attendance-qr-modal")).toBeTruthy();
+
+    const functionPane = wide.getByTestId("sales-function-pane");
+    expect(descendantTestIds(functionPane)).not.toContain("sales-search-input-row");
+    expect(descendantTestIds(functionPane)).not.toContain("sales-transaction-functions");
+    expect(descendantTestIds(functionPane)).toEqual(
+      expect.arrayContaining(["sales-keypad", "sales-quick-discount"]),
+    );
+    // 结算条仍在购物车下方。
+    expect(descendantTestIds(wide.getByTestId("sales-checkout-bar"))).toContain(
+      "sales-open-payment",
+    );
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("宽屏三栏：没有权限的入口不出现，后面的键顺次补位；锁屏可用并锁定终端", async () => {
+    setWindowSize(1440, 900);
+    const lockTerminal = jest.fn(async () => undefined);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()), {
+      workflow: { ...workflow(), lockTerminal },
+    });
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenDailyClose={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(
+      descendantTestIds(wide.getByTestId("sales-transaction-functions")).filter(
+        (testID) => testID !== "sales-transaction-functions",
+      ),
+    ).toEqual(["sales-hold", "sales-reprint-receipt", "sales-open-cash-drawer"]);
+    expect(
+      descendantTestIds(wide.getByTestId("sales-record-functions")).filter(
+        (testID) => testID.startsWith("sales-open-"),
+      ),
+    ).toEqual(["sales-open-daily-close", "sales-open-more"]);
+    await fireEvent.press(wide.getByTestId("sales-lock"));
+    expect(lockTerminal).toHaveBeenCalledTimes(1);
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("iPad 横屏（4:3）保持双栏：搜索行与功能键仍在右侧功能区，导航栏照旧，不出现最右栏", async () => {
+    setWindowSize(1194, 834);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenHeldOrders={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByTestId("sales-function-rail")).toBeNull();
+    expect(screen.queryByTestId("sales-open-more")).toBeNull();
+    expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).toEqual(
+      expect.arrayContaining(["sales-search-input-row", "sales-transaction-functions"]),
+    );
+    const navRail = screen.getByTestId("pos-rail");
+    expect(descendantTestIds(navRail)).toEqual(
+      expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
+    );
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("横屏主工作区为双栏：购物车在左、下方是应收与收款按钮的结算条，右栏是录入、编辑与快捷折扣", async () => {
     const resolveCartProductImage = jest.fn(
       async (_input: { productCode: string; lookupCode: string }) =>

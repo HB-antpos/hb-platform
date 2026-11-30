@@ -223,7 +223,7 @@
   "nav.backToSales": "返回收银",
   "nav.pin": "固定到侧栏",
   "nav.unpin": "取消固定",
-  "nav.pinHint": "点图钉把常用功能固定到左侧栏，最多 {{max}} 个。",
+  "nav.pinHint": "点图钉把常用功能固定到侧栏，最多 {{max}} 个。",
   "nav.pinLimit": "侧栏最多固定 {{max}} 个，请先取消一个再固定。",
   "nav.group.transaction": "交易",
   "nav.group.records": "记录",

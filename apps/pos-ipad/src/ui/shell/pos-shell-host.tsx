@@ -155,10 +155,11 @@ export function PosShellHost({
         <SafeAreaView edges={EDGES_WITHOUT_TOP} style={styles.frame}>
           <PosShellStatusOutlet store={store} />
           <View style={styles.body}>
-            <PosShellRailOutlet store={store} />
             <View style={styles.content} testID="pos-shell-content">
               {children}
             </View>
+            {/* 功能导航栏放在内容右侧（与 PosScreenFrame 一致）。 */}
+            <PosShellRailOutlet store={store} />
           </View>
         </SafeAreaView>
       </View>
