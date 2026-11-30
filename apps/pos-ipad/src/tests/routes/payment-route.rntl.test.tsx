@@ -11,6 +11,7 @@ let mockActiveCashier: any;
 let mockParams: any;
 let mockPaymentScreenProps: any;
 const mockClearActiveCashier = jest.fn();
+const mockScannerRouter = Object.freeze({ kind: "scanner-router" });
 const mockCreateRegularPresenter = jest.fn();
 const mockCreateInstallmentPresenter = jest.fn();
 const mockPrepareInstallmentCreate = jest.fn();
@@ -171,6 +172,15 @@ beforeEach(() => {
     createMockPresenter(mockDestroyInstallmentPresenter),
   );
   mockRuntime = readyRuntime();
+});
+
+test("付款页拿到扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪", async () => {
+  const screen = await render(<PaymentRoute />);
+
+  await waitFor(() =>
+    expect(mockPaymentScreenProps?.scanner).toBe(mockScannerRouter),
+  );
+  await screen.unmount();
 });
 
 test("普通交易经统一 facade 只传最小 checkout entry", async () => {
@@ -632,6 +642,7 @@ function readyRuntime() {
   return {
     state: { phase: "ready", device: "authorized-online" },
     services: {
+      scanner: { router: mockScannerRouter },
       payments: {
         status: "available",
         createPresenter: mockCreateRegularPresenter,

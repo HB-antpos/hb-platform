@@ -2,6 +2,8 @@ import { beforeEach, expect, jest, test } from "@jest/globals";
 import { act, render, waitFor } from "@testing-library/react-native";
 
 import { HidScannerRouter } from "@/core/peripherals/scanner";
+import { OperationAuthorizationModal } from "@/features/operation-authorization/operation-authorization-modal";
+import { OperationAuthorizationService } from "@/features/operation-authorization/operation-authorization-service";
 import {
   RouteHidScannerCapture,
   ScannerRouteProvider,
@@ -387,7 +389,8 @@ test("BLE 扫码枪的码只投给聚焦路由，不依赖隐藏输入框焦点�
     authorizationState = { kind: "awaiting-supervisor" };
     listeners.forEach((listener) => listener());
   });
-  expect(scanner.acceptBleText("BLE-SUPERVISOR")).toBe(true);
+  // 路由让出租约；这里没有挂授权弹窗，所以没有人收码（接收由弹窗自己登记，见下方端到端用例）。
+  expect(scanner.acceptBleText("BLE-SUPERVISOR")).toBe(false);
   expect(onScan).toHaveBeenCalledTimes(1);
 
   await act(async () => {
@@ -499,8 +502,8 @@ test("useRouteBleScan：失焦、路径不符、被禁用或主管授权弹窗�
   await act(async () => {
     listeners.forEach((listener) => listener());
   });
-  // 栈顶是授权弹窗的 supervisor-authorization 租约：码按主管码投递，不会进页面回调。
-  expect(scanner.acceptBleText("SUPERVISOR-BARCODE")).toBe(true);
+  // 主管码不会进页面回调；本用例没挂授权弹窗，所以路由让出后无人接收。
+  expect(scanner.acceptBleText("SUPERVISOR-BARCODE")).toBe(false);
   expect(onScan).toHaveBeenCalledTimes(1);
   authorizationState = { kind: "idle" };
   await act(async () => {
@@ -509,5 +512,93 @@ test("useRouteBleScan：失焦、路径不符、被禁用或主管授权弹窗�
   expect(scanner.acceptBleText("RESTORED")).toBe(true);
   expect(onScan).toHaveBeenLastCalledWith("RESTORED");
 
+  await screen.unmount();
+});
+
+test("端到端：授权弹窗出现时蓝牙主管码进弹窗并提交，收银页收不到；关闭后恢复加购", async () => {
+  const scanner = new HidScannerRouter();
+  const submitted: string[] = [];
+  const service = new OperationAuthorizationService({
+    audit: { append: async () => {} },
+    cashierAuthentication: {
+      login: async (input) => {
+        submitted.push(input.userBarcode);
+        return {
+          session: {
+            authorizationExpiresAtUtc: "2026-07-28T07:00:00.000Z",
+            authorizationToken: "must-never-render",
+            cashierId: "SUPERVISOR",
+            cashierName: "Supervisor",
+            deviceCode: "IPAD-1",
+            isEmergencyOverride: false,
+            permissionCodes: ["Permissions.PosTerminal.Sales.ChangePrice"],
+            storeCode: "STORE-1",
+            userGuid: "supervisor-guid",
+          },
+          source: "online",
+        };
+      },
+    },
+    createId: () => "00000000-0000-4000-8000-000000000001",
+    nowIso: () => "2026-07-28T06:00:00.000Z",
+  });
+  service.activateRequestingCashier({
+    cashierId: "REQUESTER",
+    cashierName: "Requester",
+    deviceCode: "IPAD-1",
+    permissions: [],
+    storeCode: "STORE-1",
+    userGuid: "requester-guid",
+  });
+  mockRuntime = {
+    services: {
+      operationAuthorization: {
+        status: "available",
+        getState: () => service.getState(),
+        subscribe: (listener: () => void) => service.subscribe(() => listener()),
+      },
+      scanner: { router: scanner },
+    },
+  };
+  const onScan = jest.fn<(value: string) => void>();
+
+  // 挂载顺序与 app-providers 一致：授权弹窗在页面之前。
+  const screen = await render(
+    <ScannerRouteProvider>
+      <OperationAuthorizationModal scanner={scanner} service={service} />
+      <BleScanProbe onScan={onScan} path="/sales" />
+    </ScannerRouteProvider>,
+  );
+  expect(scanner.acceptBleText("SKU-1")).toBe(true);
+  expect(onScan).toHaveBeenLastCalledWith("SKU-1");
+
+  let authorization!: Promise<unknown>;
+  await act(async () => {
+    authorization = service.authorizeAndRun(
+      {
+        action: "change-price",
+        actionId: "00000000-0000-4000-8000-000000000101",
+        permissionCode: "Permissions.PosTerminal.Sales.ChangePrice",
+        screen: "PosTerminal",
+      },
+      () => "completed",
+    );
+    await Promise.resolve();
+  });
+  await act(async () => {
+    expect(scanner.acceptBleText("SUPERVISOR-BARCODE\r")).toBe(true);
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  expect(submitted).toEqual(["SUPERVISOR-BARCODE"]);
+  expect(onScan).toHaveBeenCalledTimes(1);
+
+  await waitFor(() => {
+    expect(scanner.acceptBleText("SKU-2")).toBe(true);
+    expect(onScan).toHaveBeenLastCalledWith("SKU-2");
+  });
   await screen.unmount();
 });

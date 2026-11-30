@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -260,12 +260,16 @@ export function SettingsScreen({
       void presenter.load();
     }
   }, [presenter]);
+  // 清除设备注册确认框要扫员工条码：期间设置页让出租约，由确认框自己申请并接收
+  //（captureDialogBarcode）。让出而不是叠放，避免两个 effect 的先后顺序决定码归谁。
+  const confirmationAwaitsScan =
+    state.confirmation?.kind === "reset-device-registration";
   useEffect(() => {
-    if (!scanner) return undefined;
+    if (!scanner || confirmationAwaitsScan) return undefined;
     // 用租约而不是 push/pop：卸载顺序与其他弹窗交错时也只释放自己这一层；
     // BLE 扫码枪也靠「栈顶是租约」判断设置页在收码（交给「等待一次扫码」）。
     return scanner.acquireContext("dialog");
-  }, [scanner]);
+  }, [confirmationAwaitsScan, scanner]);
   const setScannerStatus = usePosShellStore((current) => current.setScanner);
   const { i18n } = useTranslation();
   const locale =
@@ -443,6 +447,7 @@ export function SettingsScreen({
               onConfirm={(employeeBarcode) =>
                 void presenter.confirmDangerousAction(employeeBarcode)
               }
+              scanner={scanner}
               storeCode={state.device.storeCode}
               deviceCode={state.device.deviceCode}
             />
@@ -3886,6 +3891,7 @@ function ConfirmationCard({
   locale,
   onCancel,
   onConfirm,
+  scanner,
   storeCode,
   deviceCode,
 }: Readonly<{
@@ -3894,6 +3900,7 @@ function ConfirmationCard({
   locale: SettingsLocale;
   onCancel(): void;
   onConfirm(employeeBarcode?: string): void;
+  scanner: HidScannerRouter | undefined;
   storeCode: string;
   deviceCode: string;
 }>) {
@@ -3901,6 +3908,16 @@ function ConfirmationCard({
   const requiresEmployeeScan =
     confirmation.kind === "reset-device-registration";
   const [employeeBarcode, setEmployeeBarcode] = useState("");
+  // 蓝牙扫码枪不经过键盘，打不进下面的员工条码框：等待扫码期间登记接收器，把整码填进输入框；
+  // 仍由收银员点「确认」执行，扫码本身不触发清除注册。
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (!scanner || !requiresEmployeeScan) return undefined;
+    return scanner.captureDialogBarcode((value) => {
+      if (!busyRef.current) setEmployeeBarcode(value);
+    });
+  }, [requiresEmployeeScan, scanner]);
   const submit = (): void => {
     const scannedBarcode = employeeBarcode.trim();
     if (requiresEmployeeScan) {

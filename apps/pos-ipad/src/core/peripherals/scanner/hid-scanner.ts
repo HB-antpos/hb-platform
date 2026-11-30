@@ -40,6 +40,8 @@ export class HidScannerRouter implements ScannerPort {
     leaseId: number | null;
     /** 只由 captureDeviceActivation 登记：BLE 注册码的私有接收器。 */
     activationSink?: (raw: string) => void;
+    /** 只由 captureSupervisorBarcode / captureDialogBarcode 登记：弹窗里 BLE 敏感码的私有接收器。 */
+    barcodeSink?: (value: string) => void;
   }[] = [{ context: "product", leaseId: null }];
   private nextContextLeaseId = 1;
   private buffer = "";
@@ -115,6 +117,39 @@ export class HidScannerRouter implements ScannerPort {
     if (entry) entry.activationSink = onValue;
     return () => {
       if (entry) delete entry.activationSink;
+      release();
+    };
+  }
+
+  /**
+   * 主管授权弹窗专用：申请 supervisor-authorization 租约，并登记一个私有接收器收 BLE 扫码枪的主管条码。
+   *
+   * 中文注释：
+   * 1. BLE 数据模式的码不经过键盘，到不了弹窗的输入框；只能经这里交给弹窗本身。
+   * 2. 主管条码是授权凭据，只交给弹窗，不广播给任何订阅者。
+   * 3. 只有栈顶正是本租约时才投递；后申请的租约压在上面时一律让给它们。
+   */
+  captureSupervisorBarcode(onValue: (value: string) => void): () => void {
+    return this.capturePrivateBarcode("supervisor-authorization", onValue);
+  }
+
+  /**
+   * 页面弹窗里要扫的敏感码（重置设备注册的员工条码、付款的购物券码）专用，规则同上：
+   * 占 dialog 场景、只交给弹窗，设置页扫码测试等 dialog 订阅者也收不到。
+   */
+  captureDialogBarcode(onValue: (value: string) => void): () => void {
+    return this.capturePrivateBarcode("dialog", onValue);
+  }
+
+  private capturePrivateBarcode(
+    context: "supervisor-authorization" | "dialog",
+    onValue: (value: string) => void,
+  ): () => void {
+    const release = this.acquireContext(context);
+    const entry = this.contextStack.at(-1);
+    if (entry) entry.barcodeSink = onValue;
+    return () => {
+      if (entry) delete entry.barcodeSink;
       release();
     };
   }
@@ -220,6 +255,12 @@ export class HidScannerRouter implements ScannerPort {
     const normalized = normalizeScanValue(value);
     if (!normalized) {
       return false;
+    }
+    if (top.barcodeSink) {
+      // 疑似设备开通码是另一种秘密，不当员工条码 / 券码交给弹窗。
+      if (hasDeviceActivationPrefix(normalized)) return false;
+      top.barcodeSink(normalized);
+      return true;
     }
     return this.emit(normalized, "ble", receivedAt);
   }

@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
   type StyleProp,
   type ViewStyle,
+  type TextInput,
 } from "react-native";
 
 import {
@@ -41,6 +42,7 @@ import {
   type PaymentUiPhase,
 } from "./payment-presenter";
 
+import type { HidScannerRouter } from "@/core/peripherals/scanner";
 import { INSTALLMENT_MINIMUM_TOTAL_CENTS } from "@/features/installments/installment-presenter";
 
 import { receiptQrMatrix } from "@hb/pos-receipt-core/features/local-history/receipt-qr-matrix";
@@ -241,6 +243,8 @@ type PaymentScreenProps = Readonly<{
   onOpenRecoveryCenter?(): void;
   onComplete?(orderGuid: string): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
+  /** 扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪；不传则只能键盘模式扫码枪或手输。 */
+  scanner?: Pick<HidScannerRouter, "captureDialogBarcode"> | null;
   showStatusStrip?: boolean;
 }>;
 
@@ -257,6 +261,7 @@ export function PaymentScreen({
   onOpenRecoveryCenter,
   onComplete,
   onPrintReceipt,
+  scanner,
   showStatusStrip = true,
 }: PaymentScreenProps) {
   usePosThemeVersion();
@@ -589,6 +594,18 @@ export function PaymentScreen({
       setManualCardEntryOpen(false);
     }
   }, [manualCardEntryOpen, state.busy, state.phase, state.selectedMethod, voucherEntryOpen]);
+
+  // 蓝牙扫码枪不经过键盘，打不进券码框：券码弹窗打开期间登记接收器。扫码只录入券码，仍由收银员点按钮收款。
+  const voucherInputRef = useRef<TextInput>(null);
+  useEffect(() => {
+    if (!scanner || !voucherEntryOpen) return undefined;
+    return scanner.captureDialogBarcode((value) => {
+      if (presenter.getState().busy) return;
+      // 清掉手输到一半的内容，避免之后继续打字时用旧内容盖掉扫到的券码。
+      voucherInputRef.current?.clear();
+      presenter.setVoucherCode(value);
+    });
+  }, [presenter, scanner, voucherEntryOpen]);
 
   /** 同一时刻只允许一条界面动作链（例如「先落账现金再发起刷卡」），防止连点。 */
   const runAction = (action: () => Promise<void>): void => {
@@ -1164,6 +1181,7 @@ export function PaymentScreen({
               >
                 <Text style={styles.inputLabel}>{t("voucher.label")}</Text>
                 <PosKeyboardAwareTextInput
+                  ref={voucherInputRef}
                   accessibilityLabel={t("voucher.label")}
                   autoCapitalize="characters"
                   autoCorrect={false}

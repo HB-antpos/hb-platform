@@ -28,6 +28,7 @@ import type {
   Money,
   PaymentProvider,
 } from "@/core/contracts";
+import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import {
   INSTALLMENTS_ADD_REPAYMENT_PERMISSION,
   INSTALLMENTS_CANCEL_PERMISSION,
@@ -4583,4 +4584,70 @@ test("购物券只能排在现金之前：已暂存或已落账现金时购物�
     expect(screen.queryByTestId("payment-voucher-code")).toBeNull(),
   );
   await screen.unmount();
+});
+
+test("购物券码弹窗接收蓝牙扫码枪：整码录入但不回显、不广播、不自动收款，弹窗关闭后释放", async () => {
+  const runtime = new ScreenPaymentRuntime();
+  runtime.startImpl = async () =>
+    snapshot({
+      status: "completed",
+      remaining: aud(0),
+      provider: "voucher",
+      attemptId: "attempt-voucher-ble",
+      tenders: [
+        {
+          tenderGuid: "tender-voucher-ble",
+          method: "voucher",
+          amount: aud(100),
+          reversible: true,
+        },
+      ],
+    });
+  const presenter = screenPresenter(runtime);
+  const scanner = new HidScannerRouter();
+  const broadcast: string[] = [];
+  scanner.subscribeRouted((event) => broadcast.push(event.value));
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={presenter}
+      scanner={scanner}
+      showStatusStrip={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+  );
+  // 弹窗没打开时付款页不占扫码场景（扫了仍会提示「当前页面不接收扫码」）。
+  expect(scanner.acceptBleText("BEFORE-VOUCHER")).toBe(false);
+
+  await fireEvent.press(screen.getByTestId("payment-key-1"));
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  // 取消弹窗即释放。
+  await act(async () => {
+    expect(scanner.acceptBleText("DISCARDED-CODE")).toBe(true);
+  });
+  await fireEvent.press(screen.getByTestId("payment-voucher-cancel"));
+  expect(scanner.acceptBleText("AFTER-CANCEL")).toBe(false);
+
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  expect(screen.queryByTestId("payment-voucher-captured")).toBeNull();
+  await act(async () => {
+    expect(scanner.acceptBleText("VOUCHER-BLE-SECRET\r\r")).toBe(true);
+  });
+  expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+  expect(JSON.stringify(screen.toJSON())).not.toContain("VOUCHER-BLE-SECRET");
+  expect(runtime.startCalls).toHaveLength(0);
+
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-success")).toBeTruthy(),
+  );
+  expect(runtime.startCalls).toHaveLength(1);
+  expect(runtime.startCalls[0]).toMatchObject({
+    provider: "voucher",
+    voucherCode: "VOUCHER-BLE-SECRET",
+  });
+  expect(broadcast).toEqual([]);
+  expect(scanner.acceptBleText("AFTER-VOUCHER")).toBe(false);
 });
