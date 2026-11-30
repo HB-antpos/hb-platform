@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 
 import {
   describeBleScannerIndicator,
@@ -12,6 +12,7 @@ import {
   PosThemeQuickPanel,
   type PosThemeQuickPanelAnchor,
 } from "./pos-theme-quick-panel";
+import { PosStatusClock, POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
@@ -54,6 +55,8 @@ type StaticIdentityProps = Readonly<{
   testID: string;
   truncate?: boolean;
   value: string | null | undefined;
+  /** 跟在值后面的附加内容（分店名后的当前日期时间）；给了就为它预留宽度。 */
+  trailing?: ReactNode;
 }>;
 
 /** 顶栏高度：页面布局与弹窗定位按它留位。 */
@@ -149,6 +152,7 @@ function StaticIdentity({
   icon,
   label,
   testID,
+  trailing = null,
   truncate = false,
   value,
 }: StaticIdentityProps) {
@@ -162,6 +166,7 @@ function StaticIdentity({
         truncate
           ? styles.storeIdentity
           : styles.deviceCodeIdentity,
+        trailing !== null && styles.storeIdentityWithClock,
       ]}
       testID={testID}
     >
@@ -182,6 +187,7 @@ function StaticIdentity({
       >
         {displayValue}
       </Text>
+      {trailing}
     </View>
   );
 }
@@ -281,6 +287,10 @@ export function PosStatusStrip({
             icon="store-outline"
             label={t("status.storeName")}
             testID="status-strip-store-identity"
+            // 安卓平板收银时隐藏系统状态栏，看不到时间；iPad 系统栏自带时间，不重复显示。
+            {...(Platform.OS === "android"
+              ? { trailing: <PosStatusClock language={currentLanguage} /> }
+              : {})}
             truncate
             value={terminalPresentation?.storeName}
           />
@@ -563,6 +573,10 @@ const styles = createPosStyles((colors) => ({
     marginLeft: 8,
     minWidth: POS_TOP_BAR_STORE_MIN_WIDTH,
     overflow: "hidden",
+  },
+  // 分店名后面带时钟时，这一格至少要放得下分店名下限 + 时钟，更窄时由状态胶囊让位。
+  storeIdentityWithClock: {
+    minWidth: POS_TOP_BAR_STORE_MIN_WIDTH + POS_TOP_BAR_CLOCK_WIDTH,
   },
   storeIdentityValue: {
     flexShrink: 1,

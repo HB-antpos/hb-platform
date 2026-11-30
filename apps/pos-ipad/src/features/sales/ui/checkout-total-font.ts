@@ -25,12 +25,16 @@ function glyphWidthEm(char: string): number {
   return 0.75;
 }
 
-/** 估算金额文字在给定字号下的宽度（pt），含字距。 */
-export function estimateCheckoutTotalWidth(text: string, fontSize: number): number {
+/** 估算金额文字在给定字号下的宽度（pt），含字距。购物车行金额没有负字距，传 0。 */
+export function estimateCheckoutTotalWidth(
+  text: string,
+  fontSize: number,
+  letterSpacing: number = CHECKOUT_TOTAL_LETTER_SPACING,
+): number {
   const chars = Array.from(text);
   if (chars.length === 0) return 0;
   const glyphs = chars.reduce((sum, char) => sum + glyphWidthEm(char), 0);
-  return glyphs * fontSize + CHECKOUT_TOTAL_LETTER_SPACING * (chars.length - 1);
+  return glyphs * fontSize + letterSpacing * (chars.length - 1);
 }
 
 /**

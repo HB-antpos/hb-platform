@@ -27,6 +27,10 @@ import {
   type TextInput as NativeTextInput,
 } from "react-native";
 
+import {
+  CART_LINE_TOTAL_LARGE_WIDTH,
+  pickCartLineTotalFontSize,
+} from "./cart-line-total-font";
 import { pickCheckoutTotalFontSize } from "./checkout-total-font";
 import {
   drawerWarningCopyKey,
@@ -281,6 +285,11 @@ type ThreeColumnLayout = Readonly<{
   /** 最右栏网格功能键的尺寸；安卓宽屏档用默认（null）。 */
   railTile: RailTileSizing | null;
   /**
+   * 商品行放大版（安卓宽屏档）：序号挪到缩略图角标，商品名 / 货号条码 / 单价 / 行金额放大。
+   * 安卓平板 1dp 比 iPad 1pt 实际小约 15%，同样字号看着偏小。
+   */
+  largeCartRow: boolean;
+  /**
    * 紧凑档（iPad Air / 10 代 / Pro 11）：购物车不显示缩略图，把宽度留给商品名；
    * 小计 / 折扣叠成两行，留出横向空间给应收大字。
    */
@@ -306,13 +315,17 @@ const NARROW_RAIL_TILE_COMPACT: RailTileSizing = {
   iconSize: 20,
 };
 
-/** 宽度 ≥ 1400（三星 Tab S10 FE 1440）：与 PR #1470 的安卓三栏完全一致。 */
+/**
+ * 宽度 ≥ 1400（三星 Tab S10 FE 1440，iPad 最宽的 13 寸 M4 只有 1376，进不到这一档）：
+ * 键盘列 372、功能键列 236，让购物车到约 784，并放大商品行。
+ */
 const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
-  keypadPaneWidth: 404,
-  railWidth: 300,
+  keypadPaneWidth: 372,
+  railWidth: 236,
   checkoutButtonWidth: 300,
   checkoutAmountOnNewLine: false,
   railTile: null,
+  largeCartRow: true,
   compact: false,
 };
 
@@ -323,6 +336,7 @@ const THREE_COLUMN_MEDIUM: ThreeColumnLayout = {
   checkoutButtonWidth: 260,
   checkoutAmountOnNewLine: true,
   railTile: NARROW_RAIL_TILE_MEDIUM,
+  largeCartRow: false,
   compact: false,
 };
 
@@ -333,6 +347,7 @@ const THREE_COLUMN_COMPACT: ThreeColumnLayout = {
   checkoutButtonWidth: 236,
   checkoutAmountOnNewLine: true,
   railTile: NARROW_RAIL_TILE_COMPACT,
+  largeCartRow: false,
   compact: true,
 };
 
@@ -424,6 +439,7 @@ export function SalesScreen({
     windowHeight > 0 ? resolveThreeColumnLayout(windowWidth) : null;
   const threeColumn = threeColumnLayout !== null;
   const compactThreeColumn = threeColumnLayout?.compact === true;
+  const largeCartRow = threeColumnLayout?.largeCartRow === true;
   const paneSizes =
     windowHeight >= LARGE_PANE_MIN_WINDOW_HEIGHT
       ? LARGE_PANE_SIZES
@@ -1089,11 +1105,13 @@ export function SalesScreen({
           : {})}
         // 紧凑三栏（iPad Air / 10 代 / Pro 11）购物车只有约 568 宽，不画缩略图，把宽度留给商品名。
         showThumbnail={!compactThreeColumn}
+        large={largeCartRow}
         t={t}
       />
     ),
     [
       compactThreeColumn,
+      largeCartRow,
       locale,
       handleDecreaseCartLine,
       handleIncreaseCartLine,
@@ -3208,6 +3226,8 @@ type CartLineRowProps = Readonly<{
   }) => Promise<string | null>;
   /** 是否画商品缩略图；紧凑三栏不画。 */
   showThumbnail: boolean;
+  /** 放大版商品行（安卓宽屏档）：序号做缩略图角标，字号整体放大。 */
+  large: boolean;
   t(
     key: SalesCopyKey,
     values?: Readonly<Record<string, string | number>>,
@@ -3227,6 +3247,7 @@ const CartLineRow = memo(function CartLineRow({
   resolveProductDetails,
   resolveProductImage,
   showThumbnail,
+  large,
   t,
 }: CartLineRowProps) {
   usePosThemeVersion();
@@ -3405,6 +3426,7 @@ const CartLineRow = memo(function CartLineRow({
             sound="navigate"
             style={({ pressed }) => [
               styles.cartLine,
+              large && styles.cartLineLarge,
               item.actualAmount.cents < 0 && styles.cartLineNegative,
               item.actualAmount.cents === 0 && styles.cartLineZero,
               isSelected && styles.cartLineSelected,
@@ -3412,37 +3434,69 @@ const CartLineRow = memo(function CartLineRow({
             ]}
             testID={`sales-line-${item.lineId}`}
           >
-            <Text
-              accessibilityLabel={t("cart.lineNumber", {
-                number: index + 1,
-              })}
-              style={styles.cartLineNumber}
-              testID={`sales-line-${item.lineId}-line-number`}
-            >
-              {index + 1}
-            </Text>
-            {showThumbnail ? (
-              <CartProductThumbnail
-                accessibilityLabel={t("cart.productImage", {
-                  product: item.displayName,
+            {large && showThumbnail ? null : (
+              <Text
+                accessibilityLabel={t("cart.lineNumber", {
+                  number: index + 1,
                 })}
-                imageUri={imageUri}
-                placeholderLabel={t("cart.imagePlaceholder")}
-                testID={`sales-line-${item.lineId}-image`}
-              />
+                style={styles.cartLineNumber}
+                testID={`sales-line-${item.lineId}-line-number`}
+              >
+                {index + 1}
+              </Text>
+            )}
+            {showThumbnail ? (
+              <View>
+                <CartProductThumbnail
+                  accessibilityLabel={t("cart.productImage", {
+                    product: item.displayName,
+                  })}
+                  imageUri={imageUri}
+                  large={large}
+                  placeholderLabel={t("cart.imagePlaceholder")}
+                  testID={`sales-line-${item.lineId}-image`}
+                />
+                {large ? (
+                  // 角标画在缩略图外层：缩略图框要裁切图片（overflow hidden），放里面会被切掉一角。
+                  <View
+                    style={[
+                      styles.cartLineBadge,
+                      isSelected && styles.cartLineBadgeSelected,
+                    ]}
+                  >
+                    <Text
+                      accessibilityLabel={t("cart.lineNumber", {
+                        number: index + 1,
+                      })}
+                      style={styles.cartLineBadgeText}
+                      testID={`sales-line-${item.lineId}-line-number`}
+                    >
+                      {index + 1}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             ) : null}
             <View style={styles.cartLineIdentity}>
-              <Text numberOfLines={2} style={styles.cartLineName}>
+              <Text
+                numberOfLines={2}
+                style={[styles.cartLineName, large && styles.cartLineNameLarge]}
+              >
                 {item.displayName}
               </Text>
               <Text
-                numberOfLines={2}
-                style={styles.cartLineCode}
+                numberOfLines={large ? 1 : 2}
+                style={[styles.cartLineCode, large && styles.cartLineCodeLarge]}
                 testID={`sales-line-${item.lineId}-identifiers`}
               >
                 {`${formatCatalogField(t("catalog.itemNumber"), itemNumber, locale)} · ${formatCatalogField(t("catalog.barcode"), barcode, locale)}`}
               </Text>
-              <Text style={styles.cartLineUnitPrice}>
+              <Text
+                style={[
+                  styles.cartLineUnitPrice,
+                  large && styles.cartLineUnitPriceLarge,
+                ]}
+              >
                 {formatAud(item.unitPrice.cents, locale)}
                 {item.discount.cents > 0 ? (
                   <Text
@@ -3471,15 +3525,22 @@ const CartLineRow = memo(function CartLineRow({
                 label="−"
                 onPress={() => onDecrease(item.lineId)}
                 size="small"
-                style={styles.lineStepButton}
+                style={[
+                  styles.lineStepButton,
+                  large && styles.lineStepButtonLarge,
+                ]}
                 testID={`sales-line-${item.lineId}-decrease`}
                 tone="secondary"
               />
               <View
                 accessibilityLabel={`${t("cart.quantity")}: ${item.quantity}`}
-                style={styles.quantityValue}
+                style={[styles.quantityValue, large && styles.quantityValueLarge]}
               >
-                <Text style={styles.quantityText}>{item.quantity}</Text>
+                <Text
+                  style={[styles.quantityText, large && styles.quantityTextLarge]}
+                >
+                  {item.quantity}
+                </Text>
               </View>
               <ActionButton
                 accessibilityLabel={t("cart.increase")}
@@ -3487,19 +3548,42 @@ const CartLineRow = memo(function CartLineRow({
                 label="+"
                 onPress={() => onIncrease(item.lineId)}
                 size="small"
-                style={styles.lineStepButton}
+                style={[
+                  styles.lineStepButton,
+                  large && styles.lineStepButtonLarge,
+                ]}
                 testID={`sales-line-${item.lineId}-increase`}
                 tone="secondary"
               />
             </PosPressable>
-            <Text
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              numberOfLines={1}
-              style={styles.cartLineTotal}
-            >
-              {formatAud(item.actualAmount.cents, locale)}
-            </Text>
+            {large ? (
+              // 放大版按固定列宽挑字号（安卓 adjustsFontSizeToFit 会缩过头）。
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.cartLineTotal,
+                  styles.cartLineTotalLarge,
+                  {
+                    fontSize: pickCartLineTotalFontSize(
+                      formatAud(item.actualAmount.cents, locale),
+                    ),
+                  },
+                ]}
+                testID={`sales-line-${item.lineId}-total`}
+              >
+                {formatAud(item.actualAmount.cents, locale)}
+              </Text>
+            ) : (
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                numberOfLines={1}
+                style={styles.cartLineTotal}
+                testID={`sales-line-${item.lineId}-total`}
+              >
+                {formatAud(item.actualAmount.cents, locale)}
+              </Text>
+            )}
           </PosPressable>
         </Animated.View>
       </PosPanResponderView>
@@ -3528,6 +3612,7 @@ function cartLineRowPropsEqual(
     previous.resolveProductDetails === next.resolveProductDetails &&
     previous.resolveProductImage === next.resolveProductImage &&
     previous.showThumbnail === next.showThumbnail &&
+    previous.large === next.large &&
     previous.t === next.t &&
     before.lineId === after.lineId &&
     before.productCode === after.productCode &&
@@ -3545,11 +3630,13 @@ function cartLineRowPropsEqual(
 function CartProductThumbnail({
   accessibilityLabel,
   imageUri,
+  large = false,
   placeholderLabel,
   testID,
 }: Readonly<{
   accessibilityLabel: string;
   imageUri: string | null | undefined;
+  large?: boolean;
   placeholderLabel: string;
   testID: string;
 }>) {
@@ -3560,7 +3647,10 @@ function CartProductThumbnail({
     <View
       accessible
       accessibilityLabel={accessibilityLabel}
-      style={styles.cartProductImageFrame}
+      style={[
+        styles.cartProductImageFrame,
+        large && styles.cartProductImageFrameLarge,
+      ]}
       testID={testID}
     >
       {showImage ? (
@@ -3844,7 +3934,7 @@ function FunctionTile({
       <Text
         adjustsFontSizeToFit
         minimumFontScale={0.75}
-        numberOfLines={narrowGrid === null ? 1 : labelLines}
+        numberOfLines={grid && !wide ? labelLines : 1}
         style={[
           styles.functionTileLabel,
           grid && styles.functionTileGridLabel,
@@ -4500,7 +4590,7 @@ const styles = createPosStyles((colors) => ({
     fontSize: 13,
     fontWeight: "900",
   },
-  functionTileGridLabel: { fontSize: 15 },
+  functionTileGridLabel: { fontSize: 15, textAlign: "center" },
   functionTileHint: {
     color: colors.mutedInk,
     fontSize: 11,
@@ -4782,6 +4872,40 @@ const styles = createPosStyles((colors) => ({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  // 放大版商品行（安卓宽屏档）：序号在缩略图角标上，行高约 92。
+  cartLineLarge: {
+    gap: 12,
+    minHeight: 92,
+    paddingLeft: 16,
+    paddingRight: 12,
+    paddingVertical: 10,
+  },
+  cartLineBadge: {
+    alignItems: "center",
+    backgroundColor: colors.inverseSurface,
+    borderColor: colors.surface,
+    borderRadius: 11,
+    borderWidth: 2,
+    height: 22,
+    justifyContent: "center",
+    left: -7,
+    minWidth: 22,
+    paddingHorizontal: 4,
+    position: "absolute",
+    top: -7,
+  },
+  cartLineBadgeSelected: { backgroundColor: colors.green },
+  cartLineBadgeText: {
+    color: colors.onInverse,
+    fontSize: 12.5,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "900",
+    lineHeight: 15,
+  },
+  cartLineNameLarge: { fontSize: 20, lineHeight: 24 },
+  cartLineCodeLarge: { fontSize: 14, lineHeight: 18, marginTop: 3 },
+  cartLineUnitPriceLarge: { fontSize: 16, marginTop: 2 },
+  cartLineTotalLarge: { width: CART_LINE_TOTAL_LARGE_WIDTH },
   cartLineRemoveAction: {
     bottom: 0,
     position: "absolute",
@@ -4888,6 +5012,7 @@ const styles = createPosStyles((colors) => ({
     overflow: "hidden",
     width: 54,
   },
+  cartProductImageFrameLarge: { height: 60, width: 60 },
   cartProductImagePlaceholder: {
     color: colors.placeholder,
     fontSize: 10,
@@ -5713,6 +5838,9 @@ const styles = createPosStyles((colors) => ({
     paddingHorizontal: 0,
     width: 60,
   },
+  lineStepButtonLarge: { height: 56, minHeight: 56, width: 56 },
+  quantityTextLarge: { fontSize: 24 },
+  quantityValueLarge: { width: 44 },
   lineEditModal: {
     backgroundColor: colors.canvas,
     borderRadius: 16,
