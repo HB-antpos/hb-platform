@@ -11,6 +11,20 @@ const iPadMultitaskingInterfaceOrientations = [
   "UIInterfaceOrientationPortraitUpsideDown",
   ...supportedInterfaceOrientations,
 ];
+// 澳洲供应商订货里的 TXK 整站只有 http（没有 https 版本），只给这一个域名开明文例外，其余网站仍强制 https。
+// 这一整块会替换 Expo 模板生成的默认值，所以模板里的两项必须原样写回：
+// NSAllowsArbitraryLoads=false（不全局放开明文）、NSAllowsLocalNetworking=true（局域网支付终端、开发包连 Metro）。
+// 员工移动端 apps/mobile/app.config.ts 有同样一份，两边要一致。
+const appTransportSecurity = {
+  NSAllowsArbitraryLoads: false,
+  NSAllowsLocalNetworking: true,
+  NSExceptionDomains: {
+    "txkorders.inzantsales.com": {
+      NSExceptionAllowsInsecureHTTPLoads: true,
+      NSIncludesSubdomains: false,
+    },
+  },
+};
 // Expo 配置在独立 Node 上下文中加载，无法直接解析应用源码的 TS 模块。
 const defaultHbposApiBaseUrl = "https://hotbargain.vip/pos-api";
 const localHbposApiBaseUrl = "http://192.168.31.246:5003";
@@ -218,6 +232,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       NSBluetoothAlwaysUsageDescription: "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
       NSCameraUsageDescription: "HB POS 使用相机作为条码扫描备用方式。",
       NSLocalNetworkUsageDescription: "HB POS 需要访问受支持的门店支付终端。",
+      NSAppTransportSecurity: appTransportSecurity,
     },
   },
   android: {

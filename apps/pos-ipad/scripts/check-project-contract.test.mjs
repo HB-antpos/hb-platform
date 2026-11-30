@@ -195,4 +195,20 @@ assert.equal(
   "蓝牙用途说明必须覆盖小票打印机、钱箱和蓝牙扫码枪。",
 );
 
+// 明文 http 只对 TXK（澳洲供应商订货，整站没有 https）单域名放开；不得全局放开，也不得丢掉局域网放行。
+assert.deepEqual(
+  finalInfoPlist.NSAppTransportSecurity,
+  {
+    NSAllowsArbitraryLoads: false,
+    NSAllowsLocalNetworking: true,
+    NSExceptionDomains: {
+      "txkorders.inzantsales.com": {
+        NSExceptionAllowsInsecureHTTPLoads: true,
+        NSIncludesSubdomains: false,
+      },
+    },
+  },
+  "ATS 只允许 TXK 单域名明文例外，并保留 NSAllowsArbitraryLoads=false、NSAllowsLocalNetworking=true。",
+);
+
 console.log("pos-ipad project contract: ok");

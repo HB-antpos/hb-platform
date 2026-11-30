@@ -132,6 +132,21 @@ assert.ok(
     finalInfoPlist.NSLocationWhenInUseUsageDescription.length > 0,
   "最终 Info.plist 必须保留 NSLocationWhenInUseUsageDescription"
 );
+// 明文 http 只对 TXK（澳洲供应商订货，整站没有 https）单域名放开；不得全局放开，也不得丢掉局域网放行。
+assert.deepEqual(
+  finalInfoPlist.NSAppTransportSecurity,
+  {
+    NSAllowsArbitraryLoads: false,
+    NSAllowsLocalNetworking: true,
+    NSExceptionDomains: {
+      "txkorders.inzantsales.com": {
+        NSExceptionAllowsInsecureHTTPLoads: true,
+        NSIncludesSubdomains: false,
+      },
+    },
+  },
+  "ATS 只允许 TXK 单域名明文例外，并保留 NSAllowsArbitraryLoads=false、NSAllowsLocalNetworking=true"
+);
 // ===== BLE 扫码枪（react-native-ble-plx）：只在前台连接，不开后台蓝牙 =====
 // 打印机插件与 ble-plx 插件都会写 NSBluetoothAlwaysUsageDescription，最终文案必须同时覆盖打印机与扫码枪。
 const blePlxOptions = pluginMap.get("react-native-ble-plx");
