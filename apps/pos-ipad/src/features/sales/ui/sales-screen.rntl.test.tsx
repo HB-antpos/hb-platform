@@ -1196,7 +1196,10 @@ describe("SalesScreen", () => {
     // 导航入口并进最右栏，收银页不再单独显示导航栏。
     expect(wide.queryByTestId("pos-rail")).toBeNull();
     const rail = wide.getByTestId("sales-function-rail");
-    expect(StyleSheet.flatten(rail.props.style).flexBasis).toBe(300);
+    expect(StyleSheet.flatten(rail.props.style).flexBasis).toBe(236);
+    expect(
+      flattenedStyle(wide.getByTestId("sales-function-pane")).flexBasis,
+    ).toBe(372);
     expect(wide.getByText("收银操作")).toBeTruthy();
     expect(wide.getByText("记录与门店")).toBeTruthy();
 
@@ -1286,6 +1289,71 @@ describe("SalesScreen", () => {
 
     salesPresenter.destroy();
     await wide.unmount();
+  });
+
+  it("安卓宽屏档商品行放大：序号做缩略图角标，商品名 20、行金额按金额长度挑字号、− / + 56×56", async () => {
+    setWindowSize(1440, 900);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const row = wide.getByTestId("sales-line-line-1");
+    expect(flattenedStyle(row).minHeight).toBe(92);
+    // 序号只画一次（在缩略图角标上），读屏文案不变。
+    const lineNumber = wide.getByTestId("sales-line-line-1-line-number");
+    expect(lineNumber.props.accessibilityLabel).toBe("第 1 行");
+    expect(flattenedStyle(lineNumber).width).toBeUndefined();
+    expect(
+      flattenedStyle(wide.getByTestId("sales-line-line-1-image")),
+    ).toMatchObject({ height: 60, width: 60 });
+    const identifiers = wide.getByTestId("sales-line-line-1-identifiers");
+    expect(identifiers.props.numberOfLines).toBe(1);
+    expect(flattenedStyle(identifiers).fontSize).toBe(14);
+    for (const testID of [
+      "sales-line-line-1-decrease",
+      "sales-line-line-1-increase",
+    ]) {
+      expect(flattenedStyle(wide.getByTestId(testID))).toMatchObject({
+        height: 56,
+        width: 56,
+      });
+    }
+    const total = wide.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total)).toMatchObject({ fontSize: 26, width: 136 });
+    expect(total.props.adjustsFontSizeToFit).toBeUndefined();
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("iPad 三栏商品行不放大：序号单独一列、行金额照旧自动缩字", async () => {
+    setWindowSize(1366, 1024);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(
+      flattenedStyle(screen.getByTestId("sales-line-line-1")).minHeight,
+    ).toBe(86);
+    expect(
+      flattenedStyle(screen.getByTestId("sales-line-line-1-line-number")).width,
+    ).toBe(24);
+    const total = screen.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total)).toMatchObject({ fontSize: 19, width: 92 });
+    expect(total.props.adjustsFontSizeToFit).toBe(true);
+
+    salesPresenter.destroy();
+    await screen.unmount();
   });
 
   it("宽屏三栏：没有权限的入口不出现，后面的键顺次补位；锁屏可用并锁定终端", async () => {

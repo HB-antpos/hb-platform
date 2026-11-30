@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import {
   act,
   cleanup,
@@ -6,10 +6,11 @@ import {
   render,
   within,
 } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 
 import { usePosShellStore } from "./pos-shell-store";
 import { placeThemeQuickPanel } from "./pos-theme-quick-panel";
+import { POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 import {
   POS_TOP_BAR_STORE_MIN_WIDTH,
   POS_TOP_BAR_VERSION_MAX_WIDTH,
@@ -681,6 +682,59 @@ test("英文顶栏：状态胶囊文字只在胶囊内省略，分店名吸收�
       screen.getByTestId("status-strip-store-identity").props.style,
     ).minWidth,
   ).toBe(POS_TOP_BAR_STORE_MIN_WIDTH);
+});
+
+describe("顶栏日期时间", () => {
+  const render1042 = () => {
+    usePosShellStore.getState().setTerminalPresentation({
+      storeName: "TestStore",
+      deviceCode: "POS_1042_1215",
+    });
+    return render(<PosStatusStrip language="zh" showTerminalIdentity />);
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  test("iPad 不显示（系统状态栏自带时间）", async () => {
+    jest.replaceProperty(Platform, "OS", "ios");
+    const screen = await render1042();
+
+    expect(screen.queryByTestId("status-strip-clock")).toBeNull();
+    expect(
+      StyleSheet.flatten(
+        screen.getByTestId("status-strip-store-identity").props.style,
+      ).minWidth,
+    ).toBe(POS_TOP_BAR_STORE_MIN_WIDTH);
+  });
+
+  test("安卓在分店名后显示当前日期时间，到整分钟自动更新", async () => {
+    jest.useFakeTimers({ now: new Date(2026, 11, 1, 7, 5, 30) });
+    jest.replaceProperty(Platform, "OS", "android");
+    const screen = await render1042();
+
+    const store = screen.getByTestId("status-strip-store-identity");
+    expect(within(store).getByTestId("status-strip-clock")).toBeTruthy();
+    expect(screen.getByLabelText("07:05 12月1日 周二")).toBeTruthy();
+    // 分店名那一格给时钟预留宽度，时钟不会被裁掉。
+    expect(StyleSheet.flatten(store.props.style).minWidth).toBe(
+      POS_TOP_BAR_STORE_MIN_WIDTH + POS_TOP_BAR_CLOCK_WIDTH,
+    );
+
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+    });
+    expect(screen.getByLabelText("07:06 12月1日 周二")).toBeTruthy();
+  });
+
+  test("不展示终端身份的页面不显示时钟", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    const screen = await render(<PosStatusStrip language="zh" />);
+
+    expect(screen.queryByTestId("status-strip-clock")).toBeNull();
+  });
 });
 
 test("英文状态文案保持简短，避免 iPad 横屏顶栏放不下", () => {
