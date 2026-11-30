@@ -6,19 +6,33 @@ import {
 } from "@hb/pos-db/core/db/serialized-sqlite-connection";
 import type {
   SqliteConnectionPort,
-  SqliteDriverPort,
   SqlValue,
 } from "@hb/pos-db/core/db/types";
 
 import { traceNativeCall } from "../performance/native-call-trace";
+import { ReadOnlySqliteConnection } from "./catalog-read-connection";
+import type { ReadConnectionCapableDriver } from "./pos-database";
 
 type ExpoDatabase = Awaited<ReturnType<typeof SQLite.openDatabaseAsync>>;
 
 /** Expo Go 不含 SQLCipher；仅 Development/Preview/Production Build 可使用此实现。 */
-export class ExpoSqliteDriver implements SqliteDriverPort {
+export class ExpoSqliteDriver implements ReadConnectionCapableDriver {
   public async open(databaseName: string): Promise<SqliteConnectionPort> {
     const database = await SQLite.openDatabaseAsync(databaseName);
     return new SerializedSqliteConnection(toNativeOperations(database));
+  }
+
+  /**
+   * 扫码查询专用的第二条原生连接。Expo 对同名库默认复用已缓存的原生连接（共用同一把锁与队列），
+   * 必须 useNewConnection 才是真正独立、可与写事务并行的连接；解锁与只读设置由 PosDatabase 完成。
+   */
+  public async openReadConnection(
+    databaseName: string,
+  ): Promise<ReadOnlySqliteConnection> {
+    const database = await SQLite.openDatabaseAsync(databaseName, {
+      useNewConnection: true,
+    });
+    return new ReadOnlySqliteConnection(toNativeOperations(database));
   }
 }
 
