@@ -8,8 +8,14 @@ import * as Crypto from "expo-crypto";
 import * as ExpoNetwork from "expo-network";
 import Storage from "expo-sqlite/kv-store";
 import * as Updates from "expo-updates";
-import { Linking, Platform } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 
+import { loadAndroidApkInstallerNativeModule } from "../../features/app-updates/android-apk-installer-native";
+import {
+  ANDROID_TABLET_APK_TRUSTED_ORIGINS,
+  AndroidApkUpdateService,
+  androidTabletLatestApkUrl,
+} from "../../features/app-updates/android-apk-update-service";
 import { AppUpdateCoordinator } from "../../features/app-updates/app-update-coordinator";
 import { AppUpdateOrchestrator } from "../../features/app-updates/app-update-orchestrator";
 import {
@@ -191,6 +197,11 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
     cashierSessionInvalidation: PosCashierInvalidationRuntimeService;
     externalDisplay: ExternalCustomerDisplayPort;
     appUpdates: AppUpdateOrchestrator;
+    /**
+     * 安卓平板 APK 自更新（后台下载 + 安装）；iPad、开发包与没带 HBAppInstaller 的旧安卓原生包为 null。
+     * 可选字段，避免旧测试桩全部要补。
+     */
+    apkUpdates?: AndroidApkUpdateService | null;
     appUpdateRecovery: AppUpdateRecoveryRuntimePort;
     serverConnection: PreloginServerConnectionControl;
     /**
@@ -876,6 +887,44 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         },
       },
     });
+    // 安卓平板 APK 自更新：只在带 HBAppInstaller 的安卓原生包、production / preview 档位启用。
+    // 新包来源是版本中心匿名接口（与 POS API 同域的主 API），只从可信 COS 下载；安装与 OTA 重启共用同一更新租约。
+    const latestApkUrl = isAndroidTablet
+      ? androidTabletLatestApkUrl(apiBaseUrl, publicExtra?.hbpos?.buildProfile)
+      : null;
+    const apkInstallerNative = latestApkUrl
+      ? loadAndroidApkInstallerNativeModule()
+      : null;
+    const apkUpdates =
+      latestApkUrl && apkInstallerNative
+        ? new AndroidApkUpdateService({
+            native: apkInstallerNative,
+            fetchLatest: async () => {
+              const controller = new AbortController();
+              const timeout = setTimeout(() => controller.abort(), 15_000);
+              try {
+                const response = await fetch(latestApkUrl, {
+                  headers: { Accept: "application/json" },
+                  signal: controller.signal,
+                });
+                if (!response.ok) {
+                  throw new Error(`android-latest HTTP ${response.status}`);
+                }
+                return (await response.json()) as unknown;
+              } finally {
+                clearTimeout(timeout);
+              }
+            },
+            trustedDownloadOrigins: ANDROID_TABLET_APK_TRUSTED_ORIGINS,
+            transition: appUpdateTransition,
+            getSafetySnapshot: () => {
+              if (!appUpdateSafety) {
+                throw new Error("App update safety is not initialized.");
+              }
+              return appUpdateSafety.getSnapshot();
+            },
+          })
+        : null;
     const printer = createLazyExpoPrinterAdapter();
     const scannerRouter = new HidScannerRouter();
     const scannerTest =
@@ -1389,6 +1438,17 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const activeApplicationLog = applicationLog;
     // 运行时已就绪：读已保存的扫码枪并挂起连接（蓝牙失败只记日志，不影响收银）。
     bleScanner?.start();
+    // 安卓平板：启动 30 秒后首查新 APK（避开开机目录同步与登录），之后每次回到前台再查（服务内 30 分钟节流）。
+    const stopApkUpdateChecks =
+      apkUpdates?.startAutomaticChecks({
+        startupDelayMs: 30_000,
+        subscribeForeground: (listener) => {
+          const subscription = AppState.addEventListener("change", (state) => {
+            if (state === "active") listener();
+          });
+          return () => subscription.remove();
+        },
+      }) ?? null;
 
     return {
       ...services,
@@ -1398,6 +1458,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       cashierSessionInvalidation: publicCashierSessionInvalidation,
       externalDisplay,
       appUpdates,
+      apkUpdates,
       serverConnection,
       appUpdateRecovery: Object.freeze({
         readSnapshot: () =>
@@ -1449,6 +1510,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             // 与 401/403/手动锁屏使用同一可信桥撤销可信会话。
             () => cashierSessionInvalidation.notify("manual-lock"),
             () => appUpdates.dispose(),
+            () => stopApkUpdateChecks?.(),
             // 关闭运行时（换店、重新注册等）时断开扫码枪会话、退订前台监听。
             () => bleScanner?.dispose(),
           ],

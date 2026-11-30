@@ -36,6 +36,15 @@ export const appUpdateEnglishCopy = {
   "action.downloading": "Downloading…",
   "action.retryDownload": "Retry download",
   "progress.downloading": "Downloading the new version",
+  "apk.title": "New HB POS installer downloaded",
+  "apk.body":
+    "Tap Install and confirm in the Android installer. When it finishes, tap Open to return to HB POS. Data, device registration and Bluetooth pairing are all kept.",
+  "action.install": "Install",
+  "action.installing": "Opening installer…",
+  "error.installPermission":
+    "In the settings page that just opened, allow HB POS to install unknown apps, then come back and tap Install.",
+  "error.installFailed":
+    "The installer failed verification. It was removed and will download again.",
 } as const;
 
 export type AppUpdateCopyKey = keyof typeof appUpdateEnglishCopy;
@@ -75,6 +84,14 @@ export const appUpdateChineseCopy: Record<
   "action.downloading": "正在下载…",
   "action.retryDownload": "重试下载",
   "progress.downloading": "正在下载新版本",
+  "apk.title": "新版安装包已下载好",
+  "apk.body":
+    "点「安装」后在系统安装器里再确认一次；装好后点「打开」回到 HB POS，本机数据、设备注册和蓝牙配对全部保留。",
+  "action.install": "安装",
+  "action.installing": "正在打开安装器…",
+  "error.installPermission":
+    "请在刚打开的系统设置里允许 HB POS「安装未知应用」，返回后再点「安装」。",
+  "error.installFailed": "安装包校验没有通过，已删除并会重新下载。",
 };
 
 /**

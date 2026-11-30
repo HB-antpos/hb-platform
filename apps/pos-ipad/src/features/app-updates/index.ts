@@ -1,3 +1,4 @@
+export * from "./android-apk-update-bridge";
 export * from "./app-update-coordinator";
 export * from "./app-update-recovery-contract";
 export * from "./app-update-recovery-screen";

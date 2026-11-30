@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- 安装 HB POS 自己的新版 APK；每次安装仍需店员在系统安装器里确认。 -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+  <application>
+    <!-- 用子类避免和远程协助等模块声明的 FileProvider 在清单合并时按 android:name 撞车。 -->
+    <provider
+      android:name="expo.modules.hbappinstaller.HBAppInstallerFileProvider"
+      android:authorities="${applicationId}.hbappinstaller.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/hb_app_installer_paths" />
+    </provider>
+  </application>
+</manifest>

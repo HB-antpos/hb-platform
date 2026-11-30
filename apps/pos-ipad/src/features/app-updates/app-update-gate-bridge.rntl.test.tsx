@@ -423,6 +423,23 @@ test("安卓：已下载好但交易未结束时不弹卡；交易结束后自�
   expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
 });
 
+test("安卓：新 APK 已下载好时，OTA 下完也不自动弹卡（先装 APK，两张卡不叠在一起）", async () => {
+  const { updates } = androidUpdateService(OTA_OPTIONAL_DOWNLOADED);
+  usePosShellStore.getState().setApkUpdate({ state: "ready" }, () => undefined);
+  mockRuntime = { services: { appUpdates: updates } };
+
+  const screen = await render(<AppUpdateGateBridge />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
+
+  await act(async () => {
+    usePosShellStore.getState().setApkUpdate(null, null);
+  });
+  expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy();
+});
+
 test("安卓：交易中点顶栏「新版已就绪」打开卡片，说明要先收口且立即重启不可点；「稍后」收起", async () => {
   const { updates } = androidUpdateService(OTA_OPTIONAL_DOWNLOADED);
   updates.readApplySafety.mockResolvedValue({

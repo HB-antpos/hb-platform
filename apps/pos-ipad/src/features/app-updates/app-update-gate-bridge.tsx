@@ -116,6 +116,10 @@ export function AppUpdateGateBridge() {
   const setAppUpdateIndicator = usePosShellStore(
     (state) => state.setAppUpdate,
   );
+  // 安卓：新 APK 已下载好时先装 APK（会连带换上新的内嵌 JS），可选 OTA 卡不再自动弹出，免得两张卡叠在一起。
+  const apkReady = usePosShellStore(
+    (state) => state.apkUpdate?.state === "ready",
+  );
   const awaitingOptionalApply =
     backgroundEnabled &&
     presentation.phase === "restart-pending" &&
@@ -286,8 +290,8 @@ export function AppUpdateGateBridge() {
     presentation.requirement === "optional" &&
     presentation.phase === "restart-pending" &&
     !revealed &&
-    applySafety !== "safe" &&
-    applySafety !== "sync-busy"
+    (apkReady ||
+      (applySafety !== "safe" && applySafety !== "sync-busy"))
   ) {
     // 安卓：已下载好，但交易还没结束（或还没核验完）：先只亮顶栏胶囊，交易结束后再弹卡。
     return null;
