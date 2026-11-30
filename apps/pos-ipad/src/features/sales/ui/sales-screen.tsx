@@ -272,12 +272,33 @@ type ThreeColumnLayout = Readonly<{
   checkoutButtonWidth: number;
   /** 「跳转支付」与金额分两行，按钮变窄后不会把「·」挂在行尾。 */
   checkoutAmountOnNewLine: boolean;
+  /** 最右栏网格功能键的尺寸；安卓宽屏档用默认（null）。 */
+  railTile: RailTileSizing | null;
   /**
-   * 紧凑档（iPad Air / 10 代 / Pro 11）：功能键只有约 79 高，图标方块缩小、隐藏灰色提示小字；
-   * 购物车不显示缩略图，把宽度留给商品名；小计 / 折扣叠成两行，留出横向空间给应收大字。
+   * 紧凑档（iPad Air / 10 代 / Pro 11）：购物车不显示缩略图，把宽度留给商品名；
+   * 小计 / 折扣叠成两行，留出横向空间给应收大字。
    */
   compact: boolean;
 }>;
+
+/**
+ * iPad 的第三栏很窄（每个键约 89～97 宽）：图标方块缩小、文字 13pt、左右内边距收到 2，
+ * 「钱箱」「更多」的灰色提示小字放不下就不画（读屏的 accessibilityHint 照旧保留）。
+ */
+type RailTileSizing = Readonly<{
+  iconBoxSize: number;
+  iconSize: number;
+}>;
+
+const NARROW_RAIL_TILE_MEDIUM: RailTileSizing = {
+  iconBoxSize: 34,
+  iconSize: 22,
+};
+
+const NARROW_RAIL_TILE_COMPACT: RailTileSizing = {
+  iconBoxSize: 30,
+  iconSize: 20,
+};
 
 /** 宽度 ≥ 1400（三星 Tab S10 FE 1440）：与 PR #1470 的安卓三栏完全一致。 */
 const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
@@ -285,24 +306,27 @@ const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
   railWidth: 300,
   checkoutButtonWidth: 300,
   checkoutAmountOnNewLine: false,
+  railTile: null,
   compact: false,
 };
 
-/** 宽度 1300–1399（iPad 13 寸 1366）：键盘、功能键各收窄一点，购物车仍留约 666。 */
+/** 宽度 1300–1399（iPad 13 寸 1366）：功能键列收窄到 200，让购物车到约 746。 */
 const THREE_COLUMN_MEDIUM: ThreeColumnLayout = {
   keypadPaneWidth: 372,
-  railWidth: 280,
+  railWidth: 200,
   checkoutButtonWidth: 260,
   checkoutAmountOnNewLine: true,
+  railTile: NARROW_RAIL_TILE_MEDIUM,
   compact: false,
 };
 
-/** 宽度 1150–1299（iPad Air / 10 代 1180、Pro 11 寸 1194）：购物车约 568，与现在两栏的商品名宽度相当。 */
+/** 宽度 1150–1299（iPad Air / 10 代 1180、Pro 11 寸 1194）：功能键列收窄到 184，购物车约 608。 */
 const THREE_COLUMN_COMPACT: ThreeColumnLayout = {
   keypadPaneWidth: 340,
-  railWidth: 224,
+  railWidth: 184,
   checkoutButtonWidth: 236,
   checkoutAmountOnNewLine: true,
+  railTile: NARROW_RAIL_TILE_COMPACT,
   compact: true,
 };
 
@@ -1510,10 +1534,15 @@ export function SalesScreen({
   );
   // 交易功能键：每个键只定义一次。窄屏（iPad）排成功能区里的一横排；
   // 宽屏三栏时放进最右栏的 2 列网格（grid），开箱 / 钱箱换成浅绿底，与 WPF 右栏一致。
+  // 窄网格尺寸与文字行数：只有最右栏的网格键会用到；中文固定 1 行，英文最多 2 行。
+  const railTileProps: Pick<FunctionTileProps, "narrow" | "labelLines"> = {
+    narrow: threeColumnLayout?.railTile ?? null,
+    labelLines: locale === "zh" ? 1 : 2,
+  };
   const specialProductsTile = onOpenSpecialProducts ? (
     <FunctionTile
       key="special-products"
-      compact={compactThreeColumn}
+      {...railTileProps}
       grid={threeColumn}
       disabled={catalogActionsDisabled}
       icon="star-outline"
@@ -1527,7 +1556,7 @@ export function SalesScreen({
   const holdTile = (
     <FunctionTile
       key="hold"
-      compact={compactThreeColumn}
+      {...railTileProps}
       grid={threeColumn}
       disabled={
         !state.capabilities.hold || cartEmpty || transactionActionsDisabled
@@ -1543,7 +1572,7 @@ export function SalesScreen({
   const reprintTile = (
     <FunctionTile
       key="reprint"
-      compact={compactThreeColumn}
+      {...railTileProps}
       grid={threeColumn}
       disabled={
         transactionActionsDisabled ||
@@ -1564,7 +1593,7 @@ export function SalesScreen({
   const cashDrawerTile = (
     <FunctionTile
       key="cash-drawer"
-      compact={compactThreeColumn}
+      {...railTileProps}
       grid={threeColumn}
       disabled={
         transactionActionsDisabled ||
@@ -1585,7 +1614,7 @@ export function SalesScreen({
   const cashMovementTile = onOpenCashMovement ? (
     <FunctionTile
       key="cash-movement"
-      compact={compactThreeColumn}
+      {...railTileProps}
       grid={threeColumn}
       disabled={transactionActionsDisabled || utilityActionPending !== null}
       hint={t("functions.cashMovementHint")}
@@ -1623,7 +1652,7 @@ export function SalesScreen({
     return (
       <FunctionTile
         key={id}
-        compact={compactThreeColumn}
+        {...railTileProps}
         disabled={entry.disabled === true}
         grid
         icon={POS_DESTINATION_META[id].icon as PosIconName}
@@ -1682,7 +1711,7 @@ export function SalesScreen({
         ) : null,
         <FunctionTile
           key="more"
-          compact={compactThreeColumn}
+          {...railTileProps}
           disabled={false}
           grid
           hint={moreHint}
@@ -3674,16 +3703,19 @@ type FunctionTileProps = Readonly<{
   tone?: FunctionTileTone;
   /** 网格里占满整行、图标在左文字在右（锁屏）。 */
   wide?: boolean;
-  /** 三栏紧凑档（iPad Air / 10 代 / Pro 11）：图标方块缩小、不画提示小字。只对网格键生效。 */
-  compact?: boolean;
+  /** iPad 第三栏的窄网格尺寸（图标缩小、文字 13pt、不画提示小字）；只对网格键生效，null 为默认尺寸。 */
+  narrow?: RailTileSizing | null;
+  /** 窄网格键文字最多几行；中文固定 1 行（RN 中文任意处可折行，会拆开词语），英文可到 2 行。 */
+  labelLines?: number;
 }>;
 
 /** 交易功能小按钮：图标在上、文字在下，一排均分宽度，高度跟随所在行。 */
 function FunctionTile({
-  compact = false,
   disabled,
   icon,
   label,
+  labelLines = 1,
+  narrow = null,
   onPress,
   grid = false,
   hint,
@@ -3692,9 +3724,9 @@ function FunctionTile({
   tone = "default",
   wide = false,
 }: FunctionTileProps) {
-  // 紧凑档的网格键只有约 79 高：图标方块 38 → 34，灰色提示小字放不下就不画（读屏的 accessibilityHint 照旧保留）。
-  const compactGrid = grid && compact && !wide;
-  const showHint = grid && Boolean(hint) && !wide && !compactGrid;
+  // 窄网格键（iPad 第三栏）：图标缩小、文字 13pt、不画灰色提示小字；锁屏整行键不套用。
+  const narrowGrid = grid && !wide ? narrow : null;
+  const showHint = grid && Boolean(hint) && !wide && narrowGrid === null;
   usePosThemeVersion();
   const inkColor = disabled
     ? posColors.disabledInk
@@ -3720,6 +3752,7 @@ function FunctionTile({
       style={({ pressed }) => [
         styles.functionTile,
         grid && styles.functionTileGridItem,
+        narrowGrid !== null && styles.functionTileNarrow,
         grid && wide && styles.functionTileWide,
         tone === "quiet" && styles.functionTileQuiet,
         tone === "info" && styles.functionTileInfo,
@@ -3736,7 +3769,10 @@ function FunctionTile({
           style={[
             styles.functionTileIconBox,
             wide && styles.functionTileIconBoxWide,
-            compactGrid && styles.functionTileIconBoxCompact,
+            narrowGrid !== null && {
+              height: narrowGrid.iconBoxSize,
+              width: narrowGrid.iconBoxSize,
+            },
             toned && !disabled && styles.functionTileIconBoxToned,
           ]}
         >
@@ -3744,7 +3780,7 @@ function FunctionTile({
             accessible={false}
             color={iconColor}
             name={icon}
-            size={wide ? 20 : compactGrid ? 22 : 24}
+            size={wide ? 20 : (narrowGrid?.iconSize ?? 24)}
           />
         </View>
       ) : (
@@ -3758,10 +3794,11 @@ function FunctionTile({
       <Text
         adjustsFontSizeToFit
         minimumFontScale={0.75}
-        numberOfLines={1}
+        numberOfLines={narrowGrid === null ? 1 : labelLines}
         style={[
           styles.functionTileLabel,
           grid && styles.functionTileGridLabel,
+          narrowGrid !== null && styles.functionTileNarrowLabel,
           { color: inkColor },
         ]}
       >
@@ -4381,7 +4418,8 @@ const styles = createPosStyles((colors) => ({
     width: 38,
   },
   functionTileIconBoxWide: { borderRadius: 8, height: 32, width: 32 },
-  functionTileIconBoxCompact: { height: 34, width: 34 },
+  functionTileNarrow: { paddingHorizontal: 2 },
+  functionTileNarrowLabel: { fontSize: 13, lineHeight: 16, textAlign: "center" },
   functionTileIconBoxToned: { backgroundColor: colors.surface },
   functionTileQuiet: { backgroundColor: colors.surfaceAlt },
   functionTileInfo: {

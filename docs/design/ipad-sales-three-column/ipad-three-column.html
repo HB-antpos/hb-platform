@@ -139,6 +139,10 @@ body{font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;color:var(
 .fk{flex:1;min-width:0;min-height:0;background:#fff;border:1.5px solid var(--border);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:4px;overflow:hidden;position:relative}
 .fk .ib{width:var(--ib);height:var(--ib);border-radius:10px;background:var(--sunken);display:grid;place-items:center;font-size:var(--is);flex-shrink:0}
 .fk .lb{font-size:15px;font-weight:900;white-space:nowrap;max-width:100%}
+/* 窄功能键（iPad 两档）：13pt；中文整词不折行，英文按空格最多折两行 */
+body.narrow .fk:not(.lock){padding:4px 2px}
+body.narrow .fk .hn{display:none}
+body.narrow .fk:not(.lock):not(.qr) .lb{font-size:13px;line-height:16px;white-space:normal;word-break:keep-all;overflow-wrap:normal;text-align:center}
 .fk .hn{font-size:11px;font-weight:600;color:var(--muted);margin-top:-3px;max-width:100%;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fk.info{background:var(--blueSoft);border-color:var(--blueBorder);color:var(--blue)}
 .fk.cash{background:var(--greenSoft);border-color:var(--greenBorder)}
@@ -304,17 +308,19 @@ body.compact .fk .hn{display:none}
 // compact：iPad Air / 10 代 / Pro 11（宽 1150–1299）；medium：iPad 13"（宽 1300–1399）；安卓 1440 保持现状（404 / 300）。
 var CONFIGS = {
   air: {W:1180,H:820,tier:'compact',name:'iPad Air / iPad 10 代 · 1180×820pt',
-        kp:340,rail:224,search:52,buffer:56,quick:52,pgap:8,pay:236,ib:34,is:22,qr:36,badge:16},
+        kp:340,rail:184,prevRail:224,prevCart:568,search:52,buffer:56,quick:52,pgap:8,pay:236,ib:30,is:20,qr:36,badge:16},
   pro: {W:1366,H:1024,tier:'medium',name:'iPad 13"（Air 13 / Pro 12.9）· 1366×1024pt',
-        kp:372,rail:280,search:56,buffer:64,quick:56,pgap:10,pay:260,ib:38,is:24,qr:46,badge:20}
+        kp:372,rail:200,prevRail:280,prevCart:666,search:56,buffer:64,quick:56,pgap:10,pay:260,ib:34,is:22,qr:46,badge:20}
 };
 var key=(location.hash||'#air-zh').slice(1).split('-');
 var cfg=CONFIGS[key[0]]||CONFIGS.air; var lang=key[1]==='en'?'en':'zh';
+if(key[2]&&/^r\d+$/.test(key[2])) cfg.rail=parseInt(key[2].slice(1),10);
 var rs=document.documentElement.style;
 ['W','H'].forEach(function(k){rs.setProperty('--'+k,cfg[k]+'px')});
 ['kp','rail','search','buffer','quick','pgap','pay','ib','qr','badge'].forEach(function(k){rs.setProperty('--'+k,cfg[k]+'px')});
 rs.setProperty('--is',cfg.is+'px');
 document.body.classList.add(cfg.tier);
+document.body.classList.add('narrow');
 document.documentElement.lang=lang;
 
 // ---------- 文案（取自 sales-copy.ts；顶栏英文为近似） ----------
@@ -388,6 +394,8 @@ function measure(){
   function ov(id){var e=document.getElementById(id);return {v:e.scrollHeight-e.clientHeight,h:e.scrollWidth-e.clientWidth};}
   var tiles=[].map.call(document.querySelectorAll('#colRail .fk'),function(t){var r=t.getBoundingClientRect();var clip=0;[].forEach.call(t.children,function(c){if(getComputedStyle(c).display==='none'||getComputedStyle(c).position==='absolute')return;var cr=c.getBoundingClientRect();clip=Math.max(clip,Math.ceil((r.top+1.5)-cr.top),Math.ceil(cr.bottom-(r.bottom-1.5)),Math.ceil(cr.right-(r.right-1.5)),c.scrollHeight-c.clientHeight-1);});return {w:Math.round(r.width),h:Math.round(r.height),ov:Math.max(0,clip,t.scrollHeight-t.clientHeight)};});
   var keyClip=0;[].forEach.call(document.querySelectorAll('#pad .k, #quickRow .qk, .selbar, .buf'),function(k){var r=k.getBoundingClientRect();[].forEach.call(k.querySelectorAll('*'),function(c){if(getComputedStyle(c).position==='absolute')return;var cr=c.getBoundingClientRect();if(!cr.width)return;keyClip=Math.max(keyClip,Math.ceil(r.top-cr.top),Math.ceil(cr.bottom-r.bottom),c.scrollHeight-c.clientHeight-1);});});
+  var labelLines=[].map.call(document.querySelectorAll('#colRail .fk:not(.lock):not(.qr) .lb'),function(l){var lh=parseFloat(getComputedStyle(l).lineHeight)||16;var lines=Math.round(l.getBoundingClientRect().height/lh);return {t:l.textContent.trim(),lines:lines,hov:l.scrollWidth>l.clientWidth+1};});
+  var labelBad=labelLines.filter(function(x){return x.hov||(lang==='zh'?x.lines>1:x.lines>2);});
   var row=document.querySelector('#pad .prow').getBoundingClientRect();
   var idn=document.querySelector('.line .idn').getBoundingClientRect();
   var col=function(id){return Math.round(document.getElementById(id).getBoundingClientRect().width)};
@@ -400,7 +408,7 @@ function measure(){
     cols:{cart:col('colCart'),mid:col('colMid'),rail:col('colRail')},
     keypad:{rowH:Math.round(row.height),digitW:kp.digit,openW:kp.open},
     tile:{w:tiles[0].w,h:tiles[0].h,maxOv:Math.max.apply(null,tiles.map(function(t){return t.ov}))},
-    nameW:Math.round(idn.width),keyClip:keyClip,
+    nameW:Math.round(idn.width),keyClip:keyClip,labelBad:labelBad,railShrunk:[].filter.call(document.querySelectorAll('#colRail .fk:not(.lock):not(.qr) .lb'),function(l){return l.style.fontSize!==''}).map(function(l){return l.textContent.trim()+'@'+l.style.fontSize}),twoLine:labelLines.filter(function(x){return x.lines===2}).map(function(x){return x.t}),
     shrunk:fits.filter(function(f){return f.scale<1}),
     overflowText:fits.filter(function(f){return f.overflow})
   };
@@ -415,22 +423,22 @@ function drawNotes(m){
   var segs=[['colCart','c1','购物车 '],['colMid','c2','键盘 '],['colRail','c3','功能键 ']];
   ruler.innerHTML=segs.map(function(s){var r=document.getElementById(s[0]).getBoundingClientRect();
     return '<div class="rseg '+s[1]+'" style="left:'+(r.left-dev.left)+'px;width:'+r.width+'px">'+s[2]+Math.round(r.width)+'</div>';}).join('');
-  var zero=m.mid.v<=0&&m.rail.v<=0&&m.cartCol.v<=0&&m.checkout.h<=0&&m.sum.h<=0&&m.cartHeader.h<=0&&m.tile.maxOv<=0&&m.keyClip<=0&&m.overflowText.length===0;
+  var zero=m.mid.v<=0&&m.rail.v<=0&&m.cartCol.v<=0&&m.checkout.h<=0&&m.sum.h<=0&&m.cartHeader.h<=0&&m.tile.maxOv<=0&&m.keyClip<=0&&m.overflowText.length===0&&m.labelBad.length===0;
   var shr=m.shrunk.filter(function(f){return f.scale<1&&f.t.charAt(0)!=='−'}).map(function(f){return f.t+'×'+f.scale}).join('，')||'无';
   var notes = cfg.tier==='compact' ? [
     '<h3>'+cfg.name+' · 紧凑三栏'+(lang==='en'?'（英文界面）':'')+'</h3>',
-    '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
-    '<p>键盘列收窄到 340：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'，动作列 104 不变；快捷折扣 3 个一行共两行，键盘让出一行高度。</p>',
-    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'：图标方块 38→34，「钱箱」「更多」的灰色小字隐藏，考勤缩略码 46→36。</p>',
-    '<p>购物车隐藏缩略图，商品名宽 '+m.nameW+'（现在 iPad 两栏约 209）；小计 / 折扣叠两行；支付键 236 宽，金额另起一行。</p>'
+    '<p><b>功能键列 '+cfg.prevRail+' → '+m.cols.rail+'，购物车 '+cfg.prevCart+' → '+m.cols.cart+'</b>（+'+(m.cols.cart-cfg.prevCart)+'）；键盘 '+m.cols.mid+' 不变。</p>',
+    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'：图标 34→30、文字 15→13、「钱箱」「更多」灰字隐藏；中文不折行'+(m.twoLine.length?'，英文折两行：'+m.twoLine.join(' / '):'')+'。</p>',
+    '<p>购物车仍不画缩略图，商品名宽 '+m.nameW+'（上一版 193）；小计 / 折扣叠两行；支付键 236 宽、金额另起一行。</p>',
+    '<p>键盘：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'；快捷折扣 3 个一行共两行（#1476）。</p>'
   ] : [
-    '<h3>'+cfg.name+' · 中等三栏</h3>',
-    '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
-    '<p>13 寸用大屏档（搜索 56 / 输入 64 / 快捷折扣 56）：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'；快捷折扣两行。</p>',
-    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'，图标 38、文字 15 与安卓一致。</p>',
-    '<p>购物车保留缩略图，商品名宽 '+m.nameW+'；小计 / 折扣仍横排；支付键 300→260，金额另起一行。</p>'
+    '<h3>'+cfg.name+' · 中等三栏'+(lang==='en'?'（英文界面）':'')+'</h3>',
+    '<p><b>功能键列 '+cfg.prevRail+' → '+m.cols.rail+'，购物车 '+cfg.prevCart+' → '+m.cols.cart+'</b>（+'+(m.cols.cart-cfg.prevCart)+'）；键盘 '+m.cols.mid+' 不变。</p>',
+    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'：图标 38→34、文字 15→13、「钱箱」「更多」灰字隐藏；中文不折行'+(m.twoLine.length?'，英文折两行：'+m.twoLine.join(' / '):'')+'。</p>',
+    '<p>购物车保留缩略图，商品名宽 '+m.nameW+'（上一版 227）；小计 / 折扣横排；支付键 260 宽、金额另起一行。</p>',
+    '<p>键盘：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'；快捷折扣 3 个一行共两行（#1476）。</p>'
   ];
-  notes.push('<div class="meas">实测（脚本量 scrollHeight−clientHeight）：中栏 '+m.mid.v+' · 右栏 '+m.rail.v+' · 左栏 '+m.cartCol.v+' · 结算条 '+Math.max(m.checkout.h,m.sum.h)+' · 功能键 '+m.tile.maxOv+' · 按键裁切 '+m.keyClip+' · 文字溢出 '+m.overflowText.length+' 处 → '+(zero?'一屏放得下、不溢出':'有溢出')+'；自动缩字：'+shr+'</div>');
+  notes.push('<div class="meas">实测（脚本量 scrollHeight−clientHeight）：中栏 '+m.mid.v+' · 右栏 '+m.rail.v+' · 左栏 '+m.cartCol.v+' · 结算条 '+Math.max(m.checkout.h,m.sum.h)+' · 功能键 '+m.tile.maxOv+' · 按键裁切 '+m.keyClip+' · 按钮文字超行 '+m.labelBad.length+' · 功能键文字缩字 '+m.railShrunk.length+' · 文字溢出 '+m.overflowText.length+' 处 → '+(zero?'一屏放得下、不溢出':'有溢出')+'；自动缩字：'+shr+'</div>');
   document.getElementById('nt').innerHTML=notes.join('');
 }
 
