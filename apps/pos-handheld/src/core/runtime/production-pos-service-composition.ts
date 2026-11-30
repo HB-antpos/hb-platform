@@ -738,39 +738,44 @@ export function createProductionPosRuntimeServices(
   const catalogRepository = input.database.catalogSnapshots();
   const catalogLookupOverlay = input.database.catalogLookupOverlay();
   const catalogCodeConflicts = input.database.catalogCodeConflicts();
+  // 中文注释：扫码 / 搜索的目录读取走第二条只读连接（不排在目录导入等写事务后面），
+  // 不可用或出错时自动回退主连接。覆盖层写入、清理仍用上面的主连接实例。
   const localSalesCatalog = {
     findExact: (lookupCode: string) =>
-      catalogLookupOverlay.findExact(
-        input.auditMetadata.storeCode,
-        lookupCode,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.findExact(input.auditMetadata.storeCode, lookupCode),
+        // 单条查询自成快照，省掉 BEGIN / COMMIT 两次原生调用。
+        { snapshot: false },
       ),
     // 中文注释：目录（含在线覆盖层）仍有该码时才并入冲突候选，与 WPF 合并口径一致。
+    // 两条查询放在同一读事务里，不会一条读旧目录、一条读新目录。
     findExactCandidates: (lookupCode: string) =>
-      findExactCatalogCandidates(
-        {
-          findExact: (code) =>
-            catalogLookupOverlay.findExact(
-              input.auditMetadata.storeCode,
-              code,
-            ),
-          findConflicts: (storeCode, lookupCodeNormalized) =>
-            catalogCodeConflicts.findCandidates(
-              storeCode,
-              lookupCodeNormalized,
-            ),
-        },
-        lookupCode,
+      input.database.readCatalogForScan(({ overlay, codeConflicts }) =>
+        findExactCatalogCandidates(
+          {
+            findExact: (code) =>
+              overlay.findExact(input.auditMetadata.storeCode, code),
+            findConflicts: (storeCode, lookupCodeNormalized) =>
+              codeConflicts.findCandidates(storeCode, lookupCodeNormalized),
+          },
+          lookupCode,
+        ),
       ),
     searchByName: (
       query: string,
       limit: number,
       offset?: number,
     ) =>
-      catalogLookupOverlay.searchByName(
-        input.auditMetadata.storeCode,
-        query,
-        limit,
-        offset,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.searchByName(
+            input.auditMetadata.storeCode,
+            query,
+            limit,
+            offset,
+          ),
+        { snapshot: false },
       ),
   };
   const promotionSnapshotLoader = new ActivePromotionSnapshotLoader(

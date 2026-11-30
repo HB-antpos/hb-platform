@@ -6054,6 +6054,22 @@ function databaseFor(
         );
       },
     }),
+    // 与生产 PosDatabase.readCatalogForScan 同形：替身没有第二条只读连接，
+    // 直接用上面的覆盖层 / 一码多商品替身（等同生产上只读连接不可用时回退主连接）。
+    readCatalogForScan<T>(
+      this: Readonly<{
+        catalogLookupOverlay(): unknown;
+        catalogCodeConflicts(): unknown;
+      }>,
+      operation: (
+        reader: Readonly<{ overlay: unknown; codeConflicts: unknown }>,
+      ) => Promise<T>,
+    ): Promise<T> {
+      return operation({
+        overlay: this.catalogLookupOverlay(),
+        codeConflicts: this.catalogCodeConflicts(),
+      });
+    },
     specialProducts: () => ({
       async list(storeCode: string, limit: number, offset: number) {
         return (options.specialProductItems ?? [])
