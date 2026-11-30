@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
 import { businessStartupClock } from "@/core/performance/business-startup-clock";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import {
   formatAppVersionLabel,
   otaVersionLabel,
@@ -112,6 +113,23 @@ export default function SalesRoute() {
     subscribeUpdateGate,
     getUpdateGate,
     getUpdateGate,
+  );
+  // 目录后台更新（含注册后首次全量导入）期间在搜索框提示「扫码可能稍慢」。
+  // 旧测试替身可能没有 catalogRefresh，按「未在更新」处理。
+  const catalogRefresh = runtime.services?.catalogRefresh;
+  const subscribeCatalogRefresh = useCallback(
+    (listener: () => void) =>
+      catalogRefresh?.subscribe(listener) ?? (() => undefined),
+    [catalogRefresh],
+  );
+  const getCatalogUpdating = useCallback(
+    () => catalogRefresh?.getState().kind === "running",
+    [catalogRefresh],
+  );
+  const catalogUpdating = useSyncExternalStore(
+    subscribeCatalogRefresh,
+    getCatalogUpdating,
+    getCatalogUpdating,
   );
   const [binding, setBinding] = useState<SalesPresenterBinding | null>(null);
   const [cameraScanMode, setCameraScanMode] =
@@ -287,6 +305,8 @@ export default function SalesRoute() {
   });
   const noteHidTextChange = useCallback(() => {
     scanTiming.noteHidCharacter();
+    // 中文注释：扫码首个字符就通知后台目录导入让路，后续查商品不必排在导入大事务后面。
+    foregroundActivityPacer.noteForegroundActivity();
   }, []);
   // 付款成功页扫到的商品码：回到收银页聚焦后自动加购。放在 releasePreparedCheckout 的聚焦回调之后，
   // 这时结账冻结态已释放、presenter 回到 selling；码有 15 秒有效期，过期不再自动加购。
@@ -561,6 +581,7 @@ export default function SalesRoute() {
       <SalesScreen
         appVersionLabel={appVersionLabel}
         attendanceQr={attendanceQr}
+        catalogUpdating={catalogUpdating}
         {...(scanner
           ? {
               cameraScanner: {

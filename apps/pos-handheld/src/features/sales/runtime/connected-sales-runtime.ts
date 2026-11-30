@@ -11,6 +11,7 @@ import { SalesPresenter } from "../ui/sales-presenter";
 
 import { createAud, type CartSnapshot } from "@/core/contracts";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import type {
   CatalogLookupRevalidationPort,
 } from "@/features/catalog/catalog-lookup-revalidation";
@@ -794,6 +795,8 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   public async searchProducts(
     query: string,
   ): Promise<readonly SalesProductSearchItem[]> {
+    // 中文注释：收银员在等搜索结果，后台目录导入先让路（只记时间戳，不影响搜索本身）。
+    foregroundActivityPacer.noteForegroundActivity();
     return this.operations.runRead(
       SALES_PERMISSIONS.view,
       "search-products",
@@ -821,6 +824,7 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   }
 
   public async addProduct(product: SalesProductSearchItem): Promise<void> {
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt("manual");
     try {
       this.sessionGuard.assertActive();
@@ -866,6 +870,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     lookupCode: string,
     options: LookupAttemptOptions = {},
   ): Promise<string | null> {
+    // 中文注释：扫码 / 手输加购覆盖 HID、蓝牙、相机全部来源；接下来的本地查询与写购物车
+    // 不应排在目录导入的大事务后面。
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt(
       options.source ?? "manual",
       options.timingId,

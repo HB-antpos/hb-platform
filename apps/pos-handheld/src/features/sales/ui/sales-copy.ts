@@ -63,6 +63,7 @@ export const salesEnglishCopy = {
   "catalog.scanHint":
     'Tapping the search field keeps HID-only input and submits scans with Enter. For touch or Chinese input, tap the "Keyboard" button above.',
   "catalog.verifying": "Verifying items…",
+  "catalog.updating": "Catalog updating, scans may be slower",
   "catalog.noResults": "No matching products",
   "catalog.searching": "Searching…",
   "catalog.resultsTitle": "Search results",
@@ -321,6 +322,7 @@ const salesChineseCopy = {
   "catalog.scanHint":
     "点击搜索框默认只接收 HID 扫码，并以回车提交；触摸或中文输入请点击上方“键盘”按钮。",
   "catalog.verifying": "正在核验商品…",
+  "catalog.updating": "商品目录更新中，扫码可能稍慢",
   "catalog.noResults": "没有匹配商品",
   "catalog.searching": "正在搜索…",
   "catalog.resultsTitle": "商品搜索结果",

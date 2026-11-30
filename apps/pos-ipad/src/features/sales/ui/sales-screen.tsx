@@ -195,6 +195,11 @@ export type SalesScreenProps = Readonly<{
    */
   attendanceQr?: AttendanceQrDisplaySource | null;
   cameraScanner?: SalesCameraScannerControl;
+  /**
+   * 商品目录正在后台更新（含注册后首次全量导入）。导入会给收银让路，但首枪仍可能稍慢，
+   * 搜索框里给一条不打扰的提示；不传等同未在更新。
+   */
+  catalogUpdating?: boolean;
   locale?: SalesLocale;
   newTransactionGate?: NewTransactionGate;
   resolveCartProductDetails?: (input: {
@@ -326,6 +331,7 @@ export function SalesScreen({
   attendanceQr = null,
   presenter,
   cameraScanner,
+  catalogUpdating = false,
   locale: localeOverride,
   newTransactionGate,
   resolveCartProductDetails,
@@ -486,6 +492,8 @@ export function SalesScreen({
       showDelayMs: CATALOG_VERIFYING_SHOW_DELAY_MS,
     },
   );
+  // 目录更新提示与核验提示共用搜索框里的同一位置：核验是本枪的即时反馈，优先显示。
+  const catalogUpdatingVisible = catalogUpdating && !catalogVerifyingVisible;
   const cameraScannerActive = cameraScanner?.active === true;
   const closeCameraScanner = cameraScanner?.onClose;
   const transactionActionsDisabled =
@@ -1446,6 +1454,27 @@ export function SalesScreen({
                 testID="sales-catalog-verifying"
               >
                 {t("catalog.verifying")}
+              </Text>
+            </View>
+          ) : null}
+          {catalogUpdatingVisible ? (
+            <View
+              style={styles.catalogUpdatingIndicator}
+              testID="sales-catalog-updating-indicator"
+            >
+              {/* 后台长任务用静态图标而非转圈，避免让收银员误以为在等当前这一枪。 */}
+              <MaterialCommunityIcons
+                color={posColors.mutedInk}
+                name="database-sync-outline"
+                size={16}
+              />
+              <Text
+                accessibilityLiveRegion="polite"
+                numberOfLines={2}
+                style={styles.verifyingMessage}
+                testID="sales-catalog-updating"
+              >
+                {t("catalog.updating")}
               </Text>
             </View>
           ) : null}
@@ -4305,6 +4334,13 @@ const styles = createPosStyles((colors) => ({
     color: colors.mutedInk,
     flexShrink: 1,
     fontSize: 12,
+  },
+  catalogUpdatingIndicator: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 1,
+    gap: 4,
+    maxWidth: 176,
   },
   cameraInlineSlot: {
     flexShrink: 0,
