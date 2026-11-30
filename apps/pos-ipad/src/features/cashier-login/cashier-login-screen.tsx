@@ -641,44 +641,52 @@ export function CashierLoginScreen({
             testID="cashier-login-submit"
             tone="primary"
           />
-          {onOpenNetworkCheck ? (
-            <PosButton
-              disabled={submitting}
-              icon="access-point-network"
-              label={text.networkCheck}
-              onPress={onOpenNetworkCheck}
-              size="medium"
-              sound="navigate"
-              style={styles.networkCheckButton}
-              testID="cashier-login-network-check"
-              tone="quiet"
-            />
-          ) : null}
-          {onOpenBleScanner ? (
-            <PosButton
-              disabled={submitting}
-              icon="barcode-scan"
-              label={text.bleScanner}
-              onPress={onOpenBleScanner}
-              size="medium"
-              sound="navigate"
-              style={styles.networkCheckButton}
-              testID="cashier-login-ble-scanner"
-              tone="quiet"
-            />
-          ) : null}
-          {onBackToEntry ? (
-            <PosButton
-              disabled={submitting}
-              icon="home-outline"
-              label={text.backToEntry}
-              onPress={onBackToEntry}
-              size="medium"
-              sound="navigate"
-              style={styles.networkCheckButton}
-              testID="cashier-login-back-to-entry"
-              tone="quiet"
-            />
+          {onOpenNetworkCheck || onOpenBleScanner || onBackToEntry ? (
+            // 次要入口横排一行、等分宽度，与上面的条码框和主按钮同宽；原先各自居中竖排成一根窄柱子。
+            <View style={styles.secondaryActions}>
+              {onOpenNetworkCheck ? (
+                <PosButton
+                  disabled={submitting}
+                  icon="access-point-network"
+                  label={text.networkCheck}
+                  numberOfLines={2}
+                  onPress={onOpenNetworkCheck}
+                  size="medium"
+                  sound="navigate"
+                  style={styles.secondaryActionButton}
+                  testID="cashier-login-network-check"
+                  tone="quiet"
+                />
+              ) : null}
+              {onOpenBleScanner ? (
+                <PosButton
+                  disabled={submitting}
+                  icon="barcode-scan"
+                  label={text.bleScanner}
+                  numberOfLines={2}
+                  onPress={onOpenBleScanner}
+                  size="medium"
+                  sound="navigate"
+                  style={styles.secondaryActionButton}
+                  testID="cashier-login-ble-scanner"
+                  tone="quiet"
+                />
+              ) : null}
+              {onBackToEntry ? (
+                <PosButton
+                  disabled={submitting}
+                  icon="home-outline"
+                  label={text.backToEntry}
+                  numberOfLines={2}
+                  onPress={onBackToEntry}
+                  size="medium"
+                  sound="navigate"
+                  style={styles.secondaryActionButton}
+                  testID="cashier-login-back-to-entry"
+                  tone="quiet"
+                />
+              ) : null}
+            </View>
           ) : null}
         </PosKeyboardAwareScrollView>
       </View>
@@ -929,8 +937,13 @@ const styles = createPosStyles((colors) => ({
     fontWeight: "700",
     lineHeight: 21,
   },
-  networkCheckButton: {
-    alignSelf: "center",
-    minWidth: 240,
+  secondaryActions: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  // minWidth: 0 让三个按钮严格等分，长英文文案折行而不是把整行撑宽。
+  secondaryActionButton: {
+    flex: 1,
+    minWidth: 0,
   },
 }));
