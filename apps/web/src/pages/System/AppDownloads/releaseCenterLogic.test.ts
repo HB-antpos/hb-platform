@@ -8,11 +8,14 @@ import type { MobileOtaPolicy } from '../../../types/mobileOtaPolicy'
 import type { PosHandheldUpdatePolicy } from '../../../types/posHandheldUpdatePolicy'
 import type { WpfAppRelease } from '../../../types/wpfVersion'
 import {
+  RELEASE_BUILD_ONLY_CELLS,
   RELEASE_LANE_DEFINITIONS,
   RELEASE_MATRIX_COLUMNS,
+  RELEASE_TERMINALS,
   RELEASE_TERMINAL_LANES,
   buildDecisionLadder,
   buildRecentLaneChanges,
+  findReleaseBuildOnlyCell,
   findReleaseLaneKey,
   buildReleaseCenterSearch,
   resolveReleaseCenterLocation,
@@ -75,13 +78,46 @@ for (const definition of RELEASE_LANE_DEFINITIONS) {
 }
 assert.equal(RELEASE_LANE_DEFINITIONS.length, 11)
 // 页签与轨道一一对应：除 APK 外每个页签恰好对应一条轨道。
-for (const terminal of ['mobile', 'ipad', 'handheld', 'wpf'] as const) {
+for (const terminal of RELEASE_TERMINALS) {
   for (const lane of RELEASE_TERMINAL_LANES[terminal]) {
     const matches = RELEASE_LANE_DEFINITIONS.filter((item) => item.terminal === terminal && item.lane === lane)
     assert.equal(matches.length, lane === 'apk' ? 0 : 1, `${terminal}/${lane} 应对应 ${lane === 'apk' ? 0 : 1} 条轨道`)
     assert.equal(findReleaseLaneKey(terminal, lane), matches[0]?.key ?? null)
   }
 }
+
+// ---- 安卓 Pad：独立终端，排在 iPad 之后、手持之前，只有 APK 页签，没有策略轨道 ----
+assert.deepEqual([...RELEASE_TERMINALS], ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'])
+assert.deepEqual([...RELEASE_TERMINAL_LANES['android-pad']], ['apk'])
+assert.ok(
+  !RELEASE_LANE_DEFINITIONS.some((definition) => definition.terminal === 'android-pad'),
+  '安卓 Pad 没有更新策略，不能进策略轨道（否则会加载摘要并显示策略卡）',
+)
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=ANDROID-PAD'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'apk' },
+)
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=android-pad&lane=ota'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'apk' },
+  '安卓 Pad 没有 OTA 页签，非法 lane 回退 APK',
+)
+assert.equal(buildReleaseCenterSearch('android-pad', 'apk'), '?view=android-pad', '唯一页签不写进 URL')
+assert.equal(findReleaseLaneKey('android-pad', 'apk'), null)
+
+// 总览里的「仅安装包」格子：指向有效页签、落在有效列，且不与策略格重叠。
+for (const cell of RELEASE_BUILD_ONLY_CELLS) {
+  const lanes: readonly string[] = RELEASE_TERMINAL_LANES[cell.terminal]
+  assert.ok(lanes.includes(cell.lane), `${cell.terminal}/${cell.lane} 指向无效页签`)
+  assert.ok((RELEASE_MATRIX_COLUMNS as readonly string[]).includes(cell.column))
+  assert.ok(!cellKeys.has(`${cell.terminal}:${cell.column}`), `${cell.terminal}:${cell.column} 与策略格重叠`)
+}
+assert.deepEqual(
+  findReleaseBuildOnlyCell('android-pad', 'android-native'),
+  { terminal: 'android-pad', lane: 'apk', column: 'android-native' },
+)
+assert.equal(findReleaseBuildOnlyCell('android-pad', 'ios-native'), null, '其它列显示不适用')
+assert.equal(findReleaseBuildOnlyCell('handheld', 'android-native'), null, '有策略的终端不走仅安装包格子')
 
 // ---- 时间 ----
 assert.equal(toReleaseTimestamp('2026-10-05 07:19:00'), Date.parse('2026-10-05T07:19:00Z'), '不带时区按 UTC')

@@ -12,6 +12,8 @@
         "mobileSub": "iOS · Android · OTA",
         "ipad": "iPad POS",
         "ipadSub": "iOS · OTA",
+        "android-pad": "安卓 Pad POS",
+        "android-padSub": "Android 安装包",
         "handheld": "手持 POS",
         "handheldSub": "Android · iOS · OTA",
         "wpf": "WPF 收银端",
@@ -22,6 +24,7 @@
       "terminalDesc": {
         "mobile": "店员 / 店长移动 App。原生包与 OTA 分轨投放，OTA 区分 production / preview。",
         "ipad": "iPad 收银端。App Store 原生 + EAS OTA。",
+        "android-pad": "安卓平板收银端（Galaxy Tab 等）。EAS 构建的 APK，手动安装，不走 OTA。",
         "handheld": "手持收银端。OTA 仅管理 production，设备认证后才下发决策。",
         "wpf": "Windows 收银客户端。安装包由 Web 上传，支持按分店 / 机器定向灰度。"
       },
@@ -59,6 +62,7 @@
       "enterLaneAria": "{{lane}}，进入轨道管理",
       "noTarget": "未选择目标",
       "notEnabled": "未启用",
+      "buildOnlyHint": "手动安装 · 无更新策略",
       "modes": {
         "optional": "可选更新",
         "minimum": "最低版本强制",

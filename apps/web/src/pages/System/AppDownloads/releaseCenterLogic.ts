@@ -14,7 +14,9 @@ import { compareWpfVersion, getWpfPolicySummary } from '../WpfVersions/logic'
 // 视图与轨道：版本发布中心用 URL 参数 view / lane 记录当前位置，书签与标签页切换都能还原。
 // ---------------------------------------------------------------------------
 
-export const RELEASE_TERMINALS = ['mobile', 'ipad', 'handheld', 'wpf'] as const
+// android-pad = 安卓平板大屏收银（与 iPad 同一 EAS 项目 hb-pos-ipad，后端 AppKey pos-ipad）；
+// 只有 EAS 构建的 APK，手动安装，没有更新策略与 OTA 轨道。
+export const RELEASE_TERMINALS = ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'] as const
 export type ReleaseTerminal = (typeof RELEASE_TERMINALS)[number]
 export type ReleaseCenterView = 'overview' | ReleaseTerminal | 'tools'
 
@@ -25,6 +27,7 @@ export type ReleaseCenterView = 'overview' | ReleaseTerminal | 'tools'
 export const RELEASE_TERMINAL_LANES = {
   mobile: ['ios-native', 'android-native', 'ota-ios', 'ota-android'],
   ipad: ['ios-native', 'ota'],
+  'android-pad': ['apk'],
   handheld: ['android-native', 'ios-native', 'android-ota', 'ios-ota', 'apk'],
   wpf: ['installer'],
 } as const satisfies Record<ReleaseTerminal, readonly string[]>
@@ -123,6 +126,28 @@ export const RELEASE_LANE_DEFINITIONS: readonly ReleaseLaneDefinition[] = [
   { key: 'handheld-android-ota', terminal: 'handheld', lane: 'android-ota', column: 'android-ota' },
   { key: 'wpf-windows', terminal: 'wpf', lane: 'installer', column: 'windows' },
 ]
+
+/**
+ * 总览矩阵里「只有安装包、没有更新策略」的格子：固定显示未启用，点击进入对应的构建页签。
+ * 刻意不放进 RELEASE_LANE_DEFINITIONS：它没有策略可加载，也不应出现策略卡、状态点或待处理。
+ */
+export interface ReleaseBuildOnlyCell {
+  terminal: ReleaseTerminal
+  lane: string
+  column: ReleaseMatrixColumn
+}
+
+export const RELEASE_BUILD_ONLY_CELLS: readonly ReleaseBuildOnlyCell[] = [
+  { terminal: 'android-pad', lane: 'apk', column: 'android-native' },
+]
+
+export function findReleaseBuildOnlyCell(
+  terminal: ReleaseTerminal,
+  column: ReleaseMatrixColumn,
+): ReleaseBuildOnlyCell | null {
+  return RELEASE_BUILD_ONLY_CELLS
+    .find((cell) => cell.terminal === terminal && cell.column === column) ?? null
+}
 
 /**
  * 更新方式：

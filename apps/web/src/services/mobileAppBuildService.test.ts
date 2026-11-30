@@ -89,6 +89,14 @@ assertEqual(
   '受控 AppKey 应规范化后请求对应应用',
 )
 
+await getLatestMobileAppBuild('production', ' POS-IPAD ')
+assertEqual(requestedUrls.length, 3, '安卓 Pad（pos-ipad）AppKey 应正常发出请求')
+assertEqual(
+  new URL(requestedUrls[2], 'https://admin.example').searchParams.get('appKey'),
+  'pos-ipad',
+  '安卓 Pad AppKey 应规范化后请求 pos-ipad 分区，不能回落 mobile',
+)
+
 const otaController = new AbortController()
 await getMobileAppOtaUpdates(
   { appKey: 'mobile', channel: 'production', page: 1, pageSize: 5 },

@@ -68,6 +68,16 @@ assertDeepEqual(
   '构建查询应只接受受控 AppKey，并规范手持收银端值',
 )
 assertDeepEqual(
+  buildAppDownloadQuery('production', 1, 10, ' POS-IPAD '),
+  { profile: 'production', page: 1, pageSize: 10, appKey: 'pos-ipad' },
+  '安卓 Pad（hb-pos-ipad）构建查询应规范为受控的 pos-ipad AppKey',
+)
+assertDeepEqual(
+  buildAppDownloadQuery('android-internal', 1, 10, 'pos-ipad'),
+  { profile: 'production', page: 1, pageSize: 10, appKey: 'pos-ipad' },
+  '安卓 Pad 面板只认 production / preview，内部 profile 回落 production',
+)
+assertDeepEqual(
   buildAppDownloadQuery('preview', 2, 20, 'unknown-app'),
   { profile: 'preview', page: 2, pageSize: 20, appKey: 'mobile' },
   '未知 AppKey 应回落到 mobile，避免跨应用读取',
@@ -108,6 +118,11 @@ assertEqual(
   normalizeMobileAppBuild({ id: 'handheld-build', appKey: ' POS-HANDHELD ' }).appKey,
   'pos-handheld',
   '构建归一化应保留受控的手持收银端 AppKey',
+)
+assertEqual(
+  normalizeMobileAppBuild({ id: 'android-pad-build', appKey: 'pos-ipad' }).appKey,
+  'pos-ipad',
+  '构建归一化应保留受控的安卓 Pad（pos-ipad）AppKey',
 )
 assertEqual(
   normalizeMobileAppBuild({ id: 'unknown-app', appKey: 'other' }).appKey,
