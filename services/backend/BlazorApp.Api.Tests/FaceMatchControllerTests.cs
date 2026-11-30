@@ -88,6 +88,8 @@ public sealed class FaceMatchControllerTests
         var anyOf = new[]
         {
             nameof(FaceMatchController.Config), nameof(FaceMatchController.ListEntries), nameof(FaceMatchController.Stats),
+            // 条目照片：与条目列表相同，Unwelcome.Manage / Approve 任一。
+            nameof(FaceMatchController.EntryPhoto),
             nameof(FaceMatchController.ResultImage), nameof(FaceMatchController.MarkHitRead),
             // 客流：新码或已下线旧码任一；命中流：HitViewPermissions 任一；参考照片：ReferenceViewPermissions 任一；缩略图按种类判定。
             nameof(FaceMatchController.Traffic), nameof(FaceMatchController.TrafficOverview),
@@ -247,6 +249,42 @@ public sealed class FaceMatchControllerTests
         var result = await CreateController().ReferencePhoto("t1", 2, default);
 
         Assert.Equal("image/png", Assert.IsType<FileContentResult>(result).ContentType);
+    }
+
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Approve }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, false)]      // 复核人走复核任务的参考照片接口，不看名单条目
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Manage }, false)]
+    public async Task 条目照片_名单管理或批准任一可看_路由固定_否则403且不进服务层(string[] granted, bool allowed)
+    {
+        var method = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.EntryPhoto))!;
+        Assert.Equal("unwelcome/entries/{entryId}/photos/{index:int}", Assert.Single(method.GetCustomAttributes<HttpGetAttribute>()).Template);
+
+        var calls = 0;
+        _unwelcome.Setup(u => u.GetEntryPhotoAsync("e1", 1, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceMatchImageContent(FaceImageTestData.Png, "image/png"));
+        var controller = CreateController(granted);
+
+        var result = await controller.EntryPhoto("e1", 1, default);
+
+        if (allowed)
+        {
+            Assert.Equal("image/png", Assert.IsType<FileContentResult>(result).ContentType);
+            Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
+        }
+        else
+        {
+            Assert.Equal(403, StatusOf(result));
+            Assert.Equal("FACE_MATCH_FORBIDDEN", ErrorCode(result));
+        }
+
+        Assert.Equal(allowed ? 1 : 0, calls);
     }
 
     [Fact]

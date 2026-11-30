@@ -4,7 +4,11 @@ import {
   INCIDENT_CATEGORY_OPTIONS,
   REVIEW_STATUS_FILTERS,
   buildListParams,
+  canRetryEntryPhoto,
+  canViewEntryPhotos,
   canWithdrawEntry,
+  createEntryPhotoSession,
+  entryPhotoErrorKey,
   entryStatusFromFilter,
   entryStatusTone,
   formatApprovalProgress,
@@ -16,6 +20,7 @@ import {
   reviewStatusFromFilter,
   reviewStatusTone,
   summarizeStoreScope,
+  type EntryPhotoStates,
 } from "./entries-logic";
 
 // ───────── 事件类别：三项，没有一般偷窃 ─────────
@@ -103,4 +108,146 @@ assert.deepEqual(summarizeStoreScope(["1", "2", "3", "4", "5"]), { visible: ["1"
   assert.equal(canWithdrawEntry({ status: 3 }), false);
 }
 
-console.log("entries-logic.test.ts: ok");
+// ───────── 条目「查看照片」：入口可见性 ─────────
+assert.equal(canViewEntryPhotos({ status: 0, photoCount: 3 }), true, "待批准且有照片：显示入口");
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: 1 }), true, "生效中且有照片：显示入口");
+assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3 }), false, "已到期：照片已清理或即将清理");
+assert.equal(canViewEntryPhotos({ status: 3, photoCount: 3 }), false, "已撤回：照片已清理或即将清理");
+assert.equal(canViewEntryPhotos({ status: 0, photoCount: 0 }), false, "没有照片不显示入口");
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: Number.NaN }), false);
+assert.equal(entryPhotoErrorKey("gone"), "unwelcome.photos.gone");
+for (const kind of ["notConfigured", "forbidden", "unauthorized", "missing", "failed"] as const) {
+  assert.equal(entryPhotoErrorKey(kind), "unwelcome.photos.failed", kind);
+  assert.equal(canRetryEntryPhoto(kind), true, kind);
+}
+assert.equal(canRetryEntryPhoto("gone"), false, "照片已清理不给重试");
+
+const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: {} } });
+
+async function runPhotoSessionTests() {
+  // 按需加载：切到哪张拉哪张，已拉过的不重复请求；越界下标不请求
+  {
+    const calls: number[] = [];
+    let latest: EntryPhotoStates = new Map();
+    const session = createEntryPhotoSession({
+      photoCount: 3,
+      fetchPhoto: async (index) => {
+        calls.push(index);
+        return `data:image/jpeg;base64,${index}`;
+      },
+      onChange: (states) => {
+        latest = states;
+      },
+    });
+    assert.equal(calls.length, 0, "创建会话不预取");
+    await session.load(0);
+    assert.deepEqual(calls, [0]);
+    assert.deepEqual(latest.get(0), { status: "loaded", uri: "data:image/jpeg;base64,0" });
+    await session.load(0);
+    await session.load(2);
+    await session.load(0);
+    assert.deepEqual(calls, [0, 2], "已拉过的不重复请求，中间没切到的第 2 张（下标 1）不预取");
+    await session.load(3);
+    await session.load(-1);
+    await session.load(1.5);
+    assert.deepEqual(calls, [0, 2], "越界下标不请求");
+    await session.retry(0);
+    assert.deepEqual(calls, [0, 2, 0], "已加载但解码失败时，用户重试会重新请求");
+    session.dispose();
+    assert.equal(session.getStates().size, 0, "关闭即丢弃全部图片");
+    await session.load(1);
+    assert.deepEqual(calls, [0, 2, 0], "关闭后不再请求");
+  }
+
+  // 410 →「照片已清理」不重试；其他错误可重试
+  {
+    const calls: number[] = [];
+    let fail410 = true;
+    let fail500 = true;
+    const session = createEntryPhotoSession({
+      photoCount: 2,
+      fetchPhoto: async (index) => {
+        calls.push(index);
+        if (index === 0 && fail410) throw httpError(410);
+        if (index === 1 && fail500) throw httpError(500);
+        return "data:image/png;base64,x";
+      },
+      onChange: () => undefined,
+    });
+    await session.load(0);
+    assert.deepEqual(session.getStates().get(0), { status: "error", kind: "gone" });
+    await session.load(0);
+    await session.retry(0);
+    assert.deepEqual(calls, [0], "已清理的照片切回来、点重试都不再请求");
+    await session.load(1);
+    assert.deepEqual(session.getStates().get(1), { status: "error", kind: "failed" });
+    await session.load(1);
+    assert.deepEqual(calls, [0, 1], "失败后切回来不自动重拉（要用户点重试）");
+    fail500 = false;
+    await session.retry(1);
+    assert.deepEqual(calls, [0, 1, 1]);
+    assert.deepEqual(session.getStates().get(1), { status: "loaded", uri: "data:image/png;base64,x" });
+    fail410 = false;
+    session.dispose();
+  }
+
+  // 无权限 / 登录过期对其余照片同样成立：后续照片不再请求，用户重试才重新问服务端
+  {
+    const calls: number[] = [];
+    let forbidden = true;
+    const session = createEntryPhotoSession({
+      photoCount: 3,
+      fetchPhoto: async (index) => {
+        calls.push(index);
+        if (forbidden) throw httpError(403);
+        return "data:image/jpeg;base64,y";
+      },
+      onChange: () => undefined,
+    });
+    await session.load(0);
+    await session.load(1);
+    assert.deepEqual(calls, [0], "共享失败后切到下一张不再请求");
+    assert.deepEqual(session.getStates().get(1), { status: "error", kind: "forbidden" });
+    forbidden = false;
+    await session.retry(1);
+    assert.deepEqual(calls, [0, 1]);
+    assert.equal(session.getStates().get(1)?.status, "loaded");
+    session.dispose();
+  }
+
+  // 关闭时中止在途请求；关闭后才返回的响应直接丢弃，不再回调
+  {
+    let seenSignal: AbortSignal | null = null;
+    let resolveFetch: (value: string) => void = () => undefined;
+    let changes = 0;
+    const session = createEntryPhotoSession({
+      photoCount: 1,
+      fetchPhoto: (_index, signal) => {
+        seenSignal = signal;
+        return new Promise<string>((resolve) => {
+          resolveFetch = resolve;
+        });
+      },
+      onChange: () => {
+        changes += 1;
+      },
+    });
+    const pending = session.load(0);
+    assert.equal(session.getStates().get(0)?.status, "loading");
+    const changesBefore = changes;
+    session.dispose();
+    assert.equal((seenSignal as AbortSignal | null)?.aborted, true, "关闭弹框即中止请求");
+    resolveFetch("data:image/jpeg;base64,late");
+    await pending;
+    assert.equal(changes, changesBefore, "关闭后返回的响应不进入状态");
+    assert.equal(session.getStates().size, 0);
+  }
+}
+
+runPhotoSessionTests().then(
+  () => console.log("entries-logic.test.ts: ok"),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);

@@ -69,8 +69,8 @@ for (const [name, text] of Object.entries(files)) {
 // ───────── 图片：只有这几处 <img>，src 只能是 objectURL ─────────
 const imgOwners = Object.entries(files).filter(([, text]) => /<img\b/.test(text)).map(([name]) => name).sort()
 assert(
-  imgOwners.join(',') === 'HitThumbnail.tsx,PhotoPicker.tsx,ResultDetailDrawer.tsx,ReviewTaskModal.tsx',
-  `只有 HitThumbnail、PhotoPicker、ResultDetailDrawer 与 ReviewTaskModal 可以有 <img>，实际: ${imgOwners.join(',')}`,
+  imgOwners.join(',') === 'EntryPhotosModal.tsx,HitThumbnail.tsx,PhotoPicker.tsx,ResultDetailDrawer.tsx,ReviewTaskModal.tsx',
+  `只有 EntryPhotosModal、HitThumbnail、PhotoPicker、ResultDetailDrawer 与 ReviewTaskModal 可以有 <img>，实际: ${imgOwners.join(',')}`,
 )
 // 名单命中图缩略图（列表里唯一的真实图片）：只在「名单命中」视图里出现；一页一次批量请求（服务端一条审计），
 // base64 只在内存里解码成 Blob → objectURL（登记表创建，换页 / 卸载 dispose 撤销），不拼 data: 地址。
@@ -104,7 +104,7 @@ assert((f('ReviewTaskModal.tsx').match(/<img\b/g) ?? []).length === 1, '复核�
 assert(/<img[^>]*\bsrc=\{state\.url\}/.test(f('ReviewTaskModal.tsx')), '复核 <img> 的 src 必须是 state 里的 objectURL')
 assert((f('PhotoPicker.tsx').match(/<img\b/g) ?? []).length === 1, '照片选择器只有一处 <img>')
 assert(/const url = urls\.get\(item\.uid\)/.test(f('PhotoPicker.tsx')) && /<img[^>]*\bsrc=\{url\}/.test(f('PhotoPicker.tsx')), '预览 <img> 的 src 必须是登记表里的 objectURL')
-for (const name of ['ReviewTaskModal.tsx', 'PhotoPicker.tsx', 'ResultDetailDrawer.tsx']) {
+for (const name of ['ReviewTaskModal.tsx', 'PhotoPicker.tsx', 'ResultDetailDrawer.tsx', 'EntryPhotosModal.tsx']) {
   assert(!/src=["']/.test(f(name)) && !/\/api\//.test(f(name)) && !/https?:/.test(f(name)), `${name} 图片地址不能写成后端地址或外链`)
   assert(!/\.(src|href)\s*=/.test(f(name)), `${name} 不得用命令式方式设置图片地址`)
 }
@@ -128,6 +128,28 @@ assert(
   '命中的名单参考照片走 results/hits/{taskId}/reference/{index}，编号与下标先校验',
 )
 assert(f('ReviewTaskModal.tsx').includes('fetchUnwelcomeTaskImage(') && f('ReviewTaskModal.tsx').includes('fetchUnwelcomeReferenceImage('), '复核弹框读取抓拍与参考照片')
+
+// 名单条目「查看照片」：列表里不自动加载任何照片，只有点按钮才挂载弹框；弹框按需逐张读取（不预取、失败不自动重拉），关闭即 dispose。
+{
+  const tab = f('UnwelcomeEntriesTab.tsx')
+  const photos = f('EntryPhotosModal.tsx')
+  assert(/export async function fetchFaceEntryPhoto[\s\S]*?IMAGE_PATH_TASK_ID\.test\(entryId\)[\s\S]*?MAX_REFERENCE_INDEX/.test(service), '条目照片接口编号与下标先校验')
+  assert(/\/unwelcome\/entries\/\$\{entryId\}\/photos\/\$\{index\}/.test(service), '条目照片走 unwelcome/entries/{entryId}/photos/{index}')
+  for (const [name, text] of Object.entries(files)) {
+    if (name !== 'EntryPhotosModal.tsx') assert(!text.includes('fetchFaceEntryPhoto'), `${name} 不得直接读取条目照片（只能由查看照片弹框按需读取）`)
+  }
+  assert((photos.match(/fetchFaceEntryPhoto\(/g) ?? []).length === 1 && photos.includes('fetchFaceEntryPhoto(entryId, photoIndex, signal)'), '弹框只在会话里按条目编号 + 下标读取')
+  assert((photos.match(/<img\b/g) ?? []).length === 1 && /<img[^>]*\bsrc=\{state\.url\}/.test(photos), '条目照片只有一处 <img>，src 是会话里的 objectURL')
+  assert(!/useState<[^>]*Blob/.test(photos), '条目照片弹框 state 里不保存 Blob')
+  assert(
+    /useEffect\(\(\) => \{[\s\S]*createReferenceImageSession\([\s\S]*void session\.start\(\)[\s\S]*session\.dispose\(\)[\s\S]*\}, \[entryId, photoCount\]\)/.test(photos),
+    '条目照片弹框关闭 / 换条目 / 卸载时 dispose 会话（中止请求、撤销 objectURL）',
+  )
+  assert(photos.includes('void sessionRef.current?.loadReference(next)'), '翻页时才按需读取那一张')
+  assert(photos.includes('sessionRef.current?.retryReference(current)') && photos.includes('isRetryableImageFailure('), '只有读取失败才给重试')
+  assert(!/<img\b/.test(tab) && !tab.includes('createReferenceImageSession'), '条目列表本身不放照片、不建图片会话')
+  assert(tab.includes('{photoEntry ? <EntryPhotosModal key={photoEntry.entryId}') && tab.includes('canViewEntryPhotos(record)'), '查看照片弹框按需挂载；按钮只给有照片且待批准 / 生效中的条目')
+}
 
 // 生命周期：objectURL 只由登记表创建；关闭 / 切换 / 卸载都要撤销并清空
 const faceCamerasImageLogic = stripComments(read('src/pages/System/FaceCameras/imageLogic.ts'))

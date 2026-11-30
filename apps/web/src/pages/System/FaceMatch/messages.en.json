@@ -364,7 +364,8 @@
         "approvals": "Approvals",
         "expiresAt": "Expires",
         "submitted": "Submitted by",
-        "disputeNote": "Dispute note"
+        "disputeNote": "Dispute note",
+        "photos": "Reference photos"
       },
       "form": {
         "title": "Submit an Unwelcome Persons List entry",
@@ -405,7 +406,18 @@
         "done": "Note saved"
       },
       "cleanupPending": "Cleanup pending",
-      "cleanupPendingTip": "The entry is inactive, but the person at Tencent Cloud or the reference photos are not fully deleted yet; the system will keep cleaning up."
+      "cleanupPendingTip": "The entry is inactive, but the person at Tencent Cloud or the reference photos are not fully deleted yet; the system will keep cleaning up.",
+      "photos": {
+        "view": "View photos ({{n}})",
+        "title": "Entry reference photos",
+        "loading": "Loading photo...",
+        "prev": "Previous",
+        "next": "Next",
+        "position": "{{index}} / {{total}}",
+        "gone": "Photo has been removed",
+        "failed": "Failed to load photo",
+        "sensitiveNotice": "Sensitive biometric information. Every view is recorded in the audit log."
+      }
     },
     "review": {
       "intro": "A review task comes from a possible match between a camera capture and the list. Compare the live capture with the reference photos and decide: \"Not the same person\" dismisses the task; \"Same person\" confirms it. The system never refuses service or notifies police automatically.",

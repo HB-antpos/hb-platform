@@ -1,5 +1,6 @@
 // 「名单条目」分区：按状态 / 门店筛选的条目列表，下拉刷新、触底翻页；批准、撤回、申诉备注；提交新条目入口。
 // 按钮可用性只认 GET /face-match/config 的权限标志与服务端条目上的 canApprove，App 不自己推断谁能批准。
+// 「查看照片」：点了才挂载 EntryPhotosModal（关闭即卸载，图片随之丢弃），列表本身不读任何照片。
 import { useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import { ENTRY_STATUS_FILTERS, resolveEntryActions, type EntryStatusFilterKey, e
 import { extractHttpStatus } from "./errors";
 import { EntryActionDialogs, type EntryAction } from "./EntryActionDialogs";
 import { EntryCard } from "./EntryCard";
+import { EntryPhotosModal } from "./EntryPhotosModal";
 import { useFaceErrorMessage } from "./shared";
 import type { FaceMatchConfig, FaceUnwelcomeEntry } from "./types";
 import { useInvalidateUnwelcome, useUnwelcomeEntries } from "./use-face-match";
@@ -36,6 +38,8 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
   const [storeCode, setStoreCode] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [action, setAction] = useState<EntryAction | null>(null);
+  // 正在查看照片的条目；为 null 时弹框不挂载，不发任何照片请求。
+  const [photoEntry, setPhotoEntry] = useState<FaceUnwelcomeEntry | null>(null);
   const [actionError, setActionError] = useState<string | undefined>();
   const [snack, setSnack] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -161,6 +165,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
             onApprove={() => openAction("approve", item)}
             onDispute={() => openAction("dispute", item)}
             onWithdraw={() => openAction("withdraw", item)}
+            onViewPhotos={() => setPhotoEntry(item)}
           />
         )}
         ListHeaderComponent={header}
@@ -197,6 +202,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
         onWithdraw={(entry, text) => run({ kind: "withdraw", entry, text })}
         onDispute={(entry, text) => run({ kind: "dispute", entry, text })}
       />
+      {photoEntry ? <EntryPhotosModal entry={photoEntry} onClose={() => setPhotoEntry(null)} /> : null}
       <Snackbar visible={snack !== ""} onDismiss={() => setSnack("")} duration={3000}>
         {snack}
       </Snackbar>

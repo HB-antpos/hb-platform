@@ -42,6 +42,24 @@ export function classifyReviewImageError(error: unknown): ReviewImageErrorKind {
   return 'failed'
 }
 
+/**
+ * 名单条目「查看照片」弹框的失败文案：已清理（410，条目已到期 / 已撤回）与通用读取失败用照片专用说法，
+ * 其余几类（未配置 / 无权限 / 登录过期 / 不存在）沿用复核图片的文案。字面量映射，契约测试按字面量扫描键。
+ */
+export const ENTRY_PHOTO_ERROR_KEYS: Record<ReviewImageErrorKind, string> = {
+  notConfigured: 'faceMatch.review.imageErrors.notConfigured',
+  forbidden: 'faceMatch.review.imageErrors.forbidden',
+  unauthorized: 'faceMatch.review.imageErrors.unauthorized',
+  gone: 'faceMatch.unwelcome.photos.gone',
+  missing: 'faceMatch.review.imageErrors.missing',
+  failed: 'faceMatch.unwelcome.photos.failed',
+}
+
+/** 只有「读取失败」值得让用户点重试（与会话的 retryReference 口径一致）；其余失败重试结果也不会变。 */
+export function isRetryableImageFailure(kind: ReviewImageErrorKind) {
+  return kind === 'failed'
+}
+
 /** 这几类失败对同一任务的其余图片也必然成立，不必再逐张请求（单张被清理 / 不存在不算：其余图片可能还在）。 */
 export function isSharedImageFailure(kind: ReviewImageErrorKind) {
   return kind === 'notConfigured' || kind === 'forbidden' || kind === 'unauthorized'
@@ -67,6 +85,11 @@ export interface ReviewImageSession {
   start: () => Promise<void>
   /** 按需加载某张参考照片；已加载 / 加载中的不重复请求。 */
   loadReference: (index: number) => Promise<void>
+  /**
+   * 重试某张读取失败的参考照片：只对「读取失败」（网络 / 存储 / 服务端临时错误）生效；
+   * 已清理、不存在、无权限、未配置、登录过期这类重试也不会变的失败不再发请求（避免多记审计）。
+   */
+  retryReference: (index: number) => Promise<void>
   /** 关闭 / 切换 / 卸载：中止在途请求，revoke 全部 objectURL，清空状态，此后不再回调。 */
   dispose: () => void
   getStates: () => ReviewImageStates
@@ -126,6 +149,16 @@ export function createReviewImageSession(options: ReviewImageSessionOptions): Re
     return load(referenceSlot(index), (signal) => options.fetchReference(index, signal))
   }
 
+  function retryReference(index: number) {
+    if (disposed || !Number.isInteger(index) || index < 0 || index >= options.referenceCount) return Promise.resolve()
+    const slot = referenceSlot(index)
+    const current = states.get(slot)
+    // 只有已结束且是「读取失败」的槽位才允许重来；加载中 / 已加载 / 其他失败一律不重复请求。
+    if (current?.status !== 'error' || current.kind !== 'failed') return Promise.resolve()
+    requested.delete(slot)
+    return loadReference(index)
+  }
+
   async function start() {
     if (options.fetchCapture) await load(CAPTURE_SLOT, options.fetchCapture)
     if (options.referenceCount > 0) await loadReference(0)
@@ -134,6 +167,7 @@ export function createReviewImageSession(options: ReviewImageSessionOptions): Re
   return {
     start,
     loadReference,
+    retryReference,
     getStates: () => states,
     dispose() {
       if (disposed) return
