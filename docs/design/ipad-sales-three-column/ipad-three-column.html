@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>iPad 三栏收银页</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+/*
+ * iPad 三栏收银页设计稿。用地址栏 hash 选机型与语言：
+ *   #air-zh  iPad Air / iPad 10 代  1180×820pt  紧凑三栏
+ *   #pro-zh  iPad 13"               1366×1024pt 中等三栏
+ *   #air-en  同 air-zh，英文界面（查溢出）
+ * 颜色取 apps/pos-ipad/src/ui/theme-palettes.ts classic 主题；尺寸按 sales-screen.tsx 真实样式（pt）。
+ */
+:root{
+  --ink:#10253A;--muted:#5D6D7E;--canvas:#F4F1EA;--surface:#FFFFFF;--alt:#F8F6F1;--sunken:#EEE9DF;
+  --border:#D9D4C9;--accent:#E65A2F;--accentSoft:#FCEBE4;--chrome:#10253A;--chromeMuted:#9DB0C3;
+  --chip:rgba(255,255,255,.08);--chromeBorder:rgba(255,255,255,.45);--placeholder:#7B8793;
+  --green:#277C63;--greenSoft:#E5F3ED;--greenBorder:#9CCDBC;
+  --yellow:#B98516;--yellowSoft:#FFF5CF;--yellowBorder:#E4CC84;--yellowInk:#7A5A0E;
+  --red:#B73932;--redSoft:#F9E7E5;--redBorder:#E3B1AC;
+  --blue:#235C8C;--blueSoft:#E7F0F8;--blueBorder:#B4CDE2;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#E4E0D8}
+body{font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+.mdi{line-height:1}
+.nw{white-space:nowrap}
+
+/* ---- 设备画布：宽高 = iPad 横屏逻辑尺寸 ---- */
+#device{width:var(--W);height:var(--H);display:flex;flex-direction:column;overflow:hidden;background:var(--canvas)}
+/* iOS 状态栏 24pt：App 用 chrome 色填充（pos-screen-frame topInsetFill） */
+.sys{height:24px;flex-shrink:0;background:var(--chrome);color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;padding:0 22px}
+.sys .sp{flex:1}.sys .mdi{font-size:15px}
+/* 顶栏 52pt（status-strip POS_TOP_BAR_HEIGHT），照现状画 */
+.top{height:52px;flex-shrink:0;background:var(--chrome);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid rgba(255,255,255,.06)}
+.top .brand{font-size:17px;font-weight:900;margin-right:4px;white-space:nowrap}
+.chip{display:flex;align-items:center;gap:5px;background:var(--chip);border-radius:16px;padding:5px 10px;font-size:13px;font-weight:700;white-space:nowrap;flex-shrink:0}
+.chip .mdi{font-size:15px;color:var(--chromeMuted)}
+.chip.plain{background:none;padding:5px 4px}
+.chip .dot{width:7px;height:7px;border-radius:4px;background:#3FB984;margin-left:-3px}
+.chip .dot.off{background:#9DB0C3}
+.top .sp{flex:1;min-width:0}
+.lang{height:40px;min-width:48px;border:1.5px solid var(--chromeBorder);border-radius:10px;display:grid;place-items:center;font-size:16px;font-weight:900;flex-shrink:0;padding:0 8px}
+.ver{font-size:12.5px;color:var(--chromeMuted);white-space:nowrap;flex-shrink:0}
+/* 主区：workspaceRow padding 12、gap 12 */
+.main{flex:1;min-height:0;display:flex;gap:12px;padding:12px}
+/* 底部 Home 指示条安全区 20pt（SafeAreaView bottom edge） */
+.home{height:20px;flex-shrink:0;display:flex;justify-content:center;align-items:flex-end;padding-bottom:7px}
+.home i{width:210px;height:5px;border-radius:3px;background:var(--ink);opacity:.82}
+
+/* ---- 左栏：搜索行 + 购物车 + 结算条 ---- */
+.cartcol{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
+.search{display:flex;gap:8px;height:var(--search);flex-shrink:0}
+.sbox{flex:1;min-width:0;display:flex;align-items:center;gap:4px;background:#fff;border:1.5px solid var(--border);border-radius:12px;padding:0 3px}
+.sico{width:44px;height:44px;border-radius:9px;display:grid;place-items:center;font-size:22px;color:var(--ink);flex-shrink:0}
+.sico.bg{background:var(--alt)}
+.sin{flex:1;min-width:0;font-size:16px;font-weight:600;color:var(--placeholder);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skey{width:var(--search);flex-shrink:0;background:#fff;border:1.5px solid var(--border);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.skey{overflow:hidden;padding:0 3px}.skey .mdi{font-size:22px}.skey small{font-size:10px;font-weight:900;letter-spacing:.5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.cart{flex:1;min-height:0;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.ch{min-height:64px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--border)}
+.ch h2{font-size:20px;font-weight:900;white-space:nowrap}
+.ch .cnt{font-size:14px;font-weight:700;color:var(--muted);white-space:nowrap}
+.ch .acts{margin-left:auto;display:flex;gap:8px;flex-shrink:0}
+.bs{height:48px;padding:0 14px;border-radius:12px;display:flex;align-items:center;gap:7px;font-size:15px;font-weight:800;white-space:nowrap;border:1.5px solid var(--border);background:var(--alt);color:var(--ink)}
+.bs .mdi{font-size:20px}
+.bs.danger{background:var(--redSoft);border-color:var(--redBorder);color:var(--red)}
+.list{flex:1;min-height:0;background:var(--alt);padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.line{display:flex;align-items:center;gap:10px;min-height:86px;flex-shrink:0;padding:8px 12px;background:#fff;border:1.5px solid var(--border);border-radius:10px}
+.line.sel{background:var(--greenSoft);border-color:var(--green)}
+.num{width:24px;flex-shrink:0;text-align:center;font-size:14px;font-weight:800;color:var(--muted)}
+.thumb{width:54px;height:54px;flex-shrink:0;border-radius:8px;background:var(--sunken);display:grid;place-items:center;overflow:hidden}
+.thumb i{display:block;width:40px;height:30px;border-radius:3px;transform:rotate(-8deg)}
+.idn{flex:1;min-width:0}
+.nm{font-size:15px;font-weight:800;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.code{font-size:12px;color:var(--muted);margin-top:2px;line-height:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-variant-numeric:tabular-nums}
+.up{font-size:13.5px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums}
+.up .d{color:var(--red);font-weight:800}
+.ctl{display:flex;align-items:center;padding:0 8px;flex-shrink:0;align-self:stretch}
+.step{width:60px;height:48px;border:2px solid var(--ink);border-radius:12px;background:#fff;display:grid;place-items:center;font-size:22px;font-weight:900}
+.qv{width:48px;text-align:center;font-size:22px;font-weight:900;font-variant-numeric:tabular-nums}
+.tot{width:92px;flex-shrink:0;text-align:right;font-size:19px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+.checkout{height:88px;flex-shrink:0;display:flex;gap:10px}
+.sum{flex:1;min-width:0;background:#fff;border:1px solid var(--border);border-radius:12px;display:flex;align-items:center;gap:24px;padding:8px 18px}
+.cell .l,.total .l,.srow .l{font-size:13px;font-weight:800;color:var(--muted);white-space:nowrap}
+.cell .v{font-size:18px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+.red{color:var(--red)}
+.total{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.total .v{font-size:34px;font-weight:900;letter-spacing:-.5px;white-space:nowrap;font-variant-numeric:tabular-nums;max-width:100%}
+/* 紧凑档：小计 / 折扣叠成两行，省出横向空间给应收大字 */
+.stack{display:none;flex-direction:column;gap:5px;flex-shrink:0}
+.srow{display:flex;align-items:baseline;gap:10px;justify-content:space-between}
+.srow .v{font-size:16px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pay{width:var(--pay);flex-shrink:0;background:var(--accent);color:#fff;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 16px;box-shadow:0 3px 0 #B8431F}
+.pay .mdi{font-size:32px;flex-shrink:0}
+.pay .lbl{font-size:26px;font-weight:900;line-height:1.2;text-align:center;min-width:0}
+
+/* ---- 中栏：选中行提示条 + 输入框 + 键盘 + 快捷折扣 ---- */
+.mid{width:var(--kp);flex-shrink:0;min-height:0;display:flex;flex-direction:column;gap:var(--pgap)}
+.selbar{height:40px;flex-shrink:0;display:flex;align-items:center;gap:8px;background:var(--accentSoft);border-radius:10px;padding:0 5px 0 12px;overflow:hidden}
+.selbar .n{color:var(--accent);font-size:14px;font-weight:900;white-space:nowrap}
+.selbar .t{flex:1;min-width:0;font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.selbar .rm{height:30px;padding:0 10px;border-radius:9px;background:var(--redSoft);border:1.5px solid var(--redBorder);color:var(--red);font-size:14px;font-weight:800;display:flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0}
+.buf{height:var(--buffer);flex-shrink:0;display:flex;align-items:center;gap:8px;background:#fff;border:2px solid var(--accent);border-radius:12px;padding:0 5px 0 14px}
+.buf .l{font-size:13px;font-weight:800;color:var(--muted)}
+.buf .v{flex:1;text-align:right;font-size:30px;font-weight:900;font-variant-numeric:tabular-nums}
+.buf .cur{width:2px;height:28px;background:var(--accent)}
+.buf .bk{width:calc(var(--buffer) - 12px);height:calc(var(--buffer) - 12px);border-radius:9px;background:var(--redSoft);border:1px solid var(--redBorder);display:grid;place-items:center;color:var(--red);font-size:22px;flex-shrink:0}
+.pad{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+.prow{flex:1;min-height:0;display:flex;gap:6px}
+.k{flex-shrink:0;background:#fff;border:1.5px solid var(--border);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0 4px;font-size:24px;font-weight:900;font-variant-numeric:tabular-nums;overflow:hidden}
+.k.q{background:var(--alt);color:var(--muted);font-size:17px}
+.k.c{background:var(--redSoft);border-color:var(--redBorder);color:var(--red);font-size:17px}
+.k.a{width:104px;background:var(--blueSoft);border-color:var(--blueBorder);color:var(--blue);font-size:16px}
+.k.a small{font-size:10.5px;font-weight:800;opacity:.8}
+.k.o{background:var(--yellowSoft);border-color:var(--yellowBorder);color:var(--yellowInk);font-size:18px;gap:2px}
+.k.o .r{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.k.o .tr{font-size:17px}
+.qsec{flex-shrink:0;display:flex;flex-direction:column;gap:7px}
+.qh{min-height:26px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qh .tt{font-size:12.5px;font-weight:900;letter-spacing:1px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.qh .tt b{color:var(--accent);font-weight:800;letter-spacing:0}
+.tg{display:flex;align-items:center;gap:7px;flex-shrink:0;font-size:13px;font-weight:900;color:var(--muted);white-space:nowrap}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--border);position:relative}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:22px;height:22px;border-radius:11px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.qrow{display:flex;gap:6px;height:var(--quick)}
+.qk{flex:1;min-width:0;background:#fff;border:1.5px solid var(--border);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 2px;overflow:hidden}
+.qk b{font-size:17px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+.qk small{font-size:10.5px;font-weight:800;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* ---- 右栏：两组 2 列功能键 + 整行锁屏（functionRail） ---- */
+.rail{width:var(--rail);flex-shrink:0;min-height:0;display:flex;flex-direction:column;gap:7px}
+.rh{font-size:12px;font-weight:700;color:var(--muted);padding:0 4px;line-height:15px;flex-shrink:0;white-space:nowrap}
+.grp{flex-basis:0;min-height:0;display:flex;flex-direction:column;gap:7px}
+.grow{flex:1;min-height:0;display:flex;gap:7px}
+.fk{flex:1;min-width:0;min-height:0;background:#fff;border:1.5px solid var(--border);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:4px;overflow:hidden;position:relative}
+.fk .ib{width:var(--ib);height:var(--ib);border-radius:10px;background:var(--sunken);display:grid;place-items:center;font-size:var(--is);flex-shrink:0}
+.fk .lb{font-size:15px;font-weight:900;white-space:nowrap;max-width:100%}
+.fk .hn{font-size:11px;font-weight:600;color:var(--muted);margin-top:-3px;max-width:100%;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fk.info{background:var(--blueSoft);border-color:var(--blueBorder);color:var(--blue)}
+.fk.cash{background:var(--greenSoft);border-color:var(--greenBorder)}
+.fk.cash .ib{color:var(--green)}
+.fk.warn{background:var(--yellowSoft);border-color:var(--yellowBorder);color:var(--yellowInk)}
+.fk.danger{background:var(--redSoft);border-color:var(--redBorder);color:var(--red)}
+.fk.info .ib,.fk.cash .ib,.fk.warn .ib,.fk.danger .ib{background:#fff}
+.fk.lock{flex:0 0 50px;flex-direction:row;gap:10px}
+.fk.lock .ib{width:32px;height:32px;border-radius:8px;font-size:20px}
+.fk.qr{gap:4px}
+.qrbox{width:calc(var(--qr) + 6px);height:calc(var(--qr) + 6px);padding:3px;background:#fff;border-radius:4px;position:relative;flex-shrink:0}
+.fk.qr .lb{font-size:12.5px;font-weight:800}
+.qrbox img{width:100%;height:100%;image-rendering:pixelated;display:block}
+.qrbox span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:var(--badge);height:var(--badge);border-radius:50%;background:#fff;border:2px solid var(--green);font-size:10px;font-weight:900;display:grid;place-items:center;color:var(--ink)}
+.spacer{flex:1}
+
+/* ---- 档位差异 ---- */
+body.compact .thumb{display:none}
+body.compact .sum{gap:16px;padding:8px 16px}
+body.compact .sum .cell{display:none}
+body.compact .stack{display:flex}
+body.compact .fk .hn{display:none}
+
+/* ---- 图下说明带（不属于屏幕） ---- */
+#notes{width:var(--W);padding:14px 0 18px;font-family:-apple-system,"PingFang SC",sans-serif;color:#2B3440}
+.ruler{position:relative;height:30px;margin-bottom:12px}
+.rseg{position:absolute;top:0;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#fff;white-space:nowrap}
+.rseg.c1{background:#5D6D7E}.rseg.c2{background:#235C8C}.rseg.c3{background:#E65A2F}
+.nt{padding:0 12px;display:grid;grid-template-columns:1fr 1fr;gap:6px 26px;font-size:13.5px;line-height:1.5}
+.nt h3{grid-column:1 / -1;font-size:16px;margin-bottom:2px}
+.nt p{position:relative;padding-left:14px}
+.nt p::before{content:"";position:absolute;left:0;top:8px;width:6px;height:6px;border-radius:3px;background:#E65A2F}
+.meas{grid-column:1 / -1;margin-top:4px;font-size:12px;color:#5D6D7E;font-family:"SF Mono",Menlo,monospace}
+</style>
+</head>
+<body>
+<div id="device">
+  <div class="sys"><span>18:32</span><span>11月30日周一</span><span class="sp"></span><span class="mdi mdi-wifi"></span><span>58%</span><span class="mdi mdi-battery-60"></span></div>
+  <div class="top">
+    <span class="brand">HB POS</span>
+    <span class="chip"><span class="mdi mdi-shield-check-outline"></span><span data-t="auth"></span></span>
+    <span class="chip plain"><span class="mdi mdi-storefront-outline"></span>TestStore</span>
+    <span class="sp"></span>
+    <span class="chip plain"><span style="font-size:10px;color:var(--chromeMuted);font-weight:900">ID</span>POS_1042_2307</span>
+    <span class="chip"><span class="mdi mdi-wifi"></span><span class="dot"></span><span data-t="online"></span></span>
+    <span class="chip"><span class="mdi mdi-sync"></span><span data-t="pending"></span></span>
+    <span class="chip"><span class="mdi mdi-printer-outline"></span><span class="dot off"></span><span data-t="noconn"></span></span>
+    <span class="chip"><span class="mdi mdi-barcode-scan"></span><span class="dot off"></span><span data-t="nofocus"></span></span>
+    <span class="chip"><span class="mdi mdi-monitor"></span><span class="dot off"></span><span data-t="noconn"></span></span>
+    <span class="lang" data-t="langbtn"></span>
+    <span class="ver">v0.2.0 (25)</span>
+  </div>
+
+  <div class="main">
+    <!-- 左栏 -->
+    <div class="cartcol" id="colCart">
+      <div class="search" id="searchRow">
+        <div class="sbox"><span class="sico"><span class="mdi mdi-magnify"></span></span><span class="sin" data-t="searchPh"></span><span class="sico bg"><span class="mdi mdi-keyboard-outline"></span></span></div>
+        <div class="skey"><span class="mdi mdi-camera-outline"></span><small data-t="camera"></small></div>
+        <div class="skey"><span class="mdi mdi-repeat"></span><small data-t="continuous"></small></div>
+      </div>
+      <div class="cart">
+        <div class="ch" id="cartHeader">
+          <h2 data-t="cartTitle"></h2><span class="cnt" data-t="cartCount"></span>
+          <div class="acts">
+            <span class="bs"><span class="mdi mdi-call-merge"></span><span data-t="merge"></span></span>
+            <span class="bs danger"><span class="mdi mdi-trash-can-outline"></span><span data-t="clear"></span></span>
+          </div>
+        </div>
+        <div class="list" id="cartList"></div>
+      </div>
+      <div class="checkout" id="checkout">
+        <div class="sum" id="sum">
+          <div class="cell"><div class="l" data-t="subtotal"></div><div class="v">AU$9.50</div></div>
+          <div class="cell"><div class="l" data-t="discount"></div><div class="v red">−AU$0.15</div></div>
+          <div class="stack">
+            <div class="srow"><span class="l" data-t="subtotal"></span><span class="v">AU$9.50</span></div>
+            <div class="srow"><span class="l" data-t="discount"></span><span class="v red">−AU$0.15</span></div>
+          </div>
+          <div class="total"><div class="l" data-t="total"></div><div class="v fit" data-min="0.6" id="totalAmt">AU$9.35</div></div>
+        </div>
+        <div class="pay" id="pay"><span class="mdi mdi-arrow-right-circle"></span><span class="lbl fit2" data-min="0.8" data-t="pay"></span></div>
+      </div>
+    </div>
+
+    <!-- 中栏 -->
+    <div class="mid" id="colMid">
+      <div class="selbar"><span class="n" data-t="line4"></span><span class="t" data-t="lineDetail"></span><span class="rm"><span class="mdi mdi-trash-can-outline"></span><span data-t="remove"></span></span></div>
+      <div class="buf"><span class="l" data-t="input"></span><span class="v">3.50</span><span class="cur"></span><span class="bk"><span class="mdi mdi-backspace-outline"></span></span></div>
+      <div class="pad" id="pad">
+        <div class="prow"><div class="k d">1</div><div class="k d">2</div><div class="k d">3</div><div class="k a"><span class="fit" data-min="0.75" data-t="qty"></span></div></div>
+        <div class="prow"><div class="k d">4</div><div class="k d">5</div><div class="k d">6</div><div class="k a"><span class="fit" data-min="0.75" data-t="price"></span></div></div>
+        <div class="prow"><div class="k d">7</div><div class="k d">8</div><div class="k d">9</div><div class="k a"><span class="fit" data-min="0.75" data-t="discAmt"></span><small data-t="scopeLine"></small></div></div>
+        <div class="prow"><div class="k d c"><span data-t="clearKey"></span></div><div class="k d">0</div><div class="k d">.</div><div class="k a"><span class="fit" data-min="0.75" data-t="discPct"></span><small data-t="scopeLine"></small></div></div>
+        <div class="prow"><div class="k d q">.50</div><div class="k d q">.99</div><div class="k o" id="openItem"><span class="r"><span class="mdi mdi-tag-outline"></span><span class="fit" data-min="0.75" data-t="openItem"></span></span><span class="tr">AU$3.50</span></div></div>
+      </div>
+      <div class="qsec">
+        <div class="qh"><span class="tt"><span data-t="quickTitle"></span><b data-t="quickScope"></b></span><span class="tg"><span class="sw"></span><span data-t="wholeOrder"></span></span></div>
+        <div class="qrow" id="quickRow">
+          <div class="qk"><b data-t="none"></b></div>
+          <div class="qk"><b>10%</b><small class="fit" data-min="0.7">−AU$0.15</small></div>
+          <div class="qk"><b>20%</b><small class="fit" data-min="0.7">−AU$0.30</small></div>
+          <div class="qk"><b>30%</b><small class="fit" data-min="0.7">−AU$0.45</small></div>
+          <div class="qk"><b>40%</b><small class="fit" data-min="0.7">−AU$0.60</small></div>
+          <div class="qk"><b>50%</b><small class="fit" data-min="0.7">−AU$0.75</small></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右栏 -->
+    <div class="rail" id="colRail">
+      <div class="rh" data-t="groupSales"></div>
+      <div class="grp" style="flex-grow:4">
+        <div class="grow">
+          <div class="fk info"><span class="ib"><span class="mdi mdi-star-outline"></span></span><span class="lb fit" data-min="0.75" data-t="specials"></span></div>
+          <div class="fk"><span class="ib"><span class="mdi mdi-pause-circle-outline"></span></span><span class="lb fit" data-min="0.75" data-t="hold"></span></div>
+        </div>
+        <div class="grow">
+          <div class="fk"><span class="ib"><span class="mdi mdi-clipboard-clock-outline"></span></span><span class="lb fit" data-min="0.75" data-t="heldSales"></span></div>
+          <div class="fk"><span class="ib"><span class="mdi mdi-cash-refund"></span></span><span class="lb fit" data-min="0.75" data-t="returns"></span></div>
+        </div>
+        <div class="grow">
+          <div class="fk"><span class="ib"><span class="mdi mdi-printer-outline"></span></span><span class="lb fit" data-min="0.75" data-t="reprint"></span></div>
+          <div class="fk cash"><span class="ib"><span class="mdi mdi-archive-arrow-up-outline"></span></span><span class="lb fit" data-min="0.75" data-t="drawer"></span></div>
+        </div>
+        <div class="grow">
+          <div class="fk cash"><span class="ib"><span class="mdi mdi-cash-plus"></span></span><span class="lb fit" data-min="0.75" data-t="cash"></span><span class="hn" data-t="cashHint"></span></div>
+          <div class="fk warn"><span class="ib"><span class="mdi mdi-credit-card-refresh-outline"></span></span><span class="lb fit" data-min="0.75" data-t="recovery"></span></div>
+        </div>
+      </div>
+      <div class="rh" data-t="groupRecords"></div>
+      <div class="grp" style="flex-grow:3">
+        <div class="grow">
+          <div class="fk"><span class="ib"><span class="mdi mdi-history"></span></span><span class="lb fit" data-min="0.75" data-t="localHistory"></span></div>
+          <div class="fk"><span class="ib"><span class="mdi mdi-calendar-check-outline"></span></span><span class="lb fit" data-min="0.75" data-t="dailyClose"></span></div>
+        </div>
+        <div class="grow">
+          <div class="fk"><span class="ib"><span class="mdi mdi-calendar-month-outline"></span></span><span class="lb fit" data-min="0.75" data-t="laybys"></span></div>
+          <div class="fk"><span class="ib"><span class="mdi mdi-cog-outline"></span></span><span class="lb fit" data-min="0.75" data-t="settings"></span></div>
+        </div>
+        <div class="grow">
+          <div class="fk qr"><div class="qrbox"><div id="qr"></div><span>14</span></div><span class="lb fit" data-min="0.75" data-t="attendance"></span></div>
+          <div class="fk"><span class="ib"><span class="mdi mdi-dots-horizontal"></span></span><span class="lb fit" data-min="0.75" data-t="more"></span><span class="hn" data-t="moreHint"></span></div>
+        </div>
+      </div>
+      <div class="fk danger lock"><span class="ib"><span class="mdi mdi-lock-outline"></span></span><span class="lb" data-t="lock"></span></div>
+    </div>
+  </div>
+  <div class="home"><i></i></div>
+</div>
+
+<div id="notes">
+  <div class="ruler" id="ruler"></div>
+  <div class="nt" id="nt"></div>
+</div>
+
+<script>
+// ---------- 机型 / 档位 ----------
+// compact：iPad Air / 10 代 / Pro 11（宽 1150–1299）；medium：iPad 13"（宽 1300–1399）；安卓 1440 保持现状（404 / 300）。
+var CONFIGS = {
+  air: {W:1180,H:820,tier:'compact',name:'iPad Air / iPad 10 代 · 1180×820pt',
+        kp:340,rail:224,search:52,buffer:56,quick:52,pgap:8,pay:236,ib:34,is:22,qr:36,badge:16},
+  pro: {W:1366,H:1024,tier:'medium',name:'iPad 13"（Air 13 / Pro 12.9）· 1366×1024pt',
+        kp:372,rail:280,search:56,buffer:64,quick:56,pgap:10,pay:260,ib:38,is:24,qr:46,badge:20}
+};
+var key=(location.hash||'#air-zh').slice(1).split('-');
+var cfg=CONFIGS[key[0]]||CONFIGS.air; var lang=key[1]==='en'?'en':'zh';
+var rs=document.documentElement.style;
+['W','H'].forEach(function(k){rs.setProperty('--'+k,cfg[k]+'px')});
+['kp','rail','search','buffer','quick','pgap','pay','ib','qr','badge'].forEach(function(k){rs.setProperty('--'+k,cfg[k]+'px')});
+rs.setProperty('--is',cfg.is+'px');
+document.body.classList.add(cfg.tier);
+document.documentElement.lang=lang;
+
+// ---------- 文案（取自 sales-copy.ts；顶栏英文为近似） ----------
+var T={
+ auth:['已授权','Authorized'],online:['在线','Online'],pending:['0 笔待处理','0 pending'],noconn:['未连接','Offline'],nofocus:['未聚焦','Not focused'],langbtn:['EN','中'],
+ searchPh:['扫描条码或搜索商品','Scan or search products'],camera:['相机','Camera'],continuous:['连续','Continuous'],
+ cartTitle:['当前交易','Current sale'],cartCount:['4 件商品','4 items'],merge:['合并购物车','Merge cart'],clear:['清空购物车','Clear cart'],
+ subtotal:['小计','Subtotal'],discount:['折扣','Discount'],total:['应收','Total'],pay:['跳转支付 · AU$9.35','Go to payment · AU$9.35'],
+ line4:['第 4 行','Line 4'],lineDetail:['Tissue Paper Baby Blue 50*50CM · ×1 · AU$1.50','Tissue Paper Baby Blue 50*50CM · ×1 · AU$1.50'],remove:['删除','Remove'],
+ input:['输入','Input'],qty:['数量','Qty'],price:['单价','Price'],discAmt:['折扣 $','Disc $'],discPct:['折扣 %','Disc %'],scopeLine:['单行','Line'],clearKey:['清除','Clear'],openItem:['无码商品','Open item'],
+ quickTitle:['快捷折扣','Quick discount'],quickScope:[' · 第 4 行',' · Line 4'],wholeOrder:['整单','Whole order'],none:['无','None'],
+ groupSales:['收银操作','Sales actions'],groupRecords:['记录与门店','Records & store'],
+ specials:['特殊商品','Specials'],hold:['挂单','Hold sale'],heldSales:['挂单管理','Held sales'],returns:['退货','Returns'],reprint:['重新打印','Reprint receipt'],
+ drawer:['开箱','Open drawer'],cash:['钱箱','Cash'],cashHint:['现金存入 / 取出','Cash in / out'],recovery:['支付恢复中心','Payment recovery'],
+ localHistory:['本机历史','Local history'],dailyClose:['日结','Daily close'],laybys:['分期管理','Lay-bys'],settings:['设置','Settings'],
+ attendance:['考勤','Attendance'],more:['更多','More'],moreHint:['远程历史 · 同步历史 · 考勤与审计 · 目录更新','History · Sync history · Attendance · Catalog update'],lock:['锁屏','Lock']
+};
+var li=lang==='en'?1:0;
+[].forEach.call(document.querySelectorAll('[data-t]'),function(el){var v=T[el.dataset.t];if(v)el.textContent=v[li];});
+if(cfg.tier==='compact'||cfg.tier==='medium'){document.querySelector('.pay .lbl').innerHTML=(lang==='en'?'Go to payment':'跳转支付')+'<br>AU$9.35';}
+
+// ---------- 购物车 4 行（第 4 行选中，第 2 行有折扣） ----------
+var LINES=[
+ ['PASTEL PINK SHREDDED PAPER','HB038-011','9528503822011','AU$2.50','',1,'AU$2.50','#F2C4CC'],
+ ['PASTEL BLUE SHREDDED PAPER','HB038-010','9528503822010','AU$2.50','',1,'AU$2.50','#BFD7EE'],
+ ['Tissue Paper Black 50*50CM 10 Sheets','HB038-102','9528503821021','AU$1.50','',2,'AU$3.00','#3B3B3B'],
+ ['Tissue Paper Baby Blue 50*50CM 10 Sheets','HB038-109','9528503821090','AU$1.50','−AU$0.15',1,'AU$1.35','#A9D3F0']
+];
+var lab=lang==='en'?['Item: ','Barcode: ']:['货号：','条码：'];
+document.getElementById('cartList').innerHTML=LINES.map(function(l,i){
+  return '<div class="line'+(i===3?' sel':'')+'"><span class="num">'+(i+1)+'</span>'+
+   '<span class="thumb"><i style="background:'+l[7]+'"></i></span>'+
+   '<div class="idn"><div class="nm">'+l[0]+'</div><div class="code">'+lab[0]+l[1]+' · '+lab[1]+l[2]+'</div>'+
+   '<div class="up">'+l[3]+(l[4]?'<span class="d">  '+l[4]+'</span>':'')+'</div></div>'+
+   '<div class="ctl"><span class="step">−</span><span class="qv">'+l[5]+'</span><span class="step">+</span></div>'+
+   '<span class="tot">'+l[6]+'</span></div>';
+}).join('');
+
+// ---------- 考勤码 ----------
+try{var q=qrcode(0,'M');q.addData('HB-ATTENDANCE-DEMO-1042-2307');q.make();document.getElementById('qr').innerHTML=q.createImgTag(2,0);}catch(e){}
+
+// ---------- 键盘列宽：与 salesKeypadDigitWidth 同一公式 ----------
+function layoutKeypad(){
+  var pad=document.getElementById('pad');var w=pad.clientWidth;
+  var digit=Math.max(44,Math.floor((w-104-6*3)/3));
+  var open=w-digit*2-6*2;
+  [].forEach.call(pad.querySelectorAll('.k.d'),function(k){k.style.width=digit+'px'});
+  document.getElementById('openItem').style.width=open+'px';
+  return {digit:digit,open:open,padW:w};
+}
+
+// ---------- 模拟 RN adjustsFontSizeToFit：放不下就按比例缩小，最多缩到 data-min ----------
+function fit(el,multi){
+  var min=parseFloat(el.dataset.min||'1');var base=parseFloat(getComputedStyle(el).fontSize);
+  var box=multi?el:el.parentElement;var s=1;
+  function over(){
+    if(multi){var lh=parseFloat(getComputedStyle(el).lineHeight);return el.getBoundingClientRect().height>2*lh+1||el.scrollWidth>el.clientWidth+1;}
+    var avail=box.clientWidth-parseFloat(getComputedStyle(box).paddingLeft)-parseFloat(getComputedStyle(box).paddingRight);
+    // 同一行里还有图标等兄弟元素时，扣掉它们
+    var sib=0;[].forEach.call(box.children,function(c){if(c!==el&&getComputedStyle(c).position!=='absolute'&&getComputedStyle(box).flexDirection==='row')sib+=c.getBoundingClientRect().width+parseFloat(getComputedStyle(box).columnGap||0);});
+    return el.scrollWidth>avail-sib+0.5;
+  }
+  while(over()&&s>min+0.001){s=Math.max(min,s-0.01);el.style.fontSize=(base*s)+'px';}
+  return {t:(el.textContent||'').trim().slice(0,18),scale:Math.round(s*100)/100,overflow:over()};
+}
+
+function measure(){
+  var kp=layoutKeypad();
+  var fits=[].map.call(document.querySelectorAll('.fit'),function(el){return fit(el,false)});
+  fits=fits.concat([].map.call(document.querySelectorAll('.fit2'),function(el){return fit(el,true)}));
+  function ov(id){var e=document.getElementById(id);return {v:e.scrollHeight-e.clientHeight,h:e.scrollWidth-e.clientWidth};}
+  var tiles=[].map.call(document.querySelectorAll('#colRail .fk'),function(t){var r=t.getBoundingClientRect();var clip=0;[].forEach.call(t.children,function(c){if(getComputedStyle(c).display==='none'||getComputedStyle(c).position==='absolute')return;var cr=c.getBoundingClientRect();clip=Math.max(clip,Math.ceil((r.top+1.5)-cr.top),Math.ceil(cr.bottom-(r.bottom-1.5)),Math.ceil(cr.right-(r.right-1.5)),c.scrollHeight-c.clientHeight-1);});return {w:Math.round(r.width),h:Math.round(r.height),ov:Math.max(0,clip,t.scrollHeight-t.clientHeight)};});
+  var keyClip=0;[].forEach.call(document.querySelectorAll('#pad .k, #quickRow .qk, .selbar, .buf'),function(k){var r=k.getBoundingClientRect();[].forEach.call(k.querySelectorAll('*'),function(c){if(getComputedStyle(c).position==='absolute')return;var cr=c.getBoundingClientRect();if(!cr.width)return;keyClip=Math.max(keyClip,Math.ceil(r.top-cr.top),Math.ceil(cr.bottom-r.bottom),c.scrollHeight-c.clientHeight-1);});});
+  var row=document.querySelector('#pad .prow').getBoundingClientRect();
+  var idn=document.querySelector('.line .idn').getBoundingClientRect();
+  var col=function(id){return Math.round(document.getElementById(id).getBoundingClientRect().width)};
+  var top=document.querySelector('.top');
+  var m={
+    device:ov('device'),main:{v:document.querySelector('.main').scrollHeight-document.querySelector('.main').clientHeight},
+    cartCol:ov('colCart'),mid:ov('colMid'),rail:ov('colRail'),checkout:ov('checkout'),sum:ov('sum'),
+    cartHeader:ov('cartHeader'),searchRow:ov('searchRow'),quickRow:ov('quickRow'),
+    topBarH:top.scrollWidth-top.clientWidth,
+    cols:{cart:col('colCart'),mid:col('colMid'),rail:col('colRail')},
+    keypad:{rowH:Math.round(row.height),digitW:kp.digit,openW:kp.open},
+    tile:{w:tiles[0].w,h:tiles[0].h,maxOv:Math.max.apply(null,tiles.map(function(t){return t.ov}))},
+    nameW:Math.round(idn.width),keyClip:keyClip,
+    shrunk:fits.filter(function(f){return f.scale<1}),
+    overflowText:fits.filter(function(f){return f.overflow})
+  };
+  document.body.setAttribute('data-measure',JSON.stringify(m));
+  drawNotes(m);
+}
+
+// ---------- 图下说明带 ----------
+function drawNotes(m){
+  var ruler=document.getElementById('ruler');var dev=document.getElementById('device').getBoundingClientRect();
+  // 说明带是给人看的方案说明，始终用中文
+  var segs=[['colCart','c1','购物车 '],['colMid','c2','键盘 '],['colRail','c3','功能键 ']];
+  ruler.innerHTML=segs.map(function(s){var r=document.getElementById(s[0]).getBoundingClientRect();
+    return '<div class="rseg '+s[1]+'" style="left:'+(r.left-dev.left)+'px;width:'+r.width+'px">'+s[2]+Math.round(r.width)+'</div>';}).join('');
+  var zero=m.mid.v<=0&&m.rail.v<=0&&m.cartCol.v<=0&&m.checkout.h<=0&&m.sum.h<=0&&m.cartHeader.h<=0&&m.tile.maxOv<=0&&m.keyClip<=0&&m.overflowText.length===0;
+  var shr=m.shrunk.filter(function(f){return f.scale<1&&f.t.charAt(0)!=='−'}).map(function(f){return f.t+'×'+f.scale}).join('，')||'无';
+  var notes = cfg.tier==='compact' ? [
+    '<h3>'+cfg.name+' · 紧凑三栏'+(lang==='en'?'（英文界面）':'')+'</h3>',
+    '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
+    '<p>键盘列收窄到 340：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'，动作列 104 不变，快捷折扣 6 键一行。</p>',
+    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'：图标方块 38→34，「钱箱」「更多」的灰色小字隐藏，考勤缩略码 46→36。</p>',
+    '<p>购物车隐藏缩略图，商品名宽 '+m.nameW+'（现在 iPad 两栏约 209）；小计 / 折扣叠两行；支付键 236 宽，金额另起一行。</p>'
+  ] : [
+    '<h3>'+cfg.name+' · 中等三栏</h3>',
+    '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
+    '<p>13 寸用大屏档（搜索 56 / 输入 64 / 快捷折扣 56）：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'。</p>',
+    '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'，图标 38、文字 15 与安卓一致。</p>',
+    '<p>购物车保留缩略图，商品名宽 '+m.nameW+'；小计 / 折扣仍横排；支付键 300→260，金额另起一行。</p>'
+  ];
+  notes.push('<div class="meas">实测（脚本量 scrollHeight−clientHeight）：中栏 '+m.mid.v+' · 右栏 '+m.rail.v+' · 左栏 '+m.cartCol.v+' · 结算条 '+Math.max(m.checkout.h,m.sum.h)+' · 功能键 '+m.tile.maxOv+' · 按键裁切 '+m.keyClip+' · 文字溢出 '+m.overflowText.length+' 处 → '+(zero?'一屏放得下、不溢出':'有溢出')+'；自动缩字：'+shr+'</div>');
+  document.getElementById('nt').innerHTML=notes.join('');
+}
+
+(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(function(){setTimeout(measure,300)});
+</script>
+</body>
+</html>

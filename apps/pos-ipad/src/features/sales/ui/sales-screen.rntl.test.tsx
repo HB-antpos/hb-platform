@@ -1294,26 +1294,139 @@ describe("SalesScreen", () => {
     await wide.unmount();
   });
 
-  it("iPad 横屏（4:3）保持双栏：搜索行与功能键仍在右侧功能区，导航栏照旧，不出现最右栏", async () => {
-    setWindowSize(1194, 834);
+  it("宽度不够三栏（10.2 寸 iPad 1080×810、iPad mini 1133×744）保持双栏：搜索行与功能键仍在右侧功能区，导航栏照旧，不出现最右栏", async () => {
+    for (const [width, height] of [
+      [1080, 810],
+      [1133, 744],
+    ] as const) {
+      setWindowSize(width, height);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          onOpenHeldOrders={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+      expect(screen.queryByTestId("sales-function-rail")).toBeNull();
+      expect(screen.queryByTestId("sales-open-more")).toBeNull();
+      expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).toEqual(
+        expect.arrayContaining(["sales-search-input-row", "sales-transaction-functions"]),
+      );
+      const navRail = screen.getByTestId("pos-rail");
+      expect(descendantTestIds(navRail)).toEqual(
+        expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
+      );
+      // 两栏照旧：购物车有缩略图，小计 / 折扣横排，支付键文字一行。
+      expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
+      expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
+      expect(
+        screen.getByTestId("sales-open-payment").props.accessibilityLabel,
+      ).toBe(`跳转支付 · ${formatAud(995, "zh")}`);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad Air / 10 代（1180×820）与 Pro 11 寸（1194×834）用紧凑三栏：键盘 340、功能键 224，小图标、无缩略图、小计叠两行、支付金额换行", async () => {
+    for (const [width, height] of [
+      [1180, 820],
+      [1194, 834],
+    ] as const) {
+      setWindowSize(width, height);
+      const attendanceSource = new FakeAttendanceQrSource(readyAttendanceQr());
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          attendanceQr={attendanceSource}
+          locale="zh"
+          onOpenCashMovement={jest.fn()}
+          onOpenHeldOrders={jest.fn()}
+          onOpenPayment={jest.fn()}
+          onOpenRemoteHistory={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      // 三栏：导航入口并进最右栏，不显示导航栏；中栏 340、最右栏 224。
+      expect(screen.queryByTestId("pos-rail")).toBeNull();
+      expect(
+        flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
+      ).toBe(224);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
+      ).toBe(340);
+      expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).not.toContain(
+        "sales-search-input-row",
+      );
+
+      // 功能键只有约 79 高：不画灰色提示小字（读屏提示仍在）。
+      expect(screen.queryByText("现金存入 / 取出")).toBeNull();
+      expect(screen.getByTestId("sales-cash-movement").props.accessibilityHint).toBe(
+        "现金存入 / 取出",
+      );
+      expect(screen.queryByText("远程历史")).toBeNull();
+      expect(screen.getByTestId("sales-open-more").props.accessibilityHint).toBe(
+        "远程历史",
+      );
+      // 考勤缩略码缩到 36（默认 46），放进约 79 高的格子。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-attendance-qr-rail-image")),
+      ).toMatchObject({ height: 36, width: 36 });
+
+      // 购物车不画缩略图，宽度留给商品名。
+      expect(screen.queryByTestId("sales-line-line-1-image")).toBeNull();
+      // 小计 / 折扣叠成两行，折扣金额仍可按原 testID 找到。
+      expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
+      expect(
+        screen.getByTestId("sales-summary-discount-amount"),
+      ).toHaveTextContent(`−${formatAud(0, "zh")}`);
+      // 支付键 236 宽，金额另起一行；读屏仍读「跳转支付 · 金额」。
+      const payment = screen.getByTestId("sales-open-payment");
+      expect(flattenedStyle(payment).flexBasis).toBe(236);
+      expect(payment.props.accessibilityLabel).toBe(
+        `跳转支付 · ${formatAud(995, "zh")}`,
+      );
+      expect(
+        within(payment).getByText(`跳转支付\n${formatAud(995, "zh")}`),
+      ).toBeTruthy();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad 13 寸（1366×1024）用中等三栏：键盘 372、功能键 280，保留缩略图、提示小字与横排小计，支付键 260 宽、金额换行", async () => {
+    setWindowSize(1366, 1024);
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
     const screen = await render(
       <SalesScreen
         locale="zh"
-        onOpenHeldOrders={jest.fn()}
+        onOpenCashMovement={jest.fn()}
+        onOpenPayment={jest.fn()}
         presenter={salesPresenter}
         showStatusStrip={false}
       />,
     );
-    expect(screen.queryByTestId("sales-function-rail")).toBeNull();
-    expect(screen.queryByTestId("sales-open-more")).toBeNull();
-    expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).toEqual(
-      expect.arrayContaining(["sales-search-input-row", "sales-transaction-functions"]),
-    );
-    const navRail = screen.getByTestId("pos-rail");
-    expect(descendantTestIds(navRail)).toEqual(
-      expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
-    );
+
+    expect(screen.queryByTestId("pos-rail")).toBeNull();
+    expect(
+      flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
+    ).toBe(280);
+    expect(
+      flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
+    ).toBe(372);
+    expect(screen.getByText("现金存入 / 取出")).toBeTruthy();
+    expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
+    expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
+    const payment = screen.getByTestId("sales-open-payment");
+    expect(flattenedStyle(payment).flexBasis).toBe(260);
+    expect(
+      within(payment).getByText(`跳转支付\n${formatAud(995, "zh")}`),
+    ).toBeTruthy();
 
     salesPresenter.destroy();
     await screen.unmount();
@@ -3405,12 +3518,13 @@ describe("SalesScreen", () => {
     await disabledScreen.unmount();
   });
 
-  it("右栏不再滚动：键盘吃掉剩余高度，行高 = 剩余高度 ÷ 5（11 寸约 81 pt、13 寸约 112 pt）", async () => {
+  it("两栏右栏不再滚动：键盘吃掉剩余高度，行高 = 剩余高度 ÷ 5（10.2 寸约 71 pt、高窗口约 112 pt）", async () => {
+    // 宽度 ≥ 1150 的 iPad 横屏都走三栏，两栏只剩更窄的窗口（10.2 寸 iPad、mini、分屏 / 台前调度窗口）。
     for (const [windowWidth, windowHeight, keypadHeight, expected] of [
-      // 11 寸：右栏约 758 高，固定行（搜索 52 + 交易功能 58 + 提示条 40 + 输入 56 + 快捷折扣 85 + 5 个间距 8）之外约 427 给键盘。
-      [1194, 834, 427, 80],
-      // 13 寸：右栏约 948 高，固定行（56 + 64 + 40 + 64 + 89 + 5 × 10）之外约 585 给键盘。
-      [1366, 1024, 585, 112],
+      // 10.2 寸：右栏约 714 高，固定行（搜索 52 + 交易功能 58 + 提示条 40 + 输入 56 + 快捷折扣 85 + 5 个间距 8）之外约 383 给键盘。
+      [1080, 810, 383, 71],
+      // 13 寸台前调度里的窄窗口（高 ≥ 960 用大屏档）：固定行（56 + 64 + 40 + 64 + 89 + 5 × 10）之外约 585 给键盘。
+      [1100, 1000, 585, 112],
     ] as const) {
       setWindowSize(windowWidth, windowHeight);
       const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
@@ -3481,6 +3595,66 @@ describe("SalesScreen", () => {
       // 第 1 行与第 5 行总宽都正好等于键盘宽：最后一行和上面几列严格对齐。
       expect(94 * 3 + 104 + 6 * 3).toBe(404);
       expect(94 * 2 + 204 + 6 * 2).toBe(404);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad 三栏键盘：中栏按档位定宽，数字列与「无码商品」按量出的宽度对齐（Air 340 / 13 寸 372）", async () => {
+    for (const [
+      windowWidth,
+      windowHeight,
+      paneWidth,
+      keypadHeight,
+      rowHeight,
+      digitWidth,
+      openItemWidth,
+    ] of [
+      // Air / 10 代：中栏约 700 高 − 提示条 40 − 输入 56 − 快捷折扣 85 − 3 个间距 8 ≈ 495 给键盘；
+      // 数字列 = (340 − 104 − 3 × 6) ÷ 3 = 72，「无码商品」= 340 − 2 × 72 − 2 × 6 = 184。
+      [1180, 820, 340, 495, 94, 72, 184],
+      // 13 寸：中栏约 904 高 − 40 − 64 − 89 − 3 × 10 ≈ 681；数字列 = (372 − 122) ÷ 3 = 83，「无码商品」= 372 − 166 − 12 = 194。
+      [1366, 1024, 372, 681, 131, 83, 194],
+    ] as const) {
+      setWindowSize(windowWidth, windowHeight);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      const pane = screen.getByTestId("sales-function-pane");
+      expect(flattenedStyle(pane).flexBasis).toBe(paneWidth);
+      // 三栏的中栏没有搜索行与交易功能行（分别挪到购物车上方和最右栏）。
+      expect(descendantTestIds(pane)).not.toContain("sales-search-input-row");
+      expect(descendantTestIds(pane)).not.toContain("sales-transaction-functions");
+
+      const keypad = screen.getByTestId("sales-keypad");
+      await fireEvent(keypad, "layout", {
+        nativeEvent: {
+          layout: { height: keypadHeight, width: paneWidth, x: 0, y: 0 },
+        },
+      });
+      for (const row of [1, 2, 3, 4, 5]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-row-${row}`)).height,
+        ).toBe(rowHeight);
+      }
+      for (const key of ["key-1", "key-2", "key-3", "key-quick-50", "key-quick-99"]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-${key}`)),
+        ).toMatchObject({ width: digitWidth });
+      }
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-open-item")),
+      ).toMatchObject({ width: openItemWidth });
+      // 第 1 行与第 5 行总宽都正好等于中栏宽。
+      expect(digitWidth * 3 + 104 + 6 * 3).toBeLessThanOrEqual(paneWidth);
+      expect(digitWidth * 2 + openItemWidth + 6 * 2).toBe(paneWidth);
 
       salesPresenter.destroy();
       await screen.unmount();

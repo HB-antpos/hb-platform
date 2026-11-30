@@ -259,8 +259,67 @@ type NumericValueDisplayProps = Readonly<{
   value: string;
 }>;
 
-/** 宽高比达到这个值才切到三栏；4:3 的 iPad 是 1.33，16:10 的安卓平板是 1.6。 */
-const THREE_COLUMN_MIN_ASPECT_RATIO = 1.5;
+/**
+ * 三栏（购物车 | 键盘 | 功能键）各档尺寸。能不能放下三栏取决于窗口宽度而不是宽高比：
+ * iPad Air / 10 代横屏 1180×820（1.44）、iPad 13 寸 1366×1024（1.33）宽高比都不到 1.5，但宽度够。
+ */
+type ThreeColumnLayout = Readonly<{
+  /** 中栏（输入框 + 键盘 + 快捷折扣）宽度。 */
+  keypadPaneWidth: number;
+  /** 最右栏（两列功能键 + 锁屏）宽度。 */
+  railWidth: number;
+  /** 购物车下方「跳转支付」按钮宽度。 */
+  checkoutButtonWidth: number;
+  /** 「跳转支付」与金额分两行，按钮变窄后不会把「·」挂在行尾。 */
+  checkoutAmountOnNewLine: boolean;
+  /**
+   * 紧凑档（iPad Air / 10 代 / Pro 11）：功能键只有约 79 高，图标方块缩小、隐藏灰色提示小字；
+   * 购物车不显示缩略图，把宽度留给商品名；小计 / 折扣叠成两行，留出横向空间给应收大字。
+   */
+  compact: boolean;
+}>;
+
+/** 宽度 ≥ 1400（三星 Tab S10 FE 1440）：与 PR #1470 的安卓三栏完全一致。 */
+const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
+  keypadPaneWidth: 404,
+  railWidth: 300,
+  checkoutButtonWidth: 300,
+  checkoutAmountOnNewLine: false,
+  compact: false,
+};
+
+/** 宽度 1300–1399（iPad 13 寸 1366）：键盘、功能键各收窄一点，购物车仍留约 666。 */
+const THREE_COLUMN_MEDIUM: ThreeColumnLayout = {
+  keypadPaneWidth: 372,
+  railWidth: 280,
+  checkoutButtonWidth: 260,
+  checkoutAmountOnNewLine: true,
+  compact: false,
+};
+
+/** 宽度 1150–1299（iPad Air / 10 代 1180、Pro 11 寸 1194）：购物车约 568，与现在两栏的商品名宽度相当。 */
+const THREE_COLUMN_COMPACT: ThreeColumnLayout = {
+  keypadPaneWidth: 340,
+  railWidth: 224,
+  checkoutButtonWidth: 236,
+  checkoutAmountOnNewLine: true,
+  compact: true,
+};
+
+/** 低于这个宽度（iPad mini 1133、10.2 寸 iPad 1080）三栏放不下，保持原来的两栏 + 导航栏。 */
+const THREE_COLUMN_MIN_WINDOW_WIDTH = 1150;
+/** 紧凑档功能键里的考勤缩略码边长（默认 46）：格子只有约 79 高，缩略码只是入口，点开放大再扫。 */
+const COMPACT_RAIL_ATTENDANCE_QR_SIZE = 36;
+
+/** 按窗口宽度选三栏档位；返回 null 表示用两栏。 */
+function resolveThreeColumnLayout(
+  windowWidth: number,
+): ThreeColumnLayout | null {
+  if (windowWidth >= 1400) return THREE_COLUMN_STANDARD;
+  if (windowWidth >= 1300) return THREE_COLUMN_MEDIUM;
+  if (windowWidth >= THREE_COLUMN_MIN_WINDOW_WIDTH) return THREE_COLUMN_COMPACT;
+  return null;
+}
 
 export function SalesScreen({
   appVersionLabel,
@@ -324,9 +383,12 @@ export function SalesScreen({
   const [keypadHeight, setKeypadHeight] = useState<number | null>(null);
   const [keypadWidth, setKeypadWidth] = useState<number | null>(null);
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  // 宽屏（如三星 Tab S10 FE 的 16:10）用三栏：购物车 | 键盘 | 功能键；iPad（4:3）保持原来的两栏。
-  const threeColumn =
-    windowHeight > 0 && windowWidth / windowHeight >= THREE_COLUMN_MIN_ASPECT_RATIO;
+  // 横屏宽度够（安卓平板、iPad Air / 10 代 / Pro / 13 寸）用三栏：购物车 | 键盘 | 功能键；
+  // 更窄的窗口（iPad mini、10.2 寸 iPad、分屏）保持原来的两栏 + 导航栏。
+  const threeColumnLayout =
+    windowHeight > 0 ? resolveThreeColumnLayout(windowWidth) : null;
+  const threeColumn = threeColumnLayout !== null;
+  const compactThreeColumn = threeColumnLayout?.compact === true;
   const paneSizes =
     windowHeight >= LARGE_PANE_MIN_WINDOW_HEIGHT
       ? LARGE_PANE_SIZES
@@ -988,10 +1050,13 @@ export function SalesScreen({
         {...(resolveCartProductImage
           ? { resolveProductImage: resolveCartProductImage }
           : {})}
+        // 紧凑三栏（iPad Air / 10 代 / Pro 11）购物车只有约 568 宽，不画缩略图，把宽度留给商品名。
+        showThumbnail={!compactThreeColumn}
         t={t}
       />
     ),
     [
+      compactThreeColumn,
       locale,
       handleDecreaseCartLine,
       handleIncreaseCartLine,
@@ -1448,6 +1513,7 @@ export function SalesScreen({
   const specialProductsTile = onOpenSpecialProducts ? (
     <FunctionTile
       key="special-products"
+      compact={compactThreeColumn}
       grid={threeColumn}
       disabled={catalogActionsDisabled}
       icon="star-outline"
@@ -1461,6 +1527,7 @@ export function SalesScreen({
   const holdTile = (
     <FunctionTile
       key="hold"
+      compact={compactThreeColumn}
       grid={threeColumn}
       disabled={
         !state.capabilities.hold || cartEmpty || transactionActionsDisabled
@@ -1476,6 +1543,7 @@ export function SalesScreen({
   const reprintTile = (
     <FunctionTile
       key="reprint"
+      compact={compactThreeColumn}
       grid={threeColumn}
       disabled={
         transactionActionsDisabled ||
@@ -1496,6 +1564,7 @@ export function SalesScreen({
   const cashDrawerTile = (
     <FunctionTile
       key="cash-drawer"
+      compact={compactThreeColumn}
       grid={threeColumn}
       disabled={
         transactionActionsDisabled ||
@@ -1516,6 +1585,7 @@ export function SalesScreen({
   const cashMovementTile = onOpenCashMovement ? (
     <FunctionTile
       key="cash-movement"
+      compact={compactThreeColumn}
       grid={threeColumn}
       disabled={transactionActionsDisabled || utilityActionPending !== null}
       hint={t("functions.cashMovementHint")}
@@ -1553,6 +1623,7 @@ export function SalesScreen({
     return (
       <FunctionTile
         key={id}
+        compact={compactThreeColumn}
         disabled={entry.disabled === true}
         grid
         icon={POS_DESTINATION_META[id].icon as PosIconName}
@@ -1602,12 +1673,16 @@ export function SalesScreen({
             active={attendanceQrModalVisible}
             language={locale}
             onPress={() => setAttendanceQrModalVisible(true)}
+            {...(compactThreeColumn
+              ? { qrSize: COMPACT_RAIL_ATTENDANCE_QR_SIZE }
+              : {})}
             state={attendanceQrState}
             style={styles.functionRailAttendance}
           />
         ) : null,
         <FunctionTile
           key="more"
+          compact={compactThreeColumn}
           disabled={false}
           grid
           hint={moreHint}
@@ -1619,8 +1694,11 @@ export function SalesScreen({
         />,
       ])
     : [];
-  const functionRailElement = threeColumn ? (
-    <View style={styles.functionRail} testID="sales-function-rail">
+  const functionRailElement = threeColumnLayout ? (
+    <View
+      style={[styles.functionRail, { flexBasis: threeColumnLayout.railWidth }]}
+      testID="sales-function-rail"
+    >
       <Text style={styles.functionRailHeading}>{t("functions.groupSales")}</Text>
       <FunctionRailGroup
         testID="sales-transaction-functions"
@@ -1645,6 +1723,22 @@ export function SalesScreen({
       />
     </View>
   ) : null;
+
+  // 「跳转支付」按钮文字：iPad 三栏按钮变窄，金额另起一行（读屏仍读「跳转支付 · 金额」）。
+  const checkoutActionLabel = t(
+    zeroTotalSale ? "summary.completeZeroTotal" : "summary.goToPayment",
+  );
+  const checkoutAmountLabel = formatAud(state.cart.actualAmount.cents, locale);
+  const checkoutAmountOnNewLine =
+    !cartEmpty && threeColumnLayout?.checkoutAmountOnNewLine === true;
+  const checkoutButtonLabel = cartEmpty
+    ? t("summary.checkoutDisabled")
+    : checkoutAmountOnNewLine
+      ? `${checkoutActionLabel}\n${checkoutAmountLabel}`
+      : `${checkoutActionLabel} · ${checkoutAmountLabel}`;
+  const checkoutAccessibilityLabel = checkoutAmountOnNewLine
+    ? `${checkoutActionLabel} · ${checkoutAmountLabel}`
+    : null;
 
   return (
     <PosScreenFrame
@@ -1817,26 +1911,65 @@ export function SalesScreen({
           ) : null}
           {/* 结算条在购物车下方：眼睛看完商品和金额，手直接落在右边的收款按钮上。 */}
           <View style={styles.checkoutBar} testID="sales-checkout-bar">
-            <View style={styles.checkoutSummary} testID="sales-summary-pane">
-              <View style={styles.checkoutCell}>
-                <Text style={styles.checkoutCellLabel}>
-                  {t("summary.subtotal")}
-                </Text>
-                <Text style={styles.checkoutCellAmount}>
-                  {formatAud(state.cart.subtotal.cents, locale)}
-                </Text>
-              </View>
-              <View style={styles.checkoutCell}>
-                <Text style={styles.checkoutCellLabel}>
-                  {t("summary.discount")}
-                </Text>
-                <Text
-                  style={[styles.checkoutCellAmount, styles.discountAmountText]}
-                  testID="sales-summary-discount-amount"
-                >
-                  {`−${formatAud(state.cart.discount.cents, locale)}`}
-                </Text>
-              </View>
+            <View
+              style={[
+                styles.checkoutSummary,
+                compactThreeColumn && styles.checkoutSummaryCompact,
+              ]}
+              testID="sales-summary-pane"
+            >
+              {compactThreeColumn ? (
+                // 紧凑三栏：结算条只有约 322 宽，小计 / 折扣叠成两行，横向空间留给应收大字。
+                <View style={styles.checkoutStack} testID="sales-summary-stack">
+                  <View style={styles.checkoutStackRow}>
+                    <Text style={styles.checkoutCellLabel}>
+                      {t("summary.subtotal")}
+                    </Text>
+                    <Text style={styles.checkoutStackAmount}>
+                      {formatAud(state.cart.subtotal.cents, locale)}
+                    </Text>
+                  </View>
+                  <View style={styles.checkoutStackRow}>
+                    <Text style={styles.checkoutCellLabel}>
+                      {t("summary.discount")}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.checkoutStackAmount,
+                        styles.discountAmountText,
+                      ]}
+                      testID="sales-summary-discount-amount"
+                    >
+                      {`−${formatAud(state.cart.discount.cents, locale)}`}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.checkoutCell}>
+                    <Text style={styles.checkoutCellLabel}>
+                      {t("summary.subtotal")}
+                    </Text>
+                    <Text style={styles.checkoutCellAmount}>
+                      {formatAud(state.cart.subtotal.cents, locale)}
+                    </Text>
+                  </View>
+                  <View style={styles.checkoutCell}>
+                    <Text style={styles.checkoutCellLabel}>
+                      {t("summary.discount")}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.checkoutCellAmount,
+                        styles.discountAmountText,
+                      ]}
+                      testID="sales-summary-discount-amount"
+                    >
+                      {`−${formatAud(state.cart.discount.cents, locale)}`}
+                    </Text>
+                  </View>
+                </>
+              )}
               <View style={styles.checkoutTotal}>
                 <Text style={styles.checkoutCellLabel}>{t("summary.total")}</Text>
                 <Text
@@ -1857,15 +1990,10 @@ export function SalesScreen({
                 transactionActionsDisabled
               }
               icon="arrow-right-circle"
-              label={
-                cartEmpty
-                  ? t("summary.checkoutDisabled")
-                  : `${t(
-                      zeroTotalSale
-                        ? "summary.completeZeroTotal"
-                        : "summary.goToPayment",
-                    )} · ${formatAud(state.cart.actualAmount.cents, locale)}`
-              }
+              {...(checkoutAccessibilityLabel
+                ? { accessibilityLabel: checkoutAccessibilityLabel }
+                : {})}
+              label={checkoutButtonLabel}
               onPress={() => {
                 if (!onOpenPayment) return;
                 // 合计恰好 0 元时 presenter 自己打开零元结账确认弹窗，不进付款页（付款页不接收 0 元订单）。
@@ -1875,7 +2003,13 @@ export function SalesScreen({
               }}
               size="primary"
               sound="navigate"
-              style={styles.checkoutButton}
+              style={[
+                styles.checkoutButton,
+                // 三栏按档位定宽（安卓 300 / iPad 13 寸 260 / iPad Air 236）。
+                threeColumnLayout && {
+                  flexBasis: threeColumnLayout.checkoutButtonWidth,
+                },
+              ]}
               testID="sales-open-payment"
             />
           </View>
@@ -1886,7 +2020,12 @@ export function SalesScreen({
           剩余高度全部分给键盘（5 行等高），11 寸屏上键盘不会再滑到快捷折扣后面被盖住。
         */}
         <View
-          style={[styles.functionPane, { gap: paneSizes.gap }]}
+          style={[
+            styles.functionPane,
+            { gap: paneSizes.gap },
+            // 三栏时中栏按档位定宽（安卓 404 / iPad 13 寸 372 / iPad Air 340）。
+            threeColumnLayout && { flexBasis: threeColumnLayout.keypadPaneWidth },
+          ]}
           testID="sales-function-pane"
         >
           {threeColumn ? null : searchRowElement}
@@ -2973,6 +3112,8 @@ type CartLineRowProps = Readonly<{
     productCode: string;
     lookupCode: string;
   }) => Promise<string | null>;
+  /** 是否画商品缩略图；紧凑三栏不画。 */
+  showThumbnail: boolean;
   t(
     key: SalesCopyKey,
     values?: Readonly<Record<string, string | number>>,
@@ -2991,6 +3132,7 @@ const CartLineRow = memo(function CartLineRow({
   onSelect,
   resolveProductDetails,
   resolveProductImage,
+  showThumbnail,
   t,
 }: CartLineRowProps) {
   usePosThemeVersion();
@@ -3185,14 +3327,16 @@ const CartLineRow = memo(function CartLineRow({
             >
               {index + 1}
             </Text>
-            <CartProductThumbnail
-              accessibilityLabel={t("cart.productImage", {
-                product: item.displayName,
-              })}
-              imageUri={imageUri}
-              placeholderLabel={t("cart.imagePlaceholder")}
-              testID={`sales-line-${item.lineId}-image`}
-            />
+            {showThumbnail ? (
+              <CartProductThumbnail
+                accessibilityLabel={t("cart.productImage", {
+                  product: item.displayName,
+                })}
+                imageUri={imageUri}
+                placeholderLabel={t("cart.imagePlaceholder")}
+                testID={`sales-line-${item.lineId}-image`}
+              />
+            ) : null}
             <View style={styles.cartLineIdentity}>
               <Text numberOfLines={2} style={styles.cartLineName}>
                 {item.displayName}
@@ -3289,6 +3433,7 @@ function cartLineRowPropsEqual(
     previous.onSelect === next.onSelect &&
     previous.resolveProductDetails === next.resolveProductDetails &&
     previous.resolveProductImage === next.resolveProductImage &&
+    previous.showThumbnail === next.showThumbnail &&
     previous.t === next.t &&
     before.lineId === after.lineId &&
     before.productCode === after.productCode &&
@@ -3514,10 +3659,13 @@ type FunctionTileProps = Readonly<{
   tone?: FunctionTileTone;
   /** 网格里占满整行、图标在左文字在右（锁屏）。 */
   wide?: boolean;
+  /** 三栏紧凑档（iPad Air / 10 代 / Pro 11）：图标方块缩小、不画提示小字。只对网格键生效。 */
+  compact?: boolean;
 }>;
 
 /** 交易功能小按钮：图标在上、文字在下，一排均分宽度，高度跟随所在行。 */
 function FunctionTile({
+  compact = false,
   disabled,
   icon,
   label,
@@ -3529,6 +3677,9 @@ function FunctionTile({
   tone = "default",
   wide = false,
 }: FunctionTileProps) {
+  // 紧凑档的网格键只有约 79 高：图标方块 38 → 34，灰色提示小字放不下就不画（读屏的 accessibilityHint 照旧保留）。
+  const compactGrid = grid && compact && !wide;
+  const showHint = grid && Boolean(hint) && !wide && !compactGrid;
   usePosThemeVersion();
   const inkColor = disabled
     ? posColors.disabledInk
@@ -3570,6 +3721,7 @@ function FunctionTile({
           style={[
             styles.functionTileIconBox,
             wide && styles.functionTileIconBoxWide,
+            compactGrid && styles.functionTileIconBoxCompact,
             toned && !disabled && styles.functionTileIconBoxToned,
           ]}
         >
@@ -3577,7 +3729,7 @@ function FunctionTile({
             accessible={false}
             color={iconColor}
             name={icon}
-            size={wide ? 20 : 24}
+            size={wide ? 20 : compactGrid ? 22 : 24}
           />
         </View>
       ) : (
@@ -3600,7 +3752,7 @@ function FunctionTile({
       >
         {label}
       </Text>
-      {grid && hint && !wide ? (
+      {showHint ? (
         <Text numberOfLines={1} style={styles.functionTileHint}>
           {hint}
         </Text>
@@ -4214,6 +4366,7 @@ const styles = createPosStyles((colors) => ({
     width: 38,
   },
   functionTileIconBoxWide: { borderRadius: 8, height: 32, width: 32 },
+  functionTileIconBoxCompact: { height: 34, width: 34 },
   functionTileIconBoxToned: { backgroundColor: colors.surface },
   functionTileQuiet: { backgroundColor: colors.surfaceAlt },
   functionTileInfo: {
@@ -4735,6 +4888,21 @@ const styles = createPosStyles((colors) => ({
     paddingVertical: 8,
   },
   checkoutCell: { gap: 2 },
+  // 紧凑三栏：小计 / 折扣叠成两行（标签在左、金额在右），应收大字照旧在最右。
+  checkoutSummaryCompact: { gap: 16, paddingHorizontal: 16 },
+  checkoutStack: { flexShrink: 0, gap: 5 },
+  checkoutStackRow: {
+    alignItems: "baseline",
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "space-between",
+  },
+  checkoutStackAmount: {
+    color: colors.ink,
+    fontSize: 16,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "900",
+  },
   checkoutCellLabel: {
     color: colors.mutedInk,
     fontSize: 13,
