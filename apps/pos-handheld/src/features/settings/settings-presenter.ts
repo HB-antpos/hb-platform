@@ -2374,6 +2374,62 @@ export class SettingsPresenter {
     return operation;
   }
 
+  /**
+   * 目录重置与「下载并安全启用」一样交给应用级协调器在后台执行：确认后立即关闭弹窗，
+   * 收银员可以离开设置页继续收银。全量目录写入暂存区，现用快照照常服务扫码，写完才切换；
+   * 进度由目录卡片上的协调器状态展示。安全检查仍在 executeDangerousAction 内完成，
+   * 被阻断时以状态条提示，与原先弹窗内等待的结果一致。
+   */
+  private startCatalogResetInBackground(
+    confirmation: Extract<SettingsDangerousConfirmation, { kind: "reset-catalog" }>,
+  ): Promise<void> {
+    if (this.catalogRefreshInFlight) {
+      this.patch({ confirmation: null, statusCode: "safety-check-failed" });
+      return this.catalogRefreshInFlight;
+    }
+    // 目录任务由应用级协调器持有；页面销毁不能中止其 signal（与 downloadCatalog 一致）。
+    const signal = new AbortController().signal;
+    this.patch({ confirmation: null, statusCode: null, pendingWorkBlockers: [] });
+    const operation = (async () => {
+      try {
+        const result = await this.options.port.executeDangerousAction(
+          confirmation,
+          signal,
+          undefined,
+        );
+        if (this.destroyed) return;
+        if (result.status === "blocked") {
+          this.patch({
+            // 手持端设置页会逐项列出阻断原因，保持与弹窗内等待时一致。
+            pendingWorkBlockers:
+              result.reason === "pending-local-data" ? result.blockers : [],
+            statusCode:
+              result.reason === "candidate-unreachable"
+                ? "safety-check-failed"
+                : result.reason,
+          });
+          return;
+        }
+        if (result.status !== "completed" || result.kind !== "reset-catalog") {
+          throw new Error("unexpected catalog reset result");
+        }
+        this.patch({
+          catalog: normalizeCatalog(result.catalog),
+          statusCode: "catalog-reset",
+        });
+      } catch {
+        if (this.destroyed) return;
+        this.patch({ statusCode: dangerousActionFailureCode(confirmation.kind) });
+      }
+    })().finally(() => {
+      if (this.catalogRefreshInFlight === operation) {
+        this.catalogRefreshInFlight = null;
+      }
+    });
+    this.catalogRefreshInFlight = operation;
+    return operation;
+  }
+
   public checkForAppUpdate(): Promise<void> {
     if (!this.requirePermission(this.state.access.canManageAppUpdate)) {
       return Promise.resolve();
@@ -2611,6 +2667,9 @@ export class SettingsPresenter {
       });
       return Promise.resolve();
     }
+    if (confirmation.kind === "reset-catalog") {
+      return this.startCatalogResetInBackground(confirmation);
+    }
     return this.runAction(async () => {
       try {
         const result = await this.options.port.executeDangerousAction(
@@ -2730,17 +2789,7 @@ export class SettingsPresenter {
           }
           return;
         }
-        if (
-          confirmation.kind === "reset-catalog" &&
-          result.kind === "reset-catalog"
-        ) {
-          this.patch({
-            catalog: normalizeCatalog(result.catalog),
-            confirmation: null,
-            statusCode: "catalog-reset",
-          });
-          return;
-        }
+        // reset-catalog 已在上方转入 startCatalogResetInBackground，不再走弹窗内等待。
         if (confirmation.kind === "reset-device-registration") {
           this.patch({
             confirmation: null,
