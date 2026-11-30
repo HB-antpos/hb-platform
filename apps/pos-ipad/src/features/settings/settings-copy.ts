@@ -236,6 +236,8 @@ export const settingsEnglishCopy = {
   "payments.manageSubtitle": "Manage checkout payment methods, terminal connections and this device’s assignment",
   "payments.catalogBusy":
     "The catalog is refreshing. Payment settings, Zeller pairing and enabling are unavailable until it finishes.",
+  "payments.noPermission":
+    "The signed-in staff member does not have the “Set up payment terminal” permission, so payment settings are view-only and terminal management (including Zeller) is hidden. Sign in as a store manager or administrator, or grant this permission in the back office.",
   "payments.enableProvider": "Enable {{provider}}",
   "payments.enabledProvider": "{{provider}} selected",
   "payments.manageProvider": "Manage {{provider}}",
@@ -914,6 +916,7 @@ export const settingsChineseCopy = {
   "linkly.pairCodeSteps": "刷卡机操作：功能键 → 8880 → 确认键",
   "payments.manageSubtitle": "管理收银支付方式、刷卡机连接与本机绑定",
   "payments.catalogBusy": "商品目录正在更新，更新完成前不能修改支付设置，也不能配对或启用 Zeller，完成后会自动恢复。",
+  "payments.noPermission": "当前登录的员工没有「设置支付终端」权限：支付设置只能查看，刷卡机线路管理（含 Zeller）不显示。需要修改请换店长或管理员登录，或在后台为该员工开通此权限。",
   "payments.enableProvider": "启用 {{provider}}",
   "payments.enabledProvider": "已选择 {{provider}}",
   "payments.manageProvider": "管理 {{provider}}",
