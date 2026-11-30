@@ -26,6 +26,7 @@ import {
   AttendanceQrLoginCard,
   useAttendanceQrState,
 } from "@/features/attendance-audit/attendance-qr-sales-panels";
+import { fillCopyRecord } from "@/i18n/device-noun";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
@@ -69,7 +70,7 @@ type LoginCopy = Readonly<{
   backToEntry: string;
 }>;
 
-const copy: Record<"en" | "zh", LoginCopy> = {
+const rawCopy: Record<"en" | "zh", LoginCopy> = {
   en: {
     eyebrow: "CASHIER SIGN IN",
     title: "Ready for the next sale",
@@ -84,7 +85,7 @@ const copy: Record<"en" | "zh", LoginCopy> = {
     manualEntryHint: "Scanner ready; tap the keyboard icon for manual entry.",
     submit: "Sign in to checkout",
     submitting: "Checking authorization…",
-    offline: "Offline sign-in uses this iPad's encrypted cashier cache.",
+    offline: "Offline sign-in uses this {{device}}'s encrypted cashier cache.",
     security:
       "Your authorization remains in the device keychain and is never shown here.",
     runtimeNotReady:
@@ -99,7 +100,7 @@ const copy: Record<"en" | "zh", LoginCopy> = {
       "This emergency sign-in QR has expired or is not active yet.",
     emergencyWrongStore: "This emergency sign-in QR belongs to another store.",
     emergencyKeyUnknown:
-      "The emergency signing key is unavailable. Connect this iPad and refresh its security keys.",
+      "The emergency signing key is unavailable. Connect this device and refresh its security keys.",
     emergencyInvalid: "This emergency sign-in QR is invalid.",
     networkCheck: "Network check",
     bleScanner: "Bluetooth scanner",
@@ -119,7 +120,7 @@ const copy: Record<"en" | "zh", LoginCopy> = {
     manualEntryHint: "默认使用扫码枪；手动输入请点键盘图标。",
     submit: "进入收银",
     submitting: "正在核验授权…",
-    offline: "离线登录只使用本 iPad 加密保存的收银员缓存。",
+    offline: "离线登录只使用本 {{device}} 加密保存的收银员缓存。",
     security: "授权票据只保存在设备钥匙串中，不会显示在此页面。",
     runtimeNotReady: "POS 终端尚未就绪，请完成设备审批或重试启动。",
     locked: "此 POS 终端已被服务端策略锁定。",
@@ -135,6 +136,12 @@ const copy: Record<"en" | "zh", LoginCopy> = {
     bleScanner: "蓝牙扫码枪",
     backToEntry: "返回首页",
   },
+};
+
+// 「本 iPad」按设备换称呼：iPad 上原文不变，安卓平板显示「本平板」。设备类型在进程内固定，模块加载时换一次即可。
+const copy: Record<"en" | "zh", LoginCopy> = {
+  en: fillCopyRecord(rawCopy.en, "en"),
+  zh: fillCopyRecord(rawCopy.zh, "zh"),
 };
 
 export type CashierLoginVersionInfo = Readonly<{

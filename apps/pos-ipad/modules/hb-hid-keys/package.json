@@ -1,0 +1,6 @@
+{
+  "name": "hb-hid-keys",
+  "version": "0.1.0",
+  "description": "HB POS Android tablet HID barcode scanner key capture (intercepts external keyboard keys before they reach views)",
+  "private": true
+}

@@ -1,13 +1,15 @@
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 /**
  * 首页两个入口、订货登录、订货工作台的中英文文案（跟页面代码放一起，不进全局文案包）。
  */
 export const orderingEnglishCopy = {
-  "entry.title.unregistered": "What will this iPad be used for?",
-  "entry.subtitle.unregistered": "Checkout needs this iPad to be registered first. For ordering only, sign in with a staff account.",
+  "entry.title.unregistered": "What will this {{device}} be used for?",
+  "entry.subtitle.unregistered": "Checkout needs this device to be registered first. For ordering only, sign in with a staff account.",
   "entry.title.registered": "What would you like to do?",
-  "entry.subtitle.registered": "This iPad is a registered checkout. Ordering uses a staff account and does not affect checkout.",
+  "entry.subtitle.registered": "This device is a registered checkout. Ordering uses a staff account and does not affect checkout.",
   "entry.pos.title": "Checkout",
-  "entry.pos.desc.unregistered": "Register this iPad as a store checkout: sales, payments, returns, daily close.",
+  "entry.pos.desc.unregistered": "Register this device as a store checkout: sales, payments, returns, daily close.",
   "entry.pos.desc.registered": "Sales, payments, returns, daily close.",
   "entry.pos.action.unregistered": "Register with a device code",
   "entry.pos.action.registered": "Cashier sign-in",
@@ -25,7 +27,7 @@ export const orderingEnglishCopy = {
   "login.hidePassword": "Hide password",
   "login.submit": "Sign in",
   "login.submitting": "Signing in…",
-  "login.note": "Your password is not saved. You are signed out after 15 minutes without activity or when you tap Sign out. Only ordering is available on this iPad.",
+  "login.note": "Your password is not saved. You are signed out after 15 minutes without activity or when you tap Sign out. Only ordering is available on this {{device}}.",
   "login.error.required": "Enter your account and password.",
   "login.error.invalid": "Wrong account or password.",
   "login.error.notAllowed": "This account cannot use ordering. Ask your manager to grant ordering access.",
@@ -51,7 +53,7 @@ export const orderingEnglishCopy = {
 export type OrderingCopyKey = keyof typeof orderingEnglishCopy;
 
 export const orderingChineseCopy = {
-  "entry.title.unregistered": "这台 iPad 要用来做什么？",
+  "entry.title.unregistered": "这台 {{device}} 要用来做什么？",
   "entry.subtitle.unregistered": "收银需要先注册设备；只订货的话，用员工账号登录就能用。",
   "entry.title.registered": "选择要做的事",
   "entry.subtitle.registered": "本机已注册为收银机；订货用员工账号登录，两边互不影响。",
@@ -74,7 +76,7 @@ export const orderingChineseCopy = {
   "login.hidePassword": "隐藏密码",
   "login.submit": "登录",
   "login.submitting": "正在登录…",
-  "login.note": "不保存密码。闲置 15 分钟或点「退出」会清除登录；这台 iPad 上只能用订货功能。",
+  "login.note": "不保存密码。闲置 15 分钟或点「退出」会清除登录；这台 {{device}} 上只能用订货功能。",
   "login.error.required": "请输入账号和密码。",
   "login.error.invalid": "账号或密码不对。",
   "login.error.notAllowed": "这个账号没有订货权限，请联系店长开通。",
@@ -108,10 +110,5 @@ export function orderingText(
   key: OrderingCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template: string = (locale === "zh" ? orderingChineseCopy : orderingEnglishCopy)[key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate((locale === "zh" ? orderingChineseCopy : orderingEnglishCopy)[key], locale, values);
 }

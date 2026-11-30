@@ -578,6 +578,26 @@ export class BleScannerController {
       this.update({ state: "reconnecting", lastErrorCode: "no-notify-characteristic" });
       return;
     }
+    const knownChannel = channel.kind === "known" ? channel.candidates[0] : undefined;
+    if (knownChannel) {
+      const serviceUuid = normalizeBleUuid(knownChannel.serviceUuid);
+      const notifyUuid = normalizeBleUuid(knownChannel.uuid);
+      if (saved.serviceUuid !== serviceUuid || saved.notifyUuid !== notifyUuid) {
+        // 广播里没带服务 UUID（安卓真机常见）时，配对那一刻认不出型号，按「学会之前不落盘」没有保存；
+        // 连上后按服务认出了型号、直接就绪，不会再走「学习中 → 收到第一帧补存」。必须在这里补齐通道并落盘，
+        // 否则 App 一重启就读不到配置，变回「未配对」。
+        const profile = matchBleScannerProfile([serviceUuid], saved.name);
+        const next: SavedBleScanner = Object.freeze({
+          ...saved,
+          profileId: saved.profileId ?? profile?.id ?? null,
+          serviceUuid,
+          notifyUuid,
+        });
+        this.update({ saved: next });
+        await this.storage.save(next).catch(() => undefined);
+        if (!this.isCurrent(session)) return;
+      }
+    }
     for (const candidate of channel.candidates) {
       this.subscribe(session, candidate, channel.kind === "learning");
     }

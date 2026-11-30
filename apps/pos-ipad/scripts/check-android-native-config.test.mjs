@@ -411,3 +411,22 @@ test("客显原生模块第一阶段只有 iOS，安卓端由 JS 按无外屏处
   assert.deepEqual(config.platforms, ["apple"]);
   assert.match(bridge, /requireOptionalNativeModule/);
 });
+
+test("Android BLE printer negotiates MTU, asks for a fast link and writes one chunk per callback", async () => {
+  const source = await read(
+    "modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterModule.kt",
+  );
+  // 不协商 MTU 时每包只有 20 字节，小票出纸一顿一顿（2026-11-30 Tab S10 FE 实测）。
+  assert.match(source, /TARGET_ATT_MTU = 247/);
+  assert.match(source, /requestMtu\(TARGET_ATT_MTU\)/);
+  assert.match(source, /override fun onMtuChanged/);
+  assert.match(source, /mtu - ATT_HEADER_BYTES/);
+  assert.match(source, /\.chunked\(bleChunkSize\)/);
+  assert.doesNotMatch(source, /\.chunked\(BLE_CHUNK_SIZE\)/);
+  // 部分打印机不回 onMtuChanged：兜底定时器到点照样发现服务，且同一连接只发起一次。
+  assert.match(source, /BLE_MTU_WAIT_MS/);
+  assert.match(source, /bleServiceDiscoveryRequested/);
+  assert.match(source, /requestConnectionPriority\(BluetoothGatt\.CONNECTION_PRIORITY_HIGH\)/);
+  // 无响应写入也不能连发：安卓同一时刻只允许一个未完成的 GATT 写。
+  assert.doesNotMatch(source, /while \(pendingBleChunks\.isNotEmpty\(\)/);
+});

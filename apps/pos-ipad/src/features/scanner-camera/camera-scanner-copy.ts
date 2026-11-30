@@ -1,4 +1,5 @@
 import type { ScannerCaptureContext } from "@/core/peripherals/scanner";
+import { fillCopyTemplate } from "@/i18n/device-noun";
 
 export const cameraScannerEnglishCopy = {
   "header.eyebrow": "Camera scan",
@@ -13,7 +14,7 @@ export const cameraScannerEnglishCopy = {
   "inline.status.submitted": "Barcode submitted",
   "inline.status.failed": "Unable to submit",
   "permission.denied.title": "Camera permission denied",
-  "permission.denied.body": "Allow Camera in iPad Settings, then try again. Manual entry is not used as a substitute for scanning.",
+  "permission.denied.body": "Allow Camera in {{device}} Settings, then try again. Manual entry is not used as a substitute for scanning.",
   "unavailable.title": "Camera unavailable",
   "unavailable.body": "This device or Development Build has no camera scanning capability, so no barcode will be delivered.",
   "permission.required.title": "Camera permission required",
@@ -46,7 +47,7 @@ const cameraScannerChineseCopy = {
   "inline.status.submitted": "条码已提交",
   "inline.status.failed": "未能提交",
   "permission.denied.title": "相机权限已被拒绝",
-  "permission.denied.body": "请在 iPad 设置中允许相机后重试；不会使用手动输入替代扫码。",
+  "permission.denied.body": "请在 {{device}} 设置中允许相机后重试；不会使用手动输入替代扫码。",
   "unavailable.title": "相机不可用",
   "unavailable.body": "此设备或 Development Build 未提供相机扫码能力；为防止误入账，本次不会交付任何条码。",
   "permission.required.title": "需要相机权限",
@@ -79,7 +80,7 @@ export function cameraScannerText(
   locale: CameraScannerLocale,
   key: CameraScannerCopyKey,
 ): string {
-  return cameraScannerCopy[locale][key];
+  return fillCopyTemplate(cameraScannerCopy[locale][key], locale);
 }
 
 export function cameraScannerContextCopyKey(

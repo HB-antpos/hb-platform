@@ -683,3 +683,29 @@ test("没有 BLE 服务（旧原生包）时不显示扫码枪卡片，也不申
   expect(usePosShellStore.getState().bleScannerOpenPairing).toBeNull();
   await screen.unmount();
 });
+
+test("注册码框有内容才显示清除按钮；点清除会清空注册码并撤掉已识别的分店", async () => {
+  const screen = await render(<DeviceRegistrationScreen />);
+
+  // 空框不显示清除按钮。
+  expect(screen.queryByTestId("registration-activation-code-clear")).toBeNull();
+
+  await fireEvent.changeText(
+    screen.getByTestId("registration-activation-code"),
+    activationCode,
+  );
+  await fireEvent.press(screen.getByTestId("registration-preview"));
+  await waitFor(() => expect(screen.getByText("Sunnybank · 1042")).toBeTruthy());
+
+  const clear = screen.getByTestId("registration-activation-code-clear");
+  expect(clear.props.accessibilityLabel).toBe("清除注册码");
+  await fireEvent.press(clear);
+
+  expect(screen.getByTestId("registration-activation-code").props.value).toBe("");
+  expect(screen.queryByText("Sunnybank · 1042")).toBeNull();
+  expect(screen.queryByTestId("registration-redeem")).toBeNull();
+  expect(screen.queryByTestId("registration-activation-code-clear")).toBeNull();
+  // 清除只动输入框，不碰上一次结果不确定的待恢复开通码。
+  expect(mockClearPendingActivationCode).not.toHaveBeenCalled();
+  expect(mockRedeemActivationCode).not.toHaveBeenCalled();
+});

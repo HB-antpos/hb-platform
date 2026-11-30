@@ -1,3 +1,5 @@
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 export const settingsEnglishCopy = {
   "header.eyebrow": "TERMINAL ADMIN",
   "header.title": "Settings",
@@ -32,7 +34,7 @@ export const settingsEnglishCopy = {
     "Covers product lookup, cart add/increment, not-found and blocked results. Turn it on to hear a sample; turn it off to keep them silent.",
   "general.theme": "Appearance",
   "general.themeHint":
-    "Tap a theme to apply it straight away. The choice is saved on this iPad.",
+    "Tap a theme to apply it straight away. The choice is saved on this {{device}}.",
   "eyebrow.network": "NETWORK",
   "general.apiAddress": "API address",
   "general.useLocalApi": "Local backend",
@@ -182,7 +184,7 @@ export const settingsEnglishCopy = {
   "action.test": "Test",
   "eyebrow.eftpos": "EFTPOS",
   "payments.linklyHint":
-    "Choose the terminal used by this iPad. Linkly can be enabled after the availability test passes.",
+    "Choose the terminal used by this {{device}}. Linkly can be enabled after the availability test passes.",
   "linkly.storeCredentials": "Store credentials",
   "linkly.currentPairing": "Current device pairing",
   "linkly.backendReady": "Connection status",
@@ -208,7 +210,7 @@ export const settingsEnglishCopy = {
   "linkly.useThisLine": "Use this line",
   "linkly.changeBinding": "Change binding",
   "linkly.unbind": "Unbind",
-  "linkly.thisDevice": "this iPad",
+  "linkly.thisDevice": "this device",
   "linkly.targetUnavailable": "unavailable",
   "linkly.connectionTesting": "Testing this line…",
   "linkly.connectionNotTested": "Connection not tested",
@@ -218,7 +220,7 @@ export const settingsEnglishCopy = {
   "linkly.failure.changed-or-busy": "This line is protected by another operation or its configuration has changed. Refresh its status and check that it is idle before testing again.",
   "linkly.failure.changed": "This line or its assignment has changed. Refresh the status and check the current line before testing again.",
   "linkly.failure.access": "The current sign-in or settings permission could not be verified. Check your sign-in and permission, then refresh the status.",
-  "linkly.failure.unknown": "No confirmed test result was received. Check the iPad network and refresh the status; do not repeatedly submit the test.",
+  "linkly.failure.unknown": "No confirmed test result was received. Check the {{device}} network and refresh the status; do not repeatedly submit the test.",
   "linkly.guidance.unreachable": "The connection test did not pass. Check the terminal status before testing again. Its pairing is retained.",
   "linkly.guidance.logon-required": "The last check reported that logon was required. Tap Test to check the current state and complete bank verification if needed.",
   "linkly.guidance.unknown": "The terminal did not return a confirmed result. Refresh the status and wait for any protected operation to finish before testing again.",
@@ -228,10 +230,10 @@ export const settingsEnglishCopy = {
   "linkly.repairHint": "Enter a new six-digit Pair Code generated on this terminal.",
   "linkly.submitNewPairCode": "Next",
   "linkly.pairCodePlaceholder": "Enter six digits",
-  "linkly.noLocalSelection": "No terminal selected for this iPad",
+  "linkly.noLocalSelection": "No terminal selected for this device",
   "linkly.lineManagementHint": "Test, assign and re-pair each line independently",
   "linkly.pairCodeSteps": "On the terminal: FUNC → 8880 → OK / Enter",
-  "payments.manageSubtitle": "Manage checkout payment methods, terminal connections and this iPad’s assignment",
+  "payments.manageSubtitle": "Manage checkout payment methods, terminal connections and this device’s assignment",
   "payments.catalogBusy":
     "The catalog is refreshing. Payment settings, Zeller pairing and enabling are unavailable until it finishes.",
   "payments.enableProvider": "Enable {{provider}}",
@@ -244,7 +246,7 @@ export const settingsEnglishCopy = {
   "linkly.connection.unknown": "Unknown; refresh to reconcile",
   "linkly.connection.needs-repair": "Needs repair",
   "linkly.lineManagementUnavailable":
-    "Update the Linkly service to manage line assignments from this iPad.",
+    "Update the Linkly service to manage line assignments from this device.",
   "linkly.terminals": "Linkly Cloud terminals",
   "linkly.noTerminals": "No Linkly Cloud terminals are available.",
   "linkly.refresh": "Refresh status",
@@ -304,7 +306,7 @@ export const settingsEnglishCopy = {
   "printer.noneFound":
     "No nearby Bluetooth devices found. Make sure Bluetooth is on, then scan again.",
   "printer.bluetoothPermissionHint":
-    "Allow HB POS to use Bluetooth in iPad Settings, then return to the app and scan again.",
+    "Allow HB POS to use Bluetooth in {{device}} Settings, then return to the app and scan again.",
   "action.openSystemSettings": "Open system settings",
   "eyebrow.scanner": "SCANNER",
   "peripherals.scanner": "Scanner",
@@ -344,8 +346,8 @@ export const settingsEnglishCopy = {
   "bleScanner.signal.value": "{{rssi}} dBm",
   "bleScanner.lowBattery": "Low battery",
   "bleScanner.lastError": "Last error: {{code}}",
-  "bleScanner.hidNote": "Keyboard-mode (HID) scanners do not connect here: pair them in iPad Settings > Bluetooth and check them with Test scan. Do not turn on keyboard mode and BLE mode on the same scanner; duplicates are ignored, but it still beeps twice.",
-  "bleScanner.bluetoothHint": "Turn on Bluetooth and allow HB POS to use it in iPad Settings, then try again.",
+  "bleScanner.hidNote": "Keyboard-mode (HID) scanners do not connect here: pair them in {{device}} Settings > Bluetooth and check them with Test scan. Do not turn on keyboard mode and BLE mode on the same scanner; duplicates are ignored, but it still beeps twice.",
+  "bleScanner.bluetoothHint": "Turn on Bluetooth and allow HB POS to use it in {{device}} Settings, then try again.",
   "bleScanner.pair.title": "Connect Bluetooth scanner",
   "bleScanner.pair.hint": "Only nearby Bluetooth devices are listed; the saved receipt printer never appears here.",
   "bleScanner.pair.step1": "Switch the scanner to BLE mode (scan the BLE mode code in its manual or on screen)",
@@ -354,7 +356,7 @@ export const settingsEnglishCopy = {
   "bleScanner.pair.scanning": "Searching nearby devices, {{seconds}} s left",
   "bleScanner.pair.stopped": "Search stopped",
   "bleScanner.pair.empty": "No devices found yet.",
-  "bleScanner.pair.troubleshoot": "Scanner not listed? It may still be in keyboard (HID) mode, asleep (press the trigger), or connected to another iPad or phone. Scan the BLE mode setup code, or disconnect it on the other device first.",
+  "bleScanner.pair.troubleshoot": "Scanner not listed? It may still be in keyboard (HID) mode, asleep (press the trigger), or connected to another {{device}} or phone. Scan the BLE mode setup code, or disconnect it on the other device first.",
   "bleScanner.pair.recommended": "Recommended",
   "bleScanner.pair.knownModel": "Known model",
   "bleScanner.pair.current": "Current scanner",
@@ -365,14 +367,14 @@ export const settingsEnglishCopy = {
   "bleScanner.pair.showCodes": "Show setup codes",
   "bleScanner.pair.failed": "Connection failed. Wake the scanner and try again.",
   "bleScanner.alias.title": "Name this scanner",
-  "bleScanner.alias.hint": "Scanners of the same model share one name; a note such as “Back-clip 1” tells them apart. It is only saved on this iPad.",
+  "bleScanner.alias.hint": "Scanners of the same model share one name; a note such as “Back-clip 1” tells them apart. It is only saved on this {{device}}.",
   "bleScanner.alias.label": "Note name",
   "bleScanner.alias.save": "Save name",
   "bleScanner.alias.skip": "Skip",
   "bleScanner.codes.title": "Scanner setup codes · {{model}}",
   "bleScanner.codes.hint": "Point the scanner at the screen and scan the codes below in order (image scanners can read screens). They only apply to this model.",
   "bleScanner.codes.factoryNote": "The scanner ships in keyboard mode: scan the BLE mode code first.",
-  "bleScanner.codes.backClipNote": "A back-clip scanner on a phone cannot read that phone's own screen: use the paper manual, or open this page on the iPad.",
+  "bleScanner.codes.backClipNote": "A back-clip scanner on a phone cannot read that phone's own screen: use the paper manual, or open this page on the {{device}}.",
   "bleScanner.codes.required": "Required",
   "bleScanner.codes.recommended": "Recommended",
   "bleScanner.codes.done": "Done",
@@ -647,13 +649,13 @@ export const settingsEnglishCopy = {
   "status.printer-cleared-disconnect-failed":
     "Saved printer cleared, but the device may still be connected",
   "status.printer-bluetooth-authorization-pending":
-    "Complete the iPad Bluetooth permission prompt, then scan again",
+    "Complete the {{device}} Bluetooth permission prompt, then scan again",
   "status.printer-bluetooth-permission-required":
     "Bluetooth permission is required to scan nearby devices",
   "status.printer-bluetooth-powered-off":
     "Bluetooth is off. Turn it on, then scan again",
   "status.printer-bluetooth-restricted":
-    "Bluetooth access is restricted by iPad policy and cannot be changed here",
+    "Bluetooth access is restricted by {{device}} policy and cannot be changed here",
   "status.printer-scan-failed": "Printer scan failed",
   "status.printer-scan-finished": "Printer scan complete",
   "status.printer-settings-save-failed": "Printer settings save failed",
@@ -718,7 +720,7 @@ export const settingsChineseCopy = {
   "general.specialNodeSoundHint":
     "覆盖商品查询、加购/累加、未找到和受阻结果；开启时播放一次示例，关闭后保持静音。",
   "general.theme": "界面主题",
-  "general.themeHint": "点一下立即生效，选择保存在这台 iPad 上。",
+  "general.themeHint": "点一下立即生效，选择保存在这台 {{device}} 上。",
   "eyebrow.network": "网络",
   "general.apiAddress": "API 地址",
   "general.useLocalApi": "本地后端",
@@ -861,7 +863,7 @@ export const settingsChineseCopy = {
   "action.test": "测试可用性",
   "eyebrow.eftpos": "刷卡终端",
   "payments.linklyHint":
-    "选择这台 iPad 使用的刷卡机，测试通过后即可启用 Linkly。",
+    "选择这台 {{device}} 使用的刷卡机，测试通过后即可启用 Linkly。",
   "linkly.storeCredentials": "门店云端凭据",
   "linkly.currentPairing": "当前设备配对",
   "linkly.backendReady": "连接状态",
@@ -897,7 +899,7 @@ export const settingsChineseCopy = {
   "linkly.failure.changed-or-busy": "线路正受其他操作保护，或配对、绑定状态已变化。请刷新状态，确认线路空闲后再测试。",
   "linkly.failure.changed": "该线路或设备绑定已变化。请刷新状态，核对当前线路后再测试。",
   "linkly.failure.access": "当前登录或设置权限无法确认。请检查登录与操作权限，再刷新状态。",
-  "linkly.failure.unknown": "本次未收到明确检测结果。请检查 iPad 网络并刷新状态核对，不要连续提交测试。",
+  "linkly.failure.unknown": "本次未收到明确检测结果。请检查 {{device}} 网络并刷新状态核对，不要连续提交测试。",
   "linkly.guidance.unreachable": "本次连接检测未通过，请核对终端状态后重试。配对记录已保留。",
   "linkly.guidance.logon-required": "上次检测提示需要签到。点击“测试可用性”查询当前状态，需要时会自动完成银行验证。",
   "linkly.guidance.unknown": "刷卡机尚未返回明确结果。请刷新状态，并等待检测保护结束后再操作。",
@@ -979,7 +981,7 @@ export const settingsChineseCopy = {
   "printer.noneFound":
     "未发现附近的蓝牙设备。请确认蓝牙已开启，然后重新扫描。",
   "printer.bluetoothPermissionHint":
-    "请在 iPad 系统设置中允许 HB POS 使用蓝牙，然后返回应用重新扫描。",
+    "请在 {{device}} 系统设置中允许 HB POS 使用蓝牙，然后返回应用重新扫描。",
   "action.openSystemSettings": "前往系统设置",
   "eyebrow.scanner": "扫描器",
   "peripherals.scanner": "扫描器",
@@ -1019,8 +1021,8 @@ export const settingsChineseCopy = {
   "bleScanner.signal.value": "{{rssi}} dBm",
   "bleScanner.lowBattery": "电量低",
   "bleScanner.lastError": "最近错误：{{code}}",
-  "bleScanner.hidNote": "键盘模式（HID）的扫码枪不用在这里连接：在 iPad「设置 → 蓝牙」中配对即可，也能用「测试扫码」检查。同一把扫码枪不要同时开键盘模式和 BLE 模式，否则 App 会自动去掉重复的码，但会多响一声。",
-  "bleScanner.bluetoothHint": "请打开蓝牙，并在 iPad「设置」里允许 HB POS 使用蓝牙后再试。",
+  "bleScanner.hidNote": "键盘模式（HID）的扫码枪不用在这里连接：在 {{device}}「设置 → 蓝牙」中配对即可，也能用「测试扫码」检查。同一把扫码枪不要同时开键盘模式和 BLE 模式，否则 App 会自动去掉重复的码，但会多响一声。",
+  "bleScanner.bluetoothHint": "请打开蓝牙，并在 {{device}}「设置」里允许 HB POS 使用蓝牙后再试。",
   "bleScanner.pair.title": "连接蓝牙扫码枪",
   "bleScanner.pair.hint": "只列出附近的蓝牙设备，已保存的小票打印机不会出现在这里。",
   "bleScanner.pair.step1": "扫码枪切到 BLE 模式（扫说明书或屏幕上的「BLE 模式」设置码）",
@@ -1029,7 +1031,7 @@ export const settingsChineseCopy = {
   "bleScanner.pair.scanning": "正在扫描附近设备 · 剩余 {{seconds}} 秒",
   "bleScanner.pair.stopped": "已停止搜索",
   "bleScanner.pair.empty": "还没有找到设备。",
-  "bleScanner.pair.troubleshoot": "列表里没有你的扫码枪？它可能还在键盘模式（HID）、正在休眠（按一下扳机唤醒），或已被别的 iPad / 手机连着。请扫说明书上的「BLE 模式」设置码，或先在另一台设备上断开。",
+  "bleScanner.pair.troubleshoot": "列表里没有你的扫码枪？它可能还在键盘模式（HID）、正在休眠（按一下扳机唤醒），或已被别的 {{device}} / 手机连着。请扫说明书上的「BLE 模式」设置码，或先在另一台设备上断开。",
   "bleScanner.pair.recommended": "推荐",
   "bleScanner.pair.knownModel": "已知型号",
   "bleScanner.pair.current": "当前扫码枪",
@@ -1040,14 +1042,14 @@ export const settingsChineseCopy = {
   "bleScanner.pair.showCodes": "显示设置码",
   "bleScanner.pair.failed": "连接失败，请唤醒扫码枪后重试。",
   "bleScanner.alias.title": "起个备注名",
-  "bleScanner.alias.hint": "同型号的扫码枪广播名都一样，起个备注名（如「1 号背夹」）方便区分。只保存在这台 iPad 上。",
+  "bleScanner.alias.hint": "同型号的扫码枪广播名都一样，起个备注名（如「1 号背夹」）方便区分。只保存在这台 {{device}} 上。",
   "bleScanner.alias.label": "备注名",
   "bleScanner.alias.save": "保存备注名",
   "bleScanner.alias.skip": "跳过",
   "bleScanner.codes.title": "扫码枪设置码 · {{model}}",
   "bleScanner.codes.hint": "用扫码枪对准屏幕依次扫下面的码（影像式扫码枪可以读屏幕）。内容取自说明书，只对这个型号有效。",
   "bleScanner.codes.factoryNote": "扫码枪出厂是键盘模式，先扫「BLE 模式」码。",
-  "bleScanner.codes.backClipNote": "背夹装在手机背面时，扫码窗口朝外，扫不到这台手机自己的屏幕：请扫纸质说明书，或在 iPad 上打开本页再扫。",
+  "bleScanner.codes.backClipNote": "背夹装在手机背面时，扫码窗口朝外，扫不到这台手机自己的屏幕：请扫纸质说明书，或在 {{device}} 上打开本页再扫。",
   "bleScanner.codes.required": "必扫",
   "bleScanner.codes.recommended": "推荐",
   "bleScanner.codes.done": "扫完了",
@@ -1303,12 +1305,12 @@ export const settingsChineseCopy = {
   "status.printer-cleared-disconnect-failed":
     "已清除保存的打印机，但设备可能仍保持连接",
   "status.printer-bluetooth-authorization-pending":
-    "请先完成 iPad 蓝牙授权弹窗，然后重新扫描",
+    "请先完成 {{device}} 蓝牙授权弹窗，然后重新扫描",
   "status.printer-bluetooth-permission-required":
     "扫描附近设备需要蓝牙权限",
   "status.printer-bluetooth-powered-off": "蓝牙已关闭，请开启后重新扫描",
   "status.printer-bluetooth-restricted":
-    "蓝牙访问受到 iPad 系统策略限制，无法在此解除",
+    "蓝牙访问受到 {{device}} 系统策略限制，无法在此解除",
   "status.printer-scan-failed": "打印机扫描失败",
   "status.printer-scan-finished": "打印机扫描完成",
   "status.printer-settings-save-failed": "打印机设置保存失败",
@@ -1350,10 +1352,5 @@ export function settingsText(
   key: SettingsCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = settingsCopy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(settingsCopy[locale][key], locale, values);
 }

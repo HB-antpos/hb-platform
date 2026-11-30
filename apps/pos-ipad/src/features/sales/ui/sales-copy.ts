@@ -1,3 +1,5 @@
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 export const salesEnglishCopy = {
   "app.title": "HB POS",
   "app.workspace": "Checkout workspace",
@@ -5,7 +7,7 @@ export const salesEnglishCopy = {
     "Sales services are not connected yet. Transaction actions remain disabled.",
   "updateGate.forceTitle": "Update required before the next sale",
   "updateGate.otaTitle": "HB POS update required before the next sale",
-  "updateGate.disabledTitle": "New iPad sales are temporarily disabled",
+  "updateGate.disabledTitle": "New {{device}} sales are temporarily disabled",
   "updateGate.uncheckedTitle":
     "Checking whether this terminal can start a sale",
   "updateGate.hint":
@@ -29,7 +31,7 @@ export const salesEnglishCopy = {
   "navDesc.returns": "Refund against the original order",
   "navDesc.installments": "Find lay-bys and take repayments",
   "navDesc.paymentRecovery": "Resolve payments with unknown results",
-  "navDesc.localHistory": "This iPad's orders and reprints",
+  "navDesc.localHistory": "This device's orders and reprints",
   "navDesc.remoteHistory": "Look up orders on the server",
   "navDesc.syncHistory": "Check order upload status",
   "navDesc.dailyClose": "Count cash and close the day",
@@ -259,7 +261,7 @@ const salesChineseCopy = {
   "app.runtimeUnavailable": "销售服务尚未接入，所有交易操作保持禁用。",
   "updateGate.forceTitle": "更新应用后才能开始下一单",
   "updateGate.otaTitle": "完成 HB POS 更新后才能开始下一单",
-  "updateGate.disabledTitle": "iPad 新交易已暂时停用",
+  "updateGate.disabledTitle": "{{device}} 新交易已暂时停用",
   "updateGate.uncheckedTitle": "正在确认本终端能否开始交易",
   "updateGate.hint": "已有交易、支付恢复和可靠补传仍可继续。",
   "updateGate.openStore": "打开 App Store",
@@ -529,13 +531,5 @@ export function salesText(
   key: SalesCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = salesCopy[locale][key];
-  if (!values) {
-    return template;
-  }
-
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(salesCopy[locale][key], locale, values);
 }
