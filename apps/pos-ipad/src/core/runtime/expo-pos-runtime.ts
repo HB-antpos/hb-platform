@@ -118,6 +118,7 @@ import {
 } from "./expo-settings-configuration";
 import { readCurrentUpdateGroupId } from "./expo-update-identity";
 import { resolveExpoUpdateRuntimeVersion } from "./expo-update-runtime-version";
+import type { PrinterStatusObserver } from "./lazy-printer-adapter";
 import { resolveLocalDeviceState } from "./local-device-state";
 import {
   type NativeAppVersion,
@@ -195,6 +196,11 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
      * 设置页据此隐藏「蓝牙扫码枪」卡片。可选字段，避免旧测试桩全部要补。
      */
     scanner: Readonly<{ router: HidScannerRouter; ble?: BleScannerService | null }>;
+    /**
+     * 小票打印机连接状态，只供顶栏显示：只观察不加载原生模块，等打印、设置页等真正用到打印机后才开始推送。
+     * 可选字段，避免旧测试桩全部要补。
+     */
+    printerStatus?: PrinterStatusObserver;
     applicationLog: ApplicationLogRuntime;
     updateIdentity: ExpoPosUpdateIdentity;
     /** 设备运行状态心跳（在线、应用版本），由运行时工作桥按节奏触发；失败由调用方吞掉。 */
@@ -1387,6 +1393,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           ),
       }),
       scanner: Object.freeze({ router: scannerRouter, ble: bleScanner }),
+      // 与收银、设置页共用同一个惰性打印适配器，顶栏才能收到同一条蓝牙连接的状态。
+      printerStatus: printer,
       applicationLog: activeApplicationLog,
       updateIdentity,
       runtimeStatus: new RuntimeStatusReporter({
