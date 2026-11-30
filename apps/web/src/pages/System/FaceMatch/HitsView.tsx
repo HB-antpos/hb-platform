@@ -2,7 +2,7 @@ import { CheckOutlined, PictureOutlined, ReloadOutlined } from '@ant-design/icon
 import { Alert, Button, DatePicker, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, message, theme } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs, { type Dayjs } from 'dayjs'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MeasuredTable } from '../../../components/MeasuredTable'
@@ -38,20 +38,21 @@ const RANGE_FORMAT = 'YYYY-MM-DD HH:mm'
 
 interface HitsViewProps {
   context: FaceMatchTabContext
-  /** 顶部「全部抓拍 / 名单命中」分段切换（由 ResultsTab 提供，放在本视图筛选行最前）。 */
-  viewSwitch: ReactNode
-  /** 标已读 / 全部标为已读之后通知父组件刷新分段上的红色数字。 */
-  onUnreadChanged: () => void
+  /** 标已读 / 全部标为已读之后通知父组件刷新「命中」页签上的红色数字。 */
+  onUnreadChanged?: () => void
 }
 
 /**
- * 「名单命中」视图：以命中任务（FaceMatchTask）为主表，口径与 App 的命中流一致——改版前 Match 期间没有抓拍记录的命中也在这里。
- * 1. 列表只有结构化数据（不含姓名、事件细节、对象键）；命中图缩略图一页一次批量请求（服务端一条审计），原图只在详情抽屉里按需读取；
+ * 「命中」页签（hitsView = Images.View / Hits.View / Review / Notify 任一）：以命中任务（FaceMatchTask）为主表，
+ * 口径与 App 的命中流一致——改版前 Match 期间没有抓拍记录的命中也在这里。
+ * 1. 列表只有结构化数据（不含姓名、事件细节、对象键）；命中图缩略图一页一次批量请求（只请求 kind=hit，服务端一条审计），
+ *    原图只在详情抽屉里按需读取；命中行不带抓拍图片编号，只有 hitsView 没有看图权限的人也不会请求抓拍种类（否则 403）；
  * 2. 「我的通知」是当前登录人自己的那条命中通知（未读 / 已读 / 不是收件人）；打开详情即把未读标为已读（与 App 一致）；
  * 3. 「全部标为已读」只标命中通知类型（后端 read-all 带 type），且不受本页门店 / 时间筛选限制；
- * 4. 「复核」只给有复核权限（FaceMatch.Unwelcome.Review）的人，点了切到复核任务页签，能否判断仍由后端 canReview 决定。
+ * 4. 「复核」只给有复核权限（FaceMatch.Unwelcome.Review）的人，点了切到复核任务页签，能否判断仍由后端 canReview 决定；
+ *    没有复核权限的人只读：顶部与详情里都提示「看到本人请按店内流程通知店长，不要自行处置」。
  */
-export default function HitsView({ context, viewSwitch, onUnreadChanged }: HitsViewProps) {
+export default function HitsView({ context, onUnreadChanged }: HitsViewProps) {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const { storeOptions, storeOptionsFailed, goToReview, canViewTarget, config } = context
@@ -97,7 +98,7 @@ export default function HitsView({ context, viewSwitch, onUnreadChanged }: HitsV
         () => {
           setReadIds((current) => new Set(current).add(record.taskId))
           summary.reload()
-          onUnreadChanged()
+          onUnreadChanged?.()
         },
         () => undefined,
       )
@@ -111,7 +112,7 @@ export default function HitsView({ context, viewSwitch, onUnreadChanged }: HitsV
       await markAllFaceHitsRead()
       void message.success(t('faceMatch.hits.markAllDone'))
       reloadAll()
-      onUnreadChanged()
+      onUnreadChanged?.()
     } catch (error) {
       void message.error(describeFaceMatchError(t, error))
     } finally {
@@ -253,8 +254,10 @@ export default function HitsView({ context, viewSwitch, onUnreadChanged }: HitsV
 
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Alert type="info" showIcon message={t('faceMatch.hits.intro')} />
+      {/* 只有查看 / 通知权限、没有复核权限：只读提示常驻顶部。 */}
+      {!canReviewPermission ? <Alert type="warning" showIcon message={t('faceMatch.hits.readOnlyNotice')} /> : null}
       <Space wrap>
-        {viewSwitch}
         <Segmented<FaceHitStatus>
           value={filters.status}
           onChange={(status) => patchFilters({ status })}
@@ -323,6 +326,7 @@ export default function HitsView({ context, viewSwitch, onUnreadChanged }: HitsV
           result={hitToCaptureResult(target)}
           origin="hits"
           canViewTarget={canViewTarget}
+          canReview={canReviewPermission}
           onGoReview={
             goToReview
               ? () => {

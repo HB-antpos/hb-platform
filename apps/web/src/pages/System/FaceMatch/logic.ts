@@ -65,16 +65,19 @@ export function normalizeText(value: string | null | undefined): string | null {
 
 // ───────────── 页签可见性 ─────────────
 
-export type FaceMatchTabKey = 'profiles' | 'staff' | 'traffic' | 'unwelcome' | 'review' | 'results' | 'stats' | 'audit'
+export type FaceMatchTabKey = 'hits' | 'profiles' | 'staff' | 'unwelcome' | 'review' | 'results' | 'stats' | 'audit'
 
 /**
- * 按后端 /config 返回的权限标志决定页签（顺序即页面顺序）。
- * 名单条目：Manage 或 Approve；复核任务：Review；抓拍与比对：resultsView（FaceCapture.Images.View，排在复核任务之后）；误报统计：三个名单权限任一；审计：Manage。
+ * 按后端 /config 返回的权限标志决定页签（顺序即页面顺序）。客流统计已拆成独立页面 /pos-admin/store-traffic，本页不再有客流页签。
+ * 命中：hitsView（Images.View / Hits.View / Review / Notify 任一，排第一个）；门店档案：settingsManage（FaceMatch.Settings.Manage）；
+ * 员工与审计：manage（FaceMatch.Manage）；名单条目：Unwelcome.Manage 或 Approve；复核任务：Review；
+ * 抓拍与比对：resultsView（FaceCapture.Images.View，排在复核任务之后，只剩「全部抓拍」）；误报统计：三个名单权限任一。
  */
 export function getVisibleTabs(permissions: FaceMatchPermissionFlags): FaceMatchTabKey[] {
   const tabs: FaceMatchTabKey[] = []
-  if (permissions.manage) tabs.push('profiles', 'staff')
-  if (permissions.trafficView) tabs.push('traffic')
+  if (permissions.hitsView) tabs.push('hits')
+  if (permissions.settingsManage) tabs.push('profiles')
+  if (permissions.manage) tabs.push('staff')
   if (permissions.unwelcomeManage || permissions.unwelcomeApprove) tabs.push('unwelcome')
   if (permissions.unwelcomeReview) tabs.push('review')
   if (permissions.resultsView) tabs.push('results')

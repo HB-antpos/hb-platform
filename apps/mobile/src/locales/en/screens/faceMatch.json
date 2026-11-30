@@ -17,6 +17,7 @@
   "hub": {
     "title": "Face matching",
     "tabs": {
+      "hits": "Hits",
       "capture": "Captures",
       "list": "List",
       "settings": "Settings"
@@ -294,8 +295,7 @@
       "all": "All",
       "staff": "Staff",
       "newVisitor": "New visitor",
-      "repeatVisitor": "Repeat visitor",
-      "blacklist": "Unwelcome"
+      "repeatVisitor": "Repeat visitor"
     },
     "range": {
       "today": "Today",
@@ -350,7 +350,9 @@
         "imageGone": "The hit photo was deleted after its retention period and can no longer be reviewed.",
         "noPermission": "Your account doesn't have permission to review unwelcome list matches."
       },
-      "hitImage": "Hit photo"
+      "hitImage": "Hit photo",
+      "referenceImage": "List reference photo",
+      "readOnlyHint": "You can view this hit but you can't review it. If you see this person, tell the store manager following your store's procedure. Don't act on your own."
     },
     "timeline": {
       "created": "Review task created",

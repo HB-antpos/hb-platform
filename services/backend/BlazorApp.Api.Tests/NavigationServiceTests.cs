@@ -1641,14 +1641,18 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildAppMenu_仅凭客流统计查看权限可见客流统计入口()
+    public void BuildAppMenu_仅凭分店客流权限可见客流统计入口()
     {
-        var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Traffic.View)));
+        var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.StoreTraffic.View)));
 
         var item = Assert.Single(menu, entry => entry.RouteName == "traffic-stats");
         Assert.Equal("tabs.trafficStats", item.TitleKey);
         Assert.Equal("chart-line", item.Icon);
-        Assert.Equal(Permissions.FaceMatch.Traffic.View, item.Permission);
+        Assert.Equal(Permissions.StoreTraffic.View, item.Permission);
+        // 已下线的旧码不再点亮入口（迁移已停用、无人持有）。
+        Assert.DoesNotContain(
+            _service.BuildAppMenu(CreateUser(new Claim("permission", "FaceMatch.Traffic.View"))),
+            entry => entry.RouteName == "traffic-stats");
         // 独立入口：不顺带打开人脸比对合并入口；没有该权限则看不到客流统计。
         Assert.DoesNotContain(menu, entry => entry.RouteName == "face-hub");
         Assert.DoesNotContain(_service.BuildAppMenu(CreateUser()), entry => entry.RouteName == "traffic-stats");
@@ -2114,12 +2118,14 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceCapture.Images.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Hits.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Notify)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Manage)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Approve)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Review)]
-    [InlineData(Permissions.FaceMatch.Manage)]
+    [InlineData(Permissions.FaceMatch.Settings.Manage)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
-    public void BuildAppMenu_人脸比对合并入口_六个权限码任一就可见(string permission)
+    public void BuildAppMenu_人脸比对合并入口_任一相关权限码就可见(string permission)
     {
         var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", permission)));
 
@@ -2129,11 +2135,11 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildAppMenu_人脸比对合并入口_没有任何人脸权限不可见_客流统计权限不算()
+    public void BuildAppMenu_人脸比对合并入口_没有任何人脸权限不可见_客流与员工登记权限不算()
     {
         Assert.DoesNotContain(_service.BuildAppMenu(CreateUser()), entry => entry.RouteName == "face-hub");
-        // 客流统计权限（FaceMatch.Traffic.View）与 Users.View 都不在六个码里：不能顺带打开合并入口。
-        foreach (var other in new[] { Permissions.FaceMatch.Traffic.View, Permissions.Users.View })
+        // 分店客流、员工人脸登记（手机上没有对应界面）与 Users.View 都不能顺带打开合并入口。
+        foreach (var other in new[] { Permissions.StoreTraffic.View, Permissions.FaceMatch.Manage, Permissions.Users.View })
         {
             Assert.DoesNotContain(
                 _service.BuildAppMenu(CreateUser(new Claim("permission", other))),
@@ -2175,11 +2181,16 @@ public class NavigationServiceTests
         Assert.Contains(review, entry => entry.RouteName == "face-unwelcome");
         Assert.DoesNotContain(review, entry => entry.RouteName is "face-match-settings" or "face-capture-results");
 
-        // 设置权限：旧设置入口仍在。
+        // 设置权限：合并入口与旧设置入口都在。
+        var settings = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Settings.Manage)));
+        Assert.Contains(settings, entry => entry.RouteName == "face-hub");
+        Assert.Contains(settings, entry => entry.RouteName == "face-match-settings");
+        Assert.DoesNotContain(settings, entry => entry.RouteName is "face-unwelcome" or "face-capture-results");
+
+        // 员工登记权限：旧版 App 的设置页仍按它判断，旧设置入口保留；新版合并入口不再因它点亮。
         var manage = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Manage)));
-        Assert.Contains(manage, entry => entry.RouteName == "face-hub");
+        Assert.DoesNotContain(manage, entry => entry.RouteName == "face-hub");
         Assert.Contains(manage, entry => entry.RouteName == "face-match-settings");
-        Assert.DoesNotContain(manage, entry => entry.RouteName is "face-unwelcome" or "face-capture-results");
     }
 
     [Fact]
@@ -2213,7 +2224,7 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceMatch.Manage)]
-    [InlineData(Permissions.FaceMatch.Traffic.View)]
+    [InlineData(Permissions.StoreTraffic.View)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
     [InlineData(Permissions.FaceCapture.Images.View)]
     [InlineData(Permissions.Users.View)]
@@ -2261,6 +2272,7 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceMatch.Manage)]
+    [InlineData(Permissions.FaceMatch.Settings.Manage)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
     public void BuildAppMenu_人脸比对设置_仅凭档案管理或摄像机管理权限可见(string permission)
     {
@@ -2273,10 +2285,12 @@ public class NavigationServiceTests
     }
 
     [Theory]
-    [InlineData(Permissions.FaceMatch.Traffic.View)]
+    [InlineData(Permissions.StoreTraffic.View)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Manage)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Approve)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Review)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Hits.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Notify)]
     [InlineData(Permissions.FaceCapture.Images.View)]
     [InlineData(Permissions.Users.View)]
     public void BuildAppMenu_人脸比对设置_其他权限不可见(string permission)

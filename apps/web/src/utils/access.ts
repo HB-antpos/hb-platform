@@ -154,6 +154,7 @@ function createEmptyAccess(): AccessControl {
     canViewMyobPayslips: false,
     canViewAllMyobPayslips: false,
     canAccessFaceMatch: false,
+    canViewStoreTraffic: false,
     canManageSystemSettings: false,
     canManageScheduledTasks: false,
     canViewAppDownloads: false,
@@ -473,14 +474,19 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 工资单只认两个独立权限码（含薪资等敏感信息）：编辑工资 / 员工绑定 / 连接管理都不连带；Admin 角色放行。
   const canViewAllMyobPayslips = isAdmin || hasPermission(P.Myob.PayslipViewAllStores)
   const canViewMyobPayslips = canViewAllMyobPayslips || hasPermission(P.Myob.PayslipViewManagedStore)
-  // 人脸比对页任一 FaceMatch.* 权限即可进入；各页签（档案 / 统计 / 名单 / 复核）页内再按各自权限码显示。
+  // 人脸比对页任一 FaceMatch.* 权限即可进入；各页签（命中 / 档案 / 员工 / 名单 / 复核 / 审计）页内再按后端 config 的权限标志显示。
+  // 客流统计已拆成独立页面与独立权限码 StoreTraffic.View，不再是进入本页的理由。
   const canAccessFaceMatch =
     isAdmin ||
     hasPermission(P.FaceMatch.Manage) ||
-    hasPermission(P.FaceMatch.Traffic.View) ||
+    hasPermission(P.FaceMatch.Settings.Manage) ||
     hasPermission(P.FaceMatch.Unwelcome.Manage) ||
     hasPermission(P.FaceMatch.Unwelcome.Approve) ||
-    hasPermission(P.FaceMatch.Unwelcome.Review)
+    hasPermission(P.FaceMatch.Unwelcome.Review) ||
+    hasPermission(P.FaceMatch.Unwelcome.Hits.View) ||
+    hasPermission(P.FaceMatch.Unwelcome.Notify)
+  // 分店客流统计页：只有计数、没有照片，独立权限码（归「报表」），不连带任何人脸比对权限。
+  const canViewStoreTraffic = isAdmin || hasPermission(P.StoreTraffic.View)
   // 合并页只要能看其中一个来源即可进入，页内只显示有权限的来源。
   const canViewEmployeeOperationLogs = canViewOperationAudits || canViewLegacyEmployeeLogs
   const canManageScheduledTasks = isAdmin || hasPermission(P.System.ManageScheduledTasks)
@@ -652,6 +658,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canViewMyobPayslips,
     canViewAllMyobPayslips,
     canAccessFaceMatch,
+    canViewStoreTraffic,
     canManageScheduledTasks,
     canManageSystemSettings,
     canViewAppDownloads,

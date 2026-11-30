@@ -382,10 +382,13 @@ const backendNavigationEntryCases: Array<[string, string]> = [
   [P.Planogram.Edit, '/pos-admin/planograms'],
   [P.Planogram.Manage, '/pos-admin/planograms'],
   [P.FaceMatch.Manage, '/system/face-match'],
-  [P.FaceMatch.Traffic.View, '/system/face-match'],
+  [P.FaceMatch.Settings.Manage, '/system/face-match'],
   [P.FaceMatch.Unwelcome.Manage, '/system/face-match'],
   [P.FaceMatch.Unwelcome.Approve, '/system/face-match'],
   [P.FaceMatch.Unwelcome.Review, '/system/face-match'],
+  [P.FaceMatch.Unwelcome.Hits.View, '/system/face-match'],
+  [P.FaceMatch.Unwelcome.Notify, '/system/face-match'],
+  [P.StoreTraffic.View, '/pos-admin/store-traffic'],
 ]
 
 for (const [permission, expectedPath] of backendNavigationEntryCases) {

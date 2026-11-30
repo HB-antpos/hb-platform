@@ -184,8 +184,10 @@ export interface AccessControl {
   canViewMyobPayslips: boolean
   /** 工资单「全部分店」口径（只认 Myob.Payslip.ViewAllStores）：决定是否显示未归属入口、分店下拉是否不限分店。 */
   canViewAllMyobPayslips: boolean
-  /** 人脸比对页：FaceMatch.* 五个权限码任一（页签再按各自权限显示）。 */
+  /** 人脸比对页：FaceMatch.* 七个权限码任一（页签再按各自权限显示）。 */
   canAccessFaceMatch: boolean
+  /** 分店客流统计页（/pos-admin/store-traffic）：只认 StoreTraffic.View（只有计数，没有照片）。 */
+  canViewStoreTraffic: boolean
   canManageScheduledTasks: boolean
   canManageSystemSettings: boolean
   canViewAppDownloads: boolean

@@ -20,10 +20,12 @@ export interface FaceMatchTabContext {
   /** 切到「复核任务」页签（没有复核任务页签权限时为 undefined）。「抓拍与比对」的「去复核」只做切换，不深链到具体任务。 */
   goToReview?: () => void
   /**
-   * 能否查看名单目标图（条目参考照片）：等于有「复核任务」页签权限（FaceMatch.Unwelcome.Review）。
-   * 目标图走复核任务的参考照片接口，该接口只认复核权限；「抓拍与比对」只有看图权限时不读、也不显示目标图。
+   * 能否查看名单目标图（条目参考照片）：等于后端 referenceView（Hits.View / Review / Notify 任一）。
+   * 目标图走命中流的参考照片接口 results/hits/{taskId}/reference/{index}；只有看图权限（Images.View）时不读、也不显示目标图。
    */
   canViewTarget: boolean
+  /** 某条命中被标为已读后通知页面刷新「命中」页签上的红色数字（没有命中页签时为 undefined）。 */
+  onHitsUnreadChanged?: () => void
 }
 
 export const NUMERIC_STYLE = { fontVariantNumeric: 'tabular-nums' } as const

@@ -313,11 +313,11 @@ public sealed class FaceCameraPermissionRegistrationTests
     private readonly NavigationService _navigation = new();
 
     [Fact]
-    public void 权限常量与种子一致_归入系统管理_不挂任何角色模板()
+    public void 权限常量与种子一致_归入人脸比对_不挂任何角色模板()
     {
         Assert.Equal(Code, Permissions.FaceCapture.Cameras.Manage);
         var seed = Assert.Single(PermissionSeedData.AllPermissions, item => item.Code == Code);
-        Assert.Equal("系统管理", seed.Category);
+        Assert.Equal("人脸比对", seed.Category);   // 2026-11-30 人脸权限统一归「人脸比对」分类
         Assert.False(string.IsNullOrWhiteSpace(seed.Name));
         Assert.Contains("/system/face-cameras", seed.Description);
         // 只给管理员：Admin 角色靠角色放行，不写任何角色模板（含店长 / 经理）。

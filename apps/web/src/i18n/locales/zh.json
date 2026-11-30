@@ -129,6 +129,7 @@
     "advertisements": "广告管理",
     "cashRegisterUsers": "收银用户条码",
     "operationLogs": "员工操作日志",
+    "storeTraffic": "分店客流统计",
     "linklySettlements": "Linkly 结算记录",
     "linklySettlementDetail": "Linkly 结算详情",
     "dailyCloses": "日结记录",
@@ -217,7 +218,6 @@
       "confirmPush": "确认发送",
       "backToList": "返回列表",
       "saveContainer": "保存货柜",
-      "editContainer": "编辑货柜",
       "batchTranslate": "批量翻译",
       "batchEditEnglishName": "批量修改英文名称",
       "clearEnglishNames": "清除英文名称",
@@ -239,15 +239,12 @@
       "clearFilters": "清空",
       "applyColumnFilter": "应用",
       "resetColumnFilter": "重置",
-      "clearColumnFilters": "清空列过滤",
       "exportOptions": "导出选项",
       "exportFormat": "导出格式",
       "exportExcel": "导出 Excel",
       "exportPdf": "导出 PDF",
       "exportAllExcelWithImages": "全部导出（含图片）",
       "resetColumns": "重置列",
-      "selectExportColumns": "选择导出列",
-      "exportSelectedColumns": "按所选列导出",
       "selectAllExportColumns": "全选",
       "resetDefaultExportColumns": "恢复默认",
       "backfillLastPrices": "回填上次价格",
@@ -367,18 +364,13 @@
       "cancelled": "已取消"
     },
     "stats": {
-      "currentPageContainers": "当前页货柜数",
-      "currentPagePieces": "当前页总件数",
-      "currentPageAmount": "当前页总金额",
-      "currentPageVolume": "当前页总体积"
+      "currentPageAmount": "当前页总金额"
     },
     "validation": {
       "enterContainerNumber": "请输入货柜编号",
       "selectLoadingDate": "请选择装柜日期"
     },
     "placeholders": {
-      "searchItemNumber": "输入货号搜索",
-      "filterContainerNumber": "货柜编号过滤",
       "selectStatus": "选择状态",
       "filterItemNumber": "货号过滤",
       "filterBarcode": "条码过滤",
@@ -391,8 +383,6 @@
       "maxValue": "最大值"
     },
     "modals": {
-      "syncTitle": "从 HQ 同步货柜",
-      "syncContent": "将增量同步最近货柜主表和明细数据到本地数据库。确认执行？",
       "pushTitle": "发送到 HBSales",
       "pushContent": "确认将选中的 {{count}} 个货柜发送到 HBSales？",
       "deleteDetailsTitle": "删除货柜明细",
@@ -408,8 +398,6 @@
       "batchActionContent": "确认对 {{count}} 条明细执行该批量操作？",
       "batchActionAllHint": "当前未选择商品，确认后将按当前筛选范围执行全部匹配明细。",
       "batchEditEnglishNameTitle": "批量修改英文名称",
-      "clearEnglishNamesTitle": "清除英文名称",
-      "clearEnglishNamesContent": "确认清除当前目标 {{count}} 条明细对应商品的英文名称？此操作会影响同一商品在其它页面的英文名称显示。",
       "submitContainerTitle": "提交货柜",
       "submitContainerContent": "确认提交当前货柜全部 {{total}} 条明细？本次将创建 {{created}} 个新商品，并更新 {{updated}} 个已有商品价格。",
       "submitContainerScopeHint": "提交范围为当前货柜全部未删除明细，不受当前筛选或勾选影响；成功后货柜状态会改为已完成。",
@@ -469,14 +457,9 @@
       "productsDeactivated": "已下架 {{count}} 个商品",
       "missingContainerNumberForHqTranslation": "当前货柜缺少货柜编号，无法翻译 HQ 数据",
       "noNamesToTranslate": "没有可翻译的商品名称",
-      "namesTranslated": "已翻译 {{count}} 条商品名称",
       "namesTranslatedPending": "已生成 {{count}} 条英文名称，请点击“保存明细”提交",
-      "invalidTranslatedNamesSkipped": "有 {{count}} 条翻译结果仍包含中文，已跳过",
       "enterEnglishName": "请输入英文名称",
       "enterValidEnglishName": "请输入不含中文的英文名称",
-      "englishNamesUpdated": "已修改 {{count}} 条英文名称",
-      "englishNamesUpdateFailed": "批量修改英文名称失败",
-      "englishNamesCleared": "已清除 {{count}} 条英文名称",
       "englishNamesPending": "已添加 {{count}} 条英文名称修改，请点击“保存明细”提交",
       "englishNamesClearPending": "已添加 {{count}} 条清除英文名称操作，请点击“保存明细”提交",
       "englishNameContainsChinese": "英文名称不能包含中文",
@@ -501,7 +484,6 @@
       "detailNotFound": "货柜明细不存在或已被删除",
       "detailSaveContextMissing": "货柜明细保存上下文已失效",
       "productNameRequired": "商品名称不能为空",
-      "detailPricesSaved": "已保存 {{count}} 条明细价格",
       "noPendingDetails": "没有待保存的明细修改",
       "detailsSaved": "已保存 {{count}} 条明细",
       "detailFieldsNotSaved": "{{count}} 条明细有字段未保存：{{reasons}}",
@@ -525,7 +507,6 @@
       "hqTranslationResultSummary": "候选 {{candidates}} 条，已翻译 {{translated}} 条，跳过 {{skipped}} 条，失败 {{failed}} 条",
       "noEligibleNewProducts": "没有符合条件的新商品",
       "createProductsMissingRetailPrice": "请填写大于 0 的零售价后再创建新商品：{{items}}",
-      "newProductsCreated": "已创建 {{count}} 个新商品",
       "noExistingProductsToUpdate": "没有可更新的已存在商品",
       "noPurchasePriceDiff": "没有可更新的有效价格",
       "purchasePricesUpdated": "已更新 {{count}} 条商品价格",
@@ -569,14 +550,11 @@
       "newCreatedHint": "本柜新品，已由本货柜建档"
     },
     "filters": {
-      "allTags": "全部标签",
       "allCategories": "全部分类",
       "uncategorized": "未分类",
-      "missingOemPrice": "缺零售价",
-      "abnormalImportPrice": "进口价异常"
+      "missingOemPrice": "缺零售价"
     },
     "text": {
-      "showingRows": "显示 {{filtered}} / {{total}} 条",
       "loadedRows": "已加载 {{loaded}} / 共 {{total}} 条",
       "autoSavingFields": "正在保存 {{count}} 项",
       "autoSaveFailedFields": "{{count}} 项未保存",
@@ -585,9 +563,6 @@
       "pageRows": "当前页 {{loaded}} / 共 {{total}} 条",
       "paginationTotal": "共 {{total}} 条",
       "visibleRows": "当前可见 {{count}} 条",
-      "selectedFilters": "已选过滤",
-      "selectedFirst": "选中优先",
-      "allDisplayed": "全部显示",
       "hqTranslationSamples": "翻译样例",
       "warehouseInventoriesCreated": "仓库库存新增",
       "warehouseInventoriesUpdated": "仓库库存更新",

@@ -257,7 +257,7 @@ assertEqual(
   '拥有 StoreProducts.PriceUpdates 时应显示价格更新入口',
 )
 
-// 不受欢迎人员名单：三个名单权限任一可见；档案管理 / 摄像机管理 / 客流统计权限都不能打开它（名单页展示生物识别照片）。
+// 不受欢迎人员名单：三个名单权限任一可见；员工登记 / 门店档案 / 摄像机管理 / 客流统计权限都不能打开它（名单页展示生物识别照片）。
 for (const code of [P.FaceMatch.Unwelcome.Manage, P.FaceMatch.Unwelcome.Approve, P.FaceMatch.Unwelcome.Review]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-unwelcome')?.visible,
@@ -270,35 +270,47 @@ for (const code of [P.FaceMatch.Unwelcome.Manage, P.FaceMatch.Unwelcome.Approve,
     `仅有 ${code} 时不应显示人脸比对设置入口`,
   )
 }
-for (const code of [P.FaceMatch.Manage, P.FaceMatch.Traffic.View, P.FaceCapture.CamerasManage, P.FaceCapture.ImagesView]) {
+for (const code of [
+  P.FaceMatch.Manage,
+  P.FaceMatch.Settings.Manage,
+  P.FaceMatch.Unwelcome.Hits.View,
+  P.FaceMatch.Unwelcome.Notify,
+  P.StoreTraffic.View,
+  P.FaceCapture.CamerasManage,
+  P.FaceCapture.ImagesView,
+]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-unwelcome')?.visible,
     false,
     `仅有 ${code} 时不应显示不受欢迎人员名单入口`,
   )
 }
-// 人脸比对设置：档案管理或摄像机管理任一可见，名单与客流统计权限不能打开它。
-for (const code of [P.FaceMatch.Manage, P.FaceCapture.CamerasManage]) {
+// 人脸比对设置（旧入口）：员工登记、门店档案或摄像机管理任一可见，名单与客流统计权限不能打开它。
+for (const code of [P.FaceMatch.Manage, P.FaceMatch.Settings.Manage, P.FaceCapture.CamerasManage]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
     true,
     `拥有 ${code} 时应显示人脸比对设置入口`,
   )
 }
-assertEqual(
-  buildPreview([P.FaceMatch.Traffic.View]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
-  false,
-  '仅有客流统计权限时不应显示人脸比对设置入口',
-)
+for (const code of [P.StoreTraffic.View, P.FaceMatch.Unwelcome.Hits.View, P.FaceMatch.Unwelcome.Notify]) {
+  assertEqual(
+    buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
+    false,
+    `仅有 ${code} 时不应显示人脸比对设置入口`,
+  )
+}
 
-// 人脸比对合并入口 face-hub：六个权限码任一即可见；客流统计权限（FaceMatch.Traffic.View）与无权限都不可见；
-// 旧三项（face-unwelcome / face-match-settings / face-capture-results）保持原权限口径不变（旧版 App 兼容）。
+// 人脸比对合并入口 face-hub：与后端 FullAppMenu 一致的八个权限码任一即可见；
+// FaceMatch.Manage（员工登记只在 Web 上有页签）、客流统计权限与无权限都不可见；旧三项保持兼容口径。
 const faceHubCodes = [
   P.FaceCapture.ImagesView,
+  P.FaceMatch.Unwelcome.Hits.View,
+  P.FaceMatch.Unwelcome.Notify,
   P.FaceMatch.Unwelcome.Manage,
   P.FaceMatch.Unwelcome.Approve,
   P.FaceMatch.Unwelcome.Review,
-  P.FaceMatch.Manage,
+  P.FaceMatch.Settings.Manage,
   P.FaceCapture.CamerasManage,
 ]
 for (const code of faceHubCodes) {
@@ -306,6 +318,24 @@ for (const code of faceHubCodes) {
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-hub')?.visible,
     true,
     `拥有 ${code} 时应显示人脸比对合并入口`,
+  )
+}
+// 分店客流（traffic-stats）：只认 StoreTraffic.View，已下线的 FaceMatch.Traffic.View 与人脸权限都不能打开它。
+assertEqual(
+  buildPreview([P.StoreTraffic.View]).allRoutes.find((route) => route.routeName === 'traffic-stats')?.visible,
+  true,
+  '拥有 StoreTraffic.View 时应显示分店客流入口',
+)
+assertArrayEqual(
+  [...(completePreview.allRoutes.find((route) => route.routeName === 'traffic-stats')?.permissionCodes ?? [])],
+  [P.StoreTraffic.View],
+  '分店客流入口只声明 StoreTraffic.View',
+)
+for (const code of ['FaceMatch.Traffic.View', P.FaceMatch.Manage, P.FaceCapture.ImagesView]) {
+  assertEqual(
+    buildPreview([code]).allRoutes.find((route) => route.routeName === 'traffic-stats')?.visible,
+    false,
+    `仅有 ${code} 时不应显示分店客流入口`,
   )
 }
 // 员工管理（users）认 Users.ViewStoreStaff，用户管理（user-admin）认 Users.View：
@@ -317,7 +347,7 @@ assertEqual(routeVisible([P.Users.ViewStoreStaff], 'user-admin'), false, '仅有
 assertEqual(routeVisible([P.Users.View], 'users'), true, 'Users.View 通过别名包含 ViewStoreStaff，应显示员工管理')
 assertEqual(routeVisible([P.Users.View], 'user-admin'), true, 'Users.View 应显示用户管理')
 
-for (const codes of [[], [P.FaceMatch.Traffic.View], [P.Users.View]]) {
+for (const codes of [[], [P.StoreTraffic.View], ['FaceMatch.Traffic.View'], [P.FaceMatch.Manage], [P.Users.View]]) {
   assertEqual(
     buildPreview(codes).allRoutes.find((route) => route.routeName === 'face-hub')?.visible,
     false,
@@ -327,7 +357,7 @@ for (const codes of [[], [P.FaceMatch.Traffic.View], [P.Users.View]]) {
 assertArrayEqual(
   [...(completePreview.allRoutes.find((route) => route.routeName === 'face-hub')?.permissionCodes ?? [])].sort(),
   [...faceHubCodes].sort(),
-  '人脸比对合并入口应声明与后端 FullAppMenu 完全一致的六个权限码',
+  '人脸比对合并入口应声明与后端 FullAppMenu 完全一致的八个权限码',
 )
 assertEqual(
   buildPreview([P.FaceCapture.ImagesView]).allRoutes.find((route) => route.routeName === 'face-capture-results')?.visible,

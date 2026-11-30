@@ -110,16 +110,23 @@ for (const name of ['ReviewTaskModal.tsx', 'PhotoPicker.tsx', 'ResultDetailDrawe
 }
 assert(!/useState<[^>]*Blob/.test(f('ReviewTaskModal.tsx')), '复核弹框 state 里不保存 Blob')
 
-// 读取：只经服务层专用函数；命中抓拍图只有复核弹框读，名单参考照片只有复核弹框与抓拍详情抽屉（名单目标图，见下方）读；其它文件都不直接读图
+// 读取：只经服务层专用函数；命中抓拍图与复核任务参考照片只有复核弹框读；抓拍详情抽屉的名单目标图走命中流的参考照片接口（见下方）；其它文件都不直接读图
 assert(service.includes('export async function fetchUnwelcomeTaskImage(') && service.includes('export async function fetchUnwelcomeReferenceImage('), '服务层提供按需读取单张图片的函数')
 assert(service.includes("credentials: 'include'") && service.includes('...NO_STORE'), '读取图片带登录 Cookie 且 no-store')
 assert(/\/unwelcome\/tasks\/\$\{taskId\}\/image/.test(service) && /\/unwelcome\/tasks\/\$\{taskId\}\/reference\/\$\{index\}/.test(service), '图片只走两个专用内容接口')
 for (const [name, text] of Object.entries(files)) {
   if (name === 'ReviewTaskModal.tsx') continue
   assert(!text.includes('fetchUnwelcomeTaskImage'), `${name} 不得直接读取命中抓拍图（只能由复核弹框按需读取）`)
-  if (name === 'ResultDetailDrawer.tsx') continue
-  assert(!text.includes('fetchUnwelcomeReferenceImage'), `${name} 不得直接读取名单参考照片（只能由复核弹框与抓拍详情抽屉按需读取）`)
+  assert(!text.includes('fetchUnwelcomeReferenceImage'), `${name} 不得直接读取复核任务的参考照片（只能由复核弹框按需读取，该接口只认复核权限）`)
 }
+for (const [name, text] of Object.entries(files)) {
+  if (name !== 'ResultDetailDrawer.tsx') assert(!text.includes('fetchFaceHitReferenceImage'), `${name} 不得直接读取命中的名单参考照片（只能由详情抽屉的目标图按需读取）`)
+}
+assert(
+  /\/results\/hits\/\$\{taskId\}\/reference\/\$\{index\}/.test(service) &&
+    /export async function fetchFaceHitReferenceImage[\s\S]*?IMAGE_PATH_TASK_ID\.test\(taskId\)[\s\S]*?MAX_REFERENCE_INDEX/.test(service),
+  '命中的名单参考照片走 results/hits/{taskId}/reference/{index}，编号与下标先校验',
+)
 assert(f('ReviewTaskModal.tsx').includes('fetchUnwelcomeTaskImage(') && f('ReviewTaskModal.tsx').includes('fetchUnwelcomeReferenceImage('), '复核弹框读取抓拍与参考照片')
 
 // 生命周期：objectURL 只由登记表创建；关闭 / 切换 / 卸载都要撤销并清空
@@ -196,13 +203,13 @@ assert(
   /\{hit \? \(\s*<HitSections /.test(f('ResultDetailDrawer.tsx')) && (f('ResultDetailDrawer.tsx').match(/<HitSections\b/g) ?? []).length === 1,
   '只有这条抓拍有命中时才挂载读取详情的 HitSections',
 )
-// 名单目标图：只在有复核权限（canViewTarget）且详情给出张数大于 0 时才挂载并读取；读取复用复核任务的参考照片接口；objectURL 随组件卸载撤销。
+// 名单目标图：只在有参考照片权限（canViewTarget = referenceView）且详情给出张数大于 0 时才挂载并读取；读取走命中流的参考照片接口；objectURL 随组件卸载撤销。
 {
   const drawer = f('ResultDetailDrawer.tsx')
   assert(drawer.includes('canViewTarget: boolean') && drawer.includes('resolveTargetAreaView({ canViewTarget'), '目标图是否显示由 canViewTarget 与详情张数共同决定')
   assert((drawer.match(/<TargetPhotoBlock\b/g) ?? []).length === 1 && /targetView === 'photos' \? \(\s*<TargetPhotoBlock /.test(drawer), '只有判定为「有目标图」时才挂载目标图组件')
-  assert((drawer.match(/fetchUnwelcomeReferenceImage\(/g) ?? []).length === 1, '抽屉只在目标图组件里读取参考照片')
-  assert(/function TargetPhotoBlock[\s\S]*fetchUnwelcomeReferenceImage\(taskId, referenceIndex, signal\)/.test(drawer), '目标图读取的是这条命中的任务编号 + 下标')
+  assert((drawer.match(/fetchFaceHitReferenceImage\(/g) ?? []).length === 1, '抽屉只在目标图组件里读取参考照片')
+  assert(/function TargetPhotoBlock[\s\S]*fetchFaceHitReferenceImage\(taskId, referenceIndex, signal\)/.test(drawer), '目标图读取的是这条命中的任务编号 + 下标')
   assert(
     /useEffect\(\(\) => \{[\s\S]*createReferenceImageSession\([\s\S]*void session\.start\(\)[\s\S]*session\.dispose\(\)[\s\S]*\}, \[taskId, count\]\)/.test(drawer),
     '目标图组件卸载 / 切换抓拍时 effect 清理函数必须 dispose 会话（撤销 objectURL、中止在途请求）',
@@ -214,11 +221,30 @@ assert(
     files['imageLogic.ts'].includes('export function createReferenceImageSession(') && files['imageLogic.ts'].includes('if (options.fetchCapture) await load(CAPTURE_SLOT, options.fetchCapture)'),
     '目标图会话复用复核会话（不带现场抓拍），不复制生命周期代码',
   )
-  assert(f('ResultsTab.tsx').includes('canViewTarget={canViewTarget}') && f('index.tsx').includes('canViewTarget: hasReviewTab'), '目标图权限 = 复核页签权限，由页面经 ResultsTab 传给抽屉')
+  assert(
+    f('ResultsTab.tsx').includes('canViewTarget={canViewTarget}') &&
+      f('HitsView.tsx').includes('canViewTarget={canViewTarget}') &&
+      f('index.tsx').includes('const canViewTarget = config?.permissions.referenceView === true'),
+    '目标图权限 = 后端 referenceView，由页面经两个页签传给抽屉',
+  )
 }
-// 名单命中视图：未读红数来自 summary.unread（本人未读命中通知）；「全部标为已读」必须带 type 只标命中通知；「复核」按复核权限显示。
-assert(f('ResultsTab.tsx').includes('getFaceHitSummary({}, signal)') && f('ResultsTab.tsx').includes('unreadSummary.data?.unread'), '分段上的红色数字是本人未读命中通知数')
-assert(f('ResultsTab.tsx').includes('<Segmented') && f('ResultsTab.tsx').includes('<HitsView '), '顶部分段切换全部抓拍 / 名单命中')
+// 「命中」页签：未读红数来自 summary.unread（本人未读命中通知）并挂在页签上；「全部标为已读」必须带 type 只标命中通知；「复核」按复核权限显示。
+assert(f('index.tsx').includes('getFaceHitSummary({}, signal)') && f('index.tsx').includes('unreadSummary.data?.unread'), '「命中」页签上的红色数字是本人未读命中通知数')
+assert(f('index.tsx').includes("case 'hits':") && f('index.tsx').includes('<HitsView context={tabContext}'), '命中流是独立的「命中」页签')
+assert(!f('ResultsTab.tsx').includes('<HitsView') && !f('ResultsTab.tsx').includes('<Segmented'), '抓拍与比对页签不再重复放命中流')
+assert(f('logic.ts').includes("if (permissions.hitsView) tabs.push('hits')"), '命中页签按后端 hitsView 显示')
+assert(f('logic.ts').includes("if (permissions.settingsManage) tabs.push('profiles')"), '门店档案按 settingsManage 显示')
+// 只有查看权限（没有复核权限）：页签顶部与详情里都只读提示，详情不放「去复核」
+assert(f('HitsView.tsx').includes("!canReviewPermission ? <Alert type=\"warning\" showIcon message={t('faceMatch.hits.readOnlyNotice')} />"), '没有复核权限时命中页签顶部提示只读')
+assert(f('HitsView.tsx').includes('canReview={canReviewPermission}'), '命中页签把复核权限传给详情抽屉')
+assert(
+  f('ResultDetailDrawer.tsx').includes('const readOnly = canReview === false') &&
+    f('ResultDetailDrawer.tsx').includes('hit !== null && !readOnly ?') &&
+    f('ResultDetailDrawer.tsx').includes("{readOnly ? <Alert type=\"info\" showIcon message={t('faceMatch.hits.readOnlyNotice')} /> : null}"),
+  '没有复核权限时详情只读：不放「去复核」并显示提示',
+)
+// 客流统计已拆成独立页面：本页不再渲染客流页签
+assert(!f('index.tsx').includes('TrafficTab') && !f('logic.ts').includes("'traffic'"), '人脸比对页不再有客流统计页签')
 assert(/markAllFaceHitsRead[\s\S]*?params: \{ type: FACE_HIT_NOTIFICATION_TYPE \}/.test(service) && service.includes("FACE_HIT_NOTIFICATION_TYPE = 'face.unwelcome-hit'"), '全部已读只标命中通知类型')
 assert(f('HitsView.tsx').includes('<Popconfirm') && f('HitsView.tsx').includes('markAllFaceHitsRead()'), '全部标为已读要二次确认')
 assert(f('HitsView.tsx').includes('canReviewPermission && goToReview') && f('HitsView.tsx').includes('config.permissions.unwelcomeReview'), '「复核」只给有复核权限的人')
