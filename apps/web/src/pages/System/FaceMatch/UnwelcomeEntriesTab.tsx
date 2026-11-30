@@ -1,4 +1,4 @@
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { PictureOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Alert, Button, Modal, Select, Space, Tag, Tooltip, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useMemo, useState } from 'react'
@@ -20,11 +20,13 @@ import {
   ENTRY_STATUS_LABEL_KEYS,
   INCIDENT_CATEGORY_LABEL_KEYS,
   PAGE_SIZE,
+  canViewEntryPhotos,
   canWithdrawEntry,
   describeFaceMatchError,
   formatApprovalProgress,
 } from './logic'
 import { NUMERIC_STYLE, Pager, StoreSelect, type FaceMatchTabContext } from './shared'
+import EntryPhotosModal from './EntryPhotosModal'
 import ReasonModal from './ReasonModal'
 import UnwelcomeEntryModal from './UnwelcomeEntryModal'
 import { useRemote } from './useRemote'
@@ -33,7 +35,7 @@ type EntryAction = { kind: 'withdraw' | 'dispute'; entry: FaceUnwelcomeEntry } |
 
 /**
  * 不受欢迎人员名单条目页签（Manage / Approve）：条目表、提交、批准（两人）、撤回、申诉备注、到期提醒。
- * 条目里没有姓名与事件细节，也不展示照片（照片只在复核页并排查看）。
+ * 条目里没有姓名与事件细节；列表里不自动加载任何照片，只有「查看照片（N 张）」按钮，点了才挂载弹框按需逐张读取（每次读取服务端写审计）。
  */
 export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTabContext }) {
   const { t } = useTranslation()
@@ -46,6 +48,8 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
   const [createOpen, setCreateOpen] = useState(false)
   const [action, setAction] = useState<EntryAction>(null)
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
+  // 正在看照片的条目：只在点「查看照片」后才有值，弹框随之挂载；关闭即卸载（会话 dispose、撤销 objectURL）。
+  const [photoEntry, setPhotoEntry] = useState<FaceUnwelcomeEntry | null>(null)
 
   const loader = useMemo(
     () => (signal: AbortSignal) => getUnwelcomeEntries({ status, storeCode: storeCode ?? undefined, page, pageSize: PAGE_SIZE }, signal),
@@ -167,6 +171,20 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
         render: (value: string | null) => (value ? <Tooltip title={value} placement="topLeft"><span>{value}</span></Tooltip> : '-'),
       },
       {
+        // 参考照片：批准人批准前最需要看，放在操作列前面；用链接按钮，不比「批准」更突出。待批准 / 生效中且有照片才显示。
+        title: t('faceMatch.unwelcome.columns.photos'),
+        key: 'photos',
+        width: 150,
+        render: (_: unknown, record) =>
+          canViewEntryPhotos(record) ? (
+            <Button type="link" size="small" icon={<PictureOutlined />} style={{ paddingInline: 0 }} onClick={() => setPhotoEntry(record)}>
+              {t('faceMatch.unwelcome.photos.view', { n: record.photoCount })}
+            </Button>
+          ) : (
+            <Typography.Text type="secondary">-</Typography.Text>
+          ),
+      },
+      {
         title: t('faceMatch.common.actions'),
         key: 'actions',
         width: 260,
@@ -250,11 +268,12 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
         dataSource={entries.data?.items ?? []}
         columns={columns}
         pagination={false}
-        scroll={{ x: 1500 }}
+        scroll={{ x: 1650 }}
         locale={{ emptyText: t('faceMatch.unwelcome.empty') }}
       />
       <Pager page={page} hasMore={entries.data?.hasMore === true} loading={entries.loading} onChange={setPage} />
 
+      {photoEntry ? <EntryPhotosModal key={photoEntry.entryId} entry={photoEntry} onClose={() => setPhotoEntry(null)} /> : null}
       {createOpen ? <UnwelcomeEntryModal context={context} onCreated={entries.reload} onClose={() => setCreateOpen(false)} /> : null}
       {action?.kind === 'withdraw' ? (
         <ReasonModal

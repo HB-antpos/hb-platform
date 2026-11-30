@@ -4,6 +4,8 @@ import { RequestError } from '../../../utils/request'
 import type { ObjectUrlApi } from '../FaceCameras/imageLogic'
 import {
   CAPTURE_SLOT,
+  ENTRY_PHOTO_ERROR_KEYS,
+  isRetryableImageFailure,
   createHitImageSession,
   createHitThumbnailSession,
   decodeThumbnailBase64,
@@ -250,6 +252,63 @@ assert.equal(isSharedImageFailure('failed'), false)
   assert.deepEqual(last.get(referenceSlot(2)), { status: 'error', kind: 'forbidden' })
   assert.equal(fake.created.length, 0)
   session.dispose()
+}
+
+// ───────── 名单条目「查看照片」：读取失败可重试，已清理（410）/ 无权限不重试；重试不影响已缓存的张 ─────────
+{
+  const fake = createFakeUrlApi()
+  const order: string[] = []
+  // 每张照片下一次读取的结果，按下标排队
+  const plan = new Map<number, Array<'ok' | 'fail' | 'gone'>>([
+    [0, ['ok']],
+    [1, ['fail', 'ok']],
+    [2, ['gone']],
+  ])
+  let last: ReviewImageStates = new Map()
+  const session = createReferenceImageSession({
+    referenceCount: 3,
+    fetchReference: async (index) => {
+      order.push(`photo-${index}`)
+      const next = plan.get(index)?.shift()
+      if (next === 'fail') throw failure(502, 'FACE_MATCH_STORE_TIMEOUT')
+      if (next === 'gone') throw failure(410, 'FACE_MATCH_IMAGE_GONE')
+      return blob(30 + index)
+    },
+    onChange: (states) => {
+      last = states
+    },
+    urlApi: fake.api,
+  })
+  await session.start()
+  await session.retryReference(0)
+  assert.deepEqual(order, ['photo-0'], '已加载的张点重试也不重复请求')
+
+  await session.loadReference(1)
+  assert.deepEqual(last.get(referenceSlot(1)), { status: 'error', kind: 'failed' })
+  await session.loadReference(1)
+  assert.equal(order.length, 2, '失败后切回来不会自动重拉（只有点重试才拉）')
+  await session.retryReference(1)
+  assert.deepEqual(order, ['photo-0', 'photo-1', 'photo-1'], '读取失败可重试一次')
+  assert.equal(last.get(referenceSlot(1))?.status, 'loaded')
+  assert.equal(last.get(referenceSlot(0))?.status, 'loaded', '重试不影响已缓存的第 1 张')
+
+  await session.loadReference(2)
+  assert.deepEqual(last.get(referenceSlot(2)), { status: 'error', kind: 'gone' }, '410 = 照片已清理')
+  await session.retryReference(2)
+  await session.retryReference(5)
+  await session.retryReference(-1)
+  assert.equal(order.length, 4, '已清理 / 越界的不重试')
+
+  session.dispose()
+  assert.equal(fake.live.size, 0, '关闭弹框撤销全部照片 objectURL')
+  await session.retryReference(1)
+  assert.equal(order.length, 4, 'dispose 后重试不发请求')
+}
+assert.equal(ENTRY_PHOTO_ERROR_KEYS.gone, 'faceMatch.unwelcome.photos.gone')
+assert.equal(ENTRY_PHOTO_ERROR_KEYS.failed, 'faceMatch.unwelcome.photos.failed')
+assert.equal(isRetryableImageFailure('failed'), true)
+for (const kind of ['notConfigured', 'forbidden', 'unauthorized', 'gone', 'missing'] as const) {
+  assert.equal(isRetryableImageFailure(kind), false, `${kind} 不提供重试`)
 }
 
 // ───────── 没有参考照片：只取抓拍 ─────────

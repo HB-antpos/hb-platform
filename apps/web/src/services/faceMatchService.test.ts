@@ -13,6 +13,7 @@ import {
   createFaceEnrollment,
   createUnwelcomeEntry,
   fetchFaceCaptureResultImage,
+  fetchFaceEntryPhoto,
   fetchFaceHitDetail,
   fetchFaceHitImage,
   fetchFaceHitReferenceImage,
@@ -652,6 +653,36 @@ try {
     await assert.rejects(() => fetchUnwelcomeReferenceImage('T1', badIndex), (error: unknown) => error instanceof RequestError && error.status === 404)
   }
   assert.equal(calls.length, before, '非法编号 / 序号不应发出任何请求')
+
+  // ───────── 名单条目参考照片：按条目编号 + 下标读取，no-store、带登录 Cookie、透传中止信号 ─────────
+  const entryPhotoController = new AbortController()
+  responseFactory = () => new Response(imageBytes, { status: 200, headers: { 'content-type': 'image/jpeg' } })
+  const entryPhoto = await fetchFaceEntryPhoto('E1-abc', 1, entryPhotoController.signal)
+  assert.equal(entryPhoto.size, imageBytes.length)
+  assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries/E1-abc/photos/1')
+  assert.equal(lastCall().init?.method, 'GET')
+  assert.equal(lastCall().init?.cache, 'no-store')
+  assert.equal(lastCall().init?.credentials, 'include')
+  assert.equal(lastCall().init?.signal, entryPhotoController.signal)
+  // 已到期 / 已撤回：410 + IMAGE_GONE，状态码与错误码原样保留（页面据此显示「照片已清理」）
+  responseFactory = () => json({ success: false, message: 'gone', errorCode: 'FACE_MATCH_IMAGE_GONE' }, 410)
+  await assert.rejects(
+    () => fetchFaceEntryPhoto('E1', 0),
+    (error: unknown) =>
+      error instanceof RequestError && error.status === 410 && (error.payload as { errorCode?: string }).errorCode === 'FACE_MATCH_IMAGE_GONE',
+  )
+  // 不是图片的成功响应不当图片
+  responseFactory = () => new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } })
+  await assert.rejects(() => fetchFaceEntryPhoto('E1', 0), (error: unknown) => error instanceof RequestError && error.status === 502)
+  // 编号 / 下标不合法：不发请求
+  const beforeEntryPhoto = calls.length
+  for (const badId of ['../x', 'a/b', '', 'a b', 'x'.repeat(65)]) {
+    await assert.rejects(() => fetchFaceEntryPhoto(badId, 0), (error: unknown) => error instanceof RequestError && error.status === 404)
+  }
+  for (const badIndex of [-1, 1.5, 10, Number.NaN]) {
+    await assert.rejects(() => fetchFaceEntryPhoto('E1', badIndex), (error: unknown) => error instanceof RequestError && error.status === 404)
+  }
+  assert.equal(calls.length, beforeEntryPhoto, '非法条目编号 / 下标不应发出任何请求')
 
   // ───────── 抓拍与比对结果：列表 ─────────
   const hitPayload = {

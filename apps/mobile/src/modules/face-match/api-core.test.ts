@@ -150,6 +150,31 @@ async function run() {
     }
   }
 
+  // 名单条目参考照片：GET /unwelcome/entries/{entryId}/photos/{index}，同样取字节 → data URI、no-store、不进中心日志、不带查询串
+  {
+    const entryId = "3f2b9c1a-7d4e-4a10-9b8c-1234567890ab";
+    const { http, calls } = fakeHttp(() => JPEG.buffer.slice(0));
+    const api = createFaceMatchApi(http);
+    const uri = await api.fetchEntryPhoto(entryId, 4);
+    assert.equal(uri, `data:image/jpeg;base64,${fromByteArray(JPEG)}`);
+    assert.equal(calls[0].method, "get");
+    assert.equal(calls[0].url, `/react/v1/face-match/unwelcome/entries/${entryId}/photos/4`);
+    assert.equal(calls[0].config?.responseType, "arraybuffer");
+    assert.equal(calls[0].config?.params, undefined, "图片地址不带查询参数");
+    assert.equal(calls[0].config?.timeout, IMAGE_TIMEOUT_MS);
+    const headers = calls[0].config?.headers as Record<string, string>;
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.equal(headers["X-Skip-Center-Log"], "1", "条目照片请求不进中心日志上报");
+    assert.equal(headers.Accept, "image/jpeg, image/png");
+    const signal = new AbortController().signal;
+    await api.fetchEntryPhoto(entryId, 0, signal);
+    assert.equal(calls[1].config?.signal, signal, "关闭弹框时能中止请求");
+    for (const [bad, index] of [["../../etc", 0], ["a/b", 0], ["", 0], ["x".repeat(65), 0], ["e1?x=1", 0], [entryId, -1], [entryId, 10], [entryId, 1.5], [entryId, Number.NaN]] as const) {
+      await assert.rejects(() => api.fetchEntryPhoto(bad, index), (error) => classifyReviewImageError(error) === "gone", `${bad} ${index}`);
+    }
+    assert.equal(calls.length, 2, "校验失败不会向服务端发任何请求");
+  }
+
   // 返回的不是图片字节：当作失败，不当图片显示
   {
     const { http } = fakeHttp(() => new TextEncoder().encode('{"success":true}').buffer);

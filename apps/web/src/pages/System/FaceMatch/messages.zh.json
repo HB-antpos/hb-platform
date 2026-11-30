@@ -364,7 +364,8 @@
         "approvals": "批准进度",
         "expiresAt": "到期日",
         "submitted": "提交人",
-        "disputeNote": "申诉备注"
+        "disputeNote": "申诉备注",
+        "photos": "参考照片"
       },
       "form": {
         "title": "提交不受欢迎人员名单条目",
@@ -405,7 +406,18 @@
         "done": "备注已保存"
       },
       "cleanupPending": "清理中",
-      "cleanupPendingTip": "条目已失效，但腾讯云侧人员或参考照片还没有删除干净，系统会继续清理。"
+      "cleanupPendingTip": "条目已失效，但腾讯云侧人员或参考照片还没有删除干净，系统会继续清理。",
+      "photos": {
+        "view": "查看照片（{{n}} 张）",
+        "title": "条目参考照片",
+        "loading": "正在加载照片…",
+        "prev": "上一张",
+        "next": "下一张",
+        "position": "{{index}} / {{total}}",
+        "gone": "照片已清理",
+        "failed": "照片加载失败",
+        "sensitiveNotice": "敏感生物识别信息，每次查看都会记录审计"
+      }
     },
     "review": {
       "intro": "复核任务来自摄像机抓拍与名单的疑似匹配。请核对现场抓拍和参考照片后判断：判断“不是同一个人”，任务即驳回；判断“是同一个人”，任务确认。系统不会自动拒绝服务或通知警方。",

@@ -853,6 +853,19 @@ export async function fetchUnwelcomeReferenceImage(taskId: string, index: number
   return fetchImageBlob(`${API_BASE}/unwelcome/tasks/${taskId}/reference/${index}`, signal)
 }
 
+/**
+ * 名单条目的参考照片：GET /unwelcome/entries/{entryId}/photos/{index}（index 从 0 起，张数见条目的 photoCount）。
+ * 权限同「名单条目」列表（Unwelcome.Manage / Approve 任一），服务端每次读取写审计 unwelcome.entry.view-photo；
+ * 已到期 / 已撤回的条目返回 410 FACE_MATCH_IMAGE_GONE。只由「查看照片」弹框在切到某张时按需调用，不预取；
+ * 编号与下标发请求前先校验，非法值不发请求。
+ */
+export async function fetchFaceEntryPhoto(entryId: string, index: number, signal?: AbortSignal): Promise<Blob> {
+  if (!IMAGE_PATH_TASK_ID.test(entryId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+    throw invalidImageTarget()
+  }
+  return fetchImageBlob(`${API_BASE}/unwelcome/entries/${entryId}/photos/${index}`, signal)
+}
+
 // ───────────── 抓拍与比对结果 ─────────────
 
 /** 后端单页上限 50。 */

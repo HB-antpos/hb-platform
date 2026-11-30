@@ -1,4 +1,6 @@
-// 名单条目列表与复核任务列表的纯逻辑：状态筛选、查询参数、分页合并、行内操作可用性。
+// 名单条目列表与复核任务列表的纯逻辑：状态筛选、查询参数、分页合并、行内操作可用性、条目「查看照片」的按需加载会话。
+import { classifyReviewImageError, isSharedImageFailure, type ReviewImageErrorKind } from "./errors";
+import type { ReviewImageState } from "./image-session";
 import {
   CATEGORY_ORGANISED_THEFT,
   CATEGORY_OTHER,
@@ -93,6 +95,111 @@ export function resolveEntryActions(
 /** 是否需要多位批准人（用于批准确认框的提示）。 */
 export function needsMultipleApprovals(entry: Pick<FaceUnwelcomeEntry, "approvalsNeeded">): boolean {
   return entry.approvalsNeeded > 1;
+}
+
+// ───────────── 条目参考照片（「查看照片」弹框） ─────────────
+
+/**
+ * 条目卡片上是否显示「查看照片」：有照片，且条目处于待批准 / 生效中。
+ * 已到期 / 已撤回的条目照片已清理或即将清理（服务端返回 410），不给入口。
+ * 能看到条目列表的人就有权限看照片（服务端同样按 Manage / Approve 任一放行），不需要额外的权限标志。
+ */
+export function canViewEntryPhotos(entry: Pick<FaceUnwelcomeEntry, "status" | "photoCount">): boolean {
+  const count = Number.isFinite(entry.photoCount) ? entry.photoCount : 0;
+  return count > 0 && (entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE);
+}
+
+export type EntryPhotoStates = ReadonlyMap<number, ReviewImageState>;
+
+/** 照片失败时显示的文案键：410 / 已清理 →「照片已清理」（不可重试），其余一律「照片加载失败」（可重试）。 */
+export function entryPhotoErrorKey(kind: ReviewImageErrorKind): string {
+  return kind === "gone" ? "unwelcome.photos.gone" : "unwelcome.photos.failed";
+}
+
+export function canRetryEntryPhoto(kind: ReviewImageErrorKind): boolean {
+  return kind !== "gone";
+}
+
+export interface EntryPhotoSession {
+  /** 切到第 index 张时调用：没请求过才请求；加载中 / 已加载 / 已失败的都不重复请求（失败要用户点重试）。 */
+  load: (index: number) => Promise<void>;
+  /** 用户点「重试」：「照片已清理」不重试；其余失败（或字节解码失败）重新请求这一张。 */
+  retry: (index: number) => Promise<void>;
+  /** 关闭 / 卸载 / 离开前台：中止在途请求、清空全部图片引用，此后不再回调。 */
+  dispose: () => void;
+  getStates: () => EntryPhotoStates;
+}
+
+export interface EntryPhotoSessionOptions {
+  photoCount: number;
+  /** 取第 index 张照片，返回 data URI（服务端每次读取都写审计，所以只在需要时调用）。 */
+  fetchPhoto: (index: number, signal: AbortSignal) => Promise<string>;
+  onChange: (states: EntryPhotoStates) => void;
+}
+
+/**
+ * 一次「查看照片」弹框对应一个会话（敏感生物识别信息）：
+ * 1. 不预取：只有切到某张时才请求那一张，已拿到的留在会话状态里，来回切换不重复请求；
+ * 2. 图片只以 data URI 存在于状态里（由组件放进 state），不写磁盘、不进 react-query、不进日志；
+ * 3. 未配置 / 无权限 / 登录过期对其余照片同样成立：之后切到的照片直接标记同样的失败，不再逐张请求，
+ *    用户点重试时才清掉这个标记重新请求（不会自动循环重拉）。
+ */
+export function createEntryPhotoSession(options: EntryPhotoSessionOptions): EntryPhotoSession {
+  const controller = new AbortController();
+  let disposed = false;
+  let states = new Map<number, ReviewImageState>();
+  let sharedFailure: ReviewImageErrorKind | null = null;
+  const count = Number.isFinite(options.photoCount) ? Math.max(0, Math.floor(options.photoCount)) : 0;
+
+  const validIndex = (index: number) => Number.isInteger(index) && index >= 0 && index < count;
+
+  function update(index: number, state: ReviewImageState) {
+    if (disposed) return;
+    states = new Map(states).set(index, state);
+    options.onChange(states);
+  }
+
+  async function request(index: number) {
+    if (sharedFailure) {
+      update(index, { status: "error", kind: sharedFailure });
+      return;
+    }
+    update(index, { status: "loading" });
+    try {
+      const uri = await options.fetchPhoto(index, controller.signal);
+      // 弹框关闭后才返回的响应直接丢弃（不进入状态）。
+      if (disposed) return;
+      update(index, { status: "loaded", uri });
+    } catch (error) {
+      if (disposed || controller.signal.aborted) return;
+      const kind = classifyReviewImageError(error);
+      if (isSharedImageFailure(kind)) sharedFailure = kind;
+      update(index, { status: "error", kind });
+    }
+  }
+
+  return {
+    load(index) {
+      if (disposed || !validIndex(index) || states.has(index)) return Promise.resolve();
+      return request(index);
+    },
+    retry(index) {
+      if (disposed || !validIndex(index)) return Promise.resolve();
+      const current = states.get(index);
+      if (current?.status === "loading") return Promise.resolve();
+      if (current?.status === "error" && !canRetryEntryPhoto(current.kind)) return Promise.resolve();
+      // 用户主动重试：共享失败（例如登录过期后已重新登录）也一并清掉，重新问服务端。
+      sharedFailure = null;
+      return request(index);
+    },
+    getStates: () => states,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      controller.abort();
+      states = new Map();
+    },
+  };
 }
 
 /** 生效门店标签：最多展示 max 个，其余折叠成「+N」。 */

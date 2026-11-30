@@ -939,6 +939,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | `GET /traffic?store&from&to` | 客流（按门店本地营业日；单日带分小时），**唯一访客数为估算** |
 | `GET /audit` | 持久审计查询 |
 | `GET/POST /unwelcome/entries`、`POST …/{id}/approve`、`…/withdraw`、`…/dispute-note` | 名单条目 |
+| `GET /unwelcome/entries/{id}/photos/{index}` | 名单条目参考照片（条目列表「查看照片」；`Unwelcome.Manage` 或 `Approve` 任一，门店范围同条目列表，只给待批准 / 已生效条目，每次查看审计 `unwelcome.entry.view-photo`） |
 | `GET /unwelcome/tasks`、`POST …/{id}/review`、`GET …/{id}/image`、`GET …/{id}/reference/{index}` | 复核任务、一人复核、命中图、条目参考照片 |
 | `GET /unwelcome/stats` | 误报统计（按条目与相似度区间的驳回率） |
 
@@ -1129,7 +1130,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 ### 16.10 审计、日志与隐私
 
 - 持久审计表 `FaceAuditLog`（保留期由律师定，起步建议 2 年）：谁、何时、什么动作、对哪个编号、结果。动作包括：`profile.update`、`profile.region-invalidated`、`consent.create`、`consent.withdraw`、`enrollment.create`、`enrollment.withdraw`、`enrollment.integrity-mismatch`、
-  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note`、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
+  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note` / `view-photo`、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
   `capture.thumbnails.view`（手机端列表缩略图，**每次批量请求一条**，口径见 16.13）。
   **不含图片、对象键、密钥、姓名、事件细节**；被拒绝的看图尝试 `Result` 为错误码；后台任务的操作人是 `system`。
   `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；

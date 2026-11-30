@@ -41,6 +41,7 @@ import {
   buildUnwelcomeEntryInput,
   canGoReview,
   canSubmitVerdict,
+  canViewEntryPhotos,
   canWithdrawEntry,
   classifyFaceMatchError,
   clampReadCount,
@@ -475,6 +476,13 @@ assert.equal(canWithdrawEntry({ status: 1 }), true)
 assert.equal(canWithdrawEntry({ status: 2 }), false)
 assert.equal(canWithdrawEntry({ status: 3 }), false)
 assert.equal(formatApprovalProgress({ approvalsDone: 1, approvalsNeeded: 2 }), '1 / 2')
+// 查看照片：有照片且待批准 / 生效中才显示；已到期 / 已撤回（照片已清理）与没有照片的不显示
+assert.equal(canViewEntryPhotos({ status: 0, photoCount: 3 }), true)
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: 1 }), true)
+assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3 }), false)
+assert.equal(canViewEntryPhotos({ status: 3, photoCount: 3 }), false)
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: 0 }), false)
+assert.equal(canViewEntryPhotos({ status: 9, photoCount: 2 }), false, '不认识的状态不显示')
 
 const photoFiles = (count: number) =>
   Array.from({ length: count }, (_, index) => new File([new Uint8Array([index + 1])], `p${index}.jpg`, { type: 'image/jpeg' }))

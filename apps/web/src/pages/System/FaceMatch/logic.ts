@@ -693,6 +693,14 @@ export function canWithdrawEntry(entry: { status: number }) {
   return entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE
 }
 
+/**
+ * 名单条目能否「查看照片」：有照片（photoCount > 0）且条目还是待批准 / 生效中。
+ * 已到期 / 已撤回的照片已清理或即将清理（接口返回 410），不显示按钮；能看到条目列表的人就有权限看，不另设权限标志。
+ */
+export function canViewEntryPhotos(entry: { status: number; photoCount: number }) {
+  return entry.photoCount > 0 && (entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE)
+}
+
 /** 到期日可选的最晚一天（今天起 12 个月，取当天 0 点）。 */
 export function maxExpiryDay(now: Date = new Date()) {
   return dayjs(now).add(UNWELCOME_MAX_EXPIRY_MONTHS, 'month').startOf('day')
