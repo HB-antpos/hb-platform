@@ -21,6 +21,7 @@ import {
   Modal,
   Radio,
   Row,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -45,6 +46,7 @@ import type {
   AppUpdateTargetStoreOption,
   IosAppStoreRelease,
   NativeUpdatePolicy,
+  PosIpadOtaPlatform,
   PosIpadOtaRelease,
   PosIpadOtaRollout,
 } from '../../../types/appUpdatePolicy'
@@ -72,6 +74,13 @@ import {
   LatestRequestLane,
   savePolicyWithConflictReload,
 } from './appUpdatePolicyRequestLogic'
+import {
+  formatPosIpadOtaReleaseLabel,
+  keepPosIpadOtaPlatformRows,
+  POS_IPAD_OTA_PLATFORMS,
+  resolvePosIpadOtaPlatformErrorMessageKey,
+  resolvePosIpadOtaUpdateId,
+} from './posIpadOtaAssignmentsLogic'
 import { formatAppDownloadLocalDateTime } from './time'
 import PosHandheldUpdatePolicyTab from './PosHandheldUpdatePolicyTab'
 import MobileOtaPolicyTab from './MobileOtaPolicyTab'
@@ -97,6 +106,13 @@ interface AppUpdatePolicyPanelProps {
   mobileOtaPlatform?: MobileOtaPlatform
   /** lane 为 pos-handheld 时固定的手持轨道。 */
   handheldLane?: PosHandheldPolicyLane
+  /**
+   * lane 为 ipad-ota 时的大屏收银平台：ios = iPad（缺省），android = 安卓平板。
+   * 外层切换平台时须以平台作 key 重挂载本面板，保证上一平台的表单、策略版本与加载状态不会串到新平台。
+   */
+  posOtaPlatform?: PosIpadOtaPlatform
+  /** 提供时在 OTA 轨道顶部显示「iPad / 安卓平板」切换；不提供则平台固定为 posOtaPlatform。 */
+  onPosOtaPlatformChange?: (platform: PosIpadOtaPlatform) => void
   /** 策略保存或登记发布成功后通知外层刷新摘要。 */
   onChanged?: () => void
 }
@@ -107,6 +123,8 @@ interface PolicySaveConfirmation {
   enabled: boolean
   summary: AppUpdatePolicyConfirmationSummary
   releaseLabel: string
+  /** OTA 基线所属平台的显示名；iPad 与安卓平板各有一条独立基线、共用同一个页面，确认时必须看清平台。 */
+  platformLabel?: string
   onOk: () => Promise<void>
 }
 
@@ -142,6 +160,7 @@ const EMPTY_NATIVE_POLICY: NativeUpdatePolicy = {
 
 const EMPTY_OTA_ROLLOUT: PosIpadOtaRollout = {
   id: null,
+  platform: 'ios',
   enabled: false,
   policyVersion: 0,
   releaseId: null,
@@ -181,10 +200,6 @@ function formatNativeReleaseLabel(release: IosAppStoreRelease) {
   return `${release.version} (${release.buildNumber || '--'})`
 }
 
-function formatOtaReleaseLabel(release: PosIpadOtaRelease) {
-  return `${release.channel} · ${release.runtimeVersion} · ${release.iosUpdateId.slice(0, 8)}`
-}
-
 function safeExternalUrl(value: string | null | undefined, allowedHosts: readonly string[]) {
   if (!value) {
     return null
@@ -209,9 +224,13 @@ export default function AppUpdatePolicyPanel({
   refreshVersion = 0,
   mobileOtaPlatform,
   handheldLane,
+  posOtaPlatform,
+  onPosOtaPlatformChange,
   onChanged,
 }: AppUpdatePolicyPanelProps) {
   const { t } = useTranslation()
+  const otaPlatform: PosIpadOtaPlatform = posOtaPlatform ?? 'ios'
+  const otaPlatformName = t(`system.appDownloads.posOta.platform.${otaPlatform}`)
   const [mobileForm] = Form.useForm<NativeUpdatePolicyFormValue>()
   const [ipadForm] = Form.useForm<NativeUpdatePolicyFormValue>()
   const [otaForm] = Form.useForm<OtaRolloutFormValue>()
@@ -333,22 +352,36 @@ export default function AppUpdatePolicyPanel({
     [ipadForm, runLoadLane, t],
   )
 
+  const otaLoadFailedKey = otaPlatform === 'android'
+    ? 'system.appDownloads.posOta.androidLoadFailed'
+    : 'system.appDownloads.updatePolicy.ipadOtaLoadFailed'
+
   const loadIpadOtaLane = useCallback(
     () => runLoadLane(
       'ipadOta',
       setOtaLoadState,
-      async (signal) => Promise.all([
-        appUpdatePolicyService.getPosIpadOtaReleases(signal),
-        appUpdatePolicyService.getPosIpadOtaRollout(signal),
-      ]),
+      async (signal) => {
+        const [releases, rollout] = await Promise.all([
+          appUpdatePolicyService.getPosIpadOtaReleases(otaPlatform, signal),
+          appUpdatePolicyService.getPosIpadOtaRollout(otaPlatform, signal),
+        ])
+        // 关键：基线必须属于当前平台。旧版主 API 不认 platform，会把 iPad 基线返回给安卓请求；
+        // 此时按加载失败处理（保存按钮随之禁用），避免在安卓页签里拿 iPad 的策略版本误改 iPad 基线。
+        if (rollout.platform !== otaPlatform) {
+          throw new Error(
+            `POS OTA rollout platform mismatch: expected ${otaPlatform}, got ${rollout.platform}`,
+          )
+        }
+        return [keepPosIpadOtaPlatformRows(releases, otaPlatform), rollout] as const
+      },
       ([releases, rollout]) => {
         setOtaReleases(releases)
         setOtaRollout(rollout)
         otaForm.setFieldsValue(toOtaFormValue(rollout))
       },
-      t('system.appDownloads.updatePolicy.ipadOtaLoadFailed'),
+      t(otaLoadFailedKey),
     ),
-    [otaForm, runLoadLane, t],
+    [otaForm, otaLoadFailedKey, otaPlatform, runLoadLane, t],
   )
 
   const loadStoreOptionsLane = useCallback(
@@ -552,6 +585,7 @@ export default function AppUpdatePolicyPanel({
     enabled,
     summary,
     releaseLabel,
+    platformLabel,
     onOk,
   }: PolicySaveConfirmation) {
     const storeLabels = new Map(
@@ -639,6 +673,11 @@ export default function AppUpdatePolicyPanel({
                 />
               ) : null}
               <Descriptions size="small" bordered column={1}>
+                {platformLabel ? (
+                  <Descriptions.Item label={t('system.appDownloads.posOta.platformLabel')}>
+                    <Typography.Text strong>{platformLabel}</Typography.Text>
+                  </Descriptions.Item>
+                ) : null}
                 <Descriptions.Item
                   label={t('system.appDownloads.updatePolicy.confirmRelease')}
                 >
@@ -776,6 +815,7 @@ export default function AppUpdatePolicyPanel({
   }
 
   async function saveOtaRollout(
+    platform: PosIpadOtaPlatform,
     values: OtaRolloutFormValue,
     expectedPolicyVersion: number,
   ) {
@@ -793,6 +833,7 @@ export default function AppUpdatePolicyPanel({
     try {
       const result = await savePolicyWithConflictReload(
         () => appUpdatePolicyService.savePosIpadOtaRollout(
+          platform,
           buildOtaRolloutRequest(values, expectedPolicyVersion),
         ),
         loadIpadOtaLane,
@@ -812,8 +853,10 @@ export default function AppUpdatePolicyPanel({
       onChanged?.()
       await loadIpadOtaLane()
     } catch (error) {
-      console.error('Failed to save iPad OTA rollout', error)
-      message.error(t('system.appDownloads.updatePolicy.saveFailed'))
+      console.error('Failed to save POS OTA rollout', platform, error)
+      // 平台类错误（发布与基线不同平台 / 平台参数非法）给出明确中文提示，其余沿用通用保存失败。
+      const platformErrorKey = resolvePosIpadOtaPlatformErrorMessageKey(error)
+      message.error(t(platformErrorKey ?? 'system.appDownloads.updatePolicy.saveFailed'))
       throw error
     } finally {
       setOtaSaving(false)
@@ -841,9 +884,10 @@ export default function AppUpdatePolicyPanel({
       enabled: values.enabled,
       summary,
       releaseLabel: release
-        ? formatOtaReleaseLabel(release)
+        ? formatPosIpadOtaReleaseLabel(release)
         : summary.releaseId ?? '--',
-      onOk: () => saveOtaRollout(values, otaRollout.policyVersion),
+      platformLabel: otaPlatformName,
+      onOk: () => saveOtaRollout(otaPlatform, values, otaRollout.policyVersion),
     })
   }
 
@@ -967,14 +1011,20 @@ export default function AppUpdatePolicyPanel({
         width: 150,
       },
       {
-        title: t('system.appDownloads.updatePolicy.iosUpdateId'),
-        dataIndex: 'iosUpdateId',
+        // 按平台显示对应的 update ID：iPad 为 iOS Update ID，安卓平板为 Android Update ID。
+        title: otaPlatform === 'android'
+          ? t('system.appDownloads.posOta.androidUpdateId')
+          : t('system.appDownloads.updatePolicy.iosUpdateId'),
+        key: 'updateId',
         width: 260,
-        render: (value: string) => (
-          <Typography.Text copyable ellipsis={{ tooltip: value }} style={{ maxWidth: 235 }}>
-            {value || '--'}
-          </Typography.Text>
-        ),
+        render: (_value, release) => {
+          const updateId = resolvePosIpadOtaUpdateId(release)
+          return updateId ? (
+            <Typography.Text copyable ellipsis={{ tooltip: updateId }} style={{ maxWidth: 235 }}>
+              {updateId}
+            </Typography.Text>
+          ) : '--'
+        },
       },
       {
         title: t('system.appDownloads.updatePolicy.updateGroupId'),
@@ -1013,7 +1063,7 @@ export default function AppUpdatePolicyPanel({
         },
       },
     ],
-    [otaRollout?.enabled, otaRollout?.releaseId, t],
+    [otaPlatform, otaRollout?.enabled, otaRollout?.releaseId, t],
   )
 
   function renderLoadFailure(
@@ -1457,10 +1507,27 @@ export default function AppUpdatePolicyPanel({
       label: t('system.appDownloads.updatePolicy.tabs.ipadOta'),
       children: (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          {/* 平台切换：发布列表、全局基线、覆盖与设备候选都只看当前平台；保存进行中不允许切换。 */}
+          {onPosOtaPlatformChange ? (
+            <Space size={12} wrap>
+              <Segmented<PosIpadOtaPlatform>
+                value={otaPlatform}
+                disabled={otaSaving}
+                onChange={onPosOtaPlatformChange}
+                options={POS_IPAD_OTA_PLATFORMS.map((platform) => ({
+                  value: platform,
+                  label: t(`system.appDownloads.posOta.platform.${platform}`),
+                }))}
+              />
+              <Typography.Text type="secondary">
+                {t('system.appDownloads.posOta.platformHint')}
+              </Typography.Text>
+            </Space>
+          ) : null}
           {renderLoadFailure(
             otaLoadState,
             loadIpadOtaLane,
-            'system.appDownloads.updatePolicy.ipadOtaLoadFailed',
+            otaLoadFailedKey,
           )}
           {renderStoreOptionsFailure()}
           <Card size="small" title={t('system.appDownloads.updatePolicy.releaseFacts')}>
@@ -1546,7 +1613,7 @@ export default function AppUpdatePolicyPanel({
                       disabled={!canManage || !otaEnabled}
                       placeholder={t('system.appDownloads.updatePolicy.selectRelease')}
                       options={otaReleases.map((release) => ({
-                        label: formatOtaReleaseLabel(release),
+                        label: formatPosIpadOtaReleaseLabel(release),
                         value: release.id,
                       }))}
                     />
@@ -1594,6 +1661,7 @@ export default function AppUpdatePolicyPanel({
           {/* 分店 / 设备覆盖：优先级高于上面的全局基线，自管加载与保存。 */}
           <PosIpadOtaAssignmentsPanel
             canManage={canManage}
+            platform={otaPlatform}
             releases={otaReleases}
             releasesReady={otaDomainReady}
             storeOptions={storeOptions}

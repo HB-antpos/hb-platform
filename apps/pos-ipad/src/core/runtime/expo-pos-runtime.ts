@@ -52,6 +52,7 @@ import {
   HbposDeviceApi,
 } from "../api/hbpos-api";
 import type { ExternalCustomerDisplayPort } from "../contracts/external-display";
+import { otaUpdatePlatformForDeviceSystem } from "../contracts/ota-app-updates";
 import { createExpoKeychainDatabaseKeyProvider } from "../db/expo-keychain-database-key-provider";
 import { ExpoSqliteDriver } from "../db/expo-sqlite-driver";
 import { PosDatabase } from "../db/pos-database";
@@ -799,6 +800,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       launchChannel: Updates.channel ?? null,
       nativeBuild: Constants.nativeBuildVersion ?? "0",
       channelBinding: createExpoOtaChannelBindingStore(Storage),
+      platform: otaUpdatePlatformForDeviceSystem(HBPOS_DEVICE_SYSTEM),
       updates: {
         setUpdateRequestHeadersOverride: (headers) =>
           Updates.setUpdateRequestHeadersOverride(headers),
@@ -821,7 +823,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         ),
       },
       policyStore: database.otaUpdatePolicy(updateCacheScope),
-      remote: new HbposPosIpadOtaUpdateApi(transport),
+      remote: new HbposPosIpadOtaUpdateApi(
+        transport,
+        otaUpdatePlatformForDeviceSystem(HBPOS_DEVICE_SYSTEM),
+      ),
       installer: otaInstaller,
     });
     const appUpdateTransition =

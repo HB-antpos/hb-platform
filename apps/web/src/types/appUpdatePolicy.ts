@@ -62,11 +62,22 @@ export interface AppUpdateTargetStoreOption {
   storeName: string
 }
 
+/**
+ * HB POS 大屏收银 OTA 的平台维度：同一套代码（EAS 项目 hb-pos-ipad）跑在 iPad 与安卓平板上，
+ * EAS Update 按平台分别产出更新，所以发布、全局基线、分店 / 设备覆盖都按平台隔离。
+ * ios = iPad（后端缺省值），android = 安卓平板。
+ */
+export type PosIpadOtaPlatform = 'ios' | 'android'
+
 export interface PosIpadOtaRelease {
   id: string
   environment: string
+  platform: PosIpadOtaPlatform
   updateGroupId: string
-  iosUpdateId: string
+  /** iPad 发布的 EAS update ID；安卓发布为 null。 */
+  iosUpdateId: string | null
+  /** 安卓平板发布的 EAS update ID；iPad 发布为 null。 */
+  androidUpdateId: string | null
   channel: string
   runtimeVersion: string
   gitCommitHash: string | null
@@ -88,8 +99,10 @@ export interface PosIpadOtaRolloutRequest {
   releaseMessage: string | null
 }
 
+/** 每个平台各有一条全局基线；platform 标明这条基线属于哪个平台。 */
 export interface PosIpadOtaRollout {
   id: string | null
+  platform: PosIpadOtaPlatform
   enabled: boolean
   policyVersion: number
   releaseId: string | null
@@ -107,6 +120,8 @@ export type PosIpadOtaAssignmentTargetType = 'store' | 'device'
 
 export interface PosIpadOtaAssignment {
   id: string
+  /** 覆盖的平台由所选发布决定，创建 / 修改请求体不带平台。 */
+  platform: PosIpadOtaPlatform
   targetType: PosIpadOtaAssignmentTargetType
   storeGuid: string | null
   storeCode: string | null

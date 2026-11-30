@@ -3,6 +3,7 @@ import type {
   IosAppStoreRelease,
   MobileAndroidNativeUpdatePolicy,
   NativeUpdatePolicy,
+  PosIpadOtaPlatform,
   PosIpadOtaRollout,
 } from '../../../types/appUpdatePolicy'
 import type { MobileOtaPolicy } from '../../../types/mobileOtaPolicy'
@@ -15,7 +16,7 @@ import { compareWpfVersion, getWpfPolicySummary } from '../WpfVersions/logic'
 // ---------------------------------------------------------------------------
 
 // android-pad = 安卓平板大屏收银（与 iPad 同一 EAS 项目 hb-pos-ipad，后端 AppKey pos-ipad）；
-// 只有 EAS 构建的 APK，手动安装，没有更新策略与 OTA 轨道。
+// 原生只有 EAS 构建的 APK（手动安装、没有原生更新策略），OTA 与 iPad 共用同一套管理、按 platform=android 隔离。
 export const RELEASE_TERMINALS = ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'] as const
 export type ReleaseTerminal = (typeof RELEASE_TERMINALS)[number]
 export type ReleaseCenterView = 'overview' | ReleaseTerminal | 'tools'
@@ -27,7 +28,7 @@ export type ReleaseCenterView = 'overview' | ReleaseTerminal | 'tools'
 export const RELEASE_TERMINAL_LANES = {
   mobile: ['ios-native', 'android-native', 'ota-ios', 'ota-android'],
   ipad: ['ios-native', 'ota'],
-  'android-pad': ['apk'],
+  'android-pad': ['apk', 'ota'],
   handheld: ['android-native', 'ios-native', 'android-ota', 'ios-ota', 'apk'],
   wpf: ['installer'],
 } as const satisfies Record<ReleaseTerminal, readonly string[]>
@@ -80,7 +81,7 @@ export function buildReleaseCenterSearch(view: ReleaseCenterView, lane?: string 
 }
 
 // ---------------------------------------------------------------------------
-// 总览矩阵：11 条轨道的当前生效策略，全部来自已有的只读接口。
+// 总览矩阵：12 条轨道的当前生效策略，全部来自已有的只读接口。
 // ---------------------------------------------------------------------------
 
 export const RELEASE_MATRIX_COLUMNS = [
@@ -99,6 +100,7 @@ export type ReleaseLaneKey =
   | 'mobile-android-ota'
   | 'ipad-ios-native'
   | 'ipad-ios-ota'
+  | 'android-pad-android-ota'
   | 'handheld-ios-native'
   | 'handheld-android-native'
   | 'handheld-ios-ota'
@@ -120,6 +122,8 @@ export const RELEASE_LANE_DEFINITIONS: readonly ReleaseLaneDefinition[] = [
   { key: 'mobile-android-ota', terminal: 'mobile', lane: 'ota-android', column: 'android-ota' },
   { key: 'ipad-ios-native', terminal: 'ipad', lane: 'ios-native', column: 'ios-native' },
   { key: 'ipad-ios-ota', terminal: 'ipad', lane: 'ota', column: 'ios-ota' },
+  // 安卓平板 OTA 基线：与 iPad 同一套接口，platform=android。
+  { key: 'android-pad-android-ota', terminal: 'android-pad', lane: 'ota', column: 'android-ota' },
   { key: 'handheld-ios-native', terminal: 'handheld', lane: 'ios-native', column: 'ios-native' },
   { key: 'handheld-android-native', terminal: 'handheld', lane: 'android-native', column: 'android-native' },
   { key: 'handheld-ios-ota', terminal: 'handheld', lane: 'ios-ota', column: 'ios-ota' },
@@ -303,10 +307,15 @@ export function summarizeMobileOtaLane(
   }
 }
 
+/**
+ * 大屏收银 OTA 基线（iPad / 安卓平板共用）：轨道键取自基线自身的 platform。
+ * 旧版主 API 不认 platform 时，安卓请求会拿到 iPad 基线（key 为 ipad-ios-ota），
+ * 外层按 key 回写时找不到 android-pad-android-ota，该格自然显示加载失败，不会把 iPad 策略冒充成安卓。
+ */
 export function summarizeIpadOtaLane(rollout: PosIpadOtaRollout): ReleaseLaneSummary {
   const release = rollout.release
   return {
-    key: 'ipad-ios-ota',
+    key: rollout.platform === 'android' ? 'android-pad-android-ota' : 'ipad-ios-ota',
     status: rollout.enabled ? 'active' : 'disabled',
     target: release?.runtimeVersion ? `runtime ${release.runtimeVersion}` : null,
     detail: shortIdentity(release?.updateGroupId),
@@ -446,6 +455,21 @@ export function getReleaseLaneDefinition(key: ReleaseLaneKey) {
 export function findReleaseLaneKey(terminal: ReleaseTerminal, lane: string): ReleaseLaneKey | null {
   return RELEASE_LANE_DEFINITIONS
     .find((definition) => definition.terminal === terminal && definition.lane === lane)?.key ?? null
+}
+
+/**
+ * 工作区当前展示的策略卡对应哪条轨道。iPad 的 OTA 页签内可切到「安卓平板」，
+ * 此时策略卡必须跟着显示安卓平板 OTA 基线，否则卡片（iPad）与下方表单（安卓）对不上。
+ */
+export function resolveActiveReleaseLaneKey(
+  terminal: ReleaseTerminal,
+  lane: string,
+  posOtaPlatform: PosIpadOtaPlatform,
+): ReleaseLaneKey | null {
+  if (terminal === 'ipad' && lane === 'ota' && posOtaPlatform === 'android') {
+    return 'android-pad-android-ota'
+  }
+  return findReleaseLaneKey(terminal, lane)
 }
 
 // ---------------------------------------------------------------------------

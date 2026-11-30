@@ -3,11 +3,13 @@ import { type Href, usePathname, useRouter } from "expo-router";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -64,8 +66,13 @@ export function AppUpdateGateBridge() {
   const router = useRouter();
   const updates = runtime.services?.appUpdates ?? null;
   const presentation = useUpdatePresentation(updates);
-  const copy = resolveAppUpdateCopy(
-    i18n.resolvedLanguage ?? i18n.language,
+  const copy = useMemo(
+    () =>
+      resolveAppUpdateCopy(
+        i18n.resolvedLanguage ?? i18n.language,
+        Platform.OS === "android" ? "android" : "ios",
+      ),
+    [i18n.resolvedLanguage, i18n.language],
   );
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [working, setWorking] = useState(false);

@@ -331,6 +331,319 @@ public sealed class PosIpadOtaAssignmentTests : IDisposable
         }
     }
 
+    // ---- 平台维度（iPad = ios / 安卓平板 = android）：同一套表按平台隔离 ----
+
+    [Fact]
+    public async Task 同店iPad分店覆盖不遮安卓平板_安卓走安卓基线()
+    {
+        var bri = await SeedStoreAsync("BRI");
+        var iosPinned = await SeedReleaseAsync("22222222");
+        var androidBaseline = await SeedAndroidReleaseAsync("44444444");
+        var service = CreateService();
+        Assert.True((await service.CreateAssignmentAsync(StoreAssignment(bri, iosPinned), "admin")).Success);
+        await EnableBaselineAsync(service, androidBaseline, PosIpadOtaPlatforms.Android);
+
+        var ios = await service.GetDecisionAsync(Decision("BRI"));
+        var android = await service.GetAndroidDecisionAsync(Decision("BRI"));
+
+        Assert.Equal(iosPinned.IosUpdateId, ios.IosUpdateId);
+        Assert.Equal(AppUpdateStates.Optional, android.State);
+        Assert.Equal(androidBaseline.AndroidUpdateId, android.AndroidUpdateId);
+        Assert.Equal(androidBaseline.Channel, android.Channel);
+        Assert.Equal(androidBaseline.UpdateGroupId, android.UpdateGroupId);
+    }
+
+    [Fact]
+    public async Task 只有iPad基线时安卓决策为none_不会拿到iOS更新()
+    {
+        await SeedStoreAsync("BRI");
+        var iosBaseline = await SeedReleaseAsync("11111111");
+        var service = CreateService();
+        await EnableBaselineAsync(service, iosBaseline);
+
+        var android = await service.GetAndroidDecisionAsync(Decision("BRI"));
+
+        Assert.Equal(AppUpdateStates.None, android.State);
+        Assert.Equal(AppUpdateStates.None, android.PolicyVersion);
+        Assert.Null(android.Channel);
+        Assert.Null(android.RuntimeVersion);
+        Assert.Null(android.AndroidUpdateId);
+        Assert.Null(android.UpdateGroupId);
+        Assert.Null(android.ReleaseMessage);
+    }
+
+    [Fact]
+    public async Task 安卓已是目标版本时决策为none()
+    {
+        await SeedStoreAsync("BRI");
+        var androidBaseline = await SeedAndroidReleaseAsync("44444444");
+        var service = CreateService();
+        await EnableBaselineAsync(service, androidBaseline, PosIpadOtaPlatforms.Android);
+
+        var current = await service.GetAndroidDecisionAsync(
+            Decision("BRI", currentUpdateId: androidBaseline.AndroidUpdateId)
+        );
+
+        Assert.Equal(AppUpdateStates.None, current.State);
+    }
+
+    [Fact]
+    public async Task 两个平台各一条启用基线_互不停用_版本号环境内唯一()
+    {
+        await SeedStoreAsync("BRI");
+        var iosRelease = await SeedReleaseAsync("11111111");
+        var androidRelease = await SeedAndroidReleaseAsync("44444444");
+        var service = CreateService();
+        await EnableBaselineAsync(service, iosRelease);
+        // 安卓平台还没有基线，期望版本仍是 0（乐观并发按平台比较）。
+        await EnableBaselineAsync(service, androidRelease, PosIpadOtaPlatforms.Android);
+
+        var ios = (await service.GetRolloutAsync(PosIpadOtaPlatforms.Ios)).Data!;
+        var android = (await service.GetRolloutAsync(PosIpadOtaPlatforms.Android)).Data!;
+
+        Assert.True(ios.Enabled);
+        Assert.True(android.Enabled);
+        Assert.Equal(PosIpadOtaPlatforms.Ios, ios.Platform);
+        Assert.Equal(PosIpadOtaPlatforms.Android, android.Platform);
+        Assert.Equal(iosRelease.Id, ios.ReleaseId);
+        Assert.Equal(androidRelease.Id, android.ReleaseId);
+        Assert.NotEqual(ios.PolicyVersion, android.PolicyVersion);
+        Assert.Equal(2, await _db.Queryable<PosIpadOtaRollout>().CountAsync(item => item.Enabled));
+
+        // 停用安卓基线不影响 iPad 基线。
+        var disabled = await service.SetRolloutAsync(
+            new PosIpadOtaRolloutRequest
+            {
+                ExpectedPolicyVersion = android.PolicyVersion,
+                Enabled = false,
+            },
+            "admin",
+            PosIpadOtaPlatforms.Android
+        );
+        Assert.True(disabled.Success, disabled.Message);
+        Assert.False(disabled.Data!.Enabled);
+        Assert.True((await service.GetRolloutAsync(PosIpadOtaPlatforms.Ios)).Data!.Enabled);
+    }
+
+    [Fact]
+    public async Task 基线与覆盖都不能指向别的平台的发布()
+    {
+        var bri = await SeedStoreAsync("BRI");
+        var iosRelease = await SeedReleaseAsync("11111111");
+        var androidRelease = await SeedAndroidReleaseAsync("44444444");
+        var service = CreateService();
+
+        var rollout = await service.SetRolloutAsync(
+            new PosIpadOtaRolloutRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                ReleaseId = iosRelease.Id,
+                TargetScope = AppUpdateTargetScopes.All,
+            },
+            "admin",
+            PosIpadOtaPlatforms.Android
+        );
+        Assert.False(rollout.Success);
+        Assert.Equal("OTA_RELEASE_PLATFORM_MISMATCH", rollout.ErrorCode);
+
+        var created = await service.CreateAssignmentAsync(StoreAssignment(bri, androidRelease), "admin");
+        Assert.True(created.Success, created.Message);
+        Assert.Equal(PosIpadOtaPlatforms.Android, created.Data!.Platform);
+
+        var switched = await service.UpdateAssignmentAsync(
+            created.Data.Id,
+            new PosIpadOtaAssignmentRequest
+            {
+                ReleaseId = iosRelease.Id,
+                Enabled = true,
+                ExpectedPolicyVersion = created.Data.PolicyVersion,
+            },
+            "admin"
+        );
+        Assert.False(switched.Success);
+        Assert.Equal("OTA_RELEASE_PLATFORM_MISMATCH", switched.ErrorCode);
+    }
+
+    [Fact]
+    public async Task 同一分店iPad与安卓平板可各有一条启用覆盖_列表按平台过滤()
+    {
+        var bri = await SeedStoreAsync("BRI");
+        var iosRelease = await SeedReleaseAsync("22222222");
+        var androidRelease = await SeedAndroidReleaseAsync("44444444");
+        var androidRelease2 = await SeedAndroidReleaseAsync("55555555");
+        var service = CreateService();
+
+        Assert.True((await service.CreateAssignmentAsync(StoreAssignment(bri, iosRelease), "admin")).Success);
+        Assert.True((await service.CreateAssignmentAsync(StoreAssignment(bri, androidRelease), "admin")).Success);
+        // 同平台同分店仍只能有一条启用覆盖。
+        var duplicate = await service.CreateAssignmentAsync(StoreAssignment(bri, androidRelease2), "admin");
+        Assert.False(duplicate.Success);
+        Assert.Equal("OTA_ASSIGNMENT_TARGET_EXISTS", duplicate.ErrorCode);
+
+        var ios = (await service.GetAssignmentsAsync(null)).Data!;
+        var android = (await service.GetAssignmentsAsync(PosIpadOtaPlatforms.Android)).Data!;
+        Assert.Equal(iosRelease.Id, Assert.Single(ios).ReleaseId);
+        Assert.Equal(androidRelease.Id, Assert.Single(android).ReleaseId);
+        Assert.Equal(PosIpadOtaPlatforms.Android, android[0].Platform);
+        Assert.Equal(androidRelease.AndroidUpdateId, android[0].Release!.AndroidUpdateId);
+        Assert.Null(android[0].Release!.IosUpdateId);
+    }
+
+    [Fact]
+    public async Task 安卓设备覆盖_只认安卓平板设备_设备层优先于安卓分店覆盖()
+    {
+        var bri = await SeedStoreAsync("BRI");
+        var iosRelease = await SeedReleaseAsync("22222222");
+        var androidStore = await SeedAndroidReleaseAsync("44444444");
+        var androidDevice = await SeedAndroidReleaseAsync("55555555");
+        var tablet = await SeedDeviceAsync("hw-tab", "TAB-1", "BRI", DeviceRegistrationDeviceSystems.AndroidTablet);
+        var ipad = await SeedDeviceAsync("hw-ipad", "IPAD-1", "BRI");
+        var service = CreateService();
+
+        // iPad 发布不能钉安卓平板，安卓发布也不能钉 iPad。
+        var wrongRelease = await service.CreateAssignmentAsync(DeviceAssignment(tablet, iosRelease), "admin");
+        Assert.False(wrongRelease.Success);
+        Assert.Equal("TARGET_DEVICES_INVALID", wrongRelease.ErrorCode);
+        var wrongDevice = await service.CreateAssignmentAsync(DeviceAssignment(ipad, androidDevice), "admin");
+        Assert.False(wrongDevice.Success);
+        Assert.Equal("TARGET_DEVICES_INVALID", wrongDevice.ErrorCode);
+
+        Assert.True((await service.CreateAssignmentAsync(StoreAssignment(bri, androidStore), "admin")).Success);
+        Assert.True((await service.CreateAssignmentAsync(DeviceAssignment(tablet, androidDevice), "admin")).Success);
+
+        var pinned = await service.GetAndroidDecisionAsync(Decision("BRI", "TAB-1", "hw-tab"));
+        var other = await service.GetAndroidDecisionAsync(Decision("BRI", "TAB-2", "hw-tab-2"));
+        Assert.Equal(androidDevice.AndroidUpdateId, pinned.AndroidUpdateId);
+        Assert.Equal(androidStore.AndroidUpdateId, other.AndroidUpdateId);
+
+        // iPad 走 iPad 的决策链：没有 iPad 覆盖与基线 → none。
+        Assert.Equal(AppUpdateStates.None, (await service.GetDecisionAsync(Decision("BRI", "IPAD-1", "hw-ipad"))).State);
+    }
+
+    [Fact]
+    public async Task 设备选项按平台过滤()
+    {
+        await SeedStoreAsync("BRI");
+        await SeedDeviceAsync("hw-tab", "TAB-1", "BRI", DeviceRegistrationDeviceSystems.AndroidTablet);
+        await SeedDeviceAsync("hw-ipad", "IPAD-1", "BRI");
+        var service = CreateService();
+
+        var ios = (await service.GetTargetDeviceOptionsAsync(null, null, 1, 20)).Data!;
+        var android = (await service.GetTargetDeviceOptionsAsync(null, null, 1, 20, PosIpadOtaPlatforms.Android)).Data!;
+        var invalid = await service.GetTargetDeviceOptionsAsync(null, null, 1, 20, "windows");
+
+        Assert.Equal("IPAD-1", Assert.Single(ios.Items).SystemDeviceNumber);
+        Assert.Equal("TAB-1", Assert.Single(android.Items).SystemDeviceNumber);
+        Assert.False(invalid.Success);
+        Assert.Equal("OTA_PLATFORM_INVALID", invalid.ErrorCode);
+    }
+
+    [Fact]
+    public async Task 发布登记_安卓要androidUpdateId与android前缀channel_平台互斥()
+    {
+        var service = CreateService();
+        const string group = "66666666-0000-4000-8000-000000000001";
+        const string updateId = "66666666-0000-4000-8000-000000000002";
+
+        var withIosId = await service.CreateReleaseAsync(
+            WithIosUpdateId(AndroidRelease(group, updateId, "pos-ipad-release-android-x1"), updateId),
+            "admin"
+        );
+        Assert.False(withIosId.Success);
+        Assert.Equal("OTA_RELEASE_PLATFORM_ID_UNEXPECTED", withIosId.ErrorCode);
+
+        var wrongPrefix = await service.CreateReleaseAsync(
+            AndroidRelease(group, updateId, "pos-ipad-release-x1"),
+            "admin"
+        );
+        Assert.False(wrongPrefix.Success);
+        Assert.Equal("OTA_CHANNEL_PLATFORM_MISMATCH", wrongPrefix.ErrorCode);
+
+        var iosWithAndroidPrefix = await service.CreateReleaseAsync(
+            new PosIpadOtaReleaseCreateRequest
+            {
+                UpdateGroupId = group,
+                IosUpdateId = updateId,
+                Channel = "pos-ipad-release-android-x1",
+                RuntimeVersion = Runtime,
+            },
+            "admin"
+        );
+        Assert.False(iosWithAndroidPrefix.Success);
+        Assert.Equal("OTA_CHANNEL_PLATFORM_MISMATCH", iosWithAndroidPrefix.ErrorCode);
+
+        var invalidPlatform = await service.CreateReleaseAsync(
+            WithPlatform(AndroidRelease(group, updateId, "pos-ipad-release-android-x1"), "web"),
+            "admin"
+        );
+        Assert.False(invalidPlatform.Success);
+        Assert.Equal("OTA_PLATFORM_INVALID", invalidPlatform.ErrorCode);
+
+        var created = await service.CreateReleaseAsync(
+            AndroidRelease(group, updateId, "pos-ipad-release-android-x1"),
+            "admin"
+        );
+        Assert.True(created.Success, created.Message);
+        Assert.Equal(PosIpadOtaPlatforms.Android, created.Data!.Platform);
+        Assert.Equal(updateId, created.Data.AndroidUpdateId);
+        Assert.Null(created.Data.IosUpdateId);
+
+        // 重放同一事实幂等；同一个 update ID 不能再被登记成 iOS 发布。
+        Assert.True((await service.CreateReleaseAsync(
+            AndroidRelease(group, updateId, "pos-ipad-release-android-x1"),
+            "admin"
+        )).Success);
+        var asIos = await service.CreateReleaseAsync(
+            new PosIpadOtaReleaseCreateRequest
+            {
+                UpdateGroupId = "77777777-0000-4000-8000-000000000001",
+                IosUpdateId = updateId,
+                Channel = "pos-ipad-release-x2",
+                RuntimeVersion = Runtime,
+            },
+            "admin"
+        );
+        Assert.False(asIos.Success);
+        Assert.Equal("OTA_RELEASE_CONFLICT", asIos.ErrorCode);
+
+        Assert.Single((await service.GetReleasesAsync(PosIpadOtaPlatforms.Android)).Data!);
+        Assert.Empty((await service.GetReleasesAsync(null)).Data!);
+        Assert.Equal("OTA_PLATFORM_INVALID", (await service.GetReleasesAsync("web")).ErrorCode);
+    }
+
+    private static PosIpadOtaReleaseCreateRequest WithIosUpdateId(
+        PosIpadOtaReleaseCreateRequest request,
+        string iosUpdateId
+    )
+    {
+        request.IosUpdateId = iosUpdateId;
+        return request;
+    }
+
+    private static PosIpadOtaReleaseCreateRequest WithPlatform(
+        PosIpadOtaReleaseCreateRequest request,
+        string platform
+    )
+    {
+        request.Platform = platform;
+        return request;
+    }
+
+    private static PosIpadOtaReleaseCreateRequest AndroidRelease(
+        string group,
+        string updateId,
+        string channel
+    ) =>
+        new()
+        {
+            Platform = PosIpadOtaPlatforms.Android,
+            UpdateGroupId = group,
+            AndroidUpdateId = updateId,
+            Channel = channel,
+            RuntimeVersion = Runtime,
+        };
+
     private PosIpadOtaPolicyService CreateService() =>
         new(_db, NullLogger<PosIpadOtaPolicyService>.Instance, _posm);
 
@@ -386,7 +699,8 @@ public sealed class PosIpadOtaAssignmentTests : IDisposable
 
     private static async Task EnableBaselineAsync(
         PosIpadOtaPolicyService service,
-        PosIpadOtaRelease release
+        PosIpadOtaRelease release,
+        string? platform = null
     )
     {
         var result = await service.SetRolloutAsync(
@@ -397,7 +711,8 @@ public sealed class PosIpadOtaAssignmentTests : IDisposable
                 ReleaseId = release.Id,
                 TargetScope = AppUpdateTargetScopes.All,
             },
-            "admin"
+            "admin",
+            platform
         );
         Assert.True(result.Success, result.Message);
     }
@@ -426,6 +741,27 @@ public sealed class PosIpadOtaAssignmentTests : IDisposable
             UpdateGroupId = groupId,
             IosUpdateId = $"{seed}-0000-4000-8000-000000000002",
             Channel = $"pos-ipad-release-{seed}",
+            RuntimeVersion = Runtime,
+            GitCommitHash = "abc123",
+            PublishedAtUtc = DateTime.UtcNow,
+            CreatedAt = DateTime.UtcNow,
+            IsDeleted = false,
+        };
+        await _db.Insertable(release).ExecuteCommandAsync();
+        return release;
+    }
+
+    private async Task<PosIpadOtaRelease> SeedAndroidReleaseAsync(string seed)
+    {
+        var release = new PosIpadOtaRelease
+        {
+            Id = Guid.NewGuid(),
+            Environment = "production",
+            Platform = PosIpadOtaPlatforms.Android,
+            UpdateGroupId = $"{seed}-0000-4000-8000-000000000001",
+            IosUpdateId = null,
+            AndroidUpdateId = $"{seed}-0000-4000-8000-000000000003",
+            Channel = $"pos-ipad-release-android-{seed}",
             RuntimeVersion = Runtime,
             GitCommitHash = "abc123",
             PublishedAtUtc = DateTime.UtcNow,

@@ -39,6 +39,11 @@ public interface IPosIpadUpdateDecisionGateway
     Task<PosIpadOtaUpdateResponse?> GetOtaDecisionAsync(
         PosIpadOtaUpdateDecisionRequest request,
         CancellationToken cancellationToken);
+
+    // 安卓平板 OTA 决策：请求体与 iPad OTA 完全相同，响应只认 androidUpdateId 与安卓专属频道。
+    Task<PosIpadAndroidOtaUpdateResponse?> GetAndroidOtaDecisionAsync(
+        PosIpadOtaUpdateDecisionRequest request,
+        CancellationToken cancellationToken);
 }
 
 public sealed class HttpPosIpadUpdateDecisionGateway(
@@ -72,6 +77,20 @@ public sealed class HttpPosIpadUpdateDecisionGateway(
             "releaseMessage"
         ],
         StringComparer.Ordinal);
+    // 安卓平板 OTA 响应字段集：与 iPad OTA 一一对应，只是 iosUpdateId 换成 androidUpdateId。
+    private static readonly HashSet<string> AndroidOtaDecisionFields = new(
+        [
+            "state",
+            "policyVersion",
+            "channel",
+            "runtimeVersion",
+            "androidUpdateId",
+            "updateGroupId",
+            "releaseMessage"
+        ],
+        StringComparer.Ordinal);
+    // 安卓平板发布频道必须带此前缀，防止中心误把 iPad 频道下发给安卓构建。
+    private const string AndroidReleaseChannelPrefix = "pos-ipad-release-android-";
     private static readonly Regex MarketingVersionPattern = new(
         "^v?\\d+(?:\\.\\d+){0,3}$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -99,6 +118,17 @@ public sealed class HttpPosIpadUpdateDecisionGateway(
             OtaDecisionFields,
             IsValidOtaDecisionJson,
             IsValidOtaDecision,
+            cancellationToken);
+
+    public Task<PosIpadAndroidOtaUpdateResponse?> GetAndroidOtaDecisionAsync(
+        PosIpadOtaUpdateDecisionRequest request,
+        CancellationToken cancellationToken) =>
+        PostDecisionAsync<PosIpadAndroidOtaUpdateResponse>(
+            "api/internal/app-update-decisions/pos-ipad/android-ota",
+            request,
+            AndroidOtaDecisionFields,
+            IsValidAndroidOtaDecisionJson,
+            IsValidAndroidOtaDecision,
             cancellationToken);
 
     private async Task<TDecision?> PostDecisionAsync<TDecision>(
@@ -266,6 +296,25 @@ public sealed class HttpPosIpadUpdateDecisionGateway(
                 && !string.IsNullOrWhiteSpace(decision.UpdateGroupId));
     }
 
+    private static bool IsValidAndroidOtaDecision(PosIpadAndroidOtaUpdateResponse decision)
+    {
+        if (!IsValidState(decision.State)
+            || string.IsNullOrWhiteSpace(decision.PolicyVersion))
+        {
+            return false;
+        }
+
+        // 反序列化后再兜一层：有效投放必须是安卓频道并带齐安卓更新身份。
+        return string.Equals(decision.State, "none", StringComparison.Ordinal)
+            || (!string.IsNullOrWhiteSpace(decision.Channel)
+                && decision.Channel.StartsWith(
+                    AndroidReleaseChannelPrefix,
+                    StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(decision.RuntimeVersion)
+                && !string.IsNullOrWhiteSpace(decision.AndroidUpdateId)
+                && !string.IsNullOrWhiteSpace(decision.UpdateGroupId));
+    }
+
     private static bool IsValidState(string? state) =>
         string.Equals(state, "none", StringComparison.Ordinal)
         || string.Equals(state, "optional", StringComparison.Ordinal)
@@ -361,6 +410,41 @@ public sealed class HttpPosIpadUpdateDecisionGateway(
             && TryGetString(decision, "runtimeVersion", out var runtimeVersion)
             && runtimeVersion.Length <= 120
             && TryGetCanonicalGuid(decision, "iosUpdateId")
+            && TryGetCanonicalGuid(decision, "updateGroupId");
+    }
+
+    private static bool IsValidAndroidOtaDecisionJson(JsonElement decision)
+    {
+        if (!TryGetString(decision, "state", out var state)
+            || !TryGetString(decision, "policyVersion", out var policyVersion)
+            || !IsNullableNormalizedString(decision, "releaseMessage"))
+        {
+            return false;
+        }
+
+        // none：中心明确「无更新」，其余五个字段必须全部显式 null，不能夹带频道或更新身份。
+        if (string.Equals(state, "none", StringComparison.Ordinal))
+        {
+            return string.Equals(policyVersion, "none", StringComparison.Ordinal)
+                && IsJsonNull(decision, "channel")
+                && IsJsonNull(decision, "runtimeVersion")
+                && IsJsonNull(decision, "androidUpdateId")
+                && IsJsonNull(decision, "updateGroupId")
+                && IsJsonNull(decision, "releaseMessage");
+        }
+
+        // optional / required：频道既要满足通用发布频道格式，又必须是安卓专属前缀；
+        // 更新身份只认规范 GUID，避免把 iPad 或格式异常的更新下发给安卓平板。
+        return (string.Equals(state, "optional", StringComparison.Ordinal)
+                || string.Equals(state, "required", StringComparison.Ordinal))
+            && IsActivePolicyVersion(policyVersion)
+            && TryGetString(decision, "channel", out var channel)
+            && channel.Length <= 120
+            && channel.StartsWith(AndroidReleaseChannelPrefix, StringComparison.Ordinal)
+            && ReleaseChannelPattern.IsMatch(channel)
+            && TryGetString(decision, "runtimeVersion", out var runtimeVersion)
+            && runtimeVersion.Length <= 120
+            && TryGetCanonicalGuid(decision, "androidUpdateId")
             && TryGetCanonicalGuid(decision, "updateGroupId");
     }
 

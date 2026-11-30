@@ -14,6 +14,7 @@ import {
 import { useIsMobile } from '../../../hooks/useIsMobile'
 import { useAuthStore } from '../../../store/auth'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
+import type { PosIpadOtaPlatform } from '../../../types/appUpdatePolicy'
 import WpfVersionsPage from '../WpfVersions'
 import AppUpdatePolicyPanel from './AppUpdatePolicyPanel'
 import AndroidApkBuildsPanel from './AndroidApkBuildsPanel'
@@ -28,6 +29,7 @@ import {
   buildReleaseCenterSearch,
   findReleaseLaneKey,
   isReleaseTerminal,
+  resolveActiveReleaseLaneKey,
   resolveReleaseCenterLocation,
   type ReleaseCenterView,
   type ReleaseLaneKey,
@@ -64,12 +66,16 @@ export default function AppDownloadsPage() {
   const [summaryVersion, setSummaryVersion] = useState(0)
   const laneSummaries = useReleaseLaneSummaries(`${refreshVersion}:${summaryVersion}`)
   const laneContentRef = useRef<HTMLDivElement>(null)
+  // iPad POS「OTA 热更新」页签内的平台切换（iPad / 安卓平板）；换视图或页签时回到 iPad，
+  // 保证从总览点「iPad POS · OTA iOS」进来看到的一定是 iPad。
+  const [ipadOtaPlatform, setIpadOtaPlatform] = useState<PosIpadOtaPlatform>('ios')
   const handleLaneChanged = () => setSummaryVersion((value) => value + 1)
   // 手机宽度下导航改为一行横向滑动的紧凑按钮，不占满首屏。
   const compactNav = useIsMobile()
   const { view, lane } = resolveReleaseCenterLocation(searchParams, { canViewTools })
 
   const navigate = (nextView: ReleaseCenterView, nextLane?: string | null) => {
+    setIpadOtaPlatform('ios')
     setSearchParams(new URLSearchParams(buildReleaseCenterSearch(nextView, nextLane)), { replace: true })
     if (nextView !== view) {
       // 换到另一个视图时回到顶部，否则会停在上一视图的滚动位置（同一页签内滚动不会自动复位）。
@@ -194,10 +200,22 @@ export default function AppDownloadsPage() {
       case 'ipad:ios-native':
         return <AppUpdatePolicyPanel {...common} lane="ipad-native" />
       case 'ipad:ota':
-        return <AppUpdatePolicyPanel {...common} lane="ipad-ota" />
+        // key 随平台变化：切平台即重挂载，上一平台的表单、策略版本与进行中的请求全部作废。
+        return (
+          <AppUpdatePolicyPanel
+            key={ipadOtaPlatform}
+            {...common}
+            lane="ipad-ota"
+            posOtaPlatform={ipadOtaPlatform}
+            onPosOtaPlatformChange={setIpadOtaPlatform}
+          />
+        )
       case 'android-pad:apk':
-        // 安卓 Pad 与 iPad 同属 EAS 项目 hb-pos-ipad，后端按 AppKey pos-ipad 只登记安卓 APK；没有策略 / OTA。
+        // 安卓 Pad 与 iPad 同属 EAS 项目 hb-pos-ipad，后端按 AppKey pos-ipad 登记安卓 APK；没有原生更新策略。
         return <AndroidApkBuildsPanel appKey="pos-ipad" refreshVersion={refreshVersion} />
+      case 'android-pad:ota':
+        // 安卓平板 OTA 与 iPad 共用同一套管理，这里固定 platform=android，不显示平台切换。
+        return <AppUpdatePolicyPanel {...common} lane="ipad-ota" posOtaPlatform="android" />
       case 'handheld:android-native':
       case 'handheld:ios-native':
       case 'handheld:android-ota':
@@ -222,7 +240,7 @@ export default function AppDownloadsPage() {
   const renderTerminal = (terminal: ReleaseTerminal) => {
     const lanes: readonly string[] = RELEASE_TERMINAL_LANES[terminal]
     const currentLane = lane && lanes.includes(lane) ? lane : lanes[0]
-    const laneKey = findReleaseLaneKey(terminal, currentLane)
+    const laneKey = resolveActiveReleaseLaneKey(terminal, currentLane, ipadOtaPlatform)
     const laneTabLabel = (key: string) => {
       const definitionKey = findReleaseLaneKey(terminal, key)
       const color = definitionKey ? laneDotColor(definitionKey) : null

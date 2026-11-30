@@ -63,10 +63,18 @@ test("生产策略检查不因 expo-updates 执行器失效而被绕过", () => 
   );
 });
 
-test("安卓平板不查 iPad OTA 策略，iPad 保持原行为", () => {
+test("安卓平板与 iPad 同一规则：原生包配置了 OTA 才检查，没配置的旧安卓包仍不检查", () => {
   assert.equal(
     shouldCheckOtaPolicy({
       automaticChecksConfigured: true,
+      updatesEnabled: true,
+      deviceSystem: "AndroidTablet",
+    }),
+    true,
+  );
+  assert.equal(
+    shouldCheckOtaPolicy({
+      automaticChecksConfigured: false,
       updatesEnabled: true,
       deviceSystem: "AndroidTablet",
     }),

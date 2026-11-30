@@ -59,14 +59,38 @@ const transport: AppUpdatePolicyTransport = {
         data: [{ storeGuid: 'store-1', storeCode: '001', storeName: 'Brisbane' }],
       }
     }
+    if (url === '/api/pos-ipad/ota-releases' && options?.params?.platform === 'android') {
+      return {
+        success: true,
+        data: [{
+          id: 'ota-android-1',
+          environment: 'production',
+          platform: 'android',
+          updateGroupId: '33333333-3333-3333-3333-333333333333',
+          iosUpdateId: null,
+          androidUpdateId: '44444444-4444-4444-4444-444444444444',
+          channel: 'pos-ipad-production',
+          runtimeVersion: '1.0.14',
+          gitCommitHash: 'abcdef2',
+          dashboardUrl: null,
+          publishedAtUtc: '2026-11-30T00:00:00Z',
+          isRollback: false,
+          rollbackOfReleaseId: null,
+          createdAt: '2026-11-30T00:00:00Z',
+          createdBy: 'release-bot',
+        }],
+      }
+    }
     if (url === '/api/pos-ipad/ota-releases') {
       return {
         success: true,
         data: [{
           id: 'ota-1',
           environment: 'production',
+          platform: 'ios',
           updateGroupId: '11111111-1111-1111-1111-111111111111',
           iosUpdateId: '22222222-2222-2222-2222-222222222222',
+          androidUpdateId: null,
           channel: 'pos-ipad-production',
           runtimeVersion: '1.0.0',
           gitCommitHash: 'abcdef1',
@@ -170,6 +194,7 @@ const transport: AppUpdatePolicyTransport = {
         success: true,
         data: {
           id: 'rollout-1',
+          platform: options?.params?.platform,
           enabled: true,
           policyVersion: 3,
           releaseId: 'ota-1',
@@ -237,7 +262,13 @@ const transport: AppUpdatePolicyTransport = {
     return { success: true, data: true }
   },
   async put(url, payload, options) {
-    calls.push({ method: 'put', url, payload, signal: options?.signal })
+    calls.push({
+      method: 'put',
+      url,
+      payload,
+      ...(options?.params ? { params: options.params } : {}),
+      signal: options?.signal,
+    })
     if (url.startsWith('/api/pos-ipad/ota-assignments/')) {
       return {
         success: true,
@@ -399,22 +430,98 @@ async function run() {
   const stores = await service.getPosIpadStoreOptions()
   assertEqual(stores[0]?.storeGuid, 'store-1', '分店选项必须使用可信 Store GUID')
 
-  const otaReleases = await service.getPosIpadOtaReleases()
+  // ---- 大屏收银 OTA：发布 / 基线都必须显式带 platform ----
+  const otaReleases = await service.getPosIpadOtaReleases('ios', controller.signal)
+  assertDeepEqual(
+    calls[calls.length - 1],
+    {
+      method: 'get',
+      url: '/api/pos-ipad/ota-releases',
+      params: { platform: 'ios' },
+      signal: controller.signal,
+    },
+    'iPad OTA 发布查询必须显式带 platform=ios 并透传 AbortSignal',
+  )
+  assertEqual(otaReleases[0]?.platform, 'ios', 'iPad 发布应保留平台')
   assertEqual(otaReleases[0]?.iosUpdateId, '22222222-2222-2222-2222-222222222222', 'OTA 发布应保留 iOS update ID')
+  assertEqual(otaReleases[0]?.androidUpdateId, null, 'iPad 发布的 androidUpdateId 必须为 null')
 
-  const rollout = await service.getPosIpadOtaRollout()
+  const androidOtaReleases = await service.getPosIpadOtaReleases('android')
+  assertDeepEqual(
+    calls[calls.length - 1]?.params,
+    { platform: 'android' },
+    '安卓平板 OTA 发布查询必须带 platform=android',
+  )
+  assertDeepEqual(
+    androidOtaReleases.map((item) => ({
+      id: item.id,
+      platform: item.platform,
+      iosUpdateId: item.iosUpdateId,
+      androidUpdateId: item.androidUpdateId,
+    })),
+    [{
+      id: 'ota-android-1',
+      platform: 'android',
+      iosUpdateId: null,
+      androidUpdateId: '44444444-4444-4444-4444-444444444444',
+    }],
+    '安卓发布必须保留 Android update ID，iosUpdateId 为 null',
+  )
+
+  const rollout = await service.getPosIpadOtaRollout('ios')
+  assertDeepEqual(calls[calls.length - 1]?.params, { platform: 'ios' }, 'iPad 基线查询必须带 platform=ios')
   assertEqual(rollout.forceUpdate, true, 'OTA rollout 应保留强制更新开关')
+  assertEqual(rollout.platform, 'ios', 'iPad 基线应保留平台')
 
-  await service.savePosIpadOtaRollout({
+  const androidRollout = await service.getPosIpadOtaRollout('android', controller.signal)
+  assertDeepEqual(
+    calls[calls.length - 1],
+    {
+      method: 'get',
+      url: '/api/pos-ipad/ota-rollout',
+      params: { platform: 'android' },
+      signal: controller.signal,
+    },
+    '安卓平板基线查询必须带 platform=android',
+  )
+  assertEqual(androidRollout.platform, 'android', '安卓平板基线应保留平台')
+
+  const rolloutPayload = {
     expectedPolicyVersion: 3,
     enabled: true,
-    releaseId: 'ota-1',
+    releaseId: 'ota-android-1',
     forceUpdate: true,
-    targetScope: 'stores',
+    targetScope: 'stores' as const,
     targetStoreGuids: ['store-1'],
     releaseMessage: '升级后继续',
+  }
+  await service.savePosIpadOtaRollout('android', rolloutPayload)
+  assertDeepEqual(
+    calls[calls.length - 1],
+    {
+      method: 'put',
+      url: '/api/pos-ipad/ota-rollout',
+      payload: rolloutPayload,
+      params: { platform: 'android' },
+    },
+    '基线 PUT 请求体不变，平台走 query platform',
+  )
+  await service.savePosIpadOtaRollout('ios', rolloutPayload)
+  assertDeepEqual(calls[calls.length - 1]?.params, { platform: 'ios' }, 'iPad 基线 PUT 也必须显式带 platform=ios')
+
+  // 平台维度上线前的旧响应不带 platform：按 ios 归一化（旧数据都是 iPad）。
+  const legacyOtaService = createAppUpdatePolicyService({
+    ...transport,
+    async get() {
+      return {
+        success: true,
+        data: [{ id: 'legacy', iosUpdateId: '55555555-5555-5555-5555-555555555555', channel: 'c' }],
+      }
+    },
   })
-  assertEqual(calls[calls.length - 1]?.url, '/api/pos-ipad/ota-rollout', 'OTA rollout PUT 路径应固定')
+  const [legacyRelease] = await legacyOtaService.getPosIpadOtaReleases('android')
+  assertEqual(legacyRelease?.platform, 'ios', '缺 platform 的旧发布按 ios 归一化（安卓页签会据此把它过滤掉）')
+  assertEqual(legacyRelease?.androidUpdateId, null, '缺 androidUpdateId 时为 null')
 
   const androidPolicy = await service.getMobileAndroidNativePolicy(controller.signal)
   assertDeepEqual(
@@ -490,22 +597,29 @@ async function run() {
   assertEqual(malformedAndroidPolicy.policyVersion, 0, '缺失策略版本时回退为 0')
 
   // ---- iPad OTA 覆盖层 ----
-  const assignments = await service.getPosIpadOtaAssignments(controller.signal)
+  const assignments = await service.getPosIpadOtaAssignments('ios', controller.signal)
   assertDeepEqual(
     calls[calls.length - 1],
     {
       method: 'get',
       url: '/api/pos-ipad/ota-assignments',
-      params: undefined,
+      params: { platform: 'ios' },
       signal: controller.signal,
     },
-    'OTA 覆盖列表 GET 路径应固定并透传 AbortSignal',
+    'OTA 覆盖列表 GET 必须带 platform 并透传 AbortSignal',
+  )
+  await service.getPosIpadOtaAssignments('android')
+  assertDeepEqual(
+    calls[calls.length - 1]?.params,
+    { platform: 'android' },
+    '安卓平板覆盖列表必须带 platform=android',
   )
   assertEqual(assignments.length, 3, '覆盖列表每一行都应被归一化')
   assertDeepEqual(
     assignments[0],
     {
       id: 'assign-store',
+      platform: 'ios',
       targetType: 'store',
       storeGuid: 'store-1',
       storeCode: '001',
@@ -522,8 +636,10 @@ async function run() {
       release: {
         id: 'ota-1',
         environment: '',
+        platform: 'ios',
         updateGroupId: '',
-        iosUpdateId: '',
+        iosUpdateId: null,
+        androidUpdateId: null,
         channel: 'pos-ipad-production',
         runtimeVersion: '1.0.0',
         gitCommitHash: null,
@@ -551,6 +667,7 @@ async function run() {
   assertEqual(assignments[2]?.policyVersion, 0, '缺失策略版本回退为 0')
 
   const devicePage = await service.getPosIpadOtaTargetDevices(
+    'android',
     { storeGuid: 'store-1', keyword: '  1002 ', page: 2, pageSize: 20 },
     controller.signal,
   )
@@ -559,10 +676,10 @@ async function run() {
     {
       method: 'get',
       url: '/api/pos-ipad/ota-assignments/target-options/devices',
-      params: { storeGuid: 'store-1', keyword: '1002', page: 2, pageSize: 20 },
+      params: { platform: 'android', storeGuid: 'store-1', keyword: '1002', page: 2, pageSize: 20 },
       signal: controller.signal,
     },
-    '设备候选必须带 storeGuid / 去空白关键字 / 分页，并透传 AbortSignal',
+    '设备候选必须带 platform / storeGuid / 去空白关键字 / 分页，并透传 AbortSignal',
   )
   assertEqual(devicePage.items.length, 1, '没有有效注册 ID 的设备行必须被丢弃')
   assertEqual(devicePage.items[0]?.systemDeviceNumber, 'POS_1002_0001', '设备候选应保留设备编号')
@@ -570,11 +687,11 @@ async function run() {
   assertEqual(devicePage.total, 31, '设备候选应保留总数')
   assertEqual(devicePage.page, 2, '设备候选应保留页码')
 
-  await service.getPosIpadOtaTargetDevices()
+  await service.getPosIpadOtaTargetDevices('ios')
   assertDeepEqual(
     calls[calls.length - 1]?.params,
-    { page: 1, pageSize: 20 },
-    '未指定分店与关键字时不得传空条件，默认第 1 页 20 条',
+    { platform: 'ios', page: 1, pageSize: 20 },
+    '未指定分店与关键字时不得传空条件，但平台必带，默认第 1 页 20 条',
   )
 
   const createdAssignment = await service.createPosIpadOtaAssignment({
@@ -658,12 +775,12 @@ async function run() {
     },
   })
   assertDeepEqual(
-    await emptyAssignmentService.getPosIpadOtaAssignments(),
+    await emptyAssignmentService.getPosIpadOtaAssignments('ios'),
     [],
     '覆盖列表 data 非数组时回退为空数组',
   )
   assertDeepEqual(
-    (await emptyAssignmentService.getPosIpadOtaTargetDevices()).items,
+    (await emptyAssignmentService.getPosIpadOtaTargetDevices('ios')).items,
     [],
     '设备候选 data 缺失时回退为空列表',
   )

@@ -13,7 +13,10 @@ import type {
   NewTransactionGate,
   PosIpadUpdatePolicy,
 } from "@/core/contracts/app-updates";
-import type { PosIpadOtaUpdatePolicy } from "@/core/contracts/ota-app-updates";
+import {
+  otaPolicyUpdateId,
+  type PosIpadOtaUpdatePolicy,
+} from "@/core/contracts/ota-app-updates";
 
 export type AppUpdatePresentation = Readonly<{
   key: string;
@@ -586,7 +589,8 @@ function otaPresentation(
   requirement: "optional" | "required",
 ): AppUpdatePresentation {
   return Object.freeze({
-    key: `ota:${requirement}:${policy.policyVersion}:${policy.iosUpdateId}`,
+    // iPad 的 key 与改造前逐字相同（update ID 取值不变），已展示过的提示不会因升级重新弹出。
+    key: `ota:${requirement}:${policy.policyVersion}:${otaPolicyUpdateId(policy)}`,
     kind: "ota",
     requirement,
     phase: requirement === "required" ? "waiting-for-safe" : "prompt",
@@ -675,7 +679,7 @@ function sameOtaPolicy(
     left.policyVersion === right.policyVersion &&
     left.channel === right.channel &&
     left.runtimeVersion === right.runtimeVersion &&
-    left.iosUpdateId === right.iosUpdateId &&
+    otaPolicyUpdateId(left) === otaPolicyUpdateId(right) &&
     left.updateGroupId === right.updateGroupId &&
     left.releaseMessage === right.releaseMessage
   );

@@ -5,6 +5,9 @@ import {
   POS_IPAD_OTA_NONE_POLICY,
   normalizeAppUpdateCacheScope,
   normalizePosIpadOtaUpdatePolicy,
+  otaPolicyPlatform,
+  otaPolicyUpdateId,
+  otaUpdatePlatformForDeviceSystem,
 } from "@/core/contracts/ota-app-updates";
 
 const updateId = "123e4567-e89b-42d3-a456-426614174000";
@@ -126,4 +129,120 @@ test("runtime compatibility token 在策略与 cache scope 中统一限制为 1.
       }),
     /runtimeVersion/,
   );
+});
+
+test("安卓平板策略用 androidUpdateId，与 iPad 形状互斥", () => {
+  const android = normalizePosIpadOtaUpdatePolicy(
+    {
+      state: "optional",
+      policyVersion: "12",
+      channel: "pos-ipad-release-android-20261201-abc1234",
+      runtimeVersion: "0.2.0",
+      androidUpdateId: updateId.toUpperCase(),
+      updateGroupId,
+      releaseMessage: null,
+    },
+    "android",
+  );
+  assert.deepEqual(android, {
+    state: "optional",
+    policyVersion: "12",
+    channel: "pos-ipad-release-android-20261201-abc1234",
+    runtimeVersion: "0.2.0",
+    androidUpdateId: updateId,
+    updateGroupId,
+    releaseMessage: null,
+  });
+  assert.equal(otaPolicyPlatform(android), "android");
+  assert.equal(otaPolicyUpdateId(android), updateId);
+  assert.equal(otaPolicyUpdateId(POS_IPAD_OTA_NONE_POLICY), null);
+
+  // 两个平台的 update ID 同时出现、都不出现，都拒绝。
+  for (const malformed of [
+    {
+      state: "optional",
+      policyVersion: "12",
+      channel: "pos-ipad-release-android-x",
+      runtimeVersion: "0.2.0",
+      iosUpdateId: updateId,
+      androidUpdateId: updateId,
+      updateGroupId,
+      releaseMessage: null,
+    },
+    {
+      state: "optional",
+      policyVersion: "12",
+      channel: "pos-ipad-release-android-x",
+      runtimeVersion: "0.2.0",
+      updateGroupId,
+      releaseMessage: null,
+    },
+  ]) {
+    assert.throws(
+      () => normalizePosIpadOtaUpdatePolicy(malformed),
+      /exactly one platform update id/i,
+    );
+  }
+});
+
+test("远端策略必须是本机平台的形状：iPad 不收安卓更新，安卓平板不收 iOS 更新", () => {
+  const iosPolicy = {
+    state: "required",
+    policyVersion: "7",
+    channel: "pos-ipad-release-a",
+    runtimeVersion: "0.2.0",
+    iosUpdateId: updateId,
+    updateGroupId,
+    releaseMessage: null,
+  };
+  const androidPolicy = {
+    state: "required",
+    policyVersion: "8",
+    channel: "pos-ipad-release-android-a",
+    runtimeVersion: "0.2.0",
+    androidUpdateId: updateId,
+    updateGroupId,
+    releaseMessage: null,
+  };
+  assert.throws(
+    () => normalizePosIpadOtaUpdatePolicy(iosPolicy, "android"),
+    /does not match this device/i,
+  );
+  assert.throws(
+    () => normalizePosIpadOtaUpdatePolicy(androidPolicy, "ios"),
+    /does not match this device/i,
+  );
+  assert.equal(normalizePosIpadOtaUpdatePolicy(iosPolicy, "ios").state, "required");
+  assert.equal(normalizePosIpadOtaUpdatePolicy(androidPolicy, "android").state, "required");
+  // 未指定平台（读本机缓存）时两种形状都能读回。
+  assert.equal(otaPolicyUpdateId(normalizePosIpadOtaUpdatePolicy(androidPolicy)), updateId);
+});
+
+test("安卓 none 策略也归一成同一个 none 常量，多一个 iosUpdateId 字段则拒绝", () => {
+  const androidNone = {
+    state: "none",
+    policyVersion: "none",
+    channel: null,
+    runtimeVersion: null,
+    androidUpdateId: null,
+    updateGroupId: null,
+    releaseMessage: null,
+  };
+  assert.equal(
+    normalizePosIpadOtaUpdatePolicy(androidNone, "android"),
+    POS_IPAD_OTA_NONE_POLICY,
+  );
+  assert.throws(
+    () => normalizePosIpadOtaUpdatePolicy({ ...androidNone, iosUpdateId: null }, "android"),
+    /exactly one platform update id/i,
+  );
+  assert.throws(
+    () => normalizePosIpadOtaUpdatePolicy({ ...androidNone, androidUpdateId: updateId }),
+    /none policy/i,
+  );
+});
+
+test("设备系统映射 OTA 平台：AndroidTablet → android，其余 → ios", () => {
+  assert.equal(otaUpdatePlatformForDeviceSystem("AndroidTablet"), "android");
+  assert.equal(otaUpdatePlatformForDeviceSystem("iPadOS"), "ios");
 });

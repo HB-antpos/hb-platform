@@ -1,5 +1,7 @@
 import {
   normalizePosIpadOtaUpdatePolicy,
+  otaPolicyUpdateId,
+  type OtaUpdatePlatform,
   type PosIpadOtaUpdatePolicy,
 } from "@/core/contracts/ota-app-updates";
 
@@ -76,9 +78,11 @@ export type ExpoOtaUpdatePortOptions = Readonly<{
   updates: ExpoOtaUpdatesRuntimePort;
   /** 本次冷启动生效的 expo-channel-name（Updates.channel，已含持久化的 channel 覆盖）。 */
   launchChannel: string | null;
-  /** 当前原生包 build 号（Constants.nativeBuildVersion）。 */
+  /** 当前原生包 build 号（Constants.nativeBuildVersion；安卓为 versionCode）。 */
   nativeBuild: string;
   channelBinding: ExpoOtaChannelBindingStore;
+  /** 本机 OTA 平台；给出时只接受该平台的策略（缺省不限，兼容旧调用方与测试）。 */
+  platform?: OtaUpdatePlatform;
 }>;
 
 /**
@@ -146,10 +150,15 @@ export class ExpoOtaUpdatePort {
       | ExpoOtaBeforeDownloadDecision
       | Promise<ExpoOtaBeforeDownloadDecision> = () => true,
   ): Promise<ExpoOtaUpdateApplyResult> {
-    const policy = normalizePosIpadOtaUpdatePolicy(input);
+    // 只接受本机平台的策略：iPad 不会去下载安卓更新，安卓平板也不会去下载 iOS 更新。
+    const policy = normalizePosIpadOtaUpdatePolicy(
+      input,
+      this.options.platform,
+    );
     if (policy.state === "none") {
       return Object.freeze({ state: "unavailable", reason: "no-update" });
     }
+    const targetUpdateId = otaPolicyUpdateId(policy);
     if (!this.options.enabled) {
       return Object.freeze({
         state: "unavailable",
@@ -197,7 +206,7 @@ export class ExpoOtaUpdatePort {
           const checkedManifest = verifyManifest(
             checked.manifest,
             policy.runtimeVersion,
-            policy.iosUpdateId,
+            targetUpdateId,
           );
           if (checkedManifest) {
             stopResult = checkedManifest;
@@ -225,7 +234,7 @@ export class ExpoOtaUpdatePort {
               const fetchedManifest = verifyManifest(
                 fetched.manifest,
                 policy.runtimeVersion,
-                policy.iosUpdateId,
+                targetUpdateId,
               );
               if (fetchedManifest) {
                 stopResult = fetchedManifest;

@@ -6066,6 +6066,58 @@
         }
       }
     },
+    "/api/v1/app-updates/pos-ipad/android-ota": {
+      "get": {
+        "tags": [
+          "PosIpadAppUpdate"
+        ],
+        "parameters": [
+          {
+            "name": "runtimeVersion",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "currentUpdateId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "currentUpdateGroupId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stores/current/pos-settings/sync": {
       "get": {
         "tags": [
@@ -13911,6 +13963,60 @@
           },
           "data": {
             "$ref": "#/components/schemas/PosHandheldOtaUpdateResponse"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosIpadAndroidOtaUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "nullable": true
+          },
+          "policyVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true
+          },
+          "runtimeVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "androidUpdateId": {
+            "type": "string",
+            "nullable": true
+          },
+          "updateGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "releaseMessage": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosIpadAndroidOtaUpdateResponseApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponse"
           },
           "errorCode": {
             "type": "string",

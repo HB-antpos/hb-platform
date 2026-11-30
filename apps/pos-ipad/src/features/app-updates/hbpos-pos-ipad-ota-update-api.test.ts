@@ -141,3 +141,33 @@ test("OTA API 拒绝失败 envelope 与越界 data", async () => {
     /unsupported field/,
   );
 });
+
+test("安卓平板走 android-ota 端点，只接受 androidUpdateId 形状", async () => {
+  const androidPolicy = Object.freeze({
+    state: "required",
+    policyVersion: "9",
+    channel: "pos-ipad-release-android-20261201-abc1234",
+    runtimeVersion: "1.2.3",
+    androidUpdateId: "523e4567-e89b-42d3-a456-426614174000",
+    updateGroupId: "623e4567-e89b-42d3-a456-426614174000",
+    releaseMessage: null,
+  });
+  const transport = new RecordingTransport({ success: true, data: androidPolicy });
+  const api = new HbposPosIpadOtaUpdateApi(transport, "android");
+
+  assert.deepEqual(await api.getPolicy(metadata), androidPolicy);
+  assert.deepEqual(transport.requests, [
+    {
+      method: "GET",
+      url: "/api/v1/app-updates/pos-ipad/android-ota",
+      params: metadata,
+    },
+  ]);
+
+  // 安卓端拿到 iPad 形状（iosUpdateId）一律当非法策略，不会去下载 iOS 更新。
+  const wrongShape = new HbposPosIpadOtaUpdateApi(
+    new RecordingTransport({ success: true, data: policy }),
+    "android",
+  );
+  await assert.rejects(() => wrongShape.getPolicy(metadata), /does not match this device/i);
+});

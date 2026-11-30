@@ -14,10 +14,7 @@ import {
   type PosIpadOtaUpdatePolicy,
   type PosIpadOtaUpdatePolicyStorePort,
 } from "@/core/contracts/ota-app-updates";
-import {
-  DEVICE_SYSTEM_ANDROID_TABLET,
-  type DeviceSystem,
-} from "@/core/contracts/security";
+import type { DeviceSystem } from "@/core/contracts/security";
 
 export type OtaUpdateRefreshResult = Readonly<{
   reason: AppUpdateRefreshReason;
@@ -51,9 +48,8 @@ export function shouldCheckOtaPolicy(
     deviceSystem?: DeviceSystem;
   }>,
 ): boolean {
-  // 安卓平板第一阶段只靠手动装 APK 升级：后端 iPad OTA 策略只服务 iPadOS，
-  // 安卓端调用会被拒（403），不能把它当成「策略不可用」去拦交易。
-  if (input.deviceSystem === DEVICE_SYSTEM_ANDROID_TABLET) return false;
+  // iPad 与安卓平板规则一致：只看原生包里是否配置了 OTA（有 EAS 更新地址且是 preview / production 档）。
+  // 安卓平板走自己的策略端点（android-ota），后台按平台下发；没有更新地址的旧安卓包 automaticOtaChecks 为 false，仍不检查。
   // 执行器损坏不等于后台没有 required 策略；生产仍必须检查并失败关闭。
   return input.automaticChecksConfigured;
 }

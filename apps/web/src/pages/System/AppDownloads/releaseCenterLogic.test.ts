@@ -18,6 +18,7 @@ import {
   findReleaseBuildOnlyCell,
   findReleaseLaneKey,
   buildReleaseCenterSearch,
+  resolveActiveReleaseLaneKey,
   resolveReleaseCenterLocation,
   summarizeHandheldLane,
   summarizeIpadOtaLane,
@@ -76,7 +77,7 @@ for (const definition of RELEASE_LANE_DEFINITIONS) {
   assert.ok(!cellKeys.has(cell), `${cell} 重复`)
   cellKeys.add(cell)
 }
-assert.equal(RELEASE_LANE_DEFINITIONS.length, 11)
+assert.equal(RELEASE_LANE_DEFINITIONS.length, 12)
 // 页签与轨道一一对应：除 APK 外每个页签恰好对应一条轨道。
 for (const terminal of RELEASE_TERMINALS) {
   for (const lane of RELEASE_TERMINAL_LANES[terminal]) {
@@ -86,24 +87,39 @@ for (const terminal of RELEASE_TERMINALS) {
   }
 }
 
-// ---- 安卓 Pad：独立终端，排在 iPad 之后、手持之前，只有 APK 页签，没有策略轨道 ----
+// ---- 安卓 Pad：独立终端，排在 iPad 之后、手持之前；APK 页签（无原生策略）+ OTA 页签（platform=android）----
 assert.deepEqual([...RELEASE_TERMINALS], ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'])
-assert.deepEqual([...RELEASE_TERMINAL_LANES['android-pad']], ['apk'])
-assert.ok(
-  !RELEASE_LANE_DEFINITIONS.some((definition) => definition.terminal === 'android-pad'),
-  '安卓 Pad 没有更新策略，不能进策略轨道（否则会加载摘要并显示策略卡）',
+assert.deepEqual([...RELEASE_TERMINAL_LANES['android-pad']], ['apk', 'ota'])
+assert.deepEqual(
+  RELEASE_LANE_DEFINITIONS.filter((definition) => definition.terminal === 'android-pad'),
+  [{ key: 'android-pad-android-ota', terminal: 'android-pad', lane: 'ota', column: 'android-ota' }],
+  '安卓 Pad 只有 OTA 一条策略轨道，落在 OTA · Android 列；原生仍是仅安装包格子',
 )
 assert.deepEqual(
   resolveReleaseCenterLocation(search('view=ANDROID-PAD'), { canViewTools: false }),
   { view: 'android-pad', lane: 'apk' },
+  '默认仍是 APK 页签，旧链接不受影响',
 )
 assert.deepEqual(
   resolveReleaseCenterLocation(search('view=android-pad&lane=ota'), { canViewTools: false }),
-  { view: 'android-pad', lane: 'apk' },
-  '安卓 Pad 没有 OTA 页签，非法 lane 回退 APK',
+  { view: 'android-pad', lane: 'ota' },
 )
-assert.equal(buildReleaseCenterSearch('android-pad', 'apk'), '?view=android-pad', '唯一页签不写进 URL')
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=android-pad&lane=ios-native'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'apk' },
+  '不属于安卓 Pad 的页签回退 APK',
+)
+assert.equal(buildReleaseCenterSearch('android-pad', 'apk'), '?view=android-pad', '默认页签不写进 URL')
+assert.equal(buildReleaseCenterSearch('android-pad', 'ota'), '?view=android-pad&lane=ota')
 assert.equal(findReleaseLaneKey('android-pad', 'apk'), null)
+assert.equal(findReleaseLaneKey('android-pad', 'ota'), 'android-pad-android-ota')
+
+// iPad 的 OTA 页签内切到「安卓平板」时，策略卡要跟着显示安卓平板基线；其它页签不受平台影响。
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ota', 'ios'), 'ipad-ios-ota')
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ota', 'android'), 'android-pad-android-ota')
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ios-native', 'android'), 'ipad-ios-native', '原生页签不随 OTA 平台切换')
+assert.equal(resolveActiveReleaseLaneKey('android-pad', 'ota', 'ios'), 'android-pad-android-ota', '安卓 Pad 的 OTA 页签固定安卓')
+assert.equal(resolveActiveReleaseLaneKey('android-pad', 'apk', 'android'), null)
 
 // 总览里的「仅安装包」格子：指向有效页签、落在有效列，且不与策略格重叠。
 for (const cell of RELEASE_BUILD_ONLY_CELLS) {
@@ -186,20 +202,49 @@ assert.equal(ota.mode, 'required')
 assert.equal(ota.detail, null)
 
 const ipadOta: PosIpadOtaRollout = {
-  id: 'o', enabled: true, policyVersion: 11, releaseId: 'x', forceUpdate: false,
+  id: 'o', platform: 'ios', enabled: true, policyVersion: 11, releaseId: 'x', forceUpdate: false,
   targetScope: 'stores', targetStoreGuids: ['s1', 's2', 's3'], releaseMessage: null,
   release: {
-    id: 'x', environment: 'production', updateGroupId: '3aa0f1d2-6c41-4b0e-9a8d-000000000000', iosUpdateId: 'u',
+    id: 'x', environment: 'production', platform: 'ios',
+    updateGroupId: '3aa0f1d2-6c41-4b0e-9a8d-000000000000', iosUpdateId: 'u', androidUpdateId: null,
     channel: 'production', runtimeVersion: '1.1.2', gitCommitHash: null, dashboardUrl: null,
     publishedAtUtc: '', isRollback: false, rollbackOfReleaseId: null, createdAt: '', createdBy: null,
   },
   updatedAt: '2026-10-04T09:15:00Z', updatedBy: 'admin',
 }
 const ipad = summarizeIpadOtaLane(ipadOta)
+assert.equal(ipad.key, 'ipad-ios-ota')
 assert.equal(ipad.target, 'runtime 1.1.2')
 assert.equal(ipad.detail, '3aa0f1d2…')
 assert.equal(ipad.mode, 'optional')
 assert.deepEqual(ipad.scope, { kind: 'stores', count: 3 })
+
+// 安卓平板 OTA 基线：同一套摘要，轨道键取自基线的 platform。
+const androidPadOta = summarizeIpadOtaLane({
+  ...ipadOta,
+  platform: 'android',
+  forceUpdate: true,
+  targetScope: 'all',
+  targetStoreGuids: [],
+  release: {
+    ...ipadOta.release!,
+    platform: 'android',
+    updateGroupId: '7bb0f1d2-6c41-4b0e-9a8d-000000000000',
+    iosUpdateId: null,
+    androidUpdateId: 'a',
+    runtimeVersion: '1.0.14',
+  },
+})
+assert.equal(androidPadOta.key, 'android-pad-android-ota')
+assert.equal(androidPadOta.target, 'runtime 1.0.14')
+assert.equal(androidPadOta.detail, '7bb0f1d2…')
+assert.equal(androidPadOta.mode, 'required')
+assert.deepEqual(androidPadOta.scope, { kind: 'all', count: 0 })
+assert.equal(
+  summarizeIpadOtaLane({ ...ipadOta, platform: 'ios' }).key,
+  'ipad-ios-ota',
+  '旧版接口不认 platform、安卓请求拿到 iPad 基线时，摘要仍归 iPad，不会冒充安卓平板',
+)
 
 // ---- 手持 ----
 function handheld(overrides: Partial<PosHandheldUpdatePolicy>): PosHandheldUpdatePolicy {
@@ -304,6 +349,11 @@ assert.equal(kinds(android), 'force:build 60 | unaffected:build 60', '安卓原�
 assert.equal(kinds(ota), 'not-covered: | force:runtime 1.0.7 | latest:runtime 1.0.7', 'OTA 强制：不突破 Runtime 边界')
 assert.equal(buildDecisionLadder(ota)[1].variant, 'ota-required')
 assert.equal(kinds(ipad), 'not-covered: | optional:runtime 1.1.2 | latest:runtime 1.1.2')
+assert.equal(
+  kinds(androidPadOta),
+  'not-covered: | force:runtime 1.0.14 | latest:runtime 1.0.14',
+  '安卓平板 OTA 与 iPad 同口径：不突破 Runtime 边界',
+)
 assert.equal(kinds(handheldNative), 'force:1.0.8 (8) | optional:1.0.9 (9) | latest:1.0.9 (9)')
 assert.equal(kinds(handheldOta), 'not-covered: | force:runtime 0.1.1 | latest:runtime 0.1.1', '手持 OTA 以 lane 后缀识别')
 assert.equal(

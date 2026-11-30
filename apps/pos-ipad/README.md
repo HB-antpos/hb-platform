@@ -110,3 +110,28 @@ history 或进程参数。只读 `hbsvc_` service token、非 JWT、空值、多
 单独重试管理员登记接口。
 `branch` 与 channel 是不同概念，脚本不会把 EAS JSON 的 `branch` 当作登记 channel；
 命令、登记 payload 及 JSON 中若存在的显式 channel 必须一致。
+
+### 安卓平板 OTA
+
+同一个项目的安卓平板（Galaxy Tab 等）与 iPad 共用这套 OTA，但两个平台分别发布、分别登记、分别投放：
+
+- **只有带更新地址的安卓包能收 OTA**：门店分发的 APK 必须用 `--profile production` 构建
+  （`eas build -p android --profile production`），且源码已包含安卓 OTA 客户端。`preview` 档没有
+  `EXPO_PUBLIC_HBPOS_UPDATES_URL`，装的是什么就一直是什么，只能再手动装新 APK。
+- 发布时加 `--platform android`，channel 必须以 `pos-ipad-release-android-` 开头（iPad 发布不能用这个前缀）：
+
+  ```bash
+  npm run ota:publish -- --platform android \
+    --runtime-version <runtime-version> \
+    --release-channel pos-ipad-release-android-<unique-release-key> \
+    --message "<release-message>" \
+    --access-token-stdin
+  ```
+
+- 安卓 App 调 POS API `GET /api/v1/app-updates/pos-ipad/android-ota`（只放行 AndroidTablet 设备），
+  后台的发布、全局基线、分店 / 设备覆盖都按平台隔离：iPad 的覆盖不会影响同店安卓平板，反之亦然。
+  后台「App 下载」页用平台切换分别管理。
+- runtimeVersion 两个平台共用 appVersion。安卓原生层变了（`modules/`、`plugins/`、`patches/`、原生依赖）
+  而 appVersion 没变时，旧 APK 也会被判为兼容；发安卓 OTA 前先核对目标 APK 的源提交与本次 OTA 源提交之间
+  这些目录没有差异，否则先出新 APK。
+- OTA 打包固定按 `production` 档，Zeller 页签在 OTA 后隐藏（与 iPad 相同）。

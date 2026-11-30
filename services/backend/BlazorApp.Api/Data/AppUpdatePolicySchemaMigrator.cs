@@ -143,6 +143,9 @@ BEGIN TRY
             ON [dbo].[PosIpadNativeUpdatePolicyTarget]([PolicyId], [StoreGuid])
             WHERE [IsDeleted] = 0;
 
+    -- 注意：版本迁移 20261130.001-pos-ipad-ota-platform 之后会给 OTA 三张表加 Platform、把 IosUpdateId 改可空，
+    -- 并按平台同名重建 UX_PosIpadOtaRelease_Environment_IosUpdate / UX_PosIpadOtaRollout_Environment_Active。
+    -- 这里的索引都按名字「不存在才建」，所以这些索引名不能改，否则每次启动会把单平台索引建回来。
     IF OBJECT_ID(N'[dbo].[PosIpadOtaRelease]', N'U') IS NULL
     BEGIN
         CREATE TABLE [dbo].[PosIpadOtaRelease] (

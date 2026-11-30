@@ -4853,6 +4853,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/app-updates/pos-ipad/android-ota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    runtimeVersion?: string;
+                    currentUpdateId?: string;
+                    currentUpdateGroupId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                        "application/json": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                        "text/json": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stores/current/pos-settings/sync": {
         parameters: {
             query?: never;
@@ -8215,6 +8256,21 @@ export interface components {
         PosHandheldOtaUpdateResponseApiResult: {
             success?: boolean;
             data?: components["schemas"]["PosHandheldOtaUpdateResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        PosIpadAndroidOtaUpdateResponse: {
+            state?: string | null;
+            policyVersion?: string | null;
+            channel?: string | null;
+            runtimeVersion?: string | null;
+            androidUpdateId?: string | null;
+            updateGroupId?: string | null;
+            releaseMessage?: string | null;
+        };
+        PosIpadAndroidOtaUpdateResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosIpadAndroidOtaUpdateResponse"];
             errorCode?: string | null;
             message?: string | null;
         };

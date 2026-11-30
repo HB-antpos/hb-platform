@@ -14,18 +14,23 @@ public sealed class PosIpadOtaRolloutController(IPosIpadOtaPolicyService service
 {
     [HttpGet]
     [Authorize(Policy = Permissions.System.ViewAppDownloads)]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get([FromQuery] string? platform = null)
     {
-        return Ok(await service.GetRolloutAsync());
+        // 每个平台（ios = iPad 缺省 / android = 安卓平板）各有一条全局基线。
+        return Ok(await service.GetRolloutAsync(platform));
     }
 
     [HttpPut]
     [Authorize(Policy = Permissions.System.ManageAppDownloads)]
-    public async Task<IActionResult> Put([FromBody] PosIpadOtaRolloutRequest request)
+    public async Task<IActionResult> Put(
+        [FromBody] PosIpadOtaRolloutRequest request,
+        [FromQuery] string? platform = null
+    )
     {
         var response = await service.SetRolloutAsync(
             request,
-            User.Identity?.Name ?? "System"
+            User.Identity?.Name ?? "System",
+            platform
         );
         return response.ErrorCode
             is AppUpdatePolicyErrorCodes.VersionRequired
