@@ -28,6 +28,7 @@ import { BleScanNoticeBridge } from "@/ui/shell/ble-scan-notice-bridge";
 import { BleScannerStatusBridge } from "@/ui/shell/ble-scanner-status-bridge";
 import { NetworkStatusBridge } from "@/ui/shell/network-status-bridge";
 import { PeripheralStatusBridge } from "@/ui/shell/peripheral-status-bridge";
+import { PrinterStatusBridge } from "@/ui/shell/printer-status-bridge";
 import { RuntimeStatusBridge } from "@/ui/shell/runtime-status-bridge";
 import { RuntimeWorkBridge } from "@/ui/shell/runtime-work-bridge";
 import { applyPosTheme, buildPosPaperTheme, type PosThemeId, usePosTheme, usePosThemeVersion } from "@/ui/theme";
@@ -82,6 +83,7 @@ export function AppProviders({ children }: PropsWithChildren) {
                 <CashierSessionInvalidationBridge />
                 <NetworkStatusBridge />
                 <PeripheralStatusBridge />
+                <PrinterStatusBridge />
                 <BleScannerStatusBridge />
                 <RuntimeStatusBridge />
                 <RuntimeWorkBridge />
