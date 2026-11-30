@@ -554,6 +554,76 @@ describe("SettingsScreen", () => {
     ).toBeTruthy();
   });
 
+  it("没有「设置支付终端」权限时，支付页说明为什么全灰、为什么没有 Zeller 页签；有权限时不显示", async () => {
+    // 复现 11-30 安卓平板 staff 账号：能打开设置页，但缺 PaymentTerminal 权限；后端支持线路管理、App 也提供了 Zeller 终端。
+    const port = new ScreenSettingsPort();
+    port.linklySetup.lineManagementSupported = true;
+    const presenter = new SettingsPresenter({
+      permissions: [SETTINGS_VIEW_PERMISSION, SETTINGS_RECEIPT_PRINTER_PERMISSION],
+      port,
+    });
+    presenters.push(presenter);
+    await presenter.load();
+    const zeller = { state: { status: "idle" } as const, activate: jest.fn(), settingsTabAvailable: true };
+    const screen = await render(
+      <ZellerTerminalBoundaryContext.Provider value={zeller}>
+        <SettingsScreen locale="zh" presenter={presenter} />
+      </ZellerTerminalBoundaryContext.Provider>,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    // 只在支付页签说明。
+    expect(screen.queryByTestId("settings-payments-no-permission")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    await screen.findByTestId("settings-pane-content-payments");
+    expect(screen.getByTestId("settings-payments-no-permission")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "当前登录的员工没有「设置支付终端」权限：支付设置只能查看，刷卡机线路管理（含 Zeller）不显示。需要修改请换店长或管理员登录，或在后台为该员工开通此权限。",
+      ),
+    ).toBeTruthy();
+    // 提示说的就是现状：没有页签（含 Zeller），保存按钮禁用。
+    expect(screen.queryByTestId("settings-payment-toolbar")).toBeNull();
+    expect(screen.queryByTestId("settings-payment-tab-zeller")).toBeNull();
+    expect(
+      screen.getByTestId("settings-payment-save").props.accessibilityState.disabled,
+    ).toBe(true);
+    await screen.unmount();
+
+    // 英文界面也是英文提示。
+    const englishPresenter = new SettingsPresenter({
+      permissions: [SETTINGS_VIEW_PERMISSION],
+      port: new ScreenSettingsPort(),
+    });
+    presenters.push(englishPresenter);
+    await englishPresenter.load();
+    const englishScreen = await render(<SettingsScreen locale="en" presenter={englishPresenter} />);
+    await englishScreen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(englishScreen.getByTestId("settings-nav-payments"));
+    await englishScreen.findByTestId("settings-pane-content-payments");
+    expect(
+      englishScreen.getByText(
+        "The signed-in staff member does not have the “Set up payment terminal” permission, so payment settings are view-only and terminal management (including Zeller) is hidden. Sign in as a store manager or administrator, or grant this permission in the back office.",
+      ),
+    ).toBeTruthy();
+    await englishScreen.unmount();
+
+    // 有权限：不显示提示，Zeller 页签照常出现。
+    const grantedPort = new ScreenSettingsPort();
+    grantedPort.linklySetup.lineManagementSupported = true;
+    const grantedPresenter = createPresenter(grantedPort);
+    await grantedPresenter.load();
+    const grantedScreen = await render(
+      <ZellerTerminalBoundaryContext.Provider value={zeller}>
+        <SettingsScreen locale="zh" presenter={grantedPresenter} />
+      </ZellerTerminalBoundaryContext.Provider>,
+    );
+    await fireEvent.press(grantedScreen.getByTestId("settings-nav-payments"));
+    await grantedScreen.findByTestId("settings-pane-content-payments");
+    expect(grantedScreen.queryByTestId("settings-payments-no-permission")).toBeNull();
+    expect(grantedScreen.getByTestId("settings-payment-tab-zeller")).toBeTruthy();
+  });
+
   it("设置目录卡片恢复共享真实进度，刷新中可返回但阻断下载、重置与 API 切换", async () => {
     const port = new ScreenSettingsPort();
     port.publishCatalogRefresh({

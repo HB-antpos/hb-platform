@@ -1218,6 +1218,10 @@ function PaymentsPane({
         <PaneHint
           text={t(modernLayout ? "payments.manageSubtitle" : "payments.subtitle")}
         />
+        {/* 缺「设置支付终端」权限时整块控件灰显，且不加载 Linkly 线路、退回旧布局（没有 Zeller 页签）；明说原因，免得当成故障。 */}
+        {!state.access.canConfigurePayments ? (
+          <PaymentsPermissionNotice text={t("payments.noPermission")} />
+        ) : null}
         {catalogRefreshRunning ? (
           <CatalogBusyNotice text={t("payments.catalogBusy")} />
         ) : null}
@@ -4306,6 +4310,30 @@ function CatalogBusyNotice({ text }: Readonly<{ text: string }>) {
         accessible={false}
         color={posColors.yellow}
         name="progress-clock"
+        size={22}
+      />
+      <Text style={styles.statusText}>{text}</Text>
+    </View>
+  );
+}
+
+/**
+ * 当前登录员工没有 Permissions.PosTerminal.Settings.PaymentTerminal 时的常驻说明。
+ * 中文注释：这种情况下支付区所有控件禁用，presenter 也不会读取 Linkly 线路，页面退回旧布局、没有 Zeller 页签；
+ * 只变灰不说原因，收银员会以为 App 坏了（11-30 安卓平板上 staff 账号就是这样被问到的）。
+ * 与目录更新提示同一套横幅样式；权限随登录会话固定，所以不需要 live region。
+ */
+function PaymentsPermissionNotice({ text }: Readonly<{ text: string }>) {
+  usePosThemeVersion();
+  return (
+    <View
+      style={[styles.statusBanner, styles.statusInfo]}
+      testID="settings-payments-no-permission"
+    >
+      <MaterialCommunityIcons
+        accessible={false}
+        color={posColors.yellow}
+        name="lock-outline"
         size={22}
       />
       <Text style={styles.statusText}>{text}</Text>
