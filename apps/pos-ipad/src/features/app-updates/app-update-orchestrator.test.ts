@@ -15,7 +15,10 @@ import {
   type NewTransactionGate,
   type PosIpadUpdatePolicy,
 } from "@/core/contracts/app-updates";
-import type { PosIpadOtaUpdatePolicy } from "@/core/contracts/ota-app-updates";
+import {
+  POS_IPAD_OTA_NONE_POLICY,
+  type PosIpadOtaUpdatePolicy,
+} from "@/core/contracts/ota-app-updates";
 
 const nativeEnabled: PosIpadUpdatePolicy = Object.freeze({
   enabled: true,
@@ -641,6 +644,221 @@ test("立即重启：reload 失败时原样抛出并释放租约，界面可改�
   // 强制更新仍保持阻断，直到真正换上新版本。
   assert.equal(orchestrator.getPresentation().phase, "restart-pending");
   assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+});
+
+test("安卓后台下载：发现 OTA 即在租约外下载，下载期间照常收银，进度只按整数百分比推送", async () => {
+  const ota = new FakeOta(null);
+  const transition = configuredTransition();
+  const progressListeners = new Set<(fraction: number) => void>();
+  const download = deferred<{ state: "downloaded"; reason: null }>();
+  let applies = 0;
+  ota.onApply = async (_policy, beforeDownload) => {
+    applies += 1;
+    // 下载前只确认目标没变，不读交易安全。
+    assert.equal(await beforeDownload(), true);
+    return download.promise;
+  };
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota,
+    transition,
+    appStore: {
+      async open() {
+        throw new Error("OTA must not open App Store");
+      },
+    },
+    safety: {
+      getSafetySnapshot() {
+        throw new Error("background download must not read transaction safety");
+      },
+    },
+    backgroundDownload: {
+      subscribeProgress(listener) {
+        progressListeners.add(listener);
+        return () => progressListeners.delete(listener);
+      },
+    },
+  });
+  const observed: string[] = [];
+  orchestrator.subscribeBackgroundDownload((value) =>
+    observed.push(
+      value.state === "downloading"
+        ? `downloading:${value.percent}`
+        : value.state,
+    ),
+  );
+
+  assert.equal(orchestrator.isBackgroundDownloadEnabled(), true);
+  ota.setPolicy(otaOptional);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applies, 1);
+  assert.equal(transition.isTransitionActive(), false);
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+  // 下载中不弹卡：展示仍是 prompt，界面据此只亮顶栏胶囊。
+  assert.equal(orchestrator.getPresentation().phase, "prompt");
+
+  for (const value of [0, 0.004, 0.42, 0.421, 0.99, 1]) {
+    for (const listener of progressListeners) listener(value);
+  }
+  assert.deepEqual(observed, [
+    "idle",
+    "downloading:null",
+    "downloading:0",
+    "downloading:42",
+    "downloading:99",
+    "downloading:100",
+  ]);
+
+  // 同一目标重复刷新不会再起一个下载。
+  await orchestrator.refreshOnForeground();
+  assert.equal(applies, 1);
+
+  download.resolve({ state: "downloaded", reason: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(orchestrator.getPresentation().phase, "restart-pending");
+  assert.equal(orchestrator.getBackgroundDownload().state, "idle");
+  assert.equal(progressListeners.size, 0);
+  assert.equal(applies, 1);
+});
+
+test("安卓后台下载：有交易也照常下载；目标在下载前被改投时放弃旧目标并改下新目标", async () => {
+  const ota = new FakeOta(otaOptional);
+  const nextPolicy: PosIpadOtaUpdatePolicy = Object.freeze({
+    ...otaOptional,
+    policyVersion: "policy-next",
+    iosUpdateId: "523e4567-e89b-42d3-a456-426614174000",
+  });
+  const appliedTargets: string[] = [];
+  const firstCheck = deferred<void>();
+  ota.onApply = async (policy, beforeDownload) => {
+    appliedTargets.push(policy.policyVersion);
+    if (policy.policyVersion === otaOptional.policyVersion) {
+      await firstCheck.promise;
+      const decision = await beforeDownload();
+      assert.equal(decision, "selection-changed");
+      return { state: "rejected", reason: "selection-changed" };
+    }
+    assert.equal(await beforeDownload(), true);
+    return { state: "downloaded", reason: null };
+  };
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota,
+    ...transitionDependencies(),
+    safety: {
+      getSafetySnapshot: () => ({ ...safeSnapshot(), hasActiveCart: true }),
+    },
+    backgroundDownload: {},
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(appliedTargets, ["policy-optional"]);
+  ota.setPolicy(nextPolicy);
+  firstCheck.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(appliedTargets, ["policy-optional", "policy-next"]);
+  const presentation = orchestrator.getPresentation();
+  assert.equal(presentation.phase, "restart-pending");
+  assert.match(presentation.key, /policy-next/u);
+  // 交易仍在进行：下载不影响新交易门禁。
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+  assert.deepEqual(await orchestrator.readApplySafety(), {
+    canRestart: false,
+    reason: "active-cart",
+  });
+});
+
+test("安卓后台下载失败：显示失败、不连环重试；点重试或前台刷新再下，目标撤回后不再显示失败", async () => {
+  const ota = new FakeOta(otaOptional);
+  let applies = 0;
+  let succeed = false;
+  ota.onApply = async () => {
+    applies += 1;
+    if (!succeed) return { state: "unavailable", reason: "not-available" };
+    return { state: "downloaded", reason: null };
+  };
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota,
+    ...transitionDependencies(),
+    safety: { getSafetySnapshot: () => safeSnapshot() },
+    backgroundDownload: {},
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applies, 1);
+  const failed = orchestrator.getBackgroundDownload();
+  assert.equal(failed.state, "failed");
+  assert.equal(
+    failed.state === "failed" ? failed.key : null,
+    orchestrator.getPresentation().key,
+  );
+
+  // 失败后不会自己连环重试。
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applies, 1);
+
+  // 店员点「重试」：再下一次，仍失败。
+  orchestrator.retryBackgroundDownload();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applies, 2);
+  assert.equal(orchestrator.getBackgroundDownload().state, "failed");
+
+  // 回到前台刷新时自动再试，这次成功。
+  succeed = true;
+  await orchestrator.refreshOnForeground();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applies, 3);
+  assert.equal(orchestrator.getPresentation().phase, "restart-pending");
+
+  // 另一路：目标被撤回后，旧的失败不再显示。
+  const otaWithdrawn = new FakeOta(otaOptional);
+  otaWithdrawn.onApply = async () => ({
+    state: "unavailable",
+    reason: "not-available",
+  });
+  const withdrawn = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota: otaWithdrawn,
+    ...transitionDependencies(),
+    safety: { getSafetySnapshot: () => safeSnapshot() },
+    backgroundDownload: {},
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(withdrawn.getBackgroundDownload().state, "failed");
+  otaWithdrawn.setPolicy(POS_IPAD_OTA_NONE_POLICY);
+  assert.equal(withdrawn.getBackgroundDownload().state, "idle");
+});
+
+test("iPad（未启用后台下载）：发现 OTA 不会自动下载，仍等店员点「安装更新」", async () => {
+  const ota = new FakeOta(otaOptional);
+  let applies = 0;
+  ota.onApply = async () => {
+    applies += 1;
+    return { state: "downloaded", reason: null };
+  };
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota,
+    ...transitionDependencies(),
+    safety: { getSafetySnapshot: () => safeSnapshot() },
+  });
+
+  await orchestrator.refreshOnStartup();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(orchestrator.isBackgroundDownloadEnabled(), false);
+  assert.equal(applies, 0);
+  assert.equal(orchestrator.getPresentation().phase, "prompt");
+  orchestrator.retryBackgroundDownload();
+  assert.equal(applies, 0);
+  assert.equal(orchestrator.getBackgroundDownload().state, "idle");
 });
 
 class FakeNative {

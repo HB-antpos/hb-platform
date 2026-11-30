@@ -16,17 +16,24 @@ import {
   View,
 } from "react-native";
 
+import type { AppUpdateRestartDecision } from "./app-update-coordinator";
 import {
   resolveAppUpdateCopy,
   type AppUpdateCopyKey,
 } from "./app-update-copy";
+import { AppUpdateDownloadProgress } from "./app-update-download-progress";
 import type {
+  AppUpdateBackgroundDownload,
   AppUpdateOrchestrator,
   AppUpdatePresentation,
 } from "./app-update-orchestrator";
 
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
+import {
+  usePosShellStore,
+  type AppUpdateIndicatorSnapshot,
+} from "@/ui/shell/pos-shell-store";
 import {
   createPosStyles,
   posColors,
@@ -44,6 +51,28 @@ const HIDDEN_PRESENTATION: AppUpdatePresentation = Object.freeze({
   releaseMessage: null,
   appStoreUrl: null,
 });
+
+const IDLE_BACKGROUND_DOWNLOAD: AppUpdateBackgroundDownload = Object.freeze({
+  state: "idle",
+});
+
+/** 安卓：新版已下载好、等交易结束再弹提示卡，期间每隔这么久只读核验一次交易安全。 */
+const APPLY_SAFETY_POLL_MS = 3_000;
+
+/** 只是后台在同步 / 更新目录：不算「交易进行中」，提示卡照常弹，点重启时再提示稍等。 */
+const SYNC_BUSY_REASONS = new Set<string>([
+  "catalog-refresh-in-flight",
+  "sync-audit-in-flight",
+]);
+
+type ApplySafety = "unknown" | "safe" | "sync-busy" | "transaction-busy";
+
+function classifyApplySafety(decision: AppUpdateRestartDecision): ApplySafety {
+  if (decision.canRestart) return "safe";
+  return SYNC_BUSY_REASONS.has(decision.reason)
+    ? "sync-busy"
+    : "transaction-busy";
+}
 
 const RECOVERY_ACCESS_PATHS = new Set([
   "/registration",
@@ -78,6 +107,86 @@ export function AppUpdateGateBridge() {
   const [working, setWorking] = useState(false);
   const [errorKey, setErrorKey] =
     useState<AppUpdateCopyKey | null>(null);
+  // ---- 安卓平板：后台下载 + 顶栏胶囊 + 交易结束后再弹卡（iPad 上 backgroundEnabled 恒为 false）----
+  const backgroundEnabled = updates?.isBackgroundDownloadEnabled() === true;
+  const download = useBackgroundDownload(updates);
+  /** 店员点顶栏「新版已就绪」主动打开的目标：交易进行中也显示（按钮会说明要先收口）。 */
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [applySafety, setApplySafety] = useState<ApplySafety>("unknown");
+  const setAppUpdateIndicator = usePosShellStore(
+    (state) => state.setAppUpdate,
+  );
+  const awaitingOptionalApply =
+    backgroundEnabled &&
+    presentation.phase === "restart-pending" &&
+    presentation.requirement === "optional" &&
+    (dismissedKey !== presentation.key ||
+      revealedKey === presentation.key);
+
+  useEffect(() => {
+    if (!updates || !awaitingOptionalApply) {
+      setApplySafety("unknown");
+      return undefined;
+    }
+    // 只读核验，不进租约；交易一结束（购物车清空、支付恢复做完）就自动弹卡，交易开始又收起。
+    let cancelled = false;
+    const check = () => {
+      updates.readApplySafety().then(
+        (decision) => {
+          if (!cancelled) setApplySafety(classifyApplySafety(decision));
+        },
+        () => {
+          if (!cancelled) setApplySafety("transaction-busy");
+        },
+      );
+    };
+    check();
+    const timer = setInterval(check, APPLY_SAFETY_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [awaitingOptionalApply, presentation.key, updates]);
+
+  useEffect(() => {
+    if (!updates || !backgroundEnabled) {
+      // iPad 从不写入：store 本来就是空的时候不 set，避免顶栏无谓重渲染。
+      clearAppUpdateIndicator();
+      return;
+    }
+    let snapshot: AppUpdateIndicatorSnapshot | null = null;
+    let press: (() => void) | null = null;
+    if (download.state === "downloading") {
+      snapshot = Object.freeze({
+        state: "downloading",
+        percent: download.percent,
+      });
+    } else if (
+      download.state === "failed" &&
+      download.key === presentation.key
+    ) {
+      snapshot = Object.freeze({ state: "failed" });
+      press = () => updates.retryBackgroundDownload();
+    } else if (presentation.phase === "restart-pending") {
+      const key = presentation.key;
+      snapshot = Object.freeze({ state: "ready" });
+      press = () => {
+        setDismissedKey(null);
+        setRevealedKey(key);
+      };
+    }
+    setAppUpdateIndicator(snapshot, press);
+  }, [
+    backgroundEnabled,
+    download,
+    presentation.key,
+    presentation.phase,
+    setAppUpdateIndicator,
+    updates,
+  ]);
+
+  // 卸载（运行时重建 / 退出）时收起顶栏胶囊，避免留下点不动的旧状态。
+  useEffect(() => clearAppUpdateIndicator, []);
 
   useEffect(() => {
     if (!updates || presentation.phase !== "waiting-for-safe") {
@@ -135,13 +244,20 @@ export function AppUpdateGateBridge() {
         result.reason === "restart-unavailable" ||
           result.reason === "not-downloaded"
           ? "error.restartFailed"
-          : "error.notSafe",
+          : backgroundEnabled && SYNC_BUSY_REASONS.has(result.reason)
+            ? "error.busy"
+            : "error.notSafe",
       );
     } catch {
       setErrorKey("error.restartFailed");
     }
     setWorking(false);
-  }, [updates, working]);
+  }, [backgroundEnabled, updates, working]);
+
+  const retryDownload = useCallback(() => {
+    setErrorKey(null);
+    updates?.retryBackgroundDownload();
+  }, [updates]);
 
   if (
     presentation.phase === "hidden" ||
@@ -156,6 +272,26 @@ export function AppUpdateGateBridge() {
   ) {
     return null;
   }
+  const revealed = revealedKey === presentation.key;
+  if (
+    backgroundEnabled &&
+    presentation.kind === "ota" &&
+    presentation.phase === "prompt"
+  ) {
+    // 安卓：可选 OTA 在后台自动下载，下载中 / 失败都只在顶栏胶囊上体现，不弹卡打断收银。
+    return null;
+  }
+  if (
+    backgroundEnabled &&
+    presentation.requirement === "optional" &&
+    presentation.phase === "restart-pending" &&
+    !revealed &&
+    applySafety !== "safe" &&
+    applySafety !== "sync-busy"
+  ) {
+    // 安卓：已下载好，但交易还没结束（或还没核验完）：先只亮顶栏胶囊，交易结束后再弹卡。
+    return null;
+  }
 
   const required = presentation.requirement === "required";
   // 已下载、等生效：不再给「安装」按钮。原生包带 reload 修复时给「立即重启」，
@@ -163,6 +299,30 @@ export function AppUpdateGateBridge() {
   const restartPending = presentation.phase === "restart-pending";
   const canRestartNow =
     restartPending && updates !== null && updates.canRestartInProcess();
+  // 安卓后台下载：强制更新门上显示下载进度；失败时主按钮改为「重试下载」。
+  const downloadingThis =
+    backgroundEnabled &&
+    !restartPending &&
+    download.state === "downloading" &&
+    download.key === presentation.key;
+  const downloadFailedThis =
+    backgroundEnabled &&
+    !restartPending &&
+    download.state === "failed" &&
+    download.key === presentation.key;
+  // 店员从顶栏打开了卡片，但交易还没结束：先说明原因并禁用「立即重启」。
+  const transactionBusy =
+    backgroundEnabled &&
+    restartPending &&
+    !required &&
+    applySafety === "transaction-busy";
+  const visibleErrorKey: AppUpdateCopyKey | null =
+    errorKey ??
+    (transactionBusy
+      ? "error.notSafe"
+      : downloadFailedThis
+        ? "error.downloadFailed"
+        : null);
   const normalizedPath = normalizePathname(pathname);
   const preserveRecoveryAccess =
     required && RECOVERY_ACCESS_PATHS.has(normalizedPath);
@@ -209,9 +369,15 @@ export function AppUpdateGateBridge() {
           : presentation.releaseMessage ??
             copy[required ? "required.body" : "optional.body"]}
       </Text>
-      {errorKey ? (
+      {downloadingThis ? (
+        <AppUpdateDownloadProgress
+          label={copy["progress.downloading"]}
+          percent={download.state === "downloading" ? download.percent : null}
+        />
+      ) : null}
+      {visibleErrorKey ? (
         <Text accessibilityRole="alert" style={styles.error}>
-          {copy[errorKey]}
+          {copy[visibleErrorKey]}
         </Text>
       ) : null}
     </>
@@ -226,7 +392,7 @@ export function AppUpdateGateBridge() {
   const primaryAction = restartPending ? (
     canRestartNow ? (
       <PosButton
-        disabled={working}
+        disabled={working || transactionBusy}
         icon="restart"
         label={copy[working ? "action.restarting" : "action.restartNow"]}
         onPress={restartNow}
@@ -236,6 +402,27 @@ export function AppUpdateGateBridge() {
         tone="primary"
       />
     ) : null
+  ) : downloadingThis ? (
+    <PosButton
+      disabled
+      icon="download"
+      label={copy["action.downloading"]}
+      onPress={() => undefined}
+      size={blocking || docked ? "large" : "button"}
+      style={primaryStyle}
+      testID="app-update-action"
+      tone="primary"
+    />
+  ) : downloadFailedThis ? (
+    <PosButton
+      icon="refresh"
+      label={copy["action.retryDownload"]}
+      onPress={retryDownload}
+      size={blocking || docked ? "large" : "button"}
+      style={primaryStyle}
+      testID="app-update-retry-download"
+      tone="primary"
+    />
   ) : (
     <PosButton
       disabled={working}
@@ -355,7 +542,10 @@ export function AppUpdateGateBridge() {
                 <PosButton
                   disabled={working && restartPending}
                   label={copy["action.later"]}
-                  onPress={() => setDismissedKey(presentation.key)}
+                  onPress={() => {
+                    setDismissedKey(presentation.key);
+                    setRevealedKey(null);
+                  }}
                   sound="navigate"
                   style={styles.laterAction}
                   testID="app-update-dismiss"
@@ -374,6 +564,33 @@ export function AppUpdateGateBridge() {
 function normalizePathname(pathname: string): string {
   const normalized = pathname.replace(/\/+$/u, "");
   return normalized || "/";
+}
+
+function clearAppUpdateIndicator(): void {
+  const shell = usePosShellStore.getState();
+  if (shell.appUpdate !== null || shell.appUpdatePress !== null) {
+    shell.setAppUpdate(null, null);
+  }
+}
+
+function useBackgroundDownload(
+  updates: AppUpdateOrchestrator | null,
+): AppUpdateBackgroundDownload {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      updates?.isBackgroundDownloadEnabled() === true
+        ? updates.subscribeBackgroundDownload(listener)
+        : () => undefined,
+    [updates],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      updates?.isBackgroundDownloadEnabled() === true
+        ? updates.getBackgroundDownload()
+        : IDLE_BACKGROUND_DOWNLOAD,
+    [updates],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 function useUpdatePresentation(

@@ -7,7 +7,10 @@ import {
   describeBleScannerIndicator,
   isBleScannerReconnectable,
 } from "./ble-scanner-indicator";
-import { usePosShellStore } from "./pos-shell-store";
+import {
+  usePosShellStore,
+  type AppUpdateIndicatorSnapshot,
+} from "./pos-shell-store";
 import {
   PosThemeQuickPanel,
   type PosThemeQuickPanelAnchor,
@@ -145,6 +148,111 @@ function ReconnectableIndicator({
   );
 }
 
+/**
+ * 顶栏「更新」胶囊（只有安卓平板会出现）。
+ * - 下载中：不可点，文字带百分比，胶囊底部一条细进度条（进度未知时只显示文字）；
+ * - 新版已就绪 / 更新失败：强调色、可点，分别打开提示卡 / 重新下载。
+ * 不压缩：它是要店员注意的状态，宽度让给左边的普通胶囊去收缩。
+ */
+function AppUpdateIndicator({
+  onPress,
+  snapshot,
+}: Readonly<{
+  onPress: (() => void) | null;
+  snapshot: AppUpdateIndicatorSnapshot;
+}>) {
+  const { t } = useTranslation();
+  if (snapshot.state === "downloading") {
+    const percent =
+      snapshot.percent === null
+        ? null
+        : Math.min(100, Math.max(0, Math.floor(snapshot.percent)));
+    const value =
+      percent === null
+        ? t("status.appUpdate.downloading")
+        : t("status.appUpdate.downloadingPercent", { percent });
+    return (
+      <View
+        accessibilityLabel={`${t("status.appUpdate")}: ${value}`}
+        accessibilityRole="progressbar"
+        accessibilityValue={
+          percent === null ? undefined : { min: 0, max: 100, now: percent }
+        }
+        accessible
+        style={[styles.indicator, styles.updateIndicator]}
+        testID="status-strip-app-update"
+      >
+        <MaterialCommunityIcons
+          accessible={false}
+          color={posColors.chromeInk}
+          name="download"
+          size={16}
+        />
+        <Text numberOfLines={1} style={styles.updateValue}>
+          {value}
+        </Text>
+        {percent === null ? null : (
+          <View style={styles.updateTrack}>
+            <View
+              style={[styles.updateFill, { width: `${percent}%` }]}
+              testID="status-strip-app-update-fill"
+            />
+          </View>
+        )}
+      </View>
+    );
+  }
+  const ready = snapshot.state === "ready";
+  const value = t(ready ? "status.appUpdate.ready" : "status.appUpdate.failed");
+  const content = (
+    <>
+      <MaterialCommunityIcons
+        accessible={false}
+        color={posColors.chromeInk}
+        name={ready ? "check-circle" : "alert-circle"}
+        size={16}
+      />
+      <Text numberOfLines={1} style={styles.updateValue}>
+        {value}
+      </Text>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View
+        accessibilityLabel={`${t("status.appUpdate")}: ${value}`}
+        style={[
+          styles.indicator,
+          ready ? styles.updateReady : styles.updateFailed,
+        ]}
+        testID="status-strip-app-update"
+      >
+        {content}
+      </View>
+    );
+  }
+  return (
+    <PosPressable
+      accessibilityHint={t(
+        ready ? "status.appUpdate.readyHint" : "status.appUpdate.failedHint",
+      )}
+      accessibilityLabel={`${t("status.appUpdate")}: ${value}`}
+      accessibilityRole="button"
+      hitSlop={6}
+      onPress={onPress}
+      sound="navigate"
+      style={({ pressed }) => [
+        styles.indicator,
+        ready ? styles.updateReady : styles.updateFailed,
+        pressed && styles.indicatorPressed,
+      ]}
+      testID="status-strip-app-update"
+    >
+      {content}
+    </PosPressable>
+  );
+}
+
 function StaticIdentity({
   icon,
   label,
@@ -214,6 +322,8 @@ export function PosStatusStrip({
   }, []);
   const closeThemePanel = useCallback(() => setThemePanelVisible(false), []);
   const {
+    appUpdate,
+    appUpdatePress,
     connectivity,
     bleScanner,
     bleScannerOpenPairing,
@@ -367,6 +477,9 @@ export function PosStatusStrip({
         tone={display === "ready" ? "good" : display === "failed" ? "danger" : "neutral"}
         value={t(`status.peripheral.${display}`)}
       />
+      {appUpdate ? (
+        <AppUpdateIndicator onPress={appUpdatePress} snapshot={appUpdate} />
+      ) : null}
       {showThemeSwitch ? (
         <PosPressable
           accessibilityHint={t("status.themeSwitchHint")}
@@ -588,6 +701,49 @@ const styles = createPosStyles((colors) => ({
   themeButtonOpen: {
     backgroundColor: colors.chromeChip,
     borderColor: colors.chromeInk,
+  },
+  updateIndicator: {
+    // 下载中：普通胶囊底 + 强调色描边，比普通胶囊醒目，但不像「已就绪」那样实心。
+    backgroundColor: colors.chromeChip,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    flexShrink: 0,
+    overflow: "hidden",
+  },
+  updateReady: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  updateFailed: {
+    backgroundColor: colors.red,
+    borderColor: colors.red,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  updateTrack: {
+    // 进度条贴在胶囊底边内侧，不额外占高度。
+    backgroundColor: colors.chromeChip,
+    bottom: 3,
+    height: 3,
+    left: 12,
+    overflow: "hidden",
+    position: "absolute",
+    right: 12,
+    borderRadius: 2,
+  },
+  updateFill: {
+    backgroundColor: colors.accent,
+    borderRadius: 2,
+    height: "100%",
+  },
+  updateValue: {
+    color: colors.chromeInk,
+    flexShrink: 0,
+    fontSize: 12.5,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "800",
   },
   value: {
     color: colors.chromeInk,

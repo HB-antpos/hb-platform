@@ -21,6 +21,16 @@ export type TerminalPresentation = Readonly<{
   deviceCode: string;
 }>;
 
+/**
+ * 顶栏「更新」胶囊（目前只有安卓平板会写入）：
+ * downloading = 后台下载中（percent 为 null 表示进度未知）；ready = 已下载好，点开提示卡；
+ * failed = 下载失败，点一下重试。
+ */
+export type AppUpdateIndicatorSnapshot =
+  | Readonly<{ state: "downloading"; percent: number | null }>
+  | Readonly<{ state: "ready" }>
+  | Readonly<{ state: "failed" }>;
+
 type PosShellState = {
   connectivity: ConnectivityStatus;
   deviceGate: DeviceGateStatus;
@@ -38,6 +48,10 @@ type PosShellState = {
   bleScannerOpenPairing: (() => void) | null;
   display: DisplayStatus;
   terminalPresentation: TerminalPresentation | null;
+  /** 顶栏「更新」胶囊；null = 不显示（iPad 恒为 null）。由 AppUpdateGateBridge 写入。 */
+  appUpdate: AppUpdateIndicatorSnapshot | null;
+  /** 点按「更新」胶囊的动作；null = 当前状态不可点（下载中）。 */
+  appUpdatePress: (() => void) | null;
   setConnectivity(status: ConnectivityStatus): void;
   setDeviceGate(status: DeviceGateStatus): void;
   setPendingSync(status: PendingSyncStatus): void;
@@ -49,6 +63,10 @@ type PosShellState = {
   setDisplay(status: DisplayStatus): void;
   setTerminalPresentation(
     terminalPresentation: TerminalPresentation | null,
+  ): void;
+  setAppUpdate(
+    appUpdate: AppUpdateIndicatorSnapshot | null,
+    press: (() => void) | null,
   ): void;
   reset(): void;
 };
@@ -64,6 +82,8 @@ const initialStatus = {
   bleScannerOpenPairing: null,
   display: "disconnected",
   terminalPresentation: null,
+  appUpdate: null,
+  appUpdatePress: null,
 } as const;
 
 export const usePosShellStore = create<PosShellState>((set) => ({
@@ -87,5 +107,8 @@ export const usePosShellStore = create<PosShellState>((set) => ({
   setDisplay: (display) => set({ display }),
   setTerminalPresentation: (terminalPresentation) =>
     set({ terminalPresentation }),
+  // 状态与点按动作一起写，避免顶栏出现「新版已就绪」却点不开的中间帧。
+  setAppUpdate: (appUpdate, appUpdatePress) =>
+    set({ appUpdate, appUpdatePress }),
   reset: () => set(initialStatus),
 }));

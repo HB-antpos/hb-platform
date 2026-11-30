@@ -30,6 +30,12 @@ export const appUpdateEnglishCopy = {
   "action.restarting": "Restarting…",
   "error.restartFailed":
     "Restart failed. Swipe up from the bottom, close HB POS, then open it again.",
+  "error.busy": "HB POS is syncing data. Try again in a few seconds.",
+  "error.downloadFailed":
+    "The download didn't finish. Check the network, then tap Retry download.",
+  "action.downloading": "Downloading…",
+  "action.retryDownload": "Retry download",
+  "progress.downloading": "Downloading the new version",
 } as const;
 
 export type AppUpdateCopyKey = keyof typeof appUpdateEnglishCopy;
@@ -64,6 +70,11 @@ export const appUpdateChineseCopy: Record<
   "action.restartNow": "立即重启",
   "action.restarting": "正在重启…",
   "error.restartFailed": "重启失败，请从屏幕底部上滑关闭 HB POS 后重新打开。",
+  "error.busy": "正在同步数据，请稍等几秒再试。",
+  "error.downloadFailed": "下载没有完成，请检查网络后点「重试下载」。",
+  "action.downloading": "正在下载…",
+  "action.retryDownload": "重试下载",
+  "progress.downloading": "正在下载新版本",
 };
 
 /**
