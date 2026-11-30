@@ -114,23 +114,13 @@ public sealed class DisplayTopologyService : IDisplayTopologyService
     }
 
     /// <summary>
-    /// 按指定显示器的工作区重设窗口尺寸上下限：窗口挪到另一块屏时用，
-    /// 否则上限仍停留在原屏（窗口创建时只按当时所在的屏设过一次）。
+    /// 按指定显示器的工作区下调最小尺寸、收窄过大的普通窗口：窗口挪到另一块屏时用。
+    /// 最大尺寸不在这里定，由 WM_GETMINMAXINFO 钩子按窗口当时所在的屏给出。
     /// </summary>
     internal static void ApplyWorkAreaLimit(Window window, DisplayBounds display)
     {
         var workArea = ToDipRect(window, display.WorkAreaLeft, display.WorkAreaTop, display.WorkAreaWidth, display.WorkAreaHeight);
-        var limits = ResolveSizeLimits(window.MinWidth, window.MinHeight, workArea.Width, workArea.Height);
-        ApplySizeLimits(window, limits);
-        if (window.Width > limits.MaxWidth)
-        {
-            window.Width = limits.MaxWidth;
-        }
-
-        if (window.Height > limits.MaxHeight)
-        {
-            window.Height = limits.MaxHeight;
-        }
+        FitWithinWorkArea(window, workArea.Width, workArea.Height);
     }
 
     /// <summary>取窗口当前所在显示器的整屏与工作区（设备像素）；窗口句柄未创建或查询失败时返回 null。</summary>
@@ -272,13 +262,17 @@ public sealed class DisplayTopologyService : IDisplayTopologyService
         var workArea = monitorInfo.WorkArea;
         var topLeft = FromDevice(window, workArea.Left, workArea.Top);
         var bottomRight = FromDevice(window, workArea.Right, workArea.Bottom);
-        var limits = ResolveSizeLimits(
-            window.MinWidth,
-            window.MinHeight,
-            bottomRight.X - topLeft.X,
-            bottomRight.Y - topLeft.Y);
+        FitWithinWorkArea(window, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
+    }
 
-        ApplySizeLimits(window, limits);
+    private static void FitWithinWorkArea(Window window, double workAreaWidth, double workAreaHeight)
+    {
+        var limits = ResolveSizeLimits(window.MinWidth, window.MinHeight, workAreaWidth, workAreaHeight);
+        window.MinWidth = limits.MinWidth;
+        window.MinHeight = limits.MinHeight;
+        // 关键逻辑：不把工作区写进 MaxWidth/MaxHeight。那是固定值，窗口被拖到更大的屏后不会跟着变，
+        // Window 自带的 WM_GETMINMAXINFO 处理又会用它压住最大化尺寸，最大化就只占原屏大小、贴在新屏左上角。
+        // 最大化与拖动上限交给钩子按当前所在屏的工作区给出。
         if (window.Width > limits.MaxWidth)
         {
             window.Width = limits.MaxWidth;
