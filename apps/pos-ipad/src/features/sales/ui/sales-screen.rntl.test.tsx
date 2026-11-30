@@ -1235,6 +1235,10 @@ describe("SalesScreen", () => {
 
     // 网格里的键跟着行高走（flex: 1）。
     expect(flattenedStyle(wide.getByTestId("sales-hold")).flex).toBe(1);
+    // 安卓宽屏档用默认功能键尺寸：文字 15、单行。
+    const wideHoldLabel = within(wide.getByTestId("sales-hold")).getByText("挂单");
+    expect(flattenedStyle(wideHoldLabel).fontSize).toBe(15);
+    expect(wideHoldLabel.props.numberOfLines).toBe(1);
 
     // 直接放在右栏的导航入口点了就跳转。
     for (const [testID, handler] of [
@@ -1354,7 +1358,7 @@ describe("SalesScreen", () => {
     }
   });
 
-  it("iPad Air / 10 代（1180×820）与 Pro 11 寸（1194×834）用紧凑三栏：键盘 340、功能键 224，小图标、无缩略图、小计叠两行、支付金额换行", async () => {
+  it("iPad Air / 10 代（1180×820）与 Pro 11 寸（1194×834）用紧凑三栏：键盘 340、功能键 184，窄功能键、无缩略图、小计叠两行、支付金额换行", async () => {
     for (const [width, height] of [
       [1180, 820],
       [1194, 834],
@@ -1375,11 +1379,11 @@ describe("SalesScreen", () => {
         />,
       );
 
-      // 三栏：导航入口并进最右栏，不显示导航栏；中栏 340、最右栏 224。
+      // 三栏：导航入口并进最右栏，不显示导航栏；中栏 340、最右栏 184（让宽度给购物车）。
       expect(screen.queryByTestId("pos-rail")).toBeNull();
       expect(
         flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
-      ).toBe(224);
+      ).toBe(184);
       expect(
         flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
       ).toBe(340);
@@ -1391,7 +1395,19 @@ describe("SalesScreen", () => {
         QUICK_DISCOUNT_TWO_ROWS,
       );
 
-      // 功能键只有约 79 高：不画灰色提示小字（读屏提示仍在）。
+      // 窄功能键：文字 13、内边距 2、中文固定一行；锁屏整行键不套用窄样式。
+      const holdLabel = within(screen.getByTestId("sales-hold")).getByText("挂单");
+      expect(flattenedStyle(holdLabel).fontSize).toBe(13);
+      expect(holdLabel.props.numberOfLines).toBe(1);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-hold")).paddingHorizontal,
+      ).toBe(2);
+      expect(
+        flattenedStyle(within(screen.getByTestId("sales-lock")).getByText("锁屏"))
+          .fontSize,
+      ).toBe(15);
+
+      // 不画灰色提示小字（读屏提示仍在）。
       expect(screen.queryByText("现金存入 / 取出")).toBeNull();
       expect(screen.getByTestId("sales-cash-movement").props.accessibilityHint).toBe(
         "现金存入 / 取出",
@@ -1427,7 +1443,7 @@ describe("SalesScreen", () => {
     }
   });
 
-  it("iPad 13 寸（1366×1024）用中等三栏：键盘 372、功能键 280，保留缩略图、提示小字与横排小计，支付键 260 宽、金额换行", async () => {
+  it("iPad 13 寸（1366×1024）用中等三栏：键盘 372、功能键 200，窄功能键、保留缩略图与横排小计，支付键 260 宽、金额换行", async () => {
     setWindowSize(1366, 1024);
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
     const screen = await render(
@@ -1443,11 +1459,18 @@ describe("SalesScreen", () => {
     expect(screen.queryByTestId("pos-rail")).toBeNull();
     expect(
       flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
-    ).toBe(280);
+    ).toBe(200);
     expect(
       flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
     ).toBe(372);
-    expect(screen.getByText("现金存入 / 取出")).toBeTruthy();
+    // 窄功能键同样不画灰色提示小字（读屏提示仍在），中文固定一行。
+    expect(screen.queryByText("现金存入 / 取出")).toBeNull();
+    expect(screen.getByTestId("sales-cash-movement").props.accessibilityHint).toBe(
+      "现金存入 / 取出",
+    );
+    const mediumHoldLabel = within(screen.getByTestId("sales-hold")).getByText("挂单");
+    expect(flattenedStyle(mediumHoldLabel).fontSize).toBe(13);
+    expect(mediumHoldLabel.props.numberOfLines).toBe(1);
     expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual(
       QUICK_DISCOUNT_TWO_ROWS,
     );
@@ -3688,6 +3711,31 @@ describe("SalesScreen", () => {
       expect(digitWidth * 3 + 104 + 6 * 3).toBeLessThanOrEqual(paneWidth);
       expect(digitWidth * 2 + openItemWidth + 6 * 2).toBe(paneWidth);
 
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad 窄功能键：英文最多两行（Reprint receipt 这类放得下），中文一行", async () => {
+    for (const [width, height] of [
+      [1180, 820],
+      [1366, 1024],
+    ] as const) {
+      setWindowSize(width, height);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="en"
+          onReprintReceipt={jest.fn(async () => ({ kind: "completed" as const }))}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+      const label = within(
+        screen.getByTestId("sales-reprint-receipt"),
+      ).getByText("Reprint receipt");
+      expect(label.props.numberOfLines).toBe(2);
+      expect(flattenedStyle(label).fontSize).toBe(13);
       salesPresenter.destroy();
       await screen.unmount();
     }
