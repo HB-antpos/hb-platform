@@ -149,6 +149,7 @@ export function PosScreenFrame({
               appVersionLabel={versionLabel}
               showBrand
               showTerminalIdentity
+              showThemeSwitch
               {...(resolvedLanguage ? { language: resolvedLanguage } : {})}
               {...(switchLanguage ? { onSwitchLanguage: switchLanguage } : {})}
             />

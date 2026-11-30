@@ -157,6 +157,8 @@
   "status.display": "客显",
   "status.languageSwitchLabel": "将界面语言切换为英文",
   "status.languageSwitchHint": "将所有界面文字显示为英文。",
+  "status.themeSwitchLabel": "切换界面主题",
+  "status.themeSwitchHint": "打开主题面板，点色样立即换色。",
   "status.peripheral.unavailable": "不可用",
   "status.peripheral.disconnected": "未连接",
   "status.peripheral.scanning": "扫描中",
@@ -257,5 +259,9 @@
   "nav.desc.lock": "锁定收银机",
   "theme.title": "界面主题",
   "theme.hint": "换主题只改颜色，不影响功能和数据。",
+  "theme.quickHint": "只改本机 · 点一下立即生效，收银中途换也不影响当前交易",
+  "theme.groupLight": "浅色",
+  "theme.groupDark": "深色 · 适合暗光门店",
+  "theme.quickFooter": "和「设置 › 界面主题」是同一个设置，两边改哪边都行",
   "shell.routeLoading": "正在打开…"
 }
