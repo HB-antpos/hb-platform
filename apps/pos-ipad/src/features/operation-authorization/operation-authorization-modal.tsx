@@ -21,6 +21,7 @@ import type {
   OperationAuthorizationService,
 } from "./operation-authorization-service";
 
+import type { HidScannerRouter } from "@/core/peripherals/scanner";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
@@ -36,11 +37,19 @@ export type OperationAuthorizationModalService = Pick<
   "cancel" | "getState" | "submitSupervisorBarcode" | "subscribe"
 >;
 
+export type OperationAuthorizationScannerPort = Pick<
+  HidScannerRouter,
+  "captureSupervisorBarcode"
+>;
+
 export function OperationAuthorizationModal({
   locale: localeInput = "zh",
+  scanner,
   service,
 }: Readonly<{
   locale?: string;
+  /** 扫码路由器；必填是为了防止漏接线后蓝牙扫码枪在弹窗里无声失效。没有扫码服务时传 null。 */
+  scanner: OperationAuthorizationScannerPort | null;
   service: OperationAuthorizationModalService;
 }>) {
   usePosThemeVersion();
@@ -258,6 +267,17 @@ export function OperationAuthorizationModal({
     },
     [submitBarcode],
   );
+
+  // BLE 数据模式的扫码枪不经过键盘，打不进上面的输入框：等待主管期间在扫码路由器登记接收器，整码直接提交。
+  // 提交函数随核验状态变化，放进 ref，避免因此反复释放 / 重新申请扫码场景；核验中的重复扫码由提交函数忽略。
+  const submitBarcodeRef = useRef(submitBarcode);
+  submitBarcodeRef.current = submitBarcode;
+  useEffect(() => {
+    if (!scanner || !actionId) return undefined;
+    return scanner.captureSupervisorBarcode((value) => {
+      void submitBarcodeRef.current(value);
+    });
+  }, [actionId, scanner]);
 
   const cancel = useCallback(() => {
     submissionGenerationRef.current += 1;

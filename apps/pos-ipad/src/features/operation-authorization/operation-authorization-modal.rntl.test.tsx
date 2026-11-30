@@ -12,6 +12,7 @@ import {
 } from "./operation-authorization-service";
 
 import type { CashierSessionDto } from "@/core/api/hbpos-api";
+import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import type { CashierLoginResult } from "@/core/security/cashier-authentication";
 import { posColors } from "@/ui/theme";
 
@@ -91,7 +92,7 @@ function deferred<T>() {
 test("仅在待授权时显示，中英双语且输入与按钮满足安全和触控约束", async () => {
   const { service } = createHarness();
   const screen = await render(
-    <OperationAuthorizationModal locale="zh-CN" service={service} />,
+    <OperationAuthorizationModal locale="zh-CN" scanner={null} service={service} />,
   );
   expect(screen.queryByTestId("operation-authorization-modal")).toBeNull();
 
@@ -135,7 +136,7 @@ test("仅在待授权时显示，中英双语且输入与按钮满足安全和�
   }
 
   await screen.rerender(
-    <OperationAuthorizationModal locale="en-AU" service={service} />,
+    <OperationAuthorizationModal locale="en-AU" scanner={null} service={service} />,
   );
   expect(screen.getByText("Approval required")).toBeTruthy();
   expect(screen.getByText("Requested action: change-price")).toBeTruthy();
@@ -167,7 +168,7 @@ test.each([
   const { service } = createHarness();
   const authorization = startAuthorization(service, undefined, action);
   const screen = await render(
-    <OperationAuthorizationModal locale={locale} service={service} />,
+    <OperationAuthorizationModal locale={locale} scanner={null} service={service} />,
   );
 
   expect(screen.getByText(expected)).toBeTruthy();
@@ -185,7 +186,7 @@ test("扫码输入默认静默软键盘，仅按钮手动开启，失焦与重�
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(
@@ -251,7 +252,7 @@ test("主管手动键盘聚焦时由弹窗内滚动容器揭示输入，HID 聚�
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   try {
@@ -294,7 +295,7 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
   const { service, submittedBarcodes } = createHarness(() => login.promise);
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
   const input = screen.getByTestId("operation-authorization-barcode");
 
@@ -354,7 +355,7 @@ test("拒绝后保留弹窗并恢复扫码，重试成功且界面不泄漏条�
   });
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   await act(async () => {
@@ -405,7 +406,7 @@ test("主管授权弹窗点击面板外遮罩取消", async () => {
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(screen.getByTestId("operation-authorization-modal")).toBeTruthy();
@@ -428,7 +429,7 @@ test("弹窗按新布局放大：条码框与键盘方键 76、取消 180×72、
     "payment-recovery-paid",
   );
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(screen.getByText("申请操作：人工确认刷卡已收款")).toBeTruthy();
@@ -485,4 +486,103 @@ test("弹窗按新布局放大：条码框与键盘方键 76、取消 180×72、
   await act(async () => {
     await Promise.resolve();
   });
+});
+
+test("蓝牙扫码枪扫主管码：弹窗直接收码提交，核验中的重复扫码忽略，关闭后释放扫码场景", async () => {
+  const router = new HidScannerRouter();
+  const login = deferred<CashierLoginResult>();
+  const { service, submittedBarcodes } = createHarness(() => login.promise);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={router} service={service} />,
+  );
+  // 弹窗没出现时不占扫码场景。
+  expect(router.acceptBleText("BEFORE-OPEN")).toBe(false);
+
+  let authorization!: Promise<OperationAuthorizationResult<string>>;
+  await act(async () => {
+    authorization = startAuthorization(service);
+    await Promise.resolve();
+  });
+
+  await act(async () => {
+    expect(router.acceptBleText("SUP-BLE-1\r\r")).toBe(true);
+    await Promise.resolve();
+  });
+  expect(submittedBarcodes).toEqual(["SUP-BLE-1"]);
+  expect(JSON.stringify(screen.toJSON())).not.toContain("SUP-BLE-1");
+
+  // 核验中再扫一枪：仍归弹窗（不落到别处），但不会二次提交。
+  await act(async () => {
+    expect(router.acceptBleText("SUP-BLE-2")).toBe(true);
+    await Promise.resolve();
+  });
+  expect(submittedBarcodes).toEqual(["SUP-BLE-1"]);
+
+  await act(async () => {
+    login.resolve({ session: supervisor(), source: "online" });
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("operation-authorization-modal")).toBeNull(),
+  );
+  expect(router.acceptBleText("AFTER-CLOSE")).toBe(false);
+});
+
+test("蓝牙扫到无权限主管码后可直接再扫一枪重试，取消后释放扫码场景", async () => {
+  const router = new HidScannerRouter();
+  let attempt = 0;
+  const { service, submittedBarcodes } = createHarness(async () => {
+    attempt += 1;
+    return {
+      session: supervisor(attempt === 1 ? [] : [PERMISSION]),
+      source: "online",
+    };
+  });
+  const authorization = startAuthorization(service);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={router} service={service} />,
+  );
+
+  await act(async () => {
+    router.acceptBleText("NO-PERMISSION");
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByText("该主管没有批准此操作的权限。")).toBeTruthy(),
+  );
+  await act(async () => {
+    router.acceptBleText("APPROVED-BLE");
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  expect(submittedBarcodes).toEqual(["NO-PERMISSION", "APPROVED-BLE"]);
+
+  let second!: Promise<OperationAuthorizationResult<string>>;
+  await act(async () => {
+    second = startAuthorization(
+      service,
+      "00000000-0000-4000-8000-000000000102",
+    );
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("operation-authorization-modal")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("operation-authorization-cancel"));
+    await Promise.resolve();
+  });
+  await expect(second).resolves.toEqual({
+    authorized: false,
+    reason: "CANCELLED",
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("operation-authorization-modal")).toBeNull(),
+  );
+  expect(router.acceptBleText("AFTER-CANCEL")).toBe(false);
 });

@@ -41,6 +41,8 @@ const ScannerRouteContext = createContext<ScannerRouteContextValue>({
 
 /**
  * 根路由只管理扫码 context；主管授权弹窗仍由 AppProviders 挂载，避免复制授权 UI。
+ * 授权期间这里只让各页面让出租约；supervisor-authorization 租约由授权弹窗连同接收器一起申请
+ * （HidScannerRouter.captureSupervisorBarcode），谁占着场景就由谁收码，不能只占不收。
  */
 export function ScannerRouteProvider({ children }: PropsWithChildren) {
   usePosThemeVersion();
@@ -63,11 +65,6 @@ export function ScannerRouteProvider({ children }: PropsWithChildren) {
     sync();
     return authorization.subscribe(sync);
   }, [authorization]);
-
-  useEffect(() => {
-    if (!scanner || !supervisorAwaiting) return undefined;
-    return scanner.acquireContext("supervisor-authorization");
-  }, [scanner, supervisorAwaiting]);
 
   return (
     <ScannerRouteContext.Provider value={{ scanner, supervisorAwaiting }}>
