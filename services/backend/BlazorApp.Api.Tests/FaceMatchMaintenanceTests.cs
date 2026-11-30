@@ -511,7 +511,8 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         Assert.Equal("Possible match (similarity 88%). The score is not the probability that this is the same person; a reviewer must check it.", request.Body);
         Assert.Equal($"unwelcome-hit:{task}", request.DedupeKey);
         Assert.Equal("1013", request.Audience.StoreCode);
-        Assert.Equal(Permissions.FaceMatch.Unwelcome.Review, request.Audience.RequiredPermission);
+        // 2026-11-30 起接收人按「接收不受欢迎命中通知」，与复核权限分开。
+        Assert.Equal(Permissions.FaceMatch.Unwelcome.Notify, request.Audience.RequiredPermission);
         Assert.Equal(AppNotificationPriorities.High, request.Priority);
         Assert.Equal("1013", request.StoreCode);
         Assert.Equal(new Dictionary<string, string> { ["taskId"] = task, ["storeCode"] = "1013" }, request.Data);
@@ -576,12 +577,12 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
     }
 
     [Fact]
-    public async Task 命中提示_配合真实通知发布器_写入通知并按幂等键去重_收件人只含该店有复核权限的人()
+    public async Task 命中提示_配合真实通知发布器_写入通知并按幂等键去重_收件人只含该店有命中通知权限的人()
     {
         var roleService = new Mock<BlazorApp.Api.Interfaces.IRoleService>(MockBehavior.Strict);
-        roleService.Setup(r => r.UserHasPermissionAsync("rev-a", Permissions.FaceMatch.Unwelcome.Review)).ReturnsAsync(ApiResponse<bool>.OK(true));
-        roleService.Setup(r => r.UserHasPermissionAsync("sub-1", Permissions.FaceMatch.Unwelcome.Review)).ReturnsAsync(ApiResponse<bool>.OK(false));
-        roleService.Setup(r => r.UserHasPermissionAsync("app-1", Permissions.FaceMatch.Unwelcome.Review)).ReturnsAsync(ApiResponse<bool>.OK(false));
+        roleService.Setup(r => r.UserHasPermissionAsync("rev-a", Permissions.FaceMatch.Unwelcome.Notify)).ReturnsAsync(ApiResponse<bool>.OK(true));
+        roleService.Setup(r => r.UserHasPermissionAsync("sub-1", Permissions.FaceMatch.Unwelcome.Notify)).ReturnsAsync(ApiResponse<bool>.OK(false));
+        roleService.Setup(r => r.UserHasPermissionAsync("app-1", Permissions.FaceMatch.Unwelcome.Notify)).ReturnsAsync(ApiResponse<bool>.OK(false));
         var ctx = _h.Database.Context;
         var realPublisher = new NotificationPublisher(
             ctx,

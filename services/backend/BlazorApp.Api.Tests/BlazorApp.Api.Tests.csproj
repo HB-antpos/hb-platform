@@ -63,6 +63,7 @@
     <Compile Include="StorePriceUpdateNotificationSqlServerTests.cs" />
     <Compile Include="FaceCameraAdminTests.cs" />
     <Compile Include="FaceCameraPipelineTests.cs" />
+    <Compile Include="FacePermissionSplitTests.cs" />
     <Compile Include="FaceCameraAdminSqlServerTests.cs" />
     <Compile Include="FaceCaptureImageTests.cs" />
     <Compile Include="FaceImageStoreTests.cs" />

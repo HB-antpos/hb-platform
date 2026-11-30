@@ -55,6 +55,8 @@ const WEB_MENU: MenuSource[] = ([
   ["/pos-admin/advertisements", "Advertisements", "广告管理", ["Advertisements.View"]],
   ["/pos-admin/cash-register-users", "Cashier barcodes", "收银用户", ["Store.ManageOperations"]],
   ["/pos-admin/operation-logs", "Operation logs", "操作日志", ["Permissions.PosTerminal.Audit.View"]],
+  // 与后端 FullMenu 一致：分店客流统计（只有计数）2026-11-30 从人脸比对页挪出，只认 StoreTraffic.View（紧跟操作日志）。
+  ["/pos-admin/store-traffic", "Store traffic", "分店客流统计", ["StoreTraffic.View"]],
   ["/pos-admin/linkly-settlements", "Linkly settlements", "Linkly 结算", [], { requireAdmin: true }],
   // 与后端 FullMenu 一致：日结记录只认独立权限码 DailyCloseRecords.View（紧跟 Linkly 结算）。
   ["/pos-admin/daily-closes", "Daily closes", "日结记录", ["DailyCloseRecords.View"]],
@@ -91,8 +93,8 @@ const MOBILE_MENU: MenuSource[] = ([
   ["promotions", "Promotions", "促销", ["Promotions.View"]],
   ["product-query", "Product query", "商品查询", ["StoreProducts.View"]],
   ["seasonal-product-insights", "Seasonal products", "季节商品查询", ["SeasonalProductInsights.View"]],
-  // 与后端 FullAppMenu 的 traffic-stats 一致：只认 FaceMatch.Traffic.View（只读计数，不含生物信息）。
-  ["traffic-stats", "Foot traffic", "客流统计", ["FaceMatch.Traffic.View"]],
+  // 与后端 FullAppMenu 的 traffic-stats 一致：只认 StoreTraffic.View（只读计数，不含生物信息；取代已下线的 FaceMatch.Traffic.View）。
+  ["traffic-stats", "Store traffic", "分店客流", ["StoreTraffic.View"]],
   // 与后端 FullAppMenu 的 pricing-strategies 一致：只认 PricingStrategy.View（Edit 只决定页面里能不能改，不决定入口）。
   ["pricing-strategies", "Pricing rules", "自动价格策略", ["PricingStrategy.View"]],
   // 与后端 FullAppMenu 的 special-product-categories 一致：入口按「管理特殊商品」授权（页面内的读接口另按 View 校验）。
@@ -127,10 +129,12 @@ const MOBILE_MENU: MenuSource[] = ([
   ["permissions", "Permission management", "权限管理", ["Roles.View"]],
   ["employee-profile", "Employee profile", "员工档案", ["EmployeeProfiles.View"]],
   ["employee-profile-review", "Profile review", "档案审核", ["EmployeeProfiles.ReviewSensitiveManagedStore"]],
-  // 「人脸比对」合并入口：与后端 FullAppMenu 的 face-hub 一致，持有下面六个码任一即可见（合并的是入口不是权限，页签与区域仍各按各自的码）。
+  // 「人脸比对」合并入口：与后端 FullAppMenu 的 face-hub 一致，持有下面八个码任一即可见（合并的是入口不是权限，页签与区域仍各按各自的码）。
+  // FaceMatch.Manage 现在只管员工同意 / 登记照 / 审计，手机上没有这些界面，不再点亮此入口。
   ["face-hub", "Face matching", "人脸比对", [
-    "FaceCapture.Images.View", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve",
-    "FaceMatch.Unwelcome.Review", "FaceMatch.Manage", "FaceCapture.Cameras.Manage",
+    "FaceCapture.Images.View", "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Notify",
+    "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review",
+    "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage",
   ]],
   // 下面旧三项仅为兼容旧版 App（后端 FullAppMenu 仍下发，新版 App 不显示），待旧版普及更新后与后端一起清理。
   // 与后端 FullAppMenu 的 AnyPermissions 一致：名单管理 / 批准 / 复核任一即可见；不新增权限码。
@@ -138,7 +142,8 @@ const MOBILE_MENU: MenuSource[] = ([
   // 与后端 FullAppMenu 的 AnyPermissions 一致：门店档案管理或摄像机管理任一即可见。
   // 与后端 FullAppMenu 一致：抓拍与比对结果只认 FaceCapture.Images.View（结果里的照片是生物识别信息）。
   ["face-capture-results", "Captures and matches", "抓拍与比对", ["FaceCapture.Images.View"]],
-  ["face-match-settings", "Face match settings", "人脸比对设置", ["FaceMatch.Manage", "FaceCapture.Cameras.Manage"]],
+  // 与后端一致：门店档案改认 FaceMatch.Settings.Manage，旧版 App 仍按 FaceMatch.Manage 判断，故两码都列。
+  ["face-match-settings", "Face match settings", "人脸比对设置", ["FaceMatch.Manage", "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage"]],
   ["device-management", "Device management", "设备管理", ["DeviceRegistration.View"]],
   ["reports", "Reports", "报表", ["Reports.ProductMovement.View"]],
   // 与后端 FullAppMenu 的 AnyPermissions 一致：老收银或新收银任一查看权限即可见。

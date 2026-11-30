@@ -5,15 +5,16 @@
     "legalNotice": "Important: before Match, customer de-duplication or the Unwelcome Persons List runs on real customers, the legal sign-off, privacy impact assessment and signage records must be in place. Missing records are now shown as red warnings and no longer block saving or enabling, but they are still legally required before running on real customers. This page does not replace legal judgement.",
     "noPermission": "This account has no permission for any Face Matching tab",
     "tabs": {
+      "hits": "Hits",
       "profiles": "Store profiles",
       "staff": "Staff consent & enrolment",
-      "traffic": "Traffic",
       "unwelcome": "Unwelcome Persons List",
       "review": "Review tasks",
       "results": "Captures & matches",
       "stats": "False-positive stats",
       "audit": "Audit",
-      "newBadge": "New"
+      "newBadge": "New",
+      "hitsUnreadTitle": "{{count}} unread hits"
     },
     "disabled": {
       "title": "Feature not enabled",
@@ -492,7 +493,7 @@
       "counts": "{{recipients}} recipients · {{read}} read"
     },
     "results": {
-      "intro": "Both Capture and Match mode keep capture photos and match scores (kept for 7 days); Match mode also counts towards traffic statistics. For unwelcome hits, see the Unwelcome hits view. Note: similarity is not the probability of being the same person.",
+      "intro": "Both Capture and Match mode keep capture photos and match scores (kept for 7 days); Match mode also counts towards store traffic statistics. For unwelcome hits, see the Matches tab. Note: similarity is not the probability of being the same person.",
       "filters": {
         "allStores": "All stores",
         "allCameras": "All cameras",
@@ -575,7 +576,7 @@
         "targetPosition": "Photo {{index}} of {{total}}",
         "targetPrev": "Previous photo",
         "targetNext": "Next photo",
-        "targetNoPermission": "Viewing the list photo requires review permission",
+        "targetNoPermission": "Viewing the list photo requires the View unwelcome-list matches permission",
         "targetGone": "The list photo has been cleaned up or the entry is no longer valid",
         "targetLoadFailed": "Failed to load the list photo information",
         "recipients": {
@@ -591,7 +592,7 @@
         "close": "Close",
         "hitImage": "Hit image",
         "hitImageCaption": "Unwelcome hit image (kept for 7 days; every view is logged)",
-        "hitOnlyNotice": "Opened from Unwelcome hits: only the hit image is shown here. View the original capture photos under All captures."
+        "hitOnlyNotice": "Opened from the Matches tab: only the hit image is shown here. View the original capture photos under the Captures & matches tab (requires permission to view capture images)."
       },
       "timeline": {
         "created": "Match task created",
@@ -605,11 +606,6 @@
         "reviewPendingHint": "Once reviewed the task closes and no more reminders are sent",
         "reviewDoneHint": "The task has ended",
         "reviewUnknown": "Review status unknown"
-      },
-      "views": {
-        "all": "All captures",
-        "hits": "Unwelcome hits",
-        "unreadTitle": "{{count}} unread hits"
       },
       "hitThumbAlt": "Unwelcome hit thumbnail",
       "hitThumbUnavailable": "Hit image unavailable or expired"
@@ -634,6 +630,8 @@
       "empty": "No statistics yet"
     },
     "hits": {
+      "intro": "Suspected unwelcome-list matches for your stores. Live captures and list photos are sensitive biometric information; every image view is logged. Similarity is not the probability of being the same person.",
+      "readOnlyNotice": "You can view matches but not review them. If you recognise the person, notify the store manager following store procedure; do not act on your own.",
       "status": {
         "all": "All",
         "unread": "Unread",
@@ -655,7 +653,7 @@
       "markAllConfirm": "Mark all of your unwelcome hit notifications as read? (Not limited by the store and time filters on this page.)",
       "markAllDone": "All marked as read",
       "empty": "No unwelcome hits in this period",
-      "footnote": "This view is based on hit tasks, so hits from Match mode before this change (which have no capture record) are included. Hit thumbnails and images are biometric information; every read is logged."
+      "footnote": "This tab is based on hit tasks, so hits from Match mode before this change (which have no capture record) are included. Hit thumbnails and images are biometric information; every read is logged."
     }
   }
 }

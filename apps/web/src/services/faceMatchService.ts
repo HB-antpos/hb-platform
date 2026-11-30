@@ -100,6 +100,12 @@ export function normalizeFaceMatchConfig(value: unknown): FaceMatchConfig {
     unwelcomeReview: permissions.unwelcomeReview === true,
     // 老后端没有这个字段：按没有「抓拍与比对」权限处理。
     resultsView: permissions.resultsView === true,
+    // 2026-11-30 权限拆分新增的四个标志：老后端没有这些字段时按拆分前的口径回退（档案仍归 Manage、命中流仍归看图权限、
+    // 通知仍归复核），页面不因后端先后上线而丢页签；参考照片新接口老后端没有，回退为 false。
+    settingsManage: typeof permissions.settingsManage === 'boolean' ? permissions.settingsManage : permissions.manage === true,
+    hitsView: typeof permissions.hitsView === 'boolean' ? permissions.hitsView : permissions.resultsView === true,
+    hitsNotify: typeof permissions.hitsNotify === 'boolean' ? permissions.hitsNotify : permissions.unwelcomeReview === true,
+    referenceView: permissions.referenceView === true,
   }
   return {
     enabled: raw.enabled === true,
@@ -676,7 +682,7 @@ export async function withdrawFaceEnrollment(enrollmentId: string, reason: strin
   return normalizeFaceEnrollment(unwrapApiData(response))
 }
 
-// ----- 客流统计（Traffic.View）与审计（Manage） -----
+// ----- 客流统计（StoreTraffic.View，页面 /pos-admin/store-traffic）与审计（Manage） -----
 
 /** from / to 为 yyyy-MM-dd；单日（from == to）时返回分小时明细。 */
 export async function getFaceTraffic(store: string, from: string, to: string, signal?: AbortSignal): Promise<FaceTraffic> {
@@ -878,7 +884,7 @@ export async function getFaceCaptureResults(
 }
 
 /**
- * 抓拍详情抽屉的补充信息：GET /results/hits/{taskId}/detail（需 FaceCapture.Images.View，门店范围同命中流）。
+ * 抓拍详情抽屉的补充信息：GET /results/hits/{taskId}/detail（能看命中流 hitsView 即可，门店范围同命中流）。
  * 名单目标图张数 + 命中通知的收件人姓名与已读状态；不含图片、不含账号标识，服务端不写审计。
  * 只在抽屉打开且这条抓拍有命中时调用一次；任务编号发请求前先校验，非法编号不发请求（按「任务不存在」处理）。
  */
@@ -899,7 +905,7 @@ export async function fetchFaceCaptureResultImage(captureId: string, imageId: st
   return fetchImageBlob(`${API_BASE}/results/${captureId}/images/${imageId}`, signal)
 }
 
-// ───────────── 名单命中流（以命中任务为主表，FaceCapture.Images.View） ─────────────
+// ───────────── 名单命中流（以命中任务为主表，hitsView = Images.View / Hits.View / Review / Notify 任一） ─────────────
 
 const HIT_STATUSES: readonly FaceHitStatus[] = ['all', 'unread', 'pending', 'autoConfirmed', 'confirmed', 'dismissed']
 
@@ -951,10 +957,22 @@ export async function markAllFaceHitsRead(): Promise<void> {
   await request.post<Envelope>(`${NOTIFICATIONS_API_BASE}/read-all`, undefined, { params: { type: FACE_HIT_NOTIFICATION_TYPE }, ...NO_STORE })
 }
 
-/** 命中图原图：GET /results/hits/{taskId}/image（FaceCapture.Images.View，服务端每次读取写审计）。只由详情抽屉按需调用。 */
+/** 命中图原图：GET /results/hits/{taskId}/image（能看命中流 hitsView 即可，服务端每次读取写审计）。只由详情抽屉按需调用。 */
 export async function fetchFaceHitImage(taskId: string, signal?: AbortSignal): Promise<Blob> {
   if (!IMAGE_PATH_TASK_ID.test(taskId)) throw invalidImageTarget()
   return fetchImageBlob(`${API_BASE}/results/hits/${taskId}/image`, signal)
+}
+
+/**
+ * 命中的名单参考照片：GET /results/hits/{taskId}/reference/{index}（index 从 0 起，张数见命中详情的 targetPhotoCount）。
+ * 需要 referenceView（Hits.View / Review / Notify 任一；只有 Images.View 不行），服务端每次查看写审计。
+ * 只由详情抽屉的名单目标图按需调用；编号与下标发请求前先校验，非法值不发请求。
+ */
+export async function fetchFaceHitReferenceImage(taskId: string, index: number, signal?: AbortSignal): Promise<Blob> {
+  if (!IMAGE_PATH_TASK_ID.test(taskId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+    throw invalidImageTarget()
+  }
+  return fetchImageBlob(`${API_BASE}/results/hits/${taskId}/reference/${index}`, signal)
 }
 
 /** 后端缩略图接口一批最多 30 项。 */

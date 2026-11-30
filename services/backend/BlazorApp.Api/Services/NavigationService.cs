@@ -97,8 +97,8 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/system/monitoring", TitleKey = "menu.groupMonitoring", Icon = "FileTextOutlined", AnyPermissions = new List<string> { Permissions.System.ViewLogs, Permissions.System.ViewPerformanceBaseline, Permissions.System.ManageScheduledTasks } },
                     // 支付与发票：支付终端配置 / 发票邮箱配置。
                     new() { Path = "/system/payments-invoices", TitleKey = "menu.groupPaymentsInvoices", Icon = "WalletOutlined", Permission = Permissions.System.ManageSettings },
-                    // 人脸识别：人脸抓拍摄像机 / 人脸比对（比对五个独立权限，任一即可见，页内再按各自权限显示页签）。
-                    new() { Path = "/system/face-recognition", TitleKey = "menu.groupFaceRecognition", Icon = "VideoCameraOutlined", AnyPermissions = new List<string> { Permissions.FaceCapture.Cameras.Manage, Permissions.FaceMatch.Manage, Permissions.FaceMatch.Traffic.View, Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review } },
+                    // 人脸识别：人脸抓拍摄像机 / 人脸比对（比对各权限独立，任一即可见，页内再按各自权限显示页签）。客流统计已挪到 /pos-admin/store-traffic。
+                    new() { Path = "/system/face-recognition", TitleKey = "menu.groupFaceRecognition", Icon = "VideoCameraOutlined", AnyPermissions = new List<string> { Permissions.FaceCapture.Cameras.Manage, Permissions.FaceMatch.Manage, Permissions.FaceMatch.Settings.Manage, Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review, Permissions.FaceMatch.Unwelcome.Hits.View, Permissions.FaceMatch.Unwelcome.Notify } },
                     // 收银端设置下发：全局 / 门店 / 设备三层开关；与手机端「收银端设置」同一套权限。
                     new() { Path = "/system/pos-settings", TitleKey = "menu.posSettings", Icon = "ControlOutlined", AnyPermissions = new List<string> { Permissions.PosSettings.View, Permissions.PosSettings.Manage } },
                     // 版本发布中心：App 原生 / OTA 与 WPF 安装包合并为一页，旧 /system/wpf-versions 由 Web 重定向到其 WPF 终端。
@@ -189,6 +189,8 @@ namespace BlazorApp.Api.Services
                     // 收银用户条码：Web 侧栏不再显示（路由保留，旧链接仍可打开）；移动端同名菜单不受影响。
                     // 员工操作日志合并页：老收银 / 新收银在页内切换，任一查看权限即可见。
                     new() { Path = "/pos-admin/operation-logs",       TitleKey = "menu.operationLogs",          Icon = "FileTextOutlined",           AnyPermissions = new List<string> { Permissions.LegacyEmployeeLogs.View, Permissions.PosTerminal.Audit.View } },
+                    // 分店客流统计：只有计数（进店人次、员工、估算访客），2026-11-30 从人脸比对页挪出来，独立权限码。
+                    new() { Path = "/pos-admin/store-traffic",        TitleKey = "menu.storeTraffic",           Icon = "LineChartOutlined",          Permission = Permissions.StoreTraffic.View },
                     // 节日贺卡分店填报统计：总部查看全部分店的剩余贺卡填报；独立权限码，店长的填报 / 本店查看权限不能打开。
                     new() { Path = "/pos-admin/seasonal-card-stats",  TitleKey = "menu.seasonalCardStats",      Icon = "GiftOutlined",               Permission = Permissions.SeasonalCards.Remaining.ViewAllStores },
                     // 排班考勤合并页：排班考勤 / 考勤审核两个标签，任一权限即可见（标签再按各自权限显示）。
@@ -601,19 +603,22 @@ namespace BlazorApp.Api.Services
                 TitleKey = "tabs.faceHub",
                 Icon = "face-recognition",
                 // 移动端「人脸比对」合并入口：把下面「不受欢迎人员名单 / 人脸比对设置 / 抓拍与比对」三个入口合成一个，
-                // 进去是「抓拍 / 名单 / 设置」三个一级页签，页签与页内操作仍按各自的权限显示。
-                // 六个权限码任一即可见，不合并成一个码、不新增权限码：
+                // 进去是「命中 / 抓拍 / 名单 / 设置」四个一级页签，页签与页内操作仍按各自的权限显示。任一即可见：
+                //   命中 = Images.View / Unwelcome.Hits.View / Review / Notify（只读看命中的店员不必拿到看全部抓拍的 Images.View）；
                 //   抓拍 = FaceCapture.Images.View；名单 = FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；
-                //   设置 = FaceMatch.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
-                // 命中通知红色数字只给持有 FaceMatch.Unwelcome.Review 的人（通知本来只发给他们），由客户端按权限决定是否取数。
+                //   设置 = FaceMatch.Settings.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
+                // FaceMatch.Manage 现在只管员工同意 / 登记照 / 审计，手机上没有这些界面，所以不再点亮此入口。
+                // 命中通知红色数字只给持有 FaceMatch.Unwelcome.Notify 的人（通知只发给他们），由客户端按权限决定是否取数。
                 // 参考照片与命中抓拍是生物识别信息，设备会话没有用户账号，设备模式菜单（按 DeviceBaseRouteNames 白名单挑选）不会包含此项。
                 AnyPermissions = new[]
                 {
                     Permissions.FaceCapture.Images.View,
+                    Permissions.FaceMatch.Unwelcome.Hits.View,
+                    Permissions.FaceMatch.Unwelcome.Notify,
                     Permissions.FaceMatch.Unwelcome.Manage,
                     Permissions.FaceMatch.Unwelcome.Approve,
                     Permissions.FaceMatch.Unwelcome.Review,
-                    Permissions.FaceMatch.Manage,
+                    Permissions.FaceMatch.Settings.Manage,
                     Permissions.FaceCapture.Cameras.Manage,
                 },
                 Order = 58,
@@ -642,11 +647,12 @@ namespace BlazorApp.Api.Services
                 RouteName = "face-match-settings",
                 TitleKey = "tabs.faceMatchSettings",
                 Icon = "face-recognition",
-                // 移动端「人脸比对设置」：门店档案区需要 FaceMatch.Manage，摄像头区需要 FaceCapture.Cameras.Manage，任一即可见；
-                // 页内两个区域各自再按所需权限显示。不新增权限码；设备模式菜单不包含此项。
+                // 移动端「人脸比对设置」（旧入口）：门店档案区现在要 FaceMatch.Settings.Manage（旧版 App 仍按 FaceMatch.Manage 判断，故两码都列），
+                // 摄像头区要 FaceCapture.Cameras.Manage，任一即可见；页内各区域再按所需权限显示。设备模式菜单不包含此项。
                 AnyPermissions = new[]
                 {
                     Permissions.FaceMatch.Manage,
+                    Permissions.FaceMatch.Settings.Manage,
                     Permissions.FaceCapture.Cameras.Manage,
                 },
                 Order = 58,
@@ -691,9 +697,9 @@ namespace BlazorApp.Api.Services
                 RouteName = "traffic-stats",
                 TitleKey = "tabs.trafficStats",
                 Icon = "chart-line",
-                // 移动端「客流统计」：只展示门店计数（进店人次 / 估算访客），不含任何生物信息；
-                // 与 Web 客流统计共用 FaceMatch.Traffic.View，接口再按门店归属校验。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
-                Permission = Permissions.FaceMatch.Traffic.View,
+                // 移动端「分店客流」：只展示门店计数（进店人次 / 估算访客），不含任何生物信息；
+                // 与 Web /pos-admin/store-traffic 共用 StoreTraffic.View，接口再按门店归属校验。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                Permission = Permissions.StoreTraffic.View,
                 Order = 59,
             },
             new()
@@ -1013,12 +1019,16 @@ namespace BlazorApp.Api.Services
                 Permissions.DailyCloseRecords.View,
                 // 人脸抓拍摄像机管理：只有该权限的账号也要能拿到后台菜单。
                 Permissions.FaceCapture.Cameras.Manage,
-                // 人脸比对：只有这五个权限之一的账号也要能拿到后台菜单。
+                // 人脸比对：只有这些权限之一的账号也要能拿到后台菜单。
                 Permissions.FaceMatch.Manage,
-                Permissions.FaceMatch.Traffic.View,
+                Permissions.FaceMatch.Settings.Manage,
                 Permissions.FaceMatch.Unwelcome.Manage,
                 Permissions.FaceMatch.Unwelcome.Approve,
                 Permissions.FaceMatch.Unwelcome.Review,
+                Permissions.FaceMatch.Unwelcome.Hits.View,
+                Permissions.FaceMatch.Unwelcome.Notify,
+                // 分店客流统计：只有该权限的店长也要能拿到后台菜单。
+                Permissions.StoreTraffic.View,
                 // 现金管理页：只有该权限的店长 / 财务也要能拿到后台菜单，否则前端只能退回本地菜单。
                 Permissions.Cash.OverviewView,
                 // 节日贺卡分店填报统计：只有该权限的总部账号也要能拿到后台菜单。

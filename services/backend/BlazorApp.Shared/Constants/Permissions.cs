@@ -145,19 +145,28 @@ namespace BlazorApp.Shared.Constants
         }
 
         /// <summary>
-        /// 门店人脸比对服务：Web 后台 /system/face-match（门店档案、员工同意与登记、客流统计、不受欢迎人员名单）。
-        /// 全部只给管理员（Admin 角色靠角色放行，不挂任何角色模板）；刻意不放在 Permissions.PosTerminal.* 下。
-        /// 五个码互相独立：管理档案不自动包含看客流，批准条目的人不自动能复核命中。
+        /// 分店客流统计（只有计数，没有任何照片或生物信息）：Web /pos-admin/store-traffic 与移动端「分店客流」。
+        /// 从人脸比对权限里独立出来，归「报表」分类，默认授予店长；取代已下线的 FaceMatch.Traffic.View。
+        /// </summary>
+        public static class StoreTraffic
+        {
+            public const string View = "StoreTraffic.View";
+        }
+
+        /// <summary>
+        /// 门店人脸比对服务：Web 后台 /system/face-match（员工同意与登记、门店档案、不受欢迎人员名单与命中）。
+        /// 都不挂角色模板（Admin 角色靠角色放行）；刻意不放在 Permissions.PosTerminal.* 下。
+        /// 各码互相独立：管理员工登记不包含改设置，批准条目的人不自动能复核命中。
         /// </summary>
         public static class FaceMatch
         {
-            /// <summary>门店档案与闸门、员工同意、员工登记与撤回、审计查询。</summary>
+            /// <summary>员工同意、员工登记与撤回、审计查询（门店档案已拆到 <see cref="Settings.Manage"/>）。</summary>
             public const string Manage = "FaceMatch.Manage";
 
-            public static class Traffic
+            public static class Settings
             {
-                /// <summary>客流统计页（计数，没有任何生物信息）。</summary>
-                public const string View = "FaceMatch.Traffic.View";
+                /// <summary>门店档案：运行模式、各项开关、命中自动确认阈值、允许拍摄对象、时区、合规记录与启用前置检查。</summary>
+                public const string Manage = "FaceMatch.Settings.Manage";
             }
 
             public static class Unwelcome
@@ -168,8 +177,39 @@ namespace BlazorApp.Shared.Constants
                 /// <summary>批准条目；批准人必须不同于提交人。</summary>
                 public const string Approve = "FaceMatch.Unwelcome.Approve";
 
-                /// <summary>收到命中提示并负责人工复核，可看命中图与参考照片（敏感生物识别信息，逐次审计）。</summary>
+                /// <summary>人工复核命中（判断是不是同一个人），可看命中图与参考照片（敏感生物识别信息，逐次审计）；已包含查看命中。</summary>
                 public const string Review = "FaceMatch.Unwelcome.Review";
+
+                /// <summary>接收所属门店的命中通知（推送 + 红色数字）；已包含查看命中。</summary>
+                public const string Notify = "FaceMatch.Unwelcome.Notify";
+
+                public static class Hits
+                {
+                    /// <summary>只读查看所属门店的命中列表与详情（现场图 + 名单参考照片，逐次审计），不能复核。</summary>
+                    public const string View = "FaceMatch.Unwelcome.Hits.View";
+                }
+
+                /// <summary>
+                /// 能看命中流（列表 / 汇总 / 详情 / 命中图 / 标已读）的权限，任一即可：
+                /// 看全部抓拍的 Images.View 自然能看命中；Review、Notify 隐含查看（收到提醒必须点得开）。
+                /// </summary>
+                public static readonly string[] HitViewPermissions =
+                [
+                    FaceCapture.Images.View,
+                    Hits.View,
+                    Review,
+                    Notify,
+                ];
+
+                /// <summary>
+                /// 能看命中详情里的名单参考照片，任一即可。只有 Images.View 不行：看抓拍的人原本就看不到名单照片，保持现状。
+                /// </summary>
+                public static readonly string[] ReferenceViewPermissions =
+                [
+                    Hits.View,
+                    Review,
+                    Notify,
+                ];
             }
         }
 

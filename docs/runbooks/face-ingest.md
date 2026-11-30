@@ -910,17 +910,22 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 
 | 项目 | 值 |
 | --- | --- |
-| 页面 | Web 后台 → 系统 → **人脸比对**，路由 `/system/face-match`；页签按权限显示：门店档案、员工同意与登记、客流统计、不受欢迎人员名单、复核任务、误报统计、审计 |
+| 页面 | Web 后台 → 系统 → **人脸比对**，路由 `/system/face-match`；页签按权限显示：命中、门店档案、员工同意与登记、不受欢迎人员名单、复核任务、误报统计、审计（客流统计已挪到 `/pos-admin/store-traffic`） |
 | 接口 | `/api/react/v1/face-match/...`，所有响应 `Cache-Control: no-store`；图片只经服务端转发（`Content-Type` 只会是 `image/jpeg` / `image/png`，`nosniff`），浏览器永远拿不到 COS 地址 |
-| 管理员 | Admin 角色靠角色放行；下面五个权限**都不挂任何角色模板**，其他账号只有被管理员在「角色管理」里显式授予才可见，五个码互相独立 |
+| 管理员 | Admin 角色靠角色放行；下面的人脸权限**都不挂任何角色模板**（只有 `StoreTraffic.View` 默认给店长），其他账号只有被管理员在「角色管理」里显式授予才可见，各码互相独立 |
+
+> 2026-11-30 起权限已拆分，见 16.14；下表为拆分后的口径。
 
 | 权限码 | 能做什么 |
 | --- | --- |
-| `FaceMatch.Manage` | 门店档案与闸门、员工同意（含同意书扫描件）、员工登记与撤回、审计查询 |
-| `FaceMatch.Traffic.View` | 客流统计页（只有计数，没有任何生物信息）；非管理员只能看自己所属门店 |
+| `FaceMatch.Manage`（管理员工人脸登记） | 员工同意（含同意书扫描件）、员工登记与撤回、审计查询 |
+| `FaceMatch.Settings.Manage`（管理人脸比对设置） | 门店档案与闸门（运行模式、开关、自动确认阈值、允许拍摄对象、时区、合规记录、启用前置检查） |
+| `StoreTraffic.View`（查看分店客流统计，分类「报表」） | 客流统计（只有计数，没有任何生物信息）；Web `/pos-admin/store-traffic`、App「分店客流」；非管理员只能看自己所属门店。取代已下线的 `FaceMatch.Traffic.View` |
 | `FaceMatch.Unwelcome.Manage` | 提交、查看、撤回不受欢迎人员名单条目（含参考照片上传）、录入申诉说明 |
 | `FaceMatch.Unwelcome.Approve` | 批准条目；非管理员的批准人必须不同于提交人，**管理员一个人批准即可生效**（可批准自己提交的条目） |
-| `FaceMatch.Unwelcome.Review` | 收到命中提示、人工复核（一个人就够）、**服务端转发查看命中图与参考照片**（每次查看写持久审计）；非管理员只能处理自己所属门店的任务 |
+| `FaceMatch.Unwelcome.Hits.View`（查看不受欢迎命中） | 只读看所属门店的命中列表与详情（现场图 + 名单参考照片，逐次审计），不能复核 |
+| `FaceMatch.Unwelcome.Notify`（接收不受欢迎命中通知） | 接收命中推送与红色数字；隐含查看命中 |
+| `FaceMatch.Unwelcome.Review` | 人工复核（一个人就够）、**服务端转发查看命中图与参考照片**（每次查看写持久审计）；隐含查看命中；非管理员只能处理自己所属门店的任务 |
 
 接口一览（`GET /config` 任一权限可读；`unwelcome/entries` 列表需 Manage 或 Approve；`unwelcome/stats` 需三个名单权限任一）：
 
@@ -1371,6 +1376,16 @@ ORDER BY StoreCode, StatDate, StatHour;
 3. 回滚后端代码即可（没有 schema 变化）；回滚后 `face-hub` 菜单项消失，**新版 App 因为不再显示旧三项，会暂时没有人脸比对入口**——要么同时回退 OTA，要么尽快把后端重新部署上去。
 4. 上线后核对：用持有 `FaceMatch.Unwelcome.Review` 的账号调 `GET /notifications/unread-count?type=face.unwelcome-hit`（应与「命中流汇总的未读数」一致，除了上面说的移出门店的偏差）；
    用持有 `FaceCapture.Images.View` 的账号调一次缩略图接口后，在 Web「审计」页签按 `capture.thumbnails.view` 筛选，应看到**恰好一条**，`TargetRef` 为空、`Result` 为 `n=…`。
+
+### 16.14 权限拆分（2026-11-30）：分店客流 / 比对设置 / 只读看命中 / 命中通知
+
+- **分店客流**：新码 `StoreTraffic.View`（报表），默认给 StoreManager 与「店长」角色；Web 独立页 `/pos-admin/store-traffic`，`/system/face-match` 不再有客流页签。旧码 `FaceMatch.Traffic.View` 停用（迁移置 IsDeleted），客流接口过渡期仍接受旧码（`FaceMatchController.RetiredTrafficPermission`），下个版本删除。
+- **比对设置**：门店档案四个接口（`GET /profiles`、`GET/PUT /profiles/{storeCode}`、`POST .../check`）改要 `FaceMatch.Settings.Manage`；`FaceMatch.Manage` 只剩员工同意 / 登记照 / 审计，手机「人脸比对」入口不再因它点亮。
+- **命中流**：`results/hits`、`/summary`、`/{taskId}/read`、`/{taskId}/detail`、`/{taskId}/image` 改为 `Permissions.FaceMatch.Unwelcome.HitViewPermissions` 任一（`FaceCapture.Images.View` / `Hits.View` / `Review` / `Notify`）。新增 `GET results/hits/{taskId}/reference/{index}`：要 `Hits.View` / `Review` / `Notify` 任一（只有 `Images.View` 不行），复用复核页同一套读取与 `unwelcome.task.view-reference` 审计。`POST results/thumbnails`：没有 `Images.View` 的人只能请求 `kind=hit`，含 capture 项整批 403。
+- **命中通知**：`FaceHitNotifier` 的接收人从 `Review` 改为 `Notify`；App 红色数字也只对 `Notify` 持有人取数。
+- **`GET /config`** 权限标志新增 `settingsManage`、`hitsView`、`hitsNotify`、`referenceView`。
+- **迁移** `Data/Migrations/20261130_SplitFacePermissions.sql`（**必须先于新版主 API 执行**，否则没人收到命中提醒）：登记 4 个新码；人脸码分类统一改「人脸比对」并同步名称说明；把 `Review` 的角色授予与用户直授复制为 `Notify` + `Hits.View`、`FaceMatch.Manage` 复制为 `Settings.Manage`、旧客流码复制为 `StoreTraffic.View`；给 StoreManager / 店长授 `StoreTraffic.View`；停用旧客流码。回退办法写在脚本末尾（按 `Migration_20261130_SplitFacePermissions` 精确定位）。
+- 部署顺序：迁移 → 主 API → Web → App OTA（纯 JS）。
 
 ## 17. 人脸比对：接收端
 

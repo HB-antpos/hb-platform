@@ -180,6 +180,20 @@ function stripComments(source: string): string {
     }
   }
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitImage\(/.test(detail), "命中图读取须经清理器");
+  // 命中的名单参考照片：只有详情在打开后按需读取（经清理器、先问张数），需 referenceView；列表 / 钩子 / 其他页面都不碰
+  for (const file of moduleFiles) {
+    const code = stripComments(read(file));
+    if (/fetchHitReferenceImage|getHitDetail/.test(code)) {
+      assert.ok(/CaptureResultDetail\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中参考照片（只有详情在打开后按需读取）`);
+    }
+  }
+  assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitReferenceImage\(/.test(detail), "命中参考照片读取须经清理器");
+  assert.ok(detail.includes("canViewHitReference(hasPermission)") && detail.includes("resolveHitReferenceTaskId("), "参考照片只给 referenceView（Hits.View / Review / Notify）");
+  assert.ok(/targetPhotoCount <= 0\) return null/.test(detail), "参考照片张数为 0 时不请求、不显示");
+  // 没有复核权限：底部只给灰色只读提示，不给处置入口
+  assert.ok(detail.includes("resolveHitDetailFooter(") && detail.includes('footer.kind === "readOnlyHint"'), "命中行底部按复核权限给入口或只读提示");
+  // 不显示姓名、事件类别与细节（详情只取参考照片张数，收件人展示名在归一化时丢弃）
+  assert.equal(/displayName|recipients|categoryNote|evidenceRef|\.category\b/.test(detail), false, "命中详情不显示姓名 / 名单类别 / 事件细节");
   assert.equal(/fetchHitImage|fetchThumbnails|thumbnail-loader|use-thumbnails|thumbnail-preference/.test(hooks), false, "命中图 / 缩略图字节不得经过 react-query 钩子");
 
   // 缩略图：只放内存（组件 state / 加载器的 Map），不走 react-query、不落盘、不进日志；批请求只有缩略图钩子发起
@@ -381,6 +395,8 @@ function stripComments(source: string): string {
     "`${FACE_MATCH_API_BASE}/results/hits/summary`",
     "/results/hits/${taskId}/read",
     "/results/hits/${taskId}/image",
+    "/results/hits/${taskId}/detail",
+    "/results/hits/${taskId}/reference/${index}",
     "`${FACE_MATCH_API_BASE}/results/thumbnails`",
     "`${FACE_NOTIFICATIONS_API_BASE}/read-all`",
   ]) {
@@ -398,12 +414,16 @@ function stripComments(source: string): string {
   // 类型常量与后端 AppNotificationTypes.FaceUnwelcomeHit 一致
   assert.ok(/FaceUnwelcomeHit\s*=\s*"face\.unwelcome-hit"/.test(read(join(repoRoot, "services/backend/BlazorApp.Shared/Models/HBweb/AppNotification.cs"))), "后端命中通知类型常量与 App 不一致");
 
-  // 权限码与后端 Permissions.cs 完全一致（本期不新增权限码）
+  // 权限码与后端 Permissions.cs 完全一致（2026-11-30 拆分新增 Settings.Manage / Hits.View / Notify）
+  const FACE_CODES = [
+    "FaceMatch.Manage", "FaceMatch.Settings.Manage", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review",
+    "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Notify", "FaceCapture.Cameras.Manage",
+  ];
   const permissions = read(join(repoRoot, "services/backend/BlazorApp.Shared/Constants/Permissions.cs"));
-  for (const code of ["FaceMatch.Manage", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review", "FaceCapture.Cameras.Manage"]) {
+  for (const code of FACE_CODES) {
     assert.ok(new RegExp(`=\\s*"${code.replace(/\./g, "\\.")}"`).test(permissions), `后端没有权限码 ${code}`);
   }
-  for (const code of ["FaceMatch.Manage", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review", "FaceCapture.Cameras.Manage"]) {
+  for (const code of FACE_CODES) {
     for (const lang of ["zh", "en"]) {
       const labels = JSON.parse(read(join(mobileRoot, `src/locales/${lang}/accessPermissions.json`))) as Record<string, Record<string, unknown>>;
       const table = (labels.permissions ?? labels) as Record<string, unknown>;
@@ -432,7 +452,10 @@ function stripComments(source: string): string {
   }
   assert.equal(/Permission\s*=\s*Permissions/.test(unwelcomeMenu.replace(/AnyPermissions[\s\S]*/, "")), false, "名单入口只用 AnyPermissions，不能有单一 Permission 放行");
   const settingsMenu = menuBlock("face-match-settings");
-  assert.ok(settingsMenu.includes("Permissions.FaceMatch.Manage") && settingsMenu.includes("Permissions.FaceCapture.Cameras.Manage"));
+  assert.ok(
+    settingsMenu.includes("Permissions.FaceMatch.Manage") && settingsMenu.includes("Permissions.FaceMatch.Settings.Manage") && settingsMenu.includes("Permissions.FaceCapture.Cameras.Manage"),
+    "旧设置入口：Settings.Manage / Cameras.Manage，另保留 FaceMatch.Manage 兼容旧版 App",
+  );
   assert.equal(settingsMenu.includes("Unwelcome"), false);
   const resultsMenu = menuBlock("face-capture-results");
   assert.ok(/Permission\s*=\s*Permissions\.FaceCapture\.Images\.View/.test(resultsMenu), "抓拍与比对入口只认 FaceCapture.Images.View");
@@ -440,25 +463,29 @@ function stripComments(source: string): string {
   const deviceBase = navigation.slice(navigation.indexOf("DeviceBaseRouteNames = new("), navigation.indexOf("WarehouseDeviceRouteNames = new("));
   assert.equal(deviceBase.includes("face-"), false);
 
-  // 合并入口 face-hub：any-of 六个权限码（持有任一即显示），标题键 tabs.faceHub，图标 face-recognition；旧三项保留给旧版 App
+  // 合并入口 face-hub：any-of 八个权限码（持有任一即显示，不含 FaceMatch.Manage），标题键 tabs.faceHub，图标 face-recognition；旧三项保留给旧版 App
   const hubMenu = menuBlock("face-hub");
   for (const code of [
     "FaceCapture.Images.View",
+    "FaceMatch.Unwelcome.Hits.View",
+    "FaceMatch.Unwelcome.Notify",
     "FaceMatch.Unwelcome.Manage",
     "FaceMatch.Unwelcome.Approve",
     "FaceMatch.Unwelcome.Review",
-    "FaceMatch.Manage",
+    "FaceMatch.Settings.Manage",
     "FaceCapture.Cameras.Manage",
   ]) {
     assert.ok(hubMenu.includes(`Permissions.${code}`), `face-hub 菜单缺少权限 ${code}`);
   }
+  assert.equal(/Permissions\.FaceMatch\.Manage\b/.test(hubMenu.replace(/\/\/.*$/gm, "")), false, "face-hub 不再由 FaceMatch.Manage 点亮（手机上没有员工登记界面）");
   assert.ok(hubMenu.includes("AnyPermissions"), "face-hub 只用 AnyPermissions（任一权限即可见）");
   assert.equal(/Permission\s*=\s*Permissions/.test(hubMenu.replace(/AnyPermissions[\s\S]*/, "")), false, "face-hub 不能有单一 Permission 放行");
   assert.ok(hubMenu.includes('"tabs.faceHub"') && hubMenu.includes('"face-recognition"'));
   // 移动端合并入口的 any-of 与后端一致（同一组码，不多不少）
   const hubAccess = stripComments(read(join(mobileRoot, "src/modules/navigation/face-hub.ts")));
   const hubAccessBlock = hubAccess.slice(hubAccess.indexOf("FACE_HUB_ACCESS_PERMISSIONS = ["), hubAccess.indexOf("] as const", hubAccess.indexOf("FACE_HUB_ACCESS_PERMISSIONS = [")));
-  assert.equal(hubAccessBlock.split("FACE_MATCH_PERMISSIONS.").length - 1, 6, "合并入口的 any-of 是六个权限码");
+  assert.equal(hubAccessBlock.split("FACE_MATCH_PERMISSIONS.").length - 1, 8, "合并入口的 any-of 是八个权限码");
+  assert.equal(hubAccessBlock.includes("FACE_MATCH_PERMISSIONS.manage,"), false, "合并入口不含 FaceMatch.Manage");
 }
 
 // ───────── 2b. 跨端契约：App 端字段名集合与后端 DTO 一致（后端文件里有对应 record 才断言，没有则跳过并注明） ─────────
@@ -627,8 +654,10 @@ assert.ok((lookup(en, "review.similarity") as string).includes("not the probabil
   assert.equal(noticeZh, "分数是相似度，不等于是同一个人的概率。照片只在本页显示，离开页面即销毁，每次读取都会记审计。");
   assert.ok(/not the probability/.test(noticeEn) && /only shown on this page/.test(noticeEn) && /destroyed/.test(noticeEn) && /audited/.test(noticeEn));
   assert.equal(/点开详情后才读取|opened/.test(noticeZh + noticeEn), false);
-  // 筛选条：第 2 个是「不受欢迎」（内部键仍叫 blacklist，跳转参数兼容旧链接），「仅命中」已去掉；命中标签写「不受欢迎命中 N%」（2026-10-16 与 Web 统一用词）
-  assert.equal(lookup(zh, "capture.filters.blacklist"), "不受欢迎");
+  // 筛选条：命中流已独立成「命中」页签，抓拍页签不再有「不受欢迎」chip（旧链接的 filter=blacklist 由合并页改落命中页签）；
+  // 「仅命中」已去掉；命中标签写「不受欢迎命中 N%」（2026-10-16 与 Web 统一用词）
+  assert.equal(lookup(zh, "capture.filters.blacklist"), undefined);
+  assert.equal(lookup(en, "capture.filters.blacklist"), undefined);
   assert.equal(lookup(zh, "capture.filters.hitOnly"), undefined);
   assert.equal(lookup(en, "capture.filters.hitOnly"), undefined);
   assert.equal(lookup(zh, "capture.hit.tag"), "不受欢迎命中 {{percent}}%");
@@ -759,12 +788,19 @@ assert.ok((lookup(zh, "review.band.high") as string) === "较高" && (lookup(zh,
   assert.ok(/export function SettingsPanel\(/.test(stripComments(sourceOf("FaceMatchSettingsScreen.tsx"))));
   assert.ok(hub.includes("canViewFaceHub(") && hub.includes("resolveFaceHubTabs(hasPermission)"), "合并页入口与页签都按权限判断");
   assert.ok(hub.includes("useLocalSearchParams") && hub.includes("parseFaceHubParams("), "路由参数经过白名单解析");
-  assert.ok(hub.includes("initialFilter={params.filter}") && hub.includes("initialHitStatus={params.hitStatus}"), "筛选参数透传给抓拍面板");
+  assert.ok(hub.includes('mode="hits" initialHitStatus={params.hitStatus}'), "命中状态参数透传给命中面板");
+  assert.ok(hub.includes('mode="captures"'), "抓拍页签用抓拍模式");
+  assert.equal(hub.includes("initialFilter"), false, "抓拍面板不再接受「黑名单」初始筛选");
   assert.ok(hub.includes("initialTab={params.sub}"), "sub 参数透传给名单面板");
   // 红色数字：来自导航上下文，只挂在 resolveFaceHubBadgeTab 选出的页签上，封顶文字走共用函数
   assert.ok(hub.includes("faceHitUnreadCount") && hub.includes("resolveFaceHubBadgeTab(tabs)") && hub.includes("formatUnreadBadgeText("));
-  // 抓拍面板不常驻：缩略图只放内存、离开即销毁，切走页签必须卸载（名单 / 设置才允许隐藏常驻）
-  assert.ok(hub.includes('key !== "capture" && visited.has(key)'), "抓拍面板切走页签即卸载");
+  // 命中 / 抓拍面板不常驻：缩略图只放内存、离开即销毁，切走页签必须卸载（名单 / 设置才允许隐藏常驻）
+  assert.ok(hub.includes('new Set(["hits", "capture"])') && hub.includes("!UNMOUNT_WHEN_HIDDEN.has(key) && visited.has(key)"), "命中 / 抓拍面板切走页签即卸载");
+  // 命中模式：缩略图只取 kind=hit，数据源只取命中流
+  const panelCode = stripComments(sourceOf("FaceCaptureResultsScreen.tsx"));
+  assert.ok(panelCode.includes("thumbnailKindsForMode(mode)") && panelCode.includes("planRowThumbnail(row, thumbKinds)"), "缩略图种类按模式限制");
+  assert.ok(/collectThumbnailTargets\([^)]*thumbKinds\)/.test(panelCode), "批量取缩略图也按模式限制种类");
+  assert.ok(panelCode.includes("useCaptureResults(captureFilters, !hitsMode)") && panelCode.includes("useHitResults(hitFilters, hitsMode)"), "两种模式各只取自己的数据源");
   assert.ok(hub.includes('display: "none"'), "名单 / 设置面板隐藏而不卸载");
   // 合并页不读取任何图片字节、不碰存储
   assert.equal(/fetchCaptureImage|fetchTaskImage|fetchReferenceImage|<Image\b/.test(hub), false);
@@ -774,11 +810,14 @@ assert.ok((lookup(zh, "review.band.high") as string) === "较高" && (lookup(zh,
   assert.ok(/\["face-hub", "Face matching", "人脸比对", \[/.test(read(join(mobileRoot, "src/modules/identity-admin/role-menu-catalog.ts"))));
   assert.ok(/IOS_REVIEW_EXCLUDED_ROUTE_NAMES[\s\S]*"face-hub"[\s\S]*\] as const/.test(read(join(mobileRoot, "src/modules/ios-review/menu.ts"))), "iOS 审核离线壳里隐藏 face-hub");
   // 页签名 / 提示文案中英文都有（其余 hub.* 文案键由上面的「用到的键 + 死键」检查守住）
+  assert.equal(lookup(zh, "hub.tabs.hits"), "命中");
   assert.equal(lookup(zh, "hub.tabs.capture"), "抓拍");
   assert.equal(lookup(zh, "hub.tabs.list"), "名单");
   assert.equal(lookup(zh, "hub.tabs.settings"), "设置");
   assert.equal(lookup(zh, "hub.title"), "人脸比对");
   assert.equal(lookup(en, "hub.title"), "Face matching");
+  assert.equal(lookup(zh, "capture.detail.readOnlyHint"), "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。");
+  assert.equal(typeof lookup(en, "capture.detail.readOnlyHint"), "string");
   assert.equal(lookup(commonZh, "tabs.faceHub"), "人脸比对");
   assert.equal(lookup(commonEn, "tabs.faceHub"), "Face matching");
 }

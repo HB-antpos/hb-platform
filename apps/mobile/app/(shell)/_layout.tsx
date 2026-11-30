@@ -91,9 +91,9 @@ export default function ShellLayout() {
   const isOrderUser = useAuthStore((state) => state.access.onlyOrder);
   const canReadUsers = useAuthStore((state) => state.access.hasPermission("Users.View"));
   const canReadRoles = useAuthStore((state) => state.access.hasPermission("Roles.View"));
-  // 黑名单命中通知只发给持有 FaceMatch.Unwelcome.Review 的人：没有它的人没有红色数字，也不必请求。
-  const hasFaceUnwelcomeReview = useAuthStore((state) =>
-    state.access.hasPermission(FACE_MATCH_PERMISSIONS.unwelcomeReview)
+  // 不受欢迎命中通知只发给持有 FaceMatch.Unwelcome.Notify 的人（2026-11-30 起，原来是 Review）：没有它的人没有红色数字，也不必请求。
+  const hasFaceUnwelcomeNotify = useAuthStore((state) =>
+    state.access.hasPermission(FACE_MATCH_PERMISSIONS.hitsNotify)
   );
   // 员工操作日志圆点：只请求有权限且手机端仍开放的来源（老收银来源已关闭，不再计入圆点）。
   const legacyLogPermission = useAuthStore((state) => state.access.canViewLegacyEmployeeLogs);
@@ -494,7 +494,7 @@ export default function ShellLayout() {
     () => countNewProductKinds(newProductsQuery.data?.items ?? []),
     [newProductsQuery.data?.items]
   );
-  // 红色数字：当前登录人还没看的黑名单命中通知数。仅当导航就绪、face-hub 可见且持有 Review 时才取；
+  // 红色数字：当前登录人还没看的不受欢迎命中通知数。仅当导航就绪、face-hub 可见且持有 Notify 时才取；
   // 失败时 react-query 保留上一次的数据，数字不会闪成 0；账号切换靠查询键里的账号编号隔离。
   const faceHitUnreadEnabled = shouldFetchFaceHitUnread({
     navigationReady,
@@ -502,7 +502,7 @@ export default function ShellLayout() {
     isReviewSession: isIosReviewSession || iosReviewOfflineGuardActive,
     isDeviceMode,
     faceHubVisible: visibleRouteNames.has(FACE_HUB_ROUTE_NAME),
-    hasUnwelcomeReview: hasFaceUnwelcomeReview,
+    hasUnwelcomeNotify: hasFaceUnwelcomeNotify,
   });
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const wasAppActiveRef = useRef(appActive);

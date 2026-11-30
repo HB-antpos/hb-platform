@@ -200,15 +200,24 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
       access.hasPermission(P.Planogram.Manage),
   },
   {
-    // 人脸比对：只有五个 FaceMatch.* 权限之一的账号也要能进入后台；放在摄像机管理之后，组合权限用户沿用原默认入口。
+    // 人脸比对：只有 FaceMatch.* 权限之一的账号也要能进入后台；放在摄像机管理之后，组合权限用户沿用原默认入口。
     defaultPath: '/system/face-match',
     targetPrefixes: ['/system/face-match', '/system/face-recognition'],
     canAccess: (access) =>
       access.hasPermission(P.FaceMatch.Manage) ||
-      access.hasPermission(P.FaceMatch.Traffic.View) ||
+      access.hasPermission(P.FaceMatch.Settings.Manage) ||
       access.hasPermission(P.FaceMatch.Unwelcome.Manage) ||
       access.hasPermission(P.FaceMatch.Unwelcome.Approve) ||
-      access.hasPermission(P.FaceMatch.Unwelcome.Review),
+      access.hasPermission(P.FaceMatch.Unwelcome.Review) ||
+      access.hasPermission(P.FaceMatch.Unwelcome.Hits.View) ||
+      access.hasPermission(P.FaceMatch.Unwelcome.Notify),
+  },
+  {
+    // 分店客流统计：只有 StoreTraffic.View 的账号（原来靠 FaceMatch.Traffic.View 进人脸比对页看客流）也要能进入后台；
+    // 放在人脸比对之后，组合权限用户（例如店长）沿用原默认入口。
+    defaultPath: '/pos-admin/store-traffic',
+    targetPrefixes: ['/pos-admin/store-traffic'],
+    canAccess: (access) => access.hasPermission(P.StoreTraffic.View),
   },
   {
     // 仓库打包：只有 Warehouse.Packing 的账号也要能进入后台；管理仓库 / 管理仓库订货按后端别名自动具备。

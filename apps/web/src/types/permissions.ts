@@ -252,16 +252,26 @@ export const P = {
     // 查看抓拍图片（敏感生物识别信息）：与管理摄像机分开授予；页面是否显示「查看图片」以后端返回的 canViewImages 为准。
     ImagesView: 'FaceCapture.Images.View',
   },
-  // 门店人脸比对服务（系统菜单「人脸比对」）：五个顶层权限码，与后端 Permissions.FaceMatch.* 完全一致（Admin 靠角色放行）。
+  // 分店客流统计（菜单「分店客流统计」/pos-admin/store-traffic 与移动端「分店客流」）：只有计数、没有照片，归「报表」分类；
+  // 2026-11-30 从人脸比对拆出，取代已下线的 FaceMatch.Traffic.View，与后端 Permissions.StoreTraffic.View 一致。
+  StoreTraffic: {
+    View: 'StoreTraffic.View',
+  },
+  // 门店人脸比对服务（系统菜单「人脸比对」）：顶层权限码与后端 Permissions.FaceMatch.* 完全一致（Admin 靠角色放行）。
+  // Manage = 员工同意 / 登记照 / 审计；Settings.Manage = 门店档案；Unwelcome.Hits.View = 只读看命中；Unwelcome.Notify = 收命中通知（含看命中）。
   FaceMatch: {
     Manage: 'FaceMatch.Manage',
-    Traffic: {
-      View: 'FaceMatch.Traffic.View',
+    Settings: {
+      Manage: 'FaceMatch.Settings.Manage',
     },
     Unwelcome: {
       Manage: 'FaceMatch.Unwelcome.Manage',
       Approve: 'FaceMatch.Unwelcome.Approve',
       Review: 'FaceMatch.Unwelcome.Review',
+      Hits: {
+        View: 'FaceMatch.Unwelcome.Hits.View',
+      },
+      Notify: 'FaceMatch.Unwelcome.Notify',
     },
   },
   Dashboard: {

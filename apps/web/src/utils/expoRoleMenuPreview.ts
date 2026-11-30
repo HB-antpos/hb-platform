@@ -225,7 +225,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   advertisements: { zhTitle: '广告', enTitle: 'Advertisements' },
   promotions: { zhTitle: '促销', enTitle: 'Promotions' },
   reports: { zhTitle: '报表', enTitle: 'Reports' },
-  'traffic-stats': { zhTitle: '客流统计', enTitle: 'Foot traffic' },
+  'traffic-stats': { zhTitle: '分店客流', enTitle: 'Store traffic' },
   'installment-orders': { zhTitle: '分期订单', enTitle: 'Lay-bys' },
   'store-vouchers': { zhTitle: '门店代金券', enTitle: 'Vouchers' },
   'store-cash': { zhTitle: '现金', enTitle: 'Cash' },
@@ -623,14 +623,17 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'face-hub',
     titleKey: 'tabs.faceHub',
     icon: 'face-recognition',
-    // 与后端 FullAppMenu 一致：「人脸比对」合并入口（抓拍 / 名单 / 设置三个一级页签），六个权限码任一即可见，不合并成一个码、不新增权限码：
-    // 抓拍 FaceCapture.Images.View；名单 FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；设置 FaceMatch.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
+    // 与后端 FullAppMenu 一致：「人脸比对」合并入口，八个权限码任一即可见：
+    // 抓拍 FaceCapture.Images.View；命中 FaceMatch.Unwelcome.Hits.View / Notify；名单 FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；
+    // 设置 FaceMatch.Settings.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。FaceMatch.Manage（员工登记）只在 Web 上有页签，不打开移动端入口。
     permissionCodes: [
       P.FaceCapture.ImagesView,
+      P.FaceMatch.Unwelcome.Hits.View,
+      P.FaceMatch.Unwelcome.Notify,
       P.FaceMatch.Unwelcome.Manage,
       P.FaceMatch.Unwelcome.Approve,
       P.FaceMatch.Unwelcome.Review,
-      P.FaceMatch.Manage,
+      P.FaceMatch.Settings.Manage,
       P.FaceCapture.CamerasManage,
     ],
     order: 58,
@@ -650,8 +653,8 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'face-match-settings',
     titleKey: 'tabs.faceMatchSettings',
     icon: 'face-recognition',
-    // 与后端 FullAppMenu 一致：档案管理（FaceMatch.Manage）或摄像机管理（FaceCapture.Cameras.Manage）任一即可见。
-    permissionCodes: [P.FaceMatch.Manage, P.FaceCapture.CamerasManage],
+    // 与后端 FullAppMenu 一致：员工登记（FaceMatch.Manage）、门店档案（FaceMatch.Settings.Manage）或摄像机管理（FaceCapture.Cameras.Manage）任一即可见。
+    permissionCodes: [P.FaceMatch.Manage, P.FaceMatch.Settings.Manage, P.FaceCapture.CamerasManage],
     order: 58,
     ...ROUTE_LABELS['face-match-settings'],
   },
@@ -694,7 +697,8 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'traffic-stats',
     titleKey: 'tabs.trafficStats',
     icon: 'chart-line',
-    permissionCodes: [P.FaceMatch.Traffic.View],
+    // 与后端 FullAppMenu 一致：分店客流只有计数，独立权限码 StoreTraffic.View（取代已下线的 FaceMatch.Traffic.View）。
+    permissionCodes: [P.StoreTraffic.View],
     order: 59,
     ...ROUTE_LABELS['traffic-stats'],
   },

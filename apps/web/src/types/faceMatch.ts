@@ -2,13 +2,23 @@
 // 约定：*Utc / *At 字段是带 Z 的 UTC ISO 字符串；日期（date）字段是 yyyy-MM-dd；响应里没有对象键、COS 地址、腾讯云凭据、PersonId、FaceId。
 
 export interface FaceMatchPermissionFlags {
+  /** FaceMatch.Manage：员工同意、登记照、审计（门店档案已改由 settingsManage 负责）。 */
   manage: boolean
+  /** StoreTraffic.View（客流统计已独立成 /pos-admin/store-traffic，本页不再有客流页签）。 */
   trafficView: boolean
   unwelcomeManage: boolean
   unwelcomeApprove: boolean
   unwelcomeReview: boolean
   /** 持有 FaceCapture.Images.View：可看「抓拍与比对」页签。老后端没有这个字段，归一化为 false。 */
   resultsView: boolean
+  /** FaceMatch.Settings.Manage：门店档案（运行模式、开关、阈值、合规记录）。老后端没有这个字段时回退为 manage。 */
+  settingsManage: boolean
+  /** 能看命中流 = Images.View / Hits.View / Review / Notify 任一（后端计算）。老后端没有这个字段时回退为 resultsView。 */
+  hitsView: boolean
+  /** FaceMatch.Unwelcome.Notify：接收命中通知 / 红色数字。老后端没有这个字段时回退为 unwelcomeReview。 */
+  hitsNotify: boolean
+  /** 能看名单参考照片 = Hits.View / Review / Notify 任一（只有 Images.View 不行）。老后端没有这个字段（也没有对应接口），归一化为 false。 */
+  referenceView: boolean
 }
 
 export interface FaceMatchConfig {

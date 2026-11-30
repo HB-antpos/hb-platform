@@ -328,6 +328,47 @@ async function run() {
     await assert.rejects(() => createFaceMatchApi(html.http).fetchHitImage(taskId), (error) => classifyReviewImageError(error) === "failed");
   }
   {
+    // 命中详情补充信息：只取参考照片张数，收件人展示名丢弃（App 不显示姓名）
+    const taskId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const { http, calls } = fakeHttp(() => ({
+      taskId,
+      targetPhotoCount: 3,
+      notificationRevoked: false,
+      recipients: [{ displayName: "Alice", read: true, readAtUtc: "2026-11-30T01:00:00Z" }],
+    }));
+    const api = createFaceMatchApi(http);
+    const detail = await api.getHitDetail(taskId);
+    assert.deepEqual(detail, { taskId, targetPhotoCount: 3 }, "只保留张数，姓名不进内存与缓存");
+    assert.equal(JSON.stringify(detail).includes("Alice"), false);
+    assert.equal(calls[0].method, "get");
+    assert.equal(calls[0].url, `/react/v1/face-match/results/hits/${taskId}/detail`);
+    assert.equal((calls[0].config?.headers as Record<string, string>)["Cache-Control"], "no-store");
+    for (const bad of ["", "a/b", "../x", "t?x=1"]) {
+      await assert.rejects(() => api.getHitDetail(bad), (error) => (error as { code?: string }).code === "FACE_MATCH_INVALID_ID", JSON.stringify(bad));
+    }
+    assert.equal(calls.length, 1, "校验失败不会向服务端发任何请求");
+    const missing = fakeHttp(() => ({ taskId }));
+    assert.equal((await createFaceMatchApi(missing.http).getHitDetail(taskId)).targetPhotoCount, 0, "缺字段按 0 张，不请求参考照片");
+  }
+  {
+    // 命中的名单参考照片：GET /results/hits/{taskId}/reference/{index}（referenceView，服务端写审计），与复核弹框的 /unwelcome/tasks/... 分开
+    const taskId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const { http, calls } = fakeHttp(() => PNG.buffer.slice(0));
+    const api = createFaceMatchApi(http);
+    const uri = await api.fetchHitReferenceImage(taskId, 0);
+    assert.equal(uri, `data:image/png;base64,${fromByteArray(PNG)}`);
+    assert.equal(calls[0].url, `/react/v1/face-match/results/hits/${taskId}/reference/0`);
+    assert.equal(calls[0].config?.responseType, "arraybuffer");
+    assert.equal(calls[0].config?.params, undefined, "图片地址不带查询参数");
+    const headers = calls[0].config?.headers as Record<string, string>;
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.equal(headers["X-Skip-Center-Log"], "1", "参考照片请求不进中心日志上报");
+    for (const [bad, index] of [["a/b", 0], [taskId, -1], [taskId, 1.5], [taskId, 10]] as const) {
+      await assert.rejects(() => api.fetchHitReferenceImage(bad, index), (error) => classifyReviewImageError(error) === "gone", `${bad} ${index}`);
+    }
+    assert.equal(calls.length, 1, "校验失败不会向服务端发任何请求");
+  }
+  {
     // 「全部标为已读」：POST /notifications/read-all?type=face.unwelcome-hit（只标命中通知），返回条数与该类型的剩余未读数
     const { http, calls } = fakeHttp(() => ({ updated: 3, unreadCount: 0 }));
     const api = createFaceMatchApi(http);

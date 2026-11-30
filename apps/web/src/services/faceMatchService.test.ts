@@ -15,6 +15,7 @@ import {
   fetchFaceCaptureResultImage,
   fetchFaceHitDetail,
   fetchFaceHitImage,
+  fetchFaceHitReferenceImage,
   fetchFaceHitThumbnails,
   getFaceHitSummary,
   getFaceHits,
@@ -197,6 +198,26 @@ try {
   assert.equal(emptyConfig.permissions.resultsView, false)
   assert.equal(normalizeFaceMatchConfig({ permissions: { resultsView: true } }).permissions.resultsView, true)
   assert.equal(normalizeFaceMatchConfig({ permissions: { resultsView: 'true' } }).permissions.resultsView, false, '字符串 true 不算')
+  // 2026-11-30 权限拆分的四个新标志：新后端按字段原样；老后端没有字段时回退到拆分前口径（referenceView 例外，回退 false）
+  const splitConfig = normalizeFaceMatchConfig({
+    permissions: { manage: true, settingsManage: false, hitsView: true, hitsNotify: false, referenceView: true, resultsView: false, unwelcomeReview: true },
+  }).permissions
+  assert.deepEqual(
+    [splitConfig.settingsManage, splitConfig.hitsView, splitConfig.hitsNotify, splitConfig.referenceView],
+    [false, true, false, true],
+    '新后端给出布尔值时原样使用，不再回退',
+  )
+  const legacyConfig = normalizeFaceMatchConfig({ permissions: { manage: true, resultsView: true, unwelcomeReview: true } }).permissions
+  assert.equal(legacyConfig.settingsManage, true, '老后端：门店档案仍归 manage')
+  assert.equal(legacyConfig.hitsView, true, '老后端：命中流仍归 resultsView')
+  assert.equal(legacyConfig.hitsNotify, true, '老后端：命中通知仍归复核')
+  assert.equal(legacyConfig.referenceView, false, '老后端没有命中参考照片接口：referenceView 为 false')
+  assert.deepEqual(
+    [emptyConfig.permissions.settingsManage, emptyConfig.permissions.hitsView, emptyConfig.permissions.hitsNotify, emptyConfig.permissions.referenceView],
+    [false, false, false, false],
+    '缺权限标志一律按无权限',
+  )
+  assert.equal(normalizeFaceMatchConfig({ permissions: { referenceView: 'true' } }).permissions.referenceView, false, '字符串 true 不算')
 
   // ───────── 档案：列表 / 详情 / check / 保存 ─────────
   responseFactory = () => json({ success: true, data: [{ storeCode: '1008', mode: 2, evaluateMatch: true, crossBorderReviewValid: true }, null] })
@@ -882,6 +903,29 @@ try {
   const imageCalls = calls.length
   await assert.rejects(() => fetchFaceHitImage('a/b'), (error: unknown) => error instanceof RequestError && error.status === 404)
   assert.equal(calls.length, imageCalls)
+
+  // 命中的名单参考照片（referenceView）：走命中流下的专用内容接口，不是复核任务的参考照片接口；编号 / 下标非法不发请求
+  const referenceController = new AbortController()
+  responseFactory = () => new Response(new Uint8Array([0x89, 0x50, 0x4e]), { status: 200, headers: { 'content-type': 'image/png' } })
+  const hitReference = await fetchFaceHitReferenceImage(hitTaskId, 1, referenceController.signal)
+  assert.equal(hitReference.type, 'image/png')
+  assert.equal(new URL(lastCall().url, 'http://localhost').pathname, `/api/react/v1/face-match/results/hits/${hitTaskId}/reference/1`)
+  assert.equal(lastCall().init?.credentials, 'include')
+  assert.equal(lastCall().init?.cache, 'no-store')
+  assert.equal(lastCall().init?.signal, referenceController.signal)
+  responseFactory = () => json({ success: false, message: '无权限', errorCode: 'FACE_MATCH_FORBIDDEN' }, 403)
+  await assert.rejects(
+    () => fetchFaceHitReferenceImage(hitTaskId, 0),
+    (error: unknown) => error instanceof RequestError && error.status === 403 && (error.payload as { errorCode?: string }).errorCode === 'FACE_MATCH_FORBIDDEN',
+  )
+  const referenceCalls = calls.length
+  for (const badId of ['../x', 'a/b', '']) {
+    await assert.rejects(() => fetchFaceHitReferenceImage(badId, 0), (error: unknown) => error instanceof RequestError && error.status === 404)
+  }
+  for (const badIndex of [-1, 1.5, 10, Number.NaN]) {
+    await assert.rejects(() => fetchFaceHitReferenceImage(hitTaskId, badIndex), (error: unknown) => error instanceof RequestError && error.status === 404)
+  }
+  assert.equal(calls.length, referenceCalls, '非法编号 / 下标不发参考照片请求')
 
   // 缩略图：只请求 kind=hit，编号放请求体、去重；非法编号不发、按 denied 返回；与入参同序
   responseFactory = () =>

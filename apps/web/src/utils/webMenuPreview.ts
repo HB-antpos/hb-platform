@@ -120,14 +120,18 @@ const accessKeyPermissionMap: Partial<Record<keyof AccessControl, string[]>> = {
   canViewMyobPayslips: [P.Myob.PayslipViewManagedStore, P.Myob.PayslipViewAllStores],
   // 全部分店口径单独映射到 ViewAllStores（页内入口开关，不是菜单叶子）。
   canViewAllMyobPayslips: [P.Myob.PayslipViewAllStores],
-  // 人脸比对页：任一权限可见；从菜单授予时只补第一个（管理），移除时五个权限码一并撤销。
+  // 人脸比对页：任一权限可见；从菜单授予时只补第一个（管理），移除时七个权限码一并撤销。
   canAccessFaceMatch: [
     P.FaceMatch.Manage,
-    P.FaceMatch.Traffic.View,
+    P.FaceMatch.Settings.Manage,
     P.FaceMatch.Unwelcome.Manage,
     P.FaceMatch.Unwelcome.Approve,
     P.FaceMatch.Unwelcome.Review,
+    P.FaceMatch.Unwelcome.Hits.View,
+    P.FaceMatch.Unwelcome.Notify,
   ],
+  // 分店客流统计页：只认 StoreTraffic.View。
+  canViewStoreTraffic: [P.StoreTraffic.View],
   canReadOrder: [P.Orders.View],
   canManageLocalPurchase: [P.LocalPurchase.View, 'LocalInvocie.View'],
   canEditLocalPurchase: [P.LocalPurchase.Edit, 'LocalInvocie.Edit'],
@@ -284,6 +288,8 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
         ],
       },
       { path: '/pos-admin/operation-logs', title: 'menu.operationLogs', accessKey: 'canViewEmployeeOperationLogs' },
+      // 与后端 NavigationService 一致：放在员工操作日志之后。
+      { path: '/pos-admin/store-traffic', title: 'menu.storeTraffic', accessKey: 'canViewStoreTraffic' },
       { path: '/pos-admin/seasonal-card-stats', title: 'menu.seasonalCardStats', accessKey: 'canViewSeasonalCardStats' },
       { path: '/pos-admin/sales-orders', title: 'menu.salesOrders', accessKey: 'canReadOrder' },
       { path: '/pos-admin/local-supplier-invoices', title: 'menu.localSupplierInvoices', accessKey: 'canManageLocalPurchase' },

@@ -1,7 +1,9 @@
-// 「抓拍」内容面板与独立页：留存抓拍 + 比对结果 + 黑名单命中流，按时间倒序。
-// - 抓拍流（默认）：判定 chip（全部 / 员工 / 新访客 / 回头客）、门店、时间范围（默认今天）；
-// - 「黑名单」chip：数据源换成命中流（按命中任务查，不依赖留存抓拍；Match 模式不留存抓拍但命中通知照发），
-//   有二级筛选（全部 / 未读 / 待复核 / 自动确认 / 已确认 / 已驳回）、「共 N 条 · 未读 M」与「全部标为已读」；
+// 「抓拍」/「命中」内容面板（同一个组件两种模式）与独立页，按时间倒序：
+// - captures 模式（「抓拍」页签，需 FaceCapture.Images.View）：留存抓拍 + 比对结果，判定 chip（全部 / 员工 / 新访客 / 回头客）、门店、时间范围（默认今天）；
+// - hits 模式（「命中」页签，Images.View / Hits.View / Review / Notify 任一）：不受欢迎命中流（按命中任务查，不依赖留存抓拍；
+//   Match 模式不留存抓拍但命中通知照发），状态筛选（全部 / 未读 / 待复核 / 自动确认 / 已确认 / 已驳回）、门店、时间范围、
+//   「共 N 条 · 未读 M」与「全部标为已读」；没有判定 chip。缩略图只请求 kind=hit（只有 Hits.View 的人请求抓拍图会被 403）；
+//   2026-11-30 前它是抓拍流里的「黑名单」chip，现在独立成页签，抓拍模式不再有这个 chip；
 // - 头像位显示缩略图（服务端缩到最长边 128px）：只加载屏幕里看得到的、一批最多 30 项、只放内存（thumbnail-loader / use-thumbnails），
 //   页头提示条右侧的「眼睛」一键隐藏 / 显示并记住选择；离开页面、切后台、隐藏时立即销毁。整图仍在详情里按需读取（CaptureResultDetail）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +23,6 @@ import {
   CAPTURE_FILTERS,
   CAPTURE_RANGES,
   HIT_STATUS_FILTERS,
-  blacklistChipBadge,
   captureFilterParams,
   captureResultToRow,
   collectThumbnailTargets,
@@ -29,11 +30,12 @@ import {
   describeHitStatusChip,
   describeRowThumbnail,
   hitResultToRow,
-  isBlacklistFilter,
+  normalizeHitStatusKey,
   planRowThumbnail,
   resolveCaptureRange,
-  resolveInitialSelection,
+  thumbnailKindsForMode,
   type CaptureFilterKey,
+  type CapturePanelMode,
   type CaptureRangeKey,
   type CaptureRow,
   type ThumbDisplay,
@@ -55,7 +57,7 @@ export function FaceCaptureResultsScreen() {
   // 账号变化时重建页面状态，避免把上一个账号的筛选与结果留在屏幕上。
   return (
     <FaceScreenFrame title={t("capture.title")} onBack={goBack}>
-      <CapturePanel key={userGuid} />
+      <CapturePanel key={userGuid} mode="captures" />
     </FaceScreenFrame>
   );
 }
@@ -64,25 +66,25 @@ export function FaceCaptureResultsScreen() {
 export type CaptureHitStatusKey = FaceHitStatusKey;
 
 export interface CapturePanelProps {
-  /** 初始筛选：blacklist = 直接进「黑名单」命中流（通知跳转用）。 */
-  initialFilter?: "all" | "blacklist";
-  /** 命中流的初始状态筛选（只在 initialFilter 为 blacklist 时有意义）。 */
+  /** captures = 「抓拍」页签（默认）；hits = 「命中」页签（命中流）。 */
+  mode?: CapturePanelMode;
+  /** 命中流的初始状态筛选（只在 hits 模式有意义；通知跳转用 unread）。 */
   initialHitStatus?: CaptureHitStatusKey;
 }
 
 /** 屏幕可见比例达到这个值才算「可见」。 */
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 20 } as const;
 
-/** 「抓拍」内容面板：不含页面框架与权限守卫，由外壳（单页或「人脸比对」合并页）负责。 */
-export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelProps = {}) {
+/** 「抓拍」/「命中」内容面板：不含页面框架与权限守卫，由外壳（单页或「人脸比对」合并页）负责。 */
+export function CapturePanel({ mode = "captures", initialHitStatus }: CapturePanelProps = {}) {
   const { t } = useAppTranslation(["faceMatch", "common"]);
   const describeError = useFaceErrorMessage();
   const { stores } = useFaceStoreOptions();
   const storeNames = useStoreNameMap(stores);
+  const hitsMode = mode === "hits";
   // 入口参数只读取初始值（外壳在参数变化时以它们作 key 重建面板）。
-  const [selection] = useState(() => resolveInitialSelection(initialFilter, initialHitStatus));
-  const [filterKey, setFilterKey] = useState<CaptureFilterKey>(selection.filterKey);
-  const [hitStatus, setHitStatus] = useState<FaceHitStatusKey>(selection.hitStatus);
+  const [filterKey, setFilterKey] = useState<CaptureFilterKey>("all");
+  const [hitStatus, setHitStatus] = useState<FaceHitStatusKey>(() => (hitsMode ? normalizeHitStatusKey(initialHitStatus) : "all"));
   const [rangeKey, setRangeKey] = useState<CaptureRangeKey>("today");
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [storeCode, setStoreCode] = useState<string | null>(null);
@@ -101,25 +103,27 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
   }, []);
   const range = useMemo(() => resolveCaptureRange(rangeKey, now), [rangeKey, now]);
 
-  const blacklist = isBlacklistFilter(filterKey);
   const captureFilters = useMemo(
     () => ({ storeCode: storeCode ?? undefined, ...captureFilterParams(filterKey), ...range }),
     [storeCode, filterKey, range],
   );
   const hitFilters = useMemo(() => ({ storeCode: storeCode ?? undefined, hitStatus, ...range }), [storeCode, hitStatus, range]);
   const summaryFilters = useMemo(() => ({ storeCode: storeCode ?? undefined, ...range }), [storeCode, range]);
-  const captureList = useCaptureResults(captureFilters, !blacklist);
-  const hitList = useHitResults(hitFilters, blacklist);
-  // 汇总始终取：「黑名单」chip 的红色数字与二级筛选的数字都来自它。
-  const summaryQuery = useHitSummary(summaryFilters, true);
+  // 两种模式各只取自己的数据源：抓拍模式不碰命中流，命中模式不碰抓拍流（只有 Hits.View 的人请求抓拍流会 403）。
+  const captureList = useCaptureResults(captureFilters, !hitsMode);
+  const hitList = useHitResults(hitFilters, hitsMode);
+  // 汇总只在命中模式取：状态筛选的数字与「共 N 条 · 未读 M」都来自它。
+  const summaryQuery = useHitSummary(summaryFilters, hitsMode);
   const summary = summaryQuery.data ?? null;
   const { markRead, markAllRead } = useHitReadActions();
-  const query = blacklist ? hitList.query : captureList.query;
-  const refreshList = blacklist ? hitList.refresh : captureList.refresh;
+  const query = hitsMode ? hitList.query : captureList.query;
+  const refreshList = hitsMode ? hitList.refresh : captureList.refresh;
   const rows = useMemo<CaptureRow[]>(
-    () => (blacklist ? hitList.items.map(hitResultToRow) : captureList.items.map(captureResultToRow)),
-    [blacklist, hitList.items, captureList.items],
+    () => (hitsMode ? hitList.items.map(hitResultToRow) : captureList.items.map(captureResultToRow)),
+    [hitsMode, hitList.items, captureList.items],
   );
+  // 缩略图种类：命中模式只取 kind=hit（见 thumbnailKindsForMode）。
+  const thumbKinds = thumbnailKindsForMode(mode);
   const selectedStore = stores.find((store) => store.storeCode === storeCode) ?? null;
   const rangeLabelKey = CAPTURE_RANGES.find((option) => option.key === rangeKey)?.labelKey ?? "capture.range.today";
 
@@ -134,8 +138,8 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
   const visibleIndexesRef = useRef<number[]>([]);
   const requestThumbnails = thumbs.request;
   const requestVisible = useCallback(() => {
-    requestThumbnails(collectThumbnailTargets(rowsRef.current, visibleIndexesRef.current));
-  }, [requestThumbnails]);
+    requestThumbnails(collectThumbnailTargets(rowsRef.current, visibleIndexesRef.current, undefined, thumbKinds));
+  }, [requestThumbnails, thumbKinds]);
   const requestVisibleRef = useRef(requestVisible);
   requestVisibleRef.current = requestVisible;
   // FlatList 不允许运行中更换 onViewableItemsChanged，所以用稳定的回调，内部读最新的 ref。
@@ -154,7 +158,7 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
     setThumbsVisible(!thumbsVisible);
   };
   const thumbFor = (row: CaptureRow): ThumbDisplay => {
-    const plan = planRowThumbnail(row);
+    const plan = planRowThumbnail(row, thumbKinds);
     const state = plan.type === "request" ? thumbs.states.get(thumbnailKey(plan.target)) : undefined;
     return describeRowThumbnail(plan, state, thumbsEnabled);
   };
@@ -216,25 +220,14 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
           </Pressable>
         }
       />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {CAPTURE_FILTERS.map((filter) =>
-          filter.key === "blacklist" ? (
-            <FilterChip
-              key={filter.key}
-              icon="shield-alert-outline"
-              tone="danger"
-              label={t(filter.labelKey)}
-              badge={blacklistChipBadge(summary)}
-              accessibilityLabel={summary && summary.unread > 0 ? `${t(filter.labelKey)}, ${t("hits.bar.unread", { count: summary.unread })}` : undefined}
-              selected={blacklist}
-              onPress={() => setFilterKey(filter.key)}
-            />
-          ) : (
+      {hitsMode ? null : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {CAPTURE_FILTERS.map((filter) => (
             <FilterChip key={filter.key} label={t(filter.labelKey)} selected={filter.key === filterKey} onPress={() => setFilterKey(filter.key)} />
-          ),
-        )}
-      </ScrollView>
-      {blacklist ? (
+          ))}
+        </ScrollView>
+      )}
+      {hitsMode ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {HIT_STATUS_FILTERS.map((filter) => {
             const chip = describeHitStatusChip(summary, filter.key);
@@ -275,7 +268,7 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
           ))}
         </Menu>
       </View>
-      {blacklist && barText ? (
+      {hitsMode && barText ? (
         <View style={styles.listBar}>
           <Text style={styles.listBarText}>{barText}</Text>
           {bar.canMarkAll ? (
@@ -317,7 +310,7 @@ export function CapturePanel({ initialFilter, initialHitStatus }: CapturePanelPr
   } else {
     empty = (
       <View style={faceStyles.state}>
-        <EmptyState title={blacklist ? t("hits.empty") : t("capture.empty")} />
+        <EmptyState title={hitsMode ? t("hits.empty") : t("capture.empty")} />
       </View>
     );
   }

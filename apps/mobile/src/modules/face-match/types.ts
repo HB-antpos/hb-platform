@@ -3,11 +3,21 @@
 // 约定：*Utc 字段是带 Z 的 UTC ISO 字符串；日期字段是 yyyy-MM-dd；响应里没有对象键、COS 地址、腾讯云凭据、PersonId、FaceId。
 
 export interface FaceMatchPermissionFlags {
+  /** FaceMatch.Manage：员工同意 / 登记照 / 审计（门店档案已拆到 settingsManage）。 */
   manage: boolean;
+  /** FaceMatch.Settings.Manage：门店档案。 */
+  settingsManage: boolean;
+  /** StoreTraffic.View（过渡期服务端也认已下线的 FaceMatch.Traffic.View）。 */
   trafficView: boolean;
   unwelcomeManage: boolean;
   unwelcomeApprove: boolean;
   unwelcomeReview: boolean;
+  /** 能看命中流：Images.View / Hits.View / Review / Notify 任一（服务端算好）。 */
+  hitsView: boolean;
+  /** 接收命中通知与红色数字：FaceMatch.Unwelcome.Notify。 */
+  hitsNotify: boolean;
+  /** 能在命中详情里看名单参考照片：Hits.View / Review / Notify 任一（只有 Images.View 不行）。 */
+  referenceView: boolean;
 }
 
 export interface FaceMatchConfig {
@@ -386,6 +396,16 @@ export interface FaceHitSummary {
   autoConfirmed: number;
   confirmed: number;
   dismissed: number;
+}
+
+/**
+ * GET /results/hits/{taskId}/detail 里 App 用到的部分：名单参考照片张数。
+ * 后端还返回通知收件人（展示名）——App 不展示任何姓名，归一化时直接丢弃，不进内存与缓存。
+ */
+export interface FaceHitDetail {
+  taskId: string;
+  /** 名单条目参考照片的张数；条目已撤回 / 过期 / 照片已清空时为 0（此时不请求参考照片）。 */
+  targetPhotoCount: number;
 }
 
 /** POST /notifications/read-all?type=face.unwelcome-hit 的返回：本次标记条数与该类型剩余未读数。 */

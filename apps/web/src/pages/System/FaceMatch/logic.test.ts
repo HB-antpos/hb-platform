@@ -99,29 +99,48 @@ import {
 // 纯逻辑测试：全部用假数据，不连任何服务。
 // 注意：日期相关断言只用本地日历日，不依赖运行机器的时区。
 
-const none = { manage: false, trafficView: false, unwelcomeManage: false, unwelcomeApprove: false, unwelcomeReview: false, resultsView: false }
+const none = {
+  manage: false,
+  trafficView: false,
+  unwelcomeManage: false,
+  unwelcomeApprove: false,
+  unwelcomeReview: false,
+  resultsView: false,
+  settingsManage: false,
+  hitsView: false,
+  hitsNotify: false,
+  referenceView: false,
+}
+const all = { ...none, manage: true, unwelcomeManage: true, unwelcomeApprove: true, unwelcomeReview: true, settingsManage: true, hitsView: true, hitsNotify: true, referenceView: true }
 
 // ───────── 页签可见性：按权限，且顺序固定 ─────────
 assert.deepEqual(getVisibleTabs(none), [])
-assert.deepEqual(getVisibleTabs({ ...none, manage: true }), ['profiles', 'staff', 'audit'])
-assert.deepEqual(getVisibleTabs({ ...none, trafficView: true }), ['traffic'])
+// 2026-11-30 权限拆分：员工登记（manage）与门店档案（settingsManage）分开；客流统计不再是本页页签
+assert.deepEqual(getVisibleTabs({ ...none, manage: true }), ['staff', 'audit'], '员工登记权限：员工与审计，没有门店档案')
+assert.deepEqual(getVisibleTabs({ ...none, settingsManage: true }), ['profiles'], '设置权限只看门店档案')
+assert.deepEqual(getVisibleTabs({ ...none, trafficView: true }), [], '客流统计已独立成页，本页不再显示客流页签')
 assert.deepEqual(getVisibleTabs({ ...none, unwelcomeManage: true }), ['unwelcome', 'stats'])
 assert.deepEqual(getVisibleTabs({ ...none, unwelcomeApprove: true }), ['unwelcome', 'stats'], '批准权限可看条目与统计')
-assert.deepEqual(getVisibleTabs({ ...none, unwelcomeReview: true }), ['review', 'stats'], '复核权限看复核任务与统计，不看条目')
+assert.deepEqual(getVisibleTabs({ ...none, unwelcomeReview: true }), ['review', 'stats'], '复核权限看复核任务与统计，不看条目（命中页签看 hitsView）')
+// 命中：只看 hitsView（后端已把 Images.View / Hits.View / Review / Notify 合并计算），排第一个
+assert.deepEqual(getVisibleTabs({ ...none, hitsView: true }), ['hits'], '只有查看命中权限：只看命中')
+assert.deepEqual(getVisibleTabs({ ...none, hitsView: true, hitsNotify: true, referenceView: true }), ['hits'], '通知 / 参考照片标志不额外开页签')
+assert.deepEqual(getVisibleTabs({ ...none, hitsView: true, unwelcomeReview: true }), ['hits', 'review', 'stats'])
 assert.deepEqual(
-  getVisibleTabs({ manage: true, trafficView: true, unwelcomeManage: true, unwelcomeApprove: true, unwelcomeReview: true, resultsView: false }),
-  ['profiles', 'staff', 'traffic', 'unwelcome', 'review', 'stats', 'audit'],
+  getVisibleTabs({ ...all, resultsView: false }),
+  ['hits', 'profiles', 'staff', 'unwelcome', 'review', 'stats', 'audit'],
   '没有 resultsView 时不出现「抓拍与比对」',
 )
 // 抓拍与比对：只看 resultsView（FaceCapture.Images.View），排在复核任务之后、误报统计之前
-assert.deepEqual(getVisibleTabs({ ...none, resultsView: true }), ['results'], '只有看图权限：只能看抓拍与比对')
+assert.deepEqual(getVisibleTabs({ ...none, resultsView: true }), ['results'], 'resultsView 本身不开命中页签（由后端 hitsView 决定）')
+assert.deepEqual(getVisibleTabs({ ...none, resultsView: true, hitsView: true }), ['hits', 'results'], '看图权限：命中 + 抓拍与比对')
 assert.deepEqual(getVisibleTabs({ ...none, unwelcomeReview: true, resultsView: true }), ['review', 'results', 'stats'])
 assert.deepEqual(
-  getVisibleTabs({ manage: true, trafficView: true, unwelcomeManage: true, unwelcomeApprove: true, unwelcomeReview: true, resultsView: true }),
-  ['profiles', 'staff', 'traffic', 'unwelcome', 'review', 'results', 'stats', 'audit'],
-  '全部权限：抓拍与比对在复核任务与误报统计之间',
+  getVisibleTabs({ ...all, resultsView: true }),
+  ['hits', 'profiles', 'staff', 'unwelcome', 'review', 'results', 'stats', 'audit'],
+  '全部权限：命中第一个，抓拍与比对在复核任务与误报统计之间',
 )
-assert.deepEqual(getVisibleTabs({ ...none, manage: true, resultsView: true }), ['profiles', 'staff', 'results', 'audit'])
+assert.deepEqual(getVisibleTabs({ ...none, manage: true, resultsView: true }), ['staff', 'results', 'audit'])
 
 // ───────── 功能未开启 ─────────
 assert.equal(getDisabledReasonKey({ disabledReason: 'region-missing' }), 'faceMatch.disabled.reasons.regionMissing')

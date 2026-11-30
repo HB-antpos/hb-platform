@@ -17,6 +17,7 @@ import {
   InboxOutlined,
   IdcardOutlined,
   KeyOutlined,
+  LineChartOutlined,
   LinkOutlined,
   MailOutlined,
   MoneyCollectOutlined,
@@ -97,6 +98,8 @@ const PosAdminStoreProductPricePage = lazy(() => import('../pages/PosAdmin/Store
 const PosAdminAdvertisementsPage = lazy(() => import('../pages/PosAdmin/Advertisements'))
 // 员工操作日志合并页：老收银 / 新收银两个来源在页内切换。
 const PosAdminEmployeeLogsPage = lazy(() => import('../pages/PosAdmin/EmployeeLogs'))
+// 分店客流统计：独立懒加载代码块（只有计数，2026-11-30 从人脸比对页拆出）。
+const PosAdminStoreTrafficPage = lazy(() => import('../pages/PosAdmin/StoreTraffic'))
 const LinklySettlementsPage = lazy(() => import('../pages/PosAdmin/LinklySettlements'))
 const LinklySettlementDetailPage = lazy(() => import('../pages/PosAdmin/LinklySettlementDetail'))
 const DailyClosesPage = lazy(() => import('../pages/PosAdmin/DailyCloses'))
@@ -187,6 +190,7 @@ const iconMap = {
   GiftOutlined: <GiftOutlined />,
   InboxOutlined: <InboxOutlined />,
   IdcardOutlined: <IdcardOutlined />,
+  LineChartOutlined: <LineChartOutlined />,
   LinkOutlined: <LinkOutlined />,
   MailOutlined: <MailOutlined />,
   UserOutlined: <UserOutlined />,
@@ -955,6 +959,17 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canViewEmployeeOperationLogs',
         },
         element: <PosAdminEmployeeLogsPage />,
+      },
+      {
+        // 分店客流统计（StoreTraffic.View）：与后端 NavigationService 一致，放在员工操作日志之后。
+        path: '/pos-admin/store-traffic',
+        meta: {
+          title: 'menu.storeTraffic',
+          icon: 'LineChartOutlined',
+          keepAlive: true,
+          accessKey: 'canViewStoreTraffic',
+        },
+        element: <PosAdminStoreTrafficPage />,
       },
       {
         // 旧「考勤审核」地址（书签、分享链接、工时页「去审核」）转到排班考勤页内的「考勤审核」子标签。

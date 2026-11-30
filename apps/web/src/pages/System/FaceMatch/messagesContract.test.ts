@@ -316,10 +316,18 @@ for (const { name, text } of sources) {
   }
   // 用词统一（2026-10-16 用户定，与 App 一致）：命中概念一律叫「不受欢迎命中」/ Unwelcome hit，
   // 不再出现「名单命中」/ List hit 这种第三种叫法；正式全称「不受欢迎人员名单命中」不受影响。
-  const views = zhResults.views as Record<string, unknown>
-  if (views.hits !== '不受欢迎命中' || (enResults.views as Record<string, unknown>).hits !== 'Unwelcome hits') {
-    throw new Error('「全部抓拍 / 不受欢迎命中」视图名必须是「不受欢迎命中」/ Unwelcome hits')
-  }
+  // 2026-11-30 权限拆分：命中流从「抓拍与比对」里的分段视图挪成独立的第一个页签「命中」/ Hits。
+  expectEqual(zh.faceMatch.tabs.hits, '命中', '中文命中页签名')
+  expectEqual(en.faceMatch.tabs.hits, 'Hits', '英文命中页签名')
+  if ('views' in zhResults || 'views' in enResults) throw new Error('「全部抓拍 / 不受欢迎命中」分段视图已拆成独立页签，不应再有 results.views 文案')
+  // 只有查看权限、没有复核权限时的只读提示（用户定稿原文）
+  expectEqual(
+    (zh.faceMatch.hits as Record<string, unknown>).readOnlyNotice,
+    '你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。',
+    '中文命中只读提示',
+  )
+  if (!/notify the store manager/i.test(String((en.faceMatch.hits as Record<string, unknown>).readOnlyNotice))) throw new Error('英文命中只读提示必须写明 notify the store manager')
+  if (!String((zh.faceMatch.hits as Record<string, unknown>).intro).includes('相似度不等于是同一个人的概率')) throw new Error('中文命中页签说明必须写明「相似度不等于是同一个人的概率」')
   const zhAll = JSON.stringify(pageMessages.zh).split('不受欢迎人员名单命中').join('')
   if (zhAll.split('不受欢迎命中').join('').includes('名单命中') ||/\blist hits?\b/i.test(JSON.stringify(pageMessages.en))) {
     throw new Error('命中用词统一为「不受欢迎命中」/ Unwelcome hit，不得再用「名单命中」/ List hit')
@@ -364,12 +372,12 @@ for (const { name, text } of sources) {
   expectEqual(zhRecipients.failed, '接收人加载失败', '中文接收人加载失败提示')
   expectEqual(enRecipients.summary, '{{read}} of {{total}} read', '英文接收人摘要')
   expectEqual(enRecipients.revoked, 'Notification revoked', '英文通知已撤回标签')
-  // 名单目标图：没有复核权限、已清理 / 已失效、第 i / n 张的口径固定
+  // 名单目标图：没有参考照片权限（referenceView：查看 / 复核 / 通知任一）、已清理 / 已失效、第 i / n 张的口径固定
   expectEqual(zhDrawer.targetImage, '名单目标图', '中文目标图标题')
-  expectEqual(zhDrawer.targetNoPermission, '查看名单目标图需要复核权限', '中文目标图无权限提示')
+  expectEqual(zhDrawer.targetNoPermission, '查看名单目标图需要「查看不受欢迎命中」权限', '中文目标图无权限提示')
   expectEqual(zhDrawer.targetGone, '名单目标图已清理或条目已失效', '中文目标图已清理提示')
   expectEqual(zhDrawer.targetPosition, '第 {{index}} / {{total}} 张', '中文目标图张数')
-  if (!/review permission/i.test(String(enDrawer.targetNoPermission))) throw new Error('英文目标图无权限提示必须写明 review permission')
+  if (!/View unwelcome-list matches permission/.test(String(enDrawer.targetNoPermission))) throw new Error('英文目标图无权限提示必须写明 View unwelcome-list matches permission')
   // 通知文案是固定英文原文，由代码里的常量展示，不进消息文件（中英文界面都原样展示，也就不会被误翻译）
   for (const text of [JSON.stringify(zh), JSON.stringify(en)]) {
     if (/Possible match alert/.test(text) || /Possible match \(similarity/.test(text)) throw new Error('通知英文原文不得放进页面消息文件（固定英文，不翻译）')
