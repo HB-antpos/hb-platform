@@ -1,7 +1,10 @@
+import type { OperationAuditUploadState } from "@hb/pos-domain/features/attendance-audit/operation-audit-presenter";
+
 import type {
   AttendanceAuditPresenterState,
 } from "./attendance-audit-presenter";
-import type { OperationAuditUploadState } from "@hb/pos-domain/features/attendance-audit/operation-audit-presenter";
+
+import { fillCopyTemplate } from "@/i18n/device-noun";
 
 export const attendanceAuditEnglishCopy = {
   "header.eyebrow": "Store security",
@@ -28,7 +31,7 @@ export const attendanceAuditEnglishCopy = {
   "panel.state.enable-online.title": "Connect to enable",
   "panel.state.enable-online.body": "First use (or a new device key) must be registered online. The code appears by itself once connected.",
   "panel.state.clock-rollback.title": "Clock changed — re-sync needed",
-  "panel.state.clock-rollback.body": "This iPad's clock was set back, so the code is locked. It unlocks after the next online time sync.",
+  "panel.state.clock-rollback.body": "This device's clock was set back, so the code is locked. It unlocks after the next online time sync.",
   "panel.state.setup-failed.title": "Setup failed — retrying",
   "panel.state.setup-failed.body": "Check the network connection. It retries automatically every 15 seconds.",
   "qr.title": "Attendance QR",
@@ -201,12 +204,7 @@ export function attendanceAuditText(
   key: AttendanceAuditCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = attendanceAuditCopy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(attendanceAuditCopy[locale][key], locale, values);
 }
 
 export function attendanceAuditQrStatusCopyKey(

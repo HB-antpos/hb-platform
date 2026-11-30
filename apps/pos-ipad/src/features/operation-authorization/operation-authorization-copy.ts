@@ -1,5 +1,7 @@
 import type { OperationAuthorizationFailureReason } from "./operation-authorization-service";
 
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 export type OperationAuthorizationLocale = "en" | "zh";
 
 export type OperationAuthorizationCopyKey =
@@ -62,7 +64,7 @@ const COPY: Readonly<
     permissionDenied:
       "This supervisor cannot approve the requested operation.",
     identityMismatch:
-      "The supervisor must be authorized for this store and iPad.",
+      "The supervisor must be authorized for this store and {{device}}.",
     ticketInvalid:
       "The supervisor authorization is not currently valid. Scan another authorized barcode.",
     validationFailed:
@@ -92,7 +94,7 @@ const COPY: Readonly<
     barcodeRequired: "请扫描主管条码后继续。",
     authenticationFailed: "条码未获接受，请检查后重新扫描。",
     permissionDenied: "该主管没有批准此操作的权限。",
-    identityMismatch: "主管必须已获当前门店和这台 iPad 的授权。",
+    identityMismatch: "主管必须已获当前门店和这台 {{device}} 的授权。",
     ticketInvalid: "主管授权当前无效，请扫描其他已授权条码。",
     validationFailed: "无法安全核验此次授权，请重新扫描或取消。",
   },
@@ -109,12 +111,7 @@ export function operationAuthorizationText(
   key: OperationAuthorizationCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = COPY[locale][key];
-  if (!values) return template;
-  return Object.entries(values).reduce(
-    (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
-    template,
-  );
+  return fillCopyTemplate(COPY[locale][key], locale, values);
 }
 
 export function operationAuthorizationActionCopyKey(

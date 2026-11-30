@@ -406,6 +406,39 @@ async function main(): Promise<void> {
   controller.dispose();
 }
 
+// 安卓真机：广播里没带服务 UUID、名字也不像扫码枪 → 配对时认不出型号、不落盘；
+// 连上后按服务认出 FEEA 型号直接就绪，必须在这时补齐通道并保存，重启后才能自动重连（2026-11-30 Tab S10 FE 实测）。
+{
+  const clock = { now: 0 };
+  const transport = new FakeTransport();
+  const storage = new MemoryStorage();
+  const { controller } = createController(transport, storage, clock);
+  await controller.start();
+  const pairing = controller.pair({ id: SCANNER_ID, name: "HD-210", rssi: -55, serviceUuids: [] });
+  await flush();
+  assert.equal(storage.value, null, "认不出型号时配对那一刻不落盘");
+  await transport.wake();
+  await pairing;
+  await flush();
+  assert.equal(controller.getStatus().state, "ready", "连上后按服务认出型号，直接就绪");
+  const persisted = await storage.load();
+  assert.equal(persisted?.peripheralId, SCANNER_ID, "连上后认出型号必须补存配置");
+  assert.equal(persisted?.serviceUuid, normalizeBleUuid("FEEA"));
+  assert.equal(persisted?.notifyUuid, normalizeBleUuid("2AA1"));
+  assert.equal(persisted?.profileId, "yichip-feea");
+  controller.dispose();
+
+  // App 重启：新控制器读到补存的配置，自动挂起重连，不再是「未配对」。
+  const restartTransport = new FakeTransport();
+  const restarted = createController(restartTransport, storage, clock).controller;
+  await restarted.start();
+  await flush();
+  assert.notEqual(restarted.getStatus().state, "not-paired");
+  assert.equal(restarted.getStatus().saved?.peripheralId, SCANNER_ID);
+  assert.ok(restartTransport.connectCalls > 0, "重启后自动发起重连");
+  restarted.dispose();
+}
+
 console.log("ble-scanner-controller: ok");
 }
 

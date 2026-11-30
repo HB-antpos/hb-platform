@@ -1,8 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
-import { TextInput, type TextInput as TextInputInstance } from "react-native";
+import { Platform, TextInput, type TextInput as TextInputInstance } from "react-native";
 
 import { HidScannerRouter } from "./hid-scanner";
+import { getNativeHidKeyCapture, type NativeHidKeyCapture } from "./native-hid-keys";
 import type { ScannerCaptureStatus } from "./types";
+
 import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
 
 export type HidScannerCaptureHandle = {
@@ -27,6 +29,13 @@ const IDLE_DISCARD_MS = 600;
 /** keyPress 回车后等 submitEditing 带回原生全文；没等到才用已收到的文本兜底提交。 */
 const ENTER_FALLBACK_MS = 120;
 const TERMINATOR_PATTERN = /[\r\n\t]/g;
+/** 安卓上隐藏框意外失焦后，等多久再拉回焦点：留出时间让真实输入框（搜索、改价等）先拿到焦点。 */
+const ANDROID_REFOCUS_DELAY_MS = 80;
+/**
+ * 安卓焦点巡检间隔。失焦即时拉回之外的兜底：连续 Tab 导航、弹窗关闭后焦点落到别处等情况，
+ * 都可能让隐藏框在没有再次收到 blur 的情况下停在失焦状态，之后每一枪都会丢。
+ */
+const ANDROID_FOCUS_WATCHDOG_MS = 500;
 
 /**
  * 蓝牙 / USB HID 在 iPadOS 被当作普通键盘。组件仅在这个输入框实际聚焦时接收字符，
@@ -39,6 +48,70 @@ const TERMINATOR_PATTERN = /[\r\n\t]/g;
  * 原生清空成功或被丢弃都不会串码。
  */
 export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerCaptureProps>(
+  (props, ref) => {
+    // 安卓平板原生包带 HBHidKeys 时走原生按键拦截，不挂隐藏输入框（见 NativeKeyHidScannerCapture）；
+    // iPad 与没带该模块的旧安卓原生包仍用隐藏输入框。模块有没有在进程内是固定的，这里的分支不会在渲染间变化。
+    const nativeCapture = getNativeHidKeyCapture();
+    if (nativeCapture) {
+      return <NativeKeyHidScannerCapture {...props} ref={ref} capture={nativeCapture} />;
+    }
+    return <TextInputHidScannerCapture {...props} ref={ref} />;
+  },
+);
+
+HidScannerCapture.displayName = "HidScannerCapture";
+
+/**
+ * 安卓：扫码枪按键由原生模块在 Activity 窗口层截下、拼成整码后交过来，页面上不再有隐藏输入框。
+ * 没有输入框聚焦，输入法（三星键盘）就不会介入：不弹实体键盘工具栏、不吃回车、连扫不丢字符，
+ * 也不依赖焦点——回车 / Tab 到不了按钮，焦点在哪都能收到整码。
+ */
+export const NativeKeyHidScannerCapture = forwardRef<
+  HidScannerCaptureHandle,
+  HidScannerCaptureProps & Readonly<{ capture: NativeHidKeyCapture }>
+>(({ active, capture, onCaptureStatusChange, onHidTextChange, scanner }, ref) => {
+  // 回调可能每次渲染都是新函数，放进 ref，避免因此反复释放 / 申请原生拦截。
+  const onHidTextChangeRef = useRef(onHidTextChange);
+  onHidTextChangeRef.current = onHidTextChange;
+  const onCaptureStatusChangeRef = useRef(onCaptureStatusChange);
+  onCaptureStatusChangeRef.current = onCaptureStatusChange;
+
+  useImperativeHandle(ref, () => ({
+    // 原生拦截不依赖焦点，focus / blur 无事可做。
+    focus() {},
+    blur() {},
+    getStatus: () => scanner.getCaptureStatus(),
+  }), [scanner]);
+
+  useEffect(() => {
+    if (!active) {
+      scanner.setCaptureActive(false);
+      onCaptureStatusChangeRef.current?.(scanner.getCaptureStatus());
+      return undefined;
+    }
+    scanner.setCaptureActive(true);
+    onCaptureStatusChangeRef.current?.(scanner.getCaptureStatus());
+    const release = capture.acquire((value) => {
+      // 扫码耗时指标从「最后一个字符进入 JS」算起；原生整码一次到达，这里记一次即可。
+      onHidTextChangeRef.current?.();
+      // 页面切换时旧页面的清理可能把共用路由器的捕获状态关掉；整码只会交给栈顶（当前页），这里补开。
+      scanner.setCaptureActive(true);
+      scanner.submitTextInput(value);
+    });
+    return () => {
+      release();
+      scanner.setCaptureActive(false);
+      onCaptureStatusChangeRef.current?.(scanner.getCaptureStatus());
+    };
+  }, [active, capture, scanner]);
+
+  return null;
+});
+
+NativeKeyHidScannerCapture.displayName = "NativeKeyHidScannerCapture";
+
+/** iPad 与旧安卓原生包：隐藏输入框接收键盘模式扫码枪的字符（原 HidScannerCapture 实现）。 */
+const TextInputHidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerCaptureProps>(
   ({ active, focusRequestKey, onCaptureStatusChange, onHidTextChange, scanner }, ref) => {
     usePosThemeVersion();
     const inputRef = useRef<TextInputInstance>(null);
@@ -48,12 +121,40 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
     const seenTextRef = useRef("");
     // 原生文本中已经提交或丢弃过的前缀；原生清空被丢弃时，残留就是这一段。
     const consumedTextRef = useRef("");
+    // 定时器回调里要读最新的 active，不能用闭包里渲染时的旧值。
+    const activeRef = useRef(active);
+    activeRef.current = active;
+    const refocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const clearIdleTimer = (): void => {
       if (idleTimerRef.current) {
         clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
+    };
+    const clearRefocusTimer = (): void => {
+      if (refocusTimerRef.current) {
+        clearTimeout(refocusTimerRef.current);
+        refocusTimerRef.current = null;
+      }
+    };
+    /**
+     * 安卓专用：扫码启用期间，只要没有任何真实输入框（搜索、改价、手动输码）拿着焦点，
+     * 就把焦点拉回隐藏框。安卓收到实体按键时若输入框没有焦点，会把焦点交给别的控件：
+     * 扫码字符全部丢失，Tab 后缀还会把焦点一路带走（按钮本身已在 PosPressable 里摘掉回车点击）。
+     */
+    const refocusIfIdle = (): void => {
+      if (!activeRef.current) return;
+      if (TextInput.State.currentlyFocusedInput() != null) return;
+      inputRef.current?.focus();
+    };
+    const scheduleAndroidRefocus = (): void => {
+      if (Platform.OS !== "android") return;
+      clearRefocusTimer();
+      refocusTimerRef.current = setTimeout(() => {
+        refocusTimerRef.current = null;
+        refocusIfIdle();
+      }, ANDROID_REFOCUS_DELAY_MS);
     };
     const clearEnterFallbackTimer = (): void => {
       if (enterFallbackTimerRef.current) {
@@ -120,6 +221,7 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
 
     useEffect(() => {
       if (!active) {
+        clearRefocusTimer();
         inputRef.current?.blur();
         clearEnterFallbackTimer();
         clearIdleTimer();
@@ -137,9 +239,17 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
       }
     }, [active, focusRequestKey]);
 
+    // 安卓焦点巡检：失焦即时拉回之外的兜底，保证不会长期停在失焦状态（见 ANDROID_FOCUS_WATCHDOG_MS）。
+    useEffect(() => {
+      if (Platform.OS !== "android" || !active) return undefined;
+      const watchdog = setInterval(refocusIfIdle, ANDROID_FOCUS_WATCHDOG_MS);
+      return () => clearInterval(watchdog);
+    }, [active]);
+
     useEffect(() => () => {
       clearIdleTimer();
       clearEnterFallbackTimer();
+      clearRefocusTimer();
       scanner.setCaptureActive(false);
     }, [scanner]);
 
@@ -159,6 +269,7 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
           // 失焦时丢弃半段输入，避免重新聚焦后与下一枪拼接。
           consumeNativeText(seenTextRef.current);
           updateCaptureState(false);
+          scheduleAndroidRefocus();
         }}
         onChangeText={(nextValue) => {
           if (nextValue && nextValue !== seenTextRef.current) {
@@ -201,7 +312,7 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
   },
 );
 
-HidScannerCapture.displayName = "HidScannerCapture";
+TextInputHidScannerCapture.displayName = "TextInputHidScannerCapture";
 
 const styles = createPosStyles((colors) => ({
   hiddenInput: {

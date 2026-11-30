@@ -16,6 +16,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  type TextInput,
   View,
 } from "react-native";
 
@@ -70,12 +71,14 @@ const layoutCopy = {
     bleTitle: "Bluetooth scanner",
     blePairHint: "Tap to connect a scanner, then scan the code.",
     bleReadyHint: "Just scan the registration code.",
+    clearCode: "Clear registration code",
   },
   zh: {
     manualEntryDivider: "或手动输入",
     bleTitle: "蓝牙扫码枪",
     blePairHint: "点此连接扫码枪，连上后直接扫注册码。",
     bleReadyHint: "直接扫注册码即可。",
+    clearCode: "清除注册码",
   },
 } as const;
 
@@ -109,6 +112,7 @@ export function DeviceRegistrationScreen({
   const [blePanelVisible, setBlePanelVisible] = useState(false);
   const serverOperation = useRef<AbortController | null>(null);
   const previewRequestId = useRef(0);
+  const codeInputRef = useRef<TextInput>(null);
   const deviceSession = runtime.services?.deviceSession;
   const scannerRouter = runtime.services?.scanner.router;
   const serverConnection = runtime.services?.serverConnection;
@@ -411,6 +415,15 @@ export function DeviceRegistrationScreen({
     setRequestError(null);
   };
 
+  // 注册码是密码样式（只显示圆点），扫错或输错时看不出哪里错，一键清空重来。
+  // 走 changeRegistrationCode 而不是只清 value：已识别的分店、选店弹窗和错误提示也要一起复位，
+  // 并让进行中的识别请求作废；清空后把光标放回输入框，方便直接重扫或重输。
+  const clearRegistrationCode = () => {
+    codeInputRef.current?.clear();
+    changeRegistrationCode("");
+    codeInputRef.current?.focus();
+  };
+
   const registrationBusy = operation !== null;
   const registrationReady = registrationCode.trim().length > 0;
   const phase = runtime.state.phase;
@@ -637,6 +650,7 @@ export function DeviceRegistrationScreen({
                 <View style={styles.codeRow}>
                   <View style={styles.codeInputContainer}>
                     <PosKeyboardAwareTextInput
+                      ref={codeInputRef}
                       accessibilityLabel={t("registration.activationCode")}
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -651,7 +665,7 @@ export function DeviceRegistrationScreen({
                       secureTextEntry
                       style={[
                         styles.codeInput,
-                        // 占位提示用正文字号；有内容后放大遮罩圆点。
+                        // 占位提示用正文字号；有内容后放大遮罩圆点，并给右侧清除按钮让出位置。
                         registrationCode.length > 0 && styles.codeInputFilled,
                         registrationBusy && styles.codeInputDisabled,
                       ]}
@@ -671,6 +685,31 @@ export function DeviceRegistrationScreen({
                         size={32}
                       />
                     </View>
+                    {registrationCode.length > 0 ? (
+                      <PosPressable
+                        accessibilityLabel={text.clearCode}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: registrationBusy }}
+                        disabled={registrationBusy}
+                        hitSlop={8}
+                        onPress={clearRegistrationCode}
+                        style={({ pressed }) => [
+                          styles.codeClearButton,
+                          pressed && !registrationBusy && styles.pressed,
+                        ]}
+                        testID="registration-activation-code-clear"
+                      >
+                        <MaterialCommunityIcons
+                          color={
+                            registrationBusy
+                              ? posColors.disabledInk
+                              : posColors.mutedInk
+                          }
+                          name="close-circle"
+                          size={30}
+                        />
+                      </PosPressable>
+                    ) : null}
                   </View>
                   {staged ? null : (
                     <PosButton
@@ -1205,7 +1244,12 @@ const styles = createPosStyles((colors) => ({
     paddingLeft: 62,
     paddingRight: 18,
   },
-  codeInputFilled: { fontSize: 26, fontWeight: "900", letterSpacing: 3 },
+  codeInputFilled: {
+    fontSize: 26,
+    fontWeight: "900",
+    letterSpacing: 3,
+    paddingRight: 64,
+  },
   codeInputDisabled: {
     backgroundColor: colors.disabledSurface,
     borderColor: colors.disabledBorder,
@@ -1217,6 +1261,16 @@ const styles = createPosStyles((colors) => ({
     left: 18,
     position: "absolute",
     top: 0,
+  },
+  // 清除按钮压在输入框右侧，触控区 56pt 宽、与输入框等高，手指好按。
+  codeClearButton: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    position: "absolute",
+    right: 4,
+    top: 0,
+    width: 56,
   },
   continueButton: {
     minHeight: CODE_FIELD_HEIGHT,

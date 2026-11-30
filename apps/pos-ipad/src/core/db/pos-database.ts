@@ -169,6 +169,14 @@ export class PosDatabase implements DatabasePort {
       await runDatabaseOpenStep("cipher memory security", () =>
         connection.exec("PRAGMA cipher_memory_security = ON;"),
       );
+      // SQLCipher 首次启用时把日志级别默认设成 WARN 并写系统日志（安卓 logcat / 苹果 console）。
+      // 内存保护会对 SQLite 的每次内存分配调用 mlock 锁页；安卓给每个 App 的可锁定内存只有 64KB，
+      // 很快锁满，之后每次分配都失败并写一条 WARN。实测安卓平板扫一枪约 5800 条、下载商品目录时每秒数万条，
+      // 写日志的开销直接拖慢查商品与加购。这里只把日志门槛提到 ERROR：内存保护（释放时清零）照旧，
+      // 真正的错误仍会记录。日志级别是进程级全局设置，必须在 PRAGMA key 启用 SQLCipher 之后设置才不会被默认值覆盖。
+      await runDatabaseOpenStep("cipher log level", () =>
+        connection.exec("PRAGMA cipher_log_level = ERROR;"),
+      );
       await runDatabaseOpenStep("foreign keys", () =>
         connection.exec("PRAGMA foreign_keys = ON;"),
       );

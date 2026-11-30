@@ -7,6 +7,7 @@ import type {
   PaymentUiPhase,
   PaymentUiRuntimeErrorCode,
 } from "@/features/payments/ui/payment-presenter";
+import { fillCopyTemplate } from "@/i18n/device-noun";
 
 export const paymentEnglishCopy = {
   title: "Payment",
@@ -200,11 +201,11 @@ export const paymentEnglishCopy = {
   "field.zeller-amount-below-minimum": "Zeller card payments must be at least AUD 1.00. Use another tender or change the amount.",
   "field.installment-total-below-minimum": "Lay-by order total must be at least AUD 50.00.",
   "field.installment-lines-invalid": "A lay-by order cannot contain an item priced at AUD 0.00. Remove it or change its price on the sales page first.",
-  "error.SQUARE_CONFIGURATION_MISSING": "Square is not configured on this iPad.",
+  "error.SQUARE_CONFIGURATION_MISSING": "Square is not configured on this {{device}}.",
   "error.SQUARE_CONFIGURATION_INVALID": "Square configuration is invalid.",
   "error.SQUARE_CONFIGURATION_LOAD_FAILED": "Square configuration could not be loaded.",
   "error.SQUARE_SANDBOX_AMOUNT_LIMIT_EXCEEDED": "Square Sandbox test payments must not exceed AUD 25.00.",
-  "error.LINKLY_CONFIGURATION_MISSING": "Linkly is not configured on this iPad.",
+  "error.LINKLY_CONFIGURATION_MISSING": "Linkly is not configured on this {{device}}.",
   "error.LINKLY_CONFIGURATION_INVALID": "Linkly configuration is invalid.",
   "error.LINKLY_CONFIGURATION_LOAD_FAILED": "Linkly configuration could not be loaded.",
   "error.LINKLY_CLOUD_TERMINAL_SELECTION_CONFLICT": "The Linkly terminal selection changed. Confirm the current terminal before starting payment again.",
@@ -455,11 +456,11 @@ const paymentChineseCopy = {
   "field.zeller-amount-below-minimum": "Zeller 刷卡最低 AUD 1.00，请换一种付款方式或修改金额。",
   "field.installment-total-below-minimum": "分期订单总额不得低于 AUD 50.00。",
   "field.installment-lines-invalid": "分期订单不能包含金额为 AUD 0.00 的商品，请先回销售页删除该商品或改价。",
-  "error.SQUARE_CONFIGURATION_MISSING": "此 iPad 尚未配置 Square。",
+  "error.SQUARE_CONFIGURATION_MISSING": "此 {{device}} 尚未配置 Square。",
   "error.SQUARE_CONFIGURATION_INVALID": "Square 配置无效。",
   "error.SQUARE_CONFIGURATION_LOAD_FAILED": "无法读取 Square 配置。",
   "error.SQUARE_SANDBOX_AMOUNT_LIMIT_EXCEEDED": "Square 沙盒测试付款不得超过 25.00 澳元。",
-  "error.LINKLY_CONFIGURATION_MISSING": "此 iPad 尚未配置 Linkly。",
+  "error.LINKLY_CONFIGURATION_MISSING": "此 {{device}} 尚未配置 Linkly。",
   "error.LINKLY_CONFIGURATION_INVALID": "Linkly 配置无效。",
   "error.LINKLY_CONFIGURATION_LOAD_FAILED": "无法读取 Linkly 配置。",
   "error.LINKLY_CLOUD_TERMINAL_SELECTION_CONFLICT": "刷卡机选择已变更。请确认当前刷卡机后再重新发起付款。",
@@ -532,12 +533,7 @@ export function paymentText(
   key: PaymentCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = paymentCopy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(paymentCopy[locale][key], locale, values);
 }
 
 export function paymentMethodCopyKey(

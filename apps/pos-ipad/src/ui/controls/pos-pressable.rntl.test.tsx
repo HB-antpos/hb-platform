@@ -3,7 +3,7 @@ import { fireEvent, render } from "@testing-library/react-native";
 import { createRef } from "react";
 import { Text, type View } from "react-native";
 
-import { PosPressable } from "./pos-pressable";
+import { PosPressable, androidKeyboardFocusableDefault } from "./pos-pressable";
 
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 
@@ -163,4 +163,19 @@ test("长按发出指定音且后续 press 不重复短按音", async () => {
   expect(play).toHaveBeenCalledWith("danger");
   expect(onLongPress).toHaveBeenCalledTimes(1);
   expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test("安卓上按钮默认不拿键盘焦点（HID 扫码枪的回车不会点到它），iPad 保持系统默认", () => {
+  // 防回归：安卓把扫码枪当实体键盘，可聚焦的按钮会被扫码末尾的回车「按下」。
+  expect(androidKeyboardFocusableDefault("android")).toBe(false);
+  expect(androidKeyboardFocusableDefault("ios")).toBeUndefined();
+});
+
+test("调用方显式传 focusable 时以调用方为准", async () => {
+  const screen = await render(
+    <PosPressable focusable onPress={jest.fn()} testID="focusable">
+      <Text>Focusable</Text>
+    </PosPressable>,
+  );
+  expect(screen.getByTestId("focusable").props.focusable).toBe(true);
 });

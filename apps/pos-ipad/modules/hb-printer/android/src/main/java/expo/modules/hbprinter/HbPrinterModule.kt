@@ -40,7 +40,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val BLE_PREFIX = "ble:"
 private const val SPP_PREFIX = "spp:"
 private const val MAX_REMEMBERED_OPERATION_IDS = 512
-private const val BLE_CHUNK_SIZE = 20
+/**
+ * BLE 分包：先申请大 MTU（与员工 App 安卓标签打印一致取 247），按协商结果「MTU − 3 字节 ATT 头」切包。
+ * 安卓不会像 iOS 那样自动协商：不申请就停在默认 MTU 23，每包只有 20 字节，
+ * 小票几 KB 要分几百包、每包等一个连接间隔，打印机收一点打一点，出纸一顿一顿（2026-11-30 Tab S10 FE 实测）。
+ */
+private const val DEFAULT_ATT_MTU = 23
+private const val TARGET_ATT_MTU = 247
+private const val ATT_HEADER_BYTES = 3
+private const val MIN_BLE_CHUNK_BYTES = 20
+private const val MAX_BLE_CHUNK_BYTES = 512
+/** 部分打印机不回 onMtuChanged：等这么久没回音就按默认 MTU 继续发现服务，不卡住连接。 */
+private const val BLE_MTU_WAIT_MS = 1_500L
 private const val ACL_DISCONNECT_SETTLE_MS = 250L
 private val SPP_UUID: UUID =
   UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -128,6 +139,11 @@ class HbPrinterModule : Module() {
   private var bluetoothGatt: BluetoothGatt? = null
   private var bleWriteCharacteristic: BluetoothGattCharacteristic? = null
   private var bleWriteType: Int? = null
+  /** 当前连接协商出的每包字节数；每次新连接从 20 起步，onMtuChanged 成功后放大。 */
+  private var bleChunkSize = MIN_BLE_CHUNK_BYTES
+  /** MTU 协商与兜底定时器都会触发服务发现，只允许发起一次。 */
+  private var bleServiceDiscoveryRequested = false
+  private var bleMtuWaitTimer: ScheduledFuture<*>? = null
   private var sppSocket: BluetoothSocket? = null
   private var connectingSppSocket: BluetoothSocket? = null
 
@@ -242,10 +258,19 @@ class HbPrinterModule : Module() {
           return@postState
         }
         if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-          if (!gatt.discoverServices()) {
-            failConnect(
-              "PRINTER_SERVICE_DISCOVERY_FAILED",
-              "无法启动 BLE 服务发现。",
+          // 申请高速连接参数：默认连接间隔约 30–50ms，带回执写入每个间隔才走一包；HIGH 约 7.5–15ms。
+          runCatching { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+          bleChunkSize = MIN_BLE_CHUNK_BYTES
+          bleServiceDiscoveryRequested = false
+          // 先争取大 MTU 减少分包；部分打印机不回 onMtuChanged，到时限后直接发现服务。
+          if (!gatt.requestMtu(TARGET_ATT_MTU)) {
+            requestBleServiceDiscovery(gatt)
+          } else {
+            bleMtuWaitTimer?.cancel(false)
+            bleMtuWaitTimer = scheduler.schedule(
+              { postState { requestBleServiceDiscovery(gatt) } },
+              BLE_MTU_WAIT_MS,
+              TimeUnit.MILLISECONDS,
             )
           }
           return@postState
@@ -267,6 +292,16 @@ class HbPrinterModule : Module() {
             emitStatus("disconnected")
           }
         }
+      }
+    }
+
+    override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+      postState {
+        if (bluetoothGatt !== gatt) return@postState
+        if (status == BluetoothGatt.GATT_SUCCESS && mtu > DEFAULT_ATT_MTU) {
+          bleChunkSize = (mtu - ATT_HEADER_BYTES).coerceIn(MIN_BLE_CHUNK_BYTES, MAX_BLE_CHUNK_BYTES)
+        }
+        requestBleServiceDiscovery(gatt)
       }
     }
 
@@ -896,11 +931,30 @@ class HbPrinterModule : Module() {
     emitStatus(reason)
   }
 
+  /** MTU 协商结束（成功、失败或兜底超时）后发起服务发现；同一连接只发起一次。只在状态线程调用。 */
+  @SuppressLint("MissingPermission")
+  private fun requestBleServiceDiscovery(gatt: BluetoothGatt) {
+    if (bluetoothGatt !== gatt || connectPromise == null || bleServiceDiscoveryRequested) return
+    bleServiceDiscoveryRequested = true
+    bleMtuWaitTimer?.cancel(false)
+    bleMtuWaitTimer = null
+    if (!gatt.discoverServices()) {
+      failConnect(
+        "PRINTER_SERVICE_DISCOVERY_FAILED",
+        "无法启动 BLE 服务发现。",
+      )
+    }
+  }
+
   private fun clearConnectedTransport() {
     val gatt = bluetoothGatt
     bluetoothGatt = null
     bleWriteCharacteristic = null
     bleWriteType = null
+    bleMtuWaitTimer?.cancel(false)
+    bleMtuWaitTimer = null
+    bleServiceDiscoveryRequested = false
+    bleChunkSize = MIN_BLE_CHUNK_BYTES
     runCatching { gatt?.disconnect() }
     runCatching { gatt?.close() }
     runCatching { sppSocket?.close() }
@@ -1000,7 +1054,7 @@ class HbPrinterModule : Module() {
   private fun startBleWrite(data: ByteArray) {
     pendingBleChunks.clear()
     data.asList()
-      .chunked(BLE_CHUNK_SIZE)
+      .chunked(bleChunkSize)
       .mapTo(pendingBleChunks) { chunk -> chunk.toByteArray() }
     sendNextBleChunk()
   }
@@ -1039,21 +1093,8 @@ class HbPrinterModule : Module() {
       return
     }
 
-    if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
-      while (pendingBleChunks.isNotEmpty() && pendingOperation != null) {
-        val chunk = pendingBleChunks.removeFirst()
-        if (!enqueueGattWrite(gatt, characteristic, chunk, writeType)) {
-          finishPendingOperation(
-            state = "unknown",
-            message = "BLE 无响应写入未被系统完整接受，无法确认结果。",
-          )
-          return
-        }
-      }
-      if (pendingOperation != null) sendNextBleChunk()
-      return
-    }
-
+    // 无响应写入同样逐包发送、等 onCharacteristicWrite 再发下一包：安卓同一时刻只允许一个未完成的
+    // GATT 写，连续调用 writeCharacteristic 会返回 busy，原先的循环会在半张小票处失败。
     val chunk = pendingBleChunks.removeFirst()
     if (!enqueueGattWrite(gatt, characteristic, chunk, writeType)) {
       finishPendingOperation(
