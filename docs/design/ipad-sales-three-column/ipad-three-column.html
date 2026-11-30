@@ -125,6 +125,7 @@ body{font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;color:var(
 .tg{display:flex;align-items:center;gap:7px;flex-shrink:0;font-size:13px;font-weight:900;color:var(--muted);white-space:nowrap}
 .sw{width:44px;height:26px;border-radius:13px;background:var(--border);position:relative}
 .sw::after{content:"";position:absolute;left:2px;top:2px;width:22px;height:22px;border-radius:11px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.qrows{display:flex;flex-direction:column;gap:7px}
 .qrow{display:flex;gap:6px;height:var(--quick)}
 .qk{flex:1;min-width:0;background:#fff;border:1.5px solid var(--border);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 2px;overflow:hidden}
 .qk b{font-size:17px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -236,13 +237,17 @@ body.compact .fk .hn{display:none}
       </div>
       <div class="qsec">
         <div class="qh"><span class="tt"><span data-t="quickTitle"></span><b data-t="quickScope"></b></span><span class="tg"><span class="sw"></span><span data-t="wholeOrder"></span></span></div>
-        <div class="qrow" id="quickRow">
-          <div class="qk"><b data-t="none"></b></div>
-          <div class="qk"><b>10%</b><small class="fit" data-min="0.7">−AU$0.15</small></div>
-          <div class="qk"><b>20%</b><small class="fit" data-min="0.7">−AU$0.30</small></div>
-          <div class="qk"><b>30%</b><small class="fit" data-min="0.7">−AU$0.45</small></div>
-          <div class="qk"><b>40%</b><small class="fit" data-min="0.7">−AU$0.60</small></div>
-          <div class="qk"><b>50%</b><small class="fit" data-min="0.7">−AU$0.75</small></div>
+        <div id="quickRow" class="qrows">
+          <div class="qrow">
+            <div class="qk"><b data-t="none"></b></div>
+            <div class="qk"><b>10%</b><small class="fit" data-min="0.7">−AU$0.15</small></div>
+            <div class="qk"><b>20%</b><small class="fit" data-min="0.7">−AU$0.30</small></div>
+          </div>
+          <div class="qrow">
+            <div class="qk"><b>30%</b><small class="fit" data-min="0.7">−AU$0.45</small></div>
+            <div class="qk"><b>40%</b><small class="fit" data-min="0.7">−AU$0.60</small></div>
+            <div class="qk"><b>50%</b><small class="fit" data-min="0.7">−AU$0.75</small></div>
+          </div>
         </div>
       </div>
     </div>
@@ -415,13 +420,13 @@ function drawNotes(m){
   var notes = cfg.tier==='compact' ? [
     '<h3>'+cfg.name+' · 紧凑三栏'+(lang==='en'?'（英文界面）':'')+'</h3>',
     '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
-    '<p>键盘列收窄到 340：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'，动作列 104 不变，快捷折扣 6 键一行。</p>',
+    '<p>键盘列收窄到 340：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'，动作列 104 不变；快捷折扣 3 个一行共两行，键盘让出一行高度。</p>',
     '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'：图标方块 38→34，「钱箱」「更多」的灰色小字隐藏，考勤缩略码 46→36。</p>',
     '<p>购物车隐藏缩略图，商品名宽 '+m.nameW+'（现在 iPad 两栏约 209）；小计 / 折扣叠两行；支付键 236 宽，金额另起一行。</p>'
   ] : [
     '<h3>'+cfg.name+' · 中等三栏</h3>',
     '<p>三栏 = 购物车 '+m.cols.cart+' ｜ 键盘 '+m.cols.mid+' ｜ 功能键 '+m.cols.rail+'；安卓是 688 ｜ 404 ｜ 300。</p>',
-    '<p>13 寸用大屏档（搜索 56 / 输入 64 / 快捷折扣 56）：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'。</p>',
+    '<p>13 寸用大屏档（搜索 56 / 输入 64 / 快捷折扣 56）：数字键 '+m.keypad.digitW+'×'+m.keypad.rowH+'；快捷折扣两行。</p>',
     '<p>功能键 2 列 '+m.tile.w+'×'+m.tile.h+'，图标 38、文字 15 与安卓一致。</p>',
     '<p>购物车保留缩略图，商品名宽 '+m.nameW+'；小计 / 折扣仍横排；支付键 300→260，金额另起一行。</p>'
   ];

@@ -1724,6 +1724,12 @@ export function SalesScreen({
     </View>
   ) : null;
 
+  // 快捷折扣键的分行：三栏（iPad / 安卓平板）3 个一行共两行；两栏一行 6 个。
+  const quickDiscountRows: readonly (readonly (typeof QUICK_DISCOUNTS)[number][])[] =
+    threeColumn
+      ? [QUICK_DISCOUNTS.slice(0, 3), QUICK_DISCOUNTS.slice(3)]
+      : [QUICK_DISCOUNTS];
+
   // 「跳转支付」按钮文字：iPad 三栏按钮变窄，金额另起一行（读屏仍读「跳转支付 · 金额」）。
   const checkoutActionLabel = t(
     zeroTotalSale ? "summary.completeZeroTotal" : "summary.goToPayment",
@@ -2413,34 +2419,43 @@ export function SalesScreen({
                 </Text>
               </View>
             </View>
-            <View
-              style={[styles.quickDiscountRow, { height: paneSizes.quickKey }]}
-            >
-              {QUICK_DISCOUNTS.map((basisPoints) => (
-                <QuickDiscountKey
-                  disabled={quickDiscountDisabled}
-                  key={basisPoints}
-                  label={
-                    basisPoints === 0
-                      ? t("quickDiscount.none")
-                      : `${basisPoints / 100}%`
-                  }
-                  onPress={() => applyQuickDiscount(basisPoints)}
-                  preview={
-                    basisPoints === 0 || quickDiscountBaseCents <= 0
-                      ? null
-                      : `−${formatAud(
-                          Math.round(
-                            (quickDiscountBaseCents * basisPoints) / 10_000,
-                          ),
-                          locale,
-                        )}`
-                  }
-                  selected={activeQuickDiscount === basisPoints}
-                  testID={`sales-discount-${basisPoints}`}
-                />
-              ))}
-            </View>
+            {/*
+              三栏时中栏只有 340～404 宽，6 个键排一行每个只剩约 52～62，真机上「10%」会被截成「10…」：
+              改成 3 个一行、共两行；多出的一行高度由上面的键盘（flex: 1）让出，键盘各行随之变矮。
+              两栏（iPad mini / 10.2 寸）仍是一行 6 个。
+            */}
+            {quickDiscountRows.map((row, rowIndex) => (
+              <View
+                key={rowIndex}
+                style={[styles.quickDiscountRow, { height: paneSizes.quickKey }]}
+                testID={`sales-quick-discount-row-${rowIndex + 1}`}
+              >
+                {row.map((basisPoints) => (
+                  <QuickDiscountKey
+                    disabled={quickDiscountDisabled}
+                    key={basisPoints}
+                    label={
+                      basisPoints === 0
+                        ? t("quickDiscount.none")
+                        : `${basisPoints / 100}%`
+                    }
+                    onPress={() => applyQuickDiscount(basisPoints)}
+                    preview={
+                      basisPoints === 0 || quickDiscountBaseCents <= 0
+                        ? null
+                        : `−${formatAud(
+                            Math.round(
+                              (quickDiscountBaseCents * basisPoints) / 10_000,
+                            ),
+                            locale,
+                          )}`
+                    }
+                    selected={activeQuickDiscount === basisPoints}
+                    testID={`sales-discount-${basisPoints}`}
+                  />
+                ))}
+              </View>
+            ))}
           </View>
         </View>
         {functionRailElement}
