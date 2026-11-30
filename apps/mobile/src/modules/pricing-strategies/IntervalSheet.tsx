@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Button, SegmentedButtons, Text } from "react-native-paper";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
@@ -24,7 +25,8 @@ import {
   type Result,
   type Rule,
 } from "./pricing-intervals";
-import { CommitNumberField, PRICING_COLORS } from "./shared";
+import { createFieldFlushRegistry } from "./field-flush";
+import { CommitNumberField, FieldFlushContext, PRICING_COLORS } from "./shared";
 
 /**
  * 单个区间的编辑面板（底部弹出）：上下限、定价方式、固定成率或曲线两端成率、形状与弧度、交界联动。
@@ -57,9 +59,19 @@ export function IntervalSheet({
   onClose: () => void;
 }) {
   const { t } = useAppTranslation("pricingStrategies");
+  // 每个面板实例一张登记表（hook 必须在下面的提前 return 之前调用）。
+  const [flushRegistry] = useState(createFieldFlushRegistry);
   const n = rules.length;
   const r = rules[index];
   if (!visible || !r) return null;
+  /**
+   * 「完成」、右上角关闭、点遮罩、安卓返回都走这里：先把还没失焦的输入提交上去再关。
+   * iOS 小数键盘没有「完成」键，键盘开着时直接点底部「完成」不会触发失焦，不先提交就会丢掉刚输入的值。
+   * 提交校验不通过时面板保持打开，顶部显示原因，输入框已还原为原值，再点一次即可关闭。
+   */
+  const finish = () => {
+    if (flushRegistry.flushAll()) onClose();
+  };
   const first = index === 0;
   const last = index === n - 1;
   const fixed = isFixed(r);
@@ -128,10 +140,11 @@ export function IntervalSheet({
   const percent = Math.round(bendPercent(r));
 
   return (
+    <FieldFlushContext.Provider value={flushRegistry}>
     <BusinessSheet
       visible
       title={t("interval.title", { n: index + 1, range })}
-      onDismiss={onClose}
+      onDismiss={finish}
       footer={
         <View style={styles.footer}>
           {!readOnly ? (
@@ -139,7 +152,7 @@ export function IntervalSheet({
               {t("actions.removeInterval")}
             </Button>
           ) : null}
-          <Button mode="contained" style={[styles.footerButton, styles.done]} onPress={onClose}>
+          <Button mode="contained" style={[styles.footerButton, styles.done]} onPress={finish}>
             {t("actions.done")}
           </Button>
         </View>
@@ -248,6 +261,7 @@ export function IntervalSheet({
         </>
       )}
     </BusinessSheet>
+    </FieldFlushContext.Provider>
   );
 }
 
