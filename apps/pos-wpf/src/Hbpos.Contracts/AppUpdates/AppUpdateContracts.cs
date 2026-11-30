@@ -106,6 +106,20 @@ public sealed record PosIpadOtaUpdateResponse(
     string? ReleaseMessage);
 
 /// <summary>
+/// 安卓平板（同一个 HB POS 大屏收银 App 的安卓构建）OTA 投放决策。
+/// 与 iPad OTA 合同字段互斥：这里只有 androidUpdateId，没有 iosUpdateId，
+/// 防止一端误装另一平台的更新包。
+/// </summary>
+public sealed record PosIpadAndroidOtaUpdateResponse(
+    string State,
+    string PolicyVersion,
+    string? Channel,
+    string? RuntimeVersion,
+    string? AndroidUpdateId,
+    string? UpdateGroupId,
+    string? ReleaseMessage);
+
+/// <summary>
 /// 独立手持 POS 原生更新合同；Android APK 与 iOS 商店身份使用互斥字段。
 /// </summary>
 public sealed record PosHandheldNativeUpdateResponse(

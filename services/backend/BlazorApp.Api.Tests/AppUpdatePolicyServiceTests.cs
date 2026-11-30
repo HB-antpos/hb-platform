@@ -790,7 +790,8 @@ public sealed class AppUpdatePolicyServiceTests : IDisposable
             .Setup(service =>
                 service.SetRolloutAsync(
                     It.IsAny<PosIpadOtaRolloutRequest>(),
-                    It.IsAny<string>()
+                    It.IsAny<string>(),
+                    It.IsAny<string?>()
                 )
             )
             .ReturnsAsync(otaError);

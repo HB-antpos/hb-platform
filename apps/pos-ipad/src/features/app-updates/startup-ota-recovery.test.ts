@@ -19,7 +19,7 @@ import {
 
 const RELEASE_CHANNEL = "pos-ipad-production-store-1013";
 
-const fixPolicy: PosIpadOtaUpdatePolicy = Object.freeze({
+const fixPolicy: Extract<PosIpadOtaUpdatePolicy, { iosUpdateId: string }> = Object.freeze({
   state: "optional",
   policyVersion: "11",
   channel: RELEASE_CHANNEL,

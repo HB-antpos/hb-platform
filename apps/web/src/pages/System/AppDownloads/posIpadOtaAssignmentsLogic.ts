@@ -3,9 +3,38 @@ import type {
   PosIpadOtaAssignmentCreateRequest,
   PosIpadOtaAssignmentTargetType,
   PosIpadOtaAssignmentUpdateRequest,
+  PosIpadOtaPlatform,
   PosIpadOtaRelease,
 } from '../../../types/appUpdatePolicy'
 import { isAppUpdatePolicyVersionConflict } from './appUpdatePolicyLogic'
+
+/* ---------------------------------------------------------------------------------------------
+ * 平台维度：iPad（ios）与安卓平板（android）共用这套 OTA 管理，数据按平台隔离。
+ * ------------------------------------------------------------------------------------------- */
+
+export const POS_IPAD_OTA_PLATFORMS: readonly PosIpadOtaPlatform[] = ['ios', 'android']
+
+/** 发布对应平台的 EAS update ID：iPad 取 iosUpdateId，安卓平板取 androidUpdateId。 */
+export function resolvePosIpadOtaUpdateId(release: PosIpadOtaRelease): string | null {
+  return release.platform === 'android' ? release.androidUpdateId : release.iosUpdateId
+}
+
+/** 发布下拉 / 确认弹窗里的一行描述：channel · runtime · update ID 前 8 位。 */
+export function formatPosIpadOtaReleaseLabel(release: PosIpadOtaRelease) {
+  const updateId = resolvePosIpadOtaUpdateId(release)
+  return `${release.channel} · ${release.runtimeVersion} · ${updateId ? updateId.slice(0, 8) : '--'}`
+}
+
+/**
+ * 只保留属于当前平台的行（发布 / 覆盖）。后端已按 platform 过滤，这里是第二道保险：
+ * 旧版主 API 不认 platform 时会返回 iPad 数据（无 platform 字段、归一化为 ios），不能出现在安卓页签里。
+ */
+export function keepPosIpadOtaPlatformRows<T extends { platform: PosIpadOtaPlatform }>(
+  rows: readonly T[],
+  platform: PosIpadOtaPlatform,
+) {
+  return rows.filter((row) => row.platform === platform)
+}
 
 /** 带 toISOString 的最小日期形态，dayjs 实例直接满足，逻辑层不依赖 dayjs。 */
 export interface IsoDateLike {
@@ -186,6 +215,8 @@ export type PosIpadOtaAssignmentErrorKind =
   | 'message-too-long'
   | 'note-too-long'
   | 'target-invalid'
+  | 'platform-mismatch'
+  | 'platform-invalid'
   | 'unknown'
 
 const ERROR_CODE_KINDS: Record<string, PosIpadOtaAssignmentErrorKind> = {
@@ -203,6 +234,24 @@ const ERROR_CODE_KINDS: Record<string, PosIpadOtaAssignmentErrorKind> = {
   TARGET_DEVICES_REQUIRED: 'target-invalid',
   TARGET_DEVICES_INVALID: 'target-invalid',
   TARGET_SCOPE_INVALID: 'target-invalid',
+  // 平台维度：所选发布与覆盖 / 基线不是同一平台，或 platform 参数非法。
+  OTA_RELEASE_PLATFORM_MISMATCH: 'platform-mismatch',
+  OTA_PLATFORM_INVALID: 'platform-invalid',
+}
+
+/**
+ * 基线保存失败时的平台类错误提示键；不是平台类错误返回 null，由调用方走原有通用提示。
+ * 覆盖面板与基线面板共用同一套文案。
+ */
+export function resolvePosIpadOtaPlatformErrorMessageKey(error: unknown): string | null {
+  const code = readPosIpadOtaAssignmentErrorCode(error)
+  if (code === 'OTA_RELEASE_PLATFORM_MISMATCH') {
+    return 'system.appDownloads.posOta.error.releasePlatformMismatch'
+  }
+  if (code === 'OTA_PLATFORM_INVALID') {
+    return 'system.appDownloads.posOta.error.platformInvalid'
+  }
+  return null
 }
 
 function readErrorCode(payload: unknown): string | null {

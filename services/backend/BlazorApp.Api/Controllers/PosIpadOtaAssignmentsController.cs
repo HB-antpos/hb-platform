@@ -7,8 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers;
 
 /// <summary>
-/// iPad OTA 覆盖层（分店 / 设备）管理接口。基线 rollout 仍走 /api/pos-ipad/ota-rollout，
-/// 这里的覆盖优先级高于基线：设备 → 分店 → 基线。
+/// iPad / 安卓平板 OTA 覆盖层（分店 / 设备）管理接口。基线 rollout 仍走 /api/pos-ipad/ota-rollout，
+/// 这里的覆盖优先级高于基线：设备 → 分店 → 基线。覆盖的平台由所选发布决定，列表与设备选项按 platform 过滤。
 /// </summary>
 [ApiController]
 [Route("api/pos-ipad/ota-assignments")]
@@ -18,9 +18,9 @@ public sealed class PosIpadOtaAssignmentsController(IPosIpadOtaPolicyService ser
 {
     [HttpGet]
     [Authorize(Policy = Permissions.System.ViewAppDownloads)]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get([FromQuery] string? platform = null)
     {
-        return Ok(await service.GetAssignmentsAsync());
+        return Ok(await service.GetAssignmentsAsync(platform));
     }
 
     [HttpGet("target-options/devices")]
@@ -29,10 +29,11 @@ public sealed class PosIpadOtaAssignmentsController(IPosIpadOtaPolicyService ser
         [FromQuery] string? storeGuid = null,
         [FromQuery] string? keyword = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 20
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? platform = null
     )
     {
-        return Ok(await service.GetTargetDeviceOptionsAsync(storeGuid, keyword, page, pageSize));
+        return Ok(await service.GetTargetDeviceOptionsAsync(storeGuid, keyword, page, pageSize, platform));
     }
 
     [HttpPost]

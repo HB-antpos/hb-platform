@@ -505,3 +505,82 @@ test("channel 记录存储：读写往返，损坏或缺字段按没有记录处
     assert.equal(store.read(), null, raw);
   }
 });
+
+test("安卓平板：按 androidUpdateId 核验 manifest，下载后同样保留 channel 覆盖并记下 versionCode", async () => {
+  const androidPolicy = Object.freeze({
+    state: "optional" as const,
+    policyVersion: "12",
+    channel: "pos-ipad-release-android-20261201-abc1234",
+    runtimeVersion: policy.runtimeVersion,
+    androidUpdateId: "523e4567-e89b-42d3-a456-426614174000",
+    updateGroupId: "623e4567-e89b-42d3-a456-426614174000",
+    releaseMessage: null,
+  });
+  const manifest = Object.freeze({
+    id: androidPolicy.androidUpdateId,
+    runtimeVersion: androidPolicy.runtimeVersion,
+  });
+  const trace: string[] = [];
+  const binding = memoryBinding();
+  const port = createPort(
+    {
+      setUpdateRequestHeadersOverride(headers) {
+        trace.push(
+          headers ? `override:${headers["expo-channel-name"]}` : "override:clear",
+        );
+      },
+      async checkForUpdateAsync() {
+        trace.push("check");
+        return { isAvailable: true, manifest };
+      },
+      async fetchUpdateAsync() {
+        trace.push("fetch");
+        return { isNew: true, manifest };
+      },
+    },
+    { channelBinding: binding.store, nativeBuild: "84", platform: "android" },
+  );
+
+  const result = await port.apply(androidPolicy);
+
+  assert.deepEqual(result, { state: "downloaded", reason: null });
+  assert.deepEqual(trace, [
+    "override:clear",
+    `override:${androidPolicy.channel}`,
+    "check",
+    "fetch",
+  ]);
+  assert.deepEqual(binding.current(), {
+    channel: androidPolicy.channel,
+    nativeBuild: "84",
+  });
+
+  // manifest 是别的 update（例如 iOS 那条）→ 拒绝，不报成功。
+  const mismatched = createPort(
+    {
+      setUpdateRequestHeadersOverride() {},
+      async checkForUpdateAsync() {
+        return {
+          isAvailable: true,
+          manifest: { id: policy.iosUpdateId, runtimeVersion: policy.runtimeVersion },
+        };
+      },
+      async fetchUpdateAsync() {
+        throw new Error("must not fetch a mismatched update");
+      },
+    },
+    { platform: "android" },
+  );
+  assert.deepEqual(await mismatched.apply(androidPolicy), {
+    state: "rejected",
+    reason: "update-id-mismatch",
+  });
+});
+
+test("安卓平板端口拒绝 iPad 形状的策略（反之亦然），不会切 channel 去下载", async () => {
+  const trace: string[] = [];
+  const androidPort = createPort(tracingUpdates(trace), { platform: "android" });
+  trace.length = 0;
+  await assert.rejects(() => androidPort.apply(policy), /does not match this device/i);
+  assert.deepEqual(trace, []);
+});

@@ -162,8 +162,20 @@ public sealed class PosIpadOtaRelease : BaseEntity
     [SugarColumn(Length = 120, IsNullable = false)]
     public string UpdateGroupId { get; set; } = string.Empty;
 
-    [SugarColumn(Length = 120, IsNullable = false)]
-    public string IosUpdateId { get; set; } = string.Empty;
+    /// <summary>
+    /// 发布平台：ios（iPad）或 android（安卓平板）。一条发布只属于一个平台，
+    /// 迁移 20261130.001 之前的存量行由列默认值回填为 ios。
+    /// </summary>
+    [SugarColumn(Length = 16, IsNullable = false)]
+    public string Platform { get; set; } = "ios";
+
+    /// <summary>iOS 发布的 EAS update ID；安卓发布为 null。</summary>
+    [SugarColumn(Length = 120, IsNullable = true)]
+    public string? IosUpdateId { get; set; }
+
+    /// <summary>安卓发布的 EAS update ID；iOS 发布为 null。</summary>
+    [SugarColumn(Length = 120, IsNullable = true)]
+    public string? AndroidUpdateId { get; set; }
 
     [SugarColumn(Length = 120, IsNullable = false)]
     public string Channel { get; set; } = string.Empty;
@@ -188,7 +200,7 @@ public sealed class PosIpadOtaRelease : BaseEntity
 }
 
 /// <summary>
-/// iPad OTA 投放策略。历史行保留，生产环境最多一个 Enabled 行。
+/// iPad / 安卓平板 OTA 全局基线。历史行保留，生产环境每个平台最多一个 Enabled 行。
 /// </summary>
 [SugarTable("PosIpadOtaRollout")]
 public sealed class PosIpadOtaRollout : BaseEntity
@@ -198,6 +210,10 @@ public sealed class PosIpadOtaRollout : BaseEntity
 
     [SugarColumn(Length = 32, IsNullable = false)]
     public string Environment { get; set; } = "production";
+
+    /// <summary>基线所属平台（ios / android）；每个平台各自最多一条启用的基线。</summary>
+    [SugarColumn(Length = 16, IsNullable = false)]
+    public string Platform { get; set; } = "ios";
 
     [SugarColumn(IsNullable = false)]
     public Guid ReleaseId { get; set; }
@@ -243,6 +259,10 @@ public sealed class PosIpadOtaAssignment : BaseEntity
 
     [SugarColumn(Length = 32, IsNullable = false)]
     public string Environment { get; set; } = "production";
+
+    /// <summary>覆盖所属平台（ios / android），恒等于所指发布的平台；同一分店两个平台可各有一条启用覆盖。</summary>
+    [SugarColumn(Length = 16, IsNullable = false)]
+    public string Platform { get; set; } = "ios";
 
     /// <summary>目标类型：store 或 device，决定 StoreGuid / DeviceRegistrationId 二选一。</summary>
     [SugarColumn(Length = 16, IsNullable = false)]

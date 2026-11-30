@@ -4,9 +4,10 @@ import type {
 } from "./expo-ota-update-port";
 import type { OtaUpdateRefreshResult } from "./ota-update-coordinator";
 
-import type {
-  PosIpadOtaUpdatePolicy,
-  PosIpadOtaUpdatePolicyStorePort,
+import {
+  otaPolicyUpdateId,
+  type PosIpadOtaUpdatePolicy,
+  type PosIpadOtaUpdatePolicyStorePort,
 } from "@/core/contracts/ota-app-updates";
 
 type AvailableOtaPolicy = Extract<
@@ -222,7 +223,7 @@ function sameTarget(
     left.policyVersion === right.policyVersion &&
     left.channel === right.channel &&
     left.runtimeVersion === right.runtimeVersion &&
-    left.iosUpdateId === right.iosUpdateId &&
+    otaPolicyUpdateId(left) === otaPolicyUpdateId(right) &&
     left.updateGroupId === right.updateGroupId
   );
 }

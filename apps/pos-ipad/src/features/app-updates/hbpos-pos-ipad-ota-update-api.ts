@@ -5,6 +5,7 @@ import {
 } from "@/core/api/hbpos-api";
 import {
   normalizePosIpadOtaUpdatePolicy,
+  type OtaUpdatePlatform,
   type PosIpadOtaUpdatePolicy,
 } from "@/core/contracts/ota-app-updates";
 
@@ -26,14 +27,26 @@ type OtaUpdateQuery = Readonly<{
   currentUpdateGroupId: string | undefined;
 }>;
 
+/** 各平台的 OTA 策略端点：iPad 沿用原路由，安卓平板单独一个路由（服务端按设备认证里的系统放行）。 */
+export const POS_IPAD_OTA_POLICY_URLS: Readonly<
+  Record<OtaUpdatePlatform, string>
+> = Object.freeze({
+  ios: "/api/v1/app-updates/pos-ipad/ota",
+  android: "/api/v1/app-updates/pos-ipad/android-ota",
+});
+
 /**
  * OTA 端点暂以窄手写 DTO 接入；它只读取标准 ApiResponse<T>.data，
  * 不扩张已有原生版本 GET 的 OpenAPI 六字段合同。
+ * 响应必须是本机平台的形状（iPad 要 iosUpdateId、安卓平板要 androidUpdateId），否则当作非法策略。
  */
 export class HbposPosIpadOtaUpdateApi
   implements PosIpadOtaUpdatePolicyRemotePort
 {
-  public constructor(private readonly transport: HbposTransport) {}
+  public constructor(
+    private readonly transport: HbposTransport,
+    private readonly platform: OtaUpdatePlatform = "ios",
+  ) {}
 
   public async getPolicy(
     metadata: PosIpadOtaUpdateClientMetadata,
@@ -42,11 +55,12 @@ export class HbposPosIpadOtaUpdateApi
       HbposEnvelope<PosIpadOtaUpdatePolicy>
     >({
       method: "GET",
-      url: "/api/v1/app-updates/pos-ipad/ota",
+      url: POS_IPAD_OTA_POLICY_URLS[this.platform],
       params: normalizeMetadata(metadata),
     });
     return normalizePosIpadOtaUpdatePolicy(
       unwrapHbposEnvelope(response.data),
+      this.platform,
     );
   }
 }

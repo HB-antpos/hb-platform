@@ -66,10 +66,38 @@ export const appUpdateChineseCopy: Record<
   "error.restartFailed": "重启失败，请从屏幕底部上滑关闭 HB POS 后重新打开。",
 };
 
+/**
+ * 安卓平板关闭 App 的手势与 iPad 不同（最近任务键 / 底部上滑停住，再把 App 划掉），
+ * 只覆盖「手动重开」相关的两句；其余文案两端一致。
+ */
+const appUpdateAndroidEnglishOverrides: Readonly<
+  Partial<Record<AppUpdateCopyKey, string>>
+> = {
+  "restartPending.body":
+    "Open Recent apps (tap the Recents button, or swipe up from the bottom and hold), swipe HB POS away, then open it again. The update takes effect on the next launch and all data on this terminal is kept.",
+  "error.restartFailed":
+    "Restart failed. Close HB POS from Recent apps, then open it again.",
+};
+
+const appUpdateAndroidChineseOverrides: Readonly<
+  Partial<Record<AppUpdateCopyKey, string>>
+> = {
+  "restartPending.body":
+    "打开最近任务（点导航栏的最近任务键，或从屏幕底部上滑并停住），划掉 HB POS 后重新打开，更新会在下次启动时生效，本机数据全部保留。",
+  "error.restartFailed": "重启失败，请在最近任务里划掉 HB POS 后重新打开。",
+};
+
 export function resolveAppUpdateCopy(
   language?: string,
+  platform: "ios" | "android" = "ios",
 ): Readonly<Record<AppUpdateCopyKey, string>> {
-  return language?.toLowerCase().startsWith("zh")
-    ? appUpdateChineseCopy
-    : appUpdateEnglishCopy;
+  const chinese = language?.toLowerCase().startsWith("zh") === true;
+  const base = chinese ? appUpdateChineseCopy : appUpdateEnglishCopy;
+  if (platform !== "android") return base;
+  return Object.freeze({
+    ...base,
+    ...(chinese
+      ? appUpdateAndroidChineseOverrides
+      : appUpdateAndroidEnglishOverrides),
+  });
 }

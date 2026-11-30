@@ -127,6 +127,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendancePayCashOverrideMigrationId = "20261120.001-attendance-pay-cash-override";
     internal const string AttendanceOvertimeThresholdMigrationId = "20261120.002-attendance-overtime-threshold";
     internal const string AttendanceNoShowApprovalMigrationId = "20261125.001-attendance-no-show-approval";
+    internal const string PosIpadOtaPlatformMigrationId = "20261130.001-pos-ipad-ota-platform";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -548,6 +549,11 @@ internal sealed class SchemaMigrationCoordinator
             AttendanceNoShowApprovalMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAttendanceNoShowApprovalAsync(cancellationToken)
+        ),
+        new(
+            PosIpadOtaPlatformMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPosIpadOtaPlatformAsync(cancellationToken)
         ),
     ];
 

@@ -340,6 +340,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAttendanceNoShowApprovalAsync(CancellationToken cancellationToken);
 
+    Task ApplyPosIpadOtaPlatformAsync(CancellationToken cancellationToken);
+
+    Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2174,6 +2178,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceNoShowApprovalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPosIpadOtaPlatformAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaPlatformSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列、CHECK 与按平台拆开的唯一索引都通过后协调器才登记账本。
+        await VerifyPosIpadOtaPlatformAsync(cancellationToken);
+    }
+
+    public async Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaPlatformSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

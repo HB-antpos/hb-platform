@@ -14,9 +14,10 @@ public sealed class PosIpadOtaReleasesController(IPosIpadOtaPolicyService servic
 {
     [HttpGet]
     [Authorize(Policy = Permissions.System.ViewAppDownloads)]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get([FromQuery] string? platform = null)
     {
-        return Ok(await service.GetReleasesAsync());
+        // platform：ios（iPad，缺省）/ android（安卓平板）。
+        return Ok(await service.GetReleasesAsync(platform));
     }
 
     [HttpPost("preflight")]

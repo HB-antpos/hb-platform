@@ -236,10 +236,44 @@ public sealed class PosIpadNativeDecisionRequest
     public string? Build { get; set; }
 }
 
+/// <summary>
+/// HB POS 大屏收银（同一个 hb-pos-ipad 项目）OTA 的平台维度：ios = iPad，android = 安卓平板。
+/// EAS Update 按平台分别产出更新，所以发布、基线、覆盖都按平台隔离。
+/// </summary>
+public static class PosIpadOtaPlatforms
+{
+    public const string Ios = "ios";
+    public const string Android = "android";
+
+    /// <summary>
+    /// 缺省（null / 空白）按 ios 处理，兼容平台维度上线前的调用方（旧发布脚本、旧后台页面）；
+    /// 其他值只认 ios / android（忽略大小写），其余一律无效。
+    /// </summary>
+    public static bool TryNormalize(string? value, out string platform)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            platform = Ios;
+            return true;
+        }
+
+        platform = trimmed.ToLowerInvariant();
+        return platform is Ios or Android;
+    }
+}
+
 public sealed class PosIpadOtaReleaseCreateRequest
 {
+    /// <summary>ios / android；缺省 ios。</summary>
+    public string? Platform { get; set; }
     public string UpdateGroupId { get; set; } = string.Empty;
-    public string IosUpdateId { get; set; } = string.Empty;
+
+    /// <summary>iOS 发布必填，安卓发布必须为空。</summary>
+    public string? IosUpdateId { get; set; }
+
+    /// <summary>安卓发布必填，iOS 发布必须为空。</summary>
+    public string? AndroidUpdateId { get; set; }
     public string Channel { get; set; } = string.Empty;
     public string RuntimeVersion { get; set; } = string.Empty;
     public string? GitCommitHash { get; set; }
@@ -264,8 +298,10 @@ public sealed class PosIpadOtaReleaseDto
 {
     public Guid Id { get; set; }
     public string Environment { get; set; } = string.Empty;
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public string UpdateGroupId { get; set; } = string.Empty;
-    public string IosUpdateId { get; set; } = string.Empty;
+    public string? IosUpdateId { get; set; }
+    public string? AndroidUpdateId { get; set; }
     public string Channel { get; set; } = string.Empty;
     public string RuntimeVersion { get; set; } = string.Empty;
     public string? GitCommitHash { get; set; }
@@ -291,6 +327,7 @@ public sealed class PosIpadOtaRolloutRequest
 public sealed class PosIpadOtaRolloutDto
 {
     public Guid? Id { get; set; }
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public bool Enabled { get; set; }
     public long PolicyVersion { get; set; }
     public Guid? ReleaseId { get; set; }
@@ -346,6 +383,7 @@ public sealed class PosIpadOtaAssignmentRequest
 public sealed class PosIpadOtaAssignmentDto
 {
     public Guid Id { get; set; }
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public string TargetType { get; set; } = PosIpadOtaAssignmentTargetTypes.Store;
     public string? StoreGuid { get; set; }
     public string? StoreCode { get; set; }
@@ -392,6 +430,31 @@ public sealed class PosIpadOtaDecisionDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? IosUpdateId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? UpdateGroupId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? ReleaseMessage { get; set; }
+}
+
+/// <summary>
+/// 安卓平板 OTA 决策。字段与 <see cref="PosIpadOtaDecisionDto"/> 一一对应，只是用 androidUpdateId 代替 iosUpdateId；
+/// 单独成类是为了让 iPad 的七字段合同保持原样（POS API 与 App 都按字段集严格校验）。
+/// </summary>
+public sealed class PosIpadAndroidOtaDecisionDto
+{
+    public string State { get; set; } = AppUpdateStates.None;
+    public string PolicyVersion { get; set; } = AppUpdateStates.None;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? Channel { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? RuntimeVersion { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? AndroidUpdateId { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? UpdateGroupId { get; set; }

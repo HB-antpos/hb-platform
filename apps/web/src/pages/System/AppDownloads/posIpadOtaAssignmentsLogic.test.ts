@@ -1,5 +1,6 @@
 import type {
   PosIpadOtaAssignment,
+  PosIpadOtaPlatform,
   PosIpadOtaRelease,
 } from '../../../types/appUpdatePolicy'
 import {
@@ -9,9 +10,14 @@ import {
   buildUpdatePosIpadOtaAssignmentRequest,
   classifyPosIpadOtaAssignmentError,
   filterAssignableReleases,
+  formatPosIpadOtaReleaseLabel,
   isExpiresAtValid,
+  keepPosIpadOtaPlatformRows,
   parseUtcTimestamp,
+  POS_IPAD_OTA_PLATFORMS,
   readPosIpadOtaAssignmentErrorCode,
+  resolvePosIpadOtaPlatformErrorMessageKey,
+  resolvePosIpadOtaUpdateId,
   shouldReloadAfterAssignmentError,
   sortPosIpadOtaAssignments,
 } from './posIpadOtaAssignmentsLogic'
@@ -30,12 +36,20 @@ function assertDeepEqual(actual: unknown, expected: unknown, message: string) {
   }
 }
 
-function release(id: string, runtimeVersion: string, publishedAtUtc: string): PosIpadOtaRelease {
+function release(
+  id: string,
+  runtimeVersion: string,
+  publishedAtUtc: string,
+  platform: PosIpadOtaPlatform = 'ios',
+): PosIpadOtaRelease {
   return {
     id,
     environment: 'production',
+    platform,
     updateGroupId: '',
-    iosUpdateId: id,
+    // 两个 update ID 互斥：只有本平台那一个有值。
+    iosUpdateId: platform === 'ios' ? id : null,
+    androidUpdateId: platform === 'android' ? id : null,
     channel: 'pos-ipad-production',
     runtimeVersion,
     gitCommitHash: null,
@@ -51,6 +65,7 @@ function release(id: string, runtimeVersion: string, publishedAtUtc: string): Po
 function assignment(overrides: Partial<PosIpadOtaAssignment>): PosIpadOtaAssignment {
   return {
     id: 'a1',
+    platform: 'ios',
     targetType: 'store',
     storeGuid: 'store-1',
     storeCode: '001',
@@ -274,5 +289,86 @@ assertEqual(shouldReloadAfterAssignmentError('version-conflict'), true, '冲突�
 assertEqual(shouldReloadAfterAssignmentError('target-exists'), true, '目标重复后必须重新拉取')
 assertEqual(shouldReloadAfterAssignmentError('not-found'), true, '已删除后必须重新拉取')
 assertEqual(shouldReloadAfterAssignmentError('unknown'), false, '未知错误不自动刷新')
+
+// ---- 平台维度：iPad（ios）/ 安卓平板（android）----
+assertDeepEqual([...POS_IPAD_OTA_PLATFORMS], ['ios', 'android'], '平台切换顺序：iPad 在前、安卓平板在后')
+
+// update ID 按平台取对应字段
+const iosRelease = release('ios-update-11111111', '1.0.15', '2026-11-30T00:00:00Z', 'ios')
+const androidRelease = release('and-update-22222222', '1.0.14', '2026-11-30T01:00:00Z', 'android')
+assertEqual(resolvePosIpadOtaUpdateId(iosRelease), 'ios-update-11111111', 'iPad 发布取 iosUpdateId')
+assertEqual(resolvePosIpadOtaUpdateId(androidRelease), 'and-update-22222222', '安卓发布取 androidUpdateId')
+assertEqual(
+  resolvePosIpadOtaUpdateId({ ...androidRelease, iosUpdateId: 'should-not-show' }),
+  'and-update-22222222',
+  '安卓发布即使误带 iosUpdateId 也只显示 androidUpdateId',
+)
+assertEqual(
+  formatPosIpadOtaReleaseLabel(androidRelease),
+  'pos-ipad-production · 1.0.14 · and-upda',
+  '安卓发布的下拉标签显示 Android update ID 前 8 位',
+)
+assertEqual(
+  formatPosIpadOtaReleaseLabel(iosRelease),
+  'pos-ipad-production · 1.0.15 · ios-upda',
+  'iPad 发布的下拉标签显示 iOS update ID 前 8 位',
+)
+assertEqual(
+  formatPosIpadOtaReleaseLabel({ ...androidRelease, androidUpdateId: null }),
+  'pos-ipad-production · 1.0.14 · --',
+  '缺 update ID 时显示 --，不能崩溃',
+)
+
+// 平台切换后列表只保留当前平台（发布 / 覆盖共用）
+const mixedReleases = [iosRelease, androidRelease, release('ios-2', '1.0.15', '2026-11-29T00:00:00Z')]
+assertDeepEqual(
+  keepPosIpadOtaPlatformRows(mixedReleases, 'android').map((item) => item.id),
+  ['and-update-22222222'],
+  '安卓平板只看安卓发布',
+)
+assertDeepEqual(
+  keepPosIpadOtaPlatformRows(mixedReleases, 'ios').map((item) => item.id),
+  ['ios-update-11111111', 'ios-2'],
+  'iPad 只看 iPad 发布',
+)
+assertDeepEqual(
+  sortPosIpadOtaAssignments(keepPosIpadOtaPlatformRows([
+    assignment({ id: 'ios-store', platform: 'ios' }),
+    assignment({ id: 'and-store', platform: 'android', storeCode: '003' }),
+    assignment({ id: 'and-device', platform: 'android', targetType: 'device', deviceNumber: 'TAB_01' }),
+  ], 'android')).map((item) => item.id),
+  ['and-device', 'and-store'],
+  '安卓平板覆盖列表不混入 iPad 覆盖，且仍按设备在前排序',
+)
+assertDeepEqual(
+  filterAssignableReleases(keepPosIpadOtaPlatformRows(mixedReleases, 'android'), '1.0.14').map((item) => item.id),
+  ['and-update-22222222'],
+  '覆盖可选发布：先按平台、再按基线 runtime 过滤',
+)
+
+// 平台类错误码
+const platformMismatch = Object.assign(new Error('OTA_RELEASE_PLATFORM_MISMATCH: 发布平台不一致'), { status: 200 })
+assertEqual(classifyPosIpadOtaAssignmentError(platformMismatch), 'platform-mismatch', '发布与覆盖平台不一致')
+const platformInvalid = Object.assign(new Error('x'), {
+  status: 400,
+  payload: { success: false, errorCode: 'OTA_PLATFORM_INVALID' },
+})
+assertEqual(classifyPosIpadOtaAssignmentError(platformInvalid), 'platform-invalid', '平台参数非法')
+assertEqual(shouldReloadAfterAssignmentError('platform-mismatch'), false, '平台不一致不自动重拉覆盖列表')
+assertEqual(
+  resolvePosIpadOtaPlatformErrorMessageKey(platformMismatch),
+  'system.appDownloads.posOta.error.releasePlatformMismatch',
+  '基线保存遇到发布平台不一致给出专门提示',
+)
+assertEqual(
+  resolvePosIpadOtaPlatformErrorMessageKey(platformInvalid),
+  'system.appDownloads.posOta.error.platformInvalid',
+  '基线保存遇到平台非法给出专门提示',
+)
+assertEqual(
+  resolvePosIpadOtaPlatformErrorMessageKey(businessFailure),
+  null,
+  '非平台类错误交回调用方走通用提示',
+)
 
 console.log('posIpadOtaAssignmentsLogic.test.ts: ok')

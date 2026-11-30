@@ -73,9 +73,13 @@ public interface IMobileAndroidNativeUpdatePolicyService
     Task<MobileAndroidNativeUpdateDecisionDto> GetDecisionAsync(string? build);
 }
 
+/// <summary>
+/// HB POS 大屏收银 OTA（iPad 与安卓平板共用一套表，按 platform 隔离）。
+/// 管理接口的 platform 取 ios / android，缺省（null）按 ios 处理，兼容平台维度上线前的调用方。
+/// </summary>
 public interface IPosIpadOtaPolicyService
 {
-    Task<ApiResponse<List<PosIpadOtaReleaseDto>>> GetReleasesAsync();
+    Task<ApiResponse<List<PosIpadOtaReleaseDto>>> GetReleasesAsync(string? platform);
 
     Task<ApiResponse<PosIpadOtaChannelPreflightDto>> PreflightReleaseChannelAsync(
         PosIpadOtaChannelPreflightRequest request
@@ -86,16 +90,21 @@ public interface IPosIpadOtaPolicyService
         string currentUser
     );
 
-    Task<ApiResponse<PosIpadOtaRolloutDto>> GetRolloutAsync();
+    Task<ApiResponse<PosIpadOtaRolloutDto>> GetRolloutAsync(string? platform);
 
     Task<ApiResponse<PosIpadOtaRolloutDto>> SetRolloutAsync(
         PosIpadOtaRolloutRequest request,
-        string currentUser
+        string currentUser,
+        string? platform
     );
 
+    /// <summary>iPad 决策：响应保持原七字段（iosUpdateId）。</summary>
     Task<PosIpadOtaDecisionDto> GetDecisionAsync(PosIpadOtaDecisionRequest request);
 
-    Task<ApiResponse<List<PosIpadOtaAssignmentDto>>> GetAssignmentsAsync();
+    /// <summary>安卓平板决策：只看 android 平台的覆盖、基线与发布，响应用 androidUpdateId。</summary>
+    Task<PosIpadAndroidOtaDecisionDto> GetAndroidDecisionAsync(PosIpadOtaDecisionRequest request);
+
+    Task<ApiResponse<List<PosIpadOtaAssignmentDto>>> GetAssignmentsAsync(string? platform);
 
     Task<ApiResponse<PosIpadOtaAssignmentDto>> CreateAssignmentAsync(
         PosIpadOtaAssignmentRequest request,
@@ -118,7 +127,8 @@ public interface IPosIpadOtaPolicyService
         string? storeGuid,
         string? keyword,
         int page,
-        int pageSize
+        int pageSize,
+        string? platform
     );
 }
 

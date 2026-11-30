@@ -7,18 +7,32 @@ using SqlSugar;
 namespace BlazorApp.Api.Services;
 
 /// <summary>
-/// iPad OTA 覆盖层（分店 / 设备）：在全局基线 rollout 之上，把某个分店或某台 iPad 单独指到另一个已登记的 OTA 版本。
-/// 决策顺序见 <see cref="GetDecisionAsync"/>；这里负责覆盖的增删改查、设备选项与设备身份解析。
+/// iPad / 安卓平板 OTA 覆盖层（分店 / 设备）：在全局基线 rollout 之上，把某个分店或某台设备单独指到另一个已登记的 OTA 版本。
+/// 覆盖的平台恒等于所指发布的平台；决策顺序见 <see cref="GetDecisionAsync"/>；这里负责覆盖的增删改查、设备选项与设备身份解析。
 /// </summary>
 public sealed partial class PosIpadOtaPolicyService
 {
     private const string AssignmentLockResource = "app-update-policy:ota-assignment:" + ProductionEnvironment;
     private const int MaxAssignmentRows = 500;
 
-    public async Task<ApiResponse<List<PosIpadOtaAssignmentDto>>> GetAssignmentsAsync()
+    public async Task<ApiResponse<List<PosIpadOtaAssignmentDto>>> GetAssignmentsAsync(
+        string? platform = null
+    )
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(platform, out var normalizedPlatform))
+        {
+            return ApiResponse<List<PosIpadOtaAssignmentDto>>.Error(
+                PlatformInvalidMessage,
+                PlatformInvalidCode
+            );
+        }
+
         var rows = await db.Queryable<PosIpadOtaAssignment>()
-            .Where(item => item.Environment == ProductionEnvironment && !item.IsDeleted)
+            .Where(item =>
+                item.Environment == ProductionEnvironment
+                && item.Platform == normalizedPlatform
+                && !item.IsDeleted
+            )
             .OrderByDescending(item => item.PolicyVersion)
             .Take(MaxAssignmentRows)
             .ToListAsync();
@@ -58,6 +72,8 @@ public sealed partial class PosIpadOtaPolicyService
             {
                 Id = Guid.NewGuid(),
                 Environment = ProductionEnvironment,
+                // 覆盖平台跟着发布走：设备目标已在校验里核对过设备系统与发布平台一致。
+                Platform = input.Release!.Platform,
                 TargetType = input.TargetType,
                 StoreGuid = input.StoreGuid,
                 DeviceRegistrationId = input.DeviceRegistrationId,
@@ -142,6 +158,16 @@ public sealed partial class PosIpadOtaPolicyService
                 return;
             }
 
+            // 目标不可变，平台也就不可变：iPad 覆盖不能改指到安卓发布，反之亦然。
+            if (input.Release!.Platform != row.Platform)
+            {
+                failure = AssignmentError(
+                    ReleasePlatformMismatchCode,
+                    ReleasePlatformMismatchMessage
+                );
+                return;
+            }
+
             // 重新启用一条已停用的覆盖时，目标上不能已经有另一条启用的。
             if (request.Enabled && !row.Enabled)
             {
@@ -150,6 +176,7 @@ public sealed partial class PosIpadOtaPolicyService
                         .AnyAsync(item =>
                             item.Id != row.Id
                             && item.Environment == ProductionEnvironment
+                            && item.Platform == row.Platform
                             && item.Enabled
                             && !item.IsDeleted
                             && item.TargetType == PosIpadOtaAssignmentTargetTypes.Store
@@ -273,9 +300,19 @@ public sealed partial class PosIpadOtaPolicyService
         string? storeGuid,
         string? keyword,
         int page,
-        int pageSize
+        int pageSize,
+        string? platform = null
     )
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(platform, out var normalizedPlatform))
+        {
+            return ApiResponse<PagedResult<PosIpadOtaTargetDeviceOptionDto>>.Error(
+                PlatformInvalidMessage,
+                PlatformInvalidCode
+            );
+        }
+
+        var deviceSystem = DeviceSystemFor(normalizedPlatform);
         var normalizedPage = Math.Max(page, 1);
         var normalizedPageSize = Math.Clamp(pageSize, 1, 100);
         if (posmDb is null)
@@ -310,7 +347,7 @@ public sealed partial class PosIpadOtaPolicyService
             storeCode = store.StoreCode;
         }
 
-        // 每个硬件只取最新一条注册记录，且只列启用的 iPadOS POS。
+        // 每个硬件只取最新一条注册记录，且只列本平台（iPadOS / AndroidTablet）启用的 POS。
         var query = posmDb.Queryable<POSM_设备注册信息表>()
             .Where(device =>
                 device.设备硬件识别码.Trim() != string.Empty
@@ -321,7 +358,7 @@ public sealed partial class PosIpadOtaPolicyService
                     .Any()
                 && device.设备状态 == (int)DeviceStatus.启用
                 && device.设备类型 == "POS"
-                && device.设备系统 == DeviceRegistrationDeviceSystems.IpadOs
+                && device.设备系统 == deviceSystem
             );
         if (storeCode is not null)
         {
@@ -373,13 +410,14 @@ public sealed partial class PosIpadOtaPolicyService
     }
 
     /// <summary>
-    /// 把设备认证身份还原成「这台 iPad 在 POSM 里的所有注册 ID」。
-    /// 先校验最新注册记录与请求一致（设备编号、启用、iPadOS、分店），任何一项不符都不启用设备层；
+    /// 把设备认证身份还原成「这台设备在 POSM 里的所有注册 ID」。
+    /// 先校验最新注册记录与请求一致（设备编号、启用、本平台设备系统、分店），任何一项不符都不启用设备层；
     /// 再取同硬件同分店的全部注册 ID，让重新激活后的旧设备覆盖继续有效，而换店后不再命中。
     /// </summary>
     private async Task<List<int>> ResolveDeviceRegistrationIdsAsync(
         PosIpadOtaDecisionRequest request,
-        Store store
+        Store store,
+        string platform
     )
     {
         var deviceCode = NormalizeOptional(request.DeviceCode);
@@ -397,7 +435,7 @@ public sealed partial class PosIpadOtaPolicyService
             latest is null
             || !string.Equals(latest.系统设备编号, deviceCode, StringComparison.OrdinalIgnoreCase)
             || latest.设备状态 != (int)DeviceStatus.启用
-            || !string.Equals(latest.设备系统, DeviceRegistrationDeviceSystems.IpadOs, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(latest.设备系统, DeviceSystemFor(platform), StringComparison.OrdinalIgnoreCase)
             || !string.Equals(
                 NormalizeOptional(latest.分店代码),
                 store.StoreCode,
@@ -526,14 +564,20 @@ public sealed partial class PosIpadOtaPolicyService
             var deviceId = request.DeviceRegistrationId.Value;
             var device = await posmDb.Queryable<POSM_设备注册信息表>()
                 .FirstAsync(item => item.ID == deviceId);
+            // 设备系统必须与所选发布的平台一致：iPad 发布只能钉 iPad，安卓发布只能钉安卓平板。
             if (
                 device is null
                 || device.设备状态 != (int)DeviceStatus.启用
-                || !string.Equals(device.设备系统, DeviceRegistrationDeviceSystems.IpadOs, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(device.设备系统, DeviceSystemFor(release.Platform), StringComparison.OrdinalIgnoreCase)
             )
             {
                 return AssignmentInput.Fail(
-                    AssignmentError("TARGET_DEVICES_INVALID", "目标设备必须是已启用的 iPad 设备")
+                    AssignmentError(
+                        "TARGET_DEVICES_INVALID",
+                        release.Platform == PosIpadOtaPlatforms.Android
+                            ? "目标设备必须是已启用的安卓平板"
+                            : "目标设备必须是已启用的 iPad 设备"
+                    )
                 );
             }
 
@@ -549,11 +593,15 @@ public sealed partial class PosIpadOtaPolicyService
         );
     }
 
-    private Task<bool> HasEnabledAssignmentAsync(AssignmentInput input) =>
-        input.TargetType == PosIpadOtaAssignmentTargetTypes.Store
+    private Task<bool> HasEnabledAssignmentAsync(AssignmentInput input)
+    {
+        // 分店目标按平台判重（同店 iPad 与安卓平板可各有一条）；设备目标天然只属于一个平台。
+        var platform = input.Release!.Platform;
+        return input.TargetType == PosIpadOtaAssignmentTargetTypes.Store
             ? db.Queryable<PosIpadOtaAssignment>()
                 .AnyAsync(item =>
                     item.Environment == ProductionEnvironment
+                    && item.Platform == platform
                     && item.Enabled
                     && !item.IsDeleted
                     && item.TargetType == PosIpadOtaAssignmentTargetTypes.Store
@@ -567,6 +615,7 @@ public sealed partial class PosIpadOtaPolicyService
                     && item.TargetType == PosIpadOtaAssignmentTargetTypes.Device
                     && item.DeviceRegistrationId == input.DeviceRegistrationId
                 );
+    }
 
     /// <summary>覆盖行的 PolicyVersion 在环境内单调递增（含已删除行，避免版本号回退被客户端缓存误判）。</summary>
     private async Task<long> NextAssignmentPolicyVersionAsync()
@@ -634,6 +683,7 @@ public sealed partial class PosIpadOtaPolicyService
             return new PosIpadOtaAssignmentDto
             {
                 Id = row.Id,
+                Platform = row.Platform,
                 TargetType = row.TargetType,
                 StoreGuid = row.StoreGuid,
                 StoreCode = store?.StoreCode ?? device?.分店代码,
