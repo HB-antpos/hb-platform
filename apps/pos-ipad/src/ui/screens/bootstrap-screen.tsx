@@ -5,6 +5,10 @@ import { useTranslation } from "react-i18next";
 import { Alert, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import {
+  CURRENT_DEVICE_SYSTEM,
+  DEVICE_SYSTEM_ANDROID_TABLET,
+} from "@/core/contracts/security";
+import {
   loadExpoBootstrapServerDiagnostics,
   type BootstrapServerDiagnostics,
 } from "@/core/runtime/expo-bootstrap-server-diagnostics";
@@ -23,6 +27,15 @@ import {
   usePosThemeVersion,
   type PosPalette,
 } from "@/ui/theme";
+
+/**
+ * 启动页底部的平台说明：同一个 App 也跑在安卓平板上，那里不能写「iPadOS 17+」。
+ * iPad 仍取原来的 bootstrap.footer（文字不变）；安卓平板取 footerAndroidTablet（minSdk 29 = Android 10+）。
+ */
+const BOOTSTRAP_FOOTER_KEY =
+  CURRENT_DEVICE_SYSTEM === DEVICE_SYSTEM_ANDROID_TABLET
+    ? "bootstrap.footerAndroidTablet"
+    : "bootstrap.footer";
 
 /**
  * 状态卡的四种样子：
@@ -266,7 +279,7 @@ export function BootstrapScreen({
     pendingActivationError ??
     (startupFailed
       ? bootstrapErrorSummary(runtime.error, t)
-      : t("bootstrap.footer"));
+      : t(BOOTSTRAP_FOOTER_KEY));
   const statusIsError = startupFailed || pendingActivationError !== null;
 
   return (
