@@ -218,7 +218,6 @@
       "confirmPush": "Send",
       "backToList": "Back to List",
       "saveContainer": "Save Container",
-      "editContainer": "Edit Container",
       "batchTranslate": "Batch Translate",
       "batchEditEnglishName": "Batch Edit English Name",
       "clearEnglishNames": "Clear English Names",
@@ -240,15 +239,12 @@
       "clearFilters": "Clear",
       "applyColumnFilter": "Apply",
       "resetColumnFilter": "Reset",
-      "clearColumnFilters": "Clear Column Filters",
       "exportOptions": "Export Options",
       "exportFormat": "Export Format",
       "exportExcel": "Export Excel",
       "exportPdf": "Export PDF",
       "exportAllExcelWithImages": "Export All (with Images)",
       "resetColumns": "Reset Columns",
-      "selectExportColumns": "Select Export Columns",
-      "exportSelectedColumns": "Export Selected Columns",
       "selectAllExportColumns": "Select All",
       "resetDefaultExportColumns": "Reset Default",
       "backfillLastPrices": "Backfill Last Prices",
@@ -368,18 +364,13 @@
       "cancelled": "Cancelled"
     },
     "stats": {
-      "currentPageContainers": "Containers on Page",
-      "currentPagePieces": "Pieces on Page",
-      "currentPageAmount": "Amount on Page",
-      "currentPageVolume": "Volume on Page"
+      "currentPageAmount": "Amount on Page"
     },
     "validation": {
       "enterContainerNumber": "Enter container number",
       "selectLoadingDate": "Select loading date"
     },
     "placeholders": {
-      "searchItemNumber": "Search by item number",
-      "filterContainerNumber": "Filter container number",
       "selectStatus": "Select status",
       "filterItemNumber": "Filter item number",
       "filterBarcode": "Filter barcode",
@@ -392,8 +383,6 @@
       "maxValue": "Max"
     },
     "modals": {
-      "syncTitle": "Sync Containers from HQ",
-      "syncContent": "Incrementally sync recent container headers and details into the local database. Continue?",
       "pushTitle": "Send to HBSales",
       "pushContent": "Send the selected {{count}} containers to HBSales?",
       "deleteDetailsTitle": "Delete Container Details",
@@ -409,8 +398,6 @@
       "batchActionContent": "Run this batch action for {{count}} details?",
       "batchActionAllHint": "No products are selected. Confirming will run this for all details matching the current filters.",
       "batchEditEnglishNameTitle": "Batch Edit English Name",
-      "clearEnglishNamesTitle": "Clear English Names",
-      "clearEnglishNamesContent": "Clear English names for products linked to the current {{count}} target details? This affects the same products anywhere else they are shown.",
       "submitContainerTitle": "Submit Container",
       "submitContainerContent": "Submit all {{total}} details in the current container? This will create {{created}} new products and update prices for {{updated}} existing products.",
       "submitContainerScopeHint": "Scope is all undeleted details in the current container, regardless of current filters or selections. On success, the container status will be marked completed.",
@@ -470,14 +457,9 @@
       "productsDeactivated": "Deactivated {{count}} products",
       "missingContainerNumberForHqTranslation": "The current container is missing a container number, so HQ data cannot be translated.",
       "noNamesToTranslate": "No product names to translate",
-      "namesTranslated": "Translated {{count}} product names",
       "namesTranslatedPending": "Generated {{count}} English names. Click Save Details to submit them.",
-      "invalidTranslatedNamesSkipped": "{{count}} translation results still contain Chinese and were skipped",
       "enterEnglishName": "Enter an English name",
       "enterValidEnglishName": "Enter an English name without Chinese characters",
-      "englishNamesUpdated": "Updated {{count}} English names",
-      "englishNamesUpdateFailed": "Failed to batch edit English names",
-      "englishNamesCleared": "Cleared {{count}} English names",
       "englishNamesPending": "Added {{count}} English-name changes. Click Save Details to submit them.",
       "englishNamesClearPending": "Added {{count}} English-name clears. Click Save Details to submit them.",
       "englishNameContainsChinese": "English names cannot contain Chinese characters",
@@ -502,7 +484,6 @@
       "detailNotFound": "The container detail no longer exists.",
       "detailSaveContextMissing": "The container detail save context is no longer available.",
       "productNameRequired": "Product name cannot be empty.",
-      "detailPricesSaved": "Saved prices for {{count}} details",
       "noPendingDetails": "No pending detail changes to save",
       "detailsSaved": "Saved {{count}} details",
       "detailFieldsNotSaved": "{{count}} details have fields that were not saved: {{reasons}}",
@@ -526,7 +507,6 @@
       "hqTranslationResultSummary": "{{candidates}} candidates, {{translated}} translated, {{skipped}} skipped, {{failed}} failed",
       "noEligibleNewProducts": "No eligible new products",
       "createProductsMissingRetailPrice": "Enter a retail price greater than 0 before creating new products: {{items}}",
-      "newProductsCreated": "Created {{count}} new products",
       "noExistingProductsToUpdate": "No existing products to update",
       "noPurchasePriceDiff": "No valid product price to update",
       "purchasePricesUpdated": "Updated product prices for {{count}} products",
@@ -570,14 +550,11 @@
       "newCreatedHint": "New in this container; product already created from it"
     },
     "filters": {
-      "allTags": "All Tags",
       "allCategories": "All Categories",
       "uncategorized": "Uncategorized",
-      "missingOemPrice": "Missing RRP",
-      "abnormalImportPrice": "Abnormal Import Price"
+      "missingOemPrice": "Missing RRP"
     },
     "text": {
-      "showingRows": "Showing {{filtered}} / {{total}} rows",
       "loadedRows": "Loaded {{loaded}} / {{total}} rows",
       "autoSavingFields": "Saving {{count}} fields",
       "autoSaveFailedFields": "{{count}} fields not saved",
@@ -586,9 +563,6 @@
       "pageRows": "Page {{loaded}} / {{total}} rows",
       "paginationTotal": "{{total}} rows",
       "visibleRows": "{{count}} visible",
-      "selectedFilters": "Selected Filters",
-      "selectedFirst": "Selected First",
-      "allDisplayed": "All Displayed",
       "hqTranslationSamples": "Translation Samples",
       "warehouseInventoriesCreated": "Warehouse inventories created",
       "warehouseInventoriesUpdated": "Warehouse inventories updated",
