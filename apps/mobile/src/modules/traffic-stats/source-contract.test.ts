@@ -45,8 +45,8 @@ assert.match(apiCore, /"\/react\/v1\/face-match\/traffic\/overview"/);
 assert.match(apiCore, /if \(query\.anchor\) params\.anchor = query\.anchor/);
 assert.match(apiCore, /"Cache-Control": "no-store"/);
 
-// 6) 入口守卫：登录、非审核壳、FaceMatch.Traffic.View；页面进入前先过守卫，再渲染内容。
-assert.match(access, /isAuthenticated && !isReview && hasPermission\(PERMISSIONS\.FaceMatch\.Traffic\.View\)/);
+// 6) 入口守卫：登录、非审核壳、StoreTraffic.View（取代已下线的 FaceMatch.Traffic.View）；页面进入前先过守卫，再渲染内容。
+assert.match(access, /isAuthenticated && !isReview && hasPermission\(PERMISSIONS\.StoreTraffic\.View\)/);
 assert.match(screen, /iosReviewOfflineGuardActive/);
 assert.match(screen, /canViewTrafficStats\(isAuthenticated, hasPermission, review\)/);
 assert.match(screen, /if \(blocked\) return <FaceScreenMessage/);

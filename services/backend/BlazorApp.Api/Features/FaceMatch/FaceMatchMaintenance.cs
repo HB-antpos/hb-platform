@@ -602,7 +602,8 @@ public sealed class FaceMatchMaintenance(
 }
 
 /// <summary>
-/// 命中提示发布：轮询 NotifiedAtUtc IS NULL 的新任务，经通知平台发给该店持有 FaceMatch.Unwelcome.Review 的人。
+/// 命中提示发布：轮询 NotifiedAtUtc IS NULL 的新任务，经通知平台发给该店持有 FaceMatch.Unwelcome.Notify 的人
+/// （2026-11-30 起接收人与复核权限分开：收提醒的人不一定负责复核；迁移已给所有持有 Review 的角色 / 用户补上 Notify）。
 /// 1. 发布在业务事务之外：通知发布器内部自带 UseTranAsync（N1），绝不能放进外层事务；
 /// 2. 每条任务单独 try/catch，失败只记日志（不含内容）、下轮重试，不阻塞其他任务；
 /// 3. DedupeKey = unwelcome-hit:{TaskId}（撤回后同键不可再发，所以这里从不撤回）；
@@ -650,7 +651,7 @@ public sealed class FaceHitNotifier(
                         Type = AppNotificationTypes.FaceUnwelcomeHit,
                         Title = "Possible match alert",
                         Body = $"Possible match (similarity {percent}%). The score is not the probability that this is the same person; a reviewer must check it.",
-                        Audience = NotificationAudience.ForStore(task.StoreCode, Permissions.FaceMatch.Unwelcome.Review),
+                        Audience = NotificationAudience.ForStore(task.StoreCode, Permissions.FaceMatch.Unwelcome.Notify),
                         Priority = AppNotificationPriorities.High,
                         StoreCode = task.StoreCode,
                         Data = new Dictionary<string, string> { ["taskId"] = task.TaskId, ["storeCode"] = task.StoreCode },

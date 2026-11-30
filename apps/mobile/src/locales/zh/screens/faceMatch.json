@@ -17,6 +17,7 @@
   "hub": {
     "title": "人脸比对",
     "tabs": {
+      "hits": "命中",
       "capture": "抓拍",
       "list": "名单",
       "settings": "设置"
@@ -294,8 +295,7 @@
       "all": "全部",
       "staff": "员工",
       "newVisitor": "新访客",
-      "repeatVisitor": "回头客",
-      "blacklist": "不受欢迎"
+      "repeatVisitor": "回头客"
     },
     "range": {
       "today": "今天",
@@ -350,7 +350,9 @@
         "imageGone": "命中抓拍图片已按保留期限删除，不能再复核。",
         "noPermission": "你的账号没有名单复核相关权限。"
       },
-      "hitImage": "命中图"
+      "hitImage": "命中图",
+      "referenceImage": "名单参考照片",
+      "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。"
     },
     "timeline": {
       "created": "命中任务已创建",

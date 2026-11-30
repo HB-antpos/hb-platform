@@ -1,7 +1,7 @@
 {
-  "title": "Foot traffic",
+  "title": "Store traffic",
   "messages": {
-    "notAllowed": "You don't have permission to view foot traffic. The \"view foot traffic\" permission is required.",
+    "notAllowed": "You don't have permission to view foot traffic. The \"View store traffic\" permission is required.",
     "reviewUnavailable": "Foot traffic isn't available in review demo mode."
   },
   "store": {

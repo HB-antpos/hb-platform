@@ -1,5 +1,5 @@
 // 「客流统计」页：门店 + 今天 / 本周 / 本月分段 + 日期步进；数据按周期一次取回（当期 + 对照期）。
-// 入口守卫：未登录 / iOS 审核壳 / 无 FaceMatch.Traffic.View 直接给出说明，不发请求。
+// 入口守卫：未登录 / iOS 审核壳 / 无 StoreTraffic.View 直接给出说明，不发请求。
 // 只展示门店计数（进店人次、估算访客），不含任何生物信息、照片。
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";

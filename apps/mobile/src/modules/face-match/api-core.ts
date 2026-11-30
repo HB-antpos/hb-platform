@@ -26,6 +26,7 @@ import {
   normalizeFaceCameraCapturePage,
   normalizeFaceCameraList,
   normalizeFaceCaptureResultPage,
+  normalizeFaceHitDetail,
   normalizeFaceHitReadAllResult,
   normalizeFaceHitResultPage,
   normalizeFaceHitSummary,
@@ -45,6 +46,7 @@ import type {
   FaceCameraList,
   FaceCaptureResult,
   FaceCaptureResultQuery,
+  FaceHitDetail,
   FaceHitReadAllResult,
   FaceHitResult,
   FaceHitResultQuery,
@@ -163,7 +165,7 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return normalizeFaceMatchConfig(data(await http.get(`${FACE_MATCH_API_BASE}/config`, json({ signal }))));
     },
 
-    // ───────── 门店档案（FaceMatch.Manage） ─────────
+    // ───────── 门店档案（FaceMatch.Settings.Manage，2026-11-30 前是 FaceMatch.Manage） ─────────
     async getProfile(storeCode: string, signal?: AbortSignal): Promise<FaceStoreProfile> {
       return normalizeFaceStoreProfile(data(await http.get(profilePath(storeCode), json({ signal }))));
     },
@@ -252,7 +254,7 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return fetchImageDataUri(`${FACE_MATCH_API_BASE}/results/${captureId}/images/${imageId}`, signal);
     },
 
-    // ───────── 黑名单命中流（FaceCapture.Images.View）：按命中任务查，不依赖留存抓拍 ─────────
+    // ───────── 不受欢迎命中流（hitsView：Images.View / Hits.View / Review / Notify 任一）：按命中任务查，不依赖留存抓拍 ─────────
     /** 列表只含结构化数据（不含图片内容、对象键），可以进 react-query；命中图另用 fetchHitImage 在详情里按需读取。 */
     async listHits(query: FaceHitResultQuery, signal?: AbortSignal): Promise<FaceMatchPage<FaceHitResult>> {
       const response = await http.get(`${FACE_MATCH_API_BASE}/results/hits`, json({ params: buildHitListParams(query), signal }));
@@ -275,6 +277,27 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
     async fetchHitImage(taskId: string, signal?: AbortSignal): Promise<string> {
       if (!IMAGE_PATH_TASK_ID.test(taskId)) failImageTarget();
       return fetchImageDataUri(`${FACE_MATCH_API_BASE}/results/hits/${taskId}/image`, signal);
+    },
+
+    /**
+     * 命中详情补充信息：GET /results/hits/{taskId}/detail（不读图、不写审计）。只取参考照片张数；
+     * 响应里的收件人展示名在归一化时丢弃（App 不显示姓名）。结构化数据，不含图片字节。
+     */
+    async getHitDetail(taskId: string, signal?: AbortSignal): Promise<FaceHitDetail> {
+      if (!IMAGE_PATH_TASK_ID.test(taskId)) failInvalidId();
+      return normalizeFaceHitDetail(data(await http.get(`${FACE_MATCH_API_BASE}/results/hits/${taskId}/detail`, json({ signal }))));
+    },
+
+    /**
+     * 命中的名单参考照片原图：GET /results/hits/{taskId}/reference/{index}（index 从 0 起，张数见 getHitDetail 的 targetPhotoCount）。
+     * 需要 referenceView（Hits.View / Review / Notify 任一），服务端每次读取都写审计。返回 data URI，调用方只放组件 state。
+     * 复核弹框用的 /unwelcome/tasks/{id}/reference/{index} 仍只给 Review，两者不要混用。
+     */
+    async fetchHitReferenceImage(taskId: string, index: number, signal?: AbortSignal): Promise<string> {
+      if (!IMAGE_PATH_TASK_ID.test(taskId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+        failImageTarget();
+      }
+      return fetchImageDataUri(`${FACE_MATCH_API_BASE}/results/hits/${taskId}/reference/${index}`, signal);
     },
 
     /**
