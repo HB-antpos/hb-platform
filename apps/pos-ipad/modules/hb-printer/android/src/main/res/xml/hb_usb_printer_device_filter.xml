@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  HB POS 主 Activity 的 USB_DEVICE_ATTACHED 过滤条件（由 plugins/with-hb-printer.js 挂到清单）。
+  只匹配 USB 打印机类（class 7，芯烨等 ESC/POS 小票机）：插上时系统询问是否用 HB POS 打开，
+  勾选「始终」后此后每次插上或打印机重新开机都自动授予访问权，收银时不再弹授权框。
+  不匹配厂商自定义类（255），否则扩展坞上的网卡等设备插上也会拉起 HB POS。
+-->
+<resources>
+  <usb-device class="7" />
+</resources>

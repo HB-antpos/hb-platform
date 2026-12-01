@@ -685,6 +685,8 @@ export type SettingsStatusCode =
   | "printer-test-failed"
   | "printer-test-passed"
   | "printer-test-unknown"
+  | "printer-usb-not-found"
+  | "printer-usb-permission-denied"
   | "receipt-profile-load-failed"
   | "receipt-profile-loaded"
   | "receipt-profile-not-published"
@@ -2424,8 +2426,8 @@ export class SettingsPresenter {
           normalizedId,
           this.lifetime.signal,
         );
-      } catch {
-        this.patch({ statusCode: "printer-connect-failed" });
+      } catch (error) {
+        this.patch({ statusCode: printerConnectFailureStatus(error) });
         return;
       }
 
@@ -4670,6 +4672,12 @@ function comparePrinterDevices(
   if (left.preferred !== right.preferred) {
     return left.preferred ? -1 : 1;
   }
+  // 已插好的 USB 打印机排在蓝牙设备前面，店员不用在一长串附近蓝牙设备里找。
+  const leftUsb = left.transport === "usb";
+  const rightUsb = right.transport === "usb";
+  if (leftUsb !== rightUsb) {
+    return leftUsb ? -1 : 1;
+  }
   return compareStableText(left.name, right.name) ||
     compareStableText(left.id, right.id);
 }
@@ -4720,6 +4728,24 @@ function printerScanFailureStatus(error: unknown): SettingsStatusCode {
     PRINTER_BLUETOOTH_RESTRICTED: "printer-bluetooth-restricted",
   };
   return bluetoothStatusByCode[code] ?? "printer-scan-failed";
+}
+
+/** USB 打印机连接失败时给出能照着做的提示；其余仍是通用的「连接失败」。 */
+function printerConnectFailureStatus(error: unknown): SettingsStatusCode {
+  const code =
+    error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code.trim()
+      : "";
+  switch (code) {
+    case "PRINTER_USB_NOT_FOUND":
+    case "PRINTER_USB_DETACHED":
+      return "printer-usb-not-found";
+    case "PRINTER_USB_PERMISSION_DENIED":
+    case "PRINTER_USB_PERMISSION_TIMEOUT":
+      return "printer-usb-permission-denied";
+    default:
+      return "printer-connect-failed";
+  }
 }
 
 function linklyPairFailureStatus(error: unknown): SettingsStatusCode {

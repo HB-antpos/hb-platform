@@ -179,7 +179,7 @@ test("Android printer keeps BLE and paired SPP as explicit opaque transports", a
   // API 30 及以下扫描前必须检查定位总开关，否则 BLE 扫描静默返回空列表。
   assert.match(
     source,
-    /private fun startScan[\s\S]*?requireBluetoothReady[\s\S]*?isScanLocationServiceReady\(\)[\s\S]*?PRINTER_BLUETOOTH_LOCATION_OFF[\s\S]*?scanPromise = promise/,
+    /private fun startScan[\s\S]*?checkBluetoothReady\(\)[\s\S]*?isScanLocationServiceReady\(\)[\s\S]*?PRINTER_BLUETOOTH_LOCATION_OFF[\s\S]*?scanPromise = promise/,
   );
   assert.match(
     source,
@@ -228,6 +228,99 @@ test("Android printer drops a ready SPP session when its ACL link or the adapter
   );
   assert.match(source, /OnDestroy[\s\S]*?unregisterLinkStateReceiver\(\)/);
   assert.match(source, /registerReceiver\(linkStateReceiver, filter, Context\.RECEIVER_NOT_EXPORTED\)/);
+});
+
+test("Android printer adds a USB Host transport that works without Bluetooth", async () => {
+  const source = await read(
+    "modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterModule.kt",
+  );
+
+  assert.match(source, /"usb:"/);
+  // 标识用 VID-PID：打印机断电重开后系统设备路径会变，VID/PID 不变。
+  assert.match(source, /USB_ADDRESS_PATTERN = Regex\("\^\[0-9A-F\]\{4\}-\[0-9A-F\]\{4\}\$"\)/);
+  assert.match(source, /"%04X-%04X", device\.vendorId, device\.productId/);
+  // 只认打印机类接口（芯烨等 ESC/POS 小票机）的 bulk OUT 端点；厂商自定义类只作备选。
+  assert.match(source, /UsbConstants\.USB_CLASS_PRINTER/);
+  assert.match(source, /USB_ENDPOINT_XFER_BULK[\s\S]*?USB_DIR_OUT/);
+  // 扫描：先列 USB，蓝牙不可用时仍返回 USB 打印机，而不是整次失败。
+  assert.match(
+    source,
+    /private fun startScan[\s\S]*?attachedUsbPrinters\(\)[\s\S]*?checkBluetoothReady\(\)[\s\S]*?if \(usable\.isNotEmpty\(\)\)[\s\S]*?promise\.resolve/,
+  );
+  // 连接：USB 标识在检查蓝牙之前分流，蓝牙关着也能连。
+  assert.match(
+    source,
+    /private fun startConnect[\s\S]*?TransportKind\.USB\) \{\s*startUsbConnect\(token, timeoutMs, promise\)[\s\S]*?requireBluetoothReady\(promise\)/,
+  );
+  // 授权：Android 14 要求可变 PendingIntent 用显式 Intent；结果以系统 hasPermission 为准。
+  assert.match(source, /manager\.requestPermission\(/);
+  assert.match(source, /setPackage\(context\.packageName\)/);
+  assert.match(source, /PendingIntent\.FLAG_MUTABLE/);
+  assert.match(
+    source,
+    /private fun handleUsbPermissionResult[\s\S]*?manager\.hasPermission\(printer\.device\)[\s\S]*?PRINTER_USB_PERMISSION_DENIED/,
+  );
+  assert.doesNotMatch(source, /EXTRA_PERMISSION_GRANTED/);
+  assert.match(source, /registerReceiver\(usbStateReceiver, filter, Context\.RECEIVER_NOT_EXPORTED\)/);
+  assert.match(source, /OnDestroy[\s\S]*?unregisterUsbReceiver\(\)/);
+  // 打开：独占打印机接口，断开时释放再关闭。
+  assert.match(source, /claimInterface\(printer\.usbInterface, true\)/);
+  assert.match(source, /private fun clearConnectedTransport[\s\S]*?releaseInterface\(claimed\)[\s\S]*?connection\?\.close\(\)/);
+  // 拔出 / 断电：清掉会话，进行中的操作只能记 unknown。
+  assert.match(source, /UsbManager\.ACTION_USB_DEVICE_DETACHED/);
+  assert.match(
+    source,
+    /private fun handleUsbDetached[\s\S]*?usbDeviceName != deviceName[\s\S]*?finishPendingOperation\([\s\S]*?"unknown"[\s\S]*?clearConnectedTransport\(\)[\s\S]*?connectionState = "disconnected"/,
+  );
+  // 写入：16KB 切块 bulkTransfer；全部收下记 completed，任何中断记 unknown 并断开。
+  assert.match(source, /USB_BULK_CHUNK_BYTES = 16 \* 1024/);
+  assert.match(source, /connection\.bulkTransfer\(endpoint, data, offset, length, USB_BULK_TIMEOUT_MS\)/);
+  assert.match(
+    source,
+    /private fun startUsbWrite[\s\S]*?state = "completed"[\s\S]*?state = "unknown"[\s\S]*?clearConnectedTransport\(\)/,
+  );
+  assert.match(source, /TransportKind\.USB -> startUsbWrite\(data, normalizedId\)/);
+  // 蓝牙关着但 USB 可用时，状态不能被 JS 折算成「不可用」。
+  assert.match(source, /val enabled = bluetoothEnabled \|\| usbUsable/);
+});
+
+test("USB receipt printer attach filter rides on the main activity and only matches printer class", async () => {
+  const [manifest, deviceFilter] = await Promise.all([
+    resolveAndroidManifest(),
+    read("modules/hb-printer/android/src/main/res/xml/hb_usb_printer_device_filter.xml"),
+  ]);
+  const usbAttached = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
+  const [application] = manifest.application ?? [];
+  const mainActivity = (application?.activity ?? []).find((activity) =>
+    (activity["intent-filter"] ?? []).some((filter) =>
+      (filter.category ?? []).some(
+        (category) => category?.$?.["android:name"] === "android.intent.category.LAUNCHER",
+      ),
+    ),
+  );
+  assert.ok(mainActivity, "未找到主 Activity");
+  const usbFilters = (mainActivity["intent-filter"] ?? []).filter((filter) =>
+    (filter.action ?? []).some((action) => action?.$?.["android:name"] === usbAttached),
+  );
+  const usbMetaData = (mainActivity["meta-data"] ?? []).filter(
+    (entry) => entry?.$?.["android:name"] === usbAttached,
+  );
+  const usbHostFeatures = (manifest["uses-feature"] ?? []).filter(
+    (entry) => entry?.$?.["android:name"] === "android.hardware.usb.host",
+  );
+
+  assert.equal(usbFilters.length, 1);
+  assert.deepEqual(
+    usbMetaData.map((entry) => entry.$["android:resource"]),
+    ["@xml/hb_usb_printer_device_filter"],
+  );
+  assert.deepEqual(
+    usbHostFeatures.map((entry) => entry.$["android:required"]),
+    ["false"],
+  );
+  assert.match(deviceFilter, /<usb-device class="7" \/>/);
+  // 不能匹配厂商自定义类，否则扩展坞上的网卡插上也会拉起 HB POS。
+  assert.doesNotMatch(deviceFilter, /class="255"/);
 });
 
 test("printer operation ids are exclusive and uncertain writes never switch or replay transports", async () => {

@@ -1372,6 +1372,48 @@ for (const [nativeCode, expectedStatus] of [
   });
 }
 
+test("已插好的 USB 打印机排在蓝牙设备前面，preferred 仍最优先", async () => {
+  const port = new FakeSettingsPort();
+  port.printerDevices = [
+    { id: "ble-a", name: "Alpha", transport: "bluetooth-le", preferred: false },
+    { id: "usb:0FE6-811E", name: "Printer POS-80", transport: "usb", preferred: false },
+    { id: "ble-n160", name: "printer001", transport: "bluetooth-le", preferred: true },
+  ];
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(
+    presenter.getState().printerDevices.map((device) => device.id),
+    ["ble-n160", "usb:0FE6-811E", "ble-a"],
+  );
+  assert.equal(presenter.getState().printerDevices[1]?.transport, "usb");
+});
+
+for (const [nativeCode, expectedStatus] of [
+  ["PRINTER_USB_NOT_FOUND", "printer-usb-not-found"],
+  ["PRINTER_USB_DETACHED", "printer-usb-not-found"],
+  ["PRINTER_USB_PERMISSION_DENIED", "printer-usb-permission-denied"],
+  ["PRINTER_USB_PERMISSION_TIMEOUT", "printer-usb-permission-denied"],
+  ["PRINTER_CONNECT_TIMEOUT", "printer-connect-failed"],
+] as const) {
+  test(`连接打印机失败 ${nativeCode} 显示 ${expectedStatus} 且不保存设置`, async () => {
+    const port = new FakeSettingsPort();
+    port.printerConnectError = Object.assign(new Error(nativeCode), {
+      code: nativeCode,
+    });
+    const presenter = createPresenter(port);
+    await presenter.load();
+
+    await presenter.connectPrinter("usb:0FE6-811E");
+
+    assert.equal(presenter.getState().statusCode, expectedStatus);
+    assert.deepEqual(port.savedPrinters, []);
+    assert.equal(presenter.getState().printer.peripheralId, null);
+  });
+}
+
 test("连接打印机成功后保存当前 draft 与 UUID，并默认打开钱箱", async () => {
   const port = new FakeSettingsPort();
   const presenter = createPresenter(port);
@@ -3681,6 +3723,7 @@ class FakeSettingsPort implements SettingsControlPort {
     status: "not-published",
   };
   public printerScanError: unknown = null;
+  public printerConnectError: unknown = null;
   public cashDrawerTestResult: SettingsCashDrawerTestResult = {
     status: "completed",
     errorCode: null,
@@ -3935,6 +3978,7 @@ class FakeSettingsPort implements SettingsControlPort {
 
   public async connectPrinter(peripheralId: string): Promise<void> {
     this.connectedPrinterIds.push(peripheralId);
+    if (this.printerConnectError) throw this.printerConnectError;
     if (this.failPrinterConnect) {
       throw new Error("printer connect failed");
     }
