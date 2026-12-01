@@ -359,7 +359,7 @@ export function PosStatusStrip({
     bleScanner && bleScannerReconnect && isBleScannerReconnectable(bleScanner)
       ? bleScannerReconnect
       : null;
-  // 未配对且当前页面登记了配对面板（设备注册页）时，「未配对」可点：点一下打开配对面板。
+  // 未配对且当前页面登记了配对面板（设备注册页、订货页）时，「未配对」可点：点一下打开配对面板。
   const blePairing =
     bleScanner && bleScannerOpenPairing && bleScanner.state === "not-paired"
       ? bleScannerOpenPairing

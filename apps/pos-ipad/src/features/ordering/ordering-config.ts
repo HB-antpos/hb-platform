@@ -17,7 +17,10 @@ export const ORDERING_EMBED_MODE = "pos-ipad";
 export const ORDERING_SCAN_EVENT = "hb-pos-app:scan";
 
 /** 闲置多久自动退出（员工在两个网页里没有任何点按 / 输入）。 */
-export const ORDERING_IDLE_TIMEOUT_MS = 15 * 60_000;
+export const ORDERING_IDLE_TIMEOUT_MS = 60 * 60_000;
+
+/** 离自动退出只剩多久时才在顶栏显示倒计时；平时不显示，免得员工以为订货有限时。 */
+export const ORDERING_IDLE_WARNING_MS = 2 * 60_000;
 
 /** 浏览器订货插件的 PKCE 客户端编号；后端 BrowserExtensionSessionGrantService.ClientId。 */
 export const ORDERING_EXTENSION_CLIENT_ID = "hb-supplier-order";

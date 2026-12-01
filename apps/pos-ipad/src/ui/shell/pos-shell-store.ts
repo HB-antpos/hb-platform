@@ -43,7 +43,7 @@ type PosShellState = {
   bleScannerReconnect: (() => void) | null;
   /**
    * 顶栏「未配对」点按打开配对面板的入口；null = 当前页面没有配对面板，「未配对」不可点。
-   * 目前只有设备注册页登记（新设备进不了登录页 / 设置页，只能在注册页配扫码枪）。
+   * 设备注册页（新设备进不了登录页 / 设置页）和订货登录页 / 订货工作台（不用收银员登录）会登记。
    */
   bleScannerOpenPairing: (() => void) | null;
   display: DisplayStatus;

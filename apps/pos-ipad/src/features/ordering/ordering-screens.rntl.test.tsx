@@ -105,6 +105,25 @@ describe("OrderingLoginScreen", () => {
     expect(onSignedIn).toHaveBeenCalledWith(USER);
   });
 
+  it("蓝牙扫码枪按钮：路由给了入口才显示，点了交给路由打开面板", async () => {
+    await renderLogin(jest.fn(async () => USER));
+    expect(screen.queryByTestId("ordering-login-ble-scanner")).toBeNull();
+
+    const onOpenBleScanner = jest.fn();
+    await render(
+      <OrderingLoginScreen
+        language="zh"
+        onBack={jest.fn()}
+        onOpenBleScanner={onOpenBleScanner}
+        onSignedIn={jest.fn()}
+        signIn={jest.fn(async () => USER)}
+      />,
+    );
+    expect(screen.getByText("蓝牙扫码枪")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("ordering-login-ble-scanner"));
+    expect(onOpenBleScanner).toHaveBeenCalledTimes(1);
+  });
+
   it("账号问题显示后端原话；没有订货权限给专门提示", async () => {
     const signIn = jest
       .fn<(credentials: { username: string; password: string }) => Promise<OrderingUser>>()
@@ -129,7 +148,12 @@ describe("OrderingWorkbenchScreen", () => {
   };
 
   async function renderWorkbench(
-    options: Partial<{ fetchImpl: FetchLike; deviceStoreCode: string | null }> = {},
+    options: Partial<{
+      fetchImpl: FetchLike;
+      deviceStoreCode: string | null;
+      now: () => number;
+      onOpenBleScanner: () => void;
+    }> = {},
   ) {
     for (const key of Object.keys(mockWebViews)) delete mockWebViews[key];
     for (const key of Object.keys(mockInjected)) delete mockInjected[key];
@@ -141,6 +165,8 @@ describe("OrderingWorkbenchScreen", () => {
         deviceStoreCode={options.deviceStoreCode ?? null}
         fetchImpl={options.fetchImpl ?? (async () => ({ status: 500, ok: false, json: async () => ({}) }))}
         language="zh"
+        {...(options.now ? { now: options.now } : {})}
+        {...(options.onOpenBleScanner ? { onOpenBleScanner: options.onOpenBleScanner } : {})}
         registerScanHandler={(handler) => {
           scan = handler;
         }}
@@ -186,6 +212,54 @@ describe("OrderingWorkbenchScreen", () => {
     await fireEvent.press(screen.getByTestId("ordering-sign-out"));
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(signOut).toHaveBeenCalledWith("user", expect.anything());
+  });
+
+  it("顶栏扫码枪按钮：路由给了入口才显示，点了交给路由打开配对面板", async () => {
+    await renderWorkbench();
+    expect(screen.queryByTestId("ordering-ble-scanner")).toBeNull();
+
+    const onOpenBleScanner = jest.fn();
+    await renderWorkbench({ onOpenBleScanner });
+    expect(screen.getByText("扫码枪")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("ordering-ble-scanner"));
+    expect(onOpenBleScanner).toHaveBeenCalledTimes(1);
+  });
+
+  it("闲置倒计时平时不显示，最后 2 分钟才出现、点一下继续；闲置满 60 分钟自动退出", async () => {
+    jest.useFakeTimers();
+    try {
+      let clock = 1_000_000;
+      const { signOut } = await renderWorkbench({ now: () => clock });
+      const tick = async () => {
+        await act(async () => {
+          jest.advanceTimersByTime(1000);
+        });
+      };
+
+      // 闲置 57 分 59 秒：离退出还有 2 分 01 秒，不显示。
+      clock += 57 * 60_000 + 59_000;
+      await tick();
+      expect(screen.queryByTestId("ordering-idle")).toBeNull();
+
+      // 再过 1 秒进入最后 2 分钟：出现倒计时。
+      clock += 1_000;
+      await tick();
+      expect(screen.getByText("2:00 后自动退出 · 点此继续")).toBeTruthy();
+
+      // 点一下算一次操作：胶囊立刻收起，计时从头开始。
+      await fireEvent.press(screen.getByTestId("ordering-idle"));
+      expect(screen.queryByTestId("ordering-idle")).toBeNull();
+      clock += 59 * 60_000;
+      await tick();
+      expect(screen.queryByTestId("ordering-idle")).toBeTruthy();
+      expect(signOut).not.toHaveBeenCalled();
+
+      clock += 60_000;
+      await tick();
+      expect(signOut).toHaveBeenCalledWith("idle", expect.anything());
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("切页签时隐藏的仓库订货网页仍留在窗口里（不用 display: none），只是透明且不接收触摸", async () => {

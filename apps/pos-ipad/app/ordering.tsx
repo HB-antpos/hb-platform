@@ -9,6 +9,7 @@ import {
   useOrderingSessionStore,
   type OrderingSignOutReason,
 } from "@/features/ordering";
+import { useOrderingBleScanner } from "@/features/ordering/ordering-ble-scanner";
 import { expoOrderingCrypto } from "@/features/ordering/ordering-crypto";
 import type { OrderingWebBridge } from "@/features/ordering/ordering-web-bridge";
 import { toggleAppLanguage } from "@/i18n";
@@ -21,6 +22,7 @@ import { usePosThemeVersion } from "@/ui/theme";
  * 中文注释：
  * - 没有订货登录就回订货登录页；收银员登录状态不影响这里，反过来也一样。
  * - 已注册设备：订货助手默认用本机绑定的分店（账号能访问时）。
+ * - 蓝牙扫码枪：顶栏「扫码枪」或状态条「未配对」打开配对面板，打开期间本页让出扫码租约。
  * - 退出：先在网页窗口里作废网页会话（那份 Cookie 最新），网页不在时走原生兜底，再回首页。
  */
 export default function OrderingRoute() {
@@ -47,9 +49,12 @@ export default function OrderingRoute() {
     };
   }, [deviceSession]);
 
+  const language = i18n.resolvedLanguage ?? i18n.language;
+  const bleScanner = useOrderingBleScanner(language);
   useRouteBleScan({
     path: "/ordering",
-    enabled: user !== null,
+    // 扫码枪面板打开时让出租约：面板里测试扫码的码不能再被送进网页搜索。
+    enabled: user !== null && !bleScanner.open,
     onScan: (value) => scanHandlerRef.current?.(value),
   });
   const registerScanHandler = useCallback(
@@ -72,14 +77,18 @@ export default function OrderingRoute() {
   if (!user) return <Redirect href={"/ordering-login" as Href} />;
 
   return (
-    <OrderingWorkbenchScreen
-      crypto={expoOrderingCrypto}
-      deviceStoreCode={deviceStoreCode}
-      language={i18n.resolvedLanguage ?? i18n.language}
-      onSwitchLanguage={() => void toggleAppLanguage()}
-      registerScanHandler={registerScanHandler}
-      signOut={signOut}
-      user={user}
-    />
+    <>
+      <OrderingWorkbenchScreen
+        crypto={expoOrderingCrypto}
+        deviceStoreCode={deviceStoreCode}
+        language={language}
+        {...(bleScanner.openPanel ? { onOpenBleScanner: bleScanner.openPanel } : {})}
+        onSwitchLanguage={() => void toggleAppLanguage()}
+        registerScanHandler={registerScanHandler}
+        signOut={signOut}
+        user={user}
+      />
+      {bleScanner.panel}
+    </>
   );
 }
