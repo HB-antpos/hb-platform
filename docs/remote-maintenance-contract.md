@@ -198,6 +198,15 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    REMOTE_MAINTENANCE_AGENT_FILE=<status-agent 实际文件名>
    REMOTE_MAINTENANCE_AGENT_SHA256=<status-agent 实际 SHA-256>
    REMOTE_MAINTENANCE_AGENT_SIZE=<status-agent 实际字节数>
+   # 安卓平板 POS「远程协助」安装包（可选）。不发布安卓包就整组不写；右侧是构建产物 android-artifact.json 的字段。
+   REMOTE_MAINTENANCE_ANDROID_VERSION=<Version>
+   REMOTE_MAINTENANCE_ANDROID_VERSION_CODE=<VersionCode>
+   REMOTE_MAINTENANCE_ANDROID_VERSION_NAME=<VersionName>
+   REMOTE_MAINTENANCE_ANDROID_FILE=<FileName>
+   REMOTE_MAINTENANCE_ANDROID_SHA256=<Sha256>
+   REMOTE_MAINTENANCE_ANDROID_SIZE=<SizeBytes>
+   REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME=<PackageName，必须是 com.hbweb.rustdesk>
+   REMOTE_MAINTENANCE_ANDROID_CERT_SHA256=<SigningCertificateSha256>
 
    # POS API（apps/pos-wpf/docker-compose.hotbargain.yml）
    REMOTE_MAINTENANCE_ENABLED=false
@@ -205,6 +214,8 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    ```
 
    `RemoteMaintenance__IdServer`、`RemoteMaintenance__RelayServer`、`RemoteMaintenance__HeartbeatBaseUrl`、`RemoteMaintenance__ArtifactRootPath` 及默认阈值已由 Compose 明确设置。中心的 `DataProtection__KeysPath=/app/App_Data/DataProtectionKeys` 必须继续挂载原有持久 key ring；POS API 的 `hbpos-api-data-protection-keys` 是独立 ring，不要为了共享 `InterApiKey` 而互换或删除任何 key ring。
+
+   安卓包的 APK 同样放进 `/www/HBWeb/remote-maintenance/artifacts`，文件名与 `REMOTE_MAINTENANCE_ANDROID_FILE` 一致。`android-artifact.json` 里的 `RendezvousServer` 与 `SourceCommit` 不用配置，但要确认 `RendezvousServer` 就是中心下发的 ID 服务器主机（公司版 APK 把它编译进了安装包）。改完 `.env` 只需重建 `hb-api` 容器；清单任何一项不符时只有安卓接口返回 `REMOTE_MAINTENANCE_ANDROID_NOT_READY`，Windows 远程维护不受影响。
 5. **先只读检查，确有缺失才迁移并复验。** 两端仍关闭时，用与 API 完全相同的受保护连接配置先执行只读检查：
 
    ```sh

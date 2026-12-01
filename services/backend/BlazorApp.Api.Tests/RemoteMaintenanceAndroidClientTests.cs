@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using BlazorApp.Api.Controllers;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Services;
@@ -257,6 +258,88 @@ public sealed class RemoteMaintenanceAndroidClientTests : IDisposable
         Assert.True(file.EnableRangeProcessing);
         Assert.Equal("rustdesk-android.apk", file.FileDownloadName);
         Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public void Compose_安卓安装包变量全部不填时配置照常可读_只有安卓未就绪()
+    {
+        // 服务器 .env 里一项都没写：绑定不能抛异常（否则整个远程维护配置读不出来），Windows 清单照常。
+        var options = BindComposeRemoteMaintenance(new Dictionary<string, string>());
+
+        var service = CreateService(options.AndroidRustdeskArtifact);
+        var manifest = service.GetManifest();
+
+        Assert.True(manifest.Success, manifest.Code);
+        Assert.Null(manifest.Data!.RustdeskAndroid);
+        Assert.Equal("REMOTE_MAINTENANCE_ANDROID_NOT_READY", service.GetArtifactFile("rustdesk-android").Code);
+    }
+
+    [Fact]
+    public void Compose_按构建产物填写env后安卓包逐项进容器并就绪()
+    {
+        var sha = Convert.ToHexString(SHA256.HashData(_apkBytes)).ToLowerInvariant();
+        var options = BindComposeRemoteMaintenance(new Dictionary<string, string>
+        {
+            ["REMOTE_MAINTENANCE_ANDROID_VERSION"] = "1.4.9-hb3",
+            ["REMOTE_MAINTENANCE_ANDROID_VERSION_CODE"] = "6703",
+            ["REMOTE_MAINTENANCE_ANDROID_VERSION_NAME"] = "1.4.9",
+            ["REMOTE_MAINTENANCE_ANDROID_FILE"] = "rustdesk-android.apk",
+            ["REMOTE_MAINTENANCE_ANDROID_SHA256"] = sha,
+            ["REMOTE_MAINTENANCE_ANDROID_SIZE"] = _apkBytes.Length.ToString(),
+            ["REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME"] = "com.hbweb.rustdesk",
+            ["REMOTE_MAINTENANCE_ANDROID_CERT_SHA256"] = Certificate,
+        });
+
+        var android = options.AndroidRustdeskArtifact!;
+        // 以后给选项类加字段却忘了在 compose 映射，这里会因为仍是默认值而失败。
+        var blank = new RemoteMaintenanceAndroidArtifactOptions();
+        foreach (var property in typeof(RemoteMaintenanceAndroidArtifactOptions).GetProperties())
+            Assert.NotEqual(property.GetValue(blank), property.GetValue(android));
+        Assert.Equal("1.4.9-hb3", android.Version);
+        Assert.Equal(6703L, android.VersionCode);
+        Assert.Equal("1.4.9", android.VersionName);
+        Assert.Equal("rustdesk-android.apk", android.FileName);
+        Assert.Equal("rustdesk-android.apk", android.Path);
+        Assert.Equal(sha, android.Sha256);
+        Assert.Equal(_apkBytes.Length, android.SizeBytes);
+        Assert.Equal("com.hbweb.rustdesk", android.PackageName);
+        Assert.Equal(Certificate, android.SigningCertificateSha256);
+
+        var manifest = CreateService(android).GetManifest();
+
+        Assert.True(manifest.Success, manifest.Code);
+        Assert.NotNull(manifest.Data!.RustdeskAndroid);
+    }
+
+    /// <summary>
+    /// 按 docker compose 的 ${变量:-默认值} 规则（未设置或为空都取默认值）展开主 API compose 里的远程维护环境变量，
+    /// 再按 Program.cs 的节名做配置绑定。compose 没有 env_file，只有显式映射的变量才会进容器。
+    /// </summary>
+    private static RemoteMaintenanceOptions BindComposeRemoteMaintenance(IReadOnlyDictionary<string, string> serverEnv)
+    {
+        var compose = File.ReadAllText(Path.Combine(FindRepoRoot(), "services/backend/docker-compose.yml"));
+        var values = Regex.Matches(compose, @"^\s*- (RemoteMaintenance__\w+)=(.*?)\s*$", RegexOptions.Multiline)
+            .ToDictionary(
+                line => line.Groups[1].Value.Replace("__", ":"),
+                line => (string?)Regex.Replace(line.Groups[2].Value, @"\$\{(\w+):-([^}]*)\}",
+                    variable => serverEnv.TryGetValue(variable.Groups[1].Value, out var set) && set.Length > 0
+                        ? set
+                        : variable.Groups[2].Value));
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build()
+            .GetSection(RemoteMaintenanceOptions.SectionName).Get<RemoteMaintenanceOptions>()!;
+    }
+
+    private static string FindRepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "services/backend/BlazorApp.Api/Program.cs")))
+                return directory.FullName;
+            directory = directory.Parent;
+        }
+
+        throw new DirectoryNotFoundException("找不到仓库根目录");
     }
 
     private RemoteMaintenanceAndroidArtifactOptions ReadyAndroid() => new()

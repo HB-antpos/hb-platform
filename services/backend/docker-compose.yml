@@ -97,6 +97,17 @@ services:
       - RemoteMaintenance__StatusAgentArtifact__Path=${REMOTE_MAINTENANCE_AGENT_FILE:-}
       - RemoteMaintenance__StatusAgentArtifact__Sha256=${REMOTE_MAINTENANCE_AGENT_SHA256:-}
       - RemoteMaintenance__StatusAgentArtifact__SizeBytes=${REMOTE_MAINTENANCE_AGENT_SIZE:-0}
+      # 安卓平板 POS「远程协助」下发的公司版 RustDesk APK（可选）：值逐项照抄构建产物 android-artifact.json，APK 放进挂载的 artifacts 目录。
+      # 全部不写 = 不发布安卓包，只影响安卓接口。两个数字项的默认值必须是 0：空字符串绑不进数值类型，整个远程维护配置会读取失败。
+      - RemoteMaintenance__AndroidRustdeskArtifact__Version=${REMOTE_MAINTENANCE_ANDROID_VERSION:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__VersionCode=${REMOTE_MAINTENANCE_ANDROID_VERSION_CODE:-0}
+      - RemoteMaintenance__AndroidRustdeskArtifact__VersionName=${REMOTE_MAINTENANCE_ANDROID_VERSION_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__FileName=${REMOTE_MAINTENANCE_ANDROID_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__Path=${REMOTE_MAINTENANCE_ANDROID_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__Sha256=${REMOTE_MAINTENANCE_ANDROID_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_SIZE:-0}
+      - RemoteMaintenance__AndroidRustdeskArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_CERT_SHA256:-}
       # 中心日志状态与保留策略显式写入生产 compose，外部项目摘要只从 .env 注入。
       - ApplicationLogging__Enabled=true
       - ApplicationLogging__DefaultProjectCode=HBBBackend
