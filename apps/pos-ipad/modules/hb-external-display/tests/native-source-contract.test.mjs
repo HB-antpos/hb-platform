@@ -124,6 +124,24 @@ test("external display registration follows the main window when its root view c
   assert.match(source, /rootViewControllerObservation\s*=\s*nil/);
 });
 
+test("the external customer display never becomes the application key window", async () => {
+  const [coordinator, patch, installed] = await Promise.all([
+    read("ios/HBExternalDisplayCoordinator.swift"),
+    read("../../../../patches/react-native+0.81.5.patch"),
+    read("../../../../node_modules/react-native/React/Base/RCTUtils.mm"),
+  ]);
+
+  // 外屏窗口只要可见即可；一旦成为 key window，主界面会按外屏尺寸排版、系统弹窗也会弹到客显上。
+  assert.doesNotMatch(coordinator, /makeKeyAndVisible|\.makeKey\(\)/);
+  assert.equal(coordinator.match(/window\.isHidden = false/g)?.length, 2);
+
+  // React Native 从无序的 connectedScenes 里挑关键窗口：补丁与安装后的源码都必须只认应用主场景。
+  const onlyApplicationScenes =
+    /!\[scene\.session\.role isEqualToString:UIWindowSceneSessionRoleApplication\]/;
+  assert.match(patch, onlyApplicationScenes);
+  assert.match(installed, onlyApplicationScenes);
+});
+
 test("primary scene delegate keeps window handoff guards", async () => {
   const source = await read("ios/HBPrimarySceneDelegate.swift");
 

@@ -1,3 +1,20 @@
+diff --git a/node_modules/react-native/React/Base/RCTUtils.mm b/node_modules/react-native/React/Base/RCTUtils.mm
+index af16d36..c5f7db1 100644
+--- a/node_modules/react-native/React/Base/RCTUtils.mm
++++ b/node_modules/react-native/React/Base/RCTUtils.mm
+@@ -632,6 +632,12 @@ BOOL RCTRunningInAppExtension(void)
+       continue;
+     }
+ 
++    // 只认应用主场景：外接屏的非交互场景（HB POS 客显）同样处于前台，而 connectedScenes 是无序集合，
++    // 取到它会让 Dimensions 变成外屏尺寸（主界面按外屏排版）、系统弹窗弹到外屏上。
++    if (![scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
++      continue;
++    }
++
+     if (scene.activationState == UISceneActivationStateForegroundActive) {
+       foregroundActiveScene = scene;
+       break;
 diff --git a/node_modules/react-native/ReactCommon/react/renderer/scheduler/Scheduler.cpp b/node_modules/react-native/ReactCommon/react/renderer/scheduler/Scheduler.cpp
 index 49cd7d5..bd92f26 100644
 --- a/node_modules/react-native/ReactCommon/react/renderer/scheduler/Scheduler.cpp
