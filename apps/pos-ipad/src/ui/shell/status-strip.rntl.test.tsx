@@ -797,8 +797,8 @@ describe("顶栏当前收银员", () => {
     jest.restoreAllMocks();
   });
 
-  test("安卓在设备代码下面显示昵称，换人、锁屏或退出后跟着更新", async () => {
-    jest.replaceProperty(Platform, "OS", "android");
+  test.each(["android", "ios"] as const)("%s 在设备代码下面显示昵称，换人、锁屏或退出后跟着更新", async (os) => {
+    jest.replaceProperty(Platform, "OS", os);
     signIn({ cashierName: "Amy Lee", displayName: "小艾" });
     const screen = await renderTerminal();
 
@@ -822,7 +822,6 @@ describe("顶栏当前收银员", () => {
   });
 
   test("没有显示名时退回 cashierName", async () => {
-    jest.replaceProperty(Platform, "OS", "android");
     signIn({ cashierName: "Amy Lee" });
     const screen = await renderTerminal();
 
@@ -830,7 +829,6 @@ describe("顶栏当前收银员", () => {
   });
 
   test("长昵称单行省略号收尾，不靠收缩挤压其他状态项", async () => {
-    jest.replaceProperty(Platform, "OS", "android");
     const longName = "Bartholomew Alexander Montgomery";
     signIn({ cashierName: longName, displayName: longName });
     const screen = await renderTerminal();
@@ -848,21 +846,10 @@ describe("顶栏当前收银员", () => {
   });
 
   test("不展示终端身份的页面，已登录时同样显示收银员", async () => {
-    jest.replaceProperty(Platform, "OS", "android");
     signIn({ cashierName: "Amy Lee", displayName: "Amy" });
     const screen = await render(<PosStatusStrip language="zh" />);
 
     expect(screen.getByLabelText("收银员: Amy")).toBeTruthy();
-  });
-
-  test("iPad 不显示收银员", async () => {
-    jest.replaceProperty(Platform, "OS", "ios");
-    signIn({ cashierName: "Amy Lee", displayName: "Amy" });
-    const screen = await renderTerminal();
-
-    expect(screen.queryByTestId("status-strip-cashier-identity")).toBeNull();
-    expect(screen.queryByText("Amy")).toBeNull();
-    expect(screen.getByText("POS_1042_0047")).toBeTruthy();
   });
 });
 
