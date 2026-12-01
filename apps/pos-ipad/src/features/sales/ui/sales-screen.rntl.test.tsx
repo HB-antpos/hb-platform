@@ -1263,6 +1263,30 @@ describe("SalesScreen", () => {
     expect(wide.getByText("锁屏")).toBeTruthy();
     expect(wide.getByText("现金存入 / 取出")).toBeTruthy();
 
+    // 锁屏是「记录与门店」组的最后一整行：和上面的功能键一样跟着行高走（不再固定 50 高），
+    // 组的 flexGrow 把这一行也算上（本例 6 个键 3 行 + 锁屏 1 行）。
+    const recordFunctions = wide.getByTestId("sales-record-functions");
+    expect(descendantTestIds(recordFunctions)).toContain("sales-lock");
+    expect(flattenedStyle(recordFunctions).flexGrow).toBe(4);
+    const lockTile = flattenedStyle(wide.getByTestId("sales-lock"));
+    expect(lockTile.flex).toBe(1);
+    expect(lockTile.flexBasis).toBeUndefined();
+    expect(lockTile.flexDirection).toBe("row");
+    expect(
+      flattenedStyle(within(wide.getByTestId("sales-lock")).getByText("锁屏")).fontSize,
+    ).toBe(17);
+
+    // 考勤格只画二维码（宽屏档 56），不写「考勤」二字；读屏仍念「考勤」。
+    const attendanceRail = wide.getByTestId("sales-attendance-qr-rail");
+    expect(within(attendanceRail).queryByText("考勤")).toBeNull();
+    expect(attendanceRail.props.accessibilityLabel).toBe("考勤");
+    // 左右内边距与同行「更多」一致（4），两格平分出来一样宽。
+    expect(flattenedStyle(attendanceRail).paddingHorizontal).toBe(4);
+    expect(flattenedStyle(wide.getByTestId("sales-open-more")).paddingHorizontal).toBe(4);
+    expect(
+      flattenedStyle(wide.getByTestId("sales-attendance-qr-rail-image")),
+    ).toMatchObject({ height: 56, width: 56 });
+
     // 网格里的键跟着行高走（flex: 1）。
     expect(flattenedStyle(wide.getByTestId("sales-hold")).flex).toBe(1);
     // 安卓宽屏档用默认功能键尺寸：文字 15、单行。
@@ -1284,10 +1308,13 @@ describe("SalesScreen", () => {
       expect(handler).toHaveBeenCalledTimes(1);
     }
 
-    // 其余入口收进「更多」：键上的小字列出它们，点开是「全部功能」面板，点进去后面板关闭。
+    // 其余入口收进「更多」：键上不再画灰色小字，入口清单只作读屏提示；点开是「全部功能」面板，点进去后面板关闭。
     expect(
-      wide.getByText("远程历史 · 同步历史 · 考勤与审计 · 目录更新"),
-    ).toBeTruthy();
+      wide.queryByText("远程历史 · 同步历史 · 考勤与审计 · 目录更新"),
+    ).toBeNull();
+    expect(wide.getByTestId("sales-open-more").props.accessibilityHint).toBe(
+      "远程历史 · 同步历史 · 考勤与审计 · 目录更新",
+    );
     expect(wide.queryByTestId("sales-open-remote-history")).toBeNull();
     await fireEvent.press(wide.getByTestId("sales-open-more"));
     expect(wide.getByTestId("pos-more")).toBeTruthy();
@@ -1520,7 +1547,7 @@ describe("SalesScreen", () => {
         QUICK_DISCOUNT_TWO_ROWS,
       );
 
-      // 窄功能键：文字 13、内边距 2、中文固定一行；锁屏整行键不套用窄样式。
+      // 窄功能键：文字 13、内边距 2、中文固定一行；锁屏整行键不套用窄样式（文字 17）。
       const holdLabel = within(screen.getByTestId("sales-hold")).getByText("挂单");
       expect(flattenedStyle(holdLabel).fontSize).toBe(13);
       expect(holdLabel.props.numberOfLines).toBe(1);
@@ -1530,7 +1557,7 @@ describe("SalesScreen", () => {
       expect(
         flattenedStyle(within(screen.getByTestId("sales-lock")).getByText("锁屏"))
           .fontSize,
-      ).toBe(15);
+      ).toBe(17);
 
       // 不画灰色提示小字（读屏提示仍在）。
       expect(screen.queryByText("现金存入 / 取出")).toBeNull();
@@ -1541,10 +1568,17 @@ describe("SalesScreen", () => {
       expect(screen.getByTestId("sales-open-more").props.accessibilityHint).toBe(
         "远程历史",
       );
-      // 考勤缩略码缩到 36（默认 46），放进约 79 高的格子。
+      // 考勤格只画二维码：缩略码 50，放进约 76 高的格子（锁屏成了一整行，各行略矮）。
       expect(
         flattenedStyle(screen.getByTestId("sales-attendance-qr-rail-image")),
-      ).toMatchObject({ height: 36, width: 36 });
+      ).toMatchObject({ height: 50, width: 50 });
+      expect(
+        within(screen.getByTestId("sales-attendance-qr-rail")).queryByText("考勤"),
+      ).toBeNull();
+      // 窄档功能键内边距 2，考勤格跟着收到 2，同行两格一样宽。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-attendance-qr-rail")).paddingHorizontal,
+      ).toBe(2);
 
       // 购物车不画缩略图，宽度留给商品名。
       expect(screen.queryByTestId("sales-line-line-1-image")).toBeNull();
@@ -1571,6 +1605,7 @@ describe("SalesScreen", () => {
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
     const screen = await render(
       <SalesScreen
+        attendanceQr={new FakeAttendanceQrSource(readyAttendanceQr())}
         locale="zh"
         onOpenCashMovement={jest.fn()}
         onOpenPayment={jest.fn()}
@@ -1583,6 +1618,10 @@ describe("SalesScreen", () => {
     expect(
       flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
     ).toBe(200);
+    // 考勤格只画二维码，13 寸每行约 101 高：缩略码 64。
+    expect(
+      flattenedStyle(screen.getByTestId("sales-attendance-qr-rail-image")),
+    ).toMatchObject({ height: 64, width: 64 });
     expect(
       flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
     ).toBe(372);

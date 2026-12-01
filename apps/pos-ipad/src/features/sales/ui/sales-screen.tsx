@@ -291,7 +291,7 @@ type NumericValueDisplayProps = Readonly<{
 type ThreeColumnLayout = Readonly<{
   /** 中栏（输入框 + 键盘 + 快捷折扣）宽度。 */
   keypadPaneWidth: number;
-  /** 最右栏（两列功能键 + 锁屏）宽度。 */
+  /** 最右栏（两列功能键 + 整行锁屏）宽度。 */
   railWidth: number;
   /** 购物车下方「跳转支付」按钮宽度。 */
   checkoutButtonWidth: number;
@@ -307,6 +307,11 @@ type ThreeColumnLayout = Readonly<{
    * 小计 / 折扣叠成两行，留出横向空间给应收大字。
    */
   compact: boolean;
+  /**
+   * 最右栏「考勤」格里的缩略码边长（侧栏默认 46）。格子只画二维码、不写「考勤」二字，
+   * 码按各档行高放大到格子里留几 pt 余量；缩略码只是入口，点开放大再扫。
+   */
+  attendanceQrSize: number;
 }>;
 
 /**
@@ -339,6 +344,8 @@ const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
   railTile: null,
   largeCartRow: true,
   compact: false,
+  // Tab S10+（1400×876）每行约 78.8，格子内高约 67：码 56 + 外框 6。
+  attendanceQrSize: 56,
 };
 
 /** 宽度 1300–1399（iPad 13 寸 1366）：功能键列收窄到 200，让购物车到约 746。 */
@@ -349,6 +356,8 @@ const THREE_COLUMN_MEDIUM: ThreeColumnLayout = {
   railTile: NARROW_RAIL_TILE_MEDIUM,
   largeCartRow: false,
   compact: false,
+  // iPad 13 寸每行约 101，格子约 96 宽：码 64。
+  attendanceQrSize: 64,
 };
 
 /** 宽度 1150–1299（iPad Air / 10 代 1180、Pro 11 寸 1194）：功能键列收窄到 184，购物车约 608。 */
@@ -359,6 +368,8 @@ const THREE_COLUMN_COMPACT: ThreeColumnLayout = {
   railTile: NARROW_RAIL_TILE_COMPACT,
   largeCartRow: false,
   compact: true,
+  // iPad Air / 10 代每行约 76，格子内高约 65：码 50。
+  attendanceQrSize: 50,
 };
 
 /** 两栏时快捷折扣一行 6 个键、每个只有约 55 宽：键名放大超过这个倍率会截成「10…」。 */
@@ -366,8 +377,6 @@ const TWO_COLUMN_QUICK_DISCOUNT_MAX_FONT_SIZE_MULTIPLIER = 1.2;
 
 /** 低于这个宽度（iPad mini 1133、10.2 寸 iPad 1080）三栏放不下，保持原来的两栏 + 导航栏。 */
 const THREE_COLUMN_MIN_WINDOW_WIDTH = 1150;
-/** 紧凑档功能键里的考勤缩略码边长（默认 46）：格子只有约 79 高，缩略码只是入口，点开放大再扫。 */
-const COMPACT_RAIL_ATTENDANCE_QR_SIZE = 36;
 
 /** 按窗口宽度选三栏档位；返回 null 表示用两栏。 */
 function resolveThreeColumnLayout(
@@ -1771,11 +1780,16 @@ export function SalesScreen({
             active={attendanceQrModalVisible}
             language={locale}
             onPress={() => setAttendanceQrModalVisible(true)}
-            {...(compactThreeColumn
-              ? { qrSize: COMPACT_RAIL_ATTENDANCE_QR_SIZE }
+            {...(threeColumnLayout
+              ? { qrSize: threeColumnLayout.attendanceQrSize }
               : {})}
+            // 右栏的考勤格只画二维码，不写「考勤」二字（读屏仍念「考勤」）。
+            showLabel={false}
             state={attendanceQrState}
-            style={styles.functionRailAttendance}
+            style={[
+              styles.functionRailAttendance,
+              threeColumnLayout?.railTile ? styles.functionTileNarrow : null,
+            ]}
           />
         ) : null,
         <FunctionTile
@@ -1784,6 +1798,7 @@ export function SalesScreen({
           disabled={false}
           grid
           hint={moreHint}
+          hintVisible={false}
           icon="dots-horizontal"
           label={t("functions.more")}
           onPress={() => setMorePanelVisible(true)}
@@ -1805,19 +1820,24 @@ export function SalesScreen({
       <Text style={styles.functionRailHeading}>
         {t("functions.groupRecords")}
       </Text>
-      <FunctionRailGroup testID="sales-record-functions" tiles={recordsGroupTiles} />
-      <FunctionTile
-        disabled={!state.capabilities.lock}
-        grid
-        icon="lock-outline"
-        label={t("header.lock")}
-        onPress={() => {
-          void presenter.lockTerminal();
-        }}
-        sound="navigate"
-        testID="sales-lock"
-        tone="danger"
-        wide
+      <FunctionRailGroup
+        footer={
+          <FunctionTile
+            disabled={!state.capabilities.lock}
+            grid
+            icon="lock-outline"
+            label={t("header.lock")}
+            onPress={() => {
+              void presenter.lockTerminal();
+            }}
+            sound="navigate"
+            testID="sales-lock"
+            tone="danger"
+            wide
+          />
+        }
+        testID="sales-record-functions"
+        tiles={recordsGroupTiles}
       />
     </View>
   ) : null;
@@ -3953,12 +3973,14 @@ type FunctionTileProps = Readonly<{
   onPress(): void;
   /** 宽屏三栏时放在最右栏的 2 列网格里：图标放进方块、文字放大，高度跟随所在行。 */
   grid?: boolean;
-  /** 网格里文字下方的灰色小字（「钱箱」的用途、「更多」里收了哪些入口）。 */
+  /** 网格里文字下方的灰色小字（「钱箱」的用途、「更多」里收了哪些入口），同时作读屏提示。 */
   hint?: string;
+  /** 为 false 时 hint 只作读屏提示、不画灰色小字（「更多」键）。 */
+  hintVisible?: boolean;
   sound?: "tap" | "navigate";
   testID: string;
   tone?: FunctionTileTone;
-  /** 网格里占满整行、图标在左文字在右（锁屏）。 */
+  /** 网格里占满整行、图标在左文字在右（锁屏）；行高与上面的功能键相同，图标方块同尺寸、文字 17。 */
   wide?: boolean;
   /** iPad 第三栏的窄网格尺寸（图标缩小、文字 13pt、不画提示小字）；只对网格键生效，null 为默认尺寸。 */
   narrow?: RailTileSizing | null;
@@ -3976,6 +3998,7 @@ function FunctionTile({
   onPress,
   grid = false,
   hint,
+  hintVisible = true,
   sound = "tap",
   testID,
   tone = "default",
@@ -3983,7 +4006,8 @@ function FunctionTile({
 }: FunctionTileProps) {
   // 窄网格键（iPad 第三栏）：图标缩小、文字 13pt、不画灰色提示小字；锁屏整行键不套用。
   const narrowGrid = grid && !wide ? narrow : null;
-  const showHint = grid && Boolean(hint) && !wide && narrowGrid === null;
+  const showHint =
+    grid && hintVisible && Boolean(hint) && !wide && narrowGrid === null;
   usePosThemeVersion();
   const inkColor = disabled
     ? posColors.disabledInk
@@ -4025,7 +4049,6 @@ function FunctionTile({
         <View
           style={[
             styles.functionTileIconBox,
-            wide && styles.functionTileIconBoxWide,
             narrowGrid !== null && {
               height: narrowGrid.iconBoxSize,
               width: narrowGrid.iconBoxSize,
@@ -4037,7 +4060,7 @@ function FunctionTile({
             accessible={false}
             color={iconColor}
             name={icon}
-            size={wide ? 20 : (narrowGrid?.iconSize ?? 24)}
+            size={narrowGrid?.iconSize ?? 24}
           />
         </View>
       ) : (
@@ -4056,6 +4079,7 @@ function FunctionTile({
           styles.functionTileLabel,
           grid && styles.functionTileGridLabel,
           narrowGrid !== null && styles.functionTileNarrowLabel,
+          grid && wide && styles.functionTileWideLabel,
           { color: inkColor },
         ]}
       >
@@ -4079,20 +4103,27 @@ function compactTiles(
 
 /**
  * 宽屏最右栏的一组功能键：两个一行，每行等高、平分这一组的高度；
- * 组的 flexGrow 等于行数，两组的行因此一样高（锁屏行是固定高度，不参与平分）。
+ * 组的 flexGrow 等于行数（含 footer 那一行），两组的行因此一样高。
+ * footer 是占满整行的键（锁屏），作为本组最后一行和其他行一样高，不再是矮一截的固定高度。
  */
 function FunctionRailGroup({
+  footer = null,
   testID,
   tiles,
-}: Readonly<{ testID: string; tiles: readonly ReactElement[] }>) {
+}: Readonly<{
+  footer?: ReactElement | null;
+  testID: string;
+  tiles: readonly ReactElement[];
+}>) {
   const rows: ReactElement[][] = [];
   for (let index = 0; index < tiles.length; index += 2) {
     rows.push(tiles.slice(index, index + 2));
   }
-  if (rows.length === 0) return null;
+  const rowCount = rows.length + (footer ? 1 : 0);
+  if (rowCount === 0) return null;
   return (
     <View
-      style={[styles.functionRailGroup, { flexGrow: rows.length }]}
+      style={[styles.functionRailGroup, { flexGrow: rowCount }]}
       testID={testID}
     >
       {rows.map((row, rowIndex) => (
@@ -4102,6 +4133,7 @@ function FunctionRailGroup({
           {row.length === 1 ? <View style={styles.functionRailSpacer} /> : null}
         </View>
       ))}
+      {footer ? <View style={styles.functionRailRow}>{footer}</View> : null}
     </View>
   );
 }
@@ -4635,7 +4667,7 @@ const styles = createPosStyles((colors) => ({
     paddingHorizontal: 4,
   },
   // 宽屏三栏的最右栏（v6 设计图）：固定 300 宽，「收银操作」「记录与门店」两组 2 列功能键，
-  // 各行等高铺满整栏，底部整行锁屏。
+  // 各行等高铺满整栏，底部整行锁屏（12-01 起与功能键同一行高，见 docs/design/pad-rail-lock-row）。
   functionRail: {
     flexBasis: 300,
     flexGrow: 0,
@@ -4662,10 +4694,13 @@ const styles = createPosStyles((colors) => ({
   },
   functionRailSpacer: { flex: 1 },
   // 考勤二维码格放进网格：跟着行高走，不再按侧栏预留的最小高度。
+  // 左右内边距与功能键一致（窄档再套 functionTileNarrow）：Yoga 按 flex: 1 平分前先保底内边距，
+  // 内边距不同会让这一格比同行的「更多」窄几 pt。
   functionRailAttendance: {
     flex: 1,
     gap: 4,
     minHeight: 0,
+    paddingHorizontal: 4,
     paddingVertical: 4,
   },
   functionTileGridItem: {
@@ -4673,13 +4708,12 @@ const styles = createPosStyles((colors) => ({
     minHeight: 0,
     paddingVertical: 4,
   },
+  // 整行锁屏：放在分组最后一行，flex: 1 跟随行高（与上面的功能键一样高），图标在左、文字在右。
   functionTileWide: {
-    flexBasis: 50,
     flexDirection: "row",
-    flexGrow: 0,
-    flexShrink: 0,
     gap: 10,
   },
+  functionTileWideLabel: { fontSize: 17 },
   functionTileIconBox: {
     alignItems: "center",
     backgroundColor: colors.surfaceSunken,
@@ -4688,7 +4722,6 @@ const styles = createPosStyles((colors) => ({
     justifyContent: "center",
     width: 38,
   },
-  functionTileIconBoxWide: { borderRadius: 8, height: 32, width: 32 },
   functionTileNarrow: { paddingHorizontal: 2 },
   functionTileNarrowLabel: { fontSize: 13, lineHeight: 16, textAlign: "center" },
   functionTileIconBoxToned: { backgroundColor: colors.surface },
