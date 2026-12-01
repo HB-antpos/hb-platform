@@ -2645,6 +2645,51 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("开箱被本机设置挡住时提示原因和去哪里打开（中英文案），其他情况仍是通用提示", async () => {
+    for (const [locale, drawerBlock, message] of [
+      [
+        "zh",
+        "disabled",
+        "钱箱开关未打开：到「设置 → 外设」打开「钱箱」并点「保存」。",
+      ],
+      [
+        "zh",
+        "printer-missing",
+        "未设置小票打印机：到「设置 → 外设」连接打印机。",
+      ],
+      ["zh", undefined, "钱箱当前不可用。"],
+      [
+        "en",
+        "disabled",
+        "Drawer is off. In Settings → Peripherals, turn on Drawer and Save.",
+      ],
+      [
+        "en",
+        "printer-missing",
+        "No printer set. Connect the receipt printer in Settings → Peripherals.",
+      ],
+      ["en", undefined, "The cash drawer is unavailable."],
+    ] as const) {
+      const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+      const screen = await render(
+        <SalesScreen
+          locale={locale}
+          onOpenCashDrawer={async () => ({
+            kind: "not-found" as const,
+            ...(drawerBlock ? { drawerBlock } : {}),
+          })}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      await fireEvent.press(screen.getByTestId("sales-open-cash-drawer"));
+      expect(screen.getByText(message)).toBeTruthy();
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
   it("没有传钱箱入口时不显示「钱箱」按钮，原开箱按钮不变；传入后显示并可点击（中英文案）", async () => {
     const withoutEntry = presenter(new ScreenCartPort(EMPTY_SALE_CART));
     const hidden = await render(

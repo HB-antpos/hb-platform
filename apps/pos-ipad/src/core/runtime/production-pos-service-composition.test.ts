@@ -530,6 +530,53 @@ test("销售履约 facade 缺少主管服务时按当前收银员权限 fail-clo
   assert.equal(drawerOpens, 0);
 });
 
+test("手动开箱被本机设置挡住时返回原因码且不发指令，打开钱箱开关后照常开箱", async () => {
+  let drawerOpens = 0;
+  const services = createTestComposition(databaseFor([]), {
+    cashierPermissions: ["Permissions.PosTerminal.CashDrawer.Open"],
+    onDrawerOpen() {
+      drawerOpens += 1;
+    },
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const currentSettings = await services.receiptSettings.get();
+
+  // 新装机默认值：打印机还没配置。
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: false,
+    peripheralId: null,
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "not-found",
+    errorCode: "DRAWER_PRINTER_NOT_CONFIGURED",
+  });
+
+  // 打印机已连接保存，但「钱箱」开关没打开（连接打印机不会自动打开它）。
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: false,
+    peripheralId: "ble:28:D4:1E:51:50:C5",
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "not-found",
+    errorCode: "DRAWER_DISABLED",
+  });
+  assert.equal(drawerOpens, 0);
+
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: true,
+    peripheralId: "ble:28:D4:1E:51:50:C5",
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "Completed",
+    errorCode: null,
+  });
+  assert.equal(drawerOpens, 1);
+});
+
 test("关闭自动打印后，最后小票与支付成功精确订单仍可经正式授权手动重打", async () => {
   const order = lastCashOrder();
   const preparedOrderGuids: string[] = [];

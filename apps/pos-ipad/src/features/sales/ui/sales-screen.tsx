@@ -173,6 +173,8 @@ function salesKeypadRowHeight(keypadHeight: number): number {
 export type SalesUtilityActionResult = Readonly<{
   kind:
     "completed" | "not-found" | "denied" | "unavailable" | "failed" | "unknown";
+  /** 仅手动开箱的 not-found 携带：本机设置挡住了开箱，提示里指明去哪里改。 */
+  drawerBlock?: "disabled" | "printer-missing";
 }>;
 
 type SalesUtilityAction = "reprint" | "drawer";
@@ -2173,7 +2175,7 @@ export function SalesScreen({
                     {t(
                       utilityResultCopyKey(
                         utilityActionResult.action,
-                        utilityActionResult.result.kind,
+                        utilityActionResult.result,
                       ),
                     )}
                   </Text>
@@ -4356,7 +4358,7 @@ function errorCopyKey(errorCode: string): SalesCopyKey {
 
 function utilityResultCopyKey(
   action: SalesUtilityAction,
-  result: SalesUtilityActionResult["kind"],
+  { kind: result, drawerBlock }: SalesUtilityActionResult,
 ): SalesCopyKey {
   if (result === "completed") {
     return action === "reprint"
@@ -4364,9 +4366,12 @@ function utilityResultCopyKey(
       : "functions.drawerCompleted";
   }
   if (result === "not-found") {
-    return action === "reprint"
-      ? "functions.reprintNotFound"
-      : "functions.drawerUnavailable";
+    if (action === "reprint") return "functions.reprintNotFound";
+    if (drawerBlock === "disabled") return "functions.drawerDisabled";
+    if (drawerBlock === "printer-missing") {
+      return "functions.drawerPrinterMissing";
+    }
+    return "functions.drawerUnavailable";
   }
   if (result === "denied") {
     return "functions.actionDenied";

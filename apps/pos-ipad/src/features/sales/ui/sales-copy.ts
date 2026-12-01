@@ -133,6 +133,10 @@ export const salesEnglishCopy = {
   "functions.actionDenied": "Supervisor authorization is required.",
   "functions.reprintUnavailable": "Receipt reprint is unavailable.",
   "functions.drawerUnavailable": "The cash drawer is unavailable.",
+  "functions.drawerDisabled":
+    "Drawer is off. In Settings → Peripherals, turn on Drawer and Save.",
+  "functions.drawerPrinterMissing":
+    "No printer set. Connect the receipt printer in Settings → Peripherals.",
   "functions.reprintFailed": "The receipt could not be reprinted.",
   "functions.drawerFailed": "The cash drawer could not be opened.",
   "functions.actionUnknown":
@@ -389,6 +393,10 @@ const salesChineseCopy = {
   "functions.actionDenied": "此操作需要主管授权。",
   "functions.reprintUnavailable": "重新打印当前不可用。",
   "functions.drawerUnavailable": "钱箱当前不可用。",
+  "functions.drawerDisabled":
+    "钱箱开关未打开：到「设置 → 外设」打开「钱箱」并点「保存」。",
+  "functions.drawerPrinterMissing":
+    "未设置小票打印机：到「设置 → 外设」连接打印机。",
   "functions.reprintFailed": "小票重新打印失败。",
   "functions.drawerFailed": "钱箱打开失败。",
   "functions.actionUnknown":

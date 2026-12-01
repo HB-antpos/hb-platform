@@ -36,6 +36,7 @@ import {
   CashMovementScreen,
 } from "@/features/cash-movement";
 import { DAILY_CLOSE_VIEW_PERMISSION } from "@/features/daily-close";
+import { MANUAL_DRAWER_BLOCK_CODES } from "@/features/fulfilment/manual-drawer-block";
 import {
   INSTALLMENTS_VIEW_PERMISSION,
   resolveInstallmentsRuntimeFactory,
@@ -908,6 +909,12 @@ function mapSalesUtilityResult(
     case "Completed":
       return { kind: "completed" };
     case "not-found":
+      if (result.errorCode === MANUAL_DRAWER_BLOCK_CODES.disabled) {
+        return { kind: "not-found", drawerBlock: "disabled" };
+      }
+      if (result.errorCode === MANUAL_DRAWER_BLOCK_CODES.printerMissing) {
+        return { kind: "not-found", drawerBlock: "printer-missing" };
+      }
       return { kind: "not-found" };
     case "denied":
       return { kind: "denied" };

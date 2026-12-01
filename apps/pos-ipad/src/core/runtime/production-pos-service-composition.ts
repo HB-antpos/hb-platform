@@ -55,6 +55,7 @@ import {
   type FulfilmentActionResult,
   type FulfilmentAuthorizationContext,
 } from "@hb/pos-domain/features/fulfilment/index";
+import { MANUAL_DRAWER_BLOCK_CODES } from "../../features/fulfilment/manual-drawer-block";
 import {
   type ActivePricingCartPort,
   type HeldOrderActionResult,
@@ -1873,8 +1874,22 @@ export function createProductionPosRuntimeServices(
     action: "open-cash-drawer",
     createActionId: input.createId,
     createAuthorization: createTerminalActionAuthorization,
-    execute: (authorization, assertActive) =>
-      fulfilment.openDrawerManually(authorization, assertActive),
+    execute: async (authorization, assertActive) => {
+      const result = await fulfilment.openDrawerManually(
+        authorization,
+        assertActive,
+      );
+      if (result.state !== "not-found") return result;
+      // not-found 表示没有发出任何指令，只可能是本机设置挡住了；补上原因码让收银页指明去哪里改。
+      const current = await settingsRepository.getReceiptPrinterSettings();
+      let errorCode: string | null = null;
+      if (!isValidPeripheralId(current.peripheralId)) {
+        errorCode = MANUAL_DRAWER_BLOCK_CODES.printerMissing;
+      } else if (!current.drawerEnabled) {
+        errorCode = MANUAL_DRAWER_BLOCK_CODES.disabled;
+      }
+      return { state: result.state, errorCode };
+    },
   });
 
   const paymentRuntime = createProductionPaymentRuntime({
