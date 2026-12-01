@@ -107,6 +107,23 @@ test("primary scene registers the external customer display as an iOS 27 scene a
   assert.match(source, /externalDisplayAccessoryOwner\s*===\s*controller/);
 });
 
+test("external display registration follows the main window when its root view controller is replaced", async () => {
+  const source = await read("ios/HBPrimarySceneDelegate.swift");
+
+  // expo-updates 异步启动完成后会整个换掉主窗口根控制器；外屏登记挂在控制器上，必须跟着换。
+  assert.match(
+    source,
+    /appWindow\.observe\(\\\.rootViewController\)[\s\S]*?MainActor\.assumeIsolated\s*\{[\s\S]*?Self\.registerExternalDisplayAccessory\(\s*on:\s*observedWindow\.rootViewController\s*\)/,
+  );
+  // 换登记前先撤掉旧控制器上的那一份，避免两份登记并存。
+  assert.match(
+    source,
+    /previousOwner\.unregisterSceneAccessory\([\s\S]*?controller\.registerSceneAccessory\(/,
+  );
+  // 主场景断开时停止观察。
+  assert.match(source, /rootViewControllerObservation\s*=\s*nil/);
+});
+
 test("primary scene delegate keeps window handoff guards", async () => {
   const source = await read("ios/HBPrimarySceneDelegate.swift");
 
