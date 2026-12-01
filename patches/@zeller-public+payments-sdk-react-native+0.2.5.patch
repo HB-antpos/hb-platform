@@ -1,0 +1,115 @@
+diff --git a/node_modules/@zeller-public/payments-sdk-react-native/lib/commonjs/provider/display.js b/node_modules/@zeller-public/payments-sdk-react-native/lib/commonjs/provider/display.js
+index b7a2718..8657b8e 100644
+--- a/node_modules/@zeller-public/payments-sdk-react-native/lib/commonjs/provider/display.js
++++ b/node_modules/@zeller-public/payments-sdk-react-native/lib/commonjs/provider/display.js
+@@ -15,16 +15,24 @@ function Display({
+ }) {
+   const theme = (0, _theme.useTheme)();
+   const styles = (0, _react.useMemo)(() => createStyles(theme), [theme]);
++  // HB 补丁：弹层没显示时不挂任何遮罩；安卓任何状态都不挂 BlurView，可见时改用静态半透明层。
++  // 原因：安卓版 BlurView 只要挂在视图树里（父层全透明也一样），每帧绘制前都会用软件画布重画整个根视图，
++  // 打断页面进场动画，页面停在半透明，看上去整屏蒙一层白雾，重启 App 才恢复。
++  const hidden = !state || state?.display?.$type === "Hidden";
++  const overlay = hidden ? null : _reactNative.Platform.OS === "android" ? /*#__PURE__*/(0, _jsxRuntime.jsx)(_reactNative.View, {
++    style: styles.WindowDim
++  }) : /*#__PURE__*/(0, _jsxRuntime.jsx)(_blur.BlurView, {
++    style: styles.WindowOverlay,
++    blurType: "light",
++    blurAmount: 6,
++    reducedTransparencyFallbackColor: "black"
++  });
+   return /*#__PURE__*/(0, _jsxRuntime.jsx)(_reactNative.View, {
+-    style: [!state || state?.display?.$type === "Hidden" ? styles.ContainerHidden : styles.Container],
++    style: [hidden ? styles.ContainerHidden : styles.Container],
+     children: /*#__PURE__*/(0, _jsxRuntime.jsxs)(_reactNative.View, {
+       style: styles.WindowContainer,
+-      children: [/*#__PURE__*/(0, _jsxRuntime.jsx)(_blur.BlurView, {
+-        style: styles.WindowOverlay,
+-        blurType: "light",
+-        blurAmount: 6,
+-        reducedTransparencyFallbackColor: "black"
+-      }), /*#__PURE__*/(0, _jsxRuntime.jsx)(_reactNative.View, {
++      // overlay 为 null 时仍占第 0 位：放 WebView 的节点位置不变，不会重新挂载。
++      children: [overlay, /*#__PURE__*/(0, _jsxRuntime.jsx)(_reactNative.View, {
+         style: state?.display?.$type === "Fullscreen" ? styles.WindowFullScreen : styles.Window,
+         children: children
+       })]
+@@ -63,6 +71,16 @@ function createStyles(theme) {
+       bottom: 0,
+       right: 0
+     },
++    // 与原 BlurView 一样不接触摸；深色 0.55 沿用收银 App 自己弹窗遮罩的约定。
++    WindowDim: {
++      position: "absolute",
++      top: 0,
++      left: 0,
++      bottom: 0,
++      right: 0,
++      pointerEvents: "none",
++      backgroundColor: "rgba(0, 0, 0, 0.55)"
++    },
+     Window: {
+       flex: 1,
+       backgroundColor,
+diff --git a/node_modules/@zeller-public/payments-sdk-react-native/lib/module/provider/display.js b/node_modules/@zeller-public/payments-sdk-react-native/lib/module/provider/display.js
+index ec91685..72eaf05 100644
+--- a/node_modules/@zeller-public/payments-sdk-react-native/lib/module/provider/display.js
++++ b/node_modules/@zeller-public/payments-sdk-react-native/lib/module/provider/display.js
+@@ -1,7 +1,7 @@
+ "use strict";
+ 
+ import { useMemo } from "react";
+-import { StyleSheet, View } from "react-native";
++import { Platform, StyleSheet, View } from "react-native";
+ import { BlurView } from "@react-native-community/blur";
+ import { useTheme } from "./theme.js";
+ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+@@ -11,16 +11,24 @@ export function Display({
+ }) {
+   const theme = useTheme();
+   const styles = useMemo(() => createStyles(theme), [theme]);
++  // HB 补丁：弹层没显示时不挂任何遮罩；安卓任何状态都不挂 BlurView，可见时改用静态半透明层。
++  // 原因：安卓版 BlurView 只要挂在视图树里（父层全透明也一样），每帧绘制前都会用软件画布重画整个根视图，
++  // 打断页面进场动画，页面停在半透明，看上去整屏蒙一层白雾，重启 App 才恢复。
++  const hidden = !state || state?.display?.$type === "Hidden";
++  const overlay = hidden ? null : Platform.OS === "android" ? /*#__PURE__*/_jsx(View, {
++    style: styles.WindowDim
++  }) : /*#__PURE__*/_jsx(BlurView, {
++    style: styles.WindowOverlay,
++    blurType: "light",
++    blurAmount: 6,
++    reducedTransparencyFallbackColor: "black"
++  });
+   return /*#__PURE__*/_jsx(View, {
+-    style: [!state || state?.display?.$type === "Hidden" ? styles.ContainerHidden : styles.Container],
++    style: [hidden ? styles.ContainerHidden : styles.Container],
+     children: /*#__PURE__*/_jsxs(View, {
+       style: styles.WindowContainer,
+-      children: [/*#__PURE__*/_jsx(BlurView, {
+-        style: styles.WindowOverlay,
+-        blurType: "light",
+-        blurAmount: 6,
+-        reducedTransparencyFallbackColor: "black"
+-      }), /*#__PURE__*/_jsx(View, {
++      // overlay 为 null 时仍占第 0 位：放 WebView 的节点位置不变，不会重新挂载。
++      children: [overlay, /*#__PURE__*/_jsx(View, {
+         style: state?.display?.$type === "Fullscreen" ? styles.WindowFullScreen : styles.Window,
+         children: children
+       })]
+@@ -59,6 +67,16 @@ function createStyles(theme) {
+       bottom: 0,
+       right: 0
+     },
++    // 与原 BlurView 一样不接触摸；深色 0.55 沿用收银 App 自己弹窗遮罩的约定。
++    WindowDim: {
++      position: "absolute",
++      top: 0,
++      left: 0,
++      bottom: 0,
++      right: 0,
++      pointerEvents: "none",
++      backgroundColor: "rgba(0, 0, 0, 0.55)"
++    },
+     Window: {
+       flex: 1,
+       backgroundColor,
