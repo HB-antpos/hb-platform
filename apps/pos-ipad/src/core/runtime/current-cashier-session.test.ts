@@ -34,6 +34,43 @@ test("只返回脱敏冻结投影，权限复制去重且原始票据不会进�
   );
 });
 
+test("界面显示名按昵称、名、cashierName 依次兜底，不改订单用的 cashierName", () => {
+  const cases = [
+    { nickname: " 小艾 ", givenName: "Amy", expected: "小艾" },
+    { nickname: "   ", givenName: " Amy ", expected: "Amy" },
+    { nickname: "", givenName: null, expected: "Amy Lee" },
+    { nickname: null, givenName: "  ", expected: "Amy Lee" },
+    { nickname: undefined, givenName: undefined, expected: "Amy Lee" },
+    { nickname: "Big\n  Amy", givenName: "Amy", expected: "Big Amy" },
+  ] as const;
+  for (const { expected, ...names } of cases) {
+    const registry = new CurrentCashierSession();
+    const summary = registry.activate(
+      registry.beginAuthentication(),
+      loginResult({ cashierName: "Amy Lee", ...names }),
+      { storeCode: "S1", deviceCode: "IPAD-1" },
+    );
+    assert.equal(summary.displayName, expected);
+    assert.equal(summary.cashierName, "Amy Lee");
+  }
+});
+
+test("cashierName 是邮箱账号时只显示 @ 前面的部分，@ 前为空则原样显示", () => {
+  for (const [cashierName, expected] of [
+    ["amy.lee@example.com", "amy.lee"],
+    ["@example.com", "@example.com"],
+  ] as const) {
+    const registry = new CurrentCashierSession();
+    const summary = registry.activate(
+      registry.beginAuthentication(),
+      loginResult({ cashierName }),
+      { storeCode: "S1", deviceCode: "IPAD-1" },
+    );
+    assert.equal(summary.displayName, expected);
+    assert.equal(summary.cashierName, cashierName);
+  }
+});
+
 test("门店设备不匹配时不激活，旧 epoch 和 clear 后 lease 全部失效", () => {
   const registry = new CurrentCashierSession();
   const invalidEpoch = registry.beginAuthentication();

@@ -12,11 +12,13 @@ import { usePosShellStore } from "./pos-shell-store";
 import { placeThemeQuickPanel } from "./pos-theme-quick-panel";
 import { POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 import {
+  POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH,
   POS_TOP_BAR_STORE_MIN_WIDTH,
   POS_TOP_BAR_VERSION_MAX_WIDTH,
   PosStatusStrip,
 } from "./status-strip";
 
+import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
 import en from "@/i18n/locales/en.json";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 import { POS_THEMES } from "@/ui/theme";
@@ -56,6 +58,7 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.peripheral.disconnected": "Offline",
       "status.printer": "Printer",
       "status.bleScanner": "BLE scanner",
+      "status.cashier": "Cashier",
       "status.bleScanner.ready": "Connected",
       "status.bleScanner.readyWithBattery": "{{level}}%",
       "status.bleScanner.bluetooth-off": "Bluetooth off",
@@ -87,6 +90,7 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.peripheral.disconnected": "未连接",
       "status.printer": "打印机",
       "status.bleScanner": "蓝牙枪",
+      "status.cashier": "收银员",
       "status.bleScanner.ready": "已连接",
       "status.bleScanner.readyWithBattery": "已连接 {{level}}%",
       "status.bleScanner.bluetooth-off": "蓝牙已关",
@@ -124,6 +128,7 @@ afterEach(() => {
   cleanup();
   mockLanguage = "zh";
   usePosShellStore.getState().reset();
+  useCashierLoginStore.getState().clearActiveCashier();
 });
 
 beforeEach(() => {
@@ -764,6 +769,100 @@ describe("顶栏日期时间", () => {
     const screen = await render(<PosStatusStrip language="zh" />);
 
     expect(screen.queryByTestId("status-strip-clock")).toBeNull();
+  });
+});
+
+describe("顶栏当前收银员", () => {
+  const signIn = (
+    overrides: Readonly<{ cashierName: string; displayName?: string }>,
+  ) =>
+    useCashierLoginStore.getState().setActiveCashier({
+      cashierId: "cashier-1",
+      userGuid: "user-1",
+      storeCode: "1042",
+      deviceCode: "POS_1042_0047",
+      permissions: [],
+      source: "online",
+      ...overrides,
+    });
+  const renderTerminal = () => {
+    usePosShellStore.getState().setTerminalPresentation({
+      storeName: "TestStore",
+      deviceCode: "POS_1042_0047",
+    });
+    return render(<PosStatusStrip language="zh" showTerminalIdentity />);
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test("安卓在设备代码下面显示昵称，换人、锁屏或退出后跟着更新", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    signIn({ cashierName: "Amy Lee", displayName: "小艾" });
+    const screen = await renderTerminal();
+
+    const column = screen.getByTestId("status-strip-device-cashier-column");
+    expect(
+      within(column).getByTestId("status-strip-device-code-identity"),
+    ).toBeTruthy();
+    expect(within(column).getByText("小艾")).toBeTruthy();
+    expect(screen.getByLabelText("收银员: 小艾")).toBeTruthy();
+    expect(screen.queryByText("Amy Lee")).toBeNull();
+
+    await act(async () => signIn({ cashierName: "Bob Chen", displayName: "Bobby" }));
+    expect(screen.getByLabelText("收银员: Bobby")).toBeTruthy();
+    expect(screen.queryByText("小艾")).toBeNull();
+
+    // 锁屏、退出、401/403 都会清掉活动收银员。
+    await act(async () => useCashierLoginStore.getState().clearActiveCashier());
+    expect(screen.queryByTestId("status-strip-cashier-identity")).toBeNull();
+    expect(screen.queryByTestId("status-strip-device-cashier-column")).toBeNull();
+    expect(screen.getByText("POS_1042_0047")).toBeTruthy();
+  });
+
+  test("没有显示名时退回 cashierName", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    signIn({ cashierName: "Amy Lee" });
+    const screen = await renderTerminal();
+
+    expect(screen.getByLabelText("收银员: Amy Lee")).toBeTruthy();
+  });
+
+  test("长昵称单行省略号收尾，不靠收缩挤压其他状态项", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    const longName = "Bartholomew Alexander Montgomery";
+    signIn({ cashierName: longName, displayName: longName });
+    const screen = await renderTerminal();
+
+    const text = screen.getByText(longName);
+    expect(text.props.numberOfLines).toBe(1);
+    expect(StyleSheet.flatten(text.props.style).maxWidth).toBe(
+      POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH,
+    );
+    expect(
+      StyleSheet.flatten(
+        screen.getByTestId("status-strip-device-cashier-column").props.style,
+      ).flexShrink,
+    ).toBe(0);
+  });
+
+  test("不展示终端身份的页面，已登录时同样显示收银员", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    signIn({ cashierName: "Amy Lee", displayName: "Amy" });
+    const screen = await render(<PosStatusStrip language="zh" />);
+
+    expect(screen.getByLabelText("收银员: Amy")).toBeTruthy();
+  });
+
+  test("iPad 不显示收银员", async () => {
+    jest.replaceProperty(Platform, "OS", "ios");
+    signIn({ cashierName: "Amy Lee", displayName: "Amy" });
+    const screen = await renderTerminal();
+
+    expect(screen.queryByTestId("status-strip-cashier-identity")).toBeNull();
+    expect(screen.queryByText("Amy")).toBeNull();
+    expect(screen.getByText("POS_1042_0047")).toBeTruthy();
   });
 });
 
