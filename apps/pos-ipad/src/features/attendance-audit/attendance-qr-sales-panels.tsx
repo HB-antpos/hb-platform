@@ -474,6 +474,7 @@ export function AttendanceQrRailTile({
   language,
   onPress,
   qrSize = RAIL_QR_SIZE,
+  showLabel = true,
   state,
   style,
 }: Readonly<{
@@ -481,8 +482,13 @@ export function AttendanceQrRailTile({
   disabled?: boolean;
   language?: string;
   onPress(): void;
-  /** 缩略码边长；iPad 紧凑三栏的功能键只有约 79 高，收银页传更小的值。 */
+  /** 缩略码边长（默认 46）；收银页三栏右栏按各档行高传入。 */
   qrSize?: number;
+  /**
+   * 是否在码下面写「考勤」二字。收银页三栏右栏只画二维码（false），
+   * 两栏左侧导航栏仍写字；读屏文案（accessibilityLabel）两种都念「考勤」。
+   */
+  showLabel?: boolean;
   state: AttendanceQrState;
   /** 放进宽屏收银页最右栏的功能键网格时，由收银页覆盖尺寸（不再按侧栏预留的最小高度）。 */
   style?: StyleProp<ViewStyle>;
@@ -537,9 +543,11 @@ export function AttendanceQrRailTile({
           />
         </View>
       )}
-      <Text style={[styles.railLabel, active && { color: posColors.accent }]}>
-        {t("panel.railLabel")}
-      </Text>
+      {showLabel ? (
+        <Text style={[styles.railLabel, active && { color: posColors.accent }]}>
+          {t("panel.railLabel")}
+        </Text>
+      ) : null}
     </PosPressable>
   );
 }
