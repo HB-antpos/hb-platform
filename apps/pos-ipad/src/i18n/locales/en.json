@@ -143,6 +143,7 @@
   "status.device.locked": "Locked",
   "status.storeName": "Branch name",
   "status.deviceCode": "Device code",
+  "status.cashier": "Cashier",
   "status.network": "Network",
   "status.network.checking": "Checking",
   "status.network.online": "Online",

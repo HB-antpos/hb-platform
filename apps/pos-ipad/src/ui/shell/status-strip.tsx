@@ -17,6 +17,7 @@ import {
 } from "./pos-theme-quick-panel";
 import { PosStatusClock, POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 
+import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
@@ -70,6 +71,12 @@ export const POS_TOP_BAR_VERSION_MAX_WIDTH = 96;
 
 /** 分店名再窄也保留的宽度（图标 + 一两个字）；更窄时由状态胶囊省略让位。 */
 export const POS_TOP_BAR_STORE_MIN_WIDTH = 44;
+
+/**
+ * 收银员名字的最大宽度。名字叠在设备代码下面，连同图标和间距与一个设备代码差不多宽，
+ * 长昵称省略号收尾，不会为它挤窄右侧的状态胶囊。
+ */
+export const POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH = 96;
 
 /**
  * 状态图标 + 右上角色点。色点叠在图标角上而不是单独占一格，
@@ -300,6 +307,31 @@ function StaticIdentity({
   );
 }
 
+/** 当前登录的收银员：只读展示，不可点。 */
+function CashierIdentity({ name }: Readonly<{ name: string }>) {
+  const { t } = useTranslation();
+  return (
+    <View
+      accessibilityLabel={`${t("status.cashier")}: ${name}`}
+      style={styles.cashierIdentity}
+      testID="status-strip-cashier-identity"
+    >
+      <MaterialCommunityIcons
+        accessible={false}
+        color={posColors.chromeMuted}
+        name="account-outline"
+        size={15}
+      />
+      <Text
+        numberOfLines={1}
+        style={[styles.identityValue, styles.cashierIdentityValue]}
+      >
+        {name}
+      </Text>
+    </View>
+  );
+}
+
 /**
  * 顶栏：品牌、门店与设备身份、各项设备状态、主题与语言切换。
  * 所有页面共用同一条，状态一眼可见，不再占用单独一行。
@@ -364,6 +396,13 @@ export function PosStatusStrip({
     bleScanner && bleScannerOpenPairing && bleScanner.state === "not-paired"
       ? bleScannerOpenPairing
       : null;
+  // 锁屏、退出、换人都会清掉或替换这份摘要，顶栏直接订阅即可跟着更新。
+  const activeCashier = useCashierLoginStore((state) => state.activeCashier);
+  // 目前只在安卓平板显示。
+  const cashierName =
+    Platform.OS === "android" && activeCashier
+      ? (activeCashier.displayName ?? activeCashier.cashierName)
+      : null;
   const currentLanguage =
     language ?? i18n.resolvedLanguage ?? i18n.language;
   const targetLanguageGlyph = currentLanguage
@@ -371,6 +410,14 @@ export function PosStatusStrip({
     .startsWith("zh")
     ? "EN"
     : "中";
+  const deviceCodeIdentity = (
+    <StaticIdentity
+      icon="identifier"
+      label={t("status.deviceCode")}
+      testID="status-strip-device-code-identity"
+      value={terminalPresentation?.deviceCode}
+    />
+  );
 
   return (
     <View style={styles.container}>
@@ -406,15 +453,24 @@ export function PosStatusStrip({
             truncate
             value={terminalPresentation?.storeName}
           />
-          <StaticIdentity
-            icon="identifier"
-            label={t("status.deviceCode")}
-            testID="status-strip-device-code-identity"
-            value={terminalPresentation?.deviceCode}
-          />
+          {cashierName === null ? (
+            deviceCodeIdentity
+          ) : (
+            // 上下两行叠放：设备代码在上、收银员在下，不另占一格宽度。
+            <View
+              style={styles.deviceCashierColumn}
+              testID="status-strip-device-cashier-column"
+            >
+              {deviceCodeIdentity}
+              <CashierIdentity name={cashierName} />
+            </View>
+          )}
         </View>
       ) : (
-        <View style={styles.spacer} />
+        <>
+          <View style={styles.spacer} />
+          {cashierName === null ? null : <CashierIdentity name={cashierName} />}
+        </>
       )}
       <StatusIndicator
         icon="wifi"
@@ -594,6 +650,17 @@ const styles = createPosStyles((colors) => ({
     letterSpacing: 0.3,
     marginRight: 6,
   },
+  cashierIdentity: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 0,
+    gap: 4,
+    marginLeft: 6,
+  },
+  cashierIdentityValue: {
+    // 靠最大宽度截断（而不是靠外层收缩），长昵称显示省略号。
+    maxWidth: POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH,
+  },
   container: {
     alignItems: "center",
     backgroundColor: colors.chrome,
@@ -601,6 +668,9 @@ const styles = createPosStyles((colors) => ({
     gap: 6,
     minHeight: POS_TOP_BAR_HEIGHT,
     paddingHorizontal: 16,
+  },
+  deviceCashierColumn: {
+    flexShrink: 0,
   },
   deviceCodeIdentity: {
     // 设备代码短且定长，始终完整显示；与分店名之间共留 12pt（行间距 6 + 这里 6）。

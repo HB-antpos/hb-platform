@@ -375,6 +375,7 @@ test("生产组合只暴露 route 所需业务面，并以 DurableCashCheckoutSe
     cashierId: "cashier-1",
     userGuid: "user-1",
     cashierName: "Cashier",
+    displayName: "Cashier",
     storeCode: "S001",
     deviceCode: "IPAD-1",
     permissions: [

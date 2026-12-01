@@ -143,6 +143,7 @@
   "status.device.locked": "已锁定",
   "status.storeName": "分店名称",
   "status.deviceCode": "设备代码",
+  "status.cashier": "收银员",
   "status.network": "网络",
   "status.network.checking": "检测中",
   "status.network.online": "在线",

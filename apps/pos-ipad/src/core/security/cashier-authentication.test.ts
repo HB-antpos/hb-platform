@@ -56,6 +56,39 @@ test("已知离线只读取同门店同设备同条码缓存，不请求 API", a
   assert.equal(calls, 0);
 });
 
+test("离线缓存保留昵称和名；空串或异常的显示字段丢弃且不影响登录", async () => {
+  const cache = new CashierSessionCache(new InMemorySecureStore(), cacheKeyHasher, cashierCacheNamespace);
+  const service = new CashierAuthenticationService(
+    { async barcodeLogin() { throw new Error("not used"); } },
+    cache,
+    { isOnline: async () => false },
+  );
+  const login = () => service.login({
+    storeCode: "1003",
+    deviceCode: "POS_1003_1011",
+    userBarcode: "CASHIER-BARCODE",
+  });
+
+  await cache.save("1003", "POS_1003_1011", "CASHIER-BARCODE", {
+    ...session,
+    nickname: "小艾",
+    givenName: "Amy",
+  });
+  const named = await login();
+  assert.equal(named.session.nickname, "小艾");
+  assert.equal(named.session.givenName, "Amy");
+
+  await cache.save("1003", "POS_1003_1011", "CASHIER-BARCODE", {
+    ...session,
+    nickname: "   ",
+    givenName: 42 as unknown as string,
+  });
+  const blank = await login();
+  assert.equal(blank.session.cashierName, "Alice");
+  assert.equal("nickname" in blank.session, false);
+  assert.equal("givenName" in blank.session, false);
+});
+
 test("在线成功刷新加密缓存，传输失败才可回退缓存", async () => {
   const cache = new CashierSessionCache(new InMemorySecureStore(), cacheKeyHasher, cashierCacheNamespace);
   await cache.save("1003", "POS_1003_1011", "CASHIER-BARCODE", { ...session, cashierName: "Cached Alice" });

@@ -74,6 +74,16 @@ test("登录控制器只提交条码，并只把公开收银员投影写入 Zust
   );
 });
 
+test("公开投影带上界面显示名", async () => {
+  const controller = new CashierLoginController(useCashierLoginStore.getState());
+  const result = await controller.login("named-cashier", runtime({
+    signIn: async () => cashier({ displayName: "小艾" }),
+  }));
+
+  assert.equal(result.cashier.displayName, "小艾");
+  assert.equal(useCashierLoginStore.getState().activeCashier?.displayName, "小艾");
+});
+
 test("公开投影保留旧合同可空的 userGuid", async () => {
   const controller = new CashierLoginController(useCashierLoginStore.getState());
   const result = await controller.login("legacy-cashier", runtime({
