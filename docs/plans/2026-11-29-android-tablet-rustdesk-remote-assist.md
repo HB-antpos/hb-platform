@@ -3,7 +3,7 @@
 ## 范围与限制
 
 - 只做**安卓平板**（大屏收银 App 的安卓构建，设备系统 `AndroidTablet`）。iPad 不做：RustDesk 在 iOS / iPadOS 上只能当主控端，不能被远程控制（苹果平台限制）。
-- 一期是**有人在场的协助**：RustDesk 服务每次启动（含平板重启后）要店员同意一次「屏幕录制」，服务运行期间多次连接不再询问（12-01 按 1.4.9 源码更正，未真机验证）；远程点按还要打开 RustDesk Input 无障碍服务。店员打开 RustDesk → 启动服务 → 把 ID 与一次性密码告诉总部。
+- 一期是**有人在场的协助**：原版 RustDesk 在安卓 14 起**每次新连接都要店员重新同意「屏幕录制」**（12-01 Tab S10+ 实测）；公司版 hb4 起改为只在服务启动（含平板重启后）同意一次；远程点按还要打开 RustDesk Input 无障碍服务。店员打开 RustDesk → 启动服务 → 把 ID 与一次性密码告诉总部。
 - 不登记到中心「远程维护」设备列表（安卓应用之间读不到对方的 RustDesk ID），二期方案见 [`2026-12-01-android-tablet-rustdesk-address-book.md`](2026-12-01-android-tablet-rustdesk-address-book.md)。
 
 ## 组成
