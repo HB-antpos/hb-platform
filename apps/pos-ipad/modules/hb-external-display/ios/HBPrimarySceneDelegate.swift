@@ -13,6 +13,9 @@ public protocol HBPrimaryWindowAppDelegate: AnyObject {
 public final class HBPrimarySceneDelegate: UIResponder, UIWindowSceneDelegate {
   public var window: UIWindow?
 
+  /// 观察主窗口根控制器：expo-updates 异步启动完成后会整个换掉它。
+  private var rootViewControllerObservation: NSKeyValueObservation?
+
   public func scene(
     _ scene: UIScene,
     willConnectTo session: UISceneSession,
@@ -42,6 +45,20 @@ public final class HBPrimarySceneDelegate: UIResponder, UIWindowSceneDelegate {
     window = appWindow
     appWindow.makeKeyAndVisible()
     Self.registerExternalDisplayAccessory(on: appWindow.rootViewController)
+    // expo-updates 先放占位根控制器，异步启动完成后整个换掉（iPadOS 27 真机上晚约 10 毫秒）；
+    // 外屏登记挂在控制器上，只登记上面那一次会随占位控制器一起失效，外屏退回整屏镜像。
+    rootViewControllerObservation = appWindow.observe(\.rootViewController) {
+      observedWindow, _ in
+      MainActor.assumeIsolated {
+        NSLog(
+          "[HBPrimarySceneDelegate] 主窗口根控制器已更换 root=%@",
+          String(describing: observedWindow.rootViewController)
+        )
+        Self.registerExternalDisplayAccessory(
+          on: observedWindow.rootViewController
+        )
+      }
+    }
 
     forward(urlContexts: connectionOptions.urlContexts)
     for userActivity in connectionOptions.userActivities {
@@ -51,10 +68,11 @@ public final class HBPrimarySceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   public func sceneDidDisconnect(_ scene: UIScene) {
     guard window?.windowScene === scene else { return }
+    rootViewControllerObservation = nil
     window = nil
   }
 
-  /// 外屏客显登记只做一次：记住已登记的根控制器和登记对象（iOS 27 类型，用 AnyObject 存）。
+  /// 同一时刻只保留一份外屏客显登记：记住已登记的根控制器和登记对象（iOS 27 类型，用 AnyObject 存）。
   private static weak var externalDisplayAccessoryOwner: UIViewController?
   private static var externalDisplayAccessoryRegistration: AnyObject?
 
@@ -79,6 +97,13 @@ public final class HBPrimarySceneDelegate: UIResponder, UIWindowSceneDelegate {
         {
           return
         }
+        // 根控制器换了：先撤掉旧控制器上的那一份（旧控制器若已释放，弱引用为空，这里跳过）。
+        if let previousOwner = externalDisplayAccessoryOwner,
+          let previousRegistration =
+            externalDisplayAccessoryRegistration as? UISceneAccessoryRegistration
+        {
+          previousOwner.unregisterSceneAccessory(previousRegistration)
+        }
 
         // 名称与 Info.plist 场景清单（plugins/with-hb-external-display.js）一致，同时显式指定代理类。
         let configuration = UISceneConfiguration(
@@ -93,6 +118,10 @@ public final class HBPrimarySceneDelegate: UIResponder, UIWindowSceneDelegate {
         registration.isEnabled = true
         externalDisplayAccessoryOwner = controller
         externalDisplayAccessoryRegistration = registration
+        NSLog(
+          "[HBPrimarySceneDelegate] 已登记外屏客显 root=%@",
+          String(describing: controller)
+        )
       }
     #endif
   }
