@@ -16,6 +16,7 @@ import {
   Image,
   Modal,
   PanResponder,
+  Platform,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -31,7 +32,11 @@ import {
   CART_LINE_TOTAL_LARGE_WIDTH,
   pickCartLineTotalFontSize,
 } from "./cart-line-total-font";
-import { pickCheckoutTotalFontSize } from "./checkout-total-font";
+import {
+  CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+  checkoutTotalMinInlineWidth,
+  pickCheckoutTotalFontSize,
+} from "./checkout-total-font";
 import {
   drawerWarningCopyKey,
   resolveSalesLocale,
@@ -434,7 +439,11 @@ export function SalesScreen({
   const [checkoutTotalWidth, setCheckoutTotalWidth] = useState<number | null>(
     null,
   );
-  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const {
+    fontScale,
+    height: windowHeight,
+    width: windowWidth,
+  } = useWindowDimensions();
   // 横屏宽度够（安卓平板、iPad Air / 10 代 / Pro / 13 寸）用三栏：购物车 | 键盘 | 功能键；
   // 更窄的窗口（iPad mini、10.2 寸 iPad、分屏）保持原来的两栏 + 导航栏。
   const threeColumnLayout =
@@ -1828,10 +1837,23 @@ export function SalesScreen({
   const checkoutAccessibilityLabel = checkoutAmountOnNewLine
     ? `${checkoutActionLabel} · ${checkoutAmountLabel}`
     : null;
+  // 应收大字按实际画出来的宽度挑字号：要算上系统字号倍率，且 iOS / 安卓字宽不同。
+  const checkoutTotalFontOptions = {
+    fontScale,
+    typeface: Platform.OS === "ios" ? "sf-pro" : "roboto",
+  } as const;
   const checkoutTotalFontSize = pickCheckoutTotalFontSize(
     checkoutAmountLabel,
     checkoutTotalWidth,
+    checkoutTotalFontOptions,
   );
+  const checkoutTotalInlineWidth = checkoutTotalMinInlineWidth(
+    checkoutAmountLabel,
+    checkoutTotalFontOptions,
+  );
+  // 两栏和紧凑三栏的结算条很窄，系统字号放大后横排的小计 / 折扣也会挤占应收：这几种情况叠成两行。
+  const stackedCheckoutSummary =
+    !threeColumn || compactThreeColumn || fontScale > 1;
 
   return (
     <PosScreenFrame
@@ -2007,12 +2029,12 @@ export function SalesScreen({
             <View
               style={[
                 styles.checkoutSummary,
-                compactThreeColumn && styles.checkoutSummaryCompact,
+                stackedCheckoutSummary && styles.checkoutSummaryStacked,
               ]}
               testID="sales-summary-pane"
             >
-              {compactThreeColumn ? (
-                // 紧凑三栏：结算条只有约 322 宽，小计 / 折扣叠成两行，横向空间留给应收大字。
+              {stackedCheckoutSummary ? (
+                // 小计 / 折扣叠成两行，横向空间留给应收大字。
                 <View style={styles.checkoutStack} testID="sales-summary-stack">
                   <View style={styles.checkoutStackRow}>
                     <Text style={styles.checkoutCellLabel}>
@@ -2065,17 +2087,25 @@ export function SalesScreen({
               )}
               <View
                 onLayout={(event) => {
-                  // 应收列是 flex:1 分到的剩余宽度，不随金额字号变化，量一次不会来回抖。
+                  // 应收列宽只取决于剩余宽度和下面的 flexBasis（按金额和系统字号定），
+                  // 不随挑出的字号变化，不会来回抖。
                   const width = Math.floor(event.nativeEvent.layout.width);
                   setCheckoutTotalWidth((current) =>
                     current === width ? current : width,
                   );
                 }}
-                style={styles.checkoutTotal}
+                style={[
+                  styles.checkoutTotal,
+                  // 同一行剩余宽度小于 flexBasis 时，应收换到下一行独占整宽（否则会被挤没或截断）。
+                  { flexBasis: checkoutTotalInlineWidth },
+                ]}
                 testID="sales-summary-total"
               >
                 <Text style={styles.checkoutCellLabel}>{t("summary.total")}</Text>
                 <Text
+                  maxFontSizeMultiplier={
+                    CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER
+                  }
                   numberOfLines={1}
                   style={[
                     styles.checkoutTotalAmount,
@@ -5115,21 +5145,25 @@ const styles = createPosStyles((colors) => ({
     gap: 10,
   },
   checkoutSummary: {
+    // 应收换行时两行整体仍在卡片里垂直居中。
+    alignContent: "center",
     alignItems: "center",
     backgroundColor: colors.surface,
     borderColor: colors.border,
     borderRadius: 12,
     borderWidth: 1,
+    columnGap: 24,
     flex: 1,
     flexDirection: "row",
-    gap: 24,
+    flexWrap: "wrap",
     minWidth: 0,
     paddingHorizontal: 18,
     paddingVertical: 8,
+    rowGap: 4,
   },
   checkoutCell: { gap: 2 },
-  // 紧凑三栏：小计 / 折扣叠成两行（标签在左、金额在右），应收大字照旧在最右。
-  checkoutSummaryCompact: { gap: 16, paddingHorizontal: 16 },
+  // 小计 / 折扣叠成两行（标签在左、金额在右）时收窄间距，应收大字照旧靠右。
+  checkoutSummaryStacked: { columnGap: 16, paddingHorizontal: 16 },
   checkoutStack: { flexShrink: 0, gap: 5 },
   checkoutStackRow: {
     alignItems: "baseline",
@@ -5156,13 +5190,17 @@ const styles = createPosStyles((colors) => ({
   },
   checkoutTotal: {
     alignItems: "flex-end",
-    flex: 1,
+    // flexBasis 在组件里按金额给出，决定应收要不要换到下一行；maxWidth 防止独占一行时超出卡片。
+    // flexShrink 必须是 0：Yoga 对容器里唯一「可伸又可缩」的子项会忽略 flexBasis（按 0 算），就永远不换行。
+    flexGrow: 1,
+    flexShrink: 0,
     gap: 2,
+    maxWidth: "100%",
     minWidth: 0,
   },
   checkoutTotalAmount: {
     color: colors.ink,
-    // 默认 34；实际字号由 pickCheckoutTotalFontSize 按列宽覆盖（letterSpacing 与 checkout-total-font.ts 同步）。
+    // 默认 34；实际字号由 pickCheckoutTotalFontSize 按列宽和系统字号覆盖（letterSpacing 与 checkout-total-font.ts 同步）。
     fontSize: 34,
     fontVariant: ["tabular-nums"],
     fontWeight: "900",
