@@ -204,6 +204,11 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
      * 可选字段，避免旧测试桩全部要补。
      */
     apkUpdates?: AndroidApkUpdateService | null;
+    /**
+     * 安卓平板「远程协助」（装公司版 RustDesk 并登记进地址簿）；iPad 为 null。
+     * 必填：漏挂时类型检查直接报错（曾经静默丢失，真机上卡片从未出现）。
+     */
+    remoteAssist: RemoteAssistService | null;
     appUpdateRecovery: AppUpdateRecoveryRuntimePort;
     serverConnection: PreloginServerConnectionControl;
     /**
@@ -1160,25 +1165,6 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           }
         : {}),
       connectivity: network,
-      // 安卓平板「远程协助」：装 / 开公司定制版 RustDesk（默认连自建服务器）；iPad 不提供（RustDesk 在 iOS 不能被控）。
-      ...(Platform.OS === "android"
-        ? {
-            remoteAssist: new RemoteAssistService({
-              transport,
-              // 旧安卓原生包没有该模块时为 null，设置页提示更新安装包。
-              native: loadRemoteAssistNativeModule(),
-              files: new ExpoCatalogFileStore("hb-remote-assist"),
-              // 自动登记进公司地址簿并发心跳；固定密码只存本机安全存储。
-              registrar: new RemoteAssistRegistrar({
-                transport,
-                secrets: secureStore,
-                createId,
-                randomBytes: (length) => Crypto.getRandomBytesAsync(length),
-                now: () => Date.now(),
-              }),
-            }),
-          }
-        : {}),
       cashierAuthentication,
       cashierSessionSecurity: {
         getDeviceIdentity: () => deviceSession.getDeviceIdentity(),
@@ -1463,9 +1449,30 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         },
       }) ?? null;
 
+    // 安卓平板「远程协助」：装 / 开公司定制版 RustDesk（默认连自建服务器）；iPad 不提供（RustDesk 在 iOS 不能被控）。
+    // 直接挂到返回的服务对象上：生产组合函数只传出它认识的服务，经它转交会被静默丢掉。
+    const remoteAssist =
+      Platform.OS === "android"
+        ? new RemoteAssistService({
+            transport,
+            // 旧安卓原生包没有该模块时为 null，设置页提示更新安装包。
+            native: loadRemoteAssistNativeModule(),
+            files: new ExpoCatalogFileStore("hb-remote-assist"),
+            // 自动登记进公司地址簿并发心跳；固定密码只存本机安全存储。
+            registrar: new RemoteAssistRegistrar({
+              transport,
+              secrets: secureStore,
+              createId,
+              randomBytes: (length) => Crypto.getRandomBytesAsync(length),
+              now: () => Date.now(),
+            }),
+          })
+        : null;
+
     return {
       ...services,
       cashierSession,
+      remoteAssist,
       apiBaseUrl,
       deviceSession: publicDeviceSession,
       cashierSessionInvalidation: publicCashierSessionInvalidation,
