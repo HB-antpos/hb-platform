@@ -17,7 +17,17 @@ test("常见金额用最大字号 26", () => {
 test("金额越长字号逐档降低，但不低于最小档", () => {
   assert.equal(pickCartLineTotalFontSize("AU$100.00"), 22);
   assert.equal(pickCartLineTotalFontSize("AU$1,234.50"), 19);
-  assert.equal(pickCartLineTotalFontSize("AU$1,234,567.89"), 16);
+  // 16 号放不下（以前会被截成「…」），再降一档到 13。
+  assert.equal(pickCartLineTotalFontSize("AU$1,234,567.89"), 13);
+});
+
+test("系统字号放大时按放大后的宽度挑档，最多算到应收同一上限倍率", () => {
+  const pick = (text: string, fontScale: number) =>
+    pickCartLineTotalFontSize(text, CART_LINE_TOTAL_LARGE_WIDTH, fontScale);
+  assert.equal(pick("AU$99.99", 1), 26);
+  assert.equal(pick("AU$99.99", 1.353), 19);
+  assert.equal(pick("AU$12,345.67", 1.353), 13);
+  assert.equal(pick("AU$99.99", 3), pick("AU$99.99", 1.353));
 });
 
 test("挑出的字号估算宽度放得下，且不会错过更大的一档", () => {

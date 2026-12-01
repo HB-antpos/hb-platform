@@ -119,6 +119,28 @@ function quickDiscountKeyRows(getRow: (testID: string) => unknown): string[][] {
   }
 }
 
+/**
+ * 支付键非空时固定两行：动作和金额各是一个独立 Text。
+ * 拼成一个「动作\n金额」的 Text 靠系统缩字时，缩不下的金额整行画不出来（模拟器实测），
+ * 所以这里不允许再出现 adjustsFontSizeToFit。
+ */
+function expectTwoLinePaymentButton(
+  payment: Parameters<typeof within>[0],
+  action: string,
+  amount: string,
+): void {
+  const actionText = within(payment).getByText(action);
+  expect(actionText.props.numberOfLines).toBe(2);
+  expect(actionText.props.adjustsFontSizeToFit).toBeUndefined();
+  const amountText = within(payment).getByTestId("sales-checkout-button-amount");
+  expect(amountText).toHaveTextContent(amount);
+  expect(amountText.props.numberOfLines).toBe(1);
+  expect(amountText.props.adjustsFontSizeToFit).toBeUndefined();
+  expect(amountText.props.maxFontSizeMultiplier).toBe(
+    CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+  );
+}
+
 const QUICK_DISCOUNT_TWO_ROWS = [
   ["sales-discount-0", "sales-discount-1000", "sales-discount-2000"],
   ["sales-discount-3000", "sales-discount-4000", "sales-discount-5000"],
@@ -1336,6 +1358,30 @@ describe("SalesScreen", () => {
     await wide.unmount();
   });
 
+  it("安卓宽屏档系统字号放大时，行金额按放大后的宽度挑字号，并限制放大倍率", async () => {
+    setWindowSize(1440, 900, 1.353);
+    const salesPresenter = presenter(
+      new ScreenCartPort(cartSnapshot(1_234_567)),
+    );
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    // 测试环境把金额写成「$12,345.67」：22 号在 1.353 倍下超出 136 宽，要降到 16。
+    const total = wide.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total).fontSize).toBe(16);
+    expect(total.props.maxFontSizeMultiplier).toBe(
+      CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+    );
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
   it("iPad 三栏商品行不放大：序号单独一列、行金额照旧自动缩字", async () => {
     setWindowSize(1366, 1024);
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
@@ -1416,7 +1462,7 @@ describe("SalesScreen", () => {
       expect(descendantTestIds(navRail)).toEqual(
         expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
       );
-      // 两栏：快捷折扣一行 6 个，购物车有缩略图，支付键文字一行。
+      // 两栏：快捷折扣一行 6 个，购物车有缩略图，支付键动作与金额分两行。
       expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual([
         QUICK_DISCOUNT_TWO_ROWS.flat(),
       ]);
@@ -1426,6 +1472,11 @@ describe("SalesScreen", () => {
       expect(
         screen.getByTestId("sales-open-payment").props.accessibilityLabel,
       ).toBe(`跳转支付 · ${formatAud(995, "zh")}`);
+      expectTwoLinePaymentButton(
+        screen.getByTestId("sales-open-payment"),
+        "跳转支付",
+        formatAud(995, "zh"),
+      );
 
       salesPresenter.destroy();
       await screen.unmount();
@@ -1508,9 +1559,7 @@ describe("SalesScreen", () => {
       expect(payment.props.accessibilityLabel).toBe(
         `跳转支付 · ${formatAud(995, "zh")}`,
       );
-      expect(
-        within(payment).getByText(`跳转支付\n${formatAud(995, "zh")}`),
-      ).toBeTruthy();
+      expectTwoLinePaymentButton(payment, "跳转支付", formatAud(995, "zh"));
 
       salesPresenter.destroy();
       await screen.unmount();
@@ -1552,9 +1601,7 @@ describe("SalesScreen", () => {
     expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
     const payment = screen.getByTestId("sales-open-payment");
     expect(flattenedStyle(payment).flexBasis).toBe(260);
-    expect(
-      within(payment).getByText(`跳转支付\n${formatAud(995, "zh")}`),
-    ).toBeTruthy();
+    expectTwoLinePaymentButton(payment, "跳转支付", formatAud(995, "zh"));
 
     salesPresenter.destroy();
     await screen.unmount();
@@ -1624,6 +1671,120 @@ describe("SalesScreen", () => {
 
     salesPresenter.destroy();
     await screen.unmount();
+  });
+
+  it("支付键金额按文字区实测宽度和系统字号挑字号，列变宽后恢复 26", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(
+      new ScreenCartPort(cartSnapshot(10_000)),
+    );
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = () => screen.getByTestId("sales-open-payment");
+    const amount = () =>
+      within(payment()).getByTestId("sales-checkout-button-amount");
+    expectTwoLinePaymentButton(payment(), "跳转支付", formatAud(10_000, "zh"));
+    expect(
+      flattenedStyle(within(payment()).getByText("跳转支付")).fontSize,
+    ).toBe(26);
+    // 动作行限制放大倍率，给金额留出高度；长英文不在单词中间断开。
+    expect(
+      within(payment()).getByText("跳转支付").props.maxFontSizeMultiplier,
+    ).toBe(1.2);
+    // 宽度量出来之前用最大档。
+    expect(flattenedStyle(amount()).fontSize).toBe(26);
+
+    const layoutLabel = async (width: number) => {
+      await fireEvent(
+        within(payment()).getByTestId("sales-checkout-button-label"),
+        "layout",
+        { nativeEvent: { layout: { height: 80, width, x: 0, y: 0 } } },
+      );
+    };
+    // 测试环境金额是「$100.00」：100 宽、1.235 倍时放得下的最大档是 16。
+    await layoutLabel(100);
+    expect(flattenedStyle(amount()).fontSize).toBe(16);
+    await layoutLabel(400);
+    expect(flattenedStyle(amount()).fontSize).toBe(26);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("0 元订单的动作文字更长，支付键动作行降到 22 号，避免窄档折成孤字或截成「…」", async () => {
+    setWindowSize(1194, 834, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot(0)));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = screen.getByTestId("sales-open-payment");
+    expectTwoLinePaymentButton(payment, "完成 0 元订单", formatAud(0, "zh"));
+    expect(
+      flattenedStyle(within(payment).getByText("完成 0 元订单")).fontSize,
+    ).toBe(22);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("购物车为空时支付键仍是单行提示，不画金额行", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = screen.getByTestId("sales-open-payment");
+    expect(within(payment).getByText("加入商品后继续")).toBeTruthy();
+    expect(
+      within(payment).queryByTestId("sales-checkout-button-amount"),
+    ).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("两栏快捷折扣一行 6 个键很窄，键名限制放大倍率避免「10…」；三栏不限制", async () => {
+    for (const [width, height, expected] of [
+      [1080, 810, 1.2],
+      [1194, 834, undefined],
+    ] as const) {
+      setWindowSize(width, height, 1.353);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      expect(
+        within(screen.getByTestId("sales-discount-1000")).getByText("10%").props
+          .maxFontSizeMultiplier,
+      ).toBe(expected);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
   });
 
   it("结算条放不下时应收换到独占一行：三种窗口都按应收文字给出最小同行宽度", async () => {
