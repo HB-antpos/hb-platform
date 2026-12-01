@@ -10,7 +10,7 @@
 
 | 部分 | 位置 | 说明 |
 |---|---|---|
-| 公司版 APK | 私有仓库 `HB-antpos/rustdesk-hb` 的 `.github/workflows/hb-android-arm64.yml`（分支 `hb/android-arm64`） | 写死 `rd.hotbargain.vip` + hbbs 公钥，包名 `com.hbweb.rustdesk`，公司证书签名；`versionCode = 67 × 100 + hb 号` |
+| 公司版 APK | 私有仓库 `HB-antpos/rustdesk-hb` 的 `.github/workflows/hb-android-arm64.yml`（已合入 `main`，只能手动触发） | 写死 `rd.hotbargain.vip` + hbbs 公钥，包名 `com.hbweb.rustdesk`，公司证书签名；`versionCode = 67 × 100 + hb 号` |
 | 中心配置 | `RemoteMaintenance:AndroidRustdeskArtifact` | 可选；不配时 Windows 远程维护完全不受影响。`PackageName` 必须是 `com.hbweb.rustdesk` |
 | 中心接口 | `GET api/remote-maintenance/android-client`、`GET api/remote-maintenance/artifacts/rustdesk-android` | 内部密钥 + 硬件码，只认启用中的 AndroidTablet POS；管理端 manifest 多一项 `rustdeskAndroid` |
 | POS API | 同名两个接口 | 透传中心；APK 下载透传 `Range`（平板按 4 MB 分段续传） |
@@ -22,11 +22,11 @@
 
 1. **fork 出 APK**：仓库变量 `HB_RS_PUB_KEY`（hbbs `id_ed25519.pub`）、四个签名 secret（见 fork `hb/README.md`），手动运行「HB RustDesk Android arm64」。签名证书一旦发出不能换。
 2. **1042 测试平板手动验证**：手动装 APK，确认 ID/中继服务器显示 `rd.hotbargain.vip`、Mac 能连进去控制。
-3. **部署中心 + POS API + Web**：APK 放到服务器 `ArtifactRootPath` 下，按产物 `android-artifact.json` 填 `AndroidRustdeskArtifact`。只增不改，旧客户端不受影响。
+3. **部署中心 + POS API + Web**：APK 放到服务器 `ArtifactRootPath` 下，按产物 `android-artifact.json` 在主 API 的 `.env` 填 `REMOTE_MAINTENANCE_ANDROID_*`（对照表见 [`remote-maintenance-contract.md`](../remote-maintenance-contract.md) 的启用步骤），服务器 `docker-compose.yml` 须带这组映射，改完重建 `hb-api`。只增不改，旧客户端不受影响。
 4. **重建安卓平板原生包**（新增原生模块与 `REQUEST_INSTALL_PACKAGES`，不能走 OTA）。iPad 原生包不受影响。
 5. 平板上走一遍：设置 › 设备注册 › 远程协助 → 下载并安装 → 打开 → 总部连入。
 
 ## 回滚
 
-- 中心删掉 `AndroidRustdeskArtifact` 配置即停止下发（平板显示「总部尚未发布」），已装的 RustDesk 仍可打开。
+- 中心 `.env` 删掉 `REMOTE_MAINTENANCE_ANDROID_*` 并重建 `hb-api` 即停止下发（平板显示「总部尚未发布」），已装的 RustDesk 仍可打开。
 - 平板原生包回退到上一版即无该入口。
