@@ -1372,7 +1372,7 @@ for (const [nativeCode, expectedStatus] of [
   });
 }
 
-test("连接打印机成功后保存当前 draft 与 UUID", async () => {
+test("连接打印机成功后保存当前 draft 与 UUID，并默认打开钱箱", async () => {
   const port = new FakeSettingsPort();
   const presenter = createPresenter(port);
   await presenter.load();
@@ -1386,6 +1386,7 @@ test("连接打印机成功后保存当前 draft 与 UUID", async () => {
   assert.deepEqual(port.savedPrinters, [
     {
       ...DEFAULT_RECEIPT_PRINTER_SETTINGS,
+      drawerEnabled: true,
       peripheralId: "printer-2",
       paper: "58mm",
       locale: "zh-CN",
@@ -1393,8 +1394,29 @@ test("连接打印机成功后保存当前 draft 与 UUID", async () => {
     },
   ]);
   assert.equal(presenter.getState().printer.peripheralId, "printer-2");
+  assert.equal(presenter.getState().printer.drawerEnabled, true);
+  // 只默认打开钱箱；自动打印仍保持店员自己的选择。
+  assert.equal(presenter.getState().printer.printEnabled, false);
   assert.equal(presenter.getState().hardware.printerStatus, "connected");
   assert.equal(presenter.getState().statusCode, "printer-connected");
+});
+
+test("连接打印机后默认打开的钱箱可以手动关掉保存，下次手动连接才再次打开", async () => {
+  const port = new FakeSettingsPort();
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  await presenter.connectPrinter("printer-2");
+  presenter.setDrawerEnabled(false);
+  await presenter.savePrinterSettings();
+
+  assert.equal(port.savedPrinters.at(-1)?.drawerEnabled, false);
+  assert.equal(presenter.getState().printer.drawerEnabled, false);
+
+  await presenter.connectPrinter("printer-2");
+
+  assert.equal(port.savedPrinters.at(-1)?.drawerEnabled, true);
+  assert.equal(presenter.getState().printer.drawerEnabled, true);
 });
 
 test("连接失败与已连接但保存失败使用不同状态且保留真实硬件状态", async () => {
@@ -1419,6 +1441,11 @@ test("连接失败与已连接但保存失败使用不同状态且保留真实�
   assert.equal(
     connectFailurePresenter.getState().printer.peripheralId,
     null,
+  );
+  // 没连上就不打开钱箱。
+  assert.equal(
+    connectFailurePresenter.getState().printer.drawerEnabled,
+    false,
   );
   assert.equal(
     connectFailurePresenter.getState().hardware.printerStatus,
@@ -1455,6 +1482,8 @@ test("连接失败与已连接但保存失败使用不同状态且保留真实�
     saveFailurePresenter.getState().printer.peripheralId,
     "printer-save-fails",
   );
+  // 保存失败时开关仍留在 draft 里，点「保存」即可落库。
+  assert.equal(saveFailurePresenter.getState().printer.drawerEnabled, true);
   assert.equal(
     saveFailurePresenter.getState().hardware.printerStatus,
     "connected",

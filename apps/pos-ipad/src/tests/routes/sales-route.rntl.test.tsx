@@ -538,6 +538,23 @@ test("销售功能按钮只调用受保护履约 facade，并完整映射终态"
   );
   expect(mockReprintReceipt).toHaveBeenCalledTimes(cases.length);
   expect(mockOpenCashDrawer).toHaveBeenCalledTimes(1);
+
+  // 手动开箱被本机设置挡住时，原因码要带回收银页；其他 not-found 不带原因。
+  const drawerBlocks = [
+    ["DRAWER_DISABLED", { kind: "not-found", drawerBlock: "disabled" }],
+    [
+      "DRAWER_PRINTER_NOT_CONFIGURED",
+      { kind: "not-found", drawerBlock: "printer-missing" },
+    ],
+    [null, { kind: "not-found" }],
+  ] as const;
+  for (const [errorCode, expected] of drawerBlocks) {
+    mockOpenCashDrawer.mockResolvedValueOnce({
+      state: "not-found",
+      errorCode,
+    });
+    expect(await mockSalesScreenProps.onOpenCashDrawer()).toEqual(expected);
+  }
   await screen.unmount();
 });
 

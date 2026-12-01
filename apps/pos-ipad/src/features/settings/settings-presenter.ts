@@ -2433,6 +2433,8 @@ export class SettingsPresenter {
         normalizePrinterSettings({
           ...this.state.printer,
           peripheralId: normalizedId,
+          // 钱箱接在小票打印机上：手动连接打印机后默认打开钱箱；没接钱箱的门店可再关掉并保存。
+          drawerEnabled: true,
         }),
         this.state.device.storeCode,
       );
