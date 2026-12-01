@@ -60,6 +60,11 @@ header override 会持久化，Updates 启用时冷启动会先 best-effort 清�
 bootstrap header，不承载发布内容，也不得复用 `apps/mobile` 的 `production`
 channel。中央后台会拒绝重复登记已被其他 release 使用的 channel。
 
+OTA 打包用的是发布工作区本地的 `node_modules`。发布前先在仓库根目录 `npm install`
+让 `patches/` 里的依赖补丁打上（拷贝旧的 `node_modules` 会静默漏掉），再执行
+`node --test apps/pos-ipad/scripts/check-zeller-display-patch.test.mjs`；漏掉 Zeller
+弹层补丁会让安卓平板整屏发灰。
+
 发布并登记 release 使用专用脚本：
 
 ```bash
