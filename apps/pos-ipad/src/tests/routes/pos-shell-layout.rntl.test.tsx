@@ -20,6 +20,11 @@ jest.mock("expo-router", () => {
   };
 });
 
+// 远程协助常驻任务依赖运行时（有单独测试），这里只测外壳布局。
+jest.mock("@/features/remote-assist/remote-assist-shell-keeper", () => ({
+  RemoteAssistShellKeeper: () => null,
+}));
+
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     i18n: { language: "zh", resolvedLanguage: "zh" },

@@ -16,6 +16,15 @@ internal const val CLIENT_APK_FILE_NAME = "hb-rustdesk.apk"
 /** RustDesk 单架构 APK 约 30 MB；留足余量，同时挡住异常大的文件。 */
 internal const val MAX_CLIENT_APK_SIZE_BYTES = 200L * 1024 * 1024
 
+/**
+ * 公司版 RustDesk（hb5 起）的登记服务：与 fork 的 HbProvisioningService / HbProvisioningConfig 一致。
+ * 类名仍是上游包路径（fork 只改了 applicationId）。
+ */
+internal const val PROVISIONING_SERVICE_CLASS = "com.carriez.flutter_hbb.HbProvisioningService"
+internal const val PROVISIONING_MSG_STATUS = 1
+internal const val PROVISIONING_MSG_PROVISION = 2
+internal const val PROVISIONING_TIMEOUT_MS = 10_000L
+
 private const val MAX_SAFE_JAVASCRIPT_INTEGER = 9_007_199_254_740_991.0
 private val SHA256_HEX = Regex("^[A-Fa-f0-9]{64}$")
 private val COLON_SHA256 = Regex("^(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$")
@@ -141,6 +150,21 @@ internal object HBRemoteAssistPolicy {
       installed.signer.hasMultipleSigners ||
       installed.signer.currentSignerDigests.single() !in archive.signer.signingCertificateHistory
     ) {
+      throw RemoteAssistException(
+        "REMOTE_ASSIST_INSTALLED_SIGNER_CONFLICT",
+        "本机已装的 RustDesk 签名与公司版本不同，请先卸载后再安装。",
+      )
+    }
+  }
+
+  /**
+   * 交密码给 RustDesk 之前：已装的包必须是单一 signer 且等于服务端钉住的公司证书，
+   * 否则可能是同包名的假应用在收密码。
+   */
+  fun requireTrustedClient(installed: ClientSignerEvidence, expectedSigningCertificateSha256: String) {
+    val expected = normalizeCertificateSha256(expectedSigningCertificateSha256)
+    validateEvidence(installed)
+    if (installed.hasMultipleSigners || installed.currentSignerDigests.single() != expected) {
       throw RemoteAssistException(
         "REMOTE_ASSIST_INSTALLED_SIGNER_CONFLICT",
         "本机已装的 RustDesk 签名与公司版本不同，请先卸载后再安装。",

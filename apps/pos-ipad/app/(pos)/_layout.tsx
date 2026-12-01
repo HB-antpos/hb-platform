@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 
+import { RemoteAssistShellKeeper } from "@/features/remote-assist/remote-assist-shell-keeper";
 import { PosShellHost, posShellScreenLayout } from "@/ui/shell/pos-shell-host";
 import { posColors, usePosThemeVersion } from "@/ui/theme";
 
@@ -16,6 +17,8 @@ export default function PosShellLayout() {
   usePosThemeVersion();
   return (
     <PosShellHost>
+      {/* 安卓平板：收银员在线登录且在前台时登记公司版 RustDesk 并发心跳；iPad 没有该服务，什么也不做。 */}
+      <RemoteAssistShellKeeper />
       <Stack
         // 每一页包一层焦点跟踪：只有当前页能把自己的侧栏高亮 / 锁定等配置登记给外壳。
         screenLayout={posShellScreenLayout}

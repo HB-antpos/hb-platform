@@ -5,6 +5,7 @@ import { AppState, Text, View } from "react-native";
 import { settingsText, type SettingsCopyKey, type SettingsLocale } from "./settings-copy";
 
 import { displayServerHost } from "@/features/remote-assist/remote-assist-contract";
+import type { RemoteAssistReadiness } from "@/features/remote-assist/remote-assist-registrar";
 import type {
   RemoteAssistService,
   RemoteAssistView,
@@ -24,9 +25,9 @@ type Feedback =
 /**
  * 设置 → 设备注册「远程协助」卡片（只在安卓平板显示）。
  *
- * 中文注释：一期是「有人在场的协助」——Android 每次被控都要店员当场同意屏幕录制，做不到无人值守，
- * 所以这里只负责装好 / 更新 / 打开公司版 RustDesk；ID 与一次性密码由店员读给总部。
- * 从系统安装器或授权设置页回来时（AppState 变 active）自动刷新状态。
+ * 中文注释：装好 / 更新 / 打开公司版 RustDesk，并自动登记进公司地址簿（固定密码由本机生成）。
+ * 就绪清单对应总部能否直接连上：登记、录屏授权（服务启动时同意一次）、无障碍、开机自启、锁屏未设密码。
+ * 从系统安装器、RustDesk 或系统设置页回来时（AppState 变 active）自动刷新状态。
  */
 export function RemoteAssistCard({
   locale,
@@ -35,6 +36,7 @@ export function RemoteAssistCard({
   usePosThemeVersion();
   const t: Translate = (key, values) => settingsText(locale, key, values);
   const [view, setView] = useState<RemoteAssistView | null>(null);
+  const [readiness, setReadiness] = useState<RemoteAssistReadiness | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const mounted = useRef(true);
@@ -48,8 +50,20 @@ export function RemoteAssistCard({
       if (next.kind === "loaded" && next.action === "open" && next.server.status === "ready") {
         void service.cleanupDownloadedPackage();
       }
+      if (next.kind !== "loaded" || !next.installed.installed) {
+        setReadiness(null);
+        return;
+      }
     } catch {
       if (mounted.current) setView({ kind: "loaded", ...unreachableFallback() });
+      return;
+    }
+    // 打开卡片或从 RustDesk / 系统设置回来时立即登记并刷新清单，不用等下一个心跳周期。
+    try {
+      const next = await service.sync();
+      if (mounted.current) setReadiness(next);
+    } catch {
+      if (mounted.current) setReadiness(null);
     }
   }, [service]);
 
@@ -123,6 +137,7 @@ export function RemoteAssistCard({
         </View>
       </View>
       {renderNotice(view, t)}
+      {readiness ? renderChecklist(readiness, t) : null}
       <View style={styles.actionRow}>{renderActions(view, busy, t, install, open, refresh)}</View>
       {feedback ? (
         <Text
@@ -189,6 +204,52 @@ function renderNotice(view: RemoteAssistView | null, t: Translate) {
           {t(key)}
         </Text>
       ))}
+    </View>
+  );
+}
+
+/** 就绪清单：总部能否从地址簿直接连上本机，一眼看出缺哪一项。 */
+function renderChecklist(readiness: RemoteAssistReadiness, t: Translate) {
+  const client = readiness.client;
+  const rows: Readonly<{ id: string; label: SettingsCopyKey; ok: boolean | null; detail?: SettingsCopyKey }>[] = [
+    {
+      id: "registration",
+      label: "remoteAssist.check.registration",
+      ok: readiness.registration === "registered",
+      detail: `remoteAssist.registration.${readiness.registration}`,
+    },
+    { id: "screen", label: "remoteAssist.check.screen", ok: client?.screenCaptureReady ?? null },
+    { id: "input", label: "remoteAssist.check.input", ok: client?.inputEnabled ?? null },
+    { id: "boot", label: "remoteAssist.check.boot", ok: client ? client.startOnBoot && client.canStartOnBoot : null },
+    {
+      id: "lock",
+      label: "remoteAssist.check.lock",
+      ok: readiness.deviceSecure === null ? null : !readiness.deviceSecure,
+    },
+  ];
+  // 旧原生包读不到本机各项状态，只留一行提示更新安装包。
+  const visibleRows = readiness.registration === "unsupported" ? rows.slice(0, 1) : rows;
+  return (
+    <View style={styles.checklist} testID="settings-remote-assist-checklist">
+      {visibleRows.map((row) => (
+        <View key={row.id} style={styles.checkRow} testID={`settings-remote-assist-check-${row.id}`}>
+          <MaterialCommunityIcons
+            accessible={false}
+            color={row.ok === true ? posColors.green : row.ok === false ? posColors.red : posColors.mutedInk}
+            name={row.ok === true ? "check-circle" : row.ok === false ? "alert-circle" : "minus-circle-outline"}
+            size={18}
+          />
+          <Text style={styles.checkLabel}>{t(row.label)}</Text>
+          <Text style={styles.checkValue}>
+            {t(row.detail ?? (row.ok === true ? "remoteAssist.check.ok" : row.ok === false ? "remoteAssist.check.todo" : "remoteAssist.check.unknown"))}
+          </Text>
+        </View>
+      ))}
+      {readiness.deviceSecure ? (
+        <Text style={styles.feedbackDanger} testID="settings-remote-assist-lock-hint">
+          {t("remoteAssist.lockHint")}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -287,6 +348,10 @@ const styles = createPosStyles((colors) => ({
   },
   noticeText: { color: colors.ink, fontSize: 13, fontWeight: "600", lineHeight: 19 },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  checklist: { gap: 6 },
+  checkRow: { alignItems: "center", flexDirection: "row", gap: 8 },
+  checkLabel: { color: colors.ink, flex: 1, fontSize: 13, fontWeight: "700", minWidth: 0 },
+  checkValue: { color: colors.mutedInk, fontSize: 12.5, fontWeight: "700" },
   feedback: { color: colors.mutedInk, fontSize: 13, fontWeight: "700", lineHeight: 19 },
   feedbackDanger: { color: colors.red },
 }));

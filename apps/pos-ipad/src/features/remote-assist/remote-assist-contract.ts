@@ -69,6 +69,59 @@ export function normalizeRemoteAssistClientConfig(value: unknown): RemoteAssistC
   });
 }
 
+/** 公司版 RustDesk 登记（进公司地址簿）与状态心跳。 */
+export const REMOTE_ASSIST_REGISTER_PATH = "/api/remote-maintenance/android-register";
+export const REMOTE_ASSIST_HEARTBEAT_PATH = "/api/remote-maintenance/android-heartbeat";
+
+/** 公司版 RustDesk 登记服务（hb5 起）回报的本机状态；不含密码。 */
+export type RemoteAssistClientState = Readonly<{
+  /** RustDesk 界面打开过一次后才有配置目录，之前读不到 ID、也写不了密码。 */
+  configReady: boolean;
+  id: string | null;
+  versionCode: number;
+  /** 录屏授权在手（服务运行且已同意录屏）。 */
+  screenCaptureReady: boolean;
+  /** 「RustDesk Input」无障碍服务是否开启（远程点按需要）。 */
+  inputEnabled: boolean;
+  startOnBoot: boolean;
+  canStartOnBoot: boolean;
+  permanentPasswordSet: boolean;
+  verificationMethod: string;
+  approveMode: string;
+}>;
+
+export function normalizeRemoteAssistClientState(value: unknown): RemoteAssistClientState {
+  const root = record(value, "client state");
+  const flag = (key: string) => root[key] === true;
+  const optionalText = (key: string) => (typeof root[key] === "string" ? (root[key] as string) : "");
+  const configReady = flag("configReady");
+  const id = typeof root.id === "string" && /^[A-Za-z0-9]{1,120}$/u.test(root.id) ? root.id : null;
+  if (configReady && id === null) throw new TypeError("Remote assist client id is invalid.");
+  return Object.freeze({
+    configReady,
+    id,
+    versionCode: typeof root.versionCode === "number" && Number.isSafeInteger(root.versionCode) ? root.versionCode : 0,
+    screenCaptureReady: flag("screenCaptureReady"),
+    inputEnabled: flag("inputEnabled"),
+    startOnBoot: flag("startOnBoot"),
+    canStartOnBoot: flag("canStartOnBoot"),
+    permanentPasswordSet: flag("permanentPasswordSet"),
+    verificationMethod: optionalText("verificationMethod"),
+    approveMode: optionalText("approveMode"),
+  });
+}
+
+export type RemoteAssistRegistration = Readonly<{ deviceId: string; monitorToken: string }>;
+
+export function normalizeRemoteAssistRegistration(value: unknown): RemoteAssistRegistration {
+  const root = record(value, "registration");
+  const deviceId = text(root.deviceId, "deviceId", 64);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(deviceId)) {
+    throw new TypeError("Remote assist deviceId is invalid.");
+  }
+  return Object.freeze({ deviceId, monitorToken: text(root.monitorToken, "monitorToken", 512) });
+}
+
 /** 展示给店员核对用：去掉端口只留主机名。 */
 export function displayServerHost(address: string): string {
   const index = address.lastIndexOf(":");

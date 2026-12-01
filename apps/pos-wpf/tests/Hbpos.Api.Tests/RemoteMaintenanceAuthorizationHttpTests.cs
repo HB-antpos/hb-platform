@@ -120,6 +120,37 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
     }
 
     [Fact]
+    public async Task 安卓心跳令牌失效返回409与errorCode_不返回401()
+    {
+        await using var factory = CreateAuthorizedFactory();
+        factory.Gateway.HeartbeatResult = RemoteMaintenanceGatewayResult<bool>.Fail(
+            "REMOTE_MAINTENANCE_TOKEN_INVALID", "远程维护中心拒绝心跳", 401);
+        using var client = CreateAuthorizedClient(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/remote-maintenance/android-heartbeat",
+            new RemoteMaintenanceAndroidHeartbeatRequest(Guid.NewGuid(), "stale", 1, "1.4.9+6705", "running"));
+
+        // 收银 App 把 401 当会话失效而登出收银员，所以中心的 401 必须改写。
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("REMOTE_MAINTENANCE_TOKEN_INVALID", json.RootElement.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task 中心内部密钥不对时安卓接口返回503而不是401()
+    {
+        await using var factory = CreateAuthorizedFactory();
+        factory.Gateway.AndroidClientResult = RemoteMaintenanceGatewayResult<RemoteMaintenanceAndroidClientResponse>.Fail(
+            "REMOTE_MAINTENANCE_INTERNAL_AUTH_REQUIRED", "远程维护中心拒绝请求", 401);
+        using var client = CreateAuthorizedClient(factory);
+
+        using var response = await client.GetAsync("/api/remote-maintenance/android-client");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
     public async Task 安卓包分段下载透传Range与206响应头()
     {
         await using var factory = CreateAuthorizedFactory();
@@ -335,10 +366,12 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
                 new(Guid.NewGuid(), "monitor-token", "https://center.example.test/heartbeat")));
         }
 
+        public RemoteMaintenanceGatewayResult<bool> HeartbeatResult { get; set; } = RemoteMaintenanceGatewayResult<bool>.Ok(true);
+
         public Task<RemoteMaintenanceGatewayResult<bool>> SendAndroidHeartbeatAsync(RemoteMaintenanceAndroidHeartbeatRequest request, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(RemoteMaintenanceGatewayResult<bool>.Ok(true));
+            return Task.FromResult(HeartbeatResult);
         }
     }
 

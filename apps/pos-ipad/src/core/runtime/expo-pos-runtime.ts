@@ -43,6 +43,7 @@ import {
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
+import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
 import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
 import type { SettingsPaymentSettingsInput } from "../../features/settings";
 import { getApiEntryModeCoordinator } from "../api/api-entry-mode-store";
@@ -1167,6 +1168,14 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
               // 旧安卓原生包没有该模块时为 null，设置页提示更新安装包。
               native: loadRemoteAssistNativeModule(),
               files: new ExpoCatalogFileStore("hb-remote-assist"),
+              // 自动登记进公司地址簿并发心跳；固定密码只存本机安全存储。
+              registrar: new RemoteAssistRegistrar({
+                transport,
+                secrets: secureStore,
+                createId,
+                randomBytes: (length) => Crypto.getRandomBytesAsync(length),
+                now: () => Date.now(),
+              }),
             }),
           }
         : {}),
