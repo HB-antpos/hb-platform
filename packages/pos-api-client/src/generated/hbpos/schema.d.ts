@@ -5131,6 +5131,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-maintenance/android-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                    "text/json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                    "application/*+json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                        "application/json": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                        "text/json": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-maintenance/android-heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                    "text/json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                    "application/*+json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                };
+            };
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-maintenance/artifacts/{kind}": {
         parameters: {
             query?: never;
@@ -8409,12 +8491,35 @@ export interface components {
             publicKey?: string | null;
             artifact?: components["schemas"]["RemoteMaintenanceAndroidArtifact"];
         };
+        RemoteMaintenanceAndroidHeartbeatRequest: {
+            /** Format: uuid */
+            deviceId?: string;
+            monitorToken?: string | null;
+            /** Format: int64 */
+            sequence?: number;
+            clientVersion?: string | null;
+            serviceStatus?: string | null;
+        };
+        RemoteMaintenanceAndroidRegisterRequest: {
+            /** Format: uuid */
+            operationId?: string;
+            rustdeskId?: string | null;
+            clientVersion?: string | null;
+            password?: string | null;
+            deviceModel?: string | null;
+        };
         RemoteMaintenanceCommitRequest: {
             /** Format: uuid */
             operationId?: string;
             rustdeskId?: string | null;
             clientVersion?: string | null;
             password?: string | null;
+        };
+        RemoteMaintenanceCommitResponse: {
+            /** Format: uuid */
+            deviceId?: string;
+            monitorToken?: string | null;
+            heartbeatUrl?: string | null;
         };
         RemoteMaintenancePrepareRequest: {
             /** Format: uuid */

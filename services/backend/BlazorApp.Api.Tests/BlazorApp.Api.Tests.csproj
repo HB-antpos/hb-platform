@@ -110,6 +110,7 @@
     <Compile Include="DeviceRegistrationReactServiceTests.cs" />
     <Compile Include="DeviceActivationCodeManagementTests.cs" />
     <Compile Include="RemoteMaintenanceAndroidClientTests.cs" />
+    <Compile Include="RemoteMaintenanceAndroidRegisterTests.cs" />
     <Compile Include="RemoteMaintenanceCommitTests.cs" />
     <Compile Include="RemoteMaintenanceContractTests.cs" />
     <Compile Include="RemoteMaintenancePrepareTests.cs" />

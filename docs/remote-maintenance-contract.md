@@ -207,6 +207,8 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    REMOTE_MAINTENANCE_ANDROID_SIZE=<SizeBytes>
    REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME=<PackageName，必须是 com.hbweb.rustdesk>
    REMOTE_MAINTENANCE_ANDROID_CERT_SHA256=<SigningCertificateSha256>
+   # 安卓平板登记 RustDesk ID / 固定密码并进公司地址簿（android-register）的总开关，默认关；先在 1042 验证再打开。
+   REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED=false
 
    # POS API（apps/pos-wpf/docker-compose.hotbargain.yml）
    REMOTE_MAINTENANCE_ENABLED=false

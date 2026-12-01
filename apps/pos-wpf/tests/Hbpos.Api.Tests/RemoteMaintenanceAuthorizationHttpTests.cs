@@ -326,6 +326,20 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
                 ? RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Fail("REMOTE_MAINTENANCE_DEVICE_DISABLED", "远程维护文件下载失败", 403)
                 : RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>.Ok(AndroidDownload()));
         }
+
+        public Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceCommitResponse>> RegisterAndroidAsync(string hardwareId, RemoteMaintenanceAndroidRegisterRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            LastHardwareId = hardwareId;
+            return Task.FromResult(RemoteMaintenanceGatewayResult<RemoteMaintenanceCommitResponse>.Ok(
+                new(Guid.NewGuid(), "monitor-token", "https://center.example.test/heartbeat")));
+        }
+
+        public Task<RemoteMaintenanceGatewayResult<bool>> SendAndroidHeartbeatAsync(RemoteMaintenanceAndroidHeartbeatRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(RemoteMaintenanceGatewayResult<bool>.Ok(true));
+        }
     }
 
     private sealed class NonReviewBoundary : IPosIpadAppReviewAuthorizationBoundary

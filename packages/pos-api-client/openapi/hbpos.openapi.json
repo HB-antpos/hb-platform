@@ -6341,6 +6341,85 @@
         }
       }
     },
+    "/api/remote-maintenance/android-register": {
+      "post": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/remote-maintenance/android-heartbeat": {
+      "post": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/api/remote-maintenance/artifacts/{kind}": {
       "get": {
         "tags": [
@@ -14452,6 +14531,58 @@
         },
         "additionalProperties": false
       },
+      "RemoteMaintenanceAndroidHeartbeatRequest": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monitorToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "clientVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "serviceStatus": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceAndroidRegisterRequest": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rustdeskId": {
+            "type": "string",
+            "nullable": true
+          },
+          "clientVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "password": {
+            "type": "string",
+            "nullable": true
+          },
+          "deviceModel": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoteMaintenanceCommitRequest": {
         "type": "object",
         "properties": {
@@ -14468,6 +14599,24 @@
             "nullable": true
           },
           "password": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceCommitResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monitorToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "heartbeatUrl": {
             "type": "string",
             "nullable": true
           }

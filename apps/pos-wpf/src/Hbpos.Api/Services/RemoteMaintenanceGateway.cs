@@ -47,6 +47,12 @@ public interface IRemoteMaintenanceGateway
     /// <summary>下载安卓 RustDesk APK；Range / If-Range 原样转发给中心，支持平板分段续传。</summary>
     Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>> DownloadAndroidArtifactAsync(
         string hardwareId, string? range, string? ifRange, CancellationToken cancellationToken);
+    /// <summary>安卓平板 POS 登记 RustDesk ID 与固定密码（转发中心 POST android-register）。</summary>
+    Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceCommitResponse>> RegisterAndroidAsync(
+        string hardwareId, RemoteMaintenanceAndroidRegisterRequest request, CancellationToken cancellationToken);
+    /// <summary>安卓平板 POS 心跳：monitor token 作为 Bearer 转发到中心 devices/{deviceId}/heartbeat。</summary>
+    Task<RemoteMaintenanceGatewayResult<bool>> SendAndroidHeartbeatAsync(
+        RemoteMaintenanceAndroidHeartbeatRequest request, CancellationToken cancellationToken);
 }
 
 public sealed class RemoteMaintenanceGateway(
@@ -68,6 +74,49 @@ public sealed class RemoteMaintenanceGateway(
     public Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceAndroidClientResponse>> GetAndroidClientAsync(
         string hardwareId, CancellationToken cancellationToken) =>
         SendAsync<RemoteMaintenanceAndroidClientResponse>(hardwareId, HttpMethod.Get, "android-client", null, cancellationToken);
+
+    public Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceCommitResponse>> RegisterAndroidAsync(
+        string hardwareId, RemoteMaintenanceAndroidRegisterRequest request, CancellationToken cancellationToken) =>
+        SendAsync<RemoteMaintenanceCommitResponse>(hardwareId, HttpMethod.Post, "android-register", request, cancellationToken);
+
+    public async Task<RemoteMaintenanceGatewayResult<bool>> SendAndroidHeartbeatAsync(
+        RemoteMaintenanceAndroidHeartbeatRequest request, CancellationToken cancellationToken)
+    {
+        var configuration = options.Value;
+        if (!configuration.Enabled || string.IsNullOrWhiteSpace(configuration.CenterBaseUrl))
+            return RemoteMaintenanceGatewayResult<bool>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未配置", 503);
+        if (!Uri.TryCreate(configuration.CenterBaseUrl, UriKind.Absolute, out var baseUri))
+            return RemoteMaintenanceGatewayResult<bool>.Fail("REMOTE_MAINTENANCE_GATEWAY_INVALID", "远程维护中心地址无效", 503);
+        // 中心心跳接口只认 monitor token（与 WPF 状态服务相同），不用内部密钥；token 不进日志。
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, $"api/remote-maintenance/devices/{request.DeviceId:D}/heartbeat"))
+        {
+            Content = JsonContent.Create(new
+            {
+                sequence = request.Sequence,
+                agentVersion = AndroidHeartbeatAgent,
+                rustdeskId = string.Empty,
+                clientVersion = request.ClientVersion,
+                serviceStatus = request.ServiceStatus,
+            }, options: JsonOptions)
+        };
+        message.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", request.MonitorToken.Trim());
+        try
+        {
+            using var response = await httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (response.IsSuccessStatusCode) return RemoteMaintenanceGatewayResult<bool>.Ok(true);
+            var code = await TryReadCodeAsync(response, cancellationToken);
+            return RemoteMaintenanceGatewayResult<bool>.Fail(code ?? "REMOTE_MAINTENANCE_GATEWAY_REJECTED", "远程维护中心拒绝心跳", (int)response.StatusCode);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Remote maintenance gateway android heartbeat failed");
+            return RemoteMaintenanceGatewayResult<bool>.Fail("REMOTE_MAINTENANCE_GATEWAY_UNAVAILABLE", "远程维护中心暂不可用", 503);
+        }
+    }
+
+    /// <summary>心跳里的 agentVersion：区分安卓平板收银 App 与 WPF 状态服务。</summary>
+    public const string AndroidHeartbeatAgent = "pos-android";
 
     public async Task<RemoteMaintenanceGatewayResult<RemoteMaintenanceArtifactDownload>> DownloadAndroidArtifactAsync(
         string hardwareId, string? range, string? ifRange, CancellationToken cancellationToken)

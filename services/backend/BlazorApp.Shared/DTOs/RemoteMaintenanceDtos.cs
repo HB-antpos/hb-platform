@@ -121,6 +121,17 @@ public sealed class RemoteMaintenanceCommitRequestDto
     public string Password { get; set; } = string.Empty;
 }
 
+/// <summary>安卓平板 POS 登记公司版 RustDesk 的 ID 与固定密码（收银 App 生成，经 POS API 转发）。</summary>
+public sealed class RemoteMaintenanceAndroidRegisterRequestDto
+{
+    public Guid OperationId { get; set; }
+    public string RustdeskId { get; set; } = string.Empty;
+    public string ClientVersion { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+    /// <summary>平板型号，如 SM-X820；显示在远程维护列表的「计算机名」列。</summary>
+    public string DeviceModel { get; set; } = string.Empty;
+}
+
 public sealed class RemoteMaintenanceCommitResponseDto
 {
     public Guid DeviceId { get; init; }
