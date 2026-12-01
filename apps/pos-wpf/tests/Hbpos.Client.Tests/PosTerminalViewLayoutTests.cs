@@ -228,6 +228,56 @@ public sealed class PosTerminalViewLayoutTests
     }
 
     [Fact]
+    public void Discount_controls_never_take_keyboard_focus()
+    {
+        var repoRoot = FindRepoRoot();
+        var view = XDocument.Load(Path.Combine(
+            repoRoot,
+            "apps",
+            "pos-wpf",
+            "src",
+            "Hbpos.Client.Wpf",
+            "Views",
+            "Screens",
+            "PosTerminalView.xaml"));
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        // 回归：WPF 按钮持有键盘焦点时 Enter 等于点击。扫码枪条码被界面卡顿截断时，主窗口不会吞掉结尾的 Enter，
+        // 焦点若停在折扣区按键上就会静默打折（或切换整单开关）。折扣区按键因此一律不可获得焦点、不进 Tab 序列。
+        foreach (var styleKey in new[]
+                 {
+                     "CashierDiscountButtonStyle",
+                     "CashierScopedFunctionButtonStyle",
+                     "CashierWholeOrderToggleStyle"
+                 })
+        {
+            var style = FindStyle(view, x, styleKey);
+            AssertSetter(style, "Focusable", "False");
+            AssertSetter(style, "IsTabStop", "False");
+        }
+
+        // 元素上的本地值会盖过样式，折扣区按键都不许在元素上重新打开焦点。
+        var discountControls = view.Descendants()
+            .Where(element => element.Name == presentation + "Button" || element.Name == presentation + "ToggleButton")
+            .Where(element =>
+            {
+                var style = (string?)element.Attribute("Style");
+                return style is "{StaticResource CashierDiscountButtonStyle}"
+                    or "{StaticResource CashierScopedFunctionButtonStyle}"
+                    or "{StaticResource CashierWholeOrderToggleStyle}";
+            })
+            .ToArray();
+        // 5 个快速折扣键 + 折扣金额 / 折扣% + 整单开关。
+        Assert.Equal(8, discountControls.Length);
+        Assert.All(discountControls, element =>
+        {
+            Assert.Null(element.Attribute("Focusable"));
+            Assert.Null(element.Attribute("IsTabStop"));
+        });
+    }
+
+    [Fact]
     public void Cart_scrollbar_reserves_width_without_showing_inactive_chrome()
     {
         var repoRoot = FindRepoRoot();
