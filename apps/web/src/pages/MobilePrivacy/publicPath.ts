@@ -8,6 +8,8 @@ const PUBLIC_APP_PATHS = new Set([
   '/support/faq',
   // 员工 App 下载短链：短信 / 邮件里的链接，免登录，按设备分流到 App Store / 最新 APK。
   '/app',
+  // WPF 收银端下载短链：门店电脑浏览器输入，免登录，跳到当前生产策略的安装程序。
+  '/wpf',
 ])
 
 export function isPublicAppPath(pathname: string) {
