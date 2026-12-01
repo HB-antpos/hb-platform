@@ -2982,6 +2982,13 @@ function PeripheralsPane({
     state.busy ||
     state.confirmation !== null ||
     !state.access.canManageCustomerDisplay;
+  // 标题旁的连接标签跟顶栏同源（实时）；快照里的 printerStatus 断电、拔线后会停在旧值。
+  const printerStatus = useLivePrinterStatus();
+  const printerIdIcon: PosIconName = isUsbPrinterPeripheralId(
+    state.printer.peripheralId,
+  )
+    ? "usb"
+    : "bluetooth";
   const [printerPickerVisible, setPrinterPickerVisible] = useState(false);
   const [printerPickerStatus, setPrinterPickerStatus] = useState<
     "connecting" | "ready" | "scanning"
@@ -3038,9 +3045,9 @@ function PeripheralsPane({
           title={t("peripherals.printer")}
           titleAccessory={
             <PosPill
-              label={hardwareStatusText(locale, state.hardware.printerStatus)}
+              label={hardwareStatusText(locale, printerStatus)}
               testID="settings-printer-status"
-              tone={hardwareStatusTone(state.hardware.printerStatus)}
+              tone={hardwareStatusTone(printerStatus)}
             />
           }
         >
@@ -3124,8 +3131,9 @@ function PeripheralsPane({
               <MaterialCommunityIcons
                 accessible={false}
                 color={posColors.mutedInk}
-                name="bluetooth"
+                name={printerIdIcon}
                 size={24}
+                testID="settings-printer-id-icon"
               />
               <Text style={styles.inputFramePrefix}>
                 {t("field.peripheralId")}
@@ -3141,9 +3149,10 @@ function PeripheralsPane({
                 value={state.printer.peripheralId ?? ""}
               />
             </View>
+            {/* 扫描同时列出 USB 与蓝牙打印机，图标不特指蓝牙。 */}
             <ActionButton
               disabled={printerDisabled}
-              icon="bluetooth-connect"
+              icon="printer-search"
               label={t("peripherals.scanPrinters")}
               onPress={() => void scanPrinterDevices()}
               testID="settings-printer-scan"
@@ -3422,7 +3431,7 @@ function PeripheralsPane({
               />
               <ActionButton
                 disabled={printerPickerBusy}
-                icon="bluetooth-connect"
+                icon="printer-search"
                 label={t("peripherals.scanPrinters")}
                 onPress={() => void scanPrinterDevices()}
                 testID="settings-printer-picker-rescan"
@@ -3818,6 +3827,7 @@ function HardwarePane({
 }>) {
   usePosThemeVersion();
   const t = (key: SettingsCopyKey) => settingsText(locale, key);
+  const printerStatus = useLivePrinterStatus();
   return (
     <View style={styles.pane} testID="settings-pane-content-hardware">
       <PosKeyboardAwareScrollView
@@ -3837,8 +3847,8 @@ function HardwarePane({
             }
             icon="printer-outline"
             onPress={() => void presenter.testPrinter()}
-            status={state.hardware.printerStatus}
-            statusText={hardwareStatusText(locale, state.hardware.printerStatus)}
+            status={printerStatus}
+            statusText={hardwareStatusText(locale, printerStatus)}
             testID="settings-hardware-printer"
             title={t("peripherals.printer")}
           />
@@ -4400,6 +4410,23 @@ function hardwareStatusText(locale: SettingsLocale, status: string): string {
     unavailable: "hardware.unavailable",
   };
   return statusKey[status] ? settingsText(locale, statusKey[status]) : status;
+}
+
+/**
+ * 小票打印机的实时连接状态，与顶栏「打印机」胶囊同源：PrinterStatusBridge 订阅
+ * printerStatus.observeStatus 后写入 shell store。只读 store、不碰打印机端口，
+ * 因此不会为此提前加载原生模块（iOS 加载即弹蓝牙授权框）。
+ * 映射与设置快照一致：ready → 已连接，unavailable → 不可用，其余（断开 / 连接中 / 失败）→ 未连接。
+ */
+function useLivePrinterStatus(): SettingsState["hardware"]["printerStatus"] {
+  const printer = usePosShellStore((current) => current.printer);
+  if (printer === "ready") return "connected";
+  return printer === "unavailable" ? "unavailable" : "disconnected";
+}
+
+/** USB 打印机的设备 ID 形如 `usb:0483-5743`；判断口径同组合根的 isUsbPrinterId。 */
+function isUsbPrinterPeripheralId(peripheralId: string | null): boolean {
+  return peripheralId?.trim().toLowerCase().startsWith("usb:") ?? false;
 }
 
 /** 硬件状态对应的标签颜色：已连接 / 就绪为绿色，断开为红色，其余（不可用、未知）中性。 */
