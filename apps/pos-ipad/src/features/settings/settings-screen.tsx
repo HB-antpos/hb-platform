@@ -185,7 +185,7 @@ type SettingsScreenProps = Readonly<{
   scanner?: HidScannerRouter;
   /** BLE 扫码枪服务；旧原生包（没有 ble-plx）不传，外设页不显示蓝牙扫码枪卡片。 */
   bleScanner?: BleScannerService;
-  /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，设备页不显示该卡片。 */
+  /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，不显示「远程协助」页签。 */
   remoteAssist?: RemoteAssistService;
 }>;
 
@@ -193,6 +193,8 @@ const NAV_ITEMS: readonly Readonly<{
   icon: PosIconName;
   label: SettingsCopyKey;
   pane: SettingsPane;
+  /** 只在安卓平板显示（组合根注入了远程协助服务）；其余页签始终显示。 */
+  requiresRemoteAssist?: boolean;
 }>[] = [
   { pane: "general", label: "navigation.general", icon: "cog-outline" },
   {
@@ -206,6 +208,12 @@ const NAV_ITEMS: readonly Readonly<{
     icon: "printer-outline",
   },
   { pane: "device", label: "navigation.device", icon: "tablet" },
+  {
+    pane: "remote-assist",
+    label: "navigation.remoteAssist",
+    icon: "remote-desktop",
+    requiresRemoteAssist: true,
+  },
   { pane: "hardware", label: "navigation.hardware", icon: "test-tube" },
 ];
 
@@ -334,7 +342,9 @@ export function SettingsScreen({
             ]}
           >
             <Text style={styles.navigationTitle}>{t("navigation.title")}</Text>
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.filter(
+              (item) => !item.requiresRemoteAssist || remoteAssist !== undefined,
+            ).map((item) => (
               <SectionNavButton
                 disabled={interactionLocked}
                 icon={item.icon}
@@ -547,8 +557,20 @@ function SettingsPaneContent({
           onBack={onBack}
           onOpenSyncHistory={onOpenSyncHistory}
           presenter={presenter}
-          remoteAssist={remoteAssist}
           scanner={scanner}
+          state={state}
+        />
+      );
+    case "remote-assist":
+      // 没有服务（iPad）时导航里没有这个页签；万一状态里残留该分区，回落到总览而不是空白页。
+      return remoteAssist ? (
+        <RemoteAssistPane locale={locale} service={remoteAssist} />
+      ) : (
+        <GeneralPane
+          apiEntry={apiEntry}
+          locale={locale}
+          onOpenNetworkCheck={onOpenNetworkCheck}
+          presenter={presenter}
           state={state}
         />
       );
@@ -3447,12 +3469,33 @@ function PeripheralsPane({
 type ReceiptPaper = SettingsState["printer"]["paper"];
 type ReceiptLocale = SettingsState["printer"]["locale"];
 
+/**
+ * 「远程协助」独立页签（只在安卓平板显示）：卡片本体与行为不变，只是不再挤在「设备注册」里。
+ * 卡片自己在挂载时加载状态、回到前台时刷新，所以切走再切回来会重新检查一次。
+ */
+function RemoteAssistPane({
+  locale,
+  service,
+}: Readonly<{ locale: SettingsLocale; service: RemoteAssistService }>) {
+  usePosThemeVersion();
+  return (
+    <View style={styles.pane} testID="settings-pane-content-remote-assist">
+      <PosKeyboardAwareScrollView
+        contentContainerStyle={styles.content}
+        style={styles.contentScroll}
+        testID="settings-content-scroll"
+      >
+        <RemoteAssistCard locale={locale} service={service} />
+      </PosKeyboardAwareScrollView>
+    </View>
+  );
+}
+
 function DevicePane({
   locale,
   onBack,
   onOpenSyncHistory,
   presenter,
-  remoteAssist,
   scanner,
   state,
 }: Readonly<{
@@ -3460,7 +3503,6 @@ function DevicePane({
   onBack: (() => void) | undefined;
   onOpenSyncHistory: (() => void) | undefined;
   presenter: SettingsScreenPresenter;
-  remoteAssist: RemoteAssistService | undefined;
   scanner: HidScannerRouter | undefined;
   state: SettingsState;
 }>) {
@@ -3503,8 +3545,6 @@ function DevicePane({
             />
           </View>
         </SectionCard>
-        {/* 远程协助只在安卓平板构建里有（组合根按平台注入）；放在当前绑定下面，店员找设备信息时顺手可见。 */}
-        {remoteAssist ? <RemoteAssistCard locale={locale} service={remoteAssist} /> : null}
         <SectionCard title={t("device.reregister")}>
           {/* 开通码一行：输入框 + 扫码 + 预览目标分店。 */}
           <View style={styles.fieldGroup}>

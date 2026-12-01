@@ -50,6 +50,7 @@ import {
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
+import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
@@ -309,6 +310,55 @@ describe("SettingsScreen", () => {
 
     await fireEvent.press(screen.getByTestId("settings-back"));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("远程协助是独立页签：只在注入了服务（安卓平板）时出现，且不再挤在设备注册页里", async () => {
+    // 服务永远不返回：只需要验证卡片挂载位置，不关心它加载出什么。
+    const service = {
+      supported: true,
+      load: jest.fn(() => new Promise<never>(() => undefined)),
+      sync: jest.fn(() => new Promise<never>(() => undefined)),
+      cleanupDownloadedPackage: jest.fn(async () => undefined),
+    } as unknown as RemoteAssistService;
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+
+    // iPad：没有服务，导航里没有「远程协助」页签。
+    const ipadScreen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await ipadScreen.findByTestId("settings-pane-content-general");
+    expect(ipadScreen.queryByTestId("settings-nav-remote-assist")).toBeNull();
+    await ipadScreen.unmount();
+
+    // 安卓平板：多出一个页签，排在「设备注册」之后、「硬件测试」之前。
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} remoteAssist={service} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    expect(
+      screen.getAllByTestId(/^settings-nav-/).map((node) => node.props.testID),
+    ).toEqual([
+      "settings-nav-general",
+      "settings-nav-payments",
+      "settings-nav-peripherals",
+      "settings-nav-device",
+      "settings-nav-remote-assist",
+      "settings-nav-hardware",
+    ]);
+    expect(within(screen.getByTestId("settings-nav-remote-assist")).getByText("远程协助")).toBeTruthy();
+
+    // 设备注册页不再有这张卡片。
+    await fireEvent.press(screen.getByTestId("settings-nav-device"));
+    await screen.findByTestId("settings-pane-content-device");
+    expect(screen.queryByTestId("settings-remote-assist-card")).toBeNull();
+
+    // 远程协助页签里才有。
+    await fireEvent.press(screen.getByTestId("settings-nav-remote-assist"));
+    await screen.findByTestId("settings-pane-content-remote-assist");
+    expect(screen.getByTestId("settings-remote-assist-card")).toBeTruthy();
+    expect(service.load).toHaveBeenCalled();
   });
 
   it("当前终端卡片按分店名称、设备代码、分店代码展示完整身份", async () => {
