@@ -425,6 +425,10 @@
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
+            <!-- 关键逻辑：折扣区按键一律不取键盘焦点。WPF 按钮有焦点时 Enter 等于点击，而扫码枪条码被卡顿截断时主窗口
+                 不会吞掉结尾的 Enter，会静默切换整单开关，让下一次折扣打到整单上。触控点击不受影响。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ToggleButton}">
@@ -510,6 +514,9 @@
         <!-- 折扣金额 / 折扣% 两键：整单开关处于「就绪」时描蓝，提示下一次折扣按整单算。
              IsWholeOrderOperation 是一次性的，由视图模型在按下任一折扣键时复位。 -->
         <Style x:Key="CashierScopedFunctionButtonStyle" TargetType="Button" BasedOn="{StaticResource CashierFunctionButtonStyle}">
+            <!-- 关键逻辑：同快速折扣键，不取键盘焦点，避免漏网的扫码 Enter 把键盘区里的数字当折扣直接套用。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsWholeOrderOperation}" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
@@ -605,6 +612,10 @@
         <!-- 折扣条里的分段键底色透明（底色在外层 Border 上），Tag=NoKeyDepth 关闭键帽厚度层，见 CashierFlatButtonBaseStyle。 -->
         <Style x:Key="CashierDiscountButtonStyle" TargetType="Button" BasedOn="{StaticResource CashierFlatButtonBaseStyle}">
             <Setter Property="Tag" Value="NoKeyDepth" />
+            <!-- 关键逻辑：10%–50% 一按即改金额且无需确认，必须不取键盘焦点：否则点过一次后焦点停在该键上（FocusVisualStyle 为空看不出来），
+                 之后任何没被扫码缓冲吞掉的 Enter（条码因界面卡顿被截断等）都会再次「点击」它，静默给选中行打折。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Height" Value="{DynamicResource PosHomeDiscountHeight}" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="Padding" Value="4" />
