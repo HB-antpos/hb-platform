@@ -161,6 +161,67 @@ public sealed class WpfAppReleasesControllerTests
         Assert.Equal("WPF_POLICY_CHANNEL_INVALID", payload.Code);
     }
 
+    [Theory]
+    [InlineData("https://cos.example.com/wpf-releases/production/1.0.116/setup.exe")]
+    [InlineData("  https://cos.example.com/wpf-releases/production/1.0.116/setup.exe  ")]
+    public async Task LatestDownload_redirects_to_production_policy_target_installer(string downloadUrl)
+    {
+        var service = new CapturingWpfAppReleaseService
+        {
+            PolicyTargetResult = ApiResponse<WpfAppReleaseDto?>.OK(new WpfAppReleaseDto
+            {
+                Version = "1.0.116",
+                DownloadUrl = downloadUrl,
+            }),
+        };
+        var controller = CreateController(service, "terminal-secret");
+
+        var result = await controller.LatestDownload();
+
+        // 匿名入口不需要更新检查密钥，且只查 production 渠道。
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("https://cos.example.com/wpf-releases/production/1.0.116/setup.exe", redirect.Url);
+        Assert.Equal("production", service.PolicyTargetChannel);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("/relative/setup.exe")]
+    public async Task LatestDownload_returns_not_found_without_absolute_http_installer(string? downloadUrl)
+    {
+        var service = new CapturingWpfAppReleaseService
+        {
+            PolicyTargetResult = ApiResponse<WpfAppReleaseDto?>.OK(downloadUrl == null
+                ? null
+                : new WpfAppReleaseDto { Version = "1.0.116", DownloadUrl = downloadUrl }),
+        };
+        var controller = CreateController(service);
+
+        var result = await controller.LatestDownload();
+
+        var notFound = Assert.IsType<NotFoundObjectResult>(result);
+        var payload = Assert.IsType<ApiResponse<object>>(notFound.Value);
+        Assert.Equal("WPF_INSTALLER_NOT_FOUND", payload.Code);
+    }
+
+    [Fact]
+    public async Task LatestDownload_returns_bad_request_when_lookup_fails()
+    {
+        var service = new CapturingWpfAppReleaseService
+        {
+            PolicyTargetResult = ApiResponse<WpfAppReleaseDto?>.Error("db down", "DB_ERROR"),
+        };
+        var controller = CreateController(service);
+
+        var result = await controller.LatestDownload();
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        var payload = Assert.IsType<ApiResponse<object>>(badRequest.Value);
+        Assert.Equal("DB_ERROR", payload.Code);
+    }
+
     private static WpfAppReleasesController CreateController(
         IWpfAppReleaseService service,
         string? wpfAppUpdateCheckApiKey = null,
@@ -245,6 +306,17 @@ public sealed class WpfAppReleasesControllerTests
             WpfAppReleaseUploadInitRequest request,
             CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
+
+        public ApiResponse<WpfAppReleaseDto?> PolicyTargetResult { get; init; } =
+            ApiResponse<WpfAppReleaseDto?>.OK(null);
+
+        public string? PolicyTargetChannel { get; private set; }
+
+        public Task<ApiResponse<WpfAppReleaseDto?>> GetPolicyTargetReleaseAsync(string? channel)
+        {
+            PolicyTargetChannel = channel;
+            return Task.FromResult(PolicyTargetResult);
+        }
     }
 
     private sealed class CapturingTargetingService : IWpfAppReleaseTargetingService

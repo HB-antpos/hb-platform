@@ -25,7 +25,7 @@ export function resolveAppDownloadsSection(
 }
 
 /** 本机或内网地址：其他设备扫码访问不到，不能拿来拼分享链接。 */
-function isPrivateHost(hostname: string) {
+export function isPrivateHost(hostname: string) {
   const host = hostname.toLowerCase();
   if (host === "localhost" || host.endsWith(".local")) return true;
   const parts = host.split(".").map(Number);

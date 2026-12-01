@@ -1719,6 +1719,44 @@ public sealed class WpfAppReleaseServiceTests : IDisposable
         Assert.Contains("\"TargetStoreSummaries\"", listJson, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task GetPolicyTargetReleaseAsync_returns_policy_target_instead_of_newest_release()
+    {
+        var service = CreateService();
+        await CreateRelease("production", "1.2.0");
+        await CreateRelease("production", "1.3.0");
+        await SetPolicy("production", "1.2.0", "1.2.0", false);
+
+        var result = await service.GetPolicyTargetReleaseAsync(" Production ");
+
+        // 新装机拿策略目标版本，而不是最新建版但尚未投放的 1.3.0。
+        Assert.True(result.Success);
+        Assert.Equal("1.2.0", result.Data!.Version);
+        Assert.Equal("https://example.test/production/1.2.0.exe", result.Data.DownloadUrl);
+        Assert.True(result.Data.IsCurrent);
+    }
+
+    [Fact]
+    public async Task GetPolicyTargetReleaseAsync_returns_null_without_policy_or_active_target()
+    {
+        var service = CreateService();
+        await CreateRelease("preview", "1.4.0");
+        await CreateRelease("production", "1.2.0");
+        await SetPolicy("production", "1.2.0", "1.2.0", false);
+        var target = await _db.Queryable<WpfAppRelease>()
+            .SingleAsync(x => x.Channel == "production" && x.Version == "1.2.0");
+        target.IsActive = false;
+        await _db.Updateable(target).ExecuteCommandAsync();
+
+        var noPolicy = await service.GetPolicyTargetReleaseAsync("preview");
+        var inactiveTarget = await service.GetPolicyTargetReleaseAsync("production");
+
+        Assert.True(noPolicy.Success);
+        Assert.Null(noPolicy.Data);
+        Assert.True(inactiveTarget.Success);
+        Assert.Null(inactiveTarget.Data);
+    }
+
     private WpfAppReleaseService CreateService()
     {
         return new WpfAppReleaseService(_db, NullLogger<WpfAppReleaseService>.Instance);
