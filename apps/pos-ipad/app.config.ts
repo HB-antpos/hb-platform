@@ -43,9 +43,9 @@ function buildOtaUpdateConfiguration(): Readonly<{
     process.env.EAS_BUILD_PROFILE?.trim() ||
     process.env.EXPO_PUBLIC_HBPOS_BUILD_PROFILE?.trim() ||
     "development";
-  // 「production-xxx」是 production 的变体档位（目前只有 production-zeller：同一个 TestFlight 渠道，
-  // 只多开放 Zeller 验证）。生产保护（缺 projectId 直接失败、日志中心环境等）必须一视同仁，
-  // 所以统一归一成 production，不能让改个档位名就绕开。
+  // 「production-xxx」是 production 的变体档位（以前的 production-zeller 已随 Zeller 正式版全面开放移除，
+  // 目前 eas.json 里没有变体档位）。生产保护（缺 projectId 直接失败、日志中心环境等）必须一视同仁，
+  // 所以仍统一归一成 production，不能让新加一个档位名就绕开。
   const buildProfile = rawBuildProfile.startsWith("production-")
     ? "production"
     : rawBuildProfile;

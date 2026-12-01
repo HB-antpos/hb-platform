@@ -30,24 +30,16 @@ API 地址通过 `EXPO_PUBLIC_HBPOS_API_URL` 注入；可切换的备用 origin 
 
 ### Zeller 刷卡的开放范围
 
-Zeller 收款还没有经过真机和刷卡机验证，所以设置页的 Zeller 页签（配对、启用）只在**非 production 构建**
-（development、preview）里开放，production 构建默认不显示，也就没有办法启用。
+设置页的 Zeller 页签（配对、启用）在**所有构建**里开放，包括 production 正式包和正式 OTA，
+iPad 与安卓平板一致。不再需要任何构建变量，正式构建、OTA 一律用 `--profile production` / production 环境。
 
-要让测试员在 TestFlight 包里验证 Zeller，用 EAS 档位 `production-zeller`：它与 `production` 走同一个
-bundle id、TestFlight 渠道、EAS 项目和 App Store Connect 记录，只多一个构建变量
-`EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`（只认字面量 `1`）。
-
-```bash
-npx eas-cli@21.3.0 build --platform ios --profile production-zeller --auto-submit --non-interactive
-```
-
-- `app.config.ts` 把 `production-*` 变体档位按 `production` 对待，生产保护（缺 EAS projectId 直接失败、
-  日志中心环境）一视同仁。
-- 日常正式构建仍用 `--profile production`，不带这个开关。
-- 开关是构建时写进包里的：同一个包以后用 OTA 更新时，JS 由 OTA 脚本按 `production`（不带开关）打包，
-  Zeller 页签会随之消失——iPad 的 OTA 目前全部关闭，不受影响，但开启 OTA 前要处理这一点。
-- Zeller 验证页（`hbpos-ipad://zeller-probe`）会不建订单直接扣款，仍只在非 production 构建里开放，
-  `production-zeller` 包里没有。
+- 以前正式版要用 EAS 档位 `production-zeller`（构建变量 `EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`）才显示页签。
+  开关跟着 JS 包走，普通 production 包或不带开关的 OTA 都会把页签藏起来，安卓平板就是这样没有 Zeller 的。
+  该档位与变量已移除，`check-app-update-config.test.mjs` 防止加回来。
+- 页签能否操作仍取决于登录员工有没有「设置支付终端」权限
+  （`Permissions.PosTerminal.Settings.PaymentTerminal`）；没有权限时支付设置整块只读，也不会出现页签。
+- SDK 仍是按需加载：只有打开 Zeller 页签或设置里启用了 Zeller 才加载，没用 Zeller 的门店不受影响。
+- Zeller 验证页（`hbpos-ipad://zeller-probe`）会不建订单直接扣款，仍只在非 production 构建里开放。
 - Zeller 没有测试环境，任何测试扣款都是真实扣款（最低 AUD 1.00），测完要在 Zeller 后台退款。
 
 ## App Store 与 OTA 更新

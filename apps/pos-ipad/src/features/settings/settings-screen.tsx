@@ -1127,14 +1127,14 @@ function PaymentsPane({
   const [providerPanel, setProviderPanel] = useState<PaymentProviderPanel>(
     state.paymentProviderDraft ?? "linkly",
   );
-  // Zeller 页签只在 App 根上提供了 Zeller 终端、并且当前构建开放时出现（正式版暂不开放），只接进页签式布局。
+  // Zeller 页签只在 App 根上提供了 Zeller 终端时出现（所有构建都开放，含正式版），只接进页签式布局。
   const zellerBoundary = useZellerTerminalBoundary();
   const zeller = zellerBoundary?.settingsTabAvailable ? zellerBoundary : null;
   const zellerPanelOpen = zeller !== null && modernLayout && providerPanel === "zeller";
   const providerTabs: readonly PaymentProviderPanel[] =
     zeller !== null ? ["square", "linkly", "zeller"] : ["square", "linkly"];
   // Square / Linkly 的环境切换与启用按钮只认这两家；停在 Zeller 页签时这些控件不显示。
-  // Zeller 页签不可用（例如正式版）而当前通道是 zeller 时，回落到 Linkly 面板，不留空白。
+  // Zeller 页签不可用（例如根上没有 Zeller 终端）而当前通道是 zeller 时，回落到 Linkly 面板，不留空白。
   const cardProviderPanel: "square" | "linkly" = providerPanel === "zeller" ? "linkly" : providerPanel;
   // Zeller SDK 只在第一次打开 Zeller 页签时才加载，不打开的人不受影响。
   const activateZeller = zeller?.activate;

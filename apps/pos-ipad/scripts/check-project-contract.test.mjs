@@ -94,7 +94,7 @@ assert.equal(
 assert.equal(easConfig.build.development.developmentClient, true);
 assert.equal(easConfig.build.preview.distribution, "internal");
 assert.equal(easConfig.build.production.distribution, "store");
-for (const profile of ["preview", "production", "production-zeller"]) {
+for (const profile of ["preview", "production"]) {
   assert.equal(
     easConfig.build[profile].android?.buildType,
     "apk",

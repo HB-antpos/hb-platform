@@ -41,12 +41,12 @@ test("EAS production profile 不得被公开环境变量降级绕过 fail-fast",
   assert.notEqual(result.status, 0);
 });
 
-test("production-zeller 变体档位按 production 对待：缺 EAS projectId/updates.url 同样 fail-fast", () => {
+test("production-xxx 变体档位（以旧档位名 production-zeller 为例）按 production 对待：缺 EAS projectId/updates.url 同样 fail-fast", () => {
   const result = runConfig({ EAS_BUILD_PROFILE: "production-zeller" });
   assert.notEqual(result.status, 0);
 });
 
-test("production-zeller 带齐 projectId 与 updates URL 时归一成 production，OTA 配置与 production 一致", () => {
+test("production-xxx 变体档位带齐 projectId 与 updates URL 时归一成 production，OTA 配置与 production 一致", () => {
   const projectId = "123e4567-e89b-42d3-a456-426614174000";
   const updatesUrl = `https://u.expo.dev/${projectId}`;
   const config = resolveConfig({
@@ -64,28 +64,28 @@ test("production-zeller 带齐 projectId 与 updates URL 时归一成 production
   assert.equal(config.updates?.url, updatesUrl);
 });
 
-test("eas.json 的 production-zeller 与 production 只差 Zeller 开关，submit 指向同一个 App Store Connect 记录", async () => {
+test("Zeller 页签在正式版一律开放：不再有 production-zeller 档位与 Zeller 构建开关", async () => {
+  // 中文注释：Zeller 开关以前跟着 JS 包走，普通 production 包或不带开关的 OTA 都会把页签藏起来。
+  // 现在一律开放，这里防止有人把「按构建档位 / 构建变量隐藏 Zeller」再加回来。
   const eas = JSON.parse(
     await readFile(new URL("../eas.json", import.meta.url), "utf8"),
   );
-  const { env: productionEnv, ...productionRest } = eas.build.production;
-  const { env: zellerEnv, ...zellerRest } = eas.build["production-zeller"];
-  assert.deepEqual(zellerRest, productionRest, "分发方式、渠道、自增等必须与 production 完全一致");
-  assert.deepEqual(zellerEnv, {
-    ...productionEnv,
-    EXPO_PUBLIC_HBPOS_ENABLE_ZELLER: "1",
-  });
-  assert.equal(
-    productionEnv.EXPO_PUBLIC_HBPOS_ENABLE_ZELLER,
-    undefined,
-    "production 档位不得带 Zeller 开关",
+  assert.equal(eas.build["production-zeller"], undefined);
+  assert.equal(eas.submit["production-zeller"], undefined);
+  for (const [profile, definition] of Object.entries(eas.build)) {
+    assert.equal(
+      definition.env?.EXPO_PUBLIC_HBPOS_ENABLE_ZELLER,
+      undefined,
+      `${profile} 档位不应再带 Zeller 构建开关`,
+    );
+  }
+  const boundarySource = await readFile(
+    new URL("../src/features/zeller-terminal/zeller-app-boundary.tsx", import.meta.url),
+    "utf8",
   );
-  assert.equal(
-    zellerEnv.EXPO_PUBLIC_HBPOS_BUILD_PROFILE,
-    "production",
-    "运行时上报与日志中心仍按 production 环境",
-  );
-  assert.deepEqual(eas.submit["production-zeller"], eas.submit.production);
+  // 只查真正读取构建变量的写法（注释里提到历史变量名不算）。
+  assert.doesNotMatch(boundarySource, /process\.env\.EXPO_PUBLIC_HBPOS_(?:ENABLE_ZELLER|BUILD_PROFILE)/u);
+  assert.match(boundarySource, /const ZELLER_SETTINGS_AVAILABLE = true;/u);
 });
 
 test("production 只接受显式 HTTPS updates URL 与 EAS projectId 注入", () => {
