@@ -604,6 +604,43 @@ describe("SettingsScreen", () => {
     ).toBeTruthy();
   });
 
+  it("目录启用时间按设备本地时间显示", async () => {
+    // 用本地时间分量构造时刻，期望值就不依赖运行测试的机器时区；
+    // 月、日、时、分都取个位或需补零的值，顺带锁住两位补零。
+    const activatedAt = new Date(2026, 0, 2, 3, 4).toISOString();
+    const port = new ScreenSettingsPort();
+    port.publishCatalogRefresh({
+      kind: "warning",
+      storeCode: "BNE-01",
+      summary: {
+        snapshotId: "catalog-local-time",
+        catalogVersion: "v-local-time",
+        itemCount: 63,
+        activatedAt,
+      },
+      warningCode: "catalog-runtime-reload-failed",
+      progress: {
+        currentStep: "activate",
+        overallPercent: 100,
+        elapsedMilliseconds: 5_000,
+        steps: [
+          { step: "prepare", percent: 100 },
+          { step: "products", percent: 100 },
+          { step: "promotions", percent: 100 },
+          { step: "activate", percent: 100 },
+        ],
+      },
+    });
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+
+    expect(screen.getByText("2026-01-02 03:04")).toBeTruthy();
+  });
+
   it("重新进入设置后显示共享目录失败摘要，保留旧目录且不泄露异常详情", async () => {
     const port = new ScreenSettingsPort();
     port.publishCatalogRefresh({
