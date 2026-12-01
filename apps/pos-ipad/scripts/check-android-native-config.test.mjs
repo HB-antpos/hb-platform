@@ -402,13 +402,26 @@ test("安卓平板与手持端是两个独立 App：包名、考勤密钥别名�
   assert.match(tokenSource, /ErrorCorrectionLevel\.Q/);
 });
 
-test("客显原生模块第一阶段只有 iOS，安卓端由 JS 按无外屏处理", async () => {
-  const [config, bridge] = await Promise.all([
+test("客显原生模块同时链接 iOS 与安卓平板，JS 仍按可选模块加载（旧安卓包没有模块时按无外屏处理）", async () => {
+  const [config, bridge, androidModule] = await Promise.all([
     readJson("modules/hb-external-display/expo-module.config.json"),
     read("src/core/peripherals/customer-display/native/external-display-native-module.ts"),
+    read(
+      "modules/hb-external-display/android/src/main/java/expo/modules/hbexternaldisplay/HBExternalDisplayModule.kt",
+    ),
   ]);
 
-  assert.deepEqual(config.platforms, ["apple"]);
+  assert.deepEqual(new Set(config.platforms), new Set(["apple", "android"]));
+  // iOS 侧保持原样：模块名与 AppDelegate subscriber 都不能动。
+  assert.deepEqual(config.apple?.modules, ["HBExternalDisplayModule"]);
+  assert.deepEqual(config.apple?.appDelegateSubscribers, [
+    "HBExternalDisplayAppDelegateSubscriber",
+  ]);
+  assert.deepEqual(config.android?.modules, [
+    "expo.modules.hbexternaldisplay.HBExternalDisplayModule",
+  ]);
+  assert.match(androidModule, /Name\("HBExternalDisplay"\)/);
+  assert.doesNotMatch(androidModule, /ReactPackage|ReactContextBaseJavaModule/);
   assert.match(bridge, /requireOptionalNativeModule/);
 });
 

@@ -31,7 +31,7 @@
     "test:printer": "tsx src/core/peripherals/printer/native/hb-printer-adapter.test.ts && node --test modules/hb-printer/ios/hb-printer-lifecycle-source.test.mjs",
     "test:scanner": "tsx --test src/core/peripherals/scanner/hid-scanner.test.ts",
     "test:camera-scanner": "jest src/features/scanner-camera/*.rntl.test.tsx src/tests/routes/sales-route.rntl.test.tsx --runInBand",
-    "test:display": "node --test modules/hb-external-display/tests/native-source-contract.test.mjs plugins/with-hb-external-display.test.mjs scripts/check-external-display-startup.test.mjs && tsx --test src/core/peripherals/customer-display/native/external-display-bridge.test.ts",
+    "test:display": "node --test modules/hb-external-display/tests/native-source-contract.test.mjs modules/hb-external-display/tests/android-source-contract.test.mjs plugins/with-hb-external-display.test.mjs scripts/check-external-display-startup.test.mjs && tsx --test src/core/peripherals/customer-display/native/external-display-bridge.test.ts",
     "test:customer-display": "tsx --test src/features/customer-display/*.test.ts && jest src/core/peripherals/customer-display/native/*.rntl.test.tsx --runInBand",
     "test:app-updates": "tsx --test src/features/app-updates/*.test.ts",
     "test:app-update-ui": "jest src/features/app-updates/*.rntl.test.tsx --runInBand",

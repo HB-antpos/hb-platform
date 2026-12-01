@@ -206,7 +206,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   version: posIpadAppVersion,
   icon: "./assets/icon.png",
   scheme: "hbpos-ipad",
-  // 同一个大屏收银 App 同时出 iPad 与安卓平板；安卓第一阶段不含客显（外接屏）。
+  // 同一个大屏收银 App 同时出 iPad 与安卓平板；安卓平板的客显（外接 HDMI / USB-C 屏）用 Presentation 承载第二个 React surface。
   platforms: ["ios", "android"],
   orientation: "landscape",
   userInterfaceStyle: "light",
