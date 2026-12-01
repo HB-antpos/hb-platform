@@ -15,6 +15,10 @@ import {
 } from "react-native";
 
 import {
+  CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+  checkoutTotalMinInlineWidth,
+} from "./checkout-total-font";
+import {
   EMPTY_SALE_CART,
   formatAud,
   MIN_TOUCH_TARGET,
@@ -478,8 +482,9 @@ function flattenedStyle(node: Readonly<{ props: { style?: unknown } }>) {
 // jest 默认窗口是 750×1334（竖屏手机）；收银页按 iPad 横屏 11 寸（1194×834）/ 13 寸（1366×1024）排版。
 const DEFAULT_TEST_WINDOW = { width: 750, height: 1334 } as const;
 
-function setWindowSize(width: number, height: number): void {
-  const metrics = { width, height, scale: 2, fontScale: 1 };
+// fontScale 即系统字号倍率（iOS 动态字体 / 安卓字体大小）。
+function setWindowSize(width: number, height: number, fontScale = 1): void {
+  const metrics = { width, height, scale: 2, fontScale };
   // 只在渲染前或卸载后调用，不需要包 act。
   Dimensions.set({ window: metrics, screen: metrics });
 }
@@ -1411,12 +1416,13 @@ describe("SalesScreen", () => {
       expect(descendantTestIds(navRail)).toEqual(
         expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
       );
-      // 两栏照旧：快捷折扣一行 6 个，购物车有缩略图，小计 / 折扣横排，支付键文字一行。
+      // 两栏：快捷折扣一行 6 个，购物车有缩略图，支付键文字一行。
       expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual([
         QUICK_DISCOUNT_TWO_ROWS.flat(),
       ]);
       expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
-      expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
+      // 两栏结算条内宽只有约 204，小计 / 折扣叠成两行（横排会把应收挤成 0 宽）。
+      expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
       expect(
         screen.getByTestId("sales-open-payment").props.accessibilityLabel,
       ).toBe(`跳转支付 · ${formatAud(995, "zh")}`);
@@ -1587,6 +1593,85 @@ describe("SalesScreen", () => {
 
     salesPresenter.destroy();
     await screen.unmount();
+  });
+
+  it("系统字号放大（iPad 13 寸 1.235 倍）时应收按放大后的宽度挑字号，小计 / 折扣改叠两行", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const amount = () => screen.getByTestId("sales-summary-total-amount");
+    // 12-01 真机：应收列约 176pt，34 号放大后实际约 186pt，被截成「AU$0....」。
+    // 测试环境（Node ICU）把金额写成「$0.00」（iOS 上是「AU$0.00」），列宽按同样的临界情形取 120：
+    // 34 号不放大放得下、放大 1.235 倍后放不下。
+    await fireEvent(screen.getByTestId("sales-summary-total"), "layout", {
+      nativeEvent: { layout: { height: 60, width: 120, x: 0, y: 0 } },
+    });
+    expect(amount()).toHaveTextContent(formatAud(0, "zh"));
+    expect(flattenedStyle(amount()).fontSize).toBe(30);
+    expect(amount().props.maxFontSizeMultiplier).toBe(
+      CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+    );
+    // 放大后的小计 / 折扣横排会挤占应收，叠成两行把横向空间让出来。
+    expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("结算条放不下时应收换到独占一行：三种窗口都按应收文字给出最小同行宽度", async () => {
+    for (const [width, height, fontScale] of [
+      [1366, 1024, 1],
+      [1366, 1024, 1.235],
+      [1194, 834, 1],
+      [1080, 810, 1],
+      [1080, 810, 1.235],
+    ] as const) {
+      setWindowSize(width, height, fontScale);
+      const salesPresenter = presenter(
+        new ScreenCartPort(cartSnapshot(1_234_567)),
+      );
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          onOpenPayment={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-pane")),
+      ).toMatchObject({ flexWrap: "wrap" });
+      // flexShrink 必须为 0：否则 Yoga 把唯一可伸缩子项的 flexBasis 当 0，应收不换行、被挤没
+      // （模拟器实测；这里不跑真实布局，只能钉住样式）。maxWidth 防止独占一行时超出卡片。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-total")),
+      ).toMatchObject({
+        flexBasis: checkoutTotalMinInlineWidth(formatAud(1_234_567, "zh"), {
+          fontScale,
+          typeface: "sf-pro",
+        }),
+        flexGrow: 1,
+        flexShrink: 0,
+        maxWidth: "100%",
+        minWidth: 0,
+      });
+      // 不能写回 flex 简写：它会同时打开 flexShrink。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-total")).flex,
+      ).toBeUndefined();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
   });
 
   it("横屏主工作区为双栏：购物车在左、下方是应收与收款按钮的结算条，右栏是录入、编辑与快捷折扣", async () => {
