@@ -39,6 +39,11 @@ function withAndroidPlatformContract(config) {
       CAMERA_FEATURE,
       { "android:required": "false" },
     );
+    // 仍只显示横屏，但左右两个横向都跟随传感器翻转，收银台支架可以倒装（让充电口换一边）。
+    // Expo 的 orientation 字段只能写出单一方向的 landscape，所以在这里改写主 Activity。
+    AndroidConfig.Manifest.getMainActivityOrThrow(nextConfig.modResults).$[
+      "android:screenOrientation"
+    ] = "sensorLandscape";
     return nextConfig;
   });
 
