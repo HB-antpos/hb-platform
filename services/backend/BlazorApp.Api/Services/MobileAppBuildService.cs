@@ -22,6 +22,9 @@ namespace BlazorApp.Api.Services
         public const long PublicAndroidArtifactMaxBytes = 300L * 1024 * 1024;
         private const int PublicAndroidArtifactCandidateScanLimit = 32;
         private const int CosMirrorErrorMaxLength = 1000;
+        // 与 MobileAppBuild.GitCommitMessage 列 nvarchar(1000) 对齐。EAS 回传的是完整提交说明，
+        // squash 合并的说明常超 1000 字符；不截断会让 SQL Server 抛截断异常、webhook 返回 500，构建永远不入库。
+        public const int GitCommitMessageMaxLength = 1000;
         private const string CosChecksumBackfillErrorPrefix = "CHECKSUM_BACKFILL:";
 
         public MobileAppBuildService(
@@ -1074,7 +1077,9 @@ namespace BlazorApp.Api.Services
             entity.ArtifactUrl = payload.ArtifactUrl;
             entity.BuildDetailsPageUrl = payload.BuildDetailsPageUrl;
             entity.GitCommitHash = payload.GitCommitHash;
-            entity.GitCommitMessage = payload.GitCommitMessage;
+            entity.GitCommitMessage = payload.GitCommitMessage == null
+                ? null
+                : TruncateForColumn(payload.GitCommitMessage, GitCommitMessageMaxLength);
             entity.CreatedAt = payload.CreatedAt ?? entity.CreatedAt;
             entity.CompletedAt = payload.CompletedAt;
             entity.ExpirationDate = payload.ExpirationDate;
@@ -1156,7 +1161,15 @@ namespace BlazorApp.Api.Services
 
         private static string TruncateForColumn(string value, int maxLength)
         {
-            return value.Length <= maxLength ? value : value[..maxLength];
+            if (value.Length <= maxLength)
+            {
+                return value;
+            }
+
+            // 按 UTF-16 单元截断（与 nvarchar 长度口径一致），但不切开代理对：
+            // 提交说明常带 emoji，留下半个代理对会写入非法 UTF-16。
+            var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+            return value[..length];
         }
 
         private static bool IsAllowedArtifactUrl(string url)
