@@ -131,6 +131,45 @@ class HBRemoteAssistModule : Module() {
         HBRemoteAssistProvisioningClient.request(requireContext(), PROVISIONING_MSG_PROVISION, data),
       )
     }
+
+    // ---- 一键设置（需要 hb7 及以后的 RustDesk，协议 2）----
+
+    // 拉起 RustDesk 的一键设置页：依次弹「忽略电池优化」对话框与悬浮窗设置页，办完自行结束。
+    // 安卓只允许应用为自己弹电池优化对话框，所以必须由 RustDesk 自己来；先核对签名再启动，
+    // 免得把控制权交给同名的别的包。
+    AsyncFunction("launchClientSetup") { request: ProvisioningRequestRecord ->
+      requireTrustedClient(request.expectedSigningCertificateSha256)
+      val context = requireContext()
+      val intent = Intent()
+        .setClassName(MANAGED_CLIENT_PACKAGE, SETUP_ACTIVITY_CLASS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) {
+        throw RemoteAssistException(
+          "REMOTE_ASSIST_SETUP_UNAVAILABLE",
+          "已装的公司版 RustDesk 版本过旧，没有一键设置页，请先更新远程协助。",
+        )
+      }
+      context.startActivity(intent)
+    }
+
+    // 无障碍（远程点按）只能由用户在系统设置里打开，这里只负责把设置页拉起来。
+    AsyncFunction("openClientAccessibilitySettings") {
+      val context = requireContext()
+      val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) {
+        throw RemoteAssistException("REMOTE_ASSIST_SETTINGS_UNAVAILABLE", "系统没有提供无障碍设置页。")
+      }
+      context.startActivity(intent)
+    }
+
+    // 启动远程服务并弹录屏授权；缺悬浮窗 / 电池优化时 RustDesk 会回 PERMISSIONS_MISSING，
+    // 由 provisioningReply 抛成 REMOTE_ASSIST_PROVISIONING_PERMISSIONS_MISSING，JS 据此回到权限那一步。
+    AsyncFunction("startClientService") Coroutine { request: ProvisioningRequestRecord ->
+      requireTrustedClient(request.expectedSigningCertificateSha256)
+      provisioningReply(
+        HBRemoteAssistProvisioningClient.request(requireContext(), PROVISIONING_MSG_START_SERVICE, Bundle()),
+      )
+    }
   }
 
   private fun requireTrustedClient(expectedSigningCertificateSha256: String) {
@@ -149,6 +188,8 @@ class HBRemoteAssistModule : Module() {
       throw RemoteAssistException("REMOTE_ASSIST_PROVISIONING_$code", "公司版 RustDesk 拒绝了请求（$code）。")
     }
     return mapOf(
+      // 登记服务协议版本；hb5 为 1，hb7 起为 2（才有一键设置所需的入口）。
+      "protocol" to reply.getInt("protocol", 0),
       "configReady" to reply.getBoolean("configReady", false),
       "id" to reply.getString("id"),
       "versionCode" to reply.getLong("versionCode", 0L).toDouble(),

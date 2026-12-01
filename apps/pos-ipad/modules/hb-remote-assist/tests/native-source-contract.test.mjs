@@ -55,12 +55,33 @@ test("provisioning binds only the pinned client service and checks its signer fi
   assert.equal(kotlin("PROVISIONING_MSG_STATUS"), "1");
   assert.equal(kotlin("PROVISIONING_MSG_PROVISION"), "2");
   assert.match(provisioningClient, /setClassName\(MANAGED_CLIENT_PACKAGE, PROVISIONING_SERVICE_CLASS\)/u);
-  for (const name of ["getProvisioningStatus", "provisionClient"]) {
+  for (const name of ["getProvisioningStatus", "provisionClient", "startClientService"]) {
     const body = nativeModule.slice(nativeModule.indexOf(`AsyncFunction("${name}")`));
     const trusted = body.indexOf("requireTrustedClient(");
     const request = body.indexOf("HBRemoteAssistProvisioningClient.request(");
     assert.ok(trusted >= 0 && trusted < request, `${name} must check the signer before talking to the client`);
   }
+});
+
+test("one-tap setup entry points launch only the pinned RustDesk page and check its signer first", () => {
+  const kotlin = (name) => new RegExp(`const val ${name} = ("[^"]+"|[0-9_]+L?)`, "u").exec(policy)?.[1];
+  // 与公司版 RustDesk（HB-antpos/rustdesk-hb，协议 2）的 HB_MSG_START_SERVICE 与 HbSetupActivity 一致。
+  assert.equal(kotlin("PROVISIONING_MSG_START_SERVICE"), "3");
+  assert.equal(kotlin("SETUP_ACTIVITY_CLASS"), '"com.carriez.flutter_hbb.HbSetupActivity"');
+  const setup = nativeModule.slice(nativeModule.indexOf('AsyncFunction("launchClientSetup")'));
+  const trusted = setup.indexOf("requireTrustedClient(");
+  const start = setup.indexOf("context.startActivity(intent)");
+  assert.ok(trusted >= 0 && trusted < start, "launchClientSetup must check the signer before starting the page");
+  // 页面类名只来自固定常量，JS 不能指定要启动哪个页面。
+  assert.match(setup, /setClassName\(MANAGED_CLIENT_PACKAGE, SETUP_ACTIVITY_CLASS\)/u);
+  // 无障碍只负责拉起系统设置页，不尝试自行开启。
+  const accessibility = nativeModule.slice(nativeModule.indexOf('AsyncFunction("openClientAccessibilitySettings")'));
+  assert.match(accessibility, /Settings\.ACTION_ACCESSIBILITY_SETTINGS/u);
+  assert.doesNotMatch(nativeModule, /ENABLED_ACCESSIBILITY_SERVICES|WRITE_SECURE_SETTINGS/u);
+  // 登记服务协议版本要回给 JS，由它判断已装的 RustDesk 够不够新。
+  assert.match(nativeModule, /"protocol" to reply\.getInt\("protocol", 0\)/u);
+  // JS 侧的最低协议版本与 fork 的 HB_PROVISIONING_PROTOCOL 一致。
+  assert.match(contract, /export const REMOTE_ASSIST_SETUP_MIN_PROTOCOL = 2;/u);
 });
 
 test("install path verifies hash, package, version and signer before launching the system installer", () => {
