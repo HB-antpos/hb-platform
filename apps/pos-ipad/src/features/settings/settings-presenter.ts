@@ -39,7 +39,13 @@ import {
 } from "./payment-method-settings";
 
 export type SettingsPane =
-  "general" | "payments" | "peripherals" | "device" | "hardware";
+  | "general"
+  | "payments"
+  | "peripherals"
+  | "device"
+  // 安卓平板「远程协助」独立页签；iPad 没有该服务，导航里不会出现。
+  | "remote-assist"
+  | "hardware";
 
 export type PaymentEnvironment = "Sandbox" | "Production";
 /**
