@@ -3614,12 +3614,14 @@ function isSuccessStatus(statusCode: SettingsStatusCode): boolean {
   ].includes(statusCode);
 }
 
+/** 按设备本地时区显示 `YYYY-MM-DD HH:mm`，与顶栏时钟一致；传入与保存的值仍是 UTC。 */
 function compactDate(value: string | null): string {
   if (!value) return "—";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.valueOf())
-    ? value
-    : parsed.toISOString().replace("T", " ").slice(0, 16);
+  if (Number.isNaN(parsed.valueOf())) return value;
+  // 不用 toLocaleString：各平台 Intl 输出格式不一，这里固定拼成与原来相同的版式。
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
 }
 
 function formatPercent(percent: number): string {
