@@ -21,7 +21,7 @@ public sealed class RemoteMaintenanceController(
     {
         if (request.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(request.ComputerName))
             return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "operationId 和 computerName 必须提供" });
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(DeviceSystems.Windows, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.PrepareAsync(hardwareId, request, cancellationToken);
         if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
@@ -40,7 +40,7 @@ public sealed class RemoteMaintenanceController(
     {
         if (request.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(request.RustdeskId) || string.IsNullOrWhiteSpace(request.ClientVersion) || string.IsNullOrWhiteSpace(request.Password))
             return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "commit 参数不完整" });
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(DeviceSystems.Windows, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.CommitAsync(hardwareId, request, cancellationToken);
         if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
@@ -55,7 +55,7 @@ public sealed class RemoteMaintenanceController(
     [ProducesResponseType(typeof(RemoteMaintenanceAndroidClientResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> AndroidClient(CancellationToken cancellationToken)
     {
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(DeviceSystems.AndroidTablet, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.GetAndroidClientAsync(hardwareId, cancellationToken);
         if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
@@ -73,7 +73,7 @@ public sealed class RemoteMaintenanceController(
         if (request.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(request.RustdeskId)
             || string.IsNullOrWhiteSpace(request.ClientVersion) || string.IsNullOrWhiteSpace(request.Password))
             return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "登记参数不完整" });
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(DeviceSystems.AndroidTablet, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.RegisterAndroidAsync(hardwareId, request, cancellationToken);
         if (!result.Success) return AndroidFailure(result.StatusCode, result.Code, result.Message);
@@ -92,7 +92,7 @@ public sealed class RemoteMaintenanceController(
             || request.Sequence <= 0 || string.IsNullOrWhiteSpace(request.ServiceStatus))
             return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "心跳参数不完整" });
         // 只接受已授权设备的请求；token 与设备的对应关系由中心核对。
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(DeviceSystems.AndroidTablet, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.SendAndroidHeartbeatAsync(request, cancellationToken);
         if (!result.Success) return AndroidFailure(result.StatusCode, result.Code, result.Message);
@@ -113,7 +113,7 @@ public sealed class RemoteMaintenanceController(
     [HttpGet("artifacts/{kind}")]
     public async Task<IActionResult> Artifact(string kind, CancellationToken cancellationToken)
     {
-        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        var hardwareId = await GetCurrentHardwareIdAsync(kind == RemoteMaintenanceGateway.AndroidRustdeskArtifactKind ? DeviceSystems.AndroidTablet : DeviceSystems.Windows, cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         // 安卓 APK 走支持 Range 的透传路径；rustdesk / status-agent 维持原来的整包下载。
         if (kind == RemoteMaintenanceGateway.AndroidRustdeskArtifactKind)
@@ -165,7 +165,8 @@ public sealed class RemoteMaintenanceController(
         _ => 400
     };
 
-    private async Task<string?> GetCurrentHardwareIdAsync(CancellationToken cancellationToken)
+    // deviceSystem：本接口允许的设备系统（安卓接口只认安卓平板收银，其余只认 Windows 收银机）。
+    private async Task<string?> GetCurrentHardwareIdAsync(string deviceSystem, CancellationToken cancellationToken)
     {
         var hardwareId = User.FindFirstValue(DeviceAuthConstants.HardwareIdClaim)?.Trim();
         var authorization = Request.Headers.Authorization.ToString();
@@ -179,6 +180,7 @@ public sealed class RemoteMaintenanceController(
             authorizationCode,
             User.FindFirstValue(DeviceAuthConstants.StoreCodeClaim) ?? string.Empty,
             User.FindFirstValue(DeviceAuthConstants.DeviceCodeClaim) ?? string.Empty,
+            deviceSystem,
             cancellationToken);
         return validated?.HardwareId;
     }

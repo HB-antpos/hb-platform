@@ -206,8 +206,46 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
         Assert.Contains("REMOTE_MAINTENANCE_DEVICE_DISABLED", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
-    private static RemoteMaintenanceApiFactory CreateAuthorizedFactory() => new(
-        new CashierAuthorizationTicket("cashier-1", "user-1", "S01", "POS-01", DateTimeOffset.UtcNow.AddMinutes(5), "HW-001"));
+    // 设备身份走真实校验器（只替换查库）：它按设备系统放行，用假校验器会漏掉“安卓平板被判为无效设备”。
+    private static RemoteMaintenanceApiFactory CreateAuthorizedFactory(string deviceSystem = DeviceSystems.AndroidTablet) => new(
+        new CashierAuthorizationTicket("cashier-1", "user-1", "S01", "POS-01", DateTimeOffset.UtcNow.AddMinutes(5), "HW-001"),
+        deviceSystem: deviceSystem);
+
+    [Theory]
+    [InlineData("GET", "/api/remote-maintenance/android-client")]
+    [InlineData("GET", "/api/remote-maintenance/artifacts/rustdesk-android")]
+    [InlineData("POST", "/api/remote-maintenance/android-register")]
+    [InlineData("POST", "/api/remote-maintenance/android-heartbeat")]
+    public async Task Windows收银机调用安卓接口返回401且不调用中心(string method, string url)
+    {
+        await using var factory = CreateAuthorizedFactory(DeviceSystems.Windows);
+        using var client = CreateAuthorizedClient(factory);
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (method == "POST")
+        {
+            request.Content = url.EndsWith("register", StringComparison.Ordinal)
+                ? JsonContent.Create(new RemoteMaintenanceAndroidRegisterRequest(Guid.NewGuid(), "123456789", "1.4.9+6705", new string('a', 48), "SM-X820"))
+                : JsonContent.Create(new RemoteMaintenanceAndroidHeartbeatRequest(Guid.NewGuid(), "token", 1, "1.4.9+6705", "running"));
+        }
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, factory.Gateway.Calls);
+    }
+
+    [Fact]
+    public async Task 安卓平板调用Windows远程维护接口返回401()
+    {
+        await using var factory = CreateAuthorizedFactory();
+        using var client = CreateAuthorizedClient(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/remote-maintenance/prepare", new RemoteMaintenancePrepareRequest(Guid.NewGuid(), "POS-01"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, factory.Gateway.Calls);
+    }
 
     private static HttpClient CreateAuthorizedClient(RemoteMaintenanceApiFactory factory)
     {
@@ -235,7 +273,8 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
         Assert.Equal(0, factory.Gateway.Calls);
     }
 
-    private sealed class RemoteMaintenanceApiFactory(CashierAuthorizationTicket? ticket = null, string mode = "Enforce")
+    private sealed class RemoteMaintenanceApiFactory(
+        CashierAuthorizationTicket? ticket = null, string mode = "Enforce", string deviceSystem = DeviceSystems.Windows)
         : WebApplicationFactory<Program>
     {
         public TestGateway Gateway { get; } = new();
@@ -260,7 +299,9 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
                 services.RemoveAll<IPosIpadAppReviewAuthorizationBoundary>();
                 services.AddSingleton<IPosIpadAppReviewAuthorizationBoundary>(new NonReviewBoundary());
                 services.RemoveAll<IAppUpdateDeviceIdentityValidator>();
-                services.AddSingleton<IAppUpdateDeviceIdentityValidator>(new CurrentIdentityValidator());
+                services.AddSingleton<IAppUpdateDeviceIdentityValidator>(new AppUpdateDeviceIdentityValidator(
+                    (hardwareId, _) => Task.FromResult<AppUpdateDeviceRegistrationSnapshot?>(
+                        hardwareId == "HW-001" ? new("HW-001", "device", 1, "POS", deviceSystem, "S01", "POS-01") : null)));
                 services.RemoveAll<IRemoteMaintenanceGateway>();
                 services.AddSingleton<IRemoteMaintenanceGateway>(Gateway);
                 var noOp = new NoOpSchemaInitializer();
@@ -303,16 +344,6 @@ public sealed class RemoteMaintenanceAuthorizationHttpTests
     {
         public (string Token, DateTimeOffset ExpiresAtUtc) Issue(string cashierId, string userGuid, string storeCode, string deviceCode) => throw new NotSupportedException();
         public CashierAuthorizationTicket? Validate(string? token) => token == "cashier" ? ticket : null;
-    }
-
-    private sealed class CurrentIdentityValidator : IAppUpdateDeviceIdentityValidator
-    {
-        public Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(string hardwareId, string authorizationCode, CancellationToken cancellationToken) =>
-            Task.FromResult<AppUpdateValidatedDeviceIdentity?>(
-                authorizationCode == "device" && hardwareId == "HW-001" ? new("HW-001") : null);
-        public Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(string hardwareId, string authorizationCode, string storeCode, string deviceCode, CancellationToken cancellationToken) =>
-            Task.FromResult<AppUpdateValidatedDeviceIdentity?>(authorizationCode == "device" && hardwareId == "HW-001" && storeCode == "S01" && deviceCode == "POS-01"
-                ? new("HW-001", "S01", "POS-01") : null);
     }
 
     private sealed class TestGateway : IRemoteMaintenanceGateway

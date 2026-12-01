@@ -145,6 +145,15 @@ public sealed class AppUpdateControllerTests
             LastAuthorizationCode = authorizationCode;
             return Task.FromResult(result);
         }
+
+        public Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(
+            string hardwareId,
+            string authorizationCode,
+            string storeCode,
+            string deviceCode,
+            string deviceSystem,
+            CancellationToken cancellationToken) =>
+            ValidateAsync(hardwareId, authorizationCode, cancellationToken);
     }
 
     private sealed class CapturingUpdateService : ILocalAppUpdateService
