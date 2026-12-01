@@ -87,6 +87,7 @@ import {
   externalDisplay,
 } from "../peripherals/customer-display/native";
 import { HidScannerRouter } from "../peripherals/scanner";
+import { reloadWithBleScannerReleased } from "../peripherals/scanner/ble/ble-scanner-reload";
 import type { BleScannerService } from "../peripherals/scanner/ble/ble-scanner-service";
 import { createBleScannerService } from "../peripherals/scanner/ble/create-ble-scanner-service";
 import { SecurityApiCredentialProvider } from "../security/api-credential-provider";
@@ -865,7 +866,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       restart: {
         isAvailable: () =>
           Updates.isEnabled && (isAndroidTablet || hasSafeRuntimeReload()),
-        reload: () => Updates.reloadAsync(),
+        // 必须包一层：reloadAppRuntime 在下面蓝牙扫码服务组装后才定义，这里只在用户点「立即重启」时调用。
+        reload: () => reloadAppRuntime(),
       },
       ...(isAndroidTablet
         ? {
@@ -949,6 +951,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         });
       },
     });
+    // 应用内重载的唯一入口（支付配置切换、OTA「立即重启」）：先释放蓝牙扫码枪再换 JS，
+    // 否则安卓上旧连接会一直叠着（见 ble-scanner-reload.ts）。新增重载入口请走这里。
+    const reloadAppRuntime = (): Promise<void> =>
+      reloadWithBleScannerReleased(bleScanner, () => Updates.reloadAsync());
     const paymentTestApi =
       new HbposSettingsPaymentTestApi(transport);
     const squareSetupApi =
@@ -1288,9 +1294,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         runtimeReload: {
           reload: async (signal) => {
             throwIfRuntimeAborted(signal);
-            return reloadSettingsRuntimeTerminally(() =>
-              Updates.reloadAsync(),
-            );
+            return reloadSettingsRuntimeTerminally(reloadAppRuntime);
           },
         },
         device: {

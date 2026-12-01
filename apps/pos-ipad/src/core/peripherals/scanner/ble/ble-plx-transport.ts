@@ -30,6 +30,21 @@ export function isBleScannerNativeAvailable(): boolean {
   return Boolean((NativeModules as Record<string, unknown>).BlePlx);
 }
 
+/**
+ * 订阅事务号：每次 JS 运行用一个独有前缀，监听只会收到本次运行自己订阅的数据。
+ *
+ * 安卓：应用内重载（Updates.reloadAsync）后，ble-plx 的旧原生客户端不会销毁
+ *（BlePlxModule 没有实现 invalidate()，iOS 实现了），旧订阅收到的数据仍会经同一个 ReactHost 派发进新的 JS。
+ * 库默认的事务号每次运行都从 1 递增，监听又只按事务号比对：新旧撞号后扫一次码会投递两次，购物车加两件。
+ */
+const MONITOR_ID_PREFIX = `hb-ble-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+let monitorSequence = 0;
+
+function nextMonitorTransactionId(): string {
+  monitorSequence += 1;
+  return `${MONITOR_ID_PREFIX}-${monitorSequence}`;
+}
+
 let sharedManager: BleManager | null = null;
 
 /** 全 App 只建一个 BleManager（ble-plx 的要求）。 */
@@ -186,6 +201,7 @@ export function createBlePlxTransport(): BleScannerTransport {
           }
           if (characteristic?.value) onValue(decodeBase64(characteristic.value));
         },
+        nextMonitorTransactionId(),
       );
       return () => removeSafely(subscription);
     },
