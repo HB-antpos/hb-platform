@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Modal, ScrollView, Text, View } from "react-native";
 
 import type { OrderingUser } from "./ordering-auth";
-import { ORDERING_IDLE_TIMEOUT_MS } from "./ordering-config";
+import { ORDERING_IDLE_TIMEOUT_MS, ORDERING_IDLE_WARNING_MS } from "./ordering-config";
 import { orderingText, resolveOrderingLocale, type OrderingCopyKey } from "./ordering-copy";
 import { OrderingShopView, type OrderingShopViewHandle } from "./ordering-shop-view";
 import {
@@ -28,7 +28,7 @@ import {
 import { PosButton } from "@/ui/controls/pos-button";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
-import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
+import { createPosStyles, posColors, posTouch, usePosThemeVersion } from "@/ui/theme";
 
 export type OrderingSignOutReason = "user" | "idle" | "session-lost";
 
@@ -42,6 +42,8 @@ export type OrderingWorkbenchScreenProps = Readonly<{
   signOut(reason: OrderingSignOutReason, bridge: OrderingWebBridge): Promise<void>;
   /** 路由把 BLE 扫码枪扫到的码交给这里。 */
   registerScanHandler?: (handler: ((barcode: string) => void) | null) => void;
+  /** 打开蓝牙扫码枪配对面板；原生包没有 BLE 服务（旧包）时不传，顶栏不显示按钮。 */
+  onOpenBleScanner?: () => void;
   onSwitchLanguage?: () => void;
   /** 测试注入；默认用全局 fetch。 */
   fetchImpl?: FetchLike;
@@ -57,13 +59,13 @@ type StoresState =
 const defaultFetch: FetchLike = (input, init) => fetch(input, init);
 
 /**
- * 订货工作台：顶部两个页签「仓库订货 / 澳洲供应商订货」，右侧闲置倒计时、分店、员工、退出。
+ * 订货工作台：顶部两个页签「仓库订货 / 澳洲供应商订货」，右侧闲置倒计时、分店、扫码枪、员工、退出。
  *
  * 中文注释：
  * 1. 仓库订货网页窗口一直挂着（切到订货助手也不卸载），它是网页会话宿主，订货助手的令牌要靠它申请。
  * 2. 订货助手页签第一次打开时才加载（拿令牌、拉分店），之后两个页签都保留浏览位置。
- * 3. 闲置 15 分钟（两个网页里都没有点按 / 输入、App 自己的按钮也没点）自动退出；
- *    App 切到后台超过 15 分钟，回来时同样退出。
+ * 3. 闲置 60 分钟（两个网页里都没有点按 / 输入、App 自己的按钮也没点）自动退出；
+ *    App 切到后台超过 60 分钟，回来时同样退出。倒计时只在最后 2 分钟出现，点一下即继续使用。
  */
 export function OrderingWorkbenchScreen({
   crypto,
@@ -71,6 +73,7 @@ export function OrderingWorkbenchScreen({
   fetchImpl = defaultFetch,
   language,
   now = Date.now,
+  onOpenBleScanner,
   onSwitchLanguage,
   registerScanHandler,
   signOut,
@@ -212,7 +215,7 @@ export function OrderingWorkbenchScreen({
         />
       </View>
       <View style={styles.spacer} />
-      <IdleCountdown lastActivityRef={lastActivityRef} now={now} onExpire={signOutIdle} t={t} />
+      <IdleCountdown lastActivityRef={lastActivityRef} now={now} onExpire={signOutIdle} onStay={touch} t={t} />
       {tab === "assistant" ? (
         <PosButton
           disabled={stores.phase !== "ready" || stores.stores.length === 0}
@@ -221,6 +224,22 @@ export function OrderingWorkbenchScreen({
           onPress={() => setPickerVisible(true)}
           size="small"
           testID="ordering-store"
+          tone="secondary"
+        />
+      ) : null}
+      {onOpenBleScanner ? (
+        // 连接状态看顶部状态条的「蓝牙枪」；这里只是配对 / 测试 / 设置码的入口。
+        <PosButton
+          disabled={signingOut}
+          icon="barcode-scan"
+          label={t("workbench.bleScanner")}
+          onPress={() => {
+            touch();
+            onOpenBleScanner();
+          }}
+          size="small"
+          sound="navigate"
+          testID="ordering-ble-scanner"
           tone="secondary"
         />
       ) : null}
@@ -340,33 +359,52 @@ export function OrderingWorkbenchScreen({
 }
 
 /**
- * 闲置倒计时：自己每秒刷新，不连带整个工作台（和两个网页窗口）重绘。
+ * 闲置倒计时：自己每秒检查，不连带整个工作台（和两个网页窗口）重绘。
+ *
+ * 中文注释：
+ * - 只在最后 ORDERING_IDLE_WARNING_MS（2 分钟）才显示；之前状态一直是 null，
+ *   setState(null) 值不变时 React 直接跳过，平时每秒检查也不会触发重绘。
+ * - 显示时整颗胶囊可点：点一下算一次操作，计时重新开始、胶囊立刻收起。
  */
 function IdleCountdown({
   lastActivityRef,
   now,
   onExpire,
+  onStay,
   t,
 }: Readonly<{
   lastActivityRef: Readonly<{ current: number }>;
   now: () => number;
   onExpire(): void;
+  onStay(): void;
   t: (key: OrderingCopyKey, values?: Readonly<Record<string, string | number>>) => string;
 }>) {
-  const [remainingMs, setRemainingMs] = useState(ORDERING_IDLE_TIMEOUT_MS);
+  const [remainingMs, setRemainingMs] = useState<number | null>(null);
   useEffect(() => {
     const timer = setInterval(() => {
       const left = ORDERING_IDLE_TIMEOUT_MS - (now() - lastActivityRef.current);
-      setRemainingMs(left);
+      setRemainingMs(left <= ORDERING_IDLE_WARNING_MS ? left : null);
       if (left <= 0) onExpire();
     }, 1000);
     return () => clearInterval(timer);
   }, [lastActivityRef, now, onExpire]);
+  if (remainingMs === null) return null;
+  const label = t("workbench.idle", { time: formatIdleRemaining(remainingMs) });
   return (
-    <View style={styles.idle} testID="ordering-idle">
+    <PosPressable
+      accessibilityLabel={label}
+      accessibilityLiveRegion="polite"
+      accessibilityRole="button"
+      onPress={() => {
+        onStay();
+        setRemainingMs(null);
+      }}
+      style={styles.idle}
+      testID="ordering-idle"
+    >
       <MaterialCommunityIcons color={posColors.yellowInk} name="timer-outline" size={16} />
-      <Text style={styles.idleText}>{t("workbench.idle", { time: formatIdleRemaining(remainingMs) })}</Text>
-    </View>
+      <Text style={styles.idleText}>{label}</Text>
+    </PosPressable>
   );
 }
 
@@ -482,6 +520,8 @@ const styles = createPosStyles((colors) => ({
     borderWidth: 1.5,
     flexDirection: "row",
     gap: 6,
+    // 胶囊可点（点此继续），按触控下限给足高度。
+    minHeight: posTouch.min,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },

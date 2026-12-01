@@ -20,6 +20,8 @@ export type OrderingLoginScreenProps = Readonly<{
   signIn(credentials: Readonly<{ username: string; password: string }>): Promise<OrderingUser>;
   onSignedIn(user: OrderingUser): void;
   onBack(): void;
+  /** 打开蓝牙扫码枪配对面板；原生包没有 BLE 服务（旧包）时不传，不显示按钮。 */
+  onOpenBleScanner?: () => void;
   onSwitchLanguage?: () => void;
 }>;
 
@@ -38,6 +40,7 @@ const ERROR_KEYS: Readonly<Record<string, OrderingCopyKey>> = {
 export function OrderingLoginScreen({
   language,
   onBack,
+  onOpenBleScanner,
   onSignedIn,
   onSwitchLanguage,
   signIn,
@@ -92,17 +95,31 @@ export function OrderingLoginScreen({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.card}>
-          <PosButton
-            disabled={submitting}
-            icon="chevron-left"
-            label={t("login.back")}
-            onPress={onBack}
-            size="small"
-            sound="navigate"
-            style={styles.back}
-            testID="ordering-login-back"
-            tone="quiet"
-          />
+          {/* 返回在左、蓝牙扫码枪在右，共一行：登录前就能把扫码枪配好，登录后直接扫码。 */}
+          <View style={styles.topRow}>
+            <PosButton
+              disabled={submitting}
+              icon="chevron-left"
+              label={t("login.back")}
+              onPress={onBack}
+              size="small"
+              sound="navigate"
+              testID="ordering-login-back"
+              tone="quiet"
+            />
+            {onOpenBleScanner ? (
+              <PosButton
+                disabled={submitting}
+                icon="barcode-scan"
+                label={t("login.bleScanner")}
+                onPress={onOpenBleScanner}
+                size="small"
+                sound="navigate"
+                testID="ordering-login-ble-scanner"
+                tone="quiet"
+              />
+            ) : null}
+          </View>
           <View style={styles.head}>
             <View style={styles.headIcon}>
               <MaterialCommunityIcons color={posColors.blue} name="cart-outline" size={28} />
@@ -208,7 +225,7 @@ const styles = createPosStyles((colors) => ({
     paddingVertical: 28,
     width: "100%",
   },
-  back: { alignSelf: "flex-start" },
+  topRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   head: { alignItems: "center", flexDirection: "row", gap: 14 },
   headIcon: {
     alignItems: "center",
