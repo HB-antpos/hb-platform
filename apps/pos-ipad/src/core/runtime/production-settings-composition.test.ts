@@ -630,6 +630,44 @@ test("打印机扫描仅把 trim 后精确匹配 printer001 的设备标记为 p
   ]);
 });
 
+test("安卓原生层的 usb: 标识在设置页标为 USB，并排在蓝牙设备前面", async () => {
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      printer: {
+        getStatus: async () => "ready",
+        scan: async () => [
+          { id: "ble:AA:BB:CC:DD:EE:FF", name: "Alpha BLE", rssi: -60 },
+          { id: "usb:0FE6-811E", name: "Printer POS-80", rssi: null },
+        ],
+        connect: async () => undefined,
+        disconnect: async () => undefined,
+        print: async () => ({ status: "printed", errorCode: null }),
+        subscribe: () => () => undefined,
+        open: async () => ({ status: "completed", errorCode: null }),
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(presenter.getState().printerDevices, [
+    {
+      id: "usb:0FE6-811E",
+      name: "Printer POS-80",
+      transport: "usb",
+      preferred: false,
+    },
+    {
+      id: "ble:AA:BB:CC:DD:EE:FF",
+      name: "Alpha BLE",
+      transport: "bluetooth-le",
+      preferred: false,
+    },
+  ]);
+});
+
 test("扫描结果中个别设备名/ID 异常时逐条容错：清洗名称、跳过坏 ID，并上报统计", async () => {
   const issues: unknown[] = [];
   const runtime = createProductionSettingsComposition(

@@ -273,7 +273,7 @@ export const settingsEnglishCopy = {
   "printer.locale.zhCN": "Chinese",
   "printer.preferredN160": "Recommended target · printer001",
   "printer.deviceName": "Name",
-  "printer.deviceAddress": "Device address (iOS UUID)",
+  "printer.deviceAddress": "Device address",
   "field.peripheralId": "Peripheral ID",
   "field.printerPeripheralId": "Printer peripheral ID",
   "peripherals.scanPrinters": "Scan nearby",
@@ -300,13 +300,13 @@ export const settingsEnglishCopy = {
     "Managed by head office. Edit it in Web store management.",
   "peripherals.storeProfileVersion": "Applied version {{version}}",
   "action.connect": "Connect & Save",
-  "printer.pickerTitle": "Choose a nearby Bluetooth device",
+  "printer.pickerTitle": "Choose a printer",
   "printer.pickerHint":
-    "The scan shows every nearby Bluetooth Low Energy device. printer001 is the recommended target for the receipt printer.",
-  "printer.scanning": "Scanning for nearby Bluetooth devices…",
+    "Plugged-in USB printers are listed first (Android tablets only); the rest are all nearby Bluetooth Low Energy devices. printer001 is the recommended Bluetooth target for the receipt printer.",
+  "printer.scanning": "Looking for plugged-in USB printers and nearby Bluetooth devices…",
   "printer.connecting": "Connecting and saving printer…",
   "printer.noneFound":
-    "No nearby Bluetooth devices found. Make sure Bluetooth is on, then scan again.",
+    "No printers found. For a USB printer, check the cable and that it is switched on; for Bluetooth, make sure Bluetooth is on. Then scan again.",
   "printer.bluetoothPermissionHint":
     "Allow HB POS to use Bluetooth in {{device}} Settings, then return to the app and scan again.",
   "action.openSystemSettings": "Open system settings",
@@ -666,6 +666,10 @@ export const settingsEnglishCopy = {
   "status.printer-test-unknown":
     "Test command sent, but the printer did not confirm the result. Check the paper manually; the app will not retry automatically.",
   "status.printer-test-passed": "Test receipt sent",
+  "status.printer-usb-not-found":
+    "USB printer not found. Check the cable and that the printer is switched on, then scan again",
+  "status.printer-usb-permission-denied":
+    "USB printer access was not allowed. Connect again and tap Allow in the system prompt; tick Always so it is not asked again",
   "status.receipt-profile-loaded": "Loaded. Save to apply.",
   "status.receipt-profile-load-failed": "Could not load store profile.",
   "status.receipt-profile-not-published":
@@ -950,7 +954,7 @@ export const settingsChineseCopy = {
   "printer.locale.zhCN": "中文",
   "printer.preferredN160": "推荐目标",
   "printer.deviceName": "名称",
-  "printer.deviceAddress": "设备地址（iOS UUID）",
+  "printer.deviceAddress": "设备地址",
   "field.peripheralId": "设备 ID",
   "field.printerPeripheralId": "打印机设备 ID",
   "peripherals.scanPrinters": "扫描附近设备",
@@ -976,13 +980,13 @@ export const settingsChineseCopy = {
   "peripherals.storeProfileManaged": "由总部下发，请在 Web 分店管理修改",
   "peripherals.storeProfileVersion": "已应用版本 {{version}}",
   "action.connect": "连接并保存",
-  "printer.pickerTitle": "选择附近的蓝牙设备",
+  "printer.pickerTitle": "选择打印机",
   "printer.pickerHint":
-    "扫描结果会显示附近所有低功耗蓝牙设备；printer001 是推荐目标。",
-  "printer.scanning": "正在扫描附近的蓝牙设备…",
+    "已插好的 USB 打印机排在最前（仅安卓平板）；其余为附近所有低功耗蓝牙设备，printer001 是推荐的蓝牙目标。",
+  "printer.scanning": "正在查找已插入的 USB 打印机和附近的蓝牙设备…",
   "printer.connecting": "正在连接并保存打印机…",
   "printer.noneFound":
-    "未发现附近的蓝牙设备。请确认蓝牙已开启，然后重新扫描。",
+    "未发现打印机。USB 打印机请确认数据线已插好、打印机已开机；蓝牙设备请确认蓝牙已开启，然后重新扫描。",
   "printer.bluetoothPermissionHint":
     "请在 {{device}} 系统设置中允许 HB POS 使用蓝牙，然后返回应用重新扫描。",
   "action.openSystemSettings": "前往系统设置",
@@ -1322,6 +1326,10 @@ export const settingsChineseCopy = {
   "status.printer-test-unknown":
     "测试命令已发送，但打印机未确认结果；请人工检查是否出纸，应用不会自动重试。",
   "status.printer-test-passed": "测试小票已发送",
+  "status.printer-usb-not-found":
+    "未找到这台 USB 打印机：请确认数据线已插好、打印机已开机，然后重新扫描",
+  "status.printer-usb-permission-denied":
+    "未获得 USB 打印机访问授权：请重新连接，并在系统弹窗中点「允许」；勾选「始终」后不再询问",
   "status.receipt-profile-loaded": "已载入，保存后生效",
   "status.receipt-profile-load-failed": "门店资料载入失败",
   "status.receipt-profile-not-published": "总部还没有下发过小票资料",

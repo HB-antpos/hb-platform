@@ -3397,7 +3397,7 @@ function PeripheralsPane({
                       </View>
                       <ActionButton
                         disabled={printerPickerBusy}
-                        icon="bluetooth-connect"
+                        icon={device.transport === "usb" ? "usb" : "bluetooth-connect"}
                         label={t("action.connect")}
                         onPress={() => void connectPrinterDevice(device.id)}
                         testID={`settings-printer-connect-${device.id}`}

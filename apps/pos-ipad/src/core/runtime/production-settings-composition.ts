@@ -382,7 +382,8 @@ export function createProductionSettingsComposition(
             Object.freeze({
               id: device.id,
               name: device.name,
-              transport: "bluetooth-le",
+              // 安卓原生层用 usb:<VID>-<PID> 标识已插入的 USB 打印机，其余都是蓝牙设备。
+              transport: isUsbPrinterId(device.id) ? "usb" : "bluetooth-le",
               preferred: device.name.toLowerCase() === "printer001",
             }),
           ),
@@ -686,6 +687,10 @@ export function sanitizeScannedPrinters(
     sanitizedCount,
     skippedCount,
   });
+}
+
+export function isUsbPrinterId(id: string): boolean {
+  return id.trim().toLowerCase().startsWith("usb:");
 }
 
 /** 按 UTF-16 长度截断但不拆开代理对，避免留下半个 emoji。 */

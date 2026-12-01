@@ -2086,14 +2086,14 @@ describe("SettingsScreen", () => {
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await screen.findByTestId("settings-printer-device-printer001");
 
-    expect(screen.getByText("Choose a nearby Bluetooth device")).toBeTruthy();
+    expect(screen.getByText("Choose a printer")).toBeTruthy();
     expect(
       screen.getByText(
-        /shows every nearby Bluetooth Low Energy device.*printer001 is the recommended target/,
+        /USB printers are listed first.*all nearby Bluetooth Low Energy devices.*printer001 is the recommended Bluetooth target/,
       ),
     ).toBeTruthy();
     expect(screen.getAllByText("Name")).toHaveLength(3);
-    expect(screen.getAllByText("Device address (iOS UUID)")).toHaveLength(3);
+    expect(screen.getAllByText("Device address")).toHaveLength(3);
     expect(
       screen.getByTestId("settings-printer-device-name-printer001").props
         .children,
@@ -2140,12 +2140,12 @@ describe("SettingsScreen", () => {
     );
     await fireEvent.press(chineseScreen.getByTestId("settings-printer-scan"));
     await chineseScreen.findByText("推荐目标");
-    expect(chineseScreen.getByText("选择附近的蓝牙设备")).toBeTruthy();
+    expect(chineseScreen.getByText("选择打印机")).toBeTruthy();
     expect(chineseScreen.getAllByText("名称")).toHaveLength(3);
-    expect(chineseScreen.getAllByText("设备地址（iOS UUID）")).toHaveLength(3);
+    expect(chineseScreen.getAllByText("设备地址")).toHaveLength(3);
     expect(
       chineseScreen.getByText(
-        /显示附近所有低功耗蓝牙设备.*printer001 是推荐目标/,
+        /USB 打印机排在最前.*附近所有低功耗蓝牙设备.*printer001 是推荐的蓝牙目标/,
       ),
     ).toBeTruthy();
     expect(chineseScreen.getAllByText("连接并保存")).toHaveLength(3);
@@ -2168,7 +2168,7 @@ describe("SettingsScreen", () => {
       screen.getByTestId("settings-printer-picker-modal").props.visible,
     ).toBe(true);
     expect(
-      await screen.findByText(/未发现附近的蓝牙设备.*蓝牙已开启/),
+      await screen.findByText(/未发现打印机.*USB 打印机.*蓝牙已开启/),
     ).toBeTruthy();
     expect(screen.getByTestId("settings-printer-picker-rescan")).toBeTruthy();
     expect(screen.queryByText("连接并保存")).toBeNull();
@@ -2193,7 +2193,7 @@ describe("SettingsScreen", () => {
     expect(screen.getAllByText("Printer scan failed")).toHaveLength(2);
     expect(
       screen.queryByText(
-        /No (?:compatible printer|nearby Bluetooth devices) found/,
+        /No (?:compatible printer|nearby Bluetooth devices|printers) found/,
       ),
     ).toBeNull();
     expect(screen.queryByTestId("settings-printer-device-list")).toBeNull();
@@ -2229,7 +2229,7 @@ describe("SettingsScreen", () => {
       ),
     ).toBeTruthy();
     expect(
-      screen.queryByText(/未发现(?:兼容打印机|附近的蓝牙设备)/),
+      screen.queryByText(/未发现(?:兼容打印机|附近的蓝牙设备|打印机)/),
     ).toBeNull();
 
     await fireEvent.press(

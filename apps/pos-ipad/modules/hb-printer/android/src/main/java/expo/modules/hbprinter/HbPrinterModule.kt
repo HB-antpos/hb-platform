@@ -2,6 +2,7 @@ package expo.modules.hbprinter
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -19,6 +20,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
 import android.location.LocationManager
 import android.os.Build
 import expo.modules.kotlin.Promise
@@ -39,7 +46,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val BLE_PREFIX = "ble:"
 private const val SPP_PREFIX = "spp:"
+private const val USB_PREFIX = "usb:"
 private const val MAX_REMEMBERED_OPERATION_IDS = 512
+/**
+ * USB 打印机标识用「VID-PID」（各 4 位大写十六进制，如 usb:0FE6-811E）：
+ * 拔插或打印机断电重开后系统设备路径（/dev/bus/usb/…）会变，VID/PID 不变，保存的打印机才能一直认得。
+ * 一台平板同时插两台同型号打印机时取第一台，门店收银台不会这样接。
+ */
+private val USB_ADDRESS_PATTERN = Regex("^[0-9A-F]{4}-[0-9A-F]{4}$")
+/** 单次 bulkTransfer 的上限：Android 9 以前单次超过 16KB 会被系统截断，统一按 16KB 切。 */
+private const val USB_BULK_CHUNK_BYTES = 16 * 1024
+/** 单次批量传输等打印机收下的时限；缺纸、开盖导致打印机缓冲满时会一直不收，到时按 unknown 收口。 */
+private const val USB_BULK_TIMEOUT_MS = 5_000
+/** 首次连接要等店员点系统「允许 HB POS 访问 USB 设备」弹窗，至少给 30 秒。 */
+private const val USB_PERMISSION_WAIT_MS = 30_000
+private const val USB_PERMISSION_ACTION_SUFFIX = ".HB_PRINTER_USB_PERMISSION"
 /**
  * BLE 分包：先申请大 MTU（与员工 App 安卓标签打印一致取 247），按协商结果「MTU − 3 字节 ATT 头」切包。
  * 安卓不会像 iOS 那样自动协商：不申请就停在默认 MTU 23，每包只有 20 字节，
@@ -65,6 +86,8 @@ private class PrinterException(
 private enum class TransportKind(val tokenPrefix: String) {
   BLE(BLE_PREFIX),
   SPP(SPP_PREFIX),
+  // USB Host 直连（打印机类接口的 bulk OUT 端点）：不走蓝牙，蓝牙关闭或未授权也能打印。
+  USB(USB_PREFIX),
 }
 
 private enum class OperationKind(val wireValue: String) {
@@ -109,8 +132,22 @@ private data class PendingOperation(
   val timeout: ScheduledFuture<*>,
 )
 
+/** 已插入 USB 设备上可写 ESC/POS 的接口与 bulk OUT 端点。 */
+private data class UsbPrinterEndpoint(
+  val device: UsbDevice,
+  val usbInterface: UsbInterface,
+  val endpointOut: UsbEndpoint,
+  // true = 标准打印机类接口（芯烨等小票机）；false = 厂商自定义类，只在列出全部设备时出现。
+  val printerClass: Boolean,
+)
+
+private data class BluetoothReadiness(
+  val adapter: BluetoothAdapter?,
+  val problem: PrinterException?,
+)
+
 /**
- * Android 打印桥只暴露统一 HbPrinter 合同。BLE GATT 与已配对 SPP 是两条显式通道；
+ * Android 打印桥只暴露统一 HbPrinter 合同。BLE GATT、已配对 SPP 与 USB Host 是三条显式通道；
  * 连接成功后通道即锁定，任何 operationId 都不会在另一条通道上重放。
  */
 class HbPrinterModule : Module() {
@@ -147,6 +184,15 @@ class HbPrinterModule : Module() {
   private var sppSocket: BluetoothSocket? = null
   private var connectingSppSocket: BluetoothSocket? = null
 
+  private var usbReceiverRegistered = false
+  private var usbConnection: UsbDeviceConnection? = null
+  private var usbClaimedInterface: UsbInterface? = null
+  private var usbEndpointOut: UsbEndpoint? = null
+  /** 当前 USB 会话对应的系统设备路径；拔出广播按它认领，避免误清另一台设备的会话。 */
+  private var usbDeviceName: String? = null
+  /** 正在等系统授权弹窗的设备路径；授权结果与拔出广播都按它核对。 */
+  private var usbPermissionDeviceName: String? = null
+
   private var pendingOperation: PendingOperation? = null
   private val pendingBleChunks = ArrayDeque<ByteArray>()
   private val operationTransportById = object :
@@ -160,6 +206,12 @@ class HbPrinterModule : Module() {
     get() {
       val context = appContext.reactContext?.applicationContext ?: return null
       return (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    }
+
+  private val usbManager: UsbManager?
+    get() {
+      val context = appContext.reactContext?.applicationContext ?: return null
+      return context.getSystemService(Context.USB_SERVICE) as? UsbManager
     }
 
   private val bleScanCallback = object : ScanCallback() {
@@ -245,6 +297,24 @@ class HbPrinterModule : Module() {
             postState { handleBluetoothTurnedOff() }
           }
         }
+      }
+    }
+  }
+
+  /**
+   * USB 拔出（含打印机关机、数据线松动）与系统授权弹窗的结果。拔出必须同步成 disconnected：
+   * 打印机重新上电后是新的系统设备、旧连接句柄已作废，下一次打印前的 connect() 才会重新打开。
+   */
+  private val usbStateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      val action = intent?.action ?: return
+      val deviceName = usbDeviceFrom(intent)?.deviceName ?: return
+      when {
+        action == UsbManager.ACTION_USB_DEVICE_DETACHED ->
+          postState { handleUsbDetached(deviceName) }
+
+        context != null && action == usbPermissionAction(context) ->
+          postState { handleUsbPermissionResult(deviceName) }
       }
     }
   }
@@ -393,6 +463,7 @@ class HbPrinterModule : Module() {
           )
           clearConnectedTransport()
           unregisterLinkStateReceiver()
+          unregisterUsbReceiver()
           scheduler.shutdownNow()
           ioExecutor.shutdownNow()
           stateExecutor.shutdown()
@@ -509,24 +580,39 @@ class HbPrinterModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun startScan(durationMs: Int, includeAll: Boolean, promise: Promise) {
-    val adapter = requireBluetoothReady(promise) ?: return
-    if (!isScanLocationServiceReady()) {
-      // Android 10/11 定位总开关关闭时 BLE 扫描不报错、只返回空结果，这里提前明确拒绝。
+    if (scanPromise != null) {
       promise.reject(
-        PrinterException(
-          "PRINTER_BLUETOOTH_LOCATION_OFF",
-          "定位服务已关闭；Android 10/11 需开启定位才能扫描蓝牙设备。",
-        ),
+        PrinterException("PRINTER_SCAN_IN_PROGRESS", "打印机扫描正在进行。"),
       )
       return
     }
-    if (scanPromise != null) {
-      promise.reject(
-        PrinterException("PRINTER_SCAN_IN_PROGRESS", "蓝牙打印机扫描正在进行。"),
+    // USB 打印机不依赖蓝牙：先列出已插入的，蓝牙关闭或未授权时仍能把它们返回给设置页。
+    val usbPrinters = attachedUsbPrinters().map(::usbDiscoveredPrinter)
+    val bluetooth = checkBluetoothReady()
+    val bluetoothProblem = bluetooth.problem ?: if (!isScanLocationServiceReady()) {
+      // Android 10/11 定位总开关关闭时 BLE 扫描不报错、只返回空结果，这里提前明确拒绝。
+      PrinterException(
+        "PRINTER_BLUETOOTH_LOCATION_OFF",
+        "定位服务已关闭；Android 10/11 需开启定位才能扫描蓝牙设备。",
       )
+    } else {
+      null
+    }
+    val adapter = bluetooth.adapter
+    if (bluetoothProblem != null || adapter == null) {
+      val usable = usbPrinters.filter { includeAll || it.isXprinter }
+      if (usable.isNotEmpty()) {
+        promise.resolve(usable.sortedWith(discoveredPrinterOrder).map(DiscoveredPrinter::payload))
+      } else {
+        promise.reject(
+          bluetoothProblem
+            ?: PrinterException("PRINTER_BLUETOOTH_UNSUPPORTED", "此 Android 设备不支持蓝牙。"),
+        )
+      }
       return
     }
     discoveredDevices.clear()
+    usbPrinters.forEach { discoveredDevices[it.token.value] = it }
     scanPromise = promise
     scanIncludeAll = includeAll
 
@@ -619,11 +705,17 @@ class HbPrinterModule : Module() {
     val devices = discoveredDevices.values
       .asSequence()
       .filter { scanIncludeAll || it.isXprinter }
-      .sortedWith(compareBy<DiscoveredPrinter> { it.name }.thenBy { it.token.value })
+      .sortedWith(discoveredPrinterOrder)
       .map(DiscoveredPrinter::payload)
       .toList()
     promise.resolve(devices)
   }
+
+  /** 已插好的 USB 打印机排最前，其余按名称、标识稳定排序。 */
+  private val discoveredPrinterOrder =
+    compareBy<DiscoveredPrinter> { it.token.transport != TransportKind.USB }
+      .thenBy { it.name }
+      .thenBy { it.token.value }
 
   private fun failScan(code: String, message: String, cause: Throwable? = null) {
     val promise = scanPromise ?: return
@@ -653,12 +745,11 @@ class HbPrinterModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun startConnect(peripheralId: String, timeoutMs: Int, promise: Promise) {
-    val adapter = requireBluetoothReady(promise) ?: return
     if (connectPromise != null) {
       promise.reject(
         PrinterException(
           "PRINTER_CONNECT_IN_PROGRESS",
-          "蓝牙打印机连接正在进行。",
+          "打印机连接正在进行。",
         ),
       )
       return
@@ -668,7 +759,7 @@ class HbPrinterModule : Module() {
       promise.reject(
         PrinterException(
           "PRINTER_INVALID_ID",
-          "Android 打印机标识必须是 ble:<address> 或 spp:<address>。",
+          "Android 打印机标识必须是 ble:<address>、spp:<address> 或 usb:<VID>-<PID>。",
         ),
       )
       return
@@ -677,6 +768,12 @@ class HbPrinterModule : Module() {
       promise.resolve(statusPayload())
       return
     }
+    // USB 打印机不检查蓝牙权限与开关，走独立的授权与打开流程。
+    if (token.transport == TransportKind.USB) {
+      startUsbConnect(token, timeoutMs, promise)
+      return
+    }
+    val adapter = requireBluetoothReady(promise) ?: return
 
     disconnectInternal("switch-printer")
     val device = try {
@@ -737,7 +834,255 @@ class HbPrinterModule : Module() {
       }
 
       TransportKind.SPP -> startSppConnect(device, token)
+      TransportKind.USB -> failConnect("PRINTER_INVALID_ID", "USB 打印机不能走蓝牙连接。")
     }
+  }
+
+  /**
+   * USB 连接：按 VID-PID 找到已插入的打印机 → 有授权直接打开；没有就弹系统授权框，
+   * 等授权广播回来再打开。授权结果以 UsbManager.hasPermission 为准，不信任广播附带的布尔值。
+   */
+  private fun startUsbConnect(token: PrinterToken, timeoutMs: Int, promise: Promise) {
+    val context = appContext.reactContext?.applicationContext
+    val manager = usbManager
+    if (context == null || manager == null || !hasUsbHost(context)) {
+      promise.reject(
+        PrinterException("PRINTER_USB_UNSUPPORTED", "此 Android 设备不支持 USB 主机模式。"),
+      )
+      return
+    }
+    val printer = findAttachedUsbPrinter(token)
+    if (printer == null) {
+      promise.reject(
+        PrinterException(
+          "PRINTER_USB_NOT_FOUND",
+          "未找到已插入的 USB 打印机 ${token.address}；请确认数据线已插好、打印机已开机。",
+        ),
+      )
+      return
+    }
+
+    disconnectInternal("switch-printer")
+    ensureUsbReceiverRegistered(context)
+    connectPromise = promise
+    connectingToken = token
+    connectionState = "connecting"
+    emitStatus("connecting")
+
+    if (manager.hasPermission(printer.device)) {
+      openUsbPrinter(manager, printer, token)
+      return
+    }
+
+    usbPermissionDeviceName = printer.device.deviceName
+    val boundedTimeout = timeoutMs.coerceIn(USB_PERMISSION_WAIT_MS, 60_000)
+    connectTimeout = scheduler.schedule(
+      {
+        postState {
+          failConnect(
+            "PRINTER_USB_PERMISSION_TIMEOUT",
+            "等待 USB 打印机访问授权超时；请重新连接并在系统弹窗中点「允许」。",
+          )
+        }
+      },
+      boundedTimeout.toLong(),
+      TimeUnit.MILLISECONDS,
+    )
+    // Android 14 起可变 PendingIntent 必须是显式 Intent：限定本包；系统要回填 EXTRA_DEVICE，故需 FLAG_MUTABLE。
+    val permissionIntent = Intent(usbPermissionAction(context)).setPackage(context.packageName)
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+    try {
+      manager.requestPermission(
+        printer.device,
+        PendingIntent.getBroadcast(context, 0, permissionIntent, flags),
+      )
+    } catch (error: Exception) {
+      failConnect("PRINTER_USB_PERMISSION_REQUEST_FAILED", "无法弹出 USB 打印机授权框。", error)
+    }
+  }
+
+  private fun handleUsbPermissionResult(deviceName: String) {
+    val token = connectingToken
+    if (
+      connectPromise == null ||
+      token?.transport != TransportKind.USB ||
+      usbPermissionDeviceName != deviceName
+    ) {
+      return
+    }
+    usbPermissionDeviceName = null
+    val manager = usbManager
+    val printer = findAttachedUsbPrinter(token)?.takeIf { it.device.deviceName == deviceName }
+    if (manager == null || printer == null) {
+      failConnect("PRINTER_USB_DETACHED", "USB 打印机在授权期间被拔出或断电。")
+      return
+    }
+    // Android 12 以下这条广播可被其他应用伪造，故不读广播附带的授权布尔值，只认系统记录的授权。
+    if (!manager.hasPermission(printer.device)) {
+      failConnect(
+        "PRINTER_USB_PERMISSION_DENIED",
+        "未获得 USB 打印机访问授权；请重新连接并在系统弹窗中点「允许」。",
+      )
+      return
+    }
+    openUsbPrinter(manager, printer, token)
+  }
+
+  /** 打开设备并独占打印机接口；成功即进入 ready。只在状态线程调用。 */
+  private fun openUsbPrinter(manager: UsbManager, printer: UsbPrinterEndpoint, token: PrinterToken) {
+    val connection = try {
+      manager.openDevice(printer.device)
+    } catch (error: Exception) {
+      failConnect("PRINTER_USB_OPEN_FAILED", "无法打开 USB 打印机。", error)
+      return
+    }
+    if (connection == null) {
+      failConnect("PRINTER_USB_OPEN_FAILED", "无法打开 USB 打印机。")
+      return
+    }
+    if (!connection.claimInterface(printer.usbInterface, true)) {
+      runCatching { connection.close() }
+      failConnect("PRINTER_USB_CLAIM_FAILED", "USB 打印机接口被占用，无法独占。")
+      return
+    }
+    usbConnection = connection
+    usbClaimedInterface = printer.usbInterface
+    usbEndpointOut = printer.endpointOut
+    usbDeviceName = printer.device.deviceName
+    connectedTransport = TransportKind.USB
+    connectedToken = token
+    connectingToken = null
+    connectionState = "ready"
+    connectTimeout?.cancel(false)
+    connectTimeout = null
+    val promise = connectPromise
+    connectPromise = null
+    emitStatus("ready")
+    promise?.resolve(statusPayload())
+  }
+
+  private fun handleUsbDetached(deviceName: String) {
+    if (
+      connectPromise != null &&
+      connectingToken?.transport == TransportKind.USB &&
+      usbPermissionDeviceName == deviceName
+    ) {
+      failConnect("PRINTER_USB_DETACHED", "USB 打印机在连接期间被拔出或断电。")
+      return
+    }
+    if (connectedTransport != TransportKind.USB || usbDeviceName != deviceName) return
+    finishPendingOperation(
+      state = "unknown",
+      message = "USB 打印机在操作期间被拔出或断电，无法确认打印或开箱结果。",
+    )
+    clearConnectedTransport()
+    connectionState = "disconnected"
+    emitStatus("usb-detached")
+  }
+
+  private fun ensureUsbReceiverRegistered(context: Context) {
+    if (usbReceiverRegistered) return
+    val filter = IntentFilter().apply {
+      addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+      addAction(usbPermissionAction(context))
+    }
+    // 拔出是系统受保护广播；授权结果经本应用自己的 PendingIntent 发出，两者 NOT_EXPORTED 都能收到。
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(usbStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        context.registerReceiver(usbStateReceiver, filter)
+      }
+      usbReceiverRegistered = true
+    }
+  }
+
+  private fun unregisterUsbReceiver() {
+    if (!usbReceiverRegistered) return
+    val context = appContext.reactContext?.applicationContext
+    if (context != null) {
+      runCatching { context.unregisterReceiver(usbStateReceiver) }
+    }
+    usbReceiverRegistered = false
+  }
+
+  private fun usbPermissionAction(context: Context): String =
+    context.packageName + USB_PERMISSION_ACTION_SUFFIX
+
+  private fun usbDeviceFrom(intent: Intent): UsbDevice? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+    }
+
+  private fun hasUsbHost(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)
+
+  /** 枚举已插入、带 bulk OUT 端点的打印机接口；按系统设备路径稳定排序。 */
+  private fun attachedUsbPrinters(): List<UsbPrinterEndpoint> {
+    val manager = usbManager ?: return emptyList()
+    val devices = runCatching { manager.deviceList.values.toList() }.getOrDefault(emptyList())
+    return devices
+      .mapNotNull(::usbPrinterEndpoint)
+      .sortedBy { it.device.deviceName }
+  }
+
+  private fun findAttachedUsbPrinter(token: PrinterToken): UsbPrinterEndpoint? =
+    attachedUsbPrinters().firstOrNull { usbToken(it.device) == token }
+
+  /**
+   * 优先标准打印机类接口（class 7，芯烨等 ESC/POS 小票机都是）；没有时才退到厂商自定义类接口，
+   * 后者只在设置页列出全部设备时可选，由店员按设备名确认。HID 扫码枪没有 bulk OUT，不会被列出。
+   */
+  private fun usbPrinterEndpoint(device: UsbDevice): UsbPrinterEndpoint? {
+    var vendorCandidate: UsbPrinterEndpoint? = null
+    for (index in 0 until device.interfaceCount) {
+      val usbInterface = device.getInterface(index)
+      val endpointOut = (0 until usbInterface.endpointCount)
+        .map(usbInterface::getEndpoint)
+        .firstOrNull {
+          it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT
+        }
+        ?: continue
+      when (usbInterface.interfaceClass) {
+        UsbConstants.USB_CLASS_PRINTER ->
+          return UsbPrinterEndpoint(device, usbInterface, endpointOut, printerClass = true)
+
+        UsbConstants.USB_CLASS_VENDOR_SPEC ->
+          if (vendorCandidate == null) {
+            vendorCandidate = UsbPrinterEndpoint(device, usbInterface, endpointOut, printerClass = false)
+          }
+      }
+    }
+    return vendorCandidate
+  }
+
+  private fun usbToken(device: UsbDevice): PrinterToken =
+    PrinterToken(
+      TransportKind.USB,
+      String.format(Locale.US, "%04X-%04X", device.vendorId, device.productId),
+    )
+
+  private fun usbDiscoveredPrinter(printer: UsbPrinterEndpoint): DiscoveredPrinter {
+    val device = printer.device
+    // 产品名 / 厂商名不需要设备授权即可读取（序列号才需要），读不到就用通用名。
+    val name = sequenceOf(
+      runCatching { device.productName }.getOrNull(),
+      runCatching { device.manufacturerName }.getOrNull(),
+    )
+      .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+      .firstOrNull()
+      ?: "USB Printer"
+    return DiscoveredPrinter(
+      token = usbToken(device),
+      name = name,
+      rssi = null,
+      isXprinter = printer.printerClass || isXprinter(name),
+      bonded = null,
+    )
   }
 
   @SuppressLint("MissingPermission")
@@ -911,6 +1256,7 @@ class HbPrinterModule : Module() {
     connectTimeout?.cancel(false)
     connectTimeout = null
     connectingToken = null
+    usbPermissionDeviceName = null
     runCatching { connectingSppSocket?.close() }
     connectingSppSocket = null
     sendEvent("printerError", mapOf("code" to code, "message" to message))
@@ -920,7 +1266,7 @@ class HbPrinterModule : Module() {
   private fun disconnectInternal(reason: String) {
     rejectConnect(
       "PRINTER_CONNECT_CANCELLED",
-      "蓝牙打印机连接已取消。",
+      "打印机连接已取消。",
     )
     finishPendingOperation(
       state = "unknown",
@@ -961,6 +1307,17 @@ class HbPrinterModule : Module() {
     sppSocket = null
     runCatching { connectingSppSocket?.close() }
     connectingSppSocket = null
+    val connection = usbConnection
+    val claimed = usbClaimedInterface
+    usbConnection = null
+    usbClaimedInterface = null
+    usbEndpointOut = null
+    usbDeviceName = null
+    // 先释放接口再关闭句柄；设备已被拔出时两步都会失败，忽略即可。
+    if (connection != null && claimed != null) {
+      runCatching { connection.releaseInterface(claimed) }
+    }
+    runCatching { connection?.close() }
     connectedTransport = null
     connectedToken = null
     pendingBleChunks.clear()
@@ -1004,7 +1361,7 @@ class HbPrinterModule : Module() {
     val transport = connectedTransport
     if (connectionState != "ready" || connectedToken == null || transport == null) {
       promise.reject(
-        PrinterException("PRINTER_NOT_CONNECTED", "未连接可写的蓝牙打印机。"),
+        PrinterException("PRINTER_NOT_CONNECTED", "未连接可写的打印机。"),
       )
       return
     }
@@ -1048,6 +1405,7 @@ class HbPrinterModule : Module() {
     when (transport) {
       TransportKind.BLE -> startBleWrite(data)
       TransportKind.SPP -> startSppWrite(data, normalizedId)
+      TransportKind.USB -> startUsbWrite(data, normalizedId)
     }
   }
 
@@ -1169,6 +1527,67 @@ class HbPrinterModule : Module() {
     }
   }
 
+  /**
+   * USB 批量传输按 16KB 切块顺序写；每块返回成功表示打印机已在 USB 协议层收下这些字节
+   * （与 BLE 有应答写入同级），全部写完记 completed。任一块失败时可能已送出部分字节，
+   * 一律记 unknown 并断开，绝不自动补发。
+   */
+  private fun startUsbWrite(data: ByteArray, operationId: String) {
+    val connection = usbConnection
+    val endpoint = usbEndpointOut
+    if (connection == null || endpoint == null) {
+      finishPendingOperation(
+        state = "unknown",
+        message = "USB 连接在写入前断开，无法确认结果。",
+      )
+      return
+    }
+    ioExecutor.execute {
+      var offset = 0
+      var interrupted = false
+      try {
+        while (offset < data.size) {
+          val length = minOf(USB_BULK_CHUNK_BYTES, data.size - offset)
+          val sent = connection.bulkTransfer(endpoint, data, offset, length, USB_BULK_TIMEOUT_MS)
+          // 返回 0 也按中断处理，避免死循环。
+          if (sent <= 0) {
+            interrupted = true
+            break
+          }
+          offset += sent
+        }
+      } catch (_: Exception) {
+        interrupted = true
+      }
+      val sentBytes = offset
+      postState {
+        val operation = pendingOperation
+        if (
+          operation?.id != operationId ||
+          operation.transport != TransportKind.USB ||
+          connectedTransport != TransportKind.USB ||
+          usbConnection !== connection
+        ) {
+          return@postState
+        }
+        if (!interrupted) {
+          finishPendingOperation(
+            state = "completed",
+            message = "USB 批量传输已被打印机收下。",
+          )
+          return@postState
+        }
+        finishPendingOperation(
+          state = "unknown",
+          message = "USB 写入中断（已送出 $sentBytes/${data.size} 字节），无法确认打印或开箱结果。",
+        )
+        clearConnectedTransport()
+        connectionState = "disconnected"
+        emitStatus("usb-write-interrupted")
+      }
+    }
+  }
+
   private fun finishPendingOperation(state: String, message: String?) {
     val operation = pendingOperation ?: return
     pendingOperation = null
@@ -1198,10 +1617,16 @@ class HbPrinterModule : Module() {
     val transport = when {
       normalized.startsWith(BLE_PREFIX, ignoreCase = true) -> TransportKind.BLE
       normalized.startsWith(SPP_PREFIX, ignoreCase = true) -> TransportKind.SPP
+      normalized.startsWith(USB_PREFIX, ignoreCase = true) -> TransportKind.USB
       else -> return null
     }
     val address = normalized.substringAfter(':').uppercase(Locale.US)
-    if (!BluetoothAdapter.checkBluetoothAddress(address)) return null
+    val valid = if (transport == TransportKind.USB) {
+      USB_ADDRESS_PATTERN.matches(address)
+    } else {
+      BluetoothAdapter.checkBluetoothAddress(address)
+    }
+    if (!valid) return null
     return PrinterToken(transport, address)
   }
 
@@ -1248,51 +1673,62 @@ class HbPrinterModule : Module() {
   }
 
   private fun requireBluetoothReady(promise: Promise): BluetoothAdapter? {
+    val readiness = checkBluetoothReady()
+    val problem = readiness.problem
+    if (problem != null) {
+      promise.reject(problem)
+      return null
+    }
+    return readiness.adapter
+  }
+
+  /** 只检查不拒绝：扫描时蓝牙不可用仍要返回 USB 打印机，由调用方决定是否报错。 */
+  private fun checkBluetoothReady(): BluetoothReadiness {
     val context = appContext.reactContext?.applicationContext
     val adapter = bluetoothAdapter
     if (context == null || adapter == null) {
-      promise.reject(
+      return BluetoothReadiness(
+        null,
         PrinterException(
           "PRINTER_BLUETOOTH_UNSUPPORTED",
           "此 Android 设备不支持蓝牙。",
         ),
       )
-      return null
     }
     val missing = requiredPermissions().filter {
       context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
     }
     if (missing.isNotEmpty()) {
-      promise.reject(
+      return BluetoothReadiness(
+        adapter,
         PrinterException(
           "PRINTER_BLUETOOTH_PERMISSION_REQUIRED",
           "缺少 Android 蓝牙权限：${missing.joinToString()}。",
         ),
       )
-      return null
     }
     val enabled = try {
       adapter.isEnabled
     } catch (error: SecurityException) {
-      promise.reject(
+      return BluetoothReadiness(
+        adapter,
         PrinterException(
           "PRINTER_BLUETOOTH_PERMISSION_REQUIRED",
           "无法读取 Android 蓝牙状态。",
           error,
         ),
       )
-      return null
     }
     if (!enabled) {
-      promise.reject(
+      return BluetoothReadiness(
+        adapter,
         PrinterException(
           "PRINTER_BLUETOOTH_POWERED_OFF",
           "蓝牙已关闭；请开启蓝牙后重试。",
         ),
       )
-      return null
     }
-    return adapter
+    return BluetoothReadiness(adapter, null)
   }
 
   /**
@@ -1323,11 +1759,18 @@ class HbPrinterModule : Module() {
     val hasPermission = context != null && requiredPermissions().all {
       context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
-    val enabled = if (adapter != null && hasPermission) {
+    val bluetoothEnabled = if (adapter != null && hasPermission) {
       runCatching { adapter.isEnabled }.getOrDefault(false)
     } else {
       false
     }
+    // JS 侧把 supported/enabled 为假折算成「不可用」：USB 会话中或已插着打印机类设备时，
+    // 蓝牙关着也照样能打印，不能让顶栏显示不可用。
+    val usbHost = context != null && hasUsbHost(context)
+    val usbUsable = connectedTransport == TransportKind.USB ||
+      connectingToken?.transport == TransportKind.USB ||
+      (usbHost && attachedUsbPrinters().any { it.printerClass })
+    val enabled = bluetoothEnabled || usbUsable
     val writeMode = when {
       connectedTransport != TransportKind.BLE -> null
       bleWriteType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT -> "withResponse"
@@ -1335,7 +1778,7 @@ class HbPrinterModule : Module() {
       else -> null
     }
     return mapOf(
-      "supported" to (adapter != null),
+      "supported" to (adapter != null || usbHost),
       "enabled" to enabled,
       "connection" to connectionState,
       "peripheralId" to (connectedToken ?: connectingToken)?.value,
