@@ -398,11 +398,9 @@ export function PosStatusStrip({
       : null;
   // 锁屏、退出、换人都会清掉或替换这份摘要，顶栏直接订阅即可跟着更新。
   const activeCashier = useCashierLoginStore((state) => state.activeCashier);
-  // 目前只在安卓平板显示。
-  const cashierName =
-    Platform.OS === "android" && activeCashier
-      ? (activeCashier.displayName ?? activeCashier.cashierName)
-      : null;
+  const cashierName = activeCashier
+    ? (activeCashier.displayName ?? activeCashier.cashierName)
+    : null;
   const currentLanguage =
     language ?? i18n.resolvedLanguage ?? i18n.language;
   const targetLanguageGlyph = currentLanguage
