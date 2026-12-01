@@ -52,6 +52,7 @@ import {
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
+import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import {
   applyPosTheme,
   DEFAULT_POS_THEME_ID,
@@ -73,6 +74,22 @@ jest.mock("@/features/scanner-camera/camera-scanner-modal", () => ({
 }));
 
 jest.mock("@/ui/feedback/pos-sound-context", () => ({ usePosSound: jest.fn() }));
+
+// 图标渲染成不带文字的空 View，testID 末尾带上图标名（`<testID 或 pos-icon>:<name>`），
+// 供断言用哪个图标；不产生文字，不干扰本文件大量的 getByText。
+jest.mock("@expo/vector-icons", () => {
+  const { View } = jest.requireActual<typeof import("react-native")>(
+    "react-native",
+  );
+  return {
+    MaterialCommunityIcons: ({
+      name,
+      testID,
+    }: Readonly<{ name: string; testID?: string }>) => (
+      <View testID={`${testID ?? "pos-icon"}:${name}`} />
+    ),
+  };
+});
 
 const mockUsePosSound = jest.mocked(usePosSound);
 const playSound = jest.fn();
@@ -96,6 +113,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const presenter of presenters.splice(0)) presenter.destroy();
   jest.restoreAllMocks();
+  // shell store 是模块级单例：重置打印机等顶栏状态，避免用例之间串味。
+  usePosShellStore.getState().reset();
 });
 
 describe("SettingsScreen", () => {
@@ -3262,6 +3281,76 @@ describe("SettingsScreen 新布局", () => {
     expect(displaySwitch.props.value).toBe(
       presenter.getState().externalDisplay.enabled,
     );
+  });
+
+  it("外设：打印机连接标签跟随顶栏实时状态，断电 / 拔线后变未连接、重连后恢复", async () => {
+    const port = new ScreenSettingsPort();
+    const current = snapshot();
+    // 设置页快照只在加载那一刻读到「已连接」；之后断电、重连只改变顶栏同源的 shell store。
+    port.snapshotValue = {
+      ...current,
+      hardware: { ...current.hardware, printerStatus: "connected" },
+    };
+    usePosShellStore.getState().setPrinter("ready");
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await screen.findByTestId("settings-pane-content-peripherals");
+    const printerPill = () => screen.getByTestId("settings-printer-status");
+    expect(within(printerPill()).getByText("已连接")).toBeTruthy();
+
+    // 打印机断电 / 拔线：顶栏变「未连接」，卡片标签跟着变，不再停在快照的「已连接」。
+    await act(async () => usePosShellStore.getState().setPrinter("disconnected"));
+    expect(within(printerPill()).getByText("未连接")).toBeTruthy();
+    expect(presenter.getState().hardware.printerStatus).toBe("connected");
+
+    // 正在重连期间仍按未连接显示，自动重连成功后恢复「已连接」。
+    await act(async () => usePosShellStore.getState().setPrinter("connecting"));
+    expect(within(printerPill()).getByText("未连接")).toBeTruthy();
+    await act(async () => usePosShellStore.getState().setPrinter("ready"));
+    expect(within(printerPill()).getByText("已连接")).toBeTruthy();
+
+    // 硬件页的打印机测试卡同源。
+    await act(async () => usePosShellStore.getState().setPrinter("disconnected"));
+    await fireEvent.press(screen.getByTestId("settings-nav-hardware"));
+    await screen.findByTestId("settings-pane-content-hardware");
+    // testID 就挂在状态文字节点本身上，within() 不匹配根节点，直接读它的文字。
+    expect(
+      screen.getByTestId("settings-hardware-printer-status").props.children,
+    ).toBe("未连接");
+  });
+
+  it("外设：USB 打印机的设备 ID 显示 USB 图标，扫描按钮不特指蓝牙", async () => {
+    const port = new ScreenSettingsPort();
+    const current = snapshot();
+    port.snapshotValue = {
+      ...current,
+      printer: { ...current.printer, peripheralId: "usb:0483-5743" },
+    };
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await screen.findByTestId("settings-pane-content-peripherals");
+
+    expect(screen.getByTestId("settings-printer-id-icon:usb")).toBeTruthy();
+    expect(screen.queryByTestId("settings-printer-id-icon:bluetooth")).toBeNull();
+    // 扫描结果同时列出 USB 与蓝牙打印机，按钮图标用通用的「搜索打印机」。
+    expect(
+      within(screen.getByTestId("settings-printer-scan")).getByTestId(
+        "pos-icon:printer-search",
+      ),
+    ).toBeTruthy();
+
+    // 改成蓝牙设备 ID 后图标切回蓝牙。
+    await act(async () => presenter.setPrinterPeripheralId("ble-n160"));
+    expect(screen.getByTestId("settings-printer-id-icon:bluetooth")).toBeTruthy();
+    expect(screen.queryByTestId("settings-printer-id-icon:usb")).toBeNull();
   });
 
   it("支付设置：刷卡终端与环境是分段按钮，启用与保存固定在滚动区外", async () => {
