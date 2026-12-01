@@ -9,11 +9,11 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 138, "共享 OpenAPI 必须锁定当前 138 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 140, "共享 OpenAPI 必须锁定当前 140 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  331,
-  "共享 OpenAPI 必须锁定当前 331 个 schema",
+  334,
+  "共享 OpenAPI 必须锁定当前 334 个 schema",
 );
 
 for (const route of [
@@ -28,6 +28,9 @@ for (const route of [
   "/api/v1/app-updates/pos-ipad/android-ota",
   // 安卓平板「远程协助」拉取公司版 RustDesk 配置与 APK 信息。
   "/api/remote-maintenance/android-client",
+  // 安卓平板登记公司版 RustDesk 的 ID / 固定密码（进公司地址簿）与状态心跳。
+  "/api/remote-maintenance/android-register",
+  "/api/remote-maintenance/android-heartbeat",
   "/api/v1/app-updates/pos-handheld",
   "/api/v1/app-updates/pos-handheld/ota",
   "/api/v1/orders/sync",

@@ -16,6 +16,11 @@ public sealed class RemoteMaintenanceOptions
     /// 没配或不完整时只影响安卓接口，Windows 的 manifest / prepare / commit / 下载完全不受影响。
     /// </summary>
     public RemoteMaintenanceAndroidArtifactOptions? AndroidRustdeskArtifact { get; set; }
+    /// <summary>
+    /// 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关，默认关。
+    /// 关闭时 android-register 拒绝登记，地址簿不出安卓行；Windows 远程维护不受影响。
+    /// </summary>
+    public bool AndroidRegistrationEnabled { get; set; }
     public string InterApiKey { get; set; } = string.Empty;
     public int OnlineThresholdSeconds { get; set; } = 60;
     public int HeartbeatMinIntervalSeconds { get; set; } = 10;

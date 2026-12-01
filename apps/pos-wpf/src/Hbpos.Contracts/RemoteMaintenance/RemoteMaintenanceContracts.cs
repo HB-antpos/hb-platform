@@ -38,6 +38,28 @@ public sealed record RemoteMaintenanceArtifact(
     string Sha256,
     long SizeBytes);
 
+/// <summary>
+/// 安卓平板 POS 登记公司版 RustDesk 的 ID 与固定密码（转发中心 android-register）。
+/// 同一 OperationId 重放须用同一密码；换 OperationId 会覆盖旧密码与 monitor token。响应沿用 <see cref="RemoteMaintenanceCommitResponse"/>。
+/// </summary>
+public sealed record RemoteMaintenanceAndroidRegisterRequest(
+    Guid OperationId,
+    string RustdeskId,
+    string ClientVersion,
+    string Password,
+    string DeviceModel);
+
+/// <summary>
+/// 安卓平板 POS 上报 RustDesk 状态。POS API 用 MonitorToken 作为 Bearer 转发到中心 devices/{DeviceId}/heartbeat；
+/// Sequence 必须严格递增，ServiceStatus 取 running / stopped / notInstalled 等中心约定值。
+/// </summary>
+public sealed record RemoteMaintenanceAndroidHeartbeatRequest(
+    Guid DeviceId,
+    string MonitorToken,
+    long Sequence,
+    string ClientVersion,
+    string ServiceStatus);
+
 /// <summary>安卓平板 POS 拉取的 RustDesk 服务器配置与 APK 信息（中心 android-client 的转发结果）。</summary>
 public sealed record RemoteMaintenanceAndroidClientResponse(
     string IdServer,

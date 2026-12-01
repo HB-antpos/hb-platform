@@ -108,6 +108,8 @@ services:
       - RemoteMaintenance__AndroidRustdeskArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_SIZE:-0}
       - RemoteMaintenance__AndroidRustdeskArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME:-}
       - RemoteMaintenance__AndroidRustdeskArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_CERT_SHA256:-}
+      # 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关（默认关）；关闭时只影响安卓登记与地址簿安卓行。
+      - RemoteMaintenance__AndroidRegistrationEnabled=${REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED:-false}
       # 中心日志状态与保留策略显式写入生产 compose，外部项目摘要只从 .env 注入。
       - ApplicationLogging__Enabled=true
       - ApplicationLogging__DefaultProjectCode=HBBBackend

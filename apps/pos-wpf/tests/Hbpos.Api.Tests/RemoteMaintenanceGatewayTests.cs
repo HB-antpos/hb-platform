@@ -519,6 +519,68 @@ public sealed class RemoteMaintenanceGatewayTests
             "1.4.9-hb1", 1004009, "1.4.9", "rustdesk-android.apk", new string('a', 64), 9000000,
             "com.hbweb.rustdesk", new string('B', 64), "/api/remote-maintenance/artifacts/rustdesk-android"));
 
+    [Fact]
+    public async Task Android_register_posts_to_center_with_inter_api_key_and_returns_token()
+    {
+        var registered = new RemoteMaintenanceCommitResponse(Guid.NewGuid(), "monitor-token", "https://center.example.test/heartbeat");
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, registered));
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.RegisterAndroidAsync(
+            " HW-TAB-1 ", new RemoteMaintenanceAndroidRegisterRequest(OperationId, "1242514838", "1.4.9-hb5", "tablet-password-1", "SM-X820"),
+            CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(registered, result.Data);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal(new Uri("https://center.example.test/api/remote-maintenance/android-register"), request.Uri);
+        Assert.Equal(InterApiKey, request.Headers["X-HBPOS-Remote-Maintenance-Key"]);
+        Assert.Equal("HW-TAB-1", request.Headers["X-HBPOS-Hardware-Id"]);
+        using var body = JsonDocument.Parse(request.Body!);
+        Assert.Equal("1242514838", body.RootElement.GetProperty("rustdeskId").GetString());
+        Assert.Equal("tablet-password-1", body.RootElement.GetProperty("password").GetString());
+        Assert.Equal("SM-X820", body.RootElement.GetProperty("deviceModel").GetString());
+    }
+
+    [Fact]
+    public async Task Android_heartbeat_uses_monitor_token_as_bearer_without_inter_api_key()
+    {
+        var deviceId = Guid.Parse("4f6a8c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b");
+        var handler = new RecordingHandler(_ => Json(HttpStatusCode.OK, new { }));
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.SendAndroidHeartbeatAsync(
+            new RemoteMaintenanceAndroidHeartbeatRequest(deviceId, " monitor-token ", 7, "1.4.9", "running"), CancellationToken.None);
+
+        Assert.True(result.Success);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(new Uri($"https://center.example.test/api/remote-maintenance/devices/{deviceId:D}/heartbeat"), request.Uri);
+        Assert.Equal("Bearer monitor-token", request.Headers["Authorization"]);
+        // 心跳只凭 monitor token，不能把内部密钥带到中心的公开心跳接口。
+        Assert.False(request.Headers.ContainsKey("X-HBPOS-Remote-Maintenance-Key"));
+        using var body = JsonDocument.Parse(request.Body!);
+        Assert.Equal(7, body.RootElement.GetProperty("sequence").GetInt64());
+        Assert.Equal("pos-android", body.RootElement.GetProperty("agentVersion").GetString());
+        Assert.Equal("running", body.RootElement.GetProperty("serviceStatus").GetString());
+        Assert.Equal("1.4.9", body.RootElement.GetProperty("clientVersion").GetString());
+    }
+
+    [Fact]
+    public async Task Android_heartbeat_rejection_passes_through_center_code()
+    {
+        var handler = new RecordingHandler(_ => JsonText(HttpStatusCode.Unauthorized, """{"code":"REMOTE_MAINTENANCE_TOKEN_INVALID"}"""));
+        var gateway = CreateGateway(handler);
+
+        var result = await gateway.SendAndroidHeartbeatAsync(
+            new RemoteMaintenanceAndroidHeartbeatRequest(Guid.NewGuid(), "stale-token", 1, "1.4.9", "running"), CancellationToken.None);
+
+        // bool 的默认值是 false，不能用要求 Data 为 null 的 AssertFailure。
+        Assert.False(result.Success);
+        Assert.Equal("REMOTE_MAINTENANCE_TOKEN_INVALID", result.Code);
+        Assert.Equal(401, result.StatusCode);
+    }
+
     private static RemoteMaintenanceGateway CreateGateway(
         RecordingHandler handler,
         bool enabled = true,

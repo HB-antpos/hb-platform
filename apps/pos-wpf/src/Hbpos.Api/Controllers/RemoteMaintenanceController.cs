@@ -64,6 +64,41 @@ public sealed class RemoteMaintenanceController(
         return Ok(data with { Artifact = data.Artifact with { DownloadUrl = "api/remote-maintenance/artifacts/" + RemoteMaintenanceGateway.AndroidRustdeskArtifactKind } });
     }
 
+    /// <summary>安卓平板 POS 登记公司版 RustDesk 的 ID 与固定密码；登记后进公司地址簿。</summary>
+    [HttpPost("android-register")]
+    [RequestSizeLimit(16_384)]
+    [ProducesResponseType(typeof(RemoteMaintenanceCommitResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AndroidRegister([FromBody] RemoteMaintenanceAndroidRegisterRequest request, CancellationToken cancellationToken)
+    {
+        if (request.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(request.RustdeskId)
+            || string.IsNullOrWhiteSpace(request.ClientVersion) || string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "登记参数不完整" });
+        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
+        var result = await gateway.RegisterAndroidAsync(hardwareId, request, cancellationToken);
+        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        // 响应里有 monitor token，不能被缓存。
+        Response.Headers.CacheControl = "no-store";
+        return Ok(result.Data);
+    }
+
+    /// <summary>安卓平板 POS 上报 RustDesk 状态，供中心远程维护列表显示在线与服务状态。</summary>
+    [HttpPost("android-heartbeat")]
+    [RequestSizeLimit(4_096)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> AndroidHeartbeat([FromBody] RemoteMaintenanceAndroidHeartbeatRequest request, CancellationToken cancellationToken)
+    {
+        if (request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.MonitorToken) || request.MonitorToken.Length > 512
+            || request.Sequence <= 0 || string.IsNullOrWhiteSpace(request.ServiceStatus))
+            return BadRequest(new { code = "REMOTE_MAINTENANCE_INVALID_REQUEST", message = "心跳参数不完整" });
+        // 只接受已授权设备的请求；token 与设备的对应关系由中心核对。
+        var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
+        var result = await gateway.SendAndroidHeartbeatAsync(request, cancellationToken);
+        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        return NoContent();
+    }
+
     [HttpGet("artifacts/{kind}")]
     public async Task<IActionResult> Artifact(string kind, CancellationToken cancellationToken)
     {
@@ -109,7 +144,8 @@ public sealed class RemoteMaintenanceController(
 
     private static int MapStatus(int statusCode, string? code) => statusCode > 0 ? statusCode : code switch
     {
-        "REMOTE_MAINTENANCE_DISABLED" or "REMOTE_MAINTENANCE_NOT_READY" or "REMOTE_MAINTENANCE_ANDROID_NOT_READY" => 503,
+        "REMOTE_MAINTENANCE_DISABLED" or "REMOTE_MAINTENANCE_NOT_READY" or "REMOTE_MAINTENANCE_ANDROID_NOT_READY"
+            or "REMOTE_MAINTENANCE_ANDROID_REGISTRATION_DISABLED" => 503,
         "REMOTE_MAINTENANCE_PASSWORD_MISMATCH" or "REMOTE_MAINTENANCE_OPERATION_INVALID" => 409,
         _ => 400
     };
