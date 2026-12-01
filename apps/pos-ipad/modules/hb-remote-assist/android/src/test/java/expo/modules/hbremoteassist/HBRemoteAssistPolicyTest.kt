@@ -25,6 +25,20 @@ class HBRemoteAssistPolicyTest {
     (assertThrows(RemoteAssistException::class.java) { block() }).code
 
   @Test
+  fun `only the pinned signer may receive the password`() {
+    HBRemoteAssistPolicy.requireTrustedClient(signer(certA), certA)
+    assertEquals(
+      "REMOTE_ASSIST_INSTALLED_SIGNER_CONFLICT",
+      codeOf { HBRemoteAssistPolicy.requireTrustedClient(signer(certB), certA) },
+    )
+    // 轮换历史里有公司证书但当前签名不是：同样拒绝。
+    assertEquals(
+      "REMOTE_ASSIST_INSTALLED_SIGNER_CONFLICT",
+      codeOf { HBRemoteAssistPolicy.requireTrustedClient(signer(certB, setOf(certA, certB)), certA) },
+    )
+  }
+
+  @Test
   fun `fresh install with pinned signer passes`() {
     HBRemoteAssistPolicy.validateInstall(metadata(), archive(), installed = null)
   }

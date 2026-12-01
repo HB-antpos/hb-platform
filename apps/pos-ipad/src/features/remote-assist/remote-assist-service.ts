@@ -8,6 +8,7 @@ import {
   type RemoteAssistArtifact,
   type RemoteAssistClientConfig,
 } from "./remote-assist-contract";
+import { readiness, type RemoteAssistReadiness, type RemoteAssistRegistrar } from "./remote-assist-registrar";
 
 /** 原生模块 HBRemoteAssist 的 JS 视图；iPad 与没带该模块的旧安卓原生包上为 null。 */
 export type RemoteAssistNativePort = Readonly<{
@@ -22,6 +23,13 @@ export type RemoteAssistNativePort = Readonly<{
     expectedSigningCertificateSha256: string;
   }>): Promise<unknown>;
   launchClient(): Promise<void>;
+  /**
+   * 以下三个只在带登记能力的原生包里有；旧安卓包（OTA 收到新 JS 但原生没更新）上为 undefined，
+   * 调用前必须判断，界面提示更新安装包。
+   */
+  getDeviceInfo?(): Promise<Readonly<{ model: string; deviceSecure: boolean }>>;
+  getProvisioningStatus?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<unknown>;
+  provisionClient?(request: Readonly<{ expectedSigningCertificateSha256: string; password: string }>): Promise<unknown>;
 }>;
 
 export type RemoteAssistInstalledStatus = Readonly<{
@@ -69,17 +77,42 @@ export type RemoteAssistProgress = Readonly<{ bytesWritten: number; totalBytes: 
 /** 分段大小：门店 Wi-Fi 断线时最多重下 4 MB。 */
 const SEGMENT_BYTES = 4 * 1024 * 1024;
 
+/** 登记与心跳复用同一份服务器配置，十分钟内不重复拉取（该接口会校验整包哈希）。 */
+const CONFIG_CACHE_MS = 10 * 60 * 1000;
+
 export class RemoteAssistService {
+  private cachedConfig: Readonly<{ config: RemoteAssistClientConfig; loadedAt: number }> | null = null;
+
   public constructor(
     private readonly options: Readonly<{
       transport: HbposTransport;
       native: RemoteAssistNativePort | null;
       files: RemoteAssistFileStorePort;
+      /** 自动登记进公司地址簿并发心跳；不提供时 sync 报「原生包不支持」。 */
+      registrar?: RemoteAssistRegistrar;
+      now?: () => number;
     }>,
   ) {}
 
   public get supported(): boolean {
     return this.options.native !== null;
+  }
+
+  /** 登记（需要时）并发一次心跳，返回就绪状态；收银页定时调用，设置页打开时也调用。 */
+  public async sync(): Promise<RemoteAssistReadiness> {
+    const native = this.options.native;
+    const registrar = this.options.registrar;
+    if (!native || !registrar) return readiness("unsupported");
+    return registrar.sync(native, () => this.registrationConfig());
+  }
+
+  private async registrationConfig(): Promise<RemoteAssistClientConfig | null> {
+    const now = (this.options.now ?? Date.now)();
+    if (this.cachedConfig && now - this.cachedConfig.loadedAt < CONFIG_CACHE_MS) return this.cachedConfig.config;
+    const server = await this.loadServer();
+    if (server.status !== "ready") return null;
+    this.cachedConfig = { config: server.config, loadedAt: now };
+    return server.config;
   }
 
   /** 读本机安装状态 + 服务器下发的版本，算出界面该给哪个按钮。 */

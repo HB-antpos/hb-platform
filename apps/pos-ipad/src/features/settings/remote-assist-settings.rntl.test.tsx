@@ -1,5 +1,5 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
-import { act, fireEvent, render } from "@testing-library/react-native";
+import { act, fireEvent, render, within } from "@testing-library/react-native";
 
 import { RemoteAssistCard } from "./remote-assist-settings";
 
@@ -46,6 +46,7 @@ function fakeService(view: RemoteAssistView, overrides: Partial<RemoteAssistServ
     }),
     open: jest.fn(async () => undefined),
     cleanupDownloadedPackage: jest.fn(async () => undefined),
+    sync: jest.fn(async () => ({ registration: "unsupported", client: null, deviceSecure: null })),
     ...overrides,
   } as unknown as RemoteAssistService & {
     install: jest.Mock;
@@ -91,6 +92,60 @@ test("installed and current: only offers to open, and cleans the cached package"
   });
   expect(service.open).toHaveBeenCalledTimes(1);
   expect(service.cleanupDownloadedPackage).toHaveBeenCalled();
+});
+
+test("installed client shows the readiness checklist and warns about a PIN lock", async () => {
+  const service = fakeService(
+    {
+      kind: "loaded",
+      installed: { ...NOT_INSTALLED, installed: true, versionCode: 20, versionName: "1.4.9", signingCertificateSha256: "AB".repeat(32) },
+      server: { status: "ready", config: CONFIG },
+      action: "open",
+    },
+    {
+      sync: jest.fn(async () => ({
+        registration: "registered" as const,
+        client: {
+          configReady: true,
+          id: "1242514838",
+          versionCode: 6705,
+          screenCaptureReady: false,
+          inputEnabled: true,
+          startOnBoot: true,
+          canStartOnBoot: true,
+          permanentPasswordSet: true,
+          verificationMethod: "use-permanent-password",
+          approveMode: "password",
+        },
+        deviceSecure: true,
+      })) as unknown as RemoteAssistService["sync"],
+    },
+  );
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+
+  expect(await screen.findByTestId("settings-remote-assist-checklist")).toBeTruthy();
+  expect(screen.getByText("已登记")).toBeTruthy();
+  const rowText = (id: string) =>
+    within(screen.getByTestId(`settings-remote-assist-check-${id}`)).getByText(/已就绪|需处理/u).props.children;
+  expect(rowText("screen")).toBe("需处理");
+  expect(rowText("input")).toBe("已就绪");
+  expect(rowText("lock")).toBe("需处理");
+  expect(screen.getByTestId("settings-remote-assist-lock-hint")).toBeTruthy();
+});
+
+test("an older HB POS package asks for an installer update", async () => {
+  // 旧原生包有远程协助模块、但没有登记接口：sync 返回 unsupported。
+  const service = fakeService({
+    kind: "loaded",
+    installed: { ...NOT_INSTALLED, installed: true, versionCode: 20, versionName: "1.4.9", signingCertificateSha256: "AB".repeat(32) },
+    server: { status: "ready", config: CONFIG },
+    action: "open",
+  });
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+
+  expect(await screen.findByText("请更新 HB POS 安装包")).toBeTruthy();
+  expect(screen.queryByTestId("settings-remote-assist-check-screen")).toBeNull();
+  expect(screen.queryByTestId("settings-remote-assist-check-lock")).toBeNull();
 });
 
 test("signer conflict blocks install and explains how to fix it", async () => {

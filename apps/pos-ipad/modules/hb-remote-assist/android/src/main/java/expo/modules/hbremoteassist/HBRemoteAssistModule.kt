@@ -1,5 +1,6 @@
 package expo.modules.hbremoteassist
 
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.functions.Coroutine
@@ -30,8 +32,18 @@ internal class InstallClientRequestRecord : Record {
   @Field var expectedSigningCertificateSha256: String = ""
 }
 
+internal class ProvisioningRequestRecord : Record {
+  @Field var expectedSigningCertificateSha256: String = ""
+}
+
+internal class ProvisionClientRequestRecord : Record {
+  @Field var expectedSigningCertificateSha256: String = ""
+  @Field var password: String = ""
+}
+
 /**
- * 安卓平板「远程协助」：检测 / 安装 / 打开公司定制版 RustDesk（默认连自建服务器）。
+ * 安卓平板「远程协助」：检测 / 安装 / 打开公司定制版 RustDesk（默认连自建服务器），
+ * 以及通过它的登记服务设固定密码、读取 ID 与就绪状态。
  *
  * - 只认 MANAGED_CLIENT_PACKAGE 一个包；安装包只能是 cacheDir/hb-remote-assist/hb-rustdesk.apk。
  * - 安装前核对服务端下发的 SHA-256、版本号、版本名和签名证书，才交给系统安装器；
@@ -98,6 +110,56 @@ class HBRemoteAssistModule : Module() {
         ?: throw RemoteAssistException("REMOTE_ASSIST_CLIENT_NOT_INSTALLED", "远程协助（RustDesk）尚未安装。")
       context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+
+    // 型号用于中心列表展示；锁屏设了 PIN / 密码 / 图案时总部无法远程解锁（系统把密码框遮黑）。
+    AsyncFunction("getDeviceInfo") {
+      val keyguard = requireContext().getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+      mapOf("model" to Build.MODEL.orEmpty(), "deviceSecure" to keyguard.isDeviceSecure)
+    }
+
+    AsyncFunction("getProvisioningStatus") Coroutine { request: ProvisioningRequestRecord ->
+      requireTrustedClient(request.expectedSigningCertificateSha256)
+      provisioningReply(
+        HBRemoteAssistProvisioningClient.request(requireContext(), PROVISIONING_MSG_STATUS, Bundle()),
+      )
+    }
+
+    AsyncFunction("provisionClient") Coroutine { request: ProvisionClientRequestRecord ->
+      requireTrustedClient(request.expectedSigningCertificateSha256)
+      val data = Bundle().apply { putString("password", request.password) }
+      provisioningReply(
+        HBRemoteAssistProvisioningClient.request(requireContext(), PROVISIONING_MSG_PROVISION, data),
+      )
+    }
+  }
+
+  private fun requireTrustedClient(expectedSigningCertificateSha256: String) {
+    val installed = readInstalledPackage(requireContext().packageManager, MANAGED_CLIENT_PACKAGE)
+      ?: throw RemoteAssistException("REMOTE_ASSIST_CLIENT_NOT_INSTALLED", "远程协助（RustDesk）尚未安装。")
+    HBRemoteAssistPolicy.requireTrustedClient(
+      readSignerEvidence(installed, "已安装 RustDesk"),
+      expectedSigningCertificateSha256,
+    )
+  }
+
+  /** 把登记服务的回复转成 JS 值；服务端报错（调用方被拒、参数无效等）抛成带原错误码的异常。 */
+  private fun provisioningReply(reply: Bundle): Map<String, Any?> {
+    if (!reply.getBoolean("ok", false)) {
+      val code = reply.getString("error").orEmpty().ifEmpty { "UNKNOWN" }
+      throw RemoteAssistException("REMOTE_ASSIST_PROVISIONING_$code", "公司版 RustDesk 拒绝了请求（$code）。")
+    }
+    return mapOf(
+      "configReady" to reply.getBoolean("configReady", false),
+      "id" to reply.getString("id"),
+      "versionCode" to reply.getLong("versionCode", 0L).toDouble(),
+      "screenCaptureReady" to reply.getBoolean("screenCaptureReady", false),
+      "inputEnabled" to reply.getBoolean("inputEnabled", false),
+      "startOnBoot" to reply.getBoolean("startOnBoot", false),
+      "canStartOnBoot" to reply.getBoolean("canStartOnBoot", false),
+      "permanentPasswordSet" to reply.getBoolean("permanentPasswordSet", false),
+      "verificationMethod" to reply.getString("verificationMethod"),
+      "approveMode" to reply.getString("approveMode"),
+    )
   }
 
   private fun installVerifiedClient(request: InstallClientRequestRecord): Map<String, Any> {

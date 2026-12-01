@@ -76,7 +76,7 @@ public sealed class RemoteMaintenanceController(
         var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.RegisterAndroidAsync(hardwareId, request, cancellationToken);
-        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        if (!result.Success) return AndroidFailure(result.StatusCode, result.Code, result.Message);
         // 响应里有 monitor token，不能被缓存。
         Response.Headers.CacheControl = "no-store";
         return Ok(result.Data);
@@ -95,8 +95,19 @@ public sealed class RemoteMaintenanceController(
         var hardwareId = await GetCurrentHardwareIdAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(hardwareId)) return Unauthorized(new { code = "DEVICE_AUTH_INVALID", message = "设备授权信息无效或已过期" });
         var result = await gateway.SendAndroidHeartbeatAsync(request, cancellationToken);
-        if (!result.Success) return StatusCode(MapStatus(result.StatusCode, result.Code), new { code = result.Code, message = result.Message });
+        if (!result.Success) return AndroidFailure(result.StatusCode, result.Code, result.Message);
         return NoContent();
+    }
+
+    /// <summary>
+    /// 安卓登记 / 心跳的失败响应：附带 errorCode（收银 App 传输层只读它），
+    /// 并且绝不把中心的 401 原样返回——App 会把 401 当成收银员会话失效而登出。
+    /// </summary>
+    private ObjectResult AndroidFailure(int statusCode, string? code, string? message)
+    {
+        var status = MapStatus(statusCode, code);
+        if (status == StatusCodes.Status401Unauthorized) status = StatusCodes.Status409Conflict;
+        return StatusCode(status, new { code, errorCode = code, message });
     }
 
     [HttpGet("artifacts/{kind}")]
@@ -142,7 +153,11 @@ public sealed class RemoteMaintenanceController(
 
     private const string ApkContentType = "application/vnd.android.package-archive";
 
-    private static int MapStatus(int statusCode, string? code) => statusCode > 0 ? statusCode : code switch
+    // 中心返回 401（内部密钥不对等）是服务端配置问题，按 503 返回，避免客户端把收银员登出。
+    private static int MapStatus(int statusCode, string? code) => statusCode == StatusCodes.Status401Unauthorized
+        && code == "REMOTE_MAINTENANCE_INTERNAL_AUTH_REQUIRED"
+        ? StatusCodes.Status503ServiceUnavailable
+        : statusCode > 0 ? statusCode : code switch
     {
         "REMOTE_MAINTENANCE_DISABLED" or "REMOTE_MAINTENANCE_NOT_READY" or "REMOTE_MAINTENANCE_ANDROID_NOT_READY"
             or "REMOTE_MAINTENANCE_ANDROID_REGISTRATION_DISABLED" => 503,
