@@ -782,6 +782,64 @@ public sealed class MobileAppBuildServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("short")]
+    [InlineData("long-cjk")]
+    [InlineData("emoji-at-boundary")]
+    public async Task EasWebhook_提交说明超过列长_截断入库不抛异常(string kind)
+    {
+        // 12-01 实测：#1487 的 squash 提交说明 1526 字符，超过 nvarchar(1000)，webhook 500、构建未登记。
+        // SQLite 不校验列长，这里直接断言入库值的长度与前缀，而不是只看有没有异常。
+        var max = MobileAppBuildService.GitCommitMessageMaxLength;
+        var message = kind switch
+        {
+            "short" => "安卓平板 APK 自动后台下载 (#1487)",
+            "long-cjk" => string.Concat(Enumerable.Repeat("安卓平板 APK 自动后台下载：顶栏显示进度。\n", 80)),
+            // 第 max 个 UTF-16 单元正好落在 emoji 代理对的前半个上。
+            _ => new string('a', max - 1) + "🤖 Generated with Claude Code",
+        };
+        var expected = kind switch
+        {
+            "short" => message,
+            "long-cjk" => message[..max],
+            _ => new string('a', max - 1),
+        };
+        var body = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id = $"build-long-message-{kind}",
+            accountName = "hotbargain",
+            projectName = "hb-mobile",
+            platform = "android",
+            status = "finished",
+            artifacts = new { buildUrl = "https://expo.dev/artifacts/eas/build-long-message.apk" },
+            metadata = new
+            {
+                appVersion = "3.0.0",
+                appBuildVersion = "100",
+                buildProfile = "production",
+                gitCommitHash = "bbb4b4fd4e022d5f285b1a925381bc5c44d6136d",
+                gitCommitMessage = message,
+                runtimeVersion = "3.0.0",
+                channel = "production",
+            },
+            completedAt = "2026-12-01T00:17:48Z",
+        });
+        var service = CreateService();
+
+        // 第二次投递走「已有记录 → 更新」分支，同样要截断。
+        var first = await service.HandleEasWebhookAsync(body);
+        var second = await service.HandleEasWebhookAsync(body);
+
+        Assert.True(first.Success);
+        Assert.Equal("saved", first.Data!.Action);
+        Assert.Equal("updated", second.Data!.Action);
+        var saved = await _db.Queryable<MobileAppBuild>().SingleAsync();
+        Assert.True(saved.GitCommitMessage!.Length <= max);
+        Assert.Equal(expected, saved.GitCommitMessage);
+        Assert.False(char.IsHighSurrogate(saved.GitCommitMessage[^1]));
+        Assert.Equal("bbb4b4fd4e022d5f285b1a925381bc5c44d6136d", saved.GitCommitHash);
+    }
+
+    [Theory]
     [InlineData("ios", "finished", "https://expo.dev/artifacts/eas/ios.tar.gz")]
     [InlineData("android", "errored", "https://expo.dev/artifacts/eas/fail.apk")]
     [InlineData("android", "finished", "")]
