@@ -488,7 +488,8 @@ test("安卓平板与手持端是两个独立 App：包名、考勤密钥别名�
   const [activity] = manifest.application?.[0]?.activity ?? [];
 
   assert.match(appConfig, /package:\s*"com\.hbweb\.posipad"/);
-  assert.equal(activity?.$?.["android:screenOrientation"], "landscape");
+  // 左右两个横向都可用（支架倒装），但绝不进入竖屏。
+  assert.equal(activity?.$?.["android:screenOrientation"], "sensorLandscape");
   assert.match(keystoreSource, /com\.hbweb\.posipad\.attendance\.a256\.wrap\./);
   assert.doesNotMatch(`${keystoreSource}\n${tokenSource}`, /poshandheld/i);
   // 与 iPad 端同为 Q 级纠错：收银页考勤码正中压了倒计时圆标。
