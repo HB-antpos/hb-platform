@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import {
   ActivityIndicator,
@@ -33,9 +34,14 @@ import {
   pickCartLineTotalFontSize,
 } from "./cart-line-total-font";
 import {
+  CHECKOUT_BUTTON_ACTION_MAX_FONT_SIZE_MULTIPLIER,
+  pickCheckoutButtonAmountFontSize,
+} from "./checkout-button-font";
+import {
   CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
   checkoutTotalMinInlineWidth,
   pickCheckoutTotalFontSize,
+  type CheckoutTotalFontOptions,
 } from "./checkout-total-font";
 import {
   drawerWarningCopyKey,
@@ -266,6 +272,8 @@ type ActionButtonProps = Readonly<{
   icon?: PosIconName;
   /** 对应 posTouch：primary 88 / large 72 / button 64 / medium 56（默认）/ small 48。 */
   size?: "primary" | "large" | "button" | "medium" | "small";
+  /** 自定义文字区，见 PosButton 的 renderLabel。 */
+  renderLabel?: (color: string) => ReactNode;
 }>;
 
 type NumericValueDisplayProps = Readonly<{
@@ -287,8 +295,6 @@ type ThreeColumnLayout = Readonly<{
   railWidth: number;
   /** 购物车下方「跳转支付」按钮宽度。 */
   checkoutButtonWidth: number;
-  /** 「跳转支付」与金额分两行，按钮变窄后不会把「·」挂在行尾。 */
-  checkoutAmountOnNewLine: boolean;
   /** 最右栏网格功能键的尺寸；安卓宽屏档用默认（null）。 */
   railTile: RailTileSizing | null;
   /**
@@ -330,7 +336,6 @@ const THREE_COLUMN_STANDARD: ThreeColumnLayout = {
   keypadPaneWidth: 372,
   railWidth: 236,
   checkoutButtonWidth: 300,
-  checkoutAmountOnNewLine: false,
   railTile: null,
   largeCartRow: true,
   compact: false,
@@ -341,7 +346,6 @@ const THREE_COLUMN_MEDIUM: ThreeColumnLayout = {
   keypadPaneWidth: 372,
   railWidth: 200,
   checkoutButtonWidth: 260,
-  checkoutAmountOnNewLine: true,
   railTile: NARROW_RAIL_TILE_MEDIUM,
   largeCartRow: false,
   compact: false,
@@ -352,11 +356,13 @@ const THREE_COLUMN_COMPACT: ThreeColumnLayout = {
   keypadPaneWidth: 340,
   railWidth: 184,
   checkoutButtonWidth: 236,
-  checkoutAmountOnNewLine: true,
   railTile: NARROW_RAIL_TILE_COMPACT,
   largeCartRow: false,
   compact: true,
 };
+
+/** 两栏时快捷折扣一行 6 个键、每个只有约 55 宽：键名放大超过这个倍率会截成「10…」。 */
+const TWO_COLUMN_QUICK_DISCOUNT_MAX_FONT_SIZE_MULTIPLIER = 1.2;
 
 /** 低于这个宽度（iPad mini 1133、10.2 寸 iPad 1080）三栏放不下，保持原来的两栏 + 导航栏。 */
 const THREE_COLUMN_MIN_WINDOW_WIDTH = 1150;
@@ -1822,21 +1828,15 @@ export function SalesScreen({
       ? [QUICK_DISCOUNTS.slice(0, 3), QUICK_DISCOUNTS.slice(3)]
       : [QUICK_DISCOUNTS];
 
-  // 「跳转支付」按钮文字：iPad 三栏按钮变窄，金额另起一行（读屏仍读「跳转支付 · 金额」）。
+  // 「跳转支付」按钮：有商品时动作和金额分两行单独排版（见 CheckoutButtonLabel），
+  // 下面拼好的一整句只作读屏文案「跳转支付 · 金额」。
   const checkoutActionLabel = t(
     zeroTotalSale ? "summary.completeZeroTotal" : "summary.goToPayment",
   );
   const checkoutAmountLabel = formatAud(state.cart.actualAmount.cents, locale);
-  const checkoutAmountOnNewLine =
-    !cartEmpty && threeColumnLayout?.checkoutAmountOnNewLine === true;
   const checkoutButtonLabel = cartEmpty
     ? t("summary.checkoutDisabled")
-    : checkoutAmountOnNewLine
-      ? `${checkoutActionLabel}\n${checkoutAmountLabel}`
-      : `${checkoutActionLabel} · ${checkoutAmountLabel}`;
-  const checkoutAccessibilityLabel = checkoutAmountOnNewLine
-    ? `${checkoutActionLabel} · ${checkoutAmountLabel}`
-    : null;
+    : `${checkoutActionLabel} · ${checkoutAmountLabel}`;
   // 应收大字按实际画出来的宽度挑字号：要算上系统字号倍率，且 iOS / 安卓字宽不同。
   const checkoutTotalFontOptions = {
     fontScale,
@@ -2125,9 +2125,6 @@ export function SalesScreen({
                 transactionActionsDisabled
               }
               icon="arrow-right-circle"
-              {...(checkoutAccessibilityLabel
-                ? { accessibilityLabel: checkoutAccessibilityLabel }
-                : {})}
               label={checkoutButtonLabel}
               onPress={() => {
                 if (!onOpenPayment) return;
@@ -2136,6 +2133,19 @@ export function SalesScreen({
                   if (route?.kind === "payment") onOpenPayment(route.cart);
                 });
               }}
+              {...(cartEmpty
+                ? {}
+                : {
+                    renderLabel: (color: string) => (
+                      <CheckoutButtonLabel
+                        action={checkoutActionLabel}
+                        amount={checkoutAmountLabel}
+                        color={color}
+                        fontOptions={checkoutTotalFontOptions}
+                        longAction={zeroTotalSale}
+                      />
+                    ),
+                  })}
               size="primary"
               sound="navigate"
               style={[
@@ -2567,6 +2577,11 @@ export function SalesScreen({
                       basisPoints === 0
                         ? t("quickDiscount.none")
                         : `${basisPoints / 100}%`
+                    }
+                    labelMaxFontSizeMultiplier={
+                      threeColumn
+                        ? undefined
+                        : TWO_COLUMN_QUICK_DISCOUNT_MAX_FONT_SIZE_MULTIPLIER
                     }
                     onPress={() => applyQuickDiscount(basisPoints)}
                     preview={
@@ -3283,6 +3298,7 @@ const CartLineRow = memo(function CartLineRow({
   t,
 }: CartLineRowProps) {
   usePosThemeVersion();
+  const { fontScale } = useWindowDimensions();
   const [imageUri, setImageUri] = useState<string | null | undefined>();
   const [resolvedBarcode, setResolvedBarcode] = useState<
     string | null | undefined
@@ -3591,6 +3607,7 @@ const CartLineRow = memo(function CartLineRow({
             {large ? (
               // 放大版按固定列宽挑字号（安卓 adjustsFontSizeToFit 会缩过头）。
               <Text
+                maxFontSizeMultiplier={CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER}
                 numberOfLines={1}
                 style={[
                   styles.cartLineTotal,
@@ -3598,6 +3615,8 @@ const CartLineRow = memo(function CartLineRow({
                   {
                     fontSize: pickCartLineTotalFontSize(
                       formatAud(item.actualAmount.cents, locale),
+                      CART_LINE_TOTAL_LARGE_WIDTH,
+                      fontScale,
                     ),
                   },
                 ]}
@@ -3833,6 +3852,7 @@ function ActionButton({
   icon,
   label,
   onPress,
+  renderLabel,
   size = "medium",
   sound,
   style,
@@ -3846,12 +3866,77 @@ function ActionButton({
       {...(icon ? { icon } : {})}
       label={label}
       onPress={onPress}
+      {...(renderLabel ? { renderLabel } : {})}
       size={size}
       sound={sound ?? (tone === "danger" ? "danger" : "tap")}
       style={style}
       {...(testID ? { testID } : {})}
       tone={tone}
     />
+  );
+}
+
+/**
+ * 支付键里的两行文字：动作一行（可折两行）、金额单独一行。
+ * 金额字号按文字区实测宽度和系统字号挑，原因见 checkout-button-font.ts。
+ */
+function CheckoutButtonLabel({
+  action,
+  amount,
+  color,
+  fontOptions,
+  longAction,
+}: Readonly<{
+  action: string;
+  amount: string;
+  color: string;
+  fontOptions: CheckoutTotalFontOptions;
+  /** 动作文字明显更长（0 元订单）：用小一号，否则窄档会折出孤字或截成「…」。 */
+  longAction: boolean;
+}>) {
+  usePosThemeVersion();
+  // 文字区占满按钮剩余宽度（flex: 1），列宽与挑出的字号无关，不会来回抖。
+  const [width, setWidth] = useState<number | null>(null);
+  return (
+    <View
+      onLayout={(event) => {
+        const next = Math.floor(event.nativeEvent.layout.width);
+        setWidth((current) => (current === next ? current : next));
+      }}
+      style={styles.checkoutButtonLabel}
+      testID="sales-checkout-button-label"
+    >
+      <Text
+        maxFontSizeMultiplier={CHECKOUT_BUTTON_ACTION_MAX_FONT_SIZE_MULTIPLIER}
+        numberOfLines={2}
+        style={[
+          styles.checkoutButtonText,
+          longAction && styles.checkoutButtonLongAction,
+          { color },
+        ]}
+      >
+        {action}
+      </Text>
+      <Text
+        maxFontSizeMultiplier={CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER}
+        numberOfLines={1}
+        style={[
+          styles.checkoutButtonText,
+          styles.checkoutButtonAmount,
+          {
+            color,
+            fontSize: pickCheckoutButtonAmountFontSize(
+              amount,
+              width,
+              fontOptions,
+            ),
+          },
+        ]}
+        testID="sales-checkout-button-amount"
+      >
+        {amount}
+      </Text>
+    </View>
   );
 }
 
@@ -4214,6 +4299,8 @@ function SearchRowIconKey({
 type QuickDiscountKeyProps = Readonly<{
   disabled: boolean;
   label: string;
+  /** 键名放大倍率上限；不传不限制。 */
+  labelMaxFontSizeMultiplier?: number | undefined;
   onPress(): void;
   /** 这一档能减多少钱；「无」与没有基数时不显示。 */
   preview: string | null;
@@ -4224,6 +4311,7 @@ type QuickDiscountKeyProps = Readonly<{
 function QuickDiscountKey({
   disabled,
   label,
+  labelMaxFontSizeMultiplier,
   onPress,
   preview,
   selected,
@@ -4246,6 +4334,7 @@ function QuickDiscountKey({
       testID={testID}
     >
       <Text
+        maxFontSizeMultiplier={labelMaxFontSizeMultiplier}
         numberOfLines={1}
         style={[
           styles.quickDiscountKeyLabel,
@@ -5212,7 +5301,21 @@ const styles = createPosStyles((colors) => ({
     flexGrow: 0,
     flexShrink: 1,
     minWidth: 220,
+    // 比主按钮默认（18）略窄：三栏支付键只有 236～260 宽，多出的宽度留给金额。
+    paddingHorizontal: 14,
   },
+  checkoutButtonLabel: {
+    flex: 1,
+    minWidth: 0,
+  },
+  // 与 PosButton primary 档的文字一致（26 号粗黑、居中）。
+  checkoutButtonText: {
+    fontSize: 26,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  checkoutButtonAmount: { fontVariant: ["tabular-nums"] },
+  checkoutButtonLongAction: { fontSize: 22 },
   onlineCheckoutButton: {
     marginTop: 10,
     minHeight: 64,

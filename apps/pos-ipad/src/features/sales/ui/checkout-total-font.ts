@@ -66,19 +66,22 @@ export function estimateCheckoutTotalWidth(
   return glyphs * fontSize + letterSpacing * (chars.length - 1);
 }
 
+/** 金额类文字实际生效的系统字号倍率（上限同 CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER）。 */
+export function cappedCheckoutFontScale(fontScale: number): number {
+  return fontScale > 0
+    ? Math.min(fontScale, CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER)
+    : 1;
+}
+
 /** 样式字号为 size 时，应收实际画出来的估算宽度。 */
 function renderedTotalWidth(
   text: string,
   size: number,
   { fontScale = 1, typeface = "roboto" }: CheckoutTotalFontOptions,
 ): number {
-  const multiplier =
-    fontScale > 0
-      ? Math.min(fontScale, CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER)
-      : 1;
   return estimateCheckoutTotalWidth(
     text,
-    size * multiplier,
+    size * cappedCheckoutFontScale(fontScale),
     CHECKOUT_TOTAL_LETTER_SPACING,
     typeface,
   );
