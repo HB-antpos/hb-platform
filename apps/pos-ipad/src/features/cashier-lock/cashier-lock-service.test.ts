@@ -136,3 +136,29 @@ test("Keychain 清理失败时不写成功审计、照样报错，但仍通知�
   assert.equal(notifications, 1);
   assert.equal(audits, 0);
 });
+
+test("日结自动锁定把审计原因记为 DAILY_CLOSE_AUTO_LOCK，其余链路与手动锁屏一致", async () => {
+  const audits: AuditEventDraft[] = [];
+  let notifications = 0;
+  let nextId = 0;
+  const service = new CashierLockService({
+    authorization: { async clear() {} },
+    audit: {
+      async append(events) {
+        audits.push(...events);
+      },
+    },
+    onLocked() {
+      notifications += 1;
+    },
+    createId: () =>
+      `00000000-0000-4000-8000-${String(++nextId).padStart(12, "0")}`,
+    nowIso: () => "2026-07-28T06:00:00.000Z",
+  });
+
+  await service.lock(identity, "DAILY_CLOSE_AUTO_LOCK");
+
+  assert.equal(notifications, 1);
+  assert.equal(audits[0]?.eventType, "CASHIER_LOGOUT");
+  assert.equal(audits[0]?.payload.reason, "DAILY_CLOSE_AUTO_LOCK");
+});

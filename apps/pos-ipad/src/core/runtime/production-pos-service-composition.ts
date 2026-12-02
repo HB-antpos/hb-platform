@@ -2949,6 +2949,18 @@ export function createProductionPosRuntimeServices(
           brandName: receipt.brandName,
           storeName: receipt.storeName || session.storeCode,
           returnPolicy: receipt.returnPolicy,
+          // 日结保存并打印成功后自动锁定：复用手动锁屏链路，审计原因区分为 DAILY_CLOSE_AUTO_LOCK。
+          ...(cashierLock
+            ? {
+                autoLock: {
+                  lock: () =>
+                    cashierLock.lock(
+                      trustedSalesSession(cashierLease, input.auditMetadata),
+                      "DAILY_CLOSE_AUTO_LOCK",
+                    ),
+                },
+              }
+            : {}),
           repository: {
             async summarize(scope) {
               assertActiveScope(scope.storeCode, scope.deviceCode);

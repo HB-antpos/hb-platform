@@ -15,6 +15,7 @@ import {
   PosThemeQuickPanel,
   type PosThemeQuickPanelAnchor,
 } from "./pos-theme-quick-panel";
+import type { RestartReminderSnapshot } from "./restart-reminder";
 import { PosStatusClock, POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 
 import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
@@ -333,6 +334,70 @@ function CashierIdentity({ name }: Readonly<{ name: string }>) {
 }
 
 /**
+ * 顶栏「建议重启」胶囊：设备连续运行 ≥7 天出现（强调色），≥10 天变红。
+ * 点按弹出说明；不压缩宽度，与「更新」胶囊同理，是要店员注意的状态。
+ */
+function RestartReminderIndicator({
+  onPress,
+  snapshot,
+}: Readonly<{
+  onPress: (() => void) | null;
+  snapshot: RestartReminderSnapshot;
+}>) {
+  const { t } = useTranslation();
+  const urgent = snapshot.level === "urgent";
+  const value = t(
+    urgent
+      ? "status.restartReminder.urgent"
+      : "status.restartReminder.warn",
+    { days: snapshot.days },
+  );
+  const content = (
+    <>
+      <MaterialCommunityIcons
+        accessible={false}
+        color={posColors.chromeInk}
+        name="restart-alert"
+        size={16}
+      />
+      <Text numberOfLines={1} style={styles.updateValue}>
+        {value}
+      </Text>
+    </>
+  );
+  const toneStyle = urgent ? styles.updateFailed : styles.updateReady;
+  if (!onPress) {
+    return (
+      <View
+        accessibilityLabel={`${t("status.restartReminder")}: ${value}`}
+        style={[styles.indicator, toneStyle]}
+        testID="status-strip-restart-reminder"
+      >
+        {content}
+      </View>
+    );
+  }
+  return (
+    <PosPressable
+      accessibilityHint={t("status.restartReminder.hint")}
+      accessibilityLabel={`${t("status.restartReminder")}: ${value}`}
+      accessibilityRole="button"
+      hitSlop={6}
+      onPress={onPress}
+      sound="navigate"
+      style={({ pressed }) => [
+        styles.indicator,
+        toneStyle,
+        pressed && styles.indicatorPressed,
+      ]}
+      testID="status-strip-restart-reminder"
+    >
+      {content}
+    </PosPressable>
+  );
+}
+
+/**
  * 顶栏：品牌、门店与设备身份、各项设备状态、主题与语言切换。
  * 所有页面共用同一条，状态一眼可见，不再占用单独一行。
  */
@@ -372,6 +437,8 @@ export function PosStatusStrip({
     display,
     pendingSync,
     printer,
+    restartReminder,
+    restartReminderPress,
     scanner,
     terminalPresentation,
   } = usePosShellStore();
@@ -548,6 +615,12 @@ export function PosStatusStrip({
         <AppUpdateIndicator onPress={apkUpdatePress} snapshot={apkUpdate} />
       ) : appUpdate ? (
         <AppUpdateIndicator onPress={appUpdatePress} snapshot={appUpdate} />
+      ) : null}
+      {restartReminder ? (
+        <RestartReminderIndicator
+          onPress={restartReminderPress}
+          snapshot={restartReminder}
+        />
       ) : null}
       {showThemeSwitch ? (
         <PosPressable

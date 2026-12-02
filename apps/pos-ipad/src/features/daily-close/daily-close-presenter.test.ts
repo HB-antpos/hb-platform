@@ -210,9 +210,19 @@ function createHarness(
     /** 日结单已确认打印，随后的现金单失败（对齐 WPF #478）。 */
     cashSlipFails: boolean;
     saveFails: boolean;
+    /** 打印只在第 N 次之前失败（用于「先失败、补打成功」）。 */
+    printFailsFirstN: number;
+    /** 自动锁定动作本身抛错。 */
+    lockFails: boolean;
   }> = {},
 ) {
   const events: string[] = [];
+  // 自动锁定：锁动作与延时调度都由测试手动驱动，不依赖真实计时器。
+  const autoLock = {
+    locks: 0,
+    scheduled: [] as { task: () => void; delayMs: number }[],
+  };
+  let printAttempts = 0;
   const repository = new MemoryRepository(events);
   repository.saveFails = options.saveFails ?? false;
   const audit = {
@@ -227,7 +237,11 @@ function createHarness(
     async print(job: DailyClosePrintJob) {
       this.jobs.push(job);
       events.push(`print:${job.archive.closeId}`);
+      printAttempts += 1;
       if (options.printFails) throw new Error("usb://secret-printer");
+      if (printAttempts <= (options.printFailsFirstN ?? 0)) {
+        throw new Error("usb://secret-printer");
+      }
       if (options.cashSlipFails) {
         throw Object.assign(new Error("cash slip"), {
           code: "DAILY_CLOSE_CASH_SLIP_NOT_CONFIRMED",
@@ -261,8 +275,17 @@ function createHarness(
     receiptPaper: "58mm",
     repository,
     storeName: "Sunnybank",
+    autoLock: {
+      async lock() {
+        autoLock.locks += 1;
+        if (options.lockFails) throw new Error("keychain unavailable");
+      },
+    },
+    schedule: (task, delayMs) => {
+      autoLock.scheduled.push({ task, delayMs });
+    },
   });
-  return { audit, events, presenter, printer, repository };
+  return { audit, autoLock, events, presenter, printer, repository };
 }
 
 class MemoryRepository implements DailyCloseRepositoryPort {
@@ -378,3 +401,64 @@ function archive(closeId: string): DailyCloseArchive {
     varianceCents: -1_000,
   };
 }
+
+test("日结保存并打印成功后延时自动锁定；延时到点才真正锁，且只锁一次", async () => {
+  const harness = createHarness();
+  await harness.presenter.load();
+  harness.presenter.setCount(10_000, 1);
+
+  await harness.presenter.saveAndPrint();
+
+  assert.equal(harness.presenter.getState().statusCode, "saved-printed");
+  assert.equal(harness.autoLock.scheduled.length, 1);
+  assert.equal(harness.autoLock.scheduled[0]?.delayMs, 2_000);
+  assert.equal(harness.autoLock.locks, 0);
+  harness.autoLock.scheduled[0]?.task();
+  assert.equal(harness.autoLock.locks, 1);
+});
+
+test("保存失败或打印失败都不立即锁定，店员须能看到失败提示", async () => {
+  const saveFailed = createHarness({ saveFails: true });
+  await saveFailed.presenter.load();
+  await saveFailed.presenter.saveAndPrint();
+  assert.equal(saveFailed.autoLock.scheduled.length, 0);
+
+  const printFailed = createHarness({ printFails: true });
+  await printFailed.presenter.load();
+  await printFailed.presenter.saveAndPrint();
+  assert.equal(printFailed.presenter.getState().statusCode, "saved-print-failed");
+  assert.equal(printFailed.autoLock.scheduled.length, 0);
+});
+
+test("打印失败后补打本次归档成功才锁定；补打旧归档不锁", async () => {
+  const harness = createHarness({ printFailsFirstN: 1 });
+  harness.repository.archives.push(archive("old-close"));
+  await harness.presenter.load();
+  await harness.presenter.saveAndPrint();
+  assert.equal(harness.autoLock.scheduled.length, 0);
+
+  // 先补打旧归档：不是本次日结，不得触发锁定。
+  harness.presenter.selectArchive("old-close");
+  await harness.presenter.reprintSelected();
+  assert.equal(harness.presenter.getState().statusCode, "reprint-printed");
+  assert.equal(harness.autoLock.scheduled.length, 0);
+
+  // 补打本次保存的归档成功 → 锁定。
+  harness.presenter.selectArchive("close-1");
+  await harness.presenter.reprintSelected();
+  assert.equal(harness.autoLock.scheduled.length, 1);
+});
+
+test("自动锁定失败被吞掉，不影响已完成的日结", async () => {
+  const harness = createHarness({ lockFails: true });
+  await harness.presenter.load();
+  await harness.presenter.saveAndPrint();
+
+  // 锁动作抛错：任务本身不得抛出，也不得留下未处理 rejection（node:test 会因此失败）。
+  harness.autoLock.scheduled[0]?.task();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(harness.autoLock.locks, 1);
+  assert.equal(harness.repository.archives.length, 1);
+  assert.equal(harness.presenter.getState().statusCode, "saved-printed");
+});

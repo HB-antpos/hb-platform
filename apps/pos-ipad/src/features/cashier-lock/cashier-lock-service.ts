@@ -12,7 +12,10 @@ export type CashierLockIdentity = Readonly<{
   userGuid: string | null;
 }>;
 
-export type CashierLockServiceOptions = Readonly<{
+/** 锁屏原因写入审计：店员手点 / 日结保存并打印成功后系统自动锁定。 */
+export type CashierLockReason = "MANUAL_LOCK" | "DAILY_CLOSE_AUTO_LOCK";
+
+export type CashierLockServiceOptions =Readonly<{
   authorization: Readonly<{ clear(): Promise<void> }>;
   audit: Pick<AuditRepositoryPort, "append">;
   temporaryAuthorizations?: Readonly<{ revokeAll(): void }> | undefined;
@@ -30,10 +33,13 @@ export class CashierLockService {
 
   public constructor(private readonly options: CashierLockServiceOptions) {}
 
-  public lock(identity: CashierLockIdentity): Promise<void> {
+  public lock(
+    identity: CashierLockIdentity,
+    reason: CashierLockReason = "MANUAL_LOCK",
+  ): Promise<void> {
     if (this.inFlight) return this.inFlight;
     const normalized = validateIdentity(identity);
-    const operation = this.lockOnce(normalized).finally(() => {
+    const operation = this.lockOnce(normalized, reason).finally(() => {
       if (this.inFlight === operation) {
         this.inFlight = null;
       }
@@ -42,7 +48,10 @@ export class CashierLockService {
     return operation;
   }
 
-  private async lockOnce(identity: CashierLockIdentity): Promise<void> {
+  private async lockOnce(
+    identity: CashierLockIdentity,
+    reason: CashierLockReason,
+  ): Promise<void> {
     this.options.temporaryAuthorizations?.revokeAll();
     try {
       await this.options.authorization.clear();
@@ -56,6 +65,7 @@ export class CashierLockService {
     try {
       const event = createLogoutAudit(
         identity,
+        reason,
         this.options.createId,
         this.options.nowIso,
       );
@@ -68,6 +78,7 @@ export class CashierLockService {
 
 function createLogoutAudit(
   identity: CashierLockIdentity,
+  reason: CashierLockReason,
   createId: () => string,
   nowIso: () => string,
 ): AuditEventDraft {
@@ -83,7 +94,7 @@ function createLogoutAudit(
     correlationId: requiredText(createId(), "Audit correlation id"),
     payload: {
       outcome: "Succeeded",
-      reason: "MANUAL_LOCK",
+      reason,
       source: "ipad-pos",
       ...auditActorPayload(identity),
       action: "lock-terminal",
