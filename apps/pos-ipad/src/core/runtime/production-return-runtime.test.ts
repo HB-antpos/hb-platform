@@ -46,12 +46,12 @@ const ALL_RETURN_PERMISSIONS = Object.freeze(
   Object.values(POS_RETURN_PERMISSIONS),
 );
 
-test("公开服务只提供异步 presenter 工厂和脱敏恢复信号，View 当前收银员可直通", async () => {
+test("公开服务只提供异步 presenter 工厂、脱敏恢复信号与恢复中心只读列表，View 当前收银员可直通", async () => {
   const harness = createHarness();
 
   assert.deepEqual(
     Object.keys(harness.runtime).sort(),
-    ["createPresenter", "hasRecoveryRequired"],
+    ["createPresenter", "hasRecoveryRequired", "listUnfinishedForRecoveryCenter"],
   );
   const [presenter, recoveryRequired] = await Promise.all([
     harness.runtime.createPresenter(),
@@ -165,6 +165,96 @@ test("恢复列表查询前后 session 失效均失败关闭，不返回旧作�
     (error: unknown) =>
       error instanceof PosReturnRuntimeError &&
       error.code === "RETURN_SESSION_UNAVAILABLE",
+  );
+});
+
+test("恢复中心退货：别的收银员留下的未结退货，当前收银员能在列表里看到发起人 / 金额 / 状态，且投影脱敏", async () => {
+  const harness = createHarness({
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: "SECRET-RECOVERY-KEY" }],
+  });
+  await unknownNoReceiptPresenter(harness);
+  const actionId = harness.ledger.prepared[0]?.actionId ?? "";
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, [], {
+    cashierId: "CASHIER-2",
+    cashierName: "Cashier Two",
+  });
+  // 只读列表不要求 Returns.View：这里的当前收银员一个退货权限都没有，也能看到。
+  const entries = await harness.runtime.listUnfinishedForRecoveryCenter!();
+
+  assert.equal(entries.length, 1);
+  const entry = entries[0]!;
+  assert.equal(entry.initiatorName, "Cashier One");
+  assert.equal(entry.initiatedByCurrentCashier, false);
+  assert.equal(entry.status, "unknown");
+  assert.equal(entry.totalRefundCents, harness.ledger.actions()[0]?.plan.totalRefundCents);
+  assert.equal(entry.displayId, actionId.slice(-8));
+  // 脱敏：只有这 5 个字段，没有完整 actionId、恢复密钥、行明细或支付引用。
+  assert.deepEqual(
+    Object.keys(entry).sort(),
+    ["displayId", "initiatedByCurrentCashier", "initiatorName", "status", "totalRefundCents"],
+  );
+  const serialized = JSON.stringify(entries);
+  assert.equal(serialized.includes(actionId), false, "不含完整 actionId");
+  assert.equal(serialized.includes("SECRET-RECOVERY-KEY"), false, "不含恢复密钥");
+  assert.equal(serialized.includes("Blue"), false, "不含行明细");
+
+  // 发起人本人看到的标记为「本人」。
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, []);
+  const own = await harness.runtime.listUnfinishedForRecoveryCenter!();
+  assert.equal(own[0]?.initiatedByCurrentCashier, true);
+});
+
+test("恢复中心退货：没有未结退货时列表为空", async () => {
+  const harness = createHarness();
+  assert.deepEqual(await harness.runtime.listUnfinishedForRecoveryCenter!(), []);
+});
+
+test("恢复中心退货：无会话失败关闭（不读账本）；读取期间会话失效也失败关闭", async () => {
+  const before = createHarness();
+  before.currentCashier.clear();
+  await assert.rejects(
+    before.runtime.listUnfinishedForRecoveryCenter!(),
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_SESSION_UNAVAILABLE",
+  );
+  assert.equal(before.recoveryScopes.length, 0);
+
+  const after = createHarness();
+  const gate = deferred<void>();
+  after.ledger.listBarrier = gate.promise;
+  const listing = after.runtime.listUnfinishedForRecoveryCenter!();
+  await waitUntil(() => after.recoveryScopes.length === 1);
+  after.currentCashier.clear();
+  gate.resolve(undefined);
+  await assert.rejects(
+    listing,
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_SESSION_UNAVAILABLE",
+  );
+});
+
+test("恢复中心退货：同一台机器出现多条未结退货时失败关闭（RETURN_RECOVERY_STATE_INVALID）", async () => {
+  const harness = createHarness();
+  const row = {
+    actionId: "action-a-00000001",
+    returnOrderGuid: ORDER_GUID,
+    sourceKind: "no-receipt" as const,
+    totalRefundCents: 100,
+    status: "unknown" as const,
+    initiator: { cashierId: "CASHIER-1", cashierName: "Cashier One" },
+    lines: [],
+  };
+  harness.ledger.listRecoverable = async () => [row, { ...row, actionId: "action-b-00000002" }];
+  await assert.rejects(
+    harness.runtime.listUnfinishedForRecoveryCenter!(),
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_RECOVERY_STATE_INVALID",
   );
 });
 

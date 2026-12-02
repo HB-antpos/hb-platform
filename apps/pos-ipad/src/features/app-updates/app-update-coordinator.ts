@@ -37,6 +37,7 @@ export const APP_UPDATE_RESTART_BLOCK_DETAILS = [
   "installment-payment",
   "installment-lifecycle",
   "installment-ack",
+  "installment-parked",
   "installment-check-failed",
   "return-recovery",
   "return-check-failed",

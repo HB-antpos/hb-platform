@@ -8,6 +8,8 @@ import {
   takePendingSalesScan,
 } from "@/ui/scanner/pending-scan-handoff";
 
+import { createProductionInstallmentRuntime } from "@/core/runtime/production-installment-runtime";
+import { InstallmentParkError } from "@/features/installments/installment-parking";
 import { passesPosDestinationGuard } from "@/features/navigation/pos-destination-access";
 import { PosNavigationContext } from "@/ui/shell/pos-navigation-context";
 
@@ -1250,6 +1252,86 @@ test("存在未结退货时销售页照常打开：不重定向到 /payment，�
   expect(screen.queryByTestId("bootstrap")).toBeNull();
 });
 
+/**
+ * 分期移交：这里用真实的分期运行时工厂（createProductionInstallmentRuntime）加一个只实现阻断 / 移交语义的内存存储，
+ * 验证销售页启动检查的真实判定：移交前被拉回 /payment，移交（续付 / 取消退款 / 作废 / 提货）后不再重定向；
+ * 新建分期首付（create）无法移交，始终继续拉回 /payment。
+ */
+function installRealInstallmentFactory(kind: "create" | "repayment" | "cancel-refund") {
+  let current: unknown = {
+    action: { actionId: "10000000-0000-4000-8000-000000000001", kind },
+    command: { cashierId: "C1" },
+  };
+  let parked: unknown = null;
+  const terminal = { storeCode: "S001", deviceCode: "IPAD-1" };
+  const store = {
+    async loadBlocking() { return current; },
+    async loadLifecycleBlocking() { return null; },
+    async loadProviderAcknowledgementPending() { return null; },
+    async park() {
+      if (kind === "create") throw new InstallmentParkError("INSTALLMENT_PARK_CREATE_NOT_ALLOWED");
+      parked = current;
+      current = null;
+    },
+  };
+  const factory = createProductionInstallmentRuntime({
+    currentCashier: {
+      createLease: () => ({ get: () => ({ ...terminal, cashierId: "C1", permissionCodes: [] }) }),
+    },
+    terminal,
+    actionStore: store,
+  } as never);
+  mockRuntime.services.installments = factory;
+  return {
+    park: () => store.park(),
+    isParked: () => parked !== null,
+  };
+}
+
+test("分期移交：续付移交前销售页被拉回 /payment，移交到恢复中心后不再重定向、销售页照常打开", async () => {
+  const fixture = installRealInstallmentFactory("repayment");
+  const before = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  await before.unmount();
+
+  mockRouterReplace.mockClear();
+  await fixture.park();
+  expect(fixture.isParked()).toBe(true);
+  const after = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(after.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockCreatePresenter).toHaveBeenCalledTimes(1);
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  await after.unmount();
+});
+
+test("分期移交：取消退款同样移交后不再重定向", async () => {
+  const fixture = installRealInstallmentFactory("cancel-refund");
+  await fixture.park();
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  await screen.unmount();
+});
+
+test("分期移交：新建分期首付（create）移交被拒，销售页始终被拉回 /payment", async () => {
+  const fixture = installRealInstallmentFactory("create");
+  await expect(fixture.park()).rejects.toBeInstanceOf(InstallmentParkError);
+  expect(fixture.isParked()).toBe(false);
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
 test("普通支付稳定后检测到分期恢复时转到统一支付页", async () => {
   mockInstallmentHasRecoveryRequired.mockResolvedValue(true);
   const screen = await render(<SalesRoute />);
@@ -1583,5 +1665,262 @@ test("付款成功页交接来的商品码：收银页聚焦并释放结账冻�
   );
   await focus();
   expect(mockAddScannedLookupCode).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test("手动刷卡移交：移交前销售页被拉回 /payment；移交后付款恢复探针转 false，销售页照常打开且不再重定向", async () => {
+  // 移交前：手动刷卡未决，付款恢复探针为 true，销售页重定向 /payment、不创建销售 presenter。
+  mockHasRecoveryRequired.mockResolvedValueOnce(true);
+  const before = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  await before.unmount();
+
+  // 移交恢复中心后：探针为 false，销售页直接开始下一笔销售。
+  mockRouterReplace.mockClear();
+  mockHasRecoveryRequired.mockResolvedValue(false);
+  const after = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(after.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockCreatePresenter).toHaveBeenCalledTimes(1);
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+});
+
+/**
+ * 自动暂存：销售页入口检测到「中断遗留」的未结付款 / 分期时，先自动移交到恢复中心，再继续创建销售 presenter，
+ * 不再强制 replace("/payment")。暂存失败、必须保持阻塞（新建分期首付）、移交后复核仍阻断时回落旧行为并写日志。
+ */
+function autoParkLogCalls() {
+  return mockRecordApplicationLog.mock.calls
+    .map(([draft]) => draft as { level: string; category?: string; properties?: Record<string, unknown> })
+    .filter((draft) => draft.category === "recovery.auto-park");
+}
+
+test("自动暂存：付款侧中断遗留可移交 → 不 replace /payment，创建销售 presenter，并写 Information 日志", async () => {
+  const autoPark = jest.fn(async () => ({ parked: true, kind: "payment" as const }));
+  mockRuntime.services.payments.autoParkInterrupted = autoPark;
+  // 第一次探测（销售页入口）有阻断；移交后复核无阻断。
+  mockHasRecoveryRequired.mockResolvedValueOnce(true).mockResolvedValue(false);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(autoPark).toHaveBeenCalledTimes(1);
+  expect(mockCreatePresenter).toHaveBeenCalledTimes(1);
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  const logs = autoParkLogCalls();
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).toMatchObject({
+    level: "Information",
+    properties: { stage: "parked", kinds: "payment" },
+  });
+  await screen.unmount();
+});
+
+test("自动暂存：付款侧暂存失败（如 prepared-only 手动刷卡无 attempt）→ 回落 replace /payment，不创建销售 presenter，日志含原因", async () => {
+  const autoPark = jest.fn(async () => ({
+    parked: false,
+    kind: "payment" as const,
+    reason: "PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH",
+  }));
+  mockRuntime.services.payments.autoParkInterrupted = autoPark;
+  mockHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  const logs = autoParkLogCalls();
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).toMatchObject({
+    level: "Warning",
+    properties: {
+      stage: "park",
+      kind: "payment",
+      reason: "PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH",
+    },
+  });
+  // 日志只含阶段 / 类型 / 原因，不含金额与凭据。
+  expect(JSON.stringify(logs[0])).not.toMatch(/amount|cents|token|voucher/iu);
+  await screen.unmount();
+});
+
+test("自动暂存：付款侧暂存方法抛异常同样回落旧行为并记原因", async () => {
+  mockRuntime.services.payments.autoParkInterrupted = jest.fn(async () => {
+    throw new Error("SQLITE_BUSY_SIMULATED");
+  });
+  mockHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  expect(autoParkLogCalls()[0]).toMatchObject({
+    level: "Warning",
+    properties: { stage: "park", kind: "payment", reason: "SQLITE_BUSY_SIMULATED" },
+  });
+  await screen.unmount();
+});
+
+test("自动暂存：移交方法返回成功但付款复核仍有阻断（现金 / 券未结没有移交路径）→ 回落旧行为", async () => {
+  mockRuntime.services.payments.autoParkInterrupted = jest.fn(async () => ({ parked: true, kind: "payment" as const }));
+  mockHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  expect(autoParkLogCalls()[0]).toMatchObject({
+    level: "Warning",
+    properties: { stage: "recheck", kind: "payment", reason: "AUTO_PARK_STILL_BLOCKING" },
+  });
+  await screen.unmount();
+});
+
+test("自动暂存：旧运行时没有自动移交能力（缺 autoParkInterrupted）→ 保持旧行为 replace /payment", async () => {
+  mockHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  expect(autoParkLogCalls()[0]).toMatchObject({
+    level: "Warning",
+    properties: { stage: "unsupported", reason: "AUTO_PARK_UNSUPPORTED" },
+  });
+  await screen.unmount();
+});
+
+test("自动暂存：移交时收银员会话失效 → 清登录投影回登录，不当作移交失败回落 /payment", async () => {
+  mockRuntime.services.payments.autoParkInterrupted = jest.fn(async () => {
+    throw Object.assign(new Error("CURRENT_CASHIER_REQUIRED"), {
+      code: "CURRENT_CASHIER_REQUIRED",
+    });
+  });
+  mockHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockClearActiveCashier).toHaveBeenCalledTimes(1);
+  });
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  expect(autoParkLogCalls()).toHaveLength(0);
+  await screen.unmount();
+});
+
+test("自动暂存：分期侧续付 / 取消退款等可移交类型未结 → 自动移交，销售页照常打开，不再 replace /payment（路由接线；真实账本见分期运行时测试）", async () => {
+  const autoPark = jest.fn(async () => ({ parked: true, kind: "installment" as const }));
+  mockRuntime.services.installments.autoParkInterrupted = autoPark;
+  // 付款侧无阻断；分期入口探测有阻断，移交后复核无阻断。
+  mockInstallmentHasRecoveryRequired.mockResolvedValueOnce(true).mockResolvedValue(false);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(autoPark).toHaveBeenCalledTimes(1);
+  expect(mockCreatePresenter).toHaveBeenCalledTimes(1);
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  // 付款端口只在入口探测时问一次，不因分期而重复探测。
+  expect(mockHasRecoveryRequired).toHaveBeenCalledTimes(1);
+  expect(autoParkLogCalls()[0]).toMatchObject({
+    level: "Information",
+    properties: { stage: "parked", kinds: "installment" },
+  });
+  await screen.unmount();
+});
+
+test("自动暂存：分期侧新建分期首付（create）必须保持阻塞 → 不移交、回落 replace /payment，日志含 create 拒绝原因", async () => {
+  mockRuntime.services.installments.autoParkInterrupted = jest.fn(async () => ({
+    parked: false,
+    kind: "installment" as const,
+    reason: "INSTALLMENT_PARK_CREATE_NOT_ALLOWED",
+  }));
+  mockInstallmentHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(mockRouterReplace).toHaveBeenCalledWith("/payment");
+  });
+  expect(mockCreatePresenter).not.toHaveBeenCalled();
+  expect(autoParkLogCalls()[0]).toMatchObject({
+    level: "Warning",
+    properties: {
+      stage: "park",
+      kind: "installment",
+      reason: "INSTALLMENT_PARK_CREATE_NOT_ALLOWED",
+    },
+  });
+  await screen.unmount();
+});
+
+// ───────────────────────── 恢复中心角标 ─────────────────────────
+
+test("恢复中心角标：销售页就绪后读取未结合计并传给销售屏；聚焦（处理后回到销售页）重新读取", async () => {
+  const countPending = jest.fn<() => Promise<number>>().mockResolvedValue(3);
+  (mockRuntime.services as { recoveryCenterSummary?: unknown }).recoveryCenterSummary = { countPending };
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  // 测试里的 useFocusEffect 只登记回调，需手动触发「聚焦」（真机进入销售页时自动触发）。
+  await act(async () => {
+    for (const effect of mockSalesRouteFocusEffects) effect();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(mockSalesScreenProps.recoveryPendingCount).toBe(3);
+  });
+
+  // 在恢复中心处理完后回到销售页：聚焦时重新读取，数字随之变化；为 0 时角标消失（销售屏收到 0）。
+  countPending.mockResolvedValue(0);
+  await act(async () => {
+    for (const effect of mockSalesRouteFocusEffects) effect();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(mockSalesScreenProps.recoveryPendingCount).toBe(0);
+  });
+  // 入口本身不受角标影响：仍然是普通的进入恢复中心，没有任何阻断弹窗。
+  mockSalesScreenProps.onOpenPaymentRecovery();
+  expect(mockRouterPush).toHaveBeenCalledWith("/payment-recovery");
+  await screen.unmount();
+});
+
+test("恢复中心角标：读取失败时不显示角标、不抛错、销售页照常可用", async () => {
+  const countPending = jest
+    .fn<() => Promise<number>>()
+    .mockRejectedValue(new Error("RETURN_RECOVERY_STATE_INVALID"));
+  (mockRuntime.services as { recoveryCenterSummary?: unknown }).recoveryCenterSummary = { countPending };
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  await act(async () => {
+    for (const effect of mockSalesRouteFocusEffects) effect();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(countPending).toHaveBeenCalled();
+  });
+  expect(mockSalesScreenProps.recoveryPendingCount ?? 0).toBe(0);
+  await screen.unmount();
+});
+
+test("恢复中心角标：旧运行时没有 recoveryCenterSummary 时不显示角标", async () => {
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockSalesScreenProps.recoveryPendingCount ?? 0).toBe(0);
   await screen.unmount();
 });

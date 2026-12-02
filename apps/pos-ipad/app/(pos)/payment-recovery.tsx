@@ -1,5 +1,5 @@
 import { Redirect, type Href, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
@@ -10,6 +10,7 @@ import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
 } from "@/features/cashier-login";
+import { resolveInstallmentsRuntimeFactory } from "@/features/installments";
 import { paymentRecoveryText, resolvePaymentRecoveryLocale } from "@/features/payment-recovery/payment-recovery-copy";
 import { PaymentRecoveryScreen } from "@/features/payment-recovery/payment-recovery-screen";
 import {
@@ -36,6 +37,13 @@ export default function PaymentRecoveryRoute() {
   const [binding, setBinding] = useState<{ services: object; cashier: object; adapter: PaymentRecoveryCenterAdapter } | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const adapter = binding?.services === runtime.services && binding.cashier === cashier ? binding.adapter : null;
+  // 「退货」分组的只读列表服务：按 returns 服务实例记忆，保证引用稳定（面板按它重新读取）。
+  const returnsService = runtime.services?.returns;
+  const unfinishedReturnsService = useMemo(() => {
+    if (returnsService?.status !== "available") return null;
+    const list = returnsService.listUnfinishedForRecoveryCenter;
+    return list ? { list: () => list() } : null;
+  }, [returnsService]);
   const applicationLog = runtime.services?.applicationLog ?? null;
   // 诊断旁路：恢复中心打不开或把人送走时记下原因；日志失败绝不影响页面。
   const recordCenterDiagnostic = useCallback(
@@ -120,8 +128,18 @@ export default function PaymentRecoveryRoute() {
     </PosScreenFrame>
   );
   if (!adapter) return <PosRouteLoadingScreen active="payment-recovery" />;
-  return <PaymentRecoveryScreen service={adapter} onBack={async () => {
-    // 只有耐久保存并释放原购物车成功后才离开；失败时保留当前页供核对。
-    try { await adapter.startNextSale(); dismissTo("/sales" as Href); } catch { /* adapter 提供本地化错误状态。 */ }
-  }} />;
+  // 「分期」分组：被移交的分期动作。恢复 = 取回本机阻断位后进入付款页的既有恢复流程（不绕过任何守卫）。
+  const parkedService = resolveInstallmentsRuntimeFactory(runtime.services ?? {})?.parkedRecovery ?? null;
+  // 「退货」分组：本机未结退货。只读列表 + 深链 /returns（退货页按 hydration 恢复，恢复 / 结案仍在那里完成）。
+  return <PaymentRecoveryScreen
+    {...(parkedService ? { parkedInstallments: { service: parkedService, onRecovered: () => push("/payment" as Href) } } : {})}
+    {...(unfinishedReturnsService
+      ? { unfinishedReturns: { service: unfinishedReturnsService, onOpen: () => push("/returns" as Href) } }
+      : {})}
+    service={adapter}
+    onBack={async () => {
+      // 只有耐久保存并释放原购物车成功后才离开；失败时保留当前页供核对。
+      try { await adapter.startNextSale(); dismissTo("/sales" as Href); } catch { /* adapter 提供本地化错误状态。 */ }
+    }}
+  />;
 }

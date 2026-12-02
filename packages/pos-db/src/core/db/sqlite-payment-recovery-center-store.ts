@@ -44,14 +44,28 @@ type CaseRow = Readonly<{
   is_parked: unknown;
 }>;
 
+/**
+ * 恢复中心可选开关（全部默认关闭，手持端不传即保持原行为）。
+ * allowManualCardParking：允许「手动刷卡」(provider = 'manual-card') 的 attempt 被识别 / 移交 / 展示。
+ * 手动刷卡没有可查询的支付方，也没有物理终端 lane，只有大屏收银（iPad / 安卓平板）打开此开关。
+ */
+export type PaymentRecoveryCenterStoreOptions = Readonly<{
+  allowManualCardParking?: boolean;
+}>;
+
 /** 异常支付与当前购物车分离后的唯一耐久账本；所有写入均按原 order/attempt 精确 CAS。 */
 export class SqlitePaymentRecoveryCenterStore {
+  private readonly allowManualCard: boolean;
+
   public constructor(
     private readonly connection: SqliteConnectionPort,
     private readonly createRecordId: () => string,
     private readonly createAuditEventId: () => string,
     private readonly nowIso: () => string,
-  ) {}
+    options: PaymentRecoveryCenterStoreOptions = {},
+  ) {
+    this.allowManualCard = options.allowManualCardParking === true;
+  }
 
   public parkExact(input: ParkPaymentRecoveryInput): Promise<PaymentRecoveryCenterRecord> {
     const scope = normalizeScope(input);
@@ -94,7 +108,7 @@ export class SqlitePaymentRecoveryCenterStore {
         const actionAlreadyBound = existing.matched_action_id !== null;
         if (integer(existing.is_parked, "recovery parked state") === 1) {
           if (!actionAlreadyBound) throw new Error("PAYMENT_RECOVERY_PARK_IDENTITY_CONFLICT");
-          return requireRecord(transaction, scope, recordId);
+          return requireRecord(transaction, scope, recordId, this.allowManualCard);
         }
         if (!actionAlreadyBound) {
           await transaction.run(
@@ -117,7 +131,7 @@ export class SqlitePaymentRecoveryCenterStore {
           payload: { action: "payment-recovery-reparked", ...auditActorPayload(actor) },
           scope,
         });
-        return requireRecord(transaction, scope, recordId);
+        return requireRecord(transaction, scope, recordId, this.allowManualCard);
       }
       const truth = await transaction.getFirst<{
         order_state: unknown; store_code: unknown; device_code: unknown;
@@ -135,7 +149,7 @@ export class SqlitePaymentRecoveryCenterStore {
           text(truth.device_code, "recovery device code") !== scope.deviceCode ||
           text(truth.attempt_order_guid, "recovery attempt order guid") !== orderGuid ||
           text(truth.operation, "recovery operation") !== "purchase" ||
-          !isCardProvider(truth.provider) ||
+          !isCardProvider(truth.provider, this.allowManualCard) ||
           !isParkableAttemptState(truth.attempt_state) ||
           !isUnfinishedOrderState(truth.order_state) ||
           integer(truth.amount_cents, "recovery amount") <= 0) {
@@ -171,7 +185,7 @@ export class SqlitePaymentRecoveryCenterStore {
         },
         scope,
       });
-      return requireRecord(transaction, scope, recordId);
+      return requireRecord(transaction, scope, recordId, this.allowManualCard);
     });
   }
 
@@ -180,7 +194,7 @@ export class SqlitePaymentRecoveryCenterStore {
     return this.connection.withExclusiveTransaction(async (transaction) => {
       const rows = await transaction.getAll<CaseRow>(caseSelectSql(""), [scope.storeCode, scope.deviceCode]);
       const records: PaymentRecoveryCenterRecord[] = [];
-      for (const row of rows) records.push(await projectRecord(transaction, row));
+      for (const row of rows) records.push(await projectRecord(transaction, row, this.allowManualCard));
       return Object.freeze(records);
     });
   }
@@ -188,6 +202,8 @@ export class SqlitePaymentRecoveryCenterStore {
   /** 当前支付页可移交的最新卡 attempt；包含明确 Declined/Cancelled。 */
   public async findCurrentCandidate(scopeInput: PaymentRecoveryCenterScope): Promise<Readonly<{ orderGuid: string; attemptId: string; checkoutIntentId: string }> | null> {
     const scope = normalizeScope(scopeInput);
+    // 刷卡通道白名单与 isCardProvider / cardProvider 同源（开关打开时才含 manual-card）。
+    const providers = cardProviderSqlList(this.allowManualCard);
     const rows = await this.connection.getAll<{ order_guid: unknown; attempt_id: unknown; draft_id: unknown }>(
       `SELECT o.order_guid, p.attempt_id, d.draft_id
        FROM local_orders o
@@ -196,7 +212,7 @@ export class SqlitePaymentRecoveryCenterStore {
          SELECT selected.attempt_id FROM payment_attempts selected
          WHERE selected.order_guid = o.order_guid
            AND selected.operation = 'purchase'
-           AND selected.provider IN ('square', 'linkly-cloud', 'zeller')
+           AND selected.provider IN (${providers})
            AND selected.state IN ('Created', 'Submitted', 'Pending', 'Unknown', 'Approved', 'Declined', 'Cancelled')
            AND NOT EXISTS (
              SELECT 1 FROM payment_recovery_cases selected_case
@@ -209,7 +225,7 @@ export class SqlitePaymentRecoveryCenterStore {
        )
        WHERE o.store_code = ? AND o.device_code = ?
          AND o.state IN ('Draft', 'Completing')
-         AND p.operation = 'purchase' AND p.provider IN ('square', 'linkly-cloud', 'zeller')
+         AND p.operation = 'purchase' AND p.provider IN (${providers})
          AND p.state IN ('Created', 'Submitted', 'Pending', 'Unknown', 'Approved', 'Declined', 'Cancelled')
          AND NOT EXISTS (SELECT 1 FROM payment_recovery_cases c WHERE c.attempt_id = p.attempt_id AND c.is_parked = 1)
        ORDER BY o.local_sequence DESC LIMIT 2`,
@@ -225,7 +241,7 @@ export class SqlitePaymentRecoveryCenterStore {
     const recordId = strictText(recordIdInput, "recovery record id", 128);
     return this.connection.withExclusiveTransaction(async (transaction) => {
       const row = await transaction.getFirst<CaseRow>(caseSelectSql("AND c.record_id = ?"), [scope.storeCode, scope.deviceCode, recordId]);
-      return row ? projectRecord(transaction, row) : null;
+      return row ? projectRecord(transaction, row, this.allowManualCard) : null;
     });
   }
 
@@ -237,7 +253,7 @@ export class SqlitePaymentRecoveryCenterStore {
     const scope = normalizeScope(scopeInput);
     const recordId = strictText(recordIdInput, "recovery record id", 128);
     return this.connection.withExclusiveTransaction(async (transaction) => {
-      const record = await requireRecord(transaction, scope, recordId);
+      const record = await requireRecord(transaction, scope, recordId, this.allowManualCard);
       const row = await transaction.getFirst<{
         action_id: unknown; authorization_id: unknown; supervisor_actor_json: unknown;
         tender_guid: unknown;
@@ -269,7 +285,7 @@ export class SqlitePaymentRecoveryCenterStore {
     const scope = normalizeScope(scopeInput);
     const recordId = strictText(recordIdInput, "recovery record id", 128);
     return this.connection.withExclusiveTransaction(async (transaction) => {
-      const current = await requireRecord(transaction, scope, recordId);
+      const current = await requireRecord(transaction, scope, recordId, this.allowManualCard);
       if (current.status === "review-required") {
         throw new Error("PAYMENT_RECOVERY_REVIEW_REQUIRED");
       }
@@ -285,7 +301,7 @@ export class SqlitePaymentRecoveryCenterStore {
       ))?.is_parked, "recovery parked state") !== 0) {
         throw new Error("PAYMENT_RECOVERY_RESUME_CAS_FAILED");
       }
-      return requireRecord(transaction, scope, recordId);
+      return requireRecord(transaction, scope, recordId, this.allowManualCard);
     });
   }
 
@@ -301,7 +317,9 @@ export class SqlitePaymentRecoveryCenterStore {
       128,
     );
     return this.connection.withExclusiveTransaction(async (transaction) => {
-      const current = await requireRecord(transaction, scope, recordId);
+      const current = await requireRecord(transaction, scope, recordId, this.allowManualCard);
+      // 手动刷卡没有支付方可对账（reconciliations 的 provider CHECK 也不含 manual-card）。
+      if (current.provider === "manual-card") throw new Error("PAYMENT_RECOVERY_MANUAL_CARD_FINDING_UNSUPPORTED");
       if (!current.isParked || !["Submitted", "Pending", "Unknown"].includes(current.attemptState)) {
         throw new Error("PAYMENT_RECOVERY_RECONCILIATION_NOT_UNRESOLVED");
       }
@@ -348,7 +366,10 @@ export class SqlitePaymentRecoveryCenterStore {
       ? null
       : strictText(input.reconciliationId, "payment reconciliation id", 128);
     return this.connection.withExclusiveTransaction(async (transaction) => {
-      const current = await requireRecord(transaction, scope, recordId);
+      const current = await requireRecord(transaction, scope, recordId, this.allowManualCard);
+      // 手动刷卡没有可查询的支付方，M59 的对账 CHECK 也不含 manual-card：任何人工结论（含「已付款」）一律拒绝，
+      // 该类记录只能走「本地重放」补记原已确认的刷卡 tender。
+      if (current.provider === "manual-card") throw new Error("PAYMENT_RECOVERY_MANUAL_CARD_FINDING_UNSUPPORTED");
       if (!current.isParked) throw new Error("PAYMENT_RECOVERY_MANUAL_REQUIRES_PARKED_CASE");
       const amount: number | null = finding === "paid"
         ? positiveInteger(input.verifiedAmountCents, "manual verified amount")
@@ -386,7 +407,7 @@ export class SqlitePaymentRecoveryCenterStore {
         if (text(prior.request_signature, "manual recovery signature") !== signature) {
           throw new Error("PAYMENT_RECOVERY_ACTION_CONFLICT");
         }
-        return { record: await requireRecord(transaction, scope, recordId), actionId, authorizationId, replayed: true };
+        return { record: await requireRecord(transaction, scope, recordId, this.allowManualCard), actionId, authorizationId, replayed: true };
       }
       if (finding === "paid") {
         if (!reconciliationId) throw new Error("PAYMENT_RECOVERY_RECONCILIATION_REQUIRED");
@@ -475,7 +496,7 @@ export class SqlitePaymentRecoveryCenterStore {
         payload: { action: "payment-recovery-manual-finding", finding, authorizationId, ...auditActorPayload(supervisor) },
         scope,
       });
-      return { record: await requireRecord(transaction, scope, recordId), actionId, authorizationId, replayed: false };
+      return { record: await requireRecord(transaction, scope, recordId, this.allowManualCard), actionId, authorizationId, replayed: false };
     });
   }
 }
@@ -494,13 +515,13 @@ function caseSelectSql(extra: string): string {
    ORDER BY c.updated_at_iso DESC, c.record_id`;
 }
 
-async function requireRecord(transaction: SqliteConnectionPort, scope: PaymentRecoveryCenterScope, recordId: string): Promise<PaymentRecoveryCenterRecord> {
+async function requireRecord(transaction: SqliteConnectionPort, scope: PaymentRecoveryCenterScope, recordId: string, allowManualCard: boolean): Promise<PaymentRecoveryCenterRecord> {
   const row = await transaction.getFirst<CaseRow>(caseSelectSql("AND c.record_id = ?"), [scope.storeCode, scope.deviceCode, recordId]);
   if (!row) throw new Error("PAYMENT_RECOVERY_RECORD_NOT_FOUND");
-  return projectRecord(transaction, row);
+  return projectRecord(transaction, row, allowManualCard);
 }
 
-async function projectRecord(transaction: SqliteConnectionPort, row: CaseRow): Promise<PaymentRecoveryCenterRecord> {
+async function projectRecord(transaction: SqliteConnectionPort, row: CaseRow, allowManualCard: boolean): Promise<PaymentRecoveryCenterRecord> {
   const recordId = text(row.record_id, "recovery record id");
   const attemptState = paymentState(row.attempt_state);
   const caseState = text(row.case_state, "recovery case state");
@@ -528,7 +549,7 @@ async function projectRecord(transaction: SqliteConnectionPort, row: CaseRow): P
     terminalName: null,
     occurredAtIso: canonicalIso(text(row.opened_at_iso, "recovery opened time"), "recovery opened time"),
     amountCents: positiveInteger(row.amount_cents, "recovery amount"),
-    provider: cardProvider(row.provider),
+    provider: cardProvider(row.provider, allowManualCard),
     attemptState,
     orderState,
     isParked: integer(row.is_parked, "recovery parked state") === 1,
@@ -600,8 +621,18 @@ function sameActor(left: AuditActorSnapshot, right: AuditActorSnapshot): boolean
 }
 // 中文注释：这两个函数和上面候选查询的 SQL 必须认同一组刷卡通道。只放宽其中一处会更糟：
 // 例如库里有一条 zeller 案件而 cardProvider 不认它，整个恢复中心列表都会打不开。
-function isCardProvider(value: unknown): boolean { return value === "square" || value === "linkly-cloud" || value === "zeller"; }
-function cardProvider(value: unknown): "square" | "linkly-cloud" | "zeller" { if (value === "square" || value === "linkly-cloud" || value === "zeller") return value; return invalid("PAYMENT_RECOVERY_PROVIDER_INVALID"); }
+// 手动刷卡 (manual-card) 仅在 allowManualCard 打开时才算恢复中心认识的通道；默认关闭，行为与加开关前完全一致。
+function isCardProvider(value: unknown, allowManualCard: boolean): boolean {
+  return value === "square" || value === "linkly-cloud" || value === "zeller" || (allowManualCard && value === "manual-card");
+}
+function cardProvider(value: unknown, allowManualCard: boolean): PaymentRecoveryCenterRecord["provider"] {
+  if (value === "square" || value === "linkly-cloud" || value === "zeller") return value;
+  if (allowManualCard && value === "manual-card") return value;
+  return invalid("PAYMENT_RECOVERY_PROVIDER_INVALID");
+}
+function cardProviderSqlList(allowManualCard: boolean): string {
+  return allowManualCard ? "'square', 'linkly-cloud', 'zeller', 'manual-card'" : "'square', 'linkly-cloud', 'zeller'";
+}
 function isParkableAttemptState(value: unknown): boolean { return ["Created", "Submitted", "Pending", "Unknown", "Approved", "Declined", "Cancelled"].includes(String(value)); }
 function isUnfinishedOrderState(value: unknown): boolean { return value === "Draft" || value === "Completing"; }
 function manualFinding(value: unknown): "paid" | "unpaid" | "uncertain" { if (value === "paid" || value === "unpaid" || value === "uncertain") return value; return invalid("MANUAL_PAYMENT_FINDING_INVALID"); }

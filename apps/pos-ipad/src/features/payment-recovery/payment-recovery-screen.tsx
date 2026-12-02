@@ -25,6 +25,18 @@ import {
   normalizeVerificationNote,
   type ManualVerificationDraft,
 } from "./payment-recovery-presenter";
+import {
+  ParkedInstallmentsPanel,
+  type ParkedInstallmentsPanelProps,
+} from "./parked-installments-panel";
+import {
+  isPendingPaymentRecoveryStatus,
+  isResolvedPaymentRecoveryStatus,
+} from "./recovery-pending-status";
+import {
+  UnfinishedReturnsPanel,
+  type UnfinishedReturnsPanelProps,
+} from "./unfinished-returns-panel";
 import type {
   ManualPaymentFinding,
   PaymentRecoveryCenterService,
@@ -58,11 +70,17 @@ const COMPACT_BREAKPOINT = 900;
 export type PaymentRecoveryScreenProps = Readonly<{
   service: PaymentRecoveryCenterService;
   onBack?(): void;
+  /** 「分期」分组：被移交到恢复中心的分期动作及其恢复入口；缺省时不显示该分组。 */
+  parkedInstallments?: Pick<ParkedInstallmentsPanelProps, "service" | "onRecovered">;
+  /** 「退货」分组：本机未结退货；点「处理退货」深链到退货页（恢复 / 结案仍在退货页完成）。缺省时不显示该分组。 */
+  unfinishedReturns?: Pick<UnfinishedReturnsPanelProps, "service" | "onOpen">;
 }>;
 
 export function PaymentRecoveryScreen({
   service,
   onBack,
+  parkedInstallments,
+  unfinishedReturns,
 }: PaymentRecoveryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(service.subscribe, service.getState, service.getState);
@@ -179,6 +197,22 @@ export function PaymentRecoveryScreen({
             onResolve={(attemptId, note) => service.acknowledgeRefundSettlementFailure({ attemptId, note })}
             settlements={state.refundSettlements}
           />
+          {parkedInstallments ? (
+            <ParkedInstallmentsPanel
+              disabled={busy}
+              locale={locale}
+              onRecovered={parkedInstallments.onRecovered}
+              service={parkedInstallments.service}
+            />
+          ) : null}
+          {unfinishedReturns ? (
+            <UnfinishedReturnsPanel
+              disabled={busy}
+              locale={locale}
+              onOpen={unfinishedReturns.onOpen}
+              service={unfinishedReturns.service}
+            />
+          ) : null}
           <Text style={styles.sectionLabel}>{t("list.title")}</Text>
           <ScrollView
             contentContainerStyle={styles.recordList}
@@ -334,6 +368,12 @@ function RecoveryDetails({
         </View>
       </View>
 
+      {/* 手动刷卡：顾客可能已在独立刷卡机上被扣款但本机没有订单，强提示先核对刷卡机小票。 */}
+      {record.manualCard ? (
+        <Text accessibilityRole="alert" style={styles.mismatchWarning} testID="payment-recovery-manual-card-notice">
+          {t("manualCard.notice")}
+        </Text>
+      ) : null}
       {record.terminalAmountMismatchCents ? (
         <Text accessibilityRole="alert" style={styles.mismatchWarning} testID="payment-recovery-mismatch-warning">
           {t("mismatch.warning", {
@@ -396,20 +436,22 @@ function RecoveryActions({
   const t = (key: PaymentRecoveryCopyKey) => paymentRecoveryText(locale, key);
   const resolved = isResolved(record.status);
   const canResume = record.status === "manual-unpaid" || record.status === "payment-failed";
+  // 手动刷卡没有支付方可查：主按钮是「补记原已确认的刷卡付款」（本地重放），且不开放人工核实入口。
+  const manualCard = record.manualCard === true;
   return (
     <View style={[styles.detailsActions, compact && styles.detailsActionsCompact]}>
       <PosButton
         disabled={action !== "idle"}
         fill={!compact}
         icon="credit-card-refresh-outline"
-        label={action === "recovering" ? t("action.recovering") : canResume ? t("action.resume") : t("action.recover")}
+        label={action === "recovering" ? t("action.recovering") : manualCard ? t("action.recordManualCard") : canResume ? t("action.resume") : t("action.recover")}
         numberOfLines={2}
         onPress={onRecover}
         size="large"
         testID="payment-recovery-recover-original"
         tone="primary"
       />
-      {!resolved && record.status !== "charged-order-incomplete" && record.status !== "review-required" && <PosButton
+      {!resolved && !manualCard && record.status !== "charged-order-incomplete" && record.status !== "review-required" && <PosButton
         disabled={action !== "idle"}
         icon="account-check-outline"
         label={t("action.manual")}
@@ -865,14 +907,13 @@ function statusHintKey(status: PaymentRecoveryStatus): PaymentRecoveryCopyKey {
   return `statusHint.${status}`;
 }
 
-function isResolved(status: PaymentRecoveryStatus): boolean {
-  return status === "manual-paid" || status === "manual-unpaid" || status === "provider-recovered";
-}
+// 归类规则与销售页「恢复中心」角标共用，见 recovery-pending-status.ts。
+const isResolved = isResolvedPaymentRecoveryStatus;
 
 function recordMatchesFilter(record: PaymentRecoveryRecord, filter: PaymentRecoveryFilter): boolean {
   if (filter === "failed") return record.status === "payment-failed";
   if (filter === "resolved") return isResolved(record.status);
-  return !isResolved(record.status) && record.status !== "payment-failed";
+  return isPendingPaymentRecoveryStatus(record.status);
 }
 
 function recordMatchesKeyword(record: PaymentRecoveryRecord, keyword: string): boolean {

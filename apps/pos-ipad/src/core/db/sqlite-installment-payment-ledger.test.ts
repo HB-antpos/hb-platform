@@ -13,6 +13,13 @@ import type { InstallmentProtectedProvenanceImport } from "../runtime/production
 import type { PersistedInstallmentAction } from "../runtime/production-installment-runtime";
 
 import { applyMigrations, POS_DATABASE_MIGRATIONS } from "./migrations";
+
+/**
+ * 这些「升级到 M43 / M55 / M57」用例会在旧 schema 上通过当前 SqliteInstallmentActionStore 造数据，
+ * 而 store 的阻断查询带 parked 条件（M62）。生产上迁移总是整套跑完才用 store；
+ * 这里只把与升级目标无关的 M62（仅改 installment_actions / installment_lifecycle_actions）提前一并应用。
+ */
+const PARKING_MIGRATION_VERSION = 62;
 import { PosDatabase } from "./pos-database";
 import { SqliteInstallmentActionStore } from "./sqlite-installment-action-store";
 import { SqliteInstallmentPaymentPersistenceFacade } from "./sqlite-installment-payment-persistence";
@@ -536,7 +543,7 @@ test("旧 Linkly Pending 仅由精确 server session 冻结环境，之后仍恢
 test("M43 升级后的旧 Linkly session 仍可窄查并 CAS 冻结环境", async () => {
   await withDatabase(async (connection) => {
     const encryptor = new RecordingEncryptor();
-    await applyMigrations(connection, () => NOW, POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 43));
+    await applyMigrations(connection, () => NOW, POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 43 || migration.version === PARKING_MIGRATION_VERSION));
     const actions = new SqliteInstallmentActionStore(connection, encryptor, () => NOW);
     await actions.createIfNone(createAction());
     await actions.transition({ actionId: ACTION_ID, expectedState: "Created", nextState: "ProviderPending", terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE } });
@@ -976,7 +983,7 @@ const INSERT_EVIDENCE_SQL = `INSERT INTO installment_original_tender_evidence (
 
 test("M55 升级：证据表重建保留历史行、索引、触发器与外键，并接受 Zeller / 手动刷卡原付款", async () => {
   await withDatabase(async (connection) => {
-    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54);
+    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM54);
     assert.equal(await schemaVersion(connection), 54);
     await seedPreM55RefundProvenance(connection);
@@ -1062,7 +1069,7 @@ test("M55 升级：证据表重建保留历史行、索引、触发器与外键�
 
 test("M55 中途失败整体回滚：不推进版本，历史证据与旧约束原样保留", async () => {
   await withDatabase(async (connection) => {
-    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54);
+    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM54);
     await seedPreM55RefundProvenance(connection);
     const evidenceBefore = await readAll(connection, "SELECT * FROM installment_original_tender_evidence ORDER BY evidence_id");
@@ -1160,7 +1167,7 @@ function attemptInsertParams(
 
 test("M57 升级：尝试表重建保留历史行（含 Approved 材料与券受保护状态）、索引、触发器与外键，并接受 Zeller / 手动刷卡尝试", async () => {
   await withDatabase(async (connection) => {
-    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56);
+    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM56);
     assert.equal(await schemaVersion(connection), 56);
     await seedPreM57Attempts(connection);
@@ -1243,7 +1250,7 @@ test("M57 升级：尝试表重建保留历史行（含 Approved 材料与券受
 
 test("M57 中途失败整体回滚：不推进版本，历史尝试与旧约束原样保留", async () => {
   await withDatabase(async (connection) => {
-    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56);
+    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM56);
     await seedPreM57Attempts(connection);
     const attemptsBefore = await readAll(connection, "SELECT * FROM installment_provider_attempts ORDER BY attempt_id");
@@ -2238,16 +2245,22 @@ class RecordingEncryptor implements SensitivePayloadEncryptor {
   }
 }
 
+/**
+ * 已应用的「连续」最高版本号。升级用例为了让当前 store 能在旧 schema 上造数据，会把与升级目标无关的 M62
+ * 提前应用（见 PARKING_MIGRATION_VERSION）；这种乱序记录不能算作 schema 已升到 62，所以遇到缺口就停。
+ */
 async function schemaVersion(
   connection: SqliteConnectionPort,
 ): Promise<number> {
-  return Number(
-    (
-      await connection.getFirst<{ version: unknown }>(
-        "SELECT MAX(version) AS version FROM schema_migrations",
-      )
-    )?.version,
+  const rows = await connection.getAll<{ version: unknown }>(
+    "SELECT version FROM schema_migrations ORDER BY version",
   );
+  let contiguous = 0;
+  for (const row of rows) {
+    if (Number(row.version) !== contiguous + 1) break;
+    contiguous += 1;
+  }
+  return contiguous;
 }
 
 async function scalar(

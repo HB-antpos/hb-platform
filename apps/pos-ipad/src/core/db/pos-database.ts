@@ -337,6 +337,9 @@ export class PosDatabase implements DatabasePort {
       createAuditEventId,
       createAuditEventId,
       this.nowIso,
+      // 大屏收银：手动刷卡（独立刷卡机、本机只登记确认）也可移交恢复中心，避免它把销售页反复拉回付款页。
+      // 手持端的 pos-database 不传该开关，仍保持原行为。
+      { allowManualCardParking: true },
     );
   }
 
