@@ -2873,11 +2873,12 @@ public sealed class TransactionHistoryViewModelTests
             CreateSession(deviceCode: "POS-04"),
             installmentOrderService: installmentService)
         {
-            DateFrom = new DateTime(2026, 8, 25),
-            DateTo = new DateTime(2026, 8, 25),
             SearchText = " ITEM-TARGET "
         };
         viewModel.IsInstallmentSourceSelected = true;
+        // 切到 Lay-by 会套用默认的「最近 60 天 + 全部收银机」，要测手选的筛选必须在切换之后再设。
+        viewModel.DateFrom = new DateTime(2026, 8, 25);
+        viewModel.DateTo = new DateTime(2026, 8, 25);
         viewModel.SelectedTerminalOption = viewModel.TerminalOptions.Single(option => option.DeviceCode == "POS-04");
 
         await viewModel.LoadAsync();
@@ -2888,6 +2889,74 @@ public sealed class TransactionHistoryViewModelTests
         Assert.Equal(new DateTime(2026, 8, 25), installmentService.LastHistoryQuery.UpdatedFrom?.Date);
         Assert.Equal(new DateTime(2026, 8, 25), installmentService.LastHistoryQuery.UpdatedTo?.Date);
         Assert.Equal(100, installmentService.LastHistoryQuery.Take);
+    }
+
+    [Fact]
+    public void Selecting_online_defaults_to_all_terminals_and_keeps_current_terminal_for_local()
+    {
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"));
+        Assert.Equal("POS-04", viewModel.SelectedTerminalOption?.DeviceCode);
+
+        viewModel.IsOnlineSourceSelected = true;
+
+        Assert.Null(viewModel.SelectedTerminalOption?.DeviceCode);
+        Assert.Equal("All Terminals", viewModel.TerminalFilterText);
+    }
+
+    [Fact]
+    public async Task Selecting_installments_defaults_to_all_terminals_and_last_60_days()
+    {
+        var today = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+        var installmentService = new CapturingInstallmentOrderService();
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"),
+            installmentOrderService: installmentService,
+            timeProvider: new FixedUtcTimeProvider(today));
+        viewModel.ResetDateRangeToToday();
+
+        viewModel.IsInstallmentSourceSelected = true;
+
+        Assert.Null(viewModel.SelectedTerminalOption?.DeviceCode);
+        // 最近 60 天含今天：今天往前推 59 天。
+        Assert.Equal(new DateTime(2026, 10, 4), viewModel.DateFrom);
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateTo);
+
+        await viewModel.LoadAsync();
+
+        Assert.Null(installmentService.LastHistoryQuery!.DeviceCode);
+        Assert.Equal(new DateTime(2026, 10, 4), installmentService.LastHistoryQuery.UpdatedFrom?.Date);
+        Assert.Equal(new DateTime(2026, 12, 2), installmentService.LastHistoryQuery.UpdatedTo?.Date);
+    }
+
+    [Fact]
+    public void Installment_date_range_is_capped_at_60_days_and_other_sources_return_to_today()
+    {
+        var today = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"),
+            installmentOrderService: new CapturingInstallmentOrderService(),
+            timeProvider: new FixedUtcTimeProvider(today));
+        viewModel.ResetDateRangeToToday();
+        viewModel.IsInstallmentSourceSelected = true;
+
+        // 60 天内（10-04～12-02）合法；开始日期再往前就把结束日期收拢到「开始 + 59 天」。
+        viewModel.DateFrom = new DateTime(2026, 9, 1);
+        Assert.Equal(new DateTime(2026, 10, 30), viewModel.DateTo);
+
+        // 回到本地页签：跨度超过 1 个日历月，回到当天，不会带着 60 天去查订单。
+        viewModel.IsLocalSourceSelected = true;
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateFrom);
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateTo);
     }
 
     [Fact]
