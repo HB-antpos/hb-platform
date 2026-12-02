@@ -4,7 +4,7 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Text,
@@ -20,7 +20,10 @@ import {
   type ReturnPresenter,
   ReturnScreen,
 } from "@/features/returns";
-import { useRouteBleScan } from "@/ui/scanner/scanner-route-bridge";
+import {
+  RouteHidScannerCapture,
+  useRouteBleScan,
+} from "@/ui/scanner/scanner-route-bridge";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosRouteLoadingScreen } from "@/ui/screens/pos-route-loading-screen";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
@@ -58,12 +61,37 @@ export default function ReturnsRoute() {
     binding.cashier === activeCashier
       ? binding.presenter
       : null;
-  // BLE 扫码枪：有小票退货扫小票条码（订单 GUID 末 8 位短码）查单，无小票退货扫商品码加行；
-  // 键盘模式扫码枪仍直接打进输入框。提交中、结果页等阶段不处理。
-  useRouteBleScan({
-    path: "/returns",
-    enabled: presenter !== null,
-    onScan: (value) => {
+  // 退货页上是否有可见输入框（小票号 / 商品码 / OPENITEM / 主管处理说明）正拿着焦点（有光标）。
+  const [manualInputActive, setManualInputActive] = useState(false);
+  const hidRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHidRestoreTimer = useCallback(() => {
+    if (hidRestoreTimer.current !== null) {
+      clearTimeout(hidRestoreTimer.current);
+      hidRestoreTimer.current = null;
+    }
+  }, []);
+  const handleManualInputFocusChange = useCallback(
+    (focused: boolean) => {
+      clearHidRestoreTimer();
+      if (focused) {
+        setManualInputActive(true);
+        return;
+      }
+      // 输入框交接会先 blur 再 focus；下一轮事件循环才恢复 HID 捕获，避免隐藏输入抢走刚交接的焦点。
+      hidRestoreTimer.current = setTimeout(() => {
+        hidRestoreTimer.current = null;
+        setManualInputActive(false);
+      }, 0);
+    },
+    [clearHidRestoreTimer],
+  );
+  useEffect(() => clearHidRestoreTimer, [clearHidRestoreTimer]);
+  // 扫码枪（HID 键盘模式 / BLE 数据模式 / 安卓原生按键拦截）收到的整码统一从这里进入退货流程：
+  // 有小票退货扫小票条码（订单 GUID 末 8 位短码）查单，无小票退货扫商品码加行。
+  // 提交中、结果页、主管处理等阶段不处理，避免打断正在进行的退款。
+  // 用 useCallback 固定引用：RouteHidScannerCapture 的订阅 effect 依赖它，每次渲染换引用会反复释放 / 重申请租约。
+  const handleScan = useCallback(
+    (value: string): void => {
       if (!presenter) return;
       const state = presenter.getState();
       if (state.busy) return;
@@ -71,6 +99,15 @@ export default function ReturnsRoute() {
       if (state.mode === "receipt") void presenter.loadReceipt(value);
       else void presenter.addNoReceiptProduct(value);
     },
+    [presenter],
+  );
+  // 可见输入框有焦点时，键盘模式的枪照旧往输入框打字（回车走输入框自己的提交），隐藏 HID 输入框让位；
+  // 但 BLE 数据模式的码只投递给持有 product 场景租约的页面，所以让位期间单独持有租约、只收 BLE 来源的码。
+  // 与下面 RouteHidScannerCapture 的启用条件互斥：两边同时持有 product 租约会让同一个 BLE 码处理两次。
+  useRouteBleScan({
+    path: "/returns",
+    enabled: presenter !== null && manualInputActive,
+    onScan: handleScan,
   });
 
   useEffect(() => {
@@ -162,11 +199,21 @@ export default function ReturnsRoute() {
   }
 
   return (
-    <ReturnScreen
-      {...(initialReceiptQuery ? { initialReceiptQuery } : {})}
-      onBack={() => dismissTo("/sales" as Href)}
-      presenter={presenter}
-    />
+    <>
+      {/* 全局捕获 HID 扫码枪：不要求光标在输入框内。可见输入框聚焦时让位（见 useRouteBleScan 处的说明）。 */}
+      <RouteHidScannerCapture
+        context="product"
+        enabled={!manualInputActive}
+        onScan={handleScan}
+        path="/returns"
+      />
+      <ReturnScreen
+        {...(initialReceiptQuery ? { initialReceiptQuery } : {})}
+        onBack={() => dismissTo("/sales" as Href)}
+        onManualInputFocusChange={handleManualInputFocusChange}
+        presenter={presenter}
+      />
+    </>
   );
 }
 
