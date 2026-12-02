@@ -50,6 +50,7 @@ import {
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
+import { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
@@ -2177,6 +2178,51 @@ describe("SettingsScreen", () => {
       screen.getByTestId("settings-printer-clear-saved").props
         .accessibilityState.disabled,
     ).toBe(true);
+  });
+
+  it("外设页：组合根给了重复读码过滤设置才显示调节卡片，点「加长」立即保存", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const withoutSetting = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await withoutSetting.findByTestId("settings-pane-content-general");
+    await fireEvent.press(withoutSetting.getByTestId("settings-nav-peripherals"));
+    expect(withoutSetting.queryByTestId("settings-scan-repeat-window")).toBeNull();
+    await withoutSetting.unmount();
+
+    const saved: number[] = [];
+    const scanRepeatWindow = new ScanRepeatWindowSetting({
+      load: async () => null,
+      save: async (value) => {
+        saved.push(value);
+      },
+    });
+    const screen = await render(
+      <SettingsScreen
+        locale="zh"
+        presenter={presenter}
+        scanRepeatWindow={scanRepeatWindow}
+      />,
+    );
+    // 同一个 presenter 已停在外设页，重新渲染后直接就是外设页。
+    await fireEvent.press(await screen.findByTestId("settings-nav-peripherals"));
+    await screen.findByTestId("settings-pane-content-peripherals");
+    expect(screen.getByText("扫码枪重复读码过滤")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-scan-repeat-window-value").props.children,
+    ).toBe("600 毫秒");
+    const increase = screen.getByTestId("settings-scan-repeat-window-increase");
+    expect(increase.props.accessibilityLabel).toBe("加长过滤时间");
+    expect(
+      StyleSheet.flatten(increase.props.style).minHeight,
+    ).toBeGreaterThanOrEqual(SETTINGS_MIN_TOUCH_TARGET);
+    await fireEvent.press(increase);
+    await waitFor(() => expect(saved).toEqual([700]));
+    expect(
+      screen.getByTestId("settings-scan-repeat-window-value").props.children,
+    ).toBe("700 毫秒");
   });
 
   it("扫描框显示附近全部 BLE 设备、固定操作区并保留 printer001 双语推荐目标", async () => {

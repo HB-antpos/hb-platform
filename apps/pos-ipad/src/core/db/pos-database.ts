@@ -54,6 +54,7 @@ import { PosSettingsSyncRepository } from "./pos-settings-sync-repository";
 import { PosSettingsRepository } from "./pos-settings-repository";
 import { PaymentMethodSettingsRepository } from "@/features/settings/payment-method-settings";
 import { ReceiptCompletionSettlementRepository } from "./receipt-completion-settlement-repository";
+import { ScanRepeatWindowRepository } from "./scan-repeat-window-repository";
 import {
   SqliteAttendanceSecurityFacade,
   type AttendanceSecurityTerminalScope,
@@ -506,6 +507,11 @@ export class PosDatabase implements DatabasePort {
   /** BLE 扫码枪配置只经此窄 facade 读写 app_settings 的 ble_scanner_v1 固定键（不加迁移）。 */
   public bleScannerSettings(): BleScannerSettingsRepository {
     return new BleScannerSettingsRepository(this.connection, this.nowIso);
+  }
+
+  /** 扫码枪重复读码过滤窗口只经此窄 facade 读写 app_settings 的 scanner_repeat_window_ms_v1 固定键（不加迁移）。 */
+  public scanRepeatWindowSettings(): ScanRepeatWindowRepository {
+    return new ScanRepeatWindowRepository(this.connection, this.nowIso);
   }
 
   public paymentMethodSettings(): PaymentMethodSettingsRepository {
