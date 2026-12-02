@@ -221,6 +221,46 @@ test("enabled false 和 force-update 都阻止新交易且恢复永远开放", a
   }
 });
 
+test("重启决策带上具体拦截来源；未知来源让快照失效（失败关闭）", () => {
+  const idle = {
+    hasActiveCart: false,
+    hasUnresolvedPayment: false,
+    hasPendingDurableWrite: false,
+    hasRecoveryRequired: false,
+    hasCatalogRefreshInFlight: false,
+    hasSyncOrAuditInFlight: false,
+    hasFulfilmentInFlight: false,
+  };
+  assert.deepEqual(
+    decideAppUpdateRestart({
+      ...idle,
+      hasUnresolvedPayment: true,
+      blockingDetails: ["payment-linkly-ack", "return-recovery"],
+    }),
+    { canRestart: false, reason: "unresolved-payment", detail: "payment-linkly-ack" },
+  );
+  assert.deepEqual(
+    decideAppUpdateRestart({
+      ...idle,
+      hasRecoveryRequired: true,
+      blockingDetails: ["installment-ack", "return-check-failed"],
+    }),
+    { canRestart: false, reason: "recovery-required", detail: "return-check-failed" },
+  );
+  // 细项只作说明：没有布尔阻断时照常放行。
+  assert.deepEqual(
+    decideAppUpdateRestart({ ...idle, blockingDetails: [] }),
+    { canRestart: true, reason: null },
+  );
+  assert.deepEqual(
+    decideAppUpdateRestart({
+      ...idle,
+      blockingDetails: ["made-up"],
+    } as never),
+    { canRestart: false, reason: "invalid-safety-snapshot" },
+  );
+});
+
 test("重启决策由注入的风险快照控制，活动购物车、未决支付或耐久写入都不得重启", async () => {
   assert.deepEqual(
     decideAppUpdateRestart({

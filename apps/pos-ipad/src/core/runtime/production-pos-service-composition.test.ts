@@ -1374,8 +1374,11 @@ test("分期生产服务使用独立支付账本和第二套 provider 上下文�
 
   assert.equal(boundVoucherContext, true);
   assert.equal("createPresenter" in services.installments, true);
+  const blockedSnapshot = await services.appUpdateSafety.getSnapshot();
+  assert.equal(blockedSnapshot.hasUnresolvedPayment, true);
+  // 更新提示与中心日志据此写明「卡在分期付款」，而不是笼统的「先完成交易」。
   assert.equal(
-    (await services.appUpdateSafety.getSnapshot()).hasUnresolvedPayment,
+    blockedSnapshot.blockingDetails?.includes("installment-payment"),
     true,
   );
 

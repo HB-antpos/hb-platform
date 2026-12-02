@@ -1,3 +1,5 @@
+import type { AppUpdateRestartDecision } from "./app-update-coordinator";
+
 export const appUpdateEnglishCopy = {
   "eyebrow.optional": "NEW VERSION",
   "eyebrow.required": "HB POS UPDATE",
@@ -45,6 +47,31 @@ export const appUpdateEnglishCopy = {
     "In the settings page that just opened, allow HB POS to install unknown apps, then come back and tap Install.",
   "error.installFailed":
     "The installer failed verification. It was removed and will download again.",
+  "blocked.active-cart":
+    "The current sale still has items. Take payment or clear the cart, then update.",
+  "blocked.unresolved-payment": "A payment on this terminal is still unresolved.",
+  "blocked.pending-durable-write":
+    "Local data is still being saved. Try again in a few seconds.",
+  "blocked.recovery-required": "A return on this terminal still needs recovery.",
+  "blocked.fulfilment-in-flight":
+    "Printing or the cash drawer is still working. Try again shortly.",
+  "blocked.invalid-safety-snapshot":
+    "Could not confirm that this terminal is idle.",
+  "blockDetail.payment-draft-recovery": "Open Payment recovery to finish it.",
+  "blockDetail.payment-voucher-reversal":
+    "A voucher reversal is unfinished. Open the payment page to retry it.",
+  "blockDetail.payment-linkly-ack":
+    "A Linkly card payment is waiting for terminal confirmation. Keep the network on and try again shortly.",
+  "blockDetail.payment-check-failed": "Payment status could not be read.",
+  "blockDetail.installment-payment":
+    "An installment payment needs recovery. Open Installments to finish it.",
+  "blockDetail.installment-lifecycle":
+    "An installment action is unfinished. Open Installments to finish it.",
+  "blockDetail.installment-ack":
+    "An installment payment is waiting for provider confirmation. Keep the network on and try again shortly.",
+  "blockDetail.installment-check-failed": "Installment status could not be read.",
+  "blockDetail.return-recovery": "Open Returns to finish the recovery.",
+  "blockDetail.return-check-failed": "Return status could not be read.",
 } as const;
 
 export type AppUpdateCopyKey = keyof typeof appUpdateEnglishCopy;
@@ -92,6 +119,22 @@ export const appUpdateChineseCopy: Record<
   "error.installPermission":
     "请在刚打开的系统设置里允许 HB POS「安装未知应用」，返回后再点「安装」。",
   "error.installFailed": "安装包校验没有通过，已删除并会重新下载。",
+  "blocked.active-cart": "当前交易里还有商品，收完款或清空购物车后再更新。",
+  "blocked.unresolved-payment": "本机还有未结清的付款。",
+  "blocked.pending-durable-write": "本机数据还在保存，请稍等几秒再试。",
+  "blocked.recovery-required": "本机还有退货需要恢复。",
+  "blocked.fulfilment-in-flight": "小票打印或钱箱还在进行，请稍后再试。",
+  "blocked.invalid-safety-snapshot": "无法确认本机是否空闲。",
+  "blockDetail.payment-draft-recovery": "请打开「支付恢复中心」处理。",
+  "blockDetail.payment-voucher-reversal": "有礼券撤销没完成，请进入付款页重试撤销。",
+  "blockDetail.payment-linkly-ack": "有一笔 Linkly 刷卡在等终端确认，请保持联网稍后再试。",
+  "blockDetail.payment-check-failed": "读取付款状态失败。",
+  "blockDetail.installment-payment": "有分期付款待恢复，请打开「分期管理」处理。",
+  "blockDetail.installment-lifecycle": "有分期操作没完成，请打开「分期管理」处理。",
+  "blockDetail.installment-ack": "有分期付款在等支付方确认，请保持联网稍后再试。",
+  "blockDetail.installment-check-failed": "读取分期状态失败。",
+  "blockDetail.return-recovery": "请打开「退货」完成恢复。",
+  "blockDetail.return-check-failed": "读取退货状态失败。",
 };
 
 /**
@@ -128,4 +171,25 @@ export function resolveAppUpdateCopy(
       ? appUpdateAndroidChineseOverrides
       : appUpdateAndroidEnglishOverrides),
   });
+}
+
+/**
+ * 「立即重启 / 安装」被安全检查拦下时的具体说明：原因一句 + 去哪里处理一句 + 原因代码。
+ * 代码供门店截图报障时直接对上中心日志；拿不到具体原因时退回通用提示。
+ */
+export function describeRestartBlock(
+  copy: Readonly<Record<AppUpdateCopyKey, string>>,
+  decision: AppUpdateRestartDecision | null,
+): string {
+  if (!decision || decision.canRestart) return copy["error.notSafe"];
+  const reasonText = copy[`blocked.${decision.reason}` as AppUpdateCopyKey] as
+    | string
+    | undefined;
+  if (!reasonText) return copy["error.notSafe"];
+  const detail = decision.detail ?? null;
+  const detailText = detail
+    ? (copy[`blockDetail.${detail}` as AppUpdateCopyKey] as string | undefined) ?? ""
+    : "";
+  const code = detail ?? decision.reason;
+  return `${[reasonText, detailText].filter(Boolean).join(" ")} [${code}]`;
 }
