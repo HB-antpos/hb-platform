@@ -87,6 +87,7 @@ import {
 } from "../../features/operation-authorization";
 import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/payments/payment-attempt-service";
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
+import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
 import { VoucherHbposApi } from "../../features/payments/voucher";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
 import {
@@ -660,6 +661,8 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
   reportPaymentRecoveryFallback?:
     | ((fallback: PaymentCartDurableRecoveryFallback) => void)
     | undefined;
+  /** 付款流程被改报成错误码的原始异常诊断；缺省时静默。 */
+  reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
   clock: RuntimeClock;
   systemUptimeMilliseconds?: (() => number) | undefined;
   installmentPerformanceRecorder?: InstallmentPerformanceRecorder | undefined;
@@ -1911,6 +1914,7 @@ export function createProductionPosRuntimeServices(
     hasReturnRecoveryRequired: () =>
       returnRecoveryProbe.hasRecoveryRequired(),
     reportPaymentRecoveryFallback: input.reportPaymentRecoveryFallback,
+    reportPaymentDiagnostic: input.reportPaymentDiagnostic,
     drainFulfilment: postCommitWork,
     // Blocked 礼券撤券的人工作废必须走现有主管扫码授权，且强制第二人复核；
     // 主管身份只取自授权回调，绝不使用当前登录员工或 UI 勾选。
