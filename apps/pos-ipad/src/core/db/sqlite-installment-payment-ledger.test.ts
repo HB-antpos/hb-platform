@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 
@@ -1631,6 +1632,129 @@ test("PosDatabase 只通过 installmentPaymentPersistence 暴露六个冻结窄�
     ]);
     assert.equal(typeof facade.voucherContextForAttempt, "function");
     assert.equal("connection" in facade, false);
+  } finally {
+    await database.close();
+  }
+});
+
+test("受保护引用接线：分期 installmentPaymentPersistence 用生产形态裸 UUID 生成器也能保存券令牌，引用带 vpr_ 前缀", async () => {
+  // 回归（2026-12-02）：生产接线传裸 Crypto.randomUUID()，分期令牌存储要求 vpr_ 前缀，
+  // 旧实现 save 必抛 TypeError「Voucher protected reference is invalid.」。
+  const database = await PosDatabase.open({
+    databaseName: ":memory:",
+    driver: new SystemSqliteDriver(),
+    keyProvider: {
+      getOrCreateDatabaseKey: async () => "a".repeat(64),
+    },
+    nowIso: () => NOW,
+  });
+  try {
+    const encryptor = new RecordingEncryptor();
+    let generated = 0;
+    const bareUuid = () => {
+      generated += 1;
+      return randomUUID();
+    };
+    const facade = database.installmentPaymentPersistence(encryptor, bareUuid);
+    await facade.voucherIntents.stage(voucherIntent());
+    const actions = database.installmentActions(encryptor);
+    await actions.createIfNone(createVoucherAction());
+    await actions.transition({
+      actionId: ACTION_ID,
+      expectedState: "Created",
+      nextState: "ProviderPending",
+      terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE },
+    });
+    await facade.providerAttempts.bindPlanOrGet(voucherPlan());
+
+    const reference = await facade.voucherProtectedTokens.save(
+      voucherProtectedState({ phase: "purchase-prepared" }),
+    );
+    assert.match(reference, /^vpr_[0-9a-f-]{36}$/u);
+    assert.equal(generated, 1);
+    // 同一 attempt 再次保存复用已有引用，不再调用生成器。
+    assert.equal(
+      await facade.voucherProtectedTokens.save(
+        voucherProtectedState({ phase: "purchase-prepared" }),
+      ),
+      reference,
+    );
+    assert.equal(generated, 1);
+    // 往返解析：resolve 同样校验前缀，证明落库值满足存储自身的格式闸门。
+    assert.equal(
+      (await facade.voucherProtectedTokens.resolve(reference))?.voucherCode,
+      "PRIVATE-VOUCHER-CODE",
+    );
+  } finally {
+    await database.close();
+  }
+});
+
+test("受保护引用接线：契约锁定——分期令牌存储直接收到裸 UUID 生成器仍抛 TypeError（前缀要求必须靠接线包装满足）", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const encryptor = new RecordingEncryptor();
+    const intentVault = new SqliteInstallmentVoucherIntentVault(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await intentVault.stage(voucherIntent());
+    const actions = new SqliteInstallmentActionStore(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await actions.createIfNone(createVoucherAction());
+    await actions.transition({
+      actionId: ACTION_ID,
+      expectedState: "Created",
+      nextState: "ProviderPending",
+      terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE },
+    });
+    const providers = new SqliteInstallmentProviderAttemptStore(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await providers.bindPlanOrGet(voucherPlan());
+    // 全新 attempt、尚无令牌记录：生成器一定会被调用。
+    const tokens = new SqliteInstallmentVoucherProtectedTokenStore(
+      connection,
+      encryptor,
+      () => randomUUID(),
+      () => NOW,
+    );
+    await assert.rejects(
+      () => tokens.save(voucherProtectedState({ phase: "purchase-prepared" })),
+      (error: unknown) =>
+        error instanceof TypeError &&
+        /Voucher protected reference is invalid/u.test(error.message),
+    );
+  });
+});
+
+test("受保护引用接线：installmentRefundVoucherPrintMaterial 经工厂构造不抛（只读路径不调用引用生成器）", async () => {
+  // 该读材料对象只读已有令牌，生成器仅在写令牌时才会被调用，因此这里只能证明构造与只读查询不抛、
+  // 且不消耗生成器；前缀包装本身由 installmentPaymentPersistence 的写入用例覆盖。
+  const database = await PosDatabase.open({
+    databaseName: ":memory:",
+    driver: new SystemSqliteDriver(),
+    keyProvider: {
+      getOrCreateDatabaseKey: async () => "a".repeat(64),
+    },
+    nowIso: () => NOW,
+  });
+  try {
+    let generated = 0;
+    const material = database.installmentRefundVoucherPrintMaterial(
+      new RecordingEncryptor(),
+      () => {
+        generated += 1;
+        return randomUUID();
+      },
+    );
+    assert.ok(material);
+    assert.equal(generated, 0);
   } finally {
     await database.close();
   }
