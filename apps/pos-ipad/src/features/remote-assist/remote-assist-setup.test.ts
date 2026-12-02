@@ -244,14 +244,35 @@ test("wizard: runs one step, then continues on every return from a system page u
   assert.deepEqual(await wizard.resume(registered()), { kind: "idle" });
 });
 
-test("wizard: the same step after returning is re-read once, then reported as stalled instead of looping", async () => {
-  const { wizard, executed, waits, reloaded } = harness([registered()]);
+test("wizard: a step that is still not done is reported as stalled without re-running it, and stays armed", async () => {
+  const { wizard, executed, waits, reloaded } = harness([registered(), registered()]);
   await wizard.start(registered());
   assert.deepEqual(await wizard.resume(registered()), { kind: "stalled", step: "permissions" });
   assert.deepEqual(executed, ["permissions"], "must not run the same step twice");
   assert.deepEqual(waits, [1500]);
   assert.equal(reloaded.length, 1);
-  assert.equal(wizard.active, false);
+  assert.equal(wizard.active, true, "stays armed so a later manual completion is picked up");
+  // 再回来仍没办：继续只提示，仍不重复执行。
+  assert.deepEqual(await wizard.resume(registered()), { kind: "stalled", step: "permissions" });
+  assert.deepEqual(executed, ["permissions"]);
+});
+
+test("wizard: after a stall, completing the step by hand and coming back carries on by itself", async () => {
+  // 真机实测的情形：店员先返回看提示（没办成 → stalled），再去系统页面补做，回来后应自动续上。
+  const { wizard, executed } = harness([registered()]);
+  await wizard.start(registered());
+  assert.deepEqual(await wizard.resume(registered()), { kind: "stalled", step: "permissions" });
+  assert.deepEqual(await wizard.resume(registered({ canStartOnBoot: true })), { kind: "ran", step: "accessibility" });
+  assert.deepEqual(executed, ["permissions", "accessibility"]);
+  assert.equal(wizard.active, true);
+});
+
+test("wizard: pressing the button again after a stall runs the step again", async () => {
+  const { wizard, executed } = harness([registered()]);
+  await wizard.start(registered());
+  await wizard.resume(registered());
+  assert.deepEqual(await wizard.start(registered()), { kind: "ran", step: "permissions" });
+  assert.deepEqual(executed, ["permissions", "permissions"]);
 });
 
 test("wizard: the status a moment later shows the step did succeed, so it carries on", async () => {

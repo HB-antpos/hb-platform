@@ -118,7 +118,10 @@ export type RemoteAssistWizardOutcome =
   /** 刚执行了一步，等店员在系统页面里办完回来。 */
   | Readonly<{ kind: "ran"; step: RemoteAssistSetupStep }>
   | Readonly<{ kind: "done" }>
-  /** 同一步回来后状态没变化（取消了或没办完）：停下来，提示店员办完再点。 */
+  /**
+   * 同一步回来后状态没变化（取消了或还没办完）：只提示，**不重复执行**这一步，但向导保持待命——
+   * 店员晚点补做完再回到前台，状态有进展就自动续上下一步（真机实测：店员常先返回看提示、再去系统页面操作）。
+   */
   | Readonly<{ kind: "stalled"; step: RemoteAssistSetupStep }>
   | Readonly<{ kind: "blocked"; reason: RemoteAssistSetupBlockReason }>;
 
@@ -144,8 +147,10 @@ const DEFAULT_SETTLE_MS = 1500;
  * 一键设置的状态机，不依赖界面框架。
  *
  * 用法：点「一键设置」调用 start(快照) 执行第一步；之后每次店员从系统页面回到收银 App 都调用
- * resume(快照)，它会判断上一步有没有办成并自动执行下一步，直到全部就绪、被挡住或同一步没办成。
- * 「没办成」要等 settle 一下再下结论：授权页刚关闭时 RustDesk 那边的状态可能还差几十毫秒才更新。
+ * resume(快照)，它会判断上一步有没有办成并自动执行下一步，直到全部就绪或被挡住。
+ * 「没办成」要等 settle 一下再下结论：授权页刚关闭时 RustDesk 那边的状态可能还差几十毫秒才更新；
+ * 确认没办成时只回报 stalled、不重复执行同一步，也不停下——店员补做后再回来会自动续上。
+ * 只有全部就绪、被挡住、执行出错或再次点「一键设置」（start 重置）才会改变待命状态。
  */
 export class RemoteAssistSetupWizard {
   private running = false;
@@ -176,13 +181,12 @@ export class RemoteAssistSetupWizard {
   private async advance(snapshot: RemoteAssistSetupSnapshot): Promise<RemoteAssistWizardOutcome> {
     let plan = planRemoteAssistSetup(snapshot);
     if (plan.kind === "step" && plan.step === this.last) {
-      // 同一步：先等一下再读一次，确认真没办成才停。
+      // 同一步：先等一下再读一次，确认真没办成才下结论。
       await this.deps.wait(this.deps.settleMilliseconds ?? DEFAULT_SETTLE_MS);
       plan = planRemoteAssistSetup(await this.deps.reload());
       if (plan.kind === "step" && plan.step === this.last) {
-        const step = plan.step;
-        this.stop();
-        return { kind: "stalled", step };
+        // 确实没进展：不重复执行同一步（防死循环），也不停下——保持待命，等店员补做后回到前台。
+        return { kind: "stalled", step: plan.step };
       }
     }
     if (plan.kind === "done") {

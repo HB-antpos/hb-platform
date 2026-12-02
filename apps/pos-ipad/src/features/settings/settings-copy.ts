@@ -434,7 +434,7 @@ export const settingsEnglishCopy = {
   "device.currentBinding": "Current",
   "remoteAssist.title": "Remote assistance",
   "remoteAssist.hint":
-    "Installs the company RustDesk build, already set to the company server. Once everything below is ready, head office can connect from its address book. After a restart, open RustDesk, tap Start service and allow screen capture.",
+    "Installs the company RustDesk build, already set to the company server. Tap Set up automatically and follow the prompts; once everything below is ready, head office can connect from its address book. After a restart, choose “Entire screen” and tap Start when the screen capture dialog appears.",
   "remoteAssist.check.registration": "Registered with head office",
   "remoteAssist.check.screen": "Remote service running (screen capture allowed)",
   "remoteAssist.check.input": "Remote control (RustDesk Input accessibility)",
@@ -498,7 +498,7 @@ export const settingsEnglishCopy = {
   "remoteAssist.wizard.guide.permissions":
     "Tap Allow in the dialog, then switch on “Display over other apps” for RustDesk and come back.",
   "remoteAssist.wizard.guide.accessibility":
-    "Find “RustDesk Input” in the list, switch it on and confirm, then come back.",
+    "In Accessibility, find “RustDesk Input” (on Samsung tablets it is under “Installed apps”), switch it on and confirm, then come back.",
   "remoteAssist.wizard.guide.service": "In the screen capture dialog choose “Entire screen” and tap Start.",
   "remoteAssist.wizard.done": "Remote assistance is fully set up.",
   "remoteAssist.wizard.stalled":
@@ -1154,7 +1154,7 @@ export const settingsChineseCopy = {
   "device.currentBinding": "当前绑定",
   "remoteAssist.title": "远程协助",
   "remoteAssist.hint":
-    "安装公司版 RustDesk，已默认连公司服务器。下面各项就绪后，总部可以从公司地址簿直接远程连接。平板重启后，打开 RustDesk 点「启动服务」并允许屏幕录制。",
+    "安装公司版 RustDesk，已默认连公司服务器。点「一键设置」按提示办完，下面各项就绪后，总部可以从公司地址簿直接远程连接。平板重启后，在弹出的录屏对话框里选「整个屏幕」并点「开始」。",
   "remoteAssist.check.registration": "已登记到总部",
   "remoteAssist.check.screen": "远程服务运行中（已允许录屏）",
   "remoteAssist.check.input": "远程控制（RustDesk Input 无障碍）",
@@ -1212,7 +1212,8 @@ export const settingsChineseCopy = {
   "remoteAssist.wizard.guide.open-client": "RustDesk 已打开，直接回到 HB POS 即可，设置会自动继续。",
   "remoteAssist.wizard.guide.permissions":
     "在弹出的对话框点「允许」，再打开 RustDesk 的「显示在其他应用上层」开关，然后返回。",
-  "remoteAssist.wizard.guide.accessibility": "在列表里找到「RustDesk Input」，打开开关并确认，然后返回。",
+  "remoteAssist.wizard.guide.accessibility":
+    "在辅助功能里找到「RustDesk Input」（三星平板在「已安装的应用程序」里），打开开关并确认，然后返回。",
   "remoteAssist.wizard.guide.service": "在录屏对话框里选「整个屏幕」，点「开始」。",
   "remoteAssist.wizard.done": "远程协助已全部就绪。",
   "remoteAssist.wizard.stalled": "这一步还没完成，办完后再点「一键设置」。",
