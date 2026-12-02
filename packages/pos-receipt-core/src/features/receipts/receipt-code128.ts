@@ -4,7 +4,13 @@ export type ReceiptCode128Run = Readonly<{
 }>;
 
 export type ReceiptCode128Encoding = Readonly<{
-  /** ESC/POS Function B 的 ASCII 载荷，集合切换不是扫码结果的一部分。 */
+  /**
+   * ESC/POS `GS k 73`（Function B）的载荷，集合切换不是扫码结果的一部分。
+   * 集合 B 的字符就是 ASCII 字符；**集合 C（`{C` 之后）里每个字节是 0–99 的数值，代表两位数字**
+   * （"62" → 字节 0x3E），不是 ASCII 数字字符。若把 "62" 当成两个 ASCII 字符发出，
+   * 打印机会把 '6'(54)、'2'(50) 当成数值，扫出来变成 "5450"。每个字符的码点都 < 0x80，
+   * 经 UTF-8 / GB18030 编码后仍是原字节。
+   */
   payload: string;
   runs: readonly ReceiptCode128Run[];
   moduleCount: number;
@@ -73,7 +79,7 @@ export function receiptCode128(value: string): ReceiptCode128Encoding {
         const cTail = solve(index + 2, "C");
         candidates.push({
           codes: [CODE_C, Number(pair), ...cTail.codes],
-          tokens: ["{C", pair, ...cTail.tokens],
+          tokens: ["{C", setCPairToken(pair), ...cTail.tokens],
         });
       }
     } else {
@@ -82,7 +88,7 @@ export function receiptCode128(value: string): ReceiptCode128Encoding {
         const tail = solve(index + 2, "C");
         candidates.push({
           codes: [Number(pair), ...tail.codes],
-          tokens: [pair, ...tail.tokens],
+          tokens: [setCPairToken(pair), ...tail.tokens],
         });
       }
       const bTail = solve(index, "B");
@@ -154,6 +160,11 @@ export function receiptCode128ModuleWidth(
     if (requiredDots <= printableDots) return moduleWidth;
   }
   return null;
+}
+
+/** 集合 C 的数字对在 ESC/POS 载荷里是一个数值字节（0–99），不是两个 ASCII 数字。 */
+function setCPairToken(pair: string): string {
+  return String.fromCharCode(Number(pair));
 }
 
 function isDigitPair(value: string, index: number): boolean {
