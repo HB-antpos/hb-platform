@@ -73,6 +73,22 @@ private const val MIN_BLE_CHUNK_BYTES = 20
 private const val MAX_BLE_CHUNK_BYTES = 512
 /** 部分打印机不回 onMtuChanged：等这么久没回音就按默认 MTU 继续发现服务，不卡住连接。 */
 private const val BLE_MTU_WAIT_MS = 1_500L
+/**
+ * 无应答写入的「读屏障」：打印机只支持 WRITE_NO_RESPONSE 时，写命令没有 ACK，原先一律记 unknown
+ *（2026-12-02 Kotara 平板：钱箱明明弹开、每次仍报 Unknown）。写完最后一包再读一次打印机的 GAP 设备名：
+ * 同一条 ATT 通道上请求按序送达、按序处理，读回包回来就说明前面的写命令已被打印机的 BLE 协议栈收下，
+ * 与有应答写入（WRITE_TYPE_DEFAULT）的 GATT 确认同一层级——它只证明「送达」，不证明纸已打出或钱箱已弹开。
+ * 到时没回音按 unknown 收口并断开链路（避免一个悬空的读卡住后续 GATT 操作）。
+ */
+private const val BLE_READ_BARRIER_WAIT_MS = 1_500L
+/**
+ * GAP 服务（0x1800）与它必选的「设备名」特征（0x2A00）：蓝牙规范要求可读，所有合规 BLE 外设都有，
+ * 读它没有副作用、也不需要加密配对。故意不去读厂商私有特征——读受保护的特征会触发系统配对弹窗。
+ */
+private val GAP_SERVICE_UUID: UUID =
+  UUID.fromString("00001800-0000-1000-8000-00805F9B34FB")
+private val GAP_DEVICE_NAME_UUID: UUID =
+  UUID.fromString("00002A00-0000-1000-8000-00805F9B34FB")
 private const val ACL_DISCONNECT_SETTLE_MS = 250L
 private val SPP_UUID: UUID =
   UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -176,6 +192,11 @@ class HbPrinterModule : Module() {
   private var bluetoothGatt: BluetoothGatt? = null
   private var bleWriteCharacteristic: BluetoothGattCharacteristic? = null
   private var bleWriteType: Int? = null
+  /** 无应答写入发完后用来对账的可读特征（连接时选好）；null = 没有可读的 GAP 设备名，维持 unknown。 */
+  private var bleBarrierCharacteristic: BluetoothGattCharacteristic? = null
+  /** 读屏障进行中：只有此时 onCharacteristicRead 才算数，迟到的回包一律忽略。 */
+  private var bleReadBarrierPending = false
+  private var bleReadBarrierTimer: ScheduledFuture<*>? = null
   /** 当前连接协商出的每包字节数；每次新连接从 20 起步，onMtuChanged 成功后放大。 */
   private var bleChunkSize = MIN_BLE_CHUNK_BYTES
   /** MTU 协商与兜底定时器都会触发服务发现，只允许发起一次。 */
@@ -401,6 +422,7 @@ class HbPrinterModule : Module() {
         } else {
           BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         }
+        bleBarrierCharacteristic = findReadBarrierCharacteristic(gatt.services)
         connectedTransport = TransportKind.BLE
         connectedToken = connectingToken
         connectingToken = null
@@ -412,6 +434,27 @@ class HbPrinterModule : Module() {
         emitStatus("ready")
         promise?.resolve(statusPayload())
       }
+    }
+
+    /** Android 13+ 走带 value 的重载；读屏障只关心读成功与否，不看内容。 */
+    override fun onCharacteristicRead(
+      gatt: BluetoothGatt,
+      characteristic: BluetoothGattCharacteristic,
+      value: ByteArray,
+      status: Int,
+    ) {
+      handleReadBarrierResult(gatt, characteristic, status)
+    }
+
+    /** Android 12 及以下只会回调这个旧重载。 */
+    @Suppress("DEPRECATION")
+    @Deprecated("Android 12 及以下的旧回调")
+    override fun onCharacteristicRead(
+      gatt: BluetoothGatt,
+      characteristic: BluetoothGattCharacteristic,
+      status: Int,
+    ) {
+      handleReadBarrierResult(gatt, characteristic, status)
     }
 
     @Suppress("DEPRECATION")
@@ -1297,6 +1340,10 @@ class HbPrinterModule : Module() {
     bluetoothGatt = null
     bleWriteCharacteristic = null
     bleWriteType = null
+    bleBarrierCharacteristic = null
+    bleReadBarrierTimer?.cancel(false)
+    bleReadBarrierTimer = null
+    bleReadBarrierPending = false
     bleMtuWaitTimer?.cancel(false)
     bleMtuWaitTimer = null
     bleServiceDiscoveryRequested = false
@@ -1443,10 +1490,8 @@ class HbPrinterModule : Module() {
           message = "BLE 命令已收到 GATT 写入确认。",
         )
       } else {
-        finishPendingOperation(
-          state = "unknown",
-          message = "BLE 无响应写入已排队，但打印机没有返回确认。",
-        )
+        // 无应答写入没有 ACK：发读屏障对账，读成功才算送达，否则维持 unknown。
+        startBleReadBarrier(gatt)
       }
       return
     }
@@ -1459,6 +1504,82 @@ class HbPrinterModule : Module() {
         state = "unknown",
         message = "BLE 写入未被系统接受，无法确认结果。",
       )
+    }
+  }
+
+  /**
+   * 无应答写入发完最后一包后读一次 GAP 设备名当「屏障」：读回包回来 = 前面的写命令已按序送达打印机。
+   * 没有可读特征（旧固件罕见）、系统不接受读请求，一律维持 unknown，行为与加屏障之前完全一样。
+   * 只在状态线程调用；此刻最后一次写的 onCharacteristicWrite 已回调，GATT 队列是空的。
+   */
+  @SuppressLint("MissingPermission")
+  private fun startBleReadBarrier(gatt: BluetoothGatt) {
+    val operation = pendingOperation ?: return
+    val barrier = bleBarrierCharacteristic
+    if (barrier == null) {
+      finishPendingOperation(
+        state = "unknown",
+        message = "BLE 无响应写入已排队，但打印机没有返回确认，也没有可读特征可对账。",
+      )
+      return
+    }
+    bleReadBarrierPending = true
+    val accepted = runCatching { gatt.readCharacteristic(barrier) }.getOrDefault(false)
+    if (!accepted) {
+      finishPendingOperation(
+        state = "unknown",
+        message = "BLE 无响应写入已排队，读屏障未被系统接受，无法确认结果。",
+      )
+      return
+    }
+    val operationId = operation.id
+    bleReadBarrierTimer = scheduler.schedule(
+      {
+        postState {
+          // 只认「同一次操作、仍在等读屏障」的超时；回包已处理或操作已结束的迟到定时器直接丢弃。
+          if (pendingOperation?.id != operationId || !bleReadBarrierPending) return@postState
+          finishPendingOperation(
+            state = "unknown",
+            message = "BLE 读屏障超时，无法确认打印或开箱结果。",
+          )
+          // 悬空的读可能卡住后续 GATT 操作：断开当前链路，下次操作前由 JS 重新连接。
+          clearConnectedTransport()
+          connectionState = "disconnected"
+          emitStatus("read-barrier-timeout")
+        }
+      },
+      BLE_READ_BARRIER_WAIT_MS,
+      TimeUnit.MILLISECONDS,
+    )
+  }
+
+  /** 读屏障回包：成功 = 前面的无应答写入已送达（completed）；失败维持 unknown，但不断开链路。 */
+  private fun handleReadBarrierResult(
+    gatt: BluetoothGatt,
+    characteristic: BluetoothGattCharacteristic,
+    status: Int,
+  ) {
+    postState {
+      val operation = pendingOperation ?: return@postState
+      if (
+        !bleReadBarrierPending ||
+        bluetoothGatt !== gatt ||
+        bleBarrierCharacteristic?.uuid != characteristic.uuid ||
+        operation.transport != TransportKind.BLE
+      ) {
+        return@postState
+      }
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        finishPendingOperation(
+          state = "completed",
+          message = "BLE 无响应写入已发完，读屏障回包确认写入已按序送达打印机。",
+        )
+      } else {
+        finishPendingOperation(
+          state = "unknown",
+          message = "BLE 读屏障失败（GATT 状态 $status），无法确认打印或开箱结果。",
+        )
+      }
     }
   }
 
@@ -1593,6 +1714,9 @@ class HbPrinterModule : Module() {
     pendingOperation = null
     operation.timeout.cancel(false)
     pendingBleChunks.clear()
+    bleReadBarrierTimer?.cancel(false)
+    bleReadBarrierTimer = null
+    bleReadBarrierPending = false
     val result = resultPayload(operation.id, state, message)
     operation.promise.resolve(result)
     sendEvent(
@@ -1600,6 +1724,15 @@ class HbPrinterModule : Module() {
       result + mapOf("kind" to operation.kind.wireValue),
     )
   }
+
+  /** 只选 GAP 设备名作读屏障；没有就返回 null（见 GAP_DEVICE_NAME_UUID 的说明）。 */
+  private fun findReadBarrierCharacteristic(
+    services: List<BluetoothGattService>?,
+  ): BluetoothGattCharacteristic? =
+    services.orEmpty()
+      .firstOrNull { it.uuid == GAP_SERVICE_UUID }
+      ?.getCharacteristic(GAP_DEVICE_NAME_UUID)
+      ?.takeIf { it.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0 }
 
   private fun findWritableCharacteristic(
     services: List<BluetoothGattService>?,

@@ -537,3 +537,34 @@ test("Android BLE printer negotiates MTU, asks for a fast link and writes one ch
   // 无响应写入也不能连发：安卓同一时刻只允许一个未完成的 GATT 写。
   assert.doesNotMatch(source, /while \(pendingBleChunks\.isNotEmpty\(\)/);
 });
+
+test("Android BLE no-response printers confirm delivery with a GAP device-name read barrier", async () => {
+  const source = await read(
+    "modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterModule.kt",
+  );
+  // 只支持 WRITE_NO_RESPONSE 的打印机（Kotara 平板，2026-12-02）：钱箱弹开了仍报 Unknown。
+  // 写完最后一包后读一次 GAP 设备名（0x1800 / 0x2A00，规范要求可读），读成功才记 completed。
+  assert.match(source, /GAP_SERVICE_UUID[\s\S]{0,80}00001800-0000-1000-8000-00805F9B34FB/);
+  assert.match(source, /GAP_DEVICE_NAME_UUID[\s\S]{0,80}00002A00-0000-1000-8000-00805F9B34FB/);
+  assert.match(source, /bleBarrierCharacteristic = findReadBarrierCharacteristic\(gatt\.services\)/);
+  assert.match(source, /private fun startBleReadBarrier\(gatt: BluetoothGatt\)/);
+  assert.match(source, /gatt\.readCharacteristic\(barrier\)/);
+  // 安卓 13+ 回调带 value 的重载，12 及以下只回调旧重载：两个都要接，共用同一个处理函数。
+  assert.match(source, /value: ByteArray,\s*status: Int,\s*\) \{\s*handleReadBarrierResult\(gatt, characteristic, status\)/);
+  assert.match(source, /private fun handleReadBarrierResult\(/);
+  // 读成功才 completed；失败、没有可读特征、系统不接受读请求、超时都必须维持 unknown（不退化）。
+  assert.match(source, /BLE 无响应写入已发完，读屏障回包确认写入已按序送达打印机/);
+  assert.match(source, /没有可读特征可对账/);
+  assert.match(source, /读屏障未被系统接受/);
+  assert.match(source, /BLE 读屏障失败（GATT 状态 \$status）/);
+  // 超时要断开链路（悬空的读会卡住后续 GATT 操作），并且只认同一次操作的超时。
+  assert.match(source, /BLE_READ_BARRIER_WAIT_MS/);
+  assert.match(source, /pendingOperation\?\.id != operationId \|\| !bleReadBarrierPending/);
+  assert.match(source, /emitStatus\("read-barrier-timeout"\)/);
+  // 操作结束与断开链路时必须清掉屏障状态，迟到的回包不能改写下一次操作的结果。
+  assert.match(source, /bleReadBarrierTimer\?\.cancel\(false\)[\s\S]{0,80}bleReadBarrierPending = false/);
+  // 故意只读 GAP 设备名：读厂商私有特征可能触发系统配对弹窗。
+  assert.doesNotMatch(source, /firstOrNull \{ it\.properties and BluetoothGattCharacteristic\.PROPERTY_READ/);
+  // 无应答写入不再无条件记 unknown。
+  assert.doesNotMatch(source, /BLE 无响应写入已排队，但打印机没有返回确认。"/);
+});
