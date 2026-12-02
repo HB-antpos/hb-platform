@@ -85,7 +85,20 @@ export type DailyClosePresenterOptions = Readonly<{
   storeName: string;
   returnPolicy?: string;
   historyLimit?: number;
+  /**
+   * 日结归档保存且小票打印成功后自动锁定终端（撤销当前收银员、回登录页）。
+   * 未提供则不锁（例如测试 / 无锁屏能力的组合）。
+   */
+  autoLock?: Readonly<{
+    /** 打印成功后停留多久再锁，让店员看到「已保存并打印」；默认 2000ms。 */
+    delayMs?: number;
+    lock(): Promise<void>;
+  }>;
+  /** 可注入的延时调度，便于测试；默认 setTimeout。 */
+  schedule?(task: () => void, delayMs: number): void;
 }>;
+
+const DEFAULT_AUTO_LOCK_DELAY_MS = 2_000;
 
 export class DailyClosePresenter {
   private readonly access: DailyCloseAccess;
@@ -95,6 +108,9 @@ export class DailyClosePresenter {
   private destroyed = false;
   private loadGeneration = 0;
   private actionInFlight: Promise<void> | null = null;
+  /** 本次会话已保存归档但小票没打成：补打成功后才允许自动锁定。 */
+  private pendingAutoLockCloseId: string | null = null;
+  private autoLockScheduled = false;
 
   public constructor(private readonly options: DailyClosePresenterOptions) {
     this.access = resolveDailyCloseAccess(options.identity.permissions);
@@ -362,9 +378,13 @@ export class DailyClosePresenter {
       if (!this.destroyed) {
         this.patch({ busy: false, statusCode: "saved-printed" });
       }
+      // 归档已落库且小票已出：日结收尾，自动锁定终端。
+      this.scheduleAutoLock();
     } catch (error) {
       // 中文注释：归档和审计已经提交；打印失败只改变安全状态码，绝不补偿删除。
       // 日结单已打印、仅现金单失败时如实告知（对齐 WPF #478），避免店员以为整张都没出。
+      // 打印没成功时不自动锁：店员必须看得到失败提示并补打；补打成功后再锁。
+      this.pendingAutoLockCloseId = archive.closeId;
       if (!this.destroyed) {
         this.patch({
           busy: false,
@@ -394,6 +414,11 @@ export class DailyClosePresenter {
       if (!this.destroyed) {
         this.patch({ busy: false, statusCode: "reprint-printed" });
       }
+      // 只有「本次刚保存、此前打印失败」的那份归档补打成功才触发；翻历史补打旧归档不锁屏。
+      if (this.pendingAutoLockCloseId === archive.closeId) {
+        this.pendingAutoLockCloseId = null;
+        this.scheduleAutoLock();
+      }
     } catch (error) {
       await this.appendReprintAudit(archive, "Failed");
       if (!this.destroyed) {
@@ -404,6 +429,25 @@ export class DailyClosePresenter {
             : "reprint-failed",
         });
       }
+    }
+  }
+
+  /**
+   * 延时后锁定终端。刻意不随 destroy() 取消：店员在延时内切走页面，
+   * 日结收尾后的锁定仍应生效；锁定失败只吞掉，不影响已完成的日结。
+   */
+  private scheduleAutoLock(): void {
+    const autoLock = this.options.autoLock;
+    if (!autoLock || this.autoLockScheduled) return;
+    this.autoLockScheduled = true;
+    const run = () => {
+      void autoLock.lock().catch(() => undefined);
+    };
+    const delayMs = autoLock.delayMs ?? DEFAULT_AUTO_LOCK_DELAY_MS;
+    if (this.options.schedule) {
+      this.options.schedule(run, delayMs);
+    } else {
+      setTimeout(run, delayMs);
     }
   }
 

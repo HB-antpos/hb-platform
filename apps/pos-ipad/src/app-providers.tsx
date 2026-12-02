@@ -32,6 +32,7 @@ import { BleScannerStatusBridge } from "@/ui/shell/ble-scanner-status-bridge";
 import { NetworkStatusBridge } from "@/ui/shell/network-status-bridge";
 import { PeripheralStatusBridge } from "@/ui/shell/peripheral-status-bridge";
 import { PrinterStatusBridge } from "@/ui/shell/printer-status-bridge";
+import { RestartReminderBridge } from "@/ui/shell/restart-reminder-bridge";
 import { RuntimeStatusBridge } from "@/ui/shell/runtime-status-bridge";
 import { RuntimeWorkBridge } from "@/ui/shell/runtime-work-bridge";
 import { applyPosTheme, buildPosPaperTheme, type PosThemeId, usePosTheme, usePosThemeVersion } from "@/ui/theme";
@@ -89,6 +90,8 @@ export function AppProviders({ children }: PropsWithChildren) {
                 <PrinterStatusBridge />
                 <BleScannerStatusBridge />
                 <RuntimeStatusBridge />
+                {/* 设备连续运行 ≥7 天时，顶栏提示该重启一次（只提示、不打断收银）。 */}
+                <RestartReminderBridge />
                 <RuntimeWorkBridge />
                 <OperationAuthorizationModalBridge />
                 {children}

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { BleScannerIndicatorSnapshot } from "./ble-scanner-indicator";
+import type { RestartReminderSnapshot } from "./restart-reminder";
 
 import type { DisplayStatus, PrinterStatus } from "@/core/contracts";
 import type { ScannerCaptureStatus } from "@/core/peripherals/scanner";
@@ -58,6 +59,10 @@ type PosShellState = {
    */
   apkUpdate: AppUpdateIndicatorSnapshot | null;
   apkUpdatePress: (() => void) | null;
+  /** 顶栏「建议重启」胶囊；null = 不显示。由 RestartReminderBridge 写入（设备连续运行 ≥7 天）。 */
+  restartReminder: RestartReminderSnapshot | null;
+  /** 点按「建议重启」胶囊的动作（弹说明）；与 restartReminder 同步写入。 */
+  restartReminderPress: (() => void) | null;
   setConnectivity(status: ConnectivityStatus): void;
   setDeviceGate(status: DeviceGateStatus): void;
   setPendingSync(status: PendingSyncStatus): void;
@@ -78,6 +83,10 @@ type PosShellState = {
     apkUpdate: AppUpdateIndicatorSnapshot | null,
     press: (() => void) | null,
   ): void;
+  setRestartReminder(
+    restartReminder: RestartReminderSnapshot | null,
+    press: (() => void) | null,
+  ): void;
   reset(): void;
 };
 
@@ -96,6 +105,8 @@ const initialStatus = {
   appUpdatePress: null,
   apkUpdate: null,
   apkUpdatePress: null,
+  restartReminder: null,
+  restartReminderPress: null,
 } as const;
 
 export const usePosShellStore = create<PosShellState>((set) => ({
@@ -124,5 +135,7 @@ export const usePosShellStore = create<PosShellState>((set) => ({
     set({ appUpdate, appUpdatePress }),
   setApkUpdate: (apkUpdate, apkUpdatePress) =>
     set({ apkUpdate, apkUpdatePress }),
+  setRestartReminder: (restartReminder, restartReminderPress) =>
+    set({ restartReminder, restartReminderPress }),
   reset: () => set(initialStatus),
 }));
