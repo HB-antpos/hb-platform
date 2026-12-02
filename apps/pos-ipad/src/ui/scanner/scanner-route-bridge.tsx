@@ -16,6 +16,7 @@ import {
   type ScannerCaptureContext,
 } from "@/core/peripherals/scanner";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
+import { useScannerCaptureStatusReporter } from "@/ui/shell/scanner-capture-status";
 import { usePosThemeVersion } from "@/ui/theme";
 
 type ScannerRouteContextValue = Readonly<{
@@ -105,6 +106,9 @@ function ActiveRouteHidScannerCapture({
   const pathname = usePathname();
   const active =
     enabled && isFocused && pathname === path && !supervisorAwaiting;
+  // 把本页扫码捕获的真实状态报给顶栏「扫码」指示；以前只有设置页上报，
+  // 收银 / 付款 / 登录页上顶栏永远停在默认的「未聚焦」，扫码正常时也一样。
+  const reportCaptureStatus = useScannerCaptureStatusReporter();
 
   useEffect(() => {
     if (!active) return undefined;
@@ -123,6 +127,7 @@ function ActiveRouteHidScannerCapture({
     <HidScannerCapture
       active={active}
       focusRequestKey={`${path}:${supervisorAwaiting ? "supervisor" : "route"}`}
+      onCaptureStatusChange={reportCaptureStatus}
       {...(onHidTextChange ? { onHidTextChange } : {})}
       scanner={scanner}
     />
