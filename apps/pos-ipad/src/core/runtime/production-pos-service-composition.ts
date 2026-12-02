@@ -89,6 +89,7 @@ import {
 import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/payments/payment-attempt-service";
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
 import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
+import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
 import { VoucherHbposApi } from "../../features/payments/voucher";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
 import {
@@ -665,6 +666,8 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
     | undefined;
   /** 付款流程被改报成错误码的原始异常诊断；缺省时静默。 */
   reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
+  /** 退货流程里被吞成「结果未知」的原始异常诊断；缺省时静默。 */
+  reportReturnDiagnostic?: ReturnDiagnosticReporter | undefined;
   clock: RuntimeClock;
   systemUptimeMilliseconds?: (() => number) | undefined;
   installmentPerformanceRecorder?: InstallmentPerformanceRecorder | undefined;
@@ -3747,6 +3750,8 @@ function createAvailableReturnRuntime(input: Readonly<{
     ...(input.supervisorAcknowledgements
       ? { supervisorAcknowledgements: input.supervisorAcknowledgements }
       : {}),
+    // 退货端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）。
+    reportDiagnostic: input.input.reportReturnDiagnostic,
     // 中文注释：Zeller 原付款默认退回原卡，前提是本机此刻选的刷卡通道就是 Zeller（每次查单时现读）。
     // 选的是别家通道、改用手动刷卡，或这个构建不开放 Zeller 时，Zeller 原付款只能现金 / 代金券代替退款。
     zellerOriginalRefundAvailable: () =>

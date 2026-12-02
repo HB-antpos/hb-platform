@@ -15,6 +15,7 @@ import {
   type CashierSessionDto,
 } from "@/core/api/hbpos-api";
 import type { AuditEventDraft } from "@/core/contracts";
+import type { ReturnDiagnosticEvent } from "@/features/returns/diagnostics/return-diagnostics";
 import type { LocalOrder } from "@hb/pos-domain/core/contracts/order";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
 import type { SensitivePayloadEncryptor } from "@/core/db/sqlite-repositories";
@@ -591,6 +592,58 @@ test("Unknown 退货恢复完成后只确认原 durable attempt，不再次 subm
   assert.equal(harness.onlineRecovers.length, 1);
 });
 
+test("在线退款端口抛错：执行器照常把它吞成「未知」，同时原始异常被诊断旁路上报（界面行为不变）", async () => {
+  const events: ReturnDiagnosticEvent[] = [];
+  const providerFailure = Object.assign(new Error("zeller terminal unreachable"), {
+    code: "ZELLER_UNREACHABLE",
+  });
+  const harness = createHarness({
+    remoteCardReceipt: true,
+    acknowledgementImpl: async () => undefined,
+    onlineSubmitError: providerFailure,
+    reportDiagnostic: (event) => {
+      events.push(event);
+    },
+  });
+  const presenter = await selectedReceiptPresenter(harness);
+
+  // 与没有诊断旁路时完全一致：确认失败，页面冻结为 unknown，只能走恢复。
+  assert.equal(await presenter.confirm(), false);
+  assert.equal(presenter.getState().phase, "unknown");
+
+  const thrown = events.find((event) => event.stage === "onlineRefund.submit");
+  assert.ok(thrown, "端口抛出的原始异常必须被上报");
+  assert.equal(thrown.error, providerFailure);
+  assert.ok(thrown.context.actionId);
+  // 执行器吞掉异常后返回的「未知」结果同样记一笔，便于对照。
+  assert.ok(
+    events.some(
+      (event) => event.stage === "execution.execute" && event.outcomeStatus === "unknown",
+    ),
+  );
+  // 受保护的恢复密钥等不在白名单内的资料不会出现在诊断里。
+  assert.equal(JSON.stringify(events.map((event) => event.context)).includes("PROTECTED"), false);
+});
+
+test("诊断上报器自己抛错不影响退货：仍冻结为「未知」，恢复照常走通", async () => {
+  const harness = createHarness({
+    remoteCardReceipt: true,
+    acknowledgementImpl: async () => undefined,
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: "PROTECTED-RECOVERY" }],
+    reportDiagnostic: () => {
+      throw new Error("log down");
+    },
+  });
+  const first = await selectedReceiptPresenter(harness);
+  assert.equal(await first.confirm(), false);
+  assert.equal(first.getState().phase, "unknown");
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_RETURN_PERMISSIONS);
+  const recovered = await harness.runtime.createPresenter();
+  assert.equal(await recovered.recoverUnknown(), true);
+});
+
 test("同一 cashier 新 epoch 自动 hydrate 原 action；显式 Confirm 恢复且不再次 prepare/submit", async () => {
   const harness = createHarness({
     onlineSubmitOutcomes: [
@@ -921,6 +974,9 @@ type HarnessOptions = Readonly<{
   remoteCardReceipt?: boolean;
   supervisorResolve?(record: ReturnSupervisorResolutionRecord): Promise<"declined" | "waiting">;
   supervisorDrain?(): Promise<unknown>;
+  /** 在线退款 submit 直接抛错（模拟提供方 / 适配器异常，执行器会把它吞成「未知」）。 */
+  onlineSubmitError?: Error;
+  reportDiagnostic?(event: ReturnDiagnosticEvent): void;
 }>;
 
 type Harness = ReturnType<typeof createHarness>;
@@ -1082,6 +1138,7 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async submit(input) {
         onlineSubmits.push({ ...input });
+        if (options.onlineSubmitError) throw options.onlineSubmitError;
         return (
           submitOutcomes.shift() ?? { status: "completed" }
         );
@@ -1123,6 +1180,9 @@ function createHarness(options: HarnessOptions = {}) {
       : {}),
     ...(options.supervisorDrain
       ? { supervisorAcknowledgements: { drain: options.supervisorDrain } }
+      : {}),
+    ...(options.reportDiagnostic
+      ? { reportDiagnostic: options.reportDiagnostic }
       : {}),
     sha256Hex: async (material) =>
       `digest-${material.length}`,

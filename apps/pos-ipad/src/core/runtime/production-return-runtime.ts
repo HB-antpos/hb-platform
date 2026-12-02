@@ -49,6 +49,10 @@ import {
   type ReturnHistoryApiPort,
 } from "@/features/returns/adapters/return-lookup-adapter";
 import {
+  observeReturnPort,
+  type ReturnDiagnosticReporter,
+} from "@/features/returns/diagnostics/return-diagnostics";
+import {
   ReturnFeatureError,
   type NoReceiptReturnItem,
   type ReceiptReturnContext,
@@ -133,6 +137,11 @@ export type ProductionReturnRuntimeDependencies = Readonly<{
   supervisorAcknowledgements?: Readonly<{ drain(): Promise<unknown> }> | undefined;
   /** 本机此刻是否启用着 Zeller 刷卡通道；缺省时 Zeller 原付款只能代替退款。 */
   zellerOriginalRefundAvailable?: (() => boolean) | undefined;
+  /**
+   * 退货各端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）；缺省时静默，
+   * 不影响退货流程。
+   */
+  reportDiagnostic?: ReturnDiagnosticReporter | undefined;
   sha256Hex(material: string): Promise<string>;
   createId(): string;
   nowIso(): string;
@@ -361,13 +370,19 @@ function createPresenterForLease(
     lease,
     terminal,
   );
+  // 诊断旁路：执行器会把端口抛出的异常吞成「结果未知」，这里在它吞掉之前先把原始异常上报，再原样抛出。
+  const report = input.reportDiagnostic;
   const orchestrator = new DurableReturnExecutionOrchestrator({
-    ledger: context.ledger,
+    ledger: observeReturnPort("ledger", context.ledger, report),
     trustedIdentity: identity,
-    cashRefund: input.cashRefund,
-    onlineRefund: input.onlineRefund,
+    cashRefund: observeReturnPort("cashRefund", input.cashRefund, report, {
+      watchOutcome: true,
+    }),
+    onlineRefund: observeReturnPort("onlineRefund", input.onlineRefund, report, {
+      watchOutcome: true,
+    }),
     fingerprint: new CanonicalReturnFingerprint(input.sha256Hex),
-    lineMaterial: materialCache,
+    lineMaterial: observeReturnPort("lineMaterial", materialCache, report),
     createOpaqueId: () => runtimeId(input),
     nowIso: input.nowIso,
     onAllocationFinalized: (finalized) =>
@@ -375,15 +390,22 @@ function createPresenterForLease(
         input.acknowledgements,
         finalized.allocation,
       ),
-    supervisorResolution: input.supervisorResolution,
+    supervisorResolution: input.supervisorResolution
+      ? observeReturnPort("supervisorResolution", input.supervisorResolution, report)
+      : undefined,
   });
-  const execution = new MaterializingReturnExecution({
-    delegate: orchestrator,
-    identity,
-    collector,
-    fulfilment: input.fulfilment,
-    supervisorAcknowledgements: input.supervisorAcknowledgements,
-  });
+  const execution = observeReturnPort(
+    "execution",
+    new MaterializingReturnExecution({
+      delegate: orchestrator,
+      identity,
+      collector,
+      fulfilment: input.fulfilment,
+      supervisorAcknowledgements: input.supervisorAcknowledgements,
+    }),
+    report,
+    { watchOutcome: true },
+  );
   const leaseToken = runtimeId(input);
   const workflow = new AuthorizedReturnWorkflow(
     {
