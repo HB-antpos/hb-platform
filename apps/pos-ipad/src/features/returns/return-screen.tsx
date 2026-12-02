@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View, useWindowDimensions } from "react-native";
 
 import {
   resolveReturnLocale,
@@ -653,6 +653,9 @@ function ReturnLineRow({
   );
 }
 
+/** 窗口宽度达到此值（平板横屏）才把结果未知页分成左右两栏；其余宽度保持纵向。 */
+const STATUS_SPLIT_MIN_WIDTH = 1000;
+
 function StatusPage({
   actionLabel,
   busy = false,
@@ -702,11 +705,17 @@ function StatusPage({
   tone: "waiting" | "warning" | "success" | "danger";
 }>) {
   usePosThemeVersion();
+  // 一屏显示：结果未知页（带主管结案面板）纵向叠放会超出一屏。平板横屏时改成左右两栏——
+  // 左边状态与两个按钮，右边主管结案面板，整体垂直居中，不需要滚动；窄屏 / 竖屏仍纵向，但缩小图标与间距。
+  const { width: windowWidth } = useWindowDimensions();
+  const compact = Boolean(resolution);
+  const split = compact && windowWidth >= STATUS_SPLIT_MIN_WIDTH;
   const body = (
     <>
       <View
         style={[
           styles.statusMark,
+          compact && styles.statusMarkCompact,
           tone === "success"
             ? styles.statusSuccess
             : tone === "danger"
@@ -735,13 +744,16 @@ function StatusPage({
                   ? "exclamation-thick"
                   : "help"
             }
-            size={52}
+            size={compact ? 44 : 52}
           />
         )}
       </View>
-      <Text style={styles.statusTitle}>{title}</Text>
+      <Text style={[styles.statusTitle, compact && styles.statusTitleCompact]}>{title}</Text>
       <Text style={styles.statusHint}>{hint}</Text>
-      {secondary ? <Text style={styles.statusSecondary}>{secondary}</Text> : null}
+      {secondary ? (
+        // 成功页的 secondary 是金额，沿用大号字；警告页的 secondary 是「此退款由 X 发起」这类说明，用普通说明字号。
+        <Text style={tone === "warning" ? styles.statusNote : styles.statusSecondary}>{secondary}</Text>
+      ) : null}
       {error ? <Text style={styles.statusError}>{error}</Text> : null}
       {actionLabel && onAction ? (
         <PosButton
@@ -749,21 +761,21 @@ function StatusPage({
           label={actionLabel}
           onPress={onAction}
           size="large"
-          style={styles.statusAction}
+          style={[styles.statusAction, compact && styles.statusActionCompact]}
           testID={`${testID}-action`}
           tone="primary"
         />
       ) : null}
       {leave ? (
         <>
-          {leave.hint ? <Text style={styles.statusSecondary}>{leave.hint}</Text> : null}
+          {leave.hint ? <Text style={styles.statusNote}>{leave.hint}</Text> : null}
           <PosButton
             disabled={leave.busy}
             icon="cash-register"
             label={leave.label}
             onPress={leave.onLeave}
             size="large"
-            style={styles.statusAction}
+            style={[styles.statusAction, compact && styles.statusActionCompact]}
             testID={`${testID}-leave`}
             tone="quiet"
           />
@@ -788,7 +800,27 @@ function StatusPage({
       navigationLocked={leave ? leave.busy : true}
       testID={testID}
     >
-      {resolution ? (
+      {resolution && split ? (
+        // 仍放在键盘感知滚动容器里：只有软键盘弹出遮住输入框时才会滚动，平时内容居中、一屏放得下。
+        <PosKeyboardAwareScrollView
+          contentContainerStyle={styles.statusSplitContent}
+          style={styles.statusScroll}
+          testID={`${testID}-scroll`}
+        >
+          <View style={styles.statusSplit} testID={`${testID}-split`}>
+            <View style={styles.statusSplitMain}>{body}</View>
+            <View style={styles.statusSplitSide}>
+              <SupervisorResolutionPanel
+                busy={resolution.busy}
+                flush
+                onResolve={resolution.onResolve}
+                t={resolution.t}
+                waitingRecorded={resolution.waitingRecorded}
+              />
+            </View>
+          </View>
+        </PosKeyboardAwareScrollView>
+      ) : resolution ? (
         <PosKeyboardAwareScrollView
           contentContainerStyle={styles.statusScrollContent}
           style={styles.statusScroll}
@@ -811,11 +843,14 @@ function StatusPage({
 
 function SupervisorResolutionPanel({
   busy,
+  flush = false,
   onResolve,
   t,
   waitingRecorded,
 }: Readonly<{
   busy: boolean;
+  /** 放进左右分栏的右栏时：不再自带上边距与最大宽度，由分栏容器决定尺寸。 */
+  flush?: boolean;
   onResolve(
     finding: "not-refunded" | "keep-waiting",
     evidenceReference: string,
@@ -829,7 +864,7 @@ function SupervisorResolutionPanel({
   const [note, setNote] = useState("");
   const ready = !busy && evidence.trim().length > 0 && note.trim().length > 0;
   return (
-    <View style={styles.resolutionCard} testID="return-resolution">
+    <View style={[styles.resolutionCard, flush && styles.resolutionCardFlush]} testID="return-resolution">
       <Text style={styles.resolutionTitle}>{t("resolution.title")}</Text>
       <Text style={styles.resolutionHint}>{t("resolution.hint")}</Text>
       <LabeledInput
@@ -1545,6 +1580,53 @@ const styles = createPosStyles((colors) => ({
   statusAction: {
     marginTop: 22,
     minWidth: 320,
+  },
+  statusActionCompact: {
+    marginTop: 14,
+  },
+  statusMarkCompact: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    marginBottom: 12,
+  },
+  statusTitleCompact: {
+    fontSize: 26,
+  },
+  /** 说明文字（如「可以先离开继续收银」「此退款由 X 发起」）：普通字号，不借用金额的 30 号大字。 */
+  statusNote: {
+    maxWidth: 520,
+    marginTop: 12,
+    color: colors.green,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 23,
+    textAlign: "center",
+  },
+  /** 分栏：左栏状态与按钮、右栏主管结案；整体居中，宽屏（平板横屏）一屏放下。 */
+  statusSplitContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: 24,
+  },
+  statusSplit: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 1180,
+    gap: 32,
+  },
+  statusSplitMain: {
+    flex: 1,
+    alignItems: "center",
+  },
+  statusSplitSide: {
+    width: 500,
+  },
+  resolutionCardFlush: {
+    marginTop: 0,
+    maxWidth: undefined,
   },
   statusScroll: {
     flex: 1,

@@ -1,5 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import type { ReceiptReturnContext } from "@hb/pos-domain/features/returns/return-domain";
 import { ReturnPresenter } from "@hb/pos-domain/features/returns/return-presenter";
@@ -13,6 +14,19 @@ import {
 } from "@hb/pos-domain/features/returns/return-workflow";
 import { ReturnScreen } from "./return-screen";
 import { PosShellChromeStore, PosShellHostContext } from "@/ui/shell/pos-shell-host";
+
+// 控制窗口尺寸：一屏显示的分栏布局只在平板横屏（宽度 ≥ 1000）生效。null = 用真实值。
+const mockWindow: { size: { width: number; height: number } | null } = { size: null };
+jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => {
+  const actual = jest.requireActual<{
+    default: () => { fontScale: number; height: number; scale: number; width: number };
+  }>("react-native/Libraries/Utilities/useWindowDimensions");
+  return {
+    __esModule: true,
+    default: () =>
+      mockWindow.size ? { fontScale: 1, scale: 2, ...mockWindow.size } : actual.default(),
+  };
+});
 
 // 页面外壳的顶栏通过 t() 取全局文案，这里原样返回键名即可。
 jest.mock("react-i18next", () => ({
@@ -260,3 +274,72 @@ test("退货失败页同样解锁并提供出口；只有退款请求真正在�
   await fireEvent.press(screen.getByTestId("return-failed-leave"));
   expect(onBack).toHaveBeenCalledTimes(1);
 });
+
+// 一屏显示：结果未知页原先把图标 / 提示 / 两个按钮 / 主管结案面板纵向叠放，平板上超出一屏要滚动。
+registerUnknownOneScreenTests();
+
+function registerUnknownOneScreenTests() {
+  const hydration: ReturnRecoveryHydration = {
+    actionId: "return-action-1",
+    sourceKind: "no-receipt",
+    totalRefundCents: 500,
+    lines: [{
+      sourceKind: "no-receipt-product",
+      itemNumber: "1001",
+      displayName: "Blue cup",
+      quantity: 1,
+      unitRefundCents: 500,
+      signedAmountCents: -500,
+      syncProvenance: { referenceCode: "RETURN-REF", priceSource: 3 },
+    }],
+    initiatorName: "Cashier One",
+  };
+
+  test("一屏显示：平板横屏时结果未知页分成左右两栏，状态与按钮在左、主管结案在右，都在同一个容器里", async () => {
+    mockWindow.size = { width: 1400, height: 876 };
+    try {
+      const screen = await render(
+        <ReturnScreen locale="en" onBack={() => undefined} presenter={createPresenter(new Execution(), true, hydration)} />,
+      );
+      const split = screen.getByTestId("return-unknown-split");
+      expect(split).toBeTruthy();
+      // 两个按钮与主管结案面板都在这一屏的分栏容器内，不需要滚动才能看到。
+      expect(screen.getByTestId("return-unknown-action")).toBeTruthy();
+      expect(screen.getByTestId("return-unknown-leave")).toBeTruthy();
+      expect(screen.getByTestId("return-resolution")).toBeTruthy();
+      // 「此退款由 X 发起」是说明文字，不能再借用金额的 30 号大字。
+      const note = screen.getByText(/This refund was started by Cashier One/);
+      expect(StyleSheet.flatten(note.props.style)?.fontSize).toBeLessThan(20);
+    } finally {
+      mockWindow.size = null;
+    }
+  });
+
+  test("窄屏 / 竖屏不分栏：仍纵向排列，主管结案面板照常可用", async () => {
+    mockWindow.size = { width: 820, height: 1180 };
+    try {
+      const screen = await render(
+        <ReturnScreen locale="en" onBack={() => undefined} presenter={createPresenter(new Execution(), true, hydration)} />,
+      );
+      expect(screen.queryByTestId("return-unknown-split")).toBeNull();
+      expect(screen.getByTestId("return-unknown-action")).toBeTruthy();
+      expect(screen.getByTestId("return-resolution")).toBeTruthy();
+    } finally {
+      mockWindow.size = null;
+    }
+  });
+
+  test("没有主管结案面板的未知页不分栏（只有恢复与离开两个按钮，本来就一屏）", async () => {
+    mockWindow.size = { width: 1400, height: 876 };
+    try {
+      const screen = await render(
+        <ReturnScreen locale="en" onBack={() => undefined} presenter={createPresenter(new Execution(), false, hydration)} />,
+      );
+      expect(screen.queryByTestId("return-unknown-split")).toBeNull();
+      expect(screen.queryByTestId("return-resolution")).toBeNull();
+      expect(screen.getByTestId("return-unknown-action")).toBeTruthy();
+    } finally {
+      mockWindow.size = null;
+    }
+  });
+}
