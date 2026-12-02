@@ -295,13 +295,16 @@ function normalizeProtectedCardSyncEvidence(
 }
 
 function containsUnmaskedPan(value: string): boolean {
-  const collapsedDigits = value.replace(/\D/gu, "");
-  if (
-    collapsedDigits.length >= 13 &&
-    collapsedDigits.length <= 19 &&
-    passesLuhn(collapsedDigits)
-  ) {
-    return true;
+  // 卡号候选只认「数字之间最多隔一个空格、连字符或点」的一段数字，覆盖 4111111111111111、
+  // 4111 1111 1111 1111、4111-1111-1111-1111 等常见写法：去掉分隔符后 13–19 位且通过 Luhn 即判为卡号。
+  // 不能把字母也当成分隔符、整串折叠后再判断：手动刷卡参考号 MANUAL:<UUID>、Zeller 的 HBZ-<32 位十六进制>
+  // 去掉字母后约 1%–4% 恰好凑出能过 Luhn 的 13–19 位数字，会被误判成卡号，已批准的付款因此永远写不进
+  // 本地账本、恢复也永远失败（2026-12-02 Kotara 平板手动刷卡卡单）。
+  for (const match of value.matchAll(/\d(?:[ .-]?\d)*/gu)) {
+    const digits = match[0].replace(/[ .-]/gu, "");
+    if (digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)) {
+      return true;
+    }
   }
   for (const match of value.matchAll(/\d{13,19}/gu)) {
     const start = match.index;
