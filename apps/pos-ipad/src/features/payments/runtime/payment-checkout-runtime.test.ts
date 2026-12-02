@@ -330,6 +330,41 @@ test("Linkly 启动在 provider 调用期间按 OrderGuid 绑定 UI 已确认终
   );
 });
 
+test("购物券余额不足被拒绝时快照带 VOUCHER_INSUFFICIENT_BALANCE，其它拒绝原因保持无错误码", async () => {
+  for (const [responseCode, expected] of [
+    ["VOUCHER_INSUFFICIENT_BALANCE", "VOUCHER_INSUFFICIENT_BALANCE"],
+    ["VOUCHER_NOT_FOUND", null],
+  ] as const) {
+    const harness = createHarness();
+    // 券码只经 voucherPreparation 进入受保护存储；这里的替身只确认被调用。
+    harness.voucherPreparation = {
+      async preparePurchase() {
+        return { prepared: true } as const;
+      },
+    };
+    harness.attempts.put(attempt({
+      attemptId: `attempt-voucher-${responseCode}`,
+      provider: "voucher",
+      state: "Declined",
+      responseCode,
+      lastErrorCode: responseCode,
+    }));
+    harness.mixed.addOnlineTender = async () =>
+      mixed("declined", { attemptId: `attempt-voucher-${responseCode}` });
+
+    const result = await harness.runtime().start({
+      ...startInput(),
+      provider: "voucher",
+      voucherCode: "voucher-secret",
+    });
+
+    assert.equal(result.status, "declined");
+    assert.equal(result.errorCode, expected);
+    // 券码不得进入快照。
+    assert.equal(JSON.stringify(result).includes("voucher-secret"), false);
+  }
+});
+
 test("首次现金支付先耐久同一 draft，再原子写入现金 tender 并完成清车", async () => {
   const harness = createHarness();
   harness.mixed.cashResult = mixed("completed", {

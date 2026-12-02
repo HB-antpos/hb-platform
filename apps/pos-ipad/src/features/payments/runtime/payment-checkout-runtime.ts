@@ -246,6 +246,8 @@ export type PaymentCheckoutErrorCode =
   | "LINKLY_CLOUD_TERMINAL_SELECTION_CONFLICT"
   | "SQUARE_SANDBOX_AMOUNT_LIMIT_EXCEEDED"
   | "VOUCHER_CONTEXT_NOT_PREPARED"
+  /** 购物券被明确拒绝：券余额小于本次支付金额；未锁券、未扣款，可改用现金或刷卡。 */
+  | "VOUCHER_INSUFFICIENT_BALANCE"
   | "LINKLY_ACKNOWLEDGEMENT_PENDING"
   | "MANUAL_CARD_CONFIRMATION_REQUIRED"
   | "MANUAL_CARD_FULL_BALANCE_REQUIRED"
@@ -1073,7 +1075,7 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
       result.status === "partial" && draft.cancellableAfterReversal
         ? "draft-prepared"
         : result.status,
-      stableMixedError(result.errorCode),
+      stableMixedError(result.errorCode) ?? voucherDeclinedError(attempt),
     );
     if (result.status === "completed") {
       const alreadyCompleted =
@@ -1570,7 +1572,22 @@ function defaultError(
   if (attempt?.state === "Created" || attempt?.state === "Submitted") {
     return "PAYMENT_TERMINAL_AWAITED";
   }
-  return null;
+  return voucherDeclinedError(attempt);
+}
+
+/**
+ * 购物券余额不足属于“明确拒绝”（lock 之前由适配器判定），原因码已随 attempt 落库；
+ * 透传给界面才能提示收银员改用现金或刷卡，而不是只看到笼统的“支付被拒绝”。
+ * 只认这一个原因码：其余拒绝原因（券不存在 / 不可用等）保持原有笼统提示。
+ */
+function voucherDeclinedError(
+  attempt: PaymentAttempt | null,
+): PaymentCheckoutErrorCode | null {
+  return attempt?.state === "Declined" &&
+    attempt.provider === "voucher" &&
+    attempt.responseCode === "VOUCHER_INSUFFICIENT_BALANCE"
+    ? "VOUCHER_INSUFFICIENT_BALANCE"
+    : null;
 }
 
 function isBlockingAttempt(attempt: PaymentAttempt | null): boolean {
