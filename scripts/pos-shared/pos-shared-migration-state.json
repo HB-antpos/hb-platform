@@ -333,10 +333,10 @@
     {
       "path": "features/returns/adapters/durable-return-execution-orchestrator.ts",
       "package": "pos-domain",
-      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略与 WPF 对齐：含刷卡打退货小票（追加各张退款券），不含刷卡但有退款券时逐张打印退款券（含现金+券、多券）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）；跨收银员恢复：新增默认关闭的可选开关 allowCrossCashierRecovery（recover / resolveUnknown 只校验店+设备，退货单仍记 action 冻结的原收银员）与 classifyTerminalRecoveryBlocked（新退货撞「每台机器同时只允许一笔未结退货」唯一索引时映射成 RETURN_TERMINAL_RECOVERY_BLOCKED，不冻结假 Unknown），恢复列表投影新增可选发起人 initiator；手持不传开关，行为不变",
+      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略：含现金或刷卡一律打退款小票（同单含退款券则其后追加各张券面，现金仍开钱箱），纯退款券时逐张打印券面（多券同理）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）；跨收银员恢复：新增默认关闭的可选开关 allowCrossCashierRecovery（recover / resolveUnknown 只校验店+设备，退货单仍记 action 冻结的原收银员）与 classifyTerminalRecoveryBlocked（新退货撞「每台机器同时只允许一笔未结退货」唯一索引时映射成 RETURN_TERMINAL_RECOVERY_BLOCKED，不冻结假 Unknown），恢复列表投影新增可选发起人 initiator；手持不传开关，行为不变",
       "baselineCanonicalRuntimeSha256": "305c8af43381ef0d83ee69c80f602b7b777a7efc8715282ce8a4f27a44a9b84e",
-      "canonicalRuntimeSha256": "539a04d70280d07729083ad1005dd2ce677d26d0ef83d453dc244b2bba7ab6fe",
-      "canonicalTypeSha256": "86aa23a9054d735a4e31f29081653f8e45966e6a07526d7abb4da0a11f6c7d04",
+      "canonicalRuntimeSha256": "651109c16b452f618bc8c406d9d8a90243ba735fd3ebd7f39735f576ad6a8c80",
+      "canonicalTypeSha256": "53526e0b235f123b020c2a3c76d0e973975681ade8051ec412af4bb1007ebdd4",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
