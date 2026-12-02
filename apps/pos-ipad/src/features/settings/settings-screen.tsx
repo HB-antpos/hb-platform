@@ -97,6 +97,7 @@ import {
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { PosThemePicker } from "@/ui/shell/pos-theme-picker";
+import { useScannerCaptureStatusReporter } from "@/ui/shell/scanner-capture-status";
 import {
   createPosStyles,
   posColors,
@@ -288,7 +289,8 @@ export function SettingsScreen({
     // BLE 扫码枪也靠「栈顶是租约」判断设置页在收码（交给「等待一次扫码」）。
     return scanner.acquireContext("dialog");
   }, [confirmationAwaitsScan, scanner]);
-  const setScannerStatus = usePosShellStore((current) => current.setScanner);
+  // 与收银等页面共用顶栏扫码状态的汇总登记，页面切换时谁先谁后清理都不会互相覆盖。
+  const setScannerStatus = useScannerCaptureStatusReporter();
   const { i18n } = useTranslation();
   const locale =
     localeOverride ??
