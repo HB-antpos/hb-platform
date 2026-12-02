@@ -9,6 +9,7 @@ import {
 
 import type { AuditEventDraft } from "@/core/contracts";
 import type { ReceiptPrinterSettings } from "@/core/db/pos-settings-repository";
+import { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import { allocateProducerSessionRevision } from "@/features/customer-display/customer-display-publisher";
 import { PricingCart } from "@/features/sales/domain";
 import { ActivePricingCartSession } from "@/features/sales/runtime";
@@ -1100,6 +1101,71 @@ test("保存打印机设置写一条 POS_SETTING_CHANGE（只记改了什么，�
   await presenter.testCashDrawer();
   assert.equal(settings.drawerEnabled, false);
   assert.equal(appended.length, 1);
+});
+
+test("扫码枪重复读码过滤保存写一条 POS_SETTING_CHANGE（分区 SCANNER，旧值->新值）；未改动不记；落库失败记 Failed；审计写失败不影响保存", async () => {
+  const appended: AuditEventDraft[] = [];
+  const uploads: boolean[] = [];
+  let failAudit = false;
+  let failSave = false;
+  let stored: number | null = null;
+  const scanRepeatWindow = new ScanRepeatWindowSetting({
+    load: async () => stored,
+    save: async (value) => {
+      if (failSave) throw Object.assign(new Error("disk full"), { code: "SQLITE_FULL" });
+      stored = value;
+    },
+  });
+  let id = 0;
+  createProductionSettingsComposition(
+    dependencies({
+      createId: () => `7a1b2c3d-0000-4000-8000-00000000001${++id}`,
+      scanRepeatWindow,
+      systemAudit: {
+        nowIso: () => NOW,
+        append: async (events, options) => {
+          if (failAudit) throw new Error("AUDIT_SCOPE_REQUIRED");
+          appended.push(...events);
+          uploads.push(options.requestUpload);
+        },
+      },
+    }),
+  );
+
+  assert.equal(await scanRepeatWindow.set(800), 800);
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0]?.eventType, "POS_SETTING_CHANGE");
+  assert.equal(appended[0]?.orderGuid, null);
+  assert.equal(appended[0]?.payload.reasonCode, "SCANNER");
+  assert.equal(appended[0]?.payload.action, "save-scan-repeat-window");
+  assert.equal(appended[0]?.payload.outcome, "Succeeded");
+  assert.equal(appended[0]?.payload.result, "saved");
+  assert.equal(appended[0]?.payload.safeMessage, "repeatWindowMs=600->800");
+  assert.equal(typeof appended[0]?.payload.requestingCashierId, "string");
+  assert.deepEqual(uploads, [true], "设置变更审计要唤醒上传");
+
+  // 值没变（规整后同为 800）：不落库也不记。
+  await scanRepeatWindow.set(790);
+  assert.equal(appended.length, 1);
+
+  // 落库失败：记 Failed，摘要带异常类型与错误码；原异常照常抛给界面。
+  failSave = true;
+  await assert.rejects(scanRepeatWindow.set(300), /disk full/);
+  assert.equal(scanRepeatWindow.currentMs, 800);
+  assert.equal(appended.length, 2);
+  assert.equal(appended[1]?.payload.outcome, "Failed");
+  assert.equal(appended[1]?.payload.result, "failed");
+  assert.match(
+    String(appended[1]?.payload.safeMessage),
+    /^repeatWindowMs=800->300; .*SQLITE_FULL/,
+  );
+
+  // 审计写失败不影响保存结果。
+  failSave = false;
+  failAudit = true;
+  assert.equal(await scanRepeatWindow.set(300), 300);
+  assert.equal(stored, 300);
+  assert.equal(appended.length, 2);
 });
 
 test("受控钱箱测试将未知与恢复冲突保留为 unknown，且绝不自动重放", async () => {

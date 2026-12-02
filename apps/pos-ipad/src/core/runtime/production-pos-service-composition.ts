@@ -612,6 +612,7 @@ export type ProductionSettingsRuntimeConfiguration = Pick<
   | "runtimeReload"
   | "device"
   | "scanner"
+  | "scanRepeatWindow"
   | "appUpdate"
 > &
   Readonly<{

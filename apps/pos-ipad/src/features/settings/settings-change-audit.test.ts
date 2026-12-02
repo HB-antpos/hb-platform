@@ -10,6 +10,7 @@ import {
   paymentMethodsChangeSummary,
   paymentTerminalChangeSummary,
   printerChangeSummary,
+  scanRepeatWindowChangeSummary,
   type PrinterSettingsLike,
 } from "./settings-change-audit";
 
@@ -137,4 +138,29 @@ test("事件形状：POS_SETTING_CHANGE、orderGuid null、分区为原因码、
     requestingUserGuid: null,
   });
   assert.doesNotMatch(JSON.stringify(event.payload), /secret upstream/u);
+});
+
+test("扫码枪重复读码过滤：写窗口旧值->新值；相同为 unchanged；非整数不写原值", () => {
+  assert.equal(scanRepeatWindowChangeSummary(600, 800), "repeatWindowMs=600->800");
+  assert.equal(scanRepeatWindowChangeSummary(700, 700), "unchanged");
+  assert.equal(
+    scanRepeatWindowChangeSummary(600, 650.5),
+    "repeatWindowMs=600->invalid",
+  );
+  const event = buildPosSettingChangeEvent({
+    createId: () => "7a1b2c3d-0000-4000-8000-000000000001",
+    nowIso: () => "2026-12-02T00:00:00.000Z",
+    actor: null,
+    record: {
+      section: "SCANNER",
+      action: "save-scan-repeat-window",
+      outcome: "Succeeded",
+      result: "saved",
+      summary: scanRepeatWindowChangeSummary(600, 800),
+    },
+  });
+  assert.equal(event.eventType, POS_SETTING_CHANGE_EVENT_TYPE);
+  assert.equal(event.payload.reasonCode, "SCANNER");
+  assert.equal(event.payload.action, "save-scan-repeat-window");
+  assert.equal(event.payload.safeMessage, "repeatWindowMs=600->800");
 });

@@ -1248,6 +1248,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         squareSetup: squareSetupApi,
         linklySetup: linklySetupApi,
         printer,
+        // 设置页「扫码枪重复读码过滤」保存时写收银设置变更审计（观察者由设置组合登记，同一运行时只组合一次）。
+        scanRepeatWindow,
         readDevicePresentation: () =>
           readSettingsDevicePresentation(publicDeviceSession),
         // 设置页读取失败原本只显示 load-failed；把失败阶段与异常写入中心日志。
