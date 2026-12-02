@@ -7,6 +7,8 @@ import type {
 } from "../db/sqlite-return-fulfilment-plan-store";
 
 import {
+  appendRefundVouchersToReprint,
+  drainPrintQueueAfterReturnFulfilment,
   RETURN_CASH_DRAWER_REASON,
   renderRefundReceiptWithVouchers,
   ReturnFulfilmentRuntime,
@@ -402,5 +404,119 @@ test("退货小票含退款券时把券面追加到同一打印字节；无券�
       renderRefundVouchers: async () => ({ ...vouchers, printerId: "printer-2" }),
     }),
     /printer identity has diverged/u,
+  );
+});
+
+test("退货物化完成后触发一次打印队列消费，不等待打印机，打印消费失败 / 同步抛错都不影响物化结果", async () => {
+  const events: string[] = [];
+  let releasePrint: () => void = () => undefined;
+  const drain = drainPrintQueueAfterReturnFulfilment(
+    async () => {
+      events.push("materialize");
+      return { materialized: 1 };
+    },
+    () => {
+      events.push("print");
+      // 打印机很慢：退货结果不能被它拖住。
+      return new Promise<void>((resolve) => {
+        releasePrint = resolve;
+      });
+    },
+  );
+  assert.deepEqual(await drain(), { materialized: 1 });
+  assert.deepEqual(events, ["materialize", "print"]);
+  releasePrint();
+
+  // 打印消费 reject：吞掉，物化结果照常返回。
+  assert.deepEqual(
+    await drainPrintQueueAfterReturnFulfilment(
+      async () => ({ materialized: 2 }),
+      () => Promise.reject(new Error("PRINTER_OFFLINE")),
+    )(),
+    { materialized: 2 },
+  );
+  // 打印消费同步抛错：同样吞掉。
+  assert.deepEqual(
+    await drainPrintQueueAfterReturnFulfilment(
+      async () => ({ materialized: 3 }),
+      () => {
+        throw new Error("SYNC_THROW");
+      },
+    )(),
+    { materialized: 3 },
+  );
+  // 物化本身失败：不触发打印消费，错误照常上抛。
+  let printCalls = 0;
+  await assert.rejects(
+    () =>
+      drainPrintQueueAfterReturnFulfilment(
+        async () => {
+          throw new Error("DB_FAILED");
+        },
+        async () => {
+          printCalls += 1;
+        },
+      )(),
+    /DB_FAILED/,
+  );
+  assert.equal(printCalls, 0);
+});
+
+test("重打退货单：含退款券时在小票后追加券面；无券原样；反查不到计划只补小票；券面失败整体抛错", async () => {
+  const receipt = {
+    orderGuid: "return-order-1",
+    printerId: "printer-1",
+    receiptBytes: Uint8Array.from([1, 2]),
+  };
+  const calls: string[] = [];
+  const deps = (overrides: Partial<{
+    hasVoucher: boolean;
+    actionId: string | null;
+    voucherPrinter: string;
+    renderFails: boolean;
+  }> = {}) => ({
+    hasRefundVoucherTender: async () => overrides.hasVoucher ?? true,
+    resolveActionId: async () =>
+      overrides.actionId === undefined ? "action-1" : overrides.actionId,
+    renderRefundVouchers: async (actionId: string, orderGuid: string) => {
+      calls.push(`${actionId}:${orderGuid}`);
+      if (overrides.renderFails) throw new Error("REFUND_VOUCHER_MATERIAL_INVALID");
+      return {
+        printerId: overrides.voucherPrinter ?? "printer-1",
+        receiptBytes: Uint8Array.from([9, 8, 7]),
+      };
+    },
+  });
+
+  assert.equal(await appendRefundVouchersToReprint(null, deps()), null);
+
+  const combined = await appendRefundVouchersToReprint(receipt, deps());
+  assert.deepEqual([...(combined?.receiptBytes ?? [])], [1, 2, 9, 8, 7]);
+  assert.equal(combined?.orderGuid, "return-order-1");
+  assert.equal(combined?.printerId, "printer-1");
+  assert.deepEqual(calls, ["action-1:return-order-1"]);
+
+  calls.length = 0;
+  assert.equal(
+    await appendRefundVouchersToReprint(receipt, deps({ hasVoucher: false })),
+    receipt,
+  );
+  assert.equal(
+    await appendRefundVouchersToReprint(receipt, deps({ actionId: null })),
+    receipt,
+  );
+  assert.deepEqual(calls, []);
+
+  await assert.rejects(
+    () => appendRefundVouchersToReprint(receipt, deps({ renderFails: true })),
+    /REFUND_VOUCHER_MATERIAL_INVALID/,
+  );
+  await assert.rejects(
+    () =>
+      appendRefundVouchersToReprint(
+        receipt,
+        deps({ voucherPrinter: "printer-2" }),
+      ),
+    /printer identity has diverged/,
   );
 });

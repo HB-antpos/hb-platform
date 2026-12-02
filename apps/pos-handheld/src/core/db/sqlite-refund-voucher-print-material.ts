@@ -21,6 +21,7 @@ type RefundVoucherBindingRow = Readonly<{
   action_cashier_id: unknown;
   allocation_total_cents: unknown;
   card_allocation_count: unknown;
+  cash_allocation_count: unknown;
   voucher_allocation_count: unknown;
   allocation_binding_count: unknown;
   allocation_action_id: unknown;
@@ -119,6 +120,24 @@ implements ProtectedRefundVoucherPrintMaterialPort {
   ) {}
 
   /**
+   * 按退货单反查冻结计划的 actionId，供「重新打印上一单」补出退款券面。
+   * 必须恰好一条：多条或缺失一律返回 null（失败关闭），不猜测。
+   */
+  public async resolveActionIdByReturnOrder(
+    returnOrderGuidInput: string,
+  ): Promise<string | null> {
+    const returnOrderGuid = exactText(returnOrderGuidInput, 128);
+    if (!returnOrderGuid) return null;
+    const rows = await this.connection.getAll<{ action_id: unknown }>(
+      `SELECT action_id FROM return_fulfilment_plans
+       WHERE return_order_guid = ? LIMIT 2`,
+      [returnOrderGuid],
+    );
+    if (rows.length !== 1) return null;
+    return exactText(rows[0]?.action_id, 128) || null;
+  }
+
+  /**
    * 退货单内每笔已批准的 voucher refund allocation 各返回一份材料（按 allocation 顺序）。
    * 纯券退款与混合退款（现金/刷卡 + 退款券、多张券）同一口径；任一绑定缺失、
    * 不唯一或与订单/attempt/受保护状态不一致时整体返回 null（失败关闭）。
@@ -156,6 +175,12 @@ implements ProtectedRefundVoucherPrintMaterialPort {
           WHERE card_allocation.action_id = action.action_id
             AND card_allocation.method = 'card'
         ) AS card_allocation_count,
+        (
+          SELECT COUNT(*)
+          FROM return_action_allocations cash_allocation
+          WHERE cash_allocation.action_id = action.action_id
+            AND cash_allocation.method = 'cash'
+        ) AS cash_allocation_count,
         (
           SELECT COUNT(*)
           FROM return_action_allocations voucher_allocation
@@ -384,13 +409,16 @@ function verifyOrderHeader(
   const lineCount = safeInteger(row.line_count);
   const returnLineCount = safeInteger(row.return_line_count);
   const cardAllocationCount = safeInteger(row.card_allocation_count);
+  const cashAllocationCount = safeInteger(row.cash_allocation_count);
   if (
     exactText(row.plan_action_id, 128) !== actionId ||
     exactText(row.plan_return_order_guid, 128) !== returnOrderGuid ||
-    // 与履约策略一致：含刷卡 → 退货小票（追加券面）；不含刷卡 → 纯券面。
+    // 与履约策略一致：含现金或刷卡 → 退款小票（追加券面）；纯券 → 纯券面。
+    // refund-voucher 仍允许含现金：改策略前冻结的「现金 + 券」计划就是这个形态，不能让它们的券面作废。
     cardAllocationCount === null ||
+    cashAllocationCount === null ||
     (row.receipt_kind === "refund-receipt"
-      ? cardAllocationCount <= 0
+      ? cardAllocationCount + cashAllocationCount <= 0
       : row.receipt_kind !== "refund-voucher" || cardAllocationCount !== 0) ||
     safeInteger(row.print_receipt) !== 1 ||
     !exactText(row.print_job_id, 128) ||
@@ -438,6 +466,7 @@ const HEADER_COLUMNS = [
   "action_cashier_id",
   "allocation_total_cents",
   "card_allocation_count",
+  "cash_allocation_count",
   "voucher_allocation_count",
   "order_guid",
   "order_state",
