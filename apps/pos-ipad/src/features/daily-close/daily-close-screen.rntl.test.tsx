@@ -6,17 +6,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import {
-  Keyboard,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-} from "react-native";
+import { Keyboard, StyleSheet } from "react-native";
 
 import {
-  DAILY_CLOSE_KEYBOARD_AVOIDER_ENABLED,
-  DAILY_CLOSE_KEYBOARD_AVOIDING_BEHAVIOR,
   DAILY_CLOSE_MIN_TOUCH_TARGET,
   DailyCloseScreen,
   resolveDailyCloseAccess,
@@ -86,22 +78,21 @@ describe("DailyCloseScreen", () => {
       "daily-close-back",
       "daily-close-refresh",
       "daily-close-save",
-      "daily-close-show-count",
-      "daily-close-show-history",
+      "daily-close-key-next",
     ]) {
       expect(
         StyleSheet.flatten(screen.getByTestId(testID).props.style).minHeight,
       ).toBeGreaterThanOrEqual(DAILY_CLOSE_MIN_TOUCH_TARGET);
     }
 
-    await fireEvent.changeText(
-      screen.getByTestId("daily-close-count-10000"),
-      "2",
-    );
+    // 默认键盘对准第一个面额（$100）：按 2 即写入张数。
+    await fireEvent.press(screen.getByTestId("daily-close-key-2"));
     expect(presenter.counts).toEqual([
       { denominationCents: 10_000, quantity: 2 },
     ]);
-    expect(screen.getByTestId("daily-close-count-10000").props.value).toBe("2");
+    expect(
+      within(screen.getByTestId("daily-close-count-10000")).getByText("2"),
+    ).toBeTruthy();
     expect(presenter.countedCashCents).toBe(20_000);
     await fireEvent.press(screen.getByTestId("daily-close-save"));
     expect(presenter.saveCalls).toBe(1);
@@ -110,104 +101,159 @@ describe("DailyCloseScreen", () => {
     await screen.unmount();
   });
 
-  it("切换点钞和历史时保留 Presenter 上下文，并允许面额输入唤起系统键盘", async () => {
+  it("点钞不再依赖系统键盘：页面里没有任何文本输入框，键盘常驻显示", async () => {
     const presenter = new ScreenPresenter();
     const screen = await render(<DailyCloseScreen presenter={presenter} />);
 
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("daily-close-show-count").props.accessibilityState
-          .selected,
-      ).toBe(true);
-    });
-
-    expect(() =>
-      fireEvent.press(screen.getByTestId("daily-close-show-history")),
-    ).not.toThrow();
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("daily-close-show-history").props.accessibilityState
-          .selected,
-      ).toBe(true);
-    });
-    expect(
-      screen.getByTestId("daily-close-show-count").props.accessibilityState
-        .selected,
-    ).toBe(false);
-
-    expect(
-      screen.getByTestId("daily-close-count-10000").props.showSoftInputOnFocus,
-    ).toBe(true);
-    expect(
-      screen.getByText(
-        /The numeric keyboard opens automatically for counting; the focused field stays visible above it/,
-      ),
-    ).toBeTruthy();
-
-    expect(() =>
-      fireEvent.press(screen.getByTestId("daily-close-show-count")),
-    ).not.toThrow();
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("daily-close-show-count").props.accessibilityState
-          .selected,
-      ).toBe(true);
-    });
-    await screen.unmount();
-  });
-
-  it("首次进入自动请求 $100 键盘，History 收起键盘且再次 Count 重新聚焦", async () => {
-    const presenter = new ScreenPresenter();
-    const focusInput = jest.spyOn(TextInput.prototype, "focus");
-    const dismissKeyboard = jest.spyOn(Keyboard, "dismiss");
-    const screen = await render(<DailyCloseScreen presenter={presenter} />);
-
-    const firstCountInput = screen.getByTestId("daily-close-count-10000");
-    expect(firstCountInput.props.autoFocus).toBe(true);
-    expect(firstCountInput.props.showSoftInputOnFocus).toBe(true);
-    expect(screen.getByTestId("daily-close-count-5000").props.autoFocus).toBe(
-      false,
-    );
-
-    focusInput.mockClear();
-    dismissKeyboard.mockClear();
-    await fireEvent.press(screen.getByTestId("daily-close-show-history"));
-    expect(dismissKeyboard).toHaveBeenCalledTimes(1);
-    expect(focusInput).not.toHaveBeenCalled();
-
-    await fireEvent.press(screen.getByTestId("daily-close-show-count"));
-    expect(focusInput).toHaveBeenCalledTimes(1);
-    expect(firstCountInput.props.showSoftInputOnFocus).toBe(true);
-
-    await screen.unmount();
-    focusInput.mockRestore();
-    dismissKeyboard.mockRestore();
-  });
-
-  it("营业日打开日期弹层并关闭键盘，只有点钞输入需要滚动到可见区域", async () => {
-    const presenter = new ScreenPresenter();
-    const revealFocusedInput = jest.spyOn(
-      ScrollView.prototype,
-      "scrollResponderScrollNativeHandleToKeyboard",
-    );
-    const dismissKeyboard = jest.spyOn(Keyboard, "dismiss");
-    const screen = await render(<DailyCloseScreen presenter={presenter} />);
-
-    expect(DAILY_CLOSE_KEYBOARD_AVOIDER_ENABLED).toBe(Platform.OS !== "ios");
-    expect(DAILY_CLOSE_KEYBOARD_AVOIDING_BEHAVIOR).toBe("height");
-    if (Platform.OS === "ios") {
-      expect(DAILY_CLOSE_KEYBOARD_AVOIDER_ENABLED).toBe(false);
+    // 回归保护：插 USB 扫码枪后安卓不弹系统软键盘，所以点钞输入必须走应用内键盘。
+    expect(countTextInputs(screen.toJSON())).toBe(0);
+    expect(screen.getByTestId("daily-close-keypad")).toBeTruthy();
+    for (const key of [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "clear",
+      "backspace",
+      "next",
+    ]) {
+      expect(screen.getByTestId(`daily-close-key-${key}`)).toBeTruthy();
     }
     expect(
-      StyleSheet.flatten(
-        screen.getByTestId("daily-close-keyboard-avoider").props.style,
-      ).flex,
-    ).toBe(1);
+      screen.getByText(
+        /Tap a denomination, then use this keypad\. It stays on screen even when a USB scanner is plugged in\./,
+      ),
+    ).toBeTruthy();
+    await screen.unmount();
+  });
 
-    const summaryScroll = screen.getByTestId("daily-close-summary-scroll");
-    expect(summaryScroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
-    expect(summaryScroll.props.keyboardDismissMode).toBe("interactive");
-    expect(summaryScroll.props.keyboardShouldPersistTaps).toBe("handled");
+  it("键盘逐位输入：先选格子，第一次按数字整体替换，之后追加；退格与清零可纠错", async () => {
+    const presenter = new ScreenPresenter();
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+    const press = async (key: string) =>
+      fireEvent.press(screen.getByTestId(`daily-close-key-${key}`));
+
+    await press("1");
+    await press("2");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 10_000,
+      quantity: 12,
+    });
+
+    // 切到 $50 再按 3；回到 $100 后第一次按 7 是整体替换（12 → 7），不是 127。
+    await fireEvent.press(screen.getByTestId("daily-close-denomination-box-5000"));
+    await press("3");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 5_000,
+      quantity: 3,
+    });
+    await fireEvent.press(
+      screen.getByTestId("daily-close-denomination-box-10000"),
+    );
+    await press("7");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 10_000,
+      quantity: 7,
+    });
+    await press("5");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 10_000,
+      quantity: 75,
+    });
+
+    await press("backspace");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 10_000,
+      quantity: 7,
+    });
+    await press("clear");
+    expect(presenter.counts.at(-1)).toEqual({
+      denominationCents: 10_000,
+      quantity: 0,
+    });
+    // 小计随之联动：$50 × 3 仍在。
+    expect(presenter.countedCashCents).toBe(15_000);
+    await screen.unmount();
+  });
+
+  it("「下一格」按面额顺序前进，最后一格回到第一格；键盘表头跟随当前面额", async () => {
+    const presenter = new ScreenPresenter();
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    expect(
+      screen.getByTestId("daily-close-keypad-denomination").props.children,
+    ).toBe("$100");
+    expect(screen.getByText("Next $50")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("daily-close-key-next"));
+    expect(
+      screen.getByTestId("daily-close-keypad-denomination").props.children,
+    ).toBe("$50");
+    expect(
+      StyleSheet.flatten(
+        screen.getByTestId("daily-close-denomination-box-5000").props.style,
+      ).borderColor,
+    ).toBe(posColors.accent);
+    expect(
+      StyleSheet.flatten(
+        screen.getByTestId("daily-close-denomination-box-10000").props.style,
+      ).borderColor,
+    ).toBe(posColors.border);
+
+    // 直接点最后一格（5c），「下一格」绕回 $100。
+    await fireEvent.press(screen.getByTestId("daily-close-denomination-box-5"));
+    expect(screen.getByText("Next $100")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("daily-close-key-next"));
+    expect(
+      screen.getByTestId("daily-close-keypad-denomination").props.children,
+    ).toBe("$100");
+    await screen.unmount();
+  });
+
+  it("处理中（保存 / 加载）时键盘与面额格全部禁用，按键不写入张数", async () => {
+    const presenter = new ScreenPresenter();
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    await act(async () => {
+      presenter.setBusy(true);
+    });
+    await fireEvent.press(screen.getByTestId("daily-close-key-5"));
+    expect(presenter.counts).toEqual([]);
+    expect(
+      screen.getByTestId("daily-close-key-5").props.accessibilityState.disabled,
+    ).toBe(true);
+    expect(
+      screen.getByTestId("daily-close-denomination-box-10000").props
+        .accessibilityState.disabled,
+    ).toBe(true);
+    await screen.unmount();
+  });
+
+  it("中文界面的键盘文案", async () => {
+    mockLanguage = "zh";
+    try {
+      const presenter = new ScreenPresenter();
+      const screen = await render(<DailyCloseScreen presenter={presenter} />);
+      expect(screen.getByText("正在输入")).toBeTruthy();
+      expect(screen.getByText("清零")).toBeTruthy();
+      expect(screen.getByText("下一格 $50")).toBeTruthy();
+      expect(screen.getByText("纸币")).toBeTruthy();
+      expect(screen.getByText("硬币")).toBeTruthy();
+      await screen.unmount();
+    } finally {
+      mockLanguage = "en";
+    }
+  });
+
+  it("营业日打开日期弹层并关闭键盘", async () => {
+    const presenter = new ScreenPresenter();
+    const dismissKeyboard = jest.spyOn(Keyboard, "dismiss");
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
 
     dismissKeyboard.mockClear();
     await fireEvent.press(screen.getByTestId("daily-close-business-date"));
@@ -219,14 +265,7 @@ describe("DailyCloseScreen", () => {
       screen.getByTestId("daily-close-business-date").props.onChangeText,
     ).toBeUndefined();
 
-    await fireEvent(screen.getByTestId("daily-close-count-10000"), "focus", {
-      target: 202,
-    });
-    expect(revealFocusedInput).toHaveBeenCalledTimes(1);
-    expect(revealFocusedInput).toHaveBeenCalledWith(202, 16, true);
-
     await screen.unmount();
-    revealFocusedInput.mockRestore();
     dismissKeyboard.mockRestore();
   });
 
@@ -278,6 +317,7 @@ describe("DailyCloseScreen", () => {
       screen.getByText("View-only access: counting and saving are hidden."),
     ).toBeTruthy();
     expect(screen.queryAllByTestId(/^daily-close-count-/)).toHaveLength(0);
+    expect(screen.queryByTestId("daily-close-keypad")).toBeNull();
     await screen.unmount();
   });
 
@@ -311,49 +351,45 @@ describe("DailyCloseScreen", () => {
     await plainScreen.unmount();
   });
 
-  it("新布局：面额格一行 4 个、张数框 74×52，保存键 72 高且固定在滚动区之外", async () => {
+  it("一屏布局：纸币 / 硬币各一行等分，键盘与保存栏固定在滚动区之外", async () => {
     const presenter = new ScreenPresenter();
     const screen = await render(<DailyCloseScreen presenter={presenter} />);
 
-    const firstInput = screen.getByTestId("daily-close-count-10000");
-    const inputStyle = StyleSheet.flatten(firstInput.props.style);
-    expect(inputStyle.width).toBe(74);
-    expect(inputStyle.height).toBe(52);
-    // 面额格 72 高，外层按 25% 宽度排成一行 4 个。
+    // 11 个面额分两组：纸币 5 个、硬币 6 个，各自一行等分（flex: 1）。
+    expect(screen.getByText("Notes")).toBeTruthy();
+    expect(screen.getByText("Coins")).toBeTruthy();
+    const cellStyle = StyleSheet.flatten(
+      screen.getByTestId("daily-close-denomination-10000").props.style,
+    );
+    expect(cellStyle.flex).toBe(1);
+    expect(cellStyle.minHeight).toBeGreaterThanOrEqual(
+      DAILY_CLOSE_MIN_TOUCH_TARGET,
+    );
     expect(
-      StyleSheet.flatten(
-        screen.getByTestId("daily-close-denomination-box-10000").props.style,
-      ).height,
-    ).toBe(72);
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("daily-close-denomination-10000").props.style,
-      ).width,
-    ).toBe("25%");
-    // 聚焦的面额格用主操作色描边，失焦后恢复。
-    await fireEvent(firstInput, "focus", { target: 1 });
+      StyleSheet.flatten(screen.getByTestId("daily-close-count-10000").props.style)
+        .height,
+    ).toBe(40);
+    // 整个格子都是点选目标，选中的格子用主操作色描边。
     expect(
       StyleSheet.flatten(
         screen.getByTestId("daily-close-denomination-box-10000").props.style,
       ).borderColor,
     ).toBe(posColors.accent);
-    await fireEvent(firstInput, "blur", { target: 1 });
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("daily-close-denomination-box-10000").props.style,
-      ).borderColor,
-    ).toBe(posColors.border);
 
     const save = screen.getByTestId("daily-close-save");
     const saveStyle = StyleSheet.flatten(save.props.style);
     expect(saveStyle.minHeight).toBe(72);
     expect(saveStyle.width).toBe(270);
-    // 保存栏不在汇总滚动区里，内容再长也始终可见；面额输入框仍在滚动区内。
+    // 保存栏、键盘都不在汇总滚动区里，内容再长也始终可见；面额格在滚动区内。
     const summaryScroll = within(
       screen.getByTestId("daily-close-summary-scroll"),
     );
     expect(summaryScroll.queryByTestId("daily-close-save")).toBeNull();
+    expect(summaryScroll.queryByTestId("daily-close-keypad")).toBeNull();
     expect(summaryScroll.getByTestId("daily-close-count-10000")).toBeTruthy();
+    // 历史归档常驻右栏，与点钞同屏（不再有「点钞 / 历史」切换）。
+    expect(screen.queryByTestId("daily-close-show-history")).toBeNull();
+    expect(screen.getByTestId("daily-close-history-close-old")).toBeTruthy();
 
     expect(
       StyleSheet.flatten(screen.getByTestId("daily-close-reprint").props.style)
@@ -364,29 +400,6 @@ describe("DailyCloseScreen", () => {
     expect(screen.getAllByText("Variance").length).toBeGreaterThan(0);
     expect(screen.getAllByText("-$10.00").length).toBeGreaterThan(0);
     await screen.unmount();
-  });
-
-  it("已选中「点钞」时再点一次仍会重新聚焦第一个面额，不调用历史", async () => {
-    const presenter = new ScreenPresenter();
-    const focusInput = jest.spyOn(TextInput.prototype, "focus");
-    const screen = await render(<DailyCloseScreen presenter={presenter} />);
-
-    const count = screen.getByTestId("daily-close-show-count");
-    expect(count.props.accessibilityState.checked).toBe(true);
-    focusInput.mockClear();
-    await fireEvent.press(count);
-    expect(focusInput).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByTestId("daily-close-show-count").props.accessibilityState
-        .checked,
-    ).toBe(true);
-    expect(
-      screen.getByTestId("daily-close-show-history").props.accessibilityState
-        .checked,
-    ).toBe(false);
-
-    await screen.unmount();
-    focusInput.mockRestore();
   });
 });
 
@@ -420,7 +433,6 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
 
     expect(screen.queryByTestId("daily-close-metric-cash-in")).toBeNull();
     expect(screen.queryByTestId("daily-close-metric-cash-out")).toBeNull();
-    await fireEvent.press(screen.getByTestId("daily-close-show-history"));
     expect(screen.queryByTestId("daily-close-archive-cash-in")).toBeNull();
     expect(screen.queryByTestId("daily-close-archive-cash-out")).toBeNull();
     await screen.unmount();
@@ -441,7 +453,6 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
     expect(within(cashOut).getByText("Cash out")).toBeTruthy();
     expect(within(cashOut).getByText("−$12.50")).toBeTruthy();
 
-    await fireEvent.press(screen.getByTestId("daily-close-show-history"));
     expect(
       within(screen.getByTestId("daily-close-archive-cash-in")).getByText(
         "+$70.50",
@@ -473,6 +484,16 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
     }
   });
 });
+
+/** 遍历渲染树，统计 TextInput 宿主节点（系统输入框）的数量。 */
+function countTextInputs(node: unknown): number {
+  if (Array.isArray(node)) {
+    return node.reduce<number>((sum, child) => sum + countTextInputs(child), 0);
+  }
+  if (node === null || typeof node !== "object") return 0;
+  const { children, type } = node as { children?: unknown; type?: unknown };
+  return (type === "TextInput" ? 1 : 0) + countTextInputs(children);
+}
 
 const installmentPayments = [
   { method: "cash", salesCents: 2_000, refundCents: -500, netCents: 1_500 },
@@ -598,6 +619,11 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
     if (this.state.selectedArchive?.closeId === closeId) return;
   }
   public async reprintSelected() {}
+
+  /** 模拟保存 / 加载进行中。 */
+  public setBusy(busy: boolean) {
+    this.patch({ busy });
+  }
 
   /** 模拟日结收尾后展示器请求页面退回收银页。 */
   public requestReturnToSales() {
