@@ -2873,6 +2873,65 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
+        public async Task ImportNonHotbargain_新建与软删除恢复均不生成分店价格任务()
+        {
+            // 回归：仓库行建出来时零售价（OEMPrice）占位为 0，有效零售价会从商品原价「变」成 0，
+            // 若不跳过价格任务，各分店会收到「零售价 → $0.00」的改价通知。
+            const string newCode = "P-NON-HB-NO-TASK-CREATE";
+            const string restoredCode = "P-NON-HB-NO-TASK-RESTORE";
+            await _db.Insertable(new List<Product>
+            {
+                new()
+                {
+                    UUID = $"uuid-{newCode}",
+                    ProductCode = newCode,
+                    ProductName = "非国内新建不建任务商品",
+                    PurchasePrice = 4.28m,
+                    RetailPrice = 9.9m,
+                    IsActive = true,
+                    IsDeleted = false,
+                },
+                new()
+                {
+                    UUID = $"uuid-{restoredCode}",
+                    ProductCode = restoredCode,
+                    ProductName = "非国内恢复不建任务商品",
+                    PurchasePrice = 5.28m,
+                    RetailPrice = 12.9m,
+                    IsActive = true,
+                    IsDeleted = false,
+                },
+            }).ExecuteCommandAsync();
+            await _db.Insertable(new WarehouseProduct
+            {
+                ProductCode = restoredCode,
+                CreatedBy = "旧操作人",
+                UpdatedBy = "旧操作人",
+                IsActive = false,
+                IsDeleted = true,
+            }).ExecuteCommandAsync();
+            var contexts = new List<WarehouseProductChangeHistoryContextDto>();
+
+            var result = await CreateService(
+                changeHistoryService: CreateCapturingChangeHistoryService(contexts)
+            ).ImportNonHotbargainProductsAsync(
+                new ImportNonHotbargainRequestDto
+                {
+                    ProductCodes = new List<string> { newCode, restoredCode },
+                },
+                "仓库员NoTask"
+            );
+
+            Assert.True(result.Success, result.Message);
+            Assert.NotEmpty(contexts);
+            Assert.All(contexts, context =>
+            {
+                Assert.Equal("NonDomesticImport", context.Source);
+                Assert.True(context.SkipPriceTasks);
+            });
+        }
+
+        [Fact]
         public async Task UpdatedBy_移动端修改写入传入操作人()
         {
             const string productCode = "P-UPDATED-BY-MOBILE";
