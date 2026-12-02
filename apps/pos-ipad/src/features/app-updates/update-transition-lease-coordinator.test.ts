@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   UPDATE_TRANSITION_IN_PROGRESS,
+  UPDATE_TRANSITION_OPERATIONS_BUSY,
   UpdateTransitionLeaseCoordinator,
 } from "./update-transition-lease-coordinator";
 
@@ -74,6 +75,31 @@ test("transition 同步封闭新 operation，并等待已在途 operation 完成
     "transition:finished",
     "barrier:released",
   ]);
+});
+
+test("在途 operation 一直不结束时 transition 超时放弃并重新开门，不进入临界区", async () => {
+  const coordinator = new UpdateTransitionLeaseCoordinator({ drainTimeoutMs: 20 });
+  let barrierEntered = false;
+  coordinator.bindTransitionBarrier(async (operation) => {
+    barrierEntered = true;
+    return operation();
+  });
+  const stuck = deferred<void>();
+  const existing = coordinator.runOperation(() => stuck.promise);
+
+  await assert.rejects(
+    coordinator.runTransition(async () => "must-not-run"),
+    (error: unknown) =>
+      (error as Error & { code?: string }).code ===
+        UPDATE_TRANSITION_OPERATIONS_BUSY,
+  );
+  assert.equal(barrierEntered, false);
+  assert.equal(coordinator.isTransitionActive(), false);
+  // 重新开门后普通业务 operation 立即可用；迟到完成的旧 operation 不影响后续切换。
+  assert.equal(await coordinator.runOperation(() => "ok"), "ok");
+  stuck.resolve();
+  await existing;
+  assert.equal(await coordinator.runTransition(async () => "done"), "done");
 });
 
 test("transition 异常或 unavailable 结果都在 finally 释放，随后 operation 可继续", async () => {

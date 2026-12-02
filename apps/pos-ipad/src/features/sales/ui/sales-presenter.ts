@@ -1190,7 +1190,10 @@ export class SalesPresenter {
               clearCartSignalled = false;
             }
           } catch {
-            clearCartSignalled = false;
+            // 清车可能已在提交租约内完成（connected-sales-runtime 先清一次），这里只是重复信号失败；
+            // 以购物车实际是否为空为准，空车就不要把「新交易」挡住。
+            cartAfterCommit = this.readCartAfterFailedClear(cartAtConfirmation);
+            clearCartSignalled = cartAfterCommit.lines.length === 0;
           }
 
           this.cashIntentId = null;
@@ -1232,7 +1235,9 @@ export class SalesPresenter {
       return false;
     }
     if (this.state.success?.clearCartSignalled !== true) {
-      this.patchState({ errorCode: "cart-clear-failed" });
+      // 已提交订单的清车信号失败：点「新交易」即重试清车（按订单号幂等），成功后直接进入下一单。
+      // 车里仍留着已提交订单的商品时绝不放行，避免下一单把它们再收一次钱。
+      this.retryClearAfterCommittedOrder(this.state.success?.orderGuid ?? null);
       return false;
     }
     const cart = this.dependencies.cart.getSnapshot();
@@ -1315,6 +1320,49 @@ export class SalesPresenter {
    * 手点「添加 / 确认」：弹窗要等异步加购完成才关闭，期间连点会把同一次输入重复加购
    * （开价商品每次都是一条独立新行）。加购完成前忽略重复触发；扫码入口不走这里，不受影响。
    */
+  private readCartAfterFailedClear(fallback: CartSnapshot): CartSnapshot {
+    try {
+      return this.dependencies.cart.getSnapshot();
+    } catch {
+      return fallback;
+    }
+  }
+
+  private clearRetryInFlight = false;
+
+  private retryClearAfterCommittedOrder(orderGuid: string | null): void {
+    if (!orderGuid) {
+      this.patchState({ errorCode: "cart-clear-failed" });
+      return;
+    }
+    if (this.clearRetryInFlight) return;
+    this.clearRetryInFlight = true;
+    void this.dependencies.cart
+      .clearAfterCommittedOrder(orderGuid)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        this.clearRetryInFlight = false;
+        const success = this.state.success;
+        if (this.destroyed || this.state.phase !== "success" || success?.orderGuid !== orderGuid) {
+          return;
+        }
+        const cart = this.readCartAfterFailedClear(this.state.cart);
+        if (cart.lines.length > 0) {
+          this.patchState({ cart, errorCode: "cart-clear-failed" });
+          return;
+        }
+        this.patchState({
+          cart,
+          errorCode: null,
+          success: { ...success, clearCartSignalled: true },
+        });
+        this.startNewSale();
+      });
+  }
+
   private runManualProductAdd(operation: () => Promise<void>): Promise<boolean> {
     if (this.manualProductAddInFlight) return Promise.resolve(false);
     this.manualProductAddInFlight = true;

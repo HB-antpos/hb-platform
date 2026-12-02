@@ -646,6 +646,36 @@ test("立即重启：reload 失败时原样抛出并释放租约，界面可改�
   assert.equal(orchestrator.getGate().canStartNewTransaction, false);
 });
 
+test("立即重启：reload 返回后进程没被替换、或 reload 一直不返回，看门狗到时释放租约重新开门", async () => {
+  const reloads: readonly (() => Promise<void>)[] = [
+    async () => undefined,
+    () => new Promise<void>(() => undefined),
+  ];
+  for (const reload of reloads) {
+    const transition = configuredTransition();
+    const ota: FakeOta = new FakeOta(otaOptional);
+    ota.onApply = async () => ({ state: "downloaded", reason: null });
+    const orchestrator: AppUpdateOrchestrator = new AppUpdateOrchestrator({
+      installedVersion: "1.0.0",
+      native: new FakeNative(nativeEnabled),
+      ota,
+      transition,
+      appStore: { async open() {} },
+      safety: { getSafetySnapshot: () => safeSnapshot() },
+      restart: { isAvailable: () => true, reload },
+      reloadWatchdogMs: 20,
+    });
+    await orchestrator.performSelectedUpdate();
+    await assert.rejects(
+      orchestrator.restartToApplyDownloadedUpdate(),
+      (error: unknown) =>
+        (error as Error & { code?: string }).code === "APP_UPDATE_RELOAD_TIMEOUT",
+    );
+    assert.equal(transition.isTransitionActive(), false);
+    assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+  }
+});
+
 test("安卓后台下载：发现 OTA 即在租约外下载，下载期间照常收银，进度只按整数百分比推送", async () => {
   const ota = new FakeOta(null);
   const transition = configuredTransition();

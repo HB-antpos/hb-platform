@@ -153,6 +153,28 @@ test("OTA 刷新失败保留内存，否则只回退同 scope 的合法缓存", 
   assert.deepEqual(cached.getPolicy(), POS_IPAD_OTA_NONE_POLICY);
 });
 
+test("离线冷启动：缓存目标正是当前运行的更新时按无更新处理，不再关新交易门禁", async () => {
+  const required: PosIpadOtaUpdatePolicy = Object.freeze({ ...policy, state: "required" });
+  const running = new OtaUpdateCoordinator({
+    automaticChecksEnabled: true,
+    metadata: { ...metadata, currentUpdateId: policy.iosUpdateId.toUpperCase() },
+    policyStore: new MemoryStore(required),
+    remote: { async getPolicy() { throw new Error("offline"); } },
+  });
+  assert.equal((await running.refreshOnStartup()).source, "cache");
+  assert.deepEqual(running.getPolicy(), POS_IPAD_OTA_NONE_POLICY);
+
+  // 仍在旧版本上时，缓存的强制更新照常生效。
+  const stale = new OtaUpdateCoordinator({
+    automaticChecksEnabled: true,
+    metadata: { ...metadata, currentUpdateId: "923e4567-e89b-42d3-a456-426614174000" },
+    policyStore: new MemoryStore(required),
+    remote: { async getPolicy() { throw new Error("offline"); } },
+  });
+  await stale.refreshOnStartup();
+  assert.deepEqual(stale.getPolicy(), required);
+});
+
 test("development/test mode 使用显式 none，不触网、不读取生产缓存", async () => {
   let remoteCalls = 0;
   let cacheReads = 0;

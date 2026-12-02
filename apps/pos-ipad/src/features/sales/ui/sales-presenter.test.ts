@@ -810,7 +810,7 @@ test("只有交易提交成功后才发出清空购物车信号并进入成功�
   presenter.destroy();
 });
 
-test("订单已提交但清空信号失败时仍显示成功，并阻止开始下一单", async () => {
+test("订单已提交但清空信号失败、车里仍有商品时仍显示成功，并阻止开始下一单", async () => {
   const cart = new MemoryCartPort(saleCart());
   cart.clearAfterCommittedOrder = async () => {
     throw new Error("cart adapter failed");
@@ -826,6 +826,59 @@ test("订单已提交但清空信号失败时仍显示成功，并阻止开始�
   assert.equal(presenter.getState().success?.clearCartSignalled, false);
   assert.equal(presenter.startNewSale(), false);
   assert.equal(presenter.getState().phase, "success");
+
+  presenter.destroy();
+});
+
+test("清车信号抛错但购物车其实已清空时，照常允许开始下一单", async () => {
+  const cart = new MemoryCartPort(saleCart());
+  const originalClear = cart.clearAfterCommittedOrder.bind(cart);
+  cart.clearAfterCommittedOrder = async (orderGuid) => {
+    // 车已在提交租约内清空，只是重复信号失败（例如会话校验抛错）。
+    await originalClear(orderGuid);
+    throw new Error("duplicate clear signal failed");
+  };
+  const { presenter } = createPresenter({ cart });
+
+  await presenter.openCash();
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().errorCode, null);
+  assert.equal(presenter.getState().success?.clearCartSignalled, true);
+  assert.equal(presenter.startNewSale(), true);
+  assert.equal(presenter.getState().phase, "selling");
+
+  presenter.destroy();
+});
+
+test("清车首次失败后点「新交易」重试清车，成功即进入下一单", async () => {
+  const cart = new MemoryCartPort(saleCart());
+  const originalClear = cart.clearAfterCommittedOrder.bind(cart);
+  let failNext = true;
+  cart.clearAfterCommittedOrder = async (orderGuid) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("transient clear failure");
+    }
+    await originalClear(orderGuid);
+  };
+  const { presenter } = createPresenter({ cart });
+
+  await presenter.openCash();
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+  assert.equal(presenter.getState().success?.clearCartSignalled, false);
+
+  assert.equal(presenter.startNewSale(), false);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 首次失败不计入；重试成功的那次是唯一一条清车信号。
+  assert.equal(cart.clearSignals.length, 1);
+  assert.equal(cart.getSnapshot().lines.length, 0);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, null);
 
   presenter.destroy();
 });
