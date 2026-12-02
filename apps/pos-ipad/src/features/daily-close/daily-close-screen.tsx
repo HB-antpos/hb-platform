@@ -1,28 +1,17 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type Ref,
-} from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  Text,
-  View,
-  type FocusEvent,
-  type TextInput,
-} from "react-native";
+import { ScrollView, Text, View } from "react-native";
 
 import {
   dailyCloseText,
   resolveDailyCloseLocale,
   type DailyCloseLocale,
 } from "./daily-close-copy";
+import {
+  applyDailyCloseKeypadKey,
+  type DailyCloseKeypadKey,
+} from "./daily-close-domain";
+import { DailyCloseKeypad } from "./daily-close-keypad";
 import {
   type DailyClosePresenter,
   type DailyCloseState,
@@ -38,21 +27,13 @@ import { PosButton } from "@/ui/controls/pos-button";
 import { PosDatePickerField } from "@/ui/controls/pos-date-picker-field";
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
-import { PosTextInput } from "@/ui/controls/pos-text-input";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
-import {
-  createPosStyles,
-  posColors,
-  posRadius,
-  posTouch,
-  usePosThemeVersion,
-} from "@/ui/theme";
+import { createPosStyles, posRadius, usePosThemeVersion } from "@/ui/theme";
 
 export const DAILY_CLOSE_MIN_TOUCH_TARGET = 44;
-export const DAILY_CLOSE_KEYBOARD_AVOIDER_ENABLED = Platform.OS !== "ios";
-export const DAILY_CLOSE_KEYBOARD_AVOIDING_BEHAVIOR = "height";
 
-const DAILY_CLOSE_KEYBOARD_SCROLL_OFFSET = 16;
+/** 5 澳元及以上是纸币，以下是硬币（与归档小计口径一致）。 */
+const NOTE_MIN_CENTS = 500;
 
 export type DailyCloseScreenPresenter = Pick<
   DailyClosePresenter,
@@ -63,8 +44,6 @@ export type DailyCloseScreenPresenter = Pick<
   | "selectArchive"
   | "setBusinessDate"
   | "setCount"
-  | "showCount"
-  | "showHistory"
   | "subscribe"
 > &
   Readonly<{ getState(): DailyCloseState }>;
@@ -93,17 +72,27 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
   const locale = resolveDailyCloseLocale(
     i18n.resolvedLanguage ?? i18n.language,
   );
-  const firstCountInputRef = useRef<TextInput>(null);
-  const summaryScrollRef = useRef<ScrollView>(null);
-
-  const revealSummaryInput = useCallback((event: FocusEvent) => {
-    // 自动 inset 负责腾出键盘空间；这里再把实际焦点精确滚到键盘上沿。
-    summaryScrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(
-      event.target,
-      DAILY_CLOSE_KEYBOARD_SCROLL_OFFSET,
-      true,
-    );
-  }, []);
+  // 键盘当前对准的面额格；null 表示还没点过，默认落在第一个面额上。
+  // replaceOnNext：刚选中某格时，第一次按数字是整体替换（等价于旧输入框「聚焦即全选」）。
+  const [focus, setFocus] = useState<{
+    cents: AudCashDenominationCents | null;
+    replaceOnNext: boolean;
+  }>({ cents: null, replaceOnNext: true });
+  const activeIndex = Math.max(
+    0,
+    state.counts.findIndex((count) => count.denominationCents === focus.cents),
+  );
+  const activeCount = state.counts[activeIndex] ?? null;
+  const nextCount =
+    state.counts.length > 0
+      ? (state.counts[(activeIndex + 1) % state.counts.length] ?? null)
+      : null;
+  const noteCounts = state.counts.filter(
+    (count) => count.denominationCents >= NOTE_MIN_CENTS,
+  );
+  const coinCounts = state.counts.filter(
+    (count) => count.denominationCents < NOTE_MIN_CENTS,
+  );
 
   useEffect(() => {
     setBusinessDate(state.businessDate);
@@ -113,20 +102,33 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
     void presenter.load();
   }, [presenter]);
 
-  useEffect(() => {
-    if (state.activePane === "history") Keyboard.dismiss();
-  }, [state.activePane]);
-
   const refresh = () => {
     if (!presenter.setBusinessDate(businessDate)) return;
     void presenter.load();
   };
 
-  const showCount = () => {
-    presenter.showCount();
-    // 重新取得第一响应者，确保从 History 返回或重复点 Count 时再次请求系统键盘。
-    firstCountInputRef.current?.blur();
-    firstCountInputRef.current?.focus();
+  const selectDenomination = (cents: AudCashDenominationCents) => {
+    setFocus({ cents, replaceOnNext: true });
+  };
+
+  const pressKey = (key: DailyCloseKeypadKey) => {
+    if (!activeCount || state.busy) return;
+    const next = applyDailyCloseKeypadKey({
+      key,
+      quantity: activeCount.quantity,
+      replaceOnNext: focus.replaceOnNext,
+    });
+    if (next.quantity !== activeCount.quantity) {
+      presenter.setCount(activeCount.denominationCents, next.quantity);
+    }
+    setFocus({
+      cents: activeCount.denominationCents,
+      replaceOnNext: next.replaceOnNext,
+    });
+  };
+
+  const focusNext = () => {
+    if (nextCount) selectDenomination(nextCount.denominationCents);
   };
 
   return (
@@ -165,13 +167,6 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
                 testID="daily-close-refresh"
                 tone="quiet"
               />
-              <PaneSwitch
-                activePane={state.activePane}
-                disabled={state.busy}
-                locale={locale}
-                onShowCount={showCount}
-                onShowHistory={() => presenter.showHistory()}
-              />
             </>
           }
           backLabel={dailyCloseText(locale, "action.back")}
@@ -183,30 +178,20 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
       }
       testID="daily-close-screen"
     >
-      <KeyboardAvoidingView
-        behavior={DAILY_CLOSE_KEYBOARD_AVOIDING_BEHAVIOR}
-        // iOS 由 ScrollView 的 keyboard inset 负责避让，避免重复计算同一键盘高度。
-        enabled={DAILY_CLOSE_KEYBOARD_AVOIDER_ENABLED}
-        style={styles.keyboardAvoider}
-        testID="daily-close-keyboard-avoider"
-      >
-        <View style={styles.page}>
-          {state.statusCode ? (
-            <StatusBanner locale={locale} statusCode={state.statusCode} />
-          ) : null}
+      <View style={styles.page}>
+        {state.statusCode ? (
+          <StatusBanner locale={locale} statusCode={state.statusCode} />
+        ) : null}
 
-          <View style={styles.workspace} testID="daily-close-workspace">
-            <View style={styles.mainColumn}>
+        <View style={styles.workspace} testID="daily-close-workspace">
+          <View style={styles.mainColumn}>
+            <View style={styles.mainTop}>
               {/*
-                汇总与点钞放在同一个滚动容器里：软键盘弹出时整列一起上移，
-                才能把正在输入的面额露在键盘上方（面额输入框不能移出这个容器）。
+                汇总与点钞放在同一个纵向容器里：常规屏高下整页一屏放下、不用滚动；
+                只有分期、现金存取把汇总撑得很高时才出现滚动，而不是把面额格挤出屏幕。
               */}
               <ScrollView
-                automaticallyAdjustKeyboardInsets
                 contentContainerStyle={styles.mainScrollContent}
-                keyboardDismissMode="interactive"
-                keyboardShouldPersistTaps="handled"
-                ref={summaryScrollRef}
                 style={styles.mainScroll}
                 testID="daily-close-summary-scroll"
               >
@@ -217,9 +202,6 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
                     <View style={styles.countHeader}>
                       <Text style={styles.cardTitle}>
                         {dailyCloseText(locale, "count.title")}
-                      </Text>
-                      <Text numberOfLines={3} style={styles.countHint}>
-                        {dailyCloseText(locale, "count.hint")}
                       </Text>
                       <PosPill
                         label={dailyCloseText(locale, "count.notes", {
@@ -235,33 +217,22 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
                       />
                     </View>
 
-                    <View style={styles.denominationGrid}>
-                      {state.counts.map((count, index) => (
-                        <DenominationField
-                          autoFocus={
-                            index === 0 &&
-                            state.activePane === "count" &&
-                            !state.busy
-                          }
-                          count={count.quantity}
-                          denominationCents={count.denominationCents}
-                          disabled={state.busy}
-                          inputRef={
-                            index === 0 ? firstCountInputRef : undefined
-                          }
-                          key={count.denominationCents}
-                          locale={locale}
-                          onChange={(quantity) =>
-                            presenter.setCount(
-                              count.denominationCents,
-                              quantity,
-                            )
-                          }
-                          onFocus={revealSummaryInput}
-                          subtotalCents={count.subtotalCents}
-                        />
-                      ))}
-                    </View>
+                    <DenominationGroup
+                      activeCents={activeCount?.denominationCents ?? null}
+                      counts={noteCounts}
+                      disabled={state.busy}
+                      label={dailyCloseText(locale, "count.notesGroup")}
+                      locale={locale}
+                      onSelect={selectDenomination}
+                    />
+                    <DenominationGroup
+                      activeCents={activeCount?.denominationCents ?? null}
+                      counts={coinCounts}
+                      disabled={state.busy}
+                      label={dailyCloseText(locale, "count.coinsGroup")}
+                      locale={locale}
+                      onSelect={selectDenomination}
+                    />
                   </View>
                 ) : (
                   <View style={styles.permissionNote}>
@@ -272,113 +243,134 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
                 )}
               </ScrollView>
 
-              {/* 保存栏固定在左栏底部，不随汇总和面额滚动。 */}
+              {/* 应用内数字键盘：插着 USB 扫码枪时系统软键盘不弹，点钞全靠它。 */}
               {state.access.canSave ? (
-                <View style={styles.saveBar}>
-                  <View>
-                    <Text style={styles.saveLabel}>
-                      {dailyCloseText(locale, "count.countedCash")}
-                    </Text>
-                    <Text
-                      adjustsFontSizeToFit
-                      numberOfLines={1}
-                      style={styles.countedAmount}
-                    >
-                      {money(state.countedCashCents)}
-                    </Text>
-                  </View>
-                  <View style={styles.varianceGroup}>
-                    <Text style={styles.saveLabel}>
-                      {dailyCloseText(locale, "count.varianceLabel")}
-                    </Text>
-                    <Text
-                      adjustsFontSizeToFit
-                      numberOfLines={1}
-                      style={[
-                        styles.varianceAmount,
-                        state.varianceCents === 0
-                          ? styles.varianceBalanced
-                          : styles.varianceDifferent,
-                      ]}
-                    >
-                      {signedMoney(state.varianceCents)}
-                    </Text>
-                  </View>
-                  <PosButton
-                    disabled={
-                      state.busy || !state.summary || state.kind !== "ready"
-                    }
-                    icon="content-save-check-outline"
-                    label={
-                      state.busy
-                        ? dailyCloseText(locale, "action.working")
-                        : dailyCloseText(locale, "action.save")
-                    }
-                    onPress={() => void presenter.saveAndPrint()}
-                    size="large"
-                    style={styles.saveButton}
-                    testID="daily-close-save"
-                    tone="primary"
-                  />
-                </View>
-              ) : null}
-            </View>
-
-            <View style={[styles.card, styles.archivePanel]}>
-              <Text style={styles.cardTitle}>
-                {dailyCloseText(locale, "history.title")}
-              </Text>
-              <Text style={styles.archiveHint}>
-                {dailyCloseText(locale, "history.hint")}
-              </Text>
-
-              <ScrollView
-                contentContainerStyle={styles.archiveScrollContent}
-                style={styles.archiveScroll}
-              >
-                {state.archives.length === 0 ? (
-                  <Text style={styles.historyEmpty}>
-                    {dailyCloseText(locale, "history.empty")}
-                  </Text>
-                ) : (
-                  state.archives.map((archive) => (
-                    <ArchiveRow
-                      archive={archive}
-                      key={archive.closeId}
-                      onPress={() => presenter.selectArchive(archive.closeId)}
-                      selected={
-                        state.selectedArchive?.closeId === archive.closeId
-                      }
-                    />
-                  ))
-                )}
-
-                {state.selectedArchive ? (
-                  <ArchiveDetails
-                    archive={state.selectedArchive}
-                    locale={locale}
-                  />
-                ) : null}
-              </ScrollView>
-
-              {state.access.canReprint ? (
-                <PosButton
-                  disabled={state.busy || !state.selectedArchive}
-                  icon="printer-outline"
-                  label={
-                    state.busy
-                      ? dailyCloseText(locale, "action.working")
-                      : dailyCloseText(locale, "action.reprint")
+                <DailyCloseKeypad
+                  denominationLabel={
+                    activeCount
+                      ? denominationLabel(activeCount.denominationCents)
+                      : null
                   }
-                  onPress={() => void presenter.reprintSelected()}
-                  size="button"
-                  testID="daily-close-reprint"
+                  disabled={state.busy}
+                  locale={locale}
+                  nextDenominationLabel={
+                    nextCount
+                      ? denominationLabel(nextCount.denominationCents)
+                      : null
+                  }
+                  onKey={pressKey}
+                  onNext={focusNext}
+                  quantity={activeCount?.quantity ?? 0}
                 />
               ) : null}
             </View>
+
+            {/* 保存栏整宽固定在汇总、点钞和键盘下方，不随内容滚动。 */}
+            {state.access.canSave ? (
+              <View style={styles.saveBar}>
+                <View>
+                  <Text style={styles.saveLabel}>
+                    {dailyCloseText(locale, "count.countedCash")}
+                  </Text>
+                  <Text
+                    adjustsFontSizeToFit
+                    numberOfLines={1}
+                    style={styles.countedAmount}
+                  >
+                    {money(state.countedCashCents)}
+                  </Text>
+                </View>
+                <View style={styles.varianceGroup}>
+                  <Text style={styles.saveLabel}>
+                    {dailyCloseText(locale, "count.varianceLabel")}
+                  </Text>
+                  <Text
+                    adjustsFontSizeToFit
+                    numberOfLines={1}
+                    style={[
+                      styles.varianceAmount,
+                      state.varianceCents === 0
+                        ? styles.varianceBalanced
+                        : styles.varianceDifferent,
+                    ]}
+                  >
+                    {signedMoney(state.varianceCents)}
+                  </Text>
+                </View>
+                <PosButton
+                  disabled={
+                    state.busy || !state.summary || state.kind !== "ready"
+                  }
+                  icon="content-save-check-outline"
+                  label={
+                    state.busy
+                      ? dailyCloseText(locale, "action.working")
+                      : dailyCloseText(locale, "action.save")
+                  }
+                  onPress={() => void presenter.saveAndPrint()}
+                  size="large"
+                  style={styles.saveButton}
+                  testID="daily-close-save"
+                  tone="primary"
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View style={[styles.card, styles.archivePanel]}>
+            <Text style={styles.cardTitle}>
+              {dailyCloseText(locale, "history.title")}
+            </Text>
+            <Text style={styles.archiveHint}>
+              {dailyCloseText(locale, "history.hint")}
+            </Text>
+
+            <ScrollView
+              contentContainerStyle={styles.archiveScrollContent}
+              style={styles.archiveScroll}
+            >
+              {state.archives.length === 0 ? (
+                <Text style={styles.historyEmpty}>
+                  {dailyCloseText(locale, "history.empty")}
+                </Text>
+              ) : (
+                state.archives.map((archive) => (
+                  <ArchiveRow
+                    archive={archive}
+                    key={archive.closeId}
+                    onPress={() => presenter.selectArchive(archive.closeId)}
+                    selected={
+                      state.selectedArchive?.closeId === archive.closeId
+                    }
+                  />
+                ))
+              )}
+
+              {state.selectedArchive ? (
+                <ArchiveDetails
+                  archive={state.selectedArchive}
+                  locale={locale}
+                />
+              ) : null}
+            </ScrollView>
+
+            {state.access.canReprint ? (
+              <PosButton
+                disabled={state.busy || !state.selectedArchive}
+                icon="printer-outline"
+                label={
+                  state.busy
+                    ? dailyCloseText(locale, "action.working")
+                    : dailyCloseText(locale, "action.reprint")
+                }
+                onPress={() => void presenter.reprintSelected()}
+                size="button"
+                testID="daily-close-reprint"
+              />
+            ) : null}
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </PosScreenFrame>
   );
 }
@@ -417,83 +409,6 @@ export function DailyCloseUnavailableScreen({
   );
 }
 
-/**
- * 「点钞 / 历史」切换。外观与 PosSegmented 一致，但已选中的一段再点一次仍会回调：
- * 收银员收起键盘后再点「点钞」要能重新唤起键盘，而 PosSegmented 对已选中段不回调。
- */
-function PaneSwitch({
-  activePane,
-  disabled,
-  locale,
-  onShowCount,
-  onShowHistory,
-}: Readonly<{
-  activePane: DailyCloseState["activePane"];
-  disabled: boolean;
-  locale: DailyCloseLocale;
-  onShowCount(): void;
-  onShowHistory(): void;
-}>) {
-  usePosThemeVersion();
-  const options = [
-    {
-      label: dailyCloseText(locale, "action.count"),
-      onPress: onShowCount,
-      pane: "count",
-      testID: "daily-close-show-count",
-    },
-    {
-      label: dailyCloseText(locale, "action.history"),
-      onPress: onShowHistory,
-      pane: "history",
-      testID: "daily-close-show-history",
-    },
-  ] as const;
-  return (
-    <View accessibilityRole="radiogroup" style={styles.paneSwitch}>
-      {options.map((option, index) => {
-        const selected = option.pane === activePane;
-        return (
-          <PosPressable
-            accessibilityLabel={option.label}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: selected, disabled, selected }}
-            disabled={disabled}
-            key={option.pane}
-            onPress={option.onPress}
-            sound="navigate"
-            style={({ pressed }) => [
-              styles.paneSegment,
-              index > 0 && styles.paneSegmentDivider,
-              selected && styles.paneSegmentSelected,
-              pressed && !selected && styles.paneSegmentPressed,
-            ]}
-            testID={option.testID}
-          >
-            <Text
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              numberOfLines={1}
-              style={[
-                styles.paneSegmentLabel,
-                {
-                  color: selected
-                    ? posColors.onInverse
-                    : disabled
-                      ? posColors.disabledInk
-                      : posColors.mutedInk,
-                },
-              ]}
-            >
-              {option.label}
-            </Text>
-          </PosPressable>
-        );
-      })}
-    </View>
-  );
-}
-
 /** 当日汇总：左边付款方式表（有分期时再加一张分期表），右边 4 个指标。 */
 function SummaryCard({
   locale,
@@ -501,6 +416,8 @@ function SummaryCard({
 }: Readonly<{ locale: DailyCloseLocale; state: DailyCloseState }>) {
   usePosThemeVersion();
   const summary = state.summary;
+  // 有分期时汇总多出一张表：两张表一起压缩行高，尽量仍与点钞同屏。
+  const compact = (summary?.installmentPaymentCount ?? 0) > 0;
   return (
     <View style={[styles.card, styles.summaryCard]}>
       <View style={styles.summaryTables}>
@@ -518,6 +435,7 @@ function SummaryCard({
             <TenderTable
               firstColumnLabel={dailyCloseText(locale, "tender.method")}
               locale={locale}
+              compact={compact}
               rowTestIDPrefix="daily-close-tender"
               tenders={summary.tenders}
             />
@@ -526,6 +444,7 @@ function SummaryCard({
                 firstColumnLabel={dailyCloseText(locale, "installment.title", {
                   count: summary.installmentPaymentCount,
                 })}
+                compact={compact}
                 locale={locale}
                 rowTestIDPrefix="daily-close-installment"
                 tenders={summary.installmentPayments}
@@ -586,12 +505,14 @@ function SummaryCard({
 }
 
 function TenderTable({
+  compact,
   firstColumnLabel,
   locale,
   rowTestIDPrefix,
   tenders,
   testID,
 }: Readonly<{
+  compact: boolean;
   firstColumnLabel: string;
   locale: DailyCloseLocale;
   rowTestIDPrefix: string;
@@ -629,6 +550,7 @@ function TenderTable({
       </View>
       {tenders.map((tender) => (
         <TenderRow
+          compact={compact}
           key={tender.method}
           locale={locale}
           tender={tender}
@@ -640,17 +562,22 @@ function TenderTable({
 }
 
 function TenderRow({
+  compact,
   locale,
   tender,
   testID,
 }: Readonly<{
+  compact: boolean;
   locale: DailyCloseLocale;
   tender: DailyCloseTenderBreakdown;
   testID: string;
 }>) {
   usePosThemeVersion();
   return (
-    <View style={styles.tenderRow} testID={testID}>
+    <View
+      style={[styles.tenderRow, compact && styles.tenderRowCompact]}
+      testID={testID}
+    >
       <Text
         numberOfLines={2}
         style={[styles.tenderText, styles.tenderMethodCell]}
@@ -713,91 +640,124 @@ function Metric({
       <Text numberOfLines={1} style={styles.metricLabel}>
         {label}
       </Text>
-      <Text adjustsFontSizeToFit numberOfLines={1} style={styles.metricValue}>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        style={[styles.metricValue, emphasized && styles.metricValueEmphasized]}
+      >
         {value}
       </Text>
     </View>
   );
 }
 
+type DenominationCount = DailyCloseState["counts"][number];
+
+/** 一组面额（纸币或硬币）：一行等分排开，行高随屏幕伸缩。 */
+function DenominationGroup({
+  activeCents,
+  counts,
+  disabled,
+  label,
+  locale,
+  onSelect,
+}: Readonly<{
+  activeCents: AudCashDenominationCents | null;
+  counts: readonly DenominationCount[];
+  disabled: boolean;
+  label: string;
+  locale: DailyCloseLocale;
+  onSelect(denominationCents: AudCashDenominationCents): void;
+}>) {
+  usePosThemeVersion();
+  return (
+    <View style={styles.denominationGroup}>
+      <View style={styles.groupLabelRow}>
+        <Text style={styles.groupLabel}>{label}</Text>
+        <View style={styles.groupRule} />
+      </View>
+      <View style={styles.denominationRow}>
+        {counts.map((count) => (
+          <DenominationField
+            active={count.denominationCents === activeCents}
+            count={count.quantity}
+            denominationCents={count.denominationCents}
+            disabled={disabled}
+            key={count.denominationCents}
+            locale={locale}
+            onSelect={() => onSelect(count.denominationCents)}
+            subtotalCents={count.subtotalCents}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 单个面额格。张数不再是系统输入框，而是显示值：整格可点选，数字由应用内键盘写入。
+ * testID `daily-close-count-*` 挂在张数显示框上，点按整个格子（`-box-`）即选中。
+ */
 function DenominationField({
-  autoFocus,
+  active,
   count,
   denominationCents,
   disabled,
-  inputRef,
   locale,
-  onChange,
-  onFocus,
+  onSelect,
   subtotalCents,
 }: Readonly<{
-  autoFocus: boolean;
+  active: boolean;
   count: number;
   denominationCents: AudCashDenominationCents;
   disabled: boolean;
-  inputRef?: Ref<TextInput> | undefined;
   locale: DailyCloseLocale;
-  onChange(quantity: number): void;
-  onFocus(event: FocusEvent): void;
+  onSelect(): void;
   subtotalCents: number;
 }>) {
   usePosThemeVersion();
-  // 仅用于高亮当前正在输入的面额格，不参与任何业务判断。
-  const [focused, setFocused] = useState(false);
   return (
     <View
       style={styles.denominationCell}
       testID={`daily-close-denomination-${denominationCents}`}
     >
-      <View
-        style={[styles.denomination, focused && styles.denominationFocused]}
+      <PosPressable
+        accessibilityLabel={dailyCloseText(
+          locale,
+          "denomination.accessibility",
+          { denomination: denominationLabel(denominationCents) },
+        )}
+        accessibilityRole="button"
+        accessibilityState={{ disabled, selected: active }}
+        accessibilityValue={{ text: String(count) }}
+        disabled={disabled}
+        onPress={onSelect}
+        style={[styles.denomination, active && styles.denominationFocused]}
         testID={`daily-close-denomination-box-${denominationCents}`}
       >
-        <View style={styles.denominationCopy}>
-          <Text numberOfLines={1} style={styles.denominationLabel}>
-            {denominationLabel(denominationCents)}
-          </Text>
+        <Text numberOfLines={1} style={styles.denominationLabel}>
+          {denominationLabel(denominationCents)}
+        </Text>
+        <View
+          style={[styles.countValueBox, active && styles.countValueBoxFocused]}
+          testID={`daily-close-count-${denominationCents}`}
+        >
           <Text
             adjustsFontSizeToFit
             numberOfLines={1}
-            style={styles.denominationSubtotal}
+            style={[styles.countValue, count === 0 && styles.countValueZero]}
           >
-            {money(subtotalCents)}
+            {count}
           </Text>
         </View>
-        <PosTextInput
-          accessibilityLabel={dailyCloseText(
-            locale,
-            "denomination.accessibility",
-            {
-              denomination: denominationLabel(denominationCents),
-            },
-          )}
-          autoFocus={autoFocus}
-          editable={!disabled}
-          keyboardType="number-pad"
-          onBlur={() => setFocused(false)}
-          onChangeText={(value) => {
-            if (value === "") {
-              onChange(0);
-              return;
-            }
-            if (!/^\d+$/.test(value)) return;
-            const quantity = Number(value);
-            if (Number.isSafeInteger(quantity)) onChange(quantity);
-          }}
-          onFocus={(event) => {
-            setFocused(true);
-            onFocus(event);
-          }}
-          ref={inputRef}
-          selectTextOnFocus
-          showSoftInputOnFocus
-          style={[styles.countInput, focused && styles.countInputFocused]}
-          testID={`daily-close-count-${denominationCents}`}
-          value={String(count)}
-        />
-      </View>
+        <Text
+          adjustsFontSizeToFit
+          numberOfLines={1}
+          style={styles.denominationSubtotal}
+        >
+          {money(subtotalCents)}
+        </Text>
+      </PosPressable>
     </View>
   );
 }
@@ -1016,9 +976,6 @@ function shortId(closeId: string): string {
 }
 
 const styles = createPosStyles((colors) => ({
-  keyboardAvoider: {
-    flex: 1,
-  },
   page: {
     flex: 1,
     gap: 12,
@@ -1042,8 +999,15 @@ const styles = createPosStyles((colors) => ({
     minHeight: 0,
     minWidth: 0,
   },
+  mainTop: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 0,
+  },
   mainScroll: {
     flex: 1,
+    minWidth: 0,
   },
   mainScrollContent: {
     // 内容不满一屏时让点钞卡片撑到保存栏上沿。
@@ -1065,10 +1029,15 @@ const styles = createPosStyles((colors) => ({
   summaryCard: {
     alignItems: "stretch",
     flexDirection: "row",
-    gap: 18,
+    // 宽度不够时汇总指标自动折到表格下面，而不是把付款方式表挤坏；折行后多出的高度由滚动区兜底。
+    flexWrap: "wrap",
+    gap: 12,
+    rowGap: 8,
   },
   summaryTables: {
-    flex: 1,
+    flexBasis: 300,
+    flexGrow: 1,
+    flexShrink: 1,
     gap: 6,
     minWidth: 0,
   },
@@ -1086,19 +1055,22 @@ const styles = createPosStyles((colors) => ({
   tenderHeader: {
     alignItems: "center",
     flexDirection: "row",
-    minHeight: 26,
+    minHeight: 24,
   },
   tenderRow: {
     alignItems: "center",
     borderTopColor: colors.border,
     borderTopWidth: 1,
     flexDirection: "row",
-    minHeight: 38,
+    minHeight: 32,
   },
   tenderHeadText: {
     color: colors.mutedInk,
     fontSize: 12.5,
     fontWeight: "800",
+  },
+  tenderRowCompact: {
+    minHeight: 26,
   },
   tenderText: {
     color: colors.ink,
@@ -1114,15 +1086,15 @@ const styles = createPosStyles((colors) => ({
   },
   tenderSalesCell: {
     textAlign: "right",
-    width: 98,
+    width: 84,
   },
   tenderRefundCell: {
     textAlign: "right",
-    width: 90,
+    width: 72,
   },
   tenderNetCell: {
     textAlign: "right",
-    width: 98,
+    width: 84,
   },
   tenderRefunded: {
     color: colors.red,
@@ -1134,8 +1106,8 @@ const styles = createPosStyles((colors) => ({
     alignContent: "stretch",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
-    width: 290,
+    gap: 6,
+    width: 226,
   },
   metric: {
     backgroundColor: colors.surfaceAlt,
@@ -1143,15 +1115,17 @@ const styles = createPosStyles((colors) => ({
     borderRadius: posRadius.medium,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 64,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    width: 141,
+    minHeight: 48,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    width: 110,
   },
   metricEmphasized: {
     backgroundColor: colors.surface,
     borderColor: colors.borderStrong,
     borderWidth: 2,
+    minHeight: 58,
+    width: 226,
   },
   metricLabel: {
     color: colors.mutedInk,
@@ -1160,10 +1134,13 @@ const styles = createPosStyles((colors) => ({
   },
   metricValue: {
     color: colors.ink,
-    fontSize: 24,
+    fontSize: 19,
     fontVariant: ["tabular-nums"],
     fontWeight: "900",
-    marginTop: 2,
+    marginTop: 1,
+  },
+  metricValueEmphasized: {
+    fontSize: 24,
   },
   emptyCard: {
     alignItems: "center",
@@ -1181,32 +1158,20 @@ const styles = createPosStyles((colors) => ({
   },
   countCard: {
     flexGrow: 1,
-    gap: 8,
+    gap: 6,
   },
   countHeader: {
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
   },
-  countHint: {
-    color: colors.mutedInk,
-    flex: 1,
-    fontSize: 12.5,
-    fontWeight: "600",
-    lineHeight: 16,
-  },
   countPill: {
     alignSelf: "center",
   },
-  denominationGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    // 每格自带 4 的内边距，这里用负边距抵消，得到 8 的格间距且与卡片内边对齐。
-    marginHorizontal: -4,
-  },
   denominationCell: {
-    padding: 4,
-    width: "25%",
+    flex: 1,
+    minHeight: 72,
+    minWidth: 0,
   },
   denomination: {
     alignItems: "center",
@@ -1214,23 +1179,48 @@ const styles = createPosStyles((colors) => ({
     borderColor: colors.border,
     borderRadius: posRadius.medium,
     borderWidth: 1.5,
-    flexDirection: "row",
-    gap: 8,
-    height: 72,
-    paddingLeft: 12,
-    paddingRight: 8,
+    flex: 1,
+    gap: 3,
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    paddingVertical: 6,
   },
   denominationFocused: {
+    backgroundColor: colors.selectedSurface,
     borderColor: colors.accent,
-  },
-  denominationCopy: {
-    flex: 1,
-    minWidth: 0,
+    borderWidth: 2.5,
   },
   denominationLabel: {
     color: colors.ink,
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: "900",
+  },
+  denominationGroup: {
+    flex: 1,
+    gap: 4,
+    // 标签 + 间距 + 格子最小高度：屏幕放不下时由外层滚动区兜底，而不是把格子压没。
+    minHeight: 96,
+  },
+  groupLabelRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  groupLabel: {
+    color: colors.mutedInk,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  groupRule: {
+    backgroundColor: colors.border,
+    flex: 1,
+    height: 1,
+  },
+  denominationRow: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 8,
+    minHeight: 72,
   },
   denominationSubtotal: {
     color: colors.mutedInk,
@@ -1238,26 +1228,32 @@ const styles = createPosStyles((colors) => ({
     fontVariant: ["tabular-nums"],
     fontWeight: "700",
   },
-  countInput: {
+  countValueBox: {
+    alignItems: "center",
+    alignSelf: "stretch",
     backgroundColor: colors.surfaceAlt,
     borderColor: colors.borderStrong,
     borderRadius: posRadius.small,
     borderWidth: 1.5,
+    height: 40,
+    justifyContent: "center",
+    marginHorizontal: 4,
+    paddingHorizontal: 4,
+  },
+  countValueBoxFocused: {
+    backgroundColor: colors.surface,
+    borderColor: colors.accent,
+    borderWidth: 2.5,
+  },
+  countValue: {
     color: colors.ink,
     fontSize: 22,
     fontVariant: ["tabular-nums"],
     fontWeight: "900",
-    height: 52,
-    minHeight: DAILY_CLOSE_MIN_TOUCH_TARGET,
-    paddingHorizontal: 4,
-    paddingVertical: 0,
     textAlign: "center",
-    width: 74,
   },
-  countInputFocused: {
-    backgroundColor: colors.surface,
-    borderColor: colors.accent,
-    borderWidth: 2.5,
+  countValueZero: {
+    color: colors.mutedInk,
   },
   saveBar: {
     alignItems: "center",
@@ -1315,7 +1311,7 @@ const styles = createPosStyles((colors) => ({
   },
   archivePanel: {
     gap: 8,
-    width: 340,
+    width: 272,
   },
   archiveHint: {
     color: colors.mutedInk,
@@ -1422,37 +1418,6 @@ const styles = createPosStyles((colors) => ({
   },
   detailValueStrong: {
     fontWeight: "900",
-  },
-  paneSwitch: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderRadius: posRadius.medium,
-    borderWidth: 1.5,
-    flexDirection: "row",
-    minHeight: posTouch.medium,
-    overflow: "hidden",
-    width: 190,
-  },
-  paneSegment: {
-    alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-    minHeight: posTouch.medium,
-    paddingHorizontal: 12,
-  },
-  paneSegmentDivider: {
-    borderLeftColor: colors.border,
-    borderLeftWidth: 1,
-  },
-  paneSegmentSelected: {
-    backgroundColor: colors.inverseSurface,
-  },
-  paneSegmentPressed: {
-    backgroundColor: colors.surfaceAlt,
-  },
-  paneSegmentLabel: {
-    fontSize: 15.5,
-    fontWeight: "800",
   },
   status: {
     borderRadius: posRadius.medium,

@@ -8,6 +8,8 @@ import {
   resolveDailyCloseAccess,
 } from "@hb/pos-domain/features/daily-close/daily-close-authorization";
 import {
+  DAILY_CLOSE_MAX_QUANTITY,
+  applyDailyCloseKeypadKey,
   buildDailyCloseArchiveCommit,
   businessDateInTimeZone,
   dailyCloseBusinessDayScope,
@@ -158,3 +160,80 @@ function createSummary(): DailyCloseSummary {
     expectedCashCents: 800,
   };
 }
+
+test("数字键盘：刚切到面额格时第一次按数字是整体替换，之后才逐位追加", () => {
+  const first = applyDailyCloseKeypadKey({
+    key: "4",
+    quantity: 18,
+    replaceOnNext: true,
+  });
+  assert.deepEqual(first, { quantity: 4, replaceOnNext: false });
+  const second = applyDailyCloseKeypadKey({
+    key: "2",
+    quantity: first.quantity,
+    replaceOnNext: first.replaceOnNext,
+  });
+  assert.deepEqual(second, { quantity: 42, replaceOnNext: false });
+});
+
+test("数字键盘：张数为 0 时不产生前导 0", () => {
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({ key: "0", quantity: 0, replaceOnNext: false }),
+    { quantity: 0, replaceOnNext: false },
+  );
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({ key: "5", quantity: 0, replaceOnNext: false }),
+    { quantity: 5, replaceOnNext: false },
+  );
+});
+
+test("数字键盘：退格逐位删除，刚聚焦时退格与清零都直接归零", () => {
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({
+      key: "backspace",
+      quantity: 123,
+      replaceOnNext: false,
+    }),
+    { quantity: 12, replaceOnNext: false },
+  );
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({
+      key: "backspace",
+      quantity: 7,
+      replaceOnNext: false,
+    }),
+    { quantity: 0, replaceOnNext: false },
+  );
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({
+      key: "backspace",
+      quantity: 18,
+      replaceOnNext: true,
+    }),
+    { quantity: 0, replaceOnNext: false },
+  );
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({ key: "clear", quantity: 99, replaceOnNext: true }),
+    { quantity: 0, replaceOnNext: false },
+  );
+});
+
+test("数字键盘：超过上限的数字被忽略，张数与替换标记都不变", () => {
+  assert.equal(DAILY_CLOSE_MAX_QUANTITY, 99_999);
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({
+      key: "1",
+      quantity: 99_999,
+      replaceOnNext: false,
+    }),
+    { quantity: 99_999, replaceOnNext: false },
+  );
+  assert.deepEqual(
+    applyDailyCloseKeypadKey({
+      key: "1",
+      quantity: 12_345,
+      replaceOnNext: false,
+    }),
+    { quantity: 12_345, replaceOnNext: false },
+  );
+});
