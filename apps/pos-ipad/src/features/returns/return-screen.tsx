@@ -118,6 +118,13 @@ function ReturnScreenContent({
     });
   }, [initialReceiptQuery, presenter, state.phase]);
 
+  // 小票退货：原单已加载（有订单摘要）但没有任何可退商品行（查找适配器已滤掉退完的行）。
+  const orderHasNoReturnableLines =
+    state.mode === "receipt" &&
+    Boolean(state.orderSummary) &&
+    state.lines.length === 0 &&
+    state.phase !== "loading";
+
   if (state.phase === "submitting") {
     return (
       <StatusPage
@@ -460,7 +467,14 @@ function ReturnScreenContent({
                   name="receipt-text-outline"
                   size={44}
                 />
-                <Text style={styles.emptyText}>{t("lines.empty")}</Text>
+                {/* 原单已找到但没有可退商品（已全部退完 / 无退货明细）时给出明确提示，
+                    避免仍显示「请查询原单」让收银员误以为没查到。 */}
+                <Text
+                  style={styles.emptyText}
+                  testID={orderHasNoReturnableLines ? "return-none-returnable" : undefined}
+                >
+                  {t(orderHasNoReturnableLines ? "lines.noneReturnable" : "lines.empty")}
+                </Text>
               </View>
             )}
           </ScrollView>
