@@ -1,5 +1,12 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 
@@ -49,9 +56,24 @@ type ReturnScreenProps = Readonly<{
   locale?: ReturnLocale;
   initialReceiptQuery?: string | null;
   onBack?(): void;
+  /** 退货页任一可见输入框获得 / 失去焦点；路由据此让 HID 全局捕获让位或恢复。 */
+  onManualInputFocusChange?(focused: boolean): void;
 }>;
 
-export function ReturnScreen({
+/** 把输入框焦点变化从 ReturnScreen 传给深层的 LabeledInput（含主管处理面板里的输入框）。 */
+const ManualInputFocusContext = createContext<
+  ((focused: boolean) => void) | undefined
+>(undefined);
+
+export function ReturnScreen(props: ReturnScreenProps) {
+  return (
+    <ManualInputFocusContext.Provider value={props.onManualInputFocusChange}>
+      <ReturnScreenContent {...props} />
+    </ManualInputFocusContext.Provider>
+  );
+}
+
+function ReturnScreenContent({
   presenter,
   locale: localeOverride,
   initialReceiptQuery,
@@ -264,6 +286,7 @@ export function ReturnScreen({
                   fill
                   hideLabel
                   icon="barcode-scan"
+                  clearLabel={t("search.clear")}
                   label={t("search.orderLabel")}
                   onChangeText={setOrderQuery}
                   onSubmitEditing={submitReceiptQuery}
@@ -287,6 +310,7 @@ export function ReturnScreen({
                     editable={!state.busy}
                     fill
                     icon="barcode-scan"
+                    clearLabel={t("search.clear")}
                     label={t("search.productLabel")}
                     onChangeText={setProductQuery}
                     onSubmitEditing={submitProductQuery}
@@ -806,6 +830,7 @@ function SupervisorResolutionPanel({
 }
 
 function LabeledInput({
+  clearLabel,
   editable,
   fill = false,
   hideLabel = false,
@@ -818,6 +843,8 @@ function LabeledInput({
   testID,
   value,
 }: Readonly<{
+  /** 有值时在输入框右侧显示「清除」按钮（无障碍名称）；不传则不显示。扫码输入框用。 */
+  clearLabel?: string;
   editable: boolean;
   /** 在横排里占满剩余宽度。 */
   fill?: boolean;
@@ -833,6 +860,21 @@ function LabeledInput({
   value: string;
 }>) {
   usePosThemeVersion();
+  const onManualInputFocusChange = useContext(ManualInputFocusContext);
+  // 记录本输入框当前是否聚焦：聚焦中被卸载（如阶段切换换了整棵树）时不会触发 onBlur，
+  // 卸载清理里补一次「失焦」，否则路由会一直认为有输入框占着焦点、HID 全局捕获永远不恢复。
+  const focusedRef = useRef(false);
+  const focusChangeRef = useRef(onManualInputFocusChange);
+  focusChangeRef.current = onManualInputFocusChange;
+  useEffect(
+    () => () => {
+      if (focusedRef.current) {
+        focusedRef.current = false;
+        focusChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
   return (
     <View style={[styles.inputGroup, fill && styles.inputGroupFill]}>
       {hideLabel ? null : <Text style={styles.inputLabel}>{label}</Text>}
@@ -851,7 +893,15 @@ function LabeledInput({
           autoCorrect={false}
           editable={editable}
           keyboardType={keyboardType}
+          onBlur={() => {
+            focusedRef.current = false;
+            onManualInputFocusChange?.(false);
+          }}
           onChangeText={onChangeText}
+          onFocus={() => {
+            focusedRef.current = true;
+            onManualInputFocusChange?.(true);
+          }}
           onSubmitEditing={onSubmitEditing}
           placeholder={placeholder}
           placeholderTextColor={posColors.placeholder}
@@ -860,6 +910,26 @@ function LabeledInput({
           testID={testID}
           value={value}
         />
+        {clearLabel && value.length > 0 ? (
+          <PosPressable
+            accessibilityLabel={clearLabel}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !editable }}
+            disabled={!editable}
+            hitSlop={8}
+            onPress={() => onChangeText("")}
+            sound="navigate"
+            style={styles.inputClear}
+            testID={`${testID}-clear`}
+          >
+            <MaterialCommunityIcons
+              accessible={false}
+              color={editable ? posColors.mutedInk : posColors.disabledInk}
+              name="close-circle"
+              size={22}
+            />
+          </PosPressable>
+        ) : null}
       </View>
     </View>
   );
@@ -1079,6 +1149,13 @@ const styles = createPosStyles((colors) => ({
     borderWidth: 1.5,
     borderRadius: 10,
     backgroundColor: colors.surface,
+  },
+  // 清除按钮：与专项商品搜索框的清除键同一做法（44pt 最小触控区 + hitSlop 8）。
+  inputClear: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: RETURN_MIN_TOUCH_TARGET,
+    minWidth: RETURN_MIN_TOUCH_TARGET,
   },
   inputBoxDisabled: {
     borderColor: colors.disabledBorder,

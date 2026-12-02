@@ -138,6 +138,63 @@ test("无小票 OPENITEM 走在线主管路径并提供中英文一致的 44pt �
   expect(presenter.getState().preferredMethod).toBe("cash");
 });
 
+test("扫码输入框有清除按钮：有值才显示，点一下清空；中英文无障碍名称与 44pt 触控区", async () => {
+  for (const [locale, clearName] of [["en", "Clear input"], ["zh", "清除输入"]] as const) {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(
+      <ReturnScreen locale={locale} presenter={presenter} />,
+    );
+
+    // 小票号输入框：空时不显示，输入后出现。
+    expect(screen.queryByTestId("return-order-query-clear")).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("return-order-query"), "HB-1001");
+    const clear = screen.getByTestId("return-order-query-clear");
+    expect(clear.props.accessibilityLabel).toBe(clearName);
+    expect(clear.props.accessibilityRole).toBe("button");
+    expect(StyleSheet.flatten(clear.props.style)).toMatchObject({
+      minHeight: RETURN_MIN_TOUCH_TARGET,
+      minWidth: RETURN_MIN_TOUCH_TARGET,
+    });
+    await fireEvent.press(clear);
+    expect(screen.getByTestId("return-order-query").props.value).toBe("");
+    expect(screen.queryByTestId("return-order-query-clear")).toBeNull();
+
+    // 无小票商品条码输入框同样有清除按钮；OPENITEM 输入框没有。
+    await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+    expect(screen.queryByTestId("return-product-query-clear")).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("return-product-query"), "9300000000017");
+    await fireEvent.changeText(screen.getByTestId("return-open-item-name"), "Mug");
+    expect(screen.queryByTestId("return-open-item-name-clear")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-clear"));
+    expect(screen.getByTestId("return-product-query").props.value).toBe("");
+    // 清除只动被点的那个框，不影响其他输入。
+    expect(screen.getByTestId("return-open-item-name").props.value).toBe("Mug");
+    await screen.unmount();
+  }
+});
+
+test("输入框焦点变化上报给路由（让 HID 全局捕获让位 / 恢复）；聚焦时被卸载也会补报失焦", async () => {
+  const presenter = createScreenPresenter(new ScreenExecution());
+  const reports: boolean[] = [];
+  const screen = await render(
+    <ReturnScreen
+      locale="en"
+      onManualInputFocusChange={(focused) => reports.push(focused)}
+      presenter={presenter}
+    />,
+  );
+
+  await fireEvent(screen.getByTestId("return-order-query"), "focus");
+  await fireEvent(screen.getByTestId("return-order-query"), "blur");
+  expect(reports).toEqual([true, false]);
+
+  // 聚焦中切到无小票模式：小票号输入框整棵卸载，不会有 onBlur，卸载清理必须补报失焦。
+  await fireEvent(screen.getByTestId("return-order-query"), "focus");
+  await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+  expect(reports).toEqual([true, false, true, false]);
+  await screen.unmount();
+});
+
 test("OPENITEM 金额只接受正数且最多两位小数", () => {
   expect(parsePositiveAudCents("4.5")).toBe(450);
   expect(parsePositiveAudCents("4.50")).toBe(450);
