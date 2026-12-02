@@ -191,6 +191,8 @@ export type ProductionPaymentRuntime = Readonly<{
   /** 不依赖 provider bootstrap 的窄恢复探针，只暴露当前终端是否存在阻断状态。 */
   recoveryProbe: Readonly<{
     hasRecoveryRequired(): Promise<boolean>;
+    /** 同一组检查，但说明是哪几类记录在阻断（供更新提示与中心日志诊断）；空数组 = 不阻断。 */
+    describeBlocking(): Promise<readonly PaymentRecoveryBlockingKind[]>;
   }>;
   /** 仅供生产组合根接入退货编排；不会进入 route 可见的 payments service。 */
   returnRefund: DurableOnlineReturnRefundPort | null;
@@ -202,6 +204,11 @@ export type ProductionPaymentRuntime = Readonly<{
   refundSettlements: Readonly<{ checkSettling(): Promise<unknown> }> | null;
   initializeRecovery(): Promise<void>;
 }>;
+
+export type PaymentRecoveryBlockingKind =
+  | "payment-draft-recovery"
+  | "payment-voucher-reversal"
+  | "payment-linkly-ack";
 
 export type ProductionPaymentRuntimeDependencies = Readonly<{
   database: PosDatabase;
@@ -548,16 +555,24 @@ export function createProductionPaymentRuntime(
   // legacy 发现只在冷启动/显式恢复时执行一次；普通 read 不应触发 provider 查询。
   let discoverLegacyForRecoveryProbe:
     ((retry?: boolean) => Promise<void>) | null = null;
+  const describeBlocking = async (): Promise<readonly PaymentRecoveryBlockingKind[]> => {
+    await discoverLegacyForRecoveryProbe?.();
+    const [draftRecovery, voucherReversal, pendingAcknowledgement] = await Promise.all([
+      drafts.findBlockingRecovery(terminalScope),
+      voucherReversalStore.findBlocking(terminalScope),
+      drafts.findPendingLinklyAcknowledgement(terminalScope),
+    ]);
+    const kinds: PaymentRecoveryBlockingKind[] = [];
+    if (draftRecovery !== null) kinds.push("payment-draft-recovery");
+    if (voucherReversal !== null) kinds.push("payment-voucher-reversal");
+    if (pendingAcknowledgement !== null) kinds.push("payment-linkly-ack");
+    return Object.freeze(kinds);
+  };
   const recoveryProbe = Object.freeze({
     async hasRecoveryRequired(): Promise<boolean> {
-      await discoverLegacyForRecoveryProbe?.();
-      const [draftRecovery, voucherReversal, pendingAcknowledgement] = await Promise.all([
-        drafts.findBlockingRecovery(terminalScope),
-        voucherReversalStore.findBlocking(terminalScope),
-        drafts.findPendingLinklyAcknowledgement(terminalScope),
-      ]);
-      return draftRecovery !== null || voucherReversal !== null || pendingAcknowledgement !== null;
+      return (await describeBlocking()).length > 0;
     },
+    describeBlocking,
   });
 
   if (!input.bootstrap) {

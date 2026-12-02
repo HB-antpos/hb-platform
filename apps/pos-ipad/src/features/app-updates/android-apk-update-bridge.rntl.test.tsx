@@ -146,7 +146,11 @@ test("交易中从顶栏打开卡片：说明要先收口且「安装」不可�
   const { service } = apkService({ state: "ready", target: TARGET });
   mockRuntime = {
     services: {
-      appUpdates: orchestrator({ canRestart: false, reason: "unresolved-payment" }),
+      appUpdates: orchestrator({
+        canRestart: false,
+        reason: "unresolved-payment",
+        detail: "installment-payment",
+      }),
       apkUpdates: service,
     },
   };
@@ -161,7 +165,9 @@ test("交易中从顶栏打开卡片：说明要先收口且「安装」不可�
   });
   expect(screen.getByTestId("apk-update-prompt")).toBeTruthy();
   expect(
-    screen.getByText("请先完成当前交易或支付恢复，再执行更新。"),
+    screen.getByText(
+      "本机还有未结清的付款。 有分期付款待恢复，请打开「分期管理」处理。 [installment-payment]",
+    ),
   ).toBeTruthy();
   expect(
     screen.getByTestId("apk-update-install").props.accessibilityState?.disabled,

@@ -9,6 +9,7 @@ import {
 import { StyleSheet } from "react-native";
 
 import { AppUpdateGateBridge } from "./app-update-gate-bridge";
+import { resetRestartBlockReportForTest } from "./restart-block-diagnostics";
 
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 
@@ -33,6 +34,7 @@ jest.mock("react-i18next", () => ({
 
 afterEach(async () => {
   await cleanup();
+  resetRestartBlockReportForTest();
   jest.useRealTimers();
   jest.restoreAllMocks();
   mockRuntime = null;
@@ -445,8 +447,10 @@ test("安卓：交易中点顶栏「新版已就绪」打开卡片，说明要�
   updates.readApplySafety.mockResolvedValue({
     canRestart: false,
     reason: "unresolved-payment",
+    detail: "payment-linkly-ack",
   });
-  mockRuntime = { services: { appUpdates: updates } };
+  const record = jest.fn();
+  mockRuntime = { services: { appUpdates: updates, applicationLog: { record } } };
 
   const screen = await render(<AppUpdateGateBridge />);
   await act(async () => {
@@ -459,9 +463,18 @@ test("安卓：交易中点顶栏「新版已就绪」打开卡片，说明要�
     await Promise.resolve();
   });
   expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy();
+  // 写明卡在哪本账、去哪处理，并带原因代码；同时上报中心日志。
   expect(
-    screen.getByText("请先完成当前交易或支付恢复，再执行更新。"),
+    screen.getByText(
+      "本机还有未结清的付款。 有一笔 Linkly 刷卡在等终端确认，请保持联网稍后再试。 [payment-linkly-ack]",
+    ),
   ).toBeTruthy();
+  expect(record).toHaveBeenCalledWith(
+    expect.objectContaining({
+      category: "app-update.restart-blocked",
+      properties: { reason: "unresolved-payment", detail: "payment-linkly-ack", source: "ota-card" },
+    }),
+  );
   expect(
     screen.getByTestId("app-update-restart").props.accessibilityState?.disabled,
   ).toBe(true);

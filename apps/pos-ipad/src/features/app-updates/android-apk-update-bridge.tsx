@@ -14,9 +14,14 @@ import type {
 } from "./android-apk-update-service";
 import type { AppUpdateRestartDecision } from "./app-update-coordinator";
 import {
+  describeRestartBlock,
   resolveAppUpdateCopy,
   type AppUpdateCopyKey,
 } from "./app-update-copy";
+import {
+  reportRestartBlock,
+  type RestartBlockSource,
+} from "./restart-block-diagnostics";
 
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import { PosButton } from "@/ui/controls/pos-button";
@@ -34,6 +39,12 @@ const IDLE_STATE: AndroidApkUpdateState = Object.freeze({ state: "idle" });
 
 /** 安装包已下载好、等交易结束再弹提示卡，期间每隔这么久只读核验一次交易安全（与 OTA 一致）。 */
 const APPLY_SAFETY_POLL_MS = 3_000;
+
+/** 安全检查本身读取失败：按「无法确认本机空闲」说明并上报。 */
+const UNREADABLE_SAFETY: AppUpdateRestartDecision = Object.freeze({
+  canRestart: false,
+  reason: "invalid-safety-snapshot",
+});
 
 const SYNC_BUSY_REASONS = new Set<string>([
   "catalog-refresh-in-flight",
@@ -74,6 +85,17 @@ export function AndroidApkUpdateBridge() {
   const [applySafety, setApplySafety] = useState<ApplySafety>("unknown");
   const [working, setWorking] = useState(false);
   const [errorKey, setErrorKey] = useState<AppUpdateCopyKey | null>(null);
+  // 最近一次被拦下的具体原因：卡片写明「卡在哪、去哪处理」，并上报中心日志。
+  const [blockDecision, setBlockDecision] =
+    useState<AppUpdateRestartDecision | null>(null);
+  const applicationLog = runtime.services?.applicationLog ?? null;
+  const noteSafetyDecision = useCallback(
+    (decision: AppUpdateRestartDecision, source: RestartBlockSource) => {
+      setBlockDecision(decision.canRestart ? null : decision);
+      reportRestartBlock(applicationLog, decision, source);
+    },
+    [applicationLog],
+  );
 
   const readyKey = update.state === "ready" ? update.target.key : null;
   const awaitingInstall =
@@ -96,10 +118,14 @@ export function AndroidApkUpdateBridge() {
     const check = () => {
       orchestrator.readApplySafety().then(
         (decision) => {
-          if (!cancelled) setApplySafety(classifyApplySafety(decision));
+          if (cancelled) return;
+          setApplySafety(classifyApplySafety(decision));
+          noteSafetyDecision(decision, "apk-card");
         },
         () => {
-          if (!cancelled) setApplySafety("transaction-busy");
+          if (cancelled) return;
+          setApplySafety("transaction-busy");
+          noteSafetyDecision(UNREADABLE_SAFETY, "apk-card");
         },
       );
     };
@@ -109,7 +135,7 @@ export function AndroidApkUpdateBridge() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [awaitingInstall, orchestrator, readyKey]);
+  }, [awaitingInstall, noteSafetyDecision, orchestrator, readyKey]);
 
   useEffect(() => {
     if (!service) {
@@ -151,9 +177,14 @@ export function AndroidApkUpdateBridge() {
     try {
       const result = await service.install();
       if (result.action === "blocked") {
-        setErrorKey(
-          SYNC_BUSY_REASONS.has(result.reason) ? "error.busy" : "error.notSafe",
-        );
+        const busy = SYNC_BUSY_REASONS.has(result.reason);
+        setErrorKey(busy ? "error.busy" : "error.notSafe");
+        if (!busy) {
+          orchestrator?.readApplySafety().then(
+            (decision) => noteSafetyDecision(decision, "apk-install"),
+            () => noteSafetyDecision(UNREADABLE_SAFETY, "apk-install"),
+          );
+        }
       } else if (result.action === "permission-required") {
         setErrorKey("error.installPermission");
       } else if (result.action === "failed") {
@@ -167,7 +198,7 @@ export function AndroidApkUpdateBridge() {
     } finally {
       setWorking(false);
     }
-  }, [service, working]);
+  }, [noteSafetyDecision, orchestrator, service, working]);
 
   if (!service || update.state !== "ready") return null;
   const target = update.target;
@@ -196,7 +227,9 @@ export function AndroidApkUpdateBridge() {
         </View>
         {visibleErrorKey ? (
           <Text accessibilityRole="alert" style={styles.error}>
-            {copy[visibleErrorKey]}
+            {visibleErrorKey === "error.notSafe"
+              ? describeRestartBlock(copy, blockDecision)
+              : copy[visibleErrorKey]}
           </Text>
         ) : null}
         <View style={styles.actions}>
