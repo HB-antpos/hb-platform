@@ -16,6 +16,7 @@ import {
 import type {
   ApprovedPaymentOrderCommitResult,
   AuditActorSnapshot,
+  AuditRepositoryPort,
   LocalOrder,
   Money,
   OrderTender,
@@ -175,6 +176,15 @@ export type MixedPaymentCoordinatorOptions = Readonly<{
   tenderReversal?: MixedTenderReversalPort;
   /** 把「捕获异常后改报错误码」处的原始异常写进中心日志；缺省时静默，不影响付款结果。 */
   diagnostics?: PaymentDiagnosticReporter;
+  /**
+   * 员工操作审计（旁路尽力写；缺省不记）。只用于「没有落下任何账本事实」的失败：
+   * 发起即失败、现金入账失败、撤销 tender 抛错。已耐久的终态由支付尝试观察者与各账本事务记录。
+   */
+  audit?: Readonly<{
+    store: Pick<AuditRepositoryPort, "append">;
+    createId(): string;
+    nowIso(): string;
+  }>;
 }>;
 
 export class MixedPaymentValidationError extends Error {
@@ -346,6 +356,15 @@ export class MixedPaymentCoordinator {
       execution = await this.options.paymentAttempts.startAttempt(start);
     } catch (error) {
       if (error instanceof PaymentAttemptOfflineError) {
+        // 离线时 attempt 停在 Created、从未到达终端，状态观察者记不到：这里补一条失败的收款。
+        await this.recordFailedTenderAction({
+          eventType: "PAYMENT_TENDER_ADD",
+          orderGuid: input.orderGuid,
+          correlationId: null,
+          reasonCode: "ONLINE_REQUIRED",
+          provider: input.provider,
+          amountCents: input.amount.cents,
+        });
         return result("recovery-required", snapshot, {
           errorCode: "ONLINE_REQUIRED",
         });
@@ -358,6 +377,14 @@ export class MixedPaymentCoordinator {
         error instanceof PaymentActionBindingConflictError
           ? error.attemptId
           : null;
+      await this.recordFailedTenderAction({
+        eventType: "PAYMENT_TENDER_ADD",
+        orderGuid: input.orderGuid,
+        correlationId: failedAttemptId,
+        reasonCode: "PAYMENT_START_FAILED",
+        provider: input.provider,
+        amountCents: input.amount.cents,
+      });
       // 离线、已被阻塞属于正常分支；其余异常会被改报成固定错误码，先把原始异常留证。
       reportPaymentDiagnostic(this.options.diagnostics, {
         stage: "start-attempt",
@@ -571,11 +598,13 @@ export class MixedPaymentCoordinator {
     }
 
     let mutation: MixedCashTenderMutation;
+    let appended = false;
     try {
       mutation = await cashTender.appendCashTenderAtomically({
         ...input,
         actor: this.options.actor,
       });
+      appended = true;
       const after = snapshotFromTruth(mutation.truth, input.orderGuid);
       assertPersistedTender(
         after.truth.tenders,
@@ -595,6 +624,17 @@ export class MixedPaymentCoordinator {
         cashSettlement: mutation.cashSettlement,
       });
     } catch {
+      // 入账事务本身失败才记；已入账但事后核对不符时账本里已有 MIXED_CASH_TENDER_APPENDED。
+      if (!appended) {
+        await this.recordFailedTenderAction({
+          eventType: "PAYMENT_TENDER_ADD",
+          orderGuid: input.orderGuid,
+          correlationId: null,
+          reasonCode: "MIXED_CASH_COMMIT_FAILED",
+          provider: null,
+          amountCents: input.amount.cents,
+        });
+      }
       return result("recovery-required", before, {
         errorCode: "MIXED_CASH_COMMIT_FAILED",
       });
@@ -654,6 +694,15 @@ export class MixedPaymentCoordinator {
         actor: this.options.actor,
       });
     } catch {
+      await this.recordFailedTenderAction({
+        eventType: "PAYMENT_TENDER_REMOVE",
+        orderGuid: input.orderGuid,
+        correlationId: null,
+        reasonCode: "TENDER_REVERSAL_FAILED",
+        provider: source.method === "voucher" ? "voucher" : null,
+        amountCents: -source.amount.cents,
+        method: source.method,
+      });
       return result("recovery-required", before, {
         errorCode: "TENDER_REVERSAL_FAILED",
       });
@@ -709,6 +758,45 @@ export class MixedPaymentCoordinator {
         tenderGuid: mutation.reversalTenderGuid,
         errorCode: "TENDER_REVERSAL_TRUTH_MISMATCH",
       });
+    }
+  }
+
+  /** 失败的收款 / 撤销操作写一条员工审计；任何异常吞掉，不改变付款页结果。 */
+  private async recordFailedTenderAction(input: Readonly<{
+    eventType: "PAYMENT_TENDER_ADD" | "PAYMENT_TENDER_REMOVE";
+    orderGuid: string;
+    /** 已知 attemptId（UUID）时用它关联；否则另生成。 */
+    correlationId: string | null;
+    reasonCode: string;
+    provider: PaymentProvider | null;
+    amountCents: number;
+    method?: OrderTender["method"];
+  }>): Promise<void> {
+    const audit = this.options.audit;
+    if (!audit) return;
+    const method = input.method ?? (input.provider === null ? "cash" : input.provider === "voucher" ? "voucher" : "card");
+    try {
+      await audit.store.append([
+        {
+          eventId: audit.createId(),
+          eventType: input.eventType,
+          occurredAtIso: audit.nowIso(),
+          orderGuid: input.orderGuid,
+          correlationId: input.correlationId ?? audit.createId(),
+          payload: {
+            source: "ipad-pos",
+            action: input.eventType === "PAYMENT_TENDER_ADD" ? "payment-tender-add" : "payment-tender-reverse",
+            outcome: "Failed",
+            reasonCode: input.reasonCode,
+            methodLabel: method === "cash" ? "Cash" : method === "voucher" ? "Voucher" : "Card",
+            tenderAmountCents: input.amountCents,
+            ...(input.provider ? { provider: input.provider } : {}),
+            ...auditActorPayload(this.options.actor),
+          },
+        },
+      ]);
+    } catch {
+      // 员工审计是旁路：本地库或 scope 异常不能改变付款结果。
     }
   }
 

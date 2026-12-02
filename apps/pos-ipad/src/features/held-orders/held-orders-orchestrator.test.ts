@@ -17,6 +17,7 @@ import { HeldOrdersPresenter } from "./held-orders-presenter";
 
 import {
   createAud,
+  type AuditEventDraft,
   type HeldOrderDeleteStage,
   type HeldOrderRecordRepositoryPort,
   type HeldOrderScope,
@@ -911,4 +912,266 @@ test("presenter 对危险 fence 结果刷新列表，已授权 callback 异常�
   await presenter.refresh();
   assert.equal(presenter.state.kind, "failed");
   assert.deepEqual(presenter.state.rows, []);
+});
+
+// ───────────────────────── 取单 / 删除 / 强制释放员工审计 ─────────────────────────
+
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function uuidFactory(): () => string {
+  let next = 0;
+  return () =>
+    `00000000-0000-4000-8000-${String(++next).padStart(12, "0")}`;
+}
+
+function auditedService(
+  cart: Cart,
+  repository: Repository,
+  audit: { append(events: readonly AuditEventDraft[]): Promise<void> },
+  createId: () => string = uuidFactory(),
+) {
+  return new HeldOrdersOrchestrator({
+    activeCart: cart,
+    authorization: authorization(
+      HOLD_ORDER_PERMISSION,
+      RECALL_LIST_PERMISSION,
+      RECALL_RESTORE_PERMISSION,
+    ).port,
+    createId,
+    identity,
+    nowIso: () => "2026-07-28T01:02:03.000Z",
+    repository,
+    audit,
+  });
+}
+
+function auditSink() {
+  const events: AuditEventDraft[] = [];
+  return {
+    events,
+    async append(batch: readonly AuditEventDraft[]) {
+      events.push(...batch);
+    },
+  };
+}
+
+function assertHeldOrderActor(event: AuditEventDraft): void {
+  assert.equal(event.orderGuid, null);
+  assert.match(event.eventId, UUID_SHAPE);
+  assert.match(event.correlationId, UUID_SHAPE);
+  assert.equal(event.payload.source, "ipad-pos");
+  assert.equal(event.payload.requestingCashierId, "CASHIER-1");
+  assert.equal(event.payload.requestingCashierName, "Cashier");
+  assert.equal(event.payload.requestingUserGuid, "USER-1");
+}
+
+test("取单成功当时记 ORDER_RECALL(recalled)；挂单号是 UUID 时直接作 correlationId", async () => {
+  const holdId = "6f1f8f4e-2b7a-4c1d-9e3f-0a1b2c3d4e5f";
+  const repository = new Repository();
+  repository.claimResult = claim(holdId);
+  const audit = auditSink();
+  const cart = new Cart(emptySnapshot());
+
+  const result = await auditedService(cart, repository, audit).recall(holdId);
+
+  assert.deepEqual(result, { ok: true, code: "recalled", holdId });
+  assert.equal(audit.events.length, 1);
+  const event = audit.events[0]!;
+  assertHeldOrderActor(event);
+  assert.equal(event.eventType, "ORDER_RECALL");
+  assert.equal(event.correlationId, holdId);
+  assert.equal(event.occurredAtIso, "2026-07-28T01:02:03.000Z");
+  assert.equal(event.payload.outcome, "Succeeded");
+  assert.equal(event.payload.result, "recalled");
+  assert.equal(event.payload.reasonCode, "SUSPENDED_ORDER");
+  assert.equal(event.payload.holdId, holdId);
+  assert.equal(event.payload.beforeActualAmountCents, 0);
+  assert.equal(event.payload.afterActualAmountCents, 1_000);
+  // 中文注释：不复制商品、条码等明细。
+  assert.doesNotMatch(JSON.stringify(event.payload), /CODE-1|Product 1/u);
+});
+
+test("挂单号不是 UUID 时另生成 correlationId；失败的取单不记审计", async () => {
+  const repository = new Repository();
+  repository.claimResult = claim("hold-1");
+  const audit = auditSink();
+  const result = await auditedService(
+    new Cart(emptySnapshot()),
+    repository,
+    audit,
+  ).recall("hold-1");
+  assert.equal(result.code, "recalled");
+  const event = audit.events[0]!;
+  assert.notEqual(event.correlationId, "hold-1");
+  assert.match(event.correlationId, UUID_SHAPE);
+  assert.notEqual(event.correlationId, event.eventId);
+  assert.equal(event.payload.holdId, "hold-1");
+
+  const failedAudit = auditSink();
+  const failedRepository = new Repository();
+  failedRepository.claimResult = null;
+  assert.equal(
+    (
+      await auditedService(
+        new Cart(emptySnapshot()),
+        failedRepository,
+        failedAudit,
+      ).recall("hold-1")
+    ).code,
+    "claim-failed",
+  );
+  assert.equal(failedAudit.events.length, 0);
+});
+
+test("删除挂单成功记 ORDER_CANCEL(deleted)：已发布行原因码 SHARED_HELD_ORDER，本地行 SUSPENDED_ORDER", async () => {
+  const published = new Repository();
+  published.deleteStageResult = {
+    holdId: "published-hold",
+    remoteCancellationRequired: true,
+  };
+  const publishedAudit = auditSink();
+  const publishedResult = await auditedService(
+    new Cart(emptySnapshot()),
+    published,
+    publishedAudit,
+  ).delete("published-hold", async () => undefined);
+  assert.equal(publishedResult.code, "deleted");
+  assert.equal(publishedAudit.events.length, 1);
+  const publishedEvent = publishedAudit.events[0]!;
+  assertHeldOrderActor(publishedEvent);
+  assert.equal(publishedEvent.eventType, "ORDER_CANCEL");
+  assert.equal(publishedEvent.payload.outcome, "Succeeded");
+  assert.equal(publishedEvent.payload.result, "deleted");
+  assert.equal(publishedEvent.payload.action, "delete");
+  assert.equal(publishedEvent.payload.reasonCode, "SHARED_HELD_ORDER");
+
+  const localAudit = auditSink();
+  const local = new Repository();
+  local.deleteStageResult = {
+    holdId: "local-hold",
+    remoteCancellationRequired: false,
+  };
+  await auditedService(new Cart(emptySnapshot()), local, localAudit).delete(
+    "local-hold",
+  );
+  assert.equal(localAudit.events[0]!.payload.reasonCode, "SUSPENDED_ORDER");
+
+  // 远端取消失败：本地行保留，不记删除成功。
+  const failedAudit = auditSink();
+  const failed = new Repository();
+  failed.deleteStageResult = {
+    holdId: "published-hold",
+    remoteCancellationRequired: true,
+  };
+  assert.equal(
+    (
+      await auditedService(new Cart(emptySnapshot()), failed, failedAudit).delete(
+        "published-hold",
+        async () => {
+          throw new Error("offline");
+        },
+      )
+    ).code,
+    "delete-shared-failed",
+  );
+  assert.equal(failedAudit.events.length, 0);
+});
+
+test("审计写入失败不改变取单 / 删除结果，购物车与仓储状态照常", async () => {
+  const failingAudit = {
+    async append(): Promise<void> {
+      throw new Error("AUDIT_SCOPE_REQUIRED");
+    },
+  };
+  const repository = new Repository();
+  repository.claimResult = claim();
+  const cart = new Cart(emptySnapshot());
+  const subject = auditedService(cart, repository, failingAudit);
+  assert.deepEqual(await subject.recall("hold-1"), {
+    ok: true,
+    code: "recalled",
+    holdId: "hold-1",
+  });
+  assert.deepEqual(cart.value.recallBinding, binding());
+
+  const deleteRepository = new Repository();
+  assert.deepEqual(
+    await auditedService(
+      new Cart(emptySnapshot()),
+      deleteRepository,
+      failingAudit,
+    ).delete("hold-1"),
+    { ok: true, code: "deleted", holdId: "hold-1" },
+  );
+  assert.equal(deleteRepository.deleteFinishes.length, 1);
+});
+
+test("共享取单取回到购物车、强制释放成功 / 失败都经 presenter 记审计", async () => {
+  const audit = auditSink();
+  const repository = new Repository();
+  const orchestrator = auditedService(
+    new Cart(emptySnapshot()),
+    repository,
+    audit,
+  );
+  const presenter = new HeldOrdersPresenter(orchestrator);
+  const remoteGuid = "11111111-2222-4333-8444-555555555555";
+  let forceReleaseFails = false;
+  presenter.attachSharedOrders({
+    listRemotePending: async () => [],
+    takeRemoteHold: async (holdGuid) => ({
+      ok: true,
+      outcome: "restored",
+      holdGuid,
+    }),
+    recallLocalPublication: async (holdGuid) => ({
+      ok: false,
+      outcome: "conflict",
+      holdGuid,
+    }),
+    forceRelease: async ({ holdGuid }) => {
+      if (forceReleaseFails) throw new Error("server 500");
+      return { ok: true, code: "force-released", holdId: holdGuid };
+    },
+  });
+
+  assert.equal((await presenter.takeRemote(remoteGuid)).code, "recalled");
+  assert.equal(
+    (await presenter.recallLocalShared(remoteGuid)).code,
+    "shared-conflict",
+  );
+  assert.equal(
+    (await presenter.forceRelease(remoteGuid, "  Lane 2 crashed \n mid-sale ")).code,
+    "force-released",
+  );
+  forceReleaseFails = true;
+  assert.equal(
+    (await presenter.forceRelease(remoteGuid, "retry")).code,
+    "force-release-failed",
+  );
+  presenter.destroy();
+
+  assert.deepEqual(
+    audit.events.map((event) => [
+      event.eventType,
+      event.payload.outcome,
+      event.payload.reasonCode,
+      event.payload.result,
+    ]),
+    [
+      ["ORDER_RECALL", "Succeeded", "SHARED_HELD_ORDER", "recalled"],
+      ["ORDER_HOLD", "Succeeded", "FORCE_RELEASE", "force-released"],
+      ["ORDER_HOLD", "Failed", "FORCE_RELEASE", "failed"],
+    ],
+  );
+  for (const event of audit.events) {
+    assertHeldOrderActor(event);
+    assert.equal(event.correlationId, remoteGuid);
+  }
+  assert.equal(audit.events[1]!.payload.safeMessage, "Lane 2 crashed   mid-sale");
+  assert.equal(
+    audit.events[2]!.payload.safeMessage,
+    "FORCE_RELEASE_FAILED: retry",
+  );
 });

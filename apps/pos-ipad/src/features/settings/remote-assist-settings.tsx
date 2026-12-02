@@ -22,6 +22,15 @@ import { createPosStyles, posColors, posRadius, usePosThemeVersion } from "@/ui/
 
 type Translate = (key: SettingsCopyKey, values?: Readonly<Record<string, string | number>>) => string;
 
+/** 安装结束后的员工审计回调（REMOTE_MAINTENANCE_INSTALL）；调用方负责吞掉一切写入异常。 */
+export type RemoteAssistInstallAuditHandler = (
+  audit: Readonly<{
+    outcome: "Succeeded" | "Failed";
+    result: "installer-opened" | "failed";
+    error?: unknown;
+  }>,
+) => Promise<void>;
+
 /** 卡片底部的一行反馈：下载进度、刚做完的动作结果或错误。 */
 type Feedback =
   | Readonly<{ kind: "downloading"; percent: number }>
@@ -37,8 +46,14 @@ type Feedback =
  */
 export function RemoteAssistCard({
   locale,
+  onInstallAudit,
   service,
-}: Readonly<{ locale: SettingsLocale; service: RemoteAssistService }>) {
+}: Readonly<{
+  locale: SettingsLocale;
+  /** 可选：安装器 / 授权页已打开或安装失败时记一条员工审计。 */
+  onInstallAudit?: RemoteAssistInstallAuditHandler | undefined;
+  service: RemoteAssistService;
+}>) {
   usePosThemeVersion();
   const t: Translate = (key, values) => settingsText(locale, key, values);
   const [view, setView] = useState<RemoteAssistView | null>(null);
@@ -97,6 +112,11 @@ export function RemoteAssistCard({
           if (!mounted.current || totalBytes <= 0) return;
           setFeedback({ kind: "downloading", percent: Math.floor((bytesWritten / totalBytes) * 100) });
         });
+        // 安装会在本机开放远程控制：卸载页面后也要留痕，所以在 mounted 判断之前记。
+        // 只打开「允许安装应用」授权页时还没有安装任何东西，不记。
+        if (outcome === "installer-opened") {
+          reportInstallAudit(onInstallAudit, { outcome: "Succeeded", result: "installer-opened" });
+        }
         if (!mounted.current) return null;
         setFeedback({
           kind: "message",
@@ -105,13 +125,14 @@ export function RemoteAssistCard({
         });
         return outcome;
       } catch (error) {
+        reportInstallAudit(onInstallAudit, { outcome: "Failed", result: "failed", error });
         if (mounted.current) setFeedback(errorFeedback(error));
         return null;
       } finally {
         if (mounted.current) setBusy(false);
       }
     },
-    [service],
+    [onInstallAudit, service],
   );
 
   // 一键设置：按真实状态算下一步并执行；店员从系统页面回来（AppState 变 active → refresh）后自动续上。
@@ -475,3 +496,16 @@ const styles = createPosStyles((colors) => ({
   feedback: { color: colors.mutedInk, fontSize: 13, fontWeight: "700", lineHeight: 19 },
   feedbackDanger: { color: colors.red },
 }));
+
+/** 旁路尽力记审计：不等待、不抛错，绝不影响安装流程与卡片状态。 */
+function reportInstallAudit(
+  handler: RemoteAssistInstallAuditHandler | undefined,
+  audit: Parameters<RemoteAssistInstallAuditHandler>[0],
+): void {
+  if (!handler) return;
+  try {
+    void handler(audit).catch(() => undefined);
+  } catch {
+    // 回调同步抛错同样忽略。
+  }
+}

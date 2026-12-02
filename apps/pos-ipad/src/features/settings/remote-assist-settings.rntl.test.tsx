@@ -307,3 +307,84 @@ test("wizard: an outdated installer or RustDesk is explained instead of failing 
   });
   expect(screen.getByText(/不支持远程协助，请联系总部获取最新安装包/u)).toBeTruthy();
 });
+
+const INSTALL_VIEW: RemoteAssistView = {
+  kind: "loaded",
+  installed: NOT_INSTALLED,
+  server: { status: "ready", config: CONFIG },
+  action: "install",
+};
+
+async function pressInstall(service: RemoteAssistService, onInstallAudit: jest.Mock) {
+  const screen = await render(
+    <RemoteAssistCard
+      locale="zh"
+      onInstallAudit={onInstallAudit as never}
+      service={service}
+    />,
+  );
+  await screen.findByText("服务器：rd.hotbargain.vip");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-install"));
+  });
+  return screen;
+}
+
+test("install audit: opening the system installer records Succeeded", async () => {
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  await pressInstall(fakeService(INSTALL_VIEW), onInstallAudit);
+  expect(onInstallAudit).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledWith({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+});
+
+test("install audit: only opening the install-permission page records nothing", async () => {
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  await pressInstall(
+    fakeService(INSTALL_VIEW, {
+      install: jest.fn(async () => "permission-settings-opened" as const),
+    } as Partial<RemoteAssistService>),
+    onInstallAudit,
+  );
+  expect(onInstallAudit).not.toHaveBeenCalled();
+});
+
+test("install audit: a failed install records Failed and a throwing audit does not hide the error", async () => {
+  const failure = new Error("REMOTE_ASSIST_DOWNLOAD_FAILED");
+  const onInstallAudit = jest.fn(async (_audit: unknown): Promise<void> => {
+    throw new Error("audit store unavailable");
+  });
+  const screen = await pressInstall(
+    fakeService(INSTALL_VIEW, {
+      install: jest.fn(async () => {
+        throw failure;
+      }),
+    } as Partial<RemoteAssistService>),
+    onInstallAudit,
+  );
+  expect(onInstallAudit).toHaveBeenCalledWith({
+    outcome: "Failed",
+    result: "failed",
+    error: failure,
+  });
+  // 卡片仍可再点安装（busy 已复位）。
+  expect(screen.getByTestId("settings-remote-assist-install")).toBeTruthy();
+});
+
+test("install audit: installing through the one-tap wizard is recorded exactly like the manual button", async () => {
+  // 安装会在本机开放远程控制：向导里的安装步和手动「下载并安装」共用同一条安装路径，都必须留痕。
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  const service = fakeService(INSTALL_VIEW);
+  const screen = await render(
+    <RemoteAssistCard locale="zh" onInstallAudit={onInstallAudit as never} service={service} />,
+  );
+  await screen.findByText("下一步：下载并安装 RustDesk");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-wizard-start"));
+  });
+  expect(service.install).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledWith({ outcome: "Succeeded", result: "installer-opened" });
+});

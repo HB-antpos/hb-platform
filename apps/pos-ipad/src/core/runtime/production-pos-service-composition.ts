@@ -966,7 +966,36 @@ export function createProductionPosRuntimeServices(
   let requestPromotionRefreshAfterLogin: () => void = () => undefined;
   const cashierSession: PosCashierSessionRuntimeService = {
     signIn: async (userBarcode) => {
-      const summary = await baseCashierSession.signIn(userBarcode);
+      let summary: PosCashierSummary;
+      try {
+        summary = await baseCashierSession.signIn(userBarcode);
+      } catch (error: unknown) {
+        // 登录失败 / 被拒也记 CASHIER_LOGIN：只写错误码与异常类型，
+        // 绝不写员工码、紧急令牌、票据或服务端原文；没有可信身份就不写 actor 字段。
+        const failure = cashierLoginFailureAudit(error);
+        if (failure) {
+          try {
+            await repositories.audit.append([{
+              eventId: createOperationAuditId(),
+              eventType: "CASHIER_LOGIN",
+              occurredAtIso: input.clock.nowIso(),
+              orderGuid: null,
+              correlationId: createOperationAuditId(),
+              payload: {
+                outcome: failure.outcome,
+                reasonCode: failure.reasonCode,
+                safeMessage: failure.safeMessage,
+                source: "ipad-pos",
+                action: "cashier-login",
+                result: failure.outcome === "Denied" ? "denied" : "failed",
+              },
+            }]);
+          } catch {
+            // 旁路审计失败（含设备未注册时的 AUDIT_SCOPE_REQUIRED）不能改变登录失败本身。
+          }
+        }
+        throw error;
+      }
       await promotionSnapshotLoader.load({
         storeCode: summary.storeCode,
         asOfIso: input.clock.nowIso(),
@@ -2085,6 +2114,8 @@ export function createProductionPosRuntimeServices(
               ),
           },
           voucherIntents: persistence.voucherIntents,
+          // 分期新建 / 续付 / 取消 / 作废 / 提货的员工操作审计（旁路尽力写）。
+          audit: repositories.audit,
           sha256Hex: input.sha256Hex,
           createId: input.createId,
           businessTimeZone: resolveRuntimeBusinessTimeZone(
@@ -2158,6 +2189,40 @@ export function createProductionPosRuntimeServices(
         },
         currentCashier,
         terminal: input.auditMetadata,
+        // 设置页系统操作的员工审计：普通写入用本运行时冻结的终端 scope；
+        // 换绑提交后改用新终端身份另建审计仓储写入，绝不留下旧 scope 的待传事件。
+        systemAudit: {
+          nowIso: input.clock.nowIso,
+          append: async (events, options) => {
+            await repositories.audit.append(events);
+            if (!options.requestUpload) return;
+            try {
+              void coordinator.requestDrain().catch(() => undefined);
+            } catch {
+              // 唤醒上传只是尽力而为；待传事件仍会在下一次 drain 时上传。
+            }
+          },
+          appendAfterDeviceRebind: async (build) => {
+            const identity =
+              await input.cashierSessionSecurity.getDeviceIdentity();
+            const next = identity
+              ? {
+                  storeCode: identity.storeCode.trim(),
+                  deviceCode: identity.deviceCode.trim(),
+                }
+              : null;
+            if (!next?.storeCode || !next.deviceCode) {
+              throw new Error("SETTINGS_AUDIT_REBOUND_SCOPE_UNAVAILABLE");
+            }
+            const previous = {
+              storeCode: input.auditMetadata.storeCode,
+              deviceCode: input.auditMetadata.deviceCode,
+            };
+            await input.database
+              .repositories(input.encryptor, input.createId, next)
+              .audit.append(build({ previous, next }));
+          },
+        },
         activeCart: activePricingCart,
         createId: input.createId,
         catalog: {
@@ -2391,6 +2456,8 @@ export function createProductionPosRuntimeServices(
       identity: session,
       createId: input.createId,
       nowIso: input.clock.nowIso,
+      // 取单 / 删除 / 强制释放的员工审计（旁路尽力写，scope 为本运行时终端身份）。
+      audit: repositories.audit,
     });
   };
   const sharedHeldOrdersApi = new SharedHeldOrderNetworkApi(input.transport);
@@ -4116,6 +4183,90 @@ function createOperationAuditId(): string {
     /[x]/gu,
     () => Math.floor(Math.random() * 16).toString(16),
   );
+}
+
+const LOGIN_AUDIT_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/u;
+
+/**
+ * 「被拒」= 服务端或本机明确不允许这台设备 / 这名员工登录（设备停用、门店范围不符、403）；
+ * 其余（条码无效、离线缓存缺失、网络 / 服务端故障、紧急码过期等）记 Failed。
+ * 服务端对「条码无效」与「员工已停用」统一回 401 CASHIER_LOGIN_FAILED，无法再细分。
+ */
+const LOGIN_DENIED_CODES: ReadonlySet<string> = new Set([
+  "DEVICE_LOCKED",
+  "DEVICE_SCOPE_FORBIDDEN",
+  "CASHIER_SESSION_SCOPE_INVALID",
+  "CASHIER_SESSION_REVOKED",
+  "EMERGENCY_TOKEN_WRONG_STORE",
+]);
+
+/**
+ * 登录失败的审计结论。只读取错误对象上的结构化字段（code / kind / status / networkCode / name），
+ * 绝不读 message：服务端原文或本地异常文本不进审计。返回 null 表示不是一次真实的登录尝试。
+ */
+function cashierLoginFailureAudit(error: unknown): Readonly<{
+  outcome: "Failed" | "Denied";
+  reasonCode: string;
+  safeMessage: string;
+}> | null {
+  const details =
+    error && typeof error === "object"
+      ? (error as {
+          code?: unknown;
+          kind?: unknown;
+          status?: unknown;
+          networkCode?: unknown;
+          name?: unknown;
+        })
+      : {};
+  const code =
+    typeof details.code === "string" &&
+    LOGIN_AUDIT_CODE_PATTERN.test(details.code)
+      ? details.code
+      : null;
+  // 上一次登录仍在进行时的重复提交没有触达认证，不算一次登录尝试。
+  if (code === "CASHIER_SIGN_IN_IN_PROGRESS") return null;
+  const kind =
+    details.kind === "transport" ||
+    details.kind === "http" ||
+    details.kind === "envelope"
+      ? details.kind
+      : null;
+  const status =
+    typeof details.status === "number" && Number.isSafeInteger(details.status)
+      ? details.status
+      : null;
+  const denied =
+    (code !== null && LOGIN_DENIED_CODES.has(code)) ||
+    (kind === "http" && status === 403);
+  const reasonCode =
+    code ??
+    (kind === "transport"
+      ? "LOGIN_NETWORK_ERROR"
+      : kind === "http" && status !== null
+        ? `LOGIN_HTTP_${String(status)}`
+        : "LOGIN_EXCEPTION");
+  const name =
+    typeof details.name === "string" &&
+    /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(details.name)
+      ? details.name
+      : "Error";
+  const networkCode =
+    typeof details.networkCode === "string" &&
+    /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(details.networkCode)
+      ? details.networkCode
+      : null;
+  const safeMessage = [
+    name,
+    ...(kind ? [`kind=${kind}`] : []),
+    ...(status !== null ? [`status=${String(status)}`] : []),
+    ...(networkCode ? [`network=${networkCode}`] : []),
+  ].join(" ");
+  return Object.freeze({
+    outcome: denied ? "Denied" : "Failed",
+    reasonCode,
+    safeMessage,
+  });
 }
 
 function requiredCashierSessionText(value: unknown, label: string): string {

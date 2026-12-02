@@ -198,6 +198,35 @@ test("H9：presenter 暴露结案入口、记录继续等待并在未退款后�
   assert.equal(new ReturnPresenter(unsupported).getState().supervisorResolutionAvailable, false);
 });
 
+test("H9：本会话确认退款抛未归类异常冻结为 Unknown 时，页面同样必须给出结案入口", async () => {
+  // 回归：安卓平板确认退款失败后整页锁定且没有结案面板（只有杀进程重建才出现）。
+  const execution = new FakeExecution();
+  execution.executeImpl = async () => { throw new Error("ledger write failed"); };
+  const workflow = createWorkflow(execution);
+  await workflow.loadReceipt("HB-1001");
+  workflow.setQuantity("line-a", 1);
+  workflow.setPreferredMethod("card");
+  const presenter = new ReturnPresenter(workflow);
+
+  assert.equal(await presenter.confirm(), false);
+  assert.equal(workflow.getSnapshot().status, "unknown");
+  assert.equal(presenter.getState().phase, "unknown");
+  assert.equal(presenter.getState().errorCode, "RETURN_EXECUTION_FAILED");
+  assert.equal(presenter.getState().supervisorResolutionAvailable, true);
+
+  // 未接结案端口的端仍不展示入口。
+  const unsupportedExecution = new FakeExecution();
+  unsupportedExecution.executeImpl = async () => { throw new Error("ledger write failed"); };
+  const unsupported = createWorkflow(unsupportedExecution, null);
+  await unsupported.loadReceipt("HB-1001");
+  unsupported.setQuantity("line-a", 1);
+  unsupported.setPreferredMethod("card");
+  const unsupportedPresenter = new ReturnPresenter(unsupported);
+  assert.equal(await unsupportedPresenter.confirm(), false);
+  assert.equal(unsupportedPresenter.getState().phase, "unknown");
+  assert.equal(unsupportedPresenter.getState().supervisorResolutionAvailable, false);
+});
+
 function receiptContext(): ReceiptReturnContext {
   return {
     originalOrderGuid: "order-a",

@@ -26,7 +26,10 @@ import {
 
 import { useApiEntrySettings } from "./api-entry-settings";
 import { BleScannerCard } from "./ble-scanner-settings";
-import { RemoteAssistCard } from "./remote-assist-settings";
+import {
+  RemoteAssistCard,
+  type RemoteAssistInstallAuditHandler,
+} from "./remote-assist-settings";
 import {
   resolveSettingsLocale,
   settingsText,
@@ -171,6 +174,8 @@ export type SettingsScreenPresenter = Pick<
   | "testPrinter"
   | "testScanner"
 > &
+  // 可选：远程协助安装结束后记员工审计；旧替身 / 其它运行时可不提供。
+  Partial<Pick<SettingsPresenter, "recordRemoteMaintenanceInstall">> &
   Readonly<{ getState(): SettingsState }>;
 
 type SettingsScreenProps = Readonly<{
@@ -564,7 +569,15 @@ function SettingsPaneContent({
     case "remote-assist":
       // 没有服务（iPad）时导航里没有这个页签；万一状态里残留该分区，回落到总览而不是空白页。
       return remoteAssist ? (
-        <RemoteAssistPane locale={locale} service={remoteAssist} />
+        <RemoteAssistPane
+          locale={locale}
+          onInstallAudit={
+            presenter.recordRemoteMaintenanceInstall
+              ? (audit) => presenter.recordRemoteMaintenanceInstall!(audit)
+              : undefined
+          }
+          service={remoteAssist}
+        />
       ) : (
         <GeneralPane
           apiEntry={apiEntry}
@@ -3475,8 +3488,13 @@ type ReceiptLocale = SettingsState["printer"]["locale"];
  */
 function RemoteAssistPane({
   locale,
+  onInstallAudit,
   service,
-}: Readonly<{ locale: SettingsLocale; service: RemoteAssistService }>) {
+}: Readonly<{
+  locale: SettingsLocale;
+  onInstallAudit: RemoteAssistInstallAuditHandler | undefined;
+  service: RemoteAssistService;
+}>) {
   usePosThemeVersion();
   return (
     <View style={styles.pane} testID="settings-pane-content-remote-assist">
@@ -3485,7 +3503,11 @@ function RemoteAssistPane({
         style={styles.contentScroll}
         testID="settings-content-scroll"
       >
-        <RemoteAssistCard locale={locale} service={service} />
+        <RemoteAssistCard
+          locale={locale}
+          onInstallAudit={onInstallAudit}
+          service={service}
+        />
       </PosKeyboardAwareScrollView>
     </View>
   );

@@ -310,6 +310,49 @@ test("真实 SQLite：已拒收审计是投递终态，不再永久阻断危险�
   });
 });
 
+test("真实 SQLite：系统操作与登录失败审计照常待传，但不计入危险操作门禁（避免改服务器的恢复路径被自己拦住）", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const insertTyped = (eventId: string, eventType: string, payload: object) =>
+      connection.run(
+        `INSERT INTO audit_events (
+          event_id, event_type, occurred_at_iso, order_guid,
+          correlation_id, payload_json, uploaded_at_iso
+        ) VALUES (?, ?, ?, NULL, ?, ?, NULL)`,
+        [eventId, eventType, NOW, `${eventId}-correlation`, JSON.stringify(payload)],
+      );
+    for (const eventType of [
+      "API_SERVER_CHANGE",
+      "DEVICE_REREGISTER",
+      "CATALOG_RESET",
+      "SYSTEM_RESTART",
+      "REMOTE_MAINTENANCE_INSTALL",
+    ]) {
+      await insertTyped(`audit-${eventType}`, eventType, { outcome: "Failed" });
+    }
+    await insertTyped("login-failed", "CASHIER_LOGIN", { outcome: "Failed" });
+    await insertTyped("login-denied", "CASHIER_LOGIN", { outcome: "Denied" });
+    assert.equal(
+      (await new SqliteSettingsSafetyRepository(connection).read())
+        .pendingDurableWriteCount,
+      0,
+    );
+
+    // 成功登录与其他业务审计口径不变：仍计入待处理。
+    await insertTyped("login-ok", "CASHIER_LOGIN", { outcome: "Succeeded" });
+    await insertTyped("tender-failed", "PAYMENT_TENDER_ADD", { outcome: "Failed" });
+    assert.equal(
+      (await new SqliteSettingsSafetyRepository(connection).read())
+        .pendingDurableWriteCount,
+      2,
+    );
+    // 这些行仍是 pending，会被上传器正常选中。
+    const pending = await connection.getAll<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE delivery_state = 'pending'",
+    );
+    assert.equal(Number(pending[0]?.n), 9);
+  });
+});
+
 test("真实 SQLite：所有读取只在单个独占事务内完成，损坏状态失败关闭", async () => {
   await withMigratedDatabase(async (connection) => {
     await insertOrder(connection, "atomic-order", "CompletedLocal", "sale");

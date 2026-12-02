@@ -8,13 +8,14 @@ import {
   type PaymentCartLease,
   type PaymentCartLeasePort,
   type PaymentCheckoutAttemptPort,
+  type PaymentCheckoutCancelAuditPort,
   type PaymentCheckoutDraft,
   type PaymentCheckoutDraftPort,
   type PaymentCheckoutMixedCoordinatorPort,
   type PaymentPermissionCode,
 } from "./payment-checkout-runtime";
 
-import type { PaymentAttempt, PaymentProvider } from "@/core/contracts";
+import type { AuditEventDraft, PaymentAttempt, PaymentProvider } from "@/core/contracts";
 import type {
   LinklyPaymentTerminalSelectionBindingPort,
   LinklyPaymentTerminalSelectionExpectation,
@@ -911,6 +912,59 @@ test("Cancelled 先以原 action 耐久 close，严格成功后才释放 lease�
   assert.equal(approvedHarness.attempts.cancelCalls, 0);
   assert.equal(approvedHarness.drafts.closeCalls, 0);
   assert.equal(approvedHarness.lease.releaseCalls, 0);
+});
+
+test("取消收款：关闭草稿的取消不重复记，结果未明 / 部分已付记 PAYMENT_CANCEL，审计写失败不影响取消", async () => {
+  const recorded: AuditEventDraft[] = [];
+  const auditPort = (append: (events: readonly AuditEventDraft[]) => Promise<void>): PaymentCheckoutCancelAuditPort => ({
+    audit: { append },
+    actor: { cashierId: "cashier-9", cashierName: "Lee", userGuid: null },
+    createId: () => "4b8e2f50-8d7f-4e4a-9c63-0e5a7d9b1c01",
+    nowIso: () => "2026-12-02T02:00:00.000Z",
+  });
+
+  const closing = createHarness();
+  closing.cancelAudit = auditPort(async (events) => void recorded.push(...events));
+  const submitted = attempt({ state: "Submitted" });
+  closing.attempts.put(submitted);
+  closing.drafts.recovery = cancellationRecovery(submitted);
+  assert.equal((await closing.runtime().cancel({ orderGuid: submitted.orderGuid, attemptId: submitted.attemptId })).status, "cancelled");
+  // 无 tender 的取消由草稿关闭事务写 PAYMENT_DRAFT_CANCELLED_CLOSED，运行时不再重复记。
+  assert.equal(recorded.length, 0);
+
+  const ambiguous = createHarness();
+  ambiguous.cancelAudit = auditPort(async (events) => void recorded.push(...events));
+  const unknown = attempt({ state: "Unknown" });
+  ambiguous.attempts.put(unknown);
+  await ambiguous.runtime().cancel({ orderGuid: unknown.orderGuid, attemptId: unknown.attemptId });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0]?.eventType, "PAYMENT_CANCEL");
+  assert.equal(recorded[0]?.orderGuid, "order-1");
+  assert.equal(recorded[0]?.correlationId, "attempt-1");
+  assert.deepEqual(recorded[0]?.payload, {
+    source: "ipad-pos",
+    action: "payment-cancel",
+    outcome: "Failed",
+    reasonCode: "CARD_CANCEL_RESULT_UNKNOWN",
+    result: "Unknown",
+    provider: "square",
+    methodLabel: "Card",
+    tenderAmountCents: 1_000,
+    requestingCashierId: "cashier-9",
+    requestingCashierName: "Lee",
+    requestingUserGuid: null,
+  });
+  // 审计 payload 不得带出任何 provider 引用。
+  assert.doesNotMatch(JSON.stringify(recorded[0]?.payload), /secret/u);
+
+  const failingAudit = createHarness();
+  failingAudit.cancelAudit = auditPort(async () => {
+    throw new Error("AUDIT_SCOPE_REQUIRED");
+  });
+  const unknownAgain = attempt({ state: "Unknown" });
+  failingAudit.attempts.put(unknownAgain);
+  const blocked = await failingAudit.runtime().cancel({ orderGuid: unknownAgain.orderGuid, attemptId: unknownAgain.attemptId });
+  assert.equal(blocked.status, "unknown");
 });
 
 test("Square 终端先取消后自动耐久结束支付并允许返回收银", async () => {
@@ -1988,6 +2042,7 @@ function createHarness(
   let linklyPaymentSelection:
     | LinklyPaymentTerminalSelectionBindingPort
     | undefined;
+  let cancelAudit: PaymentCheckoutCancelAuditPort | undefined;
   return {
     events,
     session,
@@ -2009,6 +2064,12 @@ function createHarness(
     set linklyPaymentSelection(value) {
       linklyPaymentSelection = value;
     },
+    get cancelAudit() {
+      return cancelAudit;
+    },
+    set cancelAudit(value) {
+      cancelAudit = value;
+    },
     runtime() {
       const options = {
         mixed,
@@ -2024,6 +2085,7 @@ function createHarness(
           ...options,
           ...(voucherPreparation ? { voucherPreparation } : {}),
           ...(linklyPaymentSelection ? { linklyPaymentSelection } : {}),
+          ...(cancelAudit ? { cancelAudit } : {}),
         },
       );
     },

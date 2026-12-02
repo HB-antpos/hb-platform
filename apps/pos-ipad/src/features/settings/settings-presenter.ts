@@ -602,6 +602,19 @@ export interface SettingsControlPort {
   ): Promise<void>;
   testExternalDisplay(signal: AbortSignal): Promise<void>;
   checkForAppUpdate(signal: AbortSignal): Promise<SettingsAppUpdateSnapshot>;
+  /**
+   * 可选：远程协助安装结束后记一条员工审计（REMOTE_MAINTENANCE_INSTALL）。
+   * 实现必须旁路尽力写，绝不抛错改变安装结果；缺省表示本运行时不记。
+   */
+  recordRemoteMaintenanceInstall?:
+    | ((
+        input: Readonly<{
+          outcome: "Succeeded" | "Failed";
+          result: "installer-opened" | "failed";
+          error?: unknown;
+        }>,
+      ) => Promise<void>)
+    | undefined;
 
   /**
    * 组合根必须在一个互斥临界区内重新读取活动购物车、待同步销售/退款、
@@ -2715,6 +2728,24 @@ export class SettingsPresenter {
     });
     this.catalogRefreshInFlight = operation;
     return operation;
+  }
+
+  /**
+   * 远程协助卡片安装结束后调用：只记员工审计，不改变页面状态；
+   * 端口缺失或写入失败一律忽略。
+   */
+  public async recordRemoteMaintenanceInstall(
+    input: Readonly<{
+      outcome: "Succeeded" | "Failed";
+      result: "installer-opened" | "failed";
+      error?: unknown;
+    }>,
+  ): Promise<void> {
+    try {
+      await this.options.port.recordRemoteMaintenanceInstall?.(input);
+    } catch {
+      // 旁路审计不能影响安装结果或设置页状态。
+    }
   }
 
   public checkForAppUpdate(): Promise<void> {

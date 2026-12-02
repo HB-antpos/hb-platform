@@ -7,6 +7,7 @@ import type { InstallmentVoucherIntentVaultPort } from "./production-installment
 
 import { HbposApiError } from "@/core/api/hbpos-api";
 import type {
+  AuditRepositoryPort,
   InstallmentSnapshot,
   InstallmentStatus,
   InstallmentSummary,
@@ -29,6 +30,7 @@ import {
   INSTALLMENTS_REPRINT_PERMISSION,
   INSTALLMENTS_VIEW_PERMISSION,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import type { InstallmentAuditPort } from "@/features/installments/installment-audit";
 import { InstallmentCheckoutPresenter } from "@/features/installments/installment-checkout-presenter";
 import { resolveInstallmentDateRange } from "@/features/installments/installment-date-filter";
 import type {
@@ -398,6 +400,8 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
     printAfterCancel(installmentGuid: string, orderLabel: string): Promise<unknown>;
   }> | null;
   voucherIntents: InstallmentVoucherIntentVaultPort;
+  /** 员工操作审计仓储；缺省时分期页 / 分期支付页不写员工操作审计。 */
+  audit?: Pick<AuditRepositoryPort, "append"> | null;
   sha256Hex(material: string): Promise<string>;
   createId(): string;
   businessTimeZone: string;
@@ -452,6 +456,7 @@ export function createProductionInstallmentRuntime(
         capabilities: () => cachedCapabilities(session),
       });
       return new InstallmentPresenter({
+        audit: installmentAuditPort(input, session),
         createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
         // 实际请求仍会调用 connectivity；这个初值仅避免 route 注入不可信状态。
         initialOnline: true,
@@ -490,6 +495,7 @@ export function createProductionInstallmentRuntime(
       });
       return new InstallmentCheckoutPresenter({
         entry,
+        audit: installmentAuditPort(input, session),
         createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
         initialOnline: true,
         permissions: session.permissionCodes,
@@ -519,6 +525,25 @@ export function createProductionInstallmentRuntime(
       }
       return payment !== null || lifecycle !== null || acknowledgement != null;
     },
+  });
+}
+
+/** 审计身份取创建 presenter 时的同一可信会话；会话失效后 workflow 自身会拒绝写动作。 */
+function installmentAuditPort(
+  input: ProductionInstallmentRuntimeDependencies,
+  session: TrustedCashierSession,
+): InstallmentAuditPort | null {
+  const audit = input.audit;
+  if (!audit) return null;
+  return Object.freeze({
+    audit,
+    createId: input.createId,
+    nowIso: input.nowIso,
+    actor: Object.freeze({
+      cashierId: session.cashierId,
+      cashierName: session.cashierName,
+      userGuid: session.userGuid,
+    }),
   });
 }
 

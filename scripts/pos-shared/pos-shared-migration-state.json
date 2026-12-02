@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "92110421207569701b803c85d8ea498c88d19abeee516fcd0fd56239d5777b55",
+  "reviewedModuleTopologySha256": "96c77329d749242b67b2a5b6808b7cbd1efd64f64a0e605de435453a915c5a92",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -201,10 +201,10 @@
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "b543d92b9999549ff7301e7063d7a47562acf208d43b16e7d5efc5c09faaa299",
-      "canonicalTypeSha256": "bf3a91878d0123a7e83a977f1aca9d58e9be7300614880740d6e0a381425aec1",
+      "canonicalRuntimeSha256": "732fce889a9a87425c6834db28dfb5e54d71ee62dacc290f2fc7cc3864a57b5f",
+      "canonicalTypeSha256": "a5417f51d5a3d131bc577a13a3fd3877e27a93761d39efaf5d907fe5eba279ac",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -269,10 +269,10 @@
     {
       "path": "features/payments/payment-attempt-service.ts",
       "package": "pos-payments-core",
-      "reason": "Square 与 Linkly 首次提交前冻结环境，旧未决交易只读强匹配后按原环境恢复；已有阻塞优先于新提交，停止查询不改写金融状态；手动刷卡使用同一支付动作恢复，人工确认后不能取消或重新收款；Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef（与 Hbpos.Contracts 算法一致，供创建响应丢失后认领会话），旧后端忽略 attemptGuid 时以首次创建响应带回的 TxnRef 取代派生值；zeller 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 reference（扣款 HBZ-…，退款 HBZR-…）；zeller 原路退款的可信种子是原交易 transactionUuid，写入 paymentId",
+      "reason": "Square 与 Linkly 首次提交前冻结环境，旧未决交易只读强匹配后按原环境恢复；已有阻塞优先于新提交，停止查询不改写金融状态；手动刷卡使用同一支付动作恢复，人工确认后不能取消或重新收款；Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef（与 Hbpos.Contracts 算法一致，供创建响应丢失后认领会话），旧后端忽略 attemptGuid 时以首次创建响应带回的 TxnRef 取代派生值；zeller 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 reference（扣款 HBZ-…，退款 HBZR-…）；zeller 原路退款的可信种子是原交易 transactionUuid，写入 paymentId；新增可选 onAttemptTransition：状态 CAS 成功且前后状态不同后通知员工审计旁路（带 action 首次绑定时冻结的收银员），观察者异常一律吞掉，不改变或阻塞支付结果",
       "baselineCanonicalRuntimeSha256": "01187d0550a2ad7d1371aa00575202e9e68bd705258e88042795e4d9feef781f",
-      "canonicalRuntimeSha256": "05d99639d40810478a42cdf36e253470b5af1a6b9004ab91ae2fa205f73a1dc1",
-      "canonicalTypeSha256": "02a547539d41f514028cd1c8e7ee7124420e0de66764cef771febd25ae2e55ef",
+      "canonicalRuntimeSha256": "e10c67bcd7f2099db9d5a8f2a8b68d1099d31c820ab85fbc88fd7d33c4c18ef7",
+      "canonicalTypeSha256": "8197f9a9948752f20c222a2de6265b39789e87cdf1ff1548c53c97e426d55456",
       "behaviorTests": [
         {
           "workspace": "packages/pos-payments-core",
@@ -377,7 +377,7 @@
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",
       "package": "pos-db",
-      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致",
+      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -393,8 +393,8 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "948600d0fb3c5027f60f8cfe9c57fc2bbc192abc1901915e86418c2b09fb92a7",
-      "canonicalRuntimeSha256": "1a48f80784b52bc7466c8782285854f34de9ab4328462427d649d75a0fe54188",
-      "canonicalTypeSha256": "6b57a95e475a11c9c2d10e777a41481f6e23f1994e50520620bbed9d2308589f"
+      "canonicalRuntimeSha256": "48e00cb191f8d8adb199c871e7971a4a6e97fa2a387558ba383275a9279faced",
+      "canonicalTypeSha256": "2a06b5d79a88db6b656644e1c444542b1f7838b11ed0ba43b0ec1bd0aa1b9b70"
     },
     {
       "path": "core/contracts/payment.ts",
@@ -455,10 +455,10 @@
     {
       "path": "features/returns/return-presenter.ts",
       "package": "pos-domain",
-      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案",
+      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案；本会话内确认 / 恢复 / 结案失败冻结为 Unknown 时同步重算 supervisorResolutionAvailable，避免整页锁定却无结案入口",
       "baselineCanonicalRuntimeSha256": "c31c130fc7b0d8ecf8d6ad9be3b1a32e7edbd9ecca17d831f22a1f1cdfa9ba8c",
-      "canonicalRuntimeSha256": "65a9f44bca443bdbeb52365676fbc27a7ce39f77d2c0e2ec7961845ab2ef1481",
-      "canonicalTypeSha256": "a41f0b1ea180c11128a7a986ef9f20427ebdd044bf46da4c5a4a0331b54f8a88",
+      "canonicalRuntimeSha256": "c806572969f8e22034a461010b2e1847bfc8bdbec65330a3b142c683a3b588aa",
+      "canonicalTypeSha256": "9a5dfc69136574697e7314f5a1ea1efc896cc898f76ccd258cf5b335a804612f",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
