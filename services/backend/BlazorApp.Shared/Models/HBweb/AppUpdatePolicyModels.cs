@@ -96,8 +96,40 @@ public sealed class MobileAndroidNativeUpdatePolicy : BaseEntity
     [SugarColumn(Length = 1000, IsNullable = true)]
     public string? ReleaseMessage { get; set; }
 
+    /// <summary>
+    /// 投放作用域：all / stores / devices。仅安卓 Pad POS 策略会写非 all 值，Mobile 安卓恒为 all。
+    /// 列由迁移 20261202.001 添加（默认 all）。
+    /// </summary>
+    [SugarColumn(Length = 16, IsNullable = false)]
+    public string TargetScope { get; set; } = "all";
+
     [SugarColumn(IsNullable = false)]
     public long PolicyVersion { get; set; }
+}
+
+/// <summary>
+/// 安卓原生强制策略的投放目标：一行一个门店或一台设备（POSM 设备注册 ID）。
+/// 表由版本化迁移 20261202.001 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("MobileAndroidNativeUpdatePolicyTarget")]
+public sealed class MobileAndroidNativeUpdatePolicyTarget : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = false)]
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    [SugarColumn(IsNullable = false)]
+    public Guid PolicyId { get; set; }
+
+    /// <summary>store 或 device，决定 StoreGuid / DeviceRegistrationId 二选一。</summary>
+    [SugarColumn(Length = 16, IsNullable = false)]
+    public string TargetType { get; set; } = "store";
+
+    [SugarColumn(Length = 100, IsNullable = true)]
+    public string? StoreGuid { get; set; }
+
+    /// <summary>POSM_设备注册信息表.ID；设备重新注册会产生新 ID，判定时按同硬件同分店归并。</summary>
+    [SugarColumn(IsNullable = true)]
+    public int? DeviceRegistrationId { get; set; }
 }
 
 /// <summary>

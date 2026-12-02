@@ -14,6 +14,8 @@ import { loadAndroidApkInstallerNativeModule } from "../../features/app-updates/
 import {
   ANDROID_TABLET_APK_TRUSTED_ORIGINS,
   AndroidApkUpdateService,
+  androidApkHardwareIdSha256,
+  androidTabletApkRequirementRequestUrl,
   androidTabletApkRequirementUrl,
   androidTabletLatestApkUrl,
 } from "../../features/app-updates/android-apk-update-service";
@@ -885,6 +887,19 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           publicExtra?.hbpos?.buildProfile,
         )
       : null;
+    // 后台可按门店 / 设备灰度强制安装：带上本机身份让后端分流。已注册设备取门店码、设备码，
+    // 硬件识别码只发 SHA-256（匿名 GET 的查询串会进访问日志，原文能换出设备授权码）。
+    // 未注册设备没有身份，只会命中全量策略；身份在组合启动时读一次，换店 / 重新注册会重启组合。
+    const apkRequirementIdentity = apkRequirementUrl
+      ? {
+          storeCode: runtimeCredentials?.storeCode ?? null,
+          deviceCode: runtimeCredentials?.deviceCode ?? null,
+          hardwareIdSha256: await androidApkHardwareIdSha256(
+            runtimeCredentials?.hardwareId,
+            sha256Hex,
+          ),
+        }
+      : null;
     const apkUpdates =
       latestApkUrl && apkInstallerNative
         ? new AndroidApkUpdateService({
@@ -894,7 +909,11 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
               ? {
                   fetchRequirement: (installedVersionCode: number) =>
                     fetchAnonymousJson(
-                      `${apkRequirementUrl}?build=${encodeURIComponent(String(installedVersionCode))}`,
+                      androidTabletApkRequirementRequestUrl(
+                        apkRequirementUrl,
+                        installedVersionCode,
+                        apkRequirementIdentity,
+                      ),
                       "pos-ipad-android requirement",
                     ),
                 }

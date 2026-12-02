@@ -1016,7 +1016,9 @@ builder.Services.AddScoped<IPosIpadAndroidNativeUpdatePolicyService>(sp =>
     return new PosIpadAndroidNativeUpdatePolicyService(
         context.Db,
         sp.GetRequiredService<IMobileAppBuildService>(),
-        sp.GetRequiredService<ILogger<PosIpadAndroidNativeUpdatePolicyService>>()
+        sp.GetRequiredService<ILogger<PosIpadAndroidNativeUpdatePolicyService>>(),
+        // 按设备灰度需要读 POSM 的设备注册表。
+        sp.GetRequiredService<POSMSqlSugarContext>().Db
     );
 });
 builder.Services.AddScoped<IAppOtaReleaseService>(sp =>

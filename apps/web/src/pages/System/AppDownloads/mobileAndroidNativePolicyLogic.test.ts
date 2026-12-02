@@ -8,6 +8,7 @@ import {
   buildMobileAndroidNativePolicyFormValue,
   buildMobileAndroidNativePolicyRequest,
   androidNativePolicyMessagePrefix,
+  formatAndroidNativeTargetDeviceLabel,
   formatMobileAndroidBuildLabel,
   mobileAndroidNativePolicyErrorMessageKey,
   resolveMobileAndroidNativePolicySaveError,
@@ -139,14 +140,211 @@ assertDeepEqual(
     enabled: true,
     minimumSupportedBuildNumber: 60,
     releaseMessage: '请升级',
+    targetScope: 'stores',
+    targetStoreGuids: ['s-1'],
+    targetDeviceRegistrationIds: [],
+    targetDevices: [],
     policyVersion: 2,
     updatedAt: null,
     updatedBy: null,
     latestBuild,
   }),
-  { enabled: true, minimumSupportedBuildNumber: 60, releaseMessage: '请升级' },
-  '表单回填只取策略的三个可编辑字段',
+  {
+    enabled: true,
+    minimumSupportedBuildNumber: 60,
+    releaseMessage: '请升级',
+    targetScope: 'stores',
+    targetStoreGuids: ['s-1'],
+    targetDeviceRegistrationIds: [],
+  },
+  '表单回填取策略的可编辑字段，含灰度范围（只读的设备详情不回填）',
 )
+
+// ---- 灰度范围（仅安卓 Pad POS）----
+// Mobile 安卓不传范围字段：请求形状与改造前逐字节一致。
+assertDeepEqual(
+  buildMobileAndroidNativePolicyRequest({
+    enabled: true,
+    minimumSupportedBuildNumber: 60,
+    releaseMessage: null,
+    targetScope: 'stores',
+    targetStoreGuids: ['s-1'],
+  }, 3),
+  { expectedPolicyVersion: 3, enabled: true, minimumSupportedBuildNumber: 60, releaseMessage: null },
+  'Mobile 安卓（不支持投放）即使表单里有范围值也绝不提交',
+)
+// 平板：一律显式传作用域；只保留当前作用域对应的那一组目标，去空白去重。
+assertDeepEqual(
+  buildMobileAndroidNativePolicyRequest({
+    enabled: true,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: null,
+    targetScope: 'stores',
+    targetStoreGuids: [' s-1 ', 's-1', '', 's-2'],
+    targetDeviceRegistrationIds: [5],
+  }, 4, true),
+  {
+    expectedPolicyVersion: 4,
+    enabled: true,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: null,
+    targetScope: 'stores',
+    targetStoreGuids: ['s-1', 's-2'],
+    targetDeviceRegistrationIds: [],
+  },
+  '按分店：去空白去重，设备目标被清空',
+)
+assertDeepEqual(
+  buildMobileAndroidNativePolicyRequest({
+    enabled: true,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: null,
+    targetScope: 'devices',
+    targetStoreGuids: ['s-1'],
+    targetDeviceRegistrationIds: [9, 5, 9, 0, -1, 1.5],
+  }, 4, true),
+  {
+    expectedPolicyVersion: 4,
+    enabled: true,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: null,
+    targetScope: 'devices',
+    targetStoreGuids: [],
+    targetDeviceRegistrationIds: [9, 5],
+  },
+  '按设备：只保留正整数并去重，门店目标被清空',
+)
+assertDeepEqual(
+  buildMobileAndroidNativePolicyRequest({ enabled: true, minimumSupportedBuildNumber: 11, releaseMessage: null }, 4, true),
+  {
+    expectedPolicyVersion: 4,
+    enabled: true,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: null,
+    targetScope: 'all',
+    targetStoreGuids: [],
+    targetDeviceRegistrationIds: [],
+  },
+  '选「全部」必须显式提交 all，不能靠缺省（缺省会被后端解释成保持现有灰度范围）',
+)
+assertDeepEqual(
+  buildMobileAndroidNativePolicyRequest({
+    enabled: false,
+    minimumSupportedBuildNumber: 11,
+    releaseMessage: '旧说明',
+    targetScope: 'devices',
+    targetDeviceRegistrationIds: [5],
+  }, 4, true),
+  {
+    expectedPolicyVersion: 4,
+    enabled: false,
+    minimumSupportedBuildNumber: null,
+    releaseMessage: null,
+    targetScope: 'all',
+    targetStoreGuids: [],
+    targetDeviceRegistrationIds: [],
+  },
+  '停用时灰度范围与最低构建号一并复位为全部',
+)
+
+// 校验：指定范围必须至少选一个目标；全部不要求；Mobile 不校验范围。
+const targetingCases: {
+  name: string
+  value: Parameters<typeof validateMobileAndroidNativePolicy>[0]
+  supportsTargeting: boolean
+  expected: MobileAndroidNativePolicyValidationError | null
+}[] = [
+  { name: '指定分店但没选', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'stores', targetStoreGuids: [] }, supportsTargeting: true, expected: 'TARGET_STORES_REQUIRED' },
+  { name: '指定分店只有空白', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'stores', targetStoreGuids: ['  '] }, supportsTargeting: true, expected: 'TARGET_STORES_REQUIRED' },
+  { name: '指定分店已选', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'stores', targetStoreGuids: ['s-1'] }, supportsTargeting: true, expected: null },
+  { name: '指定设备但没选', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'devices', targetDeviceRegistrationIds: [] }, supportsTargeting: true, expected: 'TARGET_DEVICES_REQUIRED' },
+  { name: '指定设备只有无效 ID', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'devices', targetDeviceRegistrationIds: [0, -3] }, supportsTargeting: true, expected: 'TARGET_DEVICES_REQUIRED' },
+  { name: '指定设备已选', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'devices', targetDeviceRegistrationIds: [5] }, supportsTargeting: true, expected: null },
+  { name: '全部不要求目标', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'all' }, supportsTargeting: true, expected: null },
+  { name: '停用时不校验范围', value: { enabled: false, targetScope: 'stores', targetStoreGuids: [] }, supportsTargeting: true, expected: null },
+  { name: 'Mobile 不校验范围', value: { enabled: true, minimumSupportedBuildNumber: 60, targetScope: 'stores', targetStoreGuids: [] }, supportsTargeting: false, expected: null },
+  { name: '最低构建号错误优先于范围错误', value: { enabled: true, minimumSupportedBuildNumber: 99, targetScope: 'stores', targetStoreGuids: [] }, supportsTargeting: true, expected: 'MINIMUM_BUILD_ABOVE_LATEST' },
+]
+for (const testCase of targetingCases) {
+  assertEqual(
+    validateMobileAndroidNativePolicy(testCase.value, latestBuild, testCase.supportsTargeting),
+    testCase.expected,
+    `灰度范围校验：${testCase.name}`,
+  )
+}
+
+// 二次确认：平板展示范围摘要（来自即将提交的规范化值），Mobile 不带该字段。
+assertDeepEqual(
+  buildMobileAndroidNativePolicyConfirmation({
+    enabled: true,
+    minimumSupportedBuildNumber: 60,
+    releaseMessage: null,
+    targetScope: 'devices',
+    targetDeviceRegistrationIds: [5, 5, 9],
+    targetStoreGuids: ['s-1'],
+  }, latestBuild, true),
+  {
+    enabled: true,
+    minimumSupportedBuildNumber: 60,
+    latestBuildLabel: '1.0.10 (63)',
+    releaseMessage: null,
+    target: { targetScope: 'devices', storeCount: 0, deviceCount: 2 },
+  },
+  '平板确认弹窗展示规范化后的范围（去重、只计当前作用域）',
+)
+assertDeepEqual(
+  buildMobileAndroidNativePolicyConfirmation({
+    enabled: false,
+    minimumSupportedBuildNumber: 60,
+    releaseMessage: null,
+    targetScope: 'stores',
+    targetStoreGuids: ['s-1'],
+  }, latestBuild, true).target,
+  { targetScope: 'all', storeCount: 0, deviceCount: 0 },
+  '停用确认不得展示将被复位的灰度范围',
+)
+assertEqual(
+  'target' in buildMobileAndroidNativePolicyConfirmation({ enabled: true, minimumSupportedBuildNumber: 60 }, latestBuild),
+  false,
+  'Mobile 确认弹窗没有范围摘要',
+)
+
+// 设备标签：设备编号 · 门店 · 备注，缺项跳过。
+assertEqual(
+  formatAndroidNativeTargetDeviceLabel({ systemDeviceNumber: 'POS_1028_0539', storeCode: 'BRI', remarks: '前台' }),
+  'POS_1028_0539 · BRI · 前台',
+  '设备标签完整展示',
+)
+assertEqual(
+  formatAndroidNativeTargetDeviceLabel({ systemDeviceNumber: 'POS_1028_0047', storeCode: null, remarks: null }),
+  'POS_1028_0047',
+  '缺门店与备注时只展示设备编号',
+)
+
+// 服务端返回的灰度错误码要能识别，并统一走平板命名空间（Mobile 命名空间没有这些文案）。
+const targetingErrorCodes: MobileAndroidNativePolicyValidationError[] = [
+  'TARGET_STORES_REQUIRED',
+  'TARGET_DEVICES_REQUIRED',
+  'TARGET_SCOPE_INVALID',
+  'TARGET_SCOPE_NOT_SUPPORTED',
+  'TARGET_STORES_INVALID',
+  'TARGET_DEVICES_INVALID',
+  'TARGET_DEVICE_DB_UNAVAILABLE',
+]
+for (const code of targetingErrorCodes) {
+  assertEqual(
+    resolveMobileAndroidNativePolicySaveError({ status: 400, payload: { errorCode: code } }),
+    code,
+    `后端灰度错误码 ${code} 必须被识别为表单校验错误`,
+  )
+  assertEqual(
+    mobileAndroidNativePolicyErrorMessageKey(code, 'mobile-android').startsWith(
+      'system.appDownloads.updatePolicy.posIpadAndroid.',
+    ),
+    true,
+    `灰度错误码 ${code} 即使在 Mobile 下也走平板命名空间`,
+  )
+}
 
 assertDeepEqual(
   buildMobileAndroidNativePolicyConfirmation({
@@ -312,6 +510,40 @@ assertEqual(
   '平板中文确认必须写明当前交易收完后才弹出',
 )
 
+// 灰度文案：平板命名空间必须在中英文都定义，且范围提示写明「范围外不受影响 / 旧版平板不会被强制」。
+for (const locale of [zhLocale, enLocale]) {
+  const padCopy = locale.system.appDownloads.updatePolicy.posIpadAndroid
+  for (const key of [
+    'scopeHelp',
+    'targetDevices',
+    'selectDevices',
+    'deviceLoadMore',
+    'deviceSearchEmpty',
+    'deviceLoadFailed',
+    'scopeStoresCount',
+    'scopeDevicesCount',
+    'scopedBlockWarning',
+    ...targetingErrorCodes.map((code) => mobileAndroidNativePolicyErrorMessageKey(code, 'pos-ipad-android').split('.').pop() as string),
+  ]) {
+    assertEqual(typeof padCopy[key], 'string', `安卓 Pad POS 灰度必须定义多语言文案 ${key}`)
+  }
+  assertEqual(padCopy.scopedBlockWarning.includes('{{build}}'), true, '灰度确认必须写明具体的最低构建号')
+  assertEqual(padCopy.deviceLoadMore.includes('{{loaded}}') && padCopy.deviceLoadMore.includes('{{total}}'), true, '设备加载更多必须带已加载与总数')
+  assertEqual(padCopy.scopeStoresCount.includes('{{count}}') && padCopy.scopeDevicesCount.includes('{{count}}'), true, '范围摘要必须带数量')
+}
+assertEqual(
+  zhLocale.system.appDownloads.updatePolicy.posIpadAndroid.scopeHelp.includes('旧版平板')
+    && zhLocale.system.appDownloads.updatePolicy.posIpadAndroid.scopedBlockWarning.includes('范围外的平板不受影响'),
+  true,
+  '中文提示必须写明旧版平板 / 未注册设备不会被灰度强制、范围外不受影响',
+)
+// Mobile 命名空间不得混入灰度文案。
+assertEqual(
+  'scopeHelp' in zhLocale.system.appDownloads.updatePolicy.mobileAndroid,
+  false,
+  'Mobile 安卓没有灰度概念，不应带灰度文案',
+)
+
 assertEqual(
   zhLocale.system.appDownloads.updatePolicy.mobileAndroid.blockWarning,
   '构建号低于 {{build}} 的安卓设备会被整页拦截，必须安装最新安装包后才能继续使用。',
@@ -354,6 +586,21 @@ assertEqual(
   tabSource.includes('Modal.confirm({') && tabSource.includes('onOk: () => savePolicy(value)'),
   true,
   '安卓原生策略只能在二次确认后保存',
+)
+assertEqual(
+  tabSource.includes("const supportsTargeting = app === 'pos-ipad-android'")
+    && tabSource.includes('buildMobileAndroidNativePolicyRequest(value, policy.policyVersion, supportsTargeting)')
+    && tabSource.includes('buildMobileAndroidNativePolicyConfirmation(value, latestBuild, supportsTargeting)')
+    && /\{supportsTargeting \? \(\s*<AndroidNativeTargetFields/.test(tabSource),
+  true,
+  '灰度范围只对安卓 Pad POS 渲染与提交，请求与二次确认共用同一个 supportsTargeting',
+)
+const targetFieldsSource = readFileSync('src/pages/System/AppDownloads/AndroidNativeTargetFields.tsx', 'utf8')
+assertEqual(
+  targetFieldsSource.includes("getPosIpadOtaTargetDevices(\n        'android',")
+    && targetFieldsSource.includes('getPosIpadStoreOptions'),
+  true,
+  '设备候选必须只查安卓平台，门店候选复用 iPad 策略的门店接口',
 )
 assertEqual(
   tabSource.includes('disabled={!canManage}'),

@@ -200,10 +200,28 @@ export interface MobileAndroidLatestBuild {
   completedAt: string | null
 }
 
+/**
+ * 安卓原生强制策略的投放作用域。只有安卓 Pad POS 支持 stores / devices（灰度强制安装）；
+ * Mobile 安卓恒为 all。单独成类型，避免把 iPad 策略的 all | stores 一并放宽。
+ */
+export type AndroidNativeTargetScope = 'all' | 'stores' | 'devices'
+
+/** 后端随策略返回的已选设备可读信息，管理页直接显示设备编号而不是注册 ID。 */
+export interface AndroidNativeTargetDevice {
+  deviceRegistrationId: number
+  systemDeviceNumber: string
+  storeCode: string | null
+  remarks: string | null
+}
+
 export interface MobileAndroidNativeUpdatePolicy {
   enabled: boolean
   minimumSupportedBuildNumber: number | null
   releaseMessage: string | null
+  targetScope: AndroidNativeTargetScope
+  targetStoreGuids: string[]
+  targetDeviceRegistrationIds: number[]
+  targetDevices: AndroidNativeTargetDevice[]
   policyVersion: number
   updatedAt: string | null
   updatedBy: string | null
@@ -215,4 +233,11 @@ export interface MobileAndroidNativeUpdatePolicyRequest {
   enabled: boolean
   minimumSupportedBuildNumber: number | null
   releaseMessage: string | null
+  /**
+   * 仅安卓 Pad POS 传：不传 = 后端保持现有灰度范围（旧管理页不会把灰度放大到全量）；
+   * 本页一律显式传，包括「全部」。Mobile 安卓不传。
+   */
+  targetScope?: AndroidNativeTargetScope
+  targetStoreGuids?: string[]
+  targetDeviceRegistrationIds?: number[]
 }

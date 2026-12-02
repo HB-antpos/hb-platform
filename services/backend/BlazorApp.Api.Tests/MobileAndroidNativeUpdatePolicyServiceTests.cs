@@ -41,7 +41,11 @@ public sealed class MobileAndroidNativeUpdatePolicyServiceTests : IDisposable
                 InitKeyType = InitKeyType.Attribute,
             }
         );
-        _db.CodeFirst.InitTables(typeof(MobileAndroidNativeUpdatePolicy), typeof(MobileAppBuild));
+        _db.CodeFirst.InitTables(
+            typeof(MobileAndroidNativeUpdatePolicy),
+            typeof(MobileAndroidNativeUpdatePolicyTarget),
+            typeof(MobileAppBuild)
+        );
     }
 
     [Fact]
@@ -500,6 +504,10 @@ public sealed class MobileAndroidNativeUpdatePolicyServiceTests : IDisposable
                 "enabled",
                 "minimumSupportedBuildNumber",
                 "releaseMessage",
+                "targetScope",
+                "targetStoreGuids",
+                "targetDeviceRegistrationIds",
+                "targetDevices",
                 "policyVersion",
                 "updatedAt",
                 "updatedBy",

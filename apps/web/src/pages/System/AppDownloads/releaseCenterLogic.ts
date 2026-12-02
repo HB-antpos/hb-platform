@@ -288,7 +288,13 @@ export function summarizeMobileAndroidNativeLane(
     detail: null,
     minimum,
     mode: policy.enabled ? (minimum ? 'minimum' : 'optional') : null,
-    scope: scopeOf('all', 0),
+    // 安卓 Pad POS 可按门店 / 设备灰度：概览不能把灰度显示成「全部」，否则会让人以为所有平板都被强制。
+    scope: scopeOf(
+      policy.targetScope,
+      policy.targetScope === 'devices'
+        ? policy.targetDeviceRegistrationIds.length
+        : policy.targetStoreGuids.length,
+    ),
     updatedAt: policy.updatedAt,
     updatedBy: policy.updatedBy,
     attentions: [],

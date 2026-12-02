@@ -10,6 +10,8 @@ import type {
 import {
   ANDROID_TABLET_APK_TRUSTED_ORIGINS,
   AndroidApkUpdateService,
+  androidApkHardwareIdSha256,
+  androidTabletApkRequirementRequestUrl,
   androidTabletApkRequirementUrl,
   androidTabletLatestApkUrl,
   normalizeAndroidApkRequirement,
@@ -738,4 +740,70 @@ test("强制安装放行：可装包低于最低构建号、本机已达标、�
   await relaxed.instance.check("manual");
   assert.equal(relaxed.instance.isInstallEnforced(), false);
   assert.equal(relaxed.instance.getState().state, "ready");
+});
+
+// 固定向量：后端 HardwareIdSha256（trim + 小写 + UTF-8 + 小写 hex）必须与这里逐字节一致，
+// 否则灰度设备永远对不上。hw-mixed-case-1 的 SHA-256 来自 python hashlib。
+const HW_MIXED_SHA = "b698ca14807858c960d36e06d66d78b802803662b1b3479564768b0fd6f6268b";
+
+async function nodeSha256(material: string): Promise<string> {
+  const { createHash } = await import("node:crypto");
+  return createHash("sha256").update(material, "utf8").digest("hex");
+}
+
+test("硬件识别码哈希：trim + 小写后取 SHA-256 小写 hex；空值与未注册视同没有", async () => {
+  assert.equal(await androidApkHardwareIdSha256("HW-Mixed-Case-1", nodeSha256), HW_MIXED_SHA);
+  assert.equal(await androidApkHardwareIdSha256("  hw-mixed-case-1 ", nodeSha256), HW_MIXED_SHA);
+  // digest 返回大写 hex 也会被规整成小写（后端同样不区分大小写，但统一口径更稳）。
+  assert.equal(
+    await androidApkHardwareIdSha256("hw-mixed-case-1", async (m) => (await nodeSha256(m)).toUpperCase()),
+    HW_MIXED_SHA,
+  );
+  for (const empty of [null, undefined, "", "   ", "unregistered", "UNREGISTERED"]) {
+    assert.equal(await androidApkHardwareIdSha256(empty, nodeSha256), null);
+  }
+});
+
+test("判定请求地址：无身份只带 build；有身份时带门店与成对的设备字段；硬件识别码原文绝不进 URL", async () => {
+  const base = "https://hotbargain.vip/api/app-updates/pos-ipad-android";
+  assert.equal(androidTabletApkRequirementRequestUrl(base, 12), `${base}?build=12`);
+  assert.equal(androidTabletApkRequirementRequestUrl(base, 12, null), `${base}?build=12`);
+
+  const hash = await androidApkHardwareIdSha256("HW-Mixed-Case-1", nodeSha256);
+  const full = androidTabletApkRequirementRequestUrl(base, 12, {
+    storeCode: "BRI",
+    deviceCode: "POS_1028_0539",
+    hardwareIdSha256: hash,
+  });
+  assert.equal(
+    full,
+    `${base}?build=12&storeCode=BRI&deviceCode=POS_1028_0539&hardwareIdSha256=${HW_MIXED_SHA}`,
+  );
+  // 安全底线：URL 里只有哈希，没有硬件识别码原文。
+  assert.equal(full.toLowerCase().includes("hw-mixed-case-1"), false);
+  assert.equal(/[?&]hardwareId=/.test(full), false);
+
+  // 设备编号与哈希必须成对：缺一个就都不带（后端只在成对时才做设备匹配）；门店编号独立。
+  assert.equal(
+    androidTabletApkRequirementRequestUrl(base, 12, { storeCode: "BRI", deviceCode: "POS_1", hardwareIdSha256: null }),
+    `${base}?build=12&storeCode=BRI`,
+  );
+  assert.equal(
+    androidTabletApkRequirementRequestUrl(base, 12, { storeCode: null, deviceCode: null, hardwareIdSha256: hash }),
+    `${base}?build=12`,
+  );
+  // 未注册设备（运行时用 "unregistered" 占位）视同没有身份：只会命中全量策略。
+  assert.equal(
+    androidTabletApkRequirementRequestUrl(base, 12, {
+      storeCode: "unregistered",
+      deviceCode: "unregistered",
+      hardwareIdSha256: hash,
+    }),
+    `${base}?build=12`,
+  );
+  // 特殊字符被编码，不会破坏查询串。
+  assert.equal(
+    androidTabletApkRequirementRequestUrl(base, 12, { storeCode: "A&B=1", deviceCode: null, hardwareIdSha256: null }),
+    `${base}?build=12&storeCode=A%26B%3D1`,
+  );
 });

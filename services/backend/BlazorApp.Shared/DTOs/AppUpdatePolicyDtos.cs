@@ -58,6 +58,9 @@ public static class AppUpdateTargetScopes
 {
     public const string All = "all";
     public const string Stores = "stores";
+
+    /// <summary>按设备投放；目前只有安卓原生强制策略支持。</summary>
+    public const string Devices = "devices";
 }
 
 public sealed class IosAppStoreReleaseCreateRequest
@@ -136,6 +139,16 @@ public static class MobileAndroidNativeUpdatePolicyErrorCodes
     public const string MinimumBuildRequired = "MINIMUM_BUILD_REQUIRED";
     public const string MinimumBuildInvalid = "MINIMUM_BUILD_INVALID";
     public const string MinimumBuildAboveLatest = "MINIMUM_BUILD_ABOVE_LATEST";
+
+    // 投放作用域（仅安卓 Pad POS 支持非 all）。
+    public const string TargetScopeInvalid = "TARGET_SCOPE_INVALID";
+    public const string TargetScopeNotSupported = "TARGET_SCOPE_NOT_SUPPORTED";
+    public const string TargetStoresRequired = "TARGET_STORES_REQUIRED";
+    public const string TargetStoresInvalid = "TARGET_STORES_INVALID";
+    public const string TargetDevicesRequired = "TARGET_DEVICES_REQUIRED";
+    public const string TargetDevicesInvalid = "TARGET_DEVICES_INVALID";
+    public const string DeviceDbUnavailable = "TARGET_DEVICE_DB_UNAVAILABLE";
+
     public const string SaveFailed = "MOBILE_ANDROID_NATIVE_POLICY_SAVE_FAILED";
     public const string PosIpadAndroidSaveFailed = "POS_IPAD_ANDROID_NATIVE_POLICY_SAVE_FAILED";
 }
@@ -146,6 +159,19 @@ public sealed class MobileAndroidNativeUpdatePolicyRequest
     public bool Enabled { get; set; }
     public int? MinimumSupportedBuildNumber { get; set; }
     public string? ReleaseMessage { get; set; }
+
+    /// <summary>
+    /// 投放作用域 all / stores / devices。缺省（不传）= 保持策略当前的灰度范围，
+    /// 这样还不认识作用域的旧管理页只改更新说明再保存时，不会把灰度中的强制安装悄悄放大到全量；
+    /// 要改成全量必须显式传 all。没有现有策略时缺省等同 all。Mobile 安卓只接受 all。
+    /// </summary>
+    public string? TargetScope { get; set; }
+
+    /// <summary>stores 作用域的目标门店 GUID。</summary>
+    public List<string> TargetStoreGuids { get; set; } = new();
+
+    /// <summary>devices 作用域的目标设备（POSM 设备注册 ID）。</summary>
+    public List<int> TargetDeviceRegistrationIds { get; set; } = new();
 }
 
 /// <summary>
@@ -161,6 +187,16 @@ public sealed class MobileAndroidNativeUpdatePolicyDto
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? ReleaseMessage { get; set; }
 
+    public string TargetScope { get; set; } = AppUpdateTargetScopes.All;
+    public List<string> TargetStoreGuids { get; set; } = new();
+    public List<int> TargetDeviceRegistrationIds { get; set; } = new();
+
+    /// <summary>
+    /// 已选设备的可读信息（设备编号、门店、备注），供管理页直接显示，免得只看到一串注册 ID。
+    /// 只在读到 / 保存后的响应里附带；设备库不可用或设备记录已不存在时，对应设备没有条目。
+    /// </summary>
+    public List<AndroidNativeTargetDeviceDto> TargetDevices { get; set; } = new();
+
     public long PolicyVersion { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -174,6 +210,18 @@ public sealed class MobileAndroidNativeUpdatePolicyDto
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public MobileAndroidLatestBuildDto? LatestBuild { get; set; }
+}
+
+public sealed class AndroidNativeTargetDeviceDto
+{
+    public int DeviceRegistrationId { get; set; }
+    public string SystemDeviceNumber { get; set; } = string.Empty;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? StoreCode { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? Remarks { get; set; }
 }
 
 public sealed class MobileAndroidLatestBuildDto
