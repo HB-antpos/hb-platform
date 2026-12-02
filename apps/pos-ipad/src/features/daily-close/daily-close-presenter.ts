@@ -53,6 +53,8 @@ export type DailyCloseState = Readonly<{
   counts: readonly DailyCloseDenominationCount[];
   kind: "idle" | "loading" | "ready" | "unauthorized" | "failed";
   notesSubtotalCents: number;
+  /** 日结收尾后请求页面退回收银页（页面据此跳转，随后终端被锁定）；只会从 false 变 true 一次。 */
+  returnToSales?: boolean;
   selectedArchive: DailyCloseArchive | null;
   statusCode: DailyCloseStatusCode | null;
   summary: DailyCloseSummary | null;
@@ -86,12 +88,14 @@ export type DailyClosePresenterOptions = Readonly<{
   returnPolicy?: string;
   historyLimit?: number;
   /**
-   * 日结归档保存且小票打印成功后自动锁定终端（撤销当前收银员、回登录页）。
-   * 未提供则不锁（例如测试 / 无锁屏能力的组合）。
+   * 日结归档保存且小票打印成功后：先退回收银页，再自动锁定终端（撤销当前收银员、回登录页）。
+   * 未提供则不退回也不锁（例如测试 / 无锁屏能力的组合）。
    */
   autoLock?: Readonly<{
-    /** 打印成功后停留多久再锁，让店员看到「已保存并打印」；默认 2000ms。 */
+    /** 打印成功后停留多久再退回收银页，让店员看到「已保存并打印」；默认 2000ms。 */
     delayMs?: number;
+    /** 退回收银页之后再过多久锁定；默认 800ms。 */
+    lockAfterReturnDelayMs?: number;
     lock(): Promise<void>;
   }>;
   /** 可注入的延时调度，便于测试；默认 setTimeout。 */
@@ -99,6 +103,7 @@ export type DailyClosePresenterOptions = Readonly<{
 }>;
 
 const DEFAULT_AUTO_LOCK_DELAY_MS = 2_000;
+const DEFAULT_LOCK_AFTER_RETURN_DELAY_MS = 800;
 
 export class DailyClosePresenter {
   private readonly access: DailyCloseAccess;
@@ -433,21 +438,35 @@ export class DailyClosePresenter {
   }
 
   /**
-   * 延时后锁定终端。刻意不随 destroy() 取消：店员在延时内切走页面，
-   * 日结收尾后的锁定仍应生效；锁定失败只吞掉，不影响已完成的日结。
+   * 日结收尾：先停留一会儿让店员看到「已保存并打印」，再请求页面退回收银页，最后锁定终端。
+   * 锁定刻意不随 destroy() 取消：店员在延时内切走页面，日结收尾后的锁定仍应生效；
+   * 锁定失败只吞掉，不影响已完成的日结。
    */
   private scheduleAutoLock(): void {
     const autoLock = this.options.autoLock;
     if (!autoLock || this.autoLockScheduled) return;
     this.autoLockScheduled = true;
-    const run = () => {
+    const lock = () => {
       void autoLock.lock().catch(() => undefined);
     };
-    const delayMs = autoLock.delayMs ?? DEFAULT_AUTO_LOCK_DELAY_MS;
+    const returnThenLock = () => {
+      if (this.destroyed) {
+        // 店员已自己离开日结页：不用再退回，直接锁定。
+        lock();
+        return;
+      }
+      // 页面据此退回收银页；稍等片刻再锁，锁屏发生在收银页上而不是日结页上。
+      this.patch({ returnToSales: true });
+      this.run(lock, autoLock.lockAfterReturnDelayMs ?? DEFAULT_LOCK_AFTER_RETURN_DELAY_MS);
+    };
+    this.run(returnThenLock, autoLock.delayMs ?? DEFAULT_AUTO_LOCK_DELAY_MS);
+  }
+
+  private run(task: () => void, delayMs: number): void {
     if (this.options.schedule) {
-      this.options.schedule(run, delayMs);
+      this.options.schedule(task, delayMs);
     } else {
-      setTimeout(run, delayMs);
+      setTimeout(task, delayMs);
     }
   }
 

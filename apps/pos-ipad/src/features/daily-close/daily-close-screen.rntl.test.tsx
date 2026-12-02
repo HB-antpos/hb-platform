@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import {
+  act,
   fireEvent,
   render,
   waitFor,
@@ -389,6 +390,28 @@ describe("DailyCloseScreen", () => {
   });
 });
 
+describe("DailyCloseScreen 日结收尾退回收银页", () => {
+  it("展示器请求退回时只调用一次 onBack；后续刷新状态不会重复跳转", async () => {
+    const presenter = new ScreenPresenter();
+    const onBack = jest.fn();
+    const screen = await render(
+      <DailyCloseScreen onBack={onBack} presenter={presenter} />,
+    );
+    expect(onBack).not.toHaveBeenCalled();
+
+    await act(async () => {
+      presenter.requestReturnToSales();
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      presenter.requestReturnToSales();
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+  });
+});
+
 describe("DailyCloseScreen 现金存入 / 取出", () => {
   it("存入与取出都为 0 时汇总和存档详情都不显示这两行", async () => {
     mockLanguage = "en";
@@ -575,6 +598,11 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
     if (this.state.selectedArchive?.closeId === closeId) return;
   }
   public async reprintSelected() {}
+
+  /** 模拟日结收尾后展示器请求页面退回收银页。 */
+  public requestReturnToSales() {
+    this.patch({ returnToSales: true });
+  }
 
   private patch(patch: Partial<DailyCloseState>) {
     this.state = { ...this.state, ...patch };

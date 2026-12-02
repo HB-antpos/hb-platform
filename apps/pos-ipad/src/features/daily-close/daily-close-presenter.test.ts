@@ -413,7 +413,26 @@ test("日结保存并打印成功后延时自动锁定；延时到点才真正�
   assert.equal(harness.autoLock.scheduled.length, 1);
   assert.equal(harness.autoLock.scheduled[0]?.delayMs, 2_000);
   assert.equal(harness.autoLock.locks, 0);
+  assert.equal(harness.presenter.getState().returnToSales, undefined);
+
+  // 停留结束：先请求页面退回收银页，锁屏再延后一小段，发生在收银页上。
   harness.autoLock.scheduled[0]?.task();
+  assert.equal(harness.presenter.getState().returnToSales, true);
+  assert.equal(harness.autoLock.locks, 0);
+  assert.equal(harness.autoLock.scheduled.length, 2);
+  assert.equal(harness.autoLock.scheduled[1]?.delayMs, 800);
+  harness.autoLock.scheduled[1]?.task();
+  assert.equal(harness.autoLock.locks, 1);
+});
+
+test("店员在停留期间自己离开日结页：不再请求退回，到点直接锁定", async () => {
+  const harness = createHarness();
+  await harness.presenter.load();
+  await harness.presenter.saveAndPrint();
+  harness.presenter.destroy();
+
+  harness.autoLock.scheduled[0]?.task();
+  assert.equal(harness.autoLock.scheduled.length, 1);
   assert.equal(harness.autoLock.locks, 1);
 });
 
@@ -456,6 +475,7 @@ test("自动锁定失败被吞掉，不影响已完成的日结", async () => {
 
   // 锁动作抛错：任务本身不得抛出，也不得留下未处理 rejection（node:test 会因此失败）。
   harness.autoLock.scheduled[0]?.task();
+  harness.autoLock.scheduled[1]?.task();
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(harness.autoLock.locks, 1);

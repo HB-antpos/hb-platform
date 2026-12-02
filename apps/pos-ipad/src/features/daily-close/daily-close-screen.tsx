@@ -82,6 +82,13 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
     presenter.getState,
   );
   const [businessDate, setBusinessDate] = useState(state.businessDate);
+  // 日结保存并打印成功后，展示器请求退回收银页（随后终端被自动锁定）；只触发一次。
+  const returnToSales = state.returnToSales === true;
+  useEffect(() => {
+    if (returnToSales) onBack?.();
+    // onBack 每次渲染都是新函数：只在请求变为 true 时触发，不能因 onBack 变化重复跳转。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returnToSales]);
   const { i18n } = useTranslation();
   const locale = resolveDailyCloseLocale(
     i18n.resolvedLanguage ?? i18n.language,
