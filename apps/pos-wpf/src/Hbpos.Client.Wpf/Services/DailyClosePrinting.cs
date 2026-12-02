@@ -147,6 +147,10 @@ public static class DailyCloseTextFormatter
     private const int LineWidth = 42;
     private const int PaymentLabelWidth = 14;
     private const int AmountColumnWidth = 9;
+    // 中文注释：日结条码与销售小票条码同一组参数（3 点模块宽、80 点高）：8 位 Code128 约 429 点，80mm 纸（576 点）放得下；
+    // 放不下或打印机不支持时，驱动按「原生条码 → 位图 → 文字单号」三级降级，不会因条码打不出而整张单失败。
+    internal const int ArchiveBarcodeModuleWidth = 3;
+    internal const int ArchiveBarcodeHeight = 80;
     public const string CutMarker = "- - - - - - - - CUT - - - - - - - -";
 
     public static ReceiptPrintDocument Build(
@@ -338,6 +342,10 @@ public static class DailyCloseTextFormatter
     {
         var report = archive.Report;
         builder.Text($"Archive: {archive.ShortArchiveId}");
+        // 中文注释：Archive 文字行保留（条码降级为文字时仍能看到单号），其下紧跟一维条码，内容就是同一个 8 位短码
+        // （日结 GUID 去横杠前 8 位，与 Web 后台 #XXXXXXXX 同口径）；日结单与现金单共用本方法，所以两张纸都带条码，
+        // 重打使用同一个 DailyCloseGuid，条码不变。条码下方的可读码由打印机原生印出（与销售小票一致）。
+        builder.Barcode(archive.ShortArchiveId, ArchiveBarcodeModuleWidth, ArchiveBarcodeHeight);
         // 中文注释：门店名称与代码共用显示规则，并按纸宽换行，保证手动打印和重打预览一致。
         foreach (var storeLine in WrapByWord(
                      $"Store: {FormatStoreDisplay(settings.StoreName, report.StoreCode)}",
@@ -574,6 +582,18 @@ public static class DailyCloseTextFormatter
             var text = new string('-', LineWidth);
             _elements.Add(new ReceiptPrintElement(ReceiptPrintElementKind.Separator, text));
             _previewRows.Add(new ReceiptPreviewRow(ReceiptPreviewRowKind.Separator, text));
+        }
+
+        // 中文注释：与销售小票的 ReceiptDocumentBuilder.Barcode 同构：元素居中，预览行写成 "BARCODE <内容>"。
+        public void Barcode(string text, int moduleWidth, int height)
+        {
+            _elements.Add(new ReceiptPrintElement(
+                ReceiptPrintElementKind.Barcode,
+                text,
+                ReceiptPrintAlignment.Center,
+                BarcodeModuleWidth: moduleWidth,
+                BarcodeHeight: height));
+            _previewRows.Add(new ReceiptPreviewRow(ReceiptPreviewRowKind.Barcode, $"BARCODE {text}", ReceiptPrintAlignment.Center));
         }
 
         public ReceiptPrintDocument Build()
