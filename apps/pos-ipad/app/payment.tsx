@@ -17,6 +17,7 @@ import {
   INSTALLMENTS_CREATE_PERMISSION,
   resolveInstallmentsRuntimeFactory,
 } from "@/features/installments";
+import { toPaymentRecoveryCenterLogDraft } from "@/features/payments/diagnostics/payment-diagnostics";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import {
   installmentCreatePaymentEntry,
@@ -329,7 +330,17 @@ export default function PaymentRoute() {
       <PaymentScreen
         locale={resolvePaymentLocale(i18n.resolvedLanguage ?? i18n.language)}
         onBack={() => dismissTo("/sales" as Href)}
-        onOpenRecoveryCenter={() => push("/payment-recovery" as Href)}
+        onOpenRecoveryCenter={() => {
+          // 诊断：记下确实发出了打开请求，用来区分「按钮没响应」与「跳过去又被送回付款页」。
+          try {
+            runtime.services?.applicationLog?.record(
+              toPaymentRecoveryCenterLogDraft("open-requested"),
+            );
+          } catch {
+            // 只丢这条诊断，照常跳转。
+          }
+          push("/payment-recovery" as Href);
+        }}
         onComplete={() => dismissTo("/sales" as Href)}
         presenter={presenter}
         scanner={runtime.services?.scanner?.router ?? null}

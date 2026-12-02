@@ -1,5 +1,9 @@
 import type { ApprovedPaymentOrderCompletionService } from "../approved-payment-order-completion";
 import {
+  reportPaymentDiagnostic,
+  type PaymentDiagnosticReporter,
+} from "../diagnostics/payment-diagnostics";
+import {
   PaymentActionBindingConflictError,
   PaymentAttemptBlockedError,
   PaymentAttemptDurabilityError,
@@ -169,6 +173,8 @@ export type MixedPaymentCoordinatorOptions = Readonly<{
   approvedCompletion: MixedApprovedPaymentCompletionPort;
   cashTender?: MixedCashTenderPort;
   tenderReversal?: MixedTenderReversalPort;
+  /** 把「捕获异常后改报错误码」处的原始异常写进中心日志；缺省时静默，不影响付款结果。 */
+  diagnostics?: PaymentDiagnosticReporter;
 }>;
 
 export class MixedPaymentValidationError extends Error {
@@ -352,6 +358,16 @@ export class MixedPaymentCoordinator {
         error instanceof PaymentActionBindingConflictError
           ? error.attemptId
           : null;
+      // 离线、已被阻塞属于正常分支；其余异常会被改报成固定错误码，先把原始异常留证。
+      reportPaymentDiagnostic(this.options.diagnostics, {
+        stage: "start-attempt",
+        errorCode: null,
+        orderGuid: input.orderGuid,
+        attemptId: failedAttemptId,
+        provider: input.provider,
+        attemptState: null,
+        error,
+      });
       const observed = await safelyFindBlockingAttempt(
         this.options.paymentAttempts,
         input.orderGuid,
@@ -425,6 +441,16 @@ export class MixedPaymentCoordinator {
       if (error instanceof PaymentAttemptOfflineError) {
         return blockingResult(snapshot, observed);
       }
+      // 界面只显示 PAYMENT_RECOVERY_FAILED；原始异常是定位卡单的唯一线索，必须留证。
+      reportPaymentDiagnostic(this.options.diagnostics, {
+        stage: "recover-attempt",
+        errorCode: "PAYMENT_RECOVERY_FAILED",
+        orderGuid: input.orderGuid,
+        attemptId: observed.attemptId,
+        provider: observed.provider,
+        attemptState: observed.state,
+        error,
+      });
       return result("recovery-required", snapshot, {
         attemptId: observed.attemptId,
         errorCode: "PAYMENT_RECOVERY_FAILED",
@@ -458,7 +484,16 @@ export class MixedPaymentCoordinator {
         execution,
         actor,
       );
-    } catch {
+    } catch (error) {
+      reportPaymentDiagnostic(this.options.diagnostics, {
+        stage: "approved-completion",
+        errorCode: "APPROVED_COMPLETION_FAILED",
+        orderGuid: attempt.orderGuid,
+        attemptId: attempt.attemptId,
+        provider: attempt.provider,
+        attemptState: attempt.state,
+        error,
+      });
       return result("recovery-required", before, {
         attemptId: attempt.attemptId,
         errorCode: "APPROVED_COMPLETION_FAILED",
@@ -498,7 +533,16 @@ export class MixedPaymentCoordinator {
         attemptId: attempt.attemptId,
         tenderGuid: committed.tenderGuid,
       });
-    } catch {
+    } catch (error) {
+      reportPaymentDiagnostic(this.options.diagnostics, {
+        stage: "approved-truth",
+        errorCode: "APPROVED_TRUTH_MISMATCH",
+        orderGuid: attempt.orderGuid,
+        attemptId: attempt.attemptId,
+        provider: attempt.provider,
+        attemptState: attempt.state,
+        error,
+      });
       return result("recovery-required", before, {
         attemptId: attempt.attemptId,
         tenderGuid: committed.tenderGuid,

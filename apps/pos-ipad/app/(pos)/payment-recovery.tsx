@@ -1,5 +1,5 @@
 import { Redirect, type Href, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
@@ -12,6 +12,10 @@ import {
 } from "@/features/cashier-login";
 import { paymentRecoveryText, resolvePaymentRecoveryLocale } from "@/features/payment-recovery/payment-recovery-copy";
 import { PaymentRecoveryScreen } from "@/features/payment-recovery/payment-recovery-screen";
+import {
+  toPaymentRecoveryCenterLogDraft,
+  type PaymentRecoveryCenterDiagnosticReason,
+} from "@/features/payments/diagnostics/payment-diagnostics";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosRouteLoadingScreen } from "@/ui/screens/pos-route-loading-screen";
@@ -32,6 +36,24 @@ export default function PaymentRecoveryRoute() {
   const [binding, setBinding] = useState<{ services: object; cashier: object; adapter: PaymentRecoveryCenterAdapter } | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const adapter = binding?.services === runtime.services && binding.cashier === cashier ? binding.adapter : null;
+  const applicationLog = runtime.services?.applicationLog ?? null;
+  // 诊断旁路：恢复中心打不开或把人送走时记下原因；日志失败绝不影响页面。
+  const recordCenterDiagnostic = useCallback(
+    (reason: PaymentRecoveryCenterDiagnosticReason, error?: unknown) => {
+      try { applicationLog?.record(toPaymentRecoveryCenterLogDraft(reason, error)); } catch { /* 只丢这条诊断 */ }
+    },
+    [applicationLog],
+  );
+  // 送去销售页会因仍有待恢复付款被送回付款页，门店看起来就是「点了没反应」，所以每种离开原因都要留证。
+  const leaveReason: PaymentRecoveryCenterDiagnosticReason | null =
+    gate === "redirect-index" ? "runtime-not-ready"
+      : gate === "redirect-login" ? "no-active-cashier"
+        : !authorized ? "missing-payment-view-permission"
+          : unavailable ? "recovery-center-unavailable"
+            : null;
+  useEffect(() => {
+    if (leaveReason) recordCenterDiagnostic(leaveReason);
+  }, [leaveReason, recordCenterDiagnostic]);
 
   useEffect(() => {
     if (gate !== "check-device-identity" || !authorized || !cashier || !runtime.services) return;
@@ -41,7 +63,11 @@ export default function PaymentRecoveryRoute() {
     setUnavailable(false);
     void services.deviceSession.getDeviceIdentity().then((identity) => {
       if (!active) return;
-      if (!identity || !isActiveCashierBoundToDevice(cashier, identity)) { clearCashier(); return; }
+      if (!identity || !isActiveCashierBoundToDevice(cashier, identity)) {
+        recordCenterDiagnostic("cashier-not-bound-to-device");
+        clearCashier();
+        return;
+      }
       const operations = services.payments.recoveryCenter;
       if (!operations) { setUnavailable(true); return; }
       // 首次进入即耐久移交当前异常；刷新只读取，避免把正在恢复的原单再次移交。
@@ -51,7 +77,11 @@ export default function PaymentRecoveryRoute() {
         if (initialParkComplete) return;
         initialPark ??= operations.parkCurrent();
         try { await initialPark; initialParkComplete = true; }
-        catch (error) { initialPark = null; throw error; }
+        catch (error) {
+          initialPark = null;
+          recordCenterDiagnostic("initial-park-failed", error);
+          throw error;
+        }
       };
       created = new PaymentRecoveryCenterAdapter({
         ...operations,
@@ -67,9 +97,13 @@ export default function PaymentRecoveryRoute() {
       });
       setBinding({ services, cashier, adapter: created });
 
-    }).catch(() => { if (active) setUnavailable(true); });
+    }).catch((error: unknown) => {
+      if (!active) return;
+      recordCenterDiagnostic("device-identity-failed", error);
+      setUnavailable(true);
+    });
     return () => { active = false; created?.destroy(); };
-  }, [gate, authorized, cashier, clearCashier, runtime.services, push]);
+  }, [gate, authorized, cashier, clearCashier, runtime.services, push, recordCenterDiagnostic]);
 
   if (gate === "redirect-index") return <Redirect href={"/" as Href} />;
   if (gate === "redirect-login") return <Redirect href={"/login" as Href} />;

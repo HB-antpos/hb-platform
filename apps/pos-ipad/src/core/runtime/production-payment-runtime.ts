@@ -51,6 +51,7 @@ import type { HbposAuditMetadata } from "@hb/pos-sync/core/sync/hbpos-sync-adapt
 import {
   ApprovedPaymentOrderCompletionService,
 } from "@/features/payments/approved-payment-order-completion";
+import type { PaymentDiagnosticReporter } from "@/features/payments/diagnostics/payment-diagnostics";
 import {
   MixedPaymentCoordinator,
   type MixedPaymentOrderTruthPort,
@@ -223,6 +224,8 @@ export type ProductionPaymentRuntimeDependencies = Readonly<{
   reportPaymentRecoveryFallback?:
     | ((fallback: PaymentCartDurableRecoveryFallback) => void)
     | undefined;
+  /** 付款协调器把被改报成错误码的原始异常交给中心日志；缺省时静默，不影响付款结果。 */
+  reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
   drainFulfilment(): Promise<unknown>;
   /** 人工支付结论必须在回调内完成；UI checkbox 永远不能作为主管身份。 */
   authorizeRecovery?<T>(
@@ -825,6 +828,9 @@ export function createProductionPaymentRuntime(
         cash: tenders,
         voucher: voucherReversal,
       }),
+      ...(input.reportPaymentDiagnostic
+        ? { diagnostics: input.reportPaymentDiagnostic }
+        : {}),
     });
     const runtime = new PaymentCheckoutRuntime({
       mixed,
