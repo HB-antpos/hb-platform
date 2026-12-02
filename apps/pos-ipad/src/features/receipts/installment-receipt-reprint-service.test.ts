@@ -669,17 +669,24 @@ test("58mm 下自定义分期条款长句按 32 字符在单词边界换行，zh
   assert.doesNotMatch(receipt, /Order total/u);
 });
 
-test("prepare 对 GUID、门店或当前设备不一致 fail closed 且不读取设置", async () => {
+test("prepare 对 GUID 或门店不一致 fail closed 且不读取设置", async () => {
   for (const response of [
     details({ installmentGuid: `${installmentGuid}-other` }),
     details({ storeCode: "SYD" }),
-    details({ deviceCode: "POS-2" }),
   ]) {
     const harness = createService({ response });
     assert.equal(await harness.service.prepare(installmentGuid), null);
     assert.deepEqual(harness.detailCalls, [installmentGuid]);
     assert.equal(harness.settingsCalls, 0);
   }
+});
+
+test("prepare 允许同门店其他设备开的分期（A 机开单、B 机续付后在续付完成页补打）", async () => {
+  const harness = createService({ response: details({ deviceCode: "POS-2" }) });
+  const prepared = await harness.service.prepare(installmentGuid);
+  assert.notEqual(prepared, null);
+  assert.equal(prepared?.orderGuid, installmentGuid);
+  assert.equal(harness.settingsCalls, 1);
 });
 
 test("prepare 对金额不一致、无效设置、控制字符和远程异常保守拒绝", async () => {

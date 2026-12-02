@@ -64,11 +64,15 @@ export class InstallmentReceiptReprintPreparationService {
       }
 
       const details = await this.options.installments.getDetails(installmentGuid);
+      // 中文注释：这里只卡「同门店」，不再要求分期单由本机创建。分期常在 A 机开单、B 机续付，
+      // 续付完成页必须能给顾客补打（2026-12-02 POS_1042_0047 续付 POS_1042_2007 开的单，因设备码不一致
+      // 静默返回 null → 页面只报「小票打印失败」）。「分期管理」页是否显示补打按钮仍由
+      // production-installment-runtime 的 canReprint（要求设备码一致）决定，其显示规则不变；
+      // 其余校验（GUID、权限、金额一致性、门店）保持 fail closed，仍从服务端重新读取事实。
       if (
         !details ||
         details.installmentGuid !== installmentGuid ||
         details.storeCode !== this.options.trustedStoreCode ||
-        details.deviceCode !== this.options.trustedDeviceCode ||
         !isInstallmentReceiptReprintEligible(details)
       ) {
         return null;
