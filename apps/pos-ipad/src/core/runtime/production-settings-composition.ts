@@ -21,16 +21,6 @@ import {
 } from "@hb/pos-receipt-core/features/receipts/receipt-document";
 import type { ActivePricingCartSession } from "@/features/sales/runtime";
 import {
-  buildPosSettingChangeEvent,
-  failedSettingChange,
-  linklyAssignmentSummary,
-  linklyPairSummary,
-  paymentMethodsChangeSummary,
-  paymentTerminalChangeSummary,
-  printerChangeSummary,
-  type PosSettingChangeRecord,
-} from "@/features/settings/settings-change-audit";
-import {
   SETTINGS_PRINTER_TEST_OUTCOME_UNKNOWN,
   type SettingsAppUpdateSnapshot,
   type SettingsCatalogSnapshot,
@@ -44,8 +34,6 @@ import {
   type SettingsReceiptProfileSyncResult,
   type SettingsLinklyPairingPort,
   type SettingsLinklySetupControlPort,
-  type SettingsLinklyTerminalAssignmentInput,
-  type PaymentEnvironment,
   type SettingsScannerTestResult,
   type SettingsSquareSetupControlPort,
   type SettingsSnapshot,
@@ -245,67 +233,6 @@ export function createProductionSettingsComposition(
   let externalDisplayEnabled = input.externalDisplay !== undefined;
 
   const systemAudit = input.systemAudit;
-  // 收银设置变更（POS_SETTING_CHANGE）员工审计：保存成功记 Succeeded、抛错记 Failed 后原样抛出。
-  // 旁路尽力写，任何异常吞掉；付款终端保存后会整应用重载，审计必须在返回前写完。
-  const recordSettingChange = async (
-    record: PosSettingChangeRecord,
-    requestUpload: boolean,
-  ): Promise<void> => {
-    if (!systemAudit) return;
-    try {
-      let actor: Parameters<typeof buildPosSettingChangeEvent>[0]["actor"] = null;
-      try {
-        const session = input.currentCashier.require();
-        actor = {
-          cashierId: session.cashierId,
-          cashierName: session.cashierName,
-          userGuid: session.userGuid,
-        };
-      } catch {
-        actor = null;
-      }
-      await systemAudit.append(
-        [
-          buildPosSettingChangeEvent({
-            createId: input.createId,
-            nowIso: systemAudit.nowIso,
-            actor,
-            record,
-          }),
-        ],
-        { requestUpload },
-      );
-    } catch {
-      // 员工审计是旁路：写入失败不能改变设置保存结果。
-    }
-  };
-  const auditedSettingChange = async <T,>(
-    base: Omit<PosSettingChangeRecord, "outcome" | "result">,
-    operation: () => Promise<T>,
-    succeeded: (value: T) => Pick<PosSettingChangeRecord, "outcome" | "result">,
-    requestUpload: boolean,
-  ): Promise<T> => {
-    // 钱箱测试 / 测试打印会先把未改动的草稿原样保存一次：没有任何变化时不记，避免刷出空记录。
-    if (base.summary === "unchanged") return operation();
-    let value: T;
-    try {
-      value = await operation();
-    } catch (error: unknown) {
-      await recordSettingChange(failedSettingChange(base, error), requestUpload);
-      throw error;
-    }
-    await recordSettingChange({ ...base, ...succeeded(value) }, requestUpload);
-    return value;
-  };
-  const savedSettingChange = () =>
-    Object.freeze({ outcome: "Succeeded" as const, result: "saved" });
-  const readBefore = async <T,>(read: () => Promise<T>): Promise<T | null> => {
-    try {
-      return await read();
-    } catch {
-      return null;
-    }
-  };
   const productionControl = new ProductionSettingsControl({
     ...(systemAudit
       ? {
@@ -434,103 +361,24 @@ export function createProductionSettingsComposition(
         ),
     },
     paymentConfiguration: {
-      // 付款终端保存后控制层会立即重载：不唤醒上传，重载后的启动上传会带走这条记录。
       save: (configuration) =>
-        auditedSettingChange(
-          {
-            section: "PAYMENT_TERMINAL",
-            action: "save-payment-terminal",
-            mode: configuration.provider,
-            summary: paymentTerminalChangeSummary(
-              input.paymentConfiguration.current,
-              configuration,
-            ),
-          },
-          () => input.paymentConfiguration.save(configuration),
-          savedSettingChange,
-          false,
-        ),
+        input.paymentConfiguration.save(configuration),
     },
     paymentConfigurationTransition: input.paymentConfigurationTransition,
     ...(input.paymentMethods ? { paymentMethods: {
-      save: async (settings: PaymentMethodSettings) => {
-        const before = await readBefore(() => input.paymentMethods!.load());
-        await auditedSettingChange(
-          {
-            section: "PAYMENT_METHODS",
-            action: "save-payment-methods",
-            summary: paymentMethodsChangeSummary(before, settings),
-          },
-          async () => { await input.paymentMethods!.save(settings); },
-          savedSettingChange,
-          false,
-        );
-      },
+      save: async (settings: PaymentMethodSettings) => { await input.paymentMethods!.save(settings); },
     } } : {}),
     ...(input.linklySetup
       ? {
           linklySetup: {
-            // PairCode 是一次性凭据：只交给配对端口，审计只记环境与终端号。
-            pair: (environment, terminalId, pairCode, signal) =>
-              auditedSettingChange(
-                {
-                  section: "PAYMENT_TERMINAL",
-                  action: "pair-linkly",
-                  mode: "linkly",
-                  summary: linklyPairSummary(environment, terminalId),
-                },
-                () => input.linklySetup!.pair(environment, terminalId, pairCode, signal),
-                (result) => Object.freeze({
-                  // unknown = 配对请求已发出但结果不明，不能记成成功。
-                  outcome: result.status === "completed" ? "Succeeded" as const : "Failed" as const,
-                  result: result.status,
-                }),
-                false,
-              ),
+            pair: input.linklySetup.pair.bind(input.linklySetup),
             ...(input.linklySetup.assignTerminal
-              ? {
-                  assignTerminal: (
-                    environment: PaymentEnvironment,
-                    assignment: SettingsLinklyTerminalAssignmentInput,
-                    signal: AbortSignal,
-                  ) =>
-                    auditedSettingChange(
-                      {
-                        section: "PAYMENT_TERMINAL",
-                        action: "assign-linkly-terminal",
-                        mode: "linkly",
-                        summary: linklyAssignmentSummary(environment, assignment),
-                      },
-                      () => input.linklySetup!.assignTerminal!(environment, assignment, signal),
-                      savedSettingChange,
-                      false,
-                    ),
-                }
+              ? { assignTerminal: input.linklySetup.assignTerminal.bind(input.linklySetup) }
               : {}),
             ...(input.linklySetup.selectTerminal
               ? {
-                  selectTerminal: (
-                    environment: PaymentEnvironment,
-                    terminalId: string,
-                    expectedRevision: number,
-                    signal: AbortSignal,
-                  ) =>
-                    auditedSettingChange(
-                      {
-                        section: "PAYMENT_TERMINAL",
-                        action: "select-linkly-terminal",
-                        mode: "linkly",
-                        summary: linklyPairSummary(environment, terminalId),
-                      },
-                      () => input.linklySetup!.selectTerminal!(
-                        environment,
-                        terminalId,
-                        expectedRevision,
-                        signal,
-                      ),
-                      savedSettingChange,
-                      false,
-                    ),
+                  selectTerminal:
+                    input.linklySetup.selectTerminal.bind(input.linklySetup),
                 }
               : {}),
           },
@@ -540,17 +388,7 @@ export function createProductionSettingsComposition(
     printer: {
       saveSettings: async (settings, signal) => {
         throwIfAborted(signal);
-        const before = await readBefore(() => input.receiptSettings.get());
-        await auditedSettingChange(
-          {
-            section: "PRINTER",
-            action: "save-printer",
-            summary: printerChangeSummary(before, settings),
-          },
-          async () => { await input.receiptSettings.save(settings); },
-          savedSettingChange,
-          true,
-        );
+        await input.receiptSettings.save(settings);
         throwIfAborted(signal);
       },
       scan: async (signal) => {

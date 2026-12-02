@@ -4054,8 +4054,7 @@
       "apiServerChange": "API Server Changed",
       "remoteMaintenanceInstall": "Remote Maintenance Install",
       "systemRestart": "POS restart",
-      "posSettingOfflineOverride": "POS setting changed offline",
-      "posSettingChange": "POS setting change"
+      "posSettingOfflineOverride": "POS setting changed offline"
     }
   },
   "performanceBaseline": {

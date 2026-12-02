@@ -257,7 +257,6 @@ assertDeepEqual(
     'REMOTE_MAINTENANCE_INSTALL',
     'SYSTEM_RESTART',
     'POS_SETTING_OFFLINE_OVERRIDE',
-    'POS_SETTING_CHANGE',
   ],
   '固定事件代码应完整覆盖核心收银链路',
 )
@@ -275,11 +274,6 @@ assertEqual(
   operationTypeKeys.CARD_REFUND_SUPERVISOR_RESOLUTION,
   'operationLogs.operations.cardRefundSupervisorResolution',
   '主管退款结案应映射到固定的本地化键',
-)
-assertEqual(
-  operationTypeKeys.POS_SETTING_CHANGE,
-  'operationLogs.operations.posSettingChange',
-  '收银设置变更应映射到固定的本地化键',
 )
 
 assertEqual(
@@ -325,16 +319,6 @@ assertEqual(
   zhLocale.operationLogs.operations.posSettingOfflineOverride,
   '收银端设置离线修改',
   '离线修改总部下发设置应提供中文文案',
-)
-assertEqual(
-  zhLocale.operationLogs.operations.posSettingChange,
-  '收银设置变更',
-  '收银设置变更应提供中文文案',
-)
-assertEqual(
-  enLocale.operationLogs.operations.posSettingChange,
-  'POS setting change',
-  '收银设置变更应提供英文文案',
 )
 assertEqual(
   zhLocale.operationLogs.operations.systemRestart,

@@ -1191,32 +1191,6 @@ test("系统操作与服务端订单：payload 直给的原因码 / 排障信息
   assert.equal("reasonCode" in (sent[2] as object), false);
 });
 
-test("收银设置变更 POS_SETTING_CHANGE 按分区原因码与改动摘要上传", async () => {
-  const eventId = "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9c21";
-  const transport = new FakeTransport({
-    status: 200,
-    data: { results: [{ eventId, status: "accepted" }] },
-  });
-  const adapter = new HbposAuditBatchAdapter(transport, new FakeOrders(null), {
-    storeCode: "1003",
-    deviceCode: "IPAD_1",
-    appVersion: "1",
-    instanceId: "i",
-  });
-  assert.deepEqual(await adapter.upload(persistedAudits([{
-    eventId, eventType: "POS_SETTING_CHANGE", occurredAtIso: "2026-12-02T00:00:00.000Z", orderGuid: null, correlationId: eventId,
-    payload: { source: "ipad-pos", screen: "settings", action: "save-payment-methods", outcome: "Succeeded",
-      reasonCode: "PAYMENT_METHODS", result: "saved", safeMessage: "useManualCard=false->true",
-      requestingCashierId: "c-3", requestingCashierName: "Cy", requestingUserGuid: null },
-  }])), { kind: "uploaded" });
-  const sent = (transport.calls[0]?.data as { events: Array<Record<string, unknown>> }).events[0];
-  assert.equal(sent?.operationType, "POS_SETTING_CHANGE");
-  assert.equal(sent?.reasonCode, "PAYMENT_METHODS");
-  assert.equal(sent?.safeMessage, "useManualCard=false->true");
-  assert.deepEqual(sent?.properties, { source: "ipad-pos", action: "save-payment-methods", screen: "settings", result: "saved",
-    requestingCashierId: "c-3", requestingCashierName: "Cy" });
-});
-
 test("正数混合销售退货的旧 PAYMENT_APPROVED_COMPLETE 仍映射为销售完成", async () => {
   const mixedPositive = order();
   const returnLine = mixedPositive.lines[0]!;

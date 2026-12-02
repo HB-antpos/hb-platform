@@ -36,8 +36,6 @@ public static class PosOperationAuditRiskCatalog
     /// 危险操作：直接改变应收金额、现金或收银环境。重打印、自动开钱箱不在其中（日常动作，会淹没真正的危险操作）；
     /// 手动开钱箱单独判断（<see cref="IsDanger"/>）。
     /// POS_SETTING_OFFLINE_OVERRIDE（离线时在本机改了总部下发的业务开关）属于收银环境被改动，同 API_SERVER_CHANGE 一并核查。
-    /// POS_SETTING_CHANGE（在设置页保存付款方式 / 付款终端 / 打印机）同理：改付款终端或付款方式会改变收银环境，
-    /// 与 API_SERVER_CHANGE、POS_SETTING_OFFLINE_OVERRIDE 同类核查。
     /// 注意：Web / 移动端契约测试按逗号切分解析本列表，列表体内不要写带逗号的注释。
     /// </summary>
     public static readonly IReadOnlyList<string> DangerOperations =
@@ -59,7 +57,6 @@ public static class PosOperationAuditRiskCatalog
         "CATALOG_RESET",
         "TEST_SALES_DATA_RESET",
         "POS_SETTING_OFFLINE_OVERRIDE",
-        "POS_SETTING_CHANGE",
     ];
 
     /// <summary>应收减少 = 操作前后实收差额的操作；退款另按退款金额计。</summary>

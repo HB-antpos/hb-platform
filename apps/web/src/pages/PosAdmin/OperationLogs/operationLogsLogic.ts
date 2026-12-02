@@ -157,7 +157,6 @@ export const OPERATION_TYPE_KEYS: Record<string, string> = {
   REMOTE_MAINTENANCE_INSTALL: 'operationLogs.operations.remoteMaintenanceInstall',
   SYSTEM_RESTART: 'operationLogs.operations.systemRestart',
   POS_SETTING_OFFLINE_OVERRIDE: 'operationLogs.operations.posSettingOfflineOverride',
-  POS_SETTING_CHANGE: 'operationLogs.operations.posSettingChange',
 }
 
 export function normalizeOperationAuditPage<T>(payload: {

@@ -52,8 +52,6 @@ const operationTypes = new Set([
   "LINKLY_SETTLEMENT", "LINKLY_SETTLEMENT_REPRINT",
   "CATALOG_RESET", "TEST_SALES_DATA_RESET", "DEVICE_REREGISTER", "API_SERVER_CHANGE",
   "REMOTE_MAINTENANCE_INSTALL", "SYSTEM_RESTART",
-  // 收银设置变更（付款方式 / 付款终端 / 打印机保存）：POS API 需先部署登记该类型，再发客户端。
-  "POS_SETTING_CHANGE",
 ]);
 
 /** 大写下划线原因码，与后端 ReasonCode 列（64）一致。 */

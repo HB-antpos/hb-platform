@@ -45,44 +45,6 @@ function nextMonitorTransactionId(): string {
   return `${MONITOR_ID_PREFIX}-${monitorSequence}`;
 }
 
-/**
- * 原生断开 / 发现服务偶尔一直不返回。控制器把重连、手动「重新连接」都排进同一条串行队列，
- * 一次不返回就会把队列永久堵死，扫码枪再也连不上，只能重启 App。所以这两处都设上限。
- */
-const CANCEL_CONNECTION_LIMIT_MS = 5_000;
-const DISCOVER_LIMIT_MS = 15_000;
-
-/** 断开是尽力而为：到时就当已断开，继续后面的重连。 */
-function settleWithin(operation: Promise<unknown>, timeoutMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, timeoutMs);
-    const done = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    operation.then(done, done);
-  });
-}
-
-/** 发现服务超时按失败处理：控制器会走「链路丢失 → 重连」，而不是一直停在 connecting。 */
-function failAfter<T>(operation: Promise<T>, timeoutMs: number, code: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(Object.assign(new Error(`BLE ${code}`), { code }));
-    }, timeoutMs);
-    operation.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
 let sharedManager: BleManager | null = null;
 
 /** 全 App 只建一个 BleManager（ble-plx 的要求）。 */
@@ -201,11 +163,11 @@ export function createBlePlxTransport(): BleScannerTransport {
     },
 
     async cancelConnection(id) {
-      // 本来就没连上时会报错，忽略；一直不返回时最多等 CANCEL_CONNECTION_LIMIT_MS。
-      await settleWithin(
-        Promise.resolve().then(() => manager().cancelDeviceConnection(id)),
-        CANCEL_CONNECTION_LIMIT_MS,
-      );
+      try {
+        await manager().cancelDeviceConnection(id);
+      } catch {
+        // 本来就没连上时会报错，忽略。
+      }
     },
 
     onDisconnected(id, listener) {
@@ -217,20 +179,14 @@ export function createBlePlxTransport(): BleScannerTransport {
 
     async discover(id) {
       const ble = manager();
-      return failAfter(
-        (async () => {
-          await ble.discoverAllServicesAndCharacteristicsForDevice(id);
-          const services = await ble.servicesForDevice(id);
-          const result: BleCharacteristicInfo[] = [];
-          for (const service of services) {
-            const characteristics = await ble.characteristicsForDevice(id, service.uuid);
-            result.push(...characteristics.map(toCharacteristic));
-          }
-          return Object.freeze(result);
-        })(),
-        DISCOVER_LIMIT_MS,
-        "discover-timeout",
-      );
+      await ble.discoverAllServicesAndCharacteristicsForDevice(id);
+      const services = await ble.servicesForDevice(id);
+      const result: BleCharacteristicInfo[] = [];
+      for (const service of services) {
+        const characteristics = await ble.characteristicsForDevice(id, service.uuid);
+        result.push(...characteristics.map(toCharacteristic));
+      }
+      return Object.freeze(result);
     },
 
     monitor(id, serviceUuid, characteristicUuid, onValue, onError) {
