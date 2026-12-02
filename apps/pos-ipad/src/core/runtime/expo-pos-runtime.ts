@@ -45,6 +45,7 @@ import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
+import { toInstallmentParkLogDraft } from "../logging/installment-park-log";
 import { toTakeoverLogDraft } from "../logging/takeover-log";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
 import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
@@ -1170,6 +1171,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       // 换班后另一位收银员接手未结退货 / 分期续付时，记一条谁接手了谁的哪一笔（不含金额与凭据）。
       reportTakeover(event) {
         applicationLog?.record(toTakeoverLogDraft(event));
+      },
+      // 分期续付 / 取消退款 / 作废 / 提货被移交到恢复中心或取回时记一条（不含金额与客户资料）。
+      reportInstallmentPark(event) {
+        applicationLog?.record(toInstallmentParkLogDraft(event));
       },
       clock: {
         now,

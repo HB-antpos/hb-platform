@@ -7761,6 +7761,83 @@ const M60 = specialProductCategoriesDdl;
  */
 const M61_CASH_MOVEMENTS = CASH_MOVEMENT_MIGRATION_SQL;
 
+/**
+ * M62 分期「移交到恢复中心」（park）：让分期续付 / 取消退款 / 作废 / 提货的未结 action 也能挪出
+ * 「本机唯一阻断位」，移交后不再阻断新的销售（新建分期首付 create 永远不可移交）。
+ *
+ * 实现要点：
+ * - 不重建表：installment_actions 被多张表外键引用（M22 provider plan / attempt 等），沿用 M37 先例
+ *   用 ALTER TABLE ADD COLUMN；ADD COLUMN 是 O(1) 元数据改动，带 CHECK 时只对现有行做一次扫描（行数很少）。
+ * - 唯一阻断索引改成 WHERE resolution IS NULL AND parked = 0：只有「未结且未移交」才占阻断位；
+ *   SQLite 改索引不需要重建表，小表上建索引耗时可忽略。
+ * - 触发器：不可变触发器（M21 / M36）的 WHEN 列表没有 parked，所以更新 parked 不会被拦；
+ *   另加触发器强制「只有非 create 且未结案的 action 才能置 parked=1」，且禁止以 parked=1 直接插入。
+ * - 旧 JS 兼容：旧代码 INSERT 不带 parked 走默认 0；旧 loadBlocking 没有 parked 条件，会把 parked=1 的
+ *   未结 action 当作阻断（保守、安全）。唯一已知的回退风险：库里同时存在「已移交的未结」与「新的未结且 parked=0」
+ *   两条时，旧 loadBlocking 会按「唯一性被破坏」失败关闭，需前滚到新版或先在恢复中心处理完。
+ * - 整个迁移在 applyMigrations 的独占事务内执行，任何一步失败整笔回滚、版本号不推进。
+ */
+const M62 = `
+ALTER TABLE installment_actions
+ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1));
+
+ALTER TABLE installment_lifecycle_actions
+ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1));
+
+DROP INDEX IF EXISTS ux_installment_actions_terminal_blocking;
+CREATE UNIQUE INDEX ux_installment_actions_terminal_blocking
+  ON installment_actions (store_code, device_code)
+  WHERE resolution IS NULL AND parked = 0;
+
+DROP INDEX IF EXISTS ux_installment_lifecycle_terminal_blocking;
+CREATE UNIQUE INDEX ux_installment_lifecycle_terminal_blocking
+  ON installment_lifecycle_actions (store_code, device_code)
+  WHERE resolution IS NULL AND parked = 0;
+
+-- 新 action 一律以「未移交」落盘；移交只能是之后对未结 action 的显式更新。
+CREATE TRIGGER trg_installment_actions_parked_insert
+BEFORE INSERT ON installment_actions
+FOR EACH ROW
+WHEN NEW.parked <> 0
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_ACTION_PARK_INVALID');
+END;
+
+-- 置 parked=1 只允许：非 create（create 绑定冻结购物车指纹且首付已扣）且未结案的 action。
+-- 取回（1 -> 0）不设限；唯一索引负责保证取回时不会与另一笔未结 action 抢阻断位。
+CREATE TRIGGER trg_installment_actions_parked_transition
+BEFORE UPDATE OF parked ON installment_actions
+FOR EACH ROW
+WHEN
+  NEW.parked = 1
+  AND (
+    OLD.action_kind = 'create'
+    OR OLD.resolution IS NOT NULL
+    OR NEW.resolution IS NOT NULL
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_ACTION_PARK_INVALID');
+END;
+
+CREATE TRIGGER trg_installment_lifecycle_parked_insert
+BEFORE INSERT ON installment_lifecycle_actions
+FOR EACH ROW
+WHEN NEW.parked <> 0
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_LIFECYCLE_PARK_INVALID');
+END;
+
+CREATE TRIGGER trg_installment_lifecycle_parked_transition
+BEFORE UPDATE OF parked ON installment_lifecycle_actions
+FOR EACH ROW
+WHEN
+  NEW.parked = 1
+  AND (OLD.resolution IS NOT NULL OR NEW.resolution IS NOT NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_LIFECYCLE_PARK_INVALID');
+END;
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -7822,6 +7899,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 58, name: "M58_terminal_blocking_zeller", sql: M58 },
   { version: 59, name: "M59_recovery_reconciliation_zeller", sql: M59 },
   { version: 60, name: "M60_special_product_categories", sql: M60 },  { version: 61, name: "M61_cash_movements", sql: M61_CASH_MOVEMENTS },
+  { version: 62, name: "M62_installment_action_parking", sql: M62 },
 ];
 
 export async function applyMigrations(

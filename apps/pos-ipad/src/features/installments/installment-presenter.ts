@@ -111,6 +111,13 @@ export interface InstallmentWorkflowPort {
    * 旧测试/管理页实现可省略，调用方会按 fail-closed 处理。
    */
   hasRecoveryRequired?(): Promise<boolean>;
+  /**
+   * 当前阻断动作能否移交到恢复中心（仅续付 / 取消退款 / 作废 / 提货；新建分期首付永远不可）。
+   * 只读判定，失败一律 false；旧测试 / 非生产实现可省略。
+   */
+  canParkBlocking?(): Promise<boolean>;
+  /** 把当前阻断动作移交到恢复中心，之后销售页不再被它拉回付款页；旧实现可省略。 */
+  parkBlockingForRecoveryCenter?(): Promise<void>;
   listPaymentProviderAvailability?(): Promise<
     readonly PaymentProviderAvailability[]
   >;

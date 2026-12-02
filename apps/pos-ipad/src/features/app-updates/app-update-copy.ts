@@ -69,6 +69,8 @@ export const appUpdateEnglishCopy = {
     "An installment action is unfinished. Open Installments to finish it.",
   "blockDetail.installment-ack":
     "An installment payment is waiting for provider confirmation. Keep the network on and try again shortly.",
+  "blockDetail.installment-parked":
+    "A parked installment action is still unfinished. Open Payment recovery and finish it in the Installments section.",
   "blockDetail.installment-check-failed": "Installment status could not be read.",
   "blockDetail.return-recovery": "Open Returns to finish the recovery.",
   "blockDetail.return-check-failed": "Return status could not be read.",
@@ -138,6 +140,7 @@ export const appUpdateChineseCopy: Record<
   "blockDetail.installment-payment": "有分期付款待恢复，请打开「分期管理」处理。",
   "blockDetail.installment-lifecycle": "有分期操作没完成，请打开「分期管理」处理。",
   "blockDetail.installment-ack": "有分期付款在等支付方确认，请保持联网稍后再试。",
+  "blockDetail.installment-parked": "有已移交的分期操作还没处理完，请打开「恢复中心」的「分期」分组处理。",
   "blockDetail.installment-check-failed": "读取分期状态失败。",
   "blockDetail.return-recovery": "请打开「退货」完成恢复。",
   "blockDetail.return-check-failed": "读取退货状态失败。",

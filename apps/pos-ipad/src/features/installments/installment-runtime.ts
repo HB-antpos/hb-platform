@@ -1,6 +1,8 @@
 import type { InstallmentCheckoutPresenter } from "./installment-checkout-presenter";
 import type { InstallmentPresenter } from "./installment-presenter";
 
+import type { AutoParkOutcome } from "@/core/runtime/interrupted-recovery-auto-park";
+import type { InstallmentParkedRecoveryService } from "./installment-parking";
 import type {
   InstallmentCreatePaymentEntry,
   InstallmentRepaymentPaymentEntry,
@@ -20,6 +22,13 @@ export interface InstallmentsRuntimeFactory {
       | null,
   ): InstallmentCheckoutPresenter;
   hasRecoveryRequired(): Promise<boolean>;
+  /** 恢复中心「分期」分组使用；旧实现可省略（页面不显示该分组）。 */
+  parkedRecovery?: InstallmentParkedRecoveryService;
+  /**
+   * 销售页入口专用：自动移交「中断遗留」的未结分期动作；create / 进行中 / 无权限返回 parked:false 与原因。
+   * 旧实现可省略（销售页按旧行为回落到付款页）。
+   */
+  autoParkInterrupted?(): Promise<AutoParkOutcome>;
 }
 
 export function resolveInstallmentsRuntimeFactory(

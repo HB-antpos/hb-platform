@@ -183,6 +183,19 @@ test("付款页拿到扫码路由器：购物券码弹窗靠它接收蓝牙扫�
   await screen.unmount();
 });
 
+test("分期移交：付款页把未结分期动作移交到恢复中心后回到收银页继续下一单", async () => {
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  expect(typeof mockPaymentScreenProps.onParkedForRecovery).toBe("function");
+  mockRouterDismissTo.mockClear();
+  mockPaymentScreenProps.onParkedForRecovery();
+  expect(mockRouterDismissTo).toHaveBeenCalledTimes(1);
+  expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
+  await screen.unmount();
+});
+
 test("普通交易经统一 facade 只传最小 checkout entry", async () => {
   const screen = await render(<PaymentRoute />);
 

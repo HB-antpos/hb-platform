@@ -90,6 +90,7 @@ import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/pay
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
 import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
 import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
+import type { InstallmentParkReporter } from "../logging/installment-park-log";
 import type { TakeoverReporter } from "../logging/takeover-log";
 import { VoucherHbposApi } from "../../features/payments/voucher";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
@@ -276,6 +277,11 @@ import {
   ProductionReturnCashRefundAdapter,
   ProductionReturnOnlineRefundRouter,
 } from "./production-return-online-refund-router";
+import {
+  createRecoveryCenterSummary,
+  type PosRecoveryCenterSummaryService,
+} from "./recovery-center-pending-count";
+import { projectPaymentRecoveryRecord } from "./payment-recovery-center-adapter";
 import {
   createProductionReturnRecoveryProbe,
   createProductionReturnRuntime,
@@ -551,6 +557,11 @@ export type ProductionPosRuntimeServices = Readonly<{
   syncHistory: PosSyncHistoryRuntimeService;
   returns: PosReturnsRuntimeService;
   installments: PosInstallmentsRuntimeService;
+  /**
+   * 恢复中心未结数量汇总（付款 + 分期 + 退货，只读），销售页入口角标用。
+   * 可选字段：旧测试替身不提供时销售页不显示角标。
+   */
+  recoveryCenterSummary?: PosRecoveryCenterSummaryService;
   settings: PosSettingsRuntimeService;
   capabilities: PosRuntimeCapabilities;
 }>;
@@ -674,6 +685,8 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
    * （return.takeover / installment.takeover）；缺省时静默。
    */
   reportTakeover?: TakeoverReporter | undefined;
+  /** 分期移交到恢复中心 / 取回时写一条中心日志（installment.park）；缺省时静默。 */
+  reportInstallmentPark?: InstallmentParkReporter | undefined;
   clock: RuntimeClock;
   systemUptimeMilliseconds?: (() => number) | undefined;
   installmentPerformanceRecorder?: InstallmentPerformanceRecorder | undefined;
@@ -2142,6 +2155,9 @@ export function createProductionPosRuntimeServices(
           ...(input.reportTakeover
             ? { reportTakeover: input.reportTakeover }
             : {}),
+          ...(input.reportInstallmentPark
+            ? { reportPark: input.reportInstallmentPark }
+            : {}),
         });
       })()
     : {
@@ -2177,6 +2193,24 @@ export function createProductionPosRuntimeServices(
         status: "unavailable",
         reason: "SUPERVISOR_AUTHENTICATION_MISSING",
       };
+  // 恢复中心未结数量汇总：三路来源都是既有的只读入口，读取失败由角标侧吞掉（不显示），不影响销售。
+  // 分期工厂在 unavailable 时没有 createPresenter 等方法，按「不支持」处理。
+  const installmentsForSummary =
+    "createPresenter" in installments ? installments : null;
+  const recoveryCenterSummary = createRecoveryCenterSummary({
+    payments: payments.recoveryCenter
+      ? async () =>
+          (await payments.recoveryCenter!.list()).map(projectPaymentRecoveryRecord)
+      : undefined,
+    installmentsParked: installmentsForSummary?.parkedRecovery
+      ? () => installmentsForSummary.parkedRecovery!.list()
+      : undefined,
+    installmentsBlocking: installmentsForSummary
+      ? () => installmentsForSummary.hasRecoveryRequired()
+      : undefined,
+    // 用独立的只读探针而不是 returns 服务：退货运行时不可用（缺主管授权）时，本机遗留的未结退货仍要计数。
+    returns: () => returnRecoveryProbe.listUnfinishedForRecoveryCenter(),
+  });
   const settings: PosSettingsRuntimeService = input.settings
     ? createProductionSettingsComposition({
         ...input.settings,
@@ -2298,9 +2332,16 @@ export function createProductionPosRuntimeServices(
             ] = await Promise.all([
               paymentRuntime.recoveryProbe.hasRecoveryRequired(),
               returnRecoveryProbe.hasRecoveryRequired(),
+              // 被移交到恢复中心的分期动作不再挡销售，但仍是未结资金事实：切换支付配置必须照常阻断。
               installmentRecoveryActionStore
                 .loadBlocking(input.auditMetadata)
-                .then((action) => action !== null),
+                .then(
+                  async (action) =>
+                    action !== null ||
+                    (await installmentRecoveryActionStore.hasParked(
+                      input.auditMetadata,
+                    )),
+                ),
             ]);
             return Object.freeze({
               ...durable,
@@ -2776,6 +2817,17 @@ export function createProductionPosRuntimeServices(
             payment !== null ||
             lifecycle !== null ||
             acknowledgement !== null;
+          // 被移交到恢复中心的分期动作（parked）不再挡销售，但仍是未结资金事实：
+          // App 更新重启必须照常阻断，不能被「移交」绕过。hasParked 只数行、不解密，保守阻断；
+          // 放在上面三类明细记录之后，读取它失败时不会丢掉已经确定的阻断来源。
+          if (
+            await installmentRecoveryActionStore.hasParked(
+              input.auditMetadata,
+            )
+          ) {
+            blockingDetails.push("installment-parked");
+            hasUnresolvedPayment = true;
+          }
         } catch {
           // 分期 action、lifecycle 或 ACK 读取失败时仍按需要恢复处理。
           hasUnresolvedPayment = true;
@@ -3266,6 +3318,7 @@ export function createProductionPosRuntimeServices(
     syncHistory,
     returns,
     installments,
+    recoveryCenterSummary,
     settings,
     capabilities,
   };
