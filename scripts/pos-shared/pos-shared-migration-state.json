@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "6e81add8654685f99049b0a458fd856b45d95a5495d4b6f31ee7fa2ade9c4815",
+  "reviewedModuleTopologySha256": "6779db30c625239725dd5dd365289021f744ca2447689cfff442e2f986b36d17",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -721,10 +721,10 @@
     {
       "path": "features/receipts/daily-close-receipt.ts",
       "package": "pos-receipt-core",
-      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打",
+      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打；对齐 WPF 日结条码：archiveBarcode 开启且 closeId 是 GUID 时，日结单与现金单的 Archive 行改印 8 位日结短码（GUID 前 8 位，与 WPF ShortArchiveId、Web shortGuid 同口径），其下新增 Code128 条码（80mm 3 点宽 / 58mm 退 2 点宽，高 80 点，放不下省略），缺省与非 GUID 的历史 closeId 保持原输出，不带条码时字节不变",
       "baselineCanonicalRuntimeSha256": "bb57fd4e6d35bb7ee0915adf32f0e46462df76f70a7e087797e4451e05808f3b",
-      "canonicalRuntimeSha256": "2484e9d83047414888530acaff09bebdf753254d787d93a17de7d0b30d0ebd65",
-      "canonicalTypeSha256": "b467e6fb0be632a23218d3236c96903b3230ff611adc6cd13b62de1691e490a2",
+      "canonicalRuntimeSha256": "416e86c9a63c49dfc497f4cdbd86a70fdc05ec25b1628355aeb0db22a36363ba",
+      "canonicalTypeSha256": "ec68755ede0b3b50307763227b432d9c20774c670938960f46a3cd3962f8623a",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -742,6 +742,12 @@
           "workspace": "packages/pos-receipt-core",
           "script": "test",
           "path": "src/features/receipts/daily-close-cash-slip.test.ts",
+          "pattern": "src/**/*.test.ts"
+        },
+        {
+          "workspace": "packages/pos-receipt-core",
+          "script": "test",
+          "path": "src/features/receipts/daily-close-barcode.test.ts",
           "pattern": "src/**/*.test.ts"
         }
       ]

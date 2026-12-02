@@ -3,6 +3,10 @@ import {
   encodeEscPosText,
 } from "./esc-pos-text-encoding";
 import {
+  receiptCode128,
+  receiptCode128ModuleWidth,
+} from "./receipt-code128";
+import {
   receiptStoreHeading,
   type ReceiptLocale,
   type ReceiptPaper,
@@ -14,9 +18,22 @@ import type { DailyCloseArchive } from "@hb/pos-domain/core/contracts/daily-clos
 export const DAILY_CLOSE_RECEIPT_WIDTH = 42;
 export const DAILY_CLOSE_RECEIPT_NARROW_WIDTH = 32;
 
+/** 日结条码高度（点）：与 WPF 日结单、销售小票的单号条码同为 80 点。 */
+const DAILY_CLOSE_BARCODE_HEIGHT = 80;
+
 type DailyCloseReceiptWidth =
   | typeof DAILY_CLOSE_RECEIPT_NARROW_WIDTH
   | typeof DAILY_CLOSE_RECEIPT_WIDTH;
+
+/**
+ * 紧跟在 lines[afterLineIndex]（Archive 行）之后打印的一维条码。
+ * lines 是纯文本行（不允许控制字符），GS k 条码指令只能由编码器在这个位置插入，所以单独成字段。
+ */
+export type DailyCloseReceiptBarcode = Readonly<{
+  afterLineIndex: number;
+  /** 8 位日结短码（大写十六进制），既是条码内容，也是条码下方印出的可读码。 */
+  code: string;
+}>;
 
 export type DailyCloseReceiptDocument = Readonly<{
   lines: readonly string[];
@@ -24,6 +41,8 @@ export type DailyCloseReceiptDocument = Readonly<{
   width: DailyCloseReceiptWidth;
   /** 需要加粗打印的行下标（营业日期、核对提示等）；缺省表示全部正常字重。 */
   emphasizedLines?: readonly number[];
+  /** 缺省表示不印条码，字节输出与加条码之前逐字节一致（现金存取回单也复用同一个编码器）。 */
+  barcode?: DailyCloseReceiptBarcode | undefined;
 }>;
 
 export type DailyCloseReceiptInput = Readonly<{
@@ -39,7 +58,23 @@ export type DailyCloseReceiptInput = Readonly<{
    * 存档只保存合计，所以明细行由调用方提供；缺省或与存档合计对不上时只打合计，不打可能误导的明细。
    */
   cashMovementByReason?: CashMovementSummary["byReason"] | undefined;
+  /**
+   * 为 true 时 Archive 行改印 8 位日结短码，并在其下新增 Code128 条码（日结单与现金单都带）。
+   * 缺省 / false 保持原样（印完整 closeId、不印条码），手持端未传，所以不受影响。
+   * closeId 不是标准 GUID（历史迁入记录）时无法取出可靠的短码，同样保持原文字、不印条码。
+   */
+  archiveBarcode?: boolean | undefined;
 }>;
+
+/**
+ * 日结短码：closeId 去横杠后是 32 位十六进制才取前 8 位并转大写；否则返回 null，由调用方保持原文字。
+ * 口径与 WPF 日结小票 `ShortArchiveId`（GUID 前 8 位）、Web 后台 `shortGuid`（#A3F29C01）一致；
+ * 注意订单短码取的是末 8 位，不要混用。
+ */
+export function dailyCloseShortCode(closeId: string): string | null {
+  const hex = closeId.trim().replaceAll("-", "");
+  return /^[0-9a-f]{32}$/iu.test(hex) ? hex.slice(0, 8).toUpperCase() : null;
+}
 
 const DENOMINATION_LABELS = new Map<number, string>([
   [10_000, "$100"],
@@ -200,11 +235,7 @@ export function buildDailyCloseReceipt(
   lines.push(zh ? "面额明细 / DENOMINATIONS" : "DENOMINATIONS / 面额明细");
   appendDenominationLines(lines, input.archive, width);
   lines.push(separator(width));
-  appendWrapped(
-    lines,
-    `${zh ? "归档/Archive" : "Archive"}: ${cleanText(input.archive.closeId)}`,
-    width,
-  );
+  const barcode = appendArchiveIdentity(lines, input, zh, width);
   const returnPolicy = normalizedReturnPolicy(input.returnPolicy);
   if (returnPolicy) {
     lines.push(separator(width));
@@ -219,6 +250,7 @@ export function buildDailyCloseReceipt(
     paper: input.paper,
     width,
     emphasizedLines: Object.freeze(emphasized),
+    ...(barcode ? { barcode } : {}),
   });
 }
 
@@ -268,11 +300,7 @@ export function buildDailyCloseCashSlip(
     `${zh ? "终端/Terminal" : "Terminal"}: ${cleanText(input.archive.deviceCode)}`,
     width,
   );
-  appendWrapped(
-    lines,
-    `${zh ? "归档/Archive" : "Archive"}: ${cleanText(input.archive.closeId)}`,
-    width,
-  );
+  const barcode = appendArchiveIdentity(lines, input, zh, width);
   lines.push(separator(width));
   lines.push(zh ? "面额明细 / DENOMINATIONS" : "DENOMINATIONS / 面额明细");
   appendDenominationLines(lines, input.archive, width);
@@ -315,7 +343,31 @@ export function buildDailyCloseCashSlip(
     paper: input.paper,
     width,
     emphasizedLines: Object.freeze(emphasized),
+    ...(barcode ? { barcode } : {}),
   });
+}
+
+/**
+ * Archive 行：开启 archiveBarcode 且 closeId 是标准 GUID 时，印 8 位短码并返回紧随其后的条码；
+ * 其余情况（未开启、历史非 GUID 的 closeId）保持原样印完整 closeId，不印条码，不凭空造码。
+ */
+function appendArchiveIdentity(
+  lines: string[],
+  input: DailyCloseReceiptInput,
+  zh: boolean,
+  width: DailyCloseReceiptWidth,
+): DailyCloseReceiptBarcode | undefined {
+  const label = zh ? "归档/Archive" : "Archive";
+  const shortCode =
+    input.archiveBarcode === true
+      ? dailyCloseShortCode(input.archive.closeId)
+      : null;
+  if (shortCode === null) {
+    appendWrapped(lines, `${label}: ${cleanText(input.archive.closeId)}`, width);
+    return undefined;
+  }
+  appendWrapped(lines, `${label}: ${shortCode}`, width);
+  return Object.freeze({ afterLineIndex: lines.length - 1, code: shortCode });
 }
 
 export function dailyCloseReceiptToEscPosBytes(
@@ -330,6 +382,7 @@ export function dailyCloseReceiptToEscPosBytes(
   ) {
     throw new TypeError("Daily close receipt document is invalid.");
   }
+  const barcodeBytes = dailyCloseBarcodeBytes(document);
   const output: number[] = [];
   appendEscPosInitialize(output);
   const emphasized = new Set(document.emphasizedLines ?? []);
@@ -344,12 +397,50 @@ export function dailyCloseReceiptToEscPosBytes(
     // ESC E n：营业日期、核对提示、实盘金额等加粗行；其余行显式关闭加粗，避免状态串到下一行。
     output.push(0x1b, 0x45, emphasized.has(index) ? 1 : 0);
     output.push(...encodeEscPosText(line), 0x0a);
+    // 条码紧跟 Archive 行；条码指令内部会居中，结束时必须恢复左对齐，否则后面整张单都会居中。
+    if (barcodeBytes && index === document.barcode?.afterLineIndex) {
+      output.push(...barcodeBytes);
+    }
   }
   output.push(0x1b, 0x45, 0x00, 0x1b, 0x64, 0x03, 0x1d, 0x56, 0x00);
   if (output.length > 256 * 1_024) {
     throw new RangeError("Daily close receipt is too large.");
   }
   return Uint8Array.from(output);
+}
+
+/**
+ * 日结条码的 ESC/POS 字节；没有条码、或当前纸宽放不下时返回 null（静默省略，不影响出纸）。
+ * 指令序列与销售小票的订单条码一致：ESC a 1 居中；GS h 高度；GS w 模块宽；GS H 0 不用打印机自带的可读码；
+ * GS k 73 Code128（Function B）；条码下方自己再印一行居中的可读短码，不依赖各机型 HRI 字体与位置；最后 ESC a 0 恢复左对齐。
+ */
+function dailyCloseBarcodeBytes(
+  document: DailyCloseReceiptDocument,
+): number[] | null {
+  const barcode = document.barcode;
+  if (barcode === undefined) return null;
+  if (
+    !/^[0-9A-F]{8}$/u.test(barcode.code) ||
+    !Number.isInteger(barcode.afterLineIndex) ||
+    barcode.afterLineIndex < 0 ||
+    barcode.afterLineIndex >= document.lines.length
+  ) {
+    throw new TypeError("Daily close receipt barcode is invalid.");
+  }
+  const encoding = receiptCode128(barcode.code);
+  // 80mm 首选 3 点模块宽（更容易扫），放不下（58mm）退到 2 点；仍放不下返回 null，整条条码省略。
+  const moduleWidth = receiptCode128ModuleWidth(encoding, document.paper, 3);
+  if (moduleWidth === null) return null;
+  const payload = encodeEscPosText(encoding.payload);
+  return [
+    0x1b, 0x61, 1,
+    0x1d, 0x68, DAILY_CLOSE_BARCODE_HEIGHT,
+    0x1d, 0x77, moduleWidth,
+    0x1d, 0x48, 0,
+    0x1d, 0x6b, 73, payload.length, ...payload, 0x0a,
+    0x1b, 0x61, 1, 0x1b, 0x45, 0, ...encodeEscPosText(barcode.code), 0x0a,
+    0x1b, 0x61, 0,
+  ];
 }
 
 export function dailyCloseReceiptDisplayWidth(value: string): number {

@@ -5677,6 +5677,61 @@ test("日结只使用可信收银员作用域，先耐久归档再通过同一�
     assert.deepEqual([...item.bytes.slice(-3)], [0x1d, 0x56, 0x00]);
   }
   assert.match(new TextDecoder().decode(printed[1]?.bytes), /CASH SLIP/);
+  // 这里 closeId 是测试默认的非 GUID（test-id-N）：取不出可靠短码，Archive 保持原文字、不印条码（GS k）。
+  for (const item of printed) {
+    assert.equal(countByteSequence(item.bytes, [0x1d, 0x6b]), 0);
+    assert.match(new TextDecoder().decode(item.bytes), /Archive: test-id-\d+/);
+  }
+  presenter.destroy();
+});
+
+function countByteSequence(bytes: Uint8Array, pattern: readonly number[]): number {
+  let count = 0;
+  for (let start = 0; start + pattern.length <= bytes.length; start += 1) {
+    if (pattern.every((value, offset) => bytes[start + offset] === value)) count += 1;
+  }
+  return count;
+}
+
+test("日结单与现金单在 closeId 是 GUID 时 Archive 行改印 8 位短码，并各带一条 Code128 条码（GS k 73），条码在切纸之前", async () => {
+  const printed: Readonly<{ jobId: string; bytes: Uint8Array }>[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], { dailyClose }),
+    {
+      cashierPermissions: [
+        "Permissions.PosTerminal.DailyClose.View",
+        "Permissions.PosTerminal.DailyClose.Save",
+        "Permissions.PosTerminal.DailyClose.Reprint",
+      ],
+      createId: uuidFactory(),
+      onPrint(jobId, bytes) {
+        printed.push({ jobId, bytes });
+      },
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+  await presenter.saveAndPrint();
+
+  const closeId = dailyClose.saved[0]?.archive.closeId ?? "";
+  assert.match(closeId, /^00000000-0000-4000-8000-\d{12}$/);
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+  for (const item of printed) {
+    const text = new TextDecoder().decode(item.bytes);
+    // 恰好一条条码；Archive 行是 8 位短码（GUID 前 8 位），整串 GUID 不再出现在小票上。
+    assert.equal(countByteSequence(item.bytes, [0x1d, 0x6b, 73]), 1);
+    assert.match(text, /Archive: 00000000\n/);
+    assert.equal(text.includes(closeId), false);
+    // 条码居中，结束后恢复左对齐；条码之后仍以走纸 + 切纸结尾。
+    assert.equal(countByteSequence(item.bytes, [0x1b, 0x61, 0x01]), 2);
+    assert.equal(countByteSequence(item.bytes, [0x1b, 0x61, 0x00]), 1);
+    assert.deepEqual([...item.bytes.slice(-3)], [0x1d, 0x56, 0x00]);
+  }
   presenter.destroy();
 });
 
