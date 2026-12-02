@@ -3660,6 +3660,120 @@ test("现金续付就绪态：换班接手别人准备的续付时提示「此�
   await own.unmount();
 });
 
+// 分期移交：续付 / 取消退款 / 作废 / 提货的未结动作可从付款页「移交到恢复中心」，之后继续收银；
+// 新建分期首付（create）永远不可移交，所以 presenter 不会给它 parkable=true，页面也就不显示按钮。
+test("分期移交：恢复态且 parkable 时显示移交按钮，点击后调用 presenter 并回调 onParkedForRecovery", async () => {
+  const onParked = jest.fn();
+  const { presenter, spies } = createUiPresenter({
+    phase: "recovery-required",
+    runtimeErrorCode: "PAYMENT_RECOVERY_FAILED",
+    allowedActions: actions({ recover: true }),
+    checkout: {
+      flow: "installment-recovery",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+      parkable: true,
+    },
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" onParkedForRecovery={onParked} presenter={presenter} showStatusStrip={false} />,
+  );
+  expect(screen.getByText("移交到恢复中心，继续收银")).toBeTruthy();
+  expect(screen.getByTestId("payment-park-installment-hint")).toBeTruthy();
+  // 恢复按钮仍在：移交是额外选项，不替代原恢复路径。
+  expect(screen.getByTestId("payment-recover")).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId("payment-park-installment"));
+  await waitFor(() => {
+    expect(onParked).toHaveBeenCalledTimes(1);
+  });
+  expect(spies.parkForRecoveryCenter).toHaveBeenCalledTimes(1);
+  expect(spies.recover).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
+test("分期移交：移交失败时不触发 onParkedForRecovery，页面留在恢复态", async () => {
+  const onParked = jest.fn();
+  const { presenter, spies } = createUiPresenter({
+    phase: "recovery-required",
+    allowedActions: actions({ recover: true }),
+    checkout: {
+      flow: "installment-recovery",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+      parkable: true,
+    },
+  });
+  spies.parkForRecoveryCenter.mockResolvedValueOnce(false);
+  const screen = await render(
+    <PaymentScreen locale="en" onParkedForRecovery={onParked} presenter={presenter} showStatusStrip={false} />,
+  );
+  await fireEvent.press(screen.getByTestId("payment-park-installment"));
+  await waitFor(() => {
+    expect(spies.parkForRecoveryCenter).toHaveBeenCalledTimes(1);
+  });
+  expect(onParked).not.toHaveBeenCalled();
+  expect(screen.getByTestId("payment-park-installment")).toBeTruthy();
+  await screen.unmount();
+});
+
+test("分期移交：新建分期首付（parkable 缺省 / false）或非恢复态不显示移交按钮", async () => {
+  for (const override of [
+    // 新建分期首付卡在恢复态：presenter 对 create 不会置 parkable，按钮不出现。
+    {
+      phase: "recovery-required" as const,
+      allowedActions: actions({ recover: true }),
+      checkout: {
+        flow: "installment-create" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+      },
+    },
+    {
+      phase: "recovery-required" as const,
+      allowedActions: actions({ recover: true }),
+      checkout: {
+        flow: "installment-recovery" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+        parkable: false,
+      },
+    },
+    // parkable 残留但已不在恢复态（例如刚恢复成功）：不显示。
+    {
+      phase: "success" as const,
+      checkout: {
+        flow: "installment-recovery" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+        parkable: true,
+      },
+    },
+  ]) {
+    const { presenter } = createUiPresenter(override);
+    const screen = await render(
+      <PaymentScreen locale="en" presenter={presenter} showStatusStrip={false} />,
+    );
+    expect(screen.queryByTestId("payment-park-installment")).toBeNull();
+    await screen.unmount();
+  }
+});
+
 test("付款页不显示左侧栏，防止收款中途跳走", async () => {
   const { presenter } = createUiPresenter();
   const screen = await render(
@@ -4209,6 +4323,7 @@ function createUiPresenter(
       patchCustomer((customer) => ({ ...customer, editorOpen: false }));
     }),
     declineFullInstallmentPayment: jest.fn(async () => undefined),
+    parkForRecoveryCenter: jest.fn(async () => true),
   };
   const presenter: PaymentScreenPresenter = {
     getState: () => state,

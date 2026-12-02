@@ -241,6 +241,11 @@ export type SalesScreenProps = Readonly<{
   onOpenInstallments?: () => void;
   onOpenLocalHistory?: () => void;
   onOpenPaymentRecovery?: () => void;
+  /**
+   * 恢复中心未结数量（付款 + 分期 + 退货合计）：大于 0 时「恢复中心」入口显示角标；
+   * 0 / 缺省 / 读取失败都不显示。纯提示，不阻断任何操作。
+   */
+  recoveryPendingCount?: number;
   onOpenPayment?: (cart: CartSnapshot) => void;
   onOpenRequiredUpdate?: () => void;
   onReprintReceipt?: () => Promise<SalesUtilityActionResult>;
@@ -407,6 +412,7 @@ export function SalesScreen({
   onOpenInstallments,
   onOpenLocalHistory,
   onOpenPaymentRecovery,
+  recoveryPendingCount = 0,
   onOpenPayment,
   onOpenRequiredUpdate,
   onReprintReceipt,
@@ -1302,6 +1308,10 @@ export function SalesScreen({
       label: t(labelKey),
       onPress,
       testID,
+      // 「恢复中心」入口带未结数量角标（窄屏侧栏用 badge，宽屏右栏网格键读同一个字段）。
+      ...(id === "payment-recovery" && recoveryPendingCount > 0
+        ? { badge: recoveryPendingCount }
+        : {}),
     });
   };
   addNavEntry(
@@ -1745,6 +1755,7 @@ export function SalesScreen({
         label={entry.label}
         onPress={entry.onPress}
         sound="navigate"
+        {...(entry.badge ? { badge: entry.badge } : {})}
         testID={entry.testID ?? `sales-open-${id}`}
         tone={tone}
       />
@@ -3994,6 +4005,8 @@ type FunctionTileProps = Readonly<{
   narrow?: RailTileSizing | null;
   /** 窄网格键文字最多几行；中文固定 1 行（RN 中文任意处可折行，会拆开词语），英文可到 2 行。 */
   labelLines?: number;
+  /** 右上角的未结数量角标（「恢复中心」）；0 / 缺省不画。 */
+  badge?: number;
 }>;
 
 /** 交易功能小按钮：图标在上、文字在下，一排均分宽度，高度跟随所在行。 */
@@ -4011,6 +4024,7 @@ function FunctionTile({
   testID,
   tone = "default",
   wide = false,
+  badge,
 }: FunctionTileProps) {
   // 窄网格键（iPad 第三栏）：图标缩小、文字 13pt、不画灰色提示小字；锁屏整行键不套用。
   const narrowGrid = grid && !wide ? narrow : null;
@@ -4097,6 +4111,17 @@ function FunctionTile({
         <Text numberOfLines={1} style={styles.functionTileHint}>
           {hint}
         </Text>
+      ) : null}
+      {badge ? (
+        <View
+          pointerEvents="none"
+          style={styles.functionTileBadge}
+          testID={`${testID}-badge`}
+        >
+          <Text style={styles.functionTileBadgeText}>
+            {badge > 99 ? "99+" : badge}
+          </Text>
+        </View>
       ) : null}
     </PosPressable>
   );
@@ -4756,6 +4781,24 @@ const styles = createPosStyles((colors) => ({
     fontWeight: "900",
   },
   functionTileGridLabel: { fontSize: 15, textAlign: "center" },
+  functionTileBadge: {
+    alignItems: "center",
+    backgroundColor: colors.red,
+    borderRadius: 10,
+    height: 20,
+    justifyContent: "center",
+    minWidth: 20,
+    paddingHorizontal: 5,
+    position: "absolute",
+    right: 6,
+    top: 6,
+  },
+  functionTileBadgeText: {
+    color: colors.onAccent,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "900",
+  },
   functionTileHint: {
     color: colors.mutedInk,
     fontSize: 11,

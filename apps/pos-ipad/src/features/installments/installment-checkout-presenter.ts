@@ -113,6 +113,8 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
   private pendingAuditAttempt: PendingAuditAttempt | null = null;
   /** 当前已登记的现金 / 手动刷卡续付所属分期单（prepare 或恢复探测得到），供审计关联。 */
   private preparedInstallmentGuid: string | null = null;
+  /** 移交可用性刷新的序号：只采纳最新一次的结果，避免乱序回包把按钮状态覆盖回旧值。 */
+  private parkRefreshSequence = 0;
 
   public constructor(
     private readonly options: InstallmentCheckoutPresenterOptions,
@@ -1542,10 +1544,66 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     return pending;
   }
 
+  /**
+   * 进入恢复态时顺带探测「能否移交到恢复中心」：按钮只在 create 以外的可移交动作上出现。
+   * 探测是只读且尽力而为的，失败一律当作不可移交；结果没变化时不触发额外刷新。
+   */
+  private async refreshParkable(): Promise<void> {
+    const workflow = this.options.workflow;
+    const sequence = ++this.parkRefreshSequence;
+    let parkable = false;
+    try {
+      parkable = (await workflow.canParkBlocking?.()) === true;
+    } catch {
+      parkable = false;
+    }
+    if (
+      this.destroyed ||
+      sequence !== this.parkRefreshSequence ||
+      this.state.phase !== "recovery-required" ||
+      (this.state.checkout.parkable ?? false) === parkable
+    ) {
+      return;
+    }
+    this.patch({
+      checkout: Object.freeze({ ...this.state.checkout, parkable }),
+    });
+  }
+
+  /**
+   * 把当前未结的分期动作移交到恢复中心，之后可继续收下一单。
+   * 纯本地操作：不调用 provider、不改动 action 状态；取回后仍走既有恢复入口（含现金钱箱核对）。
+   */
+  public parkForRecoveryCenter(): Promise<boolean> {
+    if (
+      this.state.phase !== "recovery-required" ||
+      this.state.checkout.parkable !== true ||
+      !this.options.workflow.parkBlockingForRecoveryCenter
+    ) {
+      return Promise.resolve(false);
+    }
+    return this.runExclusive(async () => {
+      try {
+        await this.options.workflow.parkBlockingForRecoveryCenter!();
+      } catch {
+        // 失败（无权限 / 已被处理 / 存储不支持）时留在恢复态，不改任何资金事实。
+        this.patch({ runtimeErrorCode: "INSTALLMENT_PARK_FAILED" });
+        return false;
+      }
+      this.parkRefreshSequence += 1;
+      this.patch({
+        runtimeErrorCode: null,
+        checkout: Object.freeze({ ...this.state.checkout, parkable: false }),
+      });
+      return true;
+    });
+  }
+
   private patch(patch: Partial<PaymentPresenterState>): void {
     if (this.destroyed) return;
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
+    if (patch.phase === "recovery-required") void this.refreshParkable();
   }
 }
 

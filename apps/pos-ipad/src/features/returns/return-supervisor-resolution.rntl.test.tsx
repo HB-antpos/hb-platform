@@ -275,6 +275,56 @@ test("退货失败页同样解锁并提供出口；只有退款请求真正在�
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
+test("恢复中心退货：未知页的离开提示引导到恢复中心继续处理（中文）", async () => {
+  const presenter = createPresenter(new Execution(), true, {
+    actionId: "return-action-guide",
+    sourceKind: "no-receipt",
+    totalRefundCents: 500,
+    lines: [{
+      sourceKind: "no-receipt-product",
+      itemNumber: "1001",
+      displayName: "Blue cup",
+      quantity: 1,
+      unitRefundCents: 500,
+      signedAmountCents: -500,
+      syncProvenance: { referenceCode: "RETURN-REF", priceSource: 3 },
+    }],
+  });
+  const { screen, store } = await renderWithShell(presenter, jest.fn());
+
+  expect(screen.getByTestId("return-unknown")).toBeTruthy();
+  expect(screen.getByText("可在恢复中心继续处理", { exact: false })).toBeTruthy();
+  // 引导只是文案：页面仍不困人，侧栏解锁、离开出口保留。
+  expect(store.getSnapshot()?.navigationLocked).toBe(false);
+  expect(screen.getByTestId("return-unknown-leave")).toBeTruthy();
+});
+
+test("恢复中心退货：未知页的离开提示引导到恢复中心继续处理（英文）", async () => {
+  const presenter = createPresenter(new Execution(), true, {
+    actionId: "return-action-guide-en",
+    sourceKind: "no-receipt",
+    totalRefundCents: 500,
+    lines: [{
+      sourceKind: "no-receipt-product",
+      itemNumber: "1001",
+      displayName: "Blue cup",
+      quantity: 1,
+      unitRefundCents: 500,
+      signedAmountCents: -500,
+      syncProvenance: { referenceCode: "RETURN-REF", priceSource: 3 },
+    }],
+  });
+  const store = new PosShellChromeStore();
+  const screen = await render(
+    <PosShellHostContext.Provider value={store}>
+      <ReturnScreen locale="en" onBack={jest.fn()} presenter={presenter} />
+    </PosShellHostContext.Provider>,
+  );
+
+  expect(screen.getByTestId("return-unknown")).toBeTruthy();
+  expect(screen.getByText("Recovery center", { exact: false })).toBeTruthy();
+});
+
 // 一屏显示：结果未知页原先把图标 / 提示 / 两个按钮 / 主管结案面板纵向叠放，平板上超出一屏要滚动。
 registerUnknownOneScreenTests();
 

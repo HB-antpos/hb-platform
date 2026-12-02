@@ -6,6 +6,8 @@ import {
   PAYMENT_RECOVERY_MIN_TOUCH_TARGET,
   PaymentRecoveryScreen,
 } from "./payment-recovery-screen";
+import type { ReturnRecoveryCenterEntry, UnfinishedReturnsListService } from "@/features/returns/return-recovery-center-entry";
+import { InstallmentParkError, type InstallmentParkedRecoveryService, type ParkedInstallmentRecord } from "@/features/installments/installment-parking";
 import type {
   ManualPaymentVerificationInput,
   PaymentRecoveryCenterService,
@@ -475,4 +477,254 @@ test("没有需关注的 Square 退款时不显示结算区块", async () => {
   const { service } = createService();
   const screen = await render(<PaymentRecoveryScreen service={service} />);
   expect(screen.queryByTestId("payment-recovery-refund-settlements")).toBeNull();
+});
+
+// ---- 手动刷卡移交：恢复中心对手动刷卡的强提示与入口收口 ----
+
+const manualCardRecord: PaymentRecoveryRecord = {
+  ...pendingRecord,
+  id: "attempt-manual-card",
+  transactionReference: "MANUAL:attempt-manual-card",
+  terminalName: null,
+  manualCard: true,
+};
+
+test("手动刷卡移交：手动刷卡记录显示强提示（核对刷卡机小票），不出现「人工核实付款」入口，主按钮改为补记刷卡付款", async () => {
+  const { service, recoveries } = createService(manualCardRecord);
+  const screen = await render(<PaymentRecoveryScreen service={service} />);
+
+  const notice = screen.getByTestId("payment-recovery-manual-card-notice");
+  expect(String(notice.props.children)).toMatch(/separate card machine/u);
+  expect(String(notice.props.children)).toMatch(/Check the card machine receipt/u);
+  // 没有 provider 可查：人工核实（含「已付款」）入口整体不出现。
+  expect(screen.queryByTestId("payment-recovery-open-manual")).toBeNull();
+  expect(screen.getByText("Record card payment and continue original order")).toBeTruthy();
+  expect(screen.queryByText("Check and recover original payment")).toBeNull();
+
+  await fireEvent.press(screen.getByTestId("payment-recovery-recover-original"));
+  await waitFor(() => expect(recoveries).toEqual([manualCardRecord.id]));
+});
+
+test("手动刷卡移交：中文强提示与按钮文案", async () => {
+  mockLanguage = "zh-CN";
+  const { service } = createService(manualCardRecord);
+  const screen = await render(<PaymentRecoveryScreen service={service} />);
+
+  const notice = screen.getByTestId("payment-recovery-manual-card-notice");
+  expect(String(notice.props.children)).toMatch(/独立刷卡机/u);
+  expect(String(notice.props.children)).toMatch(/核对刷卡机小票/u);
+  expect(screen.getByText("补记刷卡付款并继续原订单")).toBeTruthy();
+  expect(screen.queryByTestId("payment-recovery-open-manual")).toBeNull();
+});
+
+test("手动刷卡移交：非手动刷卡记录不显示强提示，仍保留人工核实入口", async () => {
+  const { service } = createService(pendingRecord);
+  const screen = await render(<PaymentRecoveryScreen service={service} />);
+
+  expect(screen.queryByTestId("payment-recovery-manual-card-notice")).toBeNull();
+  expect(screen.getByTestId("payment-recovery-open-manual")).toBeTruthy();
+});
+
+// ───────────────────────── 分期移交：恢复中心「分期」分组 ─────────────────────────
+
+const parkedRepayment: ParkedInstallmentRecord = {
+  id: "10000000-0000-4000-8000-000000000001",
+  ledger: "payment",
+  kind: "repayment",
+  amountCents: 1_000,
+  method: "cash",
+  cashierName: "Cashier One",
+  createdAtIso: "2026-12-02T01:00:00.000Z",
+};
+const parkedVoid: ParkedInstallmentRecord = {
+  id: "10000000-0000-4000-8000-000000000002",
+  ledger: "lifecycle",
+  kind: "void",
+  amountCents: null,
+  method: null,
+  cashierName: "Cashier Two",
+  createdAtIso: "2026-12-02T02:00:00.000Z",
+};
+
+function parkedService(
+  records: readonly ParkedInstallmentRecord[],
+  recover: (id: string) => Promise<void> = async () => undefined,
+) {
+  const recoverSpy = jest.fn(recover);
+  const service: InstallmentParkedRecoveryService = {
+    list: jest.fn(async () => records),
+    recover: recoverSpy,
+  };
+  return { service, recoverSpy };
+}
+
+test("分期移交：恢复中心「分期」分组列出被移交的动作（类型 / 金额 / 原收银员 / 日期），不含敏感材料", async () => {
+  mockLanguage = "zh";
+  const { service } = parkedService([parkedRepayment, parkedVoid]);
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen
+      parkedInstallments={{ service, onRecovered: jest.fn() }}
+      service={center}
+    />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-recovery-parked-installments")).toBeTruthy();
+  });
+  const row = screen.getByTestId(`payment-recovery-parked-installment-${parkedRepayment.id}`);
+  expect(within(row).getByText("分期续付 · 现金")).toBeTruthy();
+  expect(within(row).getByText("发起人：Cashier One")).toBeTruthy();
+  expect(within(row).getByText("AU$10.00")).toBeTruthy();
+  const voidRow = screen.getByTestId(`payment-recovery-parked-installment-${parkedVoid.id}`);
+  expect(within(voidRow).getByText("作废分期")).toBeTruthy();
+  mockLanguage = "en";
+});
+
+test("分期移交：没有被移交的分期动作（或旧运行时不支持）时不显示分组", async () => {
+  const { service: center } = createService();
+  const { service } = parkedService([]);
+  const empty = await render(
+    <PaymentRecoveryScreen parkedInstallments={{ service, onRecovered: jest.fn() }} service={center} />,
+  );
+  await waitFor(() => {
+    expect(service.list).toHaveBeenCalled();
+  });
+  expect(empty.queryByTestId("payment-recovery-parked-installments")).toBeNull();
+  await empty.unmount();
+
+  const legacy = await render(<PaymentRecoveryScreen service={center} />);
+  expect(legacy.queryByTestId("payment-recovery-parked-installments")).toBeNull();
+});
+
+test("分期移交：点「恢复」取回成功后交给父页进入付款页既有恢复流程", async () => {
+  const onRecovered = jest.fn();
+  const { service, recoverSpy } = parkedService([parkedRepayment]);
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen parkedInstallments={{ service, onRecovered }} service={center} />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`)).toBeTruthy();
+  });
+  await fireEvent.press(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`));
+  await waitFor(() => {
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+  });
+  expect(recoverSpy).toHaveBeenCalledWith(parkedRepayment.id);
+});
+
+test("分期移交：本机已有另一笔未结分期动作时取回被拒，提示先完成当前那一笔，不进入付款页", async () => {
+  mockLanguage = "zh";
+  const onRecovered = jest.fn();
+  const { service } = parkedService([parkedRepayment], async () => {
+    throw new InstallmentParkError("INSTALLMENT_UNPARK_BLOCKED_BY_ACTIVE");
+  });
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen parkedInstallments={{ service, onRecovered }} service={center} />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`)).toBeTruthy();
+  });
+  await fireEvent.press(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`));
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-recovery-parked-installments-error")).toBeTruthy();
+  });
+  expect(screen.getByText("本机还有另一笔未完成的分期操作，请先完成那一笔。")).toBeTruthy();
+  expect(onRecovered).not.toHaveBeenCalled();
+  mockLanguage = "en";
+});
+
+test("分期移交：权限不足时取回给出权限提示", async () => {
+  const onRecovered = jest.fn();
+  const { service } = parkedService([parkedRepayment], async () => {
+    throw Object.assign(new Error("Installment permission was revoked."), { code: "authorization-declined" });
+  });
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen parkedInstallments={{ service, onRecovered }} service={center} />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`)).toBeTruthy();
+  });
+  await fireEvent.press(screen.getByTestId(`payment-recovery-parked-installment-recover-${parkedRepayment.id}`));
+  await waitFor(() => {
+    expect(screen.getByText(/do not have permission to recover/)).toBeTruthy();
+  });
+  expect(onRecovered).not.toHaveBeenCalled();
+});
+
+// ───────────────────────── 恢复中心「退货」分组 ─────────────────────────
+
+const unfinishedReturn: ReturnRecoveryCenterEntry = {
+  displayId: "abcd1234",
+  initiatorName: "Cashier One",
+  initiatedByCurrentCashier: false,
+  totalRefundCents: 1250,
+  status: "unknown",
+};
+
+function returnsService(entries: readonly ReturnRecoveryCenterEntry[]): UnfinishedReturnsListService {
+  return { list: jest.fn(async () => entries) };
+}
+
+test("恢复中心退货：列出本机未结退货（状态 / 发起人 / 金额），点「处理退货」深链到退货页，不含敏感材料", async () => {
+  mockLanguage = "zh";
+  const service = returnsService([unfinishedReturn]);
+  const onOpen = jest.fn();
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen service={center} unfinishedReturns={{ service, onOpen }} />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-recovery-unfinished-returns")).toBeTruthy();
+  });
+  const row = screen.getByTestId("payment-recovery-unfinished-return-abcd1234");
+  expect(within(row).getByText("退款结果未知，需要核实")).toBeTruthy();
+  expect(within(row).getByText("发起人：Cashier One · #abcd1234")).toBeTruthy();
+  expect(within(row).getByText("AU$12.50")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("payment-recovery-unfinished-return-open-abcd1234"));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  mockLanguage = "en";
+});
+
+test("恢复中心退货：处理中状态与本人发起的文案（英文）", async () => {
+  const service = returnsService([
+    { ...unfinishedReturn, status: "processing", initiatedByCurrentCashier: true },
+  ]);
+  const { service: center } = createService();
+  const screen = await render(
+    <PaymentRecoveryScreen service={center} unfinishedReturns={{ service, onOpen: jest.fn() }} />,
+  );
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-recovery-unfinished-returns")).toBeTruthy();
+  });
+  expect(screen.getByText("Refund in progress")).toBeTruthy();
+  expect(screen.getByText("Started by you · #abcd1234")).toBeTruthy();
+  expect(screen.getByText("Handle return")).toBeTruthy();
+});
+
+test("恢复中心退货：没有未结退货（或旧运行时不支持）时不显示分组；读取失败显示提示", async () => {
+  const { service: center } = createService();
+  const none = returnsService([]);
+  const empty = await render(
+    <PaymentRecoveryScreen service={center} unfinishedReturns={{ service: none, onOpen: jest.fn() }} />,
+  );
+  await waitFor(() => {
+    expect(none.list).toHaveBeenCalled();
+  });
+  expect(empty.queryByTestId("payment-recovery-unfinished-returns")).toBeNull();
+  await empty.unmount();
+
+  const legacy = await render(<PaymentRecoveryScreen service={center} />);
+  expect(legacy.queryByTestId("payment-recovery-unfinished-returns")).toBeNull();
+  await legacy.unmount();
+
+  const failing: UnfinishedReturnsListService = { list: jest.fn(async () => { throw new Error("RETURN_RECOVERY_STATE_INVALID"); }) };
+  const failed = await render(
+    <PaymentRecoveryScreen service={center} unfinishedReturns={{ service: failing, onOpen: jest.fn() }} />,
+  );
+  await waitFor(() => {
+    expect(failed.getByTestId("payment-recovery-unfinished-returns-error")).toBeTruthy();
+  });
 });

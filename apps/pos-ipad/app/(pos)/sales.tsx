@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
+import { reportAutoPark } from "@/core/logging/auto-park-log";
 import { businessStartupClock } from "@/core/performance/business-startup-clock";
 import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import {
@@ -20,6 +21,12 @@ import {
   otaVersionLabel,
   UNKNOWN_NATIVE_APP_VERSION,
 } from "@/core/runtime/native-app-version";
+import {
+  autoParkInterruptedRecovery,
+  autoParkReasonOf,
+  type AutoParkKind,
+  type AutoParkResult,
+} from "@/core/runtime/interrupted-recovery-auto-park";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
 import {
@@ -69,6 +76,7 @@ import {
   useRouteBleScan,
 } from "@/ui/scanner/scanner-route-bridge";
 import { BootstrapScreen } from "@/ui/screens/bootstrap-screen";
+import { useRecoveryCenterPendingCount } from "@/features/payment-recovery/use-recovery-center-pending-count";
 import { usePosNavigation } from "@/ui/shell/pos-navigation-context";
 import { PosStatusStrip } from "@/ui/shell/status-strip";
 import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
@@ -241,6 +249,11 @@ export default function SalesRoute() {
         setCameraScannerActive(false);
       };
     }, [presenter]),
+  );
+  // 恢复中心入口的未结数量角标（付款 + 分期 + 退货）；presenter 就绪（已通过启动恢复检查 / 自动暂存）后才读取。
+  const recoveryPendingCount = useRecoveryCenterPendingCount(
+    runtime.services?.recoveryCenterSummary,
+    presenter !== null,
   );
   const attendanceFactory = runtime.services
     ? resolveAttendanceAuditRuntimeFactory(runtime.services)
@@ -490,38 +503,76 @@ export default function SalesRoute() {
     // 两套支付账本都可能持有活动购物车或外部授权。普通支付先检查并拥有
     // 恢复优先权；只有确认其稳定后才读取分期账本，期间绝不短暂开放销售编辑。
     void (async () => {
+      let blocked = false;
       if (services.payments.status === "available") {
         try {
-          if (
-            await withinStartupCheckLimit(
-              services.payments.hasRecoveryRequired(),
-            )
-          ) {
-            if (!cancelled) replace("/payment" as Href);
-            return;
-          }
+          blocked = await withinStartupCheckLimit(
+            services.payments.hasRecoveryRequired(),
+          );
         } catch (error: unknown) {
           if (handleCurrentCashierRequired(error)) return;
           failBootstrap("payment-recovery", error);
           return;
         }
       }
-      try {
-        const installmentFactory =
-          resolveInstallmentsRuntimeFactory(services);
-        if (
-          installmentFactory &&
-          await withinStartupCheckLimit(
-            installmentFactory.hasRecoveryRequired(),
-          )
-        ) {
-          if (!cancelled) replace("/payment" as Href);
+      let blockedKind: AutoParkKind | null = blocked ? "payment" : null;
+      if (!blocked) {
+        try {
+          const installmentFactory =
+            resolveInstallmentsRuntimeFactory(services);
+          if (
+            installmentFactory &&
+            await withinStartupCheckLimit(
+              installmentFactory.hasRecoveryRequired(),
+            )
+          ) {
+            blockedKind = "installment";
+          }
+        } catch (error: unknown) {
+          if (handleCurrentCashierRequired(error)) return;
+          failBootstrap("installment-recovery", error);
           return;
         }
-      } catch (error: unknown) {
-        if (handleCurrentCashierRequired(error)) return;
-        failBootstrap("installment-recovery", error);
-        return;
+      }
+      if (blockedKind) {
+        // 中断遗留的未结付款 / 分期：先自动移交到恢复中心，再放行销售页（不弹任何阻断窗口）。
+        // 暂存失败、必须保持阻塞的类型（新建分期首付等）、付款页仍开着 / 支付进行中，一律回落旧行为：
+        // 送回付款页，并把原因写中心日志（category = recovery.auto-park）。
+        let result: AutoParkResult;
+        try {
+          result = await withinStartupCheckLimit(
+            autoParkInterruptedRecovery(
+              {
+                payments:
+                  services.payments.status === "available"
+                    ? services.payments
+                    : null,
+                installments: resolveInstallmentsRuntimeFactory(services),
+              },
+              blockedKind,
+            ),
+          );
+        } catch (error: unknown) {
+          if (handleCurrentCashierRequired(error)) return;
+          result = {
+            parked: false,
+            kind: blockedKind,
+            stage: "park",
+            reason: autoParkReasonOf(error),
+            parkedKinds: [],
+          };
+        }
+        if (cancelled) return;
+        reportAutoPark(
+          services.applicationLog
+            ? (draft) => services.applicationLog?.record(draft)
+            : undefined,
+          result,
+        );
+        if (!result.parked) {
+          replace("/payment" as Href);
+          return;
+        }
       }
       if (!cancelled) createSalesPresenter();
     })();
@@ -697,6 +748,7 @@ export default function SalesRoute() {
         }
         onOpenSyncHistory={() => push("/sync-history" as Href)}
         onOpenPaymentRecovery={() => push("/payment-recovery" as Href)}
+        recoveryPendingCount={recoveryPendingCount}
         // 订货助手按设备绑定分店授权、不看收银员权限（同 pos-destination-access），所以总是传。
         presenter={presenter}
         {...(activeCashier && canDownloadCatalog(activeCashier.permissions)
