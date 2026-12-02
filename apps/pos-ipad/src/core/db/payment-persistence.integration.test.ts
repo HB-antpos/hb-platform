@@ -4627,7 +4627,8 @@ test("真实 SQLite：Hbpos API attempt 先耐久再绑定，最终写失败整�
           expectedPrintJobId: completion.fulfilment.printJobId,
           expectedDrawerEventId: completion.fulfilment.drawerEventId,
           printerId: "api-return-printer",
-          receiptBytes: null,
+          // 现金退款也自动出退款小票：计划带 print job，须随物化一并回滚。
+          receiptBytes: new Uint8Array([0x1b, 0x40, 0x0a]),
           drawerReason: "cash-return",
         }),
       /UNIQUE constraint failed/,
@@ -7974,12 +7975,12 @@ function durableReturnCompletion(
     String(allocation.method));
   const hasCash = methods.includes("cash");
   const hasCard = methods.includes("card");
-  // 与 deriveReturnFulfilmentPolicy 同口径：含刷卡出退货小票，否则有退款券就出券面。
+  // 与 deriveReturnFulfilmentPolicy 同口径：含现金或刷卡出退款小票，纯退款券出券面。
   const hasVoucher = methods.includes("voucher");
   const receiptKind:
     | "none"
     | "refund-voucher"
-    | "refund-receipt" = hasCard
+    | "refund-receipt" = hasCard || hasCash
     ? "refund-receipt"
     : hasVoucher
       ? "refund-voucher"

@@ -59,9 +59,10 @@ test("离线现金先耐久 prepare，成功后一次事务完成退货记录、
 test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策略", async () => {
   const cases = [
     {
+      // 现金退款：自动打印退款小票并开钱箱。
       name: "现金",
       plan: planForMethods(["cash"]),
-      receiptKind: "none",
+      receiptKind: "refund-receipt",
       drawerRequired: true,
     },
     {
@@ -96,10 +97,10 @@ test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策
       drawerRequired: true,
     },
     {
-      // 与 WPF 对齐：现金+退款券的混合退款同样打印退款券并开钱箱。
+      // 现金+退款券：退款小票 + 追加退款券券面（同一 print job），并开钱箱。
       name: "现金加券",
       plan: planForMethods(["cash", "voucher"]),
-      receiptKind: "refund-voucher",
+      receiptKind: "refund-receipt",
       drawerRequired: true,
     },
   ] as const;
@@ -112,11 +113,8 @@ test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策
     assert.equal(outcome.status, "completed", item.name);
     const fulfilment = harness.ledger.completeInputs[0]!.fulfilment;
     assert.equal(fulfilment.receiptKind, item.receiptKind, item.name);
-    assert.equal(
-      fulfilment.printJobId !== null,
-      item.receiptKind !== "none",
-      item.name,
-    );
+    // 所有退款方式完成后都自动出票（现金 / 刷卡出退款小票，纯券出券面）。
+    assert.notEqual(fulfilment.printJobId, null, item.name);
     assert.equal(fulfilment.drawerRequired, item.drawerRequired, item.name);
     assert.equal(
       fulfilment.drawerEventId !== null,
@@ -338,10 +336,11 @@ test("最终事务已提交但响应丢失时读取同一 action，绝不生成�
   assert.equal(outcome.status, "completed");
   assert.equal(harness.ledger.completeInputs.length, 1);
   assert.equal(harness.cash.submitCalls.length, 1);
-  assert.equal(harness.ledger.completeInputs[0]?.fulfilment.printJobId, null);
+  // 现金退款同样自动打印退款小票（并开钱箱）。
+  assert.ok(harness.ledger.completeInputs[0]?.fulfilment.printJobId);
   assert.equal(
     harness.ledger.completeInputs[0]?.fulfilment.receiptKind,
-    "none",
+    "refund-receipt",
   );
   assert.equal(
     harness.ledger.completeInputs[0]?.fulfilment.drawerRequired,
