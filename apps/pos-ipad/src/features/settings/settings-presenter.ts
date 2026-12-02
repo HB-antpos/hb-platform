@@ -2563,6 +2563,8 @@ export class SettingsPresenter {
           normalizePrinterSettings({
             ...this.state.printer,
             peripheralId: null,
+            // 与组合层持久化一致：清除打印机同时关掉钱箱，草稿不能留下「有钱箱没打印机」。
+            drawerEnabled: false,
           }),
           this.state.device.storeCode,
         );
