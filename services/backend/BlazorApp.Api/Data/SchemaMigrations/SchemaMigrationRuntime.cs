@@ -344,6 +344,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken);
 
+    Task ApplyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken);
+
+    Task VerifyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2193,6 +2197,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         );
         // 新列、CHECK 与按平台拆开的唯一索引都通过后协调器才登记账本。
         await VerifyPosIpadOtaPlatformAsync(cancellationToken);
+    }
+
+    public async Task ApplyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AndroidNativeUpdatePolicyScopeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列、CHECK、目标表与索引签名都通过后协调器才登记账本。
+        await VerifyAndroidNativeUpdatePolicyScopeAsync(cancellationToken);
+    }
+
+    public async Task VerifyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AndroidNativeUpdatePolicyScopeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
     }
 
     public async Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken)

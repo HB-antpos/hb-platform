@@ -128,6 +128,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceOvertimeThresholdMigrationId = "20261120.002-attendance-overtime-threshold";
     internal const string AttendanceNoShowApprovalMigrationId = "20261125.001-attendance-no-show-approval";
     internal const string PosIpadOtaPlatformMigrationId = "20261130.001-pos-ipad-ota-platform";
+    internal const string AndroidNativeUpdatePolicyScopeMigrationId =
+        "20261202.001-android-native-update-policy-scope";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -554,6 +556,11 @@ internal sealed class SchemaMigrationCoordinator
             PosIpadOtaPlatformMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyPosIpadOtaPlatformAsync(cancellationToken)
+        ),
+        new(
+            AndroidNativeUpdatePolicyScopeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAndroidNativeUpdatePolicyScopeAsync(cancellationToken)
         ),
     ];
 

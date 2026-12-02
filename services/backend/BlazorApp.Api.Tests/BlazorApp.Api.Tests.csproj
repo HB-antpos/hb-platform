@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="StoreDiscountRateTests.cs" />
     <Compile Include="PosIpadOtaAssignmentTests.cs" />
+    <Compile Include="AndroidNativeUpdatePolicyScopeTests.cs" />
     <Compile Include="BrowserExtensionPosDeviceTests.cs" />
     <Compile Include="NewStaffProfileRulesTests.cs" />
     <Compile Include="PosReceiptTests.cs" />

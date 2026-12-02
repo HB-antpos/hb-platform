@@ -162,6 +162,64 @@ export function androidTabletApkRequirementUrl(
   return `${origin}/api/app-updates/pos-ipad-android`;
 }
 
+/**
+ * 后台按门店 / 设备灰度强制安装时，用来分流的设备身份（均已就绪的值）。
+ * 硬件识别码只以 SHA-256 出现：判定接口是匿名 GET，查询串会进访问日志，
+ * 而硬件识别码配合门店码与设备码可换出设备授权码，原文绝不能进 URL。
+ */
+export type AndroidApkRequirementIdentity = Readonly<{
+  storeCode: string | null;
+  deviceCode: string | null;
+  hardwareIdSha256: string | null;
+}>;
+
+const UNREGISTERED_IDENTITY_VALUES: ReadonlySet<string> = new Set(["", "unregistered"]);
+
+function usableIdentityValue(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && !UNREGISTERED_IDENTITY_VALUES.has(trimmed.toLowerCase())
+    ? trimmed
+    : null;
+}
+
+/**
+ * 硬件识别码的 SHA-256：对 trim 并转小写后的原文取 UTF-8，输出小写 hex。
+ * 必须与后端 AndroidNativeUpdatePolicyServiceBase.HardwareIdSha256 同一口径。
+ * digest 由调用方注入（运行时用 expo-crypto），保持本文件无原生依赖、可直接单测。
+ */
+export async function androidApkHardwareIdSha256(
+  hardwareId: string | null | undefined,
+  digest: (material: string) => Promise<string>,
+): Promise<string | null> {
+  const normalized = usableIdentityValue(hardwareId)?.toLowerCase();
+  if (!normalized) return null;
+  return (await digest(normalized)).toLowerCase();
+}
+
+/**
+ * 某台设备的判定请求地址：始终带 build；有身份时再带上灰度分流用的字段。
+ * - 门店编号有就带；
+ * - 设备编号与硬件识别码哈希必须成对出现，缺任何一个就都不带（后端也只在成对时才做设备匹配）；
+ * - 未注册（空值 / "unregistered"）视同没有。
+ * 没有身份的设备只会命中全量策略，灰度范围内的设备才会被强制，不会误伤。
+ */
+export function androidTabletApkRequirementRequestUrl(
+  requirementUrl: string,
+  installedVersionCode: number,
+  identity?: AndroidApkRequirementIdentity | null,
+): string {
+  const query = [`build=${encodeURIComponent(String(installedVersionCode))}`];
+  const storeCode = usableIdentityValue(identity?.storeCode);
+  if (storeCode) query.push(`storeCode=${encodeURIComponent(storeCode)}`);
+  const deviceCode = usableIdentityValue(identity?.deviceCode);
+  const hardwareIdSha256 = usableIdentityValue(identity?.hardwareIdSha256);
+  if (deviceCode && hardwareIdSha256) {
+    query.push(`deviceCode=${encodeURIComponent(deviceCode)}`);
+    query.push(`hardwareIdSha256=${encodeURIComponent(hardwareIdSha256)}`);
+  }
+  return `${requirementUrl}?${query.join("&")}`;
+}
+
 const IDLE: AndroidApkUpdateState = Object.freeze({ state: "idle" });
 const NOT_ENFORCED: AndroidApkEnforcement = Object.freeze({ state: "none" });
 const ENFORCEMENT_PENDING: AndroidApkEnforcement = Object.freeze({

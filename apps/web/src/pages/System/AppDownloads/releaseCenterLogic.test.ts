@@ -189,6 +189,7 @@ assert.deepEqual(nativeOptional.attentions, [], '目标已是最新登记时无�
 // ---- Mobile 安卓原生 ----
 const android = summarizeMobileAndroidNativeLane({
   enabled: true, minimumSupportedBuildNumber: 60, releaseMessage: null, policyVersion: 6,
+  targetScope: 'all', targetStoreGuids: [], targetDeviceRegistrationIds: [], targetDevices: [],
   updatedAt: '2026-10-03T21:40:00Z', updatedBy: 'admin',
   latestBuild: { easBuildId: 'e', appVersion: '1.0.10', appBuildVersion: 63, completedAt: null },
 })
@@ -201,6 +202,7 @@ assert.equal(android.mode, 'minimum')
 const androidPad = summarizeMobileAndroidNativeLane(
   {
     enabled: true, minimumSupportedBuildNumber: 11, releaseMessage: null, policyVersion: 2,
+    targetScope: 'all', targetStoreGuids: [], targetDeviceRegistrationIds: [], targetDevices: [],
     updatedAt: '2026-12-02T01:00:00Z', updatedBy: 'admin',
     latestBuild: { easBuildId: 'p', appVersion: '0.2.0', appBuildVersion: 12, completedAt: null },
   },
@@ -209,6 +211,31 @@ const androidPad = summarizeMobileAndroidNativeLane(
 assert.equal(androidPad.key, 'android-pad-android-native')
 assert.equal(androidPad.target, '0.2.0 (12)')
 assert.equal(androidPad.minimum, 'build 11')
+assert.deepEqual(android.scope, { kind: 'all', count: 0 }, '全量策略概览显示全部')
+
+// 灰度中的安卓 Pad POS：概览不能显示成「全部」，要带上范围与数量。
+const padLatest = { easBuildId: 'p', appVersion: '0.2.0', appBuildVersion: 12, completedAt: null }
+const padBase = {
+  enabled: true, minimumSupportedBuildNumber: 11, releaseMessage: null, policyVersion: 3,
+  updatedAt: null, updatedBy: null, latestBuild: padLatest, targetDevices: [],
+}
+assert.deepEqual(
+  summarizeMobileAndroidNativeLane(
+    { ...padBase, targetScope: 'stores', targetStoreGuids: ['a', 'b'], targetDeviceRegistrationIds: [] },
+    'android-pad-android-native',
+  ).scope,
+  { kind: 'stores', count: 2 },
+  '按分店灰度显示分店数',
+)
+assert.deepEqual(
+  summarizeMobileAndroidNativeLane(
+    { ...padBase, targetScope: 'devices', targetStoreGuids: [], targetDeviceRegistrationIds: [5, 9, 12] },
+    'android-pad-android-native',
+  ).scope,
+  { kind: 'devices', count: 3 },
+  '按设备灰度显示设备数',
+)
+
 assert.deepEqual(buildDecisionLadder(androidPad), [
   { kind: 'force', bound: 'build 11', variant: 'below-minimum' },
   { kind: 'unaffected', bound: 'build 11' },

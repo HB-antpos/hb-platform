@@ -37,7 +37,23 @@
           "releaseMessageTooLong": "The release message cannot exceed 1000 characters",
           "confirmTitle": "Enable the required Android Pad POS update?",
           "blockWarning": "Android Pad POS tablets with a build lower than {{build}} download the new package in the background and show a required-install card once the current sale is finished. Cashiers can postpone it at most 3 times, 30 minutes each.",
-          "disableConfirmDescription": "After disabling, Android Pad POS tablets are no longer required to install the new package. This save also clears the minimum supported build and release message."
+          "disableConfirmDescription": "After disabling, Android Pad POS tablets are no longer required to install the new package. This save also clears the minimum supported build and release message.",
+          "scopeHelp": "Staged rollout: with \"Selected stores / Selected devices\", only tablets in scope are forced to install. Scope is decided by the store / device identity the tablet reports; older tablets that do not report it yet and unregistered devices are outside a selected scope and are not forced.",
+          "targetDevices": "Selected Devices",
+          "selectDevices": "Search and select Android Pad POS devices (device number / remarks, multiple)",
+          "deviceLoadMore": "Load more ({{loaded}} / {{total}})",
+          "deviceSearchEmpty": "No matching enabled Android tablets",
+          "deviceLoadFailed": "Failed to load devices",
+          "scopeStoresCount": "{{count}} selected store(s)",
+          "scopeDevicesCount": "{{count}} selected device(s)",
+          "scopedBlockWarning": "Android Pad POS tablets in scope with a build below {{build}} download the new package in the background and, once the current sale is finished, show a mandatory install card; cashiers can postpone up to 3 times, 30 minutes each. Tablets outside the scope are not affected.",
+          "targetStoresRequired": "Select at least one store when rolling out by store",
+          "targetDevicesRequired": "Select at least one device when rolling out by device",
+          "targetScopeInvalid": "Invalid rollout scope. Refresh the page and try again",
+          "targetScopeNotSupported": "This policy does not support rolling out by store or device",
+          "targetStoresInvalid": "Every target store must be active. Refresh the store list and select again",
+          "targetDevicesInvalid": "Every target device must be an enabled Android tablet. Please select again",
+          "targetDeviceDbUnavailable": "The device database is temporarily unavailable, so rollout by device is not possible. Try again later"
         }
       }
     }

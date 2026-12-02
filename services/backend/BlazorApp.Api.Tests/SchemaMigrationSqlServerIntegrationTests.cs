@@ -3406,6 +3406,91 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 安卓原生策略作用域_可重复执行_存量行默认all_目标二选一约束生效且签名门禁识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+
+        // 前置表（20261005.002）不存在时：迁移与门禁都报错，不会建出悬空的目标表。
+        var noPolicyTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql));
+        Assert.Equal(51894, noPolicyTable.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, MobileAndroidNativeUpdatePolicySchema.ApplySql);
+        // 先有一行存量策略：加列后它必须是 all，行为不变。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            INSERT dbo.MobileAndroidNativeUpdatePolicy
+                (Id, PolicyKey, Enabled, MinimumSupportedBuildNumber, PolicyVersion, CreatedAt)
+            VALUES (NEWID(), N'pos-ipad-android', 1, 11, 1, SYSUTCDATETIME());
+            """);
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51894, missing.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql);
+        // 重复执行是空操作，且不丢存量行。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            IF (SELECT COUNT(*) FROM dbo.MobileAndroidNativeUpdatePolicy
+                WHERE PolicyKey = N'pos-ipad-android' AND TargetScope = N'all' AND MinimumSupportedBuildNumber = 11) <> 1
+                THROW 51898, 'Existing android policy row was lost or not defaulted to all.', 1;
+            """);
+
+        // 作用域只允许 all / stores / devices。
+        var badScope = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, """
+                UPDATE dbo.MobileAndroidNativeUpdatePolicy SET TargetScope = N'everyone';
+                """));
+        Assert.Equal(547, badScope.Number);
+
+        // 目标行：门店与设备二选一，缺一或两者都有都被 CHECK 拒绝。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            DECLARE @p uniqueidentifier = (SELECT TOP 1 Id FROM dbo.MobileAndroidNativeUpdatePolicy);
+            INSERT dbo.MobileAndroidNativeUpdatePolicyTarget (Id, PolicyId, TargetType, StoreGuid, CreatedAt)
+                VALUES (NEWID(), @p, N'store', N'3c3f9d3a-0000-4000-8000-000000000001', SYSUTCDATETIME());
+            INSERT dbo.MobileAndroidNativeUpdatePolicyTarget (Id, PolicyId, TargetType, DeviceRegistrationId, CreatedAt)
+                VALUES (NEWID(), @p, N'device', 42, SYSUTCDATETIME());
+            """);
+        // 每个元组列顺序：Id, PolicyId, TargetType, StoreGuid, DeviceRegistrationId, CreatedAt。
+        foreach (var invalid in new[]
+        {
+            "(NEWID(), @p, N'store', NULL, NULL, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'device', NULL, NULL, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'store', N'g', 7, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'other', N'g', NULL, SYSUTCDATETIME())",
+        })
+        {
+            var rejected = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(databases.MainConnectionString, $"""
+                    DECLARE @p uniqueidentifier = (SELECT TOP 1 Id FROM dbo.MobileAndroidNativeUpdatePolicy);
+                    INSERT dbo.MobileAndroidNativeUpdatePolicyTarget
+                        (Id, PolicyId, TargetType, StoreGuid, DeviceRegistrationId, CreatedAt)
+                    VALUES {invalid};
+                    """));
+            Assert.Equal(547, rejected.Number);
+        }
+
+        // 签名漂移：目标表列长度 → 51896；目标表 CHECK / PolicyId 过滤索引缺失 → 51897。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget DROP CONSTRAINT CK_MobileAndroidNativeUpdatePolicyTarget_Target;
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget ALTER COLUMN StoreGuid nvarchar(50) NULL;
+            """);
+        var targetColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51896, targetColumn.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget ALTER COLUMN StoreGuid nvarchar(100) NULL;
+            DROP INDEX [IX_MobileAndroidNativeUpdatePolicyTarget_PolicyId] ON dbo.MobileAndroidNativeUpdatePolicyTarget;
+            """);
+        var constraintOrIndex = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51897, constraintOrIndex.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 供应商分类三表_可重复执行且签名门禁识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

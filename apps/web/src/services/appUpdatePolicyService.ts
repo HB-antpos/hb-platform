@@ -1,5 +1,6 @@
 import type { ApiResponse } from '../types/api'
 import type {
+  AndroidNativeTargetDevice,
   AppUpdateApp,
   AppUpdateTargetScope,
   AppUpdateTargetStoreOption,
@@ -163,10 +164,35 @@ export function normalizeMobileAndroidNativeUpdatePolicy(
     enabled: boolean(raw, 'enabled'),
     minimumSupportedBuildNumber: nullableInt32(raw, 'minimumSupportedBuildNumber'),
     releaseMessage: nullableText(raw, 'releaseMessage'),
+    // 旧后端不返回作用域字段：按 all 处理（与后端缺省一致）；未知值同样按 all，不臆造灰度范围。
+    targetScope: raw.targetScope === 'stores' || raw.targetScope === 'devices'
+      ? raw.targetScope
+      : 'all',
+    targetStoreGuids: stringArray(raw, 'targetStoreGuids'),
+    targetDeviceRegistrationIds: Array.isArray(raw.targetDeviceRegistrationIds)
+      ? (raw.targetDeviceRegistrationIds as unknown[]).filter(
+          (value): value is number => Number.isInteger(value) && Number(value) > 0,
+        )
+      : [],
+    targetDevices: Array.isArray(raw.targetDevices)
+      ? (raw.targetDevices as unknown[]).map(normalizeAndroidNativeTargetDevice).filter(
+          (device) => device.deviceRegistrationId > 0,
+        )
+      : [],
     policyVersion: number(raw, 'policyVersion'),
     updatedAt: nullableText(raw, 'updatedAt'),
     updatedBy: nullableText(raw, 'updatedBy'),
     latestBuild: normalizeMobileAndroidLatestBuild(raw.latestBuild),
+  }
+}
+
+function normalizeAndroidNativeTargetDevice(value: unknown): AndroidNativeTargetDevice {
+  const raw = asRecord(value)
+  return {
+    deviceRegistrationId: number(raw, 'deviceRegistrationId'),
+    systemDeviceNumber: text(raw, 'systemDeviceNumber'),
+    storeCode: nullableText(raw, 'storeCode'),
+    remarks: nullableText(raw, 'remarks'),
   }
 }
 

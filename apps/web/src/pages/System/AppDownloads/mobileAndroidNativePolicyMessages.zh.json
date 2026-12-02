@@ -37,7 +37,23 @@
           "releaseMessageTooLong": "更新说明不能超过 1000 个字符",
           "confirmTitle": "确认启用安卓 Pad POS 强制更新？",
           "blockWarning": "构建号低于 {{build}} 的安卓 Pad POS 会在后台下载新安装包，当前交易收完后弹出必须安装的卡片；收银员最多可推迟 3 次、每次 30 分钟。",
-          "disableConfirmDescription": "停用后安卓 Pad POS 不再被要求强制安装新包，本次保存会同时清空最低支持构建号和更新说明。"
+          "disableConfirmDescription": "停用后安卓 Pad POS 不再被要求强制安装新包，本次保存会同时清空最低支持构建号和更新说明。",
+          "scopeHelp": "灰度强制：选「指定分店 / 指定设备」时，只有范围内的平板会被强制安装。范围按平板上报的门店 / 设备身份判断，尚未升级到支持上报的旧版平板和未注册设备不在指定范围内，不会被强制。",
+          "targetDevices": "指定设备",
+          "selectDevices": "搜索并选择安卓 Pad POS 设备（设备编号 / 备注，可多选）",
+          "deviceLoadMore": "加载更多（{{loaded}} / {{total}}）",
+          "deviceSearchEmpty": "没有匹配的已启用安卓平板",
+          "deviceLoadFailed": "设备列表加载失败",
+          "scopeStoresCount": "指定 {{count}} 个分店",
+          "scopeDevicesCount": "指定 {{count}} 台设备",
+          "scopedBlockWarning": "范围内构建号低于 {{build}} 的安卓 Pad POS 会在后台下载新安装包，当前交易收完后弹出必须安装的卡片；收银员最多可推迟 3 次、每次 30 分钟。范围外的平板不受影响。",
+          "targetStoresRequired": "按分店投放时至少选择一个分店",
+          "targetDevicesRequired": "按设备投放时至少选择一台设备",
+          "targetScopeInvalid": "投放范围无效，请刷新页面后重试",
+          "targetScopeNotSupported": "该策略不支持按分店或设备投放",
+          "targetStoresInvalid": "目标分店必须全部处于启用状态，请刷新分店列表后重新选择",
+          "targetDevicesInvalid": "目标设备必须全部是已启用的安卓平板，请重新选择",
+          "targetDeviceDbUnavailable": "设备库暂时不可用，无法按设备投放，请稍后重试"
         }
       }
     }

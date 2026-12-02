@@ -22,10 +22,12 @@ import { useTranslation } from 'react-i18next'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { appUpdatePolicyService } from '../../../services/appUpdatePolicyService'
 import type {
+  AndroidNativeTargetDevice,
   MobileAndroidNativeUpdatePolicy,
   MobileAndroidNativeUpdatePolicyRequest,
 } from '../../../types/appUpdatePolicy'
 
+import AndroidNativeTargetFields from './AndroidNativeTargetFields'
 import { isAppUpdatePolicyVersionConflict } from './appUpdatePolicyLogic'
 import {
   executeLatestRequestLane,
@@ -70,6 +72,9 @@ interface LoadStatus {
   failed: boolean
 }
 
+// 稳定引用：策略未加载时的空设备列表，避免子组件的 useEffect 每次渲染都被触发。
+const NO_DEVICES: readonly AndroidNativeTargetDevice[] = []
+
 const INITIAL_LOAD_STATUS: LoadStatus = {
   loading: false,
   loaded: false,
@@ -104,10 +109,13 @@ export default function MobileAndroidNativePolicyTab({
   const requestLaneRef = useRef(new LatestRequestLane())
   const enabled = Form.useWatch('enabled', form) ?? false
   const minimumSupportedBuildNumber = Form.useWatch('minimumSupportedBuildNumber', form) ?? null
+  const targetScope = Form.useWatch('targetScope', form) ?? 'all'
   const latestBuild = policy?.latestBuild ?? null
   const api = POLICY_API[app]
   // 文案按终端取各自命名空间（键名相同），平板版写「安卓 Pad POS」。
   const copyPrefix = androidNativePolicyMessagePrefix(app)
+  // 只有安卓 Pad POS 支持按门店 / 设备灰度强制安装；Mobile 安卓恒为全量，不渲染也不提交范围字段。
+  const supportsTargeting = app === 'pos-ipad-android'
 
   const loadPolicy = useCallback(async () => {
     setStatus((current) => ({ ...current, loading: true, failed: false }))
@@ -148,7 +156,7 @@ export default function MobileAndroidNativePolicyTab({
     setSaving(true)
     try {
       const result = await savePolicyWithConflictReload(
-        () => api.save(buildMobileAndroidNativePolicyRequest(value, policy.policyVersion)),
+        () => api.save(buildMobileAndroidNativePolicyRequest(value, policy.policyVersion, supportsTargeting)),
         loadPolicy,
         isAppUpdatePolicyVersionConflict,
       )
@@ -177,12 +185,29 @@ export default function MobileAndroidNativePolicyTab({
     }
   }
 
+  // 「全部 / N 个分店 / N 台设备」：策略摘要与二次确认共用。
+  function formatTargetScope(target: {
+    targetScope: string
+    storeCount: number
+    deviceCount: number
+  }) {
+    if (target.targetScope === 'stores') {
+      return t(`${copyPrefix}.scopeStoresCount`, { count: target.storeCount })
+    }
+    if (target.targetScope === 'devices') {
+      return t(`${copyPrefix}.scopeDevicesCount`, { count: target.deviceCount })
+    }
+    return t('system.appDownloads.updatePolicy.targetAll')
+  }
+
   function confirmSave(value: MobileAndroidNativePolicyFormValue) {
     if (!policy) {
       message.error(t(`${copyPrefix}.loadFailed`))
       return
     }
-    const confirmation = buildMobileAndroidNativePolicyConfirmation(value, latestBuild)
+    const confirmation = buildMobileAndroidNativePolicyConfirmation(value, latestBuild, supportsTargeting)
+    // 灰度范围内才强制：警告文案改成「范围内」，避免管理员误以为所有平板都会被拦。
+    const scoped = confirmation.target !== undefined && confirmation.target.targetScope !== 'all'
     Modal.confirm({
       title: confirmation.enabled
         ? t(`${copyPrefix}.confirmTitle`)
@@ -192,7 +217,7 @@ export default function MobileAndroidNativePolicyTab({
           <Alert
             type="warning"
             showIcon
-            message={t(`${copyPrefix}.blockWarning`, {
+            message={t(`${copyPrefix}.${scoped ? 'scopedBlockWarning' : 'blockWarning'}`, {
               build: confirmation.minimumSupportedBuildNumber,
             })}
           />
@@ -203,6 +228,11 @@ export default function MobileAndroidNativePolicyTab({
             <Descriptions.Item label={t(`${copyPrefix}.minimumBuild`)}>
               {confirmation.minimumSupportedBuildNumber ?? '--'}
             </Descriptions.Item>
+            {confirmation.target ? (
+              <Descriptions.Item label={t('system.appDownloads.updatePolicy.targetScope')}>
+                {formatTargetScope(confirmation.target)}
+              </Descriptions.Item>
+            ) : null}
             <Descriptions.Item label={t('system.appDownloads.updatePolicy.releaseMessage')}>
               <Typography.Text style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
                 {confirmation.releaseMessage || '--'}
@@ -292,6 +322,17 @@ export default function MobileAndroidNativePolicyTab({
           <Descriptions.Item label={t(`${copyPrefix}.minimumBuild`)}>
             {policy?.enabled ? policy.minimumSupportedBuildNumber ?? '--' : '--'}
           </Descriptions.Item>
+          {supportsTargeting ? (
+            <Descriptions.Item label={t('system.appDownloads.updatePolicy.targetScope')}>
+              {policy?.enabled
+                ? formatTargetScope({
+                    targetScope: policy.targetScope,
+                    storeCount: policy.targetStoreGuids.length,
+                    deviceCount: policy.targetDeviceRegistrationIds.length,
+                  })
+                : '--'}
+            </Descriptions.Item>
+          ) : null}
           <Descriptions.Item label={t('system.appDownloads.updatePolicy.updatedAt')}>
             {formatAppDownloadLocalDateTime(policy?.updatedAt)}
           </Descriptions.Item>
@@ -361,6 +402,15 @@ export default function MobileAndroidNativePolicyTab({
                 />
               </Form.Item>
             </Col>
+            {supportsTargeting ? (
+              <AndroidNativeTargetFields
+                form={form}
+                canManage={canManage}
+                enabled={enabled}
+                savedDevices={policy?.targetDevices ?? NO_DEVICES}
+                copyPrefix={copyPrefix}
+              />
+            ) : null}
             <Col span={24}>
               <Form.Item
                 name="releaseMessage"
@@ -381,7 +431,7 @@ export default function MobileAndroidNativePolicyTab({
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message={t(`${copyPrefix}.blockWarning`, {
+              message={t(`${copyPrefix}.${supportsTargeting && targetScope !== 'all' ? 'scopedBlockWarning' : 'blockWarning'}`, {
                 build: minimumSupportedBuildNumber,
               })}
             />

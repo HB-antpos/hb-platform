@@ -540,6 +540,11 @@ async function run() {
       enabled: true,
       minimumSupportedBuildNumber: 60,
       releaseMessage: '请安装新版',
+      // 后端没有返回作用域字段（旧后端 / Mobile）：按全量处理，不臆造灰度范围。
+      targetScope: 'all',
+      targetStoreGuids: [],
+      targetDeviceRegistrationIds: [],
+      targetDevices: [],
       policyVersion: 3,
       updatedAt: '2026-10-05T01:00:00Z',
       updatedBy: 'admin',
@@ -631,6 +636,52 @@ async function run() {
     '安卓 Pad POS 原生策略 PUT 必须只携带契约约定的四个字段',
   )
   assertEqual(savedPadPolicy.policyVersion, 4, '安卓 Pad POS PUT 返回的策略版本必须回填')
+
+  // 灰度范围：作用域、目标门店、目标设备及其可读信息按契约规范化，脏数据被过滤，未知作用域按全量。
+  const scopedService = createAppUpdatePolicyService({
+    ...transport,
+    async get() {
+      return {
+        success: true,
+        data: {
+          enabled: true,
+          minimumSupportedBuildNumber: 12,
+          targetScope: 'devices',
+          targetStoreGuids: ['s-1', 7, null],
+          targetDeviceRegistrationIds: [5, 0, -2, 1.5, 'x', 9],
+          targetDevices: [
+            { deviceRegistrationId: 5, systemDeviceNumber: 'POS_1028_0539', storeCode: ' BRI ', remarks: '' },
+            { deviceRegistrationId: 0, systemDeviceNumber: 'bad' },
+            { deviceRegistrationId: 9, systemDeviceNumber: 'POS_1028_0047', storeCode: null, remarks: '测试机' },
+          ],
+          policyVersion: 6,
+        },
+      }
+    },
+  })
+  const scopedPolicy = await scopedService.getPosIpadAndroidNativePolicy()
+  assertEqual(scopedPolicy.targetScope, 'devices', '按设备灰度的作用域必须保留')
+  assertDeepEqual(scopedPolicy.targetStoreGuids, ['s-1'], '目标门店只保留字符串')
+  assertDeepEqual(scopedPolicy.targetDeviceRegistrationIds, [5, 9], '目标设备只保留正整数')
+  assertDeepEqual(
+    scopedPolicy.targetDevices,
+    [
+      { deviceRegistrationId: 5, systemDeviceNumber: 'POS_1028_0539', storeCode: 'BRI', remarks: null },
+      { deviceRegistrationId: 9, systemDeviceNumber: 'POS_1028_0047', storeCode: null, remarks: '测试机' },
+    ],
+    '已选设备的可读信息：去空白、空备注为 null、丢弃无效注册 ID',
+  )
+  const unknownScopeService = createAppUpdatePolicyService({
+    ...transport,
+    async get() {
+      return { success: true, data: { enabled: true, targetScope: 'everyone' } }
+    },
+  })
+  assertEqual(
+    (await unknownScopeService.getPosIpadAndroidNativePolicy()).targetScope,
+    'all',
+    '未知作用域按全量处理',
+  )
 
   // ---- iPad OTA 覆盖层 ----
   const assignments = await service.getPosIpadOtaAssignments('ios', controller.signal)
