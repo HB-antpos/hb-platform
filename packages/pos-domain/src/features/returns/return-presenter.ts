@@ -267,6 +267,10 @@ export class ReturnPresenter {
                 ? "failed"
                 : "selecting",
           errorCode: code,
+          // 本会话内确认退款失败会直接冻结为 Unknown：必须同步结案入口，
+          // 否则页面整页锁定却没有任何出口（只能杀进程后靠恢复重建才出现）。
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -285,6 +289,8 @@ export class ReturnPresenter {
         this.patch({
           phase: workflowStatus === "unknown" ? "unknown" : "failed",
           errorCode: returnErrorCode(error, "RETURN_RECOVERY_FAILED"),
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -319,6 +325,8 @@ export class ReturnPresenter {
         this.patch({
           phase: workflowStatus === "unknown" ? "unknown" : "failed",
           errorCode: returnErrorCode(error, "RETURN_RECOVERY_FAILED"),
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -460,6 +468,16 @@ export class ReturnPresenter {
     this.publicIdBySelectionKey.clear();
     this.selectionKeyByPublicId.clear();
     this.nextPublicLineId = 1;
+  }
+
+  /** 工作流处于 Unknown 且该端接了主管结案端口时，才展示结案入口。 */
+  private supervisorResolutionOffered(
+    workflowStatus: ReturnWorkflowSnapshot["status"],
+  ): boolean {
+    return (
+      workflowStatus === "unknown" &&
+      this.workflow.supportsSupervisorResolution()
+    );
   }
 
   private fail(code: ReturnErrorCode): false {
