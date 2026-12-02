@@ -97,6 +97,8 @@ test("公开服务提供管理、统一支付与恢复工厂，在线列表不�
     "hasRecoveryRequired",
     // 销售页入口自动暂存：只返回 { parked, kind, reason }，不暴露存储、身份或 action 内容。
     "autoParkInterrupted",
+    // 分期支付完成页「打印小票」：只收分期单号、只返回成功 / 抛稳定错误码，打印机与票据字节仍在组合根内。
+    "reprintInstallmentReceipt",
     // 恢复中心「分期」分组：只暴露 list / recover，不暴露存储或身份。
     "parkedRecovery",
   ]);
@@ -2754,6 +2756,81 @@ test("分期重打缺权限或 cashier lease 失效时 fail closed", async () =>
   assert.equal(presenter.capabilities.reprint, false);
   await presenter.reprintSelected();
   assert.deepEqual(presenter.getState().reprint, { kind: "unavailable" });
+});
+
+test("分期支付完成页打印：走分期自己的补打（同一 lease、Installments.Reprint 权限），不经过按订单补打", async () => {
+  const calls: { guid: string; permission: string; cashier: string }[] = [];
+  const receiptReprint: InstallmentReceiptReprintRuntimePort = {
+    canReprint: () => true,
+    async execute(installmentGuid, authorization, assertActive) {
+      assertActive();
+      calls.push({
+        guid: installmentGuid,
+        permission: authorization.permissionCode,
+        cashier: String(authorization.requestingCashierId),
+      });
+      return { state: "Printed", errorCode: null };
+    },
+  };
+  const harness = createHarness({ receiptReprint });
+  assert.equal(typeof harness.runtime.reprintInstallmentReceipt, "function");
+
+  await harness.runtime.reprintInstallmentReceipt?.("installment-1");
+
+  assert.deepEqual(calls, [
+    {
+      guid: "installment-1",
+      permission: INSTALLMENTS_REPRINT_PERMISSION,
+      cashier: "CASHIER-1",
+    },
+  ]);
+});
+
+test("分期支付完成页打印：打印失败抛稳定错误码；缺权限 / lease 失效 / 无补打能力时不调用 fulfilment", async () => {
+  // 打印机报失败：错误码来自 fulfilment 结果。
+  const failed = createHarness({
+    receiptReprint: {
+      canReprint: () => true,
+      async execute() {
+        return { state: "Failed", errorCode: "PRINTER_OFFLINE" };
+      },
+    },
+  });
+  await assert.rejects(
+    () => failed.runtime.reprintInstallmentReceipt!("installment-1"),
+    (error: unknown) => (error as { code?: string }).code === "PRINTER_OFFLINE",
+  );
+
+  const guarded: InstallmentReceiptReprintRuntimePort = {
+    canReprint: () => true,
+    async execute() {
+      throw new Error("不应调用 fulfilment");
+    },
+  };
+  // 缺 Installments.Reprint 权限。
+  const missingPermission = createHarness({
+    permissions: ALL_PERMISSIONS.filter(
+      (permission) => permission !== INSTALLMENTS_REPRINT_PERMISSION,
+    ),
+    receiptReprint: guarded,
+  });
+  await assert.rejects(() =>
+    missingPermission.runtime.reprintInstallmentReceipt!("installment-1"),
+  );
+
+  // 收银员会话失效。
+  const expired = createHarness({ receiptReprint: guarded });
+  expired.currentCashier.clear();
+  await assert.rejects(() =>
+    expired.runtime.reprintInstallmentReceipt!("installment-1"),
+  );
+
+  // 组合根没有接线补打能力：稳定错误码，页面显示打印失败而不是崩溃。
+  const unavailable = createHarness();
+  await assert.rejects(
+    () => unavailable.runtime.reprintInstallmentReceipt!("installment-1"),
+    (error: unknown) => (error as { code?: string }).code === "REPRINT_UNAVAILABLE",
+  );
 });
 
 test("统一支付确认前掉线且无耐久 action 时保留可重试状态", async () => {

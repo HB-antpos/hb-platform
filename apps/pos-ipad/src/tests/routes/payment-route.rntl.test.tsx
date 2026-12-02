@@ -248,6 +248,53 @@ test.each([
   await screen.unmount();
 });
 
+// 分期支付完成页：成功页上的「订单号」是分期单号，按订单补打必然查不到订单 → 打印失败。
+// 分期入口必须走分期自己的补打（2026-12-02 POS_1042_0047 分期续付「小票打印失败」）。
+test("分期支付成功页打印走分期补打，不走按订单补打；失败映射为 failed", async () => {
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  };
+  const reprintInstallmentReceipt = jest.fn<(guid: string) => Promise<void>>();
+  reprintInstallmentReceipt.mockResolvedValue(undefined);
+  mockRuntime.services.installments.reprintInstallmentReceipt = reprintInstallmentReceipt;
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+
+  expect(typeof mockPaymentScreenProps.onPrintReceipt).toBe("function");
+  await expect(
+    mockPaymentScreenProps.onPrintReceipt("dbcbda80-82dc-4b87-852e-1ceff0aec7fe"),
+  ).resolves.toBe("completed");
+  expect(reprintInstallmentReceipt).toHaveBeenCalledWith(
+    "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  );
+  expect(mockReprintCurrentReceipt).not.toHaveBeenCalled();
+
+  reprintInstallmentReceipt.mockRejectedValueOnce(
+    Object.assign(new Error("offline"), { code: "PRINTER_OFFLINE" }),
+  );
+  await expect(
+    mockPaymentScreenProps.onPrintReceipt("dbcbda80-82dc-4b87-852e-1ceff0aec7fe"),
+  ).resolves.toBe("failed");
+  await screen.unmount();
+});
+
+test("分期入口但运行时没有分期补打能力时，成功页保持打印禁用（不退回按订单补打）", async () => {
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  };
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  expect(mockPaymentScreenProps.onPrintReceipt).toBeUndefined();
+  expect(mockReprintCurrentReceipt).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
 test("运行时缺少当前订单重打回调时成功页保持打印禁用", async () => {
   delete mockRuntime.services.fulfilment.reprintCurrentReceipt;
   const screen = await render(<PaymentRoute />);

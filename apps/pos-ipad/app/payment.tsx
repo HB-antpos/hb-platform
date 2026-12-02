@@ -146,16 +146,33 @@ export default function PaymentRoute() {
     },
     [],
   );
+  // 分期支付（新建 / 续付 / 恢复的分期账本）：成功页上的「订单号」是分期单号，不能走按订单补打，
+  // 改走分期自己的补打；否则按订单查不到 → 小票打印必然失败（2026-12-02 POS_1042_0047 分期续付）。
+  const installmentEntry =
+    binding?.entry !== undefined && isInstallmentPaymentEntry(binding.entry);
   const printCurrentReceipt = useMemo<
     ((orderGuid: string) => Promise<PaymentReceiptPrintOutcome>) | undefined
   >(() => {
     const services = runtime.services;
-    if (!services?.fulfilment.reprintCurrentReceipt) return undefined;
+    if (!services) return undefined;
+    if (installmentEntry) {
+      const factory = resolveInstallmentsRuntimeFactory(services);
+      if (!factory?.reprintInstallmentReceipt) return undefined;
+      return async (installmentGuid) => {
+        try {
+          await factory.reprintInstallmentReceipt?.(installmentGuid);
+          return "completed";
+        } catch {
+          return "failed";
+        }
+      };
+    }
+    if (!services.fulfilment.reprintCurrentReceipt) return undefined;
     return async (orderGuid) =>
       mapReceiptPrintResult(
         await services.fulfilment.reprintCurrentReceipt(orderGuid),
       );
-  }, [runtime.services]);
+  }, [installmentEntry, runtime.services]);
 
   useEffect(() => {
     if (

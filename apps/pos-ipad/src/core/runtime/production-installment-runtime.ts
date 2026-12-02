@@ -640,6 +640,21 @@ export function createProductionInstallmentRuntime(
       }
     },
     /**
+     * 分期支付完成页「打印小票」：复用分期管理页同一条补打链路（同一可信 lease、Installments.Reprint 权限、
+     * 重新读取服务端分期事实后按冻结设置打印），不经过按订单补打。没有补打能力时抛稳定错误码，页面显示打印失败。
+     */
+    async reprintInstallmentReceipt(installmentGuid: string): Promise<void> {
+      const lease = input.currentCashier.createLease();
+      requireScopedLease(lease, terminal);
+      const port = createInstallmentReprintPort(input, lease, terminal);
+      if (!port) {
+        throw Object.assign(new Error("Installment receipt reprint is unavailable."), {
+          code: "REPRINT_UNAVAILABLE",
+        });
+      }
+      await port.reprintExistingInstallment(installmentGuid);
+    },
+    /**
      * 恢复中心「分期」分组：列出被移交的动作，并允许把其中一笔取回本机阻断位。
      * 取回之后真正的恢复仍走付款页既有入口，不绕过 requireRepaymentHandler / 钱箱核对。
      */
