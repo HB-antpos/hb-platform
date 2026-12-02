@@ -10,7 +10,9 @@ import type {
 import {
   ANDROID_TABLET_APK_TRUSTED_ORIGINS,
   AndroidApkUpdateService,
+  androidTabletApkRequirementUrl,
   androidTabletLatestApkUrl,
+  normalizeAndroidApkRequirement,
   normalizeAndroidLatestBuild,
   type AndroidApkUpdateState,
 } from "./android-apk-update-service";
@@ -435,4 +437,305 @@ test("包被撤回或已装上新版：回到 idle，不再提示", async () => 
   await instance.check("startup");
   assert.deepEqual(instance.getState(), { state: "idle" });
   assert.deepEqual(await instance.install(), { action: "unavailable" });
+});
+
+const MINUTE = 60 * 1000;
+const DIR = "file:///data/user/0/com.hbweb.posipad/cache/hb-app-updates/";
+
+function requirement(overrides: Record<string, unknown> = {}) {
+  return {
+    success: true,
+    data: {
+      state: "required",
+      policyVersion: "7",
+      minimumSupportedBuildNumber: 3,
+      latestVersion: "0.2.0",
+      latestBuildNumber: 3,
+      releaseMessage: null,
+      ...overrides,
+    },
+  };
+}
+
+/** 带时钟、判定接口与推迟节拍的服务；节拍回调由测试手动触发。 */
+function timedService(
+  native: FakeInstaller,
+  options: {
+    latestValue?: () => unknown;
+    requirementValue?: (build: number) => unknown;
+    minimumCheckIntervalMs?: number;
+  } = {},
+) {
+  let now = 0;
+  let fetches = 0;
+  const requirementCalls: number[] = [];
+  const tickers: { callback: () => void; delayMs: number; cleared: boolean }[] = [];
+  const instance = new AndroidApkUpdateService({
+    native,
+    fetchLatest: async () => {
+      fetches += 1;
+      return options.latestValue ? options.latestValue() : latest();
+    },
+    ...(options.requirementValue
+      ? {
+          fetchRequirement: async (build: number) => {
+            requirementCalls.push(build);
+            return options.requirementValue!(build);
+          },
+        }
+      : {}),
+    trustedDownloadOrigins: [COS],
+    transition: { runTransition: (operation) => operation() },
+    getSafetySnapshot: () => safe(),
+    now: () => now,
+    ...(options.minimumCheckIntervalMs !== undefined
+      ? { minimumCheckIntervalMs: options.minimumCheckIntervalMs }
+      : {}),
+    setInterval: (callback, delayMs) => {
+      const ticker = { callback, delayMs, cleared: false };
+      tickers.push(ticker);
+      return ticker;
+    },
+    clearInterval: (handle) => {
+      (handle as { cleared: boolean }).cleared = true;
+    },
+  });
+  return {
+    instance,
+    setNow(value: number) {
+      now = value;
+    },
+    fetches: () => fetches,
+    requirementCalls,
+    tickers,
+    tick() {
+      for (const ticker of tickers) if (!ticker.cleared) ticker.callback();
+    },
+  };
+}
+
+test("判定接口地址与最新包同域，只开放 production / preview；返回不合格一律按不强制处理", () => {
+  assert.equal(
+    androidTabletApkRequirementUrl("https://hotbargain.vip/pos-api", "production"),
+    "https://hotbargain.vip/api/app-updates/pos-ipad-android",
+  );
+  assert.equal(
+    androidTabletApkRequirementUrl("https://hotbargain.vip/pos-api", "development"),
+    null,
+  );
+  assert.equal(androidTabletApkRequirementUrl("not a url", "preview"), null);
+
+  assert.deepEqual(normalizeAndroidApkRequirement(requirement()), {
+    state: "required",
+    minimumVersionCode: 3,
+    policyVersion: "7",
+    releaseMessage: null,
+  });
+  assert.equal(
+    normalizeAndroidApkRequirement(requirement({ releaseMessage: " 修复刷卡 " }))
+      .state,
+    "required",
+  );
+  for (const broken of [
+    { state: "none" },
+    { minimumSupportedBuildNumber: null },
+    { minimumSupportedBuildNumber: 0 },
+    { minimumSupportedBuildNumber: "3a" },
+  ]) {
+    assert.deepEqual(
+      normalizeAndroidApkRequirement(requirement(broken)),
+      { state: "none" },
+      JSON.stringify(broken),
+    );
+  }
+  assert.deepEqual(normalizeAndroidApkRequirement({ success: false }), {
+    state: "none",
+  });
+  assert.deepEqual(normalizeAndroidApkRequirement(null), { state: "none" });
+});
+
+test("定时 / 联网检查与回前台共用节流；版本中心读失败不算查过，下一次触发立即重试；手动检查不受节流", async () => {
+  const native = new FakeInstaller();
+  native.installedVersionCode = 3;
+  let fail = false;
+  const env = timedService(native, {
+    latestValue: () => {
+      if (fail) throw new Error("offline");
+      return latest();
+    },
+    minimumCheckIntervalMs: 1_000,
+  });
+  assert.equal(await env.instance.check("startup"), "checked");
+  env.setNow(500);
+  assert.equal(await env.instance.check("timer"), "fresh");
+  assert.equal(env.fetches(), 1);
+
+  fail = true;
+  env.setNow(1_500);
+  assert.equal(await env.instance.check("timer"), "unreachable");
+  env.setNow(1_600);
+  // 上一次读失败没有刷新节流起点：立即再试。
+  assert.equal(await env.instance.check("network"), "unreachable");
+  assert.equal(env.fetches(), 3);
+
+  fail = false;
+  env.setNow(1_700);
+  assert.equal(await env.instance.check("timer"), "checked");
+  env.setNow(1_800);
+  assert.equal(await env.instance.check("foreground"), "fresh");
+  assert.equal(await env.instance.check("manual"), "checked");
+  assert.equal(env.fetches(), 5);
+  assert.equal(await service(null).instance.check("timer"), "unavailable");
+});
+
+test("下载失败后自动检查按 30 / 60 / 120 分钟退避，不连环重下 186 MB；手动重试随时可用", async () => {
+  const native = new FakeInstaller();
+  native.failDownload = true;
+  const env = timedService(native);
+  await env.instance.check("startup");
+  assert.equal(native.downloads.length, 1);
+  assert.equal(env.instance.getState().state, "failed");
+
+  env.setNow(10 * MINUTE);
+  assert.equal(await env.instance.check("timer"), "checked");
+  assert.equal(native.downloads.length, 1);
+  assert.equal(env.instance.getState().state, "failed");
+
+  env.setNow(31 * MINUTE);
+  await env.instance.check("timer");
+  assert.equal(native.downloads.length, 2);
+
+  env.setNow(80 * MINUTE);
+  await env.instance.check("foreground");
+  assert.equal(native.downloads.length, 2);
+
+  env.setNow(92 * MINUTE);
+  await env.instance.check("timer");
+  assert.equal(native.downloads.length, 3);
+
+  native.failDownload = false;
+  env.setNow(93 * MINUTE);
+  await env.instance.retry();
+  assert.equal(native.downloads.length, 4);
+  assert.equal(env.instance.getState().state, "ready");
+});
+
+test("已装上的版本：检查时删掉下载目录里留下的安装包；版本中心换了新包时删掉旧包", async () => {
+  const installed = new FakeInstaller();
+  installed.installedVersionCode = 3;
+  await service(installed).instance.check("startup");
+  assert.deepEqual(installed.removed, [
+    `${DIR}hb-pos-ipad-3-${SHA.slice(0, 16)}.apk`,
+  ]);
+
+  const native = new FakeInstaller();
+  const newerSha = "c".repeat(64);
+  let value: unknown = latest();
+  const replaced = new AndroidApkUpdateService({
+    native,
+    fetchLatest: async () => value,
+    trustedDownloadOrigins: [COS],
+    transition: { runTransition: (operation) => operation() },
+    getSafetySnapshot: () => safe(),
+  });
+  await replaced.check("startup");
+  assert.equal(replaced.getState().state, "ready");
+  value = latest({ appBuildVersion: "4", artifactSha256: newerSha });
+  await replaced.check("startup");
+  assert.equal(replaced.getState().state, "ready");
+  assert.ok(native.removed.includes(`${DIR}hb-pos-ipad-3-${SHA.slice(0, 16)}.apk`));
+  assert.equal(native.downloads.length, 2);
+});
+
+test("强制安装：低于最低构建号且新包就绪才封门；推迟到点后重新强制；次数用完不能再推迟", async () => {
+  const native = new FakeInstaller();
+  const env = timedService(native, { requirementValue: () => requirement() });
+  const notified: string[] = [];
+  env.instance.subscribe(() => notified.push(env.instance.getEnforcement().state));
+
+  await env.instance.check("startup");
+  assert.deepEqual(env.requirementCalls, [2]);
+  assert.equal(env.instance.getState().state, "ready");
+  assert.deepEqual(env.instance.getEnforcement(), {
+    state: "enforced",
+    postponesLeft: 3,
+  });
+  assert.equal(env.instance.isInstallEnforced(), true);
+  // 下载中只是 pending（照常收银），就绪后才 enforced。
+  assert.ok(notified.includes("pending"));
+
+  assert.equal(env.instance.postpone(), true);
+  assert.deepEqual(env.instance.getEnforcement(), {
+    state: "postponed",
+    until: 30 * MINUTE,
+    postponesLeft: 2,
+  });
+  assert.equal(env.instance.isInstallEnforced(), false);
+  const [ticker] = env.tickers;
+  assert.ok(ticker);
+  assert.equal(ticker.delayMs, 60 * 1000);
+
+  env.setNow(29 * MINUTE);
+  env.tick();
+  assert.equal(env.instance.getEnforcement().state, "postponed");
+  env.setNow(30 * MINUTE);
+  env.tick();
+  assert.deepEqual(env.instance.getEnforcement(), {
+    state: "enforced",
+    postponesLeft: 2,
+  });
+  assert.equal(ticker.cleared, true);
+
+  assert.equal(env.instance.postpone(), true);
+  env.setNow(60 * MINUTE);
+  env.tick();
+  assert.equal(env.instance.postpone(), true);
+  env.setNow(90 * MINUTE);
+  env.tick();
+  assert.deepEqual(env.instance.getEnforcement(), {
+    state: "enforced",
+    postponesLeft: 0,
+  });
+  assert.equal(env.instance.postpone(), false);
+});
+
+test("强制安装放行：可装包低于最低构建号、本机已达标、无策略时不封门；判定读失败沿用上次结果", async () => {
+  const tooOld = new FakeInstaller();
+  const low = timedService(tooOld, {
+    requirementValue: () => requirement({ minimumSupportedBuildNumber: 4 }),
+  });
+  await low.instance.check("startup");
+  assert.equal(low.instance.getState().state, "ready");
+  assert.deepEqual(low.instance.getEnforcement(), { state: "none" });
+
+  const none = timedService(new FakeInstaller(), {
+    requirementValue: () => requirement({ state: "none" }),
+  });
+  await none.instance.check("startup");
+  assert.deepEqual(none.instance.getEnforcement(), { state: "none" });
+
+  let requirementFails = false;
+  const flaky = timedService(new FakeInstaller(), {
+    requirementValue: () => {
+      if (requirementFails) throw new Error("offline");
+      return requirement();
+    },
+  });
+  await flaky.instance.check("startup");
+  assert.equal(flaky.instance.isInstallEnforced(), true);
+  requirementFails = true;
+  await flaky.instance.check("manual");
+  assert.equal(flaky.instance.isInstallEnforced(), true);
+
+  // 后台关掉强制：已就绪的包回到普通可选更新。
+  const relaxed = timedService(new FakeInstaller(), {
+    requirementValue: () => (requirementFails ? requirement({ state: "none" }) : requirement()),
+  });
+  requirementFails = false;
+  await relaxed.instance.check("startup");
+  assert.equal(relaxed.instance.isInstallEnforced(), true);
+  requirementFails = true;
+  await relaxed.instance.check("manual");
+  assert.equal(relaxed.instance.isInstallEnforced(), false);
+  assert.equal(relaxed.instance.getState().state, "ready");
 });

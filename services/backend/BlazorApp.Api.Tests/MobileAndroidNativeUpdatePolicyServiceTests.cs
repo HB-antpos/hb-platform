@@ -617,6 +617,325 @@ public sealed class MobileAndroidNativeUpdatePolicyServiceTests : IDisposable
         Assert.Equal("1", publicBody.Data.PolicyVersion);
     }
 
+    // ---- 安卓 Pad POS（PolicyKey pos-ipad-android，公开包 AppKey pos-ipad）----
+
+    [Fact]
+    public async Task 平板_无策略时返回none且policyVersion为none()
+    {
+        await SeedPublicBuildAsync("12", "0.2.0", appKey: "pos-ipad");
+        var decision = await CreatePosIpadAndroidService().GetDecisionAsync("5");
+
+        Assert.Equal(AppUpdateStates.None, decision.State);
+        Assert.Equal("none", decision.PolicyVersion);
+        Assert.Null(decision.MinimumSupportedBuildNumber);
+        Assert.Null(decision.LatestBuildNumber);
+    }
+
+    [Fact]
+    public async Task 平板_启用且低于最低构建号时required_其余none()
+    {
+        await SeedPublicBuildAsync("12", "0.2.0", easBuildId: "pad-12", appKey: "pos-ipad");
+        var service = CreatePosIpadAndroidService();
+        var saved = await service.SetPolicyAsync(
+            new MobileAndroidNativeUpdatePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                MinimumSupportedBuildNumber = 11,
+                ReleaseMessage = " 请更新收银 ",
+            },
+            "admin"
+        );
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal("pad-12", saved.Data!.LatestBuild!.EasBuildId);
+        Assert.Equal(12, saved.Data.LatestBuild.AppBuildVersion);
+
+        var row = await _db.Queryable<MobileAndroidNativeUpdatePolicy>().SingleAsync(item => !item.IsDeleted);
+        Assert.Equal("pos-ipad-android", row.PolicyKey);
+
+        (string? Build, string Expected)[] cases =
+        {
+            ("10", AppUpdateStates.Required),
+            ("1", AppUpdateStates.Required),
+            ("11", AppUpdateStates.None),
+            ("12", AppUpdateStates.None),
+            (null, AppUpdateStates.None),
+            ("abc", AppUpdateStates.None),
+            ("0", AppUpdateStates.None),
+            (" 10", AppUpdateStates.None),
+        };
+        foreach (var item in cases)
+        {
+            var decision = await service.GetDecisionAsync(item.Build);
+            Assert.True(item.Expected == decision.State, $"build={item.Build ?? "<null>"}");
+            Assert.Equal("1", decision.PolicyVersion);
+            Assert.Equal(11, decision.MinimumSupportedBuildNumber);
+            Assert.Equal("0.2.0", decision.LatestVersion);
+            Assert.Equal(12, decision.LatestBuildNumber);
+            Assert.Equal("请更新收银", decision.ReleaseMessage);
+        }
+
+        // 匿名控制器包 ApiResponse，语义与 mobile-android 相同。
+        var publicResult = await new PosIpadAndroidAppUpdatesController(service).Check("10");
+        var publicBody = Assert.IsType<ApiResponse<MobileAndroidNativeUpdateDecisionDto>>(
+            Assert.IsType<OkObjectResult>(publicResult).Value
+        );
+        Assert.True(publicBody.Success);
+        Assert.Equal(AppUpdateStates.Required, publicBody.Data!.State);
+    }
+
+    [Fact]
+    public async Task 平板_严格公开包低于最低构建号时返回none()
+    {
+        await SeedPublicBuildAsync("12", "0.2.0", appKey: "pos-ipad");
+        var service = CreatePosIpadAndroidService();
+        Assert.True(
+            (
+                await service.SetPolicyAsync(
+                    new MobileAndroidNativeUpdatePolicyRequest
+                    {
+                        ExpectedPolicyVersion = 0,
+                        Enabled = true,
+                        MinimumSupportedBuildNumber = 12,
+                    },
+                    "admin"
+                )
+            ).Success
+        );
+
+        // 12 被标为不安全后，严格公开包退回 11；更新的 13 未镜像完成、没有合法摘要，都不算严格公开包。
+        var current = await _db.Queryable<MobileAppBuild>().FirstAsync(item => item.AppBuildVersion == "12");
+        current.CosMirrorStatus = MobileAppBuildService.CosMirrorStatusUnsafe;
+        await _db.Updateable(current).ExecuteCommandAsync();
+        await SeedPublicBuildAsync(
+            "11",
+            "0.1.9",
+            appKey: "pos-ipad",
+            completedAt: new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)
+        );
+        await SeedPublicBuildAsync(
+            "13",
+            "0.2.1",
+            appKey: "pos-ipad",
+            mirrorStatus: MobileAppBuildService.CosMirrorStatusPending,
+            completedAt: new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc)
+        );
+        await SeedPublicBuildAsync(
+            "14",
+            "0.2.2",
+            appKey: "pos-ipad",
+            sha256: new string('g', 64),
+            completedAt: new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc)
+        );
+
+        var decision = await service.GetDecisionAsync("5");
+
+        Assert.Equal(AppUpdateStates.None, decision.State);
+        Assert.Equal(11, decision.LatestBuildNumber);
+        Assert.Equal("0.1.9", decision.LatestVersion);
+        Assert.Equal(12, decision.MinimumSupportedBuildNumber);
+    }
+
+    [Fact]
+    public async Task 平板_保存时最低构建号高于严格公开包被拒()
+    {
+        // 只有 Mobile 的公开包：平板没有可装包，不能启用。
+        await SeedPublicBuildAsync("63", "1.0.10");
+        var service = CreatePosIpadAndroidService();
+        var noBuild = await service.SetPolicyAsync(
+            new MobileAndroidNativeUpdatePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                MinimumSupportedBuildNumber = 10,
+            },
+            "admin"
+        );
+        Assert.Equal("MINIMUM_BUILD_ABOVE_LATEST", noBuild.ErrorCode);
+        Assert.Contains("安卓 Pad POS", noBuild.Message);
+
+        await SeedPublicBuildAsync("12", "0.2.0", appKey: "pos-ipad");
+        var above = await service.SetPolicyAsync(
+            new MobileAndroidNativeUpdatePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                MinimumSupportedBuildNumber = 13,
+            },
+            "admin"
+        );
+        Assert.Equal("MINIMUM_BUILD_ABOVE_LATEST", above.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<MobileAndroidNativeUpdatePolicy>().CountAsync());
+
+        var equal = await service.SetPolicyAsync(
+            new MobileAndroidNativeUpdatePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                MinimumSupportedBuildNumber = 12,
+            },
+            "admin"
+        );
+        Assert.True(equal.Success, equal.Message);
+
+        // 平板不读 Mobile 的 PublicAndroidUpdatesEnabled（平板 android-latest 本来就不看这个开关），有严格公开包即可 required。
+        Assert.Equal(AppUpdateStates.Required, (await service.GetDecisionAsync("11")).State);
+    }
+
+    [Fact]
+    public async Task Mobile与平板两个PolicyKey互不串()
+    {
+        await SeedPublicBuildAsync("63", "1.0.10");
+        await SeedPublicBuildAsync("12", "0.2.0", appKey: "pos-ipad");
+        var mobile = CreateService();
+        var pad = CreatePosIpadAndroidService();
+
+        Assert.True(
+            (
+                await mobile.SetPolicyAsync(
+                    new MobileAndroidNativeUpdatePolicyRequest
+                    {
+                        ExpectedPolicyVersion = 0,
+                        Enabled = true,
+                        MinimumSupportedBuildNumber = 60,
+                    },
+                    "admin"
+                )
+            ).Success
+        );
+
+        // Mobile 启用后，平板仍是无策略；两边的公开包各看各的 AppKey。
+        var padPolicy = await pad.GetPolicyAsync();
+        Assert.False(padPolicy.Data!.Enabled);
+        Assert.Equal(0, padPolicy.Data.PolicyVersion);
+        Assert.Equal(12, padPolicy.Data.LatestBuild!.AppBuildVersion);
+        Assert.Equal("none", (await pad.GetDecisionAsync("5")).PolicyVersion);
+
+        // 平板首次保存从版本 0 起步，不会撞上 Mobile 的版本 1。
+        var padSaved = await pad.SetPolicyAsync(
+            new MobileAndroidNativeUpdatePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Enabled = true,
+                MinimumSupportedBuildNumber = 12,
+                ReleaseMessage = "平板",
+            },
+            "admin"
+        );
+        Assert.True(padSaved.Success, padSaved.Message);
+        Assert.Equal(1, padSaved.Data!.PolicyVersion);
+
+        // 平板停用不影响 Mobile。
+        Assert.True(
+            (
+                await pad.SetPolicyAsync(
+                    new MobileAndroidNativeUpdatePolicyRequest { ExpectedPolicyVersion = 1, Enabled = false },
+                    "admin"
+                )
+            ).Success
+        );
+
+        var mobileDecision = await mobile.GetDecisionAsync("59");
+        Assert.Equal(AppUpdateStates.Required, mobileDecision.State);
+        Assert.Equal(60, mobileDecision.MinimumSupportedBuildNumber);
+        Assert.Equal(63, mobileDecision.LatestBuildNumber);
+        Assert.Null(mobileDecision.ReleaseMessage);
+
+        var padDecision = await pad.GetDecisionAsync("5");
+        Assert.Equal(AppUpdateStates.None, padDecision.State);
+        Assert.Equal("2", padDecision.PolicyVersion);
+        Assert.Equal(12, padDecision.LatestBuildNumber);
+
+        var rows = await _db.Queryable<MobileAndroidNativeUpdatePolicy>()
+            .Where(item => !item.IsDeleted)
+            .OrderBy(item => item.PolicyKey)
+            .ToListAsync();
+        Assert.Equal(["mobile-android", "pos-ipad-android"], rows.Select(item => item.PolicyKey).ToArray());
+        Assert.True(rows[0].Enabled);
+        Assert.Equal(1, rows[0].PolicyVersion);
+        Assert.False(rows[1].Enabled);
+        Assert.Equal(2, rows[1].PolicyVersion);
+    }
+
+    [Fact]
+    public async Task 平板_管理接口权限与409映射同mobileAndroid_公开判定匿名()
+    {
+        AssertRoute<AppUpdatePoliciesController, HttpGetAttribute>(
+            nameof(AppUpdatePoliciesController.GetPosIpadAndroid),
+            "pos-ipad-android"
+        );
+        AssertRoute<AppUpdatePoliciesController, HttpPutAttribute>(
+            nameof(AppUpdatePoliciesController.PutPosIpadAndroid),
+            "pos-ipad-android"
+        );
+        Assert.Equal(
+            Permissions.System.ViewAppDownloads,
+            GetMethod<AppUpdatePoliciesController>(nameof(AppUpdatePoliciesController.GetPosIpadAndroid))
+                .GetCustomAttribute<AuthorizeAttribute>()!
+                .Policy
+        );
+        Assert.Equal(
+            Permissions.System.ManageAppDownloads,
+            GetMethod<AppUpdatePoliciesController>(nameof(AppUpdatePoliciesController.PutPosIpadAndroid))
+                .GetCustomAttribute<AuthorizeAttribute>()!
+                .Policy
+        );
+        Assert.Equal(
+            "api/app-updates/pos-ipad-android",
+            typeof(PosIpadAndroidAppUpdatesController).GetCustomAttribute<RouteAttribute>()!.Template
+        );
+        var check = GetMethod<PosIpadAndroidAppUpdatesController>(
+            nameof(PosIpadAndroidAppUpdatesController.Check)
+        );
+        Assert.NotNull(check.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.NotNull(check.GetCustomAttribute<HttpGetAttribute>());
+        Assert.Null(typeof(PosIpadAndroidAppUpdatesController).GetCustomAttribute<AuthorizeAttribute>());
+
+        await SeedPublicBuildAsync("12", "0.2.0", appKey: "pos-ipad");
+        var controller = new AppUpdatePoliciesController(
+            new Moq.Mock<INativeAppUpdatePolicyService>().Object,
+            posIpadAndroidService: CreatePosIpadAndroidService()
+        )
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        Assert.IsType<ConflictObjectResult>(
+            await controller.PutPosIpadAndroid(
+                new MobileAndroidNativeUpdatePolicyRequest { Enabled = true, MinimumSupportedBuildNumber = 10 }
+            )
+        );
+        var invalidBody = Assert.IsType<ApiResponse<MobileAndroidNativeUpdatePolicyDto>>(
+            Assert.IsType<OkObjectResult>(
+                await controller.PutPosIpadAndroid(
+                    new MobileAndroidNativeUpdatePolicyRequest
+                    {
+                        ExpectedPolicyVersion = 0,
+                        Enabled = true,
+                        MinimumSupportedBuildNumber = 13,
+                    }
+                )
+            ).Value
+        );
+        Assert.Equal("MINIMUM_BUILD_ABOVE_LATEST", invalidBody.ErrorCode);
+
+        var read = Assert.IsType<ApiResponse<MobileAndroidNativeUpdatePolicyDto>>(
+            Assert.IsType<OkObjectResult>(await controller.GetPosIpadAndroid()).Value
+        );
+        Assert.Equal(12, read.Data!.LatestBuild!.AppBuildVersion);
+    }
+
+    private PosIpadAndroidNativeUpdatePolicyService CreatePosIpadAndroidService() =>
+        new(
+            _db,
+            new MobileAppBuildService(
+                _db,
+                Options.Create(new EasWebhookOptions()),
+                NullLogger<MobileAppBuildService>.Instance
+            ),
+            NullLogger<PosIpadAndroidNativeUpdatePolicyService>.Instance
+        );
+
     private MobileAndroidNativeUpdatePolicyService CreateService(bool publicAndroidUpdatesEnabled = true) =>
         new(
             _db,

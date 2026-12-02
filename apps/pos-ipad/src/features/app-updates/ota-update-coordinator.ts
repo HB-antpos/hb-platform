@@ -92,6 +92,10 @@ export class OtaUpdateCoordinator {
     return this.refresh("network");
   }
 
+  public refreshOnTimer(): Promise<OtaUpdateRefreshResult> {
+    return this.refresh("timer");
+  }
+
   public refresh(
     reason: AppUpdateRefreshReason,
   ): Promise<OtaUpdateRefreshResult> {

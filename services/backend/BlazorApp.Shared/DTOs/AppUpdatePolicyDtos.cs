@@ -8,6 +8,12 @@ public static class AppUpdateApps
     public const string MobileAndroid = "mobile-android";
     public const string PosIpad = "pos-ipad";
     public const string PosHandheld = "pos-handheld";
+
+    /// <summary>
+    /// 安卓 Pad POS（EAS 项目 hb-pos-ipad 的安卓 APK）原生最低构建号策略的 PolicyKey，
+    /// 与 Mobile 安卓共用 MobileAndroidNativeUpdatePolicy 表、按 PolicyKey 隔离。
+    /// </summary>
+    public const string PosIpadAndroid = "pos-ipad-android";
 }
 
 public static class AppUpdateStates
@@ -122,7 +128,7 @@ public sealed class NativeUpdatePolicyDto
 }
 
 /// <summary>
-/// Mobile 安卓原生最低构建号策略保存错误码（版本冲突沿用 <see cref="AppUpdatePolicyErrorCodes"/>）。
+/// 安卓原生最低构建号策略保存错误码（Mobile 安卓与安卓 Pad POS 共用；版本冲突沿用 <see cref="AppUpdatePolicyErrorCodes"/>）。
 /// </summary>
 public static class MobileAndroidNativeUpdatePolicyErrorCodes
 {
@@ -131,6 +137,7 @@ public static class MobileAndroidNativeUpdatePolicyErrorCodes
     public const string MinimumBuildInvalid = "MINIMUM_BUILD_INVALID";
     public const string MinimumBuildAboveLatest = "MINIMUM_BUILD_ABOVE_LATEST";
     public const string SaveFailed = "MOBILE_ANDROID_NATIVE_POLICY_SAVE_FAILED";
+    public const string PosIpadAndroidSaveFailed = "POS_IPAD_ANDROID_NATIVE_POLICY_SAVE_FAILED";
 }
 
 public sealed class MobileAndroidNativeUpdatePolicyRequest

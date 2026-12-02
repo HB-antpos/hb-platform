@@ -458,3 +458,95 @@ test("回到前台立即触发一次收银端设置同步", async () => {
     AppState.currentState = previous;
   }
 });
+
+function appUpdateServices(device = "authorized-online") {
+  const refreshOnTimer = jest.fn(
+    async (_minimumIntervalMs: number): Promise<"fresh" | "refreshed" | "stale"> =>
+      "refreshed",
+  );
+  const apkCheck = jest.fn(async (_reason: string): Promise<unknown> => "checked");
+  return {
+    refreshOnTimer,
+    apkCheck,
+    services: {
+      device,
+      sync: {
+        onApplicationStarted: async () => undefined,
+        onForeground: async () => undefined,
+        onNetworkChanged: async () => undefined,
+      },
+      fulfilment: { drainAutomaticQueue: async () => undefined },
+      appUpdates: {
+        refreshOnStartup: async () => undefined,
+        refreshOnForeground: async () => undefined,
+        refreshOnNetworkAvailable: async () => undefined,
+        refreshOnTimer,
+      },
+      apkUpdates: { check: apkCheck },
+    },
+  };
+}
+
+test("前台在线时每 30 分钟（加随机延迟）定时后台检查更新；没连上改 5 分钟重试；后台与离线不检查", async () => {
+  jest.useFakeTimers({ now: new Date(2026, 11, 2, 12, 0, 0) });
+  jest.spyOn(Math, "random").mockReturnValue(0);
+  const { refreshOnTimer, apkCheck, services } = appUpdateServices();
+  mockRuntime = { services };
+  const previous = AppState.currentState;
+  try {
+    AppState.currentState = "active";
+    const screen = await render(<RuntimeWorkBridge />);
+    await act(async () => { await Promise.resolve(); });
+    apkCheck.mockClear();
+
+    await act(async () => { jest.advanceTimersByTime(29 * 60_000); });
+    expect(refreshOnTimer).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    expect(refreshOnTimer).toHaveBeenCalledWith(30 * 60_000);
+    expect(apkCheck).toHaveBeenCalledWith("timer");
+
+    // 没连上：5 分钟后快速重试。
+    refreshOnTimer.mockClear();
+    refreshOnTimer.mockResolvedValueOnce("stale");
+    await act(async () => { jest.advanceTimersByTime(30 * 60_000); });
+    expect(refreshOnTimer).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(5 * 60_000); });
+    expect(refreshOnTimer).toHaveBeenCalledTimes(2);
+
+    // 切到后台：到点也不检查。
+    refreshOnTimer.mockClear();
+    AppState.currentState = "background";
+    await act(async () => { jest.advanceTimersByTime(60 * 60_000); });
+    expect(refreshOnTimer).not.toHaveBeenCalled();
+    await screen.unmount();
+  } finally {
+    AppState.currentState = previous;
+  }
+});
+
+test("设备未认证时定时检查仍会进行，但没连上不做 5 分钟快速重试；离线时不计时", async () => {
+  jest.useFakeTimers({ now: new Date(2026, 11, 2, 12, 0, 0) });
+  jest.spyOn(Math, "random").mockReturnValue(0);
+  const { refreshOnTimer, services } = appUpdateServices("pending-registration");
+  refreshOnTimer.mockResolvedValue("stale");
+  mockRuntime = { services };
+  const previous = AppState.currentState;
+  try {
+    AppState.currentState = "active";
+    const screen = await render(<RuntimeWorkBridge />);
+    await act(async () => { jest.advanceTimersByTime(30 * 60_000); });
+    expect(refreshOnTimer).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(10 * 60_000); });
+    expect(refreshOnTimer).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+
+    mockConnectivity = "offline";
+    refreshOnTimer.mockClear();
+    const offline = await render(<RuntimeWorkBridge />);
+    await act(async () => { jest.advanceTimersByTime(60 * 60_000); });
+    expect(refreshOnTimer).not.toHaveBeenCalled();
+    await offline.unmount();
+  } finally {
+    AppState.currentState = previous;
+  }
+});

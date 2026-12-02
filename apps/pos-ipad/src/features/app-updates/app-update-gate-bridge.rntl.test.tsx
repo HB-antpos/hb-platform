@@ -553,16 +553,53 @@ test("安卓强制更新：全屏门上显示下载进度与「正在下载…�
   expect(updates.performSelectedUpdate).not.toHaveBeenCalled();
 });
 
-test("iPad：不启用后台下载时不写顶栏更新胶囊，可选 OTA 仍直接弹「安装更新」", async () => {
+test("iPad：不启用后台下载时不写顶栏更新胶囊，交易空闲时可选 OTA 直接弹「安装更新」", async () => {
   const updates = updateService(OTA_OPTIONAL_PROMPT);
   mockRuntime = { services: { appUpdates: updates } };
 
   const screen = await render(<AppUpdateGateBridge />);
-  expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy(),
+  );
   expect(screen.getByTestId("app-update-action")).toBeTruthy();
   expect(usePosShellStore.getState().appUpdate).toBeNull();
-  expect(updates.readApplySafety).not.toHaveBeenCalled();
+  // 只读核验交易安全（定时后台检查可能落在交易中途），不进租约、不订阅后台下载。
+  expect(updates.readApplySafety).toHaveBeenCalled();
   expect(updates.subscribeBackgroundDownload).not.toHaveBeenCalled();
+});
+
+test("iPad：定时检查在交易中途发现可选更新时先不弹卡，交易结束后自动弹出，下一单开始又收起", async () => {
+  jest.useFakeTimers();
+  const updates = updateService(OTA_OPTIONAL_PROMPT);
+  updates.readApplySafety.mockResolvedValue({
+    canRestart: false,
+    reason: "active-cart",
+  });
+  mockRuntime = { services: { appUpdates: updates } };
+
+  const screen = await render(<AppUpdateGateBridge />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
+  expect(updates.performSelectedUpdate).not.toHaveBeenCalled();
+
+  updates.readApplySafety.mockResolvedValue({ canRestart: true, reason: null });
+  await act(async () => {
+    jest.advanceTimersByTime(3_000);
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy();
+
+  updates.readApplySafety.mockResolvedValue({
+    canRestart: false,
+    reason: "active-cart",
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(3_000);
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
 });
 
 test("旧原生包 OTA 已下载等待重开：可选提示只剩「稍后」，没有安装或重启按钮", async () => {

@@ -356,3 +356,114 @@ test("未提供收银端设置同步入口（设备未就绪或旧组合）时�
   controller.onReceiptProfileTimer();
   assert.deepEqual(calls, ["sync-start", "hardware", "sync-network:false"]);
 });
+
+function updateWorkPort(
+  overrides: {
+    timerResult?: () => Promise<"fresh" | "refreshed" | "stale">;
+    apkCheck?: (reason: "network" | "timer") => Promise<unknown>;
+  } = {},
+) {
+  const calls: string[] = [];
+  const controller = new RuntimeWorkController({
+    sync: {
+      async onApplicationStarted() {},
+      async onForeground() {},
+      async onNetworkChanged(isOnline) {
+        calls.push(`sync-network:${isOnline}`);
+      },
+    },
+    fulfilment: {
+      async drainAutomaticQueue() {
+        calls.push("hardware");
+      },
+    },
+    appUpdates: {
+      async refreshOnStartup() {},
+      async refreshOnForeground() {},
+      async refreshOnNetworkAvailable() {
+        calls.push("updates-network");
+      },
+      async refreshOnTimer(minimumIntervalMs) {
+        calls.push(`updates-timer:${minimumIntervalMs}`);
+        return overrides.timerResult ? overrides.timerResult() : "refreshed";
+      },
+    },
+    apkUpdates: {
+      async check(reason) {
+        calls.push(`apk-${reason}`);
+        return overrides.apkCheck ? overrides.apkCheck(reason) : "checked";
+      },
+    },
+  });
+  return { controller, calls };
+}
+
+test("定时检查更新：OTA / 原生策略与 APK 并行检查，不跑同步也不清外设队列", async () => {
+  const { controller, calls } = updateWorkPort();
+  assert.equal(await controller.onAppUpdateTimer(1_800_000), "ok");
+  assert.deepEqual(calls, ["updates-timer:1800000", "apk-timer"]);
+});
+
+test("定时检查更新：策略没连上、APK 版本中心读不到或任一边抛错时返回 retry", async () => {
+  assert.equal(
+    await updateWorkPort({ timerResult: async () => "stale" }).controller.onAppUpdateTimer(1),
+    "retry",
+  );
+  assert.equal(
+    await updateWorkPort({ apkCheck: async () => "unreachable" }).controller.onAppUpdateTimer(1),
+    "retry",
+  );
+  assert.equal(
+    await updateWorkPort({
+      timerResult: async () => {
+        throw new Error("boom");
+      },
+    }).controller.onAppUpdateTimer(1),
+    "retry",
+  );
+  assert.equal(
+    await updateWorkPort({ timerResult: async () => "fresh" }).controller.onAppUpdateTimer(1),
+    "ok",
+  );
+});
+
+test("联网恢复时补查 APK 且不等它（可能在长时间下载）；断网不查；APK 检查失败不影响同步", async () => {
+  let release!: () => void;
+  const pending = new Promise<unknown>((resolve) => {
+    release = () => resolve("checked");
+  });
+  const { controller, calls } = updateWorkPort({ apkCheck: () => pending });
+  await controller.onNetworkChanged(true);
+  assert.deepEqual(calls, ["apk-network", "sync-network:true", "updates-network"]);
+  release();
+
+  const offline = updateWorkPort();
+  await offline.controller.onNetworkChanged(false);
+  assert.deepEqual(offline.calls, ["sync-network:false"]);
+
+  const failing = updateWorkPort({
+    apkCheck: async () => {
+      throw new Error("apk down");
+    },
+  });
+  await failing.controller.onNetworkChanged(true);
+  assert.ok(failing.calls.includes("updates-network"));
+});
+
+test("没有 APK 服务（iPad）或旧组合没有定时入口时，定时检查静默返回 ok", async () => {
+  const controller = new RuntimeWorkController({
+    sync: {
+      async onApplicationStarted() {},
+      async onForeground() {},
+      async onNetworkChanged() {},
+    },
+    fulfilment: { async drainAutomaticQueue() {} },
+    appUpdates: {
+      async refreshOnStartup() {},
+      async refreshOnForeground() {},
+      async refreshOnNetworkAvailable() {},
+    },
+    apkUpdates: null,
+  });
+  assert.equal(await controller.onAppUpdateTimer(1), "ok");
+});

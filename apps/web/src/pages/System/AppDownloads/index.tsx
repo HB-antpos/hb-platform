@@ -211,8 +211,14 @@ export default function AppDownloadsPage() {
           />
         )
       case 'android-pad:apk':
-        // 安卓 Pad 与 iPad 同属 EAS 项目 hb-pos-ipad，后端按 AppKey pos-ipad 登记安卓 APK；没有原生更新策略。
-        return <AndroidApkBuildsPanel appKey="pos-ipad" refreshVersion={refreshVersion} />
+        // 安卓 Pad 与 iPad 同属 EAS 项目 hb-pos-ipad，后端按 AppKey pos-ipad 登记安卓 APK。
+        // 原生策略同 Mobile 安卓：只设最低支持构建号，目标就是最新公开 APK，所以策略在上、APK 列表在下。
+        return (
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            <AppUpdatePolicyPanel {...common} lane="pos-ipad-android-native" />
+            <AndroidApkBuildsPanel appKey="pos-ipad" refreshVersion={refreshVersion} />
+          </Space>
+        )
       case 'android-pad:ota':
         // 安卓平板 OTA 与 iPad 共用同一套管理，这里固定 platform=android，不显示平台切换。
         return <AppUpdatePolicyPanel {...common} lane="ipad-ota" posOtaPlatform="android" />

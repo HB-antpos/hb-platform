@@ -19,6 +19,25 @@
           "confirmTitle": "确认启用安卓强制更新？",
           "blockWarning": "构建号低于 {{build}} 的安卓设备会被整页拦截，必须安装最新安装包后才能继续使用。",
           "disableConfirmDescription": "停用后安卓设备不再被强制拦截，本次保存会同时清空最低支持构建号和更新说明。"
+        },
+        "posIpadAndroid": {
+          "tabLabel": "安卓 Pad POS 原生",
+          "boundaryTitle": "安卓 Pad POS 按最低支持构建号（versionCode）强制更新",
+          "boundaryDescription": "启用后，构建号低于最低支持构建号的安卓 Pad POS 会在后台下载当前公开的 production 安装包，并在当前交易收完后弹出必须安装的卡片；收银员最多可以推迟 3 次、每次 30 分钟。可选更新提示仍由平板安装包流程处理，与本策略无关；iPad 不受本策略影响。",
+          "loadFailed": "加载安卓 Pad POS 原生更新策略失败",
+          "latestBuildTitle": "当前公开安卓 Pad POS 安装包",
+          "latestBuild": "公开安装包",
+          "completedAt": "构建完成时间",
+          "noLatestBuild": "当前没有已完成镜像、带完整校验摘要的 production 安卓 Pad POS 安装包，无法启用强制更新。",
+          "minimumBuild": "最低支持构建号",
+          "minimumBuildHelp": "安卓 versionCode，范围 1 ~ {{max}}（当前公开安装包构建号）；低于此值的平板必须更新。",
+          "minimumBuildRequired": "启用时必须填写最低支持构建号",
+          "minimumBuildInvalid": "最低支持构建号必须是不小于 1 的整数",
+          "minimumBuildAboveLatest": "最低支持构建号不能高于当前公开安卓 Pad POS 安装包的构建号，否则平板将无包可装",
+          "releaseMessageTooLong": "更新说明不能超过 1000 个字符",
+          "confirmTitle": "确认启用安卓 Pad POS 强制更新？",
+          "blockWarning": "构建号低于 {{build}} 的安卓 Pad POS 会在后台下载新安装包，当前交易收完后弹出必须安装的卡片；收银员最多可推迟 3 次、每次 30 分钟。",
+          "disableConfirmDescription": "停用后安卓 Pad POS 不再被要求强制安装新包，本次保存会同时清空最低支持构建号和更新说明。"
         }
       }
     }

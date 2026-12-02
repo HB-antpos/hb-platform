@@ -24,7 +24,7 @@
       "terminalDesc": {
         "mobile": "店员 / 店长移动 App。原生包与 OTA 分轨投放，OTA 区分 production / preview。",
         "ipad": "iPad 收银端。App Store 原生 + EAS OTA；OTA 页签可切换到安卓平板（同一套 App，按平台分开投放）。",
-        "android-pad": "安卓平板收银端（Galaxy Tab 等）。EAS 构建的 APK 手动安装；OTA 与 iPad 同一套管理，按平台独立投放。",
+        "android-pad": "安卓平板收银端（Galaxy Tab 等）。EAS 构建的 APK，可按最低支持构建号强制更新；OTA 与 iPad 同一套管理，按平台独立投放。",
         "handheld": "手持收银端。OTA 仅管理 production，设备认证后才下发决策。",
         "wpf": "Windows 收银客户端。安装包由 Web 上传，支持按分店 / 机器定向灰度。"
       },
@@ -96,6 +96,7 @@
         "mobile-android-ota": "Mobile · OTA Android",
         "ipad-ios-native": "iPad POS · iOS 原生",
         "ipad-ios-ota": "iPad POS · OTA iOS",
+        "android-pad-android-native": "安卓 Pad POS · Android 原生",
         "android-pad-android-ota": "安卓 Pad POS · OTA Android",
         "handheld-ios-native": "手持 POS · iOS 原生",
         "handheld-android-native": "手持 POS · Android 原生",

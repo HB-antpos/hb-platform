@@ -13,6 +13,10 @@ import {
 
 import type { ExpoPosRuntimeServices } from "@/core/runtime/expo-pos-runtime";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
+import {
+  APP_UPDATE_BACKGROUND_CHECK_INTERVAL_MS,
+  AppUpdateBackgroundCheckScheduler,
+} from "@/features/app-updates/app-update-background-check-scheduler";
 
 /**
  * 设备运行状态心跳周期：后台设备管理页以 45 秒为在线阈值（夜间窗口放宽到 12 分钟，见 WPF #926），
@@ -102,6 +106,33 @@ export function RuntimeWorkBridge() {
 
   const runtimeStatus = runtime.services?.runtimeStatus ?? null;
   const deviceAuthorized = isDeviceAuthorized(runtime.services);
+
+  useEffect(() => {
+    // 运行期间定时后台检查更新（对齐 WPF）：收银平板常驻前台，只靠回前台检查会一整天都查不到新版本。
+    // 只在前台且在线时检查；离线时不计时，联网恢复另有立即检查。
+    if (!controller || connectivity !== "online") return undefined;
+    const scheduler = new AppUpdateBackgroundCheckScheduler({
+      canCheck: () => AppState.currentState === "active",
+      check: async () => {
+        const result = await controller.onAppUpdateTimer(
+          APP_UPDATE_BACKGROUND_CHECK_INTERVAL_MS,
+        );
+        // 设备还没认证时 POS 策略接口本来就拿不到结果，不做 5 分钟快速重试，按正常节奏再查。
+        return deviceAuthorized ? result : "ok";
+      },
+      onError: (error) => {
+        applicationLog?.record({
+          level: "Warning",
+          message: "Scheduled app update check failed.",
+          category: "app-update.background-check",
+          error,
+          properties: { trigger: "timer" },
+        });
+      },
+    });
+    scheduler.start();
+    return () => scheduler.stop();
+  }, [applicationLog, connectivity, controller, deviceAuthorized]);
   useEffect(() => {
     // 设备已认证且在线时上报运行状态心跳（在线、应用版本），后台设备管理页据此显示（对齐 WPF #613）。
     // 心跳是看板信息：失败只吞掉，绝不影响收银；后台不发，回前台立即补发一次。

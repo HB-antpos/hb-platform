@@ -11,7 +11,21 @@ export type RuntimeBackgroundWorkPort = Readonly<{
     refreshOnStartup(): Promise<unknown>;
     refreshOnForeground(): Promise<unknown>;
     refreshOnNetworkAvailable(): Promise<unknown>;
+    /** 定时后台检查：刚查过返回 fresh，有一边没连上返回 stale。 */
+    refreshOnTimer?(
+      minimumIntervalMs: number,
+    ): Promise<"fresh" | "refreshed" | "stale">;
   }>;
+  /**
+   * 安卓平板 APK 自更新（iPad、开发包与旧安卓包为 null）。启动与回到前台的检查由服务自己挂，
+   * 这里只补「联网恢复」与「定时」两个触发；检查可能包含约 186 MB 的后台下载。
+   */
+  apkUpdates?:
+    | Readonly<{
+        check(reason: "network" | "timer"): Promise<unknown>;
+      }>
+    | null
+    | undefined;
   /**
    * 总部下发小票资料的后台同步。缺省（设备未就绪、旧组合）时整条链路静默跳过；
    * 实现保证永不 reject，且自身负责单飞、404 退避与失败日志。
@@ -88,6 +102,8 @@ export class RuntimeWorkController {
       this.requestReceiptProfileSync("network");
       this.requestPosSettingsSync("network");
       this.requestPromotionSync("network");
+      // 开机时离线的话 APK 首检会失败；联网后补查（不等它：可能包含长时间的后台下载）。
+      this.requestApkCheck("network");
     }
     await this.services.sync.onNetworkChanged(isOnline);
     if (isOnline) {
@@ -108,6 +124,42 @@ export class RuntimeWorkController {
    */
   public onPromotionTimer(): void {
     this.requestPromotionSync("timer");
+  }
+
+  /**
+   * 定时后台检查更新（由壳层的 AppUpdateBackgroundCheckScheduler 每 30 分钟调用一次）：
+   * OTA / 原生策略与安卓 APK 并行检查，互不影响。任一边没连上返回 retry，调度器改用 5 分钟快速重试。
+   * 不走「先同步、清外设队列」：那是回前台时为安全快照准备的稳定点，定时检查只读策略，
+   * 交易是否安全由更新门禁另外判断。
+   */
+  public async onAppUpdateTimer(
+    minimumIntervalMs: number,
+  ): Promise<"ok" | "retry"> {
+    const appUpdates = this.services.appUpdates;
+    const apkUpdates = this.services.apkUpdates;
+    const [policy, apk] = await Promise.allSettled([
+      appUpdates?.refreshOnTimer
+        ? appUpdates.refreshOnTimer(minimumIntervalMs)
+        : Promise.resolve("fresh" as const),
+      apkUpdates ? apkUpdates.check("timer") : Promise.resolve(null),
+    ]);
+    const policyStale =
+      policy.status === "rejected" || policy.value === "stale";
+    const apkUnreachable =
+      apk.status === "rejected" || apk.value === "unreachable";
+    return policyStale || apkUnreachable ? "retry" : "ok";
+  }
+
+  private requestApkCheck(reason: "network" | "timer"): void {
+    const port = this.services.apkUpdates;
+    if (!port) return;
+    try {
+      void Promise.resolve(port.check(reason)).catch(() => {
+        // 检查 / 下载失败由 APK 服务自己记状态（顶栏显示可重试），这里不再上抛。
+      });
+    } catch {
+      // 入口同步抛错同样不能影响联网恢复后的订单同步。
+    }
   }
 
   /** 收银端设置同步与其他触发器互不依赖：不等待、不让异常外溢；单飞与退避在服务内部。 */

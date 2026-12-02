@@ -16,7 +16,8 @@ import { compareWpfVersion, getWpfPolicySummary } from '../WpfVersions/logic'
 // ---------------------------------------------------------------------------
 
 // android-pad = 安卓平板大屏收银（与 iPad 同一 EAS 项目 hb-pos-ipad，后端 AppKey pos-ipad）；
-// 原生只有 EAS 构建的 APK（手动安装、没有原生更新策略），OTA 与 iPad 共用同一套管理、按 platform=android 隔离。
+// 原生是 EAS 构建的 APK，策略同 Mobile 安卓只设最低支持构建号（APK 页签里策略在上、构建列表在下）；
+// OTA 与 iPad 共用同一套管理、按 platform=android 隔离。
 export const RELEASE_TERMINALS = ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'] as const
 export type ReleaseTerminal = (typeof RELEASE_TERMINALS)[number]
 export type ReleaseCenterView = 'overview' | ReleaseTerminal | 'tools'
@@ -81,7 +82,7 @@ export function buildReleaseCenterSearch(view: ReleaseCenterView, lane?: string 
 }
 
 // ---------------------------------------------------------------------------
-// 总览矩阵：12 条轨道的当前生效策略，全部来自已有的只读接口。
+// 总览矩阵：13 条轨道的当前生效策略，全部来自已有的只读接口。
 // ---------------------------------------------------------------------------
 
 export const RELEASE_MATRIX_COLUMNS = [
@@ -100,6 +101,7 @@ export type ReleaseLaneKey =
   | 'mobile-android-ota'
   | 'ipad-ios-native'
   | 'ipad-ios-ota'
+  | 'android-pad-android-native'
   | 'android-pad-android-ota'
   | 'handheld-ios-native'
   | 'handheld-android-native'
@@ -122,6 +124,8 @@ export const RELEASE_LANE_DEFINITIONS: readonly ReleaseLaneDefinition[] = [
   { key: 'mobile-android-ota', terminal: 'mobile', lane: 'ota-android', column: 'android-ota' },
   { key: 'ipad-ios-native', terminal: 'ipad', lane: 'ios-native', column: 'ios-native' },
   { key: 'ipad-ios-ota', terminal: 'ipad', lane: 'ota', column: 'ios-ota' },
+  // 安卓平板原生最低构建号策略：挂在 APK 页签（策略与构建列表同屏）。
+  { key: 'android-pad-android-native', terminal: 'android-pad', lane: 'apk', column: 'android-native' },
   // 安卓平板 OTA 基线：与 iPad 同一套接口，platform=android。
   { key: 'android-pad-android-ota', terminal: 'android-pad', lane: 'ota', column: 'android-ota' },
   { key: 'handheld-ios-native', terminal: 'handheld', lane: 'ios-native', column: 'ios-native' },
@@ -134,6 +138,7 @@ export const RELEASE_LANE_DEFINITIONS: readonly ReleaseLaneDefinition[] = [
 /**
  * 总览矩阵里「只有安装包、没有更新策略」的格子：固定显示未启用，点击进入对应的构建页签。
  * 刻意不放进 RELEASE_LANE_DEFINITIONS：它没有策略可加载，也不应出现策略卡、状态点或待处理。
+ * 安卓 Pad 已有原生最低构建号策略（android-pad-android-native），目前没有这类格子。
  */
 export interface ReleaseBuildOnlyCell {
   terminal: ReleaseTerminal
@@ -141,9 +146,7 @@ export interface ReleaseBuildOnlyCell {
   column: ReleaseMatrixColumn
 }
 
-export const RELEASE_BUILD_ONLY_CELLS: readonly ReleaseBuildOnlyCell[] = [
-  { terminal: 'android-pad', lane: 'apk', column: 'android-native' },
-]
+export const RELEASE_BUILD_ONLY_CELLS: readonly ReleaseBuildOnlyCell[] = []
 
 export function findReleaseBuildOnlyCell(
   terminal: ReleaseTerminal,
@@ -266,16 +269,20 @@ export function summarizeNativeLane(
   }
 }
 
-/** Mobile 安卓原生：没有发布事实，目标固定为当前公开的 production 包，只设最低支持构建号。 */
+/**
+ * 安卓原生最低构建号策略（Mobile 安卓 / 安卓 Pad POS 同一形状）：没有发布事实，
+ * 目标固定为当前公开的 production 包，只设最低支持构建号。
+ */
 export function summarizeMobileAndroidNativeLane(
   policy: MobileAndroidNativeUpdatePolicy,
+  key: 'mobile-android-native' | 'android-pad-android-native' = 'mobile-android-native',
 ): ReleaseLaneSummary {
   const latest = policy.latestBuild
   const minimum = policy.minimumSupportedBuildNumber !== null
     ? `build ${policy.minimumSupportedBuildNumber}`
     : null
   return {
-    key: 'mobile-android-native',
+    key,
     status: policy.enabled ? 'active' : 'disabled',
     target: latest ? formatVersionBuild(latest.appVersion, latest.appBuildVersion) : null,
     detail: null,
@@ -475,7 +482,7 @@ export function resolveActiveReleaseLaneKey(
 // ---------------------------------------------------------------------------
 // 设备决策阶梯：客户端按自身版本落在哪一段，就收到哪种提示。口径与各后端判定一致：
 // - 原生 / 安装包：低于最低支持版本强制；required 时低于目标全部强制；其余可选提醒。
-// - Mobile 安卓原生：只拦截低于最低构建号的设备，可选提醒由安装包流程负责，与本策略无关。
+// - Mobile 安卓 / 安卓 Pad 原生：只强制低于最低构建号的设备，可选提醒由安装包流程负责，与本策略无关。
 // - OTA：只覆盖 Runtime 兼容且接入受控更新器的客户端，不能突破 Runtime 边界。
 // - WPF：高于目标的机器会收到回退（后端 IsRollback），开启强制更新开关时回退也必须执行。
 // ---------------------------------------------------------------------------
@@ -503,7 +510,7 @@ export function buildDecisionLadder(summary: ReleaseLaneSummary): DecisionSegmen
   }
   const target = summary.target ?? '--'
 
-  if (summary.key === 'mobile-android-native') {
+  if (summary.key === 'mobile-android-native' || summary.key === 'android-pad-android-native') {
     return [
       { kind: 'force', bound: summary.minimum, variant: 'below-minimum' },
       { kind: 'unaffected', bound: summary.minimum },

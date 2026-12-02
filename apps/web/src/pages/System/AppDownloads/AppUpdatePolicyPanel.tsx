@@ -92,6 +92,7 @@ import { MeasuredTable } from '../../../components/MeasuredTable'
 export type AppUpdatePolicyLane =
   | 'mobile-native'
   | 'mobile-android-native'
+  | 'pos-ipad-android-native'
   | 'mobile-ota'
   | 'ipad-native'
   | 'ipad-ota'
@@ -1469,6 +1470,19 @@ export default function AppUpdatePolicyPanel({
       label: t('system.appDownloads.updatePolicy.tabs.mobileAndroidNative'),
       children: (
         <MobileAndroidNativePolicyTab
+          canManage={canManage}
+          refreshVersion={mobileAndroidRefreshVersion}
+          onChanged={onChanged}
+        />
+      ),
+    },
+    {
+      // 安卓 Pad POS（hb-pos-ipad 的安卓 APK）沿用同一个最低构建号组件，只换接口与文案。
+      key: 'pos-ipad-android-native',
+      label: t('system.appDownloads.updatePolicy.posIpadAndroid.tabLabel'),
+      children: (
+        <MobileAndroidNativePolicyTab
+          app="pos-ipad-android"
           canManage={canManage}
           refreshVersion={mobileAndroidRefreshVersion}
           onChanged={onChanged}

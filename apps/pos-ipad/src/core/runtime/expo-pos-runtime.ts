@@ -14,6 +14,7 @@ import { loadAndroidApkInstallerNativeModule } from "../../features/app-updates/
 import {
   ANDROID_TABLET_APK_TRUSTED_ORIGINS,
   AndroidApkUpdateService,
+  androidTabletApkRequirementUrl,
   androidTabletLatestApkUrl,
 } from "../../features/app-updates/android-apk-update-service";
 import { AppUpdateCoordinator } from "../../features/app-updates/app-update-coordinator";
@@ -866,6 +867,45 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       new UpdateTransitionLeaseCoordinator();
     // 安卓平板：OTA 发现即后台下载、顶栏显示进度，下完给「立即重启」。iPad 一律维持原流程。
     const isAndroidTablet = HBPOS_DEVICE_SYSTEM === "AndroidTablet";
+    // 安卓平板 APK 自更新：只在带 HBAppInstaller 的安卓原生包、production / preview 档位启用。
+    // 新包来源是版本中心匿名接口（与 POS API 同域的主 API），只从可信 COS 下载；安装与 OTA 重启共用同一更新租约。
+    const latestApkUrl = isAndroidTablet
+      ? androidTabletLatestApkUrl(apiBaseUrl, publicExtra?.hbpos?.buildProfile)
+      : null;
+    const apkInstallerNative = latestApkUrl
+      ? loadAndroidApkInstallerNativeModule()
+      : null;
+    // 后台「安卓 Pad POS 最低支持构建号」判定（主 API 匿名接口）；读不到时 APK 服务沿用上次结果。
+    const apkRequirementUrl = isAndroidTablet
+      ? androidTabletApkRequirementUrl(
+          apiBaseUrl,
+          publicExtra?.hbpos?.buildProfile,
+        )
+      : null;
+    const apkUpdates =
+      latestApkUrl && apkInstallerNative
+        ? new AndroidApkUpdateService({
+            native: apkInstallerNative,
+            fetchLatest: () => fetchAnonymousJson(latestApkUrl, "android-latest"),
+            ...(apkRequirementUrl
+              ? {
+                  fetchRequirement: (installedVersionCode: number) =>
+                    fetchAnonymousJson(
+                      `${apkRequirementUrl}?build=${encodeURIComponent(String(installedVersionCode))}`,
+                      "pos-ipad-android requirement",
+                    ),
+                }
+              : {}),
+            trustedDownloadOrigins: ANDROID_TABLET_APK_TRUSTED_ORIGINS,
+            transition: appUpdateTransition,
+            getSafetySnapshot: () => {
+              if (!appUpdateSafety) {
+                throw new Error("App update safety is not initialized.");
+              }
+              return appUpdateSafety.getSnapshot();
+            },
+          })
+        : null;
     const appUpdates = new AppUpdateOrchestrator({
       installedVersion: appVersion,
       native: nativeAppUpdates,
@@ -892,6 +932,16 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             },
           }
         : {}),
+      // 安卓平板强制安装 APK：新包就绪后关闭新交易门禁（推迟期内照常收银）。
+      ...(apkUpdates
+        ? {
+            apkRequirement: {
+              isInstallEnforced: () => apkUpdates.isInstallEnforced(),
+              subscribe: (listener: () => void) =>
+                apkUpdates.subscribe(() => listener()),
+            },
+          }
+        : {}),
       safety: {
         getSafetySnapshot: () => {
           if (!appUpdateSafety) {
@@ -903,44 +953,6 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         },
       },
     });
-    // 安卓平板 APK 自更新：只在带 HBAppInstaller 的安卓原生包、production / preview 档位启用。
-    // 新包来源是版本中心匿名接口（与 POS API 同域的主 API），只从可信 COS 下载；安装与 OTA 重启共用同一更新租约。
-    const latestApkUrl = isAndroidTablet
-      ? androidTabletLatestApkUrl(apiBaseUrl, publicExtra?.hbpos?.buildProfile)
-      : null;
-    const apkInstallerNative = latestApkUrl
-      ? loadAndroidApkInstallerNativeModule()
-      : null;
-    const apkUpdates =
-      latestApkUrl && apkInstallerNative
-        ? new AndroidApkUpdateService({
-            native: apkInstallerNative,
-            fetchLatest: async () => {
-              const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 15_000);
-              try {
-                const response = await fetch(latestApkUrl, {
-                  headers: { Accept: "application/json" },
-                  signal: controller.signal,
-                });
-                if (!response.ok) {
-                  throw new Error(`android-latest HTTP ${response.status}`);
-                }
-                return (await response.json()) as unknown;
-              } finally {
-                clearTimeout(timeout);
-              }
-            },
-            trustedDownloadOrigins: ANDROID_TABLET_APK_TRUSTED_ORIGINS,
-            transition: appUpdateTransition,
-            getSafetySnapshot: () => {
-              if (!appUpdateSafety) {
-                throw new Error("App update safety is not initialized.");
-              }
-              return appUpdateSafety.getSnapshot();
-            },
-          })
-        : null;
     const printer = createLazyExpoPrinterAdapter();
     // 扫码枪同码连读过滤窗口：先按默认 600ms 生效，运行时就绪后再读本机保存的值。
     const scanRepeatWindow = new ScanRepeatWindowSetting(
@@ -1385,6 +1397,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           snapshot: readUpdateSnapshot,
           check: async (signal) => {
             throwIfRuntimeAborted(signal);
+            // 安卓平板同时手动检查新 APK：可能触发约 186 MB 的后台下载，所以不等它，进度看顶栏胶囊。
+            void apkUpdates?.check("manual").catch(() => undefined);
             await appUpdates.refreshOnForeground();
             throwIfRuntimeAborted(signal);
             return readUpdateSnapshot();
@@ -1642,4 +1656,22 @@ function bytesToLowerHex(bytes: Uint8Array): string {
   let hex = "";
   for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
   return hex;
+}
+
+/** 读主 API 的匿名 JSON 接口（APK 最新包 / 最低构建号判定）：15 秒超时，非 2xx 一律当作读失败。 */
+async function fetchAnonymousJson(url: string, label: string): Promise<unknown> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`${label} HTTP ${response.status}`);
+    }
+    return (await response.json()) as unknown;
+  } finally {
+    clearTimeout(timeout);
+  }
 }

@@ -359,6 +359,24 @@ export function createAppUpdatePolicyService(transport: AppUpdatePolicyTransport
       return normalizeMobileAndroidNativeUpdatePolicy(unwrap(response))
     },
 
+    // 安卓 Pad POS 原生最低构建号策略：与 Mobile 安卓同一套请求 / 响应形状，只换路由。
+    async getPosIpadAndroidNativePolicy(signal?: AbortSignal) {
+      const response = await transport.get('/api/app-update-policies/pos-ipad-android', { signal })
+      return normalizeMobileAndroidNativeUpdatePolicy(unwrap(response))
+    },
+
+    async savePosIpadAndroidNativePolicy(
+      payload: MobileAndroidNativeUpdatePolicyRequest,
+      signal?: AbortSignal,
+    ) {
+      const response = await transport.put(
+        '/api/app-update-policies/pos-ipad-android',
+        payload,
+        { signal },
+      )
+      return normalizeMobileAndroidNativeUpdatePolicy(unwrap(response))
+    },
+
     async getPosIpadNativePolicy(signal?: AbortSignal) {
       const response = await transport.get(
         '/api/app-update-policies/pos-ipad/native',

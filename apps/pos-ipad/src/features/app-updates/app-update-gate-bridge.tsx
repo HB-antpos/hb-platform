@@ -151,9 +151,14 @@ export function AppUpdateGateBridge() {
   const apkReady = usePosShellStore(
     (state) => state.apkUpdate?.state === "ready",
   );
+  // 可选更新只在交易结束后弹卡：定时后台检查随时可能落在扫码或结算中途（对齐 WPF 后台检查不打断收银）。
+  // 安卓：已下载好等重启的才弹（下载中只亮顶栏胶囊）；iPad：提示安装与等待重开都按交易安全决定显隐。
+  const optionalPhaseAwaitingSafe = backgroundEnabled
+    ? presentation.phase === "restart-pending"
+    : presentation.phase === "prompt" ||
+      presentation.phase === "restart-pending";
   const awaitingOptionalApply =
-    backgroundEnabled &&
-    presentation.phase === "restart-pending" &&
+    optionalPhaseAwaitingSafe &&
     presentation.requirement === "optional" &&
     (dismissedKey !== presentation.key ||
       revealedKey === presentation.key);
@@ -164,18 +169,27 @@ export function AppUpdateGateBridge() {
       return undefined;
     }
     // 只读核验，不进租约；交易一结束（购物车清空、支付恢复做完）就自动弹卡，交易开始又收起。
+    // iPad 这里只是把可选卡藏到交易结束再弹，店员没有被拦住：只记原因、不上报中心日志，
+    // 免得可选更新挂着的那几天每卖一单都写一条 restart-blocked（点「安装」被拦时另有上报）。
+    const note = (decision: AppUpdateRestartDecision) => {
+      if (backgroundEnabled) {
+        noteSafetyDecision(decision, "ota-card");
+      } else {
+        setBlockDecision(decision.canRestart ? null : decision);
+      }
+    };
     let cancelled = false;
     const check = () => {
       updates.readApplySafety().then(
         (decision) => {
           if (cancelled) return;
           setApplySafety(classifyApplySafety(decision));
-          noteSafetyDecision(decision, "ota-card");
+          note(decision);
         },
         () => {
           if (cancelled) return;
           setApplySafety("transaction-busy");
-          noteSafetyDecision(UNREADABLE_SAFETY, "ota-card");
+          note(UNREADABLE_SAFETY);
         },
       );
     };
@@ -185,7 +199,13 @@ export function AppUpdateGateBridge() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [awaitingOptionalApply, noteSafetyDecision, presentation.key, updates]);
+  }, [
+    awaitingOptionalApply,
+    backgroundEnabled,
+    noteSafetyDecision,
+    presentation.key,
+    updates,
+  ]);
 
   useEffect(() => {
     if (!updates || !backgroundEnabled) {
@@ -331,6 +351,17 @@ export function AppUpdateGateBridge() {
       (applySafety !== "safe" && applySafety !== "sync-busy"))
   ) {
     // 安卓：已下载好，但交易还没结束（或还没核验完）：先只亮顶栏胶囊，交易结束后再弹卡。
+    return null;
+  }
+  if (
+    !backgroundEnabled &&
+    presentation.requirement === "optional" &&
+    !working &&
+    applySafety !== "safe" &&
+    applySafety !== "sync-busy"
+  ) {
+    // iPad：交易进行中（或还没核验完）先不弹，交易结束后自动弹出，下一单开始又收起；
+    // 店员已点「安装更新」正在下载时保持显示，不因安全状态短暂变化把进行中的按钮收掉。
     return null;
   }
 
