@@ -1,4 +1,5 @@
 import type {
+  AppUpdateRestartBlockDetail,
   AppUpdateRestartSafetySnapshot,
   UpdateTransitionLeaseCoordinator,
 } from "../../features/app-updates";
@@ -2717,11 +2718,20 @@ export function createProductionPosRuntimeServices(
             true;
         let hasUnresolvedPayment = true;
         let hasRecoveryRequired = true;
+        // 具体是哪本账在拦：只用于更新提示与中心日志，不影响上面两个布尔值的失败关闭语义。
+        const blockingDetails: AppUpdateRestartBlockDetail[] = [];
         try {
-          hasUnresolvedPayment =
-            await paymentRuntime.recoveryProbe.hasRecoveryRequired();
+          const probe = paymentRuntime.recoveryProbe;
+          if (typeof probe.describeBlocking === "function") {
+            const kinds = await probe.describeBlocking();
+            blockingDetails.push(...kinds);
+            hasUnresolvedPayment = kinds.length > 0;
+          } else {
+            hasUnresolvedPayment = await probe.hasRecoveryRequired();
+          }
         } catch {
           // 支付耐久状态无法证明稳定时保持阻断，不影响独立核验退货状态。
+          blockingDetails.push("payment-check-failed");
         }
         try {
           // 分期 legacy 发现只冻结可验证环境；不提交金融操作，随后统一检查三类耐久恢复。
@@ -2749,6 +2759,9 @@ export function createProductionPosRuntimeServices(
               "Multiple installment actions require recovery.",
             );
           }
+          if (payment !== null) blockingDetails.push("installment-payment");
+          if (lifecycle !== null) blockingDetails.push("installment-lifecycle");
+          if (acknowledgement !== null) blockingDetails.push("installment-ack");
           hasUnresolvedPayment =
             hasUnresolvedPayment ||
             payment !== null ||
@@ -2757,16 +2770,23 @@ export function createProductionPosRuntimeServices(
         } catch {
           // 分期 action、lifecycle 或 ACK 读取失败时仍按需要恢复处理。
           hasUnresolvedPayment = true;
+          blockingDetails.push("installment-check-failed");
         }
         try {
           hasRecoveryRequired =
             await terminalReturnRecoveryLedger.hasRecoverableForTerminal(
               input.auditMetadata,
             );
+          if (hasRecoveryRequired) blockingDetails.push("return-recovery");
         } catch {
           // 退货终端恢复读取失败同样不能当成安全。
+          blockingDetails.push("return-check-failed");
         }
         return Object.freeze({
+          // 只有确实被拦时才带细项，空闲快照保持原有形状。
+          ...(blockingDetails.length > 0
+            ? { blockingDetails: Object.freeze([...blockingDetails]) }
+            : {}),
           hasActiveCart:
             cartBefore ||
             activePricingCart.getSnapshot().lines.length > 0,

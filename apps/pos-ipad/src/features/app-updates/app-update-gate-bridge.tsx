@@ -18,6 +18,7 @@ import {
 
 import type { AppUpdateRestartDecision } from "./app-update-coordinator";
 import {
+  describeRestartBlock,
   resolveAppUpdateCopy,
   type AppUpdateCopyKey,
 } from "./app-update-copy";
@@ -27,6 +28,10 @@ import type {
   AppUpdateOrchestrator,
   AppUpdatePresentation,
 } from "./app-update-orchestrator";
+import {
+  reportRestartBlock,
+  type RestartBlockSource,
+} from "./restart-block-diagnostics";
 
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
@@ -74,6 +79,12 @@ function classifyApplySafety(decision: AppUpdateRestartDecision): ApplySafety {
     : "transaction-busy";
 }
 
+/** 安全检查本身读取失败：按「无法确认本机空闲」说明并上报。 */
+const UNREADABLE_SAFETY: AppUpdateRestartDecision = Object.freeze({
+  canRestart: false,
+  reason: "invalid-safety-snapshot",
+});
+
 const RECOVERY_ACCESS_PATHS = new Set([
   "/registration",
   "/update-recovery",
@@ -113,6 +124,26 @@ export function AppUpdateGateBridge() {
   /** 店员点顶栏「新版已就绪」主动打开的目标：交易进行中也显示（按钮会说明要先收口）。 */
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [applySafety, setApplySafety] = useState<ApplySafety>("unknown");
+  // 最近一次被拦下的具体原因：提示卡据此写明「卡在哪、去哪处理」，不再只给一句通用提示。
+  const [blockDecision, setBlockDecision] =
+    useState<AppUpdateRestartDecision | null>(null);
+  const applicationLog = runtime.services?.applicationLog ?? null;
+  const noteSafetyDecision = useCallback(
+    (decision: AppUpdateRestartDecision, source: RestartBlockSource) => {
+      setBlockDecision(decision.canRestart ? null : decision);
+      reportRestartBlock(applicationLog, decision, source);
+    },
+    [applicationLog],
+  );
+  const refreshBlockDecision = useCallback(
+    (source: RestartBlockSource) => {
+      updates?.readApplySafety().then(
+        (decision) => noteSafetyDecision(decision, source),
+        () => noteSafetyDecision(UNREADABLE_SAFETY, source),
+      );
+    },
+    [noteSafetyDecision, updates],
+  );
   const setAppUpdateIndicator = usePosShellStore(
     (state) => state.setAppUpdate,
   );
@@ -137,10 +168,14 @@ export function AppUpdateGateBridge() {
     const check = () => {
       updates.readApplySafety().then(
         (decision) => {
-          if (!cancelled) setApplySafety(classifyApplySafety(decision));
+          if (cancelled) return;
+          setApplySafety(classifyApplySafety(decision));
+          noteSafetyDecision(decision, "ota-card");
         },
         () => {
-          if (!cancelled) setApplySafety("transaction-busy");
+          if (cancelled) return;
+          setApplySafety("transaction-busy");
+          noteSafetyDecision(UNREADABLE_SAFETY, "ota-card");
         },
       );
     };
@@ -150,7 +185,7 @@ export function AppUpdateGateBridge() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [awaitingOptionalApply, presentation.key, updates]);
+  }, [awaitingOptionalApply, noteSafetyDecision, presentation.key, updates]);
 
   useEffect(() => {
     if (!updates || !backgroundEnabled) {
@@ -221,6 +256,7 @@ export function AppUpdateGateBridge() {
       }
       if (result.action === "blocked") {
         setErrorKey("error.notSafe");
+        refreshBlockDecision("ota-install");
         return;
       }
       if (
@@ -234,7 +270,7 @@ export function AppUpdateGateBridge() {
     } finally {
       setWorking(false);
     }
-  }, [updates, working]);
+  }, [refreshBlockDecision, updates, working]);
 
   // 「立即重启」：成功时进程被替换、Promise 不返回，按钮保持「正在重启…」；
   // 被拒（有未完成交易等）或 reload 失败才恢复按钮并给出提示。
@@ -244,19 +280,20 @@ export function AppUpdateGateBridge() {
     setErrorKey(null);
     try {
       const result = await updates.restartToApplyDownloadedUpdate();
-      setErrorKey(
+      const nextErrorKey: AppUpdateCopyKey =
         result.reason === "restart-unavailable" ||
           result.reason === "not-downloaded"
           ? "error.restartFailed"
           : backgroundEnabled && SYNC_BUSY_REASONS.has(result.reason)
             ? "error.busy"
-            : "error.notSafe",
-      );
+            : "error.notSafe";
+      setErrorKey(nextErrorKey);
+      if (nextErrorKey === "error.notSafe") refreshBlockDecision("ota-restart");
     } catch {
       setErrorKey("error.restartFailed");
     }
     setWorking(false);
-  }, [backgroundEnabled, updates, working]);
+  }, [backgroundEnabled, refreshBlockDecision, updates, working]);
 
   const retryDownload = useCallback(() => {
     setErrorKey(null);
@@ -381,7 +418,9 @@ export function AppUpdateGateBridge() {
       ) : null}
       {visibleErrorKey ? (
         <Text accessibilityRole="alert" style={styles.error}>
-          {copy[visibleErrorKey]}
+          {visibleErrorKey === "error.notSafe"
+            ? describeRestartBlock(copy, blockDecision)
+            : copy[visibleErrorKey]}
         </Text>
       ) : null}
     </>
