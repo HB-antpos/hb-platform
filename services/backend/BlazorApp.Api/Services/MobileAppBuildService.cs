@@ -185,15 +185,32 @@ namespace BlazorApp.Api.Services
             return ApiResponse<MobileAppBuildDto?>.OK(entity == null ? null : MapToDto(entity));
         }
 
-        public async Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicMobileAndroidAsync(
+        public Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicMobileAndroidAsync(
             string profile
         )
         {
+            return GetLatestPublicAndroidAsync(MobileAppKeys.Mobile, profile);
+        }
+
+        /// <summary>
+        /// 严格公开安卓包筛选（Mobile 匿名 android-latest 与各安卓原生最低构建号策略共用）：
+        /// 只认 COS 镜像成功、带合法 sha256 且大小在上限内的 finished 构建。AppKey 非法时视为无包。
+        /// </summary>
+        public async Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicAndroidAsync(
+            string appKey,
+            string profile
+        )
+        {
+            if (!MobileAppKeys.TryNormalize(appKey, out var normalizedAppKey))
+            {
+                return ApiResponse<MobileAppBuildDto?>.OK(null);
+            }
+
             var normalizedProfile = NormalizeProfile(profile);
             var candidates = await _db
                 .Queryable<MobileAppBuild>()
                 .Where(x =>
-                    x.AppKey == MobileAppKeys.Mobile
+                    x.AppKey == normalizedAppKey
                     && x.Platform == "android"
                     && x.Status == "finished"
                     && x.BuildProfile == normalizedProfile

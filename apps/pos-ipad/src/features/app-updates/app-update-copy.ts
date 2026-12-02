@@ -72,6 +72,12 @@ export const appUpdateEnglishCopy = {
   "blockDetail.installment-check-failed": "Installment status could not be read.",
   "blockDetail.return-recovery": "Open Returns to finish the recovery.",
   "blockDetail.return-check-failed": "Return status could not be read.",
+  "apk.requiredTitle": "Install the new HB POS version to keep selling",
+  "apk.requiredBody":
+    "This version is no longer supported. Tap Install and confirm in the Android installer. When it finishes, tap Open to return to HB POS. Data, device registration and Bluetooth pairing are all kept.",
+  "action.postpone": "Remind me in 30 min",
+  "apk.postponesLeft": "You can postpone {count} more time(s).",
+  "apk.noPostponesLeft": "No postpones left. Install now to keep selling.",
 } as const;
 
 export type AppUpdateCopyKey = keyof typeof appUpdateEnglishCopy;
@@ -135,6 +141,12 @@ export const appUpdateChineseCopy: Record<
   "blockDetail.installment-check-failed": "读取分期状态失败。",
   "blockDetail.return-recovery": "请打开「退货」完成恢复。",
   "blockDetail.return-check-failed": "读取退货状态失败。",
+  "apk.requiredTitle": "安装新版 HB POS 后才能继续收银",
+  "apk.requiredBody":
+    "当前版本已停止支持。点「安装」后在系统安装器里再确认一次；装好后点「打开」回到 HB POS，本机数据、设备注册和蓝牙配对全部保留。",
+  "action.postpone": "30 分钟后再提醒",
+  "apk.postponesLeft": "还可以推迟 {count} 次。",
+  "apk.noPostponesLeft": "推迟次数已用完，请现在安装后继续收银。",
 };
 
 /**

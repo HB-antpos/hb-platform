@@ -7,6 +7,7 @@ import {
   buildMobileAndroidNativePolicyConfirmation,
   buildMobileAndroidNativePolicyFormValue,
   buildMobileAndroidNativePolicyRequest,
+  androidNativePolicyMessagePrefix,
   formatMobileAndroidBuildLabel,
   mobileAndroidNativePolicyErrorMessageKey,
   resolveMobileAndroidNativePolicySaveError,
@@ -227,6 +228,7 @@ function loadLocale(language: 'zh' | 'en') {
     readFileSync(`src/pages/System/AppDownloads/mobileAndroidNativePolicyMessages.${language}.json`, 'utf8'),
   )
   global.system.appDownloads.updatePolicy.mobileAndroid = page.system.appDownloads.updatePolicy.mobileAndroid
+  global.system.appDownloads.updatePolicy.posIpadAndroid = page.system.appDownloads.updatePolicy.posIpadAndroid
   return global
 }
 const zhLocale = loadLocale('zh')
@@ -273,6 +275,43 @@ for (const locale of [zhLocale, enLocale]) {
     '最低构建号说明必须写明公开包构建号上限',
   )
 }
+// 安卓 Pad POS：同一组文案键放在 posIpadAndroid 命名空间，错误码映射按终端切换。
+assertEqual(androidNativePolicyMessagePrefix(), 'system.appDownloads.updatePolicy.mobileAndroid', '缺省仍是 Mobile 安卓')
+assertEqual(
+  mobileAndroidNativePolicyErrorMessageKey('MINIMUM_BUILD_ABOVE_LATEST'),
+  'system.appDownloads.updatePolicy.mobileAndroid.minimumBuildAboveLatest',
+  'Mobile 安卓错误码文案键不变',
+)
+assertEqual(
+  mobileAndroidNativePolicyErrorMessageKey('NO_LATEST_BUILD', 'pos-ipad-android'),
+  'system.appDownloads.updatePolicy.posIpadAndroid.noLatestBuild',
+  '平板错误码走 posIpadAndroid 文案',
+)
+for (const locale of [zhLocale, enLocale]) {
+  const mobileCopy = locale.system.appDownloads.updatePolicy.mobileAndroid
+  const padCopy = locale.system.appDownloads.updatePolicy.posIpadAndroid
+  assertEqual(typeof padCopy.tabLabel, 'string', '必须定义「安卓 Pad POS 原生」页签文案')
+  for (const key of Object.keys(mobileCopy)) {
+    assertEqual(typeof padCopy[key], 'string', `安卓 Pad POS 原生策略必须定义与 Mobile 相同的文案键 ${key}`)
+  }
+  for (const code of errorCodes) {
+    const leaf = mobileAndroidNativePolicyErrorMessageKey(code, 'pos-ipad-android').split('.').pop() as string
+    assertEqual(typeof padCopy[leaf], 'string', `平板错误码 ${code} 必须有多语言文案`)
+  }
+  assertEqual(padCopy.blockWarning.includes('{{build}}'), true, '平板提示必须写明具体的最低构建号')
+  assertEqual(padCopy.minimumBuildHelp.includes('{{max}}'), true, '平板最低构建号说明必须写明公开包构建号上限')
+}
+assertEqual(
+  zhLocale.system.appDownloads.updatePolicy.posIpadAndroid.blockWarning.includes('最多可推迟 3 次、每次 30 分钟'),
+  true,
+  '平板中文确认必须写明收完当前交易后安装、最多推迟 3 次每次 30 分钟',
+)
+assertEqual(
+  zhLocale.system.appDownloads.updatePolicy.posIpadAndroid.blockWarning.includes('当前交易收完后'),
+  true,
+  '平板中文确认必须写明当前交易收完后才弹出',
+)
+
 assertEqual(
   zhLocale.system.appDownloads.updatePolicy.mobileAndroid.blockWarning,
   '构建号低于 {{build}} 的安卓设备会被整页拦截，必须安装最新安装包后才能继续使用。',
@@ -287,6 +326,18 @@ assertEqual(
     && panelSource.includes('<MobileAndroidNativePolicyTab'),
   true,
   '更新策略面板必须挂载「Mobile 安卓原生」页签',
+)
+assertEqual(
+  panelSource.includes("key: 'pos-ipad-android-native'")
+    && panelSource.includes('app="pos-ipad-android"'),
+  true,
+  '更新策略面板必须挂载「安卓 Pad POS 原生」页签',
+)
+const pageSource = readFileSync('src/pages/System/AppDownloads/index.tsx', 'utf8')
+assertEqual(
+  /case 'android-pad:apk':[\s\S]*?lane="pos-ipad-android-native"[\s\S]*?appKey="pos-ipad"/.test(pageSource),
+  true,
+  '安卓 Pad APK 页签必须策略在上、APK 列表在下',
 )
 assertEqual(
   panelSource.includes('setMobileAndroidRefreshVersion((version) => version + 1)'),

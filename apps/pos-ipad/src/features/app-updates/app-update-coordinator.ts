@@ -11,7 +11,12 @@ import {
   type PosIpadUpdatePolicyStorePort,
 } from "@/core/contracts/app-updates";
 
-export type AppUpdateRefreshReason = "startup" | "foreground" | "network";
+/** timer = 运行期间的定时后台检查（收银平板常驻前台，只靠回前台检查会一整天都查不到新版本）。 */
+export type AppUpdateRefreshReason =
+  | "startup"
+  | "foreground"
+  | "network"
+  | "timer";
 
 export type AppUpdateRefreshResult = Readonly<{
   reason: AppUpdateRefreshReason;
@@ -126,6 +131,10 @@ export class AppUpdateCoordinator {
 
   public refreshOnNetworkAvailable(): Promise<AppUpdateRefreshResult> {
     return this.refresh("network");
+  }
+
+  public refreshOnTimer(): Promise<AppUpdateRefreshResult> {
+    return this.refresh("timer");
   }
 
   public refresh(reason: AppUpdateRefreshReason): Promise<AppUpdateRefreshResult> {

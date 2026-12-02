@@ -170,7 +170,7 @@ const transport: AppUpdatePolicyTransport = {
         },
       }
     }
-    if (url === '/api/app-update-policies/mobile-android') {
+    if (url === '/api/app-update-policies/mobile-android' || url === '/api/app-update-policies/pos-ipad-android') {
       return {
         success: true,
         data: {
@@ -275,7 +275,7 @@ const transport: AppUpdatePolicyTransport = {
         data: { id: 'assign-store', targetType: 'store', policyVersion: 8, releaseId: 'ota-2' },
       }
     }
-    if (url === '/api/app-update-policies/mobile-android') {
+    if (url === '/api/app-update-policies/mobile-android' || url === '/api/app-update-policies/pos-ipad-android') {
       // 后端返回无公开包、策略已停用的默认形态，校验 latestBuild=null 的规范化。
       return {
         success: true,
@@ -595,6 +595,42 @@ async function run() {
     '公开安卓包构建号非正整数时必须视为无可用公开包',
   )
   assertEqual(malformedAndroidPolicy.policyVersion, 0, '缺失策略版本时回退为 0')
+
+  // ---- 安卓 Pad POS 原生最低构建号策略：同一套形状与规范化，只换路由 ----
+  const padPolicy = await service.getPosIpadAndroidNativePolicy(controller.signal)
+  assertDeepEqual(
+    calls[calls.length - 1],
+    {
+      method: 'get',
+      url: '/api/app-update-policies/pos-ipad-android',
+      params: undefined,
+      signal: controller.signal,
+    },
+    '安卓 Pad POS 原生策略 GET 路径应固定并透传 AbortSignal',
+  )
+  assertDeepEqual(padPolicy, androidPolicy, '安卓 Pad POS 原生策略复用 Mobile 安卓的规范化')
+
+  const savedPadPolicy = await service.savePosIpadAndroidNativePolicy({
+    expectedPolicyVersion: 3,
+    enabled: true,
+    minimumSupportedBuildNumber: 12,
+    releaseMessage: null,
+  })
+  assertDeepEqual(
+    calls[calls.length - 1],
+    {
+      method: 'put',
+      url: '/api/app-update-policies/pos-ipad-android',
+      payload: {
+        expectedPolicyVersion: 3,
+        enabled: true,
+        minimumSupportedBuildNumber: 12,
+        releaseMessage: null,
+      },
+    },
+    '安卓 Pad POS 原生策略 PUT 必须只携带契约约定的四个字段',
+  )
+  assertEqual(savedPadPolicy.policyVersion, 4, '安卓 Pad POS PUT 返回的策略版本必须回填')
 
   // ---- iPad OTA 覆盖层 ----
   const assignments = await service.getPosIpadOtaAssignments('ios', controller.signal)

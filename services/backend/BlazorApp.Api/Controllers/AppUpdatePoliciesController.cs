@@ -13,7 +13,8 @@ public sealed class AppUpdatePoliciesController(
     INativeAppUpdatePolicyService service,
     IPosHandheldUpdatePolicyService? posHandheldService = null,
     IMobileOtaPolicyService? mobileOtaService = null,
-    IMobileAndroidNativeUpdatePolicyService? mobileAndroidService = null
+    IMobileAndroidNativeUpdatePolicyService? mobileAndroidService = null,
+    IPosIpadAndroidNativeUpdatePolicyService? posIpadAndroidService = null
 )
     : ControllerBase
 {
@@ -55,6 +56,27 @@ public sealed class AppUpdatePoliciesController(
             User.Identity?.Name ?? "System"
         );
         // 版本缺失 / 冲突返回 409，其余校验错误沿用 iOS 的 200 + success:false。
+        return ToMutationResult(response);
+    }
+
+    // 安卓 Pad POS 原生最低构建号策略：权限与返回码与 mobile-android 完全一致。
+    [HttpGet("pos-ipad-android")]
+    [Authorize(Policy = Permissions.System.ViewAppDownloads)]
+    public async Task<IActionResult> GetPosIpadAndroid()
+    {
+        return Ok(await PosIpadAndroidService.GetPolicyAsync());
+    }
+
+    [HttpPut("pos-ipad-android")]
+    [Authorize(Policy = Permissions.System.ManageAppDownloads)]
+    public async Task<IActionResult> PutPosIpadAndroid(
+        [FromBody] MobileAndroidNativeUpdatePolicyRequest request
+    )
+    {
+        var response = await PosIpadAndroidService.SetPolicyAsync(
+            request,
+            User.Identity?.Name ?? "System"
+        );
         return ToMutationResult(response);
     }
 
@@ -195,6 +217,10 @@ public sealed class AppUpdatePoliciesController(
     private IMobileAndroidNativeUpdatePolicyService MobileAndroidService =>
         mobileAndroidService
         ?? throw new InvalidOperationException("Mobile 安卓原生更新策略服务未注册");
+
+    private IPosIpadAndroidNativeUpdatePolicyService PosIpadAndroidService =>
+        posIpadAndroidService
+        ?? throw new InvalidOperationException("安卓 Pad POS 原生更新策略服务未注册");
 
     private IActionResult ToMutationResult<T>(ApiResponse<T> response) =>
         response.ErrorCode

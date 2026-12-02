@@ -19,6 +19,25 @@
           "confirmTitle": "Enable the required Android update?",
           "blockWarning": "Android devices with a build lower than {{build}} will be blocked with a full-screen gate and must install the latest package before they can continue.",
           "disableConfirmDescription": "After disabling, Android devices are no longer blocked. This save also clears the minimum supported build and release message."
+        },
+        "posIpadAndroid": {
+          "tabLabel": "Android Pad POS native",
+          "boundaryTitle": "Android Pad POS requires updates by minimum supported build (versionCode)",
+          "boundaryDescription": "When enabled, Android Pad POS tablets with a build lower than the minimum supported build download the current public production package in the background and, once the current sale is finished, show a card that requires installing it. Cashiers can postpone it at most 3 times, 30 minutes each. Optional update prompts are still handled by the tablet package flow and are not affected by this policy; iPad is not affected.",
+          "loadFailed": "Failed to load the Android Pad POS native update policy",
+          "latestBuildTitle": "Current Public Android Pad POS Package",
+          "latestBuild": "Public package",
+          "completedAt": "Build completed at",
+          "noLatestBuild": "There is no mirrored production Android Pad POS package with a complete checksum, so the required update cannot be enabled.",
+          "minimumBuild": "Minimum Supported Build",
+          "minimumBuildHelp": "Android versionCode, from 1 to {{max}} (the current public package build). Tablets below this value must update.",
+          "minimumBuildRequired": "Enter the minimum supported build before enabling",
+          "minimumBuildInvalid": "The minimum supported build must be an integer of at least 1",
+          "minimumBuildAboveLatest": "The minimum supported build cannot be higher than the current public Android Pad POS package build, otherwise tablets would have nothing to install",
+          "releaseMessageTooLong": "The release message cannot exceed 1000 characters",
+          "confirmTitle": "Enable the required Android Pad POS update?",
+          "blockWarning": "Android Pad POS tablets with a build lower than {{build}} download the new package in the background and show a required-install card once the current sale is finished. Cashiers can postpone it at most 3 times, 30 minutes each.",
+          "disableConfirmDescription": "After disabling, Android Pad POS tablets are no longer required to install the new package. This save also clears the minimum supported build and release message."
         }
       }
     }

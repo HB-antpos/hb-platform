@@ -1,5 +1,6 @@
 using System.Globalization;
 using BlazorApp.Api.Interfaces;
+using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models.HBweb;
 using Microsoft.Extensions.Options;
@@ -8,24 +9,79 @@ using SqlSugar;
 namespace BlazorApp.Api.Services;
 
 /// <summary>
-/// Mobile 安卓原生「最低支持构建号」强制更新策略。
-/// 写入沿用 iOS 原生策略的事务 applock、幂等与乐观锁；判定只给出 none / required，
-/// 可选更新仍由匿名 android-latest 流程负责。
+/// 安卓原生「最低支持构建号」策略的作用域。Mobile 安卓与安卓 Pad POS 共用同一张表与同一套逻辑，
+/// 按 PolicyKey 隔离行、按锁资源隔离写入，公开包按各自 AppKey 读取。
 /// </summary>
-public sealed class MobileAndroidNativeUpdatePolicyService(
+public sealed class AndroidNativeUpdatePolicyScope
+{
+    private AndroidNativeUpdatePolicyScope(
+        string policyKey,
+        string mutationLockResource,
+        string buildAppKey,
+        string policyLabel,
+        string packageLabel,
+        string saveFailedErrorCode
+    )
+    {
+        PolicyKey = policyKey;
+        MutationLockResource = mutationLockResource;
+        BuildAppKey = buildAppKey;
+        PolicyLabel = policyLabel;
+        PackageLabel = packageLabel;
+        SaveFailedErrorCode = saveFailedErrorCode;
+    }
+
+    public static readonly AndroidNativeUpdatePolicyScope Mobile = new(
+        AppUpdateApps.MobileAndroid,
+        "app-update-policy:native:mobile-android",
+        MobileAppKeys.Mobile,
+        "Mobile 安卓原生策略",
+        "安卓包",
+        MobileAndroidNativeUpdatePolicyErrorCodes.SaveFailed
+    );
+
+    public static readonly AndroidNativeUpdatePolicyScope PosIpadAndroid = new(
+        AppUpdateApps.PosIpadAndroid,
+        "app-update-policy:native:pos-ipad-android",
+        MobileAppKeys.PosIpad,
+        "安卓 Pad POS 原生策略",
+        "安卓 Pad POS 安装包",
+        MobileAndroidNativeUpdatePolicyErrorCodes.PosIpadAndroidSaveFailed
+    );
+
+    /// <summary>策略行的 PolicyKey。</summary>
+    public string PolicyKey { get; }
+
+    /// <summary>写入时事务 applock 的资源名。</summary>
+    public string MutationLockResource { get; }
+
+    /// <summary>读取最新严格公开包时用的构建 AppKey。</summary>
+    public string BuildAppKey { get; }
+
+    /// <summary>日志与保存失败文案里的策略名。</summary>
+    public string PolicyLabel { get; }
+
+    /// <summary>「没有公开包」等文案里的安装包名。</summary>
+    public string PackageLabel { get; }
+
+    public string SaveFailedErrorCode { get; }
+}
+
+/// <summary>
+/// 安卓原生「最低支持构建号」强制更新策略（按 <see cref="AndroidNativeUpdatePolicyScope"/> 区分终端）。
+/// 写入沿用 iOS 原生策略的事务 applock、幂等与乐观锁；判定只给出 none / required，
+/// 可选更新仍由各终端的匿名 android-latest 流程负责。
+/// </summary>
+public abstract class AndroidNativeUpdatePolicyServiceBase(
     ISqlSugarClient db,
     IMobileAppBuildService mobileAppBuildService,
-    ILogger<MobileAndroidNativeUpdatePolicyService> logger,
-    IOptions<MobileAppBuildOptions>? mobileAppBuildOptions = null
-) : IMobileAndroidNativeUpdatePolicyService
+    ILogger logger,
+    AndroidNativeUpdatePolicyScope scope,
+    bool publicBuildsEnabled
+)
 {
-    private const string PolicyKey = AppUpdateApps.MobileAndroid;
-    private const string MutationLockResource = "app-update-policy:native:mobile-android";
     private const string PublicProfile = "production";
     private const int ReleaseMessageMaxLength = 1000;
-
-    private readonly MobileAppBuildOptions _mobileAppBuildOptions =
-        mobileAppBuildOptions?.Value ?? new MobileAppBuildOptions();
 
     public async Task<ApiResponse<MobileAndroidNativeUpdatePolicyDto>> GetPolicyAsync()
     {
@@ -84,7 +140,7 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
             return ValidationError(
                 MobileAndroidNativeUpdatePolicyErrorCodes.MinimumBuildAboveLatest,
                 latest is null
-                    ? "当前没有可公开安装的 production 安卓包，无法启用强制更新"
+                    ? $"当前没有可公开安装的 production {scope.PackageLabel}，无法启用强制更新"
                     : $"最低支持构建号不能高于当前公开安装包的构建号 {latest.AppBuildVersion}"
             );
         }
@@ -99,7 +155,7 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
             ApiResponse<MobileAndroidNativeUpdatePolicyDto>? mutationError = null;
             var transaction = await db.Ado.UseTranAsync(async () =>
             {
-                await AppUpdatePolicyMutationLock.AcquireAsync(db, MutationLockResource);
+                await AppUpdatePolicyMutationLock.AcquireAsync(db, scope.MutationLockResource);
                 var existing = await LoadPolicyAsync();
                 var actualPolicyVersion = existing?.PolicyVersion ?? 0;
 
@@ -129,7 +185,7 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
                 var entity = existing ?? new MobileAndroidNativeUpdatePolicy
                 {
                     Id = Guid.NewGuid(),
-                    PolicyKey = PolicyKey,
+                    PolicyKey = scope.PolicyKey,
                     CreatedAt = now,
                     CreatedBy = user,
                     IsDeleted = false,
@@ -171,19 +227,24 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
             {
                 logger.LogInformation(
                     transaction.ErrorException,
-                    "Mobile 安卓原生策略首次并发写入冲突，锁内重读后重试"
+                    "{PolicyLabel}首次并发写入冲突，锁内重读后重试",
+                    scope.PolicyLabel
                 );
                 continue;
             }
 
-            logger.LogError(transaction.ErrorException, "Mobile 安卓原生策略事务保存失败");
+            logger.LogError(
+                transaction.ErrorException,
+                "{PolicyLabel}事务保存失败",
+                scope.PolicyLabel
+            );
             return ApiResponse<MobileAndroidNativeUpdatePolicyDto>.Error(
-                "Mobile 安卓原生策略保存失败",
-                MobileAndroidNativeUpdatePolicyErrorCodes.SaveFailed
+                $"{scope.PolicyLabel}保存失败",
+                scope.SaveFailedErrorCode
             );
         }
 
-        throw new InvalidOperationException("Mobile 安卓原生策略重试状态无效");
+        throw new InvalidOperationException($"{scope.PolicyLabel}重试状态无效");
     }
 
     public async Task<MobileAndroidNativeUpdateDecisionDto> GetDecisionAsync(string? build)
@@ -225,20 +286,23 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
 
     private async Task<MobileAndroidNativeUpdatePolicy?> LoadPolicyAsync() =>
         await db.Queryable<MobileAndroidNativeUpdatePolicy>()
-            .FirstAsync(item => item.PolicyKey == PolicyKey && !item.IsDeleted);
+            .FirstAsync(item => item.PolicyKey == scope.PolicyKey && !item.IsDeleted);
 
     /// <summary>
-    /// 复用匿名 android-latest（profile=production、integrity=sha256-v1）的同一筛选：
-    /// 自动更新开关关闭时视为没有公开包；versionCode 无法解析为正整数时同样视为不可用。
+    /// 复用 Mobile 匿名 android-latest（profile=production、integrity=sha256-v1）的同一严格筛选，按作用域 AppKey 读取：
+    /// 公开包开关关闭时视为没有公开包；versionCode 无法解析为正整数时同样视为不可用。
     /// </summary>
     private async Task<MobileAndroidLatestBuildDto?> LoadLatestPublicBuildAsync()
     {
-        if (!_mobileAppBuildOptions.PublicAndroidUpdatesEnabled)
+        if (!publicBuildsEnabled)
         {
             return null;
         }
 
-        var result = await mobileAppBuildService.GetLatestPublicMobileAndroidAsync(PublicProfile);
+        var result = await mobileAppBuildService.GetLatestPublicAndroidAsync(
+            scope.BuildAppKey,
+            PublicProfile
+        );
         if (!result.Success || result.Data is null)
         {
             return null;
@@ -247,7 +311,8 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
         if (!TryParsePositiveInt(result.Data.AppBuildVersion, out var versionCode))
         {
             logger.LogWarning(
-                "公开安卓包 versionCode 无法解析为正整数，EasBuildId: {EasBuildId}, AppBuildVersion: {AppBuildVersion}",
+                "公开{PackageLabel} versionCode 无法解析为正整数，EasBuildId: {EasBuildId}, AppBuildVersion: {AppBuildVersion}",
+                scope.PackageLabel,
                 result.Data.EasBuildId,
                 result.Data.AppBuildVersion
             );
@@ -330,3 +395,40 @@ public sealed class MobileAndroidNativeUpdatePolicyService(
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
+
+/// <summary>
+/// Mobile 安卓原生最低构建号策略：PolicyKey mobile-android，公开包受 PublicAndroidUpdatesEnabled 开关控制。
+/// </summary>
+public sealed class MobileAndroidNativeUpdatePolicyService(
+    ISqlSugarClient db,
+    IMobileAppBuildService mobileAppBuildService,
+    ILogger<MobileAndroidNativeUpdatePolicyService> logger,
+    IOptions<MobileAppBuildOptions>? mobileAppBuildOptions = null
+)
+    : AndroidNativeUpdatePolicyServiceBase(
+        db,
+        mobileAppBuildService,
+        logger,
+        AndroidNativeUpdatePolicyScope.Mobile,
+        (mobileAppBuildOptions?.Value ?? new MobileAppBuildOptions()).PublicAndroidUpdatesEnabled
+    ),
+        IMobileAndroidNativeUpdatePolicyService;
+
+/// <summary>
+/// 安卓 Pad POS（EAS 项目 hb-pos-ipad 的安卓 APK）原生最低构建号策略：PolicyKey pos-ipad-android，
+/// 公开包取 AppKey pos-ipad 的严格公开 production 包。平板的 android-latest 本来就不看
+/// PublicAndroidUpdatesEnabled，所以这里也不受该开关影响。
+/// </summary>
+public sealed class PosIpadAndroidNativeUpdatePolicyService(
+    ISqlSugarClient db,
+    IMobileAppBuildService mobileAppBuildService,
+    ILogger<PosIpadAndroidNativeUpdatePolicyService> logger
+)
+    : AndroidNativeUpdatePolicyServiceBase(
+        db,
+        mobileAppBuildService,
+        logger,
+        AndroidNativeUpdatePolicyScope.PosIpadAndroid,
+        publicBuildsEnabled: true
+    ),
+        IPosIpadAndroidNativeUpdatePolicyService;

@@ -1,3 +1,4 @@
+import { usePathname } from "expo-router";
 import {
   useCallback,
   useEffect,
@@ -6,9 +7,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { StatusBar, StyleSheet, Text, View } from "react-native";
 
 import type {
+  AndroidApkEnforcement,
+  AndroidApkRequirement,
   AndroidApkUpdateService,
   AndroidApkUpdateState,
 } from "./android-apk-update-service";
@@ -32,10 +35,19 @@ import {
 import {
   createPosStyles,
   posRadius,
+  usePosTheme,
   usePosThemeVersion,
 } from "@/ui/theme";
 
 const IDLE_STATE: AndroidApkUpdateState = Object.freeze({ state: "idle" });
+const NOT_ENFORCED: AndroidApkEnforcement = Object.freeze({ state: "none" });
+const NO_REQUIREMENT: AndroidApkRequirement = Object.freeze({ state: "none" });
+
+/**
+ * 强制安装时这两页不整页阻断（与 OTA 强制更新一致）：设备注册与更新恢复页要留给现场排障，
+ * 卡片改为右上角小卡片，安装按钮照常可用。
+ */
+const RECOVERY_ACCESS_PATHS = new Set(["/registration", "/update-recovery"]);
 
 /** 安装包已下载好、等交易结束再弹提示卡，期间每隔这么久只读核验一次交易安全（与 OTA 一致）。 */
 const APPLY_SAFETY_POLL_MS = 3_000;
@@ -65,15 +77,21 @@ function classifyApplySafety(decision: AppUpdateRestartDecision): ApplySafety {
  * - 后台下载中 / 失败：只在顶栏「更新」胶囊显示进度或「更新失败 · 重试」，不弹卡；
  * - 已下载好：交易进行中只亮胶囊，交易结束后自动弹「安装 / 稍后」，交易再开始又收起；
  *   店员点胶囊可随时打开（交易中会说明要先收口并禁用「安装」）。
+ * - 强制安装（后台最低支持构建号高于本机、新包已就绪）：新交易门禁已关，当前交易收完后整页弹出
+ *   「安装 / 30 分钟后再提醒」，推迟次数用完只剩「安装」；推迟期内与普通可选更新一样只亮胶囊。
  * iPad、开发包与旧安卓原生包上 runtime.services.apkUpdates 为 null，本组件什么都不渲染、不写 store。
  */
 export function AndroidApkUpdateBridge() {
   usePosThemeVersion();
+  const themeId = usePosTheme().id;
   const runtime = usePosRuntime();
   const { i18n } = useTranslation();
+  const pathname = usePathname();
   const service = runtime.services?.apkUpdates ?? null;
   const orchestrator = runtime.services?.appUpdates ?? null;
   const update = useApkUpdateState(service);
+  const enforcement = useApkEnforcement(service);
+  const requirement = useApkRequirement(service);
   const copy = useMemo(
     () =>
       resolveAppUpdateCopy(i18n.resolvedLanguage ?? i18n.language, "android"),
@@ -98,10 +116,12 @@ export function AndroidApkUpdateBridge() {
   );
 
   const readyKey = update.state === "ready" ? update.target.key : null;
+  // 强制安装生效时忽略「稍后」：交易一结束就必须弹出。
+  const required = readyKey !== null && enforcement.state === "enforced";
   const awaitingInstall =
     readyKey !== null &&
     orchestrator !== null &&
-    (dismissedKey !== readyKey || revealedKey === readyKey);
+    (required || dismissedKey !== readyKey || revealedKey === readyKey);
 
   useEffect(() => {
     setErrorKey(null);
@@ -200,17 +220,103 @@ export function AndroidApkUpdateBridge() {
     }
   }, [noteSafetyDecision, orchestrator, service, working]);
 
+  const postpone = useCallback(() => {
+    if (!service || update.state !== "ready" || working) return;
+    const key = update.target.key;
+    if (!service.postpone()) return;
+    // 推迟后与普通可选更新一样收起，只亮顶栏胶囊；到点后服务重新强制，卡片会再次弹出。
+    setDismissedKey(key);
+    setRevealedKey(null);
+    setErrorKey(null);
+  }, [service, update, working]);
+
   if (!service || update.state !== "ready") return null;
   const target = update.target;
   const revealed = revealedKey === target.key;
   if (!revealed) {
-    if (dismissedKey === target.key) return null;
+    if (!required && dismissedKey === target.key) return null;
     if (applySafety !== "safe" && applySafety !== "sync-busy") return null;
   }
   const transactionBusy = applySafety === "transaction-busy";
   const visibleErrorKey: AppUpdateCopyKey | null =
     errorKey ?? (transactionBusy ? "error.notSafe" : null);
   const sizeMb = (target.sizeBytes / (1024 * 1024)).toFixed(0);
+
+  if (required && enforcement.state === "enforced") {
+    const blocking = !RECOVERY_ACCESS_PATHS.has(normalizePathname(pathname));
+    const postponesLeft = enforcement.postponesLeft;
+    return (
+      <View
+        accessibilityViewIsModal={blocking}
+        pointerEvents={blocking ? "auto" : "box-none"}
+        style={blocking ? styles.blockingLayer : styles.layer}
+        testID="apk-update-required"
+      >
+        {blocking ? (
+          // 整页卡片盖住了顶栏：系统状态栏的字按主题明暗换色，免得浅色画布上看不见时间和电量。
+          <StatusBar
+            barStyle={themeId === "dark" ? "light-content" : "dark-content"}
+          />
+        ) : null}
+        <View
+          accessibilityRole="alert"
+          style={[styles.card, blocking && styles.requiredCard]}
+        >
+          <View style={styles.accent} />
+          <Text style={styles.eyebrow}>{copy["eyebrow.required"]}</Text>
+          <Text style={[styles.title, blocking && styles.requiredTitle]}>
+            {copy["apk.requiredTitle"]}
+          </Text>
+          <Text style={[styles.body, blocking && styles.requiredBody]}>
+            {requirement.state === "required" && requirement.releaseMessage
+              ? requirement.releaseMessage
+              : copy["apk.requiredBody"]}
+          </Text>
+          <View style={styles.metaRow}>
+            <Text style={styles.meta} testID="apk-update-version">
+              {`${target.versionName} (${target.versionCode})`}
+            </Text>
+            <Text style={styles.meta}>{`${sizeMb} MB`}</Text>
+          </View>
+          <Text style={styles.hint} testID="apk-update-postpones">
+            {postponesLeft > 0
+              ? copy["apk.postponesLeft"].replace("{count}", String(postponesLeft))
+              : copy["apk.noPostponesLeft"]}
+          </Text>
+          {visibleErrorKey ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {visibleErrorKey === "error.notSafe"
+                ? describeRestartBlock(copy, blockDecision)
+                : copy[visibleErrorKey]}
+            </Text>
+          ) : null}
+          <View style={styles.actions}>
+            {postponesLeft > 0 ? (
+              <PosButton
+                disabled={working}
+                label={copy["action.postpone"]}
+                onPress={postpone}
+                sound="navigate"
+                style={styles.postponeAction}
+                testID="apk-update-postpone"
+                tone="quiet"
+              />
+            ) : null}
+            <PosButton
+              disabled={working || transactionBusy}
+              icon="download"
+              label={copy[working ? "action.installing" : "action.install"]}
+              onPress={install}
+              size={blocking ? "large" : "button"}
+              style={styles.fillAction}
+              testID="apk-update-install"
+              tone="primary"
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View pointerEvents="box-none" style={styles.layer} testID="apk-update-prompt">
@@ -261,6 +367,11 @@ export function AndroidApkUpdateBridge() {
   );
 }
 
+function normalizePathname(pathname: string): string {
+  const normalized = pathname.replace(/\/+$/u, "");
+  return normalized || "/";
+}
+
 function clearApkIndicator(): void {
   const shell = usePosShellStore.getState();
   if (shell.apkUpdate !== null || shell.apkUpdatePress !== null) {
@@ -282,7 +393,60 @@ function useApkUpdateState(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+function useApkEnforcement(
+  service: AndroidApkUpdateService | null,
+): AndroidApkEnforcement {
+  const subscribe = useCallback(
+    (listener: () => void) => service?.subscribe(listener) ?? (() => undefined),
+    [service],
+  );
+  const getSnapshot = useCallback(
+    () => service?.getEnforcement() ?? NOT_ENFORCED,
+    [service],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+function useApkRequirement(
+  service: AndroidApkUpdateService | null,
+): AndroidApkRequirement {
+  const subscribe = useCallback(
+    (listener: () => void) => service?.subscribe(listener) ?? (() => undefined),
+    [service],
+  );
+  const getSnapshot = useCallback(
+    () => service?.getRequirement() ?? NO_REQUIREMENT,
+    [service],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 const styles = createPosStyles((colors) => ({
+  // 强制安装：整页盖住收银页（层级高于 OTA 强制更新门，装 APK 会连带换上新的内嵌 JS）。
+  blockingLayer: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    backgroundColor: colors.canvas,
+    elevation: 50,
+    justifyContent: "center",
+    paddingHorizontal: 48,
+    zIndex: 1_100,
+  },
+  requiredCard: {
+    borderColor: colors.accent,
+    borderWidth: 2,
+    maxWidth: 720,
+  },
+  requiredTitle: { fontSize: 28, lineHeight: 34 },
+  requiredBody: { fontSize: 17, lineHeight: 25, marginTop: 10 },
+  hint: {
+    color: colors.mutedInk,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18,
+    marginTop: 12,
+  },
+  postponeAction: { minWidth: 180 },
   // 与 OTA 可选提示卡同一位置与尺寸（右上角、480 宽），两者不会同时出现。
   layer: {
     alignItems: "flex-end",

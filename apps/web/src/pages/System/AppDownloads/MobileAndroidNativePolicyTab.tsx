@@ -21,7 +21,10 @@ import { useTranslation } from 'react-i18next'
 
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { appUpdatePolicyService } from '../../../services/appUpdatePolicyService'
-import type { MobileAndroidNativeUpdatePolicy } from '../../../types/appUpdatePolicy'
+import type {
+  MobileAndroidNativeUpdatePolicy,
+  MobileAndroidNativeUpdatePolicyRequest,
+} from '../../../types/appUpdatePolicy'
 
 import { isAppUpdatePolicyVersionConflict } from './appUpdatePolicyLogic'
 import {
@@ -30,6 +33,7 @@ import {
   savePolicyWithConflictReload,
 } from './appUpdatePolicyRequestLogic'
 import {
+  androidNativePolicyMessagePrefix,
   buildMobileAndroidNativePolicyConfirmation,
   buildMobileAndroidNativePolicyFormValue,
   buildMobileAndroidNativePolicyRequest,
@@ -38,6 +42,7 @@ import {
   MOBILE_ANDROID_RELEASE_MESSAGE_MAX_LENGTH,
   resolveMobileAndroidNativePolicySaveError,
   validateMobileAndroidNativePolicy,
+  type AndroidNativePolicyApp,
   type MobileAndroidNativePolicyFormValue,
 } from './mobileAndroidNativePolicyLogic'
 import mobileAndroidMessagesEn from './mobileAndroidNativePolicyMessages.en.json'
@@ -48,6 +53,11 @@ import { formatAppDownloadLocalDateTime } from './time'
 registerPageMessages({ zh: mobileAndroidMessagesZh, en: mobileAndroidMessagesEn })
 
 interface MobileAndroidNativePolicyTabProps {
+  /**
+   * 策略所属终端：mobile-android = Mobile 员工 App（缺省），pos-ipad-android = 安卓 Pad POS。
+   * 两者共用同一套表单与校验，只换接口路由与文案。
+   */
+  app?: AndroidNativePolicyApp
   canManage: boolean
   refreshVersion?: number
   /** 策略保存成功后通知外层刷新摘要。 */
@@ -66,7 +76,22 @@ const INITIAL_LOAD_STATUS: LoadStatus = {
   failed: false,
 }
 
+// 每个终端一组读 / 写接口；形状完全相同，规范化也共用。
+const POLICY_API = {
+  'mobile-android': {
+    get: (signal?: AbortSignal) => appUpdatePolicyService.getMobileAndroidNativePolicy(signal),
+    save: (request: MobileAndroidNativeUpdatePolicyRequest) =>
+      appUpdatePolicyService.saveMobileAndroidNativePolicy(request),
+  },
+  'pos-ipad-android': {
+    get: (signal?: AbortSignal) => appUpdatePolicyService.getPosIpadAndroidNativePolicy(signal),
+    save: (request: MobileAndroidNativeUpdatePolicyRequest) =>
+      appUpdatePolicyService.savePosIpadAndroidNativePolicy(request),
+  },
+} satisfies Record<AndroidNativePolicyApp, unknown>
+
 export default function MobileAndroidNativePolicyTab({
+  app = 'mobile-android',
   canManage,
   refreshVersion = 0,
   onChanged,
@@ -80,12 +105,15 @@ export default function MobileAndroidNativePolicyTab({
   const enabled = Form.useWatch('enabled', form) ?? false
   const minimumSupportedBuildNumber = Form.useWatch('minimumSupportedBuildNumber', form) ?? null
   const latestBuild = policy?.latestBuild ?? null
+  const api = POLICY_API[app]
+  // 文案按终端取各自命名空间（键名相同），平板版写「安卓 Pad POS」。
+  const copyPrefix = androidNativePolicyMessagePrefix(app)
 
   const loadPolicy = useCallback(async () => {
     setStatus((current) => ({ ...current, loading: true, failed: false }))
     const result = await executeLatestRequestLane(
       requestLaneRef.current,
-      (signal) => appUpdatePolicyService.getMobileAndroidNativePolicy(signal),
+      (signal) => api.get(signal),
       (nextPolicy) => {
         setPolicy(nextPolicy)
         form.setFieldsValue(buildMobileAndroidNativePolicyFormValue(nextPolicy))
@@ -95,12 +123,12 @@ export default function MobileAndroidNativePolicyTab({
     if (result.status === 'applied') {
       setStatus({ loading: false, loaded: true, failed: false })
     } else if (result.status === 'failed') {
-      console.error('Failed to load Mobile Android native update policy', result.error)
+      console.error(`Failed to load ${app} native update policy`, result.error)
       setStatus((current) => ({ ...current, loading: false, failed: true }))
-      message.error(t('system.appDownloads.updatePolicy.mobileAndroid.loadFailed'))
+      message.error(t(`${copyPrefix}.loadFailed`))
     }
     return result.status
-  }, [form, t])
+  }, [api, app, copyPrefix, form, t])
 
   useEffect(() => {
     const lane = requestLaneRef.current
@@ -120,9 +148,7 @@ export default function MobileAndroidNativePolicyTab({
     setSaving(true)
     try {
       const result = await savePolicyWithConflictReload(
-        () => appUpdatePolicyService.saveMobileAndroidNativePolicy(
-          buildMobileAndroidNativePolicyRequest(value, policy.policyVersion),
-        ),
+        () => api.save(buildMobileAndroidNativePolicyRequest(value, policy.policyVersion)),
         loadPolicy,
         isAppUpdatePolicyVersionConflict,
       )
@@ -139,11 +165,11 @@ export default function MobileAndroidNativePolicyTab({
       onChanged?.()
       await loadPolicy()
     } catch (error) {
-      console.error('Failed to save Mobile Android native update policy', error)
+      console.error(`Failed to save ${app} native update policy`, error)
       // 后端业务校验（如最低构建号高于公开包）给出具体原因，其余走通用失败提示。
       const validationError = resolveMobileAndroidNativePolicySaveError(error)
       message.error(validationError
-        ? t(mobileAndroidNativePolicyErrorMessageKey(validationError))
+        ? t(mobileAndroidNativePolicyErrorMessageKey(validationError, app))
         : t('system.appDownloads.updatePolicy.saveFailed'))
       throw error
     } finally {
@@ -153,28 +179,28 @@ export default function MobileAndroidNativePolicyTab({
 
   function confirmSave(value: MobileAndroidNativePolicyFormValue) {
     if (!policy) {
-      message.error(t('system.appDownloads.updatePolicy.mobileAndroid.loadFailed'))
+      message.error(t(`${copyPrefix}.loadFailed`))
       return
     }
     const confirmation = buildMobileAndroidNativePolicyConfirmation(value, latestBuild)
     Modal.confirm({
       title: confirmation.enabled
-        ? t('system.appDownloads.updatePolicy.mobileAndroid.confirmTitle')
+        ? t(`${copyPrefix}.confirmTitle`)
         : t('system.appDownloads.updatePolicy.disableConfirmTitle'),
       content: confirmation.enabled ? (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon
-            message={t('system.appDownloads.updatePolicy.mobileAndroid.blockWarning', {
+            message={t(`${copyPrefix}.blockWarning`, {
               build: confirmation.minimumSupportedBuildNumber,
             })}
           />
           <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label={t('system.appDownloads.updatePolicy.mobileAndroid.latestBuild')}>
+            <Descriptions.Item label={t(`${copyPrefix}.latestBuild`)}>
               {confirmation.latestBuildLabel}
             </Descriptions.Item>
-            <Descriptions.Item label={t('system.appDownloads.updatePolicy.mobileAndroid.minimumBuild')}>
+            <Descriptions.Item label={t(`${copyPrefix}.minimumBuild`)}>
               {confirmation.minimumSupportedBuildNumber ?? '--'}
             </Descriptions.Item>
             <Descriptions.Item label={t('system.appDownloads.updatePolicy.releaseMessage')}>
@@ -184,7 +210,7 @@ export default function MobileAndroidNativePolicyTab({
             </Descriptions.Item>
           </Descriptions>
         </Space>
-      ) : t('system.appDownloads.updatePolicy.mobileAndroid.disableConfirmDescription'),
+      ) : t(`${copyPrefix}.disableConfirmDescription`),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       // 启用会直接拦截低版本设备，确认按钮用危险色提醒。
@@ -200,7 +226,7 @@ export default function MobileAndroidNativePolicyTab({
         <Alert
           type="error"
           showIcon
-          message={t('system.appDownloads.updatePolicy.mobileAndroid.loadFailed')}
+          message={t(`${copyPrefix}.loadFailed`)}
           action={(
             <Button size="small" onClick={() => void loadPolicy()}>
               {t('system.appDownloads.updatePolicy.retry')}
@@ -211,12 +237,12 @@ export default function MobileAndroidNativePolicyTab({
       <Alert
         type="info"
         showIcon
-        message={t('system.appDownloads.updatePolicy.mobileAndroid.boundaryTitle')}
-        description={t('system.appDownloads.updatePolicy.mobileAndroid.boundaryDescription')}
+        message={t(`${copyPrefix}.boundaryTitle`)}
+        description={t(`${copyPrefix}.boundaryDescription`)}
       />
       <Card
         size="small"
-        title={t('system.appDownloads.updatePolicy.mobileAndroid.latestBuildTitle')}
+        title={t(`${copyPrefix}.latestBuildTitle`)}
         loading={status.loading && !status.loaded}
         extra={(
           <Button icon={<ReloadOutlined />} loading={status.loading} onClick={() => void loadPolicy()}>
@@ -226,10 +252,10 @@ export default function MobileAndroidNativePolicyTab({
       >
         {latestBuild ? (
           <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
-            <Descriptions.Item label={t('system.appDownloads.updatePolicy.mobileAndroid.latestBuild')}>
+            <Descriptions.Item label={t(`${copyPrefix}.latestBuild`)}>
               <Typography.Text strong>{formatMobileAndroidBuildLabel(latestBuild)}</Typography.Text>
             </Descriptions.Item>
-            <Descriptions.Item label={t('system.appDownloads.updatePolicy.mobileAndroid.completedAt')}>
+            <Descriptions.Item label={t(`${copyPrefix}.completedAt`)}>
               {formatAppDownloadLocalDateTime(latestBuild.completedAt)}
             </Descriptions.Item>
             <Descriptions.Item label="EAS Build ID">
@@ -242,7 +268,7 @@ export default function MobileAndroidNativePolicyTab({
           <Alert
             type="warning"
             showIcon
-            message={t('system.appDownloads.updatePolicy.mobileAndroid.noLatestBuild')}
+            message={t(`${copyPrefix}.noLatestBuild`)}
           />
         )}
       </Card>
@@ -263,7 +289,7 @@ export default function MobileAndroidNativePolicyTab({
         )}
       >
         <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }} style={{ marginBottom: 16 }}>
-          <Descriptions.Item label={t('system.appDownloads.updatePolicy.mobileAndroid.minimumBuild')}>
+          <Descriptions.Item label={t(`${copyPrefix}.minimumBuild`)}>
             {policy?.enabled ? policy.minimumSupportedBuildNumber ?? '--' : '--'}
           </Descriptions.Item>
           <Descriptions.Item label={t('system.appDownloads.updatePolicy.updatedAt')}>
@@ -298,12 +324,12 @@ export default function MobileAndroidNativePolicyTab({
             <Col xs={24} md={16}>
               <Form.Item
                 name="minimumSupportedBuildNumber"
-                label={t('system.appDownloads.updatePolicy.mobileAndroid.minimumBuild')}
+                label={t(`${copyPrefix}.minimumBuild`)}
                 extra={latestBuild
-                  ? t('system.appDownloads.updatePolicy.mobileAndroid.minimumBuildHelp', {
+                  ? t(`${copyPrefix}.minimumBuildHelp`, {
                       max: latestBuild.appBuildVersion,
                     })
-                  : t('system.appDownloads.updatePolicy.mobileAndroid.noLatestBuild')}
+                  : t(`${copyPrefix}.noLatestBuild`)}
                 dependencies={['enabled']}
                 rules={[
                   ({ getFieldValue }) => ({
@@ -317,7 +343,7 @@ export default function MobileAndroidNativePolicyTab({
                         latestBuild,
                       )
                       if (error) {
-                        throw new Error(t(mobileAndroidNativePolicyErrorMessageKey(error), {
+                        throw new Error(t(mobileAndroidNativePolicyErrorMessageKey(error, app), {
                           max: latestBuild?.appBuildVersion,
                         }))
                       }
@@ -355,7 +381,7 @@ export default function MobileAndroidNativePolicyTab({
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message={t('system.appDownloads.updatePolicy.mobileAndroid.blockWarning', {
+              message={t(`${copyPrefix}.blockWarning`, {
                 build: minimumSupportedBuildNumber,
               })}
             />

@@ -1009,6 +1009,16 @@ builder.Services.AddScoped<IMobileAndroidNativeUpdatePolicyService>(sp =>
         >()
     );
 });
+builder.Services.AddScoped<IPosIpadAndroidNativeUpdatePolicyService>(sp =>
+{
+    var context = sp.GetRequiredService<SqlSugarContext>();
+    // 安卓 Pad POS 与 Mobile 安卓共用同一套最低构建号逻辑，只换 PolicyKey 与公开包 AppKey（pos-ipad）。
+    return new PosIpadAndroidNativeUpdatePolicyService(
+        context.Db,
+        sp.GetRequiredService<IMobileAppBuildService>(),
+        sp.GetRequiredService<ILogger<PosIpadAndroidNativeUpdatePolicyService>>()
+    );
+});
 builder.Services.AddScoped<IAppOtaReleaseService>(sp =>
 {
     var context = sp.GetRequiredService<SqlSugarContext>();

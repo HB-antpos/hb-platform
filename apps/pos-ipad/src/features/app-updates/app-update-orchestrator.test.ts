@@ -893,6 +893,9 @@ test("iPad（未启用后台下载）：发现 OTA 不会自动下载，仍等�
 
 class FakeNative {
   public refreshes = 0;
+  public timerRefreshes = 0;
+  /** 刷新结果来源：remote = 远端成功；memory / cache / unchecked = 没连上。 */
+  public source = "remote";
   private readonly listeners = new Set<(gate: NewTransactionGate) => void>();
 
   public constructor(private policy: PosIpadUpdatePolicy | null) {}
@@ -913,14 +916,23 @@ class FakeNative {
 
   public async refreshOnStartup() {
     this.refreshes += 1;
+    return { source: this.source };
   }
 
   public async refreshOnForeground() {
     this.refreshes += 1;
+    return { source: this.source };
   }
 
   public async refreshOnNetworkAvailable() {
     this.refreshes += 1;
+    return { source: this.source };
+  }
+
+  public async refreshOnTimer() {
+    this.refreshes += 1;
+    this.timerRefreshes += 1;
+    return { source: this.source };
   }
 
   public setPolicy(policy: PosIpadUpdatePolicy | null): void {
@@ -931,6 +943,8 @@ class FakeNative {
 
 class FakeOta {
   public refreshes = 0;
+  public timerRefreshes = 0;
+  public source = "remote";
   public onApply:
     | ((
         policy: PosIpadOtaUpdatePolicy,
@@ -967,14 +981,23 @@ class FakeOta {
 
   public async refreshOnStartup() {
     this.refreshes += 1;
+    return { source: this.source };
   }
 
   public async refreshOnForeground() {
     this.refreshes += 1;
+    return { source: this.source };
   }
 
   public async refreshOnNetworkAvailable() {
     this.refreshes += 1;
+    return { source: this.source };
+  }
+
+  public async refreshOnTimer() {
+    this.refreshes += 1;
+    this.timerRefreshes += 1;
+    return { source: this.source };
   }
 
   public async apply(
@@ -1035,3 +1058,101 @@ function deferred<T>(): Readonly<{
   });
   return { promise, resolve };
 }
+
+test("定时后台检查：距上次成功刷新不足间隔就跳过；任一边没连上返回 stale 且不刷新节流起点", async () => {
+  const MINUTE = 60 * 1_000;
+  const native = new FakeNative(nativeEnabled);
+  const ota = new FakeOta(POS_IPAD_OTA_NONE_POLICY);
+  let now = 0;
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native,
+    ota,
+    ...transitionDependencies(),
+    safety: { getSafetySnapshot: () => safeSnapshot() },
+    now: () => now,
+  });
+
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "refreshed");
+  assert.equal(native.timerRefreshes, 1);
+  assert.equal(ota.timerRefreshes, 1);
+
+  now = 10 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "fresh");
+  assert.equal(native.timerRefreshes, 1);
+
+  now = 30 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "refreshed");
+
+  // 回前台刚查过：定时器不再重复查。
+  now = 40 * MINUTE;
+  await orchestrator.refreshOnForeground();
+  now = 60 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "fresh");
+  assert.equal(native.timerRefreshes, 2);
+
+  ota.source = "memory";
+  now = 75 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "stale");
+  now = 76 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "stale");
+  assert.equal(ota.timerRefreshes, 4);
+
+  // 本包不检查 OTA（disabled）也算拿到了最新策略。
+  ota.source = "disabled";
+  now = 77 * MINUTE;
+  assert.equal(await orchestrator.refreshOnTimer(30 * MINUTE), "refreshed");
+});
+
+test("安卓强制安装 APK：新包就绪时关闭新交易门禁（可继续恢复），解除后重新开放；读取故障时不封门", async () => {
+  let enforced = false;
+  let broken = false;
+  const apkListeners = new Set<() => void>();
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native: new FakeNative(nativeEnabled),
+    ota: new FakeOta(POS_IPAD_OTA_NONE_POLICY),
+    ...transitionDependencies(),
+    safety: { getSafetySnapshot: () => safeSnapshot() },
+    apkRequirement: {
+      isInstallEnforced: () => {
+        if (broken) throw new Error("apk state unavailable");
+        return enforced;
+      },
+      subscribe: (listener) => {
+        apkListeners.add(listener);
+        return () => apkListeners.delete(listener);
+      },
+    },
+  });
+  await orchestrator.refreshOnStartup();
+  const gates: NewTransactionGate[] = [];
+  orchestrator.subscribe((gate) => gates.push(gate));
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  const push = () => {
+    for (const listener of apkListeners) listener();
+  };
+  enforced = true;
+  push();
+  assert.deepEqual(orchestrator.getGate(), {
+    state: "force-update",
+    canStartNewTransaction: false,
+    canContinueRecovery: true,
+  });
+  const notifiedAfterEnforce = gates.length;
+  // 下载进度等无关变化：门禁没变就不重复通知收银页。
+  push();
+  assert.equal(gates.length, notifiedAfterEnforce);
+
+  enforced = false;
+  push();
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  broken = true;
+  push();
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  orchestrator.dispose();
+  assert.equal(apkListeners.size, 0);
+});

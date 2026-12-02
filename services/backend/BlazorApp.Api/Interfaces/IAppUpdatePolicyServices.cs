@@ -74,6 +74,22 @@ public interface IMobileAndroidNativeUpdatePolicyService
 }
 
 /// <summary>
+/// 安卓 Pad POS（hb-pos-ipad 的安卓 APK）原生「最低支持构建号」强制更新策略。
+/// 契约与 <see cref="IMobileAndroidNativeUpdatePolicyService"/> 相同，PolicyKey 为 pos-ipad-android。
+/// </summary>
+public interface IPosIpadAndroidNativeUpdatePolicyService
+{
+    Task<ApiResponse<MobileAndroidNativeUpdatePolicyDto>> GetPolicyAsync();
+
+    Task<ApiResponse<MobileAndroidNativeUpdatePolicyDto>> SetPolicyAsync(
+        MobileAndroidNativeUpdatePolicyRequest request,
+        string currentUser
+    );
+
+    Task<MobileAndroidNativeUpdateDecisionDto> GetDecisionAsync(string? build);
+}
+
+/// <summary>
 /// HB POS 大屏收银 OTA（iPad 与安卓平板共用一套表，按 platform 隔离）。
 /// 管理接口的 platform 取 ios / android，缺省（null）按 ios 处理，兼容平台维度上线前的调用方。
 /// </summary>

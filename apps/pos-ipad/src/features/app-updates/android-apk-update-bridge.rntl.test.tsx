@@ -11,9 +11,14 @@ import { AndroidApkUpdateBridge } from "./android-apk-update-bridge";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 
 let mockRuntime: any;
+let mockPathname = "/sales";
 
 jest.mock("@/core/runtime/pos-runtime-context", () => ({
   usePosRuntime: () => mockRuntime,
+}));
+
+jest.mock("expo-router", () => ({
+  usePathname: () => mockPathname,
 }));
 
 jest.mock("react-i18next", () => ({
@@ -26,6 +31,7 @@ afterEach(async () => {
   await cleanup();
   jest.useRealTimers();
   mockRuntime = null;
+  mockPathname = "/sales";
   usePosShellStore.getState().reset();
 });
 
@@ -38,25 +44,49 @@ const TARGET = Object.freeze({
   downloadUrl: "https://hb-sales-2019-1300114625.cos.ap-singapore.myqcloud.com/x.apk",
 });
 
-function apkService(initial: any) {
+function apkService(
+  initial: any,
+  initialEnforcement: any = { state: "none" },
+  initialRequirement: any = { state: "none" },
+) {
   let state = initial;
+  let enforcement = initialEnforcement;
+  let requirement = initialRequirement;
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   return {
     service: {
       getState: jest.fn(() => state),
+      getEnforcement: jest.fn(() => enforcement),
+      getRequirement: jest.fn(() => requirement),
       subscribe: jest.fn((listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       }),
       retry: jest.fn(async () => undefined),
       install: jest.fn(async (): Promise<any> => ({ action: "launched" })),
+      postpone: jest.fn(() => true),
     },
     push(next: any) {
       state = next;
-      for (const listener of listeners) listener();
+      notify();
+    },
+    pushEnforcement(next: any, nextRequirement: any = requirement) {
+      enforcement = next;
+      requirement = nextRequirement;
+      notify();
     },
   };
 }
+
+const REQUIRED = Object.freeze({
+  state: "required",
+  minimumVersionCode: 3,
+  policyVersion: "7",
+  releaseMessage: null,
+});
 
 function orchestrator(decision: any = { canRestart: true, reason: null }) {
   return {
@@ -215,4 +245,90 @@ test("安装结果：没开「安装未知应用」提示去设置；被同步�
     await new Promise((resolve) => setImmediate(resolve));
   });
   expect(screen.getByText("安装包校验没有通过，已删除并会重新下载。")).toBeTruthy();
+});
+
+test("强制安装：交易进行中不弹卡；交易结束整页弹出「安装 / 30 分钟后再提醒」，显示剩余推迟次数", async () => {
+  jest.useFakeTimers();
+  const { service } = apkService(
+    { state: "ready", target: TARGET },
+    { state: "enforced", postponesLeft: 3 },
+    REQUIRED,
+  );
+  const updates = orchestrator({ canRestart: false, reason: "active-cart" });
+  mockRuntime = { services: { appUpdates: updates, apkUpdates: service } };
+
+  const screen = await render(<AndroidApkUpdateBridge />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("apk-update-required")).toBeNull();
+
+  updates.readApplySafety.mockResolvedValue({ canRestart: true, reason: null });
+  await act(async () => {
+    jest.advanceTimersByTime(3_000);
+    await Promise.resolve();
+  });
+  const layer = screen.getByTestId("apk-update-required");
+  expect(layer.props.accessibilityViewIsModal).toBe(true);
+  expect(screen.getByText("安装新版 HB POS 后才能继续收银")).toBeTruthy();
+  expect(screen.getByText("还可以推迟 3 次。")).toBeTruthy();
+  expect(screen.queryByTestId("apk-update-dismiss")).toBeNull();
+
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("apk-update-install"));
+    await Promise.resolve();
+  });
+  expect(service.install).toHaveBeenCalledTimes(1);
+});
+
+test("强制安装：点「推迟」后收起只留胶囊；到点重新强制时即使点过「稍后」也会再弹", async () => {
+  const { service, pushEnforcement } = apkService(
+    { state: "ready", target: TARGET },
+    { state: "enforced", postponesLeft: 1 },
+    REQUIRED,
+  );
+  mockRuntime = { services: { appUpdates: orchestrator(), apkUpdates: service } };
+
+  const screen = await render(<AndroidApkUpdateBridge />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("apk-update-required")).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("apk-update-postpone"));
+    pushEnforcement({ state: "postponed", until: 1, postponesLeft: 0 });
+    await Promise.resolve();
+  });
+  expect(service.postpone).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("apk-update-required")).toBeNull();
+  expect(screen.queryByTestId("apk-update-prompt")).toBeNull();
+  expect(usePosShellStore.getState().apkUpdate).toEqual({ state: "ready" });
+
+  await act(async () => {
+    pushEnforcement({ state: "enforced", postponesLeft: 0 });
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("apk-update-required")).toBeTruthy();
+  expect(screen.getByText("推迟次数已用完，请现在安装后继续收银。")).toBeTruthy();
+  expect(screen.queryByTestId("apk-update-postpone")).toBeNull();
+});
+
+test("强制安装：后台写了更新说明时显示说明；设备注册 / 更新恢复页上不整页阻断", async () => {
+  mockPathname = "/registration";
+  const { service } = apkService(
+    { state: "ready", target: TARGET },
+    { state: "enforced", postponesLeft: 2 },
+    { ...REQUIRED, releaseMessage: "修复刷卡卡单，请尽快安装。" },
+  );
+  mockRuntime = { services: { appUpdates: orchestrator(), apkUpdates: service } };
+
+  const screen = await render(<AndroidApkUpdateBridge />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const layer = screen.getByTestId("apk-update-required");
+  expect(layer.props.accessibilityViewIsModal).toBe(false);
+  expect(layer.props.pointerEvents).toBe("box-none");
+  expect(screen.getByText("修复刷卡卡单，请尽快安装。")).toBeTruthy();
 });

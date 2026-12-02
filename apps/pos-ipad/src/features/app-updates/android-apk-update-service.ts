@@ -46,12 +46,64 @@ export type AndroidApkInstallResult =
   | Readonly<{ action: "unavailable" }>
   | Readonly<{ action: "failed" }>;
 
-export type AndroidApkUpdateCheckReason = "startup" | "foreground" | "network";
+/**
+ * 检查触发来源：timer = 运行期间定时检查；manual = 设置页「检查更新」或顶栏「重试」。
+ * startup / manual 不受节流限制；manual 还会跳过下载失败后的退避等待。
+ */
+export type AndroidApkUpdateCheckReason =
+  | "startup"
+  | "foreground"
+  | "network"
+  | "timer"
+  | "manual";
+
+/**
+ * 一次检查的结果：fresh = 刚查过（节流跳过）；checked = 已拿到版本中心结果；
+ * unreachable = 版本中心或本机安装信息读不到（定时检查据此快速重试）；unavailable = 本机没有安装器模块。
+ */
+export type AndroidApkCheckOutcome =
+  | "fresh"
+  | "checked"
+  | "unreachable"
+  | "unavailable";
+
+/** 后台「安卓 Pad POS 最低支持构建号」判定（主 API 匿名 pos-ipad-android，已逐项校验）。 */
+export type AndroidApkRequirement =
+  | Readonly<{ state: "none" }>
+  | Readonly<{
+      state: "required";
+      minimumVersionCode: number;
+      policyVersion: string;
+      releaseMessage: string | null;
+    }>;
+
+/**
+ * 强制安装的执行状态（新交易门禁与提示卡据此决定）：
+ * - none：不强制（没有策略、本机已达标，或没有能满足最低构建号的可装包——宁可放行也不锁死在装不上的版本前）；
+ * - pending：要强制，但新包还在下载 / 下载失败，照常收银；
+ * - postponed：收银员点了「推迟」，到点前照常收银；
+ * - enforced：新包已下载核验好，关闭新交易门禁，当前交易收完后弹必须安装的卡片。
+ */
+export type AndroidApkEnforcement =
+  | Readonly<{ state: "none" }>
+  | Readonly<{ state: "pending" }>
+  | Readonly<{ state: "postponed"; until: number; postponesLeft: number }>
+  | Readonly<{ state: "enforced"; postponesLeft: number }>;
 
 export type AndroidApkUpdateServiceOptions = Readonly<{
   native: AndroidApkInstallerNativePort | null;
   /** 读取版本中心匿名接口 pos-ipad/android-latest 的原始 JSON（ApiResponse 包络）。 */
   fetchLatest(): Promise<unknown>;
+  /**
+   * 读取主 API 匿名接口 app-updates/pos-ipad-android?build= 的原始 JSON（ApiResponse 包络）。
+   * 不传 = 不支持强制安装；读失败时沿用上次拿到的判定（冷启动读不到按不强制处理）。
+   */
+  fetchRequirement?(installedVersionCode: number): Promise<unknown>;
+  /** 强制安装时「推迟」的间隔与次数（默认 30 分钟、最多 3 次，与 WPF 一致）。 */
+  postpone?: Readonly<{ intervalMs?: number; maxCount?: number }>;
+  /** 推迟到点后重新封门用的短节拍定时器；只为测试注入。 */
+  setInterval?: (callback: () => void, delayMs: number) => unknown;
+  clearInterval?: (handle: unknown) => void;
   /** 允许的 APK 下载 origin（只认腾讯 COS 镜像）。 */
   trustedDownloadOrigins: readonly string[];
   transition: Readonly<{
@@ -61,7 +113,9 @@ export type AndroidApkUpdateServiceOptions = Readonly<{
     | AppUpdateRestartSafetySnapshot
     | Promise<AppUpdateRestartSafetySnapshot>;
   now?: () => number;
-  /** 回到前台 / 联网时的最短检查间隔；启动与失败重试不受限。默认 30 分钟。 */
+  /**
+   * 回到前台 / 联网 / 定时检查的最短间隔（从上次成功读到版本中心起算）；启动与手动检查不受限。默认 30 分钟。
+   */
   minimumCheckIntervalMs?: number;
 }>;
 
@@ -90,8 +144,39 @@ export function androidTabletLatestApkUrl(
   return `${origin}/api/mobile-app-builds/pos-ipad/android-latest?profile=${buildProfile}`;
 }
 
+/**
+ * 「安卓 Pad POS 最低支持构建号」的匿名判定接口（主 API，与 android-latest 同域）。
+ * 只在能 App 内自更新的 production / preview 档位启用；调用时再拼上 ?build=<本机 versionCode>。
+ */
+export function androidTabletApkRequirementUrl(
+  apiBaseUrl: string,
+  buildProfile: string | undefined,
+): string | null {
+  if (buildProfile !== "production" && buildProfile !== "preview") return null;
+  let origin: string;
+  try {
+    origin = new URL(apiBaseUrl).origin;
+  } catch {
+    return null;
+  }
+  return `${origin}/api/app-updates/pos-ipad-android`;
+}
+
 const IDLE: AndroidApkUpdateState = Object.freeze({ state: "idle" });
+const NOT_ENFORCED: AndroidApkEnforcement = Object.freeze({ state: "none" });
+const ENFORCEMENT_PENDING: AndroidApkEnforcement = Object.freeze({
+  state: "pending",
+});
+const NO_REQUIREMENT: AndroidApkRequirement = Object.freeze({ state: "none" });
 const DEFAULT_MINIMUM_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+/** 下载失败后的自动重试退避：30、60、120 分钟封顶（每次重下约 186 MB）；手动重试不受限。 */
+const DOWNLOAD_RETRY_BASE_MS = 30 * 60 * 1000;
+const DOWNLOAD_RETRY_MAX_MS = 120 * 60 * 1000;
+/** 强制安装「推迟」的默认值：每次 30 分钟、同一安装包最多 3 次（与 WPF 一致）。 */
+const DEFAULT_POSTPONE_INTERVAL_MS = 30 * 60 * 1000;
+const DEFAULT_POSTPONE_MAX_COUNT = 3;
+/** 推迟期间用短节拍检查是否到点，不挂 30 分钟的长定时器。 */
+const POSTPONE_TICK_MS = 60 * 1000;
 /** 与原生下载器上限一致；安卓平板正式包约 186 MB。 */
 const MAX_APK_SIZE_BYTES = 512 * 1024 * 1024;
 const MAX_VERSION_CODE = 2_100_000_000;
@@ -100,6 +185,9 @@ const MAX_VERSION_CODE = 2_100_000_000;
  * 安卓平板 APK 自更新：发现版本中心有更高 versionCode 的正式包就在后台下载（原生下载、离开 Expo 共享队列，
  * 不卡收银），下完由原生层校验 SHA-256、包名、版本与「和本机同一签名」后进入 ready，等店员点「安装」。
  * 安装时在更新租约里核验交易安全，通过才交给系统安装器；系统安装器仍会让店员再确认一次。
+ *
+ * 后台设了「最低支持构建号」且本机低于它时进入强制安装：新包就绪后关闭新交易门禁，
+ * 当前交易收完弹出必须安装的卡片，可推迟有限次数；没有能满足最低构建号的可装包时一律放行。
  */
 export class AndroidApkUpdateService {
   private state: AndroidApkUpdateState = IDLE;
@@ -107,15 +195,46 @@ export class AndroidApkUpdateService {
     target: AndroidApkUpdateTarget;
     request: InstallVerifiedApkRequest;
   }> | null = null;
-  private inFlight: Promise<void> | null = null;
+  private inFlight: Promise<AndroidApkCheckOutcome> | null = null;
+  /** 上次成功读到版本中心的时刻；读失败不记，下一次触发可以立即重试。 */
   private lastCheckedAt: number | null = null;
+  private requirement: AndroidApkRequirement = NO_REQUIREMENT;
+  private installedVersionCode: number | null = null;
+  private enforcement: AndroidApkEnforcement = NOT_ENFORCED;
+  /** 同一目标连续下载失败的次数与下次允许自动重下的时刻。 */
+  private downloadFailure: Readonly<{
+    key: string;
+    count: number;
+    retryAt: number;
+  }> | null = null;
+  /** 强制安装的推迟记录（按安装包区分，只在本进程内有效，与 WPF「本次运行」一致）。 */
+  private postponement: Readonly<{
+    key: string;
+    count: number;
+    at: number;
+    until: number;
+  }> | null = null;
+  private postponeTicker: unknown = null;
+  private stopped = false;
   private readonly listeners = new Set<AndroidApkUpdateListener>();
   private readonly trustedOrigins: ReadonlySet<string>;
+  private readonly postponeIntervalMs: number;
+  private readonly postponeMaxCount: number;
 
   public constructor(private readonly options: AndroidApkUpdateServiceOptions) {
     this.trustedOrigins = new Set(
       options.trustedDownloadOrigins.map(requiredHttpsOrigin),
     );
+    const interval = options.postpone?.intervalMs;
+    this.postponeIntervalMs =
+      typeof interval === "number" && Number.isFinite(interval) && interval > 0
+        ? interval
+        : DEFAULT_POSTPONE_INTERVAL_MS;
+    const maxCount = options.postpone?.maxCount;
+    this.postponeMaxCount =
+      typeof maxCount === "number" && Number.isInteger(maxCount) && maxCount >= 0
+        ? maxCount
+        : DEFAULT_POSTPONE_MAX_COUNT;
   }
 
   /** 本机原生包是否带 HBAppInstaller（iPad 与更早的安卓包为 false）。 */
@@ -127,6 +246,20 @@ export class AndroidApkUpdateService {
     return this.state;
   }
 
+  public getRequirement(): AndroidApkRequirement {
+    return this.requirement;
+  }
+
+  public getEnforcement(): AndroidApkEnforcement {
+    return this.enforcement;
+  }
+
+  /** 新交易门禁用：只有新包已就绪、且没在推迟期内时才强制。 */
+  public isInstallEnforced(): boolean {
+    return this.enforcement.state === "enforced";
+  }
+
+  /** 状态、强制判定或推迟到点任何一个变化都会通知（立即先推一次当前状态）。 */
   public subscribe(listener: AndroidApkUpdateListener): () => void {
     this.listeners.add(listener);
     this.notify(listener);
@@ -135,26 +268,29 @@ export class AndroidApkUpdateService {
     };
   }
 
-  public check(reason: AndroidApkUpdateCheckReason): Promise<void> {
-    if (!this.options.native) return Promise.resolve();
+  public check(reason: AndroidApkUpdateCheckReason): Promise<AndroidApkCheckOutcome> {
+    if (!this.options.native) return Promise.resolve("unavailable");
     if (this.inFlight) return this.inFlight;
     const now = this.now();
     const interval =
       this.options.minimumCheckIntervalMs ?? DEFAULT_MINIMUM_CHECK_INTERVAL_MS;
     if (
       reason !== "startup" &&
+      reason !== "manual" &&
       this.state.state !== "failed" &&
       this.lastCheckedAt !== null &&
+      now >= this.lastCheckedAt &&
       now - this.lastCheckedAt < interval
     ) {
-      return Promise.resolve();
+      return Promise.resolve("fresh");
     }
-    return this.runExclusive(() => this.checkOnce());
+    return this.runExclusive(() => this.checkOnce(reason === "manual"));
   }
 
   /**
    * 自动检查节奏：启动后延迟 startupDelayMs 首检（避开开机目录同步与登录抢带宽），之后每次回到前台再查
-   * （按 minimumCheckIntervalMs 节流）。返回停止函数，运行时关闭时调用。
+   * （按 minimumCheckIntervalMs 节流）。运行期间的定时检查与联网恢复检查由运行时后台工作统一触发。
+   * 返回停止函数，运行时关闭时调用（同时停掉推迟计时）。
    */
   public startAutomaticChecks(
     options: Readonly<{
@@ -178,6 +314,7 @@ export class AndroidApkUpdateService {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      this.stop();
       try {
         unsubscribe();
       } catch {
@@ -186,12 +323,45 @@ export class AndroidApkUpdateService {
     };
   }
 
-  /** 顶栏「更新失败 · 重试」：只在失败时重新检查并下载。 */
-  public retry(): Promise<void> {
+  /** 运行时关闭：停掉推迟计时，之后不再自动重新封门。 */
+  public stop(): void {
+    this.stopped = true;
+    this.stopPostponeTicker();
+  }
+
+  /** 顶栏「更新失败 · 重试」：只在失败时重新检查并下载，不受下载失败退避限制。 */
+  public retry(): Promise<AndroidApkCheckOutcome> {
     if (this.state.state !== "failed" || this.inFlight) {
-      return this.inFlight ?? Promise.resolve();
+      return this.inFlight ?? Promise.resolve("fresh");
     }
-    return this.runExclusive(() => this.checkOnce());
+    return this.runExclusive(() => this.checkOnce(true));
+  }
+
+  /**
+   * 强制安装卡片上的「推迟」：只在强制生效且还有次数时有用，返回是否推迟成功。
+   * 推迟期间照常收银，到点后重新关闭新交易门禁。
+   */
+  public postpone(): boolean {
+    const enforcement = this.enforcement;
+    const state = this.state;
+    if (
+      enforcement.state !== "enforced" ||
+      enforcement.postponesLeft <= 0 ||
+      state.state !== "ready"
+    ) {
+      return false;
+    }
+    const key = state.target.key;
+    const used = this.postponement?.key === key ? this.postponement.count : 0;
+    const now = this.now();
+    this.postponement = Object.freeze({
+      key,
+      count: used + 1,
+      at: now,
+      until: now + this.postponeIntervalMs,
+    });
+    this.updateEnforcement();
+    return true;
   }
 
   public async install(): Promise<AndroidApkInstallResult> {
@@ -255,7 +425,9 @@ export class AndroidApkUpdateService {
     });
   }
 
-  private runExclusive(operation: () => Promise<void>): Promise<void> {
+  private runExclusive(
+    operation: () => Promise<AndroidApkCheckOutcome>,
+  ): Promise<AndroidApkCheckOutcome> {
     const running = operation().finally(() => {
       if (this.inFlight === running) this.inFlight = null;
     });
@@ -263,10 +435,9 @@ export class AndroidApkUpdateService {
     return running;
   }
 
-  private async checkOnce(): Promise<void> {
+  private async checkOnce(manual: boolean): Promise<AndroidApkCheckOutcome> {
     const native = this.options.native;
-    if (!native) return;
-    this.lastCheckedAt = this.now();
+    if (!native) return "unavailable";
     let target: AndroidApkUpdateTarget | null;
     try {
       target = normalizeAndroidLatestBuild(
@@ -275,13 +446,30 @@ export class AndroidApkUpdateService {
       );
     } catch {
       // 版本中心暂时不可达：保留当前状态（已下载好的包照样可装、失败仍显示可重试），下次再查。
-      return;
+      return "unreachable";
     }
     let identity: InstalledApkIdentity;
     try {
       identity = await native.getInstalledIdentity();
     } catch {
-      return;
+      return "unreachable";
+    }
+    this.lastCheckedAt = this.now();
+    this.installedVersionCode =
+      Number.isSafeInteger(identity.versionCode) && identity.versionCode > 0
+        ? identity.versionCode
+        : null;
+    if (this.installedVersionCode !== null) {
+      await this.refreshRequirement(this.installedVersionCode);
+    }
+    if (
+      target !== null &&
+      identity.signingCertificateSha256 &&
+      identity.packageName &&
+      target.versionCode <= identity.versionCode
+    ) {
+      // 本机已装到（或高于）这个包：多半是刚通过 App 内更新装上的，删掉留在下载目录里的安装包。
+      await bestEffortRemoveTargetFile(native, target);
     }
     if (
       target === null ||
@@ -291,16 +479,46 @@ export class AndroidApkUpdateService {
     ) {
       // 没有更高版本、包已撤回，或本机签名读不出（无法证明同一签名）：不自动更新。
       this.prepared = null;
+      this.downloadFailure = null;
       this.setState(IDLE);
-      return;
+      return "checked";
     }
     if (
       this.prepared?.target.key === target.key &&
       this.state.state === "ready"
     ) {
-      return;
+      // 包已就绪：只需按最新判定重算强制状态（例如后台刚开启强制更新）。
+      this.updateEnforcement();
+      return "checked";
+    }
+    const failure = this.downloadFailure;
+    if (
+      !manual &&
+      failure?.key === target.key &&
+      this.now() < failure.retryAt
+    ) {
+      // 退避期内不自动重下，顶栏保持「更新失败 · 重试」，店员可随时手动重试。
+      if (this.state.state !== "failed" || this.state.target.key !== target.key) {
+        this.setState(Object.freeze({ state: "failed", target }));
+      } else {
+        this.updateEnforcement();
+      }
+      return "checked";
     }
     await this.prepare(native, target, identity);
+    return "checked";
+  }
+
+  private async refreshRequirement(installedVersionCode: number): Promise<void> {
+    const fetchRequirement = this.options.fetchRequirement;
+    if (!fetchRequirement) return;
+    try {
+      this.requirement = normalizeAndroidApkRequirement(
+        await fetchRequirement(installedVersionCode),
+      );
+    } catch {
+      // 读不到判定：沿用上次结果（冷启动时为不强制），不因网络抖动放开或收紧。
+    }
   }
 
   private async prepare(
@@ -308,15 +526,21 @@ export class AndroidApkUpdateService {
     target: AndroidApkUpdateTarget,
     identity: InstalledApkIdentity,
   ): Promise<void> {
+    const previous = this.prepared;
     this.prepared = null;
+    if (previous && previous.target.key !== target.key) {
+      // 版本中心换了新包：旧包不会再装，先删掉，免得每个约 186 MB 的安装包越积越多。
+      await bestEffortRemove(native, previous.request.fileUri);
+    }
     let directory: string;
     try {
       directory = await native.getDownloadDirectory();
     } catch {
+      this.recordDownloadFailure(target);
       this.setState(Object.freeze({ state: "failed", target }));
       return;
     }
-    const fileUri = `${directory.replace(/\/+$/u, "")}/hb-pos-ipad-${target.versionCode}-${target.sha256.slice(0, 16)}.apk`;
+    const fileUri = apkFileUri(directory, target);
     const request: InstallVerifiedApkRequest = Object.freeze({
       fileUri,
       expectedSha256Hex: target.sha256,
@@ -330,6 +554,7 @@ export class AndroidApkUpdateService {
       // 上次已下载好（例如下完后 App 被重开）：原生复验通过就直接可装，不重复下 186 MB。
       await native.verifyDownloadedApk(request);
       this.prepared = Object.freeze({ target, request });
+      this.downloadFailure = null;
       this.setState(Object.freeze({ state: "ready", target }));
       return;
     } catch {
@@ -373,9 +598,11 @@ export class AndroidApkUpdateService {
       }
       await native.verifyDownloadedApk(request);
       this.prepared = Object.freeze({ target, request });
+      this.downloadFailure = null;
       this.setState(Object.freeze({ state: "ready", target }));
     } catch {
       await bestEffortRemove(native, fileUri);
+      this.recordDownloadFailure(target);
       this.setState(Object.freeze({ state: "failed", target }));
     } finally {
       try {
@@ -386,12 +613,108 @@ export class AndroidApkUpdateService {
     }
   }
 
+  /** 同一目标连续失败时退避加倍（30 → 60 → 120 分钟封顶）；换了目标重新计数。 */
+  private recordDownloadFailure(target: AndroidApkUpdateTarget): void {
+    const count =
+      this.downloadFailure?.key === target.key
+        ? this.downloadFailure.count + 1
+        : 1;
+    const delay = Math.min(
+      DOWNLOAD_RETRY_BASE_MS * 2 ** (count - 1),
+      DOWNLOAD_RETRY_MAX_MS,
+    );
+    this.downloadFailure = Object.freeze({
+      key: target.key,
+      count,
+      retryAt: this.now() + delay,
+    });
+  }
+
+  private computeEnforcement(): AndroidApkEnforcement {
+    const requirement = this.requirement;
+    const installed = this.installedVersionCode;
+    if (
+      requirement.state !== "required" ||
+      installed === null ||
+      installed >= requirement.minimumVersionCode
+    ) {
+      return NOT_ENFORCED;
+    }
+    const state = this.state;
+    if (
+      state.state === "idle" ||
+      state.target.versionCode < requirement.minimumVersionCode
+    ) {
+      // 没有能满足最低构建号的可装包：宁可放行，也不把收银锁死在一个装不上的版本前。
+      return NOT_ENFORCED;
+    }
+    if (state.state !== "ready") return ENFORCEMENT_PENDING;
+    const record =
+      this.postponement?.key === state.target.key ? this.postponement : null;
+    const postponesLeft = Math.max(
+      0,
+      this.postponeMaxCount - (record?.count ?? 0),
+    );
+    const now = this.now();
+    // 时钟回拨到推迟之前时视为推迟已结束，避免回拨后长期不封门。
+    if (record && now >= record.at && now < record.until) {
+      return Object.freeze({
+        state: "postponed",
+        until: record.until,
+        postponesLeft,
+      });
+    }
+    return Object.freeze({ state: "enforced", postponesLeft });
+  }
+
+  /** 重算强制状态并维护推迟计时；返回是否有变化。 */
+  private recalculateEnforcement(): boolean {
+    const next = this.computeEnforcement();
+    const changed = !sameEnforcement(this.enforcement, next);
+    if (changed) this.enforcement = next;
+    if (this.enforcement.state === "postponed") {
+      this.startPostponeTicker();
+    } else {
+      this.stopPostponeTicker();
+    }
+    return changed;
+  }
+
+  private updateEnforcement(): void {
+    if (this.recalculateEnforcement()) this.emit();
+  }
+
+  private startPostponeTicker(): void {
+    if (this.postponeTicker !== null || this.stopped) return;
+    const setTimer =
+      this.options.setInterval ??
+      ((callback: () => void, delayMs: number) => setInterval(callback, delayMs));
+    this.postponeTicker = setTimer(() => {
+      this.updateEnforcement();
+    }, POSTPONE_TICK_MS);
+  }
+
+  private stopPostponeTicker(): void {
+    if (this.postponeTicker === null) return;
+    const clearTimer =
+      this.options.clearInterval ??
+      ((handle: unknown) =>
+        clearInterval(handle as ReturnType<typeof setInterval>));
+    clearTimer(this.postponeTicker);
+    this.postponeTicker = null;
+  }
+
   private now(): number {
     return this.options.now?.() ?? Date.now();
   }
 
   private setState(next: AndroidApkUpdateState): void {
     this.state = next;
+    this.recalculateEnforcement();
+    this.emit();
+  }
+
+  private emit(): void {
     for (const listener of this.listeners) this.notify(listener);
   }
 
@@ -402,6 +725,65 @@ export class AndroidApkUpdateService {
       // 界面订阅故障不能影响下载与安装。
     }
   }
+}
+
+/**
+ * 校验主 API 匿名接口 app-updates/pos-ipad-android 的返回；任何一项不合格都按「不强制」处理：
+ * 只有 state = required 且最低构建号是合法正整数时才算强制。
+ */
+export function normalizeAndroidApkRequirement(
+  envelope: unknown,
+): AndroidApkRequirement {
+  if (!isRecord(envelope) || envelope.success !== true) return NO_REQUIREMENT;
+  const data = envelope.data;
+  if (!isRecord(data) || data.state !== "required") return NO_REQUIREMENT;
+  const minimumVersionCode = positiveInteger(data.minimumSupportedBuildNumber);
+  if (minimumVersionCode === null || minimumVersionCode > MAX_VERSION_CODE) {
+    return NO_REQUIREMENT;
+  }
+  const releaseMessage = text(data.releaseMessage);
+  return Object.freeze({
+    state: "required",
+    minimumVersionCode,
+    policyVersion: text(data.policyVersion) ?? "unknown",
+    releaseMessage:
+      releaseMessage !== null && releaseMessage.length <= 1_000
+        ? releaseMessage
+        : null,
+  });
+}
+
+function sameEnforcement(
+  left: AndroidApkEnforcement,
+  right: AndroidApkEnforcement,
+): boolean {
+  if (left.state !== right.state) return false;
+  if (left.state === "enforced" && right.state === "enforced") {
+    return left.postponesLeft === right.postponesLeft;
+  }
+  if (left.state === "postponed" && right.state === "postponed") {
+    return (
+      left.until === right.until && left.postponesLeft === right.postponesLeft
+    );
+  }
+  return true;
+}
+
+function apkFileUri(directory: string, target: AndroidApkUpdateTarget): string {
+  return `${directory.replace(/\/+$/u, "")}/hb-pos-ipad-${target.versionCode}-${target.sha256.slice(0, 16)}.apk`;
+}
+
+async function bestEffortRemoveTargetFile(
+  native: AndroidApkInstallerNativePort,
+  target: AndroidApkUpdateTarget,
+): Promise<void> {
+  let directory: string;
+  try {
+    directory = await native.getDownloadDirectory();
+  } catch {
+    return;
+  }
+  await bestEffortRemove(native, apkFileUri(directory, target));
 }
 
 /**

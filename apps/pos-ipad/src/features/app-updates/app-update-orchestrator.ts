@@ -73,6 +73,15 @@ export type AppUpdateRestartActionResult = Readonly<{
     | "not-downloaded";
 }>;
 
+/**
+ * 定时后台检查的结果：fresh = 距上次成功拿到远端策略不足最短间隔，本轮跳过；
+ * refreshed = 原生与 OTA 策略都已从远端刷新；stale = 有一边没连上（沿用内存 / 缓存），调度器据此快速重试。
+ */
+export type AppUpdateTimerRefreshResult = "fresh" | "refreshed" | "stale";
+
+/** 定时器节拍抖动容差：略早于目标间隔的唤醒也视为到期（与 background-polling 一致）。 */
+const TIMER_REFRESH_TOLERANCE_MS = 1_000;
+
 type NativeUpdateCoordinatorPort = Readonly<{
   getPolicy(): PosIpadUpdatePolicy | null;
   getGate(): NewTransactionGate;
@@ -80,6 +89,8 @@ type NativeUpdateCoordinatorPort = Readonly<{
   refreshOnStartup(): Promise<unknown>;
   refreshOnForeground(): Promise<unknown>;
   refreshOnNetworkAvailable(): Promise<unknown>;
+  /** 定时检查入口；旧组合没有时按回到前台刷新处理。 */
+  refreshOnTimer?(): Promise<unknown>;
 }>;
 
 type OtaUpdateCoordinatorPort = Readonly<{
@@ -90,6 +101,7 @@ type OtaUpdateCoordinatorPort = Readonly<{
   refreshOnStartup(): Promise<unknown>;
   refreshOnForeground(): Promise<unknown>;
   refreshOnNetworkAvailable(): Promise<unknown>;
+  refreshOnTimer?(): Promise<unknown>;
   apply(
     policy: PosIpadOtaUpdatePolicy,
     beforeDownload: () =>
@@ -137,6 +149,17 @@ export type AppUpdateOrchestratorOptions = Readonly<{
     /** 订阅原生下载进度（0–1）；返回取消订阅。不传则界面只显示不确定状态。 */
     subscribeProgress?(listener: (fraction: number) => void): () => void;
   }>;
+  /**
+   * 安卓平板「强制安装新 APK」：低于后台最低支持构建号、且新安装包已下载核验好时为 true，
+   * 此时关闭新交易门禁（当前交易照常收完），由 APK 提示卡在交易结束后弹出必须安装的卡片。
+   * iPad 与没有安装器模块的安卓包不传。
+   */
+  apkRequirement?: Readonly<{
+    isInstallEnforced(): boolean;
+    subscribe(listener: () => void): () => void;
+  }>;
+  /** 只为测试注入时钟。 */
+  now?: () => number;
 }>;
 
 type GateListener = (gate: NewTransactionGate) => void;
@@ -161,6 +184,8 @@ export class AppUpdateOrchestrator {
   private backgroundDownload: AppUpdateBackgroundDownload =
     IDLE_BACKGROUND_DOWNLOAD;
   private backgroundDownloadInFlight: Promise<void> | null = null;
+  /** 最近一次原生与 OTA 策略都从远端刷新成功的时刻；定时检查据此跳过刚查过的轮次。 */
+  private lastFreshRefreshAt: number | null = null;
   private readonly gateListeners = new Set<GateListener>();
   private readonly presentationListeners =
     new Set<PresentationListener>();
@@ -169,6 +194,7 @@ export class AppUpdateOrchestrator {
   private readonly unsubscribeNative: () => void;
   private readonly unsubscribeOta: () => void;
   private readonly unsubscribeTransition: () => void;
+  private readonly unsubscribeApkRequirement: () => void;
 
   public constructor(private readonly options: AppUpdateOrchestratorOptions) {
     this.presentation = chooseAppUpdatePresentation(
@@ -187,6 +213,14 @@ export class AppUpdateOrchestrator {
       this.recomputeGate();
       for (const listener of this.gateListeners) this.notifyGate(listener);
     });
+    // APK 状态（含下载进度）变化很频繁：只在门禁真的变了时才通知收银页。
+    this.unsubscribeApkRequirement =
+      options.apkRequirement?.subscribe(() => {
+        const before = this.gate;
+        this.recomputeGate();
+        if (this.gate === before) return;
+        for (const listener of this.gateListeners) this.notifyGate(listener);
+      }) ?? (() => undefined);
   }
 
   public getPolicy(): PosIpadUpdatePolicy | null {
@@ -213,6 +247,10 @@ export class AppUpdateOrchestrator {
           ? "ota-update"
           : "force-update",
       );
+    }
+    if (this.isApkInstallEnforced()) {
+      // 强制安装 APK：新安装包已就绪，不再开新单；当前交易照常收完后由 APK 卡片要求安装。
+      return requiredGate("force-update");
     }
     if (
       this.presentation.requirement === "required" &&
@@ -312,6 +350,30 @@ export class AppUpdateOrchestrator {
 
   public refreshOnNetworkAvailable(): Promise<AppUpdatePresentation> {
     return this.refresh("network");
+  }
+
+  /**
+   * 运行期间的定时后台检查：距上次成功刷新（不论启动、回前台、联网还是定时触发）不足
+   * minimumIntervalMs 就跳过，避免回前台刚查完定时器又查一遍。
+   * 与其他触发共用单飞；返回 stale 表示有一边没连上，调度器会改用快速重试。
+   */
+  public async refreshOnTimer(
+    minimumIntervalMs: number,
+  ): Promise<AppUpdateTimerRefreshResult> {
+    const startedAt = this.now();
+    const last = this.lastFreshRefreshAt;
+    if (
+      last !== null &&
+      startedAt >= last &&
+      startedAt - last < minimumIntervalMs - TIMER_REFRESH_TOLERANCE_MS
+    ) {
+      return "fresh";
+    }
+    await this.refresh("timer");
+    const refreshedAt = this.lastFreshRefreshAt;
+    return refreshedAt !== null && refreshedAt >= startedAt
+      ? "refreshed"
+      : "stale";
   }
 
   public refreshSafety(): Promise<AppUpdatePresentation> {
@@ -496,6 +558,7 @@ export class AppUpdateOrchestrator {
     this.unsubscribeNative();
     this.unsubscribeOta();
     this.unsubscribeTransition();
+    this.unsubscribeApkRequirement();
     this.gateListeners.clear();
     this.presentationListeners.clear();
     this.backgroundDownloadListeners.clear();
@@ -515,21 +578,16 @@ export class AppUpdateOrchestrator {
   private async refreshOnce(
     reason: AppUpdateRefreshReason,
   ): Promise<AppUpdatePresentation> {
-    const nativeRefresh =
-      reason === "startup"
-        ? this.options.native.refreshOnStartup()
-        : reason === "foreground"
-          ? this.options.native.refreshOnForeground()
-          : this.options.native.refreshOnNetworkAvailable();
-    const otaRefresh =
-      reason === "startup"
-        ? this.options.ota.refreshOnStartup()
-        : reason === "foreground"
-          ? this.options.ota.refreshOnForeground()
-          : this.options.ota.refreshOnNetworkAvailable();
-    await Promise.all([nativeRefresh, otaRefresh]);
+    const startedAt = this.now();
+    const [nativeResult, otaResult] = await Promise.all([
+      refreshPort(this.options.native, reason),
+      refreshPort(this.options.ota, reason),
+    ]);
+    if (isFreshRefreshResult(nativeResult) && isFreshRefreshResult(otaResult)) {
+      this.lastFreshRefreshAt = startedAt;
+    }
     this.recompute();
-    // 安卓后台下载失败后，启动 / 回到前台 / 网络恢复时自动再试一次当前目标。
+    // 安卓后台下载失败后，启动 / 回到前台 / 网络恢复 / 定时检查时自动再试一次当前目标。
     this.retryBackgroundDownload();
     if (this.presentation.requirement === "required") {
       return this.refreshSafety();
@@ -551,6 +609,19 @@ export class AppUpdateOrchestrator {
     this.safeForCompletion = decision.canRestart;
     this.recompute();
     return this.presentation;
+  }
+
+  private isApkInstallEnforced(): boolean {
+    try {
+      return this.options.apkRequirement?.isInstallEnforced() === true;
+    } catch {
+      // 读不出强制状态时不封门：强制安装只是督促升级，不能因故障把收银锁死。
+      return false;
+    }
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 
   private async readSafetyDecision(): Promise<AppUpdateRestartDecision> {
@@ -822,6 +893,29 @@ function hiddenPresentation(
     releaseMessage: null,
     appStoreUrl: null,
   });
+}
+
+function refreshPort(
+  port: NativeUpdateCoordinatorPort | OtaUpdateCoordinatorPort,
+  reason: AppUpdateRefreshReason,
+): Promise<unknown> {
+  switch (reason) {
+    case "startup":
+      return port.refreshOnStartup();
+    case "foreground":
+      return port.refreshOnForeground();
+    case "network":
+      return port.refreshOnNetworkAvailable();
+    case "timer":
+      return port.refreshOnTimer?.() ?? port.refreshOnForeground();
+  }
+}
+
+/** 协调器结果里 source 为 remote（远端刷新成功）或 disabled（本包不检查 OTA）才算拿到了最新策略。 */
+function isFreshRefreshResult(result: unknown): boolean {
+  if (typeof result !== "object" || result === null) return false;
+  const source = (result as { source?: unknown }).source;
+  return source === "remote" || source === "disabled";
 }
 
 function requiredGate(

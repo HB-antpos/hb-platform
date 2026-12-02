@@ -27,6 +27,19 @@ export interface MobileAndroidNativePolicyConfirmation {
 
 export const MOBILE_ANDROID_RELEASE_MESSAGE_MAX_LENGTH = 1000
 
+/**
+ * 同一套「最低支持构建号」策略服务的两个终端：Mobile 安卓与安卓 Pad POS（hb-pos-ipad 的安卓 APK）。
+ * 两者接口形状、校验规则完全相同，只是路由与文案不同。
+ */
+export type AndroidNativePolicyApp = 'mobile-android' | 'pos-ipad-android'
+
+/** 各终端文案的命名空间；平板文案与 Mobile 同一组键，便于共用表单与错误码映射。 */
+export function androidNativePolicyMessagePrefix(app: AndroidNativePolicyApp = 'mobile-android') {
+  return app === 'pos-ipad-android'
+    ? 'system.appDownloads.updatePolicy.posIpadAndroid'
+    : 'system.appDownloads.updatePolicy.mobileAndroid'
+}
+
 const INT32_MAX_VALUE = 2_147_483_647
 
 // 后端保存失败时可能返回的业务错误码（版本冲突另由 isAppUpdatePolicyVersionConflict 处理）。
@@ -168,13 +181,14 @@ export function resolveMobileAndroidNativePolicySaveError(
 /** 校验错误码到文案 key 的映射，表单校验和服务端拒绝共用。 */
 export function mobileAndroidNativePolicyErrorMessageKey(
   error: MobileAndroidNativePolicyValidationError,
+  app: AndroidNativePolicyApp = 'mobile-android',
 ) {
   const keys: Record<MobileAndroidNativePolicyValidationError, string> = {
-    NO_LATEST_BUILD: 'system.appDownloads.updatePolicy.mobileAndroid.noLatestBuild',
-    MINIMUM_BUILD_REQUIRED: 'system.appDownloads.updatePolicy.mobileAndroid.minimumBuildRequired',
-    MINIMUM_BUILD_INVALID: 'system.appDownloads.updatePolicy.mobileAndroid.minimumBuildInvalid',
-    MINIMUM_BUILD_ABOVE_LATEST: 'system.appDownloads.updatePolicy.mobileAndroid.minimumBuildAboveLatest',
-    RELEASE_MESSAGE_TOO_LONG: 'system.appDownloads.updatePolicy.mobileAndroid.releaseMessageTooLong',
+    NO_LATEST_BUILD: 'noLatestBuild',
+    MINIMUM_BUILD_REQUIRED: 'minimumBuildRequired',
+    MINIMUM_BUILD_INVALID: 'minimumBuildInvalid',
+    MINIMUM_BUILD_ABOVE_LATEST: 'minimumBuildAboveLatest',
+    RELEASE_MESSAGE_TOO_LONG: 'releaseMessageTooLong',
   }
-  return keys[error]
+  return `${androidNativePolicyMessagePrefix(app)}.${keys[error]}`
 }

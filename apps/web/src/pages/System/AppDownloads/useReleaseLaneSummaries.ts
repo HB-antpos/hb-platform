@@ -36,7 +36,7 @@ function initialLaneStates(): ReleaseLaneStates {
 }
 
 /**
- * 并行读取全部 12 条轨道的当前策略（总览矩阵、导航状态点、轨道策略卡共用一份）。
+ * 并行读取全部 13 条轨道的当前策略（总览矩阵、导航状态点、轨道策略卡共用一份）。
  * 单条轨道失败只影响自己；再次刷新时保留上一次结果直到新数据到达，避免整页闪烁。
  */
 export function useReleaseLaneSummaries(reloadKey: string | number): ReleaseLaneStates {
@@ -114,6 +114,11 @@ export function useReleaseLaneSummaries(reloadKey: string | number): ReleaseLane
       ['ipad-ios-ota'],
       appUpdatePolicyService.getPosIpadOtaRollout('ios', signal)
         .then((rollout) => [summarizeIpadOtaLane(rollout)]),
+    )
+    commit(
+      ['android-pad-android-native'],
+      appUpdatePolicyService.getPosIpadAndroidNativePolicy(signal)
+        .then((policy) => [summarizeMobileAndroidNativeLane(policy, 'android-pad-android-native')]),
     )
     // 安卓平板 OTA 基线：摘要的 key 取自返回基线的 platform，平台对不上时该格显示加载失败。
     commit(
