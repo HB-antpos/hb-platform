@@ -292,6 +292,8 @@ import {
   type ProductionSettingsCompositionInput,
 } from "./production-settings-composition";
 import {
+  appendRefundVouchersToReprint,
+  drainPrintQueueAfterReturnFulfilment,
   renderRefundReceiptWithVouchers,
   ReturnFulfilmentRuntime,
 } from "./return-fulfilment-runtime";
@@ -1605,6 +1607,41 @@ export function createProductionPosRuntimeServices(
     settlements: receiptSettlements,
     nowIso: input.clock.nowIso,
   });
+  // 退货单补打（「重新打印上一单」/ 精确订单补打）：先出带「重打」标记的退款小票，
+  // 退货单含退款券时再追加每张券面（与 WPF 对齐、与首次出票同口径）。
+  // 有冻结计划却渲染不出券面时整体抛错（失败关闭），绝不只补出小票而让顾客拿不到代金券；
+  // 反查不到计划（如取消分期签发的券，不走退货履约）保持原行为，只补小票。
+  const reprintRefundVoucherMaterial =
+    input.database.refundVoucherPrintMaterial(input.encryptor);
+  const reprintRefundVoucherRenderer =
+    new ProtectedRefundVoucherReceiptRenderer(
+      repositories.orders,
+      reprintRefundVoucherMaterial,
+      returnReceiptSettings(baseReceiptSettings),
+      input.clock.now,
+      input.businessTimeZone,
+    );
+  const withRefundVouchers = <
+    P extends Readonly<{
+      orderGuid: string;
+      printerId: string;
+      receiptBytes: Uint8Array;
+    }>,
+  >(prepared: P | null) =>
+    appendRefundVouchersToReprint(prepared, {
+      hasRefundVoucherTender: async (orderGuid) =>
+        hasRefundVoucherTender(await repositories.orders.getByGuid(orderGuid)),
+      resolveActionId: (orderGuid) =>
+        reprintRefundVoucherMaterial.resolveActionIdByReturnOrder(orderGuid),
+      renderRefundVouchers: (actionId, orderGuid) =>
+        reprintRefundVoucherRenderer.render(actionId, orderGuid),
+    });
+  const receiptReprintWithVouchers = {
+    prepareLast: async () =>
+      withRefundVouchers(await receiptReprint.prepareLast()),
+    prepareCurrent: async (orderGuid: string) =>
+      withRefundVouchers(await receiptReprint.prepareCurrent(orderGuid)),
+  };
   const remoteHistoryReceiptReprint =
     new RemoteHistoryReceiptReprintPreparationService({
       history: {
@@ -1668,7 +1705,7 @@ export function createProductionPosRuntimeServices(
       storeCode: input.auditMetadata.storeCode,
       deviceCode: input.auditMetadata.deviceCode,
     },
-    prepareLastReceiptReprint: () => receiptReprint.prepareLast(),
+    prepareLastReceiptReprint: () => receiptReprintWithVouchers.prepareLast(),
     prepareReceiptReprint: (orderGuid, source) => {
       if (source === "remote-history") {
         return remoteHistoryReceiptReprint.prepare(orderGuid);
@@ -1679,14 +1716,14 @@ export function createProductionPosRuntimeServices(
           : Promise.resolve(null);
       }
       if (source === "payment-success") {
-        return receiptReprint.prepareCurrent(orderGuid).then((prepared) => {
+        return receiptReprintWithVouchers.prepareCurrent(orderGuid).then((prepared) => {
           // 中文注释：普通销售优先使用本地已结账事实；仅在精确 GUID 不存在时回退可信分期详情。
           return prepared ?? (installmentHistoryReceiptReprint
             ? installmentHistoryReceiptReprint.prepare(orderGuid)
             : null);
         });
       }
-      return receiptReprint.prepareCurrent(orderGuid);
+      return receiptReprintWithVouchers.prepareCurrent(orderGuid);
     },
     prepareManualDrawerOpen: async () => {
       // 手动动作只能使用本次从持久设置读取并冻结的外设；配置损坏或禁用时不猜测。
@@ -2188,6 +2225,8 @@ export function createProductionPosRuntimeServices(
         acknowledgements: paymentRuntime.acknowledgements,
         supervisorAcknowledgements: paymentRuntime.supervisorAcknowledgements,
         requestOrderSyncDrain: () => coordinator.requestDrain(),
+        requestPrintDrain: () => fulfilment.drainAutomaticQueue(),
+        refundVoucherMaterial: reprintRefundVoucherMaterial,
       })
     : {
         status: "unavailable",
@@ -3737,6 +3776,12 @@ function createAvailableReturnRuntime(input: Readonly<{
     typeof createProductionPaymentRuntime
   >["supervisorAcknowledgements"];
   requestOrderSyncDrain: () => Promise<unknown>;
+  /** 消费打印 / 钱箱队列；物化只写 Queued 任务，不会自己出纸。 */
+  requestPrintDrain: () => Promise<unknown>;
+  /** 与「重新打印上一单」共用同一份二次加密券面材料端口（每次组合只创建一份）。 */
+  refundVoucherMaterial: ReturnType<
+    PosDatabase["refundVoucherPrintMaterial"]
+  >;
 }>): PosReturnsRuntimeService {
   const receiptRenderer = new OrderRepositoryReturnReceiptRenderer(
     input.repositories.orders,
@@ -3745,9 +3790,7 @@ function createAvailableReturnRuntime(input: Readonly<{
   const refundVoucherReceiptRenderer =
     new ProtectedRefundVoucherReceiptRenderer(
       input.repositories.orders,
-      input.input.database.refundVoucherPrintMaterial(
-        input.input.encryptor,
-      ),
+      input.refundVoucherMaterial,
       returnReceiptSettings(input.receiptSettings),
       input.input.clock.now,
       // 券面「Valid until」按业务时区取日历日，不用设备时区；缺省由渲染器沿用布里斯班。
@@ -3820,7 +3863,10 @@ function createAvailableReturnRuntime(input: Readonly<{
       materializeAction: (actionId) =>
         fulfilment.materializeAction(actionId),
       drainPending: createPostCommitWorkDrain(
-        () => fulfilment.drainPending(),
+        drainPrintQueueAfterReturnFulfilment(
+          () => fulfilment.drainPending(),
+          input.requestPrintDrain,
+        ),
         input.requestOrderSyncDrain,
       ),
     },
