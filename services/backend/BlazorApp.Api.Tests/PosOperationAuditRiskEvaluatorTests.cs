@@ -202,6 +202,7 @@ public sealed class PosOperationAuditRiskEvaluatorTests
     [InlineData(C.SaleComplete, "order-1", false)]
     [InlineData("TEST_SALES_DATA_RESET", null, true)]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE", null, true)] // 离线绕过总部下发的业务开关，需要核查
+    [InlineData("POS_SETTING_CHANGE", null, true)] // 设置页改付款方式 / 付款终端 / 打印机，改变收银环境，需要核查
     [InlineData("SYSTEM_RESTART", null, false)] // 收银机重启是日常运维事件，只留痕不算风险
     public void 危险操作口径_手动开钱箱算_自动开钱箱与重打印不算(string type, string? orderGuid, bool expected) =>
         Assert.Equal(expected, C.IsDanger(type, orderGuid));

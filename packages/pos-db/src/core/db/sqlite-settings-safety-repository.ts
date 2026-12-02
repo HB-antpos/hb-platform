@@ -180,7 +180,7 @@ type AuditSafetyRow = Readonly<{
 }>;
 
 /**
- * 收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）的员工审计，以及登录失败 / 被拒，
+ * 收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护、保存收银设置）的员工审计，以及登录失败 / 被拒，
  * 恰恰产生在服务器不通、地址填错或设备身份失效的时候。它们若计入待处理数据，会把「改回正确地址 /
  * 重新注册」这条唯一的恢复路径一起拦住，让设备卡死；它们也不是会因切换而孤立的销售数据。
  * 所以这些审计照常排队上传，但不计入危险动作的待处理门禁；其余审计（含成功登录）口径不变。
@@ -192,6 +192,7 @@ const NON_BLOCKING_AUDIT_EVENT_TYPES: ReadonlySet<string> = new Set([
   "TEST_SALES_DATA_RESET",
   "SYSTEM_RESTART",
   "REMOTE_MAINTENANCE_INSTALL",
+  "POS_SETTING_CHANGE",
 ]);
 
 function auditBlocksDangerousActions(row: AuditSafetyRow): boolean {

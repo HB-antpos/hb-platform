@@ -207,10 +207,10 @@
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "732fce889a9a87425c6834db28dfb5e54d71ee62dacc290f2fc7cc3864a57b5f",
-      "canonicalTypeSha256": "a5417f51d5a3d131bc577a13a3fd3877e27a93761d39efaf5d907fe5eba279ac",
+      "canonicalRuntimeSha256": "a4169c1c16a49a066c7817a8b9202c17dd59d9ef2834b854156ccf93e8a0fe1d",
+      "canonicalTypeSha256": "6ea5d154a6bef9f2b043aeac920cfcb9acf4200609aaeb2e05e65d5d3af8f9cb",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -383,7 +383,7 @@
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",
       "package": "pos-db",
-      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变",
+      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -399,8 +399,8 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "948600d0fb3c5027f60f8cfe9c57fc2bbc192abc1901915e86418c2b09fb92a7",
-      "canonicalRuntimeSha256": "48e00cb191f8d8adb199c871e7971a4a6e97fa2a387558ba383275a9279faced",
-      "canonicalTypeSha256": "2a06b5d79a88db6b656644e1c444542b1f7838b11ed0ba43b0ec1bd0aa1b9b70"
+      "canonicalRuntimeSha256": "d334f809c3a0bda64631e25548f8852b2df6949fdcc124e7b25d279caf61df86",
+      "canonicalTypeSha256": "33ada5581a07810d4af9904f101d0f132895046cb7e317f3ee3dcb252ba26a73"
     },
     {
       "path": "core/contracts/payment.ts",

@@ -381,6 +381,95 @@ public sealed class OperationAuditIngestServiceTests
         Assert.Null(persisted.CashierName);
     }
 
+    // 收银端设置页保存本机设置：ReasonCode 是分区，改动摘要在 SafeMessage，属性只用已有白名单键。
+    // 客户端遇到 rejected 会永久放弃该事件，所以服务端必须先接受这个类型再发布客户端埋点。
+    [Theory]
+    [InlineData("PAYMENT_METHODS", "paymentMethods.manualCard: off -> on; paymentMethods.voucher: on -> off")]
+    [InlineData("PAYMENT_TERMINAL", "paymentTerminal.provider: Linkly -> Zeller")]
+    [InlineData("PRINTER", "printer.receipt: none -> Xprinter XP-80 (USB); printer.cashDrawer: off -> on")]
+    public async Task IngestAsync_accepts_pos_setting_change_and_persists_section_and_summary(
+        string section,
+        string summary)
+    {
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "pos_setting_change";
+        request.Events[0].Outcome = "Succeeded";
+        request.Events[0].ReasonCode = section;
+        request.Events[0].SafeMessage = summary;
+        // 设置变更与订单、金额无关。
+        request.Events[0].OrderGuid = null;
+        request.Events[0].BeforeActual = null;
+        request.Events[0].AfterActual = null;
+        request.Events[0].AmountDelta = null;
+        request.Events[0].Items = [];
+        request.Events[0].Properties = new Dictionary<string, string?>
+        {
+            ["action"] = "SAVE",
+            ["screen"] = "SETTINGS",
+            ["mode"] = section,
+            ["result"] = "SAVED"
+        };
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("POS_SETTING_CHANGE", persisted.OperationType);
+        Assert.Equal("Succeeded", persisted.Outcome);
+        Assert.Equal(section, persisted.ReasonCode);
+        Assert.Equal(summary, persisted.SafeMessage);
+        using var properties = JsonDocument.Parse(persisted.PropertiesJson!);
+        Assert.Equal("SAVE", properties.RootElement.GetProperty("action").GetString());
+        Assert.Equal("SETTINGS", properties.RootElement.GetProperty("screen").GetString());
+        Assert.Equal(section, properties.RootElement.GetProperty("mode").GetString());
+        Assert.Equal("SAVED", properties.RootElement.GetProperty("result").GetString());
+    }
+
+    [Fact]
+    public async Task IngestAsync_redacts_secret_accidentally_included_in_pos_setting_change_summary()
+    {
+        // 客户端约定摘要绝不含密钥；万一误带「apiKey=...」这类赋值，服务端脱敏兜底，原值不落库。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "POS_SETTING_CHANGE";
+        request.Events[0].Outcome = "Succeeded";
+        request.Events[0].ReasonCode = "PAYMENT_TERMINAL";
+        request.Events[0].SafeMessage = "paymentTerminal.provider: Linkly -> Zeller apiKey=sk-live-should-not-persist";
+        request.Events[0].Items = [];
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("paymentTerminal.provider: Linkly -> Zeller apiKey=[REDACTED]", persisted.SafeMessage);
+        Assert.DoesNotContain("sk-live-should-not-persist", persisted.SafeMessage);
+    }
+
+    [Theory]
+    [InlineData("POS_SETTINGS_CHANGE")]
+    [InlineData("POS_SETTING_UPDATE")]
+    [InlineData("NOT_A_REAL_OPERATION")]
+    public async Task IngestAsync_rejects_unknown_operation_type(string operationType)
+    {
+        // 未登记的类型（含与 POS_SETTING_CHANGE 拼写相近的）仍判 INVALID_OPERATION_TYPE，不入库。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = operationType;
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.RejectedCount);
+        Assert.Equal("INVALID_OPERATION_TYPE", Assert.Single(result.Results).ErrorCode);
+        Assert.Equal(0, await fixture.PosmDb.Queryable<PosOperationAudit>().CountAsync());
+    }
+
     [Fact]
     public async Task IngestAsync_keeps_system_restart_skipped_outcome_as_is()
     {

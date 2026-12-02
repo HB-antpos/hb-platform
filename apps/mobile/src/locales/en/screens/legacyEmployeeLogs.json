@@ -261,7 +261,8 @@
     "deviceReregister": "Device moved to another store",
     "apiServerChange": "Server address changed",
     "remoteMaintenanceInstall": "Remote maintenance install",
-    "posSettingOfflineOverride": "POS setting changed offline"
+    "posSettingOfflineOverride": "POS setting changed offline",
+    "posSettingChange": "POS setting change"
   },
   "outcomes": {
     "Succeeded": "Succeeded",

@@ -326,6 +326,7 @@ test("真实 SQLite：系统操作与登录失败审计照常待传，但不计�
       "CATALOG_RESET",
       "SYSTEM_RESTART",
       "REMOTE_MAINTENANCE_INSTALL",
+      "POS_SETTING_CHANGE",
     ]) {
       await insertTyped(`audit-${eventType}`, eventType, { outcome: "Failed" });
     }
@@ -349,7 +350,7 @@ test("真实 SQLite：系统操作与登录失败审计照常待传，但不计�
     const pending = await connection.getAll<{ n: number }>(
       "SELECT COUNT(*) AS n FROM audit_events WHERE delivery_state = 'pending'",
     );
-    assert.equal(Number(pending[0]?.n), 9);
+    assert.equal(Number(pending[0]?.n), 10);
   });
 });
 
