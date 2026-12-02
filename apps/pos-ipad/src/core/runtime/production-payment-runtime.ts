@@ -17,14 +17,16 @@ import {
 import type { PaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
 import { ProductionReturnRefundAdapter } from "./production-return-refund-adapter";
 import { withPersistedLinklyAcknowledgementRecovery } from "@/features/payments/runtime/linkly-acknowledgement-recovery-runtime";
+import { createPaymentAttemptAuditObserver } from "@/features/payments/runtime/payment-attempt-audit";
 
-import type {
-  AuditActorSnapshot,
-  CartSnapshot,
-  Money,
-  OrderTender,
-  PaymentAttempt,
-  PaymentProviderResult,
+import {
+  auditActorPayload,
+  type AuditActorSnapshot,
+  type CartSnapshot,
+  type Money,
+  type OrderTender,
+  type PaymentAttempt,
+  type PaymentProviderResult,
 } from "@/core/contracts";
 import type { PosDatabase } from "@/core/db/pos-database";
 import type {
@@ -319,6 +321,38 @@ export function createProductionPaymentRuntime(
   const kickSupervisorAcknowledgements = (): void => {
     void drainSupervisorAcknowledgements?.().catch(() => undefined);
   };
+  // 恢复中心「继续收款」把暂存的异常单交回收银车：记一次 ORDER_RECALL（原因码 PAYMENT_RECOVERY_RESUME）。
+  // 员工审计是旁路，写失败不影响继续收款。
+  const recordRecoveryResume = async (record: Readonly<{
+    orderGuid: string;
+    attemptId: string;
+    status: string;
+    provider: string;
+    amountCents: number;
+  }>): Promise<void> => {
+    try {
+      const actor = paymentAuditActor(requireScopedCurrentCashier(input));
+      await input.repositories.audit.append([{
+        eventId: input.createId(),
+        eventType: "ORDER_RECALL",
+        occurredAtIso: input.clock.nowIso(),
+        orderGuid: record.orderGuid,
+        correlationId: record.attemptId,
+        payload: {
+          source: "ipad-pos",
+          action: "payment-recovery-resume",
+          reasonCode: "PAYMENT_RECOVERY_RESUME",
+          result: record.status,
+          provider: record.provider,
+          methodLabel: "Card",
+          tenderAmountCents: record.amountCents,
+          ...auditActorPayload(actor),
+        },
+      }]);
+    } catch {
+      // 本地库或 scope 异常时放弃这条旁路记录。
+    }
+  };
   let recoverParkedPayment: ((recordId: string) => Promise<void | "completed">) | null = null;
   recoverParkedPayment = async (recordId) => {
     if (!recoveryInitialized) throw new Error("PAYMENT_RUNTIME_NOT_INITIALIZED");
@@ -357,6 +391,7 @@ export function createProductionPaymentRuntime(
     assertRecoveryLease();
     await recoveryCenterStore.resumeExact(terminalScope, record.recordId);
     assertRecoveryLease();
+    await recordRecoveryResume(record);
   };
   const recoveryCenter: ProductionPaymentRecoveryCenterService = Object.freeze({
     async list() {
@@ -574,6 +609,13 @@ export function createProductionPaymentRuntime(
       await drafts.assertPersisted(orderGuid);
     },
   };
+  // 卡 / 手动刷卡 / 礼券每次进入终态（批准、拒绝、取消、结果未知）都记员工操作审计；
+  // 正常收款与恢复中心只读查询共用同一观察者，同一次状态变化只会记一次。
+  const attemptAudit = createPaymentAttemptAuditObserver({
+    audit: input.repositories.audit,
+    createId: input.createId,
+    nowIso: input.clock.nowIso,
+  });
   const attempts = new PaymentAttemptService({
     ledger: input.repositories.payments,
     actionBindings: input.database.paymentActionBindings(),
@@ -583,6 +625,7 @@ export function createProductionPaymentRuntime(
     createAttemptId: input.createId,
     createIdempotencyKey: input.createId,
     nowIso: input.clock.nowIso,
+    onAttemptTransition: attemptAudit,
     ...(legacyReconciler
       ? { legacyPaymentRecoveryEnvironment: legacyReconciler.reconcileLegacy }
       : {}),
@@ -612,6 +655,7 @@ export function createProductionPaymentRuntime(
     createAttemptId: input.createId,
     createIdempotencyKey: input.createId,
     nowIso: input.clock.nowIso,
+    onAttemptTransition: attemptAudit,
     trustedRefundReferenceSeed: () => {
       throw new Error("PAYMENT_RECOVERY_QUERY_ONLY_REFUND_FORBIDDEN");
     },
@@ -831,6 +875,12 @@ export function createProductionPaymentRuntime(
       ...(input.reportPaymentDiagnostic
         ? { diagnostics: input.reportPaymentDiagnostic }
         : {}),
+      // 发起即失败、现金入账失败、撤销抛错：没有账本事实的失败也要留员工审计。
+      audit: {
+        store: input.repositories.audit,
+        createId: input.createId,
+        nowIso: input.clock.nowIso,
+      },
     });
     const runtime = new PaymentCheckoutRuntime({
       mixed,
@@ -854,6 +904,13 @@ export function createProductionPaymentRuntime(
           await guard.assertActive();
           return prepared;
         },
+      },
+      // 收银员取消收款（部分已付取消、取消失败、结果未明时点取消）写 PAYMENT_CANCEL。
+      cancelAudit: {
+        audit: input.repositories.audit,
+        actor,
+        createId: input.createId,
+        nowIso: input.clock.nowIso,
       },
     });
     // 履约基于本地完成事实触发；ACK 网络故障不能推迟已入队的小票，也不能在 ACK-only 重试时重放履约。
@@ -1029,6 +1086,7 @@ export function createProductionPaymentRuntime(
     assertRecoveryLease();
     await recoveryCenterStore.resumeExact(terminalScope, record.recordId);
     assertRecoveryLease();
+    await recordRecoveryResume(record);
     // 明确失败及人工结论只恢复原订单继续付款；绝不重试原失败/人工确认的 provider attempt。
     if (record.status === "manual-unpaid" || record.status === "manual-uncertain" ||
         record.status === "payment-failed" || manualPaidRecovery) {

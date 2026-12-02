@@ -3,6 +3,17 @@ import {
   INSTALLMENTS_CANCEL_PERMISSION,
   INSTALLMENTS_CREATE_PERMISSION,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import {
+  appendInstallmentAudit,
+  createInstallmentAuditCorrelationId,
+  installmentAuditFailureCode,
+  installmentCreateMethodLabel,
+  installmentMethodLabel,
+  isRepaymentFailureAuditedByActionStore,
+  isUnexpectedInstallmentFailure,
+  type InstallmentAuditPort,
+  type InstallmentAuditRecord,
+} from "./installment-audit";
 import type { InstallmentCardRepaymentCancellation } from "./installment-models";
 import {
   INSTALLMENT_CUSTOMER_NAME_MAX_LENGTH,
@@ -38,6 +49,8 @@ type InstallmentCheckoutEntry =
 
 export type InstallmentCheckoutPresenterOptions = Readonly<{
   entry: InstallmentCheckoutEntry | null;
+  /** 员工操作审计（旁路尽力写）；缺省不写，旧测试 / 非生产实现不受影响。 */
+  audit?: InstallmentAuditPort | null;
   createDrafts: InstallmentCreateDraftPort;
   initialOnline: boolean;
   permissions: readonly string[];
@@ -55,6 +68,20 @@ type InstallmentPresenterMetricRecorder = Readonly<{
     path: "prepare-provider-v1" | "legacy-create-begin" | "recovery";
     outcome: "success" | "recovery" | "failure";
   }>): void | Promise<void>;
+}>;
+
+/**
+ * 本 presenter 内一次确认失败（结果未知）后转入恢复的尝试；恢复 / 取消时据此补记结论，
+ * 与失败那条共用关联号。只记录本页亲手发起的尝试，别处遗留的阻断动作无法归属，不补记。
+ */
+type PendingAuditAttempt = Readonly<{
+  kind: "create" | "repayment";
+  installmentGuid: string | null;
+  methodLabel: string;
+  provider: string | null;
+  tenderAmountCents: number;
+  itemCount: number | null;
+  correlationId: string | null;
 }>;
 
 const ZERO_AUD: Money = Object.freeze({ currency: "AUD", cents: 0 });
@@ -83,6 +110,9 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
   private cashPath: "prepare-provider-v1" | "legacy-create-begin" | "recovery" = "recovery";
   private cashConfirmationStartedAt: number | null = null;
   private cashSuccessRecordedOperationHash: string | null = null;
+  private pendingAuditAttempt: PendingAuditAttempt | null = null;
+  /** 当前已登记的现金 / 手动刷卡续付所属分期单（prepare 或恢复探测得到），供审计关联。 */
+  private preparedInstallmentGuid: string | null = null;
 
   public constructor(
     private readonly options: InstallmentCheckoutPresenterOptions,
@@ -450,6 +480,22 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     const voucherReference =
       method === "voucher" ? this.voucherReference : null;
     if (method === "voucher") this.clearVoucher();
+    const attempt: PendingAuditAttempt = Object.freeze({
+      kind: entry.kind === "installment-create" ? "create" : "repayment",
+      installmentGuid:
+        entry.kind === "installment-repayment" ? entry.installmentGuid : null,
+      methodLabel:
+        entry.kind === "installment-create"
+          ? installmentCreateMethodLabel(method)
+          : installmentMethodLabel(method),
+      provider: cardProvider ?? null,
+      tenderAmountCents: tender.amount.cents,
+      itemCount:
+        entry.kind === "installment-create"
+          ? this.state.checkout.lines.length
+          : null,
+      correlationId: createInstallmentAuditCorrelationId(this.options.audit),
+    });
 
     return this.runExclusive(async () => {
       try {
@@ -474,6 +520,17 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
                 voucherReservationToken: null,
                 ...paymentSelection,
               });
+        // 续付返回的不是本单时说明 workflow 实际恢复了另一笔阻断动作，不能记成本次成功。
+        if (
+          attempt.kind === "create" ||
+          details.installmentGuid === attempt.installmentGuid
+        ) {
+          await this.appendAttemptAudit(attempt, "Succeeded", {
+            installmentGuid: details.installmentGuid,
+            installmentNumber: details.installmentNumber,
+          });
+        }
+        this.pendingAuditAttempt = null;
         this.patch({
           phase: "success",
           orderGuid: details.installmentGuid,
@@ -489,6 +546,19 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         return true;
       } catch (error) {
         const failureCode = repaymentSubmitFailureCode(error);
+        // 续付 claim 的确定性失败已由本地 action 仓储写过审计，这里不重复。
+        if (
+          attempt.kind === "create" ||
+          !isRepaymentFailureAuditedByActionStore(error)
+        ) {
+          await this.appendAttemptAudit(attempt, "Failed", {
+            installmentGuid: attempt.installmentGuid,
+            safeMessage: installmentAuditFailureCode(error),
+            ...(attempt.kind === "create" && isUnexpectedInstallmentFailure(error)
+              ? { reasonCode: "INSTALLMENT_CREATE_EXCEPTION" }
+              : {}),
+          });
+        }
         let recoveryRequired = true;
         try {
           recoveryRequired =
@@ -497,6 +567,8 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         } catch {
           // 本地耐久事实无法核实时必须 fail closed，禁止切换账本。
         }
+        // 结果未知：恢复 / 取消成功时再按同一关联号补记结论。
+        this.pendingAuditAttempt = recoveryRequired ? attempt : null;
         if (!recoveryRequired) {
           this.patch({
             phase: "ready",
@@ -521,6 +593,10 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
       const workflow = this.options.workflow;
       try {
         const details = await workflow.recoverBlocking();
+        await this.appendRecoveredAttemptAudit(details.installmentGuid, {
+          installmentNumber: details.installmentNumber,
+          mode: "recovery",
+        });
         this.patch({
           phase: "success",
           orderGuid: details.installmentGuid,
@@ -545,6 +621,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
             const collection = prepared.collection ?? "cash";
             this.cashOperationHash = prepared.operationHash;
             this.cashPath = prepared.path ?? "recovery";
+            this.preparedInstallmentGuid = prepared.installmentGuid;
             this.patch({
               phase: "recovery-required",
               runtimeErrorCode:
@@ -589,6 +666,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
               const collection = prepared.collection ?? "cash";
               this.cashOperationHash = prepared.operationHash;
               this.cashPath = prepared.path ?? "recovery";
+              this.preparedInstallmentGuid = prepared.installmentGuid;
               this.patch({
                 phase: "recovery-required",
                 runtimeErrorCode: "PAYMENT_RECOVERY_FAILED",
@@ -642,6 +720,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
   }
 
   private confirmPreparedCashRepayment(): Promise<boolean> {
+    const attempt = this.preparedCollectionAttempt();
     return this.runExclusive(async () => {
       this.cashConfirmationStartedAt = this.monotonicNowMilliseconds();
       const workflow = this.options.workflow;
@@ -661,6 +740,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         const details = await workflow.confirmPreparedCashRepayment();
         const appliedCents = this.state.tenders[0]?.amount.cents ?? 0;
+        // 收银员确认已收现金 / 手动刷卡且服务端已入账：这才是续付完成（对齐 WPF REPAYMENT）。
+        await this.appendAttemptAudit(attempt, "Succeeded", {
+          installmentGuid: details.installmentGuid,
+          installmentNumber: details.installmentNumber,
+        });
+        this.pendingAuditAttempt = null;
+        this.preparedInstallmentGuid = null;
         this.patch({
           phase: "success",
           orderGuid: details.installmentGuid,
@@ -675,6 +761,12 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 钱已在手但入账失败：记失败，并留待恢复成功时按同一关联号补记成功。
+        await this.appendAttemptAudit(attempt, "Failed", {
+          installmentGuid: attempt?.installmentGuid ?? null,
+          safeMessage: installmentAuditFailureCode(error),
+        });
+        this.pendingAuditAttempt = attempt;
         // 中文注释：一旦操作员点击“已收现金”，任何后续失败都只能恢复原
         // operation，绝不能再次展示收款确认按钮，避免人工重复收现。
         this.patch({
@@ -718,9 +810,14 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     ) {
       return Promise.resolve(false);
     }
+    const attempt = this.preparedCollectionAttempt();
     return this.runExclusive(async () => {
       try {
         await workflow.cancelPreparedCashRepayment!();
+        // 确认未收款后释放已登记的现金 / 手动刷卡续付 = 取消还款。
+        await this.appendRepaymentCancelAudit(attempt, "Succeeded");
+        this.pendingAuditAttempt = null;
+        this.preparedInstallmentGuid = null;
         const canRestart =
           this.options.entry?.kind === "installment-repayment";
         this.cashOperationHash = null;
@@ -752,7 +849,12 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           }),
         });
         return true;
-      } catch {
+      } catch (error) {
+        await this.appendRepaymentCancelAudit(
+          attempt,
+          "Failed",
+          installmentAuditFailureCode(error),
+        );
         // 取消结果不明确时保留原现金 fence，只允许用同一 operation 重试
         // cancel；runtime 会先 GET 并对已 Released 结果完成本地幂等收口。
         this.patch({
@@ -800,13 +902,34 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
    * 并明确提示「可能已扣款，不要重复收款」。
    */
   private cancelPendingCardRepayment(): Promise<boolean> {
+    const card = this.cancellableCard;
+    const attempt: PendingAuditAttempt | null = card
+      ? Object.freeze({
+          kind: "repayment",
+          installmentGuid: card.installmentGuid,
+          methodLabel: installmentMethodLabel("card"),
+          provider: card.provider,
+          tenderAmountCents: card.amountCents,
+          itemCount: null,
+          correlationId:
+            this.pendingAuditAttempt?.correlationId ??
+            createInstallmentAuditCorrelationId(this.options.audit),
+        })
+      : null;
     return this.runExclusive(async () => {
       const workflow = this.options.workflow;
       try {
         const result = await workflow.cancelPendingCardRepayment!();
         this.cancellableCard = null;
+        this.pendingAuditAttempt = null;
         if (result.outcome === "approved") {
           const details = result.details;
+          // 取消时顾客其实已付：续付照常入账，记续付成功而不是取消。
+          await this.appendAttemptAudit(attempt, "Succeeded", {
+            installmentGuid: details.installmentGuid,
+            installmentNumber: details.installmentNumber,
+            result: "approved-on-cancel",
+          });
           this.patch({
             phase: "success",
             orderGuid: details.installmentGuid,
@@ -823,6 +946,8 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           });
           return false;
         }
+        // 通道证明未扣款、占用已释放 = 取消还款。
+        await this.appendRepaymentCancelAudit(attempt, "Succeeded");
         const canRestart =
           this.options.entry?.kind === "installment-repayment";
         this.patch({
@@ -851,7 +976,12 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           }),
         });
         return true;
-      } catch {
+      } catch (error) {
+        await this.appendRepaymentCancelAudit(
+          attempt,
+          "Failed",
+          installmentAuditFailureCode(error),
+        );
         // 无法证明未扣款：保持阻断，允许重试取消或走恢复核实，绝不当作未扣款。
         const stillCancellable = await this.refreshCardCancellation();
         this.patch({
@@ -864,6 +994,137 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return false;
       }
+    });
+  }
+
+  /**
+   * 收银员在「首付已可结清整单」二次确认里选了取消：不改任何收款状态，只留审计
+   * （对齐 WPF INSTALLMENT_REPAYMENT_CANCEL + FULL_FIRST_PAYMENT_CANCELLED）。由支付页取消按钮调用。
+   */
+  public declineFullInstallmentPayment(): Promise<void> {
+    const tender = this.state.tenders[0];
+    if (
+      this.destroyed ||
+      this.options.entry?.kind !== "installment-create" ||
+      !tender ||
+      !this.state.checkout.fullInstallmentConfirmationRequired
+    ) {
+      return Promise.resolve();
+    }
+    return appendInstallmentAudit(this.options.audit, {
+      eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+      action: "installment-full-first-payment-cancel",
+      screen: "payment",
+      outcome: "Succeeded",
+      reasonCode: "FULL_FIRST_PAYMENT_CANCELLED",
+      installmentGuid: null,
+      methodLabel: installmentMethodLabel(tender.method),
+      provider: tender.provider ?? null,
+      tenderAmountCents: tender.amount.cents,
+      itemCount: this.state.checkout.lines.length,
+    });
+  }
+
+  /** 新建分期记 SALE_COMPLETE + INSTALLMENT_CREATE，续付记 INSTALLMENT_REPAYMENT_COMPLETE + REPAYMENT（对齐 WPF）。 */
+  private appendAttemptAudit(
+    attempt: PendingAuditAttempt | null,
+    outcome: "Succeeded" | "Failed",
+    detail: Readonly<{
+      installmentGuid: string | null;
+      installmentNumber?: string | null;
+      mode?: string;
+      result?: string;
+      safeMessage?: string;
+      reasonCode?: string;
+    }>,
+  ): Promise<void> {
+    if (!attempt) return Promise.resolve();
+    const create = attempt.kind === "create";
+    const record: InstallmentAuditRecord = {
+      eventType: create ? "SALE_COMPLETE" : "INSTALLMENT_REPAYMENT_COMPLETE",
+      action: create ? "installment-create" : "installment-repayment",
+      screen: "payment",
+      outcome,
+      reasonCode: detail.reasonCode ?? (create ? "INSTALLMENT_CREATE" : "REPAYMENT"),
+      installmentGuid: detail.installmentGuid,
+      installmentNumber: detail.installmentNumber ?? null,
+      methodLabel: attempt.methodLabel,
+      provider: attempt.provider,
+      tenderAmountCents: attempt.tenderAmountCents,
+      itemCount: attempt.itemCount,
+      mode: detail.mode ?? null,
+      result: detail.result ?? null,
+      safeMessage: detail.safeMessage ?? null,
+      correlationId: attempt.correlationId,
+    };
+    return appendInstallmentAudit(this.options.audit, record);
+  }
+
+  /** 取消还款（释放已登记的现金 / 手动刷卡续付，或向刷卡通道取消续付）：INSTALLMENT_REPAYMENT_CANCEL。 */
+  private appendRepaymentCancelAudit(
+    attempt: PendingAuditAttempt | null,
+    outcome: "Succeeded" | "Failed",
+    safeMessage: string | null = null,
+  ): Promise<void> {
+    if (!attempt) return Promise.resolve();
+    return appendInstallmentAudit(this.options.audit, {
+      eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+      action: "installment-repayment-cancel",
+      screen: "payment",
+      outcome,
+      reasonCode: "REPAYMENT_CANCELLED",
+      installmentGuid: attempt.installmentGuid,
+      methodLabel: attempt.methodLabel,
+      provider: attempt.provider,
+      tenderAmountCents: attempt.tenderAmountCents,
+      safeMessage,
+      correlationId: attempt.correlationId,
+    });
+  }
+
+  /**
+   * 恢复成功时补记本页此前失败（结果未知）的那次尝试。续付只在恢复出的是同一张分期单时补记；
+   * 本页没有亲手发起过的阻断动作（别处遗留）无法归属动作类型与金额，不补记。
+   */
+  private async appendRecoveredAttemptAudit(
+    installmentGuid: string,
+    detail: Readonly<{ installmentNumber: string; mode: string }>,
+  ): Promise<void> {
+    const attempt = this.pendingAuditAttempt;
+    this.pendingAuditAttempt = null;
+    if (
+      !attempt ||
+      (attempt.kind === "repayment" && attempt.installmentGuid !== installmentGuid)
+    ) {
+      return;
+    }
+    await this.appendAttemptAudit(attempt, "Succeeded", {
+      installmentGuid,
+      installmentNumber: detail.installmentNumber,
+      mode: detail.mode,
+    });
+  }
+
+  /** 当前已登记、等收银员确认的现金 / 手动刷卡续付；关联号沿用本页结果未知的那次尝试。 */
+  private preparedCollectionAttempt(): PendingAuditAttempt | null {
+    const tender = this.state.tenders[0];
+    const installmentGuid =
+      this.preparedInstallmentGuid ??
+      (this.options.entry?.kind === "installment-repayment"
+        ? this.options.entry.installmentGuid
+        : null);
+    if (!tender || installmentGuid === null) return null;
+    const manualCard = tender.provider === "manual-card";
+    return Object.freeze({
+      kind: "repayment",
+      installmentGuid,
+      methodLabel: installmentMethodLabel(manualCard ? "card" : "cash"),
+      provider: manualCard ? "manual-card" : null,
+      tenderAmountCents: tender.amount.cents,
+      itemCount: null,
+      correlationId:
+        this.pendingAuditAttempt?.correlationId ??
+        createInstallmentAuditCorrelationId(this.options.audit),
     });
   }
 
@@ -972,6 +1233,16 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     if (!entry || entry.kind !== "installment-repayment") {
       return Promise.resolve(false);
     }
+    const manualCollection = collection === "manual-card";
+    const prepareAttempt: PendingAuditAttempt = Object.freeze({
+      kind: "repayment",
+      installmentGuid: entry.installmentGuid,
+      methodLabel: installmentMethodLabel(manualCollection ? "card" : "cash"),
+      provider: manualCollection ? "manual-card" : null,
+      tenderAmountCents: Math.min(tenderedCents, this.state.remaining.cents),
+      itemCount: null,
+      correlationId: null,
+    });
     return this.runExclusive(async () => {
       const workflow = this.options.workflow;
       if (!workflow.prepareCashRepayment) {
@@ -996,6 +1267,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         this.cashOperationHash = prepared.operationHash;
         this.cashPath = prepared.path ?? "recovery";
+        this.preparedInstallmentGuid = prepared.installmentGuid;
         const appliedCents = Math.min(prepared.amountCents, this.state.remaining.cents);
         this.patch({
           phase: "cash-collection-ready",
@@ -1022,6 +1294,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 登记阶段失败 = 本次续付未成功（未收款）；claim 确定性失败已由 action 仓储写过审计。
+        if (!isRepaymentFailureAuditedByActionStore(error)) {
+          await this.appendAttemptAudit(prepareAttempt, "Failed", {
+            installmentGuid: entry.installmentGuid,
+            safeMessage: installmentAuditFailureCode(error),
+          });
+        }
         // 中文注释：占用中 / 通道未放开要给出明确提示（本次未收款），不再一律“结账失败”。
         const runtimeErrorCode = repaymentSubmitFailureCode(error);
         let recoveryRequired = true;

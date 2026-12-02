@@ -45,7 +45,20 @@ const operationTypes = new Set([
   "DAILY_CLOSE_REPRINT", "PERMISSION_OVERRIDE", "POS_SETTING_OFFLINE_OVERRIDE",
   // 现金存入 / 取出 / 冲正：服务端白名单已有；不在此处登记会被判 AUDIT_EVENT_INVALID 永久拒绝。
   "CASH_IN", "CASH_OUT", "CASH_MOVEMENT_VOID",
+  // 以下与 POS API OperationAuditIngestService.AllowedOperationTypes 对齐（服务端早已放行）：
+  // 主管结案、分期提货 / 改行、结算、特价改价，以及收银端系统级操作（重置目录、换绑、改服务器、重启等）。
+  "CARD_PAYMENT_SUPERVISOR_RESOLUTION", "CARD_REFUND_SUPERVISOR_RESOLUTION",
+  "INSTALLMENT_PICKUP_CONFIRM", "INSTALLMENT_LINES_AMEND", "SPECIAL_PRODUCT_PRICE_CHANGE",
+  "LINKLY_SETTLEMENT", "LINKLY_SETTLEMENT_REPRINT",
+  "CATALOG_RESET", "TEST_SALES_DATA_RESET", "DEVICE_REREGISTER", "API_SERVER_CHANGE",
+  "REMOTE_MAINTENANCE_INSTALL", "SYSTEM_RESTART",
 ]);
+
+/** 大写下划线原因码，与后端 ReasonCode 列（64）一致。 */
+const reasonCodePattern = /^[A-Z][A-Z0-9_]{0,63}$/;
+/** 付款方式文本（Cash / Card / Voucher / Installment+Cash 等），与后端 PaymentMethod 列（32）一致。 */
+const methodLabelPattern = /^[A-Za-z][A-Za-z+_-]{0,31}$/;
+const maximumSafeMessageLength = 500;
 
 type AdapterFailure =
   | Readonly<{ kind: "retry"; failure: "network" | "server" | "unauthorized"; code?: string }>
@@ -508,21 +521,78 @@ function safeProperties(payload: Readonly<Record<string, unknown>>): Record<stri
 }
 
 function auditOutcome(
+  eventType: string,
   payload: Readonly<Record<string, unknown>>,
-): "Succeeded" | "Failed" | "Denied" | null {
+): AuditOutcome | null {
   const value = payload.outcome;
   if (value === undefined) return "Succeeded";
   // M16 礼券撤销账本保存的是不可变的本地事实；上传时才映射为后端审计枚举。
   if (payload.action === "payment-tender-remove") {
-    if (value === "success") return "Succeeded";
-    if (value === "blocked") return "Denied";
+    const mapped = voucherTenderRemovalOutcome(value);
+    if (mapped) return mapped;
   }
+  // 收银机重启被购物车 / 付款 / 更新拦下时记 Skipped；服务端只对 SYSTEM_RESTART 放行这个值。
+  if (eventType === "SYSTEM_RESTART" && value === "Skipped") return "Skipped";
   return value === "Succeeded" || value === "Failed" || value === "Denied"
     ? value
     : null;
 }
 
-type AuditOutcome = "Succeeded" | "Failed" | "Denied";
+function voucherTenderRemovalOutcome(value: unknown): AuditOutcome | null {
+  if (value === "success") return "Succeeded";
+  if (value === "blocked") return "Denied";
+  // 主管授权作废被拦的撤券（不声称礼券已释放）：撤券动作本身已经完成。
+  // 之前这里没有映射，voided-unreleased 会被判 AUDIT_OUTCOME_INVALID 永久拒收。
+  if (value === "voided-unreleased") return "Succeeded";
+  return null;
+}
+
+type AuditOutcome = "Succeeded" | "Failed" | "Denied" | "Skipped";
+
+/**
+ * 业务埋点可在本地 payload 里直接给出的后端字段（键名避开 payment / card / voucher 等敏感子串，
+ * 否则本地审计仓储会拒绝写入）：
+ * - reasonCode → ReasonCode；methodLabel → PaymentMethod；tenderAmountCents → PaymentAmount；
+ * - safeMessage → SafeMessage（服务端仍会二次脱敏）。
+ * 只在值合法时才带出；缺省时保持原上传形状（不出现这些字段）。
+ */
+function auditPayloadFields(
+  payload: Readonly<Record<string, unknown>>,
+): Partial<Pick<OperationAuditEventDto, "reasonCode" | "paymentMethod" | "paymentAmount" | "safeMessage">> {
+  const fields: Partial<Pick<OperationAuditEventDto, "reasonCode" | "paymentMethod" | "paymentAmount" | "safeMessage">> = {};
+  if (typeof payload.reasonCode === "string" && reasonCodePattern.test(payload.reasonCode)) {
+    fields.reasonCode = payload.reasonCode;
+  }
+  if (typeof payload.methodLabel === "string" && methodLabelPattern.test(payload.methodLabel)) {
+    fields.paymentMethod = payload.methodLabel;
+  }
+  if (typeof payload.tenderAmountCents === "number" && Number.isSafeInteger(payload.tenderAmountCents)) {
+    fields.paymentAmount = money(payload.tenderAmountCents);
+  }
+  const safeMessage = boundedText(payload.safeMessage, maximumSafeMessageLength);
+  if (safeMessage) fields.safeMessage = safeMessage;
+  return fields;
+}
+
+function boundedText(value: unknown, maximumLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= maximumLength ? trimmed : null;
+}
+
+function integerCents(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * 不在本机订单账本里的订单（分期等服务端订单）只能放在 payload.linkedOrderGuid；
+ * 上传时作为 OrderGuid 带出，但不回查本地订单。
+ */
+function linkedOrderGuid(event: AuditEventDraft): string | null {
+  if (event.orderGuid !== null) return null;
+  const value = event.payload.linkedOrderGuid;
+  return validUuid(typeof value === "string" ? value : null) ? (value as string) : null;
+}
 
 function mergeAuditProperties(
   base: Record<string, string | null> | null,
@@ -540,7 +610,8 @@ function mergeAuditProperties(
  */
 type AuditUploadTranslation = Readonly<{
   outcome: AuditOutcome;
-  reasonCode: string | null;
+  /** 缺省（undefined）表示不改写 payload 已给出的原因码，也不新增该字段。 */
+  reasonCode?: string | null;
   paymentMethod?: string | null;
   paymentAmount?: number | null;
   safeMessage?: string | null;
@@ -600,8 +671,8 @@ function auditUploadTranslation(
     eventType === "RETURN_REFUND_SUPERVISOR_NOT_REFUNDED" ||
     eventType === "RETURN_REFUND_SUPERVISOR_KEEP_WAITING"
   ) {
-    // 服务端暂无退款版主管结案类型；复用卡付款主管结案，靠 properties.action
-    // （return-refund-supervisor-resolution）区分退款，不必同时发 POS API。
+    // 上传为 CARD_REFUND_SUPERVISOR_RESOLUTION（见 normalizedOperationType），原因码与 WPF
+    // CardRefundSupervisorResolutionCodes 一致；properties.action 仍保留 return-refund-supervisor-resolution。
     return {
       outcome: "Succeeded",
       reasonCode: eventType === "RETURN_REFUND_SUPERVISOR_NOT_REFUNDED"
@@ -623,7 +694,149 @@ function auditUploadTranslation(
         : "CLAIM_REVIEW_REQUIRED",
     };
   }
+  if (eventType === "PAYMENT_ATTEMPT_RESULT") return paymentAttemptResultTranslation(payload);
+  if (eventType === "MIXED_CASH_TENDER_APPENDED") {
+    // 与 WPF 现金收款一致：PAYMENT_TENDER_ADD + SALE + Cash，金额取实际入账（不含找零）。
+    const applied = integerCents(payload.appliedCents);
+    const tendered = integerCents(payload.tenderedCents);
+    const change = integerCents(payload.changeCents);
+    return {
+      outcome: "Succeeded",
+      reasonCode: "SALE",
+      paymentMethod: "Cash",
+      paymentAmount: applied === null ? null : money(applied),
+      safeMessage: tendered !== null && change !== null
+        ? `tenderedCents=${String(tendered)} changeCents=${String(change)}`
+        : null,
+    };
+  }
+  if (eventType === "MIXED_CASH_TENDER_REVERSED") {
+    const amount = integerCents(payload.amountCents);
+    return {
+      outcome: "Succeeded",
+      reasonCode: "CASH_TENDER_REVERSED",
+      paymentMethod: "Cash",
+      paymentAmount: amount === null ? null : money(amount),
+    };
+  }
+  if (eventType === "PAYMENT_TENDER_REMOVE" && payload.action === "payment-tender-remove") {
+    // 礼券撤券：本地 outcome 是撤券账本事实（success / blocked / voided-unreleased）。
+    const outcome = voucherTenderRemovalOutcome(payload.outcome);
+    if (!outcome) return null;
+    const amount = integerCents(payload.amountCents);
+    const errorCode = boundedText(payload.blockedErrorCode ?? payload.errorCode, 128);
+    return {
+      outcome,
+      reasonCode: payload.outcome === "blocked"
+        ? "VOUCHER_RELEASE_BLOCKED"
+        : payload.outcome === "voided-unreleased"
+          ? "VOUCHER_VOIDED_UNRELEASED"
+          : "VOUCHER_RELEASED",
+      paymentMethod: "Voucher",
+      // 撤掉一笔礼券 = 负向 tender，与本地抵消 tender 的符号一致。
+      paymentAmount: amount === null ? null : money(-Math.abs(amount)),
+      safeMessage: errorCode ? `errorCode=${errorCode}` : null,
+    };
+  }
+  if (eventType === "PAYMENT_DRAFT_ABANDONED") {
+    // 收银员放弃尚未发起任何付款的支付草稿 / 现金 tender 全部撤回后关闭草稿：都是取消这次收款。
+    return {
+      outcome: "Succeeded",
+      reasonCode: payload.action === "payment-fully-reversed-draft-closed"
+        ? "ALL_TENDERS_REVERSED"
+        : "PAYMENT_DRAFT_ABANDONED",
+    };
+  }
+  if (eventType === "PAYMENT_DRAFT_CANCELLED_CLOSED") {
+    // 刷卡已取消且没有任何 tender，草稿随之关闭（收银员取消收款的终点）。
+    return { outcome: "Succeeded", reasonCode: "CARD_CANCELLED_DRAFT_CLOSED" };
+  }
+  if (eventType === "PAYMENT_RECOVERY_PARKED" || eventType === "PAYMENT_RECOVERY_REPARKED") {
+    // 结果未明的刷卡被移交恢复中心：这笔 tender 没有成交，按 WPF 口径记一次失败的收款。
+    const provider = typeof payload.provider === "string" ? payload.provider : null;
+    const amount = integerCents(payload.amountCents);
+    return {
+      outcome: "Failed",
+      reasonCode: eventType === "PAYMENT_RECOVERY_PARKED" ? "RECOVERY_PARKED" : "RECOVERY_REPARKED",
+      ...(provider ? { paymentMethod: provider === "voucher" ? "Voucher" : "Card" } : {}),
+      ...(amount !== null ? { paymentAmount: money(amount) } : {}),
+      ...(provider ? { properties: { mode: provider } } : {}),
+    };
+  }
+  if (
+    (eventType === "SALE_COMPLETE" || eventType === "RETURN_REFUND_COMPLETE") &&
+    integerCents(payload.cashDueCents) !== null &&
+    integerCents(payload.changeCents) !== null
+  ) {
+    // 快速现金结账只写一条完成审计（落单事务与小票都依赖「恰好一条」）；
+    // 现金应收与找零随完成记录一起上传，不另造 PAYMENT_TENDER_ADD，
+    // 以免 tender 排在成交之后，被后台「收款后删除」规则误当作未完成的收款。
+    const cashDue = integerCents(payload.cashDueCents) as number;
+    const change = integerCents(payload.changeCents) as number;
+    return {
+      outcome: "Succeeded",
+      paymentMethod: "Cash",
+      paymentAmount: money(cashDue),
+      safeMessage: `cashDueCents=${String(cashDue)} changeCents=${String(change)}`,
+    };
+  }
   return null;
+}
+
+const paymentAttemptStates = new Set(["Approved", "Declined", "Cancelled", "Unknown"]);
+
+/**
+ * 卡 / 手动刷卡 / 礼券付款尝试的状态变化（本地事实：provider、operation、state、金额、错误码），
+ * 上传为 WPF 同口径的 PAYMENT_TENDER_ADD：批准 = Succeeded，其余终态 = Failed + 原因码。
+ */
+function paymentAttemptResultTranslation(
+  payload: Readonly<Record<string, unknown>>,
+): AuditUploadTranslation {
+  const state = typeof payload.state === "string" && paymentAttemptStates.has(payload.state)
+    ? payload.state
+    : null;
+  const provider = typeof payload.provider === "string" ? payload.provider : null;
+  const refund = payload.operation === "refund";
+  const amount = integerCents(payload.amountCents);
+  const responseCode = boundedText(payload.responseCode, 32);
+  const errorCode = boundedText(payload.errorCode, 128);
+  const message = [
+    responseCode ? `responseCode=${responseCode}` : null,
+    errorCode ? `errorCode=${errorCode}` : null,
+  ].filter((part): part is string => part !== null).join(" ");
+  return {
+    outcome: state === "Approved" ? "Succeeded" : "Failed",
+    reasonCode: paymentAttemptReasonCode(state, refund, provider),
+    paymentMethod: provider === "voucher" ? "Voucher" : provider ? "Card" : null,
+    paymentAmount: amount === null ? null : money(amount),
+    safeMessage: message || null,
+    properties: {
+      ...(provider ? { mode: provider } : {}),
+      ...(state ? { result: state } : {}),
+    },
+  };
+}
+
+function paymentAttemptReasonCode(
+  state: string | null,
+  refund: boolean,
+  provider: string | null,
+): string | null {
+  const prefix = refund ? "REFUND_" : "";
+  switch (state) {
+    case "Approved":
+      if (refund) return "REFUND";
+      // 与 WPF 手动刷卡人工确认一致；其余渠道同 WPF 普通收款写 SALE。
+      return provider === "manual-card" ? "MANUAL_CARD_CONFIRMED" : "SALE";
+    case "Declined":
+      return `${prefix}DECLINED`;
+    case "Cancelled":
+      return `${prefix}CANCELLED`;
+    case "Unknown":
+      return `${prefix}RESULT_UNKNOWN`;
+    default:
+      return null;
+  }
 }
 
 function auditItems(order: LocalOrder): OperationAuditItemDto[] | AdapterFailure {
@@ -857,7 +1070,7 @@ export class HbposAuditBatchAdapter implements AuditBatchUploadPort {
     const auditScope = auditScopeFromEvent(event);
     if (!auditScope) return reject("AUDIT_SCOPE_UNPROVEN");
     const translation = auditUploadTranslation(event.eventType, event.payload);
-    const outcome = translation?.outcome ?? auditOutcome(event.payload);
+    const outcome = translation?.outcome ?? auditOutcome(event.eventType, event.payload);
     if (outcome === null) return reject("AUDIT_OUTCOME_INVALID");
     const payloadActor = auditActorSnapshotFromPayload(event.payload);
     let identity = {
@@ -902,17 +1115,20 @@ export class HbposAuditBatchAdapter implements AuditBatchUploadPort {
       isOfflineCached: event.payload.isOfflineCached === true,
       isEmergencyOverride: event.payload.isEmergencyOverride === true,
       storeCode: identity.storeCode, deviceCode: identity.deviceCode,
-      appVersion: this.metadata.appVersion, instanceId: this.metadata.instanceId, orderGuid: event.orderGuid,
+      appVersion: this.metadata.appVersion, instanceId: this.metadata.instanceId,
+      orderGuid: event.orderGuid ?? linkedOrderGuid(event),
       // 服务端 Items 是非可空 List（nullable 上下文下隐式必填），发 null 会让整批 400；
       // 非订单且无明细的事件（如 CASHIER_LOGIN）必须发空数组。
       correlationId: event.correlationId, currencyCode: "AUD",
       properties: mergeAuditProperties(safeProperties(event.payload), translation?.properties),
       items: items ?? [],
       ...cartAmounts,
-      // 仅主管结案 / 支付异常类事件补原因码、支付方式与金额；其余事件保持原上传形状。
+      // 业务埋点在 payload 里直接给出的原因码 / 付款方式 / 金额 / 排障信息；未给出时保持原上传形状。
+      ...auditPayloadFields(event.payload),
+      // 主管结案 / 支付类本地事实在上传时推导的字段，优先于 payload 直给的同名字段。
       ...(translation
         ? {
-          reasonCode: translation.reasonCode,
+          ...(translation.reasonCode !== undefined ? { reasonCode: translation.reasonCode } : {}),
           ...(translation.paymentMethod !== undefined ? { paymentMethod: translation.paymentMethod } : {}),
           ...(translation.paymentAmount !== undefined ? { paymentAmount: translation.paymentAmount } : {}),
           ...(translation.safeMessage !== undefined ? { safeMessage: translation.safeMessage } : {}),
@@ -935,23 +1151,30 @@ function normalizedOperationType(
   eventType: string,
   order: LocalOrder | null,
 ): string | AdapterFailure {
-  if (
-    eventType === "PAYMENT_DRAFT_ABANDONED" ||
-    eventType === "DAILY_CLOSE_MIGRATED" ||
-    // 恢复中心暂存 / 再暂存只是把异常单移出收银车的本地流转，真正的业务结论是随后的主管判定。
-    eventType === "PAYMENT_RECOVERY_PARKED" ||
-    eventType === "PAYMENT_RECOVERY_REPARKED"
-  ) {
-    // 本地迁移/恢复诊断，后端操作审计没有等价业务语义；隔离而不阻塞队头。
+  if (eventType === "DAILY_CLOSE_MIGRATED") {
+    // 本地迁移诊断，后端操作审计没有等价业务语义；隔离而不阻塞队头。
     return reject("AUDIT_LOCAL_DIAGNOSTIC");
   }
   if (
     eventType === "PAYMENT_RECOVERY_MANUAL_FINDING" ||
-    eventType === "PAYMENT_RECOVERY_REVERSAL_REQUIRED" ||
+    eventType === "PAYMENT_RECOVERY_REVERSAL_REQUIRED"
+  ) {
+    return "CARD_PAYMENT_SUPERVISOR_RESOLUTION";
+  }
+  if (
     eventType === "RETURN_REFUND_SUPERVISOR_NOT_REFUNDED" ||
     eventType === "RETURN_REFUND_SUPERVISOR_KEEP_WAITING"
   ) {
-    return "CARD_PAYMENT_SUPERVISOR_RESOLUTION";
+    // 服务端早已有退款版主管结案类型（WPF Linkly / Square / Zeller 退款恢复在用），与卡付款结案分开统计。
+    return "CARD_REFUND_SUPERVISOR_RESOLUTION";
+  }
+  if (
+    eventType === "PAYMENT_ATTEMPT_RESULT" ||
+    // 移交 / 再次移交恢复中心：这笔刷卡没有成交，记一次失败的收款（原因码 RECOVERY_PARKED / REPARKED）。
+    eventType === "PAYMENT_RECOVERY_PARKED" ||
+    eventType === "PAYMENT_RECOVERY_REPARKED"
+  ) {
+    return "PAYMENT_TENDER_ADD";
   }
   if (
     eventType === "INSTALLMENT_REPAYMENT_PAYMENT_METHOD_UNSUPPORTED" ||
@@ -961,7 +1184,13 @@ function normalizedOperationType(
   }
   if (eventType === "MIXED_CASH_TENDER_APPENDED") return "PAYMENT_TENDER_ADD";
   if (eventType === "MIXED_CASH_TENDER_REVERSED") return "PAYMENT_TENDER_REMOVE";
-  if (eventType === "PAYMENT_DRAFT_CANCELLED_CLOSED") return "PAYMENT_CANCEL";
+  if (
+    eventType === "PAYMENT_DRAFT_CANCELLED_CLOSED" ||
+    // 放弃支付草稿 / 现金 tender 全部撤回后关闭草稿：都是取消这次收款。
+    eventType === "PAYMENT_DRAFT_ABANDONED"
+  ) {
+    return "PAYMENT_CANCEL";
+  }
   if (eventType === "RETURN_ORDER_COMPLETED") return "RETURN_REFUND_COMPLETE";
   if (
     eventType === "PAYMENT_MIXED_CASH_COMPLETE" ||

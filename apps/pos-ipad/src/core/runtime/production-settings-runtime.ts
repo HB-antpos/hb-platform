@@ -404,6 +404,16 @@ function securedSettingsPort(
       run(() => input.control.testExternalDisplay(signal)),
     checkForAppUpdate: (signal) =>
       run(() => input.control.checkForAppUpdate(signal)),
+    // 只追加员工审计、不改任何状态：安装已在远程协助服务里完成，换班后也照实记录。
+    ...(input.control.recordRemoteMaintenanceInstall
+      ? {
+          recordRemoteMaintenanceInstall: (
+            audit: Parameters<
+              NonNullable<SettingsControlPort["recordRemoteMaintenanceInstall"]>
+            >[0],
+          ) => input.control.recordRemoteMaintenanceInstall!(audit),
+        }
+      : {}),
     executeDangerousAction: runDangerous,
   };
   return Object.freeze(secured);

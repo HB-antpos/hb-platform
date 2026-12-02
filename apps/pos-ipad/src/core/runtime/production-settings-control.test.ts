@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { derivePendingWorkBlockers } from "@hb/pos-domain";
@@ -12,6 +13,9 @@ import {
   ProductionSettingsControl,
   type ProductionSettingsControlDependencies,
 } from "./production-settings-control";
+
+import type { AuditEventDraft, AuditScope } from "@/core/contracts";
+import type { SettingsSystemAuditPort } from "@/features/settings/settings-system-audit";
 
 const CLEAR: SettingsPendingDataSnapshot = {
   hasActiveCart: false,
@@ -2039,5 +2043,686 @@ function linklyAssignmentSnapshot() {
     terminals: [],
     devices: [],
     lineManagementSupported: true,
+  };
+}
+
+// ───────────────────────── 设置页系统操作员工审计 ─────────────────────────
+
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+type RecordedAppend = Readonly<{
+  events: readonly AuditEventDraft[];
+  requestUpload: boolean | "rebound";
+  scope?: AuditScope;
+}>;
+
+function systemAuditPort(
+  overrides: Partial<SettingsSystemAuditPort> & {
+    log?: string[];
+    failAppend?: boolean;
+    nextScope?: AuditScope | null;
+  } = {},
+): SettingsSystemAuditPort & { appends: RecordedAppend[] } {
+  const appends: RecordedAppend[] = [];
+  const { log, failAppend, nextScope, ...rest } = overrides;
+  return {
+    appends,
+    createId: () => randomUUID(),
+    nowIso: () => "2026-12-02T01:02:03.000Z",
+    readActor: () => ({
+      cashierId: "C-1",
+      cashierName: "Alice",
+      userGuid: "U-1",
+    }),
+    currentApiBaseUrl: "https://user:pw@old.example.test/pos-api?x=1",
+    append: async (events, options) => {
+      log?.push(`audit:${events.map((event) => event.eventType).join(",")}`);
+      if (failAppend) throw new Error("AUDIT_SCOPE_REQUIRED");
+      appends.push({ events, requestUpload: options.requestUpload });
+    },
+    appendAfterDeviceRebind: async (build) => {
+      log?.push("audit:rebound");
+      if (failAppend) throw new Error("audit store unavailable");
+      if (nextScope === null) throw new Error("SETTINGS_AUDIT_REBOUND_SCOPE_UNAVAILABLE");
+      const next = nextScope ?? { storeCode: "S2", deviceCode: "IPAD-9" };
+      appends.push({
+        events: build({
+          previous: { storeCode: "S1", deviceCode: "IPAD-1" },
+          next,
+        }),
+        requestUpload: "rebound",
+        scope: next,
+      });
+    },
+    ...rest,
+  };
+}
+
+function onlyEvent(appends: readonly RecordedAppend[]): AuditEventDraft {
+  assert.equal(appends.length, 1);
+  assert.equal(appends[0]!.events.length, 1);
+  return appends[0]!.events[0]!;
+}
+
+function assertSystemAuditEnvelope(
+  event: AuditEventDraft,
+  eventType: string,
+): void {
+  assert.equal(event.eventType, eventType);
+  assert.equal(event.orderGuid, null);
+  assert.match(event.eventId, UUID_SHAPE);
+  assert.match(event.correlationId, UUID_SHAPE);
+  assert.notEqual(event.eventId, event.correlationId);
+  assert.equal(event.occurredAtIso, "2026-12-02T01:02:03.000Z");
+  assert.equal(event.payload.source, "ipad-pos");
+  assert.equal(event.payload.screen, "settings");
+  assert.equal(event.payload.requestingCashierId, "C-1");
+  assert.equal(event.payload.requestingCashierName, "Alice");
+  assert.equal(event.payload.requestingUserGuid, "U-1");
+}
+
+test("系统审计：重置目录成功记 CATALOG_RESET 并唤醒上传，被待处理数据拦下记 Denied", async () => {
+  const audit = systemAuditPort();
+  let pending: SettingsPendingDataSnapshot = { ...CLEAR, pendingSaleCount: 2 };
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => pending },
+      catalog: {
+        getRefreshState: () => ({ kind: "idle" }),
+        subscribeRefresh: () => () => undefined,
+        runExclusive: (operation) => operation(),
+        download: async () => {
+          throw new Error("not implemented");
+        },
+        reset: async () => ({
+          snapshotId: "snap-1",
+          itemCount: 42,
+          activatedAt: null,
+        }),
+      },
+    }),
+  );
+
+  const blocked = await subject.executeDangerousAction(
+    { kind: "reset-catalog" },
+    new AbortController().signal,
+  );
+  assert.equal(blocked.status, "blocked");
+  const denied = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(denied, "CATALOG_RESET");
+  assert.equal(denied.payload.outcome, "Denied");
+  assert.equal(denied.payload.reasonCode, "PENDING_LOCAL_DATA");
+  assert.equal(denied.payload.result, "blocked");
+  assert.equal(denied.payload.safeMessage, "blockers=pending-sales");
+  assert.equal(audit.appends[0]!.requestUpload, true);
+
+  audit.appends.length = 0;
+  pending = CLEAR;
+  const completedReset = await subject.executeDangerousAction(
+    { kind: "reset-catalog" },
+    new AbortController().signal,
+  );
+  assert.equal(completedReset.status, "completed");
+  const succeeded = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(succeeded, "CATALOG_RESET");
+  assert.equal(succeeded.payload.outcome, "Succeeded");
+  assert.equal(succeeded.payload.reasonCode, "SETTINGS");
+  assert.equal(succeeded.payload.action, "reset-catalog");
+  assert.equal(succeeded.payload.result, "completed");
+  assert.equal(succeeded.payload.itemCount, 42);
+  assert.equal(audit.appends[0]!.requestUpload, true);
+});
+
+test("系统审计：改服务器地址在保存后、重载前写入，只记 host，不唤醒上传", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({ log });
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      apiConfiguration: {
+        probe: async () => true,
+        save: async (url: string) => {
+          log.push(`save:${url}`);
+        },
+      },
+      runtimeReload: {
+        reload: async () => {
+          log.push("reload");
+        },
+      },
+    }),
+  );
+
+  const result = await subject.executeDangerousAction(
+    {
+      kind: "change-api-address",
+      apiBaseUrl: "https://New.Example.test:8443/pos-api",
+    },
+    new AbortController().signal,
+  );
+  assert.equal(result.status, "completed");
+  assert.deepEqual(log, [
+    "save:https://New.Example.test:8443/pos-api",
+    "audit:API_SERVER_CHANGE",
+    "reload",
+  ]);
+  const event = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(event, "API_SERVER_CHANGE");
+  assert.equal(event.payload.outcome, "Succeeded");
+  assert.equal(event.payload.reasonCode, "RUNTIME_SWITCH");
+  assert.equal(
+    event.payload.safeMessage,
+    "old.example.test -> new.example.test:8443",
+  );
+  assert.equal(audit.appends[0]!.requestUpload, false);
+  assert.doesNotMatch(JSON.stringify(event.payload), /pw|pos-api|x=1/u);
+});
+
+test("系统审计：候选地址不可达记 Failed，保存失败记 PRE_COMMIT_FAILED 且原错误照抛", async () => {
+  const audit = systemAuditPort();
+  let reachable = false;
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      apiConfiguration: {
+        probe: async () => reachable,
+        save: async () => {
+          throw new Error("keychain write failed: https://secret.example.test");
+        },
+      },
+    }),
+  );
+  const action = {
+    kind: "change-api-address" as const,
+    apiBaseUrl: "https://next.example.test/pos",
+  };
+
+  assert.deepEqual(
+    await subject.executeDangerousAction(action, new AbortController().signal),
+    { status: "blocked", reason: "candidate-unreachable" },
+  );
+  const unreachable = onlyEvent(audit.appends);
+  assert.equal(unreachable.payload.outcome, "Failed");
+  assert.equal(unreachable.payload.reasonCode, "CANDIDATE_UNREACHABLE");
+
+  audit.appends.length = 0;
+  reachable = true;
+  await assert.rejects(
+    () => subject.executeDangerousAction(action, new AbortController().signal),
+    /keychain write failed/u,
+  );
+  const failed = onlyEvent(audit.appends);
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.reasonCode, "PRE_COMMIT_FAILED");
+  assert.equal(failed.payload.safeMessage, "Error");
+  assert.doesNotMatch(JSON.stringify(failed.payload), /secret|keychain/u);
+});
+
+test("系统审计：换绑提交后按新终端身份写入（重载前），旧 scope 零写入", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({ log });
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      device: {
+        reregister: async (_request, _signal, onCredentialsCommitted) => {
+          log.push("device:committed");
+          onCredentialsCommitted();
+        },
+        resetRegistration: async () => "completed",
+      },
+      runtimeReload: {
+        reload: async () => {
+          log.push("reload");
+        },
+      },
+    }),
+  );
+
+  const result = await subject.executeDangerousAction(
+    reregisterAction(),
+    new AbortController().signal,
+  );
+  assert.deepEqual(result, { status: "completed", kind: "reregister-device" });
+  assert.deepEqual(log, ["device:committed", "audit:rebound", "reload"]);
+  const event = onlyEvent(audit.appends);
+  assert.equal(audit.appends[0]!.requestUpload, "rebound");
+  assert.deepEqual(audit.appends[0]!.scope, {
+    storeCode: "S2",
+    deviceCode: "IPAD-9",
+  });
+  assertSystemAuditEnvelope(event, "DEVICE_REREGISTER");
+  assert.equal(event.payload.outcome, "Succeeded");
+  assert.equal(event.payload.reasonCode, "ACTIVATION_REBIND");
+  assert.equal(event.payload.action, "reregister-device");
+  assert.equal(event.payload.safeMessage, "S1/IPAD-1 -> S2/IPAD-9");
+  assert.doesNotMatch(JSON.stringify(event.payload), /HBDEV1/u);
+});
+
+test("系统审计：换绑拿不到新身份时放弃审计但照常重载；提交前失败按旧 scope 记 Failed", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({ log, nextScope: null });
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      device: {
+        reregister: async (_request, _signal, onCredentialsCommitted) => {
+          onCredentialsCommitted();
+        },
+        resetRegistration: async () => "completed",
+      },
+      runtimeReload: {
+        reload: async () => {
+          log.push("reload");
+        },
+      },
+    }),
+  );
+  assert.equal(
+    (
+      await subject.executeDangerousAction(
+        reregisterAction(),
+        new AbortController().signal,
+      )
+    ).status,
+    "completed",
+  );
+  assert.deepEqual(log, ["audit:rebound", "reload"]);
+  assert.equal(audit.appends.length, 0);
+
+  const rejectedAudit = systemAuditPort();
+  const rejected = new ProductionSettingsControl(
+    deps({
+      systemAudit: rejectedAudit,
+      pendingData: { read: async () => CLEAR },
+      device: {
+        reregister: async () => {
+          throw new Error("SETTINGS_DEVICE_REREGISTRATION_REJECTED");
+        },
+        resetRegistration: async () => "completed",
+      },
+    }),
+  );
+  await assert.rejects(
+    () =>
+      rejected.executeDangerousAction(
+        reregisterAction(),
+        new AbortController().signal,
+      ),
+    /SETTINGS_DEVICE_REREGISTRATION_REJECTED/u,
+  );
+  const failed = onlyEvent(rejectedAudit.appends);
+  assert.equal(rejectedAudit.appends[0]!.requestUpload, true);
+  assert.equal(failed.eventType, "DEVICE_REREGISTER");
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(
+    failed.payload.reasonCode,
+    "SETTINGS_DEVICE_REREGISTRATION_REJECTED",
+  );
+});
+
+test("系统审计：清除注册完成 / 待恢复不按旧 scope 写；被拒记 Failed 且不含员工码", async () => {
+  for (const outcome of ["completed", "pending-recovery"] as const) {
+    const audit = systemAuditPort();
+    const subject = new ProductionSettingsControl(
+      deps({
+        systemAudit: audit,
+        pendingData: { read: async () => CLEAR },
+        device: {
+          reregister: async () => undefined,
+          resetRegistration: async () => outcome,
+        },
+        runtimeReload: {
+          reload: async () => {
+            throw new Error("reload failed");
+          },
+        },
+      }),
+    );
+    const run = subject.executeDangerousAction(
+      { kind: "reset-device-registration" },
+      new AbortController().signal,
+      "EMP-SECRET-77",
+    );
+    if (outcome === "completed") {
+      await assert.rejects(() => run, /reload failed/u);
+    } else {
+      assert.deepEqual(await run, {
+        status: "pending-recovery",
+        kind: "reset-device-registration",
+      });
+    }
+    assert.equal(audit.appends.length, 0, outcome);
+  }
+
+  const audit = systemAuditPort();
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      device: {
+        reregister: async () => undefined,
+        resetRegistration: async () => {
+          throw Object.assign(new Error("EMP-SECRET-77 rejected"), {
+            name: "HbposApiError",
+            code: "CASHIER_LOGIN_FAILED",
+          });
+        },
+      },
+    }),
+  );
+  await assert.rejects(() =>
+    subject.executeDangerousAction(
+      { kind: "reset-device-registration" },
+      new AbortController().signal,
+      "EMP-SECRET-77",
+    ),
+  );
+  const failed = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(failed, "DEVICE_REREGISTER");
+  assert.equal(failed.payload.action, "reset-device-registration");
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.reasonCode, "CASHIER_LOGIN_FAILED");
+  assert.equal(failed.payload.safeMessage, "HbposApiError: CASHIER_LOGIN_FAILED");
+  assert.doesNotMatch(JSON.stringify(failed), /EMP-SECRET-77/u);
+});
+
+test("系统审计：重启先写 INITIATED 再触发；被拦追加 Skipped，命令失败追加 Failed", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({ log });
+  let restartResult: boolean | Error = true;
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      appUpdate: {
+        check: async () => {
+          throw new Error("not implemented");
+        },
+        restart: async () => {
+          log.push("restart");
+          if (restartResult instanceof Error) throw restartResult;
+          return restartResult;
+        },
+      },
+    }),
+  );
+  const restart = () =>
+    subject.executeDangerousAction(
+      { kind: "restart-app" },
+      new AbortController().signal,
+    );
+
+  assert.deepEqual(await restart(), {
+    status: "completed",
+    kind: "restart-app",
+  });
+  assert.deepEqual(log, ["audit:SYSTEM_RESTART", "restart"]);
+  const initiated = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(initiated, "SYSTEM_RESTART");
+  assert.equal(initiated.payload.outcome, "Succeeded");
+  assert.equal(initiated.payload.reasonCode, "INITIATED");
+  assert.equal(audit.appends[0]!.requestUpload, false);
+
+  audit.appends.length = 0;
+  restartResult = false;
+  assert.deepEqual(await restart(), {
+    status: "blocked",
+    reason: "safety-check-failed",
+  });
+  assert.deepEqual(
+    audit.appends.map((entry) => [
+      entry.events[0]!.payload.outcome,
+      entry.events[0]!.payload.reasonCode,
+    ]),
+    [
+      ["Succeeded", "INITIATED"],
+      ["Skipped", "SAFETY_CHECK_FAILED"],
+    ],
+  );
+  assert.equal(
+    audit.appends[0]!.events[0]!.correlationId,
+    audit.appends[1]!.events[0]!.correlationId,
+  );
+
+  audit.appends.length = 0;
+  restartResult = new Error("reload unavailable");
+  await assert.rejects(restart, /reload unavailable/u);
+  assert.deepEqual(
+    audit.appends.map((entry) => entry.events[0]!.payload.reasonCode),
+    ["INITIATED", "COMMAND_FAILED"],
+  );
+  assert.equal(audit.appends[1]!.events[0]!.payload.outcome, "Failed");
+});
+
+test("系统审计：重启被待处理数据拦下记 Skipped，不触发重启", async () => {
+  let restartCalls = 0;
+  const audit = systemAuditPort();
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => ({ ...CLEAR, hasActiveCart: true }) },
+      appUpdate: {
+        check: async () => {
+          throw new Error("not implemented");
+        },
+        restart: async () => {
+          restartCalls += 1;
+          return true;
+        },
+      },
+    }),
+  );
+  const result = await subject.executeDangerousAction(
+    { kind: "restart-app" },
+    new AbortController().signal,
+  );
+  assert.equal(result.status, "blocked");
+  assert.equal(restartCalls, 0);
+  const skipped = onlyEvent(audit.appends);
+  assert.equal(skipped.eventType, "SYSTEM_RESTART");
+  assert.equal(skipped.payload.outcome, "Skipped");
+  assert.equal(skipped.payload.reasonCode, "PENDING_LOCAL_DATA");
+  assert.equal(skipped.payload.safeMessage, "blockers=active-cart");
+});
+
+test("系统审计：写入失败、没有可信收银员都不改变危险动作结果", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({
+    log,
+    failAppend: true,
+    readActor: () => {
+      throw new Error("CURRENT_CASHIER_REQUIRED");
+    },
+  });
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      apiConfiguration: {
+        probe: async () => true,
+        save: async () => {
+          log.push("save");
+        },
+      },
+      runtimeReload: {
+        reload: async () => {
+          log.push("reload");
+        },
+      },
+      catalog: {
+        getRefreshState: () => ({ kind: "idle" }),
+        subscribeRefresh: () => () => undefined,
+        runExclusive: (operation) => operation(),
+        download: async () => {
+          throw new Error("not implemented");
+        },
+        reset: async () => ({ snapshotId: "s", itemCount: 1, activatedAt: null }),
+      },
+      appUpdate: {
+        check: async () => {
+          throw new Error("not implemented");
+        },
+        restart: async () => {
+          log.push("restart");
+          return true;
+        },
+      },
+    }),
+  );
+
+  assert.equal(
+    (
+      await subject.executeDangerousAction(
+        { kind: "change-api-address", apiBaseUrl: "https://n.example.test" },
+        new AbortController().signal,
+      )
+    ).status,
+    "completed",
+  );
+  assert.equal(
+    (
+      await subject.executeDangerousAction(
+        { kind: "reset-catalog" },
+        new AbortController().signal,
+      )
+    ).status,
+    "completed",
+  );
+  assert.equal(
+    (
+      await subject.executeDangerousAction(
+        { kind: "restart-app" },
+        new AbortController().signal,
+      )
+    ).status,
+    "completed",
+  );
+  assert.deepEqual(log, [
+    "save",
+    "audit:API_SERVER_CHANGE",
+    "reload",
+    "audit:CATALOG_RESET",
+    "audit:SYSTEM_RESTART",
+    "restart",
+  ]);
+  assert.equal(audit.appends.length, 0);
+
+  // 没有可信收银员时事件不带 actor 字段，但仍记录动作本身。
+  const anonymous = systemAuditPort({
+    readActor: () => null,
+  });
+  const anonymousSubject = new ProductionSettingsControl(
+    deps({
+      systemAudit: anonymous,
+      pendingData: { read: async () => ({ ...CLEAR, pendingSaleCount: 1 }) },
+    }),
+  );
+  await anonymousSubject.executeDangerousAction(
+    { kind: "reset-catalog" },
+    new AbortController().signal,
+  );
+  const event = onlyEvent(anonymous.appends);
+  assert.equal("requestingCashierId" in event.payload, false);
+});
+
+test("系统审计只覆盖系统操作：付款设置保存不写审计", async () => {
+  const audit = systemAuditPort();
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => CLEAR },
+      paymentConfiguration: { save: async () => undefined },
+    }),
+  );
+  assert.equal(
+    (
+      await subject.executeDangerousAction(
+        paymentSettingsAction(),
+        new AbortController().signal,
+      )
+    ).status,
+    "completed",
+  );
+  assert.equal(audit.appends.length, 0);
+});
+
+test("系统审计：远程协助安装记 REMOTE_MAINTENANCE_INSTALL，失败只写错误码；写入失败不抛", async () => {
+  const audit = systemAuditPort();
+  const subject = new ProductionSettingsControl(deps({ systemAudit: audit }));
+
+  await subject.recordRemoteMaintenanceInstall({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+  await subject.recordRemoteMaintenanceInstall({
+    outcome: "Failed",
+    result: "failed",
+    error: Object.assign(new Error("download https://rd.example.test/x.apk failed"), {
+      code: "REMOTE_ASSIST_DOWNLOAD_FAILED",
+    }),
+  });
+  assert.deepEqual(
+    audit.appends.map((entry) => [
+      entry.events[0]!.eventType,
+      entry.events[0]!.payload.outcome,
+      entry.events[0]!.payload.reasonCode,
+      entry.events[0]!.payload.result,
+      entry.events[0]!.payload.safeMessage,
+      entry.requestUpload,
+    ]),
+    [
+      ["REMOTE_MAINTENANCE_INSTALL", "Succeeded", "SETTINGS", "installer-opened", "installer-opened", true],
+      [
+        "REMOTE_MAINTENANCE_INSTALL",
+        "Failed",
+        "REMOTE_ASSIST_DOWNLOAD_FAILED",
+        "failed",
+        "Error: REMOTE_ASSIST_DOWNLOAD_FAILED",
+        true,
+      ],
+    ],
+  );
+  for (const entry of audit.appends) {
+    assertSystemAuditEnvelope(entry.events[0]!, "REMOTE_MAINTENANCE_INSTALL");
+    assert.equal(entry.events[0]!.payload.action, "remote-maintenance-install");
+  }
+  assert.doesNotMatch(JSON.stringify(audit.appends), /rd\.example|\.apk/u);
+
+  const failing = new ProductionSettingsControl(
+    deps({ systemAudit: systemAuditPort({ failAppend: true }) }),
+  );
+  await failing.recordRemoteMaintenanceInstall({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+  // 未注入审计端口时是空操作。
+  await new ProductionSettingsControl(deps()).recordRemoteMaintenanceInstall({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+});
+
+function reregisterAction(): Extract<
+  SettingsDangerousConfirmation,
+  { kind: "reregister-device" }
+> {
+  return {
+    kind: "reregister-device",
+    activationCode: DEVICE_ACTIVATION_CODE,
+    currentStoreCode: "S1",
+    preview: {
+      activationCode: DEVICE_ACTIVATION_CODE,
+      storeCode: "S2",
+      storeName: "Target store",
+      deviceSystem: "iPadOS",
+      expiresAtUtc: "2026-08-28T00:00:00.000Z",
+    },
   };
 }

@@ -5,6 +5,16 @@ import {
   resolveInstallmentsAccess,
   type InstallmentsAccess,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import {
+  appendInstallmentAudit,
+  installmentAuditFailureCode,
+  installmentCreateMethodLabel,
+  installmentMethodLabel,
+  isRepaymentFailureAuditedByActionStore,
+  isUnexpectedInstallmentFailure,
+  type InstallmentAuditPort,
+  type InstallmentAuditRecord,
+} from "./installment-audit";
 import { isValidInstallmentDateFilter } from "./installment-date-filter";
 import type {
   InstallmentCancelRefundMode,
@@ -306,6 +316,8 @@ export type InstallmentPresenterCapabilities = Readonly<{
 }>;
 
 export type InstallmentPresenterOptions = Readonly<{
+  /** 员工操作审计（旁路尽力写）；缺省不写，旧测试 / 非生产实现不受影响。 */
+  audit?: InstallmentAuditPort | null;
   createDrafts: InstallmentCreateDraftPort;
   initialOnline: boolean;
   permissions: readonly string[];
@@ -841,14 +853,45 @@ export class InstallmentPresenter {
       decision === "charged"
         ? "supervisor-charged-complete"
         : "supervisor-not-charged-complete";
+    const supervisorAudit = (
+      outcome: "Succeeded" | "Failed",
+      safeMessage: string,
+    ): InstallmentAuditRecord => ({
+      eventType: "INSTALLMENT_REPAYMENT_COMPLETE",
+      action: "installment-card-repayment-supervisor-resolve",
+      screen: "installments",
+      outcome,
+      reasonCode:
+        decision === "charged" ? "SUPERVISOR_CHARGED" : "SUPERVISOR_NOT_CHARGED",
+      installmentGuid: pending.installmentGuid,
+      methodLabel: "Card",
+      provider: pending.provider,
+      // 判「未扣款」只是释放占用、没有收款，金额只进排障文本，不计入付款金额。
+      tenderAmountCents: decision === "charged" ? pending.amountCents : null,
+      result: decision,
+      // 原因 / 核实依据是主管手填的自由文本（可能含交易引用），服务端结案时已留痕，这里不重复写。
+      safeMessage,
+    });
+    const supervisorContext = `provider=${pending.provider}; claimantDevice=${
+      pending.claimantDeviceCode ?? "-"
+    }; claimAmountCents=${String(pending.amountCents)}`;
     const running = this.runAction(async () => {
-      const details = await resolve.call(this.workflow, {
-        installmentGuid: pending.installmentGuid,
-        operationGuid: pending.operationGuid,
-        decision,
-        reason,
-        reference,
-      });
+      const details = await this.withAudit(
+        () =>
+          resolve.call(this.workflow, {
+            installmentGuid: pending.installmentGuid,
+            operationGuid: pending.operationGuid,
+            decision,
+            reason,
+            reference,
+          }),
+        () => supervisorAudit("Succeeded", supervisorContext),
+        (error) =>
+          supervisorAudit(
+            "Failed",
+            `${installmentAuditFailureCode(error)}; ${supervisorContext}`,
+          ),
+      );
       // 结论已落账：占用信息与对话框随之收起；失败时对话框保持打开，方便修正后重试。
       this.patch({
         pendingCardRepayment: null,
@@ -960,8 +1003,37 @@ export class InstallmentPresenter {
     // 中文注释：券码只在本次调用闭包中短暂保留；workflow 开始前先从公开状态清除，
     // 即使在线 query/lock 失败也不得恢复到可观察 state。
     this.patch({ createVoucherReference: "" });
+    const createAudit = (
+      outcome: "Succeeded" | "Failed",
+    ): Omit<InstallmentAuditRecord, "installmentGuid" | "reasonCode"> => ({
+      eventType: "SALE_COMPLETE",
+      action: "installment-create",
+      screen: "installments",
+      outcome,
+      methodLabel: installmentCreateMethodLabel(input.method),
+      tenderAmountCents: downPaymentCents,
+      itemCount: draft.lines.length,
+    });
     return this.runAction(
-      () => this.workflow.create(input),
+      () =>
+        this.withAudit(
+          () => this.workflow.create(input),
+          (details) => ({
+            ...createAudit("Succeeded"),
+            reasonCode: "INSTALLMENT_CREATE",
+            installmentGuid: details.installmentGuid,
+            installmentNumber: details.installmentNumber,
+          }),
+          (error) => ({
+            ...createAudit("Failed"),
+            // 对齐 WPF：业务失败记 INSTALLMENT_CREATE，未预期异常记 INSTALLMENT_CREATE_EXCEPTION。
+            reasonCode: isUnexpectedInstallmentFailure(error)
+              ? "INSTALLMENT_CREATE_EXCEPTION"
+              : "INSTALLMENT_CREATE",
+            installmentGuid: null,
+            safeMessage: installmentAuditFailureCode(error),
+          }),
+        ),
       "create-complete",
       true,
     );
@@ -1012,8 +1084,36 @@ export class InstallmentPresenter {
       voucherReservationToken: null,
     };
     this.patch({ repaymentVoucherReference: "" });
+    const repaymentAudit = (
+      outcome: "Succeeded" | "Failed",
+    ): InstallmentAuditRecord => ({
+      eventType: "INSTALLMENT_REPAYMENT_COMPLETE",
+      action: "installment-repayment",
+      screen: "installments",
+      outcome,
+      reasonCode: "REPAYMENT",
+      installmentGuid: input.installmentGuid,
+      installmentNumber: details.installmentNumber,
+      methodLabel: installmentMethodLabel(input.method),
+      tenderAmountCents: amountCents,
+    });
     return this.runAction(
-      () => this.workflow.addRepayment(input),
+      () =>
+        this.withAudit(
+          () => this.workflow.addRepayment(input),
+          (result) =>
+            // 返回的不是本单时说明 workflow 实际恢复了另一笔阻断动作，不能记成本次续付成功。
+            result.installmentGuid === input.installmentGuid
+              ? repaymentAudit("Succeeded")
+              : null,
+          (error) =>
+            isRepaymentFailureAuditedByActionStore(error)
+              ? null
+              : {
+                  ...repaymentAudit("Failed"),
+                  safeMessage: installmentAuditFailureCode(error),
+                },
+        ),
       "repayment-complete",
     );
   }
@@ -1035,11 +1135,26 @@ export class InstallmentPresenter {
     const refundMode = this.effectiveCancelRefundMode();
     return this.runAction(
       () =>
-        this.workflow.cancelWithRefund({
-          installmentGuid: details.installmentGuid,
-          reason: optionalTrimmed(this.state.cancelReason),
-          refundMode,
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.cancelWithRefund({
+              installmentGuid: details.installmentGuid,
+              reason: optionalTrimmed(this.state.cancelReason),
+              refundMode,
+            }),
+          details,
+          {
+            eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+            action: "installment-cancel-with-refund",
+            // 对齐 WPF：原路退 CANCEL_WITH_REFUND，统一改发退款代金券 CANCEL_WITH_VOUCHER_REFUND。
+            reasonCode:
+              refundMode === "voucher"
+                ? "CANCEL_WITH_VOUCHER_REFUND"
+                : "CANCEL_WITH_REFUND",
+            mode: refundMode,
+            expectedStatus: "Cancelled",
+          },
+        ),
       "cancel-complete",
     );
   }
@@ -1061,11 +1176,23 @@ export class InstallmentPresenter {
     }
     return this.runAction(
       () =>
-        this.workflow.void({
-          installmentGuid: details.installmentGuid,
-          reason:
-            optionalTrimmed(this.state.voidReason) ?? "作废分期单",
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.void({
+              installmentGuid: details.installmentGuid,
+              reason:
+                optionalTrimmed(this.state.voidReason) ?? "作废分期单",
+            }),
+          details,
+          {
+            // 对齐 WPF VoidCancel：作废（不退款）取消整张分期单也记 INSTALLMENT_REPAYMENT_CANCEL + VOID。
+            eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+            action: "installment-void",
+            reasonCode: "VOID",
+            mode: null,
+            expectedStatus: "Cancelled",
+          },
+        ),
       "void-complete",
     );
   }
@@ -1083,11 +1210,82 @@ export class InstallmentPresenter {
     }
     return this.runAction(
       () =>
-        this.workflow.confirmPickup({
-          installmentGuid: details.installmentGuid,
-          note: optionalTrimmed(this.state.pickupNote),
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.confirmPickup({
+              installmentGuid: details.installmentGuid,
+              note: optionalTrimmed(this.state.pickupNote),
+            }),
+          details,
+          {
+            eventType: "INSTALLMENT_PICKUP_CONFIRM",
+            action: "installment-pickup-confirm",
+            reasonCode: "PICKUP",
+            mode: null,
+            expectedStatus: "PickedUp",
+          },
+        ),
       "pickup-complete",
+    );
+  }
+
+  /**
+   * 给一次 workflow 写动作套上员工操作审计：服务端确认结果后写成功，失败写失败后原样抛出，
+   * 界面状态仍由 runAction 照旧处理。审计在旁路尽力写，任何审计故障都不改变业务结果。
+   */
+  private async withAudit(
+    operation: () => Promise<InstallmentDetails>,
+    succeeded: (details: InstallmentDetails) => InstallmentAuditRecord | null,
+    failed: (error: unknown) => InstallmentAuditRecord | null,
+  ): Promise<InstallmentDetails> {
+    let details: InstallmentDetails;
+    try {
+      details = await operation();
+    } catch (error) {
+      await appendInstallmentAudit(this.options.audit, failed(error));
+      throw error;
+    }
+    await appendInstallmentAudit(this.options.audit, succeeded(details));
+    return details;
+  }
+
+  /** 取消退款 / 作废 / 提货：与 WPF 一样不带付款方式与金额，只记分期单与原因码。 */
+  private withLifecycleAudit(
+    operation: () => Promise<InstallmentDetails>,
+    target: InstallmentDetails,
+    spec: Readonly<{
+      eventType: InstallmentAuditRecord["eventType"];
+      action: string;
+      reasonCode: string;
+      mode: string | null;
+      expectedStatus: InstallmentStatus;
+    }>,
+  ): Promise<InstallmentDetails> {
+    const record = (
+      outcome: "Succeeded" | "Failed",
+    ): InstallmentAuditRecord => ({
+      eventType: spec.eventType,
+      action: spec.action,
+      screen: "installments",
+      outcome,
+      reasonCode: spec.reasonCode,
+      installmentGuid: target.installmentGuid,
+      installmentNumber: target.installmentNumber,
+      mode: spec.mode,
+    });
+    return this.withAudit(
+      operation,
+      (details) =>
+        // 中文注释：本机有阻断动作时 workflow 会先恢复它并返回它的详情；
+        // 只有返回的是本单且已到目标状态，才算本次动作成功。
+        details.installmentGuid === target.installmentGuid &&
+        details.status === spec.expectedStatus
+          ? record("Succeeded")
+          : null,
+      (error) => ({
+        ...record("Failed"),
+        safeMessage: installmentAuditFailureCode(error),
+      }),
     );
   }
 

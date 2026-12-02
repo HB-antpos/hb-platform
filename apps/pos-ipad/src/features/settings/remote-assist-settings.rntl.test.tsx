@@ -191,3 +191,68 @@ test("verification failure tells the cashier to download again", async () => {
   });
   expect(screen.getByText("安装包校验没通过，请再点一次重新下载。")).toBeTruthy();
 });
+
+const INSTALL_VIEW: RemoteAssistView = {
+  kind: "loaded",
+  installed: NOT_INSTALLED,
+  server: { status: "ready", config: CONFIG },
+  action: "install",
+};
+
+async function pressInstall(service: RemoteAssistService, onInstallAudit: jest.Mock) {
+  const screen = await render(
+    <RemoteAssistCard
+      locale="zh"
+      onInstallAudit={onInstallAudit as never}
+      service={service}
+    />,
+  );
+  await screen.findByText("服务器：rd.hotbargain.vip");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-install"));
+  });
+  return screen;
+}
+
+test("install audit: opening the system installer records Succeeded", async () => {
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  await pressInstall(fakeService(INSTALL_VIEW), onInstallAudit);
+  expect(onInstallAudit).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledWith({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+});
+
+test("install audit: only opening the install-permission page records nothing", async () => {
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  await pressInstall(
+    fakeService(INSTALL_VIEW, {
+      install: jest.fn(async () => "permission-settings-opened" as const),
+    } as Partial<RemoteAssistService>),
+    onInstallAudit,
+  );
+  expect(onInstallAudit).not.toHaveBeenCalled();
+});
+
+test("install audit: a failed install records Failed and a throwing audit does not hide the error", async () => {
+  const failure = new Error("REMOTE_ASSIST_DOWNLOAD_FAILED");
+  const onInstallAudit = jest.fn(async (_audit: unknown): Promise<void> => {
+    throw new Error("audit store unavailable");
+  });
+  const screen = await pressInstall(
+    fakeService(INSTALL_VIEW, {
+      install: jest.fn(async () => {
+        throw failure;
+      }),
+    } as Partial<RemoteAssistService>),
+    onInstallAudit,
+  );
+  expect(onInstallAudit).toHaveBeenCalledWith({
+    outcome: "Failed",
+    result: "failed",
+    error: failure,
+  });
+  // 卡片仍可再点安装（busy 已复位）。
+  expect(screen.getByTestId("settings-remote-assist-install")).toBeTruthy();
+});

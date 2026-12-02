@@ -11,6 +11,7 @@ import {
   type MixedApprovedPaymentCompletionPort,
   type MixedCashTenderPort,
   type MixedPaymentAttemptPort,
+  type MixedPaymentCoordinatorOptions,
   type MixedPaymentOrderTruth,
   type MixedPaymentOrderTruthPort,
   type MixedTenderReversalPort,
@@ -19,6 +20,7 @@ import {
 import type {
   ApprovedPaymentOrderCommitResult,
   AuditActorSnapshot,
+  AuditEventDraft,
   Money,
   OrderTender,
   PaymentAttempt,
@@ -189,6 +191,62 @@ test("在线支付断网时不写 tender，并返回可恢复结果", async () =
   assert.equal(result.remaining.cents, 500);
   assert.equal(completion.inputs.length, 0);
   assert.equal(truth.current.tenders.length, 0);
+});
+
+test("发起即失败（离线 / 启动异常）写一条失败的 PAYMENT_TENDER_ADD；被已有付款阻塞不记；审计写失败不改结果", async () => {
+  const appended: AuditEventDraft[] = [];
+  let id = 0;
+  const audit = (append: (events: readonly AuditEventDraft[]) => Promise<void>) => ({
+    store: { append },
+    createId: () => `9c2d1e40-0b7a-4c55-8e21-00000000000${++id}`,
+    nowIso: () => "2026-12-02T03:00:00.000Z",
+  });
+
+  const offlineTruth = new MemoryTruth(orderTruth(500));
+  const offlineAttempts = new FakeAttempts();
+  offlineAttempts.startFailure = new PaymentAttemptOfflineError();
+  const offline = await createCoordinator({
+    truth: offlineTruth,
+    attempts: offlineAttempts,
+    completion: new FakeCompletion(offlineTruth),
+    audit: audit(async (events) => void appended.push(...events)),
+  }).addOnlineTender({ actionId: "action-offline", orderGuid: "order-1", provider: "zeller", amount: aud(499) });
+  assert.equal(offline.errorCode, "ONLINE_REQUIRED");
+
+  const startTruth = new MemoryTruth(orderTruth(500));
+  const startAttempts = new FakeAttempts();
+  startAttempts.startFailure = new Error("binding store unavailable");
+  await createCoordinator({
+    truth: startTruth,
+    attempts: startAttempts,
+    completion: new FakeCompletion(startTruth),
+    audit: audit(async (events) => void appended.push(...events)),
+  }).addOnlineTender({ actionId: "action-start", orderGuid: "order-1", provider: "voucher", amount: aud(300) });
+
+  assert.deepEqual(
+    appended.map((event) => [event.eventType, event.orderGuid, event.payload.outcome, event.payload.reasonCode,
+      event.payload.methodLabel, event.payload.tenderAmountCents, event.payload.provider]),
+    [
+      ["PAYMENT_TENDER_ADD", "order-1", "Failed", "ONLINE_REQUIRED", "Card", 499, "zeller"],
+      ["PAYMENT_TENDER_ADD", "order-1", "Failed", "PAYMENT_START_FAILED", "Voucher", 300, "voucher"],
+    ],
+  );
+  // 冻结的是本协调器所属会话的收银员。
+  assert.equal(appended[0]?.payload.requestingCashierId, actor().cashierId);
+
+  const throwingTruth = new MemoryTruth(orderTruth(500));
+  const throwingAttempts = new FakeAttempts();
+  throwingAttempts.startFailure = new PaymentAttemptOfflineError();
+  const unchanged = await createCoordinator({
+    truth: throwingTruth,
+    attempts: throwingAttempts,
+    completion: new FakeCompletion(throwingTruth),
+    audit: audit(async () => {
+      throw new Error("AUDIT_SCOPE_REQUIRED");
+    }),
+  }).addOnlineTender({ actionId: "action-offline-2", orderGuid: "order-1", provider: "square", amount: aud(500) });
+  assert.equal(unchanged.status, "recovery-required");
+  assert.equal(unchanged.errorCode, "ONLINE_REQUIRED");
 });
 
 test("Unknown attempt 阻止切 provider、加现金和移除 tender，只有显式恢复可继续", async () => {
@@ -1081,6 +1139,7 @@ function createCoordinator(input: Readonly<{
   cash?: MixedCashTenderPort;
   reversal?: MixedTenderReversalPort;
   diagnostics?: PaymentDiagnosticReporter;
+  audit?: MixedPaymentCoordinatorOptions["audit"];
 }>): MixedPaymentCoordinator {
   return new MixedPaymentCoordinator({
     actor: input.actor ?? actor(),
@@ -1090,6 +1149,7 @@ function createCoordinator(input: Readonly<{
     ...(input.cash ? { cashTender: input.cash } : {}),
     ...(input.reversal ? { tenderReversal: input.reversal } : {}),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
+    ...(input.audit ? { audit: input.audit } : {}),
   });
 }
 
