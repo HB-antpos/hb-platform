@@ -537,6 +537,15 @@ public sealed class InstallmentOperationService(
     {
         using var inFlight = EnterInFlightInstallment(request.InstallmentGuid);
         var operationGuid = request.OperationGuid == Guid.Empty ? request.InstallmentGuid : request.OperationGuid;
+        // 中文注释：付款页开分期时分期单 GUID 直接取自首付款 GUID，创建操作的 OperationGuid 与分期单 GUID 相同；
+        // 提货默认也用分期单 GUID 当操作号，CreateOrGet 会取回那条「创建」记录，被误判成身份不一致而永久锁定。
+        // 本地已有同号但不是提货的操作时，改用由分期单 GUID 稳定派生的提货专属操作号：重启后仍是同一个，幂等键不变。
+        var occupied = await repository.GetAsync(operationGuid, cancellationToken);
+        if (occupied is not null && occupied.Kind != LocalInstallmentOperationKind.Pickup)
+        {
+            operationGuid = DerivePickupOperationGuid(request.InstallmentGuid);
+        }
+
         request = request with
         {
             OperationGuid = operationGuid,
@@ -3460,6 +3469,14 @@ public sealed class InstallmentOperationService(
         details.CashierId, details.CashierName, details.CustomerName, details.CustomerPhone, details.CreatedAt, DateTimeOffset.UtcNow,
         details.TotalAmount, details.MinimumDownPayment, details.DownPaymentAmount, details.PaidAmount, details.BalanceAmount,
         details.Status, details.Lines, details.Payments, details.PickupInfo, details.Note, details.CancellationInfo);
+
+    /// <summary>由分期单 GUID 稳定派生提货专属操作号（SHA-256 取前 16 字节），同一分期单永远得到同一个值。</summary>
+    private static Guid DerivePickupOperationGuid(Guid installmentGuid)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{installmentGuid:D}:pickup-operation"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
 
     private static string EnsureIdempotencyKey(string? value, Guid scope) => string.IsNullOrWhiteSpace(value) ? $"{scope:D}:installment" : value.Trim();
     private static bool IsRefundApproved(LocalInstallmentRefundStep step) => step.State is LocalInstallmentRefundStepState.Approved or LocalInstallmentRefundStepState.Completed or LocalInstallmentRefundStepState.SupervisorConfirmedRefunded;
