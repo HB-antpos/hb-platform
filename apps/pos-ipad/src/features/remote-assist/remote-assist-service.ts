@@ -9,6 +9,7 @@ import {
   type RemoteAssistClientConfig,
 } from "./remote-assist-contract";
 import { readiness, type RemoteAssistReadiness, type RemoteAssistRegistrar } from "./remote-assist-registrar";
+import type { RemoteAssistSetupStep } from "./remote-assist-setup";
 
 /** 原生模块 HBRemoteAssist 的 JS 视图；iPad 与没带该模块的旧安卓原生包上为 null。 */
 export type RemoteAssistNativePort = Readonly<{
@@ -30,6 +31,13 @@ export type RemoteAssistNativePort = Readonly<{
   getDeviceInfo?(): Promise<Readonly<{ model: string; deviceSecure: boolean }>>;
   getProvisioningStatus?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<unknown>;
   provisionClient?(request: Readonly<{ expectedSigningCertificateSha256: string; password: string }>): Promise<unknown>;
+  /**
+   * 以下三个是「一键设置」用的，只在带一键设置能力的原生包里有；更早的安卓包上为 undefined，
+   * 调用前必须判断（runSetupStep 里统一抛 REMOTE_ASSIST_NATIVE_OUTDATED）。
+   */
+  launchClientSetup?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<void>;
+  openClientAccessibilitySettings?(): Promise<void>;
+  startClientService?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<unknown>;
 }>;
 
 export type RemoteAssistInstalledStatus = Readonly<{
@@ -155,6 +163,36 @@ export class RemoteAssistService {
     await requireNative(this.options.native).launchClient();
   }
 
+  /**
+   * 一键设置里除「安装」以外的各步（安装有下载进度，由界面自己走 install）。
+   *
+   * 中文注释：权限 / 启动服务两步要用服务器配置里的签名指纹去核对已装的 RustDesk，核对不过原生层直接拒绝；
+   * 原生包太旧（没有对应函数）统一抛 REMOTE_ASSIST_NATIVE_OUTDATED，界面提示更新 HB POS 安装包。
+   * 这里只负责「拉起」，电池优化 / 悬浮窗 / 无障碍 / 录屏授权都是店员本人在系统页面里点同意。
+   */
+  public async runSetupStep(step: Exclude<RemoteAssistSetupStep, "install">): Promise<void> {
+    const native = requireNative(this.options.native);
+    if (step === "open-client") {
+      await native.launchClient();
+      return;
+    }
+    if (step === "accessibility") {
+      if (!native.openClientAccessibilitySettings) throw setupError("REMOTE_ASSIST_NATIVE_OUTDATED");
+      await native.openClientAccessibilitySettings();
+      return;
+    }
+    const config = await this.registrationConfig();
+    if (!config) throw setupError("REMOTE_ASSIST_SERVER_NOT_READY");
+    const request = { expectedSigningCertificateSha256: config.artifact.signingCertificateSha256 };
+    if (step === "permissions") {
+      if (!native.launchClientSetup) throw setupError("REMOTE_ASSIST_NATIVE_OUTDATED");
+      await native.launchClientSetup(request);
+      return;
+    }
+    if (!native.startClientService) throw setupError("REMOTE_ASSIST_NATIVE_OUTDATED");
+    await native.startClientService(request);
+  }
+
   /** 已装到最新版后清掉缓存里的安装包；失败不影响使用。 */
   public async cleanupDownloadedPackage(): Promise<void> {
     try {
@@ -263,5 +301,11 @@ function requireNative(native: RemoteAssistNativePort | null): RemoteAssistNativ
 function downloadError(message: string): Error {
   const error = new Error(message) as Error & { code: string };
   error.code = "REMOTE_ASSIST_DOWNLOAD_INVALID";
+  return error;
+}
+
+function setupError(code: string): Error {
+  const error = new Error(`Remote assist setup failed: ${code}`) as Error & { code: string };
+  error.code = code;
   return error;
 }

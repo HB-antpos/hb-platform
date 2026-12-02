@@ -1,9 +1,13 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import { act, fireEvent, render, within } from "@testing-library/react-native";
+import { AppState } from "react-native";
 
 import { RemoteAssistCard } from "./remote-assist-settings";
 
-import { normalizeRemoteAssistClientConfig } from "@/features/remote-assist/remote-assist-contract";
+import {
+  normalizeRemoteAssistClientConfig,
+  normalizeRemoteAssistClientState,
+} from "@/features/remote-assist/remote-assist-contract";
 import type {
   RemoteAssistService,
   RemoteAssistView,
@@ -192,6 +196,118 @@ test("verification failure tells the cashier to download again", async () => {
   expect(screen.getByText("安装包校验没通过，请再点一次重新下载。")).toBeTruthy();
 });
 
+// ---- 一键设置 ----
+
+const CLIENT_BASE = {
+  protocol: 2,
+  configReady: true,
+  id: "1242514838",
+  versionCode: 6707,
+  screenCaptureReady: false,
+  inputEnabled: false,
+  startOnBoot: true,
+  canStartOnBoot: false,
+  permanentPasswordSet: true,
+  verificationMethod: "use-permanent-password",
+  approveMode: "password",
+};
+
+const INSTALLED_VIEW: RemoteAssistView = {
+  kind: "loaded",
+  installed: {
+    ...NOT_INSTALLED,
+    installed: true,
+    versionCode: 6707,
+    versionName: "1.4.9",
+    signingCertificateSha256: "AB".repeat(32),
+  },
+  server: { status: "ready", config: CONFIG },
+  action: "open",
+};
+
+function readyState(overrides: Record<string, unknown> = {}) {
+  return {
+    registration: "registered" as const,
+    client: normalizeRemoteAssistClientState({ ...CLIENT_BASE, ...overrides }),
+    deviceSecure: false,
+  };
+}
+
+test("wizard: names the next missing step and runs it on tap", async () => {
+  const runSetupStep = jest.fn(async (_step: string) => undefined);
+  const service = fakeService(INSTALLED_VIEW, {
+    sync: jest.fn(async () => readyState()),
+    runSetupStep,
+  } as unknown as Partial<RemoteAssistService>);
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+  expect(await screen.findByText("下一步：允许后台运行与悬浮窗")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-wizard-start"));
+  });
+  expect(runSetupStep).toHaveBeenCalledTimes(1);
+  expect(runSetupStep).toHaveBeenCalledWith("permissions");
+  expect(screen.getByText(/在弹出的对话框点「允许」/u)).toBeTruthy();
+});
+
+test("wizard: carries on by itself when the cashier comes back from the system page", async () => {
+  const listeners: ((state: string) => void)[] = [];
+  // 只替换这一次调用：RN 的 jest 环境里 addEventListener 本来就是 mock，用 spyOn + mockRestore 会把它的默认实现一起抹掉。
+  jest.mocked(AppState.addEventListener).mockImplementationOnce(((_type: string, listener: (state: string) => void) => {
+    listeners.push(listener);
+    return { remove: jest.fn() };
+  }) as never);
+  const runSetupStep = jest.fn(async (_step: string) => undefined);
+  // 第一次读到缺权限；店员办完回来后第二次读到权限已齐、只差无障碍。
+  const sync = jest
+    .fn<() => Promise<ReturnType<typeof readyState>>>()
+    .mockResolvedValueOnce(readyState())
+    .mockResolvedValue(readyState({ canStartOnBoot: true }));
+  const service = fakeService(INSTALLED_VIEW, { sync, runSetupStep } as unknown as Partial<RemoteAssistService>);
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+  await screen.findByText("下一步：允许后台运行与悬浮窗");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-wizard-start"));
+  });
+  expect(runSetupStep).toHaveBeenLastCalledWith("permissions");
+  await act(async () => {
+    for (const listener of listeners) listener("active");
+  });
+  expect(runSetupStep).toHaveBeenCalledTimes(2);
+  expect(runSetupStep).toHaveBeenLastCalledWith("accessibility");
+  expect(screen.getByText(/找到「RustDesk Input」/u)).toBeTruthy();
+});
+
+test("wizard: hidden when everything is ready, and when the installer or RustDesk cannot do it", async () => {
+  const allReady = fakeService(INSTALLED_VIEW, {
+    sync: jest.fn(async () => readyState({ canStartOnBoot: true, inputEnabled: true, screenCaptureReady: true })),
+  } as unknown as Partial<RemoteAssistService>);
+  const ready = await render(<RemoteAssistCard locale="zh" service={allReady} />);
+  await ready.findByTestId("settings-remote-assist-checklist");
+  expect(ready.queryByTestId("settings-remote-assist-wizard")).toBeNull();
+
+  // 默认的假服务回 unsupported（原生包太旧）：不显示向导，只提示更新安装包。
+  const outdated = fakeService(INSTALLED_VIEW);
+  const old = await render(<RemoteAssistCard locale="zh" service={outdated} />);
+  await old.findByText("已安装 1.4.9");
+  expect(old.queryByTestId("settings-remote-assist-wizard")).toBeNull();
+});
+
+test("wizard: an outdated installer or RustDesk is explained instead of failing silently", async () => {
+  const runSetupStep = jest.fn(async (_step: string) => {
+    throw Object.assign(new Error("old"), { code: "REMOTE_ASSIST_NATIVE_OUTDATED" });
+  });
+  const service = fakeService(INSTALLED_VIEW, {
+    sync: jest.fn(async () => readyState()),
+    runSetupStep,
+  } as unknown as Partial<RemoteAssistService>);
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+  await screen.findByText("下一步：允许后台运行与悬浮窗");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-wizard-start"));
+  });
+  expect(screen.getByText(/不支持远程协助，请联系总部获取最新安装包/u)).toBeTruthy();
+});
+
 const INSTALL_VIEW: RemoteAssistView = {
   kind: "loaded",
   installed: NOT_INSTALLED,
@@ -255,4 +371,20 @@ test("install audit: a failed install records Failed and a throwing audit does n
   });
   // 卡片仍可再点安装（busy 已复位）。
   expect(screen.getByTestId("settings-remote-assist-install")).toBeTruthy();
+});
+
+test("install audit: installing through the one-tap wizard is recorded exactly like the manual button", async () => {
+  // 安装会在本机开放远程控制：向导里的安装步和手动「下载并安装」共用同一条安装路径，都必须留痕。
+  const onInstallAudit = jest.fn(async (_audit: unknown) => undefined);
+  const service = fakeService(INSTALL_VIEW);
+  const screen = await render(
+    <RemoteAssistCard locale="zh" onInstallAudit={onInstallAudit as never} service={service} />,
+  );
+  await screen.findByText("下一步：下载并安装 RustDesk");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-wizard-start"));
+  });
+  expect(service.install).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledTimes(1);
+  expect(onInstallAudit).toHaveBeenCalledWith({ outcome: "Succeeded", result: "installer-opened" });
 });
