@@ -140,6 +140,15 @@ function ReturnScreenContent({
         pageSubtitle={t("subtitle")}
         pageTitle={t("title")}
         onAction={() => void presenter.recoverUnknown()}
+        // 未结退货不能把人困在这一页：恢复 / 结案进行中（busy）才锁侧栏，其余时间可「返回收银 · 开始下一单」，
+        // 离开后这笔未结退货仍保留在账本里，下次进入「退货」页会按 hydration 恢复，不丢。
+        leave={onBack ? { busy: state.busy, label: t("action.backToSales"), onLeave: onBack, hint: t("status.leaveHint") } : undefined}
+        // 换班后接手别人留下的未结退货：提示原发起人，恢复 / 结案后仍记在该收银员名下。
+        secondary={
+          state.recoveryInitiatorName
+            ? t("status.unknownInitiator", { name: state.recoveryInitiatorName })
+            : undefined
+        }
         testID="return-unknown"
         title={t("status.unknownTitle")}
         tone="warning"
@@ -165,6 +174,7 @@ function ReturnScreenContent({
           order: state.result.returnOrderSummary,
         })}
         onAction={() => presenter.reset()}
+        leave={onBack ? { busy: false, label: t("action.backToSales"), onLeave: onBack, hint: null } : undefined}
         pageSubtitle={t("subtitle")}
         pageTitle={t("title")}
         secondary={t("status.successAmount", {
@@ -183,6 +193,7 @@ function ReturnScreenContent({
         error={state.errorCode ? errorText(t, state.errorCode, state.requiredVoucherRefundCents) : null}
         hint={t("status.failedHint")}
         onAction={() => presenter.reset()}
+        leave={onBack ? { busy: false, label: t("action.backToSales"), onLeave: onBack, hint: null } : undefined}
         pageSubtitle={t("subtitle")}
         pageTitle={t("title")}
         testID="return-failed"
@@ -655,9 +666,20 @@ function StatusPage({
   title,
   tone,
   resolution,
+  leave,
 }: Readonly<{
   actionLabel?: string;
   busy?: boolean;
+  /**
+   * 「返回收银 · 开始下一单」出口。提供它的页面（未知 / 失败）侧栏与页头返回键默认解锁，仅 busy 时锁；
+   * 不提供（退款请求在途的等待页）则整页锁住，只有真正在途才锁。
+   */
+  leave?: Readonly<{
+    busy: boolean;
+    label: string;
+    onLeave(): void;
+    hint: string | null;
+  }> | undefined;
   /** 退款结果未知时的主管结案面板；面板含输入框，必须由本组件的键盘感知滚动容器承载。 */
   resolution?: Readonly<{
     busy: boolean;
@@ -674,7 +696,7 @@ function StatusPage({
   onAction?(): void;
   pageSubtitle: string;
   pageTitle: string;
-  secondary?: string;
+  secondary?: string | undefined;
   testID: string;
   title: string;
   tone: "waiting" | "warning" | "success" | "danger";
@@ -732,14 +754,38 @@ function StatusPage({
           tone="primary"
         />
       ) : null}
+      {leave ? (
+        <>
+          {leave.hint ? <Text style={styles.statusSecondary}>{leave.hint}</Text> : null}
+          <PosButton
+            disabled={leave.busy}
+            icon="cash-register"
+            label={leave.label}
+            onPress={leave.onLeave}
+            size="large"
+            style={styles.statusAction}
+            testID={`${testID}-leave`}
+            tone="quiet"
+          />
+        </>
+      ) : null}
     </>
   );
   return (
-    // 退款中、结果未知、完成、未完成都是整页替换：只能按页内按钮继续，侧栏跳转一律锁住。
+    // 只有退款请求真正在途（等待页，无 leave）才整页锁住侧栏；结果未知 / 未完成等状态必须能离开，
+    // 否则收银员被困在退货页、无法继续下一单。离开后未结退货仍留在账本里，下次进入退货页恢复。
     <PosScreenFrame
       active="returns"
-      header={<PosPageHeader subtitle={pageSubtitle} title={pageTitle} />}
-      navigationLocked
+      header={
+        <PosPageHeader
+          {...(leave
+            ? { backDisabled: leave.busy, backLabel: leave.label, backTestID: `${testID}-back`, onBack: leave.onLeave }
+            : {})}
+          subtitle={pageSubtitle}
+          title={pageTitle}
+        />
+      }
+      navigationLocked={leave ? leave.busy : true}
       testID={testID}
     >
       {resolution ? (

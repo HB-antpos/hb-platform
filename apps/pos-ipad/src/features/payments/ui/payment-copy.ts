@@ -21,6 +21,7 @@ export const paymentEnglishCopy = {
   "action.confirmManualCardReceived": "Confirm card payment received",
   "action.cancelPreparedManualCard": "Not paid — go back",
   "installmentManualCard.prepared": "Take payment on the separate card terminal and check the approved amount matches, then confirm. If the card was not charged, choose Not paid — go back.",
+  "installmentPrepared.initiator": "This repayment was started by {{name}}. Confirming it is still recorded under that cashier.",
   "action.recover": "Recover existing payment",
   "action.recovering": "Recovering existing payment…",
   "action.voidBlockedTenderReversal": "Supervisor: void gift card tender",
@@ -258,7 +259,6 @@ export const paymentEnglishCopy = {
   "error.LINKLY_UNKNOWN_REQUIRES_RECOVERY": "Linkly outcome is unknown. Recover the payment before using operator keys.",
   "error.LINKLY_OPERATOR_STATE_INVALID": "Linkly operator controls are not valid in the current state.",
   "error.LINKLY_OPERATOR_KEY_NOT_ALLOWED": "That Linkly key is not currently accepted by the terminal.",
-  "error.RETURN_RECOVERY_REQUIRED": "Return to the Returns screen and recover the original return before starting another payment.",
   "error.LINKLY_ACKNOWLEDGEMENT_PENDING": "The transaction result is saved. Confirm the terminal only; no charge or refund will be repeated.",
 } as const;
 
@@ -276,6 +276,7 @@ const paymentChineseCopy = {
   "action.confirmManualCardReceived": "确认刷卡机已收款",
   "action.cancelPreparedManualCard": "未付款，返回",
   "installmentManualCard.prepared": "请在独立刷卡机上收款，核对批准金额与本次一致后再确认；若没有扣款，请选择「未付款，返回」。",
+  "installmentPrepared.initiator": "此续付由 {{name}} 发起；确认后款项仍记在该收银员名下。",
   "action.recover": "恢复当前支付",
   "action.recovering": "正在自动恢复当前支付…",
   "action.voidBlockedTenderReversal": "主管授权作废购物券付款",
@@ -513,7 +514,6 @@ const paymentChineseCopy = {
   "error.LINKLY_UNKNOWN_REQUIRES_RECOVERY": "Linkly 结果未知，使用终端按键前必须先恢复支付。",
   "error.LINKLY_OPERATOR_STATE_INVALID": "当前状态不能使用 Linkly 终端操作。",
   "error.LINKLY_OPERATOR_KEY_NOT_ALLOWED": "终端当前不接受这个 Linkly 按键。",
-  "error.RETURN_RECOVERY_REQUIRED": "请返回退货页面恢复原退货，再开始新的收款。",
   "error.LINKLY_ACKNOWLEDGEMENT_PENDING": "交易结果已保存，仅需确认终端；不会再次扣款或退款。",
 } as const satisfies Record<PaymentCopyKey, string>;
 

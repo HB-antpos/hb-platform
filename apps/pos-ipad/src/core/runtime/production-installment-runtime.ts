@@ -1,4 +1,8 @@
 import {
+  reportTakeover,
+  type TakeoverReporter,
+} from "@/core/logging/takeover-log";
+import {
   CurrentCashierSession,
   type TrustedCashierLease,
   type TrustedCashierSession,
@@ -409,6 +413,8 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   nowIso(): string;
   monotonicNowMilliseconds?: () => number;
   performanceRecorder?: InstallmentPerformanceRecorder;
+  /** 换班后另一位收银员接手续付时写一条中心日志（installment.takeover）；缺省时静默。 */
+  reportTakeover?: TakeoverReporter | undefined;
 }>;
 
 /**
@@ -1118,7 +1124,10 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     ) {
       return null;
     }
-    this.requireOriginalCashier(blocking.action);
+    const initiatorName = this.requireRepaymentHandler(
+      blocking.action,
+      "inspect-cash-repayment",
+    );
     let settlementState: Awaited<
       ReturnType<InstallmentMutationPaymentPort["inspectCashSettlement"]>
     >;
@@ -1154,6 +1163,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       operationHash: operationHashFor(armed),
       path: "recovery" as const,
       collection: collectedKindOf(armed) ?? ("cash" as const),
+      ...(initiatorName ? { initiatorName } : {}),
     });
   }
 
@@ -1170,7 +1180,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         "No prepared repayment requires confirmation.",
       );
     }
-    this.requireOriginalCashier(blocking.action);
+    this.requireRepaymentHandler(blocking.action, "confirm-cash-repayment");
     const metricPath = this.preparedCashPath ?? "recovery";
     let persisted = blocking.action;
     let approvedPayment: InstallmentPaymentCommand | undefined;
@@ -1492,8 +1502,12 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       const persisted = blocking.action;
       const provider = cancellableCardProviderOf(persisted);
       if (provider === null) return null;
-      // 中文注释：别的收银员 / 收银机占用的卡续付走主管结案（A4），这里只给原发起人。
-      if (persisted.command.cashierId !== session.cashierId) return null;
+      // 中文注释：别的收银机占用的卡续付走主管结案（A4，loadBlockingOperation 已是本机范围）。
+      // 同一台机器上，原发起人本人可取消；换班后的另一位收银员需持「添加续付」权限才可接手取消。
+      const takeover = persisted.command.cashierId !== session.cashierId;
+      if (takeover && !session.permissionCodes.includes(INSTALLMENTS_ADD_REPAYMENT_PERMISSION)) {
+        return null;
+      }
       requireScopedLease(this.context.lease, this.context.terminal);
       return Object.freeze({
         installmentGuid: persisted.action.installmentGuid,
@@ -1522,7 +1536,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     if (cancellableCardProviderOf(persisted) === null) {
       throw workflowError("conflict", "No pending card repayment can be cancelled.");
     }
-    this.requireOriginalCashier(persisted);
+    this.requireRepaymentHandler(persisted, "cancel-card-repayment");
     this.requireCurrentPermission(INSTALLMENTS_ADD_REPAYMENT_PERMISSION);
     if (!this.context.input.payments.cancelCardRepayment) {
       throw workflowError(
@@ -2158,6 +2172,9 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       }
     }
 
+    // 接手别人的续付：claim 为 Prepared / 不存在时不得走下面的 prepare / begin（见 assertTakeoverClaimRegistered）。
+    this.assertTakeoverClaimRegistered(persisted, claim);
+
     const prepareProvider = async () => {
       capabilities ??= await this.getRequiredRepaymentCapabilities();
       if (capabilities.repaymentClaimPrepareProviderV1) {
@@ -2404,9 +2421,18 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       operationGuid: action.actionId,
     });
 
-    let claim =
+    const loadedClaim =
       options.knownClaim ??
-      (await this.loadOrCreateRepaymentClaim(persisted, identity));
+      (this.isTakeover(persisted)
+        ? await this.loadExistingClaimForTakeover(identity, action)
+        : await this.loadOrCreateRepaymentClaim(persisted, identity));
+    // 守卫必须在 begin / finalizeCreatedClaimFailure 之前：Prepared claim 只能由创建者开始。
+    this.assertTakeoverClaimRegistered(persisted, loadedClaim);
+    if (loadedClaim === null) {
+      // 仅防御：非接手路径 loadOrCreate 总会返回 claim。
+      throw workflowError("conflict", "Repayment claim is unavailable.");
+    }
+    let claim: InstallmentRepaymentClaim = loadedClaim;
     const metricPath =
       options.metricPath ??
       (options.recovery
@@ -2642,18 +2668,80 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     );
   }
 
-  private requireOriginalCashier(
+  /**
+   * 查看 / 确认 / 取消「已准备的续付」的执行人校验。
+   * - 原收银员本人：行为不变，返回 null；
+   * - 换班后的另一位收银员（同一台机器，blocking 查询本就是整台范围）：持有「添加续付」权限才可接手，
+   *   没有权限抛 authorization-declined。接手时返回原发起人姓名供页面提示，并写一条 installment.takeover 中心日志。
+   * 注意：接手后提交给服务端的 claim / 付款记录仍使用冻结在 persisted.command 里的原收银员身份
+   * （本类所有校验与服务端回包比对都取 persisted.command.cashierId），实际操作人只进审计 / 中心日志。
+   * 服务端契约的真实边界（InstallmentRepaymentClaimService）：claim 已登记通道（ProviderPending / Unknown /
+   * Committed）后，同店同设备的别的收银员才能做恢复重放，付款记录记 claim 创建者；但 claim 仍是 **Prepared**
+   * （尚未登记通道）时，begin / prepare-provider 只允许创建者，别人会收到 409 CLAIM_MISMATCH。
+   * 所以 Prepared claim 不能被别人完成，由 assertTakeoverClaimRegistered 在调用服务端之前拒绝（见该方法）。
+   */
+  private requireRepaymentHandler(
     persisted: PersistedInstallmentAction,
-  ): void {
+    stage: string,
+  ): string | null {
     const session = requireScopedLease(
       this.context.lease,
       this.context.terminal,
     );
-    if (persisted.command.cashierId !== session.cashierId) {
+    if (persisted.command.cashierId === session.cashierId) return null;
+    requirePermission(session, INSTALLMENTS_ADD_REPAYMENT_PERMISSION);
+    reportTakeover(this.context.input.reportTakeover, {
+      domain: "installment",
+      stage,
+      actionId: persisted.action.actionId,
+      takeoverCashierId: session.cashierId,
+      initiatorCashierId: persisted.command.cashierId,
+    });
+    return persisted.command.cashierName;
+  }
+
+  /** 当前收银员是否在接手别人（冻结命令里的原收银员）留下的续付。 */
+  private isTakeover(persisted: PersistedInstallmentAction): boolean {
+    const session = requireScopedLease(
+      this.context.lease,
+      this.context.terminal,
+    );
+    return persisted.command.cashierId !== session.cashierId;
+  }
+
+  /**
+   * 接手路径守卫：只有 claim 已登记通道（ProviderPending / Unknown / Committed / 已结案）才允许别人继续。
+   * claim 仍是 Prepared，或服务端还没有 claim（接手人去创建会让 claim 归接手人，与冻结的原收银员对不上），
+   * 一律在调用服务端之前抛清晰的冲突错误，**不 begin、不 finalize**：若放任到 begin，服务端 409
+   * CLAIM_MISMATCH 会被当成确定性失败，把原收银员准备好的续付在本地收尾为失败（现金可能已进钱箱）。
+   * 释放别人准备的续付只能走取消 / 释放路径（持 INSTALLMENTS_CANCEL_PERMISSION）。
+   */
+  private assertTakeoverClaimRegistered(
+    persisted: PersistedInstallmentAction,
+    claim: InstallmentRepaymentClaim | null,
+  ): void {
+    if (!this.isTakeover(persisted)) return;
+    if (claim === null || claim.status === "Prepared") {
       throw workflowError(
-        "authorization-declined",
-        "Prepared cash repayment belongs to the original cashier.",
+        "conflict",
+        `This repayment was prepared by ${persisted.command.cashierName}; only that cashier can complete it. ` +
+          "Ask them to sign in, or have someone with cancel permission release it and collect again.",
       );
+    }
+  }
+
+  /** 接手路径只读取已有 claim，绝不创建（创建会让 claim 归接手人）；不存在返回 null。 */
+  private async loadExistingClaimForTakeover(
+    identity: Readonly<{ installmentGuid: string; operationGuid: string }>,
+    action: PersistedInstallmentAction["action"],
+  ): Promise<InstallmentRepaymentClaim | null> {
+    try {
+      const claim = await this.context.input.api.getRepaymentClaim(identity);
+      validateRepaymentClaim(claim, action);
+      return claim;
+    } catch (error) {
+      if (repaymentClaimNotFound(error)) return null;
+      throw mapRemoteError(error);
     }
   }
 

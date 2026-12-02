@@ -333,10 +333,10 @@
     {
       "path": "features/returns/adapters/durable-return-execution-orchestrator.ts",
       "package": "pos-domain",
-      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略与 WPF 对齐：含刷卡打退货小票（追加各张退款券），不含刷卡但有退款券时逐张打印退款券（含现金+券、多券）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）",
+      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略与 WPF 对齐：含刷卡打退货小票（追加各张退款券），不含刷卡但有退款券时逐张打印退款券（含现金+券、多券）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）；跨收银员恢复：新增默认关闭的可选开关 allowCrossCashierRecovery（recover / resolveUnknown 只校验店+设备，退货单仍记 action 冻结的原收银员）与 classifyTerminalRecoveryBlocked（新退货撞「每台机器同时只允许一笔未结退货」唯一索引时映射成 RETURN_TERMINAL_RECOVERY_BLOCKED，不冻结假 Unknown），恢复列表投影新增可选发起人 initiator；手持不传开关，行为不变",
       "baselineCanonicalRuntimeSha256": "305c8af43381ef0d83ee69c80f602b7b777a7efc8715282ce8a4f27a44a9b84e",
-      "canonicalRuntimeSha256": "c42ea82e56d42424b37065fd25ae492c6564812c78c5647f81b83e0968e546e8",
-      "canonicalTypeSha256": "49d50f694b42892ebd980d2852103b2f7ab7f5aae87166d3eb69db842de40384",
+      "canonicalRuntimeSha256": "539a04d70280d07729083ad1005dd2ce677d26d0ef83d453dc244b2bba7ab6fe",
+      "canonicalTypeSha256": "86aa23a9054d735a4e31f29081653f8e45966e6a07526d7abb4da0a11f6c7d04",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -433,10 +433,10 @@
     {
       "path": "features/returns/return-domain.ts",
       "package": "pos-domain",
-      "reason": "原支付不能原路退回的额度（手工刷卡 MANUAL）标记 substituteOnly，只允许现金或礼券代替并绑定原额度；分期额度不能礼券代替；与 WPF 对齐\"代金券买的商品不能退现金/退卡\"：按原单代金券原始付款占比向上取整预留须退代金券部分（优先原券额度，不足以其他额度改发代金券），原券额度只能退券，离线须退券时拒绝，多笔原支付逐笔签券；新增主管结案相关稳定错误码 RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED / RETURN_RESOLUTION_EVIDENCE_REQUIRED / RETURN_SUPERVISOR_NOT_REFUNDED；无小票退货只允许现金（银行卡 / 礼券无原额度可绑定，生产退款适配器会在账本写入后才失败而卡成未知），新增稳定错误码 RETURN_NO_RECEIPT_CASH_ONLY，在写账本之前拒绝",
+      "reason": "原支付不能原路退回的额度（手工刷卡 MANUAL）标记 substituteOnly，只允许现金或礼券代替并绑定原额度；分期额度不能礼券代替；与 WPF 对齐\"代金券买的商品不能退现金/退卡\"：按原单代金券原始付款占比向上取整预留须退代金券部分（优先原券额度，不足以其他额度改发代金券），原券额度只能退券，离线须退券时拒绝，多笔原支付逐笔签券；新增主管结案相关稳定错误码 RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED / RETURN_RESOLUTION_EVIDENCE_REQUIRED / RETURN_SUPERVISOR_NOT_REFUNDED；无小票退货只允许现金（银行卡 / 礼券无原额度可绑定，生产退款适配器会在账本写入后才失败而卡成未知），新增稳定错误码 RETURN_NO_RECEIPT_CASH_ONLY，在写账本之前拒绝；新增错误码 RETURN_TERMINAL_RECOVERY_BLOCKED（本机已有未完成退货，新退货在落账本前被拒）",
       "baselineCanonicalRuntimeSha256": "3797772fd2f5077d3dee899186d28a0e52201d024b6c77be1b6b31f48dd71257",
       "canonicalRuntimeSha256": "cc441669d37a0fd8285095bea102ad066cbf685ec106f7e5ede218ef4e0224e0",
-      "canonicalTypeSha256": "7b67879b7a9bb82f87f9d4f04ce6e685a2730a12a9d46e1fc95e0a733102aea6",
+      "canonicalTypeSha256": "0699d46ab12339cb9e78efa6442d9ec3bfe921a8792b7bcc69c072b5c43e9184",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -461,10 +461,10 @@
     {
       "path": "features/returns/return-presenter.ts",
       "package": "pos-domain",
-      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案；本会话内确认 / 恢复 / 结案失败冻结为 Unknown 时同步重算 supervisorResolutionAvailable，避免整页锁定却无结案入口",
+      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案；本会话内确认 / 恢复 / 结案失败冻结为 Unknown 时同步重算 supervisorResolutionAvailable，避免整页锁定却无结案入口；跨收银员接手时页面状态可选暴露 recoveryInitiatorName（仅有值才带键，手持状态形状不变）",
       "baselineCanonicalRuntimeSha256": "c31c130fc7b0d8ecf8d6ad9be3b1a32e7edbd9ecca17d831f22a1f1cdfa9ba8c",
-      "canonicalRuntimeSha256": "c806572969f8e22034a461010b2e1847bfc8bdbec65330a3b142c683a3b588aa",
-      "canonicalTypeSha256": "9a5dfc69136574697e7314f5a1ea1efc896cc898f76ccd258cf5b335a804612f",
+      "canonicalRuntimeSha256": "b497738e7db51aaf51777df25f49f9283f4726849eee93c3b5585aa4d26fdf66",
+      "canonicalTypeSha256": "b1da0cd44106473b4ccd7331e9bc40043096b543ab2b4a284f9caf995d4b3273",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -495,10 +495,10 @@
     {
       "path": "features/returns/return-workflow.ts",
       "package": "pos-domain",
-      "reason": "查单结果含只能代替退款的额度（手工刷卡）时默认现金兜底，避免按原支付方式发起无法完成的原卡退款；快照携带代金券占比依据 voucherFundedBasis 并传给退款计划；新增 resolveUnknownBySupervisor：在 Unknown 状态下先取得强制另一名主管的授权，再调用执行端口 resolveUnknown，授权失败不改变 Unknown 锁定；确认时在生成退款计划阶段（需联网 / 额度 / 退款方式 / 无小票只能现金等校验类错误）失败，没有创建 actionId、没写账本，工作流回到草稿而不是冻结成 failed，收银员改选后可重试",
+      "reason": "查单结果含只能代替退款的额度（手工刷卡）时默认现金兜底，避免按原支付方式发起无法完成的原卡退款；快照携带代金券占比依据 voucherFundedBasis 并传给退款计划；新增 resolveUnknownBySupervisor：在 Unknown 状态下先取得强制另一名主管的授权，再调用执行端口 resolveUnknown，授权失败不改变 Unknown 锁定；确认时在生成退款计划阶段（需联网 / 额度 / 退款方式 / 无小票只能现金等校验类错误）失败，没有创建 actionId、没写账本，工作流回到草稿而不是冻结成 failed，收银员改选后可重试；新增默认关闭的 allowSelfResolution（授权人可等于请求人，iPad 持 Returns.Confirm 直接结案）、hydrateRecovery 可选 initiatorName、execute 遇 RETURN_TERMINAL_RECOVERY_BLOCKED 回到草稿并释放 actionId（不冻结 Unknown）",
       "baselineCanonicalRuntimeSha256": "55a8b7b7f0db17efa15f1d7591e4fb8624b4b4b35b1efe4443927704ef262afc",
-      "canonicalRuntimeSha256": "bdb11b887fddb3017e5d9014e86377bc4043f36e00e95faa84fd2b3f3bc3e034",
-      "canonicalTypeSha256": "aa6643d9fec04984466103f2afa464a7ef844c0f2af0aa406b50e39221a2c1fd",
+      "canonicalRuntimeSha256": "730083cd1567b230fa7f1818c672fbbb9a876128b23a0e2818476911b07265a2",
+      "canonicalTypeSha256": "220ec18718353986e5cd3a1335a59bb7b93de3b8be59da47a6bed6449e2d807a",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",

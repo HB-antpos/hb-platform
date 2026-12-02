@@ -105,6 +105,8 @@ type ReturnRecoveryActionRow = Readonly<{
   source_kind: unknown;
   total_refund_cents: unknown;
   state: unknown;
+  cashier_id: unknown;
+  cashier_name: unknown;
 }>;
 
 type ReturnRecoveryLineRow = Readonly<{
@@ -246,7 +248,7 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
 
   /**
    * 更新前仅核验当前终端的恢复布尔值，包含其他收银员留下的记录；
-   * 不解密或暴露退货材料，真正恢复仍必须经 listRecoverable 的收银员范围。
+   * 不解密或暴露退货材料（真正恢复经 listRecoverable，同样是整台范围）。
    */
   public hasRecoverableForTerminal(
     input: Readonly<Pick<ReturnRecoveryScope, "storeCode" | "deviceCode">>,
@@ -267,6 +269,14 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
     });
   }
 
+  /**
+   * 只按「店 + 设备」查询未结（processing / unknown）退货，**不再按收银员过滤**。
+   * 原因：唯一索引 ux_return_actions_terminal_blocking 限定每台机器同时只有一笔未结退货、不分收银员；
+   * 若只对发起人可见，换班后的另一位收银员既看不到它、又会在发起新退货时撞索引（2026-12-02 POS_1042_0047）。
+   * 结果带上原发起人（cashierId / cashierName），页面提示「此退款由 X 发起」；
+   * 恢复 / 结案仍由执行器按 Returns.Confirm 权限把关，退货单仍记在原收银员名下。
+   * cashierId 仅作为输入完整性校验，SQL 刻意不使用。
+   */
   public listRecoverable(
     input: ReturnRecoveryScope,
   ): Promise<readonly DurableReturnRecoveryAction[]> {
@@ -274,13 +284,13 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
     return this.connection.withExclusiveTransaction(async (transaction) => {
       const rows = await transaction.getAll<ReturnRecoveryActionRow>(
         `SELECT action_id, return_order_guid, source_kind,
-          total_refund_cents, state
+          total_refund_cents, state, cashier_id, cashier_name
          FROM return_actions
-         WHERE store_code = ? AND device_code = ? AND cashier_id = ?
+         WHERE store_code = ? AND device_code = ?
            AND state IN ('processing', 'unknown')
          ORDER BY created_at_iso, action_id
          LIMIT 2`,
-        [scope.storeCode, scope.deviceCode, scope.cashierId],
+        [scope.storeCode, scope.deviceCode],
       );
       if (rows.length > 1) {
         throw new Error(
@@ -394,6 +404,18 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
             totalRefundCents: persistedTotal,
             status,
             lines: Object.freeze(lines),
+            initiator: Object.freeze({
+              cashierId: strictText(
+                row.cashier_id,
+                "recoverable return cashier id",
+                128,
+              ),
+              cashierName: strictText(
+                row.cashier_name,
+                "recoverable return cashier name",
+                256,
+              ),
+            }),
           }),
         );
       }

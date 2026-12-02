@@ -3054,6 +3054,42 @@ test("未登录更新安全的各耐久探针读取失败时分别保持阻断",
   }
 });
 
+// 新硬要求：「退货等任何未处理订单都不能影响继续下一个收银」。此前付款运行时有一道 RETURN_RECOVERY_REQUIRED
+// 财务封门，探针按收银员过滤时只挡发起人；退货恢复改为整台范围后它会变成挡所有收银员，所以整体移除。
+test("本机有未结退货时，任何收银员都能正常开始并完成下一笔现金销售；付款 / 分期恢复探针不受退货影响", async () => {
+  const durableCommits: DurableCashOrderCommit[] = [];
+  const services = createTestComposition(
+    databaseFor(durableCommits, { returnRecoveryRequired: true }),
+    {
+      cashierPermissions: [
+        "Permissions.PosTerminal.Returns.View",
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      supervisorPermissions: [],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  // 更新 / 支付配置的安全快照仍认得未结退货（只影响更新与换配置，不影响收银）。
+  assert.equal((await services.appUpdateSafety.getSnapshot()).hasRecoveryRequired, true);
+  // 付款恢复探针（销售页启动检查用）不包含退货：销售页不会被重定向到 /payment。
+  if (services.payments.status === "available") {
+    assert.equal(await services.payments.hasRecoveryRequired(), false);
+  }
+
+  const presenter = services.sales.createPresenter();
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), true);
+  assert.equal(await presenter.openCash(), true);
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+  assert.equal(durableCommits.length, 1, "未结退货没有挡住现金收银");
+  presenter.destroy();
+});
+
 test("支付配置切换仍阻断需要恢复的退货，不把普通待同步退货误作恢复", async () => {
   let saveCalls = 0;
   let reloadCalls = 0;

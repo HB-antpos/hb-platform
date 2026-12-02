@@ -643,6 +643,9 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
                 canConfirm: true,
                 cashRepaymentStatus: "ready",
                 preparedCollection: collection,
+                ...(prepared.initiatorName
+                  ? { preparedInitiatorName: prepared.initiatorName }
+                  : {}),
                 cash: Object.freeze({
                   tenderedCents: appliedCents,
                   appliedCents,
@@ -1620,7 +1623,11 @@ function isPreparedCollectionTender(
 function withoutPreparedCollection(
   checkout: PaymentCheckoutPresentation,
 ): PaymentCheckoutPresentation {
-  const { preparedCollection: _preparedCollection, ...rest } = checkout;
+  const {
+    preparedCollection: _preparedCollection,
+    preparedInitiatorName: _preparedInitiatorName,
+    ...rest
+  } = checkout;
   return rest;
 }
 

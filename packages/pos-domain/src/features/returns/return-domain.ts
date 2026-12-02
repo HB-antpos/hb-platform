@@ -33,7 +33,12 @@ export type ReturnErrorCode =
   | "RETURN_NO_RECEIPT_CASH_ONLY"
   | "RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED"
   | "RETURN_RESOLUTION_EVIDENCE_REQUIRED"
-  | "RETURN_SUPERVISOR_NOT_REFUNDED";
+  | "RETURN_SUPERVISOR_NOT_REFUNDED"
+  /**
+   * 本机已有未完成（processing / unknown）的退货占着名额，新退货在落账本前就被拒绝：
+   * 此时没有任何东西写入、没有动钱，页面应回到草稿并提示先去恢复那一笔。
+   */
+  | "RETURN_TERMINAL_RECOVERY_BLOCKED";
 
 export class ReturnFeatureError extends Error {
   public constructor(

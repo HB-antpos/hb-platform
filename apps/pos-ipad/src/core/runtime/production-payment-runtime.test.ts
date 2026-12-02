@@ -250,15 +250,17 @@ test("生产支付 facade 基于当前 cashier 的 TakeCash 权限透传现金�
   assert.equal(presenter.getState().allowedActions.addCash, false);
 });
 
-test("无 Linkly provider 时 return recovery 仍封锁现金金融入口且不触发底层操作", async () => {
-  let cashRepositoryWrites = 0;
+// 原用例断言「存在未结退货时现金 / Square 被 RETURN_RECOVERY_REQUIRED 封门」，已按新硬要求改写：
+// 「退货等任何未处理订单都不能影响继续下一个收银」——付款运行时不再有退货恢复财务封门，
+// 本机有未结退货（含其他收银员留下的）时现金与卡都照常开始。
+test("无 Linkly provider 时未结退货不再封门：现金收银照常走到草稿落库", async () => {
+  let draftCreations = 0;
+  const activeCart = new ActivePricingCartSession(pricedCart(), () => new PricingCart());
   const runtime = createProductionPaymentRuntime({
-    database: database(),
-    repositories: repositories(null, () => {
-      cashRepositoryWrites += 1;
-    }),
+    database: database(null, () => { draftCreations += 1; }),
+    repositories: repositories(),
     encryptor,
-    activeCart: new ActivePricingCartSession(new PricingCart(), () => new PricingCart()),
+    activeCart,
     currentCashier: activeCashier(),
     terminal: { storeCode: "S1", deviceCode: "IPAD-1" },
     clock: {
@@ -268,26 +270,25 @@ test("无 Linkly provider 时 return recovery 仍封锁现金金融入口且不�
     createId: idFactory(),
     connectivity: { async isOnline() { return true; } },
     bootstrap: bootstrap(() => undefined),
-    hasReturnRecoveryRequired: async () => true,
     async drainFulfilment() {},
   });
   await runtime.initializeRecovery();
   if (runtime.service.status !== "available") assert.fail("payment runtime should be available");
   const presenter = runtime.service.createPresenter({
-    checkoutIntentId: "return-blocked-checkout",
-    expectedCartRevision: 0,
-    total: aud(500),
+    checkoutIntentId: "next-sale-checkout",
+    expectedCartRevision: activeCart.getSnapshot().revision,
+    total: aud(1_000),
   });
   assert.equal(await presenter.initialize(), true);
   assert.equal(presenter.selectMethod("cash"), true);
-  presenter.setAmountText("5.00");
-  assert.equal(await presenter.submitSelected(), false);
-  assert.equal(presenter.getState().runtimeErrorCode, "RETURN_RECOVERY_REQUIRED");
-  assert.equal(cashRepositoryWrites, 0);
+  presenter.setAmountText("10.00");
+  await presenter.submitSelected();
+  assert.notEqual(presenter.getState().runtimeErrorCode, "RETURN_RECOVERY_REQUIRED");
+  assert.equal(draftCreations, 1, "现金收银走到了草稿落库，没有被退货恢复挡在外面");
   presenter.destroy();
 });
 
-test("无 Linkly provider 时 return recovery 也封锁 Square，provider submit/refund/recover 均为零", async () => {
+test("无 Linkly provider 时未结退货不再封门：Square 收银照常走到草稿落库", async () => {
   const calls = { submit: 0, refund: 0, recover: 0 };
   const provider = {
     provider: "square" as const,
@@ -326,29 +327,31 @@ test("无 Linkly provider 时 return recovery 也封锁 Square，provider submit
       listAvailableProviders() { return ["square" as const]; },
     },
   } as unknown as PaymentProviderRuntimeBootstrap;
+  const squareCart = new ActivePricingCartSession(pricedCart(), () => new PricingCart());
+  let squareDraftCreations = 0;
   const runtime = createProductionPaymentRuntime({
-    database: database(),
+    database: database(null, () => { squareDraftCreations += 1; }),
     repositories: repositories(),
     encryptor,
-    activeCart: new ActivePricingCartSession(new PricingCart(), () => new PricingCart()),
+    activeCart: squareCart,
     currentCashier: activeCashier(),
     terminal: { storeCode: "S1", deviceCode: "IPAD-1" },
     clock: { now: () => new Date("2026-09-09T00:00:00.000Z"), nowIso: () => "2026-09-09T00:00:00.000Z" },
     createId: idFactory(),
     connectivity: { async isOnline() { return true; } },
     bootstrap: configuredBootstrap,
-    hasReturnRecoveryRequired: async () => true,
     async drainFulfilment() {},
   });
   await runtime.initializeRecovery();
   if (runtime.service.status !== "available") assert.fail("payment runtime should be available");
-  const presenter = runtime.service.createPresenter({ checkoutIntentId: "square-return-blocked", expectedCartRevision: 0, total: aud(500) });
+  const presenter = runtime.service.createPresenter({ checkoutIntentId: "square-next-sale", expectedCartRevision: squareCart.getSnapshot().revision, total: aud(1_000) });
   assert.equal(await presenter.initialize(), true);
   assert.equal(presenter.selectMethod("square"), true);
-  presenter.setAmountText("5.00");
-  assert.equal(await presenter.submitSelected(), false);
-  assert.equal(presenter.getState().runtimeErrorCode, "RETURN_RECOVERY_REQUIRED");
-  assert.deepEqual(calls, { submit: 0, refund: 0, recover: 0 });
+  presenter.setAmountText("10.00");
+  await presenter.submitSelected();
+  assert.notEqual(presenter.getState().runtimeErrorCode, "RETURN_RECOVERY_REQUIRED");
+  assert.equal(squareDraftCreations, 1, "Square 收银走到了草稿落库，没有被退货恢复挡在外面");
+  assert.equal(calls.refund + calls.recover, 0);
   presenter.destroy();
 });
 
@@ -2201,8 +2204,16 @@ function voucherReleaseBootstrap(
   };
 }
 
-function database(draft: PaymentCheckoutDraft | null = null): PosDatabase {
+function database(
+  draft: PaymentCheckoutDraft | null = null,
+  onCreateDraft?: () => void,
+): PosDatabase {
   const draftStore = {
+    // 仅供「未结退货不封门」用例：记录新付款是否走到了草稿落库这一步（旧封门会在此之前就抛错）。
+    async createOrReuseDraft() {
+      onCreateDraft?.();
+      throw new Error("draft store is a test double");
+    },
     async assertPersisted() {},
     async findBlockingRecovery() {
       return null;

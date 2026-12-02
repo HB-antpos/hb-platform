@@ -689,10 +689,13 @@ export class PosDatabase implements DatabasePort {
       createAuditEventId(): string;
     }>,
   ): SqliteReturnSupervisorResolutionStore {
+    // iPad / 安卓平板：持 Returns.Confirm 的收银员可直接结案（不再要求第二个人）。
+    // 凭据与备注必填、先恢复再结案、只支持恰一笔在途在线卡退款等约束仍在存储与执行器里。
     return new SqliteReturnSupervisorResolutionStore(
       this.connection,
       ids,
       this.nowIso,
+      { allowSelfResolution: true },
     );
   }
 

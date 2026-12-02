@@ -129,6 +129,8 @@ export type PaymentCheckoutPresentation = Readonly<{
    * 两者共用 cashRepaymentStatus 这套“准备→确认”状态机，只是确认按钮与提示文案不同。
    */
   preparedCollection?: "cash" | "manual-card";
+  /** 换班后接手别人准备好的续付时，原发起人姓名（页面提示「此操作由 X 发起」）；本人操作缺省。 */
+  preparedInitiatorName?: string;
 }>;
 
 export type PaymentPresenterState = Readonly<{
