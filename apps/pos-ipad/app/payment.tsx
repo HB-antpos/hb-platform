@@ -342,6 +342,8 @@ export default function PaymentRoute() {
           push("/payment-recovery" as Href);
         }}
         onComplete={() => dismissTo("/sales" as Href)}
+        // 分期未结动作已移交到恢复中心：销售页不再因它被拉回付款页，直接回收银页继续下一单。
+        onParkedForRecovery={() => dismissTo("/sales" as Href)}
         presenter={presenter}
         scanner={runtime.services?.scanner?.router ?? null}
         {...(installmentModeControl ? { installmentModeControl } : {})}

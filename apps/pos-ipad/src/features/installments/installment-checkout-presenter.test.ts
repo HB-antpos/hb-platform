@@ -1575,6 +1575,118 @@ test("现金续付仍要取消权限才开放取消（手动刷卡的放宽不�
   assert.equal(presenter.getState().allowedActions.cancel, false);
 });
 
+// ───────────────────────── 分期移交到恢复中心 ─────────────────────────
+
+function recoveryEntryPresenter(workflow: InstallmentWorkflowPort) {
+  return new InstallmentCheckoutPresenter({
+    entry: null,
+    createDrafts: { getSnapshot: () => null, subscribe: () => () => undefined },
+    initialOnline: true,
+    permissions: repaymentPermissions(),
+    workflow,
+    createTenderId: () => "tender-1",
+  });
+}
+
+const flushPromises = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("分期移交：恢复态且 workflow 判定可移交时 parkable=true，移交成功返回 true 并收起按钮", async () => {
+  let parkCalls = 0;
+  const presenter = recoveryEntryPresenter(
+    workflowStub({
+      canParkBlocking: async () => true,
+      parkBlockingForRecoveryCenter: async () => {
+        parkCalls += 1;
+      },
+    }),
+  );
+  assert.equal(await presenter.initialize(), true);
+  await flushPromises();
+  assert.equal(presenter.getState().phase, "recovery-required");
+  assert.equal(presenter.getState().checkout.parkable, true);
+
+  assert.equal(await presenter.parkForRecoveryCenter(), true);
+  assert.equal(parkCalls, 1);
+  assert.equal(presenter.getState().checkout.parkable, false);
+  assert.equal(presenter.getState().runtimeErrorCode, null);
+  // 已移交：再点一次不会重复调用。
+  assert.equal(await presenter.parkForRecoveryCenter(), false);
+  assert.equal(parkCalls, 1);
+});
+
+test("分期移交：workflow 判定不可移交（create / 只剩 ACK / 无权限）时不出现 parkable，移交请求直接拒绝且不碰 workflow", async () => {
+  let parkCalls = 0;
+  const presenter = recoveryEntryPresenter(
+    workflowStub({
+      canParkBlocking: async () => false,
+      parkBlockingForRecoveryCenter: async () => {
+        parkCalls += 1;
+      },
+    }),
+  );
+  await presenter.initialize();
+  await flushPromises();
+  assert.equal(presenter.getState().checkout.parkable ?? false, false);
+  assert.equal(await presenter.parkForRecoveryCenter(), false);
+  assert.equal(parkCalls, 0);
+
+  // 旧 workflow 没有这两个能力：同样不显示、不可移交，也不抛错。
+  const legacy = recoveryEntryPresenter(workflowStub());
+  await legacy.initialize();
+  await flushPromises();
+  assert.equal(legacy.getState().checkout.parkable ?? false, false);
+  assert.equal(await legacy.parkForRecoveryCenter(), false);
+});
+
+test("分期移交：移交失败保留恢复态与按钮，提示 INSTALLMENT_PARK_FAILED，不改任何资金事实", async () => {
+  const presenter = recoveryEntryPresenter(
+    workflowStub({
+      canParkBlocking: async () => true,
+      parkBlockingForRecoveryCenter: async () => {
+        throw new InstallmentWorkflowError("authorization-declined", "no permission");
+      },
+    }),
+  );
+  await presenter.initialize();
+  await flushPromises();
+  assert.equal(await presenter.parkForRecoveryCenter(), false);
+  assert.equal(presenter.getState().phase, "recovery-required");
+  assert.equal(presenter.getState().runtimeErrorCode, "INSTALLMENT_PARK_FAILED");
+  assert.equal(presenter.getState().checkout.parkable, true);
+  assert.equal(presenter.getState().busy, false);
+});
+
+test("分期移交：恢复失败后重新探测可移交性（现金 Prepared 重新进入核对态同样可移交）", async () => {
+  let parkable = false;
+  const presenter = recoveryEntryPresenter(
+    workflowStub({
+      canParkBlocking: async () => parkable,
+      recoverBlocking: async () => {
+        throw new InstallmentWorkflowError("cash-confirmation-required", "check drawer");
+      },
+      inspectPreparedCashRepayment: async () => ({
+        installmentGuid: INSTALLMENT_ID,
+        operationHash: "sha256:recovered-operation",
+        amountCents: 1_000,
+        path: "recovery",
+      }),
+      parkBlockingForRecoveryCenter: async () => undefined,
+    }),
+  );
+  await presenter.initialize();
+  await flushPromises();
+  assert.equal(presenter.getState().checkout.parkable ?? false, false);
+
+  parkable = true;
+  assert.equal(await presenter.recover(), false);
+  await flushPromises();
+  assert.equal(presenter.getState().checkout.cashRepaymentStatus, "ready");
+  assert.equal(presenter.getState().checkout.parkable, true);
+  // 现金 Prepared 允许移交；移交本身不确认收款。
+  assert.equal(await presenter.parkForRecoveryCenter(), true);
+  assert.equal(presenter.getState().checkout.cashRepaymentStatus, "ready");
+});
+
 function createPermissions(): readonly string[] {
   return [
     INSTALLMENTS_CREATE_PERMISSION,

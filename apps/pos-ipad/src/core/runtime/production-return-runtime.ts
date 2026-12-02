@@ -20,6 +20,7 @@ import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
 } from "@/core/db/sqlite-repositories";
+import type { ReturnRecoveryCenterEntry } from "@/features/returns/return-recovery-center-entry";
 import type { UpdateOperationLeasePort } from "@/features/app-updates/update-transition-lease-coordinator";
 import {
   OperationAuthorizationService,
@@ -109,6 +110,15 @@ export type PosReturnRuntimeService = Readonly<{
   createPresenter(): Promise<ReturnPresenter>;
   /** route 只能读取同一可信收银员作用域下的脱敏布尔信号。 */
   hasRecoveryRequired(): Promise<boolean>;
+  /**
+   * 恢复中心「退货」分组专用的只读列表：本机（店 + 设备）未结的退货，脱敏投影。
+   * 只要求有效的收银员会话，不要求 Returns.View 主管覆盖——它不执行任何退款 / 结案动作，
+   * 真正的恢复与结案仍在退货页（createPresenter，会按 hydration 恢复并走完整授权）。
+   * 旧测试替身可不提供。
+   */
+  listUnfinishedForRecoveryCenter?(): Promise<
+    readonly ReturnRecoveryCenterEntry[]
+  >;
 }>;
 
 export type ProductionReturnRuntimeDependencies = Readonly<{
@@ -166,6 +176,10 @@ export type ProductionReturnRecoveryProbeDependencies = Readonly<{
 
 export type ProductionReturnRecoveryProbe = Readonly<{
   hasRecoveryRequired(): Promise<boolean>;
+  /** 同 PosReturnRuntimeService.listUnfinishedForRecoveryCenter；退货运行时不可用时组合根也能汇总角标。 */
+  listUnfinishedForRecoveryCenter(): Promise<
+    readonly ReturnRecoveryCenterEntry[]
+  >;
 }>;
 
 export class PosReturnRuntimeError extends Error {
@@ -311,6 +325,10 @@ export function createProductionReturnRuntime(
     async hasRecoveryRequired(): Promise<boolean> {
       return recoveryProbe.hasRecoveryRequired();
     },
+
+    listUnfinishedForRecoveryCenter() {
+      return recoveryProbe.listUnfinishedForRecoveryCenter();
+    },
   });
 
   return service;
@@ -336,6 +354,48 @@ function createScopedReturnRecoveryProbe(
       }
       return recoverable.length === 1;
     },
+
+    async listUnfinishedForRecoveryCenter(): Promise<
+      readonly ReturnRecoveryCenterEntry[]
+    > {
+      // 无会话时统一抛 RETURN_SESSION_UNAVAILABLE（与 createPresenter 一致），不读账本。
+      let lease: TrustedCashierLease;
+      try {
+        lease = currentCashier.createLease();
+      } catch {
+        throw new PosReturnRuntimeError("RETURN_SESSION_UNAVAILABLE");
+      }
+      const before = requireScopedLease(lease, terminal);
+      const recoverable = await ledger.listRecoverable(
+        recoveryScope(before),
+      );
+      // 读完再核一次会话：期间换了收银员 / 锁屏则整次读取作废，不把旧会话的结果交给新会话。
+      const after = requireScopedLease(lease, terminal);
+      // 同一台机器唯一索引保证最多一笔未结退货；出现多条按既有约定失败关闭。
+      if (recoverable.length > 1) {
+        throw new PosReturnRuntimeError("RETURN_RECOVERY_STATE_INVALID");
+      }
+      return Object.freeze(
+        recoverable.map((recovery) =>
+          toRecoveryCenterEntry(recovery, after.cashierId),
+        ),
+      );
+    },
+  });
+}
+
+/** 把账本里的未结退货压成恢复中心可展示的脱敏投影。 */
+function toRecoveryCenterEntry(
+  recovery: DurableReturnRecoveryAction,
+  currentCashierId: string,
+): ReturnRecoveryCenterEntry {
+  return Object.freeze({
+    displayId: recovery.actionId.slice(-8),
+    initiatorName: recovery.initiator?.cashierName ?? null,
+    initiatedByCurrentCashier:
+      recovery.initiator?.cashierId === currentCashierId,
+    totalRefundCents: recovery.totalRefundCents,
+    status: recovery.status,
   });
 }
 

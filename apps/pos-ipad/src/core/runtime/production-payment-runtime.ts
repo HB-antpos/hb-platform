@@ -15,6 +15,11 @@ import {
   type PaymentReceiptSettingsPort,
 } from "./payment-completion-runtime";
 import type { PaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
+import {
+  autoParkReasonOf,
+  isCurrentCashierRequiredError,
+  type AutoParkOutcome,
+} from "./interrupted-recovery-auto-park";
 import { ProductionReturnRefundAdapter } from "./production-return-refund-adapter";
 import { withPersistedLinklyAcknowledgementRecovery } from "@/features/payments/runtime/linkly-acknowledgement-recovery-runtime";
 import { createPaymentAttemptAuditObserver } from "@/features/payments/runtime/payment-attempt-audit";
@@ -65,6 +70,7 @@ import {
 import {
   PaymentAttemptService,
   PaymentAttemptOfflineError,
+  hasInFlightOrderAction,
   type PaymentConnectivityPort,
   type PersistedOrderDraftPort,
   type PaymentProviderRegistryPort,
@@ -152,6 +158,11 @@ export type PosPaymentRuntimeService =
       ): PaymentPresenter;
       /** 仅返回脱敏布尔值，供登录后的路由把崩溃恢复导向支付页。 */
       hasRecoveryRequired(): Promise<boolean>;
+      /**
+       * 销售页入口专用：把「中断遗留」的未结付款自动移交到恢复中心（不含进行中的支付）。
+       * 付款页仍开着 / 进程内有支付动作在跑时拒绝；失败返回 reason，供销售页回落并记日志。
+       */
+      autoParkInterrupted?(): Promise<AutoParkOutcome>;
       recoveryCenter?: ProductionPaymentRecoveryCenterService;
     }>
   | Readonly<{
@@ -398,6 +409,62 @@ export function createProductionPaymentRuntime(
     assertRecoveryLease();
     await recordRecoveryResume(record);
   };
+  // 付款页 presenter 的存活计数：只要付款页还开着（presenter 未 destroy），用户就在「进行中」的收款里，
+  // 销售页入口绝不能把它自动移交走。冷启动后恒为 0，所以只有「中断遗留」才可能被自动移交；
+  // presenter 泄漏（忘了 destroy）只会让自动移交回落到旧行为，方向安全。
+  let livePaymentPresenters = 0;
+  /**
+   * 把当前异常付款移交到恢复中心的唯一实现。
+   * - 默认（恢复中心页 / 付款页主动点「移交」）：行为与以前完全一致。
+   * - interrupted = true（销售页入口自动移交）：先做「进行中 vs 中断遗留」保护，并且「没有可移交的 attempt」
+   *   不再静默返回而是抛错，让销售页明确回落到付款页（例如现金 / 券未结、没有 attempt 行的 prepared-only 手动刷卡）。
+   */
+  const parkCurrentExact = async (
+    options: Readonly<{ interrupted?: boolean }> = {},
+  ): Promise<void> => {
+    requireScopedCurrentCashier(input);
+    if (options.interrupted && livePaymentPresenters > 0) {
+      throw new Error("PAYMENT_AUTO_PARK_PAYMENT_PAGE_ACTIVE");
+    }
+    const candidate = await recoveryCenterStore.findCurrentCandidate(terminalScope);
+    if (!candidate) {
+      const heldIntent = cartLease.heldCheckoutIntentId();
+      if (!heldIntent) {
+        if (options.interrupted) throw new Error("PAYMENT_AUTO_PARK_NOTHING_PARKABLE");
+        return;
+      }
+      const parked = (await recoveryCenterStore.list(terminalScope))
+        .find((record) => record.checkoutIntentId === heldIntent);
+      if (!parked) throw new Error("PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH");
+      await cartLease.clearAfterRecoveryParked(parked.checkoutIntentId, parked.orderGuid);
+      return;
+    }
+    if (options.interrupted) {
+      // 进程内仍有支付动作在跑（provider 调用 / 恢复 / 取消）= 进行中的支付，不是中断遗留；
+      // 这张表由 PaymentAttemptService 维护，冷启动后为空。紧贴 parkExact 之前再查一次，缩小竞态窗口。
+      if (livePaymentPresenters > 0) throw new Error("PAYMENT_AUTO_PARK_PAYMENT_PAGE_ACTIVE");
+      if (hasInFlightOrderAction(candidate.orderGuid)) throw new Error("PAYMENT_AUTO_PARK_ACTION_IN_FLIGHT");
+    }
+    const actor = paymentAuditActor(requireScopedCurrentCashier(input));
+    await recoveryCenterStore.parkExact({
+      ...terminalScope,
+      orderGuid: candidate.orderGuid,
+      attemptId: candidate.attemptId,
+      actionId: input.createId(),
+      actor,
+    });
+    await cartLease.clearAfterRecoveryParked(candidate.checkoutIntentId, candidate.orderGuid);
+  };
+  const autoParkInterrupted = async (): Promise<AutoParkOutcome> => {
+    try {
+      await parkCurrentExact({ interrupted: true });
+      return { parked: true, kind: "payment" };
+    } catch (error) {
+      // 会话失效必须原样上抛，由销售页回登录；其余一律返回原因让销售页回落并记日志。
+      if (isCurrentCashierRequiredError(error)) throw error;
+      return { parked: false, kind: "payment", reason: autoParkReasonOf(error) };
+    }
+  };
   const recoveryCenter: ProductionPaymentRecoveryCenterService = Object.freeze({
     async list() {
       requireScopedCurrentCashier(input);
@@ -406,26 +473,7 @@ export function createProductionPaymentRuntime(
       return recoveryCenterStore.list(terminalScope);
     },
     async parkCurrent() {
-      requireScopedCurrentCashier(input);
-      const candidate = await recoveryCenterStore.findCurrentCandidate(terminalScope);
-      if (!candidate) {
-        const heldIntent = cartLease.heldCheckoutIntentId();
-        if (!heldIntent) return;
-        const parked = (await recoveryCenterStore.list(terminalScope))
-          .find((record) => record.checkoutIntentId === heldIntent);
-        if (!parked) throw new Error("PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH");
-        await cartLease.clearAfterRecoveryParked(parked.checkoutIntentId, parked.orderGuid);
-        return;
-      }
-      const actor = paymentAuditActor(requireScopedCurrentCashier(input));
-      await recoveryCenterStore.parkExact({
-        ...terminalScope,
-        orderGuid: candidate.orderGuid,
-        attemptId: candidate.attemptId,
-        actionId: input.createId(),
-        actor,
-      });
-      await cartLease.clearAfterRecoveryParked(candidate.checkoutIntentId, candidate.orderGuid);
+      return parkCurrentExact();
     },
     async listRefundSettlements() {
       requireScopedCurrentCashier(input);
@@ -472,6 +520,9 @@ export function createProductionPaymentRuntime(
       requireScopedCurrentCashier(input);
       const current = await recoveryCenterStore.getExact(terminalScope, commandSnapshot.recordId);
       if (!current) throw new Error("PAYMENT_RECOVERY_RECORD_NOT_FOUND");
+      // 手动刷卡没有支付方可查（M59 对账 CHECK 也不含 manual-card），明确关闭「已付款 / 未付款 / 仍不确定」
+      // 全部人工结论，不弹主管授权；只能走 recoverOriginalPayment 的本地重放补记原已确认的刷卡 tender。
+      if (current.provider === "manual-card") throw new Error("PAYMENT_RECOVERY_MANUAL_CARD_FINDING_UNSUPPORTED");
       const authorize = input.authorizeRecovery;
       if (!authorize) throw new Error("PAYMENT_RECOVERY_SUPERVISOR_REQUIRED");
       const action = `payment-recovery-${commandSnapshot.finding}` as PaymentRecoveryAuthorizationAction;
@@ -1039,7 +1090,10 @@ export function createProductionPaymentRuntime(
     if (record.status === "manual-uncertain") return "completed";
     if (record.status === "review-required") return "completed";
     if (!["Draft", "Completing"].includes(record.orderState)) {
-      if (record.attemptState !== "Created" &&
+      // 手动刷卡的结果完全由本机已耐久的人工确认决定，没有 provider 可查：订单已完成时直接视为已处理，
+      // 绝不进入只读查询（queryExistingPayment 不存在，会抛 PAYMENT_RECOVERY_QUERY_ONLY_UNAVAILABLE）。
+      if (record.provider !== "manual-card" &&
+          record.attemptState !== "Created" &&
           !["Approved", "Declined", "Cancelled"].includes(record.attemptState)) {
         await queryOnlyAttempts.recoverAttempt(record.attemptId);
         assertRecoveryLease();
@@ -1104,6 +1158,9 @@ export function createProductionPaymentRuntime(
     }
     assertRecoveryLease();
     const context = createContext();
+    // 手动刷卡的「本地重放」就是这一步：ManualCardPaymentAdapter 只重放收银员已耐久确认的外部付款，
+    // 不联网、不查支付方（attemptService 对 manual-card 也跳过 assertOnline），把 attempt 置 Approved 后补记 tender；
+    // 同一 attempt 的 tender 受 ux_order_tenders_payment_attempt 唯一索引约束，重复恢复不会重复入账。
     await context.runtime.recover({
       orderGuid: record.orderGuid,
       attemptId: record.attemptId,
@@ -1135,9 +1192,10 @@ export function createProductionPaymentRuntime(
     service: {
       status: "available",
       recoveryCenter,
+      autoParkInterrupted,
       createPresenter(entry) {
         const context = createContext();
-        return instrumentPaymentPresenter(new PaymentPresenter({
+        const presenter = instrumentPaymentPresenter(new PaymentPresenter({
           runtime: context.runtime,
           ...(context.linkly
             ? { linklyOperator: context.linkly }
@@ -1148,6 +1206,23 @@ export function createProductionPaymentRuntime(
           entry: normalizeEntry(entry, input.activeCart.getSnapshot()),
           createActionId: input.createId,
         }));
+        // 登记存活：destroy 时恰好注销一次（页面卸载 / 切换绑定都会走 destroy）。
+        livePaymentPresenters += 1;
+        const destroy = presenter.destroy.bind(presenter);
+        let released = false;
+        Object.defineProperty(presenter, "destroy", {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value: (): void => {
+            if (!released) {
+              released = true;
+              livePaymentPresenters -= 1;
+            }
+            destroy();
+          },
+        });
+        return presenter;
       },
       async hasRecoveryRequired() {
         const context = createContext();

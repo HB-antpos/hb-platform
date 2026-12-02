@@ -280,6 +280,15 @@ function isAbortablePaymentRecoveryPort(
 const sharedOrderActions = new Map<string, Inflight<PaymentAttemptExecutionResult>>();
 
 /**
+ * 本 JS runtime 内，该订单此刻是否有支付动作（准备 / 提交 / 恢复 / 取消）正在执行。
+ * 只读、纯内存：冷启动后这张表是空的，所以「中断遗留」的付款一定返回 false，
+ * 而同一会话里仍在跑的 provider 调用一定返回 true——销售页入口自动移交用它避免误吞进行中的支付。
+ */
+export function hasInFlightOrderAction(orderGuid: string): boolean {
+  return sharedOrderActions.has(orderGuid);
+}
+
+/**
  * 在线支付的耐久编排层。
  *
  * 本服务只在订单草稿、attempt、幂等键以及 Submitted 状态全部落库后调用 provider。

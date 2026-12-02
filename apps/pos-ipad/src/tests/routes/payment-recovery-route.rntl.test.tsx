@@ -163,3 +163,53 @@ test("人工已收款补齐订单后留在恢复中心，不打开空付款页",
   await mockScreenProps.service.recoverOriginalPayment("record-1");
   expect(mockRouterPush).not.toHaveBeenCalled();
 });
+
+// 分期移交：恢复中心「分期」分组由分期运行时工厂的 parkedRecovery 提供；
+// 取回成功（onRecovered）后进入付款页，由付款页既有恢复入口继续（不绕过任何守卫）。
+test("分期移交：运行时提供 parkedRecovery 时把分组服务交给页面，取回成功后打开付款页", async () => {
+  const parkedRecovery = { list: async () => [], recover: async () => undefined };
+  mockRuntime.services.installments = {
+    createPresenter: jest.fn(),
+    prepareCreateCheckout: jest.fn(),
+    createCheckoutPresenter: jest.fn(),
+    hasRecoveryRequired: async () => false,
+    parkedRecovery,
+  };
+  const screen = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(screen.getByTestId("recovery-screen")).toBeTruthy());
+  expect(mockScreenProps.parkedInstallments.service).toBe(parkedRecovery);
+  mockScreenProps.parkedInstallments.onRecovered();
+  expect(mockRouterPush).toHaveBeenCalledWith("/payment");
+});
+
+test("分期移交：旧运行时没有 parkedRecovery 时不传分期分组", async () => {
+  const screen = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(screen.getByTestId("recovery-screen")).toBeTruthy());
+  expect(mockScreenProps.parkedInstallments).toBeUndefined();
+});
+
+// 恢复中心「退货」分组：只读列表来自退货运行时，点「处理退货」深链 /returns（恢复 / 结案仍在退货页完成）。
+test("恢复中心退货：退货运行时提供只读列表时交给页面，点处理退货深链到 /returns", async () => {
+  const entries = [{ displayId: "abcd1234", initiatorName: "Cashier One", initiatedByCurrentCashier: false, totalRefundCents: 1250, status: "unknown" }];
+  const listUnfinishedForRecoveryCenter = jest.fn(async () => entries);
+  mockRuntime.services.returns = { status: "available", listUnfinishedForRecoveryCenter };
+  const screen = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(screen.getByTestId("recovery-screen")).toBeTruthy());
+  expect(await mockScreenProps.unfinishedReturns.service.list()).toBe(entries);
+  expect(listUnfinishedForRecoveryCenter).toHaveBeenCalledTimes(1);
+  mockScreenProps.unfinishedReturns.onOpen();
+  expect(mockRouterPush).toHaveBeenCalledWith("/returns");
+});
+
+test("恢复中心退货：旧运行时 / 退货不可用时不传退货分组", async () => {
+  const legacy = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(legacy.getByTestId("recovery-screen")).toBeTruthy());
+  expect(mockScreenProps.unfinishedReturns).toBeUndefined();
+  await legacy.unmount();
+
+  mockScreenProps = null;
+  mockRuntime.services.returns = { status: "unavailable", reason: "SUPERVISOR_AUTHENTICATION_MISSING" };
+  const unavailable = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(unavailable.getByTestId("recovery-screen")).toBeTruthy());
+  expect(mockScreenProps.unfinishedReturns).toBeUndefined();
+});

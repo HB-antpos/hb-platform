@@ -242,6 +242,8 @@ type PaymentScreenProps = Readonly<{
   onBack?(): void;
   onOpenRecoveryCenter?(): void;
   onComplete?(orderGuid: string): void;
+  /** 分期未结动作已移交到恢复中心：路由据此回到收银页继续下一单。 */
+  onParkedForRecovery?(): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
   /** 扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪；不传则只能键盘模式扫码枪或手输。 */
   scanner?: Pick<HidScannerRouter, "captureDialogBarcode"> | null;
@@ -260,6 +262,7 @@ export function PaymentScreen({
   onBack,
   onOpenRecoveryCenter,
   onComplete,
+  onParkedForRecovery,
   onPrintReceipt,
   scanner,
   showStatusStrip = true,
@@ -836,6 +839,7 @@ export function PaymentScreen({
       installmentModeControl={installmentModeControl}
       locale={locale}
       onCancelPreparedCash={() => setPreparedCashCancellationOpen(true)}
+      onParkedForRecovery={onParkedForRecovery}
       onRemoveStagedCash={() => setStagedCashCents(null)}
       presenter={presenter}
       recoveryPrimary={primaryOwner === "recovery"}
@@ -2496,6 +2500,7 @@ function PaymentTendersCard({
   installmentModeControl,
   locale,
   onCancelPreparedCash,
+  onParkedForRecovery,
   onRemoveStagedCash,
   presenter,
   recoveryPrimary,
@@ -2509,6 +2514,7 @@ function PaymentTendersCard({
   installmentModeControl: PaymentInstallmentModeControl | undefined;
   locale: PaymentLocale;
   onCancelPreparedCash(): void;
+  onParkedForRecovery: (() => void) | undefined;
   onRemoveStagedCash(): void;
   presenter: PaymentScreenPresenter;
   recoveryPrimary: boolean;
@@ -2652,6 +2658,7 @@ function PaymentTendersCard({
         <LinklyControls presenter={presenter} state={state} t={t} />
         <RecoveryActions
           onCancelPreparedCash={onCancelPreparedCash}
+          onParkedForRecovery={onParkedForRecovery}
           presenter={presenter}
           primary={recoveryPrimary}
           state={state}
@@ -2956,12 +2963,14 @@ function LinklyTerminalSelector({
  */
 function RecoveryActions({
   onCancelPreparedCash,
+  onParkedForRecovery,
   presenter,
   primary,
   state,
   t,
 }: Readonly<{
   onCancelPreparedCash(): void;
+  onParkedForRecovery: (() => void) | undefined;
   presenter: PaymentScreenPresenter;
   /** 这一组是否承担本屏唯一的主按钮（没有录入区和确认按钮时）。 */
   primary: boolean;
@@ -3026,6 +3035,27 @@ function RecoveryActions({
           testID="payment-cancel-prepared-cash"
           tone="danger"
         />
+      ) : null}
+      {flags.showParkInstallment ? (
+        <>
+          {/* 移交只是把未结的分期动作安全挪到恢复中心，让收银员继续下一单；不改任何资金事实。 */}
+          <ActionButton
+            disabled={actionDisabled}
+            icon="tray-arrow-up"
+            label={t("action.parkInstallment")}
+            onPress={() => {
+              void presenter.parkForRecoveryCenter?.().then((parked) => {
+                if (parked) onParkedForRecovery?.();
+              });
+            }}
+            size="button"
+            testID="payment-park-installment"
+            tone="secondary"
+          />
+          <Text style={styles.preparedHint} testID="payment-park-installment-hint">
+            {t("installmentPark.hint")}
+          </Text>
+        </>
       ) : null}
     </View>
   );
@@ -3378,6 +3408,8 @@ function recoveryActionFlags(
   cashConfirmationRecovery: boolean;
   showPreparedCashCancellation: boolean;
   showVoidBlockedTenderReversal: boolean;
+  /** 分期恢复态下可把当前未结动作移交到恢复中心（新建分期首付永远不显示）。 */
+  showParkInstallment: boolean;
   hasDockActions: boolean;
 }> {
   const preparedCashCancellation = canCancelPreparedCash(state);
@@ -3392,15 +3424,21 @@ function recoveryActionFlags(
     state.tenderReversalRecovery?.status === "blocked" &&
     state.tenderReversalRecovery.voidAvailable === true &&
     typeof presenter.voidBlockedTenderReversal === "function";
+  const showParkInstallment =
+    state.phase === "recovery-required" &&
+    state.checkout.parkable === true &&
+    typeof presenter.parkForRecoveryCenter === "function";
   return {
     cashConfirmationRecovery,
     showPreparedCashCancellation,
     showVoidBlockedTenderReversal,
+    showParkInstallment,
     hasDockActions:
       state.allowedActions.recover ||
       showPreparedCashCancellation ||
       cashConfirmationRecovery ||
-      showVoidBlockedTenderReversal,
+      showVoidBlockedTenderReversal ||
+      showParkInstallment,
   };
 }
 

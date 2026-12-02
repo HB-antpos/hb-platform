@@ -92,6 +92,8 @@ test("生产支付只公开 presenter/恢复布尔值，启动前和无可信收
   assert.notEqual(runtime.returnRefund, null);
   if (service.status !== "available") return;
   assert.deepEqual(Object.keys(service).sort(), [
+    // 销售页入口自动暂存：只返回 { parked, kind, reason }，不暴露订单 / attempt 标识。
+    "autoParkInterrupted",
     "createPresenter",
     "hasRecoveryRequired",
     "recoveryCenter",

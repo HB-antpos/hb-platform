@@ -4,9 +4,14 @@ import type {
   InstallmentActionState,
   InstallmentActionStorePort,
   InstallmentPaymentAction,
+  ParkedInstallmentOperation,
   PersistedInstallmentAction,
   PersistedInstallmentLifecycleAction,
 } from "../runtime/production-installment-runtime";
+import {
+  InstallmentParkError,
+  type ParkableInstallmentLedger,
+} from "@/features/installments/installment-parking";
 
 import {
   prepareCommittedInstallmentSnapshotUpsert,
@@ -111,21 +116,9 @@ export class SqliteInstallmentActionStore
     terminalInput: TerminalScope,
   ): Promise<PersistedInstallmentAction | null> {
     const terminal = normalizeTerminal(terminalInput);
-    const row = await this.connection.getFirst<ActionRow>(
-      `${selectColumns()}
-       WHERE store_code = ? AND device_code = ?
-         AND resolution IN ('Completed', 'Declined')
-         AND EXISTS (
-           SELECT 1 FROM installment_provider_attempts attempts
-           WHERE attempts.action_id = installment_actions.action_id
-             AND attempts.provider = 'linkly-cloud'
-             AND attempts.provider_environment IS NOT NULL
-             AND attempts.state IN ('Approved', 'Declined', 'Cancelled')
-             AND (attempts.state = 'Approved' OR attempts.provider_session_id IS NOT NULL)
-             AND attempts.provider_acknowledged_at_iso IS NULL
-         )
-       ORDER BY resolved_at_iso ASC, action_id ASC LIMIT 1`,
-      [terminal.storeCode, terminal.deviceCode],
+    const row = await selectProviderAcknowledgementPendingRow(
+      this.connection,
+      terminal,
     );
     // 中文注释：按稳定 actionId 读取终态只用于账本证明/ACK；blocking 查询仍拒绝已解决 action。
     return row ? this.readBoundActionRow(row) : null;
@@ -156,6 +149,224 @@ export class SqliteInstallmentActionStore
     );
     // 中文注释：按稳定 actionId 读取终态只用于账本证明/ACK；blocking 查询仍拒绝已解决 action。
     return row ? this.readBoundActionRow(row) : null;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // 分期移交（park）：把未结的续付 / 取消退款 / 作废 / 提货挪出本机唯一阻断位，
+  // 让销售页不再被强制拉回付款页。写入类 CAS（transition / resolve 等）按 actionId 精确更新，
+  // 不看 parked——恢复被移交的 action 之前必须先 unpark，CAS 语义因此保持不变。
+  // ───────────────────────────────────────────────────────────────────────
+
+  /**
+   * 移交：原子地把目标置 parked=1。create 一律拒绝（绑定冻结购物车指纹且首付已扣）；
+   * 坏密文 / 被换绑的 row 不允许移交，避免把无法验证的资金事实藏起来。
+   */
+  public async park(
+    input: Parameters<NonNullable<InstallmentActionStorePort["park"]>>[0],
+  ): Promise<void> {
+    const scope = normalizeTerminal(input.terminal);
+    const ledger = parkLedger(input.ledger);
+    const id = uuid(input.id, "parked installment action ID");
+    const timestamp = strictIso(
+      this.nowIso(),
+      "installment action park time",
+    );
+    await this.connection.withExclusiveTransaction(async (transaction) => {
+      const current = await selectParkState(transaction, ledger, scope, id);
+      if (current === null || current.resolution !== null) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      if (ledger === "payment" && current.action_kind === "create") {
+        throw new InstallmentParkError("INSTALLMENT_PARK_CREATE_NOT_ALLOWED");
+      }
+      if (Number(current.parked) === 1) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_ALREADY_PARKED");
+      }
+      await this.readParkTarget(transaction, ledger, scope, id);
+      const result =
+        ledger === "payment"
+          ? await transaction.run(
+              `UPDATE installment_actions
+               SET parked = 1, updated_at_iso = ?
+               WHERE action_id = ? AND store_code = ? AND device_code = ?
+                 AND resolution IS NULL AND parked = 0
+                 AND action_kind <> 'create'`,
+              [timestamp, id, scope.storeCode, scope.deviceCode],
+            )
+          : await transaction.run(
+              `UPDATE installment_lifecycle_actions
+               SET parked = 1, updated_at_iso = ?
+               WHERE operation_guid = ? AND store_code = ? AND device_code = ?
+                 AND resolution IS NULL AND parked = 0`,
+              [timestamp, id, scope.storeCode, scope.deviceCode],
+            );
+      if (result.changes !== 1) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+    });
+  }
+
+  /**
+   * 取回：把被移交的 action 放回本机阻断位，随后由付款页的既有恢复入口继续。
+   * 本终端已有另一笔未结（含 provider ACK 待确认）时拒绝，并给出清晰错误码，
+   * 不依赖唯一索引冲突——否则会出现裸 SQLite 约束错误，且 ACK 与 payment 同时存在会让运行时失败关闭。
+   */
+  public async unpark(
+    input: Parameters<NonNullable<InstallmentActionStorePort["unpark"]>>[0],
+  ): Promise<void> {
+    const scope = normalizeTerminal(input.terminal);
+    const ledger = parkLedger(input.ledger);
+    const id = uuid(input.id, "parked installment action ID");
+    const timestamp = strictIso(
+      this.nowIso(),
+      "installment action unpark time",
+    );
+    await this.connection.withExclusiveTransaction(async (transaction) => {
+      const current = await selectParkState(transaction, ledger, scope, id);
+      if (current === null || current.resolution !== null) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      if (Number(current.parked) !== 1) {
+        throw new InstallmentParkError("INSTALLMENT_UNPARK_NOT_PARKED");
+      }
+      if (await hasActiveUnparkedOperation(transaction, scope)) {
+        throw new InstallmentParkError(
+          "INSTALLMENT_UNPARK_BLOCKED_BY_ACTIVE",
+        );
+      }
+      await this.readParkTarget(transaction, ledger, scope, id);
+      const result =
+        ledger === "payment"
+          ? await transaction.run(
+              `UPDATE installment_actions
+               SET parked = 0, updated_at_iso = ?
+               WHERE action_id = ? AND store_code = ? AND device_code = ?
+                 AND resolution IS NULL AND parked = 1`,
+              [timestamp, id, scope.storeCode, scope.deviceCode],
+            )
+          : await transaction.run(
+              `UPDATE installment_lifecycle_actions
+               SET parked = 0, updated_at_iso = ?
+               WHERE operation_guid = ? AND store_code = ? AND device_code = ?
+                 AND resolution IS NULL AND parked = 1`,
+              [timestamp, id, scope.storeCode, scope.deviceCode],
+            );
+      if (result.changes !== 1) {
+        throw new InstallmentParkError("INSTALLMENT_UNPARK_NOT_PARKED");
+      }
+    });
+  }
+
+  /** 列出本终端被移交且仍未结案的动作（恢复中心「分期」分组）；坏密文失败关闭，不静默漏掉。 */
+  public async listParked(
+    terminalInput: TerminalScope,
+  ): Promise<readonly ParkedInstallmentOperation[]> {
+    const scope = normalizeTerminal(terminalInput);
+    const paymentRows = await this.connection.getAll<
+      Readonly<{ action_id: unknown; created_at_iso: unknown }>
+    >(
+      `SELECT action_id, created_at_iso FROM installment_actions
+       WHERE store_code = ? AND device_code = ?
+         AND resolution IS NULL AND parked = 1
+       ORDER BY created_at_iso, action_id`,
+      [scope.storeCode, scope.deviceCode],
+    );
+    const lifecycleRows = await this.connection.getAll<
+      Readonly<{ operation_guid: unknown; created_at_iso: unknown }>
+    >(
+      `SELECT operation_guid, created_at_iso FROM installment_lifecycle_actions
+       WHERE store_code = ? AND device_code = ?
+         AND resolution IS NULL AND parked = 1
+       ORDER BY created_at_iso, operation_guid`,
+      [scope.storeCode, scope.deviceCode],
+    );
+    const operations: ParkedInstallmentOperation[] = [];
+    for (const row of paymentRows) {
+      const target = await this.readParkTarget(
+        this.connection,
+        "payment",
+        scope,
+        uuid(row.action_id, "parked installment action ID"),
+      );
+      operations.push(
+        Object.freeze({
+          ledger: "payment" as const,
+          createdAtIso: strictIso(row.created_at_iso, "parked action created time"),
+          action: target as PersistedInstallmentAction,
+        }),
+      );
+    }
+    for (const row of lifecycleRows) {
+      const target = await this.readParkTarget(
+        this.connection,
+        "lifecycle",
+        scope,
+        uuid(row.operation_guid, "parked installment action ID"),
+      );
+      operations.push(
+        Object.freeze({
+          ledger: "lifecycle" as const,
+          createdAtIso: strictIso(row.created_at_iso, "parked action created time"),
+          action: target as PersistedInstallmentLifecycleAction,
+        }),
+      );
+    }
+    return Object.freeze(
+      operations.sort((left, right) =>
+        left.createdAtIso < right.createdAtIso
+          ? -1
+          : left.createdAtIso > right.createdAtIso
+            ? 1
+            : 0,
+      ),
+    );
+  }
+
+  /**
+   * 是否存在被移交的未结动作。只数行、不解密：App 更新 / 支付配置切换这类安全检查要的是
+   * 「保守阻断」，即使密文损坏也必须继续阻断，不能因为读不出来就当成安全。
+   */
+  public async hasParked(terminalInput: TerminalScope): Promise<boolean> {
+    const scope = normalizeTerminal(terminalInput);
+    const row = await this.connection.getFirst<Readonly<{ parked_count: unknown }>>(
+      `SELECT (
+         SELECT COUNT(*) FROM installment_actions
+         WHERE store_code = ? AND device_code = ?
+           AND resolution IS NULL AND parked = 1
+       ) + (
+         SELECT COUNT(*) FROM installment_lifecycle_actions
+         WHERE store_code = ? AND device_code = ?
+           AND resolution IS NULL AND parked = 1
+       ) AS parked_count`,
+      [scope.storeCode, scope.deviceCode, scope.storeCode, scope.deviceCode],
+    );
+    return Number(row?.parked_count) > 0;
+  }
+
+  /** 读取并验证移交目标的密文 / 绑定；解密失败按「坏事实」抛出，不降级。 */
+  private async readParkTarget(
+    connection: SqliteConnectionPort,
+    ledger: ParkableInstallmentLedger,
+    scope: TerminalScope,
+    id: string,
+  ): Promise<
+    PersistedInstallmentAction | PersistedInstallmentLifecycleAction
+  > {
+    if (ledger === "payment") {
+      const row = await selectAnyActionRow(connection, scope, id);
+      if (row === null) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      if (row.resolution !== null) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      return this.readBoundActionRow(row);
+    }
+    const row = await selectLifecycleRow(connection, scope, id);
+    if (row === null) {
+      throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+    }
+    return this.readLifecycleRow(row);
   }
 
   public async createIfNone(
@@ -194,6 +405,12 @@ export class SqliteInstallmentActionStore
             action: await this.readRow(existing[0]!),
           });
         }
+        // 同一分期单已有被移交的未结动作时，不得再起新动作（会与它争同一份服务端 claim / 余额）。
+        await assertNoParkedForInstallment(
+          transaction,
+          scope,
+          candidate.action.installmentGuid,
+        );
         const ciphertext = await encryptEnvelope(
           this.encryptor,
           createEnvelope(candidate),
@@ -262,6 +479,11 @@ export class SqliteInstallmentActionStore
           action: await this.readLifecycleRow(existing[0]!),
         });
       }
+      await assertNoParkedForInstallment(
+        transaction,
+        scope,
+        candidate.installmentGuid,
+      );
       const ciphertext = await encryptLifecycleEnvelope(
         this.encryptor,
         createLifecycleEnvelope(candidate),
@@ -816,6 +1038,117 @@ export class SqliteInstallmentActionStore
   }
 }
 
+// ─── 分期移交（park）辅助查询 ─────────────────────────────────────────────
+
+type ParkStateRow = Readonly<{
+  action_kind: unknown;
+  resolution: unknown;
+  parked: unknown;
+}>;
+
+function parkLedger(value: unknown): ParkableInstallmentLedger {
+  if (value !== "payment" && value !== "lifecycle") {
+    throw new TypeError("Installment park ledger is invalid.");
+  }
+  return value;
+}
+
+async function selectParkState(
+  connection: SqliteConnectionPort,
+  ledger: ParkableInstallmentLedger,
+  scope: TerminalScope,
+  id: string,
+): Promise<ParkStateRow | null> {
+  // 两条 SQL 都是静态字面量，ledger 只决定走哪一条，没有任何拼接。
+  return ledger === "payment"
+    ? connection.getFirst<ParkStateRow>(
+        `SELECT action_kind, resolution, parked FROM installment_actions
+         WHERE action_id = ? AND store_code = ? AND device_code = ? LIMIT 1`,
+        [id, scope.storeCode, scope.deviceCode],
+      )
+    : connection.getFirst<ParkStateRow>(
+        `SELECT action_kind, resolution, parked FROM installment_lifecycle_actions
+         WHERE operation_guid = ? AND store_code = ? AND device_code = ? LIMIT 1`,
+        [id, scope.storeCode, scope.deviceCode],
+      );
+}
+
+/** 本终端是否已有占着阻断位的未结动作：未移交的 payment / lifecycle，或待 ACK 的 Linkly attempt。 */
+async function hasActiveUnparkedOperation(
+  connection: SqliteConnectionPort,
+  scope: TerminalScope,
+): Promise<boolean> {
+  const row = await connection.getFirst<Readonly<{ active_count: unknown }>>(
+    `SELECT (
+       SELECT COUNT(*) FROM installment_actions
+       WHERE store_code = ? AND device_code = ?
+         AND resolution IS NULL AND parked = 0
+     ) + (
+       SELECT COUNT(*) FROM installment_lifecycle_actions
+       WHERE store_code = ? AND device_code = ?
+         AND resolution IS NULL AND parked = 0
+     ) AS active_count`,
+    [scope.storeCode, scope.deviceCode, scope.storeCode, scope.deviceCode],
+  );
+  if (Number(row?.active_count) > 0) return true;
+  return (
+    (await selectProviderAcknowledgementPendingRow(connection, scope)) !== null
+  );
+}
+
+/** 同一分期单上已有被移交的未结动作时，拒绝再创建新动作（payment 与 lifecycle 两本账都查）。 */
+async function assertNoParkedForInstallment(
+  connection: SqliteConnectionPort,
+  scope: TerminalScope,
+  installmentGuid: string,
+): Promise<void> {
+  const row = await connection.getFirst<Readonly<{ parked_count: unknown }>>(
+    `SELECT (
+       SELECT COUNT(*) FROM installment_actions
+       WHERE store_code = ? AND device_code = ? AND installment_guid = ?
+         AND resolution IS NULL AND parked = 1
+     ) + (
+       SELECT COUNT(*) FROM installment_lifecycle_actions
+       WHERE store_code = ? AND device_code = ? AND installment_guid = ?
+         AND resolution IS NULL AND parked = 1
+     ) AS parked_count`,
+    [
+      scope.storeCode,
+      scope.deviceCode,
+      installmentGuid,
+      scope.storeCode,
+      scope.deviceCode,
+      installmentGuid,
+    ],
+  );
+  if (Number(row?.parked_count) > 0) {
+    throw new InstallmentParkError("INSTALLMENT_PARKED_FOR_SAME_INSTALLMENT");
+  }
+}
+
+/** 已完成业务但 Linkly 尚未 ACK 的 action（loadProviderAcknowledgementPending 与取回检查共用）。 */
+async function selectProviderAcknowledgementPendingRow(
+  connection: SqliteConnectionPort,
+  terminal: TerminalScope,
+): Promise<ActionRow | null> {
+  return connection.getFirst<ActionRow>(
+    `${selectColumns()}
+     WHERE store_code = ? AND device_code = ?
+       AND resolution IN ('Completed', 'Declined')
+       AND EXISTS (
+         SELECT 1 FROM installment_provider_attempts attempts
+         WHERE attempts.action_id = installment_actions.action_id
+           AND attempts.provider = 'linkly-cloud'
+           AND attempts.provider_environment IS NOT NULL
+           AND attempts.state IN ('Approved', 'Declined', 'Cancelled')
+           AND (attempts.state = 'Approved' OR attempts.provider_session_id IS NOT NULL)
+           AND attempts.provider_acknowledged_at_iso IS NULL
+       )
+     ORDER BY resolved_at_iso ASC, action_id ASC LIMIT 1`,
+    [terminal.storeCode, terminal.deviceCode],
+  );
+}
+
 async function selectBlockingRows(
   connection: SqliteConnectionPort,
   scope: TerminalScope,
@@ -823,6 +1156,7 @@ async function selectBlockingRows(
   return connection.getAll<ActionRow>(
     `${selectColumns()}
      WHERE store_code = ? AND device_code = ? AND resolution IS NULL
+       AND parked = 0
      ORDER BY created_at_iso, action_id LIMIT 2`,
     [scope.storeCode, scope.deviceCode],
   );
@@ -860,6 +1194,7 @@ async function selectLifecycleBlockingRows(
   return connection.getAll<LifecycleRow>(
     `${selectLifecycleColumns()}
      WHERE store_code = ? AND device_code = ? AND resolution IS NULL
+       AND parked = 0
      ORDER BY created_at_iso, operation_guid LIMIT 2`,
     [scope.storeCode, scope.deviceCode],
   );

@@ -1302,6 +1302,9 @@ test("分期生产服务使用独立支付账本和第二套 provider 上下文�
       async loadLifecycleBlocking() {
         return null;
       },
+      async hasParked() {
+        return false;
+      },
     }),
     installmentRefundVoucherPrintMaterial: () => ({
       async listApprovedRefundVouchers() {
@@ -2931,6 +2934,31 @@ test("生产退货服务按可信收银员作用域启用，缺少主管授权�
   });
 });
 
+test("恢复中心角标：组合根提供只读未结汇总，干净终端为 0，退货账本读取失败时整体失败（不显示角标）", async () => {
+  const clean = createTestComposition(databaseFor([]), {
+    cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+    supervisorPermissions: [],
+  });
+  await clean.initialize();
+  await clean.cashierSession.signIn("cashier");
+  assert.ok(clean.recoveryCenterSummary, "组合根应暴露 recoveryCenterSummary");
+  assert.equal(await clean.recoveryCenterSummary.countPending(), 0);
+
+  const broken = createTestComposition(
+    databaseFor([], { recoveryProbeFailure: "return" }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+      supervisorPermissions: [],
+    },
+  );
+  await broken.initialize();
+  await broken.cashierSession.signIn("cashier");
+  await assert.rejects(
+    broken.recoveryCenterSummary!.countPending(),
+    /return recovery storage unavailable/,
+  );
+});
+
 test("生产更新安全快照把可信门店作用域内的退货恢复标记为阻断", async () => {
   const services = createTestComposition(
     databaseFor([], { returnRecoveryRequired: true }),
@@ -2993,6 +3021,13 @@ test("未登录更新安全快照从终端耐久状态判定恢复风险", async
     {
       name: "分期 lifecycle 阻断更新",
       database: { installmentLifecycleRecoveryRequired: true },
+      expectedPayment: true,
+      expectedReturn: false,
+    },
+    {
+      // 移交只让销售不被打断，不代表资金事实已处理完：App 更新重启必须照常阻断。
+      name: "分期移交：已移交到恢复中心的分期动作仍阻断更新",
+      database: { installmentParkedRecoveryRequired: true },
       expectedPayment: true,
       expectedReturn: false,
     },
@@ -3169,6 +3204,13 @@ test("换店门禁独立读取未启用功能的耐久恢复状态并在读取�
     {
       name: "分期配置缺失但分期 action 待恢复",
       database: { installmentRecoveryRequired: true },
+      unavailableService: "installments",
+      expectedStatus: "pending-local-data",
+    },
+    {
+      // 移交不能绕过支付配置切换 / 换店门禁：被移交的分期动作仍是未结资金事实。
+      name: "分期移交：分期配置缺失但已移交的分期动作仍待恢复",
+      database: { installmentParkedRecoveryRequired: true },
       unavailableService: "installments",
       expectedStatus: "pending-local-data",
     },
@@ -7365,6 +7407,8 @@ function databaseFor(
     installmentRecoveryRequired?: boolean;
     installmentAcknowledgementRecoveryRequired?: boolean;
     installmentLifecycleRecoveryRequired?: boolean;
+    /** 已移交到恢复中心的分期动作：不阻断销售，但仍阻断 App 更新 / 支付配置切换。 */
+    installmentParkedRecoveryRequired?: boolean;
     paymentAcknowledgementRecoveryRequired?: boolean;
     recoveryProbeFailure?: "payment" | "return" | "installment";
     terminalReturnRecoveries?: readonly Readonly<{
@@ -7833,6 +7877,13 @@ function databaseFor(
         return options.installmentAcknowledgementRecoveryRequired
           ? ({ actionId: "installment-acknowledgement" } as never)
           : null;
+      },
+      // loadBlocking 只返回「未移交」的；已移交的只经 hasParked 暴露（保守阻断，不解密）。
+      async hasParked() {
+        if (options.recoveryProbeFailure === "installment") {
+          throw new Error("installment recovery storage unavailable");
+        }
+        return options.installmentParkedRecoveryRequired === true;
       },
     }),
     paymentOrderCommitter: () => ({}),

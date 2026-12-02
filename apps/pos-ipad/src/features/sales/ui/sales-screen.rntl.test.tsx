@@ -1345,6 +1345,92 @@ describe("SalesScreen", () => {
     await wide.unmount();
   });
 
+  it("恢复中心角标：宽屏右栏「恢复中心」键显示未结数量，为 0 / 缺省不显示，超过 99 显示 99+，点击仍照常进入恢复中心", async () => {
+    setWindowSize(1440, 900);
+    const onOpenPaymentRecovery = jest.fn();
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={3}
+        showStatusStrip={false}
+      />,
+    );
+    const badge = wide.getByTestId("sales-open-payment-recovery-badge");
+    expect(within(badge).getByText("3")).toBeTruthy();
+    // 角标不挡点击：入口行为与没有角标时一致，也没有任何阻断弹窗。
+    await fireEvent.press(wide.getByTestId("sales-open-payment-recovery"));
+    expect(onOpenPaymentRecovery).toHaveBeenCalledTimes(1);
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={150}
+        showStatusStrip={false}
+      />,
+    );
+    expect(within(wide.getByTestId("sales-open-payment-recovery-badge")).getByText("99+")).toBeTruthy();
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={0}
+        showStatusStrip={false}
+      />,
+    );
+    expect(wide.queryByTestId("sales-open-payment-recovery-badge")).toBeNull();
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(wide.queryByTestId("sales-open-payment-recovery-badge")).toBeNull();
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("恢复中心角标：窄屏左侧栏固定「恢复中心」后同样显示未结数量，为 0 不显示", async () => {
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={jest.fn()}
+        pinnedDestinations={["payment-recovery"]}
+        presenter={salesPresenter}
+        recoveryPendingCount={2}
+        showStatusStrip={false}
+      />,
+    );
+    const tile = screen.getByTestId("sales-open-payment-recovery");
+    expect(within(tile).getByText("2")).toBeTruthy();
+
+    await screen.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={jest.fn()}
+        pinnedDestinations={["payment-recovery"]}
+        presenter={salesPresenter}
+        recoveryPendingCount={0}
+        showStatusStrip={false}
+      />,
+    );
+    expect(within(screen.getByTestId("sales-open-payment-recovery")).queryByText("0")).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("安卓宽屏档商品行放大：序号做缩略图角标，商品名 20、行金额按金额长度挑字号、− / + 56×56", async () => {
     setWindowSize(1440, 900);
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));

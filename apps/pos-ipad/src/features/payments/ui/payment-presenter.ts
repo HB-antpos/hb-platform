@@ -79,7 +79,9 @@ export type PaymentUiRuntimeErrorCode =
   /** 该分期另有一笔续付占用；本次未收款（发生在任何 provider 调用之前）。 */
   | "INSTALLMENT_REPAYMENT_BUSY"
   /** 服务端未放开所选刷卡通道的续付；本次未收款（发生在任何 provider 调用之前）。 */
-  | "INSTALLMENT_REPAYMENT_METHOD_UNSUPPORTED";
+  | "INSTALLMENT_REPAYMENT_METHOD_UNSUPPORTED"
+  /** 移交到恢复中心失败（无权限、已被处理等）；未改动任何资金事实，仍留在恢复态。 */
+  | "INSTALLMENT_PARK_FAILED";
 
 export type PaymentPresenterTender = Readonly<{
   tenderGuid: string;
@@ -131,6 +133,11 @@ export type PaymentCheckoutPresentation = Readonly<{
   preparedCollection?: "cash" | "manual-card";
   /** 换班后接手别人准备好的续付时，原发起人姓名（页面提示「此操作由 X 发起」）；本人操作缺省。 */
   preparedInitiatorName?: string;
+  /**
+   * 恢复态下当前分期阻断动作可以「移交到恢复中心」（续付 / 取消退款 / 作废 / 提货）；
+   * 新建分期首付、只剩 provider ACK、无权限时缺省或 false。仅分期 checkout presenter 会设置。
+   */
+  parkable?: boolean;
 }>;
 
 export type PaymentPresenterState = Readonly<{
@@ -208,6 +215,11 @@ export interface PaymentScreenPresenter {
   cancelInstallmentCustomerEditor?(): void;
   /** 新建分期「首付即可结清整单」二次确认里选了取消：只留员工审计，不改收款状态。 */
   declineFullInstallmentPayment?(): Promise<void>;
+  /**
+   * 把当前未结的分期动作移交到恢复中心，之后可继续收下一单；成功返回 true。
+   * 仅分期 checkout presenter 实现；普通支付的移交走恢复中心页自身的 parkCurrent。
+   */
+  parkForRecoveryCenter?(): Promise<boolean>;
 }
 
 export type PaymentConfirmOptions = Readonly<{

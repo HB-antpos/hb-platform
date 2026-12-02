@@ -144,6 +144,8 @@ export function projectPaymentRecoveryRecord(record: PaymentRecoveryCenterRecord
     transactionReference: record.transactionReference,
     receiptReference: record.receiptReference,
     terminalAmountMismatchCents: record.terminalAmountMismatchCents,
+    // 仅手动刷卡才带标记，其余记录的投影形状保持不变。
+    ...(record.provider === "manual-card" ? { manualCard: true as const } : {}),
     lines: record.lines,
     events: record.events.map((event) => ({
       id: event.id, occurredAtIso: event.occurredAtIso, source: event.source,

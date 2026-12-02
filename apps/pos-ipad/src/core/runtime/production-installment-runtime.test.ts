@@ -22,6 +22,7 @@ import {
   type InstallmentPaymentAction,
   type InstallmentMutationPaymentPort,
   type InstallmentReceiptReprintRuntimePort,
+  type ParkedInstallmentOperation,
   type PersistedInstallmentAction,
   type PersistedInstallmentLifecycleAction,
   type ProductionInstallmentRuntimeDependencies,
@@ -67,6 +68,8 @@ import {
 } from "@/features/installments/installment-presenter";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import type { TakeoverEvent } from "@/core/logging/takeover-log";
+import type { InstallmentParkEvent } from "@/core/logging/installment-park-log";
+import { InstallmentParkError } from "@/features/installments/installment-parking";
 
 const STORE_CODE = "STORE-1";
 const DEVICE_CODE = "IPAD-1";
@@ -92,7 +95,12 @@ test("公开服务提供管理、统一支付与恢复工厂，在线列表不�
     "prepareCreateCheckout",
     "createCheckoutPresenter",
     "hasRecoveryRequired",
+    // 销售页入口自动暂存：只返回 { parked, kind, reason }，不暴露存储、身份或 action 内容。
+    "autoParkInterrupted",
+    // 恢复中心「分期」分组：只暴露 list / recover，不暴露存储或身份。
+    "parkedRecovery",
   ]);
+  assert.deepEqual(Object.keys(harness.runtime.parkedRecovery ?? {}), ["list", "recover"]);
   const presenter = harness.runtime.createPresenter();
   await presenter.load();
 
@@ -4267,10 +4275,72 @@ class MemoryInstallmentActionStore implements InstallmentActionStorePort {
     NonNullable<InstallmentActionStorePort["completeCommittedRepaymentWithSnapshot"]>
   >[0][] = [];
 
+  /** 仅测试：被移交到恢复中心的动作（语义对齐真实 SQLite store：不占阻断位，仍是未结事实）。 */
+  private parkedPayments: PersistedInstallmentAction[] = [];
+  private parkedLifecycles: PersistedInstallmentLifecycleAction[] = [];
+  /** 仅测试：模拟「已完成业务但 Linkly 尚未 ACK」的 action（只挡销售、不可移交）。 */
+  public acknowledgementPending: PersistedInstallmentAction | null = null;
+
   public constructor(private readonly events: string[]) {}
 
   public getCurrent(): PersistedInstallmentAction | null {
     return this.current;
+  }
+
+  public getParkedCount(): number {
+    return this.parkedPayments.length + this.parkedLifecycles.length;
+  }
+
+  public async loadProviderAcknowledgementPending(): Promise<PersistedInstallmentAction | null> {
+    return this.acknowledgementPending;
+  }
+
+  public async park(input: Parameters<NonNullable<InstallmentActionStorePort["park"]>>[0]) {
+    this.events.push(`action-park:${input.ledger}`);
+    if (input.ledger === "payment") {
+      if (this.current?.action.actionId !== input.id) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      if (this.current.action.kind === "create") {
+        throw new InstallmentParkError("INSTALLMENT_PARK_CREATE_NOT_ALLOWED");
+      }
+      this.parkedPayments.push(this.current);
+      this.current = null;
+      return;
+    }
+    if (this.lifecycleCurrent?.operationGuid !== input.id) {
+      throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+    }
+    this.parkedLifecycles.push(this.lifecycleCurrent);
+    this.lifecycleCurrent = null;
+  }
+
+  public async unpark(input: Parameters<NonNullable<InstallmentActionStorePort["unpark"]>>[0]) {
+    this.events.push(`action-unpark:${input.ledger}`);
+    if (this.current || this.lifecycleCurrent || this.acknowledgementPending) {
+      throw new InstallmentParkError("INSTALLMENT_UNPARK_BLOCKED_BY_ACTIVE");
+    }
+    if (input.ledger === "payment") {
+      const index = this.parkedPayments.findIndex((item) => item.action.actionId === input.id);
+      if (index < 0) throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      this.current = this.parkedPayments.splice(index, 1)[0] ?? null;
+      return;
+    }
+    const index = this.parkedLifecycles.findIndex((item) => item.operationGuid === input.id);
+    if (index < 0) throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+    this.lifecycleCurrent = this.parkedLifecycles.splice(index, 1)[0] ?? null;
+  }
+
+  public async listParked(): Promise<readonly ParkedInstallmentOperation[]> {
+    const createdAtIso = "2026-07-28T07:00:00.000Z";
+    return [
+      ...this.parkedPayments.map((action) => ({ ledger: "payment" as const, createdAtIso, action })),
+      ...this.parkedLifecycles.map((action) => ({ ledger: "lifecycle" as const, createdAtIso, action })),
+    ];
+  }
+
+  public async hasParked(): Promise<boolean> {
+    return this.getParkedCount() > 0;
   }
 
   /** 仅测试：直接把当前阻断 action 置为指定状态（模拟「已落盘但 claim 尚未登记通道」等中间态）。 */
@@ -5174,6 +5244,7 @@ function createHarness(options: Readonly<{
   const hashMaterials: string[] = [];
   const performanceEvents: InstallmentPerformanceEvent[] = [];
   const takeoverEvents: TakeoverEvent[] = [];
+  const parkEvents: InstallmentParkEvent[] = [];
   let monotonicMilliseconds = 0;
   const actionStore = new MemoryInstallmentActionStore(events);
   if (options.cacheUpsertFailsOnce) {
@@ -5228,6 +5299,9 @@ function createHarness(options: Readonly<{
     reportTakeover: (event: TakeoverEvent) => {
       takeoverEvents.push(event);
     },
+    reportPark: (event: InstallmentParkEvent) => {
+      parkEvents.push(event);
+    },
     ...(options.capturePerformance
       ? {
           monotonicNowMilliseconds: () => {
@@ -5254,6 +5328,7 @@ function createHarness(options: Readonly<{
     hashMaterials,
     performanceEvents,
     takeoverEvents,
+    parkEvents,
     voucherIntents,
     createdIdCount: () => id,
     runtime: createProductionInstallmentRuntime(dependencies),
@@ -5431,4 +5506,261 @@ function recordedPayment(command: InstallmentPaymentCommand) {
     cardType: null,
     maskedCardNumber: null,
   };
+}
+
+// ───────────────────────── 分期移交到恢复中心（park） ─────────────────────────
+// 目标：续付 / 取消退款 / 作废 / 提货的未结 action 移交后不再阻断销售；新建分期首付永远不可移交；
+// 恢复仍走既有入口（现金钱箱核对、接手守卫都不被绕过）。
+
+test("分期移交：现金 Prepared 移交后不再阻断销售；取回后仍必须核对钱箱，确认前不收款，确认只入账一次", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const actionId = harness.actionStore.getCurrent()?.action.actionId;
+  assert.ok(actionId);
+  assert.equal(await harness.runtime.hasRecoveryRequired(), true);
+
+  const workflow = workflowOf(harness.runtime.createPresenter());
+  assert.equal(await workflow.canParkBlocking!(), true);
+  await workflow.parkBlockingForRecoveryCenter!();
+
+  // 移交后：销售页的启动检查（hasRecoveryRequired）为 false，本机阻断位已空，资金事实仍在。
+  assert.equal(await harness.runtime.hasRecoveryRequired(), false);
+  assert.equal(harness.actionStore.getCurrent(), null);
+  assert.equal(harness.actionStore.getParkedCount(), 1);
+  assert.equal(harness.payments.confirmCalls, 0);
+  assert.deepEqual(
+    harness.parkEvents.map((event) => [event.stage, event.actionKind, event.actionId, event.cashierId]),
+    [["park", "repayment", actionId, "CASHIER-1"]],
+  );
+  // 中心日志只含阶段 / 类型 / id / 收银员 id，不含金额。
+  assert.deepEqual(Object.keys(harness.parkEvents[0]!).sort(), ["actionId", "actionKind", "cashierId", "stage"]);
+
+  // 恢复中心「分期」分组：只有展示所需的最小信息。
+  const parked = await harness.runtime.parkedRecovery!.list();
+  assert.equal(parked.length, 1);
+  assert.deepEqual({ ...parked[0] }, {
+    id: actionId,
+    ledger: "payment",
+    kind: "repayment",
+    amountCents: 1_000,
+    method: "cash",
+    cashierName: "Cashier One",
+    createdAtIso: "2026-07-28T07:00:00.000Z",
+  });
+
+  await harness.runtime.parkedRecovery!.recover(actionId);
+  assert.equal(harness.parkEvents.at(-1)?.stage, "unpark");
+  assert.equal(await harness.rebuildRuntime().hasRecoveryRequired(), true);
+
+  // 取回只放回阻断位：恢复仍走既有入口，现金 Prepared 不会被「恢复」自动批准，也不能跳过核对直接确认。
+  const resumed = workflowOf(harness.rebuildRuntime().createPresenter());
+  await assert.rejects(
+    resumed.recoverBlocking(),
+    (error) => error instanceof InstallmentWorkflowError && error.code === "cash-confirmation-required",
+  );
+  await assert.rejects(resumed.confirmPreparedCashRepayment!());
+  assert.equal(harness.payments.confirmCalls, 0, "核对钱箱前不会收款");
+  assert.equal(harness.api.commitClaimCalls.length, 0);
+
+  // 经 inspect（重新核对钱箱）后才能确认，且只入账一次。
+  const inspected = await resumed.inspectPreparedCashRepayment!();
+  assert.equal(inspected?.amountCents, 1_000);
+  const completed = await resumed.confirmPreparedCashRepayment!();
+  assert.equal(completed.installmentGuid, "installment-1");
+  assert.equal(harness.payments.confirmCalls, 1);
+  assert.equal(harness.api.commitClaimCalls.length, 1);
+  assert.equal(harness.actionStore.getCurrent(), null);
+  assert.equal(harness.actionStore.getParkedCount(), 0);
+  assert.equal(await harness.rebuildRuntime().hasRecoveryRequired(), false);
+});
+
+test("分期移交：钱箱已核对（Unknown fence 已落）后再移交，取回仍进入主管核对，不能凭移交前的内存状态直接收款", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const workflow = workflowOf(harness.runtime.createPresenter());
+  // 原收银员已核对：fence 落盘为 Unknown，内存里持有确认凭据。
+  assert.ok(await workflow.inspectPreparedCashRepayment!());
+  assert.equal(harness.actionStore.getCurrent()?.state, "Unknown");
+  await workflow.parkBlockingForRecoveryCenter!();
+  // 同一个 workflow 实例的内存确认凭据已清空：移交后不能直接确认。
+  await assert.rejects(workflow.confirmPreparedCashRepayment!());
+  assert.equal(harness.payments.confirmCalls, 0);
+
+  const id = harness.parkEvents[0]!.actionId;
+  await harness.runtime.parkedRecovery!.recover(id);
+  const resumed = workflowOf(harness.rebuildRuntime().createPresenter());
+  assert.equal(await resumed.inspectPreparedCashRepayment!(), null, "Unknown + Prepared 只能交主管核对");
+  await assert.rejects(resumed.confirmPreparedCashRepayment!());
+  assert.equal(harness.payments.confirmCalls, 0);
+});
+
+test("分期移交：新建分期首付（create）永远不可移交，仍然阻塞销售", async () => {
+  const harness = createHarness({ paymentOutcome: "unknown" });
+  const presenter = harness.runtime.createPresenter();
+  fillCreate(presenter);
+  await presenter.create();
+  assert.equal(presenter.getState().statusCode, "payment-recovery-required");
+  assert.equal(await harness.runtime.hasRecoveryRequired(), true);
+  assert.equal(harness.actionStore.getCurrent()?.action.kind, "create");
+
+  const workflow = workflowOf(presenter);
+  assert.equal(await workflow.canParkBlocking!(), false);
+  await assert.rejects(
+    workflow.parkBlockingForRecoveryCenter!(),
+    (error) =>
+      error instanceof InstallmentParkError &&
+      error.code === "INSTALLMENT_PARK_CREATE_NOT_ALLOWED",
+  );
+  assert.equal(await harness.runtime.hasRecoveryRequired(), true, "移交被拒后仍阻塞");
+  assert.equal(harness.actionStore.getParkedCount(), 0);
+  assert.equal(harness.parkEvents.length, 0);
+  assert.equal(harness.events.includes("action-park:payment"), false, "create 不会走到 store.park");
+});
+
+test("分期移交：作废（lifecycle）移交后不再阻断销售，取回后重放同一冻结命令，不重复提交", async () => {
+  const harness = createHarness();
+  harness.api.voidTransportFailsOnce = true;
+  await assert.rejects(
+    workflowOf(harness.runtime.createPresenter()).void({ installmentGuid: "installment-1", reason: "duplicate" }),
+  );
+  assert.equal(await harness.runtime.hasRecoveryRequired(), true);
+
+  const workflow = workflowOf(harness.rebuildRuntime().createPresenter());
+  assert.equal(await workflow.canParkBlocking!(), true);
+  await workflow.parkBlockingForRecoveryCenter!();
+  assert.equal(await harness.runtime.hasRecoveryRequired(), false);
+  assert.equal(harness.api.voidCalls.length, 1, "移交本身不碰服务端");
+  const [record] = await harness.runtime.parkedRecovery!.list();
+  assert.equal(record?.kind, "void");
+  assert.equal(record?.ledger, "lifecycle");
+  assert.equal(record?.amountCents, null);
+
+  await harness.runtime.parkedRecovery!.recover(record!.id);
+  assert.equal(await harness.rebuildRuntime().hasRecoveryRequired(), true);
+  await workflowOf(harness.rebuildRuntime().createPresenter()).recoverBlocking();
+  assert.equal(harness.api.voidCalls.length, 2);
+  assert.deepEqual(harness.api.voidCalls[1], harness.api.voidCalls[0], "同一冻结命令 / 幂等键重放");
+  assert.equal(await harness.rebuildRuntime().hasRecoveryRequired(), false);
+  assert.deepEqual(harness.parkEvents.map((event) => [event.stage, event.actionKind]), [["park", "void"], ["unpark", "void"]]);
+});
+
+test("分期移交：权限——非原收银员且无对应权限不能移交 / 取回；原收银员本人不受权限清空影响", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+
+  harness.currentCashier.clear();
+  activateCashier(
+    harness.currentCashier,
+    ALL_PERMISSIONS.filter((code) => code !== INSTALLMENTS_ADD_REPAYMENT_PERMISSION),
+    "CASHIER-2",
+  );
+  const noPermission = workflowOf(harness.rebuildRuntime().createPresenter());
+  assert.equal(await noPermission.canParkBlocking!(), false);
+  await assert.rejects(
+    noPermission.parkBlockingForRecoveryCenter!(),
+    (error) => error instanceof InstallmentWorkflowError && error.code === "authorization-declined",
+  );
+  assert.equal(harness.actionStore.getParkedCount(), 0);
+  assert.equal(harness.parkEvents.length, 0);
+
+  // 原收银员本人：即便权限被清空也可移交。
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, [], "CASHIER-1");
+  await workflowOf(harness.rebuildRuntime().createPresenter()).parkBlockingForRecoveryCenter!();
+  const [record] = await harness.rebuildRuntime().parkedRecovery!.list();
+  assert.ok(record);
+
+  // 另一位无权限者不能取回；有权限者可以。
+  harness.currentCashier.clear();
+  activateCashier(
+    harness.currentCashier,
+    ALL_PERMISSIONS.filter((code) => code !== INSTALLMENTS_ADD_REPAYMENT_PERMISSION),
+    "CASHIER-2",
+  );
+  await assert.rejects(
+    harness.rebuildRuntime().parkedRecovery!.recover(record.id),
+    (error) => error instanceof InstallmentWorkflowError && error.code === "authorization-declined",
+  );
+  assert.equal(harness.actionStore.getParkedCount(), 1);
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2");
+  await harness.rebuildRuntime().parkedRecovery!.recover(record.id);
+  assert.equal(harness.actionStore.getParkedCount(), 0);
+});
+
+test("分期移交：取回后接手守卫仍生效——Prepared claim 别的收银员不能 begin，不会把原收银员的续付收尾为失败", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const claim = harness.api.claim!;
+  harness.api.claim = Object.freeze({
+    ...claim, status: "Prepared", provider: null, providerAttemptId: null,
+  }) as typeof claim;
+  const beginBefore = harness.api.beginClaimCalls.length;
+  const createBefore = harness.api.createClaimCalls.length;
+
+  await workflowOf(harness.runtime.createPresenter()).parkBlockingForRecoveryCenter!();
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2", DEVICE_CODE, "Cashier Two");
+  const [record] = await harness.rebuildRuntime().parkedRecovery!.list();
+  await harness.rebuildRuntime().parkedRecovery!.recover(record!.id);
+
+  const other = workflowOf(harness.rebuildRuntime().createPresenter());
+  await assert.rejects(
+    other.inspectPreparedCashRepayment!(),
+    (error) =>
+      error instanceof InstallmentWorkflowError &&
+      error.code === "conflict" &&
+      /prepared by Cashier One/.test(error.message),
+  );
+  assert.equal(harness.api.beginClaimCalls.length, beginBefore, "没有 begin");
+  assert.equal(harness.api.createClaimCalls.length, createBefore, "接手人不创建 claim");
+  assert.deepEqual(harness.actionStore.finalizedCreatedReasons, []);
+  assert.equal(harness.actionStore.getCurrent()?.state, "ProviderPending");
+  assert.equal(harness.payments.confirmCalls, 0);
+});
+
+test("分期移交：本机已有另一笔未结时取回被拒（先完成当前那笔）；只剩 provider ACK 或无阻断时不可移交", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const parkedId = harness.actionStore.getCurrent()!.action.actionId;
+  await workflowOf(harness.runtime.createPresenter()).parkBlockingForRecoveryCenter!();
+
+  // 本机阻断位被另一笔 ACK 待确认占用时，取回会让运行时同时看到两笔而失败关闭，所以必须拒绝取回。
+  harness.actionStore.acknowledgementPending = createCandidateLike(parkedId);
+  await assert.rejects(
+    harness.runtime.parkedRecovery!.recover(parkedId),
+    (error) => error instanceof InstallmentParkError && error.code === "INSTALLMENT_UNPARK_BLOCKED_BY_ACTIVE",
+  );
+  assert.equal(harness.actionStore.getParkedCount(), 1);
+
+  // 只剩 ACK：不可移交（页面不显示按钮），也不会走到 store.park。
+  const workflow = workflowOf(harness.rebuildRuntime().createPresenter());
+  assert.equal(await workflow.canParkBlocking!(), false);
+  await assert.rejects(
+    workflow.parkBlockingForRecoveryCenter!(),
+    (error) => error instanceof InstallmentParkError && error.code === "INSTALLMENT_PARK_NOTHING_TO_PARK",
+  );
+  harness.actionStore.acknowledgementPending = null;
+  assert.equal(await workflow.canParkBlocking!(), false, "没有阻断动作");
+});
+
+function createCandidateLike(actionId: string): PersistedInstallmentAction {
+  // ACK 待确认只需要一个已结案 action 形状；测试里复用 repayment 形状，内容不被读取。
+  return Object.freeze({
+    action: Object.freeze({
+      actionId: `${actionId.slice(0, -1)}9`,
+      idempotencyKey: `${actionId.slice(0, -1)}9`,
+      kind: "repayment" as const,
+      installmentGuid: "installment-1",
+      paymentGuid: "00000000-0000-4000-8000-0000000000aa",
+      method: "card" as const,
+      amountCents: 100,
+    }),
+    command: Object.freeze({
+      deviceCode: DEVICE_CODE,
+      cashierId: "CASHIER-1",
+      cashierName: "Cashier One",
+      kind: "repayment" as const,
+      installmentGuid: "installment-1",
+    }),
+    deviceCode: DEVICE_CODE,
+    intentFingerprint: "{}",
+    state: "BackendPending" as const,
+    storeCode: STORE_CODE,
+  }) as unknown as PersistedInstallmentAction;
 }
