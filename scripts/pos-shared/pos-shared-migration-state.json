@@ -455,10 +455,10 @@
     {
       "path": "features/returns/return-presenter.ts",
       "package": "pos-domain",
-      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案",
+      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案；本会话内确认 / 恢复 / 结案失败冻结为 Unknown 时同步重算 supervisorResolutionAvailable，避免整页锁定却无结案入口",
       "baselineCanonicalRuntimeSha256": "c31c130fc7b0d8ecf8d6ad9be3b1a32e7edbd9ecca17d831f22a1f1cdfa9ba8c",
-      "canonicalRuntimeSha256": "65a9f44bca443bdbeb52365676fbc27a7ce39f77d2c0e2ec7961845ab2ef1481",
-      "canonicalTypeSha256": "a41f0b1ea180c11128a7a986ef9f20427ebdd044bf46da4c5a4a0331b54f8a88",
+      "canonicalRuntimeSha256": "c806572969f8e22034a461010b2e1847bfc8bdbec65330a3b142c683a3b588aa",
+      "canonicalTypeSha256": "9a5dfc69136574697e7314f5a1ea1efc896cc898f76ccd258cf5b335a804612f",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
