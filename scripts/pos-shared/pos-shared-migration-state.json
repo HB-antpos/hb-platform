@@ -201,6 +201,12 @@
       "package": "pos-receipt-core",
       "reason": "券面材料端口改为返回数组，新增混合退款（卡+两张券）逐张出券面与券材料张数不一致失败关闭的行为测试",
       "requiredAssertion": "assert.equal(countSequence([...rendered.receiptBytes], [0x1d, 0x56, 0x00]), 2);"
+    },
+    {
+      "path": "features/receipts/receipt-code128.test.ts",
+      "package": "pos-receipt-core",
+      "reason": "Code128 集合 C 数字对改为数值字节（ESC/POS Function B 规范），解码器按规范解码，新增 C8A16203 事故回归与随机短码属性测试",
+      "requiredAssertion": "回归：订单短码 C8A16203 的集合 C 数字对必须是数值字节"
     }
   ],
   "runtimeAdaptations": [
@@ -799,10 +805,10 @@
     {
       "path": "features/receipts/receipt-code128.ts",
       "package": "pos-receipt-core",
-      "reason": "receiptCode128ModuleWidth 新增可选首选模块宽度参数（订单短码条码用 3 点，放不下退回 2 点）；不传时仍只用 2 点，行为与固定基线一致",
+      "reason": "receiptCode128ModuleWidth 新增可选首选模块宽度参数（订单短码条码用 3 点，放不下退回 2 点）；不传时仍只用 2 点，行为与固定基线一致；集合 C 的数字对在 ESC/POS 载荷中改为 0–99 数值字节（此前发成 ASCII 数字，打印机按数值解读，C8A16203 扫出 C8A154504851）",
       "baselineCanonicalRuntimeSha256": "05d042990a95ffae650fd4cae7d5cfbd1a4a4d52e8cebc37404e495c3505a385",
-      "canonicalRuntimeSha256": "192d726b8ced8635135580c72857b70549d9a6f8cba4f09893ee9496e5bd6015",
-      "canonicalTypeSha256": "05075bd3abb4c1643e4574b6e15a6c9bbee261997f7eec054af799153cee52b9",
+      "canonicalRuntimeSha256": "66482df334f719374b2ad18b4138e54caf253f3981cce43dd2a6fd0581c73ef9",
+      "canonicalTypeSha256": "667b7780b49ba3bc4e8ba0a1b063dede30c83d0fb75142c3ca699776ccb2c087",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
