@@ -129,6 +129,7 @@ import { SqliteSettingsSafetyRepository } from "@hb/pos-db/core/db/sqlite-settin
 import { SqliteSpecialProductCategoriesRepository } from "@hb/pos-db/core/db/sqlite-special-product-categories-repository";
 import { SqliteSpecialProductsRepository } from "@hb/pos-db/core/db/sqlite-special-products-repository";
 import { SqliteVoucherBalanceMaterialStore } from "./sqlite-voucher-balance-material";
+import { withProtectedReferencePrefix } from "./protected-reference";
 import { SqliteVoucherPreparationStore } from "./sqlite-voucher-preparation-store";
 import { SqliteVoucherProtectedTokenStore } from "./sqlite-voucher-protected-token-store";
 import {
@@ -463,7 +464,7 @@ export class PosDatabase implements DatabasePort {
       new SqliteInstallmentVoucherProtectedTokenStore(
         this.connection,
         encryptor,
-        createProtectedReference,
+        withProtectedReferencePrefix(createProtectedReference, "vpr_"),
         this.nowIso,
       ),
     );
@@ -477,7 +478,8 @@ export class PosDatabase implements DatabasePort {
     return new SqliteInstallmentPaymentPersistenceFacade(
       this.connection,
       encryptor,
-      createProtectedReference,
+      // 门面内部的分期代金券令牌存储要求 vpr_ 前缀（见 protected-reference.ts）。
+      withProtectedReferencePrefix(createProtectedReference, "vpr_"),
       this.nowIso,
     );
   }
@@ -744,7 +746,7 @@ export class PosDatabase implements DatabasePort {
     return new SqliteVoucherPreparationStore(
       this.connection,
       encryptor,
-      createProtectedReference,
+      withProtectedReferencePrefix(createProtectedReference, "vpc_"),
       this.nowIso,
     );
   }
@@ -757,7 +759,7 @@ export class PosDatabase implements DatabasePort {
     return new SqliteVoucherProtectedTokenStore(
       this.connection,
       encryptor,
-      createProtectedReference,
+      withProtectedReferencePrefix(createProtectedReference, "vpr_"),
       this.nowIso,
     );
   }
