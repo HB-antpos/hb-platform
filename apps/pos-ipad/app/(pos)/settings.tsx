@@ -169,6 +169,9 @@ export default function SettingsRoute() {
       {...(runtime.services?.scanner?.ble
         ? { bleScanner: runtime.services.scanner.ble }
         : {})}
+      {...(runtime.services?.scanner?.repeatWindow
+        ? { scanRepeatWindow: runtime.services.scanner.repeatWindow }
+        : {})}
       {...(remoteAssist ? { remoteAssist } : {})}
     />
   );

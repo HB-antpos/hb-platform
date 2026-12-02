@@ -30,6 +30,7 @@ import {
   RemoteAssistCard,
   type RemoteAssistInstallAuditHandler,
 } from "./remote-assist-settings";
+import { ScanRepeatWindowControl } from "./scan-repeat-window-control";
 import {
   resolveSettingsLocale,
   settingsText,
@@ -60,6 +61,7 @@ import {
   type HidScannerRouter,
 } from "@/core/peripherals/scanner";
 import type { BleScannerService } from "@/core/peripherals/scanner/ble/ble-scanner-service";
+import type { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import {
   DEFAULT_LOCAL_HBPOS_API_BASE_URL,
   DEFAULT_REMOTE_HBPOS_API_BASE_URL,
@@ -190,6 +192,8 @@ type SettingsScreenProps = Readonly<{
   scanner?: HidScannerRouter;
   /** BLE 扫码枪服务；旧原生包（没有 ble-plx）不传，外设页不显示蓝牙扫码枪卡片。 */
   bleScanner?: BleScannerService;
+  /** 扫码枪重复读码过滤窗口；不传（测试桩、旧组合根）则外设页不显示「扫码枪重复读码过滤」卡片。 */
+  scanRepeatWindow?: ScanRepeatWindowSetting;
   /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，不显示「远程协助」页签。 */
   remoteAssist?: RemoteAssistService;
 }>;
@@ -258,6 +262,7 @@ export function SettingsScreen({
   onOpenSyncHistory,
   presenter,
   remoteAssist,
+  scanRepeatWindow,
   scanner,
 }: SettingsScreenProps) {
   usePosThemeVersion();
@@ -422,6 +427,7 @@ export function SettingsScreen({
                 onOpenNetworkCheck={onOpenNetworkCheck}
                 onOpenSyncHistory={onOpenSyncHistory}
                 presenter={presenter}
+                scanRepeatWindow={scanRepeatWindow}
                 scanner={scanner}
                 state={state}
               />
@@ -525,12 +531,14 @@ function SettingsPaneContent({
   onOpenSyncHistory,
   presenter,
   remoteAssist,
+  scanRepeatWindow,
   scanner,
   state,
 }: Readonly<{
   apiEntry: ApiEntrySettingsController | undefined;
   bleScanner: BleScannerService | undefined;
   remoteAssist: RemoteAssistService | undefined;
+  scanRepeatWindow: ScanRepeatWindowSetting | undefined;
   locale: SettingsLocale;
   onBack: (() => void) | undefined;
   onOpenNetworkCheck: (() => void) | undefined;
@@ -551,6 +559,7 @@ function SettingsPaneContent({
           bleScanner={bleScanner}
           locale={locale}
           presenter={presenter}
+          scanRepeatWindow={scanRepeatWindow}
           scanner={scanner}
           state={state}
         />
@@ -2995,12 +3004,14 @@ function PeripheralsPane({
   bleScanner,
   locale,
   presenter,
+  scanRepeatWindow,
   scanner,
   state,
 }: Readonly<{
   bleScanner: BleScannerService | undefined;
   locale: SettingsLocale;
   presenter: SettingsScreenPresenter;
+  scanRepeatWindow: ScanRepeatWindowSetting | undefined;
   scanner: HidScannerRouter | undefined;
   state: SettingsState;
 }>) {
@@ -3322,6 +3333,18 @@ function PeripheralsPane({
             </View>
           </SectionCard>
         </View>
+
+        {/* 扫码枪重复读码过滤单独一张整宽卡片：放进上面的半宽扫描器卡片会把同排客显卡片撑高、窄屏还会折行。
+            设备级外设设置，权限与打印机 / 蓝牙扫码枪卡片一致。 */}
+        {scanRepeatWindow ? (
+          <SectionCard>
+            <ScanRepeatWindowControl
+              disabled={printerDisabled}
+              locale={locale}
+              setting={scanRepeatWindow}
+            />
+          </SectionCard>
+        ) : null}
       </PosKeyboardAwareScrollView>
 
       <Modal

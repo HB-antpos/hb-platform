@@ -1,0 +1,137 @@
+/**
+ * 扫码枪「同码连读」过滤，对齐 WPF 的 ScannerInputDuplicateGuard（Raw 通道重复窗口）。
+ *
+ * 中文注释：
+ * 1. 扫码枪对着条码多停一会儿、或开着连续 / 感应模式时，会把同一个码连着读好几次，
+ *    每次都带回车收尾，到 App 这里就是好几次完整扫码，购物车被连加好几件。
+ * 2. WPF 生产日志（10-17～10-24）里同商品连续加购的间隔在 100～500ms 有一个重复读码小峰（峰值约 250ms），
+ *    500ms 之后才是人工重扫；所以默认窗口 600ms，门店可在设置页 100～1000ms 内调。
+ * 3. 只比「同一个码」：窗口内换了别的码一律放行，不影响连续扫不同商品。
+ */
+
+export const SCAN_REPEAT_WINDOW_DEFAULT_MS = 600;
+export const SCAN_REPEAT_WINDOW_MIN_MS = 100;
+export const SCAN_REPEAT_WINDOW_MAX_MS = 1000;
+/** 设置页每点一次 −/+ 的步长。 */
+export const SCAN_REPEAT_WINDOW_STEP_MS = 100;
+
+/** 任意输入规整成合法窗口：非数字回落默认值，按步长取整后夹到允许范围内。 */
+export function normalizeScanRepeatWindowMs(value: number): number {
+  if (!Number.isFinite(value)) return SCAN_REPEAT_WINDOW_DEFAULT_MS;
+  const stepped =
+    Math.round(value / SCAN_REPEAT_WINDOW_STEP_MS) * SCAN_REPEAT_WINDOW_STEP_MS;
+  return Math.min(
+    SCAN_REPEAT_WINDOW_MAX_MS,
+    Math.max(SCAN_REPEAT_WINDOW_MIN_MS, stepped),
+  );
+}
+
+/**
+ * 读本机保存的值：只认范围内、落在步长上的整数（字符串或数字）；
+ * 其余（没存过、损坏、被改成离谱的值）返回 null，由调用方按默认值处理。
+ */
+export function parseScanRepeatWindowMs(raw: unknown): number | null {
+  const value =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\d{1,5}$/u.test(raw.trim())
+        ? Number(raw.trim())
+        : Number.NaN;
+  if (!Number.isInteger(value)) return null;
+  if (value < SCAN_REPEAT_WINDOW_MIN_MS || value > SCAN_REPEAT_WINDOW_MAX_MS) {
+    return null;
+  }
+  return value % SCAN_REPEAT_WINDOW_STEP_MS === 0 ? value : null;
+}
+
+export type ScanRepeatDecision =
+  | Readonly<{ accepted: true }>
+  | Readonly<{
+      accepted: false;
+      /** 距上一次读到同一个码的毫秒数。 */
+      gapMs: number;
+      /** 本次判断用的窗口。 */
+      windowMs: number;
+      /** 这一串连读里第一次被丢弃（日志只记这一次，避免一直对着条码时刷屏）。 */
+      firstInRun: boolean;
+      /** 上一次读到这个码的来源，与本次来源不同说明是同一把枪键盘 / BLE 两种模式都开着。 */
+      previousSource: string;
+    }>;
+
+export class ScanRepeatGuard {
+  private last: {
+    value: string;
+    source: string;
+    at: number;
+    suppressedInRun: number;
+  } | null = null;
+
+  constructor(
+    private readonly windowMs: () => number = () => SCAN_REPEAT_WINDOW_DEFAULT_MS,
+  ) {}
+
+  check(value: string, source: string, at: number): ScanRepeatDecision {
+    const windowMs = normalizeScanRepeatWindowMs(this.windowMs());
+    const last = this.last;
+    // 时钟回拨（gap 为负）按新扫码放行：宁可多加一件让收银员看到，也不能悄悄吞掉一次真实扫码。
+    if (last && last.value === value) {
+      const gapMs = at - last.at;
+      if (gapMs >= 0 && gapMs <= windowMs) {
+        // 关键逻辑：被丢弃的这次也刷新基准时间。扫码枪一直对着条码时每次间隔都在窗口内，
+        // 整串连读只放行第一次；只有两次读码之间真正停顿超过窗口，才算一次新的扫码。
+        this.last = {
+          value,
+          source,
+          at,
+          suppressedInRun: last.suppressedInRun + 1,
+        };
+        return {
+          accepted: false,
+          gapMs,
+          windowMs,
+          firstInRun: last.suppressedInRun === 0,
+          previousSource: last.source,
+        };
+      }
+    }
+    this.last = { value, source, at, suppressedInRun: 0 };
+    return { accepted: true };
+  }
+
+  reset(): void {
+    this.last = null;
+  }
+}
+
+/**
+ * 被丢弃连读的中心日志限流：开头几条全记（现场排查要能对上），之后每段时间最多一条，
+ * 并带上这段时间里没记下的条数。只管「记不记」，不影响过滤本身。
+ */
+export class ScanRepeatLogThrottle {
+  private logged = 0;
+  private lastLoggedAt: number | null = null;
+  private skipped = 0;
+
+  constructor(
+    private readonly burst = 10,
+    private readonly minIntervalMs = 60_000,
+  ) {}
+
+  /** 返回 null 表示这次不记；否则返回自上次记录以来被跳过的条数。 */
+  take(at: number): Readonly<{ skippedSinceLast: number }> | null {
+    if (
+      this.logged >= this.burst &&
+      this.lastLoggedAt !== null &&
+      at - this.lastLoggedAt >= 0 &&
+      at - this.lastLoggedAt < this.minIntervalMs
+    ) {
+      this.skipped += 1;
+      return null;
+    }
+    const skippedSinceLast = this.skipped;
+    this.skipped = 0;
+    this.logged += 1;
+    this.lastLoggedAt = at;
+    return { skippedSinceLast };
+  }
+}

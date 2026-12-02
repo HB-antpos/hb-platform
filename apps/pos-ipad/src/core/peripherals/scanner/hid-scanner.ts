@@ -8,6 +8,7 @@ import type {
 import { foregroundActivityPacer } from "../../performance/foreground-activity-pacer";
 
 import { CrossSourceScanDeduper } from "./ble/ble-scanner-core";
+import { ScanRepeatGuard } from "./scan-repeat-guard";
 import type {
   RoutedScanEvent,
   ScannerCaptureContext,
@@ -16,11 +17,27 @@ import type {
   TextInputCaptureResult,
 } from "./types";
 
+/** 扫码枪同码连读被丢弃时的诊断信息：不含条码内容，只有长度与时间。 */
+export type ScanRepeatSuppressedEvent = Readonly<{
+  source: "hid" | "ble";
+  previousSource: string;
+  context: ScannerCaptureContext;
+  gapMs: number;
+  windowMs: number;
+  valueLength: number;
+  /** 路由器时钟上的丢弃时刻，供日志限流使用。 */
+  at: number;
+}>;
+
 export type HidScannerRouterOptions = {
   idleMs?: number;
   maxLength?: number;
   now?: () => number;
   onDiagnostic?: (diagnostic: "idle-reset" | "max-length") => void;
+  /** 同码连读过滤窗口（毫秒），每次扫码时读取；不传按默认 600ms。 */
+  repeatWindowMs?: () => number;
+  /** 每串连读只在第一次被丢弃时回调一次。 */
+  onRepeatSuppressed?: (event: ScanRepeatSuppressedEvent) => void;
 };
 
 const DEFAULT_IDLE_MS = 80;
@@ -53,12 +70,17 @@ export class HidScannerRouter implements ScannerPort {
   private cameraActive = false;
   /** 同一个码 300ms 内从不同来源（hid / camera / ble）各来一次只投递一次。 */
   private readonly crossSourceDeduper = new CrossSourceScanDeduper();
+  /** 扫码枪（hid / ble）同码在窗口内的连读只投递第一次（对齐 WPF，默认 600ms）。 */
+  private readonly repeatGuard: ScanRepeatGuard;
+  private readonly onRepeatSuppressed?: HidScannerRouterOptions["onRepeatSuppressed"];
 
   constructor(options: HidScannerRouterOptions = {}) {
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
     this.maxLength = options.maxLength ?? DEFAULT_MAX_LENGTH;
     this.now = options.now ?? Date.now;
     this.onDiagnostic = options.onDiagnostic;
+    this.repeatGuard = new ScanRepeatGuard(options.repeatWindowMs);
+    this.onRepeatSuppressed = options.onRepeatSuppressed;
   }
 
   setContext(context: ScannerContext): void {
@@ -347,6 +369,26 @@ export class HidScannerRouter implements ScannerPort {
     if (hasDeviceActivationPrefix(value)) {
       // 即使未进入专用上下文，也绝不能把疑似设备秘密当商品或员工码广播。
       return false;
+    }
+    if (context !== "scanner-test" && (source === "hid" || source === "ble")) {
+      // 关键逻辑：扫码枪同码连读过滤。窗口内又读到同一个码按重复丢弃，并视为已处理（返回 true），
+      // 隐藏输入框照常清空；相机不在此列（相机取景框自己有同码冷却，见 camera-scanner-inline）。
+      // 扫码测试不过滤：测试面板要把枪的真实读码（包括连读）如实显示出来。
+      const decision = this.repeatGuard.check(value, source, receivedAt);
+      if (!decision.accepted) {
+        if (decision.firstInRun) {
+          this.onRepeatSuppressed?.({
+            source,
+            previousSource: decision.previousSource,
+            context,
+            gapMs: decision.gapMs,
+            windowMs: decision.windowMs,
+            valueLength: value.length,
+            at: receivedAt,
+          });
+        }
+        return true;
+      }
     }
     if (
       context !== "scanner-test" &&

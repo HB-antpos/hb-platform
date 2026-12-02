@@ -154,7 +154,9 @@ test("路由切换和主管弹窗只把完整 HID 条码交给当前 context，�
 });
 
 test("同一次 HID 回车同时触发 keyPress 和 submitEditing 时只提交一次条码", async () => {
-  const scanner = new HidScannerRouter();
+  // 可控时钟：第二次扫同款前要停顿超过扫码枪连读过滤窗口（默认 600ms），才是真实的第二件。
+  let now = 50_000;
+  const scanner = new HidScannerRouter({ now: () => now });
   const onScan =
     jest.fn<(value: string, source?: "hid" | "camera") => void>();
   const onHidTextChange = jest.fn();
@@ -205,6 +207,7 @@ test("同一次 HID 回车同时触发 keyPress 和 submitEditing 时只提交�
   expect(onScan).toHaveBeenCalledTimes(1);
   expect(onScan).toHaveBeenCalledWith("930000000001", "hid");
 
+  now += 1_000;
   await act(async () => {
     hidInput().props.onChangeText("930000000001");
   });

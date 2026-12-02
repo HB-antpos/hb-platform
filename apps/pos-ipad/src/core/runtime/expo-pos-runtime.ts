@@ -92,6 +92,8 @@ import { HidScannerRouter } from "../peripherals/scanner";
 import { reloadWithBleScannerReleased } from "../peripherals/scanner/ble/ble-scanner-reload";
 import type { BleScannerService } from "../peripherals/scanner/ble/ble-scanner-service";
 import { createBleScannerService } from "../peripherals/scanner/ble/create-ble-scanner-service";
+import { ScanRepeatLogThrottle } from "../peripherals/scanner/scan-repeat-guard";
+import { ScanRepeatWindowSetting } from "../peripherals/scanner/scan-repeat-window-setting";
 import { SecurityApiCredentialProvider } from "../security/api-credential-provider";
 import { CashierAuthenticationService } from "../security/cashier-authentication";
 import { CashierSessionInvalidationBus } from "@hb/pos-domain/core/security/cashier-session-invalidation";
@@ -216,7 +218,12 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
      * ble：App 内直连的 BLE 扫码枪服务；旧原生包（没有 ble-plx）为 null，
      * 设置页据此隐藏「蓝牙扫码枪」卡片。可选字段，避免旧测试桩全部要补。
      */
-    scanner: Readonly<{ router: HidScannerRouter; ble?: BleScannerService | null }>;
+    scanner: Readonly<{
+      router: HidScannerRouter;
+      ble?: BleScannerService | null;
+      /** 扫码枪重复读码过滤窗口（设置页可调）；可选，旧测试桩不必补。 */
+      repeatWindow?: ScanRepeatWindowSetting;
+    }>;
     /**
      * 小票打印机连接状态，只供顶栏显示：只观察不加载原生模块，等打印、设置页等真正用到打印机后才开始推送。
      * 可选字段，避免旧测试桩全部要补。
@@ -935,7 +942,33 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           })
         : null;
     const printer = createLazyExpoPrinterAdapter();
-    const scannerRouter = new HidScannerRouter();
+    // 扫码枪同码连读过滤窗口：先按默认 600ms 生效，运行时就绪后再读本机保存的值。
+    const scanRepeatWindow = new ScanRepeatWindowSetting(
+      database.scanRepeatWindowSettings(),
+    );
+    const scanRepeatLogThrottle = new ScanRepeatLogThrottle();
+    const scannerRouter = new HidScannerRouter({
+      repeatWindowMs: () => scanRepeatWindow.currentMs,
+      // 只记长度、来源与间隔，不记条码内容；开头 10 条全记，之后每分钟最多一条。
+      onRepeatSuppressed: (event) => {
+        const take = scanRepeatLogThrottle.take(event.at);
+        if (!take) return;
+        applicationLog?.record({
+          level: "Information",
+          message: "Scanner repeat read suppressed.",
+          category: "peripherals.scanner",
+          properties: {
+            source: event.source,
+            previousSource: event.previousSource,
+            context: event.context,
+            gapMs: Math.round(event.gapMs),
+            windowMs: event.windowMs,
+            valueLength: event.valueLength,
+            skippedSinceLastLog: take.skippedSinceLast,
+          },
+        });
+      },
+    });
     const scannerTest =
       new SettingsScannerTestCoordinator(scannerRouter);
     // BLE 扫码枪：只组装不启动，等运行时初始化成功后再 start，避免启动失败后蓝牙连接还挂着。
@@ -1442,6 +1475,15 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const activeApplicationLog = applicationLog;
     // 运行时已就绪：读已保存的扫码枪并挂起连接（蓝牙失败只记日志，不影响收银）。
     bleScanner?.start();
+    // 读本机保存的重复读码过滤窗口；失败只记日志，继续按默认 600ms 过滤。
+    void scanRepeatWindow.load().catch((error: unknown) => {
+      activeApplicationLog.record({
+        level: "Warning",
+        message: "Scanner repeat window load failed; using default.",
+        category: "peripherals.scanner",
+        error,
+      });
+    });
     // 安卓平板：启动 30 秒后首查新 APK（避开开机目录同步与登录），之后每次回到前台再查（服务内 30 分钟节流）。
     const stopApkUpdateChecks =
       apkUpdates?.startAutomaticChecks({
@@ -1498,7 +1540,11 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             }),
           ),
       }),
-      scanner: Object.freeze({ router: scannerRouter, ble: bleScanner }),
+      scanner: Object.freeze({
+        router: scannerRouter,
+        ble: bleScanner,
+        repeatWindow: scanRepeatWindow,
+      }),
       // 与收银、设置页共用同一个惰性打印适配器，顶栏才能收到同一条蓝牙连接的状态。
       printerStatus: printer,
       applicationLog: activeApplicationLog,

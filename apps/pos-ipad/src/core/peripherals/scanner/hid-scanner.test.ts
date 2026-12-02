@@ -185,12 +185,17 @@ assert.equal(events.at(-1)?.value, "GOOD", "超长缓冲必须丢弃，不能污
   });
   assert.equal(portEvents.at(-1), "product:9313559558795");
 
+  // 同一来源 50ms 后又来同一个码：人手不可能这么快重扫，是扫码枪连读，按默认 600ms 窗口丢弃（对齐 WPF）。
   bleNow += 50;
+  assert.equal(bleRouter.acceptBleText("9313559558795"), true);
+  assert.equal(bleEvents.length, 1, "扫码枪同码连读只投递一次");
+  // 停顿超过窗口后再扫同款：是真实的第二件，必须放行。
+  bleNow += 650;
   assert.equal(bleRouter.acceptBleText("9313559558795"), true);
   assert.equal(
     bleEvents.length,
     2,
-    "同一来源的连续重复不得去重（连扫两件同款）",
+    "同一来源停顿后再扫同款不得去重（连扫两件同款）",
   );
 
   // 跨来源去重：同一把枪键盘模式与 BLE 模式都开着，300ms 内同码只算一次。
@@ -207,7 +212,7 @@ assert.equal(events.at(-1)?.value, "GOOD", "超长缓冲必须丢弃，不能污
   assert.equal(
     bleEvents.filter((event) => event.value === "DUAL-MODE-1").length,
     2,
-    "超过 300ms 的同码是新的一次扫码",
+    "超过跨来源 300ms 与连读 600ms 窗口的同码是新的一次扫码",
   );
   bleNow += 2_000;
   assert.equal(bleRouter.acceptBleText("CAM-DUP", bleNow), true);
