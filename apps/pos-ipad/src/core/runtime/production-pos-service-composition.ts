@@ -3042,6 +3042,9 @@ export function createProductionPosRuntimeServices(
                 storeName:
                   currentSettings.storeName || session.storeCode,
                 returnPolicy: currentSettings.returnPolicy,
+                // 平板日结单与现金单的 Archive 行改印 8 位短码并新增 Code128 条码（closeId 非 GUID 的历史记录自动保持原样）。
+                // 手持端的同一段组合代码没有传这个开关，出纸内容不变。
+                archiveBarcode: true,
               };
               await printer.connect(currentSettings.peripheralId);
               const result = await printer.print(
