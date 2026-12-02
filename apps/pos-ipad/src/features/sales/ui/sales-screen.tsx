@@ -1225,8 +1225,16 @@ export function SalesScreen({
               onDismiss={() => presenter.dismissError()}
             />
           ) : null}
+          {/* 更新门禁暂时关闭时点「新交易」要有说明，否则收银员看到的是按钮没反应。 */}
+          {state.errorCode === "new-transactions-disabled" ? (
+            <ErrorBanner
+              dismissLabel={t("common.dismiss")}
+              message={t("error.newTransactionsDisabled")}
+              onDismiss={() => presenter.dismissError()}
+            />
+          ) : null}
           <ActionButton
-            disabled={!state.success.clearCartSignalled}
+            // 清车失败时也保持可点：点一下即重试清车，成功后进入下一单（见 presenter.startNewSale）。
             icon="arrow-right-circle"
             label={t("success.newSale")}
             onPress={() => presenter.startNewSale()}

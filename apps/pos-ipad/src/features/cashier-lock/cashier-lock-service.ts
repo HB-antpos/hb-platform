@@ -44,8 +44,14 @@ export class CashierLockService {
 
   private async lockOnce(identity: CashierLockIdentity): Promise<void> {
     this.options.temporaryAuthorizations?.revokeAll();
-    await this.options.authorization.clear();
-    this.options.onLocked();
+    try {
+      await this.options.authorization.clear();
+    } finally {
+      // revokeAll 已让运行时收银员失效；Keychain 清理即使失败，也必须通知界面回登录页，
+      // 否则界面仍显示收银员、每个操作都报 CURRENT_CASHIER_REQUIRED，只能重启 App。
+      // 清理失败的错误仍原样抛给调用方（界面提示锁屏失败）。
+      this.options.onLocked();
+    }
 
     try {
       const event = createLogoutAudit(

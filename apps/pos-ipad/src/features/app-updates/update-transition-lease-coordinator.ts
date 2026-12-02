@@ -2,6 +2,11 @@ export const UPDATE_TRANSITION_IN_PROGRESS =
   "UPDATE_TRANSITION_IN_PROGRESS";
 export const UPDATE_TRANSITION_BARRIER_UNAVAILABLE =
   "UPDATE_TRANSITION_BARRIER_UNAVAILABLE";
+export const UPDATE_TRANSITION_OPERATIONS_BUSY =
+  "UPDATE_TRANSITION_OPERATIONS_BUSY";
+
+/** 等在途业务 operation 清零的上限；超时就放弃本次切换、重新开门，绝不让收银一直被封。 */
+export const DEFAULT_UPDATE_TRANSITION_DRAIN_TIMEOUT_MS = 30_000;
 
 export type UpdateTransitionBarrier = <T>(
   operation: () => Promise<T>,
@@ -25,6 +30,14 @@ export class UpdateTransitionLeaseCoordinator {
   private activeOperations = 0;
   private readonly operationWaiters = new Set<() => void>();
   private readonly listeners = new Set<TransitionListener>();
+  private readonly drainTimeoutMs: number;
+
+  public constructor(
+    options: Readonly<{ drainTimeoutMs?: number }> = {},
+  ) {
+    this.drainTimeoutMs =
+      options.drainTimeoutMs ?? DEFAULT_UPDATE_TRANSITION_DRAIN_TIMEOUT_MS;
+  }
 
   public bindTransitionBarrier(barrier: UpdateTransitionBarrier): void {
     if (this.barrier) {
@@ -134,8 +147,23 @@ export class UpdateTransitionLeaseCoordinator {
 
   private waitForOperations(): Promise<void> {
     if (this.activeOperations === 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.operationWaiters.add(resolve);
+    return new Promise((resolve, reject) => {
+      // 封门期间新交易门禁是关的；在途 operation（同步上传、打印 / 钱箱、目录刷新）若一直不结束，
+      // 收银就会被永久封住。超时即放弃本次切换（尚未进入临界区，无副作用），由 finally 重新开门。
+      const waiter = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.operationWaiters.delete(waiter);
+        reject(
+          codedError(
+            UPDATE_TRANSITION_OPERATIONS_BUSY,
+            "App update transition timed out waiting for in-flight operations.",
+          ),
+        );
+      }, this.drainTimeoutMs);
+      this.operationWaiters.add(waiter);
     });
   }
 

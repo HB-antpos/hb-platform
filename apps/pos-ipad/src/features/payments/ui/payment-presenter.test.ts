@@ -1048,6 +1048,33 @@ test("Linkly UI 仅发送 attemptId 与枚举安全键，完成后走同一 atte
   );
 });
 
+test("Linkly 订单已入账（成功页）后，状态读取返回 recovery-required 也不能把成功页改回恢复页", async () => {
+  const runtime = new FakePaymentRuntime();
+  runtime.recovery = snapshot({
+    status: "completed",
+    remaining: aud(0),
+    provider: "linkly-cloud",
+    attemptId: "attempt-linkly-done",
+    tenders: [
+      { tenderGuid: "tender-card-done", method: "card", amount: aud(1_000), reversible: false },
+    ],
+    allowedActions: actions(),
+  });
+  const linkly = new FakeLinklyOperator();
+  linkly.read = async (input) => ({
+    attemptId: input.attemptId,
+    status: "recovery-required",
+    errorCode: null,
+    allowedKeys: [],
+  });
+  const presenter = createPresenter(runtime, linkly);
+  await presenter.initialize();
+
+  // 订单已完成、购物车已清：成功页（含「新交易」）必须保留，否则收银员被困在付款页。
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().linkly.status, "recovery-required");
+});
+
 test("销毁后异步结果不回流；未知异常只映射稳定失败码且不泄露 message", async () => {
   const recovery = deferred<PaymentCheckoutPublicSnapshot | null>();
   const runtime = new FakePaymentRuntime();

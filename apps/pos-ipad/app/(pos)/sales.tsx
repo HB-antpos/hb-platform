@@ -481,6 +481,8 @@ export default function SalesRoute() {
           setBinding({ services, cashier, presenter: createdPresenter });
         }
       } catch (error: unknown) {
+        // 收银员会话已失效时回登录页；进重试页只会一直失败。
+        if (handleCurrentCashierRequired(error)) return;
         failBootstrap("presenter", error);
       }
     };
@@ -490,7 +492,11 @@ export default function SalesRoute() {
     void (async () => {
       if (services.payments.status === "available") {
         try {
-          if (await services.payments.hasRecoveryRequired()) {
+          if (
+            await withinStartupCheckLimit(
+              services.payments.hasRecoveryRequired(),
+            )
+          ) {
             if (!cancelled) replace("/payment" as Href);
             return;
           }
@@ -505,7 +511,9 @@ export default function SalesRoute() {
           resolveInstallmentsRuntimeFactory(services);
         if (
           installmentFactory &&
-          await installmentFactory.hasRecoveryRequired()
+          await withinStartupCheckLimit(
+            installmentFactory.hasRecoveryRequired(),
+          )
         ) {
           if (!cancelled) replace("/payment" as Href);
           return;
@@ -754,6 +762,31 @@ function SalesBootstrapFailureScreen({
       </View>
     </SafeAreaView>
   );
+}
+
+/** 启动恢复检查的上限；分期检查含网络确认，超时就进入可重试的失败页，不能一直停在加载页。 */
+const STARTUP_RECOVERY_CHECK_TIMEOUT_MS = 30_000;
+
+function withinStartupCheckLimit<T>(check: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        Object.assign(new Error("Sales startup recovery check timed out."), {
+          code: "SALES_STARTUP_RECOVERY_CHECK_TIMEOUT",
+        }),
+      );
+    }, STARTUP_RECOVERY_CHECK_TIMEOUT_MS);
+    check.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function bootstrapFailureCode(stage: SalesBootstrapFailureStage): string {

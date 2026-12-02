@@ -11,6 +11,7 @@ import type {
 import {
   POS_IPAD_OTA_NONE_POLICY,
   normalizePosIpadOtaUpdatePolicy,
+  otaPolicyUpdateId,
   type PosIpadOtaUpdatePolicy,
   type PosIpadOtaUpdatePolicyStorePort,
 } from "@/core/contracts/ota-app-updates";
@@ -182,9 +183,20 @@ export class OtaUpdateCoordinator {
   private async readCachedPolicy(): Promise<PosIpadOtaUpdatePolicy | null> {
     try {
       const cached = await this.options.policyStore.get();
-      return cached === null
-        ? null
-        : normalizePosIpadOtaUpdatePolicy(cached);
+      if (cached === null) return null;
+      const normalized = normalizePosIpadOtaUpdatePolicy(cached);
+      // 缓存是在旧版本时存下的「更新到 X」；本机现在跑的就是 X 时，离线冷启动不能再按它关新交易门禁
+      // （否则强制更新的缓存会让整台机离线期间一直不能开新单）。联网后以远端策略为准。
+      const target = otaPolicyUpdateId(normalized);
+      const current = this.options.metadata.currentUpdateId;
+      if (
+        target !== null &&
+        typeof current === "string" &&
+        target.toLowerCase() === current.toLowerCase()
+      ) {
+        return POS_IPAD_OTA_NONE_POLICY;
+      }
+      return normalized;
     } catch {
       return null;
     }

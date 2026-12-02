@@ -737,6 +737,9 @@ export function createProductionPosRuntimeServices(
       void input.cashierSessionSecurity
         .clearAuthorization()
         .catch(() => undefined);
+      // 应急授权到期同样要让界面回登录页：否则界面仍显示收银员，每个操作都报
+      // CURRENT_CASHIER_REQUIRED，收银员连锁屏都点不动，只能重启 App。
+      input.cashierLock?.onLocked();
     },
   );
   let customerDisplayAdvertisementPlayback:

@@ -58,6 +58,8 @@ export type AppUpdateBackgroundDownload =
   | Readonly<{ state: "downloading"; key: string; percent: number | null }>
   | Readonly<{ state: "failed"; key: string }>;
 
+const DEFAULT_RELOAD_WATCHDOG_MS = 30_000;
+
 const IDLE_BACKGROUND_DOWNLOAD: AppUpdateBackgroundDownload = Object.freeze({
   state: "idle",
 });
@@ -121,6 +123,11 @@ export type AppUpdateOrchestratorOptions = Readonly<{
     isAvailable(): boolean;
     reload(): Promise<void>;
   }>;
+  /**
+   * reload 之后（或 reload 一直不返回）超过这个时长进程仍未被替换，就判定重启失败、释放租约重新开门。
+   * 默认 30 秒；只为测试可调。
+   */
+  reloadWatchdogMs?: number;
   /**
    * 安卓平板专用：发现 OTA 就在后台自动下载。下载不进更新租约、不封新交易、也不要求当前无交易，
    * 只有「立即重启」才在租约里核验交易安全。下载完成后即使不重启，下次冷启动也会生效。
@@ -437,8 +444,27 @@ export class AppUpdateOrchestrator {
           reason: safety.reason,
         });
       }
-      await restart.reload();
-      return new Promise<never>(() => undefined);
+      // reload 成功时进程会被替换，下面的看门狗永远等不到；期间租约保持封门，旧 JS 不会再开新单。
+      // 但若 reload 一直不返回、或返回后进程没被替换，不能让新交易门禁永久关闭：
+      // 超时就抛错，由 runTransition 的 finally 释放租约，界面提示「重启失败、请手动重开」。
+      const watchdogMs =
+        this.options.reloadWatchdogMs ?? DEFAULT_RELOAD_WATCHDOG_MS;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, watchdogMs);
+        // Node 测试里别让看门狗拖住进程退出；RN 的定时器没有 unref。
+        (timer as { unref?: () => void }).unref?.();
+        restart.reload().then(
+          () => undefined,
+          (error: unknown) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
+      throw Object.assign(
+        new Error("App did not reload after the restart request."),
+        { code: "APP_UPDATE_RELOAD_TIMEOUT" },
+      );
     });
   }
 

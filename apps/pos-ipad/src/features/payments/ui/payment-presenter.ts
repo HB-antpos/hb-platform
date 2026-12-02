@@ -1110,7 +1110,9 @@ export class PaymentPresenter {
         allowedKeys: Object.freeze([...result.allowedKeys]),
         interaction: copyLinklyInteraction(result.interaction),
       }),
-      ...(result.status === "recovery-required"
+      // 订单已入账（成功页）是终态：Linkly 事后状态读取再报 recovery-required 也不能把页面改回恢复页，
+      // 否则「新交易」消失、收银员被困在付款页。Linkly 字段照常更新供诊断。
+      ...(result.status === "recovery-required" && this.state.phase !== "success"
         ? { phase: "recovery-required" as const }
         : {}),
     });
