@@ -73,8 +73,16 @@ export function normalizeRemoteAssistClientConfig(value: unknown): RemoteAssistC
 export const REMOTE_ASSIST_REGISTER_PATH = "/api/remote-maintenance/android-register";
 export const REMOTE_ASSIST_HEARTBEAT_PATH = "/api/remote-maintenance/android-heartbeat";
 
+/**
+ * 「一键设置」所需的登记服务协议版本：hb7 起为 2，新增 START_SERVICE 与一键设置页（电池优化 / 悬浮窗）。
+ * hb5 的协议为 1，没有这两个入口，需要先更新远程协助。
+ */
+export const REMOTE_ASSIST_SETUP_MIN_PROTOCOL = 2;
+
 /** 公司版 RustDesk 登记服务（hb5 起）回报的本机状态；不含密码。 */
 export type RemoteAssistClientState = Readonly<{
+  /** 登记服务协议版本；读不到（旧原生包没带）时为 0。 */
+  protocol: number;
   /** RustDesk 界面打开过一次后才有配置目录，之前读不到 ID、也写不了密码。 */
   configReady: boolean;
   id: string | null;
@@ -98,6 +106,7 @@ export function normalizeRemoteAssistClientState(value: unknown): RemoteAssistCl
   const id = typeof root.id === "string" && /^[A-Za-z0-9]{1,120}$/u.test(root.id) ? root.id : null;
   if (configReady && id === null) throw new TypeError("Remote assist client id is invalid.");
   return Object.freeze({
+    protocol: typeof root.protocol === "number" && Number.isSafeInteger(root.protocol) && root.protocol > 0 ? root.protocol : 0,
     configReady,
     id,
     versionCode: typeof root.versionCode === "number" && Number.isSafeInteger(root.versionCode) ? root.versionCode : 0,

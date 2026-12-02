@@ -1,15 +1,21 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Text, View } from "react-native";
 
 import { settingsText, type SettingsCopyKey, type SettingsLocale } from "./settings-copy";
 
-import { displayServerHost } from "@/features/remote-assist/remote-assist-contract";
+import { displayServerHost, type RemoteAssistClientConfig } from "@/features/remote-assist/remote-assist-contract";
 import type { RemoteAssistReadiness } from "@/features/remote-assist/remote-assist-registrar";
 import type {
   RemoteAssistService,
   RemoteAssistView,
 } from "@/features/remote-assist/remote-assist-service";
+import {
+  planRemoteAssistSetup,
+  RemoteAssistSetupWizard,
+  type RemoteAssistSetupSnapshot,
+  type RemoteAssistWizardOutcome,
+} from "@/features/remote-assist/remote-assist-setup";
 import { PosButton } from "@/ui/controls/pos-button";
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { createPosStyles, posColors, posRadius, usePosThemeVersion } from "@/ui/theme";
@@ -56,70 +62,154 @@ export function RemoteAssistCard({
   const [feedback, setFeedback] = useState<Feedback>(null);
   const mounted = useRef(true);
 
-  const refresh = useCallback(async () => {
+  // 最近一次读到的状态；一键设置的各步（含安装）从这里取最新配置，不依赖渲染时的闭包。
+  const snapshotRef = useRef<RemoteAssistSetupSnapshot>({ view: null, readiness: null });
+
+  /** 读取并刷新界面，同时把最新状态返回给调用方（一键设置据此判断上一步办成没有）。 */
+  const refresh = useCallback(async (): Promise<RemoteAssistSetupSnapshot | null> => {
+    let loaded: RemoteAssistView;
     try {
-      const next = await service.load();
-      if (!mounted.current) return;
-      setView(next);
+      loaded = await service.load();
+      if (!mounted.current) return null;
+      setView(loaded);
       // 已是最新版就清掉缓存里的安装包，省几十 MB 空间。
-      if (next.kind === "loaded" && next.action === "open" && next.server.status === "ready") {
+      if (loaded.kind === "loaded" && loaded.action === "open" && loaded.server.status === "ready") {
         void service.cleanupDownloadedPackage();
       }
-      if (next.kind !== "loaded" || !next.installed.installed) {
+      if (loaded.kind !== "loaded" || !loaded.installed.installed) {
         setReadiness(null);
-        return;
+        snapshotRef.current = { view: loaded, readiness: null };
+        return snapshotRef.current;
       }
     } catch {
-      if (mounted.current) setView({ kind: "loaded", ...unreachableFallback() });
-      return;
+      if (!mounted.current) return null;
+      const fallback: RemoteAssistView = { kind: "loaded", ...unreachableFallback() };
+      setView(fallback);
+      snapshotRef.current = { view: fallback, readiness: null };
+      return snapshotRef.current;
     }
     // 打开卡片或从 RustDesk / 系统设置回来时立即登记并刷新清单，不用等下一个心跳周期。
     try {
       const next = await service.sync();
-      if (mounted.current) setReadiness(next);
+      if (!mounted.current) return null;
+      setReadiness(next);
+      snapshotRef.current = { view: loaded, readiness: next };
     } catch {
-      if (mounted.current) setReadiness(null);
+      if (!mounted.current) return null;
+      setReadiness(null);
+      snapshotRef.current = { view: loaded, readiness: null };
     }
+    return snapshotRef.current;
   }, [service]);
+
+  /** 下载并交给系统安装器；手动点「下载并安装」与一键设置的安装步共用，进度与结果都显示在卡片底部。 */
+  const installWith = useCallback(
+    async (config: RemoteAssistClientConfig): Promise<"installer-opened" | "permission-settings-opened" | null> => {
+      setBusy(true);
+      setFeedback({ kind: "downloading", percent: 0 });
+      try {
+        const outcome = await service.install(config, ({ bytesWritten, totalBytes }) => {
+          if (!mounted.current || totalBytes <= 0) return;
+          setFeedback({ kind: "downloading", percent: Math.floor((bytesWritten / totalBytes) * 100) });
+        });
+        // 安装会在本机开放远程控制：卸载页面后也要留痕，所以在 mounted 判断之前记。
+        // 只打开「允许安装应用」授权页时还没有安装任何东西，不记。
+        if (outcome === "installer-opened") {
+          reportInstallAudit(onInstallAudit, { outcome: "Succeeded", result: "installer-opened" });
+        }
+        if (!mounted.current) return null;
+        setFeedback({
+          kind: "message",
+          key: outcome === "installer-opened" ? "remoteAssist.installerOpened" : "remoteAssist.permissionOpened",
+          tone: "info",
+        });
+        return outcome;
+      } catch (error) {
+        reportInstallAudit(onInstallAudit, { outcome: "Failed", result: "failed", error });
+        if (mounted.current) setFeedback(errorFeedback(error));
+        return null;
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+    },
+    [onInstallAudit, service],
+  );
+
+  // 一键设置：按真实状态算下一步并执行；店员从系统页面回来（AppState 变 active → refresh）后自动续上。
+  const wizard = useMemo(
+    () =>
+      new RemoteAssistSetupWizard({
+        execute: async (step) => {
+          if (step === "install") {
+            const current = snapshotRef.current.view;
+            if (current?.kind !== "loaded" || current.server.status !== "ready") return;
+            const outcome = await installWith(current.server.config);
+            // 刚打开了「安装未知应用」授权页：店员打开开关回来后，还是这一步，要再执行一次而不是判为没办成。
+            return outcome === "permission-settings-opened" ? "run-again" : undefined;
+          }
+          await service.runSetupStep(step);
+          if (mounted.current) {
+            setFeedback({ kind: "message", key: `remoteAssist.wizard.guide.${step}`, tone: "info" });
+          }
+          return undefined;
+        },
+        reload: async () => (await refresh()) ?? snapshotRef.current,
+        wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+      }),
+    [installWith, refresh, service],
+  );
+  const resuming = useRef(false);
+
+  const showWizardOutcome = (outcome: RemoteAssistWizardOutcome) => {
+    if (!mounted.current) return;
+    if (outcome.kind === "done") setFeedback({ kind: "message", key: "remoteAssist.wizard.done", tone: "info" });
+    if (outcome.kind === "stalled") setFeedback({ kind: "message", key: "remoteAssist.wizard.stalled", tone: "info" });
+  };
+
+  const resumeWizard = useCallback(
+    async (snapshot: RemoteAssistSetupSnapshot) => {
+      // 回到前台、打开卡片等几个入口可能紧挨着触发，同一时刻只续一轮，免得重复执行同一步。
+      if (!wizard.active || resuming.current) return;
+      resuming.current = true;
+      try {
+        showWizardOutcome(await wizard.resume(snapshot));
+      } catch (error) {
+        if (mounted.current) setFeedback(errorFeedback(error));
+      } finally {
+        resuming.current = false;
+      }
+    },
+    [wizard],
+  );
+
+  const refreshAndResume = useCallback(async () => {
+    const snapshot = await refresh();
+    if (snapshot) await resumeWizard(snapshot);
+  }, [refresh, resumeWizard]);
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    void refreshAndResume();
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") void refresh();
+      if (state === "active") void refreshAndResume();
     });
     return () => {
       mounted.current = false;
       subscription.remove();
     };
-  }, [refresh]);
+  }, [refreshAndResume]);
 
   const install = async () => {
     if (view?.kind !== "loaded" || view.server.status !== "ready") return;
-    const config = view.server.config;
+    await installWith(view.server.config);
+  };
+
+  const startWizard = async () => {
     setBusy(true);
-    setFeedback({ kind: "downloading", percent: 0 });
+    setFeedback(null);
     try {
-      const outcome = await service.install(config, ({ bytesWritten, totalBytes }) => {
-        if (!mounted.current || totalBytes <= 0) return;
-        setFeedback({ kind: "downloading", percent: Math.floor((bytesWritten / totalBytes) * 100) });
-      });
-      // 安装会在本机开放远程控制：卸载页面后也要留痕，所以在 mounted 判断之前记。
-      // 只打开「允许安装应用」授权页时还没有安装任何东西，不记。
-      if (outcome === "installer-opened") {
-        reportInstallAudit(onInstallAudit, {
-          outcome: "Succeeded",
-          result: "installer-opened",
-        });
-      }
-      if (!mounted.current) return;
-      setFeedback({
-        kind: "message",
-        key: outcome === "installer-opened" ? "remoteAssist.installerOpened" : "remoteAssist.permissionOpened",
-        tone: "info",
-      });
+      showWizardOutcome(await wizard.start(snapshotRef.current));
     } catch (error) {
-      reportInstallAudit(onInstallAudit, { outcome: "Failed", result: "failed", error });
       if (mounted.current) setFeedback(errorFeedback(error));
     } finally {
       if (mounted.current) setBusy(false);
@@ -138,6 +228,7 @@ export function RemoteAssistCard({
     }
   };
 
+  const plan = useMemo(() => planRemoteAssistSetup({ view, readiness }), [view, readiness]);
   const status = describeStatus(view, t);
   const server = view?.kind === "loaded" && view.server.status === "ready"
     ? displayServerHost(view.server.config.idServer)
@@ -162,7 +253,24 @@ export function RemoteAssistCard({
       </View>
       {renderNotice(view, t)}
       {readiness ? renderChecklist(readiness, t) : null}
-      <View style={styles.actionRow}>{renderActions(view, busy, t, install, open, refresh)}</View>
+      {plan.kind === "step" ? (
+        <View style={styles.wizard} testID="settings-remote-assist-wizard">
+          <Text style={styles.wizardNext} testID="settings-remote-assist-wizard-next">
+            {t("remoteAssist.wizard.next", { action: t(`remoteAssist.wizard.action.${plan.step}`) })}
+          </Text>
+          <PosButton
+            disabled={busy}
+            icon="auto-fix"
+            label={t("remoteAssist.wizard.start")}
+            loading={busy}
+            onPress={() => void startWizard()}
+            size="medium"
+            testID="settings-remote-assist-wizard-start"
+            tone="primary"
+          />
+        </View>
+      ) : null}
+      <View style={styles.actionRow}>{renderActions(view, busy, t, install, open, refreshAndResume)}</View>
       {feedback ? (
         <Text
           style={[styles.feedback, feedback.kind === "message" && feedback.tone === "danger" ? styles.feedbackDanger : null]}
@@ -344,6 +452,13 @@ function errorFeedback(error: unknown): Feedback {
   if (code === "REMOTE_ASSIST_INSTALLED_SIGNER_CONFLICT") {
     return { kind: "message", key: "remoteAssist.conflictHint", tone: "danger" };
   }
+  // 一键设置：HB POS 安装包太旧（没有对应原生函数）/ 已装的 RustDesk 太旧（没有一键设置页）。
+  if (code === "REMOTE_ASSIST_NATIVE_OUTDATED") {
+    return { kind: "message", key: "remoteAssist.nativeMissing", tone: "danger" };
+  }
+  if (code === "REMOTE_ASSIST_SETUP_UNAVAILABLE") {
+    return { kind: "message", key: "remoteAssist.error.clientOutdated", tone: "danger" };
+  }
   return { kind: "message", key: "remoteAssist.error.generic", tone: "danger", values: { code } };
 }
 
@@ -372,6 +487,8 @@ const styles = createPosStyles((colors) => ({
   },
   noticeText: { color: colors.ink, fontSize: 13, fontWeight: "600", lineHeight: 19 },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  wizard: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  wizardNext: { color: colors.ink, flex: 1, fontSize: 13, fontWeight: "800", minWidth: 0 },
   checklist: { gap: 6 },
   checkRow: { alignItems: "center", flexDirection: "row", gap: 8 },
   checkLabel: { color: colors.ink, flex: 1, fontSize: 13, fontWeight: "700", minWidth: 0 },

@@ -23,7 +23,16 @@ internal const val MAX_CLIENT_APK_SIZE_BYTES = 200L * 1024 * 1024
 internal const val PROVISIONING_SERVICE_CLASS = "com.carriez.flutter_hbb.HbProvisioningService"
 internal const val PROVISIONING_MSG_STATUS = 1
 internal const val PROVISIONING_MSG_PROVISION = 2
+
+/** 协议 2（hb7 起）：启动远程服务并弹录屏授权，一键设置的最后一步。 */
+internal const val PROVISIONING_MSG_START_SERVICE = 3
 internal const val PROVISIONING_TIMEOUT_MS = 10_000L
+
+/**
+ * 公司版 RustDesk（hb7 起）的一键设置页，与 fork 的 HbSetupActivity 一致：依次弹电池优化对话框与悬浮窗设置页。
+ * 只允许这一个固定类名，JS 不能指定要启动哪个页面。
+ */
+internal const val SETUP_ACTIVITY_CLASS = "com.carriez.flutter_hbb.HbSetupActivity"
 
 private const val MAX_SAFE_JAVASCRIPT_INTEGER = 9_007_199_254_740_991.0
 private val SHA256_HEX = Regex("^[A-Fa-f0-9]{64}$")
