@@ -31,6 +31,28 @@ jest.mock("react-i18next", () => ({
   }),
 }));
 
+test("原单已找到但没有可退商品时显示明确提示，而不是「请查询原单」", async () => {
+  const presenter = createScreenPresenter(new ScreenExecution(), {
+    receiptContext: { ...screenReceiptContext(), lines: [] },
+  });
+  const screen = await render(
+    <ReturnScreen locale="en" presenter={presenter} />,
+  );
+  // 查询前仍是普通空状态，不能误报「无可退商品」。
+  expect(screen.queryByTestId("return-none-returnable")).toBeNull();
+
+  await fireEvent.changeText(
+    screen.getByTestId("return-order-query"),
+    "HB-1001",
+  );
+  await fireEvent.press(screen.getByTestId("return-order-search"));
+  await waitFor(() =>
+    expect(screen.getByTestId("return-none-returnable")).toBeTruthy(),
+  );
+  expect(screen.getByTestId("return-order-summary")).toBeTruthy();
+  expect(screen.getByText(/no returnable items/i)).toBeTruthy();
+});
+
 test("小票退货覆盖查询、数量、容量选择、Unknown 恢复和成功页", async () => {
   expect(RETURN_MIN_TOUCH_TARGET).toBe(44);
   const execution = new ScreenExecution();
