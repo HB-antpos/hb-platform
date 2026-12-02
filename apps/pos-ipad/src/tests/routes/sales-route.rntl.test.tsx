@@ -58,6 +58,8 @@ const mockRouterReplace = jest.fn();
 const mockHasRecoveryRequired = jest.fn<() => Promise<boolean>>();
 const mockInstallmentHasRecoveryRequired =
   jest.fn<() => Promise<boolean>>();
+/** 退货恢复探针：销售页启动检查绝不能咨询它（未结退货不得把人送回付款页或让销售页失败）。 */
+const mockReturnHasRecoveryRequired = jest.fn<() => Promise<boolean>>();
 const mockRandomUUID = jest.fn();
 const mockAddLookupCode = jest.fn<() => Promise<boolean>>();
 const mockAddScannedLookupCode =
@@ -253,6 +255,7 @@ beforeEach(() => {
   });
   mockHasRecoveryRequired.mockResolvedValue(false);
   mockInstallmentHasRecoveryRequired.mockResolvedValue(false);
+  mockReturnHasRecoveryRequired.mockResolvedValue(false);
   mockAddLookupCode.mockResolvedValue(true);
   mockAddScannedLookupCode.mockResolvedValue(true);
   mockPrepareOnlineCheckout.mockResolvedValue({
@@ -1232,6 +1235,21 @@ test("销售页强制升级入口只触发 orchestrator，不在 route 内旁路
   expect(mockPerformSelectedUpdate).toHaveBeenCalledTimes(1);
 });
 
+// 新硬要求：「退货等任何未处理订单都不能影响继续下一个收银」。销售页启动检查只看付款与分期恢复，
+// 不含退货：本机有未结退货（任何收银员留下的）时，销售页照常打开，不重定向到 /payment，也不进入失败页。
+test("存在未结退货时销售页照常打开：不重定向到 /payment，不进入失败页，启动检查不咨询退货探针", async () => {
+  mockReturnHasRecoveryRequired.mockResolvedValue(true);
+  const screen = await render(<SalesRoute />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockCreatePresenter).toHaveBeenCalledTimes(1);
+  expect(mockRouterReplace).not.toHaveBeenCalledWith("/payment");
+  expect(mockReturnHasRecoveryRequired).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("bootstrap")).toBeNull();
+});
+
 test("普通支付稳定后检测到分期恢复时转到统一支付页", async () => {
   mockInstallmentHasRecoveryRequired.mockResolvedValue(true);
   const screen = await render(<SalesRoute />);
@@ -1264,6 +1282,11 @@ function readyRuntime() {
         },
       },
       sales: { createPresenter: mockCreatePresenter },
+      returns: {
+        status: "available",
+        createPresenter: jest.fn(),
+        hasRecoveryRequired: mockReturnHasRecoveryRequired,
+      },
       payments: {
         status: "available",
         createPresenter: jest.fn(),

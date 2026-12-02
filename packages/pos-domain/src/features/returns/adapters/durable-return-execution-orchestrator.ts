@@ -239,11 +239,16 @@ export type DurableReturnRecoveryAction = Readonly<{
   totalRefundCents: number;
   status: Extract<DurableReturnActionStatus, "processing" | "unknown">;
   lines: readonly DurableReturnRecoveryLine[];
+  /**
+   * 发起这笔退货的原收银员（仅展示用）。按「店 + 设备」跨收银员恢复的端会带上它，
+   * 页面据此提示「此退款由 X 发起」；按收银员过滤的端可以不提供。
+   */
+  initiator?: Readonly<{ cashierId: string; cashierName: string }> | undefined;
 }>;
 
 export interface ReturnRecoveryListPort {
   /**
-   * 实现按 store + device + cashier 查询 processing/unknown。
+   * 实现按 store + device（+ cashier，视端而定）查询 processing/unknown。
    * 同一终端同时存在多条时必须失败关闭，不得猜测要恢复哪一条。
    */
   listRecoverable(
@@ -389,6 +394,19 @@ export type DurableReturnExecutionOptions = Readonly<{
   ): string;
   nowIso(): string;
   /**
+   * 默认 false（手持端行为不变）：recover / resolveUnknown 要求当前收银员就是发起人。
+   * 为 true 时只要求同一店 + 设备，换班后的另一位收银员也能接手恢复 / 结案；
+   * 退货单仍记在 action 冻结的原收银员名下（落单、审计都取 action.identity）。
+   * 恢复本身仍由上层按 Returns.Confirm 权限把关。
+   */
+  allowCrossCashierRecovery?: boolean | undefined;
+  /**
+   * 默认 false（手持端行为不变）：为 true 时，新退货在 ledger.prepareOrLoad 因「本机已有未完成退货」
+   * 触发唯一约束而失败，会映射成 RETURN_TERMINAL_RECOVERY_BLOCKED。此时没有任何东西写入、没有动钱，
+   * 工作流可安全回到草稿，而不是把它冻结成一笔根本不存在的「假未知」。
+   */
+  classifyTerminalRecoveryBlocked?: boolean | undefined;
+  /**
    * 外部退款终态已耐久化后的可选确认闸门。false 表示确认仍 pending：
    * 不能继续下一笔外部退款，必须把 action 留给恢复流程先重试原确认。
    */
@@ -443,7 +461,11 @@ export class DurableReturnExecutionOrchestrator
     const action = await this.requireAction(command.actionId);
     const identity = await this.options.trustedIdentity.getTrustedIdentity();
     validateIdentity(identity);
-    assertSameRecoveryScope(action.identity, identity);
+    assertSameRecoveryScope(
+      action.identity,
+      identity,
+      this.options.allowCrossCashierRecovery === true,
+    );
     if (action.status === "completed") return completedOutcome(action);
     if (action.status === "declined") return { status: "declined" };
 
@@ -494,7 +516,20 @@ export class DurableReturnExecutionOrchestrator
       requiredOpaque(requestFingerprint),
       lines,
     );
-    const action = await this.options.ledger.prepareOrLoad(draft);
+    let action: DurableReturnAction;
+    try {
+      action = await this.options.ledger.prepareOrLoad(draft);
+    } catch (error) {
+      // prepareOrLoad 是单个独占事务，抛错即什么都没写入、也没动钱；撞「每台机器同时只允许一笔未结退货」
+      // 的唯一索引时给出明确错误，让工作流回到草稿，别被当成越过支付边界而冻结成假「未知」。
+      if (
+        this.options.classifyTerminalRecoveryBlocked === true &&
+        isTerminalBlockingUniqueViolation(error)
+      ) {
+        throw new ReturnFeatureError("RETURN_TERMINAL_RECOVERY_BLOCKED");
+      }
+      throw error;
+    }
     this.assertBoundAction(action, draft);
 
     if (action.status === "completed") return completedOutcome(action);
@@ -519,7 +554,11 @@ export class DurableReturnExecutionOrchestrator
     const action = await this.requireAction(input.actionId);
     const identity = await this.options.trustedIdentity.getTrustedIdentity();
     validateIdentity(identity);
-    assertSameRecoveryScope(action.identity, identity);
+    assertSameRecoveryScope(
+      action.identity,
+      identity,
+      this.options.allowCrossCashierRecovery === true,
+    );
     if (
       input.recoveryKey !== null &&
       input.recoveryKey !== action.actionRecoveryToken
@@ -1280,14 +1319,25 @@ function assertSameIdentity(
 function assertSameRecoveryScope(
   expected: TrustedReturnIdentity,
   actual: TrustedReturnIdentity,
+  allowCrossCashier: boolean,
 ): void {
   if (
     expected.storeCode !== actual.storeCode ||
     expected.deviceCode !== actual.deviceCode ||
-    expected.cashierId !== actual.cashierId
+    // 跨收银员恢复开启时只校验店 + 设备；默认仍要求同一收银员。
+    (!allowCrossCashier && expected.cashierId !== actual.cashierId)
   ) {
     throw new ReturnFeatureError("RETURN_SESSION_EXPIRED");
   }
+}
+
+/** SQLite 的 UNIQUE 约束错误消息形如「UNIQUE constraint failed: return_actions.store_code, ...」。 */
+function isTerminalBlockingUniqueViolation(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return (
+    message.includes("UNIQUE constraint failed") &&
+    message.includes("return_actions.device_code")
+  );
 }
 
 function isOfflineCashAllocation(

@@ -3623,6 +3623,43 @@ test("现金续付就绪态不受影响：仍是现金确认文案，不出现�
   await screen.unmount();
 });
 
+test("现金续付就绪态：换班接手别人准备的续付时提示「此续付由 X 发起」，本人操作不显示", async () => {
+  const state = (preparedInitiatorName?: string) => ({
+    phase: "cash-collection-ready" as const,
+    selectedMethod: "cash" as const,
+    tenders: [{
+      tenderGuid: "prepared-cash",
+      method: "cash" as const,
+      amount: aud(1_000),
+      reversible: false as const,
+      provider: null,
+    }],
+    allowedActions: actions({ cancel: true }),
+    checkout: {
+      flow: "installment-repayment" as const,
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 1_000, appliedCents: 1_000, changeCents: 0 },
+      canConfirm: true,
+      fullInstallmentConfirmationRequired: false,
+      cashRepaymentStatus: "ready" as const,
+      ...(preparedInitiatorName ? { preparedInitiatorName } : {}),
+    },
+  });
+  const taken = await render(
+    <PaymentScreen locale="en" presenter={createUiPresenter(state("Cashier One")).presenter} showStatusStrip={false} />,
+  );
+  expect(taken.getByTestId("payment-prepared-initiator-hint")).toBeTruthy();
+  expect(taken.getByText(/started by Cashier One/)).toBeTruthy();
+  await taken.unmount();
+
+  const own = await render(
+    <PaymentScreen locale="en" presenter={createUiPresenter(state()).presenter} showStatusStrip={false} />,
+  );
+  expect(own.queryByTestId("payment-prepared-initiator-hint")).toBeNull();
+  await own.unmount();
+});
+
 test("付款页不显示左侧栏，防止收款中途跳走", async () => {
   const { presenter } = createUiPresenter();
   const screen = await render(
@@ -4433,18 +4470,6 @@ test.each(["zh", "en"] as const)("Linkly 双 OK/Cancel 旗标仅显示一个合�
   expect(spies.sendLinklyKey).toHaveBeenCalledWith("ok");
 });
 
-
-test("新收款被活动退货拦截后，显示原退货恢复提示并允许返回", async () => {
-  const onBack = jest.fn();
-  const { presenter } = createUiPresenter({
-    phase: "submitting", busy: false, orderGuid: null, attemptId: null,
-    runtimeErrorCode: "RETURN_RECOVERY_REQUIRED",
-  });
-  const screen = await render(<PaymentScreen locale="zh" onBack={onBack} presenter={presenter} showStatusStrip={false} />);
-  expect(within(screen.getByTestId("payment-runtime-error")).getByText("请返回退货页面恢复原退货，再开始新的收款。")).toBeTruthy();
-  await fireEvent.press(screen.getByTestId("payment-back"));
-  expect(onBack).toHaveBeenCalledTimes(1);
-});
 
 test("Lay-by 订单总额不足 $50 时弹窗说明起订金额与当前金额，可改用普通付款或继续（对齐 WPF #891）", async () => {
   const onToggle = jest.fn();

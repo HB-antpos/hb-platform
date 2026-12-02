@@ -45,6 +45,7 @@ import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
+import { toTakeoverLogDraft } from "../logging/takeover-log";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
 import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
 import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
@@ -1165,6 +1166,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       // 退货卡在「结果未知」（恢复 / 主管结案也失败）时，把被吞掉的原始异常写进中心日志。
       reportReturnDiagnostic(event) {
         applicationLog?.record(toReturnDiagnosticLogDraft(event));
+      },
+      // 换班后另一位收银员接手未结退货 / 分期续付时，记一条谁接手了谁的哪一笔（不含金额与凭据）。
+      reportTakeover(event) {
+        applicationLog?.record(toTakeoverLogDraft(event));
       },
       clock: {
         now,

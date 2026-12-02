@@ -12,6 +12,10 @@ import {
   type LineSyncProvenance,
 } from "@hb/pos-domain/core/contracts/line-sync-provenance";
 import type { PosDatabase } from "@/core/db/pos-database";
+import {
+  reportTakeover,
+  type TakeoverReporter,
+} from "@/core/logging/takeover-log";
 import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
@@ -142,6 +146,10 @@ export type ProductionReturnRuntimeDependencies = Readonly<{
    * 不影响退货流程。
    */
   reportDiagnostic?: ReturnDiagnosticReporter | undefined;
+  /**
+   * 另一位收银员接手恢复 / 结案时写一条中心日志（return.takeover）；缺省时静默，不影响流程。
+   */
+  reportTakeover?: TakeoverReporter | undefined;
   sha256Hex(material: string): Promise<string>;
   createId(): string;
   nowIso(): string;
@@ -393,19 +401,29 @@ function createPresenterForLease(
     supervisorResolution: input.supervisorResolution
       ? observeReturnPort("supervisorResolution", input.supervisorResolution, report)
       : undefined,
+    // iPad / 安卓平板：每台机器同时只允许一笔未结退货、不分收银员，所以换班后的另一位收银员
+    // 也能接手恢复 / 结案（仍须 Returns.Confirm 权限）；退货单继续记在 action 冻结的原收银员名下。
+    allowCrossCashierRecovery: true,
+    // 新退货撞「本机已有未结退货」的唯一索引时明确提示并回到草稿，不再冻结成账本里不存在的假「未知」。
+    classifyTerminalRecoveryBlocked: true,
   });
-  const execution = observeReturnPort(
-    "execution",
-    new MaterializingReturnExecution({
-      delegate: orchestrator,
-      identity,
-      collector,
-      fulfilment: input.fulfilment,
-      supervisorAcknowledgements: input.supervisorAcknowledgements,
-    }),
-    report,
-    { watchOutcome: true },
-  );
+  const execution = new TakeoverReportingReturnExecution({
+    delegate: observeReturnPort(
+      "execution",
+      new MaterializingReturnExecution({
+        delegate: orchestrator,
+        identity,
+        collector,
+        fulfilment: input.fulfilment,
+        supervisorAcknowledgements: input.supervisorAcknowledgements,
+      }),
+      report,
+      { watchOutcome: true },
+    ),
+    identity,
+    initiator: context.recovery?.initiator ?? null,
+    reporter: input.reportTakeover,
+  });
   const leaseToken = runtimeId(input);
   const workflow = new AuthorizedReturnWorkflow(
     {
@@ -441,6 +459,8 @@ function createPresenterForLease(
       },
       execution,
       createActionId: () => runtimeId(input),
+      // 持 Returns.Confirm 的当前收银员可直接结案，不再要求第二个人（见 authorizeUnknownResolution）。
+      allowSelfResolution: true,
     },
     {
       authorization: input.authorization,
@@ -450,7 +470,9 @@ function createPresenterForLease(
     },
   );
   if (context.recovery) {
-    workflow.hydrateRecovery(toRecoveryHydration(context.recovery));
+    workflow.hydrateRecovery(
+      toRecoveryHydration(context.recovery, lease.get().cashierId),
+    );
   }
   return new ReturnPresenter(
     workflow,
@@ -665,8 +687,11 @@ type UnknownResolutionAuthorizationContext = NoReceiptAuthorizationContext &
   Readonly<{ requestingActor(): Promise<AuditActorSnapshot> }>;
 
 /**
- * 退款结果未知的主管结案必须强制另一名主管（当前收银员即使拥有 Returns.Confirm 也不能
- * 自己结案）；授权通过时在回调内冻结真实主管身份，主管凭据不进入 workflow 与页面。
+ * 退款结果未知的结案授权（iPad / 安卓平板）：当前收银员持有 Returns.Confirm 就直接放行，
+ * 不再要求第二个人；没有权限才走主管扫码（授权服务的常规覆盖流程）。
+ * 直接放行时没有「另一位授权人」，授权人兜底为请求人自己；真实操作人仍完整写入结案记录与审计。
+ * 已知风险（负责人已接受）：同一收银员既能发起又能点「确认未退款」，所以保留「先恢复、凭据与备注
+ * 必填、完整日志」几道保险。
  */
 async function authorizeUnknownResolution(
   context: UnknownResolutionAuthorizationContext,
@@ -675,22 +700,16 @@ async function authorizeUnknownResolution(
   const authorizationId = requiredOpaque(context.createId());
   const requestingActor = await context.requestingActor();
   const result = await context.authorization.authorizeAndRun(
-    {
-      ...permissionRequest(
-        authorizationId,
-        POS_RETURN_PERMISSIONS.confirm,
-        "resolve-unknown-refund",
-      ),
-      forceSupervisor: true,
-    },
+    permissionRequest(
+      authorizationId,
+      POS_RETURN_PERMISSIONS.confirm,
+      "resolve-unknown-refund",
+    ),
     (authorized) => {
       context.assertActive();
-      if (!authorized.authorizingActor) {
-        throw new ReturnFeatureError("RETURN_SUPERVISOR_REQUIRED");
-      }
       return Object.freeze({
         authorizationId,
-        supervisorActor: authorized.authorizingActor,
+        supervisorActor: authorized.authorizingActor ?? requestingActor,
         requestingActor,
       });
     },
@@ -888,6 +907,64 @@ class CollectingReturnLookup implements ReturnLookupPort {
   }
 }
 
+/**
+ * 另一位收银员接手恢复 / 结案时，在委托执行前写一条 return.takeover 中心日志。
+ * 只做旁路上报，不改变执行结果；上报自身失败被吞掉。原收银员 = 账本里冻结的发起人。
+ */
+class TakeoverReportingReturnExecution implements ReturnExecutionPort {
+  public constructor(
+    private readonly options: Readonly<{
+      delegate: ReturnExecutionPort;
+      identity: ReturnTrustedIdentityPort;
+      initiator: Readonly<{ cashierId: string; cashierName: string }> | null;
+      reporter: TakeoverReporter | undefined;
+    }>,
+  ) {}
+
+  public execute(
+    command: ReturnExecutionCommand,
+  ): Promise<ReturnExecutionOutcome> {
+    return this.options.delegate.execute(command);
+  }
+
+  public async recover(input: Readonly<{
+    actionId: string;
+    recoveryKey: string | null;
+  }>): Promise<ReturnExecutionOutcome> {
+    await this.reportIfTakeover(input.actionId, "recover");
+    return this.options.delegate.recover(input);
+  }
+
+  public async resolveUnknown(
+    command: ReturnSupervisorResolutionCommand,
+  ): Promise<ReturnExecutionOutcome> {
+    const delegate = this.options.delegate;
+    if (!delegate.resolveUnknown) {
+      throw new ReturnFeatureError("RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED");
+    }
+    await this.reportIfTakeover(command.actionId, `resolve:${command.finding}`);
+    return delegate.resolveUnknown(command);
+  }
+
+  private async reportIfTakeover(actionId: string, stage: string): Promise<void> {
+    const initiator = this.options.initiator;
+    if (!initiator || !this.options.reporter) return;
+    try {
+      const current = await this.options.identity.getTrustedIdentity();
+      if (current.cashierId === initiator.cashierId) return;
+      reportTakeover(this.options.reporter, {
+        domain: "return",
+        stage,
+        actionId,
+        takeoverCashierId: current.cashierId,
+        initiatorCashierId: initiator.cashierId,
+      });
+    } catch {
+      // 中文注释：取身份失败（如会话已失效）时交给后续执行流程统一报错，这里不重复处理。
+    }
+  }
+}
+
 type MaterializingExecutionOptions = Readonly<{
   delegate: ReturnExecutionPort & Readonly<{
     resolveUnknown?(
@@ -1032,11 +1109,17 @@ function recoveryScope(
 
 function toRecoveryHydration(
   recovery: DurableReturnRecoveryAction,
+  currentCashierId: string,
 ): ReturnRecoveryHydration {
   return Object.freeze({
     actionId: recovery.actionId,
     sourceKind: recovery.sourceKind,
     totalRefundCents: recovery.totalRefundCents,
+    // 只有「别人留下的」才提示发起人；发起人本人看自己的未结记录不需要这行。
+    initiatorName:
+      recovery.initiator && recovery.initiator.cashierId !== currentCashierId
+        ? recovery.initiator.cashierName
+        : null,
     lines: Object.freeze(
       recovery.lines.map((line) =>
         Object.freeze({

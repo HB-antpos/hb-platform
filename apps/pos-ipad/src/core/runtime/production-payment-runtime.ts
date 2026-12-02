@@ -225,8 +225,6 @@ export type ProductionPaymentRuntimeDependencies = Readonly<{
   connectivity: PaymentConnectivityPort;
   bootstrap?: PaymentProviderRuntimeBootstrap | undefined;
   receiptSettings?: PaymentReceiptSettingsPort | undefined;
-  /** 退货存在活动恢复时封锁新的付款/退款金融操作。 */
-  hasReturnRecoveryRequired?: (() => Promise<boolean>) | undefined;
   /** 缺失时 Blocked 撤券仍保持阻断（失败关闭），不提供人工作废入口。 */
   authorizeTenderReversalVoid?: TenderReversalVoidAuthorizer | undefined;
   /** 冷启动支付草稿无法精确重算、已改按耐久购物车恢复时的诊断旁路（只含字段路径）。 */
@@ -930,19 +928,11 @@ export function createProductionPaymentRuntime(
     });
     // 履约基于本地完成事实触发；ACK 网络故障不能推迟已入队的小票，也不能在 ACK-only 重试时重放履约。
     const committedRuntime = withPostCommitFulfilment(runtime, input.drainFulfilment);
-    // 退货恢复封门必须位于 ACK wrapper 之外：没有 Linkly/ACK 能力时也要阻止
-    // 新的付款金融操作；ACK-only 已持久终态快路径仍由外层 wrapper 直接处理。
-    const financialGuardedRuntime = withReturnRecoveryFinancialGate(
-      committedRuntime,
-      async () => {
-        await guard.assertActive();
-        if (await input.hasReturnRecoveryRequired?.()) {
-          await guard.assertActive();
-          throw new PaymentCheckoutRuntimeError("RETURN_RECOVERY_REQUIRED");
-        }
-        await guard.assertActive();
-      },
-    );
+    // 注意：未结退货（Unknown / 处理中）不再封门付款：「退货等任何未处理订单都不能影响继续下一个收银」。
+    // 此前这里有一道 RETURN_RECOVERY_REQUIRED 财务封门，只要本机有未结退货，start / startCash / addCash /
+    // removeTender 等全部抛错，连现金收银也被挡；退货恢复探针去掉收银员条件后它会变成对所有收银员生效，故整体移除。
+    // 提供方级别的冲突（如同一台刷卡机上在途退款与新付款）应表现为付款页上的可恢复错误，现金路径始终可用。
+    const financialGuardedRuntime = committedRuntime;
     const acknowledgedRuntime = acknowledgements
       ? withPersistedLinklyAcknowledgementRecovery({
           runtime: financialGuardedRuntime,
@@ -1841,56 +1831,6 @@ function paymentSessionGuard(
     },
     can(code: PaymentPermissionCode): boolean {
       return requireScopedLease(lease, terminal).permissionCodes.includes(code);
-    },
-  };
-}
-
-function withReturnRecoveryFinancialGate(
-  runtime: PaymentCheckoutRuntimePort,
-  assertFinancialAvailable: () => Promise<void>,
-): PaymentCheckoutRuntimePort {
-  return {
-    listProviderAvailability: () => runtime.listProviderAvailability(),
-    canTakeCash: () => runtime.canTakeCash?.() === true,
-    read: (orderGuid) => runtime.read(orderGuid),
-    findRecoveryRequired: () => runtime.findRecoveryRequired(),
-    async resumeCurrent(input) {
-      await assertFinancialAvailable();
-      return runtime.resumeCurrent(input);
-    },
-    async start(input) {
-      await assertFinancialAvailable();
-      return runtime.start(input);
-    },
-    ...(runtime.startCash
-      ? {
-          async startCash(input) {
-            await assertFinancialAvailable();
-            return runtime.startCash!(input);
-          },
-        }
-      : {}),
-    async recover(input) {
-      await assertFinancialAvailable();
-      return runtime.recover(input);
-    },
-    ...(runtime.retryTenderReversal
-      ? {
-          async retryTenderReversal(input: Parameters<NonNullable<PaymentCheckoutRuntimePort["retryTenderReversal"]>>[0]) {
-            await assertFinancialAvailable();
-            return runtime.retryTenderReversal!(input);
-          },
-        }
-      : {}),
-    cancel: (input) => runtime.cancel(input),
-    abandonPrepared: (input) => runtime.abandonPrepared(input),
-    async addCash(input) {
-      await assertFinancialAvailable();
-      return runtime.addCash(input);
-    },
-    async removeTender(input) {
-      await assertFinancialAvailable();
-      return runtime.removeTender(input);
     },
   };
 }

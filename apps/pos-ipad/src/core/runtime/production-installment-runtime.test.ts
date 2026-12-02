@@ -66,6 +66,7 @@ import {
   type InstallmentWorkflowPort,
 } from "@/features/installments/installment-presenter";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
+import type { TakeoverEvent } from "@/core/logging/takeover-log";
 
 const STORE_CODE = "STORE-1";
 const DEVICE_CODE = "IPAD-1";
@@ -1083,12 +1084,18 @@ test("续付刷卡取消：服务端 claim 已被别处结案为 Declined 时，
   assert.equal(harness.actionStore.getCurrent(), null);
 });
 
-test("续付刷卡取消只给原收银员；手动刷卡 / 现金 / 没有阻断时一律不可取消，且不碰通道", async () => {
+// 原断言「另一位收银员一律看不到取消入口」已按新规则改写：同一台机器上，换班后的另一位收银员
+// 持「添加续付」权限即可接手取消；没有该权限才被拒（应走主管结案）。原收银员本人行为不变。
+test("续付刷卡取消：原收银员本人 / 持添加续付权限的另一位收银员可取消；无该权限的不可；手动刷卡 / 现金 / 没有阻断时一律不可取消，且不碰通道", async () => {
   const { harness, workflow } = await pendingCardRepayment();
 
-  // 另一位收银员接手：看不到取消入口，强行调用也被拒（应走主管结案）。
+  // 另一位收银员没有「添加续付」权限：看不到取消入口，强行调用也被拒（应走主管结案）。
   harness.currentCashier.clear();
-  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2");
+  activateCashier(
+    harness.currentCashier,
+    ALL_PERMISSIONS.filter((code) => code !== INSTALLMENTS_ADD_REPAYMENT_PERMISSION),
+    "CASHIER-2",
+  );
   const other = workflowOf(harness.rebuildRuntime().createPresenter());
   assert.equal(await other.inspectCancellableCardRepayment!(), null);
   await assert.rejects(
@@ -1099,6 +1106,24 @@ test("续付刷卡取消只给原收银员；手动刷卡 / 现金 / 没有阻�
   );
   assert.equal(harness.payments.cancelCalls, 0);
   assert.equal(harness.actionStore.getCurrent()?.state, "Unknown");
+  assert.equal(harness.takeoverEvents.length, 0, "被拒绝时没有发生接管");
+
+  // 另一位收银员持有「添加续付」权限：可接手取消，款项 / 付款记录身份仍是原收银员，操作人记中心日志。
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2", DEVICE_CODE, "Cashier Two");
+  const takeover = workflowOf(harness.rebuildRuntime().createPresenter());
+  assert.deepEqual(await takeover.inspectCancellableCardRepayment!(), {
+    installmentGuid: "installment-1",
+    amountCents: 1_000,
+    provider: "square",
+  });
+  harness.payments.cancelOutcome = "declined";
+  assert.deepEqual(await takeover.cancelPendingCardRepayment!(), { outcome: "cancelled" });
+  assert.equal(harness.payments.cancelCalls, 1);
+  assert.deepEqual(
+    harness.takeoverEvents.map((event) => [event.domain, event.stage, event.takeoverCashierId, event.initiatorCashierId]),
+    [["installment", "cancel-card-repayment", "CASHIER-2", "CASHIER-1"]],
+  );
   void workflow;
 
   // 手动刷卡走准备-确认两阶段，没有通道可取消。
@@ -1954,7 +1979,9 @@ test("Prepared 恢复 inspection 不创建缺失的本地 settlement plan", asyn
   assert.equal(harness.api.prepareProviderCalls.length, 1);
 });
 
-test("Prepared 现金只允许原收银员确认，但原收银员权限变化不打断锁定 operation", async () => {
+// 原断言「Prepared 现金只允许原收银员确认」已按新规则改写：换班后的另一位收银员持「添加续付」权限
+// 即可接手查看 / 确认（不需要原收银员或另一个账号在场）；没有权限才被拒。原收银员本人行为不变。
+async function preparedCashAwaitingConfirmation() {
   const harness = createHarness({ repaymentClaimPrepareProviderV1: true });
   harness.actionStore.failNextTransitionTo = "Unknown";
   await assert.rejects(
@@ -1968,9 +1995,18 @@ test("Prepared 现金只允许原收银员确认，但原收银员权限变化�
     }),
   );
   assert.equal(harness.actionStore.getCurrent()?.state, "ProviderPending");
+  return harness;
+}
+
+test("Prepared 现金：另一位收银员没有「添加续付」权限时不能查看 / 确认；原收银员权限变化不打断锁定 operation", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
 
   harness.currentCashier.clear();
-  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2");
+  activateCashier(
+    harness.currentCashier,
+    ALL_PERMISSIONS.filter((code) => code !== INSTALLMENTS_ADD_REPAYMENT_PERMISSION),
+    "CASHIER-2",
+  );
   const otherCashier = workflowOf(harness.rebuildRuntime().createPresenter());
   await assert.rejects(
     otherCashier.inspectPreparedCashRepayment!(),
@@ -1985,17 +2021,126 @@ test("Prepared 现金只允许原收银员确认，但原收银员权限变化�
       error.code === "authorization-declined",
   );
   assert.equal(harness.payments.confirmCalls, 0);
+  assert.equal(harness.takeoverEvents.length, 0);
 
+  // 原收银员本人：行为不变（即便权限被清空也不打断已锁定的 operation），页面没有「由 X 发起」提示。
   harness.currentCashier.clear();
   activateCashier(harness.currentCashier, [], "CASHIER-1");
   const originalCashier = workflowOf(harness.rebuildRuntime().createPresenter());
-  assert.equal(
-    (await originalCashier.inspectPreparedCashRepayment!())?.amountCents,
-    1_000,
-  );
+  const inspected = await originalCashier.inspectPreparedCashRepayment!();
+  assert.equal(inspected?.amountCents, 1_000);
+  assert.equal(inspected?.initiatorName, undefined);
   const completed = await originalCashier.confirmPreparedCashRepayment!();
   assert.equal(completed.installmentGuid, "installment-1");
   assert.equal(harness.payments.confirmCalls, 1);
+  assert.equal(harness.takeoverEvents.length, 0, "本人操作不算接管");
+});
+
+test("Prepared 现金：另一位收银员持「添加续付」权限可接手确认；claim 与付款记录仍是原收银员身份，操作人记接管日志", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const actionId = harness.actionStore.getCurrent()?.action.actionId;
+  assert.ok(actionId);
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2", DEVICE_CODE, "Cashier Two");
+  const otherCashier = workflowOf(harness.rebuildRuntime().createPresenter());
+  const inspected = await otherCashier.inspectPreparedCashRepayment!();
+  assert.equal(inspected?.amountCents, 1_000);
+  // 页面提示原发起人（原收银员姓名取自冻结命令）。
+  assert.equal(inspected?.initiatorName, "Cashier One");
+
+  const completed = await otherCashier.confirmPreparedCashRepayment!();
+  assert.equal(completed.installmentGuid, "installment-1");
+  assert.equal(harness.payments.confirmCalls, 1);
+  assert.equal(harness.api.commitClaimCalls.length, 1);
+  // 本地落库的付款与冻结命令身份仍是原收银员（服务端回包按 persisted.command.cashierId 校验才能通过）；
+  // 提交给服务端的 claim 请求体没有任何身份字段，接手人只进中心日志。
+  const committed = harness.api.commitClaimCalls[0] as Record<string, unknown>;
+  assert.equal("cashierId" in committed, false);
+  assert.equal("cashierName" in committed, false);
+  assert.equal(harness.actionStore.getCurrent(), null);
+  assert.deepEqual(
+    harness.takeoverEvents.map((event) => [event.domain, event.stage, event.actionId, event.takeoverCashierId, event.initiatorCashierId]),
+    [
+      ["installment", "inspect-cash-repayment", actionId, "CASHIER-2", "CASHIER-1"],
+      ["installment", "confirm-cash-repayment", actionId, "CASHIER-2", "CASHIER-1"],
+    ],
+  );
+  for (const event of harness.takeoverEvents) {
+    // 接管日志只含内部 id 与阶段名，不含金额。
+    assert.deepEqual(Object.keys(event).sort(), ["actionId", "domain", "initiatorCashierId", "stage", "takeoverCashierId"]);
+  }
+});
+
+// 服务端真实契约：claim 仍是 Prepared（尚未登记通道）时，begin / prepare-provider 只允许创建者。
+// 别人接手若放任到 begin，409 CLAIM_MISMATCH 会被当成确定性失败，把原收银员准备好的续付在本地收尾为失败
+// （现金可能已收进钱箱）。所以接手路径必须在调用服务端前拒绝：不 begin、不 finalize、本地动作原样不变。
+test("接手 Prepared claim：别的收银员不能 begin 也不会把原收银员的续付收尾为失败，提示需原收银员本人完成", async () => {
+  const harness = await preparedCashAwaitingConfirmation();
+  const claim = harness.api.claim!;
+  // 模拟服务端 claim 仍是 Prepared（通道尚未登记）；本地 action 保持 ProviderPending。
+  harness.api.claim = Object.freeze({
+    ...claim, status: "Prepared", provider: null, providerAttemptId: null,
+  }) as typeof claim;
+  const beginBefore = harness.api.beginClaimCalls.length;
+  const prepareBefore = harness.api.prepareProviderCalls.length;
+  const createBefore = harness.api.createClaimCalls.length;
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2", DEVICE_CODE, "Cashier Two");
+  const other = workflowOf(harness.rebuildRuntime().createPresenter());
+  await assert.rejects(
+    other.inspectPreparedCashRepayment!(),
+    (error) =>
+      error instanceof InstallmentWorkflowError &&
+      error.code === "conflict" &&
+      /prepared by Cashier One/.test(error.message),
+  );
+  // 没有 inspect 通过就不可能确认：确认同样被拒（本地 action 不变、不 begin）。
+  await assert.rejects(other.confirmPreparedCashRepayment!());
+  assert.equal(harness.api.beginClaimCalls.length, beginBefore, "没有 begin");
+  assert.equal(harness.api.prepareProviderCalls.length, prepareBefore, "没有 prepare-provider");
+  assert.equal(harness.api.createClaimCalls.length, createBefore, "接手人不创建 claim");
+  assert.deepEqual(harness.actionStore.finalizedCreatedReasons, [], "没有把续付收尾为失败");
+  assert.equal(harness.actionStore.getCurrent()?.state, "ProviderPending", "本地动作状态不变");
+  assert.equal(harness.payments.confirmCalls, 0);
+  assert.equal(harness.api.commitClaimCalls.length, 0);
+});
+
+test("接手 Prepared 的刷卡续付取消：不 begin、不通道取消、不收尾失败；已登记通道（Unknown）的仍可接手取消", async () => {
+  const { harness } = await pendingCardRepayment();
+  const registered = harness.api.claim!;
+
+  // Prepared + 本地 Created：别人不能碰。
+  harness.api.claim = Object.freeze({
+    ...registered, status: "Prepared", provider: null, providerAttemptId: null,
+  }) as typeof registered;
+  harness.actionStore.forceCurrentState("Created");
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_PERMISSIONS, "CASHIER-2", DEVICE_CODE, "Cashier Two");
+  const other = workflowOf(harness.rebuildRuntime().createPresenter());
+  const beginBefore = harness.api.beginClaimCalls.length;
+  await assert.rejects(
+    other.cancelPendingCardRepayment!(),
+    (error) => error instanceof InstallmentWorkflowError && error.code === "conflict",
+  );
+  // 通用恢复入口（recoverBlocking，不经 requireRepaymentHandler）同样不得 begin / 收尾失败：
+  // 守卫在 executeRepaymentClaimAction 内部，所有接手路径共用。
+  await assert.rejects(
+    other.recoverBlocking(),
+    (error) => error instanceof InstallmentWorkflowError && error.code === "conflict",
+  );
+  assert.equal(harness.api.beginClaimCalls.length, beginBefore);
+  assert.equal(harness.payments.cancelCalls, 0);
+  assert.deepEqual(harness.actionStore.finalizedCreatedReasons, []);
+  assert.equal(harness.actionStore.getCurrent()?.state, "Created");
+
+  // 已登记通道（Unknown）：服务端允许别的收银员恢复重放，接手取消照常（权限规则不变）。
+  harness.api.claim = registered;
+  harness.actionStore.forceCurrentState("Unknown");
+  harness.payments.cancelOutcome = "declined";
+  assert.deepEqual(await other.cancelPendingCardRepayment!(), { outcome: "cancelled" });
+  assert.equal(harness.payments.cancelCalls, 1);
 });
 
 test("卡续付保持既有 snapshot 与 action 分离完成路径", async () => {
@@ -4128,6 +4273,12 @@ class MemoryInstallmentActionStore implements InstallmentActionStorePort {
     return this.current;
   }
 
+  /** 仅测试：直接把当前阻断 action 置为指定状态（模拟「已落盘但 claim 尚未登记通道」等中间态）。 */
+  public forceCurrentState(state: InstallmentActionState): void {
+    if (!this.current) throw new Error("no current action");
+    this.current = Object.freeze({ ...this.current, state });
+  }
+
   public async loadBlocking(): Promise<PersistedInstallmentAction | null> {
     return this.current;
   }
@@ -4419,6 +4570,13 @@ class ScriptedApi {
   private claimCreateFailsOnce: "server" | "transport" | null;
   private claimGetErrorCode: string | null;
   private claimCreateCommand: InstallmentRepaymentClaimCreateCommand | null = null;
+  /**
+   * 按服务端真实规则建模（InstallmentRepaymentClaimService）：claim 记录创建者；claim 仍是 Prepared 时，
+   * begin / prepare-provider 只允许创建者，别的收银员收到 409 INSTALLMENT_REPAYMENT_CLAIM_MISMATCH；
+   * 已登记通道（ProviderPending / Unknown / Committed）后，同店同设备的别的收银员可以恢复重放。
+   */
+  public callerCashierId: () => string = () => "CASHIER-1";
+  public claimCreatorCashierId: string | null = null;
   private cancelClaimCreateErrorCode: string | null = null;
   private cancelClaimCommitTransportFailsOnce = false;
 
@@ -4510,8 +4668,23 @@ class ScriptedApi {
     }
     if (this.claim) return Object.freeze({ ...this.claim, alreadyExists: true });
     this.claimCreateCommand = command;
+    this.claimCreatorCashierId = this.callerCashierId();
     this.claim = claimFrom(command, "Prepared");
     return this.claim;
+  }
+
+  /** 服务端规则：Prepared claim 只能由创建者 begin / prepare-provider。 */
+  private assertCreatorForPreparedClaim(current: InstallmentRepaymentClaim): void {
+    if (
+      current.status === "Prepared" &&
+      this.claimCreatorCashierId !== null &&
+      this.claimCreatorCashierId !== this.callerCashierId()
+    ) {
+      throw new HbposApiError(
+        "A prepared repayment claim can only begin under its creating cashier; release it before changing cashier.",
+        { kind: "http", status: 409, code: "INSTALLMENT_REPAYMENT_CLAIM_MISMATCH" },
+      );
+    }
   }
 
   public async beginRepaymentClaimProvider(
@@ -4527,6 +4700,7 @@ class ScriptedApi {
       });
     }
     const current = this.requireClaim(command);
+    this.assertCreatorForPreparedClaim(current);
     if (
       current.provider !== null &&
       (current.provider !== command.provider ||
@@ -4573,6 +4747,7 @@ class ScriptedApi {
         },
         "ProviderPending",
       );
+      this.claimCreatorCashierId = this.callerCashierId();
       this.claim = Object.freeze({
         ...created,
         provider: command.provider,
@@ -4589,6 +4764,7 @@ class ScriptedApi {
       return this.claim;
     }
     const current = this.requireClaim(command);
+    this.assertCreatorForPreparedClaim(current);
     this.claim = Object.freeze({
       ...current,
       provider: command.provider,
@@ -4993,9 +5169,11 @@ function createHarness(options: Readonly<{
         options.cancelClaimCommitTransportFailsOnce ?? false,
     },
   );
+  api.callerCashierId = () => currentCashier.require().cashierId;
   const cache = new MemorySnapshotCache(options.cached ?? []);
   const hashMaterials: string[] = [];
   const performanceEvents: InstallmentPerformanceEvent[] = [];
+  const takeoverEvents: TakeoverEvent[] = [];
   let monotonicMilliseconds = 0;
   const actionStore = new MemoryInstallmentActionStore(events);
   if (options.cacheUpsertFailsOnce) {
@@ -5047,6 +5225,9 @@ function createHarness(options: Readonly<{
     businessTimeZone: "Australia/Brisbane",
     now: () => new Date("2026-07-28T08:00:00.000Z"),
     nowIso: () => "2026-07-28T08:00:00.000Z",
+    reportTakeover: (event: TakeoverEvent) => {
+      takeoverEvents.push(event);
+    },
     ...(options.capturePerformance
       ? {
           monotonicNowMilliseconds: () => {
@@ -5072,6 +5253,7 @@ function createHarness(options: Readonly<{
     events,
     hashMaterials,
     performanceEvents,
+    takeoverEvents,
     voucherIntents,
     createdIdCount: () => id,
     runtime: createProductionInstallmentRuntime(dependencies),
@@ -5097,6 +5279,7 @@ function activateCashier(
   permissions: readonly string[],
   cashierId = "CASHIER-1",
   deviceCode = DEVICE_CODE,
+  cashierName = "Cashier One",
 ): void {
   const epoch = session.beginAuthentication();
   session.activate(epoch, {
@@ -5104,7 +5287,7 @@ function activateCashier(
     session: {
       cashierId,
       userGuid: null,
-      cashierName: "Cashier One",
+      cashierName,
       storeCode: STORE_CODE,
       deviceCode,
       permissionCodes: [...permissions],

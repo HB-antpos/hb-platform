@@ -228,6 +228,11 @@ export type InstallmentCashRepaymentPreparation = Readonly<{
   path?: "prepare-provider-v1" | "legacy-create-begin" | "recovery";
   /** 收款方式：现金（核对钱箱）或手动刷卡（核对独立刷卡机）；缺省按现金。 */
   collection?: "cash" | "manual-card";
+  /**
+   * 另一位收银员接手时的原发起人姓名（页面提示「此操作由 X 发起」）；发起人本人操作时缺省。
+   * 款项与付款记录仍记在原收银员名下。
+   */
+  initiatorName?: string | undefined;
 }>;
 
 /** 仍在等顾客刷卡（或结果待确认）、可由原收银员向刷卡通道发取消的续付刷卡。 */

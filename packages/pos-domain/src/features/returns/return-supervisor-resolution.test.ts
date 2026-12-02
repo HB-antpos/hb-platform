@@ -37,6 +37,7 @@ function createWorkflow(
   execution: FakeExecution,
   authorizeUnknownResolution: (() => Promise<ReturnSupervisorResolutionAuthorization>) | null =
     async () => SUPERVISOR,
+  extra: Partial<ReturnWorkflowOptions> = {},
 ): ReturnWorkflow {
   const options: ReturnWorkflowOptions = {
     lookup: {
@@ -52,6 +53,7 @@ function createWorkflow(
     sessionGuard: { captureLease: () => "1", assertActive: () => undefined },
     execution,
     createActionId: () => "return-action-1",
+    ...extra,
   };
   return new ReturnWorkflow(options);
 }
@@ -145,6 +147,102 @@ test("H9：授权被拒/不是另一名主管/缺凭据时不调用结案，Unkn
     );
   }
   assert.equal(missing.resolveCalls.length, 0);
+});
+
+test("H9：allowSelfResolution 开启后授权人可等于请求人（持权限的收银员直接结案）；默认关闭仍被拒绝", async () => {
+  const selfAuthorization = async (): Promise<ReturnSupervisorResolutionAuthorization> => ({
+    ...SUPERVISOR,
+    supervisorActor: { ...SUPERVISOR.requestingActor },
+  });
+
+  // 开关打开（iPad / 安卓平板）：同一人可结案，结案命令里的授权人就是请求人自己。
+  const allowed = new FakeExecution();
+  const allowedWorkflow = createWorkflow(allowed, selfAuthorization, { allowSelfResolution: true });
+  await intoUnknown(allowedWorkflow);
+  const outcome = await allowedWorkflow.resolveUnknownBySupervisor({ finding: "not-refunded", ...evidence });
+  assert.equal(outcome.status, "declined");
+  assert.equal(allowed.resolveCalls.length, 1);
+  assert.equal(allowed.resolveCalls[0]?.authorization.supervisorActor.cashierId, "cashier-1");
+
+  // 默认关闭（手持端）：行为不变，仍然拒绝，且不调用结案。
+  const denied = new FakeExecution();
+  const deniedWorkflow = createWorkflow(denied, selfAuthorization);
+  await intoUnknown(deniedWorkflow);
+  await assert.rejects(
+    deniedWorkflow.resolveUnknownBySupervisor({ finding: "not-refunded", ...evidence }),
+    (e: unknown) => e instanceof ReturnFeatureError && e.code === "RETURN_SUPERVISOR_REQUIRED",
+  );
+  assert.equal(denied.resolveCalls.length, 0);
+
+  // 开关打开也不放过空授权号 / 空授权人这类残缺授权。
+  const broken = new FakeExecution();
+  const brokenWorkflow = createWorkflow(
+    broken,
+    async () => ({ ...SUPERVISOR, authorizationId: " " }),
+    { allowSelfResolution: true },
+  );
+  await intoUnknown(brokenWorkflow);
+  await assert.rejects(
+    brokenWorkflow.resolveUnknownBySupervisor({ finding: "not-refunded", ...evidence }),
+    (e: unknown) => e instanceof ReturnFeatureError && e.code === "RETURN_SUPERVISOR_REQUIRED",
+  );
+  assert.equal(broken.resolveCalls.length, 0);
+});
+
+test("跨收银员恢复：hydrateRecovery 带发起人姓名进快照与页面状态；未提供时形状不变", async () => {
+  const hydration = {
+    actionId: "return-action-1",
+    sourceKind: "no-receipt" as const,
+    totalRefundCents: 500,
+    lines: [{
+      sourceKind: "no-receipt-product" as const,
+      itemNumber: "1001",
+      displayName: "Product",
+      quantity: 1,
+      unitRefundCents: 500,
+      signedAmountCents: -500,
+      syncProvenance: { referenceCode: "RETURN-REF", priceSource: 3 as const },
+    }],
+  };
+  const withInitiator = createWorkflow(new FakeExecution());
+  withInitiator.hydrateRecovery({ ...hydration, initiatorName: "  Cashier One " });
+  assert.equal(withInitiator.getSnapshot().recoveryInitiatorName, "Cashier One");
+  assert.equal(
+    new ReturnPresenter(withInitiator).getState().recoveryInitiatorName,
+    "Cashier One",
+  );
+
+  const withoutInitiator = createWorkflow(new FakeExecution());
+  withoutInitiator.hydrateRecovery(hydration);
+  assert.equal(withoutInitiator.getSnapshot().recoveryInitiatorName, null);
+  // 没有发起人时页面状态不出现该键（手持端状态形状不变）。
+  assert.equal("recoveryInitiatorName" in new ReturnPresenter(withoutInitiator).getState(), false);
+});
+
+test("本机已有未结退货（RETURN_TERMINAL_RECOVERY_BLOCKED）：回到草稿并释放 actionId，不冻结成假 Unknown", async () => {
+  const execution = new FakeExecution();
+  execution.executeImpl = async () => { throw new ReturnFeatureError("RETURN_TERMINAL_RECOVERY_BLOCKED"); };
+  const workflow = createWorkflow(execution);
+  await workflow.loadReceipt("HB-1001");
+  workflow.setQuantity("line-a", 1);
+  workflow.setPreferredMethod("card");
+  await assert.rejects(
+    workflow.confirm(),
+    (e: unknown) => e instanceof ReturnFeatureError && e.code === "RETURN_TERMINAL_RECOVERY_BLOCKED",
+  );
+  assert.equal(workflow.getSnapshot().status, "draft");
+  assert.equal(workflow.getSnapshot().lastErrorCode, "RETURN_TERMINAL_RECOVERY_BLOCKED");
+  // 没有进入恢复态：不要求恢复，也不能被当成 Unknown 去 recover。
+  await assert.rejects(
+    workflow.recoverUnknown(),
+    (e: unknown) => e instanceof ReturnFeatureError && e.code === "RETURN_UNKNOWN_RECOVERY_REQUIRED",
+  );
+  // 其他未归类异常仍按原逻辑冻结为 Unknown（手持端 / 越过支付边界后的行为不变）。
+  const failing = new FakeExecution();
+  failing.executeImpl = async () => { throw new Error("ledger write failed"); };
+  const failingWorkflow = createWorkflow(failing);
+  await intoUnknown(failingWorkflow).catch(() => undefined);
+  assert.equal(failingWorkflow.getSnapshot().status, "unknown");
 });
 
 test("H9：非 Unknown 状态、未接线端口、执行失败都失败关闭", async () => {

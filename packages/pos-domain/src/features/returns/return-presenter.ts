@@ -63,6 +63,8 @@ export type ReturnPresenterState = Readonly<{
   supervisorResolutionAvailable: boolean;
   /** 主管选择“继续等待”并已记录审计；仍保持锁定，用于给出明确反馈。 */
   supervisorWaitingRecorded: boolean;
+  /** unknown 阶段由另一位收银员接手时，原发起人姓名（页面提示「此退款由 X 发起」）；无则缺省。 */
+  recoveryInitiatorName?: string;
   errorCode: ReturnErrorCode | null;
   result: Readonly<{
     returnOrderSummary: string;
@@ -448,6 +450,10 @@ export class ReturnPresenter {
       supervisorResolutionAvailable:
         snapshot.status === "unknown" && this.workflow.supportsSupervisorResolution(),
       supervisorWaitingRecorded: false,
+      // 有值才带，避免改变没有发起人的端（手持）的状态形状。
+      ...(snapshot.recoveryInitiatorName
+        ? { recoveryInitiatorName: snapshot.recoveryInitiatorName }
+        : {}),
       errorCode: snapshot.lastErrorCode,
       result: this.state.result,
     };

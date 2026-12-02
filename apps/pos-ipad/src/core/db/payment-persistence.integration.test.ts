@@ -1885,6 +1885,32 @@ test("真实 SQLite：退款结果未知经主管确认未退款，作废 action
     assert.equal(await scalar(connection, "SELECT COUNT(*) AS count FROM return_actions WHERE state = 'unknown'"), 1);
     assert.equal(await scalar(connection, "SELECT COUNT(*) AS count FROM payment_supervisor_session_acks"), 0);
 
+    // allowSelfResolution（iPad / 安卓平板）：持 Returns.Confirm 的收银员可自己结案，授权人 = 请求人；
+    // 上面默认构造的存储（手持行为）对同一份命令仍然拒绝。
+    const selfStore = new SqliteReturnSupervisorResolutionStore(
+      connection,
+      {
+        createResolutionId: () => `rs-self-resolution-${++resolutionId}`,
+        createAuditEventId: () => `rs-self-audit-${++resolutionAuditId}`,
+      },
+      () => T2,
+      { allowSelfResolution: true },
+    );
+    assert.equal(
+      await selfStore.resolve({
+        ...command, finding: "keep-waiting", authorizationId: "rs-auth-self", supervisorActor: requesting,
+      }),
+      "waiting",
+    );
+    assert.equal(
+      await scalar(connection, "SELECT COUNT(*) AS count FROM return_supervisor_resolutions WHERE authorization_id = 'rs-auth-self'"),
+      1,
+    );
+    await assert.rejects(
+      () => store.resolve({ ...command, finding: "keep-waiting", authorizationId: "rs-auth-self-2", supervisorActor: requesting }),
+      /RETURN_SUPERVISOR_REQUIRED/,
+    );
+
     // 未退款：作废 action、释放额度、登记后端会话 ACK。
     assert.equal(await store.resolve(command), "declined");
     assert.equal(await scalar(connection, "SELECT COUNT(*) AS count FROM return_actions WHERE state = 'declined'"), 1);
@@ -3554,6 +3580,10 @@ test("真实 SQLite：退货多 allocation 在 provider 前耐久绑定，Unknow
         sourceKind: "receipt",
         totalRefundCents: 500,
         status: "unknown",
+        initiator: {
+          cashierId: draft.identity.cashierId,
+          cashierName: draft.identity.cashierName,
+        },
         lines: [
           {
             sourceKind: "receipt",
@@ -3586,15 +3616,17 @@ test("真实 SQLite：退货多 allocation 在 provider 前耐久绑定，Unknow
         `recoverable projection leaked ${secret}`,
       );
     }
-    assert.deepEqual(
-      await ledger.listRecoverable({
-        storeCode: draft.identity.storeCode,
-        deviceCode: draft.identity.deviceCode,
-        cashierId: "OTHER-CASHIER",
-        sessionEpoch: "new-session-epoch",
-      }),
-      [],
-    );
+    // 原断言「别的收银员查不到」已按新行为改写：恢复查询只按店 + 设备（唯一索引不分收银员），
+    // 换班后的另一位收银员能看到同一笔未结退货，并带上原发起人。
+    const otherCashierView = await ledger.listRecoverable({
+      storeCode: draft.identity.storeCode,
+      deviceCode: draft.identity.deviceCode,
+      cashierId: "OTHER-CASHIER",
+      sessionEpoch: "new-session-epoch",
+    });
+    assert.equal(otherCashierView.length, 1);
+    assert.equal(otherCashierView[0]?.actionId, draft.actionId);
+    assert.equal(otherCashierView[0]?.initiator?.cashierId, draft.identity.cashierId);
     assert.deepEqual(
       await ledger.listRecoverable({
         storeCode: "OTHER-STORE",

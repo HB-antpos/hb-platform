@@ -2642,6 +2642,13 @@ function PaymentTendersCard({
             {t("installmentManualCard.prepared")}
           </Text>
         ) : null}
+        {state.checkout.preparedInitiatorName ? (
+          <Text style={styles.preparedHint} testID="payment-prepared-initiator-hint">
+            {t("installmentPrepared.initiator", {
+              name: state.checkout.preparedInitiatorName,
+            })}
+          </Text>
+        ) : null}
         <LinklyControls presenter={presenter} state={state} t={t} />
         <RecoveryActions
           onCancelPreparedCash={onCancelPreparedCash}
