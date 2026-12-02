@@ -6,6 +6,7 @@ import {
   INSTALLMENTS_CANCEL_PERMISSION,
   INSTALLMENTS_CREATE_PERMISSION,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import type { InstallmentAuditPort } from "./installment-audit";
 import { InstallmentCheckoutPresenter } from "./installment-checkout-presenter";
 import type {
   InstallmentDetails,
@@ -17,6 +18,7 @@ import {
   type InstallmentWorkflowRepaymentInput,
 } from "./installment-presenter";
 
+import type { AuditEventDraft } from "@/core/contracts";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import {
   installmentCreatePaymentEntry,
@@ -1155,9 +1157,11 @@ test("确认发生业务冲突但未落耐久 action 时不伪造恢复入口", 
 
 function pendingCardPresenter(
   overrides: Partial<InstallmentWorkflowPort> = {},
+  audit: InstallmentAuditPort | null = null,
 ): InstallmentCheckoutPresenter {
   return new InstallmentCheckoutPresenter({
     entry: installmentRepaymentPaymentEntry(INSTALLMENT_ID),
+    audit,
     createDrafts: {
       getSnapshot: () => null,
       subscribe: () => () => undefined,
@@ -1342,9 +1346,11 @@ function manualCardWorkflow(
 function manualCardPresenter(
   workflow: InstallmentWorkflowPort,
   tenderId = "manual-card-tender",
+  audit: InstallmentAuditPort | null = null,
 ): InstallmentCheckoutPresenter {
   return new InstallmentCheckoutPresenter({
     entry: installmentRepaymentPaymentEntry(INSTALLMENT_ID),
+    audit,
     createDrafts: {
       getSnapshot: () => null,
       subscribe: () => () => undefined,
@@ -1656,3 +1662,462 @@ function details(
     ...overrides,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 员工操作审计：新建分期 / 续付 / 取消还款 / 首付取消
+// ---------------------------------------------------------------------------
+
+const AUDIT_CASHIER_USER_GUID = "bbbbbbbb-0000-4000-8000-000000000001";
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+/** 与 SqliteAuditRepository.append 的敏感键检查同一规则：命中就会整条拒写。 */
+const SENSITIVE_AUDIT_KEY =
+  /authorization|token|card|pan|cvv|voucher|secret|payment|session|txn|rfn|reference/iu;
+
+class RecordingAudit {
+  public readonly events: AuditEventDraft[] = [];
+  public failWith: Error | null = null;
+
+  public async append(events: readonly AuditEventDraft[]): Promise<void> {
+    if (this.failWith) throw this.failWith;
+    this.events.push(...events);
+  }
+}
+
+function auditPort(sink: RecordingAudit): InstallmentAuditPort {
+  let sequence = 0;
+  return {
+    audit: sink,
+    createId: () =>
+      `aaaaaaaa-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
+    nowIso: () => "2026-12-02T01:00:00.000Z",
+    actor: {
+      cashierId: "cashier-1",
+      cashierName: "Cashier",
+      userGuid: AUDIT_CASHIER_USER_GUID,
+    },
+  };
+}
+
+function assertInstallmentAuditShape(event: AuditEventDraft): void {
+  assert.equal(event.orderGuid, null);
+  assert.match(event.eventId, UUID_SHAPE);
+  assert.match(event.correlationId, UUID_SHAPE);
+  assert.equal(event.payload.source, "ipad-pos");
+  assert.equal(event.payload.screen, "payment");
+  assert.equal(event.payload.requestingCashierId, "cashier-1");
+  assert.equal(event.payload.requestingCashierName, "Cashier");
+  assert.equal(event.payload.requestingUserGuid, AUDIT_CASHIER_USER_GUID);
+  for (const key of Object.keys(event.payload)) {
+    assert.equal(SENSITIVE_AUDIT_KEY.test(key), false, `敏感键 ${key}`);
+  }
+}
+
+function auditedCreatePresenter(
+  workflow: InstallmentWorkflowPort,
+  audit: InstallmentAuditPort | null,
+): InstallmentCheckoutPresenter {
+  return new InstallmentCheckoutPresenter({
+    entry: installmentCreatePaymentEntry({
+      checkoutIntentId: CHECKOUT_ID,
+      expectedCartRevision: 7,
+    }),
+    audit,
+    createDrafts: {
+      getSnapshot: () => ({
+        revision: 7,
+        totalCents: 5_000,
+        lines: [
+          {
+            lineKey: "line-audit",
+            displayName: "审计测试商品",
+            quantity: "1",
+            actualAmountCents: 5_000,
+          },
+        ],
+      }),
+      subscribe: () => () => undefined,
+    },
+    initialOnline: true,
+    permissions: createPermissions(),
+    workflow,
+    createTenderId: () => "tender-audit",
+  });
+}
+
+async function stageCreateTender(
+  presenter: InstallmentCheckoutPresenter,
+  method: "cash" | "square",
+  amountText: string,
+): Promise<void> {
+  assert.equal(await presenter.initialize(), true);
+  presenter.openInstallmentCustomerEditor();
+  presenter.setInstallmentCustomerDraftName("顾客审计");
+  presenter.setInstallmentCustomerDraftPhone("0400999888");
+  presenter.saveInstallmentCustomer();
+  assert.equal(presenter.selectMethod(method), true);
+  presenter.setAmountText(amountText);
+  assert.equal(await presenter.submitSelected(), true);
+}
+
+test("新建分期成功写 SALE_COMPLETE + INSTALLMENT_CREATE，分期单 Guid 只进 linkedOrderGuid", async () => {
+  const sink = new RecordingAudit();
+  const presenter = auditedCreatePresenter(workflowStub(), auditPort(sink));
+  await stageCreateTender(presenter, "square", "20.00");
+  assert.equal(await presenter.confirm(), true);
+
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(sink.events.length, 1);
+  const event = sink.events[0]!;
+  assertInstallmentAuditShape(event);
+  assert.equal(event.eventType, "SALE_COMPLETE");
+  assert.equal(event.payload.outcome, "Succeeded");
+  assert.equal(event.payload.reasonCode, "INSTALLMENT_CREATE");
+  assert.equal(event.payload.methodLabel, "Installment+Card");
+  assert.equal(event.payload.provider, "square");
+  assert.equal(event.payload.tenderAmountCents, 2_000);
+  assert.equal(event.payload.itemCount, 1);
+  assert.equal(event.payload.linkedOrderGuid, INSTALLMENT_ID);
+  assert.equal(event.payload.installmentNumber, "IP-1001");
+  // 顾客姓名 / 电话不进审计载荷。
+  const serialized = JSON.stringify(event.payload);
+  assert.equal(serialized.includes("0400999888"), false);
+  assert.equal(serialized.includes("顾客审计"), false);
+});
+
+test("审计写入抛错不改变新建分期的成功结果", async () => {
+  const sink = new RecordingAudit();
+  sink.failWith = new Error("audit store unavailable");
+  const presenter = auditedCreatePresenter(workflowStub(), auditPort(sink));
+  await stageCreateTender(presenter, "cash", "20.00");
+  assert.equal(await presenter.confirm(), true);
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().orderGuid, INSTALLMENT_ID);
+  assert.equal(presenter.getState().busy, false);
+});
+
+test("新建分期失败：业务失败记 INSTALLMENT_CREATE，未预期异常记 INSTALLMENT_CREATE_EXCEPTION", async () => {
+  const scenarios = [
+    {
+      error: new InstallmentWorkflowError("conflict", "cart changed"),
+      reasonCode: "INSTALLMENT_CREATE",
+      safeMessage: "conflict",
+    },
+    {
+      error: new RangeError("customer 0400999888 rejected"),
+      reasonCode: "INSTALLMENT_CREATE_EXCEPTION",
+      safeMessage: "RangeError",
+    },
+  ];
+  for (const scenario of scenarios) {
+    const sink = new RecordingAudit();
+    const workflow = Object.assign(
+      workflowStub({
+        create: async () => {
+          throw scenario.error;
+        },
+      }),
+      { hasRecoveryRequired: async () => false },
+    );
+    const presenter = auditedCreatePresenter(workflow, auditPort(sink));
+    await stageCreateTender(presenter, "cash", "20.00");
+    assert.equal(await presenter.confirm(), false);
+    assert.equal(presenter.getState().phase, "ready");
+
+    assert.equal(sink.events.length, 1, scenario.reasonCode);
+    const event = sink.events[0]!;
+    assertInstallmentAuditShape(event);
+    assert.equal(event.eventType, "SALE_COMPLETE");
+    assert.equal(event.payload.outcome, "Failed");
+    assert.equal(event.payload.reasonCode, scenario.reasonCode);
+    assert.equal(event.payload.safeMessage, scenario.safeMessage);
+    assert.equal(event.payload.methodLabel, "Installment+Cash");
+    assert.equal(event.payload.tenderAmountCents, 2_000);
+    assert.equal(event.payload.linkedOrderGuid, undefined);
+  }
+});
+
+test("首付可结清整单时收银员选择取消：写 FULL_FIRST_PAYMENT_CANCELLED，不改收款状态", async () => {
+  const sink = new RecordingAudit();
+  const presenter = auditedCreatePresenter(workflowStub(), auditPort(sink));
+  await stageCreateTender(presenter, "cash", "60.00");
+  assert.equal(
+    presenter.getState().checkout.fullInstallmentConfirmationRequired,
+    true,
+  );
+  const before = presenter.getState();
+
+  await presenter.declineFullInstallmentPayment();
+
+  assert.equal(presenter.getState(), before);
+  assert.equal(sink.events.length, 1);
+  const event = sink.events[0]!;
+  assertInstallmentAuditShape(event);
+  assert.equal(event.eventType, "INSTALLMENT_REPAYMENT_CANCEL");
+  assert.equal(event.payload.outcome, "Succeeded");
+  assert.equal(event.payload.reasonCode, "FULL_FIRST_PAYMENT_CANCELLED");
+  assert.equal(event.payload.methodLabel, "Cash");
+  assert.equal(event.payload.tenderAmountCents, 5_000);
+  assert.equal(event.payload.linkedOrderGuid, undefined);
+
+  // 非全额首付不需要二次确认，误调用不写审计。
+  const partial = auditedCreatePresenter(workflowStub(), auditPort(sink));
+  await stageCreateTender(partial, "cash", "20.00");
+  await partial.declineFullInstallmentPayment();
+  assert.equal(sink.events.length, 1);
+});
+
+test("刷卡续付结果未知先记 Failed，恢复成功后按同一关联号补记 Succeeded", async () => {
+  const sink = new RecordingAudit();
+  const presenter = pendingCardPresenter({}, auditPort(sink));
+  await submitPendingCard(presenter);
+
+  assert.equal(sink.events.length, 1);
+  const failed = sink.events[0]!;
+  assertInstallmentAuditShape(failed);
+  assert.equal(failed.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.reasonCode, "REPAYMENT");
+  assert.equal(failed.payload.safeMessage, "payment-recovery-required");
+  assert.equal(failed.payload.methodLabel, "Card");
+  assert.equal(failed.payload.tenderAmountCents, 1_000);
+  assert.equal(failed.payload.linkedOrderGuid, INSTALLMENT_ID);
+
+  assert.equal(await presenter.recover(), true);
+  assert.equal(sink.events.length, 2);
+  const recovered = sink.events[1]!;
+  assertInstallmentAuditShape(recovered);
+  assert.equal(recovered.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(recovered.payload.outcome, "Succeeded");
+  assert.equal(recovered.payload.mode, "recovery");
+  assert.equal(recovered.payload.tenderAmountCents, 1_000);
+  assert.equal(recovered.correlationId, failed.correlationId);
+  assert.notEqual(recovered.eventId, failed.eventId);
+
+  // 已补记过，再次恢复成功不重复写。
+  await presenter.recover();
+  assert.equal(sink.events.length, 2);
+});
+
+test("刷卡续付取消：未扣款记取消还款，顾客其实已付记续付成功，结果不明记取消失败", async () => {
+  const cancelled = new RecordingAudit();
+  const cancelledPresenter = pendingCardPresenter(
+    {
+      inspectCancellableCardRepayment: async () => CANCELLABLE_CARD,
+      cancelPendingCardRepayment: async () => ({ outcome: "cancelled" }),
+    },
+    auditPort(cancelled),
+  );
+  await submitPendingCard(cancelledPresenter);
+  assert.equal(await cancelledPresenter.cancel(), true);
+  const cancelEvent = cancelled.events[1]!;
+  assertInstallmentAuditShape(cancelEvent);
+  assert.equal(cancelEvent.eventType, "INSTALLMENT_REPAYMENT_CANCEL");
+  assert.equal(cancelEvent.payload.outcome, "Succeeded");
+  assert.equal(cancelEvent.payload.reasonCode, "REPAYMENT_CANCELLED");
+  assert.equal(cancelEvent.payload.methodLabel, "Card");
+  assert.equal(cancelEvent.payload.provider, "square");
+  assert.equal(cancelEvent.payload.tenderAmountCents, 1_000);
+  assert.equal(cancelEvent.payload.linkedOrderGuid, INSTALLMENT_ID);
+  assert.equal(cancelEvent.correlationId, cancelled.events[0]!.correlationId);
+  assert.equal(cancelled.events.length, 2);
+
+  const approved = new RecordingAudit();
+  const approvedPresenter = pendingCardPresenter(
+    {
+      inspectCancellableCardRepayment: async () => CANCELLABLE_CARD,
+      cancelPendingCardRepayment: async () => ({
+        outcome: "approved",
+        details: details({ paidCents: 3_000, balanceCents: 2_000 }),
+      }),
+    },
+    auditPort(approved),
+  );
+  await submitPendingCard(approvedPresenter);
+  assert.equal(await approvedPresenter.cancel(), false);
+  const approvedEvent = approved.events[1]!;
+  assert.equal(approvedEvent.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(approvedEvent.payload.outcome, "Succeeded");
+  assert.equal(approvedEvent.payload.reasonCode, "REPAYMENT");
+  assert.equal(approvedEvent.payload.result, "approved-on-cancel");
+  assert.equal(approved.events.length, 2);
+
+  const unknown = new RecordingAudit();
+  const unknownPresenter = pendingCardPresenter(
+    {
+      inspectCancellableCardRepayment: async () => CANCELLABLE_CARD,
+      cancelPendingCardRepayment: async () => {
+        throw new InstallmentWorkflowError(
+          "payment-recovery-required",
+          "Installment payment outcome is unknown.",
+        );
+      },
+    },
+    auditPort(unknown),
+  );
+  await submitPendingCard(unknownPresenter);
+  assert.equal(await unknownPresenter.cancel(), false);
+  const unknownEvent = unknown.events[1]!;
+  assert.equal(unknownEvent.eventType, "INSTALLMENT_REPAYMENT_CANCEL");
+  assert.equal(unknownEvent.payload.outcome, "Failed");
+  assert.equal(unknownEvent.payload.safeMessage, "payment-recovery-required");
+  assert.equal(unknown.events.length, 2);
+});
+
+test("续付 claim 确定性失败已由 action 仓储写审计，支付页不重复写", async () => {
+  for (const code of ["claim-review-required", "payment-method-unsupported"] as const) {
+    const sink = new RecordingAudit();
+    const presenter = pendingCardPresenter(
+      {
+        addRepayment: async () => {
+          throw new InstallmentWorkflowError(code, "safe failure");
+        },
+        hasRecoveryRequired: async () => false,
+      },
+      auditPort(sink),
+    );
+    await submitPendingCard(presenter);
+    assert.equal(presenter.getState().phase, "ready", code);
+    assert.deepEqual(sink.events, [], code);
+  }
+});
+
+test("手动刷卡续付：确认收款记 REPAYMENT 成功，「未付款，返回」记取消还款，登记失败记 REPAYMENT 失败", async () => {
+  const prepared = {
+    installmentGuid: INSTALLMENT_ID,
+    operationHash: "sha256:manual-audit",
+    amountCents: 1_000,
+    path: "prepare-provider-v1" as const,
+    collection: "manual-card" as const,
+  };
+  const confirmedSink = new RecordingAudit();
+  const confirmed = manualCardPresenter(
+    manualCardWorkflow({
+      prepareCashRepayment: async () => prepared,
+      confirmPreparedCashRepayment: async () => details({ balanceCents: 2_000 }),
+      cancelPreparedCashRepayment: async () => undefined,
+    }),
+    "manual-card-tender",
+    auditPort(confirmedSink),
+  );
+  assert.equal(await confirmed.initialize(), true);
+  assert.equal(confirmed.selectMethod("manual-card"), true);
+  confirmed.setAmountText("10.00");
+  assert.equal(await confirmed.submitSelected(), true);
+  // 登记成功只是中间态，还没收款，不写审计。
+  assert.equal(confirmedSink.events.length, 0);
+  assert.equal(await confirmed.confirm(), true);
+  assert.equal(confirmedSink.events.length, 1);
+  const repaid = confirmedSink.events[0]!;
+  assertInstallmentAuditShape(repaid);
+  assert.equal(repaid.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(repaid.payload.outcome, "Succeeded");
+  assert.equal(repaid.payload.reasonCode, "REPAYMENT");
+  assert.equal(repaid.payload.methodLabel, "Card");
+  assert.equal(repaid.payload.provider, "manual-card");
+  assert.equal(repaid.payload.tenderAmountCents, 1_000);
+  assert.equal(repaid.payload.linkedOrderGuid, INSTALLMENT_ID);
+
+  const cancelledSink = new RecordingAudit();
+  const cancelled = manualCardPresenter(
+    manualCardWorkflow({
+      prepareCashRepayment: async () => prepared,
+      cancelPreparedCashRepayment: async () => undefined,
+    }),
+    "manual-card-tender",
+    auditPort(cancelledSink),
+  );
+  assert.equal(await cancelled.initialize(), true);
+  assert.equal(cancelled.selectMethod("manual-card"), true);
+  cancelled.setAmountText("10.00");
+  assert.equal(await cancelled.submitSelected(), true);
+  assert.equal(await cancelled.cancel(), true);
+  assert.equal(cancelledSink.events.length, 1);
+  const cancelEvent = cancelledSink.events[0]!;
+  assertInstallmentAuditShape(cancelEvent);
+  assert.equal(cancelEvent.eventType, "INSTALLMENT_REPAYMENT_CANCEL");
+  assert.equal(cancelEvent.payload.outcome, "Succeeded");
+  assert.equal(cancelEvent.payload.reasonCode, "REPAYMENT_CANCELLED");
+  assert.equal(cancelEvent.payload.methodLabel, "Card");
+  assert.equal(cancelEvent.payload.tenderAmountCents, 1_000);
+
+  const busySink = new RecordingAudit();
+  const busy = manualCardPresenter(
+    manualCardWorkflow({
+      prepareCashRepayment: async () => {
+        throw new InstallmentWorkflowError("claim-busy", "busy");
+      },
+      hasRecoveryRequired: async () => false,
+    }),
+    "manual-card-tender",
+    auditPort(busySink),
+  );
+  assert.equal(await busy.initialize(), true);
+  assert.equal(busy.selectMethod("manual-card"), true);
+  busy.setAmountText("10.00");
+  assert.equal(await busy.submitSelected(), false);
+  assert.equal(busy.getState().runtimeErrorCode, "INSTALLMENT_REPAYMENT_BUSY");
+  assert.equal(busySink.events.length, 1);
+  const busyEvent = busySink.events[0]!;
+  assert.equal(busyEvent.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(busyEvent.payload.outcome, "Failed");
+  assert.equal(busyEvent.payload.safeMessage, "claim-busy");
+  assert.equal(busyEvent.payload.linkedOrderGuid, INSTALLMENT_ID);
+});
+
+test("现金续付确认入账失败记 Failed，恢复入账成功后补记 Succeeded", async () => {
+  const sink = new RecordingAudit();
+  let recoverCalls = 0;
+  const presenter = new InstallmentCheckoutPresenter({
+    entry: installmentRepaymentPaymentEntry(INSTALLMENT_ID),
+    audit: auditPort(sink),
+    createDrafts: {
+      getSnapshot: () => null,
+      subscribe: () => () => undefined,
+    },
+    initialOnline: true,
+    permissions: repaymentPermissions({ canCancel: true }),
+    workflow: workflowStub({
+      prepareCashRepayment: async () => ({
+        installmentGuid: INSTALLMENT_ID,
+        operationHash: "sha256:cash-audit",
+        amountCents: 1_000,
+        path: "prepare-provider-v1",
+      }),
+      confirmPreparedCashRepayment: async () => {
+        throw new InstallmentWorkflowError(
+          "service-unavailable",
+          "commit failed",
+        );
+      },
+      recoverBlocking: async () => {
+        recoverCalls += 1;
+        return details({ balanceCents: 2_000 });
+      },
+    }),
+    createTenderId: () => "cash-audit-tender",
+  });
+  assert.equal(await presenter.initialize(), true);
+  assert.equal(presenter.selectMethod("cash"), true);
+  presenter.setAmountText("10.00");
+  assert.equal(await presenter.submitSelected(), true);
+  assert.equal(await presenter.confirm(), false);
+
+  const failed = sink.events[0]!;
+  assertInstallmentAuditShape(failed);
+  assert.equal(failed.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.methodLabel, "Cash");
+  assert.equal(failed.payload.safeMessage, "service-unavailable");
+  assert.equal(failed.payload.linkedOrderGuid, INSTALLMENT_ID);
+
+  assert.equal(await presenter.recover(), true);
+  assert.equal(recoverCalls, 1);
+  const recovered = sink.events[1]!;
+  assert.equal(recovered.payload.outcome, "Succeeded");
+  assert.equal(recovered.payload.mode, "recovery");
+  assert.equal(recovered.payload.methodLabel, "Cash");
+  assert.equal(recovered.payload.tenderAmountCents, 1_000);
+  assert.equal(recovered.correlationId, failed.correlationId);
+  assert.equal(sink.events.length, 2);
+});

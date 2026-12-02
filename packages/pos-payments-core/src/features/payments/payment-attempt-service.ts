@@ -130,6 +130,21 @@ export type TrustedRefundReferenceSeedHook = (
   input: TrustedRefundReferenceSeedInput,
 ) => Promise<TrustedRefundReferenceSeed>;
 
+/**
+ * 一次已耐久的支付尝试状态变化（CAS 成功、前后状态不同）。
+ * actor 取 action 首次绑定时冻结的收银员；读不到时为 null，绝不回读当前登录会话。
+ */
+export type PaymentAttemptTransition = Readonly<{
+  before: PaymentAttempt;
+  after: PaymentAttempt;
+  actor: AuditActorSnapshot | null;
+}>;
+
+/** 仅供员工操作审计等旁路使用；任何异常都会被吞掉，不能改变或阻塞支付结果。 */
+export type PaymentAttemptTransitionObserver = (
+  transition: PaymentAttemptTransition,
+) => Promise<void> | void;
+
 export type PaymentAttemptServiceOptions = Readonly<{
   ledger: PaymentAttemptLedgerPort;
   actionBindings: PaymentActionBindingPort;
@@ -146,6 +161,11 @@ export type PaymentAttemptServiceOptions = Readonly<{
    * 该 hook 仅用于 Square/Linkly 原卡退款，Voucher refund 不会调用。
    */
   trustedRefundReferenceSeed?: TrustedRefundReferenceSeedHook;
+  /**
+   * 每次状态真正变化并耐久后调用一次（批准 / 拒绝 / 取消 / 结果未知等），覆盖发起、恢复查询、
+   * 取消与恢复中心只读查询各条路径。缺省不通知。
+   */
+  onAttemptTransition?: PaymentAttemptTransitionObserver;
 }>;
 
 export type StartPaymentAttemptInput = Readonly<{
@@ -826,16 +846,13 @@ export class PaymentAttemptService {
     next: PaymentAttempt,
     protectedSyncEvidence?: CardSyncEvidenceV1,
   ): Promise<void> {
+    let updated = false;
     try {
-      if (
-        await this.options.ledger.compareAndUpdate(
-          expected,
-          next,
-          protectedSyncEvidence,
-        )
-      ) {
-        return;
-      }
+      updated = await this.options.ledger.compareAndUpdate(
+        expected,
+        next,
+        protectedSyncEvidence,
+      );
     } catch (error) {
       throw new PaymentAttemptDurabilityError(
         expected.attemptId,
@@ -845,12 +862,40 @@ export class PaymentAttemptService {
         error,
       );
     }
+    if (updated) {
+      // 状态已耐久后才通知旁路；CAS 保证同一次变化只会走到这里一次。
+      await this.notifyTransition(expected, next);
+      return;
+    }
     throw new PaymentAttemptDurabilityError(
       expected.attemptId,
       expected.orderGuid,
       expected.state,
       next.state,
     );
+  }
+
+  private async notifyTransition(
+    before: PaymentAttempt,
+    after: PaymentAttempt,
+  ): Promise<void> {
+    const observer = this.options.onAttemptTransition;
+    if (!observer || before.state === after.state) return;
+    try {
+      const binding = await this.options.actionBindings.getByAttempt(
+        after.attemptId,
+      );
+      // 只采用与本 attempt / 订单完全对应的冻结身份；不匹配时宁可不带身份。
+      const actor =
+        binding &&
+        binding.attemptId === after.attemptId &&
+        binding.orderGuid === after.orderGuid
+          ? normalizedActor(binding.actor)
+          : null;
+      await observer({ before, after, actor });
+    } catch {
+      // 审计旁路失败不能影响已耐久的支付状态，也不能让调用方误判为 provider 失败。
+    }
   }
 
   private nextUpdatedAtIso(attempt: PaymentAttempt): string {

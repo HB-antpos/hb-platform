@@ -39,6 +39,7 @@ import {
   type SettingsSnapshot,
 } from "@/features/settings/settings-presenter";
 import type { SettingsRuntimeFactory } from "@/features/settings/settings-runtime";
+import type { SettingsSystemAuditPort } from "@/features/settings/settings-system-audit";
 import type { SettingsSquareSetupPort } from "@hb/pos-domain/features/settings/settings-square-setup";
 
 type TerminalScope = Readonly<{
@@ -87,6 +88,16 @@ export type ProductionSettingsCompositionInput = Readonly<{
    * 这里只把视图 / 订阅 / 立即同步透传给设置页。
    */
   posSettings?: SettingsPosSettingsPort | undefined;
+  /**
+   * 设置页系统操作员工审计的写入端（可选，缺省不写）。收银员身份、ID 与当前服务器地址
+   * 由本组合补齐；scope 由组合根在写入时冻结。
+   */
+  systemAudit?:
+    | Pick<
+        SettingsSystemAuditPort,
+        "nowIso" | "append" | "appendAfterDeviceRebind"
+      >
+    | undefined;
   currentCashier: CurrentCashierSession;
   terminal: TerminalScope;
   activeCart: Pick<
@@ -221,7 +232,30 @@ export function createProductionSettingsComposition(
   const squareSetup = input.squareSetup;
   let externalDisplayEnabled = input.externalDisplay !== undefined;
 
+  const systemAudit = input.systemAudit;
   const productionControl = new ProductionSettingsControl({
+    ...(systemAudit
+      ? {
+          systemAudit: {
+            createId: input.createId,
+            nowIso: systemAudit.nowIso,
+            // 动作开始时读一次可信收银员；没有可信身份时不写 actor 字段。
+            readActor: () => {
+              const session = input.currentCashier.require();
+              return {
+                cashierId: session.cashierId,
+                cashierName: session.cashierName,
+                userGuid: session.userGuid,
+              };
+            },
+            currentApiBaseUrl: input.apiBaseUrl,
+            append: systemAudit.append,
+            ...(systemAudit.appendAfterDeviceRebind
+              ? { appendAfterDeviceRebind: systemAudit.appendAfterDeviceRebind }
+              : {}),
+          } satisfies SettingsSystemAuditPort,
+        }
+      : {}),
     readSnapshot: async (signal) => {
       throwIfAborted(signal);
       const readStage = <T,>(

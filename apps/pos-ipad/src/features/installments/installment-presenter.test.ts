@@ -9,7 +9,12 @@ import {
   INSTALLMENTS_REPRINT_PERMISSION,
   INSTALLMENTS_VIEW_PERMISSION,
 } from "@hb/pos-domain/features/installments/installment-authorization";
-import type { InstallmentDetails } from "./installment-models";
+import type { InstallmentAuditPort } from "./installment-audit";
+import type {
+  InstallmentDetails,
+  InstallmentPendingCardRepayment,
+  InstallmentSupervisorDecision,
+} from "./installment-models";
 import {
   InstallmentPresenter,
   InstallmentWorkflowError,
@@ -19,7 +24,11 @@ import {
   type InstallmentWorkflowPort,
 } from "./installment-presenter";
 
-import type { InstallmentStatus, InstallmentSummary } from "@/core/contracts";
+import type {
+  AuditEventDraft,
+  InstallmentStatus,
+  InstallmentSummary,
+} from "@/core/contracts";
 
 
 const allPermissions = [
@@ -1245,6 +1254,7 @@ class FakeReprintPort implements InstallmentReprintPort {
 function presenter(
   workflow: FakeWorkflow,
   overrides: Partial<{
+    audit: InstallmentAuditPort | null;
     drafts: InstallmentCreateDraftPort;
     permissions: readonly string[];
     reprintPort: InstallmentReprintPort | null;
@@ -1253,6 +1263,7 @@ function presenter(
   }> = {},
 ) {
   return new InstallmentPresenter({
+    ...(overrides.audit !== undefined ? { audit: overrides.audit } : {}),
     createDrafts: overrides.drafts ?? new MutableDraftPort(defaultDraft()),
     initialOnline: true,
     permissions: overrides.permissions ?? allPermissions,
@@ -1344,3 +1355,353 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+// ---------------------------------------------------------------------------
+// 员工操作审计：取消退款 / 作废 / 提货 / 主管结案 / 旧管理页新建与续付
+// ---------------------------------------------------------------------------
+
+const AUDIT_CASHIER_USER_GUID = "bbbbbbbb-0000-4000-8000-000000000001";
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+/** 与 SqliteAuditRepository.append 的敏感键检查同一规则：命中就会整条拒写。 */
+const SENSITIVE_AUDIT_KEY =
+  /authorization|token|card|pan|cvv|voucher|secret|payment|session|txn|rfn|reference/iu;
+
+class RecordingAudit {
+  public readonly events: AuditEventDraft[] = [];
+  public failWith: Error | null = null;
+
+  public async append(events: readonly AuditEventDraft[]): Promise<void> {
+    if (this.failWith) throw this.failWith;
+    this.events.push(...events);
+  }
+}
+
+function auditPort(sink: RecordingAudit): InstallmentAuditPort {
+  let sequence = 0;
+  return {
+    audit: sink,
+    createId: () =>
+      `aaaaaaaa-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
+    nowIso: () => "2026-12-02T01:00:00.000Z",
+    actor: {
+      cashierId: "C1",
+      cashierName: "Alice",
+      userGuid: AUDIT_CASHIER_USER_GUID,
+    },
+  };
+}
+
+function assertInstallmentAuditShape(event: AuditEventDraft): void {
+  assert.equal(event.orderGuid, null);
+  assert.match(event.eventId, UUID_SHAPE);
+  assert.match(event.correlationId, UUID_SHAPE);
+  assert.equal(event.payload.source, "ipad-pos");
+  assert.equal(event.payload.requestingCashierId, "C1");
+  assert.equal(event.payload.requestingCashierName, "Alice");
+  assert.equal(event.payload.requestingUserGuid, AUDIT_CASHIER_USER_GUID);
+  for (const key of Object.keys(event.payload)) {
+    assert.equal(SENSITIVE_AUDIT_KEY.test(key), false, `敏感键 ${key}`);
+  }
+}
+
+test("取消退款 / 作废 / 提货成功后各写一条服务端确认结果的审计（对齐 WPF 原因码）", async () => {
+  const scenarios = [
+    {
+      status: "Active" as const,
+      prepare(subject: InstallmentPresenter) {
+        subject.setCancelRefundMode("original-route");
+      },
+      invoke: (subject: InstallmentPresenter) => subject.cancelWithRefund(),
+      eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+      reasonCode: "CANCEL_WITH_REFUND",
+      mode: "original-route",
+      statusCode: "cancel-complete",
+    },
+    {
+      status: "Active" as const,
+      prepare(subject: InstallmentPresenter) {
+        subject.setCancelRefundMode("voucher");
+      },
+      invoke: (subject: InstallmentPresenter) => subject.cancelWithRefund(),
+      eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+      reasonCode: "CANCEL_WITH_VOUCHER_REFUND",
+      mode: "voucher",
+      statusCode: "cancel-complete",
+    },
+    {
+      status: "Active" as const,
+      prepare() {},
+      invoke: (subject: InstallmentPresenter) => subject.voidSelected(),
+      eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+      reasonCode: "VOID",
+      mode: undefined,
+      statusCode: "void-complete",
+    },
+    {
+      status: "PaidOff" as const,
+      prepare() {},
+      invoke: (subject: InstallmentPresenter) => subject.confirmPickup(),
+      eventType: "INSTALLMENT_PICKUP_CONFIRM",
+      reasonCode: "PICKUP",
+      mode: undefined,
+      statusCode: "pickup-complete",
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const sink = new RecordingAudit();
+    const workflow = new FakeWorkflow();
+    const subject = presenter(workflow, { audit: auditPort(sink) });
+    const installmentGuid =
+      scenario.status === "PaidOff" ? GUID_PAID : GUID_ACTIVE;
+    await subject.load();
+    await subject.select(installmentGuid);
+    scenario.prepare(subject);
+    await scenario.invoke(subject);
+
+    assert.equal(subject.getState().statusCode, scenario.statusCode);
+    assert.equal(sink.events.length, 1, scenario.reasonCode);
+    const event = sink.events[0]!;
+    assertInstallmentAuditShape(event);
+    assert.equal(event.eventType, scenario.eventType);
+    assert.equal(event.payload.outcome, "Succeeded");
+    assert.equal(event.payload.reasonCode, scenario.reasonCode);
+    assert.equal(event.payload.linkedOrderGuid, installmentGuid);
+    assert.equal(event.payload.installmentNumber, "IP-0001");
+    assert.equal(event.payload.mode, scenario.mode);
+    assert.equal(event.payload.screen, "installments");
+    // 与 WPF 一致：生命周期动作不带付款方式与金额。
+    assert.equal(event.payload.methodLabel, undefined);
+    assert.equal(event.payload.tenderAmountCents, undefined);
+  }
+});
+
+test("取消退款失败写 Failed + 错误码，界面仍按原失败展示", async () => {
+  const sink = new RecordingAudit();
+  const workflow = new FakeWorkflow();
+  workflow.cancelError = new InstallmentWorkflowError(
+    "refund-unavailable",
+    "safe failure",
+  );
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  await subject.select(GUID_ACTIVE);
+  await subject.cancelWithRefund();
+
+  assert.equal(subject.getState().statusCode, "cancel-refund-unavailable");
+  assert.equal(sink.events.length, 1);
+  const event = sink.events[0]!;
+  assertInstallmentAuditShape(event);
+  assert.equal(event.eventType, "INSTALLMENT_REPAYMENT_CANCEL");
+  assert.equal(event.payload.outcome, "Failed");
+  assert.equal(event.payload.reasonCode, "CANCEL_WITH_REFUND");
+  assert.equal(event.payload.safeMessage, "refund-unavailable");
+  assert.equal(event.payload.linkedOrderGuid, GUID_ACTIVE);
+});
+
+test("审计写入抛错不改变作废 / 提货的业务结果", async () => {
+  const sink = new RecordingAudit();
+  sink.failWith = new Error("disk full");
+  const workflow = new FakeWorkflow();
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  await subject.select(GUID_ACTIVE);
+  await subject.voidSelected();
+
+  assert.equal(subject.getState().statusCode, "void-complete");
+  assert.equal(subject.getState().details?.status, "Cancelled");
+  assert.equal(subject.getState().busy, false);
+
+  await subject.select(GUID_PAID);
+  await subject.confirmPickup();
+  assert.equal(subject.getState().statusCode, "pickup-complete");
+  assert.equal(subject.getState().details?.status, "PickedUp");
+  assert.equal(sink.events.length, 0);
+});
+
+test("workflow 返回的不是本单（实际恢复了别的阻断动作）时不记成本次动作成功", async () => {
+  const sink = new RecordingAudit();
+  const workflow = new FakeWorkflow();
+  workflow.void = async (input: unknown) => {
+    workflow.writeCalls.push({ kind: "void", input });
+    return { ...details("Active"), installmentGuid: GUID_PAID };
+  };
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  await subject.select(GUID_ACTIVE);
+  await subject.voidSelected();
+
+  assert.equal(subject.getState().statusCode, "void-complete");
+  assert.deepEqual(sink.events, []);
+});
+
+test("旧管理页新建分期与续付也写 SALE_COMPLETE / INSTALLMENT_REPAYMENT_COMPLETE", async () => {
+  const sink = new RecordingAudit();
+  const workflow = new FakeWorkflow();
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  subject.showCreate();
+  fillValidCreateForm(subject);
+  await subject.create();
+
+  assert.equal(subject.getState().statusCode, "create-complete");
+  const created = sink.events[0]!;
+  assertInstallmentAuditShape(created);
+  assert.equal(created.eventType, "SALE_COMPLETE");
+  assert.equal(created.payload.outcome, "Succeeded");
+  assert.equal(created.payload.reasonCode, "INSTALLMENT_CREATE");
+  assert.equal(created.payload.methodLabel, "Installment+Cash");
+  assert.equal(created.payload.tenderAmountCents, 2_000);
+  assert.equal(created.payload.itemCount, 1);
+  assert.equal(created.payload.linkedOrderGuid, GUID_ACTIVE);
+
+  workflow.nextRepayment = Promise.resolve(details("Active"));
+  await subject.select(GUID_ACTIVE);
+  subject.setRepaymentAmount("10.00");
+  subject.setRepaymentMethod("card");
+  await subject.addRepayment();
+  const repaid = sink.events[1]!;
+  assertInstallmentAuditShape(repaid);
+  assert.equal(repaid.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(repaid.payload.outcome, "Succeeded");
+  assert.equal(repaid.payload.reasonCode, "REPAYMENT");
+  assert.equal(repaid.payload.methodLabel, "Card");
+  assert.equal(repaid.payload.tenderAmountCents, 1_000);
+  assert.equal(repaid.payload.linkedOrderGuid, GUID_ACTIVE);
+  assert.equal(sink.events.length, 2);
+});
+
+test("新建分期未预期异常记 INSTALLMENT_CREATE_EXCEPTION；续付 claim 确定性失败不重复写审计", async () => {
+  const sink = new RecordingAudit();
+  const workflow = new FakeWorkflow();
+  workflow.createError = new TypeError("boom 0400111222");
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  subject.showCreate();
+  fillValidCreateForm(subject);
+  await subject.create();
+
+  assert.equal(subject.getState().statusCode, "action-failed");
+  const failed = sink.events[0]!;
+  assert.equal(failed.eventType, "SALE_COMPLETE");
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.reasonCode, "INSTALLMENT_CREATE_EXCEPTION");
+  // 只取异常类型名，不带可能含顾客电话等内容的 message。
+  assert.equal(failed.payload.safeMessage, "TypeError");
+  assert.equal(failed.payload.linkedOrderGuid, undefined);
+
+  workflow.createError = null;
+  for (const code of ["claim-review-required", "payment-method-unsupported"] as const) {
+    workflow.repaymentError = new InstallmentWorkflowError(code, "safe failure");
+    await subject.select(GUID_ACTIVE);
+    subject.setRepaymentAmount("10.00");
+    subject.setRepaymentMethod("card");
+    await subject.addRepayment();
+  }
+  assert.equal(sink.events.length, 1);
+
+  workflow.repaymentError = new InstallmentWorkflowError(
+    "service-unavailable",
+    "safe failure",
+  );
+  await subject.select(GUID_ACTIVE);
+  subject.setRepaymentAmount("10.00");
+  subject.setRepaymentMethod("card");
+  await subject.addRepayment();
+  const repaymentFailed = sink.events[1]!;
+  assert.equal(repaymentFailed.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(repaymentFailed.payload.outcome, "Failed");
+  assert.equal(repaymentFailed.payload.reasonCode, "REPAYMENT");
+  assert.equal(repaymentFailed.payload.safeMessage, "service-unavailable");
+});
+
+class SupervisorWorkflow extends FakeWorkflow {
+  public resolveError: Error | null = null;
+  public readonly resolveCalls: unknown[] = [];
+
+  public async getPendingCardRepayment(
+    installmentGuid: string,
+  ): Promise<InstallmentPendingCardRepayment | null> {
+    return {
+      installmentGuid,
+      operationGuid: "cccccccc-0000-4000-8000-000000000001",
+      amountCents: 1_500,
+      provider: "square",
+      claimantDeviceCode: "IPAD-2",
+      status: "Unknown",
+      updatedAtIso: "2026-12-02T00:00:00.000Z",
+    };
+  }
+
+  public async resolvePendingCardRepayment(input: Readonly<{
+    installmentGuid: string;
+    operationGuid: string;
+    decision: InstallmentSupervisorDecision;
+    reason: string;
+    reference: string | null;
+  }>): Promise<InstallmentDetails> {
+    this.resolveCalls.push(input);
+    if (this.resolveError) throw this.resolveError;
+    return details("Active");
+  }
+}
+
+test("主管结案刷卡续付写 INSTALLMENT_REPAYMENT_COMPLETE，判未扣款不计付款金额，手填原因不进审计", async () => {
+  const sink = new RecordingAudit();
+  const workflow = new SupervisorWorkflow();
+  const subject = presenter(workflow, { audit: auditPort(sink) });
+  await subject.load();
+  await subject.select(GUID_ACTIVE);
+
+  subject.openSupervisorResolve("charged");
+  subject.setSupervisorResolveReason("核对 Square 后台 0400111222");
+  subject.setSupervisorResolveReference("RRN-123456");
+  await subject.confirmSupervisorResolve();
+  assert.equal(subject.getState().statusCode, "supervisor-charged-complete");
+
+  const charged = sink.events[0]!;
+  assertInstallmentAuditShape(charged);
+  assert.equal(charged.eventType, "INSTALLMENT_REPAYMENT_COMPLETE");
+  assert.equal(charged.payload.outcome, "Succeeded");
+  assert.equal(charged.payload.reasonCode, "SUPERVISOR_CHARGED");
+  assert.equal(charged.payload.methodLabel, "Card");
+  assert.equal(charged.payload.tenderAmountCents, 1_500);
+  assert.equal(charged.payload.linkedOrderGuid, GUID_ACTIVE);
+  assert.equal(charged.payload.result, "charged");
+  const serialized = JSON.stringify(charged.payload);
+  assert.equal(serialized.includes("0400111222"), false);
+  assert.equal(serialized.includes("RRN-123456"), false);
+
+  await subject.select(GUID_ACTIVE);
+  subject.openSupervisorResolve("not-charged");
+  subject.setSupervisorResolveReason("终端无记录");
+  workflow.resolveError = new InstallmentWorkflowError(
+    "service-unavailable",
+    "safe failure",
+  );
+  await subject.confirmSupervisorResolve();
+  const failed = sink.events[1]!;
+  assert.equal(failed.payload.outcome, "Failed");
+  assert.equal(failed.payload.reasonCode, "SUPERVISOR_NOT_CHARGED");
+  assert.equal(failed.payload.tenderAmountCents, undefined);
+  assert.match(String(failed.payload.safeMessage), /^service-unavailable; provider=square/u);
+
+  workflow.resolveError = null;
+  await subject.confirmSupervisorResolve();
+  assert.equal(subject.getState().statusCode, "supervisor-not-charged-complete");
+  const notCharged = sink.events[2]!;
+  assert.equal(notCharged.payload.outcome, "Succeeded");
+  assert.equal(notCharged.payload.reasonCode, "SUPERVISOR_NOT_CHARGED");
+  assert.equal(notCharged.payload.tenderAmountCents, undefined);
+  assert.equal(sink.events.length, 3);
+});
+
+test("没有注入审计端口时生命周期动作照常完成", async () => {
+  const workflow = new FakeWorkflow();
+  const subject = presenter(workflow, { audit: null });
+  await subject.load();
+  await subject.select(GUID_ACTIVE);
+  await subject.voidSelected();
+  assert.equal(subject.getState().statusCode, "void-complete");
+});

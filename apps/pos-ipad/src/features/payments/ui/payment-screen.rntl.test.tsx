@@ -2753,6 +2753,8 @@ test("分期现金超付显示入账与找零，并可确认付款", async () =>
     screen.queryByTestId("payment-full-installment-confirmation"),
   ).toBeNull();
   expect(screen.getByTestId("payment-remove-cash-ui-1")).toBeTruthy();
+  // 取消首付全额确认要留员工审计（FULL_FIRST_PAYMENT_CANCELLED），由 presenter 旁路写入。
+  expect(spies.declineFullInstallmentPayment).toHaveBeenCalledTimes(1);
 
   await fireEvent.press(screen.getByTestId("payment-confirm"));
   await fireEvent.press(
@@ -4169,6 +4171,7 @@ function createUiPresenter(
     cancelInstallmentCustomerEditor: jest.fn(() => {
       patchCustomer((customer) => ({ ...customer, editorOpen: false }));
     }),
+    declineFullInstallmentPayment: jest.fn(async () => undefined),
   };
   const presenter: PaymentScreenPresenter = {
     getState: () => state,

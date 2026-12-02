@@ -161,7 +161,14 @@ export class SqlitePaymentRecoveryCenterStore {
         occurredAtIso: now,
         orderGuid,
         correlationId: actionId,
-        payload: { action: "payment-recovery-parked", attemptId, ...auditActorPayload(actor) },
+        // provider / 金额来自同一事务核对过的 attempt 账本，上传时用于还原这笔未成交的刷卡。
+        payload: {
+          action: "payment-recovery-parked",
+          attemptId,
+          provider: text(truth.provider, "recovery provider"),
+          amountCents: integer(truth.amount_cents, "recovery amount"),
+          ...auditActorPayload(actor),
+        },
         scope,
       });
       return requireRecord(transaction, scope, recordId);

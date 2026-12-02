@@ -6318,6 +6318,10 @@ function createTestComposition(
     sharedHeldOrderPublicationScheduler?: SharedHeldOrderPublicationSchedulerPort;
     reportReceiptProfileSync?(event: ReceiptProfileSyncLogEvent): void;
     applyApiEntryMode?(raw: unknown): void;
+    /** 返回非 undefined 时收银员登录按该错误失败（用于验证登录失败审计）。 */
+    cashierLoginError?(): unknown;
+    /** 换绑后读取设备身份的替身；缺省固定返回 S001 / IPAD-1。 */
+    deviceIdentity?(): Readonly<{ storeCode: string; deviceCode: string }> | null;
   }> = {},
 ) {
   let nextId = 0;
@@ -6398,6 +6402,8 @@ function createTestComposition(
       : {}),
     cashierAuthentication: {
       async login(request) {
+        const loginError = options.cashierLoginError?.();
+        if (loginError !== undefined) throw loginError;
         return {
           source: "online",
           session: {
@@ -6419,7 +6425,9 @@ function createTestComposition(
     },
     cashierSessionSecurity: {
       async getDeviceIdentity() {
-        return { storeCode: "S001", deviceCode: "IPAD-1" };
+        return options.deviceIdentity
+          ? options.deviceIdentity()
+          : { storeCode: "S001", deviceCode: "IPAD-1" };
       },
     async clearAuthorization() {
       options.onClearAuthorization?.();
@@ -8467,4 +8475,230 @@ test("促销后台刷新：未登录不发请求", async () => {
     reason: "no-session",
   });
   assert.equal(requests.length, 0);
+});
+
+// ───────────────────────── 登录失败与设置系统操作员工审计 ─────────────────────────
+
+const OPERATION_AUDIT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+test("收银员登录失败记 CASHIER_LOGIN：凭据错误 Failed、设备停用 Denied，不写员工码与服务端原文", async () => {
+  let loginError: unknown;
+  const auditEvents: AuditEventDraft[] = [];
+  const services = createTestComposition(databaseFor([], { auditEvents }), {
+    cashierLoginError: () => loginError,
+  });
+  await services.initialize();
+
+  const cases: readonly Readonly<{
+    error: unknown;
+    outcome: string;
+    reasonCode: string;
+    safeMessage: string;
+  }>[] = [
+    {
+      error: new HbposApiError("收银员条码无效或已停用 EMP-BARCODE-9", {
+        kind: "http",
+        status: 401,
+        code: "CASHIER_LOGIN_FAILED",
+      }),
+      outcome: "Failed",
+      reasonCode: "CASHIER_LOGIN_FAILED",
+      safeMessage: "HbposApiError kind=http status=401",
+    },
+    {
+      error: new HbposApiError("Device is disabled.", {
+        kind: "http",
+        status: 403,
+        code: "DEVICE_LOCKED",
+      }),
+      outcome: "Denied",
+      reasonCode: "DEVICE_LOCKED",
+      safeMessage: "HbposApiError kind=http status=403",
+    },
+    {
+      error: new HbposApiError("connect ECONNREFUSED https://pos.example.test", {
+        kind: "transport",
+        networkCode: "ECONNREFUSED",
+      }),
+      outcome: "Failed",
+      reasonCode: "LOGIN_NETWORK_ERROR",
+      safeMessage: "HbposApiError kind=transport network=ECONNREFUSED",
+    },
+    {
+      error: new Error("token EMERGENCY-SECRET could not be parsed"),
+      outcome: "Failed",
+      reasonCode: "LOGIN_EXCEPTION",
+      safeMessage: "Error",
+    },
+  ];
+  for (const scenario of cases) {
+    loginError = scenario.error;
+    await assert.rejects(
+      () => services.cashierSession.signIn("EMP-BARCODE-9"),
+      (error: unknown) => error === scenario.error,
+    );
+  }
+
+  const loginAudits = auditEvents.filter(
+    (event) => event.eventType === "CASHIER_LOGIN",
+  );
+  assert.equal(loginAudits.length, cases.length);
+  loginAudits.forEach((event, index) => {
+    const scenario = cases[index]!;
+    assert.equal(event.orderGuid, null);
+    assert.match(event.eventId, OPERATION_AUDIT_UUID);
+    assert.match(event.correlationId, OPERATION_AUDIT_UUID);
+    assert.deepEqual(event.payload, {
+      outcome: scenario.outcome,
+      reasonCode: scenario.reasonCode,
+      safeMessage: scenario.safeMessage,
+      source: "ipad-pos",
+      action: "cashier-login",
+      result: scenario.outcome === "Denied" ? "denied" : "failed",
+    });
+  });
+  assert.doesNotMatch(
+    JSON.stringify(loginAudits),
+    /EMP-BARCODE-9|EMERGENCY-SECRET|ECONNREFUSED https|停用/u,
+  );
+
+  // 成功登录仍只写一条 Succeeded（不重复记失败）。
+  loginError = undefined;
+  await services.cashierSession.signIn("cashier");
+  const afterSuccess = auditEvents.filter(
+    (event) => event.eventType === "CASHIER_LOGIN",
+  );
+  assert.equal(afterSuccess.length, cases.length + 1);
+  assert.equal(afterSuccess.at(-1)?.payload.outcome, "Succeeded");
+});
+
+test("登录失败审计写入失败时原样抛出登录错误", async () => {
+  const loginError = new HbposApiError("rejected", {
+    kind: "http",
+    status: 401,
+    code: "CASHIER_LOGIN_FAILED",
+  });
+  const database = databaseFor([]);
+  const repositories = database.repositories(encryptor(), () => "id");
+  let appendCalls = 0;
+  (repositories as { audit: unknown }).audit = {
+    async append() {
+      appendCalls += 1;
+      throw new Error("AUDIT_SCOPE_REQUIRED");
+    },
+    async listPending() {
+      return [];
+    },
+    async markUploaded() {},
+  };
+  const services = createTestComposition(database, {
+    cashierLoginError: () => loginError,
+  });
+  await services.initialize();
+  await assert.rejects(
+    () => services.cashierSession.signIn("EMP-BARCODE-9"),
+    (error: unknown) => error === loginError,
+  );
+  assert.equal(appendCalls, 1);
+});
+
+test("设置重置目录与换绑经组合根写系统审计：换绑按新终端身份另建审计仓储", async (context) => {
+  const auditEvents: AuditEventDraft[] = [];
+  const base = databaseFor([], { auditEvents });
+  const repositoryScopes: unknown[] = [];
+  const database = {
+    ...base,
+    repositories: (...args: Parameters<PosDatabase["repositories"]>) => {
+      repositoryScopes.push(args[2]);
+      return base.repositories(...args);
+    },
+  } as unknown as PosDatabase;
+  let committedIdentity: Readonly<{ storeCode: string; deviceCode: string }> = {
+    storeCode: "S001",
+    deviceCode: "IPAD-1",
+  };
+  const settings = settingsRuntimeConfiguration();
+  const services = createTestComposition(database, {
+    appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+    cashierPermissions: [
+      SETTINGS_VIEW_PERMISSION,
+      SETTINGS_CATALOG_RESET_PERMISSION,
+      SETTINGS_DEVICE_REGISTRATION_PERMISSION,
+    ],
+    deviceIdentity: () => committedIdentity,
+    settings: {
+      ...settings,
+      device: {
+        previewActivationCode: async () => ({
+          isAllowed: true,
+          storeCode: "S002",
+          storeName: "Target store",
+          deviceSystem: "iPadOS",
+          expiresAtUtc: "2026-08-28T00:00:00.000Z",
+        }),
+        reregister: async (_request, _signal, onCredentialsCommitted) => {
+          committedIdentity = { storeCode: "S002", deviceCode: "IPAD-2" };
+          onCredentialsCommitted();
+        },
+        resetRegistration: async () => "completed",
+        hasRegistrationRecoveryRisk: async () => false,
+      },
+    },
+  });
+  context.after(() => services.shutdownBackgroundWork());
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+
+  presenter.setDeviceActivationCode(
+    "HBDEV1-0123456789ABCDEFGHJKMNPQRS-STVWXYZ0123456789ABCDEFGHJ",
+  );
+  await presenter.previewDeviceReregistration();
+  await presenter.requestDeviceReregistration();
+  assert.equal(presenter.getState().confirmation?.kind, "reregister-device");
+  await presenter.confirmDangerousAction();
+  presenter.destroy();
+
+  const reregister = auditEvents.filter(
+    (event) => event.eventType === "DEVICE_REREGISTER",
+  );
+  assert.equal(reregister.length, 1);
+  assert.equal(reregister[0]!.payload.outcome, "Succeeded");
+  assert.equal(reregister[0]!.payload.reasonCode, "ACTIVATION_REBIND");
+  assert.equal(reregister[0]!.payload.safeMessage, "S001/IPAD-1 -> S002/IPAD-2");
+  assert.equal(reregister[0]!.payload.requestingCashierId, "cashier-1");
+  // 组合根最初一次为本运行时 scope，换绑审计另建新 scope 的仓储。
+  assert.deepEqual(repositoryScopes.at(-1), {
+    storeCode: "S002",
+    deviceCode: "IPAD-2",
+  });
+});
+
+test("设置页远程协助安装审计经 presenter → 运行时 → 控制面写入当前终端 scope", async () => {
+  const auditEvents: AuditEventDraft[] = [];
+  const services = createTestComposition(databaseFor([], { auditEvents }), {
+    cashierPermissions: [SETTINGS_VIEW_PERMISSION],
+    settings: settingsRuntimeConfiguration(),
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.recordRemoteMaintenanceInstall({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+  presenter.destroy();
+  const installs = auditEvents.filter(
+    (event) => event.eventType === "REMOTE_MAINTENANCE_INSTALL",
+  );
+  assert.equal(installs.length, 1);
+  assert.equal(installs[0]!.payload.outcome, "Succeeded");
+  assert.equal(installs[0]!.payload.reasonCode, "SETTINGS");
+  assert.equal(installs[0]!.payload.requestingCashierId, "cashier-1");
 });

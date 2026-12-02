@@ -994,7 +994,11 @@ export function PaymentScreen({
         >
           <PosPressable
             accessible={false}
-            onPress={() => setFullInstallmentConfirmationOpen(false)}
+            onPress={() => {
+              setFullInstallmentConfirmationOpen(false);
+              // 点背景关闭等同于取消：留一条员工审计（旁路，失败不影响界面）。
+              void presenter.declineFullInstallmentPayment?.();
+            }}
             sound="navigate"
             style={styles.backdropDismissArea}
             testID="payment-full-installment-backdrop"
@@ -1009,9 +1013,10 @@ export function PaymentScreen({
             <View style={styles.confirmationActions}>
               <ActionButton
                 label={t("installment.fullPayment.cancel")}
-                onPress={() =>
-                  setFullInstallmentConfirmationOpen(false)
-                }
+                onPress={() => {
+                  setFullInstallmentConfirmationOpen(false);
+                  void presenter.declineFullInstallmentPayment?.();
+                }}
                 style={styles.confirmationAction}
                 sound="navigate"
                 testID="payment-full-installment-cancel"

@@ -204,6 +204,8 @@ export interface PaymentScreenPresenter {
   setInstallmentCustomerDraftPhone?(value: string): void;
   saveInstallmentCustomer?(): void;
   cancelInstallmentCustomerEditor?(): void;
+  /** 新建分期「首付即可结清整单」二次确认里选了取消：只留员工审计，不改收款状态。 */
+  declineFullInstallmentPayment?(): Promise<void>;
 }
 
 export type PaymentConfirmOptions = Readonly<{

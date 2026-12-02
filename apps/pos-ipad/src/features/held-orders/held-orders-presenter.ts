@@ -436,20 +436,39 @@ export class HeldOrdersPresenter {
   private async takeRemoteOnce(holdGuid: string): Promise<HeldOrderActionResult> {
     const shared = this.sharedOrders;
     if (!shared) return { ok: false, code: "shared-not-available" };
+    let result: HeldOrderActionResult;
     try {
-      return mapSharedTake(await shared.takeRemoteHold(holdGuid));
+      result = mapSharedTake(await shared.takeRemoteHold(holdGuid));
     } catch (error: unknown) {
       return mapSharedTakeError(error, holdGuid);
     }
+    await this.recordSharedRecall(result, "remote");
+    return result;
   }
 
   private async recallLocalSharedOnce(holdGuid: string): Promise<HeldOrderActionResult> {
     const shared = this.sharedOrders;
     if (!shared) return { ok: false, code: "shared-not-available" };
+    let result: HeldOrderActionResult;
     try {
-      return mapSharedTake(await shared.recallLocalPublication(holdGuid));
+      result = mapSharedTake(await shared.recallLocalPublication(holdGuid));
     } catch {
       return { ok: false, code: "shared-conflict", holdId: holdGuid };
+    }
+    await this.recordSharedRecall(result, "offline");
+    return result;
+  }
+
+  /** 共享挂单已取回到购物车时记 ORDER_RECALL；编排器内部吞掉一切审计异常。 */
+  private async recordSharedRecall(
+    result: HeldOrderActionResult,
+    mode: "remote" | "offline",
+  ): Promise<void> {
+    if (!result.ok || result.code !== "recalled" || !result.holdId) return;
+    try {
+      await this.orchestrator.recordSharedRecall(result.holdId, mode);
+    } catch {
+      // 旁路审计不能改变已经完成的取单结果。
     }
   }
 
@@ -460,14 +479,29 @@ export class HeldOrdersPresenter {
     const forceRelease = this.sharedOrders?.forceRelease;
     if (!forceRelease) return { ok: false, code: "force-release-unavailable" };
     if (!reason.trim()) return { ok: false, code: "force-release-reason-required" };
+    let result: HeldOrderActionResult;
     try {
-      const result = await forceRelease({ holdGuid, reason: reason.trim() });
-      return result.ok
+      const released = await forceRelease({ holdGuid, reason: reason.trim() });
+      result = released.ok
         ? { ok: true, code: "force-released", holdId: holdGuid }
-        : { ...result, holdId: holdGuid };
+        : { ...released, holdId: holdGuid };
     } catch {
-      return { ok: false, code: "force-release-failed", holdId: holdGuid };
+      result = { ok: false, code: "force-release-failed", holdId: holdGuid };
     }
+    // 成功或服务端调用失败都记（与 WPF 同口径）；主管未授权不算一次强制释放。
+    if (result.code === "force-released" || result.code === "force-release-failed") {
+      try {
+        await this.orchestrator.recordForceRelease(
+          holdGuid,
+          reason.trim(),
+          result.ok ? "Succeeded" : "Failed",
+          result.ok ? undefined : "FORCE_RELEASE_FAILED",
+        );
+      } catch {
+        // 旁路审计不能改变强制释放结果。
+      }
+    }
+    return result;
   }
 
   private async runAction(

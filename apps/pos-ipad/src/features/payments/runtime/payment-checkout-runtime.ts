@@ -4,14 +4,17 @@ import type {
   PaymentProviderConfigurationBlocker,
 } from "./payment-provider-registry";
 
-import type {
-  CartSnapshot,
-  LocalOrderState,
-  Money,
-  PaymentAttempt,
-  PaymentProvider,
-  PricingCartStateSnapshot,
-  TenderMethod,
+import {
+  auditActorPayload,
+  type AuditActorSnapshot,
+  type AuditRepositoryPort,
+  type CartSnapshot,
+  type LocalOrderState,
+  type Money,
+  type PaymentAttempt,
+  type PaymentProvider,
+  type PricingCartStateSnapshot,
+  type TenderMethod,
 } from "@/core/contracts";
 import type {
   MixedPaymentCoordinator,
@@ -405,6 +408,17 @@ export type PaymentCheckoutVoucherPreparationPort = Pick<
   "preparePurchase"
 >;
 
+/**
+ * 收银员「取消收款」的员工审计端口（旁路尽力写，缺省不记）。actor 是本运行时所属会话的收银员，
+ * 与 MixedPaymentCoordinator 发起付款时冻结的是同一身份。
+ */
+export type PaymentCheckoutCancelAuditPort = Readonly<{
+  audit: Pick<AuditRepositoryPort, "append">;
+  actor: AuditActorSnapshot;
+  createId(): string;
+  nowIso(): string;
+}>;
+
 export type PaymentCheckoutRuntimeOptions = Readonly<{
   mixed: PaymentCheckoutMixedCoordinatorPort;
   attempts: PaymentCheckoutAttemptPort;
@@ -415,6 +429,7 @@ export type PaymentCheckoutRuntimeOptions = Readonly<{
   permissions: PaymentPermissionGuard;
   voucherPreparation?: PaymentCheckoutVoucherPreparationPort;
   linklyPaymentSelection?: LinklyPaymentTerminalSelectionBindingPort;
+  cancelAudit?: PaymentCheckoutCancelAuditPort;
 }>;
 
 export class PaymentCheckoutRuntimeError extends Error {
@@ -643,6 +658,14 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
       const refreshed = await this.refreshDraft(draft.orderGuid);
       await this.assertProviderAction(attempt.provider);
       await this.assertExact(lease);
+      // 结果未明或已批准时不能取消：留下「点了取消但没取消成」的记录。
+      await this.recordCancel(
+        attempt,
+        "Failed",
+        attempt.state === "Unknown"
+          ? "CARD_CANCEL_RESULT_UNKNOWN"
+          : "CARD_CANCEL_ALREADY_APPROVED",
+      );
       return publicSnapshot(
         refreshed,
         attempt,
@@ -657,6 +680,7 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
     await this.assertProviderAction(attempt.provider);
     await this.assertExact(lease);
     if (!preparedAction) {
+      await this.recordCancel(attempt, "Failed", "CARD_CANCEL_RECOVERY_REQUIRED");
       return cancelCloseRecoverySnapshot(draft, attempt);
     }
 
@@ -671,6 +695,13 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
         const refreshed = await this.refreshDraft(draft.orderGuid);
         await this.assertProviderAction(attempt.provider);
         await this.assertExact(lease);
+        await this.recordCancel(
+          attempt,
+          "Failed",
+          error instanceof PaymentAttemptOfflineError
+            ? "CARD_CANCEL_ONLINE_REQUIRED"
+            : "CARD_CANCEL_FAILED",
+        );
         return publicSnapshot(
           refreshed,
           attempt,
@@ -686,6 +717,12 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
       resolvedAttempt = execution.attempt;
 
       if (resolvedAttempt.state === "Approved") {
+        // 终端在取消到达前已批准：这次取消没有生效，款项按批准继续落单。
+        await this.recordCancel(
+          resolvedAttempt,
+          "Failed",
+          "CARD_CANCEL_ALREADY_APPROVED",
+        );
         const mixed = await this.options.mixed.recoverOnlineAttempt({
           orderGuid: draft.orderGuid,
           attemptId: attempt.attemptId,
@@ -706,6 +743,7 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
       refreshed.tenders.length === 0 &&
       refreshed.remaining.cents === refreshed.total.cents
     ) {
+      // 无任何 tender 的取消由草稿关闭事务写 PAYMENT_DRAFT_CANCELLED_CLOSED，这里不重复记。
       return this.closeCancelledAttempt(
         refreshed,
         lease,
@@ -713,11 +751,56 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
         preparedAction,
       );
     }
+    // 已有部分付款时取消本笔刷卡（订单保留，剩余金额继续收），或终端尚未给出取消结论。
+    await this.recordCancel(
+      resolvedAttempt,
+      resolvedAttempt.state === "Cancelled" ? "Succeeded" : "Failed",
+      resolvedAttempt.state === "Cancelled"
+        ? "CARD_MANUAL_CANCEL"
+        : "CARD_CANCEL_PENDING",
+    );
     return publicSnapshot(
       refreshed,
       resolvedAttempt,
       statusForAttempt(resolvedAttempt),
     );
+  }
+
+  /**
+   * 收银员取消收款的员工审计（PAYMENT_CANCEL）。只在本次取消没有走到「关闭草稿」时调用，
+   * 保证一次取消恰好一条记录；写失败不影响取消结果。
+   */
+  private async recordCancel(
+    attempt: PaymentAttempt,
+    outcome: "Succeeded" | "Failed",
+    reasonCode: string,
+  ): Promise<void> {
+    const port = this.options.cancelAudit;
+    if (!port) return;
+    try {
+      await port.audit.append([
+        {
+          eventId: port.createId(),
+          eventType: "PAYMENT_CANCEL",
+          occurredAtIso: port.nowIso(),
+          orderGuid: attempt.orderGuid,
+          correlationId: attempt.attemptId,
+          payload: {
+            source: "ipad-pos",
+            action: "payment-cancel",
+            outcome,
+            reasonCode,
+            result: attempt.state,
+            provider: attempt.provider,
+            methodLabel: attempt.provider === "voucher" ? "Voucher" : "Card",
+            tenderAmountCents: attempt.amount.cents,
+            ...auditActorPayload(port.actor),
+          },
+        },
+      ]);
+    } catch {
+      // 员工审计是旁路：本地库或 scope 异常不能改变取消结果或卡住收银界面。
+    }
   }
 
   public async abandonPrepared(input: {
