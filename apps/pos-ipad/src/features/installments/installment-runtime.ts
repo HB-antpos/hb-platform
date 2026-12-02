@@ -29,6 +29,12 @@ export interface InstallmentsRuntimeFactory {
    * 旧实现可省略（销售页按旧行为回落到付款页）。
    */
   autoParkInterrupted?(): Promise<AutoParkOutcome>;
+  /**
+   * 分期支付完成页「打印小票」专用。成功页上的「订单号」其实是分期单号，不是销售订单号，
+   * 不能走通用的「按订单补打」（查不到订单 → 必然失败）；这里走分期自己的补打：
+   * 重新读取服务端分期事实、按冻结设置打印，失败抛出带稳定错误码的异常。旧实现可省略（成功页保持打印禁用）。
+   */
+  reprintInstallmentReceipt?(installmentGuid: string): Promise<void>;
 }
 
 export function resolveInstallmentsRuntimeFactory(
