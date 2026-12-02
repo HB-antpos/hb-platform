@@ -68,6 +68,8 @@ public sealed class TransactionHistoryViewModelTests
             DateTo = new DateTime(2026, 8, 22)
         };
         viewModel.IsOnlineSourceSelected = true;
+        // 切到 Online 会套用默认的「全部收银机」；这里要验证筛选条件被带到扫码查询，所以手选本机终端。
+        viewModel.SelectedTerminalOption = viewModel.TerminalOptions.Single(option => option.DeviceCode == "POS-04");
 
         Assert.True(viewModel.ProcessScannerBarcode("  ITEM-42  ", "scanner-device", "keyboard-fallback"));
         var loadTask = viewModel.LoadCommand.ExecutionTask;
