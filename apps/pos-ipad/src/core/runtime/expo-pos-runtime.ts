@@ -44,6 +44,7 @@ import {
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
+import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
 import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
 import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
@@ -1160,6 +1161,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       // 付款卡单（如恢复失败只显示 PAYMENT_RECOVERY_FAILED）时，把被吞掉的原始异常写进中心日志。
       reportPaymentDiagnostic(event) {
         applicationLog?.record(toPaymentDiagnosticLogDraft(event));
+      },
+      // 退货卡在「结果未知」（恢复 / 主管结案也失败）时，把被吞掉的原始异常写进中心日志。
+      reportReturnDiagnostic(event) {
+        applicationLog?.record(toReturnDiagnosticLogDraft(event));
       },
       clock: {
         now,
