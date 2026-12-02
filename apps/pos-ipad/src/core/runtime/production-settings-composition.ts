@@ -10,6 +10,7 @@ import {
 import { createProductionSettingsRuntime } from "./production-settings-runtime";
 
 import type { ExternalCustomerDisplayPort } from "@/core/contracts/external-display";
+import type { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import type {
   ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
@@ -28,6 +29,7 @@ import {
   paymentMethodsChangeSummary,
   paymentTerminalChangeSummary,
   printerChangeSummary,
+  scanRepeatWindowChangeSummary,
   type PosSettingChangeRecord,
 } from "@/features/settings/settings-change-audit";
 import {
@@ -224,6 +226,11 @@ export type ProductionSettingsCompositionInput = Readonly<{
     status: "ready" | "unavailable";
     test(signal: AbortSignal): Promise<SettingsScannerTestResult>;
   }>;
+  /**
+   * 扫码枪重复读码过滤窗口（可选）。设置页卡片直接调用它保存，本组合只挂保存观察者写收银设置变更审计；
+   * 须与本组合同一运行时生命周期（每个运行时只组合一次），否则观察者会重复登记。
+   */
+  scanRepeatWindow?: Pick<ScanRepeatWindowSetting, "observeSaves"> | undefined;
   externalDisplay?: ExternalCustomerDisplayPort | undefined;
   appUpdate: Readonly<{
     snapshot(): SettingsAppUpdateSnapshot;
@@ -299,6 +306,22 @@ export function createProductionSettingsComposition(
   };
   const savedSettingChange = () =>
     Object.freeze({ outcome: "Succeeded" as const, result: "saved" });
+  // 扫码枪重复读码过滤：设置页卡片不经过 presenter，直接保存到 ScanRepeatWindowSetting；
+  // 这里挂保存观察者，与打印机等设置写同一类 POS_SETTING_CHANGE（分区 SCANNER，摘要 repeatWindowMs=旧->新）。
+  // 观察者只在值真的变化时被调用；成功记 Succeeded，落库失败记 Failed（摘要追加异常类型）。
+  input.scanRepeatWindow?.observeSaves(async (event) => {
+    const base = {
+      section: "SCANNER",
+      action: "save-scan-repeat-window",
+      summary: scanRepeatWindowChangeSummary(event.previousMs, event.nextMs),
+    } as const;
+    await recordSettingChange(
+      event.outcome === "Succeeded"
+        ? { ...base, ...savedSettingChange() }
+        : failedSettingChange(base, event.error),
+      true,
+    );
+  });
   const readBefore = async <T,>(read: () => Promise<T>): Promise<T | null> => {
     try {
       return await read();

@@ -12,11 +12,11 @@ import {
 } from "@/core/contracts";
 
 /**
- * 收银设置变更（POS_SETTING_CHANGE）：在设置页保存付款方式 / 付款终端 / 打印机等本机设置。
+ * 收银设置变更（POS_SETTING_CHANGE）：在设置页保存付款方式 / 付款终端 / 打印机 / 扫码枪等本机设置。
  * 需要 POS API 先登记该类型（否则上传被判 INVALID_OPERATION_TYPE 永久拒收），所以上线顺序是
- * 先部署 POS API 再发客户端。
+ * 先部署 POS API 再发客户端。分区（ReasonCode）服务端只做结构化清洗、不设白名单，新增分区不用改服务端。
  *
- * 摘要（safeMessage）规则：开关、枚举写「旧值->新值」；门店资料文本、设备标识等只写「哪些字段变了」，
+ * 摘要（safeMessage）规则：开关、枚举、数值写「旧值->新值」；门店资料文本、设备标识等只写「哪些字段变了」，
  * 绝不写值；付款凭据（PairCode、令牌）根本不进入本模块。
  */
 export const POS_SETTING_CHANGE_EVENT_TYPE = "POS_SETTING_CHANGE";
@@ -24,7 +24,9 @@ export const POS_SETTING_CHANGE_EVENT_TYPE = "POS_SETTING_CHANGE";
 export type PosSettingChangeSection =
   | "PAYMENT_METHODS"
   | "PAYMENT_TERMINAL"
-  | "PRINTER";
+  | "PRINTER"
+  /** 扫码枪重复读码过滤窗口等扫码设置。 */
+  | "SCANNER";
 
 export type PosSettingChangeRecord = Readonly<{
   section: PosSettingChangeSection;
@@ -35,7 +37,8 @@ export type PosSettingChangeRecord = Readonly<{
     | "pair-linkly"
     | "assign-linkly-terminal"
     | "select-linkly-terminal"
-    | "save-printer";
+    | "save-printer"
+    | "save-scan-repeat-window";
   outcome: "Succeeded" | "Failed";
   /** properties.result：saved / failed / unknown 等。 */
   result: string;
@@ -195,6 +198,18 @@ export function printerChangeSummary(
     : [];
   if (changedText.length) parts.push(`profileChanged=${changedText.join(",")}`);
   return parts.length ? parts.join("; ") : "unchanged";
+}
+
+/** 扫码枪重复读码过滤窗口（毫秒，整数）：写旧值->新值；相同时为 unchanged，调用方据此不记。 */
+export function scanRepeatWindowChangeSummary(
+  beforeMs: number,
+  afterMs: number,
+): string {
+  const format = (value: number) =>
+    Number.isInteger(value) ? String(value) : "invalid";
+  return beforeMs === afterMs
+    ? "unchanged"
+    : `repeatWindowMs=${format(beforeMs)}->${format(afterMs)}`;
 }
 
 /** 失败的保存：result=failed，摘要追加异常类型与错误码（不写 message）。 */
