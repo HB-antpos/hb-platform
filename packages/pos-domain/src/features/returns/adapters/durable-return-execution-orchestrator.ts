@@ -1046,17 +1046,20 @@ function deriveReturnFulfilmentPolicy(
   const hasCard = allocations.some(
     (allocation) => allocation.method === "card",
   );
-  // 与 WPF 对齐：代金券买的部分须退代金券后，现金/刷卡 + 退款券的混合退款常见，每张退款券都要出票。
-  // 含刷卡打印退货小票（其后追加各张退款券）；不含刷卡但有退款券时逐张打印退款券；其余只开钱箱。
+  // 退款完成后一律自动打印：
+  // - 含现金或刷卡：打印「退款小票」，若同单含退款券则在其后追加每张券面（同一 print job，各自切纸）；
+  // - 纯退款券：只逐张打印退款券券面（客户凭券面码使用，不再另出退款小票）。
+  // 现金退款同时仍会开钱箱（drawerRequired 与是否出票互不影响）。
   const hasVoucher = allocations.some(
     (allocation) => allocation.method === "voucher",
   );
   return Object.freeze({
-    receiptKind: hasCard
-      ? "refund-receipt"
-      : hasVoucher
-        ? "refund-voucher"
-        : "none",
+    receiptKind:
+      hasCard || hasCash
+        ? "refund-receipt"
+        : hasVoucher
+          ? "refund-voucher"
+          : "none",
     drawerRequired: hasCash,
   });
 }
