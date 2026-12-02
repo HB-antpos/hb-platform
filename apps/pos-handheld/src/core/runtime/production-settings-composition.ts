@@ -506,6 +506,9 @@ export function createProductionSettingsComposition(
       await input.receiptSettings.save({
         ...settings,
         peripheralId: null,
+        // 钱箱接在小票打印机上：没有打印机就不能开着钱箱，本机存储也拒收这种组合；
+        // 只置空 peripheralId 会让清除在钱箱开着时必然失败。
+        drawerEnabled: false,
       });
       // 只清除后续连接目标；现有连接由 fulfilment hardware tail 串行管理。
       return { status: "completed", errorCode: null };
