@@ -385,7 +385,85 @@ public sealed class DailyClosePrintingTests
         Assert.All(storeLines, line => Assert.True(line.Length <= 42, $"Store line exceeds 42 characters: {line}"));
     }
 
-    private static DailyCloseArchive CreateArchive(DateTime? businessDate = null, DateTimeOffset? savedAt = null)
+    // 固定 GUID：前 8 位 a3f29c01 → 日结短码 A3F29C01（与 Web 后台 #A3F29C01 同口径，不是订单短码用的末 8 位 6B04C7…）。
+    private static readonly Guid FixedDailyCloseGuid = Guid.Parse("a3f29c01-7b5e-4d62-9c1a-5e8d2f6b04c7");
+    private const string FixedShortCode = "A3F29C01";
+
+    [Theory]
+    [InlineData(ReceiptPrintReason.Manual)]
+    [InlineData(ReceiptPrintReason.Reprint)]
+    public void Daily_close_report_and_cash_slip_each_print_one_archive_barcode_under_the_archive_line(ReceiptPrintReason reason)
+    {
+        var archive = CreateArchive(dailyCloseGuid: FixedDailyCloseGuid);
+        Assert.Equal(FixedShortCode, archive.ShortArchiveId);
+
+        foreach (var document in new[]
+                 {
+                     DailyCloseTextFormatter.Build(archive, ReceiptPrinterSettings.Default, reason),
+                     DailyCloseTextFormatter.BuildCashSlip(archive, ReceiptPrinterSettings.Default, reason)
+                 })
+        {
+            // 每张纸恰好一条条码，内容是日结短码，尺寸与销售小票条码同一组参数（3 点宽、80 点高），居中。
+            var barcode = Assert.Single(document.Elements, element => element.Kind == ReceiptPrintElementKind.Barcode);
+            Assert.Equal(FixedShortCode, barcode.Text);
+            Assert.Equal(3, barcode.BarcodeModuleWidth);
+            Assert.Equal(80, barcode.BarcodeHeight);
+            Assert.Equal(ReceiptPrintAlignment.Center, barcode.Alignment);
+
+            // 条码紧跟在 Archive 文字行之后，文字行保留（条码降级为文字时仍能看到单号）。
+            var elements = document.Elements.ToList();
+            var archiveIndex = elements.FindIndex(element => element.Text == $"Archive: {FixedShortCode}");
+            Assert.True(archiveIndex >= 0, "Archive 文字行必须保留。");
+            Assert.Same(barcode, elements[archiveIndex + 1]);
+
+            // 预览行同步：写成 "BARCODE <内容>"，不超过 42 列。
+            var previewRows = document.PreviewRows.ToList();
+            var previewIndex = previewRows.FindIndex(row => row.Text == $"Archive: {FixedShortCode}");
+            Assert.True(previewRows[previewIndex + 1].IsBarcode);
+            Assert.Equal($"BARCODE {FixedShortCode}", previewRows[previewIndex + 1].Text);
+            Assert.All(previewRows, row => Assert.True(row.Text.Length <= 42, $"Line exceeds 42 characters: {row.Text}"));
+        }
+    }
+
+    [Fact]
+    public void Daily_close_barcode_is_the_first_eight_hex_digits_of_the_guid_not_the_order_short_code_tail()
+    {
+        // 订单短码取 GUID 末 8 位；日结取前 8 位。若误用订单短码，条码会变成 5E8D2F6B04C7 的末 8 位 2F6B04C7。
+        var document = DailyCloseTextFormatter.Build(CreateArchive(dailyCloseGuid: FixedDailyCloseGuid), ReceiptPrinterSettings.Default);
+
+        var barcode = Assert.Single(document.Elements, element => element.Kind == ReceiptPrintElementKind.Barcode);
+        Assert.Equal("A3F29C01", barcode.Text);
+        Assert.NotEqual(ReceiptOrderShortCode.Create(FixedDailyCloseGuid), barcode.Text);
+    }
+
+    [Fact]
+    public async Task Daily_close_print_service_sends_both_barcodes_to_the_driver_and_the_preview_shows_two()
+    {
+        var driver = new RecordingReceiptPrinterDriver();
+        var service = new DailyClosePrintService(new FakeReceiptPrinterSettingsStore(), driver);
+        var archive = CreateArchive(dailyCloseGuid: FixedDailyCloseGuid);
+
+        var result = await service.PrintAsync(archive, ReceiptPrintReason.Manual);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, driver.Documents.Count);
+        Assert.All(driver.Documents, document =>
+        {
+            var barcode = Assert.Single(document.Elements, element => element.Kind == ReceiptPrintElementKind.Barcode);
+            Assert.Equal(FixedShortCode, barcode.Text);
+        });
+
+        // 补打预览（日结单 + 切纸 + 现金单）里两张纸各一条同内容的条码。
+        var preview = await service.BuildDocumentAsync(archive, ReceiptPrintReason.Reprint);
+        var barcodes = preview.Elements.Where(element => element.Kind == ReceiptPrintElementKind.Barcode).ToList();
+        Assert.Equal(2, barcodes.Count);
+        Assert.All(barcodes, barcode => Assert.Equal(FixedShortCode, barcode.Text));
+    }
+
+    private static DailyCloseArchive CreateArchive(
+        DateTime? businessDate = null,
+        DateTimeOffset? savedAt = null,
+        Guid? dailyCloseGuid = null)
     {
         var report = new DailyCloseReport(
             businessDate ?? new DateTime(2026, 5, 27),
@@ -417,7 +495,7 @@ public sealed class DailyClosePrintingTests
         };
 
         return new DailyCloseArchive(
-            Guid.NewGuid(),
+            dailyCloseGuid ?? Guid.NewGuid(),
             report,
             counts,
             savedAt ?? new DateTimeOffset(new DateTime(2026, 5, 27, 18, 30, 0, DateTimeKind.Local)),
