@@ -34,10 +34,6 @@ const keyboardAwareHosts = new Set([
 ]);
 
 const legacySafeInputs = new Map([
-  [
-    "src/features/daily-close/daily-close-screen.tsx",
-    new Set(["daily-close-count-${denominationCents}"]),
-  ],
   ["src/features/payments/ui/payment-screen.tsx", new Set(["payment-amount"])],
 ]);
 
@@ -136,7 +132,7 @@ test("所有系统软键盘输入都位于键盘感知滚动容器内", async ()
   assert.deepEqual([...seenAwareHosts].sort(), [...keyboardAwareHosts].sort());
 });
 
-test("日结保留已验证的键盘 inset 与焦点滚动闭环", async () => {
+test("日结点钞走应用内数字键盘：页面不含系统输入框，也不再依赖系统键盘避让", async () => {
   const dailyCloseSource = await readFile(
     new URL(
       "../src/features/daily-close/daily-close-screen.tsx",
@@ -145,9 +141,15 @@ test("日结保留已验证的键盘 inset 与焦点滚动闭环", async () => {
     "utf8",
   );
 
-  assert.match(dailyCloseSource, /automaticallyAdjustKeyboardInsets/);
-  assert.match(dailyCloseSource, /scrollResponderScrollNativeHandleToKeyboard/);
-  assert.match(dailyCloseSource, /onFocus=\{revealSummaryInput\}/);
+  // 插 USB 扫码枪后安卓不弹系统软键盘，点钞输入必须由页面内键盘提供。
+  assert.match(dailyCloseSource, /<DailyCloseKeypad/);
+  assert.doesNotMatch(dailyCloseSource, /TextInput/);
+  assert.doesNotMatch(dailyCloseSource, /KeyboardAvoidingView/);
+  assert.doesNotMatch(dailyCloseSource, /automaticallyAdjustKeyboardInsets/);
+  assert.doesNotMatch(
+    dailyCloseSource,
+    /scrollResponderScrollNativeHandleToKeyboard/,
+  );
 });
 
 async function collectSourceFiles(directoryUrl) {
