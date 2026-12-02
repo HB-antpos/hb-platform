@@ -21,18 +21,18 @@ public class ApplicationLogCleanupTests : IDisposable
     private readonly string _dbPath;
     private readonly ISqlSugarClient _db;
 
+    // 调度用例专用的轮询客户端：与 _db 指向同一个 SQLite 文件但各自持有独立连接。
+    // 一个 SqlSugar 客户端实例不是线程安全的，后台清理任务（经 BuildProvider 共用 _db）
+    // 与测试主线程若共用 _db 轮询，会出现「一边读结果集、另一边关连接」的
+    // "No data exists for the row/column" / "reader is closed" 间歇失败。
+    // 文件库允许多连接，读写冲突由驱动默认的 busy timeout 处理。
+    private readonly ISqlSugarClient _pollDb;
+
     public ApplicationLogCleanupTests()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"application-log-cleanup-{Guid.NewGuid():N}.db");
-        _db = new SqlSugarClient(
-            new ConnectionConfig
-            {
-                ConnectionString = $"DataSource={_dbPath}",
-                DbType = DbType.Sqlite,
-                IsAutoCloseConnection = true,
-                InitKeyType = InitKeyType.Attribute,
-            }
-        );
+        _db = CreateClient(_dbPath);
+        _pollDb = CreateClient(_dbPath);
         // 测试用 SQLite 不支持实体上的 nvarchar(max)，不能用 CodeFirst 建表，沿用手写建表语句。
         _db.Ado.ExecuteCommand(
             """
@@ -74,8 +74,20 @@ public class ApplicationLogCleanupTests : IDisposable
         );
     }
 
+    private static ISqlSugarClient CreateClient(string dbPath) =>
+        new SqlSugarClient(
+            new ConnectionConfig
+            {
+                ConnectionString = $"DataSource={dbPath}",
+                DbType = DbType.Sqlite,
+                IsAutoCloseConnection = true,
+                InitKeyType = InitKeyType.Attribute,
+            }
+        );
+
     public void Dispose()
     {
+        _pollDb.Dispose();
         _db.Dispose();
         SqliteTempFileCleanup.DeleteIfExists(_dbPath);
     }
@@ -341,7 +353,7 @@ public class ApplicationLogCleanupTests : IDisposable
         );
 
         await worker.StartAsync(CancellationToken.None);
-        await WaitUntilAsync(async () => await _db.Queryable<ApplicationLog>().CountAsync() == 0);
+        await WaitUntilAsync(async () => await _pollDb.Queryable<ApplicationLog>().CountAsync() == 0);
         await worker.StopAsync(CancellationToken.None);
 
         // 每次运行都要记录删除行数与耗时。
@@ -365,7 +377,7 @@ public class ApplicationLogCleanupTests : IDisposable
         );
 
         await worker.StartAsync(CancellationToken.None);
-        await WaitUntilAsync(async () => await _db.Queryable<ApplicationLog>().CountAsync() == 0);
+        await WaitUntilAsync(async () => await _pollDb.Queryable<ApplicationLog>().CountAsync() == 0);
         await worker.StopAsync(CancellationToken.None);
 
         // 前两次抛异常，第三次才成功：循环没有因异常退出。
