@@ -615,6 +615,177 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
   expect(onComplete).toHaveBeenCalledWith("order-ui-1");
 });
 
+async function openVoucherAndSubmit(
+  screen: Awaited<ReturnType<typeof render>>,
+): Promise<void> {
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+  );
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  await fireEvent.changeText(
+    screen.getByTestId("payment-voucher-code"),
+    "VOUCHER-UI-SECRET",
+  );
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+}
+
+test("券余额不足先弹混合支付引导不发起支付，用余额付款后给出下一步", async () => {
+  const runtime = new MixedPaymentRuntime();
+  runtime.startImpl = async () =>
+    snapshot({
+      status: "partial",
+      remaining: aud(800),
+      tenders: [
+        {
+          tenderGuid: "tender-voucher-part",
+          method: "voucher",
+          amount: aud(200),
+          reversible: true,
+        },
+      ],
+    });
+  const lookups: string[] = [];
+  const presenter = screenPresenter(runtime, undefined, async (code) => {
+    lookups.push(code);
+    return 200;
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+  );
+  expect(lookups).toEqual(["VOUCHER-UI-SECRET"]);
+  expect(runtime.startCalls).toHaveLength(0);
+  expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
+  expect(screen.getByTestId("payment-voucher-shortfall-balance")).toHaveTextContent(
+    formatAud(200, "zh"),
+  );
+  expect(screen.getByTestId("payment-voucher-shortfall-due")).toHaveTextContent(
+    formatAud(800, "zh"),
+  );
+  expect(screen.getByText("混合支付方法（按顺序）")).toBeTruthy();
+  expect(screen.queryByText("VOUCHER-UI-SECRET")).toBeNull();
+
+  await fireEvent.press(screen.getByTestId("payment-voucher-shortfall-use"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-mixed-guide")).toBeTruthy(),
+  );
+  expect(runtime.startCalls).toHaveLength(1);
+  expect(runtime.startCalls[0]).toMatchObject({
+    provider: "voucher",
+    amount: aud(200),
+    voucherCode: "VOUCHER-UI-SECRET",
+  });
+  expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+  expect(screen.getByTestId("payment-mixed-guide-cash")).toBeTruthy();
+  expect(screen.getByText("点「手动刷卡」收剩余全部")).toBeTruthy();
+  expect(screen.getByText("下一步：还差")).toBeTruthy();
+  expect(screen.queryByTestId("payment-status-partial")).toBeNull();
+  expect(screen.getByText("购物券已使用")).toBeTruthy();
+
+  // 暂存一部分现金后，下一步只剩刷卡，并说明现金会先记账。
+  await fireEvent.press(screen.getByTestId("payment-key-5"));
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  expect(screen.getByText("下一步：刷卡收")).toBeTruthy();
+  expect(screen.getByText("点「手动刷卡」，现金会先自动记账")).toBeTruthy();
+  expect(screen.queryByTestId("payment-mixed-guide-cash")).toBeNull();
+  expect(
+    JSON.stringify(presenter.getState()).includes("VOUCHER-UI-SECRET"),
+  ).toBe(false);
+});
+
+test("余额不足弹窗选择不用这张券：丢弃券码且不发起支付", async () => {
+  const runtime = new ScreenPaymentRuntime();
+  const presenter = screenPresenter(runtime, undefined, async () => 200);
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall-decline")).toBeTruthy(),
+  );
+  await fireEvent.press(screen.getByTestId("payment-voucher-shortfall-decline"));
+
+  expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+  expect(runtime.startCalls).toHaveLength(0);
+  expect(presenter.getState().voucherCaptured).toBe(false);
+  expect(screen.queryByTestId("payment-mixed-guide")).toBeNull();
+});
+
+test("券余额为 0 只提示改用别的方式；余额足够或查不到时照原流程收款", async () => {
+  const empty = new ScreenPaymentRuntime();
+  const emptyScreen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={screenPresenter(empty, undefined, async () => 0)}
+      showStatusStrip={false}
+    />,
+  );
+  await openVoucherAndSubmit(emptyScreen);
+  await waitFor(() =>
+    expect(emptyScreen.getByText("这张购物券已用完")).toBeTruthy(),
+  );
+  expect(emptyScreen.queryByTestId("payment-voucher-shortfall-use")).toBeNull();
+  await fireEvent.press(
+    emptyScreen.getByTestId("payment-voucher-shortfall-acknowledge"),
+  );
+  expect(empty.startCalls).toHaveLength(0);
+  await emptyScreen.unmount();
+
+  for (const balance of [5_000, null]) {
+    const runtime = new ScreenPaymentRuntime();
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        presenter={screenPresenter(runtime, undefined, async () => balance)}
+        showStatusStrip={false}
+      />,
+    );
+    await openVoucherAndSubmit(screen);
+    await waitFor(() => expect(runtime.startCalls).toHaveLength(1));
+    expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+    await screen.unmount();
+  }
+});
+
+test("分期订单券余额不足只提示每次一种方式，不给混合支付入口", async () => {
+  const { presenter, spies } = createUiPresenter({
+    selectedMethod: "voucher",
+    voucherCaptured: true,
+    checkout: {
+      flow: "installment-repayment",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+    },
+  });
+  presenter.previewVoucherShortfall = async () => ({
+    kind: "shortfall",
+    requestedCents: 1_000,
+    balanceCents: 200,
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+  );
+  expect(
+    screen.getByText("分期订单每次只能用一种付款方式。请改用现金或刷卡支付本次金额。"),
+  ).toBeTruthy();
+  expect(screen.queryByTestId("payment-voucher-shortfall-use")).toBeNull();
+  expect(spies.submitSelected).not.toHaveBeenCalled();
+});
+
 test("支付成功切换为独立结算页，显示现金找零与小票动作并隐藏付款控件", async () => {
   const { presenter } = createUiPresenter({
     phase: "success",
@@ -4485,11 +4656,13 @@ class ScreenLinklyOperator implements LinklyOperatorRuntimePort {
 function screenPresenter(
   runtime: ScreenPaymentRuntime,
   linklyOperator?: LinklyOperatorRuntimePort,
+  lookupVoucherBalance?: (voucherCode: string) => Promise<number | null>,
 ): PaymentPresenter {
   let action = 0;
   return new PaymentPresenter({
     runtime,
     ...(linklyOperator ? { linklyOperator } : {}),
+    ...(lookupVoucherBalance ? { lookupVoucherBalance } : {}),
     entry: {
       checkoutIntentId: "checkout-ui-1",
       expectedCartRevision: 3,
@@ -4794,3 +4967,18 @@ test("购物券码弹窗接收蓝牙扫码枪：整码录入但不回显、不�
   expect(broadcast).toEqual([]);
   expect(scanner.acceptBleText("AFTER-VOUCHER")).toBe(false);
 });
+
+/** 门店真实组合：现金 + 手动刷卡可用，收银员持有现金权限。 */
+class MixedPaymentRuntime extends ScreenPaymentRuntime {
+  public override listProviderAvailability(): readonly PaymentProviderAvailability[] {
+    return [providerAvailability("voucher"), providerAvailability("manual-card")];
+  }
+
+  public canTakeCash(): boolean {
+    return true;
+  }
+
+  public async startCash(): Promise<PaymentCheckoutPublicSnapshot> {
+    return snapshot();
+  }
+}

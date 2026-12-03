@@ -49,6 +49,10 @@ import { receiptQrMatrix } from "@hb/pos-receipt-core/features/local-history/rec
 import type {
   LinklySafeOperatorKey,
 } from "@/features/payments/runtime/linkly-operator-runtime";
+import type {
+  VoucherShortfall,
+  VoucherShortfallPreview,
+} from "@/features/payments/voucher/voucher-shortfall";
 import { calculateCashSettlement } from "@/features/sales/domain";
 import {
   PosButton,
@@ -294,6 +298,9 @@ export function PaymentScreen({
   // 暂存现金：只在界面层，点「完成支付」或发起刷卡前才落账。
   const [stagedCashCents, setStagedCashCents] = useState<number | null>(null);
   const [voucherEntryOpen, setVoucherEntryOpen] = useState(false);
+  // 券余额不足时的混合支付引导弹窗；打开期间券码仍留在 presenter 私有字段里。
+  const [voucherShortfall, setVoucherShortfall] = useState<VoucherShortfall | null>(null);
+  const [voucherChecking, setVoucherChecking] = useState(false);
   const [manualCardEntryOpen, setManualCardEntryOpen] = useState(false);
   // 宽屏工作区实测高度：用来倒推键盘行高，让三栏共用同一套行线。
   const [workspaceHeight, setWorkspaceHeight] = useState(0);
@@ -536,6 +543,26 @@ export function PaymentScreen({
     staged !== null || state.tenders.some((tender) => tender.method === "cash");
   const voucherSelectable =
     !entryLocked && !hasCash && canSelectPaymentMethod(state, "voucher");
+  // 券收了一部分后的「下一步」引导：只在普通销售（分期每单只有一笔付款，不存在混合）。
+  const voucherTenderApplied = state.tenders.some((tender) => tender.method === "voucher");
+  const guideCardMethods = [
+    ...(cardSelectable ? [t("tile.card")] : []),
+    ...(manualCardSelectable ? [t("tile.manualCard")] : []),
+  ];
+  const guideCash = cashSelectable && staged === null;
+  const mixedGuide: MixedPaymentGuideModel | null =
+    regularFlow &&
+    voucherTenderApplied &&
+    !entryLocked &&
+    displayRemainingCents > 0 &&
+    (guideCash || guideCardMethods.length > 0)
+      ? {
+          amountCents: displayRemainingCents,
+          stagedCash: staged !== null,
+          cash: guideCash,
+          cardMethods: guideCardMethods,
+        }
+      : null;
   const quickCashEnabled = cashSelectable && !stagedCovers;
   const showConfirmation =
     Boolean(presenter.confirm) &&
@@ -590,13 +617,20 @@ export function PaymentScreen({
       setVoucherEntryOpen(false);
     }
     if (
+      voucherShortfall !== null &&
+      !state.busy &&
+      (state.phase === "success" || state.selectedMethod !== "voucher")
+    ) {
+      setVoucherShortfall(null);
+    }
+    if (
       manualCardEntryOpen &&
       !state.busy &&
       (state.phase === "success" || state.selectedMethod !== "manual-card")
     ) {
       setManualCardEntryOpen(false);
     }
-  }, [manualCardEntryOpen, state.busy, state.phase, state.selectedMethod, voucherEntryOpen]);
+  }, [manualCardEntryOpen, state.busy, state.phase, state.selectedMethod, voucherEntryOpen, voucherShortfall]);
 
   // 蓝牙扫码枪不经过键盘，打不进券码框：券码弹窗打开期间登记接收器。扫码只录入券码，仍由收银员点按钮收款。
   const voucherInputRef = useRef<TextInput>(null);
@@ -711,11 +745,49 @@ export function PaymentScreen({
   const submitVoucher = (): void => {
     runAction(async () => {
       presenter.setAmountText(centsToAmountText(voucherAmountCents));
+      // 先只读查一次券余额：不够时弹混合支付引导，不产生任何支付尝试。
+      if (presenter.previewVoucherShortfall) {
+        setVoucherChecking(true);
+        let preview: VoucherShortfallPreview;
+        try {
+          preview = await presenter.previewVoucherShortfall();
+        } finally {
+          setVoucherChecking(false);
+        }
+        if (preview.kind === "stale") return;
+        if (preview.kind === "shortfall") {
+          setVoucherEntryOpen(false);
+          setVoucherShortfall({
+            requestedCents: preview.requestedCents,
+            balanceCents: preview.balanceCents,
+          });
+          return;
+        }
+      }
       if (await presenter.submitSelected()) {
         setVoucherEntryOpen(false);
         setAmountInput("");
       }
     });
+  };
+
+  const payWithVoucherBalance = (): void => {
+    if (!voucherShortfall || voucherShortfall.balanceCents <= 0) return;
+    const amountCents = voucherShortfall.balanceCents;
+    runAction(async () => {
+      presenter.setAmountText(centsToAmountText(amountCents));
+      const submitted = await presenter.submitSelected();
+      // 无论成败都丢弃券码并关闭弹窗；失败原因由页面上的错误横幅说明。
+      presenter.setVoucherCode("");
+      setVoucherShortfall(null);
+      if (submitted) setAmountInput("");
+    });
+  };
+
+  const dismissVoucherShortfall = (): void => {
+    if (state.busy) return;
+    presenter.setVoucherCode("");
+    setVoucherShortfall(null);
   };
 
   const closeVoucherEntry = (): void => {
@@ -828,8 +900,12 @@ export function PaymentScreen({
       onManualCard={handleManualCard}
       onVoucher={handleVoucher}
       state={state}
+      suggestCard={mixedGuide !== null && cardSelectable}
+      suggestCash={mixedGuide?.cash === true}
+      suggestManualCard={mixedGuide !== null && manualCardSelectable}
       t={t}
       voucherSelectable={voucherSelectable}
+      voucherUsed={voucherTenderApplied}
     />
   );
   const tendersCard = (
@@ -838,6 +914,7 @@ export function PaymentScreen({
       height={wide ? 3 * metrics.keyRow + 2 * metrics.gap : null}
       installmentModeControl={installmentModeControl}
       locale={locale}
+      mixedGuide={mixedGuide}
       onCancelPreparedCash={() => setPreparedCashCancellationOpen(true)}
       onParkedForRecovery={onParkedForRecovery}
       onRemoveStagedCash={() => setStagedCashCents(null)}
@@ -1241,7 +1318,7 @@ export function PaymentScreen({
                   tone="secondary"
                 />
                 <ActionButton
-                  disabled={state.busy || !state.voucherCaptured}
+                  disabled={state.busy || voucherChecking || !state.voucherCaptured}
                   label={`${t("voucher.submit")} · ${formatAud(voucherAmountCents, locale)}`}
                   onPress={submitVoucher}
                   style={styles.confirmationAction}
@@ -1252,6 +1329,46 @@ export function PaymentScreen({
             </View>
           </PosKeyboardAwareScrollView>
         </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={dismissVoucherShortfall}
+        supportedOrientations={["landscape-left", "landscape-right"]}
+        testID="payment-voucher-shortfall-native-modal"
+        transparent
+        visible={voucherShortfall !== null}
+      >
+        {voucherShortfall ? (
+          // 不设点背景关闭：误触会丢掉已录入的券码，必须按按钮选择。
+          <View accessibilityViewIsModal style={styles.confirmationBackdrop}>
+            <PosKeyboardAwareScrollView
+              contentContainerStyle={styles.modalScrollContent}
+              style={styles.modalScroll}
+              testID="payment-voucher-shortfall-scroll"
+            >
+              <VoucherShortfallDialog
+                busy={state.busy}
+                cardMethods={[
+                  ...(cardChannel !== null && canSelectPaymentMethod(state, cardChannel)
+                    ? [t("tile.card")]
+                    : []),
+                  ...(canSelectPaymentMethod(state, "manual-card")
+                    ? [t("tile.manualCard")]
+                    : []),
+                ]}
+                cashPossible={canSelectPaymentMethod(state, "cash")}
+                locale={locale}
+                onDismiss={dismissVoucherShortfall}
+                onUse={payWithVoucherBalance}
+                regularFlow={regularFlow}
+                remainingCents={remainingCents}
+                shortfall={voucherShortfall}
+                t={t}
+              />
+            </PosKeyboardAwareScrollView>
+          </View>
+        ) : null}
       </Modal>
 
       <Modal
@@ -2326,8 +2443,12 @@ function PaymentMethodsCard({
   onManualCard,
   onVoucher,
   state,
+  suggestCard,
+  suggestCash,
+  suggestManualCard,
   t,
   voucherSelectable,
+  voucherUsed,
 }: Readonly<{
   cardChannel: PaymentCardChannel | null;
   cardSelectable: boolean;
@@ -2342,8 +2463,12 @@ function PaymentMethodsCard({
   onManualCard(): void;
   onVoucher(): void;
   state: PaymentPresenterState;
+  suggestCard: boolean;
+  suggestCash: boolean;
+  suggestManualCard: boolean;
   t: Translate;
   voucherSelectable: boolean;
+  voucherUsed: boolean;
 }>) {
   usePosThemeVersion();
   const fontSize = metrics.large ? 17 : 15;
@@ -2385,6 +2510,7 @@ function PaymentMethodsCard({
             icon="cash"
             label={t("tile.cash")}
             onPress={onCash}
+            suggested={suggestCash}
             testID="payment-method-cash"
             tone="cash"
           />
@@ -2395,6 +2521,7 @@ function PaymentMethodsCard({
             icon="credit-card-outline"
             label={t("tile.card")}
             onPress={onCard}
+            suggested={suggestCard}
             testID="payment-method-card"
             tone="card"
           />
@@ -2406,6 +2533,7 @@ function PaymentMethodsCard({
             icon="keyboard-outline"
             label={t("tile.manualCard")}
             onPress={onManualCard}
+            suggested={suggestManualCard}
             testID="payment-method-manual-card"
             tone="plain"
           />
@@ -2413,7 +2541,7 @@ function PaymentMethodsCard({
             disabled={!voucherSelectable}
             fontSize={fontSize}
             icon="ticket-percent-outline"
-            label={t("tile.voucher")}
+            label={voucherUsed ? t("tile.voucherUsed") : t("tile.voucher")}
             onPress={onVoucher}
             testID="payment-method-voucher"
             tone="voucher"
@@ -2434,6 +2562,7 @@ function PaymentMethodTile({
   icon,
   label,
   onPress,
+  suggested = false,
   testID,
   tone,
 }: Readonly<{
@@ -2443,6 +2572,8 @@ function PaymentMethodTile({
   icon: PosIconName;
   label: string;
   onPress(): void;
+  /** 混合支付「下一步」建议点的按钮，加粗描边。 */
+  suggested?: boolean;
   testID: string;
   tone: "cash" | "card" | "plain" | "voucher";
 }>) {
@@ -2469,6 +2600,7 @@ function PaymentMethodTile({
         tone === "card" && styles.methodTileCard,
         tone === "voucher" && styles.methodTileVoucher,
         disabled && styles.methodTileDisabled,
+        suggested && !disabled && styles.methodTileSuggested,
         pressed && !disabled && styles.pressed,
       ]}
       testID={testID}
@@ -2499,6 +2631,7 @@ function PaymentTendersCard({
   height,
   installmentModeControl,
   locale,
+  mixedGuide,
   onCancelPreparedCash,
   onParkedForRecovery,
   onRemoveStagedCash,
@@ -2513,6 +2646,7 @@ function PaymentTendersCard({
   height: number | null;
   installmentModeControl: PaymentInstallmentModeControl | undefined;
   locale: PaymentLocale;
+  mixedGuide: MixedPaymentGuideModel | null;
   onCancelPreparedCash(): void;
   onParkedForRecovery: (() => void) | undefined;
   onRemoveStagedCash(): void;
@@ -2631,7 +2765,8 @@ function PaymentTendersCard({
             />
           </View>
         ) : null}
-        {showStatusPanel ? (
+        {/* 有混合支付引导时，「已记录部分付款」的通用提示由引导框代替。 */}
+        {showStatusPanel && !(mixedGuide && state.phase === "partial") ? (
           state.phase === "ready" ? (
             empty ? (
               <View style={styles.emptyTenders} testID="payment-status-ready">
@@ -2665,6 +2800,250 @@ function PaymentTendersCard({
           t={t}
         />
       </ScrollView>
+      {mixedGuide ? (
+        <MixedPaymentGuide guide={mixedGuide} locale={locale} t={t} />
+      ) : null}
+    </View>
+  );
+}
+
+type MixedPaymentGuideModel = Readonly<{
+  amountCents: number;
+  /** 已有暂存现金：下一步只剩刷卡，现金会随刷卡先记账。 */
+  stagedCash: boolean;
+  cash: boolean;
+  /** 当前可点的刷卡按钮名称。 */
+  cardMethods: readonly string[];
+}>;
+
+/** 把一或两个按钮名拼成界面用语。 */
+function methodNames(names: readonly string[], t: Translate): string {
+  const [first = "", second] = names;
+  return second === undefined
+    ? t("mixed.oneMethod", { first })
+    : t("mixed.twoMethods", { first, second });
+}
+
+/** 「已添加支付」卡底部：购物券收了一部分后告诉收银员剩下怎么收。 */
+function MixedPaymentGuide({
+  guide,
+  locale,
+  t,
+}: Readonly<{
+  guide: MixedPaymentGuideModel;
+  locale: PaymentLocale;
+  t: Translate;
+}>) {
+  usePosThemeVersion();
+  const methods = guide.cardMethods.length > 0 ? methodNames(guide.cardMethods, t) : null;
+  return (
+    <View style={styles.mixedGuide} testID="payment-mixed-guide">
+      <View style={styles.mixedGuideHead}>
+        <Text style={styles.mixedGuideLead}>
+          {guide.stagedCash ? t("mixed.nextCard") : t("mixed.nextDue")}
+        </Text>
+        <Text style={styles.mixedGuideAmount}>{formatAud(guide.amountCents, locale)}</Text>
+      </View>
+      {guide.cash ? (
+        <View style={styles.mixedGuideLine} testID="payment-mixed-guide-cash">
+          <Text style={styles.mixedGuideTag}>{t("mixed.cashTag")}</Text>
+          <Text style={styles.mixedGuideText}>{t("mixed.cashHint")}</Text>
+        </View>
+      ) : null}
+      {methods ? (
+        <View style={styles.mixedGuideLine} testID="payment-mixed-guide-card">
+          <Text style={styles.mixedGuideTag}>{t("mixed.cardTag")}</Text>
+          <Text style={styles.mixedGuideText}>
+            {guide.stagedCash
+              ? t("mixed.cardAfterCashHint", { methods })
+              : t("mixed.cardHint", { methods })}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * 券余额不足弹窗。普通销售给出混合支付步骤和「用券付余额」；
+ * 券已用完或分期订单（每单只能一种方式）只提示改用别的方式。
+ */
+function VoucherShortfallDialog({
+  busy,
+  cardMethods,
+  cashPossible,
+  locale,
+  onDismiss,
+  onUse,
+  regularFlow,
+  remainingCents,
+  shortfall,
+  t,
+}: Readonly<{
+  busy: boolean;
+  cardMethods: readonly string[];
+  cashPossible: boolean;
+  locale: PaymentLocale;
+  onDismiss(): void;
+  onUse(): void;
+  regularFlow: boolean;
+  remainingCents: number;
+  shortfall: VoucherShortfall;
+  t: Translate;
+}>) {
+  usePosThemeVersion();
+  const { requestedCents, balanceCents } = shortfall;
+  const usedUp = balanceCents <= 0;
+  const canSplit = regularFlow && !usedUp;
+  const balance = formatAud(balanceCents, locale);
+  const methods = cardMethods.length > 0 ? methodNames(cardMethods, t) : null;
+  const cashEnough = cashPossible ? t("voucher.shortfall.cashEnough") : "";
+  const steps = [
+    {
+      key: "voucher",
+      title: t("voucher.shortfall.voucherStep", { amount: balance }),
+      hint: t("voucher.shortfall.voucherStepHint", { amount: balance }),
+    },
+    ...(cashPossible
+      ? [{
+          key: "cash",
+          title: t("voucher.shortfall.cashStep"),
+          // 没有可用的刷卡方式时，「现金已够就完成」写在现金这一步。
+          hint: `${t("voucher.shortfall.cashStepHint")}${methods ? "" : cashEnough}`,
+        }]
+      : []),
+    ...(methods
+      ? [{
+          key: "card",
+          title: t("voucher.shortfall.cardStep"),
+          hint: `${t("mixed.cardHint", { methods })}${cashEnough}`,
+        }]
+      : []),
+  ];
+  return (
+    <View style={styles.confirmationCard} testID="payment-voucher-shortfall">
+      <View style={styles.shortfallHead}>
+        <View style={styles.shortfallBadge}>
+          <MaterialCommunityIcons
+            accessible={false}
+            color={posColors.yellowInk}
+            name="ticket-percent-outline"
+            size={28}
+          />
+        </View>
+        <View style={styles.shortfallHeadText}>
+          <Text accessibilityRole="header" style={styles.confirmationTitle}>
+            {usedUp ? t("voucher.shortfall.usedUpTitle") : t("voucher.shortfall.title")}
+          </Text>
+          <Text style={styles.shortfallSubtitle}>
+            {canSplit ? t("voucher.shortfall.splitSubtitle") : t("voucher.shortfall.notCharged")}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.shortfallAmounts}>
+        <View style={styles.shortfallAmount}>
+          <Text style={styles.shortfallAmountLabel}>
+            {regularFlow && requestedCents === remainingCents
+              ? t("voucher.shortfall.orderDue")
+              : t("voucher.shortfall.requested")}
+          </Text>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={styles.shortfallAmountValue}>
+            {formatAud(requestedCents, locale)}
+          </Text>
+        </View>
+        <View style={[styles.shortfallAmount, styles.shortfallAmountBalance]}>
+          <Text style={[styles.shortfallAmountLabel, styles.shortfallBalanceInk]}>
+            {t("voucher.shortfall.balance")}
+          </Text>
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={[styles.shortfallAmountValue, styles.shortfallBalanceInk]}
+            testID="payment-voucher-shortfall-balance"
+          >
+            {balance}
+          </Text>
+        </View>
+        <View style={[styles.shortfallAmount, styles.shortfallAmountDue]}>
+          <Text style={styles.shortfallAmountLabel}>{t("voucher.shortfall.stillDue")}</Text>
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={styles.shortfallAmountValue}
+            testID="payment-voucher-shortfall-due"
+          >
+            {formatAud(requestedCents - balanceCents, locale)}
+          </Text>
+        </View>
+      </View>
+      {canSplit ? (
+        <>
+          <View style={styles.shortfallBar}>
+            <View
+              style={[
+                styles.shortfallBarFill,
+                { width: `${Math.round((balanceCents / requestedCents) * 100)}%` },
+              ]}
+            />
+          </View>
+          <Text style={styles.shortfallHow}>{t("voucher.shortfall.howTitle")}</Text>
+          <View style={styles.shortfallSteps}>
+            {steps.map((step, index) => (
+              <View
+                key={step.key}
+                style={[styles.shortfallStep, index > 0 && styles.shortfallStepDivider]}
+                testID={`payment-voucher-shortfall-step-${step.key}`}
+              >
+                <View style={styles.shortfallStepNumber}>
+                  <Text style={styles.shortfallStepNumberText}>{index + 1}</Text>
+                </View>
+                <View style={styles.shortfallStepBody}>
+                  <Text style={styles.shortfallStepTitle}>{step.title}</Text>
+                  <Text style={styles.shortfallStepHint}>{step.hint}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </>
+      ) : (
+        <Text style={styles.shortfallMessage}>
+          {usedUp
+            ? t("voucher.shortfall.usedUpBody")
+            : t("voucher.shortfall.installmentBody")}
+        </Text>
+      )}
+      <View style={styles.confirmationActions}>
+        {canSplit ? (
+          <>
+            <ActionButton
+              disabled={busy}
+              label={t("voucher.shortfall.decline")}
+              onPress={onDismiss}
+              sound="navigate"
+              style={styles.confirmationAction}
+              testID="payment-voucher-shortfall-decline"
+              tone="secondary"
+            />
+            <ActionButton
+              disabled={busy}
+              label={t("voucher.shortfall.use", { amount: balance })}
+              onPress={onUse}
+              style={styles.shortfallPrimary}
+              testID="payment-voucher-shortfall-use"
+              tone="primary"
+            />
+          </>
+        ) : (
+          <ActionButton
+            disabled={busy}
+            label={t("voucher.shortfall.acknowledge")}
+            onPress={onDismiss}
+            style={styles.confirmationAction}
+            testID="payment-voucher-shortfall-acknowledge"
+            tone="primary"
+          />
+        )}
+      </View>
     </View>
   );
 }
@@ -4220,6 +4599,220 @@ const styles = createPosStyles((colors) => ({
     borderColor: colors.yellowBorder,
     backgroundColor: colors.yellowSoft,
   },
+  methodTileSuggested: {
+    borderWidth: 3,
+    borderColor: colors.accent,
+  },
+
+  mixedGuide: {
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+    padding: 10,
+    gap: 6,
+  },
+
+  mixedGuideHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+
+  mixedGuideLead: {
+    flex: 1,
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+
+  mixedGuideAmount: {
+    color: colors.ink,
+    fontSize: 24,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+
+  mixedGuideLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+  },
+
+  mixedGuideTag: {
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  mixedGuideText: {
+    flex: 1,
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18,
+  },
+
+  shortfallHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+
+  shortfallBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.yellowBorder,
+    backgroundColor: colors.yellowSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  shortfallHeadText: {
+    flex: 1,
+  },
+
+  shortfallSubtitle: {
+    color: colors.mutedInk,
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 20,
+  },
+
+  shortfallAmounts: {
+    marginTop: 18,
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  shortfallAmount: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+  },
+
+  shortfallAmountBalance: {
+    borderColor: colors.yellowBorder,
+    backgroundColor: colors.yellowSoft,
+  },
+
+  shortfallAmountDue: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
+
+  shortfallAmountLabel: {
+    color: colors.mutedInk,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  shortfallAmountValue: {
+    color: colors.ink,
+    fontSize: 25,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+
+  shortfallBalanceInk: {
+    color: colors.yellowInk,
+  },
+
+  shortfallBar: {
+    marginTop: 12,
+    height: 12,
+    borderRadius: 6,
+    overflow: "hidden",
+    backgroundColor: colors.surfaceSunken,
+  },
+
+  shortfallBarFill: {
+    height: "100%",
+    backgroundColor: colors.yellow,
+  },
+
+  shortfallHow: {
+    marginTop: 18,
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+
+  shortfallSteps: {
+    marginTop: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  shortfallStep: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+
+  shortfallStepDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+
+  shortfallStepNumber: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.inverseSurface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  shortfallStepNumberText: {
+    color: colors.onInverse,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+
+  shortfallStepBody: {
+    flex: 1,
+  },
+
+  shortfallStepTitle: {
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: "900",
+  },
+
+  shortfallStepHint: {
+    color: colors.mutedInk,
+    fontSize: 13.5,
+    fontWeight: "600",
+    lineHeight: 19,
+  },
+
+  shortfallMessage: {
+    marginTop: 18,
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 26,
+  },
+
+  shortfallPrimary: {
+    flex: 1.6,
+  },
+
   methodTileDisabled: {
     borderColor: colors.disabledBorder,
     backgroundColor: colors.disabledSurface,

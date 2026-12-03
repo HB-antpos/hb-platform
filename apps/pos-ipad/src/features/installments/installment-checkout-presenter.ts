@@ -42,6 +42,11 @@ import type {
   InstallmentCreatePaymentEntry,
   InstallmentRepaymentPaymentEntry,
 } from "@/features/payments/ui/unified-payment-entry";
+import {
+  previewVoucherShortfall,
+  type VoucherBalanceLookup,
+  type VoucherShortfallPreview,
+} from "@/features/payments/voucher/voucher-shortfall";
 
 type InstallmentCheckoutEntry =
   | InstallmentCreatePaymentEntry
@@ -49,6 +54,8 @@ type InstallmentCheckoutEntry =
 
 export type InstallmentCheckoutPresenterOptions = Readonly<{
   entry: InstallmentCheckoutEntry | null;
+  /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup;
   /** 员工操作审计（旁路尽力写）；缺省不写，旧测试 / 非生产实现不受影响。 */
   audit?: InstallmentAuditPort | null;
   createDrafts: InstallmentCreateDraftPort;
@@ -332,6 +339,20 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     this.patch({
       voucherCaptured: this.voucherReference.length > 0,
       fieldIssue: null,
+    });
+  }
+
+  public previewVoucherShortfall(): Promise<VoucherShortfallPreview> {
+    return previewVoucherShortfall({
+      lookup: this.options.lookupVoucherBalance,
+      readVoucherCode: () => this.voucherReference,
+      // 分期每单只能有一笔付款；已有付款时让提交校验自行拒绝。
+      requested:
+        this.state.selectedMethod === "voucher" && this.state.tenders.length === 0
+          ? parseAudInput(this.state.amountText)
+          : null,
+      remaining: this.state.remaining,
+      isActive: () => !this.destroyed,
     });
   }
 

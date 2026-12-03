@@ -114,6 +114,7 @@ import {
   PaymentPresenter,
   type PaymentCheckoutEntryContext,
 } from "@/features/payments/ui/payment-presenter";
+import type { VoucherBalanceLookup } from "@/features/payments/voucher/voucher-shortfall";
 import type {
   DurableOnlineReturnRefundPort,
 } from "@hb/pos-domain/features/returns/adapters/durable-return-execution-orchestrator";
@@ -236,6 +237,8 @@ export type ProductionPaymentRuntimeDependencies = Readonly<{
   connectivity: PaymentConnectivityPort;
   bootstrap?: PaymentProviderRuntimeBootstrap | undefined;
   receiptSettings?: PaymentReceiptSettingsPort | undefined;
+  /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup | undefined;
   /** 缺失时 Blocked 撤券仍保持阻断（失败关闭），不提供人工作废入口。 */
   authorizeTenderReversalVoid?: TenderReversalVoidAuthorizer | undefined;
   /** 冷启动支付草稿无法精确重算、已改按耐久购物车恢复时的诊断旁路（只含字段路径）。 */
@@ -1205,6 +1208,9 @@ export function createProductionPaymentRuntime(
             : {}),
           entry: normalizeEntry(entry, input.activeCart.getSnapshot()),
           createActionId: input.createId,
+          ...(input.lookupVoucherBalance
+            ? { lookupVoucherBalance: input.lookupVoucherBalance }
+            : {}),
         }));
         // 登记存活：destroy 时恰好注销一次（页面卸载 / 切换绑定都会走 destroy）。
         livePaymentPresenters += 1;

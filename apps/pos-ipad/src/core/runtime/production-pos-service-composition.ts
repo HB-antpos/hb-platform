@@ -93,6 +93,7 @@ import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostic
 import type { InstallmentParkReporter } from "../logging/installment-park-log";
 import type { TakeoverReporter } from "../logging/takeover-log";
 import { VoucherHbposApi } from "../../features/payments/voucher";
+import { createVoucherBalanceLookup } from "../../features/payments/voucher/voucher-shortfall";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
 import {
   CashFulfilmentPlanner,
@@ -1988,7 +1989,13 @@ export function createProductionPosRuntimeServices(
     },
   });
 
+  // 只读查券余额：付款页在发起收款前用它提示「余额不足、请混合支付」。门店号取本机可信注册信息。
+  const lookupVoucherBalance = createVoucherBalanceLookup(
+    new VoucherHbposApi(input.transport),
+    input.auditMetadata.storeCode,
+  );
   const paymentRuntime = createProductionPaymentRuntime({
+    lookupVoucherBalance,
     database: input.database,
     repositories,
     encryptor: input.encryptor,
@@ -2174,6 +2181,7 @@ export function createProductionPosRuntimeServices(
               ),
           },
           voucherIntents: persistence.voucherIntents,
+          lookupVoucherBalance,
           // 分期新建 / 续付 / 取消 / 作废 / 提货的员工操作审计（旁路尽力写）。
           audit: repositories.audit,
           sha256Hex: input.sha256Hex,
