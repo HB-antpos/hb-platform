@@ -43,8 +43,6 @@ export type SalesErrorCode =
   | "terminal-recovery-required"
   | "authorization-denied"
   | "cart-update-failed"
-  /** 取回的挂单只剩最后一行，删除 / 减到 0 被保护机制拒绝：须用「清空购物车」整单释放。 */
-  | "recalled-cart-clear-required"
   | "invalid-quantity"
   | "invalid-price"
   /** 手工输入的单价超过 MAX_MANUAL_UNIT_PRICE_CENTS（9999）：拒绝本次输入，购物车不变。 */
@@ -1517,12 +1515,7 @@ export class SalesPresenter {
               "SALES_OPERATION_NOT_AUTHORIZED",
             )
               ? "authorization-denied"
-              : hasErrorCode(
-                    error,
-                    "ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED",
-                  )
-                ? "recalled-cart-clear-required"
-                : "cart-update-failed"),
+              : "cart-update-failed"),
         });
         return false;
       });

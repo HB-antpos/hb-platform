@@ -2299,21 +2299,3 @@ test("终端取单待恢复一进收银页就可见，解除后撤掉状态与�
 
   presenter.destroy();
 });
-
-test("删 / 减取回挂单最后一行被拒时给出「用清空购物车」的专用错误", async () => {
-  const cart = new MemoryCartPort(saleCart());
-  const rejected = async (): Promise<never> => {
-    throw codedFailure("ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED");
-  };
-  cart.removeLine = rejected;
-  cart.decreaseLine = rejected;
-  const { presenter } = createPresenter({ cart });
-
-  assert.equal(await presenter.removeLine("line-1"), false);
-  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
-  presenter.dismissError();
-  assert.equal(await presenter.decreaseLine("line-1"), false);
-  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
-
-  presenter.destroy();
-});

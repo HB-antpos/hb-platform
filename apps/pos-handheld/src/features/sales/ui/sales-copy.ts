@@ -232,10 +232,6 @@ export const salesEnglishCopy = {
   "error.authorizationDenied":
     "Supervisor authorization is required for this operation.",
   "error.cartUpdateFailed": "The cart could not be updated.",
-  "error.recalledCartClearRequired":
-    "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Use “Clear cart” at the bottom; the sale returns to Held sales.",
-  "error.recalledCartClearRequiredCompact":
-    "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Tap the bin button at the bottom (Clear cart); the sale returns to Held sales.",
   "error.invalidQuantity": "Enter a positive whole-number quantity.",
   "error.invalidPrice": "Enter a valid price with up to two decimals.",
   "error.priceTooHigh": "Price cannot exceed {{max}}.",
@@ -483,10 +479,6 @@ const salesChineseCopy = {
     "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。",
   "error.authorizationDenied": "此操作需要主管授权。",
   "error.cartUpdateFailed": "购物车更新失败。",
-  "error.recalledCartClearRequired":
-    "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点底部的“清空购物车”，挂单会退回挂单列表。",
-  "error.recalledCartClearRequiredCompact":
-    "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点底部的垃圾桶按钮（清空购物车），挂单会退回挂单列表。",
   "error.invalidQuantity": "请输入正整数数量。",
   "error.invalidPrice": "请输入最多两位小数的有效价格。",
   "error.priceTooHigh": "价格不能超过 {{max}}。",

@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   ACTIVE_PRICING_CART_BUSY,
   ACTIVE_PRICING_CART_DEVICE_SCOPE_INVALIDATED,
-  ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED,
   ACTIVE_PRICING_CART_STALE_LEASE,
   ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED,
   ACTIVE_PRICING_CART_UPDATE_TRANSITION,
@@ -566,43 +565,6 @@ test("同车释放 active binding 在 lease 内递增 revision，过期 lease �
   );
 });
 
-test("已召回购物车删除最后一行/减到 0 被阻止并引导普通清车，非最后一行仍可编辑", async () => {
-  const activeCart = session();
-  const binding = recallBinding();
-  activeCart.blockForRecallRecovery(binding);
-  await activeCart.runExclusive((lease) => {
-    lease.replace(cartWithLine().stateSnapshot(), binding);
-  });
-
-  // 最后一行删除/递减会留下空车 + Active binding（孤儿 Active），必须阻止。
-  assert.throws(
-    () => activeCart.removeLine("line-1"),
-    hasCode(ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED),
-  );
-  assert.throws(
-    () => activeCart.decreaseLine("line-1"),
-    hasCode(ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED),
-  );
-  assert.equal(activeCart.read().cart.lines.length, 1);
-  assert.equal(activeCart.read().recallBinding?.holdId, "hold-1");
-
-  // 数量大于 1 时照常递减；有第二行时删其中一行仍允许（购物车不会因此清空）。
-  assert.equal(activeCart.increaseLine("line-1"), true);
-  assert.equal(activeCart.decreaseLine("line-1"), true);
-  activeCart.addItem({
-    lineId: "line-2",
-    productCode: "P2",
-    itemNumber: null,
-    lookupCode: "2",
-    displayName: "Coffee",
-    unitPrice: { currency: "AUD", cents: 700 },
-    syncProvenance: { referenceCode: null, priceSource: 0 },
-  });
-  assert.equal(activeCart.removeLine("line-2"), true);
-  assert.equal(activeCart.read().cart.lines.length, 1);
-  assert.equal(activeCart.read().recallBinding?.holdId, "hold-1");
-});
-
 test("启动恢复围栏经真实适配器传到 Presenter：扫码给出原因，精确恢复后提示自动撤掉", async () => {
   const activeCart = session();
   const binding = recallBinding();
@@ -625,27 +587,6 @@ test("启动恢复围栏经真实适配器传到 Presenter：扫码给出原因�
   assert.equal(presenter.getState().terminalRecoveryRequired, false);
   assert.equal(presenter.getState().errorCode, null);
   assert.equal(presenter.getState().cart.lines.length, 1);
-
-  presenter.destroy();
-});
-
-test("取回挂单删/减最后一行经授权链路到 Presenter 时给出「用清空购物车」的专用错误", async () => {
-  const activeCart = session();
-  const binding = recallBinding();
-  activeCart.blockForRecallRecovery(binding);
-  await activeCart.runExclusive((lease) => {
-    lease.replace(cartWithLine().stateSnapshot(), binding);
-  });
-  const presenter = connectedPresenter(activeCart);
-
-  assert.equal(await presenter.decreaseLine("line-1"), false);
-  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
-  presenter.dismissError();
-  assert.equal(await presenter.removeLine("line-1"), false);
-  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
-  // 保护只拒绝本次删减：最后一行与 binding 都还在。
-  assert.equal(activeCart.read().cart.lines.length, 1);
-  assert.equal(activeCart.read().recallBinding?.holdId, "hold-1");
 
   presenter.destroy();
 });
