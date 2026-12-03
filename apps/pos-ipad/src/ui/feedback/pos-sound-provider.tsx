@@ -31,6 +31,7 @@ const SOUND_GROUP_BY_CUE: Readonly<Record<PosSoundCue, PosSoundGroup>> = {
   "query-found": "special-node",
   "query-empty": "special-node",
   "query-error": "special-node",
+  "choice-needed": "special-node",
   "cart-added": "special-node",
   "cart-incremented": "special-node",
   "cart-not-found": "special-node",
@@ -64,6 +65,7 @@ const SOURCES: Readonly<Record<PosSoundCue, number>> = {
   "cart-incremented": require("../../../assets/sounds/cart-incremented.wav"),
   "cart-not-found": require("../../../assets/sounds/cart-not-found.wav"),
   "cart-failed-blocked": require("../../../assets/sounds/cart-failed-blocked.wav"),
+  "choice-needed": require("../../../assets/sounds/choice-needed.wav"),
 };
 
 type ActivePlayback = Readonly<{

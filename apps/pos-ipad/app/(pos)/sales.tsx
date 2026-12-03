@@ -903,6 +903,7 @@ function SalesSoundBridge({ presenter }: Readonly<{ presenter: SalesPresenter }>
           case "query-found":
           case "query-empty":
           case "query-error":
+          case "choice-needed":
             play(event.kind);
             return;
           case "added":

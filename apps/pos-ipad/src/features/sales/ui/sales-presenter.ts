@@ -153,6 +153,8 @@ export type SalesFeedbackEvent = Readonly<{
     | "query-found"
     | "query-empty"
     | "query-error"
+    /** 一个码匹配到多个商品，等收银员挑选。 */
+    | "choice-needed"
     | "added"
     | "incremented"
     | "not-found"
@@ -1745,7 +1747,7 @@ export class SalesPresenter {
     this.publishFeedback({
       attemptId: selection.selectionId,
       source: selection.source,
-      kind: "query-found",
+      kind: "choice-needed",
     });
   }
 

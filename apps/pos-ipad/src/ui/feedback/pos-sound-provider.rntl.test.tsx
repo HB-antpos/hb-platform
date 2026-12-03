@@ -128,7 +128,7 @@ test("Provider 根级预载全部 cue、保留音频会话，并把同类点击�
       shouldPlayInBackground: false,
     }),
   );
-  expect(ExpoAudio.createAudioPlayer).toHaveBeenCalledTimes(11);
+  expect(ExpoAudio.createAudioPlayer).toHaveBeenCalledTimes(12);
 
   await fireEvent.press(screen.getByTestId("sound-play-tap"));
   await waitFor(() => expect(preloadedPlayer(0).play).toHaveBeenCalledTimes(1));
@@ -147,7 +147,7 @@ test("每个预载播放器都交给输出路由，提示音不跟着去 HDMI �
     </PosSoundProvider>,
   );
 
-  await waitFor(() => expect(mockKeepPlayerOffHdmi).toHaveBeenCalledTimes(11));
+  await waitFor(() => expect(mockKeepPlayerOffHdmi).toHaveBeenCalledTimes(12));
   __mockAudioPlayers.forEach((player, index) => {
     expect(mockKeepPlayerOffHdmi.mock.calls[index]?.[0]).toBe(player);
   });
@@ -165,7 +165,7 @@ test.each([
     </PosSoundProvider>,
   );
 
-  await waitFor(() => expect(__mockAudioPlayers).toHaveLength(11));
+  await waitFor(() => expect(__mockAudioPlayers).toHaveLength(12));
   for (const player of __mockAudioPlayers) {
     expect(player.seekTo).toHaveBeenCalledTimes(times);
     for (const [position] of player.seekTo.mock.calls as [number][]) {
@@ -383,7 +383,7 @@ test("卸载会取消晚到 seek，并暂停、释放全部预载播放器", asy
   await fireEvent.press(screen.getByTestId("sound-play-tap"));
   screen.unmount();
 
-  expect(__mockAudioPlayers).toHaveLength(11);
+  expect(__mockAudioPlayers).toHaveLength(12);
   await waitFor(() => {
     for (const player of __mockAudioPlayers) {
       expect(player.pause).toHaveBeenCalledTimes(1);
