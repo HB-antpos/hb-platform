@@ -129,7 +129,7 @@ internal sealed class FaceMatchPipeline
             return new MatchOutcome(true, new TrafficDelta(), 0);
         }
 
-        if (ResolveEngine(capture.StoreCode) is not { } engine)
+        if (ResolveEngine(capture.StoreCode, mode) is not { } engine)
         {
             return await SkipWithoutEngineAsync(capture, bodyKey, now, cancellationToken);
         }
@@ -327,7 +327,7 @@ internal sealed class FaceMatchPipeline
         try
         {
             var now = _timeProvider.GetUtcNow();
-            if (ResolveEngine(capture.StoreCode) is not { } engine)
+            if (ResolveEngine(capture.StoreCode, mode) is not { } engine)
             {
                 // 选了本地引擎但本地引擎不可用：不评估，也不改用腾讯云。
                 WarnEngineUnavailable(capture);
@@ -434,7 +434,7 @@ internal sealed class FaceMatchPipeline
             return 0;
         }
 
-        if (ResolveEngine(capture.StoreCode) is not { } engine)
+        if (ResolveEngine(capture.StoreCode, mode) is not { } engine)
         {
             // 选了本地引擎但本地引擎不可用：不查名单，也不改用腾讯云。
             WarnEngineUnavailable(capture);
@@ -488,12 +488,13 @@ internal sealed class FaceMatchPipeline
     private readonly record struct EngineBinding(FaceEngineKind Kind, IFaceMatcher Matcher, IVisitorRegistry Registry);
 
     /// <summary>
-    /// 按门店配置选引擎。返回 null 表示「选了本地引擎，但本地引擎不可用」。
+    /// 选引擎：门店档案里明确选了的（后台门店档案页）优先，否则按配置（按门店覆盖 → 全局）。
+    /// 返回 null 表示「选了本地引擎，但本地引擎不可用」。
     /// 关键逻辑：这种情况绝不改用腾讯云——门店选本地引擎的意思就是人脸不出本机，
     /// 悄悄改发腾讯云会违背这个意思，而且没人会发现。宁可这段时间不比对、计入失败并告警。
     /// </summary>
-    private EngineBinding? ResolveEngine(string storeCode)
-        => _settings.EngineFor(storeCode) switch
+    private EngineBinding? ResolveEngine(string storeCode, EffectiveStoreMode mode)
+        => (mode.Engine ?? _settings.EngineFor(storeCode)) switch
         {
             FaceEngineKind.Local => _localEngine is null
                 ? null

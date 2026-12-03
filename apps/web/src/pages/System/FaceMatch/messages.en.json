@@ -180,8 +180,17 @@
         "captureHint": "Capture: keeps everything and lets you view images in admin; only for integration testing where cameras capture informed, consenting internal people. Allowed subjects is required.",
         "matchHint": "Match: matches captures and keeps no unmatched images. Missing legal sign-off and related records show as red warnings (they do not block enabling) and must be completed before it runs on real customers."
       },
+      "engine": {
+        "default": "Follow system setting",
+        "tencent": "Tencent Cloud",
+        "local": "Local engine",
+        "defaultHint": "Follow system setting: use the engine configured on the face ingest service (Tencent Cloud by default).",
+        "tencentHint": "Tencent Cloud: this store's face images are sent to Tencent Cloud face recognition for matching, regardless of the system setting.",
+        "localHint": "Local engine: matching runs only on the face ingest server and faces are not sent to Tencent Cloud. Make sure the local engine is enabled on the ingest service first — if it is not, this store is not matched and captures are counted as failures; it never falls back to Tencent Cloud. Until the list and staff libraries are synced to the server, use it only for stores with just customer dedup enabled."
+      },
       "fields": {
         "mode": "Mode",
+        "engine": "Matching engine",
         "evaluateMatch": "Evaluate match",
         "staffExclusionEnabled": "Staff exclusion",
         "trafficDedupEnabled": "Customer de-duplication",

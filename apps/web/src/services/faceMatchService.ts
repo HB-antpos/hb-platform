@@ -170,6 +170,8 @@ export function normalizeFaceStoreProfile(value: unknown): FaceStoreProfile {
     privacyContact: asNullableString(raw.privacyContact),
     // 生效值：老后端没有这个字段 / 不是数字时按默认 90（0 是合法值，表示不自动确认，不能被当成缺失）。
     unwelcomeAutoConfirmScore: asNumber(raw.unwelcomeAutoConfirmScore, DEFAULT_UNWELCOME_AUTO_CONFIRM_SCORE),
+    // 老后端没有这个字段时按 0（跟随系统配置）；不认识的数字原样保留，由表单按「不改动」处理。
+    engine: asNumber(raw.engine),
     updatedAtUtc: asNullableString(raw.updatedAtUtc),
     updatedBy: asNullableString(raw.updatedBy),
     effectiveTimeZoneId: asString(raw.effectiveTimeZoneId),
@@ -189,6 +191,7 @@ function normalizeProfileListItem(value: unknown): FaceStoreProfileListItem {
     staffExclusionEnabled: raw.staffExclusionEnabled === true,
     trafficDedupEnabled: raw.trafficDedupEnabled === true,
     unwelcomeListEnabled: raw.unwelcomeListEnabled === true,
+    engine: asNumber(raw.engine),
     crossBorderReviewValid: raw.crossBorderReviewValid === true,
     gateWarningCount: Math.max(0, Math.trunc(asNumber(raw.gateWarningCount))),
     updatedAtUtc: asNullableString(raw.updatedAtUtc),
@@ -581,13 +584,19 @@ export async function getFaceStoreProfile(storeCode: string, signal?: AbortSigna
 }
 
 /**
- * 档案请求体（PUT 与 POST .../check 共用）：unwelcomeAutoConfirmScore 始终出现在 JSON 里。
+ * 档案请求体（PUT 与 POST .../check 共用）：unwelcomeAutoConfirmScore 与 engine 始终出现在 JSON 里。
  * 后端把「省略」和 null 都当作「保持库里原值」，所以这里把缺失 / 非数字统一写成 null，绝不静默改写成别的数字；
  * 保存前页面一定先校验过阈值，真正保存时这里就是用户填的数字。
  */
 export function buildProfileRequestBody(payload: FaceStoreProfileUpdateRequest): FaceStoreProfileUpdateRequest {
   const score = payload.unwelcomeAutoConfirmScore
-  return { ...payload, unwelcomeAutoConfirmScore: typeof score === 'number' && Number.isFinite(score) ? score : null }
+  const engine = payload.engine
+  return {
+    ...payload,
+    unwelcomeAutoConfirmScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
+    // 引擎决定人脸发往哪里：只发 0 / 1 / 2，其余一律 null（保持原值），不猜。
+    engine: engine === 0 || engine === 1 || engine === 2 ? engine : null,
+  }
 }
 
 /** 只检查闸门，不保存：用于表单实时提示「缺哪一项」。 */

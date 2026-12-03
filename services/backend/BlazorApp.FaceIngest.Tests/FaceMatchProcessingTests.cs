@@ -681,6 +681,58 @@ public sealed class FaceMatchProcessingTests
     }
 
     [Fact]
+    public async Task 引擎选择_门店档案里选的引擎优先于配置()
+    {
+        // 配置说 S1001 用腾讯云、S2002 用本地；后台门店档案页反过来选：以档案为准。
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true, engine: 2), Profile("S2002", dedup: true, engine: 1), Profile("S3003", dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Stores:S1001:Engine"] = "tencent";
+                settings["FaceMatch:Stores:S2002:Engine"] = "local";
+                settings["FaceMatch:Stores:S3003:Engine"] = "local";
+            },
+            localEngine: true);
+        var pipeline = harness.Factory.GetService<FaceMatchPipeline>();
+        var policy = harness.Factory.GetService<StoreModePolicy>();
+        var sequence = 0;
+        Task<MatchOutcome> ProcessAsync(string store)
+        {
+            var id = Interlocked.Increment(ref sequence);
+            var capture = new MatchCapture(
+                id.ToString("D32"), "cam-" + store, store, Now, new string((char)('a' + id), 64), [new MatchFace(1, Face((byte)id), 120, 160)]);
+            return pipeline.ProcessAsync(capture, policy.Resolve(store), CancellationToken.None);
+        }
+
+        await ProcessAsync("S1001");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Empty(harness.Engine.Searches);
+
+        await ProcessAsync("S2002");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Single(harness.Engine.Searches);
+
+        // 档案里是 0（跟随配置）的门店仍按配置走。
+        await ProcessAsync("S3003");
+        Assert.Equal(2, harness.LocalEngine.Searches.Count);
+        Assert.Single(harness.Engine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_门店档案选了本地而本地引擎不可用_不比对_也绝不改发腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, dedup: true, engine: 2)]);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.ApiFailure, total.UniqueVisitor));
+    }
+
+    [Fact]
     public async Task 引擎选择_本地引擎用自己那套阈值_不用腾讯云的()
     {
         // 两个引擎的分数刻度不同。替身对「库里有人但不是同一个人」返回 30 分：

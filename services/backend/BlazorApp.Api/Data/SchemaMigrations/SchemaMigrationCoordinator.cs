@@ -131,6 +131,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AndroidNativeUpdatePolicyScopeMigrationId =
         "20261202.001-android-native-update-policy-scope";
     internal const string FaceUnwelcomeRenewalMigrationId = "20261203.001-face-unwelcome-renewal";
+    internal const string FaceStoreProfileEngineMigrationId = "20261204.001-face-store-profile-engine";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -567,6 +568,11 @@ internal sealed class SchemaMigrationCoordinator
             FaceUnwelcomeRenewalMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyFaceUnwelcomeRenewalAsync(cancellationToken)
+        ),
+        new(
+            FaceStoreProfileEngineMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceStoreProfileEngineAsync(cancellationToken)
         ),
     ];
 

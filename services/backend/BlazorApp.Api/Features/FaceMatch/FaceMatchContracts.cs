@@ -144,6 +144,9 @@ public sealed record FaceStoreProfileDto
     /// <summary>名单命中自动确认阈值（生效值）：0 = 不自动确认；没有档案行或未设置时为默认 90。</summary>
     public decimal UnwelcomeAutoConfirmScore { get; init; } = BlazorApp.Shared.Models.FaceStoreProfile.DefaultUnwelcomeAutoConfirmScore;
 
+    /// <summary>比对引擎：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
     public string? SignageInstalledOn { get; init; }
@@ -187,6 +190,10 @@ public sealed record FaceStoreProfileListItemDto
     public bool StaffExclusionEnabled { get; init; }
     public bool TrafficDedupEnabled { get; init; }
     public bool UnwelcomeListEnabled { get; init; }
+
+    /// <summary>比对引擎：0 跟随接收服务配置、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
     public bool CrossBorderReviewValid { get; init; }
 
     /// <summary>
@@ -209,6 +216,12 @@ public sealed record FaceStoreProfileUpdateRequest
 
     /// <summary>名单命中自动确认阈值：省略 / null = 保持库里原值（旧版 App 的保存不带它）；0 = 关闭；50–100（最多两位小数）= 阈值。</summary>
     public decimal? UnwelcomeAutoConfirmScore { get; init; }
+
+    /// <summary>
+    /// 比对引擎：省略 / null = 保持库里原值（员工 App 与旧版页面的保存不带它，不能把它悄悄改回默认）；
+    /// 0 跟随接收服务配置、1 腾讯云、2 本地引擎。
+    /// </summary>
+    public int? Engine { get; init; }
 
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
