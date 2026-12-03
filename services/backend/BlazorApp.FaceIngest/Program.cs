@@ -153,7 +153,11 @@ app.Logger.LogInformation(
 var matchStartup = app.Services.GetRequiredService<FaceMatchSettings>();
 if (matchStartup.MatcherEnabled)
 {
-    app.Logger.LogInformation("Face match configured matcherEnabled=true region={Region}", matchStartup.Region);
+    // 影子机可以不配腾讯云：这时 tencentAvailable=false，region 只是配置里的默认值、不会有任何腾讯云请求。
+    app.Logger.LogInformation(
+        "Face match configured matcherEnabled=true tencentAvailable={TencentAvailable} region={Region}",
+        matchStartup.TencentAvailable,
+        matchStartup.Region);
 }
 else if (matchStartup.CredentialsConfigured)
 {

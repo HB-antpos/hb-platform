@@ -1,0 +1,41 @@
+# 人脸接收服务「本地引擎」叠加文件：只在跑本地引擎的机器上（悉尼试点机）叠加在 docker-compose.face-ingest.yml 之上使用。
+# 方案见 docs/plans/2026-12-03-face-match-aws-self-hosted.md，部署步骤见 docs/runbooks/face-ingest.md「本地引擎的部署」。
+#
+# 用法（与基础文件一样必须显式带 -p，且两个 -f 的顺序不能反）：
+#   sudo docker compose -p hbweb_face_ingest --env-file .env \
+#     -f BlazorApp.FaceIngest/docker-compose.face-ingest.yml \
+#     -f BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml up -d --build
+#
+# 不叠加这个文件时（新加坡现有部署），一切与原来完全相同：不挂模型、不建特征库、内存上限仍是 256MB。
+#
+# 约束（改动前请先对照）：
+#   1. 模型目录由 scripts/ops/face-models/prepare_face_models.py 准备（固定版本、逐个核对哈希），只读挂载。
+#      模型不进镜像：镜像保持 200MB 级、与新加坡共用同一份 Dockerfile，换模型不用重建镜像。
+#   2. 特征库目录存的是名单 / 员工 / 当日访客的人脸特征（生物识别信息）：宿主机路径必须在加密硬盘上
+#      （AWS 上用加密的 EBS 卷），用 `sudo install -d -o 1000 -g 1000 -m 700` 创建，不得放在任何会被 rsync --delete 的目录下。
+#   3. 影子结果目录存的是判定与分数（不含图片与特征），同样 1000:1000、700。
+#   4. 内存：两份模型常驻约 400MB，推理时再多几百兆；默认上限 1536m。同机还有别的服务时按实际调小，但不要低于 1g。
+#   5. 推理线程数 × 同时处理的门店数（FaceIngest:ProcessingParallelism，默认 4）不要远超机器的 vCPU 数。
+name: hbweb_face_ingest
+
+services:
+  face-ingest:
+    mem_limit: ${FACE_INGEST_MEM_LIMIT:-1536m}
+    memswap_limit: ${FACE_INGEST_MEM_LIMIT:-1536m}
+    environment:
+      # ---- 本地引擎（模型目录与特征库目录是容器内固定路径，宿主机路径在下面 volumes 里配）。----
+      - FaceMatch__Local__ModelDirectory=/app/models
+      - FaceMatch__Local__LibraryDirectory=/app/App_Data/FaceLibrary
+      - FaceMatch__Local__Threads=${FACE_MATCH_LOCAL_THREADS:-2}
+      # 主后台同步名单库 / 员工库用的签名密钥（32–256 位可见字符，与主后台 FaceMatch__Local__AdminKey 同值）。
+      # 密钥只写在服务器 .env，绝不进仓库；空 = 内部管理接口不存在（一律 404），名单库 / 员工库不会被同步。
+      - FaceMatch__Local__AdminKey=${FACE_MATCH_LOCAL_ADMIN_KEY:-}
+      # ---- 影子模式（阶段 2 试点）：只用本地引擎判定、记到本机，不写生产库、不存图、不建任务。----
+      # 只要不是空也不是 false 就按影子模式对待（写错也只会丢弃抓拍，绝不退回正常入库）。阶段 3 切换前改成空。
+      - FaceMatch__Shadow__Enabled=${FACE_MATCH_SHADOW_ENABLED:-}
+      - FaceMatch__Shadow__ResultDirectory=/app/App_Data/ShadowResults
+      - FaceMatch__Shadow__RetentionDays=${FACE_MATCH_SHADOW_RETENTION_DAYS:-30}
+    volumes:
+      - ${FACE_MATCH_MODEL_HOST_PATH:?required}:/app/models:ro
+      - ${FACE_MATCH_LIBRARY_HOST_PATH:?required}:/app/App_Data/FaceLibrary
+      - ${FACE_MATCH_SHADOW_HOST_PATH:?required}:/app/App_Data/ShadowResults

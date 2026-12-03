@@ -1474,7 +1474,7 @@ Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`�
 
 任一取值非法（阈值不在 0–100、格式错误等）→ 匹配整体关闭，原因（只含键名）记在启动日志；**不会让容器起不来**，接收落盘不受影响。
 
-**本地引擎的配置**（`FaceMatch:Local:*`，方案见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`；compose 尚未映射成 `.env` 变量，部署配套做完前只能用 `FaceMatch__Local__...` 形式的环境变量或挂载配置）：
+**本地引擎的配置**（`FaceMatch:Local:*`，方案见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`；compose 里的映射在叠加文件 `docker-compose.face-ingest.local-engine.yml`，部署步骤见 17.13）：
 
 | 配置键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -1649,3 +1649,44 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 - Match 模式下计数写库失败的重试，可能让该条的「新访客」变成「重复」（重试时能搜到自己上次建的访客）：只影响极少数数据库抖动的抓拍。
 - 摄像机持续推送而档案读不到（已配凭据）时，抓拍会被丢弃而不是积压；这是「宁可不识别」的设计取舍。
 
+### 17.13 本地引擎的部署（悉尼试点机，2026-12-04）
+
+方案与阶段划分见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`。这里是**部署配套**：仓库里的文件都备好了，但**没有动任何服务器**。下面每一步都要用户明确同意后再做（合并 ≠ 部署）。
+
+用到的文件：
+
+| 文件 | 作用 |
+| --- | --- |
+| `scripts/ops/face-models/prepare_face_models.py` + `requirements.txt` | 按固定版本下载两份模型，逐个核对大小与 SHA-256，转换 YuNet，写出模型目录与 `MANIFEST.txt` |
+| `services/backend/BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml` | 本地引擎叠加文件：内存上限、模型 / 特征库 / 影子结果三个挂载、本地引擎与影子模式的环境变量。**只在跑本地引擎的机器上叠加** |
+| `scripts/ops/nginx/face-ingest-local-engine.internal.location.conf` | 那台机器上 `/face-ingest/internal/` 只放行主后台出口 IP |
+| `scripts/ops/nginx/hotbargain-face-ingest.location.conf` | 新加坡现有片段，新增「`/face-ingest/internal/` 公网一律 404」（约束 12） |
+| `scripts/ops/nginx/hotbargain-face-ingest.shadow-mirror.conf` | 阶段 2：新加坡入口把推送镜像一份给悉尼影子机（默认不启用） |
+| `services/backend/SqlScripts/face-ingest-shadow-db-login.sql` | 影子机专用只读数据库账号 `face_ingest_shadow`（三张表只读，名单表只给五列，带自检） |
+
+**模型**（不进镜像：镜像保持与新加坡同一份 Dockerfile，换模型不用重建镜像）：
+
+- YuNet：OpenCV Zoo 提交 `f12e127` 的 `face_detection_yunet_2023mar.onnx`（MIT，SHA-256 `8f2383e4…`），转换后 `yunet_dynamic.onnx`（`5a7616f9…`）。
+- AuraFace-v1：Hugging Face `fal/AuraFace-v1` 版本 `af6d057` 的 `glintr100.onnx`（Apache-2.0，SHA-256 `a7933ea5…`），改名 `auraface.onnx`。AuraFace 包里的 scrfd 等其它文件来自 InsightFace、不可商用，脚本不下载。
+- 接收服务启动时会核对这两份文件：是评测过的版本时日志 `Local face engine models are the evaluated versions`；不是时记 Warning `models DIFFER from the evaluated versions`（照常加载，但阈值 45 / 48 是在评测版本上标定的，换模型要重新评测）。
+
+**阶段 2（影子试点）部署步骤**（悉尼试点机，AWS 悉尼区 t4g.large，arm64；2026-12-04 已在本机 arm64 用同一份 Dockerfile 与两个 compose 文件冒烟通过）：
+
+1. **机器**：数据盘用加密的 EBS 卷；安全组只开 443（入）与出站；绑定弹性 IP；给它一个域名（方案建议 `face.hotbargain.vip`）并签证书。**这个域名直接解析到这台机器，不要经过 CDN**：内部接口按来源 IP 放行，经过 CDN 时看到的是 CDN 节点；主站 `hotbargain.vip` 前面有 CDN，所以主后台的出口 IP 也不能用它的解析结果，要在主后台服务器上实际查一次。
+2. **模型**：在任意有 Python 的机器上准备好再拷过去（模型不是密钥）：
+   `python3 -m venv .venv && .venv/bin/pip install -r scripts/ops/face-models/requirements.txt && .venv/bin/python scripts/ops/face-models/prepare_face_models.py /opt/hb-face-models`
+   脚本任何一项核对不通过都以非 0 退出、不写最终文件。
+3. **目录**：存储目录、配置目录同 13 节；另建特征库目录与影子结果目录，都用 `sudo install -d -o 1000 -g 1000 -m 700`，放在加密盘上、不放在任何会被 `rsync --delete` 的目录下。
+4. **数据库账号**：在主库执行 `face-ingest-shadow-db-login.sql`（用法见文件头），影子机 `.env` 的 `FACE_INGEST_DB_CONNECTION` 用这个只读账号。自检不通过（52761 / 52762）时不要用。
+5. **`.env`**（除 13 节的基础项外）：`FACE_MATCH_MODEL_HOST_PATH`、`FACE_MATCH_LIBRARY_HOST_PATH`、`FACE_MATCH_SHADOW_HOST_PATH`（三个宿主机路径）、`FACE_MATCH_SHADOW_ENABLED=true`、`FACE_MATCH_LOCAL_ADMIN_KEY`（`openssl rand -hex 24` 生成，**密钥**，只写在 `.env`）。影子模式不需要腾讯云凭据，也不需要 COS。
+6. **启动**：
+   `sudo docker compose -p hbweb_face_ingest --env-file .env -f BlazorApp.FaceIngest/docker-compose.face-ingest.yml -f BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml up -d --build`
+   期望日志：`tencentAvailable=False`、`models are the evaluated versions`、`Local face engine ready`、Warning `running in SHADOW MODE`；`docker stats` 约 350–400MB。
+7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块，加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403。
+8. **主后台**：主 API 的 `.env` 加 `FaceMatch__Local__BaseUrl=https://<悉尼域名>/face-ingest` 与 `FaceMatch__Local__AdminKey`（同第 5 步），重启主 API。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
+9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
+10. **新加坡入口加固**（随时可做、与试点无关）：`hotbargain-face-ingest.location.conf` 新增的 `/face-ingest/internal/` 404 块放进 443 server 块并 reload，按约束 12 验证。
+
+**阶段 2 回退**：先删新加坡 Nginx 里的两行 `mirror`（新加坡的处理从头到尾不受影响）；再停悉尼容器；主后台 `.env` 去掉 `FaceMatch__Local__*` 两项并重启（同步任务即停）。影子机的特征库与结果文件按需删除（只有判定与分数、特征可由参考照片重建）。
+
+**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
