@@ -6,7 +6,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react-native";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet } from "react-native";
 
 import {
   PaymentPresenter,
@@ -5134,3 +5134,163 @@ class MixedPaymentRuntime extends ScreenPaymentRuntime {
     return snapshot();
   }
 }
+test("安卓平板：券码弹窗键盘图标开 App 内键盘，券码只以圆点显示、不进 React 状态，确定键直接收款", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const runtime = new ScreenPaymentRuntime();
+    runtime.startImpl = async () =>
+      snapshot({
+        status: "completed",
+        remaining: aud(0),
+        provider: "voucher",
+        attemptId: "attempt-voucher-kb",
+        tenders: [
+          {
+            tenderGuid: "tender-voucher-kb",
+            method: "voucher",
+            amount: aud(1_000),
+            reversible: true,
+          },
+        ],
+      });
+    const presenter = screenPresenter(runtime);
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        onComplete={jest.fn()}
+        presenter={presenter}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+
+    expect(
+      screen.queryByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeNull();
+    await fireEvent.press(screen.getByTestId("payment-voucher-show-keyboard"));
+    expect(
+      screen.getByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeTruthy();
+    // 切到键盘模式后原生输入框让位给只读展示框，没有可见的券码内容。
+    expect(screen.getByTestId("payment-voucher-code").props.secureTextEntry)
+      .toBeUndefined();
+
+    for (const key of ["G", "C", "9"]) {
+      await fireEvent.press(
+        screen.getByTestId(`payment-voucher-manual-keyboard-key-${key}`),
+      );
+    }
+    expect(screen.queryByText("GC9")).toBeNull();
+    expect(screen.getByText("\u2022\u2022\u2022")).toBeTruthy();
+    expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+    expect(JSON.stringify(presenter.getState()).includes("GC9")).toBe(false);
+
+    // 「确定」键 = 点「收款」：券码已录入时直接提交。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-success")).toBeTruthy(),
+    );
+    expect(runtime.startCalls).toHaveLength(1);
+    expect(runtime.startCalls[0]).toMatchObject({ provider: "voucher" });
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 上券码弹窗不出现 App 内键盘入口", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const presenter = screenPresenter(new ScreenPaymentRuntime());
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        onComplete={jest.fn()}
+        presenter={presenter}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+    expect(screen.queryByTestId("payment-voucher-show-keyboard")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("安卓平板：App 内键盘录入的券码走余额查询；查询期间键盘锁住，余额不足时弹出混合支付引导并收起键盘", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const runtime = new MixedPaymentRuntime();
+    const lookups: string[] = [];
+    let resolveLookup!: (balanceCents: number) => void;
+    const presenter = screenPresenter(runtime, undefined, (code) => {
+      lookups.push(code);
+      return new Promise<number>((resolve) => {
+        resolveLookup = resolve;
+      });
+    });
+    const screen = await render(
+      <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+    await fireEvent.press(screen.getByTestId("payment-voucher-show-keyboard"));
+    for (const key of ["G", "C", "9"]) {
+      await fireEvent.press(
+        screen.getByTestId(`payment-voucher-manual-keyboard-key-${key}`),
+      );
+    }
+
+    // 「确定」= 点收款：先只读查余额，此时还没有任何支付尝试。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    await waitFor(() => expect(lookups).toEqual(["GC9"]));
+    expect(runtime.startCalls).toHaveLength(0);
+
+    // 查询途中：键盘与键盘图标都锁住，改不了券码，也不会重复提交。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-A"),
+    );
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    expect(screen.getByText("•••")).toBeTruthy();
+    expect(lookups).toHaveLength(1);
+    expect(
+      screen.getByTestId("payment-voucher-show-keyboard").props
+        .accessibilityState,
+    ).toMatchObject({ disabled: true });
+
+    // 余额 0.50 小于本次 1.00：弹混合支付引导，券码弹窗与键盘一起收起，仍未发起支付。
+    await act(async () => {
+      resolveLookup(50);
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+    );
+    expect(
+      screen.queryByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeNull();
+    expect(runtime.startCalls).toHaveLength(0);
+    expect(JSON.stringify(presenter.getState()).includes("GC9")).toBe(false);
+  } finally {
+    Platform.OS = original;
+  }
+});

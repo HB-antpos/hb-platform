@@ -38,6 +38,8 @@ export type PosScreenFrameProps = Readonly<{
   navigationLocked?: boolean;
   /** 页头，通常是 <PosPageHeader />。 */
   header?: ReactNode;
+  /** 贴在内容区底部的固定面板（如 App 内键盘）；内容区会相应收窄，不会被盖住。 */
+  footer?: ReactNode;
   /** 顶栏；默认显示。传 false 隐藏，或传入自定义节点。 */
   topBar?: ReactNode | false;
   language?: string;
@@ -62,6 +64,7 @@ export function PosScreenFrame({
   appVersionLabel,
   children,
   contentStyle,
+  footer,
   header,
   language,
   navigationLocked = false,
@@ -117,6 +120,7 @@ export function PosScreenFrame({
       >
         {header}
         {children}
+        {footer}
       </View>
     );
   }
@@ -159,6 +163,7 @@ export function PosScreenFrame({
         <View style={[styles.content, contentStyle]}>
           {header}
           {children}
+          {footer}
         </View>
         {model ? (
           <PosAppRail

@@ -25,6 +25,7 @@ import {
   specialProductsStatusCopyKey,
   specialProductsText,
   type SpecialProductsCopyKey,
+  type SpecialProductsLocale,
 } from "./special-products-copy";
 import {
   type SpecialProductsPresenter,
@@ -47,6 +48,12 @@ import {
 import { PosPanResponderView } from "@/ui/controls/pos-pan-responder-view";
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -189,6 +196,8 @@ export function SpecialProductsScreen({
   const locale = resolveSpecialProductsLocale(
     i18n.resolvedLanguage ?? i18n.language,
   );
+  // 安卓平板插着扫码枪时系统不弹软键盘：页面搜索框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
   const t: SpecialProductsTranslate = (key, values) =>
     specialProductsText(locale, key, values);
   const state = useSyncExternalStore(
@@ -241,6 +250,20 @@ export function SpecialProductsScreen({
   return (
     <PosScreenFrame
       active="none"
+      footer={
+        manualKeyboard.visible && !addModalVisible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) =>
+              presenter.setSearch(
+                applyManualKeyboardKey(presenter.getState().search, key),
+              )
+            }
+            testID="special-products-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -334,6 +357,17 @@ export function SpecialProductsScreen({
 
           {hasCategories ? (
             <SpecialProductsSearchBox
+              keyboardActive={manualKeyboard.visible}
+              keyboardToggle={
+                manualKeyboard.supported ? (
+                  <PosManualKeyboardToggle
+                    active={manualKeyboard.visible}
+                    locale={locale}
+                    onPress={manualKeyboard.toggle}
+                    testID="special-products-filter-keyboard"
+                  />
+                ) : null
+              }
               onChange={(text) => presenter.setSearch(text)}
               t={t}
               totalCount={state.categoryCounts.all}
@@ -497,6 +531,7 @@ export function SpecialProductsScreen({
         <SpecialProductsAddModal
           busy={state.busy}
           candidates={state.candidates}
+          locale={locale}
           onAdd={(productCode) => {
             // 关闭弹窗后由页面状态横幅呈现 mark 结果
             setAddModalVisible(false);
@@ -575,6 +610,7 @@ export function SpecialProductsUnavailableScreen({
 function SpecialProductsAddModal({
   busy,
   candidates,
+  locale,
   onAdd,
   onClose,
   onQueryChange,
@@ -586,6 +622,7 @@ function SpecialProductsAddModal({
 }: Readonly<{
   busy: boolean;
   candidates: readonly SpecialProductItem[];
+  locale: SpecialProductsLocale;
   onAdd(productCode: string): void;
   onClose(): void;
   onQueryChange(query: string): void;
@@ -596,6 +633,12 @@ function SpecialProductsAddModal({
   visible: boolean;
 }>) {
   usePosThemeVersion();
+  // 弹窗在独立窗口里，页面上的键盘面板够不着：弹窗自带一套 App 内键盘，改的是候选商品搜索词。
+  const manualKeyboard = usePosManualKeyboard();
+  const manualKeyboardClose = manualKeyboard.close;
+  useEffect(() => {
+    if (!visible) manualKeyboardClose();
+  }, [manualKeyboardClose, visible]);
   return (
     <Modal
       animationType="fade"
@@ -621,7 +664,10 @@ function SpecialProductsAddModal({
         <PosKeyboardAwareScrollView
           contentContainerStyle={styles.modalPanelContent}
           keyboardShouldPersistTaps="handled"
-          style={styles.modalPanel}
+          style={[
+            styles.modalPanel,
+            manualKeyboard.visible && styles.modalPanelShrink,
+          ]}
           testID="special-products-add-modal-scroll"
         >
           <View style={styles.modalHeader}>
@@ -651,10 +697,19 @@ function SpecialProductsAddModal({
               placeholder={t("management.searchPlaceholder")}
               placeholderTextColor={posColors.placeholder}
               selectionColor={posColors.accent}
+              showSoftInputOnFocus={!manualKeyboard.visible}
               style={styles.searchInput}
               testID="special-products-search-input"
               value={query}
             />
+            {manualKeyboard.supported ? (
+              <PosManualKeyboardToggle
+                active={manualKeyboard.visible}
+                locale={locale}
+                onPress={manualKeyboard.toggle}
+                testID="special-products-search-keyboard"
+              />
+            ) : null}
             <PosButton
               disabled={busy || searching}
               icon="magnify"
@@ -718,6 +773,21 @@ function SpecialProductsAddModal({
             </View>
           )}
         </PosKeyboardAwareScrollView>
+        {manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            bleed={24}
+            disabled={busy}
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) => onQueryChange(applyManualKeyboardKey(query, key))}
+            onSubmit={() => {
+              manualKeyboard.close();
+              onSearch();
+            }}
+            submitLabel={t("management.search")}
+            testID="special-products-add-manual-keyboard"
+          />
+        ) : null}
       </View>
     </Modal>
   );
@@ -1104,11 +1174,17 @@ function SpecialProductCategoryRow({
  * 不会被键盘遮挡，容器只是满足统一的键盘避让约定。
  */
 function SpecialProductsSearchBox({
+  keyboardActive = false,
+  keyboardToggle = null,
   onChange,
   t,
   totalCount,
   value,
 }: Readonly<{
+  /** App 内键盘正对着这个框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 输入框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   onChange(text: string): void;
   t: SpecialProductsTranslate;
   totalCount: number;
@@ -1137,10 +1213,12 @@ function SpecialProductsSearchBox({
           placeholderTextColor={posColors.placeholder}
           returnKeyType="search"
           selectionColor={posColors.accent}
+          showSoftInputOnFocus={!keyboardActive}
           style={styles.filterInput}
           testID="special-products-filter-input"
           value={value}
         />
+        {keyboardToggle}
         {value.length > 0 ? (
           <PosPressable
             accessibilityLabel={t("search.clear")}
@@ -1959,6 +2037,7 @@ const styles = createPosStyles((colors) => ({
   modalPanelContent: {
     padding: 18,
   },
+  modalPanelShrink: { flexShrink: 1 },
   modalHeader: {
     alignItems: "center",
     flexDirection: "row",

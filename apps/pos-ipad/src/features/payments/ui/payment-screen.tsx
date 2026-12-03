@@ -65,6 +65,11 @@ import {
   PosKeyboardAwareTextInput,
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -318,6 +323,13 @@ export function PaymentScreen({
   // 券余额不足时的混合支付引导弹窗；打开期间券码仍留在 presenter 私有字段里。
   const [voucherShortfall, setVoucherShortfall] = useState<VoucherShortfall | null>(null);
   const [voucherChecking, setVoucherChecking] = useState(false);
+  // 安卓平板插着扫码枪时系统不弹软键盘：券码改用 App 内键盘录入。
+  // 券码按设计不进 React 状态（只在 presenter 私有字段里），这里同样只把草稿放 ref，界面只拿到长度画圆点。
+  const voucherKeyboard = usePosManualKeyboard();
+  const voucherKeyboardClose = voucherKeyboard.close;
+  const [voucherManualMode, setVoucherManualMode] = useState(false);
+  const voucherDraftRef = useRef("");
+  const [voucherDraftLength, setVoucherDraftLength] = useState(0);
   const [manualCardEntryOpen, setManualCardEntryOpen] = useState(false);
   // 宽屏工作区实测高度：用来倒推键盘行高，让三栏共用同一套行线。
   const [workspaceHeight, setWorkspaceHeight] = useState(0);
@@ -657,6 +669,8 @@ export function PaymentScreen({
       if (presenter.getState().busy) return;
       // 清掉手输到一半的内容，避免之后继续打字时用旧内容盖掉扫到的券码。
       voucherInputRef.current?.clear();
+      voucherDraftRef.current = "";
+      setVoucherDraftLength(0);
       presenter.setVoucherCode(value);
     });
   }, [presenter, scanner, voucherEntryOpen]);
@@ -812,6 +826,54 @@ export function PaymentScreen({
     // 关闭即丢弃已录入的券码，券码不留在 presenter 私有字段里。
     presenter.setVoucherCode("");
     setVoucherEntryOpen(false);
+  };
+
+  // 弹窗关闭（含收款成功后关闭）或 presenter 重置敏感输入时，丢弃键盘草稿并退出键盘模式。
+  useEffect(() => {
+    voucherDraftRef.current = "";
+    setVoucherDraftLength(0);
+    if (!voucherEntryOpen) {
+      setVoucherManualMode(false);
+      voucherKeyboardClose();
+    }
+  }, [state.sensitiveInputRevision, voucherEntryOpen, voucherKeyboardClose]);
+
+  // 收款进行中，或正在只读查询券余额：键盘与键盘图标一并锁住（与「收款」按钮的禁用条件一致）。
+  const voucherKeyboardLocked = state.busy || voucherChecking;
+
+  const toggleVoucherKeyboard = (): void => {
+    if (voucherKeyboardLocked) return;
+    if (voucherKeyboard.visible) {
+      voucherKeyboard.close();
+      return;
+    }
+    // 从系统输入框切到键盘模式：已在原生输入框里打的内容随之作废，先清掉 presenter 里的券码保持一致。
+    if (!voucherManualMode) {
+      voucherInputRef.current?.clear();
+      presenter.setVoucherCode("");
+      setVoucherManualMode(true);
+    }
+    voucherKeyboard.open();
+  };
+
+  const handleVoucherKeyboardKey = (
+    key: Parameters<typeof applyManualKeyboardKey>[1],
+  ): void => {
+    if (voucherKeyboardLocked) return;
+    const next = applyManualKeyboardKey(voucherDraftRef.current, key);
+    voucherDraftRef.current = next;
+    setVoucherDraftLength(next.length);
+    presenter.setVoucherCode(next);
+  };
+
+  const submitVoucherFromKeyboard = (): void => {
+    // 余额查询途中再点「确定」不做任何事，也不收起键盘。
+    if (voucherChecking) return;
+    if (state.busy || !state.voucherCaptured) {
+      voucherKeyboard.close();
+      return;
+    }
+    submitVoucher();
   };
 
   const handleConfirm = (): void => {
@@ -1272,7 +1334,11 @@ export function PaymentScreen({
           />
           <PosKeyboardAwareScrollView
             contentContainerStyle={styles.modalScrollContent}
-            style={styles.modalScroll}
+            // 键盘面板占掉下半屏时，卡片所在滚动区收缩并可滚动，不被面板盖住。
+            style={[
+              styles.modalScroll,
+              voucherKeyboard.visible && styles.modalScrollShrink,
+            ]}
             testID="payment-voucher-scroll"
           >
             <View style={styles.confirmationCard}>
@@ -1284,21 +1350,73 @@ export function PaymentScreen({
                 style={styles.voucherInputGroup}
               >
                 <Text style={styles.inputLabel}>{t("voucher.label")}</Text>
-                <PosKeyboardAwareTextInput
-                  ref={voucherInputRef}
-                  accessibilityLabel={t("voucher.label")}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  autoFocus
-                  editable={!state.busy}
-                  onChangeText={(value) => presenter.setVoucherCode(value)}
-                  placeholder={t("voucher.placeholder")}
-                  placeholderTextColor={posColors.placeholder}
-                  secureTextEntry
-                  selectionColor={posColors.blue}
-                  style={styles.voucherInput}
-                  testID="payment-voucher-code"
-                />
+                <View style={styles.voucherInputRow}>
+                  {voucherManualMode ? (
+                    // 键盘模式：只读展示框（圆点 = 已录入位数），草稿在 voucherDraftRef 里。
+                    <View
+                      accessibilityLabel={t("voucher.label")}
+                      style={[styles.voucherInput, styles.voucherDraftBox]}
+                      testID="payment-voucher-code"
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.voucherDraftText,
+                          voucherDraftLength === 0 && {
+                            color: posColors.placeholder,
+                          },
+                        ]}
+                      >
+                        {voucherDraftLength === 0
+                          ? t("voucher.placeholder")
+                          : "\u2022".repeat(voucherDraftLength)}
+                      </Text>
+                    </View>
+                  ) : (
+                    <PosKeyboardAwareTextInput
+                      ref={voucherInputRef}
+                      accessibilityLabel={t("voucher.label")}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      autoFocus
+                      editable={!state.busy}
+                      onChangeText={(value) => presenter.setVoucherCode(value)}
+                      placeholder={t("voucher.placeholder")}
+                      placeholderTextColor={posColors.placeholder}
+                      secureTextEntry
+                      selectionColor={posColors.blue}
+                      style={styles.voucherInput}
+                      testID="payment-voucher-code"
+                    />
+                  )}
+                  {voucherKeyboard.supported ? (
+                    <PosPressable
+                      accessibilityLabel={t("voucher.keyboard")}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: voucherKeyboardLocked }}
+                      disabled={voucherKeyboardLocked}
+                      onPress={toggleVoucherKeyboard}
+                      sound="navigate"
+                      style={({ pressed }) => [
+                        styles.voucherKeyboardButton,
+                        voucherKeyboardLocked && styles.voucherKeyboardButtonDisabled,
+                        pressed &&
+                          !voucherKeyboardLocked &&
+                          styles.voucherKeyboardButtonPressed,
+                      ]}
+                      testID="payment-voucher-show-keyboard"
+                    >
+                      <MaterialCommunityIcons
+                        accessible={false}
+                        color={
+                          voucherKeyboardLocked ? posColors.disabledInk : posColors.ink
+                        }
+                        name="keyboard-outline"
+                        size={32}
+                      />
+                    </PosPressable>
+                  ) : null}
+                </View>
                 {state.voucherCaptured ? (
                   <Text
                     style={styles.secureCapture}
@@ -1346,6 +1464,18 @@ export function PaymentScreen({
               </View>
             </View>
           </PosKeyboardAwareScrollView>
+          {voucherKeyboard.visible ? (
+            <PosManualKeyboardDock
+              bleed={24}
+              disabled={voucherKeyboardLocked}
+              locale={locale}
+              onClose={voucherKeyboard.close}
+              onEditKey={handleVoucherKeyboardKey}
+              onSubmit={submitVoucherFromKeyboard}
+              submitLabel={t("voucher.submit")}
+              testID="payment-voucher-manual-keyboard"
+            />
+          ) : null}
         </View>
       </Modal>
 
@@ -5221,6 +5351,30 @@ const styles = createPosStyles((colors) => ({
   modalScrollContent: {
     flexGrow: 0,
   },
+  modalScrollShrink: { flexShrink: 1 },
+  voucherInputRow: { alignItems: "stretch", flexDirection: "row", gap: 10 },
+  voucherDraftBox: { flex: 1, justifyContent: "center" },
+  voucherDraftText: {
+    color: colors.ink,
+    fontSize: 20,
+    fontWeight: "800",
+    letterSpacing: 4,
+  },
+  voucherKeyboardButton: {
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderColor: colors.borderStrong,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    justifyContent: "center",
+    minHeight: 64,
+    minWidth: 64,
+  },
+  voucherKeyboardButtonDisabled: {
+    backgroundColor: colors.disabledSurface,
+    borderColor: colors.disabledBorder,
+  },
+  voucherKeyboardButtonPressed: { opacity: 0.72 },
   voucherInputGroup: {
     marginTop: 14,
     gap: 6,

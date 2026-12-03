@@ -1,6 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { ScrollView, StyleSheet } from "react-native";
+import { Platform, ScrollView, StyleSheet } from "react-native";
 
 import {
   OPERATION_AUTHORIZATION_MIN_TOUCH_TARGET,
@@ -585,4 +585,76 @@ test("蓝牙扫到无权限主管码后可直接再扫一枪重试，取消后�
     expect(screen.queryByTestId("operation-authorization-modal")).toBeNull(),
   );
   expect(router.acceptBleText("AFTER-CANCEL")).toBe(false);
+});
+
+test("安卓平板：键盘图标开 App 内键盘，手输主管码经面板「确定」提交；不再请求系统键盘", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const { service, submittedBarcodes } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    expect(
+      screen.queryByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeNull();
+
+    await fireEvent.press(
+      screen.getByTestId("operation-authorization-show-keyboard"),
+    );
+    expect(
+      screen.getByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeTruthy();
+    // 系统软键盘在插着扫码枪时本来就弹不出；这里确认不会再去请求它。
+    expect(
+      screen.getByTestId("operation-authorization-barcode").props
+        .showSoftInputOnFocus,
+    ).toBe(false);
+
+    for (const key of ["S", "U", "P", "1"]) {
+      await fireEvent.press(
+        screen.getByTestId(`operation-authorization-manual-keyboard-key-${key}`),
+      );
+    }
+    expect(
+      screen.getByTestId("operation-authorization-barcode").props.value,
+    ).toBe("SUP1");
+
+    await act(async () => {
+      fireEvent.press(
+        screen.getByTestId("operation-authorization-manual-keyboard-key-search"),
+      );
+      await Promise.resolve();
+    });
+    await expect(authorization).resolves.toMatchObject({ authorized: true });
+    expect(submittedBarcodes).toEqual(["SUP1"]);
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 上授权弹窗键盘图标保持原行为：不出现 App 内键盘面板", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const { service } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    await fireEvent.press(
+      screen.getByTestId("operation-authorization-show-keyboard"),
+    );
+    expect(
+      screen.queryByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("operation-authorization-cancel"));
+      await Promise.resolve();
+    });
+    await authorization;
+  } finally {
+    Platform.OS = original;
+  }
 });

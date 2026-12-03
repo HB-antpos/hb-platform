@@ -33,6 +33,11 @@ import {
   PosKeyboardAwareTextInput,
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -227,6 +232,10 @@ export function CashierLoginScreen({
     useState(false);
   const [showSoftInputOnFocus, setShowSoftInputOnFocus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // 安卓平板：USB / 蓝牙扫码枪被系统当作实体键盘，系统软键盘不会弹出；
+  // 手输改用 App 内键盘，键盘面板直接改这份草稿（不经过系统输入法，也不碰下面非受控的原生输入框）。
+  const manualKeyboard = usePosManualKeyboard();
+  const [manualDraft, setManualDraft] = useState("");
   const locale = language.toLowerCase().startsWith("zh") ? "zh" : "en";
   const text = copy[locale];
   const blocked = !isCashierLoginRuntimeReady(runtime);
@@ -245,6 +254,10 @@ export function CashierLoginScreen({
   }, [clearKeyboardRefreshTimer]);
 
   const requestManualKeyboard = (): void => {
+    if (manualKeyboard.supported) {
+      toggleManualKeyboard();
+      return;
+    }
     keyboardRequestedRef.current = true;
     if (!showSoftInputOnFocus) {
       setShowSoftInputOnFocus(true);
@@ -252,6 +265,19 @@ export function CashierLoginScreen({
     }
     // 键盘被手动收起但输入仍聚焦时，先回到扫码模式再刷新原生输入视图。
     setShowSoftInputOnFocus(false);
+  };
+
+  const toggleManualKeyboard = (): void => {
+    setManualDraft("");
+    if (manualKeyboard.visible) {
+      manualKeyboard.close();
+      return;
+    }
+    // 释放可见输入框的焦点并通知路由：此后扫码枪的整码由路由层的 HID 捕获接收并登录，
+    // 与 App 内键盘互不影响；收起键盘后输入框重新挂载并自动聚焦，回到原来的扫码状态。
+    barcodeRef.current?.blur();
+    handleBarcodeBlur();
+    manualKeyboard.open();
   };
 
   const notifyManualInputFocused = (): void => {
@@ -352,31 +378,39 @@ export function CashierLoginScreen({
   const submit = async (
     trigger: CashierLoginTrigger,
     nativeText?: string,
+    manualText?: string,
   ) => {
     if (submittingRef.current || blocked) {
       setError(blocked ? readinessError(runtime, text) : error);
       return;
     }
     setError(null);
+    // manualText 不为 undefined = 来自 App 内键盘的草稿：与原生输入框无关，不动原生文本 / 已提交前缀。
+    const fromManualKeyboard = manualText !== undefined;
     // 回车以 onSubmitEditing 带回的原生全文为准；按钮 / 停顿自动提交没有事件，用最近一次原生回传文本。
-    const fullNativeText = nativeText ?? nativeTextRef.current;
-    nativeTextRef.current = fullNativeText;
-    const submittedBarcode = pendingTextOf(fullNativeText);
+    const fullNativeText = fromManualKeyboard
+      ? ""
+      : (nativeText ?? nativeTextRef.current);
+    if (!fromManualKeyboard) nativeTextRef.current = fullNativeText;
+    const submittedBarcode = fromManualKeyboard
+      ? manualText
+      : pendingTextOf(fullNativeText);
     const trace = inputTraceRef.current;
     const inputTrace = {
       nativeTextLength: fullNativeText.length,
       staleNativePrefixLength: fullNativeText.length - submittedBarcode.length,
-      jsMirrorMatched: barcode === submittedBarcode,
+      jsMirrorMatched: fromManualKeyboard || barcode === submittedBarcode,
       inputDurationMs: trace.changes > 0 ? Math.max(0, Date.now() - trace.firstAt) : 0,
       maxCharacterGapMs: trace.maxGapMs,
       changeEvents: trace.changes,
     };
     // 先同步记为已提交：同一次回车重复到达时第二次取到空串；再尽力清空原生输入框，
     // 被原生丢弃也无妨，下一枪按差量只取新增部分，不会和这次拼接。
-    consumedTextRef.current = fullNativeText;
+    if (!fromManualKeyboard) consumedTextRef.current = fullNativeText;
     inputTraceRef.current = { firstAt: 0, lastAt: 0, maxGapMs: 0, changes: 0 };
     if (fullNativeText) barcodeRef.current?.clear();
     setBarcode("");
+    setManualDraft("");
     setBarcodeVisible(false);
     const previousSubmitted = previousSubmittedRef.current;
     previousSubmittedRef.current = submittedBarcode.trim();
@@ -499,196 +533,242 @@ export function CashierLoginScreen({
         </View>
 
         {/* 右侧表单：条码输入留在键盘感知滚动容器内，手动键盘弹出时能把输入框滚出来。 */}
-        <PosKeyboardAwareScrollView
-          contentContainerStyle={styles.formPanelContent}
-          showsVerticalScrollIndicator={false}
-          style={styles.formPanel}
-          testID="cashier-login-keyboard-scroll"
-        >
-          <View style={styles.scanPrompt}>
-            <MaterialCommunityIcons
-              accessible={false}
-              color={posColors.accent}
-              name="barcode-scan"
-              size={84}
-            />
-            <Text accessibilityRole="header" style={styles.scanTitle}>
-              {text.scanTitle}
-            </Text>
-            <Text style={styles.scanHint}>{text.manualEntryHint}</Text>
-          </View>
+        <View style={styles.formColumn}>
+          <PosKeyboardAwareScrollView
+            contentContainerStyle={styles.formPanelContent}
+            showsVerticalScrollIndicator={false}
+            style={styles.formPanel}
+            testID="cashier-login-keyboard-scroll"
+          >
+            <View style={styles.scanPrompt}>
+              <MaterialCommunityIcons
+                accessible={false}
+                color={posColors.accent}
+                name="barcode-scan"
+                size={84}
+              />
+              <Text accessibilityRole="header" style={styles.scanTitle}>
+                {text.scanTitle}
+              </Text>
+              <Text style={styles.scanHint}>{text.manualEntryHint}</Text>
+            </View>
 
-          <View>
-            <Text style={styles.inputLabel}>{text.inputLabel}</Text>
-            <View style={styles.inputRow}>
-              <View style={styles.inputContainer}>
-                <PosKeyboardAwareTextInput
-                  ref={barcodeRef}
-                  accessibilityLabel={text.inputLabel}
-                  autoFocus
-                  autoCapitalize="characters"
-                  // 蓝牙扫码枪不带回车时按扫码节奏自动提交（等效回车，对齐手持）；手动输入间隔大，不触发。
-                  // 不启用 mediumSpeedHidSubmit：iPad 蓝牙 HID 连发很快，且软键盘手输不应被慢速判定误提交。
-                  autoSubmitOnScanIdle
-                  autoCorrect={false}
-                  editable={!inputLocked}
-                  onBlur={handleBarcodeBlur}
-                  onChangeText={handleBarcodeChange}
-                  onFocus={notifyManualInputFocused}
-                  // 有事件 = 真实回车（USB 枪回车后缀 / 键盘），取原生全文；无事件 = 扫码节奏停顿自动提交。
-                  onSubmitEditing={(event) =>
-                    void submit(
-                      event?.nativeEvent ? "enter" : "scan-idle",
-                      event?.nativeEvent?.text,
-                    )
+            <View>
+              <Text style={styles.inputLabel}>{text.inputLabel}</Text>
+              <View style={styles.inputRow}>
+                <View style={styles.inputContainer}>
+                  {manualKeyboard.visible ? (
+                    // App 内键盘模式：用只读展示框代替原生输入框，草稿由键盘面板维护。
+                    <View
+                      style={[
+                        styles.input,
+                        styles.manualDraftBox,
+                        inputLocked && styles.inputDisabled,
+                      ]}
+                      testID="cashier-login-manual-draft"
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.manualDraftText,
+                          manualDraft.length === 0 && styles.manualDraftPlaceholder,
+                          manualDraft.length > 0 && styles.inputFilled,
+                          manualDraft.length > 0 &&
+                            !barcodeVisible &&
+                            styles.inputMasked,
+                          inputLocked && styles.manualDraftTextDisabled,
+                        ]}
+                      >
+                        {manualDraft.length === 0
+                          ? text.inputHint
+                          : barcodeVisible
+                            ? manualDraft
+                            : "\u2022".repeat(manualDraft.length)}
+                      </Text>
+                    </View>
+                  ) : (
+                    <PosKeyboardAwareTextInput
+                      ref={barcodeRef}
+                      accessibilityLabel={text.inputLabel}
+                      autoFocus
+                      autoCapitalize="characters"
+                      // 蓝牙扫码枪不带回车时按扫码节奏自动提交（等效回车，对齐手持）；手动输入间隔大，不触发。
+                      // 不启用 mediumSpeedHidSubmit：iPad 蓝牙 HID 连发很快，且软键盘手输不应被慢速判定误提交。
+                      autoSubmitOnScanIdle
+                      autoCorrect={false}
+                      editable={!inputLocked}
+                      onBlur={handleBarcodeBlur}
+                      onChangeText={handleBarcodeChange}
+                      onFocus={notifyManualInputFocused}
+                      // 有事件 = 真实回车（USB 枪回车后缀 / 键盘），取原生全文；无事件 = 扫码节奏停顿自动提交。
+                      onSubmitEditing={(event) =>
+                        void submit(
+                          event?.nativeEvent ? "enter" : "scan-idle",
+                          event?.nativeEvent?.text,
+                        )
+                      }
+                      placeholder={text.inputHint}
+                      placeholderTextColor={posColors.placeholder}
+                      returnKeyType="go"
+                      secureTextEntry={!barcodeVisible}
+                      showSoftInputOnFocus={showSoftInputOnFocus}
+                      style={[
+                        styles.input,
+                        // 占位提示用正文字号；有内容后放大，遮罩圆点再拉开间距便于数位数。
+                        barcode.length > 0 && styles.inputFilled,
+                        barcode.length > 0 && !barcodeVisible && styles.inputMasked,
+                        inputLocked && styles.inputDisabled,
+                      ]}
+                      submitBehavior="submit"
+                      testID="cashier-login-barcode"
+                      // 不传 value：非受控，见 nativeTextRef 处注释。
+                    />
+                  )}
+                  <View pointerEvents="none" style={styles.inputIcon}>
+                    <MaterialCommunityIcons
+                      accessible={false}
+                      color={inputLocked ? posColors.disabledInk : posColors.ink}
+                      name="account-key-outline"
+                      size={32}
+                    />
+                  </View>
+                </View>
+                <PosPressable
+                  accessibilityLabel={
+                    barcodeVisible ? text.hideBarcode : text.showBarcode
                   }
-                  placeholder={text.inputHint}
-                  placeholderTextColor={posColors.placeholder}
-                  returnKeyType="go"
-                  secureTextEntry={!barcodeVisible}
-                  showSoftInputOnFocus={showSoftInputOnFocus}
-                  style={[
-                    styles.input,
-                    // 占位提示用正文字号；有内容后放大，遮罩圆点再拉开间距便于数位数。
-                    barcode.length > 0 && styles.inputFilled,
-                    barcode.length > 0 && !barcodeVisible && styles.inputMasked,
-                    inputLocked && styles.inputDisabled,
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: inputLocked }}
+                  disabled={inputLocked}
+                  onPress={() => setBarcodeVisible((visible) => !visible)}
+                  sound="navigate"
+                  style={({ pressed }) => [
+                    styles.squareKey,
+                    inputLocked && styles.squareKeyDisabled,
+                    pressed && !inputLocked && styles.pressed,
                   ]}
-                  submitBehavior="submit"
-                  testID="cashier-login-barcode"
-                  // 不传 value：非受控，见 nativeTextRef 处注释。
-                />
-                <View pointerEvents="none" style={styles.inputIcon}>
+                  testID="cashier-login-toggle-barcode-visibility"
+                >
                   <MaterialCommunityIcons
                     accessible={false}
                     color={inputLocked ? posColors.disabledInk : posColors.ink}
-                    name="account-key-outline"
+                    name={barcodeVisible ? "eye-off-outline" : "eye-outline"}
                     size={32}
                   />
-                </View>
+                </PosPressable>
+                <PosPressable
+                  accessibilityLabel={text.keyboard}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: inputLocked }}
+                  disabled={inputLocked}
+                  onPress={requestManualKeyboard}
+                  sound="navigate"
+                  style={({ pressed }) => [
+                    styles.squareKey,
+                    inputLocked && styles.squareKeyDisabled,
+                    pressed && !inputLocked && styles.pressed,
+                  ]}
+                  testID="cashier-login-show-keyboard"
+                >
+                  <MaterialCommunityIcons
+                    accessible={false}
+                    color={inputLocked ? posColors.disabledInk : posColors.ink}
+                    name="keyboard-outline"
+                    size={32}
+                    testID="cashier-login-keyboard-icon"
+                  />
+                </PosPressable>
               </View>
-              <PosPressable
-                accessibilityLabel={
-                  barcodeVisible ? text.hideBarcode : text.showBarcode
-                }
-                accessibilityRole="button"
-                accessibilityState={{ disabled: inputLocked }}
-                disabled={inputLocked}
-                onPress={() => setBarcodeVisible((visible) => !visible)}
-                sound="navigate"
-                style={({ pressed }) => [
-                  styles.squareKey,
-                  inputLocked && styles.squareKeyDisabled,
-                  pressed && !inputLocked && styles.pressed,
-                ]}
-                testID="cashier-login-toggle-barcode-visibility"
-              >
-                <MaterialCommunityIcons
-                  accessible={false}
-                  color={inputLocked ? posColors.disabledInk : posColors.ink}
-                  name={barcodeVisible ? "eye-off-outline" : "eye-outline"}
-                  size={32}
-                />
-              </PosPressable>
-              <PosPressable
-                accessibilityLabel={text.keyboard}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: inputLocked }}
-                disabled={inputLocked}
-                onPress={requestManualKeyboard}
-                sound="navigate"
-                style={({ pressed }) => [
-                  styles.squareKey,
-                  inputLocked && styles.squareKeyDisabled,
-                  pressed && !inputLocked && styles.pressed,
-                ]}
-                testID="cashier-login-show-keyboard"
-              >
-                <MaterialCommunityIcons
-                  accessible={false}
-                  color={inputLocked ? posColors.disabledInk : posColors.ink}
-                  name="keyboard-outline"
-                  size={32}
-                  testID="cashier-login-keyboard-icon"
-                />
-              </PosPressable>
+              {/* 出错提示紧跟在输入框下方，扫码后不用移开视线。 */}
+              {error ? (
+                <View
+                  accessibilityRole="alert"
+                  style={styles.errorBanner}
+                  testID="cashier-login-error"
+                >
+                  <MaterialCommunityIcons
+                    accessible={false}
+                    color={posColors.red}
+                    name="alert-circle-outline"
+                    size={24}
+                  />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              ) : null}
             </View>
-            {/* 出错提示紧跟在输入框下方，扫码后不用移开视线。 */}
-            {error ? (
-              <View
-                accessibilityRole="alert"
-                style={styles.errorBanner}
-                testID="cashier-login-error"
-              >
-                <MaterialCommunityIcons
-                  accessible={false}
-                  color={posColors.red}
-                  name="alert-circle-outline"
-                  size={24}
-                />
-                <Text style={styles.errorText}>{error}</Text>
+
+            <PosButton
+              disabled={blocked}
+              icon="login"
+              label={submitting ? text.submitting : text.submit}
+              loading={submitting}
+              onPress={() => void submit("button")}
+              size="primary"
+              testID="cashier-login-submit"
+              tone="primary"
+            />
+            {onOpenNetworkCheck || onOpenBleScanner || onBackToEntry ? (
+              // 次要入口横排一行、等分宽度，与上面的条码框和主按钮同宽；原先各自居中竖排成一根窄柱子。
+              <View style={styles.secondaryActions}>
+                {onOpenNetworkCheck ? (
+                  <PosButton
+                    disabled={submitting}
+                    icon="access-point-network"
+                    label={text.networkCheck}
+                    numberOfLines={2}
+                    onPress={onOpenNetworkCheck}
+                    size="medium"
+                    sound="navigate"
+                    style={styles.secondaryActionButton}
+                    testID="cashier-login-network-check"
+                    tone="quiet"
+                  />
+                ) : null}
+                {onOpenBleScanner ? (
+                  <PosButton
+                    disabled={submitting}
+                    icon="barcode-scan"
+                    label={text.bleScanner}
+                    numberOfLines={2}
+                    onPress={onOpenBleScanner}
+                    size="medium"
+                    sound="navigate"
+                    style={styles.secondaryActionButton}
+                    testID="cashier-login-ble-scanner"
+                    tone="quiet"
+                  />
+                ) : null}
+                {onBackToEntry ? (
+                  <PosButton
+                    disabled={submitting}
+                    icon="home-outline"
+                    label={text.backToEntry}
+                    numberOfLines={2}
+                    onPress={onBackToEntry}
+                    size="medium"
+                    sound="navigate"
+                    style={styles.secondaryActionButton}
+                    testID="cashier-login-back-to-entry"
+                    tone="quiet"
+                  />
+                ) : null}
               </View>
             ) : null}
-          </View>
-
-          <PosButton
-            disabled={blocked}
-            icon="login"
-            label={submitting ? text.submitting : text.submit}
-            loading={submitting}
-            onPress={() => void submit("button")}
-            size="primary"
-            testID="cashier-login-submit"
-            tone="primary"
-          />
-          {onOpenNetworkCheck || onOpenBleScanner || onBackToEntry ? (
-            // 次要入口横排一行、等分宽度，与上面的条码框和主按钮同宽；原先各自居中竖排成一根窄柱子。
-            <View style={styles.secondaryActions}>
-              {onOpenNetworkCheck ? (
-                <PosButton
-                  disabled={submitting}
-                  icon="access-point-network"
-                  label={text.networkCheck}
-                  numberOfLines={2}
-                  onPress={onOpenNetworkCheck}
-                  size="medium"
-                  sound="navigate"
-                  style={styles.secondaryActionButton}
-                  testID="cashier-login-network-check"
-                  tone="quiet"
-                />
-              ) : null}
-              {onOpenBleScanner ? (
-                <PosButton
-                  disabled={submitting}
-                  icon="barcode-scan"
-                  label={text.bleScanner}
-                  numberOfLines={2}
-                  onPress={onOpenBleScanner}
-                  size="medium"
-                  sound="navigate"
-                  style={styles.secondaryActionButton}
-                  testID="cashier-login-ble-scanner"
-                  tone="quiet"
-                />
-              ) : null}
-              {onBackToEntry ? (
-                <PosButton
-                  disabled={submitting}
-                  icon="home-outline"
-                  label={text.backToEntry}
-                  numberOfLines={2}
-                  onPress={onBackToEntry}
-                  size="medium"
-                  sound="navigate"
-                  style={styles.secondaryActionButton}
-                  testID="cashier-login-back-to-entry"
-                  tone="quiet"
-                />
-              ) : null}
-            </View>
+          </PosKeyboardAwareScrollView>
+          {manualKeyboard.visible ? (
+            <PosManualKeyboardDock
+              disabled={inputLocked}
+              locale={locale}
+              onClose={manualKeyboard.close}
+              onEditKey={(key) =>
+                setManualDraft((draft) => applyManualKeyboardKey(draft, key))
+              }
+              onSubmit={() => void submit("button", undefined, manualDraft)}
+              submitLabel={text.submit}
+              testID="cashier-login-manual-keyboard"
+            />
           ) : null}
-        </PosKeyboardAwareScrollView>
+        </View>
       </View>
     </PosScreenFrame>
   );
@@ -842,6 +922,7 @@ const styles = createPosStyles((colors) => ({
     fontWeight: "600",
     opacity: 0.6,
   },
+  formColumn: { flex: 1, minHeight: 0, minWidth: 0 },
   formPanel: {
     flex: 1,
     minWidth: 0,
@@ -889,6 +970,10 @@ const styles = createPosStyles((colors) => ({
     paddingRight: 18,
   },
   inputFilled: { fontSize: 26, fontWeight: "900" },
+  manualDraftBox: { justifyContent: "center" },
+  manualDraftText: { color: colors.ink, fontSize: 19, fontWeight: "600" },
+  manualDraftPlaceholder: { color: colors.placeholder },
+  manualDraftTextDisabled: { color: colors.disabledInk },
   inputMasked: { letterSpacing: 6 },
   inputDisabled: {
     backgroundColor: colors.disabledSurface,

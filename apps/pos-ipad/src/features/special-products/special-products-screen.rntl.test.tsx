@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 
 import {
   resolveSpecialProductsAccess,
@@ -858,6 +858,58 @@ describe("SpecialProductsScreen", () => {
       expect(screen.getByTestId("special-product-card-C")).toBeTruthy();
       expect(screen.queryByTestId("special-product-card-A")).toBeNull();
       await screen.unmount();
+    });
+
+    it("安卓平板：搜索框键盘图标开 App 内键盘，直接改 presenter 的搜索词；iPad 无此入口", async () => {
+      const original = Platform.OS;
+      try {
+        Platform.OS = "android";
+        const presenter = new ScreenPresenter({
+          assignments,
+          categories,
+          items,
+          online: true,
+          selectedCategoryId: "C2",
+        });
+        const screen = await render(
+          <SpecialProductsScreen presenter={presenter} />,
+        );
+        expect(
+          screen.queryByTestId("special-products-manual-keyboard-dock"),
+        ).toBeNull();
+        await fireEvent.press(
+          screen.getByTestId("special-products-filter-keyboard"),
+        );
+        expect(
+          screen.getByTestId("special-products-manual-keyboard-dock"),
+        ).toBeTruthy();
+        expect(
+          screen.getByTestId("special-products-filter-input").props
+            .showSoftInputOnFocus,
+        ).toBe(false);
+        await fireEvent.press(
+          screen.getByTestId("special-products-manual-keyboard-key-A"),
+        );
+        expect(presenter.searchTexts.at(-1)).toBe("A");
+        await fireEvent.press(
+          screen.getByTestId("special-products-manual-keyboard-key-close"),
+        );
+        expect(
+          screen.queryByTestId("special-products-manual-keyboard-dock"),
+        ).toBeNull();
+        await screen.unmount();
+
+        Platform.OS = "ios";
+        const ios = await render(
+          <SpecialProductsScreen presenter={presenter} />,
+        );
+        expect(
+          ios.queryByTestId("special-products-filter-keyboard"),
+        ).toBeNull();
+        await ios.unmount();
+      } finally {
+        Platform.OS = original;
+      }
     });
 
     it("整理模式：每张卡片多「移到分类」（≥44pt）；点开清单，当前分类打勾，选中即提交", async () => {
