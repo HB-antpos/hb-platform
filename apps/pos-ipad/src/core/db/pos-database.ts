@@ -47,6 +47,7 @@ import {
 } from "./catalog-read-connection";
 import { SqliteCatalogSnapshotRepository } from "./catalog-repository";
 import { BleScannerSettingsRepository } from "./ble-scanner-settings-repository";
+import { SppScannerSettingsRepository } from "./spp-scanner-settings-repository";
 import { applyMigrations } from "./migrations";
 import { PosIpadOtaUpdatePolicyRepository } from "./pos-ipad-ota-update-policy-repository";
 import { PosIpadUpdatePolicyRepository } from "./pos-ipad-update-policy-repository";
@@ -512,6 +513,11 @@ export class PosDatabase implements DatabasePort {
   /** BLE 扫码枪配置只经此窄 facade 读写 app_settings 的 ble_scanner_v1 固定键（不加迁移）。 */
   public bleScannerSettings(): BleScannerSettingsRepository {
     return new BleScannerSettingsRepository(this.connection, this.nowIso);
+  }
+
+  /** 经典蓝牙串口扫码枪配置只经此窄 facade 读写 app_settings 的 spp_scanner_v1 固定键（不加迁移）。 */
+  public sppScannerSettings(): SppScannerSettingsRepository {
+    return new SppScannerSettingsRepository(this.connection, this.nowIso);
   }
 
   /** 扫码枪重复读码过滤窗口只经此窄 facade 读写 app_settings 的 scanner_repeat_window_ms_v1 固定键（不加迁移）。 */

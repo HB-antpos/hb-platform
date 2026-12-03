@@ -99,6 +99,7 @@ import { HidScannerRouter } from "../peripherals/scanner";
 import { reloadWithBleScannerReleased } from "../peripherals/scanner/ble/ble-scanner-reload";
 import type { BleScannerService } from "../peripherals/scanner/ble/ble-scanner-service";
 import { createBleScannerService } from "../peripherals/scanner/ble/create-ble-scanner-service";
+import { createSppScannerService } from "../peripherals/scanner/spp/create-spp-scanner-service";
 import {
   loadInputDevicesNativeModule,
   loadScanKeyStatsSource,
@@ -232,6 +233,8 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
     scanner: Readonly<{
       router: HidScannerRouter;
       ble?: BleScannerService | null;
+      /** 经典蓝牙串口扫码枪服务；只有带 hb-spp-scanner 的安卓平板原生包有值。 */
+      spp?: BleScannerService | null;
       /** 扫码枪重复读码过滤窗口（设置页可调）；可选，旧测试桩不必补。 */
       repeatWindow?: ScanRepeatWindowSetting;
     }>;
@@ -1030,10 +1033,33 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         });
       },
     });
+    // 安卓平板的经典蓝牙串口扫码枪：同样只组装不启动；iPad 与旧安卓原生包为 null。
+    const sppScanner = createSppScannerService({
+      router: scannerRouter,
+      storage: database.sppScannerSettings(),
+      // 已配对列表里不列已保存的经典蓝牙小票打印机。
+      loadExcludedPeripheralIds: async () => {
+        const receipt = await database.settings().getReceiptPrinterSettings();
+        const id = receipt.peripheralId ?? "";
+        return id.toLowerCase().startsWith("spp:") ? [id.slice("spp:".length)] : [];
+      },
+      log: (event) => {
+        applicationLog?.record({
+          level: event === "ble-start-failed" ? "Warning" : "Information",
+          message:
+            event === "ble-start-failed"
+              ? "SPP scanner start failed."
+              : "SPP scan dropped: no screen is accepting scans.",
+          category: "peripherals.spp-scanner",
+        });
+      },
+    });
     // 应用内重载的唯一入口（支付配置切换、OTA「立即重启」）：先释放蓝牙扫码枪再换 JS，
     // 否则安卓上旧连接会一直叠着（见 ble-scanner-reload.ts）。新增重载入口请走这里。
     const reloadAppRuntime = (): Promise<void> =>
-      reloadWithBleScannerReleased(bleScanner, () => Updates.reloadAsync());
+      reloadWithBleScannerReleased(bleScanner, () =>
+        reloadWithBleScannerReleased(sppScanner, () => Updates.reloadAsync()),
+      );
     const paymentTestApi =
       new HbposSettingsPaymentTestApi(transport);
     const squareSetupApi =
@@ -1530,6 +1556,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const activeApplicationLog = applicationLog;
     // 运行时已就绪：读已保存的扫码枪并挂起连接（蓝牙失败只记日志，不影响收银）。
     bleScanner?.start();
+    sppScanner?.start();
     // 安卓平板：记输入设备 / USB 插拔与扫码按键的放行、丢弃次数，排查「付款后扫码枪失效须插拔」。
     // iPad 与旧安卓原生包没有对应原生能力，什么都不记。
     const stopInputDeviceLog = startInputDeviceLogging({
@@ -1611,6 +1638,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       scanner: Object.freeze({
         router: scannerRouter,
         ble: bleScanner,
+        spp: sppScanner,
         repeatWindow: scanRepeatWindow,
       }),
       // 与收银、设置页共用同一个惰性打印适配器，顶栏才能收到同一条蓝牙连接的状态。
@@ -1652,6 +1680,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             () => stopApkUpdateChecks?.(),
             // 关闭运行时（换店、重新注册等）时断开扫码枪会话、退订前台监听。
             () => bleScanner?.dispose(),
+            () => sppScanner?.dispose(),
             // 在日志器关闭前取走最后一段按键计数并拆掉插拔监听。
             () => stopInputDeviceLog(),
           ],

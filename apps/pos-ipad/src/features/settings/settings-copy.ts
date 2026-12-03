@@ -320,6 +320,20 @@ export const settingsEnglishCopy = {
   "printer.pairingRequiredHint":
     "This is a classic Bluetooth printer. Pair it in {{device}} Bluetooth settings first, then return to the app, scan again and tap Connect.",
   "action.openBluetoothSettings": "Open Bluetooth settings",
+  "sppScanner.title": "Classic Bluetooth scanner (serial mode)",
+  "sppScanner.hint":
+    "Only for scanners set to serial (SPP) mode: pair it in {{device}} Bluetooth settings first, then choose it here. Keyboard-mode scanners do not need this.",
+  "sppScanner.choose": "Choose paired device",
+  "sppScanner.picker.title": "Choose a paired scanner",
+  "sppScanner.picker.hint":
+    "Only devices already paired in {{device}} Bluetooth settings are listed; the saved receipt printer is left out.",
+  "sppScanner.picker.empty": "No paired device found. Pair the scanner in Bluetooth settings, then refresh.",
+  "sppScanner.picker.connecting": "Connecting…",
+  "sppScanner.picker.failed":
+    "Could not connect. Check the scanner is awake and in serial (SPP) mode.",
+  "sppScanner.picker.refresh": "Refresh list",
+  "sppScanner.testHint": "Scan a barcode. Codes shown here are not added to the sale.",
+  "sppScanner.testWaiting": "Waiting for a scan…",
   "eyebrow.scanner": "SCANNER",
   "peripherals.scanner": "Scanner",
   "label.status": "Status: {{status}}",
@@ -1061,6 +1075,18 @@ export const settingsChineseCopy = {
   "printer.pairingRequiredHint":
     "这是经典蓝牙打印机：请先在 {{device}} 蓝牙设置中完成配对，再回到应用重新扫描并点击连接。",
   "action.openBluetoothSettings": "打开蓝牙设置",
+  "sppScanner.title": "经典蓝牙扫码枪（串口模式）",
+  "sppScanner.hint":
+    "只用于切到 SPP 串口模式的扫码枪：先在 {{device}} 蓝牙设置里配对，再在这里选它。键盘模式的扫码枪不需要。",
+  "sppScanner.choose": "选择已配对设备",
+  "sppScanner.picker.title": "选择已配对的扫码枪",
+  "sppScanner.picker.hint": "只列出已在 {{device}} 蓝牙设置里配对的设备；已保存的小票打印机不列出。",
+  "sppScanner.picker.empty": "没有找到已配对设备。请先在蓝牙设置里配对扫码枪，再刷新。",
+  "sppScanner.picker.connecting": "正在连接…",
+  "sppScanner.picker.failed": "连接失败：请确认扫码枪已唤醒并处于 SPP 串口模式。",
+  "sppScanner.picker.refresh": "刷新列表",
+  "sppScanner.testHint": "请扫一个条码。这里显示的码不会加入购物车。",
+  "sppScanner.testWaiting": "等待扫码…",
   "eyebrow.scanner": "扫描器",
   "peripherals.scanner": "扫描器",
   "label.status": "状态：{{status}}",

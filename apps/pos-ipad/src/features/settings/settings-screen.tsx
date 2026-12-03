@@ -27,6 +27,7 @@ import {
 
 import { useApiEntrySettings } from "./api-entry-settings";
 import { BleScannerCard } from "./ble-scanner-settings";
+import { SppScannerCard } from "./spp-scanner-settings";
 import {
   RemoteAssistCard,
   type RemoteAssistInstallAuditHandler,
@@ -194,6 +195,8 @@ type SettingsScreenProps = Readonly<{
   scanner?: HidScannerRouter;
   /** BLE 扫码枪服务；旧原生包（没有 ble-plx）不传，外设页不显示蓝牙扫码枪卡片。 */
   bleScanner?: BleScannerService;
+  /** 经典蓝牙串口扫码枪服务；只有带原生模块的安卓平板传入，iPad 与旧安卓包不显示该卡片。 */
+  sppScanner?: BleScannerService;
   /** 扫码枪重复读码过滤窗口；不传（测试桩、旧组合根）则外设页不显示「扫码枪重复读码过滤」卡片。 */
   scanRepeatWindow?: ScanRepeatWindowSetting;
   /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，不显示「远程协助」页签。 */
@@ -258,6 +261,7 @@ const SETTINGS_COMPACT_NAVIGATION_WIDTH = 1100;
 export function SettingsScreen({
   apiEntry,
   bleScanner,
+  sppScanner,
   locale: localeOverride,
   onBack,
   onOpenNetworkCheck,
@@ -424,6 +428,7 @@ export function SettingsScreen({
               <SettingsPaneContent
                 apiEntry={apiEntry}
                 bleScanner={bleScanner}
+                sppScanner={sppScanner}
                 remoteAssist={remoteAssist}
                 locale={locale}
                 onBack={onBack}
@@ -528,6 +533,7 @@ export function SettingsUnavailableScreen({
 function SettingsPaneContent({
   apiEntry,
   bleScanner,
+  sppScanner,
   locale,
   onBack,
   onOpenNetworkCheck,
@@ -540,6 +546,7 @@ function SettingsPaneContent({
 }: Readonly<{
   apiEntry: ApiEntrySettingsController | undefined;
   bleScanner: BleScannerService | undefined;
+  sppScanner: BleScannerService | undefined;
   remoteAssist: RemoteAssistService | undefined;
   scanRepeatWindow: ScanRepeatWindowSetting | undefined;
   locale: SettingsLocale;
@@ -560,6 +567,7 @@ function SettingsPaneContent({
       return (
         <PeripheralsPane
           bleScanner={bleScanner}
+          sppScanner={sppScanner}
           locale={locale}
           presenter={presenter}
           scanRepeatWindow={scanRepeatWindow}
@@ -3005,6 +3013,7 @@ function ReceiptStoreProfileCard({
 
 function PeripheralsPane({
   bleScanner,
+  sppScanner,
   locale,
   presenter,
   scanRepeatWindow,
@@ -3012,6 +3021,7 @@ function PeripheralsPane({
   state,
 }: Readonly<{
   bleScanner: BleScannerService | undefined;
+  sppScanner: BleScannerService | undefined;
   locale: SettingsLocale;
   presenter: SettingsScreenPresenter;
   scanRepeatWindow: ScanRepeatWindowSetting | undefined;
@@ -3250,6 +3260,21 @@ function PeripheralsPane({
             />
           </View>
         </SectionCard>
+
+        {/* 安卓平板的经典蓝牙串口扫码枪；没有原生模块时不显示。 */}
+        {sppScanner ? (
+          <SppScannerCard
+            disabled={printerDisabled}
+            locale={locale}
+            router={scanner}
+            service={sppScanner}
+            testDisabled={
+              state.busy ||
+              state.confirmation !== null ||
+              !state.access.canTestScanner
+            }
+          />
+        ) : null}
 
         {/* 蓝牙扫码枪卡片放在打印机下面；旧原生包没有 BLE 服务时不显示。 */}
         {bleScanner ? (

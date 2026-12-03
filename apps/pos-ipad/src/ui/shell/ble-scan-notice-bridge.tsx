@@ -12,20 +12,23 @@ import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 const NOTICE_VISIBLE_MS = 2_500;
 
 /**
- * BLE 扫码枪扫到码、但当前页面不接收扫码（付款中、设置等）时，在顶栏下方浮一条轻提示。
- * 不拦截触摸、不缓存那次扫码；没有 BLE 服务（旧原生包）时什么也不渲染。
+ * 蓝牙扫码枪（BLE 或经典蓝牙串口）扫到码、但当前页面不接收扫码（付款中、设置等）时，
+ * 在顶栏下方浮一条轻提示。不拦截触摸、不缓存那次扫码；没有这类服务（旧原生包）时什么也不渲染。
  */
 export function BleScanNoticeBridge() {
   usePosThemeVersion();
   const runtime = usePosRuntime();
   const ble = runtime.services?.scanner.ble ?? null;
+  const spp = runtime.services?.scanner.spp ?? null;
   const { t } = useTranslation();
   const [visibleAt, setVisibleAt] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!ble) return undefined;
-    return ble.subscribeUndelivered((notice) => setVisibleAt(notice.at));
-  }, [ble]);
+    const unsubscribes = [ble, spp].map((service) =>
+      service?.subscribeUndelivered((notice) => setVisibleAt(notice.at)),
+    );
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe?.());
+  }, [ble, spp]);
 
   useEffect(() => {
     if (visibleAt === null) return undefined;
