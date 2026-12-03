@@ -449,7 +449,7 @@ export type RowThumbnailPlan =
   | { type: "request"; target: ThumbnailTarget }
   /** 没有可取的图：显示占位图标，不请求。 */
   | { type: "placeholder" }
-  /** 命中图已过保留期：占位图标 + 「已删除」小条，不请求。 */
+  /** 图已过保留期 / 已清理（命中图、已撤回或保留期已过的名单条目照片）：占位图标 + 「已删除」小条，不请求。 */
   | { type: "gone" };
 
 /**
@@ -483,6 +483,19 @@ export function collectThumbnailTargets(
   prefetch: { before: number; after: number } = THUMBNAIL_PREFETCH,
   allowedKinds: readonly FaceThumbnailKind[] = ALL_THUMBNAIL_KINDS,
 ): ThumbnailTarget[] {
+  return collectPlannedThumbnailTargets(rows, visibleIndexes, (row) => planRowThumbnail(row, allowedKinds), prefetch);
+}
+
+/**
+ * 上面那套「可见的在前、向下预取、向上预取、去重、只收需要请求的行」的通用实现：行是什么、每行取哪张图由 plan 决定。
+ * 抓拍 / 命中列表与名单条目列表共用，保证两处的加载顺序与预取量一致。
+ */
+export function collectPlannedThumbnailTargets<T>(
+  rows: readonly T[],
+  visibleIndexes: readonly number[],
+  plan: (row: T) => RowThumbnailPlan,
+  prefetch: { before: number; after: number } = THUMBNAIL_PREFETCH,
+): ThumbnailTarget[] {
   const visible = [...new Set(visibleIndexes.filter((index) => Number.isInteger(index) && index >= 0))].sort((a, b) => a - b);
   if (visible.length === 0) return [];
   const first = visible[0];
@@ -495,12 +508,12 @@ export function collectThumbnailTargets(
   for (const index of order) {
     const row = rows[index];
     if (!row) continue;
-    const plan = planRowThumbnail(row, allowedKinds);
-    if (plan.type !== "request") continue;
-    const key = thumbnailKey(plan.target);
+    const rowPlan = plan(row);
+    if (rowPlan.type !== "request") continue;
+    const key = thumbnailKey(rowPlan.target);
     if (seen.has(key)) continue;
     seen.add(key);
-    targets.push(plan.target);
+    targets.push(rowPlan.target);
   }
   return targets;
 }
@@ -601,6 +614,34 @@ export function resolveDetailReviewAction(row: Pick<CaptureRow, "source" | "hit"
   }
   const jump = resolveReviewJump(row.hit, access.canOpenUnwelcome);
   return { visible: true, enabled: jump.enabled, hintKey: jump.hintKey, href };
+}
+
+// ───────────── 抓拍详情：加入不受欢迎名单 ─────────────
+
+/**
+ * 抓拍详情能否「加入不受欢迎名单」，能则返回带到提交表单的参数：
+ * 需要 Unwelcome.Manage 与 FaceCapture.Images.View（服务端同样强制）；只有抓拍流、有人脸小图的行可以；
+ * 已经命中名单且未被判为「不是同一个人」的不给入口，避免同一个人重复建条目。
+ */
+export function resolveCaptureEntrySource(
+  row: Pick<CaptureRow, "source" | "captureId" | "faceImageId" | "storeCode" | "hit">,
+  access: { canManage: boolean; canViewImages: boolean },
+): { captureId: string; imageId: string; storeCode: string } | null {
+  if (!access.canManage || !access.canViewImages) return null;
+  if (row.source !== "capture" || !row.captureId || !row.faceImageId) return null;
+  if (row.hit && row.hit.reviewStatus !== REVIEW_STATUS_DISMISSED) return null;
+  return { captureId: row.captureId, imageId: row.faceImageId, storeCode: row.storeCode };
+}
+
+/**
+ * 抓拍详情能否「设为员工」：需要 FaceMatch.Manage 与 FaceCapture.Images.View（服务端同样强制）；
+ * 行的条件与「加入名单」一致——命中名单且未判为「不是同一个人」的人不能直接当员工登记。
+ */
+export function resolveCaptureStaffSource(
+  row: Pick<CaptureRow, "source" | "captureId" | "faceImageId" | "storeCode" | "hit">,
+  access: { canManage: boolean; canViewImages: boolean },
+): { captureId: string; imageId: string; storeCode: string } | null {
+  return resolveCaptureEntrySource(row, access);
 }
 
 // ───────────── 命中详情：底部入口与名单参考照片 ─────────────

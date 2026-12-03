@@ -176,6 +176,12 @@ public static class FaceThumbnailKinds
 
     /// <summary>命中任务的命中图；id 是任务编号。</summary>
     public const string Hit = "hit";
+
+    /// <summary>
+    /// 名单条目的第 1 张参考照片；id 是条目编号。只出现在条目缩略图接口（unwelcome/entries/thumbnails）的响应里，
+    /// 抓拍 / 命中的缩略图接口不接受这个种类（两边权限不同）。
+    /// </summary>
+    public const string Entry = "entry";
 }
 
 /// <summary>缩略图结果状态。</summary>

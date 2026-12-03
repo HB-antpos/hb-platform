@@ -1,4 +1,4 @@
-// 抓拍列表头像缩略图的加载器（敏感生物识别信息，纯逻辑，可在 Node 下测试）。
+// 列表头像缩略图（抓拍 / 命中 / 名单条目）的加载器（敏感生物识别信息，纯逻辑，可在 Node 下测试）。
 //
 // 约束（与 image-session.ts / capture-image-session.ts 同一套，由 thumbnail-loader.test / source-contract.test 守住）：
 // 1. 只加载「现在需要」的项（屏幕可见 + 前后少量预取，由调用方通过 request 声明）；一次只跑一个批请求，一批最多 30 项；
@@ -11,7 +11,7 @@ import type { FaceThumbnailKind, FaceThumbnailResult } from "./types";
 
 export interface ThumbnailTarget {
   kind: FaceThumbnailKind;
-  /** capture = 抓拍编号；hit = 命中任务编号。 */
+  /** capture = 抓拍编号；hit = 命中任务编号；entry = 名单条目编号。 */
   id: string;
 }
 

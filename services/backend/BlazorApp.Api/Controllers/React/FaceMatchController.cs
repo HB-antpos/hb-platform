@@ -143,6 +143,24 @@ public sealed class FaceMatchController(
             return await staffService.CreateEnrollmentAsync(request, photos, ResolveActor(), cancellationToken);
         });
 
+    /// <summary>
+    /// JSON：userGuid、consentId（该员工已有登记时可省略）、captureId、imageId。服务端读出这条抓拍的人脸小图建登记或追加，
+    /// 图片字节不经客户端往返；需要 FaceMatch.Manage 与 FaceCapture.Images.View。
+    /// </summary>
+    [HttpPost("enrollments/from-capture")]
+    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    public Task<IActionResult> CreateEnrollmentFromCapture(
+        [FromBody] FaceCaptureEnrollmentRequest? request, CancellationToken cancellationToken) =>
+        RunAsync(async () =>
+        {
+            var body = request ?? new();
+            var canViewImages = await HasAsync(Permissions.FaceCapture.Images.View);
+            var image = await resultService.GetFaceImageAsync(
+                body.CaptureId ?? string.Empty, body.ImageId ?? string.Empty, ResolveActor(), canViewImages, cancellationToken);
+            var face = new FaceMatchUpload("capture.jpg", image.ContentType, image.Bytes);
+            return await staffService.EnrollFromCaptureAsync(body, face, ResolveActor(), cancellationToken);
+        });
+
     [HttpPost("enrollments/{enrollmentId}/withdraw")]
     [Authorize(Policy = Permissions.FaceMatch.Manage)]
     public Task<IActionResult> WithdrawEnrollment(
@@ -210,7 +228,11 @@ public sealed class FaceMatchController(
             status, storeCode, page, pageSize, ResolveActor(), flags.UnwelcomeApprove, cancellationToken));
     }
 
-    /// <summary>multipart/form-data：incidentCategory、categoryNote、evidenceRef、storeScope（逗号分隔）、expiresAtUtc，文件字段 photos。</summary>
+    /// <summary>
+    /// multipart/form-data：incidentCategory、categoryNote、evidenceRef、storeScope（逗号分隔）、expiresAtUtc，文件字段 photos。
+    /// 可选 sourceCaptureId + sourceImageId：服务端把这条抓拍的人脸小图复制为第 1 张参考照片（另需 FaceCapture.Images.View，
+    /// 总张数仍是 1–5，此时 photos 可以为空）。图片字节不经客户端往返。
+    /// </summary>
     [HttpPost("unwelcome/entries")]
     [Authorize(Policy = Permissions.FaceMatch.Unwelcome.Manage)]
     [RequestSizeLimit(28 * 1024 * 1024)]
@@ -228,6 +250,17 @@ public sealed class FaceMatchController(
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 ExpiresAtUtc = ParseUtc(Field(form, "expiresAtUtc"), "expiresAtUtc"),
             };
+            var sourceCaptureId = Field(form, "sourceCaptureId");
+            var sourceImageId = Field(form, "sourceImageId");
+            if (sourceCaptureId != null || sourceImageId != null)
+            {
+                var canViewImages = await HasAsync(Permissions.FaceCapture.Images.View);
+                var image = await resultService.GetFaceImageAsync(
+                    sourceCaptureId ?? string.Empty, sourceImageId ?? string.Empty, ResolveActor(), canViewImages, cancellationToken);
+                photos = [new FaceMatchUpload("capture.jpg", image.ContentType, image.Bytes), .. photos];
+                request = request with { FromCapture = true };
+            }
+
             return await unwelcomeService.CreateEntryAsync(request, photos, ResolveActor(), cancellationToken);
         });
 
@@ -249,9 +282,40 @@ public sealed class FaceMatchController(
         RunAsync(() => unwelcomeService.SetDisputeNoteAsync(entryId, request ?? new(), ResolveActor(), cancellationToken));
 
     /// <summary>
+    /// 续期：生效中的条目延长到期日；已到期但仍在宽限期内（条目的 renewableUntilUtc 有值）的条目重新入名单并恢复生效。
+    /// 续期等同于重新批准保留这个人的生物识别信息，所以要 Approve 权限；请求体 { expiresAtUtc }。
+    /// </summary>
+    [HttpPost("unwelcome/entries/{entryId}/renew")]
+    [Authorize(Policy = Permissions.FaceMatch.Unwelcome.Approve)]
+    public Task<IActionResult> RenewEntry(
+        string entryId, [FromBody] FaceUnwelcomeRenewRequest? request, CancellationToken cancellationToken) =>
+        RunAsync(() => unwelcomeService.RenewEntryAsync(entryId, request ?? new(), ResolveActor(), cancellationToken));
+
+    /// <summary>
+    /// 条目列表的缩略图批量接口：1–30 个条目编号，每个条目返回第 1 张参考照片的缩略图（最长边 128 像素的 JPEG，base64）。
+    /// 权限与条目列表 / 「查看照片」一致（Unwelcome.Manage 或 Approve 任一，动作内判定）；单项失败不影响整批；
+    /// <b>一次请求恰好一条审计</b>（unwelcome.entry.thumbnails.view，不逐张记、不含编号）。响应带 no-store；请求体很小，限制 16KB。
+    /// 单独成一个接口而不是并进 results/thumbnails：那边的权限是抓拍 / 命中查看，和名单管理不是同一批人。
+    /// </summary>
+    [HttpPost("unwelcome/entries/thumbnails")]
+    [RequestSizeLimit(16 * 1024)]
+    public async Task<IActionResult> EntryThumbnails(
+        [FromBody] FaceUnwelcomeEntryThumbnailRequest? request, CancellationToken cancellationToken)
+    {
+        var flags = await ResolveFlagsAsync();
+        if (!flags.UnwelcomeManage && !flags.UnwelcomeApprove)
+        {
+            return Forbidden();
+        }
+
+        return await RunAsync(() => unwelcomeService.GetEntryThumbnailsAsync(
+            request ?? new FaceUnwelcomeEntryThumbnailRequest(), ResolveActor(), cancellationToken));
+    }
+
+    /// <summary>
     /// 名单条目参考照片（条目列表「查看照片」，index 从 0 起，张数见条目的 photoCount）：
-    /// 权限与条目列表一致（Unwelcome.Manage 或 Approve 任一，动作内判定）；规则同其它看图接口——
-    /// 服务端转发字节、不缓存、不嗅探、每次查看都写审计。
+    /// 权限与条目列表一致（Unwelcome.Manage 或 Approve 任一，动作内判定）；待批准 / 已生效 / 到期后仍在宽限期内的条目可看。
+    /// 规则同其它看图接口——服务端转发字节、不缓存、不嗅探、每次查看都写审计。
     /// </summary>
     [HttpGet("unwelcome/entries/{entryId}/photos/{index:int}")]
     public async Task<IActionResult> EntryPhoto(string entryId, int index, CancellationToken cancellationToken)
