@@ -389,7 +389,7 @@
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",
       "package": "pos-db",
-      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁",
+      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁；打印与钱箱只计尚未下发的 Queued / Required，结果不确定、失败与中断遗留记录没有处理出口，原样保留但不再永久阻断，在途硬件动作由组合根的在途门禁拦截",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -405,8 +405,8 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "948600d0fb3c5027f60f8cfe9c57fc2bbc192abc1901915e86418c2b09fb92a7",
-      "canonicalRuntimeSha256": "d334f809c3a0bda64631e25548f8852b2df6949fdcc124e7b25d279caf61df86",
-      "canonicalTypeSha256": "33ada5581a07810d4af9904f101d0f132895046cb7e317f3ee3dcb252ba26a73"
+      "canonicalRuntimeSha256": "9ba667eee9c347641ba735bddd0f76c1358747f362b10d2528ce0acee6505299",
+      "canonicalTypeSha256": "061cca5cf29685142b65db4fdf08c3b393f19909c74fbe6dcc21d4cc1ee9522d"
     },
     {
       "path": "core/contracts/payment.ts",

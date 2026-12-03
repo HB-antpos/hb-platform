@@ -2423,6 +2423,75 @@ test("支付配置切换仍阻断需要恢复的退货，不把普通待同步�
   presenter.destroy();
 });
 
+test("硬件任务在途时重新注册预检仍阻断，任务结束后放行", async (context) => {
+  // 安全仓储不再计 Sending / Requested，正在执行的打印与开箱只靠这条在途门禁拦截。
+  let releasePrint!: () => void;
+  const printReleased = new Promise<void>((resolve) => {
+    releasePrint = resolve;
+  });
+  let printCalls = 0;
+  const baseSettings = settingsRuntimeConfiguration();
+  const services = createTestComposition(
+    databaseFor([], { lastOrder: lastCashOrder() }),
+    {
+      appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+      cashierPermissions: [
+        "Permissions.PosTerminal.Receipt.PrintLast",
+        SETTINGS_VIEW_PERMISSION,
+        SETTINGS_DEVICE_REGISTRATION_PERMISSION,
+      ],
+      onPrint() {
+        printCalls += 1;
+      },
+      waitForPrint: () => printReleased,
+      settings: {
+        ...baseSettings,
+        device: {
+          ...baseSettings.device,
+          previewActivationCode: async () => ({
+            isAllowed: true,
+            storeCode: "S002",
+            storeName: "Target store",
+            deviceSystem: "Android",
+            expiresAtUtc: "2026-08-28T00:00:00.000Z",
+          }),
+        },
+      },
+    },
+  );
+  context.after(() => services.shutdownBackgroundWork());
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+  presenter.setDeviceActivationCode(
+    "HBDEV1-0123456789ABCDEFGHJKMNPQRS-STVWXYZ0123456789ABCDEFGHJ",
+  );
+  await presenter.previewDeviceReregistration();
+
+  const reprint = services.fulfilment.reprint.execute();
+  while (printCalls === 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await presenter.requestDeviceReregistration();
+
+  const blocked = presenter.getState().deviceReregistrationPreflight;
+  assert.equal(blocked.kind, "blocked");
+  assert.deepEqual(
+    blocked.kind === "blocked" ? blocked.blockers.map(({ code }) => code) : [],
+    ["fulfilment-in-flight"],
+  );
+
+  releasePrint();
+  await reprint;
+  await presenter.requestDeviceReregistration();
+
+  assert.equal(presenter.getState().deviceReregistrationPreflight.kind, "ready");
+  presenter.destroy();
+});
+
 test("换店门禁独立读取未启用功能的耐久恢复状态并在读取失败时 fail closed", async (context) => {
   const cases = [
     {

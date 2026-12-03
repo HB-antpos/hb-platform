@@ -27,8 +27,8 @@ test("真实 SQLite：每类待处理事实均从持久状态计数，Rejected �
     });
     await insertOutbox(connection, "pending-outbox", "blocked403");
     await insertAudit(connection, "pending-audit", null);
-    await insertPrintJob(connection, "pending-print", "Ambiguous");
-    await insertDrawerEvent(connection, "pending-drawer", "Unknown");
+    await insertPrintJob(connection, "pending-print", "Queued");
+    await insertDrawerEvent(connection, "pending-drawer", "Required");
 
     const snapshot = await new SqliteSettingsSafetyRepository(
       connection,
@@ -84,6 +84,46 @@ test("真实 SQLite：仅明确终态和已上传事实排除，Approved 完成�
         paymentConfigurationSensitiveOrderCount: 0,
       },
     );
+  });
+});
+
+test("真实 SQLite：打印与钱箱仅尚未下发的任务阻断，无处理出口的历史结果不阻断且原样保留", async () => {
+  await withMigratedDatabase(async (connection) => {
+    for (const state of ["Printed", "Sending", "Failed", "Ambiguous"]) {
+      await insertPrintJob(connection, `print-${state}`, state);
+    }
+    for (const state of ["Completed", "Requested", "Failed", "Unknown"]) {
+      await insertDrawerEvent(connection, `drawer-${state}`, state);
+    }
+    const repository = new SqliteSettingsSafetyRepository(connection);
+    assert.equal((await repository.read()).pendingDurableWriteCount, 0);
+
+    // 尚未下发的任务在切换配置后仍会被自动队列发出，必须继续阻断。
+    await insertPrintJob(connection, "print-Queued", "Queued");
+    assert.equal((await repository.read()).pendingDurableWriteCount, 1);
+    await insertDrawerEvent(connection, "drawer-Required", "Required");
+    assert.equal((await repository.read()).pendingDurableWriteCount, 2);
+
+    // 安全判定只读：不改写、不清理任何硬件记录。
+    const kept = await connection.getAll<{ id: string; state: string }>(
+      `SELECT job_id AS id, state FROM print_jobs
+       UNION ALL SELECT event_id, state FROM drawer_events`,
+    );
+    assert.equal(kept.length, 10);
+    assert.ok(kept.every((row) => row.id.endsWith(`-${row.state}`)));
+
+    // 不认识的状态仍须失败关闭。
+    await connection.run(
+      "UPDATE print_jobs SET state = 'Corrupt' WHERE job_id = 'print-Failed'",
+    );
+    await assert.rejects(() => repository.read(), /safety print state/);
+    await connection.run(
+      "UPDATE print_jobs SET state = 'Failed' WHERE job_id = 'print-Failed'",
+    );
+    await connection.run(
+      "UPDATE drawer_events SET state = 'Corrupt' WHERE event_id = 'drawer-Unknown'",
+    );
+    await assert.rejects(() => repository.read(), /safety drawer state/);
   });
 });
 

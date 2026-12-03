@@ -383,15 +383,19 @@ function countPendingDurableWrites(input: Readonly<{
       canonicalIso(row.uploaded_at_iso, "audit uploaded timestamp");
     }
   }
+  // 打印与钱箱只计“尚未下发、仍会被自动队列发出”的任务。其余未成功状态没有处理出口：
+  // Ambiguous / Unknown 禁止重放且无结案流程，Failed 的人工重试没有界面入口，进程中断遗留的
+  // Sending / Requested 也不会恢复；计入只会让换绑、改服务器等恢复路径永久阻断。正在执行的
+  // 硬件动作由组合根的 hasFulfilmentInFlight 另行拦截。记录原样保留，状态损坏仍失败关闭。
   for (const row of input.printRows) {
     requiredIdentifier(row.job_id, "print job id");
-    if (printState(row.state) !== "Printed") {
+    if (printState(row.state) === "Queued") {
       count = incrementSafe(count, "pending durable write count");
     }
   }
   for (const row of input.drawerRows) {
     requiredIdentifier(row.event_id, "drawer event id");
-    if (drawerState(row.state) !== "Completed") {
+    if (drawerState(row.state) === "Required") {
       count = incrementSafe(count, "pending durable write count");
     }
   }
