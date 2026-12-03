@@ -228,7 +228,23 @@ export function RemoteAssistCard({
     }
   };
 
+  // 「受限制的设置」放行入口：打开 RustDesk 的应用信息页，店员点右上角 ⋮ →「允许受限制的设置」。
+  // 一键设置向导保持待命，店员放行后回来再点「一键设置」即可继续开无障碍。
+  const openAppDetails = async () => {
+    setBusy(true);
+    try {
+      await service.openClientAppDetails();
+      if (mounted.current) setFeedback({ kind: "message", key: "remoteAssist.restricted.opened", tone: "info" });
+    } catch (error) {
+      if (mounted.current) setFeedback(errorFeedback(error));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
   const plan = useMemo(() => planRemoteAssistSetup({ view, readiness }), [view, readiness]);
+  // 旧版收银 App 经系统安装器装的 RustDesk：安卓 13 起无障碍多半被「受限制的设置」拦着。
+  const untrustedSource = view?.kind === "loaded" && view.installed.installedFromUntrustedSource === true;
   const status = describeStatus(view, t);
   const server = view?.kind === "loaded" && view.server.status === "ready"
     ? displayServerHost(view.server.config.idServer)
@@ -252,7 +268,7 @@ export function RemoteAssistCard({
         </View>
       </View>
       {renderNotice(view, t)}
-      {readiness ? renderChecklist(readiness, t) : null}
+      {readiness ? renderChecklist(readiness, t, untrustedSource) : null}
       {plan.kind === "step" ? (
         <View style={styles.wizard} testID="settings-remote-assist-wizard">
           <Text style={styles.wizardNext} testID="settings-remote-assist-wizard-next">
@@ -268,6 +284,28 @@ export function RemoteAssistCard({
             testID="settings-remote-assist-wizard-start"
             tone="primary"
           />
+          {plan.step === "accessibility" ? (
+            <View style={styles.restricted} testID="settings-remote-assist-restricted">
+              <Text
+                style={untrustedSource ? styles.feedbackDanger : styles.cardHint}
+                testID="settings-remote-assist-restricted-hint"
+              >
+                {t(untrustedSource ? "remoteAssist.restricted.likely" : "remoteAssist.restricted.fallback")}
+              </Text>
+              {/* 旧安卓原生包没有这个入口：只留文字里的手动路径，这段引导照样能随 OTA 生效。 */}
+              {service.canOpenClientAppDetails ? (
+                <PosButton
+                  disabled={busy}
+                  icon="shield-lock-open-outline"
+                  label={t("remoteAssist.restricted.openAppDetails")}
+                  onPress={() => void openAppDetails()}
+                  size="medium"
+                  testID="settings-remote-assist-app-details"
+                  tone="secondary"
+                />
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
       <View style={styles.actionRow}>{renderActions(view, busy, t, install, open, refreshAndResume)}</View>
@@ -341,7 +379,7 @@ function renderNotice(view: RemoteAssistView | null, t: Translate) {
 }
 
 /** 就绪清单：总部能否从地址簿直接连上本机，一眼看出缺哪一项。 */
-function renderChecklist(readiness: RemoteAssistReadiness, t: Translate) {
+function renderChecklist(readiness: RemoteAssistReadiness, t: Translate, untrustedSource: boolean) {
   const client = readiness.client;
   const rows: Readonly<{ id: string; label: SettingsCopyKey; ok: boolean | null; detail?: SettingsCopyKey }>[] = [
     {
@@ -351,7 +389,13 @@ function renderChecklist(readiness: RemoteAssistReadiness, t: Translate) {
       detail: `remoteAssist.registration.${readiness.registration}`,
     },
     { id: "screen", label: "remoteAssist.check.screen", ok: client?.screenCaptureReady ?? null },
-    { id: "input", label: "remoteAssist.check.input", ok: client?.inputEnabled ?? null },
+    {
+      id: "input",
+      label: "remoteAssist.check.input",
+      ok: client?.inputEnabled ?? null,
+      // 没开且安装来源不受信：直接写明是被系统限制，而不是笼统的「需处理」。
+      ...(client && !client.inputEnabled && untrustedSource ? { detail: "remoteAssist.check.restricted" as const } : {}),
+    },
     { id: "boot", label: "remoteAssist.check.boot", ok: client ? client.startOnBoot && client.canStartOnBoot : null },
     {
       id: "lock",
@@ -489,6 +533,8 @@ const styles = createPosStyles((colors) => ({
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   wizard: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 10 },
   wizardNext: { color: colors.ink, flex: 1, fontSize: 13, fontWeight: "800", minWidth: 0 },
+  // 「受限制的设置」引导：在向导行里独占一整行（width 100% 让 flexWrap 换行），按钮靠左。
+  restricted: { alignItems: "flex-start", gap: 8, width: "100%" },
   checklist: { gap: 6 },
   checkRow: { alignItems: "center", flexDirection: "row", gap: 8 },
   checkLabel: { color: colors.ink, flex: 1, fontSize: 13, fontWeight: "700", minWidth: 0 },

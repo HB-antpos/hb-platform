@@ -1,17 +1,17 @@
 package expo.modules.hbremoteassist
 
 import android.app.KeyguardManager
-import android.content.ClipData
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -22,8 +22,6 @@ import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
-
-private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
 internal class InstallClientRequestRecord : Record {
   @Field var expectedSha256Hex: String = ""
@@ -46,8 +44,10 @@ internal class ProvisionClientRequestRecord : Record {
  * 以及通过它的登记服务设固定密码、读取 ID 与就绪状态。
  *
  * - 只认 MANAGED_CLIENT_PACKAGE 一个包；安装包只能是 cacheDir/hb-remote-assist/hb-rustdesk.apk。
- * - 安装前核对服务端下发的 SHA-256、版本号、版本名和签名证书，才交给系统安装器；
- *   系统安装器仍会让店员点「安装」，这一步 Android 不允许 App 跳过。
+ * - 安装前核对服务端下发的 SHA-256、版本号、版本名和签名证书，再用 PackageInstaller 会话安装；
+ *   系统仍会弹确认框让店员点「安装」，这一步 Android 不允许 App 跳过。
+ * - 不再把 APK 交给系统安装器（ACTION_VIEW）：那样装出的应用安装来源记为「本地文件」，
+ *   安卓 13 起会被「受限制的设置」拦住，RustDesk Input 无障碍开不了，远程只能看不能点。
  */
 class HBRemoteAssistModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -70,6 +70,9 @@ class HBRemoteAssistModule : Module() {
           ?.currentSignerDigests
           ?.singleOrNull(),
         "officialClientInstalled" to (official != null),
+        // 安装来源被系统记为「本地文件 / 下载文件」：多半被「受限制的设置」拦着，JS 据此提示店员先放行。
+        // 店员放行后来源不会变，所以只作提示，是否真开了以登记服务回报的 inputEnabled 为准。
+        "installedFromUntrustedSource" to (managed != null && installedFromUntrustedSource(packageManager)),
       )
     }
 
@@ -162,6 +165,22 @@ class HBRemoteAssistModule : Module() {
       context.startActivity(intent)
     }
 
+    // 「受限制的设置」只能店员在 RustDesk 的应用信息页 › 右上角 ⋮ ›「允许受限制的设置」里放行，
+    // 这里只负责把那一页拉起来；包名写死，JS 不能指定打开哪个应用。
+    AsyncFunction("openClientAppDetailsSettings") {
+      val context = requireContext()
+      readInstalledPackage(context.packageManager, MANAGED_CLIENT_PACKAGE)
+        ?: throw RemoteAssistException("REMOTE_ASSIST_CLIENT_NOT_INSTALLED", "远程协助（RustDesk）尚未安装。")
+      val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:$MANAGED_CLIENT_PACKAGE"),
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) {
+        throw RemoteAssistException("REMOTE_ASSIST_SETTINGS_UNAVAILABLE", "系统没有提供应用信息页。")
+      }
+      context.startActivity(intent)
+    }
+
     // 启动远程服务并弹录屏授权；缺悬浮窗 / 电池优化时 RustDesk 会回 PERMISSIONS_MISSING，
     // 由 provisioningReply 抛成 REMOTE_ASSIST_PROVISIONING_PERMISSIONS_MISSING，JS 据此回到权限那一步。
     AsyncFunction("startClientService") Coroutine { request: ProvisioningRequestRecord ->
@@ -236,22 +255,69 @@ class HBRemoteAssistModule : Module() {
         "系统尚未允许 HB POS 安装应用，请先在设置里打开「安装未知应用」。",
       )
     }
-    val contentUri = FileProvider.getUriForFile(
-      context,
-      "${context.packageName}.hbremoteassist.fileprovider",
-      apk,
-    )
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(contentUri, APK_MIME_TYPE)
-      clipData = ClipData.newRawUri("HB remote assist", contentUri)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    if (intent.resolveActivity(context.packageManager) == null) {
-      throw RemoteAssistException("REMOTE_ASSIST_INSTALLER_UNAVAILABLE", "系统安装器不可用。")
-    }
-    context.startActivity(intent)
+    commitInstallSession(context, apk, metadata.expectedSha256Hex)
     return mapOf("launched" to true, "versionCode" to metadata.expectedVersionCode.toDouble())
+  }
+
+  /**
+   * 用 PackageInstaller 会话安装：写入 APK → 提交 → 系统把确认框经 HBRemoteAssistInstallReceiver 交回来弹出。
+   *
+   * 中文注释：关键是**不设置 packageSource**（保持 UNSPECIFIED）。安卓 13/14 只对来源为
+   * LOCAL_FILE / DOWNLOADED_FILE 的安装打上「受限制的设置」；安卓 15 起的增强确认模式（ECM）
+   * 在系统未配置可信安装器名单（AOSP 默认为空）时同样放行。厂商若配了名单，仍可能被拦，界面另有放行引导。
+   * 已经被标记过的旧安装，覆盖更新不会解除标记，仍要店员放行一次。
+   */
+  private fun commitInstallSession(context: Context, apk: File, expectedSha256Hex: String) {
+    val installer = context.packageManager.packageInstaller
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+      setAppPackageName(MANAGED_CLIENT_PACKAGE)
+      setSize(apk.length())
+    }
+    val sessionId = installer.createSession(params)
+    var committed = false
+    try {
+      installer.openSession(sessionId).use { session ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().buffered().use { input ->
+          session.openWrite(CLIENT_APK_FILE_NAME, 0, apk.length()).use { output ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+              val count = input.read(buffer)
+              if (count < 0) break
+              digest.update(buffer, 0, count)
+              output.write(buffer, 0, count)
+            }
+            session.fsync(output)
+          }
+        }
+        // 写进会话的字节再核一次：前面核验到写入之间文件若被换掉（如并发重下），这里拒绝提交。
+        if (!MessageDigest.isEqual(digest.digest(), hexToBytes(expectedSha256Hex))) {
+          throw RemoteAssistException("REMOTE_ASSIST_SHA256_MISMATCH", "安装包 SHA-256 与服务器登记的不一致。")
+        }
+        // 系统要往回调里填安装状态和确认框 Intent，所以 S+ 必须可变；目标是本 App 未导出的接收器（显式组件）。
+        val mutability = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val callback = PendingIntent.getBroadcast(
+          context,
+          sessionId,
+          Intent(context, HBRemoteAssistInstallReceiver::class.java).setPackage(context.packageName),
+          PendingIntent.FLAG_UPDATE_CURRENT or mutability,
+        )
+        session.commit(callback.intentSender)
+        committed = true
+      }
+    } finally {
+      if (!committed) runCatching { installer.abandonSession(sessionId) }
+    }
+  }
+
+  /** 安卓 13 起才记录安装来源；更早的系统没有「受限制的设置」，一律视为不受限。 */
+  private fun installedFromUntrustedSource(packageManager: PackageManager): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    val source = runCatching {
+      packageManager.getInstallSourceInfo(MANAGED_CLIENT_PACKAGE).packageSource
+    }.getOrNull() ?: return false
+    return source == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE ||
+      source == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE
   }
 
   private fun requireContext(): Context =
@@ -330,11 +396,11 @@ class HBRemoteAssistModule : Module() {
         digest.update(buffer, 0, count)
       }
     }
-    val expected = ByteArray(expectedHex.length / 2) { index ->
-      expectedHex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-    }
-    if (!MessageDigest.isEqual(digest.digest(), expected)) {
+    if (!MessageDigest.isEqual(digest.digest(), hexToBytes(expectedHex))) {
       throw RemoteAssistException("REMOTE_ASSIST_SHA256_MISMATCH", "安装包 SHA-256 与服务器登记的不一致。")
     }
   }
+
+  private fun hexToBytes(hex: String): ByteArray =
+    ByteArray(hex.length / 2) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
 }

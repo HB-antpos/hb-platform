@@ -559,6 +559,7 @@ export const settingsEnglishCopy = {
   "remoteAssist.check.lock": "Screen lock without PIN or password",
   "remoteAssist.check.ok": "Ready",
   "remoteAssist.check.todo": "Needs action",
+  "remoteAssist.check.restricted": "Blocked by Android, allow it first",
   "remoteAssist.check.unknown": "—",
   "remoteAssist.lockHint":
     "This tablet has a PIN, password or pattern lock. Head office cannot unlock it remotely (the password box appears black). Change the screen lock type to Swipe in system Settings.",
@@ -615,11 +616,18 @@ export const settingsEnglishCopy = {
   "remoteAssist.wizard.guide.permissions":
     "Tap Allow in the dialog, then switch on “Display over other apps” for RustDesk and come back.",
   "remoteAssist.wizard.guide.accessibility":
-    "In Accessibility, find “RustDesk Input” (on Samsung tablets it is under “Installed apps”), switch it on and confirm, then come back.",
+    "In Accessibility, find “RustDesk Input” (under “Installed apps” or “Downloaded apps”), switch it on and confirm, then come back.",
   "remoteAssist.wizard.guide.service": "In the screen capture dialog choose “Entire screen” and tap Start.",
   "remoteAssist.wizard.done": "Remote assistance is fully set up.",
   "remoteAssist.wizard.stalled":
     "That step is not finished yet. Complete it, then tap Set up automatically again.",
+  "remoteAssist.restricted.likely":
+    "Android blocks RustDesk Input on this tablet until you allow it: the switch is greyed out, or “App was denied access” appears. Tap RustDesk Input once in Accessibility and close that message, then go to Settings › Apps › RustDesk, tap ⋮ at the top right and choose “Allow restricted settings”, and come back to tap Set up automatically again.",
+  "remoteAssist.restricted.fallback":
+    "If RustDesk Input is greyed out or “App was denied access” appears, close the message, go to Settings › Apps › RustDesk, tap ⋮ at the top right and choose “Allow restricted settings”, then come back to tap Set up automatically again.",
+  "remoteAssist.restricted.openAppDetails": "Open RustDesk app info",
+  "remoteAssist.restricted.opened":
+    "Tap ⋮ at the top right and choose “Allow restricted settings” (enter the screen lock if asked), then come back and tap Set up automatically.",
   "metric.store": "Store",
   "metric.storeName": "Store name",
   "metric.device": "Device",
@@ -1387,6 +1395,7 @@ export const settingsChineseCopy = {
   "remoteAssist.check.lock": "锁屏未设密码",
   "remoteAssist.check.ok": "已就绪",
   "remoteAssist.check.todo": "需处理",
+  "remoteAssist.check.restricted": "被系统限制，需先放行",
   "remoteAssist.check.unknown": "—",
   "remoteAssist.lockHint":
     "本机锁屏设了 PIN、密码或图案，总部无法远程解锁（密码框远程看到的是黑屏）。请在系统设置里把屏幕锁定类型改为「滑动」。",
@@ -1438,10 +1447,17 @@ export const settingsChineseCopy = {
   "remoteAssist.wizard.guide.permissions":
     "在弹出的对话框点「允许」，再打开 RustDesk 的「显示在其他应用上层」开关，然后返回。",
   "remoteAssist.wizard.guide.accessibility":
-    "在辅助功能里找到「RustDesk Input」（三星平板在「已安装的应用程序」里），打开开关并确认，然后返回。",
+    "在辅助功能里找到「RustDesk Input」（在「已安装的应用程序」或「已下载的应用」里），打开开关并确认，然后返回。",
   "remoteAssist.wizard.guide.service": "在录屏对话框里选「整个屏幕」，点「开始」。",
   "remoteAssist.wizard.done": "远程协助已全部就绪。",
   "remoteAssist.wizard.stalled": "这一步还没完成，办完后再点「一键设置」。",
+  "remoteAssist.restricted.likely":
+    "这台平板的系统会拦住 RustDesk Input：开关是灰的，或弹出「应用被拒绝访问」的提示。先在辅助功能里点一次 RustDesk Input 并关掉提示，再到系统「设置 › 应用 › RustDesk」里点右上角 ⋮，选「允许受限制的设置」，然后回到这里再点「一键设置」。",
+  "remoteAssist.restricted.fallback":
+    "如果 RustDesk Input 是灰的，或弹出「应用被拒绝访问」的提示：关掉提示，到系统「设置 › 应用 › RustDesk」里点右上角 ⋮，选「允许受限制的设置」，然后回到这里再点「一键设置」。",
+  "remoteAssist.restricted.openAppDetails": "打开 RustDesk 应用信息",
+  "remoteAssist.restricted.opened":
+    "请点右上角 ⋮ 选「允许受限制的设置」，要求输入锁屏密码就输入，然后回到这里再点「一键设置」。",
   "metric.store": "门店",
   "metric.storeName": "门店名称",
   "metric.device": "设备",

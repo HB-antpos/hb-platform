@@ -409,3 +409,20 @@ test("runSetupStep: an older native package or a missing server config fails wit
   );
   await assert.rejects(service(null).runSetupStep("open-client"), /native module is unavailable/u);
 });
+
+test("openClientAppDetails: opens RustDesk's app info page, and an older native package fails with a stable code", async () => {
+  const calls: string[] = [];
+  const { native } = fakeNative({
+    openClientAppDetailsSettings: async () => {
+      calls.push("openClientAppDetailsSettings");
+    },
+  });
+  assert.equal(service(native).canOpenClientAppDetails, true);
+  await service(native).openClientAppDetails();
+  assert.deepEqual(calls, ["openClientAppDetailsSettings"]);
+  assert.equal(service(fakeNative().native).canOpenClientAppDetails, false);
+  assert.equal(service(null).canOpenClientAppDetails, false);
+  // 默认假原生包不带这个函数，等同改用会话安装之前的安卓包。
+  await assert.rejects(service(fakeNative().native).openClientAppDetails(), { code: "REMOTE_ASSIST_NATIVE_OUTDATED" });
+  await assert.rejects(service(null).openClientAppDetails(), /native module is unavailable/u);
+});
