@@ -7,6 +7,7 @@ import {
   describeBleScannerIndicator,
   isBleScannerReconnectable,
 } from "./ble-scanner-indicator";
+import { PERIPHERAL_CONNECTION_ICON } from "./peripheral-connection";
 import {
   usePosShellStore,
   type AppUpdateIndicatorSnapshot,
@@ -30,6 +31,8 @@ type StatusIndicatorProps = {
   label: string;
   value: string;
   tone: IndicatorTone;
+  /** 连接方式图标（USB / 蓝牙 / 键盘模式 / 相机），紧跟在设备图标后面；不传则只有设备图标。 */
+  via?: StatusIconName | null;
 };
 
 type PosStatusStripProps = Readonly<{
@@ -82,19 +85,32 @@ export const POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH = 96;
 /**
  * 状态图标 + 右上角色点。色点叠在图标角上而不是单独占一格，
  * 每个胶囊省出约 13pt；顶栏一行要放下 7 个胶囊，英文文案又长，宽度很紧。
+ *
+ * 外设胶囊可再带一个连接方式图标（白色、小一号），紧跟设备图标：
+ * 灰色设备图标说「是什么」，白色小图标说「怎么连的」，色点挪到它的右上角说「连没连上」。
  */
 function StatusGlyph({
   icon,
   tone,
-}: Readonly<{ icon: StatusIconName; tone: IndicatorTone }>) {
+  via = null,
+}: Readonly<{ icon: StatusIconName; tone: IndicatorTone; via?: StatusIconName | null }>) {
   return (
-    <View style={styles.glyph}>
+    <View style={via ? styles.glyphWithVia : styles.glyph}>
       <MaterialCommunityIcons
         accessible={false}
         color={posColors.chromeMuted}
         name={icon}
         size={16}
       />
+      {via ? (
+        <MaterialCommunityIcons
+          accessible={false}
+          color={posColors.chromeInk}
+          name={via}
+          size={15}
+          testID={`status-strip-via-${via}`}
+        />
+      ) : null}
       <View
         style={[styles.dot, toneStyles[tone]]}
         testID={`status-strip-dot-${tone}`}
@@ -103,13 +119,13 @@ function StatusGlyph({
   );
 }
 
-function StatusIndicator({ icon, label, tone, value }: StatusIndicatorProps) {
+function StatusIndicator({ icon, label, tone, value, via = null }: StatusIndicatorProps) {
   return (
     <View
       accessibilityLabel={`${label}: ${value}`}
       style={styles.indicator}
     >
-      <StatusGlyph icon={icon} tone={tone} />
+      <StatusGlyph icon={icon} tone={tone} via={via} />
       <Text numberOfLines={1} style={styles.value}>
         {value}
       </Text>
@@ -130,6 +146,7 @@ function ReconnectableIndicator({
   tone,
   trailingIcon = "refresh",
   value,
+  via = null,
 }: ReconnectableIndicatorProps) {
   return (
     <PosPressable
@@ -145,7 +162,7 @@ function ReconnectableIndicator({
       ]}
       testID={testID}
     >
-      <StatusGlyph icon={icon} tone={tone} />
+      <StatusGlyph icon={icon} tone={tone} via={via} />
       <Text numberOfLines={1} style={styles.value}>
         {value}
       </Text>
@@ -437,6 +454,7 @@ export function PosStatusStrip({
     display,
     pendingSync,
     printer,
+    printerConnection,
     restartReminder,
     restartReminderPress,
     scanner,
@@ -463,6 +481,15 @@ export function PosStatusStrip({
     bleScanner && bleScannerOpenPairing && bleScanner.state === "not-paired"
       ? bleScannerOpenPairing
       : null;
+  // 胶囊标签带上连接方式（无障碍朗读用），例如「打印机（USB）」「扫码（键盘模式）」。
+  const withConnection = (label: string, connectionKey: string | null) =>
+    connectionKey === null
+      ? label
+      : t("status.withConnection", { label, connection: t(connectionKey) });
+  const scannerVia = scanner === "camera" ? "camera" : "hid";
+  const bleLabel = bleScanner
+    ? withConnection(t("status.bleScanner"), `status.connection.${bleScanner.transport}`)
+    : "";
   // 锁屏、退出、换人都会清掉或替换这份摘要，顶栏直接订阅即可跟着更新。
   const activeCashier = useCashierLoginStore((state) => state.activeCashier);
   const cashierName = activeCashier
@@ -563,22 +590,29 @@ export function PosStatusStrip({
       />
       <StatusIndicator
         icon="printer-outline"
-        label={t("status.printer")}
+        label={withConnection(
+          t("status.printer"),
+          printerConnection ? `status.connection.${printerConnection}` : null,
+        )}
         tone={printer === "ready" ? "good" : printer === "failed" ? "danger" : "neutral"}
         value={t(`status.peripheral.${printer}`)}
+        via={printerConnection ? PERIPHERAL_CONNECTION_ICON[printerConnection] : null}
       />
       <StatusIndicator
         icon="barcode-scan"
-        label={t("status.scanner")}
+        label={withConnection(t("status.scanner"), `status.connection.${scannerVia}`)}
         tone={scanner === "capturing" || scanner === "camera" ? "good" : "neutral"}
         value={t(`status.scanner.${scanner}`)}
+        via={PERIPHERAL_CONNECTION_ICON[scannerVia]}
       />
       {bleIndicator && bleReconnect ? (
         <ReconnectableIndicator
           accessibilityHint={t("status.bleScanner.reconnectHint")}
           accessibilityLabel={t("status.bleScanner.reconnectLabel", { state: bleValue })}
-          icon={bleIndicator.icon}
-          label={t("status.bleScanner")}
+          // 蓝牙枪：扫码图标 + 连接方式图标（BLE / 经典蓝牙），状态只看色点和文字。
+          icon="barcode-scan"
+          label={bleLabel}
+          via={bleScanner ? PERIPHERAL_CONNECTION_ICON[bleScanner.transport] : null}
           onPress={bleReconnect}
           testID="status-strip-ble-reconnect"
           tone={bleIndicator.tone}
@@ -588,8 +622,10 @@ export function PosStatusStrip({
         <ReconnectableIndicator
           accessibilityHint={t("status.bleScanner.pairHint")}
           accessibilityLabel={t("status.bleScanner.pairLabel", { state: bleValue })}
-          icon={bleIndicator.icon}
-          label={t("status.bleScanner")}
+          // 蓝牙枪：扫码图标 + 连接方式图标（BLE / 经典蓝牙），状态只看色点和文字。
+          icon="barcode-scan"
+          label={bleLabel}
+          via={bleScanner ? PERIPHERAL_CONNECTION_ICON[bleScanner.transport] : null}
           onPress={blePairing}
           testID="status-strip-ble-pair"
           tone={bleIndicator.tone}
@@ -598,8 +634,10 @@ export function PosStatusStrip({
         />
       ) : bleIndicator ? (
         <StatusIndicator
-          icon={bleIndicator.icon}
-          label={t("status.bleScanner")}
+          // 蓝牙枪：扫码图标 + 连接方式图标（BLE / 经典蓝牙），状态只看色点和文字。
+          icon="barcode-scan"
+          label={bleLabel}
+          via={bleScanner ? PERIPHERAL_CONNECTION_ICON[bleScanner.transport] : null}
           tone={bleIndicator.tone}
           value={bleValue}
         />
@@ -765,6 +803,14 @@ const styles = createPosStyles((colors) => ({
     flexShrink: 0,
     height: 16,
     width: 16,
+  },
+  glyphWithVia: {
+    // 设备图标 + 连接方式图标并排，色点仍按 dot 的绝对定位落在整组右上角（连接方式图标上）。
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 0,
+    gap: 2,
+    height: 16,
   },
   identityValue: {
     color: colors.chromeInk,

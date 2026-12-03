@@ -18,7 +18,7 @@ function snapshot(
   state: BleScannerConnectionState,
   extra: Partial<Omit<BleScannerIndicatorSnapshot, "state">> = {},
 ): BleScannerIndicatorSnapshot {
-  return { state, batteryLevel: null, attention: false, ...extra };
+  return { state, batteryLevel: null, attention: false, transport: "ble", ...extra };
 }
 
 test("已连接显示绿色并带电量；电量 ≤20% 改黄色提醒", () => {
@@ -99,17 +99,22 @@ test("投影只取顶栏关心的三个字段；RSSI、最近扫码时间变化�
     attention: false,
     lastErrorCode: null,
   } as const satisfies BleScannerStatus;
-  const first = toBleScannerIndicatorSnapshot(status);
+  const first = toBleScannerIndicatorSnapshot(status, "ble");
   const second = toBleScannerIndicatorSnapshot({
     ...status,
     rssi: -72,
     lastScanAt: 99,
     lastScanValue: "456",
-  });
-  assert.deepEqual(first, { state: "ready", batteryLevel: 70, attention: false });
+  }, "ble");
+  assert.deepEqual(first, { state: "ready", batteryLevel: 70, attention: false, transport: "ble" });
   assert.equal(isSameBleScannerIndicator(first, second), true);
   assert.equal(
-    isSameBleScannerIndicator(first, toBleScannerIndicatorSnapshot({ ...status, batteryLevel: 65 })),
+    isSameBleScannerIndicator(first, toBleScannerIndicatorSnapshot({ ...status, batteryLevel: 65 }, "ble")),
+    false,
+  );
+  // 同一状态换了连接方式（例如刚保存了经典蓝牙枪）也要重新写入，顶栏图标才会跟着换。
+  assert.equal(
+    isSameBleScannerIndicator(first, toBleScannerIndicatorSnapshot(status, "spp")),
     false,
   );
   assert.equal(isSameBleScannerIndicator(null, first), false);

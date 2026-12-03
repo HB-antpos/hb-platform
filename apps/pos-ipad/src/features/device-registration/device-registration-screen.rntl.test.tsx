@@ -625,7 +625,7 @@ test("新设备在注册页就能配蓝牙扫码枪：卡片与顶栏「未配�
   mockBlePanelProps = null;
   usePosShellStore
     .getState()
-    .setBleScanner({ state: "not-paired", batteryLevel: null, attention: false });
+    .setBleScanner({ state: "not-paired", batteryLevel: null, attention: false, transport: "ble" });
   const screen = await render(<DeviceRegistrationScreen />);
 
   expect(screen.getByText("用相机扫描注册码")).toBeTruthy();
@@ -654,7 +654,7 @@ test("蓝牙扫码枪扫到注册码：不用先点输入框，直接走与相�
   withBleScanner();
   usePosShellStore
     .getState()
-    .setBleScanner({ state: "ready", batteryLevel: 90, attention: false });
+    .setBleScanner({ state: "ready", batteryLevel: 90, attention: false, transport: "ble" });
   const screen = await render(<DeviceRegistrationScreen />);
 
   expect(screen.getByText("直接扫注册码即可。")).toBeTruthy();
