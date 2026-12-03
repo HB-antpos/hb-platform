@@ -3,7 +3,7 @@ import {
   fireEvent,
   render,
 } from "@testing-library/react-native";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet } from "react-native";
 
 import {
   localHistoryText,
@@ -906,4 +906,27 @@ test("BLE 扫码关键字：填入关键字框并立即按当前日期范围筛�
     />,
   );
   expect(presenter.setFilters).toHaveBeenCalledTimes(1);
+});
+
+test("安卓平板：搜索框有键盘图标，App 内键盘改关键字并受长度上限约束，「应用筛选」键收起并查询", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const presenter = createPresenter();
+    const screen = await render(<LocalHistoryScreen presenter={presenter} />);
+    expect(screen.queryByTestId("local-history-manual-keyboard-dock")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("local-history-keyword-keyboard"));
+    expect(screen.getByTestId("local-history-manual-keyboard-dock")).toBeTruthy();
+    expect(screen.getByTestId("local-history-keyword").props.showSoftInputOnFocus).toBe(false);
+    for (const key of ["9", "3", "0"]) {
+      await fireEvent.press(screen.getByTestId(`local-history-manual-keyboard-key-${key}`));
+    }
+    expect(screen.getByTestId("local-history-keyword").props.value).toBe("930");
+
+    await fireEvent.press(screen.getByTestId("local-history-manual-keyboard-key-search"));
+    expect(screen.queryByTestId("local-history-manual-keyboard-dock")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
 });

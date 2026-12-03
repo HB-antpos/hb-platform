@@ -1,6 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 
 import type {
   NoReceiptReturnItem,
@@ -846,3 +846,48 @@ function deferred<T>(): {
   });
   return { promise, resolve };
 }
+
+test("安卓平板：查单 / 加商品扫码框各有键盘图标，App 内键盘改对应输入框；切换退货模式自动收起", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(<ReturnScreen locale="zh" presenter={presenter} />);
+
+    await fireEvent.press(screen.getByTestId("return-order-query-keyboard"));
+    expect(screen.getByTestId("return-manual-keyboard-dock")).toBeTruthy();
+    // 键盘对着这个框时不再让系统输入法一起弹出。
+    expect(screen.getByTestId("return-order-query").props.showSoftInputOnFocus).toBe(false);
+    for (const key of ["H", "B", "1"]) {
+      await fireEvent.press(screen.getByTestId(`return-manual-keyboard-key-${key}`));
+    }
+    expect(screen.getByTestId("return-order-query").props.value).toBe("HB1");
+    await fireEvent.press(screen.getByTestId("return-manual-keyboard-key-backspace"));
+    expect(screen.getByTestId("return-order-query").props.value).toBe("HB");
+
+    // 切到无小票模式：旧输入框不在了，键盘随之收起；商品条码框有自己的键盘图标。
+    await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+    expect(screen.queryByTestId("return-manual-keyboard-dock")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-keyboard"));
+    await fireEvent.press(screen.getByTestId("return-manual-keyboard-key-9"));
+    expect(screen.getByTestId("return-product-query").props.value).toBe("9");
+    // OPENITEM 的名称 / 金额不是扫码框，不带键盘图标。
+    expect(screen.queryByTestId("return-open-item-name-keyboard")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-keyboard"));
+    expect(screen.queryByTestId("return-manual-keyboard-dock")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 退货页不显示 App 内键盘入口", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(<ReturnScreen locale="zh" presenter={presenter} />);
+    expect(screen.queryByTestId("return-order-query-keyboard")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});

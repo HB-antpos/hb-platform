@@ -43,6 +43,12 @@ import {
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -173,6 +179,8 @@ export function InstallmentScreen({
   const { width } = useWindowDimensions();
   const layout = installmentLayoutForWidth(width);
   const { i18n } = useTranslation();
+  // 安卓平板插着扫码枪时系统不弹软键盘：历史搜索框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
   const locale = resolveInstallmentLocale(
     i18n.resolvedLanguage ?? i18n.language,
   );
@@ -238,6 +246,25 @@ export function InstallmentScreen({
   return (
     <PosScreenFrame
       active="installments"
+      footer={
+        manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) =>
+              presenter.setSearchQuery(
+                applyManualKeyboardKey(presenter.getState().query, key),
+              )
+            }
+            onSubmit={() => {
+              manualKeyboard.close();
+              void presenter.load();
+            }}
+            submitLabel={installmentText(locale, "action.search")}
+            testID="installments-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -328,6 +355,17 @@ export function InstallmentScreen({
           {showHistory ? (
             <HistoryFilters
               compact={layout.compact}
+              keyboardActive={manualKeyboard.visible}
+              keyboardToggle={
+                manualKeyboard.supported ? (
+                  <PosManualKeyboardToggle
+                    active={manualKeyboard.visible}
+                    locale={locale}
+                    onPress={manualKeyboard.toggle}
+                    testID="installments-search-keyboard"
+                  />
+                ) : null
+              }
               locale={locale}
               presenter={presenter}
               state={state}
@@ -439,11 +477,17 @@ function OfflineWorkspace({
  */
 function HistoryFilters({
   compact,
+  keyboardActive = false,
+  keyboardToggle = null,
   locale,
   presenter,
   state,
 }: Readonly<{
   compact: boolean;
+  /** App 内键盘正对着搜索框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 搜索框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   locale: InstallmentLocale;
   presenter: InstallmentScreenPresenter;
   state: InstallmentPresenterState;
@@ -515,10 +559,12 @@ function HistoryFilters({
             placeholder={installmentText(locale, "search.placeholder")}
             placeholderTextColor={posColors.placeholder}
             returnKeyType="search"
+            showSoftInputOnFocus={!keyboardActive}
             style={styles.searchInput}
             testID="installments-search"
             value={state.query}
           />
+          {keyboardToggle}
         </View>
         <PosButton
           disabled={state.kind === "loading"}

@@ -28,6 +28,11 @@ import {
   PosKeyboardAwareTextInput,
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
 export const OPERATION_AUTHORIZATION_MIN_TOUCH_TARGET = 44;
@@ -88,6 +93,9 @@ export function OperationAuthorizationModal({
     useState<OperationAuthorizationCopyKey | null>(null);
   const [showSoftInputOnFocus, setShowSoftInputOnFocus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // 安卓平板插着扫码枪时系统不弹软键盘：手输改用 App 内键盘，直接改下面受控的 barcode。
+  const manualKeyboard = usePosManualKeyboard();
+  const closeManualKeyboard = manualKeyboard.close;
   const awaiting = state.kind === "awaiting-supervisor";
   const verifying = awaiting && (state.verifying || submitting);
   const actionId = awaiting ? state.actionId : null;
@@ -117,6 +125,12 @@ export function OperationAuthorizationModal({
 
   const requestManualKeyboard = useCallback(() => {
     if (verifying) return;
+    if (manualKeyboard.supported) {
+      manualKeyboard.toggle();
+      // 输入框保持聚焦：扫码枪的字符仍打进同一个输入框，与键盘面板互不冲突。
+      inputRef.current?.focus();
+      return;
+    }
     keyboardRequestedRef.current = true;
     inputRef.current?.setNativeProps({ showSoftInputOnFocus: false });
     if (!showSoftInputOnFocus) {
@@ -125,16 +139,17 @@ export function OperationAuthorizationModal({
     }
     // 软键盘被手动收起但输入仍聚焦时，先切回扫码模式再刷新原生输入视图。
     setShowSoftInputOnFocus(false);
-  }, [showSoftInputOnFocus, verifying]);
+  }, [manualKeyboard, showSoftInputOnFocus, verifying]);
 
   useEffect(() => {
     submissionGenerationRef.current += 1;
     resetToScannerMode();
+    closeManualKeyboard();
     setBarcode("");
     setFeedbackKey(null);
     submittingRef.current = false;
     setSubmitting(false);
-  }, [actionId, resetToScannerMode]);
+  }, [actionId, closeManualKeyboard, resetToScannerMode]);
 
   useEffect(() => {
     if (!awaiting || verifying) {
@@ -363,7 +378,9 @@ export function OperationAuthorizationModal({
                     returnKeyType="done"
                     secureTextEntry
                     selectTextOnFocus={false}
-                    showSoftInputOnFocus={showSoftInputOnFocus}
+                    showSoftInputOnFocus={
+                      manualKeyboard.supported ? false : showSoftInputOnFocus
+                    }
                     style={[
                       styles.input,
                       // 占位提示用正文字号；有内容后放大遮罩圆点并拉开间距。
@@ -450,6 +467,21 @@ export function OperationAuthorizationModal({
             </View>
           </PosKeyboardAwareScrollView>
         </View>
+        {/* 键盘面板在弹窗面板下方、贴屏幕底部（抵消遮罩 32 的内边距）；弹窗面板自己会收缩并可滚动。 */}
+        {manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            bleed={32}
+            disabled={verifying}
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) =>
+              setBarcode((draft) => applyManualKeyboardKey(draft, key))
+            }
+            onSubmit={() => void submitBarcode(barcode)}
+            submitLabel={t("submit")}
+            testID="operation-authorization-manual-keyboard"
+          />
+        ) : null}
       </View>
     </Modal>
   );

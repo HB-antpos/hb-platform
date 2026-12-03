@@ -30,6 +30,12 @@ import {
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  usePosManualKeyboard,
+  type ManualKeyboardEditKey,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -97,6 +103,17 @@ function ReturnScreenContent({
   const [productQuery, setProductQuery] = useState("");
   const [openItemName, setOpenItemName] = useState("");
   const [openItemAmount, setOpenItemAmount] = useState("");
+  // 安卓平板插着扫码枪时系统不弹软键盘：查单 / 加商品的扫码框配一个 App 内键盘，键盘当前对准哪个框由它记录。
+  const manualKeyboard = usePosManualKeyboard();
+  const [keyboardField, setKeyboardField] = useState<"order" | "product">(
+    "order",
+  );
+  // 模式切换 / 进入提交、结案等阶段后，当前输入框已不在界面上：收起键盘。
+  // 注意：必须放在下面的提前 return 之前，否则阶段切换时 hooks 数量不一致。
+  const manualKeyboardClose = manualKeyboard.close;
+  useEffect(() => {
+    manualKeyboardClose();
+  }, [manualKeyboardClose, state.mode, state.phase]);
   const initialLookupRef = useRef<Readonly<{
     presenter: ReturnPresenter;
     query: string;
@@ -244,10 +261,39 @@ function ReturnScreenContent({
       if (ok) setProductQuery("");
     });
   };
+  const toggleKeyboardFor = (field: "order" | "product") => {
+    if (manualKeyboard.visible && keyboardField === field) {
+      manualKeyboard.close();
+      return;
+    }
+    setKeyboardField(field);
+    manualKeyboard.open();
+  };
+  const handleManualKey = (key: ManualKeyboardEditKey) => {
+    const setter = keyboardField === "order" ? setOrderQuery : setProductQuery;
+    setter((current) => applyManualKeyboardKey(current, key));
+  };
 
   return (
     <PosScreenFrame
       active="returns"
+      footer={
+        manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            disabled={state.busy}
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={handleManualKey}
+            onSubmit={() => {
+              manualKeyboard.close();
+              if (keyboardField === "order") submitReceiptQuery();
+              else submitProductQuery();
+            }}
+            submitLabel={t("action.search")}
+            testID="return-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -305,7 +351,16 @@ function ReturnScreenContent({
                   hideLabel
                   icon="barcode-scan"
                   clearLabel={t("search.clear")}
+                  keyboardActive={
+                    manualKeyboard.visible && keyboardField === "order"
+                  }
+                  keyboardLabel={t("search.keyboard")}
                   label={t("search.orderLabel")}
+                  onToggleKeyboard={
+                    manualKeyboard.supported
+                      ? () => toggleKeyboardFor("order")
+                      : undefined
+                  }
                   onChangeText={setOrderQuery}
                   onSubmitEditing={submitReceiptQuery}
                   placeholder={t("search.orderPlaceholder")}
@@ -329,7 +384,16 @@ function ReturnScreenContent({
                     fill
                     icon="barcode-scan"
                     clearLabel={t("search.clear")}
+                    keyboardActive={
+                      manualKeyboard.visible && keyboardField === "product"
+                    }
+                    keyboardLabel={t("search.keyboard")}
                     label={t("search.productLabel")}
+                    onToggleKeyboard={
+                      manualKeyboard.supported
+                        ? () => toggleKeyboardFor("product")
+                        : undefined
+                    }
                     onChangeText={setProductQuery}
                     onSubmitEditing={submitProductQuery}
                     placeholder={t("search.productPlaceholder")}
@@ -930,10 +994,13 @@ function LabeledInput({
   fill = false,
   hideLabel = false,
   icon,
+  keyboardActive = false,
+  keyboardLabel,
   keyboardType,
   label,
   onChangeText,
   onSubmitEditing,
+  onToggleKeyboard,
   placeholder,
   testID,
   value,
@@ -946,10 +1013,15 @@ function LabeledInput({
   /** 不显示上方标签（占位文字已说明用途），标签仍作为无障碍名称。 */
   hideLabel?: boolean;
   icon?: PosIconName;
+  /** App 内键盘正对着这个输入框：此时不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  keyboardLabel?: string;
   keyboardType?: "default" | "decimal-pad";
   label: string;
   onChangeText(value: string): void;
   onSubmitEditing?(): void;
+  /** 传了才显示键盘图标（安卓平板），点击开关 App 内键盘。 */
+  onToggleKeyboard?: (() => void) | undefined;
   placeholder: string;
   testID: string;
   value: string;
@@ -1001,10 +1073,37 @@ function LabeledInput({
           placeholder={placeholder}
           placeholderTextColor={posColors.placeholder}
           returnKeyType="done"
+          showSoftInputOnFocus={!keyboardActive}
           style={styles.input}
           testID={testID}
           value={value}
         />
+        {onToggleKeyboard ? (
+          <PosPressable
+            accessibilityLabel={keyboardLabel ?? label}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !editable, selected: keyboardActive }}
+            disabled={!editable}
+            hitSlop={8}
+            onPress={onToggleKeyboard}
+            sound="navigate"
+            style={styles.inputClear}
+            testID={`${testID}-keyboard`}
+          >
+            <MaterialCommunityIcons
+              accessible={false}
+              color={
+                !editable
+                  ? posColors.disabledInk
+                  : keyboardActive
+                    ? posColors.accent
+                    : posColors.mutedInk
+              }
+              name="keyboard-outline"
+              size={26}
+            />
+          </PosPressable>
+        ) : null}
         {clearLabel && value.length > 0 ? (
           <PosPressable
             accessibilityLabel={clearLabel}
