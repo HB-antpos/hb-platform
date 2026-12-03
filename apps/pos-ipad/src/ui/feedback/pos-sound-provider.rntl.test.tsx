@@ -20,6 +20,12 @@ jest.mock("@/ui/preferences/terminal-ui-preferences", () => ({
   saveSpecialNodeSoundEnabled: jest.fn(),
 }));
 
+const mockKeepPlayerOffHdmi = jest.fn<(player: unknown) => void>();
+
+jest.mock("./native-audio-output", () => ({
+  keepPlayerOffHdmi: (player: unknown) => mockKeepPlayerOffHdmi(player),
+}));
+
 const mockReadButtonSoundEnabled = jest.mocked(readButtonSoundEnabled);
 const mockReadSpecialNodeSoundEnabled = jest.mocked(
   readSpecialNodeSoundEnabled,
@@ -132,6 +138,19 @@ test("Provider 根级预载全部 cue、保留音频会话，并把同类点击�
   expect(preloadedPlayer(0).seekTo).toHaveBeenCalledTimes(2);
   expect(preloadedPlayer(0).pause).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(preloadedPlayer(0).play).toHaveBeenCalledTimes(2));
+});
+
+test("每个预载播放器都交给输出路由，提示音不跟着去 HDMI 顾客屏", async () => {
+  await render(
+    <PosSoundProvider>
+      <SoundProbe />
+    </PosSoundProvider>,
+  );
+
+  await waitFor(() => expect(mockKeepPlayerOffHdmi).toHaveBeenCalledTimes(11));
+  __mockAudioPlayers.forEach((player, index) => {
+    expect(mockKeepPlayerOffHdmi.mock.calls[index]?.[0]).toBe(player);
+  });
 });
 
 test.each([
