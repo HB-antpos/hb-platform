@@ -174,6 +174,28 @@ test("re-provisions when someone changes how RustDesk accepts connections", asyn
   assert.equal(client.passwords[0], client.passwords[1]);
 });
 
+test("re-provisions when RustDesk turned start-on-boot back off although both permissions are granted", async () => {
+  const { client, sync } = setup();
+  await sync();
+  // RustDesk 设置页在缺授权时打开过会把偏好改回关；之后授权补齐，偏好不会自己恢复。
+  client.state.startOnBoot = false;
+  const result = await sync();
+
+  assert.equal(client.passwords.length, 2);
+  assert.equal(client.passwords[0], client.passwords[1]);
+  assert.equal(result.client?.startOnBoot, true);
+});
+
+test("does not re-provision for start-on-boot while the two permissions are still missing", async () => {
+  const { client, sync } = setup();
+  await sync();
+  client.state.canStartOnBoot = false;
+  client.state.startOnBoot = false;
+  await sync();
+
+  assert.equal(client.passwords.length, 1);
+});
+
 test("a new RustDesk id re-registers with the same operation and password", async () => {
   const { client, sync, sent } = setup();
   await sync();

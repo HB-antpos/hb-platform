@@ -123,11 +123,15 @@ export class RemoteAssistRegistrar {
 
     let record = await this.loadRecord();
     // 每次进程启动设一次密码；之后只在有人改掉密码或接受方式时补设，保证地址簿里的密码一直可用。
+    // 开机自启偏好同理：RustDesk 自己的设置页只要在缺授权时被打开过，就会把偏好悄悄改回关；
+    // 之后一键设置补齐了电池优化与悬浮窗，偏好却不会自己恢复，清单就一直显示「开机自动启动：需处理」。
+    // 授权已齐、偏好却是关的，就补设一次（登记服务的 provision 会把偏好写回开）。
     if (
       !this.provisionedThisRun ||
       !client.permanentPasswordSet ||
       client.verificationMethod !== "use-permanent-password" ||
-      client.approveMode !== "password"
+      client.approveMode !== "password" ||
+      (client.canStartOnBoot && !client.startOnBoot)
     ) {
       try {
         client = normalizeRemoteAssistClientState(

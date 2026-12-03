@@ -8,7 +8,7 @@ import type { RemoteAssistView } from "./remote-assist-service";
  * 中文注释：整件事拆成固定顺序的几步，每步要么我们自己能办（安装、打开、拉起系统页面），
  * 要么只能用户本人在系统页面里点同意（电池优化、悬浮窗、无障碍、录屏授权）。
  * 这里只做判断，不做任何动作；动作由 RemoteAssistService.runSetupStep / 界面执行。
- * 状态一律来自 RustDesk 登记服务回报的真实值（canStartOnBoot / inputEnabled / screenCaptureReady），
+ * 状态一律来自 RustDesk 登记服务回报的真实值（canStartOnBoot + startOnBoot / inputEnabled / screenCaptureReady），
  * 不靠「我们点过了」来猜，所以店员中途取消、手动补做、重启后丢授权，都能算对下一步。
  */
 export type RemoteAssistSetupStep =
@@ -81,7 +81,9 @@ export function planRemoteAssistSetup(snapshot: RemoteAssistSetupSnapshot): Remo
   // 要办的系统授权类步骤；client 读不到时先留空，下面会单独处理。
   const pending: RemoteAssistSetupStep[] = [];
   if (client !== null) {
-    if (!client.canStartOnBoot) pending.push("permissions");
+    // 与就绪清单「开机自动启动」同一口径：授权齐了、偏好也得是开的。偏好被 RustDesk 改回关时，
+    // 这一步的一键设置页会直接结束，回来时登记器补设偏好，所以照样能走完，不会出现「清单需处理却没有按钮」。
+    if (!client.canStartOnBoot || !client.startOnBoot) pending.push("permissions");
     if (!client.inputEnabled) pending.push("accessibility");
     if (!client.screenCaptureReady) pending.push("service");
   }
