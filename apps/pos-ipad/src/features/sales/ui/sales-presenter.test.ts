@@ -2106,7 +2106,7 @@ test("一码多商品候选：弹出选择并发出 query-found，选定后按�
   assert.equal(presenter.getState().lookupSelection, CONFLICT_SELECTION);
   assert.equal(presenter.getState().lookupSelectionPending, false);
   assert.deepEqual(feedback, [
-    { attemptId: "lookup-7", source: "hid", kind: "query-found" },
+    { attemptId: "lookup-7", source: "hid", kind: "choice-needed" },
   ]);
 
   assert.equal(await presenter.chooseLookupCandidate("P-UNKNOWN"), false);

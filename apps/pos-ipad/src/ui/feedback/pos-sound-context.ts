@@ -7,6 +7,7 @@ export type SpecialNodeSoundCue =
   | "query-found"
   | "query-empty"
   | "query-error"
+  | "choice-needed"
   | "cart-added"
   | "cart-incremented"
   | "cart-not-found"

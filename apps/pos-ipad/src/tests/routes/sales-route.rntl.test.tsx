@@ -466,6 +466,7 @@ test("销售反馈逐项映射声音 cue，并在路由卸载时解除订阅", a
     ["query-found", "query-found"],
     ["query-empty", "query-empty"],
     ["query-error", "query-error"],
+    ["choice-needed", "choice-needed"],
     ["added", "cart-added"],
     ["incremented", "cart-incremented"],
     ["not-found", "cart-not-found"],
