@@ -3,6 +3,7 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -46,6 +47,12 @@ import {
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -157,6 +164,8 @@ export function LocalHistoryScreen({
     ),
   );
   const [keyword, setKeyword] = useState(state.filters.keyword ?? "");
+  // 安卓平板插着扫码枪时系统不弹软键盘：搜索框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
   const [filterError, setFilterError] = useState<
     "date" | "query" | null
   >(null);
@@ -207,6 +216,29 @@ export function LocalHistoryScreen({
   return (
     <PosScreenFrame
       active="local-history"
+      footer={
+        manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) => {
+              setKeyword((current) =>
+                applyManualKeyboardKey(current, key).slice(
+                  0,
+                  LOCAL_HISTORY_KEYWORD_MAX_LENGTH,
+                ),
+              );
+              if (filterError === "query") setFilterError(null);
+            }}
+            onSubmit={() => {
+              manualKeyboard.close();
+              applyFilters();
+            }}
+            submitLabel={t("action.apply")}
+            testID="local-history-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -301,6 +333,17 @@ export function LocalHistoryScreen({
             setKeyword(value);
             if (filterError === "query") setFilterError(null);
           }}
+          keyboardToggle={
+            manualKeyboard.supported ? (
+              <PosManualKeyboardToggle
+                active={manualKeyboard.visible}
+                locale={locale}
+                onPress={manualKeyboard.toggle}
+                testID="local-history-keyword-keyboard"
+              />
+            ) : null
+          }
+          keyboardActive={manualKeyboard.visible}
           placeholder={t("filters.keywordPlaceholder")}
           testID="local-history-keyword"
           value={keyword}
@@ -929,6 +972,8 @@ function SummaryRow({
 /** 搜索框：放大镜图标 + 输入框，外框与日期框同高（56）。 */
 function SearchField({
   compact,
+  keyboardActive = false,
+  keyboardToggle = null,
   label,
   maxLength,
   onChangeText,
@@ -937,6 +982,10 @@ function SearchField({
   value,
 }: Readonly<{
   compact: boolean;
+  /** App 内键盘正对着这个框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 输入框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   label: string;
   maxLength?: number;
   onChangeText(value: string): void;
@@ -962,10 +1011,12 @@ function SearchField({
         placeholder={placeholder}
         placeholderTextColor={posColors.placeholder}
         selectionColor={posColors.accent}
+        showSoftInputOnFocus={!keyboardActive}
         style={styles.searchInput}
         testID={testID}
         value={value}
       />
+      {keyboardToggle}
     </View>
   );
 }

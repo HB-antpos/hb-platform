@@ -1,6 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { ScrollView, StyleSheet, TextInput } from "react-native";
+import { Platform, ScrollView, StyleSheet, TextInput } from "react-native";
 
 import {
   CashierLoginController,
@@ -1097,4 +1097,90 @@ test("登录页蓝牙扫码枪入口：传回调才显示（旧原生包不带 B
   );
   expect(screen.queryByTestId("cashier-login-ble-scanner")).toBeNull();
   await screen.unmount();
+});
+
+test("安卓平板：键盘图标改开 App 内键盘，手输草稿经同一 controller 登录；收起后恢复扫码输入框", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const onSuccess = jest.fn();
+    const signIn = jest.fn(async () => cashier());
+    const screen = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="zh"
+        onSuccess={onSuccess}
+        runtime={runtime(signIn)}
+      />,
+    );
+    expect(screen.queryByTestId("cashier-login-manual-keyboard-dock")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    // 系统输入法在插着扫码枪时不会弹：改用面板，原生输入框让位给只读草稿框。
+    expect(screen.getByTestId("cashier-login-manual-keyboard-dock")).toBeTruthy();
+    expect(screen.queryByTestId("cashier-login-barcode")).toBeNull();
+    expect(screen.queryByTestId("cashier-login-manual-keyboard-key-system")).toBeNull();
+
+    for (const key of ["H", "I", "1"]) {
+      await fireEvent.press(
+        screen.getByTestId(`cashier-login-manual-keyboard-key-${key}`),
+      );
+    }
+    // 默认遮罩：只看到圆点，不泄漏条码。
+    expect(screen.queryByText("HI1")).toBeNull();
+    expect(screen.getByText("\u2022\u2022\u2022")).toBeTruthy();
+
+    await fireEvent.press(
+      screen.getByTestId("cashier-login-manual-keyboard-key-backspace"),
+    );
+    await fireEvent.press(
+      screen.getByTestId("cashier-login-manual-keyboard-key-1"),
+    );
+    await fireEvent.press(
+      screen.getByTestId("cashier-login-manual-keyboard-key-search"),
+    );
+    await waitFor(() => {
+      expect(signIn).toHaveBeenCalledTimes(1);
+      expect(signIn.mock.calls[0]).toEqual(["HI1"]);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("安卓平板：再点键盘图标收起面板，恢复原生扫码输入框；iPad 不显示该面板", async () => {
+  const original = Platform.OS;
+  try {
+    Platform.OS = "android";
+    const screen = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="zh"
+        onSuccess={jest.fn()}
+        runtime={runtime(async () => cashier())}
+      />,
+    );
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    expect(screen.queryByTestId("cashier-login-barcode")).toBeNull();
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    expect(screen.queryByTestId("cashier-login-manual-keyboard-dock")).toBeNull();
+    expect(screen.getByTestId("cashier-login-barcode")).toBeTruthy();
+    await act(async () => screen.unmount());
+
+    Platform.OS = "ios";
+    const ios = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="zh"
+        onSuccess={jest.fn()}
+        runtime={runtime(async () => cashier())}
+      />,
+    );
+    await fireEvent.press(ios.getByTestId("cashier-login-show-keyboard"));
+    expect(ios.queryByTestId("cashier-login-manual-keyboard-dock")).toBeNull();
+    expect(ios.getByTestId("cashier-login-barcode")).toBeTruthy();
+  } finally {
+    Platform.OS = original;
+  }
 });
