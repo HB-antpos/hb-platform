@@ -143,6 +143,24 @@ public sealed class FaceMatchController(
             return await staffService.CreateEnrollmentAsync(request, photos, ResolveActor(), cancellationToken);
         });
 
+    /// <summary>
+    /// JSON：userGuid、consentId（该员工已有登记时可省略）、captureId、imageId。服务端读出这条抓拍的人脸小图建登记或追加，
+    /// 图片字节不经客户端往返；需要 FaceMatch.Manage 与 FaceCapture.Images.View。
+    /// </summary>
+    [HttpPost("enrollments/from-capture")]
+    [Authorize(Policy = Permissions.FaceMatch.Manage)]
+    public Task<IActionResult> CreateEnrollmentFromCapture(
+        [FromBody] FaceCaptureEnrollmentRequest? request, CancellationToken cancellationToken) =>
+        RunAsync(async () =>
+        {
+            var body = request ?? new();
+            var canViewImages = await HasAsync(Permissions.FaceCapture.Images.View);
+            var image = await resultService.GetFaceImageAsync(
+                body.CaptureId ?? string.Empty, body.ImageId ?? string.Empty, ResolveActor(), canViewImages, cancellationToken);
+            var face = new FaceMatchUpload("capture.jpg", image.ContentType, image.Bytes);
+            return await staffService.EnrollFromCaptureAsync(body, face, ResolveActor(), cancellationToken);
+        });
+
     [HttpPost("enrollments/{enrollmentId}/withdraw")]
     [Authorize(Policy = Permissions.FaceMatch.Manage)]
     public Task<IActionResult> WithdrawEnrollment(

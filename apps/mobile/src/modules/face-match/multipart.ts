@@ -3,6 +3,7 @@
 // 不能为了上传把它落盘到缓存目录；手工拼出的字节只存在于内存，axios 以 ArrayBuffer 直接发送。
 import { toByteArray } from "base64-js";
 import type { CreateEntryInput } from "./entry-form";
+import type { FaceElectronicConsentInput } from "./types";
 
 export interface MultipartField {
   name: string;
@@ -127,6 +128,26 @@ export function buildCreateEntryMultipart(
     bytes: toByteArray(photo.base64),
   }));
   const bytes = buildMultipartBody(fields, files, boundary);
+  const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+/**
+ * 就地记录的电子同意：字段名与 Web 的同意表单一致（userGuid、consentVersion、signedAtUtc、method、nswNoticeDate），
+ * 固定 method=electronic、不带扫描件（纸质同意要扫描件，仍在 Web 上录）。
+ */
+export function buildElectronicConsentMultipart(
+  input: FaceElectronicConsentInput,
+  boundary: string = createMultipartBoundary(),
+): BuiltMultipartRequest {
+  const fields: MultipartField[] = [
+    { name: "userGuid", value: input.userGuid },
+    { name: "consentVersion", value: input.consentVersion },
+    { name: "signedAtUtc", value: input.signedAtUtc },
+    { name: "method", value: "electronic" },
+  ];
+  if (input.nswNoticeDate) fields.push({ name: "nswNoticeDate", value: input.nswNoticeDate });
+  const bytes = buildMultipartBody(fields, [], boundary);
   const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   return { body, contentType: `multipart/form-data; boundary=${boundary}` };
 }

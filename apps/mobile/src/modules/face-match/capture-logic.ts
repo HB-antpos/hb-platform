@@ -633,6 +633,17 @@ export function resolveCaptureEntrySource(
   return { captureId: row.captureId, imageId: row.faceImageId, storeCode: row.storeCode };
 }
 
+/**
+ * 抓拍详情能否「设为员工」：需要 FaceMatch.Manage 与 FaceCapture.Images.View（服务端同样强制）；
+ * 行的条件与「加入名单」一致——命中名单且未判为「不是同一个人」的人不能直接当员工登记。
+ */
+export function resolveCaptureStaffSource(
+  row: Pick<CaptureRow, "source" | "captureId" | "faceImageId" | "storeCode" | "hit">,
+  access: { canManage: boolean; canViewImages: boolean },
+): { captureId: string; imageId: string; storeCode: string } | null {
+  return resolveCaptureEntrySource(row, access);
+}
+
 // ───────────── 命中详情：底部入口与名单参考照片 ─────────────
 
 export type HitDetailFooter =

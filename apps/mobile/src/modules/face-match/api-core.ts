@@ -21,19 +21,23 @@ import { normalizeFaceCameraSecretResult, type FaceCameraSecretResult } from "./
 import { buildCaptureListParams, buildHitListParams, buildHitSummaryParams } from "./capture-logic";
 import { buildListParams } from "./entries-logic";
 import { FACE_HIT_NOTIFICATION_TYPE } from "./hit-unread";
-import { buildCreateEntryMultipart } from "./multipart";
+import { buildCreateEntryMultipart, buildElectronicConsentMultipart } from "./multipart";
 import {
   ENTRY_THUMBNAIL_KINDS,
   normalizeFaceCamera,
   normalizeFaceCameraCapturePage,
   normalizeFaceCameraList,
   normalizeFaceCaptureResultPage,
+  normalizeFaceConsent,
+  normalizeFaceConsentList,
+  normalizeFaceEnrollment,
   normalizeFaceHitDetail,
   normalizeFaceHitReadAllResult,
   normalizeFaceHitResultPage,
   normalizeFaceHitSummary,
   normalizeFaceHitUnreadCount,
   normalizeFaceMatchConfig,
+  normalizeFaceStaffList,
   normalizeFaceStoreProfile,
   normalizeFaceThumbnailResults,
   normalizeFaceUnwelcomeEntry,
@@ -44,6 +48,11 @@ import {
 import type {
   CreateFaceCameraRequest,
   FaceCamera,
+  FaceCaptureEnrollmentInput,
+  FaceConsent,
+  FaceElectronicConsentInput,
+  FaceEnrollment,
+  FaceStaffCandidate,
   FaceCameraCapturePage,
   FaceCameraList,
   FaceCaptureResult,
@@ -178,6 +187,31 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
     /** PUT 是整体替换：请求体必须由 buildProfileUpdateRequest 构造（手机不编辑的字段原样带回）。 */
     async updateProfile(storeCode: string, request: FaceStoreProfileUpdateRequest): Promise<FaceStoreProfile> {
       return normalizeFaceStoreProfile(data(await http.put(profilePath(storeCode), request, json())));
+    },
+
+    // ───────── 员工同意与登记（抓拍详情「设为员工」，FaceMatch.Manage） ─────────
+    async listStaff(storeCode: string, keyword: string, signal?: AbortSignal): Promise<FaceStaffCandidate[]> {
+      const params = keyword.trim() ? { storeCode, keyword: keyword.trim() } : { storeCode };
+      return normalizeFaceStaffList(data(await http.get(`${FACE_MATCH_API_BASE}/staff`, json({ params, signal }))));
+    },
+
+    async listConsents(userGuid: string, signal?: AbortSignal): Promise<FaceConsent[]> {
+      return normalizeFaceConsentList(data(await http.get(`${FACE_MATCH_API_BASE}/consents`, json({ params: { userGuid }, signal }))));
+    },
+
+    async createElectronicConsent(input: FaceElectronicConsentInput): Promise<FaceConsent> {
+      const { body, contentType } = buildElectronicConsentMultipart(input);
+      const response = await http.post(`${FACE_MATCH_API_BASE}/consents`, body, {
+        headers: { ...NO_STORE_HEADERS, "Content-Type": contentType },
+        transformRequest: [(payload: unknown) => payload],
+      });
+      return normalizeFaceConsent(data(response));
+    },
+
+    /** 只传抓拍编号：照片由服务端从这条抓拍读取，图片字节不经手机。服务端要调腾讯云，超时按提交条目放宽。 */
+    async enrollFromCapture(input: FaceCaptureEnrollmentInput): Promise<FaceEnrollment> {
+      const response = await http.post(`${FACE_MATCH_API_BASE}/enrollments/from-capture`, input, json({ timeout: CREATE_ENTRY_TIMEOUT_MS }));
+      return normalizeFaceEnrollment(data(response));
     },
 
     // ───────── 不受欢迎人员名单：条目 ─────────

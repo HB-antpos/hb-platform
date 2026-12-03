@@ -92,7 +92,13 @@
       "FACE_CAMERA_NOT_FOUND": "The camera does not exist. Refresh the list.",
       "FACE_CAMERA_ID_EXISTS": "This camera ID already exists. Choose another one.",
       "FACE_CAMERA_TOKEN_CONFLICT": "Couldn't generate a token because of a conflict. Try again.",
-      "FACE_CAMERA_SECRET_MISSING": "The response was incomplete. The camera may already have been created or its token regenerated. Refresh the list to check, and regenerate the token again if needed."
+      "FACE_CAMERA_SECRET_MISSING": "The response was incomplete. The camera may already have been created or its token regenerated. Refresh the list to check, and regenerate the token again if needed.",
+      "FACE_MATCH_CONSENT_WITHDRAWN": "This staff member's consent has been withdrawn. Get new consent before enrolling.",
+      "FACE_MATCH_NSW_NOTICE_REQUIRED": "This staff member works at a NSW store. A written notice date is required before enrolling.",
+      "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "NSW staff must receive written notice at least 14 days before enrolling. It has not been 14 days yet.",
+      "FACE_MATCH_ENROLLMENT_EXISTS": "This staff member already has an active face enrolment. Go back and select them again.",
+      "FACE_MATCH_ENROLLMENT_FULL": "This staff member already has 5 enrolment photos.",
+      "FACE_MATCH_ENROLLMENT_CHANGED": "This enrolment was just changed by someone else. Go back, select the staff member again and retry."
     }
   },
   "validation": {
@@ -635,5 +641,40 @@
     "hide": "Hide face thumbnails",
     "show": "Show face thumbnails",
     "hint": "Hides or shows all face thumbnails in the list and remembers your choice"
+  },
+  "staffEnroll": {
+    "open": "Set as staff",
+    "title": "Set as staff",
+    "intro": "Enrol this capture photo for a staff member so they are excluded from traffic counts.",
+    "search": "Search this store's staff by name or email",
+    "searching": "Loading staff…",
+    "empty": "No matching staff at this store.",
+    "retry": "Retry",
+    "enrolled": "Face enrolled",
+    "notEnrolled": "Not enrolled",
+    "change": "Choose another",
+    "appendNotice": "{{name}} already has a face enrolment. This capture photo will be added to it (up to 5 per person).",
+    "reuseNotice": "{{name}} already has a consent record (version {{version}}) and can be enrolled now.",
+    "consentTitle": "Staff consent",
+    "purposeNotice": "Consent summary: used only to exclude staff from traffic counts, never for attendance or performance; voluntary, and withdrawal has no penalty; data is sent to Tencent Cloud; signed separately from the employment contract.",
+    "version": "Consent form version",
+    "versionHint": "The version of the consent form the staff member read.",
+    "noticeDate": "NSW written notice date",
+    "noticeHint": "This staff member works at a NSW store and must receive written notice at least {{days}} days before enrolling.",
+    "noticePlaceholder": "Select a date",
+    "agree": "The staff member is present, has read the above and agrees",
+    "qualityHint": "Tencent Cloud rejects capture photos that are too small or blurry. Try a clearer capture.",
+    "submitAppend": "Add this photo",
+    "submit": "Enrol as staff",
+    "successTitle": "Enrolled",
+    "successContent": "{{name}} now has {{count}} enrolment photo(s).",
+    "done": "Done",
+    "validation": {
+      "versionRequired": "Enter the consent form version.",
+      "versionTooLong": "The version can be at most {{max}} characters.",
+      "noticeRequired": "Select the written notice date.",
+      "noticeTooRecent": "It has not been {{days}} days since the notice, so enrolment is not possible yet.",
+      "agreeRequired": "The staff member must agree before enrolling."
+    }
   }
 }

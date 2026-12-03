@@ -674,7 +674,46 @@ async function run() {
   }
 }
 
-run().then(
+// ───────── 抓拍「设为员工」：请求形状 ─────────
+async function runStaffEnroll() {
+  const { http, calls } = fakeHttp((call) => {
+    if (call.url.endsWith("/staff")) return [{ userGuid: "u1", displayName: "Alex", enrollmentState: "active", requiresNswNotice: true }, { displayName: "缺编号的丢弃" }];
+    if (call.url.endsWith("/consents") && call.method === "get") return [{ consentId: "c1", userGuid: "u1" }];
+    if (call.url.endsWith("/consents")) return { consentId: "c2", userGuid: "u1", active: true };
+    return { enrollmentId: "e1", userGuid: "u1", photoCount: 2 };
+  });
+  const api = createFaceMatchApi(http);
+
+  const list = await api.listStaff("1013", "  al ");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].enrollmentState, "active");
+  assert.equal(calls[0].url, "/react/v1/face-match/staff");
+  assert.deepEqual(calls[0].config?.params, { storeCode: "1013", keyword: "al" });
+  assert.equal((calls[0].config?.headers as Record<string, string>)["Cache-Control"], "no-store");
+  await api.listStaff("1013", "   ");
+  assert.deepEqual(calls[1].config?.params, { storeCode: "1013" }, "空关键字不带参数");
+
+  const consents = await api.listConsents("u1");
+  assert.equal(consents[0].active, false, "没有明确 active=true 的记录当作不可用");
+  assert.deepEqual(calls[2].config?.params, { userGuid: "u1" });
+
+  await api.createElectronicConsent({ userGuid: "u1", consentVersion: "v2", signedAtUtc: "2026-12-03T01:00:00.000Z", nswNoticeDate: "" });
+  assert.equal(calls[3].url, "/react/v1/face-match/consents");
+  const body = new TextDecoder().decode(new Uint8Array(calls[3].data as ArrayBuffer));
+  for (const [name, value] of [["userGuid", "u1"], ["consentVersion", "v2"], ["signedAtUtc", "2026-12-03T01:00:00.000Z"], ["method", "electronic"]]) {
+    assert.ok(body.includes(`name="${name}"\r\n\r\n${value}\r\n`), `缺字段 ${name}`);
+  }
+  assert.equal(body.includes("nswNoticeDate"), false, "没有通知日期就不带该字段");
+  assert.equal(body.includes("filename="), false, "手机端的电子同意不带任何文件");
+
+  const enrollment = await api.enrollFromCapture({ userGuid: "u1", consentId: null, captureId: "cap1", imageId: "img1" });
+  assert.equal(enrollment.photoCount, 2);
+  assert.equal(calls[4].url, "/react/v1/face-match/enrollments/from-capture");
+  assert.deepEqual(calls[4].data, { userGuid: "u1", consentId: null, captureId: "cap1", imageId: "img1" }, "只传编号，不传图片字节");
+  assert.equal(calls[4].config?.timeout, CREATE_ENTRY_TIMEOUT_MS);
+}
+
+run().then(runStaffEnroll).then(
   () => console.log("api-core.test.ts: ok"),
   (error) => {
     console.error(error);

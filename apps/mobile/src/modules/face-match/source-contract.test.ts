@@ -171,6 +171,10 @@ function stripComments(source: string): string {
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchCaptureImage\(/.test(sourcePhoto), "抓拍图读取须经清理器");
   assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(sourcePhoto), false);
   assert.ok(detail.includes("resolveCaptureEntrySource("), "加入名单的入口条件由纯函数决定");
+  // 「设为员工」覆盖层：人脸预览由详情传入，自身不取图、不持有图片字节；员工名单不进 react-query
+  const staffSheet = stripComments(sourceOf("SetStaffSheet.tsx"));
+  assert.ok(detail.includes("resolveCaptureStaffSource(") && detail.includes("<SetStaffSheet"), "设为员工的入口条件由纯函数决定");
+  assert.equal(/fetch[A-Za-z]*Image|<Image\b|data:image|useQuery|useMutation|useInfiniteQuery/.test(staffSheet), false);
 
   // 列表里的真实图片只有 128px 缩略图：<Image> 只允许出现在 CaptureThumb.tsx，来源只能是内存里的 data URI；
   // 列表屏与卡片都不直接渲染图片，整图（人脸 / 背景 / 命中图）只在详情里按需读取。
@@ -449,6 +453,11 @@ function stripComments(source: string): string {
     '[HttpPost("unwelcome/entries/{entryId}/renew")]',
     '[HttpGet("unwelcome/entries/{entryId}/photos/{index:int}")]',
     '[HttpPost("unwelcome/entries/thumbnails")]',
+    // 抓拍详情「设为员工」
+    '[HttpGet("staff")]',
+    '[HttpGet("consents")]',
+    '[HttpPost("consents")]',
+    '[HttpPost("enrollments/from-capture")]',
     '[HttpGet("unwelcome/tasks")]',
     '[HttpPost("unwelcome/tasks/{taskId}/review")]',
     '[HttpGet("unwelcome/tasks/{taskId}/image")]',
@@ -481,6 +490,9 @@ function stripComments(source: string): string {
     "`${entryPath(entryId)}/renew`",
     "`${entryPath(entryId)}/photos/${index}`",
     "`${FACE_MATCH_API_BASE}/unwelcome/entries/thumbnails`",
+    "`${FACE_MATCH_API_BASE}/staff`",
+    "`${FACE_MATCH_API_BASE}/consents`",
+    "`${FACE_MATCH_API_BASE}/enrollments/from-capture`",
     "/unwelcome/tasks/${encodeURIComponent(taskId)}/review",
     "/unwelcome/tasks/${taskId}/image",
     "/unwelcome/tasks/${taskId}/reference/${index}",
@@ -704,7 +716,7 @@ assert.equal(leaves(zh).length, leaves(en).length, "中英文键数量必须相�
 
 // 代码里用到的文案键
 const usedKeys = new Set<string>();
-const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|thumb)\.[A-Za-z0-9_.]+$/;
+const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|thumb|staffEnroll)\.[A-Za-z0-9_.]+$/;
 for (const file of moduleFiles) {
   const code = stripComments(read(file));
   for (const match of code.matchAll(/["'`]([A-Za-z][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)["'`]/g)) {

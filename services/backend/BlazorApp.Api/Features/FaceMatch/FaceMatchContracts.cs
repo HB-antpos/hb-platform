@@ -681,6 +681,15 @@ public sealed record FaceConsentCreateRequest
     public string? NswNoticeDate { get; init; }
 }
 
+/// <summary>抓拍详情「设为员工」：ConsentId 在该员工已有有效登记（追加照片）时可以省略。</summary>
+public sealed record FaceCaptureEnrollmentRequest
+{
+    public string? UserGuid { get; init; }
+    public string? ConsentId { get; init; }
+    public string? CaptureId { get; init; }
+    public string? ImageId { get; init; }
+}
+
 public sealed record FaceEnrollmentCreateRequest
 {
     public string? UserGuid { get; init; }
@@ -732,6 +741,9 @@ public interface IFaceStaffService
 
     Task<FaceEnrollmentDto> CreateEnrollmentAsync(
         FaceEnrollmentCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
+    Task<FaceEnrollmentDto> EnrollFromCaptureAsync(
+        FaceCaptureEnrollmentRequest request, FaceMatchUpload face, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
     Task<FaceEnrollmentDto> WithdrawEnrollmentAsync(
         string enrollmentId, FaceEnrollmentWithdrawRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);

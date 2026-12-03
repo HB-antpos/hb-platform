@@ -460,3 +460,48 @@ export interface FacePhotoDraft {
   /** 缩略图 data URI，仅用于预览。 */
   previewDataUri: string;
 }
+
+// ───────────── 抓拍详情「设为员工」 ─────────────
+
+export interface FaceStaffCandidate {
+  userGuid: string;
+  displayName: string;
+  email: string | null;
+  /** 是否已有有效的人脸登记。 */
+  enrollmentState: "none" | "active";
+  /** 员工所在门店里有 NSW 门店：登记前须有满 14 天的书面通知日期。 */
+  requiresNswNotice: boolean;
+}
+
+export interface FaceConsent {
+  consentId: string;
+  userGuid: string;
+  consentVersion: string;
+  signedAtUtc: string;
+  method: string;
+  nswNoticeDate: string | null;
+  active: boolean;
+}
+
+export interface FaceEnrollment {
+  enrollmentId: string;
+  userGuid: string;
+  photoCount: number;
+}
+
+/** 就地记录的电子同意（手机上不收扫描件）。 */
+export interface FaceElectronicConsentInput {
+  userGuid: string;
+  consentVersion: string;
+  signedAtUtc: string;
+  /** 空串表示不带。 */
+  nswNoticeDate: string;
+}
+
+export interface FaceCaptureEnrollmentInput {
+  userGuid: string;
+  /** 员工已有有效登记（追加照片）时为 null。 */
+  consentId: string | null;
+  captureId: string;
+  imageId: string;
+}
