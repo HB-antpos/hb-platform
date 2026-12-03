@@ -49,7 +49,13 @@ import {
   DEFAULT_RECEIPT_PRINTER_SETTINGS,
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
+import type { BleScannerStatus } from "@/core/peripherals/scanner/ble/ble-scanner-controller";
+import {
+  BleScannerService,
+  type BleScannerControllerPort,
+} from "@/core/peripherals/scanner/ble/ble-scanner-service";
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
+import { pauseBleWhileSerial } from "@/core/peripherals/scanner/spp/pause-ble-while-serial";
 import { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
@@ -2044,6 +2050,8 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await waitFor(() =>
@@ -2102,6 +2110,7 @@ describe("SettingsScreen", () => {
     );
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
 
     const drawerTest = screen.getByTestId("settings-drawer-test");
     const clearSavedPrinter = screen.getByTestId(
@@ -2140,6 +2149,7 @@ describe("SettingsScreen", () => {
     );
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
 
     expect(
       screen.getByTestId("settings-drawer-test").props.accessibilityState
@@ -2169,6 +2179,7 @@ describe("SettingsScreen", () => {
     );
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
 
     expect(
       screen.getByTestId("settings-drawer-test").props.accessibilityState
@@ -2210,6 +2221,12 @@ describe("SettingsScreen", () => {
     await fireEvent.press(await screen.findByTestId("settings-nav-peripherals"));
     await screen.findByTestId("settings-pane-content-peripherals");
     expect(screen.getByText("扫码枪重复读码过滤")).toBeTruthy();
+    // 过滤对三种连接方式都生效，标题旁标明适用范围。
+    expect(
+      within(screen.getByTestId("settings-scan-repeat-window-scope")).getByText(
+        "所有连接方式",
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByTestId("settings-scan-repeat-window-value").props.children,
     ).toBe("600 毫秒");
@@ -2235,13 +2252,15 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await screen.findByTestId("settings-printer-device-printer001");
 
-    expect(screen.getByText("Choose a printer")).toBeTruthy();
+    expect(screen.getByText("Bluetooth LE printers")).toBeTruthy();
     expect(
       screen.getByText(
-        /USB printers are listed first.*all nearby Bluetooth Low Energy devices.*printer001 is the recommended Bluetooth target/,
+        /Only nearby Bluetooth Low Energy devices are listed.*printer001 is the recommended Bluetooth target/,
       ),
     ).toBeTruthy();
     expect(screen.getAllByText("Name")).toHaveLength(3);
@@ -2290,14 +2309,17 @@ describe("SettingsScreen", () => {
     await fireEvent.press(
       chineseScreen.getByTestId("settings-nav-peripherals"),
     );
+    await fireEvent.press(
+      chineseScreen.getByTestId("settings-peripheral-tab-printer"),
+    );
     await fireEvent.press(chineseScreen.getByTestId("settings-printer-scan"));
     await chineseScreen.findByText("推荐目标");
-    expect(chineseScreen.getByText("选择打印机")).toBeTruthy();
+    expect(chineseScreen.getByText("低功耗蓝牙打印机")).toBeTruthy();
     expect(chineseScreen.getAllByText("名称")).toHaveLength(3);
     expect(chineseScreen.getAllByText("设备地址")).toHaveLength(3);
     expect(
       chineseScreen.getByText(
-        /USB 打印机排在最前.*附近所有低功耗蓝牙设备.*printer001 是推荐的蓝牙目标/,
+        /只列出附近的低功耗蓝牙设备.*printer001 是推荐的蓝牙目标/,
       ),
     ).toBeTruthy();
     expect(chineseScreen.getAllByText("连接并保存")).toHaveLength(3);
@@ -2314,13 +2336,15 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
 
     expect(
       screen.getByTestId("settings-printer-picker-modal").props.visible,
     ).toBe(true);
     expect(
-      await screen.findByText(/未发现打印机.*USB 打印机.*蓝牙已开启/),
+      await screen.findByText(/未发现低功耗蓝牙打印机.*蓝牙已开启/),
     ).toBeTruthy();
     expect(screen.getByTestId("settings-printer-picker-rescan")).toBeTruthy();
     expect(screen.queryByText("连接并保存")).toBeNull();
@@ -2337,6 +2361,8 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
 
     await waitFor(() =>
@@ -2345,7 +2371,7 @@ describe("SettingsScreen", () => {
     expect(screen.getAllByText("Printer scan failed")).toHaveLength(2);
     expect(
       screen.queryByText(
-        /No (?:compatible printer|nearby Bluetooth devices|printers) found/,
+        /No (?:compatible printer|nearby Bluetooth devices|printers|.*printer) found/,
       ),
     ).toBeNull();
     expect(screen.queryByTestId("settings-printer-device-list")).toBeNull();
@@ -2368,6 +2394,8 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
 
     await waitFor(() =>
@@ -2381,7 +2409,7 @@ describe("SettingsScreen", () => {
       ),
     ).toBeTruthy();
     expect(
-      screen.queryByText(/未发现(?:兼容打印机|附近的蓝牙设备|打印机)/),
+      screen.queryByText(/未发现(?:兼容打印机|附近的蓝牙设备|.*打印机)/),
     ).toBeNull();
 
     await fireEvent.press(
@@ -2403,6 +2431,8 @@ describe("SettingsScreen", () => {
     await screen.findByTestId("settings-pane-content-general");
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
 
     await waitFor(() =>
@@ -2450,29 +2480,294 @@ describe("SettingsScreen", () => {
     const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+
+    // 当前保存的是低功耗蓝牙打印机：在它的磁贴里搜索，只列低功耗蓝牙，不混进经典蓝牙。
+    await fireEvent.press(screen.getByTestId("settings-printer-scan"));
+    await screen.findByTestId("settings-printer-device-ble:AA:BB:CC:DD:EE:03");
+    expect(screen.getByText("低功耗蓝牙打印机")).toBeTruthy();
+    expect(
+      screen.queryByTestId("settings-printer-device-spp:AA:BB:CC:DD:EE:01"),
+    ).toBeNull();
+    await fireEvent.press(screen.getByTestId("settings-printer-picker-close"));
+
+    // 切到「经典蓝牙」磁贴：在用的不是这一种，先提示会替换当前这台，再给入口。
+    await fireEvent.press(screen.getByTestId("settings-printer-connection-spp"));
+    expect(screen.getByTestId("settings-printer-connection-unused")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("settings-printer-replace-notice")).getByText(
+        /只保存一台小票打印机.*低功耗蓝牙 · printer-1/u,
+      ),
+    ).toBeTruthy();
+    // 测试与清除只在在用的那张卡上。
+    expect(screen.queryByTestId("settings-printer-test")).toBeNull();
+    expect(screen.queryByTestId("settings-printer-clear-saved")).toBeNull();
+
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await screen.findByTestId("settings-printer-device-spp:AA:BB:CC:DD:EE:01");
+    expect(screen.getByText("经典蓝牙打印机")).toBeTruthy();
+    expect(screen.getByText(/需先在.*蓝牙设置里配对才能连接/u)).toBeTruthy();
+    expect(
+      screen.queryByTestId("settings-printer-device-ble:AA:BB:CC:DD:EE:03"),
+    ).toBeNull();
+    const pairing = (id: string) =>
+      within(
+        screen.getByTestId(`settings-printer-device-pairing-${id}`),
+      );
+    expect(pairing("spp:AA:BB:CC:DD:EE:01").getByText("已配对")).toBeTruthy();
+    expect(pairing("spp:AA:BB:CC:DD:EE:02").getByText("未配对")).toBeTruthy();
 
-    const transport = (id: string) =>
-      screen.getByTestId(`settings-printer-device-transport-${id}`).props.children;
-    expect(transport("spp:AA:BB:CC:DD:EE:01")).toBe("经典蓝牙 · 已配对");
-    expect(transport("spp:AA:BB:CC:DD:EE:02")).toMatch(/^经典蓝牙 · 未配对/u);
-    // 低功耗蓝牙条目的写法保持原样。
-    expect(transport("ble:AA:BB:CC:DD:EE:03")).toBe("bluetooth-le");
-    expect(screen.getByText(/经典蓝牙需先在/u)).toBeTruthy();
-
+    // 未配对的那一行不给「连接」，直接给去系统蓝牙设置的入口。
+    expect(
+      screen.queryByTestId("settings-printer-connect-spp:AA:BB:CC:DD:EE:02"),
+    ).toBeNull();
     await fireEvent.press(
-      screen.getByTestId("settings-printer-connect-spp:AA:BB:CC:DD:EE:02"),
+      screen.getByTestId("settings-printer-pair-spp:AA:BB:CC:DD:EE:02"),
+    );
+    expect(sendIntent).toHaveBeenCalledWith("android.settings.BLUETOOTH_SETTINGS");
+    expect(port.connectedPrinters).toEqual([]);
+
+    // 扫描之后配对被取消：原生层仍会拒绝，沿用原来的提示与入口，设备列表留着。
+    sendIntent.mockClear();
+    await fireEvent.press(
+      screen.getByTestId("settings-printer-connect-spp:AA:BB:CC:DD:EE:01"),
     );
     await waitFor(() =>
       expect(presenter.getState().statusCode).toBe("printer-pairing-required"),
     );
+    expect(
+      screen.getByTestId("settings-printer-device-spp:AA:BB:CC:DD:EE:01"),
+    ).toBeTruthy();
     await fireEvent.press(
       screen.getByTestId("settings-printer-open-bluetooth-settings"),
     );
     expect(sendIntent).toHaveBeenCalledWith("android.settings.BLUETOOTH_SETTINGS");
     sendIntent.mockRestore();
     platform.restore();
+  });
+
+  it("外设分区默认停在扫码枪页签，三个页签各只显示自己的内容", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="en" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    const selected = (tab: string) =>
+      screen.getByTestId(`settings-peripheral-tab-${tab}`).props
+        .accessibilityState.selected;
+    expect(selected("scanner")).toBe(true);
+    expect(screen.getByText("Scanner")).toBeTruthy();
+    expect(screen.getByText("Printer")).toBeTruthy();
+    expect(screen.getByText("Customer display")).toBeTruthy();
+    // 没有蓝牙扫码枪服务时只有键盘模式这一种可用，详情卡带一次测试读码。
+    expect(screen.getByTestId("settings-keyboard-scanner-card")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("settings-scanner-status")).getByText("Ready"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("settings-scanner-test")).toBeTruthy();
+    expect(screen.queryByTestId("settings-printer-scan")).toBeNull();
+    expect(screen.queryByTestId("settings-display-enabled")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+    expect(selected("printer")).toBe(true);
+    expect(screen.getByText("Receipt printer · Bluetooth LE")).toBeTruthy();
+    expect(screen.getByText("Receipt & cash drawer")).toBeTruthy();
+    expect(screen.getByTestId("settings-printer-footer")).toBeTruthy();
+    expect(screen.queryByTestId("settings-scanner-test")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-display"));
+    expect(selected("display")).toBe(true);
+    expect(screen.getByTestId("settings-display-enabled")).toBeTruthy();
+    expect(screen.getByTestId("settings-display-test")).toBeTruthy();
+    expect(screen.queryByTestId("settings-printer-footer")).toBeNull();
+  });
+
+  it("键盘模式扫码枪：点「等待一次扫码」后显示读到的码", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    expect(
+      screen.getByTestId("settings-scanner-last-test-scan").props.children,
+    ).toBe("—");
+    await fireEvent.press(screen.getByTestId("settings-scanner-test"));
+    await waitFor(() =>
+      expect(presenter.getState().statusCode).toBe("scanner-test-passed"),
+    );
+    expect(
+      screen.getByTestId("settings-scanner-last-test-scan").props.children,
+    ).toBe(presenter.getState().hardware.lastScannerValue);
+    expect(presenter.getState().hardware.lastScannerValue).not.toBeNull();
+  });
+
+  it("iPad 上 USB 与经典蓝牙磁贴灰掉并写明仅安卓平板支持", async () => {
+    const port = new ScreenSettingsPort();
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    // 扫码枪：经典蓝牙串口只有安卓平板有，iPad 上灰掉。
+    const sppScannerTile = screen.getByTestId("settings-scanner-connection-spp");
+    expect(sppScannerTile.props.accessibilityState.disabled).toBe(true);
+    expect(
+      within(
+        screen.getByTestId("settings-scanner-connection-spp-status"),
+      ).getByText("仅安卓平板支持"),
+    ).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+    for (const connection of ["usb", "spp"]) {
+      const tile = screen.getByTestId(`settings-printer-connection-${connection}`);
+      expect(tile.props.accessibilityState.disabled).toBe(true);
+      expect(
+        within(
+          screen.getByTestId(`settings-printer-connection-${connection}-status`),
+        ).getByText("仅安卓平板支持"),
+      ).toBeTruthy();
+      // 灰掉的磁贴点了没有反应，仍停在低功耗蓝牙。
+      await fireEvent.press(tile);
+      expect(screen.getByText("小票打印机 · 低功耗蓝牙")).toBeTruthy();
+    }
+    const bleTile = screen.getByTestId("settings-printer-connection-ble");
+    expect(bleTile.props.accessibilityState.disabled).toBe(false);
+    expect(bleTile.props.accessibilityState.checked).toBe(true);
+  });
+
+  it("打印机磁贴：在用的那块显示连接状态，没保存打印机时都是未设置并给出三步引导", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const port = new ScreenSettingsPort();
+    const current = snapshot();
+    port.snapshotValue = {
+      ...current,
+      printer: { ...current.printer, peripheralId: "usb:0483-5743" },
+    };
+    usePosShellStore.getState().setPrinter("ready");
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+
+    const tileStatus = (connection: string) =>
+      within(
+        screen.getByTestId(`settings-printer-connection-${connection}-status`),
+      );
+    // 设备 ID 以 usb: 开头：进入页签默认选中 USB 磁贴。
+    expect(
+      screen.getByTestId("settings-printer-connection-usb").props
+        .accessibilityState.checked,
+    ).toBe(true);
+    expect(tileStatus("usb").getByText("已连接")).toBeTruthy();
+    expect(tileStatus("ble").getByText("未使用")).toBeTruthy();
+    expect(tileStatus("spp").getByText("未使用")).toBeTruthy();
+    expect(screen.getByText("小票打印机 · USB 连接线")).toBeTruthy();
+    expect(screen.getByText("搜索 USB 打印机")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-peripheral-tab-printer-dot-good"),
+    ).toBeTruthy();
+
+    // 断电 / 拔线：磁贴变未连接，页签圆点变成提醒。
+    await act(async () => usePosShellStore.getState().setPrinter("disconnected"));
+    expect(tileStatus("usb").getByText("未连接")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-peripheral-tab-printer-dot-attention"),
+    ).toBeTruthy();
+
+    // 手输设备 ID 把前缀改成 spp:，选中的磁贴跟过去，输入框还在。
+    await fireEvent.changeText(
+      screen.getByTestId("settings-printer-id"),
+      "spp:AA:BB:CC:DD:EE:01",
+    );
+    expect(
+      screen.getByTestId("settings-printer-connection-spp").props
+        .accessibilityState.checked,
+    ).toBe(true);
+    expect(screen.getByTestId("settings-printer-id").props.value).toBe(
+      "spp:AA:BB:CC:DD:EE:01",
+    );
+
+    // 清空设备 ID：三块都是未设置，详情卡给三步引导，测试钱箱与清除禁用。
+    await fireEvent.changeText(screen.getByTestId("settings-printer-id"), "");
+    for (const connection of ["usb", "ble", "spp"]) {
+      expect(tileStatus(connection).getByText("未设置")).toBeTruthy();
+    }
+    expect(
+      within(screen.getByTestId("settings-printer-status")).getByText(
+        "未保存打印机",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("settings-printer-steps")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-drawer-test").props.accessibilityState
+        .disabled,
+    ).toBe(true);
+    expect(
+      screen.getByTestId("settings-printer-clear-saved").props
+        .accessibilityState.disabled,
+    ).toBe(true);
+    expect(
+      screen.queryByTestId("settings-peripheral-tab-printer-dot-attention"),
+    ).toBeNull();
+    platform.restore();
+  });
+
+  it("打印机连接失败后设备列表留着，失败原因显示在列表上方，可以直接再点一次", async () => {
+    const port = new ScreenSettingsPort();
+    port.printerConnectionFailure = true;
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="en" presenter={presenter} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+    await fireEvent.press(screen.getByTestId("settings-printer-scan"));
+    await screen.findByTestId("settings-printer-device-printer001");
+
+    await fireEvent.press(
+      screen.getByTestId("settings-printer-connect-printer001"),
+    );
+    await waitFor(() =>
+      expect(presenter.getState().statusCode).toBe("printer-connect-failed"),
+    );
+    expect(
+      screen.getByTestId("settings-printer-picker-modal").props.visible,
+    ).toBe(true);
+    expect(
+      within(screen.getByTestId("settings-printer-picker-error")).getByText(
+        "Printer connection failed; settings were not saved",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/switched on and near the/u)).toBeTruthy();
+    expect(screen.getByTestId("settings-printer-device-list")).toBeTruthy();
+
+    // 打印机开机后不用重新搜索，直接再点一次就连上。
+    port.printerConnectionFailure = false;
+    await fireEvent.press(
+      screen.getByTestId("settings-printer-connect-printer001"),
+    );
+    await waitFor(() =>
+      expect(presenter.getState().statusCode).toBe("printer-connected"),
+    );
+    expect(port.connectedPrinters).toEqual(["printer001"]);
+    expect(screen.queryByTestId("settings-printer-picker")).toBeNull();
   });
 
   it("连接失败与已连接但保存失败显示不同的本地化状态", async () => {
@@ -2489,6 +2784,9 @@ describe("SettingsScreen", () => {
     await chineseScreen.findByTestId("settings-pane-content-general");
     await fireEvent.press(
       chineseScreen.getByTestId("settings-nav-peripherals"),
+    );
+    await fireEvent.press(
+      chineseScreen.getByTestId("settings-peripheral-tab-printer"),
     );
     await fireEvent.press(chineseScreen.getByTestId("settings-printer-scan"));
     await chineseScreen.findByTestId("settings-printer-device-printer001");
@@ -2514,6 +2812,7 @@ describe("SettingsScreen", () => {
     );
     await englishScreen.findByTestId("settings-pane-content-general");
     await fireEvent.press(englishScreen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(englishScreen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(englishScreen.getByTestId("settings-printer-scan"));
     await englishScreen.findByTestId("settings-printer-device-printer001");
     await fireEvent.press(
@@ -2545,6 +2844,7 @@ describe("SettingsScreen", () => {
     );
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-test"));
 
     await waitFor(() =>
@@ -2575,6 +2875,8 @@ describe("SettingsScreen", () => {
     );
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
     expect(screen.getByLabelText("打印机设备 ID")).toBeTruthy();
 
@@ -2917,6 +3219,8 @@ describe("SettingsScreen", () => {
     );
 
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
 
     expect(screen.getByText("Receipt store profile")).toBeTruthy();
@@ -3033,6 +3337,7 @@ describe("SettingsScreen", () => {
     );
     await screen.findByTestId("settings-pane-content-general");
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await screen.findByTestId("settings-printer-device-printer001");
 
@@ -3078,6 +3383,7 @@ describe("SettingsScreen", () => {
         <SettingsScreen locale={locale} presenter={presenter} />,
       );
       await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+      await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
       await screen.findByTestId("settings-pane-content-peripherals");
       return { port, presenter, screen };
     }
@@ -3214,6 +3520,7 @@ describe("SettingsScreen", () => {
       await presenter.load();
       const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
       await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+      await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
       await screen.findByTestId("settings-pane-content-peripherals");
 
       for (const testID of ["settings-receipt-voucher-terms", "settings-receipt-installment-terms"]) {
@@ -3259,6 +3566,7 @@ describe("SettingsScreen", () => {
         <SettingsScreen locale="zh" presenter={presenter} />,
       );
       await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+      await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
       await screen.findByTestId("settings-pane-content-peripherals");
 
       for (const testID of profileFieldIds) {
@@ -3278,6 +3586,7 @@ describe("SettingsScreen", () => {
         <SettingsScreen locale="zh" presenter={presenter} />,
       );
       await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+      await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
       await screen.findByTestId("settings-pane-content-peripherals");
 
       expect(screen.getByTestId("settings-receipt-voucher-terms").props.value).toBe("");
@@ -3388,6 +3697,7 @@ describe("SettingsScreen 新布局", () => {
         .selected,
     ).toBe(true);
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     expect(
       screen.getByTestId("settings-nav-peripherals").props.accessibilityState
         .selected,
@@ -3406,6 +3716,7 @@ describe("SettingsScreen 新布局", () => {
       <SettingsScreen locale="zh" presenter={presenter} />,
     );
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
 
     const before = presenter.getState().printer;
@@ -3460,6 +3771,7 @@ describe("SettingsScreen 新布局", () => {
       <SettingsScreen locale="zh" presenter={presenter} />,
     );
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
 
     expect(
@@ -3468,6 +3780,11 @@ describe("SettingsScreen 新布局", () => {
       ),
     ).toBeTruthy();
 
+    // 客显在第三个页签。
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-display"));
+    expect(
+      within(screen.getByTestId("settings-display-status")).getByText("已连接"),
+    ).toBeTruthy();
     const displaySwitch = screen.getByTestId("settings-display-enabled");
     expect(displaySwitch.props.accessibilityRole).toBe("switch");
     expect(displaySwitch.props.value).toBe(
@@ -3490,6 +3807,7 @@ describe("SettingsScreen 新布局", () => {
       <SettingsScreen locale="zh" presenter={presenter} />,
     );
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
     const printerPill = () => screen.getByTestId("settings-printer-status");
     expect(within(printerPill()).getByText("已连接")).toBeTruthy();
@@ -3528,6 +3846,7 @@ describe("SettingsScreen 新布局", () => {
       <SettingsScreen locale="zh" presenter={presenter} />,
     );
     await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
     await screen.findByTestId("settings-pane-content-peripherals");
 
     expect(screen.getByTestId("settings-printer-id-icon:usb")).toBeTruthy();
@@ -3543,6 +3862,121 @@ describe("SettingsScreen 新布局", () => {
     await act(async () => presenter.setPrinterPeripheralId("ble-n160"));
     expect(screen.getByTestId("settings-printer-id-icon:bluetooth")).toBeTruthy();
     expect(screen.queryByTestId("settings-printer-id-icon:usb")).toBeNull();
+  });
+
+  it("扫码枪磁贴：三种连接方式常驻显示状态与设备，点哪块只显示哪张详情卡；已保存的枪断开时页签圆点变提醒", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const ble = fakeScannerService({
+      state: "ready",
+      saved: savedScanner("E4:7A:2C:90:51:C5", "BarCode Scanner BLE", "背夹 1"),
+      batteryLevel: 82,
+    });
+    const spp = fakeScannerService();
+    const presenter = createPresenter(new ScreenSettingsPort());
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen
+        bleScanner={ble.service}
+        locale="zh"
+        presenter={presenter}
+        sppScanner={spp.service}
+      />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    const tileStatus = (connection: string) =>
+      within(
+        screen.getByTestId(`settings-scanner-connection-${connection}-status`),
+      );
+    const tileDetail = (connection: string) =>
+      screen.getByTestId(`settings-scanner-connection-${connection}-detail`)
+        .props.children;
+    const checked = (connection: string) =>
+      screen.getByTestId(`settings-scanner-connection-${connection}`).props
+        .accessibilityState.checked;
+
+    // 有已保存的低功耗蓝牙扫码枪：进入页签默认选中它。
+    expect(checked("ble")).toBe(true);
+    expect(screen.getByTestId("settings-ble-scanner-card")).toBeTruthy();
+    expect(tileStatus("hid").getByText("就绪")).toBeTruthy();
+    expect(tileStatus("ble").getByText("已连接")).toBeTruthy();
+    expect(tileDetail("ble")).toBe("背夹 1 · 82%");
+    expect(tileStatus("spp").getByText("未设置")).toBeTruthy();
+    expect(tileDetail("spp")).toBe("未保存设备");
+    expect(
+      screen.getByTestId("settings-peripheral-tab-scanner-dot-good"),
+    ).toBeTruthy();
+
+    // 点哪块磁贴，下面只显示那一种连接方式的详情卡。
+    await fireEvent.press(screen.getByTestId("settings-scanner-connection-spp"));
+    expect(checked("spp")).toBe(true);
+    expect(screen.getByTestId("settings-spp-scanner-card")).toBeTruthy();
+    expect(screen.queryByTestId("settings-ble-scanner-card")).toBeNull();
+    await fireEvent.press(screen.getByTestId("settings-scanner-connection-hid"));
+    expect(screen.getByTestId("settings-keyboard-scanner-card")).toBeTruthy();
+    expect(screen.queryByTestId("settings-spp-scanner-card")).toBeNull();
+
+    // 休眠按扳机即醒，不算提醒；手动断开后磁贴变「已断开」，页签圆点变提醒。
+    await act(async () => ble.setStatus({ state: "sleeping" }));
+    expect(tileStatus("ble").getByText("休眠中")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-peripheral-tab-scanner-dot-good"),
+    ).toBeTruthy();
+    await act(async () => ble.setStatus({ state: "disconnected" }));
+    expect(tileStatus("ble").getByText("已断开")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-peripheral-tab-scanner-dot-attention"),
+    ).toBeTruthy();
+    platform.restore();
+  });
+
+  it("同一把双模枪正在走串口：低功耗蓝牙磁贴显示已停用、不算断开，默认选中经典蓝牙", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const address = "E4:7A:2C:90:51:C5";
+    const ble = fakeScannerService({
+      state: "reconnecting",
+      saved: savedScanner(address, "EY-016Z", null),
+    });
+    const spp = fakeScannerService({
+      state: "ready",
+      saved: savedScanner(address, "EY-016Z", null),
+    });
+    // 与运行时的接线一致：两条记录地址相同时由协调器停掉 BLE 链路。
+    const stopPausing = pauseBleWhileSerial(ble.service, spp.service);
+    ble.setStatus({ state: "disconnected" });
+    const presenter = createPresenter(new ScreenSettingsPort());
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen
+        bleScanner={ble.service}
+        locale="zh"
+        presenter={presenter}
+        sppScanner={spp.service}
+      />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+
+    expect(
+      screen.getByTestId("settings-scanner-connection-spp").props
+        .accessibilityState.checked,
+    ).toBe(true);
+    expect(screen.getByTestId("settings-spp-scanner-card")).toBeTruthy();
+    expect(
+      within(
+        screen.getByTestId("settings-scanner-connection-ble-status"),
+      ).getByText("已停用"),
+    ).toBeTruthy();
+    // 串口连着，BLE 是故意停的：页签圆点是正常，不是提醒。
+    expect(
+      screen.getByTestId("settings-peripheral-tab-scanner-dot-good"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId("settings-peripheral-tab-scanner-dot-attention"),
+    ).toBeNull();
+    stopPausing();
+    platform.restore();
   });
 
   it("支付设置：刷卡终端与环境是分段按钮，启用与保存固定在滚动区外", async () => {
@@ -4272,6 +4706,70 @@ function terminal(
     assignedDeviceCode: terminalId === "terminal-1" ? "POS-01" : null,
     assignmentRevision: terminalId === "terminal-1" ? 1 : 0,
     terminalVersion: `${terminalId}-v1`,
+  };
+}
+
+function savedScanner(
+  peripheralId: string,
+  name: string,
+  alias: string | null,
+): NonNullable<BleScannerStatus["saved"]> {
+  return {
+    version: 1,
+    peripheralId,
+    name,
+    alias,
+    profileId: null,
+    serviceUuid: "00001101-0000-1000-8000-00805f9b34fb",
+    notifyUuid: "00001101-0000-1000-8000-00805f9b34fb",
+    autoReconnect: true,
+    savedAt: "2026-12-03T00:00:00.000Z",
+  };
+}
+
+/** 最小的扫码枪服务替身：只提供状态，测试里可以改状态并通知订阅者（BLE 与串口共用同一套接口）。 */
+function fakeScannerService(initial: Partial<BleScannerStatus> = {}) {
+  let current: BleScannerStatus = {
+    state: "not-paired",
+    saved: null,
+    batteryLevel: null,
+    rssi: null,
+    lastScanAt: null,
+    lastScanValue: null,
+    attention: false,
+    lastErrorCode: null,
+    ...initial,
+  };
+  const listeners = new Set<(status: BleScannerStatus) => void>();
+  const controller = {
+    start: async () => undefined,
+    resume: () => undefined,
+    pause: () => undefined,
+    dispose: () => undefined,
+    getStatus: () => current,
+    subscribeStatus: (listener: (status: BleScannerStatus) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    subscribeScans: () => () => undefined,
+    startDiscovery: () => () => undefined,
+    stopDiscovery: () => undefined,
+    pair: async () => undefined,
+    forget: async () => undefined,
+    disconnect: async () => undefined,
+    reconnect: async () => undefined,
+    setAlias: async () => undefined,
+  } satisfies BleScannerControllerPort;
+  const service = new BleScannerService({
+    controller,
+    router: new HidScannerRouter(),
+  });
+  return {
+    service,
+    setStatus(patch: Partial<BleScannerStatus>): void {
+      current = { ...current, ...patch };
+      listeners.forEach((listener) => listener(current));
+    },
   };
 }
 

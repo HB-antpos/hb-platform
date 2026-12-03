@@ -1,5 +1,5 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
-import { act, fireEvent, render } from "@testing-library/react-native";
+import { act, fireEvent, render, within } from "@testing-library/react-native";
 
 import { BleScannerCard, BleScannerLoginPanel } from "./ble-scanner-settings";
 
@@ -187,6 +187,38 @@ test("休眠显示灰色提示；未配对只显示「搜索扫码枪」", async
   expect(screen.getByTestId("settings-ble-scanner-find")).toBeTruthy();
   expect(screen.queryByTestId("settings-ble-scanner-test")).toBeNull();
   expect(screen.queryByTestId("settings-ble-scanner-codes")).toBeNull();
+  // 登录页等复用处不传 guided：未连接时保持原来的紧凑样子，没有三步引导。
+  expect(screen.queryByTestId("settings-ble-scanner-steps")).toBeNull();
+});
+
+test("设置页外设分区（guided）：未连接时给三步引导，并能先打开屏幕设置码", async () => {
+  const { controller, service, router } = setup();
+  const screen = await render(
+    <BleScannerCard
+      disabled={false}
+      guided
+      locale="zh"
+      router={router}
+      service={service}
+      testDisabled={false}
+    />,
+  );
+  // 已连接时不显示引导。
+  expect(screen.queryByTestId("settings-ble-scanner-steps")).toBeNull();
+
+  await act(async () => {
+    controller.setStatus({ state: "not-paired", saved: null, batteryLevel: null, lastScanValue: null });
+  });
+  const steps = within(screen.getByTestId("settings-ble-scanner-steps"));
+  expect(steps.getByText(/扫码枪切到 BLE 模式/u)).toBeTruthy();
+  expect(steps.getByText("点「搜索扫码枪」，在列表里选它")).toBeTruthy();
+  expect(steps.getByText("扫一个商品码验证")).toBeTruthy();
+  expect(screen.getByTestId("settings-ble-scanner-find")).toBeTruthy();
+
+  // 出厂是键盘模式，要先扫 BLE 模式码：还没连过也能直接打开设置码。
+  expect(screen.queryByTestId("settings-ble-scanner-code-ble-mode")).toBeNull();
+  await fireEvent.press(screen.getByTestId("settings-ble-scanner-codes"));
+  expect(screen.getByTestId("settings-ble-scanner-code-ble-mode")).toBeTruthy();
 });
 
 test("测试扫码独占：打开期间 BLE 码只进测试面板，关闭后恢复投给页面", async () => {

@@ -232,6 +232,9 @@ test("双语同屏识别覆盖常见分隔形式，并允许品牌与协议缩�
     // 收银端入口线路名：EdgeOne / AWS 是供应商品牌名，与 Square、WPF 同属允许的品牌缩写
     "EdgeOne 加速入口",
     "AWS 悉尼入口",
+    // 外设连接方式名：USB 与 HID 一样是接口 / 协议缩写，不是把译文拼在一起
+    "USB 打印机",
+    "USB 连接线",
   ]) {
     assert.equal(isBilingualTranslationPair(value), false, value);
   }
@@ -398,7 +401,7 @@ function isBilingualTranslationPair(value) {
     .trim();
   const languageText = text
     .replace(
-      /\b(?:API|AUD|App Store|AWS|Development Build|EdgeOne|ETag|HB|HID|ID|iPadOS|iPad|iOS|Linkly|OPENITEM|PAN|Permissions(?:\.[A-Za-z]+)+|POS|QR|RustDesk|SDK|SQLCipher|Square|token|UUID|UTC|WPF|YYYY-MM-DD|Zeller)\b/gu,
+      /\b(?:API|AUD|App Store|AWS|Development Build|EdgeOne|ETag|HB|HID|ID|iPadOS|iPad|iOS|Linkly|OPENITEM|PAN|Permissions(?:\.[A-Za-z]+)+|POS|QR|RustDesk|SDK|SQLCipher|Square|token|USB|UUID|UTC|WPF|YYYY-MM-DD|Zeller)\b/gu,
       "",
     )
     .trim();

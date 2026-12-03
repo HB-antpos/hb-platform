@@ -17,6 +17,7 @@ import {
   createScannerTestEntry,
   type ScannerTestEntry,
 } from "./ble-scanner-test-session";
+import { SetupSteps } from "./peripheral-connection-ui";
 import {
   settingsText,
   type SettingsCopyKey,
@@ -101,6 +102,7 @@ function usePausedForSerial(service: BleScannerService): boolean {
  */
 export function BleScannerCard({
   disabled,
+  guided = false,
   locale,
   router,
   service,
@@ -108,6 +110,11 @@ export function BleScannerCard({
 }: Readonly<{
   /** 配置类操作（搜索、断开、忘记）禁用：忙碌、确认弹窗中或没有外设配置权限。 */
   disabled: boolean;
+  /**
+   * 设置页外设分区用：未连接时多显示三步引导，并把「屏幕设置码」提前放出来（出厂是键盘模式，要先扫 BLE 模式码）。
+   * 登录页、设备注册页、订货页的面板不传，保持原来的紧凑样子。
+   */
+  guided?: boolean | undefined;
   locale: SettingsLocale;
   router: HidScannerRouter | undefined;
   service: BleScannerService;
@@ -123,6 +130,12 @@ export function BleScannerCard({
   const saved = status.saved;
   const profile = findBleScannerProfile(saved?.profileId);
   const hasCodes = (profile?.settingCodes.length ?? 0) > 0;
+  // 还没连过扫码枪时没有已保存的型号：引导模式下用唯一带设置码的已知型号（门店背夹），与搜索弹窗一致。
+  const guideProfile =
+    guided && !saved
+      ? (BLE_SCANNER_PROFILES.find((item) => item.settingCodes.length > 0) ?? null)
+      : null;
+  const codesProfile = profile ?? guideProfile;
   const linkActive =
     status.state === "ready" ||
     status.state === "learning" ||
@@ -220,6 +233,17 @@ export function BleScannerCard({
         </View>
       ) : null}
 
+      {guided && !saved ? (
+        <SetupSteps
+          steps={[
+            t("bleScanner.pair.step1"),
+            t("bleScanner.guide.step2"),
+            t("bleScanner.pair.step3"),
+          ]}
+          testID="settings-ble-scanner-steps"
+        />
+      ) : null}
+
       <View style={styles.actionRow}>
         {saved ? (
           <>
@@ -273,6 +297,8 @@ export function BleScannerCard({
                 tone="secondary"
               />
             )}
+            {/* 「忘记」推到行尾，和常用按钮隔开，减少误触。 */}
+            <View style={styles.actionSpacer} />
             <PosButton
               disabled={disabled}
               icon="link-off"
@@ -285,15 +311,28 @@ export function BleScannerCard({
             />
           </>
         ) : (
-          <PosButton
-            disabled={disabled || bluetoothBlocked}
-            icon="bluetooth-connect"
-            label={t("bleScanner.find")}
-            onPress={() => setPairVisible(true)}
-            size="medium"
-            testID="settings-ble-scanner-find"
-            tone="primary"
-          />
+          <>
+            <PosButton
+              disabled={disabled || bluetoothBlocked}
+              icon="bluetooth-connect"
+              label={t("bleScanner.find")}
+              onPress={() => setPairVisible(true)}
+              size="medium"
+              testID="settings-ble-scanner-find"
+              tone="primary"
+            />
+            {guideProfile ? (
+              <PosButton
+                disabled={disabled}
+                icon="barcode"
+                label={t("bleScanner.settingCodes")}
+                onPress={() => setCodesVisible(true)}
+                size="medium"
+                testID="settings-ble-scanner-codes"
+                tone="secondary"
+              />
+            ) : null}
+          </>
         )}
       </View>
 
@@ -319,7 +358,7 @@ export function BleScannerCard({
         supportedOrientations={["landscape-left", "landscape-right"]}
         testID="settings-ble-scanner-codes-modal"
         transparent
-        visible={codesVisible && profile !== null}
+        visible={codesVisible && codesProfile !== null}
       >
         <View accessibilityViewIsModal style={styles.overlay}>
           <PosPressable
@@ -329,12 +368,12 @@ export function BleScannerCard({
             style={styles.backdrop}
           />
           <View style={[styles.sheet, styles.sheetWide]}>
-            {profile ? (
+            {codesProfile ? (
               <SettingCodesContent
                 doneLabel={t("bleScanner.codes.done")}
                 locale={locale}
                 onDone={() => setCodesVisible(false)}
-                profile={profile}
+                profile={codesProfile}
               />
             ) : null}
           </View>
@@ -1530,6 +1569,7 @@ const styles = createPosStyles((colors) => ({
     justifyContent: "center",
     width: posTouch.small,
   },
+  actionSpacer: { flexGrow: 1 },
   stepRow: { flexDirection: "row", gap: 8 },
   step: {
     alignItems: "center",
