@@ -41,6 +41,11 @@ export const INPUT_DEVICE_LOG_WINDOW_MS = 5 * 60_000;
 export const INPUT_DEVICE_LOG_WINDOW_LIMIT = 40;
 /** 按键计数的定时汇总间隔。 */
 export const SCAN_KEY_STATS_INTERVAL_MS = 5 * 60_000;
+/**
+ * 回到前台的瞬间主窗口可能还没拿回焦点，当场读会记成「无焦点」；稍等再读。
+ * 定时汇总同样等待：它在后台暂停，回前台时会立刻补跑一次。
+ */
+export const FOCUS_SETTLE_MS = 1_500;
 /** 复合设备拔一次会连报几个移除事件，这段时间内只取一次计数。 */
 const REMOVAL_FLUSH_DEDUPE_MS = 2_000;
 /** 中心日志单个属性值上限 1000 字符，设备清单按这个长度截断。 */
@@ -146,6 +151,8 @@ export type InputDeviceLoggingOptions = Readonly<{
   now?: () => number;
   setRepeatingTimer?: (callback: () => void, ms: number) => unknown;
   clearRepeatingTimer?: (handle: unknown) => void;
+  setTimer?: (callback: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
 }>;
 
 /**
@@ -161,6 +168,13 @@ export function startInputDeviceLogging(options: InputDeviceLoggingOptions): () 
   const clearRepeatingTimer =
     options.clearRepeatingTimer ??
     ((handle: unknown) => clearInterval(handle as ReturnType<typeof setInterval>));
+  const setTimer =
+    options.setTimer ?? ((callback: () => void, ms: number) => setTimeout(callback, ms));
+  const clearTimer =
+    options.clearTimer ??
+    ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  /** 计数已取走、还在等焦点落定的汇总；关闭运行时要不带焦点立即写出。 */
+  const waiting = new Set<{ handle: unknown; writeWithoutFocus(): void }>();
   // 「changed」事件系统偶尔会成串发（例如接上外屏），单独计数，不能挤掉增删记录。
   const plugLimiter = new WindowLimiter();
   const changeLimiter = new WindowLimiter();
@@ -181,7 +195,21 @@ export function startInputDeviceLogging(options: InputDeviceLoggingOptions): () 
         write(null);
         return;
       }
-      void keyStats.getWindowFocus().then(write, () => write(null));
+      const readFocus = (): void =>
+        swallow(() => {
+          void keyStats.getWindowFocus?.().then(write, () => write(null));
+        });
+      if (trigger !== "foreground" && trigger !== "interval") {
+        readFocus();
+        return;
+      }
+      // 计数当场取走（时间段才准），只把读焦点推后。
+      const pending = { handle: null as unknown, writeWithoutFocus: () => write(null) };
+      waiting.add(pending);
+      pending.handle = setTimer(() => {
+        waiting.delete(pending);
+        readFocus();
+      }, FOCUS_SETTLE_MS);
     });
   };
   const recordSnapshot = (reason: InputDeviceListReason): void => {
@@ -241,6 +269,12 @@ export function startInputDeviceLogging(options: InputDeviceLoggingOptions): () 
   return () => {
     if (stopped) return;
     stopped = true;
+    // 还在等焦点的汇总按时间顺序先写出，计数不能丢。
+    for (const pending of waiting) {
+      swallow(() => clearTimer(pending.handle));
+      pending.writeWithoutFocus();
+    }
+    waiting.clear();
     flushKeyStats("shutdown");
     for (const cleanup of cleanups.splice(0)) swallow(cleanup);
   };

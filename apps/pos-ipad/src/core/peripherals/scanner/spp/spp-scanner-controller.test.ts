@@ -8,6 +8,8 @@ import { HidScannerRouter } from "../hid-scanner";
 
 import {
   SPP_ATTENTION_AFTER_MS,
+  SPP_IDLE_RETRY_AFTER_MS,
+  SPP_IDLE_RETRY_DELAY_MS,
   SPP_RECONNECT_DELAYS_MS,
   SPP_SERVICE_UUID,
   SppScannerController,
@@ -181,6 +183,27 @@ test("a dropped link retries with growing delays until the scanner returns", asy
   assert.deepEqual(delays, SPP_RECONNECT_DELAYS_MS.slice(0, 3));
   assert.equal(spp.controller.getStatus().state, "ready");
   assert.equal(spp.timers.size, 0);
+});
+
+// 扫码枪睡着时每次连接尝试本身要等约 6.5 秒超时，间隔越短，唤醒后等得越少。
+test("a sleeping scanner is retried every few seconds, and slowly only after a long absence", async () => {
+  const spp = harness();
+  await spp.controller.start();
+  for (let index = 0; index < 20; index += 1) spp.outcomes.push(failure("SPP_CONNECT_FAILED"));
+  spp.drop();
+
+  const delays: number[] = [];
+  for (let index = 0; index < 5; index += 1) delays.push(await spp.fireRetry());
+  assert.deepEqual(delays, [1_000, 2_000, 3_000, 3_000, 3_000]);
+
+  spp.advance(SPP_IDLE_RETRY_AFTER_MS);
+  await spp.fireRetry();
+  assert.equal(await spp.fireRetry(), SPP_IDLE_RETRY_DELAY_MS);
+
+  // 回到前台说明有人在用这台平板：重新按快节奏找枪。
+  spp.controller.resume();
+  await settle();
+  assert.equal([...spp.timers.values()].at(-1)?.ms, 1_000);
 });
 
 test("a half code is discarded with the link instead of joining the next scan", async () => {

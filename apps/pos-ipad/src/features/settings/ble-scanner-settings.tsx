@@ -45,6 +45,7 @@ import {
   scanValueTail,
 } from "@/core/peripherals/scanner/ble/ble-scanner-core";
 import type { BleScannerService } from "@/core/peripherals/scanner/ble/ble-scanner-service";
+import { isPausedForSerial } from "@/core/peripherals/scanner/spp/pause-ble-while-serial";
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
@@ -81,6 +82,15 @@ function useBleStatus(service: BleScannerService): BleScannerStatus {
   );
 }
 
+/** 同一把枪正在走经典蓝牙串口时，BLE 链路由协调器停着（见 pause-ble-while-serial.ts）。 */
+function usePausedForSerial(service: BleScannerService): boolean {
+  return useSyncExternalStore(
+    (listener) => service.subscribeStatus(listener),
+    () => isPausedForSerial(service),
+    () => isPausedForSerial(service),
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* 外设页卡片                                                            */
 /* ------------------------------------------------------------------ */
@@ -106,6 +116,7 @@ export function BleScannerCard({
   usePosThemeVersion();
   const t = useTranslate(locale);
   const status = useBleStatus(service);
+  const pausedForSerial = usePausedForSerial(service);
   const [pairVisible, setPairVisible] = useState(false);
   const [codesVisible, setCodesVisible] = useState(false);
   const [testVisible, setTestVisible] = useState(false);
@@ -200,6 +211,15 @@ export function BleScannerCard({
         </View>
       ) : null}
 
+      {saved && pausedForSerial ? (
+        <View
+          style={[styles.banner, styles.bannerInfo]}
+          testID="settings-ble-scanner-serial-mode"
+        >
+          <Text style={styles.bannerText}>{t("bleScanner.serialModeHint")}</Text>
+        </View>
+      ) : null}
+
       <View style={styles.actionRow}>
         {saved ? (
           <>
@@ -244,7 +264,7 @@ export function BleScannerCard({
               />
             ) : (
               <PosButton
-                disabled={disabled || bluetoothBlocked}
+                disabled={disabled || bluetoothBlocked || pausedForSerial}
                 icon="bluetooth-connect"
                 label={t("bleScanner.reconnect")}
                 onPress={() => void service.reconnect()}

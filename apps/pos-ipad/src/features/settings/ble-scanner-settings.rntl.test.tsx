@@ -13,6 +13,7 @@ import {
   type BleScannerControllerPort,
   BleScannerService,
 } from "@/core/peripherals/scanner/ble/ble-scanner-service";
+import { pauseBleWhileSerial } from "@/core/peripherals/scanner/spp/pause-ble-while-serial";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 
 jest.mock("@/ui/feedback/pos-sound-context", () => ({ usePosSound: jest.fn() }));
@@ -130,6 +131,37 @@ test("已连接：显示状态、备注名 + 尾号、电量和最近一次扫�
   expect(screen.getByText("…558795")).toBeTruthy();
   expect(screen.getByTestId("settings-ble-scanner-codes")).toBeTruthy();
   expect(screen.getByTestId("settings-ble-scanner-disconnect")).toBeTruthy();
+});
+
+test("同一把枪正在用经典蓝牙串口：说明停用原因，并禁用重新连接", async () => {
+  const { controller, service, router } = setup();
+  controller.disconnect = async () => controller.setStatus({ state: "disconnected" });
+  const screen = await render(
+    <BleScannerCard
+      disabled={false}
+      locale="zh"
+      router={router}
+      service={service}
+      testDisabled={false}
+    />,
+  );
+  expect(screen.queryByTestId("settings-ble-scanner-serial-mode")).toBeNull();
+
+  let stop: () => void = () => undefined;
+  await act(async () => {
+    stop = pauseBleWhileSerial(service, {
+      getStatus: () => ({ saved: SAVED, state: "ready" }),
+      subscribeStatus: () => () => undefined,
+      disconnect: async () => undefined,
+      reconnect: async () => undefined,
+    });
+  });
+
+  expect(screen.getByTestId("settings-ble-scanner-serial-mode")).toBeTruthy();
+  expect(
+    screen.getByTestId("settings-ble-scanner-reconnect").props.accessibilityState?.disabled,
+  ).toBe(true);
+  stop();
 });
 
 test("休眠显示灰色提示；未配对只显示「搜索扫码枪」", async () => {

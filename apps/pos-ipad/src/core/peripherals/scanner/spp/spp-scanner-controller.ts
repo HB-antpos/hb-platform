@@ -4,7 +4,8 @@
  * 实现与 BLE 控制器同一套对外接口（BleScannerControllerPort），因此投递页面、「当前页面不接收扫码」提示、
  * 测试订阅都直接复用 BleScannerService。拼帧复用 BLE 实测过的 BleScanFrameAssembler。
  *
- * 连接方向是平板主动连扫码枪（扫码枪作为串口从机）：断开或扫码枪休眠后按退避间隔重试。
+ * 连接方向是平板主动连扫码枪（扫码枪作为串口从机）：断开或扫码枪休眠后按间隔一直重试，
+ * 扫码枪唤醒后要等下一轮尝试才连得上。
  * 配对在系统蓝牙设置里完成，这里只连已配对设备。
  */
 import type {
@@ -22,8 +23,14 @@ import {
 } from "../ble/ble-scanner-core";
 
 export const SPP_SERVICE_UUID = "00001101-0000-1000-8000-00805f9b34fb";
-/** 重连间隔：刚掉线时快试几次，之后每 15 秒一次（每次连接尝试本身也要占几秒蓝牙）。 */
-export const SPP_RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 15_000] as const;
+/**
+ * 重连间隔：之后一直按最后一档重试。扫码枪睡着时每次尝试本身还要约 6.5 秒才超时，
+ * 唤醒后最长要等「间隔 + 超时」，所以间隔取得短。
+ */
+export const SPP_RECONNECT_DELAYS_MS = [1_000, 2_000, 3_000] as const;
+/** 这么久都没连上多半是扫码枪收起来了：放慢重试，少占蓝牙；回到前台重新按快节奏找。 */
+export const SPP_IDLE_RETRY_AFTER_MS = 30 * 60_000;
+export const SPP_IDLE_RETRY_DELAY_MS = 15_000;
 /** 连续这么久没连上才标「需处理」；扫码枪正常休眠唤醒不应打扰收银员。 */
 export const SPP_ATTENTION_AFTER_MS = 60_000;
 
@@ -76,6 +83,8 @@ export class SppScannerController {
   private generation = 0;
   private attempts = 0;
   private reconnectingSince: number | null = null;
+  /** 本轮连续重试从何时算起，只决定要不要降频；与「需处理」的计时分开。 */
+  private retryingSince: number | null = null;
   private retryTimer: unknown = null;
   private assembler: BleScanFrameAssembler | null = null;
   private unsubscribes: (() => void)[] = [];
@@ -126,6 +135,7 @@ export class SppScannerController {
     if (!this.started || !this.status.saved || this.manuallyDisconnected) return;
     if (this.status.state === "ready" || this.status.state === "connecting") return;
     this.attempts = 0;
+    this.retryingSince = null;
     void this.connectSaved();
   }
 
@@ -280,6 +290,7 @@ export class SppScannerController {
     this.generation += 1;
     this.attempts = 0;
     this.reconnectingSince = null;
+    this.retryingSince = null;
     this.releaseAssembler();
     this.clearRetry();
     void this.transport.disconnect().catch(() => undefined);
@@ -321,6 +332,7 @@ export class SppScannerController {
   private markReady(): void {
     this.attempts = 0;
     this.reconnectingSince = null;
+    this.retryingSince = null;
     this.releaseAssembler();
     this.assembler = new BleScanFrameAssembler({
       onFrame: (frame) => this.handleFrame(frame),
@@ -349,8 +361,11 @@ export class SppScannerController {
     });
     if (!this.started || !this.foreground) return;
     this.clearRetry();
+    this.retryingSince ??= this.now();
     const delay =
-      SPP_RECONNECT_DELAYS_MS[Math.min(this.attempts, SPP_RECONNECT_DELAYS_MS.length - 1)]!;
+      this.now() - this.retryingSince >= SPP_IDLE_RETRY_AFTER_MS
+        ? SPP_IDLE_RETRY_DELAY_MS
+        : SPP_RECONNECT_DELAYS_MS[Math.min(this.attempts, SPP_RECONNECT_DELAYS_MS.length - 1)]!;
     this.attempts += 1;
     this.retryTimer = this.setTimer(() => {
       this.retryTimer = null;

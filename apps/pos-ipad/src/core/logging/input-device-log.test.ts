@@ -13,6 +13,7 @@ import type {
 
 import { sanitizeProperties, type ApplicationLogDraft } from "./application-log";
 import {
+  FOCUS_SETTLE_MS,
   INPUT_DEVICE_LOG_WINDOW_LIMIT,
   INPUT_DEVICE_LOG_WINDOW_MS,
   SCAN_KEY_STATS_INTERVAL_MS,
@@ -88,6 +89,9 @@ function harness(
   const records: ApplicationLogDraft[] = [];
   const foreground = new Set<() => void>();
   const timers = new Map<number, { callback: () => void; ms: number }>();
+  /** 一次性定时器：等窗口拿回焦点后再取值。 */
+  const delays = new Map<number, { callback: () => void; ms: number }>();
+  let delayId = 0;
   const stop = startInputDeviceLogging({
     native,
     keyStats: input.pending
@@ -109,6 +113,12 @@ function harness(
       return 1;
     },
     clearRepeatingTimer: (handle) => void timers.delete(handle as number),
+    setTimer: (callback, ms) => {
+      delayId += 1;
+      delays.set(delayId, { callback, ms });
+      return delayId;
+    },
+    clearTimer: (handle) => void delays.delete(handle as number),
   });
   return {
     records,
@@ -116,6 +126,15 @@ function harness(
     listeners,
     foreground,
     timers,
+    delays,
+    /** 让等待中的取焦点动作到点并写完。 */
+    flush: async () => {
+      for (const [id, delay] of [...delays]) {
+        delays.delete(id);
+        delay.callback();
+      }
+      await settle();
+    },
     emit: (event: NativeInputDeviceEvent) => listeners.forEach((listener) => listener(event)),
     resume: () => foreground.forEach((listener) => listener()),
     tick: () => timers.forEach((timer) => timer.callback()),
@@ -311,14 +330,14 @@ test("a storm of change events does not crowd out removals", () => {
 test("key statistics are summarised at startup, on a timer, on removal, on foreground and at shutdown", async () => {
   const log = harness({ pending: [stats, stats, stats, stats, stats] });
   assert.equal(log.timers.get(1)?.ms, SCAN_KEY_STATS_INTERVAL_MS);
-  await settle();
+  await log.flush();
 
   log.tick();
-  await settle();
+  await log.flush();
   log.emit({ ...scanner, type: "removed" });
-  await settle();
+  await log.flush();
   log.resume();
-  await settle();
+  await log.flush();
   log.stop();
 
   assert.deepEqual(log.keyTriggers(), [
@@ -338,7 +357,7 @@ test("a quiet interval and non-removal events add no key statistics", async () =
 
   log.tick();
   log.emit({ ...scanner, type: "added" });
-  await settle();
+  await log.flush();
 
   assert.deepEqual(log.keyTriggers(), ["startup"]);
 });
@@ -350,7 +369,7 @@ test("a quiet interval is still recorded while the main window has lost focus", 
     focus: () => Promise.resolve({ windowFocused: false, focusedView: null }),
   });
   log.tick();
-  await settle();
+  await log.flush();
 
   assert.deepEqual(log.keyTriggers(), ["startup", "interval"]);
   assert.equal(log.records.at(-1)?.properties?.windowFocused, false);
@@ -358,22 +377,53 @@ test("a quiet interval is still recorded while the main window has lost focus", 
 
 test("a composite device removal takes key statistics once", async () => {
   const log = harness({ pending: [idle, idle, idle, idle] });
-  await settle();
+  await log.flush();
 
   log.emit({ ...scanner, type: "removed" });
   log.emit({ ...scanner, type: "removed", deviceId: 6 });
   log.emit({ ...printer, type: "usb-detached" });
-  await settle();
+  await log.flush();
 
   assert.deepEqual(log.keyTriggers(), ["startup", "device-removed"]);
 });
 
 test("counts are kept even when the window focus cannot be read", async () => {
   const log = harness({ pending: [stats], focus: () => Promise.reject(new Error("no activity")) });
-  await settle();
+  await log.flush();
 
   assert.deepEqual(log.keyTriggers(), ["startup"]);
   assert.equal(log.records.at(-1)?.properties?.windowFocused, undefined);
+});
+
+// 回前台的瞬间窗口还没拿回焦点，当场取值会一律记成「无焦点」，把排查带偏。
+test("window focus is read only after the app has had time to regain it", async () => {
+  let focused = false;
+  const log = harness({
+    pending: [idle, stats],
+    focus: () => Promise.resolve({ windowFocused: focused, focusedView: null }),
+  });
+  await log.flush();
+
+  log.resume();
+  await settle();
+  assert.deepEqual(log.keyTriggers(), ["startup"]);
+  assert.deepEqual([...log.delays.values()].map((delay) => delay.ms), [FOCUS_SETTLE_MS]);
+
+  focused = true;
+  await log.flush();
+  assert.equal(log.records.at(-1)?.properties?.trigger, "foreground");
+  assert.equal(log.records.at(-1)?.properties?.windowFocused, true);
+});
+
+test("counts waiting for the focus read are still written when the runtime closes", async () => {
+  const log = harness({ pending: [idle, stats, idle] });
+  await log.flush();
+
+  log.resume();
+  log.stop();
+
+  assert.ok(log.records.some((record) => record.properties?.trigger === "foreground"));
+  assert.equal(log.delays.size, 0);
 });
 
 test("stopping releases every subscription and timer once", () => {
