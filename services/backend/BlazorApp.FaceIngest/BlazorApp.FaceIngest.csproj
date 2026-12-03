@@ -14,6 +14,11 @@
   <ItemGroup>
     <!-- P1 直连主库（受限账号）写抓拍事件；版本与主 API 保持一致。不引 SqlSugar / BlazorApp.Shared。 -->
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.1" />
+    <!-- 本地比对引擎（docs/plans/2026-12-03-face-match-aws-self-hosted.md 阶段 1）：ONNX Runtime 跑模型，SkiaSharp 只用来解码 / 缩放图片。
+         两者都带 linux-x64 与 linux-arm64 原生库；原生库在第一次真正用到引擎时才加载，没启用本地引擎时不占内存。 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 
 </Project>
