@@ -7,10 +7,9 @@
 // - 头像位显示缩略图（服务端缩到最长边 128px）：只加载屏幕里看得到的、一批最多 30 项、只放内存（thumbnail-loader / use-thumbnails），
 //   页头提示条右侧的「眼睛」一键隐藏 / 显示并记住选择；离开页面、切后台、隐藏时立即销毁。整图仍在详情里按需读取（CaptureResultDetail）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, type ViewToken } from "react-native";
+import { AppState, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, type ListViewToken } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useIsFocused } from "@react-navigation/native";
-import { useRouter } from "expo-router";
+import { useRouter, useIsFocused } from "expo-router";
 import { ActivityIndicator, Menu, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
@@ -143,7 +142,7 @@ export function CapturePanel({ mode = "captures", initialHitStatus }: CapturePan
   const requestVisibleRef = useRef(requestVisible);
   requestVisibleRef.current = requestVisible;
   // FlatList 不允许运行中更换 onViewableItemsChanged，所以用稳定的回调，内部读最新的 ref。
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
     visibleIndexesRef.current = viewableItems.map((token) => token.index).filter((index): index is number => typeof index === "number");
     requestVisibleRef.current();
   }).current;
@@ -326,7 +325,7 @@ export function CapturePanel({ mode = "captures", initialHitStatus }: CapturePan
         )}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        ListFooterComponent={footer}
+        ListFooterComponent={footer ?? undefined}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={VIEWABILITY_CONFIG}
         onEndReachedThreshold={0.4}

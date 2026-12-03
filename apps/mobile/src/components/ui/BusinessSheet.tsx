@@ -11,6 +11,7 @@ import {
   Text as NativeText,
   useWindowDimensions,
   View,
+  type TextInstance,
 } from "react-native";
 import { IconButton, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -43,7 +44,7 @@ export function BusinessSheet({
   const { t } = useAppTranslation("common");
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const titleRef = useRef<NativeText>(null);
+  const titleRef = useRef<TextInstance>(null);
   const close = () => { if (dismissable) onDismiss(); };
 
   // 关闭即卸载内容，避免隐藏的相机或输入控件仍接受事件。
@@ -120,7 +121,7 @@ export function BusinessSheet({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.44)" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.44)" },
   // flexShrink：键盘顶起后可用高度变小，弹层要允许收缩（内部 ScrollView 随之滚动），否则顶部会被挤出屏幕。
   sheet: { width: "100%", maxWidth: 680, flexShrink: 1, backgroundColor: HB_COLORS.white, borderTopLeftRadius: HB_RADIUS.sheet, borderTopRightRadius: HB_RADIUS.sheet, overflow: "hidden" },
   handle: { width: 44, height: 4, marginTop: 10, marginBottom: 4, borderRadius: 2, backgroundColor: HB_COLORS.outline, alignSelf: "center" },

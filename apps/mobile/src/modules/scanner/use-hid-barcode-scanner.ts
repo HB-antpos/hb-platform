@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Platform } from "react-native";
-import type { NativeSyntheticEvent, TextInputSelectionChangeEventData, TextInputSubmitEditingEventData, TextInput } from "react-native";
+import { AppState, Platform, type TextInputInstance } from "react-native";
+import type { NativeSyntheticEvent, TextInputSelectionChangeEvent, TextInputSubmitEditingEvent, TextInput } from "react-native";
 import { getItemAsync, setItemAsync } from "expo-secure-store";
 import {
   createHidBarcodeKeyBuffer,
@@ -54,7 +54,8 @@ function getNativeModule() {
     return nativeModuleRef;
   }
   try {
-    const { requireNativeModule } = require("expo-modules-core") as typeof import("expo-modules-core");
+    // SDK 58 起 expo-modules-core 不在顶层 node_modules，原生模块 API 从 expo 主包取（同一实现）。
+    const { requireNativeModule } = require("expo") as typeof import("expo");
     nativeModuleRef = requireNativeModule("ExpoKeyEvent");
   } catch {
     nativeModuleRef = undefined;
@@ -115,7 +116,7 @@ export function useHidBarcodeScanner({
   // accepting 决定是否交付扫码结果；enabled 只额外决定原生按键监听是否保持（暂停时保持）。
   const accepting = enabled && !paused;
 
-  const textInputRef = useRef<TextInput>(null);
+  const textInputRef = useRef<TextInputInstance>(null);
   const focusTargetRef = useRef<() => void>(() => {});
   const focusControllerRef = useRef<HiddenInputFocusController | null>(null);
   const enabledGateRef = useRef(createHidScannerEnabledGate(accepting));
@@ -209,7 +210,7 @@ export function useHidBarcodeScanner({
 
   // 安卓 JS 清空成功只派发选区事件（光标回到 0），用它确认清空生效，避免整段写入时把以上一枪开头的新码截掉。
   const handleTextInputSelectionChange = useCallback(
-    (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+    (event: TextInputSelectionChangeEvent) => {
       const selection = event.nativeEvent?.selection;
       if (!selection) {
         return;
@@ -220,7 +221,7 @@ export function useHidBarcodeScanner({
   );
 
   const handleTextInputSubmit = useCallback(
-    (event: NativeSyntheticEvent<TextInputSubmitEditingEventData>) => {
+    (event: TextInputSubmitEditingEvent) => {
       if (!enabledGateRef.current.isEnabled()) {
         textInputCapture.discard(event.nativeEvent.text);
         return;

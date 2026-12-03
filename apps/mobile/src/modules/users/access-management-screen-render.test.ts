@@ -122,7 +122,7 @@ async function run() {
     Snackbar: SnackbarStub,
   });
   mockModule("react-native-safe-area-context", { SafeAreaView: host("SafeAreaView") });
-  mockModule("@react-navigation/native", { usePreventRemove: () => undefined });
+  mockModule("expo-router/react-navigation", { usePreventRemove: () => undefined });
   mockModule("expo-secure-store", {
     getItemAsync: async () => null,
     setItemAsync: async () => undefined,

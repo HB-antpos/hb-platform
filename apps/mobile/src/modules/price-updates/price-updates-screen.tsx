@@ -961,7 +961,7 @@ export function PriceUpdatesScreen() {
               {t("list.loadMoreFailed")}
             </Button>
           </View>
-        ) : null}
+        ) : undefined}
         ListEmptyComponent={(
           <EmptyState
             title={

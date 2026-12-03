@@ -15,7 +15,7 @@ function assertFocusedHidOwner(fileName: string, componentName: string): void {
 
   assert.match(
     source,
-    /import \{[^}]*useIsFocused[^}]*\} from "@react-navigation\/native";/s,
+    /import \{[^}]*useIsFocused[^}]*\} from "expo-router";/s,
     `${componentName} 必须读取当前路由焦点`,
   );
   assert.match(

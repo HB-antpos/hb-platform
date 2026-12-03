@@ -121,7 +121,7 @@ export function CameraSecretModal({ state, onClose }: Props) {
 
 const styles = StyleSheet.create({
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: "center",
     padding: HB_SPACING.md,
     backgroundColor: "rgba(0,0,0,0.5)",

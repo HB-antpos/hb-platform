@@ -9,7 +9,7 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleShee
 import { Button, Dialog, Icon, IconButton, Portal, Switch, Text, TextInput } from "react-native-paper";
 import { DateRangePickerModal } from "@/components/ui/DateRangePickerModal";
 import type { ProductLookupItem } from "@/modules/product-maintenance/types";
-import type { TextInput as RNTextInput } from "react-native";
+import type { TextInputInstance } from "react-native";
 import { useScannerGuardedInput } from "@/modules/scanner/use-scanner-guarded-input";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { createPromotion, endPromotionNow, fetchPromotions, updatePromotion } from "./api";
@@ -59,7 +59,7 @@ import type { PromotionDetail, PromotionListItem } from "./types";
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 // Paper TextInput 的 ref 类型要求同时满足 RN TextInput 与 Paper 句柄，用 RN TextInput 声明即可。
-type PaperInputHandle = RNTextInput;
+type PaperInputHandle = TextInputInstance;
 
 /** 一次最多显示的商品行数，超出后「显示更多」；名称 / 零售价只查已显示的行。 */
 const PRODUCT_PAGE = 30;

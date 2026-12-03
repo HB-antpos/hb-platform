@@ -44,7 +44,7 @@ export function MinorEmployeeRequestsPanel({
       refreshControl={
         <RefreshControl
           refreshing={query.isRefetching}
-          onRefresh={() => query.refetch()}
+          onRefresh={() => void query.refetch()}
         />
       }
       ListHeaderComponent={
@@ -69,7 +69,7 @@ export function MinorEmployeeRequestsPanel({
           <Text style={styles.muted}>
             {label("没有未满 16 岁的员工", "No employees under 16")}
           </Text>
-        ) : null
+        ) : undefined
       }
       renderItem={({ item }) => {
         const status = item.complianceStatus

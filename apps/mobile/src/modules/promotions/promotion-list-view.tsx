@@ -16,7 +16,7 @@ import {
   getPromotionStatus,
   isScopeVisible,
 } from "./promotion-logic";
-import type { TextInput as RNTextInput } from "react-native";
+import type { TextInputInstance } from "react-native";
 import { useScannerGuardedInput } from "@/modules/scanner/use-scanner-guarded-input";
 import { resolveBarcodeToProduct } from "./promotion-product-lookup";
 import { usePromotionScanner, useRegisterPromotionScanHandler } from "./promotion-scanner-bridge";
@@ -38,7 +38,7 @@ const PAGE_SIZE = 20;
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 // Paper TextInput 的 ref 类型要求同时满足 RN TextInput 与 Paper 句柄，用 RN TextInput 声明即可。
-type RNTextInputHandle = RNTextInput;
+type RNTextInputHandle = TextInputInstance;
 
 interface ProductFilter {
   productCode: string;
@@ -483,7 +483,7 @@ export function PromotionListView({
               <ActivityIndicator style={styles.footerLoading} />
             ) : hasMore ? (
               <Button onPress={() => void loadPage(page + 1, "append")}>{t("list.loadMore")}</Button>
-            ) : null
+            ) : undefined
           }
         />
       )}

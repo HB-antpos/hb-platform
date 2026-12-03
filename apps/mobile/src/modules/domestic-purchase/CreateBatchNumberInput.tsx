@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ElementRef, type ReactNode } from "react";
-import { Keyboard, StyleSheet, View } from "react-native";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Keyboard, StyleSheet, View, type TextInputInstance } from "react-native";
 import { Button, TextInput } from "react-native-paper";
 
-type InputHandle = ElementRef<typeof TextInput>;
+type InputHandle = TextInputInstance;
 type Entry = { order: number; group: string; input: InputHandle };
 const NumberContext = createContext<{
   register: (id: string, entry: Entry | null) => void;

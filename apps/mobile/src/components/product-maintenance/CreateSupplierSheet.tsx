@@ -204,7 +204,7 @@ export function CreateSupplierSheet(props: Props) {
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16,24,40,0.42)",
   },
   sheet: {

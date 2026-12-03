@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     paddingVertical: HB_SPACING.xs,
   },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 19 },
-  hatch: { ...StyleSheet.absoluteFillObject, overflow: "hidden" },
+  hatch: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   hatchLine: {
     height: 120,
     opacity: 0.55,

@@ -1,7 +1,8 @@
 // 离开页面的守卫：有未保存并下发的修改时先确认；保存进行中不允许离开。
 import { useRef } from "react";
 import { Alert } from "react-native";
-import { useNavigation, usePreventRemove } from "@react-navigation/native";
+import { useNavigation } from "expo-router";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 
 export function usePosSettingsLeaveGuard(options: { dirty: boolean; busy: boolean }) {

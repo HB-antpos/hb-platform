@@ -6,12 +6,12 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type TextInputInstance,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
-import { type Href, useRouter } from "expo-router";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { type Href, useRouter, useFocusEffect, useIsFocused } from "expo-router";
 import {
   Button,
   Card,
@@ -859,7 +859,7 @@ export default function Home() {
     [handleHidScan],
   );
   const visibleSearchScanner = useVisibleSearchScannerInput<
-    React.ElementRef<typeof Searchbar>
+    TextInputInstance
   >({
     value: searchInput,
     onChangeText: handleSearchInputChange,
@@ -1415,7 +1415,7 @@ export default function Home() {
         columnWrapperStyle={productColumns > 1 ? styles.columnWrapper : undefined}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={listHeader}
+        ListHeaderComponent={listHeader ?? undefined}
         ListEmptyComponent={
           supplyLookup.items.length ? (
             <View testID="home-supply-status-list">
@@ -1509,7 +1509,7 @@ export default function Home() {
                 {t("pagination.next")}
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
         renderItem={({ item }) => (
           <OrderProductRow

@@ -15,8 +15,8 @@ const POST_INSTALL_ANCHOR = `    react_native_post_install(
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
 `;
-// Expo SDK 54 的 iOS 最低部署版本；app 没写 ios.deploymentTarget 时用它兜底。
-const FALLBACK_DEPLOYMENT_TARGET = "15.1";
+// Expo SDK 58 的 iOS 最低部署版本（Expo.podspec 要求 16.4）；app 没写 ios.deploymentTarget 时用它兜底。
+const FALLBACK_DEPLOYMENT_TARGET = "16.4";
 const FLOOR_PATCH = `
     ${PATCH_MARKER}
     hb_floor_target = podfile_properties['ios.deploymentTarget'] || '${FALLBACK_DEPLOYMENT_TARGET}'
@@ -51,7 +51,7 @@ function applyPodsDeploymentTargetFloorPodfile(source) {
   }
   if (!source.includes(POST_INSTALL_ANCHOR)) {
     throw new Error(
-      "Expo SDK 54 Podfile post_install anchor was not found; refusing an unsafe deployment target transform.",
+      "Expo SDK 58 Podfile post_install anchor was not found; refusing an unsafe deployment target transform.",
     );
   }
   return source.replace(

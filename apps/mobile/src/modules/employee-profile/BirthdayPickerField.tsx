@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from "react-native";
 import { Button, Dialog, HelperText, Portal, Text, TextInput } from "react-native-paper";
 
 import {
@@ -34,7 +34,7 @@ function PickerColumn({
   format: (value: number) => string;
   onSelect: (value: number) => void;
 }) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const selectedIndex = Math.max(values.indexOf(selected), 0);
 
   useEffect(() => {

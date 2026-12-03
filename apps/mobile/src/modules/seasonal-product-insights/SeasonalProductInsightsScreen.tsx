@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { CameraView } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
 import { ActivityIndicator, Button, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SeasonalProductInsightsView } from "@/components/seasonal-product-insights/SeasonalProductInsightsView";

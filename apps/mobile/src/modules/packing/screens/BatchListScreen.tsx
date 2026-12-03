@@ -1,8 +1,7 @@
 import { FlatList, RefreshControl, View } from "react-native";
 import { ActivityIndicator, Button } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useRouter, useIsFocused } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
@@ -60,7 +59,7 @@ export function BatchListScreen() {
         data={query.data ?? []}
         keyExtractor={(item) => item.batchGuid}
         ListHeaderComponent={
-          unavailable ? null : (
+          unavailable ? undefined : (
             <Button
               mode="contained"
               icon="plus"

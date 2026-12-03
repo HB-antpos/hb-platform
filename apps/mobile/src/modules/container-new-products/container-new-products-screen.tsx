@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from "react-native";
 import { ActivityIndicator, Button, Card, Dialog, Portal, SegmentedButtons, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
@@ -150,7 +150,7 @@ export function ContainerNewProductsScreen() {
   const countForProductSheet = (draft: Pick<ContainerNewProductFilters, "productType" | "warehouse">) =>
     countNewProductKinds(orderedItems.filter((item) => matchesFilters(item, { ...effectiveFilters, ...draft }) && matchesArrivalRange(item, rangeFilter, localToday)));
   const [requestedPage, setRequestedPage] = useState(1);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   // 换门店、切换筛选、改每页条数都回到第 1 页；刷新后条数变少由 paginate 夹回有效页
   useEffect(() => setRequestedPage(1), [storeCode, rangeFilter, filters, pageSize]);
   const pageSlice = useMemo(() => paginate(filteredItems, requestedPage, pageSize), [filteredItems, requestedPage, pageSize]);

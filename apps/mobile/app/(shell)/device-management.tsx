@@ -821,7 +821,7 @@ function DeviceManagementAdminContent({
             <View style={styles.loadingWrap}>
               <ActivityIndicator />
             </View>
-          ) : null
+          ) : undefined
         }
       />
 

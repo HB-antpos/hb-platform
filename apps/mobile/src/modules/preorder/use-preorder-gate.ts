@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { AppState } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { fetchActivePreorders } from "./api";
 import {

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { useNavigation, usePreventRemove } from "@react-navigation/native";
+import { Alert, AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type AppStateStatus } from "react-native";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, useNavigation } from "expo-router";
 import {
   ActivityIndicator,
   Avatar,
@@ -342,7 +342,7 @@ export default function EmployeeProfileScreen() {
   }, [userIdentity]);
 
   const refreshProfileQueries = useCallback(async () => {
-    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     await Promise.all([
       profileQuery.refetch(),
       sensitiveQuery.refetch(),
@@ -358,7 +358,7 @@ export default function EmployeeProfileScreen() {
     sensitiveConflictIdentityRef.current = conflictIdentity;
     sensitiveConflictScopeRef.current = conflictScope;
     setSensitiveConflictRefreshing(true);
-    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     try {
       const [profileResult] = await Promise.all([
         profileQuery.refetch(),
@@ -393,7 +393,7 @@ export default function EmployeeProfileScreen() {
   ]);
 
   useFocusEffect(useCallback(() => {
-    if (!shouldRefreshSensitiveProfile("focus", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("focus", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     void queryClient.invalidateQueries({ queryKey: profileQueryKey });
     void queryClient.invalidateQueries({ queryKey: sensitiveQueryKey });
     void queryClient.invalidateQueries({ queryKey: historyQueryKey });

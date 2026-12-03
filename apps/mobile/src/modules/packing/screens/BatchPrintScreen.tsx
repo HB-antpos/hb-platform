@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, View } from "react-native";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useRouter, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -279,7 +278,7 @@ export function BatchPrintScreen({
         contentContainerStyle={packStyles.body}
         data={progress.rows}
         keyExtractor={(row) => row.carton.cartonGuid}
-        ListHeaderComponent={query.data ? header : null}
+        ListHeaderComponent={query.data ? header : undefined}
         ListEmptyComponent={empty}
         extraData={`${currentGuid}|${runState}`}
         renderItem={({ item }) => (

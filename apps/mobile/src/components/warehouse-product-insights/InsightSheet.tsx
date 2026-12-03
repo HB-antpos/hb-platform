@@ -85,7 +85,7 @@ export function InsightSheet({
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16,24,40,0.44)",
   },
   sheet: {

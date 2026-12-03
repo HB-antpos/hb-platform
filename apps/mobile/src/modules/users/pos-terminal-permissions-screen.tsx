@@ -6,10 +6,7 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
-import {
-  usePreventRemove,
-  type NavigationAction,
-} from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   ActivityIndicator,

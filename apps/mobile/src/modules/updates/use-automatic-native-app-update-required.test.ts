@@ -10,7 +10,9 @@ function mockModule(name: string, exports: object) {
   const module = new Module(filename);
   module.filename = filename;
   module.loaded = true;
-  module.exports = exports;
+  // TypeScript 6 的 transpileModule 固定开启 esModuleInterop，会用 __importDefault / __importStar 包默认导入；
+  // 带 default 的模拟模块必须标成 ES 模块，否则被测代码拿到的是多包了一层的 { default: ... }。
+  module.exports = "default" in exports ? { __esModule: true, ...exports } : exports;
   require.cache[filename] = module;
 }
 

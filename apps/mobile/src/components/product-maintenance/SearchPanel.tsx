@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Keyboard, Platform, StyleSheet, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import { IconButton, Menu, Searchbar, Text } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -50,7 +50,7 @@ export function SearchPanel({
   showBleScanner = false,
 }: SearchPanelProps) {
   const { t } = useAppTranslation(["productQuery", "common"]);
-  const searchbarRef = useRef<React.ElementRef<typeof Searchbar>>(null);
+  const searchbarRef = useRef<TextInputInstance>(null);
   const inputValueRef = useRef(value);
   const { width: windowWidth } = useWindowDimensions();
   const compact = windowWidth < COMPACT_WIDTH;

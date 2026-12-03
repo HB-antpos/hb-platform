@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
   tile: { borderRadius: HB_RADIUS.control, height: TILE, overflow: "hidden", width: TILE },
   thumb: { backgroundColor: HB_COLORS.surfaceMuted, height: TILE, width: TILE },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     backgroundColor: "rgba(16,24,40,0.45)",
     gap: 2,

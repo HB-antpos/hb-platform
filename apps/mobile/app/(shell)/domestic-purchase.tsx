@@ -6,9 +6,8 @@ import {
   StyleSheet,
   View,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import {
   ActivityIndicator,
   Button,
@@ -451,7 +450,7 @@ export default function DomesticPurchaseScreen() {
               >
                 {t("actions.loadMore")}
               </Button>
-            ) : null
+            ) : undefined
           }
         />
       ) : (

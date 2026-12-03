@@ -107,7 +107,7 @@ export function PreorderListScreen() {
               actionLabel={t("list.backToShop")}
               onAction={() => router.replace("/(shell)/home")}
             />
-          ) : null
+          ) : undefined
         }
       />
       {gate.isChecking ? <LoadingOverlay /> : null}

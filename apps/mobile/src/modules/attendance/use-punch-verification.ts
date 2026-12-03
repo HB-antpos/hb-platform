@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import * as Location from "expo-location";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import { getStoredApiHost } from "@/shared/api/config";
 import { probeWithTransportFallback } from "@/shared/api/transport";
 import type {

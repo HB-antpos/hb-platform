@@ -110,7 +110,7 @@ export function useAutomaticNativeAppUpdate(options: {
     setPhaseState(next);
   };
   const optionsRef = useRef(options);
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const inFlightRef = useRef(false);
   const promptedBuildIdRef = useRef<string | null>(null);
   const operationRetryGateRef = useRef(createUpdateLaneRetryGate());

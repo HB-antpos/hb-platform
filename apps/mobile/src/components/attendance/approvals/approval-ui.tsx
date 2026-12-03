@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
   },
   frameTitle: { color: HB_COLORS.textPrimary, flex: 1, fontWeight: "700" },
   muted: { color: HB_COLORS.textSecondary },
-  patternClip: { ...StyleSheet.absoluteFillObject, overflow: "hidden" },
+  patternClip: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   patternRow: { flexDirection: "row", height: "100%" },
   tag: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
   tagText: { fontWeight: "600" },

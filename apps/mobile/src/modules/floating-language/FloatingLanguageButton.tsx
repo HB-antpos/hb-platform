@@ -573,7 +573,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   dragScrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16, 24, 40, 0.18)",
   },
   closeZone: {

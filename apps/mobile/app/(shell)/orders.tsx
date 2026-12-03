@@ -8,7 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   type StyleProp,
-  type ViewToken,
+  type ListViewToken,
   type ViewStyle,
   View,
 } from "react-native";
@@ -294,7 +294,7 @@ function OrderDetailContent({
   }, [detail?.orderGUID]);
 
   const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       const nextVisibleGuids = new Set<string>();
 
       for (const viewableItem of viewableItems) {
@@ -945,7 +945,7 @@ export default function Orders() {
                   {t("pagination.next")}
                 </Button>
               </View>
-            ) : null
+            ) : undefined
           }
         />
       )}
@@ -1066,7 +1066,7 @@ export default function Orders() {
                     <Text variant="bodySmall" style={styles.filtersCurrentText}>{t("allManagedStoresHint", { count: stores.length })}</Text>
                   </View>
                 </Pressable>
-              ) : null}
+              ) : undefined}
               renderItem={({ item: store }) => {
                 const selected = !allStoresSelected && store.storeCode === selectedStoreCode;
 

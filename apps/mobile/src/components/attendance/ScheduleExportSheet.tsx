@@ -382,7 +382,7 @@ export function ScheduleExportSheet({
 
 const styles = StyleSheet.create({
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16,24,40,0.32)",
   },
   captureHost: {

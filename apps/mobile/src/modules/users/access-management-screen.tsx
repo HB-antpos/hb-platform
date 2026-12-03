@@ -8,7 +8,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { usePreventRemove, type NavigationAction } from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActivityIndicator, Button, IconButton, Snackbar, Text } from "react-native-paper";
 import { BUSINESS_UI } from "@/components/ui/business-ui";

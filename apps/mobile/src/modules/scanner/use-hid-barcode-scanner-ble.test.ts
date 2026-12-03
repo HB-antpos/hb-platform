@@ -35,7 +35,7 @@ async function run() {
     setItemAsync: async () => undefined,
   });
   // 没有 ExpoKeyEvent 原生模块：hook 走隐藏输入框模式，便于直接调用提交回调。
-  mockModule("expo-modules-core", {
+  mockModule("expo", {
     requireNativeModule: () => {
       throw new Error("no native module");
     },

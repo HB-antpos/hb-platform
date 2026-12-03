@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
-index 1f7610f..e183403 100644
+index 1927ef2..6638847 100644
 --- a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
 +++ b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
 @@ -18,6 +18,7 @@ import expo.modules.updates.manifest.EmbeddedManifestUtils
@@ -10,7 +10,7 @@ index 1f7610f..e183403 100644
  import expo.modules.updates.utils.AndroidResourceAssetUtils
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.Deferred
-@@ -164,7 +165,20 @@ class DatabaseLauncher(
+@@ -173,7 +174,20 @@ class DatabaseLauncher(
        filteredLaunchableUpdates.add(update)
      }
      val manifestFilters = ManifestMetadata.getManifestFilters(database, configuration)

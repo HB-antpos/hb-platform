@@ -226,7 +226,7 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
         data={body === "list" || body === "empty" ? (result?.rows ?? []) : []}
         keyExtractor={buildRowKey}
         renderItem={({ item }) => <PayslipRowCard row={item} onPress={() => openDetail(item)} />}
-        ListHeaderComponent={body === "unbound" ? null : header}
+        ListHeaderComponent={body === "unbound" ? undefined : header}
         ListEmptyComponent={
           body === "loading" ? (
             <PayslipLoading label={t("list.loading")} />

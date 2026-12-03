@@ -84,7 +84,7 @@ export function PermissionsList({ chrome }: { chrome: PeopleHubChrome }) {
           refreshControl={<RefreshControl refreshing={permissions.isRefetching} onRefresh={refreshAll} />}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
-            roleCountsQuery.error ? <Text style={styles.roleCountHint}>{t("people:permList.roleCountUnavailable")}</Text> : null
+            roleCountsQuery.error ? <Text style={styles.roleCountHint}>{t("people:permList.roleCountUnavailable")}</Text> : undefined
           }
           ListEmptyComponent={
             permissions.error ? (

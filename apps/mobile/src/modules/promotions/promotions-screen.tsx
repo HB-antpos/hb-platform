@@ -4,7 +4,7 @@
  * - 分店只列当前账号能管理的店；后端店级接口对无权分店也会返回 STORE_FORBIDDEN。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused } from "expo-router";
 import { BackHandler, StyleSheet, TextInput, View } from "react-native";
 import { ActivityIndicator, Snackbar } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
   hidden: { display: "none" },
   hiddenInput: { position: "absolute", width: 1, height: 1, opacity: 0 },
   opening: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.5)",

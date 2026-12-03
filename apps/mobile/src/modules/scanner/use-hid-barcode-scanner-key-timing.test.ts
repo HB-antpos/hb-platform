@@ -43,7 +43,7 @@ async function run() {
   });
   const listeners = new Set<KeyListener>();
   const nativeCalls = { start: 0, stop: 0 };
-  mockModule("expo-modules-core", {
+  mockModule("expo", {
     requireNativeModule: () => ({
       addListener: (_name: string, listener: KeyListener) => {
         listeners.add(listener);

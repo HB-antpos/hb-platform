@@ -20,8 +20,7 @@ import {
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BleScannerStatusButton } from "@/modules/scanner/ble/BleScannerStatusButton";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
-import { type Href, useRouter } from "expo-router";
+import { type Href, useRouter, useFocusEffect, useIsFocused } from "expo-router";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -863,7 +862,7 @@ export default function Cart() {
                 <Text style={styles.searchScope}>{t("listMeta.searchScope", { keyword })}</Text>
               ) : null}
             </View>
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
@@ -904,7 +903,7 @@ export default function Cart() {
                 {t("pagination.next")}
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
       />
 
