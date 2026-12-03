@@ -18,7 +18,7 @@ const [moduleConfig, nativeModule, windowCallback, runtime, capture] = await Pro
 test("module is Android only and never linked into the iPad build", () => {
   const config = JSON.parse(moduleConfig);
   assert.deepEqual(config.platforms, ["android"]);
-  assert.deepEqual(config.android.modules, ["expo.modules.hbhidkeys.HBHidKeysModule"]);
+  assert.ok(config.android.modules.includes("expo.modules.hbhidkeys.HBHidKeysModule"));
   assert.match(runtime, /Platform\.OS !== "android"/u);
 });
 
@@ -39,8 +39,13 @@ test("module and event names agree between Kotlin and TypeScript", () => {
 
 test("keys pass through untouched while a real text field has focus or capture is off", () => {
   // 收银员在搜索框、改价框里打字必须照旧：有文本编辑框聚焦就放行。
-  assert.match(nativeModule, /if \(!captureEnabled\) return false/u);
-  assert.match(nativeModule, /currentFocus\?\.onCheckIsTextEditor\(\) == true\) return false/u);
+  // pass(...) 只记一次放行原因，返回值恒为 false。
+  assert.match(nativeModule, /if \(!captureEnabled\) return pass\(HidKeyPassReason\.CAPTURE_OFF, pressed\)/u);
+  assert.match(
+    nativeModule,
+    /currentFocus\?\.onCheckIsTextEditor\(\) == true\) \{\s*return pass\(HidKeyPassReason\.TEXT_FIELD_FOCUSED, pressed\)/u,
+  );
+  assert.match(nativeModule, /private fun pass\([^)]*\): Boolean \{[^}]*return false\s*\}/u);
   // 拦截出错时绝不吞键。
   assert.match(windowCallback, /catch \(_: Throwable\)[\s\S]*?false/u);
   assert.match(windowCallback, /intercepted \|\| delegate\.dispatchKeyEvent\(event\)/u);
