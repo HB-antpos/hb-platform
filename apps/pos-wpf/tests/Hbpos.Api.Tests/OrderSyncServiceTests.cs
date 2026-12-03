@@ -160,6 +160,51 @@ public sealed class OrderSyncServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_registers_receipt_link_after_insert_and_on_already_synced_retry()
+    {
+        // 新单：订单入库之后才登记令牌；已同步的重试：也要补登记（上一次可能订单进了、令牌没登记成）。
+        var newRepository = new FakeOrderRepository(exists: false);
+        var insertedBeforeRegister = false;
+        var registrar = new RecordingReceiptLinkRegistrar(() => insertedBeforeRegister = newRepository.InsertCalled);
+        var newService = new OrderSyncService(
+            newRepository, new OrderSyncPlanner(), new FakeReservationService(), new StubStoreTimeZoneResolver(),
+            receiptLinkRegistrar: registrar);
+        var retryService = new OrderSyncService(
+            new FakeOrderRepository(exists: true), new OrderSyncPlanner(), new FakeReservationService(),
+            new StubStoreTimeZoneResolver(), receiptLinkRegistrar: registrar);
+        var newRequest = CreateRequest(Guid.NewGuid()) with { ReceiptShareToken = "PVB5A3S1KCWH" };
+        var retryRequest = CreateRequest(Guid.NewGuid()) with { ReceiptShareToken = "PVB5A3S1KCWH" };
+
+        var newResponse = await newService.SyncAsync(newRequest, CancellationToken.None);
+        var retryResponse = await retryService.SyncAsync(retryRequest, CancellationToken.None);
+
+        Assert.Equal("Synced", newResponse.Message);
+        Assert.True(insertedBeforeRegister);
+        Assert.Equal("AlreadySynced", retryResponse.Message);
+        Assert.Equal(
+            new[] { newRequest.OrderGuid, retryRequest.OrderGuid },
+            registrar.Requests.Select(request => request.OrderGuid).ToArray());
+    }
+
+    [Fact]
+    public async Task SyncAsync_still_reports_synced_when_receipt_link_registration_throws()
+    {
+        // 订单已提交，小票令牌只是旁路；登记出任何异常都不能让客户端把已入库订单当成失败重试。
+        var registrar = new RecordingReceiptLinkRegistrar(() => throw new InvalidOperationException("boom"));
+        var service = new OrderSyncService(
+            new FakeOrderRepository(exists: false), new OrderSyncPlanner(), new FakeReservationService(),
+            new StubStoreTimeZoneResolver(), receiptLinkRegistrar: registrar);
+
+        var response = await service.SyncAsync(
+            CreateRequest(Guid.NewGuid()) with { ReceiptShareToken = "PVB5A3S1KCWH" },
+            CancellationToken.None);
+
+        Assert.True(response.Accepted);
+        Assert.False(response.AlreadySynced);
+        Assert.Equal("Synced", response.Message);
+    }
+
+    [Fact]
     public async Task SyncAsync_DoesNotConsumeVoucherReservationWhenOrderAlreadySyncedDuringInsert()
     {
         var orderGuid = Guid.NewGuid();
@@ -1628,6 +1673,18 @@ public sealed class OrderSyncServiceTests
         {
             Requests.Add(request);
             onVerify?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingReceiptLinkRegistrar(Action? onRegister = null) : IReceiptDeviceLinkRegistrar
+    {
+        public List<OrderSyncRequest> Requests { get; } = [];
+
+        public Task TryRegisterAsync(OrderSyncRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            onRegister?.Invoke();
             return Task.CompletedTask;
         }
     }

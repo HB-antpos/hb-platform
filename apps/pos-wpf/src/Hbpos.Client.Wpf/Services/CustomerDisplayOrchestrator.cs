@@ -73,6 +73,19 @@ public interface ICustomerDisplayOrchestrator
         PosSessionState session,
         PosCartService cart,
         Window? owner);
+
+    /// <summary>
+    /// 收银员点了「显示小票二维码」：客显切到「付款完成 + 二维码」画面。
+    /// 默认实现为空（测试替身不关心客显内容时不用实现）。
+    /// </summary>
+    void ShowReceiptQr(CustomerDisplayViewModel customerDisplay, CustomerDisplayReceiptQr receipt)
+    {
+    }
+
+    /// <summary>收起二维码画面，客显回到按当前购物车显示（空购物车即空闲广告）。</summary>
+    void HideReceiptQr(CustomerDisplayViewModel customerDisplay, PosSessionState session, PosCartService cart)
+    {
+    }
 }
 
 public sealed class CustomerDisplayOrchestrator : ICustomerDisplayOrchestrator
@@ -156,6 +169,27 @@ public sealed class CustomerDisplayOrchestrator : ICustomerDisplayOrchestrator
         bool forceAdvertisementRefresh = false,
         bool refreshAdvertisements = true)
     {
+        if (customerDisplay.IsReceiptQrVisible)
+        {
+            if (cart.Lines.Count == 0)
+            {
+                // 关键逻辑：上一单的小票二维码还在展示，而购物车是空的（付款完成后一直为空）。
+                // 这时的刷新来自切换客显大小、广告设置变化、定时刷新等，不能按空购物车重装——那会把二维码画面冲回空闲广告。
+                // 只同步终端与收银员信息，商品行与二维码保持不动；广告照常在后台刷新，收起二维码后直接可用。
+                customerDisplay.TerminalName = session.DeviceCode;
+                customerDisplay.ApplyCashier(session);
+                if (refreshAdvertisements)
+                {
+                    StartAdvertisementRefresh(customerDisplay, session.StoreCode, forceAdvertisementRefresh);
+                }
+
+                return;
+            }
+
+            // 购物车里有商品了 = 下一单已经开始：上一位顾客的二维码必须立刻让位给新购物车。
+            customerDisplay.HideReceiptQr();
+        }
+
         var lines = cart.Lines.Select(line => new CustomerDisplayLine(
             line.DisplayName,
             line.LookupCode,
@@ -178,6 +212,28 @@ public sealed class CustomerDisplayOrchestrator : ICustomerDisplayOrchestrator
         }
 
         StartAdvertisementRefresh(customerDisplay, session.StoreCode, forceAdvertisementRefresh);
+    }
+
+    public void ShowReceiptQr(CustomerDisplayViewModel customerDisplay, CustomerDisplayReceiptQr receipt)
+    {
+        // 日志只记短码，不记链接：链接里的令牌等同于可以打开小票的凭据。
+        ConsoleLog.Write(
+            "CustomerDisplay",
+            $"receipt-qr show receipt={receipt.ShortCodeDisplay} lines={receipt.Lines.Count} windowMode={customerDisplayWindowService.Mode}");
+        customerDisplay.ShowReceiptQr(receipt);
+    }
+
+    public void HideReceiptQr(CustomerDisplayViewModel customerDisplay, PosSessionState session, PosCartService cart)
+    {
+        if (!customerDisplay.IsReceiptQrVisible)
+        {
+            return;
+        }
+
+        ConsoleLog.Write("CustomerDisplay", $"receipt-qr hide receipt={customerDisplay.ReceiptShortCodeDisplay}");
+        customerDisplay.HideReceiptQr();
+        // 回到按当前购物车显示；这里不必再触发一次广告刷新。
+        LoadFromCart(customerDisplay, session, cart, refreshAdvertisements: false);
     }
 
     public void Prewarm(CustomerDisplayViewModel customerDisplay, PosSessionState session, PosCartService cart)

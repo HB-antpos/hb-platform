@@ -1,4 +1,5 @@
 using BlazorApp.Api.Features.PosReceipts;
+using BlazorApp.Shared.Constants;
 using Xunit;
 
 namespace BlazorApp.Api.Tests;
@@ -255,6 +256,59 @@ public sealed class PosReceiptTests
         Assert.False(PosReceiptShareTokens.TryNormalize(null, out _));
 
         Assert.Equal("https://hotbargain.vip/r/7K2M9QXD4TBH", PosReceiptShareTokens.BuildUrl("https://hotbargain.vip/", "7K2M9QXD4TBH"));
+    }
+
+    [Fact]
+    public void 收银机派生令牌_固定测试向量_同单同令牌_换单或换密钥都不同()
+    {
+        // 测试向量：密钥为字节 0..31，订单 GUID 固定。大屏平板（TypeScript）的实现用同一组向量对齐，
+        // 这里的期望值一旦要改，平板端必须同步改，否则两端算出的令牌对不上、二维码全部打不开。
+        var secret = Enumerable.Range(0, 32).Select(value => (byte)value).ToArray();
+        var orderGuid = Guid.Parse("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e");
+
+        var token = PosReceiptTokenFormat.DeriveForOrder(secret, orderGuid);
+
+        Assert.Equal("PVB5A3S1KCWH", token);
+        Assert.Equal(
+            "e053b655bf75d6aa9ae964d414955aa25380e60e502e88c229e044d5ecb91d83",
+            PosReceiptTokenFormat.Hash(token));
+        // 派生出来的令牌必须能通过公开接口的规范化检查。
+        Assert.True(PosReceiptShareTokens.TryNormalize(token, out var normalized));
+        Assert.Equal(token, normalized);
+
+        // 同一台设备对同一张订单永远是同一个令牌（上传重试、事后再显示二维码都靠这一点）。
+        Assert.Equal(token, PosReceiptTokenFormat.DeriveForOrder(secret, orderGuid));
+        // 换一张订单、或换一台设备（密钥不同），令牌都不同。
+        Assert.NotEqual(token, PosReceiptTokenFormat.DeriveForOrder(secret, Guid.Parse("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2f")));
+        var otherSecret = secret.ToArray();
+        otherSecret[0] ^= 0x01;
+        Assert.NotEqual(token, PosReceiptTokenFormat.DeriveForOrder(otherSecret, orderGuid));
+
+        // 密钥太短直接拒绝，避免弱密钥悄悄上线。
+        Assert.Throws<ArgumentException>(() => PosReceiptTokenFormat.DeriveForOrder(new byte[16], orderGuid));
+    }
+
+    [Fact]
+    public void 收银机令牌_未撤销且未超过有效天数才可用()
+    {
+        var created = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var link = new PosReceiptDeviceLink("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e", created, RevokedAtUtc: null);
+
+        Assert.True(PosReceiptDeviceLinkRules.IsUsable(link, created, lifetimeDays: 90));
+        Assert.True(PosReceiptDeviceLinkRules.IsUsable(link, created.AddDays(90).AddSeconds(-1), lifetimeDays: 90));
+        // 恰好到期那一刻起失效，与员工链接的 ExpiresAtUtc <= now 同一口径。
+        Assert.False(PosReceiptDeviceLinkRules.IsUsable(link, created.AddDays(90), lifetimeDays: 90));
+        // 员工「重新生成链接」会把它撤销，撤销后立即不可用。
+        Assert.False(PosReceiptDeviceLinkRules.IsUsable(
+            link with { RevokedAtUtc = created.AddMinutes(5) }, created.AddMinutes(6), lifetimeDays: 90));
+    }
+
+    [Fact]
+    public void 收银机令牌查询只按哈希取一行_撤销只动未撤销的行()
+    {
+        Assert.Contains("WHERE [TokenHash] = @TokenHash", PosmReceiptDeviceLinkStore.FindSql);
+        Assert.Contains("TOP (1)", PosmReceiptDeviceLinkStore.FindSql);
+        Assert.Contains("WHERE [OrderGuid] = @OrderGuid AND [RevokedAtUtc] IS NULL", PosmReceiptDeviceLinkStore.RevokeSql);
     }
 
     [Theory]

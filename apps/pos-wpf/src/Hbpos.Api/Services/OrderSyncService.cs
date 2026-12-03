@@ -19,7 +19,8 @@ public sealed class OrderSyncService(
     IStoreVoucherReservationService reservationService,
     IStoreTimeZoneResolver storeTimeZoneResolver,
     ILogger<OrderSyncService>? logger = null,
-    ICardTenderOrderVerifier? cardTenderVerifier = null) : IOrderSyncService
+    ICardTenderOrderVerifier? cardTenderVerifier = null,
+    IReceiptDeviceLinkRegistrar? receiptLinkRegistrar = null) : IOrderSyncService
 {
     public async Task<OrderSyncResponse> SyncAsync(
         OrderSyncRequest request,
@@ -37,6 +38,8 @@ public sealed class OrderSyncService(
                 : await repository.GetHeldOrderDispositionAsync(
                     request.OrderGuid,
                     cancellationToken);
+            // 上一次上传订单已入库、但小票令牌没登记成（或响应丢了）时，重试在这里补登记；已登记过则什么都不做。
+            await RegisterReceiptLinkAsync(request, cancellationToken);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -67,6 +70,7 @@ public sealed class OrderSyncService(
                 : await repository.GetHeldOrderDispositionAsync(
                     request.OrderGuid,
                     cancellationToken);
+            await RegisterReceiptLinkAsync(request, cancellationToken);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced-after-insert elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -104,6 +108,9 @@ public sealed class OrderSyncService(
             }
         }
 
+        // 顾客在线小票令牌：同样放在订单提交之后，登记失败只记日志（见 IReceiptDeviceLinkRegistrar）。
+        await RegisterReceiptLinkAsync(request, cancellationToken);
+
         Log($"service completed orderGuid={request.OrderGuid:D} status=synced elapsedMs={stopwatch.ElapsedMilliseconds}");
         return new OrderSyncResponse(
             request.OrderGuid,
@@ -111,6 +118,24 @@ public sealed class OrderSyncService(
             false,
             "Synced",
             heldDisposition);
+    }
+
+    private async Task RegisterReceiptLinkAsync(OrderSyncRequest request, CancellationToken cancellationToken)
+    {
+        if (receiptLinkRegistrar is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await receiptLinkRegistrar.TryRegisterAsync(request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // 登记器自己已经不抛异常；这里再兜一层，保证换了实现也不会把已入库订单变成同步失败。
+            logger?.LogWarning(ex, "OrderSyncService receipt link registration failed orderGuid={OrderGuid}", request.OrderGuid);
+        }
     }
 
     private async Task<IReadOnlyList<StoreVoucherRedemptionCommit>> BuildVoucherRedemptionsAsync(

@@ -936,6 +936,21 @@
   <data name="success.card.close" xml:space="preserve">
     <value>关闭</value>
   </data>
+  <data name="success.card.showReceiptQr" xml:space="preserve">
+    <value>显示小票二维码</value>
+  </data>
+  <data name="success.card.hideReceiptQr" xml:space="preserve">
+    <value>隐藏小票二维码</value>
+  </data>
+  <data name="success.card.receiptQrShowing" xml:space="preserve">
+    <value>客显正在显示小票二维码</value>
+  </data>
+  <data name="success.card.receiptQrDisplayOff" xml:space="preserve">
+    <value>客显未开启，打开客显后才能显示小票二维码</value>
+  </data>
+  <data name="success.card.receiptQrUnavailable" xml:space="preserve">
+    <value>无法生成小票二维码，请重试</value>
+  </data>
   <data name="success.card.refundComplete" xml:space="preserve">
     <value>退货完成</value>
   </data>
@@ -1223,6 +1238,30 @@
   </data>
   <data name="customer.insertOrTap" xml:space="preserve">
     <value>插卡或轻触刷卡</value>
+  </data>
+  <data name="customer.totalPaid" xml:space="preserve">
+    <value>实付金额</value>
+  </data>
+  <data name="customer.paymentComplete" xml:space="preserve">
+    <value>付款完成</value>
+  </data>
+  <data name="customer.change" xml:space="preserve">
+    <value>找零</value>
+  </data>
+  <data name="customer.thankYou" xml:space="preserve">
+    <value>感谢惠顾</value>
+  </data>
+  <data name="customer.receiptQr.badge" xml:space="preserve">
+    <value>电子小票</value>
+  </data>
+  <data name="customer.receiptQr.title" xml:space="preserve">
+    <value>扫码获取小票</value>
+  </data>
+  <data name="customer.receiptQr.subtitle" xml:space="preserve">
+    <value>在手机上查看或保存</value>
+  </data>
+  <data name="customer.receiptQr.receiptNumber" xml:space="preserve">
+    <value>小票</value>
   </data>
   <data name="customerDisplay.window.opened" xml:space="preserve">
     <value>客显窗口已在第二个屏幕打开。</value>

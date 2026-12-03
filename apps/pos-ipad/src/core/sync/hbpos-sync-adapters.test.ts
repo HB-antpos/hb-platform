@@ -123,6 +123,54 @@ test("现金订单从本地账本构造分币金额和十进制数量，AlreadyS
   });
 });
 
+test("顾客在线小票令牌：注入了来源且返回合法令牌才随订单上传；不注入、返回 null、抛错或格式不对都不带该字段且不影响上传", async () => {
+  const accepted = { status: 200, data: { success: true, data: { orderGuid, accepted: true, alreadySynced: false } } };
+  const syncWith = async (tokenForOrder: ((guid: string) => Promise<string | null>) | null) => {
+    const transport = new FakeTransport(accepted);
+    const adapter = new HbposOrderSyncAdapter(
+      transport,
+      new FakeOrders(order()),
+      null,
+      null,
+      tokenForOrder ? { tokenForOrder } : null,
+    );
+    const result = await adapter.sync(orderGuid, JSON.stringify({ orderGuid }));
+    assert.deepEqual(result, { kind: "synced", alreadySynced: false });
+    assert.equal(transport.calls.length, 1);
+    return transport.calls[0]!.data as Record<string, unknown>;
+  };
+
+  // 合法令牌：原样带上，并且是按这张订单的 GUID 取的。
+  const asked: string[] = [];
+  const withToken = await syncWith(async (guid) => {
+    asked.push(guid);
+    return "PVB5A3S1KCWH";
+  });
+  assert.equal(withToken.receiptShareToken, "PVB5A3S1KCWH");
+  assert.deepEqual(asked, [orderGuid]);
+
+  // 不注入来源（手持端）：请求体不出现该字段。
+  assert.equal("receiptShareToken" in (await syncWith(null)), false);
+  // 开关关闭：来源返回 null。
+  assert.equal("receiptShareToken" in (await syncWith(async () => null)), false);
+  // 取令牌抛错（例如读不到本机密钥）：订单照常上传，只是不带令牌。
+  assert.equal(
+    "receiptShareToken" in
+      (await syncWith(async () => {
+        throw new Error("keychain unavailable");
+      })),
+    false,
+  );
+  // 格式不对（长度、小写、含 I/L/O/U）一律不带，避免把脏值送到服务端。
+  for (const invalid of ["PVB5A3S1KCW", "PVB5A3S1KCWHX", "pvb5a3s1kcwh", "PVB5A3S1KCWI", "PVB5A3S1KCWO", ""]) {
+    assert.equal(
+      "receiptShareToken" in (await syncWith(async () => invalid)),
+      false,
+      invalid,
+    );
+  }
+});
+
 test("缺少冻结交易行来源的旧订单不得按当前目录或 ProductBase 猜测上传", async () => {
   const legacy = order();
   const withoutProvenance: LocalOrder = {

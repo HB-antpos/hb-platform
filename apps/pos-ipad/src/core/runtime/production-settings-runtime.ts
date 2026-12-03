@@ -185,6 +185,15 @@ function securedSettingsPort(
               }),
             load: () => run(() => posSettings.load()),
             syncNow: () => run(() => posSettings.syncNow()),
+            // 「客显小票二维码」开关写入：与其它设置写入一样过 lease 复核（换班后旧 presenter 不能再改）。
+            ...(posSettings.setCustomerDisplayReceiptQr
+              ? {
+                  setCustomerDisplayReceiptQr: (enabled: boolean) =>
+                    run(() =>
+                      posSettings.setCustomerDisplayReceiptQr!(enabled),
+                    ),
+                }
+              : {}),
           }),
         }
       : {}),

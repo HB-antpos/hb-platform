@@ -40,6 +40,8 @@ public sealed class PosSettingBindingsTests
                 [PosSettingKeys.ZellerUnmatchedRefund] = false,
                 // 客显广告本机默认播放：从未设置过就是开，升级后不能因为新增这一项而把广告关掉。
                 [PosSettingKeys.CustomerDisplayAdvertisements] = true,
+                // 客显小票二维码本机默认关：升级后成功卡片上不会凭空多出按钮，也不会开始登记小票令牌。
+                [PosSettingKeys.CustomerDisplayReceiptQr] = false,
             },
             await ReadAllAsync(bindings));
     }
@@ -55,6 +57,7 @@ public sealed class PosSettingBindingsTests
     [InlineData(PosSettingKeys.AutoRestart)]
     [InlineData(PosSettingKeys.ZellerUnmatchedRefund)]
     [InlineData(PosSettingKeys.CustomerDisplayAdvertisements)]
+    [InlineData(PosSettingKeys.CustomerDisplayReceiptQr)]
     public async Task Writing_one_key_flips_only_that_key_and_round_trips_both_ways(string key)
     {
         var bindings = CreateBindings(new MemoryRepository(), out _);

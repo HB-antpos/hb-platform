@@ -13807,6 +13807,10 @@
           },
           "heldOrderSource": {
             "$ref": "#/components/schemas/HeldOrderSourceDto"
+          },
+          "receiptShareToken": {
+            "type": "string",
+            "nullable": true
           }
         },
         "additionalProperties": false
