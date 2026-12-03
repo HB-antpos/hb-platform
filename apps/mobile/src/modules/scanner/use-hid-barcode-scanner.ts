@@ -54,7 +54,8 @@ function getNativeModule() {
     return nativeModuleRef;
   }
   try {
-    const { requireNativeModule } = require("expo-modules-core") as typeof import("expo-modules-core");
+    // SDK 58 起 expo-modules-core 不在顶层 node_modules，原生模块 API 从 expo 主包取（同一实现）。
+    const { requireNativeModule } = require("expo") as typeof import("expo");
     nativeModuleRef = requireNativeModule("ExpoKeyEvent");
   } catch {
     nativeModuleRef = undefined;

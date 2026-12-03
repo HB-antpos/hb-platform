@@ -1,4 +1,6 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+// Expo SDK 58 起 expo-modules-core 只作为 expo 的内部依赖安装（不再提升到顶层 node_modules），
+// 原生模块 API 统一从 expo 主包导入（expo 原样再导出同一实现）。
+import { requireOptionalNativeModule } from "expo";
 
 export type HBImageBarcodeHit = {
   /** 沿用 expo-camera 的条码类型命名（ean13 / code128 / qr ...）。 */
