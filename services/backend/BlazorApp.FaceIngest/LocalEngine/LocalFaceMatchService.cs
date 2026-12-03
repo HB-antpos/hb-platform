@@ -17,7 +17,7 @@ internal interface IFaceEmbeddingExtractor
 /// - 分数刻度：返回「余弦相似度 × 100」（负数按 0），与腾讯云一样落在 0–100，但两者<b>不可互相比较</b>——
 ///   本地引擎用自己的一套阈值（<c>FaceMatch:Local:*</c>，阶段 0 标定：名单 45、去重 48）；
 /// - 图里没有可用人脸：搜索返回 <see cref="FaceSearchStatus.NoUsableFace"/>，建人抛质量类错误（计低质量，不重试）；
-/// - 要搜的库不存在：抛请求级错误（计失败并告警），不当成空库——名单库 / 员工库没同步好时必须看得见；
+/// - 要搜的库不存在，或名单库 / 员工库还没被主后台核对过：抛请求级错误（计失败并告警），不当成空库——没同步好时必须看得见；
 /// - 与腾讯云实现一样，这里只允许写当日访客库，名单库 / 员工库由管理接口维护；
 /// - 流水线对同一张图先搜索、判为新访客后再建人：两次用的是同一张图，特征只算一次（按图片哈希短暂缓存），
 ///   否则每位新访客要多花一倍的推理时间；
@@ -55,9 +55,13 @@ internal sealed partial class LocalFaceMatchService : IFaceMatcher, IVisitorRegi
         // 先确认库都在，再花时间算特征：库没准备好时每条抓拍都会走到这里，不能白白占半秒 CPU。
         foreach (var groupId in request.GroupIds)
         {
-            if (!_library.GroupExists(groupId))
+            switch (_library.GetState(groupId))
             {
-                throw GroupNotFound("Search");
+                case LibraryGroupState.Missing:
+                    throw GroupNotFound("Search");
+                case LibraryGroupState.NotSynced:
+                    // 名单库 / 员工库在本进程启动后还没被主后台核对过：里面可能有该删没删的人，不能拿来比对。
+                    throw new FaceMatchApiException(FaceMatchErrorKind.RequestFatal, "Local.GroupNotSynced", "Search");
             }
         }
 

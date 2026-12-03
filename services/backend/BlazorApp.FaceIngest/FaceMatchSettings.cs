@@ -140,6 +140,12 @@ internal sealed partial class FaceMatchSettings
     /// <summary>本地引擎推理用的线程数（<c>FaceMatch:Local:Threads</c>）。</summary>
     public int LocalThreads { get; private set; } = 2;
 
+    /// <summary>
+    /// 内部管理接口的签名密钥（<c>FaceMatch:Local:AdminKey</c>）：主后台用它给「往本机名单库 / 员工库里加人、删人」的请求签名。
+    /// 空 = 内部管理接口整体关闭（一律 404）。与主后台那边配置的必须是同一个值；属于密钥，不打印、不写日志。
+    /// </summary>
+    internal string LocalAdminKey { get; private set; } = string.Empty;
+
     /// <summary>是否配置了本地引擎（配了模型目录）。配了不代表可用：模型加载失败时本地引擎仍不可用。</summary>
     public bool LocalConfigured => LocalModelDirectory.Length > 0;
 
@@ -231,6 +237,14 @@ internal sealed partial class FaceMatchSettings
         var localSection = section.GetSection("Local");
         settings.LocalThresholds = ReadLocalThresholds(localSection, settings.LocalThresholds, problems, "FaceMatch:Local:");
         settings.LocalThreads = ReadInt(section, "Local:Threads", 2, 1, 16, problems);
+        var adminKey = localSection["AdminKey"]?.Trim() ?? string.Empty;
+        if (adminKey.Length > 0 && !AdminKeyPattern().IsMatch(adminKey))
+        {
+            // 太短的密钥等于没有：能往名单库里加人的人，就能让店员收到针对任意顾客的提醒。
+            problems.Add("FaceMatch:Local:AdminKey must be 32-256 printable ASCII characters without spaces");
+            adminKey = string.Empty;
+        }
+
         var modelDirectory = localSection["ModelDirectory"]?.Trim() ?? string.Empty;
         var libraryDirectory = localSection["LibraryDirectory"]?.Trim() ?? string.Empty;
         if (modelDirectory.Length > 0)
@@ -288,6 +302,7 @@ internal sealed partial class FaceMatchSettings
             settings.MatcherEnabled = true;
             settings.SecretId = secretId;
             settings.SecretKey = secretKey;
+            settings.LocalAdminKey = adminKey;
         }
         else
         {
@@ -383,6 +398,9 @@ internal sealed partial class FaceMatchSettings
 
     [GeneratedRegex(@"^[\x21-\x7E]{8,128}\z", RegexOptions.CultureInvariant)]
     private static partial Regex SecretKeyPattern();
+
+    [GeneratedRegex(@"^[\x21-\x7E]{32,256}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AdminKeyPattern();
 }
 
 /// <summary>某门店生效的三个相似度阈值（0–100）。</summary>
