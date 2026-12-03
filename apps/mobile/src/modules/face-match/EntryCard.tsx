@@ -1,11 +1,13 @@
 // 名单条目卡片：事件类别、证据编号、生效门店、状态、批准进度、到期日、即将到期标记。
-// 条目里没有姓名与事件细节，也不展示照片（照片只在「命中复核」里并排查看）。
+// 条目里没有姓名与事件细节；卡片上不加载任何照片（不放缩略图、不预取），只在有照片且待批准 / 生效中时
+// 给一个「查看照片（N 张）」按钮，点了才由父组件挂载 EntryPhotosModal 逐张按需读取（每读一张服务端写审计）。
 import { StyleSheet, View } from "react-native";
 import { Button, Text } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import {
   ENTRY_STATUS_LABEL_KEYS,
+  canViewEntryPhotos,
   entryStatusTone,
   formatApprovalProgress,
   incidentCategoryLabelKey,
@@ -23,6 +25,7 @@ export function EntryCard({
   onApprove,
   onDispute,
   onWithdraw,
+  onViewPhotos,
 }: {
   entry: FaceUnwelcomeEntry;
   actions: EntryActionAccess;
@@ -30,12 +33,15 @@ export function EntryCard({
   onApprove: () => void;
   onDispute: () => void;
   onWithdraw: () => void;
+  /** 打开「查看照片」弹框（只在 canViewEntryPhotos 为真时显示按钮）。 */
+  onViewPhotos: () => void;
 }) {
   const { t } = useAppTranslation("faceMatch");
   const categoryKey = incidentCategoryLabelKey(entry.incidentCategory);
   const statusKey = ENTRY_STATUS_LABEL_KEYS[entry.status];
   const scope = summarizeStoreScope(entry.storeScope);
   const hasActions = actions.approve || actions.dispute || actions.withdraw;
+  const showPhotos = canViewEntryPhotos(entry);
   return (
     <FaceCard>
       <View style={styles.titleRow}>
@@ -76,6 +82,12 @@ export function EntryCard({
           {t("unwelcome.fields.disputeNoteLine", { note: entry.disputeNote })}
         </Text>
       ) : null}
+      {/* 批准人批准前最需要看照片：放在操作按钮行之前，用描边按钮（比「批准」的实心按钮弱一档）。 */}
+      {showPhotos ? (
+        <Button mode="outlined" compact icon="image-multiple-outline" style={styles.photos} onPress={onViewPhotos}>
+          {t("unwelcome.photos.view", { total: entry.photoCount })}
+        </Button>
+      ) : null}
       {hasActions ? (
         <View style={styles.actions}>
           {actions.approve ? (
@@ -110,5 +122,6 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 13, color: HB_COLORS.textPrimary },
   submitted: { fontSize: 12, color: HB_COLORS.textSecondary },
   dispute: { fontSize: 12, color: HB_COLORS.textSecondary },
+  photos: { alignSelf: "flex-start", marginTop: HB_SPACING.xxs },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: HB_SPACING.xxs, marginTop: HB_SPACING.xxs },
 });

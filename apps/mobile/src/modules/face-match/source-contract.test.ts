@@ -190,6 +190,32 @@ function stripComments(source: string): string {
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitReferenceImage\(/.test(detail), "命中参考照片读取须经清理器");
   assert.ok(detail.includes("canViewHitReference(hasPermission)") && detail.includes("resolveHitReferenceTaskId("), "参考照片只给 referenceView（Hits.View / Review / Notify）");
   assert.ok(/targetPhotoCount <= 0\) return null/.test(detail), "参考照片张数为 0 时不请求、不显示");
+
+  // 名单条目「查看照片」：只有弹框在用户点开后按需读取（经清理器、关闭即丢弃）；卡片 / 列表 / 钩子都不读照片、不渲染图片
+  for (const file of moduleFiles) {
+    const code = stripComments(read(file));
+    if (/fetchEntryPhoto/.test(code)) {
+      assert.ok(/EntryPhotosModal\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取条目照片（只有「查看照片」弹框在打开后按需读取）`);
+    }
+  }
+  {
+    const photos = stripComments(sourceOf("EntryPhotosModal.tsx"));
+    assert.ok(photos.includes("source={{ uri: state.uri }}"), "条目照片 Image 的来源只能是内存里的 data URI");
+    assert.equal(/uri:\s*["'`]https?:/.test(photos), false);
+    assert.ok(photos.includes("createReviewImageScrubber()") && photos.includes("scrubber.release()"), "条目照片读取要经 iOS 缓存清理器并在关闭时释放");
+    assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchEntryPhoto\(/.test(photos), "条目照片读取须经清理器");
+    assert.ok(photos.includes("AppState.addEventListener") && photos.includes('next !== "active"'), "离开前台（含 inactive）必须关闭弹框并丢弃照片");
+    assert.ok(photos.includes("session.dispose()"), "关闭即中止请求并清空照片");
+    assert.ok(photos.includes("session.load(0)") && !/session\.load\(1\)|for \(/.test(photos), "打开只拉第 1 张，其余切换时才拉（不预取）");
+    assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(photos), false, "条目照片不用 react-query 取图");
+    for (const name of ["EntryCard.tsx", "EntriesPanel.tsx"]) {
+      const code = stripComments(sourceOf(name));
+      assert.equal(/<Image\b|source=\{\{|faceMatchApi\.fetch/.test(code), false, `${name} 不直接读取或渲染照片（列表不自动加载）`);
+    }
+    assert.ok(stripComments(sourceOf("EntryCard.tsx")).includes("canViewEntryPhotos(entry)"), "只有待批准 / 生效中且有照片的条目显示入口");
+    assert.ok(/\{photoEntry \? <EntryPhotosModal/.test(stripComments(sourceOf("EntriesPanel.tsx"))), "点了才挂载弹框，关闭即卸载");
+    assert.equal(/fetchEntryPhoto/.test(hooks), false, "条目照片字节不得经过 react-query 钩子");
+  }
   // 没有复核权限：底部只给灰色只读提示，不给处置入口
   assert.ok(detail.includes("resolveHitDetailFooter(") && detail.includes('footer.kind === "readOnlyHint"'), "命中行底部按复核权限给入口或只读提示");
   // 不显示姓名、事件类别与细节（详情只取参考照片张数，收件人展示名在归一化时丢弃）
@@ -357,6 +383,7 @@ function stripComments(source: string): string {
     '[HttpPost("unwelcome/entries/{entryId}/approve")]',
     '[HttpPost("unwelcome/entries/{entryId}/withdraw")]',
     '[HttpPost("unwelcome/entries/{entryId}/dispute-note")]',
+    '[HttpGet("unwelcome/entries/{entryId}/photos/{index:int}")]',
     '[HttpGet("unwelcome/tasks")]',
     '[HttpPost("unwelcome/tasks/{taskId}/review")]',
     '[HttpGet("unwelcome/tasks/{taskId}/image")]',
@@ -386,6 +413,7 @@ function stripComments(source: string): string {
     "`${entryPath(entryId)}/approve`",
     "`${entryPath(entryId)}/withdraw`",
     "`${entryPath(entryId)}/dispute-note`",
+    "`${entryPath(entryId)}/photos/${index}`",
     "/unwelcome/tasks/${encodeURIComponent(taskId)}/review",
     "/unwelcome/tasks/${taskId}/image",
     "/unwelcome/tasks/${taskId}/reference/${index}",

@@ -146,6 +146,17 @@
       "dispute": "Dispute note",
       "withdraw": "Withdraw"
     },
+    "photos": {
+      "view": "View photos ({{total}})",
+      "title": "Entry reference photos",
+      "sensitiveNotice": "Sensitive biometric information. Every view is audited.",
+      "loading": "Loading photo",
+      "gone": "Photo has been cleared",
+      "failed": "Photo failed to load",
+      "prev": "Previous photo",
+      "next": "Next photo",
+      "close": "Close"
+    },
     "approve": {
       "title": "Approve this entry?",
       "content": "Once approved, the entry takes effect and cameras at the selected stores start matching against it.",
