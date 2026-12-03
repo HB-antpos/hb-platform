@@ -368,6 +368,8 @@ export const settingsEnglishCopy = {
   "bleScanner.replace": "Replace",
   "bleScanner.settingCodes": "Setup codes",
   "bleScanner.disconnect": "Disconnect",
+  "bleScanner.serialModeHint":
+    "This scanner is in use over classic Bluetooth (serial mode), so its low energy link is off. To switch back, tap Forget on the classic Bluetooth scanner card in Settings.",
   "bleScanner.reconnect": "Reconnect",
   "bleScanner.forget": "Forget",
   "bleScanner.field.device": "Device",
@@ -1120,6 +1122,8 @@ export const settingsChineseCopy = {
   "bleScanner.replace": "更换",
   "bleScanner.settingCodes": "屏幕设置码",
   "bleScanner.disconnect": "断开",
+  "bleScanner.serialModeHint":
+    "这把扫码枪正在用经典蓝牙串口模式，低功耗蓝牙连接已停用。要改回低功耗蓝牙，请到设置里的经典蓝牙扫码枪卡片点「忘记」。",
   "bleScanner.reconnect": "重新连接",
   "bleScanner.forget": "忘记",
   "bleScanner.field.device": "设备",

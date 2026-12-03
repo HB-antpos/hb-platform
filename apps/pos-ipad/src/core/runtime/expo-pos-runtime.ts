@@ -100,6 +100,7 @@ import { reloadWithBleScannerReleased } from "../peripherals/scanner/ble/ble-sca
 import type { BleScannerService } from "../peripherals/scanner/ble/ble-scanner-service";
 import { createBleScannerService } from "../peripherals/scanner/ble/create-ble-scanner-service";
 import { createSppScannerService } from "../peripherals/scanner/spp/create-spp-scanner-service";
+import { pauseBleWhileSerial } from "../peripherals/scanner/spp/pause-ble-while-serial";
 import {
   loadInputDevicesNativeModule,
   loadScanKeyStatsSource,
@@ -1555,6 +1556,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     // `applicationLog` 仅为 catch 路径保留可空状态；返回的 runtime 闭包固定使用已构造实例。
     const activeApplicationLog = applicationLog;
     // 运行时已就绪：读已保存的扫码枪并挂起连接（蓝牙失败只记日志，不影响收银）。
+    // 同一把双模扫码枪改用串口后，停掉它的 BLE 重连；要在 start 之前订阅，别漏掉首批状态。
+    const stopPausingBle = pauseBleWhileSerial(bleScanner, sppScanner);
     bleScanner?.start();
     sppScanner?.start();
     // 安卓平板：记输入设备 / USB 插拔与扫码按键的放行、丢弃次数，排查「付款后扫码枪失效须插拔」。
@@ -1679,6 +1682,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             () => appUpdates.dispose(),
             () => stopApkUpdateChecks?.(),
             // 关闭运行时（换店、重新注册等）时断开扫码枪会话、退订前台监听。
+            // 先退订协调器，释放过程里的状态变化不应再触发断开 / 重连。
+            () => stopPausingBle(),
             () => bleScanner?.dispose(),
             () => sppScanner?.dispose(),
             // 在日志器关闭前取走最后一段按键计数并拆掉插拔监听。
