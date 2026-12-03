@@ -15,6 +15,9 @@ interface HidBarcodeKeyBufferOptions {
 
 const DUPLICATE_SUPPRESS_MS = 100;
 const END_KEYS = new Set(["Enter", "NumpadEnter", "Tab"]);
+// expo-key-event 原生事件的 key 是数字键码（iOS 回车 "40"、安卓 "66"），按名字匹配不到；
+// 结束符还要按实际输出的字符判断，两端一致。
+const END_CHARACTERS = new Set(["\r", "\n", "\t"]);
 
 export function normalizeHidBarcode(rawValue: string) {
   return rawValue.replace(/[\r\n\t]/g, "").trim();
@@ -219,12 +222,14 @@ export function createHidBarcodeKeyBuffer({
       const key = event.key ?? "";
       const character = event.character ?? "";
 
-      if (END_KEYS.has(key)) {
+      if (END_KEYS.has(key) || END_CHARACTERS.has(character)) {
         flush();
         return;
       }
 
-      if (isHidNativeTextInputFallbackEvent(event)) {
+      // 只有调用方允许回退（安卓）才把「数字键码且无字符」当成要改用隐藏输入框的信号；
+      // 不允许时（iOS）这类键是 Shift、键盘布局切换（430）等功能键，按不可打印键忽略，不能清空已收到的前半段。
+      if (onFallbackToTextInput && isHidNativeTextInputFallbackEvent(event)) {
         clearIdleTimer();
         buffer = "";
         onFallbackToTextInput?.();

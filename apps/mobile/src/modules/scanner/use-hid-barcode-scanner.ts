@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import type { NativeSyntheticEvent, TextInputSelectionChangeEventData, TextInputSubmitEditingEventData, TextInput } from "react-native";
 import { getItemAsync, setItemAsync } from "expo-secure-store";
 import {
@@ -21,6 +21,13 @@ import { acquireBleScanLease, noteScanSource } from "./ble/ble-scan-hub";
 
 interface UseHidBarcodeScannerOptions {
   enabled?: boolean;
+  /**
+   * 暂停交付但保持原生按键监听，给页面短暂忙碌（如查询请求在途）用；隐藏输入框模式下与停用相同。
+   * 停用会拆掉原生监听视图，期间按下的键全部丢失，连扫时下一枪只剩后半段（残码会被当成新条码去查）。
+   * 暂停期间按键照常收集：扫完时仍在暂停就整码丢弃，已恢复就交付完整条码。
+   */
+  paused?: boolean;
+  /** 隐藏输入框模式的停顿超时；逐键接收（原生模式、iOS）时至少为 BLE_KEY_IDLE_MS。 */
   idleMs?: number;
   minLength?: number;
   /**
@@ -33,6 +40,12 @@ interface UseHidBarcodeScannerOptions {
 
 const STORAGE_KEY = "hid_scanner_force_text_input";
 const DUPLICATE_TEXT_INPUT_SUPPRESS_MS = 100;
+/**
+ * 蓝牙 HID 扫码枪逐键发送且间隔不稳定（iPad 真机实测中位 33ms、单次扫码内最大 113ms）。
+ * 停顿超时太短会把一个条码切成几段：前一段立刻触发查询并停掉监听，后面的字符丢失，结果就被截断。
+ * 带回车 / Tab 后缀的枪会立即提交，这个超时只兜底没有后缀的枪。
+ */
+const BLE_KEY_IDLE_MS = 300;
 
 let nativeModuleRef: any = null;
 
@@ -50,6 +63,10 @@ function getNativeModule() {
 }
 
 async function loadPersistedMode(): Promise<boolean | null> {
+  // iOS 从不自动回退隐藏输入框；旧版本被功能键误判后存下的 true 不再采信，否则已中招的 iPad 修好后仍停在回退模式。
+  if (Platform.OS === "ios") {
+    return null;
+  }
   const currentMode = getHidScannerForceTextInput();
   if (currentMode !== null) {
     return currentMode;
@@ -85,6 +102,7 @@ export function getHidScannerAvailability() {
 
 export function useHidBarcodeScanner({
   enabled = true,
+  paused = false,
   idleMs = 50,
   minLength = 3,
   textInputOnly = false,
@@ -94,12 +112,14 @@ export function useHidBarcodeScanner({
   onScanRef.current = onScan;
   const minLengthRef = useRef(minLength);
   minLengthRef.current = minLength;
+  // accepting 决定是否交付扫码结果；enabled 只额外决定原生按键监听是否保持（暂停时保持）。
+  const accepting = enabled && !paused;
 
   const textInputRef = useRef<TextInput>(null);
   const focusTargetRef = useRef<() => void>(() => {});
   const focusControllerRef = useRef<HiddenInputFocusController | null>(null);
-  const enabledGateRef = useRef(createHidScannerEnabledGate(enabled));
-  enabledGateRef.current.setEnabled(enabled);
+  const enabledGateRef = useRef(createHidScannerEnabledGate(accepting));
+  enabledGateRef.current.setEnabled(accepting);
 
   const [forceTextInput, setForceTextInput] = useState<boolean>(() => getHidScannerForceTextInput() === true);
   const lastSubmittedRef = useRef("");
@@ -114,7 +134,7 @@ export function useHidBarcodeScanner({
   }, []);
 
   const nativeKeyBuffer = useMemo(() => createHidBarcodeKeyBuffer({
-    idleMs,
+    idleMs: Math.max(idleMs, BLE_KEY_IDLE_MS),
     minLength,
     onBarcode: (barcode) => {
       // 跨来源去重：同码 300ms 内 BLE 已经来过（同一把枪两种模式都开着）就跳过。
@@ -122,12 +142,13 @@ export function useHidBarcodeScanner({
         onScanRef.current?.(barcode);
       }
     },
-    onFallbackToTextInput: switchToTextInputMode,
+    // iOS 原生按键里可打印键总带字符，无字符的只会是功能键：不回退隐藏输入框（见 loadPersistedMode）。
+    onFallbackToTextInput: Platform.OS === "android" ? switchToTextInputMode : undefined,
   }), [idleMs, minLength, switchToTextInputMode]);
 
   // 隐藏输入框只在扫码场景抢焦点，避免覆盖用户正在编辑的可见输入框。
   focusTargetRef.current = () => {
-    if (enabled) {
+    if (accepting) {
       textInputRef.current?.focus();
     }
   };
@@ -166,8 +187,9 @@ export function useHidBarcodeScanner({
   submitBarcodeRef.current = submitBarcode;
 
   // 隐藏 TextInput 是非受控的：JS 不回写 value，清空走 ref.clear()，提交以原生回传文本为准并按已消费前缀取差量。
+  // iOS 的隐藏输入框同样是蓝牙键盘逐字符写入；安卓斑马 DataWedge 整段写入，保持原超时免得变慢。
   const textInputCapture = useMemo(() => createHidTextInputCapture({
-    idleMs,
+    idleMs: Platform.OS === "ios" ? Math.max(idleMs, BLE_KEY_IDLE_MS) : idleMs,
     onText: (pendingText) => submitBarcodeRef.current(pendingText),
     clearNative: () => textInputRef.current?.clear(),
     captureSubmission: () => enabledGateRef.current.captureSubmission(),
@@ -229,7 +251,7 @@ export function useHidBarcodeScanner({
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!accepting) {
       return;
     }
 
@@ -247,26 +269,34 @@ export function useHidBarcodeScanner({
       clearInterval(interval);
       subscription.remove();
     };
-  }, [enabled, focusHiddenInput]);
+  }, [accepting, focusHiddenInput]);
 
   useEffect(() => {
-    if ((forceTextInput || textInputOnly) && enabled) {
+    if ((forceTextInput || textInputOnly) && accepting) {
       setTimeout(() => focusHiddenInput(), 50);
     }
-  }, [forceTextInput, textInputOnly, enabled, focusHiddenInput]);
+  }, [forceTextInput, textInputOnly, accepting, focusHiddenInput]);
+
+  useEffect(() => {
+    if (accepting) {
+      return;
+    }
+
+    // 停用 / 暂停时丢弃输入框里的半段 / 残留并尽力清空，重新启用后按差量取新码。
+    textInputCapture.discard();
+    lastSubmittedRef.current = "";
+    lastSubmittedTimeRef.current = 0;
+    textInputRef.current?.blur();
+  }, [accepting, textInputCapture]);
 
   useEffect(() => {
     if (enabled) {
       return;
     }
 
-    // 停用时丢弃输入框里的半段 / 残留并尽力清空，重新启用后按差量取新码。
-    textInputCapture.discard();
-    lastSubmittedRef.current = "";
-    lastSubmittedTimeRef.current = 0;
-    textInputRef.current?.blur();
+    // 原生按键缓冲只在真正停用（拆掉监听）时清空：暂停期间要留住下一枪已收到的前半段。
     nativeKeyBuffer.dispose();
-  }, [enabled, nativeKeyBuffer, textInputCapture]);
+  }, [enabled, nativeKeyBuffer]);
 
   useEffect(() => {
     return () => {
@@ -283,7 +313,7 @@ export function useHidBarcodeScanner({
   // BLE 扫码枪：启用中的 hook 持有一份租约，BLE 码只投给最后一个启用的 hook（见 ble-scan-hub）。
   // 与键盘模式无关：textInputOnly（弹层内）同样接收 BLE 码，因为 BLE 不受原生 Modal 窗口限制。
   useEffect(() => {
-    if (!enabled) {
+    if (!accepting) {
       return;
     }
     const lease = acquireBleScanLease((value) => {
@@ -298,7 +328,7 @@ export function useHidBarcodeScanner({
       return true;
     });
     return () => lease.release();
-  }, [enabled]);
+  }, [accepting]);
 
   useEffect(() => {
     const mod = getNativeModule();
@@ -311,6 +341,7 @@ export function useHidBarcodeScanner({
         return;
       }
 
+      // 暂停期间也收集：交付与否在扫完时由 enabledGate 判定（整码交付或整码丢弃）。
       nativeKeyBuffer.handleKeyPress(event);
     };
 
@@ -343,7 +374,7 @@ export function useHidBarcodeScanner({
       onSubmitEditing: handleTextInputSubmit,
       autoCapitalize: "none" as const,
       autoCorrect: false,
-      editable: enabled,
+      editable: accepting,
       blurOnSubmit: false,
       showSoftInputOnFocus: false,
       caretHidden: true,
