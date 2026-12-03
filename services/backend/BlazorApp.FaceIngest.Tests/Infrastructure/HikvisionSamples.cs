@@ -93,6 +93,24 @@ internal static class HikvisionSamples
         """;
 
     /// <summary>一张最小的「JPEG」：SOI + APP0 + SOF0（给出宽高）+ SOS + 若干字节 + EOI，用于宽高读取与原样存图断言。</summary>
+    /// <summary><see cref="OfficialFaceCaptureJson"/> 里 faceScore 的原值。</summary>
+    public const string OfficialFaceScoreJson = "35";
+
+    /// <summary>
+    /// 官方样例报文，但把摄像机人脸评分换成 <paramref name="faceScoreJson"/>（JSON 值，如 "20"）；
+    /// 传 null 则整行去掉，模拟摄像机不给评分。
+    /// </summary>
+    public static string FaceCaptureJsonWithScore(string? faceScoreJson)
+    {
+        const string line = "\"faceScore\": " + OfficialFaceScoreJson + ",";
+        if (!OfficialFaceCaptureJson.Contains(line, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("样例报文里找不到 faceScore 行，测试辅助需要同步修改。");
+        }
+
+        return OfficialFaceCaptureJson.Replace(line, faceScoreJson is null ? string.Empty : "\"faceScore\": " + faceScoreJson + ",", StringComparison.Ordinal);
+    }
+
     public static byte[] FakeJpeg(int width, int height, byte seed)
     {
         using var stream = new MemoryStream();

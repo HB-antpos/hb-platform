@@ -81,6 +81,8 @@ services:
       # 质量闸门：人脸图最小边长（像素）与最小体积（字节），不达标不调用腾讯云、计低质量。
       - FaceMatch__Quality__MinEdgePixels=${FACE_MATCH_MIN_EDGE_PIXELS:-80}
       - FaceMatch__Quality__MinBytes=${FACE_MATCH_MIN_FACE_BYTES:-4096}
+      # 质量闸门：摄像机人脸评分下限（海康 faceScore，0–100）。0 = 不启用；摄像机没给评分的抓拍不受它影响。
+      - FaceMatch__Quality__MinCameraScore=${FACE_MATCH_MIN_CAMERA_SCORE:-0}
     volumes:
       - ${FACE_INGEST_STORAGE_HOST_PATH:?required}:/app/App_Data/FaceIngest
       - ${FACE_INGEST_CONFIG_HOST_PATH:?required}:/app/config:ro

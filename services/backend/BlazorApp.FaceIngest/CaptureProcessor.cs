@@ -586,7 +586,13 @@ internal sealed partial class CaptureProcessor
     private static List<MatchFace> BuildMatchFaces(ParsedPush parsed)
         => [.. parsed.Images
             .Where(static image => image.Kind == CaptureImageKind.Face)
-            .Select(static image => new MatchFace(image.PartIndex, image.Data, image.Width, image.Height))];
+            .Select(image => new MatchFace(image.PartIndex, image.Data, image.Width, image.Height, CameraScoreOf(parsed, image)))];
+
+    /// <summary>这张人脸图对应的摄像机评分：按图片的人脸序号到事件体 faces[] 里取（与图片行入库用的是同一种对应方式）；对不上为 null。</summary>
+    private static decimal? CameraScoreOf(ParsedPush parsed, ParsedImage image)
+        => image.FaceIndex is int faceIndex && faceIndex >= 0 && faceIndex < parsed.Faces.Count
+            ? parsed.Faces[faceIndex].FaceScore
+            : null;
 
     /// <summary>
     /// 事件行拼装。ReceivedAtUtc 取元数据里的接收时间——Match 下与名单命中任务 FaceMatchTask.CapturedAtUtc 是同一个值，

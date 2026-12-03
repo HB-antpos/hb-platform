@@ -537,6 +537,55 @@ public sealed class FaceMatchProcessingTests
         Assert.Equal(1, harness.Store.Total().LowQuality);
     }
 
+    [Theory]
+    [InlineData("20")]
+    [InlineData("34.9")]
+    public async Task 质量闸门_摄像机评分低于门槛_计低质量_不调用腾讯云(string faceScoreJson)
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "35");
+        await harness.PostAsync(Capture(Face(2), 1, faceScoreJson));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1), (total.Capture, total.LowQuality));
+        AssertStoredLikeCapture(harness);
+    }
+
+    [Theory]
+    [InlineData("35")]
+    [InlineData("80")]
+    // 关键逻辑：摄像机没给评分时不拦，否则不带评分的机型会被整台挡掉。
+    [InlineData(null)]
+    public async Task 质量闸门_摄像机评分达标或缺失_照常比对(string? faceScoreJson)
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "35");
+        await harness.PostAsync(Capture(Face(2), 1, faceScoreJson));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Equal(0, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分门槛默认不启用_低分也照常比对()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true)]);
+        await harness.PostAsync(Capture(Face(2), 1, "5"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Equal(0, harness.Store.Total().LowQuality);
+    }
+
     [Fact]
     public async Task 腾讯云判定无人脸_计低质量_不重试_也不建访客()
     {

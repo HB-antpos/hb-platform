@@ -17,8 +17,11 @@ internal static class FaceGroups
         => string.Create(CultureInfo.InvariantCulture, $"v{storeCode}_{businessDate:yyyyMMdd}");
 }
 
-/// <summary>一张待匹配的人脸小图（来自解析器的 Face 类图片）。</summary>
-internal sealed record MatchFace(int PartIndex, ReadOnlyMemory<byte> Data, int? Width, int? Height);
+/// <summary>
+/// 一张待匹配的人脸小图（来自解析器的 Face 类图片）。
+/// <paramref name="CameraScore"/> 是摄像机随抓拍给出的人脸评分（海康 faceScore，0–100）；摄像机没给时为 null。
+/// </summary>
+internal sealed record MatchFace(int PartIndex, ReadOnlyMemory<byte> Data, int? Width, int? Height, decimal? CameraScore = null);
 
 /// <summary>一条待匹配的抓拍。</summary>
 internal sealed record MatchCapture(
@@ -815,11 +818,19 @@ internal sealed class FaceMatchPipeline
 
     // ---------------------------------------------------------------- 小工具
 
-    /// <summary>质量闸门（本地免费）：最小边长与最小体积，用解析器已有的宽高，不引图像库。宽高未知按不达标处理。</summary>
+    /// <summary>
+    /// 质量闸门（本地免费）：最小边长与最小体积，用解析器已有的宽高，不引图像库。宽高未知按不达标处理。
+    /// 另可按摄像机人脸评分把关（<see cref="FaceMatchSettings.MinCameraFaceScore"/>，0 = 不启用）：
+    /// 评分低于门槛的图多半模糊、侧脸或遮挡，送去比对也只会被判低质量，白白消耗一次调用。
+    /// 关键逻辑：摄像机没给评分（null）时不拦——没有依据判断质量，宁可照常比对，也不把整台摄像机的抓拍全部挡掉。
+    /// </summary>
     private bool PassesQualityGate(MatchFace face)
         => face.Width is int width && face.Height is int height
             && Math.Min(width, height) >= _settings.MinFaceEdgePixels
-            && face.Data.Length >= _settings.MinFaceBytes;
+            && face.Data.Length >= _settings.MinFaceBytes
+            && (_settings.MinCameraFaceScore <= 0
+                || face.CameraScore is not decimal cameraScore
+                || cameraScore >= _settings.MinCameraFaceScore);
 
     private bool IsStaffSuppressed(MatchCapture capture)
     {

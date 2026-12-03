@@ -18,9 +18,15 @@ internal static class MatchSamples
     public static byte[] Face(byte identity, int width = 120, int height = 160) => HikvisionSamples.FakeJpeg(width, height, identity);
 
     /// <summary>一条带一张人脸的抓拍；背景图 seed 不同则请求体不同（模拟同一个人相邻两次抓拍）。</summary>
-    public static byte[] Capture(byte[] face, byte backgroundSeed = 1)
+    public static byte[] Capture(byte[] face, byte backgroundSeed = 1) => Capture(face, backgroundSeed, HikvisionSamples.OfficialFaceScoreJson);
+
+    /// <summary>
+    /// 同上，但可指定报文里的摄像机人脸评分：<paramref name="faceScoreJson"/> 是 faceScore 的 JSON 值（如 "20"），
+    /// 传 null 表示报文里不带 faceScore（摄像机没给评分）。
+    /// </summary>
+    public static byte[] Capture(byte[] face, byte backgroundSeed, string? faceScoreJson)
     {
-        var json = Encoding.UTF8.GetBytes(HikvisionSamples.OfficialFaceCaptureJson);
+        var json = Encoding.UTF8.GetBytes(HikvisionSamples.FaceCaptureJsonWithScore(faceScoreJson));
         return HikvisionSamples.BuildMultipart(
             "boundary",
             "\r\n",

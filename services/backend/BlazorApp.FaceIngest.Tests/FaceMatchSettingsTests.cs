@@ -179,6 +179,21 @@ public sealed class FaceMatchSettingsTests
         Assert.DoesNotContain(MatchSamples.FakeSecretId, json, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void 摄像机评分门槛_默认不启用_可配置()
+    {
+        Assert.Equal(0, Create(data => Valid(data)).MinCameraFaceScore);
+
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Quality:MinCameraScore"] = "35";
+        });
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.Equal(35, settings.MinCameraFaceScore);
+    }
+
     [Theory]
     [InlineData("StaffThreshold", "0")]
     [InlineData("StaffThreshold", "101")]
@@ -187,6 +202,8 @@ public sealed class FaceMatchSettingsTests
     [InlineData("StaffSuppressSeconds", "-1")]
     [InlineData("Retry:MaxAttempts", "0")]
     [InlineData("Quality:MinEdgePixels", "10")]
+    [InlineData("Quality:MinCameraScore", "-1")]
+    [InlineData("Quality:MinCameraScore", "101")]
     public void 非法的数值配置整体关闭(string key, string value)
     {
         var settings = Create(data =>
