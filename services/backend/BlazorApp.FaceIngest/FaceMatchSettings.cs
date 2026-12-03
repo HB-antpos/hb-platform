@@ -27,7 +27,17 @@ internal sealed partial class FaceMatchSettings
     public const double DefaultVisitorThreshold = 85;
     public const double DefaultUnwelcomeThreshold = 95;
 
+    // 本地引擎的出厂阈值。刻度是「余弦相似度 × 100」，与腾讯云的分数不可比，所以单独一套。
+    // 依据 docs/plans/2026-12-03-face-match-phase0-eval-results.md（YuNet + AuraFace，1013 店两万张抓拍）：
+    // 名单 15 次真命中最低 47、不同人最高 37 → 名单取 45；去重取 48 时与腾讯云的判定最接近。
+    // 员工阈值还没有用真实员工数据标定，先与名单同值（同样是「拿登记照比对」），启用员工排除前须复核。
+    // 注意：这里名单阈值低于去重阈值，腾讯云那套「名单阈值必须最高」的规则对本地引擎不成立。
+    public const double DefaultLocalStaffThreshold = 45;
+    public const double DefaultLocalVisitorThreshold = 48;
+    public const double DefaultLocalUnwelcomeThreshold = 45;
+
     private readonly Dictionary<string, StoreThresholds> _storeThresholds;
+    private readonly Dictionary<string, StoreThresholds> _storeLocalThresholds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, FaceEngineKind> _storeEngines = new(StringComparer.OrdinalIgnoreCase);
 
     private FaceMatchSettings()
@@ -107,15 +117,47 @@ internal sealed partial class FaceMatchSettings
     /// <summary>全局比对引擎（<c>FaceMatch:Engine</c>：tencent / local，默认 tencent）。</summary>
     public FaceEngineKind Engine { get; private set; } = FaceEngineKind.Tencent;
 
+    /// <summary>配置里是否有任何地方（全局或某个门店）选了本地引擎。</summary>
+    public bool UsesLocalEngine => Engine == FaceEngineKind.Local || _storeEngines.ContainsValue(FaceEngineKind.Local);
+
     /// <summary>取某门店用哪个引擎：先看 <c>FaceMatch:Stores:{storeCode}:Engine</c>，没有则用全局值。</summary>
     public FaceEngineKind EngineFor(string storeCode)
         => _storeEngines.TryGetValue(storeCode, out var engine) ? engine : Engine;
 
-    /// <summary>取某门店的阈值：先看 <c>FaceMatch:Stores:{storeCode}:*</c> 覆盖，没有则用全局值。</summary>
-    public StoreThresholds ThresholdsFor(string storeCode)
-        => _storeThresholds.TryGetValue(storeCode, out var overrides)
+    /// <summary>本地引擎的全局阈值（<c>FaceMatch:Local:StaffThreshold / VisitorThreshold / UnwelcomeThreshold</c>）。</summary>
+    public StoreThresholds LocalThresholds { get; private set; }
+        = new(DefaultLocalStaffThreshold, DefaultLocalVisitorThreshold, DefaultLocalUnwelcomeThreshold);
+
+    /// <summary>
+    /// 本地引擎的模型目录（<c>FaceMatch:Local:ModelDirectory</c>，绝对路径）。空 = 没配本地引擎，不加载模型。
+    /// 目录里要有 yunet_dynamic.onnx 与 auraface.onnx（准备方法见 scripts/ops/face-eval/README.md）。
+    /// </summary>
+    public string LocalModelDirectory { get; private set; } = string.Empty;
+
+    /// <summary>本地人脸特征库目录（<c>FaceMatch:Local:LibraryDirectory</c>，绝对路径，必须在加密硬盘上）。</summary>
+    public string LocalLibraryDirectory { get; private set; } = string.Empty;
+
+    /// <summary>本地引擎推理用的线程数（<c>FaceMatch:Local:Threads</c>）。</summary>
+    public int LocalThreads { get; private set; } = 2;
+
+    /// <summary>是否配置了本地引擎（配了模型目录）。配了不代表可用：模型加载失败时本地引擎仍不可用。</summary>
+    public bool LocalConfigured => LocalModelDirectory.Length > 0;
+
+    /// <summary>
+    /// 取某门店在某个引擎下的阈值。两个引擎的分数刻度不同，阈值各有一套，绝不能混用：
+    /// 腾讯云看 <c>FaceMatch:Stores:{storeCode}:*</c>，本地引擎看 <c>FaceMatch:Stores:{storeCode}:Local:*</c>，没有覆盖则用各自的全局值。
+    /// </summary>
+    public StoreThresholds ThresholdsFor(string storeCode, FaceEngineKind engine)
+    {
+        if (engine == FaceEngineKind.Local)
+        {
+            return _storeLocalThresholds.TryGetValue(storeCode, out var localOverrides) ? localOverrides : LocalThresholds;
+        }
+
+        return _storeThresholds.TryGetValue(storeCode, out var overrides)
             ? overrides
             : new StoreThresholds(StaffThreshold, VisitorThreshold, UnwelcomeThreshold);
+    }
 
     /// <summary>
     /// 从配置读取并校验。任何问题都只关闭匹配，原因汇总进 <see cref="DisabledReason"/>（只含键名）。
@@ -185,6 +227,35 @@ internal sealed partial class FaceMatchSettings
 
         settings.Engine = ReadEngine(section, "Engine", FaceEngineKind.Tencent, problems, "FaceMatch:");
 
+        // 本地引擎：阈值、模型目录、特征库目录。
+        var localSection = section.GetSection("Local");
+        settings.LocalThresholds = ReadLocalThresholds(localSection, settings.LocalThresholds, problems, "FaceMatch:Local:");
+        settings.LocalThreads = ReadInt(section, "Local:Threads", 2, 1, 16, problems);
+        var modelDirectory = localSection["ModelDirectory"]?.Trim() ?? string.Empty;
+        var libraryDirectory = localSection["LibraryDirectory"]?.Trim() ?? string.Empty;
+        if (modelDirectory.Length > 0)
+        {
+            // 关键逻辑：两个目录都要求绝对路径，不依赖进程当前目录；配了模型目录就必须同时配特征库目录，
+            // 不给默认位置——特征是生物识别信息，落在哪块盘上必须是部署时明确决定的。
+            if (!Path.IsPathFullyQualified(modelDirectory))
+            {
+                problems.Add("FaceMatch:Local:ModelDirectory must be an absolute path");
+            }
+            else if (libraryDirectory.Length == 0)
+            {
+                problems.Add("FaceMatch:Local:LibraryDirectory is required when FaceMatch:Local:ModelDirectory is set");
+            }
+            else if (!Path.IsPathFullyQualified(libraryDirectory))
+            {
+                problems.Add("FaceMatch:Local:LibraryDirectory must be an absolute path");
+            }
+            else
+            {
+                settings.LocalModelDirectory = modelDirectory;
+                settings.LocalLibraryDirectory = libraryDirectory;
+            }
+        }
+
         // 按门店覆盖阈值与引擎：FaceMatch:Stores:{storeCode}:StaffThreshold / VisitorThreshold / UnwelcomeThreshold / Engine。
         foreach (var storeSection in section.GetSection("Stores").GetChildren())
         {
@@ -203,6 +274,12 @@ internal sealed partial class FaceMatchSettings
             if (!string.IsNullOrWhiteSpace(storeSection["Engine"]))
             {
                 settings._storeEngines[storeKey] = ReadEngine(storeSection, "Engine", settings.Engine, problems, "FaceMatch:Stores:*:");
+            }
+
+            var storeLocalSection = storeSection.GetSection("Local");
+            if (storeLocalSection.Exists())
+            {
+                settings._storeLocalThresholds[storeKey] = ReadLocalThresholds(storeLocalSection, settings.LocalThresholds, problems, "FaceMatch:Stores:*:Local:");
             }
         }
 
@@ -230,6 +307,13 @@ internal sealed partial class FaceMatchSettings
             problems.Add(label + " unwelcome threshold must not be lower than the staff or visitor threshold");
         }
     }
+
+    /// <summary>读一套本地引擎阈值；没写的项沿用 <paramref name="defaults"/>。不做「名单必须最高」的检查（见出厂阈值的说明）。</summary>
+    private static StoreThresholds ReadLocalThresholds(IConfiguration section, StoreThresholds defaults, List<string> problems, string labelPrefix)
+        => new(
+            ReadDouble(section, "StaffThreshold", defaults.Staff, problems, labelPrefix),
+            ReadDouble(section, "VisitorThreshold", defaults.Visitor, problems, labelPrefix),
+            ReadDouble(section, "UnwelcomeThreshold", defaults.Unwelcome, problems, labelPrefix));
 
     private static double ReadDouble(IConfiguration section, string key, double defaultValue, List<string> problems, string labelPrefix = "FaceMatch:")
     {

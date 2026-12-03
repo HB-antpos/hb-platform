@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using BlazorApp.FaceIngest.LocalEngine;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -157,7 +158,8 @@ internal sealed class MatchHarness : IDisposable
 
                 if (localEngine)
                 {
-                    services.AddSingleton(new LocalFaceEngineSet(h.LocalEngine, h.LocalEngine));
+                    services.RemoveAll<LocalFaceEngineHost>();
+                    services.AddSingleton(new LocalFaceEngineHost(new LocalFaceEngineSet(h.LocalEngine, h.LocalEngine)));
                 }
 
                 // 不管用不用真实客户端，腾讯云命名客户端的出口一律换成假处理器：测试绝不会连外网。

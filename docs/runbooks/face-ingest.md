@@ -1471,6 +1471,20 @@ Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`�
 
 任一取值非法（阈值不在 0–100、格式错误等）→ 匹配整体关闭，原因（只含键名）记在启动日志；**不会让容器起不来**，接收落盘不受影响。
 
+**本地引擎的配置**（`FaceMatch:Local:*`，方案见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`；compose 尚未映射成 `.env` 变量，部署配套做完前只能用 `FaceMatch__Local__...` 形式的环境变量或挂载配置）：
+
+| 配置键 | 默认 | 说明 |
+| --- | --- | --- |
+| `FaceMatch:Local:ModelDirectory` | 空 | 模型目录（绝对路径），里面要有 `yunet_dynamic.onnx` 与 `auraface.onnx`（准备方法见 `scripts/ops/face-eval/README.md`）。**空 = 不加载本地引擎**。模型常驻内存约 400MB，容器内存上限（现为 256MB）须先调大 |
+| `FaceMatch:Local:LibraryDirectory` | 空 | 人脸特征库目录（绝对路径）。配了模型目录就必须配它，不给默认位置。**特征是生物识别信息，目录必须在加密硬盘上**；要挂成持久卷，否则容器重建后当天访客全部重新计数 |
+| `FaceMatch:Local:Threads` | `2` | 推理线程数（1–16） |
+| `FaceMatch:Local:StaffThreshold` / `VisitorThreshold` / `UnwelcomeThreshold` | `45` / `48` / `45` | 本地引擎的三个阈值，刻度是「余弦相似度 × 100」，**与腾讯云的分数不可比**，所以单独一套；依据 `docs/plans/2026-12-03-face-match-phase0-eval-results.md`。员工阈值尚未用真实员工数据标定。这里名单阈值低于去重阈值是正常的，不触发「名单阈值必须最高」的检查。按门店覆盖：`FaceMatch:Stores:<门店编码>:Local:*` |
+
+- 启动日志：可用时有一行 `Local face engine ready`；配置里有门店选了本地引擎而它不可用时有一行 Error（`Local face engine is selected by configuration but is NOT available status=...`），`status` 取值 `not-configured` / `model-files-missing` / `load-failed`。模型文件缺失或加载失败只是本地引擎不可用，**不会让容器起不来**，也不影响用腾讯云的门店。
+- 特征库文件：每个人员库一个 `<库编号>.faces`。当日访客库到门店本地次日 02:00 自动删除（后台每分钟清一次；即使没清，到期后也查不到）。换了模型文件后旧库自动作废删除。
+- **名单库 / 员工库还没有同步到本机的途径**（后续步骤才做）。在那之前，开了名单或员工排除的门店切到本地引擎后，每条抓拍都会计入失败并告警（`code=Local.GroupNotFound`），不会被当成「没命中」悄悄放过——所以目前本地引擎只适合只开了去重的门店。
+- 目前本地引擎仍要求腾讯云的地域与密钥配置有效（总开关沿用现状）；两个引擎的熔断各记各的，腾讯云欠费不会连带停掉用本地引擎的门店。
+
 ### 17.4 有效模式与功能前提（合规记录缺口只记 Warning，不再降级）
 
 | 情形 | 有效模式 |

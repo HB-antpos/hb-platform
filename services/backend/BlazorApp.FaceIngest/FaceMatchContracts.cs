@@ -19,8 +19,11 @@ internal interface IFaceMatcher
 /// </summary>
 internal interface IVisitorRegistry
 {
-    /// <summary>创建当日访客库；库已存在视为成功（幂等）。</summary>
-    Task CreateGroupAsync(string groupId, CancellationToken cancellationToken);
+    /// <summary>
+    /// 创建当日访客库；库已存在视为成功（幂等）。<paramref name="deleteAfterUtc"/> 是这个库的到期时间（门店本地次日 02:00）：
+    /// 本地引擎据此自己到点删库；腾讯云那边的库由主 API 的清理任务删，实现可以不用这个参数。
+    /// </summary>
+    Task CreateGroupAsync(string groupId, DateTime deleteAfterUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// 在当日访客库建一个访客。<paramref name="personId"/> 由调用方按抓拍编号确定性生成：

@@ -177,7 +177,7 @@ public sealed class TencentFaceClientTests
         http.EnqueueError("InvalidParameterValue.GroupIdAlreadyExist");
         http.EnqueueError("InvalidParameterValue.PersonIdAlreadyExist");
 
-        await client.CreateGroupAsync("vS1001_20261012", CancellationToken.None);
+        await client.CreateGroupAsync("vS1001_20261012", DateTime.UnixEpoch, CancellationToken.None);
         await client.CreatePersonAsync("vS1001_20261012", "vp0123456789abcdef", Image, CancellationToken.None);
 
         var requests = http.Requests.ToArray();
@@ -203,7 +203,7 @@ public sealed class TencentFaceClientTests
     {
         var (client, http) = CreateClient();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateGroupAsync(groupId, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.CreateGroupAsync(groupId, DateTime.UnixEpoch, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => client.CreatePersonAsync(groupId, "vp1", Image, CancellationToken.None));
 
         Assert.Equal(0, http.RequestCount);

@@ -1,4 +1,5 @@
 using BlazorApp.FaceIngest;
+using BlazorApp.FaceIngest.LocalEngine;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 // 人脸抓拍接收服务：校验摄像机 token → 请求体逐字节原样落盘 + 元数据 → 立刻 200（P0，接收端点不做任何网络调用）。
@@ -119,6 +120,10 @@ builder.Services.AddSingleton<IFaceMatchStore>(services => new SqlFaceMatchStore
     ?? throw new InvalidOperationException("FaceIngest:Database:ConnectionString is not configured.")));
 builder.Services.AddSingleton<FaceStoreProfileSource>();
 builder.Services.AddSingleton<StoreModePolicy>();
+// 本地引擎（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：只有配了 FaceMatch:Local:ModelDirectory 才加载模型；
+// 没配或加载失败时不可用，选了本地引擎的门店不做比对并计失败，绝不改用腾讯云。
+builder.Services.AddSingleton<LocalFaceEngineHost>();
+builder.Services.AddHostedService<LocalFaceLibraryCleanupService>();
 builder.Services.AddSingleton<FaceMatchPipeline>();
 builder.Services.AddHostedService<FaceStoreProfileRefreshService>();
 
@@ -156,6 +161,20 @@ else if (matchStartup.CredentialsConfigured)
 else
 {
     app.Logger.LogInformation("Face match not configured matcherEnabled=false (no FaceMatch:Tencent credentials); store modes are not enforced");
+}
+
+// 中文注释：本地引擎在启动时就加载（模型两百多兆，加载要几秒），不拖到第一条抓拍；状态记一行。
+// 配置里有门店（或全局）选了本地引擎、而本地引擎不可用时必须醒目：这些门店此刻完全不比对。
+var localEngineHost = app.Services.GetRequiredService<LocalFaceEngineHost>();
+if (localEngineHost.EngineSet is not null)
+{
+    app.Logger.LogInformation("Local face engine ready threads={Threads}", matchStartup.LocalThreads);
+}
+else if (matchStartup.UsesLocalEngine)
+{
+    app.Logger.LogError(
+        "Local face engine is selected by configuration but is NOT available status={Status}; stores on the local engine are not matched (they never fall back to Tencent Cloud)",
+        localEngineHost.Status);
 }
 
 app.MapFaceIngestEndpoints();

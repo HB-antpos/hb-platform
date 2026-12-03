@@ -33,7 +33,7 @@ internal sealed partial class TencentFaceClient : IFaceMatcher, IVisitorRegistry
     /// 腾讯云 CreatePerson 不支持按库限定权限（设计第 9 节第 10 点），所以客户端自己守住：
     /// 只允许操作当日访客库 <c>v{店}_{yyyyMMdd}</c>，员工库 / 名单库的写入绝不从接收端发出。
     /// </summary>
-    private const string VisitorGroupPattern = @"^v[A-Za-z0-9_-]{1,32}_[0-9]{8}\z";
+    internal const string VisitorGroupPattern = @"^v[A-Za-z0-9_-]{1,32}_[0-9]{8}\z";
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly FaceMatchSettings _settings;
@@ -110,8 +110,9 @@ internal sealed partial class TencentFaceClient : IFaceMatcher, IVisitorRegistry
         }
     }
 
-    public async Task CreateGroupAsync(string groupId, CancellationToken cancellationToken)
+    public async Task CreateGroupAsync(string groupId, DateTime deleteAfterUtc, CancellationToken cancellationToken)
     {
+        // deleteAfterUtc 这里用不到：腾讯云上的访客库由主 API 按 FaceVisitGroup 行到期删除。
         EnsureVisitorGroup(groupId);
         const string action = "CreateGroup";
         try
@@ -381,7 +382,7 @@ internal sealed class DisabledFaceMatchService : IFaceMatcher, IVisitorRegistry
 
     public Task<FaceSearchResult> SearchAsync(FaceSearchRequest request, CancellationToken cancellationToken) => throw Disabled();
 
-    public Task CreateGroupAsync(string groupId, CancellationToken cancellationToken) => throw Disabled();
+    public Task CreateGroupAsync(string groupId, DateTime deleteAfterUtc, CancellationToken cancellationToken) => throw Disabled();
 
     public Task CreatePersonAsync(string groupId, string personId, ReadOnlyMemory<byte> image, CancellationToken cancellationToken) => throw Disabled();
 }
