@@ -167,6 +167,16 @@ test("plan: done only when permissions, accessibility and screen capture are all
   assert.deepEqual(planRemoteAssistSetup(snapshot(view("open"), "cashier-offline", ready)), { kind: "done" });
 });
 
+test("plan: start-on-boot switched off inside RustDesk still counts as the permissions step, like the checklist", () => {
+  // 0047 真机：电池优化与悬浮窗都已授权，但 RustDesk 把开机自启偏好改回了关，清单显示「需处理」。
+  const ready = { canStartOnBoot: true, inputEnabled: true, screenCaptureReady: true };
+  assert.deepEqual(planRemoteAssistSetup(snapshot(view("open"), "registered", { ...ready, startOnBoot: false })), {
+    kind: "step",
+    step: "permissions",
+    remaining: ["permissions"],
+  });
+});
+
 test("plan: an old RustDesk without the setup entry points must be updated first, unless nothing is missing", () => {
   const stale = { protocol: 1 };
   assert.deepEqual(planRemoteAssistSetup(snapshot(view("update"), "registered", stale)), {
