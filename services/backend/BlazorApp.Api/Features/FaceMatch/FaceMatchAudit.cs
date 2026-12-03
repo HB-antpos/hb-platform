@@ -19,6 +19,9 @@ public static class FaceMatchAuditActions
     public const string EntryWithdraw = "unwelcome.entry.withdraw";
     public const string EntryExpire = "unwelcome.entry.expire";
     public const string EntryDispute = "unwelcome.entry.dispute-note";
+
+    /// <summary>在名单条目里查看参考照片（TargetRef = "{entryId}:{index}"），每张每次都记。</summary>
+    public const string EntryViewPhoto = "unwelcome.entry.view-photo";
     public const string TaskReview = "unwelcome.task.review";
     public const string TaskViewCapture = "unwelcome.task.view-capture";
     public const string TaskViewReference = "unwelcome.task.view-reference";
