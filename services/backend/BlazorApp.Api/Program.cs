@@ -1298,6 +1298,19 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.FaceMatch.FaceThumbnailService
 >();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceMatchMaintenance>();
+// 本地人脸特征库同步（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：把名单库 / 员工库定期核对到人脸接收服务本机。
+// 没配 FaceMatch:Local:BaseUrl 与 AdminKey 时不发任何请求。请求带签名、不跟随重定向；放一个人要在对端算特征，时限两分钟。
+builder.Services.AddHttpClient(
+        BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.HttpClientName,
+        client => client.Timeout = BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.RequestTimeout
+    )
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<
+    BlazorApp.Api.Features.FaceMatch.IFaceLocalLibraryClient,
+    BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient
+>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.FaceMatch.FaceLocalLibrarySyncState>();
+builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceLocalLibrarySync>();
 // 门店分时客流投影（FaceTrafficBucket → FaceTrafficHourly，迁移 20261016.001-face-traffic-hourly）：由 FaceMatchBackgroundService 任务⑧每 10 分钟驱动。
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceTrafficHourlyProjector>();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceHitNotifier>();

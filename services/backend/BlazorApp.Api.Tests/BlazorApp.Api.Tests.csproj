@@ -79,6 +79,7 @@
     <Compile Include="FaceMatchHitResultServiceTests.cs" />
     <Compile Include="FaceCaptureThumbnailServiceTests.cs" />
     <Compile Include="FaceMatchMaintenanceTests.cs" />
+    <Compile Include="FaceLocalLibrarySyncTests.cs" />
     <Compile Include="FaceTrafficTests.cs" />
     <Compile Include="FaceTrafficHourlyTests.cs" />
     <Compile Include="FaceTrafficOverviewTests.cs" />

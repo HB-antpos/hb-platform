@@ -14,6 +14,9 @@ public sealed class FaceMatchOptions
     public FaceMatchTencentOptions Tencent { get; set; } = new();
     public FaceMatchUnwelcomeOptions Unwelcome { get; set; } = new();
 
+    /// <summary>本地人脸特征库（人脸接收服务本机）的同步配置；默认不启用。</summary>
+    public FaceMatchLocalOptions Local { get; set; } = new();
+
     /// <summary>Capture 模式的 FaceCaptureEvent / FaceCaptureImage 行保留天数（设计 13.4）；小于 1 视为 7。</summary>
     public int CaptureRetentionDays { get; set; } = 7;
 
@@ -38,6 +41,24 @@ public sealed class FaceMatchTencentOptions
 
     public string? AdminSecretId { get; set; }
     public string? AdminSecretKey { get; set; }
+}
+
+/// <summary>
+/// 本地人脸特征库的同步配置（环境变量 <c>FaceMatch__Local__*</c>）。地址与密钥都配了才启用，见 <see cref="FaceLocalLibrarySettingsResolver"/>。
+/// </summary>
+public sealed class FaceMatchLocalOptions
+{
+    /// <summary>
+    /// 人脸接收服务的地址，例如同机 Docker 网络里的 <c>http://hb-face-ingest:8080</c>，或跨机房的 <c>https://face.example.com/face-ingest</c>。
+    /// 必须是 https；只有主机名不含点的服务名或本机回环地址才允许 http。
+    /// </summary>
+    public string? BaseUrl { get; set; }
+
+    /// <summary>内部管理接口的签名密钥（32–256 位可见字符），与接收服务的 <c>FaceMatch:Local:AdminKey</c> 同值。属于密钥。</summary>
+    public string? AdminKey { get; set; }
+
+    /// <summary>核对间隔（秒）；小于 30 视为 30。新批准 / 撤回的名单最晚这么久之后在本机生效。</summary>
+    public int SyncIntervalSeconds { get; set; } = 60;
 }
 
 public sealed class FaceMatchUnwelcomeOptions
