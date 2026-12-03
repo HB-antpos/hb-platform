@@ -7,10 +7,13 @@ package expo.modules.hbhidkeys
  *   取值与 JS 侧隐藏输入框的残段丢弃时间（600ms）一致。扫码枪整码通常 < 150ms 敲完。
  * - 超过 maxLength 还没等到结束键，说明不是扫码（例如有人压住了某个键），整段丢弃。
  * - 结束键到来时残段已过期，同样丢弃，不提交。
+ *
+ * onDrop 只用于诊断计数（只给原因，不给内容），不参与拼码判断。
  */
 internal class HBHidScanAccumulator(
   private val idleResetMs: Long = DEFAULT_IDLE_RESET_MS,
   private val maxLength: Int = DEFAULT_MAX_LENGTH,
+  private val onDrop: (HidScanDropReason) -> Unit = {},
 ) {
   private val buffer = StringBuilder()
   private var lastCharAtMs = 0L
@@ -21,9 +24,11 @@ internal class HBHidScanAccumulator(
   fun append(ch: Char, atMs: Long) {
     if (buffer.isNotEmpty() && atMs - lastCharAtMs > idleResetMs) {
       buffer.setLength(0)
+      onDrop(HidScanDropReason.STALE_PARTIAL)
     }
     if (buffer.length >= maxLength) {
       buffer.setLength(0)
+      onDrop(HidScanDropReason.OVER_LENGTH)
       return
     }
     buffer.append(ch)
@@ -35,10 +40,16 @@ internal class HBHidScanAccumulator(
     val stale = buffer.isNotEmpty() && atMs - lastCharAtMs > idleResetMs
     val value = if (stale) "" else buffer.toString()
     buffer.setLength(0)
+    if (stale) {
+      onDrop(HidScanDropReason.STALE_AT_TERMINATOR)
+    } else if (value.isEmpty()) {
+      onDrop(HidScanDropReason.EMPTY_TERMINATOR)
+    }
     return value.ifEmpty { null }
   }
 
   fun reset() {
+    if (buffer.isNotEmpty()) onDrop(HidScanDropReason.CAPTURE_RESET)
     buffer.setLength(0)
   }
 

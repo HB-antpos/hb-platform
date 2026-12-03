@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.hbhidkeys.HBHidKeysModule"]
+    "modules": [
+      "expo.modules.hbhidkeys.HBHidKeysModule",
+      "expo.modules.hbhidkeys.HBInputDevicesModule"
+    ]
   }
 }
