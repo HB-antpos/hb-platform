@@ -52,6 +52,7 @@ export function validateEntryForm(
   values: EntryFormValues,
   photos: readonly Pick<FacePhotoDraft, "byteSize">[],
   now: Date,
+  reservedPhotos = 0,
 ): EntryFormErrors {
   const errors: EntryFormErrors = {};
   const category = values.incidentCategory;
@@ -77,7 +78,7 @@ export function validateEntryForm(
   const expiresIssue = validateExpiry(values.expiresOn, now);
   if (expiresIssue) errors.expiresOn = expiresIssue;
 
-  const photoIssue = validatePhotoSet(photos);
+  const photoIssue = validatePhotoSet(photos, reservedPhotos);
   if (photoIssue) errors.photos = photoIssue;
   return errors;
 }
@@ -120,9 +121,10 @@ export function validateRenewExpiry(expiresOn: string, currentExpiresAtUtc: stri
   return null;
 }
 
-/** 照片集合：张数范围 + 逐张大小（压缩后的 JPEG 必须 ≤ 5MB 且非空）。 */
-export function validatePhotoSet(photos: readonly Pick<FacePhotoDraft, "byteSize">[]): ValidationIssue | null {
-  if (photos.length < UNWELCOME_PHOTO_MIN || photos.length > UNWELCOME_PHOTO_MAX) {
+/** 照片集合：张数范围 + 逐张大小（压缩后的 JPEG 必须 ≤ 5MB 且非空）。reserved = 服务端会另外加上的张数（抓拍人脸图）。 */
+export function validatePhotoSet(photos: readonly Pick<FacePhotoDraft, "byteSize">[], reserved = 0): ValidationIssue | null {
+  const total = photos.length + reserved;
+  if (total < UNWELCOME_PHOTO_MIN || total > UNWELCOME_PHOTO_MAX) {
     return { key: "validation.photoCountRange", params: { min: UNWELCOME_PHOTO_MIN, max: UNWELCOME_PHOTO_MAX } };
   }
   for (const photo of photos) {
@@ -158,6 +160,26 @@ export interface CreateEntryInput {
   storeScope: string[];
   expiresAtUtc: string;
   photos: FacePhotoDraft[];
+  /** 从抓拍详情发起：服务端把这张抓拍人脸图复制为第 1 张参考照片（客户端只传编号）。 */
+  sourceCapture?: { captureId: string; imageId: string };
+}
+
+/** 抓拍详情带过来的路由参数。 */
+export interface EntryCaptureSource {
+  captureId: string;
+  imageId: string;
+  /** 抓拍所在门店，用来预选生效门店；缺失为 null。 */
+  storeCode: string | null;
+}
+
+const CAPTURE_ID = /^[A-Za-z0-9]{1,32}$/;
+
+/** 路由参数 → 抓拍来源；两个编号缺一或形态不对就当普通提交处理。 */
+export function parseCaptureSource(params: { captureId?: unknown; imageId?: unknown; storeCode?: unknown }): EntryCaptureSource | null {
+  const { captureId, imageId, storeCode } = params;
+  if (typeof captureId !== "string" || typeof imageId !== "string") return null;
+  if (!CAPTURE_ID.test(captureId) || !CAPTURE_ID.test(imageId)) return null;
+  return { captureId, imageId, storeCode: typeof storeCode === "string" && storeCode.trim() ? storeCode.trim() : null };
 }
 
 /** 校验通过后构造提交内容（调用前必须先 validateEntryForm）。 */
@@ -165,8 +187,10 @@ export function buildCreateEntryInput(
   values: EntryFormValues,
   photos: FacePhotoDraft[],
   now: Date,
+  source: EntryCaptureSource | null = null,
 ): CreateEntryInput {
   return {
+    ...(source ? { sourceCapture: { captureId: source.captureId, imageId: source.imageId } } : {}),
     incidentCategory: values.incidentCategory ?? CATEGORY_OTHER,
     categoryNote: values.incidentCategory === CATEGORY_OTHER ? normalizeText(values.categoryNote) : null,
     evidenceRef: values.evidenceRef.trim(),

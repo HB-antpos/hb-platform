@@ -14,6 +14,7 @@ import {
   validateRenewExpiry,
   validateWithdrawReason,
   type EntryFormValues,
+  parseCaptureSource,
 } from "./entry-form";
 import type { FacePhotoDraft } from "./types";
 
@@ -150,5 +151,18 @@ assert.equal(validateDisputeNote("x".repeat(500)), null);
 assert.deepEqual(validateDisputeNote("x".repeat(501)), { key: "validation.textTooLong", params: { max: 500 } });
 assert.equal(normalizeText("  a "), "a");
 assert.equal(normalizeText("   "), null);
+
+// 由抓拍提交：服务端的那张占一个名额，自己可以 0 张，最多再加 4 张
+{
+  const photo = { byteSize: 10 };
+  assert.equal(validatePhotoSet([], 1), null);
+  assert.equal(validatePhotoSet([photo, photo, photo, photo], 1), null);
+  assert.equal(validatePhotoSet([photo, photo, photo, photo, photo], 1)?.key, "validation.photoCountRange");
+  assert.equal(validatePhotoSet([])?.key, "validation.photoCountRange");
+  assert.deepEqual(parseCaptureSource({ captureId: "c1", imageId: "i1", storeCode: " 1013 " }), { captureId: "c1", imageId: "i1", storeCode: "1013" });
+  assert.equal(parseCaptureSource({ captureId: "c1" }), null);
+  assert.equal(parseCaptureSource({ captureId: "c1", imageId: "../x" }), null);
+  assert.equal(parseCaptureSource({ captureId: ["c1"], imageId: "i1" }), null);
+}
 
 console.log("entry-form.test.ts: ok");

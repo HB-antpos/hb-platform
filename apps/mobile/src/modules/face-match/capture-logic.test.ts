@@ -44,6 +44,7 @@ import {
   reviewHref,
   thumbnailKindsForMode,
   type CaptureRow,
+  resolveCaptureEntrySource,
 } from "./capture-logic";
 import { normalizeFaceCaptureResult, normalizeFaceHitResult } from "./normalize";
 import type { FaceCaptureHit, FaceHitResult, FaceHitSummary } from "./types";
@@ -491,6 +492,21 @@ assert.deepEqual(buildHitSummaryParams({ storeCode: "", fromUtc: "a", toUtc: "" 
   assert.equal(formatCaptureListTime("not-a-date", now), "-");
   assert.equal(formatCaptureFullTime(sameDay), "2026-10-14 09:21:14");
   assert.equal(formatCaptureFullTime(null), "-");
+}
+
+// 加入不受欢迎名单的入口：权限齐、抓拍流、有人脸图、且没有未驳回的命中
+{
+  const row = { source: "capture" as const, captureId: "c1", faceImageId: "i1", storeCode: "1013", hit: null };
+  const access = { canManage: true, canViewImages: true };
+  const hit = (reviewStatus: number) => ({ reviewStatus }) as unknown as NonNullable<Parameters<typeof resolveCaptureEntrySource>[0]["hit"]>;
+  assert.deepEqual(resolveCaptureEntrySource(row, access), { captureId: "c1", imageId: "i1", storeCode: "1013" });
+  assert.equal(resolveCaptureEntrySource(row, { ...access, canManage: false }), null);
+  assert.equal(resolveCaptureEntrySource(row, { ...access, canViewImages: false }), null);
+  assert.equal(resolveCaptureEntrySource({ ...row, faceImageId: null }, access), null);
+  assert.equal(resolveCaptureEntrySource({ ...row, source: "hit" }, access), null);
+  assert.equal(resolveCaptureEntrySource({ ...row, hit: hit(0) }, access), null);
+  assert.equal(resolveCaptureEntrySource({ ...row, hit: hit(2) }, access), null);
+  assert.notEqual(resolveCaptureEntrySource({ ...row, hit: hit(1) }, access), null);
 }
 
 console.log("capture-logic.test.ts: ok");

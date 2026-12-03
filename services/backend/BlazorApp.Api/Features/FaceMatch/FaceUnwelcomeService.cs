@@ -178,7 +178,7 @@ public sealed class FaceUnwelcomeService(
                 CategoryNote = categoryNote,
             };
             await _db.Insertable(entry).ExecuteCommandAsync(cancellationToken);
-            await audit.WriteAsync(actor, FaceMatchAuditActions.EntrySubmit, null, entryId, $"category={category}", cancellationToken);
+            await audit.WriteAsync(actor, FaceMatchAuditActions.EntrySubmit, null, entryId, request.FromCapture ? $"category={category};capture" : $"category={category}", cancellationToken);
 
             var names = await FaceMatchErrors.LoadUserNamesAsync(_db, [entry.SubmittedBy], cancellationToken);
             return ToDto(entry, names, actor, canApprove: false);

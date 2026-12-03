@@ -841,6 +841,44 @@ public sealed class FaceMatchControllerTests
     }
 
     [Fact]
+    public async Task 名单提交接口_带抓拍来源_服务端人脸图排在第一张并标记来源()
+    {
+        FaceUnwelcomeEntryCreateRequest? request = null;
+        IReadOnlyList<FaceMatchUpload>? photos = null;
+        var captured = new byte[] { 0xFF, 0xD8, 0xFF, 0x01 };
+        _unwelcome.Setup(u => u.CreateEntryAsync(It.IsAny<FaceUnwelcomeEntryCreateRequest>(), It.IsAny<IReadOnlyList<FaceMatchUpload>>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback<FaceUnwelcomeEntryCreateRequest, IReadOnlyList<FaceMatchUpload>, FaceMatchActor, CancellationToken>((r, p, _, _) => (request, photos) = (r, p))
+            .ReturnsAsync(new FaceUnwelcomeEntryDto());
+        _results.Setup(s => s.GetFaceImageAsync("cap1", "img1", It.IsAny<FaceMatchActor>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FaceMatchImageContent(captured, "image/jpeg"));
+        var controller = CreateController();
+        SetForm(controller,
+            new() { ["incidentCategory"] = "2", ["evidenceRef"] = "E-1", ["storeScope"] = "1013", ["expiresAtUtc"] = "2027-01-01T00:00:00Z", ["sourceCaptureId"] = "cap1", ["sourceImageId"] = "img1" },
+            Files(("photos", "a.jpg", FaceImageTestData.Jpeg)));
+
+        await controller.CreateEntry(default);
+
+        Assert.True(request!.FromCapture);
+        Assert.Equal(2, photos!.Count);
+        Assert.Equal(captured, photos[0].Bytes);
+        Assert.Equal(FaceImageTestData.Jpeg, photos[1].Bytes);
+    }
+
+    [Fact]
+    public async Task 名单提交接口_抓拍图取不到_整个提交失败_不建条目()
+    {
+        _results.Setup(s => s.GetFaceImageAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<FaceMatchActor>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaceMatchException(403, "FACE_IMAGE_FORBIDDEN", "没有权限查看人脸抓拍图片。"));
+        var controller = CreateController();
+        SetForm(controller,
+            new() { ["incidentCategory"] = "2", ["evidenceRef"] = "E-1", ["storeScope"] = "1013", ["expiresAtUtc"] = "2027-01-01T00:00:00Z", ["sourceCaptureId"] = "cap1" },
+            Files(("photos", "a.jpg", FaceImageTestData.Jpeg)));
+
+        Assert.Equal(403, StatusOf(await controller.CreateEntry(default)));
+        _unwelcome.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task 上传校验_非multipart_文件过多_文件过大_数字或时间非法_都是400()
     {
         var notForm = CreateController();
