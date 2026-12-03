@@ -1087,6 +1087,9 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
    **名单续期两列**：`20261203.001-face-unwelcome-renewal`（只给 `FaceUnwelcomeEntry` 加两个可空列 `ActivatedAtUtc`、`PersonDeletedAtUtc`，都是 `datetime2 NULL`，不回填、不改现有数据；错误号 `52840` 条目表缺失、`52841` 列签名不兼容）。
    同样**先迁移、再部署新版主 API**（新实体会 SELECT 这两列，缺列会让名单条目相关查询与后台任务④失败）；对旧版 API / 接收端无害（接收端只 SELECT 自己列出的列，旧版 API INSERT 时两列为 NULL）。没有新权限码；新环境变量 `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` 带默认值，不设也能启动。
    **回滚**：直接换回旧镜像即可，两列可以留着（旧版不认识、也不读）。注意旧版主 API 的后台任务对到期条目是「立即删参考照片」：回滚期间处于宽限期的条目会被旧版清理掉照片，之后不能再续期，只能重新提交。若要删列，两列没有约束 / 索引依赖，直接 `DROP COLUMN`。
+   **门店档案的比对引擎列**：`20261204.001-face-store-profile-engine`（只给 `FaceStoreProfile` 加一列 `Engine tinyint NOT NULL DEFAULT 0`，`CHECK` 为 0 / 1 / 2；0 = 跟随接收服务配置、1 = 腾讯云、2 = 本地引擎；已有门店档案行得到 0，行为与迁移前完全一样；错误号 `52850` 档案表缺失、`52851` 列签名不兼容）。
+   同样**先迁移、再部署新版主 API**（新实体会 SELECT 这一列）；之后再部署 Web。人脸接收服务对顺序不敏感：新版读档案时如果库里还没有这一列，会自动退回旧查询并把引擎当作 0，所以它先于或晚于迁移上线都可以；但**要让页面上选的引擎生效，接收服务必须是新版**（旧版不读这一列，等同全部跟随配置）。没有新权限码、没有新环境变量；员工 App 不用发版（它保存档案时不带这个字段，后端保持库里原值）。
+   **回滚**：直接换回旧镜像即可，列可以留着。回滚接收服务后，页面上选过的引擎不再生效，各店回到按配置选引擎——**如果有门店在页面上选了「本地引擎」，回滚接收服务会让它改回配置里的引擎（出厂是腾讯云）**，回滚前先在页面上确认这些门店。
 2. **权限入库 SQL**（手工执行一次，规则同 14.2）：`services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql`（登记五个权限码，幂等，`CreatedBy = Migration_20261014_FaceMatch`，不授予任何角色）。
    ```bash
    sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql
@@ -1150,7 +1153,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
   `unwelcome.entry.thumbnails.view`（条目列表缩略图，**每次批量请求一条**，`Result` = `n=成功张数`，不含条目编号）、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
   `capture.thumbnails.view`（手机端列表缩略图，**每次批量请求一条**，口径见 16.13）。
   **不含图片、对象键、密钥、姓名、事件细节**；被拒绝的看图尝试 `Result` 为错误码；后台任务的操作人是 `system`。
-  `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；
+  `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；比对引擎被改动时**另记一条** `engine=default` / `engine=tencent` / `engine=local`（引擎决定这家店的人脸发往哪里；没改动不记）；
   `profile.region-invalidated` 的 `Result` 固定为 `review-cleared`（只清空审查记录，不再有 `disabled`）。
 - 日志（容器日志 / 中心日志）同样不含密钥、签名、完整请求体、图片、对象键或腾讯云错误原文；腾讯云调用失败只记动作、HTTP 状态、错误码与 RequestId（可向腾讯云反查）。
 - 腾讯云只会收到：照片、不透明的人员库 / 人员编号（`staff`、`unwelcome`、`v{门店}_{日期}`、`st_{登记编号}`、`uw_{条目编号}`）；**没有姓名、员工编号、事件类别或证据编号**。
@@ -1480,6 +1483,7 @@ Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`�
 | `FaceMatch:Local:Threads` | `2` | 推理线程数（1–16） |
 | `FaceMatch:Local:StaffThreshold` / `VisitorThreshold` / `UnwelcomeThreshold` | `45` / `48` / `45` | 本地引擎的三个阈值，刻度是「余弦相似度 × 100」，**与腾讯云的分数不可比**，所以单独一套；依据 `docs/plans/2026-12-03-face-match-phase0-eval-results.md`。员工阈值尚未用真实员工数据标定。这里名单阈值低于去重阈值是正常的，不触发「名单阈值必须最高」的检查。按门店覆盖：`FaceMatch:Stores:<门店编码>:Local:*` |
 
+- **按门店选引擎有两处，后台页面优先**：后台「人脸比对 → 门店档案」里的「比对引擎」（跟随系统配置 / 腾讯云 / 本地引擎，改完约 30 秒内生效，不用重启，改动写审计）；以及配置键 `FaceMatch:Stores:<门店编码>:Engine`（改完要重启接收服务）。页面上明确选了腾讯云或本地引擎时以页面为准；选「跟随系统配置」时才看配置（先看按门店的键，再看全局 `FaceMatch:Engine`）。档案里的引擎值不认识（正常不会出现，库里有约束）时该门店按 Off 处理并记 Warning `unknown-engine`，不猜。
 - 启动日志：可用时有一行 `Local face engine ready`；配置里有门店选了本地引擎而它不可用时有一行 Error（`Local face engine is selected by configuration but is NOT available status=...`），`status` 取值 `not-configured` / `model-files-missing` / `load-failed`。模型文件缺失或加载失败只是本地引擎不可用，**不会让容器起不来**，也不影响用腾讯云的门店。
 - 特征库文件：每个人员库一个 `<库编号>.faces`。当日访客库到门店本地次日 02:00 自动删除（后台每分钟清一次；即使没清，到期后也查不到）。换了模型文件后旧库自动作废删除。
 - **名单库 / 员工库还没有同步到本机的途径**（后续步骤才做）。在那之前，开了名单或员工排除的门店切到本地引擎后，每条抓拍都会计入失败并告警（`code=Local.GroupNotFound`），不会被当成「没命中」悄悄放过——所以目前本地引擎只适合只开了去重的门店。

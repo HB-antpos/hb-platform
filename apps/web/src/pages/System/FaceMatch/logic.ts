@@ -113,6 +113,27 @@ export const PROFILE_MODE_OPTIONS = [
   { value: PROFILE_MODE_MATCH, labelKey: 'faceMatch.profile.mode.match', hintKey: 'faceMatch.profile.mode.matchHint' },
 ] as const
 
+// ───────────── 比对引擎 ─────────────
+
+/** 0 = 跟随人脸接收服务的配置（出厂为腾讯云）。 */
+export const PROFILE_ENGINE_DEFAULT = 0
+export const PROFILE_ENGINE_TENCENT = 1
+export const PROFILE_ENGINE_LOCAL = 2
+
+export const PROFILE_ENGINE_OPTIONS = [
+  { value: PROFILE_ENGINE_DEFAULT, labelKey: 'faceMatch.profile.engine.default', hintKey: 'faceMatch.profile.engine.defaultHint' },
+  { value: PROFILE_ENGINE_TENCENT, labelKey: 'faceMatch.profile.engine.tencent', hintKey: 'faceMatch.profile.engine.tencentHint' },
+  { value: PROFILE_ENGINE_LOCAL, labelKey: 'faceMatch.profile.engine.local', hintKey: 'faceMatch.profile.engine.localHint' },
+] as const
+
+/**
+ * 认识的引擎值原样返回，其余返回 null：null 在请求里表示「保持库里原值」。
+ * 引擎决定这家店的人脸发往哪里，读到不认识的值时绝不把它改写成某个引擎。
+ */
+export function normalizeEngine(value: unknown): number | null {
+  return value === PROFILE_ENGINE_DEFAULT || value === PROFILE_ENGINE_TENCENT || value === PROFILE_ENGINE_LOCAL ? value : null
+}
+
 // ───────────── 命中自动确认阈值 ─────────────
 
 /** 默认阈值（与后端一致）：档案行不存在或未设置时显示它。 */
@@ -152,6 +173,8 @@ export interface FaceProfileFormValues {
   unwelcomeListEnabled: boolean
   /** 命中自动确认阈值；输入框清空时是 null（校验不通过，不能保存）。 */
   unwelcomeAutoConfirmScore: number | null
+  /** 比对引擎：0 / 1 / 2；读到不认识的值时原样留着（单选框不选中任何一项，保存时不改动库里的值）。 */
+  engine: number
   allowedSubjects: string
   piaReference: string
   signageInstalledOn: string
@@ -188,6 +211,7 @@ export function profileToFormValues(
     unwelcomeListEnabled: profile.unwelcomeListEnabled,
     // 后端的生效值（没有档案行时就是默认 90）；0 是合法值，不能用 || 兜底。
     unwelcomeAutoConfirmScore: profile.unwelcomeAutoConfirmScore ?? AUTO_CONFIRM_SCORE_DEFAULT,
+    engine: profile.engine ?? PROFILE_ENGINE_DEFAULT,
     allowedSubjects: profile.allowedSubjects ?? '',
     piaReference: profile.piaReference ?? '',
     signageInstalledOn: profile.signageInstalledOn ?? '',
@@ -219,6 +243,7 @@ export function buildProfileRequest(values: Partial<FaceProfileFormValues>): Fac
     unwelcomeListEnabled: values.unwelcomeListEnabled === true,
     // 始终带这个字段：合法数字原样发送；输入当前不合法时为 null（仅闸门检查会走到，保存前页面先校验、不合法不会发出）。
     unwelcomeAutoConfirmScore: normalizeAutoConfirmScore(values.unwelcomeAutoConfirmScore),
+    engine: normalizeEngine(values.engine),
     allowedSubjects: normalizeText(values.allowedSubjects),
     piaReference: normalizeText(values.piaReference),
     signageInstalledOn: normalizeText(values.signageInstalledOn),

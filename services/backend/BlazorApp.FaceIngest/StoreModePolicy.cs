@@ -27,7 +27,8 @@ internal sealed record EffectiveStoreMode(
     bool TrafficDedup,
     bool Unwelcome,
     string? TimeZoneId,
-    string Reason)
+    string Reason,
+    FaceEngineKind? Engine = null)
 {
     /// <summary>未启用任何档案机制时的现状行为：等同 Capture，不评估。</summary>
     public static EffectiveStoreMode Legacy { get; } = new(StoreModeKind.Capture, false, false, false, false, null, "legacy");
@@ -103,13 +104,43 @@ internal sealed class StoreModePolicy
             return EffectiveStoreMode.Off(snapshot is null ? "profiles-unavailable" : "no-profile");
         }
 
-        return profile.Mode switch
+        if (!TryResolveEngine(profile.Engine, out var engine))
+        {
+            // 关键逻辑：引擎决定人脸发往哪里。档案里是不认识的值时不猜、不落回默认引擎，按 Off 处理并告警。
+            return WarnAndOff(profile, "unknown-engine");
+        }
+
+        var mode = profile.Mode switch
         {
             0 => EffectiveStoreMode.Off("profile-off"),
             1 => ResolveCapture(profile),
             2 => ResolveMatch(profile),
             _ => WarnAndOff(profile, "unknown-mode"),
         };
+        return engine is null ? mode : mode with { Engine = engine };
+    }
+
+    /// <summary>
+    /// 门店档案的引擎列（后台门店档案页选的）：0 = 跟随配置（返回 null，由 <see cref="FaceMatchSettings.EngineFor"/> 决定），
+    /// 1 = 腾讯云，2 = 本地引擎。档案里明确选了引擎时，优先于配置文件里的全局值和按门店覆盖值。
+    /// </summary>
+    internal static bool TryResolveEngine(byte value, out FaceEngineKind? engine)
+    {
+        switch (value)
+        {
+            case 0:
+                engine = null;
+                return true;
+            case 1:
+                engine = FaceEngineKind.Tencent;
+                return true;
+            case 2:
+                engine = FaceEngineKind.Local;
+                return true;
+            default:
+                engine = null;
+                return false;
+        }
     }
 
     private EffectiveStoreMode ResolveCapture(FaceStoreProfileRow profile)

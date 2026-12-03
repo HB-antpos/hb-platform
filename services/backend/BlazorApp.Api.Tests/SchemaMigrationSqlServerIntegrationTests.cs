@@ -3018,6 +3018,62 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 门店档案引擎列_缺档案表报52850_旧行得到默认0_可重复执行不改已有值_只接受0到2_并识别列漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 档案表还没建（face-match 迁移未执行）：迁移与门禁都明确报 52850，而不是静默跳过。
+        var noTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql));
+        Assert.Equal(52850, noTable.Number);
+        var noTableVerify = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52850, noTableVerify.Number);
+
+        // 先建档案表，放一行「迁移前就存在」的档案；列还不存在时门禁报 52851。
+        await ExecuteNonQueryAsync(main, FaceCaptureSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceMatchSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, "INSERT dbo.FaceStoreProfile (StoreCode, Mode) VALUES (N'1013', 2);");
+        var noColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52851, noColumn.Number);
+
+        // 执行迁移：旧行得到默认 0（跟随接收服务配置）、其它列原样；可重复执行，不改已有值。
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceStoreProfile WHERE StoreCode = N'1013' AND Mode = 2 AND Engine = 0) <> 1
+                THROW 52859, 'Existing row was lost or did not get the default 0.', 1;
+            UPDATE dbo.FaceStoreProfile SET Engine = 2 WHERE StoreCode = N'1013';
+            """);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT Engine FROM dbo.FaceStoreProfile WHERE StoreCode = N'1013') <> 2
+                THROW 52859, 'Re-running the migration changed an existing value.', 1;
+            """);
+
+        // 不带这一列的插入（旧版主后台的写法）取默认 0；约束只接受 0 / 1 / 2。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.FaceStoreProfile (StoreCode) VALUES (N'1042');");
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT Engine FROM dbo.FaceStoreProfile WHERE StoreCode = N'1042') <> 0
+                THROW 52859, 'Insert without the column did not get the default 0.', 1;
+            """);
+        var outOfRange = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, "UPDATE dbo.FaceStoreProfile SET Engine = 3 WHERE StoreCode = N'1042';"));
+        Assert.Equal(547, outOfRange.Number);
+
+        // 列变成可空报 52851；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceStoreProfile ALTER COLUMN Engine tinyint NULL;");
+        var nullable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52851, nullable.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceStoreProfile ALTER COLUMN Engine tinyint NOT NULL;");
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task App推送设备与发件箱_可重复执行_活动令牌过滤唯一_同通知同设备只入箱一次_并识别列键与过滤条件漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

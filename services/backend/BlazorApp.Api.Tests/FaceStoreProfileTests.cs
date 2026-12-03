@@ -715,6 +715,62 @@ public sealed class FaceStoreProfileTests : IDisposable
         Assert.Empty(await _h.Db.Queryable<FaceStoreProfile>().ToListAsync());   // 非法值不写库
     }
 
+    // ---------- 比对引擎（用户 2026-12-04 决定：后台门店档案页可按门店选引擎） ----------
+
+    [Fact]
+    public async Task 比对引擎_默认跟随配置_请求省略保持库里原值_改动单独写一条审计()
+    {
+        // 没有档案行：0（跟随接收服务配置）。
+        Assert.Equal(FaceStoreEngine.Default, (await _h.Profiles.GetAsync(Qld)).Engine);
+
+        // 第一次保存不带引擎：落库 0，不多写审计。
+        var first = await _h.Profiles.UpdateAsync(Qld, Req(), FaceMatchTestHarness.Admin);
+        Assert.Equal(FaceStoreEngine.Default, first.Engine);
+
+        // 选本地引擎：DTO、库、列表都反映。
+        var local = await _h.Profiles.UpdateAsync(Qld, Req() with { Engine = FaceStoreEngine.Local }, FaceMatchTestHarness.Admin);
+        Assert.Equal(FaceStoreEngine.Local, local.Engine);
+        Assert.Equal(FaceStoreEngine.Local, (await _h.Db.Queryable<FaceStoreProfile>().SingleAsync()).Engine);
+        Assert.Equal(FaceStoreEngine.Local, Assert.Single(await _h.Profiles.ListAsync()).Engine);
+
+        // 员工 App 整体替换保存时不带这个字段：必须保持本地引擎，不能把门店悄悄切回默认。
+        var omitted = await _h.Profiles.UpdateAsync(Qld, Req(allowedSubjects: "x"), FaceMatchTestHarness.Admin);
+        Assert.Equal(FaceStoreEngine.Local, omitted.Engine);
+        Assert.Equal(FaceStoreEngine.Local, (await _h.Profiles.GetAsync(Qld)).Engine);
+
+        // 重复保存同一个值不算改动；改成腾讯云、再改回跟随配置各记一条。
+        await _h.Profiles.UpdateAsync(Qld, Req() with { Engine = FaceStoreEngine.Local }, FaceMatchTestHarness.Admin);
+        Assert.Equal(FaceStoreEngine.Tencent, (await _h.Profiles.UpdateAsync(Qld, Req() with { Engine = FaceStoreEngine.Tencent }, FaceMatchTestHarness.Admin)).Engine);
+        Assert.Equal(FaceStoreEngine.Default, (await _h.Profiles.UpdateAsync(Qld, Req() with { Engine = FaceStoreEngine.Default }, FaceMatchTestHarness.Admin)).Engine);
+
+        // 审计：每次保存一条 mode=…；引擎真的变了才另记一条 engine=…（引擎决定人脸发往哪里，改动必须查得到）。
+        var results = (await _h.Db.Queryable<FaceAuditLog>().Where(a => a.Action == FaceMatchAuditActions.ProfileUpdate).ToListAsync())
+            .OrderBy(a => a.AuditId).Select(a => a.Result).ToList();
+        Assert.Equal(
+            ["mode=0", "mode=0", "engine=local", "mode=0", "mode=0", "mode=0", "engine=tencent", "mode=0", "engine=default"],
+            results);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    [InlineData(255)]
+    public async Task 比对引擎_不认识的值_400并指出字段_不写库(int value)
+    {
+        var request = Req() with { Engine = value };
+
+        var save = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Profiles.UpdateAsync(Qld, request, FaceMatchTestHarness.Admin));
+        var check = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Profiles.CheckAsync(Qld, request));
+
+        Assert.All(new[] { save, check }, ex =>
+        {
+            Assert.Equal(400, ex.StatusCode);
+            Assert.Equal("FACE_MATCH_FIELD_INVALID", ex.Code);
+            Assert.Contains("engine", System.Text.Json.JsonSerializer.Serialize(ex.Details));
+        });
+        Assert.Empty(await _h.Db.Queryable<FaceStoreProfile>().ToListAsync());
+    }
+
     private static FaceStoreProfileUpdateRequest Req(
         int mode = FaceStoreMode.Off,
         string? allowedSubjects = null,

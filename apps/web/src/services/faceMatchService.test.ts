@@ -96,6 +96,7 @@ const emptyProfileRequest: FaceStoreProfileUpdateRequest = {
   trafficDedupEnabled: false,
   unwelcomeListEnabled: false,
   unwelcomeAutoConfirmScore: 85,
+  engine: 0,
   allowedSubjects: null,
   piaReference: 'PIA-1',
   signageInstalledOn: '2026-10-01',
@@ -256,6 +257,7 @@ try {
   assert.deepEqual(profile.gates.facets[0].missing, ['piaReference', 'legalSignoffAt'])
   assert.equal(profile.piaReference, null, '缺字段归一化为 null')
   assert.equal(profile.unwelcomeAutoConfirmScore, 90, '老后端 / 没有档案行时没有阈值：取默认 90')
+  assert.equal(profile.engine, 0, '老后端没有引擎字段：按 0（跟随系统配置）')
   assert.equal(DEFAULT_UNWELCOME_AUTO_CONFIRM_SCORE, 90)
   // 阈值的各种取值：生效值原样解析（0 = 不自动确认，不能被默认值盖掉）；不是数字的一律取默认
   for (const [raw, expected] of [[0, 0], [75.5, 75.5], [100, 100], [95, 95], [null, 90], ['80', 90], [Number.NaN, 90], [{}, 90]] as const) {
@@ -296,6 +298,19 @@ try {
   assert.equal(bodyOf(lastCall()).unwelcomeAutoConfirmScore, null)
   assert.equal(buildProfileRequestBody({ ...emptyProfileRequest, unwelcomeAutoConfirmScore: Number.NaN }).unwelcomeAutoConfirmScore, null)
   assert.equal(buildProfileRequestBody({ ...emptyProfileRequest, unwelcomeAutoConfirmScore: 90 }).unwelcomeAutoConfirmScore, 90)
+
+  // 比对引擎：0 / 1 / 2 原样发送；缺失或不认识的值一律发 null（后端保持库里原值），绝不改写成某个引擎。
+  await updateFaceStoreProfile('1008', { ...emptyProfileRequest, engine: 2 })
+  assert.equal(bodyOf(lastCall()).engine, 2)
+  assert.ok(String(lastCall().init?.body).includes('"engine":2'))
+  assert.equal(buildProfileRequestBody({ ...emptyProfileRequest, engine: 0 }).engine, 0, '0（跟随系统配置）是合法值，不能被当成缺失')
+  assert.equal(buildProfileRequestBody({ ...emptyProfileRequest, engine: 1 }).engine, 1)
+  for (const unknownEngine of [3, -1, 1.5, Number.NaN, null]) {
+    assert.equal(buildProfileRequestBody({ ...emptyProfileRequest, engine: unknownEngine }).engine, null)
+  }
+  const withoutEngine: Partial<FaceStoreProfileUpdateRequest> = { ...emptyProfileRequest }
+  delete withoutEngine.engine
+  assert.ok(JSON.stringify(buildProfileRequestBody(withoutEngine as FaceStoreProfileUpdateRequest)).includes('"engine":null'), '缺失时请求体里仍有该字段（null）')
   assert.equal(buildProfileRequestBody(emptyProfileRequest).piaReference, 'PIA-1', '其余字段原样保留')
 
   // 闸门拒绝：409 + details，错误码与闸门报告都保留在 RequestError.payload 里

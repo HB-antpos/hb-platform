@@ -92,11 +92,18 @@ export interface FaceStoreProfileUpdateRequest {
    * null = 保持库里原值（后端语义，旧版 App 的保存不带这个字段；Web 只在输入当前不合法、仅做闸门检查时才会是 null，保存前一定先校验）。
    */
   unwelcomeAutoConfirmScore: number | null
+  /**
+   * 比对引擎：0 跟随系统配置、1 腾讯云、2 本地引擎。引擎决定这家店的人脸发往哪里。
+   * null = 保持库里原值（后端语义：员工 App 的保存不带这个字段；Web 只在读到不认识的值时才会是 null，绝不把它改写成别的引擎）。
+   */
+  engine: number | null
 }
 
 export interface FaceStoreProfile extends FaceStoreProfileUpdateRequest {
   /** 生效值：0 = 不自动确认；没有档案行或未设置时为默认 90。 */
   unwelcomeAutoConfirmScore: number
+  /** 库里的值；老后端没有这个字段时为 0（跟随系统配置）。 */
+  engine: number
   storeCode: string
   storeName: string | null
   /** 档案行是否已存在；不存在时其余字段是默认值。 */
@@ -119,6 +126,8 @@ export interface FaceStoreProfileListItem {
   staffExclusionEnabled: boolean
   trafficDedupEnabled: boolean
   unwelcomeListEnabled: boolean
+  /** 比对引擎：0 跟随系统配置、1 腾讯云、2 本地引擎。老后端没有这个字段，归一化为 0。 */
+  engine: number
   crossBorderReviewValid: boolean
   /** 合规记录警告条数（各 facet 警告之和）；> 0 时列表打红色「合规记录未齐」标记。老后端没有这个字段，归一化为 0。 */
   gateWarningCount: number
