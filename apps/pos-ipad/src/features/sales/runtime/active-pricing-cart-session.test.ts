@@ -602,6 +602,53 @@ test("已召回购物车删除最后一行/减到 0 被阻止并引导普通清�
   assert.equal(activeCart.read().recallBinding?.holdId, "hold-1");
 });
 
+test("启动恢复围栏经真实适配器传到 Presenter：扫码给出原因，精确恢复后提示自动撤掉", async () => {
+  const activeCart = session();
+  const binding = recallBinding();
+  // 与生产启动顺序一致：先安装围栏，之后收银页才创建 Presenter。
+  activeCart.blockForRecallRecovery(binding);
+  const presenter = connectedPresenter(activeCart);
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+  assert.equal(presenter.getState().errorCode, null);
+
+  assert.equal(
+    await presenter.addScannedLookupCode(catalogItem.lookupCode, "hid"),
+    false,
+  );
+  assert.equal(presenter.getState().errorCode, "terminal-recovery-required");
+  assert.equal(presenter.getState().cart.lines.length, 0);
+
+  await activeCart.runExclusive((lease) => {
+    lease.replace(cartWithLine().stateSnapshot(), binding);
+  });
+  assert.equal(presenter.getState().terminalRecoveryRequired, false);
+  assert.equal(presenter.getState().errorCode, null);
+  assert.equal(presenter.getState().cart.lines.length, 1);
+
+  presenter.destroy();
+});
+
+test("取回挂单删/减最后一行经授权链路到 Presenter 时给出「用清空购物车」的专用错误", async () => {
+  const activeCart = session();
+  const binding = recallBinding();
+  activeCart.blockForRecallRecovery(binding);
+  await activeCart.runExclusive((lease) => {
+    lease.replace(cartWithLine().stateSnapshot(), binding);
+  });
+  const presenter = connectedPresenter(activeCart);
+
+  assert.equal(await presenter.decreaseLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+  presenter.dismissError();
+  assert.equal(await presenter.removeLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+  // 保护机制本身不变：最后一行与 binding 都还在。
+  assert.equal(activeCart.read().cart.lines.length, 1);
+  assert.equal(activeCart.read().recallBinding?.holdId, "hold-1");
+
+  presenter.destroy();
+});
+
 test("目录行校准先在副本更新再单次发布，并以交易代次隔离清车后的迟到结果", () => {
   const activeCart = session(cartWithLine());
   let notifications = 0;
@@ -697,6 +744,22 @@ test("目录校准无真实差异时不交换购物车且不发布", () => {
 
 function session(initial = new PricingCart()): ActivePricingCartSession {
   return new ActivePricingCartSession(initial, () => new PricingCart());
+}
+
+function connectedPresenter(activeCart: ActivePricingCartSession) {
+  let nextLineId = 0;
+  return createConnectedSalesPresenter({
+    activeCartSession: activeCart,
+    catalog: new Catalog(),
+    identity: identity(),
+    sessionGuard: alwaysActiveSessionGuard,
+    newTransactionGate: {
+      canStartNewTransaction: () => true,
+    },
+    createCheckoutIntentId: () => "intent-1",
+    createLineId: () => `scanned-${++nextLineId}`,
+    operationSecurity: security(),
+  });
 }
 
 /** 一条 2 件 8 澳元的固定价促销，09:00 才开始生效（单价 5 澳元，满 2 件优惠 2 澳元）。 */
