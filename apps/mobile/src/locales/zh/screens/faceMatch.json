@@ -146,6 +146,17 @@
       "dispute": "申诉备注",
       "withdraw": "撤回"
     },
+    "photos": {
+      "view": "查看照片（{{total}} 张）",
+      "title": "条目参考照片",
+      "sensitiveNotice": "敏感生物识别信息，每次查看都会记录审计",
+      "loading": "正在加载照片",
+      "gone": "照片已清理",
+      "failed": "照片加载失败",
+      "prev": "上一张",
+      "next": "下一张",
+      "close": "关闭"
+    },
     "approve": {
       "title": "批准该条目？",
       "content": "批准后条目生效，该门店范围内的摄像机会开始对它做比对。",
