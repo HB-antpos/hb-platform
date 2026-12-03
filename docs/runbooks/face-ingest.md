@@ -1431,7 +1431,7 @@ ORDER BY StoreCode, StatDate, StatHour;
 
 1. 同摄像机、同请求体哈希在 `DuplicateBodyWindowSeconds`（300 秒）内重复 → 不搜索、不计数（断网续传的重复推送）。
 2. 员工排除开启且该摄像机 `StaffSuppressSeconds`（30 秒）内刚命中过员工 → 直接计 `StaffMatchCount`，不搜索。
-3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。
+3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。另可设 `Quality:MinCameraScore`（环境变量 `FACE_MATCH_MIN_CAMERA_SCORE`，0–100，默认 0 = 不启用）：摄像机人脸评分（海康 `faceScore`）低于它的同样计低质量、不调用腾讯云；摄像机没给评分的抓拍不受影响。
 4. 一次搜索，groups 按档案开关：员工排除 → `staff`；去重 → 当日访客库 `v{店}_{yyyyMMdd}`；名单 → `unwelcome`。
 5. 判定：员工命中（≥ 员工阈值）→ `StaffMatchCount+1`；否则名单命中（≥ 名单阈值，且条目未过期、门店在范围内）→ 建 `FaceMatchTask`（见 17.8）；
    去重开启时访客命中（≥ 访客阈值）→ `RepeatCount+1`，无命中 → 在当日访客库建一人并 `UniqueVisitorCount+1`、`FaceVisitGroup.VisitorCount+1`；

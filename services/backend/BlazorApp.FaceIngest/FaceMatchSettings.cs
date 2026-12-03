@@ -71,6 +71,12 @@ internal sealed partial class FaceMatchSettings
     /// <summary>质量闸门：人脸图最小体积（字节），低于此值多半是空白 / 损坏图。</summary>
     public int MinFaceBytes { get; private set; } = 4096;
 
+    /// <summary>
+    /// 质量闸门：摄像机人脸评分下限（海康 faceScore，0–100）。0 = 不启用（默认，行为与加这项之前一致）。
+    /// 2026-12 用 1013 店实测：门槛 35 可少发约三成搜索，而被挡掉的图里只有约 3.5% 原本能得出有效判定。
+    /// </summary>
+    public int MinCameraFaceScore { get; private set; }
+
     /// <summary>档案刷新周期（秒），设计第 13.5 节为 30。</summary>
     public int ProfileRefreshSeconds { get; private set; } = 30;
 
@@ -159,6 +165,7 @@ internal sealed partial class FaceMatchSettings
         settings.DuplicateBodyWindowSeconds = ReadInt(section, "DuplicateBodyWindowSeconds", 300, 0, 86400, problems);
         settings.MinFaceEdgePixels = ReadInt(section, "Quality:MinEdgePixels", 80, 64, 4000, problems);
         settings.MinFaceBytes = ReadInt(section, "Quality:MinBytes", 4096, 1, 5_000_000, problems);
+        settings.MinCameraFaceScore = ReadInt(section, "Quality:MinCameraScore", 0, 0, 100, problems);
         settings.ProfileRefreshSeconds = ReadInt(section, "ProfileRefreshSeconds", 30, 1, 3600, problems);
         settings.ApiMaxAttempts = ReadInt(section, "Retry:MaxAttempts", 3, 1, 10, problems);
         settings.ApiRetryBaseDelayMilliseconds = ReadInt(section, "Retry:BaseDelayMilliseconds", 500, 1, 60_000, problems);
