@@ -1,3 +1,4 @@
+using Hbpos.Client.Wpf.Localization;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -192,7 +193,12 @@ public sealed partial class PaymentSuccessViewModel : ObservableObject
         ? "-"
         : $"#{ReceiptOrderShortCode.Create(TransactionId.Value)}";
 
-    public string SoldAtDisplay => SoldAt?.ToLocalTime().ToString("MMM dd, yyyy HH:mm") ?? "-";
+    // 日期版式随界面语言走（中文「2026年12月3日 23:31」）；切换语言后由 RefreshLocalizedText 通知界面重取。
+    public string SoldAtDisplay => SoldAt?.ToLocalTime().ToString(
+        LocalizationResourceProvider.Instance["success.card.soldAtFormat"],
+        LocalizationResourceProvider.Instance.CurrentCulture) ?? "-";
+
+    public void RefreshLocalizedText() => OnPropertyChanged(nameof(SoldAtDisplay));
 
     public decimal Subtotal => ReceiptLines.Sum(line => line.ActualAmount);
 

@@ -1709,7 +1709,7 @@
                                 </materialDesign:PackIcon>
                             </Border>
                             <WrapPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center" Orientation="Horizontal">
-                                <TextBlock Text="{Binding CardSummary.HeaderTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                <TextBlock Text="{loc:LocKey CardSummary.HeaderTitleKey}"
                                            AutomationProperties.AutomationId="PaymentSuccessCardTitle"
                                            Margin="0,0,10,0"
                                            VerticalAlignment="Center"
@@ -1779,13 +1779,13 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding CardSummary.HeroTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.HeroTitleKey}"
                                                AutomationProperties.AutomationId="PaymentSuccessHeroTitle"
                                                FontSize="26"
                                                FontWeight="Black"
                                                TextWrapping="Wrap"
                                                Style="{StaticResource SuccessHeroEmphasisTextStyle}" />
-                                    <TextBlock Text="{Binding CardSummary.HeroSubtitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.HeroSubtitleKey}"
                                                Margin="0,2,0,0"
                                                FontSize="14"
                                                FontWeight="Bold"
@@ -1822,7 +1822,7 @@
                         <!-- 次要金额：一行小字，字重与主块明显区分。 -->
                         <WrapPanel Grid.Row="2" Margin="4,10,0,0" Orientation="Horizontal">
                             <StackPanel Margin="0,0,24,4" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CardSummary.SummaryLabelKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                <TextBlock Text="{loc:LocKey CardSummary.SummaryLabelKey}"
                                            FontSize="17"
                                            Foreground="{DynamicResource PosMutedForegroundBrush}" />
                                 <TextBlock Text="{Binding CardSummary.SummaryAmountDisplay}"
@@ -1875,7 +1875,7 @@
                                                 BorderThickness="1"
                                                 CornerRadius="14">
                                             <TextBlock FontSize="15" Foreground="{DynamicResource PosMutedForegroundBrush}">
-                                                <Run Text="{Binding LabelKey, Mode=OneWay, Converter={StaticResource LocalizationKeyConverter}}" />
+                                                <Run Text="{loc:LocKey LabelKey}" />
                                                 <Run Text=" " />
                                                 <Run Text="{Binding AmountDisplay, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource PosTextBrush}" />
                                             </TextBlock>
@@ -2016,7 +2016,7 @@
                                             </Style>
                                         </materialDesign:PackIcon.Style>
                                     </materialDesign:PackIcon>
-                                    <TextBlock Text="{Binding ReceiptQrButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey ReceiptQrButtonTextKey}"
                                                VerticalAlignment="Center"
                                                FontSize="24"
                                                FontWeight="Black" />
@@ -2041,7 +2041,7 @@
                                         </Style>
                                     </materialDesign:PackIcon.Style>
                                 </materialDesign:PackIcon>
-                                <TextBlock Text="{Binding ReceiptQrStatusKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                <TextBlock Text="{loc:LocKey ReceiptQrStatusKey}"
                                            MaxWidth="540"
                                            VerticalAlignment="Center"
                                            FontSize="14"
@@ -2076,7 +2076,7 @@
                                     AutomationProperties.AutomationId="PaymentSuccessCardPrintButton">
                                 <StackPanel Orientation="Horizontal">
                                     <materialDesign:PackIcon Kind="PrinterOutline" Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding CardSummary.PrintButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.PrintButtonTextKey}"
                                                VerticalAlignment="Center"
                                                FontSize="24"
                                                FontWeight="Black" />
