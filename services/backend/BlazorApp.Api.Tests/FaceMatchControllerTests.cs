@@ -59,6 +59,7 @@ public sealed class FaceMatchControllerTests
         [nameof(FaceMatchController.WithdrawConsent), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.ListEnrollments), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.CreateEnrollment), Permissions.FaceMatch.Manage],
+        [nameof(FaceMatchController.CreateEnrollmentFromCapture), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.WithdrawEnrollment), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.Audit), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.CreateEntry), Permissions.FaceMatch.Unwelcome.Manage],

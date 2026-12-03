@@ -45,6 +45,7 @@ import {
   thumbnailKindsForMode,
   type CaptureRow,
   resolveCaptureEntrySource,
+  resolveCaptureStaffSource,
 } from "./capture-logic";
 import { normalizeFaceCaptureResult, normalizeFaceHitResult } from "./normalize";
 import type { FaceCaptureHit, FaceHitResult, FaceHitSummary } from "./types";
@@ -507,6 +508,11 @@ assert.deepEqual(buildHitSummaryParams({ storeCode: "", fromUtc: "a", toUtc: "" 
   assert.equal(resolveCaptureEntrySource({ ...row, hit: hit(0) }, access), null);
   assert.equal(resolveCaptureEntrySource({ ...row, hit: hit(2) }, access), null);
   assert.notEqual(resolveCaptureEntrySource({ ...row, hit: hit(1) }, access), null);
+
+  // 「设为员工」的行条件与加入名单一致，权限各自传入
+  assert.deepEqual(resolveCaptureStaffSource(row, access), { captureId: "c1", imageId: "i1", storeCode: "1013" });
+  assert.equal(resolveCaptureStaffSource(row, { ...access, canManage: false }), null);
+  assert.equal(resolveCaptureStaffSource({ ...row, hit: hit(0) }, access), null);
 }
 
 console.log("capture-logic.test.ts: ok");

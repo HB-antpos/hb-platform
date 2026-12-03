@@ -92,7 +92,13 @@
       "FACE_CAMERA_NOT_FOUND": "摄像机不存在，请刷新列表",
       "FACE_CAMERA_ID_EXISTS": "该摄像头编号已存在，请换一个编号",
       "FACE_CAMERA_TOKEN_CONFLICT": "生成令牌时冲突，请重试",
-      "FACE_CAMERA_SECRET_MISSING": "服务返回的结果不完整，摄像头可能已创建或已重新生成令牌，请刷新列表确认，必要时重新生成令牌"
+      "FACE_CAMERA_SECRET_MISSING": "服务返回的结果不完整，摄像头可能已创建或已重新生成令牌，请刷新列表确认，必要时重新生成令牌",
+      "FACE_MATCH_CONSENT_WITHDRAWN": "这名员工的同意记录已撤回，需要重新取得同意后才能登记。",
+      "FACE_MATCH_NSW_NOTICE_REQUIRED": "这名员工在 NSW 门店工作，登记前必须有书面通知日期。",
+      "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "NSW 员工须在登记前至少 14 天收到书面通知，目前不满 14 天。",
+      "FACE_MATCH_ENROLLMENT_EXISTS": "这名员工已有有效的人脸登记，请返回重新选择员工。",
+      "FACE_MATCH_ENROLLMENT_FULL": "这名员工的登记照已满 5 张，不能再追加。",
+      "FACE_MATCH_ENROLLMENT_CHANGED": "这名员工的登记刚被别人修改，请返回重新选择员工后再试。"
     }
   },
   "validation": {
@@ -635,5 +641,40 @@
     "hide": "隐藏头像缩略图",
     "show": "显示头像缩略图",
     "hint": "一键隐藏或显示列表里全部头像缩略图，会记住你的选择"
+  },
+  "staffEnroll": {
+    "open": "设为员工",
+    "title": "设为员工",
+    "intro": "把这张抓拍照登记到员工名下，之后客流统计会把这个人排除。",
+    "search": "按姓名或邮箱搜索本店员工",
+    "searching": "正在读取员工…",
+    "empty": "本店没有匹配的员工。",
+    "retry": "重试",
+    "enrolled": "已登记人脸",
+    "notEnrolled": "未登记",
+    "change": "换一个员工",
+    "appendNotice": "{{name}} 已有人脸登记。这张抓拍照会追加到现有登记里（每人最多 5 张）。",
+    "reuseNotice": "{{name}} 已有同意记录（版本 {{version}}），可以直接登记。",
+    "consentTitle": "员工同意",
+    "purposeNotice": "同意书要点：用途仅限客流统计中排除员工，不用于考勤、绩效或其他用途；自愿，撤回无不利后果；告知数据发送到腾讯云；与劳动合同分开单独签署。",
+    "version": "同意书版本",
+    "versionHint": "填写员工阅读的那一版同意书的版本号。",
+    "noticeDate": "NSW 书面通知日期",
+    "noticeHint": "这名员工在 NSW 门店工作，须在登记前至少 {{days}} 天收到书面通知。",
+    "noticePlaceholder": "选择日期",
+    "agree": "员工本人在场，已阅读并同意上述内容",
+    "qualityHint": "抓拍照太小或模糊时会被腾讯云拒绝，换一条更清晰的抓拍再试。",
+    "submitAppend": "追加这张照片",
+    "submit": "登记为员工",
+    "successTitle": "已登记",
+    "successContent": "{{name}} 现在有 {{count}} 张登记照。",
+    "done": "完成",
+    "validation": {
+      "versionRequired": "请填写同意书版本。",
+      "versionTooLong": "版本号最长 {{max}} 位。",
+      "noticeRequired": "请选择书面通知日期。",
+      "noticeTooRecent": "通知日期距今不满 {{days}} 天，暂时不能登记。",
+      "agreeRequired": "需要员工本人同意后才能登记。"
+    }
   }
 }

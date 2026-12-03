@@ -12,7 +12,7 @@ export const FACE_NOTIFICATIONS_API_BASE = "/react/v1/notifications";
  * 2026-11-30 拆分：门店档案改认 settingsManage；命中流新增只读 hitsView 与收通知 hitsNotify（两者都隐含查看命中）。
  */
 export const FACE_MATCH_PERMISSIONS = {
-  /** 员工同意 / 登记照 / 审计（手机上没有这些界面，不点亮合并入口）。 */
+  /** 员工同意 / 登记照 / 审计。手机上只有抓拍详情里的「设为员工」用它，不点亮合并入口。 */
   manage: PERMISSIONS.FaceMatch.Manage,
   /** 门店档案（运行模式、开关、阈值、时区、合规记录）。 */
   settingsManage: PERMISSIONS.FaceMatch.Settings.Manage,
@@ -30,6 +30,14 @@ export const FACE_MATCH_PERMISSIONS = {
 // ───────────── 字段与上传规则（与后端、Web 一致） ─────────────
 
 export const MB = 1024 * 1024;
+/** 员工登记照最多张数；抓拍「设为员工」已有登记时追加到这个上限为止。 */
+export const ENROLLMENT_PHOTO_MAX = 5;
+/** 同意书版本号长度上限（与后端 MaxConsentVersionLength 一致）。 */
+export const CONSENT_VERSION_MAX_LENGTH = 32;
+/** NSW 员工须在登记前至少这么多天收到书面通知。 */
+export const NSW_NOTICE_MIN_DAYS = 14;
+/** 员工搜索关键字长度上限。 */
+export const STAFF_KEYWORD_MAX_LENGTH = 50;
 /** 参考照片：JPG / PNG，单张 ≤ 5MB，1–5 张。 */
 export const PHOTO_MAX_BYTES = 5 * MB;
 export const UNWELCOME_PHOTO_MIN = 1;

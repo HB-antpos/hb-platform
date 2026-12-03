@@ -9,6 +9,8 @@ import type {
   FaceCameraList,
   FaceCaptureHit,
   FaceCaptureResult,
+  FaceConsent,
+  FaceEnrollment,
   FaceGateFacet,
   FaceGateReport,
   FaceHitDetail,
@@ -17,6 +19,7 @@ import type {
   FaceHitSummary,
   FaceMatchConfig,
   FaceMatchPage,
+  FaceStaffCandidate,
   FaceStoreProfile,
   FaceThumbnailKind,
   FaceThumbnailResult,
@@ -478,4 +481,40 @@ export function normalizeFaceCameraCapturePage(value: unknown): FaceCameraCaptur
     storeMode: CAMERA_STORE_MODES.find((candidate) => candidate === raw.storeMode) ?? null,
     lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
   };
+}
+
+export function normalizeFaceStaffList(value: unknown): FaceStaffCandidate[] {
+  return asArray(value, (item) => {
+    const raw = asRecord(item);
+    return {
+      userGuid: asString(raw.userGuid),
+      displayName: asString(raw.displayName),
+      email: asNullableString(raw.email),
+      enrollmentState: raw.enrollmentState === "active" ? ("active" as const) : ("none" as const),
+      requiresNswNotice: raw.requiresNswNotice === true,
+    };
+  }).filter((staff) => staff.userGuid !== "");
+}
+
+export function normalizeFaceConsent(value: unknown): FaceConsent {
+  const raw = asRecord(value);
+  return {
+    consentId: asString(raw.consentId),
+    userGuid: asString(raw.userGuid),
+    consentVersion: asString(raw.consentVersion),
+    signedAtUtc: asString(raw.signedAtUtc),
+    method: asString(raw.method),
+    nswNoticeDate: asNullableString(raw.nswNoticeDate),
+    // 只认明确的 true：读不到就当作不可用，宁可让店长重新记录一次同意。
+    active: raw.active === true,
+  };
+}
+
+export function normalizeFaceConsentList(value: unknown): FaceConsent[] {
+  return asArray(value, normalizeFaceConsent).filter((consent) => consent.consentId !== "");
+}
+
+export function normalizeFaceEnrollment(value: unknown): FaceEnrollment {
+  const raw = asRecord(value);
+  return { enrollmentId: asString(raw.enrollmentId), userGuid: asString(raw.userGuid), photoCount: asNumber(raw.photoCount) };
 }

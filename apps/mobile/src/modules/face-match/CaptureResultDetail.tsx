@@ -29,6 +29,7 @@ import {
   describeHitStatusTag,
   formatCaptureFullTime,
   resolveCaptureEntrySource,
+  resolveCaptureStaffSource,
   resolveDetailReviewAction,
   resolveHitDetailFooter,
   resolveHitReferenceTaskId,
@@ -42,6 +43,7 @@ import {
   type CaptureImageStates,
 } from "./capture-image-session";
 import { createReviewImageScrubber } from "./http-cache-scrub-runtime";
+import { SetStaffSheet } from "./SetStaffSheet";
 import type { ReviewImageState } from "./image-session";
 import { FACE_MATCH_PERMISSIONS } from "./constants";
 import { BAND_LABEL_KEYS } from "./review-logic";
@@ -66,6 +68,9 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
   const [zoomSlot, setZoomSlot] = useState<CaptureImageSlot | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // 「设为员工」覆盖层；提交中用 ref 记着，安卓返回键不打断提交。
+  const [staffSheetOpen, setStaffSheetOpen] = useState(false);
+  const staffBusyRef = useRef(false);
 
   const { captureId, faceImageId, sceneImageId } = result;
   // 命中流的行只有命中图可读；命中图已过保留期（imageAvailable=false）时不请求，直接显示「已被清理」。
@@ -142,6 +147,12 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
     router.push({ pathname: "/(shell)/face-unwelcome/entry-new", params: entrySource } as unknown as Href);
   };
 
+  // 把抓拍到的人登记为员工（缺同意时就地记录电子同意）。
+  const staffSource = resolveCaptureStaffSource(result, {
+    canManage: hasPermission(FACE_MATCH_PERMISSIONS.manage),
+    canViewImages: hasPermission(FACE_MATCH_PERMISSIONS.imagesView),
+  });
+
   const goReview = () => {
     if (!reviewAction) return;
     onClose();
@@ -156,7 +167,9 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
       statusBarTranslucent
       onRequestClose={() => {
         if (zoomSlot) setZoomSlot(null);
-        else onClose();
+        else if (staffSheetOpen) {
+          if (!staffBusyRef.current) setStaffSheetOpen(false);
+        } else onClose();
       }}
     >
       <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -258,10 +271,20 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
 
         {reviewAction ? (
           <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
-            {entrySource ? (
-              <Button mode="outlined" icon="account-cancel-outline" onPress={addToList}>
-                {t("capture.detail.addToList")}
-              </Button>
+            {entrySource || staffSource ? (
+              // 两个登记动作并排；放不下时换行，只有一个时占满整行。
+              <View style={styles.footerActions}>
+                {staffSource ? (
+                  <Button mode="outlined" icon="account-plus-outline" style={styles.footerAction} onPress={() => setStaffSheetOpen(true)}>
+                    {t("staffEnroll.open")}
+                  </Button>
+                ) : null}
+                {entrySource ? (
+                  <Button mode="outlined" icon="account-cancel-outline" style={styles.footerAction} onPress={addToList}>
+                    {t("capture.detail.addToList")}
+                  </Button>
+                ) : null}
+              </View>
             ) : null}
             {reviewAction.hintKey ? <Text style={styles.muted}>{t(reviewAction.hintKey)}</Text> : null}
             <Button mode="contained" disabled={!reviewAction.enabled} onPress={goReview}>
@@ -273,6 +296,20 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
           <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
             <Text style={styles.muted}>{t(footer.hintKey)}</Text>
           </View>
+        ) : null}
+
+        {staffSheetOpen && staffSource ? (
+          <SetStaffSheet
+            source={staffSource}
+            storeLabel={storeLabel}
+            preview={
+              <ImageSlot state={states.get("face")} hasId isBroken={broken.has("face")} alt={t("capture.detail.faceImage")} onBroken={() => markBroken("face")} onPress={() => setZoomSlot("face")} />
+            }
+            onBusyChange={(busy) => {
+              staffBusyRef.current = busy;
+            }}
+            onClose={() => setStaffSheetOpen(false)}
+          />
         ) : null}
 
         {/* 放大查看：同一个详情内的覆盖层，关闭即不再持有额外引用（图片仍只在 states 里）。 */}
@@ -429,6 +466,8 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: HB_COLORS.outlineMuted,
   },
+  footerActions: { flexDirection: "row", flexWrap: "wrap", gap: HB_SPACING.xs },
+  footerAction: { flexGrow: 1, flexShrink: 0 },
   zoom: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.94)" },
   zoomClose: { alignSelf: "flex-end" },
 });
