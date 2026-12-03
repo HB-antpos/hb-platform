@@ -209,6 +209,19 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return normalizeFaceUnwelcomeEntry(data(await http.post(`${entryPath(entryId)}/dispute-note`, { note }, json())));
     },
 
+    /**
+     * 名单条目参考照片：GET /unwelcome/entries/{entryId}/photos/{index}（index 从 0 起，张数见条目的 photoCount）。
+     * 权限与条目列表一致（Unwelcome.Manage / Approve 任一）；只有待批准 / 生效中的条目能看，已到期 / 已撤回返回 410。
+     * 服务端每次读取都写审计；返回 data URI，调用方只放组件 state（「查看照片」弹框），不预取、不进 react-query。
+     */
+    async fetchEntryPhoto(entryId: string, index: number, signal?: AbortSignal): Promise<string> {
+      // 编号与下标先校验（第二道防线），不合法直接按「照片已清理」处理、不发请求。
+      if (!IMAGE_PATH_TASK_ID.test(entryId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+        failImageTarget();
+      }
+      return fetchImageDataUri(`${entryPath(entryId)}/photos/${index}`, signal);
+    },
+
     // ───────── 命中复核 ─────────
     async listTasks(query: FaceUnwelcomeListQuery, signal?: AbortSignal): Promise<FaceMatchPage<FaceUnwelcomeTask>> {
       const response = await http.get(
