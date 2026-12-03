@@ -411,6 +411,7 @@ for (const language of ['zh', 'en'] as const) {
     'FACE_MATCH_TENCENT_BUSY', 'FACE_MATCH_TENCENT_LIMIT', 'FACE_MATCH_TENCENT_CONFLICT', 'FACE_MATCH_TENCENT_UNAVAILABLE',
     'FACE_MATCH_TENCENT_ERROR', 'FACE_MATCH_ENTRY_NOT_PENDING', 'FACE_MATCH_APPROVER_IS_SUBMITTER', 'FACE_MATCH_ALREADY_APPROVED_BY_YOU',
     'FACE_MATCH_ENTRY_EXPIRED', 'FACE_MATCH_UNWELCOME_NOT_ENABLED', 'FACE_MATCH_ENTRY_CHANGED', 'FACE_MATCH_TASK_CLOSED',
+    'FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS',
     'FACE_MATCH_SAME_REVIEWER', 'FACE_MATCH_TASK_CHANGED', 'FACE_MATCH_IMAGE_GONE', 'FACE_MATCH_IMAGE_TOO_LARGE',
     'FACE_MATCH_IMAGE_UNSUPPORTED', 'FACE_MATCH_STORE_DENIED', 'FACE_MATCH_STORE_TIMEOUT', 'FACE_MATCH_STORE_ERROR',
     'FACE_MATCH_AUDIT_FAILED', 'FACE_MATCH_TIMEZONE_UNAVAILABLE',
@@ -446,6 +447,52 @@ for (const language of ['zh', 'en'] as const) {
 for (const language of ['zh', 'en'] as const) {
   const intro = getLeaf(pageMessages[language], 'faceMatch.audit.intro')
   if (!intro.includes('capture.thumbnails.view')) throw new Error(`${language} 审计页签说明里缺少缩略图查看动作 capture.thumbnails.view`)
+  // 名单条目列表缩略图与续期是两个新动作：条目缩略图口径同上（一批一条、n= 为张数）；续期的结果 extended / reactivated 要解释清楚。
+  for (const action of ['unwelcome.entry.thumbnails.view', 'unwelcome.entry.renew']) {
+    if (!intro.includes(action)) throw new Error(`${language} 审计页签说明里缺少动作 ${action}`)
+  }
+  for (const result of ['extended', 'reactivated']) {
+    if (!intro.includes(result)) throw new Error(`${language} 审计页签说明里缺少续期结果 ${result} 的解释`)
+  }
+}
+
+// 11) 续期与到期后的保留期：
+//     · 到期后是「自动停用，参考照片保留一段时间以便续期，之后删除」，不能再写成到期即删除；
+//     · 保留天数由服务端配置（默认 30 天），文案里不写死天数；
+//     · 续期被拒的错误码文案要告诉用户下一步（重新提交 / 稍后再试 / 刷新）。
+{
+  const zhUnwelcome = (pageMessages.zh as { faceMatch: { unwelcome: Json } }).faceMatch.unwelcome
+  const enUnwelcome = (pageMessages.en as { faceMatch: { unwelcome: Json } }).faceMatch.unwelcome
+  const zhHint = getLeaf(zhUnwelcome, 'form.expiresHint')
+  const enHint = getLeaf(enUnwelcome, 'form.expiresHint')
+  if (zhHint.includes('停用并删除') || /deactivated and deleted/.test(enHint)) throw new Error('到期日提示不能再写「到期后自动停用并删除」')
+  if (!zhHint.includes('到期后自动停用') || !zhHint.includes('保留一段时间') || !zhHint.includes('续期') || !zhHint.includes('之后删除')) {
+    throw new Error(`中文到期日提示必须写明：到期后自动停用，参考照片保留一段时间以便续期，之后删除。实际: ${zhHint}`)
+  }
+  if (!/deactivated when it expires/.test(enHint) || !/kept for a while/.test(enHint) || !/renewed/.test(enHint) || !/then deleted/.test(enHint)) {
+    throw new Error(`英文到期日提示必须写明到期停用、照片保留一段时间以便续期、之后删除。实际: ${enHint}`)
+  }
+  // 涉及保留期的文案都不写死天数（{{until}} / {{date}} 由服务端的 renewableUntilUtc 给出）。
+  const retentionKeys = ['intro', 'form.expiresHint', 'renewableUntil', 'renewableUntilTip', 'renew.contentActive', 'renew.contentExpired', 'withdraw.warningExpired']
+  for (const key of retentionKeys) {
+    for (const [language, node] of [['zh', zhUnwelcome], ['en', enUnwelcome]] as const) {
+      const text = getLeaf(node, key)
+      if (text === '') throw new Error(`${language} 缺少文案 faceMatch.unwelcome.${key}`)
+      if (/\d+\s*天|\d+\s*days?\b/i.test(text)) throw new Error(`${language} faceMatch.unwelcome.${key} 不得写死保留天数: ${text}`)
+    }
+  }
+  for (const [language, errors] of [
+    ['zh', (pageMessages.zh as { faceMatch: { errors: Json } }).faceMatch.errors],
+    ['en', (pageMessages.en as { faceMatch: { errors: Json } }).faceMatch.errors],
+  ] as const) {
+    for (const key of ['FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS']) {
+      if (/\d+\s*天|\d+\s*days?\b/i.test(getLeaf(errors, key))) throw new Error(`${language} ${key} 不得写死保留天数`)
+    }
+  }
+  const zhErrorTexts = (pageMessages.zh as { faceMatch: { errors: Record<string, string> } }).faceMatch.errors
+  if (!zhErrorTexts.FACE_MATCH_ENTRY_NOT_RENEWABLE.includes('重新提交')) throw new Error('FACE_MATCH_ENTRY_NOT_RENEWABLE 文案必须告诉用户照片清理后要重新提交')
+  if (!zhErrorTexts.FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS.includes('几分钟后')) throw new Error('FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS 文案必须告诉用户几分钟后再续期')
+  if (getLeaf(zhUnwelcome, 'renewableUntil') !== '可续期至 {{date}}') throw new Error('保留期内条目的提示应为「可续期至 {{date}}」')
 }
 
 console.log('FaceMatch messagesContract.test: ok')

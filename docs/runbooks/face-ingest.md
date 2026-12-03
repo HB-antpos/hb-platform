@@ -939,7 +939,9 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | `GET /traffic?store&from&to` | 客流（按门店本地营业日；单日带分小时），**唯一访客数为估算** |
 | `GET /audit` | 持久审计查询 |
 | `GET/POST /unwelcome/entries`、`POST …/{id}/approve`、`…/withdraw`、`…/dispute-note` | 名单条目 |
-| `GET /unwelcome/entries/{id}/photos/{index}` | 名单条目参考照片（条目列表「查看照片」；`Unwelcome.Manage` 或 `Approve` 任一，门店范围同条目列表，只给待批准 / 已生效条目，每次查看审计 `unwelcome.entry.view-photo`） |
+| `POST /unwelcome/entries/{id}/renew` | 续期（`Unwelcome.Approve`；请求体 `{ expiresAtUtc }`）：生效中的条目延长到期日；到期后仍在宽限期内的条目重新在腾讯云建人并恢复生效。规则见 16.5，审计 `unwelcome.entry.renew`（`Result` = `extended` / `reactivated`） |
+| `GET /unwelcome/entries/{id}/photos/{index}` | 名单条目参考照片（条目列表「查看照片」；`Unwelcome.Manage` 或 `Approve` 任一，门店范围同条目列表，只给待批准 / 已生效 / 到期后仍在宽限期内的条目，每次查看审计 `unwelcome.entry.view-photo`） |
+| `POST /unwelcome/entries/thumbnails` | 条目列表的缩略图（请求体 `{ entryIds: [...] }`，1–30 个；每个条目返回第 1 张参考照片的 128 像素 JPEG）：权限与可见规则同上一行；编号非法 / 不存在 / 不在门店范围一律 `denied`；**每次批量请求只记一条审计** `unwelcome.entry.thumbnails.view`（`Result` = `n=成功张数`，不含条目编号） |
 | `GET /unwelcome/tasks`、`POST …/{id}/review`、`GET …/{id}/image`、`GET …/{id}/reference/{index}` | 复核任务、一人复核、命中图、条目参考照片 |
 | `GET /unwelcome/stats` | 误报统计（按条目与相似度区间的驳回率） |
 
@@ -954,6 +956,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | `FACE_MATCH_CAPTURE_RETENTION_DAYS` | `7` | `FaceCaptureEvent` / `FaceCaptureImage` 行的保留天数（后台任务③）；小于 1 视为 7 |
 | `FACE_MATCH_ENROLLMENT_QUALITY_CONTROL` | `2` | 员工登记照 / 名单参考照片的腾讯云质量控制等级（0 不控制 … 4 很高）；非法值回到 2 |
 | `FACE_MATCH_UNWELCOME_HIGH_BAND_SCORE` | `90` | 复核页「较高」档位的相似度下限（0–100）。**试点标定前的偏严占位值**，标定后改这里；页面本身不写死阈值 |
+| `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` | `30` | 名单条目到期后参考照片的宽限期（天，上限 90）：期内可以续期，过后照片删除。`0` = 到期即删（不可续期）；负数视为默认值。**这是「到期后还保留生物识别信息多久」，改动前须与隐私告知 / 律师意见一致** |
 | `FACE_MATCH_BACKGROUND_ENABLED` | `true` | 后台任务总开关（紧急停用用）；功能关闭时各任务本来就是空转 |
 
 「功能关闭」时的表现：`GET /config` 返回 `enabled=false` 与原因（`region-missing` / `region-not-allowed` / `credentials-missing` / `credentials-invalid`）；
@@ -968,7 +971,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | --- | --- | --- |
 | `face-match/consent/{consentId}/` | 同意书扫描件（撤回同意时**保留**，作为同意与撤回的证据） | PutObject |
 | `face-match/enrollment/{enrollmentId}/` | 员工登记照（撤回即删） | PutObject、DeleteObject |
-| `face-match/unwelcome/{entryId}/` | 名单条目参考照片（撤回 / 到期即删） | PutObject、DeleteObject、GetObject（批准时读出发往腾讯云、复核页并排显示） |
+| `face-match/unwelcome/{entryId}/` | 名单条目参考照片（撤回即删；到期后保留一个宽限期再删，见 16.5） | PutObject、DeleteObject、GetObject（批准时读出发往腾讯云、复核页并排显示） |
 | 命中图（接收端写入，键由接收端决定） | 命中抓拍，保留期默认 7 天 | GetObject（复核页）、DeleteObject（到期删除） |
 
 > **注意：14.8 推荐的「只授 `cos:GetObject` 于 `face-ingest/images/*`」的专用只读子账号不够用**。要么给它**追加**一条语句
@@ -1026,6 +1029,14 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 - 流程：提交（Manage）→ 参考照片存私有桶 `face-match/unwelcome/{entryId}/`，**此时不会调用腾讯云** → 批准（Approve；非管理员须提交人 ≠ 批准人，**管理员一个人批准即可生效，可批准自己提交的条目，自批 / 单人批准在审计里记 `active;self-approved` / `active;admin-solo`**；命中后的复核另行规定（见 16.6，现在一个人就够）**不受影响**）→
   最后一位批准人通过时才读出参考照片、创建 `unwelcome` 人员库（幂等）并建人，条目变 Active。**批准要求至少一个生效门店已开启名单（`UnwelcomeListEnabled`，只看这个开关；专项评估 / 律师确认等记录缺口在门店档案里是警告，不在批准时拦截），否则 409 `FACE_MATCH_UNWELCOME_NOT_ENABLED`——开关没开，照片不会发往腾讯云。**
 - 撤回 / 到期：**先把状态改成 Withdrawn / Expired**（接收端只用 Active 条目，立即停止匹配），再 `DeletePerson` 并删参考照片；删不干净的（条目上 `cleanupPending=true`）由后台任务④继续重试，参考照片键清空即清理完成。
+- **到期后的宽限期与续期（2026-12-03 用户决定，迁移 `20261203.001-face-unwelcome-renewal`）**：
+  - 生效过的条目到期时，腾讯云人员**照旧当轮删除**（比对立即停止，记在 `PersonDeletedAtUtc`），但参考照片在私有桶里多留 `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` 天（默认 30）。条目上 `renewableUntilUtc` 就是截止时间；期内照片仍可按「查看照片」的权限查看（续期前要能核对是谁），每次查看照常审计。
+  - **续期**（`POST …/{id}/renew`，要 `Unwelcome.Approve`——续期等同于重新批准保留这个人的生物识别信息）：生效中的条目只把到期日往后延（腾讯云人员不动）；到期后在宽限期内的条目用留存的参考照片重新建人并恢复生效，同样要求至少一个生效门店开着名单。新到期日必须晚于当前时间与原到期日，且距今不超过 12 个月。
+  - 条目刚到期、后台任务还没把腾讯云人员删完时（`cleanupPending=true`、`canRenew=false`），续期返回 409 `FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS`，等下一轮后台任务（最多 10 分钟）后再续；腾讯云不可用期间同理。这样「删除」与「重新建人」不会交叉。
+  - 宽限期结束后再过 10 分钟后台任务才删照片（留给「截止前一刻发起的续期」完成）；删完后只能重新提交条目。
+  - **不享受宽限期**：已撤回的条目、从未批准生效就过期的条目（否则续期会绕过「提交人 ≠ 批准人」「其他类别两人批准」）——两者都是立即清理。宽限期内的条目可以撤回来提前删照片（被识别者要求删除时用）。
+  - 存量数据：迁移只加两个可空列、不回填。迁移前批准的条目没有 `ActivatedAtUtc`，后台任务在它到期时按批准时间补上，所以同样享受宽限期；迁移前就已过期 / 撤回的条目照片早已清理，不受影响。
+  - **合规提示**：宽限期意味着条目到期后参考照片最多还保留 30 天，须写进隐私告知 / 保留期说明；不想保留就把变量设为 `0`。
 - 申诉 / 更正：条目上有「申诉说明」（`dispute-note`）；被识别者查询或更正须在 30 天内处理，固定流程由门店 / 法务制定。
 
 ### 16.6 命中提示与一人复核
@@ -1055,7 +1066,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | ① 访客库清理 | 5 分钟 | 门店本地营业日结束（本地次日 0 点）或接收端写的 `DeleteAfterUtc` 先到者即 `DeleteGroup`，更新 `FaceVisitGroup.DeletedAtUtc`；另每 6 小时扫描腾讯云里遗漏的过期访客库（命名 `v{门店}_{yyyyMMdd}`、早于两天、且库表登记过或门店确实存在才删，绝不碰 `staff` / `unwelcome` 或别的系统的库） | 无管理凭据不调用腾讯云；没有未删除的库时只是一条查询 |
 | ② 员工库完整性 | 24 小时 | 对比腾讯云员工库人数与 `Status=Active` 的登记数，不一致写审计 `enrollment.integrity-mismatch` 并记 Warning | 无管理凭据，或没有门店启用 |
 | ③ Capture 记录保留清理 | 1 小时 | 删除超过保留天数（默认 7）的 `FaceCaptureEvent` / `FaceCaptureImage` 行及同一批 `CaptureId` 的 `FaceMatchEvaluation` 评估行（评估表没有外键、不级联，按评估 → 图片 → 事件显式删；2026-10-16 之前已孤立的评估行不在此范围内），分批（每轮约 1 万行）；只清理数据库行，COS 图片仍由接收端与桶生命周期清理 | **没有任何门店档案不是 Off 时不运行**（存量试点数据不会在功能未启用时被删） |
-| ④ 名单条目 | 10 分钟 | 到期（Pending / Active）自动改 Expired 并 `DeletePerson` + 删参考照片；重试撤回 / 到期后没清理干净的条目；到期前 30 天经通知平台提醒提交人与批准人（`unwelcome-expiry:{EntryId}`） | 没有到期 / 待清理条目时只是查询 |
+| ④ 名单条目 | 10 分钟 | 到期（Pending / Active）自动改 Expired 并 `DeletePerson`；参考照片：生效过的条目留到宽限期结束再删，从未生效的立即删（见 16.5）；重试撤回 / 到期后没清理干净的条目；到期前 30 天经通知平台提醒提交人与批准人（`unwelcome-expiry:{EntryId}:{到期日 yyyyMMdd}`，续期后到了新到期日前 30 天会再提醒一次） | 没有到期 / 待清理条目时只是查询 |
 | ⑤ 命中图到期删除 | 10 分钟 | 删除 `ImageDeleteAtUtc` 已到（含已驳回提前到期）的命中图并把 `ImageObjectKey` 置空串；只删形态合法且不在管理端三个私有前缀下的键 | 私有桶未配置 |
 | ⑥ 命中提示发布 + 撤回补偿 | 每个节拍 / 10 分钟 | 发布命中提示（见 16.6）；重试「同意已撤回但腾讯云删除未完成」的登记、补删已撤回登记遗留的登记照 | 命中提示只是一条索引查询 |
 | ⑦ 地域改动作废审查 | 10 分钟 | 把审查地域 ≠ 当前配置地域的档案**只清空审查记录**并写审计 `profile.region-invalidated`（`Result=review-cleared`），**不再把任何档案关成 `Off`**（见 16.3） | 配置地域无效 / 功能未开启时什么都不动（配置写错不波及门店档案） |
@@ -1071,6 +1082,9 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
    **分时客流表**：`20261016.001-face-traffic-hourly`（只建 `FaceTrafficHourly` 一张表，见 16.12）与上面同一次 `--schema=migrate` 一起执行，同样须先迁移、再部署主 API；没有新环境变量、没有新权限码、没有新接口。
    **自动确认阈值列**：`20261016.002-face-unwelcome-auto-confirm`（只给 `FaceStoreProfile` 加一列 `UnwelcomeAutoConfirmScore decimal(5,2) NOT NULL DEFAULT 90`，`CHECK` 为 0 或 50–100；已有门店档案行得到默认 90；错误号 `52830` 档案表缺失、`52831` 列签名不兼容）。
    同样**先迁移、再部署新版主 API**（新实体会 SELECT 这一列，缺列会让档案相关查询失败）；对旧版 API / 接收端无害（它们 INSERT 省略该列时取默认值、UPDATE 只写自己认识的列）。**回滚**：旧版主 API 不认识这一列，直接换回旧镜像即可，该列可以留着；若要删列，须先 `DROP CONSTRAINT` 两个约束（`DF_…` 与 `CK_FaceStoreProfile_UnwelcomeAutoConfirmScore`）再 `DROP COLUMN`。
+   **名单续期两列**：`20261203.001-face-unwelcome-renewal`（只给 `FaceUnwelcomeEntry` 加两个可空列 `ActivatedAtUtc`、`PersonDeletedAtUtc`，都是 `datetime2 NULL`，不回填、不改现有数据；错误号 `52840` 条目表缺失、`52841` 列签名不兼容）。
+   同样**先迁移、再部署新版主 API**（新实体会 SELECT 这两列，缺列会让名单条目相关查询与后台任务④失败）；对旧版 API / 接收端无害（接收端只 SELECT 自己列出的列，旧版 API INSERT 时两列为 NULL）。没有新权限码；新环境变量 `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` 带默认值，不设也能启动。
+   **回滚**：直接换回旧镜像即可，两列可以留着（旧版不认识、也不读）。注意旧版主 API 的后台任务对到期条目是「立即删参考照片」：回滚期间处于宽限期的条目会被旧版清理掉照片，之后不能再续期，只能重新提交。若要删列，两列没有约束 / 索引依赖，直接 `DROP COLUMN`。
 2. **权限入库 SQL**（手工执行一次，规则同 14.2）：`services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql`（登记五个权限码，幂等，`CreatedBy = Migration_20261014_FaceMatch`，不授予任何角色）。
    ```bash
    sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql
@@ -1130,7 +1144,8 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 ### 16.10 审计、日志与隐私
 
 - 持久审计表 `FaceAuditLog`（保留期由律师定，起步建议 2 年）：谁、何时、什么动作、对哪个编号、结果。动作包括：`profile.update`、`profile.region-invalidated`、`consent.create`、`consent.withdraw`、`enrollment.create`、`enrollment.withdraw`、`enrollment.integrity-mismatch`、
-  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note` / `view-photo`、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
+  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note` / `view-photo` / `renew`（`Result`：`extended` = 生效中延长到期日，`reactivated` = 到期后宽限期内重新入名单）、
+  `unwelcome.entry.thumbnails.view`（条目列表缩略图，**每次批量请求一条**，`Result` = `n=成功张数`，不含条目编号）、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
   `capture.thumbnails.view`（手机端列表缩略图，**每次批量请求一条**，口径见 16.13）。
   **不含图片、对象键、密钥、姓名、事件细节**；被拒绝的看图尝试 `Result` 为错误码；后台任务的操作人是 `system`。
   `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；

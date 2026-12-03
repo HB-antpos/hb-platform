@@ -179,6 +179,9 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     // 能否批准只认服务端的 canApprove（含提交人 ≠ 批准人、管理员可自批等规则），App 不自己推断。
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    // 能否续期同样只认服务端（权限、状态、保留期、腾讯云侧是否已停用完毕都在服务端判定）。
+    canRenew: raw.canRenew === true,
+    renewableUntilUtc: asNullableString(raw.renewableUntilUtc),
   };
 }
 
@@ -352,21 +355,28 @@ export function normalizeFaceHitUnreadCount(value: unknown): number {
 
 // ───────────── 缩略图 ─────────────
 
-const THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["capture", "hit"];
+/** 抓拍 / 命中缩略图接口会返回的种类。 */
+const RESULT_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["capture", "hit"];
+/** 名单条目缩略图接口只返回 entry。 */
+export const ENTRY_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["entry"];
 const THUMBNAIL_STATUSES: readonly FaceThumbnailStatus[] = ["ok", "none", "gone", "denied"];
 
 /**
  * 缩略图批量响应：与请求同序，但调用方按 kind + id 对应，不依赖顺序。
- * - kind 不认识的项丢弃（不编造对应关系）；status 不认识按 none（占位图标，不声称「已删除」）；
+ * - kind 不认识、或不属于这个接口（allowedKinds）的项丢弃（不编造对应关系）；status 不认识按 none（占位图标，不声称「已删除」）；
  * - imageBase64 只接受非空字符串，且只在 status=ok 时保留；ok 却没有图的按 none。
+ * allowedKinds 默认是抓拍 / 命中接口的两种；条目缩略图接口传 ENTRY_THUMBNAIL_KINDS。
  */
-export function normalizeFaceThumbnailResults(value: unknown): FaceThumbnailResult[] {
+export function normalizeFaceThumbnailResults(
+  value: unknown,
+  allowedKinds: readonly FaceThumbnailKind[] = RESULT_THUMBNAIL_KINDS,
+): FaceThumbnailResult[] {
   const raw = asRecord(value);
   const results: FaceThumbnailResult[] = [];
   if (!Array.isArray(raw.items)) return results;
   for (const entry of raw.items) {
     const item = asRecord(entry);
-    const kind = THUMBNAIL_KINDS.find((candidate) => candidate === item.kind);
+    const kind = allowedKinds.find((candidate) => candidate === item.kind);
     const id = asString(item.id);
     if (!kind || !id) continue;
     const status = THUMBNAIL_STATUSES.find((candidate) => candidate === item.status) ?? "none";

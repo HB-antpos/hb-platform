@@ -78,7 +78,8 @@ function EntryPhotoView({ state, alt, broken, onBroken, onRetry }: EntryPhotoVie
  * 名单条目「查看照片」弹框（敏感生物识别信息）：一次显示一张参考照片，多张时上一张 / 下一张翻页。
  * 约定（由 sourceContract / imageLogic 测试守住）：
  * 1. 挂载（用户点「查看照片」）后才请求：先取第 1 张，切到哪张才取哪张，已取过的留在会话 state 里不重复取，不预取；
- * 2. 每次读取服务端都写审计，所以失败后也不自动重拉，只有「读取失败」才给重试按钮；410（条目已到期 / 已撤回）显示「照片已清理」；
+ * 2. 每次读取服务端都写审计，所以失败后也不自动重拉，只有「读取失败」才给重试按钮；照片已清理（条目已撤回，或到期后的保留期已过）显示「照片已清理」；
+ *    到期后仍在保留期内的条目照片还留着（等续期），照常能看；
  * 3. 图片只以 Blob → objectURL 存在于会话里；关闭 / 换条目 / 卸载时 effect 清理函数 dispose：中止在途请求并 revoke 全部 objectURL。
  */
 export default function EntryPhotosModal({ entry, onClose }: EntryPhotosModalProps) {

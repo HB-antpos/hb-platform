@@ -10,6 +10,7 @@ import type {
   FaceConsent,
   FaceConsentWithdrawResult,
   FaceEnrollment,
+  FaceEntryThumbnail,
   FaceGateFacet,
   FaceGateReport,
   FaceHitDetail,
@@ -336,6 +337,10 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     daysToExpiry: asNumber(raw.daysToExpiry),
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    // 续期：能否续期只认服务端的 canRenew；renewableUntilUtc 只有「已到期、照片还留着等续期」的条目才有值。
+    // 老后端没有这两个字段时按「不能续期 / 不在保留期内」处理。
+    canRenew: raw.canRenew === true,
+    renewableUntilUtc: asNullableString(raw.renewableUntilUtc),
   }
 }
 
@@ -775,6 +780,16 @@ export async function setUnwelcomeDisputeNote(entryId: string, note: string): Pr
   return normalizeFaceUnwelcomeEntry(unwrapApiData(response))
 }
 
+/**
+ * 续期：POST /unwelcome/entries/{entryId}/renew，请求体 { expiresAtUtc }（需 Unwelcome.Approve）。
+ * 生效中的条目只是把到期日往后延；已到期且仍在保留期内的条目会用留着的参考照片重新建档并恢复生效。
+ * 新到期时刻必须晚于现在、严格晚于原到期时刻、且不超过现在起 12 个月（服务端强制，页面先按同样规则校验）。
+ */
+export async function renewUnwelcomeEntry(entryId: string, expiresAtUtc: string): Promise<FaceUnwelcomeEntry> {
+  const response = await request.post<Envelope>(`${entryPath(entryId)}/renew`, { expiresAtUtc }, NO_STORE)
+  return normalizeFaceUnwelcomeEntry(unwrapApiData(response))
+}
+
 // ----- 不受欢迎人员名单：复核任务（Review）与误报统计 -----
 
 export async function getUnwelcomeTasks(
@@ -856,7 +871,8 @@ export async function fetchUnwelcomeReferenceImage(taskId: string, index: number
 /**
  * 名单条目的参考照片：GET /unwelcome/entries/{entryId}/photos/{index}（index 从 0 起，张数见条目的 photoCount）。
  * 权限同「名单条目」列表（Unwelcome.Manage / Approve 任一），服务端每次读取写审计 unwelcome.entry.view-photo；
- * 已到期 / 已撤回的条目返回 410 FACE_MATCH_IMAGE_GONE。只由「查看照片」弹框在切到某张时按需调用，不预取；
+ * 待批准 / 生效中 / 到期后仍在保留期内的条目能看，已撤回或保留期已过的返回 FACE_MATCH_IMAGE_GONE。
+ * 只由「查看照片」弹框在切到某张时按需调用，不预取；
  * 编号与下标发请求前先校验，非法值不发请求。
  */
 export async function fetchFaceEntryPhoto(entryId: string, index: number, signal?: AbortSignal): Promise<Blob> {
@@ -864,6 +880,37 @@ export async function fetchFaceEntryPhoto(entryId: string, index: number, signal
     throw invalidImageTarget()
   }
   return fetchImageBlob(`${API_BASE}/unwelcome/entries/${entryId}/photos/${index}`, signal)
+}
+
+/** 条目缩略图接口一批最多 30 个条目编号（与后端一致）。 */
+export const ENTRY_THUMBNAIL_BATCH_MAX = 30
+
+/**
+ * 名单条目列表的缩略图批量读取：POST /unwelcome/entries/thumbnails，请求体 { entryIds }，每个条目取第 1 张参考照片。
+ * 权限与条目列表 / 「查看照片」一致（Unwelcome.Manage / Approve 任一）；服务端每个请求只写一条审计 unwelcome.entry.thumbnails.view。
+ * 与命中图缩略图（fetchFaceHitThumbnails，走 results/thumbnails）是两个接口、两批权限：条目编号只发到这里，两边的编号不混发。
+ * 编号不合法的项不发给服务端，结果按 denied 返回；全不合法 / 入参为空不发请求；超过 30 项属于调用方错误，直接抛错。
+ * 返回值是最长边 ≤128 的 JPEG base64：只能交给调用方转成 objectURL 放内存，不得写缓存、存储或日志。
+ */
+export async function fetchFaceEntryThumbnails(entryIds: readonly string[], signal?: AbortSignal): Promise<FaceEntryThumbnail[]> {
+  if (entryIds.length > ENTRY_THUMBNAIL_BATCH_MAX) throw new Error('FACE_MATCH_THUMBNAIL_BATCH_TOO_LARGE')
+  const valid = [...new Set(entryIds.filter((id) => IMAGE_PATH_TASK_ID.test(id)))]
+  const returned = new Map<string, FaceEntryThumbnail>()
+  if (valid.length > 0) {
+    const response = await request.post<Envelope>(
+      `${API_BASE}/unwelcome/entries/thumbnails`,
+      { entryIds: valid },
+      { signal, ...NO_STORE },
+    )
+    for (const item of asArray(asRecord(unwrapApiData(response)).items, asRecord)) {
+      // 这个接口只会返回 kind=entry；别的种类一律丢弃，不当成条目缩略图。
+      if (item.kind !== 'entry') continue
+      const entryId = asString(item.id)
+      const status = asString(item.status, 'denied')
+      returned.set(entryId, { entryId, status, imageBase64: status === 'ok' ? asNullableString(item.imageBase64) : null })
+    }
+  }
+  return entryIds.map((entryId) => returned.get(entryId) ?? { entryId, status: 'denied', imageBase64: null })
 }
 
 // ───────────── 抓拍与比对结果 ─────────────

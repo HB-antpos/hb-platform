@@ -396,6 +396,22 @@ public sealed class FaceUnwelcomeEntry
 
     [SugarColumn(IsNullable = true)]
     public DateTime? SecondApprovedAtUtc { get; set; }
+
+    // 以下两列由迁移 20261203.001-face-unwelcome-renewal 新增（接收端不读），用于到期后的宽限期与续期。
+
+    /// <summary>
+    /// 最近一次变成 Active 的时间（批准生效或到期后续期）；从未生效过为空。
+    /// 只有生效过的条目到期后才保留参考照片、允许续期。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ActivatedAtUtc { get; set; }
+
+    /// <summary>
+    /// 条目失效后腾讯云人员删除完成的时间；为空表示还没删（或条目仍有效）。
+    /// 宽限期内照片还在，靠它区分「人员已删、只剩照片」，后台任务不必每轮重复调用腾讯云；续期成功后清空。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public DateTime? PersonDeletedAtUtc { get; set; }
 }
 
 /// <summary>命中的复核任务（接收端写入）；员工命中不建任务。</summary>

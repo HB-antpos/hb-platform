@@ -16,6 +16,7 @@ import type {
   FaceStoreProfile,
   FaceStoreProfileUpdateRequest,
   FaceUnwelcomeBand,
+  FaceUnwelcomeEntry,
   FaceUnwelcomeTask,
 } from '../../../types/faceMatch'
 import { RequestError } from '../../../utils/request'
@@ -357,6 +358,8 @@ export const FACE_MATCH_ERROR_KEYS: Record<string, string> = {
   FACE_MATCH_ENTRY_EXPIRED: 'faceMatch.errors.FACE_MATCH_ENTRY_EXPIRED',
   FACE_MATCH_UNWELCOME_NOT_ENABLED: 'faceMatch.errors.FACE_MATCH_UNWELCOME_NOT_ENABLED',
   FACE_MATCH_ENTRY_CHANGED: 'faceMatch.errors.FACE_MATCH_ENTRY_CHANGED',
+  FACE_MATCH_ENTRY_NOT_RENEWABLE: 'faceMatch.errors.FACE_MATCH_ENTRY_NOT_RENEWABLE',
+  FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS: 'faceMatch.errors.FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS',
   FACE_MATCH_TASK_CLOSED: 'faceMatch.errors.FACE_MATCH_TASK_CLOSED',
   FACE_MATCH_SAME_REVIEWER: 'faceMatch.errors.FACE_MATCH_SAME_REVIEWER',
   FACE_MATCH_TASK_CHANGED: 'faceMatch.errors.FACE_MATCH_TASK_CHANGED',
@@ -666,12 +669,14 @@ export const INCIDENT_CATEGORY_LABEL_KEYS: Record<number, string> = {
 
 export const ENTRY_STATUS_PENDING = 0
 export const ENTRY_STATUS_ACTIVE = 1
+export const ENTRY_STATUS_EXPIRED = 2
+export const ENTRY_STATUS_WITHDRAWN = 3
 
 export const ENTRY_STATUS_LABEL_KEYS: Record<number, string> = {
-  0: 'faceMatch.unwelcome.status.pending',
-  1: 'faceMatch.unwelcome.status.active',
-  2: 'faceMatch.unwelcome.status.expired',
-  3: 'faceMatch.unwelcome.status.withdrawn',
+  [ENTRY_STATUS_PENDING]: 'faceMatch.unwelcome.status.pending',
+  [ENTRY_STATUS_ACTIVE]: 'faceMatch.unwelcome.status.active',
+  [ENTRY_STATUS_EXPIRED]: 'faceMatch.unwelcome.status.expired',
+  [ENTRY_STATUS_WITHDRAWN]: 'faceMatch.unwelcome.status.withdrawn',
 }
 
 export const ENTRY_STATUS_COLORS: Record<number, string> = {
@@ -685,21 +690,67 @@ export const ENTRY_STATUS_COLORS: Record<number, string> = {
 export const ENTRY_STATUS_FILTER_OPTIONS = [
   { value: ENTRY_STATUS_PENDING, labelKey: 'faceMatch.unwelcome.status.pending' },
   { value: ENTRY_STATUS_ACTIVE, labelKey: 'faceMatch.unwelcome.status.active' },
-  { value: 2, labelKey: 'faceMatch.unwelcome.status.expired' },
-  { value: 3, labelKey: 'faceMatch.unwelcome.status.withdrawn' },
+  { value: ENTRY_STATUS_EXPIRED, labelKey: 'faceMatch.unwelcome.status.expired' },
+  { value: ENTRY_STATUS_WITHDRAWN, labelKey: 'faceMatch.unwelcome.status.withdrawn' },
 ] as const
 
-export function canWithdrawEntry(entry: { status: number }) {
-  return entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE
+/**
+ * 已到期、但参考照片还留着等续期（到期后的保留期内）：只认服务端给的 renewableUntilUtc，页面不自己算保留期。
+ * 保留期内条目已停用（腾讯云侧人员已删、不再比对），只是照片还在，所以还能看照片、续期或提前撤回。
+ */
+export function isEntryInRenewalGrace(entry: Pick<FaceUnwelcomeEntry, 'status' | 'renewableUntilUtc'>) {
+  return entry.status === ENTRY_STATUS_EXPIRED && Boolean(entry.renewableUntilUtc)
+}
+
+/** 可撤回：待批准、生效中，或到期后仍在保留期内（撤回会立即删掉留着的参考照片）。 */
+export function canWithdrawEntry(entry: Pick<FaceUnwelcomeEntry, 'status' | 'renewableUntilUtc'>) {
+  return entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE || isEntryInRenewalGrace(entry)
 }
 
 /**
- * 名单条目能否「查看照片」：有照片（photoCount > 0）且条目还是待批准 / 生效中。
- * 已到期 / 已撤回的照片已清理或即将清理（接口返回 410），不显示按钮；能看到条目列表的人就有权限看，不另设权限标志。
+ * 条目的参考照片现在能不能看（列表缩略图与「查看照片」入口共用）：有照片（photoCount > 0），且条目待批准 / 生效中，
+ * 或到期后仍在保留期内（照片留着等续期）。已撤回、或保留期已过的照片已清理或即将清理（接口返回 FACE_MATCH_IMAGE_GONE），不给入口；
+ * 能看到条目列表的人就有权限看，不另设权限标志。
  */
-export function canViewEntryPhotos(entry: { status: number; photoCount: number }) {
-  return entry.photoCount > 0 && (entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE)
+export function canViewEntryPhotos(entry: Pick<FaceUnwelcomeEntry, 'status' | 'photoCount' | 'renewableUntilUtc'>) {
+  if (!(entry.photoCount > 0)) return false
+  return entry.status === ENTRY_STATUS_PENDING || entry.status === ENTRY_STATUS_ACTIVE || isEntryInRenewalGrace(entry)
 }
+
+// ───────────── 条目列表缩略图（每个条目第 1 张参考照片） ─────────────
+
+/** 一页条目最多取多少张缩略图：与后端条目缩略图接口一批的上限一致（一页 PAGE_SIZE 行，不会超过）。 */
+export const ENTRY_THUMBNAIL_LIMIT = 30
+
+/** request = 向条目缩略图接口取；gone = 照片已清理，直接显示「已删除」占位、不请求；placeholder = 没有照片，普通占位。 */
+export type EntryThumbnailPlan = 'request' | 'gone' | 'placeholder'
+
+type EntryThumbnailSource = Pick<FaceUnwelcomeEntry, 'entryId' | 'status' | 'photoCount' | 'renewableUntilUtc'>
+
+/**
+ * 决定一个条目的缩略图来源（不发请求）：
+ * - 照片还能看（见 canViewEntryPhotos：待批准 / 生效中 / 到期后保留期内，且有照片）：取缩略图；
+ * - 已撤回、或已到期且不在保留期内：照片已清理或即将清理，显示「已删除」占位，不请求（不白记一条审计）；
+ * - 其余（没有照片的条目）：普通占位。
+ */
+export function planEntryThumbnail(entry: EntryThumbnailSource): EntryThumbnailPlan {
+  if (entry.entryId && canViewEntryPhotos(entry)) return 'request'
+  if (entry.status === ENTRY_STATUS_EXPIRED || entry.status === ENTRY_STATUS_WITHDRAWN) return 'gone'
+  return 'placeholder'
+}
+
+/** 本页要取缩略图的条目编号：只收 planEntryThumbnail 为 request 的条目，去重、保持顺序，最多 limit 个。 */
+export function collectEntryThumbnailIds(entries: readonly EntryThumbnailSource[], limit = ENTRY_THUMBNAIL_LIMIT): string[] {
+  const result: string[] = []
+  for (const entry of entries) {
+    if (result.length >= limit) break
+    if (planEntryThumbnail(entry) !== 'request' || result.includes(entry.entryId)) continue
+    result.push(entry.entryId)
+  }
+  return result
+}
+
+// ───────────── 到期日规则（提交条目与续期共用） ─────────────
 
 /** 到期日可选的最晚一天（今天起 12 个月，取当天 0 点）。 */
 export function maxExpiryDay(now: Date = new Date()) {
@@ -709,6 +760,39 @@ export function maxExpiryDay(now: Date = new Date()) {
 /** 到期日可选的最早一天（明天）。 */
 export function minExpiryDay(now: Date = new Date()) {
   return dayjs(now).add(1, 'day').startOf('day')
+}
+
+/**
+ * 续期可选的最早一天：明天与「原到期日的后一天」取较晚者（按本地日历日）。
+ * 服务端要求新到期时刻晚于现在、也严格晚于原到期时刻；提交的是所选日期的本地 0 点（expiryToUtcIso），
+ * 选原到期日当天一定不晚于原到期时刻，所以必须从后一天起。原到期日解析不了时退回「明天」，由服务端兜底。
+ */
+export function renewMinDay(currentExpiresAtUtc: string | null | undefined, now: Date = new Date()) {
+  const tomorrow = minExpiryDay(now)
+  const current = currentExpiresAtUtc ? dayjs(currentExpiresAtUtc) : null
+  if (!current || !current.isValid()) return tomorrow
+  const afterCurrent = current.startOf('day').add(1, 'day')
+  return afterCurrent.isAfter(tomorrow) ? afterCurrent : tomorrow
+}
+
+/** 原到期日已经顶到「今天起 12 个月」的上限：没有可选的日期，暂时不能再往后延。 */
+export function isRenewAtMax(currentExpiresAtUtc: string | null | undefined, now: Date = new Date()) {
+  return renewMinDay(currentExpiresAtUtc, now).isAfter(maxExpiryDay(now))
+}
+
+/** 续期的新到期日（yyyy-MM-dd）：必填、晚于今天、晚于原到期日、最晚今天起 12 个月（与服务端一致）。通过返回 null。 */
+export function validateRenewExpiry(
+  expiresOn: string | null | undefined,
+  currentExpiresAtUtc: string | null | undefined,
+  now: Date = new Date(),
+): ValidationIssue | null {
+  const text = normalizeText(expiresOn)
+  if (!text || !dayjs(text).isValid()) return { key: 'faceMatch.validation.expiresRequired' }
+  const day = dayjs(text).startOf('day')
+  if (day.isBefore(minExpiryDay(now))) return { key: 'faceMatch.validation.expiresPast' }
+  if (day.isBefore(renewMinDay(currentExpiresAtUtc, now))) return { key: 'faceMatch.validation.renewNotLater' }
+  if (day.isAfter(maxExpiryDay(now))) return { key: 'faceMatch.validation.expiresTooFar', params: { months: UNWELCOME_MAX_EXPIRY_MONTHS } }
+  return null
 }
 
 export interface FaceUnwelcomeFormValues {

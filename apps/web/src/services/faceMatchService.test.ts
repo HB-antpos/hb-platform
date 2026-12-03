@@ -14,6 +14,7 @@ import {
   createUnwelcomeEntry,
   fetchFaceCaptureResultImage,
   fetchFaceEntryPhoto,
+  fetchFaceEntryThumbnails,
   fetchFaceHitDetail,
   fetchFaceHitImage,
   fetchFaceHitReferenceImage,
@@ -44,6 +45,7 @@ import {
   normalizeFaceUnwelcomeEntry,
   normalizeFaceUnwelcomeStats,
   normalizeFaceUnwelcomeTask,
+  renewUnwelcomeEntry,
   reviewUnwelcomeTask,
   setUnwelcomeDisputeNote,
   updateFaceStoreProfile,
@@ -163,6 +165,8 @@ const entryPayload = {
   daysToExpiry: 12,
   canApprove: true,
   cleanupPending: true,
+  canRenew: true,
+  renewableUntilUtc: '2027-10-31T00:00:00Z',
 }
 
 try {
@@ -456,6 +460,14 @@ try {
   assert.equal(entries.items[0].approvalsNeeded, 2)
   assert.equal(entries.items[0].cleanupPending, true, '清理未完成标志')
   assert.equal(normalizeFaceUnwelcomeEntry({}).cleanupPending, false, '缺字段按没有待清理处理')
+  // 续期字段：canRenew 只认布尔 true；renewableUntilUtc 只认非空字符串；老后端没有这两个字段按「不能续期 / 不在保留期内」
+  assert.equal(entries.items[0].canRenew, true, '能否续期以服务端为准')
+  assert.equal(entries.items[0].renewableUntilUtc, '2027-10-31T00:00:00Z')
+  assert.deepEqual([normalizeFaceUnwelcomeEntry({}).canRenew, normalizeFaceUnwelcomeEntry({}).renewableUntilUtc], [false, null], '缺字段按不能续期处理')
+  assert.equal(normalizeFaceUnwelcomeEntry({ canRenew: 'true' }).canRenew, false, 'canRenew 不是布尔 true 一律当 false')
+  assert.equal(normalizeFaceUnwelcomeEntry({ renewableUntilUtc: null }).renewableUntilUtc, null)
+  assert.equal(normalizeFaceUnwelcomeEntry({ renewableUntilUtc: '  ' }).renewableUntilUtc, null, '空白不算在保留期内')
+  assert.equal(normalizeFaceUnwelcomeEntry({ renewableUntilUtc: 123 }).renewableUntilUtc, null)
   await getUnwelcomeEntries({ page: 1, pageSize: 20 })
   assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries?page=1&pageSize=20', '不筛选时不带 status')
 
@@ -494,6 +506,23 @@ try {
   await setUnwelcomeDisputeNote('E1', 'handled')
   assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries/E1/dispute-note')
   assert.deepEqual(bodyOf(lastCall()), { note: 'handled' })
+  // 续期：POST .../renew，请求体只有 expiresAtUtc；返回归一化后的条目；业务错误码留在 payload 里
+  const renewed = await renewUnwelcomeEntry('E1', '2027-06-01T14:00:00.000Z')
+  assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries/E1/renew')
+  assert.equal(lastCall().init?.method, 'POST')
+  assert.equal(lastCall().init?.cache, 'no-store')
+  assert.deepEqual(bodyOf(lastCall()), { expiresAtUtc: '2027-06-01T14:00:00.000Z' })
+  assert.equal(renewed.entryId, 'E'.repeat(32))
+  await renewUnwelcomeEntry('a/b', '2027-06-01T14:00:00.000Z')
+  assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries/a%2Fb/renew', '路径里的编号要编码')
+  for (const code of ['FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS', 'FACE_MATCH_ENTRY_CHANGED']) {
+    responseFactory = () => json({ success: false, message: 'x', errorCode: code }, 409)
+    await assert.rejects(
+      () => renewUnwelcomeEntry('E1', '2027-06-01T14:00:00.000Z'),
+      (error: unknown) => error instanceof RequestError && error.status === 409 && (error.payload as { errorCode?: string }).errorCode === code,
+    )
+  }
+  responseFactory = () => json({ success: true, data: entryPayload })
 
   // ───────── 复核任务：列表 / 判断 / 统计 ─────────
   // 第三条是旧版后端遗留的「已一审、待二审」任务：nextStep 仍是 second，原样解析（界面按「待复核」显示），
@@ -977,6 +1006,47 @@ try {
   assert.deepEqual((await fetchFaceHitThumbnails(['../x'])).map((item) => item.status), ['denied'])
   assert.equal(calls.length, thumbCalls, '没有合法编号时不发请求')
   await assert.rejects(() => fetchFaceHitThumbnails(Array.from({ length: 31 }, (_, i) => `T${i}`)), /BATCH_TOO_LARGE/)
+
+  // 名单条目缩略图：走自己的接口（不是 results/thumbnails），请求体只有 entryIds（去重、非法编号不发）；
+  // 只认 kind=entry 的结果，与入参同序；非 ok 不带图
+  const entryA = 'a'.repeat(32)
+  const entryB = 'b'.repeat(32)
+  const entryC = 'c'.repeat(32)
+  responseFactory = () =>
+    json({
+      success: true,
+      data: {
+        items: [
+          { kind: 'entry', id: entryA, status: 'ok', imageBase64: 'AQID' },
+          { kind: 'entry', id: entryB, status: 'gone', imageBase64: 'AQID' },
+          { kind: 'hit', id: entryC, status: 'ok', imageBase64: 'AQID' },
+        ],
+      },
+    })
+  const entryThumbController = new AbortController()
+  const entryThumbs = await fetchFaceEntryThumbnails([entryA, '../bad', entryB, entryA, entryC], entryThumbController.signal)
+  assert.equal(new URL(lastCall().url, 'http://localhost').pathname, '/api/react/v1/face-match/unwelcome/entries/thumbnails')
+  assert.equal(lastCall().init?.method, 'POST')
+  assert.equal(lastCall().init?.cache, 'no-store')
+  assert.equal(lastCall().init?.signal, entryThumbController.signal, '缩略图请求可中止')
+  assert.deepEqual(bodyOf(lastCall()), { entryIds: [entryA, entryB, entryC] }, '条目编号只放请求体，不带 kind，不与命中图编号混发')
+  assert.deepEqual(entryThumbs.map((item) => [item.entryId, item.status, item.imageBase64]), [
+    [entryA, 'ok', 'AQID'],
+    ['../bad', 'denied', null],
+    [entryB, 'gone', null],
+    [entryA, 'ok', 'AQID'],
+    [entryC, 'denied', null],
+  ])
+  const entryThumbCalls = calls.length
+  assert.deepEqual(await fetchFaceEntryThumbnails([]), [])
+  assert.deepEqual((await fetchFaceEntryThumbnails(['../x', 'a b'])).map((item) => item.status), ['denied', 'denied'])
+  assert.equal(calls.length, entryThumbCalls, '没有合法条目编号时不发请求')
+  await assert.rejects(() => fetchFaceEntryThumbnails(Array.from({ length: 31 }, (_, i) => `E${i}`)), /BATCH_TOO_LARGE/)
+  assert.equal(calls.length, entryThumbCalls, '超过一批上限不发请求')
+  assert.equal((await fetchFaceEntryThumbnails(Array.from({ length: 30 }, (_, i) => `E${i}`))).length, 30, '恰好 30 个可以')
+  // 命中图缩略图仍只走 results/thumbnails：两个接口互不串用
+  await fetchFaceHitThumbnails([hitTaskId])
+  assert.equal(new URL(lastCall().url, 'http://localhost').pathname, '/api/react/v1/face-match/results/thumbnails')
 
   // 抓拍结果里的命中摘要：自动确认与本人未读（老后端没有这两个字段按 false）
   assert.deepEqual(

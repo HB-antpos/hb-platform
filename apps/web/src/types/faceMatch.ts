@@ -282,8 +282,15 @@ export interface FaceUnwelcomeEntry {
   expiringSoon: boolean
   daysToExpiry: number
   canApprove: boolean
-  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。 */
+  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。到期后保留期内有意留着照片的条目为 false。 */
   cleanupPending: boolean
+  /** 当前登录人此刻能否续期：服务端判定（持有批准权限，且条目生效中或到期后仍在保留期内），页面不按状态自己推断。 */
+  canRenew: boolean
+  /**
+   * 已到期条目的续期截止时刻（UTC）：只有「已到期、参考照片还留着等续期」的条目才有值，过了这个时刻照片被删、只能重新提交；
+   * 其余（待批准 / 生效中 / 已撤回 / 保留期已过）为 null。保留天数由服务端配置，页面不自己算。
+   */
+  renewableUntilUtc: string | null
 }
 
 /** 提交条目的入参；photos 以 multipart 重复字段 `photos` 上传，storeScope 以逗号拼接。 */
@@ -484,6 +491,14 @@ export interface FaceHitSummary {
 /** 命中图缩略图（POST /results/thumbnails 的一项，kind 固定为 hit）。 */
 export interface FaceHitThumbnail {
   taskId: string
+  /** ok / none / gone / denied；只有 ok 时 imageBase64 有值。 */
+  status: string
+  imageBase64: string | null
+}
+
+/** 名单条目缩略图（POST /unwelcome/entries/thumbnails 的一项，kind 固定为 entry）：条目第 1 张参考照片。 */
+export interface FaceEntryThumbnail {
+  entryId: string
   /** ok / none / gone / denied；只有 ok 时 imageBase64 有值。 */
   status: string
   imageBase64: string | null

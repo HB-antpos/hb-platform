@@ -21,12 +21,15 @@ import {
   AUTO_CONFIRM_SCORE_OFF,
   BAND_LABEL_KEYS,
   CATEGORY_OTHER,
+  ENTRY_STATUS_FILTER_OPTIONS,
+  ENTRY_THUMBNAIL_LIMIT,
   FACE_MATCH_ERROR_KEYS,
   GENERIC_ERROR_KEY,
   HIT_NOTIFICATION_TITLE,
   INCIDENT_CATEGORY_OPTIONS,
   MISSING_KEY_LABEL_KEYS,
   NOTIFY_STATE_LABEL_KEYS,
+  PAGE_SIZE,
   PHOTO_MAX_BYTES,
   RESULT_DECISION_LABEL_KEYS,
   RESULT_DECISION_UNKNOWN_KEY,
@@ -45,6 +48,7 @@ import {
   canWithdrawEntry,
   classifyFaceMatchError,
   clampReadCount,
+  collectEntryThumbnailIds,
   describeFaceMatchError,
   computeDismissRate,
   countMissing,
@@ -68,6 +72,8 @@ import {
   getVerdictBlockReasonKey,
   getVisibleTabs,
   hasResultImages,
+  isEntryInRenewalGrace,
+  isRenewAtMax,
   isSameProfileRequest,
   isWriteBlocked,
   maxExpiryDay,
@@ -76,8 +82,10 @@ import {
   normalizeText,
   pickAcceptableFiles,
   pickEnrollableConsents,
+  planEntryThumbnail,
   profileToFormValues,
   referenceIndexes,
+  renewMinDay,
   resolveNotifyState,
   resolveResultDecision,
   resolveTargetAreaView,
@@ -91,6 +99,7 @@ import {
   validateDisputeNote,
   validateFile,
   validatePhotoSet,
+  validateRenewExpiry,
   validateRequiredText,
   validateTrafficQuery,
   validateUnwelcomeEntryForm,
@@ -325,6 +334,7 @@ const REAL_ERROR_CODES = [
   'FACE_MATCH_TENCENT_UNAVAILABLE', 'FACE_MATCH_TENCENT_ERROR',
   'FACE_MATCH_ENTRY_NOT_PENDING', 'FACE_MATCH_APPROVER_IS_SUBMITTER', 'FACE_MATCH_ALREADY_APPROVED_BY_YOU',
   'FACE_MATCH_ENTRY_EXPIRED', 'FACE_MATCH_UNWELCOME_NOT_ENABLED', 'FACE_MATCH_ENTRY_CHANGED',
+  'FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS',
   'FACE_MATCH_TASK_CLOSED', 'FACE_MATCH_SAME_REVIEWER', 'FACE_MATCH_TASK_CHANGED',
   'FACE_MATCH_IMAGE_GONE', 'FACE_MATCH_IMAGE_TOO_LARGE', 'FACE_MATCH_IMAGE_UNSUPPORTED',
   'FACE_MATCH_STORE_DENIED', 'FACE_MATCH_STORE_TIMEOUT', 'FACE_MATCH_STORE_ERROR',
@@ -471,18 +481,53 @@ assert.deepEqual(pickEnrollableConsents(consentList).map((item) => item.id), ['c
 // ───────── 不受欢迎人员名单：类别枚举没有「一般偷窃」 ─────────
 assert.deepEqual(INCIDENT_CATEGORY_OPTIONS.map((option) => option.value), [1, 2, 3])
 assert.equal(INCIDENT_CATEGORY_OPTIONS.length, 3, '只有三个类别')
-assert.equal(canWithdrawEntry({ status: 0 }), true)
-assert.equal(canWithdrawEntry({ status: 1 }), true)
-assert.equal(canWithdrawEntry({ status: 2 }), false)
-assert.equal(canWithdrawEntry({ status: 3 }), false)
+// 到期后的保留期：只认服务端给的 renewableUntilUtc（已到期且有值），页面不自己算保留天数
+const graceUntil = '2026-11-20T00:00:00Z'
+assert.equal(isEntryInRenewalGrace({ status: 2, renewableUntilUtc: graceUntil }), true)
+assert.equal(isEntryInRenewalGrace({ status: 2, renewableUntilUtc: null }), false, '已到期但保留期已过 / 照片已清理')
+assert.equal(isEntryInRenewalGrace({ status: 1, renewableUntilUtc: graceUntil }), false, '只有已到期的条目才算保留期')
+assert.equal(isEntryInRenewalGrace({ status: 3, renewableUntilUtc: graceUntil }), false, '已撤回的不算')
+assert.deepEqual(ENTRY_STATUS_FILTER_OPTIONS.map((option) => option.value), [0, 1, 2, 3], '状态筛选值不变')
+// 撤回：待批准 / 生效中，以及到期后仍在保留期内（撤回会立即删掉留着的照片）；保留期已过的已到期条目与已撤回的不能撤回
+assert.equal(canWithdrawEntry({ status: 0, renewableUntilUtc: null }), true)
+assert.equal(canWithdrawEntry({ status: 1, renewableUntilUtc: null }), true)
+assert.equal(canWithdrawEntry({ status: 2, renewableUntilUtc: null }), false)
+assert.equal(canWithdrawEntry({ status: 2, renewableUntilUtc: graceUntil }), true, '到期后保留期内允许撤回')
+assert.equal(canWithdrawEntry({ status: 3, renewableUntilUtc: null }), false)
+assert.equal(canWithdrawEntry({ status: 3, renewableUntilUtc: graceUntil }), false)
 assert.equal(formatApprovalProgress({ approvalsDone: 1, approvalsNeeded: 2 }), '1 / 2')
-// 查看照片：有照片且待批准 / 生效中才显示；已到期 / 已撤回（照片已清理）与没有照片的不显示
-assert.equal(canViewEntryPhotos({ status: 0, photoCount: 3 }), true)
-assert.equal(canViewEntryPhotos({ status: 1, photoCount: 1 }), true)
-assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3 }), false)
-assert.equal(canViewEntryPhotos({ status: 3, photoCount: 3 }), false)
-assert.equal(canViewEntryPhotos({ status: 1, photoCount: 0 }), false)
-assert.equal(canViewEntryPhotos({ status: 9, photoCount: 2 }), false, '不认识的状态不显示')
+// 查看照片：有照片且待批准 / 生效中 / 到期后保留期内才显示；已撤回、保留期已过（照片已清理）与没有照片的不显示
+assert.equal(canViewEntryPhotos({ status: 0, photoCount: 3, renewableUntilUtc: null }), true)
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: 1, renewableUntilUtc: null }), true)
+assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3, renewableUntilUtc: null }), false)
+assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3, renewableUntilUtc: graceUntil }), true, '到期后保留期内照片还留着，能看')
+assert.equal(canViewEntryPhotos({ status: 2, photoCount: 0, renewableUntilUtc: graceUntil }), false, '保留期内但没有照片不显示')
+assert.equal(canViewEntryPhotos({ status: 3, photoCount: 3, renewableUntilUtc: null }), false)
+assert.equal(canViewEntryPhotos({ status: 1, photoCount: 0, renewableUntilUtc: null }), false)
+assert.equal(canViewEntryPhotos({ status: 9, photoCount: 2, renewableUntilUtc: null }), false, '不认识的状态不显示')
+
+// 列表缩略图：只为照片还能看的条目请求；已撤回 / 保留期已过显示「已删除」占位，不请求；没有照片的普通占位
+const thumbEntry = (entryId: string, status: number, photoCount: number, renewableUntilUtc: string | null = null) => ({ entryId, status, photoCount, renewableUntilUtc })
+assert.equal(planEntryThumbnail(thumbEntry('a', 0, 2)), 'request')
+assert.equal(planEntryThumbnail(thumbEntry('a', 1, 1)), 'request')
+assert.equal(planEntryThumbnail(thumbEntry('a', 2, 1, graceUntil)), 'request', '到期后保留期内仍取缩略图')
+assert.equal(planEntryThumbnail(thumbEntry('a', 2, 1)), 'gone', '保留期已过：已删除占位')
+assert.equal(planEntryThumbnail(thumbEntry('a', 3, 1)), 'gone', '已撤回：已删除占位')
+assert.equal(planEntryThumbnail(thumbEntry('a', 3, 1, graceUntil)), 'gone')
+assert.equal(planEntryThumbnail(thumbEntry('a', 1, 0)), 'placeholder', '没有照片：普通占位')
+assert.equal(planEntryThumbnail(thumbEntry('', 1, 2)), 'placeholder', '没有编号不请求')
+assert.deepEqual(
+  collectEntryThumbnailIds([
+    thumbEntry('p', 0, 1), thumbEntry('gone', 2, 1), thumbEntry('g', 2, 2, graceUntil), thumbEntry('w', 3, 1),
+    thumbEntry('p', 0, 1), thumbEntry('none', 1, 0), thumbEntry('a', 1, 3),
+  ]),
+  ['p', 'g', 'a'],
+  '只收可看照片的条目，去重、保序',
+)
+assert.deepEqual(collectEntryThumbnailIds([thumbEntry('a', 1, 1), thumbEntry('b', 1, 1), thumbEntry('c', 1, 1)], 2), ['a', 'b'], '一批限量')
+assert.equal(collectEntryThumbnailIds(Array.from({ length: 40 }, (_, index) => thumbEntry(`e${index}`, 1, 1))).length, 30, '一批最多 30 个')
+assert.equal(ENTRY_THUMBNAIL_LIMIT, 30)
+assert.ok(PAGE_SIZE <= ENTRY_THUMBNAIL_LIMIT, '一页条目数不能超过缩略图一批的上限，否则有行永远停在加载中')
 
 const photoFiles = (count: number) =>
   Array.from({ length: count }, (_, index) => new File([new Uint8Array([index + 1])], `p${index}.jpg`, { type: 'image/jpeg' }))
@@ -523,6 +568,54 @@ assert.equal(maxExpiryDay(now).format('YYYY-MM-DD'), '2027-10-13')
 const expiryIso = expiryToUtcIso('2027-10-13')
 assert.equal(new Date(expiryIso).getTime(), new Date(2027, 9, 13, 0, 0, 0, 0).getTime())
 assert.ok(new Date(expiryIso).getTime() <= new Date(2027, 9, 13, 15, 0).getTime())
+
+// 续期日期：与提交条目同一套规则，再加「必须晚于原到期日」。now = 2026-10-13 15:00（本地），明天 = 10-14，上限 = 2027-10-13。
+// 原到期时刻用「本地某天 0 点」构造（提交条目时就是这样生成的），断言只看本地日历日。
+const localMidnightIso = (year: number, month: number, day: number) => new Date(year, month - 1, day).toISOString()
+const activeExpiry = localMidnightIso(2026, 12, 20)
+assert.equal(renewMinDay(activeExpiry, now).format('YYYY-MM-DD'), '2026-12-21', '生效中：最早是原到期日的后一天')
+assert.equal(renewMinDay(localMidnightIso(2026, 10, 14), now).format('YYYY-MM-DD'), '2026-10-15', '原到期日就是明天：最早后天')
+assert.equal(renewMinDay(localMidnightIso(2026, 10, 13), now).format('YYYY-MM-DD'), '2026-10-14', '原到期日是今天：最早明天')
+assert.equal(renewMinDay(localMidnightIso(2026, 9, 1), now).format('YYYY-MM-DD'), '2026-10-14', '已到期（保留期内）：最早明天')
+assert.equal(renewMinDay(new Date(2026, 11, 20, 18, 30).toISOString(), now).format('YYYY-MM-DD'), '2026-12-21', '原到期时刻不在 0 点也按本地日历日的后一天')
+assert.equal(renewMinDay('not-a-date', now).format('YYYY-MM-DD'), '2026-10-14', '原到期日解析不了退回明天')
+assert.equal(renewMinDay(null, now).format('YYYY-MM-DD'), '2026-10-14')
+assert.equal(validateRenewExpiry('', activeExpiry, now)?.key, 'faceMatch.validation.expiresRequired')
+assert.equal(validateRenewExpiry('nonsense', activeExpiry, now)?.key, 'faceMatch.validation.expiresRequired')
+assert.equal(validateRenewExpiry('2026-10-13', activeExpiry, now)?.key, 'faceMatch.validation.expiresPast', '今天不行')
+assert.equal(validateRenewExpiry('2026-12-01', activeExpiry, now)?.key, 'faceMatch.validation.renewNotLater', '早于原到期日不行')
+assert.equal(validateRenewExpiry('2026-12-20', activeExpiry, now)?.key, 'faceMatch.validation.renewNotLater', '原到期日当天不行（必须严格晚于原到期时刻）')
+assert.equal(validateRenewExpiry('2026-12-21', activeExpiry, now), null, '原到期日的后一天可以')
+assert.equal(validateRenewExpiry('2027-10-13', activeExpiry, now), null, '恰好 12 个月可以')
+const tooFar = validateRenewExpiry('2027-10-14', activeExpiry, now)
+assert.deepEqual([tooFar?.key, tooFar?.params?.months], ['faceMatch.validation.expiresTooFar', 12], '超过 12 个月不行')
+assert.equal(validateRenewExpiry('2026-10-14', localMidnightIso(2026, 9, 1), now), null, '已到期的条目：明天起即可')
+// 选中的日期提交为当天本地 0 点，必然严格晚于原到期时刻
+assert.ok(new Date(expiryToUtcIso(renewMinDay(activeExpiry, now).format('YYYY-MM-DD'))).getTime() > new Date(activeExpiry).getTime())
+assert.ok(
+  new Date(expiryToUtcIso(renewMinDay(new Date(2026, 11, 20, 23, 59).toISOString(), now).format('YYYY-MM-DD'))).getTime() > new Date(2026, 11, 20, 23, 59).getTime(),
+  '原到期时刻在当天最后一分钟也成立',
+)
+// 原到期日已顶到上限：没有可选日期
+assert.equal(isRenewAtMax(localMidnightIso(2027, 10, 13), now), true)
+assert.equal(validateRenewExpiry('2027-10-13', localMidnightIso(2027, 10, 13), now)?.key, 'faceMatch.validation.renewNotLater')
+assert.equal(isRenewAtMax(localMidnightIso(2027, 10, 12), now), false, '差一天还能延到上限当天')
+assert.equal(validateRenewExpiry('2027-10-13', localMidnightIso(2027, 10, 12), now), null)
+assert.equal(isRenewAtMax(activeExpiry, now), false)
+assert.equal(isRenewAtMax(localMidnightIso(2026, 9, 1), now), false)
+
+// 续期的三个错误码都有各自文案键；字段错误带上字段名
+for (const code of ['FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS', 'FACE_MATCH_ENTRY_CHANGED']) {
+  assert.equal(classifyFaceMatchError(new RequestError('x', 409, { success: false, errorCode: code })), `faceMatch.errors.${code}`)
+}
+assert.equal(
+  describeFaceMatchError(
+    (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    new RequestError('x', 400, { success: false, errorCode: 'FACE_MATCH_FIELD_INVALID', details: { field: 'expiresAtUtc' } }),
+  ),
+  'faceMatch.errors.FACE_MATCH_FIELD_INVALIDfaceMatch.errors.fieldSuffix:{"field":"expiresAtUtc"}',
+  '续期日期被服务端拒绝时提示是哪个字段',
+)
 
 // 请求入参：门店去重去空；非 Other 不带说明
 const entryInput = buildUnwelcomeEntryInput({ ...validEntry, categoryNote: 'leftover', storeScope: ['1008', ' 1008 ', '1010', ''] })

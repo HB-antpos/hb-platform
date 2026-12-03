@@ -449,7 +449,7 @@ export type RowThumbnailPlan =
   | { type: "request"; target: ThumbnailTarget }
   /** 没有可取的图：显示占位图标，不请求。 */
   | { type: "placeholder" }
-  /** 命中图已过保留期：占位图标 + 「已删除」小条，不请求。 */
+  /** 图已过保留期 / 已清理（命中图、已撤回或保留期已过的名单条目照片）：占位图标 + 「已删除」小条，不请求。 */
   | { type: "gone" };
 
 /**
@@ -483,6 +483,19 @@ export function collectThumbnailTargets(
   prefetch: { before: number; after: number } = THUMBNAIL_PREFETCH,
   allowedKinds: readonly FaceThumbnailKind[] = ALL_THUMBNAIL_KINDS,
 ): ThumbnailTarget[] {
+  return collectPlannedThumbnailTargets(rows, visibleIndexes, (row) => planRowThumbnail(row, allowedKinds), prefetch);
+}
+
+/**
+ * 上面那套「可见的在前、向下预取、向上预取、去重、只收需要请求的行」的通用实现：行是什么、每行取哪张图由 plan 决定。
+ * 抓拍 / 命中列表与名单条目列表共用，保证两处的加载顺序与预取量一致。
+ */
+export function collectPlannedThumbnailTargets<T>(
+  rows: readonly T[],
+  visibleIndexes: readonly number[],
+  plan: (row: T) => RowThumbnailPlan,
+  prefetch: { before: number; after: number } = THUMBNAIL_PREFETCH,
+): ThumbnailTarget[] {
   const visible = [...new Set(visibleIndexes.filter((index) => Number.isInteger(index) && index >= 0))].sort((a, b) => a - b);
   if (visible.length === 0) return [];
   const first = visible[0];
@@ -495,12 +508,12 @@ export function collectThumbnailTargets(
   for (const index of order) {
     const row = rows[index];
     if (!row) continue;
-    const plan = planRowThumbnail(row, allowedKinds);
-    if (plan.type !== "request") continue;
-    const key = thumbnailKey(plan.target);
+    const rowPlan = plan(row);
+    if (rowPlan.type !== "request") continue;
+    const key = thumbnailKey(rowPlan.target);
     if (seen.has(key)) continue;
     seen.add(key);
-    targets.push(plan.target);
+    targets.push(rowPlan.target);
   }
   return targets;
 }

@@ -7,15 +7,19 @@ import {
   canRetryEntryPhoto,
   canViewEntryPhotos,
   canWithdrawEntry,
+  collectEntryThumbnailTargets,
   createEntryPhotoSession,
   entryPhotoErrorKey,
   entryStatusFromFilter,
   entryStatusTone,
   formatApprovalProgress,
   incidentCategoryLabelKey,
+  isEntryInRenewalGrace,
+  isRenewPrimary,
   mergePages,
   needsMultipleApprovals,
   nextPageParam,
+  planEntryThumbnail,
   resolveEntryActions,
   reviewStatusFromFilter,
   reviewStatusTone,
@@ -87,34 +91,85 @@ assert.equal(needsMultipleApprovals({ approvalsNeeded: 1 }), false);
 assert.deepEqual(summarizeStoreScope(["1", "2"]), { visible: ["1", "2"], extra: 0 });
 assert.deepEqual(summarizeStoreScope(["1", "2", "3", "4", "5"]), { visible: ["1", "2", "3"], extra: 2 });
 
-// ───────── 行内操作：批准只看服务端 canApprove + Approve 权限；其余看 Manage ─────────
+// ───────── 行内操作：批准 / 续期只看服务端 canApprove / canRenew + Approve 权限；其余看 Manage ─────────
+/** 保留期截止时刻（服务端只在「已到期、照片还留着」时给）。 */
+const GRACE_UNTIL = "2026-12-20T00:00:00Z";
+function row(status: number, extra: { canApprove?: boolean; canRenew?: boolean; renewableUntilUtc?: string | null } = {}) {
+  return { status, canApprove: false, canRenew: false, renewableUntilUtc: null, ...extra };
+}
 {
-  const pending = { status: 0, canApprove: true };
+  const pending = row(0, { canApprove: true });
   const all = { unwelcomeManage: true, unwelcomeApprove: true };
-  assert.deepEqual(resolveEntryActions(pending, all, false), { approve: true, dispute: true, withdraw: true });
+  assert.deepEqual(resolveEntryActions(pending, all, false), { approve: true, dispute: true, withdraw: true, renew: false });
   // 服务端说不能批准（例如提交人本人且非管理员、已批过）→ 即使有 Approve 权限也不显示
-  assert.equal(resolveEntryActions({ status: 0, canApprove: false }, all, false).approve, false);
+  assert.equal(resolveEntryActions(row(0), all, false).approve, false);
   // 有 canApprove 但没有 Approve 权限标志 → 不显示
   assert.equal(resolveEntryActions(pending, { unwelcomeManage: true, unwelcomeApprove: false }, false).approve, false);
   // 只有 Approve 权限（无 Manage）：不能写备注、不能撤回
-  assert.deepEqual(resolveEntryActions(pending, { unwelcomeManage: false, unwelcomeApprove: true }, false), { approve: true, dispute: false, withdraw: false });
-  // 已撤回 / 已过期不能再撤回
-  assert.equal(resolveEntryActions({ status: 3, canApprove: false }, all, false).withdraw, false);
-  assert.equal(resolveEntryActions({ status: 2, canApprove: false }, all, false).withdraw, false);
-  assert.equal(resolveEntryActions({ status: 1, canApprove: false }, all, false).withdraw, true, "生效中的可以撤回");
-  // 功能未开启：一律只读
-  assert.deepEqual(resolveEntryActions(pending, all, true), { approve: false, dispute: false, withdraw: false });
-  assert.equal(canWithdrawEntry({ status: 0 }), true);
-  assert.equal(canWithdrawEntry({ status: 3 }), false);
+  assert.deepEqual(resolveEntryActions(pending, { unwelcomeManage: false, unwelcomeApprove: true }, false), { approve: true, dispute: false, withdraw: false, renew: false });
+  // 已撤回 / 保留期已过的已过期条目不能再撤回
+  assert.equal(resolveEntryActions(row(3), all, false).withdraw, false);
+  assert.equal(resolveEntryActions(row(2), all, false).withdraw, false);
+  assert.equal(resolveEntryActions(row(1), all, false).withdraw, true, "生效中的可以撤回");
+  // 功能未开启：一律只读（续期也不行）
+  assert.deepEqual(resolveEntryActions(row(1, { canApprove: true, canRenew: true }), all, true), { approve: false, dispute: false, withdraw: false, renew: false });
+  assert.equal(canWithdrawEntry(row(0)), true);
+  assert.equal(canWithdrawEntry(row(3)), false);
+
+  // 续期：只认服务端 canRenew，再加 Approve 权限标志；App 不按状态自己推断
+  assert.equal(resolveEntryActions(row(1, { canRenew: true }), all, false).renew, true, "生效中、服务端允许：可续期");
+  assert.equal(resolveEntryActions(row(1), all, false).renew, false, "生效中但服务端不允许（没有批准权限等）：不显示");
+  assert.equal(resolveEntryActions(row(1, { canRenew: true }), { unwelcomeManage: true, unwelcomeApprove: false }, false).renew, false, "没有 Approve 权限标志不显示");
+  assert.equal(resolveEntryActions(row(1, { canRenew: true }), { unwelcomeManage: false, unwelcomeApprove: true }, false).renew, true, "续期不需要 Manage");
+  // 到期后的保留期：可续期、可提前撤回；刚到期还没停用完毕时服务端 canRenew=false，不显示续期但仍可撤回
+  const inGrace = row(2, { canRenew: true, renewableUntilUtc: GRACE_UNTIL });
+  assert.deepEqual(resolveEntryActions(inGrace, all, false), { approve: false, dispute: true, withdraw: true, renew: true });
+  assert.deepEqual(resolveEntryActions(row(2, { renewableUntilUtc: GRACE_UNTIL }), all, false), { approve: false, dispute: true, withdraw: true, renew: false });
+  assert.equal(isEntryInRenewalGrace(inGrace), true);
+  assert.equal(isEntryInRenewalGrace(row(2)), false, "已到期但没有保留期截止时刻：不在保留期");
+  assert.equal(isEntryInRenewalGrace(row(2, { renewableUntilUtc: "" })), false);
+  assert.equal(isEntryInRenewalGrace(row(1, { renewableUntilUtc: GRACE_UNTIL })), false, "只有已到期才谈保留期");
+  assert.equal(isEntryInRenewalGrace(row(3, { renewableUntilUtc: GRACE_UNTIL })), false, "已撤回没有保留期");
+
+  // 续期按钮的轻重：已到期在等续期、或快到期 → 实心；其余生效中的只是可选操作
+  assert.equal(isRenewPrimary({ status: 2, expiringSoon: false }), true);
+  assert.equal(isRenewPrimary({ status: 1, expiringSoon: true }), true);
+  assert.equal(isRenewPrimary({ status: 1, expiringSoon: false }), false);
 }
 
-// ───────── 条目「查看照片」：入口可见性 ─────────
-assert.equal(canViewEntryPhotos({ status: 0, photoCount: 3 }), true, "待批准且有照片：显示入口");
-assert.equal(canViewEntryPhotos({ status: 1, photoCount: 1 }), true, "生效中且有照片：显示入口");
-assert.equal(canViewEntryPhotos({ status: 2, photoCount: 3 }), false, "已到期：照片已清理或即将清理");
-assert.equal(canViewEntryPhotos({ status: 3, photoCount: 3 }), false, "已撤回：照片已清理或即将清理");
-assert.equal(canViewEntryPhotos({ status: 0, photoCount: 0 }), false, "没有照片不显示入口");
-assert.equal(canViewEntryPhotos({ status: 1, photoCount: Number.NaN }), false);
+// ───────── 条目参考照片现在能不能看（缩略图与「查看照片」入口共用） ─────────
+{
+  const photos = (status: number, photoCount: number, renewableUntilUtc: string | null = null) => ({ status, photoCount, renewableUntilUtc });
+  assert.equal(canViewEntryPhotos(photos(0, 3)), true, "待批准且有照片：显示入口");
+  assert.equal(canViewEntryPhotos(photos(1, 1)), true, "生效中且有照片：显示入口");
+  assert.equal(canViewEntryPhotos(photos(2, 3)), false, "已到期且不在保留期：照片已清理或即将清理");
+  assert.equal(canViewEntryPhotos(photos(2, 3, GRACE_UNTIL)), true, "到期后保留期内：照片留着等续期，可以看");
+  assert.equal(canViewEntryPhotos(photos(2, 0, GRACE_UNTIL)), false, "保留期内但没有照片");
+  assert.equal(canViewEntryPhotos(photos(3, 3)), false, "已撤回：照片已清理或即将清理");
+  assert.equal(canViewEntryPhotos(photos(3, 3, GRACE_UNTIL)), false, "已撤回没有保留期");
+  assert.equal(canViewEntryPhotos(photos(0, 0)), false, "没有照片不显示入口");
+  assert.equal(canViewEntryPhotos(photos(1, Number.NaN)), false);
+}
+
+// ───────── 条目卡片缩略图：取不取、取谁 ─────────
+{
+  const entry = (entryId: string, status: number, photoCount: number, renewableUntilUtc: string | null = null) => ({ entryId, status, photoCount, renewableUntilUtc });
+  assert.deepEqual(planEntryThumbnail(entry("e1", 0, 2)), { type: "request", target: { kind: "entry", id: "e1" } });
+  assert.deepEqual(planEntryThumbnail(entry("e2", 1, 1)), { type: "request", target: { kind: "entry", id: "e2" } });
+  assert.deepEqual(planEntryThumbnail(entry("e3", 2, 1, GRACE_UNTIL)), { type: "request", target: { kind: "entry", id: "e3" } }, "保留期内照片还在");
+  assert.deepEqual(planEntryThumbnail(entry("e4", 2, 1)), { type: "gone" }, "保留期已过：显示已删除，不请求");
+  assert.deepEqual(planEntryThumbnail(entry("e5", 2, 0)), { type: "gone" });
+  assert.deepEqual(planEntryThumbnail(entry("e6", 3, 2)), { type: "gone" }, "已撤回：显示已删除，不请求");
+  assert.deepEqual(planEntryThumbnail(entry("e7", 0, 0)), { type: "placeholder" }, "待批准但没有照片：普通占位，不声称已删除");
+  assert.deepEqual(planEntryThumbnail(entry("", 1, 2)), { type: "placeholder" }, "没有编号不请求");
+
+  // 可见的在前、向下预取 4 条、向上预取 2 条；不需要请求的条目（已删除 / 占位）不进入
+  const entries = Array.from({ length: 12 }, (_, index) => entry(`e${index}`, index === 7 ? 3 : 1, 1));
+  const ids = (targets: ReturnType<typeof collectEntryThumbnailTargets>) => targets.map((target) => target.id);
+  assert.deepEqual(ids(collectEntryThumbnailTargets(entries, [5, 6])), ["e5", "e6", "e8", "e9", "e10", "e4", "e3"], "已撤回的 e7 不请求");
+  assert.deepEqual(collectEntryThumbnailTargets(entries, []), [], "没有可见行不请求");
+  assert.ok(collectEntryThumbnailTargets(entries, [0]).every((target) => target.kind === "entry"), "条目列表只取 kind=entry");
+}
 assert.equal(entryPhotoErrorKey("gone"), "unwelcome.photos.gone");
 for (const kind of ["notConfigured", "forbidden", "unauthorized", "missing", "failed"] as const) {
   assert.equal(entryPhotoErrorKey(kind), "unwelcome.photos.failed", kind);

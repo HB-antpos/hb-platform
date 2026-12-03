@@ -348,6 +348,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken);
 
+    Task ApplyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2216,6 +2220,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AndroidNativeUpdatePolicyScopeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceUnwelcomeRenewalSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两个新列的类型与可空性都通过后协调器才登记账本。
+        await VerifyFaceUnwelcomeRenewalAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceUnwelcomeRenewalSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

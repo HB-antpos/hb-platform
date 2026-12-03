@@ -11,6 +11,7 @@ import {
   normalizeFaceHitUnreadCount,
   normalizeFaceMatchConfig,
   normalizeFaceStoreProfile,
+  ENTRY_THUMBNAIL_KINDS,
   normalizeFaceThumbnailResults,
   normalizeFaceUnwelcomeEntry,
   normalizeFaceUnwelcomeEntryPage,
@@ -118,6 +119,16 @@ import {
   assert.equal(entry.approvalsDone, 1);
   assert.equal(normalizeFaceUnwelcomeEntry({ canApprove: "true" }).canApprove, false, "canApprove 只认布尔 true");
   assert.equal(normalizeFaceUnwelcomeEntry({}).cleanupPending, false);
+  // 续期：能否续期只认服务端的布尔 true；保留期截止时刻缺失 / 空串都是 null
+  assert.equal(entry.canRenew, false);
+  assert.equal(entry.renewableUntilUtc, null);
+  const inGrace = normalizeFaceUnwelcomeEntry({ status: 2, canRenew: true, renewableUntilUtc: "2026-12-20T00:00:00Z" });
+  assert.equal(inGrace.canRenew, true);
+  assert.equal(inGrace.renewableUntilUtc, "2026-12-20T00:00:00Z");
+  assert.equal(normalizeFaceUnwelcomeEntry({ canRenew: "true" }).canRenew, false, "canRenew 只认布尔 true");
+  assert.equal(normalizeFaceUnwelcomeEntry({ canRenew: 1 }).canRenew, false);
+  assert.equal(normalizeFaceUnwelcomeEntry({ renewableUntilUtc: "" }).renewableUntilUtc, null);
+  assert.equal(normalizeFaceUnwelcomeEntry({ renewableUntilUtc: 20261220 }).renewableUntilUtc, null);
 
   const page = normalizeFaceUnwelcomeEntryPage({ items: [{ entryId: "a" }, { entryId: "b" }], page: 2, hasMore: true });
   assert.equal(page.items.length, 2);
@@ -428,6 +439,13 @@ assert.equal(normalizeFaceHitUnreadCount(5), 0, "返回体不是对象按 0（�
   assert.deepEqual(normalizeFaceThumbnailResults({ items: [{ kind: "hit", id: "t", status: "teapot", imageBase64: "/9j/" }] }), [{ kind: "hit", id: "t", status: "none", imageBase64: null }]);
   // kind 不认识 / id 缺失的项丢弃
   assert.deepEqual(normalizeFaceThumbnailResults({ items: [{ kind: "face", id: "x", status: "ok", imageBase64: "/9j/" }, { kind: "hit", status: "ok", imageBase64: "/9j/" }, null, "x"] }), []);
+  // 两个缩略图接口的种类互不通用：抓拍 / 命中接口不认 entry，条目接口只认 entry
+  assert.deepEqual(normalizeFaceThumbnailResults({ items: [{ kind: "entry", id: "e1", status: "ok", imageBase64: "/9j/" }] }), [], "抓拍 / 命中接口回 entry：丢弃");
+  assert.deepEqual(
+    normalizeFaceThumbnailResults({ items: [{ kind: "entry", id: "e1", status: "ok", imageBase64: "/9j/" }, { kind: "capture", id: "c1", status: "ok", imageBase64: "/9j/" }, { kind: "entry", id: "e2", status: "gone", imageBase64: "/9j/" }] }, ENTRY_THUMBNAIL_KINDS),
+    [{ kind: "entry", id: "e1", status: "ok", imageBase64: "/9j/" }, { kind: "entry", id: "e2", status: "gone", imageBase64: null }],
+    "条目接口回 capture：丢弃；非 ok 不保留图",
+  );
   assert.deepEqual(normalizeFaceThumbnailResults(null), []);
   assert.deepEqual(normalizeFaceThumbnailResults({ items: "nope" }), []);
   assert.deepEqual(Object.keys(normalizeFaceThumbnailResults({ items: [{ kind: "hit", id: "t", status: "none" }] })[0]).sort(), ["id", "imageBase64", "kind", "status"]);

@@ -12,7 +12,7 @@ import {
   UNWELCOME_PHOTO_MAX,
   UNWELCOME_PHOTO_MIN,
 } from "./constants";
-import { expiryToUtcIso, maxExpiryDay, minExpiryDay, parseYmd } from "./dates";
+import { addDaysYmd, expiryToUtcIso, formatLocalDate, maxExpiryDay, minExpiryDay, parseYmd } from "./dates";
 import type { FacePhotoDraft } from "./types";
 
 /** 一条校验结果：文案键（faceMatch 命名空间）+ 插值参数。 */
@@ -85,6 +85,35 @@ export function validateEntryForm(
 export function validateExpiry(expiresOn: string, now: Date): ValidationIssue | null {
   if (!parseYmd(expiresOn)) return { key: "validation.expiresRequired" };
   if (expiresOn < minExpiryDay(now)) return { key: "validation.expiresPast" };
+  if (expiresOn > maxExpiryDay(now)) {
+    return { key: "validation.expiresTooFar", params: { months: UNWELCOME_MAX_EXPIRY_MONTHS } };
+  }
+  return null;
+}
+
+/**
+ * 续期可选的最早一天：明天与「原到期日的后一天」取较晚者。
+ * 服务端要求新到期时刻晚于现在、也严格晚于原到期时刻；提交的是所选日期的本地 0 点，
+ * 所以选原到期日当天一定不晚于原到期时刻，必须从后一天起。原到期日解析不了时退回「明天」，由服务端兜底。
+ */
+export function renewMinDay(currentExpiresAtUtc: string, now: Date): string {
+  const tomorrow = minExpiryDay(now);
+  const current = formatLocalDate(currentExpiresAtUtc);
+  if (!parseYmd(current)) return tomorrow;
+  const afterCurrent = addDaysYmd(current, 1);
+  return afterCurrent > tomorrow ? afterCurrent : tomorrow;
+}
+
+/** 原到期日已经顶到「今天起 12 个月」的上限：没有可选的日期，暂时不能再往后延。 */
+export function isRenewAtMax(currentExpiresAtUtc: string, now: Date): boolean {
+  return renewMinDay(currentExpiresAtUtc, now) > maxExpiryDay(now);
+}
+
+/** 续期的新到期日：必填、晚于今天、晚于原到期日、最晚今天起 12 个月（与服务端一致）。 */
+export function validateRenewExpiry(expiresOn: string, currentExpiresAtUtc: string, now: Date): ValidationIssue | null {
+  if (!parseYmd(expiresOn)) return { key: "validation.expiresRequired" };
+  if (expiresOn < minExpiryDay(now)) return { key: "validation.expiresPast" };
+  if (expiresOn < renewMinDay(currentExpiresAtUtc, now)) return { key: "validation.renewNotLater" };
   if (expiresOn > maxExpiryDay(now)) {
     return { key: "validation.expiresTooFar", params: { months: UNWELCOME_MAX_EXPIRY_MONTHS } };
   }
