@@ -606,7 +606,7 @@ sudo find "${DATA_DIR:?}/raw" -mindepth 1 | wc -l                               
 ```text
 摄像机 → Nginx → 接收端点（P0 逻辑不变：鉴权 → 原样落盘 raw/ → 立刻 200）
                      ↓（完全解耦，处理慢 / 库挂 / COS 挂都不影响回 200）
-         后台处理器 CaptureProcessingService（每 5 秒一轮，每轮最多 50 条，串行）
+         后台处理器 CaptureProcessingService（每 5 秒一轮，每轮最多 50 条；同店串行、跨店并行，最多同时 4 家店）
            找 raw/ 下有 .json、没有 .processed / .failed、.retry 已到期的报文
            → 宽容解析（JSON / XML / 裸 XML、不规范 multipart，失败也不丢：记 ParseStatus / ParseNote）
            → 存图（COS 开：私有桶；COS 关：本地 images/）
@@ -682,7 +682,7 @@ FACE_INGEST_DB_CONNECTION=Server=db.example.invalid,1433;Database=HBweb;User ID=
 ```
 
 启动校验：连接串格式非法、`FACE_INGEST_COS_ENABLED=true` 但桶 / 地域 / 两个密钥缺任何一个 → 容器起不来，`docker logs` 只报键名、不打印值；
-连接串格式对但连不上 → 照常启动，接收端点 503（13.1）。处理节奏（`ProcessingIntervalSeconds=5`、`ProcessingBatchSize=50`、`ProcessingMaxAttempts=10`）、
+连接串格式对但连不上 → 照常启动，接收端点 503（13.1）。处理节奏（`ProcessingIntervalSeconds=5`、`ProcessingBatchSize=50`、`ProcessingParallelism=4`、`ProcessingMaxAttempts=10`）、
 摄像机表刷新周期（30 秒）、COS 键前缀（`face-ingest`）与是否上传原始报文（`UploadRawBody=false`）沿用 appsettings 默认，不开放 `.env` 覆盖。
 
 ### 13.5 从 `cameras.json` 迁到 `FaceCamera` 表
@@ -1448,6 +1448,9 @@ ORDER BY StoreCode, StatDate, StatHour;
 其它口径：
 
 - **同一家店串行**（每店一把锁）：相邻两条抓拍不会同时判成「新访客」而重复建人；不同店互不阻塞。
+- **按门店并行处理**（`FaceIngest:ProcessingParallelism`，1–32，默认 4，写错时容器起不来）：每轮的待处理报文按门店分组，同一家店的报文按接收时间一条接一条处理（先到的那条才是「新访客」），不同门店同时处理，最多同时几家店由这一项决定。只有一家店有摄像机时与逐条处理完全相同；设为 1 即退回逐条处理。分组按摄像机表里的门店，摄像机表里找不到的摄像机单独成组。
+- **合并写库**：每条抓拍的数据库往返从约 9 次降到 2 次——事件行与图片行一次发完（`SqlCaptureEventWriter.WriteAsync`，事务在 SQL 批处理里，任何一步出错整段回滚）；计数与评估行一次发完（`SqlFaceMatchStore.ApplyTrafficAsync`，评估行在计数事务提交之后单独执行，它失败不影响计数，仍记 `Face match evaluation row in Match mode failed`）。服务搬到悉尼、库留在新加坡后，每次往返约 240 毫秒，这一步每条省约 1.7 秒。图片超过 64 张的异常报文退回逐条发送（SQL Server 单个请求最多 2100 个参数），结果相同。数据库账号权限不变。
+- **写库 SQL 的实测**：CI 上没有 SQL Server，这几段 SQL 的真实行为（受限账号权限下能执行、重复判定、整段回滚、评估行失败不回滚计数、并发累加不丢）用一组默认不编译的测试验证。改了写库 SQL 之后在本机跑一遍：起一个一次性 SQL Server（`mcr.microsoft.com/mssql/server:2022-latest`），设置 `HB_FACE_SQLSERVER_TEST_CONNECTION` 为它的管理员连接串，`dotnet test BlazorApp.FaceIngest.Tests -p:HbFaceSqlServerTests=true --filter FaceIngestSqlServerTests`。测试自己建临时库与临时登录（权限照抄本文的授权脚本），用完删掉；连接串不要指向任何真实环境。
 - `CaptureCount` 按**人脸张数**计（一条报文通常只有一张）。没有人脸图的报文（移动侦测、解析失败）照 `Capture` 入库，不计数、不写评估行。
 - 访客库营业日 = 抓拍接收时刻在门店时区的本地日期；`FaceVisitGroup.DeleteAfterUtc` = 营业日次日本地 02:00 对应的 UTC。
   处理时已过该时间的**迟到积压抓拍**不再建库建人（只计抓拍数），避免重建一个没人清理的库。

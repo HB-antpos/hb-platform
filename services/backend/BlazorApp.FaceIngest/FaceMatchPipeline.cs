@@ -35,10 +35,16 @@ internal sealed record MatchCapture(
 
 /// <summary>
 /// 一条抓拍的处理结果（不含任何生物信息）。<paramref name="Evaluation"/> 是这条抓拍的判定与员工 / 访客相似度，
-/// 处理器据此写一行 FaceMatchEvaluation（2026-10-16 起 Match 与 Capture 一样留存照片与事件行，另做计数与名单比对）；
+/// 流水线与计数在同一次往返里写成一行 FaceMatchEvaluation（2026-10-16 起 Match 与 Capture 一样留存照片与事件行，另做计数与名单比对）；
 /// 为 null 表示「没有可记的判定」（重复报文、没有人脸、没开任何比对、腾讯云调用失败 / 熔断），此时不写评估行（主 API 显示为未评估）。
+/// <paramref name="EvaluationStored"/> 为 false 表示评估行写失败（计数不受影响），由处理器记 Warning。
 /// </summary>
-internal sealed record MatchOutcome(bool Duplicate, TrafficDelta Delta, int UnwelcomeTasks, EvaluationRecord? Evaluation = null);
+internal sealed record MatchOutcome(
+    bool Duplicate,
+    TrafficDelta Delta,
+    int UnwelcomeTasks,
+    EvaluationRecord? Evaluation = null,
+    bool EvaluationStored = true);
 
 /// <summary>
 /// Match 比对流水线（设计第 5、8、14.3 节；原「匹配后丢弃」，2026-10-16 起照片与记录由处理器按 Capture 口径先留存，本类只做比对）。业务口径：
@@ -293,18 +299,21 @@ internal sealed class FaceMatchPipeline
         }
 
         var delta = counters.ToDelta();
+        var evaluationStored = true;
         // 影子模式不写计数桶（生产那边已经计过这条抓拍），增量照样随结果带回、由处理器记到本机。
         if (!delta.IsEmpty && !_settings.ShadowEnabled)
         {
-            // 关键逻辑：一条抓拍的全部计数（含访客库行的 VisitorCount）在同一个事务里写一次。
-            await _store.ApplyTrafficAsync(
+            // 关键逻辑：一条抓拍的全部计数（含访客库行的 VisitorCount）在同一个事务里写一次；
+            // 评估行在同一次往返里、计数提交之后写（合并写库），它失败不影响计数。
+            evaluationStored = await _store.ApplyTrafficAsync(
                 new TrafficUpdate(capture.StoreCode, HourStart(capture.ReceivedAtUtc), delta, visitorGroup?.GroupId, visitorsAdded),
+                evaluation,
                 cancellationToken);
         }
 
         // 只有落库成功才登记「已处理的请求体」，失败重试时不会被当成重复而漏计。
         RememberBody(bodyKey, now);
-        return new MatchOutcome(false, delta, unwelcomeTasks, evaluation);
+        return new MatchOutcome(false, delta, unwelcomeTasks, evaluation, evaluationStored);
     }
 
     // ---------------------------------------------------------------- Capture 模式评估
@@ -516,7 +525,7 @@ internal sealed class FaceMatchPipeline
         var delta = counters.ToDelta();
         if (!delta.IsEmpty && !_settings.ShadowEnabled)
         {
-            await _store.ApplyTrafficAsync(new TrafficUpdate(capture.StoreCode, HourStart(capture.ReceivedAtUtc), delta, null, 0), cancellationToken);
+            await _store.ApplyTrafficAsync(new TrafficUpdate(capture.StoreCode, HourStart(capture.ReceivedAtUtc), delta, null, 0), null, cancellationToken);
         }
 
         RememberBody(bodyKey, now);

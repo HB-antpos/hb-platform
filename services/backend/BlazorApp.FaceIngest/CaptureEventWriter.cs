@@ -1,4 +1,6 @@
 using System.Data;
+using System.Globalization;
+using System.Text;
 using Microsoft.Data.SqlClient;
 
 namespace BlazorApp.FaceIngest;
@@ -163,6 +165,82 @@ VALUES
      @FaceScore, @CameraFaceId, @AttributesJson, @CreatedAtUtc);
 """;
 
+    /// <summary>
+    /// 一次往返写完一条抓拍（合并写库，docs/plans/2026-12-03-face-match-aws-self-hosted.md）：开事务 → 查是否已存在（加锁）→
+    /// 不存在则查重复来源并插事件行 → 逐张图片「不存在才插」→ 提交 → 返回三个结果。逻辑与逐条发送的旧写法一一对应，
+    /// 只是从「每步一次往返」变成「整段一次发过去」。服务搬到悉尼、库留在新加坡后，每次往返约 240 毫秒，这一步省下约 1.5 秒。
+    /// 图片部分按张数把 <see cref="WriteEventImageSqlTemplate"/> 重复拼接，每张用带序号的参数（@ImageId0、@ImageId1…）；
+    /// 拼接的只有固定模板与序号，没有任何外部值。
+    /// </summary>
+    internal const string WriteEventHeadSql = """
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+DECLARE @Exists bit = 0, @DuplicateOf char(32) = NULL, @EventInserted bit = 0, @ImagesInserted int = 0;
+BEGIN TRANSACTION;
+SELECT @Exists = 1, @DuplicateOf = [DuplicateOfCaptureId]
+FROM [dbo].[FaceCaptureEvent] WITH (UPDLOCK, HOLDLOCK)
+WHERE [CaptureId] = @CaptureId;
+IF @Exists = 0
+BEGIN
+    SELECT TOP (1) @DuplicateOf = [CaptureId]
+    FROM [dbo].[FaceCaptureEvent]
+    WHERE [CameraId] = @CameraId
+      AND [BodySha256] = @BodySha256
+      AND [CaptureId] <> @CaptureId
+      AND [ReceivedAtUtc] >= @WindowStartUtc
+      AND [ReceivedAtUtc] <= @ReceivedAtUtc
+    ORDER BY [ReceivedAtUtc] ASC, [CaptureId] ASC;
+    INSERT INTO [dbo].[FaceCaptureEvent]
+        ([CaptureId], [CameraId], [StoreCode], [ReceivedAtUtc], [CameraEventTime], [EventType], [EventState],
+         [CameraMac], [CameraChannel], [BodySha256], [BodyBytes], [IsRetransmission], [DuplicateOfCaptureId],
+         [FaceCount], [ParseStatus], [ParseNote], [RawStorage], [RawObjectKey], [MatchStatus], [CreatedAtUtc])
+    VALUES
+        (@CaptureId, @CameraId, @StoreCode, @ReceivedAtUtc, @CameraEventTime, @EventType, @EventState,
+         @CameraMac, @CameraChannel, @BodySha256, @BodyBytes, @IsRetransmission, @DuplicateOf,
+         @FaceCount, @ParseStatus, @ParseNote, @RawStorage, @RawObjectKey, 0, @CreatedAtUtc);
+    SET @EventInserted = 1;
+END;
+""";
+
+    /// <summary>一张图片的模板；<c>{i}</c> 换成图片序号。</summary>
+    internal const string WriteEventImageSqlTemplate = """
+IF NOT EXISTS (SELECT 1 FROM [dbo].[FaceCaptureImage] WHERE [ImageId] = @ImageId{i})
+BEGIN
+    INSERT INTO [dbo].[FaceCaptureImage]
+        ([ImageId], [CaptureId], [Kind], [PartIndex], [FaceIndex], [Storage], [ObjectKey], [ContentType],
+         [ByteSize], [Sha256], [Width], [Height], [RectX], [RectY], [RectW], [RectH], [RectNormalized],
+         [FaceScore], [CameraFaceId], [AttributesJson], [CreatedAtUtc])
+    VALUES
+        (@ImageId{i}, @ImageCaptureId{i}, @Kind{i}, @PartIndex{i}, @FaceIndex{i}, @Storage{i}, @ObjectKey{i}, @ContentType{i},
+         @ByteSize{i}, @Sha256{i}, @Width{i}, @Height{i}, @RectX{i}, @RectY{i}, @RectW{i}, @RectH{i}, @RectNormalized{i},
+         @FaceScore{i}, @CameraFaceId{i}, @AttributesJson{i}, @CreatedAtUtc{i});
+    SET @ImagesInserted += 1;
+END;
+""";
+
+    internal const string WriteEventTailSql = """
+COMMIT TRANSACTION;
+SELECT @EventInserted AS [EventInserted], @ImagesInserted AS [ImagesInserted], @DuplicateOf AS [DuplicateOf];
+""";
+
+    /// <summary>
+    /// 一次往返最多带的图片张数。每张 21 个参数、事件 20 个，SQL Server 单个请求最多 2100 个参数；
+    /// 海康正常一条两张（人脸 + 背景），超过这个数的异常报文退回逐条发送的旧写法，结果相同、只是慢。
+    /// </summary>
+    internal const int MaxImagesPerBatch = 64;
+
+    /// <summary>拼出 N 张图片的整段 SQL。</summary>
+    internal static string BuildWriteEventSql(int imageCount)
+    {
+        var builder = new StringBuilder(WriteEventHeadSql, WriteEventHeadSql.Length + (imageCount * WriteEventImageSqlTemplate.Length) + WriteEventTailSql.Length);
+        for (var i = 0; i < imageCount; i++)
+        {
+            builder.Append(WriteEventImageSqlTemplate.Replace("{i}", i.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        }
+
+        return builder.Append(WriteEventTailSql).ToString();
+    }
+
     internal const string TouchLastSeenSql = """
 UPDATE [dbo].[FaceCamera]
 SET [LastSeenAtUtc] = @SeenAtUtc
@@ -180,6 +258,41 @@ WHERE [CameraId] = @CameraId
     }
 
     public async Task<CaptureWriteOutcome> WriteAsync(
+        CaptureEventRecord captureEvent,
+        IReadOnlyList<CaptureImageRecord> images,
+        CancellationToken cancellationToken)
+    {
+        if (images.Count > MaxImagesPerBatch)
+        {
+            return await WriteWithRoundTripsAsync(captureEvent, images, cancellationToken);
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = CreateCommand(connection, null, BuildWriteEventSql(images.Count));
+        AddEventParameters(command, captureEvent, duplicateOf: null, includeDuplicateOf: false);
+        command.Parameters.Add(Parameter("@WindowStartUtc", SqlDbType.DateTime2, 0, captureEvent.ReceivedAtUtc - DuplicateWindow));
+        for (var i = 0; i < images.Count; i++)
+        {
+            AddImageParameters(command, images[i], i.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // 关键逻辑：XACT_ABORT ON 下批处理里任何一步出错，SQL Server 都会回滚整个事务并把错误抛回来，
+        // 不会留下「事件行写了、图片行没写」的半截状态；连接断开时事务同样由服务器回滚。
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            throw new InvalidOperationException("Capture write batch returned no result row.");
+        }
+
+        return new CaptureWriteOutcome(
+            reader.GetBoolean(0),
+            reader.GetInt32(1),
+            reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    /// <summary>逐条发送的旧写法：只用于图片张数超过 <see cref="MaxImagesPerBatch"/> 的异常报文。</summary>
+    private async Task<CaptureWriteOutcome> WriteWithRoundTripsAsync(
         CaptureEventRecord captureEvent,
         IReadOnlyList<CaptureImageRecord> images,
         CancellationToken cancellationToken)
@@ -269,7 +382,7 @@ WHERE [CameraId] = @CameraId
         return result is string id ? id : null;
     }
 
-    private static void AddEventParameters(SqlCommand command, CaptureEventRecord e, string? duplicateOf)
+    private static void AddEventParameters(SqlCommand command, CaptureEventRecord e, string? duplicateOf, bool includeDuplicateOf = true)
     {
         var p = command.Parameters;
         p.Add(Parameter("@CaptureId", SqlDbType.Char, 32, e.CaptureId));
@@ -284,7 +397,10 @@ WHERE [CameraId] = @CameraId
         p.Add(Parameter("@BodySha256", SqlDbType.Char, 64, e.BodySha256));
         p.Add(Parameter("@BodyBytes", SqlDbType.BigInt, 0, e.BodyBytes));
         p.Add(Parameter("@IsRetransmission", SqlDbType.Bit, 0, e.IsRetransmission));
-        p.Add(Parameter("@DuplicateOfCaptureId", SqlDbType.Char, 32, duplicateOf));
+        if (includeDuplicateOf)
+        {
+            p.Add(Parameter("@DuplicateOfCaptureId", SqlDbType.Char, 32, duplicateOf));
+        }
         p.Add(Parameter("@FaceCount", SqlDbType.Int, 0, e.FaceCount));
         p.Add(Parameter("@ParseStatus", SqlDbType.TinyInt, 0, (byte)e.ParseStatus));
         p.Add(Parameter("@ParseNote", SqlDbType.NVarChar, 500, e.ParseNote));
@@ -293,30 +409,31 @@ WHERE [CameraId] = @CameraId
         p.Add(Parameter("@CreatedAtUtc", SqlDbType.DateTime2, 0, e.CreatedAtUtc));
     }
 
-    private static void AddImageParameters(SqlCommand command, CaptureImageRecord i)
+    /// <summary>图片参数；<paramref name="suffix"/> 是一次往返写法里的图片序号（逐条写法为空）。</summary>
+    private static void AddImageParameters(SqlCommand command, CaptureImageRecord i, string suffix = "")
     {
         var p = command.Parameters;
-        p.Add(Parameter("@ImageId", SqlDbType.Char, 32, i.ImageId));
-        p.Add(Parameter("@CaptureId", SqlDbType.Char, 32, i.CaptureId));
-        p.Add(Parameter("@Kind", SqlDbType.TinyInt, 0, (byte)i.Kind));
-        p.Add(Parameter("@PartIndex", SqlDbType.Int, 0, i.PartIndex));
-        p.Add(Parameter("@FaceIndex", SqlDbType.Int, 0, i.FaceIndex));
-        p.Add(Parameter("@Storage", SqlDbType.NVarChar, 16, i.Storage));
-        p.Add(Parameter("@ObjectKey", SqlDbType.NVarChar, 400, i.ObjectKey));
-        p.Add(Parameter("@ContentType", SqlDbType.NVarChar, 64, i.ContentType));
-        p.Add(Parameter("@ByteSize", SqlDbType.Int, 0, i.ByteSize));
-        p.Add(Parameter("@Sha256", SqlDbType.Char, 64, i.Sha256));
-        p.Add(Parameter("@Width", SqlDbType.Int, 0, i.Width));
-        p.Add(Parameter("@Height", SqlDbType.Int, 0, i.Height));
-        p.Add(DecimalParameter("@RectX", i.RectX));
-        p.Add(DecimalParameter("@RectY", i.RectY));
-        p.Add(DecimalParameter("@RectW", i.RectW));
-        p.Add(DecimalParameter("@RectH", i.RectH));
-        p.Add(Parameter("@RectNormalized", SqlDbType.Bit, 0, i.RectNormalized));
-        p.Add(DecimalParameter("@FaceScore", i.FaceScore));
-        p.Add(Parameter("@CameraFaceId", SqlDbType.NVarChar, 64, i.CameraFaceId));
-        p.Add(Parameter("@AttributesJson", SqlDbType.NVarChar, 2000, i.AttributesJson));
-        p.Add(Parameter("@CreatedAtUtc", SqlDbType.DateTime2, 0, i.CreatedAtUtc));
+        p.Add(Parameter("@ImageId" + suffix, SqlDbType.Char, 32, i.ImageId));
+        p.Add(Parameter(suffix.Length == 0 ? "@CaptureId" : "@ImageCaptureId" + suffix, SqlDbType.Char, 32, i.CaptureId));
+        p.Add(Parameter("@Kind" + suffix, SqlDbType.TinyInt, 0, (byte)i.Kind));
+        p.Add(Parameter("@PartIndex" + suffix, SqlDbType.Int, 0, i.PartIndex));
+        p.Add(Parameter("@FaceIndex" + suffix, SqlDbType.Int, 0, i.FaceIndex));
+        p.Add(Parameter("@Storage" + suffix, SqlDbType.NVarChar, 16, i.Storage));
+        p.Add(Parameter("@ObjectKey" + suffix, SqlDbType.NVarChar, 400, i.ObjectKey));
+        p.Add(Parameter("@ContentType" + suffix, SqlDbType.NVarChar, 64, i.ContentType));
+        p.Add(Parameter("@ByteSize" + suffix, SqlDbType.Int, 0, i.ByteSize));
+        p.Add(Parameter("@Sha256" + suffix, SqlDbType.Char, 64, i.Sha256));
+        p.Add(Parameter("@Width" + suffix, SqlDbType.Int, 0, i.Width));
+        p.Add(Parameter("@Height" + suffix, SqlDbType.Int, 0, i.Height));
+        p.Add(DecimalParameter("@RectX" + suffix, i.RectX));
+        p.Add(DecimalParameter("@RectY" + suffix, i.RectY));
+        p.Add(DecimalParameter("@RectW" + suffix, i.RectW));
+        p.Add(DecimalParameter("@RectH" + suffix, i.RectH));
+        p.Add(Parameter("@RectNormalized" + suffix, SqlDbType.Bit, 0, i.RectNormalized));
+        p.Add(DecimalParameter("@FaceScore" + suffix, i.FaceScore));
+        p.Add(Parameter("@CameraFaceId" + suffix, SqlDbType.NVarChar, 64, i.CameraFaceId));
+        p.Add(Parameter("@AttributesJson" + suffix, SqlDbType.NVarChar, 2000, i.AttributesJson));
+        p.Add(Parameter("@CreatedAtUtc" + suffix, SqlDbType.DateTime2, 0, i.CreatedAtUtc));
     }
 
     private static SqlCommand CreateCommand(SqlConnection connection, SqlTransaction? transaction, string sql)
