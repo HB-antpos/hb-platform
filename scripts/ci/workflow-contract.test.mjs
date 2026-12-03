@@ -880,6 +880,8 @@ test('Mobile CI 同时执行 iOS 与 Android bundle 构建', () => {
     androidRunner.indexOf('  pos-handheld-android)'),
   )
   assert.doesNotMatch(mobileAndroidCase, /prebuild[^\n]*--clean/)
+  // Expo SDK 58 起 prebuild 默认清空原生目录；不显式 --no-clean 会删掉入库的原生定制。
+  assert.match(mobileAndroidCase, /npx expo prebuild[^\n]*--no-clean/)
   for (const task of [
     ':hb-app-installer:testDebugUnitTest',
     ':app:compileDebugKotlin',

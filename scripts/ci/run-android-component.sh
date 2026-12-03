@@ -23,7 +23,9 @@ case "$component" in
     (
       cd apps/mobile
       # 保留仓库内的打印机等原生定制，只同步配置并刷新本地 Expo 模块自动链接。
-      EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install
+      # Expo SDK 58 起 prebuild 默认先清空再重建原生目录，必须显式 --no-clean，
+      # 否则会删掉入库的 HbPrinter 等定制，CI 编译的就成了模板工程而不是仓库里的工程。
+      EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install --no-clean
     )
     bash apps/mobile/android/gradlew \
       -p apps/mobile/android \
