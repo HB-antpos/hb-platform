@@ -720,6 +720,9 @@ public interface IFaceUnwelcomeService
 
     Task<FaceUnwelcomeEntryDto> ApproveEntryAsync(string entryId, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
+    /// <summary>名单条目参考照片（条目列表「查看照片」）：门店范围同条目列表，只给待批准 / 已生效条目，每次查看写审计。</summary>
+    Task<FaceMatchImageContent> GetEntryPhotoAsync(string entryId, int index, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
     Task<FaceUnwelcomeEntryDto> WithdrawEntryAsync(
         string entryId, FaceUnwelcomeWithdrawRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);
 

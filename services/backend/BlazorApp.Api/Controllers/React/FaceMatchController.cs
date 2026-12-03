@@ -248,6 +248,23 @@ public sealed class FaceMatchController(
         string entryId, [FromBody] FaceUnwelcomeDisputeRequest? request, CancellationToken cancellationToken) =>
         RunAsync(() => unwelcomeService.SetDisputeNoteAsync(entryId, request ?? new(), ResolveActor(), cancellationToken));
 
+    /// <summary>
+    /// 名单条目参考照片（条目列表「查看照片」，index 从 0 起，张数见条目的 photoCount）：
+    /// 权限与条目列表一致（Unwelcome.Manage 或 Approve 任一，动作内判定）；规则同其它看图接口——
+    /// 服务端转发字节、不缓存、不嗅探、每次查看都写审计。
+    /// </summary>
+    [HttpGet("unwelcome/entries/{entryId}/photos/{index:int}")]
+    public async Task<IActionResult> EntryPhoto(string entryId, int index, CancellationToken cancellationToken)
+    {
+        var flags = await ResolveFlagsAsync();
+        if (!flags.UnwelcomeManage && !flags.UnwelcomeApprove)
+        {
+            return Forbidden();
+        }
+
+        return await RunImageAsync(() => unwelcomeService.GetEntryPhotoAsync(entryId, index, ResolveActor(), cancellationToken));
+    }
+
     // ---------- 复核任务 ----------
 
     [HttpGet("unwelcome/tasks")]
