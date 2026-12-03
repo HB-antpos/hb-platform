@@ -230,6 +230,26 @@ test("Android printer drops a ready SPP session when its ACL link or the adapter
   assert.match(source, /registerReceiver\(linkStateReceiver, filter, Context\.RECEIVER_NOT_EXPORTED\)/);
 });
 
+test("Android SPP writes are confirmed by a status reply and stay unknown without one", async () => {
+  const [source, status] = await Promise.all([
+    read("modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterModule.kt"),
+    read("modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterSppStatus.kt"),
+  ]);
+
+  // 只用实时状态查询（DLE EOT 1），不走纸、不开钱箱。
+  assert.match(status, /val QUERY = byteArrayOf\(0x10, 0x04, 0x01\)/);
+  // 先丢旧字节、写指令、再查询；有回应才记 completed，否则维持 unknown。
+  assert.match(
+    source,
+    /private fun startSppWrite[\s\S]*?discardPending\(socket\.inputStream\)[\s\S]*?output\.write\(data\)[\s\S]*?output\.write\(HbPrinterSppStatus\.QUERY\)[\s\S]*?awaitReply\([\s\S]*?if \(confirmed\)[\s\S]*?state = "completed"[\s\S]*?state = "unknown"/,
+  );
+  // 指令只写一次：整个模块里没有第二处写同一份数据。
+  assert.equal(source.match(/output\.write\(data\)/g)?.length, 1);
+  // 不支持查询的打印机连续两次后不再白等；换连接清零。
+  assert.match(source, /sppStatusMisses < HbPrinterSppStatus\.MISS_LIMIT/);
+  assert.match(source, /private fun clearConnectedTransport[\s\S]*?sppStatusMisses = 0/);
+});
+
 test("Android printer adds a USB Host transport that works without Bluetooth", async () => {
   const source = await read(
     "modules/hb-printer/android/src/main/java/expo/modules/hbprinter/HbPrinterModule.kt",

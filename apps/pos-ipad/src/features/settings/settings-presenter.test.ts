@@ -1396,6 +1396,7 @@ for (const [nativeCode, expectedStatus] of [
   ["PRINTER_USB_DETACHED", "printer-usb-not-found"],
   ["PRINTER_USB_PERMISSION_DENIED", "printer-usb-permission-denied"],
   ["PRINTER_USB_PERMISSION_TIMEOUT", "printer-usb-permission-denied"],
+  ["PRINTER_SPP_PAIRING_REQUIRED", "printer-pairing-required"],
   ["PRINTER_CONNECT_TIMEOUT", "printer-connect-failed"],
 ] as const) {
   test(`连接打印机失败 ${nativeCode} 显示 ${expectedStatus} 且不保存设置`, async () => {

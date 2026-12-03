@@ -6,6 +6,7 @@ import {
   Keyboard,
   Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -3049,6 +3050,9 @@ function PeripheralsPane({
   const printerPickerBusy = printerPickerStatus !== "ready";
   const printerPickerPermissionRequired =
     printerPickerError === "printer-bluetooth-permission-required";
+  // 只有安卓原生层会拒绝未配对的经典蓝牙打印机。
+  const printerPickerPairingRequired =
+    printerPickerError === "printer-pairing-required";
 
   const scanPrinterDevices = async () => {
     setPrinterPickerVisible(true);
@@ -3374,7 +3378,8 @@ function PeripheralsPane({
                 {t("printer.pickerTitle")}
               </Text>
               <Text style={styles.printerPickerHint}>
-                {t("printer.pickerHint")}
+                {/* 经典蓝牙只有安卓能用，iPad 保持原来的说明。 */}
+                {t(Platform.OS === "android" ? "printer.pickerHintClassic" : "printer.pickerHint")}
               </Text>
             </View>
 
@@ -3405,6 +3410,21 @@ function PeripheralsPane({
                         label={t("action.openSystemSettings")}
                         onPress={() => void Linking.openSettings()}
                         testID="settings-printer-open-system-settings"
+                      />
+                    </View>
+                  </>
+                ) : null}
+                {printerPickerPairingRequired ? (
+                  <>
+                    <Text style={styles.printerPickerPermissionHint}>
+                      {t("printer.pairingRequiredHint")}
+                    </Text>
+                    <View style={styles.printerPickerPermissionAction}>
+                      <ActionButton
+                        icon="open-in-new"
+                        label={t("action.openBluetoothSettings")}
+                        onPress={() => void openAndroidBluetoothSettings()}
+                        testID="settings-printer-open-bluetooth-settings"
                       />
                     </View>
                   </>
@@ -3460,8 +3480,13 @@ function PeripheralsPane({
                             {device.id}
                           </Text>
                         </View>
-                        <Text style={styles.deviceTransport}>
-                          {device.transport}
+                        <Text
+                          style={styles.deviceTransport}
+                          testID={`settings-printer-device-transport-${device.id}`}
+                        >
+                          {device.transport === "bluetooth-classic"
+                            ? t(classicPrinterTransportKey(device.paired))
+                            : device.transport}
                         </Text>
                       </View>
                       <ActionButton
@@ -4727,6 +4752,21 @@ function confirmationTitle(
       });
     default:
       return settingsText(locale, "confirmation.restartApp");
+  }
+}
+
+function classicPrinterTransportKey(paired: boolean | undefined): SettingsCopyKey {
+  if (paired === true) return "printer.transport.classicPaired";
+  if (paired === false) return "printer.transport.classicUnpaired";
+  return "printer.transport.classic";
+}
+
+/** 打开系统蓝牙设置页；个别安卓 ROM 不支持该 Intent 时退回应用详情页。 */
+async function openAndroidBluetoothSettings(): Promise<void> {
+  try {
+    await Linking.sendIntent("android.settings.BLUETOOTH_SETTINGS");
+  } catch {
+    await Linking.openSettings();
   }
 }
 

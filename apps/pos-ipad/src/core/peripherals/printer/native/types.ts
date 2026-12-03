@@ -13,6 +13,8 @@ export type BluetoothPrinterDevice = {
   name: string;
   rssi: number | null;
   isXprinter: boolean;
+  /** 经典蓝牙是否已在系统里配对；BLE、USB 与 iOS 为 null / 缺失。 */
+  bonded?: boolean | null;
 };
 
 export type BluetoothPrinterStatus = {

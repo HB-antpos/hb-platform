@@ -204,6 +204,8 @@ class HbPrinterModule : Module() {
   private var bleMtuWaitTimer: ScheduledFuture<*>? = null
   private var sppSocket: BluetoothSocket? = null
   private var connectingSppSocket: BluetoothSocket? = null
+  /** 本次 SPP 连接里连续要不到状态回应的次数；换连接即清零。只在状态线程读写。 */
+  private var sppStatusMisses = 0
 
   private var usbReceiverRegistered = false
   private var usbConnection: UsbDeviceConnection? = null
@@ -1352,6 +1354,7 @@ class HbPrinterModule : Module() {
     runCatching { gatt?.close() }
     runCatching { sppSocket?.close() }
     sppSocket = null
+    sppStatusMisses = 0
     runCatching { connectingSppSocket?.close() }
     connectingSppSocket = null
     val connection = usbConnection
@@ -1612,11 +1615,19 @@ class HbPrinterModule : Module() {
       )
       return
     }
+    val queryStatus = sppStatusMisses < HbPrinterSppStatus.MISS_LIMIT
     ioExecutor.execute {
       try {
         val output = socket.outputStream
+        if (queryStatus) HbPrinterSppStatus.discardPending(socket.inputStream)
         output.write(data)
         output.flush()
+        // RFCOMM flush 仅表示字节交给系统；向打印机要一次状态回应来确认指令已送达。
+        val confirmed = queryStatus && run {
+          output.write(HbPrinterSppStatus.QUERY)
+          output.flush()
+          HbPrinterSppStatus.awaitReply(socket.inputStream, HbPrinterSppStatus.waitMs(data.size))
+        }
         postState {
           val operation = pendingOperation
           if (
@@ -1626,7 +1637,15 @@ class HbPrinterModule : Module() {
           ) {
             return@postState
           }
-          // RFCOMM flush 仅表示字节交给系统，ESC/POS 打印机没有业务 ACK。
+          if (confirmed) {
+            sppStatusMisses = 0
+            finishPendingOperation(
+              state = "completed",
+              message = "经典蓝牙打印机已回应状态查询，指令已送达。",
+            )
+            return@postState
+          }
+          if (queryStatus) sppStatusMisses += 1
           finishPendingOperation(
             state = "unknown",
             message = "SPP 命令已写入 RFCOMM，但打印机没有返回确认。",
