@@ -597,15 +597,22 @@ export function createProductionSettingsComposition(
           });
         }
         return Object.freeze(
-          scanned.devices.map((device) =>
-            Object.freeze({
+          scanned.devices.map((device) => {
+            // 安卓原生层用标识前缀区分通道：usb:<VID>-<PID> 是已插入的 USB 打印机，spp:<地址> 是经典蓝牙，
+            // 其余是低功耗蓝牙。双模打印机会同名出现两条，推荐标只给低功耗那条。
+            const classic = isClassicPrinterId(device.id);
+            return Object.freeze({
               id: device.id,
               name: device.name,
-              // 安卓原生层用 usb:<VID>-<PID> 标识已插入的 USB 打印机，其余都是蓝牙设备。
-              transport: isUsbPrinterId(device.id) ? "usb" : "bluetooth-le",
-              preferred: device.name.toLowerCase() === "printer001",
-            }),
-          ),
+              transport: isUsbPrinterId(device.id)
+                ? "usb"
+                : classic
+                  ? "bluetooth-classic"
+                  : "bluetooth-le",
+              preferred: !classic && device.name.toLowerCase() === "printer001",
+              ...(classic && device.paired !== undefined ? { paired: device.paired } : {}),
+            });
+          }),
         );
       },
       connect: async (peripheralId, signal) => {
@@ -876,15 +883,15 @@ const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/gu;
  * ID 不合规（非字符串、超长、含控制字符）的设备直接跳过，因为连接时无法安全回传。
  */
 export function sanitizeScannedPrinters(
-  devices: readonly Readonly<{ id: unknown; name: unknown }>[],
+  devices: readonly Readonly<{ id: unknown; name: unknown; bonded?: unknown }>[],
 ): Readonly<{
-  devices: readonly Readonly<{ id: string; name: string }>[];
+  devices: readonly Readonly<{ id: string; name: string; paired?: boolean }>[];
   sanitizedCount: number;
   skippedCount: number;
 }> {
   let sanitizedCount = 0;
   let skippedCount = 0;
-  const usable: Readonly<{ id: string; name: string }>[] = [];
+  const usable: Readonly<{ id: string; name: string; paired?: boolean }>[] = [];
   for (const device of devices) {
     const id = typeof device.id === "string" ? device.id.trim() : "";
     if (
@@ -902,7 +909,14 @@ export function sanitizeScannedPrinters(
     ).trim();
     const name = cleaned || SCANNED_PRINTER_FALLBACK_NAME;
     if (name !== rawName.trim()) sanitizedCount += 1;
-    usable.push(Object.freeze({ id, name }));
+    // 只有经典蓝牙带配对状态；旧原生包与其它通道没有这个布尔值。
+    usable.push(
+      Object.freeze({
+        id,
+        name,
+        ...(typeof device.bonded === "boolean" ? { paired: device.bonded } : {}),
+      }),
+    );
   }
   return Object.freeze({
     devices: Object.freeze(usable),
@@ -913,6 +927,11 @@ export function sanitizeScannedPrinters(
 
 export function isUsbPrinterId(id: string): boolean {
   return id.trim().toLowerCase().startsWith("usb:");
+}
+
+/** 经典蓝牙（串口）打印机标识，只有安卓原生层会返回。 */
+export function isClassicPrinterId(id: string): boolean {
+  return id.trim().toLowerCase().startsWith("spp:");
 }
 
 /** 按 UTF-16 长度截断但不拆开代理对，避免留下半个 emoji。 */

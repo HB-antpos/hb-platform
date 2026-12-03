@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, waitFor, within } from "@testing-library/react-native";
-import { Linking, StyleSheet } from "react-native";
+import { Linking, Platform, StyleSheet } from "react-native";
 
 import {
   API_ENTRY_OVERRIDE_STORAGE_KEY,
@@ -2416,6 +2416,65 @@ describe("SettingsScreen", () => {
     ).toBeNull();
   });
 
+  it("安卓的经典蓝牙打印机标出配对状态，未配对时引导去系统蓝牙设置", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const sendIntent = jest.spyOn(Linking, "sendIntent").mockResolvedValue(undefined);
+    const port = new ScreenSettingsPort();
+    port.printerDevices = [
+      {
+        id: "spp:AA:BB:CC:DD:EE:01",
+        name: "Printer A",
+        preferred: false,
+        transport: "bluetooth-classic",
+        paired: true,
+      },
+      {
+        id: "spp:AA:BB:CC:DD:EE:02",
+        name: "Printer B",
+        preferred: false,
+        transport: "bluetooth-classic",
+        paired: false,
+      },
+      {
+        id: "ble:AA:BB:CC:DD:EE:03",
+        name: "Printer C",
+        preferred: false,
+        transport: "bluetooth-le",
+      },
+    ];
+    port.printerConnectionError = Object.assign(new Error("pair first"), {
+      code: "PRINTER_SPP_PAIRING_REQUIRED",
+    });
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await screen.findByTestId("settings-pane-content-general");
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    await fireEvent.press(screen.getByTestId("settings-printer-scan"));
+    await screen.findByTestId("settings-printer-device-spp:AA:BB:CC:DD:EE:01");
+
+    const transport = (id: string) =>
+      screen.getByTestId(`settings-printer-device-transport-${id}`).props.children;
+    expect(transport("spp:AA:BB:CC:DD:EE:01")).toBe("经典蓝牙 · 已配对");
+    expect(transport("spp:AA:BB:CC:DD:EE:02")).toMatch(/^经典蓝牙 · 未配对/u);
+    // 低功耗蓝牙条目的写法保持原样。
+    expect(transport("ble:AA:BB:CC:DD:EE:03")).toBe("bluetooth-le");
+    expect(screen.getByText(/经典蓝牙需先在/u)).toBeTruthy();
+
+    await fireEvent.press(
+      screen.getByTestId("settings-printer-connect-spp:AA:BB:CC:DD:EE:02"),
+    );
+    await waitFor(() =>
+      expect(presenter.getState().statusCode).toBe("printer-pairing-required"),
+    );
+    await fireEvent.press(
+      screen.getByTestId("settings-printer-open-bluetooth-settings"),
+    );
+    expect(sendIntent).toHaveBeenCalledWith("android.settings.BLUETOOTH_SETTINGS");
+    sendIntent.mockRestore();
+    platform.restore();
+  });
+
   it("连接失败与已连接但保存失败显示不同的本地化状态", async () => {
     const connectionFailurePort = new ScreenSettingsPort();
     connectionFailurePort.printerConnectionFailure = true;
@@ -3828,6 +3887,7 @@ class ScreenSettingsPort implements SettingsControlPort {
   public cashDrawerTests = 0;
   public clearedPrinterSettings = 0;
   public printerConnectionFailure = false;
+  public printerConnectionError: Error | null = null;
   public printerDevices: readonly SettingsPrinterDevice[] = [
     {
       id: "printer001",
@@ -3997,6 +4057,7 @@ class ScreenSettingsPort implements SettingsControlPort {
     if (this.printerConnectionFailure) {
       throw new Error("printer connection failed");
     }
+    if (this.printerConnectionError) throw this.printerConnectionError;
     this.connectedPrinters.push(peripheralId);
   }
 

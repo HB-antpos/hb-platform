@@ -421,6 +421,8 @@ export type SettingsPrinterDevice = Readonly<{
   name: string;
   transport: string;
   preferred: boolean;
+  /** 经典蓝牙是否已在系统里配对；其它通道没有这个字段。 */
+  paired?: boolean;
 }>;
 
 export const SETTINGS_PRINTER_TEST_OUTCOME_UNKNOWN =
@@ -705,6 +707,7 @@ export type SettingsStatusCode =
   | "printer-test-passed"
   | "printer-test-unknown"
   | "printer-usb-not-found"
+  | "printer-pairing-required"
   | "printer-usb-permission-denied"
   | "receipt-profile-load-failed"
   | "receipt-profile-loaded"
@@ -4701,6 +4704,7 @@ function normalizePrinterDevice(
     name: boundedPublicText(device.name, 120),
     transport: boundedPublicText(device.transport, 32),
     preferred: device.preferred === true,
+    ...(typeof device.paired === "boolean" ? { paired: device.paired } : {}),
   });
 }
 
@@ -4769,7 +4773,7 @@ function printerScanFailureStatus(error: unknown): SettingsStatusCode {
   return bluetoothStatusByCode[code] ?? "printer-scan-failed";
 }
 
-/** USB 打印机连接失败时给出能照着做的提示；其余仍是通用的「连接失败」。 */
+/** USB 未插好 / 未授权、经典蓝牙未配对时给出能照着做的提示；其余仍是通用的「连接失败」。 */
 function printerConnectFailureStatus(error: unknown): SettingsStatusCode {
   const code =
     error && typeof error === "object" && "code" in error && typeof error.code === "string"
@@ -4782,6 +4786,9 @@ function printerConnectFailureStatus(error: unknown): SettingsStatusCode {
     case "PRINTER_USB_PERMISSION_DENIED":
     case "PRINTER_USB_PERMISSION_TIMEOUT":
       return "printer-usb-permission-denied";
+    // 经典蓝牙未配对时原生层在建立串口连接前就拒绝。
+    case "PRINTER_SPP_PAIRING_REQUIRED":
+      return "printer-pairing-required";
     default:
       return "printer-connect-failed";
   }

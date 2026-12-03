@@ -311,6 +311,15 @@ export const settingsEnglishCopy = {
   "printer.bluetoothPermissionHint":
     "Allow HB POS to use Bluetooth in {{device}} Settings, then return to the app and scan again.",
   "action.openSystemSettings": "Open system settings",
+  "printer.pickerHintClassic":
+    "Plugged-in USB printers are listed first; the rest are nearby classic Bluetooth and Bluetooth Low Energy (BLE) devices. BLE connects directly; classic Bluetooth must be paired in {{device}} Bluetooth settings first. printer001 is the recommended BLE target.",
+  "printer.transport.classic": "Classic Bluetooth",
+  "printer.transport.classicPaired": "Classic Bluetooth · paired",
+  "printer.transport.classicUnpaired":
+    "Classic Bluetooth · not paired. Pair it in {{device}} Bluetooth settings first",
+  "printer.pairingRequiredHint":
+    "This is a classic Bluetooth printer. Pair it in {{device}} Bluetooth settings first, then return to the app, scan again and tap Connect.",
+  "action.openBluetoothSettings": "Open Bluetooth settings",
   "eyebrow.scanner": "SCANNER",
   "peripherals.scanner": "Scanner",
   "label.status": "Status: {{status}}",
@@ -693,6 +702,8 @@ export const settingsEnglishCopy = {
   "status.permission-required": "Settings permission required",
   "status.printer-connect-failed":
     "Printer connection failed; settings were not saved",
+  "status.printer-pairing-required":
+    "Pair this printer in {{device}} Bluetooth settings first",
   "status.printer-connected": "Printer connected and saved",
   "status.printer-connected-save-failed":
     "Printer connected, but settings could not be saved",
@@ -1041,6 +1052,15 @@ export const settingsChineseCopy = {
   "printer.bluetoothPermissionHint":
     "请在 {{device}} 系统设置中允许 HB POS 使用蓝牙，然后返回应用重新扫描。",
   "action.openSystemSettings": "前往系统设置",
+  "printer.pickerHintClassic":
+    "已插好的 USB 打印机排在最前；其余为附近的经典蓝牙和低功耗蓝牙设备。低功耗蓝牙可直接连接；经典蓝牙需先在 {{device}} 的蓝牙设置里配对。printer001 是推荐的低功耗蓝牙目标。",
+  "printer.transport.classic": "经典蓝牙",
+  "printer.transport.classicPaired": "经典蓝牙 · 已配对",
+  "printer.transport.classicUnpaired":
+    "经典蓝牙 · 未配对，请先在 {{device}} 蓝牙设置中配对",
+  "printer.pairingRequiredHint":
+    "这是经典蓝牙打印机：请先在 {{device}} 蓝牙设置中完成配对，再回到应用重新扫描并点击连接。",
+  "action.openBluetoothSettings": "打开蓝牙设置",
   "eyebrow.scanner": "扫描器",
   "peripherals.scanner": "扫描器",
   "label.status": "状态：{{status}}",
@@ -1402,6 +1422,7 @@ export const settingsChineseCopy = {
   "status.pending-local-data": "存在本地待处理业务，操作已阻断且数据保持不变",
   "status.permission-required": "需要相应设置权限",
   "status.printer-connect-failed": "打印机连接失败，设置未保存",
+  "status.printer-pairing-required": "请先在 {{device}} 蓝牙设置中配对这台打印机",
   "status.printer-connected": "打印机已连接并保存",
   "status.printer-connected-save-failed": "打印机已连接，但设置保存失败",
   "status.printer-clear-failed": "未能清除已保存的打印机",

@@ -670,6 +670,46 @@ test("安卓原生层的 usb: 标识在设置页标为 USB，并排在蓝牙设�
   ]);
 });
 
+test("安卓原生层的 spp: 标识标为经典蓝牙并带配对状态，推荐标只给低功耗蓝牙", async () => {
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      printer: {
+        getStatus: async () => "ready",
+        // 双模打印机同名出现两条；原生对经典蓝牙附带 bonded。
+        scan: async () => [
+          { id: "spp:AA:BB:CC:DD:EE:FF", name: "printer001", rssi: null, bonded: false },
+          { id: "ble:AA:BB:CC:DD:EE:FF", name: "printer001", rssi: -50, bonded: null },
+        ],
+        connect: async () => undefined,
+        disconnect: async () => undefined,
+        print: async () => ({ status: "printed", errorCode: null }),
+        subscribe: () => () => undefined,
+        open: async () => ({ status: "completed", errorCode: null }),
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(presenter.getState().printerDevices, [
+    {
+      id: "ble:AA:BB:CC:DD:EE:FF",
+      name: "printer001",
+      transport: "bluetooth-le",
+      preferred: true,
+    },
+    {
+      id: "spp:AA:BB:CC:DD:EE:FF",
+      name: "printer001",
+      transport: "bluetooth-classic",
+      preferred: false,
+      paired: false,
+    },
+  ]);
+});
+
 test("扫描结果中个别设备名/ID 异常时逐条容错：清洗名称、跳过坏 ID，并上报统计", async () => {
   const issues: unknown[] = [];
   const runtime = createProductionSettingsComposition(
