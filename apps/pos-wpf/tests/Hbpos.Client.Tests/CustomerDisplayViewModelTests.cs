@@ -225,7 +225,12 @@ public sealed class CustomerDisplayViewModelTests
 
         var document = XDocument.Parse(xaml);
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-        var image = Assert.Single(document.Descendants(presentation + "Image"));
+        XNamespace xamlLanguage = "http://schemas.microsoft.com/winfx/2006/xaml";
+        // 客显里现在有两张图：广告图与小票二维码。这条用例只约束广告图，所以按名字定位，
+        // 不再假设整个视图只有一个 Image。
+        var image = Assert.Single(
+            document.Descendants(presentation + "Image"),
+            element => element.Attribute(xamlLanguage + "Name")?.Value == "AdvertisementImage");
 
         Assert.Equal("Uniform", image.Attribute("Stretch")?.Value);
         // 视频播放器改由代码按条新建，XAML 里不再放固定的 MediaElement，缩放方式在代码里保持一致。
@@ -658,7 +663,8 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Contains("Foreground=\"{StaticResource PosCustomerDisplayAmountBrush}\"", viewXaml);
         Assert.DoesNotContain("Background=\"White\"", viewXaml);
         Assert.DoesNotContain("<LinearGradientBrush", viewXaml);
-        Assert.Equal(4, viewXaml.Split("StretchDirection=\"DownOnly\"", StringSplitOptions.None).Length - 1);
+        // 只缩不放的 Viewbox 共 5 处：原有 4 处，加上小票二维码面板（小屏客显上整块等比缩小，不裁切二维码）。
+        Assert.Equal(5, viewXaml.Split("StretchDirection=\"DownOnly\"", StringSplitOptions.None).Length - 1);
         Assert.Contains("Background=\"{StaticResource PosCustomerDisplayBackgroundBrush}\"", windowXaml);
         Assert.Contains("Foreground=\"{StaticResource PosCustomerDisplayTextBrush}\"", windowXaml);
     }
