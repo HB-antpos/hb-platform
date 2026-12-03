@@ -100,6 +100,7 @@ import {
   type InstallmentCreatePaymentEntry,
   type InstallmentRepaymentPaymentEntry,
 } from "@/features/payments/ui/unified-payment-entry";
+import type { VoucherBalanceLookup } from "@/features/payments/voucher/voucher-shortfall";
 import type {
   ActivePricingCartSession,
   ActivePricingCartLease,
@@ -458,6 +459,8 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
     printAfterCancel(installmentGuid: string, orderLabel: string): Promise<unknown>;
   }> | null;
   voucherIntents: InstallmentVoucherIntentVaultPort;
+  /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup;
   /** 员工操作审计仓储；缺省时分期页 / 分期支付页不写员工操作审计。 */
   audit?: Pick<AuditRepositoryPort, "append"> | null;
   sha256Hex(material: string): Promise<string>;
@@ -573,6 +576,9 @@ export function createProductionInstallmentRuntime(
       return trackLivePresenter(
         new InstallmentCheckoutPresenter({
           entry,
+          ...(input.lookupVoucherBalance
+            ? { lookupVoucherBalance: input.lookupVoucherBalance }
+            : {}),
           audit: installmentAuditPort(input, session),
           createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
           initialOnline: true,

@@ -26,6 +26,11 @@ import type {
   LinklyTerminalSelectionPort,
   LinklyTerminalSelectionSnapshot,
 } from "@/features/payments/linkly";
+import {
+  previewVoucherShortfall,
+  type VoucherBalanceLookup,
+  type VoucherShortfallPreview,
+} from "@/features/payments/voucher/voucher-shortfall";
 import { calculateCashSettlement } from "@/features/sales/domain";
 
 export type PaymentUiMethod = "cash" | PaymentProvider;
@@ -197,6 +202,8 @@ export interface PaymentScreenPresenter {
   setVoucherCode(value: string): void;
   dismissError(): void;
   submitSelected(): Promise<boolean>;
+  /** 收款前只读查券余额；不足时由页面弹出引导。未实现的 presenter 按原流程直接提交。 */
+  previewVoucherShortfall?(): Promise<VoucherShortfallPreview>;
   recover(options?: PaymentRecoverOptions): Promise<boolean>;
   /** Blocked 礼券撤券的主管作废入口；仅在快照声明 voidAvailable 时可用。 */
   voidBlockedTenderReversal?(): Promise<boolean>;
@@ -248,6 +255,8 @@ export type PaymentPresenterDependencies = Readonly<{
   }>;
   entry: PaymentCheckoutEntryContext | null;
   createActionId(): string;
+  /** 只读查券余额，用于「余额不足改用混合支付」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup;
 }>;
 
 export const LINKLY_SAFE_OPERATOR_KEYS = Object.freeze([
@@ -673,6 +682,20 @@ export class PaymentPresenter {
         this.state.fieldIssue === "voucher-required"
           ? null
           : this.state.fieldIssue,
+    });
+  }
+
+  /** 本方法不创建任何支付尝试，券码仍只留在私有字段。 */
+  public previewVoucherShortfall(): Promise<VoucherShortfallPreview> {
+    return previewVoucherShortfall({
+      lookup: this.dependencies.lookupVoucherBalance,
+      readVoucherCode: () => this.voucherCode,
+      requested:
+        this.state.selectedMethod === "voucher"
+          ? parseAudInput(this.state.amountText)
+          : null,
+      remaining: this.state.remaining,
+      isActive: () => !this.destroyed,
     });
   }
 
