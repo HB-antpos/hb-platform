@@ -293,7 +293,8 @@ internal sealed class FaceMatchPipeline
         }
 
         var delta = counters.ToDelta();
-        if (!delta.IsEmpty)
+        // 影子模式不写计数桶（生产那边已经计过这条抓拍），增量照样随结果带回、由处理器记到本机。
+        if (!delta.IsEmpty && !_settings.ShadowEnabled)
         {
             // 关键逻辑：一条抓拍的全部计数（含访客库行的 VisitorCount）在同一个事务里写一次。
             await _store.ApplyTrafficAsync(
@@ -317,7 +318,8 @@ internal sealed class FaceMatchPipeline
     public async Task EvaluateAsync(MatchCapture capture, EffectiveStoreMode mode, CancellationToken cancellationToken)
     {
         var face = capture.Faces.FirstOrDefault();
-        if (face is null)
+        // 影子模式不写评估行（处理器在影子模式下也不会调用这里，这是兜底）。
+        if (face is null || _settings.ShadowEnabled)
         {
             return;
         }
@@ -429,7 +431,7 @@ internal sealed class FaceMatchPipeline
     /// <returns>本条抓拍新建的复核任务数。</returns>
     public async Task<int> CheckUnwelcomeAsync(MatchCapture capture, EffectiveStoreMode mode, CancellationToken cancellationToken)
     {
-        if (!mode.Unwelcome)
+        if (!mode.Unwelcome || _settings.ShadowEnabled)
         {
             return 0;
         }
@@ -494,7 +496,8 @@ internal sealed class FaceMatchPipeline
     /// 悄悄改发腾讯云会违背这个意思，而且没人会发现。宁可这段时间不比对、计入失败并告警。
     /// </summary>
     private EngineBinding? ResolveEngine(string storeCode, EffectiveStoreMode mode)
-        => (mode.Engine ?? _settings.EngineFor(storeCode)) switch
+        // 影子模式下所有门店强制用本地引擎：这台机器的用途就是试本地引擎，而且它可能根本没配腾讯云。
+        => (_settings.ShadowEnabled ? FaceEngineKind.Local : mode.Engine ?? _settings.EngineFor(storeCode)) switch
         {
             FaceEngineKind.Local => _localEngine is null
                 ? null
@@ -511,7 +514,7 @@ internal sealed class FaceMatchPipeline
         counters.Capture += faces;
         counters.ApiFailure += faces;
         var delta = counters.ToDelta();
-        if (!delta.IsEmpty)
+        if (!delta.IsEmpty && !_settings.ShadowEnabled)
         {
             await _store.ApplyTrafficAsync(new TrafficUpdate(capture.StoreCode, HourStart(capture.ReceivedAtUtc), delta, null, 0), cancellationToken);
         }
@@ -569,9 +572,14 @@ internal sealed class FaceMatchPipeline
         if (!_ensuredGroups.ContainsKey(ensuredKey))
         {
             // 顺序：先登记 FaceVisitGroup 行（让主 API 的清理任务知道有这个库），再去腾讯云建库。
-            await _store.EnsureVisitGroupAsync(
-                new VisitGroupRecord(groupId, capture.StoreCode, businessDate, now.UtcDateTime, deleteAfterUtc),
-                cancellationToken);
+            // 影子模式不登记 FaceVisitGroup 行：本机的访客库到点自己删，不需要主 API 来清理。
+            if (!_settings.ShadowEnabled)
+            {
+                await _store.EnsureVisitGroupAsync(
+                    new VisitGroupRecord(groupId, capture.StoreCode, businessDate, now.UtcDateTime, deleteAfterUtc),
+                    cancellationToken);
+            }
+
             var create = await CallAsync(
                 static async (state, ct) =>
                 {
@@ -683,6 +691,17 @@ internal sealed class FaceMatchPipeline
         if (entry.ExpiresAtUtc <= now.UtcDateTime || !StoreScopeAllows(entry.StoreScope, capture.StoreCode))
         {
             return false;
+        }
+
+        if (_settings.ShadowEnabled)
+        {
+            // 关键逻辑：影子模式只记「这里会建一个复核任务」。不存命中图、不建任务——店员不能因为影子机器收到提醒。
+            _logger.LogInformation(
+                "Face match list hit in shadow mode (no task created, no image stored) camera={CameraId} store={StoreCode} scoreRounded={ScoreRounded}",
+                capture.CameraId,
+                capture.StoreCode,
+                (int)Math.Round(hit.Score, MidpointRounding.AwayFromZero));
+            return true;
         }
 
         var taskId = BuildTaskId(capture.CaptureId, face.PartIndex);

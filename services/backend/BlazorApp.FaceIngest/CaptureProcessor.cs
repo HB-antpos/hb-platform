@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using BlazorApp.FaceIngest.LocalEngine;
 
 namespace BlazorApp.FaceIngest;
 
@@ -41,6 +42,8 @@ internal sealed partial class CaptureProcessor
     private readonly StoreModePolicy _modePolicy;
     private readonly FaceMatchPipeline? _pipeline;
     private readonly IFaceMatchStore? _matchStore;
+    private readonly FaceMatchSettings _matchSettings;
+    private readonly ShadowResultLog _shadowLog;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CaptureProcessor> _logger;
     private readonly ThrottledLogGate _failureLogGate;
@@ -68,6 +71,8 @@ internal sealed partial class CaptureProcessor
         _pipeline = settings.Current.DatabaseConfigured ? services.GetRequiredService<FaceMatchPipeline>() : null;
         // 中文注释：Match 的评估行由处理器按流水线带回的判定写入（同 Capture 评估用的 InsertEvaluationAsync，主键冲突即已记过）。
         _matchStore = settings.Current.DatabaseConfigured ? services.GetRequiredService<IFaceMatchStore>() : null;
+        _matchSettings = services.GetRequiredService<FaceMatchSettings>();
+        _shadowLog = services.GetRequiredService<ShadowResultLog>();
         _timeProvider = timeProvider;
         _logger = logger;
         _failureLogGate = new ThrottledLogGate(timeProvider, TimeSpan.FromSeconds(60));
@@ -268,6 +273,12 @@ internal sealed partial class CaptureProcessor
         // 关键逻辑：先按门店档案取有效模式。Off 不走下面的「存图 + 写事件行」，也不会留下 .processed 等本地残留；
         // Capture 与 Match（2026-10-16 起）都走完整入库，Match 只在入库成功后多做计数 / 去重 / 名单。
         var storeMode = _modePolicy.Resolve(metadata.StoreCode);
+        if (_matchSettings.ShadowEnabled)
+        {
+            // 关键逻辑：影子模式在任何模式判断之前分流，下面的正常入库路径一步都不走——这台机器收的是生产抓拍的副本。
+            return await ProcessShadowAsync(candidate, basePath, metadata, receivedAtUtc, storeMode, startTimestamp, settings, attempts, cancellationToken);
+        }
+
         if (storeMode.Kind == StoreModeKind.Off)
         {
             return await DiscardWithoutProcessingAsync(basePath, metadata, receivedAtUtc, storeMode, startTimestamp, cancellationToken);
@@ -404,6 +415,111 @@ internal sealed partial class CaptureProcessor
         {
             return await RecordFailureAsync(candidate, basePath, attempts, settings, ex, cancellationToken);
         }
+    }
+
+    // ---------------------------------------------------------------- 影子模式
+
+    /// <summary>
+    /// 影子模式（docs/plans/2026-12-03-face-match-aws-self-hosted.md 阶段 2）：这台机器收到的是生产抓拍的镜像副本。
+    /// 只用本地引擎判定、把结果追加到本机文件；不存图、不存原始报文、不写事件行、不更新摄像机最近在线时间、
+    /// 不写计数 / 评估、不建复核任务，处理完本地报文即删。门店档案照常读取（只读），决定这家店要做哪些比对。
+    /// 比对出错只记节流日志并记为失败，不重试（重试会让同一条抓拍判两次）。
+    /// </summary>
+    private async Task<ItemOutcome> ProcessShadowAsync(
+        Candidate candidate,
+        string basePath,
+        CaptureMetadata metadata,
+        DateTimeOffset receivedAtUtc,
+        EffectiveStoreMode storeMode,
+        long startTimestamp,
+        FaceIngestSettings settings,
+        int attempts,
+        CancellationToken cancellationToken)
+    {
+        if (storeMode.Kind == StoreModeKind.Off || !_matchSettings.MatcherEnabled || _pipeline is null)
+        {
+            await FinishLocalDiscardAsync(basePath, metadata.CaptureId, cancellationToken);
+            _logger.LogInformation(
+                "Face ingest capture discarded in shadow mode camera={CameraId} store={StoreCode} reason={Reason}",
+                metadata.CameraId,
+                metadata.StoreCode,
+                storeMode.Kind == StoreModeKind.Off ? storeMode.Reason : "matching-disabled");
+            return ItemOutcome.Processed;
+        }
+
+        string bodySha256;
+        List<MatchFace> faces;
+        try
+        {
+            var body = await File.ReadAllBytesAsync(basePath + CaptureFileNames.BodyExtension, cancellationToken);
+            bodySha256 = Convert.ToHexStringLower(SHA256.HashData(body));
+            faces = BuildMatchFaces(HikvisionPushParser.Parse(body, metadata.ContentType));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return await RecordFailureAsync(candidate, basePath, attempts, settings, ex, cancellationToken);
+        }
+
+        MatchOutcome? outcome = null;
+        try
+        {
+            outcome = await _pipeline.ProcessAsync(
+                new MatchCapture(metadata.CaptureId, metadata.CameraId, metadata.StoreCode, receivedAtUtc, bodySha256, faces),
+                storeMode,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (_failureLogGate.TryAcquire("shadow:" + ex.GetType().Name, out var suppressed))
+            {
+                _logger.LogWarning(
+                    "Face match in shadow mode failed for a capture and was recorded as a failure camera={CameraId} store={StoreCode} error={Error} suppressedSinceLastLog={SuppressedCount}",
+                    metadata.CameraId,
+                    metadata.StoreCode,
+                    DescribeError(ex),
+                    suppressed);
+            }
+        }
+
+        var faceCount = Math.Min(faces.Count, FaceMatchPipeline.MaxFacesPerCapture);
+        var delta = outcome?.Delta ?? new TrafficDelta();
+        var durationMs = Math.Round(_timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds, 1);
+        _shadowLog.Append(new ShadowResult(
+            receivedAtUtc,
+            metadata.CameraId,
+            metadata.StoreCode,
+            bodySha256,
+            outcome?.Duplicate ?? false,
+            faceCount,
+            outcome?.Evaluation?.Decision.ToString(),
+            outcome?.Evaluation?.StaffScore,
+            outcome?.Evaluation?.VisitScore,
+            delta.StaffMatch,
+            delta.UniqueVisitor,
+            delta.Repeat,
+            delta.LowQuality,
+            outcome is null ? faceCount : delta.ApiFailure,
+            outcome?.UnwelcomeTasks ?? 0,
+            durationMs));
+
+        await FinishLocalDiscardAsync(basePath, metadata.CaptureId, cancellationToken);
+        _logger.LogInformation(
+            "Face ingest capture matched in shadow mode camera={CameraId} store={StoreCode} faces={Faces} decision={Decision} unwelcomeHits={UnwelcomeHits} durationMs={DurationMs}",
+            metadata.CameraId,
+            metadata.StoreCode,
+            faceCount,
+            outcome?.Evaluation?.Decision.ToString() ?? "none",
+            outcome?.UnwelcomeTasks ?? 0,
+            durationMs);
+        return ItemOutcome.Processed;
     }
 
     // ---------------------------------------------------------------- 人脸比对：Off / Match / 评估

@@ -48,6 +48,26 @@ internal sealed partial class FaceMatchSettings
     /// <summary>匹配整体是否可用：地域合法、凭据齐全、其余配置合法。为 false 时不会发出任何腾讯云请求。</summary>
     public bool MatcherEnabled { get; private set; }
 
+    /// <summary>
+    /// 腾讯云引擎是否可用：比对可用，且腾讯云地域与凭据齐全有效。通常与 <see cref="MatcherEnabled"/> 相同；
+    /// 只有影子模式允许不配腾讯云（那时为 false，腾讯云客户端不会被创建，也不会发出任何腾讯云请求）。
+    /// </summary>
+    public bool TencentAvailable { get; private set; }
+
+    /// <summary>
+    /// 影子模式（<c>FaceMatch:Shadow:Enabled</c>）：本服务照常收抓拍并用本地引擎判定，但<b>不写生产库、不存图</b>，
+    /// 只把判定记到 <see cref="ShadowResultDirectory"/>。所有门店强制用本地引擎。
+    /// 注意：只要配置里要求了影子模式，这里就是 true——即使其余配置不合格、<see cref="MatcherEnabled"/> 为 false，
+    /// 处理器也只会丢弃抓拍，绝不退回正常入库。
+    /// </summary>
+    public bool ShadowEnabled { get; private set; }
+
+    /// <summary>影子模式结果文件的目录（<c>FaceMatch:Shadow:ResultDirectory</c>，绝对路径）。</summary>
+    public string ShadowResultDirectory { get; private set; } = string.Empty;
+
+    /// <summary>影子模式结果文件保留天数（<c>FaceMatch:Shadow:RetentionDays</c>，默认 30）。</summary>
+    public int ShadowRetentionDays { get; private set; } = 30;
+
     /// <summary>不可用的原因（只含键名与结论，不含任何值）；可用时为 null。</summary>
     public string? DisabledReason { get; private set; }
 
@@ -173,6 +193,8 @@ internal sealed partial class FaceMatchSettings
     {
         var settings = new FaceMatchSettings();
         var problems = new List<string>();
+        // 腾讯云地域 / 凭据的问题单独收集：影子模式只跑本地引擎，不要求腾讯云配置（见下面「影子模式」一段）。
+        var tencentProblems = new List<string>();
 
         var section = configuration.GetSection(SectionName);
         var secretId = section["Tencent:SecretId"]?.Trim() ?? string.Empty;
@@ -183,11 +205,11 @@ internal sealed partial class FaceMatchSettings
         var region = section["Tencent:Region"]?.Trim() ?? string.Empty;
         if (region.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:Region is missing");
+            tencentProblems.Add("FaceMatch:Tencent:Region is missing");
         }
         else if (!AllowedRegions.Contains(region, StringComparer.Ordinal))
         {
-            problems.Add("FaceMatch:Tencent:Region is not in the allowed list (" + string.Join(", ", AllowedRegions) + ")");
+            tencentProblems.Add("FaceMatch:Tencent:Region is not in the allowed list (" + string.Join(", ", AllowedRegions) + ")");
         }
         else
         {
@@ -196,20 +218,20 @@ internal sealed partial class FaceMatchSettings
 
         if (secretId.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:SecretId is missing");
+            tencentProblems.Add("FaceMatch:Tencent:SecretId is missing");
         }
         else if (!SecretIdPattern().IsMatch(secretId))
         {
-            problems.Add("FaceMatch:Tencent:SecretId has an invalid format");
+            tencentProblems.Add("FaceMatch:Tencent:SecretId has an invalid format");
         }
 
         if (secretKey.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:SecretKey is missing");
+            tencentProblems.Add("FaceMatch:Tencent:SecretKey is missing");
         }
         else if (!SecretKeyPattern().IsMatch(secretKey))
         {
-            problems.Add("FaceMatch:Tencent:SecretKey has an invalid format");
+            tencentProblems.Add("FaceMatch:Tencent:SecretKey has an invalid format");
         }
 
         settings.StaffThreshold = ReadDouble(section, "StaffThreshold", DefaultStaffThreshold, problems);
@@ -297,12 +319,53 @@ internal sealed partial class FaceMatchSettings
             }
         }
 
+        // 影子模式（docs/plans/2026-12-03-face-match-aws-self-hosted.md 阶段 2）：照常收抓拍、用本地引擎判定，
+        // 但不写生产库、不存图，只把判定记到本机。
+        var shadowRaw = section["Shadow:Enabled"]?.Trim() ?? string.Empty;
+        // 关键逻辑：只要这一项不是空 / false，就按影子模式对待（即使下面的配置不合格、比对被整体关闭）。
+        // 影子机器收到的是生产抓拍的镜像副本，配置写错时宁可什么都不做，也绝不能退回「正常入库」把同一批抓拍在生产库里再写一遍。
+        settings.ShadowEnabled = shadowRaw.Length > 0 && !shadowRaw.Equals("false", StringComparison.OrdinalIgnoreCase);
+        if (settings.ShadowEnabled)
+        {
+            if (!shadowRaw.Equals("true", StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add("FaceMatch:Shadow:Enabled must be true or false");
+            }
+
+            if (!settings.LocalConfigured)
+            {
+                problems.Add("FaceMatch:Shadow:Enabled requires the local engine (FaceMatch:Local:ModelDirectory and LibraryDirectory)");
+            }
+
+            var resultDirectory = section["Shadow:ResultDirectory"]?.Trim() ?? string.Empty;
+            if (resultDirectory.Length == 0 || !Path.IsPathFullyQualified(resultDirectory))
+            {
+                problems.Add("FaceMatch:Shadow:ResultDirectory must be an absolute path");
+            }
+            else
+            {
+                settings.ShadowResultDirectory = resultDirectory;
+            }
+
+            settings.ShadowRetentionDays = ReadInt(section, "Shadow:RetentionDays", 30, 1, 365, problems);
+            // 影子模式下有没有腾讯云凭据都算「功能已配置」：门店按档案走，没有档案的门店按 Off。
+            settings.CredentialsConfigured = true;
+        }
+        else
+        {
+            problems.InsertRange(0, tencentProblems);
+        }
+
         if (problems.Count == 0)
         {
             settings.MatcherEnabled = true;
-            settings.SecretId = secretId;
-            settings.SecretKey = secretKey;
             settings.LocalAdminKey = adminKey;
+            if (tencentProblems.Count == 0)
+            {
+                settings.TencentAvailable = true;
+                settings.SecretId = secretId;
+                settings.SecretKey = secretKey;
+            }
         }
         else
         {
