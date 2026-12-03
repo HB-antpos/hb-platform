@@ -821,8 +821,11 @@ export function PaymentScreen({
     }
   }, [state.sensitiveInputRevision, voucherEntryOpen, voucherKeyboardClose]);
 
+  // 收款进行中，或正在只读查询券余额：键盘与键盘图标一并锁住（与「收款」按钮的禁用条件一致）。
+  const voucherKeyboardLocked = state.busy || voucherChecking;
+
   const toggleVoucherKeyboard = (): void => {
-    if (state.busy) return;
+    if (voucherKeyboardLocked) return;
     if (voucherKeyboard.visible) {
       voucherKeyboard.close();
       return;
@@ -839,7 +842,7 @@ export function PaymentScreen({
   const handleVoucherKeyboardKey = (
     key: Parameters<typeof applyManualKeyboardKey>[1],
   ): void => {
-    if (state.busy) return;
+    if (voucherKeyboardLocked) return;
     const next = applyManualKeyboardKey(voucherDraftRef.current, key);
     voucherDraftRef.current = next;
     setVoucherDraftLength(next.length);
@@ -847,6 +850,8 @@ export function PaymentScreen({
   };
 
   const submitVoucherFromKeyboard = (): void => {
+    // 余额查询途中再点「确定」不做任何事，也不收起键盘。
+    if (voucherChecking) return;
     if (state.busy || !state.voucherCaptured) {
       voucherKeyboard.close();
       return;
@@ -1370,20 +1375,24 @@ export function PaymentScreen({
                     <PosPressable
                       accessibilityLabel={t("voucher.keyboard")}
                       accessibilityRole="button"
-                      accessibilityState={{ disabled: state.busy }}
-                      disabled={state.busy}
+                      accessibilityState={{ disabled: voucherKeyboardLocked }}
+                      disabled={voucherKeyboardLocked}
                       onPress={toggleVoucherKeyboard}
                       sound="navigate"
                       style={({ pressed }) => [
                         styles.voucherKeyboardButton,
-                        state.busy && styles.voucherKeyboardButtonDisabled,
-                        pressed && !state.busy && styles.voucherKeyboardButtonPressed,
+                        voucherKeyboardLocked && styles.voucherKeyboardButtonDisabled,
+                        pressed &&
+                          !voucherKeyboardLocked &&
+                          styles.voucherKeyboardButtonPressed,
                       ]}
                       testID="payment-voucher-show-keyboard"
                     >
                       <MaterialCommunityIcons
                         accessible={false}
-                        color={state.busy ? posColors.disabledInk : posColors.ink}
+                        color={
+                          voucherKeyboardLocked ? posColors.disabledInk : posColors.ink
+                        }
                         name="keyboard-outline"
                         size={32}
                       />
@@ -1440,7 +1449,7 @@ export function PaymentScreen({
           {voucherKeyboard.visible ? (
             <PosManualKeyboardDock
               bleed={24}
-              disabled={state.busy}
+              disabled={voucherKeyboardLocked}
               locale={locale}
               onClose={voucherKeyboard.close}
               onEditKey={handleVoucherKeyboardKey}
