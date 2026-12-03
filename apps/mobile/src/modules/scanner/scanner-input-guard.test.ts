@@ -81,9 +81,24 @@ const BARCODE = "9300601234567";
   const h = createHarness("12.50");
   h.typeChars("12.50", BARCODE, 10);
   assert.equal(h.state.value, `12.50${BARCODE}`);
-  h.advance(60);
+  h.advance(299);
+  assert.deepEqual(h.state.scans, [], "停顿未过卡顿阈值前不判定（可能只是蓝牙卡顿）");
+  h.advance(1);
   assert.equal(h.state.value, "12.50", "价格框恢复原价");
   assert.deepEqual(h.state.scans, [BARCODE]);
+}
+
+// 蓝牙逐键枪中途卡顿 120ms、250ms：仍是一枪完整条码，不切成两段。
+{
+  const h = createHarness("");
+  let current = "";
+  [...BARCODE].forEach((char, index) => {
+    current += char;
+    h.type(current, index === 4 ? 120 : index === 9 ? 250 : 33);
+  });
+  h.advance(300);
+  assert.deepEqual(h.state.scans, [BARCODE]);
+  assert.equal(h.state.value, "");
 }
 
 // 慢速手输纯数字：不是扫码。
@@ -147,7 +162,7 @@ const BARCODE = "9300601234567";
 {
   const h = createHarness("3", { sanitize: (value) => value.replace(/[^\d]/g, "") });
   h.typeChars("3", BARCODE, 8);
-  h.advance(60);
+  h.advance(300);
   assert.equal(h.state.value, "3");
   assert.deepEqual(h.state.scans, [BARCODE]);
 }

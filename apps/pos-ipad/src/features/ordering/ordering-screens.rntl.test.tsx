@@ -214,6 +214,26 @@ describe("OrderingWorkbenchScreen", () => {
     expect(signOut).toHaveBeenCalledWith("user", expect.anything());
   });
 
+  it("键盘模式扫码枪：网页里识别出的整码交回 App 再按页签分发；非本站来源与非法码丢弃", async () => {
+    await renderWorkbench();
+    // 页面脚本执行前就挂好识别脚本，并告诉网页键盘扫码由 App 识别。
+    expect(shop().injectedJavaScriptBeforeContentLoaded).toContain('window["__HB_POS_APP_HID_SCAN__"]=true;');
+    expect(shop().injectedJavaScriptBeforeContentLoaded).toContain("hb-ordering-scan");
+
+    const onMessage = shop().onMessage as (event: unknown) => void;
+    const send = (url: string, barcode: unknown) =>
+      act(async () =>
+        onMessage({ nativeEvent: { url, data: JSON.stringify({ channel: "hb-ordering-scan", barcode }) } }),
+      );
+    await send("https://example.com/shop", "9300601000011");
+    await send("https://hotbargain.vip/shop", "93006<script>");
+    await send("https://hotbargain.vip/shop", "9300601123456");
+
+    const scans = (mockInjected["ordering-shop-webview"] ?? []).filter((code) => code.includes("hb-pos-app:scan"));
+    expect(scans).toHaveLength(1);
+    expect(scans[0]).toContain('barcode:"9300601123456"');
+  });
+
   it("顶栏扫码枪按钮：路由给了入口才显示，点了交给路由打开配对面板", async () => {
     await renderWorkbench();
     expect(screen.queryByTestId("ordering-ble-scanner")).toBeNull();

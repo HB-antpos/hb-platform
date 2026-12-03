@@ -74,7 +74,9 @@ export function PickerConfirmView({
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && !cameraVisible && !resolving,
+    enabled: focused && !cameraVisible,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: resolving,
     onScan: handleScan,
   });
 

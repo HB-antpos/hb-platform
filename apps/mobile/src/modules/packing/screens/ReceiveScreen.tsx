@@ -213,7 +213,9 @@ export function ReceiveScreen({ initialCode }: { initialCode: string }) {
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && allowed && Boolean(owner) && !inputFocused && !cameraVisible && sheet === null && !saving,
+    enabled: focused && allowed && Boolean(owner) && !inputFocused && !cameraVisible && sheet === null,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: saving,
     onScan: handleScan,
   });
 
