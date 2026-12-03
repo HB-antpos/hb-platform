@@ -47,6 +47,7 @@ import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
+import { startInputDeviceLogging } from "../logging/input-device-log";
 import { toInstallmentParkLogDraft } from "../logging/installment-park-log";
 import { toTakeoverLogDraft } from "../logging/takeover-log";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
@@ -98,6 +99,10 @@ import { HidScannerRouter } from "../peripherals/scanner";
 import { reloadWithBleScannerReleased } from "../peripherals/scanner/ble/ble-scanner-reload";
 import type { BleScannerService } from "../peripherals/scanner/ble/ble-scanner-service";
 import { createBleScannerService } from "../peripherals/scanner/ble/create-ble-scanner-service";
+import {
+  loadInputDevicesNativeModule,
+  loadScanKeyStatsSource,
+} from "../peripherals/scanner/native-input-devices";
 import { ScanRepeatLogThrottle } from "../peripherals/scanner/scan-repeat-guard";
 import { ScanRepeatWindowSetting } from "../peripherals/scanner/scan-repeat-window-setting";
 import { SecurityApiCredentialProvider } from "../security/api-credential-provider";
@@ -1525,6 +1530,19 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const activeApplicationLog = applicationLog;
     // 运行时已就绪：读已保存的扫码枪并挂起连接（蓝牙失败只记日志，不影响收银）。
     bleScanner?.start();
+    // 安卓平板：记输入设备 / USB 插拔与扫码按键的放行、丢弃次数，排查「付款后扫码枪失效须插拔」。
+    // iPad 与旧安卓原生包没有对应原生能力，什么都不记。
+    const stopInputDeviceLog = startInputDeviceLogging({
+      native: loadInputDevicesNativeModule(),
+      keyStats: loadScanKeyStatsSource(),
+      record: (draft) => activeApplicationLog.record(draft),
+      subscribeForeground: (listener) => {
+        const subscription = AppState.addEventListener("change", (state) => {
+          if (state === "active") listener();
+        });
+        return () => subscription.remove();
+      },
+    });
     // 读本机保存的重复读码过滤窗口；失败只记日志，继续按默认 600ms 过滤。
     void scanRepeatWindow.load().catch((error: unknown) => {
       activeApplicationLog.record({
@@ -1634,6 +1652,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             () => stopApkUpdateChecks?.(),
             // 关闭运行时（换店、重新注册等）时断开扫码枪会话、退订前台监听。
             () => bleScanner?.dispose(),
+            // 在日志器关闭前取走最后一段按键计数并拆掉插拔监听。
+            () => stopInputDeviceLog(),
           ],
           sync: services.sync,
           applicationLog: activeApplicationLog,

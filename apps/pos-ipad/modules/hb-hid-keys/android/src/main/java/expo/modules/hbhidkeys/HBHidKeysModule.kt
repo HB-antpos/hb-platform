@@ -4,6 +4,7 @@ import android.app.Activity
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -24,7 +25,9 @@ private const val LOG_TAG = "HBHidKeys"
  * 只要有真实输入框（搜索、改价、手动输码）拿着焦点就放行，按原来的方式打字。
  */
 class HBHidKeysModule : Module() {
-  private val accumulator = HBHidScanAccumulator()
+  /** 只记次数与原因的诊断计数，不参与任何拦截判断（见 HBHidKeyStats）。 */
+  private val stats = HBHidKeyStats()
+  private val accumulator = HBHidScanAccumulator(onDrop = stats::recordDrop)
 
   @Volatile
   private var captureEnabled = false
@@ -49,6 +52,21 @@ class HBHidKeysModule : Module() {
       captureEnabled
     }
 
+    // 取走自上次以来的按键处理计数。
+    Function("drainKeyStats") {
+      keyStatsPayload(stats.drain())
+    }
+
+    // 主窗口当时有没有焦点、焦点在哪类控件上（只给类名）。焦点在弹窗 / 悬浮窗时按键根本到不了
+    // 这里、计数会是 0，靠这两项和扫码枪断链区分开。读视图状态要在主线程。
+    AsyncFunction("getWindowFocus") {
+      val activity = appContext.currentActivity
+      mapOf(
+        "windowFocused" to activity?.hasWindowFocus(),
+        "focusedView" to activity?.currentFocus?.javaClass?.simpleName,
+      )
+    }.runOnQueue(Queues.MAIN)
+
     OnActivityEntersForeground {
       appContext.currentActivity?.let { activity -> activity.runOnUiThread { installOn(activity) } }
     }
@@ -68,7 +86,15 @@ class HBHidKeysModule : Module() {
       window.callback = current.delegate
     }
     val base = window.callback ?: return
-    window.callback = HBHidKeyWindowCallback(base, this) { event -> handleKey(activity, event) }
+    window.callback = HBHidKeyWindowCallback(base, this) { event ->
+      try {
+        handleKey(activity, event)
+      } catch (error: Throwable) {
+        stats.recordPass(HidKeyPassReason.INTERCEPT_ERROR)
+        // 仍交给 HBHidKeyWindowCallback 兜底放行，行为不变。
+        throw error
+      }
+    }
     Log.i(LOG_TAG, "installed on ${activity.javaClass.simpleName} wrapping ${base.javaClass.name}")
   }
 
@@ -82,20 +108,29 @@ class HBHidKeysModule : Module() {
 
   /** 返回 true 表示这个按键被扫码拦截吃掉，不再交给页面。只在 UI 线程上被调用。 */
   private fun handleKey(activity: Activity, event: KeyEvent): Boolean {
-    if (!captureEnabled) return false
+    // 计数只看「按下一次」：抬起和长按重复不重复记。
+    val pressed = event.action == KeyEvent.ACTION_MULTIPLE ||
+      (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+    // 实体设备的按键编号大于 0（虚拟键盘与注入按键为 -1）；只记时刻，用来判断按键有没有进 App。
+    if (pressed && event.deviceId > 0) stats.recordKeyReceived()
+    if (!captureEnabled) return pass(HidKeyPassReason.CAPTURE_OFF, pressed)
     // 真实输入框拿着焦点时完全放行：收银员在搜索框里打字、扫码枪扫进搜索框都照旧。
-    if (activity.currentFocus?.onCheckIsTextEditor() == true) return false
+    if (activity.currentFocus?.onCheckIsTextEditor() == true) {
+      return pass(HidKeyPassReason.TEXT_FIELD_FOCUSED, pressed)
+    }
     // 只管键盘类输入（扫码枪、实体键盘）；手柄、遥控器等其它来源不碰。
     // 来源为 0（SOURCE_UNKNOWN）的也算：注入的按键（如 adb input keyevent 的回车）没有来源标记，
     // 实测 2026-11-30 Tab S10 FE 上 input text 的字符是 0x101、input keyevent 的回车是 0x0。
     val source = event.source
     val keyboardSource = source == InputDevice.SOURCE_UNKNOWN ||
       source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD
-    if (!keyboardSource) return false
+    if (!keyboardSource) return pass(HidKeyPassReason.NON_KEYBOARD_SOURCE, pressed)
 
     // 少数设备一次送来一串字符（ACTION_MULTIPLE + KEYCODE_UNKNOWN）。
     if (event.action == KeyEvent.ACTION_MULTIPLE && event.keyCode == KeyEvent.KEYCODE_UNKNOWN) {
-      val characters = event.characters ?: return false
+      val characters = event.characters
+        ?: return pass(HidKeyPassReason.MULTIPLE_WITHOUT_CHARACTERS, pressed)
+      stats.recordIntercepted()
       characters.forEach { ch ->
         if (HBHidKeyPolicy.isBarcodeCharacter(ch.code)) accumulator.append(ch, event.eventTime)
       }
@@ -109,23 +144,49 @@ class HBHidKeysModule : Module() {
       HidKeyKind.CHARACTER -> {
         // 按下时记字符；抬起与长按重复一并吃掉，避免同一个键记两次或漏给页面一半。
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          stats.recordIntercepted()
           accumulator.append(unicodeChar.toChar(), event.eventTime)
         }
         true
       }
       HidKeyKind.TERMINATOR -> {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          stats.recordIntercepted()
           accumulator.terminate(event.eventTime)?.let { value -> emitScan(value, event) }
         }
         // 没有拼到内容的单独回车 / Tab 也吃掉：它们只会把焦点带走或点到按钮。
         true
       }
       HidKeyKind.MODIFIER -> true
-      HidKeyKind.PASS -> false
+      HidKeyKind.PASS -> pass(
+        if (hasControlModifiers) {
+          HidKeyPassReason.CONTROL_COMBINATION
+        } else {
+          HidKeyPassReason.NON_BARCODE_KEY
+        },
+        pressed,
+      )
     }
   }
 
+  /** 记一次放行原因。返回值恒为 false：不拦，按键照常交给页面。 */
+  private fun pass(reason: HidKeyPassReason, pressed: Boolean): Boolean {
+    if (pressed) stats.recordPass(reason)
+    return false
+  }
+
+  private fun keyStatsPayload(window: HidKeyStatsWindow): Map<String, Any?> = mapOf(
+    "windowStartedAtMs" to window.startedAtMs.toDouble(),
+    "windowEndedAtMs" to window.endedAtMs.toDouble(),
+    "scans" to window.scans,
+    "interceptedKeys" to window.interceptedKeys,
+    "passed" to window.passed.entries.associate { (reason, count) -> reason.wireName to count },
+    "dropped" to window.dropped.entries.associate { (reason, count) -> reason.wireName to count },
+    "lastKeyAtMs" to window.lastKeyAtMs?.toDouble(),
+  )
+
   private fun emitScan(value: String, event: KeyEvent) {
+    stats.recordScan()
     Log.i(LOG_TAG, "scan length=${value.length} deviceId=${event.deviceId}")
     sendEvent(
       SCAN_EVENT_NAME,
