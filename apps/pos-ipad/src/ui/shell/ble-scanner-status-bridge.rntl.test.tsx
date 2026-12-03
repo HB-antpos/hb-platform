@@ -125,3 +125,33 @@ test("没有 BLE 服务时不注册重连入口", async () => {
   await render(<BleScannerStatusBridge />);
   expect(usePosShellStore.getState().bleScannerReconnect).toBeNull();
 });
+
+test("保存了经典蓝牙串口枪时顶栏以它为准，重连也走它；忘记后回到 BLE", async () => {
+  const saved = { peripheralId: "AA:BB:CC:DD:EE:FF" } as BleScannerStatus["saved"];
+  const ble = fakeBle(status({ state: "not-paired", batteryLevel: null }));
+  let sppStatus = status({ state: "reconnecting", batteryLevel: null, saved });
+  let sppListener: (() => void) | null = null;
+  const spp = {
+    getStatus: () => sppStatus,
+    subscribeStatus: (listener: () => void) => {
+      sppListener = listener;
+      return () => {
+        sppListener = null;
+      };
+    },
+    reconnect: jest.fn(async () => undefined),
+  };
+  mockRuntime = { services: { scanner: { ble, spp } } };
+
+  await render(<BleScannerStatusBridge />);
+  expect(usePosShellStore.getState().bleScanner?.state).toBe("reconnecting");
+  usePosShellStore.getState().bleScannerReconnect?.();
+  expect(spp.reconnect).toHaveBeenCalledTimes(1);
+  expect(ble.reconnect).not.toHaveBeenCalled();
+
+  await act(async () => {
+    sppStatus = status({ state: "not-paired", batteryLevel: null });
+    sppListener?.();
+  });
+  expect(usePosShellStore.getState().bleScanner?.state).toBe("not-paired");
+});
