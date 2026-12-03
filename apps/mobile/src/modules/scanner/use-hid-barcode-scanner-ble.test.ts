@@ -24,6 +24,7 @@ async function run() {
   const { createRoot } = await import("test-renderer");
 
   mockModule("react-native", {
+    Platform: { OS: "android" },
     AppState: {
       currentState: "active",
       addEventListener: () => ({ remove: () => undefined }),

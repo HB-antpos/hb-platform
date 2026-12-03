@@ -1164,16 +1164,17 @@ function ProductQueryContent() {
     }
   }, [loadActivePromotions, promotionProductCode, selectedStoreCode]);
   const isProductQueryBusy = useCallback(
-    () =>
+    // ignoreLookupInFlight：不计「查询 / 切店请求在途」，只看弹层、保存等要让出焦点的状态（HID 原生监听据此决定是否拆掉）。
+    (options?: { ignoreLookupInFlight?: boolean }) =>
       isProductQueryInteractionBlocked({
-        loading,
+        loading: !options?.ignoreLookupInFlight && loading,
         lookupVisible,
         lookupSelectionOpen: lookupSelectionOpenRef.current,
         autoPricingVisible: Boolean(autoPricingDialog),
         autoPricingSaving: autoPricingDialogSaving,
         warehouseLocked: false,
-        requestInFlight: lookupRequestInFlightRef.current,
-        storeSelectionInFlight: storeSelectionInFlightRef.current,
+        requestInFlight: !options?.ignoreLookupInFlight && lookupRequestInFlightRef.current,
+        storeSelectionInFlight: !options?.ignoreLookupInFlight && storeSelectionInFlightRef.current,
       }) ||
       saving ||
       Boolean(savingItemId) ||
@@ -3356,7 +3357,10 @@ function ProductQueryContent() {
     [handleLookup, isFocused, isProductQueryBusy],
   );
   const hidScanner = useHidBarcodeScanner({
-    enabled: isFocused && !scannerInputBlocked,
+    // 查询请求在途只暂停交付、不拆原生按键监听：连扫时下一枪在上次查询结束前就开始，
+    // 拆掉监听会丢掉前几位按键，监听恢复后把后半段当成新条码去查（iPad 蓝牙枪实测）。
+    enabled: isFocused && !isProductQueryBusy({ ignoreLookupInFlight: true }),
+    paused: scannerInputBlocked,
     onScan: handleHidScan,
   });
   useEffect(() => {
