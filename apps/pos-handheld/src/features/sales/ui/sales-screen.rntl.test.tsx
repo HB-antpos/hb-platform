@@ -36,6 +36,7 @@ jest.setTimeout(15_000);
 jest.mock("@/features/sales/runtime/scan-timing", () => ({
   scanTiming: {
     beginHid: () => undefined,
+    complete: () => undefined,
     noteHidCharacter: () => undefined,
   },
 }));
@@ -173,6 +174,17 @@ class ScreenCartPort implements SalesCartPort {
 
   public publish(snapshot: CartSnapshot): void {
     this.snapshot = snapshot;
+    this.emit();
+  }
+
+  public terminalRecoveryRequired = false;
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
+  }
+
+  public setTerminalRecoveryRequired(required: boolean): void {
+    this.terminalRecoveryRequired = required;
     this.emit();
   }
 
@@ -5080,4 +5092,166 @@ describe("SalesScreen", () => {
       salesPresenter.destroy();
     }
   });
+});
+
+describe("SalesScreen 取单待恢复与召回挂单提示", () => {
+  const RECOVERY_MESSAGE_ZH =
+    "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。";
+  const LAYOUTS = [
+    ["390×844 普通布局", { width: 390, height: 844 }],
+    ["360×592 TC26 紧凑布局", { width: 360, height: 592 }],
+  ] as const;
+
+  async function withWindow(
+    size: Readonly<{ width: number; height: number }>,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    await act(async () => {
+      const metrics = { ...size, scale: 2, fontScale: 1 };
+      Dimensions.set({ window: metrics, screen: metrics });
+    });
+    try {
+      await run();
+    } finally {
+      await act(async () => {
+        const metrics = { width: 390, height: 844, scale: 3, fontScale: 1 };
+        Dimensions.set({ window: metrics, screen: metrics });
+      });
+    }
+  }
+
+  function rejectingLookupWorkflow(code: string): SalesWorkflowPort {
+    return {
+      ...workflow(),
+      async addByLookupCode() {
+        throw Object.assign(new Error(code), { code });
+      },
+    };
+  }
+
+  it.each(LAYOUTS)(
+    "%s：待恢复一进收银页就常驻原因和挂单管理按钮，解除后恢复结账入口",
+    async (_name, size) => {
+      await withWindow(size, async () => {
+        const cart = new ScreenCartPort(EMPTY_SALE_CART);
+        cart.terminalRecoveryRequired = true;
+        const salesPresenter = presenter(cart, {
+          workflow: rejectingLookupWorkflow(
+            "ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED",
+          ),
+        });
+        const onOpenHeldOrders = jest.fn();
+        const screen = await render(
+          <SalesScreen
+            locale="zh"
+            onOpenHeldOrders={onOpenHeldOrders}
+            onOpenPayment={jest.fn()}
+            presenter={salesPresenter}
+          />,
+        );
+
+        // 还没扫任何码就要能看到原因和出口；横幅没有关闭键。
+        expect(screen.getByTestId("sales-recovery-banner")).toHaveTextContent(
+          RECOVERY_MESSAGE_ZH,
+        );
+        expect(
+          screen.queryByTestId("sales-recovery-banner-dismiss"),
+        ).toBeNull();
+        expect(screen.getByTestId("sales-screen-footer")).toContainElement(
+          screen.getByTestId("sales-recovery-open-held-orders"),
+        );
+        expect(screen.queryByTestId("sales-open-payment")).toBeNull();
+
+        // 扫码被拒后同一句话不重复出现（横幅之外不再叠一条错误条 / 状态项）。
+        await act(async () => {
+          await salesPresenter.addScannedLookupCode("930000000001", "hid");
+        });
+        expect(
+          screen.getAllByText(new RegExp("取单恢复未完成")),
+        ).toHaveLength(1);
+
+        await fireEvent.press(
+          screen.getByTestId("sales-recovery-open-held-orders"),
+        );
+        expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          cart.setTerminalRecoveryRequired(false);
+        });
+        expect(screen.queryByTestId("sales-recovery-banner")).toBeNull();
+        expect(
+          screen.queryByTestId("sales-recovery-open-held-orders"),
+        ).toBeNull();
+        expect(screen.getByTestId("sales-open-payment")).toBeTruthy();
+
+        salesPresenter.destroy();
+        await screen.unmount();
+      });
+    },
+  );
+
+  it("紧凑布局为横幅让出高度，不让购物车列表的半屏下限把底部按钮顶出屏幕", async () => {
+    await withWindow({ width: 360, height: 592 }, async () => {
+      const cart = new ScreenCartPort(EMPTY_SALE_CART);
+      cart.terminalRecoveryRequired = true;
+      const salesPresenter = presenter(cart);
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          onOpenHeldOrders={jest.fn()}
+          presenter={salesPresenter}
+        />,
+      );
+
+      expect(
+        flattenedStyle(screen.getByTestId("sales-cart-list")).minHeight,
+      ).toBeUndefined();
+      await act(async () => {
+        cart.setTerminalRecoveryRequired(false);
+      });
+      expect(
+        flattenedStyle(screen.getByTestId("sales-cart-list")).minHeight,
+      ).toBe(416);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    });
+  });
+
+  it.each([
+    ["SALES_OPERATION_NOT_AUTHORIZED", "此操作需要主管授权。"],
+    ["NEW_TRANSACTIONS_DISABLED", "更新策略允许前，本终端不能开始新交易。"],
+  ])(
+    "紧凑布局扫码被 %s 拒绝时用整行横幅显示原因，不塞进横滑状态条",
+    async (code, message) => {
+      await withWindow({ width: 360, height: 592 }, async () => {
+        const salesPresenter = presenter(
+          new ScreenCartPort(cartSnapshot()),
+          { workflow: rejectingLookupWorkflow(code) },
+        );
+        const screen = await render(
+          <SalesScreen locale="zh" presenter={salesPresenter} />,
+        );
+
+        await act(async () => {
+          await salesPresenter.addScannedLookupCode("930000000001", "hid");
+        });
+
+        expect(screen.getByTestId("sales-error-banner")).toHaveTextContent(
+          new RegExp(message.slice(0, 6)),
+        );
+        expect(
+          descendantTestIds(screen.getByTestId("sales-compact-top-bar")),
+        ).toContain("handheld-operational-strip");
+        expect(screen.getAllByText(new RegExp(message.slice(0, 6)))).toHaveLength(
+          1,
+        );
+        await fireEvent.press(screen.getByTestId("sales-error-banner-dismiss"));
+        expect(screen.queryByTestId("sales-error-banner")).toBeNull();
+
+        salesPresenter.destroy();
+        await screen.unmount();
+      });
+    },
+  );
 });
