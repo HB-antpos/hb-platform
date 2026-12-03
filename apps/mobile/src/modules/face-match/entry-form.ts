@@ -12,7 +12,7 @@ import {
   UNWELCOME_PHOTO_MAX,
   UNWELCOME_PHOTO_MIN,
 } from "./constants";
-import { expiryToUtcIso, maxExpiryDay, minExpiryDay, parseYmd } from "./dates";
+import { addDaysYmd, expiryToUtcIso, formatLocalDate, maxExpiryDay, minExpiryDay, parseYmd } from "./dates";
 import type { FacePhotoDraft } from "./types";
 
 /** 一条校验结果：文案键（faceMatch 命名空间）+ 插值参数。 */
@@ -52,6 +52,7 @@ export function validateEntryForm(
   values: EntryFormValues,
   photos: readonly Pick<FacePhotoDraft, "byteSize">[],
   now: Date,
+  reservedPhotos = 0,
 ): EntryFormErrors {
   const errors: EntryFormErrors = {};
   const category = values.incidentCategory;
@@ -77,7 +78,7 @@ export function validateEntryForm(
   const expiresIssue = validateExpiry(values.expiresOn, now);
   if (expiresIssue) errors.expiresOn = expiresIssue;
 
-  const photoIssue = validatePhotoSet(photos);
+  const photoIssue = validatePhotoSet(photos, reservedPhotos);
   if (photoIssue) errors.photos = photoIssue;
   return errors;
 }
@@ -91,9 +92,39 @@ export function validateExpiry(expiresOn: string, now: Date): ValidationIssue | 
   return null;
 }
 
-/** 照片集合：张数范围 + 逐张大小（压缩后的 JPEG 必须 ≤ 5MB 且非空）。 */
-export function validatePhotoSet(photos: readonly Pick<FacePhotoDraft, "byteSize">[]): ValidationIssue | null {
-  if (photos.length < UNWELCOME_PHOTO_MIN || photos.length > UNWELCOME_PHOTO_MAX) {
+/**
+ * 续期可选的最早一天：明天与「原到期日的后一天」取较晚者。
+ * 服务端要求新到期时刻晚于现在、也严格晚于原到期时刻；提交的是所选日期的本地 0 点，
+ * 所以选原到期日当天一定不晚于原到期时刻，必须从后一天起。原到期日解析不了时退回「明天」，由服务端兜底。
+ */
+export function renewMinDay(currentExpiresAtUtc: string, now: Date): string {
+  const tomorrow = minExpiryDay(now);
+  const current = formatLocalDate(currentExpiresAtUtc);
+  if (!parseYmd(current)) return tomorrow;
+  const afterCurrent = addDaysYmd(current, 1);
+  return afterCurrent > tomorrow ? afterCurrent : tomorrow;
+}
+
+/** 原到期日已经顶到「今天起 12 个月」的上限：没有可选的日期，暂时不能再往后延。 */
+export function isRenewAtMax(currentExpiresAtUtc: string, now: Date): boolean {
+  return renewMinDay(currentExpiresAtUtc, now) > maxExpiryDay(now);
+}
+
+/** 续期的新到期日：必填、晚于今天、晚于原到期日、最晚今天起 12 个月（与服务端一致）。 */
+export function validateRenewExpiry(expiresOn: string, currentExpiresAtUtc: string, now: Date): ValidationIssue | null {
+  if (!parseYmd(expiresOn)) return { key: "validation.expiresRequired" };
+  if (expiresOn < minExpiryDay(now)) return { key: "validation.expiresPast" };
+  if (expiresOn < renewMinDay(currentExpiresAtUtc, now)) return { key: "validation.renewNotLater" };
+  if (expiresOn > maxExpiryDay(now)) {
+    return { key: "validation.expiresTooFar", params: { months: UNWELCOME_MAX_EXPIRY_MONTHS } };
+  }
+  return null;
+}
+
+/** 照片集合：张数范围 + 逐张大小（压缩后的 JPEG 必须 ≤ 5MB 且非空）。reserved = 服务端会另外加上的张数（抓拍人脸图）。 */
+export function validatePhotoSet(photos: readonly Pick<FacePhotoDraft, "byteSize">[], reserved = 0): ValidationIssue | null {
+  const total = photos.length + reserved;
+  if (total < UNWELCOME_PHOTO_MIN || total > UNWELCOME_PHOTO_MAX) {
     return { key: "validation.photoCountRange", params: { min: UNWELCOME_PHOTO_MIN, max: UNWELCOME_PHOTO_MAX } };
   }
   for (const photo of photos) {
@@ -129,6 +160,26 @@ export interface CreateEntryInput {
   storeScope: string[];
   expiresAtUtc: string;
   photos: FacePhotoDraft[];
+  /** 从抓拍详情发起：服务端把这张抓拍人脸图复制为第 1 张参考照片（客户端只传编号）。 */
+  sourceCapture?: { captureId: string; imageId: string };
+}
+
+/** 抓拍详情带过来的路由参数。 */
+export interface EntryCaptureSource {
+  captureId: string;
+  imageId: string;
+  /** 抓拍所在门店，用来预选生效门店；缺失为 null。 */
+  storeCode: string | null;
+}
+
+const CAPTURE_ID = /^[A-Za-z0-9]{1,32}$/;
+
+/** 路由参数 → 抓拍来源；两个编号缺一或形态不对就当普通提交处理。 */
+export function parseCaptureSource(params: { captureId?: unknown; imageId?: unknown; storeCode?: unknown }): EntryCaptureSource | null {
+  const { captureId, imageId, storeCode } = params;
+  if (typeof captureId !== "string" || typeof imageId !== "string") return null;
+  if (!CAPTURE_ID.test(captureId) || !CAPTURE_ID.test(imageId)) return null;
+  return { captureId, imageId, storeCode: typeof storeCode === "string" && storeCode.trim() ? storeCode.trim() : null };
 }
 
 /** 校验通过后构造提交内容（调用前必须先 validateEntryForm）。 */
@@ -136,8 +187,10 @@ export function buildCreateEntryInput(
   values: EntryFormValues,
   photos: FacePhotoDraft[],
   now: Date,
+  source: EntryCaptureSource | null = null,
 ): CreateEntryInput {
   return {
+    ...(source ? { sourceCapture: { captureId: source.captureId, imageId: source.imageId } } : {}),
     incidentCategory: values.incidentCategory ?? CATEGORY_OTHER,
     categoryNote: values.incidentCategory === CATEGORY_OTHER ? normalizeText(values.categoryNote) : null,
     evidenceRef: values.evidenceRef.trim(),

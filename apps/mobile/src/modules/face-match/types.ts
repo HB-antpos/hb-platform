@@ -142,8 +142,12 @@ export interface FaceUnwelcomeEntry {
   expiringSoon: boolean;
   daysToExpiry: number;
   canApprove: boolean;
-  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。 */
+  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。到期后保留期内照片是有意留着的，不算清理中。 */
   cleanupPending: boolean;
+  /** 当前登录人现在能否续期（服务端判定：持批准权限，且条目生效中，或到期后仍在保留期内并已停用完毕）。App 不自己推断。 */
+  canRenew: boolean;
+  /** 到期后保留期的截止时刻：只有「已到期、参考照片还留着等续期」的条目才有；过了这个时刻照片被删，只能重新提交。 */
+  renewableUntilUtc: string | null;
 }
 
 export type FaceUnwelcomeBand = "high" | "normal";
@@ -414,13 +418,17 @@ export interface FaceHitReadAllResult {
   unreadCount: number;
 }
 
-// ───────────── 缩略图（POST /face-match/results/thumbnails） ─────────────
+// ───────────── 缩略图（POST /face-match/results/thumbnails 与 POST /face-match/unwelcome/entries/thumbnails） ─────────────
 
-export type FaceThumbnailKind = "capture" | "hit";
+/**
+ * capture / hit 走抓拍与命中的缩略图接口；entry = 名单条目的第 1 张参考照片，走条目自己的缩略图接口
+ * （权限不同：条目看 Unwelcome.Manage / Approve，抓拍看 FaceCapture.Images.View），两类编号不混发。
+ */
+export type FaceThumbnailKind = "capture" | "hit" | "entry";
 
 export interface FaceThumbnailRequestItem {
   kind: FaceThumbnailKind;
-  /** capture = 抓拍编号；hit = 命中任务编号。 */
+  /** capture = 抓拍编号；hit = 命中任务编号；entry = 名单条目编号。 */
   id: string;
 }
 
@@ -451,4 +459,49 @@ export interface FacePhotoDraft {
   height: number;
   /** 缩略图 data URI，仅用于预览。 */
   previewDataUri: string;
+}
+
+// ───────────── 抓拍详情「设为员工」 ─────────────
+
+export interface FaceStaffCandidate {
+  userGuid: string;
+  displayName: string;
+  email: string | null;
+  /** 是否已有有效的人脸登记。 */
+  enrollmentState: "none" | "active";
+  /** 员工所在门店里有 NSW 门店：登记前须有满 14 天的书面通知日期。 */
+  requiresNswNotice: boolean;
+}
+
+export interface FaceConsent {
+  consentId: string;
+  userGuid: string;
+  consentVersion: string;
+  signedAtUtc: string;
+  method: string;
+  nswNoticeDate: string | null;
+  active: boolean;
+}
+
+export interface FaceEnrollment {
+  enrollmentId: string;
+  userGuid: string;
+  photoCount: number;
+}
+
+/** 就地记录的电子同意（手机上不收扫描件）。 */
+export interface FaceElectronicConsentInput {
+  userGuid: string;
+  consentVersion: string;
+  signedAtUtc: string;
+  /** 空串表示不带。 */
+  nswNoticeDate: string;
+}
+
+export interface FaceCaptureEnrollmentInput {
+  userGuid: string;
+  /** 员工已有有效登记（追加照片）时为 null。 */
+  consentId: string | null;
+  captureId: string;
+  imageId: string;
 }

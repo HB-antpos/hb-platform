@@ -44,6 +44,12 @@ public sealed class FaceMatchUnwelcomeOptions
 {
     /// <summary>复核页「较高」档位的相似度下限（0–100）；标定前取偏严的默认值，试点标定后由配置覆盖。</summary>
     public decimal HighBandScore { get; set; } = 90m;
+
+    /// <summary>
+    /// 名单条目到期后参考照片的宽限期（天，默认 30，上限 90）：到期当时就删腾讯云人员（停止比对），
+    /// 参考照片留在私有桶到宽限期结束，期内可以续期；0 = 到期即删（不可续期），负数视为默认值。
+    /// </summary>
+    public int ExpiredGraceDays { get; set; } = FaceMatchRules.DefaultUnwelcomeExpiredGraceDays;
 }
 
 /// <summary>功能关闭的原因（也是 GET /config 的 disabledReason 取值）。</summary>

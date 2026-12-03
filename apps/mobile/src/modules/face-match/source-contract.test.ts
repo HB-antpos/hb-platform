@@ -10,7 +10,14 @@ import { fileURLToPath } from "node:url";
 import { HIT_STATUS_KEYS } from "./capture-logic";
 import { PROFILE_TIME_ZONES } from "./constants";
 import { FACE_MATCH_ERROR_CODES, STATUS_ERROR_CODES } from "./errors";
-import { normalizeFaceCaptureResult, normalizeFaceHitResult, normalizeFaceHitSummary, normalizeFaceThumbnailResults } from "./normalize";
+import {
+  ENTRY_THUMBNAIL_KINDS,
+  normalizeFaceCaptureResult,
+  normalizeFaceHitResult,
+  normalizeFaceHitSummary,
+  normalizeFaceThumbnailResults,
+  normalizeFaceUnwelcomeEntry,
+} from "./normalize";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = resolve(moduleDir, "../../..");
@@ -143,8 +150,8 @@ function stripComments(source: string): string {
     const code = stripComments(read(file));
     if (/fetchCaptureImage/.test(code)) {
       assert.ok(
-        /CaptureResultDetail\.tsx$|api-core\.ts$/.test(file),
-        `${file} 不应读取抓拍图（只有抓拍详情在打开后按需读取）`,
+        /CaptureResultDetail\.tsx$|CaptureSourcePhoto\.tsx$|api-core\.ts$/.test(file),
+        `${file} 不应读取抓拍图（只有抓拍详情与「由抓拍提交名单」的预览按需读取）`,
       );
     }
   }
@@ -156,6 +163,19 @@ function stripComments(source: string): string {
   assert.ok(detail.includes("createReviewImageScrubber()") && detail.includes("scrubber.release()"), "抓拍图读取也要经 iOS 缓存清理器并在关闭时释放");
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchCaptureImage\(/.test(detail), "抓拍图读取须经清理器");
   assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(detail), false, "抓拍详情不用 react-query 取图");
+  // 由抓拍提交名单的预览：与详情同一套约定；提交只带编号，图片字节不上传
+  const sourcePhoto = stripComments(sourceOf("CaptureSourcePhoto.tsx"));
+  assert.ok(sourcePhoto.includes("source={{ uri: state.uri }}"));
+  assert.ok(sourcePhoto.includes('setForeground(next === "active")') && sourcePhoto.includes("if (!foreground) return;"), "离开前台必须丢弃图片");
+  assert.ok(sourcePhoto.includes("session.dispose()") && sourcePhoto.includes("scrubber.release()"));
+  assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchCaptureImage\(/.test(sourcePhoto), "抓拍图读取须经清理器");
+  assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(sourcePhoto), false);
+  assert.ok(detail.includes("resolveCaptureEntrySource("), "加入名单的入口条件由纯函数决定");
+  // 「设为员工」覆盖层：人脸预览由详情传入，自身不取图、不持有图片字节；员工名单不进 react-query
+  const staffSheet = stripComments(sourceOf("SetStaffSheet.tsx"));
+  assert.ok(detail.includes("resolveCaptureStaffSource(") && detail.includes("<SetStaffSheet"), "设为员工的入口条件由纯函数决定");
+  assert.equal(/fetch[A-Za-z]*Image|<Image\b|data:image|useQuery|useMutation|useInfiniteQuery/.test(staffSheet), false);
+
   // 列表里的真实图片只有 128px 缩略图：<Image> 只允许出现在 CaptureThumb.tsx，来源只能是内存里的 data URI；
   // 列表屏与卡片都不直接渲染图片，整图（人脸 / 背景 / 命中图）只在详情里按需读取。
   for (const name of ["FaceCaptureResultsScreen.tsx", "CaptureCard.tsx"]) {
@@ -191,7 +211,8 @@ function stripComments(source: string): string {
   assert.ok(detail.includes("canViewHitReference(hasPermission)") && detail.includes("resolveHitReferenceTaskId("), "参考照片只给 referenceView（Hits.View / Review / Notify）");
   assert.ok(/targetPhotoCount <= 0\) return null/.test(detail), "参考照片张数为 0 时不请求、不显示");
 
-  // 名单条目「查看照片」：只有弹框在用户点开后按需读取（经清理器、关闭即丢弃）；卡片 / 列表 / 钩子都不读照片、不渲染图片
+  // 名单条目「查看照片」（原图）：只有弹框在用户点开后按需读取（经清理器、关闭即丢弃）；卡片 / 列表 / 钩子都不读原图、不直接渲染图片。
+  // 卡片头像只是 128px 缩略图：经 use-thumbnails 取、经 CaptureThumb 显示（见下面「条目卡片头像」一段）。
   for (const file of moduleFiles) {
     const code = stripComments(read(file));
     if (/fetchEntryPhoto/.test(code)) {
@@ -210,11 +231,45 @@ function stripComments(source: string): string {
     assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(photos), false, "条目照片不用 react-query 取图");
     for (const name of ["EntryCard.tsx", "EntriesPanel.tsx"]) {
       const code = stripComments(sourceOf(name));
-      assert.equal(/<Image\b|source=\{\{|faceMatchApi\.fetch/.test(code), false, `${name} 不直接读取或渲染照片（列表不自动加载）`);
+      assert.equal(/<Image\b|source=\{\{|faceMatchApi\.fetch/.test(code), false, `${name} 不直接读取或渲染照片（原图只在弹框里，缩略图经钩子与 CaptureThumb）`);
     }
-    assert.ok(stripComments(sourceOf("EntryCard.tsx")).includes("canViewEntryPhotos(entry)"), "只有待批准 / 生效中且有照片的条目显示入口");
+    assert.ok(stripComments(sourceOf("EntryCard.tsx")).includes("canViewEntryPhotos(entry)"), "只有照片还能看的条目（待批准 / 生效中 / 到期后保留期内）显示入口");
     assert.ok(/\{photoEntry \? <EntryPhotosModal/.test(stripComments(sourceOf("EntriesPanel.tsx"))), "点了才挂载弹框，关闭即卸载");
     assert.equal(/fetchEntryPhoto/.test(hooks), false, "条目照片字节不得经过 react-query 钩子");
+  }
+  // 条目卡片头像（第 1 张参考照片的缩略图）：与抓拍列表同一套约束——
+  // 批请求只有缩略图钩子发起、只取屏幕里看得到的条目、只放内存、「眼睛」隐藏 / 失焦 / 切后台即清空、失败只在下拉刷新时重试
+  for (const file of moduleFiles) {
+    const code = stripComments(read(file));
+    if (/fetchEntryThumbnails/.test(code)) {
+      assert.ok(/use-thumbnails\.ts$|api-core\.ts$/.test(file), `${file} 不应发起条目缩略图批请求（只有 use-thumbnails 钩子）`);
+    }
+  }
+  {
+    const card = stripComments(sourceOf("EntryCard.tsx"));
+    const panel = stripComments(sourceOf("EntriesPanel.tsx"));
+    assert.ok(card.includes("<CaptureThumb display={thumb}"), "条目头像统一经 CaptureThumb 显示（来源是内存里的 data URI）");
+    assert.equal(/faceMatchApi|from "\.\/api"|use-thumbnails|thumbnail-loader/.test(card), false, "卡片不取数：显示状态由列表算好传入");
+    assert.ok(panel.includes('useThumbnails(thumbsEnabled && isFocused, "entries")'), "条目缩略图走条目自己的接口，且只在「眼睛」开着、页面聚焦时加载");
+    assert.ok(panel.includes("onViewableItemsChanged") && panel.includes("collectEntryThumbnailTargets("), "只加载屏幕里看得到的条目");
+    assert.ok(/if \(thumbsVisible\) thumbs\.clear\(\)/.test(panel), "点「眼睛」隐藏时同步清空缩略图并中止请求");
+    assert.ok(/thumbs\.retryFailed\(\)/.test(panel), "失败的缩略图在下拉刷新时重试");
+    assert.ok(/useIsFocused\(\)/.test(panel), "离开页面（失焦）销毁缩略图");
+    const thumbHookCode = stripComments(sourceOf("use-thumbnails.ts"));
+    assert.ok(/source === "entries"\s*\?\s*faceMatchApi\.fetchEntryThumbnails\(/.test(thumbHookCode), "两个缩略图接口按来源二选一，不混发");
+  }
+  // 续期：按钮只看服务端 canRenew 算出来的 actions.renew；日期先按与服务端一致的规则校验，再换成 UTC 时刻提交
+  {
+    const card = stripComments(sourceOf("EntryCard.tsx"));
+    const dialogs = stripComments(sourceOf("EntryActionDialogs.tsx"));
+    const panel = stripComments(sourceOf("EntriesPanel.tsx"));
+    const logic = stripComments(sourceOf("entries-logic.ts"));
+    assert.ok(/\{actions\.renew \? \(/.test(card), "续期按钮只在 actions.renew 为真时显示");
+    assert.ok(logic.includes("renew: entry.canRenew && permissions.unwelcomeApprove"), "能否续期只认服务端 canRenew + Approve 权限标志");
+    assert.equal(/entry\.canRenew|\.canRenew\b/.test(card + dialogs + panel), false, "页面不直接读 canRenew，统一经 resolveEntryActions");
+    assert.ok(dialogs.includes("validateRenewExpiry(expiresOn, entry.expiresAtUtc, now)") && dialogs.includes("renewMinDay(entry.expiresAtUtc, now)"), "新到期日必须晚于原到期日");
+    assert.ok(dialogs.includes("onRenew(entry, expiryToUtcIso(expiresOn, new Date()))"), "提交的是所选日期换成的 UTC 时刻");
+    assert.ok(panel.includes('if (kind === "renew") return faceMatchApi.renewEntry(entry.entryId, text ?? "")'));
   }
   // 没有复核权限：底部只给灰色只读提示，不给处置入口
   assert.ok(detail.includes("resolveHitDetailFooter(") && detail.includes('footer.kind === "readOnlyHint"'), "命中行底部按复核权限给入口或只读提示");
@@ -229,7 +284,7 @@ function stripComments(source: string): string {
       assert.ok(/use-thumbnails\.ts$|api-core\.ts$/.test(file), `${file} 不应发起缩略图批请求（只有 use-thumbnails 钩子）`);
     }
   }
-  for (const name of ["thumbnail-loader.ts", "use-thumbnails.ts", "CaptureThumb.tsx", "CaptureCard.tsx"]) {
+  for (const name of ["thumbnail-loader.ts", "use-thumbnails.ts", "CaptureThumb.tsx", "CaptureCard.tsx", "EntryCard.tsx"]) {
     const code = stripComments(sourceOf(name));
     assert.equal(/useQuery|useMutation|useInfiniteQuery|useQueryClient|QueryClient|@tanstack\/react-query/.test(code), false, `${name} 不用 react-query（缩略图不得进查询缓存）`);
     assert.equal(/expo-file-system|FileSystem\b|writeAsStringAsync|documentDirectory|cacheDirectory/.test(code), false, `${name} 不碰文件系统（缩略图只放内存）`);
@@ -265,6 +320,18 @@ function stripComments(source: string): string {
     assert.ok(thumbnailCall.includes("IMAGE_TIMEOUT_MS") && thumbnailCall.includes("THUMBNAIL_BATCH_MAX"));
     assert.equal(/http\.post\(\s*(`[^`]*`)/.exec(thumbnailCall)?.[1], "`${FACE_MATCH_API_BASE}/results/thumbnails`", "缩略图编号只放请求体，不拼进 URL");
     assert.ok(/export const THUMBNAIL_BATCH_MAX = 30;/.test(stripComments(sourceOf("constants.ts"))));
+  }
+
+  // 条目缩略图批请求：同样的约束（编号只放请求体、no-store、不进中心日志、有超时、一批 ≤ 30 个）
+  {
+    const start = core.indexOf("async fetchEntryThumbnails");
+    const entryThumbnailCall = core.slice(start, core.indexOf("async listTasks", start));
+    assert.ok(start > 0 && entryThumbnailCall.length > 0);
+    assert.equal(/http\.post\(\s*(`[^`]*`)/.exec(entryThumbnailCall)?.[1], "`${FACE_MATCH_API_BASE}/unwelcome/entries/thumbnails`", "条目编号只放请求体，不拼进 URL");
+    assert.ok(entryThumbnailCall.includes("{ entryIds: valid }"), "请求体只有编号");
+    assert.ok(entryThumbnailCall.includes('"X-Skip-Center-Log": "1"') && entryThumbnailCall.includes("json({"), "条目缩略图批请求不进中心日志且带 no-store");
+    assert.ok(entryThumbnailCall.includes("IMAGE_TIMEOUT_MS") && entryThumbnailCall.includes("THUMBNAIL_BATCH_MAX"));
+    assert.ok(entryThumbnailCall.includes("normalizeFaceThumbnailResults(data(response), ENTRY_THUMBNAIL_KINDS)"), "只认 kind=entry 的结果");
   }
 
   // 提交条目：请求体是内存里的字节，不用 RN 的 FormData（它要求文件落盘）
@@ -383,7 +450,14 @@ function stripComments(source: string): string {
     '[HttpPost("unwelcome/entries/{entryId}/approve")]',
     '[HttpPost("unwelcome/entries/{entryId}/withdraw")]',
     '[HttpPost("unwelcome/entries/{entryId}/dispute-note")]',
+    '[HttpPost("unwelcome/entries/{entryId}/renew")]',
     '[HttpGet("unwelcome/entries/{entryId}/photos/{index:int}")]',
+    '[HttpPost("unwelcome/entries/thumbnails")]',
+    // 抓拍详情「设为员工」
+    '[HttpGet("staff")]',
+    '[HttpGet("consents")]',
+    '[HttpPost("consents")]',
+    '[HttpPost("enrollments/from-capture")]',
     '[HttpGet("unwelcome/tasks")]',
     '[HttpPost("unwelcome/tasks/{taskId}/review")]',
     '[HttpGet("unwelcome/tasks/{taskId}/image")]',
@@ -413,7 +487,12 @@ function stripComments(source: string): string {
     "`${entryPath(entryId)}/approve`",
     "`${entryPath(entryId)}/withdraw`",
     "`${entryPath(entryId)}/dispute-note`",
+    "`${entryPath(entryId)}/renew`",
     "`${entryPath(entryId)}/photos/${index}`",
+    "`${FACE_MATCH_API_BASE}/unwelcome/entries/thumbnails`",
+    "`${FACE_MATCH_API_BASE}/staff`",
+    "`${FACE_MATCH_API_BASE}/consents`",
+    "`${FACE_MATCH_API_BASE}/enrollments/from-capture`",
     "/unwelcome/tasks/${encodeURIComponent(taskId)}/review",
     "/unwelcome/tasks/${taskId}/image",
     "/unwelcome/tasks/${taskId}/reference/${index}",
@@ -574,6 +653,10 @@ function stripComments(source: string): string {
     ["FaceHitSummaryDto", Object.keys(normalizeFaceHitSummary({}))],
     ["FaceCaptureResultHitDto", Object.keys((normalizeFaceCaptureResult({ hit: { taskId: "t" } }).hit ?? {}) as object)],
     ["FaceThumbnailItemDto", Object.keys(normalizeFaceThumbnailResults({ items: [{ kind: "capture", id: "a", status: "none" }] })[0] ?? {})],
+    // 条目缩略图接口复用同一个响应项结构（kind 固定为 entry）
+    ["FaceThumbnailItemDto", Object.keys(normalizeFaceThumbnailResults({ items: [{ kind: "entry", id: "a", status: "none" }] }, ENTRY_THUMBNAIL_KINDS)[0] ?? {})],
+    // 名单条目：字段一个不多一个不少（含续期用的 canRenew / renewableUntilUtc）
+    ["FaceUnwelcomeEntryDto", Object.keys(normalizeFaceUnwelcomeEntry({}))],
     ["FaceHitReadResultDto", ["unreadCount"]],
   ];
   for (const [recordName, appFields] of checks) {
@@ -633,7 +716,7 @@ assert.equal(leaves(zh).length, leaves(en).length, "中英文键数量必须相�
 
 // 代码里用到的文案键
 const usedKeys = new Set<string>();
-const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|thumb)\.[A-Za-z0-9_.]+$/;
+const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|thumb|staffEnroll)\.[A-Za-z0-9_.]+$/;
 for (const file of moduleFiles) {
   const code = stripComments(read(file));
   for (const match of code.matchAll(/["'`]([A-Za-z][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)["'`]/g)) {
@@ -641,7 +724,7 @@ for (const file of moduleFiles) {
   }
 }
 // 动态键族（模板字符串拼出来的键）逐个枚举
-for (const kind of ["approve", "withdraw", "dispute"]) usedKeys.add(`unwelcome.${kind}.done`);
+for (const kind of ["approve", "renew", "withdraw", "dispute"]) usedKeys.add(`unwelcome.${kind}.done`);
 for (const kind of ["notConfigured", "forbidden", "unauthorized", "gone", "missing", "failed"]) usedKeys.add(`review.imageErrors.${kind}`);
 for (const code of ["unsupportedType", "sourceTooLarge", "decodeFailed", "tooLarge", "tooMany"]) usedKeys.add(`photo.errors.${code}`);
 for (const key of ["evaluateMatch", "staffExclusionEnabled", "trafficDedupEnabled", "unwelcomeListEnabled"]) usedKeys.add(`settings.profile.fields.${key}`);
