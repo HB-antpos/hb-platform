@@ -388,3 +388,57 @@ test("install audit: installing through the one-tap wizard is recorded exactly l
   expect(onInstallAudit).toHaveBeenCalledTimes(1);
   expect(onInstallAudit).toHaveBeenCalledWith({ outcome: "Succeeded", result: "installer-opened" });
 });
+
+const UNTRUSTED_VIEW: RemoteAssistView = {
+  ...INSTALLED_VIEW,
+  installed: { ...(INSTALLED_VIEW as Extract<RemoteAssistView, { kind: "loaded" }>).installed, installedFromUntrustedSource: true },
+} as RemoteAssistView;
+
+test("restricted settings: at the accessibility step a RustDesk installed from a local file gets the allow-restricted-settings guide", async () => {
+  const openClientAppDetails = jest.fn(async () => undefined);
+  const service = fakeService(UNTRUSTED_VIEW, {
+    sync: jest.fn(async () => readyState({ canStartOnBoot: true })),
+    canOpenClientAppDetails: true,
+    openClientAppDetails,
+  } as unknown as Partial<RemoteAssistService>);
+  const screen = await render(<RemoteAssistCard locale="zh" service={service} />);
+  expect(await screen.findByText("下一步：开启远程控制（无障碍）")).toBeTruthy();
+  // 清单直接写明是被系统限制，而不是笼统的「需处理」。
+  expect(within(screen.getByTestId("settings-remote-assist-check-input")).getByText("被系统限制，需先放行")).toBeTruthy();
+  expect(screen.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/这台平板的系统会拦住 RustDesk Input/u);
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("settings-remote-assist-app-details"));
+  });
+  expect(openClientAppDetails).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId("settings-remote-assist-feedback").props.children).toMatch(/允许受限制的设置/u);
+});
+
+test("restricted settings: other installs still get a fallback hint; other steps and a ready tablet show none", async () => {
+  const accessibility = fakeService(INSTALLED_VIEW, {
+    sync: jest.fn(async () => readyState({ canStartOnBoot: true })),
+  } as unknown as Partial<RemoteAssistService>);
+  const atStep = await render(<RemoteAssistCard locale="en" service={accessibility} />);
+  await atStep.findByTestId("settings-remote-assist-restricted");
+  expect(atStep.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/^If RustDesk Input is greyed out/u);
+  // 旧安卓原生包打不开应用信息页：不显示按钮，只靠文字里的「Settings › Apps › RustDesk」路径。
+  expect(atStep.queryByTestId("settings-remote-assist-app-details")).toBeNull();
+  expect(atStep.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/Settings › Apps › RustDesk/u);
+  expect(within(atStep.getByTestId("settings-remote-assist-check-input")).getByText("Needs action")).toBeTruthy();
+
+  // 还在权限那一步：先不出放行引导（要先被系统拦过一次，应用信息里才有那个菜单）。
+  const permissions = fakeService(UNTRUSTED_VIEW, {
+    sync: jest.fn(async () => readyState()),
+  } as unknown as Partial<RemoteAssistService>);
+  const earlier = await render(<RemoteAssistCard locale="zh" service={permissions} />);
+  await earlier.findByText("下一步：允许后台运行与悬浮窗");
+  expect(earlier.queryByTestId("settings-remote-assist-restricted")).toBeNull();
+
+  // 已放行并开了无障碍：来源仍是本地文件，但清单照实显示已就绪。
+  const done = fakeService(UNTRUSTED_VIEW, {
+    sync: jest.fn(async () => readyState({ canStartOnBoot: true, inputEnabled: true, screenCaptureReady: true })),
+  } as unknown as Partial<RemoteAssistService>);
+  const ready = await render(<RemoteAssistCard locale="zh" service={done} />);
+  await ready.findByTestId("settings-remote-assist-checklist");
+  expect(within(ready.getByTestId("settings-remote-assist-check-input")).getByText("已就绪")).toBeTruthy();
+  expect(ready.queryByTestId("settings-remote-assist-restricted")).toBeNull();
+});

@@ -6,10 +6,10 @@ const moduleRoot = new URL("../", import.meta.url);
 const appRoot = new URL("../../../", import.meta.url);
 const read = (base, path) => readFile(new URL(path, base), "utf8");
 
-const [moduleConfig, manifest, paths, policy, nativeModule, contract, runtime, provisioningClient] = await Promise.all([
+const [moduleConfig, manifest, installReceiver, policy, nativeModule, contract, runtime, provisioningClient] = await Promise.all([
   read(moduleRoot, "expo-module.config.json"),
   read(moduleRoot, "android/src/main/AndroidManifest.xml"),
-  read(moduleRoot, "android/src/main/res/xml/hb_remote_assist_paths.xml"),
+  read(moduleRoot, "android/src/main/java/expo/modules/hbremoteassist/HBRemoteAssistInstallReceiver.kt"),
   read(moduleRoot, "android/src/main/java/expo/modules/hbremoteassist/HBRemoteAssistPolicy.kt"),
   read(moduleRoot, "android/src/main/java/expo/modules/hbremoteassist/HBRemoteAssistModule.kt"),
   read(appRoot, "src/features/remote-assist/remote-assist-contract.ts"),
@@ -31,7 +31,6 @@ test("managed package, apk directory and file name agree between Kotlin and Type
   assert.equal(ts("MANAGED_RUSTDESK_PACKAGE"), "com.hbweb.rustdesk");
   assert.equal(kotlin("CLIENT_APK_DIRECTORY"), ts("REMOTE_ASSIST_APK_DIRECTORY"));
   assert.equal(kotlin("CLIENT_APK_FILE_NAME"), ts("REMOTE_ASSIST_APK_FILE_NAME"));
-  assert.match(paths, new RegExp(`path="${kotlin("CLIENT_APK_DIRECTORY")}/"`, "u"));
 });
 
 test("manifest only asks for what installing one package needs", () => {
@@ -41,11 +40,12 @@ test("manifest only asks for what installing one package needs", () => {
   assert.doesNotMatch(declared, /QUERY_ALL_PACKAGES/u);
   assert.match(declared, /<package android:name="com\.hbweb\.rustdesk" \/>/u);
   assert.match(declared, /<package android:name="com\.carriez\.flutter_hbb" \/>/u);
-  // 子类 provider，避免和其他依赖的 androidx FileProvider 按 android:name 合并冲突。
-  assert.match(declared, /android:name="expo\.modules\.hbremoteassist\.HBRemoteAssistFileProvider"/u);
-  assert.match(declared, /android:exported="false"/u);
-  assert.match(paths, /<cache-path /u);
-  assert.doesNotMatch(paths, /<(?:root|external|files)-path/u);
+  // 会话安装不再把文件交给别的应用读，不需要 FileProvider；结果回调接收器不导出。
+  assert.doesNotMatch(declared, /<provider/u);
+  assert.match(
+    declared,
+    /<receiver\s+android:name="expo\.modules\.hbremoteassist\.HBRemoteAssistInstallReceiver"\s+android:exported="false"/u,
+  );
 });
 
 test("provisioning binds only the pinned client service and checks its signer first", () => {
@@ -84,7 +84,7 @@ test("one-tap setup entry points launch only the pinned RustDesk page and check 
   assert.match(contract, /export const REMOTE_ASSIST_SETUP_MIN_PROTOCOL = 2;/u);
 });
 
-test("install path verifies hash, package, version and signer before launching the system installer", () => {
+test("install path verifies hash, package, version and signer before committing the install session", () => {
   const install = nativeModule.slice(nativeModule.indexOf("private fun installVerifiedClient"));
   const order = [
     "HBRemoteAssistPolicy.metadata(",
@@ -92,11 +92,44 @@ test("install path verifies hash, package, version and signer before launching t
     "readArchiveInfo(",
     "HBRemoteAssistPolicy.validateInstall(",
     "canRequestPackageInstalls()",
-    "context.startActivity(intent)",
+    "commitInstallSession(context, apk",
   ].map((needle) => install.indexOf(needle));
   assert.ok(order.every((index) => index >= 0), `missing step: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   // 启动只走固定包名，不接受 JS 传入的包名。
   assert.match(nativeModule, /getLaunchIntentForPackage\(MANAGED_CLIENT_PACKAGE\)/u);
   assert.doesNotMatch(nativeModule, /@Field var (?:packageName|fileUri)/u);
+});
+
+test("install goes through a PackageInstaller session that never marks RustDesk as a local-file install", () => {
+  const session = nativeModule.slice(nativeModule.indexOf("private fun commitInstallSession"));
+  // 交给系统安装器（ACTION_VIEW）的安装来源会被记为「本地文件」，安卓 13 起无障碍被「受限制的设置」拦住。
+  assert.doesNotMatch(nativeModule, /Intent\.ACTION_VIEW|ACTION_INSTALL_PACKAGE|FileProvider/u);
+  assert.match(session, /SessionParams\.MODE_FULL_INSTALL/u);
+  assert.match(session, /setAppPackageName\(MANAGED_CLIENT_PACKAGE\)/u);
+  // 绝不能自报 LOCAL_FILE / DOWNLOADED_FILE（那正是会被限制的来源）。
+  assert.doesNotMatch(nativeModule, /setPackageSource/u);
+  // 写进会话的字节再核一次哈希，核对通过才提交；没提交就放弃会话。
+  const write = session.indexOf("session.openWrite(");
+  const check = session.indexOf("hexToBytes(expectedSha256Hex)");
+  const commit = session.indexOf("session.commit(");
+  assert.ok(write >= 0 && write < check && check < commit, "session bytes must be hashed before commit");
+  assert.match(session, /abandonSession\(sessionId\)/u);
+  // 回调只投给本 App 的显式接收器。
+  assert.match(session, /Intent\(context, HBRemoteAssistInstallReceiver::class\.java\)/u);
+  // 接收器只在需要店员确认时拉起系统给的确认框。
+  assert.match(installReceiver, /PackageInstaller\.STATUS_PENDING_USER_ACTION/u);
+  assert.match(installReceiver, /Intent\.EXTRA_INTENT/u);
+});
+
+test("restricted-settings support only reads RustDesk's install source and opens its fixed app info page", () => {
+  assert.match(nativeModule, /"installedFromUntrustedSource" to/u);
+  assert.match(nativeModule, /getInstallSourceInfo\(MANAGED_CLIENT_PACKAGE\)\.packageSource/u);
+  assert.match(nativeModule, /PACKAGE_SOURCE_LOCAL_FILE/u);
+  assert.match(nativeModule, /PACKAGE_SOURCE_DOWNLOADED_FILE/u);
+  const details = nativeModule.slice(nativeModule.indexOf('AsyncFunction("openClientAppDetailsSettings")'));
+  assert.match(details, /Settings\.ACTION_APPLICATION_DETAILS_SETTINGS/u);
+  assert.match(details, /Uri\.parse\("package:\$MANAGED_CLIENT_PACKAGE"\)/u);
+  // 只引导店员放行，不尝试改 app-op 自己放行。
+  assert.doesNotMatch(nativeModule, /ACCESS_RESTRICTED_SETTINGS|setMode\(/u);
 });

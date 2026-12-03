@@ -38,6 +38,11 @@ export type RemoteAssistNativePort = Readonly<{
   launchClientSetup?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<void>;
   openClientAccessibilitySettings?(): Promise<void>;
   startClientService?(request: Readonly<{ expectedSigningCertificateSha256: string }>): Promise<unknown>;
+  /**
+   * 打开 RustDesk 的系统「应用信息」页，让店员在右上角 ⋮ 里「允许受限制的设置」。
+   * 只在改用会话安装之后的原生包里有；更早的安卓包上为 undefined。
+   */
+  openClientAppDetailsSettings?(): Promise<void>;
 }>;
 
 export type RemoteAssistInstalledStatus = Readonly<{
@@ -46,6 +51,12 @@ export type RemoteAssistInstalledStatus = Readonly<{
   versionName: string | null;
   signingCertificateSha256: string | null;
   officialClientInstalled: boolean;
+  /**
+   * 系统记录的安装来源是「本地文件 / 下载文件」（旧版收银 App 经系统安装器装的就是这样）：
+   * 安卓 13 起多半被「受限制的设置」拦住，RustDesk Input 无障碍开不了，要店员先在应用信息里放行。
+   * 店员放行后这个值也不会变，只作提示；旧原生包不回这个字段（undefined）。
+   */
+  installedFromUntrustedSource?: boolean;
 }>;
 
 /** 只用到目录缓存存储的这几个方法（ExpoCatalogFileStore 已实现）。 */
@@ -191,6 +202,18 @@ export class RemoteAssistService {
     }
     if (!native.startClientService) throw setupError("REMOTE_ASSIST_NATIVE_OUTDATED");
     await native.startClientService(request);
+  }
+
+  /** 原生包能否直接打开 RustDesk 的应用信息页；旧安卓包不能，界面只给文字路径、不显示按钮。 */
+  public get canOpenClientAppDetails(): boolean {
+    return typeof this.options.native?.openClientAppDetailsSettings === "function";
+  }
+
+  /** 打开 RustDesk 的系统「应用信息」页（放行「受限制的设置」用）；原生包太旧时抛 REMOTE_ASSIST_NATIVE_OUTDATED。 */
+  public async openClientAppDetails(): Promise<void> {
+    const native = requireNative(this.options.native);
+    if (!native.openClientAppDetailsSettings) throw setupError("REMOTE_ASSIST_NATIVE_OUTDATED");
+    await native.openClientAppDetailsSettings();
   }
 
   /** 已装到最新版后清掉缓存里的安装包；失败不影响使用。 */

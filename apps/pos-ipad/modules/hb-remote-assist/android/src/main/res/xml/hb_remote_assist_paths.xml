@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 只暴露缓存目录下的远程协助安装包目录，系统安装器读不到 App 其他文件。 -->
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-  <cache-path name="hb_remote_assist_cache" path="hb-remote-assist/" />
-</paths>
