@@ -44,6 +44,16 @@ test("module and function names agree between Kotlin and TypeScript", () => {
   assert.match(nativeModule, /\.runOnQueue\(Queues\.MAIN\)/u);
 });
 
+test("cue volume follows the level the user sets while the customer display is attached", () => {
+  // 音量键和滑块的变化要实时跟上，否则接着 HDMI 时提示音永远停在喇叭原来的档位。
+  assert.match(nativeModule, /"android\.media\.VOLUME_CHANGED_ACTION"/u);
+  assert.match(nativeModule, /registerReceiver\(volumeReceiver/u);
+  assert.match(nativeModule, /unregisterReceiver\(volumeReceiver\)/u);
+  assert.match(nativeModule, /player\.volume = volume/u);
+  // 没接 HDMI 时必须把增益还原为 1，交回系统音量。
+  assert.match(nativeModule, /if \(preferredOutputIndex\(types\) == null\) \{[\s\S]{0,200}return 1f/u);
+});
+
 test("every preloaded cue player is handed to the router", () => {
   assert.match(provider, /createdPlayers\.push\(player\);[\s\S]{0,160}keepPlayerOffHdmi\(player\);/u);
 });

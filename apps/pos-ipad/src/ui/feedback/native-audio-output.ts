@@ -9,7 +9,7 @@ type AudioOutputNativeModule = Readonly<{
 }>;
 
 /**
- * 安卓平板接 HDMI 外接屏时，让该播放器仍从平板内置喇叭出声。
+ * 安卓平板接 HDMI 外接屏时，让该播放器仍从平板内置喇叭出声，响度跟着用户调的媒体音量走。
  * iPad 与旧安卓原生包（新 JS 经 OTA 发到旧包上）没有这个模块，什么都不做。
  */
 export function keepPlayerOffHdmi(player: AudioPlayer): void {
