@@ -84,6 +84,37 @@ function createBuffer(options?: {
 }
 
 {
+  // iOS（不传回退回调）：Shift、键盘布局切换（430）等无字符功能键夹在条码里，只能忽略，不能清空前半段。
+  const { buffer, scans, timers } = createBuffer();
+  for (const character of "952850382201") {
+    buffer.handleKeyPress({ key: "38", character });
+  }
+  buffer.handleKeyPress({ key: "430", character: null });
+  buffer.handleKeyPress({ key: "225", character: null });
+  buffer.handleKeyPress({ key: "31", character: "2" });
+  buffer.handleKeyPress({ key: "40", character: "\r" });
+  timers.runAll();
+
+  assert.deepEqual(scans, ["9528503822012"], "不允许回退时无字符功能键不得截断条码");
+}
+
+// expo-key-event 原生事件的 key 是数字键码（不是 "Enter"），结束符只能从 character 认出来。
+for (const [platform, key, character] of [
+  ["iOS 回车", "40", "\r"],
+  ["iOS Tab", "43", "\t"],
+  ["安卓回车", "66", "\n"],
+  ["安卓 Tab", "61", "\t"],
+] as const) {
+  const { buffer, scans } = createBuffer();
+  for (const digit of "9528503822012") {
+    buffer.handleKeyPress({ key: "38", character: digit });
+  }
+  buffer.handleKeyPress({ key, character });
+
+  assert.deepEqual(scans, ["9528503822012"], `${platform} 原生键码应不等超时立即提交`);
+}
+
+{
   const { buffer, scans, timers } = createBuffer({ minLength: 4 });
   buffer.handleKeyPress({ key: "A", character: "A" });
   buffer.handleKeyPress({ key: "B", character: "B" });
