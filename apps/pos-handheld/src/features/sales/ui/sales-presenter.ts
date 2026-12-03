@@ -207,11 +207,18 @@ export type SalesPresenterState = Readonly<{
   errorCode: SalesErrorCode | null;
   success: SalesSuccessState | null;
   capabilities: SalesCapabilities;
+  /**
+   * 终端有未完成的取单恢复（购物车会话装了恢复围栏，所有编辑都会被拒）。
+   * 这是终端状态而不是一次性错误：收银页常驻提示，直到恢复取单或退回挂单。
+   */
+  terminalRecoveryRequired: boolean;
 }>;
 
 export interface SalesCartPort {
   getSnapshot(): CartSnapshot;
   subscribe(listener: () => void): () => void;
+  /** 终端是否处于取单待恢复状态；状态变化同样经 subscribe 通知。 */
+  isTerminalRecoveryRequired(): boolean;
   hasMergeCompatibleLines(): boolean;
   mergeCompatibleLines(): Promise<MergeCompatibleCartLinesResult>;
   increaseLine(lineId: string): Promise<void>;
@@ -322,6 +329,16 @@ export const EMPTY_SALE_CART: CartSnapshot = {
   actualAmount: createAud(0),
 };
 
+/**
+ * 扫码 / 查码加购被拒后值得打断收银员的原因：他能看懂并处理。
+ * 查不到商品、离线、远程超时等不在其中，保持只响提示音、不弹文字。
+ */
+const LOOKUP_BLOCKING_ERROR_CODES: ReadonlySet<SalesErrorCode> = new Set([
+  "terminal-recovery-required",
+  "authorization-denied",
+  "new-transactions-disabled",
+]);
+
 /** 加无码商品时目录里查不到 OPENITEM：只在 presenter 内部把工作流的 CATALOG_LOOKUP_NOT_FOUND 换成专用提示。 */
 const OPEN_ITEM_CATALOG_UNAVAILABLE = "OPEN_ITEM_CATALOG_UNAVAILABLE";
 
@@ -390,9 +407,14 @@ export class SalesPresenter {
       errorCode: null,
       success: null,
       capabilities: dependencies.capabilities,
+      // 启动时遗留的恢复围栏先于 presenter 安装，不会再有通知，须在此读一次。
+      terminalRecoveryRequired: dependencies.cart.isTerminalRecoveryRequired(),
     };
     this.unsubscribeCart = dependencies.cart.subscribe(() => {
       this.applyCartSnapshot(dependencies.cart.getSnapshot());
+      this.applyTerminalRecoveryState(
+        dependencies.cart.isTerminalRecoveryRequired(),
+      );
     });
     this.unsubscribePendingCatalogWork =
       dependencies.workflow.subscribePendingCatalogWork(() => {
@@ -593,12 +615,7 @@ export class SalesPresenter {
         return true;
       })
       .catch((error: unknown) => {
-        if (hasErrorCode(error, "NEW_TRANSACTIONS_DISABLED")) {
-          this.patchState({ errorCode: "new-transactions-disabled" });
-        } else if (hasErrorCode(error, "SALES_OPERATION_NOT_AUTHORIZED")) {
-          this.patchState({ errorCode: "authorization-denied" });
-        }
-        // 未找到、离线和远程超时均保留当前交易，不用噪声错误打断收银。
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -653,10 +670,18 @@ export class SalesPresenter {
         lookupCode,
         timingId === undefined ? { source } : { source, timingId },
       )
-      .then(() => true)
-      .catch(() => {
+      .then(() => {
+        // 这次扫码已放行：撤掉之前扫码 / 查码留下的阻断提示，其它提示不动。
+        const { errorCode } = this.state;
+        if (errorCode && LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+          this.patchState({ errorCode: null });
+        }
+        return true;
+      })
+      .catch((error: unknown) => {
         // runtime 会优先发布权威失败；这里只为失效会话等未发布分支兜底。
         completeRejectedHid();
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -1496,6 +1521,25 @@ export class SalesPresenter {
       });
   }
 
+  /** 扫码与搜索框回车查码共用：只有能明确归类、收银员能处理的拒绝才显示文字。 */
+  private reportBlockedLookup(error: unknown): void {
+    const errorCode = productMutationErrorCode(error);
+    if (LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+      this.patchState({ errorCode });
+    }
+  }
+
+  private applyTerminalRecoveryState(required: boolean): void {
+    if (required === this.state.terminalRecoveryRequired) return;
+    this.patchState({
+      terminalRecoveryRequired: required,
+      // 恢复处理完毕后一并撤掉扫码 / 手点留下的同名错误，避免回到收银页仍显示「未完成」。
+      ...(!required && this.state.errorCode === "terminal-recovery-required"
+        ? { errorCode: null }
+        : {}),
+    });
+  }
+
   private applyCartSnapshot(cart: CartSnapshot): void {
     const previousCart = this.state.cart;
     const previousLineIds = new Set(
@@ -1917,6 +1961,7 @@ export function createDisconnectedSalesPresenter(): SalesPresenter {
   const cart: SalesCartPort = {
     getSnapshot: () => EMPTY_SALE_CART,
     subscribe: () => () => undefined,
+    isTerminalRecoveryRequired: () => false,
     hasMergeCompatibleLines: () => false,
     mergeCompatibleLines: unavailable,
     increaseLine: unavailable,

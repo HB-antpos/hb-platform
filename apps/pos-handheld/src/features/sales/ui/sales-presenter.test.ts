@@ -64,6 +64,20 @@ class MemoryCartPort implements SalesCartPort {
     return this.snapshot;
   }
 
+  public terminalRecoveryRequired = false;
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
+  }
+
+  /** 与真实购物车会话一致：恢复状态变化同样经 subscribe 通知。 */
+  public setTerminalRecoveryRequired(required: boolean): void {
+    this.terminalRecoveryRequired = required;
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
   public subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -2158,4 +2172,130 @@ test("清空购物车与页面销毁放弃全部待选并逐条记日志；锁�
       ["abandoned", "page-destroyed"],
     ],
   );
+});
+
+function codedFailure(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
+
+function failingLookupWorkflow(
+  failure: () => unknown,
+): SalesWorkflowPort {
+  return {
+    ...createWorkflow(async () => {
+      throw new Error("not used");
+    }),
+    async addByLookupCode() {
+      const error = failure();
+      if (error === null) return null;
+      throw error;
+    },
+  };
+}
+
+test("扫码与回车查码被待恢复 / 授权 / 新交易门禁拒绝时给出原因", async () => {
+  const cases = [
+    ["ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED", "terminal-recovery-required"],
+    ["SALES_OPERATION_NOT_AUTHORIZED", "authorization-denied"],
+    ["NEW_TRANSACTIONS_DISABLED", "new-transactions-disabled"],
+  ] as const;
+  for (const [code, expected] of cases) {
+    const { presenter } = createPresenter({
+      workflow: failingLookupWorkflow(() => codedFailure(code)),
+    });
+
+    for (const source of ["hid", "camera"] as const) {
+      presenter.dismissError();
+      assert.equal(
+        await presenter.addScannedLookupCode("930000000001", source),
+        false,
+      );
+      assert.equal(presenter.getState().errorCode, expected, `${source} ${code}`);
+    }
+
+    presenter.dismissError();
+    presenter.setQuery("930000000001");
+    assert.equal(await presenter.addLookupCode(), false);
+    assert.equal(presenter.getState().errorCode, expected, `enter ${code}`);
+
+    presenter.destroy();
+  }
+});
+
+test("扫码查不到商品、离线或远程超时仍只响提示音，不弹文字", async () => {
+  const failures: readonly unknown[] = [
+    codedFailure("CATALOG_LOOKUP_NOT_FOUND"),
+    new HbposApiError("网络连接失败，请检查设备网络连接。", {
+      kind: "transport",
+    }),
+    new Error("Remote catalog lookup timed out."),
+  ];
+  for (const failure of failures) {
+    const { presenter } = createPresenter({
+      workflow: failingLookupWorkflow(() => failure),
+    });
+
+    assert.equal(
+      await presenter.addScannedLookupCode("930000000001", "hid"),
+      false,
+    );
+    assert.equal(presenter.getState().errorCode, null);
+    presenter.setQuery("930000000001");
+    assert.equal(await presenter.addLookupCode(), false);
+    assert.equal(presenter.getState().errorCode, null);
+
+    presenter.destroy();
+  }
+});
+
+test("下一次扫码放行后撤掉扫码阻断提示，其它提示保持不动", async () => {
+  let failure: unknown = codedFailure("SALES_OPERATION_NOT_AUTHORIZED");
+  const { presenter } = createPresenter({
+    workflow: failingLookupWorkflow(() => failure),
+  });
+
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  assert.equal(presenter.getState().errorCode, "authorization-denied");
+  failure = null;
+  assert.equal(
+    await presenter.addScannedLookupCode("930000000001", "hid"),
+    true,
+  );
+  assert.equal(presenter.getState().errorCode, null);
+
+  assert.equal(await presenter.setLineQuantity("line-1", 0), false);
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+
+  presenter.destroy();
+});
+
+test("终端取单待恢复一进收银页就可见，解除后撤掉状态与同名错误", async () => {
+  const cart = new MemoryCartPort(EMPTY_SALE_CART);
+  cart.terminalRecoveryRequired = true;
+  const { presenter } = createPresenter({
+    cart,
+    workflow: failingLookupWorkflow(() =>
+      codedFailure("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+    ),
+  });
+
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+  assert.equal(presenter.getState().errorCode, null);
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  // 关掉一次性错误不能让终端状态消失。
+  presenter.dismissError();
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  assert.equal(presenter.getState().errorCode, "terminal-recovery-required");
+
+  cart.setTerminalRecoveryRequired(false);
+  assert.equal(presenter.getState().terminalRecoveryRequired, false);
+  assert.equal(presenter.getState().errorCode, null);
+
+  cart.setTerminalRecoveryRequired(true);
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+
+  presenter.destroy();
 });

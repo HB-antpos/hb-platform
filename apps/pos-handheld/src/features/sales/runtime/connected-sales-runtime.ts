@@ -212,6 +212,11 @@ export class PricingCartSalesAdapter implements SalesCartPort {
     return this.activeCart.getSnapshot();
   }
 
+  public isTerminalRecoveryRequired(): boolean {
+    this.sessionGuard.assertActive();
+    return this.activeCart.read().terminalRecoveryRequired;
+  }
+
   public subscribe(listener: () => void): () => void {
     this.sessionGuard.assertActive();
     const unsubscribeSession = this.activeCart.subscribe(() => {
