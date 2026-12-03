@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 需要模型文件的测试默认不编译：CI 上没有模型，也不允许出现「跳过」的测试。本机开启：dotnet test -p:HbFaceModelTests=true -->
+    <Compile Remove="LocalFaceEngineModelTests.cs" Condition="'$(HbFaceModelTests)' != 'true'" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\BlazorApp.FaceIngest\BlazorApp.FaceIngest.csproj" />
   </ItemGroup>
 </Project>

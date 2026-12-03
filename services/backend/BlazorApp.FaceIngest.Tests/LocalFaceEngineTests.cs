@@ -1,22 +1,15 @@
 using BlazorApp.FaceIngest.LocalEngine;
 using SkiaSharp;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BlazorApp.FaceIngest.Tests;
 
 /// <summary>
-/// 本地比对引擎核心的测试。分两类：
-/// - 纯计算（对齐、输出解码、补边、坐标换算）：不需要模型文件，CI 上始终运行；
-/// - 需要模型文件的（<see cref="LocalModelFactAttribute"/>）：模型有两百多兆、不进仓库，
-///   只在设置了环境变量 HB_FACE_MODEL_DIR 的机器上运行，其余环境显示为跳过。
+/// 本地比对引擎核心的测试（纯计算：对齐、输出解码、补边、坐标换算），不需要模型文件，CI 上始终运行。
+/// 需要模型文件的测试在 <c>LocalFaceEngineModelTests.cs</c>，默认不参与编译（见该文件开头的说明）。
 /// </summary>
-public sealed class LocalFaceEngineTests(ITestOutputHelper output)
+public sealed class LocalFaceEngineTests
 {
-    internal const string DetectorModelFile = "yunet_dynamic.onnx";
-
-    internal const string EmbeddingModelFile = "auraface.onnx";
-
     // ------------------------------------------------------------------ 对齐
 
     [Fact]
@@ -249,68 +242,6 @@ public sealed class LocalFaceEngineTests(ITestOutputHelper output)
         Assert.Throws<ArgumentException>(() => LocalFaceEngine.Cosine(a, new float[2]));
     }
 
-    // ------------------------------------------------------------------ 需要模型文件的
-
-    [LocalModelFact]
-    public void 引擎_没有人脸的图返回未检出_坏图返回解码失败()
-    {
-        using var engine = CreateEngine();
-        using var bitmap = new SKBitmap(new SKImageInfo(120, 140, SKColorType.Bgra8888, SKAlphaType.Opaque));
-        bitmap.Erase(new SKColor(90, 120, 150));
-        using var blank = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-
-        Assert.Equal(LocalFaceStatus.NoFace, engine.Extract(blank.AsSpan()).Status);
-        Assert.Equal(LocalFaceStatus.DecodeFailed, engine.Extract([1, 2, 3]).Status);
-        Assert.Equal(512, engine.EmbeddingDimension);
-    }
-
-    /// <summary>
-    /// 对照测试：同一张图，这里算出的特征要和评测脚本（Python + OpenCV）算出的几乎一样。
-    /// 目录 HB_FACE_PARITY_DIR 里每个样例是一对文件：xxx.jpg 与 xxx.txt（Python 算出的特征，每行一个数）。
-    /// 阈值 0.98：阶段 0 标定的名单阈值是 0.45、不同人的最高分 0.37，这里的实现差异必须远小于那段间隔。
-    /// </summary>
-    [LocalModelFact(requireParitySamples: true)]
-    public void 引擎_与评测脚本的特征一致()
-    {
-        using var engine = CreateEngine();
-        var directory = Environment.GetEnvironmentVariable(LocalModelFactAttribute.ParityDirectoryVariable)!;
-        var samples = Directory.GetFiles(directory, "*.jpg");
-        Assert.NotEmpty(samples);
-        foreach (var sample in samples)
-        {
-            var expected = ReadEmbedding(Path.ChangeExtension(sample, ".txt"));
-
-            var result = engine.Extract(File.ReadAllBytes(sample));
-
-            Assert.True(result.Status == LocalFaceStatus.Ok, $"{Path.GetFileName(sample)}: {result.Status}");
-            var similarity = LocalFaceEngine.Cosine(result.Embedding, expected);
-            output.WriteLine($"{Path.GetFileName(sample)}: 相似度 {similarity:F4}，补边放大后检出 = {result.UsedFallback}，两眼间距 {result.EyeDistance:F1}");
-            Assert.True(similarity >= 0.98f, $"{Path.GetFileName(sample)}: 与评测脚本的相似度只有 {similarity:F4}");
-
-            // 「补边放大后重试」这条路：两边都强制走它再比一次。这里的放大由不同的图像库完成，允许的差异略大。
-            var fallbackReference = Path.ChangeExtension(sample, ".fallback.txt");
-            if (File.Exists(fallbackReference))
-            {
-                var forced = engine.Extract(File.ReadAllBytes(sample), forceFallback: true);
-                Assert.True(forced.Status == LocalFaceStatus.Ok && forced.UsedFallback, $"{Path.GetFileName(sample)}: 强制补边放大后 {forced.Status}");
-                var fallbackSimilarity = LocalFaceEngine.Cosine(forced.Embedding, ReadEmbedding(fallbackReference));
-                output.WriteLine($"{Path.GetFileName(sample)}: 强制补边放大，相似度 {fallbackSimilarity:F4}");
-                Assert.True(fallbackSimilarity >= 0.97f, $"{Path.GetFileName(sample)}: 补边放大那条路与评测脚本的相似度只有 {fallbackSimilarity:F4}");
-            }
-        }
-    }
-
-    private static float[] ReadEmbedding(string path)
-        => [.. File.ReadAllLines(path)
-            .Where(static line => line.Length > 0)
-            .Select(static line => float.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];
-
-    private static LocalFaceEngine CreateEngine()
-    {
-        var directory = Environment.GetEnvironmentVariable(LocalModelFactAttribute.ModelDirectoryVariable)!;
-        return new LocalFaceEngine(new LocalFaceEngineOptions(Path.Combine(directory, DetectorModelFile), Path.Combine(directory, EmbeddingModelFile)));
-    }
-
     private static BgrImage Gradient(int width, int height)
     {
         var pixels = new byte[width * height * 3];
@@ -327,32 +258,5 @@ public sealed class LocalFaceEngineTests(ITestOutputHelper output)
         var pixels = new byte[width * height * 3];
         Array.Fill(pixels, value);
         return new BgrImage(width, height, pixels);
-    }
-}
-
-/// <summary>
-/// 需要模型文件的测试：没设置 HB_FACE_MODEL_DIR（或要求对照样例却没设置 HB_FACE_PARITY_DIR）时标记为跳过，而不是悄悄通过。
-/// </summary>
-[AttributeUsage(AttributeTargets.Method)]
-public sealed class LocalModelFactAttribute : FactAttribute
-{
-    public const string ModelDirectoryVariable = "HB_FACE_MODEL_DIR";
-
-    public const string ParityDirectoryVariable = "HB_FACE_PARITY_DIR";
-
-    public LocalModelFactAttribute(bool requireParitySamples = false)
-    {
-        var models = Environment.GetEnvironmentVariable(ModelDirectoryVariable);
-        if (string.IsNullOrWhiteSpace(models) || !File.Exists(Path.Combine(models, LocalFaceEngineTests.DetectorModelFile)) || !File.Exists(Path.Combine(models, LocalFaceEngineTests.EmbeddingModelFile)))
-        {
-            Skip = $"需要模型文件：把 {LocalFaceEngineTests.DetectorModelFile}（由 scripts/ops/face-eval/make_dynamic_yunet.py 生成）与 {LocalFaceEngineTests.EmbeddingModelFile} 放进一个目录，并把环境变量 {ModelDirectoryVariable} 指向它。";
-            return;
-        }
-
-        var parity = Environment.GetEnvironmentVariable(ParityDirectoryVariable);
-        if (requireParitySamples && (string.IsNullOrWhiteSpace(parity) || !Directory.Exists(parity)))
-        {
-            Skip = $"需要对照样例：用 scripts/ops/face-eval/parity_reference.py 生成，并把环境变量 {ParityDirectoryVariable} 指向输出目录。";
-        }
     }
 }

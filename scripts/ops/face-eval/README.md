@@ -28,6 +28,6 @@
 1. 准备一个模型目录，放入 `yunet.onnx`（OpenCV Zoo 的 `face_detection_yunet_2023mar.onnx`）和 `auraface.onnx`（AuraFace-v1 的 `glintr100.onnx`）。
 2. `python make_dynamic_yunet.py <模型目录>/yunet.onnx <模型目录>/yunet_dynamic.onnx`
 3. `python parity_reference.py <模型目录> <样例目录> <含人脸的公开照片>`
-4. 设置环境变量 `HB_FACE_MODEL_DIR=<模型目录>`、`HB_FACE_PARITY_DIR=<样例目录>` 后运行 `dotnet test BlazorApp.FaceIngest.Tests --filter LocalFaceEngineTests`。
+4. 设置环境变量 `HB_FACE_MODEL_DIR=<模型目录>`、`HB_FACE_PARITY_DIR=<样例目录>` 后运行 `dotnet test BlazorApp.FaceIngest.Tests -p:HbFaceModelTests=true --filter LocalFaceEngineModelTests`。
 
-没设置环境变量时，这两项测试显示为跳过。Python 依赖：`onnx`、`onnxruntime`、`opencv-python-headless`、`numpy`。
+这两项测试所在的文件默认不参与编译（CI 上没有模型，也不允许出现跳过的测试），所以必须带上 `-p:HbFaceModelTests=true` 才会运行。Python 依赖：`onnx`、`onnxruntime`、`opencv-python-headless`、`numpy`。
