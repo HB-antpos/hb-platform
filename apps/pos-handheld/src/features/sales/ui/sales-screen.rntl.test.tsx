@@ -5254,4 +5254,71 @@ describe("SalesScreen 取单待恢复与召回挂单提示", () => {
       });
     },
   );
+
+  it.each([
+    [
+      LAYOUTS[0][0],
+      LAYOUTS[0][1],
+      "zh",
+      "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点底部的“清空购物车”，挂单会退回挂单列表。",
+    ],
+    [
+      LAYOUTS[1][0],
+      LAYOUTS[1][1],
+      "zh",
+      "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点底部的垃圾桶按钮（清空购物车），挂单会退回挂单列表。",
+    ],
+    [
+      LAYOUTS[0][0],
+      LAYOUTS[0][1],
+      "en",
+      "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Use “Clear cart” at the bottom; the sale returns to Held sales.",
+    ],
+    [
+      LAYOUTS[1][0],
+      LAYOUTS[1][1],
+      "en",
+      "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Tap the bin button at the bottom (Clear cart); the sale returns to Held sales.",
+    ],
+  ] as const)(
+    "%s：删减取回挂单最后一行时关掉行操作弹窗并提示清空购物车（%#）",
+    async (_name, size, locale, message) => {
+      await withWindow(size, async () => {
+        const cart = new ScreenCartPort(cartSnapshot());
+        const rejected = async (): Promise<never> => {
+          throw Object.assign(new Error("last recalled line"), {
+            code: "ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED",
+          });
+        };
+        cart.decreaseLine = rejected;
+        cart.removeLine = rejected;
+        const salesPresenter = presenter(cart);
+        const screen = await render(
+          <SalesScreen locale={locale} presenter={salesPresenter} />,
+        );
+
+        for (const action of ["decrease", "remove"] as const) {
+          await fireEvent.press(screen.getByTestId("sales-line-line-1"));
+          await fireEvent.press(
+            screen.getByTestId(`sales-cart-actions-${action}`),
+          );
+          await waitFor(() =>
+            expect(
+              screen.getByTestId("sales-error-banner"),
+            ).toHaveTextContent(message, { exact: false }),
+          );
+          // 弹窗会盖住提示和底部的清空购物车按钮，必须自动收起。
+          expect(
+            screen.queryByTestId("handheld-state-cart-item-actions"),
+          ).toBeNull();
+          await fireEvent.press(
+            screen.getByTestId("sales-error-banner-dismiss"),
+          );
+        }
+
+        salesPresenter.destroy();
+        await screen.unmount();
+      });
+    },
+  );
 });

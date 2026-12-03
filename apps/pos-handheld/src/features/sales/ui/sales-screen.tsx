@@ -102,6 +102,7 @@ const COMPACT_BANNER_ERROR_CODES: ReadonlySet<string> = new Set([
   "terminal-recovery-required",
   "authorization-denied",
   "new-transactions-disabled",
+  "recalled-cart-clear-required",
 ]);
 
 type LineEditMode =
@@ -1111,7 +1112,15 @@ export function SalesScreen({
   );
   const handleDecreaseCartLine = useCallback(
     (lineId: string) => {
-      void presenter.decreaseLine(lineId);
+      void presenter.decreaseLine(lineId).then((decreased) => {
+        // 行操作弹窗会盖住提示和底部清空按钮：这个拒绝要换一个操作，先收起弹窗。
+        if (
+          !decreased &&
+          presenter.getState().errorCode === "recalled-cart-clear-required"
+        ) {
+          setCartItemActionsLineId(null);
+        }
+      });
     },
     [presenter],
   );
@@ -2073,7 +2082,14 @@ export function SalesScreen({
       (!compactSalesLayout || compactErrorBannerVisible) ? (
         <ErrorBanner
           dismissLabel={t("common.dismiss")}
-          message={t(errorCopyKey(visibleErrorCode), ERROR_COPY_VALUES)}
+          message={t(
+            // 紧凑布局的清空购物车是纯图标按钮，文案要指明是哪一个。
+            compactSalesLayout &&
+              visibleErrorCode === "recalled-cart-clear-required"
+              ? "error.recalledCartClearRequiredCompact"
+              : errorCopyKey(visibleErrorCode),
+            ERROR_COPY_VALUES,
+          )}
           onDismiss={() => presenter.dismissError()}
           testID="sales-error-banner"
         />
@@ -3844,6 +3860,8 @@ function errorCopyKey(errorCode: string): SalesCopyKey {
       return "error.authorizationDenied";
     case "cart-update-failed":
       return "error.cartUpdateFailed";
+    case "recalled-cart-clear-required":
+      return "error.recalledCartClearRequired";
     case "invalid-quantity":
       return "error.invalidQuantity";
     case "invalid-price":
