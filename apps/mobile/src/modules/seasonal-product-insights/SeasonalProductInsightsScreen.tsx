@@ -289,7 +289,9 @@ function Content({
     }
   };
   const hid = useHidBarcodeScanner({
-    enabled: focused && !queryFocused && !cameraVisible && !rangeVisible && !pickerVisible && !loading,
+    enabled: focused && !queryFocused && !cameraVisible && !rangeVisible && !pickerVisible,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: loading,
     onScan: search,
   });
   useEffect(() => {

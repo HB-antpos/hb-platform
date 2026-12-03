@@ -166,15 +166,20 @@ export function OrderingWorkbenchScreen({
   const assistantScanRef = useRef<((barcode: string) => void) | null>(null);
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  useEffect(() => {
-    if (!registerScanHandler) return undefined;
-    registerScanHandler((barcode) => {
+  // 蓝牙扫码枪（路由转来）与仓库订货网页里识别出的键盘模式扫码枪共用这一个分发。
+  const dispatchScan = useCallback(
+    (barcode: string) => {
       lastActivityRef.current = now();
       if (tabRef.current === "assistant") assistantScanRef.current?.(barcode);
       else shopRef.current?.sendScan(barcode);
-    });
+    },
+    [now],
+  );
+  useEffect(() => {
+    if (!registerScanHandler) return undefined;
+    registerScanHandler(dispatchScan);
     return () => registerScanHandler(null);
-  }, [now, registerScanHandler]);
+  }, [dispatchScan, registerScanHandler]);
   const registerAssistantScan = useCallback((handler: ((barcode: string) => void) | null) => {
     assistantScanRef.current = handler;
   }, []);
@@ -286,6 +291,7 @@ export function OrderingWorkbenchScreen({
             bridge={bridge}
             onActivity={touch}
             onBlockedNavigation={showBlockedNotice}
+            onScan={dispatchScan}
             onSessionLost={signOutSessionLost}
           />
         </View>

@@ -430,9 +430,9 @@ function ProductInsightsContent({
       !cameraVisible &&
       !branchVisible &&
       !storePickerVisible &&
-      !candidates.length &&
-      !loading &&
-      !periodLoading,
+      !candidates.length,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: loading || periodLoading,
     onScan: search,
   });
   useEffect(() => {

@@ -16,6 +16,15 @@ export const ORDERING_EMBED_MODE = "pos-ipad";
 /** 网页里收 App 扫码结果的事件名（与 apps/web 的 posAppEmbed.ts 保持一致）。 */
 export const ORDERING_SCAN_EVENT = "hb-pos-app:scan";
 
+/** 仓库订货网页里识别出 HID 扫码后发给 App 的消息频道（与 content/shop-scan-entry.js 保持一致）。 */
+export const ORDERING_SCAN_CHANNEL = "hb-ordering-scan";
+
+/**
+ * 告诉网页「键盘模式扫码枪由 App 识别」（与 apps/web 的 posAppEmbed.ts 保持一致）：
+ * 网页自己的扫码模式据此不再监听键盘，否则同一枪会被网页加购、又被 App 搜索，处理两次。
+ */
+export const ORDERING_HID_SCAN_FLAG = "__HB_POS_APP_HID_SCAN__";
+
 /** 闲置多久自动退出（员工在两个网页里没有任何点按 / 输入）。 */
 export const ORDERING_IDLE_TIMEOUT_MS = 60 * 60_000;
 

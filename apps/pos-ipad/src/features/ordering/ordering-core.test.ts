@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 
+import { ORDERING_SHOP_SCAN_SCRIPT, ORDERING_SHOP_SCAN_SOURCE_HASH } from "./generated/ordering-shop-scan.generated";
 import { canUseOrdering, OrderingAuthError, signInOrdering, type OrderingFetch } from "./ordering-auth";
-import { isOrderingLoginUrl, isOrderingShopUrl } from "./ordering-config";
+import { isOrderingLoginUrl, isOrderingShopUrl, ORDERING_SCAN_CHANNEL } from "./ordering-config";
 import { formatIdleRemaining, resolveDefaultOrderingStore, toOrderingStores } from "./ordering-stores";
 import {
   bytesToBase64Url,
@@ -302,4 +305,108 @@ test("闲置倒计时显示分:秒，不出现负数", () => {
   assert.equal(formatIdleRemaining(15 * 60_000), "15:00");
   assert.equal(formatIdleRemaining(61_001), "1:02");
   assert.equal(formatIdleRemaining(-5), "0:00");
+});
+
+/* ---------------- 仓库订货网页里的 HID 扫码识别 ---------------- */
+
+test("仓库订货扫码注入脚本与源码一致（入口或插件 barcode-scan.js 改了要重跑生成脚本）", async () => {
+  // 与 scripts/build-ordering-shop-scan.mjs 的 computeSourceHash 同算法。
+  const appRoot = path.resolve(__dirname, "../../..");
+  const files = [
+    path.join(appRoot, "src/features/ordering/content/shop-scan-entry.js"),
+    path.resolve(appRoot, "../supplier-order-extension/src/lib/barcode-scan.js"),
+  ].sort();
+  const hash = createHash("sha256");
+  for (const file of files) {
+    hash.update(path.relative(appRoot, file).split(path.sep).join("/"));
+    hash.update("\0");
+    hash.update(await readFile(file));
+    hash.update("\0");
+  }
+  assert.equal(
+    hash.digest("hex"),
+    ORDERING_SHOP_SCAN_SOURCE_HASH,
+    "源码已变，请运行 node apps/pos-ipad/scripts/build-ordering-shop-scan.mjs",
+  );
+});
+
+/** 在假网页里跑注入脚本：按给定时间戳逐键派发 keydown，收集发给 App 的消息与被拦下的键。 */
+function loadShopScanScript() {
+  const listeners: ((event: Record<string, unknown>) => void)[] = [];
+  const messages: { channel: string; barcode: string }[] = [];
+  const sandbox: Record<string, unknown> = {
+    addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => {
+      if (type === "keydown") listeners.push(listener);
+    },
+    ReactNativeWebView: { postMessage: (data: string) => messages.push(JSON.parse(data)) },
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  vm.runInContext(ORDERING_SHOP_SCAN_SCRIPT, context);
+  // 同一页面重复注入（整页刷新前的再次执行）不能挂第二份监听。
+  vm.runInContext(ORDERING_SHOP_SCAN_SCRIPT, context);
+
+  let clock = 0;
+  const swallowed: string[] = [];
+  const press = (key: string, gapMs = 30) => {
+    clock += gapMs;
+    const target = { tagName: "BODY" };
+    const event = {
+      key,
+      timeStamp: clock,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      isComposing: false,
+      repeat: false,
+      target,
+      composedPath: () => [target],
+      preventDefault: () => swallowed.push(key),
+      stopImmediatePropagation: () => undefined,
+    };
+    for (const listener of listeners) listener(event);
+  };
+  const scan = (code: string, gaps: Record<number, number> = {}) => {
+    [...code].forEach((key, index) => press(key, gaps[index] ?? 30));
+    press("Enter", 30);
+  };
+  return { listeners, messages, swallowed, press, scan, idle: (ms: number) => (clock += ms) };
+}
+
+test("仓库订货扫码：逐键枪中途卡顿 100～250ms 仍按一枪完整条码发给 App，并拦下收尾回车", () => {
+  const page = loadShopScanScript();
+  assert.equal(page.listeners.length, 1);
+
+  page.scan("9300601123456", { 4: 120, 9: 250 });
+  page.idle(500);
+  page.scan("9300601000028");
+
+  assert.deepEqual(page.messages, [
+    { channel: ORDERING_SCAN_CHANNEL, barcode: "9300601123456" },
+    { channel: ORDERING_SCAN_CHANNEL, barcode: "9300601000028" },
+  ]);
+  assert.deepEqual(page.swallowed, ["Enter", "Enter"]);
+});
+
+test("仓库订货扫码：中途断开太久的一枪整枪作废，不拿后半截残码去搜；下一枪照常", () => {
+  const page = loadShopScanScript();
+
+  // 前 5 位之后断了 600ms：后面 8 位单看也像条码，但它是残码。
+  page.scan("9300601123456", { 5: 600 });
+  page.idle(1500);
+  page.scan("9300601000028");
+
+  assert.deepEqual(page.messages, [{ channel: ORDERING_SCAN_CHANNEL, barcode: "9300601000028" }]);
+});
+
+test("仓库订货扫码：手动慢速打字加回车不当成扫码；4 位以上的货号标签能识别", () => {
+  const page = loadShopScanScript();
+
+  ["a", "b", "c", "1", "2", "3", "4", "5"].forEach((key) => page.press(key, 180));
+  page.press("Enter", 100);
+  page.idle(1500);
+  page.scan("MA18");
+
+  assert.deepEqual(page.messages, [{ channel: ORDERING_SCAN_CHANNEL, barcode: "MA18" }]);
+  assert.deepEqual(page.swallowed, ["Enter"]);
 });

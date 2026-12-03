@@ -1,4 +1,10 @@
-import { extractVisibleBarcodeInput } from "./visible-barcode-input";
+import {
+  continueVisibleInputBurst,
+  extractVisibleBarcodeInput,
+  VISIBLE_SCAN_FAST_GAP_MS,
+  visibleInputBurstSettleMs,
+  type VisibleInputBurst,
+} from "./visible-barcode-input";
 
 type TimerHandle = unknown;
 
@@ -9,23 +15,18 @@ export interface ScannerInputGuardOptions {
   onScan: (barcode: string) => void;
   /** 当前写入是否可能来自扫码枪（通常是 Android 且字段聚焦）。 */
   isScannerCandidate: () => boolean;
+  /** 逐键写入「接着拼」的快速间隔；蓝牙卡顿的容忍见 continueVisibleInputBurst。 */
   burstGapMs?: number;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => TimerHandle;
   clearTimer?: (handle: TimerHandle) => void;
 }
 
-interface Burst {
-  baseValue: string;
-  changes: number;
-  lastAt: number;
-}
-
 /**
  * 普通可见输入框（名称、价格、数量、时间…）的扫码防护。
  * Zebra DataWedge / HID 扫码枪在输入框聚焦时会把条码当键盘输入写进去：
  * - 一次 onChangeText 整段写入 8~18 位数字，或
- * - 间隔 ≤ burstGapMs 的连续写入最终增量为 8~18 位数字，
+ * - 间隔 ≤ burstGapMs 的连续写入（容忍蓝牙一两次短卡顿）最终增量为 8~18 位数字，
  * 都视为扫码：把字段恢复成扫码前的值，再把条码交给调用方路由（例如加入商品）。
  * 慢速手输、删除、粘贴非纯数字文本都原样写回字段。
  */
@@ -33,13 +34,13 @@ export function createScannerInputGuard({
   apply,
   onScan,
   isScannerCandidate,
-  burstGapMs = 50,
+  burstGapMs = VISIBLE_SCAN_FAST_GAP_MS,
   now = Date.now,
   setTimer = (callback, ms) => setTimeout(callback, ms),
   clearTimer = (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }: ScannerInputGuardOptions) {
   let value = "";
-  let burst: Burst | null = null;
+  let burst: VisibleInputBurst | null = null;
   let pendingBulk: { barcode: string; baseValue: string } | null = null;
   let timer: TimerHandle | null = null;
 
@@ -103,16 +104,13 @@ export function createScannerInputGuard({
       }
       if (pendingBulk) return;
 
-      const changedAt = now();
-      burst =
-        burst && changedAt - burst.lastAt <= burstGapMs
-          ? { baseValue: burst.baseValue, changes: burst.changes + 1, lastAt: changedAt }
-          : { baseValue: previous, changes: 1, lastAt: changedAt };
+      burst = continueVisibleInputBurst(burst, previous, now(), burstGapMs);
       if (timer !== null) clearTimer(timer);
+      // 停顿要等过卡顿阈值才判定，否则蓝牙枪中途卡一下就把前半截当成整码。带回车的枪由 flush 立即处理。
       timer = setTimer(() => {
         timer = null;
         if (!resolveBurst()) burst = null;
-      }, burstGapMs);
+      }, visibleInputBurstSettleMs(burstGapMs));
     },
 
     /**

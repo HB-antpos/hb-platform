@@ -1,11 +1,14 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 
+import { ORDERING_SHOP_SCAN_SCRIPT } from "./generated/ordering-shop-scan.generated";
 import { ORDERING_ACTIVITY_CHANNEL, ORDERING_ACTIVITY_SCRIPT } from "./ordering-activity";
 import {
   isOrderingLoginUrl,
   isOrderingShopUrl,
   ORDERING_EMBED_MODE,
+  ORDERING_HID_SCAN_FLAG,
+  ORDERING_SCAN_CHANNEL,
   ORDERING_SCAN_EVENT,
   ORDERING_SHOP_PATH,
   ORDERING_WEB_ORIGIN,
@@ -25,10 +28,31 @@ export type OrderingShopViewProps = Readonly<{
   onSessionLost(): void;
   /** 网页想去 /shop 以外的页面，已拦回 /shop。 */
   onBlockedNavigation(): void;
+  /** 网页里识别出一枪键盘模式（HID）扫码枪的完整条码。 */
+  onScan(barcode: string): void;
 }>;
 
-/** 页面脚本执行前先告诉网页「嵌在订货模式里」（网页隐藏自己的退出、后台入口）。 */
-const BEFORE_CONTENT_SCRIPT = `window.__HB_EMBED_MODE__=${JSON.stringify(ORDERING_EMBED_MODE)};true;`;
+/**
+ * 页面脚本执行前注入：
+ * 1. 告诉网页「嵌在订货模式里」（网页隐藏自己的退出、后台入口）；
+ * 2. 告诉网页「键盘扫码由 App 识别」（网页扫码模式不再监听键盘，免得一枪处理两次）；
+ * 3. 挂上 HID 扫码识别（比网页自己的键盘监听先挂，识别出条码后拦下的回车不会再触发网页的提交）。
+ */
+const BEFORE_CONTENT_SCRIPT = [
+  `window.__HB_EMBED_MODE__=${JSON.stringify(ORDERING_EMBED_MODE)};`,
+  `window[${JSON.stringify(ORDERING_HID_SCAN_FLAG)}]=true;`,
+  `${ORDERING_SHOP_SCAN_SCRIPT};`,
+  "true;",
+].join("");
+
+/** 网页发来的扫码码：只收插件识别器会放行的字符与长度（与 barcode-scan.js 一致），其余丢弃。 */
+const SCANNED_CODE_PATTERN = /^[0-9A-Za-z._-]{1,50}$/;
+
+function readScannedCode(envelope: Record<string, unknown>): string | null {
+  if (envelope.channel !== ORDERING_SCAN_CHANNEL) return null;
+  const barcode = envelope.barcode;
+  return typeof barcode === "string" && SCANNED_CODE_PATTERN.test(barcode) ? barcode : null;
+}
 
 function originOf(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -47,9 +71,11 @@ function originOf(url: string | null | undefined): string | null {
  *    订货助手的授权码、退出也通过 OrderingWebBridge 在这里同源执行。
  * 2. 只允许停在 /shop 及其子页：网站内部跳到别的页面（后台等）立即拦回 /shop；
  *    跳到登录页说明会话没了，交给工作台退出；外站链接一律不打开。
+ * 3. 网页拿着键盘焦点时，键盘模式扫码枪的按键进的是网页：由注入的识别脚本拼出完整条码，
+ *    发回 App（onScan），工作台再按当前页签分发，与蓝牙扫码枪同一条路径。
  */
 export const OrderingShopView = forwardRef<OrderingShopViewHandle, OrderingShopViewProps>(
-  function OrderingShopView({ bridge, onActivity, onBlockedNavigation, onSessionLost }, ref) {
+  function OrderingShopView({ bridge, onActivity, onBlockedNavigation, onScan, onSessionLost }, ref) {
     const webViewRef = useRef<WebView>(null);
     const inject = useCallback((script: string) => {
       webViewRef.current?.injectJavaScript(script);
@@ -110,11 +136,14 @@ export const OrderingShopView = forwardRef<OrderingShopViewHandle, OrderingShopV
         try {
           const envelope = JSON.parse(data) as Record<string, unknown>;
           if (envelope.channel === ORDERING_ACTIVITY_CHANNEL) onActivity();
+          // 扫码只收 hotbargain.vip 页面发来的（网页窗口本就只停在这个站，再核一次来源）。
+          const scanned = originOf(url) === ORDERING_WEB_ORIGIN ? readScannedCode(envelope) : null;
+          if (scanned) onScan(scanned);
         } catch {
           // 其他消息忽略
         }
       },
-      [bridge, onActivity],
+      [bridge, onActivity, onScan],
     );
 
     return (

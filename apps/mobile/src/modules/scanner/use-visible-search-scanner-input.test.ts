@@ -104,7 +104,7 @@ async function run() {
       clock += 150;
       await act(() => hook!.handleChangeText("9528503822005".slice(0, length)));
     }
-    await act(() => sleep(80));
+    await act(() => sleep(320));
     assert.equal(events.length, 13);
     assert.ok(events.every((event) => event.startsWith("input:")), "按人手节奏逐字符输入不能误当整条扫码");
     assert.equal(focused, true);
@@ -122,16 +122,32 @@ async function run() {
       await act(() => hook!.handleChangeText(`HB038${scanned.slice(0, length)}`));
     }
     assert.equal(events.filter((event) => event.startsWith("scan:")).length, 0, "逐字符扫码在停顿前不能提前提交");
-    await act(() => sleep(80));
+    await act(() => sleep(320));
     assert.deepEqual(events.slice(-1), ["scan:9528503822005"], "逐字符快速写入的条码停顿后按扫码提交，且不带旧关键字");
     assert.equal(focused, false);
+
+    // 蓝牙逐键枪中途卡顿 120ms、250ms（真实等待，验证卡顿期间停顿计时不会提前判定）：仍按一枪完整条码提交。
+    await render("");
+    for (let length = 1; length <= scanned.length; length++) {
+      const stallMs = length === 5 ? 120 : length === 10 ? 250 : 0;
+      if (stallMs) await act(() => sleep(stallMs));
+      clock += stallMs || 33;
+      await act(() => hook!.handleChangeText(scanned.slice(0, length)));
+    }
+    assert.equal(events.filter((event) => event.startsWith("scan:")).length, 0, "卡顿期间不能把前半截当成整码");
+    await act(() => sleep(320));
+    assert.deepEqual(
+      events.filter((event) => event.startsWith("scan:")),
+      ["scan:9528503822005"],
+      "中途卡顿的逐键扫码仍只提交一次完整条码",
+    );
 
     await render("");
     for (const text of ["12", "1234"]) {
       clock += 5;
       await act(() => hook!.handleChangeText(text));
     }
-    await act(() => sleep(80));
+    await act(() => sleep(320));
     assert.ok(events.every((event) => event.startsWith("input:")), "快速写入但不足八位时不能当作扫码");
 
     await render("");
