@@ -42,14 +42,26 @@ function port(initial: Pick<BleScannerStatus, "saved" | "state">) {
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-test("the same dual-mode scanner is matched by address regardless of case", () => {
-  assert.equal(isSameScanner(saved("aa:fd:97:2f:18:30"), saved("AA:FD:97:2F:18:30")), true);
-  assert.equal(isSameScanner(saved("AA:FD:97:2F:18:31"), saved("AA:FD:97:2F:18:30")), false);
+// 0047 实测 EY-016Z：低功耗地址 AA:FC:97:2F:18:30，经典蓝牙地址 AA:FD:97:2F:18:30，只差第二段。
+test("a dual-mode scanner is matched although its two addresses differ near the front", () => {
+  assert.equal(isSameScanner(saved("aa:fc:97:2f:18:30"), saved("AA:FD:97:2F:18:30")), true);
+  assert.equal(isSameScanner(saved("AA:FD:97:2F:18:30"), saved("aa:fd:97:2f:18:30")), true);
   assert.equal(isSameScanner(null, saved("AA:FD:97:2F:18:30")), false);
 });
 
+test("another unit of the same model is not mistaken for this one", () => {
+  // 同批次的另一把枪差在后四段。
+  assert.equal(isSameScanner(saved("AA:FC:97:2F:18:31"), saved("AA:FD:97:2F:18:30")), false);
+  assert.equal(isSameScanner(saved("AA:FC:97:2E:18:30"), saved("AA:FD:97:2F:18:30")), false);
+  // iOS 的外设 ID 是 UUID，不按地址段比较。
+  assert.equal(
+    isSameScanner(saved("D2DA1459-BCE1-0B6C-B7A7-8DE157AA9C2E"), saved("AA:FD:97:2F:18:30")),
+    false,
+  );
+});
+
 test("the BLE link of a scanner now used over serial is stopped, and restored once forgotten", async () => {
-  const ble = port({ saved: saved("AA:FD:97:2F:18:30"), state: "reconnecting" });
+  const ble = port({ saved: saved("AA:FC:97:2F:18:30"), state: "reconnecting" });
   const serial = port({ saved: null, state: "not-paired" });
   const stop = pauseBleWhileSerial(ble, serial);
   assert.deepEqual(ble.calls, []);

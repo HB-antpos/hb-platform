@@ -25,15 +25,27 @@ const ACTIVE_STATES: ReadonlySet<BleScannerStatus["state"]> = new Set([
   "reconnecting",
 ]);
 
-/** 双模扫码枪两种链路的蓝牙地址相同；大小写由系统与库决定，比较时忽略。 */
+const MAC_ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/u;
+/** 地址后四段的字符数，如 `97:2F:18:30`。 */
+const MAC_TAIL_LENGTH = 11;
+
+/**
+ * 两条记录是不是同一把双模扫码枪。两种链路的地址不一定相同：EY-016Z 实测低功耗为
+ * AA:FC:97:2F:18:30、经典蓝牙为 AA:FD:97:2F:18:30。后四段一致即认同一把；同批次的另一把差在后几段。
+ * 别的型号若差在末段只是不停用 BLE。非 MAC 的外设 ID（iOS 的 UUID）只认整串相同。
+ */
 export function isSameScanner(
   ble: SavedBleScanner | null,
   serial: SavedBleScanner | null,
 ): boolean {
+  if (ble === null || serial === null) return false;
+  const left = ble.peripheralId.toUpperCase();
+  const right = serial.peripheralId.toUpperCase();
+  if (left === right) return true;
   return (
-    ble !== null &&
-    serial !== null &&
-    ble.peripheralId.toUpperCase() === serial.peripheralId.toUpperCase()
+    MAC_ADDRESS.test(left) &&
+    MAC_ADDRESS.test(right) &&
+    left.slice(-MAC_TAIL_LENGTH) === right.slice(-MAC_TAIL_LENGTH)
   );
 }
 
