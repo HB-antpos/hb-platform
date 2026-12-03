@@ -5,6 +5,7 @@ import {
 } from "expo-audio";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { keepPlayerOffHdmi } from "./native-audio-output";
 import {
   PosSoundContext,
   type PosSoundContextValue,
@@ -98,6 +99,8 @@ export function PosSoundProvider({
         const player = createAudioPlayer(SOURCES[cue]);
         players.current[cue] = player;
         createdPlayers.push(player);
+        // 安卓平板接顾客屏时系统会把声音整个送去 HDMI，收银员听不到提示音。
+        keepPlayerOffHdmi(player);
       } catch {
         // 个别资源不可用时保留其他 cue，播放时会安全 no-op。
       }
