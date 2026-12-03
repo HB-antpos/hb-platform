@@ -100,6 +100,7 @@ export interface BuiltMultipartRequest {
 /**
  * 提交名单条目的 multipart：字段名与 Web 的 buildUnwelcomeEntryFormData 完全一致 ——
  * incidentCategory、categoryNote（有才带）、evidenceRef、storeScope（逗号分隔）、expiresAtUtc，文件字段 photos 重复 1–5 次。
+ * 从抓拍发起时另带 sourceCaptureId / sourceImageId（服务端复制那张人脸图作第 1 张），此时 photos 可为 0–4 张。
  * 文件名是固定的 photo-N.jpg，不带原始文件名与任何 EXIF。
  */
 export function buildCreateEntryMultipart(
@@ -113,6 +114,12 @@ export function buildCreateEntryMultipart(
     { name: "storeScope", value: input.storeScope.join(",") },
     { name: "expiresAtUtc", value: input.expiresAtUtc },
   );
+  if (input.sourceCapture) {
+    fields.push(
+      { name: "sourceCaptureId", value: input.sourceCapture.captureId },
+      { name: "sourceImageId", value: input.sourceCapture.imageId },
+    );
+  }
   const files: MultipartFile[] = input.photos.map((photo, index) => ({
     name: "photos",
     filename: `photo-${index + 1}.jpg`,

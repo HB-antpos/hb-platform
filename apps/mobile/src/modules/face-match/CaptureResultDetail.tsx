@@ -28,6 +28,7 @@ import {
   describeDecision,
   describeHitStatusTag,
   formatCaptureFullTime,
+  resolveCaptureEntrySource,
   resolveDetailReviewAction,
   resolveHitDetailFooter,
   resolveHitReferenceTaskId,
@@ -129,6 +130,17 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
   const timeline = hit ? buildHitTimeline(hit) : [];
   // 命中图已过保留期：不发请求，直接给出「图片已被清理」的状态。
   const hitState = hitGone ? ({ status: "error", kind: "gone" } as const) : states.get("hit");
+
+  // 把抓拍到的人直接提交到不受欢迎名单（照片由服务端从本条抓拍复制）。
+  const entrySource = resolveCaptureEntrySource(result, {
+    canManage: reviewAccess.canOpenUnwelcome && hasPermission(FACE_MATCH_PERMISSIONS.unwelcomeManage),
+    canViewImages: hasPermission(FACE_MATCH_PERMISSIONS.imagesView),
+  });
+  const addToList = () => {
+    if (!entrySource) return;
+    onClose();
+    router.push({ pathname: "/(shell)/face-unwelcome/entry-new", params: entrySource } as unknown as Href);
+  };
 
   const goReview = () => {
     if (!reviewAction) return;
@@ -246,6 +258,11 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
 
         {reviewAction ? (
           <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
+            {entrySource ? (
+              <Button mode="outlined" icon="account-cancel-outline" onPress={addToList}>
+                {t("capture.detail.addToList")}
+              </Button>
+            ) : null}
             {reviewAction.hintKey ? <Text style={styles.muted}>{t(reviewAction.hintKey)}</Text> : null}
             <Button mode="contained" disabled={!reviewAction.enabled} onPress={goReview}>
               {t("capture.detail.goReview")}

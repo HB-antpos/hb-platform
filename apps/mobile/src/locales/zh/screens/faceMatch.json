@@ -216,7 +216,11 @@
     "confirmOk": "确认提交",
     "submittedTitle": "已提交",
     "submittedMessage": "条目已提交，等待批准人批准后生效。",
-    "uncertainNote": "请先回到列表确认条目是否已经提交，避免重复提交。"
+    "uncertainNote": "请先回到列表确认条目是否已经提交，避免重复提交。",
+    "captureSource": {
+      "title": "抓拍人脸（第 1 张参考照片）",
+      "hint": "提交时由服务器复制这张图。抓拍图较小或模糊时，批准时可能被人脸服务拒绝。"
+    }
   },
   "photo": {
     "count": "{{count}} / {{max}}",
@@ -377,7 +381,8 @@
       },
       "hitImage": "命中图",
       "referenceImage": "名单参考照片",
-      "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。"
+      "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。",
+      "addToList": "加入不受欢迎名单"
     },
     "timeline": {
       "created": "命中任务已创建",

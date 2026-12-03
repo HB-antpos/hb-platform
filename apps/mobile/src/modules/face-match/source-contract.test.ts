@@ -150,8 +150,8 @@ function stripComments(source: string): string {
     const code = stripComments(read(file));
     if (/fetchCaptureImage/.test(code)) {
       assert.ok(
-        /CaptureResultDetail\.tsx$|api-core\.ts$/.test(file),
-        `${file} 不应读取抓拍图（只有抓拍详情在打开后按需读取）`,
+        /CaptureResultDetail\.tsx$|CaptureSourcePhoto\.tsx$|api-core\.ts$/.test(file),
+        `${file} 不应读取抓拍图（只有抓拍详情与「由抓拍提交名单」的预览按需读取）`,
       );
     }
   }
@@ -163,6 +163,15 @@ function stripComments(source: string): string {
   assert.ok(detail.includes("createReviewImageScrubber()") && detail.includes("scrubber.release()"), "抓拍图读取也要经 iOS 缓存清理器并在关闭时释放");
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchCaptureImage\(/.test(detail), "抓拍图读取须经清理器");
   assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(detail), false, "抓拍详情不用 react-query 取图");
+  // 由抓拍提交名单的预览：与详情同一套约定；提交只带编号，图片字节不上传
+  const sourcePhoto = stripComments(sourceOf("CaptureSourcePhoto.tsx"));
+  assert.ok(sourcePhoto.includes("source={{ uri: state.uri }}"));
+  assert.ok(sourcePhoto.includes('setForeground(next === "active")') && sourcePhoto.includes("if (!foreground) return;"), "离开前台必须丢弃图片");
+  assert.ok(sourcePhoto.includes("session.dispose()") && sourcePhoto.includes("scrubber.release()"));
+  assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchCaptureImage\(/.test(sourcePhoto), "抓拍图读取须经清理器");
+  assert.equal(/useQuery|useMutation|useInfiniteQuery/.test(sourcePhoto), false);
+  assert.ok(detail.includes("resolveCaptureEntrySource("), "加入名单的入口条件由纯函数决定");
+
   // 列表里的真实图片只有 128px 缩略图：<Image> 只允许出现在 CaptureThumb.tsx，来源只能是内存里的 data URI；
   // 列表屏与卡片都不直接渲染图片，整图（人脸 / 背景 / 命中图）只在详情里按需读取。
   for (const name of ["FaceCaptureResultsScreen.tsx", "CaptureCard.tsx"]) {

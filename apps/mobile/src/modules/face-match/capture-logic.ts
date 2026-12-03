@@ -616,6 +616,23 @@ export function resolveDetailReviewAction(row: Pick<CaptureRow, "source" | "hit"
   return { visible: true, enabled: jump.enabled, hintKey: jump.hintKey, href };
 }
 
+// ───────────── 抓拍详情：加入不受欢迎名单 ─────────────
+
+/**
+ * 抓拍详情能否「加入不受欢迎名单」，能则返回带到提交表单的参数：
+ * 需要 Unwelcome.Manage 与 FaceCapture.Images.View（服务端同样强制）；只有抓拍流、有人脸小图的行可以；
+ * 已经命中名单且未被判为「不是同一个人」的不给入口，避免同一个人重复建条目。
+ */
+export function resolveCaptureEntrySource(
+  row: Pick<CaptureRow, "source" | "captureId" | "faceImageId" | "storeCode" | "hit">,
+  access: { canManage: boolean; canViewImages: boolean },
+): { captureId: string; imageId: string; storeCode: string } | null {
+  if (!access.canManage || !access.canViewImages) return null;
+  if (row.source !== "capture" || !row.captureId || !row.faceImageId) return null;
+  if (row.hit && row.hit.reviewStatus !== REVIEW_STATUS_DISMISSED) return null;
+  return { captureId: row.captureId, imageId: row.faceImageId, storeCode: row.storeCode };
+}
+
 // ───────────── 命中详情：底部入口与名单参考照片 ─────────────
 
 export type HitDetailFooter =

@@ -599,6 +599,12 @@ public interface IFaceCaptureResultService
     /// <summary>读一张抓拍图：先校验门店范围，再走与摄像机管理页相同的受保护读取（含审计）。</summary>
     Task<FaceMatchImageContent> GetImageAsync(
         string captureId, string imageId, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 同 <see cref="GetImageAsync"/>，但只接受这条抓拍的<b>人脸小图</b>（拿去建档用）；背景大图或别的抓拍的图一律 404。
+    /// </summary>
+    Task<FaceMatchImageContent> GetFaceImageAsync(
+        string captureId, string imageId, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken = default);
 }
 
 public sealed record FaceUnwelcomeReviewRequest
@@ -691,6 +697,12 @@ public sealed record FaceUnwelcomeEntryCreateRequest
     public IReadOnlyList<string>? StoreScope { get; init; }
 
     public DateTime? ExpiresAtUtc { get; init; }
+
+    /// <summary>
+    /// 第 1 张参考照片是服务端从抓拍复制的（由控制器按 sourceCaptureId / sourceImageId 设置，客户端不能直接传）。
+    /// 只用于审计留痕。
+    /// </summary>
+    public bool FromCapture { get; init; }
 }
 
 // ---------- 服务接口 ----------

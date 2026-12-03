@@ -210,7 +210,11 @@ public sealed class FaceMatchController(
             status, storeCode, page, pageSize, ResolveActor(), flags.UnwelcomeApprove, cancellationToken));
     }
 
-    /// <summary>multipart/form-data：incidentCategory、categoryNote、evidenceRef、storeScope（逗号分隔）、expiresAtUtc，文件字段 photos。</summary>
+    /// <summary>
+    /// multipart/form-data：incidentCategory、categoryNote、evidenceRef、storeScope（逗号分隔）、expiresAtUtc，文件字段 photos。
+    /// 可选 sourceCaptureId + sourceImageId：服务端把这条抓拍的人脸小图复制为第 1 张参考照片（另需 FaceCapture.Images.View，
+    /// 总张数仍是 1–5，此时 photos 可以为空）。图片字节不经客户端往返。
+    /// </summary>
     [HttpPost("unwelcome/entries")]
     [Authorize(Policy = Permissions.FaceMatch.Unwelcome.Manage)]
     [RequestSizeLimit(28 * 1024 * 1024)]
@@ -228,6 +232,17 @@ public sealed class FaceMatchController(
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                 ExpiresAtUtc = ParseUtc(Field(form, "expiresAtUtc"), "expiresAtUtc"),
             };
+            var sourceCaptureId = Field(form, "sourceCaptureId");
+            var sourceImageId = Field(form, "sourceImageId");
+            if (sourceCaptureId != null || sourceImageId != null)
+            {
+                var canViewImages = await HasAsync(Permissions.FaceCapture.Images.View);
+                var image = await resultService.GetFaceImageAsync(
+                    sourceCaptureId ?? string.Empty, sourceImageId ?? string.Empty, ResolveActor(), canViewImages, cancellationToken);
+                photos = [new FaceMatchUpload("capture.jpg", image.ContentType, image.Bytes), .. photos];
+                request = request with { FromCapture = true };
+            }
+
             return await unwelcomeService.CreateEntryAsync(request, photos, ResolveActor(), cancellationToken);
         });
 

@@ -216,7 +216,11 @@
     "confirmOk": "Submit",
     "submittedTitle": "Submitted",
     "submittedMessage": "The entry was submitted and will take effect once approved.",
-    "uncertainNote": "Check the list first to see whether the entry was already submitted, to avoid submitting twice."
+    "uncertainNote": "Check the list first to see whether the entry was already submitted, to avoid submitting twice.",
+    "captureSource": {
+      "title": "Captured face (reference photo 1)",
+      "hint": "The server copies this image when you submit. A small or blurry capture may be rejected by the face service at approval."
+    }
   },
   "photo": {
     "count": "{{count}} / {{max}}",
@@ -377,7 +381,8 @@
       },
       "hitImage": "Hit photo",
       "referenceImage": "List reference photo",
-      "readOnlyHint": "You can view this hit but you can't review it. If you see this person, tell the store manager following your store's procedure. Don't act on your own."
+      "readOnlyHint": "You can view this hit but you can't review it. If you see this person, tell the store manager following your store's procedure. Don't act on your own.",
+      "addToList": "Add to unwelcome list"
     },
     "timeline": {
       "created": "Review task created",
