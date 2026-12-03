@@ -184,6 +184,10 @@ public static class ServiceRegistration
         services.AddScoped<IInstallmentRepaymentCardTenderVerifier, InstallmentRepaymentCardTenderVerifier>();
         services.AddScoped<ICardTenderReconciliationService, CardTenderReconciliationService>();
         services.AddHostedService<CardTenderReconciliationBackgroundService>();
+        // 顾客在线小票令牌登记：订单同步的旁路，必须先于 OrderSyncService 可解析（可选依赖，缺失时订单同步照常）。
+        services.AddScoped<IReceiptDeviceLinkStore, SqlSugarReceiptDeviceLinkStore>();
+        services.AddScoped<IReceiptDeviceLinkRegistrar, ReceiptDeviceLinkRegistrar>();
+        services.AddScoped<IReceiptDeviceLinkSchemaInitializer, SqlSugarReceiptDeviceLinkSchemaInitializer>();
         services.AddScoped<IOrderSyncService, OrderSyncService>();
         services.AddScoped<ISharedHeldOrderPayloadProtector, SharedHeldOrderPayloadProtector>();
         services.AddScoped<ISharedHeldOrderRepository, SqlSugarSharedHeldOrderRepository>();

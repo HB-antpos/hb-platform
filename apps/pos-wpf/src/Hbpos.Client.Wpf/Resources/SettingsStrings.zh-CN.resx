@@ -710,4 +710,6 @@
   <data name="settings.posSettings.item.zellerUnmatchedRefund.description" xml:space="preserve"><value>允许不关联原交易直接退款</value></data>
   <data name="settings.posSettings.item.customerDisplayAdvertisements.title" xml:space="preserve"><value>客显广告</value></data>
   <data name="settings.posSettings.item.customerDisplayAdvertisements.description" xml:space="preserve"><value>关闭后客显只显示购物车，不再获取广告</value></data>
+  <data name="settings.posSettings.item.customerDisplayReceiptQr.title" xml:space="preserve"><value>客显小票二维码</value></data>
+  <data name="settings.posSettings.item.customerDisplayReceiptQr.description" xml:space="preserve"><value>开启后付款完成时多一个「显示小票二维码」按钮，点了客显才显示，顾客扫码可在手机上查看和保存小票</value></data>
 </root>

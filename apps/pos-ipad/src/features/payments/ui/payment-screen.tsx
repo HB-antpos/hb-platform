@@ -244,6 +244,20 @@ function centsToAmountText(cents: number): string {
 /** 成功页交易号二维码的目标边长（pt）。 */
 const PAYMENT_QR_TARGET_SIZE = 140;
 
+/**
+ * 付款成功页「显示小票二维码」按钮的控制面（由路由层接好开关、客显状态与运行时服务后传入）。
+ * 不传 = 开关关闭或这张单不适用：成功页完全不出现这个按钮，行为与原来一致。
+ */
+export type PaymentReceiptQrControl = Readonly<{
+  /** 外接客显已连接且就绪；否则按钮置灰并提示「客显未连接」。 */
+  displayAvailable: boolean;
+  /** 客显此刻正在显示这张单的小票二维码。 */
+  showing: boolean;
+  /** 上一次点「显示」后客显没能切过去（发布失败 / 明细对不上）。 */
+  failed: boolean;
+  onToggle(): void;
+}>;
+
 type PaymentScreenProps = Readonly<{
   installmentModeControl?: PaymentInstallmentModeControl;
   presenter: PaymentScreenPresenter;
@@ -254,6 +268,8 @@ type PaymentScreenProps = Readonly<{
   /** 分期未结动作已移交到恢复中心：路由据此回到收银页继续下一单。 */
   onParkedForRecovery?(): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
+  /** 「客显小票二维码」开关打开且本单适用时传入；不传则成功页没有这个按钮。 */
+  receiptQr?: PaymentReceiptQrControl;
   /** 扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪；不传则只能键盘模式扫码枪或手输。 */
   scanner?: Pick<HidScannerRouter, "captureDialogBarcode"> | null;
   showStatusStrip?: boolean;
@@ -273,6 +289,7 @@ export function PaymentScreen({
   onComplete,
   onParkedForRecovery,
   onPrintReceipt,
+  receiptQr,
   scanner,
   showStatusStrip = true,
 }: PaymentScreenProps) {
@@ -1061,6 +1078,7 @@ export function PaymentScreen({
             onPrintReceipt={onPrintReceipt}
             orderGuid={state.orderGuid}
             presenter={presenter}
+            receiptQr={receiptQr}
             state={state}
             t={t}
           />
@@ -1637,6 +1655,7 @@ function PaymentSuccessLayout({
   onPrintReceipt,
   orderGuid,
   presenter,
+  receiptQr,
   state,
   t,
 }: Readonly<{
@@ -1648,6 +1667,7 @@ function PaymentSuccessLayout({
     | undefined;
   orderGuid: string;
   presenter: PaymentScreenPresenter;
+  receiptQr: PaymentReceiptQrControl | undefined;
   state: PaymentPresenterState;
   t: Translate;
 }>) {
@@ -1895,6 +1915,70 @@ function PaymentSuccessLayout({
           </View>
         </View>
 
+        {receiptQr ? (
+          // 「客显小票二维码」开关打开时才有这一组：状态行 + 按钮，位于「打印小票」上方。
+          // 点了客显才显示二维码；再点一次收起。客显没连上时按钮置灰并说明原因。
+          <>
+            {receiptQr.showing ? (
+              <View
+                style={styles.successReceiptQrStatus}
+                testID="payment-success-receipt-qr-showing"
+              >
+                <MaterialCommunityIcons
+                  accessible={false}
+                  color={posColors.green}
+                  name="monitor-eye"
+                  size={20}
+                />
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.successPrintStatus,
+                    styles.successPrintStatusCompleted,
+                    styles.successReceiptQrStatusText,
+                  ]}
+                >
+                  {t("success.receiptQr.showing")}
+                </Text>
+              </View>
+            ) : !receiptQr.displayAvailable ? (
+              <Text
+                style={[
+                  styles.successPrintStatus,
+                  styles.successReceiptQrHint,
+                ]}
+                testID="payment-success-receipt-qr-disconnected"
+              >
+                {t("success.receiptQr.displayDisconnected")}
+              </Text>
+            ) : receiptQr.failed ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.successPrintStatus,
+                  styles.successPrintStatusFailed,
+                ]}
+                testID="payment-success-receipt-qr-failed"
+              >
+                {t("success.receiptQr.failed")}
+              </Text>
+            ) : null}
+            <ActionButton
+              // 正在显示时始终可点（要能收起）；没显示时客显不可用就置灰。
+              disabled={!receiptQr.showing && !receiptQr.displayAvailable}
+              icon={receiptQr.showing ? "eye-off-outline" : "qrcode"}
+              label={t(
+                receiptQr.showing
+                  ? "action.hideReceiptQr"
+                  : "action.showReceiptQr",
+              )}
+              onPress={receiptQr.onToggle}
+              size="large"
+              testID="payment-success-receipt-qr"
+              tone={receiptQr.showing ? "success" : "secondary"}
+            />
+          </>
+        ) : null}
         {printState !== "idle" ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -5660,6 +5744,17 @@ const styles = createPosStyles((colors) => ({
   },
   successPrintStatusFailed: {
     color: colors.red,
+  },
+  successReceiptQrStatus: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  successReceiptQrStatusText: {
+    flexShrink: 1,
+  },
+  successReceiptQrHint: {
+    color: colors.mutedInk,
   },
 
   /* ---------- 确认弹窗 ---------- */

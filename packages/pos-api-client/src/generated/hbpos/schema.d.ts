@@ -8267,6 +8267,7 @@ export interface components {
             lines?: components["schemas"]["OrderLineSyncDto"][] | null;
             payments?: components["schemas"]["PaymentSyncDto"][] | null;
             heldOrderSource?: components["schemas"]["HeldOrderSourceDto"];
+            receiptShareToken?: string | null;
         };
         OrderSyncResponse: {
             /** Format: uuid */

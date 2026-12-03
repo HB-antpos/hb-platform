@@ -574,6 +574,8 @@ public sealed class OpenApiSnapshotExportTests
                 services.AddSingleton<IDailyCloseSchemaInitializer>(new NoOp());
                 services.RemoveAll<ICashMovementSchemaInitializer>();
                 services.AddSingleton<ICashMovementSchemaInitializer>(new NoOp());
+                services.RemoveAll<IReceiptDeviceLinkSchemaInitializer>();
+                services.AddSingleton<IReceiptDeviceLinkSchemaInitializer>(new NoOp());
                 services.RemoveAll<IInstallmentRepaymentClaimSchemaInitializer>();
                 services.AddSingleton<IInstallmentRepaymentClaimSchemaInitializer>(new NoOp());
                 services.RemoveAll<IInstallmentCancelClaimSchemaInitializer>();
@@ -690,6 +692,7 @@ public sealed class OpenApiSnapshotExportTests
         ILinklySettlementSchemaInitializer,
         IDailyCloseSchemaInitializer,
         ICashMovementSchemaInitializer,
+        IReceiptDeviceLinkSchemaInitializer,
         IInstallmentRepaymentClaimSchemaInitializer,
         IInstallmentCancelClaimSchemaInitializer,
         ISquareWebhookSchemaInitializer,

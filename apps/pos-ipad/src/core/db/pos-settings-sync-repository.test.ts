@@ -170,6 +170,31 @@ test("cashMovement 本机值：默认关，只有字面量 true 算开，false �
   });
 });
 
+test("客显小票二维码本机值：默认关，只有字面量 true 算开，与 cashMovement 各存各的键", async () => {
+  await withDatabase(async (connection) => {
+    const repository = new PosSettingsSyncRepository(connection, NOW);
+    assert.equal(await repository.loadCustomerDisplayReceiptQrEnabled(), false);
+    await repository.saveCustomerDisplayReceiptQrEnabled(true);
+    assert.equal(await repository.loadCustomerDisplayReceiptQrEnabled(), true);
+    // 不影响现金进出开关。
+    assert.equal(await repository.loadCashMovementEnabled(), false);
+    const row = await connection.getFirst<{ setting_value: string }>(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'pos_customer_display_receipt_qr_enabled_v1'",
+    );
+    assert.equal(row?.setting_value, "true");
+
+    for (const dirty of ['"true"', "1", "{not json", "null"]) {
+      await connection.run(
+        "UPDATE app_settings SET setting_value = ? WHERE setting_key = 'pos_customer_display_receipt_qr_enabled_v1'",
+        [dirty],
+      );
+      assert.equal(await repository.loadCustomerDisplayReceiptQrEnabled(), false, dirty);
+    }
+    await repository.saveCustomerDisplayReceiptQrEnabled(false);
+    assert.equal(await repository.loadCustomerDisplayReceiptQrEnabled(), false);
+  });
+});
+
 test("两个键互不影响，也不碰付款方式设置键", async () => {
   await withDatabase(async (connection) => {
     await connection.run(

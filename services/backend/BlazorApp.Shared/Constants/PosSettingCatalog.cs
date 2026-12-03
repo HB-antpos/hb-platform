@@ -47,6 +47,12 @@ public static class PosSettingKeys
 
     /// <summary>客显广告：关闭后客显只显示购物车，收银机不再请求广告接口、不下载素材（弱机上广告视频会拖慢收银）。</summary>
     public const string CustomerDisplayAdvertisements = "customerDisplay.advertisements";
+
+    /// <summary>
+    /// 客显小票二维码：开启后付款完成页多一个「显示小票二维码」按钮，收银员点了客显才显示二维码，
+    /// 顾客扫码可在手机上查看 / 保存电子小票。关闭时按钮不出现，收银流程与客显都和原来一样。
+    /// </summary>
+    public const string CustomerDisplayReceiptQr = "customerDisplay.receiptQr";
 }
 
 /// <summary>一个可下发的设置项。DefaultWhenUnset 为 null 表示三层都没设置时收银机沿用本机值。</summary>
@@ -82,6 +88,8 @@ public static class PosSettingCatalog
         new(PosSettingKeys.ZellerUnmatchedRefund, WpfOnly, null, false),
         // 本机原本没有对应设置时默认就是播放广告；三层都没设置沿用本机值（null），升级后行为不变。只有 WPF 有客显广告。
         new(PosSettingKeys.CustomerDisplayAdvertisements, WpfOnly, null, false),
+        // 本机设置里有对应开关（默认关）；三层都没设置沿用本机值（null），升级后行为不变。手持端没有客显，不下发。
+        new(PosSettingKeys.CustomerDisplayReceiptQr, WpfAndIpad, null, false),
     ];
 
     private static readonly Dictionary<string, PosSettingDefinition> ByKey =

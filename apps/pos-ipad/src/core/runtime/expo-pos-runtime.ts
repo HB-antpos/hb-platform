@@ -46,6 +46,7 @@ import {
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
+import { ReceiptShareTokenService } from "../../features/receipt-share/receipt-share-token";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
 import { startInputDeviceLogging } from "../logging/input-device-log";
 import { toInstallmentParkLogDraft } from "../logging/installment-park-log";
@@ -714,6 +715,21 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const encryptor = new SensitivePayloadEncryptor(secureStore, {
       getRandomBytes: (length) => Crypto.getRandomBytesAsync(length),
     });
+    // 顾客在线小票令牌：本机密钥首次需要时生成并写入系统安全存储（与上面的字段加密密钥同一种存放方式），
+    // 之后按订单 GUID 派生令牌。上传订单与客显二维码共用这一个实例，保证两边是同一把密钥。
+    const receiptShare = new ReceiptShareTokenService(secureStore, {
+      random: {
+        getRandomBytes: (length) => Crypto.getRandomBytesAsync(length),
+      },
+      // 原生摘要要求入参底层是普通 ArrayBuffer：拷一份再传（最多一百多字节）。
+      sha256: async (bytes) =>
+        new Uint8Array(
+          await Crypto.digest(
+            Crypto.CryptoDigestAlgorithm.SHA256,
+            new Uint8Array(bytes),
+          ),
+        ),
+    });
     const attendanceCredentials =
       runtimeCredentials?.hardwareId === installationId
         ? runtimeCredentials
@@ -1261,6 +1277,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       }),
       // 仅返回惰性 adapter；requireNativeModule("HbPrinter") 要到实际硬件动作才会调用。
       createPrinter: () => printer,
+      receiptShare,
       externalDisplay,
       customerDisplayAdvertisementCacheRootUri,
       advertisementCache: new CustomerDisplayAdvertisementCache({

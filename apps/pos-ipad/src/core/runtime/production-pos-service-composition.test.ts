@@ -6,6 +6,7 @@ import {
   UPDATE_TRANSITION_IN_PROGRESS,
   UpdateTransitionLeaseCoordinator,
 } from "../../features/app-updates/update-transition-lease-coordinator";
+import { getCustomerDisplayReceiptQr } from "../peripherals/customer-display/receipt-qr-store";
 import {
   calculateCatalogPageChecksum,
   type CatalogPageDigest,
@@ -48,6 +49,7 @@ import {
   SETTINGS_APP_UPDATE_PERMISSION,
   SETTINGS_CATALOG_DOWNLOAD_PERMISSION,
   SETTINGS_CATALOG_RESET_PERMISSION,
+  SETTINGS_CUSTOMER_DISPLAY_PERMISSION,
   SETTINGS_DEVICE_REGISTRATION_PERMISSION,
   SETTINGS_PAYMENT_TERMINAL_PERMISSION,
   SETTINGS_RECEIPT_PRINTER_PERMISSION,
@@ -4831,6 +4833,192 @@ test("生产组合把共享购物车发布到只读客显，支付清车后仍�
   sales.destroy();
 });
 
+test("客显小票二维码：没有注入本机令牌服务时不提供该服务，下发设置也不绑定这个键", async () => {
+  const services = createTestComposition(databaseFor([]), {
+    externalDisplay: new RecordingExternalDisplay(),
+  });
+  await services.initialize();
+  assert.equal(services.receiptQr, undefined);
+});
+
+test("客显小票二维码：开关打开后点击才把本单明细 + 二维码推上客显，链接不进快照；再点收起；锁屏清空并拒绝再显示", async () => {
+  const ORDER_GUID = "6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e";
+  const display = new RecordingExternalDisplay();
+  const invalidationCapture: { listener?: () => void } = {};
+  const localStore = new MemoryPosSettingsSync();
+  localStore.customerDisplayReceiptQrEnabled = true;
+  const tokenRequests: string[] = [];
+  const services = createTestComposition(
+    databaseFor([], { posSettingsSync: localStore }),
+    {
+      externalDisplay: display,
+      cashierPermissions: [
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      captureInvalidation(listener) {
+        invalidationCapture.listener = listener;
+      },
+      receiptShare: {
+        tokenForOrder: async (orderGuid) => {
+          tokenRequests.push(orderGuid);
+          return "PVB5A3S1KCWH";
+        },
+      },
+    },
+  );
+  const receiptQr = services.receiptQr;
+  assert.ok(receiptQr, "注入令牌服务后提供小票二维码服务");
+  assert.equal(receiptQr.isEnabled(), false, "initialize 之前是默认关闭");
+  await services.initialize();
+  assert.equal(receiptQr.isEnabled(), true, "启动时读入本机开关");
+
+  await services.cashierSession.signIn("cashier");
+  const sales = services.sales.createPresenter();
+  sales.setQuery("930000000001");
+  assert.equal(await sales.addLookupCode(), true);
+  await display.waitForCount(2);
+  await sales.openCash();
+  sales.setExactCash();
+  assert.equal(await sales.submitCash(), true);
+  await display.waitForCount(3);
+  // 不点按钮：付款清车后客显直接回 idle，与原来一致。
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+  assert.equal(getCustomerDisplayReceiptQr(), null);
+  assert.equal(receiptQr.isShowing(), false);
+  assert.deepEqual(tokenRequests, [], "没点按钮不派生令牌");
+
+  // 金额与本单不符（例如别的订单）：不显示。
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 0, totalCents: 999 }),
+    "unavailable",
+  );
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "shown",
+  );
+  const shown = display.snapshots.at(-1);
+  assert.equal(shown?.mode, "success");
+  assert.equal(shown?.items[0]?.name, "Milk");
+  assert.equal(shown?.total.cents, 100);
+  assert.equal(shown?.change.cents, 25);
+  // 链接 / 令牌只走 JS 侧通道，绝不进入发给原生层的快照。
+  assert.doesNotMatch(JSON.stringify(shown), /hotbargain|PVB5A3S1KCWH/u);
+  assert.deepEqual(getCustomerDisplayReceiptQr(), {
+    url: "https://hotbargain.vip/r/PVB5A3S1KCWH",
+    shortCode: "7F3A9C2E",
+  });
+  assert.equal(receiptQr.isShowing(), true);
+  assert.deepEqual(tokenRequests.at(-1), ORDER_GUID);
+
+  // 再点一次收起：客显回到 idle。
+  await receiptQr.hide();
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+  assert.equal(getCustomerDisplayReceiptQr(), null);
+  assert.equal(receiptQr.isShowing(), false);
+
+  // 显示中锁屏：清屏同时清空侧通道；之后没有可信收银员，不能再推上客显。
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "shown",
+  );
+  invalidationCapture.listener?.();
+  assert.equal(getCustomerDisplayReceiptQr(), null, "锁屏同步清空二维码");
+  assert.equal(receiptQr.isShowing(), false);
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "unavailable",
+  );
+  sales.destroy();
+});
+
+test("客显小票二维码开关：总部下发写穿并回执；设置页在线锁定改不动、离线可临时关掉，关掉后按钮服务随之关闭", async () => {
+  const requests: HbposTransportRequest[] = [];
+  const transport: HbposTransport = {
+    async request<T>(request: HbposTransportRequest) {
+      if (request.url === BACKGROUND_PROMOTIONS_URL) {
+        throw new Error("promotions are not part of this scenario");
+      }
+      requests.push(request);
+      if (request.url === "/api/v1/stores/current/pos-settings/sync") {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              changed: true,
+              hash: "h1",
+              settings: { "customerDisplay.receiptQr": { value: true, source: "store" } },
+            },
+          } as T,
+        };
+      }
+      if (request.url === "/api/v1/stores/current/pos-settings/ack") {
+        return { status: 200, data: { success: true, data: {} } as T };
+      }
+      throw new Error(`Unexpected URL: ${request.url}`);
+    },
+  };
+  const localStore = new MemoryPosSettingsSync();
+  const services = createTestComposition(
+    databaseFor([], { posSettingsSync: localStore, auditEvents: [] }),
+    {
+      transport,
+      appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+      cashierPermissions: [SETTINGS_VIEW_PERMISSION, SETTINGS_CUSTOMER_DISPLAY_PERMISSION],
+      settings: settingsRuntimeConfiguration(),
+      receiptShare: { tokenForOrder: async () => "PVB5A3S1KCWH" },
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const receiptQr = services.receiptQr!;
+  assert.equal(receiptQr.isEnabled(), false);
+  let notified = 0;
+  receiptQr.subscribeEnabled(() => {
+    notified += 1;
+  });
+
+  // 总部下发开启：写穿本机键值与内存值，回执带上这个键的实际值。
+  assert.equal((await services.posSettingsSync.requestSync("startup")).status, "updated");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, true);
+  assert.equal(receiptQr.isEnabled(), true);
+  assert.equal(notified, 1);
+  const ack = requests.find((request) => request.url.endsWith("/pos-settings/ack"));
+  assert.equal(
+    (ack?.data as { applied: Record<string, boolean> }).applied["customerDisplay.receiptQr"],
+    true,
+  );
+
+  // 设置页：在线被总部锁定，改不动。
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+  const item = () =>
+    presenter.getState().posSettings?.items.find((entry) => entry.key === "customerDisplay.receiptQr");
+  assert.equal(item()?.value, true);
+  assert.equal(item()?.isLocked, true);
+  await presenter.setCustomerDisplayReceiptQrEnabled(false);
+  assert.equal(presenter.getState().statusCode, "pos-settings-managed");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, true);
+
+  // 离线：可临时关掉，本机键值与按钮服务立刻跟着关。
+  services.posSettingsSync.reportConnectivity(false);
+  assert.equal(item()?.isLocked, false);
+  await presenter.setCustomerDisplayReceiptQrEnabled(false);
+  assert.equal(presenter.getState().statusCode, "display-setting-saved");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, false);
+  assert.equal(receiptQr.isEnabled(), false);
+  assert.equal(item()?.value, false);
+  assert.equal(item()?.isOfflineOverride, true);
+  assert.equal(notified, 2);
+  presenter.destroy();
+});
+
 test("会话失效时客显清屏发布连续失败会有界重试并触发原生安全清屏，且不阻塞内存会话失效", async () => {
   const display = new RecordingExternalDisplay();
   const invalidationCapture: { listener?: () => void } = {};
@@ -6527,6 +6715,8 @@ function createTestComposition(
     cashierLoginError?(): unknown;
     /** 换绑后读取设备身份的替身；缺省固定返回 S001 / IPAD-1。 */
     deviceIdentity?(): Readonly<{ storeCode: string; deviceCode: string }> | null;
+    /** 本机小票令牌服务替身；提供时组合根才接上「客显小票二维码」。 */
+    receiptShare?: Readonly<{ tokenForOrder(orderGuid: string): Promise<string> }>;
   }> = {},
 ) {
   let nextId = 0;
@@ -6590,6 +6780,7 @@ function createTestComposition(
       },
     }),
     connectivity: { async isOnline() { return true; } },
+    ...(options.receiptShare ? { receiptShare: options.receiptShare } : {}),
     ...(options.externalDisplay
       ? { externalDisplay: options.externalDisplay }
       : {}),
@@ -7442,6 +7633,9 @@ class MemoryPosSettingsSync {
   public async save(state: NonNullable<MemoryPosSettingsSync["state"]>) { this.state = state; }
   public async loadCashMovementEnabled() { return this.cashMovementEnabled; }
   public async saveCashMovementEnabled(enabled: boolean) { this.cashMovementEnabled = enabled; }
+  public customerDisplayReceiptQrEnabled = false;
+  public async loadCustomerDisplayReceiptQrEnabled() { return this.customerDisplayReceiptQrEnabled; }
+  public async saveCustomerDisplayReceiptQrEnabled(enabled: boolean) { this.customerDisplayReceiptQrEnabled = enabled; }
 }
 
 function databaseFor(

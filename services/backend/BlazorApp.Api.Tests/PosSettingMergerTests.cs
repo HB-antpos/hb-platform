@@ -94,6 +94,39 @@ public sealed class PosSettingMergerTests
     }
 
     [Fact]
+    public void 客显小票二维码开关_WPF与大屏平板有_手持端没有_三层都没设置时沿用本机值()
+    {
+        var definition = PosSettingCatalog.Find(PosSettingKeys.CustomerDisplayReceiptQr);
+
+        Assert.NotNull(definition);
+        Assert.Equal([PosSettingClientKinds.Wpf, PosSettingClientKinds.Ipad], definition.ClientKinds);
+        // null = 三层都没设置时收银机沿用本机值（本机默认关），升级后不会凭空多出按钮。
+        Assert.Null(definition.DefaultWhenUnset);
+        Assert.False(definition.IsNew);
+        Assert.Equal("customerDisplay.receiptQr", PosSettingKeys.CustomerDisplayReceiptQr);
+
+        var store = Layer((PosSettingKeys.CustomerDisplayReceiptQr, true));
+
+        foreach (var kind in new[] { PosSettingClientKinds.Wpf, PosSettingClientKinds.Ipad })
+        {
+            Assert.Equal(
+                new PosSettingEffective(null, PosSettingSources.None),
+                PosSettingMerger.Merge(null, null, null, kind)[PosSettingKeys.CustomerDisplayReceiptQr]);
+            Assert.Equal(
+                new PosSettingEffective(true, PosSettingScopes.Store),
+                PosSettingMerger.Merge(null, store, null, kind)[PosSettingKeys.CustomerDisplayReceiptQr]);
+        }
+
+        // 手持端没有客显，不下发这一项。
+        foreach (var kind in new[] { PosSettingClientKinds.Handheld, PosSettingClientKinds.Other })
+        {
+            Assert.DoesNotContain(
+                PosSettingKeys.CustomerDisplayReceiptQr,
+                PosSettingMerger.Merge(null, store, null, kind).Keys);
+        }
+    }
+
+    [Fact]
     public void Merge_忽略清单里没有的键()
     {
         var merged = PosSettingMerger.Merge(Layer(("removed.setting", true)), null, null);

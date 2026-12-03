@@ -1,6 +1,7 @@
 import type { CustomerDisplayPublishResult } from "./customer-display-publisher";
 
 import type { ExternalCustomerDisplayPort } from "@/core/contracts";
+import { clearCustomerDisplayReceiptQr } from "@/core/peripherals/customer-display/receipt-qr-store";
 
 type SensitiveContentPublisherPort = Readonly<{
   clearSensitiveContent(): Promise<CustomerDisplayPublishResult>;
@@ -54,6 +55,9 @@ export class CustomerDisplaySensitiveContentGuard {
   }
 
   public async clearSensitiveContent(): Promise<CustomerDisplayPublishResult> {
+    // 小票二维码走 JS 侧通道，不在快照里：清屏第一步就同步清空它，
+    // 即使后面发布 idle 快照失败或超时，客显也不会再画出上一单的二维码。
+    clearCustomerDisplayReceiptQr();
     let lastFailure: CustomerDisplayPublishResult | null = null;
 
     for (let attempt = 0; attempt < this.publishAttempts; attempt += 1) {
