@@ -23,6 +23,7 @@ import {
 const CASH = "cashMovement.enabled";
 const CARD = "payment.manualCard";
 const VOUCHER = "payment.voucher";
+const RECEIPT_QR = "customerDisplay.receiptQr";
 
 /**
  * 模拟 expo-pos-runtime 的付款方式存储：repository（落盘值）+ 闭包内存快照（支付页读它）。
@@ -59,6 +60,8 @@ function cashStore(initial = false) {
 function build(options: {
   payment?: ReturnType<typeof paymentStore> | null;
   cash?: ReturnType<typeof cashStore>;
+  /** 「客显小票二维码」本机开关存储；缺省 = 本构建不支持，不绑定这个键。 */
+  receiptQr?: ReturnType<typeof cashStore>;
   sync?: () => Promise<PosSettingsSyncResponse>;
   initialState?: PosSettingsLocalState | null;
 } = {}) {
@@ -78,6 +81,9 @@ function build(options: {
     bindings: createPosSettingsBindings({
       cashMovement: cash,
       paymentMethods: payment ?? undefined,
+      ...(options.receiptQr
+        ? { customerDisplayReceiptQr: options.receiptQr }
+        : {}),
     }),
     boundStoreCode: () => "S001",
     appVersion: () => "1.0.0",
@@ -113,6 +119,65 @@ test("绑定：有付款方式存储时键顺序为 cashMovement、manualCard、
   const { service } = build();
   const view = await service.load();
   assert.deepEqual(view.items.map((item) => item.key), [CASH, CARD, VOUCHER]);
+});
+
+test("绑定：提供客显小票二维码存储时该键排在最后；不提供时不出现（旧行为）", async () => {
+  const withQr = build({ receiptQr: cashStore(false) });
+  assert.deepEqual(
+    (await withQr.service.load()).items.map((item) => item.key),
+    [CASH, CARD, VOUCHER, RECEIPT_QR],
+  );
+  const without = build();
+  assert.equal(
+    (await without.service.load()).items.some((item) => item.key === RECEIPT_QR),
+    false,
+  );
+});
+
+test("客显小票二维码：总部下发写穿本机开关并在线锁定；未绑定该键的端收到下发值直接忽略", async () => {
+  const receiptQr = cashStore(false);
+  const bound = build({
+    receiptQr,
+    sync: async () => managed({ [RECEIPT_QR]: { value: true, source: "store" } }),
+  });
+  await bound.service.load();
+  assert.equal((await bound.service.requestSync("startup")).status, "updated");
+  assert.deepEqual(receiptQr.writes, [true]);
+  const item = bound.service.getView().items.find((entry) => entry.key === RECEIPT_QR);
+  assert.deepEqual(item, {
+    key: RECEIPT_QR,
+    value: true,
+    source: "store",
+    isManaged: true,
+    isLocked: true,
+    isOfflineOverride: false,
+  });
+  // 在线锁定：设置页改不动；离线可临时修改并写审计。
+  assert.deepEqual(await bound.service.trySet([{ key: RECEIPT_QR, value: false }]), {
+    outcome: "locked",
+    key: RECEIPT_QR,
+  });
+  assert.equal(receiptQr.value, true);
+  bound.service.reportConnectivity(false);
+  assert.deepEqual(await bound.service.trySet([{ key: RECEIPT_QR, value: false }]), {
+    outcome: "applied",
+  });
+  assert.equal(receiptQr.value, false);
+  assert.equal(bound.audits.length, 1);
+  assert.equal(bound.audits[0]?.payload.action, RECEIPT_QR);
+
+  // 旧版 / 不支持的端（没有这个键的绑定）：同步照常成功，快照里不记这个键，也不锁任何项。
+  const unbound = build({
+    sync: async () => managed({ [RECEIPT_QR]: { value: true, source: "store" } }),
+  });
+  await unbound.service.load();
+  assert.equal((await unbound.service.requestSync("startup")).status, "updated");
+  assert.equal(unbound.service.getView().hasLockedItems, false);
+  assert.equal(unbound.service.isLocked(RECEIPT_QR), false);
+  assert.deepEqual(await unbound.service.trySet([{ key: RECEIPT_QR, value: true }]), {
+    outcome: "unknown-key",
+    key: RECEIPT_QR,
+  });
 });
 
 test("写穿 manualCard：读后合并另一个键，经原始 save 同时刷新内存快照", async () => {

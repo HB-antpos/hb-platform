@@ -46,6 +46,26 @@ public sealed partial class CustomerDisplayViewModel : ObservableObject
     [ObservableProperty]
     private bool _isIdleAdvertisementVisible;
 
+    // —— 付款完成后的小票二维码画面：收银员在成功卡片上点了「显示小票二维码」才出现，不点则客显与原来完全一样 ——
+
+    /// <summary>顾客扫码打开的小票链接；非空即表示客显正处在「付款完成 + 二维码」画面。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsReceiptQrVisible))]
+    private string? _receiptQrUrl;
+
+    [ObservableProperty]
+    private string _receiptShortCodeDisplay = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReceiptChange))]
+    [NotifyPropertyChangedFor(nameof(ReceiptChangeDisplay))]
+    private decimal? _receiptChangeAmount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReceiptTotalLabelKey))]
+    [NotifyPropertyChangedFor(nameof(ReceiptStatusTitleKey))]
+    private bool _isReceiptRefund;
+
     private readonly List<AdvertisementPlaybackItemDto> _advertisements = [];
     private int _currentAdvertisementIndex = -1;
 
@@ -69,6 +89,45 @@ public sealed partial class CustomerDisplayViewModel : ObservableObject
     public string SavingsLabel => "Savings";
 
     public bool HasSavings => SavingsAmount > 0m;
+
+    public bool IsReceiptQrVisible => !string.IsNullOrEmpty(ReceiptQrUrl);
+
+    public bool HasReceiptChange => ReceiptChangeAmount is > 0m;
+
+    // 金额固定按 $ 显示，不随界面语言变成其它货币符号（与成功卡片一致）。
+    public string ReceiptChangeDisplay =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"${ReceiptChangeAmount ?? 0m:0.00}");
+
+    public string ReceiptTotalLabelKey => IsReceiptRefund ? "success.card.refundTotal" : "customer.totalPaid";
+
+    public string ReceiptStatusTitleKey => IsReceiptRefund ? "success.card.refundComplete" : "customer.paymentComplete";
+
+    /// <summary>
+    /// 切到「付款完成 + 小票二维码」画面：左侧显示这张订单的商品行，右侧广告位换成二维码。
+    /// 商品行非空，所以不会落进空闲全屏广告布局。
+    /// </summary>
+    public void ShowReceiptQr(CustomerDisplayReceiptQr receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        LoadLines(receipt.Lines, receipt.Subtotal, receipt.SavingsAmount);
+        ReceiptShortCodeDisplay = receipt.ShortCodeDisplay;
+        ReceiptChangeAmount = receipt.ChangeAmount;
+        IsReceiptRefund = receipt.IsRefund;
+        // 链接最后赋值：视图看到 IsReceiptQrVisible 变成 true 时，其余字段都已就绪。
+        ReceiptQrUrl = receipt.Url;
+    }
+
+    /// <summary>
+    /// 收起二维码画面。只清二维码相关字段，不动商品行——调用方随后会按当前购物车重新装载
+    /// （见 CustomerDisplayOrchestrator.HideReceiptQr / LoadFromCart）。
+    /// </summary>
+    public void HideReceiptQr()
+    {
+        ReceiptQrUrl = null;
+        ReceiptShortCodeDisplay = string.Empty;
+        ReceiptChangeAmount = null;
+        IsReceiptRefund = false;
+    }
 
     public bool HasCashier => CashierFirstName.Length > 0;
 

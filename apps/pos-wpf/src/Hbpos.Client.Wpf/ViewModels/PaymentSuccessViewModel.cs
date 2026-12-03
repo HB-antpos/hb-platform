@@ -54,6 +54,32 @@ public sealed partial class PaymentSuccessViewModel : ObservableObject
     [ObservableProperty]
     private PaymentSuccessCardSummary _cardSummary = PaymentSuccessCardSummary.Empty;
 
+    // —— 客显小票二维码（成功卡片上的按钮）。这三个状态都由 MainViewModel 写入，这里只负责呈现与转发点击 ——
+
+    /// <summary>本机开了「客显小票二维码」：成功卡片上多出「显示小票二维码」按钮。默认关，卡片与原来完全一样。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsReceiptQrStatusVisible))]
+    private bool _isReceiptQrButtonVisible;
+
+    /// <summary>客显此刻正在显示这张单的小票二维码。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReceiptQrButtonTextKey))]
+    [NotifyPropertyChangedFor(nameof(ReceiptQrStatusKey))]
+    [NotifyPropertyChangedFor(nameof(IsReceiptQrStatusVisible))]
+    private bool _isReceiptQrShowing;
+
+    /// <summary>客显窗口是否开着；没开时按钮置灰并提示，不让收银员以为顾客已经能扫码。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReceiptQrStatusKey))]
+    [NotifyPropertyChangedFor(nameof(IsReceiptQrStatusVisible))]
+    private bool _isCustomerDisplayAvailable;
+
+    /// <summary>上一次点击没能生成二维码（取不到本机密钥等极少见情况）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReceiptQrStatusKey))]
+    [NotifyPropertyChangedFor(nameof(IsReceiptQrStatusVisible))]
+    private bool _isReceiptQrFailed;
+
     public PaymentSuccessViewModel()
         : this(initialize: true, receiptQueryService: null, receiptTextFormatter: null, receiptPrinterSettingsStore: null)
     {
@@ -83,11 +109,53 @@ public sealed partial class PaymentSuccessViewModel : ObservableObject
         _receiptPrinterSettingsStore = receiptPrinterSettingsStore;
         PrintReceiptCommand = new RelayCommand(() => PrintReceiptRequested?.Invoke(this, EventArgs.Empty), () => TransactionId is not null);
         NewTransactionCommand = new RelayCommand(() => NewTransactionRequested?.Invoke(this, EventArgs.Empty));
+        ToggleReceiptQrCommand = new RelayCommand(
+            () => ToggleReceiptQrRequested?.Invoke(this, EventArgs.Empty),
+            () => CanToggleReceiptQr);
     }
 
     public event EventHandler? PrintReceiptRequested;
 
     public event EventHandler? NewTransactionRequested;
+
+    /// <summary>收银员点了「显示 / 隐藏小票二维码」。</summary>
+    public event EventHandler? ToggleReceiptQrRequested;
+
+    /// <summary>成功卡片被收起（扫了下一件、点了关闭等）：客显上的二维码要跟着收起。</summary>
+    public event EventHandler? HideReceiptQrRequested;
+
+    public IRelayCommand ToggleReceiptQrCommand { get; }
+
+    public string ReceiptQrButtonTextKey => IsReceiptQrShowing ? "success.card.hideReceiptQr" : "success.card.showReceiptQr";
+
+    /// <summary>
+    /// 正在显示时一定能点（收起）；没在显示时要求有订单且客显开着。
+    /// </summary>
+    public bool CanToggleReceiptQr => IsReceiptQrShowing || (TransactionId is not null && IsCustomerDisplayAvailable);
+
+    /// <summary>按钮下方那行状态：正在显示（绿色）＞ 客显没开 ＞ 生成失败；都不是就不占位置。</summary>
+    public string? ReceiptQrStatusKey =>
+        IsReceiptQrShowing ? "success.card.receiptQrShowing"
+        : !IsCustomerDisplayAvailable ? "success.card.receiptQrDisplayOff"
+        : IsReceiptQrFailed ? "success.card.receiptQrUnavailable"
+        : null;
+
+    public bool IsReceiptQrStatusVisible => IsReceiptQrButtonVisible && ReceiptQrStatusKey is not null;
+
+    /// <summary>成功卡片收起时由收银页调用；没在显示二维码时不打扰任何人。</summary>
+    public void RequestHideReceiptQr()
+    {
+        if (IsReceiptQrShowing)
+        {
+            HideReceiptQrRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    partial void OnIsReceiptQrShowingChanged(bool value) => ToggleReceiptQrCommand.NotifyCanExecuteChanged();
+
+    partial void OnIsCustomerDisplayAvailableChanged(bool value) => ToggleReceiptQrCommand.NotifyCanExecuteChanged();
+
+    partial void OnTransactionIdChanged(Guid? value) => ToggleReceiptQrCommand.NotifyCanExecuteChanged();
 
     public ObservableCollection<ReceiptPreviewLine> ReceiptLines { get; } = [];
 
@@ -172,6 +240,8 @@ public sealed partial class PaymentSuccessViewModel : ObservableObject
 
     private void ApplyReceipt(ReceiptDetails receipt, ReceiptPrinterSettings settings)
     {
+        // 换了一张单：上一张单「二维码生成失败」的提示不再适用。
+        IsReceiptQrFailed = false;
         TransactionId = receipt.OrderGuid;
         TotalAmountPaid = receipt.ActualAmount;
         SoldAt = receipt.SoldAt;

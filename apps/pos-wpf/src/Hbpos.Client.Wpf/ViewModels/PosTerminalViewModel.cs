@@ -715,6 +715,9 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
     public void DismissLastSale()
     {
         IsLastSaleVisible = false;
+        // 成功卡片收起（扫了下一件、购物车有了商品、点了关闭）= 这一单已经翻篇：
+        // 客显上如果还亮着这张单的小票二维码，要跟着收起，不能留给下一位顾客看。
+        LastSale?.RequestHideReceiptQr();
     }
 
     private static (string StoreCode, string DeviceCode, string CashierId) GetSessionIdentity(PosSessionState session)

@@ -4990,3 +4990,130 @@ describe("SettingsScreen 总部设置", () => {
     expect(screen.getByTestId("settings-payment-method-manual").props.value).toBe(false);
   });
 });
+
+const RECEIPT_QR_KEY = "customerDisplay.receiptQr";
+
+/** 打开「外设 → 客显」页签；posSettings 为 null 表示运行时不支持该功能（视图里没有这个键）。 */
+async function renderDisplayTab(
+  posSettings: (ReturnType<typeof posSettingsPort> & Record<string, unknown>) | null,
+  locale: "zh" | "en" = "zh",
+) {
+  const port = new ScreenSettingsPort();
+  if (posSettings) Object.assign(port, { posSettings });
+  const presenter = createPresenter(port);
+  await presenter.load();
+  const screen = await render(<SettingsScreen locale={locale} presenter={presenter} />);
+  await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+  await fireEvent.press(screen.getByTestId("settings-peripheral-tab-display"));
+  return { screen, presenter };
+}
+
+/** 本机开关（总部没管）的视图项。 */
+function localItem(key: string, value: boolean): ScreenPosItem {
+  return { key, value, source: null, isManaged: false, isLocked: false, isOfflineOverride: false };
+}
+
+describe("SettingsScreen 客显小票二维码开关", () => {
+  it("视图里没有这个键（运行时不支持）时不显示该行，客显页签与原来一致", async () => {
+    const { screen } = await renderDisplayTab(null);
+    expect(screen.getByTestId("settings-display-enabled")).toBeTruthy();
+    expect(screen.queryByTestId("settings-display-receipt-qr-card")).toBeNull();
+
+    const other = await renderDisplayTab(
+      posSettingsPort(screenPosView([managedItem("payment.manualCard", true)])),
+    );
+    expect(other.screen.queryByTestId("settings-display-receipt-qr")).toBeNull();
+  });
+
+  it("默认关：显示标题与说明；点开关即保存，开关值跟随总部设置视图", async () => {
+    const calls: boolean[] = [];
+    const posSettings = Object.assign(
+      posSettingsPort(screenPosView([localItem(RECEIPT_QR_KEY, false)])),
+      {
+        async setCustomerDisplayReceiptQr(this: { view: unknown }, enabled: boolean) {
+          calls.push(enabled);
+          this.view = screenPosView([localItem(RECEIPT_QR_KEY, enabled)]);
+          return { outcome: "applied" as const };
+        },
+      },
+    );
+    const { screen } = await renderDisplayTab(posSettings);
+
+    expect(screen.getByText("客显小票二维码")).toBeTruthy();
+    expect(
+      screen.getByText("付款完成页出现「显示小票二维码」按钮，点了客显才显示"),
+    ).toBeTruthy();
+    const toggle = screen.getByTestId("settings-display-receipt-qr");
+    expect(toggle.props.accessibilityRole).toBe("switch");
+    expect(toggle.props.value).toBe(false);
+    expect(toggle.props.disabled).toBe(false);
+    expect(screen.queryByTestId("settings-display-receipt-qr-managed")).toBeNull();
+
+    await fireEvent(toggle, "valueChange", true);
+    await waitFor(() => expect(calls).toEqual([true]));
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-display-receipt-qr").props.value).toBe(true),
+    );
+    expect(screen.getByText("客显设置已保存")).toBeTruthy();
+  });
+
+  it("英文界面文案", async () => {
+    const { screen } = await renderDisplayTab(
+      posSettingsPort(screenPosView([localItem(RECEIPT_QR_KEY, true)])),
+      "en",
+    );
+    expect(screen.getByText("Receipt QR on customer display")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Adds a Show receipt QR button to the payment complete screen; the QR appears on the customer display only after it is tapped.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("settings-display-receipt-qr").props.value).toBe(true);
+  });
+
+  it("总部在线锁定：开关灰显并显示来源标签，点了也不调用保存；离线时可临时修改并提示", async () => {
+    const calls: boolean[] = [];
+    const posSettings = Object.assign(
+      posSettingsPort(screenPosView([managedItem(RECEIPT_QR_KEY, true)])),
+      {
+        async setCustomerDisplayReceiptQr(enabled: boolean) {
+          calls.push(enabled);
+          return { outcome: "applied" as const };
+        },
+      },
+    );
+    const { screen, presenter } = await renderDisplayTab(posSettings);
+    const toggle = screen.getByTestId("settings-display-receipt-qr");
+    expect(toggle.props.disabled).toBe(true);
+    expect(toggle.props.value).toBe(true);
+    expect(
+      within(screen.getByTestId("settings-display-receipt-qr-managed")).getByText(
+        "总部设置 · 门店",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("settings-display-receipt-qr-offline-hint")).toBeNull();
+    // 界面漏灰显时 presenter 仍然拦住。
+    await act(async () => {
+      await presenter.setCustomerDisplayReceiptQrEnabled(false);
+    });
+    expect(calls).toEqual([]);
+    await waitFor(() => expect(screen.getByText("该项由总部管理，无法修改")).toBeTruthy());
+
+    const offline = await renderDisplayTab(
+      Object.assign(
+        posSettingsPort(
+          screenPosView(
+            [managedItem(RECEIPT_QR_KEY, false, { isLocked: false, isOfflineOverride: true })],
+            { isOnline: false, showsOfflineBanner: true },
+          ),
+        ),
+        { async setCustomerDisplayReceiptQr() { return { outcome: "applied" as const }; } },
+      ),
+    );
+    expect(offline.screen.getByTestId("settings-display-receipt-qr").props.disabled).toBe(false);
+    expect(offline.screen.getByTestId("settings-display-receipt-qr-override")).toBeTruthy();
+    expect(
+      offline.screen.getByTestId("settings-display-receipt-qr-offline-hint"),
+    ).toHaveTextContent("离线可临时修改，恢复联网后将按总部设置恢复");
+  });
+});

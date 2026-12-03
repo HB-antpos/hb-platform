@@ -28,6 +28,67 @@ public sealed class CustomerDisplayViewModelTests
     }
 
     [Fact]
+    public void ShowReceiptQr_shows_the_completed_order_and_HideReceiptQr_clears_only_the_qr_fields()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+        viewModel.LoadAdvertisements([]);
+        Assert.False(viewModel.IsReceiptQrVisible);
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [
+                new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 7m, 7m),
+                new CustomerDisplayLine("Gift Wrap", "9341234509120", 2m, 3m, 4.80m) { GrossAmount = 6m, HasDiscount = true, DiscountRateText = "-20%" }
+            ],
+            Subtotal: 13m,
+            SavingsAmount: 1.20m,
+            ChangeAmount: 2.20m,
+            IsRefund: false));
+
+        Assert.True(viewModel.IsReceiptQrVisible);
+        Assert.Equal("https://hotbargain.vip/r/PVB5A3S1KCWH", viewModel.ReceiptQrUrl);
+        Assert.Equal("#7F3A9C2E", viewModel.ReceiptShortCodeDisplay);
+        // 左侧显示这张订单本身的商品行与金额（购物车此时已经清空）。
+        Assert.Equal(2, viewModel.Lines.Count);
+        Assert.Equal(11.80m, viewModel.TotalToPay);
+        // 商品行非空，所以不会落进空闲全屏广告布局。
+        Assert.False(viewModel.IsIdleAdvertisementVisible);
+        Assert.True(viewModel.HasReceiptChange);
+        Assert.Equal("$2.20", viewModel.ReceiptChangeDisplay);
+        Assert.Equal("customer.totalPaid", viewModel.ReceiptTotalLabelKey);
+        Assert.Equal("customer.paymentComplete", viewModel.ReceiptStatusTitleKey);
+
+        viewModel.HideReceiptQr();
+
+        Assert.False(viewModel.IsReceiptQrVisible);
+        Assert.Null(viewModel.ReceiptQrUrl);
+        Assert.Equal(string.Empty, viewModel.ReceiptShortCodeDisplay);
+        Assert.False(viewModel.HasReceiptChange);
+        // 只清二维码字段，不动商品行：调用方随后按当前购物车重新装载。
+        Assert.Equal(2, viewModel.Lines.Count);
+    }
+
+    [Fact]
+    public void Receipt_qr_screen_uses_refund_wording_and_no_change_for_card_payments()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Returned Item", "9341234500127", -1m, 7m, -7m)],
+            Subtotal: -7m,
+            SavingsAmount: 0m,
+            ChangeAmount: null,
+            IsRefund: true));
+
+        Assert.False(viewModel.HasReceiptChange);
+        Assert.Equal("success.card.refundTotal", viewModel.ReceiptTotalLabelKey);
+        Assert.Equal("success.card.refundComplete", viewModel.ReceiptStatusTitleKey);
+    }
+
+    [Fact]
     public void LoadLines_rounds_and_applies_normal_positive_savings()
     {
         var viewModel = new CustomerDisplayViewModel();

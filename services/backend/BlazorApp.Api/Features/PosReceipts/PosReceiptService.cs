@@ -55,6 +55,7 @@ internal sealed class PosReceiptService : IPosReceiptService
 
     private readonly POSMSqlSugarContext _posm;
     private readonly SqlSugarContext _main;
+    private readonly IPosReceiptDeviceLinkStore _deviceLinks;
     private readonly IDataProtector _protector;
     private readonly IOptions<PosReceiptOptions> _options;
     private readonly TimeProvider _clock;
@@ -63,6 +64,7 @@ internal sealed class PosReceiptService : IPosReceiptService
     public PosReceiptService(
         POSMSqlSugarContext posm,
         SqlSugarContext main,
+        IPosReceiptDeviceLinkStore deviceLinks,
         IDataProtectionProvider dataProtection,
         IOptions<PosReceiptOptions> options,
         TimeProvider clock,
@@ -70,6 +72,7 @@ internal sealed class PosReceiptService : IPosReceiptService
     {
         _posm = posm;
         _main = main;
+        _deviceLinks = deviceLinks;
         _protector = dataProtection.CreateProtector(TokenProtectorPurpose);
         _options = options;
         _clock = clock;
@@ -122,6 +125,10 @@ internal sealed class PosReceiptService : IPosReceiptService
 
         var now = _clock.GetUtcNow().UtcDateTime;
         var order = loaded.Data!.OrderGuid;
+        // 「重新生成」的含义是这张订单已发出去的链接全部作废，所以收银机在客显上出示过的那个令牌也要一并撤销。
+        // 它在另一个库（POSM），进不了下面的事务，所以放在前面先做：撤销本身幂等，
+        // 失败就整体失败、员工重试即可，不会出现「新链接已生成、收银机旧令牌还能用」。
+        await _deviceLinks.RevokeForOrderAsync(order, now, cancellationToken);
         // 撤销旧链接与新建链接放进同一个事务：不会出现「旧的已撤销、新的没建成」让客人手里的链接白白失效。
         PosReceiptShareLink created;
         await _main.Db.Ado.BeginTranAsync();
@@ -156,7 +163,13 @@ internal sealed class PosReceiptService : IPosReceiptService
             .Where(candidate => candidate.TokenHash == hash)
             .FirstAsync(cancellationToken);
         var now = _clock.GetUtcNow().UtcDateTime;
-        if (link is null || link.RevokedAtUtc is not null || link.ExpiresAtUtc <= now)
+        if (link is null)
+        {
+            // 不是员工生成的链接：再看是不是收银机随订单上传登记的令牌（客显二维码）。
+            return await GetPublicDocumentByDeviceLinkAsync(normalized, hash, now, cancellationToken);
+        }
+
+        if (link.RevokedAtUtc is not null || link.ExpiresAtUtc <= now)
         {
             return PosReceiptResult<PosReceiptDocumentDto>.Fail(PosReceiptError.NotFound);
         }
@@ -170,6 +183,32 @@ internal sealed class PosReceiptService : IPosReceiptService
 
         await TryCountOpenAsync(link.Id, now, cancellationToken);
         var url = PosReceiptShareTokens.BuildUrl(_options.Value.ResolveBaseUrl(), normalized);
+        return PosReceiptResult<PosReceiptDocumentDto>.Success(
+            PosReceiptBuilder.Build(loaded.Data!, url, includeBankReceipt: false));
+    }
+
+    /// <summary>
+    /// 收银机令牌：订单还没上传到服务器时登记表里查不到，与无效令牌一样返回 NotFound——
+    /// 客人页面会把「刚扫码就 404」当作小票还在路上并自动重试，对外不暴露「这张单存在但没同步完」。
+    /// </summary>
+    private async Task<PosReceiptResult<PosReceiptDocumentDto>> GetPublicDocumentByDeviceLinkAsync(
+        string token, string tokenHash, DateTime now, CancellationToken cancellationToken)
+    {
+        var deviceLink = await _deviceLinks.FindByTokenHashAsync(tokenHash, cancellationToken);
+        if (deviceLink is null
+            || !PosReceiptDeviceLinkRules.IsUsable(deviceLink, now, _options.Value.ResolveLifetimeDays()))
+        {
+            return PosReceiptResult<PosReceiptDocumentDto>.Fail(PosReceiptError.NotFound);
+        }
+
+        var loaded = await LoadAsync(deviceLink.OrderGuid, allowedBranchCodes: null, cancellationToken);
+        if (!loaded.Ok)
+        {
+            // 分期单等不支持在线小票的订单，或订单后来改了状态：同样当作不存在。
+            return PosReceiptResult<PosReceiptDocumentDto>.Fail(PosReceiptError.NotFound);
+        }
+
+        var url = PosReceiptShareTokens.BuildUrl(_options.Value.ResolveBaseUrl(), token);
         return PosReceiptResult<PosReceiptDocumentDto>.Success(
             PosReceiptBuilder.Build(loaded.Data!, url, includeBankReceipt: false));
     }

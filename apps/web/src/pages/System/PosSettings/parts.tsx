@@ -21,6 +21,7 @@ export function settingName(key: string, tr: Tr): string {
     case 'maintenance.autoRestart': return tr('settings.autoRestart.name')
     case 'zeller.unmatchedRefund': return tr('settings.zellerUnmatchedRefund.name')
     case 'customerDisplay.advertisements': return tr('settings.customerDisplayAdvertisements.name')
+    case 'customerDisplay.receiptQr': return tr('settings.customerDisplayReceiptQr.name')
     default: return key
   }
 }
@@ -38,6 +39,7 @@ export function settingDescription(key: string, tr: Tr): string | null {
     case 'maintenance.autoRestart': return tr('settings.autoRestart.desc')
     case 'zeller.unmatchedRefund': return tr('settings.zellerUnmatchedRefund.desc')
     case 'customerDisplay.advertisements': return tr('settings.customerDisplayAdvertisements.desc')
+    case 'customerDisplay.receiptQr': return tr('settings.customerDisplayReceiptQr.desc')
     default: return null
   }
 }

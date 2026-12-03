@@ -504,6 +504,72 @@ public sealed class CustomerDisplayOrchestratorTests
         return new AdvertisementPlaybackResponse("S001", DateTimeOffset.UtcNow, items);
     }
 
+    [Fact]
+    public void LoadFromCart_with_empty_cart_keeps_the_receipt_qr_screen()
+    {
+        // 付款完成后购物车一直是空的；切换客显大小、广告设置变化等都会按空购物车刷新一次，不能把二维码画面冲回空闲广告。
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+
+        orchestrator.LoadFromCart(customerDisplay, CreateSession(), new PosCartService(), refreshAdvertisements: false);
+
+        Assert.True(customerDisplay.IsReceiptQrVisible);
+        Assert.Equal("https://hotbargain.vip/r/PVB5A3S1KCWH", customerDisplay.ReceiptQrUrl);
+        Assert.Single(customerDisplay.Lines);
+        Assert.Equal(47.80m, customerDisplay.TotalToPay);
+        Assert.Equal("POS-01", customerDisplay.TerminalName);
+    }
+
+    [Fact]
+    public void LoadFromCart_with_items_replaces_the_receipt_qr_screen_with_the_new_cart()
+    {
+        // 购物车里有商品了 = 下一单已经开始：上一位顾客的二维码必须立刻让位。
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+        var cart = new PosCartService();
+        cart.AddItem(CreateItem("SKU-NEXT", "Next Customer Item", "930000000009", 3m));
+
+        orchestrator.LoadFromCart(customerDisplay, CreateSession(), cart, refreshAdvertisements: false);
+
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+        Assert.Null(customerDisplay.ReceiptQrUrl);
+        Assert.Equal("930000000009", Assert.Single(customerDisplay.Lines).LookupCode);
+        Assert.Equal(3m, customerDisplay.TotalToPay);
+    }
+
+    [Fact]
+    public void HideReceiptQr_returns_the_display_to_the_current_cart_and_is_a_no_op_when_not_showing()
+    {
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        var session = CreateSession();
+        var emptyCart = new PosCartService();
+
+        // 没在显示时调用不改任何东西。
+        orchestrator.HideReceiptQr(customerDisplay, session, emptyCart);
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+        orchestrator.HideReceiptQr(customerDisplay, session, emptyCart);
+
+        // 收起后按当前（空）购物车显示：商品行清空，回到原来的空闲状态。
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+        Assert.Empty(customerDisplay.Lines);
+        Assert.Equal(0m, customerDisplay.TotalToPay);
+    }
+
+    private static CustomerDisplayReceiptQr CreateReceiptQr() =>
+        new(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 49m, 47.80m) { GrossAmount = 49m, HasDiscount = true }],
+            Subtotal: 49m,
+            SavingsAmount: 1.20m,
+            ChangeAmount: 2.20m,
+            IsRefund: false);
+
     private static PosSessionState CreateSession()
     {
         return new PosSessionState(

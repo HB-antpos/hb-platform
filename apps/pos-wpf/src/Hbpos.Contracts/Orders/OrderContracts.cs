@@ -63,7 +63,10 @@ public sealed record OrderSyncRequest(
     decimal ActualAmount,
     IReadOnlyList<OrderLineSyncDto> Lines,
     IReadOnlyList<PaymentSyncDto> Payments,
-    HeldOrderSourceDto? HeldOrderSource = null);
+    HeldOrderSourceDto? HeldOrderSource = null,
+    // 顾客在线小票令牌（收银机本机派生，12 位）。可选且只在末尾追加：旧收银端不带、旧服务端忽略，互不影响。
+    // 服务端只存它的哈希；登记失败不影响订单同步结果。
+    string? ReceiptShareToken = null);
 
 public sealed record OrderLineSyncDto(
     Guid OrderLineGuid,

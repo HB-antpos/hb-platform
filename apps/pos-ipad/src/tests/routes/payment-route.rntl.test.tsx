@@ -783,3 +783,274 @@ test("付款成功页扫到商品码：交给收银页自动加购并直接回�
   expect(mockHidCaptureProps.onScan).toBe(onScan);
   await screen.unmount();
 });
+
+// ---- 客显小票二维码（付款成功页按钮的接线） ----
+
+const RECEIPT_ORDER_GUID = "6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e";
+
+/** 小票二维码运行时服务替身：开关 / 显示状态可变并通知订阅方。 */
+function createReceiptQrService(initial: { enabled: boolean }) {
+  const enabledListeners = new Set<() => void>();
+  const showingListeners = new Set<() => void>();
+  const state = { enabled: initial.enabled, showing: false };
+  const service = {
+    show: jest.fn<(input: unknown) => Promise<"shown" | "unavailable">>(),
+    hide: jest.fn<() => Promise<void>>(),
+    isEnabled: () => state.enabled,
+    subscribeEnabled: (listener: () => void) => {
+      enabledListeners.add(listener);
+      return () => enabledListeners.delete(listener);
+    },
+    isShowing: () => state.showing,
+    subscribeShowing: (listener: () => void) => {
+      showingListeners.add(listener);
+      return () => showingListeners.delete(listener);
+    },
+    setEnabled(next: boolean) {
+      state.enabled = next;
+      enabledListeners.forEach((listener) => listener());
+    },
+    setShowing(next: boolean) {
+      state.showing = next;
+      showingListeners.forEach((listener) => listener());
+    },
+  };
+  service.show.mockImplementation(async () => {
+    service.setShowing(true);
+    return "shown";
+  });
+  service.hide.mockImplementation(async () => {
+    service.setShowing(false);
+  });
+  return service;
+}
+
+function createDisplayStatus(initial: string) {
+  const listeners = new Set<(status: string) => void>();
+  return {
+    status: "available",
+    getStatus: jest.fn(async () => initial),
+    subscribe: (listener: (status: string) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit(status: string) {
+      listeners.forEach((listener) => listener(status));
+    },
+  };
+}
+
+function successState(overrides: Record<string, unknown> = {}) {
+  return {
+    phase: "success",
+    orderGuid: RECEIPT_ORDER_GUID,
+    total: { currency: "AUD", cents: 4_780 },
+    checkout: { cash: { tenderedCents: 5_000, appliedCents: 4_780, changeCents: 220 } },
+    ...overrides,
+  };
+}
+
+async function renderSuccessRoute(state = successState()) {
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  await act(async () => {
+    // 同一个用例里可能渲染多次：取本次渲染创建的那个 presenter。
+    mockRegularPresenters.at(-1).setState(state);
+  });
+  return screen;
+}
+
+test("小票二维码：运行时没有该服务或开关关闭时，成功页不带按钮控制面，也不读客显状态", async () => {
+  const withoutService = await renderSuccessRoute();
+  expect(mockPaymentScreenProps.receiptQr).toBeUndefined();
+  await withoutService.unmount();
+
+  const service = createReceiptQrService({ enabled: false });
+  const display = createDisplayStatus("ready");
+  mockRuntime.services.receiptQr = service;
+  mockRuntime.services.customerDisplay = display;
+  const disabled = await renderSuccessRoute();
+  expect(mockPaymentScreenProps.receiptQr).toBeUndefined();
+  expect(display.getStatus).not.toHaveBeenCalled();
+  expect(service.show).not.toHaveBeenCalled();
+
+  // 开关被打开（设置页或总部下发）后按钮随即出现。
+  await act(async () => {
+    service.setEnabled(true);
+  });
+  await waitFor(() =>
+    expect(mockPaymentScreenProps.receiptQr?.displayAvailable).toBe(true),
+  );
+  await disabled.unmount();
+});
+
+test("小票二维码：开关打开且客显就绪时，点按钮按本单 GUID / 找零 / 总额显示，再点收起；点「开始下一单」和离开页面都会收起", async () => {
+  const service = createReceiptQrService({ enabled: true });
+  mockRuntime.services.receiptQr = service;
+  mockRuntime.services.customerDisplay = createDisplayStatus("ready");
+  const screen = await renderSuccessRoute();
+
+  await waitFor(() =>
+    expect(mockPaymentScreenProps.receiptQr).toMatchObject({
+      displayAvailable: true,
+      showing: false,
+      failed: false,
+    }),
+  );
+
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  expect(service.show).toHaveBeenCalledTimes(1);
+  expect(service.show).toHaveBeenCalledWith({
+    orderGuid: RECEIPT_ORDER_GUID,
+    changeCents: 220,
+    totalCents: 4_780,
+  });
+  await waitFor(() => expect(mockPaymentScreenProps.receiptQr.showing).toBe(true));
+
+  // 再点一次：收起。
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  expect(service.hide).toHaveBeenCalledTimes(1);
+  expect(mockPaymentScreenProps.receiptQr.showing).toBe(false);
+  expect(service.show).toHaveBeenCalledTimes(1);
+
+  // 60 秒自动收起 / 下一单开始由协调器触发：按钮状态跟随订阅回到「显示」。
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  await waitFor(() => expect(mockPaymentScreenProps.receiptQr.showing).toBe(true));
+  await act(async () => {
+    service.setShowing(false);
+  });
+  expect(mockPaymentScreenProps.receiptQr.showing).toBe(false);
+
+  // 点「开始下一单」：先收起再回收银页。
+  service.hide.mockClear();
+  mockRouterDismissTo.mockClear();
+  mockPaymentScreenProps.onComplete(RECEIPT_ORDER_GUID);
+  expect(service.hide).toHaveBeenCalledTimes(1);
+  expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
+
+  // 页面卸载（扫码回收银页等任何离开方式）同样收起。
+  service.hide.mockClear();
+  await screen.unmount();
+  expect(service.hide).toHaveBeenCalledTimes(1);
+});
+
+test("小票二维码：没有现金实收时找零按 0；客显没切过去时标记失败，下次点击清除", async () => {
+  const service = createReceiptQrService({ enabled: true });
+  service.show.mockResolvedValueOnce("unavailable");
+  mockRuntime.services.receiptQr = service;
+  mockRuntime.services.customerDisplay = createDisplayStatus("ready");
+  const screen = await renderSuccessRoute(
+    successState({
+      checkout: { cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 } },
+    }),
+  );
+  await waitFor(() =>
+    expect(mockPaymentScreenProps.receiptQr?.displayAvailable).toBe(true),
+  );
+
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  expect(service.show).toHaveBeenCalledWith({
+    orderGuid: RECEIPT_ORDER_GUID,
+    changeCents: 0,
+    totalCents: 4_780,
+  });
+  await waitFor(() => expect(mockPaymentScreenProps.receiptQr.failed).toBe(true));
+  expect(mockPaymentScreenProps.receiptQr.showing).toBe(false);
+
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  await waitFor(() => expect(mockPaymentScreenProps.receiptQr.showing).toBe(true));
+  expect(mockPaymentScreenProps.receiptQr.failed).toBe(false);
+  await screen.unmount();
+});
+
+test("小票二维码：客显未连接时按钮不可用；显示期间客显断开自动收起", async () => {
+  const service = createReceiptQrService({ enabled: true });
+  const display = createDisplayStatus("disconnected");
+  mockRuntime.services.receiptQr = service;
+  mockRuntime.services.customerDisplay = display;
+  const screen = await renderSuccessRoute();
+
+  await waitFor(() => expect(display.getStatus).toHaveBeenCalledTimes(1));
+  expect(mockPaymentScreenProps.receiptQr).toMatchObject({
+    displayAvailable: false,
+    showing: false,
+  });
+
+  await act(async () => {
+    display.emit("ready");
+  });
+  expect(mockPaymentScreenProps.receiptQr.displayAvailable).toBe(true);
+  await act(async () => {
+    mockPaymentScreenProps.receiptQr.onToggle();
+  });
+  await waitFor(() => expect(mockPaymentScreenProps.receiptQr.showing).toBe(true));
+
+  service.hide.mockClear();
+  await act(async () => {
+    display.emit("disconnected");
+  });
+  expect(service.hide).toHaveBeenCalledTimes(1);
+  expect(mockPaymentScreenProps.receiptQr).toMatchObject({
+    displayAvailable: false,
+    showing: false,
+  });
+  await screen.unmount();
+
+  // 运行时没有客显适配器（unavailable）：按钮存在但不可用。
+  mockRuntime.services.customerDisplay = {
+    status: "unavailable",
+    reason: "EXTERNAL_DISPLAY_ADAPTER_MISSING",
+  };
+  const noAdapter = await renderSuccessRoute();
+  expect(mockPaymentScreenProps.receiptQr).toMatchObject({ displayAvailable: false });
+  await noAdapter.unmount();
+});
+
+test("小票二维码：分期成功页（订单号是分期单号）与非成功阶段都不提供按钮", async () => {
+  const service = createReceiptQrService({ enabled: true });
+  mockRuntime.services.receiptQr = service;
+  mockRuntime.services.customerDisplay = createDisplayStatus("ready");
+
+  // 普通支付进行中：没有按钮。
+  const paying = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(paying.getByTestId("payment-screen")).toBeTruthy();
+  });
+  expect(mockPaymentScreenProps.receiptQr).toBeUndefined();
+  await paying.unmount();
+
+  // 分期续付成功页：没有按钮。
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  };
+  let installmentPresenter: any;
+  mockCreateInstallmentPresenter.mockImplementation(() => {
+    installmentPresenter = createMockPresenter(mockDestroyInstallmentPresenter);
+    return installmentPresenter;
+  });
+  const installment = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(installment.getByTestId("payment-screen")).toBeTruthy();
+  });
+  await act(async () => {
+    installmentPresenter.setState(
+      successState({ orderGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe" }),
+    );
+  });
+  expect(mockPaymentScreenProps.receiptQr).toBeUndefined();
+  expect(service.show).not.toHaveBeenCalled();
+  await installment.unmount();
+});
