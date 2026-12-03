@@ -60,6 +60,7 @@ class MemoryCartPort implements SalesCartPort {
     value?: number;
   }[] = [];
   private readonly listeners = new Set<() => void>();
+  public terminalRecoveryRequired = false;
 
   public constructor(snapshot: CartSnapshot) {
     this.snapshot = snapshot;
@@ -67,6 +68,10 @@ class MemoryCartPort implements SalesCartPort {
 
   public getSnapshot(): CartSnapshot {
     return this.snapshot;
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
   }
 
   public subscribe(listener: () => void): () => void {
@@ -79,6 +84,12 @@ class MemoryCartPort implements SalesCartPort {
     for (const listener of this.listeners) {
       listener();
     }
+  }
+
+  /** 模拟购物车会话安装 / 解除终端恢复围栏：会话同样靠一次发布通知订阅者。 */
+  public publishTerminalRecovery(required: boolean): void {
+    this.terminalRecoveryRequired = required;
+    this.publish(this.snapshot);
   }
 
   public async increaseLine(): Promise<void> {}
@@ -1614,6 +1625,175 @@ test("OPENITEM 被终端取单恢复锁阻止时返回可操作的专用错误",
     presenter.getState().errorCode,
     "terminal-recovery-required",
   );
+
+  presenter.destroy();
+});
+
+/** 扫码 / 回车查码的工作流：按传入的错误序列依次失败，null 表示这一次加购成功。 */
+function lookupWorkflow(
+  outcomes: readonly (Error | null)[],
+): SalesWorkflowPort {
+  let attempt = 0;
+  return {
+    ...createWorkflow(async () => ({
+      completed: true,
+      canClearCart: true,
+      orderGuid: "order-lookup",
+      cashDueCents: 995,
+      changeCents: 5,
+      postCommit: { drawerDisposition: "queued" },
+    })),
+    async addByLookupCode() {
+      const outcome = outcomes[attempt] ?? null;
+      attempt += 1;
+      if (outcome) throw outcome;
+      return null;
+    },
+  };
+}
+
+function coded(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
+
+for (const [errorCode, expected] of [
+  ["ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED", "terminal-recovery-required"],
+  ["SALES_OPERATION_NOT_AUTHORIZED", "authorization-denied"],
+  ["NEW_TRANSACTIONS_DISABLED", "new-transactions-disabled"],
+] as const) {
+  test(`扫码加购被 ${errorCode} 拒绝时给出与手点加购相同的提示`, async () => {
+    for (const source of ["hid", "camera"] as const) {
+      const { presenter } = createPresenter({
+        workflow: lookupWorkflow([coded(errorCode)]),
+      });
+
+      assert.equal(
+        await presenter.addScannedLookupCode("930000000001", source),
+        false,
+      );
+      assert.equal(presenter.getState().errorCode, expected);
+
+      presenter.destroy();
+    }
+  });
+}
+
+test("扫码查不到商品、离线、远程超时和其它未归类失败保持静默，不打断收银", async () => {
+  const silentFailures = [
+    coded("CATALOG_LOOKUP_NOT_FOUND"),
+    new HbposApiError("offline", { kind: "transport", code: "NETWORK_ERROR" }),
+    new HbposApiError("timeout", {
+      kind: "transport",
+      code: "REQUEST_TIMEOUT",
+    }),
+    coded("ACTIVE_PRICING_CART_BUSY"),
+    new Error("unexpected"),
+  ];
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow(silentFailures),
+  });
+
+  for (let index = 0; index < silentFailures.length; index += 1) {
+    assert.equal(
+      await presenter.addScannedLookupCode("930000000001", "hid"),
+      false,
+    );
+    assert.equal(presenter.getState().errorCode, null);
+  }
+
+  presenter.destroy();
+});
+
+test("扫码加购恢复成功后撤掉上一次扫码留下的阻断提示，不动其它提示", async () => {
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow([
+      coded("SALES_OPERATION_NOT_AUTHORIZED"),
+      null,
+      null,
+    ]),
+  });
+
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  assert.equal(presenter.getState().errorCode, "authorization-denied");
+  assert.equal(
+    await presenter.addScannedLookupCode("930000000001", "hid"),
+    true,
+  );
+  assert.equal(presenter.getState().errorCode, null);
+
+  assert.equal(await presenter.setLineQuantity("line-1", 0), false);
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+  assert.equal(
+    await presenter.addScannedLookupCode("930000000001", "hid"),
+    true,
+  );
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+
+  presenter.destroy();
+});
+
+test("搜索框回车查码遇到终端恢复锁同样给出提示", async () => {
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow([
+      coded("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+    ]),
+  });
+
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), false);
+  assert.equal(presenter.getState().errorCode, "terminal-recovery-required");
+
+  presenter.destroy();
+});
+
+test("终端待恢复状态随购物车会话进入 Presenter，解除后撤掉同名提示", async () => {
+  const cart = new MemoryCartPort(EMPTY_SALE_CART);
+  cart.terminalRecoveryRequired = true;
+  const { presenter } = createPresenter({
+    cart,
+    workflow: lookupWorkflow([
+      coded("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+    ]),
+  });
+
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  // 收银员手动关掉错误条不会解除常驻状态。
+  presenter.dismissError();
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+
+  cart.publishTerminalRecovery(false);
+  assert.equal(presenter.getState().terminalRecoveryRequired, false);
+  assert.equal(presenter.getState().errorCode, null);
+
+  cart.publishTerminalRecovery(true);
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+
+  presenter.destroy();
+});
+
+test("取回挂单删/减最后一行给出专用提示，其它购物车失败仍是通用提示", async () => {
+  class RejectingCart extends MemoryCartPort {
+    public failure = coded("ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED");
+    public override async decreaseLine(): Promise<void> {
+      throw this.failure;
+    }
+    public override async removeLine(): Promise<void> {
+      throw this.failure;
+    }
+  }
+  const cart = new RejectingCart(saleCart());
+  const { presenter } = createPresenter({ cart });
+
+  assert.equal(await presenter.decreaseLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+  presenter.dismissError();
+  assert.equal(await presenter.removeLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+
+  cart.failure = coded("ACTIVE_PRICING_CART_BUSY");
+  assert.equal(await presenter.removeLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "cart-update-failed");
 
   presenter.destroy();
 });

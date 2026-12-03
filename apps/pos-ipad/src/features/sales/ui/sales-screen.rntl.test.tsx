@@ -209,6 +209,7 @@ class ScreenCartPort implements SalesCartPort {
     value?: number;
   }[] = [];
   private readonly listeners = new Set<() => void>();
+  public terminalRecoveryRequired = false;
 
   public constructor(snapshot: CartSnapshot) {
     this.snapshot = snapshot;
@@ -216,6 +217,15 @@ class ScreenCartPort implements SalesCartPort {
 
   public getSnapshot(): CartSnapshot {
     return this.snapshot;
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
+  }
+
+  public publishTerminalRecovery(required: boolean): void {
+    this.terminalRecoveryRequired = required;
+    this.emit();
   }
 
   public subscribe(listener: () => void): () => void {
@@ -4820,6 +4830,169 @@ describe("SalesScreen", () => {
     salesPresenter.destroy();
     await screen.unmount();
   });
+
+  const RECOVERY_BANNER_ZH =
+    "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。";
+
+  it("终端待恢复时进入收银页即常驻横幅与挂单管理按钮，处理完后一起消失", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    cart.terminalRecoveryRequired = true;
+    const salesPresenter = presenter(cart);
+    const onOpenHeldOrders = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenHeldOrders={onOpenHeldOrders}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    // 没有任何扫码或加购动作，提示就已经在了。
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      within(screen.getByTestId("sales-line-target")).getByText(
+        "取单恢复未完成",
+      ),
+    ).toBeTruthy();
+    // 常驻横幅反映的是终端状态，没有可以关掉它的按钮。
+    expect(screen.queryByLabelText("关闭")).toBeNull();
+
+    await fireEvent.press(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    );
+    expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    ).toBeTruthy();
+
+    await act(async () => {
+      cart.publishTerminalRecovery(false);
+    });
+    expect(screen.queryByText(RECOVERY_BANNER_ZH)).toBeNull();
+    expect(screen.queryByTestId("sales-recovery-open-held-orders")).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("扫码加购被终端恢复锁拒绝时显示与手点加购相同的横幅和按钮", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    const salesPresenter = presenter(cart, {
+      workflow: {
+        ...workflow(),
+        async addByLookupCode() {
+          throw Object.assign(new Error("blocked"), {
+            code: "ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED",
+          });
+        },
+      },
+    });
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenHeldOrders={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByText(RECOVERY_BANNER_ZH)).toBeNull();
+
+    await act(async () => {
+      await salesPresenter.addScannedLookupCode("930000000001", "hid");
+    });
+
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    ).toBeTruthy();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("待恢复状态下打开连续扫码相机，挂单管理按钮仍然可见", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    cart.terminalRecoveryRequired = true;
+    const salesPresenter = presenter(cart);
+    const onOpenHeldOrders = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        cameraScanner={{
+          active: true,
+          mode: "continuous",
+          scanner: {
+            acceptCameraText: jest.fn(() => true),
+            startCamera: jest.fn(async () => undefined),
+            stopCamera: jest.fn(async () => undefined),
+          },
+          onModeChange: jest.fn(),
+          onOpen: jest.fn(),
+          onClose: jest.fn(),
+          onScan: jest.fn(() => true),
+        }}
+        locale="zh"
+        onOpenHeldOrders={onOpenHeldOrders}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(screen.getByTestId("sales-camera-inline-slot")).toBeTruthy();
+    await fireEvent.press(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    );
+    expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it.each([
+    [
+      "zh",
+      "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点“清空购物车”，挂单会退回挂单列表。",
+      "清空购物车",
+    ],
+    [
+      "en",
+      "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Use “Clear cart”; the sale returns to Held sales.",
+      "Clear cart",
+    ],
+  ] as const)(
+    "删取回挂单最后一行时用%s提示改用清空购物车",
+    async (locale, message, clearLabel) => {
+      class RecalledLastLineCart extends ScreenCartPort {
+        public override async removeLine(): Promise<void> {
+          throw Object.assign(new Error("recalled"), {
+            code: "ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED",
+          });
+        }
+      }
+      const salesPresenter = presenter(
+        new RecalledLastLineCart(cartSnapshot(2_000)),
+      );
+      const screen = await render(
+        <SalesScreen
+          locale={locale}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      await fireEvent.press(screen.getByTestId("sales-line-edit-remove"));
+
+      expect(await screen.findByText(message)).toBeTruthy();
+      // 提示里点名的按钮确实在这个页面上，且可点。
+      expect(
+        within(screen.getByTestId("sales-clear-cart")).getByText(clearLabel),
+      ).toBeTruthy();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    },
+  );
 
   it("无码商品单价超过 9999 时提示、保留键盘输入且不加入购物车；改输入后提示消失", async () => {
     const cart = new ScreenCartPort(cartSnapshot(2_000));

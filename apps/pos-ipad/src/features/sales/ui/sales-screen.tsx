@@ -1453,6 +1453,35 @@ export function SalesScreen({
     keypadHeight === null ? null : salesKeypadRowHeight(keypadHeight);
   const continuousCameraVisible =
     cameraScanner?.active === true && cameraScanner.mode === "continuous";
+  // 取单待恢复时的提示条：终端状态为真就常驻（进页面即显示），加购被拒的错误码沿用同一条。
+  const recoveryTargetBar =
+    (state.terminalRecoveryRequired ||
+      state.errorCode === "terminal-recovery-required") &&
+    onOpenHeldOrders ? (
+      <View
+        style={[styles.selectionBar, styles.selectionBarWarning]}
+        testID="sales-line-target"
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.selectionBarText, styles.selectionBarWarningText]}
+        >
+          {t("target.recoveryRequired")}
+        </Text>
+        <ActionButton
+          label={t("openItem.resolveRecovery")}
+          onPress={() => {
+            presenter.dismissError();
+            onOpenHeldOrders();
+          }}
+          size="small"
+          sound="navigate"
+          style={styles.selectionBarAction}
+          testID="sales-recovery-open-held-orders"
+          tone="secondary"
+        />
+      </View>
+    ) : null;
   const handleKeypadLayout = (event: LayoutChangeEvent): void => {
     const height = Math.round(event.nativeEvent.layout.height);
     const width = Math.round(event.nativeEvent.layout.width);
@@ -2216,15 +2245,19 @@ export function SalesScreen({
 
           {continuousCameraVisible && cameraScanner ? (
             // 连续扫码：相机占据「交易功能 + 选中行提示条」的位置，键盘随之变矮。
-            <View style={styles.cameraInlineSlot} testID="sales-camera-inline-slot">
-              <CameraScannerInline
-                context="product"
-                onClose={cameraScanner.onClose}
-                onScan={cameraScanner.onScan}
-                scanner={cameraScanner.scanner}
-                visible
-              />
-            </View>
+            // 取单待恢复时扫什么都会被拒，挂单管理入口仍须留在相机上方。
+            <>
+              {recoveryTargetBar}
+              <View style={styles.cameraInlineSlot} testID="sales-camera-inline-slot">
+                <CameraScannerInline
+                  context="product"
+                  onClose={cameraScanner.onClose}
+                  onScan={cameraScanner.onScan}
+                  scanner={cameraScanner.scanner}
+                  visible
+                />
+              </View>
+            </>
           ) : (
             <>
               {threeColumn ? null : functionTilesElement}
@@ -2259,31 +2292,8 @@ export function SalesScreen({
                     )}
                   </Text>
                 </PosPressable>
-              ) : state.errorCode === "terminal-recovery-required" &&
-                onOpenHeldOrders ? (
-                <View
-                  style={[styles.selectionBar, styles.selectionBarWarning]}
-                  testID="sales-line-target"
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.selectionBarText, styles.selectionBarWarningText]}
-                  >
-                    {t("target.recoveryRequired")}
-                  </Text>
-                  <ActionButton
-                    label={t("openItem.resolveRecovery")}
-                    onPress={() => {
-                      presenter.dismissError();
-                      onOpenHeldOrders();
-                    }}
-                    size="small"
-                    sound="navigate"
-                    style={styles.selectionBarAction}
-                    testID="sales-recovery-open-held-orders"
-                    tone="secondary"
-                  />
-                </View>
+              ) : recoveryTargetBar ? (
+                recoveryTargetBar
               ) : wholeOrderScope ? (
                 <View
                   style={[styles.selectionBar, styles.selectionBarActive]}
@@ -2644,7 +2654,15 @@ export function SalesScreen({
         {functionRailElement}
       </View>
 
-      {state.errorCode ? (
+      {/* 取单待恢复是终端状态：横幅常驻且没有关闭键，恢复或退回挂单后才消失。 */}
+      {state.terminalRecoveryRequired ? (
+        <ErrorBanner message={t("error.terminalRecoveryRequired")} />
+      ) : null}
+      {state.errorCode &&
+      !(
+        state.terminalRecoveryRequired &&
+        state.errorCode === "terminal-recovery-required"
+      ) ? (
         <ErrorBanner
           dismissLabel={t("common.dismiss")}
           message={t(errorCopyKey(state.errorCode), ERROR_COPY_VALUES)}
@@ -3802,29 +3820,35 @@ function NumericValueDisplay({
 }
 
 
+/** 不传 onDismiss 即为常驻横幅（反映终端状态，不能手动关掉）。 */
 function ErrorBanner({
   dismissLabel,
   message,
   onDismiss,
 }: Readonly<{
-  dismissLabel: string;
+  dismissLabel?: string;
   message: string;
-  onDismiss(): void;
+  onDismiss?: () => void;
 }>) {
   usePosThemeVersion();
   return (
-    <View accessibilityRole="alert" style={styles.errorBanner}>
+    <View
+      accessibilityRole="alert"
+      style={[styles.errorBanner, !onDismiss && styles.errorBannerPersistent]}
+    >
       <Text style={styles.errorBannerText}>{message}</Text>
-      <PosPressable
-        accessibilityLabel={dismissLabel}
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={onDismiss}
-        sound="navigate"
-        style={styles.errorDismiss}
-      >
-        <Text style={styles.errorDismissText}>×</Text>
-      </PosPressable>
+      {onDismiss ? (
+        <PosPressable
+          accessibilityLabel={dismissLabel}
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={onDismiss}
+          sound="navigate"
+          style={styles.errorDismiss}
+        >
+          <Text style={styles.errorDismissText}>×</Text>
+        </PosPressable>
+      ) : null}
     </View>
   );
 }
@@ -4500,6 +4524,8 @@ function errorCopyKey(errorCode: string): SalesCopyKey {
       return "error.authorizationDenied";
     case "cart-update-failed":
       return "error.cartUpdateFailed";
+    case "recalled-cart-clear-required":
+      return "error.recalledCartClearRequired";
     case "invalid-quantity":
       return "error.invalidQuantity";
     case "invalid-price":
@@ -5475,6 +5501,8 @@ const styles = createPosStyles((colors) => ({
     minHeight: 48,
     paddingLeft: 18,
   },
+  // 常驻横幅没有关闭键，右侧补上与左侧一致的留白。
+  errorBannerPersistent: { paddingRight: 18 },
   errorBannerText: {
     color: colors.red,
     flex: 1,
