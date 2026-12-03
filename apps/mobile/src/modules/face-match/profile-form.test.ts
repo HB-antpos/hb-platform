@@ -124,25 +124,61 @@ function fullProfile(overrides: Record<string, unknown> = {}): FaceStoreProfile 
   }
 }
 
-// 请求体字段与 Web 的 FaceStoreProfileUpdateRequest 一致（从 Web 类型源码读出对照）
+// 请求体字段与 Web 的 FaceStoreProfileUpdateRequest、后端契约一致（从 Web 类型源码和后端 C# 源码读出对照）
 {
+  /**
+   * Web / 后端请求体里有、但员工 App 故意不带的字段：显式白名单，每加一项都要写清理由。
+   * 只有登记在这里的字段可以缺席；除此之外两边必须逐字段完全一致。
+   * 以后 Web / 后端再加字段而员工 App 不跟，下面的断言照样失败，由人决定是跟进还是登记到这里。
+   *
+   * - engine（比对引擎，#1584 加入）：员工 App 不提供引擎选择，保存时不带它。
+   *   后端语义是「省略 / null = 保持库里原值」（FaceStoreProfileService：draft.Engine ?? previousEngine），
+   *   所以不带它不会把店长在 Web 上选好的引擎改掉，员工 App 也不用为它发版。
+   *   反过来，员工 App 不能为了「对齐契约」去发送 engine：发什么值都会覆盖 Web 上的选择。
+   */
+  const OMITTED_BY_MOBILE_KEYS: readonly string[] = ["engine"];
+
   const webTypes = readFileSync(resolve(repoRoot, "apps/web/src/types/faceMatch.ts"), "utf8");
   const start = webTypes.indexOf("export interface FaceStoreProfileUpdateRequest");
   assert.ok(start >= 0, "Web 的 FaceStoreProfileUpdateRequest 找不到了：契约对照需要更新");
   const end = webTypes.indexOf("\n}", start);
   const webKeys = Array.from(webTypes.slice(start, end).matchAll(/^\s+([A-Za-z]+):\s/gm), (match) => match[1]);
-  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...webKeys].sort(), "移动端 PUT 请求体字段必须与 Web 完全一致");
   const backend = readFileSync(
     resolve(repoRoot, "services/backend/BlazorApp.Api/Features/FaceMatch/FaceMatchContracts.cs"),
     "utf8",
   );
   const recordStart = backend.indexOf("public sealed record FaceStoreProfileUpdateRequest");
+  assert.ok(recordStart >= 0, "后端的 FaceStoreProfileUpdateRequest 找不到了：契约对照需要更新");
   const recordEnd = backend.indexOf("\n}", recordStart);
-  const backendKeys = Array.from(
-    backend.slice(recordStart, recordEnd).matchAll(/public [A-Za-z?<>]+ ([A-Za-z]+) \{ get; init; \}/g),
-    (match) => match[1][0].toLowerCase() + match[1].slice(1),
+  // 同时取出 C# 类型，下面要核对白名单字段在后端是可空的
+  const backendProps = Array.from(
+    backend.slice(recordStart, recordEnd).matchAll(/public ([A-Za-z?<>]+) ([A-Za-z]+) \{ get; init; \}/g),
+    (match) => ({ type: match[1], key: match[2][0].toLowerCase() + match[2].slice(1) }),
   );
-  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...backendKeys].sort(), "移动端 PUT 请求体字段必须与后端契约完全一致");
+  const backendKeys = backendProps.map((prop) => prop.key);
+
+  // 白名单本身也要受约束，防止它变成过期配置或掩盖真实问题
+  const sampleRequest = buildProfileUpdateRequest(fullProfile(), profileToEditValues(fullProfile()));
+  for (const key of OMITTED_BY_MOBILE_KEYS) {
+    assert.ok(webKeys.includes(key), `${key} 已不在 Web 的请求体里：从 OMITTED_BY_MOBILE_KEYS 删掉它`);
+    assert.ok(backendKeys.includes(key), `${key} 已不在后端的请求体里：从 OMITTED_BY_MOBILE_KEYS 删掉它`);
+    assert.equal(
+      (PROFILE_REQUEST_KEYS as readonly string[]).includes(key),
+      false,
+      `员工 App 开始发送 ${key} 了：先确认会不会覆盖 Web 上的设置，再从 OMITTED_BY_MOBILE_KEYS 删掉它`,
+    );
+    assert.equal(key in sampleRequest, false, `员工 App 的 PUT 请求体不能带 ${key}`);
+    // 省略能「保持原值」的前提是后端属性可空：省略 → null → 沿用库里的值。
+    // 若后端改成非可空（如 int），省略会被绑定成默认值 0，悄悄把门店设置改回默认，这里必须拦住。
+    const backendType = backendProps.find((prop) => prop.key === key)?.type ?? "";
+    assert.ok(backendType.endsWith("?"), `后端 ${key} 必须是可空类型（当前 ${backendType}），员工 App 省略它才不会改掉库里原值`);
+  }
+
+  // 除白名单外，字段必须与 Web、后端完全一致：不多不少
+  const comparableWebKeys = webKeys.filter((key) => !OMITTED_BY_MOBILE_KEYS.includes(key));
+  const comparableBackendKeys = backendKeys.filter((key) => !OMITTED_BY_MOBILE_KEYS.includes(key));
+  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...comparableWebKeys].sort(), "移动端 PUT 请求体字段必须与 Web 完全一致");
+  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...comparableBackendKeys].sort(), "移动端 PUT 请求体字段必须与后端契约完全一致");
 }
 
 // ───────── 编辑值与脏判断 ─────────
