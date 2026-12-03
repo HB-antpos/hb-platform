@@ -16,6 +16,9 @@ public sealed class LocalFaceLibraryTests : IDisposable
     private const string VisitorGroup = "v1013_20261012";
 
     private static readonly DateTimeOffset Now = FaceIngestAppFactory.DefaultUtcNow;
+    /// <summary>很远的到期时间：用于「不关心到期」的访客库用例。没有到期时间的库是名单库 / 员工库，要先核对才能比对。</summary>
+    private static readonly DateTime Far = Now.UtcDateTime.AddYears(10);
+
     private static readonly byte[] Fingerprint = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "hb-face-library-tests-" + Guid.NewGuid().ToString("N"));
@@ -52,7 +55,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_加人后能搜到最像的一个_同一个人重复加不会多一条()
     {
         var library = Open();
-        library.EnsureGroup(VisitorGroup, null);
+        library.EnsureGroup(VisitorGroup, Far);
 
         Assert.Equal(LibraryAddResult.Added, library.AddPerson(VisitorGroup, "vp-a", Axis(0)));
         Assert.Equal(LibraryAddResult.Added, library.AddPerson(VisitorGroup, "vp-b", Axis(1)));
@@ -69,7 +72,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_不存在与空库是两回事()
     {
         var library = Open();
-        library.EnsureGroup(VisitorGroup, null);
+        library.EnsureGroup(VisitorGroup, Far);
 
         // 空库：找得到库，没有人。
         Assert.True(library.TryFindBest(VisitorGroup, Axis(0), out var best));
@@ -106,7 +109,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     {
         var library = Open();
         library.EnsureGroup(VisitorGroup, Now.UtcDateTime.AddHours(15));
-        library.EnsureGroup("unwelcome", null);
+        library.MarkSynced("unwelcome");
         library.AddPerson(VisitorGroup, "vp-a", Axis(0));
         Assert.True(File.Exists(FileOf(VisitorGroup)));
 
@@ -159,7 +162,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_文件尾部写了一半的记录被截掉_前面的照常用_之后还能继续追加()
     {
         var first = Open();
-        first.EnsureGroup(VisitorGroup, null);
+        first.EnsureGroup(VisitorGroup, Far);
         first.AddPerson(VisitorGroup, "vp-a", Axis(0));
         var goodLength = new FileInfo(FileOf(VisitorGroup)).Length;
         first.AddPerson(VisitorGroup, "vp-b", Axis(1));
@@ -181,7 +184,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_记录内容被改坏_校验不过的那条及之后都不用()
     {
         var first = Open();
-        first.EnsureGroup(VisitorGroup, null);
+        first.EnsureGroup(VisitorGroup, Far);
         first.AddPerson(VisitorGroup, "vp-a", Axis(0));
         var goodLength = new FileInfo(FileOf(VisitorGroup)).Length;
         first.AddPerson(VisitorGroup, "vp-b", Axis(1));
@@ -205,7 +208,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_编号只允许字母数字下划线短横线_挡住路径穿越(string badId)
     {
         var library = Open();
-        library.EnsureGroup(VisitorGroup, null);
+        library.EnsureGroup(VisitorGroup, Far);
 
         Assert.Throws<ArgumentException>(() => library.EnsureGroup(badId, null));
         Assert.Throws<ArgumentException>(() => library.DeleteGroup(badId));
@@ -217,7 +220,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_特征维度不对或含非数值_拒绝()
     {
         var library = Open();
-        library.EnsureGroup(VisitorGroup, null);
+        library.EnsureGroup(VisitorGroup, Far);
 
         Assert.Throws<ArgumentException>(() => library.AddPerson(VisitorGroup, "vp-a", new float[Dimension + 1]));
         Assert.Throws<ArgumentException>(() => library.AddPerson(VisitorGroup, "vp-a", [float.NaN, 0f, 0f, 0f]));
@@ -229,7 +232,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public void 库_删库后内存与文件都没有()
     {
         var library = Open();
-        library.EnsureGroup(VisitorGroup, null);
+        library.EnsureGroup(VisitorGroup, Far);
         library.AddPerson(VisitorGroup, "vp-a", Axis(0));
 
         Assert.True(library.DeleteGroup(VisitorGroup));
@@ -237,6 +240,118 @@ public sealed class LocalFaceLibraryTests : IDisposable
 
         Assert.False(library.GroupExists(VisitorGroup));
         Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    // ------------------------------------------------------------------ 名单库 / 员工库：核对、替换、删除
+
+    [Fact]
+    public void 名单库_没核对过不能比对_核对后可以_重启后要重新核对()
+    {
+        var library = Open();
+        library.EnsureGroup("unwelcome", null);
+        library.ReplacePerson("unwelcome", "uw_1", "t1", [Axis(0)]);
+
+        // 关键：停机期间可能有名单被撤回，磁盘上的旧特征在主后台核对之前不能生效。
+        Assert.Equal(LibraryGroupState.NotSynced, library.GetState("unwelcome"));
+        Assert.False(library.TryFindBest("unwelcome", Axis(0), out _));
+        // 但主后台要能列出里面有谁，才能核对。
+        Assert.Equal("uw_1", Assert.Single(library.ListPersons("unwelcome")!).PersonId);
+
+        library.MarkSynced("unwelcome");
+        Assert.Equal(LibraryGroupState.Ready, library.GetState("unwelcome"));
+        Assert.True(library.TryFindBest("unwelcome", Axis(0), out var best));
+        Assert.Equal("uw_1", best!.Value.PersonId);
+
+        var reopened = Open();
+        Assert.Equal(LibraryGroupState.NotSynced, reopened.GetState("unwelcome"));
+        Assert.False(reopened.TryFindBest("unwelcome", Axis(0), out _));
+        Assert.Equal(LibraryGroupState.Missing, reopened.GetState("staff"));
+    }
+
+    [Fact]
+    public void 名单库_访客库不需要核对_建好就能用()
+    {
+        var library = Open();
+        library.EnsureGroup(VisitorGroup, Now.UtcDateTime.AddHours(15));
+
+        Assert.Equal(LibraryGroupState.Ready, library.GetState(VisitorGroup));
+        Assert.Equal(LibraryGroupState.Ready, Open().GetState(VisitorGroup));
+    }
+
+    [Fact]
+    public void 名单库_整体替换一个人的照片_多张取最像的_带同步标签_重启后还在()
+    {
+        var library = Open();
+        library.MarkSynced("unwelcome");
+
+        Assert.Equal(LibraryAddResult.Added, library.ReplacePerson("unwelcome", "uw_1", "tag-a", [Axis(0), Axis(1), Axis(2)]));
+        Assert.Equal(LibraryAddResult.Added, library.ReplacePerson("unwelcome", "uw_2", "tag-b", [Axis(3)]));
+        Assert.Equal(
+            [new LibraryPersonInfo("uw_1", "tag-a", 3), new LibraryPersonInfo("uw_2", "tag-b", 1)],
+            library.ListPersons("unwelcome"));
+        // 三张照片里任何一张像都算这个人。
+        Assert.True(library.TryFindBest("unwelcome", Axis(2), out var best));
+        Assert.Equal(("uw_1", 1f), (best!.Value.PersonId, best.Value.Similarity));
+
+        // 再次同步同一个人：旧的三张全部换掉，不是追加。
+        library.ReplacePerson("unwelcome", "uw_1", "tag-c", [Axis(1)]);
+        Assert.True(library.TryFindBest("unwelcome", Axis(0), out var afterReplace));
+        Assert.Equal(0f, afterReplace!.Value.Similarity);
+
+        var reopened = Open();
+        Assert.Equal(
+            [new LibraryPersonInfo("uw_1", "tag-c", 1), new LibraryPersonInfo("uw_2", "tag-b", 1)],
+            reopened.ListPersons("unwelcome"));
+        Assert.Null(reopened.ListPersons("staff"));
+    }
+
+    [Fact]
+    public void 名单库_删掉一个人_内存与磁盘都没有_其他人不受影响()
+    {
+        var library = Open();
+        library.MarkSynced("unwelcome");
+        library.ReplacePerson("unwelcome", "uw_1", "a", [Axis(0), Axis(1)]);
+        library.ReplacePerson("unwelcome", "uw_2", "b", [Axis(2)]);
+
+        Assert.True(library.RemovePerson("unwelcome", "uw_1"));
+        Assert.False(library.RemovePerson("unwelcome", "uw_1"));
+        Assert.False(library.RemovePerson("staff", "st_1"));
+
+        Assert.True(library.TryFindBest("unwelcome", Axis(0), out var best));
+        Assert.Equal(("uw_2", 0f), (best!.Value.PersonId, best.Value.Similarity));
+        // 名单被撤回后特征必须真的从磁盘上消失，重启也不会回来。
+        Assert.Equal("uw_2", Assert.Single(Open().ListPersons("unwelcome")!).PersonId);
+    }
+
+    [Theory]
+    [InlineData("有中文")]
+    [InlineData("a b")]
+    [InlineData("0123456789012345678901234567890123456789012345678901234567890123x")]
+    public void 名单库_标签与特征数量不合法_拒绝且不改库(string badTag)
+    {
+        var library = Open();
+        library.MarkSynced("unwelcome");
+        library.ReplacePerson("unwelcome", "uw_1", "a", [Axis(0)]);
+
+        Assert.Throws<ArgumentException>(() => library.ReplacePerson("unwelcome", "uw_1", badTag, [Axis(1)]));
+        Assert.Throws<ArgumentException>(() => library.ReplacePerson("unwelcome", "uw_1", "b", []));
+        Assert.Throws<ArgumentException>(() => library.ReplacePerson("unwelcome", "uw_1", "b", [new float[Dimension + 1]]));
+        Assert.Equal(LibraryAddResult.GroupNotFound, library.ReplacePerson("staff", "st_1", "b", [Axis(1)]));
+        Assert.Equal([new LibraryPersonInfo("uw_1", "a", 1)], library.ListPersons("unwelcome"));
+    }
+
+    [Fact]
+    public async Task 比对_名单库还没核对过_明确报未核对_不当成没命中()
+    {
+        var (service, library, extractor) = CreateService();
+        library.EnsureGroup("unwelcome", null);
+        library.ReplacePerson("unwelcome", "uw_1", "a", [Axis(0)]);
+
+        var error = await Assert.ThrowsAsync<FaceMatchApiException>(
+            () => service.SearchAsync(new FaceSearchRequest(["unwelcome"], Image(0), null), CancellationToken.None));
+
+        Assert.Equal((FaceMatchErrorKind.RequestFatal, "Local.GroupNotSynced"), (error.Kind, error.Code));
+        Assert.Equal(0, extractor.Calls);
     }
 
     // ------------------------------------------------------------------ 本地比对实现
@@ -270,7 +385,7 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public async Task 比对_每个库返回最像的一个_分数是相似度乘一百()
     {
         var (service, library, _) = CreateService();
-        library.EnsureGroup("unwelcome", null);
+        library.MarkSynced("unwelcome");
         library.AddPerson("unwelcome", "entry-1", [0.6f, 0.8f, 0f, 0f]);
         await service.CreateGroupAsync(VisitorGroup, Now.UtcDateTime.AddHours(15), CancellationToken.None);
         await service.CreatePersonAsync(VisitorGroup, "vp-a", Image(0), CancellationToken.None);
@@ -286,9 +401,9 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public async Task 比对_低于最低分的候选不返回_完全不像按零分()
     {
         var (service, library, _) = CreateService();
-        library.EnsureGroup("unwelcome", null);
+        library.MarkSynced("unwelcome");
         library.AddPerson("unwelcome", "entry-1", [0.6f, 0.8f, 0f, 0f]);
-        library.EnsureGroup("staff", null);
+        library.MarkSynced("staff");
         library.AddPerson("staff", "staff-1", [-1f, 0f, 0f, 0f]);
 
         var filtered = await service.SearchAsync(new FaceSearchRequest(["unwelcome", "staff"], Image(0), 60.5), CancellationToken.None);
@@ -349,8 +464,8 @@ public sealed class LocalFaceLibraryTests : IDisposable
     public async Task 比对_只允许写当日访客库(string groupId)
     {
         var (service, library, _) = CreateService();
-        library.EnsureGroup("staff", null);
-        library.EnsureGroup("unwelcome", null);
+        library.MarkSynced("staff");
+        library.MarkSynced("unwelcome");
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateGroupAsync(groupId, Now.UtcDateTime.AddHours(15), CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreatePersonAsync(groupId, "vp-a", Image(0), CancellationToken.None));

@@ -399,4 +399,38 @@ public sealed class FaceMatchSettingsTests
         Assert.False(settings.MatcherEnabled);
         Assert.Contains(expectedLabel, settings.DisabledReason, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void 内部管理密钥_默认没配_配了合格的才保留()
+    {
+        Assert.Equal(string.Empty, Create(data => Valid(data)).LocalAdminKey);
+
+        var key = new string('k', 32);
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Local:AdminKey"] = " " + key + " ";
+        });
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.Equal(key, settings.LocalAdminKey);
+    }
+
+    [Theory]
+    [InlineData("short-key")]
+    [InlineData("0123456789abcdef 0123456789abcdef")]
+    public void 内部管理密钥_太短或含空白_整体关闭且不保留密钥(string key)
+    {
+        // 能往名单库里加人的人，就能让店员收到针对任意顾客的提醒：弱密钥不接受。
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Local:AdminKey"] = key;
+        });
+
+        Assert.False(settings.MatcherEnabled);
+        Assert.Equal(string.Empty, settings.LocalAdminKey);
+        Assert.Contains("FaceMatch:Local:AdminKey", settings.DisabledReason, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, settings.DisabledReason, StringComparison.Ordinal);
+    }
 }

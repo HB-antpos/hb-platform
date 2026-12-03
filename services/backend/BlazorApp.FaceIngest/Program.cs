@@ -178,6 +178,8 @@ else if (matchStartup.UsesLocalEngine)
 }
 
 app.MapFaceIngestEndpoints();
+// 内部管理接口（主后台维护本机名单库 / 员工库用）：没配 FaceMatch:Local:AdminKey 时一律 404。
+app.MapFaceLibraryAdminEndpoints();
 
 app.Run();
 

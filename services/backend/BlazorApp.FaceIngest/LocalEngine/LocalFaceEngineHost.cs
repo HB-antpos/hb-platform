@@ -51,6 +51,7 @@ internal sealed class LocalFaceEngineHost : IDisposable
             Library.Load();
             var service = new LocalFaceMatchService(_engine, Library);
             EngineSet = new LocalFaceEngineSet(service, service);
+            Extractor = _engine;
             Status = "ready";
         }
         catch (Exception ex)
@@ -59,6 +60,7 @@ internal sealed class LocalFaceEngineHost : IDisposable
             _engine = null;
             Library = null;
             EngineSet = null;
+            Extractor = null;
             Status = "load-failed";
             // 加载阶段还没有任何图片或特征参与，异常消息只会是模型 / 目录方面的原因，可以完整记下来方便排查。
             logger.LogError("Local face engine is UNAVAILABLE: failed to load ({ExceptionType}: {Reason})", ex.GetType().Name, ex.Message);
@@ -66,9 +68,11 @@ internal sealed class LocalFaceEngineHost : IDisposable
     }
 
     /// <summary>测试用：直接给定一组实现（或 null 表示不可用），不读配置、不加载模型。</summary>
-    internal LocalFaceEngineHost(LocalFaceEngineSet? engineSet)
+    internal LocalFaceEngineHost(LocalFaceEngineSet? engineSet, LocalFaceLibrary? library = null, IFaceEmbeddingExtractor? extractor = null)
     {
         EngineSet = engineSet;
+        Library = library;
+        Extractor = extractor;
         Status = engineSet is null ? "not-configured" : "ready";
     }
 
@@ -77,6 +81,9 @@ internal sealed class LocalFaceEngineHost : IDisposable
 
     /// <summary>特征库；不可用为 null。</summary>
     public LocalFaceLibrary? Library { get; }
+
+    /// <summary>提特征的能力（内部管理接口给名单 / 员工照片算特征用）；不可用为 null。</summary>
+    public IFaceEmbeddingExtractor? Extractor { get; }
 
     /// <summary>状态标记（只用于日志）：ready / not-configured / matching-disabled / model-files-missing / load-failed。</summary>
     public string Status { get; }
