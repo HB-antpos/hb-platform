@@ -267,6 +267,12 @@ internal sealed class StoreModePolicy
     /// <summary>名单命中图要存私有 COS：没开 COS 返回 false 并记 Warning（功能前提，不是合规记录）。</summary>
     private bool HitImageStoreAvailable(FaceStoreProfileRow profile)
     {
+        if (_matchSettings.ShadowEnabled)
+        {
+            // 影子模式不存命中图（只记「会命中」），所以不要求 COS。
+            return true;
+        }
+
         if (!_hitImageStore.Available)
         {
             Warn(profile.StoreCode, "unwelcome-no-cos", "UnwelcomeListEnabled is on but private COS is not enabled, so hit images cannot be stored; the list is not used.");

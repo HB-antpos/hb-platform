@@ -103,7 +103,8 @@ builder.Services.AddHttpClient(TencentFaceClient.HttpClientName, client => clien
 builder.Services.AddSingleton<IFaceMatcher>(services =>
 {
     var matchSettings = services.GetRequiredService<FaceMatchSettings>();
-    return matchSettings.MatcherEnabled
+    // TencentAvailable 通常等于 MatcherEnabled；只有影子模式允许不配腾讯云，那时注册占位实现，不可能发出腾讯云请求。
+    return matchSettings.TencentAvailable
         ? new TencentFaceClient(services.GetRequiredService<IHttpClientFactory>(), matchSettings, services.GetRequiredService<TimeProvider>())
         : new DisabledFaceMatchService();
 });
@@ -123,6 +124,7 @@ builder.Services.AddSingleton<StoreModePolicy>();
 // 本地引擎（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：只有配了 FaceMatch:Local:ModelDirectory 才加载模型；
 // 没配或加载失败时不可用，选了本地引擎的门店不做比对并计失败，绝不改用腾讯云。
 builder.Services.AddSingleton<LocalFaceEngineHost>();
+builder.Services.AddSingleton<ShadowResultLog>();
 builder.Services.AddHostedService<LocalFaceLibraryCleanupService>();
 builder.Services.AddSingleton<FaceMatchPipeline>();
 builder.Services.AddHostedService<FaceStoreProfileRefreshService>();
@@ -175,6 +177,14 @@ else if (matchStartup.UsesLocalEngine)
     app.Logger.LogError(
         "Local face engine is selected by configuration but is NOT available status={Status}; stores on the local engine are not matched (they never fall back to Tencent Cloud)",
         localEngineHost.Status);
+}
+
+if (matchStartup.ShadowEnabled)
+{
+    // 影子模式必须在启动日志里一眼看得见：这台机器不写生产库、不存图。
+    app.Logger.LogWarning(
+        "Face ingest is running in SHADOW MODE: captures are matched with the local engine only; nothing is written to the production database or image storage matcherEnabled={MatcherEnabled}",
+        matchStartup.MatcherEnabled);
 }
 
 app.MapFaceIngestEndpoints();

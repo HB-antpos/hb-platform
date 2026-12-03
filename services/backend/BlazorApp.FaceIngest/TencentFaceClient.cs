@@ -42,7 +42,7 @@ internal sealed partial class TencentFaceClient : IFaceMatcher, IVisitorRegistry
 
     public TencentFaceClient(IHttpClientFactory httpClientFactory, FaceMatchSettings settings, TimeProvider timeProvider)
     {
-        if (!settings.MatcherEnabled)
+        if (!settings.TencentAvailable)
         {
             throw new InvalidOperationException("TencentFaceClient requires a valid FaceMatch configuration.");
         }

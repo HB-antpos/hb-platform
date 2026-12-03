@@ -1492,6 +1492,13 @@ Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`�
   - **「已核对」只记在内存里**：本服务每次启动后，名单库 / 员工库在主后台重新核对并标记之前不能用来比对（日志 `code=Local.GroupNotSynced`，计入失败）。原因是停机期间可能有名单被撤回、员工撤回同意，磁盘上的旧特征不能没核对就继续生效。主后台的同步任务上线后，这个空档通常只有一两分钟。
   - 照片里一张可用的人脸都没有时返回 422，不会存一个「没有脸」的人，库里原来的这个人（如果有）保持不动；部分照片不可用时其余照片照常入库，返回里指出是第几张。
   - 日志只有库名、张数与结论（`Local face library person stored / removed / group is now synced`），不含人员编号、图片与密钥。
+- **影子模式**（悉尼试点用，方案阶段 2）：这台机器收到的是生产抓拍的镜像副本，只用本地引擎判定、把结果记到本机文件，**不写生产库、不存图、不存原始报文、不建复核任务、不更新摄像机最近在线时间**，处理完本地报文即删。所有门店强制用本地引擎（门店档案或配置里选了腾讯云也一样），不需要腾讯云凭据（不配时不会创建腾讯云客户端）。
+  - 配置：`FaceMatch:Shadow:Enabled=true`、`FaceMatch:Shadow:ResultDirectory`（结果目录，绝对路径）、`FaceMatch:Shadow:RetentionDays`（默认 30）；同时要配好本地引擎（`FaceMatch:Local:ModelDirectory` 与 `LibraryDirectory`）。
+  - **只要 `Shadow:Enabled` 不是空也不是 `false`，就按影子模式对待**：即使其余配置写错（比对被整体关闭、启动日志有 Error），也只会把抓拍丢掉，绝不会退回正常入库把同一批抓拍在生产库里写第二遍。启动日志有一行 Warning `Face ingest is running in SHADOW MODE`。
+  - 门店档案、摄像机表、名单条目仍从生产库**只读**（决定每家店做哪些比对、名单命中是否有效）。建议影子机器用一个只有这三张表 SELECT 权限的数据库账号，从权限上保证不会写库。名单库 / 员工库要靠主后台的同步任务（`FaceMatch__Local__BaseUrl` 指向影子机器）。
+  - 名单命中只记「会命中」（日志 `list hit in shadow mode` 与结果里的 `unwelcomeHits`），不存命中图、不建任务——店员不会因为影子机器收到提醒。
+  - 结果文件：每天（UTC）一个 `shadow-yyyyMMdd.jsonl`，一行一条抓拍，字段有接收时间、摄像机、门店、报文哈希、判定（`NewVisitor` / `RepeatVisitor` / `Staff` / `LowQuality` / `NoMatch`，比对失败时为空）、员工 / 访客分数（本地刻度，余弦 × 100）、各项计数、名单「会命中」数、耗时。不含图片、特征与人员编号。
+  - 和线上对比：按「摄像机编号 + 报文哈希」对应生产库 `FaceCaptureEvent` 的 `CameraId`、`BodySha256`，再按 `CaptureId` 取 `FaceMatchEvaluation` 的判定与分数（镜像转发的是同一份请求体，哈希相同；接收编号两边不同）。
 - 启动日志：可用时有一行 `Local face engine ready`；配置里有门店选了本地引擎而它不可用时有一行 Error（`Local face engine is selected by configuration but is NOT available status=...`），`status` 取值 `not-configured` / `model-files-missing` / `load-failed`。模型文件缺失或加载失败只是本地引擎不可用，**不会让容器起不来**，也不影响用腾讯云的门店。
 - 特征库文件：每个人员库一个 `<库编号>.faces`。当日访客库到门店本地次日 02:00 自动删除（后台每分钟清一次；即使没清，到期后也查不到）。换了模型文件后旧库自动作废删除。
 - **主后台那一侧的同步任务还没上线**（下一步）。在那之前名单库 / 员工库不会有人去同步和标记「已核对」，开了名单或员工排除的门店切到本地引擎后，每条抓拍都会计入失败并告警（`code=Local.GroupNotFound` 或 `Local.GroupNotSynced`），不会被当成「没命中」悄悄放过——所以目前本地引擎只适合只开了去重的门店。
