@@ -59,6 +59,7 @@ test("挂载时先读一次初值（subscribeStatus 不会立即回调），之�
     state: "connecting",
     batteryLevel: null,
     attention: false,
+    transport: "ble",
   });
 
   await act(async () => {
@@ -68,6 +69,7 @@ test("挂载时先读一次初值（subscribeStatus 不会立即回调），之�
     state: "ready",
     batteryLevel: 90,
     attention: false,
+    transport: "ble",
   });
 });
 
@@ -145,6 +147,8 @@ test("保存了经典蓝牙串口枪时顶栏以它为准，重连也走它；�
 
   await render(<BleScannerStatusBridge />);
   expect(usePosShellStore.getState().bleScanner?.state).toBe("reconnecting");
+  // 顶栏显示串口枪时连接方式是经典蓝牙，图标随之换成经典蓝牙。
+  expect(usePosShellStore.getState().bleScanner?.transport).toBe("spp");
   usePosShellStore.getState().bleScannerReconnect?.();
   expect(spp.reconnect).toHaveBeenCalledTimes(1);
   expect(ble.reconnect).not.toHaveBeenCalled();
@@ -154,4 +158,6 @@ test("保存了经典蓝牙串口枪时顶栏以它为准，重连也走它；�
     sppListener?.();
   });
   expect(usePosShellStore.getState().bleScanner?.state).toBe("not-paired");
+  // 忘记串口枪后回到 BLE 枪，连接方式也跟着回到低功耗蓝牙。
+  expect(usePosShellStore.getState().bleScanner?.transport).toBe("ble");
 });

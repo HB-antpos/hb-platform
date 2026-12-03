@@ -361,6 +361,11 @@ export type PosCatalogRuntimeService = Readonly<{
 export type PosReceiptSettingsService = Readonly<{
   get(): Promise<ReceiptPrinterSettings>;
   save(input: ReceiptPrinterSettings): Promise<ReceiptPrinterSettings>;
+  /**
+   * 订阅「用户保存了小票打印设置」（设置页保存、清除已保存打印机），回调拿到落盘后的设置。
+   * 顶栏用它跟随打印机的连接方式；可选，旧测试桩不必补。
+   */
+  subscribe?(listener: (settings: ReceiptPrinterSettings) => void): () => void;
 }>;
 
 export type PosAuthorizedFulfilmentActionResult =
@@ -1120,6 +1125,7 @@ export function createProductionPosRuntimeServices(
     storeCode: input.auditMetadata.storeCode,
     readDevicePresentation: input.settings?.readDevicePresentation,
   });
+  const receiptSettingsListeners = new Set<(settings: ReceiptPrinterSettings) => void>();
   const receiptSettings: PosReceiptSettingsService = {
     get: () => baseReceiptSettings.get(),
     save: async (settings) => {
@@ -1129,7 +1135,21 @@ export function createProductionPosRuntimeServices(
       const resolved = await baseReceiptSettings.get();
       dailyCloseReceiptSettings = resolved;
       void recoverVoucherBalancePrints();
+      // 通知订阅者（顶栏打印机连接方式）；订阅者出错不能让保存失败。
+      for (const listener of receiptSettingsListeners) {
+        try {
+          listener(resolved);
+        } catch {
+          // 忽略：顶栏显示不是保存成败的一部分。
+        }
+      }
       return resolved;
+    },
+    subscribe: (listener) => {
+      receiptSettingsListeners.add(listener);
+      return () => {
+        receiptSettingsListeners.delete(listener);
+      };
     },
   };
   // 总部下发小票资料同步：纯 TS 控制器，本机存储/网络/时钟都从这里注入。

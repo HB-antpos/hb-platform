@@ -67,3 +67,63 @@ test("运行时尚未就绪或旧桩没有 printerStatus 时保持未连接、�
   await render(<PrinterStatusBridge />);
   expect(usePosShellStore.getState().printer).toBe("disconnected");
 });
+
+/** 假小票设置：get 返回当前已保存的设备 ID，emit 模拟设置页保存后的推送。 */
+function fakeReceiptSettings(peripheralId: string | null) {
+  let current = peripheralId;
+  const listeners = new Set<(settings: { peripheralId: string | null }) => void>();
+  return {
+    get: jest.fn(async () => ({ peripheralId: current })),
+    subscribe: jest.fn((listener: (settings: { peripheralId: string | null }) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }),
+    emit(next: string | null) {
+      current = next;
+      for (const listener of listeners) listener({ peripheralId: next });
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+test("启动时读出已保存打印机的连接方式，设置页保存后跟着换", async () => {
+  // jest-expo 默认按 iOS 运行：本机只有低功耗蓝牙，usb: / spp: 前缀也按低功耗蓝牙算。
+  const settings = fakeReceiptSettings("spp:00:11:22:33:44:55");
+  mockRuntime = { services: { printerStatus: fakeObserver(), receiptSettings: settings } };
+
+  const view = await render(<PrinterStatusBridge />);
+  expect(settings.get).toHaveBeenCalled();
+  expect(usePosShellStore.getState().printerConnection).toBe("ble");
+
+  // 清除已保存打印机：顶栏只剩打印机图标。
+  await act(async () => settings.emit(null));
+  expect(usePosShellStore.getState().printerConnection).toBeNull();
+
+  await view.unmount();
+  expect(settings.listenerCount()).toBe(0);
+  expect(usePosShellStore.getState().printerConnection).toBeNull();
+});
+
+test("打印机状态变化时补读设置", async () => {
+  const observer = fakeObserver();
+  const settings = fakeReceiptSettings(null);
+  mockRuntime = { services: { printerStatus: observer, receiptSettings: settings } };
+
+  await render(<PrinterStatusBridge />);
+  expect(usePosShellStore.getState().printerConnection).toBeNull();
+
+  // 没经过 subscribe 的写入（例如换店时重置）：下次打印机状态变化时补读出来。
+  settings.emit("printer-uuid");
+  settings.get.mockClear();
+  await act(async () => observer.push("ready"));
+  expect(settings.get).toHaveBeenCalledTimes(1);
+  expect(usePosShellStore.getState().printerConnection).toBe("ble");
+});
+
+test("旧桩没有 receiptSettings 时连接方式为空、不报错", async () => {
+  mockRuntime = { services: { printerStatus: fakeObserver() } };
+  await render(<PrinterStatusBridge />);
+  expect(usePosShellStore.getState().printerConnection).toBeNull();
+});

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { BleScannerIndicatorSnapshot } from "./ble-scanner-indicator";
+import type { PeripheralConnection } from "./peripheral-connection";
 import type { RestartReminderSnapshot } from "./restart-reminder";
 
 import type { DisplayStatus, PrinterStatus } from "@/core/contracts";
@@ -37,6 +38,8 @@ type PosShellState = {
   deviceGate: DeviceGateStatus;
   pendingSync: PendingSyncStatus;
   printer: PrinterStatus;
+  /** 已保存打印机的连接方式（USB / 低功耗蓝牙 / 经典蓝牙）；null = 没保存打印机，顶栏只显示打印机图标。 */
+  printerConnection: PeripheralConnection | null;
   scanner: ScannerCaptureStatus;
   /** BLE 扫码枪连接状态；null = 本机没有 BLE 服务，顶栏不显示该图标。 */
   bleScanner: BleScannerIndicatorSnapshot | null;
@@ -67,6 +70,7 @@ type PosShellState = {
   setDeviceGate(status: DeviceGateStatus): void;
   setPendingSync(status: PendingSyncStatus): void;
   setPrinter(status: PrinterStatus): void;
+  setPrinterConnection(connection: PeripheralConnection | null): void;
   setScanner(status: ScannerCaptureStatus): void;
   setBleScanner(status: BleScannerIndicatorSnapshot | null): void;
   setBleScannerReconnect(reconnect: (() => void) | null): void;
@@ -95,6 +99,7 @@ const initialStatus = {
   deviceGate: "unregistered",
   pendingSync: { kind: "checking" },
   printer: "disconnected",
+  printerConnection: null,
   scanner: "inactive",
   bleScanner: null,
   bleScannerReconnect: null,
@@ -123,6 +128,7 @@ export const usePosShellStore = create<PosShellState>((set) => ({
     set({ pendingSync: Object.freeze({ ...pendingSync }) });
   },
   setPrinter: (printer) => set({ printer }),
+  setPrinterConnection: (printerConnection) => set({ printerConnection }),
   setScanner: (scanner) => set({ scanner }),
   setBleScanner: (bleScanner) => set({ bleScanner }),
   setBleScannerReconnect: (bleScannerReconnect) => set({ bleScannerReconnect }),

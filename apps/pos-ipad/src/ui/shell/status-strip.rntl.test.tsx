@@ -27,12 +27,12 @@ import { PosThemeControllerContext } from "@/ui/theme-controller";
 jest.mock("@/ui/feedback/pos-sound-context", () => ({ usePosSound: jest.fn() }));
 
 jest.mock("@expo/vector-icons", () => ({
-  MaterialCommunityIcons: ({ name }: { name: string }) => {
+  MaterialCommunityIcons: ({ name, testID }: { name: string; testID?: string }) => {
     const { Text } = jest.requireActual<typeof import("react-native")>(
       "react-native",
     );
 
-    return <Text>{name}</Text>;
+    return <Text testID={testID}>{name}</Text>;
   },
 }));
 
@@ -74,6 +74,15 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.appUpdate.downloadingPercent": "Updating {{percent}}%",
       "status.appUpdate.ready": "Update ready",
       "status.appUpdate.failed": "Retry update",
+      "status.withConnection": "{{label}} ({{connection}})",
+      "status.connection.usb": "USB",
+      "status.connection.ble": "Bluetooth LE",
+      "status.connection.spp": "Classic Bluetooth",
+      "status.connection.hid": "Keyboard mode",
+      "status.connection.camera": "Camera",
+      "status.scanner.capturing": "Ready",
+      "status.scanner.camera": "Camera",
+      "status.peripheral.ready": "Ready",
     },
     zh: {
       "status.languageSwitchHint": "将所有界面文字显示为英文。",
@@ -106,6 +115,15 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.appUpdate.downloadingPercent": "下载更新 {{percent}}%",
       "status.appUpdate.ready": "新版已就绪",
       "status.appUpdate.failed": "更新失败 · 重试",
+      "status.withConnection": "{{label}}（{{connection}}）",
+      "status.connection.usb": "USB",
+      "status.connection.ble": "低功耗蓝牙",
+      "status.connection.spp": "经典蓝牙",
+      "status.connection.hid": "键盘模式",
+      "status.connection.camera": "相机",
+      "status.scanner.capturing": "就绪",
+      "status.scanner.camera": "相机",
+      "status.peripheral.ready": "就绪",
     },
   };
 
@@ -485,39 +503,91 @@ test("顶栏可显示品牌名与版本号，未传时两者都不占位", async
   expect(versionStyle.textAlign).toBe("right");
 });
 
-test("BLE 扫码枪图标：没有 BLE 服务时不显示，随连接状态切换颜色、图标与电量", async () => {
+test("BLE 扫码枪图标：没有 BLE 服务时不显示，图标按连接方式固定，随连接状态切换颜色与电量", async () => {
   const screen = await render(<PosStatusStrip language="zh" />);
-  expect(screen.queryByLabelText(/^蓝牙枪:/u)).toBeNull();
+  expect(screen.queryByLabelText(/^蓝牙枪/u)).toBeNull();
 
   await act(async () => {
     usePosShellStore
       .getState()
-      .setBleScanner({ state: "ready", batteryLevel: 85, attention: false });
+      .setBleScanner({ state: "ready", batteryLevel: 85, attention: false, transport: "ble" });
   });
-  expect(screen.getByLabelText("蓝牙枪: 已连接 85%")).toBeTruthy();
-  expect(screen.getByText("bluetooth-connect")).toBeTruthy();
+  expect(screen.getByLabelText("蓝牙枪（低功耗蓝牙）: 已连接 85%")).toBeTruthy();
+  // 图标只表示连接方式（低功耗蓝牙），不再用 bluetooth-connect 之类的状态图标。
+  expect(screen.getByTestId("status-strip-via-bluetooth")).toBeTruthy();
+  expect(screen.queryByText("bluetooth-connect")).toBeNull();
 
   await act(async () => {
     usePosShellStore
       .getState()
-      .setBleScanner({ state: "bluetooth-off", batteryLevel: null, attention: false });
+      .setBleScanner({ state: "bluetooth-off", batteryLevel: null, attention: false, transport: "ble" });
   });
-  expect(screen.getByLabelText("蓝牙枪: 蓝牙已关")).toBeTruthy();
-  expect(screen.getByText("bluetooth-off")).toBeTruthy();
+  expect(screen.getByLabelText("蓝牙枪（低功耗蓝牙）: 蓝牙已关")).toBeTruthy();
+  // 蓝牙关了图标也不换，靠红点和文字提醒。
+  expect(screen.getByTestId("status-strip-via-bluetooth")).toBeTruthy();
+  expect(screen.queryByText("bluetooth-off")).toBeNull();
 
   // 本机不支持蓝牙：整个图标消失，而不是显示一个永远灰着的状态。
   await act(async () => {
     usePosShellStore
       .getState()
-      .setBleScanner({ state: "unsupported", batteryLevel: null, attention: false });
+      .setBleScanner({ state: "unsupported", batteryLevel: null, attention: false, transport: "ble" });
   });
-  expect(screen.queryByLabelText(/^蓝牙枪:/u)).toBeNull();
+  expect(screen.queryByLabelText(/^蓝牙枪/u)).toBeNull();
+});
+
+test("蓝牙枪是经典蓝牙串口枪时显示经典蓝牙图标", async () => {
+  usePosShellStore
+    .getState()
+    .setBleScanner({ state: "ready", batteryLevel: null, attention: false, transport: "spp" });
+  const screen = await render(<PosStatusStrip language="zh" />);
+
+  expect(screen.getByLabelText("蓝牙枪（经典蓝牙）: 已连接")).toBeTruthy();
+  expect(screen.getByTestId("status-strip-via-bluetooth-transfer")).toBeTruthy();
+  expect(screen.queryByTestId("status-strip-via-bluetooth")).toBeNull();
+});
+
+test("打印机胶囊按已保存打印机的连接方式显示图标；没保存打印机只显示打印机图标", async () => {
+  const screen = await render(<PosStatusStrip language="zh" />);
+  expect(screen.getByLabelText("打印机: 未连接")).toBeTruthy();
+  for (const via of ["usb", "bluetooth", "bluetooth-transfer"]) {
+    expect(screen.queryByTestId(`status-strip-via-${via}`)).toBeNull();
+  }
+
+  const cases = [
+    ["usb", "USB", "usb"],
+    ["ble", "低功耗蓝牙", "bluetooth"],
+    ["spp", "经典蓝牙", "bluetooth-transfer"],
+  ] as const;
+  for (const [connection, name, icon] of cases) {
+    await act(async () => {
+      usePosShellStore.getState().setPrinter("ready");
+      usePosShellStore.getState().setPrinterConnection(connection);
+    });
+    expect(screen.getByLabelText(`打印机（${name}）: 就绪`)).toBeTruthy();
+    expect(screen.getByTestId(`status-strip-via-${icon}`)).toBeTruthy();
+  }
+});
+
+test("扫码胶囊：键盘模式显示键盘图标与「就绪」，开相机时换成相机图标", async () => {
+  usePosShellStore.getState().setScanner("capturing");
+  const screen = await render(<PosStatusStrip language="zh" />);
+
+  expect(screen.getByLabelText("扫码（键盘模式）: 就绪")).toBeTruthy();
+  expect(screen.getByTestId("status-strip-via-keyboard-outline")).toBeTruthy();
+
+  await act(async () => {
+    usePosShellStore.getState().setScanner("camera");
+  });
+  expect(screen.getByLabelText("扫码（相机）: 相机")).toBeTruthy();
+  expect(screen.getByTestId("status-strip-via-camera-outline")).toBeTruthy();
+  expect(screen.queryByTestId("status-strip-via-keyboard-outline")).toBeNull();
 });
 
 test("蓝牙枪休眠时顶栏胶囊可点，点一下即重连；已连接时只读", async () => {
   const reconnect = jest.fn();
   const shell = usePosShellStore.getState();
-  shell.setBleScanner({ state: "sleeping", batteryLevel: null, attention: false });
+  shell.setBleScanner({ state: "sleeping", batteryLevel: null, attention: false, transport: "ble" });
   shell.setBleScannerReconnect(reconnect);
 
   const screen = await render(<PosStatusStrip language="zh" />);
@@ -531,7 +601,7 @@ test("蓝牙枪休眠时顶栏胶囊可点，点一下即重连；已连接时�
   await act(async () => {
     usePosShellStore
       .getState()
-      .setBleScanner({ state: "ready", batteryLevel: 80, attention: false });
+      .setBleScanner({ state: "ready", batteryLevel: 80, attention: false, transport: "ble" });
   });
   expect(screen.queryByTestId("status-strip-ble-reconnect")).toBeNull();
   expect(screen.getByText("已连接 80%")).toBeTruthy();
@@ -622,7 +692,7 @@ test("更新胶囊：APK 与 OTA 同时有状态时只显示 APK，点按走 APK
 test("没有注册重连入口时，休眠状态也只显示、不可点", async () => {
   usePosShellStore
     .getState()
-    .setBleScanner({ state: "sleeping", batteryLevel: null, attention: false });
+    .setBleScanner({ state: "sleeping", batteryLevel: null, attention: false, transport: "ble" });
 
   const screen = await render(<PosStatusStrip language="zh" />);
   expect(screen.queryByTestId("status-strip-ble-reconnect")).toBeNull();
@@ -633,7 +703,7 @@ test("未配对时只有页面登记了配对入口（设备注册页）才可�
   const openPairing = jest.fn();
   usePosShellStore
     .getState()
-    .setBleScanner({ state: "not-paired", batteryLevel: null, attention: false });
+    .setBleScanner({ state: "not-paired", batteryLevel: null, attention: false, transport: "ble" });
 
   const screen = await render(<PosStatusStrip language="zh" />);
   // 没有登记入口（登录页、收银页等）：保持原样只读。
@@ -653,7 +723,7 @@ test("未配对时只有页面登记了配对入口（设备注册页）才可�
   await act(async () => {
     usePosShellStore
       .getState()
-      .setBleScanner({ state: "ready", batteryLevel: 90, attention: false });
+      .setBleScanner({ state: "ready", batteryLevel: 90, attention: false, transport: "ble" });
   });
   expect(screen.queryByTestId("status-strip-ble-pair")).toBeNull();
   expect(screen.getByText("已连接 90%")).toBeTruthy();
@@ -667,7 +737,7 @@ test("英文顶栏：状态胶囊文字只在胶囊内省略，分店名吸收�
   shell.setPendingSync({ kind: "ready", count: 12 });
   shell.setPrinter("disconnected");
   shell.setScanner("inactive");
-  shell.setBleScanner({ state: "ready", batteryLevel: 85, attention: false });
+  shell.setBleScanner({ state: "ready", batteryLevel: 85, attention: false, transport: "ble" });
   shell.setDisplay("disconnected");
   shell.setTerminalPresentation({
     storeName: "Charlestown Square",
@@ -685,7 +755,7 @@ test("英文顶栏：状态胶囊文字只在胶囊内省略，分店名吸收�
   );
 
   // 英文已连接只显示电量，中文仍是「已连接 85%」（见上面的中文用例）。
-  expect(screen.getByLabelText("BLE scanner: 85%")).toBeTruthy();
+  expect(screen.getByLabelText("BLE scanner (Bluetooth LE): 85%")).toBeTruthy();
   expect(screen.getByText("85%")).toBeTruthy();
 
   for (const value of [

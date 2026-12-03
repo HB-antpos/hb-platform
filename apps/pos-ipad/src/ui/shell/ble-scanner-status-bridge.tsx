@@ -36,7 +36,8 @@ export function BleScannerStatusBridge() {
 
     // 控制器状态频繁推送（RSSI、最近扫码时间），只在顶栏关心的字段变化时才写入 store。
     const publish = (status: Parameters<typeof toBleScannerIndicatorSnapshot>[0]) => {
-      const next = toBleScannerIndicatorSnapshot(status);
+      // 连接方式跟着「正在显示的服务」走：显示串口枪就是经典蓝牙，否则是低功耗蓝牙。
+      const next = toBleScannerIndicatorSnapshot(status, shown() === spp ? "spp" : "ble");
       const current = usePosShellStore.getState().bleScanner;
       if (!isSameBleScannerIndicator(current, next)) setBleScanner(next);
     };
