@@ -48,6 +48,10 @@ import {
   type ProductImageCacheFileSystemPort,
 } from "../../features/customer-display";
 import { CustomerDisplaySensitiveContentGuard } from "../../features/customer-display/customer-display-sensitive-content-guard";
+import {
+  createReceiptQrRuntime,
+  type PosReceiptQrRuntimeService,
+} from "../../features/receipt-share/receipt-qr-runtime";
 import type { PosCashMovementRuntimeService } from "../../features/cash-movement/cash-movement-runtime";
 import { DailyClosePresenter } from "../../features/daily-close/daily-close-presenter";
 import type { DailyCloseRuntimeFactory } from "../../features/daily-close/daily-close-runtime";
@@ -554,6 +558,11 @@ export type ProductionPosRuntimeServices = Readonly<{
    * 开关 cashMovement.enabled 只控制入口是否显示，不参与记录的汇总、上传与日结。
    */
   cashMovement?: PosCashMovementRuntimeService;
+  /**
+   * 客显小票二维码（付款成功页「显示小票二维码」按钮）。可选字段：
+   * 运行时没有注入本机小票令牌服务时缺省，付款成功页不出现该按钮。
+   */
+  receiptQr?: PosReceiptQrRuntimeService;
   sales: PosSalesRuntimeService;
   heldOrders: PosHeldOrdersRuntimeService;
   sharedHeldOrders: PosSharedHeldOrdersRuntimeService;
@@ -701,6 +710,13 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
   /** 整文件目录下载；省略时只走分页协议（服务端开关未开时也会自动回退分页）。 */
   catalogFileSync?: CatalogFileSyncPort | undefined;
   createPrinter(): FulfilmentHardwarePort;
+  /**
+   * 顾客在线小票令牌（本机密钥按订单派生，见 features/receipt-share）。
+   * 可选：缺省时没有「客显小票二维码」功能，订单上传也不带小票令牌。
+   */
+  receiptShare?:
+    | Readonly<{ tokenForOrder(orderGuid: string): Promise<string> }>
+    | undefined;
   externalDisplay?: ExternalCustomerDisplayPort | undefined;
   customerDisplayAdvertisementCacheRootUri?: string | undefined;
   advertisementCache?:
@@ -1179,6 +1195,30 @@ export function createProductionPosRuntimeServices(
   // 总部「收银端设置下发」：共享同步服务 + 本机存储 / 审计适配。总部值写穿回各开关原来的存储，消费方不改。
   const posSettingsSyncStore = input.database.posSettingsSync();
   const posSettingsPaymentMethods = input.settings?.paymentMethods;
+  // 「客显小票二维码」：开关（默认关）的本机值与上面的下发快照放在同一个设置仓储里；
+  // 内存值由这份运行时胶水持有，设置页手动改与总部下发改都经它写穿，
+  // 付款成功页的按钮、订单上传带不带小票令牌随之立刻生效。
+  const receiptQrRuntime = input.receiptShare
+    ? createReceiptQrRuntime({
+        tokens: input.receiptShare,
+        display: customerDisplayCoordinator,
+        localSwitch: {
+          load: () =>
+            posSettingsSyncStore.loadCustomerDisplayReceiptQrEnabled(),
+          save: (enabled) =>
+            posSettingsSyncStore.saveCustomerDisplayReceiptQrEnabled(enabled),
+        },
+        hasTrustedCashier: () => {
+          // 锁屏 / 未登录时取不到可信收银员：不能再把小票二维码推上客显。
+          try {
+            currentCashier.require();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      })
+    : null;
   const posSettingsService = new PosSettingsService({
     api: {
       sync: (knownHash, signal) => receiptProfileApi.syncPosSettings(knownHash, signal),
@@ -1192,6 +1232,9 @@ export function createProductionPosRuntimeServices(
         save: (enabled) => posSettingsSyncStore.saveCashMovementEnabled(enabled),
       },
       paymentMethods: posSettingsPaymentMethods,
+      ...(receiptQrRuntime
+        ? { customerDisplayReceiptQr: receiptQrRuntime.settingStore }
+        : {}),
     }),
     boundStoreCode: () => {
       // 与小票资料同口径：未注册设备没有可信门店，不发同步请求。
@@ -1856,6 +1899,8 @@ export function createProductionPosRuntimeServices(
         linklyEnvironment: input.payments?.linklyEnvironment ?? null,
       },
       voucherBalancePostSync,
+      // 顾客在线小票令牌：只有「客显小票二维码」开关打开时才随订单上传（关闭时不带该字段）。
+      receiptQrRuntime?.orderSyncTokens ?? null,
     ),
     auditUploader: new HbposAuditBatchAdapter(
       input.transport,
@@ -2280,6 +2325,18 @@ export function createProductionPosRuntimeServices(
           subscribe: (listener) => posSettingsService.subscribe(listener),
           load: () => posSettingsService.load(),
           syncNow: () => posSettingsService.syncNow(),
+          ...(receiptQrRuntime
+            ? {
+                // 设置页「客显小票二维码」开关：即点即存，同样先过总部策略（在线锁定时拒绝、离线修改记审计）。
+                setCustomerDisplayReceiptQr: (enabled: boolean) =>
+                  posSettingsService.trySet([
+                    {
+                      key: POS_SETTING_KEYS.customerDisplayReceiptQr,
+                      value: enabled,
+                    },
+                  ]),
+              }
+            : {}),
         },
         currentCashier,
         terminal: input.auditMetadata,
@@ -2523,6 +2580,7 @@ export function createProductionPosRuntimeServices(
     async () => {
       dailyCloseReceiptSettings = await baseReceiptSettings.get();
       await initializeCashMovementEnabled();
+      await receiptQrRuntime?.initialize();
       await customerDisplayCoordinator?.initialize();
       await recoverVoucherBalancePrints();
     },
@@ -2795,6 +2853,7 @@ export function createProductionPosRuntimeServices(
         receiptProfileSync.dispose();
         posSettingsService.dispose();
         cashMovementEnabledListeners.clear();
+        receiptQrRuntime?.dispose();
         if (refundSettlementTimer !== null) clearInterval(refundSettlementTimer);
         // 停止商品缩略图的排队与完成回调，退出后不再触发客显刷新。
         customerDisplayProductImageResolver?.dispose();
@@ -3009,6 +3068,7 @@ export function createProductionPosRuntimeServices(
             reason: "EXTERNAL_DISPLAY_ADAPTER_MISSING",
           },
     cashMovement,
+    ...(receiptQrRuntime ? { receiptQr: receiptQrRuntime.service } : {}),
     dailyClose: {
       createPresenter: () => {
         assertRuntimeInitialized(initialize);

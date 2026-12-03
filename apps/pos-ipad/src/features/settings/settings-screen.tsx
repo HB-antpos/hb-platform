@@ -191,6 +191,8 @@ export type SettingsScreenPresenter = Pick<
 > &
   // 可选：远程协助安装结束后记员工审计；旧替身 / 其它运行时可不提供。
   Partial<Pick<SettingsPresenter, "recordRemoteMaintenanceInstall">> &
+  // 可选：「客显小票二维码」开关；旧替身不提供时点开关不产生动作。
+  Partial<Pick<SettingsPresenter, "setCustomerDisplayReceiptQrEnabled">> &
   Readonly<{ getState(): SettingsState }>;
 
 type SettingsScreenProps = Readonly<{
@@ -3230,6 +3232,14 @@ function PeripheralsPane({
     interactionLocked || !state.access.canConfigurePrinter;
   const displayDisabled =
     interactionLocked || !state.access.canManageCustomerDisplay;
+  // 「客显小票二维码」：总部设置视图里有这一项（本构建支持该功能）才显示；
+  // 开关值与锁定状态都取视图里的生效值。在线被总部锁定时灰显，离线可临时修改。
+  const receiptQrSetting =
+    state.posSettings?.items.find(
+      (item) => item.key === POS_SETTING_KEYS.customerDisplayReceiptQr,
+    ) ?? null;
+  const receiptQrDisabled =
+    displayDisabled || receiptQrSetting?.isLocked === true;
   const scannerTestDisabled = interactionLocked || !state.access.canTestScanner;
   // 标题旁的连接标签跟顶栏同源（实时）；快照里的 printerStatus 断电、拔线后会停在旧值。
   const printerStatus = useLivePrinterStatus();
@@ -3873,6 +3883,70 @@ function PeripheralsPane({
               />
             </View>
           </SectionCard>
+
+          {receiptQrSetting ? (
+            <SectionCard testID="settings-display-receipt-qr-card">
+              {/* 与「通用」分区的开关行同一套容器：行容器横向排布，开关行占满整行。 */}
+              <View style={styles.switchRowGroup}>
+                <View style={styles.switchRow}>
+                  <View style={styles.switchCopy}>
+                    <Text style={styles.switchLabel}>
+                      {t("peripherals.receiptQr")}
+                    </Text>
+                    <Text style={styles.switchHint}>
+                      {t("peripherals.receiptQrHint")}
+                    </Text>
+                    {/* 总部管理的项：来源标签；离线改过再打「临时修改」标签（与付款方式开关同一套表现）。 */}
+                    {receiptQrSetting.isManaged ? (
+                      <View style={styles.posSettingsTags}>
+                        <PosPill
+                          label={t("posSettings.managedBy", {
+                            source: posSettingSourceLabel(
+                              locale,
+                              receiptQrSetting.source,
+                            ),
+                          })}
+                          testID="settings-display-receipt-qr-managed"
+                          tone="info"
+                        />
+                        {receiptQrSetting.isOfflineOverride ? (
+                          <PosPill
+                            label={t("posSettings.offlineOverride")}
+                            testID="settings-display-receipt-qr-override"
+                            tone="warning"
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {receiptQrSetting.isManaged && !receiptQrSetting.isLocked ? (
+                      <Text
+                        style={styles.posSettingsOfflineHint}
+                        testID="settings-display-receipt-qr-offline-hint"
+                      >
+                        {t("posSettings.offlineEditable")}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <PosSwitch
+                    accessibilityLabel={t("peripherals.receiptQr")}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: receiptQrSetting.value,
+                      disabled: receiptQrDisabled,
+                    }}
+                    disabled={receiptQrDisabled}
+                    onValueChange={(enabled) =>
+                      void presenter.setCustomerDisplayReceiptQrEnabled?.(enabled)
+                    }
+                    style={styles.settingSwitch}
+                    testID="settings-display-receipt-qr"
+                    {...switchTint()}
+                    value={receiptQrSetting.value}
+                  />
+                </View>
+              </View>
+            </SectionCard>
+          ) : null}
         </PosKeyboardAwareScrollView>
       ) : null}
 

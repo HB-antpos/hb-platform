@@ -333,3 +333,8 @@ internal sealed class TestNoOpCashMovementSchemaInitializer : ICashMovementSchem
 {
     public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
+
+internal sealed class TestNoOpReceiptDeviceLinkSchemaInitializer : IReceiptDeviceLinkSchemaInitializer
+{
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+}

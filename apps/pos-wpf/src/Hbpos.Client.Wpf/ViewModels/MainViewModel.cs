@@ -1313,6 +1313,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         PaymentSuccess.NewTransactionRequested -= OnPaymentSuccessNewTransactionRequested;
         PaymentSuccess.PrintReceiptRequested -= OnPaymentSuccessPrintReceiptRequested;
+        DisposeReceiptQr();
 
         // 主壳销毁时统一释放当前缓存子页面，避免 singleton 服务事件继续持有旧页面。
         _screenNavigator.ClearScreens();
@@ -2380,6 +2381,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsCustomerDisplayOpen = value != CustomerDisplayWindowMode.Closed;
         OnPropertyChanged(nameof(CustomerDisplayStateText));
+        // 客显开 / 关会影响成功卡片上「显示小票二维码」按钮能不能点；客显被关掉时把还亮着的二维码一并收起。
+        RefreshReceiptQrAvailability();
     }
 
     partial void OnIsDeviceReregistrationDialogOpenChanged(bool value)

@@ -291,7 +291,8 @@ public sealed class OrderUploadService(
     ILocalOrderRepository orderRepository,
     IOrderSyncApiClient apiClient,
     ILocalOrderUploadRepository uploadRepository,
-    TimeProvider? timeProvider = null) : IOrderUploadService
+    TimeProvider? timeProvider = null,
+    IReceiptShareLinkService? receiptShareLinks = null) : IOrderUploadService
 {
     internal const string UploadTimedOutMessage =
         "Order upload timed out. The server may already have received it; the order stays queued and will be retried with the same order ID.";
@@ -329,6 +330,16 @@ public sealed class OrderUploadService(
                 $"mark syncing orderGuid={orderGuid:D} store={order.StoreCode} device={order.DeviceCode} " +
                 $"lines={order.Lines.Count} payments={order.Payments.Count} actualAmount={order.ActualAmount}");
             var request = ToRequest(order);
+            if (receiptShareLinks is not null)
+            {
+                // 顾客在线小票令牌（客显二维码）：开关没开或取不到时为 null，服务端收到 null 就不登记。
+                // 令牌由订单号派生，重试上传带的永远是同一个；取令牌本身不抛异常，不会影响订单上传。
+                request = request with
+                {
+                    ReceiptShareToken = await receiptShareLinks.TryGetUploadTokenAsync(order.OrderGuid, cancellationToken)
+                };
+            }
+
             var response = await apiClient.SyncAsync(request, cancellationToken);
             if (!response.Accepted)
             {

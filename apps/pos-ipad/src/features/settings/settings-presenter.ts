@@ -21,6 +21,7 @@ import {
 import {
   POS_SETTING_KEYS,
   type PosSettingsSyncResult,
+  type PosSettingsTrySetResult,
   type PosSettingsView,
 } from "@hb/pos-sync/features/pos-settings/pos-settings-service";
 import { isTrustedLocalHbposApiOrigin } from "@hb/pos-domain/core/security/pos-api-addresses";
@@ -535,6 +536,11 @@ export interface SettingsPosSettingsPort {
   load(): Promise<PosSettingsView>;
   /** 永不 reject；结果状态直接映射为设置页状态文案。 */
   syncNow(): Promise<PosSettingsSyncResult>;
+  /**
+   * 「客显小票二维码」开关：即点即存，由同步服务先过总部策略（在线锁定 → locked，不写任何内容）。
+   * 可选：本构建不支持该功能时缺省，设置页不显示这一行。
+   */
+  setCustomerDisplayReceiptQr?(enabled: boolean): Promise<PosSettingsTrySetResult>;
 }
 
 export interface SettingsControlPort {
@@ -2635,6 +2641,43 @@ export class SettingsPresenter {
       } catch {
         this.patch({ statusCode: "display-setting-failed" });
       }
+    });
+  }
+
+  /**
+   * 「客显小票二维码」开关（外设 → 客显）：即点即存，不走草稿。
+   * 开关值以总部设置视图里的生效值为准（state.posSettings），保存后随视图订阅刷新。
+   */
+  public setCustomerDisplayReceiptQrEnabled(enabled: boolean): Promise<void> {
+    if (!this.requirePermission(this.state.access.canManageCustomerDisplay)) {
+      return Promise.resolve();
+    }
+    const port = this.options.port.posSettings;
+    const set = port?.setCustomerDisplayReceiptQr;
+    if (!port || !set) return Promise.resolve();
+    // 防御：总部在线锁定的项即使界面漏灰显也不能改。
+    if (this.isPosSettingLocked(POS_SETTING_KEYS.customerDisplayReceiptQr)) {
+      this.patch({ statusCode: "pos-settings-managed" });
+      return Promise.resolve();
+    }
+    return this.runAction(async () => {
+      let result: PosSettingsTrySetResult;
+      try {
+        result = await set.call(port, enabled);
+      } catch {
+        if (!this.destroyed) this.patch({ statusCode: "display-setting-failed" });
+        return;
+      }
+      if (this.destroyed) return;
+      this.patch({
+        posSettings: port.getView(),
+        statusCode:
+          result.outcome === "applied"
+            ? "display-setting-saved"
+            : result.outcome === "locked"
+              ? "pos-settings-managed"
+              : "display-setting-failed",
+      });
     });
   }
 

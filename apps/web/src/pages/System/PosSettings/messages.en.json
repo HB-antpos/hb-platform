@@ -81,6 +81,10 @@
       "customerDisplayAdvertisements": {
         "name": "Customer display ads",
         "desc": "When off, the customer display shows only the cart and the register stops fetching ads; older POS versions ignore this setting"
+      },
+      "customerDisplayReceiptQr": {
+        "name": "Receipt QR on customer display",
+        "desc": "Adds a Show receipt QR button to the payment complete screen. The QR appears on the customer display only after the cashier taps it, so the customer can view and save the receipt on their phone; older POS versions ignore this setting"
       }
     },
     "readOnlyNote": "You have view-only access and cannot change settings.",

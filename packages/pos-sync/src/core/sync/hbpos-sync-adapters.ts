@@ -102,6 +102,18 @@ export type OrderSyncPostAcceptPort = Readonly<{
 }>;
 
 /**
+ * 顾客在线小票令牌的可选来源（由 App 组合根注入）。
+ * 不注入 = 上传请求体里不出现 receiptShareToken 字段，行为与之前完全一致。
+ */
+export type OrderReceiptShareTokenPort = Readonly<{
+  /** 按订单 GUID 取令牌；返回 null 表示这张单不带令牌（例如功能开关关闭）。 */
+  tokenForOrder(orderGuid: string): Promise<string | null>;
+}>;
+
+/** 令牌格式：12 位 Crockford Base32（不含 I L O U），与服务端 PosReceiptTokenFormat 同一约定。 */
+const receiptShareTokenPattern = /^[0-9A-HJKMNP-TV-Z]{12}$/;
+
+/**
  * Hbpos 订单接口只接受 UUID。这里在网络请求前失败关闭，防止错误 outbox 把另一笔订单上传。
  */
 function validUuid(value: string | null | undefined): value is string {
@@ -429,6 +441,7 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
     private readonly orders: OrderRepositoryPort,
     private readonly material: HbposOrderSyncMaterialOptions | null = null,
     private readonly postAccept: OrderSyncPostAcceptPort | null = null,
+    private readonly receiptShare: OrderReceiptShareTokenPort | null = null,
   ) {}
 
   public async sync(orderGuid: string, payloadJson: string): Promise<SyncOrderResult> {
@@ -475,6 +488,18 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
       heldOrderSource,
     );
     if ("kind" in request) return { kind: "rejected", failure: "business-rejection", code: request.code ?? "ORDER_MAPPING_FAILED" };
+    if (this.receiptShare) {
+      // 小票令牌只是订单上传的旁路：取不到、抛错或格式不对都只是不带这个字段，
+      // 绝不能因此让订单上传失败、被拒绝或卡在 outbox。令牌等同打开小票的凭据，不写日志。
+      try {
+        const token = await this.receiptShare.tokenForOrder(orderGuid);
+        if (typeof token === "string" && receiptShareTokenPattern.test(token)) {
+          request.receiptShareToken = token;
+        }
+      } catch {
+        // 不带令牌照常上传；最坏结果只是这一张单的二维码打不开。
+      }
+    }
     let alreadySynced = false;
     try {
       const response = await this.transport.request<HbposEnvelope<OrderSyncResponse>>({ method: "POST", url: "/api/v1/orders/sync", data: request });

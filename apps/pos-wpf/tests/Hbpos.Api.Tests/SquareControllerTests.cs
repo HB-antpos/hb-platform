@@ -1020,6 +1020,9 @@ public sealed class SquareControllerTests
                 services.RemoveAll<ICashMovementSchemaInitializer>();
                 services.AddSingleton<ICashMovementSchemaInitializer>(
                     new TestNoOpCashMovementSchemaInitializer());
+                services.RemoveAll<IReceiptDeviceLinkSchemaInitializer>();
+                services.AddSingleton<IReceiptDeviceLinkSchemaInitializer>(
+                    new TestNoOpReceiptDeviceLinkSchemaInitializer());
 
                 services.RemoveAll<IAdvertisementSchemaInitializer>();
                 services.AddSingleton<IAdvertisementSchemaInitializer>(new NoOpAdvertisementSchemaInitializer());

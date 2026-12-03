@@ -570,6 +570,17 @@ public static class ServiceRegistration
             sp.GetRequiredService<ILocalCashMovementRepository>(),
             sp.GetRequiredService<IDailyCloseUploadScheduler>()));
         services.AddSingleton<ICashMovementPrintService, CashMovementPrintService>();
+        // 顾客在线小票链接（客显二维码）：本机密钥用 DPAPI 保护后存在本地设置表里；订单上传与成功卡片共用同一个实例。
+        services.AddSingleton<IReceiptShareSecretProtector, DpapiReceiptShareSecretProtector>();
+        services.AddSingleton<IReceiptShareLinkService>(sp =>
+        {
+            var posSettings = sp.GetRequiredService<IPosSettingsService>();
+            return new ReceiptShareLinkService(
+                sp.GetRequiredService<ILocalAppSettingsRepository>(),
+                sp.GetRequiredService<IReceiptShareSecretProtector>(),
+                // 以下发设置内存快照里的实际生效值为准（含总部下发）；启动早期快照还没建好时按关闭处理。
+                () => posSettings.Current.Find(BlazorApp.Shared.Constants.PosSettingKeys.CustomerDisplayReceiptQr)?.Value ?? false);
+        });
         services.AddSingleton<IOrderUploadService, OrderUploadService>();
         services.AddSingleton<IOrderUploadExecutionService, OrderUploadExecutionService>();
         services.AddSingleton<IInstallmentOperationService, InstallmentOperationService>();
@@ -890,6 +901,8 @@ public static class ServiceRegistration
             viewModel.ConfigureScannerSettings(sp.GetRequiredService<IScannerSettingsStore>());
             viewModel.ConfigureZellerSettings(sp.GetRequiredService<ZellerSettingsCoordinator>());
             viewModel.ConfigurePosSettings(sp.GetRequiredService<IPosSettingsService>());
+            // 必须排在 ConfigurePosSettings 之后：它要订阅设置变化来显示 / 隐藏成功卡片上的「显示小票二维码」按钮。
+            viewModel.ConfigureReceiptShareLinks(sp.GetRequiredService<IReceiptShareLinkService>());
             viewModel.ConfigureCashierColorTheme(sp.GetRequiredService<ColorThemeOnboardingViewModel>().HandleCashierLoginAsync);
             viewModel.ConfigureCatalogAutoSync(sp.GetRequiredService<CatalogAutoSyncOptions>());
             viewModel.ConfigureAuditSyncCenter(
