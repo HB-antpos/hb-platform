@@ -630,6 +630,44 @@ public sealed class FaceUnwelcomeService(
         }
     }
 
+    /// <summary>
+    /// 名单条目参考照片：给条目列表的「查看照片」用（批准前核对照片、管理人回看）。
+    /// 门店范围与不存在共用 404（RequireEntryAsync）；只有待批准 / 已生效条目可看，撤回 / 过期后照片已清理或即将清理，返回 410；
+    /// 对象键只来自数据库并校验前缀，每次查看（含被拒绝）都写持久审计，审计写不进去就不返回图片。
+    /// </summary>
+    public async Task<FaceMatchImageContent> GetEntryPhotoAsync(
+        string entryId, int index, FaceMatchActor actor, CancellationToken cancellationToken = default)
+    {
+        string? storeCode = null;
+        var targetRef = $"{entryId}:{index}";
+        try
+        {
+            var entry = await RequireEntryAsync(entryId, actor, cancellationToken);
+            // 条目可能覆盖多家门店：审计门店只在单店条目时填，多店留空（与缩略图批量审计口径一致）。
+            var scope = FaceMatchRules.SplitStoreScope(entry.StoreScope);
+            storeCode = scope.Count == 1 ? scope[0] : null;
+            if (entry.Status is not (FaceUnwelcomeEntryStatus.Active or FaceUnwelcomeEntryStatus.Pending))
+            {
+                throw FaceMatchErrors.ImageGone();
+            }
+
+            var keys = FaceMatchRules.ParseKeys(entry.PhotoObjectKeysJson);
+            if (index < 0 || index >= keys.Count || !FaceMatchObjectKeys.IsSafeKey(keys[index]))
+            {
+                throw FaceMatchErrors.ImageGone();
+            }
+
+            var content = await ReadImageAsync(keys[index], cancellationToken);
+            await audit.WriteAsync(actor, FaceMatchAuditActions.EntryViewPhoto, storeCode, targetRef, "ok", cancellationToken);
+            return content;
+        }
+        catch (FaceMatchException ex) when (ex.Code != "FACE_MATCH_AUDIT_FAILED")
+        {
+            await TryAuditRejectedAsync(actor, FaceMatchAuditActions.EntryViewPhoto, storeCode, targetRef, ex.Code);
+            throw;
+        }
+    }
+
     /// <summary>系统自动确认的任务（复核人记为 system）：没有人判断过，误报统计里单独计数，不进驳回率。</summary>
     private static bool IsAutoConfirmed(byte reviewStatus, string? firstReviewerId) =>
         FaceMatchRules.IsAutoConfirmed(reviewStatus, firstReviewerId);
