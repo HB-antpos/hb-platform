@@ -2266,4 +2266,7 @@ Logged with reference {2}</value></data>
   <data name="cashMovement.error.deviceNotRegistered" xml:space="preserve"><value>This till is not registered.</value></data>
   <data name="dailyClose.cashIn" xml:space="preserve"><value>Cash in</value></data>
   <data name="dailyClose.cashOut" xml:space="preserve"><value>Cash out</value></data>
+  <data name="success.card.soldAtFormat" xml:space="preserve">
+    <value>MMM dd, yyyy HH:mm</value>
+  </data>
 </root>

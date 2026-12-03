@@ -1589,7 +1589,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Button.Style>
-                            <TextBlock Text="{Binding CardPaymentErrorOverlay.PrimaryButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                            <TextBlock Text="{loc:LocKey CardPaymentErrorOverlay.PrimaryButtonTextKey}"
                                        Foreground="White"
                                        FontWeight="Bold" />
                         </Button>
