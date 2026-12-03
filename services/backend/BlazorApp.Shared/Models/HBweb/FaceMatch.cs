@@ -18,6 +18,20 @@ public static class FaceStoreMode
     public static bool IsValid(int value) => value is Off or Capture or Match;
 }
 
+/// <summary>
+/// FaceStoreProfile.Engine 取值：这家店的人脸比对用哪个引擎（后台门店档案页可选，用户 2026-12-04 决定）。
+/// 引擎决定人脸发往哪里：腾讯云 = 发往腾讯云人脸识别；本地 = 只在人脸接收服务本机用开源模型比对，不出本机。
+/// </summary>
+public static class FaceStoreEngine
+{
+    /// <summary>跟随人脸接收服务的配置（FaceMatch:Stores:{门店}:Engine，没有则 FaceMatch:Engine）。</summary>
+    public const byte Default = 0;
+    public const byte Tencent = 1;
+    public const byte Local = 2;
+
+    public static bool IsValid(int value) => value is Default or Tencent or Local;
+}
+
 /// <summary>FaceEnrollment.Status 取值。</summary>
 public static class FaceEnrollmentStatus
 {
@@ -90,6 +104,13 @@ public sealed class FaceStoreProfile
 
     /// <summary>自动确认阈值的下限：低于它的非零值不允许保存（0 表示关闭）。</summary>
     public const decimal MinUnwelcomeAutoConfirmScore = 50m;
+
+    /// <summary>
+    /// 比对引擎，见 <see cref="FaceStoreEngine"/>：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。
+    /// 迁移 20261204.001-face-store-profile-engine 新增：tinyint NOT NULL DEFAULT 0，CHECK（0 / 1 / 2）。
+    /// </summary>
+    [SugarColumn(IsNullable = false)]
+    public byte Engine { get; set; }
 
     [SugarColumn(IsNullable = true, Length = 200)]
     public string? AllowedSubjects { get; set; }

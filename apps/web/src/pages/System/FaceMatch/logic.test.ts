@@ -15,6 +15,13 @@ import {
   hitToCaptureResult,
 } from './hitsLogic'
 import {
+  PROFILE_ENGINE_DEFAULT,
+  PROFILE_ENGINE_LOCAL,
+  PROFILE_ENGINE_OPTIONS,
+  PROFILE_ENGINE_TENCENT,
+  normalizeEngine,
+} from './logic'
+import {
   AUTO_CONFIRM_SCORE_DEFAULT,
   AUTO_CONFIRM_SCORE_MAX,
   AUTO_CONFIRM_SCORE_MIN,
@@ -165,7 +172,7 @@ assert.equal(isWriteBlocked(null), true, '没有配置时按只读处理')
 function profile(overrides: Partial<FaceStoreProfile> = {}): FaceStoreProfile {
   return {
     storeCode: '1008', storeName: 'Bankstown', exists: true, mode: 2, evaluateMatch: false, staffExclusionEnabled: true,
-    trafficDedupEnabled: false, unwelcomeListEnabled: false, unwelcomeAutoConfirmScore: 90, allowedSubjects: null, piaReference: 'PIA-1', signageInstalledOn: '2026-10-01',
+    trafficDedupEnabled: false, unwelcomeListEnabled: false, unwelcomeAutoConfirmScore: 90, engine: 0, allowedSubjects: null, piaReference: 'PIA-1', signageInstalledOn: '2026-10-01',
     staffNoticeDate: null, legalSignoffBy: 'Lawyer', legalSignoffAt: '2026-10-02T00:00:00.000Z', dedupLegalSignoffBy: null, dedupLegalSignoffAt: null,
     crossBorderRegion: null, crossBorderReviewRef: null, crossBorderReviewedBy: null, crossBorderReviewedAt: null, timeZoneId: null,
     unwelcomeAssessmentRef: null, unwelcomeLegalSignoffBy: null, unwelcomeLegalSignoffAt: null, staffTrainingDate: null, privacyContact: null,
@@ -193,7 +200,7 @@ assert.equal(buildProfileRequest({}).evaluateMatch, false)
 assert.equal(isSameProfileRequest(request, buildProfileRequest(values)), false)
 assert.equal(isSameProfileRequest(buildProfileRequest(values), buildProfileRequest(values)), true)
 // 请求体字段与后端 FaceStoreProfileUpdateRequest 完全一致（24 个字段，含命中自动确认阈值）
-assert.equal(Object.keys(request).length, 24)
+assert.equal(Object.keys(request).length, 25)
 assert.equal(normalizeText('  a '), 'a')
 assert.equal(normalizeText(undefined), null)
 
@@ -249,6 +256,26 @@ assert.equal(
   isSameProfileRequest(buildProfileRequest({ ...values, unwelcomeAutoConfirmScore: 80 }), buildProfileRequest(values)),
   false,
   '只改阈值也算有未保存的修改',
+)
+
+// 比对引擎：三个值与后端一致（0 跟随系统配置 / 1 腾讯云 / 2 本地引擎）；引擎决定人脸发往哪里，不认识的值绝不改写。
+assert.deepEqual([PROFILE_ENGINE_DEFAULT, PROFILE_ENGINE_TENCENT, PROFILE_ENGINE_LOCAL], [0, 1, 2])
+assert.deepEqual(PROFILE_ENGINE_OPTIONS.map((option) => option.value), [0, 1, 2])
+assert.equal(values.engine, 0, '默认跟随系统配置')
+assert.equal(request.engine, 0, '0 是合法值，原样发送')
+assert.equal(profileToFormValues(profile({ engine: 2 }), null).engine, 2)
+assert.equal(buildProfileRequest({ ...values, engine: 2 }).engine, 2)
+assert.equal(buildProfileRequest({ ...values, engine: 1 }).engine, 1)
+for (const unknownEngine of [3, -1, 1.5, Number.NaN, '2', null, undefined]) {
+  assert.equal(normalizeEngine(unknownEngine), null, `不认识的引擎值 ${String(unknownEngine)} → null（保存时保持库里原值）`)
+}
+// 库里是不认识的值（比如以后新增的引擎）：表单原样留着，请求里发 null，不会被这次保存改成别的引擎。
+assert.equal(buildProfileRequest(profileToFormValues(profile({ engine: 7 }), null)).engine, null)
+assert.ok(JSON.stringify(buildProfileRequest(profileToFormValues(profile({ engine: 7 }), null))).includes('"engine":null'))
+assert.equal(
+  isSameProfileRequest(buildProfileRequest({ ...values, engine: 2 }), buildProfileRequest(values)),
+  false,
+  '只改引擎也算有未保存的修改',
 )
 
 // ───────── 闸门缺项 ─────────

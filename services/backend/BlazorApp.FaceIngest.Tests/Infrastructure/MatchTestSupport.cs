@@ -50,7 +50,8 @@ internal static class MatchSamples
         string? crossBorderRegion = "ap-guangzhou",
         string? timeZoneId = "Australia/Brisbane",
         bool unwelcomeRecord = true,
-        bool crossBorderReviewed = true)
+        bool crossBorderReviewed = true,
+        byte engine = 0)
         => new(
             storeCode,
             mode,
@@ -66,7 +67,8 @@ internal static class MatchSamples
             timeZoneId,
             unwelcomeRecord ? "UW-ASSESS-001" : null,
             unwelcomeRecord ? "lawyer@example.invalid" : null,
-            unwelcomeRecord ? new DateTime(2026, 10, 10, 0, 0, 0, DateTimeKind.Utc) : null);
+            unwelcomeRecord ? new DateTime(2026, 10, 10, 0, 0, 0, DateTimeKind.Utc) : null,
+            engine);
 }
 
 /// <summary>整套假替身 + 宿主：引擎、写库、档案、命中图、存图、HTTP 处理器、事件写库器、摄像机仓储。</summary>

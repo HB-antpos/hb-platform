@@ -14,12 +14,28 @@ public sealed class FaceMatchStoreSqlTests
     private static readonly string[] AllSql =
     [
         SqlFaceStoreProfileRepository.LoadAllSql,
+        SqlFaceStoreProfileRepository.LoadAllWithoutEngineSql,
         SqlFaceMatchStore.EnsureVisitGroupSql,
         SqlFaceMatchStore.ApplyTrafficSql,
         SqlFaceMatchStore.FindUnwelcomeEntrySql,
         SqlFaceMatchStore.InsertMatchTaskSql,
         SqlFaceMatchStore.InsertEvaluationSql,
     ];
+
+    [Fact]
+    public void 读门店档案_新查询带引擎列_缺列时的旧查询只差这一列且引擎恒为零()
+    {
+        // 新版服务可能先于迁移上线：缺 Engine 列（SQL Server 错误 207）时退回旧查询，否则读档案失败会让所有门店按 Off 处理。
+        var current = SqlFaceStoreProfileRepository.LoadAllSql;
+        var legacy = SqlFaceStoreProfileRepository.LoadAllWithoutEngineSql;
+
+        Assert.Contains("[UnwelcomeLegalSignoffAt], [Engine]", current, StringComparison.Ordinal);
+        Assert.DoesNotContain("[UnwelcomeLegalSignoffAt], [Engine]", legacy, StringComparison.Ordinal);
+        Assert.Contains("CAST(0 AS tinyint) AS [Engine]", legacy, StringComparison.Ordinal);
+        // 两条查询除了最后一列的写法，其余逐字相同（列顺序一致，读取代码共用）。
+        Assert.Equal(current.Replace(", [Engine]", string.Empty, StringComparison.Ordinal), legacy.Replace(", CAST(0 AS tinyint) AS [Engine]", string.Empty, StringComparison.Ordinal));
+        Assert.Equal(207, SqlFaceStoreProfileRepository.InvalidColumnNameError);
+    }
 
     [Fact]
     public void 所有SQL不含DELETE_MERGE_DROP_TRUNCATE_ALTER_EXEC()

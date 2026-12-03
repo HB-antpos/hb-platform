@@ -352,6 +352,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken);
 
+    Task ApplyFaceStoreProfileEngineAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceStoreProfileEngineAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2242,6 +2246,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             FaceUnwelcomeRenewalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceStoreProfileEngineAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceStoreProfileEngineSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列的类型与可空性通过后协调器才登记账本。
+        await VerifyFaceStoreProfileEngineAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceStoreProfileEngineAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceStoreProfileEngineSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

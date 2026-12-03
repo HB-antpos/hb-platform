@@ -726,6 +726,8 @@ VALUES ('{Hex32('7')}', N'1013', N'cam-1', '{Sql(at)}', '{Hex32('e')}', 90, N'{h
                          FaceUnwelcomeAutoConfirmSchema.ApplySql, FaceUnwelcomeAutoConfirmSchema.VerifySql,
                          // 新实体会 SELECT FaceUnwelcomeEntry.ActivatedAtUtc / PersonDeletedAtUtc（迁移 20261203.001）。
                          FaceUnwelcomeRenewalSchema.ApplySql, FaceUnwelcomeRenewalSchema.VerifySql,
+                         // 新实体会 SELECT FaceStoreProfile.Engine（迁移 20261204.001）。
+                         FaceStoreProfileEngineSchema.ApplySql, FaceStoreProfileEngineSchema.VerifySql,
                          // App 系统推送的设备表与发件箱（迁移 20261017.001）：通知发布器在推送开关打开时会读写它们，与生产迁移序列保持一致。
                          AppPushSchema.ApplySql, AppPushSchema.VerifySql,
                      })
