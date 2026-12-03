@@ -58,26 +58,37 @@ test("POS 音效资源保持 11 个原创单声道 PCM WAV，且生成脚本存�
   }
 });
 
-test("四个普通按钮 cue 使用同一份约 30ms 的轻量点击 PCM", async () => {
-  const payloads = await Promise.all(
-    buttonCueNames.map(async (cueName) => {
-      const data = await readFile(resolve(soundsDirectory, `${cueName}.wav`));
-      return data.subarray(44);
-    }),
-  );
+function loudness(pcm) {
+  let peak = 0;
+  let squares = 0;
+  for (let offset = 0; offset < pcm.length; offset += 2) {
+    const sample = pcm.readInt16LE(offset) / 32_767;
+    peak = Math.max(peak, Math.abs(sample));
+    squares += sample * sample;
+  }
+  return {
+    peakDb: 20 * Math.log10(peak),
+    rmsDb: 10 * Math.log10(squares / (pcm.length / 2)),
+    sampleCount: pcm.length / 2,
+  };
+}
 
+async function readPcm(cueName) {
+  return (await readFile(resolve(soundsDirectory, `${cueName}.wav`))).subarray(44);
+}
+
+test("四个普通按钮 cue 使用同一份 PCM，响度和时长与加购提示音一致", async () => {
+  const payloads = await Promise.all(buttonCueNames.map(readPcm));
   for (const payload of payloads.slice(1)) {
     assert.deepEqual(payload, payloads[0]);
   }
 
-  const sampleCount = payloads[0].length / 2;
-  assert.ok(sampleCount >= 640 && sampleCount <= 684, sampleCount);
-
-  let peak = 0;
-  for (let offset = 0; offset < payloads[0].length; offset += 2) {
-    peak = Math.max(peak, Math.abs(payloads[0].readInt16LE(offset)));
-  }
-  assert.ok(peak >= 0.14 * 32_767 && peak <= 0.17 * 32_767, peak);
+  const button = loudness(payloads[0]);
+  const added = loudness(await readPcm("cart-added"));
+  assert.equal(button.sampleCount, added.sampleCount);
+  // 0.5 dB 以内人耳分不出大小。
+  assert.ok(Math.abs(button.rmsDb - added.rmsDb) <= 0.5, `${button.rmsDb} vs ${added.rmsDb}`);
+  assert.ok(Math.abs(button.peakDb - added.peakDb) <= 0.5, `${button.peakDb} vs ${added.peakDb}`);
 });
 
 test("七个特殊节点 cue 彼此独立，且不复用普通按钮点击 PCM", async () => {

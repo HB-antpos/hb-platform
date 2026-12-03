@@ -4,6 +4,7 @@ import {
   type AudioPlayer,
 } from "expo-audio";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 import { keepPlayerOffHdmi } from "./native-audio-output";
 import {
@@ -42,6 +43,14 @@ const AUDIO_MODE = {
   playsInSilentMode: true,
   shouldPlayInBackground: false,
 } as const;
+
+/**
+ * 安卓预载后停靠的播放位置（秒）。
+ * 短音效在暂停状态下就整段写进了音轨，输出层随即 stop() 并记下「已停止」，之后的 play() 会跳过真正的播放。
+ * 首次播放前的 seekTo(0) 若与当前位置相同，播放器直接忽略这次跳转、清不掉该标记，
+ * 结果每个提示音在重启后第一次都是静音。先把位置挪开，首次 seekTo(0) 就是一次真正的跳转。
+ */
+const ANDROID_PRELOAD_POSITION_SECONDS = 0.005;
 
 const SOURCES: Readonly<Record<PosSoundCue, number>> = {
   tap: require("../../../assets/sounds/tap.wav"),
@@ -101,6 +110,11 @@ export function PosSoundProvider({
         createdPlayers.push(player);
         // 安卓平板接顾客屏时系统会把声音整个送去 HDMI，收银员听不到提示音。
         keepPlayerOffHdmi(player);
+        if (Platform.OS === "android") {
+          void player
+            .seekTo(ANDROID_PRELOAD_POSITION_SECONDS)
+            .catch(() => undefined);
+        }
       } catch {
         // 个别资源不可用时保留其他 cue，播放时会安全 no-op。
       }

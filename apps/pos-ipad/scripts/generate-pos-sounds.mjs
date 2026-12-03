@@ -8,7 +8,6 @@ const OUTPUT_DIRECTORY = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../assets/sounds",
 );
-const BUTTON_CLICK_DURATION = 0.03;
 const buttonCueNames = ["tap", "key", "navigate", "danger"];
 
 /**
@@ -25,6 +24,12 @@ const specialCues = {
   "cart-failed-blocked": { duration: 0.13, frequency: 250, harmonic: 0.22 },
 };
 
+/**
+ * 四个普通按钮共用一个短音。时长、包络和振幅与「加购」提示音一致（响度相同，门店里听得见），
+ * 只用更高的音高与之区分。
+ */
+const buttonCue = { duration: 0.1, frequency: 1_300, harmonic: 0.12 };
+
 function renderPcm({ duration, frequency, harmonic }) {
   const sampleCount = Math.round(duration * SAMPLE_RATE);
   const pcm = Buffer.alloc(sampleCount * 2);
@@ -38,40 +43,6 @@ function renderPcm({ duration, frequency, harmonic }) {
     const sample =
       (Math.sin(phase) + harmonic * Math.sin(phase * 2)) * envelope * 0.28;
     pcm.writeInt16LE(Math.round(sample * 32_767), index * 2);
-  }
-
-  return pcm;
-}
-
-/**
- * 普通按钮统一使用原创轻点击声：双频瞬态、快速起音、指数衰减和短尾淡出。
- * 浮点波形先归一化至约 0.16 full scale，确保每次生成结果确定且音量稳定。
- */
-function renderButtonClick() {
-  const sampleCount = Math.round(BUTTON_CLICK_DURATION * SAMPLE_RATE);
-  const samples = new Float64Array(sampleCount);
-  let rawPeak = 0;
-
-  for (let index = 0; index < sampleCount; index += 1) {
-    const time = index / SAMPLE_RATE;
-    const attack = Math.min(1, time / 0.001);
-    const decay = Math.exp(-time / 0.008);
-    const tailFade = Math.min(
-      1,
-      Math.max(0, (BUTTON_CLICK_DURATION - time) / 0.003),
-    );
-    const wave =
-      0.75 * Math.sin(2 * Math.PI * 1_300 * time) +
-      0.25 * Math.sin(2 * Math.PI * 2_100 * time);
-    const sample = wave * attack * decay * tailFade;
-    samples[index] = sample;
-    rawPeak = Math.max(rawPeak, Math.abs(sample));
-  }
-
-  const pcm = Buffer.alloc(sampleCount * 2);
-  const scale = 0.16 / rawPeak;
-  for (let index = 0; index < sampleCount; index += 1) {
-    pcm.writeInt16LE(Math.round(samples[index] * scale * 32_767), index * 2);
   }
 
   return pcm;
@@ -96,7 +67,7 @@ function wavFile(pcm) {
 }
 
 await mkdir(OUTPUT_DIRECTORY, { recursive: true });
-const buttonClickPcm = renderButtonClick();
+const buttonClickPcm = renderPcm(buttonCue);
 await Promise.all(
   [
     ...buttonCueNames.map((cueName) => [cueName, buttonClickPcm]),

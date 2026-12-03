@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import * as ExpoAudio from "expo-audio";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 
 import { usePosSound } from "./pos-sound-context";
 import { PosSoundProvider } from "./pos-sound-provider";
@@ -151,6 +151,28 @@ test("每个预载播放器都交给输出路由，提示音不跟着去 HDMI �
   __mockAudioPlayers.forEach((player, index) => {
     expect(mockKeepPlayerOffHdmi.mock.calls[index]?.[0]).toBe(player);
   });
+});
+
+test.each([
+  // 安卓：停靠位置须与 0 差至少 1ms（播放器按毫秒判断是否同一位置），且短于最短的提示音。
+  ["android", 1],
+  ["ios", 0],
+] as const)("%s 预载后跳转播放位置 %i 次，让首次点击能真正出声", async (os, times) => {
+  jest.replaceProperty(Platform, "OS", os);
+  await render(
+    <PosSoundProvider>
+      <SoundProbe />
+    </PosSoundProvider>,
+  );
+
+  await waitFor(() => expect(__mockAudioPlayers).toHaveLength(11));
+  for (const player of __mockAudioPlayers) {
+    expect(player.seekTo).toHaveBeenCalledTimes(times);
+    for (const [position] of player.seekTo.mock.calls as [number][]) {
+      expect(position).toBeGreaterThanOrEqual(0.001);
+      expect(position).toBeLessThan(0.07);
+    }
+  }
 });
 
 test.each([
