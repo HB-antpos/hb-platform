@@ -96,6 +96,13 @@ const CART_LINE_REMOVE_ACTION_WIDTH = 96;
 const CART_LINE_SWIPE_ACTIVATION_DISTANCE = 12;
 const COMPACT_CART_HEADER_HEIGHT = 24;
 const COMPACT_PRODUCT_ENTRY_HEIGHT = 96;
+// 紧凑布局的状态条是单行横滑、错误排在最末位（通常在屏幕外）；
+// 收银员必须看到的阻断原因改用整行横幅。
+const COMPACT_BANNER_ERROR_CODES: ReadonlySet<string> = new Set([
+  "terminal-recovery-required",
+  "authorization-denied",
+  "new-transactions-disabled",
+]);
 
 type LineEditMode =
   "quantity" | "price" | "discount-amount" | "discount-percent";
@@ -338,6 +345,20 @@ export function SalesScreen({
     compactCartRowsMinHeight +
     COMPACT_PRODUCT_ENTRY_HEIGHT +
     COMPACT_CART_HEADER_HEIGHT;
+  // 待恢复时扫码 / 手点留下的同名错误已由常驻横幅说明，不再叠第二条。
+  const visibleErrorCode =
+    state.terminalRecoveryRequired &&
+    state.errorCode === "terminal-recovery-required"
+      ? null
+      : state.errorCode;
+  const compactErrorBannerVisible =
+    compactSalesLayout &&
+    visibleErrorCode !== null &&
+    COMPACT_BANNER_ERROR_CODES.has(visibleErrorCode);
+  // 横幅占掉的高度要从购物车列表的半屏下限里让出来，否则列表会盖住底部按钮。
+  const compactNoticeVisible =
+    compactSalesLayout &&
+    (state.terminalRecoveryRequired || compactErrorBannerVisible);
   // 窄屏成功页优先保证找零金额完整可读，390×844 及以上保持原有视觉尺度。
   const compactSuccessLayout = windowWidth <= 360 || windowHeight <= 640;
   const selectedCartActionLine = cartItemActionsLineId
@@ -481,7 +502,7 @@ export function SalesScreen({
           },
         ]
       : []),
-    ...(state.errorCode
+    ...(visibleErrorCode && !compactErrorBannerVisible
       ? [
           {
             accessibilityHint: t("common.dismiss"),
@@ -490,7 +511,7 @@ export function SalesScreen({
             label: t("status.failed"),
             onPress: () => presenter.dismissError(),
             tone: "danger" as const,
-            value: t(errorCopyKey(state.errorCode), ERROR_COPY_VALUES),
+            value: t(errorCopyKey(visibleErrorCode), ERROR_COPY_VALUES),
     },
         ]
       : []),
@@ -1656,32 +1677,45 @@ export function SalesScreen({
             </View>
           </View>
           )}
-          <HandheldActionButton
-            disabled={
-              cartEmpty ||
-              !onOpenPayment ||
-              !state.capabilities.cartEditing ||
-              state.phase !== "selling"
-            }
-            label={
-              cartEmpty
-                ? t("summary.checkoutDisabled")
-                : `${t(
-                    zeroTotalSale
-                      ? "summary.completeZeroTotal"
-                      : "summary.goToPayment",
-                  )} · ${formatAud(state.cart.actualAmount.cents, locale)}`
-            }
-            onPress={() => {
-              if (!onOpenPayment) return;
-              // 合计恰好 0 元时 presenter 自己打开零元结账确认弹窗，不进付款页（付款页不接收 0 元订单）。
-              void presenter.startCheckout().then((route) => {
-                if (route?.kind === "payment") onOpenPayment(route.cart);
-              });
-            }}
-            sound="navigate"
-            testID="sales-open-payment"
-          />
+          {/* 待恢复时购物车必为空、结账不可用：固定主操作位直接换成唯一走得通的下一步。 */}
+          {state.terminalRecoveryRequired && onOpenHeldOrders ? (
+            <HandheldActionButton
+              label={t("openItem.resolveRecovery")}
+              onPress={() => {
+                presenter.dismissError();
+                onOpenHeldOrders();
+              }}
+              sound="navigate"
+              testID="sales-recovery-open-held-orders"
+            />
+          ) : (
+            <HandheldActionButton
+              disabled={
+                cartEmpty ||
+                !onOpenPayment ||
+                !state.capabilities.cartEditing ||
+                state.phase !== "selling"
+              }
+              label={
+                cartEmpty
+                  ? t("summary.checkoutDisabled")
+                  : `${t(
+                      zeroTotalSale
+                        ? "summary.completeZeroTotal"
+                        : "summary.goToPayment",
+                    )} · ${formatAud(state.cart.actualAmount.cents, locale)}`
+              }
+              onPress={() => {
+                if (!onOpenPayment) return;
+                // 合计恰好 0 元时 presenter 自己打开零元结账确认弹窗，不进付款页（付款页不接收 0 元订单）。
+                void presenter.startCheckout().then((route) => {
+                  if (route?.kind === "payment") onOpenPayment(route.cart);
+                });
+              }}
+              sound="navigate"
+              testID="sales-open-payment"
+            />
+          )}
         </View>
       }
       header={
@@ -1715,6 +1749,13 @@ export function SalesScreen({
       }
       testID="sales-screen"
     >
+      {/* 取单待恢复是终端状态：进页面就常驻、没有关闭键，恢复取单或退回挂单后才消失。 */}
+      {state.terminalRecoveryRequired ? (
+        <ErrorBanner
+          message={t("error.terminalRecoveryRequired")}
+          testID="sales-recovery-banner"
+        />
+      ) : null}
       {runtimeUnavailable ? (
         <View
           accessibilityRole="alert"
@@ -1995,7 +2036,8 @@ export function SalesScreen({
           showsVerticalScrollIndicator={false}
           style={[
             styles.workspaceListViewport,
-            compactSalesLayout && { minHeight: compactCartListMinHeight },
+            compactSalesLayout &&
+              !compactNoticeVisible && { minHeight: compactCartListMinHeight },
           ]}
           testID="sales-cart-list"
           updateCellsBatchingPeriod={32}
@@ -2027,11 +2069,13 @@ export function SalesScreen({
         </HandheldStateSurface>
       ) : null}
 
-      {!compactSalesLayout && state.errorCode ? (
+      {visibleErrorCode &&
+      (!compactSalesLayout || compactErrorBannerVisible) ? (
         <ErrorBanner
           dismissLabel={t("common.dismiss")}
-          message={t(errorCopyKey(state.errorCode), ERROR_COPY_VALUES)}
+          message={t(errorCopyKey(visibleErrorCode), ERROR_COPY_VALUES)}
           onDismiss={() => presenter.dismissError()}
+          testID="sales-error-banner"
         />
       ) : null}
 
@@ -3590,28 +3634,38 @@ function SummaryRow({
   );
 }
 
+/** 不传 onDismiss 即为常驻横幅（反映终端状态，不能手动关掉）。 */
 function ErrorBanner({
   dismissLabel,
   message,
   onDismiss,
+  testID,
 }: Readonly<{
-  dismissLabel: string;
+  dismissLabel?: string;
   message: string;
-  onDismiss(): void;
+  onDismiss?: () => void;
+  testID?: string;
 }>) {
   return (
-    <View accessibilityRole="alert" style={styles.errorBanner}>
+    <View
+      accessibilityRole="alert"
+      style={[styles.errorBanner, !onDismiss && styles.errorBannerPersistent]}
+      testID={testID}
+    >
       <Text style={styles.errorBannerText}>{message}</Text>
-      <PosPressable
-        accessibilityLabel={dismissLabel}
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={onDismiss}
-        sound="navigate"
-        style={styles.errorDismiss}
-      >
-        <Text style={styles.errorDismissText}>×</Text>
-      </PosPressable>
+      {onDismiss ? (
+        <PosPressable
+          accessibilityLabel={dismissLabel}
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={onDismiss}
+          sound="navigate"
+          style={styles.errorDismiss}
+          {...(testID ? { testID: `${testID}-dismiss` } : {})}
+        >
+          <Text style={styles.errorDismissText}>×</Text>
+        </PosPressable>
+      ) : null}
     </View>
   );
 }
@@ -4365,6 +4419,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     minHeight: 48,
     paddingLeft: 18,
+  },
+  // 常驻横幅没有关闭键，右侧补上与左侧一致的留白；长文案换行时上下留空。
+  errorBannerPersistent: {
+    paddingRight: 18,
+    paddingVertical: 8,
   },
   errorBannerText: {
     color: posColors.red,
