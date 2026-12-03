@@ -81,7 +81,9 @@
 
 .public-receipt-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 10px;
   padding: 0 16px 36px;
 }
 
@@ -89,12 +91,35 @@
 .public-receipt-state button {
   min-height: 44px;
   padding: 0 20px;
-  border: 0;
+  border: 1px solid #1677ff;
   border-radius: 8px;
   background: #1677ff;
   color: #fff;
   font-size: 15px;
   font-weight: 600;
+}
+
+/* 次要动作：描边按钮；打印在手机上很少用，再弱一级只留文字。 */
+.public-receipt-actions button.is-secondary {
+  background: #fff;
+  color: #1677ff;
+}
+
+.public-receipt-actions button.is-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: #475467;
+}
+
+.public-receipt-actions button:disabled {
+  opacity: 0.55;
+}
+
+.public-receipt-note.is-error {
+  margin-top: -20px;
+  padding: 0 16px 28px;
+  font-size: 14px;
+  color: #b42318;
 }
 
 @media print {

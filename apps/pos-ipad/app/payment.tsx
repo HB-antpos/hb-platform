@@ -34,6 +34,7 @@ import {
   type UnifiedPaymentEntry,
   type UnifiedPaymentFacadeDependencies,
 } from "@/features/payments/ui";
+import { useReceiptQrControl } from "@/features/receipt-share/use-receipt-qr-control";
 import { BootstrapScreen } from "@/ui/screens/bootstrap-screen";
 import { offerPendingSalesScan } from "@/ui/scanner/pending-scan-handoff";
 import { RouteHidScannerCapture } from "@/ui/scanner/scanner-route-bridge";
@@ -173,6 +174,33 @@ export default function PaymentRoute() {
         await services.fulfilment.reprintCurrentReceipt(orderGuid),
       );
   }, [installmentEntry, runtime.services]);
+  // 「显示小票二维码」只对普通订单的成功页开放：分期成功页上的「订单号」是分期单号，
+  // 没有随订单上传登记的小票令牌，扫出来的链接打不开。
+  const receiptQrService = runtime.services?.receiptQr ?? null;
+  const customerDisplay = runtime.services?.customerDisplay;
+  const receiptQrOrder = useMemo(() => {
+    if (
+      !receiptQrService ||
+      installmentEntry ||
+      presenterState?.phase !== "success" ||
+      !presenterState.orderGuid
+    ) {
+      return null;
+    }
+    const cash = presenterState.checkout.cash;
+    return {
+      orderGuid: presenterState.orderGuid,
+      // 与成功页左栏同口径：有现金实收才有找零。
+      changeCents: cash.tenderedCents > 0 ? cash.changeCents : 0,
+      totalCents: presenterState.total.cents,
+    };
+  }, [installmentEntry, presenterState, receiptQrService]);
+  // 开关关闭 / 运行时不支持时返回 undefined：成功页不出现按钮，其余行为不变。
+  const receiptQr = useReceiptQrControl({
+    service: receiptQrService,
+    display: customerDisplay?.status === "available" ? customerDisplay : null,
+    order: receiptQrOrder,
+  });
 
   useEffect(() => {
     if (
@@ -358,13 +386,18 @@ export default function PaymentRoute() {
           }
           push("/payment-recovery" as Href);
         }}
-        onComplete={() => dismissTo("/sales" as Href)}
+        onComplete={() => {
+          // 点「开始下一单」离开成功页：客显上的小票二维码一并收起（没在显示时是空操作）。
+          void receiptQrService?.hide();
+          dismissTo("/sales" as Href);
+        }}
         // 分期未结动作已移交到恢复中心：销售页不再因它被拉回付款页，直接回收银页继续下一单。
         onParkedForRecovery={() => dismissTo("/sales" as Href)}
         presenter={presenter}
         scanner={runtime.services?.scanner?.router ?? null}
         {...(installmentModeControl ? { installmentModeControl } : {})}
         {...(printCurrentReceipt ? { onPrintReceipt: printCurrentReceipt } : {})}
+        {...(receiptQr ? { receiptQr } : {})}
       />
     </>
   );

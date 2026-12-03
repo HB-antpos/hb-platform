@@ -134,6 +134,10 @@ using (var scope = app.Services.CreateScope())
         var cashMovementSchemaInitializer = scope.ServiceProvider.GetRequiredService<ICashMovementSchemaInitializer>();
         await cashMovementSchemaInitializer.InitializeAsync();
 
+        // 顾客在线小票令牌登记表：启动时幂等建表（主 API 的公开小票接口会读这张表）。
+        var receiptDeviceLinkSchemaInitializer = scope.ServiceProvider.GetRequiredService<IReceiptDeviceLinkSchemaInitializer>();
+        await receiptDeviceLinkSchemaInitializer.InitializeAsync();
+
         var installmentRepaymentClaimSchemaInitializer = scope.ServiceProvider.GetRequiredService<IInstallmentRepaymentClaimSchemaInitializer>();
         await installmentRepaymentClaimSchemaInitializer.InitializeAsync();
 

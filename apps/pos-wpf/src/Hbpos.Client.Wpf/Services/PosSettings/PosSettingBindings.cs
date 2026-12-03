@@ -139,6 +139,33 @@ internal sealed class CustomerDisplayAdvertisementsBinding(ICustomerDisplayWindo
     }
 }
 
+/// <summary>
+/// 客显小票二维码：付款成功卡片上是否出现「显示小票二维码」按钮（点了客显才显示二维码），以及上传订单时是否登记小票令牌。
+/// 本机默认关——只有明确存成 "true" 才算开；与服务端「三层都没设置沿用本机值」一致，升级后不会凭空多出按钮。
+/// </summary>
+internal sealed class CustomerDisplayReceiptQrBinding(ILocalAppSettingsRepository repository) : IPosSettingBinding
+{
+    internal const string StorageKey = "PosSettings:CustomerDisplayReceiptQr";
+
+    public string Key => PosSettingKeys.CustomerDisplayReceiptQr;
+
+    public async Task<bool> ReadAsync(CancellationToken cancellationToken = default) =>
+        string.Equals(
+            (await repository.GetValueAsync(StorageKey, cancellationToken))?.Trim(),
+            bool.TrueString,
+            StringComparison.OrdinalIgnoreCase);
+
+    public async Task WriteAsync(bool value, CancellationToken cancellationToken = default)
+    {
+        if (await ReadAsync(cancellationToken) == value)
+        {
+            return;
+        }
+
+        await repository.SetValueAsync(StorageKey, value ? bool.TrueString : bool.FalseString, cancellationToken);
+    }
+}
+
 /// <summary>按 <see cref="PosSettingCatalog"/> 里 WPF 支持的项，创建全部本机存储适配。</summary>
 public static class PosSettingBindings
 {
@@ -181,6 +208,7 @@ public static class PosSettingBindings
             new AutoRestartBinding(restartStore),
             new ZellerUnmatchedRefundBinding(cardTerminalStore),
             new CustomerDisplayAdvertisementsBinding(customerDisplayPreferences),
+            new CustomerDisplayReceiptQrBinding(repository),
         ];
     }
 }

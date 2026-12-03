@@ -9,11 +9,14 @@ import {
 const POS_SETTINGS_SYNC_KEY = "pos_settings_sync_v1";
 /** 现金进出开关的本机值；只有字面量 true 算开，缺失 / 损坏 / 其他一律关。 */
 const POS_CASH_MOVEMENT_ENABLED_KEY = "pos_cash_movement_enabled_v1";
+/** 「客显小票二维码」开关的本机值；规则同上：只有字面量 true 算开，默认关。 */
+const POS_CUSTOMER_DISPLAY_RECEIPT_QR_KEY =
+  "pos_customer_display_receipt_qr_enabled_v1";
 
 type SettingsRow = Readonly<{ setting_value: unknown }>;
 
 /**
- * 总部设置下发的本机存储窄 facade：只读写两个固定键，业务层拿不到任意 app_settings。
+ * 总部设置下发的本机存储窄 facade：只读写几个固定键，业务层拿不到任意 app_settings。
  * 只保存非敏感的布尔开关、来源标签、指纹与计数，不含任何凭据或顾客信息。
  */
 export class PosSettingsSyncRepository implements PosSettingsLocalStorePort {
@@ -45,9 +48,33 @@ export class PosSettingsSyncRepository implements PosSettingsLocalStorePort {
 
   /** 现金进出本机开关：本期没有界面消费方，仅供同步写穿与以后的现金进出功能读取。 */
   public async loadCashMovementEnabled(): Promise<boolean> {
+    return this.loadBoolean(POS_CASH_MOVEMENT_ENABLED_KEY);
+  }
+
+  public async saveCashMovementEnabled(enabled: boolean): Promise<void> {
+    await this.upsert(POS_CASH_MOVEMENT_ENABLED_KEY, JSON.stringify(enabled === true));
+  }
+
+  /**
+   * 「客显小票二维码」本机开关（默认关）：设置页与总部下发都写这里，
+   * 付款成功页的按钮与订单上传是否带小票令牌都读它。
+   */
+  public async loadCustomerDisplayReceiptQrEnabled(): Promise<boolean> {
+    return this.loadBoolean(POS_CUSTOMER_DISPLAY_RECEIPT_QR_KEY);
+  }
+
+  public async saveCustomerDisplayReceiptQrEnabled(enabled: boolean): Promise<void> {
+    await this.upsert(
+      POS_CUSTOMER_DISPLAY_RECEIPT_QR_KEY,
+      JSON.stringify(enabled === true),
+    );
+  }
+
+  /** 布尔开关读取：缺失、不是字符串、JSON 损坏或不是字面量 true，一律当作关闭。 */
+  private async loadBoolean(key: string): Promise<boolean> {
     const row = await this.db.getFirst<SettingsRow>(
       "SELECT setting_value FROM app_settings WHERE setting_key = ?",
-      [POS_CASH_MOVEMENT_ENABLED_KEY],
+      [key],
     );
     if (!row || typeof row.setting_value !== "string") return false;
     try {
@@ -55,10 +82,6 @@ export class PosSettingsSyncRepository implements PosSettingsLocalStorePort {
     } catch {
       return false;
     }
-  }
-
-  public async saveCashMovementEnabled(enabled: boolean): Promise<void> {
-    await this.upsert(POS_CASH_MOVEMENT_ENABLED_KEY, JSON.stringify(enabled === true));
   }
 
   private async upsert(key: string, value: string): Promise<void> {

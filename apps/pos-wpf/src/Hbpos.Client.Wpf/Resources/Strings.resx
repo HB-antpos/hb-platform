@@ -340,6 +340,11 @@
   <data name="success.newTransaction" xml:space="preserve"><value>New Transaction</value></data>
   <data name="success.card.scanToContinue" xml:space="preserve"><value>Scan the next item to start a new sale</value></data>
   <data name="success.card.close" xml:space="preserve"><value>Close</value></data>
+  <data name="success.card.showReceiptQr" xml:space="preserve"><value>Show receipt QR</value></data>
+  <data name="success.card.hideReceiptQr" xml:space="preserve"><value>Hide receipt QR</value></data>
+  <data name="success.card.receiptQrShowing" xml:space="preserve"><value>Receipt QR is showing on the customer display</value></data>
+  <data name="success.card.receiptQrDisplayOff" xml:space="preserve"><value>Customer display is off. Turn it on to show the receipt QR.</value></data>
+  <data name="success.card.receiptQrUnavailable" xml:space="preserve"><value>Could not prepare the receipt QR. Please try again.</value></data>
   <data name="success.card.refundComplete" xml:space="preserve"><value>Refund complete</value></data>
   <data name="success.card.change" xml:space="preserve"><value>Change</value></data>
   <data name="success.card.giveToCustomer" xml:space="preserve"><value>Give to customer</value></data>
@@ -435,6 +440,14 @@
   <data name="customer.servedBy" xml:space="preserve"><value>Served by</value></data>
   <data name="customer.readyForPayment" xml:space="preserve"><value>Ready for Payment</value></data>
   <data name="customer.insertOrTap" xml:space="preserve"><value>Insert or tap card</value></data>
+  <data name="customer.totalPaid" xml:space="preserve"><value>Total Paid</value></data>
+  <data name="customer.paymentComplete" xml:space="preserve"><value>Payment complete</value></data>
+  <data name="customer.change" xml:space="preserve"><value>Change</value></data>
+  <data name="customer.thankYou" xml:space="preserve"><value>Thank you for shopping with us</value></data>
+  <data name="customer.receiptQr.badge" xml:space="preserve"><value>E-RECEIPT</value></data>
+  <data name="customer.receiptQr.title" xml:space="preserve"><value>Scan for your receipt</value></data>
+  <data name="customer.receiptQr.subtitle" xml:space="preserve"><value>View or save it on your phone</value></data>
+  <data name="customer.receiptQr.receiptNumber" xml:space="preserve"><value>Receipt</value></data>
   <data name="customerDisplay.window.opened" xml:space="preserve"><value>Customer display opened on the second display.</value></data>
   <data name="customerDisplay.window.openedNormal" xml:space="preserve"><value>Customer display opened in a normal window on the second display.</value></data>
   <data name="customerDisplay.window.openedFullscreen" xml:space="preserve"><value>Customer display opened full screen on the second display.</value></data>

@@ -140,6 +140,9 @@ public sealed class DeviceRuntimeStatusSchemaInitializerTests
                 services.RemoveAll<ICashMovementSchemaInitializer>();
                 services.AddSingleton<ICashMovementSchemaInitializer>(
                     new TestNoOpCashMovementSchemaInitializer());
+                services.RemoveAll<IReceiptDeviceLinkSchemaInitializer>();
+                services.AddSingleton<IReceiptDeviceLinkSchemaInitializer>(
+                    new TestNoOpReceiptDeviceLinkSchemaInitializer());
 
                 services.RemoveAll<ISquareTokenSchemaInitializer>();
                 services.AddSingleton<ISquareTokenSchemaInitializer>(new NoOpSquareTokenSchemaInitializer());

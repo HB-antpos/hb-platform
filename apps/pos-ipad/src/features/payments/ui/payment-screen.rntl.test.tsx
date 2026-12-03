@@ -4305,6 +4305,158 @@ test("支付完成页：绿色结果条、找零是全屏最大的数字、打�
   }
 });
 
+/** 小票二维码按钮用例共用的成功页 presenter（现金、有找零）。 */
+function receiptQrSuccessPresenter() {
+  return createUiPresenter({
+    phase: "success",
+    selectedMethod: "cash",
+    orderGuid: "6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e",
+    total: aud(4_780),
+    remaining: aud(0),
+    tenders: [
+      {
+        tenderGuid: "cash-receipt-qr",
+        method: "cash",
+        amount: aud(4_780),
+        reversible: true,
+      },
+    ],
+    allowedActions: actions(),
+  }).presenter;
+}
+
+test("支付完成页：不传小票二维码控制面（开关关闭）时没有该按钮，右栏与原来一致", async () => {
+  setPaymentWindowSize(1180, 820);
+  const screen = await render(
+    <PaymentScreen
+      locale="en"
+      onComplete={jest.fn()}
+      onPrintReceipt={jest.fn(async () => "completed" as const)}
+      presenter={receiptQrSuccessPresenter()}
+      showStatusStrip={false}
+    />,
+  );
+  try {
+    expect(screen.queryByTestId("payment-success-receipt-qr")).toBeNull();
+    expect(screen.queryByText("Show receipt QR")).toBeNull();
+    expect(screen.queryByText("Customer display is not connected")).toBeNull();
+    expect(screen.getByTestId("payment-success-print")).toBeTruthy();
+    expect(screen.getByTestId("payment-complete")).toBeTruthy();
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
+  }
+});
+
+test("支付完成页：小票二维码按钮在「打印小票」上方，样式同打印按钮；点击切换，显示中变绿并带状态行", async () => {
+  setPaymentWindowSize(1180, 820);
+  const onToggle = jest.fn();
+  const presenter = receiptQrSuccessPresenter();
+  const renderWith = (showing: boolean) => (
+    <PaymentScreen
+      locale="en"
+      onComplete={jest.fn()}
+      onPrintReceipt={jest.fn(async () => "completed" as const)}
+      presenter={presenter}
+      receiptQr={{ displayAvailable: true, showing, failed: false, onToggle }}
+      showStatusStrip={false}
+    />
+  );
+  const screen = await render(renderWith(false));
+  try {
+    // 点击前：次要按钮、large 尺寸（72），与「打印小票」同款；主按钮仍只有「New sale」。
+    const button = screen.getByTestId("payment-success-receipt-qr");
+    const print = screen.getByTestId("payment-success-print");
+    const complete = screen.getByTestId("payment-complete");
+    expect(screen.getByText("Show receipt QR")).toBeTruthy();
+    expect(button.props.accessibilityState).toEqual({ disabled: false });
+    expect(StyleSheet.flatten(button.props.style)).toMatchObject({
+      minHeight: 72,
+      backgroundColor: StyleSheet.flatten(print.props.style).backgroundColor,
+      borderColor: StyleSheet.flatten(print.props.style).borderColor,
+    });
+    expect(StyleSheet.flatten(complete.props.style)).toMatchObject({
+      backgroundColor: posColors.accent,
+      minHeight: 88,
+    });
+    // 三个按钮同在右栏，顺序：小票二维码 → 打印小票 → 开始下一单。
+    expect(button.parent).toBe(print.parent);
+    const column = print.parent!.children;
+    expect(column.indexOf(button)).toBeLessThan(column.indexOf(print));
+    expect(column.indexOf(print)).toBeLessThan(column.indexOf(complete));
+    expect(screen.queryByTestId("payment-success-receipt-qr-showing")).toBeNull();
+
+    await fireEvent.press(button);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    // 显示中：绿色成功色调的「Hide receipt QR」+ 上方绿色状态行。
+    await screen.rerender(renderWith(true));
+    const hide = screen.getByTestId("payment-success-receipt-qr");
+    expect(screen.getByText("Hide receipt QR")).toBeTruthy();
+    expect(screen.queryByText("Show receipt QR")).toBeNull();
+    expect(StyleSheet.flatten(hide.props.style)).toMatchObject({
+      minHeight: 72,
+      backgroundColor: posColors.greenSoft,
+    });
+    const status = screen.getByTestId("payment-success-receipt-qr-showing");
+    expect(
+      within(status).getByText("Receipt QR is showing on the customer display"),
+    ).toBeTruthy();
+    expect(
+      StyleSheet.flatten(
+        within(status).getByText("Receipt QR is showing on the customer display")
+          .props.style,
+      ).color,
+    ).toBe(posColors.green);
+    const showingColumn = hide.parent!.children;
+    expect(showingColumn.indexOf(status)).toBeLessThan(showingColumn.indexOf(hide));
+
+    await fireEvent.press(hide);
+    expect(onToggle).toHaveBeenCalledTimes(2);
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
+  }
+});
+
+test("支付完成页：客显未连接时小票二维码按钮置灰不可点并提示原因；显示失败时给出红色提示", async () => {
+  setPaymentWindowSize(1180, 820);
+  const onToggle = jest.fn();
+  const presenter = receiptQrSuccessPresenter();
+  const renderWith = (control: { displayAvailable: boolean; failed: boolean }) => (
+    <PaymentScreen
+      locale="zh"
+      onComplete={jest.fn()}
+      presenter={presenter}
+      receiptQr={{ ...control, showing: false, onToggle }}
+      showStatusStrip={false}
+    />
+  );
+  const screen = await render(
+    renderWith({ displayAvailable: false, failed: false }),
+  );
+  try {
+    const button = screen.getByTestId("payment-success-receipt-qr");
+    expect(screen.getByText("显示小票二维码")).toBeTruthy();
+    expect(button.props.accessibilityState).toEqual({ disabled: true });
+    expect(screen.getByText("客显未连接")).toBeTruthy();
+    await fireEvent.press(button);
+    expect(onToggle).not.toHaveBeenCalled();
+
+    await screen.rerender(renderWith({ displayAvailable: true, failed: true }));
+    expect(screen.queryByText("客显未连接")).toBeNull();
+    const failure = screen.getByTestId("payment-success-receipt-qr-failed");
+    expect(failure).toHaveTextContent("客显未能显示小票二维码，请重试。");
+    expect(StyleSheet.flatten(failure.props.style).color).toBe(posColors.red);
+    expect(
+      screen.getByTestId("payment-success-receipt-qr").props.accessibilityState,
+    ).toEqual({ disabled: false });
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
+  }
+});
+
 test("付款页跟随主题切换，纸币快捷键保持澳元纸币代表色", async () => {
   const { presenter } = createUiPresenter({ selectedMethod: "cash" });
   const screen = await render(

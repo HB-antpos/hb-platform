@@ -14,6 +14,7 @@
                Background="{StaticResource PosCustomerDisplayBackgroundBrush}">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <converters:LocalizationKeyConverter x:Key="LocalizationKeyConverter" />
         <Style x:Key="CustomerDisplayHeaderBaseStyle" TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource PosCustomerDisplaySurfaceBrush}" />
             <!-- 列头用专用的更亮颜色和 17px 字号：原来的 64% 白 + 14px 在客显上看不清。 -->
@@ -317,6 +318,76 @@
                     <Rectangle Opacity="0.18" Fill="#FF000000" />
                 </Grid>
             </Border>
+
+            <!-- 付款完成后的小票二维码：收银员在成功卡片上点了「显示小票二维码」才出现。
+                 此时商品行非空，广告固定在右侧这一格（见 ApplyPromotionLayout），这块不透明面板叠在广告之上把它盖住；
+                 广告视频本身静音，被盖住期间继续播放不会出声。
+                 内容按 400 宽设计，窄画布（4:3 屏右侧只有约 300 宽）时由 Viewbox 整块等比缩小，二维码不裁切。 -->
+            <Border x:Name="ReceiptQrPanel"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Panel.ZIndex="5"
+                    Margin="18,0,0,0"
+                    Padding="20,24"
+                    Background="{StaticResource PosCustomerDisplaySurfaceBrush}"
+                    BorderBrush="{StaticResource PosCustomerDisplayDividerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="18"
+                    AutomationProperties.AutomationId="CustomerDisplayReceiptQrPanel"
+                    Visibility="{Binding IsReceiptQrVisible, Converter={StaticResource BoolToVis}}">
+                <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel Width="400" HorizontalAlignment="Center">
+                        <Border HorizontalAlignment="Center"
+                                Padding="12,5"
+                                Background="{StaticResource PosCustomerDisplayAccentSurfaceBrush}"
+                                BorderBrush="{StaticResource PosCustomerDisplayAccentBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12">
+                            <TextBlock Text="{loc:Loc customer.receiptQr.badge}"
+                                       Foreground="{StaticResource PosCustomerDisplayAccentBrush}"
+                                       FontSize="13"
+                                       FontWeight="ExtraBold" />
+                        </Border>
+                        <TextBlock Text="{loc:Loc customer.receiptQr.title}"
+                                   Margin="0,14,0,0"
+                                   Foreground="{StaticResource PosCustomerDisplayTextBrush}"
+                                   FontSize="30"
+                                   FontWeight="Black"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{loc:Loc customer.receiptQr.subtitle}"
+                                   Margin="0,6,0,0"
+                                   Foreground="{StaticResource PosCustomerDisplayMutedTextBrush}"
+                                   FontSize="16"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap" />
+                        <!-- 二维码必须白底：位图自带 4 格静区，白色方块再留一圈内边距，圆角不会切到码。
+                             位图按 592 像素生成（29+8 格 × 16），显示成 284，缩放后边缘仍然清楚。 -->
+                        <Border Width="296"
+                                Height="296"
+                                Margin="0,22,0,0"
+                                Padding="6"
+                                HorizontalAlignment="Center"
+                                Background="#FFFFFFFF"
+                                CornerRadius="14">
+                            <Image Source="{Binding ReceiptQrUrl, Converter={StaticResource ReceiptQrCodeImageSourceConverter}, ConverterParameter=592}"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   AutomationProperties.AutomationId="CustomerDisplayReceiptQrImage" />
+                        </Border>
+                        <TextBlock Margin="0,18,0,0"
+                                   Foreground="{StaticResource PosCustomerDisplayMutedTextBrush}"
+                                   FontSize="15"
+                                   TextAlignment="Center">
+                            <Run Text="{loc:Loc customer.receiptQr.receiptNumber}" />
+                            <Run Text=" " />
+                            <Run Text="{Binding ReceiptShortCodeDisplay, Mode=OneWay}"
+                                 Foreground="{StaticResource PosCustomerDisplayTextBrush}"
+                                 FontWeight="Bold" />
+                        </TextBlock>
+                    </StackPanel>
+                </Viewbox>
+            </Border>
         </Grid>
 
         <Border x:Name="SummaryPanel"
@@ -392,7 +463,25 @@
                 </Grid>
 
                 <StackPanel Grid.Column="1" Margin="0,0,20,0" VerticalAlignment="Center">
-                    <TextBlock Text="{loc:Loc customer.totalToPay}" Foreground="{StaticResource PosCustomerDisplayTextBrush}" FontSize="16" FontWeight="Black" HorizontalAlignment="Right" />
+                    <!-- 小票二维码画面下钱已经付完，标签从「应付」换成「实付」（退款单为「退款合计」）；两条标签同一位置二选一。 -->
+                    <TextBlock Text="{loc:Loc customer.totalToPay}" Foreground="{StaticResource PosCustomerDisplayTextBrush}" FontSize="16" FontWeight="Black" HorizontalAlignment="Right">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsReceiptQrVisible}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding ReceiptTotalLabelKey, Converter={StaticResource LocalizationKeyConverter}}"
+                               Foreground="{StaticResource PosCustomerDisplayTextBrush}"
+                               FontSize="16"
+                               FontWeight="Black"
+                               HorizontalAlignment="Right"
+                               Visibility="{Binding IsReceiptQrVisible, Converter={StaticResource BoolToVis}}" />
                     <Viewbox MaxWidth="200" MaxHeight="68" HorizontalAlignment="Right" StretchDirection="DownOnly">
                         <TextBlock Text="{Binding TotalToPay, StringFormat={}{0:C2}}" Foreground="{StaticResource PosCustomerDisplayAmountBrush}" FontSize="62" FontWeight="Black" />
                     </Viewbox>
@@ -405,10 +494,60 @@
                         CornerRadius="12"
                         Padding="16"
                         VerticalAlignment="Center">
-                    <StackPanel>
-                        <TextBlock Text="{loc:Loc customer.readyForPayment}" Foreground="{StaticResource PosCustomerDisplayAccentBrush}" FontSize="18" FontWeight="Black" />
-                        <TextBlock Text="{loc:Loc customer.insertOrTap}" Foreground="{StaticResource PosCustomerDisplayTextBrush}" FontSize="15" Margin="0,4,0,0" />
-                    </StackPanel>
+                    <Grid>
+                        <StackPanel>
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsReceiptQrVisible}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="{loc:Loc customer.readyForPayment}" Foreground="{StaticResource PosCustomerDisplayAccentBrush}" FontSize="18" FontWeight="Black" />
+                            <TextBlock Text="{loc:Loc customer.insertOrTap}" Foreground="{StaticResource PosCustomerDisplayTextBrush}" FontSize="15" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <!-- 小票二维码画面：状态卡改成「付款完成」。有现金找零时把找零金额放大（顾客此刻最关心的数字），没有找零时显示感谢语。 -->
+                        <StackPanel Visibility="{Binding IsReceiptQrVisible, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ReceiptStatusTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                       Foreground="{StaticResource PosCustomerDisplayAccentBrush}"
+                                       FontSize="18"
+                                       FontWeight="Black"
+                                       TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,2,0,0"
+                                        Visibility="{Binding HasReceiptChange, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{loc:Loc customer.change}"
+                                           Foreground="{StaticResource PosCustomerDisplayMutedTextBrush}"
+                                           FontSize="15"
+                                           VerticalAlignment="Bottom"
+                                           Margin="0,0,8,4" />
+                                <TextBlock Text="{Binding ReceiptChangeDisplay}"
+                                           Foreground="{StaticResource PosCustomerDisplayTextBrush}"
+                                           FontSize="24"
+                                           FontWeight="Black"
+                                           AutomationProperties.AutomationId="CustomerDisplayReceiptChange" />
+                            </StackPanel>
+                            <TextBlock Text="{loc:Loc customer.thankYou}"
+                                       Foreground="{StaticResource PosCustomerDisplayTextBrush}"
+                                       FontSize="15"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasReceiptChange}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Grid>
                 </Border>
             </Grid>
             </Border>

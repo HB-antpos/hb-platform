@@ -431,6 +431,9 @@ export const settingsEnglishCopy = {
   "peripherals.externalDisplay": "External display",
   "action.enabled": "Enabled",
   "peripherals.testDisplay": "Test",
+  "peripherals.receiptQr": "Receipt QR on customer display",
+  "peripherals.receiptQrHint":
+    "Adds a Show receipt QR button to the payment complete screen; the QR appears on the customer display only after it is tapped.",
   "bleScanner.title": "Bluetooth scanner",
   "bleScanner.hint": "Once connected, scans work on sales, login and supervisor approval without an input field and without hiding the on-screen keyboard.",
   "bleScanner.state.not-paired": "Not connected",
@@ -1257,6 +1260,9 @@ export const settingsChineseCopy = {
   "peripherals.externalDisplay": "独立客显",
   "action.enabled": "启用",
   "peripherals.testDisplay": "测试画面",
+  "peripherals.receiptQr": "客显小票二维码",
+  "peripherals.receiptQrHint":
+    "付款完成页出现「显示小票二维码」按钮，点了客显才显示",
   "bleScanner.title": "蓝牙扫码枪",
   "bleScanner.hint": "连接后在销售、登录、主管授权等扫码场景直接可用，不占用输入框、不收起屏幕键盘。",
   "bleScanner.state.not-paired": "未连接",
