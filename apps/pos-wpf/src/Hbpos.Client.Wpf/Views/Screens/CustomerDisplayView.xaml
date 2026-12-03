@@ -476,7 +476,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Text="{Binding ReceiptTotalLabelKey, Converter={StaticResource LocalizationKeyConverter}}"
+                    <TextBlock Text="{loc:LocKey ReceiptTotalLabelKey}"
                                Foreground="{StaticResource PosCustomerDisplayTextBrush}"
                                FontSize="16"
                                FontWeight="Black"
@@ -511,7 +511,7 @@
                         </StackPanel>
                         <!-- 小票二维码画面：状态卡改成「付款完成」。有现金找零时把找零金额放大（顾客此刻最关心的数字），没有找零时显示感谢语。 -->
                         <StackPanel Visibility="{Binding IsReceiptQrVisible, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding ReceiptStatusTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                            <TextBlock Text="{loc:LocKey ReceiptStatusTitleKey}"
                                        Foreground="{StaticResource PosCustomerDisplayAccentBrush}"
                                        FontSize="18"
                                        FontWeight="Black"

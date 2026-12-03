@@ -524,6 +524,8 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
     private void OnCultureChanged(object? sender, EventArgs e)
     {
         RaiseLocalizedProperties();
+        // 成功卡片可能正开着时切换语言：日期要跟着换版式。
+        LastSale?.RefreshLocalizedText();
     }
 
     partial void OnSelectedItemChanged(SellableItemDto? value)

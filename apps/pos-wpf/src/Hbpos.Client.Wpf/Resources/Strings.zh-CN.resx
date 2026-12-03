@@ -5464,4 +5464,7 @@
   <data name="dailyClose.cashOut" xml:space="preserve">
     <value>现金取出</value>
   </data>
+  <data name="success.card.soldAtFormat" xml:space="preserve">
+    <value>yyyy年M月d日 HH:mm</value>
+  </data>
 </root>

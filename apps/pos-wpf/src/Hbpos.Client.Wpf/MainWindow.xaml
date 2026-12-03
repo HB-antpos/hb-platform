@@ -2742,7 +2742,7 @@
                                 ToolTip="{loc:Loc shell.window.close}">
                             <materialDesign:PackIcon Kind="Close" Width="18" Height="18" />
                         </Button>
-                        <TextBlock Text="{Binding CardPaymentErrorOverlay.TitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                        <TextBlock Text="{loc:LocKey CardPaymentErrorOverlay.TitleKey}"
                                    FontSize="20"
                                    FontWeight="Black"
                                    Foreground="{DynamicResource PosTextBrush}"
@@ -2786,7 +2786,7 @@
                                 Margin="0,0,8,0"
                                 Visibility="{Binding CardPaymentErrorOverlay.HasPrimaryAction, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
                                 Style="{StaticResource PosPrimaryButtonStyle}">
-                            <TextBlock Text="{Binding CardPaymentErrorOverlay.PrimaryButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                            <TextBlock Text="{loc:LocKey CardPaymentErrorOverlay.PrimaryButtonTextKey}"
                                        Foreground="White"
                                        FontWeight="Bold" />
                         </Button>
@@ -2794,7 +2794,7 @@
                                 MinWidth="112"
                                 Height="44"
                                 Style="{StaticResource PosPrimaryButtonStyle}">
-                            <TextBlock Text="{Binding CardPaymentErrorOverlay.ButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                            <TextBlock Text="{loc:LocKey CardPaymentErrorOverlay.ButtonTextKey}"
                                        Foreground="White"
                                        FontWeight="Bold" />
                         </Button>
