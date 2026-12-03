@@ -28,6 +28,7 @@ internal sealed partial class FaceMatchSettings
     public const double DefaultUnwelcomeThreshold = 95;
 
     private readonly Dictionary<string, StoreThresholds> _storeThresholds;
+    private readonly Dictionary<string, FaceEngineKind> _storeEngines = new(StringComparer.OrdinalIgnoreCase);
 
     private FaceMatchSettings()
     {
@@ -96,6 +97,13 @@ internal sealed partial class FaceMatchSettings
 
     /// <summary>名单命中任务的人脸图保留天数（设计第 14.3 节为 7 天）。</summary>
     public int UnwelcomeImageRetentionDays { get; private set; } = 7;
+
+    /// <summary>全局比对引擎（<c>FaceMatch:Engine</c>：tencent / local，默认 tencent）。</summary>
+    public FaceEngineKind Engine { get; private set; } = FaceEngineKind.Tencent;
+
+    /// <summary>取某门店用哪个引擎：先看 <c>FaceMatch:Stores:{storeCode}:Engine</c>，没有则用全局值。</summary>
+    public FaceEngineKind EngineFor(string storeCode)
+        => _storeEngines.TryGetValue(storeCode, out var engine) ? engine : Engine;
 
     /// <summary>取某门店的阈值：先看 <c>FaceMatch:Stores:{storeCode}:*</c> 覆盖，没有则用全局值。</summary>
     public StoreThresholds ThresholdsFor(string storeCode)
@@ -168,7 +176,9 @@ internal sealed partial class FaceMatchSettings
         settings.MatchMaxLocalAgeMinutes = ReadInt(section, "MatchMaxLocalAgeMinutes", 15, 1, 1440, problems);
         settings.UnwelcomeImageRetentionDays = ReadInt(section, "Unwelcome:ImageRetentionDays", 7, 1, 30, problems);
 
-        // 按门店覆盖阈值：FaceMatch:Stores:{storeCode}:StaffThreshold / VisitorThreshold / UnwelcomeThreshold。
+        settings.Engine = ReadEngine(section, "Engine", FaceEngineKind.Tencent, problems, "FaceMatch:");
+
+        // 按门店覆盖阈值与引擎：FaceMatch:Stores:{storeCode}:StaffThreshold / VisitorThreshold / UnwelcomeThreshold / Engine。
         foreach (var storeSection in section.GetSection("Stores").GetChildren())
         {
             var storeKey = storeSection.Key;
@@ -183,6 +193,10 @@ internal sealed partial class FaceMatchSettings
             var unwelcome = ReadDouble(storeSection, "UnwelcomeThreshold", settings.UnwelcomeThreshold, problems, "FaceMatch:Stores:*:");
             CheckThresholdOrder("FaceMatch:Stores:*", staff, visitor, unwelcome, problems);
             settings._storeThresholds[storeKey] = new StoreThresholds(staff, visitor, unwelcome);
+            if (!string.IsNullOrWhiteSpace(storeSection["Engine"]))
+            {
+                settings._storeEngines[storeKey] = ReadEngine(storeSection, "Engine", settings.Engine, problems, "FaceMatch:Stores:*:");
+            }
         }
 
         if (problems.Count == 0)
@@ -227,6 +241,32 @@ internal sealed partial class FaceMatchSettings
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// 读引擎种类。只认 tencent / local（不分大小写）；写错不猜，记为配置问题——
+    /// 引擎决定人脸发往哪里，拼错时悄悄落回默认值是不能接受的。
+    /// </summary>
+    private static FaceEngineKind ReadEngine(IConfiguration section, string key, FaceEngineKind defaultValue, List<string> problems, string labelPrefix)
+    {
+        var raw = section[key]?.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            return defaultValue;
+        }
+
+        if (raw.Equals("tencent", StringComparison.OrdinalIgnoreCase))
+        {
+            return FaceEngineKind.Tencent;
+        }
+
+        if (raw.Equals("local", StringComparison.OrdinalIgnoreCase))
+        {
+            return FaceEngineKind.Local;
+        }
+
+        problems.Add(labelPrefix + key + " must be tencent or local");
+        return defaultValue;
     }
 
     private static int ReadInt(IConfiguration section, string key, int defaultValue, int min, int max, List<string> problems)

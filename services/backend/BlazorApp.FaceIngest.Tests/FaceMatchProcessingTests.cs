@@ -557,6 +557,80 @@ public sealed class FaceMatchProcessingTests
         Assert.Equal(2, harness.Http.Requests.Count(request => request.Headers["X-TC-Action"] == "SearchFacesReturnsByGroup"));
     }
 
+    // ------------------------------------------------------------------ Match：引擎选择
+
+    [Fact]
+    public async Task 引擎选择_门店选了本地引擎但本地引擎不可用_不比对_也绝不改发腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local");
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        // 关键断言：腾讯云那边一次调用都没有（搜索、建库、建人都没有）。
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Empty(harness.Engine.CreatedPersons);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0, 0), (total.Capture, total.ApiFailure, total.UniqueVisitor, total.LowQuality));
+        AssertStoredLikeCapture(harness);
+    }
+
+    [Fact]
+    public async Task 引擎选择_门店选了本地引擎且可用_只调用本地引擎()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local",
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Single(harness.LocalEngine.CreatedGroups);
+        Assert.Single(harness.LocalEngine.CreatedPersons);
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Empty(harness.Engine.CreatedPersons);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.UniqueVisitor, total.ApiFailure));
+    }
+
+    [Fact]
+    public async Task 引擎选择_全局本地_个别门店可改回腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Engine"] = "local";
+                settings["FaceMatch:Stores:S1001:Engine"] = "tencent";
+            },
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.LocalEngine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_默认是腾讯云_即使本地引擎可用也不用()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, dedup: true)], localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.LocalEngine.Searches);
+        Assert.Empty(harness.LocalEngine.CreatedGroups);
+    }
+
     // ------------------------------------------------------------------ Match：腾讯云失败
 
     [Fact]

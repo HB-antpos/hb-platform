@@ -1460,6 +1460,8 @@ ORDER BY StoreCode, StatDate, StatHour;
 | `FACE_MATCH_UNWELCOME_THRESHOLD` | `95` | 名单阈值（很严）。**不得低于员工 / 访客阈值**，否则匹配整体关闭 |
 | `FACE_MATCH_STAFF_SUPPRESS_SECONDS` | `30` | 员工命中后同摄像机抑制窗口；`0` 关闭 |
 | `FACE_MATCH_MIN_EDGE_PIXELS` / `FACE_MATCH_MIN_FACE_BYTES` | `80` / `4096` | 质量闸门 |
+| `FACE_MATCH_MIN_CAMERA_SCORE` | `0` | 质量闸门：摄像机人脸评分下限（0–100）；`0` 不启用 |
+| `FACE_MATCH_ENGINE` | `tencent` | 比对引擎：`tencent` 或 `local`（本机模型）。按门店覆盖用配置键 `FaceMatch:Stores:{门店}:Engine`（环境变量形如 `FaceMatch__Stores__1013__Engine=local`，需自行加进 compose）。**写错不猜**：值不是这两个之一时比对整体关闭。**选了 `local` 而本地引擎不可用时，该门店不做比对、计入失败并告警，绝不改用腾讯云** |
 
 不开放 `.env` 覆盖、沿用 appsettings 默认的项：重试次数 / 退避（`FaceMatch:Retry:*`）、熔断时长（`FatalCooldownSeconds=60`）、档案刷新（`ProfileRefreshSeconds=30`）、
 Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`；2026-10-16 起不再使用，入库重试按 `ProcessingMaxAttempts`）、命中图保留（`Unwelcome:ImageRetentionDays=7`）。

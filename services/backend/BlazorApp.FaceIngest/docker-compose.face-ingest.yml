@@ -62,6 +62,8 @@ services:
       - FaceIngest__Cos__Region=${FACE_INGEST_COS_REGION:-}
       - FaceIngest__Cos__SecretId=${FACE_INGEST_COS_SECRET_ID:-}
       - FaceIngest__Cos__SecretKey=${FACE_INGEST_COS_SECRET_KEY:-}
+      # 比对引擎：tencent（默认）或 local（本机模型）。选了 local 而本地引擎不可用时不做比对，绝不改用腾讯云。
+      - FaceMatch__Engine=${FACE_MATCH_ENGINE:-tencent}
       # ---- 人脸比对（腾讯云 IAI，设计 docs/design/face-matching-service-20261012.md；详见 runbook 第 17 节）。----
       # 全部有默认值、默认关闭：没有 SECRET_ID/KEY 时匹配整体关闭、一切保持 P1 现状。
       # 腾讯云凭据只认下面这一对（接收端「搜索」子账号 face-match-matcher），绝不使用 COS 密钥或主密钥顶替。

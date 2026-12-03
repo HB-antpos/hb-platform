@@ -255,4 +255,43 @@ public sealed class FaceMatchSettingsTests
         Assert.Contains("SecretId has an invalid format", settings.DisabledReason, StringComparison.Ordinal);
         Assert.DoesNotContain("Injected", settings.DisabledReason, StringComparison.Ordinal);
     }
+
+    // ------------------------------------------------------------------ 引擎选择
+
+    [Fact]
+    public void 引擎_默认腾讯云_可全局设置并按门店覆盖_不分大小写()
+    {
+        var defaults = Create(data => Valid(data));
+        Assert.Equal(FaceEngineKind.Tencent, defaults.Engine);
+        Assert.Equal(FaceEngineKind.Tencent, defaults.EngineFor("1013"));
+
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Engine"] = "Local";
+            data["FaceMatch:Stores:1042:Engine"] = "TENCENT";
+        });
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.Equal(FaceEngineKind.Local, settings.Engine);
+        Assert.Equal(FaceEngineKind.Local, settings.EngineFor("1013"));
+        Assert.Equal(FaceEngineKind.Tencent, settings.EngineFor("1042"));
+    }
+
+    [Theory]
+    [InlineData("FaceMatch:Engine", "aws", "FaceMatch:Engine")]
+    [InlineData("FaceMatch:Engine", "tencent-cloud", "FaceMatch:Engine")]
+    [InlineData("FaceMatch:Stores:1013:Engine", "locl", "FaceMatch:Stores:*:Engine")]
+    public void 引擎_写错不猜_整体关闭并指出是哪一项(string key, string value, string expectedLabel)
+    {
+        // 引擎决定人脸发往哪里：拼错时悄悄落回默认的腾讯云是不能接受的。
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data[key] = value;
+        });
+
+        Assert.False(settings.MatcherEnabled);
+        Assert.Contains(expectedLabel, settings.DisabledReason, StringComparison.Ordinal);
+    }
 }

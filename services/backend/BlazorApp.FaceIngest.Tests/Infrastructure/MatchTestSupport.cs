@@ -77,6 +77,9 @@ internal sealed class MatchHarness : IDisposable
 
     public FakeFaceEngine Engine { get; } = new();
 
+    /// <summary>本地引擎的替身；只有 <c>CreateAsync(localEngine: true)</c> 时才注册进宿主。</summary>
+    public FakeFaceEngine LocalEngine { get; } = new();
+
     public FakeFaceMatchStore Store { get; } = new();
 
     public FakeFaceStoreProfileRepository Profiles { get; } = new();
@@ -105,7 +108,8 @@ internal sealed class MatchHarness : IDisposable
         bool realTencentClient = false,
         Action<Dictionary<string, string?>>? configure = null,
         bool profilesLoadFails = false,
-        bool loadProfiles = true)
+        bool loadProfiles = true,
+        bool localEngine = false)
     {
         var harness = new MatchHarness();
         var factory = new FaceIngestAppFactory(options =>
@@ -143,6 +147,11 @@ internal sealed class MatchHarness : IDisposable
                     services.RemoveAll<IVisitorRegistry>();
                     services.AddSingleton<IFaceMatcher>(h.Engine);
                     services.AddSingleton<IVisitorRegistry>(h.Engine);
+                }
+
+                if (localEngine)
+                {
+                    services.AddSingleton(new LocalFaceEngineSet(h.LocalEngine, h.LocalEngine));
                 }
 
                 // 不管用不用真实客户端，腾讯云命名客户端的出口一律换成假处理器：测试绝不会连外网。
