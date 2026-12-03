@@ -128,6 +128,42 @@ public sealed class FaceCaptureResultService(
         }
     }
 
+    public async Task<FaceMatchImageContent> GetFaceImageAsync(
+        string captureId, string imageId, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken = default)
+    {
+        if (!canViewImages)
+        {
+            throw new FaceMatchException(403, "FACE_IMAGE_FORBIDDEN", "没有权限查看人脸抓拍图片。");
+        }
+
+        if (!IdPattern.IsMatch(captureId ?? string.Empty) || !IdPattern.IsMatch(imageId ?? string.Empty))
+        {
+            throw FaceMatchErrors.NotFound("抓拍图片");
+        }
+
+        // 背景大图里可能有多个人，拿去建档会指向错误的人：这里只放行本条抓拍的人脸小图。
+        // 门店范围与审计仍由 GetImageAsync 负责；两步的失败都是同一个 404，不泄露编号是否存在。
+        if (!await IsFaceImageAsync(captureId!, imageId!))
+        {
+            throw FaceMatchErrors.NotFound("抓拍图片");
+        }
+
+        return await GetImageAsync(captureId!, imageId!, actor, canViewImages, cancellationToken);
+    }
+
+    private async Task<bool> IsFaceImageAsync(string captureId, string imageId)
+    {
+        var parameters = new List<SugarParameter>
+        {
+            new("@captureId", captureId, System.Data.DbType.AnsiStringFixedLength) { Size = 32 },
+            new("@imageId", imageId, System.Data.DbType.AnsiStringFixedLength) { Size = 32 },
+        };
+        var rows = await _db.Ado.SqlQueryAsync<ImageRow>(
+            "SELECT ImageId, CaptureId, Kind, PartIndex FROM FaceCaptureImage WHERE CaptureId = @captureId AND ImageId = @imageId",
+            parameters);
+        return rows.Any(row => row.Kind == ImageKindFace);
+    }
+
     private async Task<List<FaceCaptureResultDto>> BuildDtosAsync(
         IReadOnlyList<ResultRow> rows, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken)
     {

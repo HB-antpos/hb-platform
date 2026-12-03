@@ -72,6 +72,8 @@
       "FACE_MATCH_ENTRY_EXPIRED": "该条目已到期，不能再批准",
       "FACE_MATCH_UNWELCOME_NOT_ENABLED": "条目的生效门店都还没有开启不受欢迎人员名单，暂时不能批准；请先在门店档案里开启",
       "FACE_MATCH_ENTRY_CHANGED": "条目刚被别人修改，请刷新后重试",
+      "FACE_MATCH_ENTRY_NOT_RENEWABLE": "该条目不能续期：只有已生效、或到期后仍在保留期内的条目可以续期；参考照片清理后请重新提交",
+      "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS": "条目刚到期，系统正在停用它，请几分钟后再续期",
       "FACE_MATCH_TASK_CLOSED": "该复核任务已结束",
       "FACE_MATCH_SAME_REVIEWER": "该任务已有你的判断，需要由另一位有复核权限的同事继续处理。",
       "FACE_MATCH_TASK_CHANGED": "该任务刚被别人处理，请刷新后重试",
@@ -90,7 +92,13 @@
       "FACE_CAMERA_NOT_FOUND": "摄像机不存在，请刷新列表",
       "FACE_CAMERA_ID_EXISTS": "该摄像头编号已存在，请换一个编号",
       "FACE_CAMERA_TOKEN_CONFLICT": "生成令牌时冲突，请重试",
-      "FACE_CAMERA_SECRET_MISSING": "服务返回的结果不完整，摄像头可能已创建或已重新生成令牌，请刷新列表确认，必要时重新生成令牌"
+      "FACE_CAMERA_SECRET_MISSING": "服务返回的结果不完整，摄像头可能已创建或已重新生成令牌，请刷新列表确认，必要时重新生成令牌",
+      "FACE_MATCH_CONSENT_WITHDRAWN": "这名员工的同意记录已撤回，需要重新取得同意后才能登记。",
+      "FACE_MATCH_NSW_NOTICE_REQUIRED": "这名员工在 NSW 门店工作，登记前必须有书面通知日期。",
+      "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "NSW 员工须在登记前至少 14 天收到书面通知，目前不满 14 天。",
+      "FACE_MATCH_ENROLLMENT_EXISTS": "这名员工已有有效的人脸登记，请返回重新选择员工。",
+      "FACE_MATCH_ENROLLMENT_FULL": "这名员工的登记照已满 5 张，不能再追加。",
+      "FACE_MATCH_ENROLLMENT_CHANGED": "这名员工的登记刚被别人修改，请返回重新选择员工后再试。"
     }
   },
   "validation": {
@@ -103,6 +111,7 @@
     "expiresRequired": "请选择到期日",
     "expiresPast": "到期日必须晚于今天",
     "expiresTooFar": "到期日最晚为今天起 {{months}} 个月",
+    "renewNotLater": "新的到期日必须晚于原到期日",
     "photoCountRange": "请上传 {{min}}–{{max}} 张照片",
     "photoEmpty": "有一张照片是空的，请重新选择",
     "photoTooLarge": "照片不能超过 {{maxMb}}MB",
@@ -119,6 +128,7 @@
     "empty": "没有名单条目",
     "expiringSoon": "{{days}} 天后到期",
     "cleanupPending": "清理中",
+    "renewableUntil": "可续期至 {{date}}",
     "category": {
       "violence": "暴力或威胁（员工或顾客）",
       "organisedTheft": "有组织或有记录的反复盗窃",
@@ -143,6 +153,7 @@
     "actions": {
       "create": "提交条目",
       "approve": "批准",
+      "renew": "续期",
       "dispute": "申诉备注",
       "withdraw": "撤回"
     },
@@ -163,6 +174,15 @@
       "contentTwo": "该条目需要 {{needed}} 位不同的批准人，目前已有 {{done}} 位。你的批准会计入进度，满额后才生效；管理员一人批准即可直接生效。",
       "ok": "确认批准",
       "done": "已批准"
+    },
+    "renew": {
+      "title": "续期条目",
+      "contentActive": "把到期日往后延，条目继续生效。新的到期日最晚为今天起 {{months}} 个月。",
+      "contentExpired": "条目已到期并停用，参考照片保留到 {{until}}。续期后会用保留的参考照片重新建档并恢复生效；过了这一天照片会被删除，只能重新提交。",
+      "currentExpiry": "原到期日 {{date}}",
+      "atMax": "原到期日已经是允许的最晚日期，暂时不能再往后延。",
+      "ok": "确认续期",
+      "done": "条目已续期"
     },
     "withdraw": {
       "title": "撤回条目",
@@ -191,7 +211,7 @@
     "storeScopeHint": "默认只选事件发生的门店；至少选择一家（已选 {{count}} 家）。",
     "noStores": "没有可选的门店",
     "expiresOn": "到期日",
-    "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用并删除。",
+    "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用，参考照片保留一段时间以便续期，之后删除。",
     "expiresPreset": "{{months}} 个月后",
     "expiresPlaceholder": "选择到期日",
     "photos": "参考照片",
@@ -202,7 +222,11 @@
     "confirmOk": "确认提交",
     "submittedTitle": "已提交",
     "submittedMessage": "条目已提交，等待批准人批准后生效。",
-    "uncertainNote": "请先回到列表确认条目是否已经提交，避免重复提交。"
+    "uncertainNote": "请先回到列表确认条目是否已经提交，避免重复提交。",
+    "captureSource": {
+      "title": "抓拍人脸（第 1 张参考照片）",
+      "hint": "提交时由服务器复制这张图。抓拍图较小或模糊时，批准时可能被人脸服务拒绝。"
+    }
   },
   "photo": {
     "count": "{{count}} / {{max}}",
@@ -363,7 +387,8 @@
       },
       "hitImage": "命中图",
       "referenceImage": "名单参考照片",
-      "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。"
+      "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。",
+      "addToList": "加入不受欢迎名单"
     },
     "timeline": {
       "created": "命中任务已创建",
@@ -616,5 +641,40 @@
     "hide": "隐藏头像缩略图",
     "show": "显示头像缩略图",
     "hint": "一键隐藏或显示列表里全部头像缩略图，会记住你的选择"
+  },
+  "staffEnroll": {
+    "open": "设为员工",
+    "title": "设为员工",
+    "intro": "把这张抓拍照登记到员工名下，之后客流统计会把这个人排除。",
+    "search": "按姓名或邮箱搜索本店员工",
+    "searching": "正在读取员工…",
+    "empty": "本店没有匹配的员工。",
+    "retry": "重试",
+    "enrolled": "已登记人脸",
+    "notEnrolled": "未登记",
+    "change": "换一个员工",
+    "appendNotice": "{{name}} 已有人脸登记。这张抓拍照会追加到现有登记里（每人最多 5 张）。",
+    "reuseNotice": "{{name}} 已有同意记录（版本 {{version}}），可以直接登记。",
+    "consentTitle": "员工同意",
+    "purposeNotice": "同意书要点：用途仅限客流统计中排除员工，不用于考勤、绩效或其他用途；自愿，撤回无不利后果；告知数据发送到腾讯云；与劳动合同分开单独签署。",
+    "version": "同意书版本",
+    "versionHint": "填写员工阅读的那一版同意书的版本号。",
+    "noticeDate": "NSW 书面通知日期",
+    "noticeHint": "这名员工在 NSW 门店工作，须在登记前至少 {{days}} 天收到书面通知。",
+    "noticePlaceholder": "选择日期",
+    "agree": "员工本人在场，已阅读并同意上述内容",
+    "qualityHint": "抓拍照太小或模糊时会被腾讯云拒绝，换一条更清晰的抓拍再试。",
+    "submitAppend": "追加这张照片",
+    "submit": "登记为员工",
+    "successTitle": "已登记",
+    "successContent": "{{name}} 现在有 {{count}} 张登记照。",
+    "done": "完成",
+    "validation": {
+      "versionRequired": "请填写同意书版本。",
+      "versionTooLong": "版本号最长 {{max}} 位。",
+      "noticeRequired": "请选择书面通知日期。",
+      "noticeTooRecent": "通知日期距今不满 {{days}} 天，暂时不能登记。",
+      "agreeRequired": "需要员工本人同意后才能登记。"
+    }
   }
 }

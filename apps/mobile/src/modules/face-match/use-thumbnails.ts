@@ -1,4 +1,4 @@
-// 抓拍列表缩略图的 React 钩子：把 thumbnail-loader（纯逻辑）接到组件生命周期上。
+// 列表缩略图（抓拍 / 命中列表、名单条目列表）的 React 钩子：把 thumbnail-loader（纯逻辑）接到组件生命周期上。
 // 缩略图只放内存（本钩子的 state 与 loader 内部 Map），不走 react-query、不写磁盘、不进日志（source-contract 守住）。
 // 离开页面（卸载 / 失焦）、切后台（含 iOS inactive）、点「眼睛」隐藏时立即清空并中止在途请求。
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -47,10 +47,17 @@ export interface ThumbnailsHandle {
 }
 
 /**
+ * 缩略图来自哪个接口：results = 抓拍 / 命中（POST /results/thumbnails）；entries = 名单条目（POST /unwelcome/entries/thumbnails）。
+ * 两个接口权限不同，一个列表只用一种来源，不混发。
+ */
+export type ThumbnailSource = "results" | "entries";
+
+/**
  * @param enabled 页面是否应该加载缩略图：「眼睛」开着、偏好已读出、页面在前台聚焦。
  * 应用离开前台时即使 enabled 仍为 true 也会立即清空，回到前台后按最近一次需求重新取。
+ * @param source 缩略图来源，默认抓拍 / 命中；名单条目列表传 "entries"。
  */
-export function useThumbnails(enabled: boolean): ThumbnailsHandle {
+export function useThumbnails(enabled: boolean, source: ThumbnailSource = "results"): ThumbnailsHandle {
   const [states, setStates] = useState<ThumbnailStates>(EMPTY_STATES);
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const loaderRef = useRef<ThumbnailLoader | null>(null);
@@ -73,7 +80,11 @@ export function useThumbnails(enabled: boolean): ThumbnailsHandle {
   useEffect(() => {
     if (!running) return;
     const loader = createThumbnailLoader({
-      fetchBatch: (items, signal) => faceMatchApi.fetchThumbnails(items, signal),
+      fetchBatch: (items, signal) =>
+        source === "entries"
+          ? // 条目接口只收编号；加载器里这个列表的项全是 kind=entry。
+            faceMatchApi.fetchEntryThumbnails(items.map((item) => item.id), signal)
+          : faceMatchApi.fetchThumbnails(items, signal),
       onChange: setStates,
     });
     loaderRef.current = loader;
@@ -84,7 +95,7 @@ export function useThumbnails(enabled: boolean): ThumbnailsHandle {
       if (loaderRef.current === loader) loaderRef.current = null;
       setStates(EMPTY_STATES);
     };
-  }, [running]);
+  }, [running, source]);
 
   const request = useCallback((targets: readonly ThumbnailTarget[]) => {
     wantedRef.current = targets;

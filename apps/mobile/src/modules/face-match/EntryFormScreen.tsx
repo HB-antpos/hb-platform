@@ -2,11 +2,11 @@
 // 事件类别是枚举（没有「一般偷窃」）；Other 必须说明；证据编号必填（不要填姓名或隐私细节）；至少一家生效门店；
 // 到期日必填且最晚今天起 12 个月；参考照片 1–5 张（JPG/PNG，≤5MB，只用于复核时并排比对）。
 // 批准人数等规则（管理员一个人即可、非管理员须提交人≠批准人、Other 需两位）全部由服务端强制，这里只如实告知。
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useMutation } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Button, Dialog, HelperText, Portal, Text, TextInput } from "react-native-paper";
 import { MonthDatePicker } from "@/components/attendance/MonthDatePicker";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -14,6 +14,7 @@ import { sortStoresByName } from "@/shared/utils/name-sort";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { canSubmitEntries } from "./access";
+import { CaptureSourcePhoto } from "./CaptureSourcePhoto";
 import { faceMatchApi } from "./api";
 import { CATEGORY_NOTE_MAX_LENGTH, CATEGORY_OTHER, EVIDENCE_REF_MAX_LENGTH, UNWELCOME_MAX_EXPIRY_MONTHS } from "./constants";
 import { addMonthsYmd, maxExpiryDay, minExpiryDay, todayYmd } from "./dates";
@@ -23,6 +24,7 @@ import {
   createEmptyEntryForm,
   hasEntryFormErrors,
   isEntryFormDirty,
+  parseCaptureSource,
   validateEntryForm,
   type EntryFormValues,
 } from "./entry-form";
@@ -55,7 +57,22 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
   const storeNames = useStoreNameMap(stores);
   // 适用分店多选芯片统一按分店名字排序。
   const sortedStores = useMemo(() => sortStoresByName(stores, language), [stores, language]);
+  const params = useLocalSearchParams<{ captureId?: string; imageId?: string; storeCode?: string }>();
+  // 从抓拍详情发起时带抓拍编号：第 1 张参考照片由服务端复制，这里再占一个名额。
+  const source = useMemo(
+    () => parseCaptureSource({ captureId: params.captureId, imageId: params.imageId, storeCode: params.storeCode }),
+    [params.captureId, params.imageId, params.storeCode],
+  );
+  const reservedPhotos = source ? 1 : 0;
   const [values, setValues] = useState<EntryFormValues>(createEmptyEntryForm);
+  // 抓拍所在门店在可选列表里时预选一次；之后用户取消勾选不再自动加回。
+  const preselectedStore = useRef<string | null>(null);
+  useEffect(() => {
+    const code = source?.storeCode;
+    if (preselectedStore.current || !code || !stores.some((store) => store.storeCode === code)) return;
+    preselectedStore.current = code;
+    setValues((current) => (current.storeScope.includes(code) ? current : { ...current, storeScope: [...current.storeScope, code] }));
+  }, [stores, source?.storeCode]);
   const [photos, setPhotos] = useState<FacePhotoDraft[]>([]);
   const [showErrors, setShowErrors] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
@@ -65,14 +82,14 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
 
   const config = configQuery.data;
   const now = useMemo(() => new Date(), []);
-  const errors = validateEntryForm(values, photos, now);
+  const errors = validateEntryForm(values, photos, now, reservedPhotos);
   const show = (field: keyof typeof errors) => (showErrors ? issueText(errors[field]) : undefined);
   const patch = (next: Partial<EntryFormValues>) => setValues((current) => ({ ...current, ...next }));
   const minDate = minExpiryDay(now);
   const maxDate = maxExpiryDay(now);
 
   const mutation = useMutation({
-    mutationFn: () => faceMatchApi.createEntry(buildCreateEntryInput(values, photos, new Date())),
+    mutationFn: () => faceMatchApi.createEntry(buildCreateEntryInput(values, photos, new Date(), source)),
     onSuccess: async () => {
       allowLeaveRef.current = true;
       setConfirmOpen(false);
@@ -91,7 +108,13 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
   });
   const submitting = mutation.isPending;
 
-  useLeaveGuard({ dirty: isEntryFormDirty(values, photos.length), busy: submitting, allowLeaveRef });
+  // 只有自动预选的门店不算「已填写」，直接返回时不弹放弃确认。
+  const untouchedScope = values.storeScope.length === 1 && values.storeScope[0] === preselectedStore.current;
+  useLeaveGuard({
+    dirty: isEntryFormDirty(untouchedScope ? { ...values, storeScope: [] } : values, photos.length),
+    busy: submitting,
+    allowLeaveRef,
+  });
 
   const submitBlockedReason = !config
     ? null
@@ -241,7 +264,9 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
           </View>
 
           <View style={styles.group}>
+            {source ? <CaptureSourcePhoto captureId={source.captureId} imageId={source.imageId} /> : null}
             <PhotoPickerField
+              reserved={reservedPhotos}
               photos={photos}
               disabled={submitting}
               error={show("photos")}
@@ -262,7 +287,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
           <Dialog.Title>{t("form.confirmTitle")}</Dialog.Title>
           <Dialog.Content>
             <Text style={styles.muted}>
-              {t("form.confirmContent", { stores: values.storeScope.length, photos: photos.length, expiresOn: values.expiresOn })}
+              {t("form.confirmContent", { stores: values.storeScope.length, photos: photos.length + reservedPhotos, expiresOn: values.expiresOn })}
             </Text>
           </Dialog.Content>
           <Dialog.Actions>

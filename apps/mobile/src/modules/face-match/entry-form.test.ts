@@ -4,13 +4,17 @@ import {
   createEmptyEntryForm,
   hasEntryFormErrors,
   isEntryFormDirty,
+  isRenewAtMax,
   normalizeText,
+  renewMinDay,
   validateDisputeNote,
   validateEntryForm,
   validateExpiry,
   validatePhotoSet,
+  validateRenewExpiry,
   validateWithdrawReason,
   type EntryFormValues,
+  parseCaptureSource,
 } from "./entry-form";
 import type { FacePhotoDraft } from "./types";
 
@@ -66,6 +70,39 @@ assert.equal(validateExpiry("2026-10-14", NOW), null, "明天是最早可选");
 assert.equal(validateExpiry("2027-10-13", NOW), null, "今天起 12 个月是最晚可选");
 assert.deepEqual(validateExpiry("2027-10-14", NOW), { key: "validation.expiresTooFar", params: { months: 12 } });
 
+// ───────── 续期的新到期日：晚于今天、晚于原到期日、最晚今天起 12 个月 ─────────
+{
+  /** 手机本地时区某天 0 点对应的 UTC 时刻（条目的到期时刻就是这样存的）。 */
+  const localMidnight = (year: number, month: number, day: number) => new Date(year, month - 1, day, 0, 0, 0, 0).toISOString();
+  // 生效中、12 月 1 日到期：最早可选 12 月 2 日（选 12 月 1 日当天不晚于原到期时刻）
+  const activeExpiry = localMidnight(2026, 12, 1);
+  assert.equal(renewMinDay(activeExpiry, NOW), "2026-12-02");
+  assert.equal(validateRenewExpiry("", activeExpiry, NOW)?.key, "validation.expiresRequired");
+  assert.equal(validateRenewExpiry("2026-10-13", activeExpiry, NOW)?.key, "validation.expiresPast");
+  assert.equal(validateRenewExpiry("2026-11-15", activeExpiry, NOW)?.key, "validation.renewNotLater", "比原到期日还早");
+  assert.equal(validateRenewExpiry("2026-12-01", activeExpiry, NOW)?.key, "validation.renewNotLater", "等于原到期日也不行");
+  assert.equal(validateRenewExpiry("2026-12-02", activeExpiry, NOW), null);
+  assert.equal(validateRenewExpiry("2027-10-13", activeExpiry, NOW), null, "今天起 12 个月是最晚可选");
+  assert.deepEqual(validateRenewExpiry("2027-10-14", activeExpiry, NOW), { key: "validation.expiresTooFar", params: { months: 12 } });
+  assert.equal(isRenewAtMax(activeExpiry, NOW), false);
+
+  // 已到期（保留期内续期）：原到期日在过去，最早可选就是明天
+  const expired = localMidnight(2026, 10, 1);
+  assert.equal(renewMinDay(expired, NOW), "2026-10-14");
+  assert.equal(validateRenewExpiry("2026-10-14", expired, NOW), null);
+  // 原到期时刻不在本地 0 点（别的时区提交的，或被收敛到上限前一分钟）：当天一样不行，从后一天起
+  assert.equal(renewMinDay(new Date(2026, 11, 1, 15, 30).toISOString(), NOW), "2026-12-02");
+  // 原到期日解析不了：退回明天，由服务端兜底
+  assert.equal(renewMinDay("", NOW), "2026-10-14");
+  assert.equal(renewMinDay("not-a-date", NOW), "2026-10-14");
+
+  // 原到期日已经顶到上限：没有可选日期
+  const atCap = localMidnight(2027, 10, 13);
+  assert.equal(isRenewAtMax(atCap, NOW), true);
+  assert.equal(validateRenewExpiry("2027-10-13", atCap, NOW)?.key, "validation.renewNotLater");
+  assert.equal(isRenewAtMax(localMidnight(2027, 10, 12), NOW), false, "差一天还能延到上限当天");
+}
+
 // ───────── 照片 1–5 张、每张 ≤5MB ─────────
 assert.equal(validatePhotoSet([])?.key, "validation.photoCountRange");
 assert.deepEqual(validatePhotoSet([])?.params, { min: 1, max: 5 });
@@ -114,5 +151,18 @@ assert.equal(validateDisputeNote("x".repeat(500)), null);
 assert.deepEqual(validateDisputeNote("x".repeat(501)), { key: "validation.textTooLong", params: { max: 500 } });
 assert.equal(normalizeText("  a "), "a");
 assert.equal(normalizeText("   "), null);
+
+// 由抓拍提交：服务端的那张占一个名额，自己可以 0 张，最多再加 4 张
+{
+  const photo = { byteSize: 10 };
+  assert.equal(validatePhotoSet([], 1), null);
+  assert.equal(validatePhotoSet([photo, photo, photo, photo], 1), null);
+  assert.equal(validatePhotoSet([photo, photo, photo, photo, photo], 1)?.key, "validation.photoCountRange");
+  assert.equal(validatePhotoSet([])?.key, "validation.photoCountRange");
+  assert.deepEqual(parseCaptureSource({ captureId: "c1", imageId: "i1", storeCode: " 1013 " }), { captureId: "c1", imageId: "i1", storeCode: "1013" });
+  assert.equal(parseCaptureSource({ captureId: "c1" }), null);
+  assert.equal(parseCaptureSource({ captureId: "c1", imageId: "../x" }), null);
+  assert.equal(parseCaptureSource({ captureId: ["c1"], imageId: "i1" }), null);
+}
 
 console.log("entry-form.test.ts: ok");
