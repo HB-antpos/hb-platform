@@ -241,8 +241,8 @@ public sealed class FaceMatchSettingsTests
         });
 
         Assert.True(settings.MatcherEnabled, settings.DisabledReason);
-        Assert.Equal(new StoreThresholds(85, 85, 95), settings.ThresholdsFor("S1001"));
-        Assert.Equal(new StoreThresholds(90, 85, 98.5), settings.ThresholdsFor("s2002"));
+        Assert.Equal(new StoreThresholds(85, 85, 95), settings.ThresholdsFor("S1001", FaceEngineKind.Tencent));
+        Assert.Equal(new StoreThresholds(90, 85, 98.5), settings.ThresholdsFor("s2002", FaceEngineKind.Tencent));
         Assert.True(settings.UnwelcomeThreshold > settings.StaffThreshold);
     }
 
@@ -302,6 +302,94 @@ public sealed class FaceMatchSettingsTests
     public void 引擎_写错不猜_整体关闭并指出是哪一项(string key, string value, string expectedLabel)
     {
         // 引擎决定人脸发往哪里：拼错时悄悄落回默认的腾讯云是不能接受的。
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data[key] = value;
+        });
+
+        Assert.False(settings.MatcherEnabled);
+        Assert.Contains(expectedLabel, settings.DisabledReason, StringComparison.Ordinal);
+    }
+
+    // ------------------------------------------------------------------ 本地引擎
+
+    [Fact]
+    public void 本地引擎_默认没配_阈值用评测标定的那一套()
+    {
+        var settings = Create(data => Valid(data));
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.False(settings.LocalConfigured);
+        Assert.False(settings.UsesLocalEngine);
+        // 名单 45 低于去重 48：腾讯云那套「名单阈值必须最高」的规则对本地引擎不成立，不能因此关掉比对。
+        Assert.Equal(new StoreThresholds(45, 48, 45), settings.ThresholdsFor("1013", FaceEngineKind.Local));
+        Assert.Equal(new StoreThresholds(85, 85, 95), settings.ThresholdsFor("1013", FaceEngineKind.Tencent));
+    }
+
+    [Fact]
+    public void 本地引擎_阈值与腾讯云的各管各_可全局设置并按门店覆盖()
+    {
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Local:UnwelcomeThreshold"] = "50";
+            data["FaceMatch:Stores:1013:Engine"] = "local";
+            data["FaceMatch:Stores:1013:Local:VisitorThreshold"] = "52.5";
+            data["FaceMatch:Stores:1013:StaffThreshold"] = "90";
+        });
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.True(settings.UsesLocalEngine);
+        Assert.Equal(new StoreThresholds(45, 48, 50), settings.ThresholdsFor("1042", FaceEngineKind.Local));
+        Assert.Equal(new StoreThresholds(45, 52.5, 50), settings.ThresholdsFor("1013", FaceEngineKind.Local));
+        // 门店的腾讯云覆盖值不会串到本地引擎，反过来也一样。
+        Assert.Equal(new StoreThresholds(90, 85, 95), settings.ThresholdsFor("1013", FaceEngineKind.Tencent));
+    }
+
+    [Fact]
+    public void 本地引擎_模型目录与特征库目录配齐才算配置了()
+    {
+        var models = Path.Combine(Path.GetTempPath(), "hb-models");
+        var library = Path.Combine(Path.GetTempPath(), "hb-library");
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Local:ModelDirectory"] = models;
+            data["FaceMatch:Local:LibraryDirectory"] = library;
+            data["FaceMatch:Local:Threads"] = "4";
+        });
+
+        Assert.True(settings.MatcherEnabled);
+        Assert.True(settings.LocalConfigured);
+        Assert.Equal((models, library, 4), (settings.LocalModelDirectory, settings.LocalLibraryDirectory, settings.LocalThreads));
+    }
+
+    [Theory]
+    [InlineData("models", "/var/lib/face", "FaceMatch:Local:ModelDirectory must be an absolute path")]
+    [InlineData("/opt/models", "", "FaceMatch:Local:LibraryDirectory is required")]
+    [InlineData("/opt/models", "library", "FaceMatch:Local:LibraryDirectory must be an absolute path")]
+    public void 本地引擎_目录写得不对_整体关闭并指出是哪一项(string modelDirectory, string libraryDirectory, string expected)
+    {
+        // 特征是生物识别信息，落在哪块盘上必须是明确配置的：不给默认位置，也不接受相对路径。
+        var settings = Create(data =>
+        {
+            Valid(data);
+            data["FaceMatch:Local:ModelDirectory"] = modelDirectory;
+            data["FaceMatch:Local:LibraryDirectory"] = libraryDirectory;
+        });
+
+        Assert.False(settings.MatcherEnabled);
+        Assert.False(settings.LocalConfigured);
+        Assert.Contains(expected, settings.DisabledReason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("FaceMatch:Local:VisitorThreshold", "0.48x", "FaceMatch:Local:VisitorThreshold")]
+    [InlineData("FaceMatch:Stores:1013:Local:UnwelcomeThreshold", "101", "FaceMatch:Stores:*:Local:UnwelcomeThreshold")]
+    [InlineData("FaceMatch:Local:Threads", "0", "FaceMatch:Local:Threads")]
+    public void 本地引擎_阈值或线程数写错_整体关闭并指出是哪一项(string key, string value, string expectedLabel)
+    {
         var settings = Create(data =>
         {
             Valid(data);

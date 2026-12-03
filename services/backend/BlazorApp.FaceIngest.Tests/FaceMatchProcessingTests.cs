@@ -680,6 +680,84 @@ public sealed class FaceMatchProcessingTests
         Assert.Empty(harness.LocalEngine.CreatedGroups);
     }
 
+    [Fact]
+    public async Task 引擎选择_本地引擎用自己那套阈值_不用腾讯云的()
+    {
+        // 两个引擎的分数刻度不同。替身对「库里有人但不是同一个人」返回 30 分：
+        // 按腾讯云阈值（85）这是新访客；这里把本地去重阈值设成 20，同样的 30 分就该判成「重复」。
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Stores:S1001:Engine"] = "local";
+                settings["FaceMatch:Local:VisitorThreshold"] = "20";
+            },
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2), 1));
+        await harness.PostAsync(Capture(Face(3), 2), Now.AddSeconds(1));
+
+        await harness.RunAsync();
+
+        var total = harness.Store.Total();
+        Assert.Equal((2, 1, 1), (total.Capture, total.UniqueVisitor, total.Repeat));
+        Assert.All(harness.LocalEngine.Searches, search => Assert.Equal(20, search.MinScore));
+        Assert.Empty(harness.Engine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_建访客库时把到期时间交给引擎()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local",
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        // 布里斯班 10-12 的营业日，次日 02:00 本地 = 10-12 16:00 UTC：本地引擎靠这个时间自己到点删库。
+        Assert.Equal(
+            new DateTime(2026, 10, 12, 16, 0, 0, DateTimeKind.Utc),
+            Assert.Single(harness.LocalEngine.GroupDeadlines).Value);
+        Assert.Equal(BrisbaneGroup, Assert.Single(harness.LocalEngine.GroupDeadlines).Key);
+    }
+
+    [Fact]
+    public async Task 熔断按引擎分开_腾讯云账号级错误不影响用本地引擎的门店_反之亦然()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true), Profile("S2002", staff: true)],
+            configure: settings => settings["FaceMatch:Stores:S2002:Engine"] = "local",
+            localEngine: true);
+        var pipeline = harness.Factory.GetService<FaceMatchPipeline>();
+        var policy = harness.Factory.GetService<StoreModePolicy>();
+        var sequence = 0;
+        Task<MatchOutcome> ProcessAsync(string store)
+        {
+            var id = Interlocked.Increment(ref sequence);
+            var capture = new MatchCapture(
+                id.ToString("D32"), "cam-" + store, store, Now, new string((char)('a' + id), 64), [new MatchFace(1, Face((byte)id), 120, 160)]);
+            return pipeline.ProcessAsync(capture, policy.Resolve(store), CancellationToken.None);
+        }
+
+        // 腾讯云账号级错误 → 腾讯云这边熔断。
+        harness.Engine.SearchFailures.Enqueue(new FaceMatchApiException(FaceMatchErrorKind.AccountFatal, "ResourceUnavailable.InArrears", "SearchFacesReturnsByGroup"));
+        await ProcessAsync("S1001");
+        await ProcessAsync("S1001");
+        Assert.Single(harness.Engine.Searches);
+
+        // 用本地引擎的门店照常比对。
+        var local = await ProcessAsync("S2002");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Equal(0, local.Delta.ApiFailure);
+
+        // 反过来：本地引擎这边出了账号级错误，同样只停本地引擎自己——下一条不再调用（调用数停在 2）。
+        harness.LocalEngine.SearchFailures.Enqueue(new FaceMatchApiException(FaceMatchErrorKind.AccountFatal, "Local.Fatal", "Search"));
+        await ProcessAsync("S2002");
+        await ProcessAsync("S2002");
+        Assert.Equal(2, harness.LocalEngine.Searches.Count);
+    }
+
     // ------------------------------------------------------------------ Match：腾讯云失败
 
     [Fact]

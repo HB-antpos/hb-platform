@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using BlazorApp.FaceIngest.LocalEngine;
 
 namespace BlazorApp.FaceIngest;
 
@@ -72,7 +73,8 @@ internal sealed class FaceMatchPipeline
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastStaffHit = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentBodies = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _ensuredGroups = new(StringComparer.Ordinal);
-    private long _breakerUntilTicks;
+    // 关键逻辑：熔断按引擎分开记。腾讯云欠费 / 认证失败只该暂停腾讯云的调用，不能把用本地引擎的门店一起停掉，反过来也一样。
+    private readonly long[] _breakerUntilTicks = new long[Enum.GetValues<FaceEngineKind>().Length];
 
     public FaceMatchPipeline(
         FaceMatchSettings settings,
@@ -82,9 +84,10 @@ internal sealed class FaceMatchPipeline
         IUnwelcomeHitImageStore hitImages,
         TimeProvider timeProvider,
         ILogger<FaceMatchPipeline> logger,
-        LocalFaceEngineSet? localEngine = null)
+        LocalFaceEngineHost localEngineHost)
     {
-        _localEngine = localEngine;
+        // 本地引擎不可用（没配置 / 模型加载失败）时为 null，见 ResolveEngine。
+        _localEngine = localEngineHost.EngineSet;
         _settings = settings;
         _matcher = matcher;
         _registry = registry;
@@ -131,7 +134,7 @@ internal sealed class FaceMatchPipeline
             return await SkipWithoutEngineAsync(capture, bodyKey, now, cancellationToken);
         }
 
-        var thresholds = _settings.ThresholdsFor(capture.StoreCode);
+        var thresholds = _settings.ThresholdsFor(capture.StoreCode, engine.Kind);
         var counters = new Counters();
         VisitorGroup? visitorGroup = null;
         var visitorGroupResolved = false;
@@ -211,6 +214,7 @@ internal sealed class FaceMatchPipeline
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
                 (engine.Matcher, Groups: (IReadOnlyList<string>)groups, Face: face, MinScore: (double?)minScore),
                 capture,
+                engine.Kind,
                 cancellationToken);
             if (search.Error is { } searchError)
             {
@@ -330,7 +334,7 @@ internal sealed class FaceMatchPipeline
                 return;
             }
 
-            var thresholds = _settings.ThresholdsFor(capture.StoreCode);
+            var thresholds = _settings.ThresholdsFor(capture.StoreCode, engine.Kind);
             if (!PassesQualityGate(face))
             {
                 await _store.InsertEvaluationAsync(new EvaluationRecord(capture.CaptureId, null, null, EvaluationDecision.LowQuality), cancellationToken);
@@ -370,6 +374,7 @@ internal sealed class FaceMatchPipeline
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, null), ct),
                 (engine.Matcher, Groups: (IReadOnlyList<string>)groups, Face: face),
                 capture,
+                engine.Kind,
                 cancellationToken);
             if (search.Error is not null)
             {
@@ -437,7 +442,7 @@ internal sealed class FaceMatchPipeline
         }
 
         var now = _timeProvider.GetUtcNow();
-        var thresholds = _settings.ThresholdsFor(capture.StoreCode);
+        var thresholds = _settings.ThresholdsFor(capture.StoreCode, engine.Kind);
         var tasks = 0;
         foreach (var face in capture.Faces.Take(MaxFacesPerCapture))
         {
@@ -452,6 +457,7 @@ internal sealed class FaceMatchPipeline
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
                 (engine.Matcher, Groups: (IReadOnlyList<string>)[FaceGroups.Unwelcome], Face: face, MinScore: (double?)thresholds.Unwelcome),
                 capture,
+                engine.Kind,
                 cancellationToken);
             if (search.Error is not null)
             {
@@ -568,11 +574,12 @@ internal sealed class FaceMatchPipeline
             var create = await CallAsync(
                 static async (state, ct) =>
                 {
-                    await state.Registry.CreateGroupAsync(state.GroupId, ct);
+                    await state.Registry.CreateGroupAsync(state.GroupId, state.DeleteAfterUtc, ct);
                     return true;
                 },
-                (engine.Registry, GroupId: groupId),
+                (engine.Registry, GroupId: groupId, DeleteAfterUtc: deleteAfterUtc),
                 capture,
+                engine.Kind,
                 cancellationToken);
             if (create.Error is not null)
             {
@@ -610,6 +617,7 @@ internal sealed class FaceMatchPipeline
             },
             (engine.Registry, GroupId: groupId, PersonId: personId, Face: face),
             capture,
+            engine.Kind,
             cancellationToken);
         if (create.Error is null)
         {
@@ -723,12 +731,13 @@ internal sealed class FaceMatchPipeline
         Func<TState, CancellationToken, Task<T>> call,
         TState state,
         MatchCapture capture,
+        FaceEngineKind engine,
         CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
             var now = _timeProvider.GetUtcNow();
-            if (now.UtcTicks < Interlocked.Read(ref _breakerUntilTicks))
+            if (now.UtcTicks < Interlocked.Read(ref _breakerUntilTicks[(int)engine]))
             {
                 // 熔断期内不发请求（避免对同一个账号级错误反复打腾讯云），直接按失败处理。
                 return new ApiResult<T>(default, new FaceMatchApiException(FaceMatchErrorKind.AccountFatal, "Local.BreakerOpen", "Call"));
@@ -747,7 +756,7 @@ internal sealed class FaceMatchPipeline
                 var retryable = ex.Kind is FaceMatchErrorKind.Transient or FaceMatchErrorKind.RateLimited;
                 if (!retryable || attempt >= _settings.ApiMaxAttempts)
                 {
-                    HandleFinalApiError(ex, capture, attempt);
+                    HandleFinalApiError(ex, capture, attempt, engine);
                     return new ApiResult<T>(default, ex);
                 }
 
@@ -757,7 +766,7 @@ internal sealed class FaceMatchPipeline
             {
                 // 中文注释：接口实现抛了意料之外的异常（不是腾讯云错误）：当作请求级错误丢弃这一张，只记类型。
                 var wrapped = new FaceMatchApiException(FaceMatchErrorKind.RequestFatal, "Local." + ex.GetType().Name, "Call");
-                HandleFinalApiError(wrapped, capture, attempt);
+                HandleFinalApiError(wrapped, capture, attempt, engine);
                 return new ApiResult<T>(default, wrapped);
             }
         }
@@ -770,7 +779,7 @@ internal sealed class FaceMatchPipeline
         return TimeSpan.FromMilliseconds(Math.Min(delayMs, _settings.ApiRetryMaxDelayMilliseconds));
     }
 
-    private void HandleFinalApiError(FaceMatchApiException error, MatchCapture capture, int attempts)
+    private void HandleFinalApiError(FaceMatchApiException error, MatchCapture capture, int attempts, FaceEngineKind engine)
     {
         if (error.Kind == FaceMatchErrorKind.Quality)
         {
@@ -783,20 +792,21 @@ internal sealed class FaceMatchPipeline
             // 账号级错误：升级为 Error 告警，并熔断一段时间。
             level = LogLevel.Error;
             var until = _timeProvider.GetUtcNow().AddSeconds(_settings.FatalCooldownSeconds);
-            Interlocked.Exchange(ref _breakerUntilTicks, until.UtcTicks);
+            Interlocked.Exchange(ref _breakerUntilTicks[(int)engine], until.UtcTicks);
         }
         else if (error.Code == "Local.BreakerOpen")
         {
             return;
         }
 
-        if (_logGate.TryAcquire("api|" + error.Code, out var suppressed))
+        if (_logGate.TryAcquire("api|" + engine + "|" + error.Code, out var suppressed))
         {
             _logger.Log(
                 level,
-                "Face match API call failed and was dropped camera={CameraId} store={StoreCode} kind={Kind} code={Code} attempts={Attempts} suppressedSinceLastLog={SuppressedCount}",
+                "Face match API call failed and was dropped camera={CameraId} store={StoreCode} engine={Engine} kind={Kind} code={Code} attempts={Attempts} suppressedSinceLastLog={SuppressedCount}",
                 capture.CameraId,
                 capture.StoreCode,
+                engine,
                 error.Kind,
                 error.Code,
                 attempts,

@@ -75,6 +75,57 @@ public sealed class LocalFaceEngineModelTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// 整条本地链路用真实模型走一遍：按配置装配 → 建当日访客库 → 建人 → 同一张图再搜能认出 → 重启后还认得。
+    /// </summary>
+    [Fact]
+    public async Task 装配_真实模型下建人后能搜到_重启后还在()
+    {
+        var sample = Directory.GetFiles(RequiredDirectory(ParityDirectoryVariable), "*.jpg").First();
+        var image = File.ReadAllBytes(sample);
+        var libraryDirectory = Path.Combine(Path.GetTempPath(), "hb-face-model-tests-" + Guid.NewGuid().ToString("N"));
+        var settings = FaceMatchSettings.Create(new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .Add(new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource
+            {
+                InitialData = new Dictionary<string, string?>
+                {
+                    ["FaceMatch:Tencent:Region"] = "ap-guangzhou",
+                    ["FaceMatch:Tencent:SecretId"] = Infrastructure.MatchSamples.FakeSecretId,
+                    ["FaceMatch:Tencent:SecretKey"] = Infrastructure.MatchSamples.FakeSecretKey,
+                    ["FaceMatch:Local:ModelDirectory"] = RequiredDirectory(ModelDirectoryVariable),
+                    ["FaceMatch:Local:LibraryDirectory"] = libraryDirectory,
+                },
+            })
+            .Build());
+        const string group = "v1013_20261204";
+        var deadline = DateTime.UtcNow.AddHours(12);
+        try
+        {
+            using (var host = new LocalFaceEngineHost(settings, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance))
+            {
+                Assert.Equal("ready", host.Status);
+                var engine = host.EngineSet!;
+                await engine.Registry.CreateGroupAsync(group, deadline, CancellationToken.None);
+                await engine.Registry.CreatePersonAsync(group, "vp-sample", image, CancellationToken.None);
+            }
+
+            using var restarted = new LocalFaceEngineHost(settings, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+            var result = await restarted.EngineSet!.Matcher.SearchAsync(new FaceSearchRequest([group], image, 48), CancellationToken.None);
+
+            var hit = result.BestIn(group);
+            output.WriteLine($"重启后同一张图的分数：{hit?.Score}");
+            Assert.Equal("vp-sample", hit?.PersonId);
+            Assert.True(hit!.Score > 99, $"同一张图的分数应接近 100，实际 {hit.Score}");
+        }
+        finally
+        {
+            if (Directory.Exists(libraryDirectory))
+            {
+                Directory.Delete(libraryDirectory, recursive: true);
+            }
+        }
+    }
+
     private static float[] ReadEmbedding(string path)
         => [.. File.ReadAllLines(path)
             .Where(static line => line.Length > 0)

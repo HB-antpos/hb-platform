@@ -36,7 +36,7 @@ internal sealed record LocalFaceEngineOptions(string DetectorModelPath, string E
 /// 本类只负责「算出特征」，不碰数据库、不存图、不记录图片或特征内容；特征库与判定在上层。
 /// 线程安全：可以多线程同时调用 <see cref="Extract"/>。
 /// </summary>
-internal sealed class LocalFaceEngine : IDisposable
+internal sealed class LocalFaceEngine : IFaceEmbeddingExtractor, IDisposable
 {
     /// <summary>原图没检出时的补边比例（按较长边）与放大倍数。阶段 0 实测：不做这一步会多漏约 2% 的图。</summary>
     internal const float FallbackPadRatio = 0.3f;

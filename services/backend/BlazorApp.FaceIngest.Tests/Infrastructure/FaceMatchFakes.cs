@@ -26,6 +26,9 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
 
     public List<string> CreatedGroups { get; } = [];
 
+    /// <summary>建库时收到的到期时间（验证流水线把门店本地次日 02:00 传给了引擎）。</summary>
+    public Dictionary<string, DateTime> GroupDeadlines { get; } = new(StringComparer.Ordinal);
+
     public List<(string GroupId, string PersonId)> CreatedPersons { get; } = [];
 
     /// <summary>接下来要抛出的异常（先进先出）；队列空了才正常返回。</summary>
@@ -133,7 +136,7 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
         }
     }
 
-    public Task CreateGroupAsync(string groupId, CancellationToken cancellationToken)
+    public Task CreateGroupAsync(string groupId, DateTime deleteAfterUtc, CancellationToken cancellationToken)
     {
         if (CreateGroupFailures.TryDequeue(out var failure))
         {
@@ -143,6 +146,7 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
         lock (_gate)
         {
             CreatedGroups.Add(groupId);
+            GroupDeadlines[groupId] = deleteAfterUtc;
             _groups.TryAdd(groupId, new HashSet<string>(StringComparer.Ordinal));
         }
 
