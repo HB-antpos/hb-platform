@@ -64,6 +64,7 @@ internal sealed class FaceMatchPipeline
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<FaceMatchPipeline> _logger;
     private readonly ThrottledLogGate _logGate;
+    private readonly LocalFaceEngineSet? _localEngine;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _storeLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastStaffHit = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentBodies = new(StringComparer.Ordinal);
@@ -77,8 +78,10 @@ internal sealed class FaceMatchPipeline
         IFaceMatchStore store,
         IUnwelcomeHitImageStore hitImages,
         TimeProvider timeProvider,
-        ILogger<FaceMatchPipeline> logger)
+        ILogger<FaceMatchPipeline> logger,
+        LocalFaceEngineSet? localEngine = null)
     {
+        _localEngine = localEngine;
         _settings = settings;
         _matcher = matcher;
         _registry = registry;
@@ -118,6 +121,11 @@ internal sealed class FaceMatchPipeline
             // 中文注释：同摄像机短时间内相同请求体 = 断网续传 / 重复推送，不重复搜索、也不重复计数；
             // 也没有新的判定可记（Evaluation 为 null）。处理器侧库里「同摄像机同哈希 24 小时」的重复判定通常已先挡掉。
             return new MatchOutcome(true, new TrafficDelta(), 0);
+        }
+
+        if (ResolveEngine(capture.StoreCode) is not { } engine)
+        {
+            return await SkipWithoutEngineAsync(capture, bodyKey, now, cancellationToken);
         }
 
         var thresholds = _settings.ThresholdsFor(capture.StoreCode);
@@ -163,7 +171,7 @@ internal sealed class FaceMatchPipeline
             // 先确定这张脸要搜哪些库。访客库按营业日懒创建：整条抓拍都不达标时不会白建库。
             if (mode.TrafficDedup && !visitorGroupResolved)
             {
-                var resolved = await ResolveVisitorGroupAsync(capture, mode, now, cancellationToken);
+                var resolved = await ResolveVisitorGroupAsync(engine, capture, mode, now, cancellationToken);
                 visitorGroupResolved = resolved.Resolved;
                 visitorGroup = resolved.Group;
                 if (resolved.ApiFailed)
@@ -198,7 +206,7 @@ internal sealed class FaceMatchPipeline
             var minScore = MinimumThreshold(mode, visitorGroup is not null, thresholds);
             var search = await CallAsync(
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
-                (Matcher: _matcher, Groups: (IReadOnlyList<string>)groups, Face: face, MinScore: (double?)minScore),
+                (engine.Matcher, Groups: (IReadOnlyList<string>)groups, Face: face, MinScore: (double?)minScore),
                 capture,
                 cancellationToken);
             if (search.Error is { } searchError)
@@ -253,7 +261,7 @@ internal sealed class FaceMatchPipeline
                 else
                 {
                     // 判定跟着实际计数走：建人成功 = 新访客；建人质量不过 = 质量不足；建人调用失败 = 没有判定。
-                    switch (await CreateVisitorAsync(capture, face, visitorGroup.GroupId, cancellationToken))
+                    switch (await CreateVisitorAsync(engine, capture, face, visitorGroup.GroupId, cancellationToken))
                     {
                         case VisitorCreation.Created:
                             counters.UniqueVisitor++;
@@ -312,6 +320,13 @@ internal sealed class FaceMatchPipeline
         try
         {
             var now = _timeProvider.GetUtcNow();
+            if (ResolveEngine(capture.StoreCode) is not { } engine)
+            {
+                // 选了本地引擎但本地引擎不可用：不评估，也不改用腾讯云。
+                WarnEngineUnavailable(capture);
+                return;
+            }
+
             var thresholds = _settings.ThresholdsFor(capture.StoreCode);
             if (!PassesQualityGate(face))
             {
@@ -322,7 +337,7 @@ internal sealed class FaceMatchPipeline
             VisitorGroup? visitorGroup = null;
             if (mode.TrafficDedup)
             {
-                var resolved = await ResolveVisitorGroupAsync(capture, mode, now, cancellationToken);
+                var resolved = await ResolveVisitorGroupAsync(engine, capture, mode, now, cancellationToken);
                 if (resolved.ApiFailed)
                 {
                     return;
@@ -350,7 +365,7 @@ internal sealed class FaceMatchPipeline
             // MinScore 为 null：标定要看到所有分数，而不只是过阈值的。
             var search = await CallAsync(
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, null), ct),
-                (Matcher: _matcher, Groups: (IReadOnlyList<string>)groups, Face: face),
+                (engine.Matcher, Groups: (IReadOnlyList<string>)groups, Face: face),
                 capture,
                 cancellationToken);
             if (search.Error is not null)
@@ -381,7 +396,7 @@ internal sealed class FaceMatchPipeline
                 else
                 {
                     decision = EvaluationDecision.NewVisitor;
-                    await CreateVisitorAsync(capture, face, visitorGroup.GroupId, cancellationToken);
+                    await CreateVisitorAsync(engine, capture, face, visitorGroup.GroupId, cancellationToken);
                 }
             }
 
@@ -411,6 +426,13 @@ internal sealed class FaceMatchPipeline
             return 0;
         }
 
+        if (ResolveEngine(capture.StoreCode) is not { } engine)
+        {
+            // 选了本地引擎但本地引擎不可用：不查名单，也不改用腾讯云。
+            WarnEngineUnavailable(capture);
+            return 0;
+        }
+
         var now = _timeProvider.GetUtcNow();
         var thresholds = _settings.ThresholdsFor(capture.StoreCode);
         var tasks = 0;
@@ -425,7 +447,7 @@ internal sealed class FaceMatchPipeline
             // 只搜名单库，且用名单阈值作最低分：没过阈值的候选腾讯云不会返回，也就不会有任何无关分数落下来。
             var search = await CallAsync(
                 static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
-                (Matcher: _matcher, Groups: (IReadOnlyList<string>)[FaceGroups.Unwelcome], Face: face, MinScore: (double?)thresholds.Unwelcome),
+                (engine.Matcher, Groups: (IReadOnlyList<string>)[FaceGroups.Unwelcome], Face: face, MinScore: (double?)thresholds.Unwelcome),
                 capture,
                 cancellationToken);
             if (search.Error is not null)
@@ -451,9 +473,59 @@ internal sealed class FaceMatchPipeline
         return tasks;
     }
 
+    // ---------------------------------------------------------------- 引擎选择
+
+    /// <summary>一次处理实际使用的引擎及其实现。</summary>
+    private readonly record struct EngineBinding(FaceEngineKind Kind, IFaceMatcher Matcher, IVisitorRegistry Registry);
+
+    /// <summary>
+    /// 按门店配置选引擎。返回 null 表示「选了本地引擎，但本地引擎不可用」。
+    /// 关键逻辑：这种情况绝不改用腾讯云——门店选本地引擎的意思就是人脸不出本机，
+    /// 悄悄改发腾讯云会违背这个意思，而且没人会发现。宁可这段时间不比对、计入失败并告警。
+    /// </summary>
+    private EngineBinding? ResolveEngine(string storeCode)
+        => _settings.EngineFor(storeCode) switch
+        {
+            FaceEngineKind.Local => _localEngine is null
+                ? null
+                : new EngineBinding(FaceEngineKind.Local, _localEngine.Matcher, _localEngine.Registry),
+            _ => new EngineBinding(FaceEngineKind.Tencent, _matcher, _registry),
+        };
+
+    /// <summary>没有可用引擎时的 Match 处理：每张人脸计一次抓拍和一次失败，不发任何比对请求，没有判定。</summary>
+    private async Task<MatchOutcome> SkipWithoutEngineAsync(MatchCapture capture, string bodyKey, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        WarnEngineUnavailable(capture);
+        var counters = new Counters();
+        var faces = Math.Min(capture.Faces.Count, MaxFacesPerCapture);
+        counters.Capture += faces;
+        counters.ApiFailure += faces;
+        var delta = counters.ToDelta();
+        if (!delta.IsEmpty)
+        {
+            await _store.ApplyTrafficAsync(new TrafficUpdate(capture.StoreCode, HourStart(capture.ReceivedAtUtc), delta, null, 0), cancellationToken);
+        }
+
+        RememberBody(bodyKey, now);
+        return new MatchOutcome(false, delta, 0);
+    }
+
+    private void WarnEngineUnavailable(MatchCapture capture)
+    {
+        if (_logGate.TryAcquire("engine-unavailable|" + capture.StoreCode, out var suppressed))
+        {
+            _logger.LogWarning(
+                "Face match skipped: store is configured for the local engine but it is not available; no request was sent to any engine store={StoreCode} camera={CameraId} suppressedSinceLastLog={SuppressedCount}",
+                capture.StoreCode,
+                capture.CameraId,
+                suppressed);
+        }
+    }
+
     // ---------------------------------------------------------------- 访客库
 
     private async Task<VisitorGroupResolution> ResolveVisitorGroupAsync(
+        EngineBinding engine,
         MatchCapture capture,
         EffectiveStoreMode mode,
         DateTimeOffset now,
@@ -482,7 +554,9 @@ internal sealed class FaceMatchPipeline
         }
 
         var groupId = FaceGroups.Visitor(capture.StoreCode, businessDate);
-        if (!_ensuredGroups.ContainsKey(groupId))
+        // 关键逻辑：「已建过库」按引擎分别记。门店中途换引擎时，新引擎那边还没有这个库，必须再建一次。
+        var ensuredKey = engine.Kind + "|" + groupId;
+        if (!_ensuredGroups.ContainsKey(ensuredKey))
         {
             // 顺序：先登记 FaceVisitGroup 行（让主 API 的清理任务知道有这个库），再去腾讯云建库。
             await _store.EnsureVisitGroupAsync(
@@ -494,7 +568,7 @@ internal sealed class FaceMatchPipeline
                     await state.Registry.CreateGroupAsync(state.GroupId, ct);
                     return true;
                 },
-                (Registry: _registry, GroupId: groupId),
+                (engine.Registry, GroupId: groupId),
                 capture,
                 cancellationToken);
             if (create.Error is not null)
@@ -502,7 +576,7 @@ internal sealed class FaceMatchPipeline
                 return new VisitorGroupResolution(false, null, true);
             }
 
-            _ensuredGroups[groupId] = deleteAfterUtc;
+            _ensuredGroups[ensuredKey] = deleteAfterUtc;
             PruneEnsuredGroups(now);
         }
 
@@ -522,7 +596,7 @@ internal sealed class FaceMatchPipeline
         return TimeZoneInfo.ConvertTimeToUtc(localDeadline, timeZone);
     }
 
-    private async Task<VisitorCreation> CreateVisitorAsync(MatchCapture capture, MatchFace face, string groupId, CancellationToken cancellationToken)
+    private async Task<VisitorCreation> CreateVisitorAsync(EngineBinding engine, MatchCapture capture, MatchFace face, string groupId, CancellationToken cancellationToken)
     {
         var personId = BuildVisitorPersonId(capture.CaptureId, face.PartIndex);
         var create = await CallAsync(
@@ -531,7 +605,7 @@ internal sealed class FaceMatchPipeline
                 await state.Registry.CreatePersonAsync(state.GroupId, state.PersonId, state.Face.Data, ct);
                 return true;
             },
-            (Registry: _registry, GroupId: groupId, PersonId: personId, Face: face),
+            (engine.Registry, GroupId: groupId, PersonId: personId, Face: face),
             capture,
             cancellationToken);
         if (create.Error is null)

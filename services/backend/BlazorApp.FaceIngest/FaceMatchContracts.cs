@@ -29,6 +29,25 @@ internal interface IVisitorRegistry
     Task CreatePersonAsync(string groupId, string personId, ReadOnlyMemory<byte> image, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// 比对引擎种类（docs/plans/2026-12-03-face-match-aws-self-hosted.md）。全局由 <c>FaceMatch:Engine</c> 决定，
+/// 可按门店用 <c>FaceMatch:Stores:{门店}:Engine</c> 覆盖。
+/// </summary>
+internal enum FaceEngineKind
+{
+    /// <summary>腾讯云人脸识别（默认）。</summary>
+    Tencent = 0,
+
+    /// <summary>本机运行的开源模型。</summary>
+    Local = 1,
+}
+
+/// <summary>
+/// 本地引擎的一组实现。只有本地引擎真正可用时才会注册到容器；没注册 = 本地引擎不可用，
+/// 这时选了本地引擎的门店不做比对（见 <see cref="FaceMatchPipeline"/> 的说明），绝不改用腾讯云。
+/// </summary>
+internal sealed record LocalFaceEngineSet(IFaceMatcher Matcher, IVisitorRegistry Registry);
+
 /// <summary>一次搜索请求。<see cref="MinScore"/> 为 null 表示返回所有分数（阈值标定用）。</summary>
 internal sealed record FaceSearchRequest(IReadOnlyList<string> GroupIds, ReadOnlyMemory<byte> Image, double? MinScore);
 
