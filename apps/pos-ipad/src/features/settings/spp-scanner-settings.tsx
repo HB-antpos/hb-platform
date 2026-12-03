@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Modal, ScrollView, Text, View } from "react-native";
 
+import { SetupSteps } from "./peripheral-connection-ui";
 import {
   settingsText,
   type SettingsCopyKey,
@@ -89,26 +90,10 @@ export function SppScannerCard({
         <Text style={styles.warning}>{t("bleScanner.bluetoothHint")}</Text>
       ) : null}
 
-      <View style={styles.actionRow}>
-        <PosButton
-          disabled={disabled}
-          icon="bluetooth-connect"
-          label={t("sppScanner.choose")}
-          onPress={() => setPickerVisible(true)}
-          size="medium"
-          testID="settings-spp-scanner-choose"
-          tone={saved ? "secondary" : "primary"}
-        />
-        <PosButton
-          icon="open-in-new"
-          label={t("action.openBluetoothSettings")}
-          onPress={() => void openBluetoothSettings()}
-          size="medium"
-          testID="settings-spp-scanner-open-bluetooth-settings"
-          tone="secondary"
-        />
-        {saved ? (
-          <>
+      {saved ? (
+        <>
+          {/* 已选好扫码枪：测试是主操作；「忘记」推到行尾，和常用按钮隔开。 */}
+          <View style={styles.actionRow}>
             <PosButton
               disabled={testDisabled}
               icon="barcode-scan"
@@ -116,6 +101,15 @@ export function SppScannerCard({
               onPress={() => setTestVisible(true)}
               size="medium"
               testID="settings-spp-scanner-test"
+              tone="primary"
+            />
+            <PosButton
+              disabled={disabled}
+              icon="bluetooth-connect"
+              label={t("sppScanner.choose")}
+              onPress={() => setPickerVisible(true)}
+              size="medium"
+              testID="settings-spp-scanner-choose"
               tone="secondary"
             />
             <PosButton
@@ -127,6 +121,7 @@ export function SppScannerCard({
               testID={`settings-spp-scanner-${linkActive ? "disconnect" : "reconnect"}`}
               tone="secondary"
             />
+            <View style={styles.actionSpacer} />
             <PosButton
               disabled={disabled}
               icon="link-off"
@@ -137,9 +132,54 @@ export function SppScannerCard({
               testID="settings-spp-scanner-forget"
               tone="danger"
             />
-          </>
-        ) : null}
-      </View>
+          </View>
+          <View style={styles.actionRow}>
+            <PosButton
+              icon="open-in-new"
+              label={t("action.openBluetoothSettings")}
+              onPress={() => void openBluetoothSettings()}
+              size="small"
+              testID="settings-spp-scanner-open-bluetooth-settings"
+              tone="quiet"
+            />
+            <Text style={[styles.hint, styles.pairingNote]}>
+              {t("sppScanner.pairingNote")}
+            </Text>
+          </View>
+        </>
+      ) : (
+        <>
+          {/* 还没选扫码枪：按操作顺序给三步，第 2 步「先在系统蓝牙里配对」最容易漏，高亮它。 */}
+          <SetupSteps
+            current={1}
+            steps={[
+              t("sppScanner.step1"),
+              t("sppScanner.step2"),
+              t("sppScanner.step3"),
+            ]}
+            testID="settings-spp-scanner-steps"
+          />
+          <View style={styles.actionRow}>
+            <PosButton
+              icon="open-in-new"
+              label={t("action.openBluetoothSettings")}
+              onPress={() => void openBluetoothSettings()}
+              size="medium"
+              testID="settings-spp-scanner-open-bluetooth-settings"
+              tone="secondary"
+            />
+            <PosButton
+              disabled={disabled}
+              icon="bluetooth-connect"
+              label={t("sppScanner.choose")}
+              onPress={() => setPickerVisible(true)}
+              size="medium"
+              testID="settings-spp-scanner-choose"
+              tone="primary"
+            />
+          </View>
+        </>
+      )}
 
       <SppScannerPicker
         locale={locale}
@@ -225,7 +265,18 @@ function SppScannerPicker({
           {devices === null ? (
             <ActivityIndicator color={posColors.blue} />
           ) : devices.length === 0 ? (
-            <Text style={styles.hint}>{t("sppScanner.picker.empty")}</Text>
+            // 一把都没配对：下一步就是去系统蓝牙设置，入口直接放在这里，不用先关掉弹窗。
+            <View style={styles.emptyBody}>
+              <Text style={styles.hint}>{t("sppScanner.picker.empty")}</Text>
+              <PosButton
+                icon="open-in-new"
+                label={t("action.openBluetoothSettings")}
+                onPress={() => void openBluetoothSettings()}
+                size="medium"
+                testID="settings-spp-scanner-picker-open-bluetooth-settings"
+                tone="primary"
+              />
+            </View>
           ) : (
             <ScrollView style={styles.list}>
               {devices.map((device) => (
@@ -374,6 +425,9 @@ const styles = createPosStyles((colors) => ({
   detail: { gap: 2 },
   detailName: { color: colors.ink, fontSize: 15, fontWeight: "800" },
   actionRow: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  actionSpacer: { flexGrow: 1 },
+  pairingNote: { flex: 1, minWidth: 180 },
+  emptyBody: { alignItems: "flex-start", gap: 12 },
   overlay: {
     alignItems: "center",
     backgroundColor: colors.overlay,

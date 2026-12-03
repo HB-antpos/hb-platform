@@ -1,5 +1,5 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
-import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react-native";
 import { Linking } from "react-native";
 
 import { SppScannerCard } from "./spp-scanner-settings";
@@ -140,6 +140,37 @@ test("没选扫码枪时只能选择已配对设备或打开系统蓝牙设置",
   sendIntent.mockRestore();
 });
 
+test("没选扫码枪时给三步引导，先打开蓝牙设置、再选择已配对设备", async () => {
+  const screen = await renderCard(harness());
+
+  const steps = within(screen.getByTestId("settings-spp-scanner-steps"));
+  expect(steps.getByText("把扫码枪切到 SPP 串口模式")).toBeTruthy();
+  expect(steps.getByText(/蓝牙设置里配对/u)).toBeTruthy();
+  expect(steps.getByText("回到这里选择它")).toBeTruthy();
+  // 已选好扫码枪后的「配对在系统蓝牙设置里完成」说明此时不出现。
+  expect(screen.queryByText(/配对与取消配对都在/u)).toBeNull();
+});
+
+test("一把都没配对时，选择框里直接给打开系统蓝牙设置的入口", async () => {
+  const sendIntent = jest.spyOn(Linking, "sendIntent").mockResolvedValue(undefined);
+  const setup = harness();
+  setup.controller.startDiscovery.mockImplementation((onDevices) => {
+    onDevices([]);
+    return () => undefined;
+  });
+  const screen = await renderCard(setup);
+
+  await fireEvent.press(screen.getByTestId("settings-spp-scanner-choose"));
+  expect(await screen.findByText(/没有找到已配对设备/u)).toBeTruthy();
+  await fireEvent.press(
+    screen.getByTestId("settings-spp-scanner-picker-open-bluetooth-settings"),
+  );
+  expect(sendIntent).toHaveBeenCalledWith("android.settings.BLUETOOTH_SETTINGS");
+  // 回来后刷新列表即可，选择框还开着。
+  expect(screen.getByTestId("settings-spp-scanner-picker-refresh")).toBeTruthy();
+  sendIntent.mockRestore();
+});
+
 test("连接失败时留在选择框并提示检查串口模式", async () => {
   const setup = harness();
   setup.controller.pair.mockRejectedValueOnce(new Error("SPP_CONNECT_FAILED"));
@@ -159,6 +190,13 @@ test("已连接时可断开、忘记；测试扫码期间读到的码只显示�
     if (event.context !== "scanner-test") business.push(event.value);
   });
   const screen = await renderCard(setup);
+
+  // 已选好扫码枪：不再显示三步引导，蓝牙设置入口与说明仍在。
+  expect(screen.queryByTestId("settings-spp-scanner-steps")).toBeNull();
+  expect(screen.getByText(/配对与取消配对都在/u)).toBeTruthy();
+  expect(
+    screen.getByTestId("settings-spp-scanner-open-bluetooth-settings"),
+  ).toBeTruthy();
 
   await fireEvent.press(screen.getByTestId("settings-spp-scanner-disconnect"));
   expect(setup.controller.disconnect).toHaveBeenCalledTimes(1);

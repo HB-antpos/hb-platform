@@ -16,6 +16,7 @@ import {
 } from "@/core/peripherals/scanner/scan-repeat-guard";
 import type { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import { PosButton } from "@/ui/controls/pos-button";
+import { PosPill } from "@/ui/controls/pos-pill";
 import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
 
 /**
@@ -27,10 +28,13 @@ import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
 export function ScanRepeatWindowControl({
   disabled,
   locale,
+  scopeLabel,
   setting,
 }: Readonly<{
   disabled: boolean;
   locale: SettingsLocale;
+  /** 标题旁的适用范围标签（外设页写「所有连接方式」）；不传不显示。 */
+  scopeLabel?: string | undefined;
   setting: ScanRepeatWindowSetting;
 }>) {
   usePosThemeVersion();
@@ -65,7 +69,16 @@ export function ScanRepeatWindowControl({
   return (
     <View style={styles.root} testID="settings-scan-repeat-window">
       <View style={styles.copy}>
-        <Text style={styles.title}>{t("peripherals.scanRepeatWindow")}</Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>{t("peripherals.scanRepeatWindow")}</Text>
+          {scopeLabel ? (
+            <PosPill
+              label={scopeLabel}
+              testID="settings-scan-repeat-window-scope"
+              tone="neutral"
+            />
+          ) : null}
+        </View>
         <Text style={styles.hint}>{t("peripherals.scanRepeatWindowHint")}</Text>
         {saveFailed ? (
           <Text
@@ -129,6 +142,7 @@ const styles = createPosStyles((colors) => ({
     gap: 16,
   },
   copy: { flex: 1, gap: 2, minWidth: 260 },
+  titleRow: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 8 },
   title: { color: colors.ink, fontSize: 17, fontWeight: "900" },
   hint: {
     color: colors.mutedInk,
