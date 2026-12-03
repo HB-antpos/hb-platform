@@ -235,7 +235,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
     // ---------- 名单条目 ----------
 
     [Fact]
-    public async Task 名单到期_自动停用_DeletePerson_删参考照片_写审计()
+    public async Task 名单到期_自动停用_腾讯云当轮删人_生效过的保留参考照片等续期_从未生效的立即删_写审计()
     {
         var active = SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: -1, photos: 2);
         var pending = SeedEntry(FaceUnwelcomeEntryStatus.Pending, expiresInDays: -2, photos: 1);
@@ -245,20 +245,74 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
 
         var processed = await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default);
 
-        Assert.Equal(4, processed);   // 2 条停用 + 2 条清理完成
-        Assert.Equal(FaceUnwelcomeEntryStatus.Expired, (await LoadEntry(active)).Status);
+        Assert.Equal(4, processed);   // 2 条停用 + 2 条本轮清理做完（生效过的那条只删腾讯云人员）
+        var activeRow = await LoadEntry(active);
+        Assert.Equal(FaceUnwelcomeEntryStatus.Expired, activeRow.Status);
         Assert.Equal(FaceUnwelcomeEntryStatus.Expired, (await LoadEntry(pending)).Status);
         Assert.Equal(FaceUnwelcomeEntryStatus.Active, (await LoadEntry(stillValid)).Status);
-        Assert.Equal("[]", (await LoadEntry(active)).PhotoObjectKeysJson);
+        // 生效过的条目：腾讯云人员当轮就删（停止比对），参考照片留在私有桶等续期。
         Assert.Contains($"DeletePerson:uw_{active}", _h.Library.Calls);
+        Assert.DoesNotContain($"uw_{active}", _h.Library.PersonGroup.Keys);
+        Assert.Equal(FaceMatchTestDatabase.Now, activeRow.PersonDeletedAtUtc);
+        Assert.Equal(2, FaceMatchRules.ParseKeys(activeRow.PhotoObjectKeysJson).Count);
+        Assert.Equal(2, _h.Store.Objects.Keys.Count(k => k.Contains(active)));
+        // 旧版接口批准的条目没有生效时间：停用时按批准时间补上，它才算「生效过」。
+        Assert.Equal(FaceMatchTestDatabase.Now.AddDays(-49), activeRow.ActivatedAtUtc);
+        // 从未生效就过期的条目：没有宽限期，照片立即删。
+        var pendingRow = await LoadEntry(pending);
+        Assert.Equal("[]", pendingRow.PhotoObjectKeysJson);
+        Assert.Null(pendingRow.ActivatedAtUtc);
+        Assert.DoesNotContain(_h.Store.Objects.Keys, k => k.Contains(pending));
         Assert.DoesNotContain($"DeletePerson:uw_{stillValid}", _h.Library.Calls);
-        Assert.DoesNotContain(_h.Store.Objects.Keys, k => k.Contains(active) || k.Contains(pending));
         Assert.Contains(stillValid, _h.Store.Objects.Keys.Select(k => k.Split('/')[2]));
         Assert.Equal(2, (await _h.Db.Queryable<FaceAuditLog>().Where(a => a.Action == FaceMatchAuditActions.EntryExpire).ToListAsync()).Count);
+
+        // 再跑一轮：宽限期内的条目没有事可做，不再调用腾讯云、不动照片。
+        var calls = _h.Library.Calls.Count;
+        Assert.Equal(0, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+        Assert.Equal(calls, _h.Library.Calls.Count);
+        Assert.Equal(2, _h.Store.Objects.Keys.Count(k => k.Contains(active)));
     }
 
     [Fact]
-    public async Task 名单到期时腾讯云不可用_状态已是Expired_清理待完成_恢复后重试清理干净()
+    public async Task 宽限期结束_再过安全间隔才删参考照片_键清空()
+    {
+        // 30 天前到期、腾讯云人员早已删除：此刻正好是续期截止时间。
+        var entry = SeedEntry(
+            FaceUnwelcomeEntryStatus.Expired, expiresInDays: -30, photos: 2,
+            activatedAt: FaceMatchTestDatabase.Now.AddDays(-150), personDeletedAt: FaceMatchTestDatabase.Now.AddDays(-30));
+
+        // 截止后的安全间隔内（留给「截止前一刻发起的续期」把腾讯云建人做完）：照片还不删。
+        _h.Time.Now = FaceMatchTestDatabase.Now.AddMinutes(9);
+        Assert.Equal(0, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+        Assert.Equal(2, _h.Store.Objects.Count);
+
+        _h.Time.Now = FaceMatchTestDatabase.Now.AddMinutes(11);
+        Assert.Equal(1, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+        Assert.Equal("[]", (await LoadEntry(entry)).PhotoObjectKeysJson);
+        Assert.Empty(_h.Store.Objects);
+        // 人员早就删过了，这一轮不再调用腾讯云。
+        Assert.DoesNotContain(_h.Library.Calls, call => call.StartsWith("DeletePerson", StringComparison.Ordinal));
+        Assert.Equal(0, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+    }
+
+    [Fact]
+    public async Task 宽限期配置为0_到期即删参考照片_与原来的规则一致()
+    {
+        _h.Settings.Options.Unwelcome.ExpiredGraceDays = 0;
+        var entry = SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: -1, photos: 2);
+
+        Assert.Equal(2, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+
+        var row = await LoadEntry(entry);
+        Assert.Equal(FaceUnwelcomeEntryStatus.Expired, row.Status);
+        Assert.Equal("[]", row.PhotoObjectKeysJson);
+        Assert.Empty(_h.Store.Objects);
+        Assert.Contains($"DeletePerson:uw_{entry}", _h.Library.Calls);
+    }
+
+    [Fact]
+    public async Task 名单到期时腾讯云不可用_状态已是Expired_人员待删除_恢复后重试删人_照片仍按宽限期保留()
     {
         var entry = SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: -1, photos: 2);
         _h.Library.Available = false;
@@ -266,14 +320,32 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default);
         var after = await LoadEntry(entry);
         Assert.Equal(FaceUnwelcomeEntryStatus.Expired, after.Status);
+        Assert.Null(after.PersonDeletedAtUtc);   // 人员还没删：这期间不允许续期
         Assert.Equal(2, FaceMatchRules.ParseKeys(after.PhotoObjectKeysJson).Count);
 
         _h.Library.Available = true;
         Assert.Equal(1, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
-        Assert.Equal("[]", (await LoadEntry(entry)).PhotoObjectKeysJson);
-        Assert.Empty(_h.Store.Objects);
+        var cleaned = await LoadEntry(entry);
+        Assert.NotNull(cleaned.PersonDeletedAtUtc);
+        Assert.Contains($"DeletePerson:uw_{entry}", _h.Library.Calls);
+        Assert.Equal(2, FaceMatchRules.ParseKeys(cleaned.PhotoObjectKeysJson).Count);
+        Assert.Equal(2, _h.Store.Objects.Count);
         // 再跑一次什么都不做。
         Assert.Equal(0, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+    }
+
+    [Fact]
+    public async Task 腾讯云删人失败_不记删除时间_下一轮重试()
+    {
+        var entry = SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: -1, photos: 1);
+        _h.Library.FailOn = op => op == "DeletePerson" ? FakeFaceLibrary.Failure(FaceLibraryFailureKind.Unavailable) : null;
+
+        Assert.Equal(1, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));   // 只有「停用」算处理了
+        Assert.Null((await LoadEntry(entry)).PersonDeletedAtUtc);
+
+        _h.Library.FailOn = null;
+        Assert.Equal(1, await _h.Maintenance.ProcessUnwelcomeEntriesAsync(default));
+        Assert.NotNull((await LoadEntry(entry)).PersonDeletedAtUtc);
     }
 
     [Fact]
@@ -288,7 +360,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
     }
 
     [Fact]
-    public async Task 到期前30天提醒_发给提交人与批准人_幂等键固定_文案不含姓名与事件细节()
+    public async Task 到期前30天提醒_发给提交人与批准人_幂等键带到期日_续期后新到期日再提醒一次_文案不含姓名与事件细节()
     {
         var due = SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: 25, photos: 1, reviewDueInDays: -5);
         SeedEntry(FaceUnwelcomeEntryStatus.Active, expiresInDays: 90, photos: 1, reviewDueInDays: 60);
@@ -300,7 +372,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         Assert.Equal(1, sent);
         var request = Assert.Single(_h.Publisher.Requests);
         Assert.Equal(AppNotificationTypes.FaceUnwelcomeExpiring, request.Type);
-        Assert.Equal($"unwelcome-expiry:{due}", request.DedupeKey);
+        Assert.Equal($"unwelcome-expiry:{due}:20261108", request.DedupeKey);   // 到期日 2026-11-08（今天 + 25 天）
         Assert.Equal(["app-1", "sub-1"], request.Audience.UserGuids.Order().ToArray());
         Assert.Null(request.Audience.StoreCode);
         Assert.Contains("25 天", request.Body);
@@ -311,6 +383,18 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
 
         // 再跑一轮：同一幂等键被通知平台去重，不算新发。
         Assert.Equal(0, await _h.Maintenance.PublishExpiryRemindersAsync(default));
+
+        // 续期（到期日延后）之后到了新到期日前 30 天：幂等键随到期日变化，要再提醒一次，不能被上一轮的提醒去重掉。
+        var renewedExpiry = FaceMatchTestDatabase.Now.AddDays(200);
+        var renewedReviewDue = FaceMatchTestDatabase.Now.AddDays(170);
+        await _h.Db.Updateable<FaceUnwelcomeEntry>()
+            .SetColumns(e => new FaceUnwelcomeEntry { ExpiresAtUtc = renewedExpiry, ReviewDueAtUtc = renewedReviewDue })
+            .Where(e => e.EntryId == due)
+            .ExecuteCommandAsync();
+        Assert.Equal(0, await _h.Maintenance.PublishExpiryRemindersAsync(default));   // 还没到新的提醒日
+        _h.Time.Now = FaceMatchTestDatabase.Now.AddDays(171);
+        Assert.Equal(1, await _h.Maintenance.PublishExpiryRemindersAsync(default));
+        Assert.Equal($"unwelcome-expiry:{due}:20270502", _h.Publisher.Requests[^1].DedupeKey);
     }
 
     [Fact]
@@ -881,7 +965,9 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
     private void SeedEvaluation(string captureId) =>
         _h.Db.Insertable(new FaceMatchEvaluation { CaptureId = captureId, Decision = 2, VisitScore = 99m }).ExecuteCommand();
 
-    private string SeedEntry(byte status, int expiresInDays, int photos, int reviewDueInDays = 0)
+    private string SeedEntry(
+        byte status, int expiresInDays, int photos, int reviewDueInDays = 0,
+        DateTime? activatedAt = null, DateTime? personDeletedAt = null)
     {
         var id = FaceMatchRules.NewId();
         var keys = Enumerable.Range(0, photos).Select(i => FaceMatchObjectKeys.Unwelcome(id, i, "jpg")).ToList();
@@ -905,6 +991,9 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
             ExpiresAtUtc = FaceMatchTestDatabase.Now.AddDays(expiresInDays),
             Status = status,
             PhotoObjectKeysJson = FaceMatchRules.SerializeKeys(keys),
+            // 默认不填（旧版接口写入的条目就是这样），需要「生效过 / 人员已删」的用例显式传入。
+            ActivatedAtUtc = activatedAt,
+            PersonDeletedAtUtc = personDeletedAt,
         }).ExecuteCommand();
         return id;
     }

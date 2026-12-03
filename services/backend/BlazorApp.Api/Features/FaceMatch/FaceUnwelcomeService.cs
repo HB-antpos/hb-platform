@@ -14,6 +14,9 @@ namespace BlazorApp.Api.Features.FaceMatch;
 ///    专项评估 / 律师确认等记录缺口在门店档案里是警告，不在这里拦截）——开关没开之前，照片只留在私有桶里，不会发往腾讯云；
 /// 4. 撤回 / 到期：先把状态改成 Withdrawn / Expired（接收端只用 Active 条目，立即停止匹配），再 DeletePerson 并删参考照片，
 ///    删不干净的由后台任务重试（照片键清空即清理完成的标志）；
+///    <b>到期后的宽限期（2026-12-03 用户决定）</b>：生效过的条目到期时照旧立即 DeletePerson（停止比对），但参考照片在私有桶里
+///    多留 <see cref="FaceMatchUnwelcomeOptions.ExpiredGraceDays"/> 天，期内持有 Approve 权限的人可以续期（重新建人并恢复生效），
+///    过期不续则删照片；撤回不享受宽限期（立即清理），宽限期内的条目也可以撤回来提前清理；
 /// 5. 复核一个人就够（2026-10-13 用户决定）：任何有复核权限的人判断一次即结案——「是同一个人」→ Confirmed，「不是」→ Dismissed，
 ///    Dismissed 后命中图提前到期删除；旧版遗留的「已一审、待二审」任务由下一位复核人（含第一复核人本人）直接结案；
 /// 6. 命中图与参考照片只经服务端转发查看（对象键只来自数据库、归属校验、只给 Review 权限），每次查看都写持久审计。
@@ -37,7 +40,13 @@ public sealed class FaceUnwelcomeService(
     private const int StatsMinReviewedForFlag = 5;
     private const decimal StatsDismissRateForFlag = 0.8m;
 
+    /// <summary>缩略图响应里回显编号的最大长度（非法的超长输入不原样回显）。</summary>
+    private const int MaxEchoIdLength = 64;
+
     private readonly ISqlSugarClient _db = context.Db;
+
+    /// <summary>到期后参考照片的宽限期（天）；每次读最新配置。</summary>
+    private int ExpiredGraceDays => FaceMatchRules.NormalizeExpiredGraceDays(settingsProvider.Options.Unwelcome.ExpiredGraceDays);
 
     // ---------- 条目 ----------
 
@@ -257,6 +266,80 @@ public sealed class FaceUnwelcomeService(
     /// </summary>
     private async Task ActivateAsync(FaceUnwelcomeEntry entry, FaceMatchActor actor, DateTime nowUtc, CancellationToken cancellationToken)
     {
+        var keys = await RequireActivationReadyAsync(entry, cancellationToken);
+
+        var personCreated = false;
+        try
+        {
+            await CreateLibraryPersonAsync(entry, keys, () => personCreated = true, cancellationToken);
+
+            var isSecond = entry.ApprovedBy != null;
+            // 表达式里只放局部变量：SqlSugar 会把方法调用 / 三元表达式翻译成 SQL。
+            var reviewDue = ReviewDue(entry.ExpiresAtUtc, nowUtc);
+            var firstApprover = entry.ApprovedBy;
+            var activeStatus = FaceUnwelcomeEntryStatus.Active;
+            var pendingStatus = FaceUnwelcomeEntryStatus.Pending;
+            var actorId = actor.Id;
+            var rows = isSecond
+                ? await _db.Updateable<FaceUnwelcomeEntry>()
+                    .SetColumns(e => new FaceUnwelcomeEntry
+                    {
+                        Status = activeStatus,
+                        SecondApprovedBy = actorId,
+                        SecondApprovedAtUtc = nowUtc,
+                        ReviewDueAtUtc = reviewDue,
+                        ActivatedAtUtc = nowUtc,
+                    })
+                    .Where(e => e.EntryId == entry.EntryId && e.Status == pendingStatus && e.ApprovedBy == firstApprover)
+                    .ExecuteCommandAsync(cancellationToken)
+                : await _db.Updateable<FaceUnwelcomeEntry>()
+                    .SetColumns(e => new FaceUnwelcomeEntry
+                    {
+                        Status = activeStatus,
+                        ApprovedBy = actorId,
+                        ApprovedAtUtc = nowUtc,
+                        ReviewDueAtUtc = reviewDue,
+                        ActivatedAtUtc = nowUtc,
+                    })
+                    .Where(e => e.EntryId == entry.EntryId && e.Status == pendingStatus && e.ApprovedBy == null)
+                    .ExecuteCommandAsync(cancellationToken);
+            if (rows == 0)
+            {
+                throw new FaceMatchException(409, "FACE_MATCH_ENTRY_CHANGED", "条目刚刚被其他人修改，请刷新后重试。");
+            }
+
+            entry.Status = FaceUnwelcomeEntryStatus.Active;
+            if (isSecond)
+            {
+                entry.SecondApprovedBy = actor.Id;
+                entry.SecondApprovedAtUtc = nowUtc;
+            }
+            else
+            {
+                entry.ApprovedBy = actor.Id;
+                entry.ApprovedAtUtc = nowUtc;
+            }
+
+            entry.ReviewDueAtUtc = ReviewDue(entry.ExpiresAtUtc, nowUtc);
+            entry.ActivatedAtUtc = nowUtc;
+        }
+        catch (Exception ex) when (ex is FaceLibraryException or FaceMatchStoreException or FaceMatchException)
+        {
+            if (personCreated)
+            {
+                await TryDeletePersonAsync(entry.TencentPersonId);
+            }
+
+            throw ConvertActivationFailure(ex);
+        }
+    }
+
+    /// <summary>
+    /// 入名单（批准生效 / 到期后续期）的前置条件：功能开启、腾讯云可用、私有桶已配置、至少一个生效门店开启了名单、参考照片还在。
+    /// 返回参考照片的对象键。
+    /// </summary>
+    private async Task<IReadOnlyList<string>> RequireActivationReadyAsync(FaceUnwelcomeEntry entry, CancellationToken cancellationToken)
+    {
         var settings = settingsProvider.Resolved;
         if (!settings.Enabled || !library.IsAvailable)
         {
@@ -285,75 +368,171 @@ public sealed class FaceUnwelcomeService(
             throw FaceMatchErrors.ImageGone();
         }
 
+        return keys;
+    }
+
+    /// <summary>
+    /// 读私有桶里的参考照片并在腾讯云名单库建人（第 1 张建人，其余追加人脸）。人员一建出来就回调 onPersonCreated，
+    /// 调用方据此在后续任何一步失败时回滚（删掉这个人员）。有一张照片没通过腾讯云的人脸检测就整体失败。
+    /// </summary>
+    private async Task CreateLibraryPersonAsync(
+        FaceUnwelcomeEntry entry, IReadOnlyList<string> keys, Action onPersonCreated, CancellationToken cancellationToken)
+    {
+        var images = new List<byte[]>();
+        foreach (var key in keys)
+        {
+            images.Add(await objectStore.ReadAsync(key, FaceMatchRules.MaxImageBytes, cancellationToken));
+        }
+
+        await library.EnsureGroupAsync(FaceMatchRules.UnwelcomeGroupId, FaceMatchRules.UnwelcomeGroupId, cancellationToken);
+        await library.CreatePersonAsync(
+            FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId, entry.EntryId, images[0], cancellationToken);
+        onPersonCreated();
+        if (images.Count > 1)
+        {
+            var created = await library.CreateFacesAsync(entry.TencentPersonId, images.Skip(1).ToList(), cancellationToken);
+            if (created.Count < images.Count - 1)
+            {
+                throw new FaceLibraryException(
+                    FaceLibraryFailureKind.InvalidImage, "PartialFaces", "部分参考照片没有通过腾讯云的人脸检测。");
+            }
+        }
+    }
+
+    /// <summary>把腾讯云 / 私有桶的失败转换成对外的错误（FaceMatchException 原样返回）。</summary>
+    private static Exception ConvertActivationFailure(Exception ex) => ex switch
+    {
+        FaceLibraryException library => FaceMatchErrors.FromLibrary(library),
+        FaceMatchStoreException store => FaceMatchErrors.FromStore(store),
+        _ => ex,
+    };
+
+    /// <summary>
+    /// 续期。两种情况：
+    /// 1. 条目生效中：只把到期日往后延（腾讯云人员不动），到期提醒日随之重算；
+    /// 2. 条目已到期但仍在宽限期内（生效过、参考照片还在）：用留存的参考照片重新在腾讯云建人，条目恢复生效。
+    /// 其余状态（待批准 / 已撤回 / 照片已清理）不能续期。新到期日必须晚于当前时间与原到期日，且距今不超过 12 个月。
+    /// 权限：续期等同于重新批准保留这个人的生物识别信息，由控制器要求 Approve；这里不再区分提交人 / 批准人
+    /// （条目已经按规则批准生效过一次）。每次续期写审计。
+    /// </summary>
+    public async Task<FaceUnwelcomeEntryDto> RenewEntryAsync(
+        string entryId, FaceUnwelcomeRenewRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default)
+    {
+        var entry = await RequireEntryAsync(entryId, actor, cancellationToken);
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        if (request.ExpiresAtUtc is not DateTime expiresRaw)
+        {
+            throw FaceMatchErrors.Invalid("expiresAtUtc", "新的到期日必填。");
+        }
+
+        var newExpiresAtUtc = DateTime.SpecifyKind(expiresRaw.ToUniversalTime(), DateTimeKind.Utc);
+        if (newExpiresAtUtc <= nowUtc)
+        {
+            throw FaceMatchErrors.Invalid("expiresAtUtc", "新的到期日必须晚于当前时间。");
+        }
+
+        if (newExpiresAtUtc > nowUtc.AddMonths(FaceMatchRules.MaxUnwelcomeLifetimeMonths))
+        {
+            throw FaceMatchErrors.Invalid("expiresAtUtc", $"新的到期日距今不能超过 {FaceMatchRules.MaxUnwelcomeLifetimeMonths} 个月。");
+        }
+
+        if (newExpiresAtUtc <= entry.ExpiresAtUtc)
+        {
+            throw FaceMatchErrors.Invalid("expiresAtUtc", "新的到期日必须晚于原到期日（续期只能往后延）。");
+        }
+
+        string result;
+        if (entry.Status == FaceUnwelcomeEntryStatus.Active)
+        {
+            // 生效中：只改到期日。条件更新只认「仍是 Active」——后台任务刚把它停用（Expired）时这里更新不到，
+            // 让用户刷新后走「到期后续期」，避免出现「状态已到期、到期日却在未来」的条目。
+            var reviewDue = ReviewDue(newExpiresAtUtc, nowUtc);
+            var activeStatus = FaceUnwelcomeEntryStatus.Active;
+            var rows = await _db.Updateable<FaceUnwelcomeEntry>()
+                .SetColumns(e => new FaceUnwelcomeEntry { ExpiresAtUtc = newExpiresAtUtc, ReviewDueAtUtc = reviewDue })
+                .Where(e => e.EntryId == entry.EntryId && e.Status == activeStatus)
+                .ExecuteCommandAsync(cancellationToken);
+            if (rows == 0)
+            {
+                throw new FaceMatchException(409, "FACE_MATCH_ENTRY_CHANGED", "条目刚刚被其他人修改，请刷新后重试。");
+            }
+
+            entry.ExpiresAtUtc = newExpiresAtUtc;
+            entry.ReviewDueAtUtc = reviewDue;
+            result = "extended";
+        }
+        else if (FaceMatchRules.IsInExpiredGrace(entry, nowUtc, ExpiredGraceDays))
+        {
+            if (entry.PersonDeletedAtUtc == null)
+            {
+                // 刚到期、后台任务还没把腾讯云人员删完：这时重新建人会和那次删除撞在一起（建好的人员被随后到达的删除删掉）。
+                throw new FaceMatchException(
+                    409, "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS", "条目刚到期，系统正在停用它，请几分钟后再续期。");
+            }
+
+            await ReactivateAsync(entry, newExpiresAtUtc, nowUtc, cancellationToken);
+            result = "reactivated";
+        }
+        else
+        {
+            throw new FaceMatchException(
+                409, "FACE_MATCH_ENTRY_NOT_RENEWABLE",
+                "只有生效中、或到期后仍在宽限期内的条目可以续期；参考照片清理后请重新提交。");
+        }
+
+        await audit.WriteAsync(actor, FaceMatchAuditActions.EntryRenew, null, entry.EntryId, result, cancellationToken);
+
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        await FillNamesAsync(names, [entry], cancellationToken);
+        // 能调用到这里的人一定持有 Approve（控制器策略），返回值里的 canApprove / canRenew 按持有计算。
+        return ToDto(entry, names, actor, canApprove: true);
+    }
+
+    /// <summary>
+    /// 到期后续期：重新在腾讯云建人 → 条目恢复 Active 并写新到期日。条件更新要求条目仍是「已到期、人员已删、照片还在」，
+    /// 更新不到（期间被撤回 / 被别人续期 / 照片被清理）或任何一步失败都回滚刚建的人员。
+    /// </summary>
+    private async Task ReactivateAsync(
+        FaceUnwelcomeEntry entry, DateTime newExpiresAtUtc, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var keys = await RequireActivationReadyAsync(entry, cancellationToken);
+
         var personCreated = false;
         try
         {
-            var images = new List<byte[]>();
-            foreach (var key in keys)
-            {
-                images.Add(await objectStore.ReadAsync(key, FaceMatchRules.MaxImageBytes, cancellationToken));
-            }
+            // 兜底：上一次续期失败后回滚没删掉的人员会让 CreatePerson 报「人员已存在」；先删一次（不存在视为成功）让续期可以重试。
+            await library.DeletePersonAsync(entry.TencentPersonId, cancellationToken);
+            await CreateLibraryPersonAsync(entry, keys, () => personCreated = true, cancellationToken);
 
-            await library.EnsureGroupAsync(FaceMatchRules.UnwelcomeGroupId, FaceMatchRules.UnwelcomeGroupId, cancellationToken);
-            await library.CreatePersonAsync(
-                FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId, entry.EntryId, images[0], cancellationToken);
-            personCreated = true;
-            if (images.Count > 1)
-            {
-                var created = await library.CreateFacesAsync(entry.TencentPersonId, images.Skip(1).ToList(), cancellationToken);
-                if (created.Count < images.Count - 1)
-                {
-                    throw new FaceLibraryException(
-                        FaceLibraryFailureKind.InvalidImage, "PartialFaces", "部分参考照片没有通过腾讯云的人脸检测。");
-                }
-            }
-
-            var isSecond = entry.ApprovedBy != null;
-            // 表达式里只放局部变量：SqlSugar 会把方法调用 / 三元表达式翻译成 SQL。
-            var reviewDue = ReviewDue(entry.ExpiresAtUtc, nowUtc);
-            var firstApprover = entry.ApprovedBy;
+            // 表达式里只放局部变量：SqlSugar 会把方法调用翻译成 SQL；清空可空列用值为 null 的局部变量（生成参数化的 NULL）。
+            var reviewDue = ReviewDue(newExpiresAtUtc, nowUtc);
             var activeStatus = FaceUnwelcomeEntryStatus.Active;
-            var pendingStatus = FaceUnwelcomeEntryStatus.Pending;
-            var actorId = actor.Id;
-            var rows = isSecond
-                ? await _db.Updateable<FaceUnwelcomeEntry>()
-                    .SetColumns(e => new FaceUnwelcomeEntry
-                    {
-                        Status = activeStatus,
-                        SecondApprovedBy = actorId,
-                        SecondApprovedAtUtc = nowUtc,
-                        ReviewDueAtUtc = reviewDue,
-                    })
-                    .Where(e => e.EntryId == entry.EntryId && e.Status == pendingStatus && e.ApprovedBy == firstApprover)
-                    .ExecuteCommandAsync(cancellationToken)
-                : await _db.Updateable<FaceUnwelcomeEntry>()
-                    .SetColumns(e => new FaceUnwelcomeEntry
-                    {
-                        Status = activeStatus,
-                        ApprovedBy = actorId,
-                        ApprovedAtUtc = nowUtc,
-                        ReviewDueAtUtc = reviewDue,
-                    })
-                    .Where(e => e.EntryId == entry.EntryId && e.Status == pendingStatus && e.ApprovedBy == null)
-                    .ExecuteCommandAsync(cancellationToken);
+            var expiredStatus = FaceUnwelcomeEntryStatus.Expired;
+            DateTime? notDeleted = null;
+            var rows = await _db.Updateable<FaceUnwelcomeEntry>()
+                .SetColumns(e => new FaceUnwelcomeEntry
+                {
+                    Status = activeStatus,
+                    ExpiresAtUtc = newExpiresAtUtc,
+                    ReviewDueAtUtc = reviewDue,
+                    ActivatedAtUtc = nowUtc,
+                    PersonDeletedAtUtc = notDeleted,
+                })
+                .Where(e => e.EntryId == entry.EntryId
+                    && e.Status == expiredStatus
+                    && e.PersonDeletedAtUtc != null
+                    && e.PhotoObjectKeysJson != "[]")
+                .ExecuteCommandAsync(cancellationToken);
             if (rows == 0)
             {
                 throw new FaceMatchException(409, "FACE_MATCH_ENTRY_CHANGED", "条目刚刚被其他人修改，请刷新后重试。");
             }
 
             entry.Status = FaceUnwelcomeEntryStatus.Active;
-            if (isSecond)
-            {
-                entry.SecondApprovedBy = actor.Id;
-                entry.SecondApprovedAtUtc = nowUtc;
-            }
-            else
-            {
-                entry.ApprovedBy = actor.Id;
-                entry.ApprovedAtUtc = nowUtc;
-            }
-
-            entry.ReviewDueAtUtc = ReviewDue(entry.ExpiresAtUtc, nowUtc);
+            entry.ExpiresAtUtc = newExpiresAtUtc;
+            entry.ReviewDueAtUtc = reviewDue;
+            entry.ActivatedAtUtc = nowUtc;
+            entry.PersonDeletedAtUtc = null;
         }
         catch (Exception ex) when (ex is FaceLibraryException or FaceMatchStoreException or FaceMatchException)
         {
@@ -362,12 +541,7 @@ public sealed class FaceUnwelcomeService(
                 await TryDeletePersonAsync(entry.TencentPersonId);
             }
 
-            throw ex switch
-            {
-                FaceLibraryException library => FaceMatchErrors.FromLibrary(library),
-                FaceMatchStoreException store => FaceMatchErrors.FromStore(store),
-                _ => ex,
-            };
+            throw ConvertActivationFailure(ex);
         }
     }
 
@@ -380,15 +554,20 @@ public sealed class FaceUnwelcomeService(
         }
 
         var entry = await RequireEntryAsync(entryId, actor, cancellationToken);
-        if (entry.Status is FaceUnwelcomeEntryStatus.Pending or FaceUnwelcomeEntryStatus.Active)
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        // 待批准 / 生效中可以撤回；到期后还在宽限期内（参考照片按规则保留着）的也可以撤回——不想等宽限期结束、要求立即清理照片时用。
+        if (entry.Status is FaceUnwelcomeEntryStatus.Pending or FaceUnwelcomeEntryStatus.Active
+            || FaceMatchRules.IsInExpiredGrace(entry, nowUtc, ExpiredGraceDays))
         {
             // 先把状态改掉（接收端只用 Active 条目，立刻停止匹配），再清理腾讯云人员与参考照片。
             var withdrawnStatus = FaceUnwelcomeEntryStatus.Withdrawn;
             var pendingStatus = FaceUnwelcomeEntryStatus.Pending;
             var activeStatus = FaceUnwelcomeEntryStatus.Active;
+            var expiredStatus = FaceUnwelcomeEntryStatus.Expired;
             var rows = await _db.Updateable<FaceUnwelcomeEntry>()
                 .SetColumns(e => new FaceUnwelcomeEntry { Status = withdrawnStatus })
-                .Where(e => e.EntryId == entry.EntryId && (e.Status == pendingStatus || e.Status == activeStatus))
+                .Where(e => e.EntryId == entry.EntryId
+                    && (e.Status == pendingStatus || e.Status == activeStatus || e.Status == expiredStatus))
                 .ExecuteCommandAsync(cancellationToken);
             if (rows > 0)
             {
@@ -422,13 +601,16 @@ public sealed class FaceUnwelcomeService(
     }
 
     /// <summary>
-    /// 清理一条已失效（Withdrawn / Expired）条目：DeletePerson（不存在视为成功）→ 删参考照片 → 照片键清空。
-    /// 照片键清空是「清理完成」的标志，没清完的后台任务会继续重试。返回 true 表示已清理干净。
+    /// 清理一条已失效（Withdrawn / Expired）条目，分两步，每步做完都落库，没做完的后台任务下一轮接着做：
+    /// 1. DeletePerson（不存在视为成功）→ 记下 PersonDeletedAtUtc（停止比对；之后不再重复调用腾讯云）；
+    /// 2. 删参考照片 → 照片键清空（「清理完成」的标志）。生效过的条目到期后处于宽限期时这一步先不做，照片留着等续期，
+    ///    宽限期结束后再删；撤回的条目与从未生效就过期的条目立即删。
+    /// 返回 true 表示这一轮该做的都做完了（宽限期内只做完第 1 步也算），false 表示有步骤失败、需要下一轮重试。
+    /// 传入的 entry 会同步成最新状态（调用方接着用它生成返回值）。
     /// </summary>
     internal async Task<bool> CleanupEntryAsync(FaceUnwelcomeEntry entry, CancellationToken cancellationToken)
     {
-        var keys = FaceMatchRules.ParseKeys(entry.PhotoObjectKeysJson);
-        if (keys.Count == 0)
+        if (FaceMatchRules.ParseKeys(entry.PhotoObjectKeysJson).Count == 0)
         {
             return true;
         }
@@ -438,23 +620,58 @@ public sealed class FaceUnwelcomeService(
             return false;
         }
 
-        try
+        // 动手前重新读一次：调用方手里的行可能是几秒前读的，期间条目可能刚被续期恢复成生效——那就什么都不能删。
+        var current = await _db.Queryable<FaceUnwelcomeEntry>().FirstAsync(e => e.EntryId == entry.EntryId, cancellationToken);
+        if (current == null
+            || current.Status is not (FaceUnwelcomeEntryStatus.Expired or FaceUnwelcomeEntryStatus.Withdrawn))
         {
-            await library.DeletePersonAsync(entry.TencentPersonId, cancellationToken);
-        }
-        catch (FaceLibraryException ex)
-        {
-            logger.LogWarning("名单条目清理时腾讯云删除未完成: Entry={EntryId}, Kind={Kind}, Code={Code}", entry.EntryId, ex.Kind, ex.Code);
-            return false;
+            return true;
         }
 
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        var expiredStatus = FaceUnwelcomeEntryStatus.Expired;
+        var withdrawnStatus = FaceUnwelcomeEntryStatus.Withdrawn;
+        if (current.PersonDeletedAtUtc == null)
+        {
+            try
+            {
+                await library.DeletePersonAsync(current.TencentPersonId, cancellationToken);
+            }
+            catch (FaceLibraryException ex)
+            {
+                logger.LogWarning("名单条目清理时腾讯云删除未完成: Entry={EntryId}, Kind={Kind}, Code={Code}", entry.EntryId, ex.Kind, ex.Code);
+                return false;
+            }
+
+            // 先删后记：续期要等这个标记出现才允许重新建人，所以「删除」和「重新建人」不会交叉。
+            await _db.Updateable<FaceUnwelcomeEntry>()
+                .SetColumns(e => new FaceUnwelcomeEntry { PersonDeletedAtUtc = nowUtc })
+                .Where(e => e.EntryId == current.EntryId
+                    && (e.Status == expiredStatus || e.Status == withdrawnStatus)
+                    && e.PersonDeletedAtUtc == null)
+                .ExecuteCommandAsync(cancellationToken);
+            current.PersonDeletedAtUtc = nowUtc;
+            entry.PersonDeletedAtUtc = nowUtc;
+        }
+
+        if (FaceMatchRules.ShouldKeepExpiredPhotos(current, nowUtc, ExpiredGraceDays))
+        {
+            // 宽限期内：腾讯云人员已删、比对已停，参考照片留在私有桶等续期。
+            return true;
+        }
+
+        var keys = FaceMatchRules.ParseKeys(current.PhotoObjectKeysJson);
         if (!await TryDeleteObjectsAsync(keys, cancellationToken))
         {
             return false;
         }
 
+        // 只在条目仍然失效时清空照片键（续期成功的条目不会走到这里，条件更新是最后一道保险）。
+        await _db.Updateable<FaceUnwelcomeEntry>()
+            .SetColumns(e => new FaceUnwelcomeEntry { PhotoObjectKeysJson = "[]" })
+            .Where(e => e.EntryId == current.EntryId && (e.Status == expiredStatus || e.Status == withdrawnStatus))
+            .ExecuteCommandAsync(cancellationToken);
         entry.PhotoObjectKeysJson = "[]";
-        await _db.Updateable(entry).UpdateColumns(e => new { e.PhotoObjectKeysJson }).ExecuteCommandAsync(cancellationToken);
         return true;
     }
 
@@ -632,7 +849,8 @@ public sealed class FaceUnwelcomeService(
 
     /// <summary>
     /// 名单条目参考照片：给条目列表的「查看照片」用（批准前核对照片、管理人回看）。
-    /// 门店范围与不存在共用 404（RequireEntryAsync）；只有待批准 / 已生效条目可看，撤回 / 过期后照片已清理或即将清理，返回 410；
+    /// 门店范围与不存在共用 404（RequireEntryAsync）；待批准 / 已生效条目可看，到期后仍在宽限期内（续期前要核对是谁）的也可看；
+    /// 已撤回、或到期且过了宽限期的条目照片已清理或即将清理，返回 FACE_MATCH_IMAGE_GONE；
     /// 对象键只来自数据库并校验前缀，每次查看（含被拒绝）都写持久审计，审计写不进去就不返回图片。
     /// </summary>
     public async Task<FaceMatchImageContent> GetEntryPhotoAsync(
@@ -646,7 +864,7 @@ public sealed class FaceUnwelcomeService(
             // 条目可能覆盖多家门店：审计门店只在单店条目时填，多店留空（与缩略图批量审计口径一致）。
             var scope = FaceMatchRules.SplitStoreScope(entry.StoreScope);
             storeCode = scope.Count == 1 ? scope[0] : null;
-            if (entry.Status is not (FaceUnwelcomeEntryStatus.Active or FaceUnwelcomeEntryStatus.Pending))
+            if (!FaceMatchRules.IsEntryPhotoViewable(entry, timeProvider.GetUtcNow().UtcDateTime, ExpiredGraceDays))
             {
                 throw FaceMatchErrors.ImageGone();
             }
@@ -665,6 +883,160 @@ public sealed class FaceUnwelcomeService(
         {
             await TryAuditRejectedAsync(actor, FaceMatchAuditActions.EntryViewPhoto, storeCode, targetRef, ex.Code);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 条目列表的缩略图：每个条目取第 1 张参考照片，服务端缩成最长边 128 像素、不带元数据的 JPEG（与抓拍缩略图同一个缩图函数）。
+    /// 保护措施与「查看照片」一致，只是批量：
+    /// 1. 客户端只传条目编号，对象键只来自数据库并校验前缀；编号非法、不存在、不在自己门店范围的项一律 denied（不泄露编号是否存在）；
+    /// 2. 可见规则同「查看照片」：待批准 / 已生效 / 到期后仍在宽限期内；已撤回或过了宽限期的项是 gone；
+    /// 3. 单项读取失败只让该项 gone，失败原因只汇总计数（日志里没有编号、对象键与图片）；
+    /// 4. 一次请求恰好写一条审计（不逐张记、不含编号），写失败整个请求失败、不返回任何图片字节。
+    /// </summary>
+    public async Task<FaceThumbnailResponse> GetEntryThumbnailsAsync(
+        FaceUnwelcomeEntryThumbnailRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default)
+    {
+        var ids = request?.EntryIds;
+        if (ids == null || ids.Count < 1 || ids.Count > FaceThumbnailService.MaxItems)
+        {
+            throw FaceMatchErrors.Invalid("entryIds", $"一次请求需要 1 到 {FaceThumbnailService.MaxItems} 个条目编号。");
+        }
+
+        var requested = ids.Select(raw => raw ?? string.Empty).ToList();
+        var distinct = requested.Where(FaceMatchObjectKeys.IsValidId).Distinct(StringComparer.Ordinal).ToList();
+        var allowedStores = await GetAllowedStoresAsync(actor, cancellationToken);
+        var rows = distinct.Count == 0
+            ? []
+            : await _db.Queryable<FaceUnwelcomeEntry>().Where(e => distinct.Contains(e.EntryId)).ToListAsync(cancellationToken);
+
+        // 解析：编号 → 状态 + 要读的对象键。不在结果里的编号（不存在 / 越权）对外就是 denied。
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        var graceDays = ExpiredGraceDays;
+        var statuses = new Dictionary<string, string>(StringComparer.Ordinal);
+        var toRead = new Dictionary<string, string>(StringComparer.Ordinal);
+        var touchedStores = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var scope = FaceMatchRules.SplitStoreScope(row.StoreScope);
+            if (allowedStores != null && !scope.Any(allowedStores.Contains))
+            {
+                continue;
+            }
+
+            var entryId = row.EntryId.Trim();
+            touchedStores.UnionWith(scope);
+            var keys = FaceMatchRules.ParseKeys(row.PhotoObjectKeysJson);
+            if (!FaceMatchRules.IsEntryPhotoViewable(row, nowUtc, graceDays))
+            {
+                statuses[entryId] = FaceThumbnailStatuses.Gone;
+            }
+            else if (keys.Count == 0)
+            {
+                statuses[entryId] = FaceThumbnailStatuses.None;
+            }
+            else if (!FaceMatchObjectKeys.IsSafeKey(keys[0]))
+            {
+                // 键形态不合法（库里被改成别的目录等）：不去读，按读取不到处理。
+                statuses[entryId] = FaceThumbnailStatuses.Gone;
+            }
+            else
+            {
+                toRead[entryId] = keys[0];
+            }
+        }
+
+        // 并发读取并缩图（与抓拍缩略图同样最多 4 路）；每项返回缩略图或失败原因。
+        using var gate = new SemaphoreSlim(FaceThumbnailService.MaxConcurrentReads);
+        var work = toRead.Select(async pair =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                return await ReadEntryThumbnailAsync(pair.Key, pair.Value, cancellationToken);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToList();
+        var thumbnails = new Dictionary<string, string>(StringComparer.Ordinal);
+        var failures = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (entryId, base64, failure) in await Task.WhenAll(work))
+        {
+            if (base64 != null)
+            {
+                statuses[entryId] = FaceThumbnailStatuses.Ok;
+                thumbnails[entryId] = base64;
+            }
+            else
+            {
+                statuses[entryId] = FaceThumbnailStatuses.Gone;
+                failures[failure!] = failures.GetValueOrDefault(failure!) + 1;
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            // 只有汇总计数与原因（错误种类 / 异常类型），没有编号、对象键或图片。
+            logger.LogWarning(
+                "名单条目缩略图批量读取有 {Count} 项失败: {Reasons}",
+                failures.Values.Sum(),
+                string.Join(", ", failures.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}")));
+        }
+
+        // 一次请求恰好一条审计：先于返回字节写入，写失败则整体失败。门店只在本批条目都只属于同一家店时填。
+        await audit.WriteAsync(
+            actor,
+            FaceMatchAuditActions.EntryThumbnailsView,
+            touchedStores.Count == 1 ? touchedStores.First() : null,
+            targetRef: null,
+            $"n={thumbnails.Count}",
+            cancellationToken);
+
+        // 与请求同序返回（重复的编号各自返回一份）。
+        return new FaceThumbnailResponse
+        {
+            Items = requested.Select(id =>
+            {
+                var status = statuses.GetValueOrDefault(id, FaceThumbnailStatuses.Denied);
+                return new FaceThumbnailItemDto
+                {
+                    Kind = FaceThumbnailKinds.Entry,
+                    Id = id.Length > MaxEchoIdLength ? id[..MaxEchoIdLength] : id,
+                    Status = status,
+                    ImageBase64 = status == FaceThumbnailStatuses.Ok ? thumbnails[id] : null,
+                };
+            }).ToList(),
+        };
+    }
+
+    /// <summary>读一张参考照片并缩图；失败返回原因（只是种类，不含键 / 地址 / 消息）。取消请求原样抛出。</summary>
+    private async Task<(string EntryId, string? Base64, string? Failure)> ReadEntryThumbnailAsync(
+        string entryId, string objectKey, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bytes = await objectStore.ReadAsync(objectKey, FaceMatchRules.MaxImageBytes, cancellationToken);
+            if (FaceMatchRules.DetectImage(bytes) == null)
+            {
+                return (entryId, null, "type-unsupported");
+            }
+
+            var thumbnail = FaceThumbnailService.MakeThumbnail(bytes);
+            return thumbnail == null ? (entryId, null, "undecodable") : (entryId, Convert.ToBase64String(thumbnail), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (FaceMatchStoreException ex)
+        {
+            return (entryId, null, $"store-{ex.Kind}");
+        }
+        catch (Exception ex)
+        {
+            return (entryId, null, ex.GetType().Name);
         }
     }
 
@@ -1023,6 +1395,8 @@ public sealed class FaceUnwelcomeService(
         var daysToExpiry = (int)Math.Floor((e.ExpiresAtUtc - nowUtc).TotalDays);
         var photoKeys = FaceMatchRules.ParseKeys(e.PhotoObjectKeysJson);
         var active = e.Status == FaceUnwelcomeEntryStatus.Active;
+        var graceDays = ExpiredGraceDays;
+        var inGrace = FaceMatchRules.IsInExpiredGrace(e, nowUtc, graceDays);
         return new FaceUnwelcomeEntryDto
         {
             EntryId = e.EntryId,
@@ -1054,7 +1428,13 @@ public sealed class FaceUnwelcomeService(
                 && (actor.IsAdmin
                     || (!string.Equals(e.SubmittedBy, actor.Id, StringComparison.OrdinalIgnoreCase)
                         && !string.Equals(e.ApprovedBy, actor.Id, StringComparison.OrdinalIgnoreCase))),
-            CleanupPending = e.Status is FaceUnwelcomeEntryStatus.Expired or FaceUnwelcomeEntryStatus.Withdrawn && photoKeys.Count > 0,
+            // 没清完 = 腾讯云人员还没删，或照片已经不该留（撤回 / 过了宽限期）却还在；宽限期内「人员已删、照片留着」是有意保留。
+            CleanupPending = e.Status is FaceUnwelcomeEntryStatus.Expired or FaceUnwelcomeEntryStatus.Withdrawn
+                && photoKeys.Count > 0
+                && (e.PersonDeletedAtUtc == null || !FaceMatchRules.ShouldKeepExpiredPhotos(e, nowUtc, graceDays)),
+            // 到期后续期要等腾讯云人员删除完成（PersonDeletedAtUtc 有值），否则重新建人会和那次删除撞在一起。
+            CanRenew = canApprove && (active || (inGrace && e.PersonDeletedAtUtc != null)),
+            RenewableUntilUtc = inGrace ? FaceMatchRules.AsUtc(FaceMatchRules.RenewableUntilUtc(e, graceDays)) : null,
         };
     }
 }

@@ -72,6 +72,8 @@
       "FACE_MATCH_ENTRY_EXPIRED": "该条目已到期，不能再批准",
       "FACE_MATCH_UNWELCOME_NOT_ENABLED": "条目的生效门店都还没有开启不受欢迎人员名单，暂时不能批准；请先在门店档案里开启",
       "FACE_MATCH_ENTRY_CHANGED": "条目刚被别人修改，请刷新后重试",
+      "FACE_MATCH_ENTRY_NOT_RENEWABLE": "该条目不能续期：只有已生效、或到期后仍在保留期内的条目可以续期；参考照片清理后请重新提交",
+      "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS": "条目刚到期，系统正在停用它，请几分钟后再续期",
       "FACE_MATCH_TASK_CLOSED": "该复核任务已结束",
       "FACE_MATCH_SAME_REVIEWER": "该任务已有你的判断，需要由另一位有复核权限的同事继续处理。",
       "FACE_MATCH_TASK_CHANGED": "该任务刚被别人处理，请刷新后重试",
@@ -103,6 +105,7 @@
     "expiresRequired": "请选择到期日",
     "expiresPast": "到期日必须晚于今天",
     "expiresTooFar": "到期日最晚为今天起 {{months}} 个月",
+    "renewNotLater": "新的到期日必须晚于原到期日",
     "photoCountRange": "请上传 {{min}}–{{max}} 张照片",
     "photoEmpty": "有一张照片是空的，请重新选择",
     "photoTooLarge": "照片不能超过 {{maxMb}}MB",
@@ -119,6 +122,7 @@
     "empty": "没有名单条目",
     "expiringSoon": "{{days}} 天后到期",
     "cleanupPending": "清理中",
+    "renewableUntil": "可续期至 {{date}}",
     "category": {
       "violence": "暴力或威胁（员工或顾客）",
       "organisedTheft": "有组织或有记录的反复盗窃",
@@ -143,6 +147,7 @@
     "actions": {
       "create": "提交条目",
       "approve": "批准",
+      "renew": "续期",
       "dispute": "申诉备注",
       "withdraw": "撤回"
     },
@@ -163,6 +168,15 @@
       "contentTwo": "该条目需要 {{needed}} 位不同的批准人，目前已有 {{done}} 位。你的批准会计入进度，满额后才生效；管理员一人批准即可直接生效。",
       "ok": "确认批准",
       "done": "已批准"
+    },
+    "renew": {
+      "title": "续期条目",
+      "contentActive": "把到期日往后延，条目继续生效。新的到期日最晚为今天起 {{months}} 个月。",
+      "contentExpired": "条目已到期并停用，参考照片保留到 {{until}}。续期后会用保留的参考照片重新建档并恢复生效；过了这一天照片会被删除，只能重新提交。",
+      "currentExpiry": "原到期日 {{date}}",
+      "atMax": "原到期日已经是允许的最晚日期，暂时不能再往后延。",
+      "ok": "确认续期",
+      "done": "条目已续期"
     },
     "withdraw": {
       "title": "撤回条目",
@@ -191,7 +205,7 @@
     "storeScopeHint": "默认只选事件发生的门店；至少选择一家（已选 {{count}} 家）。",
     "noStores": "没有可选的门店",
     "expiresOn": "到期日",
-    "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用并删除。",
+    "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用，参考照片保留一段时间以便续期，之后删除。",
     "expiresPreset": "{{months}} 个月后",
     "expiresPlaceholder": "选择到期日",
     "photos": "参考照片",

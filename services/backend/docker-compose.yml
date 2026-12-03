@@ -208,6 +208,8 @@ services:
       - FaceMatch__CaptureRetentionDays=${FACE_MATCH_CAPTURE_RETENTION_DAYS:-7}
       - FaceMatch__EnrollmentQualityControl=${FACE_MATCH_ENROLLMENT_QUALITY_CONTROL:-2}
       - FaceMatch__Unwelcome__HighBandScore=${FACE_MATCH_UNWELCOME_HIGH_BAND_SCORE:-90}
+      # 名单条目到期后参考照片的宽限期（天）：期内可续期，0 = 到期即删；默认 30，上限 90。
+      - FaceMatch__Unwelcome__ExpiredGraceDays=${FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS:-30}
       - FaceMatch__BackgroundEnabled=${FACE_MATCH_BACKGROUND_ENABLED:-true}
       # App 系统推送（走 Expo 推送服务，docs/runbooks/notification-push.md）：默认关闭，两项都带 :- 默认值，
       # 没有这些变量的主 API 部署不会失败。上线顺序：先 --schema=migrate、再部署，最后才在服务器 .env 把 EXPO_PUSH_ENABLED 改成 true。

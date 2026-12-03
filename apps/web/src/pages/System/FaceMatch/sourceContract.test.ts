@@ -69,10 +69,11 @@ for (const [name, text] of Object.entries(files)) {
 // ───────── 图片：只有这几处 <img>，src 只能是 objectURL ─────────
 const imgOwners = Object.entries(files).filter(([, text]) => /<img\b/.test(text)).map(([name]) => name).sort()
 assert(
-  imgOwners.join(',') === 'EntryPhotosModal.tsx,HitThumbnail.tsx,PhotoPicker.tsx,ResultDetailDrawer.tsx,ReviewTaskModal.tsx',
-  `只有 EntryPhotosModal、HitThumbnail、PhotoPicker、ResultDetailDrawer 与 ReviewTaskModal 可以有 <img>，实际: ${imgOwners.join(',')}`,
+  imgOwners.join(',') === 'EntryPhotosModal.tsx,EntryThumbnail.tsx,HitThumbnail.tsx,PhotoPicker.tsx,ResultDetailDrawer.tsx,ReviewTaskModal.tsx',
+  `只有 EntryPhotosModal、EntryThumbnail、HitThumbnail、PhotoPicker、ResultDetailDrawer 与 ReviewTaskModal 可以有 <img>，实际: ${imgOwners.join(',')}`,
 )
-// 名单命中图缩略图（列表里唯一的真实图片）：只在「名单命中」视图里出现；一页一次批量请求（服务端一条审计），
+// 列表里的真实图片只有两种缩略图：名单命中图（只在「名单命中」视图）与名单条目第 1 张参考照片（只在名单条目列表，见下方）。
+// 名单命中图缩略图：一页一次批量请求（服务端一条审计），
 // base64 只在内存里解码成 Blob → objectURL（登记表创建，换页 / 卸载 dispose 撤销），不拼 data: 地址。
 {
   const thumb = f('HitThumbnail.tsx')
@@ -89,6 +90,57 @@ assert(
   assert((f('HitsView.tsx').match(/useHitThumbnails\(/g) ?? []).length === 1, '名单命中视图每页只取一批缩略图')
   assert(files['imageLogic.ts'].includes('export function createHitThumbnailSession(') && files['imageLogic.ts'].includes('registry.set(taskId, new Blob('), '缩略图经登记表转 objectURL')
   assert(/fetchFaceHitThumbnails[\s\S]*?kind: 'hit'/.test(service) && service.includes('HIT_THUMBNAIL_BATCH_MAX = 30'), '缩略图只请求命中图（kind=hit），一批最多 30 项')
+}
+// 名单条目缩略图：只在名单条目列表里出现，走自己的接口 unwelcome/entries/thumbnails（权限是名单管理 / 批准，与命中图缩略图不是同一批人），
+// 两个接口的编号不混发；只为「照片还能看」的条目请求（待批准 / 生效中 / 到期后保留期内且有照片），已撤回或保留期已过的显示「已删除」占位、不请求；
+// 一页一次批量请求（服务端一条审计），隐私约束与命中图缩略图完全一致（只放内存、不缓存、不进日志、no-store）。
+{
+  const thumb = f('EntryThumbnail.tsx')
+  const hook = f('useEntryThumbnails.ts')
+  const tab = f('UnwelcomeEntriesTab.tsx')
+  assert((thumb.match(/<img\b/g) ?? []).length === 1 && /<img[^>]*\bsrc=\{state\.url\}/.test(thumb), '条目缩略图只有一处 <img>，src 是会话里的 objectURL')
+  assert(thumb.includes('draggable={false}') && !/src=["']/.test(thumb) && !/\/api\//.test(thumb) && !/https?:|data:/.test(thumb), '条目缩略图地址不能是后端地址、外链或 data: 地址')
+  assert(!/\.(src|href)\s*=/.test(thumb) && !/useState<[^>]*Blob/.test(thumb), '条目缩略图不得用命令式方式设置图片地址，也不保存 Blob')
+  assert(/if \(plan === 'gone'\)[\s\S]*?faceMatch\.unwelcome\.thumb\.gone/.test(thumb) && thumb.indexOf("plan === 'gone'") < thumb.indexOf('<img'), '照片已清理的条目直接显示「已删除」占位，不走取图分支')
+  for (const [name, text] of Object.entries(files)) {
+    if (name !== 'useEntryThumbnails.ts') assert(!text.includes('fetchFaceEntryThumbnails'), `${name} 不得直接请求条目缩略图（只经 useEntryThumbnails）`)
+    if (name !== 'UnwelcomeEntriesTab.tsx' && name !== 'useEntryThumbnails.ts') {
+      assert(!/<EntryThumbnail\b/.test(text) && !text.includes('useEntryThumbnails('), `${name} 不得放条目缩略图（只有名单条目列表有）`)
+    }
+    if (name !== 'useEntryThumbnails.ts' && name !== 'imageLogic.ts') assert(!text.includes('createEntryThumbnailSession'), `${name} 不得自建条目缩略图会话`)
+  }
+  assert(
+    /useEffect\(\(\) => \{[\s\S]*createEntryThumbnailSession\([\s\S]*void session\.start\(\)[\s\S]*session\.dispose\(\)[\s\S]*\}, \[ids\]\)/.test(hook),
+    '条目缩略图会话在编号变化 / 卸载时 dispose（中止请求、撤销 objectURL）',
+  )
+  assert(!hook.includes('fetchFaceHitThumbnails') && !f('useHitThumbnails.ts').includes('fetchFaceEntryThumbnails'), '两种缩略图各走各的接口，hook 不串用')
+  assert((tab.match(/useEntryThumbnails\(/g) ?? []).length === 1, '名单条目列表每页只取一批缩略图')
+  assert(
+    tab.includes('const thumbnailIds = useMemo(() => collectEntryThumbnailIds(items), [items])') && tab.includes('useEntryThumbnails(thumbnailIds)'),
+    '要取缩略图的条目由 collectEntryThumbnailIds 决定（只收照片还能看的条目），页面不自己挑',
+  )
+  assert(tab.includes('<EntryThumbnail plan={planEntryThumbnail(record)} state={thumbnails.get(record.entryId)} />'), '每行缩略图的来源由 planEntryThumbnail 决定')
+  assert(
+    /export function planEntryThumbnail[\s\S]*?canViewEntryPhotos\(entry\)\) return 'request'[\s\S]*?return 'gone'/.test(f('logic.ts')) &&
+      /export function collectEntryThumbnailIds[\s\S]*?planEntryThumbnail\(entry\) !== 'request'/.test(f('logic.ts')),
+    '只有照片还能看的条目才请求缩略图，其余不请求',
+  )
+  assert(
+    files['imageLogic.ts'].includes('export function createEntryThumbnailSession(') &&
+      /export function createEntryThumbnailSession[\s\S]*?return createHitThumbnailSession\(/.test(files['imageLogic.ts']),
+    '条目缩略图会话复用命中图缩略图会话（同一份生命周期代码：登记表转 objectURL、dispose 撤销）',
+  )
+  const entryThumbService = service.match(/export async function fetchFaceEntryThumbnails[\s\S]*?\n\}/)?.[0] ?? ''
+  const hitThumbService = service.match(/export async function fetchFaceHitThumbnails[\s\S]*?\n\}/)?.[0] ?? ''
+  assert(entryThumbService !== '' && hitThumbService !== '', '服务层提供两种缩略图的批量读取函数')
+  assert(
+    entryThumbService.includes('`${API_BASE}/unwelcome/entries/thumbnails`') && entryThumbService.includes('{ entryIds: valid }') && entryThumbService.includes('...NO_STORE'),
+    '条目缩略图走 unwelcome/entries/thumbnails，请求体只有 entryIds，带 no-store',
+  )
+  assert(entryThumbService.includes('IMAGE_PATH_TASK_ID.test(id)') && entryThumbService.includes("item.kind !== 'entry'"), '条目编号先校验；只认 kind=entry 的结果')
+  assert(!entryThumbService.includes('results/thumbnails') && !entryThumbService.includes("kind: 'hit'"), '条目编号不发到命中图缩略图接口')
+  assert(!hitThumbService.includes('unwelcome/entries') && !hitThumbService.includes('entryIds'), '命中图编号不发到条目缩略图接口')
+  assert(service.includes('ENTRY_THUMBNAIL_BATCH_MAX = 30') && f('logic.ts').includes('ENTRY_THUMBNAIL_LIMIT = 30'), '条目缩略图一批最多 30 个')
 }
 // 命中图原图：只有详情抽屉（从名单命中视图打开时）按需读取，走 results/hits/{taskId}/image（服务端每次读取写审计）。
 assert(/\/results\/hits\/\$\{taskId\}\/image/.test(service) && /export async function fetchFaceHitImage[\s\S]*?IMAGE_PATH_TASK_ID\.test\(taskId\)/.test(service), '命中图走专用内容接口且编号先校验')
@@ -129,7 +181,7 @@ assert(
 )
 assert(f('ReviewTaskModal.tsx').includes('fetchUnwelcomeTaskImage(') && f('ReviewTaskModal.tsx').includes('fetchUnwelcomeReferenceImage('), '复核弹框读取抓拍与参考照片')
 
-// 名单条目「查看照片」：列表里不自动加载任何照片，只有点按钮才挂载弹框；弹框按需逐张读取（不预取、失败不自动重拉），关闭即 dispose。
+// 名单条目「查看照片」：列表里自动加载的只有缩略图（见上），原图只有点按钮才挂载弹框；弹框按需逐张读取（不预取、失败不自动重拉），关闭即 dispose。
 {
   const tab = f('UnwelcomeEntriesTab.tsx')
   const photos = f('EntryPhotosModal.tsx')
@@ -147,8 +199,56 @@ assert(f('ReviewTaskModal.tsx').includes('fetchUnwelcomeTaskImage(') && f('Revie
   )
   assert(photos.includes('void sessionRef.current?.loadReference(next)'), '翻页时才按需读取那一张')
   assert(photos.includes('sessionRef.current?.retryReference(current)') && photos.includes('isRetryableImageFailure('), '只有读取失败才给重试')
-  assert(!/<img\b/.test(tab) && !tab.includes('createReferenceImageSession'), '条目列表本身不放照片、不建图片会话')
-  assert(tab.includes('{photoEntry ? <EntryPhotosModal key={photoEntry.entryId}') && tab.includes('canViewEntryPhotos(record)'), '查看照片弹框按需挂载；按钮只给有照片且待批准 / 生效中的条目')
+  assert(
+    !/<img\b/.test(tab) && !tab.includes('createReferenceImageSession') && !tab.includes('createEntryThumbnailSession') && !tab.includes('fetchFace'),
+    '条目列表本身不写 <img>、不建图片会话、不直接取图（缩略图只经 EntryThumbnail / useEntryThumbnails，原图只经查看照片弹框）',
+  )
+  assert(
+    tab.includes('{photoEntry ? <EntryPhotosModal key={photoEntry.entryId}') && tab.includes('canViewEntryPhotos(record)'),
+    '查看照片弹框按需挂载；按钮只给有照片且待批准 / 生效中 / 到期后保留期内的条目（canViewEntryPhotos）',
+  )
+  // 到期后保留期内的条目：照片、撤回仍可用——规则只认服务端的 renewableUntilUtc，页面不自己算保留期。
+  const logic = f('logic.ts')
+  assert(
+    /export function isEntryInRenewalGrace[\s\S]*?entry\.status === ENTRY_STATUS_EXPIRED && Boolean\(entry\.renewableUntilUtc\)/.test(logic),
+    '保留期只认 renewableUntilUtc（已到期且有值）',
+  )
+  assert(
+    /export function canViewEntryPhotos[\s\S]*?isEntryInRenewalGrace\(entry\)/.test(logic) && /export function canWithdrawEntry[\s\S]*?isEntryInRenewalGrace\(entry\)/.test(logic),
+    '查看照片与撤回都对到期后保留期内的条目开放',
+  )
+  assert(!/graceDays|retentionDays|add\(30, 'day'\)/i.test(Object.values(files).join('\n')), '页面不写死 / 不自己算保留天数')
+  assert(tab.includes('isEntryInRenewalGrace(record)') && tab.includes("t('faceMatch.unwelcome.renewableUntil', { date: formatDateTime(record.renewableUntilUtc).slice(0, 10) })"), '保留期内的条目显示「可续期至 yyyy-MM-dd」')
+  assert(tab.includes("isEntryInRenewalGrace(action.entry) ? t('faceMatch.unwelcome.withdraw.warningExpired')"), '撤回保留期内的条目要说明会立即删除留着的参考照片')
+}
+
+// 名单条目续期：按钮只认服务端 canRenew + 批准权限标志（页面不按状态推断）；点了才挂载弹框；
+// 日期规则 = 提交条目的规则 + 必须晚于原到期日；提交的是所选日期本地 0 点的 UTC 时刻（与提交条目共用换算函数）。
+{
+  const tab = f('UnwelcomeEntriesTab.tsx')
+  const renew = f('RenewEntryModal.tsx')
+  const logic = f('logic.ts')
+  assert(tab.includes('{record.canRenew && config.permissions.unwelcomeApprove ? ('), '续期按钮只在服务端 canRenew 为真且有批准权限时显示')
+  assert(!/canRenew\s*[=:]\s*[^=]/.test(Object.values(files).join('\n')), '页面不自己给 canRenew 赋值 / 推断')
+  assert(tab.includes('{renewEntry ? (') && tab.includes('key={renewEntry.entryId}') && tab.includes('onClose={() => setRenewEntry(null)}'), '点「续期」才挂载弹框，关闭即卸载')
+  assert(tab.includes("disabled={busy || writeBlocked} onClick={() => setRenewEntry(record)}"), '功能未开启时续期按钮禁用')
+  assert(service.includes('export async function renewUnwelcomeEntry(') && service.includes('`${entryPath(entryId)}/renew`, { expiresAtUtc }, NO_STORE'), '续期走 unwelcome/entries/{entryId}/renew，请求体只有 expiresAtUtc')
+  for (const [name, text] of Object.entries(files)) {
+    if (name !== 'RenewEntryModal.tsx') assert(!text.includes('renewUnwelcomeEntry'), `${name} 不得直接调用续期接口（只经续期弹框）`)
+  }
+  assert((renew.match(/renewUnwelcomeEntry\(/g) ?? []).length === 1 && renew.includes('renewUnwelcomeEntry(entry.entryId, expiryToUtcIso(expiresOn))'), '续期提交所选日期本地 0 点的 UTC 时刻（复用 expiryToUtcIso）')
+  assert(
+    /const submit = async \(\) => \{[\s\S]*?if \(atMax \|\| issue\) return[\s\S]*?renewUnwelcomeEntry\(/.test(renew),
+    '续期前先校验日期，不合法或已顶到上限就 return，不会走到续期接口',
+  )
+  assert(renew.includes('validateRenewExpiry(expiresOn, entry.expiresAtUtc)') && renew.includes('renewMinDay(entry.expiresAtUtc)') && renew.includes('maxExpiryDay()'), '续期日期范围：晚于原到期日，且在 12 个月内')
+  assert(renew.includes('isRenewAtMax(entry.expiresAtUtc)') && renew.includes("t('faceMatch.unwelcome.renew.atMax')") && renew.includes('okButtonProps={{ disabled: atMax }}'), '原到期日已顶到上限时提示不能再延，且不能提交')
+  assert(renew.includes('setErrorText(describeError(error))'), '续期失败的提示经 describeFaceMatchError（由页签传入）')
+  assert(
+    /export function renewMinDay[\s\S]*?minExpiryDay\(now\)[\s\S]*?startOf\('day'\)\.add\(1, 'day'\)/.test(logic) &&
+      /export function validateRenewExpiry[\s\S]*?faceMatch\.validation\.renewNotLater[\s\S]*?faceMatch\.validation\.expiresTooFar/.test(logic),
+    '续期最早 = max(明天, 原到期日的后一天)，最晚 = 今天起 12 个月',
+  )
 }
 
 // 生命周期：objectURL 只由登记表创建；关闭 / 切换 / 卸载都要撤销并清空

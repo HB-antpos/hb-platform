@@ -76,6 +76,8 @@
       "FACE_MATCH_ENTRY_EXPIRED": "This entry has expired and can no longer be approved.",
       "FACE_MATCH_UNWELCOME_NOT_ENABLED": "None of the entry's stores has turned on the Unwelcome Persons List yet, so it cannot be approved. Turn it on in the store profile first.",
       "FACE_MATCH_ENTRY_CHANGED": "The entry was just changed by someone else. Refresh and try again.",
+      "FACE_MATCH_ENTRY_NOT_RENEWABLE": "This entry can't be renewed. Only active entries, or expired ones still within the retention period, can be renewed. Once the reference photos are cleared, submit a new entry.",
+      "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS": "The entry has just expired and is being deactivated. Try renewing again in a few minutes.",
       "FACE_MATCH_TASK_CLOSED": "This review task is already finished.",
       "FACE_MATCH_SAME_REVIEWER": "You have already reviewed this task once. Ask another colleague with review permission to confirm.",
       "FACE_MATCH_TASK_CHANGED": "The task was just handled by someone else. Refresh and try again.",
@@ -118,6 +120,7 @@
       "expiresRequired": "Select an expiry date",
       "expiresPast": "The expiry date must be after today",
       "expiresTooFar": "The expiry date can be at most {{months}} months from today",
+      "renewNotLater": "The new expiry date must be after the current one",
       "autoConfirmScoreRequired": "Enter the auto-confirm threshold (0 turns auto-confirm off)",
       "autoConfirmScoreInvalid": "The auto-confirm threshold must be 0 (off) or a number from {{min}} to {{max}} with at most 2 decimal places"
     },
@@ -323,7 +326,7 @@
       "apiFailureCount": "API failures"
     },
     "audit": {
-      "intro": "Every management action is recorded here for compliance audit: profile changes, consent, enrolment, list entries and reviews. Viewing capture or hit thumbnails in the mobile app is recorded as capture.thumbnails.view: one record per batch request (n= is the number of thumbnails shown), never one per image, with no capture or task numbers; opening a full-size image is still recorded separately.",
+      "intro": "Every management action is recorded here for compliance audit: profile changes, consent, enrolment, list entries and reviews. Viewing capture or hit thumbnails in the mobile app is recorded as capture.thumbnails.view: one record per batch request (n= is the number of thumbnails shown), never one per image, with no capture or task numbers; opening a full-size image is still recorded separately. Thumbnails in the list-entry table are recorded as unwelcome.entry.thumbnails.view on the same basis (one record per batch request, n= is the number of thumbnails shown, no entry numbers). Renewing an entry is recorded as unwelcome.entry.renew: extended means an active entry's expiry date was moved later; reactivated means an expired entry was renewed within the retention period and is active again.",
       "allStores": "All stores",
       "actionPlaceholder": "Filter by action",
       "time": "Time",
@@ -334,15 +337,18 @@
       "empty": "No audit records"
     },
     "unwelcome": {
-      "intro": "The Unwelcome Persons List is for serious incidents only: violence or threats, organised or documented repeat theft, or other approved cases; never for ordinary shoplifting. Every entry needs an evidence reference and an expiry date (at most 12 months). One administrator's approval is enough for an entry to take effect (self-approval allowed); for entries submitted by non-administrators the approver must be someone other than the submitter, and the “Other” category needs two different approvers.",
+      "intro": "The Unwelcome Persons List is for serious incidents only: violence or threats, organised or documented repeat theft, or other approved cases; never for ordinary shoplifting. Every entry needs an evidence reference and an expiry date (at most 12 months). One administrator's approval is enough for an entry to take effect (self-approval allowed); for entries submitted by non-administrators the approver must be someone other than the submitter, and the “Other” category needs two different approvers. When an entry expires it is deactivated automatically; its reference photos are kept for a while so that someone with approval permission can renew it, then deleted, after which the entry has to be submitted again. List thumbnails and reference photos are sensitive biometric information; every read is recorded in the audit log.",
       "objectStoreMissing": "The private photo bucket is not configured, so entries with photos cannot be submitted.",
       "allStatuses": "All statuses",
       "allStores": "All stores",
       "empty": "No list entries",
       "expiringSoon": "Expires in {{days}} days",
+      "renewableUntil": "Renewable until {{date}}",
+      "renewableUntilTip": "This entry has expired and is inactive. Its reference photos are kept until this date so it can be renewed; after that they are deleted and the entry has to be submitted again.",
       "actions": {
         "create": "Submit entry",
         "approve": "Approve",
+        "renew": "Renew",
         "dispute": "Dispute note",
         "withdraw": "Withdraw"
       },
@@ -358,6 +364,7 @@
         "other": "Other (explanation required; non-administrators need two approvers)"
       },
       "columns": {
+        "thumbnail": "Photo",
         "category": "Incident category",
         "evidenceRef": "Evidence reference",
         "storeScope": "Stores",
@@ -381,7 +388,7 @@
         "storeScopeHint": "Default to the store where the incident happened; select at least one.",
         "storeScopePlaceholder": "Select stores (multiple allowed)",
         "expiresOn": "Expiry date",
-        "expiresHint": "Required, at most {{months}} months from today ({{latest}}); the entry is deactivated and deleted when it expires.",
+        "expiresHint": "Required, at most {{months}} months from today ({{latest}}). The entry is deactivated when it expires; its reference photos are kept for a while so it can be renewed, then deleted.",
         "photos": "Reference photos",
         "photosHint": "Upload {{min}}-{{max}} photos; used only for side-by-side comparison during review."
       },
@@ -392,9 +399,21 @@
         "ok": "Approve",
         "done": "Approved"
       },
+      "renew": {
+        "title": "Renew entry",
+        "contentActive": "Move the expiry date later so the entry stays active. The new date can be at most {{months}} months from today.",
+        "contentExpired": "This entry has expired and is inactive. Its reference photos are kept until {{until}}. Renewing re-enrols the kept photos and makes the entry active again; after that date the photos are deleted and the entry has to be submitted again.",
+        "currentExpiry": "Current expiry date",
+        "expiresOn": "New expiry date",
+        "expiresHint": "Must be after the current expiry date. Choose a date from {{earliest}} to {{latest}}.",
+        "atMax": "The current expiry is already the latest date allowed, so it can't be moved later yet.",
+        "ok": "Renew",
+        "done": "Entry renewed"
+      },
       "withdraw": {
         "title": "Withdraw entry",
         "warning": "The entry becomes inactive immediately and its face data at Tencent Cloud and reference photos are deleted. This cannot be undone.",
+        "warningExpired": "This entry has expired and is inactive. Withdrawing it deletes the kept reference photos immediately; it can no longer be renewed and has to be submitted again. This cannot be undone.",
         "ok": "Withdraw",
         "done": "Entry withdrawn"
       },
@@ -407,6 +426,12 @@
       },
       "cleanupPending": "Cleanup pending",
       "cleanupPendingTip": "The entry is inactive, but the person at Tencent Cloud or the reference photos are not fully deleted yet; the system will keep cleaning up.",
+      "thumb": {
+        "alt": "Entry reference photo thumbnail",
+        "unavailable": "Reference photo unavailable right now",
+        "gone": "Reference photos deleted",
+        "none": "No reference photo"
+      },
       "photos": {
         "view": "View photos ({{n}})",
         "title": "Entry reference photos",

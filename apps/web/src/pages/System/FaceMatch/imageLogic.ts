@@ -4,7 +4,8 @@ import { getFaceMatchErrorCode } from './logic'
 
 // 复核图片与登记照预览的纯逻辑（objectURL 登记表直接复用 FaceCameras/imageLogic，不复制代码）。
 // 图片是敏感的生物识别信息，这里的约束（由 sourceContract / imageLogic 测试守住）：
-// 1. 只在用户打开复核弹框后才请求，现场抓拍与参考照片按需逐张取，没有预加载列表或缩略图；
+// 1. 原图只在用户打开复核弹框 / 详情抽屉 / 「查看照片」弹框后才请求，按需逐张取，不预加载；
+//    列表里只有两种缩略图（名单命中图、名单条目第 1 张参考照片），各自一页一次批量请求，见文件后半部分；
 // 2. 图片字节只以 Blob → objectURL 的形式存在，关闭 / 切换 / 卸载（dispose）时一律 revoke 并清空引用；
 // 3. 不写任何浏览器存储、地址栏、控制台；<img src> 永远是 objectURL，不是后端地址。
 
@@ -43,7 +44,7 @@ export function classifyReviewImageError(error: unknown): ReviewImageErrorKind {
 }
 
 /**
- * 名单条目「查看照片」弹框的失败文案：已清理（410，条目已到期 / 已撤回）与通用读取失败用照片专用说法，
+ * 名单条目「查看照片」弹框的失败文案：已清理（条目已撤回，或到期后的保留期已过）与通用读取失败用照片专用说法，
  * 其余几类（未配置 / 无权限 / 登录过期 / 不存在）沿用复核图片的文案。字面量映射，契约测试按字面量扫描键。
  */
 export const ENTRY_PHOTO_ERROR_KEYS: Record<ReviewImageErrorKind, string> = {
@@ -314,9 +315,10 @@ export function createHitImageSession(options: HitImageSessionOptions): ReviewIm
   })
 }
 
-// ───────────── 命中图缩略图（列表里唯一的真实图片） ─────────────
+// ───────────── 列表缩略图（列表里仅有的真实图片：名单命中图、名单条目第 1 张参考照片） ─────────────
 // 约束（由 sourceContract / imageLogic 测试守住）：
-// 1. 只给「有名单命中、命中图还在」的行取，Capture 行仍是占位图标；一页只发一次批量请求（服务端一次请求只写一条审计）；
+// 1. 命中图只给「有名单命中、命中图还在」的行取，Capture 行仍是占位图标；条目缩略图只给「照片还能看」的条目取（见 logic.planEntryThumbnail）；
+//    一页只发一次批量请求（服务端一次请求只写一条审计）；两种缩略图走两个接口，编号不混发；
 // 2. 后端返回最长边 ≤128 的 JPEG base64：这里解码成 Blob → objectURL（不拼 data: 地址），只放内存；
 // 3. 换页 / 换筛选 / 卸载（dispose）时中止请求、撤销全部 objectURL；dispose 之后到达的响应直接丢弃。
 
@@ -400,6 +402,37 @@ export function createHitThumbnailSession(options: HitThumbnailSessionOptions): 
       states = new Map()
     },
   }
+}
+
+// ───────────── 名单条目缩略图（条目第 1 张参考照片） ─────────────
+
+export interface EntryThumbnailItem {
+  entryId: string
+  status: string
+  imageBase64: string | null
+}
+
+export interface EntryThumbnailSessionOptions {
+  entryIds: readonly string[]
+  /** 批量读取条目缩略图（POST /unwelcome/entries/thumbnails，服务端每个请求只写一条审计）。 */
+  fetchBatch: (entryIds: readonly string[], signal: AbortSignal) => Promise<EntryThumbnailItem[]>
+  onChange: (states: HitThumbnailStates) => void
+  urlApi?: ObjectUrlApi
+}
+
+/**
+ * 名单条目列表的缩略图会话：就是换了取数函数的命中图缩略图会话——一页一次批量请求、base64 只在内存里解码成 Blob → objectURL、
+ * 整批失败退回占位、换页 / 卸载 dispose（中止请求、撤销全部 objectURL、丢弃晚到的响应）完全一致，不另写一份生命周期代码。
+ * 状态表的键是条目编号。
+ */
+export function createEntryThumbnailSession(options: EntryThumbnailSessionOptions): HitThumbnailSession {
+  return createHitThumbnailSession({
+    taskIds: options.entryIds,
+    fetchBatch: async (entryIds, signal) =>
+      (await options.fetchBatch(entryIds, signal)).map((item) => ({ taskId: item.entryId, status: item.status, imageBase64: item.imageBase64 })),
+    onChange: options.onChange,
+    urlApi: options.urlApi,
+  })
 }
 
 // ───────────── 登记照 / 名单照片上传预览 ─────────────

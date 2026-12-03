@@ -2960,6 +2960,64 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 名单续期两列_缺条目表报52840_可重复执行_存量条目两列为空且不丢数据_并识别列漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 条目表还没建（face-match 迁移未执行）：迁移与门禁都明确报 52840，而不是静默跳过。
+        var noTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql));
+        Assert.Equal(52840, noTable.Number);
+        var noTableVerify = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52840, noTableVerify.Number);
+
+        // 先建条目表，放一条「迁移前就存在」的生效条目；列还不存在时门禁报 52841。
+        await ExecuteNonQueryAsync(main, FaceCaptureSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceMatchSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.FaceUnwelcomeEntry
+                (EntryId, TencentPersonId, IncidentCategory, EvidenceRef, StoreScope, SubmittedBy, SubmittedAtUtc,
+                 ReviewDueAtUtc, ExpiresAtUtc, Status, PhotoObjectKeysJson)
+            VALUES
+                ('0123456789abcdef0123456789abcdef', 'uw_0123456789abcdef0123456789abcdef', 0, N'INC-1', N'1042', N'u1',
+                 SYSUTCDATETIME(), SYSUTCDATETIME(), DATEADD(DAY, 60, SYSUTCDATETIME()), 1,
+                 N'["face-match/unwelcome/0123456789abcdef0123456789abcdef/0.jpg"]');
+            """);
+        var noColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52841, noColumn.Number);
+
+        // 执行迁移：存量条目两列都是 NULL、其它列原样；可重复执行，不改已写入的值。
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceUnwelcomeEntry
+                WHERE EntryId = '0123456789abcdef0123456789abcdef' AND Status = 1 AND EvidenceRef = N'INC-1'
+                  AND ActivatedAtUtc IS NULL AND PersonDeletedAtUtc IS NULL) <> 1
+                THROW 52849, 'Existing entry was lost or the new columns are not NULL.', 1;
+            UPDATE dbo.FaceUnwelcomeEntry SET ActivatedAtUtc = '2026-12-01T00:00:00'
+            WHERE EntryId = '0123456789abcdef0123456789abcdef';
+            """);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceUnwelcomeEntry
+                WHERE EntryId = '0123456789abcdef0123456789abcdef' AND ActivatedAtUtc = '2026-12-01T00:00:00') <> 1
+                THROW 52849, 'Re-running the migration changed an existing value.', 1;
+            """);
+
+        // 列被改类型（datetime2 → datetime）报 52841；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceUnwelcomeEntry ALTER COLUMN PersonDeletedAtUtc datetime NULL;");
+        var drift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52841, drift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceUnwelcomeEntry ALTER COLUMN PersonDeletedAtUtc datetime2 NULL;");
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task App推送设备与发件箱_可重复执行_活动令牌过滤唯一_同通知同设备只入箱一次_并识别列键与过滤条件漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

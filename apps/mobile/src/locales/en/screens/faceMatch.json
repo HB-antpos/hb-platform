@@ -72,6 +72,8 @@
       "FACE_MATCH_ENTRY_EXPIRED": "This entry has expired and can no longer be approved.",
       "FACE_MATCH_UNWELCOME_NOT_ENABLED": "None of the entry's stores has turned on the unwelcome list yet, so it can't be approved. Turn it on in the store profile first.",
       "FACE_MATCH_ENTRY_CHANGED": "The entry was just changed by someone else. Refresh and try again.",
+      "FACE_MATCH_ENTRY_NOT_RENEWABLE": "This entry can't be renewed. Only active entries, or expired ones still within the retention period, can be renewed. Once the reference photos are cleared, submit a new entry.",
+      "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS": "The entry has just expired and is being deactivated. Try renewing again in a few minutes.",
       "FACE_MATCH_TASK_CLOSED": "This review task is already finished.",
       "FACE_MATCH_SAME_REVIEWER": "You have already given a decision on this task. Another colleague with review permission needs to handle it.",
       "FACE_MATCH_TASK_CHANGED": "The task was just handled by someone else. Refresh and try again.",
@@ -103,6 +105,7 @@
     "expiresRequired": "Select an expiry date",
     "expiresPast": "The expiry date must be after today",
     "expiresTooFar": "The expiry date can be at most {{months}} months from today",
+    "renewNotLater": "The new expiry date must be after the current one",
     "photoCountRange": "Add {{min}}–{{max}} photos",
     "photoEmpty": "One of the photos is empty. Choose it again",
     "photoTooLarge": "A photo cannot exceed {{maxMb}}MB",
@@ -119,6 +122,7 @@
     "empty": "No list entries",
     "expiringSoon": "Expires in {{days}} days",
     "cleanupPending": "Cleaning up",
+    "renewableUntil": "Renewable until {{date}}",
     "category": {
       "violence": "Violence or threats (staff or customers)",
       "organisedTheft": "Organised or documented repeat theft",
@@ -143,6 +147,7 @@
     "actions": {
       "create": "Submit entry",
       "approve": "Approve",
+      "renew": "Renew",
       "dispute": "Dispute note",
       "withdraw": "Withdraw"
     },
@@ -163,6 +168,15 @@
       "contentTwo": "This entry needs {{needed}} different approvers and has {{done}} so far. Your approval counts towards that, and the entry takes effect once all are in. An admin's approval on its own takes effect immediately.",
       "ok": "Approve",
       "done": "Approved"
+    },
+    "renew": {
+      "title": "Renew entry",
+      "contentActive": "Move the expiry date later so the entry stays active. The new date can be at most {{months}} months from today.",
+      "contentExpired": "This entry has expired and is inactive. Its reference photos are kept until {{until}}. Renewing re-enrols the kept photos and makes the entry active again; after that date the photos are deleted and the entry has to be submitted again.",
+      "currentExpiry": "Current expiry {{date}}",
+      "atMax": "The current expiry is already the latest date allowed, so it can't be moved later yet.",
+      "ok": "Renew",
+      "done": "Entry renewed"
     },
     "withdraw": {
       "title": "Withdraw entry",
@@ -191,7 +205,7 @@
     "storeScopeHint": "Defaults to the store where the incident happened. Select at least one ({{count}} selected).",
     "noStores": "No stores available",
     "expiresOn": "Expiry date",
-    "expiresHint": "Required, at most {{months}} months from today ({{latest}}); the entry is deactivated and deleted when it expires.",
+    "expiresHint": "Required, at most {{months}} months from today ({{latest}}). The entry is deactivated when it expires; its reference photos are kept for a while so it can be renewed, then deleted.",
     "expiresPreset": "In {{months}} months",
     "expiresPlaceholder": "Select an expiry date",
     "photos": "Reference photos",

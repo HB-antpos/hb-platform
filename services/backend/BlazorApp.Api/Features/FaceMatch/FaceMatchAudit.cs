@@ -22,6 +22,18 @@ public static class FaceMatchAuditActions
 
     /// <summary>在名单条目里查看参考照片（TargetRef = "{entryId}:{index}"），每张每次都记。</summary>
     public const string EntryViewPhoto = "unwelcome.entry.view-photo";
+
+    /// <summary>
+    /// 续期（TargetRef = 条目编号）。Result：<c>extended</c> = 生效中直接延长到期日；
+    /// <c>reactivated</c> = 到期后在宽限期内续期（重新在腾讯云建人并恢复生效）。
+    /// </summary>
+    public const string EntryRenew = "unwelcome.entry.renew";
+
+    /// <summary>
+    /// 条目列表的参考照片缩略图批量查看：<b>每次批量请求记一条</b>（不逐张记）。StoreCode = 本批条目都只属于同一家店时填该店，否则为空；
+    /// TargetRef 不放条目编号；Result 是 <c>n=成功生成的张数</c>。点开「查看照片」看大图仍逐张记 <see cref="EntryViewPhoto"/>。
+    /// </summary>
+    public const string EntryThumbnailsView = "unwelcome.entry.thumbnails.view";
     public const string TaskReview = "unwelcome.task.review";
     public const string TaskViewCapture = "unwelcome.task.view-capture";
     public const string TaskViewReference = "unwelcome.task.view-reference";

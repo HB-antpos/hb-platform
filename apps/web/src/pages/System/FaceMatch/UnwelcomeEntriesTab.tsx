@@ -22,20 +22,29 @@ import {
   PAGE_SIZE,
   canViewEntryPhotos,
   canWithdrawEntry,
+  collectEntryThumbnailIds,
   describeFaceMatchError,
   formatApprovalProgress,
+  isEntryInRenewalGrace,
+  planEntryThumbnail,
 } from './logic'
 import { NUMERIC_STYLE, Pager, StoreSelect, type FaceMatchTabContext } from './shared'
 import EntryPhotosModal from './EntryPhotosModal'
+import EntryThumbnail from './EntryThumbnail'
 import ReasonModal from './ReasonModal'
+import RenewEntryModal from './RenewEntryModal'
 import UnwelcomeEntryModal from './UnwelcomeEntryModal'
+import { useEntryThumbnails } from './useEntryThumbnails'
 import { useRemote } from './useRemote'
 
 type EntryAction = { kind: 'withdraw' | 'dispute'; entry: FaceUnwelcomeEntry } | null
 
 /**
- * 不受欢迎人员名单条目页签（Manage / Approve）：条目表、提交、批准（两人）、撤回、申诉备注、到期提醒。
- * 条目里没有姓名与事件细节；列表里不自动加载任何照片，只有「查看照片（N 张）」按钮，点了才挂载弹框按需逐张读取（每次读取服务端写审计）。
+ * 不受欢迎人员名单条目页签（Manage / Approve）：条目表、提交、批准（两人）、续期、撤回、申诉备注、到期提醒。
+ * 条目里没有姓名与事件细节。照片（敏感生物识别信息）只有两个入口：
+ * 1. 首列缩略图：每个条目第 1 张参考照片的 128px 缩略图，一页一次批量请求（服务端一条审计），只为照片还能看的条目取；
+ * 2. 「查看照片（N 张）」按钮：点了才挂载弹框按需逐张读取原图（每次读取服务端写审计）。
+ * 已到期但参考照片还留着的条目（renewableUntilUtc 有值）显示「可续期至」，照片、续期、撤回仍可用。
  */
 export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTabContext }) {
   const { t } = useTranslation()
@@ -50,12 +59,20 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
   // 正在看照片的条目：只在点「查看照片」后才有值，弹框随之挂载；关闭即卸载（会话 dispose、撤销 objectURL）。
   const [photoEntry, setPhotoEntry] = useState<FaceUnwelcomeEntry | null>(null)
+  // 正在续期的条目：只在点「续期」后才有值，弹框随之挂载。
+  const [renewEntry, setRenewEntry] = useState<FaceUnwelcomeEntry | null>(null)
 
   const loader = useMemo(
     () => (signal: AbortSignal) => getUnwelcomeEntries({ status, storeCode: storeCode ?? undefined, page, pageSize: PAGE_SIZE }, signal),
     [status, storeCode, page],
   )
   const entries = useRemote<FaceMatchPage<FaceUnwelcomeEntry>>(loader)
+
+  // 本页缩略图：只收照片还能看的条目（待批准 / 生效中 / 到期后保留期内，且有照片），一页一批、最多 30 个；
+  // 已撤回或保留期已过的条目不请求，直接显示「已删除」占位。
+  const items = useMemo(() => entries.data?.items ?? [], [entries.data])
+  const thumbnailIds = useMemo(() => collectEntryThumbnailIds(items), [items])
+  const thumbnails = useEntryThumbnails(thumbnailIds)
 
   const describeError = useCallback((error: unknown) => describeFaceMatchError(t, error), [t])
   const uploadBlocked = writeBlocked || !config.objectStoreConfigured
@@ -93,6 +110,13 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
   const columns = useMemo<ColumnsType<FaceUnwelcomeEntry>>(
     () => [
       {
+        // 缩略图放首列（与「名单命中」列表一致）：一眼对上是哪个人；原图仍从「查看照片」按需看。
+        title: t('faceMatch.unwelcome.columns.thumbnail'),
+        key: 'thumbnail',
+        width: 76,
+        render: (_: unknown, record) => <EntryThumbnail plan={planEntryThumbnail(record)} state={thumbnails.get(record.entryId)} />,
+      },
+      {
         title: t('faceMatch.unwelcome.columns.category'),
         key: 'category',
         width: 190,
@@ -120,13 +144,21 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
       {
         title: t('faceMatch.common.status'),
         key: 'status',
-        width: 150,
+        width: 180,
         render: (_: unknown, record) => (
           <Space size={4} wrap>
             <Tag color={ENTRY_STATUS_COLORS[record.status] ?? 'default'} style={{ marginInlineEnd: 0 }}>
               {ENTRY_STATUS_LABEL_KEYS[record.status] ? t(ENTRY_STATUS_LABEL_KEYS[record.status]) : record.statusName}
             </Tag>
             {record.expiringSoon ? <Tag color="orange" style={{ marginInlineEnd: 0 }}>{t('faceMatch.unwelcome.expiringSoon', { days: record.daysToExpiry })}</Tag> : null}
+            {/* 已到期但参考照片还留着等续期：写明续期截止日（服务端给的 renewableUntilUtc，页面不自己算保留期）。 */}
+            {isEntryInRenewalGrace(record) ? (
+              <Tooltip title={t('faceMatch.unwelcome.renewableUntilTip')}>
+                <Tag color="orange" style={{ marginInlineEnd: 0, ...NUMERIC_STYLE }}>
+                  {t('faceMatch.unwelcome.renewableUntil', { date: formatDateTime(record.renewableUntilUtc).slice(0, 10) })}
+                </Tag>
+              </Tooltip>
+            ) : null}
             {/* 条目已失效但腾讯云侧人员 / 参考照片还没删干净：提示后台仍在清理（不是已经删除完毕）。 */}
             {record.cleanupPending ? (
               <Tooltip title={t('faceMatch.unwelcome.cleanupPendingTip')}>
@@ -171,7 +203,8 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
         render: (value: string | null) => (value ? <Tooltip title={value} placement="topLeft"><span>{value}</span></Tooltip> : '-'),
       },
       {
-        // 参考照片：批准人批准前最需要看，放在操作列前面；用链接按钮，不比「批准」更突出。待批准 / 生效中且有照片才显示。
+        // 参考照片：批准人批准前最需要看，放在操作列前面；用链接按钮，不比「批准」更突出。
+        // 待批准 / 生效中 / 到期后保留期内（照片留着等续期）且有照片才显示。
         title: t('faceMatch.unwelcome.columns.photos'),
         key: 'photos',
         width: 150,
@@ -198,6 +231,12 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
                   {t('faceMatch.unwelcome.actions.approve')}
                 </Button>
               ) : null}
+              {/* 续期：能否续期只认服务端的 canRenew（生效中，或到期后仍在保留期内），再加批准权限标志；页面不按状态推断。 */}
+              {record.canRenew && config.permissions.unwelcomeApprove ? (
+                <Button type="link" size="small" disabled={busy || writeBlocked} onClick={() => setRenewEntry(record)}>
+                  {t('faceMatch.unwelcome.actions.renew')}
+                </Button>
+              ) : null}
               {unwelcomeManage ? (
                 <Button type="link" size="small" disabled={busy || writeBlocked} onClick={() => setAction({ kind: 'dispute', entry: record })}>
                   {t('faceMatch.unwelcome.actions.dispute')}
@@ -213,9 +252,9 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
         },
       },
     ],
-    // approve 只依赖稳定的 setter 与 modal，随 busyIds / 语言刷新即可。
+    // approve 只依赖稳定的 setter 与 modal，随 busyIds / 语言 / 缩略图状态刷新即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, busyIds, writeBlocked, unwelcomeManage, config.permissions.unwelcomeApprove, modal],
+    [t, busyIds, writeBlocked, unwelcomeManage, config.permissions.unwelcomeApprove, modal, thumbnails],
   )
 
   return (
@@ -265,20 +304,33 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
         rowKey="entryId"
         size="small"
         loading={entries.loading && !entries.data}
-        dataSource={entries.data?.items ?? []}
+        dataSource={items}
         columns={columns}
         pagination={false}
-        scroll={{ x: 1650 }}
+        scroll={{ x: 1760 }}
         locale={{ emptyText: t('faceMatch.unwelcome.empty') }}
       />
       <Pager page={page} hasMore={entries.data?.hasMore === true} loading={entries.loading} onChange={setPage} />
 
       {photoEntry ? <EntryPhotosModal key={photoEntry.entryId} entry={photoEntry} onClose={() => setPhotoEntry(null)} /> : null}
       {createOpen ? <UnwelcomeEntryModal context={context} onCreated={entries.reload} onClose={() => setCreateOpen(false)} /> : null}
+      {renewEntry ? (
+        <RenewEntryModal
+          key={renewEntry.entryId}
+          entry={renewEntry}
+          describeError={describeError}
+          onRenewed={() => {
+            void message.success(t('faceMatch.unwelcome.renew.done'))
+            entries.reload()
+          }}
+          onClose={() => setRenewEntry(null)}
+        />
+      ) : null}
       {action?.kind === 'withdraw' ? (
         <ReasonModal
           title={t('faceMatch.unwelcome.withdraw.title')}
-          description={t('faceMatch.unwelcome.withdraw.warning')}
+          // 到期后保留期内的条目已经停用：撤回的后果是立即删掉留着的参考照片、之后不能再续期，说法不同。
+          description={isEntryInRenewalGrace(action.entry) ? t('faceMatch.unwelcome.withdraw.warningExpired') : t('faceMatch.unwelcome.withdraw.warning')}
           okText={t('faceMatch.unwelcome.withdraw.ok')}
           describeError={describeError}
           onSubmit={async (reason) => {

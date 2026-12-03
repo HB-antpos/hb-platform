@@ -6,6 +6,7 @@ import {
   CAPTURE_SLOT,
   ENTRY_PHOTO_ERROR_KEYS,
   isRetryableImageFailure,
+  createEntryThumbnailSession,
   createHitImageSession,
   createHitThumbnailSession,
   decodeThumbnailBase64,
@@ -728,6 +729,68 @@ assert.equal(decodeThumbnailBase64('data:image/jpeg;base64,AQID'), null, '只认
   // 空列表不发请求
   let emptyCalls = 0
   await createHitThumbnailSession({ taskIds: [], fetchBatch: async () => { emptyCalls += 1; return [] }, onChange: () => undefined, urlApi: urls.api }).start()
+  assert.equal(emptyCalls, 0)
+}
+
+// ───────── 名单条目缩略图（复用命中图缩略图会话，状态表的键是条目编号）─────────
+{
+  const urls = createFakeUrlApi()
+  let states: HitThumbnailStates = new Map()
+  const batches: string[][] = []
+  let batchSignal: AbortSignal | null = null
+  const session = createEntryThumbnailSession({
+    entryIds: ['e1', 'e2', 'e3', 'e4'],
+    fetchBatch: async (ids, signal) => {
+      batches.push([...ids])
+      batchSignal = signal
+      return [
+        { entryId: 'e1', status: 'ok', imageBase64: 'AQID' },
+        { entryId: 'e2', status: 'gone', imageBase64: null },
+        { entryId: 'e3', status: 'denied', imageBase64: null },
+        // e4 服务端没有返回：按占位处理
+      ]
+    },
+    onChange: (next) => (states = next),
+    urlApi: urls.api,
+  })
+  assert.equal(session.getStates().get('e1')?.status, 'loading', '发请求前全部是加载中')
+  await session.start()
+  assert.deepEqual(batches, [['e1', 'e2', 'e3', 'e4']], '一页条目只发一次批量请求')
+  assert.equal(states.get('e1')?.status, 'loaded')
+  assert.equal(states.get('e2')?.status, 'none', '刚被清理的按占位处理')
+  assert.equal(states.get('e3')?.status, 'none', '无权限 / 不存在的按占位处理')
+  assert.equal(states.get('e4')?.status, 'none', '没有返回的按占位处理')
+  assert.equal(urls.live.size, 1, '只有成功的那张登记了 objectURL')
+  session.dispose()
+  assert.equal(urls.live.size, 0, 'dispose 撤销全部条目缩略图 objectURL')
+  assert.equal((batchSignal as AbortSignal | null)?.aborted, true, 'dispose 中止在途请求')
+  assert.equal(session.getStates().size, 0)
+
+  // dispose 之后才到的响应：不登记、不回调
+  let resolveLate: (items: { entryId: string; status: string; imageBase64: string | null }[]) => void = () => undefined
+  let lateCalls = 0
+  const late = createEntryThumbnailSession({
+    entryIds: ['e9'],
+    fetchBatch: () => new Promise((resolve) => (resolveLate = resolve)),
+    onChange: () => (lateCalls += 1),
+    urlApi: urls.api,
+  })
+  const pending = late.start()
+  late.dispose()
+  const callsBefore = lateCalls
+  resolveLate([{ entryId: 'e9', status: 'ok', imageBase64: 'AQID' }])
+  await pending
+  assert.equal(lateCalls, callsBefore, 'dispose 后不再回调')
+  assert.equal(urls.live.size, 0, '晚到的条目缩略图不会留下 objectURL')
+
+  // 整批失败（网络 / 权限 / 审计写入失败）：全部退回占位，不抛错
+  const failed = createEntryThumbnailSession({ entryIds: ['a', 'b'], fetchBatch: async () => { throw failure(403, 'FACE_MATCH_FORBIDDEN') }, onChange: (next) => (states = next), urlApi: urls.api })
+  await failed.start()
+  assert.deepEqual([states.get('a')?.status, states.get('b')?.status], ['none', 'none'])
+
+  // 空列表不发请求
+  let emptyCalls = 0
+  await createEntryThumbnailSession({ entryIds: [], fetchBatch: async () => { emptyCalls += 1; return [] }, onChange: () => undefined, urlApi: urls.api }).start()
   assert.equal(emptyCalls, 0)
 }
 

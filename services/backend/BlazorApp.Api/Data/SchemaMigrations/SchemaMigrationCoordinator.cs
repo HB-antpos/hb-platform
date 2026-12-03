@@ -130,6 +130,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PosIpadOtaPlatformMigrationId = "20261130.001-pos-ipad-ota-platform";
     internal const string AndroidNativeUpdatePolicyScopeMigrationId =
         "20261202.001-android-native-update-policy-scope";
+    internal const string FaceUnwelcomeRenewalMigrationId = "20261203.001-face-unwelcome-renewal";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -561,6 +562,11 @@ internal sealed class SchemaMigrationCoordinator
             AndroidNativeUpdatePolicyScopeMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAndroidNativeUpdatePolicyScopeAsync(cancellationToken)
+        ),
+        new(
+            FaceUnwelcomeRenewalMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceUnwelcomeRenewalAsync(cancellationToken)
         ),
     ];
 
