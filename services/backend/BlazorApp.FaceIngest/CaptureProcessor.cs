@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -41,13 +42,14 @@ internal sealed partial class CaptureProcessor
     private readonly ICaptureEventWriter? _writer;
     private readonly StoreModePolicy _modePolicy;
     private readonly FaceMatchPipeline? _pipeline;
-    private readonly IFaceMatchStore? _matchStore;
     private readonly FaceMatchSettings _matchSettings;
     private readonly ShadowResultLog _shadowLog;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CaptureProcessor> _logger;
     private readonly ThrottledLogGate _failureLogGate;
-    private readonly Dictionary<string, DateTime> _lastSeenTouched = new(StringComparer.Ordinal);
+    // 按门店并行处理时多条抓拍会同时更新它，所以用并发字典（同一台摄像机的抓拍只在一条处理线上，键不会互相覆盖）。
+    private readonly ConcurrentDictionary<string, DateTime> _lastSeenTouched = new(StringComparer.Ordinal);
+    private readonly ICameraRegistrySource _cameraSource;
 
     // 中文注释：早于昨天、且所有报文都已有终态标记的日期目录，不再每轮重复扫描（新报文只会进今天的目录）。
     private readonly HashSet<string> _settledDateDirectories = new(StringComparer.Ordinal);
@@ -69,8 +71,7 @@ internal sealed partial class CaptureProcessor
         // 中文注释：门店档案与计数都在库里，没配数据库就没有 Off / Match，处理器保持 P1 现状。
         _modePolicy = modePolicy;
         _pipeline = settings.Current.DatabaseConfigured ? services.GetRequiredService<FaceMatchPipeline>() : null;
-        // 中文注释：Match 的评估行由处理器按流水线带回的判定写入（同 Capture 评估用的 InsertEvaluationAsync，主键冲突即已记过）。
-        _matchStore = settings.Current.DatabaseConfigured ? services.GetRequiredService<IFaceMatchStore>() : null;
+        _cameraSource = services.GetRequiredService<ICameraRegistrySource>();
         _matchSettings = services.GetRequiredService<FaceMatchSettings>();
         _shadowLog = services.GetRequiredService<ShadowResultLog>();
         _timeProvider = timeProvider;
@@ -93,25 +94,72 @@ internal sealed partial class CaptureProcessor
         var settings = _settings.Current;
         var now = _timeProvider.GetUtcNow();
         var candidates = FindCandidates(settings.ProcessingBatchSize, now, cancellationToken);
-        int processed = 0, retried = 0, failed = 0;
-        foreach (var candidate in candidates)
+        var groups = GroupByStore(candidates);
+        // 下标：0 已处理、1 待重试、2 失败。并行时用 Interlocked 累加。
+        var counts = new int[3];
+
+        async ValueTask ProcessGroupAsync(List<Candidate> group, CancellationToken token)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            switch (await ProcessOneAsync(candidate, settings, cancellationToken))
+            // 关键逻辑：同一家门店的抓拍一条接一条、按到达顺序处理——同一个人相邻两次抓拍，先到的那条才是「新访客」。
+            foreach (var candidate in group)
             {
-                case ItemOutcome.Processed:
-                    processed++;
-                    break;
-                case ItemOutcome.Retry:
-                    retried++;
-                    break;
-                default:
-                    failed++;
-                    break;
+                token.ThrowIfCancellationRequested();
+                var index = await ProcessOneAsync(candidate, settings, token) switch
+                {
+                    ItemOutcome.Processed => 0,
+                    ItemOutcome.Retry => 1,
+                    _ => 2,
+                };
+                Interlocked.Increment(ref counts[index]);
             }
         }
 
-        return new ProcessingSummary(candidates.Count, processed, retried, failed);
+        var parallelism = Math.Max(1, settings.ProcessingParallelism);
+        if (parallelism == 1 || groups.Count <= 1)
+        {
+            foreach (var group in groups)
+            {
+                await ProcessGroupAsync(group, cancellationToken);
+            }
+        }
+        else
+        {
+            // 不同门店之间并行（合并写库之后每条抓拍仍有几次跨地域的数据库往返与上传，多店时并行才跟得上高峰）。
+            await Parallel.ForEachAsync(
+                groups,
+                new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken },
+                ProcessGroupAsync);
+        }
+
+        return new ProcessingSummary(candidates.Count, counts[0], counts[1], counts[2]);
+    }
+
+    /// <summary>
+    /// 按门店分组，组内保持原有顺序（按接收时间从旧到新），组之间按各组第一条的先后排列。
+    /// 门店取摄像机登记表里的门店；登记表里找不到的摄像机（刚停用 / 来源未就绪）单独成组，不与别的摄像机混在一起。
+    /// 分组只影响「谁和谁并行」，不影响每条抓拍怎么处理（门店以报文元数据为准）。
+    /// </summary>
+    private List<List<Candidate>> GroupByStore(List<Candidate> candidates)
+    {
+        var storeByCamera = (_cameraSource.Current?.Cameras ?? [])
+            .GroupBy(static camera => camera.CameraId, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First().StoreCode, StringComparer.Ordinal);
+        var groups = new List<List<Candidate>>();
+        var groupByKey = new Dictionary<string, List<Candidate>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates)
+        {
+            var cameraId = Path.GetFileName(candidate.Directory);
+            var key = storeByCamera.TryGetValue(cameraId, out var storeCode) ? "store:" + storeCode : "camera:" + cameraId;
+            if (!groupByKey.TryGetValue(key, out var group))
+            {
+                groupByKey[key] = group = [];
+                groups.Add(group);
+            }
+
+            group.Add(candidate);
+        }
+
+        return groups;
     }
 
     // ---------------------------------------------------------------- 找待处理报文
@@ -604,30 +652,15 @@ internal sealed partial class CaptureProcessor
             outcome.UnwelcomeTasks,
             outcome.Evaluation?.Decision.ToString() ?? "none");
 
-        if (outcome.Evaluation is not { } evaluation)
+        // 评估行已随计数在同一次往返里写过；写失败时计数不受影响，这里只记节流 Warning（文案与原来单独写评估行时一致）。
+        if (outcome.Evaluation is not null && !outcome.EvaluationStored
+            && _failureLogGate.TryAcquire("match-evaluation", out var evaluationSuppressed))
         {
-            return;
-        }
-
-        try
-        {
-            await _matchStore!.InsertEvaluationAsync(evaluation, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            if (_failureLogGate.TryAcquire("match-evaluation:" + ex.GetType().Name, out var suppressed))
-            {
-                _logger.LogWarning(
-                    "Face match evaluation row in Match mode failed and was skipped; counts are unaffected camera={CameraId} store={StoreCode} error={Error} suppressedSinceLastLog={SuppressedCount}",
-                    metadata.CameraId,
-                    metadata.StoreCode,
-                    DescribeError(ex),
-                    suppressed);
-            }
+            _logger.LogWarning(
+                "Face match evaluation row in Match mode failed and was skipped; counts are unaffected camera={CameraId} store={StoreCode} suppressedSinceLastLog={SuppressedCount}",
+                metadata.CameraId,
+                metadata.StoreCode,
+                evaluationSuppressed);
         }
     }
 
