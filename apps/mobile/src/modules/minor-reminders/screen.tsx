@@ -137,7 +137,7 @@ export function MinorRemindersScreen() {
           refreshControl={
             <RefreshControl
               refreshing={query.isRefetching}
-              onRefresh={() => query.refetch()}
+              onRefresh={() => void query.refetch()}
             />
           }
           ListEmptyComponent={
@@ -147,7 +147,7 @@ export function MinorRemindersScreen() {
               <Text style={styles.muted}>
                 {label("当前没有此状态的提醒", "No reminders with this status")}
               </Text>
-            ) : null
+            ) : undefined
           }
           ListFooterComponent={
             query.hasNextPage ? (
@@ -157,7 +157,7 @@ export function MinorRemindersScreen() {
               >
                 {label("加载更多", "Load more")}
               </Button>
-            ) : null
+            ) : undefined
           }
           renderItem={({ item }) => (
             <Card mode="outlined" style={styles.card}>

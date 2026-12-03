@@ -4,8 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useIsFocused } from "@react-navigation/native";
-import { useRouter } from "expo-router";
+import { useRouter, useIsFocused } from "expo-router";
 import { Button, IconButton, Text } from "react-native-paper";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
 import { FaceScreenFrame, FaceScreenMessage, Notice } from "@/modules/face-match/ui";

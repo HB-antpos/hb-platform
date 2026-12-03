@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
   addLabel: { color: HB_COLORS.action, fontSize: 12, fontWeight: "600" },
   disabled: { opacity: 0.5 },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: HB_RADIUS.control,
     backgroundColor: "rgba(16,24,40,0.55)",
     alignItems: "center",

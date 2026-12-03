@@ -348,7 +348,7 @@ assert.match(
 );
 assert.match(
   source,
-  /InteractionManager\.runAfterInteractions[\s\S]*?firstRowRef\.current\?\.measureInWindow/,
+  /runAfterInteractions\([\s\S]*?firstRowRef\.current\?\.measureInWindow/,
   "分店下钻必须等弹窗动画结束并复测第一行与真实视口的交集",
 );
 assert.match(
@@ -383,7 +383,7 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /const firstSupplierReportRowRef = useRef<View>\(null\);[\s\S]*?const firstProductReportRowRef = useRef<View>\(null\);/,
+  /const firstSupplierReportRowRef = useRef<ViewInstance>\(null\);[\s\S]*?const firstProductReportRowRef = useRef<ViewInstance>\(null\);/,
   "商品主报表必须分别追踪第一条供应商行和第一条商品行",
 );
 assert.match(

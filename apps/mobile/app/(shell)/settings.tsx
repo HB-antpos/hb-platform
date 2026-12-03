@@ -6,7 +6,6 @@ import {
   AccessibilityInfo,
   Alert,
   findNodeHandle,
-  InteractionManager,
   Modal as NativeModal,
   Platform,
   Pressable,
@@ -15,7 +14,9 @@ import {
   View,
   type StyleProp,
   type ViewStyle,
+  type ViewInstance,
 } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   Button,
@@ -204,10 +205,10 @@ function AccessibleSettingsModal({
   onDismiss,
   children,
 }: AccessibleSettingsModalProps) {
-  const headingRef = useRef<View>(null);
+  const headingRef = useRef<ViewInstance>(null);
 
   const focusHeading = () => {
-    InteractionManager.runAfterInteractions(() => {
+    runAfterInteractions(() => {
       const headingHandle = findNodeHandle(headingRef.current);
       if (headingHandle) {
         AccessibilityInfo.setAccessibilityFocus(headingHandle);
@@ -274,7 +275,7 @@ interface CompactRowProps {
   accessibilityLabel?: string;
   disabled?: boolean;
   testID?: string;
-  actionRef?: RefObject<View | null>;
+  actionRef?: RefObject<ViewInstance | null>;
 }
 
 function CompactRow({
@@ -499,16 +500,16 @@ export default function Settings() {
   const [activationMode, setActivationMode] = useState<MobileDeviceActivationMode>("redeem");
   const [offlineDataVisible, setOfflineDataVisible] = useState(false);
   const modalReturnFocusHandleRef = useRef<number | null>(null);
-  const diagnosticsAboutTriggerRef = useRef<View>(null);
-  const deviceTriggerRef = useRef<View>(null);
-  const labelPrinterTriggerRef = useRef<View>(null);
-  const receiptPrinterTriggerRef = useRef<View>(null);
-  const bleScannerTriggerRef = useRef<View>(null);
-  const apiHostTriggerRef = useRef<View>(null);
-  const offlineDataTriggerRef = useRef<View>(null);
+  const diagnosticsAboutTriggerRef = useRef<ViewInstance>(null);
+  const deviceTriggerRef = useRef<ViewInstance>(null);
+  const labelPrinterTriggerRef = useRef<ViewInstance>(null);
+  const receiptPrinterTriggerRef = useRef<ViewInstance>(null);
+  const bleScannerTriggerRef = useRef<ViewInstance>(null);
+  const apiHostTriggerRef = useRef<ViewInstance>(null);
+  const offlineDataTriggerRef = useRef<ViewInstance>(null);
 
-  const rememberModalTrigger = (triggerRef: RefObject<View | null>) => {
-    modalReturnFocusHandleRef.current = findNodeHandle(triggerRef.current);
+  const rememberModalTrigger = (triggerRef: RefObject<ViewInstance | null>) => {
+    modalReturnFocusHandleRef.current = findNodeHandle(triggerRef.current) ?? null;
   };
 
   const restoreModalTriggerFocus = () => {
@@ -516,7 +517,7 @@ export default function Settings() {
     if (!triggerHandle) {
       return;
     }
-    InteractionManager.runAfterInteractions(() => {
+    runAfterInteractions(() => {
       AccessibilityInfo.setAccessibilityFocus(triggerHandle);
     });
   };
@@ -925,7 +926,7 @@ export default function Settings() {
     await setAppLanguage(nextLanguage);
   };
 
-  const openDiagnostics = (triggerRef: RefObject<View | null>) => {
+  const openDiagnostics = (triggerRef: RefObject<ViewInstance | null>) => {
     rememberModalTrigger(triggerRef);
     setDiagnosticsVisible(true);
   };
@@ -935,7 +936,7 @@ export default function Settings() {
     setDeviceSettingsVisible(true);
   };
 
-  const openPrinterSettings = (triggerRef: RefObject<View | null>) => {
+  const openPrinterSettings = (triggerRef: RefObject<ViewInstance | null>) => {
     rememberModalTrigger(triggerRef);
     setPrinterSettingsVisible(true);
   };

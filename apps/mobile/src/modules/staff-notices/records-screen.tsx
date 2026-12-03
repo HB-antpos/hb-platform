@@ -119,7 +119,7 @@ export function StaffNoticeRecordsScreen() {
             <EmptyState title={t("records.emptyTitle")} description={t("records.emptyDescription")} />
           )
         }
-        ListFooterComponent={isFetchingNextPage ? <View style={styles.loading}><ActivityIndicator /></View> : null}
+        ListFooterComponent={isFetchingNextPage ? <View style={styles.loading}><ActivityIndicator /></View> : undefined}
       />
       {progress ? (
         <StaffNoticeProgressSheet

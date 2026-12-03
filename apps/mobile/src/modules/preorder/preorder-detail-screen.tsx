@@ -9,10 +9,7 @@ import {
   View,
 } from "react-native";
 import { type Href, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import {
-  usePreventRemove,
-  type NavigationAction,
-} from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -955,7 +952,7 @@ export function PreorderDetailScreen() {
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={detail && !detail.items.length ? (
             <EmptyState title={t("detail.noItemsTitle")} description={t("detail.noItemsDescription")} />
-          ) : null}
+          ) : undefined}
         />
 
         {detail ? (

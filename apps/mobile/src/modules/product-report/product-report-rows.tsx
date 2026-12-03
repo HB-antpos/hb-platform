@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { Text } from "react-native-paper";
 import type {
   ProductBranchBreakdownRow,
@@ -158,7 +158,7 @@ function PressableRow({
 }: {
   onPress?: () => void;
   accessibilityLabel: string;
-  rowRef?: RefObject<View | null>;
+  rowRef?: RefObject<ViewInstance | null>;
   children: ReactNode;
 }) {
   if (!onPress) {
@@ -191,7 +191,7 @@ export function SupplierBranchRow({
   row: SupplierBranchBreakdownRow;
   rowNumber: number;
   showComparison: boolean;
-  rowRef?: RefObject<View | null>;
+  rowRef?: RefObject<ViewInstance | null>;
   /** 传入后整行可点（弹窗里点分店看该分店的商品明细）。 */
   onPress?: () => void;
   trailingHint?: string;
@@ -236,7 +236,7 @@ export function ProductBranchRow({
 }: CostLabels & {
   row: ProductBranchBreakdownRow;
   rowNumber: number;
-  rowRef?: RefObject<View | null>;
+  rowRef?: RefObject<ViewInstance | null>;
 }) {
   const { t } = useAppTranslation("common");
   return (

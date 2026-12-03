@@ -18,9 +18,9 @@ const [shellLayout, listRoute, detailRoute, reviewLayout, rootLayout, iosReviewM
   read("src/modules/employee-profile-review/employee-profile-review-detail-screen.tsx"),
 ]);
 
-assert.match(shellLayout, /initialRouteName: "workbench"/);
+assert.match(shellLayout, /anchor: "workbench"/);
 assert.match(shellLayout, /filterEmployeeProfileReviewRouteNames/);
-assert.match(reviewLayout, /initialRouteName: "index"/);
+assert.match(reviewLayout, /anchor: "index"/);
 assert.match(reviewLayout, /name="index" options=\{\{ headerShown: false \}\}/);
 assert.match(listRoute, /EmployeeProfileReviewListScreen/);
 assert.match(detailRoute, /EmployeeProfileReviewDetailScreen/);

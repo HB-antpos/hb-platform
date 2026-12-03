@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  InteractionManager,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,7 +8,10 @@ import {
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
+  type ViewInstance,
+  type ScrollViewInstance,
 } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIndicator,
@@ -317,8 +319,8 @@ export function ProductReportScreen({
   const productLoadSessionKeyRef = useRef<object | null>(null);
   const firstProductReportDataVisibleRef = useRef(false);
   // 首数据指标只认真实明细行，汇总卡可见不能代替供应商或商品行可见。
-  const firstSupplierReportRowRef = useRef<View>(null);
-  const firstProductReportRowRef = useRef<View>(null);
+  const firstSupplierReportRowRef = useRef<ViewInstance>(null);
+  const firstProductReportRowRef = useRef<ViewInstance>(null);
   const drilldownLoadGate = useRef(new ReportLoadVisibilityGate()).current;
   const drilldownLoadQueryKeyRef = useRef<readonly unknown[] | null>(null);
   const drilldownLoadKindRef = useRef<"product" | null>(null);
@@ -336,7 +338,7 @@ export function ProductReportScreen({
     sessionKey: null,
     attemptCount: 0,
   });
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   // 各区块在滚动内容里的纵向位置与吸顶联动条高度，供锚点跳转时让区块标题落在联动条下方。
   const sectionOffsetsRef = useRef<Record<LinkedAnchorKey, number>>({ branches: 0, suppliers: 0, products: 0 });
   const linkedBarHeightRef = useRef(0);
@@ -1453,7 +1455,7 @@ export function ProductReportScreen({
     recordReportLoadPerformance("product-branches", measurement);
   }, []);
   const updateDrilldownFirstDataVisibility = useCallback((visible: boolean) => {
-    // 该回调已在 InteractionManager 后测量视口，因此同时证明弹窗展示完成。
+    // 该回调已在 runAfterInteractions 后测量视口，因此同时证明弹窗展示完成。
     drilldownPhysicalPresentationReadyRef.current = true;
     drilldownPhysicalRowVisibleRef.current = visible;
     recordDrilldownMeasurement(drilldownLoadGate.setPresentationReady(true));
@@ -2514,14 +2516,14 @@ function BranchDrilldownModal({
     () => sortReportRows(productRows, sort, PRODUCT_BRANCH_SORT_VALUES, (row) => row.branchCode),
     [productRows, sort],
   );
-  const firstRowRef = useRef<View>(null);
+  const firstRowRef = useRef<ViewInstance>(null);
   const visibilityTaskRef = useRef<{ cancel: () => void } | null>(null);
   const visibilityGenerationRef = useRef(0);
   const scheduleFirstRowVisibilityCheck = useCallback(() => {
     visibilityTaskRef.current?.cancel();
     const generation = visibilityGenerationRef.current + 1;
     visibilityGenerationRef.current = generation;
-    visibilityTaskRef.current = InteractionManager.runAfterInteractions(() => {
+    visibilityTaskRef.current = runAfterInteractions(() => {
       if (
         visibilityGenerationRef.current !== generation
         || !visible

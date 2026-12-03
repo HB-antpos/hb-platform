@@ -659,7 +659,7 @@ export default function Login() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={0}
     >
-      <StatusBar barStyle="light-content" backgroundColor={BRAND_RED} />
+      <StatusBar barStyle="light-content" />
 
       {/* 软键盘弹出时让品牌区和表单一起滚动，避免固定品牌区把输入框挤到键盘后面。 */}
       <ScrollView

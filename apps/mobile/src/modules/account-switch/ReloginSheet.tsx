@@ -120,8 +120,8 @@ export function ReloginSheet({ entry, apiHost, onClose, onSubmit }: ReloginSheet
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject, zIndex: 950, elevation: 950, justifyContent: "flex-end" },
-  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.45)" },
+  root: { ...StyleSheet.absoluteFill, zIndex: 950, elevation: 950, justifyContent: "flex-end" },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.45)" },
   sheet: {
     borderTopLeftRadius: HB_RADIUS.sheet + 4,
     borderTopRightRadius: HB_RADIUS.sheet + 4,

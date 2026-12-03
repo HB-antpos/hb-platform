@@ -162,7 +162,7 @@ async function run() {
       readFile(resolve(mobileRoot, "src/locales/en/common.json"), "utf8"),
     ]);
 
-  assert.match(shellLayout, /initialRouteName:\s*"workbench"/);
+  assert.match(shellLayout, /anchor:\s*"workbench"/);
   assert.match(shellLayout, /<Stack\b/);
   assert.doesNotMatch(shellLayout, /\bTabs\b/);
   assert.match(rootLayout, /<Stack\.Screen\s+name="\(shell\)"/);

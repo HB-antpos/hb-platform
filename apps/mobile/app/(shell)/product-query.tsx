@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View, type ViewInstance, type ScrollViewInstance } from "react-native";
 import { CameraView } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
 import {
+  useLocalSearchParams,
+  useRouter,
   useFocusEffect,
   useIsFocused,
   useNavigation,
-  usePreventRemove,
-  type NavigationAction,
-} from "@react-navigation/native";
+} from "expo-router";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import {
   ActivityIndicator,
   Button,
@@ -796,8 +796,8 @@ function ProductQueryContent() {
   const [editorTab, setEditorTab] = useState<"price" | "codes">("price");
   const [savingAndPrinting, setSavingAndPrinting] = useState(false);
   const [scannedFocusState, setScannedFocusState] = useState<ScannedFocusState | null>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
-  const highlightedCodeRowRef = useRef<View>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const highlightedCodeRowRef = useRef<ViewInstance>(null);
   const autoScrolledFocusKeyRef = useRef<string | null>(null);
   // 扫码焦点只在同商品、同分店下有效；换商品 / 换店后旧焦点自动失效。
   const scannedFocus =
@@ -6234,7 +6234,7 @@ const styles = StyleSheet.create({
   },
   hiddenPreviousDetail: { opacity: 0 },
   scanPrintProgress: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     padding: 24,

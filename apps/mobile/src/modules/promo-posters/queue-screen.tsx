@@ -187,7 +187,7 @@ export function PromoPosterQueueScreen() {
               <Switch value={impose} onValueChange={setImpose} disabled={busy} accessibilityLabel={t("poster.queue.imposeTitle")} />
             </View>
           </View>
-        ) : null}
+        ) : undefined}
         renderSectionHeader={({ section }) => (
           <View style={styles.groupHeader}>
             <Text style={styles.groupTitle}>{t("poster.queue.groupTitle", { size: section.size, count: section.count })}</Text>
@@ -241,7 +241,7 @@ export function PromoPosterQueueScreen() {
             <View style={styles.empty}>
               <EmptyState title={t("poster.queue.empty")} description={t("poster.queue.emptyHint")} />
             </View>
-          ) : null
+          ) : undefined
         }
       />
 

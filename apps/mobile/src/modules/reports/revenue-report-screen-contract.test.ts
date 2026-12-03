@@ -167,7 +167,7 @@ assert.match(
   /onViewableItemsChanged=\{onDetailViewableItemsChanged\}/,
   "营业额下钻必须以真实可见行完成性能计时",
 );
-assert.match(source, /InteractionManager\.runAfterInteractions/, "营业额下钻必须等待 Paper Modal 展示动画完成");
+assert.match(source, /runAfterInteractions\(/, "营业额下钻必须等待 Paper Modal 展示动画完成");
 assert.match(source, /detailLoadGate\.setPresentationReady\(true\)/, "弹窗展示完成必须成为独立计时门禁");
 assert.match(
   source,

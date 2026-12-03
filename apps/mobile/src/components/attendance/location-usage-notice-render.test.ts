@@ -54,7 +54,7 @@ async function run() {
     return Stub;
   };
   mockModule("react-native", {
-    StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFillObject: {} },
+    StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFill: {} },
     View: host("View"),
     Text: host("NativeText"),
     Pressable: host("Pressable"),

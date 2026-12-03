@@ -127,7 +127,7 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => <NotificationCard item={item} onOpen={() => onOpen(item)} />}
         ListEmptyComponent={empty}
-        ListFooterComponent={footer}
+        ListFooterComponent={footer ?? undefined}
         onEndReachedThreshold={0.4}
         onEndReached={() => {
           if (query.hasNextPage && !query.isFetchingNextPage && !query.isFetchNextPageError) void query.fetchNextPage();

@@ -72,7 +72,7 @@ export function usePrinterAutoConnect(
   const setLastError = usePrinterStore((state) => state.setLastError);
 
   const savedPrinterAddress = savedPrinter?.address;
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const connectInFlightRef = useRef(false);
   const lastConnectAttemptRef = useRef(0);
   // 连续失败次数：连上、回到前台、蓝牙重新打开、换打印机或用户点「重新连接」后清零。
@@ -95,7 +95,7 @@ export function usePrinterAutoConnect(
   useEffect(() => {
     if (!enabled || !hydrated) return;
     let cancelled = false;
-    appStateRef.current = AppState.currentState;
+    appStateRef.current = AppState.currentState as AppStateStatus;
 
     /** 清零失败计数，重新开始一轮；之前已在失败中时记一条「恢复自动重连」，说明是什么触发的。 */
     function resetRound(reason: "retry_nonce" | "settings" | "foreground" | "bluetooth_on") {

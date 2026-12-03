@@ -557,7 +557,7 @@ export function StoreStaffList({ chrome }: { chrome: PeopleHubChrome }) {
           )
         }
         ListFooterComponent={
-          usersLoading || usersQuery.isError ? null : (
+          usersLoading || usersQuery.isError ? undefined : (
             // 后端不返回其他店长；明示这一点，避免店长误以为名单不全。
             <View style={styles.onlyStaffNote} testID="staff-scope-note">
               <Icon source="lock-outline" size={16} color={HB_COLORS.textSecondary} />

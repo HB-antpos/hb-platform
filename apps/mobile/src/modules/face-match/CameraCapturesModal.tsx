@@ -149,7 +149,7 @@ export function CameraCapturesModal({ camera, storeLabel, onClose }: Props) {
           renderItem={({ item }) => <CaptureRow capture={item} canViewImages={canViewImages} onViewImages={() => setViewing(item)} />}
           ListHeaderComponent={header}
           ListEmptyComponent={empty}
-          ListFooterComponent={footer}
+          ListFooterComponent={footer ?? undefined}
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + HB_SPACING.lg }]}
         />
 
@@ -318,7 +318,7 @@ const styles = StyleSheet.create({
   viewButton: { alignSelf: "flex-start" },
   more: { marginTop: HB_SPACING.xs },
   end: { textAlign: "center", paddingVertical: HB_SPACING.sm },
-  viewer: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.92)" },
+  viewer: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.92)" },
   viewerBar: { flexDirection: "row", alignItems: "center", paddingTop: HB_SPACING.xl, paddingHorizontal: HB_SPACING.xxs },
   viewerTitle: { flex: 1, fontSize: 16, fontWeight: "700", color: HB_COLORS.white },
   viewerSpacer: { width: 48 },

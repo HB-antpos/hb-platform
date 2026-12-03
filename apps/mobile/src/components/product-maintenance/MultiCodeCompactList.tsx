@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import type { View } from "react-native";
+import type { View, ViewInstance } from "react-native";
 import { CodeTableCard } from "@/components/product-maintenance/CodeTableCard";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import type { MultiCodeEditableItem } from "@/modules/product-maintenance/types";
@@ -18,7 +18,7 @@ interface MultiCodeCompactListProps {
   readOnly?: boolean;
   /** 本次扫到的多码条码：按条码匹配行（服务端目标的 codeId 是门店投影 UUID，与行 id 不一定一致）。 */
   highlightedBarcode?: string | null;
-  highlightedRowRef?: Ref<View>;
+  highlightedRowRef?: Ref<ViewInstance>;
   onEditItemBarcode: (setCodeId: string) => void;
   onEditItemRetailPrice: (setCodeId: string) => void;
   onSaveItem: (setCodeId: string) => void;

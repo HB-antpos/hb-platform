@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { ActivityIndicator, Button, Card, IconButton, Text } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -40,7 +40,7 @@ interface CodeTableCardProps {
   /** 本次扫到的码所在行：绿底 + 左侧色条标出，便于在几十行里一眼找到。 */
   highlightedId?: string | null;
   /** 挂在高亮行上的 ref，页面用它把该行滚进视口。 */
-  highlightedRowRef?: Ref<View>;
+  highlightedRowRef?: Ref<ViewInstance>;
 }
 
 /** 单行可容纳的条码最大长度：16 位在 PDA 放大字号下缩到约 80% 仍清晰，更长的改两行。 */

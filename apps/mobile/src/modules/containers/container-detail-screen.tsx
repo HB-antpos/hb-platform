@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions, type AppStateStatus } from "react-native";
+import { Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions, type AppStateStatus, type ScrollViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, HelperText, Snackbar, Switch, Text, TextInput } from "react-native-paper";
@@ -287,8 +287,8 @@ export function ContainerDetailScreen({ containerGuid }: { containerGuid: string
 
   const clientSessionIdRef = useRef(createClientSessionId());
   const editSessionIdRef = useRef("");
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
-  const pageScrollRef = useRef<ScrollView>(null);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
+  const pageScrollRef = useRef<ScrollViewInstance>(null);
   const tableTopRef = useRef(0);
   const tableRef = useRef<ContainerDetailTableHandle>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

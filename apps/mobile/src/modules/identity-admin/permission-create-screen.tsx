@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { usePreventRemove, type NavigationAction } from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { useNavigation, useRouter } from "expo-router";
 import { Button, Chip, Icon, IconButton, Snackbar, Text, TextInput } from "react-native-paper";
 import { InfoCard, SectionTitle, StickyActionBar } from "@/modules/people";

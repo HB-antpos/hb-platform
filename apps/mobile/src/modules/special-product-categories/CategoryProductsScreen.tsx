@@ -318,7 +318,7 @@ function CategoryProductsContent({ storeCode, categoryId, initialName, onBack }:
         keyExtractor={(item) => item.productCode}
         renderItem={renderItem}
         ListEmptyComponent={empty}
-        ListFooterComponent={productsQuery.isFetchingNextPage ? <ActivityIndicator style={styles.state} color={HB_COLORS.brand} /> : null}
+        ListFooterComponent={productsQuery.isFetchingNextPage ? <ActivityIndicator style={styles.state} color={HB_COLORS.brand} /> : undefined}
         onEndReached={() => {
           if (productsQuery.hasNextPage && !productsQuery.isFetchingNextPage) void productsQuery.fetchNextPage();
         }}

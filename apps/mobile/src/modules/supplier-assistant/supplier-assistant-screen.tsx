@@ -135,7 +135,9 @@ export function SupplierAssistantScreen() {
   const [cameraMode, setCameraMode] = useState<CameraScanMode>("single");
   // 网页里改的设置（排名周期、去年同期窗口等）记在这里，重建网页时带回去。
   const pageSettingsRef = useRef<Record<string, unknown>>({});
-  const webViewRef = useRef<WebView>(null);
+  // react-native-webview 14.0.1 的类声明默认泛型 P = undefined，WebViewProps & undefined 会被 TS 收窄成 never，
+  // 导致 JSX 全部报错；显式写 WebView<object> 恢复正常 props 类型（运行时是同一个组件）。
+  const webViewRef = useRef<WebView<object>>(null);
   // 明文 http 跳转被改成 https 后要加载的地址；只对生成它的那个网页窗口（webKey）有效。
   const [upgradedSource, setUpgradedSource] = useState<Readonly<{ webKey: string; url: string }> | null>(null);
   const lastUpgradeRef = useRef<Readonly<{ url: string; at: number }> | null>(null);
@@ -499,7 +501,7 @@ export function SupplierAssistantScreen() {
         </View>
         <View style={styles.webFrame}>
           {homeUrl ? (
-            <WebView
+            <WebView<object>
               // 换供应商 / 换分店 / 回首页 / 切电脑版时整个重建，旧页面的脚本状态不会带过去。
               key={webKey}
               ref={webViewRef}
@@ -699,7 +701,7 @@ const styles = StyleSheet.create({
   centered: { alignItems: "center", flex: 1, gap: HB_SPACING.sm, justifyContent: "center", padding: HB_SPACING.lg },
   message: { color: HB_COLORS.textPrimary, fontSize: 16, fontWeight: "600", textAlign: "center" },
   webError: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     backgroundColor: HB_COLORS.surface,
     justifyContent: "center",

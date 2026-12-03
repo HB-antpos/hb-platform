@@ -259,7 +259,7 @@ export function SalesOrdersView({
                   </Text>
                 )}
               </View>
-            ) : null
+            ) : undefined
           }
         />
       </View>

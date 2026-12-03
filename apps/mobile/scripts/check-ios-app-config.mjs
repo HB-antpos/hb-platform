@@ -27,8 +27,10 @@ const easConfig = JSON.parse(
 );
 assert.equal(
   easConfig.build?.production?.ios?.image,
-  "macos-sequoia-15.6-xcode-26.0",
-  "production iOS 构建必须固定使用 Xcode 26.0 镜像"
+  "macos-tahoe-26.6-xcode-27.2",
+  // Expo SDK 58 要求 Xcode 26.4 以上，且模板已采用 UIScene 生命周期；固定与 preview 相同的 Xcode 27.2 镜像，
+  // 避免 EAS 默认镜像变化导致正式包与内测包用不同 SDK 编译。
+  "production iOS 构建必须固定使用 Xcode 27.2 镜像"
 );
 assert.equal("key" in (config.extra?.logCenter ?? {}), false, "客户端 extra.logCenter 不得包含 key 字段");
 assert.equal(config.ios?.infoPlist?.NSMicrophoneUsageDescription, undefined, "iOS 不得声明麦克风用途");
@@ -155,7 +157,10 @@ assert.equal(blePlxOptions.isBackgroundEnabled, false, "ble-plx 不得开启后�
 assert.deepEqual(blePlxOptions.modes, [], "ble-plx 不得声明蓝牙后台模式");
 assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /printers/i, "蓝牙文案必须覆盖打印机");
 assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /barcode scanners/i, "蓝牙文案必须覆盖扫码枪");
-for (const mode of ["bluetooth-central", "bluetooth-peripheral"]) {
+// expo-audio 58 默认开启后台播放并写入 UIBackgroundModes: audio；本 App 只在前台播放提示音，
+// 声明后台音频却没有对应功能会被审核拒绝（2.5.4），所以必须保持关闭。
+assert.equal(pluginMap.get("expo-audio")?.enableBackgroundPlayback, false, "expo-audio 必须关闭后台播放");
+for (const mode of ["bluetooth-central", "bluetooth-peripheral", "audio"]) {
   assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), false, `最终 Info.plist 不得包含后台模式 ${mode}`);
 }
 

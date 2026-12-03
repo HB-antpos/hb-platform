@@ -467,7 +467,7 @@ export function CashRegisterUsersScreen() {
             <View style={styles.loadingWrap}>
               <ActivityIndicator />
             </View>
-          ) : null
+          ) : undefined
         }
       />
 

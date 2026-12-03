@@ -46,7 +46,7 @@ import { resolveIdentityAdminRouteNames } from "@/modules/navigation/identity-ad
 import { isNetworkUnavailableError } from "@/shared/network/network-error";
 
 export const unstable_settings = {
-  initialRouteName: "workbench",
+  anchor: "workbench",
 };
 
 /** 离线设备会话补校验的重试间隔：网络恢复前不断重试，恢复后立刻补上设备校验。 */

@@ -246,7 +246,7 @@ export function EmployeeProfileReviewListScreen() {
               {t("list.loadMoreFailed")}
             </Button>
           </View>
-        ) : null}
+        ) : undefined}
         ListEmptyComponent={(
           <EmptyState
             title={emptyTitle}

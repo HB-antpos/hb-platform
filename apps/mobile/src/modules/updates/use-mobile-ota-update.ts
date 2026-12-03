@@ -79,7 +79,7 @@ export function useMobileOtaUpdate(options: UseMobileOtaUpdateOptions) {
   const contextRef = useRef<MobileOtaUpdateContext | null>(null);
   const portRef = useRef<MobileOtaUpdatePort | null>(null);
   const generationRef = useRef(0);
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const optionalPromptTargetRef = useRef<string | null>(null);
   const operationRetryGateRef = useRef(createUpdateLaneRetryGate());
   // 可选 OTA 因「登录后空闲」闸门未开而被挡下：闸门打开时据此自动重试。

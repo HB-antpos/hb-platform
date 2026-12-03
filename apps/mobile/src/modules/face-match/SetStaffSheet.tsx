@@ -306,7 +306,7 @@ export function SetStaffSheet({ source, storeLabel, preview, onBusyChange, onClo
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject, backgroundColor: HB_COLORS.background },
+  root: { ...StyleSheet.absoluteFill, backgroundColor: HB_COLORS.background },
   flex: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center" },
   headerTitle: { flex: 1, fontSize: 17, fontWeight: "700", color: HB_COLORS.textPrimary },

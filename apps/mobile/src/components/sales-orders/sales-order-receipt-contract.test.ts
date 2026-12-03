@@ -22,7 +22,7 @@ assert.match(sheet, /Alert\.alert\(t\("receipt\.regenerate"\), t\("receipt\.rege
 
 // 二维码面板盖在详情面板里，不嵌套 Modal（iOS 上嵌套 Modal 的呈现不可靠）。
 assert.ok(!/<Modal\b/.test(overlay), "二维码面板不得再嵌套 Modal");
-assert.match(overlay, /StyleSheet\.absoluteFillObject/, "二维码面板用绝对定位盖在详情面板上");
+assert.match(overlay, /StyleSheet\.absoluteFill\b/, "二维码面板用绝对定位盖在详情面板上");
 
 // 纸面固定按版式换算字号，不跟随系统字体放大，否则 42 列会被撑出屏幕。
 assert.match(paper, /allowFontScaling=\{false\}/, "纸面文字不随系统字号");

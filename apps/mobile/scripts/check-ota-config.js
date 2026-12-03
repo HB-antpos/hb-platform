@@ -43,7 +43,7 @@ function main() {
   const androidManifest = readText(ANDROID_MANIFEST_PATH);
   const androidRuntimeVersion = extractXmlValue(
     androidStrings,
-    /<string name="expo_runtime_version">([^<]+)<\/string>/,
+    /<string name="expo_runtime_version"[^>]*>([^<]+)<\/string>/,
     "Android expo_runtime_version"
   );
 

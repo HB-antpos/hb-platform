@@ -111,7 +111,7 @@ export function RoleMembersSection({
             keyboardShouldPersistTaps="handled"
             ListFooterComponent={hasMore ? (
               <Button loading={loadingMore} disabled={loadingMore} onPress={onLoadMore}>{legacy.loadMore}</Button>
-            ) : null}
+            ) : undefined}
             renderItem={({ item, index }) => {
               const name = resolveMember(item);
               return (

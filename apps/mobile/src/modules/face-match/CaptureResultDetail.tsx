@@ -468,6 +468,6 @@ const styles = StyleSheet.create({
   },
   footerActions: { flexDirection: "row", flexWrap: "wrap", gap: HB_SPACING.xs },
   footerAction: { flexGrow: 1, flexShrink: 0 },
-  zoom: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.94)" },
+  zoom: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.94)" },
   zoomClose: { alignSelf: "flex-end" },
 });

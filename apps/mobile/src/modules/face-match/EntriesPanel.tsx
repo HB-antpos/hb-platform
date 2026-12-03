@@ -4,11 +4,10 @@
 // 受「眼睛」开关控制，离开页面 / 切后台立即清空；本文件不直接取图、不渲染图片。
 // 「查看照片」（原图）：点了才挂载 EntryPhotosModal（关闭即卸载，图片随之丢弃）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, type ViewToken } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View, type ListViewToken } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useIsFocused } from "@react-navigation/native";
 import { useMutation } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useRouter, useIsFocused } from "expo-router";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
@@ -109,7 +108,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
   const requestVisibleRef = useRef(requestVisible);
   requestVisibleRef.current = requestVisible;
   // FlatList 不允许运行中更换 onViewableItemsChanged，所以用稳定的回调，内部读最新的 ref。
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
     visibleIndexesRef.current = viewableItems.map((token) => token.index).filter((index): index is number => typeof index === "number");
     requestVisibleRef.current();
   }).current;
@@ -248,7 +247,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
         viewabilityConfig={VIEWABILITY_CONFIG}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        ListFooterComponent={footer}
+        ListFooterComponent={footer ?? undefined}
         onEndReachedThreshold={0.4}
         onEndReached={() => {
           if (query.hasNextPage && !query.isFetchingNextPage && !query.isFetchNextPageError) void query.fetchNextPage();

@@ -165,7 +165,7 @@ export function useScanResult({
   const cartSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFlushingCartSyncRef = useRef(false);
   const flushCartSyncQueueRef = useRef<() => Promise<void>>(async () => undefined);
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const isMountedRef = useRef(true);
   const latestAddScanTraceIdRef = useRef<string | null>(null);
   const scanQueueRef = useRef(createInitialScanQueue());

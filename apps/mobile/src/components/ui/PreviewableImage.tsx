@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   type StyleProp,
   type ViewStyle,
+  type ViewInstance,
 } from "react-native";
 import { Icon, Text } from "react-native-paper";
 import { claimImageTooltip, markImageTooltipSeen } from "@/modules/image-preview/preview-hint";
@@ -59,7 +60,7 @@ export function PreviewableImage({
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const [bubble, setBubble] = useState<{ x: number; y: number; h: number } | null>(null);
-  const anchor = useRef<View>(null);
+  const anchor = useRef<ViewInstance>(null);
   // 换了一张图就清掉上一张的失败标记。
   useEffect(() => setFailed(false), [uri]);
 

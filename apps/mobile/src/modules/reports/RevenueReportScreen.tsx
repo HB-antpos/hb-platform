@@ -1,15 +1,15 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import {
   FlatList,
-  InteractionManager,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   View,
-  type ViewToken,
+  type ListViewToken,
 } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIndicator,
@@ -799,7 +799,7 @@ export function RevenueReportScreen({
   }, [revenueLoadTimer]);
 
   const onSummaryViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken<SummaryListItem>[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       const hasVisibleBranch = viewableItems.some(
         (token) => token.isViewable && token.item.type === "branch",
       );
@@ -971,7 +971,7 @@ export function RevenueReportScreen({
   }, []);
 
   const onDetailViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken<DetailRow>[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       const hasVisibleDetailRow = viewableItems.some((token) => token.isViewable);
       detailPhysicalRowVisibleRef.current = hasVisibleDetailRow;
       recordDetailMeasurement(detailLoadGate.setFirstRowVisible(hasVisibleDetailRow));
@@ -981,7 +981,7 @@ export function RevenueReportScreen({
   useLayoutEffect(() => {
     if (!drilldown) return;
     let cancelled = false;
-    const interactionTask = InteractionManager.runAfterInteractions(() => {
+    const interactionTask = runAfterInteractions(() => {
       if (cancelled || detailLoadQueryKeyRef.current !== detailQueryKey) return;
       detailPhysicalPresentationReadyRef.current = true;
       recordDetailMeasurement(detailLoadGate.setPresentationReady(true));
@@ -1936,7 +1936,7 @@ export function RevenueReportScreen({
               <Text variant="bodySmall" style={styles.detailFootnote}>
                 {t("reports.cumulative.footnote")}
               </Text>
-            ) : null}
+            ) : undefined}
           />
         </Modal>
 

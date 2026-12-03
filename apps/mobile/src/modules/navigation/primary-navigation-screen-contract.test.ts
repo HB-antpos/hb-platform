@@ -28,7 +28,7 @@ async function run() {
       readMobileSource("app/(shell)/users/_layout.tsx"),
     ]);
 
-  assert.match(shellLayout, /initialRouteName:\s*"workbench"/);
+  assert.match(shellLayout, /anchor:\s*"workbench"/);
   assert.match(shellLayout, /<Stack\b/);
   assert.match(shellLayout, /gestureEnabled:\s*true/);
   assert.doesNotMatch(shellLayout, /\bTabs\b/);

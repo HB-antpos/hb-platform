@@ -2,7 +2,8 @@
 // 提交进行中离开会丢掉结果，用户重新进入再提交就可能重复提交，所以直接拦住。
 import { useRef, type MutableRefObject } from "react";
 import { Alert } from "react-native";
-import { useNavigation, usePreventRemove } from "@react-navigation/native";
+import { useNavigation } from "expo-router";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 
 export function useLeaveGuard(options: {

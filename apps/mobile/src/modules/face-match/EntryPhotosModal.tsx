@@ -239,7 +239,7 @@ const styles = StyleSheet.create({
   imageErrorText: { fontSize: 13, textAlign: "center", color: HB_COLORS.textSecondary },
   nav: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: HB_SPACING.md },
   counter: { fontSize: 14, color: HB_COLORS.textPrimary },
-  zoom: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.94)" },
+  zoom: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.94)" },
   zoomClose: { alignSelf: "flex-end" },
   zoomImage: { flex: 1, width: "100%" },
 });
