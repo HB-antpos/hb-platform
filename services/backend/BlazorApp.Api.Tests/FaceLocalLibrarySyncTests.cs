@@ -508,6 +508,25 @@ public sealed class FaceLocalLibrarySyncTests : IDisposable
         Assert.Equal(FaceLocalLibrarySettings.AdminKeyInvalid, settings.DisabledReason);
     }
 
+    [Fact]
+    public void 部署契约_compose把两项同步配置从服务器env传进容器_都带空默认值()
+    {
+        // 主后台 compose 没有 env_file：不在 environment 里映射，服务器 .env 里写了也传不进容器（2026-12-05 部署时发现漏了）。
+        var compose = File.ReadAllText(Path.Combine(ApiRoot(), "..", "docker-compose.yml"));
+        var lines = compose.Split('\n')
+            .Where(line => line.Contains("FaceMatch__Local__", StringComparison.Ordinal) && !line.TrimStart().StartsWith('#'))
+            .Select(line => line.Trim())
+            .ToList();
+
+        // 默认空 = 同步任务不运行；不能是 :?required，否则没配的部署会直接起不来。
+        Assert.Equal(
+            ["- FaceMatch__Local__BaseUrl=${FACE_MATCH_LOCAL_BASE_URL:-}", "- FaceMatch__Local__AdminKey=${FACE_MATCH_LOCAL_ADMIN_KEY:-}"],
+            lines);
+    }
+
+    private static string ApiRoot([System.Runtime.CompilerServices.CallerFilePath] string testFilePath = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(testFilePath)!, "..", "BlazorApp.Api"));
+
     private static FaceMatchOptions Options(string? baseUrl, string? key)
         => new() { Local = new FaceMatchLocalOptions { BaseUrl = baseUrl, AdminKey = key } };
 
