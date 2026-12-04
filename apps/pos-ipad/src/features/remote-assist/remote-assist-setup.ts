@@ -105,6 +105,33 @@ export function planRemoteAssistSetup(snapshot: RemoteAssistSetupSnapshot): Remo
   return first === undefined ? { kind: "done" } : stepOf(first, pending);
 }
 
+/** 安卓 13（API 33）起才有「受限制的设置」。 */
+export const ANDROID_RESTRICTED_SETTINGS_MIN_API = 33;
+/** 安卓 16（API 36）起实测：普通 App 经会话安装的也受限（看安装者是否受信任，不再只看安装来源）。 */
+export const ANDROID_RESTRICTED_SETTINGS_ANY_INSTALLER_MIN_API = 36;
+
+/**
+ * RustDesk Input 无障碍多半会被「受限制的设置」拦住吗？只决定提示强弱，不决定能不能点。
+ *
+ * 中文注释：收银 App 读不到系统真实的受限状态（那个 AppOps 只有系统能查），只能按两条线索推断：
+ * - 原生明确回报安装来源是本地文件 / 下载文件（installedFromUntrustedSource === true）→ 受限；
+ * - 安卓 16 及以上：12-04 在 Tab S10+（SDK 36）上实测，收银 App 用会话安装（packageSource=0）
+ *   装完照样 ACCESS_RESTRICTED_SETTINGS=deny、无障碍里显示「由受限设置控制」→ 一律按受限提示；
+ * - 安卓 13～15：旧原生包不回这个字段（undefined），它们都经系统安装器装 → 按受限；
+ *   新原生包明确回 false（会话安装）时按 AOSP 13～15 的规则不受限，但这条没有真机实测过，
+ *   所以界面仍保留兜底说明。
+ * 偶尔误判成「受限」（如 adb 装的测试机）代价很小：引导里的做法对没受限的设备无害。
+ */
+export function isClientInputLikelyRestricted(
+  installedFromUntrustedSource: boolean | undefined,
+  androidApiLevel: number | null,
+): boolean {
+  if (installedFromUntrustedSource === true) return true;
+  if (androidApiLevel === null || androidApiLevel < ANDROID_RESTRICTED_SETTINGS_MIN_API) return false;
+  if (androidApiLevel >= ANDROID_RESTRICTED_SETTINGS_ANY_INSTALLER_MIN_API) return true;
+  return installedFromUntrustedSource === undefined;
+}
+
 function stepOf(step: RemoteAssistSetupStep, remaining: readonly RemoteAssistSetupStep[]): RemoteAssistSetupPlan {
   return { kind: "step", step, remaining };
 }

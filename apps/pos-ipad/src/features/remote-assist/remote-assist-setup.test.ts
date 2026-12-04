@@ -18,6 +18,7 @@ import {
   type RemoteAssistView,
 } from "./remote-assist-service";
 import {
+  isClientInputLikelyRestricted,
   planRemoteAssistSetup,
   REMOTE_ASSIST_SETUP_ORDER,
   RemoteAssistSetupWizard,
@@ -425,4 +426,21 @@ test("openClientAppDetails: opens RustDesk's app info page, and an older native 
   // 默认假原生包不带这个函数，等同改用会话安装之前的安卓包。
   await assert.rejects(service(fakeNative().native).openClientAppDetails(), { code: "REMOTE_ASSIST_NATIVE_OUTDATED" });
   await assert.rejects(service(null).openClientAppDetails(), /native module is unavailable/u);
+});
+
+test("restricted settings: likely when the source is untrusted, on Android 16+ for any installer, and on 13-15 for old native builds", () => {
+  // 原生明确回报本地文件 / 下载文件：无论系统版本都按受限。
+  assert.equal(isClientInputLikelyRestricted(true, 33), true);
+  assert.equal(isClientInputLikelyRestricted(true, null), true);
+  // 安卓 16（API 36）起：12-04 实测会话安装（回 false）照样受限。
+  assert.equal(isClientInputLikelyRestricted(false, 36), true);
+  assert.equal(isClientInputLikelyRestricted(undefined, 37), true);
+  // 安卓 13～15：旧原生包不回字段（都经系统安装器装）→ 受限；新原生包回 false → 不按受限。
+  assert.equal(isClientInputLikelyRestricted(undefined, 33), true);
+  assert.equal(isClientInputLikelyRestricted(undefined, 35), true);
+  assert.equal(isClientInputLikelyRestricted(false, 35), false);
+  // 安卓 12 及以下没有这项限制；非安卓 / 读不出版本也不提示。
+  assert.equal(isClientInputLikelyRestricted(undefined, 32), false);
+  assert.equal(isClientInputLikelyRestricted(false, 32), false);
+  assert.equal(isClientInputLikelyRestricted(undefined, null), false);
 });

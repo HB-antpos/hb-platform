@@ -442,3 +442,44 @@ test("restricted settings: other installs still get a fallback hint; other steps
   expect(within(ready.getByTestId("settings-remote-assist-check-input")).getByText("已就绪")).toBeTruthy();
   expect(ready.queryByTestId("settings-remote-assist-restricted")).toBeNull();
 });
+
+const SESSION_INSTALLED_VIEW: RemoteAssistView = {
+  ...INSTALLED_VIEW,
+  installed: { ...(INSTALLED_VIEW as Extract<RemoteAssistView, { kind: "loaded" }>).installed, installedFromUntrustedSource: false },
+} as RemoteAssistView;
+
+test("restricted settings: on Android 16 even a session-installed RustDesk gets the strong guide", async () => {
+  // 12-04 实测（Tab S10+，SDK 36）：会话安装 packageSource=0，无障碍照样「由受限设置控制」。
+  const service = fakeService(SESSION_INSTALLED_VIEW, {
+    sync: jest.fn(async () => readyState({ canStartOnBoot: true })),
+    canOpenClientAppDetails: true,
+  } as unknown as Partial<RemoteAssistService>);
+  const screen = await render(<RemoteAssistCard androidApiLevel={36} locale="zh" service={service} />);
+  expect(await screen.findByText("下一步：开启远程控制（无障碍）")).toBeTruthy();
+  expect(within(screen.getByTestId("settings-remote-assist-check-input")).getByText("被系统限制，需先放行")).toBeTruthy();
+  expect(screen.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/这台平板的系统会拦住 RustDesk Input/u);
+  expect(screen.getByTestId("settings-remote-assist-app-details")).toBeTruthy();
+});
+
+test("restricted settings: on Android 13-15 an old native build is assumed restricted, a session install only gets the fallback", async () => {
+  const sync = () => jest.fn(async () => readyState({ canStartOnBoot: true }));
+  // 旧原生包不回安装来源（门店现役包都经系统安装器装）：按受限提示。
+  const old = await render(
+    <RemoteAssistCard androidApiLevel={34} locale="en" service={fakeService(INSTALLED_VIEW, { sync: sync() } as unknown as Partial<RemoteAssistService>)} />,
+  );
+  await old.findByTestId("settings-remote-assist-restricted");
+  expect(old.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/^Android blocks RustDesk Input/u);
+  expect(within(old.getByTestId("settings-remote-assist-check-input")).getByText("Blocked by Android, allow it first")).toBeTruthy();
+
+  // 新原生包明确回「不是本地文件」：13～15 按 AOSP 不受限，只给兜底说明。
+  const fresh = await render(
+    <RemoteAssistCard
+      androidApiLevel={34}
+      locale="en"
+      service={fakeService(SESSION_INSTALLED_VIEW, { sync: sync() } as unknown as Partial<RemoteAssistService>)}
+    />,
+  );
+  await fresh.findByTestId("settings-remote-assist-restricted");
+  expect(fresh.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/^If RustDesk Input is greyed out/u);
+  expect(within(fresh.getByTestId("settings-remote-assist-check-input")).getByText("Needs action")).toBeTruthy();
+});
