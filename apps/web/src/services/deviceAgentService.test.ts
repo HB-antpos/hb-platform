@@ -1,0 +1,219 @@
+import {
+  createDeviceAgentEnrollmentToken,
+  getDeviceAgentDevices,
+  getDeviceAgentPolicy,
+  revokeDeviceAgentDevice,
+  saveDeviceAgentPolicy,
+} from './deviceAgentService'
+import { RequestError } from '../utils/request'
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message)
+  }
+}
+
+function assertEqual<T>(actual: T, expected: T, message: string) {
+  if (actual !== expected) {
+    throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`)
+  }
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function readBody(call: { init?: RequestInit }) {
+  return JSON.parse(String(call.init?.body)) as Record<string, unknown>
+}
+
+const policyData = {
+  policyVersion: 3,
+  document: {
+    cashier: {
+      enabled: true,
+      targetVersionCode: 21,
+      pilotVersionCode: 22,
+      pilotStoreCodes: ['1042', 7],
+      blockUninstall: true,
+      runtimePermissions: ['android.permission.CAMERA'],
+    },
+    rustdesk: { enabled: true, blockUninstall: false, reinstallIfForeignInstaller: false },
+    systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 },
+    restrictions: ['no_factory_reset', 'something_else'],
+  },
+  updatedAtUtc: '2026-12-05T01:00:00Z',
+  updatedBy: 'admin',
+  problems: ['版本中心里没有 versionCode 22 的收银正式包'],
+}
+
+const deviceData = {
+  deviceId: 'dev/1',
+  storeCode: '1042',
+  serialNumber: 'R52X1',
+  manufacturer: 'samsung',
+  model: 'SM-X810',
+  androidRelease: '16',
+  sdkInt: 36,
+  securityPatch: '2026-11-01',
+  agentVersionCode: 1,
+  agentVersionName: '0.1.0',
+  isDeviceOwner: true,
+  appliedPolicyVersion: 3,
+  enrolledAtUtc: '2026-12-01T00:00:00Z',
+  lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
+  lastHeartbeat: {
+    agentVersionCode: 1,
+    apps: [
+      {
+        package: 'com.hbweb.posipad',
+        installedVersionCode: 20,
+        installerPackage: 'com.hbweb.deviceagent',
+        targetVersionCode: 21,
+        lastOutcome: 'BLOCKED_BY_VERIFIER',
+        lastDetail: 'x'.repeat(2000),
+        failures: 2,
+        nextAttemptAtMs: 1796432400000,
+        // 平板可以上报任何多余字段，不能进前端状态
+        extraHtml: '<img src=x onerror=alert(1)>',
+      },
+      { installedVersionCode: 1 },
+      'not-an-object',
+    ],
+    policyProblems: ['unknown restriction', 42],
+    sentAtMs: 1796432000000,
+    secret: 'must-not-leak',
+  },
+}
+
+const originalFetch = globalThis.fetch
+const calls: Array<{ url: string; init?: RequestInit }> = []
+let policyPutResponse: () => Response = () => json({ success: true, data: { ...policyData, policyVersion: 4 } })
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input)
+  calls.push({ url, init })
+  const method = init?.method ?? 'GET'
+
+  if (url.endsWith('/api/device-agent/admin/devices')) {
+    return json({
+      success: true,
+      data: [
+        deviceData,
+        // 从未上报的平板：心跳相关字段全是 null（服务端也可能直接不带这些字段）
+        { deviceId: 'dev-2', storeCode: '1017', enrolledAtUtc: '2026-12-04T00:00:00Z', lastHeartbeat: null },
+        { storeCode: 'no-id' },
+      ],
+    })
+  }
+  if (url.endsWith('/api/device-agent/admin/policy') && method === 'GET') {
+    return json({ success: true, data: policyData })
+  }
+  if (url.endsWith('/api/device-agent/admin/policy') && method === 'PUT') {
+    return policyPutResponse()
+  }
+  if (url.endsWith('/api/device-agent/admin/enrollment-tokens')) {
+    return json({
+      success: true,
+      data: { token: 'ABCDE-FGHJK-LMNPQ-RSTUV', storeCode: '1042', expiresAtUtc: '2026-12-06T01:00:00Z' },
+    })
+  }
+  if (url.includes('/revoke')) {
+    return json({ success: true, data: { ...deviceData, revokedAtUtc: '2026-12-05T02:00:00Z', revokedBy: 'admin' } })
+  }
+  return json({ success: false, message: 'unexpected' }, 500)
+}) as typeof fetch
+
+try {
+  // ---------- 受管平板列表 ----------
+  const devices = await getDeviceAgentDevices()
+  assertEqual(devices.length, 2, '没有设备编号的行被丢弃')
+  const [first, second] = devices
+  assertEqual(first.deviceId, 'dev/1', '设备编号')
+  assertEqual(first.isDeviceOwner, true, '设备所有者')
+  assertEqual(first.lastHeartbeat?.apps.length, 1, '没有包名或不是对象的应用项被丢弃')
+  const reportedApp = first.lastHeartbeat?.apps[0]
+  assert(reportedApp, '应有一个应用')
+  assertEqual(reportedApp.packageName, 'com.hbweb.posipad', '心跳里的 package 映射成 packageName')
+  assertEqual(reportedApp.lastOutcome, 'BLOCKED_BY_VERIFIER', '最近一次安装结果')
+  assertEqual(reportedApp.failures, 2, '连续失败次数')
+  assertEqual(reportedApp.lastDetail?.length, 501, '平板上报的长文本被截断（500 字 + 省略号）')
+  assert(!('extraHtml' in reportedApp), '心跳里的多余字段不进前端状态')
+  assert(!('secret' in (first.lastHeartbeat ?? {})), '心跳顶层的多余字段不进前端状态')
+  assertEqual(first.lastHeartbeat?.policyProblems.join('|'), 'unknown restriction', '策略问题只保留字符串')
+  assertEqual(second.lastHeartbeat, null, '从未上报的平板没有心跳')
+  assertEqual(second.lastHeartbeatAtUtc, null, '缺失字段归一成 null')
+  assertEqual(second.isDeviceOwner, null, '缺失的布尔字段归一成 null 而不是 false')
+  assertEqual(second.appliedPolicyVersion, null, '缺失的数字字段归一成 null')
+
+  // ---------- 读策略 ----------
+  const policy = await getDeviceAgentPolicy()
+  assertEqual(policy.policyVersion, 3, '策略版本')
+  assertEqual(policy.document.cashier.pilotStoreCodes.join(','), '1042', '试点门店只保留字符串')
+  assertEqual(policy.document.systemUpdate.type, 'windowed', '系统更新类型')
+  assertEqual(policy.document.systemUpdate.startMinutes, 1320, '时间窗开始')
+  assertEqual(policy.document.restrictions.join(','), 'no_factory_reset', '不认识的限制项被丢弃')
+  assertEqual(policy.problems.length, 1, '下发问题')
+  assertEqual(policy.updatedBy, 'admin', '更新人')
+
+  // ---------- 保存策略 ----------
+  const saved = await saveDeviceAgentPolicy(3, policy.document)
+  assertEqual(saved.policyVersion, 4, '保存后返回新版本')
+  const putCall = calls.find((call) => call.init?.method === 'PUT')
+  assert(putCall, '应发出 PUT')
+  assert(putCall.url.endsWith('/api/device-agent/admin/policy'), 'PUT 地址')
+  const putBody = readBody(putCall)
+  assertEqual(putBody.expectedPolicyVersion, 3, '带上读到的版本号做乐观锁')
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).cashier as Record<string, unknown>).targetVersionCode,
+    21,
+    '策略正文原样提交',
+  )
+
+  // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
+  policyPutResponse = () => json({
+    success: false,
+    message: '策略已被其他人更新',
+    errorCode: 'DEVICE_AGENT_POLICY_VERSION_CONFLICT',
+  }, 409)
+  let conflictError: unknown
+  try {
+    await saveDeviceAgentPolicy(3, policy.document)
+  } catch (error) {
+    conflictError = error
+  }
+  assert(conflictError instanceof RequestError, '409 抛 RequestError')
+  assertEqual(conflictError.status, 409, '保留 HTTP 状态码')
+  assertEqual(
+    (conflictError.payload as Record<string, unknown>).errorCode,
+    'DEVICE_AGENT_POLICY_VERSION_CONFLICT',
+    '保留错误码',
+  )
+
+  // ---------- 生成开通码 ----------
+  const created = await createDeviceAgentEnrollmentToken({ storeCode: '1042', validMinutes: 1440, note: '  前台 2 号  ' })
+  assertEqual(created.token, 'ABCDE-FGHJK-LMNPQ-RSTUV', '开通码明文')
+  assertEqual(created.expiresAtUtc, '2026-12-06T01:00:00Z', '失效时间')
+  const tokenCall = calls.find((call) => call.url.endsWith('/enrollment-tokens'))
+  assert(tokenCall, '应发出生成开通码请求')
+  assertEqual(tokenCall.init?.method, 'POST', '生成开通码用 POST')
+  const tokenBody = readBody(tokenCall)
+  assertEqual(tokenBody.storeCode, '1042', '门店号')
+  assertEqual(tokenBody.validMinutes, 1440, '有效分钟数')
+  assertEqual(tokenBody.note, '前台 2 号', '备注去空白')
+
+  calls.length = 0
+  await createDeviceAgentEnrollmentToken({ storeCode: '1042', validMinutes: 60, note: '   ' })
+  assert(!('note' in readBody(calls[0])), '空备注不提交')
+
+  // ---------- 吊销 ----------
+  calls.length = 0
+  const revoked = await revokeDeviceAgentDevice('dev/1')
+  assertEqual(revoked.revokedBy, 'admin', '吊销后返回更新后的这一行')
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/revoke'), '设备编号要做路径转义')
+  assertEqual(calls[0].init?.method, 'POST', '吊销用 POST')
+} finally {
+  globalThis.fetch = originalFetch
+}
+
+console.log('deviceAgentService.test: ok')

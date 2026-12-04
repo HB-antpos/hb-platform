@@ -1,0 +1,203 @@
+import type { ApiResponse } from '../types/api'
+import type {
+  DeviceAgentCreateEnrollmentTokenPayload,
+  DeviceAgentDevice,
+  DeviceAgentEnrollmentTokenCreated,
+  DeviceAgentHeartbeat,
+  DeviceAgentHeartbeatApp,
+  DeviceAgentPolicy,
+  DeviceAgentPolicyDocument,
+  DeviceAgentRestriction,
+  DeviceAgentSystemUpdateType,
+} from '../types/deviceAgent'
+import request, { unwrapApiData } from '../utils/request'
+
+const API_BASE = '/api/device-agent/admin'
+
+// 心跳原文是平板上报的不可信内容：条数与字符串长度都设上限，避免一台异常设备把页面撑爆。
+const MAX_HEARTBEAT_APPS = 20
+const MAX_HEARTBEAT_PROBLEMS = 20
+const MAX_UNTRUSTED_TEXT = 500
+
+const SYSTEM_UPDATE_TYPES: DeviceAgentSystemUpdateType[] = ['none', 'automatic', 'postpone', 'windowed']
+const RESTRICTIONS: DeviceAgentRestriction[] = ['no_factory_reset', 'no_safe_boot', 'no_add_user']
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function asString(value: unknown, fallback = '') {
+  return typeof value === 'string' ? value : fallback
+}
+
+function asNullableString(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+function asNullableNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function asNullableBoolean(value: unknown) {
+  return typeof value === 'boolean' ? value : null
+}
+
+function asStringList(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function clip(value: string | null) {
+  return value && value.length > MAX_UNTRUSTED_TEXT ? `${value.slice(0, MAX_UNTRUSTED_TEXT)}…` : value
+}
+
+function normalizeHeartbeatApp(value: unknown): DeviceAgentHeartbeatApp | null {
+  const raw = asRecord(value)
+  const packageName = clip(asNullableString(raw.package))
+  if (!packageName) {
+    return null
+  }
+  return {
+    packageName,
+    installedVersionCode: asNullableNumber(raw.installedVersionCode),
+    installerPackage: clip(asNullableString(raw.installerPackage)),
+    targetVersionCode: asNullableNumber(raw.targetVersionCode),
+    lastOutcome: clip(asNullableString(raw.lastOutcome)),
+    lastDetail: clip(asNullableString(raw.lastDetail)),
+    failures: asNullableNumber(raw.failures) ?? 0,
+    nextAttemptAtMs: asNullableNumber(raw.nextAttemptAtMs) ?? 0,
+  }
+}
+
+function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  // 安全边界：只白名单映射页面要展示的字段，其余上报内容不进前端状态。
+  return {
+    apps: (Array.isArray(raw.apps) ? raw.apps : [])
+      .slice(0, MAX_HEARTBEAT_APPS)
+      .flatMap((item) => {
+        const app = normalizeHeartbeatApp(item)
+        return app ? [app] : []
+      }),
+    policyProblems: asStringList(raw.policyProblems)
+      .slice(0, MAX_HEARTBEAT_PROBLEMS)
+      .map((item) => clip(item) ?? ''),
+    sentAtMs: asNullableNumber(raw.sentAtMs),
+  }
+}
+
+function normalizeDevice(value: unknown): DeviceAgentDevice {
+  const raw = asRecord(value)
+  return {
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    serialNumber: clip(asNullableString(raw.serialNumber)),
+    manufacturer: clip(asNullableString(raw.manufacturer)),
+    model: clip(asNullableString(raw.model)),
+    androidRelease: clip(asNullableString(raw.androidRelease)),
+    sdkInt: asNullableNumber(raw.sdkInt),
+    securityPatch: clip(asNullableString(raw.securityPatch)),
+    agentVersionCode: asNullableNumber(raw.agentVersionCode),
+    agentVersionName: clip(asNullableString(raw.agentVersionName)),
+    isDeviceOwner: asNullableBoolean(raw.isDeviceOwner),
+    appliedPolicyVersion: asNullableNumber(raw.appliedPolicyVersion),
+    enrolledAtUtc: asNullableString(raw.enrolledAtUtc),
+    lastHeartbeatAtUtc: asNullableString(raw.lastHeartbeatAtUtc),
+    lastHeartbeat: normalizeHeartbeat(raw.lastHeartbeat),
+    revokedAtUtc: asNullableString(raw.revokedAtUtc),
+    revokedBy: asNullableString(raw.revokedBy),
+  }
+}
+
+function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
+  const raw = asRecord(value)
+  const cashier = asRecord(raw.cashier)
+  const rustdesk = asRecord(raw.rustdesk)
+  const systemUpdate = asRecord(raw.systemUpdate)
+  const updateType = asString(systemUpdate.type) as DeviceAgentSystemUpdateType
+  return {
+    cashier: {
+      enabled: cashier.enabled === true,
+      targetVersionCode: asNullableNumber(cashier.targetVersionCode),
+      pilotVersionCode: asNullableNumber(cashier.pilotVersionCode),
+      pilotStoreCodes: asStringList(cashier.pilotStoreCodes),
+      blockUninstall: cashier.blockUninstall === true,
+      runtimePermissions: asStringList(cashier.runtimePermissions),
+    },
+    rustdesk: {
+      enabled: rustdesk.enabled === true,
+      blockUninstall: rustdesk.blockUninstall === true,
+      reinstallIfForeignInstaller: rustdesk.reinstallIfForeignInstaller === true,
+    },
+    systemUpdate: {
+      // 认不出的类型按「不干预」处理，保存时服务端仍会再校验一次。
+      type: SYSTEM_UPDATE_TYPES.includes(updateType) ? updateType : 'none',
+      startMinutes: asNullableNumber(systemUpdate.startMinutes),
+      endMinutes: asNullableNumber(systemUpdate.endMinutes),
+    },
+    restrictions: asStringList(raw.restrictions)
+      .filter((item): item is DeviceAgentRestriction => RESTRICTIONS.includes(item as DeviceAgentRestriction)),
+  }
+}
+
+function normalizePolicy(value: unknown): DeviceAgentPolicy {
+  const raw = asRecord(value)
+  return {
+    policyVersion: asNullableNumber(raw.policyVersion) ?? 0,
+    document: normalizePolicyDocument(raw.document),
+    updatedAtUtc: asNullableString(raw.updatedAtUtc),
+    updatedBy: asNullableString(raw.updatedBy),
+    problems: asStringList(raw.problems),
+  }
+}
+
+export async function getDeviceAgentDevices(): Promise<DeviceAgentDevice[]> {
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/devices`)
+  const data = unwrapApiData(response)
+  return Array.isArray(data) ? data.map(normalizeDevice).filter((device) => device.deviceId) : []
+}
+
+export async function getDeviceAgentPolicy(): Promise<DeviceAgentPolicy> {
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/policy`)
+  return normalizePolicy(unwrapApiData(response))
+}
+
+/** 保存策略。expectedPolicyVersion 是读到的版本号（首次保存传 0），与库里不一致时服务端回 409。 */
+export async function saveDeviceAgentPolicy(
+  expectedPolicyVersion: number,
+  document: DeviceAgentPolicyDocument,
+): Promise<DeviceAgentPolicy> {
+  const response = await request.put<ApiResponse<unknown>>(`${API_BASE}/policy`, {
+    expectedPolicyVersion,
+    document,
+  })
+  return normalizePolicy(unwrapApiData(response))
+}
+
+export async function createDeviceAgentEnrollmentToken(
+  payload: DeviceAgentCreateEnrollmentTokenPayload,
+): Promise<DeviceAgentEnrollmentTokenCreated> {
+  const note = payload.note?.trim()
+  const response = await request.post<ApiResponse<unknown>>(`${API_BASE}/enrollment-tokens`, {
+    storeCode: payload.storeCode,
+    validMinutes: payload.validMinutes,
+    ...(note ? { note } : {}),
+  })
+  const raw = asRecord(unwrapApiData(response))
+  return {
+    token: asString(raw.token),
+    storeCode: asString(raw.storeCode),
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+  }
+}
+
+/** 吊销只让这台平板的凭据失效，不解除平板上的设备所有者，也不卸载任何应用。 */
+export async function revokeDeviceAgentDevice(deviceId: string): Promise<DeviceAgentDevice> {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/revoke`,
+    {},
+  )
+  return normalizeDevice(unwrapApiData(response))
+}

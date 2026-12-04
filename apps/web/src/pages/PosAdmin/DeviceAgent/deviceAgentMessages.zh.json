@@ -1,0 +1,216 @@
+{
+  "deviceAgent": {
+    "title": "设备管家",
+    "subtitle": "{{total}} 台受管平板，{{attention}} 台需要关注",
+    "views": {
+      "devices": "受管平板",
+      "policy": "策略"
+    },
+    "createToken": "生成开通码",
+    "searchPlaceholder": "搜门店、型号或序列号",
+    "attentionOnly": "只看需要关注的",
+    "loadDevicesFailed": "受管平板列表加载失败，请稍后重试",
+    "loadPolicyFailed": "策略加载失败，请稍后重试",
+    "loadStoresFailed": "门店列表加载失败，门店名称暂时显示不出来",
+    "empty": "还没有平板登记。先生成一个开通码，在平板的管家里输入后登记。",
+    "emptyFiltered": "没有符合条件的平板",
+    "columns": {
+      "store": "门店",
+      "device": "平板",
+      "system": "系统",
+      "agent": "管家版本",
+      "policy": "已套用策略",
+      "cashier": "收银 App",
+      "rustdesk": "RustDesk",
+      "heartbeat": "最近上报",
+      "status": "状态",
+      "actions": "操作"
+    },
+    "status": {
+      "revoked": "已吊销",
+      "neverReported": "未上报",
+      "stale": "失联",
+      "notOwner": "不再受管",
+      "attention": "需处理",
+      "healthy": "正常"
+    },
+    "statusHint": {
+      "revoked": "这台平板的凭据已失效，取不到策略，也下不了安装包。",
+      "neverReported": "已登记，但还没有收到过上报。",
+      "stale": "超过 24 小时没有上报。平板可能关机、断网，或管家被停用。",
+      "notOwner": "管家上报它已不是这台平板的设备所有者，策略和静默安装都不再生效。",
+      "attention": "有应用装不上，或平板上报策略有问题。打开详情看原因。",
+      "healthy": "按时上报，应用都已到位或正在安装。"
+    },
+    "policyLag": "落后",
+    "policyLagHint": "总部当前是第 {{current}} 版，这台平板还在用第 {{applied}} 版。",
+    "policyVersion": "第 {{version}} 版",
+    "app": {
+      "unmanaged": "未纳管",
+      "notInstalled": "未安装",
+      "failed": "安装失败",
+      "pending": "待安装",
+      "failuresHint": "已连续失败 {{count}} 次"
+    },
+    "outcome": {
+      "SUCCESS": "安装成功",
+      "IN_FLIGHT": "正在安装",
+      "DOWNLOAD_FAILED": "下载失败",
+      "ARTIFACT_REJECTED": "安装包校验没通过",
+      "BLOCKED_BY_VERIFIER": "被系统应用验证拦下",
+      "TIMED_OUT": "安装一直没有结果",
+      "NEEDS_USER_ACTION": "系统要求人工确认",
+      "INSTALL_FAILED": "安装失败",
+      "UNINSTALL_FAILED": "卸载失败",
+      "unknown": "其他结果"
+    },
+    "age": {
+      "never": "从未",
+      "justNow": "刚刚",
+      "minutes": "{{count}} 分钟前",
+      "hours": "{{count}} 小时前",
+      "days": "{{count}} 天前"
+    },
+    "actions": {
+      "detail": "详情",
+      "revoke": "吊销"
+    },
+    "revoke": {
+      "title": "吊销这台平板？",
+      "content": "吊销后，{{store}} 的这台平板（{{device}}）凭据立即失效：取不到策略，也下不了安装包。",
+      "scopeNote": "吊销不会解除平板上的受管状态，也不会卸载任何应用。要重新纳管，需要生成新的开通码在平板上重新登记。",
+      "ok": "吊销",
+      "success": "已吊销",
+      "failed": "吊销失败，请稍后重试"
+    },
+    "detail": {
+      "title": "平板详情",
+      "reportedNote": "以下内容由平板上报，仅供排查参考。",
+      "deviceId": "设备编号",
+      "store": "门店",
+      "model": "型号",
+      "serial": "序列号",
+      "android": "安卓版本",
+      "securityPatch": "安全补丁",
+      "agentVersion": "管家版本",
+      "deviceOwner": "设备所有者",
+      "yes": "是",
+      "no": "否",
+      "unknown": "未知",
+      "appliedPolicy": "已套用策略",
+      "enrolledAt": "登记时间",
+      "lastHeartbeat": "最近上报",
+      "revokedAt": "吊销时间",
+      "revokedBy": "吊销人",
+      "apps": "受管应用",
+      "installed": "已装版本",
+      "target": "目标版本",
+      "installer": "安装来源",
+      "lastOutcome": "最近一次安装",
+      "outcomeDetail": "原因",
+      "failures": "连续失败",
+      "nextAttempt": "下次重试",
+      "problems": "平板上报的策略问题",
+      "noHeartbeat": "还没有收到过这台平板的上报。",
+      "noApps": "这次上报里没有受管应用的信息。"
+    },
+    "token": {
+      "title": "生成开通码",
+      "store": "门店",
+      "storeRequired": "请选择门店",
+      "storePlaceholder": "选择这台平板所在的门店",
+      "validity": "有效期",
+      "validityOptions": {
+        "60": "1 小时",
+        "1440": "24 小时",
+        "4320": "3 天",
+        "10080": "7 天"
+      },
+      "note": "备注",
+      "notePlaceholder": "例如：前台 2 号平板（选填）",
+      "create": "生成",
+      "failed": "开通码生成失败，请稍后重试",
+      "createdTitle": "开通码已生成",
+      "expiresAt": "失效时间",
+      "howTo": "在平板的「HB 设备管家」里输入开通码和门店号 {{storeCode}}，点「登记」。",
+      "oneTimeWarning": "开通码只显示这一次，关闭后无法再查看。它只能用一次；如果平板登记时出错，请重新生成一个。",
+      "copy": "复制开通码",
+      "copied": "开通码已复制",
+      "copyFailed": "复制失败，请手动抄写"
+    },
+    "errors": {
+      "DEVICE_AGENT_INVALID_REQUEST": "提交的内容不完整或格式不对，请检查后重试",
+      "DEVICE_AGENT_STORE_NOT_FOUND": "找不到这个门店，请刷新页面后重新选择",
+      "DEVICE_AGENT_DEVICE_NOT_FOUND": "找不到这台平板，列表可能已变化，请刷新",
+      "DEVICE_AGENT_POLICY_SAVE_FAILED": "策略保存失败，请稍后重试"
+    },
+    "policy": {
+      "neverSavedTitle": "还没有保存过策略",
+      "neverSavedContent": "保存第一版之前，平板取不到策略，管家什么都不会做。",
+      "versionLine": "当前是第 {{version}} 版",
+      "updatedLine": "{{by}} 于 {{at}} 保存",
+      "problemsTitle": "按当前策略现在无法下发，平板会继续沿用上一份",
+      "readOnly": "你只有查看权限，不能修改策略。",
+      "cashier": {
+        "title": "收银 App",
+        "enabled": "由管家安装和升级收银 App",
+        "targetVersionCode": "全部门店的目标版本号",
+        "targetVersionCodeHint": "填版本发布中心里收银正式包的版本号（versionCode）。不会自动跟随最新包。",
+        "pilotVersionCode": "试点版本号",
+        "pilotVersionCodeHint": "只对下面的试点门店生效，用来先在少数门店验证新包。",
+        "pilotStoreCodes": "试点门店",
+        "pilotStoreCodesPlaceholder": "选择先用试点版本的门店",
+        "blockUninstall": "禁止卸载",
+        "runtimePermissions": "自动授予的权限",
+        "runtimePermissionsHint": "以 android.permission. 开头的权限名，最多 30 条。",
+        "runtimePermissionsPlaceholder": "例如 android.permission.CAMERA"
+      },
+      "rustdesk": {
+        "title": "公司版 RustDesk（远程协助）",
+        "enabled": "由管家安装和升级",
+        "blockUninstall": "禁止卸载",
+        "reinstallIfForeignInstaller": "不是管家装的就卸载重装",
+        "reinstallHint": "重装会丢掉平板上 RustDesk 的本机配置，确认需要再打开。"
+      },
+      "systemUpdate": {
+        "title": "系统更新",
+        "type": "处理方式",
+        "types": {
+          "none": "不干预",
+          "automatic": "有更新就自动安装",
+          "postpone": "推迟（最多 30 天）",
+          "windowed": "只在指定时间段安装"
+        },
+        "start": "开始时间",
+        "end": "结束时间",
+        "windowHint": "每天的这个时间段内才允许安装系统更新，可以跨午夜（例如 22:00 到 05:00）。"
+      },
+      "restrictions": {
+        "title": "使用限制",
+        "options": {
+          "no_factory_reset": "禁止在设置里恢复出厂",
+          "no_safe_boot": "禁止进入安全模式",
+          "no_add_user": "禁止添加用户"
+        }
+      },
+      "save": "保存策略",
+      "discard": "放弃修改",
+      "confirmTitle": "保存并下发这份策略？",
+      "confirmContent": "保存后，所有受管平板会在下次同步时（约 15 分钟内）按新策略执行，包括安装或升级应用。",
+      "saved": "已保存为第 {{version}} 版",
+      "unchanged": "内容没有变化，仍是第 {{version}} 版",
+      "saveFailed": "策略保存失败，请稍后重试",
+      "invalid": "策略没有通过服务器校验：{{reason}}",
+      "conflict": "别人刚保存了新的策略。已载入最新内容，请核对后重新修改。",
+      "conflictRefreshFailed": "别人刚保存了新的策略，但最新内容没能载入，请刷新页面后再改。",
+      "issues": {
+        "cashierVersionRequired": "启用后至少要填一个版本号",
+        "pilotPairRequired": "试点版本号和试点门店要么都填，要么都不填",
+        "permissionInvalid": "权限名要以 android.permission. 开头，后面只能是大写字母、数字和下划线",
+        "permissionTooMany": "最多 30 条权限",
+        "windowRequired": "请选择时间",
+        "windowSame": "开始和结束时间不能相同"
+      }
+    }
+  }
+}

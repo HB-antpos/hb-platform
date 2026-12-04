@@ -127,7 +127,7 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
   },
   {
     defaultPath: '/system/device-registration',
-    targetPrefixes: ['/system/device-registration', '/system/devices'],
+    targetPrefixes: ['/system/device-registration', '/system/device-agent', '/system/devices'],
     canAccess: (access) => access.canViewDeviceRegistration,
   },
   {

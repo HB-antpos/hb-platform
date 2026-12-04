@@ -1,0 +1,362 @@
+import type {
+  DeviceAgentDevice,
+  DeviceAgentHeartbeatApp,
+  DeviceAgentPolicyDocument,
+} from '../../../types/deviceAgent'
+import { RequestError } from '../../../utils/request'
+import {
+  DEVICE_AGENT_CASHIER_PACKAGE,
+  DEVICE_AGENT_STALE_AFTER_MS,
+  buildDeviceAgentPolicyDocument,
+  countDeviceAgentAttention,
+  findDeviceAgentApp,
+  getDeviceAgentAge,
+  getDeviceAgentAppState,
+  getDeviceAgentConflictFeedback,
+  getDeviceAgentDeviceStatus,
+  getDeviceAgentErrorCode,
+  getDeviceAgentPolicyInvalidReason,
+  isDeviceAgentPolicyConflict,
+  isSameDeviceAgentPolicyDocument,
+  resolveDeviceAgentErrorMessage,
+  validateDeviceAgentPolicyDocument,
+} from './logic'
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message)
+  }
+}
+
+function assertEqual<T>(actual: T, expected: T, message: string) {
+  if (actual !== expected) {
+    throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`)
+  }
+}
+
+const NOW = Date.parse('2026-12-05T02:00:00Z')
+
+function app(overrides: Partial<DeviceAgentHeartbeatApp> = {}): DeviceAgentHeartbeatApp {
+  return {
+    packageName: DEVICE_AGENT_CASHIER_PACKAGE,
+    installedVersionCode: 21,
+    installerPackage: 'com.hbweb.deviceagent',
+    targetVersionCode: 21,
+    lastOutcome: 'SUCCESS',
+    lastDetail: null,
+    failures: 0,
+    nextAttemptAtMs: 0,
+    ...overrides,
+  }
+}
+
+function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
+  return {
+    deviceId: 'dev-1',
+    storeCode: '1042',
+    serialNumber: 'R52X1',
+    manufacturer: 'samsung',
+    model: 'SM-X810',
+    androidRelease: '16',
+    sdkInt: 36,
+    securityPatch: '2026-11-01',
+    agentVersionCode: 1,
+    agentVersionName: '0.1.0',
+    isDeviceOwner: true,
+    appliedPolicyVersion: 3,
+    enrolledAtUtc: '2026-12-01T00:00:00Z',
+    lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
+    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000 },
+    revokedAtUtc: null,
+    revokedBy: null,
+    ...overrides,
+  }
+}
+
+function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): DeviceAgentPolicyDocument {
+  return {
+    cashier: {
+      enabled: true,
+      targetVersionCode: 21,
+      pilotVersionCode: null,
+      pilotStoreCodes: [],
+      blockUninstall: true,
+      runtimePermissions: ['android.permission.CAMERA'],
+    },
+    rustdesk: { enabled: true, blockUninstall: true, reinstallIfForeignInstaller: false },
+    systemUpdate: { type: 'none', startMinutes: null, endMinutes: null },
+    restrictions: ['no_factory_reset'],
+    ...overrides,
+  }
+}
+
+// ---------- 应用状态 ----------
+assertEqual(getDeviceAgentAppState(null), 'unmanaged', '心跳里没有这个应用时算未纳管')
+assertEqual(getDeviceAgentAppState(app({ targetVersionCode: null })), 'unmanaged', '没有目标版本算未纳管')
+assertEqual(getDeviceAgentAppState(app()), 'upToDate', '已装版本等于目标版本算已到位')
+assertEqual(getDeviceAgentAppState(app({ installedVersionCode: 22 })), 'upToDate', '已装版本高于目标版本也算已到位')
+// 关键：已经装到目标版本后，历史上的失败记录不能再把它标成失败。
+assertEqual(
+  getDeviceAgentAppState(app({ lastOutcome: 'DOWNLOAD_FAILED', failures: 2 })),
+  'upToDate',
+  '已到位时不看历史失败',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: 20, lastOutcome: 'BLOCKED_BY_VERIFIER', failures: 1 })),
+  'failed',
+  '没到位且最近一次失败算安装失败',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: null, lastOutcome: null })),
+  'pending',
+  '没装过也没试过算待安装',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: 20, lastOutcome: 'IN_FLIGHT' })),
+  'pending',
+  '正在安装算待安装',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: 20, lastOutcome: 'SUCCESS' })),
+  'pending',
+  '上一版装成功后策略又升了目标版本，算待安装而不是失败',
+)
+assertEqual(findDeviceAgentApp(device(), DEVICE_AGENT_CASHIER_PACKAGE)?.installedVersionCode, 21, '按包名找到应用')
+assertEqual(findDeviceAgentApp(device({ lastHeartbeat: null }), DEVICE_AGENT_CASHIER_PACKAGE), null, '没有心跳时找不到应用')
+
+// ---------- 平板状态（优先级） ----------
+assertEqual(getDeviceAgentDeviceStatus(device(), NOW), 'healthy', '按时上报且应用到位为正常')
+assertEqual(
+  getDeviceAgentDeviceStatus(device({ revokedAtUtc: '2026-12-04T00:00:00Z', isDeviceOwner: false }), NOW),
+  'revoked',
+  '已吊销优先于其他状态',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(device({ lastHeartbeatAtUtc: null, lastHeartbeat: null }), NOW),
+  'neverReported',
+  '没有心跳时间算未上报',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(device({ lastHeartbeatAtUtc: 'not-a-date' }), NOW),
+  'neverReported',
+  '心跳时间解析不了按未上报处理',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(
+    device({ lastHeartbeatAtUtc: new Date(NOW - DEVICE_AGENT_STALE_AFTER_MS - 1000).toISOString(), isDeviceOwner: false }),
+    NOW,
+  ),
+  'stale',
+  '超过一天没上报算失联，且优先于「不再是设备所有者」（那份信息已经过期）',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(
+    device({ lastHeartbeatAtUtc: new Date(NOW - DEVICE_AGENT_STALE_AFTER_MS + 60_000).toISOString() }),
+    NOW,
+  ),
+  'healthy',
+  '一天以内（门店闭店过夜）不算失联',
+)
+assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: false }), NOW), 'notOwner', '上报不再是设备所有者')
+assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: null }), NOW), 'healthy', '没上报设备所有者状态不算丢失')
+assertEqual(
+  getDeviceAgentDeviceStatus(
+    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null } }),
+    NOW,
+  ),
+  'attention',
+  '有应用装不上算需处理',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null } }), NOW),
+  'attention',
+  '平板上报策略问题算需处理',
+)
+assertEqual(
+  countDeviceAgentAttention([
+    device(),
+    device({ deviceId: 'a', isDeviceOwner: false }),
+    device({ deviceId: 'b', lastHeartbeatAtUtc: '2026-12-01T00:00:00Z' }),
+    device({ deviceId: 'c', revokedAtUtc: '2026-12-04T00:00:00Z' }),
+    device({ deviceId: 'd', lastHeartbeatAtUtc: null }),
+  ], NOW),
+  2,
+  '需关注数只算失联 / 丢了设备所有者 / 装不上，不算已吊销和未上报',
+)
+
+// ---------- 时间 ----------
+assertEqual(getDeviceAgentAge(null, NOW), null, '没有时间返回 null')
+assertEqual(getDeviceAgentAge('2026-12-05T01:59:40Z', NOW)?.unit, 'justNow', '一分钟内算刚刚')
+const minutesAge = getDeviceAgentAge('2026-12-05T01:15:00Z', NOW)
+assert(minutesAge?.unit === 'minutes' && minutesAge.count === 45, '45 分钟前')
+const hoursAge = getDeviceAgentAge('2026-12-04T21:00:00Z', NOW)
+assert(hoursAge?.unit === 'hours' && hoursAge.count === 5, '5 小时前')
+const daysAge = getDeviceAgentAge('2026-12-02T01:00:00Z', NOW)
+assert(daysAge?.unit === 'days' && daysAge.count === 3, '3 天前')
+assertEqual(getDeviceAgentAge('2026-12-06T00:00:00Z', NOW)?.unit, 'justNow', '平板时钟超前时不出现负数')
+
+// ---------- 表单值 → 策略正文 ----------
+const built = buildDeviceAgentPolicyDocument({
+  cashier: {
+    enabled: true,
+    targetVersionCode: 21,
+    pilotVersionCode: undefined as unknown as null,
+    pilotStoreCodes: [' 1042 ', '1042', ''],
+    blockUninstall: undefined as unknown as boolean,
+    runtimePermissions: ['android.permission.CAMERA ', 'android.permission.CAMERA'],
+  },
+  rustdesk: { enabled: false, blockUninstall: true, reinstallIfForeignInstaller: false },
+  systemUpdate: { type: 'automatic', startMinutes: 60, endMinutes: 120 },
+  restrictions: ['no_add_user', 'no_factory_reset', 'made_up' as never],
+})
+assertEqual(built.cashier.pilotVersionCode, null, '没填的版本号统一成 null')
+assertEqual(built.cashier.pilotStoreCodes.join(','), '1042', '门店号去空白、去重、去空项')
+assertEqual(built.cashier.runtimePermissions.join(','), 'android.permission.CAMERA', '权限名去空白、去重')
+assertEqual(built.cashier.blockUninstall, false, '没碰过的开关按关闭提交')
+assertEqual(built.systemUpdate.startMinutes, null, '非时间窗模式不带开始时间')
+assertEqual(built.systemUpdate.endMinutes, null, '非时间窗模式不带结束时间')
+assertEqual(built.restrictions.join(','), 'no_factory_reset,no_add_user', '限制项只保留认识的，顺序固定')
+assertEqual(
+  buildDeviceAgentPolicyDocument(policyDocument({ systemUpdate: { type: 'bogus' as never, startMinutes: 1, endMinutes: 2 } })).systemUpdate.type,
+  'none',
+  '认不出的系统更新类型按不干预',
+)
+assertEqual(
+  buildDeviceAgentPolicyDocument(policyDocument({
+    cashier: { ...policyDocument().cashier, targetVersionCode: 0, pilotVersionCode: 1.5 },
+  })).cashier.targetVersionCode,
+  null,
+  '版本号必须是正整数',
+)
+const windowedBuilt = buildDeviceAgentPolicyDocument(policyDocument({
+  systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 },
+}))
+assert(windowedBuilt.systemUpdate.startMinutes === 1320 && windowedBuilt.systemUpdate.endMinutes === 300, '时间窗模式保留起止时间')
+assert(isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument()), '同样内容视为没改')
+assert(
+  isSameDeviceAgentPolicyDocument(
+    policyDocument(),
+    // 表单里残留的时间窗值在「不干预」模式下不算改动
+    policyDocument({ systemUpdate: { type: 'none', startMinutes: 60, endMinutes: 120 } }),
+  ),
+  '非时间窗模式下残留的起止时间不算改动',
+)
+assert(
+  !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({ restrictions: [] })),
+  '限制项变了算改动',
+)
+
+// ---------- 本地校验 ----------
+function issueCodes(document: DeviceAgentPolicyDocument) {
+  return validateDeviceAgentPolicyDocument(document).map((issue) => `${issue.code}@${issue.field.join('.')}`).join('|')
+}
+assertEqual(issueCodes(policyDocument()), '', '合法策略没有问题')
+assertEqual(
+  issueCodes(policyDocument({ cashier: { ...policyDocument().cashier, targetVersionCode: null } })),
+  'cashierVersionRequired@cashier.targetVersionCode',
+  '启用收银却没填任何版本',
+)
+assertEqual(
+  issueCodes(policyDocument({ cashier: { ...policyDocument().cashier, enabled: false, targetVersionCode: null } })),
+  '',
+  '没启用收银时可以不填版本',
+)
+assertEqual(
+  issueCodes(policyDocument({ cashier: { ...policyDocument().cashier, pilotVersionCode: 22 } })),
+  'pilotPairRequired@cashier.pilotStoreCodes',
+  '填了试点版本没选试点门店，提示挂在门店上',
+)
+assertEqual(
+  issueCodes(policyDocument({ cashier: { ...policyDocument().cashier, pilotStoreCodes: ['1042'] } })),
+  'pilotPairRequired@cashier.pilotVersionCode',
+  '选了试点门店没填试点版本，提示挂在版本号上',
+)
+assertEqual(
+  issueCodes(policyDocument({
+    cashier: { ...policyDocument().cashier, targetVersionCode: null, pilotVersionCode: 22, pilotStoreCodes: ['1042'] },
+  })),
+  '',
+  '只有试点版本（先在试点门店装）是允许的',
+)
+assertEqual(
+  issueCodes(policyDocument({ cashier: { ...policyDocument().cashier, runtimePermissions: ['CAMERA'] } })),
+  'permissionInvalid@cashier.runtimePermissions',
+  '权限名格式不对',
+)
+assertEqual(
+  issueCodes(policyDocument({
+    cashier: {
+      ...policyDocument().cashier,
+      runtimePermissions: Array.from({ length: 31 }, (_, index) => `android.permission.P${index}`),
+    },
+  })),
+  'permissionTooMany@cashier.runtimePermissions',
+  '权限超过 30 条',
+)
+assertEqual(
+  issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: null, endMinutes: 300 } })),
+  'windowRequired@systemUpdate.startMinutes',
+  '时间窗缺开始时间',
+)
+assertEqual(
+  issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: 300, endMinutes: null } })),
+  'windowRequired@systemUpdate.endMinutes',
+  '时间窗缺结束时间',
+)
+assertEqual(
+  issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: 300, endMinutes: 300 } })),
+  'windowSame@systemUpdate.endMinutes',
+  '起止相同',
+)
+assertEqual(
+  issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 } })),
+  '',
+  '跨午夜的时间窗是允许的',
+)
+
+// ---------- 错误处理 ----------
+const conflict = new RequestError('conflict', 409, { success: false, errorCode: 'DEVICE_AGENT_POLICY_VERSION_CONFLICT' })
+const versionRequired = new RequestError('required', 409, { success: false, errorCode: 'DEVICE_AGENT_POLICY_VERSION_REQUIRED' })
+const conflictByCodeOnly = new RequestError('conflict', 200, { success: false, errorCode: 'DEVICE_AGENT_POLICY_VERSION_CONFLICT' })
+const invalid = new RequestError('invalid', 400, {
+  success: false,
+  errorCode: 'DEVICE_AGENT_POLICY_INVALID',
+  message: '  版本中心里没有 versionCode 99 的收银正式包  ',
+})
+const storeMissing = new RequestError('missing', 404, { success: false, errorCode: 'DEVICE_AGENT_STORE_NOT_FOUND', message: '后端文案' })
+assert(isDeviceAgentPolicyConflict(conflict), '409 是版本冲突')
+assert(isDeviceAgentPolicyConflict(versionRequired), '没带版本号也按冲突处理（只能重读）')
+assert(isDeviceAgentPolicyConflict(conflictByCodeOnly), '只凭错误码也能认出冲突')
+assert(!isDeviceAgentPolicyConflict(invalid), '校验失败不是冲突')
+assert(!isDeviceAgentPolicyConflict(new Error('network')), '普通异常不是冲突')
+assertEqual(getDeviceAgentErrorCode(storeMissing), 'DEVICE_AGENT_STORE_NOT_FOUND', '取出错误码')
+assertEqual(getDeviceAgentErrorCode(new Error('x')), undefined, '普通异常没有错误码')
+assertEqual(
+  getDeviceAgentPolicyInvalidReason(invalid),
+  '版本中心里没有 versionCode 99 的收银正式包',
+  '策略校验失败时带出服务端给的具体原因',
+)
+assertEqual(getDeviceAgentPolicyInvalidReason(storeMissing), undefined, '其他错误不带出服务端文案')
+assertEqual(
+  getDeviceAgentPolicyInvalidReason(new RequestError('invalid', 400, {
+    errorCode: 'DEVICE_AGENT_POLICY_INVALID',
+    message: 'x'.repeat(1000),
+  }))?.length,
+  300,
+  '服务端原因限长',
+)
+assertEqual(
+  resolveDeviceAgentErrorMessage(storeMissing, '通用提示', { DEVICE_AGENT_STORE_NOT_FOUND: '找不到门店' }),
+  '找不到门店',
+  '有本地化文案的错误码用本地化文案',
+)
+assertEqual(
+  resolveDeviceAgentErrorMessage(storeMissing, '通用提示', {}),
+  '通用提示',
+  '没有本地化文案时回退通用提示，不透传后端文案',
+)
+assertEqual(resolveDeviceAgentErrorMessage(new Error('boom'), '通用提示'), '通用提示', '普通异常回退通用提示')
+assertEqual(getDeviceAgentConflictFeedback(true, '已载入', '没载入').type, 'warning', '冲突后读到了最新内容给警告')
+assertEqual(getDeviceAgentConflictFeedback(false, '已载入', '没载入').message, '没载入', '冲突后没读到不能误报已载入')
+
+console.log('deviceAgent logic.test: ok')

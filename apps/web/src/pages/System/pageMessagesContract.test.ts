@@ -116,6 +116,24 @@ const pages = [
     registerSource: 'src/pages/PosAdmin/DeviceRegistration/index.tsx',
   },
   {
+    // 设备管家（门店安卓平板）：文案全部在页面级消息文件
+    name: '设备管家',
+    keyPattern: /['"`](deviceAgent\.[A-Za-z0-9_.]+)['"`]/g,
+    sources: [
+      'src/pages/PosAdmin/DeviceAgent/index.tsx',
+      'src/pages/PosAdmin/DeviceAgent/cells.tsx',
+      'src/pages/PosAdmin/DeviceAgent/DeviceDetailDrawer.tsx',
+      'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
+    ],
+    messages: {
+      zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',
+      en: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.en.json',
+    },
+    registerImport: "from './deviceAgentMessages.zh.json'",
+    registerSource: 'src/pages/PosAdmin/DeviceAgent/index.tsx',
+  },
+  {
     // 排班考勤页既有文案在全局；用餐未休息加工时（meal.*）、工资参数（payrollSettings.*）、已删除排班（deletedSchedules.*）、周排班单元格就地编辑（cellEditor.*）新增键在页面级消息文件。
     name: '排班考勤',
     keyPattern: /['"`](posAdmin\.scheduleAttendance\.(?:meal|payrollSettings|deletedSchedules|cellEditor)\.[A-Za-z0-9_.]+)['"`]/g,

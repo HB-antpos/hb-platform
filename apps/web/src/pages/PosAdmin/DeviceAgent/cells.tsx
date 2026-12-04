@@ -1,0 +1,126 @@
+import { Space, Tag, Tooltip, Typography } from 'antd'
+import type { TFunction } from 'i18next'
+import type { DeviceAgentDevice, DeviceAgentHeartbeatApp } from '../../../types/deviceAgent'
+import {
+  getDeviceAgentAge,
+  getDeviceAgentAppState,
+  type DeviceAgentDeviceStatus,
+} from './logic'
+
+export const EMPTY_VALUE = '--'
+
+const STATUS_COLORS: Record<DeviceAgentDeviceStatus, string> = {
+  revoked: 'default',
+  neverReported: 'default',
+  stale: 'orange',
+  notOwner: 'red',
+  attention: 'gold',
+  healthy: 'green',
+}
+
+// 管家的安装结果枚举；平板上报了别的值（新版管家加了枚举、或内容异常）时统一显示「其他结果」，不把原文当文案键用。
+const KNOWN_OUTCOMES = new Set([
+  'SUCCESS',
+  'IN_FLIGHT',
+  'DOWNLOAD_FAILED',
+  'ARTIFACT_REJECTED',
+  'BLOCKED_BY_VERIFIER',
+  'TIMED_OUT',
+  'NEEDS_USER_ACTION',
+  'INSTALL_FAILED',
+  'UNINSTALL_FAILED',
+])
+
+export function formatDeviceAgentDateTime(value?: string | number | null) {
+  if (value === null || value === undefined || value === '' || value === 0) {
+    return EMPTY_VALUE
+  }
+  const timestamp = typeof value === 'number' ? value : Date.parse(value)
+  return Number.isNaN(timestamp) ? EMPTY_VALUE : new Date(timestamp).toLocaleString()
+}
+
+export function formatDeviceAgentOutcome(outcome: string | null, t: TFunction) {
+  if (!outcome) {
+    return EMPTY_VALUE
+  }
+  return t(`deviceAgent.outcome.${KNOWN_OUTCOMES.has(outcome) ? outcome : 'unknown'}`)
+}
+
+export function formatDeviceAgentModel(device: DeviceAgentDevice) {
+  return [device.manufacturer, device.model].filter(Boolean).join(' ') || EMPTY_VALUE
+}
+
+/** 主行 + 灰色小字副行，表格里「名称 / 编号」这类两层信息共用。 */
+export function TwoLine({ primary, secondary }: { primary: string; secondary?: string | null }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <Typography.Text ellipsis={{ tooltip: primary }} style={{ display: 'block' }}>{primary}</Typography.Text>
+      {secondary ? (
+        <Typography.Text type="secondary" ellipsis={{ tooltip: secondary }} style={{ display: 'block', fontSize: 12 }}>
+          {secondary}
+        </Typography.Text>
+      ) : null}
+    </div>
+  )
+}
+
+export function DeviceAgentStatusTag({ status, t }: { status: DeviceAgentDeviceStatus; t: TFunction }) {
+  return (
+    <Tooltip title={t(`deviceAgent.statusHint.${status}`)}>
+      <Tag color={STATUS_COLORS[status]} style={{ marginInlineEnd: 0 }}>{t(`deviceAgent.status.${status}`)}</Tag>
+    </Tooltip>
+  )
+}
+
+export function DeviceAgentAge({ value, t }: { value?: string | null; t: TFunction }) {
+  const age = getDeviceAgentAge(value)
+  if (!age) {
+    return <Typography.Text type="secondary">{t('deviceAgent.age.never')}</Typography.Text>
+  }
+  return (
+    <Tooltip title={formatDeviceAgentDateTime(value)}>
+      <span>{age.unit === 'justNow' ? t('deviceAgent.age.justNow') : t(`deviceAgent.age.${age.unit}`, { count: age.count })}</span>
+    </Tooltip>
+  )
+}
+
+/**
+ * 列表里一个受管应用的单元格：已到位只显示版本号；没到位显示「已装 → 目标」并标出是在等还是失败了。
+ * 失败原因（平板上报的原文）只放在提示里当纯文本展示。
+ */
+export function DeviceAgentAppCell({ app, t }: { app: DeviceAgentHeartbeatApp | null; t: TFunction }) {
+  if (!app) {
+    return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+  }
+  const state = getDeviceAgentAppState(app)
+  const installed = app.installedVersionCode === null ? t('deviceAgent.app.notInstalled') : String(app.installedVersionCode)
+  if (state === 'unmanaged') {
+    return (
+      <Space size={6} wrap>
+        <span>{installed}</span>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('deviceAgent.app.unmanaged')}</Typography.Text>
+      </Space>
+    )
+  }
+  if (state === 'upToDate') {
+    return <span>{installed}</span>
+  }
+  const failed = state === 'failed'
+  const hint = failed
+    ? [
+        formatDeviceAgentOutcome(app.lastOutcome, t),
+        app.lastDetail,
+        app.failures > 1 ? t('deviceAgent.app.failuresHint', { count: app.failures }) : null,
+      ].filter(Boolean).join(' · ')
+    : formatDeviceAgentOutcome(app.lastOutcome, t)
+  return (
+    <Space size={6} wrap>
+      <span>{`${installed} → ${app.targetVersionCode}`}</span>
+      <Tooltip title={hint === EMPTY_VALUE ? undefined : hint}>
+        <Tag color={failed ? 'red' : 'blue'} style={{ marginInlineEnd: 0 }}>
+          {t(failed ? 'deviceAgent.app.failed' : 'deviceAgent.app.pending')}
+        </Tag>
+      </Tooltip>
+    </Space>
+  )
+}
