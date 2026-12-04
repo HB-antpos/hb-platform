@@ -76,6 +76,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/ops/rustdesk -p "test_*.py"
       - name: 验证日结记录回填脚本
         run: python3 -B -m unittest discover -s scripts/ops/daily-close-audit-backfill -p test_backfill.py
+      - name: 验证人脸模型准备脚本（固定版本、大小与哈希核对）
+        run: python3 -B -m unittest discover -s scripts/ops/face-models -p "test_*.py"
       - name: 生成按路径执行矩阵
         id: plan
         shell: bash

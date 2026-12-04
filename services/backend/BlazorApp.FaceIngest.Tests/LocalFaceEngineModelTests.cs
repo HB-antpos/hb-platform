@@ -104,6 +104,8 @@ public sealed class LocalFaceEngineModelTests(ITestOutputHelper output)
             using (var host = new LocalFaceEngineHost(settings, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance))
             {
                 Assert.Equal("ready", host.Status);
+                // 本机对照用的就是评测过的那两份模型（scripts/ops/face-models/prepare_face_models.py 准备出来的）。
+                Assert.True(host.ModelsMatchEvaluation, "模型目录里不是评测过的版本：按 scripts/ops/face-models/README 重新准备");
                 var engine = host.EngineSet!;
                 await engine.Registry.CreateGroupAsync(group, deadline, CancellationToken.None);
                 await engine.Registry.CreatePersonAsync(group, "vp-sample", image, CancellationToken.None);

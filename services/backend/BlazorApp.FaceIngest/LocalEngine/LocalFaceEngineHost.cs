@@ -16,6 +16,14 @@ internal sealed class LocalFaceEngineHost : IDisposable
 
     public const string EmbeddingModelFile = "auraface.onnx";
 
+    /// <summary>
+    /// 阶段 0 评测与对照测试用的那两份模型的 SHA-256（scripts/ops/face-models/prepare_face_models.py 准备出来的就是它们）。
+    /// 本地引擎的阈值（名单 45、去重 48）是在这两份模型上标定的；换了模型阈值就不一定适用，所以启动时核对并在不一致时告警。
+    /// </summary>
+    public const string EvaluatedDetectorSha256 = "5a7616f989621786270204329626ca6faa9bf22c139fb23d21de25441c07ae11";
+
+    public const string EvaluatedEmbeddingSha256 = "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60";
+
     private readonly LocalFaceEngine? _engine;
 
     public LocalFaceEngineHost(FaceMatchSettings settings, TimeProvider timeProvider, ILoggerFactory loggerFactory)
@@ -41,11 +49,30 @@ internal sealed class LocalFaceEngineHost : IDisposable
                 return;
             }
 
+            var detectorSha256 = Sha256Hex(detectorPath);
+            var embeddingSha256 = Sha256Hex(embeddingPath);
+            ModelsMatchEvaluation = detectorSha256 == EvaluatedDetectorSha256 && embeddingSha256 == EvaluatedEmbeddingSha256;
+            if (ModelsMatchEvaluation)
+            {
+                logger.LogInformation(
+                    "Local face engine models are the evaluated versions detector={Detector} embedding={Embedding}",
+                    detectorSha256[..12],
+                    embeddingSha256[..12]);
+            }
+            else
+            {
+                // 不拒绝加载（换模型可能是有意的升级），但必须醒目：阈值是在评测过的模型上标定的。
+                logger.LogWarning(
+                    "Local face engine models DIFFER from the evaluated versions; the calibrated thresholds may not apply. Re-run the evaluation before relying on it detector={Detector} embedding={Embedding}",
+                    detectorSha256[..12],
+                    embeddingSha256[..12]);
+            }
+
             _engine = new LocalFaceEngine(new LocalFaceEngineOptions(detectorPath, embeddingPath, settings.LocalThreads));
             Library = new LocalFaceLibrary(
                 settings.LocalLibraryDirectory,
                 _engine.EmbeddingDimension,
-                Fingerprint(embeddingPath),
+                Convert.FromHexString(embeddingSha256)[..LocalFaceLibrary.FingerprintLength],
                 timeProvider,
                 loggerFactory.CreateLogger<LocalFaceLibrary>());
             Library.Load();
@@ -79,6 +106,9 @@ internal sealed class LocalFaceEngineHost : IDisposable
     /// <summary>可用时的一组实现；不可用为 null。</summary>
     public LocalFaceEngineSet? EngineSet { get; }
 
+    /// <summary>加载的两份模型是否就是评测过的版本（见 <see cref="EvaluatedEmbeddingSha256"/>）。没加载时为 false。</summary>
+    public bool ModelsMatchEvaluation { get; }
+
     /// <summary>特征库；不可用为 null。</summary>
     public LocalFaceLibrary? Library { get; }
 
@@ -89,13 +119,13 @@ internal sealed class LocalFaceEngineHost : IDisposable
     public string Status { get; }
 
     /// <summary>
-    /// 模型指纹 = 特征模型文件内容的 SHA-256 前 16 字节，记在每个特征库文件头里。
-    /// 关键逻辑：换了模型文件，旧特征就不能再和新模型算出来的比（哪怕维度一样），靠指纹让旧库自动作废。
+    /// 文件内容的 SHA-256（小写十六进制）。特征模型的前 16 字节同时用作特征库的模型指纹，记在每个特征库文件头里：
+    /// 换了模型文件，旧特征就不能再和新模型算出来的比（哪怕维度一样），靠指纹让旧库自动作废。
     /// </summary>
-    internal static byte[] Fingerprint(string modelPath)
+    private static string Sha256Hex(string path)
     {
-        using var stream = File.OpenRead(modelPath);
-        return SHA256.HashData(stream)[..LocalFaceLibrary.FingerprintLength];
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     public void Dispose() => _engine?.Dispose();
