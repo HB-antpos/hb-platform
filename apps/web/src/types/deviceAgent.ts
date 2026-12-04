@@ -1,0 +1,97 @@
+// 设备管家（门店安卓平板的设备所有者 App）管理端类型，对应主后台 /api/device-agent/admin/*。
+
+export type DeviceAgentSystemUpdateType = 'none' | 'automatic' | 'postpone' | 'windowed'
+
+export type DeviceAgentRestriction = 'no_factory_reset' | 'no_safe_boot' | 'no_add_user'
+
+/** 心跳里每个受管应用的现状。全部来自平板上报，属不可信内容，只能当文本展示。 */
+export interface DeviceAgentHeartbeatApp {
+  packageName: string
+  installedVersionCode: number | null
+  installerPackage: string | null
+  targetVersionCode: number | null
+  /** 管家的安装结果枚举名（SUCCESS / IN_FLIGHT / DOWNLOAD_FAILED …）；没尝试过为 null。 */
+  lastOutcome: string | null
+  lastDetail: string | null
+  failures: number
+  nextAttemptAtMs: number
+}
+
+export interface DeviceAgentHeartbeat {
+  apps: DeviceAgentHeartbeatApp[]
+  policyProblems: string[]
+  sentAtMs: number | null
+}
+
+export interface DeviceAgentDevice {
+  deviceId: string
+  storeCode: string
+  serialNumber: string | null
+  manufacturer: string | null
+  model: string | null
+  androidRelease: string | null
+  sdkInt: number | null
+  securityPatch: string | null
+  agentVersionCode: number | null
+  agentVersionName: string | null
+  isDeviceOwner: boolean | null
+  appliedPolicyVersion: number | null
+  enrolledAtUtc: string | null
+  lastHeartbeatAtUtc: string | null
+  lastHeartbeat: DeviceAgentHeartbeat | null
+  revokedAtUtc: string | null
+  revokedBy: string | null
+}
+
+export interface DeviceAgentCashierPolicy {
+  enabled: boolean
+  targetVersionCode: number | null
+  pilotVersionCode: number | null
+  pilotStoreCodes: string[]
+  blockUninstall: boolean
+  runtimePermissions: string[]
+}
+
+export interface DeviceAgentRustdeskPolicy {
+  enabled: boolean
+  blockUninstall: boolean
+  reinstallIfForeignInstaller: boolean
+}
+
+export interface DeviceAgentSystemUpdatePolicy {
+  type: DeviceAgentSystemUpdateType
+  /** 从零点算起的分钟数（0–1439），只在 windowed 时有值；允许跨午夜。 */
+  startMinutes: number | null
+  endMinutes: number | null
+}
+
+/** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */
+export interface DeviceAgentPolicyDocument {
+  cashier: DeviceAgentCashierPolicy
+  rustdesk: DeviceAgentRustdeskPolicy
+  systemUpdate: DeviceAgentSystemUpdatePolicy
+  restrictions: DeviceAgentRestriction[]
+}
+
+export interface DeviceAgentPolicy {
+  /** 0 = 还没保存过策略，此时平板取不到策略、什么都不做。 */
+  policyVersion: number
+  document: DeviceAgentPolicyDocument
+  updatedAtUtc: string | null
+  updatedBy: string | null
+  /** 按当前策略现在下发会遇到的问题；非空时平板取策略失败并沿用上一份。 */
+  problems: string[]
+}
+
+export interface DeviceAgentCreateEnrollmentTokenPayload {
+  storeCode: string
+  validMinutes: number
+  note?: string
+}
+
+/** 开通码明文只在生成时返回这一次。 */
+export interface DeviceAgentEnrollmentTokenCreated {
+  token: string
+  storeCode: string
+  expiresAtUtc: string | null
+}

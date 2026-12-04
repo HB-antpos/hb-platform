@@ -1,0 +1,216 @@
+{
+  "deviceAgent": {
+    "title": "Device Agent",
+    "subtitle": "{{total}} managed tablets, {{attention}} need attention",
+    "views": {
+      "devices": "Managed tablets",
+      "policy": "Policy"
+    },
+    "createToken": "New enrolment code",
+    "searchPlaceholder": "Search store, model or serial",
+    "attentionOnly": "Needs attention only",
+    "loadDevicesFailed": "Could not load managed tablets. Try again shortly.",
+    "loadPolicyFailed": "Could not load the policy. Try again shortly.",
+    "loadStoresFailed": "Could not load stores. Store names are unavailable for now.",
+    "empty": "No tablets registered yet. Create an enrolment code, then enter it in the agent on the tablet.",
+    "emptyFiltered": "No tablets match",
+    "columns": {
+      "store": "Store",
+      "device": "Tablet",
+      "system": "System",
+      "agent": "Agent version",
+      "policy": "Applied policy",
+      "cashier": "POS app",
+      "rustdesk": "RustDesk",
+      "heartbeat": "Last report",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "status": {
+      "revoked": "Revoked",
+      "neverReported": "No report yet",
+      "stale": "Not reporting",
+      "notOwner": "No longer managed",
+      "attention": "Action needed",
+      "healthy": "Healthy"
+    },
+    "statusHint": {
+      "revoked": "This tablet's credentials are no longer valid. It cannot fetch the policy or download packages.",
+      "neverReported": "Registered, but no report has been received yet.",
+      "stale": "No report for more than 24 hours. The tablet may be off, offline, or the agent may be disabled.",
+      "notOwner": "The agent reports it is no longer the device owner, so the policy and silent installs no longer apply.",
+      "attention": "An app failed to install, or the tablet reported a policy problem. Open the details for the reason.",
+      "healthy": "Reporting on schedule. Apps are up to date or installing."
+    },
+    "policyLag": "Behind",
+    "policyLagHint": "Head office is on version {{current}}; this tablet is still on version {{applied}}.",
+    "policyVersion": "Version {{version}}",
+    "app": {
+      "unmanaged": "Not managed",
+      "notInstalled": "Not installed",
+      "failed": "Install failed",
+      "pending": "Pending",
+      "failuresHint": "Failed {{count}} times in a row"
+    },
+    "outcome": {
+      "SUCCESS": "Installed",
+      "IN_FLIGHT": "Installing",
+      "DOWNLOAD_FAILED": "Download failed",
+      "ARTIFACT_REJECTED": "Package failed verification",
+      "BLOCKED_BY_VERIFIER": "Blocked by system app verification",
+      "TIMED_OUT": "Install never finished",
+      "NEEDS_USER_ACTION": "System asked for manual confirmation",
+      "INSTALL_FAILED": "Install failed",
+      "UNINSTALL_FAILED": "Uninstall failed",
+      "unknown": "Other result"
+    },
+    "age": {
+      "never": "Never",
+      "justNow": "Just now",
+      "minutes": "{{count}} min ago",
+      "hours": "{{count}} h ago",
+      "days": "{{count}} d ago"
+    },
+    "actions": {
+      "detail": "Details",
+      "revoke": "Revoke"
+    },
+    "revoke": {
+      "title": "Revoke this tablet?",
+      "content": "Once revoked, the credentials for this tablet at {{store}} ({{device}}) stop working immediately. It cannot fetch the policy or download packages.",
+      "scopeNote": "Revoking does not remove management from the tablet and does not uninstall any app. To manage it again, create a new enrolment code and register the tablet again.",
+      "ok": "Revoke",
+      "success": "Revoked",
+      "failed": "Could not revoke. Try again shortly."
+    },
+    "detail": {
+      "title": "Tablet details",
+      "reportedNote": "The information below is reported by the tablet and is for troubleshooting only.",
+      "deviceId": "Device ID",
+      "store": "Store",
+      "model": "Model",
+      "serial": "Serial number",
+      "android": "Android version",
+      "securityPatch": "Security patch",
+      "agentVersion": "Agent version",
+      "deviceOwner": "Device owner",
+      "yes": "Yes",
+      "no": "No",
+      "unknown": "Unknown",
+      "appliedPolicy": "Applied policy",
+      "enrolledAt": "Registered",
+      "lastHeartbeat": "Last report",
+      "revokedAt": "Revoked at",
+      "revokedBy": "Revoked by",
+      "apps": "Managed apps",
+      "installed": "Installed version",
+      "target": "Target version",
+      "installer": "Installed by",
+      "lastOutcome": "Last install",
+      "outcomeDetail": "Reason",
+      "failures": "Failures in a row",
+      "nextAttempt": "Next retry",
+      "problems": "Policy problems reported by the tablet",
+      "noHeartbeat": "No report has been received from this tablet yet.",
+      "noApps": "This report has no managed app information."
+    },
+    "token": {
+      "title": "New enrolment code",
+      "store": "Store",
+      "storeRequired": "Select a store",
+      "storePlaceholder": "Select the store this tablet belongs to",
+      "validity": "Valid for",
+      "validityOptions": {
+        "60": "1 hour",
+        "1440": "24 hours",
+        "4320": "3 days",
+        "10080": "7 days"
+      },
+      "note": "Note",
+      "notePlaceholder": "For example: front counter tablet 2 (optional)",
+      "create": "Create",
+      "failed": "Could not create the enrolment code. Try again shortly.",
+      "createdTitle": "Enrolment code created",
+      "expiresAt": "Expires",
+      "howTo": "In HB Device Agent on the tablet, enter the enrolment code and store number {{storeCode}}, then tap Register.",
+      "oneTimeWarning": "This code is shown only once and cannot be viewed again after closing. It works a single time; if registration fails on the tablet, create a new one.",
+      "copy": "Copy code",
+      "copied": "Enrolment code copied",
+      "copyFailed": "Could not copy. Write it down manually."
+    },
+    "errors": {
+      "DEVICE_AGENT_INVALID_REQUEST": "The request is incomplete or malformed. Check it and try again.",
+      "DEVICE_AGENT_STORE_NOT_FOUND": "Store not found. Refresh the page and select it again.",
+      "DEVICE_AGENT_DEVICE_NOT_FOUND": "Tablet not found. The list may have changed; refresh it.",
+      "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly."
+    },
+    "policy": {
+      "neverSavedTitle": "No policy has been saved yet",
+      "neverSavedContent": "Until the first version is saved, tablets cannot fetch a policy and the agent does nothing.",
+      "versionLine": "Currently version {{version}}",
+      "updatedLine": "Saved by {{by}} at {{at}}",
+      "problemsTitle": "This policy cannot be delivered right now; tablets keep using the previous one",
+      "readOnly": "You have view-only access and cannot change the policy.",
+      "cashier": {
+        "title": "POS app",
+        "enabled": "Agent installs and upgrades the POS app",
+        "targetVersionCode": "Target version code for all stores",
+        "targetVersionCodeHint": "The version code of a production POS package in the Release Center. It does not follow the latest package automatically.",
+        "pilotVersionCode": "Pilot version code",
+        "pilotVersionCodeHint": "Applies only to the pilot stores below, to verify a new package in a few stores first.",
+        "pilotStoreCodes": "Pilot stores",
+        "pilotStoreCodesPlaceholder": "Select stores that get the pilot version first",
+        "blockUninstall": "Block uninstall",
+        "runtimePermissions": "Permissions granted automatically",
+        "runtimePermissionsHint": "Permission names starting with android.permission., up to 30.",
+        "runtimePermissionsPlaceholder": "For example android.permission.CAMERA"
+      },
+      "rustdesk": {
+        "title": "Company RustDesk (remote assistance)",
+        "enabled": "Agent installs and upgrades it",
+        "blockUninstall": "Block uninstall",
+        "reinstallIfForeignInstaller": "Reinstall if not installed by the agent",
+        "reinstallHint": "Reinstalling wipes RustDesk's local settings on the tablet. Turn on only when needed."
+      },
+      "systemUpdate": {
+        "title": "System updates",
+        "type": "Handling",
+        "types": {
+          "none": "Leave as is",
+          "automatic": "Install as soon as available",
+          "postpone": "Postpone (up to 30 days)",
+          "windowed": "Install only in a time window"
+        },
+        "start": "Start time",
+        "end": "End time",
+        "windowHint": "System updates may install only within this daily window. It may cross midnight (for example 22:00 to 05:00)."
+      },
+      "restrictions": {
+        "title": "Restrictions",
+        "options": {
+          "no_factory_reset": "Block factory reset from Settings",
+          "no_safe_boot": "Block safe mode",
+          "no_add_user": "Block adding users"
+        }
+      },
+      "save": "Save policy",
+      "discard": "Discard changes",
+      "confirmTitle": "Save and deliver this policy?",
+      "confirmContent": "Once saved, every managed tablet applies the new policy at its next sync (within about 15 minutes), including installing or upgrading apps.",
+      "saved": "Saved as version {{version}}",
+      "unchanged": "Nothing changed; still version {{version}}",
+      "saveFailed": "Could not save the policy. Try again shortly.",
+      "invalid": "The server rejected this policy: {{reason}}",
+      "conflict": "Someone else just saved a new policy. The latest content is loaded; review it before changing again.",
+      "conflictRefreshFailed": "Someone else just saved a new policy, but the latest content could not be loaded. Refresh the page before editing.",
+      "issues": {
+        "cashierVersionRequired": "Enter at least one version code when enabled",
+        "pilotPairRequired": "Fill in both the pilot version code and pilot stores, or neither",
+        "permissionInvalid": "Permission names must start with android.permission. followed by capitals, digits and underscores only",
+        "permissionTooMany": "Up to 30 permissions",
+        "windowRequired": "Select a time",
+        "windowSame": "Start and end times cannot be the same"
+      }
+    }
+  }
+}

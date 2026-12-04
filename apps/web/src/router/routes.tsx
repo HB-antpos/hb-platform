@@ -92,6 +92,7 @@ const PosAdminAttendancePayrollPage = lazy(() => import('../pages/PosAdmin/Atten
 const PosAdminMyobPage = lazy(() => import('../pages/PosAdmin/Myob'))
 const PosAdminPayslipsPage = lazy(() => import('../pages/PosAdmin/Payslips'))
 const PosAdminDeviceRegistrationPage = lazy(() => import('../pages/PosAdmin/DeviceRegistration'))
+const PosAdminDeviceAgentPage = lazy(() => import('../pages/PosAdmin/DeviceAgent'))
 const PosAdminSupplierManagementPage = lazy(() => import('../pages/PosAdmin/SupplierManagement'))
 const PosAdminProductManagementPage = lazy(() => import('../pages/PosAdmin/ProductManagement'))
 const PosAdminStoreProductPricePage = lazy(() => import('../pages/PosAdmin/StoreProductPrice'))
@@ -223,6 +224,9 @@ const DEVICES_NAV_GROUP: NavGroupDefinition = {
   icon: 'BuildOutlined',
   tabs: [
     { path: '/system/device-registration', title: 'menu.deviceRegistration', accessKey: 'canViewDeviceRegistration', keepAlive: true, element: <PosAdminDeviceRegistrationPage /> },
+    // 设备管家（门店安卓平板）：沿用设备注册的查看权限。与设备管理页一样保活（切走再回来不丢没保存的策略修改）；
+    // 开通码明文只活在结果弹窗里，关闭弹窗即清空。
+    { path: '/system/device-agent', title: 'menu.deviceAgent', accessKey: 'canViewDeviceRegistration', keepAlive: true, element: <PosAdminDeviceAgentPage /> },
     { path: '/system/emergency-login-keys', title: 'menu.emergencyLoginKeys', accessKey: 'canManageSystemSettings', keepAlive: true, element: <EmergencyLoginKeysPage /> },
     // 离开含临时凭据的页面时卸载，及时清空内存密码与轮询。
     { path: '/system/remote-maintenance', title: 'menu.remoteMaintenance', accessKey: 'isAdmin', keepAlive: false, element: <SystemRemoteMaintenancePage /> },

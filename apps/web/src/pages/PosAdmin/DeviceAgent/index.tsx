@@ -1,0 +1,392 @@
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Checkbox, Empty, Input, Modal, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { MeasuredTable } from '../../../components/MeasuredTable'
+import PageContainer from '../../../components/PageContainer'
+import { registerPageMessages } from '../../../i18n/registerPageMessages'
+import {
+  getDeviceAgentDevices,
+  getDeviceAgentPolicy,
+  revokeDeviceAgentDevice,
+} from '../../../services/deviceAgentService'
+import { getStoreOptions } from '../../../services/deviceRegistrationService'
+import { useAuthStore } from '../../../store/auth'
+import type { DeviceAgentDevice, DeviceAgentPolicy } from '../../../types/deviceAgent'
+import type { StoreOption } from '../../../types/deviceRegistration'
+import {
+  DeviceAgentAge,
+  DeviceAgentAppCell,
+  DeviceAgentStatusTag,
+  EMPTY_VALUE,
+  TwoLine,
+  formatDeviceAgentModel,
+} from './cells'
+import DeviceDetailDrawer from './DeviceDetailDrawer'
+import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
+import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
+import EnrollmentTokenModal from './EnrollmentTokenModal'
+import {
+  DEVICE_AGENT_CASHIER_PACKAGE,
+  DEVICE_AGENT_RUSTDESK_PACKAGE,
+  countDeviceAgentAttention,
+  findDeviceAgentApp,
+  getDeviceAgentDeviceStatus,
+  resolveDeviceAgentErrorMessage,
+} from './logic'
+import PolicyPanel from './PolicyPanel'
+
+// 文案随本页懒加载，不占首屏的多语言包。
+registerPageMessages({ zh: deviceAgentMessagesZh, en: deviceAgentMessagesEn })
+
+type DeviceAgentViewMode = 'devices' | 'policy'
+
+const ATTENTION_STATUSES = new Set(['stale', 'notOwner', 'attention'])
+
+export default function DeviceAgentPage() {
+  const { t } = useTranslation()
+  const access = useAuthStore((state) => state.access)
+  const canManage = access.canManageDeviceRegistration
+
+  const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
+  const [devices, setDevices] = useState<DeviceAgentDevice[]>([])
+  const [devicesLoading, setDevicesLoading] = useState(false)
+  const [devicesError, setDevicesError] = useState<string | null>(null)
+  const [policy, setPolicy] = useState<DeviceAgentPolicy | null>(null)
+  const [policyLoading, setPolicyLoading] = useState(false)
+  const [policyError, setPolicyError] = useState<string | null>(null)
+  const [stores, setStores] = useState<StoreOption[]>([])
+  const [keyword, setKeyword] = useState('')
+  const [attentionOnly, setAttentionOnly] = useState(false)
+  const [detailDeviceId, setDetailDeviceId] = useState<string | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<DeviceAgentDevice | null>(null)
+  const [revoking, setRevoking] = useState(false)
+  const [tokenOpen, setTokenOpen] = useState(false)
+
+  const loadDevices = useCallback(async () => {
+    setDevicesLoading(true)
+    try {
+      setDevices(await getDeviceAgentDevices())
+      setDevicesError(null)
+    } catch (error) {
+      console.error('Load device agent devices failed', error)
+      setDevicesError(t('deviceAgent.loadDevicesFailed'))
+    } finally {
+      setDevicesLoading(false)
+    }
+  }, [t])
+
+  const loadPolicy = useCallback(async () => {
+    setPolicyLoading(true)
+    try {
+      setPolicy(await getDeviceAgentPolicy())
+      setPolicyError(null)
+      return true
+    } catch (error) {
+      console.error('Load device agent policy failed', error)
+      setPolicyError(t('deviceAgent.loadPolicyFailed'))
+      return false
+    } finally {
+      setPolicyLoading(false)
+    }
+  }, [t])
+
+  useEffect(() => {
+    void loadDevices()
+    void loadPolicy()
+  }, [loadDevices, loadPolicy])
+
+  useEffect(() => {
+    // 门店名称只是辅助信息：读不到时列表照常显示门店号，不挡住整页。
+    getStoreOptions()
+      .then(setStores)
+      .catch((error) => {
+        console.error('Load stores for device agent failed', error)
+        message.warning(t('deviceAgent.loadStoresFailed'))
+      })
+  }, [t])
+
+  const storeNameMap = useMemo(
+    () => new Map(stores.map((store) => [store.storeCode, store.storeName])),
+    [stores],
+  )
+  const storeLabel = useCallback((storeCode: string) => {
+    const name = storeNameMap.get(storeCode)
+    return name ? `${storeCode} / ${name}` : storeCode || EMPTY_VALUE
+  }, [storeNameMap])
+
+  const attentionCount = useMemo(() => countDeviceAgentAttention(devices), [devices])
+  const visibleDevices = useMemo(() => {
+    const needle = keyword.trim().toLowerCase()
+    return devices.filter((device) => {
+      if (attentionOnly && !ATTENTION_STATUSES.has(getDeviceAgentDeviceStatus(device))) {
+        return false
+      }
+      if (!needle) {
+        return true
+      }
+      return [device.storeCode, storeNameMap.get(device.storeCode), device.manufacturer, device.model, device.serialNumber]
+        .some((value) => value?.toLowerCase().includes(needle))
+    })
+  }, [attentionOnly, devices, keyword, storeNameMap])
+
+  const detailDevice = useMemo(
+    () => devices.find((device) => device.deviceId === detailDeviceId) ?? null,
+    [detailDeviceId, devices],
+  )
+  const currentPolicyVersion = policy?.policyVersion ?? 0
+
+  const submitRevoke = async () => {
+    if (!revokeTarget) {
+      return
+    }
+    setRevoking(true)
+    try {
+      const revoked = await revokeDeviceAgentDevice(revokeTarget.deviceId)
+      // 用服务端返回的这一行替换本地行，不必整表重读。
+      setDevices((current) => current.map((device) => (device.deviceId === revoked.deviceId ? revoked : device)))
+      setRevokeTarget(null)
+      message.success(t('deviceAgent.revoke.success'))
+    } catch (error) {
+      console.error('Revoke device agent device failed', error)
+      message.error(resolveDeviceAgentErrorMessage(error, t('deviceAgent.revoke.failed'), {
+        DEVICE_AGENT_DEVICE_NOT_FOUND: t('deviceAgent.errors.DEVICE_AGENT_DEVICE_NOT_FOUND'),
+      }))
+    } finally {
+      setRevoking(false)
+    }
+  }
+
+  const columns: ColumnsType<DeviceAgentDevice> = [
+    {
+      title: t('deviceAgent.columns.store'),
+      key: 'store',
+      width: 150,
+      render: (_, device) => {
+        const name = storeNameMap.get(device.storeCode)
+        return <TwoLine primary={name || device.storeCode || EMPTY_VALUE} secondary={name ? device.storeCode : null} />
+      },
+    },
+    {
+      title: t('deviceAgent.columns.status'),
+      key: 'status',
+      width: 100,
+      render: (_, device) => <DeviceAgentStatusTag status={getDeviceAgentDeviceStatus(device)} t={t} />,
+    },
+    {
+      title: t('deviceAgent.columns.device'),
+      key: 'device',
+      width: 180,
+      render: (_, device) => <TwoLine primary={formatDeviceAgentModel(device)} secondary={device.serialNumber} />,
+    },
+    {
+      title: t('deviceAgent.columns.system'),
+      key: 'system',
+      width: 120,
+      render: (_, device) => (
+        <TwoLine
+          primary={device.androidRelease ? `Android ${device.androidRelease}` : EMPTY_VALUE}
+          secondary={device.securityPatch}
+        />
+      ),
+    },
+    {
+      title: t('deviceAgent.columns.agent'),
+      key: 'agent',
+      width: 90,
+      render: (_, device) => device.agentVersionName || EMPTY_VALUE,
+    },
+    {
+      title: t('deviceAgent.columns.policy'),
+      key: 'policy',
+      width: 130,
+      render: (_, device) => {
+        if (!device.appliedPolicyVersion) {
+          return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+        }
+        // 已吊销的平板取不到新策略，落后是必然的，不再标出来。
+        const behind = !device.revokedAtUtc && device.appliedPolicyVersion < currentPolicyVersion
+        return (
+          <Space size={6} wrap>
+            <span>{t('deviceAgent.policyVersion', { version: device.appliedPolicyVersion })}</span>
+            {behind ? (
+              <Tooltip
+                title={t('deviceAgent.policyLagHint', {
+                  current: currentPolicyVersion,
+                  applied: device.appliedPolicyVersion,
+                })}
+              >
+                <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('deviceAgent.policyLag')}</Tag>
+              </Tooltip>
+            ) : null}
+          </Space>
+        )
+      },
+    },
+    {
+      title: t('deviceAgent.columns.cashier'),
+      key: 'cashier',
+      width: 150,
+      render: (_, device) => <DeviceAgentAppCell app={findDeviceAgentApp(device, DEVICE_AGENT_CASHIER_PACKAGE)} t={t} />,
+    },
+    {
+      title: t('deviceAgent.columns.rustdesk'),
+      key: 'rustdesk',
+      width: 150,
+      render: (_, device) => <DeviceAgentAppCell app={findDeviceAgentApp(device, DEVICE_AGENT_RUSTDESK_PACKAGE)} t={t} />,
+    },
+    {
+      title: t('deviceAgent.columns.heartbeat'),
+      key: 'heartbeat',
+      width: 100,
+      render: (_, device) => <DeviceAgentAge value={device.lastHeartbeatAtUtc} t={t} />,
+    },
+    {
+      title: t('deviceAgent.columns.actions'),
+      key: 'actions',
+      width: 120,
+      fixed: 'right',
+      render: (_, device) => (
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => setDetailDeviceId(device.deviceId)}>
+            {t('deviceAgent.actions.detail')}
+          </Button>
+          {canManage && !device.revokedAtUtc ? (
+            <Button type="link" size="small" danger onClick={() => setRevokeTarget(device)}>
+              {t('deviceAgent.actions.revoke')}
+            </Button>
+          ) : null}
+        </Space>
+      ),
+    },
+  ]
+
+  const filtered = Boolean(keyword.trim()) || attentionOnly
+
+  return (
+    <PageContainer
+      compact
+      title={t('deviceAgent.title')}
+      subtitle={devices.length ? t('deviceAgent.subtitle', { total: devices.length, attention: attentionCount }) : undefined}
+      extra={(
+        <Space wrap>
+          <Segmented<DeviceAgentViewMode>
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { label: t('deviceAgent.views.devices'), value: 'devices' },
+              { label: t('deviceAgent.views.policy'), value: 'policy' },
+            ]}
+          />
+          <Button
+            icon={<ReloadOutlined />}
+            loading={viewMode === 'devices' ? devicesLoading : policyLoading}
+            onClick={() => {
+              void loadDevices()
+              void loadPolicy()
+            }}
+          >
+            {t('common.refresh')}
+          </Button>
+          {canManage ? (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setTokenOpen(true)}>
+              {t('deviceAgent.createToken')}
+            </Button>
+          ) : null}
+        </Space>
+      )}
+    >
+      {viewMode === 'devices' ? (
+        <Card size="small">
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            {devicesError ? <Alert type="error" showIcon message={devicesError} /> : null}
+            <Space wrap size={16}>
+              <Input.Search
+                allowClear
+                style={{ width: 260 }}
+                placeholder={t('deviceAgent.searchPlaceholder')}
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+              <Checkbox checked={attentionOnly} onChange={(event) => setAttentionOnly(event.target.checked)}>
+                {t('deviceAgent.attentionOnly')}
+              </Checkbox>
+            </Space>
+            <MeasuredTable<DeviceAgentDevice>
+              metricId="pos-admin.device-agent.devices"
+              rowKey="deviceId"
+              size="small"
+              loading={devicesLoading}
+              columns={columns}
+              dataSource={visibleDevices}
+              scroll={{ x: 1290 }}
+              pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={t(filtered ? 'deviceAgent.emptyFiltered' : 'deviceAgent.empty')}
+                  />
+                ),
+              }}
+            />
+          </Space>
+        </Card>
+      ) : (
+        <PolicyPanel
+          policy={policy}
+          loading={policyLoading}
+          loadError={policyError}
+          stores={stores}
+          canManage={canManage}
+          onReload={loadPolicy}
+          onSaved={setPolicy}
+        />
+      )}
+
+      <DeviceDetailDrawer
+        device={detailDevice}
+        storeLabel={detailDevice ? storeLabel(detailDevice.storeCode) : EMPTY_VALUE}
+        onClose={() => setDetailDeviceId(null)}
+      />
+
+      <Modal
+        open={Boolean(revokeTarget)}
+        title={t('deviceAgent.revoke.title')}
+        okText={t('deviceAgent.revoke.ok')}
+        okButtonProps={{ danger: true }}
+        cancelText={t('common.cancel')}
+        confirmLoading={revoking}
+        onOk={() => void submitRevoke()}
+        onCancel={() => {
+          if (!revoking) {
+            setRevokeTarget(null)
+          }
+        }}
+        destroyOnHidden
+      >
+        {revokeTarget ? (
+          <Space direction="vertical" size={8}>
+            <span>
+              {t('deviceAgent.revoke.content', {
+                store: storeLabel(revokeTarget.storeCode),
+                device: revokeTarget.serialNumber || formatDeviceAgentModel(revokeTarget),
+              })}
+            </span>
+            <Typography.Text type="secondary">{t('deviceAgent.revoke.scopeNote')}</Typography.Text>
+          </Space>
+        ) : null}
+      </Modal>
+
+      {canManage ? (
+        <EnrollmentTokenModal
+          open={tokenOpen}
+          stores={stores}
+          storeLabel={storeLabel}
+          onClose={() => setTokenOpen(false)}
+        />
+      ) : null}
+    </PageContainer>
+  )
+}

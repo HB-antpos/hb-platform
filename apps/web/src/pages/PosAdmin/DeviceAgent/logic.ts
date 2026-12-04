@@ -1,0 +1,277 @@
+import type {
+  DeviceAgentDevice,
+  DeviceAgentHeartbeatApp,
+  DeviceAgentPolicyDocument,
+  DeviceAgentRestriction,
+  DeviceAgentSystemUpdateType,
+} from '../../../types/deviceAgent'
+import { RequestError } from '../../../utils/request'
+
+/** 管家只管这两个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致）。 */
+export const DEVICE_AGENT_CASHIER_PACKAGE = 'com.hbweb.posipad'
+export const DEVICE_AGENT_RUSTDESK_PACKAGE = 'com.hbweb.rustdesk'
+
+// 管家每 15 分钟同步一次，但门店闭店时平板会关机；超过一天没有心跳才算失联，避免每天早上一片红。
+export const DEVICE_AGENT_STALE_AFTER_MS = 24 * 60 * 60 * 1000
+
+export const DEVICE_AGENT_RESTRICTIONS: DeviceAgentRestriction[] = ['no_factory_reset', 'no_safe_boot', 'no_add_user']
+export const DEVICE_AGENT_SYSTEM_UPDATE_TYPES: DeviceAgentSystemUpdateType[] = ['none', 'automatic', 'postpone', 'windowed']
+
+/** 开通码有效期选项（分钟）。服务端允许 5 分钟到 7 天。 */
+export const DEVICE_AGENT_TOKEN_VALIDITY_MINUTES = [60, 1440, 4320, 10080]
+export const DEVICE_AGENT_DEFAULT_TOKEN_VALIDITY_MINUTES = 1440
+
+// 与主后台保存策略时的校验一致：android.permission.XXX，最多 30 条。
+const RUNTIME_PERMISSION_PATTERN = /^android\.permission\.[A-Z0-9_]+$/
+const MAX_RUNTIME_PERMISSIONS = 30
+const MINUTES_PER_DAY = 24 * 60
+
+export type DeviceAgentDeviceStatus = 'revoked' | 'neverReported' | 'stale' | 'notOwner' | 'attention' | 'healthy'
+
+export type DeviceAgentAppState = 'unmanaged' | 'upToDate' | 'failed' | 'pending'
+
+export function findDeviceAgentApp(device: DeviceAgentDevice, packageName: string): DeviceAgentHeartbeatApp | null {
+  return device.lastHeartbeat?.apps.find((app) => app.packageName === packageName) ?? null
+}
+
+/**
+ * 一个受管应用现在的状态：
+ * - unmanaged：策略没有管它（心跳里没有目标版本）；
+ * - upToDate：已装版本不低于目标版本；
+ * - failed：最近一次安装以失败收场（下载失败、校验没过、被系统拦下、超时……）；
+ * - pending：还没装到目标版本，但也没有失败记录（还没轮到，或正在安装）。
+ */
+export function getDeviceAgentAppState(app: DeviceAgentHeartbeatApp | null): DeviceAgentAppState {
+  if (!app || app.targetVersionCode === null) {
+    return 'unmanaged'
+  }
+  if (app.installedVersionCode !== null && app.installedVersionCode >= app.targetVersionCode) {
+    return 'upToDate'
+  }
+  return app.lastOutcome && app.lastOutcome !== 'SUCCESS' && app.lastOutcome !== 'IN_FLIGHT' ? 'failed' : 'pending'
+}
+
+/**
+ * 一台平板的总体状态，按「最需要人知道的」优先：
+ * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上或策略有问题 > 正常。
+ * 失联排在设备所有者之前：心跳都过期了，那份「是否设备所有者」也是旧的。
+ */
+export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date.now()): DeviceAgentDeviceStatus {
+  if (device.revokedAtUtc) {
+    return 'revoked'
+  }
+  const heartbeatAt = device.lastHeartbeatAtUtc ? Date.parse(device.lastHeartbeatAtUtc) : Number.NaN
+  if (Number.isNaN(heartbeatAt)) {
+    return 'neverReported'
+  }
+  if (now - heartbeatAt > DEVICE_AGENT_STALE_AFTER_MS) {
+    return 'stale'
+  }
+  if (device.isDeviceOwner === false) {
+    return 'notOwner'
+  }
+  const heartbeat = device.lastHeartbeat
+  if (heartbeat && (heartbeat.policyProblems.length > 0
+    || heartbeat.apps.some((app) => getDeviceAgentAppState(app) === 'failed'))) {
+    return 'attention'
+  }
+  return 'healthy'
+}
+
+/** 需要人去看一眼的平板数：失联、丢了设备所有者、有应用装不上。已吊销和刚登记还没上报的不算。 */
+export function countDeviceAgentAttention(devices: DeviceAgentDevice[], now = Date.now()) {
+  return devices.filter((device) => {
+    const status = getDeviceAgentDeviceStatus(device, now)
+    return status === 'stale' || status === 'notOwner' || status === 'attention'
+  }).length
+}
+
+export type DeviceAgentAge =
+  | { unit: 'justNow' }
+  | { unit: 'minutes' | 'hours' | 'days'; count: number }
+
+/** 距今多久；没有时间或解析不了返回 null。 */
+export function getDeviceAgentAge(value: string | null | undefined, now = Date.now()): DeviceAgentAge | null {
+  const timestamp = value ? Date.parse(value) : Number.NaN
+  if (Number.isNaN(timestamp)) {
+    return null
+  }
+  const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000)
+  if (minutes < 1) {
+    return { unit: 'justNow' }
+  }
+  if (minutes < 60) {
+    return { unit: 'minutes', count: minutes }
+  }
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? { unit: 'hours', count: hours } : { unit: 'days', count: Math.floor(hours / 24) }
+}
+
+function toVersionCode(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
+}
+
+function toMinutes(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < MINUTES_PER_DAY ? value : null
+}
+
+function cleanList(values: unknown) {
+  const cleaned = Array.isArray(values)
+    ? values.flatMap((value) => (typeof value === 'string' && value.trim() ? [value.trim()] : []))
+    : []
+  return [...new Set(cleaned)]
+}
+
+/**
+ * 把表单值收成要提交的策略正文。表单的字段路径与策略正文同形，这里只做收尾：
+ * 去空白与重复、空值统一成 null、非「时间窗」模式不带起止时间。
+ */
+export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument): DeviceAgentPolicyDocument {
+  const windowed = values.systemUpdate?.type === 'windowed'
+  return {
+    cashier: {
+      enabled: values.cashier?.enabled === true,
+      targetVersionCode: toVersionCode(values.cashier?.targetVersionCode),
+      pilotVersionCode: toVersionCode(values.cashier?.pilotVersionCode),
+      pilotStoreCodes: cleanList(values.cashier?.pilotStoreCodes),
+      blockUninstall: values.cashier?.blockUninstall === true,
+      runtimePermissions: cleanList(values.cashier?.runtimePermissions),
+    },
+    rustdesk: {
+      enabled: values.rustdesk?.enabled === true,
+      blockUninstall: values.rustdesk?.blockUninstall === true,
+      reinstallIfForeignInstaller: values.rustdesk?.reinstallIfForeignInstaller === true,
+    },
+    systemUpdate: {
+      type: DEVICE_AGENT_SYSTEM_UPDATE_TYPES.includes(values.systemUpdate?.type) ? values.systemUpdate.type : 'none',
+      startMinutes: windowed ? toMinutes(values.systemUpdate?.startMinutes) : null,
+      endMinutes: windowed ? toMinutes(values.systemUpdate?.endMinutes) : null,
+    },
+    restrictions: DEVICE_AGENT_RESTRICTIONS.filter((item) => values.restrictions?.includes(item)),
+  }
+}
+
+export type DeviceAgentPolicyIssueCode =
+  | 'cashierVersionRequired'
+  | 'pilotPairRequired'
+  | 'permissionInvalid'
+  | 'permissionTooMany'
+  | 'windowRequired'
+  | 'windowSame'
+
+/** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
+export type DeviceAgentPolicyIssueField =
+  | ['cashier', 'targetVersionCode']
+  | ['cashier', 'pilotVersionCode']
+  | ['cashier', 'pilotStoreCodes']
+  | ['cashier', 'runtimePermissions']
+  | ['systemUpdate', 'startMinutes']
+  | ['systemUpdate', 'endMinutes']
+
+export interface DeviceAgentPolicyIssue {
+  code: DeviceAgentPolicyIssueCode
+  /** 出错的表单字段路径，用来把提示挂到对应输入框下面。 */
+  field: DeviceAgentPolicyIssueField
+}
+
+/**
+ * 提交前的本地校验，规则与主后台一致（服务端仍会再校验一次，并额外核对版本和门店是否真的存在）。
+ * 先在本地拦下，是为了把提示挂到具体输入框上，而不是只弹一句服务端的原因。
+ */
+export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDocument): DeviceAgentPolicyIssue[] {
+  const issues: DeviceAgentPolicyIssue[] = []
+  const { cashier, systemUpdate } = document
+
+  // 收银 App 的目标版本必须明确指定：启用了却一个版本都没填，平板不知道要装哪一版。
+  if (cashier.enabled && cashier.targetVersionCode === null && cashier.pilotVersionCode === null) {
+    issues.push({ code: 'cashierVersionRequired', field: ['cashier', 'targetVersionCode'] })
+  }
+  // 试点版本号和试点门店要么都填，要么都不填。
+  if ((cashier.pilotVersionCode === null) !== (cashier.pilotStoreCodes.length === 0)) {
+    issues.push({
+      code: 'pilotPairRequired',
+      field: cashier.pilotVersionCode === null ? ['cashier', 'pilotVersionCode'] : ['cashier', 'pilotStoreCodes'],
+    })
+  }
+  if (cashier.runtimePermissions.length > MAX_RUNTIME_PERMISSIONS) {
+    issues.push({ code: 'permissionTooMany', field: ['cashier', 'runtimePermissions'] })
+  } else if (cashier.runtimePermissions.some((item) => !RUNTIME_PERMISSION_PATTERN.test(item))) {
+    issues.push({ code: 'permissionInvalid', field: ['cashier', 'runtimePermissions'] })
+  }
+  if (systemUpdate.type === 'windowed') {
+    if (systemUpdate.startMinutes === null) {
+      issues.push({ code: 'windowRequired', field: ['systemUpdate', 'startMinutes'] })
+    } else if (systemUpdate.endMinutes === null) {
+      issues.push({ code: 'windowRequired', field: ['systemUpdate', 'endMinutes'] })
+    } else if (systemUpdate.startMinutes === systemUpdate.endMinutes) {
+      // 允许跨午夜（开始晚于结束），但起止相同等于没有时间窗。
+      issues.push({ code: 'windowSame', field: ['systemUpdate', 'endMinutes'] })
+    }
+  }
+  return issues
+}
+
+export function isSameDeviceAgentPolicyDocument(left: DeviceAgentPolicyDocument, right: DeviceAgentPolicyDocument) {
+  return JSON.stringify(buildDeviceAgentPolicyDocument(left)) === JSON.stringify(buildDeviceAgentPolicyDocument(right))
+}
+
+function getPayloadField(payload: unknown, ...names: string[]) {
+  if (!payload || typeof payload !== 'object') {
+    return undefined
+  }
+  const raw = payload as Record<string, unknown>
+  for (const name of names) {
+    if (typeof raw[name] === 'string') {
+      return raw[name] as string
+    }
+  }
+  return undefined
+}
+
+export function getDeviceAgentErrorCode(error: unknown) {
+  return error instanceof RequestError ? getPayloadField(error.payload, 'errorCode', 'code') : undefined
+}
+
+/** 保存策略时版本对不上：别人先保存了一版（或没带版本号）。两种情况都只能重新读取，不能重放这次写入。 */
+export function isDeviceAgentPolicyConflict(error: unknown) {
+  if (!(error instanceof RequestError)) {
+    return false
+  }
+  const code = getDeviceAgentErrorCode(error)
+  return error.status === 409
+    || code === 'DEVICE_AGENT_POLICY_VERSION_CONFLICT'
+    || code === 'DEVICE_AGENT_POLICY_VERSION_REQUIRED'
+}
+
+/**
+ * 策略没通过服务端校验时，服务端给的具体原因（例如「版本中心里没有 versionCode N 的收银正式包」）。
+ * 只有这一种错误会把服务端文案带到界面上：原因带着具体的版本号 / 门店号，本地没法复述。
+ */
+export function getDeviceAgentPolicyInvalidReason(error: unknown) {
+  if (getDeviceAgentErrorCode(error) !== 'DEVICE_AGENT_POLICY_INVALID' || !(error instanceof RequestError)) {
+    return undefined
+  }
+  const reason = getPayloadField(error.payload, 'message')?.trim()
+  return reason ? reason.slice(0, 300) : undefined
+}
+
+/** 错误码 → 本地化文案；没有对应文案的一律回退到通用提示，不把服务端文案和错误码直接透传到界面。 */
+export function resolveDeviceAgentErrorMessage(
+  error: unknown,
+  fallback: string,
+  localizedMessages: Record<string, string> = {},
+) {
+  const code = getDeviceAgentErrorCode(error)
+  return (code && localizedMessages[code]) || fallback
+}
+
+/** 冲突后重新读取的结果决定怎么提示：读到了才说「已载入最新内容」，没读到不能误报。 */
+export function getDeviceAgentConflictFeedback(
+  refreshSucceeded: boolean,
+  refreshedMessage: string,
+  refreshFailedMessage: string,
+) {
+  return refreshSucceeded
+    ? { type: 'warning' as const, message: refreshedMessage }
+    : { type: 'error' as const, message: refreshFailedMessage }
+}

@@ -151,6 +151,7 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
         title: 'menu.groupDevicesRemote',
         children: [
           { path: '/system/device-registration', title: 'menu.deviceRegistration', accessKey: 'canViewDeviceRegistration' },
+          { path: '/system/device-agent', title: 'menu.deviceAgent', accessKey: 'canViewDeviceRegistration' },
           { path: '/system/emergency-login-keys', title: 'menu.emergencyLoginKeys', accessKey: 'canManageSystemSettings' },
         ],
       },
