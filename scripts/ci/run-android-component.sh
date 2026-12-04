@@ -59,6 +59,23 @@ case "$component" in
       -PreactNativeArchitectures=arm64-v8a \
       --no-daemon
     ;;
+  device-agent-android)
+    # 设备管家（apps/device-agent-android）是纯 Kotlin 的独立 Gradle 工程：不依赖 npm，也没有 prebuild。
+    gradle_tasks=(
+      :app:testDebugUnitTest
+      :app:assembleDebug
+    )
+    # 与手持端一致：PR 只做编译与单元测试，lint 留给 weekly 全量。
+    if [[ "$profile" == "weekly" ]]; then
+      gradle_tasks+=(:app:lintDebug)
+    else
+      echo "PR profile 跳过 :app:lintDebug；Android lint 由 weekly 执行。"
+    fi
+    bash apps/device-agent-android/gradlew \
+      -p apps/device-agent-android \
+      "${gradle_tasks[@]}" \
+      --no-daemon
+    ;;
   *)
     echo "未知 Android 组件: $component" >&2
     exit 2

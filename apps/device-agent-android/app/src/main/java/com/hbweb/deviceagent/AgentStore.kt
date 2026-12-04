@@ -1,0 +1,158 @@
+package com.hbweb.deviceagent
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.hbweb.deviceagent.core.DownloadSource
+import com.hbweb.deviceagent.core.EnrollmentParams
+import com.hbweb.deviceagent.core.EnrollmentResult
+import com.hbweb.deviceagent.core.InstallLedger
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * 用系统密钥库里的密钥加密本机凭据。密钥不可导出，所以即使有人拿到应用的数据文件，
+ * 也没法在别的设备上冒充这台平板。
+ */
+internal object CredentialVault {
+  private const val KEYSTORE = "AndroidKeyStore"
+  private const val ALIAS = "device-agent-credential"
+  private const val IV_BYTES = 12
+  private const val TAG_BITS = 128
+
+  private fun key(): SecretKey {
+    val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+    (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+    generator.init(
+      KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256)
+        .build(),
+    )
+    return generator.generateKey()
+  }
+
+  fun seal(plain: String): String {
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, key())
+    val sealed = cipher.iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+    return Base64.encodeToString(sealed, Base64.NO_WRAP)
+  }
+
+  /** 解不开（密钥丢了、数据被改）返回 null，调用方按「没有凭据」处理。 */
+  fun open(sealed: String): String? = try {
+    val bytes = Base64.decode(sealed, Base64.NO_WRAP)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+    String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+  } catch (error: GeneralSecurityException) {
+    null
+  } catch (error: IllegalArgumentException) {
+    null
+  }
+}
+
+/**
+ * 管家的本机状态。写入一律同步落盘（commit 而不是 apply）：进程随时可能被系统结束，
+ * 例如管家升级自己时，「已提交安装」这一笔必须先写到磁盘上。所有读写都在后台线程或一次性的界面操作里。
+ */
+@SuppressLint("ApplySharedPref")
+internal class AgentStore(context: Context) {
+  private val prefs = context.applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE)
+
+  /** 总部接口地址。正式包固定不变；调试包可以被开通参数改到本机模拟服务。 */
+  val serverBaseUrl: String
+    get() {
+      val override = if (BuildConfig.ALLOW_SERVER_OVERRIDE) prefs.getString(KEY_SERVER_OVERRIDE, null) else null
+      return override ?: BuildConfig.SERVER_BASE_URL
+    }
+
+  val deviceId: String? get() = prefs.getString(KEY_DEVICE_ID, null)
+  val storeCode: String? get() = prefs.getString(KEY_STORE_CODE, null)
+  val deviceKey: String? get() = prefs.getString(KEY_DEVICE_KEY, null)?.let(CredentialVault::open)
+  val isEnrolled: Boolean get() = deviceId != null && deviceKey != null
+
+  /** 还没用掉的开通参数。令牌是一次性的，登记成功后立刻清掉。 */
+  val pendingEnrollment: EnrollmentParams?
+    get() {
+      val token = prefs.getString(KEY_PENDING_TOKEN, null)?.let(CredentialVault::open) ?: return null
+      return EnrollmentParams(token, prefs.getString(KEY_PENDING_STORE, null), null)
+    }
+
+  fun rememberEnrollmentParams(params: EnrollmentParams) {
+    val editor = prefs.edit()
+      .putString(KEY_PENDING_TOKEN, CredentialVault.seal(params.token))
+      .putString(KEY_PENDING_STORE, params.storeCode)
+    val server = params.serverBaseUrl
+    if (BuildConfig.ALLOW_SERVER_OVERRIDE && server != null && DownloadSource.originOf(server) != null) {
+      editor.putString(KEY_SERVER_OVERRIDE, server)
+    }
+    editor.commit()
+  }
+
+  fun saveEnrollment(result: EnrollmentResult, params: EnrollmentParams) {
+    prefs.edit()
+      .putString(KEY_DEVICE_ID, result.deviceId)
+      .putString(KEY_DEVICE_KEY, CredentialVault.seal(result.deviceKey))
+      .putString(KEY_STORE_CODE, result.storeCode ?: params.storeCode)
+      .remove(KEY_PENDING_TOKEN)
+      .remove(KEY_PENDING_STORE)
+      .commit()
+  }
+
+  /** 最近一份通过解析的策略正文；取不到新策略时照它维持基线。 */
+  var policyJson: String?
+    get() = prefs.getString(KEY_POLICY, null)
+    set(value) {
+      prefs.edit().putString(KEY_POLICY, value).commit()
+    }
+
+  var appliedPolicyVersion: Long?
+    get() = prefs.getLong(KEY_APPLIED_VERSION, -1).takeIf { it >= 0 }
+    set(value) {
+      prefs.edit().putLong(KEY_APPLIED_VERSION, value ?: -1).commit()
+    }
+
+  var ledger: InstallLedger
+    get() = InstallLedger.fromJson(prefs.getString(KEY_LEDGER, null))
+    set(value) {
+      prefs.edit().putString(KEY_LEDGER, value.toJson()).commit()
+    }
+
+  /** 管家自己加过的限制。只撤销这里记着的，不动别人（或系统）设的。 */
+  var appliedRestrictions: Set<String>
+    get() = prefs.getStringSet(KEY_RESTRICTIONS, emptySet())!!.toSet()
+    set(value) {
+      prefs.edit().putStringSet(KEY_RESTRICTIONS, value).commit()
+    }
+
+  val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
+  val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
+
+  fun recordSync(atMs: Long, summary: String) {
+    prefs.edit().putLong(KEY_LAST_SYNC_AT, atMs).putString(KEY_LAST_SYNC_SUMMARY, summary).commit()
+  }
+
+  private companion object {
+    const val KEY_SERVER_OVERRIDE = "serverOverride"
+    const val KEY_DEVICE_ID = "deviceId"
+    const val KEY_DEVICE_KEY = "deviceKey"
+    const val KEY_STORE_CODE = "storeCode"
+    const val KEY_PENDING_TOKEN = "pendingToken"
+    const val KEY_PENDING_STORE = "pendingStore"
+    const val KEY_POLICY = "policy"
+    const val KEY_APPLIED_VERSION = "appliedPolicyVersion"
+    const val KEY_LEDGER = "ledger"
+    const val KEY_RESTRICTIONS = "restrictions"
+    const val KEY_LAST_SYNC_AT = "lastSyncAt"
+    const val KEY_LAST_SYNC_SUMMARY = "lastSyncSummary"
+  }
+}

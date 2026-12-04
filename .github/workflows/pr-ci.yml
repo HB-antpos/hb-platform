@@ -39,6 +39,7 @@ on:
           - supplier-extension
           - supplier-safari
           - antpos-web
+          - device-agent
 
 permissions:
   actions: read

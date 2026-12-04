@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">HB 设备管家</string>
+
+  <string name="setup_title">正在设置这台平板</string>
+  <string name="setup_working">请保持平板连着 Wi-Fi，可能需要几分钟。</string>
+  <string name="setup_failed_enroll">这台平板没能在总部登记。</string>
+  <string name="setup_failed_apps">有应用还没装上，平板会在后台继续尝试。</string>
+  <string name="action_retry">重试</string>
+  <string name="action_continue">继续</string>
+
+  <string name="status_title">HB 设备管家</string>
+  <string name="status_managed_yes">这台平板由总部管理。</string>
+  <string name="status_managed_no">这台平板未受管理（管家不是设备所有者）。</string>
+  <string name="status_enrolled">已登记：%1$s</string>
+  <string name="status_not_enrolled">还没有在总部登记。</string>
+  <string name="status_store">门店：%1$s</string>
+  <string name="status_policy">策略版本：%1$s</string>
+  <string name="status_last_sync">上次同步：%1$s</string>
+  <string name="status_agent_version">管家版本：%1$s</string>
+  <string name="status_never">从未</string>
+  <string name="status_none">无</string>
+  <string name="status_app_line">%1$s — 已装 %2$s，目标 %3$s%4$s</string>
+  <string name="status_not_installed">未安装</string>
+  <string name="action_sync_now">立即同步</string>
+  <string name="enroll_token_hint">开通码</string>
+  <string name="enroll_store_hint">门店号</string>
+  <string name="action_enroll">登记</string>
+
+  <string name="step_enrolling">正在向总部登记…</string>
+  <string name="step_fetching_policy">正在获取策略…</string>
+  <string name="step_downloading">正在下载 %1$s（%2$d%%）…</string>
+  <string name="step_installing">正在安装 %1$s…</string>
+  <string name="step_applying">正在套用设置…</string>
+  <string name="step_reporting">正在上报状态…</string>
+
+  <string name="sync_ok">正常</string>
+  <string name="sync_not_owner">不是设备所有者</string>
+  <string name="sync_not_enrolled">未登记</string>
+  <string name="sync_enroll_failed">登记失败：%1$s</string>
+  <string name="sync_policy_failed">取不到策略：%1$s</string>
+  <string name="sync_apps_pending">还在等：%1$s</string>
+  <string name="sync_busy">已经在同步</string>
+</resources>

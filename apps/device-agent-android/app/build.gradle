@@ -1,0 +1,76 @@
+plugins {
+  id 'com.android.application'
+  id 'org.jetbrains.kotlin.android'
+}
+
+// 正式签名只在出包的机器上配置：工程根目录放一个不入库的 keystore.properties
+// （storeFile / storePassword / keyAlias / keyPassword）。没有这个文件时 release 包不签名。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+  keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+android {
+  namespace 'com.hbweb.deviceagent'
+  compileSdk 36
+
+  defaultConfig {
+    // 包名与组件名写进开通二维码，发出去之后不能改。
+    applicationId 'com.hbweb.deviceagent'
+    // 门店平板都是安卓 14 及以上；扫码开通必需的两个页面从安卓 12 起才是强制流程。
+    minSdk 31
+    targetSdk 36
+    versionCode 1
+    versionName '0.1.0'
+
+    buildConfigField 'String', 'SERVER_BASE_URL', '"https://hotbargain.vip"'
+    // 只有调试包允许用开通参数改服务器地址（连本机的模拟服务做联调）。
+    buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'false'
+  }
+
+  signingConfigs {
+    if (keystorePropertiesFile.exists()) {
+      release {
+        storeFile rootProject.file(keystoreProperties['storeFile'])
+        storePassword keystoreProperties['storePassword']
+        keyAlias keystoreProperties['keyAlias']
+        keyPassword keystoreProperties['keyPassword']
+      }
+    }
+  }
+
+  buildTypes {
+    debug {
+      buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'true'
+    }
+    release {
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+      if (keystorePropertiesFile.exists()) {
+        signingConfig signingConfigs.release
+      }
+    }
+  }
+
+  buildFeatures {
+    buildConfig true
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  kotlinOptions {
+    jvmTarget = '17'
+  }
+}
+
+dependencies {
+  // 运行时不引入任何第三方库：只用平台自带接口，安装包才能保持在几百 KB。
+  testImplementation 'junit:junit:4.13.2'
+  // 安卓自带的 org.json 在本机单元测试里只是空壳，测试时换成真实实现。
+  testImplementation 'org.json:json:20240303'
+}

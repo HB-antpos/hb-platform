@@ -1,0 +1,168 @@
+package com.hbweb.deviceagent.core
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** 策略里一个受管应用的目标状态。证书不在策略里，写死在 [ManagedPackages]。 */
+data class AppPolicy(
+  val packageName: String,
+  val versionCode: Long,
+  /** 安装包 SHA-256，小写十六进制。 */
+  val sha256: String,
+  /** 下载地址；为空表示走管家凭据保护的下载接口。 */
+  val url: String?,
+  val blockUninstall: Boolean,
+  val runtimePermissions: List<String>,
+  /** 总部明确要求：不是管家装的就先卸载再全新安装（会丢掉该应用的本地数据）。 */
+  val reinstallIfForeignInstaller: Boolean,
+)
+
+sealed interface SystemUpdateRule {
+  /** 不设策略，系统更新照出厂行为。 */
+  data object Unmanaged : SystemUpdateRule
+  data object Automatic : SystemUpdateRule
+  /** 推迟 30 天（安卓上限）。 */
+  data object Postpone : SystemUpdateRule
+  /** 只在每天这个时间窗内装，分钟数从零点算起，允许跨午夜。 */
+  data class Windowed(val startMinutes: Int, val endMinutes: Int) : SystemUpdateRule
+}
+
+data class DevicePolicy(
+  val policyVersion: Long,
+  val apps: List<AppPolicy>,
+  val systemUpdate: SystemUpdateRule,
+  /** 只会是 [PolicyParser.SUPPORTED_RESTRICTIONS] 里的名字。 */
+  val restrictions: Set<String>,
+  /** 策略里被忽略的内容及原因，随心跳上报，方便总部发现配错。 */
+  val problems: List<String>,
+)
+
+class PolicyFormatException(message: String) : Exception(message)
+
+/**
+ * 解析总部下发的策略。
+ *
+ * 整体结构不对直接拒收（抛 [PolicyFormatException]，管家继续用上一份策略）；
+ * 单个应用或单条限制有问题时只忽略那一项并记进 [DevicePolicy.problems]，
+ * 这样一处配错不会拖住其它应用的更新。
+ */
+object PolicyParser {
+  /** 一期只接受这几条，其余一律忽略并上报。 */
+  val SUPPORTED_RESTRICTIONS: Set<String> = setOf("no_factory_reset", "no_safe_boot", "no_add_user")
+
+  /** 明确禁止由策略开启的限制：一期不关调试功能，否则出问题时现场没有任何排查手段。 */
+  private val FORBIDDEN_RESTRICTIONS: Set<String> = setOf("no_debugging_features")
+
+  private val SHA256 = Regex("^[A-Fa-f0-9]{64}$")
+  private val PERMISSION = Regex("^android\\.permission\\.[A-Z0-9_]+$")
+  private const val MINUTES_PER_DAY = 24 * 60
+
+  fun parse(json: String): DevicePolicy {
+    val root = try {
+      JSONObject(json)
+    } catch (error: JSONException) {
+      throw PolicyFormatException("策略不是合法的 JSON 对象")
+    }
+    val policyVersion = root.optLong("policyVersion", -1)
+    if (policyVersion < 1) throw PolicyFormatException("策略缺少有效的 policyVersion")
+
+    val problems = mutableListOf<String>()
+    val apps = parseApps(root.optJSONArray("apps"), problems)
+    val systemUpdate = parseSystemUpdate(root.optJSONObject("systemUpdate"), problems)
+    val restrictions = parseRestrictions(root.optJSONArray("restrictions"), problems)
+
+    if (root.optJSONObject("kiosk")?.optBoolean("enabled", false) == true) {
+      problems += "kiosk：这一版管家还不支持锁机，已忽略"
+    }
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems)
+  }
+
+  private fun parseApps(array: JSONArray?, problems: MutableList<String>): List<AppPolicy> {
+    if (array == null) return emptyList()
+    val result = LinkedHashMap<String, AppPolicy>()
+    for (index in 0 until array.length()) {
+      val item = array.optJSONObject(index)
+      val packageName = item?.optString("package").orEmpty()
+      if (item == null || packageName.isEmpty()) {
+        problems += "apps[$index]：缺少 package，已忽略"
+        continue
+      }
+      if (ManagedPackages.find(packageName) == null) {
+        problems += "$packageName：不在管家的受管应用名单里，已忽略"
+        continue
+      }
+      if (packageName in result) {
+        problems += "$packageName：在策略里重复出现，只取第一条"
+        continue
+      }
+      val versionCode = item.optLong("versionCode", -1)
+      val sha256 = item.optString("sha256")
+      val url = if (item.isNull("url")) null else item.optString("url").ifEmpty { null }
+      if (versionCode < 1) {
+        problems += "$packageName：versionCode 无效，已忽略"
+        continue
+      }
+      if (!SHA256.matches(sha256)) {
+        problems += "$packageName：sha256 不是 64 位十六进制，已忽略"
+        continue
+      }
+      val permissions = mutableListOf<String>()
+      val permissionArray = item.optJSONArray("runtimePermissions")
+      if (permissionArray != null) {
+        for (p in 0 until permissionArray.length()) {
+          val name = permissionArray.optString(p)
+          if (PERMISSION.matches(name)) permissions += name
+          else problems += "$packageName：权限名 $name 无效，已忽略"
+        }
+      }
+      result[packageName] = AppPolicy(
+        packageName = packageName,
+        versionCode = versionCode,
+        sha256 = sha256.lowercase(),
+        url = url,
+        blockUninstall = item.optBoolean("blockUninstall", false),
+        runtimePermissions = permissions.distinct(),
+        reinstallIfForeignInstaller = item.optBoolean("reinstallIfForeignInstaller", false),
+      )
+    }
+    return result.values.toList()
+  }
+
+  private fun parseSystemUpdate(item: JSONObject?, problems: MutableList<String>): SystemUpdateRule {
+    if (item == null) return SystemUpdateRule.Unmanaged
+    return when (val type = item.optString("type")) {
+      "none" -> SystemUpdateRule.Unmanaged
+      "automatic" -> SystemUpdateRule.Automatic
+      "postpone" -> SystemUpdateRule.Postpone
+      "windowed" -> {
+        val start = item.optInt("startMinutes", -1)
+        val end = item.optInt("endMinutes", -1)
+        if (start !in 0 until MINUTES_PER_DAY || end !in 0 until MINUTES_PER_DAY || start == end) {
+          problems += "systemUpdate：时间窗无效，已按不管理处理"
+          SystemUpdateRule.Unmanaged
+        } else {
+          SystemUpdateRule.Windowed(start, end)
+        }
+      }
+      else -> {
+        problems += "systemUpdate：不认识的类型 $type，已按不管理处理"
+        SystemUpdateRule.Unmanaged
+      }
+    }
+  }
+
+  private fun parseRestrictions(array: JSONArray?, problems: MutableList<String>): Set<String> {
+    if (array == null) return emptySet()
+    val result = LinkedHashSet<String>()
+    for (index in 0 until array.length()) {
+      val name = array.optString(index)
+      when {
+        name in SUPPORTED_RESTRICTIONS -> result += name
+        name in FORBIDDEN_RESTRICTIONS -> problems += "restrictions：$name 不允许由策略开启，已忽略"
+        else -> problems += "restrictions：不认识 $name，已忽略"
+      }
+    }
+    return result
+  }
+}
