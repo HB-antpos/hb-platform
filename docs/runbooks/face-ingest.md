@@ -1687,9 +1687,27 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
    期望日志：`tencentAvailable=False`、`models are the evaluated versions`、`Local face engine ready`、Warning `running in SHADOW MODE`；`docker stats` 约 350–400MB。
 7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块（`/face-ingest/` 块里嵌套的「大小写变体 404」要一起带上），加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403，`/face-ingest/INTERNAL/...` 从任何地方都期望 404。
 8. **主后台**：主 API 的 `.env` 加 `FACE_MATCH_LOCAL_BASE_URL=https://<悉尼域名>/face-ingest` 与 `FACE_MATCH_LOCAL_ADMIN_KEY`（同第 5 步），重建主 API 容器（compose 没有 `env_file`，靠 `docker-compose.yml` 里的 `FaceMatch__Local__*` 两行映射传进容器）。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
-9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
+9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用（`proxy_ssl_verify_depth` 不能省，见文件里的约束 6）。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
 10. **新加坡入口加固**（与试点无关）：**2026-12-04 已上线**。443 server 块里加了 `/face-ingest/internal/` 的 404 块，并在 `/face-ingest/` 块里嵌套了不区分大小写的 404（服务端路由不区分 ASCII 大小写，只有前者时 `/face-ingest/INTERNAL/...` 仍会被转给服务）。公网实测各种大小写与百分号编码写法都回 Nginx 自己的 404，健康检查、错误 token、漏写前缀、明文 HTTP 与改动前一致，重载后真实抓拍照常处理。改动前的配置备份在 vhost 同目录 `www.hotbargain.vip.conf.bak-face-internal-20261204182815`（两块都没加）与 `.bak-face-internal-case-20261204183255`（只加了独立 404 块）；回退：`sudo cp -p <备份> www.hotbargain.vip.conf && sudo nginx -t && sudo systemctl reload nginx`。
 
-**阶段 2 回退**：先删新加坡 Nginx 里的两行 `mirror`（新加坡的处理从头到尾不受影响）；再停悉尼容器；主后台 `.env` 去掉 `FaceMatch__Local__*` 两项并重启（同步任务即停）。影子机的特征库与结果文件按需删除（只有判定与分数、特征可由参考照片重建）。
+**阶段 2 回退**：先删新加坡 Nginx 里的两行 `mirror`（新加坡的处理从头到尾不受影响）；再停悉尼容器；主后台 `.env` 去掉 `FACE_MATCH_LOCAL_*` 两项并重建主 API 容器（同步任务即停）。影子机的特征库与结果文件按需删除（只有判定与分数、特征可由参考照片重建）。
+
+**部署记录（2026-12-05 上线，用户拍板：新开 t4g.large、域名 `face.hotbargain.vip`、主后台一起部署）**：
+
+| 项 | 实际值 / 位置 | 回退 |
+| --- | --- | --- |
+| 实例 | `hb-face-syd`（i-0383dd6bd39bcb1f2，t4g.large arm64，Ubuntu 24.04，CPU 积分 standard，开了终止保护），根盘 30GB gp3 加密 | 先关终止保护再终止（需要有终止权限的账号） |
+| 公网 IP / 安全组 | 弹性 IP `32.237.25.185`；安全组 `hb-face-syd`：443 只放新加坡 `43.160.208.238` 与管理员 IP，80 全网（只服务证书验证，其余直接断开），22 只放管理员 IP | 释放弹性 IP、删安全组 |
+| 域名 / 证书 | DNSPod `face` A 记录 TTL 60；Let's Encrypt（certbot webroot `/var/www/letsencrypt`，自动续期，续期后 reload） | 删 DNS 记录 |
+| 库主机防火墙 | 新增 1433 ← `32.237.25.185` | 删这一条 |
+| 数据库账号 | `face_ingest_shadow`（脚本自检通过：两表整表只读、名单表五列只读） | 文件头的 `DROP USER` / `DROP LOGIN` |
+| 影子机目录 | 源码 `/opt/hb-face/src`（仓库导出）、`.env` `/opt/hb-face/.env`（root 600）、模型 `/opt/hb-face-models`、数据 `/var/lib/hb-face/{storage,config,library,shadow}`（1000:1000 700）；原始报文保留 1 天（影子模式处理完即删，只有处理失败的会留到期） | 停容器后按需删除 |
+| 影子机 Nginx | `/etc/nginx/sites-available/face-ingest.conf`：由仓库两份片段生成（`/face-ingest/`、`/hik/` 两块 + 只放行主后台的 `internal` 块）。Ubuntu 自带的 nginx 1.24 不认 `http2 on;`，要写在 `listen` 上 | — |
+| 主后台 | Api / Shared / compose 与 main `8bf96db15` 相同（含 #1584、#1587、#1596；部署时用的是 #1596 合入前的头提交 `9e9b15233`，合入后核对三处无差异），预演删除 0、变更 12 个文件；迁移 `20261204.001-face-store-profile-engine` 已执行（只加了这一项）；`.env` 追加 `FACE_MATCH_LOCAL_*` 两项 | 镜像回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-sync-20261205062508`；源码备份 `master-Vite/backups/face-local-sync-20261205062427`；`.env` 备份 `.env.bak-face-local-20261205063501`。`Engine` 列旧版 API 无害，回滚不用删 |
+| 新加坡镜像 | 443 块加 `upstream face_ingest_shadow`、`/face-ingest/` 里两行 `mirror`、`location = /__face_ingest_shadow`（含 `proxy_ssl_verify_depth 3`） | 删两行 `mirror`；整文件备份 `.bak-face-shadow-mirror-20261205063722`（镜像前）与 `.bak-face-shadow-depth-20261205063848` |
+
+上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。**上线时门店未营业，真实抓拍走完影子流程（`shadow-yyyyMMdd.jsonl` 出现第一行）待开门后确认。**
+
+已知问题：主后台的 HttpClient 默认按 Information 记录每次请求的完整地址，`face-match-local` 的请求路径里带名单 / 员工的人员编号（不可逆哈希，不含姓名），每分钟也会多出十几行日志；需要另外把这个 HttpClient 的日志级别调到 Warning。
 
 **阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
