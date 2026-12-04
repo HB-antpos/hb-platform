@@ -1305,6 +1305,11 @@ builder.Services.AddHttpClient(
         client => client.Timeout = BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.RequestTimeout
     )
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+// 同步请求的地址里带人员编号、每分钟一轮：HttpClient 默认的逐请求 Information 日志只留 Warning 及以上（理由见常量注释）。
+builder.Logging.AddFilter(
+    BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.HttpClientLogCategory,
+    LogLevel.Warning
+);
 builder.Services.AddSingleton<
     BlazorApp.Api.Features.FaceMatch.IFaceLocalLibraryClient,
     BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient
