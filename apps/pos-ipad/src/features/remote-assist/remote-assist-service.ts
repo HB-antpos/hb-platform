@@ -54,6 +54,7 @@ export type RemoteAssistInstalledStatus = Readonly<{
   /**
    * 系统记录的安装来源是「本地文件 / 下载文件」（旧版收银 App 经系统安装器装的就是这样）：
    * 安卓 13 起多半被「受限制的设置」拦住，RustDesk Input 无障碍开不了，要店员先在应用信息里放行。
+   * 注意 false 不等于不受限：安卓 16 起会话安装（packageSource 未指定）也受限，判定见 isClientInputLikelyRestricted。
    * 店员放行后这个值也不会变，只作提示；旧原生包不回这个字段（undefined）。
    */
   installedFromUntrustedSource?: boolean;

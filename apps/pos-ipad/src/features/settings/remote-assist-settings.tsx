@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Text, View } from "react-native";
+import { AppState, Platform, Text, View } from "react-native";
 
 import { settingsText, type SettingsCopyKey, type SettingsLocale } from "./settings-copy";
 
@@ -11,6 +11,7 @@ import type {
   RemoteAssistView,
 } from "@/features/remote-assist/remote-assist-service";
 import {
+  isClientInputLikelyRestricted,
   planRemoteAssistSetup,
   RemoteAssistSetupWizard,
   type RemoteAssistSetupSnapshot,
@@ -45,10 +46,13 @@ type Feedback =
  * 从系统安装器、RustDesk 或系统设置页回来时（AppState 变 active）自动刷新状态。
  */
 export function RemoteAssistCard({
+  androidApiLevel = currentAndroidApiLevel(),
   locale,
   onInstallAudit,
   service,
 }: Readonly<{
+  /** 安卓 API 级别，判断「受限制的设置」用；默认取本机，非安卓为 null。测试可注入。 */
+  androidApiLevel?: number | null;
   locale: SettingsLocale;
   /** 可选：安装器 / 授权页已打开或安装失败时记一条员工审计。 */
   onInstallAudit?: RemoteAssistInstallAuditHandler | undefined;
@@ -243,8 +247,11 @@ export function RemoteAssistCard({
   };
 
   const plan = useMemo(() => planRemoteAssistSetup({ view, readiness }), [view, readiness]);
-  // 旧版收银 App 经系统安装器装的 RustDesk：安卓 13 起无障碍多半被「受限制的设置」拦着。
-  const untrustedSource = view?.kind === "loaded" && view.installed.installedFromUntrustedSource === true;
+  // 无障碍多半被「受限制的设置」拦着（判定见 isClientInputLikelyRestricted）：引导写得更明确、清单写明被系统限制。
+  const restrictedLikely =
+    view?.kind === "loaded" &&
+    view.installed.installed &&
+    isClientInputLikelyRestricted(view.installed.installedFromUntrustedSource, androidApiLevel);
   const status = describeStatus(view, t);
   const server = view?.kind === "loaded" && view.server.status === "ready"
     ? displayServerHost(view.server.config.idServer)
@@ -268,7 +275,7 @@ export function RemoteAssistCard({
         </View>
       </View>
       {renderNotice(view, t)}
-      {readiness ? renderChecklist(readiness, t, untrustedSource) : null}
+      {readiness ? renderChecklist(readiness, t, restrictedLikely) : null}
       {plan.kind === "step" ? (
         <View style={styles.wizard} testID="settings-remote-assist-wizard">
           <Text style={styles.wizardNext} testID="settings-remote-assist-wizard-next">
@@ -287,10 +294,10 @@ export function RemoteAssistCard({
           {plan.step === "accessibility" ? (
             <View style={styles.restricted} testID="settings-remote-assist-restricted">
               <Text
-                style={untrustedSource ? styles.feedbackDanger : styles.cardHint}
+                style={restrictedLikely ? styles.feedbackDanger : styles.cardHint}
                 testID="settings-remote-assist-restricted-hint"
               >
-                {t(untrustedSource ? "remoteAssist.restricted.likely" : "remoteAssist.restricted.fallback")}
+                {t(restrictedLikely ? "remoteAssist.restricted.likely" : "remoteAssist.restricted.fallback")}
               </Text>
               {/* 旧安卓原生包没有这个入口：只留文字里的手动路径，这段引导照样能随 OTA 生效。 */}
               {service.canOpenClientAppDetails ? (
@@ -378,8 +385,15 @@ function renderNotice(view: RemoteAssistView | null, t: Translate) {
   );
 }
 
+/** 本机安卓 API 级别；非安卓或读不出时为 null。 */
+function currentAndroidApiLevel(): number | null {
+  if (Platform.OS !== "android") return null;
+  const level = typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version);
+  return Number.isFinite(level) ? level : null;
+}
+
 /** 就绪清单：总部能否从地址簿直接连上本机，一眼看出缺哪一项。 */
-function renderChecklist(readiness: RemoteAssistReadiness, t: Translate, untrustedSource: boolean) {
+function renderChecklist(readiness: RemoteAssistReadiness, t: Translate, restrictedLikely: boolean) {
   const client = readiness.client;
   const rows: Readonly<{ id: string; label: SettingsCopyKey; ok: boolean | null; detail?: SettingsCopyKey }>[] = [
     {
@@ -393,8 +407,8 @@ function renderChecklist(readiness: RemoteAssistReadiness, t: Translate, untrust
       id: "input",
       label: "remoteAssist.check.input",
       ok: client?.inputEnabled ?? null,
-      // 没开且安装来源不受信：直接写明是被系统限制，而不是笼统的「需处理」。
-      ...(client && !client.inputEnabled && untrustedSource ? { detail: "remoteAssist.check.restricted" as const } : {}),
+      // 没开且多半被系统限制：直接写明是被系统限制，而不是笼统的「需处理」。
+      ...(client && !client.inputEnabled && restrictedLikely ? { detail: "remoteAssist.check.restricted" as const } : {}),
     },
     { id: "boot", label: "remoteAssist.check.boot", ok: client ? client.startOnBoot && client.canStartOnBoot : null },
     {
