@@ -1675,10 +1675,10 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 
 **阶段 2（影子试点）部署步骤**（悉尼试点机，AWS 悉尼区 t4g.large，arm64；2026-12-04 已在本机 arm64 用同一份 Dockerfile 与两个 compose 文件冒烟通过）：
 
-1. **机器**：数据盘用加密的 EBS 卷；安全组只开 443（入）与出站；绑定弹性 IP；给它一个域名（方案建议 `face.hotbargain.vip`）并签证书。**这个域名直接解析到这台机器，不要经过 CDN**：内部接口按来源 IP 放行，经过 CDN 时看到的是 CDN 节点；主站 `hotbargain.vip` 前面有 CDN，所以主后台的出口 IP 也不能用它的解析结果，要在主后台服务器上实际查一次。
+1. **机器**：数据盘用加密的 EBS 卷；安全组只开 443（入）与出站；绑定弹性 IP；给它一个域名（方案建议 `face.hotbargain.vip`）并签证书。**这个域名直接解析到这台机器，不要经过 CDN**：内部接口按来源 IP 放行，经过 CDN 时看到的是 CDN 节点。主后台的出口 IP 要在主后台服务器上实际查一次（`curl -s https://checkip.amazonaws.com`；2026-12-05 实查为 `43.160.208.238`，与 `hotbargain.vip` 的解析结果相同，主站没有挂 CDN）。
 2. **模型**：在任意有 Python 的机器上准备好再拷过去（模型不是密钥）：
    `python3 -m venv .venv && .venv/bin/pip install -r scripts/ops/face-models/requirements.txt && .venv/bin/python scripts/ops/face-models/prepare_face_models.py /opt/hb-face-models`
-   脚本任何一项核对不通过都以非 0 退出、不写最终文件。
+   脚本任何一项核对不通过都以非 0 退出、不写最终文件。它会调用 `scripts/ops/face-eval/make_dynamic_yunet.py` 转换 YuNet，只拷部分目录到服务器时这个文件也要带上。
 3. **目录**：存储目录、配置目录同 13 节；另建特征库目录与影子结果目录，都用 `sudo install -d -o 1000 -g 1000 -m 700`，放在加密盘上、不放在任何会被 `rsync --delete` 的目录下。
 4. **数据库账号**：在主库执行 `face-ingest-shadow-db-login.sql`（用法见文件头），影子机 `.env` 的 `FACE_INGEST_DB_CONNECTION` 用这个只读账号。自检不通过（52761 / 52762）时不要用。
 5. **`.env`**（除 13 节的基础项外）：`FACE_MATCH_MODEL_HOST_PATH`、`FACE_MATCH_LIBRARY_HOST_PATH`、`FACE_MATCH_SHADOW_HOST_PATH`（三个宿主机路径）、`FACE_MATCH_SHADOW_ENABLED=true`、`FACE_MATCH_LOCAL_ADMIN_KEY`（`openssl rand -hex 24` 生成，**密钥**，只写在 `.env`）。影子模式不需要腾讯云凭据，也不需要 COS。
@@ -1686,7 +1686,7 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
    `sudo docker compose -p hbweb_face_ingest --env-file .env -f BlazorApp.FaceIngest/docker-compose.face-ingest.yml -f BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml up -d --build`
    期望日志：`tencentAvailable=False`、`models are the evaluated versions`、`Local face engine ready`、Warning `running in SHADOW MODE`；`docker stats` 约 350–400MB。
 7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块（`/face-ingest/` 块里嵌套的「大小写变体 404」要一起带上），加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403，`/face-ingest/INTERNAL/...` 从任何地方都期望 404。
-8. **主后台**：主 API 的 `.env` 加 `FaceMatch__Local__BaseUrl=https://<悉尼域名>/face-ingest` 与 `FaceMatch__Local__AdminKey`（同第 5 步），重启主 API。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
+8. **主后台**：主 API 的 `.env` 加 `FACE_MATCH_LOCAL_BASE_URL=https://<悉尼域名>/face-ingest` 与 `FACE_MATCH_LOCAL_ADMIN_KEY`（同第 5 步），重建主 API 容器（compose 没有 `env_file`，靠 `docker-compose.yml` 里的 `FaceMatch__Local__*` 两行映射传进容器）。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
 9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
 10. **新加坡入口加固**（与试点无关）：**2026-12-04 已上线**。443 server 块里加了 `/face-ingest/internal/` 的 404 块，并在 `/face-ingest/` 块里嵌套了不区分大小写的 404（服务端路由不区分 ASCII 大小写，只有前者时 `/face-ingest/INTERNAL/...` 仍会被转给服务）。公网实测各种大小写与百分号编码写法都回 Nginx 自己的 404，健康检查、错误 token、漏写前缀、明文 HTTP 与改动前一致，重载后真实抓拍照常处理。改动前的配置备份在 vhost 同目录 `www.hotbargain.vip.conf.bak-face-internal-20261204182815`（两块都没加）与 `.bak-face-internal-case-20261204183255`（只加了独立 404 块）；回退：`sudo cp -p <备份> www.hotbargain.vip.conf && sudo nginx -t && sudo systemctl reload nginx`。
 

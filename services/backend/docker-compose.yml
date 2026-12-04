@@ -211,6 +211,10 @@ services:
       # 名单条目到期后参考照片的宽限期（天）：期内可续期，0 = 到期即删；默认 30，上限 90。
       - FaceMatch__Unwelcome__ExpiredGraceDays=${FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS:-30}
       - FaceMatch__BackgroundEnabled=${FACE_MATCH_BACKGROUND_ENABLED:-true}
+      # 本地人脸特征库同步（自建比对，docs/runbooks/face-ingest.md 17.13 第 8 步）：主后台定期把名单库 / 员工库核对到跑本地引擎的接收服务。
+      # 地址与密钥都配了才启用；默认都为空 = 同步任务不运行，与原来完全相同。密钥与接收服务的 FACE_MATCH_LOCAL_ADMIN_KEY 同值，只写在服务器 .env。
+      - FaceMatch__Local__BaseUrl=${FACE_MATCH_LOCAL_BASE_URL:-}
+      - FaceMatch__Local__AdminKey=${FACE_MATCH_LOCAL_ADMIN_KEY:-}
       # App 系统推送（走 Expo 推送服务，docs/runbooks/notification-push.md）：默认关闭，两项都带 :- 默认值，
       # 没有这些变量的主 API 部署不会失败。上线顺序：先 --schema=migrate、再部署，最后才在服务器 .env 把 EXPO_PUSH_ENABLED 改成 true。
       # EXPO_ACCESS_TOKEN 是 EAS 账号的访问令牌（可空；EAS 项目开启「增强推送安全」时必填），只从服务器 .env 注入，不写进仓库。
