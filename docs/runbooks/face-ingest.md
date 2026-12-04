@@ -1708,6 +1708,6 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 
 上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。**上线时门店未营业，真实抓拍走完影子流程（`shadow-yyyyMMdd.jsonl` 出现第一行）待开门后确认。**
 
-已知问题：主后台的 HttpClient 默认按 Information 记录每次请求的完整地址，`face-match-local` 的请求路径里带名单 / 员工的人员编号（不可逆哈希，不含姓名），每分钟也会多出十几行日志；需要另外把这个 HttpClient 的日志级别调到 Warning。
+已修复（2026-12-05 当天）：主后台的 HttpClient 原本默认按 Information 记录每次请求的完整地址，`face-match-local` 的请求路径里带名单 / 员工的人员编号（不可逆哈希，不含姓名），每分钟还多出十几行日志。#1598 把类别 `System.Net.Http.HttpClient.face-match-local` 过滤到 Warning，06:59 部署（只换 `Program.cs` 与 `FaceLocalLibraryClient.cs`，无迁移；回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-log-warning-20261205065019`，源码备份 `master-Vite/backups/face-local-log-warning-20261205064958`）。部署后这一类日志为 0 行。同步任务只在有增删或失败时打日志（`本地人脸特征库核对完成` / `核对已暂停` 等），平时不出声；要确认它在跑，可以在影子机上统计来自新加坡的 443 包（门店营业时间会混入镜像流量）。
 
 **阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
