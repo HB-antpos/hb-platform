@@ -448,6 +448,8 @@ builder.Services.AddRateLimiter(PasswordResetRateLimits.Configure);
 builder.Services.AddRateLimiter(PosReceiptRateLimits.Configure);
 builder.Services.AddRateLimiter(NetworkDiagnosticsRateLimits.Configure);
 builder.Services.AddRateLimiter(BrowserExtensionCaptureRateLimits.Configure);
+// 设备管家登记接口不带凭据，按可信客户端 IP 限流（挡开通码穷举）。
+builder.Services.AddRateLimiter(BlazorApp.Api.Services.DeviceAgent.DeviceAgentRateLimits.Configure);
 
 // --------------------- JWT认证配置 ---------------------
 // 🔐 配置JSON Web Token（JWT）身份验证
@@ -902,6 +904,18 @@ builder.Services.Configure<BrowserExtensionOptions>(
 builder.Services.Configure<RemoteMaintenanceOptions>(
     builder.Configuration.GetSection(RemoteMaintenanceOptions.SectionName));
 builder.Services.AddScoped<RemoteMaintenanceService>();
+// 安卓平板「设备管家」：公司版 RustDesk 安装包直接复用远程维护的配置与就绪校验。
+builder.Services.AddScoped<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider,
+    BlazorApp.Api.Services.DeviceAgent.RemoteMaintenanceRustdeskArtifactProvider
+>();
+builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentService>(sp =>
+    new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+        sp.GetRequiredService<SqlSugarContext>().Db,
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider>(),
+        sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
+        sp.GetRequiredService<TimeProvider>()
+    ));
 builder.Services.AddScoped<RemoteMaintenanceSchemaReadiness>();
 builder.Services.AddScoped<IRustDeskCompatService, RustDeskCompatService>();
 builder.Services.AddScoped<RustDeskCompatSchemaReadiness>();

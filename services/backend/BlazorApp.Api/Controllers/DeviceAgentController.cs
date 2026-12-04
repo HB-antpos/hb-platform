@@ -1,0 +1,96 @@
+using System.Text.Json;
+using BlazorApp.Api.Models;
+using BlazorApp.Api.Services.DeviceAgent;
+using BlazorApp.Shared.DTOs;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace BlazorApp.Api.Controllers;
+
+/// <summary>
+/// 门店安卓平板上的「设备管家」调用的接口。管家不是登录用户：登记凭一次性开通码，
+/// 其余接口凭登记时发下去的本机凭据（两个请求头），所以整个控制器对登录态匿名、在动作里自己认证。
+/// 管家把任何非 2xx 都当失败处理并沿用上一份策略，状态码只是给排查看的。
+/// </summary>
+[ApiController]
+[Route("api/device-agent")]
+[AllowAnonymous]
+public sealed class DeviceAgentController(IDeviceAgentService service) : ControllerBase
+{
+    public const string DeviceIdHeader = "X-Device-Agent-Id";
+    public const string DeviceKeyHeader = "X-Device-Agent-Key";
+    private const string ApkContentType = "application/vnd.android.package-archive";
+
+    [HttpPost("enroll")]
+    [RequestSizeLimit(32 * 1024)]
+    [EnableRateLimiting(DeviceAgentRateLimits.EnrollPolicy)]
+    public async Task<IActionResult> Enroll([FromBody] DeviceAgentEnrollRequest request)
+    {
+        // 响应里有本机凭据明文，任何一层都不许缓存。
+        Response.Headers.CacheControl = "no-store";
+        var result = await service.EnrollAsync(request);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    [HttpGet("policy")]
+    public async Task<IActionResult> GetPolicy()
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is not { } device)
+        {
+            return DeviceUnauthorized();
+        }
+
+        var result = await service.GetDevicePolicyAsync(device);
+        if (result.Success)
+        {
+            return Ok(result);
+        }
+
+        return result.ErrorCode == DeviceAgentErrorCodes.PolicyNotConfigured
+            ? NotFound(result)
+            : StatusCode(StatusCodes.Status503ServiceUnavailable, result);
+    }
+
+    [HttpPost("heartbeat")]
+    [RequestSizeLimit(32 * 1024)]
+    public async Task<IActionResult> Heartbeat([FromBody] JsonElement heartbeat)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is not { } device)
+        {
+            return DeviceUnauthorized();
+        }
+
+        var result = await service.RecordHeartbeatAsync(device, heartbeat);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>策略里没给下载地址的安装包（公司版 RustDesk）从这里下，支持断点续传。</summary>
+    [HttpGet("artifacts/{packageName}")]
+    public async Task<IActionResult> DownloadArtifact(string packageName)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is null)
+        {
+            return DeviceUnauthorized();
+        }
+
+        var result = service.GetArtifact(packageName);
+        if (!result.Success)
+        {
+            return NotFound(result);
+        }
+
+        return PhysicalFile(result.Data!.Path, ApkContentType, result.Data.FileName, enableRangeProcessing: true);
+    }
+
+    private Task<DeviceAgentDevice?> AuthenticateAsync() =>
+        service.AuthenticateAsync(
+            Request.Headers[DeviceIdHeader].ToString(),
+            Request.Headers[DeviceKeyHeader].ToString());
+
+    private UnauthorizedObjectResult DeviceUnauthorized() =>
+        Unauthorized(ApiResponse<object>.Error("设备凭据无效或已被吊销", DeviceAgentErrorCodes.Unauthorized));
+}
