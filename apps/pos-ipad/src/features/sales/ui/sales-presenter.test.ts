@@ -29,6 +29,8 @@ import {
   type CartLine,
   type CartSnapshot,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import {
   markOpenItemTiming,
   setOpenItemTimingSink,
@@ -2464,5 +2466,38 @@ test("手点加入无码商品失败时上报 failure 与 presenter 错误码；
     presenter.destroy();
   } finally {
     release();
+  }
+});
+
+test("现金结账抛错仍退回现金页显示 cash-failed，并把原始异常写进销售诊断日志", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  const failure = Object.assign(new Error("ledger write failed"), {
+    code: "SQLITE_FULL",
+  });
+  const { presenter } = createPresenter({
+    cart: new MemoryCartPort(discountedToZeroCart()),
+    workflow: createWorkflow(async () => {
+      throw failure;
+    }),
+  });
+  try {
+    assert.deepEqual(await presenter.startCheckout(), { kind: "zero-total" });
+    assert.equal(await presenter.submitCash(), false);
+    assert.equal(presenter.getState().phase, "cash");
+    assert.equal(presenter.getState().errorCode, "cash-failed");
+
+    assert.equal(drafts.length, 1);
+    const draft = drafts[0]!;
+    assert.equal(draft.level, "Error");
+    assert.equal(draft.category, "sales.diagnostic");
+    assert.equal(draft.error, failure);
+    assert.equal(draft.properties?.action, "complete-cash");
+    assert.equal(draft.properties?.errorCode, "cash-failed");
+    assert.equal(draft.properties?.errorOwnCode, "SQLITE_FULL");
+    assert.equal(draft.properties?.["ctx.checkoutIntentId"], "checkout-intent-1");
+  } finally {
+    uninstall();
+    presenter.destroy();
   }
 });

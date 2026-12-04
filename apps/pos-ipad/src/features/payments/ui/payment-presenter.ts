@@ -3,6 +3,7 @@ import type {
   PaymentProvider,
   TenderMethod,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   LinklyOperatorPublicResult,
   LinklyOperatorInteraction,
@@ -32,6 +33,10 @@ import {
   type VoucherShortfallPreview,
 } from "@/features/payments/voucher/voucher-shortfall";
 import { calculateCashSettlement } from "@/features/sales/domain";
+import {
+  reportPaymentDiagnostic,
+  type PaymentDiagnosticReporter,
+} from "@/features/payments/diagnostics/payment-diagnostics";
 
 export type PaymentUiMethod = "cash" | PaymentProvider;
 
@@ -257,6 +262,11 @@ export type PaymentPresenterDependencies = Readonly<{
   createActionId(): string;
   /** 只读查券余额，用于「余额不足改用混合支付」提示；缺省时不预查。 */
   lookupVoucherBalance?: VoucherBalanceLookup;
+  /**
+   * 付款页动作失败时上报原始异常（中心日志 payment.diagnostic）。界面只显示固定错误码，
+   * 没有这条旁路远程就无从得知真正失败原因；缺省时不上报，行为不变。
+   */
+  reportDiagnostic?: PaymentDiagnosticReporter;
 }>;
 
 export const LINKLY_SAFE_OPERATOR_KEYS = Object.freeze([
@@ -397,7 +407,7 @@ export class PaymentPresenter {
 
   public initialize(): Promise<boolean> {
     if (this.state.initialized) return Promise.resolve(true);
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("initialize", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "loading",
         runtimeErrorCode: null,
@@ -429,7 +439,7 @@ export class PaymentPresenter {
   }
 
   public load(orderGuid: string): Promise<boolean> {
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("load", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "loading",
         runtimeErrorCode: null,
@@ -555,7 +565,17 @@ export class PaymentPresenter {
         snapshot,
         errorCode: null,
       });
-    } catch {
+    } catch (error) {
+      // 读取 / 自动选择 Linkly 终端失败时刷卡入口不可用；页面销毁导致的中止属于正常取消，不上报。
+      if (!this.linklyTerminalAbort.signal.aborted) {
+        reportSwallowedError({
+          area: "payment",
+          action: "linkly-load-terminals",
+          errorCode: "LINKLY_TERMINAL_SELECTION_FAILED",
+          error,
+          context: { environment: configuration.environment, autoSelectSingle },
+        });
+      }
       return Object.freeze({
         kind: "failed",
         environment: configuration.environment,
@@ -599,13 +619,31 @@ export class PaymentPresenter {
           latest.selectionRevision,
           this.linklyTerminalAbort.signal,
         );
-      } catch {
+      } catch (selectError) {
+        // 切换终端的 PUT 失败（结果不明，随后只重读）；界面可能无提示，记下原始异常。
+        if (!this.linklyTerminalAbort.signal.aborted) {
+          reportSwallowedError({
+            area: "payment",
+            action: "linkly-select-terminal",
+            error: selectError,
+            context: { environment: configuration.environment, terminalId: targetId },
+          });
+        }
         try {
           latest = await configuration.port.readTerminals(
             configuration.environment,
             this.linklyTerminalAbort.signal,
           );
-        } catch {
+        } catch (readError) {
+          if (!this.linklyTerminalAbort.signal.aborted) {
+            reportSwallowedError({
+              area: "payment",
+              action: "linkly-reread-terminals",
+              errorCode: "LINKLY_TERMINAL_SELECTION_FAILED",
+              error: readError,
+              context: { environment: configuration.environment, terminalId: targetId },
+            });
+          }
           if (!this.destroyed) {
             this.patch({
               linklyTerminals: Object.freeze({
@@ -755,7 +793,7 @@ export class PaymentPresenter {
       return Promise.resolve(false);
     }
 
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("submit-selected", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -880,7 +918,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("recover", async (revision) => {
       if (!options.background) {
         this.patchIfCurrent(revision, {
           phase: "submitting",
@@ -926,7 +964,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("void-blocked-tender-reversal", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -941,7 +979,16 @@ export class PaymentPresenter {
         // 授权取消或处置失败：回读耐久快照恢复阻断页，再由外层展示错误码。
         const current = await this.dependencies.runtime
           .read(orderGuid)
-          .catch(() => null);
+          .catch((readError: unknown) => {
+            // 回读失败时阻断页停在旧状态；原始的作废失败由 runExclusive 统一上报，这里只补记回读失败。
+            reportSwallowedError({
+              area: "payment",
+              action: "void-blocked-reversal-reread",
+              error: readError,
+              context: { orderGuid },
+            });
+            return null;
+          });
         if (current && this.isCurrent(revision)) this.applySnapshot(current);
         throw error;
       }
@@ -958,7 +1005,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("cancel", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -990,7 +1037,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("remove-tender", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -1015,7 +1062,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("send-linkly-key", async (revision) => {
       const result = await this.dependencies.linklyOperator!.sendKey({
         attemptId: this.state.attemptId!,
         key,
@@ -1055,7 +1102,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive(`linkly-${action}`, async (revision) => {
       const result =
         action === "printed"
           ? await this.dependencies.linklyOperator!.markReceiptPrinted(
@@ -1191,7 +1238,11 @@ export class PaymentPresenter {
     });
   }
 
+  /**
+   * @param action 动作名，只用于诊断上报（如 submit-selected），不参与任何判断。
+   */
   private runExclusive(
+    action: string,
     operation: (revision: number) => Promise<boolean>,
     options: Readonly<{ background?: boolean }> = {},
   ): Promise<boolean> {
@@ -1206,9 +1257,22 @@ export class PaymentPresenter {
     const pending = Promise.resolve()
       .then(() => operation(revision))
       .catch((error: unknown) => {
+        const errorCode = runtimeErrorCode(error);
+        // 界面只拿到固定错误码；原始异常（类型、消息、调用栈）连同当时的付款状态写进中心日志。
+        // 页面已切走（revision 过期）也照样上报：失败本身是真实发生的。
+        reportPaymentDiagnostic(this.dependencies.reportDiagnostic, {
+          stage: "presenter-action",
+          action,
+          errorCode,
+          orderGuid: this.state.orderGuid,
+          attemptId: this.state.attemptId,
+          provider: this.state.provider ?? this.state.selectedMethod,
+          attemptState: this.state.phase,
+          error,
+        });
         if (this.isCurrent(revision)) {
           this.patch({
-            runtimeErrorCode: runtimeErrorCode(error),
+            runtimeErrorCode: errorCode,
           });
         }
         return false;
@@ -1452,7 +1516,14 @@ function safeProviderAvailability(
         Object.freeze({ ...entry }),
       ),
     );
-  } catch {
+  } catch (error) {
+    // 读取失败时付款页一个刷卡方式都不显示，收银员只能收现金；记下原因。
+    reportSwallowedError({
+      area: "payment",
+      action: "list-provider-availability",
+      error,
+      level: "Error",
+    });
     return Object.freeze([]);
   }
 }
@@ -1500,7 +1571,14 @@ function isCashAvailable(dependencies: PaymentPresenterDependencies): boolean {
       typeof dependencies.runtime.startCash === "function" &&
       dependencies.runtime.canTakeCash?.() === true
     );
-  } catch {
+  } catch (error) {
+    // 现金入口被隐藏会让收银员无法收现金；记下会话读取失败的原始异常。
+    reportSwallowedError({
+      area: "payment",
+      action: "check-cash-available",
+      error,
+      level: "Error",
+    });
     // 当前可信会话不可读取时不暴露现金入口，避免 UI 与服务端权限失配。
     return false;
   }

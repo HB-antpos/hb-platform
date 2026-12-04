@@ -26,6 +26,7 @@ import {
 } from "./installment-presenter";
 
 import type { Money, PaymentProvider } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { LinklySafeOperatorKey } from "@/features/payments/runtime/linkly-operator-runtime";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import type { PaymentProviderAvailability } from "@/features/payments/runtime/payment-provider-registry";
@@ -143,7 +144,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
 
   public initialize(): Promise<boolean> {
     if (this.state.initialized) return Promise.resolve(true);
-    return this.runExclusive(async () => {
+    return this.runExclusive("initialize", async () => {
       if (!this.options.initialOnline) {
         this.patch({
           initialized: true,
@@ -249,7 +250,16 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           installmentGuid: entry.installmentGuid,
           online: true,
         }),
-        this.options.workflow.getRepaymentCapabilities?.().catch(() => null),
+        this.options.workflow.getRepaymentCapabilities?.().catch((error: unknown) => {
+          // 能力读取失败按「无能力」继续；原始异常留给中心日志排查。
+          reportSwallowedError({
+            area: "installment",
+            action: "load-repayment-capabilities",
+            error,
+            context: { installmentGuid: entry.installmentGuid },
+          });
+          return null;
+        }),
       ]).then(([loadedProviders, loadedDetails]) => [loadedProviders, loadedDetails] as const);
       if (!details || details.status !== "Active" || details.balanceCents <= 0) {
         this.patch({
@@ -520,7 +530,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
       correlationId: createInstallmentAuditCorrelationId(this.options.audit),
     });
 
-    return this.runExclusive(async () => {
+    return this.runExclusive("checkout-submit", async () => {
       try {
         const details =
           entry.kind === "installment-create"
@@ -569,6 +579,20 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         return true;
       } catch (error) {
         const failureCode = repaymentSubmitFailureCode(error);
+        // 界面只显示固定错误码、审计只记失败码；原始异常写中心日志，门店卡单时才查得到真因。
+        reportSwallowedError({
+          area: "installment",
+          action: "checkout-submit",
+          errorCode: failureCode,
+          error,
+          level: "Error",
+          context: {
+            entryKind: entry.kind,
+            installmentGuid: attempt.installmentGuid,
+            method,
+            provider: cardProvider ?? null,
+          },
+        });
         // 续付 claim 的确定性失败已由本地 action 仓储写过审计，这里不重复。
         if (
           attempt.kind === "create" ||
@@ -587,8 +611,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           recoveryRequired =
             (await this.options.workflow.hasRecoveryRequired?.()) ??
             true;
-        } catch {
+        } catch (probeError) {
           // 本地耐久事实无法核实时必须 fail closed，禁止切换账本。
+          reportSwallowedError({
+            area: "installment",
+            action: "checkout-submit-recovery-check",
+            error: probeError,
+          });
         }
         // 结果未知：恢复 / 取消成功时再按同一关联号补记结论。
         this.pendingAuditAttempt = recoveryRequired ? attempt : null;
@@ -612,7 +641,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
 
   public recover(): Promise<boolean> {
     if (!this.state.allowedActions.recover) return Promise.resolve(false);
-    return this.runExclusive(async () => {
+    return this.runExclusive("recover", async () => {
       const workflow = this.options.workflow;
       try {
         const details = await workflow.recoverBlocking();
@@ -629,6 +658,20 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 恢复失败后会落到下面三种界面结果之一；每处在 patch 前带上实际显示的错误码上报原始异常。
+        const reportRecoverFailure = (
+          errorCode: string,
+          level: "Warning" | "Error" = "Error",
+        ): void => {
+          reportSwallowedError({
+            area: "installment",
+            action: "recover",
+            errorCode,
+            error,
+            level,
+            context: { phase: this.state.phase },
+          });
+        };
         if (
           error instanceof InstallmentWorkflowError &&
           error.code === "cash-confirmation-required"
@@ -636,12 +679,24 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
           let prepared = null;
           try {
             prepared = await workflow.inspectPreparedCashRepayment?.();
-          } catch {
+          } catch (inspectError) {
             // 当前 cashier 无法恢复确认时，仍可继续检查主管取消边界。
+            reportSwallowedError({
+              area: "installment",
+              action: "recover-inspect-prepared-collection",
+              error: inspectError,
+            });
           }
           if (prepared) {
             const appliedCents = prepared.amountCents;
             const collection = prepared.collection ?? "cash";
+            // 待收银员确认收款属正常恢复分支，按 Warning 记录。
+            reportRecoverFailure(
+              collection === "manual-card"
+                ? "INSTALLMENT_MANUAL_CARD_CONFIRMATION_REQUIRED"
+                : "INSTALLMENT_CASH_CONFIRMATION_REQUIRED",
+              "Warning",
+            );
             this.cashOperationHash = prepared.operationHash;
             this.cashPath = prepared.path ?? "recovery";
             this.preparedInstallmentGuid = prepared.installmentGuid;
@@ -690,6 +745,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
             if (prepared) {
               const appliedCents = prepared.amountCents;
               const collection = prepared.collection ?? "cash";
+              reportRecoverFailure("PAYMENT_RECOVERY_FAILED");
               this.cashOperationHash = prepared.operationHash;
               this.cashPath = prepared.path ?? "recovery";
               this.preparedInstallmentGuid = prepared.installmentGuid;
@@ -721,10 +777,21 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
               });
               return false;
             }
-          } catch {
+          } catch (inspectError) {
             // 主管取消探测失败时保留恢复阻断，不伪造可取消事实。
+            reportSwallowedError({
+              area: "installment",
+              action: "recover-inspect-cancellable-collection",
+              error: inspectError,
+            });
           }
         }
+        reportRecoverFailure(
+          error instanceof InstallmentWorkflowError &&
+            error.code === "online-required"
+            ? "ONLINE_REQUIRED"
+            : "PAYMENT_RECOVERY_FAILED",
+        );
         const cardCancel = await this.refreshCardCancellation();
         this.patch({
           phase: "recovery-required",
@@ -747,7 +814,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
 
   private confirmPreparedCashRepayment(): Promise<boolean> {
     const attempt = this.preparedCollectionAttempt();
-    return this.runExclusive(async () => {
+    return this.runExclusive("confirm-prepared-collection", async () => {
       this.cashConfirmationStartedAt = this.monotonicNowMilliseconds();
       const workflow = this.options.workflow;
       try {
@@ -787,6 +854,22 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 钱已在手但入账失败：收银员被卡在恢复态，原始异常必须进中心日志。
+        reportSwallowedError({
+          area: "installment",
+          action: "confirm-prepared-collection",
+          errorCode:
+            error instanceof InstallmentWorkflowError &&
+            error.code === "online-required"
+              ? "ONLINE_REQUIRED"
+              : "PAYMENT_CHECKOUT_FAILED",
+          error,
+          level: "Error",
+          context: {
+            installmentGuid: attempt?.installmentGuid ?? null,
+            collection: this.state.checkout.preparedCollection ?? null,
+          },
+        });
         // 钱已在手但入账失败：记失败，并留待恢复成功时按同一关联号补记成功。
         await this.appendAttemptAudit(attempt, "Failed", {
           installmentGuid: attempt?.installmentGuid ?? null,
@@ -837,7 +920,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
       return Promise.resolve(false);
     }
     const attempt = this.preparedCollectionAttempt();
-    return this.runExclusive(async () => {
+    return this.runExclusive("cancel-prepared-collection", async () => {
       try {
         await workflow.cancelPreparedCashRepayment!();
         // 确认未收款后释放已登记的现金 / 手动刷卡续付 = 取消还款。
@@ -876,6 +959,21 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 取消结果不明确、收银员停在恢复态：上报原始异常（审计只记失败码）。
+        reportSwallowedError({
+          area: "installment",
+          action: "cancel-prepared-collection",
+          errorCode:
+            cancelledCollection === "manual-card"
+              ? "INSTALLMENT_MANUAL_CARD_CANCELLATION_FAILED"
+              : "INSTALLMENT_CASH_CANCELLATION_FAILED",
+          error,
+          level: "Error",
+          context: {
+            installmentGuid: attempt?.installmentGuid ?? null,
+            collection: cancelledCollection,
+          },
+        });
         await this.appendRepaymentCancelAudit(
           attempt,
           "Failed",
@@ -916,7 +1014,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     }
     try {
       this.cancellableCard = await workflow.inspectCancellableCardRepayment();
-    } catch {
+    } catch (error) {
+      // 失败关闭（按不可取消），但原始异常要留痕：否则「取消按钮不出现」无从排查。
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-card-repayment",
+        error,
+      });
       this.cancellableCard = null;
     }
     return this.cancellableCard !== null;
@@ -942,7 +1046,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
             createInstallmentAuditCorrelationId(this.options.audit),
         })
       : null;
-    return this.runExclusive(async () => {
+    return this.runExclusive("cancel-card-repayment", async () => {
       const workflow = this.options.workflow;
       try {
         const result = await workflow.cancelPendingCardRepayment!();
@@ -1003,6 +1107,18 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 无法证明刷卡未扣款，收银员被阻断：原始异常（通道 / 网络错误）写中心日志。
+        reportSwallowedError({
+          area: "installment",
+          action: "cancel-card-repayment",
+          errorCode: "INSTALLMENT_CARD_CANCELLATION_UNCONFIRMED",
+          error,
+          level: "Error",
+          context: {
+            installmentGuid: card?.installmentGuid ?? null,
+            provider: card?.provider ?? null,
+          },
+        });
         await this.appendRepaymentCancelAudit(
           attempt,
           "Failed",
@@ -1269,7 +1385,7 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
       itemCount: null,
       correlationId: null,
     });
-    return this.runExclusive(async () => {
+    return this.runExclusive("prepare-collection", async () => {
       const workflow = this.options.workflow;
       if (!workflow.prepareCashRepayment) {
         this.patch({
@@ -1320,6 +1436,18 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         });
         return true;
       } catch (error) {
+        // 登记失败界面只给固定错误码；原始异常写中心日志（审计只有失败码）。
+        reportSwallowedError({
+          area: "installment",
+          action: "prepare-collection",
+          errorCode: repaymentSubmitFailureCode(error),
+          error,
+          level: "Error",
+          context: {
+            installmentGuid: entry.installmentGuid,
+            collection,
+          },
+        });
         // 登记阶段失败 = 本次续付未成功（未收款）；claim 确定性失败已由 action 仓储写过审计。
         if (!isRepaymentFailureAuditedByActionStore(error)) {
           await this.appendAttemptAudit(prepareAttempt, "Failed", {
@@ -1333,8 +1461,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
         try {
           recoveryRequired =
             (await workflow.hasRecoveryRequired?.()) ?? true;
-        } catch {
+        } catch (probeError) {
           // 本地耐久事实无法核实时必须 fail closed，禁止开始新操作。
+          reportSwallowedError({
+            area: "installment",
+            action: "prepare-collection-recovery-check",
+            error: probeError,
+          });
         }
         if (!recoveryRequired) {
           this.patch({
@@ -1426,7 +1559,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
                 }),
         ),
       );
-    } catch {
+    } catch (error) {
+      // 读取失败时所有刷卡通道都不可选；上报原始异常，方便排查「没有刷卡按钮」。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-providers",
+        error,
+      });
       return EMPTY_PROVIDERS;
     }
   }
@@ -1543,7 +1682,11 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     });
   }
 
+  /**
+   * @param action 动作名，只用于诊断上报（如 checkout-submit），不参与任何判断。
+   */
   private runExclusive(
+    action: string,
     operation: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.destroyed) return Promise.resolve(false);
@@ -1551,7 +1694,21 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     this.patch({ busy: true });
     const pending = Promise.resolve()
       .then(operation)
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 兜底：动作内未预料的异常只会变成 PAYMENT_CHECKOUT_FAILED，收银员无法继续收款；
+        // 原始异常连同当时的阶段写进中心日志，否则门店卡单时无从查起。
+        reportSwallowedError({
+          area: "installment",
+          action,
+          errorCode: "PAYMENT_CHECKOUT_FAILED",
+          error,
+          level: "Error",
+          context: {
+            phase: this.state.phase,
+            entryKind: this.options.entry?.kind ?? "none",
+            orderGuid: this.state.orderGuid,
+          },
+        });
         this.patch({ runtimeErrorCode: "PAYMENT_CHECKOUT_FAILED" });
         return false;
       })
@@ -1575,7 +1732,13 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     let parkable = false;
     try {
       parkable = (await workflow.canParkBlocking?.()) === true;
-    } catch {
+    } catch (error) {
+      // 探测失败按不可移交处理；上报以便排查「移交恢复中心」按钮缺失。
+      reportSwallowedError({
+        area: "installment",
+        action: "probe-parkable",
+        error,
+      });
       parkable = false;
     }
     if (
@@ -1603,11 +1766,17 @@ export class InstallmentCheckoutPresenter implements PaymentScreenPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async () => {
+    return this.runExclusive("park-for-recovery-center", async () => {
       try {
         await this.options.workflow.parkBlockingForRecoveryCenter!();
-      } catch {
+      } catch (error) {
         // 失败（无权限 / 已被处理 / 存储不支持）时留在恢复态，不改任何资金事实。
+        reportSwallowedError({
+          area: "installment",
+          action: "park-for-recovery-center",
+          errorCode: "INSTALLMENT_PARK_FAILED",
+          error,
+        });
         this.patch({ runtimeErrorCode: "INSTALLMENT_PARK_FAILED" });
         return false;
       }

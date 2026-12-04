@@ -75,6 +75,7 @@ import { useDelayedVisibility } from "./use-delayed-visibility";
 import type { CartLine, CartSnapshot } from "@/core/contracts";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { AttendanceQrDisplaySource } from "@/features/attendance-audit/attendance-audit-runtime";
 import {
   AttendanceQrEmptyCartCard,
@@ -966,7 +967,14 @@ export function SalesScreen({
       .then((result) => {
         setUtilityActionResult({ action, result });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 重打 / 开钱箱意外抛错只显示「失败」，原始异常写中心日志。
+        reportSwallowedError({
+          area: "sales",
+          action: `utility-${action}`,
+          errorCode: "failed",
+          error,
+        });
         setUtilityActionResult({ action, result: { kind: "failed" } });
       })
       .finally(() => {

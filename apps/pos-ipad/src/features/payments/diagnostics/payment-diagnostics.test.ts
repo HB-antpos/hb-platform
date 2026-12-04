@@ -66,6 +66,31 @@ test("缺失的字段用固定占位，非 Error 异常也能描述", () => {
   );
 });
 
+test("付款页动作诊断带动作名；尚未建单时订单号记 none", () => {
+  const draft = toPaymentDiagnosticLogDraft({
+    ...baseEvent,
+    stage: "presenter-action",
+    action: "submit-selected",
+    errorCode: "PAYMENT_CHECKOUT_FAILED",
+    orderGuid: null,
+    attemptId: null,
+    provider: "cash",
+    attemptState: "ready",
+  });
+  assert.equal(draft.message, "Payment presenter-action failed.");
+  assert.deepEqual(draft.properties, {
+    stage: "presenter-action",
+    errorCode: "PAYMENT_CHECKOUT_FAILED",
+    orderGuid: "none",
+    action: "submit-selected",
+    attemptId: "none",
+    provider: "cash",
+    attemptState: "ready",
+    errorName: "PaymentAttemptStateError",
+    errorOwnCode: "PAYMENT_ATTEMPT_CAS_CONFLICT",
+  });
+});
+
 test("恢复中心入口诊断：请求记 Information，被送走与移交失败记 Warning 并带原始异常", () => {
   const opened = toPaymentRecoveryCenterLogDraft("open-requested");
   assert.equal(opened.level, "Information");

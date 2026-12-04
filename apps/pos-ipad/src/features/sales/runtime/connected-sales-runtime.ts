@@ -7,9 +7,10 @@ import type {
   SalesProductSearchItem,
   SalesWorkflowPort,
 } from "../ui/sales-presenter";
-import { SalesPresenter } from "../ui/sales-presenter";
+import { SalesPresenter, transportFailureErrorCode } from "../ui/sales-presenter";
 
 import { createAud, type CartSnapshot } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
 import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import type {
@@ -942,8 +943,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           candidates = await this.findLocalCatalogCandidates(
             normalizedLookupCode,
           );
-        } catch {
+        } catch (error) {
           // 本地目录暂不可读仍可进入在线校准；失败结果保持当前购物车。
+          reportSwallowedError({
+            area: "sales",
+            action: "local-catalog-lookup",
+            error,
+          });
         }
         this.sessionGuard.assertActive();
         // 授权或本地查询可能跨越结账准备边界，回调真正继续前必须再次检查。
@@ -963,8 +969,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           let variantCandidates: readonly LocalCatalogMatch[] = [];
           try {
             variantCandidates = await this.findLocalCatalogCandidates(variant);
-          } catch {
+          } catch (error) {
             // 变体回查失败按原码未命中处理，仍走原码远程补查。
+            reportSwallowedError({
+              area: "sales",
+              action: "local-catalog-lookup-variant",
+              error,
+            });
           }
           this.sessionGuard.assertActive();
           this.preparedCheckoutGate.assertMutable();
@@ -1217,7 +1228,12 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     let timedOut: boolean;
     try {
       timedOut = await Promise.race([completed, timeout]);
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "settle-catalog-work-wait",
+        error,
+      });
       timedOut = true;
     } finally {
       // 已捕获 pending 在等待期内可正常收敛；返回结账 revision 前统一换代，
@@ -1334,8 +1350,14 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       try {
         // 先在同一 lease 内清车，阻止另一个 presenter 在 durable commit 后插入商品。
         lease.clearAfterCommittedOrder(result.orderGuid);
-      } catch {
+      } catch (error) {
         // 已提交订单不能降级成“现金失败”；Presenter 会再次发出 clear 信号并显示明确告警。
+        reportSwallowedError({
+          area: "sales",
+          action: "clear-cart-in-cash-lease",
+          error,
+          context: { orderGuid: result.orderGuid },
+        });
       }
       return result;
     });
@@ -1462,7 +1484,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           normalizeLookupCode(candidate.lookupCodeNormalized) ===
             normalizedQuery,
       );
-    } catch {
+    } catch (error) {
+      // 精确候选只作增强，读取失败退回普通关键词搜索；原因只留诊断。
+      reportSwallowedError({
+        area: "sales",
+        action: "search-exact-candidates",
+        error,
+      });
       return [];
     }
   }
@@ -1532,8 +1560,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     try {
       const local = await this.requireCatalog().findExact(OPEN_ITEM_LOOKUP_CODE);
       if (local && local.storeCode === this.identity.storeCode) return;
-    } catch {
+    } catch (error) {
       // 本地目录暂不可读时仍尝试在线补查；补查结果只写覆盖层。
+      reportSwallowedError({
+        area: "sales",
+        action: "open-item-local-lookup",
+        error,
+      });
     }
     this.sessionGuard.assertActive();
     await revalidation.revalidate(OPEN_ITEM_LOOKUP_CODE);
@@ -1637,8 +1670,16 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
             input.transactionEpoch,
           ),
       });
-    } catch {
+    } catch (error) {
       // 在线失败、锁屏、换收银员或支付 exclusive lease 均只保留本地结果。
+      // 断网属预期（每次扫码都会碰到），不上报；其余异常留诊断。
+      if (transportFailureErrorCode(error) === null) {
+        reportSwallowedError({
+          area: "sales",
+          action: "remote-scan-revalidation",
+          error,
+        });
+      }
       if (this.isCurrentRemoteLookupAttempt(input)) {
         this.completeLookupAttempt(input.attempt, {
           kind: "failed-blocked",

@@ -1,3 +1,5 @@
+import { reportSwallowedError } from "../logging/swallowed-error-log";
+
 /**
  * 「中断遗留」的未结付款 / 分期自动移交到恢复中心（销售页入口使用）。
  *
@@ -117,6 +119,7 @@ export async function autoParkInterruptedRecovery(
         blocking = await port.hasRecoveryRequired();
       } catch (error: unknown) {
         if (isCurrentCashierRequiredError(error)) throw error;
+        reportAutoParkError(kind, "probe", error);
         return fail(kind, "probe", autoParkReasonOf(error));
       }
     }
@@ -130,6 +133,7 @@ export async function autoParkInterruptedRecovery(
       outcome = await port.autoParkInterrupted();
     } catch (error: unknown) {
       if (isCurrentCashierRequiredError(error)) throw error;
+      reportAutoParkError(kind, "park", error);
       return fail(kind, "park", autoParkReasonOf(error));
     }
     if (!outcome.parked) {
@@ -141,6 +145,7 @@ export async function autoParkInterruptedRecovery(
       stillBlocking = await port.hasRecoveryRequired();
     } catch (error: unknown) {
       if (isCurrentCashierRequiredError(error)) throw error;
+      reportAutoParkError(kind, "recheck", error);
       return fail(kind, "recheck", autoParkReasonOf(error));
     }
     if (stillBlocking) {
@@ -153,5 +158,19 @@ export async function autoParkInterruptedRecovery(
     parked: true,
     ...(last ? { kind: last } : {}),
     parkedKinds: Object.freeze([...parkedKinds]),
+  });
+}
+
+/**
+ * 调用方（销售页）只记录了稳定原因码；这里补上原始异常对象（类型 / 消息 / 堆栈由中心日志统一脱敏、截断）。
+ * 收银员会话失效会原样抛出，不走这里。
+ */
+function reportAutoParkError(kind: AutoParkKind, stage: AutoParkStage, error: unknown): void {
+  reportSwallowedError({
+    area: "payment-recovery",
+    action: `auto-park-${stage}`,
+    errorCode: autoParkReasonOf(error),
+    error,
+    context: { kind },
   });
 }

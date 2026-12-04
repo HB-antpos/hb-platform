@@ -8,6 +8,7 @@ import type {
   PaymentProvider,
   PaymentProviderResult,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   LinklyCloudBackendApi,
   LinklyCloudBackendProvider,
@@ -311,7 +312,14 @@ type Loaded<T> =
 async function safelyLoad<T>(load: () => Promise<T>): Promise<Loaded<T>> {
   try {
     return { kind: "loaded", value: await load() };
-  } catch {
+  } catch (error) {
+    // 配置读取失败会让对应付款方式被拦成 *_CONFIGURATION_LOAD_FAILED（付款页不可选）；
+    // 调用栈能看出是哪个 provider 的配置，原始异常交给中心日志。
+    reportSwallowedError({
+      area: "payment",
+      action: "load-provider-configuration",
+      error,
+    });
     return { kind: "failed" };
   }
 }

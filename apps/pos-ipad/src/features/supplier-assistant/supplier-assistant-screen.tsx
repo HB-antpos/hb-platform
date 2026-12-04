@@ -22,6 +22,7 @@ import {
   type SupplierAssistantSession,
 } from "./supplier-assistant-session";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   ORDERING_ACTIVITY_CHANNEL,
   ORDERING_ACTIVITY_SCRIPT,
@@ -128,6 +129,13 @@ export function SupplierAssistantWorkspace({
     } catch (error) {
       // 网页会话已失效（被踢下线 / 过期）时，重试也没用，提示员工退出重登。
       const expired = error instanceof SupplierAssistantTokenError && error.code === "SESSION_EXPIRED";
+      // 中文注释：供应商配置载入失败的原始异常写中心日志，界面仍只显示「会话失效 / 载入失败」。
+      reportSwallowedError({
+        area: "supplier-assistant",
+        action: "load-supplier-profiles",
+        errorCode: expired ? "sessionExpired" : "tokenFailed",
+        error,
+      });
       setLoad({ phase: "error", reason: expired ? "sessionExpired" : "tokenFailed" });
     }
   }, [session]);
@@ -168,7 +176,8 @@ export function SupplierAssistantWorkspace({
               : { request, phase: "failed" },
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          reportSwallowedError({ area: "supplier-assistant", action: "load-purchase-cycles", error });
           if (seq === panelSeqRef.current) setPanel({ request, phase: "failed" });
         });
     },
@@ -215,7 +224,11 @@ export function SupplierAssistantWorkspace({
       const id = envelope.id;
       void background
         .handle(envelope.message, senderUrl)
-        .catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+        .catch((error: unknown) => {
+          // 中文注释：插件后台请求失败会转成网页里的错误回包，原始异常同时写中心日志。
+          reportSwallowedError({ area: "supplier-assistant", action: "handle-page-request", error });
+          return { ok: false, error: String((error as Error)?.message ?? error) };
+        })
         .then((response) => {
           injectToPage(
             `window.__hbSupplierAssistant&&window.__hbSupplierAssistant.resolve(${JSON.stringify(id)},${JSON.stringify(response)})`,

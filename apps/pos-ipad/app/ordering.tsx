@@ -2,6 +2,7 @@ import { Redirect, router, type Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   OrderingWorkbenchScreen,
@@ -45,7 +46,10 @@ export default function OrderingRoute() {
       .then((identity) => {
         if (!cancelled) setDeviceStoreCode(identity?.storeCode ?? null);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // 中文注释：读不到设备身份时订货助手不预选分店；原始异常写中心日志。
+        reportSwallowedError({ area: "ordering", action: "read-device-identity", error });
+      });
     return () => {
       cancelled = true;
     };

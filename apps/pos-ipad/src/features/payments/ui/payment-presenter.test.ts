@@ -24,10 +24,12 @@ import type {
   LinklyTerminalSelectionPort,
   LinklyTerminalSelectionSnapshot,
 } from "@/features/payments/linkly";
-import type {
-  PaymentCheckoutPublicSnapshot,
-  PaymentCheckoutRuntimePort,
+import {
+  PaymentCheckoutRuntimeError,
+  type PaymentCheckoutPublicSnapshot,
+  type PaymentCheckoutRuntimePort,
 } from "@/features/payments/runtime/payment-checkout-runtime";
+import type { PaymentDiagnosticEvent } from "@/features/payments/diagnostics/payment-diagnostics";
 import type {
   PaymentProviderAvailability,
 } from "@/features/payments/runtime/payment-provider-registry";
@@ -1109,6 +1111,77 @@ test("销毁后异步结果不回流；未知异常只映射稳定失败码且�
     JSON.stringify(failing.getState()).includes("provider-token-secret"),
     false,
   );
+});
+
+test("付款页动作失败时把原始异常与动作名上报诊断，界面仍只显示兜底码", async () => {
+  // 复现 2026-12-04 Kotara：现金暂存后点完成付款，界面只剩 PAYMENT_CHECKOUT_FAILED。
+  const runtime = new FakePaymentRuntime();
+  const original = new Error("cash-tender-store-broken");
+  runtime.startCashImpl = async () => {
+    throw original;
+  };
+  const events: PaymentDiagnosticEvent[] = [];
+  let action = 0;
+  const presenter = new PaymentPresenter({
+    runtime,
+    entry: {
+      checkoutIntentId: "checkout-local-1",
+      expectedCartRevision: 7,
+      total: aud(3_044),
+    },
+    createActionId: () => `action-${++action}`,
+    reportDiagnostic: (event) => events.push(event),
+  });
+  await presenter.initialize();
+  assert.equal(presenter.getState().selectedMethod, "cash");
+  presenter.setAmountText("40.00");
+
+  assert.equal(await presenter.submitSelected(), false);
+  assert.equal(presenter.getState().runtimeErrorCode, "PAYMENT_CHECKOUT_FAILED");
+  assert.equal(events.length, 1);
+  const [event] = events;
+  assert.equal(event?.stage, "presenter-action");
+  assert.equal(event?.action, "submit-selected");
+  assert.equal(event?.errorCode, "PAYMENT_CHECKOUT_FAILED");
+  assert.equal(event?.provider, "cash");
+  // 原始异常对象原样交给上报方，由中心日志负责脱敏与截断；公开状态里仍然没有异常消息。
+  assert.equal(event?.error, original);
+  assert.equal(
+    JSON.stringify(presenter.getState()).includes("cash-tender-store-broken"),
+    false,
+  );
+});
+
+test("诊断上报自身抛错不影响付款页结果；带稳定码的异常按原码上报", async () => {
+  const runtime = new FakePaymentRuntime();
+  runtime.startImpl = async () => {
+    throw new PaymentCheckoutRuntimeError("ONLINE_REQUIRED");
+  };
+  const codes: (string | null)[] = [];
+  let action = 0;
+  const presenter = new PaymentPresenter({
+    runtime,
+    entry: {
+      checkoutIntentId: "checkout-local-1",
+      expectedCartRevision: 7,
+      total: aud(1_000),
+    },
+    createActionId: () => `action-${++action}`,
+    reportDiagnostic: (event) => {
+      codes.push(event.errorCode);
+      throw new Error("log-sink-down");
+    },
+  });
+  await presenter.initialize();
+  assert.equal(presenter.selectMethod("square"), true);
+
+  assert.equal(await presenter.submitSelected(), false);
+  assert.equal(
+    presenter.getState().runtimeErrorCode,
+    "ONLINE_REQUIRED",
+  );
+  assert.deepEqual(codes, ["ONLINE_REQUIRED"]);
+  assert.equal(presenter.getState().busy, false);
 });
 
 test("手动刷卡要求人工确认、固定全部余额且重复提交只调用一次 runtime", async () => {

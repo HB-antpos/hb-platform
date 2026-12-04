@@ -1,5 +1,7 @@
 import { ORDERING_WEB_ORIGIN } from "./ordering-config";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 /**
  * 订货模式的员工登录（hotbargain.vip 网页 Cookie 会话）。
  *
@@ -106,7 +108,9 @@ export async function signInOrdering(
       }),
       credentials: "include",
     });
-  } catch {
+  } catch (error) {
+    // 中文注释：网络层原始异常写中心日志（不含账号与密码），界面仍只显示「网络错误」。
+    reportSwallowedError({ area: "ordering", action: "sign-in-request", errorCode: "NETWORK", error });
     throw new OrderingAuthError("NETWORK");
   }
   const login = await readEnvelope(loginResponse);
@@ -125,7 +129,8 @@ export async function signInOrdering(
       headers: { Accept: "application/json" },
       credentials: "include",
     });
-  } catch {
+  } catch (error) {
+    reportSwallowedError({ area: "ordering", action: "read-current-user", errorCode: "NETWORK", error });
     await signOutOrderingNative(fetchImpl);
     throw new OrderingAuthError("NETWORK");
   }

@@ -33,6 +33,7 @@ import {
   isPendingPaymentRecoveryStatus,
   isResolvedPaymentRecoveryStatus,
 } from "./recovery-pending-status";
+import { reportRecoveryError } from "./recovery-error-report";
 import {
   UnfinishedReturnsPanel,
   type UnfinishedReturnsPanelProps,
@@ -193,7 +194,10 @@ export function PaymentRecoveryScreen({
           <RefundSettlementPanel
             action={state.action}
             locale={locale}
-            onCheck={() => void service.checkRefundSettlements().catch(() => undefined)}
+            onCheck={() => void service.checkRefundSettlements().catch((error: unknown) => {
+              // 界面只显示本地化错误码；原始异常写中心日志（接口包装已报过的同一异常不重复记）。
+              reportRecoveryError({ action: "check-refund-settlements", errorCode: service.getState().errorCode, error });
+            })}
             onResolve={(attemptId, note) => service.acknowledgeRefundSettlementFailure({ attemptId, note })}
             settlements={state.refundSettlements}
           />
@@ -258,7 +262,16 @@ export function PaymentRecoveryScreen({
                 setManualRecord(selected);
                 setManualVisible(true);
               }}
-              onRecover={() => void service.recoverOriginalPayment(selected.id).catch(() => undefined)}
+              onRecover={() => void service.recoverOriginalPayment(selected.id).catch((error: unknown) => {
+                // 原单恢复失败会卡住这笔付款：原始异常写中心日志。
+                reportRecoveryError({
+                  action: "recover-original-payment",
+                  errorCode: service.getState().errorCode,
+                  error,
+                  level: "Error",
+                  context: { recordId: selected.id },
+                });
+              })}
               record={selected}
             />
           ) : null}
@@ -658,7 +671,10 @@ function ManualVerificationModal({
                 fill
                 label={submitting ? t("action.submitting") : t(submitKey)}
                 numberOfLines={2}
-                onPress={() => void onSubmit(draft, record).catch(() => undefined)}
+                onPress={() => void onSubmit(draft, record).catch((error: unknown) => {
+                  // 人工核实提交失败（含主管取消 / 授权失败）：原始异常写中心日志。
+                  reportRecoveryError({ action: "submit-manual-verification", error, context: { recordId: record.id } });
+                })}
                 size="large"
                 testID="payment-recovery-manual-submit"
                 tone="primary"
@@ -884,7 +900,14 @@ function RefundSettlementPanel({
                     onPress={() => {
                       void onResolve(item.attemptId, note.trim())
                         .then(() => setNotes((current) => ({ ...current, [item.attemptId]: "" })))
-                        .catch(() => undefined);
+                        .catch((error: unknown) => {
+                          // 结算失败结案提交失败：原始异常写中心日志。
+                          reportRecoveryError({
+                            action: "acknowledge-refund-settlement-failure",
+                            error,
+                            context: { attemptId: item.attemptId },
+                          });
+                        });
                     }}
                     size="medium"
                     testID={`payment-recovery-refund-resolve-${item.attemptId}`}

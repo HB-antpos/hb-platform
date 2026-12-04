@@ -1,5 +1,7 @@
 import { ORDERING_WEB_ORIGIN } from "./ordering-config";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 /**
  * 订货模式的「网页会话桥」：需要用网页 Cookie 会话办的事，都在仓库订货（hotbargain.vip/shop）网页窗口里同源执行。
  *
@@ -184,7 +186,9 @@ export class OrderingWebBridge {
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.inject?.(script);
-      } catch {
+      } catch (error) {
+        // 中文注释：注入脚本失败时原始异常会被 PAGE_ERROR 盖掉，先写中心日志。
+        reportSwallowedError({ area: "ordering", action: "inject-bridge-script", errorCode: "PAGE_ERROR", error });
         clearTimeout(timer);
         this.pending.delete(id);
         reject(new OrderingBridgeError("PAGE_ERROR"));

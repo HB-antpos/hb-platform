@@ -1,6 +1,7 @@
 import { Redirect, type Href, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   isActiveCashierBoundToDevice,
@@ -93,7 +94,9 @@ export default function LocalHistoryRoute() {
         }
         try {
           createdPresenter = factory.createPresenter();
-        } catch {
+        } catch (error) {
+          // 中文注释：页面组合失败只显示「不可用」，原始异常写中心日志。
+          reportSwallowedError({ area: "local-history", action: "create-presenter", error });
           setIntegrationUnavailable(true);
           return;
         }
@@ -104,7 +107,9 @@ export default function LocalHistoryRoute() {
         }
         setBinding({ services, cashier, presenter: createdPresenter });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 中文注释：读设备身份 / 绑定页面失败会登出收银员，原始异常写中心日志。
+        reportSwallowedError({ area: "local-history", action: "bind-page", error });
         if (!cancelled) clearActiveCashier();
       });
 

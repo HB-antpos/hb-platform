@@ -19,6 +19,8 @@ import {
 } from "./installment-presenter";
 
 import type { AuditEventDraft } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import {
   installmentCreatePaymentEntry,
@@ -2232,4 +2234,92 @@ test("现金续付确认入账失败记 Failed，恢复入账成功后补记 Suc
   assert.equal(recovered.payload.tenderAmountCents, 1_000);
   assert.equal(recovered.correlationId, failed.correlationId);
   assert.equal(sink.events.length, 2);
+});
+
+test("runExclusive 兜底：未预料异常按动作名上报原始异常，错误码仍为 PAYMENT_CHECKOUT_FAILED", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const original = new Error("details transport exploded");
+    const presenter = new InstallmentCheckoutPresenter({
+      entry: installmentRepaymentPaymentEntry(INSTALLMENT_ID),
+      createDrafts: {
+        getSnapshot: () => null,
+        subscribe: () => () => undefined,
+      },
+      initialOnline: true,
+      permissions: repaymentPermissions(),
+      workflow: workflowStub({
+        // initialize 没有内层 try：异常直接落到 runExclusive 的兜底 catch。
+        getDetails: async () => {
+          throw original;
+        },
+      }),
+      createTenderId: () => "tender-diag",
+    });
+
+    assert.equal(await presenter.initialize(), false);
+    // 原有行为不变：固定错误码、busy 释放、未初始化。
+    assert.equal(presenter.getState().runtimeErrorCode, "PAYMENT_CHECKOUT_FAILED");
+    assert.equal(presenter.getState().busy, false);
+    assert.equal(presenter.getState().initialized, false);
+
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]?.category, "installment.diagnostic");
+    assert.equal(drafts[0]?.level, "Error");
+    assert.equal(drafts[0]?.properties?.area, "installment");
+    assert.equal(drafts[0]?.properties?.action, "initialize");
+    assert.equal(drafts[0]?.properties?.errorCode, "PAYMENT_CHECKOUT_FAILED");
+    assert.equal(drafts[0]?.properties?.["ctx.entryKind"], "installment-repayment");
+    assert.equal(drafts[0]?.error, original);
+  } finally {
+    uninstall();
+  }
+});
+
+test("续付提交失败：上报 checkout-submit 与界面错误码，返回值与恢复态不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const original = new InstallmentWorkflowError("claim-busy", "busy");
+    const presenter = new InstallmentCheckoutPresenter({
+      entry: installmentRepaymentPaymentEntry(INSTALLMENT_ID),
+      createDrafts: {
+        getSnapshot: () => null,
+        subscribe: () => () => undefined,
+      },
+      initialOnline: true,
+      permissions: repaymentPermissions(),
+      workflow: workflowStub({
+        addRepayment: async () => {
+          throw original;
+        },
+        hasRecoveryRequired: async () => false,
+      }),
+      createTenderId: () => "tender-diag-submit",
+    });
+
+    assert.equal(await presenter.initialize(), true);
+    assert.equal(presenter.selectMethod("linkly-cloud"), true);
+    presenter.setAmountText("10.00");
+    assert.equal(await presenter.submitSelected(), true);
+    assert.equal(await presenter.confirm(), false);
+    assert.equal(presenter.getState().runtimeErrorCode, "INSTALLMENT_REPAYMENT_BUSY");
+    assert.equal(presenter.getState().phase, "ready");
+
+    const submit = drafts.filter(
+      (draft) => draft.properties?.action === "checkout-submit",
+    );
+    assert.equal(submit.length, 1);
+    assert.equal(submit[0]?.properties?.errorCode, "INSTALLMENT_REPAYMENT_BUSY");
+    assert.equal(submit[0]?.properties?.["ctx.provider"], "linkly-cloud");
+    assert.equal(submit[0]?.error, original);
+    // 内层已处理的失败不会再落到 runExclusive 兜底。
+    assert.equal(
+      drafts.some((draft) => draft.properties?.errorCode === "PAYMENT_CHECKOUT_FAILED"),
+      false,
+    );
+  } finally {
+    uninstall();
+  }
 });

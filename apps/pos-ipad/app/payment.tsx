@@ -7,6 +7,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
 import {
@@ -163,7 +164,14 @@ export default function PaymentRoute() {
         try {
           await factory.reprintInstallmentReceipt?.(installmentGuid);
           return "completed";
-        } catch {
+        } catch (error) {
+          // 分期补打失败成功页只显示「打印失败」；记下原始异常（查分期 / 渲染 / 打印机）。
+          reportSwallowedError({
+            area: "payment",
+            action: "installment-reprint-receipt",
+            error,
+            context: { installmentGuid },
+          });
           return "failed";
         }
       };
@@ -251,14 +259,30 @@ export default function PaymentRoute() {
             entry: nextEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 建付款页失败会登出收银员（门店看到「回到登录」），原始异常必须留证。
+          reportSwallowedError({
+            area: "payment",
+            action: "create-presenter",
+            error,
+            level: "Error",
+            context: { entryKind: nextEntry.kind, cancelled },
+          });
           if (!cancelled) {
             clearActiveCashier();
             setCreationFailed(true);
           }
         }
       },
-      () => {
+      (error: unknown) => {
+        // 解析待恢复付款失败同样会登出收银员，记下原始异常。
+        reportSwallowedError({
+          area: "payment",
+          action: "resolve-recovery",
+          error,
+          level: "Error",
+          context: { entryKind: requestedEntry?.kind ?? "none", cancelled },
+        });
         if (!cancelled) {
           clearActiveCashier();
           setCreationFailed(true);
@@ -337,7 +361,13 @@ export default function PaymentRoute() {
             entry: nextEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 切到分期失败界面只显示「不可用」；记下原始异常。
+          reportSwallowedError({
+            area: "payment",
+            action: "switch-to-installment",
+            error,
+          });
           // 新建分期失败时普通付款仍是唯一可信账本，不能登出或导走收银员。
           setInstallmentModeIssue("unavailable");
         }
@@ -356,7 +386,13 @@ export default function PaymentRoute() {
             entry: regularEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 切回普通付款失败界面只显示「不可用」；记下原始异常。
+          reportSwallowedError({
+            area: "payment",
+            action: "switch-to-regular",
+            error,
+          });
           setInstallmentModeIssue("unavailable");
         }
       }

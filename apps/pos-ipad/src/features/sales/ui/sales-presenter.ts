@@ -8,6 +8,7 @@ import {
   createAud,
   type CartSnapshot,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { CashDrawerDisposition } from "@/features/checkout/cash/cash-checkout-service";
 import {
   calculateCashSettlement,
@@ -576,6 +577,12 @@ export class SalesPresenter {
                 ? "authorization-denied"
                 : "search-failed"),
           });
+          reportSwallowedError({
+            area: "sales",
+            action: "search",
+            errorCode: this.state.errorCode,
+            error,
+          });
           this.publishFeedback({ kind: "query-error" });
         }
         return false;
@@ -757,6 +764,12 @@ export class SalesPresenter {
           lookupSelectionPending: false,
           errorCode: productMutationErrorCode(error),
         });
+        reportSwallowedError({
+          area: "sales",
+          action: "choose-lookup-candidate",
+          errorCode: productMutationErrorCode(error),
+          error,
+        });
         return false;
       });
   }
@@ -901,6 +914,12 @@ export class SalesPresenter {
             )
               ? "authorization-denied"
               : "cart-update-failed"),
+        });
+        reportSwallowedError({
+          area: "sales",
+          action: "merge-lines",
+          errorCode: this.state.errorCode,
+          error,
         });
         return false;
       })
@@ -1218,7 +1237,13 @@ export class SalesPresenter {
             if (cartAfterCommit.lines.length > 0) {
               clearCartSignalled = false;
             }
-          } catch {
+          } catch (error) {
+            reportSwallowedError({
+              area: "sales",
+              action: "clear-cart-after-cash",
+              error,
+              context: { orderGuid: result.orderGuid },
+            });
             // 清车可能已在提交租约内完成（connected-sales-runtime 先清一次），这里只是重复信号失败；
             // 以购物车实际是否为空为准，空车就不要把「新交易」挡住。
             cartAfterCommit = this.readCartAfterFailedClear(cartAtConfirmation);
@@ -1241,7 +1266,16 @@ export class SalesPresenter {
           });
           return true;
         },
-        () => {
+        (error: unknown) => {
+          // 中文注释：现金结账异常只显示 cash-failed，原始异常写中心日志（收银员被卡在现金页）。
+          reportSwallowedError({
+            area: "sales",
+            action: "complete-cash",
+            errorCode: "cash-failed",
+            error,
+            level: "Error",
+            context: { checkoutIntentId },
+          });
           this.patchState({
             phase: "cash",
             errorCode: "cash-failed",
@@ -1317,7 +1351,13 @@ export class SalesPresenter {
         });
         return true;
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "hold-cart",
+          errorCode: "hold-failed",
+          error,
+        });
         this.patchState({ errorCode: "hold-failed" });
         return false;
       });
@@ -1339,7 +1379,13 @@ export class SalesPresenter {
         });
         return true;
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "lock-terminal",
+          errorCode: "lock-failed",
+          error,
+        });
         this.patchState({ errorCode: "lock-failed" });
         return false;
       });
@@ -1352,7 +1398,12 @@ export class SalesPresenter {
   private readCartAfterFailedClear(fallback: CartSnapshot): CartSnapshot {
     try {
       return this.dependencies.cart.getSnapshot();
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "read-cart-after-failed-clear",
+        error,
+      });
       return fallback;
     }
   }
@@ -1370,7 +1421,17 @@ export class SalesPresenter {
       .clearAfterCommittedOrder(orderGuid)
       .then(
         () => undefined,
-        () => undefined,
+        (error: unknown) => {
+          // 重试结果以购物车实际是否为空为准；失败原因只留诊断。
+          reportSwallowedError({
+            area: "sales",
+            action: "retry-clear-after-commit",
+            errorCode: "cart-clear-failed",
+            error,
+            context: { orderGuid },
+          });
+          return undefined;
+        },
       )
       .then(() => {
         this.clearRetryInFlight = false;
@@ -1436,6 +1497,12 @@ export class SalesPresenter {
       })
       .catch((error: unknown) => {
         this.patchState({ errorCode: productMutationErrorCode(error) });
+        reportSwallowedError({
+          area: "sales",
+          action: "product-add",
+          errorCode: productMutationErrorCode(error),
+          error,
+        });
         return false;
       });
   }
@@ -1475,7 +1542,15 @@ export class SalesPresenter {
           timeoutMs: 2_000,
         }),
       )
-      .catch(() => ({ timedOut: true }))
+      .catch((error: unknown) => {
+        // 结账前等待目录任务异常按超时处理；原因只留诊断。
+        reportSwallowedError({
+          area: "sales",
+          action: "settle-catalog-work",
+          error,
+        });
+        return { timedOut: true };
+      })
       .then(() => {
         const cart = this.dependencies.cart.getSnapshot();
         if (this.destroyed || this.state.phase !== "verifying-checkout") {
@@ -1590,6 +1665,12 @@ export class SalesPresenter {
                   )
                 ? "recalled-cart-clear-required"
                 : "cart-update-failed"),
+        });
+        reportSwallowedError({
+          area: "sales",
+          action: "cart-mutation",
+          errorCode: this.state.errorCode,
+          error,
         });
         return false;
       });

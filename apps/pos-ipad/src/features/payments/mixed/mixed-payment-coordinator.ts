@@ -24,6 +24,7 @@ import type {
   PaymentProvider,
 } from "@/core/contracts";
 import { auditActorPayload } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 export type MixedPaymentOrderTruth = Readonly<
   Pick<LocalOrder, "orderGuid" | "state" | "actualAmount" | "tenders">
@@ -623,7 +624,17 @@ export class MixedPaymentCoordinator {
         tenderGuid: mutation.tenderGuid,
         cashSettlement: mutation.cashSettlement,
       });
-    } catch {
+    } catch (error) {
+      // 现金入账失败界面只显示 MIXED_CASH_COMMIT_FAILED（2026-12-04 Kotara 现金单卡住即此类），
+      // 原始异常（本地库错误 / 事后核对不符）是唯一线索；appended 区分「没写进去」与「写了但对不上」。
+      reportSwallowedError({
+        area: "payment",
+        action: "mixed-cash-append",
+        errorCode: "MIXED_CASH_COMMIT_FAILED",
+        error,
+        level: "Error",
+        context: { orderGuid: input.orderGuid, actionId: input.actionId, appended },
+      });
       // 入账事务本身失败才记；已入账但事后核对不符时账本里已有 MIXED_CASH_TENDER_APPENDED。
       if (!appended) {
         await this.recordFailedTenderAction({
@@ -693,7 +704,21 @@ export class MixedPaymentCoordinator {
         ...input,
         actor: this.options.actor,
       });
-    } catch {
+    } catch (error) {
+      // 删除付款（撤销 tender）失败只显示 TENDER_REVERSAL_FAILED，订单停在恢复页；记下原始异常。
+      reportSwallowedError({
+        area: "payment",
+        action: "tender-reversal",
+        errorCode: "TENDER_REVERSAL_FAILED",
+        error,
+        level: "Error",
+        context: {
+          orderGuid: input.orderGuid,
+          actionId: input.actionId,
+          tenderGuid: source.tenderGuid,
+          method: source.method,
+        },
+      });
       await this.recordFailedTenderAction({
         eventType: "PAYMENT_TENDER_REMOVE",
         orderGuid: input.orderGuid,
@@ -753,7 +778,21 @@ export class MixedPaymentCoordinator {
       return result(classifyCompletedMutation(after), after, {
         tenderGuid: mutation.reversalTenderGuid,
       });
-    } catch {
+    } catch (error) {
+      // 撤销已写入但回读对不上：记下具体哪条断言失败，便于判断账本是否需要人工处理。
+      reportSwallowedError({
+        area: "payment",
+        action: "tender-reversal-verify",
+        errorCode: "TENDER_REVERSAL_TRUTH_MISMATCH",
+        error,
+        level: "Error",
+        context: {
+          orderGuid: input.orderGuid,
+          actionId: input.actionId,
+          tenderGuid: source.tenderGuid,
+          reversalTenderGuid: mutation.reversalTenderGuid,
+        },
+      });
       return result("recovery-required", before, {
         tenderGuid: mutation.reversalTenderGuid,
         errorCode: "TENDER_REVERSAL_TRUTH_MISMATCH",
@@ -1090,7 +1129,14 @@ async function safelyFindBlockingAttempt(
 ): Promise<PaymentAttempt | null> {
   try {
     return await attempts.getBlockingAttempt(orderGuid);
-  } catch {
+  } catch (error) {
+    // 发起失败后的回读也失败时会按「无阻塞」继续映射错误码；记下回读本身为何失败。
+    reportSwallowedError({
+      area: "payment",
+      action: "find-blocking-attempt",
+      error,
+      context: { orderGuid },
+    });
     return null;
   }
 }

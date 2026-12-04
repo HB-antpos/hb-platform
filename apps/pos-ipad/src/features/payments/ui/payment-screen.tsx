@@ -42,6 +42,7 @@ import {
   type PaymentUiPhase,
 } from "./payment-presenter";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { HidScannerRouter } from "@/core/peripherals/scanner";
 import { INSTALLMENT_MINIMUM_TOTAL_CENTS } from "@/features/installments/installment-presenter";
 
@@ -1702,7 +1703,14 @@ function PaymentSuccessLayout({
       if (generation === printGenerationRef.current) {
         setPrintState(result);
       }
-    } catch {
+    } catch (error) {
+      // 成功页「打印小票」只显示失败；记下补打异常（打印机 / 查单 / 渲染）便于远程定位。
+      reportSwallowedError({
+        area: "payment",
+        action: "success-print-receipt",
+        error,
+        context: { orderGuid },
+      });
       if (generation === printGenerationRef.current) {
         setPrintState("failed");
       }

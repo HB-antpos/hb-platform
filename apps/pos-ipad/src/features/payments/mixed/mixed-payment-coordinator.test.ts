@@ -26,6 +26,8 @@ import type {
   PaymentAttempt,
   PaymentProvider,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import {
   PaymentAttemptDurabilityError,
   PaymentAttemptOfflineError,
@@ -1465,3 +1467,72 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
   }
   throw new Error("Condition was not reached.");
 }
+
+// ---- 被吞异常诊断上报（swallowed-error-log） ----
+
+test("现金入账事务失败：上报 mixed-cash-append / MIXED_CASH_COMMIT_FAILED（Error），界面结果不变", async () => {
+  // 场景对应 2026-12-04 Kotara 现金单「The payment action did not complete」：原始异常此前从不上报。
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const truth = new MemoryTruth(orderTruth(500));
+    const commitError = new Error("database is locked");
+    const cash: MixedCashTenderPort = {
+      appendCashTenderAtomically: async () => {
+        throw commitError;
+      },
+    };
+    const coordinator = createCoordinator({
+      truth,
+      attempts: new FakeAttempts(),
+      completion: new FakeCompletion(truth),
+      cash,
+    });
+
+    const result = await coordinator.addCashTender({
+      actionId: "action-cash-fail",
+      orderGuid: "order-1",
+      amount: aud(200),
+    });
+
+    assert.equal(result.status, "recovery-required");
+    assert.equal(result.errorCode, "MIXED_CASH_COMMIT_FAILED");
+    assert.equal(truth.current.tenders.length, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "mixed-cash-append",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.category, "payment.diagnostic");
+    assert.equal(reported[0]?.properties?.errorCode, "MIXED_CASH_COMMIT_FAILED");
+    assert.equal(reported[0]?.properties?.["ctx.orderGuid"], "order-1");
+    assert.equal(reported[0]?.properties?.["ctx.actionId"], "action-cash-fail");
+    assert.equal(reported[0]?.properties?.["ctx.appended"], false);
+    assert.strictEqual(reported[0]?.error, commitError);
+  } finally {
+    uninstall();
+  }
+});
+
+test("未安装诊断出口时现金入账失败照常返回固定错误码（上报静默）", async () => {
+  const truth = new MemoryTruth(orderTruth(500));
+  const coordinator = createCoordinator({
+    truth,
+    attempts: new FakeAttempts(),
+    completion: new FakeCompletion(truth),
+    cash: {
+      appendCashTenderAtomically: async () => {
+        throw new Error("database is locked");
+      },
+    },
+  });
+
+  const result = await coordinator.addCashTender({
+    actionId: "action-cash-fail-no-sink",
+    orderGuid: "order-1",
+    amount: aud(200),
+  });
+
+  assert.equal(result.status, "recovery-required");
+  assert.equal(result.errorCode, "MIXED_CASH_COMMIT_FAILED");
+});

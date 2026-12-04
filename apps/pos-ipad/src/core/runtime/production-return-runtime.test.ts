@@ -17,6 +17,8 @@ import {
 import type { AuditEventDraft } from "@/core/contracts";
 import type { ReturnDiagnosticEvent } from "@/features/returns/diagnostics/return-diagnostics";
 import type { TakeoverEvent } from "@/core/logging/takeover-log";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { LocalOrder } from "@hb/pos-domain/core/contracts/order";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
 import type { SensitivePayloadEncryptor } from "@/core/db/sqlite-repositories";
@@ -714,6 +716,49 @@ test("在线退款端口抛错：执行器照常把它吞成「未知」，同�
   );
   // 受保护的恢复密钥等不在白名单内的资料不会出现在诊断里。
   assert.equal(JSON.stringify(events.map((event) => event.context)).includes("PROTECTED"), false);
+});
+
+test("查单端口抛错：共享工作流照常改判 RETURN_LOOKUP_FAILED，同时原始异常经 lookup 端口包装上报", async () => {
+  const events: ReturnDiagnosticEvent[] = [];
+  const harness = createHarness({
+    online: false,
+    reportDiagnostic: (event) => {
+      events.push(event);
+    },
+  });
+  const presenter = await harness.runtime.createPresenter();
+
+  // 远程查单传输失败、本机也找不到 → 端口抛原始传输异常，工作流把它吞成固定错误码（界面行为不变）。
+  assert.equal(await presenter.loadReceipt("NO-SUCH-RECEIPT"), false);
+  assert.equal(presenter.getState().errorCode, "RETURN_LOOKUP_FAILED");
+
+  const thrown = events.find((event) => event.stage === "lookup.lookupReceipt");
+  assert.ok(thrown, "lookup 端口抛出的原始异常必须被上报");
+  assert.ok(thrown.error instanceof Error);
+  assert.notEqual((thrown.error as { code?: unknown }).code, "RETURN_LOOKUP_FAILED");
+});
+
+test("履约失败不翻转 completed，同时原始异常写进 return.diagnostic", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness({ online: false, fulfilmentFailure: true });
+    const presenter = await harness.runtime.createPresenter();
+    assert.equal(await presenter.loadReceipt(ORDER_GUID), true);
+    const publicLine = presenter.getState().lines[0];
+    assert.ok(publicLine);
+    assert.equal(presenter.setLineQuantity(publicLine.id, 1), true);
+
+    assert.equal(await presenter.confirm(), true);
+    assert.equal(presenter.getState().phase, "success");
+    const actions = drafts
+      .filter((draft) => draft.category === "return.diagnostic")
+      .map((draft) => draft.properties?.action);
+    assert.ok(actions.includes("materialize-fulfilment"), `实际上报：${actions.join(",")}`);
+    assert.ok(drafts.every((draft) => draft.error instanceof Error));
+  } finally {
+    uninstall();
+  }
 });
 
 test("诊断上报器自己抛错不影响退货：仍冻结为「未知」，恢复照常走通", async () => {

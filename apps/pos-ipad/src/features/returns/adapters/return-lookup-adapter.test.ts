@@ -23,6 +23,8 @@ import type {
   LocalReturnRecordReader,
 } from "@hb/pos-db/core/db/sqlite-local-return-records";
 import { HbposApiError } from "@/core/api/hbpos-api";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { components } from "@hb/pos-api-client/openapi";
 
 type OrderHistoryQueryResponse =
@@ -683,6 +685,29 @@ test("在线查单：读不到本机退货时标记记录可能过期，但不�
 
   assert.equal(context?.returnRecordsMayBeStale, true);
   assert.equal(context?.lines[0]?.availableQuantity, 2);
+});
+
+test("在线查单：读不到本机退货时把原始异常写进 return.diagnostic，查单结果不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const remote = new FakeHistoryApi();
+    remote.contextResult = remoteContext();
+    const records = new FakeLocalReturnRecords([]);
+    const readError = new Error("db busy");
+    records.error = readError;
+    const adapter = createAdapter({ historyApi: remote, localReturnRecords: records });
+
+    const context = await adapter.lookupReceipt(orderGuid);
+
+    assert.equal(context?.returnRecordsMayBeStale, true);
+    assert.ok(drafts.length >= 1);
+    assert.equal(drafts[0]?.category, "return.diagnostic");
+    assert.equal(drafts[0]?.error, readError);
+    assert.equal(drafts[0]?.properties?.action, "read-local-return-records");
+  } finally {
+    uninstall();
+  }
 });
 
 test("在线查单：读不到本机退货时，卡额度只能现金 / 代金券代替退款；读得到时仍可原路退卡", async () => {

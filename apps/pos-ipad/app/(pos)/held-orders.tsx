@@ -1,6 +1,7 @@
 import { Redirect, type Href, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { ExpoPosRuntimeServices } from "@/core/runtime/expo-pos-runtime";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
@@ -72,7 +73,15 @@ export default function HeldOrdersRoute() {
       } else {
         setBinding({ services, cashier, presenter: createdPresenter });
       }
-    } catch {
+    } catch (error) {
+      // 中文注释：建挂单页失败会把收银员静默踢回登录页；原始异常写中心日志便于排查。
+      reportSwallowedError({
+        area: "held-order",
+        action: "create-presenter",
+        errorCode: "PRESENTER_CREATION_FAILED",
+        error,
+        level: "Error",
+      });
       if (!cancelled) {
         clearActiveCashier();
         setPresenterCreationFailed(true);

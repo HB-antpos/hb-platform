@@ -8,7 +8,9 @@ import {
   type AutoParkParticipant,
 } from "./interrupted-recovery-auto-park";
 
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
 import { toAutoParkLogDraft } from "@/core/logging/auto-park-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 
 /**
  * 自动暂存：编排器纯逻辑（先付款后分期、幂等、失败即回落、会话失效上抛）。
@@ -183,5 +185,33 @@ test("自动暂存：原因归一化与日志草稿不含金额 / 凭据，键�
   assert.deepEqual(Object.keys(warn.properties ?? {}).sort(), ["kind", "parkedBefore", "reason", "stage"]);
   for (const key of [...Object.keys(ok.properties ?? {}), ...Object.keys(warn.properties ?? {})]) {
     assert.doesNotMatch(key.toLowerCase(), /authorization|token|password|pin|secret|apikey|credential|card|pan|cvv|voucher|cookie|header/u);
+  }
+});
+
+test("自动暂存回落时把原始异常写进 payment-recovery.diagnostic；会话失效上抛时不记", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const probeError = new Error("SQLITE_IOERR_SIMULATED");
+    const result = await autoParkInterruptedRecovery({
+      payments: participant("payment", [], { blocking: true, probeError }),
+      installments: null,
+    });
+    assert.equal(result.reason, "SQLITE_IOERR_SIMULATED", "回落结论不变");
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]?.category, "payment-recovery.diagnostic");
+    assert.equal(drafts[0]?.error, probeError);
+    assert.equal(drafts[0]?.properties?.action, "auto-park-probe");
+    assert.equal(drafts[0]?.properties?.errorCode, "SQLITE_IOERR_SIMULATED");
+    assert.equal(drafts[0]?.properties?.["ctx.kind"], "payment");
+
+    const sessionGone = Object.assign(new Error("CURRENT_CASHIER_REQUIRED"), { code: "CURRENT_CASHIER_REQUIRED" });
+    await assert.rejects(autoParkInterruptedRecovery({
+      payments: participant("payment", [], { blocking: true, park: async () => { throw sessionGone; } }),
+      installments: null,
+    }));
+    assert.equal(drafts.length, 1, "会话失效由销售页处理，不记诊断");
+  } finally {
+    uninstall();
   }
 });

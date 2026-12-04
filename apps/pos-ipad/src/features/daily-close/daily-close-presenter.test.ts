@@ -19,6 +19,8 @@ import type {
   DailyCloseScope,
   DailyCloseSummary,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 
 test("仅 View 权限可读取同店同设备本地日结，但不能点钞、保存或补打", async () => {
   const harness = createHarness({
@@ -481,4 +483,36 @@ test("自动锁定失败被吞掉，不影响已完成的日结", async () => {
   assert.equal(harness.autoLock.locks, 1);
   assert.equal(harness.repository.archives.length, 1);
   assert.equal(harness.presenter.getState().statusCode, "saved-printed");
+});
+
+test("日结保存 / 打印失败：界面状态不变，原始异常写 daily-close.diagnostic", async () => {
+  const seen: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => seen.push(draft));
+  try {
+    const failed = createHarness({ saveFails: true });
+    await failed.presenter.load();
+    failed.presenter.setCount(5_000, 3);
+    await failed.presenter.saveAndPrint();
+    assert.equal(failed.presenter.getState().statusCode, "save-failed");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.category, "daily-close.diagnostic");
+    assert.equal(seen[0]?.level, "Error");
+    assert.equal(seen[0]?.properties?.action, "save-archive");
+    assert.equal(seen[0]?.properties?.errorCode, "save-failed");
+    assert.equal((seen[0]?.error as Error).message, "sqlite://secret-path");
+    assert.equal(typeof seen[0]?.properties?.["ctx.closeId"], "string");
+
+    const printFailed = createHarness({ printFails: true });
+    await printFailed.presenter.load();
+    printFailed.presenter.setCount(5_000, 1);
+    await printFailed.presenter.saveAndPrint();
+    assert.equal(printFailed.presenter.getState().statusCode, "saved-print-failed");
+    assert.equal(printFailed.repository.archives.length, 1, "归档已保存，不因打印失败回滚");
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1]?.level, "Warning");
+    assert.equal(seen[1]?.properties?.action, "print-after-save");
+    assert.equal(seen[1]?.properties?.errorCode, "saved-print-failed");
+  } finally {
+    uninstall();
+  }
 });

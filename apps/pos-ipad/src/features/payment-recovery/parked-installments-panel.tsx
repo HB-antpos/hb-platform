@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 
 import type { PaymentRecoveryLocale } from "./payment-recovery-copy";
+import { reportRecoveryError } from "./recovery-error-report";
 
 import {
   isInstallmentParkError,
@@ -98,8 +99,10 @@ export function ParkedInstallmentsPanel({
       setRecords(await service.list());
       // 取回失败后的重读不能把刚显示的失败原因清掉。
       if (!options?.keepError) setErrorKey(null);
-    } catch {
+    } catch (error) {
       setErrorKey("error.load");
+      // 被移交的分期列表读不出来：原始异常写中心日志。
+      reportRecoveryError({ action: "list-parked-installments", errorCode: "error.load", error });
     }
   }, [service]);
 
@@ -118,6 +121,13 @@ export function ParkedInstallmentsPanel({
       onRecovered();
     } catch (error) {
       setErrorKey(recoverErrorKey(error));
+      // 取回分期动作失败（本机已有未结分期 / 权限不足 / 其他）：原始异常写中心日志。
+      reportRecoveryError({
+        action: "recover-parked-installment",
+        errorCode: recoverErrorKey(error),
+        error,
+        context: { parkedId: record.id },
+      });
       // 失败后重读：列表可能已被别处处理，避免留下过期条目。
       await refresh({ keepError: true });
     } finally {

@@ -13,6 +13,7 @@ import {
 import { resolveInstallmentsRuntimeFactory } from "@/features/installments";
 import { paymentRecoveryText, resolvePaymentRecoveryLocale } from "@/features/payment-recovery/payment-recovery-copy";
 import { PaymentRecoveryScreen } from "@/features/payment-recovery/payment-recovery-screen";
+import { observeRecoveryOperations, reportRecoveryError } from "@/features/payment-recovery/recovery-error-report";
 import {
   toPaymentRecoveryCenterLogDraft,
   type PaymentRecoveryCenterDiagnosticReason,
@@ -91,7 +92,8 @@ export default function PaymentRecoveryRoute() {
           throw error;
         }
       };
-      created = new PaymentRecoveryCenterAdapter({
+      // 诊断旁路：共享适配器会把接口异常吞成固定错误码，这里在它吞掉之前先写中心日志，再原样抛出。
+      created = new PaymentRecoveryCenterAdapter(observeRecoveryOperations({
         ...operations,
         parkCurrent: () => initialParkComplete ? operations.parkCurrent() : ensureInitialPark(),
         recoverOriginalPayment: async (recordId) => {
@@ -102,7 +104,7 @@ export default function PaymentRecoveryRoute() {
           await ensureInitialPark();
           return (await operations.list()).map(projectPaymentRecoveryRecord);
         },
-      });
+      }));
       setBinding({ services, cashier, adapter: created });
 
     }).catch((error: unknown) => {
@@ -139,7 +141,11 @@ export default function PaymentRecoveryRoute() {
     service={adapter}
     onBack={async () => {
       // 只有耐久保存并释放原购物车成功后才离开；失败时保留当前页供核对。
-      try { await adapter.startNextSale(); dismissTo("/sales" as Href); } catch { /* adapter 提供本地化错误状态。 */ }
+      try { await adapter.startNextSale(); dismissTo("/sales" as Href); } catch (error) {
+        /* adapter 提供本地化错误状态。 */
+        // 「返回销售」失败收银员会卡在恢复中心：记下原始异常（接口包装已报过的同一异常不会重复记）。
+        reportRecoveryError({ action: "start-next-sale", errorCode: adapter.getState().errorCode, error, level: "Error" });
+      }
     }}
   />;
 }

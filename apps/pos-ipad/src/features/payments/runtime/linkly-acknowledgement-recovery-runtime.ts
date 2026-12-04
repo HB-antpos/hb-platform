@@ -3,6 +3,7 @@ import type { PaymentAcknowledgementRuntimePort } from "@hb/pos-payments-core/fe
 import type { PaymentCheckoutPublicSnapshot, PaymentCheckoutRuntimePort } from "./payment-checkout-runtime";
 
 import type { PaymentAttempt } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 type Options = Readonly<{
   runtime: PaymentCheckoutRuntimePort;
@@ -45,7 +46,15 @@ export function withPersistedLinklyAcknowledgementRecovery(options: Options): Pa
       const result = await options.acknowledgements.acknowledge(attempt.attemptId);
       if (!result.acknowledged || result.pending) return project(base, attempt);
       return base;
-    } catch {
+    } catch (error) {
+      // ACK 失败时付款页停在 LINKLY_ACKNOWLEDGEMENT_PENDING，收银员只能等重试；记下失败原因（权限 / 网络 / 标记）。
+      reportSwallowedError({
+        area: "payment",
+        action: "linkly-acknowledge",
+        errorCode: "LINKLY_ACKNOWLEDGEMENT_PENDING",
+        error,
+        context: { orderGuid: attempt.orderGuid, attemptId: attempt.attemptId, attemptState: attempt.state },
+      });
       // 本地落账已完成，权限变化、网络错误与确认标记错误只保留 ACK 待办。
       return project(base, attempt);
     }
@@ -56,7 +65,16 @@ export function withPersistedLinklyAcknowledgementRecovery(options: Options): Pa
       try {
         const cancelled = await pending();
         return cancelled?.orderGuid === base.orderGuid ? acknowledge(cancelled, base) : base;
-      } catch {
+      } catch (error) {
+        // 读取待确认队列失败会把已安全取消的单改判为恢复中，必须能远程看到原因。
+        reportSwallowedError({
+          area: "payment",
+          action: "linkly-acknowledge-find-cancelled",
+          errorCode: "LINKLY_ACKNOWLEDGEMENT_PENDING",
+          error,
+          level: "Error",
+          context: { orderGuid: base.orderGuid, status: base.status },
+        });
         return { ...base, status: "recovery-required", errorCode: "LINKLY_ACKNOWLEDGEMENT_PENDING",
           allowedActions: { start: false, changeProvider: false, recover: true, cancel: false, addCash: false, removeTender: false } };
       }
@@ -67,7 +85,16 @@ export function withPersistedLinklyAcknowledgementRecovery(options: Options): Pa
       const attempt = await options.getAttempt(base.attemptId);
       if (!attempt || !(await eligible(attempt))) return base;
       return acknowledge(attempt, base);
-    } catch {
+    } catch (error) {
+      // 读原交易 / 判定可确认失败会把已完成的单改判为恢复中，收银员无法继续下一单。
+      reportSwallowedError({
+        area: "payment",
+        action: "linkly-acknowledge-load-attempt",
+        errorCode: "LINKLY_ACKNOWLEDGEMENT_PENDING",
+        error,
+        level: "Error",
+        context: { orderGuid: base.orderGuid, attemptId: base.attemptId, status: base.status },
+      });
       return {
         ...base, status: "recovery-required", errorCode: "LINKLY_ACKNOWLEDGEMENT_PENDING",
         allowedActions: { start: false, changeProvider: false, recover: true, cancel: false, addCash: false, removeTender: false },

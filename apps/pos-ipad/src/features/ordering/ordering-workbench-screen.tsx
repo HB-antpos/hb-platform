@@ -19,6 +19,7 @@ import {
 } from "./ordering-token-source";
 import { OrderingWebBridge } from "./ordering-web-bridge";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { SUPPLIER_ASSISTANT_EXTENSION_VERSION } from "@/features/supplier-assistant/generated/supplier-assistant-content.generated";
 import { SupplierAssistantWorkspace } from "@/features/supplier-assistant/supplier-assistant-screen";
 import {
@@ -147,7 +148,8 @@ export function OrderingWorkbenchScreen({
       const preferred = resolveDefaultOrderingStore(list, deviceStoreCode);
       setStore((current) => current ?? preferred);
       if (!preferred && list.length > 1) setPickerVisible(true);
-    } catch {
+    } catch (error) {
+      reportSwallowedError({ area: "ordering", action: "load-assistant-stores", error });
       setStores({ phase: "failed" });
     }
   }, [deviceStoreCode, session]);

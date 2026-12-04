@@ -15,6 +15,7 @@ import {
   type HbposTransport,
   unwrapHbposEnvelope,
 } from "@/core/api/hbpos-api";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   normalizeLineSyncProvenance,
   type LineSyncProvenance,
@@ -311,7 +312,14 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
         originalOrderGuid,
         unsyncedOnly,
       });
-    } catch {
+    } catch (error) {
+      // 读失败按「记录可能过期」继续查单；原始异常写中心日志。
+      reportSwallowedError({
+        area: "return",
+        action: "read-local-return-records",
+        error,
+        context: { unsyncedOnly },
+      });
       return null;
     }
   }
@@ -607,8 +615,13 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
     if (zellerOriginalPaymentOf(material) === null) return false;
     try {
       return this.options.zellerOriginalRefundAvailable?.() === true;
-    } catch {
+    } catch (error) {
       // 读不出本机通道状态时按不可用处理：最多是多走一次代替退款，不会把退款发到没配好的刷卡机上。
+      reportSwallowedError({
+        area: "return",
+        action: "read-zeller-refund-availability",
+        error,
+      });
       return false;
     }
   }

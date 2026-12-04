@@ -1,6 +1,7 @@
 import { type Href, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { resolveHbposApiUrl } from "@/core/runtime/runtime-config";
 import {
   createExpoNetworkCheckPorts,
@@ -33,7 +34,11 @@ export default function NetworkCheckRoute() {
     let active = true;
     // 与业务请求同一套解析：钥匙串里保存的地址优先，app.config 兜底。
     void resolveCurrentApiBaseUrl()
-      .catch(() => resolveHbposApiUrl(undefined))
+      .catch((error: unknown) => {
+        // 中文注释：读不到已保存地址时退回 app.config 地址；原始异常写中心日志。
+        reportSwallowedError({ area: "network-check", action: "resolve-api-address", error });
+        return resolveHbposApiUrl(undefined);
+      })
       .then((url) => {
         if (active) setApiBaseUrl(url);
       });

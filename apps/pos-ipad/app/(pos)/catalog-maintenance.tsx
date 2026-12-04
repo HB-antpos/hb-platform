@@ -1,6 +1,7 @@
 import { Redirect, type Href, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { ExpoPosRuntimeServices } from "@/core/runtime/expo-pos-runtime";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
@@ -83,7 +84,9 @@ export default function CatalogMaintenanceRoute() {
         // 中文注释：本地目录摘要异步读取，不能阻塞已授权收银员进入维护界面。
         void presenter.initialize();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 中文注释：读设备身份 / 绑定页面失败会登出收银员，原始异常写中心日志。
+        reportSwallowedError({ area: "catalog-maintenance", action: "bind-page", error });
         if (!cancelled) clearActiveCashier();
       });
 
