@@ -1,0 +1,178 @@
+using System.Text.Json;
+
+namespace BlazorApp.Api.Services.DeviceAgent;
+
+public static class DeviceAgentErrorCodes
+{
+    public const string InvalidRequest = "DEVICE_AGENT_INVALID_REQUEST";
+    public const string EnrollTokenInvalid = "DEVICE_AGENT_ENROLL_TOKEN_INVALID";
+    public const string EnrollTokenExpired = "DEVICE_AGENT_ENROLL_TOKEN_EXPIRED";
+    public const string EnrollTokenUsed = "DEVICE_AGENT_ENROLL_TOKEN_USED";
+    public const string EnrollStoreMismatch = "DEVICE_AGENT_ENROLL_STORE_MISMATCH";
+    public const string Unauthorized = "DEVICE_AGENT_UNAUTHORIZED";
+    public const string PolicyNotConfigured = "DEVICE_AGENT_POLICY_NOT_CONFIGURED";
+    public const string PolicyUnresolved = "DEVICE_AGENT_POLICY_UNRESOLVED";
+    public const string PolicyInvalid = "DEVICE_AGENT_POLICY_INVALID";
+    public const string PolicyVersionRequired = "DEVICE_AGENT_POLICY_VERSION_REQUIRED";
+    public const string PolicyVersionConflict = "DEVICE_AGENT_POLICY_VERSION_CONFLICT";
+    public const string PolicySaveFailed = "DEVICE_AGENT_POLICY_SAVE_FAILED";
+    public const string StoreNotFound = "DEVICE_AGENT_STORE_NOT_FOUND";
+    public const string DeviceNotFound = "DEVICE_AGENT_DEVICE_NOT_FOUND";
+    public const string ArtifactNotFound = "DEVICE_AGENT_ARTIFACT_NOT_FOUND";
+}
+
+/// <summary>管家只认的包名。与管家里写死的白名单一致（apps/device-agent-android 的 ManagedPackages）。</summary>
+public static class DeviceAgentPackages
+{
+    public const string Cashier = "com.hbweb.posipad";
+    public const string Rustdesk = "com.hbweb.rustdesk";
+}
+
+// ---------- 管家 ↔ 主后台 ----------
+
+public sealed class DeviceAgentEnrollRequest
+{
+    /// <summary>一次性开通码。</summary>
+    public string? Token { get; set; }
+
+    /// <summary>门店号。可以不带（按开通码绑定的门店）；带了就必须与开通码一致。</summary>
+    public string? StoreCode { get; set; }
+
+    /// <summary>平板现状，与心跳同形。</summary>
+    public JsonElement? Device { get; set; }
+}
+
+public sealed record DeviceAgentEnrollResponse(string DeviceId, string DeviceKey, string StoreCode);
+
+public sealed record DeviceAgentHeartbeatResponse(DateTime ReceivedAtUtc);
+
+/// <summary>下发给管家的策略。字段名与管家的 PolicyParser 一一对应，改名等于改接口。</summary>
+public sealed class DeviceAgentWirePolicy
+{
+    public long PolicyVersion { get; init; }
+    public List<DeviceAgentWireApp> Apps { get; init; } = new();
+    public DeviceAgentSystemUpdatePolicy SystemUpdate { get; init; } = new();
+    public List<string> Restrictions { get; init; } = new();
+}
+
+public sealed class DeviceAgentWireApp
+{
+    public string Package { get; init; } = string.Empty;
+    public long VersionCode { get; init; }
+
+    /// <summary>安装包 SHA-256，小写十六进制。</summary>
+    public string Sha256 { get; init; } = string.Empty;
+
+    /// <summary>下载地址；不给表示走凭管家凭据下载的接口（公司版 RustDesk）。</summary>
+    public string? Url { get; init; }
+    public bool BlockUninstall { get; init; }
+    public List<string> RuntimePermissions { get; init; } = new();
+    public bool ReinstallIfForeignInstaller { get; init; }
+}
+
+public sealed record DeviceAgentArtifactFile(string Path, string FileName, long SizeBytes, string Sha256);
+
+// ---------- 总部保存的策略正文 ----------
+
+/// <summary>
+/// 总部保存的策略。这里只写「要哪一版」，安装包的校验值和下载地址在下发时由服务端现查，
+/// 所以管理端不可能手填出一个校验值对不上的策略。
+/// </summary>
+public sealed class DeviceAgentPolicyDocument
+{
+    public DeviceAgentCashierPolicy Cashier { get; set; } = new();
+    public DeviceAgentRustdeskPolicy Rustdesk { get; set; } = new();
+    public DeviceAgentSystemUpdatePolicy SystemUpdate { get; set; } = new();
+
+    /// <summary>用户限制，只接受 no_factory_reset / no_safe_boot / no_add_user。</summary>
+    public List<string> Restrictions { get; set; } = new();
+}
+
+public sealed class DeviceAgentCashierPolicy
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>所有受管平板的目标版本号（versionCode）。必须是版本中心里的收银正式包。</summary>
+    public long? TargetVersionCode { get; set; }
+
+    /// <summary>试点版本号：只对 <see cref="PilotStoreCodes"/> 里的门店生效，用来先在少数门店试新包。</summary>
+    public long? PilotVersionCode { get; set; }
+    public List<string> PilotStoreCodes { get; set; } = new();
+    public bool BlockUninstall { get; set; }
+    public List<string> RuntimePermissions { get; set; } = new();
+}
+
+public sealed class DeviceAgentRustdeskPolicy
+{
+    public bool Enabled { get; set; }
+    public bool BlockUninstall { get; set; }
+
+    /// <summary>不是管家装的就先卸载再全新安装（会丢 RustDesk 的本机配置），总部明确打开才生效。</summary>
+    public bool ReinstallIfForeignInstaller { get; set; }
+}
+
+public sealed class DeviceAgentSystemUpdatePolicy
+{
+    /// <summary>none / automatic / postpone / windowed。</summary>
+    public string Type { get; set; } = "none";
+
+    /// <summary>windowed 时必填：每天允许装系统更新的时间窗，分钟数从零点算起，允许跨午夜。</summary>
+    public int? StartMinutes { get; set; }
+    public int? EndMinutes { get; set; }
+}
+
+// ---------- 管理端 ----------
+
+public sealed class DeviceAgentPolicyDto
+{
+    /// <summary>0 表示还没保存过策略：此时管家取不到策略，什么都不做。</summary>
+    public long PolicyVersion { get; init; }
+    public DeviceAgentPolicyDocument Document { get; init; } = new();
+    public DateTime? UpdatedAtUtc { get; init; }
+    public string? UpdatedBy { get; init; }
+
+    /// <summary>按当前策略现在下发会遇到的问题（例如钉住的安装包已不在版本中心）。非空时管家取策略会失败并沿用上一份。</summary>
+    public List<string> Problems { get; init; } = new();
+}
+
+public sealed class DeviceAgentSavePolicyRequest
+{
+    /// <summary>读到的版本号；首次保存传 0。与库里不一致时回 409，防止两个人互相覆盖。</summary>
+    public long? ExpectedPolicyVersion { get; set; }
+    public DeviceAgentPolicyDocument? Document { get; set; }
+}
+
+public sealed class DeviceAgentCreateEnrollmentTokenRequest
+{
+    public string? StoreCode { get; set; }
+
+    /// <summary>有效分钟数，默认 24 小时，最短 5 分钟，最长 7 天。</summary>
+    public int? ValidMinutes { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>开通码明文只在生成时返回这一次，库里只存哈希。</summary>
+public sealed record DeviceAgentEnrollmentTokenCreatedDto(string Token, string StoreCode, DateTime ExpiresAtUtc);
+
+public sealed class DeviceAgentDeviceDto
+{
+    public string DeviceId { get; init; } = string.Empty;
+    public string StoreCode { get; init; } = string.Empty;
+    public string? SerialNumber { get; init; }
+    public string? Manufacturer { get; init; }
+    public string? Model { get; init; }
+    public string? AndroidRelease { get; init; }
+    public int? SdkInt { get; init; }
+    public string? SecurityPatch { get; init; }
+    public long? AgentVersionCode { get; init; }
+    public string? AgentVersionName { get; init; }
+    public bool? IsDeviceOwner { get; init; }
+    public long? AppliedPolicyVersion { get; init; }
+    public DateTime EnrolledAtUtc { get; init; }
+    public DateTime? LastHeartbeatAtUtc { get; init; }
+
+    /// <summary>最近一次心跳原文（每个受管应用的版本、安装者、最近一次安装结果等）。</summary>
+    public JsonElement? LastHeartbeat { get; init; }
+    public DateTime? RevokedAtUtc { get; init; }
+    public string? RevokedBy { get; init; }
+}

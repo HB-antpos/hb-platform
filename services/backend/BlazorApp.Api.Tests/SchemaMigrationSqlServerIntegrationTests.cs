@@ -3074,6 +3074,162 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家三张表_缺表报54930_可重复执行不丢数据_未删除行唯一_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 迁移没执行：只读门禁明确报 54930。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54930, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+
+        // 各放一行（不带 IsDeleted，取默认 0），重复执行迁移不丢数据。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentPolicy (Id, PolicyKey, PolicyVersion, DocumentJson, CreatedAt)
+            VALUES (NEWID(), N'android-pad', 1, N'{}', SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentEnrollmentToken (Id, TokenHash, StoreCode, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 64), N'1042', SYSUTCDATETIME(), SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'0', 32), REPLICATE(N'b', 64), N'1042', SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentPolicy WHERE IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentEnrollmentToken WHERE IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentDevice WHERE IsDeleted = 0) <> 1
+                THROW 54939, 'Re-running the migration lost rows or IsDeleted did not default to 0.', 1;
+            """);
+
+        // 未删除的行按键唯一：同一个策略键、同一个开通码哈希、同一个设备编号都插不进第二行。
+        foreach (var duplicateInsert in new[]
+        {
+            "INSERT dbo.DeviceAgentPolicy (Id, PolicyKey, PolicyVersion, DocumentJson, CreatedAt) VALUES (NEWID(), N'android-pad', 1, N'{}', SYSUTCDATETIME());",
+            "INSERT dbo.DeviceAgentEnrollmentToken (Id, TokenHash, StoreCode, ExpiresAtUtc, CreatedAt) VALUES (NEWID(), REPLICATE(N'a', 64), N'1012', SYSUTCDATETIME(), SYSUTCDATETIME());",
+            "INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt) VALUES (NEWID(), REPLICATE(N'0', 32), REPLICATE(N'c', 64), N'1012', SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME());",
+        })
+        {
+            var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, duplicateInsert));
+            Assert.Equal(2601, duplicate.Number);
+        }
+
+        // 列被改短报 54931；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN RevokedBy nvarchar(50) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54931, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN RevokedBy nvarchar(100) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+
+        // 唯一索引被删报 54932；重新执行迁移会补回来。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [UX_DeviceAgentEnrollmentToken_TokenHash] ON dbo.DeviceAgentEnrollmentToken;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54932, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+
+        // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
+        using var db = new SqlSugar.SqlSugarClient(
+            new SqlSugar.ConnectionConfig
+            {
+                ConnectionString = main,
+                DbType = SqlSugar.DbType.SqlServer,
+                IsAutoCloseConnection = true,
+                InitKeyType = SqlSugar.InitKeyType.Attribute,
+            });
+        db.CodeFirst.InitTables(typeof(BlazorApp.Shared.Models.Store), typeof(BlazorApp.Shared.Models.HBweb.MobileAppBuild));
+        await db.Insertable(new BlazorApp.Shared.Models.Store { StoreCode = "1042", StoreName = "Test Store" }).ExecuteCommandAsync();
+        var service = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance);
+
+        var token = await service.CreateEnrollmentTokenAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentCreateEnrollmentTokenRequest { StoreCode = "1042" },
+            "admin");
+        Assert.True(token.Success, token.Message);
+        using var snapshot = System.Text.Json.JsonDocument.Parse(
+            """{"manufacturer":"LENOVO","model":"TB375FC","sdkInt":36,"agentVersionCode":3,"isDeviceOwner":true}""");
+        var enrolled = await service.EnrollAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEnrollRequest
+        {
+            Token = token.Data!.Token,
+            Device = snapshot.RootElement.Clone(),
+        });
+        Assert.True(enrolled.Success, enrolled.Message);
+        // 开通码的原子占用在 SQL Server 上同样只成功一次。
+        var again = await service.EnrollAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEnrollRequest { Token = token.Data.Token });
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.EnrollTokenUsed, again.ErrorCode);
+
+        var device = await service.AuthenticateAsync(enrolled.Data!.DeviceId, enrolled.Data.DeviceKey);
+        Assert.NotNull(device);
+        Assert.Equal("1042", device!.StoreCode);
+        Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey + "x"));
+
+        // 保存策略会在事务里取应用锁（sp_getapplock），只有真 SQL Server 走得到这条路径。
+        var document = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPolicyDocument
+        {
+            SystemUpdate = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
+            Restrictions = ["no_safe_boot"],
+        };
+        var saved = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(1, saved.Data!.PolicyVersion);
+        var stale = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document },
+            "admin");
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.PolicyVersionConflict, stale.ErrorCode);
+        document.Restrictions = ["no_safe_boot", "no_add_user"];
+        var changed = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = document },
+            "admin");
+        Assert.Equal(2, changed.Data!.PolicyVersion);
+
+        var policy = await service.GetDevicePolicyAsync(device);
+        Assert.True(policy.Success, policy.Message);
+        Assert.Equal(2, policy.Data!.PolicyVersion);
+        Assert.Empty(policy.Data.Apps);
+        Assert.Equal(120, policy.Data.SystemUpdate.StartMinutes);
+
+        using var heartbeat = System.Text.Json.JsonDocument.Parse(
+            """{"agentVersionCode":4,"appliedPolicyVersion":2,"apps":[],"policyProblems":[],"sentAtMs":1}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, heartbeat.RootElement.Clone())).Success);
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(2, listed.AppliedPolicyVersion);
+        Assert.Equal(4, listed.AgentVersionCode);
+        Assert.Equal("LENOVO", listed.Manufacturer);
+        Assert.NotNull(listed.LastHeartbeatAtUtc);
+        Assert.NotNull(listed.LastHeartbeat);
+
+        var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
+        Assert.NotNull(revoked.Data!.RevokedAtUtc);
+        Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
+
+        // 服务写完之后表结构仍与迁移一致（SqlSugar 没有偷偷改列）。
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+    }
+
+    private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider
+    {
+        public BlazorApp.Api.Services.DeviceAgent.DeviceAgentRustdeskArtifact? Get() => null;
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task App推送设备与发件箱_可重复执行_活动令牌过滤唯一_同通知同设备只入箱一次_并识别列键与过滤条件漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

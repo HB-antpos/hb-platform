@@ -1,0 +1,814 @@
+using System.Reflection;
+using System.Text.Json;
+using BlazorApp.Api.Controllers;
+using BlazorApp.Api.Models;
+using BlazorApp.Api.Services;
+using BlazorApp.Api.Services.DeviceAgent;
+using BlazorApp.Api.Services.MobileDeviceActivation;
+using BlazorApp.Shared.Constants;
+using BlazorApp.Shared.Models;
+using BlazorApp.Shared.Models.HBweb;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging.Abstractions;
+using SqlSugar;
+using Xunit;
+
+namespace BlazorApp.Api.Tests;
+
+/// <summary>
+/// 安卓平板「设备管家」服务端：开通码一次性、本机凭据认证、策略校验与下发、心跳、吊销，
+/// 以及下发给管家的 JSON 字段名（管家的解析器按名字取，改名等于改接口）。
+/// </summary>
+public sealed class DeviceAgentServiceTests : IDisposable
+{
+    private const string StoreCode = "1042";
+    private static readonly string RustdeskSha = new('b', 64);
+
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"device-agent-{Guid.NewGuid():N}.db");
+    private readonly ISqlSugarClient _db;
+    private readonly MutableTimeProvider _time = new(new DateTimeOffset(2026, 12, 5, 2, 0, 0, TimeSpan.Zero));
+    private readonly FakeRustdeskArtifacts _rustdesk = new();
+
+    public DeviceAgentServiceTests()
+    {
+        _db = new SqlSugarClient(
+            new ConnectionConfig
+            {
+                ConnectionString = $"DataSource={_dbPath}",
+                DbType = DbType.Sqlite,
+                IsAutoCloseConnection = true,
+                InitKeyType = InitKeyType.Attribute,
+            }
+        );
+        _db.CodeFirst.InitTables(
+            typeof(DeviceAgentDevice),
+            typeof(DeviceAgentEnrollmentToken),
+            typeof(DeviceAgentPolicy),
+            typeof(MobileAppBuild),
+            typeof(Store)
+        );
+        _db.Insertable(new Store { StoreCode = StoreCode, StoreName = "Test Store" }).ExecuteCommand();
+        _db.Insertable(new Store { StoreCode = "1012", StoreName = "Other Store" }).ExecuteCommand();
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+        SqliteTempFileCleanup.DeleteIfExists(_dbPath);
+    }
+
+    // ------------------------------------------------------------ 开通码与登记
+
+    [Fact]
+    public async Task 生成开通码_明文只返回一次_库里只存哈希_门店不存在或时长越界被拒()
+    {
+        var service = CreateService();
+        var created = await service.CreateEnrollmentTokenAsync(
+            new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = " 1042 ", Note = "  前台 1 号  " },
+            "admin");
+
+        Assert.True(created.Success, created.Message);
+        // 5 位一组，去歧义字符（没有 0/1/I/O），方便在平板上手敲。
+        Assert.Matches("^[2-9A-HJ-NP-Z]{5}(-[2-9A-HJ-NP-Z]{5}){3}$", created.Data!.Token);
+        Assert.Equal(StoreCode, created.Data.StoreCode);
+        Assert.Equal(_time.GetUtcNow().UtcDateTime.AddHours(24), created.Data.ExpiresAtUtc);
+        Assert.Equal(DateTimeKind.Utc, created.Data.ExpiresAtUtc.Kind);
+
+        var row = await _db.Queryable<DeviceAgentEnrollmentToken>().SingleAsync();
+        var plain = created.Data.Token.Replace("-", string.Empty);
+        Assert.Equal(MobileDeviceCredentialCodec.HashCredentialToHex(plain), row.TokenHash);
+        Assert.DoesNotContain(plain, JsonSerializer.Serialize(row), StringComparison.Ordinal);
+        Assert.Equal("前台 1 号", row.Note);
+        Assert.Equal("admin", row.CreatedBy);
+        Assert.Null(row.UsedAtUtc);
+
+        var missingStore = await service.CreateEnrollmentTokenAsync(
+            new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = "9999" },
+            "admin");
+        Assert.Equal(DeviceAgentErrorCodes.StoreNotFound, missingStore.ErrorCode);
+        foreach (var minutes in new[] { 4, 7 * 24 * 60 + 1 })
+        {
+            var outOfRange = await service.CreateEnrollmentTokenAsync(
+                new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = StoreCode, ValidMinutes = minutes },
+                "admin");
+            Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, outOfRange.ErrorCode);
+        }
+
+        Assert.Equal(1, await _db.Queryable<DeviceAgentEnrollmentToken>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 登记_成功发凭据且库里只存哈希_同一个开通码第二次被拒()
+    {
+        var service = CreateService();
+        var token = await CreateTokenAsync(service);
+
+        // 手敲时可能是小写、带空格或连字符，都应认。
+        var enrolled = await service.EnrollAsync(new DeviceAgentEnrollRequest
+        {
+            Token = $"  {token.ToLowerInvariant().Replace('-', ' ')} ",
+            StoreCode = StoreCode,
+            Device = Json("""
+                {"agentVersionCode":3,"agentVersionName":"0.1.0","isDeviceOwner":true,"appliedPolicyVersion":null,
+                 "androidRelease":"16","sdkInt":36,"securityPatch":"2026-11-01","manufacturer":"LENOVO",
+                 "model":"TB375FC","serialNumber":"HA1ABCDE","apps":[],"policyProblems":[],"sentAtMs":1}
+                """),
+        });
+
+        Assert.True(enrolled.Success, enrolled.Message);
+        Assert.Matches("^[0-9a-f]{32}$", enrolled.Data!.DeviceId);
+        Assert.Equal(43, enrolled.Data.DeviceKey.Length);
+        Assert.Equal(StoreCode, enrolled.Data.StoreCode);
+
+        var device = await _db.Queryable<DeviceAgentDevice>().SingleAsync();
+        Assert.Equal(enrolled.Data.DeviceId, device.DeviceId);
+        Assert.Equal(MobileDeviceCredentialCodec.HashCredentialToHex(enrolled.Data.DeviceKey), device.KeyHash);
+        Assert.DoesNotContain(enrolled.Data.DeviceKey, JsonSerializer.Serialize(device), StringComparison.Ordinal);
+        Assert.Equal("LENOVO", device.Manufacturer);
+        Assert.Equal("TB375FC", device.Model);
+        Assert.Equal("HA1ABCDE", device.SerialNumber);
+        Assert.Equal("16", device.AndroidRelease);
+        Assert.Equal(36, device.SdkInt);
+        Assert.Equal(3L, device.AgentVersionCode);
+        Assert.Equal("0.1.0", device.AgentVersionName);
+        Assert.True(device.IsDeviceOwner);
+        Assert.Null(device.AppliedPolicyVersion);
+        // 登记请求里的现状不算心跳。
+        Assert.Null(device.LastHeartbeatAtUtc);
+
+        var tokenRow = await _db.Queryable<DeviceAgentEnrollmentToken>().SingleAsync();
+        Assert.NotNull(tokenRow.UsedAtUtc);
+        Assert.Equal(device.DeviceId, tokenRow.UsedByDeviceId);
+        Assert.Equal(tokenRow.Id, device.EnrollmentTokenId);
+
+        var again = await service.EnrollAsync(new DeviceAgentEnrollRequest { Token = token });
+        Assert.False(again.Success);
+        Assert.Equal(DeviceAgentErrorCodes.EnrollTokenUsed, again.ErrorCode);
+        Assert.Equal(1, await _db.Queryable<DeviceAgentDevice>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 登记_开通码错误_过期_门店不符都被拒_不带门店号时按开通码的门店()
+    {
+        var service = CreateService();
+
+        foreach (var bad in new string?[] { null, "", "ABCDE", "ABCDE-ABCDE-ABCDE-ABCD0", new string('A', 20) })
+        {
+            var invalid = await service.EnrollAsync(new DeviceAgentEnrollRequest { Token = bad });
+            Assert.Equal(DeviceAgentErrorCodes.EnrollTokenInvalid, invalid.ErrorCode);
+        }
+
+        Assert.Equal(DeviceAgentErrorCodes.EnrollTokenInvalid, (await service.EnrollAsync(null)).ErrorCode);
+
+        var token = await CreateTokenAsync(service);
+        var wrongStore = await service.EnrollAsync(new DeviceAgentEnrollRequest { Token = token, StoreCode = "1012" });
+        Assert.Equal(DeviceAgentErrorCodes.EnrollStoreMismatch, wrongStore.ErrorCode);
+        // 门店不符不消耗开通码。
+        Assert.Null((await _db.Queryable<DeviceAgentEnrollmentToken>().SingleAsync()).UsedAtUtc);
+
+        _time.Advance(TimeSpan.FromHours(24));
+        var expired = await service.EnrollAsync(new DeviceAgentEnrollRequest { Token = token });
+        Assert.Equal(DeviceAgentErrorCodes.EnrollTokenExpired, expired.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<DeviceAgentDevice>().CountAsync());
+
+        var fresh = await CreateTokenAsync(service);
+        var withoutStore = await service.EnrollAsync(new DeviceAgentEnrollRequest { Token = fresh });
+        Assert.True(withoutStore.Success, withoutStore.Message);
+        Assert.Equal(StoreCode, withoutStore.Data!.StoreCode);
+    }
+
+    // ------------------------------------------------------------ 认证与吊销
+
+    [Fact]
+    public async Task 认证_只认正确的本机凭据_吊销后立即失效且吊销可重复调用()
+    {
+        var service = CreateService();
+        var enrolled = await EnrollAsync(service);
+
+        Assert.NotNull(await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey));
+        Assert.Null(await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey + "x"));
+        Assert.Null(await service.AuthenticateAsync(enrolled.DeviceId, null));
+        Assert.Null(await service.AuthenticateAsync(new string('0', 32), enrolled.DeviceKey));
+        Assert.Null(await service.AuthenticateAsync("not-a-device-id", enrolled.DeviceKey));
+        Assert.Null(await service.AuthenticateAsync(null, null));
+
+        var revoked = await service.RevokeDeviceAsync(enrolled.DeviceId, "admin");
+        Assert.True(revoked.Success, revoked.Message);
+        Assert.Equal(_time.GetUtcNow().UtcDateTime, revoked.Data!.RevokedAtUtc);
+        Assert.Equal("admin", revoked.Data.RevokedBy);
+        Assert.Null(await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey));
+
+        // 再吊销一次不改时间和操作人。
+        _time.Advance(TimeSpan.FromMinutes(5));
+        var again = await service.RevokeDeviceAsync(enrolled.DeviceId, "someone-else");
+        Assert.Equal(revoked.Data.RevokedAtUtc, again.Data!.RevokedAtUtc);
+        Assert.Equal("admin", again.Data.RevokedBy);
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceNotFound,
+            (await service.RevokeDeviceAsync(new string('0', 32), "admin")).ErrorCode);
+    }
+
+    // ------------------------------------------------------------ 策略
+
+    [Fact]
+    public async Task 取策略_总部没保存过时明确回未配置_不发空策略()
+    {
+        var service = CreateService();
+        var device = await AuthenticatedDeviceAsync(service);
+
+        var policy = await service.GetDevicePolicyAsync(device);
+
+        Assert.False(policy.Success);
+        Assert.Equal(DeviceAgentErrorCodes.PolicyNotConfigured, policy.ErrorCode);
+        var admin = await service.GetPolicyAsync();
+        Assert.Equal(0, admin.Data!.PolicyVersion);
+        Assert.False(admin.Data.Document.Cashier.Enabled);
+        Assert.False(admin.Data.Document.Rustdesk.Enabled);
+    }
+
+    [Fact]
+    public async Task 取策略_收银包按版本中心现查_试点门店拿试点版_RustDesk不带地址()
+    {
+        await SeedCashierBuildAsync(20, new string('A', 64));
+        await SeedCashierBuildAsync(21, new string('c', 64));
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Cashier = new DeviceAgentCashierPolicy
+                    {
+                        Enabled = true,
+                        TargetVersionCode = 20,
+                        PilotVersionCode = 21,
+                        PilotStoreCodes = [" 1042 ", "1042"],
+                        BlockUninstall = true,
+                        RuntimePermissions = ["android.permission.CAMERA", "android.permission.CAMERA"],
+                    },
+                    Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true, BlockUninstall = true, ReinstallIfForeignInstaller = true },
+                    SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "Windowed", StartMinutes = 120, EndMinutes = 300 },
+                    Restrictions = ["no_safe_boot", "no_add_user", "no_safe_boot"],
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(1, saved.Data!.PolicyVersion);
+        Assert.Empty(saved.Data.Problems);
+        Assert.Equal(new[] { "1042" }, saved.Data.Document.Cashier.PilotStoreCodes);
+        Assert.Equal(new[] { "android.permission.CAMERA" }, saved.Data.Document.Cashier.RuntimePermissions);
+        Assert.Equal("windowed", saved.Data.Document.SystemUpdate.Type);
+
+        var pilot = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service, StoreCode));
+        Assert.True(pilot.Success, pilot.Message);
+        Assert.Equal(1, pilot.Data!.PolicyVersion);
+        var cashier = Assert.Single(pilot.Data.Apps, app => app.Package == DeviceAgentPackages.Cashier);
+        Assert.Equal(21, cashier.VersionCode);
+        Assert.Equal(new string('c', 64), cashier.Sha256);
+        Assert.Equal("https://downloads.example/pos-21.apk", cashier.Url);
+        Assert.True(cashier.BlockUninstall);
+        Assert.Equal(new[] { "android.permission.CAMERA" }, cashier.RuntimePermissions);
+        // 收银 App 有本地数据，永远不下发「先卸再装」。
+        Assert.False(cashier.ReinstallIfForeignInstaller);
+
+        var rustdesk = Assert.Single(pilot.Data.Apps, app => app.Package == DeviceAgentPackages.Rustdesk);
+        Assert.Equal(6707, rustdesk.VersionCode);
+        Assert.Equal(RustdeskSha, rustdesk.Sha256);
+        Assert.Null(rustdesk.Url);
+        Assert.True(rustdesk.ReinstallIfForeignInstaller);
+        Assert.Equal("windowed", pilot.Data.SystemUpdate.Type);
+        Assert.Equal(120, pilot.Data.SystemUpdate.StartMinutes);
+        Assert.Equal(300, pilot.Data.SystemUpdate.EndMinutes);
+        Assert.Equal(new[] { "no_safe_boot", "no_add_user" }, pilot.Data.Restrictions);
+
+        // 非试点门店拿全局版本；版本中心里的摘要是大写时下发统一转小写（管家按小写比）。
+        var other = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service, "1012"));
+        var otherCashier = Assert.Single(other.Data!.Apps, app => app.Package == DeviceAgentPackages.Cashier);
+        Assert.Equal(20, otherCashier.VersionCode);
+        Assert.Equal(new string('a', 64), otherCashier.Sha256);
+    }
+
+    [Fact]
+    public void 试点门店取试点版与全局版里较大的_全局版超过试点版后不会被落在旧版()
+    {
+        var cashier = new DeviceAgentCashierPolicy
+        {
+            Enabled = true,
+            TargetVersionCode = 20,
+            PilotVersionCode = 21,
+            PilotStoreCodes = ["1042"],
+        };
+        Assert.Equal(21, DeviceAgentService.ResolveCashierVersion(cashier, "1042"));
+        Assert.Equal(20, DeviceAgentService.ResolveCashierVersion(cashier, "1012"));
+
+        cashier.TargetVersionCode = 22;
+        Assert.Equal(22, DeviceAgentService.ResolveCashierVersion(cashier, "1042"));
+
+        // 只做试点、不设全局版本：非试点门店不管收银 App。
+        cashier.TargetVersionCode = null;
+        Assert.Equal(21, DeviceAgentService.ResolveCashierVersion(cashier, "1042"));
+        Assert.Null(DeviceAgentService.ResolveCashierVersion(cashier, "1012"));
+
+        cashier.Enabled = false;
+        Assert.Null(DeviceAgentService.ResolveCashierVersion(cashier, "1042"));
+    }
+
+    [Fact]
+    public async Task 取策略_安装包后来解析不出时整份不下发_管理端能看到原因()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Cashier = new DeviceAgentCashierPolicy { Enabled = true, TargetVersionCode = 20 },
+                    Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true },
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        var device = await AuthenticatedDeviceAsync(service);
+        Assert.True((await service.GetDevicePolicyAsync(device)).Success);
+
+        // 服务器上的 RustDesk 包坏了：不能只发收银那一项。
+        _rustdesk.Artifact = null;
+        var withoutRustdesk = await service.GetDevicePolicyAsync(device);
+        Assert.False(withoutRustdesk.Success);
+        Assert.Equal(DeviceAgentErrorCodes.PolicyUnresolved, withoutRustdesk.ErrorCode);
+        Assert.Null(withoutRustdesk.Data);
+        _rustdesk.Artifact = FakeRustdeskArtifacts.Ready;
+
+        // 钉住的收银包镜像状态变了（不再是可公开安装的包）。
+        await _db.Updateable<MobileAppBuild>()
+            .SetColumns(item => item.CosMirrorStatus == "failed")
+            .Where(item => item.AppBuildVersion == "20")
+            .ExecuteCommandAsync();
+        var withoutCashier = await service.GetDevicePolicyAsync(device);
+        Assert.Equal(DeviceAgentErrorCodes.PolicyUnresolved, withoutCashier.ErrorCode);
+
+        var admin = await service.GetPolicyAsync();
+        Assert.Equal(1, admin.Data!.PolicyVersion);
+        Assert.Contains(admin.Data.Problems, problem => problem.Contains("versionCode 20", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task 保存策略_乐观锁_内容不变不升版_改了才加一()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        var service = CreateService();
+        DeviceAgentPolicyDocument Document(bool blockUninstall) =>
+            new() { Cashier = new DeviceAgentCashierPolicy { Enabled = true, TargetVersionCode = 20, BlockUninstall = blockUninstall } };
+
+        var missingVersion = await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { Document = Document(false) }, "admin");
+        Assert.Equal(DeviceAgentErrorCodes.PolicyVersionRequired, missingVersion.ErrorCode);
+        var staleFirst = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 3, Document = Document(false) },
+            "admin");
+        Assert.Equal(DeviceAgentErrorCodes.PolicyVersionConflict, staleFirst.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<DeviceAgentPolicy>().CountAsync());
+
+        var first = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = Document(false) },
+            "alice");
+        Assert.Equal(1, first.Data!.PolicyVersion);
+        Assert.Equal("alice", first.Data.UpdatedBy);
+
+        var same = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = Document(false) },
+            "bob");
+        Assert.True(same.Success, same.Message);
+        Assert.Equal(1, same.Data!.PolicyVersion);
+        Assert.Equal("alice", same.Data.UpdatedBy);
+
+        var changed = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = Document(true) },
+            "bob");
+        Assert.Equal(2, changed.Data!.PolicyVersion);
+        Assert.Equal("bob", changed.Data.UpdatedBy);
+        Assert.True(changed.Data.Document.Cashier.BlockUninstall);
+
+        // 另一个人拿着旧版本号来存。
+        var stale = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = Document(false) },
+            "carol");
+        Assert.Equal(DeviceAgentErrorCodes.PolicyVersionConflict, stale.ErrorCode);
+        var row = await _db.Queryable<DeviceAgentPolicy>().SingleAsync();
+        Assert.Equal(2, row.PolicyVersion);
+    }
+
+    [Fact]
+    public async Task 保存策略_管家不会接受或服务端解析不出的内容一律拒收()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        // 同一个版本号但不是收银正式包的构建都不算数：别的 App、别的档位、镜像没成功。
+        await SeedCashierBuildAsync(30, new string('a', 64), appKey: MobileAppKeys.Mobile);
+        await SeedCashierBuildAsync(31, new string('a', 64), profile: "preview");
+        await SeedCashierBuildAsync(32, new string('a', 64), mirrorStatus: "pending");
+        await SeedCashierBuildAsync(33, new string('z', 64));
+        var service = CreateService();
+        _rustdesk.Artifact = null;
+
+        DeviceAgentPolicyDocument Cashier(Action<DeviceAgentCashierPolicy> change)
+        {
+            var cashier = new DeviceAgentCashierPolicy { Enabled = true, TargetVersionCode = 20 };
+            change(cashier);
+            return new DeviceAgentPolicyDocument { Cashier = cashier };
+        }
+
+        var rejected = new (string Name, DeviceAgentPolicyDocument Document)[]
+        {
+            ("启用但没给版本", Cashier(cashier => cashier.TargetVersionCode = null)),
+            ("版本号不是正整数", Cashier(cashier => cashier.TargetVersionCode = 0)),
+            ("版本中心没有这个版本", Cashier(cashier => cashier.TargetVersionCode = 99)),
+            ("别的 App 的包", Cashier(cashier => cashier.TargetVersionCode = 30)),
+            ("不是正式档位", Cashier(cashier => cashier.TargetVersionCode = 31)),
+            ("镜像没成功", Cashier(cashier => cashier.TargetVersionCode = 32)),
+            ("摘要不是十六进制", Cashier(cashier => cashier.TargetVersionCode = 33)),
+            ("试点只填了版本", Cashier(cashier => cashier.PilotVersionCode = 20)),
+            ("试点只填了门店", Cashier(cashier => cashier.PilotStoreCodes = ["1042"])),
+            ("试点门店不存在", Cashier(cashier => { cashier.PilotVersionCode = 20; cashier.PilotStoreCodes = ["9999"]; })),
+            ("权限名不合法", Cashier(cashier => cashier.RuntimePermissions = ["CAMERA"])),
+            ("RustDesk 包未就绪", new DeviceAgentPolicyDocument { Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true } }),
+            ("不认识的系统更新方式", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "weekly" } }),
+            ("时间窗缺一端", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120 } }),
+            ("时间窗首尾相同", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 120 } }),
+            ("时间窗越界", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 0, EndMinutes = 1440 } }),
+            // 一期不允许由策略关调试功能，管家端也会拒；在总部这一侧就挡住。
+            ("关调试功能", new DeviceAgentPolicyDocument { Restrictions = ["no_debugging_features"] }),
+            ("不认识的限制", new DeviceAgentPolicyDocument { Restrictions = ["no_bluetooth"] }),
+        };
+        foreach (var (name, document) in rejected)
+        {
+            var result = await service.SavePolicyAsync(
+                new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document },
+                "admin");
+            Assert.False(result.Success, name);
+            Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, result.ErrorCode);
+        }
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.InvalidRequest,
+            (await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0 }, "admin")).ErrorCode);
+        Assert.Equal(0, await _db.Queryable<DeviceAgentPolicy>().CountAsync());
+
+        // 全部关掉是合法策略（管家什么都不装），非 windowed 时不保留时间窗。
+        var empty = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "postpone", StartMinutes = 1, EndMinutes = 2 },
+                },
+            },
+            "admin");
+        Assert.True(empty.Success, empty.Message);
+        Assert.Equal("postpone", empty.Data!.Document.SystemUpdate.Type);
+        Assert.Null(empty.Data.Document.SystemUpdate.StartMinutes);
+        Assert.Null(empty.Data.Document.SystemUpdate.EndMinutes);
+        var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
+        Assert.True(wire.Success, wire.Message);
+        Assert.Empty(wire.Data!.Apps);
+    }
+
+    [Fact]
+    public void 下发给管家的JSON字段名与管家解析器一致()
+    {
+        // 主后台全局用 camelCase；这里用同样的命名策略序列化，逐个核对管家 PolicyParser 取的名字。
+        var json = JsonSerializer.Serialize(
+            new DeviceAgentWirePolicy
+            {
+                PolicyVersion = 3,
+                Apps =
+                [
+                    new DeviceAgentWireApp
+                    {
+                        Package = DeviceAgentPackages.Cashier,
+                        VersionCode = 20,
+                        Sha256 = new string('a', 64),
+                        Url = "https://example/pos.apk",
+                        BlockUninstall = true,
+                        RuntimePermissions = ["android.permission.CAMERA"],
+                        ReinstallIfForeignInstaller = false,
+                    },
+                ],
+                SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
+                Restrictions = ["no_safe_boot"],
+            },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        Assert.Equal(3, root.GetProperty("policyVersion").GetInt64());
+        var app = root.GetProperty("apps")[0];
+        Assert.Equal("com.hbweb.posipad", app.GetProperty("package").GetString());
+        Assert.Equal(20, app.GetProperty("versionCode").GetInt64());
+        Assert.Equal(64, app.GetProperty("sha256").GetString()!.Length);
+        Assert.Equal("https://example/pos.apk", app.GetProperty("url").GetString());
+        Assert.True(app.GetProperty("blockUninstall").GetBoolean());
+        Assert.Equal("android.permission.CAMERA", app.GetProperty("runtimePermissions")[0].GetString());
+        Assert.False(app.GetProperty("reinstallIfForeignInstaller").GetBoolean());
+        var systemUpdate = root.GetProperty("systemUpdate");
+        Assert.Equal("windowed", systemUpdate.GetProperty("type").GetString());
+        Assert.Equal(120, systemUpdate.GetProperty("startMinutes").GetInt32());
+        Assert.Equal(300, systemUpdate.GetProperty("endMinutes").GetInt32());
+        Assert.Equal("no_safe_boot", root.GetProperty("restrictions")[0].GetString());
+
+        // 包名与管家里写死的白名单一致。
+        Assert.Equal("com.hbweb.rustdesk", DeviceAgentPackages.Rustdesk);
+        Assert.Equal(RemoteMaintenanceService.AndroidRustdeskPackageName, DeviceAgentPackages.Rustdesk);
+    }
+
+    // ------------------------------------------------------------ 心跳、列表、安装包
+
+    [Fact]
+    public async Task 心跳_更新设备现状并保留原文_不可信字段截断或跳过_不会把刚发生的吊销盖掉()
+    {
+        var service = CreateService();
+        var enrolled = await EnrollAsync(service);
+        var device = (await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey))!;
+
+        // 认证之后、写心跳之前，总部把这台吊销了。
+        await service.RevokeDeviceAsync(enrolled.DeviceId, "admin");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var longModel = new string('M', 200);
+        var heartbeat = Json($$"""
+            {"agentVersionCode":4,"agentVersionName":"0.1.1","isDeviceOwner":false,"appliedPolicyVersion":7,
+             "androidRelease":"16","sdkInt":"三十六","securityPatch":"2026-11-01","manufacturer":123,
+             "model":"{{longModel}}","serialNumber":null,
+             "apps":[{"package":"com.hbweb.posipad","installedVersionCode":20,"installerPackage":"com.hbweb.deviceagent",
+                      "targetVersionCode":21,"lastOutcome":"BLOCKED","lastDetail":"Play Protect","failures":1,"nextAttemptAtMs":5}],
+             "policyProblems":["kiosk：这一版管家还不支持锁机，已忽略"],"sentAtMs":2}
+            """);
+
+        var recorded = await service.RecordHeartbeatAsync(device, heartbeat);
+
+        Assert.True(recorded.Success, recorded.Message);
+        Assert.Equal(_time.GetUtcNow().UtcDateTime, recorded.Data!.ReceivedAtUtc);
+        var row = await _db.Queryable<DeviceAgentDevice>().SingleAsync();
+        Assert.Equal(4L, row.AgentVersionCode);
+        Assert.Equal("0.1.1", row.AgentVersionName);
+        Assert.False(row.IsDeviceOwner);
+        Assert.Equal(7L, row.AppliedPolicyVersion);
+        Assert.Equal(new string('M', 80), row.Model);
+        // 类型不对的字段跳过，保留登记时的值。
+        Assert.Equal("LENOVO", row.Manufacturer);
+        Assert.Equal(36, row.SdkInt);
+        Assert.Equal("HA1ABCDE", row.SerialNumber);
+        Assert.NotNull(row.RevokedAtUtc);
+        Assert.Equal("admin", row.RevokedBy);
+
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(enrolled.DeviceId, listed.DeviceId);
+        Assert.Equal(DateTimeKind.Utc, listed.EnrolledAtUtc.Kind);
+        Assert.Equal(DateTimeKind.Utc, listed.LastHeartbeatAtUtc!.Value.Kind);
+        var app = listed.LastHeartbeat!.Value.GetProperty("apps")[0];
+        Assert.Equal("BLOCKED", app.GetProperty("lastOutcome").GetString());
+        Assert.Equal(21, app.GetProperty("targetVersionCode").GetInt64());
+
+        var notObject = await service.RecordHeartbeatAsync(device, Json("[1,2]"));
+        Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, notObject.ErrorCode);
+    }
+
+    [Fact]
+    public void 安装包接口只发公司版RustDesk_未就绪时没有()
+    {
+        var service = CreateService();
+
+        var rustdesk = service.GetArtifact(DeviceAgentPackages.Rustdesk);
+        Assert.True(rustdesk.Success, rustdesk.Message);
+        Assert.Equal("/srv/rustdesk-hb7.apk", rustdesk.Data!.Path);
+        Assert.Equal("rustdesk-hb7.apk", rustdesk.Data.FileName);
+        Assert.Equal(30_000_000L, rustdesk.Data.SizeBytes);
+
+        foreach (var other in new string?[] { DeviceAgentPackages.Cashier, "com.hbweb.deviceagent", "com.carriez.flutter_hbb", "", null })
+        {
+            Assert.Equal(DeviceAgentErrorCodes.ArtifactNotFound, service.GetArtifact(other).ErrorCode);
+        }
+
+        _rustdesk.Artifact = null;
+        Assert.Equal(DeviceAgentErrorCodes.ArtifactNotFound, service.GetArtifact(DeviceAgentPackages.Rustdesk).ErrorCode);
+    }
+
+    // ------------------------------------------------------------ 控制器
+
+    [Fact]
+    public async Task 管家接口_没有或错误的本机凭据一律401_正确凭据能取到策略状态()
+    {
+        var service = CreateService();
+        var enrolled = await EnrollAsync(service);
+
+        var anonymous = CreateController(service);
+        Assert.IsType<UnauthorizedObjectResult>(await anonymous.GetPolicy());
+        Assert.IsType<UnauthorizedObjectResult>(await anonymous.Heartbeat(Json("{}")));
+        Assert.IsType<UnauthorizedObjectResult>(await anonymous.DownloadArtifact(DeviceAgentPackages.Rustdesk));
+        Assert.Equal("no-store", anonymous.Response.Headers.CacheControl.ToString());
+
+        var wrongKey = CreateController(service, enrolled.DeviceId, "wrong-key-wrong-key-wrong-key");
+        Assert.IsType<UnauthorizedObjectResult>(await wrongKey.GetPolicy());
+
+        var authenticated = CreateController(service, enrolled.DeviceId, enrolled.DeviceKey);
+        // 还没配置策略：404，管家当失败处理、什么都不做。
+        var notConfigured = Assert.IsType<NotFoundObjectResult>(await authenticated.GetPolicy());
+        Assert.Equal(StatusCodes.Status404NotFound, notConfigured.StatusCode);
+        Assert.IsType<OkObjectResult>(await authenticated.Heartbeat(Json("""{"agentVersionCode":3}""")));
+        var file = Assert.IsType<PhysicalFileResult>(await authenticated.DownloadArtifact(DeviceAgentPackages.Rustdesk));
+        Assert.True(file.EnableRangeProcessing);
+        Assert.Equal("application/vnd.android.package-archive", file.ContentType);
+        Assert.IsType<NotFoundObjectResult>(await authenticated.DownloadArtifact(DeviceAgentPackages.Cashier));
+
+        // 策略解析不出安装包：503，同样让管家沿用上一份。
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument { Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true } },
+            },
+            "admin");
+        Assert.IsType<OkObjectResult>(await authenticated.GetPolicy());
+        _rustdesk.Artifact = null;
+        var unresolved = Assert.IsType<ObjectResult>(await authenticated.GetPolicy());
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, unresolved.StatusCode);
+    }
+
+    [Fact]
+    public void 接口特性_管家端匿名且登记限流_管理端逐个动作有权限码()
+    {
+        var agent = typeof(DeviceAgentController);
+        Assert.NotNull(agent.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.Equal("api/device-agent", agent.GetCustomAttribute<RouteAttribute>()!.Template);
+        var enroll = agent.GetMethod(nameof(DeviceAgentController.Enroll))!;
+        Assert.Equal(
+            DeviceAgentRateLimits.EnrollPolicy,
+            enroll.GetCustomAttribute<EnableRateLimitingAttribute>()!.PolicyName);
+        Assert.NotNull(enroll.GetCustomAttribute<RequestSizeLimitAttribute>());
+        Assert.NotNull(agent.GetMethod(nameof(DeviceAgentController.Heartbeat))!.GetCustomAttribute<RequestSizeLimitAttribute>());
+        // 请求头名字是与管家约定的，改了管家就连不上。
+        Assert.Equal("X-Device-Agent-Id", DeviceAgentController.DeviceIdHeader);
+        Assert.Equal("X-Device-Agent-Key", DeviceAgentController.DeviceKeyHeader);
+
+        var admin = typeof(DeviceAgentAdminController);
+        Assert.NotNull(admin.GetCustomAttribute<AuthorizeAttribute>());
+        Assert.Null(admin.GetCustomAttribute<AllowAnonymousAttribute>());
+        var expected = new Dictionary<string, string>
+        {
+            [nameof(DeviceAgentAdminController.ListDevices)] = Permissions.DeviceRegistration.View,
+            [nameof(DeviceAgentAdminController.GetPolicy)] = Permissions.DeviceRegistration.View,
+            [nameof(DeviceAgentAdminController.CreateEnrollmentToken)] = Permissions.DeviceRegistration.Manage,
+            [nameof(DeviceAgentAdminController.PutPolicy)] = Permissions.DeviceRegistration.Manage,
+            [nameof(DeviceAgentAdminController.RevokeDevice)] = Permissions.DeviceRegistration.Manage,
+        };
+        var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+        Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());
+        foreach (var action in actions)
+        {
+            Assert.Equal(expected[action.Name], action.GetCustomAttribute<AuthorizeAttribute>()!.Policy);
+            Assert.Null(action.GetCustomAttribute<AllowAnonymousAttribute>());
+        }
+    }
+
+    [Fact]
+    public async Task 管理端_保存策略版本不对回409_门店或设备不存在回404()
+    {
+        var controller = new DeviceAgentAdminController(CreateService())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        var conflict = await controller.PutPolicy(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 5, Document = new DeviceAgentPolicyDocument() });
+        Assert.IsType<ConflictObjectResult>(conflict);
+        Assert.IsType<ConflictObjectResult>(
+            await controller.PutPolicy(new DeviceAgentSavePolicyRequest { Document = new DeviceAgentPolicyDocument() }));
+        Assert.IsType<BadRequestObjectResult>(
+            await controller.PutPolicy(new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument { Restrictions = ["no_bluetooth"] },
+            }));
+        Assert.IsType<NotFoundObjectResult>(
+            await controller.CreateEnrollmentToken(new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = "9999" }));
+        Assert.IsType<NotFoundObjectResult>(await controller.RevokeDevice(new string('0', 32)));
+        Assert.IsType<OkObjectResult>(
+            await controller.CreateEnrollmentToken(new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = StoreCode }));
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+    }
+
+    // ------------------------------------------------------------ 辅助
+
+    private DeviceAgentService CreateService() =>
+        new(_db, _rustdesk, NullLogger<DeviceAgentService>.Instance, _time);
+
+    private static DeviceAgentController CreateController(
+        IDeviceAgentService service,
+        string? deviceId = null,
+        string? deviceKey = null)
+    {
+        var context = new DefaultHttpContext();
+        if (deviceId is not null)
+        {
+            context.Request.Headers[DeviceAgentController.DeviceIdHeader] = deviceId;
+        }
+
+        if (deviceKey is not null)
+        {
+            context.Request.Headers[DeviceAgentController.DeviceKeyHeader] = deviceKey;
+        }
+
+        return new DeviceAgentController(service) { ControllerContext = new ControllerContext { HttpContext = context } };
+    }
+
+    private static async Task<string> CreateTokenAsync(DeviceAgentService service, string storeCode = StoreCode)
+    {
+        var created = await service.CreateEnrollmentTokenAsync(
+            new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = storeCode },
+            "admin");
+        Assert.True(created.Success, created.Message);
+        return created.Data!.Token;
+    }
+
+    private static async Task<DeviceAgentEnrollResponse> EnrollAsync(DeviceAgentService service, string storeCode = StoreCode)
+    {
+        var enrolled = await service.EnrollAsync(new DeviceAgentEnrollRequest
+        {
+            Token = await CreateTokenAsync(service, storeCode),
+            Device = Json("""{"manufacturer":"LENOVO","model":"TB375FC","serialNumber":"HA1ABCDE","sdkInt":36}"""),
+        });
+        Assert.True(enrolled.Success, enrolled.Message);
+        return enrolled.Data!;
+    }
+
+    private static async Task<DeviceAgentDevice> AuthenticatedDeviceAsync(DeviceAgentService service, string storeCode = StoreCode)
+    {
+        var enrolled = await EnrollAsync(service, storeCode);
+        var device = await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey);
+        Assert.NotNull(device);
+        return device!;
+    }
+
+    private async Task SeedCashierBuildAsync(
+        long versionCode,
+        string sha256,
+        string appKey = MobileAppKeys.PosIpad,
+        string profile = "production",
+        string mirrorStatus = MobileAppBuildService.CosMirrorStatusSucceeded)
+    {
+        await _db.Insertable(
+                new MobileAppBuild
+                {
+                    Id = Guid.NewGuid(),
+                    AppKey = appKey,
+                    EasBuildId = $"local-{Guid.NewGuid():N}",
+                    AccountName = "hb",
+                    ProjectName = "pos-ipad",
+                    Platform = "android",
+                    Status = "finished",
+                    BuildProfile = profile,
+                    AppVersion = "1.0.0",
+                    AppBuildVersion = versionCode.ToString(),
+                    ArtifactUrl = $"https://expo.dev/artifacts/pos-{versionCode}.apk",
+                    CosArtifactUrl = $"https://downloads.example/pos-{versionCode}.apk",
+                    CosMirrorStatus = mirrorStatus,
+                    ArtifactSha256 = sha256,
+                    ArtifactSize = 4096,
+                    CompletedAt = new DateTime(2026, 12, 4, 5, 6, 0, DateTimeKind.Utc),
+                    ReceivedAt = DateTime.UtcNow,
+                }
+            )
+            .ExecuteCommandAsync();
+    }
+
+    private static JsonElement Json(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class FakeRustdeskArtifacts : IDeviceAgentRustdeskArtifactProvider
+    {
+        public static readonly DeviceAgentRustdeskArtifact Ready =
+            new(6707, RustdeskSha, "/srv/rustdesk-hb7.apk", "rustdesk-hb7.apk", 30_000_000);
+
+        public DeviceAgentRustdeskArtifact? Artifact { get; set; } = Ready;
+
+        public DeviceAgentRustdeskArtifact? Get() => Artifact;
+    }
+}
