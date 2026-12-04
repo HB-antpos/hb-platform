@@ -17,6 +17,7 @@ export const ALL_COMPONENTS = Object.freeze([
   'supplier-extension',
   'supplier-safari',
   'antpos-web',
+  'device-agent',
 ])
 
 export const PROFILE_BUDGETS = Object.freeze({
@@ -81,6 +82,7 @@ const COMPONENT_PATTERNS = [
   ['supplier-extension', /^apps\/supplier-order-extension\//],
   ['supplier-safari', /^apps\/supplier-order-safari-extension\//],
   ['antpos-web', /^apps\/antpos-web\//],
+  ['device-agent', /^apps\/device-agent-android\//],
 ]
 
 const POS_SHARED_PATTERNS = [
@@ -224,6 +226,10 @@ export function buildMatrices(selected, { timeout = 15 } = {}) {
     }
     if (component === 'supplier-safari') {
       macos.push({ component: 'supplier-safari' })
+    }
+    if (component === 'device-agent') {
+      // 设备管家是不依赖 npm 的纯原生小工程，只需要 Android runner 编译调试包并跑单元测试。
+      android.push({ component: 'device-agent-android' })
     }
   }
 

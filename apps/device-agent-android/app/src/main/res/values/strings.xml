@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">HB Device Agent</string>
+
+  <string name="setup_title">Setting up this tablet</string>
+  <string name="setup_working">Please keep the tablet on Wi-Fi. This can take a few minutes.</string>
+  <string name="setup_failed_enroll">Could not register this tablet with head office.</string>
+  <string name="setup_failed_apps">Some apps are not installed yet. The tablet will keep trying in the background.</string>
+  <string name="action_retry">Try again</string>
+  <string name="action_continue">Continue</string>
+
+  <string name="status_title">HB Device Agent</string>
+  <string name="status_managed_yes">This tablet is managed by head office.</string>
+  <string name="status_managed_no">This tablet is not managed (the agent is not the device owner).</string>
+  <string name="status_enrolled">Registered: %1$s</string>
+  <string name="status_not_enrolled">Not registered with head office yet.</string>
+  <string name="status_store">Store: %1$s</string>
+  <string name="status_policy">Policy version: %1$s</string>
+  <string name="status_last_sync">Last sync: %1$s</string>
+  <string name="status_agent_version">Agent version: %1$s</string>
+  <string name="status_never">never</string>
+  <string name="status_none">none</string>
+  <string name="status_app_line">%1$s — installed %2$s, target %3$s%4$s</string>
+  <string name="status_not_installed">not installed</string>
+  <string name="action_sync_now">Sync now</string>
+  <string name="enroll_token_hint">Enrolment code</string>
+  <string name="enroll_store_hint">Store number</string>
+  <string name="action_enroll">Register</string>
+
+  <string name="step_enrolling">Registering with head office…</string>
+  <string name="step_fetching_policy">Fetching policy…</string>
+  <string name="step_downloading">Downloading %1$s (%2$d%%)…</string>
+  <string name="step_installing">Installing %1$s…</string>
+  <string name="step_applying">Applying settings…</string>
+  <string name="step_reporting">Reporting status…</string>
+
+  <string name="sync_ok">OK</string>
+  <string name="sync_not_owner">not device owner</string>
+  <string name="sync_not_enrolled">not registered</string>
+  <string name="sync_enroll_failed">registration failed: %1$s</string>
+  <string name="sync_policy_failed">could not get policy: %1$s</string>
+  <string name="sync_apps_pending">waiting on: %1$s</string>
+  <string name="sync_busy">already running</string>
+</resources>

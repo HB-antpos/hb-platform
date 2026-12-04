@@ -89,6 +89,25 @@ test('Mobile 原生模块与 Android 配置变化进入 mobile-android 矩阵', 
   }
 })
 
+test('设备管家工程变化只进入 device-agent-android 矩阵', () => {
+  for (const path of [
+    'apps/device-agent-android/app/src/main/java/com/hbweb/deviceagent/AdminReceiver.kt',
+    'apps/device-agent-android/app/build.gradle',
+    'apps/device-agent-android/README.md',
+  ]) {
+    const selected = selectComponents([path])
+    assert.deepEqual([...selected].sort(), ['device-agent'], path)
+    const matrices = buildMatrices(selected, { timeout: 12 })
+    assert.deepEqual(matrices.android, {
+      include: [{ component: 'device-agent-android', runner: 'ubuntu-24.04', timeout: 12 }],
+    }, path)
+    // 纯原生小工程：不应带出任何 Node、.NET、Windows 或 macOS 任务。
+    for (const lane of ['linuxNode', 'linuxDotnet', 'windows', 'macos']) {
+      assert.deepEqual(matrices[lane].include.map((entry) => entry.component), ['noop'], `${path} ${lane}`)
+    }
+  }
+})
+
 test('POS 共享包、脚本与根 workspace 文件精确触发双端和契约检查', () => {
   for (const path of [
     'packages/pos-domain/src/core/contracts/cart.ts',

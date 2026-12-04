@@ -515,7 +515,7 @@ test('托管 runner 隔离 WPF 分片，并避免原生多架构与 Android 内�
   )
 })
 
-function runAndroidProfile({ profile, includeProfile = true }) {
+function runAndroidProfile({ profile, includeProfile = true, component = 'pos-handheld-android' }) {
   const temporaryRoot = mkdtempSync(join(tmpdir(), 'hb-android-profile-'))
   const fakeBin = join(temporaryRoot, 'bin')
   const copiedRunnerPath = join(temporaryRoot, 'scripts/ci/run-android-component.sh')
@@ -546,7 +546,7 @@ function runAndroidProfile({ profile, includeProfile = true }) {
   let result
   let commands
   try {
-    result = spawnSync('/bin/bash', [copiedRunnerPath, 'pos-handheld-android'], {
+    result = spawnSync('/bin/bash', [copiedRunnerPath, component], {
       encoding: 'utf8',
       env: environment,
       timeout: 10_000,
@@ -583,6 +583,23 @@ test('Android runner 按 profile 执行：PR 只编译与单元测试，weekly �
   assert.notEqual(invalid.result.status, 0)
   assert.equal(invalid.commands, '')
   assert.match(invalid.result.stderr, /未知 CI profile/)
+})
+
+test('设备管家 Android runner 不装 npm 依赖：PR 只编译与单元测试，weekly 才跑 lint', () => {
+  const gradleInvocation = /bash apps\/device-agent-android\/gradlew -p apps\/device-agent-android :app:testDebugUnitTest :app:assembleDebug( :app:lintDebug)? --no-daemon/
+
+  const pr = runAndroidProfile({ profile: 'pr', component: 'device-agent-android' })
+  assert.equal(pr.result.status, 0, `${pr.result.stdout}\n${pr.result.stderr}`)
+  const prGradle = pr.commands.match(gradleInvocation)
+  assert.ok(prGradle, pr.commands)
+  assert.equal(prGradle[1], undefined, 'PR profile 不得执行 :app:lintDebug')
+  // 纯原生工程：不该碰 npm、node，也不该跑到别的组件的 gradlew。
+  assert.doesNotMatch(pr.commands, /^(npm|node) /m)
+  assert.equal(pr.commands.trim().split('\n').length, 1, pr.commands)
+
+  const weekly = runAndroidProfile({ profile: 'weekly', component: 'device-agent-android' })
+  assert.equal(weekly.result.status, 0, `${weekly.result.stdout}\n${weekly.result.stderr}`)
+  assert.equal(weekly.commands.match(gradleInvocation)?.[1], ' :app:lintDebug')
 })
 
 function runNodeMobile({ failingScript = null, sleepSeconds = 0, buildSleepSeconds = 0 } = {}) {

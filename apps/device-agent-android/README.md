@@ -1,0 +1,155 @@
+# HB 设备管家（安卓）
+
+门店安卓平板上的「设备所有者」应用：替总部静默安装收银 App 和公司版 RustDesk、套用基线设置、定时上报状态。
+方案与真机实测见 [`docs/plans/2026-12-05-android-device-agent-device-owner.md`](../../docs/plans/2026-12-05-android-device-agent-device-owner.md)。
+
+这是方案第 1 期里的**管家 App 部分**。主后台的接口、Web 页面还没做——管家要调用的接口约定写在下面，做接口时照它实现。
+
+## 一句话结构
+
+- 包名 `com.hbweb.deviceagent`，设备管理员组件 `com.hbweb.deviceagent/.AdminReceiver`。这两个名字写进开通二维码和 adb 命令，**发出去之后不能改**。
+- 纯 Kotlin、普通 Gradle 工程，不用 React Native / Expo，运行时不引入任何第三方库。压缩后的正式包约 100 KB。
+- 最低安卓 12（门店平板都是安卓 14 及以上）。
+
+| 目录 | 内容 |
+|---|---|
+| `core/` | 不引用任何安卓类的判断逻辑：受管应用白名单、策略解析、要不要装、提交前四项校验、失败后的退避、接口报文。全部有单元测试 |
+| `install/` | 读已装应用与安装包的事实；用安装会话静默安装 / 卸载 |
+| `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制）套到本机 |
+| `sync/` | 一轮同步的流程，以及每 15 分钟一次的定时任务 |
+| `provisioning/` | 扫码开通时开机向导调起的两个页面 |
+| `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
+
+## 几条不能破的规矩
+
+1. **白名单写死在管家里。** 只认三个包：收银 App、公司版 RustDesk、管家自己；前两个的签名证书也写死（`core/ManagedPackages.kt`）。策略里出现别的包一律忽略并上报。新增受管应用必须发新版管家。
+2. **提交安装前四项全核**：文件 SHA-256、包名、版本号（与策略一致且不降级）、签名证书。先核文件再解析安装包。
+3. **不声明安装来源**（不调 `setPackageSource`）。声明了「本地文件」来源，即使是设备所有者装的也会被「受限制的设置」限制。
+4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
+5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
+6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。
+7. **不允许由策略关闭调试功能**（`no_debugging_features`）。一期只接受 `no_factory_reset`、`no_safe_boot`、`no_add_user` 三条限制。
+
+## 构建与测试
+
+```bash
+bash apps/device-agent-android/gradlew -p apps/device-agent-android :app:testDebugUnitTest :app:assembleDebug
+```
+
+PR 检查里对应的组件是 `device-agent-android`（`scripts/ci/run-android-component.sh`）：PR 跑单元测试并编译调试包，每周全量再加 lint。
+
+两种包：
+
+- **调试包**带 `android:testOnly="true"`，并允许明文流量、允许用开通参数改服务器地址。只能 `adb install -t` 安装，好处是试验平板上可以用 `dpm remove-active-admin` 解除设备所有者，不用恢复出厂。**开机向导的扫码开通装不上调试包。**
+- **正式包**在出包的机器上签名：工程根目录放一个不入库的 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），再跑 `:app:assembleRelease`。没有这个文件时编出来的是未签名包。仓库里没有、也不新增出正式包的 CI。
+  **正式签名证书还没有生成。** 它一旦随第一台平板发出去就永远不能换（换了等于所有平板恢复出厂重新开通），生成和保管方式要先定。
+
+## 在试验平板上联调（adb 开通）
+
+前提：平板上没有任何账号、没有别的设备所有者。
+
+```bash
+adb install -t apps/device-agent-android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+```bash
+adb shell dpm set-device-owner com.hbweb.deviceagent/.AdminReceiver
+```
+
+然后带开通参数打开状态页（这三个参数只有调试包会读）：
+
+```bash
+adb shell am start -n com.hbweb.deviceagent/.StatusActivity --es enrollToken <开通码> --es storeCode <门店号> --es serverBaseUrl http://<本机地址>:<端口>
+```
+
+测完解除管理并卸载：
+
+```bash
+adb shell dpm remove-active-admin com.hbweb.deviceagent/.AdminReceiver
+```
+
+```bash
+adb uninstall com.hbweb.deviceagent
+```
+
+解除之前最好先下发一份「没有限制、不防卸载」的策略让管家自己撤干净。
+
+## 管家调用的接口（主后台待实现）
+
+管家直连主后台（正式包固定 `https://hotbargain.vip`），不经收银后台。响应正文可以包在 `data` 里，也可以不包。
+
+| 接口 | 认证 | 说明 |
+|---|---|---|
+| `POST /api/device-agent/enroll` | 无（凭一次性开通令牌） | 请求 `{ token, storeCode, device }`，`device` 与心跳同形。成功返回 `{ deviceId, deviceKey, storeCode }` |
+| `GET /api/device-agent/policy` | 本机凭据 | 返回这台平板的策略 |
+| `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状 |
+| `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载（公司版 RustDesk）。可以直接回文件，也可以 302 跳到对象存储桶 |
+
+- **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。
+- **开通令牌**要求一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
+- **下载来源**只认两处：主后台自己、版本中心用的对象存储桶。凭据只发给主后台；跳转到桶之后不再带凭据，跳到别处一律拒绝。下载支持断点续传（`Range`）。
+
+策略正文：
+
+```json
+{
+  "policyVersion": 3,
+  "apps": [
+    { "package": "com.hbweb.posipad", "versionCode": 22, "sha256": "…", "url": "…",
+      "blockUninstall": true,
+      "runtimePermissions": ["android.permission.POST_NOTIFICATIONS", "android.permission.CAMERA"] },
+    { "package": "com.hbweb.rustdesk", "versionCode": 6707, "sha256": "…",
+      "blockUninstall": true, "reinstallIfForeignInstaller": false }
+  ],
+  "systemUpdate": { "type": "windowed", "startMinutes": 120, "endMinutes": 240 },
+  "restrictions": ["no_factory_reset"],
+  "kiosk": { "enabled": false }
+}
+```
+
+- `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
+- 策略整体结构不对时管家拒收并继续用上一份；单个应用或单条限制有问题只忽略那一项，原因放进心跳的 `policyProblems`。
+- 取不到新策略时，管家照上一份维持基线，但这一轮不装东西。
+
+心跳正文（登记请求里的 `device` 同形）：
+
+```json
+{
+  "agentVersionCode": 1, "agentVersionName": "0.1.0", "isDeviceOwner": true,
+  "appliedPolicyVersion": 3,
+  "androidRelease": "16", "sdkInt": 36, "securityPatch": "2026-09-05",
+  "manufacturer": "LENOVO", "model": "TB373FU", "serialNumber": "…",
+  "apps": [
+    { "package": "com.hbweb.posipad", "installedVersionCode": 20, "installerPackage": "com.hbweb.deviceagent",
+      "targetVersionCode": 21, "lastOutcome": "BLOCKED_BY_VERIFIER", "lastDetail": "…",
+      "failures": 2, "nextAttemptAtMs": 0 }
+  ],
+  "policyProblems": [],
+  "sentAtMs": 0
+}
+```
+
+`lastOutcome` 的取值：`SUCCESS`、`IN_FLIGHT`（已提交、还没等到结果）、`DOWNLOAD_FAILED`、`ARTIFACT_REJECTED`（四项校验没过）、`BLOCKED_BY_VERIFIER`（被 Play 保护机制拦）、`TIMED_OUT`（提交后一直没有回调）、`NEEDS_USER_ACTION`、`INSTALL_FAILED`、`UNINSTALL_FAILED`。
+
+## 已验证与未验证
+
+12-05 在联想 Idea Tab Pro（安卓 16）上用调试包 + 本机模拟接口，经 adb 开通实测通过：
+
+- 登记 → 取策略 → 静默装收银 App（vc20）和 RustDesk（hb7）→ 套基线 → 心跳，全程没有任何确认框，两个应用的安装者都是管家。
+- 运行时权限、防卸载、系统更新窗口、用户限制都生效；策略去掉某条限制后会撤销。
+- RustDesk 先用 adb 装（安装者不是管家），策略打开 `reinstallIfForeignInstaller` 后被卸载并由管家重装。
+- 策略版本号与安装包不符时被拒（`ARTIFACT_REJECTED / VERSION_MISMATCH`），已装版本不动，进入 60 分钟退避，退避期内不再下载。
+
+还没有验证的：
+
+- **扫码开通这条路**（两个开通页在开机向导里的实际表现）。它需要正式签名的包和一个 HTTPS 下载地址，调试包走不了。两个页面的写法照搬已在联想上通过的试验代码。
+- 三星平板。
+- 被 Play 保护机制拦下、会话挂起超时这两种结局只有单元测试（按 12-05 实测到的回调原样构造），没有用新包在真机上再触发一次。
+- 管家升级自己。
+- 定时任务被系统叫停后的断点续传。
+
+## 这一版没有做的
+
+- 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。
+- 把日志送到主后台的日志接口——等接口那边给管家开了项目码再接。
+- 锁机（kiosk）——第 3 期；策略里打开它会被记成问题而不是悄悄忽略。

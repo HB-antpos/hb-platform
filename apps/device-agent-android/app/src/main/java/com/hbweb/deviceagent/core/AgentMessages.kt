@@ -1,0 +1,128 @@
+package com.hbweb.deviceagent.core
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** 开通时带进来的参数：二维码附加参数，或 adb 开通后在状态页手填。 */
+data class EnrollmentParams(
+  /** 一次性开通令牌。 */
+  val token: String,
+  /** 门店号。 */
+  val storeCode: String?,
+  /** 只有调试包会采用：把总部接口指到本机模拟服务。 */
+  val serverBaseUrl: String?,
+) {
+  companion object {
+    const val KEY_TOKEN = "enrollToken"
+    const val KEY_STORE = "storeCode"
+    const val KEY_SERVER = "serverBaseUrl"
+
+    /** 没有令牌就没法登记，返回 null。 */
+    fun from(values: Map<String, String?>): EnrollmentParams? {
+      val token = values[KEY_TOKEN]?.trim().orEmpty()
+      if (token.isEmpty()) return null
+      return EnrollmentParams(
+        token = token,
+        storeCode = values[KEY_STORE]?.trim()?.ifEmpty { null },
+        serverBaseUrl = values[KEY_SERVER]?.trim()?.trimEnd('/')?.ifEmpty { null },
+      )
+    }
+  }
+}
+
+/** 登记成功后总部发回的本机凭据。 */
+data class EnrollmentResult(val deviceId: String, val deviceKey: String, val storeCode: String?)
+
+/** 心跳里一个受管应用的现状。 */
+data class AppStatus(
+  val packageName: String,
+  val installedVersionCode: Long?,
+  val installerPackage: String?,
+  val targetVersionCode: Long?,
+  val lastOutcome: InstallOutcome?,
+  val lastDetail: String?,
+  val failures: Int,
+  val nextAttemptAtMs: Long,
+)
+
+/** 心跳内容：总部靠它知道每台平板管没管住、装到哪一版、卡在哪里。 */
+data class Heartbeat(
+  val agentVersionCode: Long,
+  val agentVersionName: String,
+  val isDeviceOwner: Boolean,
+  val appliedPolicyVersion: Long?,
+  val androidRelease: String,
+  val sdkInt: Int,
+  val securityPatch: String,
+  val manufacturer: String,
+  val model: String,
+  val serialNumber: String?,
+  val apps: List<AppStatus>,
+  val policyProblems: List<String>,
+  val sentAtMs: Long,
+)
+
+/** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
+object AgentMessages {
+  fun enrollmentRequest(params: EnrollmentParams, heartbeat: Heartbeat): String =
+    JSONObject()
+      .put("token", params.token)
+      .put("storeCode", params.storeCode ?: JSONObject.NULL)
+      .put("device", heartbeatJson(heartbeat))
+      .toString()
+
+  fun parseEnrollment(body: String): EnrollmentResult? {
+    val data = unwrap(body) ?: return null
+    val deviceId = data.optString("deviceId")
+    val deviceKey = data.optString("deviceKey")
+    if (deviceId.isEmpty() || deviceKey.isEmpty()) return null
+    val store = if (data.isNull("storeCode")) null else data.optString("storeCode").ifEmpty { null }
+    return EnrollmentResult(deviceId, deviceKey, store)
+  }
+
+  /** 取策略接口响应里的策略正文（去掉外层 data）。 */
+  fun policyBody(body: String): String? = unwrap(body)?.toString()
+
+  fun heartbeat(heartbeat: Heartbeat): String = heartbeatJson(heartbeat).toString()
+
+  private fun unwrap(body: String): JSONObject? {
+    val root = try {
+      JSONObject(body)
+    } catch (error: JSONException) {
+      return null
+    }
+    return root.optJSONObject("data") ?: root
+  }
+
+  private fun heartbeatJson(heartbeat: Heartbeat): JSONObject {
+    val apps = JSONArray()
+    for (app in heartbeat.apps) {
+      apps.put(
+        JSONObject()
+          .put("package", app.packageName)
+          .put("installedVersionCode", app.installedVersionCode ?: JSONObject.NULL)
+          .put("installerPackage", app.installerPackage ?: JSONObject.NULL)
+          .put("targetVersionCode", app.targetVersionCode ?: JSONObject.NULL)
+          .put("lastOutcome", app.lastOutcome?.name ?: JSONObject.NULL)
+          .put("lastDetail", app.lastDetail ?: JSONObject.NULL)
+          .put("failures", app.failures)
+          .put("nextAttemptAtMs", app.nextAttemptAtMs),
+      )
+    }
+    return JSONObject()
+      .put("agentVersionCode", heartbeat.agentVersionCode)
+      .put("agentVersionName", heartbeat.agentVersionName)
+      .put("isDeviceOwner", heartbeat.isDeviceOwner)
+      .put("appliedPolicyVersion", heartbeat.appliedPolicyVersion ?: JSONObject.NULL)
+      .put("androidRelease", heartbeat.androidRelease)
+      .put("sdkInt", heartbeat.sdkInt)
+      .put("securityPatch", heartbeat.securityPatch)
+      .put("manufacturer", heartbeat.manufacturer)
+      .put("model", heartbeat.model)
+      .put("serialNumber", heartbeat.serialNumber ?: JSONObject.NULL)
+      .put("apps", apps)
+      .put("policyProblems", JSONArray(heartbeat.policyProblems))
+      .put("sentAtMs", heartbeat.sentAtMs)
+  }
+}
