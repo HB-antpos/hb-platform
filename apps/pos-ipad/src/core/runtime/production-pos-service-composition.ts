@@ -96,6 +96,11 @@ import type { PaymentDiagnosticReporter } from "../../features/payments/diagnost
 import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
 import type { InstallmentParkReporter } from "../logging/installment-park-log";
 import type { TakeoverReporter } from "../logging/takeover-log";
+import { reportSwallowedError } from "../logging/swallowed-error-log";
+import {
+  observeFulfilmentHardware,
+  observeFulfilmentStore,
+} from "./fulfilment-port-diagnostics";
 import { VoucherHbposApi } from "../../features/payments/voucher";
 import { createVoucherBalanceLookup } from "../../features/payments/voucher/voucher-shortfall";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
@@ -1077,9 +1082,14 @@ export function createProductionPosRuntimeServices(
       }
       try {
         await reconcileSharedHeldOrdersAfterSignIn?.();
-      } catch {
+      } catch (error) {
         // 本地 OfflineOrigin 已在远端调用前恢复；claims/mine 离线或事实冲突
         // 只能保留 durable 状态等待重试，不能回滚已经成功的收银员登录。
+        reportSwallowedError({
+          area: "held-order",
+          action: "reconcile-after-sign-in",
+          error,
+        });
       }
       sharedHeldOrderPublicationLoop?.resume();
       return summary;
@@ -1758,10 +1768,13 @@ export function createProductionPosRuntimeServices(
     settlements: receiptSettlements,
   });
   const printer = input.createPrinter();
+  // 中文注释：pos-domain 的 FulfilmentService 会吞掉端口异常（落 Failed / Ambiguous / 恢复态），
+  // 这里只给它看的端口包一层诊断观察：抛错先写中心日志再原样抛回，返回值透传。
+  const observedFulfilmentHardware = observeFulfilmentHardware(printer);
   const fulfilment = new FulfilmentService({
-    store: fulfilmentStore,
-    printer,
-    drawer: printer,
+    store: observeFulfilmentStore(fulfilmentStore),
+    printer: observedFulfilmentHardware,
+    drawer: observedFulfilmentHardware,
     nowIso: input.clock.nowIso,
     createAuditId: input.createId,
     createCorrelationId: input.createId,
@@ -3643,7 +3656,13 @@ function createAuthorizedFulfilmentAction<
                   errorCode: result.reason,
                 }),
           );
-      } catch {
+      } catch (error) {
+        reportSwallowedError({
+          area: "fulfilment",
+          action: input.action,
+          errorCode: "NO_ACTIVE_CASHIER",
+          error,
+        });
         started = Promise.resolve(
           Object.freeze({
             state: "denied" as const,
@@ -4526,7 +4545,14 @@ export function createPostCommitFulfilmentCashCheckout(
   return {
     async complete(input) {
       const result = await checkout.complete(input);
-      void drainFulfilment().catch(() => undefined);
+      void drainFulfilment().catch((error: unknown) => {
+        // 提交后的打印 / 开箱排空失败不改写现金结果；原因只留诊断，队列稍后会重试。
+        reportSwallowedError({
+          area: "fulfilment",
+          action: "post-commit-drain",
+          error,
+        });
+      });
       return result;
     },
   };
@@ -4542,9 +4568,20 @@ export function createPostCommitWorkDrain<T>(
 ): () => Promise<T> {
   return () => {
     try {
-      void requestOrderSyncDrain().catch(() => undefined);
-    } catch {
+      void requestOrderSyncDrain().catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "post-commit-order-sync-drain",
+          error,
+        });
+      });
+    } catch (error) {
       // 同步唤醒异常只保留耐久 outbox，后续定时或生命周期触发会继续处理。
+      reportSwallowedError({
+        area: "sales",
+        action: "post-commit-order-sync-drain",
+        error,
+      });
     }
     return drainFulfilment();
   };

@@ -28,6 +28,8 @@ import {
   type RecallClaim,
   type TerminalCartFence,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 
 const identity = {
   storeCode: "BNE",
@@ -1174,4 +1176,37 @@ test("共享取单取回到购物车、强制释放成功 / 失败都经 present
     audit.events[2]!.payload.safeMessage,
     "FORCE_RELEASE_FAILED: retry",
   );
+});
+
+test("取单 claim 仓储抛错仍返回 claim-failed，并把原始异常写进挂单诊断日志", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const repository = new Repository();
+    const failure = Object.assign(new Error("database is locked"), {
+      code: "SQLITE_BUSY",
+    });
+    repository.claimRecall = async () => {
+      throw failure;
+    };
+    const cart = new Cart(emptySnapshot());
+    const result = await service(cart, repository).recall("hold-1");
+    assert.deepEqual(result, {
+      ok: false,
+      code: "claim-failed",
+      holdId: "hold-1",
+    });
+    assert.equal(cart.value.recallBinding, null, "失败时不改动购物车");
+    assert.equal(drafts.length, 1);
+    const draft = drafts[0]!;
+    assert.equal(draft.level, "Error");
+    assert.equal(draft.category, "held-order.diagnostic");
+    assert.equal(draft.error, failure);
+    assert.equal(draft.properties?.action, "recall-claim");
+    assert.equal(draft.properties?.errorCode, "claim-failed");
+    assert.equal(draft.properties?.errorOwnCode, "SQLITE_BUSY");
+    assert.equal(draft.properties?.["ctx.holdId"], "hold-1");
+  } finally {
+    uninstall();
+  }
 });

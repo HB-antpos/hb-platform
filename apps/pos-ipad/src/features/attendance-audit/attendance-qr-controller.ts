@@ -8,6 +8,9 @@ import {
   type RegisteredAttendanceSigningKey,
 } from "@hb/pos-api-client/features/attendance-audit/hbpos-attendance-security-api";
 
+import { redactedDiagnosticError } from "./emergency-login-security";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 export const ATTENDANCE_QR_TOKEN_LIFETIME_MS = 15_000;
 export const ATTENDANCE_QR_REFRESH_LEAD_MS = 5_000;
 export const ATTENDANCE_QR_TICK_INTERVAL_MS = 1_000;
@@ -362,7 +365,9 @@ export class AttendanceQrController {
         statusCode: "online-verified",
       });
       await this.tick();
-    } catch {
+    } catch (error) {
+      // 中文注释：签名身份建立失败只显示「设置失败」；按动作限频上报异常类型，不带密钥句柄与二维码内容。
+      reportAttendanceQrFailure("setup-signing-identity", error);
       if (transientIdentity) {
         await this.safeDestroyKey(transientIdentity.keyHandle);
       }
@@ -470,7 +475,8 @@ export class AttendanceQrController {
           ? "online-verified"
           : "offline-signed",
       });
-    } catch {
+    } catch (error) {
+      reportAttendanceQrFailure("issue-qr", error);
       if (generation === this.tokenGeneration && !this.destroyed) {
         this.markSetupFailed();
       }
@@ -611,6 +617,26 @@ export class AttendanceQrController {
     this.state = Object.freeze({ ...this.state, ...patch });
     for (const listener of this.listeners) listener();
   }
+}
+
+/** 同一动作 5 分钟内只报一次：二维码每秒 tick、异常时 15 秒重试，持续故障时避免刷屏。 */
+const ATTENDANCE_QR_DIAGNOSTIC_THROTTLE_MS = 5 * 60_000;
+const lastAttendanceQrDiagnosticAtMs = new Map<string, number>();
+
+/** 考勤码吞掉的异常写中心日志（attendance.diagnostic）；只带异常类型与错误码，不带私钥句柄、二维码或令牌。 */
+function reportAttendanceQrFailure(action: string, error: unknown): void {
+  const nowMs = Date.now();
+  const lastMs = lastAttendanceQrDiagnosticAtMs.get(action);
+  if (lastMs !== undefined && nowMs - lastMs < ATTENDANCE_QR_DIAGNOSTIC_THROTTLE_MS) {
+    return;
+  }
+  lastAttendanceQrDiagnosticAtMs.set(action, nowMs);
+  reportSwallowedError({
+    area: "attendance",
+    action,
+    errorCode: "setup-failed",
+    error: redactedDiagnosticError(error),
+  });
 }
 
 function validDeviceContext(

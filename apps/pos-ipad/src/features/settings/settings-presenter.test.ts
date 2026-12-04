@@ -41,6 +41,8 @@ import {
   DEFAULT_RECEIPT_PRINTER_SETTINGS,
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
 import {
   SETTINGS_SQUARE_SANDBOX_CHECKOUT_DEVICES,
@@ -3413,6 +3415,37 @@ test("总部设置：立即同步结果映射为状态；更新 / 已最新 = �
   assert.equal(fake!.syncCalls, 0);
   assert.equal(restricted.getState().statusCode, "permission-required");
   restricted.destroy();
+});
+
+test("打印机设置保存失败：状态码不变，原始异常写 settings.diagnostic；AbortError 不上报", async () => {
+  const seen: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => seen.push(draft));
+  try {
+    const port = new FakeSettingsPort();
+    port.failPrinterSave = true;
+    const presenter = createPresenter(port);
+    await presenter.load();
+
+    await presenter.savePrinterSettings();
+
+    assert.equal(presenter.getState().statusCode, "printer-settings-save-failed");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.category, "settings.diagnostic");
+    assert.equal(seen[0]?.level, "Warning");
+    assert.equal((seen[0]?.error as Error).message, "printer settings save failed");
+    assert.equal(seen[0]?.properties?.action, "save-printer");
+    assert.equal(seen[0]?.properties?.errorCode, "printer-settings-save-failed");
+
+    // 页面关闭导致的取消属预期：不上报，界面结果照旧。
+    port.savePrinterSettings = async () => {
+      throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    };
+    await presenter.savePrinterSettings();
+    assert.equal(presenter.getState().statusCode, "printer-settings-save-failed");
+    assert.equal(seen.length, 1);
+  } finally {
+    uninstall();
+  }
 });
 
 function createPresenter(port: FakeSettingsPort): SettingsPresenter {

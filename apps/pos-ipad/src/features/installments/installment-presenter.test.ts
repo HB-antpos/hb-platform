@@ -29,6 +29,8 @@ import type {
   InstallmentStatus,
   InstallmentSummary,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 
 
 const allPermissions = [
@@ -1704,4 +1706,76 @@ test("没有注入审计端口时生命周期动作照常完成", async () => {
   await subject.select(GUID_ACTIVE);
   await subject.voidSelected();
   assert.equal(subject.getState().statusCode, "void-complete");
+});
+
+test("runAction 失败：原始异常按动作名上报中心日志，界面状态码与恢复标记不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const workflow = new FakeWorkflow();
+    const original = new Error("sqlite disk I/O error");
+    workflow.createError = original;
+    const subject = presenter(workflow);
+    subject.showCreate();
+    fillValidCreateForm(subject);
+
+    await subject.create();
+
+    // 原有行为不变：非工作流异常归为 action-failed，不进入恢复态，busy 已释放。
+    assert.equal(subject.getState().statusCode, "action-failed");
+    assert.equal(subject.getState().recoveryRequired, false);
+    assert.equal(subject.getState().busy, false);
+
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "create",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.category, "installment.diagnostic");
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.properties?.area, "installment");
+    assert.equal(reported[0]?.properties?.errorCode, "action-failed");
+    assert.equal(reported[0]?.error, original);
+
+    // 工作流错误：恢复态照旧亮起，上报带归类后的状态码。
+    const unknown = new InstallmentWorkflowError(
+      "payment-recovery-required",
+      "Payment outcome is unknown.",
+    );
+    workflow.createError = unknown;
+    await subject.recoverBlocking();
+    assert.equal(subject.getState().recoveryRequired, true);
+    assert.equal(subject.getState().statusCode, "payment-recovery-required");
+    const recover = drafts.find(
+      (draft) => draft.properties?.action === "recover",
+    );
+    assert.equal(recover?.properties?.errorCode, "payment-recovery-required");
+    assert.equal(recover?.level, "Error");
+    assert.equal(recover?.error, unknown);
+  } finally {
+    uninstall();
+  }
+});
+
+test("历史列表加载失败：上报原始异常，界面仍显示 history-failed", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const workflow = new FakeWorkflow();
+    const original = new Error("socket hang up");
+    workflow.listError = original;
+    const subject = presenter(workflow);
+
+    await subject.load();
+
+    assert.equal(subject.getState().kind, "failed");
+    assert.equal(subject.getState().statusCode, "history-failed");
+    const reported = drafts.find(
+      (draft) => draft.properties?.action === "load-history",
+    );
+    assert.equal(reported?.properties?.errorCode, "action-failed");
+    assert.equal(reported?.level, "Warning");
+    assert.equal(reported?.error, original);
+  } finally {
+    uninstall();
+  }
 });

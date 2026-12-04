@@ -1,6 +1,8 @@
 import { ORDERING_EXTENSION_CLIENT_ID, ORDERING_WEB_ORIGIN } from "./ordering-config";
 import type { BridgeAuthorizeResult } from "./ordering-web-bridge";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 import {
   SupplierAssistantTokenError,
   type SupplierAssistantToken,
@@ -83,7 +85,9 @@ export class OrderingSupplierTokenSource implements SupplierAssistantTokenSource
         state,
         clientId: ORDERING_EXTENSION_CLIENT_ID,
       });
-    } catch {
+    } catch (error) {
+      // 中文注释：只报桥接异常本身，授权码 / verifier / state 不进日志。
+      reportSwallowedError({ area: "ordering", action: "authorize-assistant", errorCode: "BRIDGE_UNAVAILABLE", error });
       throw new SupplierAssistantTokenError("仓库订货网页还没准备好", "BRIDGE_UNAVAILABLE");
     }
     if (authorized.httpStatus === 401) {
@@ -110,7 +114,8 @@ export class OrderingSupplierTokenSource implements SupplierAssistantTokenSource
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ code, codeVerifier, state, clientId: ORDERING_EXTENSION_CLIENT_ID }),
       });
-    } catch {
+    } catch (error) {
+      reportSwallowedError({ area: "ordering", action: "exchange-assistant-token", errorCode: "EXCHANGE_FAILED", error });
       throw new SupplierAssistantTokenError("换取订货助手令牌失败", "EXCHANGE_FAILED");
     }
     let body: unknown = null;

@@ -1,6 +1,7 @@
 import { Redirect, type Href, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   isActiveCashierBoundToDevice,
@@ -101,14 +102,18 @@ export default function SpecialProductsRoute() {
             return;
           }
           setBinding({ cashier, presenter: createdPresenter, services });
-        } catch {
+        } catch (error) {
+          // 中文注释：页面组合失败只显示「不可用」，原始异常写中心日志。
+          reportSwallowedError({ area: "special-products", action: "create-presenter", error });
           if (!cancelled) {
             clearActiveCashier();
             setPresenterCreationFailed(true);
           }
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 中文注释：读设备身份 / 绑定页面失败会登出收银员，原始异常写中心日志。
+        reportSwallowedError({ area: "special-products", action: "bind-page", error });
         if (!cancelled) clearActiveCashier();
       });
 
@@ -136,7 +141,9 @@ export default function SpecialProductsRoute() {
     presenter.setOnline(nextOnline);
     if (wasOffline && nextOnline) {
       // 离线期间列表可能已陈旧，恢复后重新加载本地列表与在线能力。
-      void presenter.load().catch(() => undefined);
+      void presenter.load().catch((error: unknown) => {
+        reportSwallowedError({ area: "special-products", action: "reload-after-reconnect", error });
+      });
     }
     prevOnline.current = nextOnline;
   }, [connectivity, presenter]);

@@ -57,6 +57,7 @@ import {
   observeReturnPort,
   type ReturnDiagnosticReporter,
 } from "@/features/returns/diagnostics/return-diagnostics";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   ReturnFeatureError,
   type NoReceiptReturnItem,
@@ -487,9 +488,11 @@ function createPresenterForLease(
   const leaseToken = runtimeId(input);
   const workflow = new AuthorizedReturnWorkflow(
     {
-      lookup,
-      connectivity: input.connectivity,
-      supervisorAuthorization: {
+      // 诊断旁路：共享 ReturnWorkflow 会把查单 / 联网探测 / 主管授权端口的异常改判成固定错误码
+      // （RETURN_LOOKUP_FAILED / RETURN_SUPERVISOR_REQUIRED 等），这里先上报原始异常再原样抛出。
+      lookup: observeReturnPort("lookup", lookup, report),
+      connectivity: observeReturnPort("connectivity", input.connectivity, report),
+      supervisorAuthorization: observeReturnPort("supervisorAuthorization", {
         authorizeNoReceiptReturn: () =>
           authorizeNoReceiptReturn({
             authorization: input.authorization,
@@ -507,7 +510,7 @@ function createPresenterForLease(
                 }),
             }
           : {}),
-      },
+      }, report),
       sessionGuard: {
         captureLease: () => leaseToken,
         assertActive: (captured) => {
@@ -537,7 +540,10 @@ function createPresenterForLease(
   return new ReturnPresenter(
     workflow,
     input.operationLease
-      ? { operationLease: input.operationLease }
+      ? {
+          // 诊断旁路：presenter 的 runExclusive 会把租约拒绝 / 意外异常吞成 RETURN_EXECUTION_FAILED。
+          operationLease: observeReturnPort("operationLease", input.operationLease, report),
+        }
       : {},
   );
 }
@@ -1090,8 +1096,14 @@ class MaterializingReturnExecution implements ReturnExecutionPort {
     try {
       // 结论已耐久；补发后端会话 ACK 失败只留队列，打开恢复中心/冷启动时继续重试。
       await this.options.supervisorAcknowledgements?.drain();
-    } catch {
+    } catch (error) {
       // 队列保留，不翻转结案结果。
+      reportSwallowedError({
+        area: "return",
+        action: "drain-supervisor-acknowledgements",
+        error,
+        context: { actionId: command.actionId },
+      });
     }
     return outcome;
   }
@@ -1116,7 +1128,15 @@ async function acknowledgeFinalizedReturnAllocation(
     // 中文注释：Square 等非 Linkly attempt 会明确返回 pending=false，不能因它们
     // 没有 ACK marker 阻塞退款。只有 Linkly durable pending 才暂停下一笔退款。
     return result.pending === false;
-  } catch {
+  } catch (error) {
+    // ACK 失败会让这笔退款被判「结果未知」、卡住收银员：记下原始异常。
+    reportSwallowedError({
+      area: "return",
+      action: "acknowledge-allocation",
+      error,
+      level: "Error",
+      context: { durableAttemptId },
+    });
     return false;
   }
 }
@@ -1130,13 +1150,26 @@ async function bestEffortFulfilment(
 ): Promise<void> {
   try {
     await fulfilment.materializeAction(actionId);
-  } catch {
+  } catch (error) {
     // 履约失败只保留 pending plan，绝不能翻转 completed/Unknown 退款事实。
+    // 退款已完成但退货单 / 小票没落下来时，中心日志要能看到原因。
+    reportSwallowedError({
+      area: "return",
+      action: "materialize-fulfilment",
+      error,
+      context: { actionId },
+    });
   }
   try {
     await fulfilment.drainPending();
-  } catch {
+  } catch (error) {
     // drain 是独立 best-effort；单次失败同样不触发退款重放。
+    reportSwallowedError({
+      area: "return",
+      action: "drain-fulfilment",
+      error,
+      context: { actionId },
+    });
   }
 }
 

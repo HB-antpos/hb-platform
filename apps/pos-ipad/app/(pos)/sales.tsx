@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
 import { reportAutoPark } from "@/core/logging/auto-park-log";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { businessStartupClock } from "@/core/performance/business-startup-clock";
 import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import {
@@ -208,7 +209,13 @@ export default function SalesRoute() {
           createId: () => Crypto.randomUUID(),
         }),
       );
-    } catch {
+    } catch (error) {
+      // 中文注释：点「现金进出」没反应时，原因（多为无可信收银员会话）写中心日志。
+      reportSwallowedError({
+        area: "cash-movement",
+        action: "open-dialog",
+        error,
+      });
       setCashMovementPresenter(null);
     }
   }, [cashMovementService]);
@@ -737,7 +744,14 @@ export default function SalesRoute() {
                 totalCents: String(cart.actualAmount.cents),
               },
             } as unknown as Href);
-          } catch {
+          } catch (error) {
+            // 跳付款页失败只会静默退回收银态，收银员无法结账；原始异常写中心日志。
+            reportSwallowedError({
+              area: "sales",
+              action: "navigate-payment",
+              error,
+              level: "Error",
+            });
             presenter.releasePreparedCheckout();
           }
         }}

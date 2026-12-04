@@ -1,6 +1,7 @@
 import { Redirect, type Href, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   isActiveCashierBoundToDevice,
@@ -114,7 +115,15 @@ export default function InstallmentsRoute() {
         }
         try {
           createdPresenter = factory.createPresenter();
-        } catch {
+        } catch (error) {
+          // 分期页整页不可用，界面只显示「暂不可用」；原始异常写中心日志。
+          reportSwallowedError({
+            area: "installment",
+            action: "create-presenter",
+            errorCode: "installments-unavailable",
+            error,
+            level: "Error",
+          });
           setRuntimeUnavailable(true);
           return;
         }
@@ -125,7 +134,14 @@ export default function InstallmentsRoute() {
         }
         setBinding({ cashier, presenter: createdPresenter, services });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 读设备身份失败会直接登出收银员；上报原始异常，否则「进分期被踢回登录」查不到原因。
+        reportSwallowedError({
+          area: "installment",
+          action: "load-device-identity",
+          error,
+          context: { cancelled },
+        });
         if (!cancelled) clearActiveCashier();
       });
 
@@ -187,8 +203,13 @@ export default function InstallmentsRoute() {
             },
           } as Href);
           return true;
-        } catch {
+        } catch (error) {
           // 购物车、权限和 cashier lease 由 factory 复核；由页面明确提示未跳转。
+          reportSwallowedError({
+            area: "installment",
+            action: "prepare-create-checkout",
+            error,
+          });
           return false;
         }
       }
@@ -206,8 +227,13 @@ export default function InstallmentsRoute() {
             },
           } as Href);
           return true;
-        } catch {
+        } catch (error) {
           // 拒绝任何非 UUID 的详情参数，避免把不可信输入带进支付路由。
+          reportSwallowedError({
+            area: "installment",
+            action: "start-repayment",
+            error,
+          });
           return false;
         }
       }

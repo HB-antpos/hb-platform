@@ -16,6 +16,8 @@ import {
 } from "./payment-checkout-runtime";
 
 import type { AuditEventDraft, PaymentAttempt, PaymentProvider } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type {
   LinklyPaymentTerminalSelectionBindingPort,
   LinklyPaymentTerminalSelectionExpectation,
@@ -2720,3 +2722,63 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+// ---- 被吞异常诊断上报（swallowed-error-log）：只旁路上报，返回结果与租约行为不变 ----
+
+test("释放购物车租约时无法确认草稿：上报原始异常（Error），仍保持锁定并抛出原始启动失败", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness();
+    harness.drafts.createError = new Error("create failed");
+    const findError = new Error("db unavailable");
+    harness.drafts.findBlockingError = findError;
+
+    await assert.rejects(harness.runtime().start(startInput()), /create failed/);
+
+    assert.equal(harness.lease.releaseWithoutDraftCalls, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "release-cart-lease-without-draft",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.category, "payment.diagnostic");
+    assert.equal(reported[0]?.properties?.area, "payment");
+    assert.strictEqual(reported[0]?.error, findError);
+  } finally {
+    uninstall();
+  }
+});
+
+test("安全取消后关单失败：上报 close-cancelled-attempt / PAYMENT_CANCEL_FAILED，返回结果不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness();
+    const submitted = attempt({ state: "Submitted" });
+    harness.attempts.put(submitted);
+    harness.drafts.recovery = cancellationRecovery(submitted);
+    const closeError = new Error("sqlite close failed");
+    harness.drafts.closeError = closeError;
+
+    const result = await harness.runtime().cancel({
+      orderGuid: submitted.orderGuid,
+      attemptId: submitted.attemptId,
+    });
+
+    assert.equal(result.status, "recovery-required");
+    assert.equal(result.errorCode, "PAYMENT_CANCEL_FAILED");
+    assert.equal(harness.lease.releaseCalls, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "close-cancelled-attempt",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.properties?.errorCode, "PAYMENT_CANCEL_FAILED");
+    assert.equal(reported[0]?.properties?.["ctx.orderGuid"], submitted.orderGuid);
+    assert.equal(reported[0]?.properties?.["ctx.attemptId"], submitted.attemptId);
+    assert.strictEqual(reported[0]?.error, closeError);
+  } finally {
+    uninstall();
+  }
+});

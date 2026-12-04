@@ -27,6 +27,7 @@ import type {
   RecallClaim,
   TerminalCartFence,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 /**
  * 挂单/取单的耐久编排。主管扫码期间不持购物车锁；授权 callback 真正执行时
@@ -123,14 +124,16 @@ export class HeldOrdersOrchestrator {
           createId: this.options.createId,
         }),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold", "hold-failed", error);
       return { ok: false, code: "hold-failed" };
     }
 
     try {
       // Pending + HoldClear 已耐久化后才能清车；失败时 fence 会锁住普通 checkout。
       await lease.replace(emptySalePricingState(active.pricingState), null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold-clear-cart", "hold-committed-cart-not-cleared", error, holdId);
       return {
         ok: false,
         code: "hold-committed-cart-not-cleared",
@@ -146,7 +149,8 @@ export class HeldOrdersOrchestrator {
       if (!confirmed) {
         return { ok: false, code: "hold-fence-not-cleared", holdId };
       }
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold-confirm-cart-cleared", "hold-fence-not-cleared", error, holdId);
       return { ok: false, code: "hold-fence-not-cleared", holdId };
     }
     return { ok: true, code: "held", holdId };
@@ -245,7 +249,8 @@ export class HeldOrdersOrchestrator {
         recallAttemptId,
         recallingAtIso: assertIso(this.options.nowIso()),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("recall-claim", "claim-failed", error, normalizedHoldId);
       return { ok: false, code: "claim-failed", holdId: normalizedHoldId };
     }
     if (
@@ -313,7 +318,9 @@ export class HeldOrdersOrchestrator {
         code: successCode,
         holdId: claim.hold.holdId,
       };
-    } catch {
+    } catch (error) {
+      // 中文注释：恢复失败会清车并退回 restore-failed / rollback-failed，原始异常只在这里留痕。
+      reportHeldOrderFailure(`${successCode === "recalled" ? "recall" : "recover"}-restore`, "restore-failed", error, claim.hold.holdId);
       return this.releaseAfterFailedRestore(
         lease,
         emptyCart,
@@ -333,7 +340,8 @@ export class HeldOrdersOrchestrator {
         emptySalePricingState(emptyCart.pricingState),
         binding,
       );
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("restore-rollback", "rollback-failed", error, binding.holdId);
       return {
         ok: false,
         code: "rollback-failed",
@@ -350,7 +358,8 @@ export class HeldOrdersOrchestrator {
     }
     try {
       await lease.setRecallBinding(null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("restore-clear-binding", "release-failed", error, binding.holdId);
       return {
         ok: false,
         code: "release-failed",
@@ -376,7 +385,8 @@ export class HeldOrdersOrchestrator {
             if (await releaseOwnedClaim(holdId)) {
               return { ok: true, code: "released", holdId };
             }
-          } catch {
+          } catch (error) {
+            reportHeldOrderFailure("release-shared-claim", "release-failed", error, holdId);
             // shared claim 释放失败时绝不回退 legacy，否则会再次制造孤儿。
             return { ok: false, code: "release-failed", holdId };
           }
@@ -429,7 +439,8 @@ export class HeldOrdersOrchestrator {
             scope: heldOrderScope(this.options.identity),
             stagedAtIso: assertIso(this.options.nowIso()),
           });
-        } catch {
+        } catch (error) {
+          reportHeldOrderFailure("delete-stage", "delete-failed", error, normalizedHoldId, "Warning");
           return { ok: false, code: "delete-failed", holdId: normalizedHoldId };
         }
         if (!stage) {
@@ -447,7 +458,8 @@ export class HeldOrdersOrchestrator {
           try {
             await cancelShared(normalizedHoldId);
             onSharedCancelled();
-          } catch {
+          } catch (error) {
+            reportHeldOrderFailure("delete-cancel-shared", "delete-shared-failed", error, normalizedHoldId, "Warning");
             // 本地行已进入删除中并阻断发布；远端未确认前绝不物理删除。
             return {
               ok: false,
@@ -465,7 +477,8 @@ export class HeldOrdersOrchestrator {
           return deleted
             ? { ok: true, code: "deleted", holdId: normalizedHoldId }
             : { ok: false, code: "delete-failed", holdId: normalizedHoldId };
-        } catch {
+        } catch (error) {
+          reportHeldOrderFailure("delete-staged", "delete-failed", error, normalizedHoldId, "Warning");
           return { ok: false, code: "delete-failed", holdId: normalizedHoldId };
         }
       },
@@ -510,7 +523,8 @@ export class HeldOrdersOrchestrator {
         emptySalePricingState(active.pricingState),
         binding,
       );
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-rollback", "rollback-failed", error, normalizedHoldId);
       return { ok: false, code: "rollback-failed", holdId: normalizedHoldId };
     }
     const released = await this.releaseRecallFence(binding);
@@ -519,7 +533,8 @@ export class HeldOrdersOrchestrator {
     }
     try {
       await lease.setRecallBinding(null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-clear-binding", "release-failed", error, normalizedHoldId);
       return { ok: false, code: "release-failed", holdId: normalizedHoldId };
     }
     return { ok: true, code: "released", holdId: normalizedHoldId };
@@ -533,7 +548,8 @@ export class HeldOrdersOrchestrator {
         binding,
         releasedAtIso: assertIso(this.options.nowIso()),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-recall-fence", "release-failed", error, binding.holdId);
       return false;
     }
   }
@@ -549,7 +565,8 @@ export class HeldOrdersOrchestrator {
         isInHeldOrderScope(claim.hold, heldOrderScope(this.options.identity))
         ? claim
         : null;
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("load-recall-claim", "claim-failed", error, holdId, "Warning");
       return null;
     }
   }
@@ -566,7 +583,8 @@ export class HeldOrdersOrchestrator {
         fence.recallAttemptId
         ? fence
         : null;
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("load-recall-fence", "claim-failed", error, holdId, "Warning");
       return null;
     }
   }
@@ -638,8 +656,9 @@ export class HeldOrdersOrchestrator {
     if (!audit) return;
     try {
       await audit.append([build()]);
-    } catch {
+    } catch (error) {
       // 动作已经完成或失败是既成事实；审计故障只丢这一条记录。
+      reportHeldOrderFailure("audit-append", "AUDIT_APPEND_FAILED", error, undefined, "Warning");
     }
   }
 
@@ -661,6 +680,27 @@ export class HeldOrdersOrchestrator {
       throw error;
     }
   }
+}
+
+/**
+ * 挂单编排器把仓储 / 购物车 lease 异常收敛成固定结果码；原始异常走诊断出口写中心日志。
+ * 只带挂单 id，不带购物车内容。默认 Error：这些失败会让收银员卡在挂单 / 取单上。
+ */
+function reportHeldOrderFailure(
+  action: string,
+  errorCode: string,
+  error: unknown,
+  holdId?: string,
+  level: "Warning" | "Error" = "Error",
+): void {
+  reportSwallowedError({
+    area: "held-order",
+    action,
+    errorCode,
+    error,
+    level,
+    context: { holdId },
+  });
 }
 
 function recallBinding(claim: RecallClaim): RecallActiveBinding {

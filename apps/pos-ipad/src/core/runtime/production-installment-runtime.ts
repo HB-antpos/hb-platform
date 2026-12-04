@@ -2,6 +2,7 @@ import {
   reportInstallmentPark,
   type InstallmentParkReporter,
 } from "@/core/logging/installment-park-log";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   reportTakeover,
   type TakeoverReporter,
@@ -990,7 +991,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       return capabilities.cardRepaymentProviders === undefined
         ? null
         : new Set(capabilities.cardRepaymentProviders.map(cardProviderFamily));
-    } catch {
+    } catch (error) {
+      // 能力读取失败按「不限制通道」处理；上报原始异常。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-card-provider-capabilities",
+        error,
+      });
       return null;
     }
   }
@@ -1037,7 +1044,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         status: claim.status,
         updatedAtIso: claim.updatedAtIso,
       });
-    } catch {
+    } catch (error) {
+      // 读不到占用时按「没有」处理，主管结案入口不出现；上报原始异常便于排查。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-pending-card-repayment",
+        error,
+        context: { installmentGuid },
+      });
       return null;
     }
   }
@@ -1097,8 +1111,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     try {
       const blocking = await this.loadBlockingOperation();
       if (blocking) await this.recoverBlockingOperation(blocking);
-    } catch {
+    } catch (error) {
       // 不吞掉资金事实：中央结论已生效，本机残留 action 由 hasRecoveryRequired / recoverBlocking 继续处理。
+      reportSwallowedError({
+        area: "installment",
+        action: "supervisor-resolve-local-finalize",
+        error,
+        context: { installmentGuid },
+      });
     }
 
     try {
@@ -1132,7 +1152,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       online =
         input.online &&
         (await this.context.input.connectivity.isOnline());
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "history-connectivity-check",
+        errorCode: "online-required",
+        error,
+      });
       throw workflowError(
         "online-required",
         "Installment history requires an online connection.",
@@ -1196,7 +1222,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       online =
         input.online &&
         (await this.context.input.connectivity.isOnline());
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "details-connectivity-check",
+        errorCode: "online-required",
+        error,
+      });
       throw workflowError(
         "online-required",
         "Installment details require an online connection.",
@@ -1522,7 +1554,12 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       settlementState = await this.context.input.payments.inspectCashSettlement(
         blocking.action.action.actionId,
       );
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-prepared-collection",
+        error,
+      });
       return null;
     }
     if (
@@ -1592,7 +1629,15 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         confirmation = await this.context.input.payments.confirmCashRepayment(
           persisted.action.actionId,
         );
-      } catch {
+      } catch (error) {
+        // 现金已收但入账确认失败，只能走主管恢复；改抛的固定错误丢了原因，这里上报原始异常。
+        reportSwallowedError({
+          area: "installment",
+          action: "confirm-cash-repayment",
+          errorCode: "payment-recovery-required",
+          error,
+          level: "Error",
+        });
         throw paymentRecoveryError(
           "Cash receipt confirmation requires supervisor recovery.",
         );
@@ -1678,9 +1723,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       settlementState = await this.context.input.payments.inspectCashSettlement(
         persisted.action.actionId,
       );
-    } catch {
+    } catch (error) {
       // 中文注释：plan 缺失或无法证明仍为 Prepared 时，只返回不可取消；
       // inspection 不得补建 plan、attempt 或改变任何 action 状态。
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-collection-settlement",
+        error,
+      });
       return null;
     }
     requireScopedLease(this.context.lease, this.context.terminal);
@@ -1694,7 +1744,12 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         persisted.action.actionId,
       );
       validateClaimBinding(binding);
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-collection-binding",
+        error,
+      });
       return null;
     }
     requireScopedLease(this.context.lease, this.context.terminal);
@@ -1899,7 +1954,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         amountCents: persisted.action.amountCents ?? 0,
         provider,
       });
-    } catch {
+    } catch (error) {
+      // 只读探测失败关闭（按不可取消）；上报以便排查「取消刷卡」按钮缺失。
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-card-repayment",
+        error,
+      });
       return null;
     }
   }
@@ -2311,7 +2372,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         operationGuid: persisted.operationGuid,
         terminal: this.context.terminal,
       });
-    } catch {
+    } catch (error) {
+      // 服务端已提交、本地收尾失败：改抛的固定错误丢了本地存储的真实原因，这里上报。
+      reportSwallowedError({
+        area: "installment",
+        action: "lifecycle-local-settlement",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { operationGuid: persisted.operationGuid },
+      });
       throw paymentRecoveryError(
         "Installment lifecycle committed remotely but local settlement failed; recovery is required.",
       );
@@ -2327,7 +2397,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         // 中文注释：券材料必须先按候选 actionId 耐久化；竞争失败只留下孤儿，
         // 绝不能把 losing candidate 的材料重绑到 terminal scope 的 winning action。
         await this.context.input.voucherIntents.stage(candidate.voucherIntent);
-      } catch {
+      } catch (error) {
+        // 券材料无法耐久化会直接挡住本次分期；改抛的固定错误丢了存储层原因，这里上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "stage-voucher-intent",
+          error,
+          level: "Error",
+        });
         throw new Error("Installment voucher intent could not be protected.");
       }
       requireScopedLease(this.context.lease, this.context.terminal);
@@ -2659,7 +2736,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           persisted.action.actionId,
         );
       }
-    } catch {
+    } catch (error) {
+      // 支付通道请求失败统一改成「须恢复」；通道 / 网络的原始异常只能从这里留痕。
+      reportSwallowedError({
+        area: "installment",
+        action: "provider-request",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { actionState: persisted.state },
+      });
       throw paymentRecoveryError(
         "Payment provider request must be recovered before another action.",
       );
@@ -2686,7 +2772,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           terminal: this.context.terminal,
         });
         await this.acknowledgeCompletedAction(persisted.action.actionId);
-      } catch {
+      } catch (error) {
+        reportSwallowedError({
+          area: "installment",
+          action: "release-declined-payment",
+          errorCode: "payment-recovery-required",
+          error,
+          level: "Error",
+        });
         throw paymentRecoveryError(
           "Declined payment could not be released from durable recovery.",
         );
@@ -2865,8 +2958,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           if (released.status === "Released") {
             await this.releaseUnapprovedRepayment(persisted);
           }
-        } catch {
+        } catch (releaseError) {
           // 释放失败时保留本地阻塞 action，避免不确定的 claim 被其他操作越过。
+          reportSwallowedError({
+            area: "installment",
+            action: "release-prepared-repayment-claim",
+            error: releaseError,
+          });
         }
       }
       throw paymentRecoveryError(
@@ -2950,7 +3048,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
             : authorize
               ? await this.context.input.payments.beginOrRecover(action.actionId)
               : await this.context.input.payments.recoverBlocking(action.actionId);
-    } catch {
+    } catch (error) {
+      // 刷卡 / 现金通道失败被改成「须恢复」，原始通道异常只能从这里留痕。
+      reportSwallowedError({
+        area: "installment",
+        action: "repayment-provider-request",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { operationGuid: identity.operationGuid },
+      });
       await this.markRepaymentUnknown(
         persisted,
         identity,
@@ -3268,8 +3375,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         outcome: "Unknown",
       });
       validateRepaymentClaim(unknown, action, binding);
-    } catch {
+    } catch (error) {
       // 本地 Unknown 已先耐久化；远端失败留待同一 action 的下一轮恢复。
+      reportSwallowedError({
+        area: "installment",
+        action: "mark-repayment-claim-unknown",
+        error,
+        context: { operationGuid: identity.operationGuid },
+      });
     }
   }
 
@@ -3310,7 +3423,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
             operationGuid: command.operationGuid,
           }),
         );
-      } catch {
+      } catch (observeError) {
+        // 抛出的恢复错误只带首次提交的消息；回查失败的原因在这里单独上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "repayment-claim-commit-observe",
+          errorCode: "payment-recovery-required",
+          error: observeError,
+          level: "Error",
+          context: { operationGuid: command.operationGuid },
+        });
         throw paymentRecoveryError(
           firstError instanceof Error
             ? firstError.message
@@ -3611,8 +3733,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           ...identity,
           outcome: "Released",
         });
-      } catch {
+      } catch (error) {
         // 远端 Prepared claim 会按 TTL 过期；本地未调用任何退款 provider，可安全终结。
+        reportSwallowedError({
+          area: "installment",
+          action: "release-prepared-cancel-claim",
+          error,
+        });
       }
     }
     await this.finalizeCreatedClaimFailure(persisted, "ClaimMismatch");
@@ -3657,8 +3784,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     }
     try {
       await this.context.input.api.resolveCancelClaim({ ...identity, outcome: "Unknown" });
-    } catch {
+    } catch (error) {
       // 本地 Unknown 已先耐久化，远端锁由同一发起机恢复时继续处理。
+      reportSwallowedError({
+        area: "installment",
+        action: "mark-cancel-claim-unknown",
+        error,
+        context: { operationGuid: identity.operationGuid },
+      });
     }
   }
 
@@ -3682,7 +3815,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       let observed: InstallmentCancelClaim;
       try {
         observed = validate(await this.context.input.api.getCancelClaim(command));
-      } catch {
+      } catch (observeError) {
+        // 抛出的恢复错误只带首次提交的消息；回查失败的原因在这里单独上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "cancel-claim-commit-observe",
+          errorCode: "payment-recovery-required",
+          error: observeError,
+          level: "Error",
+          context: { operationGuid: command.operationGuid },
+        });
         throw paymentRecoveryError(firstError instanceof Error ? firstError.message : "Cancel claim commit requires recovery.");
       }
       if (observed.status === "Committed") return observed;
@@ -3731,8 +3873,15 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     if (!printer) return;
     try {
       await printer.printAfterCancel(details.installmentGuid, details.installmentNumber);
-    } catch {
+    } catch (error) {
       // 券已签发且取消已提交；打印异常留给交易记录补打，不向取消流程抛出。
+      // 门店会反映「取消后没出券」，原始打印异常要进中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "print-refund-after-cancel",
+        error,
+        context: { installmentGuid: details.installmentGuid },
+      });
     }
   }
 
@@ -4011,7 +4160,13 @@ async function sha256Digest(
   let digest: string;
   try {
     digest = (await input.sha256Hex(material)).trim().toLowerCase();
-  } catch {
+  } catch (error) {
+    reportSwallowedError({
+      area: "installment",
+      action: "intent-digest",
+      error,
+      level: "Error",
+    });
     throw new Error("Installment intent digest could not be created.");
   }
   if (!/^[0-9a-f]{64}$/.test(digest)) {
@@ -4927,7 +5082,37 @@ function validateLifecycleMutationResult(
   }
 }
 
+/**
+ * 远程错误映射成工作流错误码时，原始 HbposApiError（HTTP 状态、服务端错误码、网络错误码）会被丢弃，
+ * InstallmentWorkflowError 也不支持 cause。所以在映射处把原始异常写进中心日志，错误码与消息保持不变。
+ * 已经是工作流错误的直接透传，不重复上报。
+ */
 function mapRemoteError(error: unknown): Error {
+  const mapped = mapRemoteErrorUnreported(error);
+  if (mapped !== error) {
+    reportSwallowedError({
+      area: "installment",
+      action: "remote-request",
+      errorCode:
+        mapped instanceof InstallmentWorkflowError
+          ? mapped.code
+          : "remote-request-failed",
+      error,
+      context:
+        error instanceof HbposApiError
+          ? {
+              apiErrorKind: error.kind,
+              httpStatus: error.status,
+              networkCode: error.networkCode,
+              apiEnvelope: error.apiEnvelope,
+            }
+          : undefined,
+    });
+  }
+  return mapped;
+}
+
+function mapRemoteErrorUnreported(error: unknown): Error {
   if (error instanceof InstallmentWorkflowError) return error;
   if (error instanceof HbposApiError) {
     const code = error.code?.trim().toLowerCase() ?? "";

@@ -16,6 +16,7 @@ import {
   type PricingCartStateSnapshot,
   type TenderMethod,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   MixedPaymentCoordinator,
   MixedPaymentResult,
@@ -691,6 +692,22 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
       try {
         execution = await this.options.attempts.cancelAttempt(attempt.attemptId);
       } catch (error) {
+        // 界面只显示 ONLINE_REQUIRED / PAYMENT_CANCEL_FAILED 并转入恢复；原始异常是远程定位取消失败的唯一线索。
+        reportSwallowedError({
+          area: "payment",
+          action: "cancel-attempt",
+          errorCode: error instanceof PaymentAttemptOfflineError
+            ? "ONLINE_REQUIRED"
+            : "PAYMENT_CANCEL_FAILED",
+          error,
+          level: "Error",
+          context: {
+            orderGuid: draft.orderGuid,
+            attemptId: attempt.attemptId,
+            provider: attempt.provider,
+            attemptState: attempt.state,
+          },
+        });
         await this.assertProviderAction(attempt.provider);
         await this.assertExact(lease);
         const refreshed = await this.refreshDraft(draft.orderGuid);
@@ -1315,7 +1332,18 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
     try {
       validateDraft(recovery.draft);
       validatePreparedAction(recovery.preparedAction, recovery.draft);
-    } catch {
+    } catch (error) {
+      // 校验失败时取消 / 手工卡结算都拿不到原动作，只能转人工恢复；记下是哪条耐久材料不合规。
+      reportSwallowedError({
+        area: "payment",
+        action: "validate-prepared-action",
+        error,
+        context: {
+          orderGuid: draft.orderGuid,
+          attemptId: attempt.attemptId,
+          provider: attempt.provider,
+        },
+      });
       return null;
     }
     if (
@@ -1353,7 +1381,20 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
         actionId: preparedAction.actionId,
       });
       assertCancelledCloseProjection(draft, closed.draft);
-    } catch {
+    } catch (error) {
+      // 安全取消后关单失败会让订单停在恢复页（收银员无法继续下一单），必须留下原始异常。
+      reportSwallowedError({
+        area: "payment",
+        action: "close-cancelled-attempt",
+        errorCode: "PAYMENT_CANCEL_FAILED",
+        error,
+        level: "Error",
+        context: {
+          orderGuid: draft.orderGuid,
+          attemptId: attempt.attemptId,
+          provider: attempt.provider,
+        },
+      });
       await this.assertProviderAction(attempt.provider);
       await this.assertExact(lease);
       return cancelCloseRecoverySnapshot(draft, attempt);
@@ -1379,7 +1420,15 @@ export class PaymentCheckoutRuntime implements PaymentCheckoutRuntimePort {
     try {
       if ((await this.options.drafts.findBlockingRecovery()) !== null) return;
       await this.options.cartLease.releaseWithoutDraft(lease);
-    } catch {
+    } catch (error) {
+      // 释放失败购物车会一直「忙」（删行、挂单都被拒），门店只能强退；必须能远程看到原因。
+      reportSwallowedError({
+        area: "payment",
+        action: "release-cart-lease-without-draft",
+        error,
+        level: "Error",
+        context: { checkoutIntentId: lease.checkoutIntentId, cartRevision: lease.revision },
+      });
       // 保持锁定，由恢复流程处理；这里不能掩盖调用方原本要抛出的启动失败。
     }
   }
@@ -1735,7 +1784,14 @@ function matchesNewCompletedAction(
   try {
     // 以冻结 draft 和顾客实收重新执行确定性五分规则，coordinator 返回值只作为待核验材料。
     expected = cashSettlementForDraft(before, settlement.tendered);
-  } catch {
+  } catch (error) {
+    // 重算找零抛错会让现金结果被判为不匹配；记下原始异常便于区分「金额不符」与「草稿本身不合规」。
+    reportSwallowedError({
+      area: "payment",
+      action: "verify-cash-settlement",
+      error,
+      context: { orderGuid: before.orderGuid },
+    });
     return false;
   }
   return (

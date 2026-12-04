@@ -32,6 +32,7 @@ import type {
 } from "./installment-models";
 
 import type { InstallmentStatus, InstallmentSummary } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { PaymentProviderAvailability } from "@/features/payments/runtime/payment-provider-registry";
 
 export const INSTALLMENT_MINIMUM_TOTAL_CENTS = 5_000;
@@ -680,6 +681,13 @@ export class InstallmentPresenter {
       });
     } catch (error) {
       if (!this.isCurrentLoad(generation)) return;
+      // 历史列表失败只显示固定状态码；原始异常写中心日志（过期的加载不报，避免切换筛选时的噪声）。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-history",
+        errorCode: workflowFailureCode(error),
+        error,
+      });
       this.applyHistoryFailure(error, false);
     }
   }
@@ -709,6 +717,13 @@ export class InstallmentPresenter {
       });
     } catch (error) {
       if (!this.isCurrentLoad(generation)) return;
+      reportSwallowedError({
+        area: "installment",
+        action: "load-more-history",
+        errorCode: workflowFailureCode(error),
+        error,
+        context: { skip },
+      });
       this.applyHistoryFailure(error, true);
     }
   }
@@ -743,6 +758,14 @@ export class InstallmentPresenter {
     } catch (error) {
       if (!this.isCurrentDetail(generation, installmentGuid)) return;
       const statusCode = workflowFailureCode(error);
+      // 详情加载失败界面只给 details-failed 等固定码；原始异常写中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-details",
+        errorCode: statusCode,
+        error,
+        context: { installmentGuid },
+      });
       if (
         statusCode === "online-required" ||
         statusCode === "authorization-declined"
@@ -770,7 +793,14 @@ export class InstallmentPresenter {
     let pending: InstallmentPendingCardRepayment | null = null;
     try {
       pending = await this.workflow.getPendingCardRepayment(installmentGuid);
-    } catch {
+    } catch (error) {
+      // 读不到占用信息时按「没有」处理（主管结案入口不出现）；上报原始异常便于排查。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-pending-card-repayment",
+        error,
+        context: { installmentGuid },
+      });
       pending = null;
     }
     if (!this.isCurrentDetail(generation, installmentGuid)) return;
@@ -882,7 +912,7 @@ export class InstallmentPresenter {
     const supervisorContext = `provider=${pending.provider}; claimantDevice=${
       pending.claimantDeviceCode ?? "-"
     }; claimAmountCents=${String(pending.amountCents)}`;
-    const running = this.runAction(async () => {
+    const running = this.runAction("supervisor-resolve", async () => {
       const details = await this.withAudit(
         () =>
           resolve.call(this.workflow, {
@@ -914,8 +944,13 @@ export class InstallmentPresenter {
         if (await this.workflow.hasRecoveryRequired?.()) {
           this.patch({ recoveryRequired: true });
         }
-      } catch {
+      } catch (error) {
         // 无法核实本地事实时不改动界面状态，下一次进入分期页会重新读取。
+        reportSwallowedError({
+          area: "installment",
+          action: "supervisor-resolve-recovery-check",
+          error,
+        });
       }
     });
   }
@@ -950,7 +985,15 @@ export class InstallmentPresenter {
         this.patch({
           reprint: { kind: "succeeded", installmentGuid },
         });
-      } catch {
+      } catch (error) {
+        // 重打失败界面只显示「失败」；打印机 / 通道的原始异常写中心日志。
+        reportSwallowedError({
+          area: "installment",
+          action: "reprint",
+          errorCode: "reprint-failed",
+          error,
+          context: { installmentGuid },
+        });
         if (!this.isCurrentReprint(generation, installmentGuid)) return;
         this.patch({
           reprint: { kind: "failed", installmentGuid },
@@ -1022,6 +1065,7 @@ export class InstallmentPresenter {
       itemCount: draft.lines.length,
     });
     return this.runAction(
+      "create",
       () =>
         this.withAudit(
           () => this.workflow.create(input),
@@ -1053,6 +1097,7 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "recover",
       () => this.workflow.recoverBlocking(),
       "recovery-complete",
     );
@@ -1105,6 +1150,7 @@ export class InstallmentPresenter {
       tenderAmountCents: amountCents,
     });
     return this.runAction(
+      "add-repayment",
       () =>
         this.withAudit(
           () => this.workflow.addRepayment(input),
@@ -1141,6 +1187,7 @@ export class InstallmentPresenter {
     }
     const refundMode = this.effectiveCancelRefundMode();
     return this.runAction(
+      "cancel-with-refund",
       () =>
         this.withLifecycleAudit(
           () =>
@@ -1182,6 +1229,7 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "void",
       () =>
         this.withLifecycleAudit(
           () =>
@@ -1216,6 +1264,7 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "pickup",
       () =>
         this.withLifecycleAudit(
           () =>
@@ -1351,7 +1400,11 @@ export class InstallmentPresenter {
     return null;
   }
 
+  /**
+   * @param action 动作名，只用于诊断上报（如 add-repayment），不参与任何判断。
+   */
   private runAction(
+    action: string,
     operation: () => Promise<InstallmentDetails>,
     successCode: InstallmentStatusCode,
     returnToHistory = false,
@@ -1380,8 +1433,22 @@ export class InstallmentPresenter {
           statusCode: successCode,
         });
       } catch (error) {
-        if (this.destroyed) return;
         const statusCode = workflowFailureCode(error);
+        // 界面只显示归类后的状态码；原始异常写中心日志。页面已销毁也照样上报：失败本身真实发生过。
+        reportSwallowedError({
+          area: "installment",
+          action,
+          errorCode: statusCode,
+          error,
+          level:
+            statusCode === "payment-recovery-required" ||
+            statusCode === "action-failed" ||
+            statusCode === "service-unavailable"
+              ? "Error"
+              : "Warning",
+          context: { installmentGuid: this.state.selectedGuid },
+        });
+        if (this.destroyed) return;
         this.patch({
           busy: false,
           recoveryRequired:

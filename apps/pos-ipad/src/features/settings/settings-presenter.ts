@@ -26,6 +26,7 @@ import {
 } from "@hb/pos-sync/features/pos-settings/pos-settings-service";
 import { isTrustedLocalHbposApiOrigin } from "@hb/pos-domain/core/security/pos-api-addresses";
 import { RECEIPT_TERMS_TEXT_MAX_LENGTH } from "@hb/pos-receipt-core/features/receipts/receipt-terms-text";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
 import { parseDeviceActivationCode } from "@/core/security/device-activation-code";
 import type {
@@ -936,7 +937,9 @@ export class SettingsPresenter {
           true,
         );
       }
-    } catch {
+    } catch (error) {
+      // 中文注释：设置页读取失败只显示「载入失败」，原始异常写中心日志供排查。
+      reportSettingsFailure("load", "load-failed", error);
       if (!this.isCurrentLoad(generation)) return;
       this.patch({ kind: "failed", statusCode: "load-failed" });
     }
@@ -978,7 +981,8 @@ export class SettingsPresenter {
             ? "api-health-check-passed"
             : "api-health-check-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-api-address", "api-health-check-failed", error);
         this.patch({ statusCode: "api-health-check-failed" });
       }
     });
@@ -1352,6 +1356,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-square-device-codes", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -1437,6 +1442,7 @@ export class SettingsPresenter {
         ) {
           return;
         }
+        reportSettingsFailure("create-square-device-code", null, error, { environment });
         this.patch({
           squareSetup: Object.freeze({
             ...this.state.squareSetup,
@@ -1532,6 +1538,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("refresh-square-device-code", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -1746,7 +1753,8 @@ export class SettingsPresenter {
       let result: SettingsReceiptProfileSyncResult;
       try {
         result = await sync.call(this.options.port, this.lifetime.signal);
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("sync-receipt-profile", "receipt-profile-sync-failed", error);
         this.patch({ statusCode: "receipt-profile-sync-failed" });
         return;
       }
@@ -1781,7 +1789,8 @@ export class SettingsPresenter {
               ? "receipt-profile-synced"
               : "receipt-profile-up-to-date",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("apply-synced-receipt-profile", "receipt-profile-sync-invalid", error);
         this.patch({ statusCode: "receipt-profile-sync-invalid" });
       }
     });
@@ -1801,7 +1810,8 @@ export class SettingsPresenter {
         profile = await this.options.port.loadReceiptProfile(
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("load-receipt-profile", "receipt-profile-load-failed", error);
         this.patch({ statusCode: "receipt-profile-load-failed" });
         return;
       }
@@ -1829,7 +1839,8 @@ export class SettingsPresenter {
           },
           statusCode: "receipt-profile-loaded",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("apply-receipt-profile", "receipt-profile-load-failed", error);
         this.patch({ statusCode: "receipt-profile-load-failed" });
       }
     });
@@ -1891,6 +1902,8 @@ export class SettingsPresenter {
             return;
           }
           const code = error instanceof Error ? error.message : "";
+          // 中文注释：总部锁定属预期提示不上报；其余保存失败把原始异常写中心日志。
+          reportSettingsFailure("save-payment-methods", null, error);
           this.patch({ statusCode: code === "SETTINGS_PERMISSION_DENIED"
             ? "permission-required"
             : code === "PAYMENT_METHOD_SETTINGS_BLOCKED"
@@ -1917,7 +1930,8 @@ export class SettingsPresenter {
       let result: PosSettingsSyncResult;
       try {
         result = await port.syncNow();
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("sync-pos-settings", "pos-settings-sync-failed", error);
         this.patch({ statusCode: "pos-settings-sync-failed" });
         return;
       }
@@ -2112,6 +2126,7 @@ export class SettingsPresenter {
         loadGeneration,
         generation,
       )) return;
+      reportSettingsFailure("select-linkly-terminal", null, error, { environment });
       let authoritative: SettingsLinklyTerminalSelectionSnapshot | null = null;
       if (setup.readTerminals) {
         try {
@@ -2207,6 +2222,7 @@ export class SettingsPresenter {
       });
     }).catch((error) => {
       if (isAbortError(error) || !this.isCurrentLinklyTerminalScope(terminal, generation)) return;
+      reportSettingsFailure("test-linkly-terminal-connection", null, error);
       this.patchLinklyConnectionTest(key, {
         key,
         terminalId: terminal.terminalId,
@@ -2374,6 +2390,7 @@ export class SettingsPresenter {
         this.patch({ statusCode: "payment-test-passed" });
       } catch (error) {
         if (!isCurrentLinklyTest()) return;
+        reportSettingsFailure("test-payment-provider", null, error, { provider: testProvider });
         if (linklyTestEnvironment && this.state.linklySetup) {
           this.patch({
             linklySetup: updateLinklyLogonTest(
@@ -2408,7 +2425,8 @@ export class SettingsPresenter {
           printer: settings,
           statusCode: "printer-settings-saved",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer", "printer-settings-save-failed", error);
         this.patch({ statusCode: "printer-settings-save-failed" });
       }
     });
@@ -2432,6 +2450,7 @@ export class SettingsPresenter {
           statusCode: "printer-scan-finished",
         });
       } catch (error) {
+        reportSettingsFailure("scan-printers", printerScanFailureStatus(error), error);
         this.patch({
           statusCode: printerScanFailureStatus(error),
         });
@@ -2455,6 +2474,7 @@ export class SettingsPresenter {
           this.lifetime.signal,
         );
       } catch (error) {
+        reportSettingsFailure("connect-printer", printerConnectFailureStatus(error), error);
         this.patch({ statusCode: printerConnectFailureStatus(error) });
         return;
       }
@@ -2481,7 +2501,8 @@ export class SettingsPresenter {
           this.lifetime.signal,
         );
         this.patch({ statusCode: "printer-connected" });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-after-connect", "printer-connected-save-failed", error);
         // 硬件连接已经成立；保存失败时保留真实连接态与 draft，供用户明确重试保存。
         this.patch({ statusCode: "printer-connected-save-failed" });
       }
@@ -2501,7 +2522,8 @@ export class SettingsPresenter {
           ),
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-before-test", "printer-test-failed", error);
         this.patch({ statusCode: "printer-test-failed" });
         return;
       }
@@ -2509,6 +2531,11 @@ export class SettingsPresenter {
         await this.options.port.testPrinter(this.lifetime.signal);
         this.patch({ statusCode: "printer-test-passed" });
       } catch (error) {
+        reportSettingsFailure(
+          "test-printer",
+          isPrinterTestOutcomeUnknown(error) ? "printer-test-unknown" : "printer-test-failed",
+          error,
+        );
         this.patch({
           statusCode: isPrinterTestOutcomeUnknown(error)
             ? "printer-test-unknown"
@@ -2537,7 +2564,8 @@ export class SettingsPresenter {
           ),
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-before-drawer-test", "cash-drawer-test-failed", error);
         this.patch({ statusCode: "cash-drawer-test-failed" });
         return;
       }
@@ -2547,7 +2575,8 @@ export class SettingsPresenter {
           this.lifetime.signal,
         );
         this.patch({ statusCode: cashDrawerTestStatus(result) });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-cash-drawer", "cash-drawer-test-failed", error);
         this.patch({ statusCode: "cash-drawer-test-failed" });
       }
     });
@@ -2589,7 +2618,8 @@ export class SettingsPresenter {
           printer,
           statusCode: "printer-cleared-disconnect-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("clear-saved-printer", "printer-clear-failed", error);
         // 持久化失败时组合层不会断开，旧 ID 与当前硬件状态都必须保留。
         this.patch({ statusCode: "printer-clear-failed" });
       }
@@ -2618,7 +2648,8 @@ export class SettingsPresenter {
           },
           statusCode: "scanner-test-passed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-scanner", "scanner-test-failed", error);
         this.patch({ statusCode: "scanner-test-failed" });
       }
     });
@@ -2638,7 +2669,8 @@ export class SettingsPresenter {
           externalDisplay: { ...this.state.externalDisplay, enabled },
           statusCode: "display-setting-saved",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("set-external-display", "display-setting-failed", error, { enabled });
         this.patch({ statusCode: "display-setting-failed" });
       }
     });
@@ -2664,7 +2696,8 @@ export class SettingsPresenter {
       let result: PosSettingsTrySetResult;
       try {
         result = await set.call(port, enabled);
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("set-receipt-qr-display", "display-setting-failed", error, { enabled });
         if (!this.destroyed) this.patch({ statusCode: "display-setting-failed" });
         return;
       }
@@ -2689,7 +2722,8 @@ export class SettingsPresenter {
       try {
         await this.options.port.testExternalDisplay(this.lifetime.signal);
         this.patch({ statusCode: "display-test-passed" });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-external-display", "display-test-failed", error);
         this.patch({ statusCode: "display-test-failed" });
       }
     });
@@ -2712,7 +2746,8 @@ export class SettingsPresenter {
           catalog,
           statusCode: "catalog-downloaded",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("download-catalog", "catalog-download-failed", error);
         if (this.destroyed) return;
         this.patch({ statusCode: "catalog-download-failed" });
       }
@@ -2765,7 +2800,8 @@ export class SettingsPresenter {
           catalog: normalizeCatalog(result.catalog),
           statusCode: "catalog-reset",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("reset-catalog", "catalog-reset-failed", error);
         if (this.destroyed) return;
         this.patch({ statusCode: dangerousActionFailureCode(confirmation.kind) });
       }
@@ -2809,7 +2845,8 @@ export class SettingsPresenter {
           appUpdate,
           statusCode: "app-update-checked",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("check-app-update", "app-update-check-failed", error);
         this.patch({ statusCode: "app-update-check-failed" });
       }
     });
@@ -2889,7 +2926,8 @@ export class SettingsPresenter {
           deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
           statusCode: null,
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("preview-device-activation", "device-activation-preview-failed", error);
         this.patch({
           deviceActivationPreview: null,
           deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
@@ -2964,7 +3002,8 @@ export class SettingsPresenter {
           deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
           statusCode: "safety-check-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("preflight-device-reregistration", "safety-check-failed", error);
         this.patch({
           confirmation: null,
           deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
@@ -3204,6 +3243,7 @@ export class SettingsPresenter {
               : "app-restart-requested",
         });
       } catch (error) {
+        reportSettingsFailure("confirm-dangerous-action", null, error, { kind: confirmation.kind });
         if (confirmation.kind === "assign-linkly-terminal") {
           const statusCode = linklyTerminalSelectionFailureStatus(error);
           this.patch({
@@ -3428,6 +3468,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-square-devices", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -3581,6 +3622,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-linkly-setup", "linkly-health-load-failed", error, { environment });
       this.patch({
         linklySetup: Object.freeze({
           ...this.state.linklySetup!,
@@ -3728,7 +3770,9 @@ export class SettingsPresenter {
     if (!port) return null;
     try {
       return await port.load();
-    } catch {
+    } catch (error) {
+      // 中文注释：读不到最新总部设置时退回内存视图，原始异常仍写中心日志。
+      reportSettingsFailure("load-pos-settings", null, error);
       return port.getView();
     }
   }
@@ -4568,6 +4612,20 @@ function isAbortError(error: unknown): boolean {
     "name" in error &&
     error.name === "AbortError"
   );
+}
+
+/**
+ * 设置页吞掉的异常统一写中心日志（类别 settings.diagnostic），只做旁路，不改变界面结果。
+ * 页面关闭 / 切换环境导致的取消（AbortError）属预期，不上报，避免刷屏。
+ */
+function reportSettingsFailure(
+  action: string,
+  errorCode: string | null,
+  error: unknown,
+  context?: Readonly<Record<string, string | number | boolean | null | undefined>>,
+): void {
+  if (isAbortError(error)) return;
+  reportSwallowedError({ area: "settings", action, errorCode, error, context });
 }
 
 function dangerousActionFailureCode(

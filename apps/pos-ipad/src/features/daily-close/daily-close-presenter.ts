@@ -20,6 +20,7 @@ import {
   type DailyCloseRepositoryPort,
   type DailyCloseSummary,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   buildDailyCloseReceipt,
   type DailyCloseReceiptDocument,
@@ -212,7 +213,15 @@ export class DailyClosePresenter {
         summary,
         ...countTotals(this.state.counts, summary.expectedCashCents),
       });
-    } catch {
+    } catch (error) {
+      // 中文注释：日结汇总读取失败只显示「载入失败」，原始异常写中心日志（daily-close.diagnostic）。
+      reportSwallowedError({
+        area: "daily-close",
+        action: "load",
+        errorCode: "load-failed",
+        error,
+        context: { businessDate: scope.businessDate },
+      });
       if (!this.isCurrentLoad(generation)) return;
       this.patch({ kind: "failed", statusCode: "load-failed" });
     }
@@ -355,7 +364,16 @@ export class DailyClosePresenter {
     try {
       const saved = await this.options.repository.saveArchive(commit);
       archive = saved.archive;
-    } catch {
+    } catch (error) {
+      // 中文注释：归档没保存下来，日结做不完，按 Error 上报。
+      reportSwallowedError({
+        area: "daily-close",
+        action: "save-archive",
+        errorCode: "save-failed",
+        error,
+        level: "Error",
+        context: { closeId, businessDate: summary.businessDate },
+      });
       if (!this.destroyed) {
         this.patch({ busy: false, statusCode: "save-failed" });
       }
@@ -386,6 +404,13 @@ export class DailyClosePresenter {
       // 归档已落库且小票已出：日结收尾，自动锁定终端。
       this.scheduleAutoLock();
     } catch (error) {
+      reportSwallowedError({
+        area: "daily-close",
+        action: "print-after-save",
+        errorCode: isCashSlipFailure(error) ? "saved-cash-slip-failed" : "saved-print-failed",
+        error,
+        context: { closeId: archive.closeId },
+      });
       // 中文注释：归档和审计已经提交；打印失败只改变安全状态码，绝不补偿删除。
       // 日结单已打印、仅现金单失败时如实告知（对齐 WPF #478），避免店员以为整张都没出。
       // 打印没成功时不自动锁：店员必须看得到失败提示并补打；补打成功后再锁。
@@ -425,6 +450,13 @@ export class DailyClosePresenter {
         this.scheduleAutoLock();
       }
     } catch (error) {
+      reportSwallowedError({
+        area: "daily-close",
+        action: "reprint",
+        errorCode: isCashSlipFailure(error) ? "reprint-cash-slip-failed" : "reprint-failed",
+        error,
+        context: { closeId: archive.closeId },
+      });
       await this.appendReprintAudit(archive, "Failed");
       if (!this.destroyed) {
         this.patch({
@@ -447,7 +479,10 @@ export class DailyClosePresenter {
     if (!autoLock || this.autoLockScheduled) return;
     this.autoLockScheduled = true;
     const lock = () => {
-      void autoLock.lock().catch(() => undefined);
+      void autoLock.lock().catch((error: unknown) => {
+        // 中文注释：日结后自动锁屏失败只吞掉（不影响已完成的日结），但要留痕：终端可能仍处于解锁状态。
+        reportSwallowedError({ area: "daily-close", action: "auto-lock", error });
+      });
     };
     const returnThenLock = () => {
       if (this.destroyed) {

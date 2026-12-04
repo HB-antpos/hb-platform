@@ -13,6 +13,7 @@ import type { FrozenReceiptReprintSettings } from "@hb/pos-receipt-core/features
 import type { RenderedReturnReceipt } from "@hb/pos-receipt-core/features/receipts/return-receipt-renderer";
 
 import type { PreparedLastReceiptReprint } from "@hb/pos-domain/features/fulfilment/fulfilment-service";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   InstallmentDetails,
   InstallmentPayment,
@@ -146,7 +147,14 @@ export class InstallmentReceiptReprintPreparationService {
         receiptBytes: voucherBytes ? concatBytes(receiptBytes, voucherBytes) : receiptBytes,
         printerId: settings.printerId,
       };
-    } catch {
+    } catch (error) {
+      // 补打准备失败调用方只拿到 null（界面「打印失败」）；记下是远程、格式还是渲染出错。
+      reportSwallowedError({
+        area: "receipt",
+        action: "installment-reprint-prepare",
+        error,
+        context: { installmentGuid },
+      });
       // 中文注释：任一远程、格式或渲染事实不可验证时都不创建耐久打印任务。
       return null;
     }
@@ -162,7 +170,14 @@ export class InstallmentReceiptReprintPreparationService {
     try {
       const rendered = await this.options.refundVouchers.renderVouchers(installmentGuid, orderLabel);
       return rendered && rendered.printerId === printerId ? rendered.receiptBytes : null;
-    } catch {
+    } catch (error) {
+      // 退款券渲染失败时只补打分期小票、券面静默缺失；记下原因。
+      reportSwallowedError({
+        area: "receipt",
+        action: "installment-refund-voucher-render",
+        error,
+        context: { installmentGuid },
+      });
       return null;
     }
   }

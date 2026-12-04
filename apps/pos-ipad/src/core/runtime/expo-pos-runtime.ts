@@ -46,6 +46,7 @@ import {
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
+import { installSwallowedErrorSink } from "../logging/swallowed-error-log";
 import { ReceiptShareTokenService } from "../../features/receipt-share/receipt-share-token";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
 import { startInputDeviceLogging } from "../logging/input-device-log";
@@ -676,6 +677,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     environment: publicExtra?.hbpos?.logCenter?.environment,
   });
   let applicationLog: ApplicationLogRuntime | null = null;
+  // 各处 catch 里被吞掉的异常统一写中心日志的出口；关闭 / 初始化失败时卸载。
+  let uninstallSwallowedErrorSink: (() => void) | null = null;
   let clientMetricRuntime: ClientMetricRuntime | null = null;
   let releaseClientMetricBinding: (() => void) | null = null;
   let shutdownComposition: (() => Promise<void>) | null = null;
@@ -705,6 +708,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         fetch,
         now,
       ),
+    );
+    const swallowedErrorLog = applicationLog;
+    uninstallSwallowedErrorSink = installSwallowedErrorSink((draft) =>
+      swallowedErrorLog.record(draft),
     );
     const sha256Hex = (material: string) =>
       Crypto.digestStringAsync(
@@ -1705,6 +1712,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             () => sppScanner?.dispose(),
             // 在日志器关闭前取走最后一段按键计数并拆掉插拔监听。
             () => stopInputDeviceLog(),
+            // 日志器关闭前拆掉被吞异常的诊断出口，之后的上报静默丢弃。
+            () => uninstallSwallowedErrorSink?.(),
           ],
           sync: services.sync,
           applicationLog: activeApplicationLog,
@@ -1721,6 +1730,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     };
   } catch (error) {
     businessStartupClock.fail();
+    uninstallSwallowedErrorSink?.();
     releaseClientMetricBinding?.();
     await clientMetricRuntime?.shutdown();
     await recordRuntimeInitializationFailure(

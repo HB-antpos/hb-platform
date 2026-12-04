@@ -9,6 +9,7 @@ import type {
 import { HeldOrdersOrchestrator } from "./held-orders-orchestrator";
 
 import type { HeldOrderSummary } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   businessDayUtcRange,
   resolveBusinessTimeZone,
@@ -98,6 +99,8 @@ export class HeldOrdersPresenter {
   private localRowsCache: readonly HeldOrderSummary[] = [];
   private remoteRowsCache: readonly SharedHeldOrderRemoteRow[] = [];
   private shareRowsCache: readonly SharedHeldOrderLocalShareRow[] = [];
+  /** 自动刷新每 10 秒重跑：已上报过、尚未恢复的刷新失败类别，避免离线时日志刷屏。 */
+  private readonly reportedRefreshFailures = new Set<string>();
   private localCacheReady = false;
   private refreshGeneration = 0;
   private readonly businessTimeZone: string;
@@ -270,7 +273,14 @@ export class HeldOrdersPresenter {
         outcome,
         holdId,
       };
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "share-request",
+        errorCode: "ineligible",
+        error,
+        context: { holdId },
+      });
       return { ok: false, outcome: "ineligible", holdId };
     }
   }
@@ -303,7 +313,9 @@ export class HeldOrdersPresenter {
       this.shareRowsCache = [];
       this.replaceRows(toLocalViewRows(rows));
       this.patch({ kind: "ready", refreshError: null, remoteRefreshing: false });
+      this.clearRefreshFailure("list-local");
     } catch (error: unknown) {
+      this.reportRefreshFailure("list-local", error);
       if (this.destroyed || generation !== this.refreshGeneration) return;
       this.allRows = [];
       this.patch({
@@ -337,6 +349,7 @@ export class HeldOrdersPresenter {
     const localResult = localAndShare[0];
     const shareResult = localAndShare[1];
     if (localResult.status === "rejected") {
+      this.reportRefreshFailure("list-local", localResult.reason);
       this.allRows = [];
       this.patch({
         kind:
@@ -353,8 +366,12 @@ export class HeldOrdersPresenter {
 
     this.localRowsCache = localResult.value;
     this.localCacheReady = true;
+    this.clearRefreshFailure("list-local");
     if (shareResult.status === "fulfilled") {
       this.shareRowsCache = shareResult.value;
+      this.clearRefreshFailure("list-share-state");
+    } else {
+      this.reportRefreshFailure("list-share-state", shareResult.reason);
     }
     this.replaceRows(
       mergeHeldOrderRows(
@@ -381,6 +398,7 @@ export class HeldOrdersPresenter {
         if (this.destroyed || generation !== this.refreshGeneration) return;
         const remoteRows = remoteResult.value;
         this.remoteRowsCache = remoteRows;
+        this.clearRefreshFailure("list-remote");
         this.replaceRows(
           mergeHeldOrderRows(
             this.localRowsCache,
@@ -396,6 +414,7 @@ export class HeldOrdersPresenter {
           remoteRefreshing: false,
         });
       } else {
+        this.reportRefreshFailure("list-remote", remoteResult.reason);
         if (this.destroyed || generation !== this.refreshGeneration) return;
         this.replaceRows(
           mergeHeldOrderRows(
@@ -440,6 +459,14 @@ export class HeldOrdersPresenter {
     try {
       result = mapSharedTake(await shared.takeRemoteHold(holdGuid));
     } catch (error: unknown) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "take-remote",
+        errorCode: mapSharedTakeError(error, holdGuid).code,
+        error,
+        level: "Error",
+        context: { holdId: holdGuid },
+      });
       return mapSharedTakeError(error, holdGuid);
     }
     await this.recordSharedRecall(result, "remote");
@@ -452,7 +479,15 @@ export class HeldOrdersPresenter {
     let result: HeldOrderActionResult;
     try {
       result = mapSharedTake(await shared.recallLocalPublication(holdGuid));
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "recall-local-shared",
+        errorCode: "shared-conflict",
+        error,
+        level: "Error",
+        context: { holdId: holdGuid },
+      });
       return { ok: false, code: "shared-conflict", holdId: holdGuid };
     }
     await this.recordSharedRecall(result, "offline");
@@ -467,8 +502,14 @@ export class HeldOrdersPresenter {
     if (!result.ok || result.code !== "recalled" || !result.holdId) return;
     try {
       await this.orchestrator.recordSharedRecall(result.holdId, mode);
-    } catch {
+    } catch (error) {
       // 旁路审计不能改变已经完成的取单结果。
+      reportSwallowedError({
+        area: "held-order",
+        action: "record-shared-recall",
+        error,
+        context: { holdId: result.holdId, mode },
+      });
     }
   }
 
@@ -485,7 +526,15 @@ export class HeldOrdersPresenter {
       result = released.ok
         ? { ok: true, code: "force-released", holdId: holdGuid }
         : { ...released, holdId: holdGuid };
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "force-release",
+        errorCode: "force-release-failed",
+        error,
+        level: "Error",
+        context: { holdId: holdGuid },
+      });
       result = { ok: false, code: "force-release-failed", holdId: holdGuid };
     }
     // 成功或服务端调用失败都记（与 WPF 同口径）；主管未授权不算一次强制释放。
@@ -497,8 +546,14 @@ export class HeldOrdersPresenter {
           result.ok ? "Succeeded" : "Failed",
           result.ok ? undefined : "FORCE_RELEASE_FAILED",
         );
-      } catch {
+      } catch (error) {
         // 旁路审计不能改变强制释放结果。
+        reportSwallowedError({
+          area: "held-order",
+          action: "record-force-release",
+          error,
+          context: { holdId: holdGuid },
+        });
       }
     }
     return result;
@@ -516,7 +571,15 @@ export class HeldOrdersPresenter {
       let result: HeldOrderActionResult;
       try {
         result = await action();
-      } catch {
+      } catch (error) {
+        // 中文注释：动作意外抛错只显示 load-failed，原始异常写中心日志。
+        reportSwallowedError({
+          area: "held-order",
+          action: "action",
+          errorCode: "load-failed",
+          error,
+          level: "Error",
+        });
         result = { ok: false, code: "load-failed" };
       }
       if (this.destroyed) return result;
@@ -530,6 +593,27 @@ export class HeldOrdersPresenter {
     });
     this.actionInFlight = operation;
     return operation;
+  }
+
+  /**
+   * 刷新失败只在该类别首次出现时上报，恢复成功后复位；权限不足属预期状态不上报。
+   * 避免 10 秒一次的自动刷新在离线 / 故障期间刷屏。
+   */
+  private reportRefreshFailure(action: string, error: unknown): void {
+    if (error instanceof Error && error.message === "HELD_ORDER_LIST_UNAUTHORIZED") return;
+    if (this.reportedRefreshFailures.has(action)) return;
+    this.reportedRefreshFailures.add(action);
+    reportSwallowedError({
+      area: "held-order",
+      action,
+      errorCode:
+        action === "list-local" ? "failed" : "SHARED_HELD_ORDERS_SYNC_FAILED",
+      error,
+    });
+  }
+
+  private clearRefreshFailure(action: string): void {
+    this.reportedRefreshFailures.delete(action);
   }
 
   private patch(patch: Partial<HeldOrdersPresenterState>): void {

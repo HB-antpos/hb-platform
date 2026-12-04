@@ -6,6 +6,7 @@ import { Keyboard, Text, View, type TextInput } from "react-native";
 import { OrderingAuthError, type OrderingUser } from "./ordering-auth";
 import { orderingText, resolveOrderingLocale, type OrderingCopyKey } from "./ordering-copy";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
@@ -70,6 +71,10 @@ export function OrderingLoginScreen({
       const user = await signIn({ username, password });
       onSignedIn(user);
     } catch (caught) {
+      // 中文注释：已归类的登录错误（账号不对、网络等）在 ordering-auth 处理；只有意外异常才在这里上报。
+      if (!(caught instanceof OrderingAuthError)) {
+        reportSwallowedError({ area: "ordering", action: "sign-in", errorCode: "SERVER", error: caught });
+      }
       if (caught instanceof OrderingAuthError && caught.code === "INVALID_CREDENTIALS") {
         // 账号停用、登录受限等，后端给的原话比笼统的「账号或密码不对」更有用。
         setError(caught.serverMessage ?? t("login.error.invalid"));

@@ -53,6 +53,7 @@ import type {
   VoucherTenderReversalRecoveryStorePort,
   VoucherTenderReversalStorePort,
 } from "@/core/db/sqlite-voucher-tender-reversal-store";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { instrumentPaymentPresenter } from "@/core/performance/payment-performance";
 import type { HbposAuditMetadata } from "@hb/pos-sync/core/sync/hbpos-sync-adapters";
 import {
@@ -338,7 +339,12 @@ export function createProductionPaymentRuntime(
   // 主管结案 ACK 的补发入口：bootstrap（含 Linkly provider）就绪后才绑定；未绑定时队列行原样保留。
   let drainSupervisorAcknowledgements: (() => Promise<unknown>) | null = null;
   const kickSupervisorAcknowledgements = (): void => {
-    void drainSupervisorAcknowledgements?.().catch(() => undefined);
+    void drainSupervisorAcknowledgements?.().catch((error: unknown) => {
+      // 主管结案 ACK 补发失败会让后端会话一直挂着；未登录收银员属正常跳过，不上报。
+      if (isCurrentCashierRequiredError(error)) return undefined;
+      reportSwallowedError({ area: "payment", action: "supervisor-ack-drain", error });
+      return undefined;
+    });
   };
   // 恢复中心「继续收款」把暂存的异常单交回收银车：记一次 ORDER_RECALL（原因码 PAYMENT_RECOVERY_RESUME）。
   // 员工审计是旁路，写失败不影响继续收款。
@@ -562,7 +568,18 @@ export function createProductionPaymentRuntime(
                 queryCompleted = true;
                 queryUnresolved = result.state === "Unknown" || result.state === "Pending";
               }).recoverAttempt(current.attemptId);
-            } catch {
+            } catch (error) {
+              // 按主管结论继续（不改行为），但记下支付方查询为何失败，事后核对「已收款」结论时要用。
+              reportSwallowedError({
+                area: "payment",
+                action: "supervisor-reconcile-query",
+                error,
+                context: {
+                  orderGuid: current.orderGuid,
+                  attemptId: current.attemptId,
+                  provider: current.provider,
+                },
+              });
               // 人工确认为准（用户 10-24 决定）：刷卡机 / 支付方离线或查询报错不再拦住主管的“已收款”结论。
               queryCompleted = false;
               queryUnresolved = false;
@@ -600,7 +617,12 @@ export function createProductionPaymentRuntime(
       });
       // 人工结论（含 paid 的 tender 提交）已耐久，再关闭后端会话。ACK 失败不回滚结论，
       // 队列会在打开恢复中心或冷启动时继续重试。
-      await drainSupervisorAcknowledgements?.().catch(() => undefined);
+      await drainSupervisorAcknowledgements?.().catch((error: unknown) => {
+        // 结论已耐久，ACK 失败只留待重试；记下失败原因。
+        if (isCurrentCashierRequiredError(error)) return undefined;
+        reportSwallowedError({ area: "payment", action: "supervisor-ack-drain", error });
+        return undefined;
+      });
     },
   });
   const voucherReversalStore = voucherTenderReversalStore(input);
@@ -778,7 +800,11 @@ export function createProductionPaymentRuntime(
         if (environment !== session.environment) continue;
         await input.repositories.payments.verifyProviderEnvironment?.(attempt, environment);
       }
-    })().catch(() => {
+    })().catch((error: unknown) => {
+      // 网络 / 本地库失败时记下原因；未登录收银员属正常等待，不上报。
+      if (!isCurrentCashierRequiredError(error)) {
+        reportSwallowedError({ area: "payment", action: "linkly-legacy-discovery", error });
+      }
       // 权限/网络失败不是“已完成发现”；登录后 probe 必须允许重试。
       legacyDiscoveryAttempted = false;
     }).finally(() => {
@@ -1210,6 +1236,10 @@ export function createProductionPaymentRuntime(
           createActionId: input.createId,
           ...(input.lookupVoucherBalance
             ? { lookupVoucherBalance: input.lookupVoucherBalance }
+            : {}),
+          // 付款页动作失败（界面多为兜底的 PAYMENT_CHECKOUT_FAILED）时把原始异常写进中心日志。
+          ...(input.reportPaymentDiagnostic
+            ? { reportDiagnostic: input.reportPaymentDiagnostic }
             : {}),
         }));
         // 登记存活：destroy 时恰好注销一次（页面卸载 / 切换绑定都会走 destroy）。
@@ -1925,7 +1955,16 @@ function withPostCommitFulfilment(
   ) => {
     const snapshot = await operation;
     if (snapshot?.status === "completed") {
-      void drain().catch(() => undefined);
+      void drain().catch((error: unknown) => {
+        // 付款已完成，打印 / 开钱箱的后续任务失败不影响结果，但门店会问「为什么没出小票 / 钱箱没弹」。
+        reportSwallowedError({
+          area: "payment",
+          action: "post-commit-fulfilment-drain",
+          error,
+          context: { orderGuid: snapshot.orderGuid },
+        });
+        return undefined;
+      });
     }
     return snapshot;
   };

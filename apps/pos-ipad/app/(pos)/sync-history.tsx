@@ -3,6 +3,7 @@ import { Redirect, type Href, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useEffect, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { ExpoPosRuntimeServices } from "@/core/runtime/expo-pos-runtime";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
@@ -96,7 +97,9 @@ export default function SyncHistoryRoute() {
         }
         setBinding({ services, cashier, presenter: createdPresenter });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // 中文注释：读设备身份 / 绑定页面失败会登出收银员，原始异常写中心日志。
+        reportSwallowedError({ area: "sync-history", action: "bind-page", error });
         if (!cancelled) clearActiveCashier();
       });
 

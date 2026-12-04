@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   resolveProtectedSalesRouteGate,
@@ -151,9 +152,18 @@ export default function ReturnsRoute() {
         if (cancelled) return;
         if (isViewPermissionDenied(error)) {
           // View 拒绝不是登录失效：保留 cashier，只退出退货工作区。
+          reportSwallowedError({ area: "return", action: "open-returns-denied", error });
           dismissTo("/sales" as Href);
           return;
         }
+        // 退货页打不开（界面只显示通用失败 + 重试）：原始异常写中心日志。
+        reportSwallowedError({
+          area: "return",
+          action: "create-presenter",
+          error,
+          level: "Error",
+          context: { failure: "creation" },
+        });
         setFailure("creation");
       },
     );

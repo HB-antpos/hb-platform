@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard } from "react-native";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { RoutedScanEvent } from "@/core/peripherals/scanner";
 import type { ExpoPosUpdateIdentity } from "@/core/runtime/expo-pos-runtime";
 import {
@@ -158,7 +159,8 @@ export default function LoginRoute() {
       let source: AttendanceQrDisplaySource;
       try {
         source = attendanceFactory.createDeviceQrController();
-      } catch {
+      } catch (error) {
+        reportSwallowedError({ area: "attendance", action: "create-device-qr-controller", error });
         // 创建失败：不显示考勤码，不影响收银员登录。
         return undefined;
       }

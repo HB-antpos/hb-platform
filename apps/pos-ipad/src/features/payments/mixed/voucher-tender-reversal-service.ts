@@ -13,6 +13,7 @@ import type {
   VoucherTenderReversalRecord,
   VoucherTenderReversalStorePort,
 } from "@/core/db/sqlite-voucher-tender-reversal-store";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   VoucherApprovedPurchaseReleasePort,
 } from "@/features/payments/runtime/payment-provider-registry";
@@ -158,7 +159,20 @@ implements MixedTenderReversalPort {
     let providerResult;
     try {
       providerResult = await this.options.release.release(attempt);
-    } catch {
+    } catch (error) {
+      // 礼券释放请求异常只落成 VOUCHER_RELEASE_TRANSPORT_ERROR（结果未知），记下原始网络 / 服务端错误。
+      reportSwallowedError({
+        area: "payment",
+        action: "voucher-release",
+        errorCode: "VOUCHER_RELEASE_TRANSPORT_ERROR",
+        error,
+        level: "Error",
+        context: {
+          orderGuid: submitted.orderGuid,
+          actionId: submitted.actionId,
+          attemptId: attempt.attemptId,
+        },
+      });
       return mutation(
         await this.options.store.markUnknown(
           submitted,

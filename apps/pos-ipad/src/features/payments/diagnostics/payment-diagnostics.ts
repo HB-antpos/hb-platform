@@ -18,13 +18,21 @@ export type PaymentDiagnosticStage =
   /** 付款已批准，写入本地订单（approvedCompletion）抛错。 */
   | "approved-completion"
   /** 写入后回读的订单与付款记录对不上。 */
-  | "approved-truth";
+  | "approved-truth"
+  /**
+   * 付款页动作（完成付款、恢复、取消、删除付款等）抛错，付款页只显示固定错误码（多为兜底的
+   * PAYMENT_CHECKOUT_FAILED）。2026-12-04 Kotara 现金单「did not complete」时原始异常就是在这一层丢的。
+   */
+  | "presenter-action";
 
 export type PaymentDiagnosticEvent = Readonly<{
   stage: PaymentDiagnosticStage;
   /** 本次返回给界面的错误码；在分支确定前为 null。 */
   errorCode: string | null;
-  orderGuid: string;
+  /** 付款页尚未建单（例如进入付款页时初始化失败）时为 null。 */
+  orderGuid: string | null;
+  /** 付款页上具体是哪个动作失败（如 submit-selected、recover）；协调器内部各阶段不填。 */
+  action?: string | undefined;
   attemptId: string | null;
   provider: string | null;
   attemptState: string | null;
@@ -105,7 +113,8 @@ export function toPaymentDiagnosticLogDraft(
     properties: {
       stage: event.stage,
       errorCode: event.errorCode ?? "none",
-      orderGuid: event.orderGuid,
+      orderGuid: event.orderGuid ?? "none",
+      ...(event.action ? { action: event.action } : {}),
       attemptId: event.attemptId ?? "none",
       provider: event.provider ?? "unknown",
       attemptState: event.attemptState ?? "unknown",
