@@ -1491,7 +1491,7 @@ Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`�
   - 开关：配置键 `FaceMatch:Local:AdminKey`（**密钥**，32–256 位可见字符、不含空白；环境变量 `FaceMatch__Local__AdminKey`）。**不配 = 整组接口不存在（一律 404）**。主后台那边必须配同一个值。写得不合格时比对整体关闭并在启动日志指出这一项。
   - 路径都在 `/internal/face-library/groups/{staff|unwelcome}` 下：`GET` 列出库里的人（编号、同步标签、照片张数、是否已核对）；`PUT .../persons/{人员编号}` 用一组参考照片整体替换这个人（请求体 `{"tag":"…","images":["Base64",…]}`，最多 8 张、每张最多 5MB）；`DELETE .../persons/{人员编号}` 删人（不存在也算成功）；`POST .../synced` 标记「已核对」。只能操作 `staff` 与 `unwelcome`，当日访客库碰不到。
   - 每个请求带 `X-HB-Timestamp`（Unix 秒）、`X-HB-Content-SHA256`（请求体哈希）与 `X-HB-Signature`（对「方法、路径、时间戳、请求体哈希」做 HMAC-SHA256）。服务端先验签、通过后才读请求体并核对哈希。签名不对或时间戳偏差超过 5 分钟一律 401，不说明原因。**两台机器的时钟偏差必须小于 5 分钟。**
-  - **部署时必须在入口（Nginx）上只放行主后台访问 `/internal/`**：签名是第二道防线，不是唯一一道——能往名单库里加人，就能让店员收到针对任意顾客的提醒。现在公网的 `/face-ingest/` 前缀会把 `/face-ingest/internal/...` 也转给本服务，启用密钥前先加上限制。
+  - **部署时必须在入口（Nginx）上只放行主后台访问 `/internal/`**：签名是第二道防线，不是唯一一道——能往名单库里加人，就能让店员收到针对任意顾客的提醒。服务端路由不区分大小写，所以入口要连 `/face-ingest/INTERNAL/...` 这类写法一起挡住（`hotbargain-face-ingest.location.conf` 约束 12）。新加坡入口 2026-12-04 起公网一律 404（17.13 第 10 步）；跑本地引擎的机器按 17.13 第 7 步只放行主后台。
   - **「已核对」只记在内存里**：本服务每次启动后，名单库 / 员工库在主后台重新核对并标记之前不能用来比对（日志 `code=Local.GroupNotSynced`，计入失败）。原因是停机期间可能有名单被撤回、员工撤回同意，磁盘上的旧特征不能没核对就继续生效。主后台的同步任务上线后，这个空档通常只有一两分钟。
   - 照片里一张可用的人脸都没有时返回 422，不会存一个「没有脸」的人，库里原来的这个人（如果有）保持不动；部分照片不可用时其余照片照常入库，返回里指出是第几张。
   - 日志只有库名、张数与结论（`Local face library person stored / removed / group is now synced`），不含人员编号、图片与密钥。
@@ -1685,10 +1685,10 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 6. **启动**：
    `sudo docker compose -p hbweb_face_ingest --env-file .env -f BlazorApp.FaceIngest/docker-compose.face-ingest.yml -f BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml up -d --build`
    期望日志：`tencentAvailable=False`、`models are the evaluated versions`、`Local face engine ready`、Warning `running in SHADOW MODE`；`docker stats` 约 350–400MB。
-7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块，加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403。
+7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块（`/face-ingest/` 块里嵌套的「大小写变体 404」要一起带上），加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403，`/face-ingest/INTERNAL/...` 从任何地方都期望 404。
 8. **主后台**：主 API 的 `.env` 加 `FaceMatch__Local__BaseUrl=https://<悉尼域名>/face-ingest` 与 `FaceMatch__Local__AdminKey`（同第 5 步），重启主 API。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
 9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
-10. **新加坡入口加固**（随时可做、与试点无关）：`hotbargain-face-ingest.location.conf` 新增的 `/face-ingest/internal/` 404 块放进 443 server 块并 reload，按约束 12 验证。
+10. **新加坡入口加固**（与试点无关）：**2026-12-04 已上线**。443 server 块里加了 `/face-ingest/internal/` 的 404 块，并在 `/face-ingest/` 块里嵌套了不区分大小写的 404（服务端路由不区分 ASCII 大小写，只有前者时 `/face-ingest/INTERNAL/...` 仍会被转给服务）。公网实测各种大小写与百分号编码写法都回 Nginx 自己的 404，健康检查、错误 token、漏写前缀、明文 HTTP 与改动前一致，重载后真实抓拍照常处理。改动前的配置备份在 vhost 同目录 `www.hotbargain.vip.conf.bak-face-internal-20261204182815`（两块都没加）与 `.bak-face-internal-case-20261204183255`（只加了独立 404 块）；回退：`sudo cp -p <备份> www.hotbargain.vip.conf && sudo nginx -t && sudo systemctl reload nginx`。
 
 **阶段 2 回退**：先删新加坡 Nginx 里的两行 `mirror`（新加坡的处理从头到尾不受影响）；再停悉尼容器；主后台 `.env` 去掉 `FaceMatch__Local__*` 两项并重启（同步任务即停）。影子机的特征库与结果文件按需删除（只有判定与分数、特征可由参考照片重建）。
 
