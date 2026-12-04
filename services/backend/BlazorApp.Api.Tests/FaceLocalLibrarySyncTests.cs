@@ -524,6 +524,53 @@ public sealed class FaceLocalLibrarySyncTests : IDisposable
             lines);
     }
 
+    [Fact]
+    public async Task 日志_同步请求的地址不进日志_HttpClient默认日志过滤到Warning()
+    {
+        const string personId = "uw_0123456789abcdef0123456789abcdef";
+        var url = "https://face.example.com/face-ingest/internal/face-library/groups/unwelcome/persons/" + personId;
+
+        // 对照：不加过滤时，HttpClient 默认日志会把带人员编号的完整地址按 Information 记下来——同时证明类别名对得上。
+        Assert.Contains(personId, await SendThroughDefaultHttpClientLogging(url, filtered: false), StringComparison.Ordinal);
+        // 加上 Program.cs 里同一条过滤后，地址不再进日志。
+        Assert.DoesNotContain(personId, await SendThroughDefaultHttpClientLogging(url, filtered: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 日志_Program登记了这条过滤()
+    {
+        var program = File.ReadAllText(Path.Combine(ApiRoot(), "Program.cs"));
+        var compact = string.Concat(program.Where(c => !char.IsWhiteSpace(c)));
+
+        Assert.Contains(
+            "builder.Logging.AddFilter(BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.HttpClientLogCategory,LogLevel.Warning);",
+            compact,
+            StringComparison.Ordinal);
+    }
+
+    private static async Task<string> SendThroughDefaultHttpClientLogging(string url, bool filtered)
+    {
+        var capture = new AuditCapturingLoggerProvider();
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.LoggingServiceCollectionExtensions.AddLogging(services, logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Trace);
+            logging.AddProvider(capture);
+            if (filtered)
+            {
+                logging.AddFilter(FaceLocalLibraryClient.HttpClientLogCategory, LogLevel.Warning);
+            }
+        });
+        Microsoft.Extensions.DependencyInjection.HttpClientBuilderExtensions.ConfigurePrimaryHttpMessageHandler(
+            Microsoft.Extensions.DependencyInjection.HttpClientFactoryServiceCollectionExtensions.AddHttpClient(services, FaceLocalLibraryClient.HttpClientName),
+            () => new RecordingHandler());
+        using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+        var factory = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<IHttpClientFactory>(provider);
+
+        using var response = await factory.CreateClient(FaceLocalLibraryClient.HttpClientName).GetAsync(url);
+        return capture.Dump();
+    }
+
     private static string ApiRoot([System.Runtime.CompilerServices.CallerFilePath] string testFilePath = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(testFilePath)!, "..", "BlazorApp.Api"));
 

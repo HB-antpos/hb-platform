@@ -145,6 +145,13 @@ public sealed class FaceLocalLibraryClient(
     /// <summary>IHttpClientFactory 里的命名客户端。</summary>
     public const string HttpClientName = "face-match-local";
 
+    /// <summary>
+    /// 这个命名客户端的 HttpClient 默认日志类别（前缀匹配 .LogicalHandler / .ClientHandler）。Program.cs 把它过滤到 Warning：
+    /// 默认按 Information 记下每个请求的完整地址，而同步请求的路径里带名单 / 员工的人员编号，核对又每分钟一轮。
+    /// 请求失败由 <see cref="FaceLocalLibrarySync"/> 自己按 Warning / Error 记（不含人员编号），过滤后不丢排查信息。
+    /// </summary>
+    public const string HttpClientLogCategory = "System.Net.Http.HttpClient." + HttpClientName;
+
     /// <summary>放一个人要在对端逐张算特征（每张约半秒，最多 8 张），再加上传照片的时间，给足两分钟。</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
 
