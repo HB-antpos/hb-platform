@@ -17,11 +17,12 @@ import {
   VersionPickerSheet,
   type Option,
 } from "@/components/device-management/DeviceFilterSheets";
-import { FilterChip, RemovableChip, StatusTag, type Translate } from "@/components/device-management/primitives";
+import { FilterChip, RemovableChip, StatusTag, TONE_COLORS, type Translate } from "@/components/device-management/primitives";
 import { AppVersionDistributionCard, RegisteredVersionDistribution } from "@/components/device-management/VersionDistribution";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
+import { TerminalNav } from "@/modules/app-downloads/ui";
 import type { Store } from "@/modules/shop/types";
 import { useStores } from "@/modules/shop/use-stores";
 import {
@@ -31,10 +32,15 @@ import {
   useDeviceManagementDevices,
   useDeviceManagementMutations,
   useDeviceVersionSummary,
+  usePendingDeviceCount,
+  usePosApiEntryPreferredModes,
 } from "@/modules/device-management/hooks";
-import { DEVICE_STATUS } from "@/modules/device-management/status";
+import { getAvailableStatusActions, getPreferredMode } from "@/modules/device-management/runtime-presentation";
+import { DEVICE_STATUS, getDeviceStatusKey } from "@/modules/device-management/status";
 import { ActivationCodePanel, DeviceEditSheet, EmergencyLoginSheet } from "@/modules/device-management/admin-sheets";
 import { isDeviceRegistrationId } from "@/modules/device-management/admin-types";
+import { PosApiEntryPanel } from "@/modules/device-management/pos-api-entry-panel";
+import { PosApiEntryUsagePanel } from "@/modules/device-management/pos-api-entry-usage-panel";
 import { buildStoreNameLookup, formatDeviceStoreLabel } from "@/modules/device-management/store-label";
 import { PERMISSIONS } from "@/shared/utils/access";
 import type {
@@ -48,6 +54,7 @@ import type {
 } from "@/modules/device-management/types";
 import {
   countAppVersionStates,
+  countUnreportedAppDevices,
   groupAppVersionDistribution,
   type AppVersionOption,
 } from "@/modules/device-management/version-state";
@@ -57,10 +64,11 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 
 type StatusFilter = "all" | "pendingConfirmation" | "active" | "disabled" | "locked" | "unregistered";
-type DeviceSystemFilter = "all" | "Android" | "iOS" | "Windows" | "Mac";
+type DeviceSystemFilter = "all" | "Android" | "iOS" | "iPadOS" | "AndroidTablet" | "Windows" | "Mac";
 type DeviceTypeFilter = "all" | "Mobile" | "PDA" | "POS" | "Admin";
 type DeviceAction = "activate" | "disable" | "lock";
-type DeviceManagementViewMode = "registered" | "appUsage" | "activation";
+// posApiEntry / posApiUsage 对应 Web 设备管理页的「收银入口」「线路用量」两个页签。
+type DeviceManagementViewMode = "registered" | "appUsage" | "activation" | "posApiEntry" | "posApiUsage";
 type RegisteredVersionStateFilter = "all" | DeviceVersionState;
 type AppVersionStateFilter = "all" | AppVersionState;
 type DeviceRow = DeviceManagementDevice & {
@@ -72,7 +80,8 @@ type DeviceRow = DeviceManagementDevice & {
 type DeviceManagementListRow = DeviceRow | AppDeviceStatus;
 
 const STATUS_FILTERS: StatusFilter[] = ["all", "pendingConfirmation", "active", "disabled", "locked", "unregistered"];
-const DEVICE_SYSTEM_FILTERS: DeviceSystemFilter[] = ["all", "Android", "iOS", "Windows", "Mac"];
+// iPadOS / AndroidTablet 是大屏收银的设备系统，与 Web 的系统筛选保持同一套取值。
+const DEVICE_SYSTEM_FILTERS: DeviceSystemFilter[] = ["all", "Android", "iOS", "iPadOS", "AndroidTablet", "Windows", "Mac"];
 const DEVICE_TYPE_FILTERS: DeviceTypeFilter[] = ["all", "Mobile", "PDA", "POS", "Admin"];
 const APP_ONLINE_FILTERS: AppDeviceOnlineState[] = ["all", "online", "offline"];
 const PAGE_SIZE = 20;
@@ -209,6 +218,8 @@ function DeviceManagementAdminContent({
   const [busyDeviceKey, setBusyDeviceKey] = useState<string | null>(null);
   const [snackbarMessage, setSnackbarMessage] = useState("");
   const [editingRegistrationId, setEditingRegistrationId] = useState<number | null>(null);
+  // 编辑抽屉里的运行态（最后心跳）取自列表行：详情接口不带这些字段。
+  const [editingLastHeartbeatAt, setEditingLastHeartbeatAt] = useState<string | null>(null);
   const [actionDevice, setActionDevice] = useState<DeviceRow | null>(null);
   const [emergencyVisible, setEmergencyVisible] = useState(false);
   useEffect(() => {
@@ -282,6 +293,13 @@ function DeviceManagementAdminContent({
   const appSummaryQuery = useAppDeviceStatusSummary(appSummaryQueryParams, canViewLegacyDeviceRegistration && viewMode === "appUsage");
   const appDistributionQuery = useAppVersionDistribution(appDistributionQueryParams, canViewLegacyDeviceRegistration && viewMode === "appUsage");
   const { activateMutation, disableMutation, lockMutation } = useDeviceManagementMutations();
+  // 各分店收银入口首选：只用来对照设备实际线路、标「回退中」，取不到时卡片只显示实际线路。
+  const preferredEntryQuery = usePosApiEntryPreferredModes(canViewLegacyDeviceRegistration && viewMode === "registered");
+  const preferredEntryLookup = preferredEntryQuery.data;
+  // 待确认设备数跟随分店范围，不受其余筛选条件影响（否则筛了「已启用」就看不到提醒）。
+  const pendingCountQuery = usePendingDeviceCount(managedStoreCode, canViewLegacyDeviceRegistration && viewMode === "registered");
+  const pendingCount = pendingCountQuery.data ?? 0;
+  const rustDeskLatestVersion = devicesQuery.data?.rustDeskLatestVersion ?? null;
   const devices = pagedDevices;
   const appDevices = pagedAppDevices;
   const registrationTotal = devicesQuery.data?.pagination.totalCount ?? devices.length;
@@ -293,6 +311,7 @@ function DeviceManagementAdminContent({
       : pageNumber < (devicesQuery.data?.pagination.totalPages ?? 1);
 
   const appVersionGroups = useMemo(() => groupAppVersionDistribution(appDistributionQuery.data), [appDistributionQuery.data]);
+  const appUnreportedCount = useMemo(() => countUnreportedAppDevices(appDistributionQuery.data), [appDistributionQuery.data]);
   const appStateCounts = useMemo(
     () => countAppVersionStates(appDistributionQuery.data, deviceSystemFilterToQueryValue(deviceSystemFilter)),
     [appDistributionQuery.data, deviceSystemFilter]
@@ -450,12 +469,12 @@ function DeviceManagementAdminContent({
         setPageNumber(1);
         return;
       }
-      await Promise.all([devicesQuery.refetch(), versionSummaryQuery.refetch()]);
+      await Promise.all([devicesQuery.refetch(), versionSummaryQuery.refetch(), pendingCountQuery.refetch()]);
     } catch (error) {
       console.warn("[device-management] refresh failed", error);
       setSnackbarMessage(resolveLocalizedErrorMessage(error, { t, language, fallbackKey: "messages.refreshFailed" }));
     }
-  }, [appDistributionQuery, appPageNumber, appStatusesQuery, appSummaryQuery, devicesQuery, language, pageNumber, t, versionSummaryQuery, viewMode]);
+  }, [appDistributionQuery, appPageNumber, appStatusesQuery, appSummaryQuery, devicesQuery, language, pageNumber, pendingCountQuery, t, versionSummaryQuery, viewMode]);
 
   const handleLoadMore = useCallback(() => {
     if (viewMode === "appUsage") {
@@ -485,9 +504,23 @@ function DeviceManagementAdminContent({
       const mutation =
         action === "activate" ? activateMutation : action === "disable" ? disableMutation : lockMutation;
 
+      // 禁用 / 锁定的确认框写清后果（文案与 Web 一致）；启用没有破坏性，沿用通用确认。
+      const confirmTitle =
+        action === "disable"
+          ? t("dialogs.disableTitle", { device: deviceTitle })
+          : action === "lock"
+            ? t("dialogs.lockTitle", { device: deviceTitle })
+            : t("dialogs.confirmTitle", { action: actionLabel });
+      const confirmMessage =
+        action === "disable"
+          ? t("dialogs.disableMessage")
+          : action === "lock"
+            ? t("dialogs.lockMessage")
+            : t("dialogs.confirmMessage", { action: actionLabel, device: deviceTitle });
+
       Alert.alert(
-        t("dialogs.confirmTitle", { action: actionLabel }),
-        t("dialogs.confirmMessage", { action: actionLabel, device: deviceTitle }),
+        confirmTitle,
+        confirmMessage,
         [
           { text: t("actions.cancel"), style: "cancel" },
           {
@@ -542,11 +575,16 @@ function DeviceManagementAdminContent({
         canManage={canManageDeviceRegistration}
         busy={busyDeviceKey === getDeviceKey(item)}
         hasRegistrationId={getRegistrationId(item) !== null}
-        onEdit={() => setEditingRegistrationId(getRegistrationId(item))}
+        rustDeskLatestVersion={rustDeskLatestVersion}
+        preferredEntry={preferredEntryLookup ? getPreferredMode(preferredEntryLookup, item.storeCode) : undefined}
+        onEdit={() => {
+          setEditingLastHeartbeatAt(item.lastHeartbeatAt ?? null);
+          setEditingRegistrationId(getRegistrationId(item));
+        }}
         onMore={() => setActionDevice(item)}
       />
     ),
-    [busyDeviceKey, canManageDeviceRegistration, language, storeNameLookup, t]
+    [busyDeviceKey, canManageDeviceRegistration, language, preferredEntryLookup, rustDeskLatestVersion, storeNameLookup, t]
   );
 
   const renderAppDeviceCard = useCallback(
@@ -580,6 +618,13 @@ function DeviceManagementAdminContent({
         ]
       : []),
     ...(canManageActivation ? [{ value: "activation", label: t("views.activation"), showSelectedCheck: false, labelStyle: tabLabelStyle }] : []),
+    // 收银入口 / 线路用量：与 Web 相同，只对有设备注册查看权限的账号出现，顺序排在激活码之后。
+    ...(canViewLegacyDeviceRegistration
+      ? [
+          { value: "posApiEntry", label: t("views.posApiEntry"), showSelectedCheck: false, labelStyle: tabLabelStyle },
+          { value: "posApiUsage", label: t("views.posApiUsage"), showSelectedCheck: false, labelStyle: tabLabelStyle },
+        ]
+      : []),
   ];
 
   const header = (subtitle: string, showRefresh: boolean) => (
@@ -601,9 +646,40 @@ function DeviceManagementAdminContent({
           />
         ) : null}
       </View>
-      <SegmentedButtons value={viewMode} onValueChange={(value) => setViewMode(value as DeviceManagementViewMode)} buttons={viewButtons} />
+      {viewButtons.length > 3 ? (
+        // 四五个页签在分段按钮里挤不下（英文会被截断），改用可横向滑动的页签条
+        <TerminalNav
+          options={viewButtons.map((button) => ({ value: button.value as DeviceManagementViewMode, label: button.label }))}
+          value={viewMode}
+          onChange={setViewMode}
+        />
+      ) : (
+        <SegmentedButtons value={viewMode} onValueChange={(value) => setViewMode(value as DeviceManagementViewMode)} buttons={viewButtons} />
+      )}
     </View>
   );
+
+  if (viewMode === "posApiEntry" || viewMode === "posApiUsage") {
+    return (
+      <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+        {viewMode === "posApiEntry" ? (
+          <PosApiEntryPanel
+            header={header(t("apiEntry.subtitle"), false)}
+            // 只读账号（没有管理权限）只能看：面板内不渲染任何能触发修改请求的入口
+            canManage={canManageDeviceRegistration}
+            language={language}
+            t={t}
+            onMessage={setSnackbarMessage}
+          />
+        ) : (
+          <PosApiEntryUsagePanel header={header(t("apiUsage.subtitle"), false)} stores={stores} language={language} t={t} onMessage={setSnackbarMessage} />
+        )}
+        <Snackbar visible={Boolean(snackbarMessage)} onDismiss={() => setSnackbarMessage("")} duration={3000}>
+          {snackbarMessage}
+        </Snackbar>
+      </SafeAreaView>
+    );
+  }
 
   if (viewMode === "activation") {
     return (
@@ -687,7 +763,46 @@ function DeviceManagementAdminContent({
             ) : null}
 
             {isAppUsageView ? (
-              <AppVersionDistributionCard groups={appVersionGroups} selectedKey={selectedAppVersion?.key ?? null} onSelect={selectAppVersion} t={t} />
+              // 按系统拆分的台数：对应 Web 汇总条里的 Android / iOS / 系统未知。
+              <View style={styles.statsRow}>
+                <View style={styles.statCell}>
+                  <Text style={styles.statLabel}>{t("appUsage.summary.android")}</Text>
+                  <Text style={styles.statValueSmall}>{appSummaryQuery.data?.android ?? 0}</Text>
+                </View>
+                <View style={[styles.statCell, styles.statCellBorder]}>
+                  <Text style={styles.statLabel}>{t("appUsage.summary.ios")}</Text>
+                  <Text style={styles.statValueSmall}>{appSummaryQuery.data?.ios ?? 0}</Text>
+                </View>
+                <View style={[styles.statCell, styles.statCellBorder]}>
+                  <Text style={styles.statLabel}>{t("appUsage.summary.unknownSystem")}</Text>
+                  <Text style={styles.statValueSmall}>{appSummaryQuery.data?.unknownSystem ?? 0}</Text>
+                </View>
+              </View>
+            ) : null}
+
+            {!isAppUsageView && !canManageDeviceRegistration ? (
+              <Text style={styles.readOnlyHint}>{t("messages.readOnlyHint")}</Text>
+            ) : null}
+
+            {!isAppUsageView && pendingCount > 0 && statusFilter !== "pendingConfirmation" ? (
+              <View style={styles.pendingBanner}>
+                <Icon source="alert-circle-outline" size={18} color={TONE_COLORS.warn.fg} />
+                <Text style={styles.pendingText}>{t("messages.pendingBanner", { count: pendingCount })}</Text>
+                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setStatusFilter("pendingConfirmation")} style={styles.pendingAction}>
+                  <Text style={styles.pendingActionText}>{t("messages.pendingBannerAction")}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {isAppUsageView ? (
+              <AppVersionDistributionCard
+                groups={appVersionGroups}
+                selectedKey={selectedAppVersion?.key ?? null}
+                onSelect={selectAppVersion}
+                total={appDistributionQuery.data?.total ?? 0}
+                unreportedCount={appUnreportedCount}
+                t={t}
+              />
             ) : (
               <RegisteredVersionDistribution
                 summary={versionSummaryQuery.data}
@@ -701,7 +816,7 @@ function DeviceManagementAdminContent({
 
             <View style={styles.searchRow}>
               <Searchbar
-                placeholder={t("searchPlaceholder")}
+                placeholder={isAppUsageView ? t("appUsage.searchPlaceholder") : t("searchPlaceholder")}
                 value={keywordInput}
                 onChangeText={setKeywordInput}
                 onSubmitEditing={submitKeyword}
@@ -857,6 +972,7 @@ function DeviceManagementAdminContent({
       <DeviceEditSheet
         visible={canManageDeviceRegistration && editingRegistrationId !== null}
         registrationId={editingRegistrationId}
+        lastHeartbeatAt={editingLastHeartbeatAt}
         language={language}
         t={t}
         onDismiss={() => setEditingRegistrationId(null)}
@@ -953,7 +1069,7 @@ function DeviceManagementAdminContent({
   );
 }
 
-/** 「更多」操作：启用 / 禁用 / 锁定。危险操作的二次确认沿用原来的 Alert。 */
+/** 「更多」操作：只列当前状态能做的动作（已启用的不再给「启用」，已禁用的不再给「禁用」…），与 Web 一致。 */
 function DeviceActionSheet({
   device,
   t,
@@ -965,11 +1081,13 @@ function DeviceActionSheet({
   onDismiss: () => void;
   onChoose: (action: DeviceAction) => void;
 }) {
-  const rows: { action: DeviceAction; icon: string; danger: boolean }[] = [
+  const allRows: { action: DeviceAction; icon: string; danger: boolean }[] = [
     { action: "activate", icon: "play-circle-outline", danger: false },
     { action: "disable", icon: "pause-circle-outline", danger: true },
     { action: "lock", icon: "lock-outline", danger: true },
   ];
+  const available = device ? getAvailableStatusActions(device.status) : [];
+  const rows = allRows.filter((row) => available.includes(row.action));
 
   return (
     <BusinessSheet
@@ -978,22 +1096,23 @@ function DeviceActionSheet({
       subtitle={t("card.actionsSubtitle")}
       onDismiss={onDismiss}
     >
-      {rows.map(({ action, icon, danger }) => {
-        const isCurrent = (action === "activate" && device?.status === DEVICE_STATUS.ACTIVE);
-        return (
-          <Pressable
-            key={action}
-            accessibilityRole="button"
-            disabled={isCurrent}
-            onPress={() => onChoose(action)}
-            style={({ pressed }) => [styles.actionRow, pressed && styles.pressed, isCurrent && styles.actionRowDisabled]}
-          >
-            <Icon source={icon} size={22} color={danger ? HB_COLORS.danger : HB_COLORS.action} />
-            <Text style={[styles.actionLabel, danger && { color: HB_COLORS.danger }]}>{t(`actions.${action}`)}</Text>
-            {isCurrent ? <View><StatusTag tone="ok" label={t("card.currentStatus")} /></View> : null}
-          </Pressable>
-        );
-      })}
+      {device ? (
+        <View style={styles.currentStatusRow}>
+          <Text style={styles.currentStatusLabel}>{t("card.currentStatus")}</Text>
+          <StatusTag tone="muted" label={t(`statuses.${getDeviceStatusKey(device.status)}`)} />
+        </View>
+      ) : null}
+      {rows.map(({ action, icon, danger }) => (
+        <Pressable
+          key={action}
+          accessibilityRole="button"
+          onPress={() => onChoose(action)}
+          style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+        >
+          <Icon source={icon} size={22} color={danger ? HB_COLORS.danger : HB_COLORS.action} />
+          <Text style={[styles.actionLabel, danger && { color: HB_COLORS.danger }]}>{t(`actions.${action}`)}</Text>
+        </Pressable>
+      ))}
     </BusinessSheet>
   );
 }
@@ -1015,6 +1134,12 @@ const styles = StyleSheet.create({
   statCellBorder: { borderLeftWidth: 1, borderLeftColor: HB_COLORS.outlineMuted },
   statLabel: { fontSize: 11, lineHeight: 16, color: HB_COLORS.textSecondary },
   statValue: { fontSize: 22, lineHeight: 28, fontWeight: "700", color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
+  statValueSmall: { fontSize: 17, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
+  readOnlyHint: { fontSize: 12, lineHeight: 18, color: HB_COLORS.textSecondary },
+  pendingBanner: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, paddingVertical: HB_SPACING.sm, paddingHorizontal: HB_SPACING.sm, borderRadius: 10, backgroundColor: "#FEF0C7", borderWidth: 1, borderColor: "#FEDF89" },
+  pendingText: { flex: 1, fontSize: 13, lineHeight: 18, color: HB_COLORS.textPrimary },
+  pendingAction: { minHeight: 32, justifyContent: "center" },
+  pendingActionText: { fontSize: 13, fontWeight: "700", color: HB_COLORS.action },
   searchRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
   searchbar: { flex: 1, height: 44, borderRadius: 10, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, elevation: 0 },
   searchInput: { minHeight: 0, fontSize: 14 },
@@ -1031,6 +1156,7 @@ const styles = StyleSheet.create({
   emergencyHint: { fontSize: 12, color: HB_COLORS.textSecondary },
   pressed: { opacity: 0.7 },
   actionRow: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: HB_COLORS.outlineMuted },
-  actionRowDisabled: { opacity: 0.5 },
+  currentStatusRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, paddingBottom: HB_SPACING.xs },
+  currentStatusLabel: { fontSize: 13, color: HB_COLORS.textSecondary },
   actionLabel: { flex: 1, fontSize: 16, color: HB_COLORS.textPrimary },
 });

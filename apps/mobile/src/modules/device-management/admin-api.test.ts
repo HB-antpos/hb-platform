@@ -19,6 +19,9 @@ assert.match(source, /createMobileActivationCode = \(payload: MobileActivationCo
 assert.match(source, /reason: payload\.reason\.trim\(\)/,
   "创建请求必须归一化原因，且不自行包装认证请求");
 assert.match(source, /"设备状态"/, "设备详情必须识别真实 DTO 的设备状态字段");
+// 安卓平板（AndroidTablet）是后端激活码白名单里的系统：归一化不认它会把整条记录丢掉，而总数仍按后端的算。
+assert.match(source, /system === "AndroidTablet"/, "激活码列表必须认 AndroidTablet，否则安卓平板的授权记录会被整行丢弃");
+assert.match(sheetSource, /\["Windows", "iPadOS", "AndroidTablet", "Android", "iOS"\]/, "POS 激活码必须能选安卓平板");
 assert.match(source, /"设备状态描述"/, "设备详情必须识别真实 DTO 的设备状态描述字段");
 assert.match(source, /apiClient\.post\(`\$\{EMERGENCY_LOGIN_PATH\}\/\$\{encodeURIComponent\(grantId\)\}\/revoke`, \{ reason: reason\.trim\(\) \}\)/,
   "紧急授权撤销必须使用精确 grant ID 和原因");

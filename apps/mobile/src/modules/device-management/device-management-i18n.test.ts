@@ -12,6 +12,10 @@ const sources = [
   "src/components/device-management/primitives.tsx",
   "src/modules/device-management/version-state.ts",
   "src/modules/device-management/admin-sheets.tsx",
+  "src/components/device-management/PosApiEntryParts.tsx",
+  "src/components/device-management/PosApiEntryUsageChart.tsx",
+  "src/modules/device-management/pos-api-entry-panel.tsx",
+  "src/modules/device-management/pos-api-entry-usage-panel.tsx",
 ].map((file) => readFileSync(resolve(root, file), "utf8"));
 
 // 字面量键：t("a.b") / t("deviceManagement:a.b") / labelKey: "versionState.x" / hintKey: "versionState.x"。
@@ -25,7 +29,7 @@ assert.ok(literalKeys.size > 60, `expected many literal keys, got ${literalKeys.
 // 动态键家族（t(`...${x}`) 在源码里读不出来，逐个列出实际会取到的值）。
 const dynamicKeys = [
   ...["active", "disabled", "locked", "pendingConfirmation", "unregistered"].map((key) => `statuses.${key}`),
-  ...["all", "Android", "iOS", "Windows", "Mac"].map((key) => `filters.systemOptions.${key}`),
+  ...["all", "Android", "iOS", "iPadOS", "AndroidTablet", "Windows", "Mac"].map((key) => `filters.systemOptions.${key}`),
   ...["all", "Mobile", "PDA", "POS", "Admin"].map((key) => `filters.typeOptions.${key}`),
   ...["all", "pendingConfirmation", "active", "disabled", "locked", "unregistered"].map((key) => `filters.${key}`),
   ...["all", "online", "offline"].map((key) => `appUsage.onlineFilters.${key}`),
@@ -34,6 +38,17 @@ const dynamicKeys = [
   ...["Available", "Consumed", "Expired", "Revoked"].map((key) => `activation.statuses.${key}`),
   ...["Initial", "Rebind"].map((key) => `activation.consumptionKinds.${key}`),
   ...["all", "latest", "behind", "ahead", "notTargeted", "unreported", "appAll", "appLatest", "appBehind"].map((key) => `versionFilter.${key}`),
+  // 「线路用量」视图里按取值拼出来的键
+  ...["pos", "main"].map((key) => `apiUsage.source.${key}`),
+  ...["day", "week", "month"].map((key) => `apiUsage.granularity.${key}`),
+  ...["last7", "last30", "last90", "thisMonth", "lastMonth", "last12Months"].map((key) => `apiUsage.presets.${key}`),
+  ...["invalid", "reversed", "tooLarge"].map((key) => `apiUsage.rangeProblem.${key}`),
+  ...["web", "app", "other"].flatMap((key) => [`apiUsage.clientKinds.${key}`, `apiUsage.clientKindHints.${key}`]),
+  // 只作为 fallbackKey 传给错误文案解析、不经过 t("…") 字面量的键
+  "apiEntry.messages.loadFailed",
+  "apiEntry.messages.updateFailed",
+  "apiUsage.messages.loadFailed",
+  "messages.loadFailedDescription",
 ].map((key) => `deviceManagement:${key}`);
 
 // 版本徽标由 version-state.ts 返回键，这里把它能返回的键全部取出来再核对。

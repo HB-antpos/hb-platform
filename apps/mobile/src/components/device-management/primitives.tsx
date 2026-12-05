@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { Icon, Text } from "react-native-paper";
+import { isAndroidTabletSystem } from "@/modules/device-management/runtime-presentation";
 import type { VersionBadge, VersionTone } from "@/modules/device-management/version-state";
 import { getRelativeAge, parseUtcTimestamp } from "@/modules/device-management/version-state";
 import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -133,6 +134,16 @@ export function KeyValueGrid({ items }: { items: { label: string; value: ReactNo
       ))}
     </View>
   );
+}
+
+/**
+ * 设备系统的展示名：安卓平板（AndroidTablet）用本地化名称，
+ * 其余系统名（Android / iOS / iPadOS / Windows / Mac）本身是专有名词，原样显示。
+ */
+export function getDeviceSystemLabel(deviceSystem: string | null | undefined, t: Translate): string | null {
+  const value = deviceSystem?.trim();
+  if (!value) return null;
+  return isAndroidTabletSystem(value) ? t("deviceManagement:systemLabels.androidTablet") : value;
 }
 
 /** 「3 分钟前」之类的相对时间；时间缺失或无法解析时返回 null，调用方自行省略。 */

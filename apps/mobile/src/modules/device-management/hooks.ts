@@ -7,8 +7,11 @@ import {
   fetchAppVersionDistribution,
   fetchDeviceManagementDevices,
   fetchDeviceVersionSummary,
+  fetchPosApiEntryStores,
   lockDevice,
 } from "@/modules/device-management/api";
+import { buildPreferredModeMap } from "@/modules/device-management/runtime-presentation";
+import { DEVICE_STATUS } from "@/modules/device-management/status";
 import type {
   AppDeviceStatusQuery,
   DeviceManagementActionPayload,
@@ -25,6 +28,43 @@ export function useDeviceManagementDevices(query: DeviceManagementQuery = {}, en
     queryKey: deviceManagementQueryKey(query),
     enabled,
     queryFn: () => fetchDeviceManagementDevices(query),
+  });
+}
+
+/**
+ * 各分店收银入口首选 → 查表，供设备卡片判断「回退中」。
+ * 这是锦上添花的对照数据：没有权限或请求失败时返回空表，卡片只显示实际入口，不能拖垮设备列表。
+ */
+export function usePosApiEntryPreferredModes(enabled = true) {
+  return useQuery({
+    queryKey: ["deviceManagementPosApiEntryStores"] as const,
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      try {
+        return buildPreferredModeMap(await fetchPosApiEntryStores());
+      } catch {
+        return buildPreferredModeMap([]);
+      }
+    },
+  });
+}
+
+/** 待确认设备数：只取 total，用来在列表顶部提示「有新设备等待确认」。 */
+export function usePendingDeviceCount(storeCode?: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ["deviceManagement", "pendingCount", storeCode ?? null] as const,
+    enabled,
+    queryFn: async () => {
+      const result = await fetchDeviceManagementDevices({
+        pageNumber: 1,
+        pageSize: 1,
+        status: DEVICE_STATUS.PENDING_CONFIRMATION,
+        storeCode: storeCode || undefined,
+      });
+      return result.pagination.totalCount;
+    },
   });
 }
 

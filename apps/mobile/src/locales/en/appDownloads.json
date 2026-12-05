@@ -5,8 +5,9 @@
   "terminalNav": "Terminals",
   "terminals": {
     "overview": "Overview",
-    "mobile": "Staff app",
+    "mobile": "Mobile staff app",
     "ipad": "iPad POS",
+    "android-pad": "Android Pad POS",
     "handheld": "Handheld POS",
     "wpf": "WPF POS"
   },
@@ -17,11 +18,13 @@
   "apps": {
     "mobile": "Staff",
     "ipad": "POS iPad",
+    "android-pad": "Android Pad POS",
     "handheld": "POS handheld"
   },
   "appNames": {
     "mobile": "Staff app · HBGroup",
     "ipad": "POS iPad",
+    "android-pad": "Android Pad POS",
     "handheld": "POS handheld"
   },
   "channels": {
@@ -37,6 +40,7 @@
     "label": "Platform",
     "ios": "iOS",
     "ipad": "iPad",
+    "androidPad": "Android tablet",
     "android": "Android"
   },
   "download": {
@@ -106,7 +110,56 @@
     "notFilled": "Empty",
     "allDevices": "All devices",
     "stores": "{count} stores",
-    "blocked": "The bound release is no longer available"
+    "blocked": "The bound release is no longer available",
+    "managed": "Database policy",
+    "legacyManaged": "Legacy fallback"
+  },
+  "androidNative": {
+    "title": "Android required-update policy",
+    "boundary": {
+      "mobile": "When enabled, Android devices below the minimum supported build are blocked with a full-screen gate (including the login page) and can only continue after installing the current public production package. Optional update prompts are still handled by the package flow and are not affected by this policy.",
+      "pad": "When enabled, Android tablets below the minimum supported build download the current public production package in the background and, once the current sale is finished, show a card that requires installing it. Cashiers can postpone it at most 3 times, 30 minutes each. iPad is not affected."
+    },
+    "loadFailed": "Couldn't load the Android native update policy",
+    "latestBuild": "Public package",
+    "noLatestBuild": {
+      "mobile": "There is no public production Android package, so the required update cannot be enabled.",
+      "pad": "There is no mirrored production package with a complete checksum, so the required update cannot be enabled."
+    },
+    "minimumBuild": "Minimum supported build",
+    "minimumBuildPlaceholder": "e.g. 21",
+    "minimumBuildHelp": "Android build number (versionCode), from 1 to {max} (the current public package build). Devices below this value must update.",
+    "enabledHint": "When off, Android devices are no longer forced to update",
+    "blockWarning": {
+      "mobile": "Android devices with a build lower than {build} will be blocked with a full-screen gate and must install the latest package before they can continue.",
+      "pad": "Android tablets with a build lower than {build} download the new package in the background and show a required-install card once the current sale is finished. Cashiers can postpone it at most 3 times, 30 minutes each."
+    },
+    "scopedBlockWarning": "Android tablets in scope with a build below {build} download the new package in the background and, once the current sale is finished, show a required-install card. Cashiers can postpone up to 3 times, 30 minutes each. Tablets outside the scope are not affected.",
+    "disableNote": "After disabling, Android devices are no longer forced to update. This save also clears the minimum supported build, release notes and rollout scope.",
+    "scopeHelp": "Staged rollout: with \"Selected stores / Selected devices\", only tablets in scope are forced to install. Scope is decided by the store / device identity the tablet reports; older tablets that do not report it yet and unregistered devices are outside a selected scope and are not forced.",
+    "scope": {
+      "all": "All devices",
+      "stores": "Selected stores",
+      "devices": "Selected devices"
+    },
+    "scopeStoresCount": "{count} selected store(s)",
+    "scopeDevicesCount": "{count} selected device(s)",
+    "selectedDevices": "Selected devices",
+    "noneSelected": "None selected",
+    "errors": {
+      "NO_LATEST_BUILD": "There is no public production package, so the required update cannot be enabled",
+      "MINIMUM_BUILD_REQUIRED": "Enter the minimum supported build before enabling",
+      "MINIMUM_BUILD_INVALID": "The minimum supported build must be an integer of at least 1",
+      "MINIMUM_BUILD_ABOVE_LATEST": "The minimum supported build cannot be higher than the current public package build, otherwise devices would have nothing to install",
+      "RELEASE_MESSAGE_TOO_LONG": "Release notes cannot exceed 1000 characters",
+      "TARGET_STORES_REQUIRED": "Select at least one store when rolling out by store",
+      "TARGET_DEVICES_REQUIRED": "Select at least one device when rolling out by device",
+      "TARGET_SCOPE_INVALID": "Invalid rollout scope. Refresh and try again",
+      "TARGET_SCOPE_NOT_SUPPORTED": "This policy does not support rolling out by store or device",
+      "TARGET_STORES_INVALID": "Every target store must be active. Refresh and select again",
+      "TARGET_DEVICES_INVALID": "Every target device must be an enabled Android tablet. Select again",
+      "TARGET_DEVICE_DB_UNAVAILABLE": "The device database is temporarily unavailable, so rollout by device is not possible. Try again later"
+    }
   },
   "editor": {
     "cancel": "Cancel",
@@ -163,7 +216,21 @@
     "build": "Build number",
     "buildPlaceholder": "Build in App Store Connect",
     "latest": "Latest registered: {label}",
-    "submit": "Verify and register"
+    "submit": "Verify and register",
+    "confirmTitle": "Confirm Apple verification and registration",
+    "confirmDescription": "On confirm, Apple is queried to check the release is downloadable, then an immutable release record is added. This does not activate the update policy.",
+    "buildNotVerified": {
+      "mobile-ios": "Apple Lookup does not verify the Mobile iOS build number. Cross-check it manually in App Store Connect.",
+      "pos-ipad": "Apple Lookup does not verify the iPad build number. Cross-check it manually in App Store Connect.",
+      "pos-handheld": "Apple Lookup does not verify the handheld iOS build number. Cross-check it manually in App Store Connect."
+    },
+    "targetApp": "Target app",
+    "confirmSubmit": "Confirm and register"
+  },
+  "handheldBlocked": {
+    "otaNotHead": "This OTA is not the head of the current EAS channel / runtime, so devices will not accept it. It cannot be activated or used as a fake rollback.",
+    "fingerprintMismatch": "The source release changed after activation and no longer matches the bound fingerprint, so devices will reject this binding.",
+    "notActivatable": "The candidate failed server-side safety checks"
   },
   "ota": {
     "live": "Live policy",
@@ -176,7 +243,135 @@
     "rollback": "Roll back",
     "revisions": "Revisions",
     "revisionsLatest": "Latest: version {version} · {time}",
-    "noRevisions": "No revisions"
+    "noRevisions": "No revisions",
+    "iosUpdateId": "iOS Update ID",
+    "androidUpdateId": "Android Update ID",
+    "additionalTargets": "Additional targets",
+    "additionalTargetsKept": "Additional targets (kept on save)",
+    "additionalTargetsNone": "None",
+    "legacy": "Legacy record",
+    "platformMismatch": "The selected OTA release belongs to a different platform (iPad and Android tablet releases cannot be mixed). Refresh and pick a release for this platform.",
+    "platformInvalid": "Invalid platform (only iPad / Android tablet are supported). Refresh and try again."
+  },
+  "assignments": {
+    "title": "Store / device overrides",
+    "description": "Overrides take precedence over the global baseline. Priority: device > store > baseline (the first matching layer wins). An expired override falls back to the next layer automatically.",
+    "add": "Add override",
+    "loadFailed": "Couldn't load store / device overrides",
+    "empty": "No overrides yet. Every device follows the global baseline.",
+    "noReleases": "No OTA releases are registered, so overrides cannot be added or edited.",
+    "targetType": {
+      "store": "Store",
+      "device": "Device"
+    },
+    "unknownStore": "Unknown store",
+    "noExpiry": "No expiry",
+    "expired": "Expired",
+    "forceYes": "Forced",
+    "forceNo": "Optional",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "releaseMissing": "Release no longer exists ({id})",
+    "rows": {
+      "release": "Override release",
+      "mode": "Update mode",
+      "expiresAt": "Expires",
+      "message": "Release message",
+      "note": "Note",
+      "updated": "Last changed"
+    },
+    "edit": "Edit",
+    "enable": "Enable",
+    "disable": "Disable",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "deleteConfirmTitle": "Delete this override?",
+    "deleteConfirmDescription": "After deletion, \"{target}\" falls back to the next layer (store or global baseline).",
+    "enableConfirmTitle": "Enable this override?",
+    "enableConfirmDescription": "Once enabled, \"{target}\" follows this override ahead of the next layer.",
+    "disableConfirmTitle": "Disable this override?",
+    "disableConfirmDescription": "Once disabled, \"{target}\" falls back to the next layer (store or global baseline).",
+    "expiredEnableHint": "This override has expired. Change the expiry time before enabling it.",
+    "form": {
+      "createTitle": "Add override",
+      "editTitle": "Edit override",
+      "targetType": "Override type",
+      "targetTypeStore": "By store",
+      "targetTypeDevice": "By device",
+      "target": "Target",
+      "targetImmutable": "The target cannot be changed after creation. To change it, delete this override and add a new one.",
+      "store": "Target store",
+      "deviceStore": "Store (pick first)",
+      "deviceStoreHelp": "Pick a store first, then pick a device under it. Leave empty to list all devices on this platform ({platform}).",
+      "allStores": "All stores",
+      "device": "Target device",
+      "release": "OTA release",
+      "releaseRuntimeHint": "Only registered releases whose runtime matches the global baseline ({runtime}) are listed.",
+      "releaseRuntimeUnknown": "The global baseline has no release, so releases cannot be filtered by runtime. All registered releases are listed; make sure the runtime matches the target devices.",
+      "forceUpdate": "Force update",
+      "forceUpdateHint": "When on, clients must install this update before continuing",
+      "releaseMessage": "Release message",
+      "releaseMessagePlaceholder": "Tell the client what this update contains",
+      "note": "Note",
+      "notePlaceholder": "e.g. pilot store, problem device verification",
+      "expiresAt": "Expires at",
+      "expiresAtHelp": "Picked in this device's time zone; choose \"No expiry\" to leave it open-ended. After expiry the override stops applying and falls back to the next layer.",
+      "expiresPickDate": "Pick a date above, then adjust the time.",
+      "expiresSteps": {
+        "hourMinus": "−1 hr",
+        "minuteMinus": "−5 min",
+        "minutePlus": "+5 min",
+        "hourPlus": "+1 hr"
+      },
+      "expiresPresets": {
+        "none": "No expiry",
+        "day": "In 1 day",
+        "week": "In 7 days",
+        "month": "In 30 days"
+      },
+      "enabled": "Enable override",
+      "enabledHint": "When off, the override does not apply and the target falls back to the next layer",
+      "save": "Save override"
+    },
+    "validation": {
+      "storeRequired": "Select a target store",
+      "deviceRequired": "Select a target device",
+      "releaseRequired": "Select an OTA release",
+      "expiresAtFormat": "Invalid expiry time. Use YYYY-MM-DD HH:mm",
+      "expiresAtInvalid": "An enabled override must expire in the future",
+      "messageTooLong": "The release message cannot exceed 1000 characters",
+      "noteTooLong": "The note cannot exceed 200 characters"
+    },
+    "message": {
+      "createSuccess": "Override added",
+      "updateSuccess": "Override saved",
+      "deleteSuccess": "Override deleted",
+      "toggleEnabledSuccess": "Override enabled",
+      "toggleDisabledSuccess": "Override disabled",
+      "saveFailed": "Couldn't save the override",
+      "deleteFailed": "Couldn't delete the override",
+      "versionConflict": "This override was changed by someone else and the list has been refreshed. Your change was not replayed; review and try again.",
+      "versionConflictReloadFailed": "This override was changed by someone else, but refreshing the list failed. Pull to refresh and review.",
+      "targetExists": "This target already has an enabled override. Edit the existing one, or disable / delete it first.",
+      "notFound": "This override no longer exists or was deleted. The list has been refreshed.",
+      "expiresInvalid": "The expiry time must be in the future",
+      "releaseInvalid": "The selected OTA release does not exist. Refresh and pick again.",
+      "releaseRequired": "Select an OTA release",
+      "messageTooLong": "The release message cannot exceed 1000 characters",
+      "noteTooLong": "The note cannot exceed 200 characters",
+      "targetInvalid": "Invalid target store / device (the store must be active and the device must be enabled and on the same platform as the selected release)",
+      "platformMismatch": "The selected OTA release belongs to a different platform (iPad and Android tablet releases cannot be mixed). Refresh and pick a release for this platform.",
+      "platformInvalid": "Invalid platform (only iPad / Android tablet are supported). Refresh and try again."
+    }
+  },
+  "devicePicker": {
+    "search": "Search by device number / remarks",
+    "empty": "No matching devices",
+    "loadFailed": "Couldn't load devices",
+    "loadMore": "Load more ({loaded} / {total})",
+    "online": "Online",
+    "offline": "Offline",
+    "version": "Version {version}"
   },
   "summary": {
     "enabled": "Enabled",

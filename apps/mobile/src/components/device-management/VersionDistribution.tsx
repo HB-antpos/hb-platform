@@ -1,9 +1,10 @@
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "react-native-paper";
-import { CARD_STYLE, StatusTag, TONE_COLORS, type Translate } from "@/components/device-management/primitives";
+import { CARD_STYLE, getDeviceSystemLabel, StatusTag, TONE_COLORS, type Translate } from "@/components/device-management/primitives";
 import type { DeviceVersionSummary } from "@/modules/device-management/types";
 import {
   buildRegisteredVersionSegments,
+  getAppVersionShare,
   type AppVersionGroup,
   type SegmentTone,
 } from "@/modules/device-management/version-state";
@@ -95,20 +96,27 @@ export function AppVersionDistributionCard({
   groups,
   selectedKey,
   onSelect,
+  total = 0,
+  unreportedCount = 0,
   t,
 }: {
   groups: AppVersionGroup[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
+  /** 当前范围内的 App 设备总数，用来算选中版本的占比。 */
+  total?: number;
+  /** 没有上报版本号的设备台数，单独显示一行。 */
+  unreportedCount?: number;
   t: Translate;
 }) {
-  if (groups.length === 0) return null;
+  if (groups.length === 0 && unreportedCount === 0) return null;
+  const selected = groups.flatMap((group) => group.options).find((option) => option.key === selectedKey) ?? null;
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{t("deviceManagement:distribution.appTitle")}</Text>
       {groups.map((group) => (
         <View key={group.deviceSystem || "unknown"} style={styles.systemRow}>
-          <Text style={styles.systemName}>{group.deviceSystem || t("deviceManagement:distribution.unknownSystem")}</Text>
+          <Text style={styles.systemName}>{getDeviceSystemLabel(group.deviceSystem, t) ?? t("deviceManagement:distribution.unknownSystem")}</Text>
           <View style={styles.pills}>
             {group.options.slice(0, 4).map((option) => {
               const selected = selectedKey === option.key;
@@ -128,6 +136,7 @@ export function AppVersionDistributionCard({
                 >
                   <Text style={[styles.pillText, colors && { color: colors.fg }, selected && styles.pillTextSelected]}>
                     {option.appVersion}
+                    {option.appBuildVersion ? <Text style={styles.pillBuild}>{` (${option.appBuildVersion})`}</Text> : null}
                   </Text>
                   <Text style={[styles.pillCount, selected && styles.pillTextSelected]}>{option.total}</Text>
                 </Pressable>
@@ -136,6 +145,21 @@ export function AppVersionDistributionCard({
           </View>
         </View>
       ))}
+      {selected ? (
+        // 选中版本的明细：对应 Web 版本分布表里的 在线 / OTA / 内置 / 占比 几列。
+        <Text style={styles.more}>
+          {t("deviceManagement:distribution.selectedDetail", {
+            online: selected.online,
+            ota: selected.ota,
+            embedded: selected.embedded,
+            share: getAppVersionShare(selected.total, total),
+          })}
+        </Text>
+      ) : null}
+      {unreportedCount > 0 ? (
+        <Text style={styles.more}>{t("deviceManagement:distribution.unreported", { count: unreportedCount })}</Text>
+      ) : null}
+      <Text style={styles.note}>{t("deviceManagement:appUsage.onlineNote")}</Text>
     </View>
   );
 }
@@ -160,6 +184,8 @@ const styles = StyleSheet.create({
   pill: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 32, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1, borderColor: HB_COLORS.outline, backgroundColor: HB_COLORS.white },
   pillSelected: { backgroundColor: "#EAF2FF", borderColor: HB_COLORS.action },
   pillText: { fontSize: 12, lineHeight: 18, color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
+  pillBuild: { fontSize: 11, color: HB_COLORS.textSecondary },
   pillTextSelected: { color: HB_COLORS.action, fontWeight: "700" },
+  note: { fontSize: 11, lineHeight: 16, color: HB_COLORS.textSecondary },
   pillCount: { fontSize: 12, lineHeight: 18, fontWeight: "700", color: HB_COLORS.action, fontVariant: ["tabular-nums"] },
 });

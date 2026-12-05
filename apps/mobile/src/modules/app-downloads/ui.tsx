@@ -382,6 +382,7 @@ export function RadioCard({
   title,
   meta,
   detail,
+  detailLines = 1,
   badge,
 }: {
   selected: boolean;
@@ -390,6 +391,8 @@ export function RadioCard({
   title: string;
   meta?: string;
   detail?: string;
+  /** detail 最多显示几行；默认 1 行，需要完整读到的说明（如不可激活原因）放宽。 */
+  detailLines?: number;
   badge?: ReactNode;
 }) {
   return (
@@ -416,7 +419,7 @@ export function RadioCard({
         </Text>
         {meta ? <Text style={styles.caption}>{meta}</Text> : null}
         {detail ? (
-          <Text numberOfLines={1} style={styles.radioDetail}>
+          <Text numberOfLines={detailLines} style={styles.radioDetail}>
             {detail}
           </Text>
         ) : null}

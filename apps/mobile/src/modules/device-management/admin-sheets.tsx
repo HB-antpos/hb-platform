@@ -36,6 +36,13 @@ import {
   type ManageableStore,
   type MobileActivationSystem,
 } from "@/modules/device-management/admin-types";
+import {
+  EDITABLE_DEVICE_SYSTEM_OPTIONS,
+  EDITABLE_DEVICE_TYPE_OPTIONS,
+  isAndroidTabletSystem,
+  isEnabledLegacyIosPos,
+  withCurrentOption,
+} from "@/modules/device-management/runtime-presentation";
 import { getDeviceStatusKey } from "@/modules/device-management/status";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { HB_COLORS } from "@/shared/theme/tokens";
@@ -63,6 +70,17 @@ function KeyValue({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** 设备系统展示名：安卓平板用本地化名称，其余系统名是专有名词，原样显示。 */
+function getSystemLabel(deviceSystem: string, t: Translate) {
+  return isAndroidTabletSystem(deviceSystem) ? t("deviceManagement:systemLabels.androidTablet") : deviceSystem;
+}
+
+function getEmergencyStatusLabel(status: EmergencyLoginGrant["status"], t: Translate) {
+  if (status === "Active") return t("deviceManagement:emergency.statuses.Active");
+  if (status === "Revoked") return t("deviceManagement:emergency.statuses.Revoked");
+  return t("deviceManagement:emergency.statuses.Expired");
+}
+
 function SheetFooter({ children }: { children: React.ReactNode }) {
   return <View style={styles.sheetFooter}>{children}</View>;
 }
@@ -79,6 +97,7 @@ function reasonIsValid(reason: string) {
 export function DeviceEditSheet({
   visible,
   registrationId,
+  lastHeartbeatAt,
   language,
   t,
   onDismiss,
@@ -87,6 +106,8 @@ export function DeviceEditSheet({
 }: {
   visible: boolean;
   registrationId: number | null;
+  /** 列表行上的最后心跳：详情接口不带运行态，只能用列表里的。 */
+  lastHeartbeatAt?: string | null;
   language: string;
   t: Translate;
   onDismiss: () => void;
@@ -138,8 +159,12 @@ export function DeviceEditSheet({
     return () => { active = false; };
   }, [dismiss, language, onMessage, registrationId, t, visible]);
 
-  const legacyIosPos = detail?.status === 1 && detail.deviceSystem === "iOS" && detail.deviceType === "POS";
+  // 不分大小写：历史数据里有 ios / pos 这样的小写值，严格相等会让这类设备永远改不了系统。
+  const legacyIosPos = detail ? isEnabledLegacyIosPos(detail.status, detail.deviceSystem, detail.deviceType) : false;
   const systemEditable = detail?.status === -1 || legacyIosPos;
+  // 设备当前的历史取值（StorePDA 等）并入候选，否则打开抽屉时没有任何一项是选中的。
+  const typeOptions = withCurrentOption(EDITABLE_DEVICE_TYPE_OPTIONS, detail?.deviceType);
+  const systemOptions = legacyIosPos ? ["iOS", "iPadOS"] : withCurrentOption(EDITABLE_DEVICE_SYSTEM_OPTIONS, detail?.deviceSystem);
   const transactionSupported = supportsTransactionControl(deviceType, deviceSystem);
 
   const save = useCallback(async () => {
@@ -177,15 +202,15 @@ export function DeviceEditSheet({
           <KeyValue label={t("deviceManagement:fields.store")} value={detail.storeName || detail.storeCode || "–"} />
           <KeyValue label={t("deviceManagement:fields.status")} value={t(`deviceManagement:statuses.${getDeviceStatusKey(detail.status)}`)} />
           <KeyValue label={t("deviceManagement:fields.audit")} value={`${detail.createdBy || "–"} / ${detail.lastModifiedBy || "–"}`} />
-          <KeyValue label={t("deviceManagement:fields.lastHeartbeat")} value={formatDateTime(detail.lastHeartbeatAt, language)} />
+          <KeyValue label={t("deviceManagement:fields.lastHeartbeat")} value={formatDateTime(lastHeartbeatAt ?? detail.lastHeartbeatAt, language)} />
         </View>
         <Text variant="labelLarge">{t("deviceManagement:edit.deviceType")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentedScroll}>
-          <SegmentedButtons value={deviceType} onValueChange={setDeviceType} buttons={["Mobile", "PDA", "POS", "Admin"].map((value) => ({ value, label: value, disabled: legacyIosPos }))} />
+          <SegmentedButtons value={deviceType} onValueChange={setDeviceType} buttons={typeOptions.map((value) => ({ value, label: value, disabled: legacyIosPos }))} />
         </ScrollView>
         <Text variant="labelLarge">{t("deviceManagement:edit.deviceSystem")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentedScroll}>
-          <SegmentedButtons value={deviceSystem} onValueChange={setDeviceSystem} buttons={(legacyIosPos ? ["iOS", "iPadOS"] : ["Android", "iOS", "iPadOS", "Windows", "Mac"]).map((value) => ({ value, label: value, disabled: !systemEditable }))} />
+          <SegmentedButtons value={deviceSystem} onValueChange={setDeviceSystem} buttons={systemOptions.map((value) => ({ value, label: getSystemLabel(value, t), disabled: !systemEditable }))} />
         </ScrollView>
         <View style={BUSINESS_UI.row}>
           <View style={styles.grow}><Text variant="labelLarge">{t("deviceManagement:edit.allowTransactions")}</Text><Text variant="bodySmall" style={BUSINESS_UI.fieldLabel}>{transactionSupported ? t("deviceManagement:edit.transactionApplicable") : t("deviceManagement:edit.transactionUnavailable")}</Text></View>
@@ -431,7 +456,7 @@ export function ActivationCodePanel({
         ? await createMobileActivationCode({ storeCode, deviceSystem: system as MobileActivationSystem, targetUserGuid, validForMinutes: minutes, reason })
         : await createPosActivationCode({ storeCode, deviceSystem: system, validForMinutes: minutes, reason });
       if (!loadGate.current.isCurrent(requestGeneration)) { activationCreateGate.markUnknown(createContextKey); return; }
-      setCreated({ secret: result.activationCode, grantLabel: `${kind} · ${result.grant.storeCode}`, expiresAt: result.grant.expiresAtUtc });
+      setCreated({ secret: result.activationCode, grantLabel: [kind, getSystemLabel(result.grant.deviceSystem, t), result.grant.storeCode, kind === "Mobile" ? result.grant.targetFullName || result.grant.targetUsername : null].filter(Boolean).join(" · "), expiresAt: result.grant.expiresAtUtc });
       activationCreateGate.clearForNewContext(createContextKey);
       closeCreate();
       void load();
@@ -473,7 +498,8 @@ export function ActivationCodePanel({
     } catch (error) { if (!loadGate.current.isCurrent(requestGeneration)) return; const message = getSafeErrorMessage(error, t, language, "deviceManagement:messages.activationRevokeFailed"); setSheetMessage(message); onMessage(message); }
     finally { if (mutationGate.current.isCurrent(mutationGeneration)) { createInFlight.current = false; setSaving(false); } }
   };
-  const eligibleSystems = kind === "Mobile" ? ["Android", "iOS"] : ["Windows", "iPadOS", "Android", "iOS"];
+  // POS 激活码的系统与后端白名单一致；安卓平板（AndroidTablet）与 iPadOS 同属大屏收银。
+  const eligibleSystems: DeviceActivationSystem[] = kind === "Mobile" ? ["Android", "iOS"] : ["Windows", "iPadOS", "AndroidTablet", "Android", "iOS"];
   const now = new Date();
   return <View style={styles.activationPanel}>
     <View style={styles.kindRow}>
@@ -493,7 +519,7 @@ export function ActivationCodePanel({
     <Button mode="outlined" icon="store-outline" style={styles.storeButton} contentStyle={styles.storeButtonContent} onPress={() => { setStoreSearch(""); setStoreFilterVisible(true); }}>{listQuery.storeCode ? `${listQuery.storeCode} · ${stores.find((store) => store.storeCode === listQuery.storeCode)?.storeName ?? ""}` : t("deviceManagement:activation.allStores")}</Button>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
       <Chip selected={!listQuery.deviceSystem} onPress={() => setListQuery((current) => ({ ...current, page: 1, deviceSystem: undefined }))}>{t("deviceManagement:activation.allSystems")}</Chip>
-      {eligibleSystems.map((value) => <Chip key={value} selected={listQuery.deviceSystem === value} onPress={() => setListQuery((current) => ({ ...current, page: 1, deviceSystem: value as DeviceActivationSystem }))}>{value}</Chip>)}
+      {eligibleSystems.map((value) => <Chip key={value} selected={listQuery.deviceSystem === value} onPress={() => setListQuery((current) => ({ ...current, page: 1, deviceSystem: value }))}>{getSystemLabel(value, t)}</Chip>)}
     </ScrollView>
     {storesError ? <View><HelperText type="error" visible>{storesError}</HelperText><Button onPress={() => void loadStores()}>{t("deviceManagement:activation.retryStores")}</Button></View> : null}
     <Button mode="contained" icon="plus" contentStyle={styles.createButtonContent} loading={storesLoading} disabled={storesLoading || !stores.length} onPress={openCreate}>{t("deviceManagement:activation.create")}</Button>
@@ -502,7 +528,7 @@ export function ActivationCodePanel({
       const remaining = lifetime ? splitRemainingMinutes(lifetime.remainingMinutes) : null;
       const expanded = expandedGrantIds.includes(grant.grantId);
       return <View key={grant.grantId} style={styles.grantCard}>
-        <View style={BUSINESS_UI.headerRow}><View style={styles.grow}><Text variant="titleSmall">{grant.deviceSystem} · {grant.storeCode} {grant.storeName || ""}</Text><Text variant="bodySmall" style={BUSINESS_UI.fieldLabel}>{[t(kind === "Mobile" ? "deviceManagement:activation.mobile" : "deviceManagement:activation.pos"), grant.consumptionKind ? t(`deviceManagement:activation.consumptionKinds.${grant.consumptionKind}`) : null].filter(Boolean).join(" · ")}</Text></View><GrantStatusChip status={grant.status} t={t} /></View>
+        <View style={BUSINESS_UI.headerRow}><View style={styles.grow}><Text variant="titleSmall">{getSystemLabel(grant.deviceSystem, t)} · {grant.storeCode} {grant.storeName || ""}</Text><Text variant="bodySmall" style={BUSINESS_UI.fieldLabel}>{[t(kind === "Mobile" ? "deviceManagement:activation.mobile" : "deviceManagement:activation.pos"), grant.consumptionKind ? t(`deviceManagement:activation.consumptionKinds.${grant.consumptionKind}`) : null].filter(Boolean).join(" · ")}</Text></View><GrantStatusChip status={grant.status} t={t} /></View>
         {lifetime && remaining ? <View style={styles.lifetime}>
           <View style={styles.lifetimeRow}>
             <Text style={styles.lifetimeText}>{t("deviceManagement:activation.validUntil", { value: formatDateTime(grant.expiresAtUtc, language) })}</Text>
@@ -548,13 +574,13 @@ export function ActivationCodePanel({
       {sheetMessage ? <HelperText type="error" visible>{sheetMessage}</HelperText> : null}
       {createOutcomeUnknown ? <HelperText type="error" visible>{t("deviceManagement:activation.unknownOutcomeHint")}</HelperText> : null}
       <Text variant="labelLarge">{t("deviceManagement:activation.store")}</Text><View style={styles.chips}>{sortedStores.map((store) => <Chip key={store.storeCode} selected={store.storeCode === storeCode} onPress={() => { setStoreCode(store.storeCode); setAccounts([]); setTargetUserGuid(""); }}>{store.storeCode} · {store.storeName}</Chip>)}</View>
-      <Text variant="labelLarge">{t("deviceManagement:activation.system")}</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentedScroll}><SegmentedButtons value={system} onValueChange={(value) => setSystem(value as DeviceActivationSystem)} buttons={eligibleSystems.map((value) => ({ value, label: value }))} /></ScrollView>
+      <Text variant="labelLarge">{t("deviceManagement:activation.system")}</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentedScroll}><SegmentedButtons value={system} onValueChange={(value) => setSystem(value as DeviceActivationSystem)} buttons={eligibleSystems.map((value) => ({ value, label: getSystemLabel(value, t) }))} /></ScrollView>
       {kind === "Mobile" ? <><Text variant="labelLarge">{t("deviceManagement:activation.account")}</Text><View style={styles.chips}>{accounts.map((account) => <Chip key={account.userGuid} selected={account.userGuid === targetUserGuid} onPress={() => setTargetUserGuid(account.userGuid)}>{account.fullName || account.username}</Chip>)}</View><HelperText type="info">{t("deviceManagement:activation.accountHint")}</HelperText></> : null}
       <Text variant="labelLarge">{t("deviceManagement:activation.validity")}</Text><SegmentedButtons value={String(minutes)} onValueChange={(value) => setMinutes(Number(value) as 30 | 120 | 1440)} buttons={[{ value: "30", label: t("deviceManagement:activation.minutes30") }, { value: "120", label: t("deviceManagement:activation.minutes120") }, { value: "1440", label: t("deviceManagement:activation.minutes1440") }]} />
       <TextInput label={t("deviceManagement:activation.reason")} value={reason} onChangeText={setReason} multiline maxLength={200} /><HelperText type={reasonIsValid(reason) ? "info" : "error"}>{t("deviceManagement:activation.reasonHint")}</HelperText>
     </BusinessSheet>
     <BusinessSheet visible={Boolean(revokeGrant)} title={t("deviceManagement:activation.revokeTitle")} onDismiss={() => setRevokeGrant(null)} dismissable={!saving} footer={<SheetFooter><Button mode="contained" buttonColor={HB_COLORS.danger} loading={saving} disabled={saving || !reasonIsValid(revokeReason)} onPress={() => void submitRevoke()}>{t("deviceManagement:actions.revoke")}</Button></SheetFooter>}>
-      {sheetMessage ? <HelperText type="error" visible>{sheetMessage}</HelperText> : null}<Text>{revokeGrant ? `${revokeGrant.deviceSystem} · ${revokeGrant.storeCode}` : ""}</Text><TextInput label={t("deviceManagement:activation.revokeReason")} value={revokeReason} onChangeText={setRevokeReason} multiline maxLength={200} /><HelperText type={reasonIsValid(revokeReason) ? "info" : "error"}>{t("deviceManagement:activation.reasonHint")}</HelperText>
+      {sheetMessage ? <HelperText type="error" visible>{sheetMessage}</HelperText> : null}<Text>{revokeGrant ? `${getSystemLabel(revokeGrant.deviceSystem, t)} · ${revokeGrant.storeCode}` : ""}</Text><TextInput label={t("deviceManagement:activation.revokeReason")} value={revokeReason} onChangeText={setRevokeReason} multiline maxLength={200} /><HelperText type={reasonIsValid(revokeReason) ? "info" : "error"}>{t("deviceManagement:activation.reasonHint")}</HelperText>
     </BusinessSheet>
     <OneTimeResultSheet result={created} title={t("deviceManagement:activation.createdTitle")} language={language} t={t} onMessage={onMessage} onDismiss={() => setCreated(null)} />
   </View>;
@@ -665,7 +691,18 @@ export function EmergencyLoginSheet({ visible, storeCode, userGuid, language, t,
     ]);
   };
   return <BusinessSheet visible={visible} title={t("deviceManagement:emergency.title")} subtitle={storeCode ? t("deviceManagement:emergency.store", { store: storeCode }) : t("deviceManagement:emergency.selectStore")} onDismiss={close} dismissable={!saving} footer={<SheetFooter>{createOutcomeUnknown ? <Button mode="outlined" disabled={loading || saving} onPress={() => void recoverCreate()}>{t("deviceManagement:activation.recoveryAction")}</Button> : null}{grant?.status === "Active" ? <Button mode="outlined" textColor={HB_COLORS.danger} loading={saving} onPress={revoke}>{t("deviceManagement:actions.revoke")}</Button> : <Button mode="contained" loading={saving} disabled={saving || createOutcomeUnknown || !storeCode || !reasonIsValid(reason)} onPress={() => void create()}>{t("deviceManagement:actions.create")}</Button>}</SheetFooter>}>
-    {feedback ? <HelperText type="error" visible>{feedback}</HelperText> : null}{createOutcomeUnknown ? <HelperText type="error" visible>{t("deviceManagement:activation.unknownOutcomeHint")}</HelperText> : null}{loading ? <Text>{t("deviceManagement:messages.loading")}</Text> : grant?.status === "Active" ? <><KeyValue label={t("deviceManagement:fields.status")} value={grant.status} /><KeyValue label={t("deviceManagement:fields.expiresAt")} value={formatDateTime(grant.expiresAtUtc, language)} /><KeyValue label={t("deviceManagement:fields.reason")} value={grant.reason} /><KeyValue label={t("deviceManagement:fields.grant")} value={grant.grantId} /><HelperText type="info">{t("deviceManagement:emergency.existingHint")}</HelperText></> : <><HelperText type="info">{t("deviceManagement:emergency.createHint")}</HelperText><TextInput label={t("deviceManagement:emergency.reason")} value={reason} onChangeText={setReason} multiline maxLength={200} /><HelperText type={reasonIsValid(reason) ? "info" : "error"}>{t("deviceManagement:activation.reasonHint")}</HelperText></>}
+    {feedback ? <HelperText type="error" visible>{feedback}</HelperText> : null}{createOutcomeUnknown ? <HelperText type="error" visible>{t("deviceManagement:activation.unknownOutcomeHint")}</HelperText> : null}
+    <View style={styles.warningBox}>
+      <Text style={styles.warningTitle}>{t("deviceManagement:emergency.warningTitle")}</Text>
+      <Text style={styles.warningText}>{t("deviceManagement:emergency.warningDescription")}</Text>
+    </View>
+    {loading ? <Text>{t("deviceManagement:messages.loading")}</Text> : grant?.status === "Active" ? <><KeyValue label={t("deviceManagement:fields.status")} value={getEmergencyStatusLabel(grant.status, t)} /><KeyValue label={t("deviceManagement:fields.expiresAt")} value={formatDateTime(grant.expiresAtUtc, language)} /><KeyValue label={t("deviceManagement:fields.reason")} value={grant.reason} /><KeyValue label={t("deviceManagement:fields.grant")} value={grant.grantId} /><HelperText type="info">{t("deviceManagement:emergency.existingHint")}</HelperText></> : <>
+      {grant ? <>
+        {/* 已过期 / 已撤销的上一次授权也回显出来：与 Web 一致，方便确认「今天已经发过、现在失效了」。 */}
+        <KeyValue label={t("deviceManagement:emergency.lastGrant")} value={`${getEmergencyStatusLabel(grant.status, t)} · ${formatDateTime(grant.status === "Revoked" ? grant.revokedAtUtc ?? grant.expiresAtUtc : grant.expiresAtUtc, language)}`} />
+        {grant.status === "Revoked" && (grant.revokedBy || grant.revokeReason) ? <KeyValue label={t("deviceManagement:emergency.revokedBy")} value={[grant.revokedBy, grant.revokeReason].filter(Boolean).join(" · ")} /> : null}
+      </> : null}
+      <HelperText type="info">{t("deviceManagement:emergency.createHint")}</HelperText><TextInput label={t("deviceManagement:emergency.reason")} value={reason} onChangeText={setReason} multiline maxLength={200} /><HelperText type={reasonIsValid(reason) ? "info" : "error"}>{t("deviceManagement:activation.reasonHint")}</HelperText></>}
     <OneTimeResultSheet result={oneTimeResult} title={t("deviceManagement:emergency.createdTitle")} language={language} t={t} onMessage={onMessage} onDismiss={() => { setToken(null); setOneTimeResult(null); }} />
   </BusinessSheet>;
 }
@@ -707,5 +744,8 @@ const styles = StyleSheet.create({
   neutralChip: { backgroundColor: "#E2E8F0" },
   dangerChip: { backgroundColor: "#FEE2E2" },
   qrWrap: { alignItems: "center", paddingVertical: 12, backgroundColor: "#FFFFFF" },
+  warningBox: { gap: 4, padding: 12, borderRadius: 10, backgroundColor: "#FEF0C7", borderWidth: 1, borderColor: "#FEDF89" },
+  warningTitle: { fontSize: 13, lineHeight: 18, fontWeight: "700", color: HB_COLORS.warning },
+  warningText: { fontSize: 12, lineHeight: 18, color: HB_COLORS.textPrimary },
   secret: { textAlign: "center", fontVariant: ["tabular-nums"], fontWeight: "700", color: HB_COLORS.textPrimary },
 });

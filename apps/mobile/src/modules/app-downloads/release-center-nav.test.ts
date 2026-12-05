@@ -11,6 +11,7 @@ import {
 assert.equal(parseReleaseCenterView(undefined), "overview");
 assert.equal(parseReleaseCenterView("wpf"), "wpf");
 assert.equal(parseReleaseCenterView(["handheld"]), "handheld");
+assert.equal(parseReleaseCenterView("android-pad"), "android-pad", "安卓 Pad POS 深链与 Web 同值");
 assert.equal(parseReleaseCenterView("tools"), "overview");
 assert.equal(parseWpfChannel("preview"), "preview");
 assert.equal(parseWpfChannel("anything"), "production");

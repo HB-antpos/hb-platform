@@ -1,7 +1,10 @@
 {
   "title": "设备管理",
   "subtitle": "共 {{count}} 台设备",
-  "searchPlaceholder": "搜索设备编号、硬件 ID 或系统",
+  "searchPlaceholder": "搜索设备编号、硬件 ID、分店代码或备注",
+  "systemLabels": {
+    "androidTablet": "安卓平板"
+  },
   "actions": {
     "activate": "启用",
     "cancel": "取消",
@@ -20,13 +23,208 @@
   "views": {
     "registered": "设备注册",
     "appUsage": "App 使用情况",
-    "activation": "激活码"
+    "activation": "激活码",
+    "posApiEntry": "收银入口",
+    "posApiUsage": "线路用量"
+  },
+  "apiEntry": {
+    "subtitle": "各分店收银机访问 POS API 的首选线路",
+    "intro": "收银端（WPF / 手持 / iPad）访问 POS API 有三条线路：<b>EdgeOne</b>、<b>AWS 悉尼</b>、<b>直连新加坡</b>，三条都通向同一个后台。这里为每家分店选<b>首选</b>线路，另外两条自动当备用：首选连不上时立刻换下一条，恢复后自动切回。修改后约 1 分钟内生效（夜间更慢），不需要重启收银机，也不影响正在进行的收款。",
+    "modesShort": {
+      "edge": "EdgeOne",
+      "aws": "AWS",
+      "direct": "直连"
+    },
+    "modeDescriptions": {
+      "edge": "腾讯多节点加速；按请求量计费。",
+      "aws": "自建悉尼边缘，连接常热、首个请求快；独立于腾讯的网络；单台服务器。",
+      "direct": "直连新加坡源站，无中间层；个别运营商线路不稳。"
+    },
+    "summary": {
+      "preferred": "分店首选",
+      "actualOn": "实际走 {{route}}",
+      "deviceUnit": "台",
+      "fallbackHint_one": "其中 {{count}} 台为回退",
+      "fallbackHint_other": "其中 {{count}} 台为回退",
+      "unsupported": "版本过低，设置不生效",
+      "unsupportedHint": "仍按旧默认走 EdgeOne"
+    },
+    "toolbar": {
+      "searchPlaceholder": "搜索分店名称 / 编号",
+      "preferredPlaceholder": "全部首选",
+      "onlyFallback": "只看有回退的分店"
+    },
+    "columns": {
+      "preferred": "首选线路",
+      "actual": "设备实际线路（最近 10 分钟）",
+      "attention": "需要关注",
+      "updated": "最近修改"
+    },
+    "defaultTag": "默认",
+    "fallbackOrderPrefix": "备用",
+    "storeSub_one": "{{count}} 台 · 在线 {{online}}",
+    "storeSub_other": "{{count}} 台 · 在线 {{online}}",
+    "legend": {
+      "preferred": "{{route}} {{count}}",
+      "fallback": "回退到 {{route}} {{count}}",
+      "unsupported": "不支持（仍走 EdgeOne）{{count}}",
+      "unknown": "未上报 {{count}}"
+    },
+    "listSeparator": "，",
+    "attention": {
+      "fallback": "{{count}} 台回退中",
+      "unsupported": "{{count}} 台版本过低",
+      "offline": "{{count}} 台离线",
+      "pending": "刚修改，等待生效"
+    },
+    "updatedToday": "今天 {{time}}",
+    "batch": {
+      "setEdge": "设为 EdgeOne 首选",
+      "setAws": "设为 AWS 悉尼首选",
+      "setDirect": "设为直连首选"
+    },
+    "radioGroupAria": "{{store}} 的首选线路",
+    "selectRowAria": "选择 {{store}}",
+    "distributionAria": "{{store}} 设备实际线路：{{summary}}",
+    "listCount_one": "{{count}} 家分店",
+    "listCount_other": "{{count}} 家分店",
+    "selection": {
+      "count": "已选 {{count}} 家",
+      "selectAll": "全选",
+      "clear": "清空"
+    },
+    "modal": {
+      "title_one": "修改 {{count}} 家分店的首选线路",
+      "title_other": "修改 {{count}} 家分店的首选线路",
+      "subtitle_one": "{{names}} · 共 {{count}} 台收银设备",
+      "subtitle_other": "{{names}} · 共 {{count}} 台收银设备",
+      "namesSeparator": "、",
+      "namesMore": "等 {{count}} 家",
+      "defaultSuffix": "（默认）",
+      "choiceAria": "选择首选线路",
+      "effectTitle": "生效方式",
+      "effectSpeed": "约 1 分钟内各收银端自动切换，无需重启；进行中的收款不受影响",
+      "effectIdentity": "本地数据、激活状态不变（设备身份不随线路变化）",
+      "effectAllSupported_one": "{{count}} 台均已支持",
+      "effectAllSupported_other": "{{count}} 台均已支持",
+      "effectPartlyUnsupported_one": "{{supported}} 台支持；另有 {{count}} 台版本过低，设置不生效（仍按旧默认走 EdgeOne）",
+      "effectPartlyUnsupported_other": "{{supported}} 台支持；另有 {{count}} 台版本过低，设置不生效（仍按旧默认走 EdgeOne）",
+      "confirm": "确认修改"
+    },
+    "messages": {
+      "loadFailed": "加载收银入口设置失败",
+      "updateSuccess_one": "已更新 {{count}} 家分店的首选线路",
+      "updateSuccess_other": "已更新 {{count}} 家分店的首选线路",
+      "updateSkipped_one": "，{{count}} 家本来就是该线路",
+      "updateSkipped_other": "，{{count}} 家本来就是该线路",
+      "updateFailed": "修改首选线路失败",
+      "tooMany": "一次最多修改 {{max}} 家分店，请分批操作"
+    },
+    "footer_one": "共 {{count}} 家分店 · 实际线路由服务器按请求来源识别，收银端无需上报 · 备用顺序固定：AWS → EdgeOne → 直连（去掉首选那条）",
+    "footer_other": "共 {{count}} 家分店 · 实际线路由服务器按请求来源识别，收银端无需上报 · 备用顺序固定：AWS → EdgeOne → 直连（去掉首选那条）",
+    "readOnly": "当前账号只有查看权限，不能修改首选线路。",
+    "emptyFiltered": "没有符合条件的分店",
+    "empty": "暂无分店"
+  },
+  "apiUsage": {
+    "subtitle": "各线路的请求用量",
+    "intro": "统计收银端访问 POS API 的<b>请求数</b>，按线路（EdgeOne / AWS 悉尼 / 直连）区分，由服务器按请求来源识别，收银端无需上报。日期按悉尼时间，周从周一算起；数据约每分钟更新一次，统计从上线后开始累计，无法补录历史。",
+    "mainIntro": "统计主 API（Web 后台与员工 App 访问的 /api 接口）的<b>请求数</b>，按线路（EdgeOne / AWS 悉尼 / 直连）和客户端类别（Web 后台 / 员工 App / 其他）区分。线路由源站服务器按请求来源识别；客户端类别由请求的浏览器标识粗分，只记数，不保存标识原文、IP 和用户。日期按悉尼时间，周从周一算起；数据约每分钟更新一次，统计从上线后开始累计，无法补录历史。源站未配置线路标记前，请求会全部显示为“未识别”。",
+    "source": {
+      "aria": "统计来源",
+      "pos": "收银端 POS API",
+      "main": "主 API（Web 与员工 App）"
+    },
+    "granularity": {
+      "day": "按日",
+      "week": "按周",
+      "month": "按月"
+    },
+    "toolbar": {
+      "granularityAria": "统计粒度",
+      "startDate": "开始日期",
+      "endDate": "结束日期",
+      "storePlaceholder": "全部分店",
+      "clientKindPlaceholder": "全部客户端"
+    },
+    "presets": {
+      "last7": "近 7 天",
+      "last30": "近 30 天",
+      "last90": "近 90 天",
+      "thisMonth": "本月",
+      "lastMonth": "上月",
+      "last12Months": "近 12 个月"
+    },
+    "rangeProblem": {
+      "invalid": "日期格式不正确",
+      "reversed": "开始日期不能晚于结束日期",
+      "tooLarge": "查询范围最多 {{max}} 天，请缩短范围"
+    },
+    "entries": {
+      "unknown": "未识别"
+    },
+    "entryHints": {
+      "unknown": "未识别：没带线路标记的请求，例如绕过入口服务器直接访问源站"
+    },
+    "summary": {
+      "total": "请求总数",
+      "requestUnit": "次",
+      "errors": "4xx {{s4xx}} · 5xx {{s5xx}}"
+    },
+    "chart": {
+      "title": "请求趋势",
+      "aria": "各线路请求数堆叠柱图，共 {{count}} 个时间段：{{summary}}",
+      "tooltipTotal": "合计 {{count}}",
+      "tooltipPartial": "（不完整：只含所选范围内的日期）",
+      "empty": "所选范围内暂无用量数据",
+      "tapHint": "点柱子查看该时间段各线路的请求数与占比"
+    },
+    "sections": {
+      "buckets": "时间明细",
+      "stores": "分店明细",
+      "clients": "客户端明细"
+    },
+    "columns": {
+      "total": "合计",
+      "clientError": "4xx",
+      "serverError": "5xx",
+      "errorRate": "5xx 占比",
+      "kindShare": "占总请求"
+    },
+    "sort": {
+      "label": "排序",
+      "desc": "{{column}}，从高到低",
+      "asc": "{{column}}，从低到高"
+    },
+    "showMore": "显示更多（还有 {{count}} 条）",
+    "partialTag": "不完整",
+    "partialHint": "标了“不完整”的那一周 / 月只有部分日期在所选范围内，合计只含范围内的日期",
+    "unassignedStore": "未归属分店",
+    "unassignedHint": "未鉴权的请求（如健康检查、激活），无法确定分店",
+    "empty": "所选范围内暂无用量数据。",
+    "messages": {
+      "loadFailed": "加载线路用量失败"
+    },
+    "footer": "时区：{{timeZone}} · 范围 {{start}} ~ {{end}} · 4xx / 5xx 是请求数的子集 · 共 {{buckets}} 个时间段、{{stores}} 家分店（含未归属）",
+    "mainFooter": "时区：{{timeZone}} · 范围 {{start}} ~ {{end}} · 4xx / 5xx 是请求数的子集 · 共 {{buckets}} 个时间段",
+    "clientKinds": {
+      "web": "Web 后台",
+      "app": "员工 App",
+      "other": "其他"
+    },
+    "clientKindHints": {
+      "web": "浏览器访问后台网页",
+      "app": "员工 App（iOS / Android）",
+      "other": "脚本、监控探活等无法识别的客户端"
+    }
   },
   "appUsage": {
     "subtitle": "共 {{count}} 台 App 设备",
     "online": "在线",
     "offline": "离线",
     "noRecentUser": "暂无用户",
+    "searchPlaceholder": "搜索设备编号、硬件 ID、版本或用户",
+    "onlineNote": "在线口径：最近 15 分钟内有心跳。",
     "packageVersion": "包版本：{{value}}",
     "runtimeValue": "Runtime：{{value}}",
     "channelValue": "Channel：{{value}}",
@@ -43,7 +241,8 @@
       "offline": "离线",
       "online": "在线",
       "android": "Android",
-      "ios": "iOS"
+      "ios": "iOS",
+      "unknownSystem": "系统未知"
     }
   },
   "card": {
@@ -59,7 +258,41 @@
     "updateSource": "更新来源",
     "lastSeenAt": "最后在线",
     "actionsSubtitle": "选择要对这台设备执行的操作",
-    "currentStatus": "当前状态"
+    "currentStatus": "当前状态",
+    "notSignedIn": "未登录",
+    "notApplicable": "不适用",
+    "neverReported": "从未上报",
+    "remoteVersion": "远程版本",
+    "remoteOutdated": "{{version}}（最新 {{latest}}）",
+    "remoteNotInstalled": "未安装",
+    "cashierLoginAt": "收银员登录",
+    "uptime": "开机时长",
+    "clientMemory": "客户端内存",
+    "clientHandles": "客户端句柄数",
+    "authMode": "登录方式"
+  },
+  "uptime": {
+    "minutes": "{{n}} 分钟",
+    "hours": "{{n}} 小时",
+    "days": "{{n}} 天",
+    "listLong": "已开机 {{n}} 天",
+    "restartRecommended": "建议重启"
+  },
+  "route": {
+    "label": "线路",
+    "modes": {
+      "edge": "EdgeOne",
+      "aws": "AWS 悉尼",
+      "direct": "直连"
+    },
+    "fallback": "{{route}} · 回退中",
+    "preferred": "首选 {{route}}",
+    "unsupported": "版本过低，仍按旧默认走 EdgeOne"
+  },
+  "updateSources": {
+    "ota": "OTA",
+    "embedded": "内置包",
+    "unknown": "未记录"
   },
   "time": {
     "justNow": "刚刚",
@@ -75,7 +308,10 @@
     "barLabel": "各版本设备占比",
     "others": "另有 {{count}} 台在其他版本",
     "appTitle": "应用版本分布",
-    "unknownSystem": "未知系统"
+    "unknownSystem": "未知系统",
+    "selectedDetail": "在线 {{online}} · OTA {{ota}} · 内置 {{embedded}} · 占比 {{share}}%",
+    "unreported_one": "未上报版本 {{count}} 台",
+    "unreported_other": "未上报版本 {{count}} 台"
   },
   "versionState": {
     "latest": "已是策略版本",
@@ -120,7 +356,11 @@
   },
   "dialogs": {
     "confirmTitle": "确认{{action}}设备",
-    "confirmMessage": "确定要{{action}}“{{device}}”吗？"
+    "confirmMessage": "确定要{{action}}“{{device}}”吗？",
+    "disableTitle": "禁用设备 {{device}}？",
+    "disableMessage": "禁用后该设备无法再进入 App 或收银，之后可随时重新启用。",
+    "lockTitle": "锁定设备 {{device}}？",
+    "lockMessage": "锁定用于设备丢失或疑似被盗，锁定后该设备立即无法使用，需管理员重新启用。"
   },
   "fields": {
     "audit": "创建人 / 更新人",
@@ -176,6 +416,8 @@
       "all": "全部系统",
       "Android": "Android",
       "iOS": "iOS",
+      "iPadOS": "iPadOS",
+      "AndroidTablet": "安卓平板",
       "Windows": "Windows",
       "Mac": "Mac"
     },
@@ -217,7 +459,11 @@
     "lockFailed": "锁定设备失败",
     "lockSuccess": "设备已锁定",
     "invalidRegistrationId": "设备记录缺少有效注册 ID，不能执行写入操作。",
-    "noAccessDescription": "只有管理员可以查看和操作移动端设备。",
+    "noAccessDescription": "当前账号没有查看设备的权限，请联系管理员授权。",
+    "readOnlyHint": "当前账号只有查看权限，不能修改设备设置或状态。",
+    "pendingBanner_one": "{{count}} 台新设备等待确认启用",
+    "pendingBanner_other": "{{count}} 台新设备等待确认启用",
+    "pendingBannerAction": "只看待确认",
     "noAccessTitle": "无设备管理权限",
     "refreshFailed": "刷新设备列表失败",
     "updateFailed": "设备资料保存失败",
@@ -228,7 +474,7 @@
     "deviceType": "设备类型",
     "deviceSystem": "设备系统",
     "allowTransactions": "允许交易",
-    "transactionApplicable": "仅 Android、iOS、iPadOS 的 POS 支持交易控制。",
+    "transactionApplicable": "仅 iPad / 安卓平板 POS 和 iOS、Android 手持 POS 支持交易控制。",
     "transactionUnavailable": "此设备不适用交易控制。",
     "systemReadOnly": "当前状态下设备系统不可编辑。",
     "remark": "备注"
@@ -293,7 +539,12 @@
     "createdTitle": "紧急授权已创建",
     "revokeTitle": "撤销紧急授权",
     "revokeMessage": "撤销后 POS 将不能再使用此授权。",
-    "defaultRevokeReason": "移动端撤销紧急登录授权"
+    "defaultRevokeReason": "移动端撤销紧急登录授权",
+    "warningTitle": "高权限紧急授权",
+    "warningDescription": "该二维码授予本门店全部 POS 权限，当日到期前可在本店多台有效 WPF POS 重复使用。请仅通过可信渠道发送。",
+    "statuses": { "Active": "有效", "Expired": "已过期", "Revoked": "已撤销" },
+    "lastGrant": "上次授权",
+    "revokedBy": "撤销人 / 原因"
   },
   "statuses": {
     "active": "启用",

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ActivityIndicator, Linking, StyleSheet, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +14,12 @@ import { apiClient } from "@/shared/api/client";
 import { BUSINESS_UI } from "@/components/ui/business-ui";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { WpfReleaseView } from "@/modules/wpf-versions/screen";
+import { AndroidPadNativeChannel } from "./android-native";
+import {
+  buildAndroidNativePolicyPayload,
+  resolveAndroidNativeSaveError,
+  supportsAndroidTargeting,
+} from "./android-native-logic";
 import { appDownloadsApi } from "./api";
 import { useLocalCopy, type SaveResult } from "./copy";
 import {
@@ -19,6 +31,7 @@ import {
   type AppDownloadsChannel,
 } from "./logic";
 import { NativeChannel } from "./native-channel";
+import { resolvePosOtaPlatformError } from "./ota-assignments-logic";
 import { OtaChannel } from "./ota-channel";
 import { ReleaseOverviewView } from "./overview/overview-view";
 import {
@@ -34,11 +47,13 @@ import {
   type WpfChannel,
 } from "./release-center-nav";
 import {
+  OTA_ASSIGNMENTS_QUERY_ROOT,
   loadSectionData,
   sectionQueryKey,
   type SectionData,
 } from "./section-data";
 import type {
+  AndroidNativePolicyForm,
   AppDownloadEnvironment,
   AppDownloadPlatform,
   AppUpdateApp,
@@ -71,7 +86,12 @@ function resolveWebReleaseCenterUrl(terminal: ReleaseCenterTerminal) {
 function isAppTerminal(
   terminal: ReleaseCenterTerminal,
 ): terminal is AppDownloadsApp {
-  return terminal === "mobile" || terminal === "ipad" || terminal === "handheld";
+  return (
+    terminal === "mobile" ||
+    terminal === "ipad" ||
+    terminal === "android-pad" ||
+    terminal === "handheld"
+  );
 }
 
 function laneTone(status: ReleaseLaneStatus | null | undefined): Tone | null {
@@ -91,7 +111,7 @@ function laneTone(status: ReleaseLaneStatus | null | undefined): Tone | null {
 
 /**
  * 版本发布中心（原「App 下载」与「WPF 版本管理」合并）：
- * 投放总览 + 员工端 / iPad POS / 手持 POS / WPF 收银端四个终端，信息架构对齐 Web 版本发布中心。
+ * 投放总览 + 员工端 / iPad POS / 安卓 Pad POS / 手持 POS / WPF 收银端五个终端，信息架构对齐 Web 版本发布中心。
  */
 export default function AppDownloadsScreen() {
   const copy = useLocalCopy();
@@ -134,7 +154,9 @@ export default function AppDownloadsScreen() {
   const webReleaseCenterUrl = resolveWebReleaseCenterUrl(terminal);
 
   const invalidateOverview = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: RELEASE_OVERVIEW_QUERY_KEY });
+    void queryClient.invalidateQueries({
+      queryKey: RELEASE_OVERVIEW_QUERY_KEY,
+    });
   }, [queryClient]);
 
   const readBack = async () => {
@@ -157,6 +179,8 @@ export default function AppDownloadsScreen() {
   const runSave = async (
     execute: () => Promise<void>,
     successMessage = copy.saved,
+    // 把后端业务错误码翻译成具体提示；返回 null 走通用失败文案。
+    describeError?: (error: unknown) => string | null,
   ): Promise<SaveResult> => {
     if (saveInFlightRef.current) return { ok: false, message: "" };
     saveInFlightRef.current = true;
@@ -185,7 +209,10 @@ export default function AppDownloadsScreen() {
         setSnack(copy.readbackFailed);
         return { ok: true, message: copy.readbackFailed };
       }
-      return { ok: false, message: `${copy.error}: ${String(error)}` };
+      return {
+        ok: false,
+        message: describeError?.(error) ?? `${copy.error}: ${String(error)}`,
+      };
     } finally {
       saveInFlightRef.current = false;
       setSaving(false);
@@ -228,22 +255,57 @@ export default function AppDownloadsScreen() {
       );
     });
 
+  /** 安卓原生最低构建号策略：员工端页保存 mobile-android，安卓平板页保存 pos-ipad-android。 */
+  const saveAndroidNative = (form: AndroidNativePolicyForm) =>
+    runSave(
+      async () => {
+        const target =
+          data?.kind === "android-native"
+            ? { app: data.app, policy: data.policy }
+            : data?.kind === "native" && data.androidPolicy
+              ? { app: "mobile-android" as const, policy: data.androidPolicy }
+              : null;
+        if (!target) throw new Error(copy.error);
+        await appDownloadsApi.saveAndroidNativePolicy(
+          target.app,
+          buildAndroidNativePolicyPayload(
+            form,
+            target.policy.policyVersion,
+            supportsAndroidTargeting(target.app),
+          ),
+        );
+      },
+      copy.saved,
+      (error) => {
+        const code = resolveAndroidNativeSaveError(error);
+        return code ? copy.androidNative.errors[code] : null;
+      },
+    );
+
   const saveIpadOta = (form: OtaPolicyForm) =>
-    runSave(async () => {
-      if (data?.kind !== "ipad-ota") throw new Error(copy.error);
-      const stores = form.enabled && form.targetScope === "stores";
-      await appDownloadsApi.saveIpadOtaRollout({
-        expectedPolicyVersion: data.rollout.policyVersion,
-        enabled: form.enabled,
-        releaseId: form.enabled ? form.targetReleaseId || null : null,
-        forceUpdate: form.enabled && form.required,
-        targetScope: stores ? "stores" : "all",
-        targetStoreGuids: stores ? (form.targetStoreGuids ?? []) : [],
-        releaseMessage: form.enabled
-          ? form.releaseMessage.trim() || null
-          : null,
-      });
-    });
+    runSave(
+      async () => {
+        if (data?.kind !== "ipad-ota") throw new Error(copy.error);
+        const stores = form.enabled && form.targetScope === "stores";
+        // 平台取自已加载的数据（iPad=ios / 安卓平板=android），保证读到哪个平台就写回哪个平台。
+        await appDownloadsApi.saveIpadOtaRollout(data.platform, {
+          expectedPolicyVersion: data.rollout.policyVersion,
+          enabled: form.enabled,
+          releaseId: form.enabled ? form.targetReleaseId || null : null,
+          forceUpdate: form.enabled && form.required,
+          targetScope: stores ? "stores" : "all",
+          targetStoreGuids: stores ? (form.targetStoreGuids ?? []) : [],
+          releaseMessage: form.enabled
+            ? form.releaseMessage.trim() || null
+            : null,
+        });
+      },
+      copy.saved,
+      (error) => {
+        const kind = resolvePosOtaPlatformError(error);
+        return kind ? copy.ota[kind] : null;
+      },
+    );
 
   const saveHandheld = (policy: HandheldPolicy, form: NativePolicyForm) =>
     runSave(async () => {
@@ -276,6 +338,9 @@ export default function AppDownloadsScreen() {
         queryClient.invalidateQueries({
           queryKey: ["app-downloads-build-latest"],
         }),
+        queryClient.invalidateQueries({
+          queryKey: [OTA_ASSIGNMENTS_QUERY_ROOT],
+        }),
       ]);
     } finally {
       setRefreshing(false);
@@ -291,7 +356,10 @@ export default function AppDownloadsScreen() {
       return;
     }
     setChannel(target.channel);
-    if (target.platform) setPlatform(target.platform);
+    // 安卓平板的线路 platform 恒为 android，但它不是「平台筛选」的含义：
+    // 不能带偏员工端 / 手持 OTA 页上的平台选择。
+    if (target.platform && target.terminal !== "android-pad")
+      setPlatform(target.platform);
     setTerminal(target.terminal);
   };
 
@@ -343,6 +411,11 @@ export default function AppDownloadsScreen() {
             value: "ipad",
             label: copy.terminals.ipad,
             tone: laneTone(overview.terminalStatus.ipad),
+          },
+          {
+            value: "android-pad",
+            label: copy.terminals["android-pad"],
+            tone: laneTone(overview.terminalStatus["android-pad"]),
           },
           {
             value: "handheld",
@@ -450,11 +523,32 @@ export default function AppDownloadsScreen() {
         refreshing={refreshing}
         onRefresh={onRefresh}
         onSaveNative={saveNative}
+        onSaveAndroidNative={saveAndroidNative}
         onSaveHandheld={saveHandheld}
         onRegister={register}
       />
     );
-  } else if (channel === "ota" && data.kind !== "native") {
+  } else if (channel === "native" && data.kind === "android-native") {
+    content = (
+      <AndroidPadNativeChannel
+        header={header}
+        data={data}
+        profile={profile}
+        onProfileChange={setProfile}
+        apiBaseUrl={apiBaseUrl}
+        copy={copy}
+        notify={setSnack}
+        saving={saving}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        onSave={saveAndroidNative}
+      />
+    );
+  } else if (
+    channel === "ota" &&
+    data.kind !== "native" &&
+    data.kind !== "android-native"
+  ) {
     content = (
       <OtaChannel
         header={header}
@@ -465,6 +559,7 @@ export default function AppDownloadsScreen() {
         platform={platform}
         onPlatformChange={setPlatform}
         copy={copy}
+        notify={setSnack}
         saving={saving}
         refreshing={refreshing}
         onRefresh={onRefresh}

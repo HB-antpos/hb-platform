@@ -1,4 +1,7 @@
-export type DeviceActivationSystem = "Windows" | "iPadOS" | "Android" | "iOS";
+import { supportsTransactionGate } from "@/modules/device-management/runtime-presentation";
+
+/** 后端激活码允许的设备系统；AndroidTablet 是安卓平板上的大屏收银（与 iPadOS 同类）。 */
+export type DeviceActivationSystem = "Windows" | "iPadOS" | "AndroidTablet" | "Android" | "iOS";
 export type MobileActivationSystem = Extract<DeviceActivationSystem, "Android" | "iOS">;
 export type DeviceActivationStatus = "Available" | "Expired" | "Revoked" | "Consumed";
 
@@ -117,6 +120,7 @@ export function isDeviceRegistrationId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+/** 交易开关是否适用：与 Web 同口径（不分大小写，含安卓平板）。 */
 export function supportsTransactionControl(deviceType: string, deviceSystem: string) {
-  return deviceType === "POS" && ["Android", "iOS", "iPadOS"].includes(deviceSystem);
+  return supportsTransactionGate(deviceSystem, deviceType);
 }
