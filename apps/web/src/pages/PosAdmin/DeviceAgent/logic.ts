@@ -181,6 +181,11 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       endMinutes: windowed ? toMinutes(values.systemUpdate?.endMinutes) : null,
     },
     restrictions: DEVICE_AGENT_RESTRICTIONS.filter((item) => values.restrictions?.includes(item)),
+    // 旧版主后台读回来的策略里没有这一项：两项都按不管提交。
+    screen: {
+      keyguardDisabled: values.screen?.keyguardDisabled === true,
+      stayOnWhilePluggedIn: values.screen?.stayOnWhilePluggedIn === true,
+    },
   }
 }
 

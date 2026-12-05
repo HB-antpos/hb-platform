@@ -225,6 +225,14 @@
           "no_add_user": "Block adding users"
         }
       },
+      "screen": {
+        "title": "Screen",
+        "keyguardDisabled": "Turn off the lock screen",
+        "keyguardDisabledHint": "On Android 16, locking the screen ends the remote-assist screen capture, so remote assist sees only black. Android refuses this when the tablet has a screen-lock password or PIN; the tablet then reports it in its heartbeat.",
+        "stayOnWhilePluggedIn": "Keep the screen on while charging",
+        "stayOnWhilePluggedInHint": "The screen stays on while plugged in (AC, USB, wireless or dock). Turning this off restores the tablet's previous setting.",
+        "agentNote": "Device agents older than this feature ignore both settings."
+      },
       "save": "Save policy",
       "discard": "Discard changes",
       "confirmTitle": "Save and deliver this policy?",

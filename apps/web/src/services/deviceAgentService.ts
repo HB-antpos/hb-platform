@@ -152,6 +152,8 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
   const updateType = asString(systemUpdate.type) as DeviceAgentSystemUpdateType
   // 旧版主后台的策略里没有升级时间段，按「不限制」处理。
   const upgradeWindow = asRecord(cashier.upgradeWindow)
+  // 旧版主后台的策略里没有屏幕这一项，关锁屏、插电常亮都按「不管」处理。
+  const screen = asRecord(raw.screen)
   return {
     cashier: {
       enabled: cashier.enabled === true,
@@ -184,6 +186,10 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
     },
     restrictions: asStringList(raw.restrictions)
       .filter((item): item is DeviceAgentRestriction => RESTRICTIONS.includes(item as DeviceAgentRestriction)),
+    screen: {
+      keyguardDisabled: screen.keyguardDisabled === true,
+      stayOnWhilePluggedIn: screen.stayOnWhilePluggedIn === true,
+    },
   }
 }
 
