@@ -6,6 +6,7 @@ import type {
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatCashier,
+  DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
@@ -51,6 +52,20 @@ function clip(value: string | null) {
   return value && value.length > MAX_UNTRUSTED_TEXT ? `${value.slice(0, MAX_UNTRUSTED_TEXT)}…` : value
 }
 
+const MINUTES_PER_DAY = 24 * 60
+
+function asMinuteOfDay(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < MINUTES_PER_DAY ? value : null
+}
+
+// 平板上报的时间段只用来显示：两端都是合法的分钟数才认，否则当没有。
+function normalizeHeartbeatUpgradeWindow(value: unknown): DeviceAgentHeartbeatUpgradeWindow | null {
+  const raw = asRecord(value)
+  const startMinutes = asMinuteOfDay(raw.startMinutes)
+  const endMinutes = asMinuteOfDay(raw.endMinutes)
+  return startMinutes === null || endMinutes === null ? null : { startMinutes, endMinutes }
+}
+
 function normalizeHeartbeatApp(value: unknown): DeviceAgentHeartbeatApp | null {
   const raw = asRecord(value)
   const packageName = clip(asNullableString(raw.package))
@@ -66,6 +81,9 @@ function normalizeHeartbeatApp(value: unknown): DeviceAgentHeartbeatApp | null {
     lastDetail: clip(asNullableString(raw.lastDetail)),
     failures: asNullableNumber(raw.failures) ?? 0,
     nextAttemptAtMs: asNullableNumber(raw.nextAttemptAtMs) ?? 0,
+    upgradeWindow: normalizeHeartbeatUpgradeWindow(raw.upgradeWindow),
+    // 旧版管家不上报这一项：按「没有在等」处理。
+    waitingForUpgradeWindow: raw.waitingForUpgradeWindow === true,
   }
 }
 
@@ -132,6 +150,8 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
   const agent = asRecord(raw.agent)
   const systemUpdate = asRecord(raw.systemUpdate)
   const updateType = asString(systemUpdate.type) as DeviceAgentSystemUpdateType
+  // 旧版主后台的策略里没有升级时间段，按「不限制」处理。
+  const upgradeWindow = asRecord(cashier.upgradeWindow)
   return {
     cashier: {
       enabled: cashier.enabled === true,
@@ -140,6 +160,11 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
       pilotStoreCodes: asStringList(cashier.pilotStoreCodes),
       blockUninstall: cashier.blockUninstall === true,
       runtimePermissions: asStringList(cashier.runtimePermissions),
+      upgradeWindow: {
+        enabled: upgradeWindow.enabled === true,
+        startMinutes: asNullableNumber(upgradeWindow.startMinutes),
+        endMinutes: asNullableNumber(upgradeWindow.endMinutes),
+      },
     },
     rustdesk: {
       enabled: rustdesk.enabled === true,

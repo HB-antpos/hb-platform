@@ -15,6 +15,16 @@ export interface DeviceAgentHeartbeatApp {
   lastDetail: string | null
   failures: number
   nextAttemptAtMs: number
+  /** 策略给这个应用定的升级时间段（平板本机时间）；没有限制、或旧版管家不上报时为 null。 */
+  upgradeWindow: DeviceAgentHeartbeatUpgradeWindow | null
+  /** 新版本要装，但平板现在不在升级时间段里，所以还没装。按计划等待，不是失败。 */
+  waitingForUpgradeWindow: boolean
+}
+
+/** 从零点算起的分钟数（0–1439）；结束早于开始表示跨午夜。 */
+export interface DeviceAgentHeartbeatUpgradeWindow {
+  startMinutes: number
+  endMinutes: number
 }
 
 /**
@@ -61,6 +71,19 @@ export interface DeviceAgentCashierPolicy {
   pilotStoreCodes: string[]
   blockUninstall: boolean
   runtimePermissions: string[]
+  upgradeWindow: DeviceAgentUpgradeWindowPolicy
+}
+
+/**
+ * 收银中不升级：只在每天这个时间段里升级收银 App，按每台平板的本机时间，允许跨午夜。
+ * 覆盖安装会直接结束正在运行的收银进程，管家不知道是否正在交易，所以用时间段把升级挡在营业时间之外。
+ * 新平板的第一次安装不受它限制。
+ */
+export interface DeviceAgentUpgradeWindowPolicy {
+  enabled: boolean
+  /** 从零点算起的分钟数（0–1439），只在 enabled 时有值。 */
+  startMinutes: number | null
+  endMinutes: number | null
 }
 
 export interface DeviceAgentRustdeskPolicy {

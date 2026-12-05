@@ -82,6 +82,38 @@ class PolicyParserTest {
   }
 
   @Test
+  fun `升级时间段 没带就不限制 读不懂就暂停升级`() {
+    fun cashier(extra: String) = PolicyParser.parse(
+      """
+      { "policyVersion": 1, "apps": [ { "package": "com.hbweb.posipad", "versionCode": 22, "sha256": "$sha"$extra } ] }
+      """.trimIndent(),
+    )
+
+    // 没带、或明确写 null：不限制（旧版主后台下发的策略就是这样）。
+    assertNull(cashier("").apps.single().upgradeWindow)
+    assertNull(cashier(""", "upgradeWindow": null""").apps.single().upgradeWindow)
+
+    // 正常时间段，允许跨午夜。
+    val window = cashier(""", "upgradeWindow": { "startMinutes": 1320, "endMinutes": 60 }""")
+    assertEquals(UpgradeWindow(1320, 60), window.apps.single().upgradeWindow)
+    assertTrue(window.problems.isEmpty())
+
+    // 读不懂时不能当成不限制：应用照常受管，但升级关死，并上报。
+    val broken = listOf(
+      """, "upgradeWindow": { "startMinutes": 60, "endMinutes": 60 }""",
+      """, "upgradeWindow": { "startMinutes": -1, "endMinutes": 60 }""",
+      """, "upgradeWindow": { "startMinutes": 0, "endMinutes": 1440 }""",
+      """, "upgradeWindow": { "startMinutes": 60 }""",
+      """, "upgradeWindow": "22:00-23:00"""",
+    )
+    for (extra in broken) {
+      val policy = cashier(extra)
+      assertEquals(extra, UpgradeWindow.CLOSED, policy.apps.single().upgradeWindow)
+      assertTrue(extra, policy.problems.single().contains("升级时间段无效"))
+    }
+  }
+
+  @Test
   fun `只接受一期支持的限制且不允许关调试功能`() {
     val policy = PolicyParser.parse(
       """

@@ -10,12 +10,14 @@ import {
   buildDeviceAgentPolicyDocument,
   countDeviceAgentAttention,
   findDeviceAgentApp,
+  formatDeviceAgentMinutes,
   getDeviceAgentAge,
   getDeviceAgentAppState,
   getDeviceAgentConflictFeedback,
   getDeviceAgentDeviceStatus,
   getDeviceAgentErrorCode,
   getDeviceAgentPolicyInvalidReason,
+  getDeviceAgentWindowLength,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
   resolveDeviceAgentErrorMessage,
@@ -46,6 +48,8 @@ function app(overrides: Partial<DeviceAgentHeartbeatApp> = {}): DeviceAgentHeart
     lastDetail: null,
     failures: 0,
     nextAttemptAtMs: 0,
+    upgradeWindow: null,
+    waitingForUpgradeWindow: false,
     ...overrides,
   }
 }
@@ -82,6 +86,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
       pilotStoreCodes: [],
       blockUninstall: true,
       runtimePermissions: ['android.permission.CAMERA'],
+      upgradeWindow: { enabled: false, startMinutes: null, endMinutes: null },
     },
     rustdesk: { enabled: true, blockUninstall: true, reinstallIfForeignInstaller: false },
     agent: { enabled: false, allStores: false, storeCodes: [] },
@@ -122,6 +127,48 @@ assertEqual(
   'pending',
   '上一版装成功后策略又升了目标版本，算待安装而不是失败',
 )
+// ---------- 等升级时间段 ----------
+const eveningWindow = { startMinutes: 1320, endMinutes: 1380 }
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: 20, upgradeWindow: eveningWindow, waitingForUpgradeWindow: true })),
+  'waitingWindow',
+  '新版本要装但不在时间段内，算等升级时间段',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ upgradeWindow: eveningWindow, waitingForUpgradeWindow: true })),
+  'upToDate',
+  '已经到位时不再显示等时间段（心跳是旧的也不会误报）',
+)
+assertEqual(
+  getDeviceAgentAppState(app({
+    installedVersionCode: 20, lastOutcome: 'BLOCKED_BY_VERIFIER', failures: 1, waitingForUpgradeWindow: true,
+  })),
+  'failed',
+  '失败优先于等时间段：失败需要人处理',
+)
+assertEqual(
+  getDeviceAgentAppState(app({ installedVersionCode: 20, upgradeWindow: eveningWindow })),
+  'pending',
+  '在时间段内（没有在等）仍算待安装',
+)
+assertEqual(
+  getDeviceAgentDeviceStatus(device({
+    lastHeartbeat: {
+      apps: [app({ installedVersionCode: 20, upgradeWindow: eveningWindow, waitingForUpgradeWindow: true })],
+      policyProblems: [],
+      sentAtMs: null,
+      cashier: null,
+    },
+  }), NOW),
+  'healthy',
+  '等升级时间段是按计划等待，平板不算需处理',
+)
+assertEqual(formatDeviceAgentMinutes(0), '00:00', '零点')
+assertEqual(formatDeviceAgentMinutes(1320), '22:00', '晚上十点')
+assertEqual(formatDeviceAgentMinutes(1439), '23:59', '一天的最后一分钟')
+assertEqual(getDeviceAgentWindowLength(1320, 1380), 60, '同一天内的时间段长度')
+assertEqual(getDeviceAgentWindowLength(1320, 60), 180, '跨午夜的时间段长度')
+
 assertEqual(findDeviceAgentApp(device(), DEVICE_AGENT_CASHIER_PACKAGE)?.installedVersionCode, 21, '按包名找到应用')
 assertEqual(findDeviceAgentApp(device({ lastHeartbeat: null }), DEVICE_AGENT_CASHIER_PACKAGE), null, '没有心跳时找不到应用')
 
@@ -205,6 +252,8 @@ const built = buildDeviceAgentPolicyDocument({
     pilotStoreCodes: [' 1042 ', '1042', ''],
     blockUninstall: undefined as unknown as boolean,
     runtimePermissions: ['android.permission.CAMERA ', 'android.permission.CAMERA'],
+    // 开关关着，表单里残留的起止时间不提交。
+    upgradeWindow: { enabled: false, startMinutes: 1320, endMinutes: 1380 },
   },
   rustdesk: { enabled: false, blockUninstall: true, reinstallIfForeignInstaller: false },
   agent: { enabled: true, allStores: undefined as unknown as boolean, storeCodes: [' 1042 ', '1042', ''] },
@@ -222,6 +271,40 @@ assertEqual(
   buildDeviceAgentPolicyDocument({ ...policyDocument(), agent: undefined as never }).agent.enabled,
   false,
   '没有管家自升级这一项时按不启用',
+)
+assert(
+  built.cashier.upgradeWindow.enabled === false
+    && built.cashier.upgradeWindow.startMinutes === null
+    && built.cashier.upgradeWindow.endMinutes === null,
+  '升级时间段关着时不带起止时间',
+)
+assertEqual(
+  // 旧版主后台读回来的策略里没有升级时间段：按不限制提交，不能报错。
+  buildDeviceAgentPolicyDocument(policyDocument({
+    cashier: { ...policyDocument().cashier, upgradeWindow: undefined as never },
+  })).cashier.upgradeWindow.enabled,
+  false,
+  '没有升级时间段这一项时按不限制',
+)
+const upgradeWindowBuilt = buildDeviceAgentPolicyDocument(policyDocument({
+  cashier: { ...policyDocument().cashier, upgradeWindow: { enabled: true, startMinutes: 1320, endMinutes: 60 } },
+}))
+assert(
+  upgradeWindowBuilt.cashier.upgradeWindow.startMinutes === 1320 && upgradeWindowBuilt.cashier.upgradeWindow.endMinutes === 60,
+  '升级时间段开着时保留起止时间',
+)
+assert(
+  !isSameDeviceAgentPolicyDocument(policyDocument(), upgradeWindowBuilt),
+  '升级时间段变了算改动',
+)
+assert(
+  isSameDeviceAgentPolicyDocument(
+    policyDocument(),
+    policyDocument({
+      cashier: { ...policyDocument().cashier, upgradeWindow: { enabled: false, startMinutes: 1320, endMinutes: 60 } },
+    }),
+  ),
+  '升级时间段关着时残留的起止时间不算改动',
 )
 assertEqual(built.systemUpdate.startMinutes, null, '非时间窗模式不带开始时间')
 assertEqual(built.systemUpdate.endMinutes, null, '非时间窗模式不带结束时间')
@@ -330,6 +413,38 @@ assertEqual(
   '',
   '没启用管家自升级时不要求选范围',
 )
+function withUpgradeWindow(startMinutes: number | null, endMinutes: number | null) {
+  return policyDocument({
+    cashier: { ...policyDocument().cashier, upgradeWindow: { enabled: true, startMinutes, endMinutes } },
+  })
+}
+assertEqual(
+  issueCodes(withUpgradeWindow(null, 1380)),
+  'windowRequired@cashier.upgradeWindow.startMinutes',
+  '升级时间段缺开始时间',
+)
+assertEqual(
+  issueCodes(withUpgradeWindow(1320, null)),
+  'windowRequired@cashier.upgradeWindow.endMinutes',
+  '升级时间段缺结束时间',
+)
+assertEqual(
+  issueCodes(withUpgradeWindow(1320, 1320)),
+  'windowSame@cashier.upgradeWindow.endMinutes',
+  '升级时间段起止相同',
+)
+assertEqual(
+  issueCodes(withUpgradeWindow(1320, 1379)),
+  'upgradeWindowTooShort@cashier.upgradeWindow.endMinutes',
+  '升级时间段不到一小时',
+)
+assertEqual(
+  issueCodes(withUpgradeWindow(1410, 10)),
+  'upgradeWindowTooShort@cashier.upgradeWindow.endMinutes',
+  '跨午夜的升级时间段也按实际长度算',
+)
+assertEqual(issueCodes(withUpgradeWindow(1320, 1380)), '', '正好一小时的升级时间段是允许的')
+assertEqual(issueCodes(withUpgradeWindow(1320, 60)), '', '跨午夜的升级时间段是允许的')
 assertEqual(
   issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: null, endMinutes: 300 } })),
   'windowRequired@systemUpdate.startMinutes',

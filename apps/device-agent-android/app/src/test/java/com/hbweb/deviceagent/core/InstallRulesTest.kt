@@ -1,7 +1,9 @@
 package com.hbweb.deviceagent.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 安装决策与提交前四项校验。 */
@@ -104,6 +106,51 @@ class InstallRulesTest {
       listOf(ManagedPackages.CASHIER, ManagedPackages.RUSTDESK, ManagedPackages.AGENT),
       ordered.map { it.packageName },
     )
+  }
+
+  // ---- 升级时间段 ----
+
+  @Test
+  fun `时间段含开始不含结束 可以跨午夜 起止相同永远不命中`() {
+    val evening = UpgradeWindow(22 * 60, 23 * 60)
+    assertFalse(evening.contains(22 * 60 - 1))
+    assertTrue(evening.contains(22 * 60))
+    assertTrue(evening.contains(23 * 60 - 1))
+    assertFalse(evening.contains(23 * 60))
+
+    val overnight = UpgradeWindow(23 * 60, 60)
+    assertTrue(overnight.contains(23 * 60 + 30))
+    assertTrue(overnight.contains(0))
+    assertTrue(overnight.contains(59))
+    assertFalse(overnight.contains(60))
+    assertFalse(overnight.contains(12 * 60))
+
+    for (minute in listOf(0, 1, 720, 1439)) assertFalse(UpgradeWindow.CLOSED.contains(minute))
+  }
+
+  @Test
+  fun `时间段外只推迟会打断正在用的应用的动作 全新安装不受限`() {
+    val window = UpgradeWindow(22 * 60, 23 * 60)
+    val noon = 12 * 60
+    val limited = app(ManagedPackages.CASHIER, 22).copy(upgradeWindow = window)
+
+    assertTrue(InstallPlanner.mustWaitForWindow(limited, InstallDecision.Install(upgrade = true), noon))
+    assertTrue(InstallPlanner.mustWaitForWindow(limited, InstallDecision.ReinstallAsAgent, noon))
+    // 全新安装：机器上还没有这个应用，开通新平板不用等到夜里。
+    assertFalse(InstallPlanner.mustWaitForWindow(limited, InstallDecision.Install(upgrade = false), noon))
+    assertFalse(InstallPlanner.mustWaitForWindow(limited, InstallDecision.UpToDate, noon))
+    assertFalse(InstallPlanner.mustWaitForWindow(limited, InstallDecision.NewerInstalled, noon))
+
+    // 到了时间段里就放行；没设时间段的应用任何时候都不等。
+    assertFalse(InstallPlanner.mustWaitForWindow(limited, InstallDecision.Install(upgrade = true), 22 * 60 + 5))
+    assertFalse(
+      InstallPlanner.mustWaitForWindow(app(ManagedPackages.CASHIER, 22), InstallDecision.Install(upgrade = true), noon),
+    )
+
+    // 时间段配错（关死）：升级一直等，全新安装照装。
+    val closed = limited.copy(upgradeWindow = UpgradeWindow.CLOSED)
+    assertTrue(InstallPlanner.mustWaitForWindow(closed, InstallDecision.Install(upgrade = true), 22 * 60 + 5))
+    assertFalse(InstallPlanner.mustWaitForWindow(closed, InstallDecision.Install(upgrade = false), noon))
   }
 
   // ---- 四项校验 ----

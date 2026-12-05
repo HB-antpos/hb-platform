@@ -28,6 +28,7 @@ import com.hbweb.deviceagent.net.AgentApi
 import com.hbweb.deviceagent.net.ApiException
 import com.hbweb.deviceagent.policy.BaselineApplier
 import java.io.File
+import java.time.LocalTime
 import java.util.concurrent.locks.ReentrantLock
 
 internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILED, POLICY_FAILED, APPS_PENDING }
@@ -124,7 +125,7 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
-  /** @return 这个应用现在是否已处于目标状态。 */
+  /** @return 这个应用这一轮是否不用再跟：已处于目标状态，或者按策略要等到升级时间段。 */
   private fun ensureInstalled(
     api: AgentApi,
     app: AppPolicy,
@@ -184,6 +185,10 @@ internal class PolicySync(anyContext: Context) {
       return fail(InstallOutcome.ARTIFACT_REJECTED, rejection)
     }
 
+    // 升级时间段的闸门放在这里：安装包已经下好并核过，到了时间段里只剩提交安装这一步。
+    // 等时间段是按计划推迟，不记失败、不进退避，也不算这一轮没装上。
+    if (InstallPlanner.mustWaitForWindow(app, decision, minuteOfDay())) return true
+
     onStep(context.getString(R.string.step_installing, app.packageName))
     if (decision == InstallDecision.ReinstallAsAgent) {
       // 安装包已经下好并核过才卸，尽量缩短应用不在机器上的时间。
@@ -201,6 +206,9 @@ internal class PolicySync(anyContext: Context) {
     return true
   }
 
+  /** 平板本机时间现在是当天第几分钟。升级时间段按门店当地时间理解，所以不用 UTC。 */
+  private fun minuteOfDay(): Int = LocalTime.now().toSecondOfDay() / 60
+
   private fun artifactName(app: AppPolicy) = "${app.packageName}-${app.versionCode}-${app.sha256.take(12)}.apk"
 
   /** 删掉不再是当前目标的安装包（旧版本、换了目标的半截文件）。只删本目录里逐个列出的文件。 */
@@ -214,9 +222,15 @@ internal class PolicySync(anyContext: Context) {
   private fun heartbeat(policy: DevicePolicy?, extraProblems: List<String> = emptyList()): Heartbeat {
     val ledger = store.ledger
     val targets = policy?.apps.orEmpty().associateBy { it.packageName }
+    val minuteOfDay = minuteOfDay()
     val apps = ManagedPackages.packageNames.map { packageName ->
       val installed = inspector.installed(packageName)
       val record = ledger.get(packageName)
+      val target = targets[packageName]
+      val rule = ManagedPackages.find(packageName)
+      // 与 ensureInstalled 用同一个判断，心跳里说的「在等时间段」才和实际行为一致。
+      val waiting = target != null && rule != null &&
+        InstallPlanner.mustWaitForWindow(target, InstallPlanner.decide(target, rule, installed), minuteOfDay)
       AppStatus(
         packageName = packageName,
         installedVersionCode = installed?.versionCode,
@@ -226,6 +240,8 @@ internal class PolicySync(anyContext: Context) {
         lastDetail = record?.detail,
         failures = record?.failures ?: 0,
         nextAttemptAtMs = record?.let(InstallBackoff::nextAttemptAtMs) ?: 0,
+        upgradeWindow = target?.upgradeWindow,
+        waitingForUpgradeWindow = waiting,
       )
     }
     return Heartbeat(

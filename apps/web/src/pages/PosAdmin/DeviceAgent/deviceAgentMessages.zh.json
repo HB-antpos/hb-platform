@@ -50,6 +50,9 @@
       "notInstalled": "未安装",
       "failed": "安装失败",
       "pending": "待安装",
+      "waitingWindow": "等升级时间段",
+      "waitingWindowHint": "新版本会在 {{window}} 之间安装（平板本机时间）",
+      "waitingWindowHintNoWindow": "新版本会在升级时间段内安装",
       "failuresHint": "已连续失败 {{count}} 次"
     },
     "outcome": {
@@ -114,6 +117,8 @@
       "outcomeDetail": "原因",
       "failures": "连续失败",
       "nextAttempt": "下次重试",
+      "upgradeWindow": "升级时间段",
+      "upgradeWindowWaiting": "现在不在时间段内，新版本到时间再装",
       "problems": "平板上报的策略问题",
       "noHeartbeat": "还没有收到过这台平板的上报。",
       "noApps": "这次上报里没有受管应用的信息。"
@@ -167,7 +172,12 @@
         "blockUninstall": "禁止卸载",
         "runtimePermissions": "自动授予的权限",
         "runtimePermissionsHint": "以 android.permission. 开头的权限名，最多 30 条。",
-        "runtimePermissionsPlaceholder": "例如 android.permission.CAMERA"
+        "runtimePermissionsPlaceholder": "例如 android.permission.CAMERA",
+        "upgradeWindowEnabled": "只在指定时间段升级（收银中不升级）",
+        "upgradeWindowEnabledHint": "升级会直接关掉正在运行的收银 App。不打开的话，平板拿到新版本就立即升级，可能打断正在进行的收银。",
+        "upgradeWindowStart": "开始时间",
+        "upgradeWindowEnd": "结束时间",
+        "upgradeWindowHint": "按每台平板自己的本机时间，至少 {{minutes}} 分钟，可以跨午夜。时间段以外只提前下载、不安装；新平板的第一次安装不受限制。请选平板开着但不在收银的时间——闭店会关机的门店，选开店前或刚闭店的时候，否则一直升不上。"
       },
       "rustdesk": {
         "title": "公司版 RustDesk（远程协助）",
@@ -226,7 +236,8 @@
         "permissionTooMany": "最多 30 条权限",
         "agentScopeRequired": "请选择要升级的门店，或打开「全部受管平板都升级」",
         "windowRequired": "请选择时间",
-        "windowSame": "开始和结束时间不能相同"
+        "windowSame": "开始和结束时间不能相同",
+        "upgradeWindowTooShort": "升级时间段至少 {{minutes}} 分钟"
       }
     }
   }

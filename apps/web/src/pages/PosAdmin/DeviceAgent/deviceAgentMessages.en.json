@@ -50,6 +50,9 @@
       "notInstalled": "Not installed",
       "failed": "Install failed",
       "pending": "Pending",
+      "waitingWindow": "Waiting for window",
+      "waitingWindowHint": "The new version installs between {{window}} (tablet local time)",
+      "waitingWindowHintNoWindow": "The new version installs within the upgrade window",
       "failuresHint": "Failed {{count}} times in a row"
     },
     "outcome": {
@@ -114,6 +117,8 @@
       "outcomeDetail": "Reason",
       "failures": "Failures in a row",
       "nextAttempt": "Next retry",
+      "upgradeWindow": "Upgrade window",
+      "upgradeWindowWaiting": "Outside the window now; the new version installs when it opens",
       "problems": "Policy problems reported by the tablet",
       "noHeartbeat": "No report has been received from this tablet yet.",
       "noApps": "This report has no managed app information."
@@ -167,7 +172,12 @@
         "blockUninstall": "Block uninstall",
         "runtimePermissions": "Permissions granted automatically",
         "runtimePermissionsHint": "Permission names starting with android.permission., up to 30.",
-        "runtimePermissionsPlaceholder": "For example android.permission.CAMERA"
+        "runtimePermissionsPlaceholder": "For example android.permission.CAMERA",
+        "upgradeWindowEnabled": "Upgrade only in a time window (never mid-sale)",
+        "upgradeWindowEnabledHint": "Upgrading closes the running POS app. When this is off, tablets upgrade as soon as they receive a new version, which can interrupt a sale in progress.",
+        "upgradeWindowStart": "Start time",
+        "upgradeWindowEnd": "End time",
+        "upgradeWindowHint": "Uses each tablet's own local time, at least {{minutes}} minutes, and may cross midnight. Outside the window the package is only downloaded, not installed; the first install on a new tablet is not restricted. Pick a time when tablets are on but not selling — for stores that power off at closing, choose just before opening or right after closing, or the upgrade never happens."
       },
       "rustdesk": {
         "title": "Company RustDesk (remote assistance)",
@@ -226,7 +236,8 @@
         "permissionTooMany": "Up to 30 permissions",
         "agentScopeRequired": "Select the stores to upgrade, or turn on \"Upgrade every managed tablet\"",
         "windowRequired": "Select a time",
-        "windowSame": "Start and end times cannot be the same"
+        "windowSame": "Start and end times cannot be the same",
+        "upgradeWindowTooShort": "The upgrade window must be at least {{minutes}} minutes"
       }
     }
   }

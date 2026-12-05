@@ -104,7 +104,8 @@ adb uninstall com.hbweb.deviceagent
   "apps": [
     { "package": "com.hbweb.posipad", "versionCode": 22, "sha256": "…", "url": "…",
       "blockUninstall": true,
-      "runtimePermissions": ["android.permission.POST_NOTIFICATIONS", "android.permission.CAMERA"] },
+      "runtimePermissions": ["android.permission.POST_NOTIFICATIONS", "android.permission.CAMERA"],
+      "upgradeWindow": { "startMinutes": 1320, "endMinutes": 60 } },
     { "package": "com.hbweb.rustdesk", "versionCode": 6707, "sha256": "…",
       "blockUninstall": true, "reinstallIfForeignInstaller": false }
   ],
@@ -117,6 +118,13 @@ adb uninstall com.hbweb.deviceagent
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - 策略整体结构不对时管家拒收并继续用上一份；单个应用或单条限制有问题只忽略那一项，原因放进心跳的 `policyProblems`。
 - 取不到新策略时，管家照上一份维持基线，但这一轮不装东西。
+- **升级时间段（收银中不升级）**：应用项里的 `upgradeWindow` 表示「已经装着的这个应用，只在每天这个时间段里动」。覆盖安装会直接结束正在运行的收银进程，而管家不知道是否正在交易，所以用时间段把升级挡在营业时间之外。
+  - 分钟数从零点算起，含开始、不含结束，允许跨午夜（上面的样例是 22:00 到次日 01:00）。**按平板本机时间**，各门店按自己的时区理解。
+  - 只限制会打断正在运行的应用的动作：覆盖升级、先卸再装。**全新安装不受限**（开通新平板不用等到夜里）。
+  - 时间段以外安装包照常下载并校验，只是不提交安装；到了时间段里的那一轮同步只剩安装这一步（实测约 2 秒）。等待不记失败、不进退避，心跳里那个应用的 `waitingForUpgradeWindow` 为 `true`，Web 上显示「等升级时间段」。
+  - 没带或为 `null` 表示不限制。**带了但读不懂时按「永远不在时间段内」处理**（升级暂停、全新安装照常），并在 `policyProblems` 里上报——配错了宁可不升级，也不能在收银中升级。
+  - 现在主后台只给收银 App 下发这一项（Web 策略页收银 App 卡片里的「只在指定时间段升级」，至少 60 分钟）；RustDesk 和管家自己不受限。
+  - **选时间段时注意**：很多门店闭店会关平板，时间段要选「平板开着但不在收银」的时候（开店前、刚闭店），否则一直等不到。不带这一项的旧版管家不认识它，会立即升级。
 - **管家升级自己**：策略的 `apps` 里出现 `com.hbweb.deviceagent` 就是「把自己升到这一版」，不带 `url`（走上面的 artifacts 接口），永远排在最后一项。管家只接受与自己同一张证书签的包，并且只升不降。
   - 升到哪一版不在 Web 上填：永远是主后台配置里的那个管家安装包（配置节 `DeviceAgent:AgentArtifact`，示例见 `services/backend/BlazorApp.Api/appsettings.DeviceAgent.example.json`）。主后台只核对文件大小与 SHA-256 和配置一致，不解析 APK。
   - 发给哪些平板由 Web 策略页的「设备管家自身」决定：指定门店，或明确打开「全部受管平板都升级」；门店留空不代表全部。**管家升级后不能退回旧版**，先在一两家门店试。
@@ -133,7 +141,8 @@ adb uninstall com.hbweb.deviceagent
   "apps": [
     { "package": "com.hbweb.posipad", "installedVersionCode": 20, "installerPackage": "com.hbweb.deviceagent",
       "targetVersionCode": 21, "lastOutcome": "BLOCKED_BY_VERIFIER", "lastDetail": "…",
-      "failures": 2, "nextAttemptAtMs": 0 }
+      "failures": 2, "nextAttemptAtMs": 0,
+      "upgradeWindow": { "startMinutes": 1320, "endMinutes": 60 }, "waitingForUpgradeWindow": true }
   ],
   "policyProblems": [],
   "sentAtMs": 0,
@@ -142,6 +151,8 @@ adb uninstall com.hbweb.deviceagent
 ```
 
 `cashier` 是本机收银 App 报上来的收银机身份（见下一节）；没报过时为 `null`。
+
+`upgradeWindow` 是策略给这个应用定的升级时间段（没有限制为 `null`）；`waitingForUpgradeWindow` 为 `true` 表示新版本要装、但发心跳时不在时间段里。它与 `lastOutcome` 无关：等时间段不是一次安装尝试，不会改 `lastOutcome`。
 
 `lastOutcome` 的取值：`SUCCESS`、`IN_FLIGHT`（已提交、还没等到结果）、`DOWNLOAD_FAILED`、`ARTIFACT_REJECTED`（四项校验没过）、`BLOCKED_BY_VERIFIER`（被 Play 保护机制拦）、`TIMED_OUT`（提交后一直没有回调）、`NEEDS_USER_ACTION`、`INSTALL_FAILED`、`UNINSTALL_FAILED`。
 
@@ -169,6 +180,7 @@ adb uninstall com.hbweb.deviceagent
 - **扫码开通这条路**（两个开通页在开机向导里的实际表现）。它需要正式签名的包和一个 HTTPS 下载地址，调试包走不了。两个页面的写法照搬已在联想上通过的试验代码。
 - 三星平板。
 - 被 Play 保护机制拦下、会话挂起超时这两种结局只有单元测试（按 12-05 实测到的回调原样构造），没有用新包在真机上再触发一次。
+- 升级时间段：解析、判断、心跳都有单元测试，还没有在真机上走过一次（时间段外只下载不安装、到点后装上）。
 - 管家升级自己：两侧逻辑都有单元测试，还没有在真机上走过一次（调试包之间可以互相升级，可以先用调试包验）。
 - 定时任务被系统叫停后的断点续传。
 - **连真实主后台**。上面那轮实测用的是本机模拟接口；主后台接口上线后要用调试包再走一遍登记 → 取策略 → 安装 → 心跳。
@@ -176,7 +188,8 @@ adb uninstall com.hbweb.deviceagent
 
 ## 这一版没有做的
 
-- **收银中不升级收银 App 的保护。** 管家拿到新目标版本就会装，覆盖安装会直接结束正在运行的收银进程；收银 App 自己的升级是等交易结束才提示的，管家目前不知道交易状态。**给正在营业的门店下发新的收银 App 目标版本之前，必须先把这一条补上**（时间窗，或由收银 App 在空闲时放行）。
+- **按交易状态放行收银 App 的升级。** 现在的保护是时间段（见上文「升级时间段」），管家仍然不知道是否正在交易：时间段里还在收银的门店（延长营业、24 小时店）照样会被打断，时间段也要靠人选对。**给正在营业的门店下发新的收银 App 目标版本之前，先确认策略里已经打开升级时间段。** 更彻底的做法是由收银 App 在空闲时放行，还没做。
+- 收银 App 自己的「发现新版本」提示在受管平板上还没改（仍会提示用户自己升级）。
 - 给开机向导用的匿名下载地址（扫码开通需要）和正式签名证书——两件事一起等证书定下来。
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。

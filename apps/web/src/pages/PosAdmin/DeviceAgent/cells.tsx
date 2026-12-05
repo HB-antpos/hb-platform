@@ -2,6 +2,7 @@ import { Space, Tag, Tooltip, Typography } from 'antd'
 import type { TFunction } from 'i18next'
 import type { DeviceAgentDevice, DeviceAgentHeartbeatApp } from '../../../types/deviceAgent'
 import {
+  formatDeviceAgentMinutes,
   getDeviceAgentAge,
   getDeviceAgentAppState,
   type DeviceAgentDeviceStatus,
@@ -84,8 +85,15 @@ export function DeviceAgentAge({ value, t }: { value?: string | null; t: TFuncti
   )
 }
 
+/** 升级时间段显示成「22:00–01:00」；没有时间段返回 null。 */
+export function formatDeviceAgentUpgradeWindow(app: DeviceAgentHeartbeatApp) {
+  return app.upgradeWindow
+    ? `${formatDeviceAgentMinutes(app.upgradeWindow.startMinutes)}–${formatDeviceAgentMinutes(app.upgradeWindow.endMinutes)}`
+    : null
+}
+
 /**
- * 列表里一个受管应用的单元格：已到位只显示版本号；没到位显示「已装 → 目标」并标出是在等还是失败了。
+ * 列表里一个受管应用的单元格：已到位只显示版本号；没到位显示「已装 → 目标」并标出是在等、在等升级时间段，还是失败了。
  * 失败原因（平板上报的原文）只放在提示里当纯文本展示。
  */
 export function DeviceAgentAppCell({ app, t }: { app: DeviceAgentHeartbeatApp | null; t: TFunction }) {
@@ -106,19 +114,35 @@ export function DeviceAgentAppCell({ app, t }: { app: DeviceAgentHeartbeatApp | 
     return <span>{installed}</span>
   }
   const failed = state === 'failed'
-  const hint = failed
-    ? [
-        formatDeviceAgentOutcome(app.lastOutcome, t),
-        app.lastDetail,
-        app.failures > 1 ? t('deviceAgent.app.failuresHint', { count: app.failures }) : null,
-      ].filter(Boolean).join(' · ')
-    : formatDeviceAgentOutcome(app.lastOutcome, t)
+  const waitingWindow = state === 'waitingWindow'
+  const upgradeWindow = formatDeviceAgentUpgradeWindow(app)
+  let hint: string
+  if (failed) {
+    hint = [
+      formatDeviceAgentOutcome(app.lastOutcome, t),
+      app.lastDetail,
+      app.failures > 1 ? t('deviceAgent.app.failuresHint', { count: app.failures }) : null,
+    ].filter(Boolean).join(' · ')
+  } else if (waitingWindow) {
+    // 按计划等待：告诉人什么时候会装，免得以为卡住了。
+    hint = upgradeWindow
+      ? t('deviceAgent.app.waitingWindowHint', { window: upgradeWindow })
+      : t('deviceAgent.app.waitingWindowHintNoWindow')
+  } else {
+    hint = formatDeviceAgentOutcome(app.lastOutcome, t)
+  }
+  let label = 'deviceAgent.app.pending'
+  if (failed) {
+    label = 'deviceAgent.app.failed'
+  } else if (waitingWindow) {
+    label = 'deviceAgent.app.waitingWindow'
+  }
   return (
     <Space size={6} wrap>
       <span>{`${installed} → ${app.targetVersionCode}`}</span>
       <Tooltip title={hint === EMPTY_VALUE ? undefined : hint}>
         <Tag color={failed ? 'red' : 'blue'} style={{ marginInlineEnd: 0 }}>
-          {t(failed ? 'deviceAgent.app.failed' : 'deviceAgent.app.pending')}
+          {t(label)}
         </Tag>
       </Tooltip>
     </Space>
