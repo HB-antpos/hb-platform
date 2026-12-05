@@ -1705,9 +1705,21 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 | 影子机 Nginx | `/etc/nginx/sites-available/face-ingest.conf`：由仓库两份片段生成（`/face-ingest/`、`/hik/` 两块 + 只放行主后台的 `internal` 块）。Ubuntu 自带的 nginx 1.24 不认 `http2 on;`，要写在 `listen` 上 | — |
 | 主后台 | Api / Shared / compose 与 main `8bf96db15` 相同（含 #1584、#1587、#1596；部署时用的是 #1596 合入前的头提交 `9e9b15233`，合入后核对三处无差异），预演删除 0、变更 12 个文件；迁移 `20261204.001-face-store-profile-engine` 已执行（只加了这一项）；`.env` 追加 `FACE_MATCH_LOCAL_*` 两项 | 镜像回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-sync-20261205062508`；源码备份 `master-Vite/backups/face-local-sync-20261205062427`；`.env` 备份 `.env.bak-face-local-20261205063501`。`Engine` 列旧版 API 无害，回滚不用删 |
 | 新加坡镜像 | 443 块加 `upstream face_ingest_shadow`、`/face-ingest/` 里两行 `mirror`、`location = /__face_ingest_shadow`（含 `proxy_ssl_verify_depth 3`） | 删两行 `mirror`；整文件备份 `.bak-face-shadow-mirror-20261205063722`（镜像前）与 `.bak-face-shadow-depth-20261205063848` |
+| 影子机评分门槛（12-05 13:24 悉尼时间） | 影子机 `.env` 追加 `FACE_MATCH_MIN_CAMERA_SCORE=40`，用上面的启动命令 `up -d --no-build` 重建；只影响影子机，新加坡（腾讯云）不变 | 删掉这一行再重建；`.env` 备份 `/opt/hb-face/.env.bak-min-camera-score-20261205132436` |
 
-上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。**上线时门店未营业，真实抓拍走完影子流程（`shadow-yyyyMMdd.jsonl` 出现第一行）待开门后确认。**
+上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。上线时门店未营业；12-05 开门后真实抓拍已走完影子流程，结果见下面「首个营业上午对照」。
 
 已修复（2026-12-05 当天）：主后台的 HttpClient 原本默认按 Information 记录每次请求的完整地址，`face-match-local` 的请求路径里带名单 / 员工的人员编号（不可逆哈希，不含姓名），每分钟还多出十几行日志。#1598 把类别 `System.Net.Http.HttpClient.face-match-local` 过滤到 Warning，06:59 部署（只换 `Program.cs` 与 `FaceLocalLibraryClient.cs`，无迁移；回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-log-warning-20261205065019`，源码备份 `master-Vite/backups/face-local-log-warning-20261205064958`）。部署后这一类日志为 0 行。同步任务只在有增删或失败时打日志（`本地人脸特征库核对完成` / `核对已暂停` 等），平时不出声；要确认它在跑，可以在影子机上统计来自新加坡的 443 包（门店营业时间会混入镜像流量）。
 
-**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
+**首个营业上午对照（12-05，截至 UTC 01:00，1013）**：按报文的 `BodySha256` 把影子机 `shadow-20261205.jsonl` 与生产库 `FaceMatchEvaluation.Decision` 逐条对上（2 回头客、3 新访客、4 质量不达标）。
+
+- 新加坡 1,330 条全部镜像到悉尼并处理完，0 遗漏、0 失败；名单命中 2 / 2 与腾讯云是同两条抓拍、同一名单条目，员工命中两边都是 0。
+- 逐条一致只有 50.8%，差异几乎全在质量判定：腾讯云判「质量不达标」的 709 条里，本地引擎（当时没有评分门槛）照常比对了 588 条，所以本地新访客 988 条，腾讯云只有 479 条。两边都判为可用的 621 条里，新访客 / 回头客一致 89.2%。
+- 用 `FaceCaptureImage.FaceScore`（海康评分）模拟门槛：30 → 逐条一致 76.6%；**40 → 81.9%（质量判定一致 85.4%，新访客 466 对 479）**；50 → 76.4%。这是近似值，被拦下的抓拍本来不会进本地访客库，没有逐条重放。
+- 负载：单条处理中位 482ms、九成 533ms；CPU 平均约 10%、峰值 19%，低于 t4g.large 的 30% 基线，积分持续上涨。
+
+据此在影子机开了评分门槛 40（上表最后一行）。重建后约 2 秒，名单库、员工库就被主后台重新核对完（各 2 人）。开门槛后的头 7 分钟（UTC 02:24–02:31）共 96 条：评分 < 40 的 55 条全部判为质量不达标；逐条一致 85.4%，质量判定一致 88.5%，新访客本地 31 对腾讯云 34，0 失败。
+
+**注意：评分门槛同样会拦名单比对。** `PassesQualityGate` 在访客 / 员工比对和名单比对前都会判断，评分低于门槛的抓拍连名单库也不搜。生产库里从 11-28 有摄像机评分起，名单命中共 29 次，评分 36 的有 2 次（12-04 05:00、12-05 00:29 UTC），其余都 ≥ 41；这两次的前后十几分钟内，同一人都有评分更高的命中，按到店次数算没有漏掉。影子对照期间评估名单召回时，要把这类「评分低于门槛、腾讯云命中」的抓拍单独列出，不能算作本地引擎漏检。
+
+**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少，以及要不要让名单比对绕过评分门槛（目前名单比对也会被拦）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
