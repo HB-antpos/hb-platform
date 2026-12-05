@@ -3,6 +3,7 @@ package com.hbweb.deviceagent.sync
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.os.UserManager
 import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.BuildConfig
@@ -11,6 +12,10 @@ import com.hbweb.deviceagent.core.AgentMessages
 import com.hbweb.deviceagent.core.AppPolicy
 import com.hbweb.deviceagent.core.AppStatus
 import com.hbweb.deviceagent.core.ArtifactVerifier
+import com.hbweb.deviceagent.core.CommandOutcome
+import com.hbweb.deviceagent.core.CommandResult
+import com.hbweb.deviceagent.core.DeviceCommand
+import com.hbweb.deviceagent.core.DeviceCommands
 import com.hbweb.deviceagent.core.DevicePolicy
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.Heartbeat
@@ -27,6 +32,7 @@ import com.hbweb.deviceagent.install.SessionInstaller
 import com.hbweb.deviceagent.net.AgentApi
 import com.hbweb.deviceagent.net.ApiException
 import com.hbweb.deviceagent.policy.BaselineApplier
+import com.hbweb.deviceagent.policy.LockScreenReset
 import java.io.File
 import java.time.LocalTime
 import java.util.concurrent.locks.ReentrantLock
@@ -36,7 +42,11 @@ internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILE
 internal data class SyncReport(val status: SyncStatus, val detail: String?)
 
 /**
- * 一轮同步：登记（如果还没登记）→ 取策略 → 装应用 → 套基线 → 发心跳。
+ * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 发心跳。
+ *
+ * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 发心跳」：
+ * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径存在的唯一目的，
+ * 是让忘了密码又重启过的平板还能收到「重置锁屏密码」。
  * 定时任务、开通页、状态页的「立即同步」走的都是这一个入口，用一把进程内的锁保证不并发。
  * 只在后台线程调用。
  */
@@ -46,7 +56,9 @@ internal class PolicySync(anyContext: Context) {
   private val inspector = PackageInspector(context)
   private val installer = SessionInstaller(context)
   private val baseline = BaselineApplier(context, store, inspector)
-  private val artifactsDir = File(context.filesDir, "artifacts")
+  private val lockReset = LockScreenReset(context, store)
+  // 用到时才取：未解锁时这个目录打不开，而未解锁的那条路径也用不到它。
+  private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
   fun run(onStep: (String) -> Unit, cancelled: () -> Boolean): SyncReport {
     if (!lock.tryLock()) return SyncReport(SyncStatus.BUSY, null)
@@ -61,9 +73,16 @@ internal class PolicySync(anyContext: Context) {
 
   private fun sync(onStep: (String) -> Unit, cancelled: () -> Boolean): SyncReport {
     if (!AdminReceiver.isDeviceOwner(context)) return SyncReport(SyncStatus.NOT_OWNER, null)
-    baseline.grantSelfSerialAccess(context)
+    val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
+    if (unlocked) {
+      baseline.grantSelfSerialAccess(context)
+      // 放在登记之前：扫码开通时平板还没有密码，这时登记的令牌立即生效。
+      lockReset.ensureToken()
+    }
 
     if (!store.isEnrolled) {
+      // 登记要读写开通参数、可能弹界面，都是解锁之后的事。
+      if (!unlocked) return SyncReport(SyncStatus.NOT_ENROLLED, null)
       val params = store.pendingEnrollment ?: return SyncReport(SyncStatus.NOT_ENROLLED, null)
       onStep(context.getString(R.string.step_enrolling))
       try {
@@ -79,9 +98,13 @@ internal class PolicySync(anyContext: Context) {
 
     onStep(context.getString(R.string.step_fetching_policy))
     var policyError: String? = null
+    var freshBody: String? = null
     val fetched: DevicePolicy? = try {
       val body = AgentMessages.policyBody(api.fetchPolicy()) ?: throw PolicyFormatException("策略响应不是 JSON")
-      PolicyParser.parse(body).also { store.policyJson = body }
+      PolicyParser.parse(body).also {
+        store.policyJson = body
+        freshBody = body
+      }
     } catch (error: ApiException) {
       policyError = error.message
       null
@@ -98,6 +121,14 @@ internal class PolicySync(anyContext: Context) {
       }
     } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError)
 
+    // 指令只认这一轮刚取到的响应，不认缓存；排在装应用之前，免得被一次大的下载拖住。
+    freshBody?.let { runCommands(DeviceCommands.parse(it)) }
+
+    if (!unlocked) {
+      sendHeartbeat(api, policy, emptyList())
+      return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
+    }
+
     val pending = mutableListOf<String>()
     if (fetched != null) {
       for (app in InstallPlanner.order(policy.apps)) {
@@ -112,16 +143,40 @@ internal class PolicySync(anyContext: Context) {
     store.appliedPolicyVersion = policy.policyVersion
 
     onStep(context.getString(R.string.step_reporting))
-    try {
-      api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, baselineProblems)))
-    } catch (error: ApiException) {
-      // 心跳发不出去不算这一轮失败，下一轮会再发。
-    }
+    sendHeartbeat(api, policy, baselineProblems)
 
     return when {
       fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError)
       pending.isNotEmpty() -> SyncReport(SyncStatus.APPS_PENDING, pending.joinToString())
       else -> SyncReport(SyncStatus.OK, null)
+    }
+  }
+
+  private fun sendHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>) {
+    try {
+      api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems)))
+    } catch (error: ApiException) {
+      // 心跳发不出去不算这一轮失败，下一轮会再发。
+    }
+  }
+
+  /**
+   * 执行总部下的指令。每条执行完立刻把「已处理到的编号 + 结果」一次落盘，结果随后面的心跳上报。
+   * 先执行后落盘：中途进程被结束的话这条会再执行一次。目前唯一的指令是清空锁屏密码，重复执行无害。
+   * 失败的指令同样记为已处理，不自动重试——要再试由总部重新下达（新的编号）。
+   */
+  private fun runCommands(commands: List<DeviceCommand>) {
+    var journal = store.commandJournal
+    for (command in DeviceCommands.pending(commands, journal.lastHandledId)) {
+      val (outcome, detail) = when (command.type) {
+        DeviceCommands.RESET_LOCK_PASSWORD -> {
+          val failure = lockReset.clearPassword()
+          (if (failure == null) CommandOutcome.DONE else CommandOutcome.FAILED) to failure
+        }
+        else -> CommandOutcome.UNSUPPORTED to null
+      }
+      journal = journal.recorded(CommandResult(command.id, command.type, outcome, detail, System.currentTimeMillis()))
+      store.commandJournal = journal
     }
   }
 
@@ -259,6 +314,8 @@ internal class PolicySync(anyContext: Context) {
       policyProblems = policy?.problems.orEmpty() + extraProblems,
       sentAtMs = System.currentTimeMillis(),
       cashier = store.cashierLink,
+      lockReset = lockReset.status(),
+      commands = store.commandJournal,
     )
   }
 

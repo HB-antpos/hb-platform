@@ -589,6 +589,14 @@ namespace BlazorApp.Shared.Constants
                 public const string Manage =
                     "DeviceRegistration.MobileActivationCodes.Manage";
             }
+
+            /// <summary>安卓平板「设备管家」里单独授权的高敏操作。</summary>
+            public static class DeviceAgent
+            {
+                /// <summary>远程清空受管平板的锁屏密码。</summary>
+                public const string ResetLockPassword =
+                    "DeviceRegistration.DeviceAgent.ResetLockPassword";
+            }
         }
 
         public static class LocalPurchase

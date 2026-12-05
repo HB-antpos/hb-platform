@@ -67,6 +67,10 @@ data class Heartbeat(
   val sentAtMs: Long,
   /** 本机收银 App 报上来的收银机身份；没报过为 null。 */
   val cashier: CashierLink? = null,
+  /** 能不能远程重置锁屏密码；这一版之前的管家不报这一项。 */
+  val lockReset: LockResetStatus? = null,
+  /** 指令已处理到哪个编号，以及最近几条的结果。 */
+  val commands: CommandJournal? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -145,6 +149,17 @@ object AgentMessages {
             .put("deviceCode", link.deviceCode)
             .put("reportedAtMs", link.reportedAtMs)
         } ?: JSONObject.NULL,
+      )
+      .put(
+        "lockReset",
+        heartbeat.lockReset?.let { status ->
+          JSONObject().put("tokenRegistered", status.tokenRegistered).put("tokenActive", status.tokenActive)
+        } ?: JSONObject.NULL,
+      )
+      .put("lastCommandId", heartbeat.commands?.lastHandledId ?: JSONObject.NULL)
+      .put(
+        "commandResults",
+        JSONArray().also { array -> heartbeat.commands?.results?.forEach { array.put(CommandJournal.resultJson(it)) } },
       )
   }
 }

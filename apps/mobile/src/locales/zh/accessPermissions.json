@@ -195,6 +195,10 @@
       "name": "管理设备开通码",
       "description": "Web 页面 /system/device-registration - 为可管理分店创建和撤销一次性 POS 设备开通码"
     },
+    "DeviceRegistration.DeviceAgent.ResetLockPassword": {
+      "name": "重置受管平板锁屏密码",
+      "description": "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"
