@@ -76,6 +76,7 @@
     },
     "actions": {
       "detail": "详情",
+      "changeStore": "改门店",
       "revoke": "吊销"
     },
     "revoke": {
@@ -85,6 +86,21 @@
       "ok": "吊销",
       "success": "已吊销",
       "failed": "吊销失败，请稍后重试"
+    },
+    "changeStore": {
+      "title": "改到另一家门店",
+      "ok": "改门店",
+      "device": "平板",
+      "currentStore": "当前门店",
+      "newStore": "改到",
+      "newStoreRequired": "请选择要改到的门店",
+      "newStorePlaceholder": "选择门店",
+      "storesUnavailable": "门店列表没读到，暂时不能改门店。请刷新页面后重试。",
+      "effectNote": "只改总部登记的门店：平板凭据不变，不用恢复出厂，也不用重新扫码。平板下一次取策略起，按新门店算收银 App 的试点版本和管家自升级范围。",
+      "cashierNote": "收银 App 自己的门店绑定不会跟着变，要到店里在收银 App 上换绑到新门店；换绑前，详情里会提示收银机门店与登记的门店不一致。",
+      "tabletNote": "平板上管家状态页显示的仍是开通时的门店号，那是本机记录，不影响管理。",
+      "success": "已改到 {{store}}",
+      "failed": "改门店失败，请稍后重试"
     },
     "detail": {
       "title": "平板详情",
@@ -157,6 +173,7 @@
       "DEVICE_AGENT_INVALID_REQUEST": "提交的内容不完整或格式不对，请检查后重试",
       "DEVICE_AGENT_STORE_NOT_FOUND": "找不到这个门店，请刷新页面后重新选择",
       "DEVICE_AGENT_DEVICE_NOT_FOUND": "找不到这台平板，列表可能已变化，请刷新",
+      "DEVICE_AGENT_DEVICE_REVOKED": "这台平板已被吊销，不能再改门店",
       "DEVICE_AGENT_POLICY_SAVE_FAILED": "策略保存失败，请稍后重试"
     },
     "policy": {

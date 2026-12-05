@@ -249,3 +249,12 @@ export async function revokeDeviceAgentDevice(deviceId: string): Promise<DeviceA
   )
   return normalizeDevice(unwrapApiData(response))
 }
+
+/** 把一台平板改到另一家门店：只改总部登记的门店号，凭据不变。返回改后的这一行。 */
+export async function changeDeviceAgentDeviceStore(deviceId: string, storeCode: string): Promise<DeviceAgentDevice> {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/store`,
+    { storeCode },
+  )
+  return normalizeDevice(unwrapApiData(response))
+}

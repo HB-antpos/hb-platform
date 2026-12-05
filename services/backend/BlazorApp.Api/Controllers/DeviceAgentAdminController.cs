@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers;
 
 /// <summary>
-/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备。
+/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店。
 /// 权限沿用「设备注册」那一对（看 / 管），第 1 期不新增权限码。
 /// </summary>
 [ApiController]
@@ -42,6 +42,11 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
     public async Task<IActionResult> RevokeDevice(string deviceId) =>
         ToResult(await service.RevokeDeviceAsync(deviceId, OperatorName));
 
+    [HttpPost("devices/{deviceId}/store")]
+    [Authorize(Policy = Permissions.DeviceRegistration.Manage)]
+    public async Task<IActionResult> ChangeDeviceStore(string deviceId, [FromBody] DeviceAgentChangeStoreRequest request) =>
+        ToResult(await service.ChangeDeviceStoreAsync(deviceId, request, OperatorName));
+
     private string OperatorName => User.Identity?.Name ?? "System";
 
     private IActionResult ToResult<T>(ApiResponse<T> response)
@@ -56,6 +61,8 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
             // 乐观锁没对上：让前端刷新后重试，与各 App 更新策略的保存一致。
             DeviceAgentErrorCodes.PolicyVersionRequired or DeviceAgentErrorCodes.PolicyVersionConflict => Conflict(response),
             DeviceAgentErrorCodes.DeviceNotFound or DeviceAgentErrorCodes.StoreNotFound => NotFound(response),
+            // 平板已被吊销：资源在、但当前状态不允许这个操作。
+            DeviceAgentErrorCodes.DeviceRevoked => Conflict(response),
             DeviceAgentErrorCodes.PolicySaveFailed => StatusCode(StatusCodes.Status500InternalServerError, response),
             _ => BadRequest(response),
         };

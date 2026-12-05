@@ -120,6 +120,8 @@
 
 **不想恢复出厂的平板**：移除全部账号后 `adb shell dpm set-device-owner com.hbweb.deviceagent/.AdminReceiver`。第 0 步两台真机都是这样设的；有账号时系统直接拒绝（`Not allowed to set the device owner because there are already some accounts on the device`）。这条路要接电脑，只适合总部手里的平板。
 
+**换门店（12-05 补）**：平板搬到另一家店不必恢复出厂。Web 列表上点「改门店」，只改总部登记的门店号，凭据不变；平板下一次取策略起按新门店算收银试点版本和管家自升级范围。收银 App 的门店绑定仍要到店换绑。
+
 ### 3. 中心接口
 
 管家**直连主 API**，不经过 POS API。收银 App 查安装包版本本来就是这么做的（平板能访问这个域名）；而远程协助那条「平板 → POS API → 中心」的通路要求先有收银机身份——开通时收银 App 还没注册，管家手里没有设备授权码，过不了 POS API 的设备认证。

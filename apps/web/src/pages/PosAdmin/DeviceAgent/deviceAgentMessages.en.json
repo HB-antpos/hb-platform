@@ -76,6 +76,7 @@
     },
     "actions": {
       "detail": "Details",
+      "changeStore": "Change store",
       "revoke": "Revoke"
     },
     "revoke": {
@@ -85,6 +86,21 @@
       "ok": "Revoke",
       "success": "Revoked",
       "failed": "Could not revoke. Try again shortly."
+    },
+    "changeStore": {
+      "title": "Move to another store",
+      "ok": "Change store",
+      "device": "Tablet",
+      "currentStore": "Current store",
+      "newStore": "New store",
+      "newStoreRequired": "Select the new store",
+      "newStorePlaceholder": "Select a store",
+      "storesUnavailable": "The store list could not be loaded, so the store cannot be changed right now. Refresh the page and try again.",
+      "effectNote": "This only changes the store recorded at head office. The tablet keeps its credentials, so there is no factory reset or new QR scan. From its next policy fetch, the cashier app pilot version and agent self-update scope follow the new store.",
+      "cashierNote": "The cashier app's own store binding does not change. Rebind the cashier app to the new store on site; until then, the details show that the register's store differs from the enrolled store.",
+      "tabletNote": "The agent status screen on the tablet still shows the store from enrolment. That is a local record and does not affect management.",
+      "success": "Moved to {{store}}",
+      "failed": "Could not change the store. Try again shortly."
     },
     "detail": {
       "title": "Tablet details",
@@ -157,6 +173,7 @@
       "DEVICE_AGENT_INVALID_REQUEST": "The request is incomplete or malformed. Check it and try again.",
       "DEVICE_AGENT_STORE_NOT_FOUND": "Store not found. Refresh the page and select it again.",
       "DEVICE_AGENT_DEVICE_NOT_FOUND": "Tablet not found. The list may have changed; refresh it.",
+      "DEVICE_AGENT_DEVICE_REVOKED": "This tablet has been revoked, so its store cannot be changed.",
       "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly."
     },
     "policy": {
