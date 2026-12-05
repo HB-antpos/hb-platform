@@ -141,4 +141,6 @@ export interface DeviceAgentEnrollmentTokenCreated {
   token: string
   storeCode: string
   expiresAtUtc: string | null
+  /** 开机向导扫码开通用的二维码内容（带着同一个开通码）；服务器没放管家安装包时为 null。 */
+  provisioningQrPayload: string | null
 }

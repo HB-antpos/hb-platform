@@ -27,6 +27,12 @@ function readBody(call: { init?: RequestInit }) {
   return JSON.parse(String(call.init?.body)) as Record<string, unknown>
 }
 
+// 形状与服务端一致即可（一段 JSON 文本）；前端只透传给二维码组件，不看里面的内容。
+const PROVISIONING_QR_PAYLOAD = JSON.stringify({
+  'android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME': 'com.hbweb.deviceagent/.AdminReceiver',
+  'android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE': { enrollToken: 'ABCDEFGHJKLMNPQRSTUV', storeCode: '1042' },
+})
+
 const policyData = {
   policyVersion: 3,
   document: {
@@ -150,9 +156,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return policyPutResponse()
   }
   if (url.endsWith('/api/device-agent/admin/enrollment-tokens')) {
+    // 服务器没放管家安装包时不带二维码内容：用有效期 60 分钟那次请求模拟。
+    const withQr = readBody({ init }).validMinutes !== 60
     return json({
       success: true,
-      data: { token: 'ABCDE-FGHJK-LMNPQ-RSTUV', storeCode: '1042', expiresAtUtc: '2026-12-06T01:00:00Z' },
+      data: {
+        token: 'ABCDE-FGHJK-LMNPQ-RSTUV',
+        storeCode: '1042',
+        expiresAtUtc: '2026-12-06T01:00:00Z',
+        ...(withQr ? { provisioningQrPayload: PROVISIONING_QR_PAYLOAD } : {}),
+      },
     })
   }
   if (url.includes('/revoke')) {
@@ -268,6 +281,7 @@ try {
   const created = await createDeviceAgentEnrollmentToken({ storeCode: '1042', validMinutes: 1440, note: '  前台 2 号  ' })
   assertEqual(created.token, 'ABCDE-FGHJK-LMNPQ-RSTUV', '开通码明文')
   assertEqual(created.expiresAtUtc, '2026-12-06T01:00:00Z', '失效时间')
+  assertEqual(created.provisioningQrPayload, PROVISIONING_QR_PAYLOAD, '二维码内容原样透传，不解析不改写')
   const tokenCall = calls.find((call) => call.url.endsWith('/enrollment-tokens'))
   assert(tokenCall, '应发出生成开通码请求')
   assertEqual(tokenCall.init?.method, 'POST', '生成开通码用 POST')
@@ -277,8 +291,9 @@ try {
   assertEqual(tokenBody.note, '前台 2 号', '备注去空白')
 
   calls.length = 0
-  await createDeviceAgentEnrollmentToken({ storeCode: '1042', validMinutes: 60, note: '   ' })
+  const withoutQr = await createDeviceAgentEnrollmentToken({ storeCode: '1042', validMinutes: 60, note: '   ' })
   assert(!('note' in readBody(calls[0])), '空备注不提交')
+  assertEqual(withoutQr.provisioningQrPayload, null, '服务器没放管家安装包时没有二维码内容')
 
   // ---------- 吊销 ----------
   calls.length = 0

@@ -200,8 +200,16 @@ public sealed class DeviceAgentCreateEnrollmentTokenRequest
     public string? Note { get; set; }
 }
 
-/// <summary>开通码明文只在生成时返回这一次，库里只存哈希。</summary>
-public sealed record DeviceAgentEnrollmentTokenCreatedDto(string Token, string StoreCode, DateTime ExpiresAtUtc);
+/// <summary>
+/// 开通码明文只在生成时返回这一次，库里只存哈希。
+/// ProvisioningQrPayload 是开机向导扫码开通用的二维码内容（里面带着同一个开通码，同样只出现这一次）；
+/// 服务器上没放管家安装包时为 null——没有包可下，扫了也开通不了，只能走手填开通码那条路。
+/// </summary>
+public sealed record DeviceAgentEnrollmentTokenCreatedDto(
+    string Token,
+    string StoreCode,
+    DateTime ExpiresAtUtc,
+    string? ProvisioningQrPayload = null);
 
 public sealed class DeviceAgentDeviceDto
 {

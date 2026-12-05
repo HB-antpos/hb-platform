@@ -1,4 +1,5 @@
-import { Alert, Button, Descriptions, Form, Input, Modal, Select, Space, Typography, message } from 'antd'
+import { QRCodeSVG } from '@rc-component/qrcode'
+import { Alert, Button, Descriptions, Divider, Form, Input, Modal, Select, Space, Typography, message } from 'antd'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createDeviceAgentEnrollmentToken } from '../../../services/deviceAgentService'
@@ -83,6 +84,31 @@ export default function EnrollmentTokenModal({ open, stores, storeLabel, onClose
         )}
       >
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          {created.provisioningQrPayload ? (
+            <>
+              <Typography.Text strong>{t('deviceAgent.token.qrTitle')}</Typography.Text>
+              {/* 白底 + 四模块静区写进 SVG：深色主题下也能扫。内容约 530 字节，纠错取 L 让每个点更大。 */}
+              <div style={{ width: '100%', maxWidth: 320, margin: '0 auto' }}>
+                <QRCodeSVG
+                  value={created.provisioningQrPayload}
+                  size={320}
+                  marginSize={4}
+                  level="L"
+                  title={t('deviceAgent.token.qrAlt')}
+                  style={{ display: 'block', width: '100%', height: 'auto' }}
+                />
+              </div>
+              <Typography.Paragraph style={{ marginBottom: 0 }}>
+                {t('deviceAgent.token.qrHowTo', { storeCode: created.storeCode })}
+              </Typography.Paragraph>
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                {t('deviceAgent.token.qrWelcomeOnly')}
+              </Typography.Paragraph>
+              <Divider plain style={{ margin: 0 }}>{t('deviceAgent.token.manualTitle')}</Divider>
+            </>
+          ) : (
+            <Alert type="info" showIcon message={t('deviceAgent.token.qrUnavailable')} />
+          )}
           {/* 平板上要手敲，所以用等宽大字、5 位一组原样显示 */}
           <Typography.Text
             copyable={{ text: created.token }}
