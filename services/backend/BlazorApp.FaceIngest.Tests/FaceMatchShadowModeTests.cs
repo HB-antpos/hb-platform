@@ -139,6 +139,31 @@ public sealed class FaceMatchShadowModeTests : IDisposable
     }
 
     [Fact]
+    public async Task 摄像机评分低于门槛_客流记低质量_名单照常比对_记会命中()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true, unwelcome: true)],
+            credentials: false,
+            configure: settings =>
+            {
+                Shadow()(settings);
+                settings["FaceMatch:Quality:MinCameraScore"] = "40";
+            },
+            localEngine: true);
+        var face = Face(3);
+        var personId = harness.LocalEngine.Enroll(FaceGroups.Unwelcome, face);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        await harness.PostAsync(Capture(face, 1, "36"));
+
+        await harness.RunAsync();
+
+        AssertNothingWrittenToProduction(harness);
+        var result = Assert.Single(Results());
+        Assert.Equal("LowQuality", result.GetProperty("decision").GetString());
+        Assert.Equal(1, result.GetProperty("unwelcomeHits").GetInt32());
+    }
+
+    [Fact]
     public async Task 名单条目已过期_不算会命中()
     {
         using var harness = await MatchHarness.CreateAsync([Profile(unwelcome: true)], credentials: false, configure: Shadow(), localEngine: true);

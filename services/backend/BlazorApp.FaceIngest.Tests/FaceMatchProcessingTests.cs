@@ -201,6 +201,23 @@ public sealed class FaceMatchProcessingTests
     }
 
     [Fact]
+    public async Task Capture加名单_摄像机评分低于门槛_照常检查名单()
+    {
+        var listedFace = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(mode: 1, unwelcome: true, allowedSubjects: "仅内部测试员工")],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, listedFace);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        await harness.PostAsync(Capture(listedFace, 1, "20"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Store.Tasks);
+        Assert.Equal([FaceGroups.Unwelcome], Assert.Single(harness.Engine.Searches).GroupIds.ToArray());
+    }
+
+    [Fact]
     public async Task Capture加名单_没命中或条目过期_不建任务_照常入库()
     {
         var listedFace = Face(7);
@@ -584,6 +601,85 @@ public sealed class FaceMatchProcessingTests
 
         Assert.Single(harness.Engine.Searches);
         Assert.Equal(0, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_名单照常比对_命中建任务_客流仍计低质量()
+    {
+        var listedFace = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, listedFace);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        // 生产上真实出现过的情形：名单上的人，摄像机评分 36。
+        await harness.PostAsync(Capture(listedFace, 1, "36"));
+
+        await harness.RunAsync();
+
+        var task = Assert.Single(harness.Store.Tasks);
+        Assert.Equal(new string('e', 32), task.EntryId);
+        Assert.Single(harness.Hits.Saved);
+        // 只搜员工库 + 名单库（员工命中优先），最低分取两者中较低的员工阈值；不建也不搜当日访客库。
+        var search = Assert.Single(harness.Engine.Searches);
+        Assert.Equal([FaceGroups.Staff, FaceGroups.Unwelcome], search.GroupIds.ToArray());
+        Assert.Equal(85d, search.MinScore);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        // 客流口径不变：照常计低质量、判定低质量。
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.LowQuality, total.UniqueVisitor));
+        Assert.Equal(EvaluationDecision.LowQuality, Assert.Single(harness.Store.Evaluations).Decision);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_员工命中优先_不建名单任务_也不计员工()
+    {
+        var face = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        harness.Engine.Enroll(FaceGroups.Staff, face);
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, face);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        await harness.PostAsync(Capture(face, 1, "36"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.Store.Tasks);
+        Assert.Empty(harness.Hits.Saved);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.LowQuality, total.StaffMatch));
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_没开员工排除_只搜名单库()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        await harness.PostAsync(Capture(Face(2), 1, "20"));
+
+        await harness.RunAsync();
+
+        var search = Assert.Single(harness.Engine.Searches);
+        Assert.Equal([FaceGroups.Unwelcome], search.GroupIds.ToArray());
+        Assert.Equal(95d, search.MinScore);
+        Assert.Empty(harness.Store.Tasks);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Equal(1, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_尺寸不足_开了名单也不比对()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, unwelcome: true)]);
+        await harness.PostAsync(Capture(Face(2, 60, 60)));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Equal(1, harness.Store.Total().LowQuality);
     }
 
     [Fact]

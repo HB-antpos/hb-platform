@@ -173,10 +173,26 @@ internal sealed class FaceMatchPipeline
                 continue;
             }
 
-            if (!PassesQualityGate(face))
+            if (!PassesBasicQualityGate(face))
             {
                 counters.LowQuality++;
                 Judge(EvaluationDecision.LowQuality, null, null);
+                continue;
+            }
+
+            if (!PassesCameraScoreGate(face))
+            {
+                // 关键逻辑：摄像机评分门槛只管客流统计。照常计低质量、写低质量判定，不搜访客库、也不建当日访客库；
+                // 但名单比对不受它限制——评分低的抓拍里同样有名单上的人（生产上有评分 36 的真实命中），
+                // 漏一次提醒的代价比多一次比对大。所以开了名单的门店单独再搜一次名单库，命中照常建任务。
+                counters.LowQuality++;
+                Judge(EvaluationDecision.LowQuality, null, null);
+                if (mode.Unwelcome
+                    && await SearchUnwelcomeOnlyAsync(engine, capture, face, thresholds, mode.StaffExclusion, now, cancellationToken) == UnwelcomeOnlyResult.TaskCreated)
+                {
+                    unwelcomeTasks++;
+                }
+
                 continue;
             }
 
@@ -458,39 +474,73 @@ internal sealed class FaceMatchPipeline
         foreach (var face in capture.Faces.Take(MaxFacesPerCapture))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!PassesQualityGate(face))
+            // 名单检查只看尺寸与体积，不看摄像机评分（理由见 Match 流程里评分门槛那一段）。
+            if (!PassesBasicQualityGate(face))
             {
                 continue;
             }
 
-            // 只搜名单库，且用名单阈值作最低分：没过阈值的候选腾讯云不会返回，也就不会有任何无关分数落下来。
-            var search = await CallAsync(
-                static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
-                (engine.Matcher, Groups: (IReadOnlyList<string>)[FaceGroups.Unwelcome], Face: face, MinScore: (double?)thresholds.Unwelcome),
-                capture,
-                engine.Kind,
-                cancellationToken);
-            if (search.Error is not null)
+            switch (await SearchUnwelcomeOnlyAsync(engine, capture, face, thresholds, staffFirst: false, now, cancellationToken))
             {
-                // 账号级 / 请求级错误已在 CallAsync 里按节流告警并熔断；这里不再继续搜这条抓拍的其余人脸。
-                return tasks;
-            }
-
-            var result = search.Value!;
-            if (result.Status == FaceSearchStatus.NoUsableFace)
-            {
-                continue;
-            }
-
-            if (result.BestIn(FaceGroups.Unwelcome) is { } listHit
-                && listHit.Score >= thresholds.Unwelcome
-                && await TryCreateUnwelcomeTaskAsync(capture, face, listHit, now, cancellationToken))
-            {
-                tasks++;
+                case UnwelcomeOnlyResult.CallFailed:
+                    // 账号级 / 请求级错误已在 CallAsync 里按节流告警并熔断；这里不再继续搜这条抓拍的其余人脸。
+                    return tasks;
+                case UnwelcomeOnlyResult.TaskCreated:
+                    tasks++;
+                    break;
             }
         }
 
         return tasks;
+    }
+
+    /// <summary>只为名单比对做的一次搜索的结果。</summary>
+    private enum UnwelcomeOnlyResult
+    {
+        NoTask,
+        TaskCreated,
+        CallFailed,
+    }
+
+    /// <summary>
+    /// 只为名单比对搜一次：不搜访客库、不计数、不写判定。用名单阈值作最低分，没过阈值的候选引擎不会返回，
+    /// 也就不会有任何无关分数落下来。<paramref name="staffFirst"/> 时连员工库一起搜，员工命中就不算名单命中，
+    /// 与 Match 主流程「员工命中优先」一致。调用失败已在 CallAsync 里按节流告警并熔断，这里只把结果带回。
+    /// </summary>
+    private async Task<UnwelcomeOnlyResult> SearchUnwelcomeOnlyAsync(
+        EngineBinding engine,
+        MatchCapture capture,
+        MatchFace face,
+        StoreThresholds thresholds,
+        bool staffFirst,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> groups = staffFirst ? [FaceGroups.Staff, FaceGroups.Unwelcome] : [FaceGroups.Unwelcome];
+        var minScore = staffFirst ? Math.Min(thresholds.Staff, thresholds.Unwelcome) : thresholds.Unwelcome;
+        var search = await CallAsync(
+            static (state, ct) => state.Matcher.SearchAsync(new FaceSearchRequest(state.Groups, state.Face.Data, state.MinScore), ct),
+            (engine.Matcher, Groups: groups, Face: face, MinScore: (double?)minScore),
+            capture,
+            engine.Kind,
+            cancellationToken);
+        if (search.Error is not null)
+        {
+            return UnwelcomeOnlyResult.CallFailed;
+        }
+
+        var result = search.Value!;
+        if (result.Status == FaceSearchStatus.NoUsableFace
+            || (staffFirst && result.BestIn(FaceGroups.Staff) is { } staffHit && staffHit.Score >= thresholds.Staff))
+        {
+            return UnwelcomeOnlyResult.NoTask;
+        }
+
+        return result.BestIn(FaceGroups.Unwelcome) is { } listHit
+            && listHit.Score >= thresholds.Unwelcome
+            && await TryCreateUnwelcomeTaskAsync(capture, face, listHit, now, cancellationToken)
+            ? UnwelcomeOnlyResult.TaskCreated
+            : UnwelcomeOnlyResult.NoTask;
     }
 
     // ---------------------------------------------------------------- 引擎选择
@@ -857,19 +907,27 @@ internal sealed class FaceMatchPipeline
 
     // ---------------------------------------------------------------- 小工具
 
+    /// <summary>完整质量闸门 = 尺寸与体积 + 摄像机评分。用于不涉及名单的比对（Capture 评估）。</summary>
+    private bool PassesQualityGate(MatchFace face) => PassesBasicQualityGate(face) && PassesCameraScoreGate(face);
+
     /// <summary>
-    /// 质量闸门（本地免费）：最小边长与最小体积，用解析器已有的宽高，不引图像库。宽高未知按不达标处理。
-    /// 另可按摄像机人脸评分把关（<see cref="FaceMatchSettings.MinCameraFaceScore"/>，0 = 不启用）：
-    /// 评分低于门槛的图多半模糊、侧脸或遮挡，送去比对也只会被判低质量，白白消耗一次调用。
-    /// 关键逻辑：摄像机没给评分（null）时不拦——没有依据判断质量，宁可照常比对，也不把整台摄像机的抓拍全部挡掉。
+    /// 尺寸与体积闸门（本地免费）：最小边长与最小体积，用解析器已有的宽高，不引图像库。宽高未知按不达标处理。
+    /// 这一关不过的图连人脸都难以检出，所有比对（含名单）都不做。
     /// </summary>
-    private bool PassesQualityGate(MatchFace face)
+    private bool PassesBasicQualityGate(MatchFace face)
         => face.Width is int width && face.Height is int height
             && Math.Min(width, height) >= _settings.MinFaceEdgePixels
-            && face.Data.Length >= _settings.MinFaceBytes
-            && (_settings.MinCameraFaceScore <= 0
-                || face.CameraScore is not decimal cameraScore
-                || cameraScore >= _settings.MinCameraFaceScore);
+            && face.Data.Length >= _settings.MinFaceBytes;
+
+    /// <summary>
+    /// 摄像机评分闸门（<see cref="FaceMatchSettings.MinCameraFaceScore"/>，0 = 不启用）：评分低于门槛的图多半模糊、
+    /// 侧脸或遮挡，客流比对会被判低质量，白白消耗一次调用。只拦客流与员工比对，名单比对不受它限制。
+    /// 关键逻辑：摄像机没给评分（null）时不拦——没有依据判断质量，宁可照常比对，也不把整台摄像机的抓拍全部挡掉。
+    /// </summary>
+    private bool PassesCameraScoreGate(MatchFace face)
+        => _settings.MinCameraFaceScore <= 0
+            || face.CameraScore is not decimal cameraScore
+            || cameraScore >= _settings.MinCameraFaceScore;
 
     private bool IsStaffSuppressed(MatchCapture capture)
     {
