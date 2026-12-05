@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -139,6 +140,62 @@ public sealed class RemoteMaintenanceRustdeskArtifactProvider(
             file.Data.FileName,
             file.Data.SizeBytes);
     }
+}
+
+/// <summary>
+/// 扫码开通：新平板（或恢复出厂后的平板）在开机向导欢迎页连点 6 次、扫 Web 上生成的二维码，
+/// 系统按二维码里的地址下载管家、核对签名证书、把它设为设备所有者，再把附加参数交给管家去登记。
+/// 这里只负责拼二维码内容，字段全是安卓的标准字段；用的是 2026-12-05 在联想上实测通过的那一组（不带 Wi-Fi，向导会让人自己选）。
+/// </summary>
+public static class DeviceAgentProvisioning
+{
+    /// <summary>写进二维码的设备管理员组件名，与管家清单里的一致，发出去之后不能改。</summary>
+    public const string AdminComponent = DeviceAgentPackages.Agent + "/.AdminReceiver";
+
+    /// <summary>管家正式包里写死的服务器地址；二维码里的下载地址必须是同一个站点。</summary>
+    public const string PublicBaseUrl = "https://hotbargain.vip";
+
+    /// <summary>开机向导下载管家用的匿名地址（控制器路由里的那一段）。</summary>
+    public const string AnonymousDownloadRoute = "provisioning/agent.apk";
+    public const string AnonymousDownloadUrl = PublicBaseUrl + "/api/device-agent/" + AnonymousDownloadRoute;
+
+    /// <summary>
+    /// 管家正式签名证书的 SHA-256（公开信息）。这张证书永远不能换，所以写死在这里；
+    /// 与 apps/device-agent-android/scripts/release-apk-info.sh 里的是同一个值，有测试把两处锁在一起。
+    /// </summary>
+    public const string ReleaseCertificateSha256 = "7658bb33e263bcb86e67b1b6caa095aca1deaca303a0e9a14f4df407b6bcc664";
+
+    // 二维码不是网页内容，不需要把 / 之类转义成 \u 形式；内容越短，二维码越好扫。
+    private static readonly JsonSerializerOptions QrJsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>安卓要的校验值格式：证书 SHA-256 的原始字节做 URL 安全的 Base64，去掉末尾的等号。</summary>
+    public static string SignatureChecksum { get; } =
+        Convert.ToBase64String(Convert.FromHexString(ReleaseCertificateSha256))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+
+    /// <param name="plainToken">不带分隔符的 20 位开通码。</param>
+    public static string BuildQrPayload(string plainToken, string storeCode) =>
+        JsonSerializer.Serialize(
+            new Dictionary<string, object>
+            {
+                ["android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME"] = AdminComponent,
+                ["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"] = AnonymousDownloadUrl,
+                ["android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"] = SignatureChecksum,
+                // 不写这一项的话，开通时系统会停用一批它认为「不必需」的自带应用。
+                ["android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED"] = true,
+                // 键名与管家 EnrollmentParams 读的一致。
+                ["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"] = new Dictionary<string, string>
+                {
+                    ["enrollToken"] = plainToken,
+                    ["storeCode"] = storeCode,
+                },
+            },
+            QrJsonOptions);
 }
 
 public sealed class DeviceAgentOptions

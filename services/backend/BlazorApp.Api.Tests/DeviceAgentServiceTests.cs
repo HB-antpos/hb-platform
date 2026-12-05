@@ -105,6 +105,88 @@ public sealed class DeviceAgentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 生成开通码_放了管家安装包才带扫码开通内容_字段名与管家和系统约定一致()
+    {
+        var service = CreateService();
+        // 默认没放管家安装包：没有包可下，扫了也开通不了，所以不给二维码内容。
+        var withoutArtifact = await service.CreateEnrollmentTokenAsync(
+            new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = StoreCode },
+            "admin");
+        Assert.True(withoutArtifact.Success, withoutArtifact.Message);
+        Assert.Null(withoutArtifact.Data!.ProvisioningQrPayload);
+
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+        var created = await service.CreateEnrollmentTokenAsync(
+            new DeviceAgentCreateEnrollmentTokenRequest { StoreCode = StoreCode },
+            "admin");
+        Assert.True(created.Success, created.Message);
+        var payload = created.Data!.ProvisioningQrPayload;
+        Assert.NotNull(payload);
+        // 二维码由别的程序解析：斜杠不能被转义成 / 之类的写法（虽然合法，但白白把码变密）。
+        Assert.Contains("https://hotbargain.vip/api/device-agent/provisioning/agent.apk", payload, StringComparison.Ordinal);
+
+        using var document = JsonDocument.Parse(payload!);
+        var root = document.RootElement;
+        // 这五个键是安卓开机向导认的名字，一个字都不能改；多一个少一个都要回头在真机上重新验。
+        Assert.Equal(
+            new[]
+            {
+                "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE",
+                "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME",
+                "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION",
+                "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM",
+                "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED",
+            },
+            root.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            "com.hbweb.deviceagent/.AdminReceiver",
+            root.GetProperty("android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME").GetString());
+        Assert.Equal(
+            DeviceAgentProvisioning.AnonymousDownloadUrl,
+            root.GetProperty("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION").GetString());
+        Assert.Equal(
+            "dli7M-JjvLhuZ7G2yqCVrKHerKMDoOmhT030B7a8xmQ",
+            root.GetProperty("android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM").GetString());
+        // 必须是布尔值而不是字符串：留着系统自带应用，否则开通后连相机、文件管理都没有。
+        Assert.Equal(
+            JsonValueKind.True,
+            root.GetProperty("android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED").ValueKind);
+
+        // 附加参数的两个键名是管家（EnrollmentParams）按名字取的。
+        var extras = root.GetProperty("android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE");
+        Assert.Equal(
+            new[] { "enrollToken", "storeCode" },
+            extras.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(created.Data.Token.Replace("-", string.Empty), extras.GetProperty("enrollToken").GetString());
+        Assert.Equal(StoreCode, extras.GetProperty("storeCode").GetString());
+
+        // 二维码里的开通码就是这一个：平板拿它登记能成功。
+        var enrolled = await service.EnrollAsync(new DeviceAgentEnrollRequest
+        {
+            Token = extras.GetProperty("enrollToken").GetString(),
+            Device = Json("""{"manufacturer":"LENOVO","model":"TB373FU","serialNumber":"HA2ABCDE","sdkInt":36}"""),
+        });
+        Assert.True(enrolled.Success, enrolled.Message);
+    }
+
+    [Fact]
+    public void 扫码开通_签名校验值由正式证书指纹换算_且与出包核对脚本里的指纹是同一个()
+    {
+        // 校验值 = 证书 SHA-256 的 URL 安全 Base64（去掉填充）。算错一位，开机向导下完包就报「无法设置设备」。
+        Assert.Equal("dli7M-JjvLhuZ7G2yqCVrKHerKMDoOmhT030B7a8xmQ", DeviceAgentProvisioning.SignatureChecksum);
+        Assert.Equal(43, DeviceAgentProvisioning.SignatureChecksum.Length);
+        Assert.DoesNotContain('=', DeviceAgentProvisioning.SignatureChecksum);
+
+        // 出包核对脚本拦的是同一张证书：两处指纹必须一致，否则脚本放行的包扫码装不上。
+        var script = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "apps/device-agent-android/scripts/release-apk-info.sh"));
+        Assert.Contains(
+            $"EXPECTED_CERT_SHA256=\"{DeviceAgentProvisioning.ReleaseCertificateSha256}\"",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task 登记_成功发凭据且库里只存哈希_同一个开通码第二次被拒()
     {
         var service = CreateService();
@@ -986,6 +1068,37 @@ public sealed class DeviceAgentServiceTests : IDisposable
         _rustdesk.Artifact = null;
         var unresolved = Assert.IsType<ObjectResult>(await authenticated.GetPolicy());
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, unresolved.StatusCode);
+    }
+
+    [Fact]
+    public void 扫码开通下载_不带任何凭据也能下管家_没放包回404_地址与二维码里的一致()
+    {
+        var service = CreateService();
+        // 开机向导手里没有凭据：这个地址不看请求头。没放包时 404。
+        var missing = CreateController(service);
+        Assert.IsType<NotFoundObjectResult>(missing.DownloadProvisioningAgent());
+        Assert.Equal("no-store", missing.Response.Headers.CacheControl.ToString());
+
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+        var anonymous = CreateController(service);
+        var file = Assert.IsType<PhysicalFileResult>(anonymous.DownloadProvisioningAgent());
+        Assert.Equal(FakeAgentArtifacts.Ready.Path, file.FileName);
+        Assert.Equal(FakeAgentArtifacts.Ready.FileName, file.FileDownloadName);
+        Assert.Equal("application/vnd.android.package-archive", file.ContentType);
+        Assert.True(file.EnableRangeProcessing);
+        // 地址固定、文件会随管家发版更换：不许缓存。
+        Assert.Equal("no-store", anonymous.Response.Headers.CacheControl.ToString());
+
+        // 二维码里写的下载地址 = 控制器路由 + 这个动作的路由，两边拼不上扫码就下不到包。
+        var action = typeof(DeviceAgentController).GetMethod(nameof(DeviceAgentController.DownloadProvisioningAgent))!;
+        var route = action.GetCustomAttribute<HttpGetAttribute>()!.Template;
+        Assert.Equal("provisioning/agent.apk", route);
+        Assert.Equal(
+            $"https://hotbargain.vip/{typeof(DeviceAgentController).GetCustomAttribute<RouteAttribute>()!.Template}/{route}",
+            DeviceAgentProvisioning.AnonymousDownloadUrl);
+
+        // 匿名的只有管家自己这一个包：公司版 RustDesk 仍然要本机凭据。
+        Assert.Empty(action.GetParameters());
     }
 
     [Fact]

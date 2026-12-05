@@ -86,6 +86,25 @@ public sealed class DeviceAgentController(IDeviceAgentService service) : Control
         return PhysicalFile(result.Data!.Path, ApkContentType, result.Data.FileName, enableRangeProcessing: true);
     }
 
+    /// <summary>
+    /// 开机向导扫码开通时，系统从这里下载管家。向导手里没有任何凭据，所以这一个地址不认证。
+    /// 不认证并不放松安全：安装包本身不含任何密钥，二维码里带着签名证书的校验值，系统装之前会核对，
+    /// 被换过的包装不上；平板登记仍然要凭一次性开通码。
+    /// </summary>
+    [HttpGet(DeviceAgentProvisioning.AnonymousDownloadRoute)]
+    public IActionResult DownloadProvisioningAgent()
+    {
+        // 地址固定而文件会随管家发版更换，任何一层都不许缓存旧包。
+        Response.Headers.CacheControl = "no-store";
+        var result = service.GetArtifact(DeviceAgentPackages.Agent);
+        if (!result.Success)
+        {
+            return NotFound(result);
+        }
+
+        return PhysicalFile(result.Data!.Path, ApkContentType, result.Data.FileName, enableRangeProcessing: true);
+    }
+
     private Task<DeviceAgentDevice?> AuthenticateAsync() =>
         service.AuthenticateAsync(
             Request.Headers[DeviceIdHeader].ToString(),

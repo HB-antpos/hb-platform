@@ -404,11 +404,16 @@ public sealed partial class DeviceAgentService(
             CreatedBy = operatorName,
         }).ExecuteCommandAsync();
         logger.LogInformation("{Operator} 为门店 {StoreCode} 生成了设备管家开通码", operatorName, store.StoreCode);
+        // 二维码里的下载地址发的就是配置里这个管家安装包：没放包（或配置与文件对不上）就不给二维码。
+        var qrPayload = agentArtifacts.Get() is null
+            ? null
+            : DeviceAgentProvisioning.BuildQrPayload(token, store.StoreCode);
         return ApiResponse<DeviceAgentEnrollmentTokenCreatedDto>.OK(
             new DeviceAgentEnrollmentTokenCreatedDto(
                 DeviceAgentCredentials.FormatEnrollmentToken(token),
                 store.StoreCode,
-                AsUtc(expiresAtUtc)));
+                AsUtc(expiresAtUtc),
+                qrPayload));
     }
 
     public async Task<ApiResponse<DeviceAgentPolicyDto>> GetPolicyAsync() =>

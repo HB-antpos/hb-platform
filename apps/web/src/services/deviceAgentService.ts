@@ -236,6 +236,8 @@ export async function createDeviceAgentEnrollmentToken(
     token: asString(raw.token),
     storeCode: asString(raw.storeCode),
     expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    // 原样交给二维码组件：内容由服务端拼好，这里不解析也不改写。
+    provisioningQrPayload: asNullableString(raw.provisioningQrPayload),
   }
 }
 
