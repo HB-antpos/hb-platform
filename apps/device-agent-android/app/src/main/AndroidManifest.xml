@@ -27,6 +27,7 @@
     <receiver
         android:name=".AdminReceiver"
         android:exported="true"
+        android:directBootAware="true"
         android:permission="android.permission.BIND_DEVICE_ADMIN">
       <meta-data
           android:name="android.app.device_admin"
@@ -74,11 +75,15 @@
         android:name=".install.InstallResultReceiver"
         android:exported="false" />
 
-    <!-- 开机、以及管家自己被覆盖升级之后，重新挂上定时同步。两条都是只有系统能发的受保护广播。 -->
+    <!-- 开机、以及管家自己被覆盖升级之后，重新挂上定时同步。三条都是只有系统能发的受保护广播。
+         directBootAware：平板重启后还没解锁时也要能收到开机广播并同步，
+         这样店员忘了密码又重启过的平板仍能收到「重置锁屏密码」。只有下面标了这一项的组件会在未解锁时运行。 -->
     <receiver
         android:name=".BootReceiver"
+        android:directBootAware="true"
         android:exported="true">
       <intent-filter>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
@@ -93,6 +98,7 @@
 
     <service
         android:name=".sync.PolicySyncJobService"
+        android:directBootAware="true"
         android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
   </application>

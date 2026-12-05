@@ -19,6 +19,32 @@ public static class DeviceAgentErrorCodes
     public const string StoreNotFound = "DEVICE_AGENT_STORE_NOT_FOUND";
     public const string DeviceNotFound = "DEVICE_AGENT_DEVICE_NOT_FOUND";
     public const string ArtifactNotFound = "DEVICE_AGENT_ARTIFACT_NOT_FOUND";
+    public const string DeviceRevoked = "DEVICE_AGENT_DEVICE_REVOKED";
+    public const string LockResetUnavailable = "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE";
+    public const string CommandPending = "DEVICE_AGENT_COMMAND_PENDING";
+}
+
+/// <summary>指令类型。字符串与管家 DeviceCommands 里的常量一致，改名等于改接口。</summary>
+public static class DeviceAgentCommandTypes
+{
+    /// <summary>清空锁屏密码（店员忘记密码时由总部下达）。</summary>
+    public const string ResetLockPassword = "reset_lock_password";
+}
+
+public static class DeviceAgentCommandStatuses
+{
+    public const string Pending = "Pending";
+    public const string Done = "Done";
+    public const string Failed = "Failed";
+
+    /// <summary>平板上的管家不认识这种指令。</summary>
+    public const string Unsupported = "Unsupported";
+
+    /// <summary>管家说已经处理到更大的编号，却没带这一条的结果：做没做成不知道。</summary>
+    public const string Unknown = "Unknown";
+
+    /// <summary>只出现在给管理端的结果里：还没被平板取走就过了有效期。库里仍是 Pending。</summary>
+    public const string Expired = "Expired";
 }
 
 /// <summary>管家只认的包名。与管家里写死的白名单一致（apps/device-agent-android 的 ManagedPackages）。</summary>
@@ -56,6 +82,15 @@ public sealed class DeviceAgentWirePolicy
     public List<DeviceAgentWireApp> Apps { get; init; } = new();
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; init; } = new();
     public List<string> Restrictions { get; init; } = new();
+
+    /// <summary>给这一台平板的待执行指令，按编号从小到大。管家只执行比它「已处理到的编号」大的。</summary>
+    public List<DeviceAgentWireCommand> Commands { get; init; } = new();
+}
+
+public sealed class DeviceAgentWireCommand
+{
+    public long Id { get; init; }
+    public string Type { get; init; } = string.Empty;
 }
 
 public sealed class DeviceAgentWireApp
@@ -182,6 +217,18 @@ public sealed class DeviceAgentPolicyDto
 
     /// <summary>服务器上现在放着的管家安装包版本号；没配或没通过校验为 null，此时不能启用管家自升级。</summary>
     public long? AvailableAgentVersionCode { get; init; }
+
+    /// <summary>版本中心里现在能选的收银正式包（版本号从新到旧），给策略页的版本号下拉用；与保存时的校验同一口径。</summary>
+    public List<DeviceAgentCashierBuildOption> AvailableCashierBuilds { get; init; } = new();
+}
+
+public sealed class DeviceAgentCashierBuildOption
+{
+    public long VersionCode { get; init; }
+
+    /// <summary>包的版本名（如 1.0.14），只用于显示。</summary>
+    public string? AppVersion { get; init; }
+    public DateTime? CompletedAtUtc { get; init; }
 }
 
 public sealed class DeviceAgentSavePolicyRequest
@@ -232,4 +279,25 @@ public sealed class DeviceAgentDeviceDto
     public JsonElement? LastHeartbeat { get; init; }
     public DateTime? RevokedAtUtc { get; init; }
     public string? RevokedBy { get; init; }
+
+    /// <summary>现在能不能下「重置锁屏密码」：没被吊销，且管家报告重置令牌已生效。</summary>
+    public bool CanResetLockPassword { get; init; }
+
+    /// <summary>最近一条「重置锁屏密码」指令；从没下过为 null。</summary>
+    public DeviceAgentCommandDto? LatestLockResetCommand { get; init; }
+}
+
+public sealed class DeviceAgentCommandDto
+{
+    public long CommandId { get; init; }
+    public string Type { get; init; } = string.Empty;
+
+    /// <summary>Pending / Done / Failed / Unsupported / Unknown / Expired。</summary>
+    public string Status { get; init; } = string.Empty;
+    public string RequestedBy { get; init; } = string.Empty;
+    public DateTime RequestedAtUtc { get; init; }
+    public DateTime ExpiresAtUtc { get; init; }
+    public DateTime? DeliveredAtUtc { get; init; }
+    public DateTime? FinishedAtUtc { get; init; }
+    public string? ResultDetail { get; init; }
 }

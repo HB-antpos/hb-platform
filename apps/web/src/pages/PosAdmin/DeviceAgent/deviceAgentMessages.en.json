@@ -86,6 +86,51 @@
       "success": "Revoked",
       "failed": "Could not revoke. Try again shortly."
     },
+    "lockReset": {
+      "title": "Screen lock",
+      "action": "Reset screen lock",
+      "ability": "Remote reset",
+      "ready": "Available. The tablet clears its screen lock at the next sync.",
+      "blocked": {
+        "revoked": "This tablet is revoked and cannot receive commands.",
+        "pending": "Already requested. Waiting for the tablet to carry it out.",
+        "agentTooOld": "Not yet: the tablet has not reported whether it is ready (the agent is too old, or it has never reported).",
+        "tokenInactive": "Not yet: someone must unlock this tablet once with the current passcode before it can be reset remotely."
+      },
+      "latest": "Latest reset",
+      "none": "Never reset",
+      "requestedLine": "Requested by {{by}} at {{at}}",
+      "stage": {
+        "waiting": "Waiting for tablet",
+        "delivered": "Picked up",
+        "done": "Cleared",
+        "failed": "Did not succeed",
+        "unsupported": "Not supported",
+        "unknown": "Result unknown",
+        "expired": "Expired"
+      },
+      "stageHint": {
+        "pending": "The tablet syncs about every 15 minutes, and also after a restart without being unlocked. The request lapses if not picked up by {{at}}.",
+        "done": "The tablet reported at {{at}} that the screen lock is cleared. It now opens without a passcode; remind the store to set a new one.",
+        "failed": "The tablet reported at {{at}} that the reset did not succeed. The passcode is unchanged.",
+        "unsupported": "At {{at}} the agent on the tablet did not recognise this command. Upgrade the agent first.",
+        "unknown": "The tablet did not report a result for this request, so the outcome is uncertain. Check with the store.",
+        "expired": "The tablet never picked it up and the request lapsed. Request again once the tablet is online."
+      },
+      "reasonLine": "Reason: {{reason}}",
+      "reason": {
+        "NO_TOKEN": "No reset token on the tablet",
+        "TOKEN_NOT_ACTIVE": "The reset token is not active yet (unlock once with the current passcode first)",
+        "REJECTED_BY_SYSTEM": "Android rejected the reset",
+        "RESULT_NOT_REPORTED": "The tablet did not report a result"
+      },
+      "confirmTitle": "Clear this tablet's screen lock?",
+      "confirmContent": "The tablet at {{store}} ({{device}}) will clear its screen lock at the next sync. After that anyone can open it without a passcode.",
+      "confirmNote": "Use only when the store has really forgotten the passcode. It takes effect within about 15 minutes; restarting the tablet makes it faster. Remind the store to set a new passcode right away.",
+      "confirmOk": "Clear screen lock",
+      "success": "Requested. The tablet will carry it out at the next sync.",
+      "failed": "Request failed. Please try again later."
+    },
     "detail": {
       "title": "Tablet details",
       "reportedNote": "The information below is reported by the tablet and is for troubleshooting only.",
@@ -157,7 +202,10 @@
       "DEVICE_AGENT_INVALID_REQUEST": "The request is incomplete or malformed. Check it and try again.",
       "DEVICE_AGENT_STORE_NOT_FOUND": "Store not found. Refresh the page and select it again.",
       "DEVICE_AGENT_DEVICE_NOT_FOUND": "Tablet not found. The list may have changed; refresh it.",
-      "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly."
+      "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly.",
+      "DEVICE_AGENT_DEVICE_REVOKED": "This tablet is revoked and cannot receive commands",
+      "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "This tablet cannot be reset remotely yet: unlock it once with the current passcode, or upgrade the agent",
+      "DEVICE_AGENT_COMMAND_PENDING": "Already requested. Waiting for the tablet to carry it out"
     },
     "policy": {
       "neverSavedTitle": "No policy has been saved yet",
@@ -170,7 +218,7 @@
         "title": "POS app",
         "enabled": "Agent installs and upgrades the POS app",
         "targetVersionCode": "Target version code for all stores",
-        "targetVersionCodeHint": "The version code of a production POS package in the Release Center. It does not follow the latest package automatically.",
+        "targetVersionCodeHint": "Choose from the production POS packages in the Release Center. It does not follow the latest package automatically.",
         "pilotVersionCode": "Pilot version code",
         "pilotVersionCodeHint": "Applies only to the pilot stores below, to verify a new package in a few stores first.",
         "pilotStoreCodes": "Pilot stores",
@@ -183,7 +231,10 @@
         "upgradeWindowEnabledHint": "Upgrading closes the running POS app. When this is off, tablets upgrade as soon as they receive a new version, which can interrupt a sale in progress.",
         "upgradeWindowStart": "Start time",
         "upgradeWindowEnd": "End time",
-        "upgradeWindowHint": "Uses each tablet's own local time, at least {{minutes}} minutes, and may cross midnight. Outside the window the package is only downloaded, not installed; the first install on a new tablet is not restricted. Pick a time when tablets are on but not selling — for stores that power off at closing, choose just before opening or right after closing, or the upgrade never happens."
+        "upgradeWindowHint": "Uses each tablet's own local time, at least {{minutes}} minutes, and may cross midnight. Outside the window the package is only downloaded, not installed; the first install on a new tablet is not restricted. Pick a time when tablets are on but not selling — for stores that power off at closing, choose just before opening or right after closing, or the upgrade never happens.",
+        "versionPlaceholder": "Select a version",
+        "versionNone": "No production POS package is available in the Release Center yet",
+        "versionMissing": "not in the Release Center"
       },
       "rustdesk": {
         "title": "Company RustDesk (remote assistance)",

@@ -2,6 +2,7 @@ import {
   createDeviceAgentEnrollmentToken,
   getDeviceAgentDevices,
   getDeviceAgentPolicy,
+  resetDeviceAgentLockPassword,
   revokeDeviceAgentDevice,
   saveDeviceAgentPolicy,
 } from './deviceAgentService'
@@ -54,6 +55,13 @@ const policyData = {
   updatedBy: 'admin',
   problems: ['版本中心里没有 versionCode 22 的收银正式包'],
   availableAgentVersionCode: 4,
+  availableCashierBuilds: [
+    { versionCode: 22, appVersion: '1.0.2', completedAtUtc: '2026-12-04T05:06:00Z', artifactUrl: 'https://x' },
+    { versionCode: 21, appVersion: '', completedAtUtc: null },
+    { versionCode: 0, appVersion: 'bad' },
+    { versionCode: '23' },
+    'not-an-object',
+  ],
 }
 
 const deviceData = {
@@ -95,7 +103,20 @@ const deviceData = {
     sentAtMs: 1796432000000,
     // 收银 App 报给管家的收银机身份；多余字段同样不能进前端状态。
     cashier: { storeCode: '1042', deviceCode: 'POS_1042_0047', reportedAtMs: 1796431000000, note: 'x' },
+    lockReset: { tokenRegistered: true, tokenActive: true, token: 'must-not-leak' },
     secret: 'must-not-leak',
+  },
+  canResetLockPassword: true,
+  latestLockResetCommand: {
+    commandId: 12,
+    type: 'reset_lock_password',
+    status: 'Failed',
+    requestedBy: 'admin',
+    requestedAtUtc: '2026-12-05T01:00:00Z',
+    expiresAtUtc: '2026-12-06T01:00:00Z',
+    deliveredAtUtc: '2026-12-05T01:10:00Z',
+    finishedAtUtc: '2026-12-05T01:10:05Z',
+    resultDetail: 'y'.repeat(2000),
   },
 }
 
@@ -168,6 +189,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     })
   }
+  if (url.includes('/reset-lock-password')) {
+    return json({
+      success: true,
+      data: {
+        ...deviceData,
+        latestLockResetCommand: { commandId: 13, status: 'SomethingNew', requestedBy: 'admin' },
+      },
+    })
+  }
   if (url.includes('/revoke')) {
     return json({ success: true, data: { ...deviceData, revokedAtUtc: '2026-12-05T02:00:00Z', revokedBy: 'admin' } })
   }
@@ -205,6 +235,12 @@ try {
   assertEqual(first.lastHeartbeat?.cashier?.reportedAtMs, 1796431000000, '收银机身份的上报时间')
   assert(!('note' in (first.lastHeartbeat?.cashier ?? {})), '收银机身份里的多余字段不进前端状态')
   assertEqual(devices[2].lastHeartbeat?.cashier, null, '门店号和设备号缺一就当没对上')
+  assertEqual(first.lastHeartbeat?.lockReset?.tokenActive, true, '重置令牌是否生效')
+  assert(!('token' in (first.lastHeartbeat?.lockReset ?? {})), '重置准备情况里的多余字段不进前端状态')
+  assertEqual(first.canResetLockPassword, true, '主后台判断能否远程重置')
+  assertEqual(first.latestLockResetCommand?.status, 'Failed', '最近一条重置指令的状态')
+  assertEqual(first.latestLockResetCommand?.deliveredAtUtc, '2026-12-05T01:10:00Z', '平板取走指令的时间')
+  assertEqual(first.latestLockResetCommand?.resultDetail?.length, 501, '失败原因限长')
   assertEqual(second.lastHeartbeat, null, '从未上报的平板没有心跳')
   assertEqual(second.lastHeartbeatAtUtc, null, '缺失字段归一成 null')
   assertEqual(second.isDeviceOwner, null, '缺失的布尔字段归一成 null 而不是 false')
@@ -224,6 +260,14 @@ try {
   assertEqual(policy.document.agent.allStores, false, '管家自升级是否全部门店')
   assertEqual(policy.document.agent.storeCodes.join(','), '1042', '管家升级范围只保留字符串')
   assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
+  assertEqual(
+    policy.availableCashierBuilds.map((build) => build.versionCode).join(','),
+    '22,21',
+    '可选的收银正式包：版本号不是正整数的、不是对象的都丢掉',
+  )
+  assertEqual(policy.availableCashierBuilds[0].appVersion, '1.0.2', '包的版本名')
+  assertEqual(policy.availableCashierBuilds[1].appVersion, null, '空版本名当没有')
+  assert(!('artifactUrl' in policy.availableCashierBuilds[0]), '可选包里的多余字段不进前端状态')
   assertEqual(policy.problems.length, 1, '下发问题')
   assertEqual(policy.updatedBy, 'admin', '更新人')
 
@@ -301,6 +345,17 @@ try {
   assertEqual(revoked.revokedBy, 'admin', '吊销后返回更新后的这一行')
   assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/revoke'), '设备编号要做路径转义')
   assertEqual(calls[0].init?.method, 'POST', '吊销用 POST')
+
+  // ---------- 重置锁屏密码 ----------
+  calls.length = 0
+  const afterReset = await resetDeviceAgentLockPassword('dev/1')
+  assert(
+    calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/reset-lock-password'),
+    '重置锁屏密码：设备编号要做路径转义',
+  )
+  assertEqual(calls[0].init?.method, 'POST', '重置锁屏密码用 POST')
+  assertEqual(afterReset.latestLockResetCommand?.commandId, 13, '返回带着刚下达的这条指令')
+  assertEqual(afterReset.latestLockResetCommand?.status, 'Unknown', '认不出的状态按结果不明处理，不能当成已完成')
 } finally {
   globalThis.fetch = originalFetch
 }

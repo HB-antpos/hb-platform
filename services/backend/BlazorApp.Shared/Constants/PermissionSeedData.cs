@@ -477,6 +477,8 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.DeviceRegistration.ActivationCodes.Manage, "管理设备开通码", "系统管理", "Web 页面 /system/device-registration - 为可管理分店创建和撤销一次性 POS 设备开通码"),
                 // Mobile 设备绑定可直接继承目标账号权限，必须与 POS 开通码使用独立的高敏权限。
                 new(Permissions.DeviceRegistration.MobileActivationCodes.Manage, "管理移动端设备开通码", "系统管理", "Web 页面 /system/device-registration - 为指定账号创建和撤销一次性 Mobile 设备开通码"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.001-device-agent-command 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword, "重置受管平板锁屏密码", "系统管理", "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"),
                 new(Permissions.LocalPurchase.View, "查看本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices 与移动端「进货单」- 查看分店进货单"),
                 new(Permissions.LocalPurchase.MobileView, "移动端查看澳洲进货", "本地进货管理", "移动端「进货单」- 查看已授权分店的澳洲进货单列表与详情"),
                 new(Permissions.LocalPurchase.Edit, "编辑本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices - 新增、编辑、提交和维护分店进货单"),

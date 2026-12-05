@@ -54,6 +54,16 @@ public sealed class DeviceAgentServiceTests : IDisposable
             typeof(MobileAppBuild),
             typeof(Store)
         );
+        // 指令表的编号是自增列。SQLite 只允许 INTEGER 主键自增，自动建表会建成 bigint 而报错，所以这张表手写建表语句；
+        // 生产库的真表由迁移脚本建，那一份在 SQL Server 集成测试里验。
+        _db.Ado.ExecuteCommand("""
+            CREATE TABLE DeviceAgentCommand (
+                CommandId INTEGER PRIMARY KEY AUTOINCREMENT, DeviceRowId TEXT NOT NULL, DeviceId TEXT NOT NULL,
+                StoreCode TEXT NOT NULL, CommandType TEXT NOT NULL, Status TEXT NOT NULL, RequestedBy TEXT NOT NULL,
+                RequestedAtUtc DATETIME NOT NULL, ExpiresAtUtc DATETIME NOT NULL, DeliveredAtUtc DATETIME NULL,
+                FinishedAtUtc DATETIME NULL, ResultDetail TEXT NULL, CreatedAt DATETIME NOT NULL, CreatedBy TEXT NULL,
+                UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
+            """);
         _db.Insertable(new Store { StoreCode = StoreCode, StoreName = "Test Store" }).ExecuteCommand();
         _db.Insertable(new Store { StoreCode = "1012", StoreName = "Other Store" }).ExecuteCommand();
     }
@@ -633,6 +643,41 @@ public sealed class DeviceAgentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 读取策略_带上可选的收银正式包_口径与保存校验一致()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        // 同一个版本号出过两次包，只列一条。
+        await SeedCashierBuildAsync(21, new string('b', 64));
+        await SeedCashierBuildAsync(21, new string('c', 64));
+        // 保存时会被拒的包不能出现在下拉里：别的 App、别的档位、镜像没成功、校验值不合法。
+        await SeedCashierBuildAsync(30, new string('a', 64), appKey: MobileAppKeys.Mobile);
+        await SeedCashierBuildAsync(31, new string('a', 64), profile: "preview");
+        await SeedCashierBuildAsync(32, new string('a', 64), mirrorStatus: "pending");
+        await SeedCashierBuildAsync(33, new string('z', 64));
+        var service = CreateService();
+
+        // 还没保存过策略时也要给：第一次填策略就得有得选。
+        var empty = await service.GetPolicyAsync();
+        Assert.Equal(0, empty.Data!.PolicyVersion);
+        Assert.Equal(new long[] { 21, 20 }, empty.Data.AvailableCashierBuilds.Select(build => build.VersionCode));
+        Assert.All(empty.Data.AvailableCashierBuilds, build => Assert.Equal("1.0.0", build.AppVersion));
+        Assert.All(empty.Data.AvailableCashierBuilds, build => Assert.Equal(DateTimeKind.Utc, build.CompletedAtUtc!.Value.Kind));
+
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Cashier = new DeviceAgentCashierPolicy { Enabled = true, TargetVersionCode = 21 },
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(new long[] { 21, 20 }, saved.Data!.AvailableCashierBuilds.Select(build => build.VersionCode));
+    }
+
+    [Fact]
     public async Task 保存策略_管家不会接受或服务端解析不出的内容一律拒收()
     {
         await SeedCashierBuildAsync(20, new string('a', 64));
@@ -1127,6 +1172,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.CreateEnrollmentToken)] = Permissions.DeviceRegistration.Manage,
             [nameof(DeviceAgentAdminController.PutPolicy)] = Permissions.DeviceRegistration.Manage,
             [nameof(DeviceAgentAdminController.RevokeDevice)] = Permissions.DeviceRegistration.Manage,
+            // 清空锁屏密码单独一个权限码，不跟着「管理设备注册」一起发出去。
+            [nameof(DeviceAgentAdminController.ResetLockPassword)] =
+                Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());
@@ -1165,6 +1213,208 @@ public sealed class DeviceAgentServiceTests : IDisposable
     }
 
     // ------------------------------------------------------------ 辅助
+
+    // ------------------------------------------------------------ 总部指令：重置锁屏密码
+
+    private const string TokenActiveHeartbeat = """{"lockReset":{"tokenRegistered":true,"tokenActive":true}}""";
+
+    private async Task<(DeviceAgentService Service, DeviceAgentDevice Device)> EnrolledWithPolicyAsync(string heartbeatJson)
+    {
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = new DeviceAgentPolicyDocument() },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        var device = await AuthenticatedDeviceAsync(service);
+        Assert.True((await service.RecordHeartbeatAsync(device, Json(heartbeatJson))).Success);
+        return (service, device);
+    }
+
+    [Theory]
+    // 旧版管家不报这一项。
+    [InlineData("""{"agentVersionCode":2}""")]
+    // 平板登记令牌时已有密码，还没人用旧密码解锁过。
+    [InlineData("""{"lockReset":{"tokenRegistered":true,"tokenActive":false}}""")]
+    // 平板报上来的东西不可信：不是布尔 true 一律不算。
+    [InlineData("""{"lockReset":{"tokenActive":"true"}}""")]
+    [InlineData("""{"lockReset":true}""")]
+    public async Task 重置锁屏密码_平板没有生效的重置令牌时不让下_也不留记录(string heartbeatJson)
+    {
+        var (service, device) = await EnrolledWithPolicyAsync(heartbeatJson);
+
+        var refused = await service.RequestLockPasswordResetAsync(device.DeviceId, "admin");
+
+        Assert.Equal(DeviceAgentErrorCodes.LockResetUnavailable, refused.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.False(listed.CanResetLockPassword);
+        Assert.Null(listed.LatestLockResetCommand);
+    }
+
+    [Fact]
+    public async Task 重置锁屏密码_下达后随策略发给这台平板_心跳回报后结案_同一条不会再发()
+    {
+        var (service, device) = await EnrolledWithPolicyAsync(TokenActiveHeartbeat);
+        var requestedAt = _time.GetUtcNow().UtcDateTime;
+
+        var requested = await service.RequestLockPasswordResetAsync($" {device.DeviceId.ToUpperInvariant()} ", "hq-admin");
+
+        Assert.True(requested.Success, requested.Message);
+        Assert.True(requested.Data!.CanResetLockPassword);
+        var command = requested.Data.LatestLockResetCommand!;
+        Assert.Equal(DeviceAgentCommandStatuses.Pending, command.Status);
+        Assert.Equal(DeviceAgentCommandTypes.ResetLockPassword, command.Type);
+        Assert.Equal("hq-admin", command.RequestedBy);
+        Assert.Equal(requestedAt, command.RequestedAtUtc);
+        Assert.Equal(requestedAt.AddHours(DeviceAgentService.LockResetCommandValidHours), command.ExpiresAtUtc);
+        Assert.Equal(DateTimeKind.Utc, command.ExpiresAtUtc.Kind);
+        Assert.Null(command.DeliveredAtUtc);
+        Assert.True(command.CommandId > 0);
+
+        // 还在等平板执行时不让重复下。
+        var duplicate = await service.RequestLockPasswordResetAsync(device.DeviceId, "hq-admin");
+        Assert.Equal(DeviceAgentErrorCodes.CommandPending, duplicate.ErrorCode);
+        Assert.Equal(1, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+
+        // 别的平板取策略时看不到这条指令。
+        var other = await AuthenticatedDeviceAsync(service, "1012");
+        Assert.Empty((await service.GetDevicePolicyAsync(other)).Data!.Commands);
+
+        _time.Advance(TimeSpan.FromMinutes(5));
+        var deliveredAt = _time.GetUtcNow().UtcDateTime;
+        var policy = await service.GetDevicePolicyAsync(device);
+        Assert.True(policy.Success, policy.Message);
+        var wire = Assert.Single(policy.Data!.Commands);
+        Assert.Equal(command.CommandId, wire.Id);
+        // 字段名和类型字符串是与管家约定的（管家的 DeviceCommands），改了管家就读不到。
+        var wireJson = JsonSerializer.SerializeToElement(policy.Data, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var wireCommand = wireJson.GetProperty("commands")[0];
+        Assert.Equal(command.CommandId, wireCommand.GetProperty("id").GetInt64());
+        Assert.Equal("reset_lock_password", wireCommand.GetProperty("type").GetString());
+
+        // 平板还没回报之前再取一次仍然带着（平板可能没收到上一次的响应），但「取走时间」只记第一次。
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Single((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        Assert.Equal(deliveredAt, (await _db.Queryable<DeviceAgentCommand>().SingleAsync()).DeliveredAtUtc);
+
+        _time.Advance(TimeSpan.FromSeconds(3));
+        var finishedAt = _time.GetUtcNow().UtcDateTime;
+        var heartbeat = Json($$"""
+            {"lockReset":{"tokenRegistered":true,"tokenActive":true},"lastCommandId":{{command.CommandId}},
+             "commandResults":[{"id":{{command.CommandId}},"type":"reset_lock_password","outcome":"DONE","detail":null,"finishedAtMs":1}]}
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, heartbeat)).Success);
+
+        var listed = (await service.ListDevicesAsync()).Data!.Single(item => item.DeviceId == device.DeviceId);
+        Assert.Equal(DeviceAgentCommandStatuses.Done, listed.LatestLockResetCommand!.Status);
+        Assert.Equal(finishedAt, listed.LatestLockResetCommand.FinishedAtUtc);
+        Assert.Equal(deliveredAt, listed.LatestLockResetCommand.DeliveredAtUtc);
+        Assert.Empty((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+
+        // 同一份结果每次心跳都会再带一遍：已经结案的行不再被改动。
+        _time.Advance(TimeSpan.FromMinutes(15));
+        Assert.True((await service.RecordHeartbeatAsync(device, heartbeat)).Success);
+        Assert.Equal(finishedAt, (await _db.Queryable<DeviceAgentCommand>().SingleAsync()).FinishedAtUtc);
+
+        // 结案之后可以再下一条，编号比上一条大。
+        var again = await service.RequestLockPasswordResetAsync(device.DeviceId, "hq-admin");
+        Assert.True(again.Success, again.Message);
+        Assert.True(again.Data!.LatestLockResetCommand!.CommandId > command.CommandId);
+    }
+
+    [Fact]
+    public async Task 重置锁屏密码_心跳里的结果只认本机在等的指令_失败原因截断_丢了结果记为不知道()
+    {
+        var (service, device) = await EnrolledWithPolicyAsync(TokenActiveHeartbeat);
+        var other = await AuthenticatedDeviceAsync(service, "1012");
+        Assert.True((await service.RecordHeartbeatAsync(other, Json(TokenActiveHeartbeat))).Success);
+        var mine = (await service.RequestLockPasswordResetAsync(device.DeviceId, "admin")).Data!.LatestLockResetCommand!.CommandId;
+        var theirs = (await service.RequestLockPasswordResetAsync(other.DeviceId, "admin")).Data!.LatestLockResetCommand!.CommandId;
+
+        // 一台平板报别的平板的指令编号、报不认识的结果、报乱七八糟的东西：都不改任何行。
+        var forged = Json($$"""
+            {"commandResults":[{"id":{{theirs}},"outcome":"DONE"},{"id":{{mine}},"outcome":"HACKED"},
+                               {"id":"{{mine}}","outcome":"DONE"},"乱写",{"outcome":"DONE"}]}
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, forged)).Success);
+        Assert.All(
+            await _db.Queryable<DeviceAgentCommand>().ToListAsync(),
+            row => Assert.Equal(DeviceAgentCommandStatuses.Pending, row.Status));
+
+        var failed = Json($$"""
+            {"commandResults":[{"id":{{mine}},"outcome":"FAILED","detail":"{{new string('X', 300)}}"}]}
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, failed)).Success);
+        var myRow = await _db.Queryable<DeviceAgentCommand>().SingleAsync(row => row.CommandId == mine);
+        Assert.Equal(DeviceAgentCommandStatuses.Failed, myRow.Status);
+        Assert.Equal(new string('X', 200), myRow.ResultDetail);
+
+        // 另一台说「已经处理到这个编号」却没带结果：如实记成不知道，而不是当成成功或失败。
+        Assert.True((await service.RecordHeartbeatAsync(other, Json($$"""{"lastCommandId":{{theirs}},"commandResults":[]}"""))).Success);
+        var theirRow = await _db.Queryable<DeviceAgentCommand>().SingleAsync(row => row.CommandId == theirs);
+        Assert.Equal(DeviceAgentCommandStatuses.Unknown, theirRow.Status);
+        Assert.Equal("RESULT_NOT_REPORTED", theirRow.ResultDetail);
+    }
+
+    [Fact]
+    public async Task 重置锁屏密码_过期没取走的不再下发并显示为过期_吊销的设备和不存在的设备不让下()
+    {
+        var (service, device) = await EnrolledWithPolicyAsync(TokenActiveHeartbeat);
+        Assert.True((await service.RequestLockPasswordResetAsync(device.DeviceId, "admin")).Success);
+
+        // 平板一直离线，过了有效期才连上：不能在没人记得的时候把密码清掉。
+        _time.Advance(TimeSpan.FromHours(DeviceAgentService.LockResetCommandValidHours));
+        Assert.Empty((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(DeviceAgentCommandStatuses.Expired, listed.LatestLockResetCommand!.Status);
+        Assert.Equal(DeviceAgentCommandStatuses.Pending, (await _db.Queryable<DeviceAgentCommand>().SingleAsync()).Status);
+
+        // 过期的那条不挡新的。
+        Assert.True((await service.RequestLockPasswordResetAsync(device.DeviceId, "admin")).Success);
+        Assert.Equal(2, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceNotFound,
+            (await service.RequestLockPasswordResetAsync(new string('0', 32), "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceNotFound,
+            (await service.RequestLockPasswordResetAsync("不是设备号", "admin")).ErrorCode);
+
+        var revoked = await service.RevokeDeviceAsync(device.DeviceId, "admin");
+        Assert.False(revoked.Data!.CanResetLockPassword);
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceRevoked,
+            (await service.RequestLockPasswordResetAsync(device.DeviceId, "admin")).ErrorCode);
+        Assert.Equal(2, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 管理端_重置锁屏密码被状态挡住时回409()
+    {
+        var (service, device) = await EnrolledWithPolicyAsync("""{"agentVersionCode":2}""");
+        var controller = new DeviceAgentAdminController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        Assert.IsType<ConflictObjectResult>(await controller.ResetLockPassword(device.DeviceId));
+        Assert.IsType<NotFoundObjectResult>(await controller.ResetLockPassword(new string('0', 32)));
+    }
+
+    [Fact]
+    public void 重置锁屏密码权限码_已登记种子与可见面_文案与迁移入库的一致()
+    {
+        const string code = "DeviceRegistration.DeviceAgent.ResetLockPassword";
+        Assert.Equal(code, Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword);
+        var seed = Assert.Single(PermissionSeedData.AllPermissions, item => item.Code == code);
+        // 能让一台平板不设防的权限不进任何角色模板，只能手工授给具体的人。
+        Assert.All(PermissionSeedData.RolePermissionTemplates, template => Assert.DoesNotContain(code, template.PermissionCodes));
+        // 启动不跑种子，生产靠迁移把这一行插进权限表：两边的名称 / 描述必须一字不差。
+        var apply = BlazorApp.Api.Data.SchemaMigrations.DeviceAgentCommandSchema.ApplySql;
+        Assert.Contains($"(N'{code}', N'{seed.Name}',", apply, StringComparison.Ordinal);
+        Assert.Contains($"N'{seed.Description}')", apply, StringComparison.Ordinal);
+        Assert.Contains($"N'{seed.Category}'", apply, StringComparison.Ordinal);
+    }
 
     private DeviceAgentService CreateService() =>
         new(_db, _rustdesk, _agent, NullLogger<DeviceAgentService>.Instance, _time);

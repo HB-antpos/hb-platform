@@ -1,4 +1,6 @@
 import type {
+  DeviceAgentCashierBuild,
+  DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
   DeviceAgentPolicyDocument,
@@ -105,6 +107,75 @@ export function countDeviceAgentAttention(devices: DeviceAgentDevice[], now = Da
     const status = getDeviceAgentDeviceStatus(device, now)
     return status === 'stale' || status === 'notOwner' || status === 'attention'
   }).length
+}
+
+/**
+ * 现在为什么不能下达重置锁屏密码；能下达返回 null。
+ * - revoked：已吊销，平板取不到指令；
+ * - pending：上一条还在等平板执行，不重复下达；
+ * - agentTooOld：平板没报过重置准备情况（旧版管家，或还没上报过）；
+ * - tokenInactive：重置令牌还没生效，要有人用现有密码把平板解锁一次。
+ */
+export type DeviceAgentLockResetBlocker = 'revoked' | 'pending' | 'agentTooOld' | 'tokenInactive'
+
+export function getDeviceAgentLockResetBlocker(device: DeviceAgentDevice): DeviceAgentLockResetBlocker | null {
+  if (device.revokedAtUtc) {
+    return 'revoked'
+  }
+  if (device.latestLockResetCommand?.status === 'Pending') {
+    return 'pending'
+  }
+  if (device.canResetLockPassword) {
+    return null
+  }
+  return device.lastHeartbeat?.lockReset ? 'tokenInactive' : 'agentTooOld'
+}
+
+/** 一条重置指令走到哪一步了：等平板取走 → 平板已取走 → 做成 / 没做成 / 平板不认识 / 结果不明；或没取走就过期。 */
+export type DeviceAgentCommandStage = 'waiting' | 'delivered' | 'done' | 'failed' | 'unsupported' | 'unknown' | 'expired'
+
+export function getDeviceAgentCommandStage(command: DeviceAgentCommand): DeviceAgentCommandStage {
+  switch (command.status) {
+    case 'Pending':
+      return command.deliveredAtUtc ? 'delivered' : 'waiting'
+    case 'Done':
+      return 'done'
+    case 'Failed':
+      return 'failed'
+    case 'Unsupported':
+      return 'unsupported'
+    case 'Expired':
+      return 'expired'
+    default:
+      return 'unknown'
+  }
+}
+
+export interface DeviceAgentCashierVersionOption extends DeviceAgentCashierBuild {
+  /** 策略里填着、但版本发布中心里已经没有这个包：仍然列出来，让人看得见并改掉。 */
+  missing: boolean
+}
+
+/**
+ * 版本号下拉的选项：版本发布中心里的收银正式包（版本号从新到旧），
+ * 再补上策略里正填着却不在其中的版本号——否则下拉只会显示一个光秃秃的数字，看不出它有问题。
+ */
+export function buildDeviceAgentCashierVersionOptions(
+  builds: DeviceAgentCashierBuild[],
+  selected: (number | null | undefined)[],
+): DeviceAgentCashierVersionOption[] {
+  const options = new Map<number, DeviceAgentCashierVersionOption>()
+  for (const build of builds) {
+    if (!options.has(build.versionCode)) {
+      options.set(build.versionCode, { ...build, missing: false })
+    }
+  }
+  for (const versionCode of selected) {
+    if (typeof versionCode === 'number' && !options.has(versionCode)) {
+      options.set(versionCode, { versionCode, appVersion: null, completedAtUtc: null, missing: true })
+    }
+  }
+  return [...options.values()].sort((left, right) => right.versionCode - left.versionCode)
 }
 
 export type DeviceAgentAge =

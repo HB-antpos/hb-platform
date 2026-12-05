@@ -360,6 +360,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyDeviceAgentAsync(CancellationToken cancellationToken);
 
+    Task ApplyDeviceAgentCommandAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentCommandAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2294,6 +2298,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             DeviceAgentSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentCommandSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 指令表的列、自增主键与索引签名通过后协调器才登记账本。
+        await VerifyDeviceAgentCommandAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentCommandSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );
