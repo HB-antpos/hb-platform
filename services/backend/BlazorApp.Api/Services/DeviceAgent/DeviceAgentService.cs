@@ -28,6 +28,10 @@ public interface IDeviceAgentService
     Task<ApiResponse<DeviceAgentPolicyDto>> GetPolicyAsync();
     Task<ApiResponse<DeviceAgentPolicyDto>> SavePolicyAsync(DeviceAgentSavePolicyRequest? request, string operatorName);
     Task<ApiResponse<DeviceAgentDeviceDto>> RevokeDeviceAsync(string? deviceId, string operatorName);
+    Task<ApiResponse<DeviceAgentDeviceDto>> ChangeDeviceStoreAsync(
+        string? deviceId,
+        DeviceAgentChangeStoreRequest? request,
+        string operatorName);
 }
 
 /// <summary>
@@ -537,6 +541,84 @@ public sealed partial class DeviceAgentService(
             logger.LogInformation("{Operator} 吊销了设备管家设备 {DeviceId}", operatorName, normalizedId);
         }
 
+        return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
+    }
+
+    /// <summary>
+    /// 平板搬到别的门店时用：只改总部记录里的门店，凭据不变，平板不用恢复出厂、也不用重新登记。
+    /// 按门店生效的策略（收银 App 试点版本、管家自升级的门店范围）从平板下一次同步起按新门店算。
+    /// 管家本机存的门店号只用来在状态页上显示，不参与任何判断，所以不必通知平板。
+    /// 收银 App 自己的门店绑定是另一回事，要在收银 App 里换绑。
+    /// </summary>
+    public async Task<ApiResponse<DeviceAgentDeviceDto>> ChangeDeviceStoreAsync(
+        string? deviceId,
+        DeviceAgentChangeStoreRequest? request,
+        string operatorName)
+    {
+        var normalizedId = deviceId?.Trim().ToLowerInvariant();
+        if (!DeviceAgentCredentials.IsDeviceIdShapeValid(normalizedId))
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var requestedStore = request?.StoreCode?.Trim();
+        if (string.IsNullOrEmpty(requestedStore))
+        {
+            return Fail<DeviceAgentDeviceDto>("请选择门店", DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        var device = await db.Queryable<DeviceAgentDevice>()
+            .FirstAsync(item => !item.IsDeleted && item.DeviceId == normalizedId);
+        if (device is null)
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        // 吊销后的平板已经连不上总部，改门店没有意义；要再用它就重新开通。
+        if (device.RevokedAtUtc is not null)
+        {
+            return Fail<DeviceAgentDeviceDto>("这台平板已被吊销，不能改门店", DeviceAgentErrorCodes.DeviceRevoked);
+        }
+
+        // 门店号以门店表为准（大小写等写法统一成表里的），与生成开通码时一致。
+        var store = await db.Queryable<Store>()
+            .FirstAsync(item => !item.IsDeleted && item.StoreCode == requestedStore);
+        if (store is null)
+        {
+            return Fail<DeviceAgentDeviceDto>("找不到这家门店", DeviceAgentErrorCodes.StoreNotFound);
+        }
+
+        if (string.Equals(device.StoreCode, store.StoreCode, StringComparison.Ordinal))
+        {
+            return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
+        }
+
+        var now = UtcNow;
+        var previousStore = device.StoreCode;
+        // 只写门店这一列（加上更新时间），并且要求这一刻仍未被吊销：同时有人点了吊销，以吊销为准。
+        var affected = await db.Updateable<DeviceAgentDevice>()
+            .SetColumns(item => new DeviceAgentDevice
+            {
+                StoreCode = store.StoreCode,
+                UpdatedAt = now,
+                UpdatedBy = operatorName,
+            })
+            .Where(item => item.Id == device.Id && item.RevokedAtUtc == null)
+            .ExecuteCommandAsync();
+        device = await db.Queryable<DeviceAgentDevice>().FirstAsync(item => item.Id == device.Id);
+        if (affected == 0 && device.RevokedAtUtc is not null)
+        {
+            return Fail<DeviceAgentDeviceDto>("这台平板已被吊销，不能改门店", DeviceAgentErrorCodes.DeviceRevoked);
+        }
+
+        // 库里没有改门店的历史表：谁在什么时候从哪家改到哪家，只记在这条日志里。
+        logger.LogInformation(
+            "{Operator} 把设备管家设备 {DeviceId}（序列号 {SerialNumber}）从门店 {FromStore} 改到 {ToStore}",
+            operatorName,
+            normalizedId,
+            device.SerialNumber,
+            previousStore,
+            device.StoreCode);
         return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
     }
 
