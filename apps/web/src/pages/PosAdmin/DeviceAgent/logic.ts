@@ -27,9 +27,12 @@ const RUNTIME_PERMISSION_PATTERN = /^android\.permission\.[A-Z0-9_]+$/
 const MAX_RUNTIME_PERMISSIONS = 30
 const MINUTES_PER_DAY = 24 * 60
 
+/** 与主后台的 MinUpgradeWindowMinutes 一致：管家约 15 分钟同步一轮，留一小时才不至于天天错过。 */
+export const DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES = 60
+
 export type DeviceAgentDeviceStatus = 'revoked' | 'neverReported' | 'stale' | 'notOwner' | 'attention' | 'healthy'
 
-export type DeviceAgentAppState = 'unmanaged' | 'upToDate' | 'failed' | 'pending'
+export type DeviceAgentAppState = 'unmanaged' | 'upToDate' | 'failed' | 'waitingWindow' | 'pending'
 
 export function findDeviceAgentApp(device: DeviceAgentDevice, packageName: string): DeviceAgentHeartbeatApp | null {
   return device.lastHeartbeat?.apps.find((app) => app.packageName === packageName) ?? null
@@ -40,7 +43,10 @@ export function findDeviceAgentApp(device: DeviceAgentDevice, packageName: strin
  * - unmanaged：策略没有管它（心跳里没有目标版本）；
  * - upToDate：已装版本不低于目标版本；
  * - failed：最近一次安装以失败收场（下载失败、校验没过、被系统拦下、超时……）；
+ * - waitingWindow：新版本要装，但平板现在不在升级时间段里（按计划等待，不需要人处理）；
  * - pending：还没装到目标版本，但也没有失败记录（还没轮到，或正在安装）。
+ *
+ * 失败排在等时间段之前：失败需要人去看，等待不需要。
  */
 export function getDeviceAgentAppState(app: DeviceAgentHeartbeatApp | null): DeviceAgentAppState {
   if (!app || app.targetVersionCode === null) {
@@ -49,7 +55,21 @@ export function getDeviceAgentAppState(app: DeviceAgentHeartbeatApp | null): Dev
   if (app.installedVersionCode !== null && app.installedVersionCode >= app.targetVersionCode) {
     return 'upToDate'
   }
-  return app.lastOutcome && app.lastOutcome !== 'SUCCESS' && app.lastOutcome !== 'IN_FLIGHT' ? 'failed' : 'pending'
+  if (app.lastOutcome && app.lastOutcome !== 'SUCCESS' && app.lastOutcome !== 'IN_FLIGHT') {
+    return 'failed'
+  }
+  return app.waitingForUpgradeWindow ? 'waitingWindow' : 'pending'
+}
+
+/** 从零点算起的分钟数 → HH:mm。 */
+export function formatDeviceAgentMinutes(minutes: number) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
+}
+
+/** 时间段有多少分钟；结束早于开始表示跨午夜。 */
+export function getDeviceAgentWindowLength(startMinutes: number, endMinutes: number) {
+  return (endMinutes - startMinutes + MINUTES_PER_DAY) % MINUTES_PER_DAY
 }
 
 /**
@@ -129,6 +149,8 @@ function cleanList(values: unknown) {
  */
 export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument): DeviceAgentPolicyDocument {
   const windowed = values.systemUpdate?.type === 'windowed'
+  // 旧版主后台读回来的策略里没有升级时间段：按不限制提交。
+  const upgradeWindowEnabled = values.cashier?.upgradeWindow?.enabled === true
   return {
     cashier: {
       enabled: values.cashier?.enabled === true,
@@ -137,6 +159,11 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       pilotStoreCodes: cleanList(values.cashier?.pilotStoreCodes),
       blockUninstall: values.cashier?.blockUninstall === true,
       runtimePermissions: cleanList(values.cashier?.runtimePermissions),
+      upgradeWindow: {
+        enabled: upgradeWindowEnabled,
+        startMinutes: upgradeWindowEnabled ? toMinutes(values.cashier?.upgradeWindow?.startMinutes) : null,
+        endMinutes: upgradeWindowEnabled ? toMinutes(values.cashier?.upgradeWindow?.endMinutes) : null,
+      },
     },
     rustdesk: {
       enabled: values.rustdesk?.enabled === true,
@@ -165,6 +192,7 @@ export type DeviceAgentPolicyIssueCode =
   | 'agentScopeRequired'
   | 'windowRequired'
   | 'windowSame'
+  | 'upgradeWindowTooShort'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
 export type DeviceAgentPolicyIssueField =
@@ -172,6 +200,8 @@ export type DeviceAgentPolicyIssueField =
   | ['cashier', 'pilotVersionCode']
   | ['cashier', 'pilotStoreCodes']
   | ['cashier', 'runtimePermissions']
+  | ['cashier', 'upgradeWindow', 'startMinutes']
+  | ['cashier', 'upgradeWindow', 'endMinutes']
   | ['agent', 'storeCodes']
   | ['systemUpdate', 'startMinutes']
   | ['systemUpdate', 'endMinutes']
@@ -205,6 +235,22 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
     issues.push({ code: 'permissionTooMany', field: ['cashier', 'runtimePermissions'] })
   } else if (cashier.runtimePermissions.some((item) => !RUNTIME_PERMISSION_PATTERN.test(item))) {
     issues.push({ code: 'permissionInvalid', field: ['cashier', 'runtimePermissions'] })
+  }
+  // 收银 App 的升级时间段：开了就必须是完整、够长的时间段（管家读不懂时会暂停升级，不能提交半截的）。
+  const upgradeWindow = cashier.upgradeWindow
+  if (upgradeWindow.enabled) {
+    if (upgradeWindow.startMinutes === null) {
+      issues.push({ code: 'windowRequired', field: ['cashier', 'upgradeWindow', 'startMinutes'] })
+    } else if (upgradeWindow.endMinutes === null) {
+      issues.push({ code: 'windowRequired', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
+    } else if (upgradeWindow.startMinutes === upgradeWindow.endMinutes) {
+      issues.push({ code: 'windowSame', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
+    } else if (
+      getDeviceAgentWindowLength(upgradeWindow.startMinutes, upgradeWindow.endMinutes)
+        < DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES
+    ) {
+      issues.push({ code: 'upgradeWindowTooShort', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
+    }
   }
   // 管家升级后不能退回旧版：范围必须是明确选出来的，门店留空不代表全部。
   if (agent.enabled && !agent.allStores && agent.storeCodes.length === 0) {

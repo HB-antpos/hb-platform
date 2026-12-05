@@ -44,6 +44,10 @@ data class AppStatus(
   val lastDetail: String?,
   val failures: Int,
   val nextAttemptAtMs: Long,
+  /** 策略给这个应用定的升级时间段；没有限制为 null。 */
+  val upgradeWindow: UpgradeWindow? = null,
+  /** 新版本要装，但现在不在升级时间段里，所以还没装。这是按计划等待，不是失败。 */
+  val waitingForUpgradeWindow: Boolean = false,
 )
 
 /** 心跳内容：总部靠它知道每台平板管没管住、装到哪一版、卡在哪里。 */
@@ -109,7 +113,14 @@ object AgentMessages {
           .put("lastOutcome", app.lastOutcome?.name ?: JSONObject.NULL)
           .put("lastDetail", app.lastDetail ?: JSONObject.NULL)
           .put("failures", app.failures)
-          .put("nextAttemptAtMs", app.nextAttemptAtMs),
+          .put("nextAttemptAtMs", app.nextAttemptAtMs)
+          .put(
+            "upgradeWindow",
+            app.upgradeWindow?.let { window ->
+              JSONObject().put("startMinutes", window.startMinutes).put("endMinutes", window.endMinutes)
+            } ?: JSONObject.NULL,
+          )
+          .put("waitingForUpgradeWindow", app.waitingForUpgradeWindow),
       )
     }
     return JSONObject()

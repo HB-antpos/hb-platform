@@ -37,6 +37,7 @@ const policyData = {
       pilotStoreCodes: ['1042', 7],
       blockUninstall: true,
       runtimePermissions: ['android.permission.CAMERA'],
+      upgradeWindow: { enabled: true, startMinutes: 1320, endMinutes: 60 },
     },
     rustdesk: { enabled: true, blockUninstall: false, reinstallIfForeignInstaller: false },
     agent: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
@@ -76,6 +77,8 @@ const deviceData = {
         lastDetail: 'x'.repeat(2000),
         failures: 2,
         nextAttemptAtMs: 1796432400000,
+        upgradeWindow: { startMinutes: 1320, endMinutes: 60, note: 'x' },
+        waitingForUpgradeWindow: true,
         // 平板可以上报任何多余字段，不能进前端状态
         extraHtml: '<img src=x onerror=alert(1)>',
       },
@@ -92,13 +95,17 @@ const deviceData = {
 
 const originalFetch = globalThis.fetch
 const calls: Array<{ url: string; init?: RequestInit }> = []
-// 保存后的回包故意不带 agent 与 availableAgentVersionCode：旧版主后台就是这样回的。
+// 保存后的回包故意不带 agent、availableAgentVersionCode 与收银的升级时间段：旧版主后台就是这样回的。
 let policyPutResponse: () => Response = () => json({
   success: true,
   data: {
     ...policyData,
     policyVersion: 4,
-    document: { ...policyData.document, agent: undefined },
+    document: {
+      ...policyData.document,
+      agent: undefined,
+      cashier: { ...policyData.document.cashier, upgradeWindow: undefined },
+    },
     availableAgentVersionCode: undefined,
   },
 })
@@ -116,7 +123,22 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         // 从未上报的平板：心跳相关字段全是 null（服务端也可能直接不带这些字段）
         { deviceId: 'dev-2', storeCode: '1017', enrolledAtUtc: '2026-12-04T00:00:00Z', lastHeartbeat: null },
         // 旧版收银 App 不报身份（cashier 为 null），或只报了一半：都当没对上。
-        { deviceId: 'dev-3', storeCode: '1012', lastHeartbeat: { apps: [], cashier: { storeCode: '1012' } } },
+        // 同一台上的应用项是旧版管家的形状（没有升级时间段两项），另一项的时间段不合法：都按没有处理。
+        {
+          deviceId: 'dev-3',
+          storeCode: '1012',
+          lastHeartbeat: {
+            apps: [
+              { package: 'com.hbweb.posipad', installedVersionCode: 20, targetVersionCode: 21 },
+              {
+                package: 'com.hbweb.rustdesk',
+                upgradeWindow: { startMinutes: 1320, endMinutes: 1440 },
+                waitingForUpgradeWindow: 'yes',
+              },
+            ],
+            cashier: { storeCode: '1012' },
+          },
+        },
         { storeCode: 'no-id' },
       ],
     })
@@ -154,6 +176,15 @@ try {
   assertEqual(reportedApp.failures, 2, '连续失败次数')
   assertEqual(reportedApp.lastDetail?.length, 501, '平板上报的长文本被截断（500 字 + 省略号）')
   assert(!('extraHtml' in reportedApp), '心跳里的多余字段不进前端状态')
+  assertEqual(reportedApp.upgradeWindow?.startMinutes, 1320, '升级时间段开始')
+  assertEqual(reportedApp.upgradeWindow?.endMinutes, 60, '升级时间段结束')
+  assert(!('note' in (reportedApp.upgradeWindow ?? {})), '升级时间段里的多余字段不进前端状态')
+  assertEqual(reportedApp.waitingForUpgradeWindow, true, '正在等升级时间段')
+  const [legacyApp, brokenWindowApp] = devices[2].lastHeartbeat?.apps ?? []
+  assertEqual(legacyApp?.upgradeWindow, null, '旧版管家不上报升级时间段时为 null')
+  assertEqual(legacyApp?.waitingForUpgradeWindow, false, '旧版管家不上报时按没有在等')
+  assertEqual(brokenWindowApp?.upgradeWindow, null, '越界的时间段按没有处理')
+  assertEqual(brokenWindowApp?.waitingForUpgradeWindow, false, '只有布尔值 true 才算在等')
   assert(!('secret' in (first.lastHeartbeat ?? {})), '心跳顶层的多余字段不进前端状态')
   assertEqual(first.lastHeartbeat?.policyProblems.join('|'), 'unknown restriction', '策略问题只保留字符串')
   assertEqual(first.lastHeartbeat?.cashier?.deviceCode, 'POS_1042_0047', '对应收银机的设备号')
@@ -170,6 +201,9 @@ try {
   const policy = await getDeviceAgentPolicy()
   assertEqual(policy.policyVersion, 3, '策略版本')
   assertEqual(policy.document.cashier.pilotStoreCodes.join(','), '1042', '试点门店只保留字符串')
+  assertEqual(policy.document.cashier.upgradeWindow.enabled, true, '收银升级时间段开关')
+  assertEqual(policy.document.cashier.upgradeWindow.startMinutes, 1320, '收银升级时间段开始')
+  assertEqual(policy.document.cashier.upgradeWindow.endMinutes, 60, '收银升级时间段结束')
   assertEqual(policy.document.systemUpdate.type, 'windowed', '系统更新类型')
   assertEqual(policy.document.systemUpdate.startMinutes, 1320, '时间窗开始')
   assertEqual(policy.document.restrictions.join(','), 'no_factory_reset', '不认识的限制项被丢弃')
@@ -186,6 +220,8 @@ try {
   assertEqual(saved.document.agent.enabled, false, '旧版主后台不带管家自升级时按不启用')
   assertEqual(saved.document.agent.storeCodes.length, 0, '旧版主后台不带管家自升级时范围为空')
   assertEqual(saved.availableAgentVersionCode, null, '旧版主后台不带管家安装包版本号时为 null')
+  assertEqual(saved.document.cashier.upgradeWindow.enabled, false, '旧版主后台不带升级时间段时按不限制')
+  assertEqual(saved.document.cashier.upgradeWindow.startMinutes, null, '旧版主后台不带升级时间段时没有起止时间')
   const putCall = calls.find((call) => call.init?.method === 'PUT')
   assert(putCall, '应发出 PUT')
   assert(putCall.url.endsWith('/api/device-agent/admin/policy'), 'PUT 地址')
@@ -200,6 +236,12 @@ try {
     ((putBody.document as Record<string, unknown>).agent as Record<string, unknown>).enabled,
     true,
     '管家自升级随策略正文提交',
+  )
+  assertEqual(
+    (((putBody.document as Record<string, unknown>).cashier as Record<string, unknown>)
+      .upgradeWindow as Record<string, unknown>).startMinutes,
+    1320,
+    '收银升级时间段随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。

@@ -24,6 +24,7 @@ import type { DeviceAgentPolicy, DeviceAgentPolicyDocument } from '../../../type
 import type { StoreOption } from '../../../types/deviceRegistration'
 import { formatDeviceAgentDateTime } from './cells'
 import {
+  DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
   DEVICE_AGENT_RESTRICTIONS,
   DEVICE_AGENT_SYSTEM_UPDATE_TYPES,
   buildDeviceAgentPolicyDocument,
@@ -106,6 +107,7 @@ export default function PolicyPanel({
   const dirty = Boolean(watched) && !isSameDeviceAgentPolicyDocument(watched as DeviceAgentPolicyDocument, policy.document)
   const windowed = watched?.systemUpdate?.type === 'windowed'
   const cashierEnabled = watched?.cashier?.enabled === true
+  const upgradeWindowEnabled = watched?.cashier?.upgradeWindow?.enabled === true
   const rustdeskEnabled = watched?.rustdesk?.enabled === true
   const agentEnabled = watched?.agent?.enabled === true
   const agentAllStores = watched?.agent?.allStores === true
@@ -119,7 +121,7 @@ export default function PolicyPanel({
       // 把每条问题挂到对应输入框下面，并滚到第一条。
       form.setFields(issues.map((issue) => ({
         name: issue.field,
-        errors: [t(`deviceAgent.policy.issues.${issue.code}`)],
+        errors: [t(`deviceAgent.policy.issues.${issue.code}`, { minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES })],
       })))
       form.scrollToField(issues[0].field, { block: 'center' })
       return
@@ -254,10 +256,44 @@ export default function PolicyPanel({
               name={['cashier', 'blockUninstall']}
               valuePropName="checked"
               label={t('deviceAgent.policy.cashier.blockUninstall')}
-              style={{ marginBottom: 0 }}
             >
               <Switch disabled={!cashierEnabled || undefined} />
             </Form.Item>
+            {/* 收银中不升级：覆盖安装会直接结束正在运行的收银进程，所以把升级挡在营业时间之外。 */}
+            <Form.Item
+              name={['cashier', 'upgradeWindow', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.cashier.upgradeWindowEnabled')}
+              extra={t('deviceAgent.policy.cashier.upgradeWindowEnabledHint')}
+              style={upgradeWindowEnabled ? undefined : { marginBottom: 0 }}
+            >
+              <Switch disabled={!cashierEnabled || undefined} />
+            </Form.Item>
+            {upgradeWindowEnabled ? (
+              <>
+                <Space size={16} wrap align="start">
+                  <Form.Item
+                    name={['cashier', 'upgradeWindow', 'startMinutes']}
+                    label={t('deviceAgent.policy.cashier.upgradeWindowStart')}
+                    style={{ marginBottom: 8 }}
+                    {...minutesFieldProps}
+                  >
+                    <TimePicker format="HH:mm" minuteStep={5} needConfirm={false} disabled={!cashierEnabled || undefined} />
+                  </Form.Item>
+                  <Form.Item
+                    name={['cashier', 'upgradeWindow', 'endMinutes']}
+                    label={t('deviceAgent.policy.cashier.upgradeWindowEnd')}
+                    style={{ marginBottom: 8 }}
+                    {...minutesFieldProps}
+                  >
+                    <TimePicker format="HH:mm" minuteStep={5} needConfirm={false} disabled={!cashierEnabled || undefined} />
+                  </Form.Item>
+                </Space>
+                <Typography.Text type="secondary" style={{ display: 'block' }}>
+                  {t('deviceAgent.policy.cashier.upgradeWindowHint', { minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES })}
+                </Typography.Text>
+              </>
+            ) : null}
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.rustdesk.title')}>

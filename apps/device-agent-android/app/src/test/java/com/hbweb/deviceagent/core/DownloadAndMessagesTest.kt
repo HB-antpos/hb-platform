@@ -126,7 +126,11 @@ class DownloadAndMessagesTest {
       model = "TB373FU",
       serialNumber = null,
       apps = listOf(
-        AppStatus(ManagedPackages.CASHIER, 21, ManagedPackages.AGENT, 22, InstallOutcome.BLOCKED_BY_VERIFIER, "Install not allowed", 2, 123),
+        AppStatus(
+          ManagedPackages.CASHIER, 21, ManagedPackages.AGENT, 22, InstallOutcome.BLOCKED_BY_VERIFIER, "Install not allowed", 2, 123,
+          upgradeWindow = UpgradeWindow(1320, 1380),
+          waitingForUpgradeWindow = true,
+        ),
         AppStatus(ManagedPackages.RUSTDESK, null, null, 6707, null, null, 0, 0),
       ),
       policyProblems = listOf("kiosk：已忽略"),
@@ -141,6 +145,12 @@ class DownloadAndMessagesTest {
     assertEquals("BLOCKED_BY_VERIFIER", cashier.getString("lastOutcome"))
     assertEquals(21, cashier.getLong("installedVersionCode"))
     assertTrue(json.getJSONArray("apps").getJSONObject(1).isNull("installedVersionCode"))
+    // 升级时间段与「在等时间段」：没有限制的应用明确写 null / false，总部不用猜。
+    assertEquals(1320, cashier.getJSONObject("upgradeWindow").getInt("startMinutes"))
+    assertEquals(1380, cashier.getJSONObject("upgradeWindow").getInt("endMinutes"))
+    assertTrue(cashier.getBoolean("waitingForUpgradeWindow"))
+    assertTrue(json.getJSONArray("apps").getJSONObject(1).isNull("upgradeWindow"))
+    assertFalse(json.getJSONArray("apps").getJSONObject(1).getBoolean("waitingForUpgradeWindow"))
     assertEquals("kiosk：已忽略", json.getJSONArray("policyProblems").getString(0))
 
     // 登记请求里带同一份设备信息，令牌在最外层。

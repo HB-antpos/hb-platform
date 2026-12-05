@@ -71,7 +71,16 @@ public sealed class DeviceAgentWireApp
     public bool BlockUninstall { get; init; }
     public List<string> RuntimePermissions { get; init; } = new();
     public bool ReinstallIfForeignInstaller { get; init; }
+
+    /// <summary>
+    /// 只在这个时间段里升级已经装着的应用（按平板本机时间）；为 null 表示不限制。全新安装不受它限制。
+    /// 管家读不懂这一项时会暂停升级而不是当成不限制，所以这里只下发校验过的时间段。
+    /// </summary>
+    public DeviceAgentWireUpgradeWindow? UpgradeWindow { get; init; }
 }
+
+/// <summary>分钟数从零点算起，含开始、不含结束，允许跨午夜。</summary>
+public sealed record DeviceAgentWireUpgradeWindow(int StartMinutes, int EndMinutes);
 
 public sealed record DeviceAgentArtifactFile(string Path, string FileName, long SizeBytes, string Sha256);
 
@@ -106,6 +115,23 @@ public sealed class DeviceAgentCashierPolicy
     public List<string> PilotStoreCodes { get; set; } = new();
     public bool BlockUninstall { get; set; }
     public List<string> RuntimePermissions { get; set; } = new();
+
+    /// <summary>收银中不升级：只在这个时间段里升级收银 App。这一项是后加的，旧策略正文里没有，按「不限制」处理。</summary>
+    public DeviceAgentUpgradeWindowPolicy UpgradeWindow { get; set; } = new();
+}
+
+/// <summary>
+/// 每天允许升级的时间段，按平板本机时间（各门店所在时区），允许跨午夜。
+/// 覆盖安装会直接结束正在运行的收银进程，管家不知道是否正在交易，所以用时间段把升级挡在营业时间之外。
+/// 新平板的全新安装不受它限制。
+/// </summary>
+public sealed class DeviceAgentUpgradeWindowPolicy
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>启用时必填：分钟数从零点算起。</summary>
+    public int? StartMinutes { get; set; }
+    public int? EndMinutes { get; set; }
 }
 
 public sealed class DeviceAgentRustdeskPolicy

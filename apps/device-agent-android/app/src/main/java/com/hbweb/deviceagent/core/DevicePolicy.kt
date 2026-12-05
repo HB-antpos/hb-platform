@@ -4,6 +4,23 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/**
+ * 每天允许升级的时间段，按平板本机时间，分钟数从零点算起：含开始、不含结束，允许跨午夜。
+ * 开始与结束相同表示「永远不在时间段内」，用作时间段配错时的安全值（见 [CLOSED]）。
+ */
+data class UpgradeWindow(val startMinutes: Int, val endMinutes: Int) {
+  fun contains(minuteOfDay: Int): Boolean = when {
+    startMinutes < endMinutes -> minuteOfDay in startMinutes until endMinutes
+    startMinutes > endMinutes -> minuteOfDay >= startMinutes || minuteOfDay < endMinutes
+    else -> false
+  }
+
+  companion object {
+    /** 时间段配错时用它：宁可一直不升级，也不能在收银中升级。 */
+    val CLOSED = UpgradeWindow(0, 0)
+  }
+}
+
 /** 策略里一个受管应用的目标状态。证书不在策略里，写死在 [ManagedPackages]。 */
 data class AppPolicy(
   val packageName: String,
@@ -16,6 +33,11 @@ data class AppPolicy(
   val runtimePermissions: List<String>,
   /** 总部明确要求：不是管家装的就先卸载再全新安装（会丢掉该应用的本地数据）。 */
   val reinstallIfForeignInstaller: Boolean,
+  /**
+   * 只在这个时间段里动已经装着的应用（覆盖升级、先卸再装）；为 null 表示不限制。
+   * 全新安装不受它限制：机器上还没有这个应用，不存在打断使用的问题。
+   */
+  val upgradeWindow: UpgradeWindow? = null,
 )
 
 sealed interface SystemUpdateRule {
@@ -124,9 +146,26 @@ object PolicyParser {
         blockUninstall = item.optBoolean("blockUninstall", false),
         runtimePermissions = permissions.distinct(),
         reinstallIfForeignInstaller = item.optBoolean("reinstallIfForeignInstaller", false),
+        upgradeWindow = parseUpgradeWindow(item, packageName, problems),
       )
     }
     return result.values.toList()
+  }
+
+  /**
+   * 没带这一项就是不限制。带了但读不懂时不能当成不限制——那等于在收银中升级，
+   * 所以按「永远不在时间段内」处理并上报，等总部改对。
+   */
+  private fun parseUpgradeWindow(item: JSONObject, packageName: String, problems: MutableList<String>): UpgradeWindow? {
+    if (item.isNull("upgradeWindow")) return null
+    val window = item.optJSONObject("upgradeWindow")
+    val start = window?.optInt("startMinutes", -1) ?: -1
+    val end = window?.optInt("endMinutes", -1) ?: -1
+    if (start !in 0 until MINUTES_PER_DAY || end !in 0 until MINUTES_PER_DAY || start == end) {
+      problems += "$packageName：升级时间段无效，已暂停升级（全新安装不受影响）"
+      return UpgradeWindow.CLOSED
+    }
+    return UpgradeWindow(start, end)
   }
 
   private fun parseSystemUpdate(item: JSONObject?, problems: MutableList<String>): SystemUpdateRule {

@@ -44,6 +44,22 @@ object InstallPlanner {
   }
 
   /**
+   * 这次动作要不要等升级时间段。
+   *
+   * 只管「机器上已经装着」的情况：覆盖安装和先卸再装都会直接结束正在运行的应用，
+   * 收银中发生就是打断收银。全新安装不受限——开通新平板不应该等到夜里。
+   */
+  fun mustWaitForWindow(app: AppPolicy, decision: InstallDecision, minuteOfDay: Int): Boolean {
+    val window = app.upgradeWindow ?: return false
+    val touchesRunningApp = when (decision) {
+      is InstallDecision.Install -> decision.upgrade
+      InstallDecision.ReinstallAsAgent -> true
+      InstallDecision.UpToDate, InstallDecision.NewerInstalled -> false
+    }
+    return touchesRunningApp && !window.contains(minuteOfDay)
+  }
+
+  /**
    * 安装顺序：管家自己永远排最后——它一升级，进程就会被系统结束，
    * 排在前面会让同一轮里其它应用装不上。
    */

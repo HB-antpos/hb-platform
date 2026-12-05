@@ -7,6 +7,7 @@ import {
   formatDeviceAgentDateTime,
   formatDeviceAgentModel,
   formatDeviceAgentOutcome,
+  formatDeviceAgentUpgradeWindow,
 } from './cells'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
@@ -179,6 +180,16 @@ export default function DeviceDetailDrawer({ device, storeLabel, onClose }: Devi
                   {app.lastDetail ? (
                     <Descriptions.Item label={t('deviceAgent.detail.outcomeDetail')} span={2}>
                       <span style={{ overflowWrap: 'anywhere' }}>{app.lastDetail}</span>
+                    </Descriptions.Item>
+                  ) : null}
+                  {app.upgradeWindow || app.waitingForUpgradeWindow ? (
+                    <Descriptions.Item label={t('deviceAgent.detail.upgradeWindow')} span={2}>
+                      <Space size={8} wrap>
+                        <span>{formatDeviceAgentUpgradeWindow(app) ?? EMPTY_VALUE}</span>
+                        {app.waitingForUpgradeWindow ? (
+                          <Typography.Text type="secondary">{t('deviceAgent.detail.upgradeWindowWaiting')}</Typography.Text>
+                        ) : null}
+                      </Space>
                     </Descriptions.Item>
                   ) : null}
                   {app.failures > 0 && app.nextAttemptAtMs > 0 ? (

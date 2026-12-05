@@ -253,6 +253,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
                         PilotStoreCodes = [" 1042 ", "1042"],
                         BlockUninstall = true,
                         RuntimePermissions = ["android.permission.CAMERA", "android.permission.CAMERA"],
+                        // 跨午夜的时间段：晚上十点到次日凌晨一点。
+                        UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 60 },
                     },
                     Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true, BlockUninstall = true, ReinstallIfForeignInstaller = true },
                     SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "Windowed", StartMinutes = 120, EndMinutes = 300 },
@@ -278,12 +280,15 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(new[] { "android.permission.CAMERA" }, cashier.RuntimePermissions);
         // 收银 App 有本地数据，永远不下发「先卸再装」。
         Assert.False(cashier.ReinstallIfForeignInstaller);
+        // 升级时间段只挂在收银那一项上，RustDesk 不受它限制。
+        Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), cashier.UpgradeWindow);
 
         var rustdesk = Assert.Single(pilot.Data.Apps, app => app.Package == DeviceAgentPackages.Rustdesk);
         Assert.Equal(6707, rustdesk.VersionCode);
         Assert.Equal(RustdeskSha, rustdesk.Sha256);
         Assert.Null(rustdesk.Url);
         Assert.True(rustdesk.ReinstallIfForeignInstaller);
+        Assert.Null(rustdesk.UpgradeWindow);
         Assert.Equal("windowed", pilot.Data.SystemUpdate.Type);
         Assert.Equal(120, pilot.Data.SystemUpdate.StartMinutes);
         Assert.Equal(300, pilot.Data.SystemUpdate.EndMinutes);
@@ -294,6 +299,24 @@ public sealed class DeviceAgentServiceTests : IDisposable
         var otherCashier = Assert.Single(other.Data!.Apps, app => app.Package == DeviceAgentPackages.Cashier);
         Assert.Equal(20, otherCashier.VersionCode);
         Assert.Equal(new string('a', 64), otherCashier.Sha256);
+        // 时间段不分试点与否，全局版同样受限。
+        Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), otherCashier.UpgradeWindow);
+    }
+
+    [Fact]
+    public void 升级时间段_长度按跨午夜算_没启用或不完整时不下发()
+    {
+        Assert.Equal(60, DeviceAgentService.UpgradeWindowLength(1320, 1380));
+        Assert.Equal(180, DeviceAgentService.UpgradeWindowLength(1320, 60));
+        Assert.Equal(1439, DeviceAgentService.UpgradeWindowLength(1, 0));
+
+        Assert.Equal(
+            new DeviceAgentWireUpgradeWindow(1320, 60),
+            DeviceAgentService.ToWireUpgradeWindow(new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 60 }));
+        // 关着的时间段即使留着起止时间也不下发；正文里是 null（手改过）也不会抛。
+        Assert.Null(DeviceAgentService.ToWireUpgradeWindow(new DeviceAgentUpgradeWindowPolicy { StartMinutes = 1320, EndMinutes = 60 }));
+        Assert.Null(DeviceAgentService.ToWireUpgradeWindow(new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320 }));
+        Assert.Null(DeviceAgentService.ToWireUpgradeWindow(null));
     }
 
     [Fact]
@@ -471,6 +494,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.False(admin.Data.Document.Agent.Enabled);
         Assert.False(admin.Data.Document.Agent.AllStores);
         Assert.Empty(admin.Data.Document.Agent.StoreCodes);
+        // 旧正文里也没有收银 App 的升级时间段：按不限制处理。
+        Assert.False(admin.Data.Document.Cashier.UpgradeWindow.Enabled);
+        Assert.Null(admin.Data.Document.Cashier.UpgradeWindow.StartMinutes);
         Assert.Empty(admin.Data.Problems);
 
         var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
@@ -557,6 +583,13 @@ public sealed class DeviceAgentServiceTests : IDisposable
             ("试点只填了门店", Cashier(cashier => cashier.PilotStoreCodes = ["1042"])),
             ("试点门店不存在", Cashier(cashier => { cashier.PilotVersionCode = 20; cashier.PilotStoreCodes = ["9999"]; })),
             ("权限名不合法", Cashier(cashier => cashier.RuntimePermissions = ["CAMERA"])),
+            ("升级时间段开了但没填", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true })),
+            ("升级时间段缺一端", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320 })),
+            ("升级时间段首尾相同", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 1320 })),
+            ("升级时间段越界", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 1440 })),
+            ("升级时间段太短", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 1379 })),
+            // 跨午夜的短时间段：23:30 到 00:10 只有 40 分钟。
+            ("跨午夜的升级时间段太短", Cashier(cashier => cashier.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1410, EndMinutes = 10 })),
             ("RustDesk 包未就绪", new DeviceAgentPolicyDocument { Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true } }),
             ("管家自升级没选范围", new DeviceAgentPolicyDocument { Agent = new DeviceAgentSelfUpdatePolicy { Enabled = true } }),
             ("管家升级范围里的门店不存在", new DeviceAgentPolicyDocument { Agent = new DeviceAgentSelfUpdatePolicy { StoreCodes = ["9999"] } }),
@@ -602,6 +635,11 @@ public sealed class DeviceAgentServiceTests : IDisposable
                 ExpectedPolicyVersion = 0,
                 Document = new DeviceAgentPolicyDocument
                 {
+                    // 升级时间段关着时，带上来的起止时间（哪怕不合法）不保留也不报错。
+                    Cashier = new DeviceAgentCashierPolicy
+                    {
+                        UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { StartMinutes = 5, EndMinutes = 5 },
+                    },
                     SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "postpone", StartMinutes = 1, EndMinutes = 2 },
                 },
             },
@@ -610,6 +648,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal("postpone", empty.Data!.Document.SystemUpdate.Type);
         Assert.Null(empty.Data.Document.SystemUpdate.StartMinutes);
         Assert.Null(empty.Data.Document.SystemUpdate.EndMinutes);
+        Assert.False(empty.Data.Document.Cashier.UpgradeWindow.Enabled);
+        Assert.Null(empty.Data.Document.Cashier.UpgradeWindow.StartMinutes);
+        Assert.Null(empty.Data.Document.Cashier.UpgradeWindow.EndMinutes);
         var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
         Assert.True(wire.Success, wire.Message);
         Assert.Empty(wire.Data!.Apps);
@@ -634,7 +675,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
                         BlockUninstall = true,
                         RuntimePermissions = ["android.permission.CAMERA"],
                         ReinstallIfForeignInstaller = false,
+                        UpgradeWindow = new DeviceAgentWireUpgradeWindow(1320, 60),
                     },
+                    new DeviceAgentWireApp { Package = DeviceAgentPackages.Rustdesk, VersionCode = 6707, Sha256 = new string('b', 64) },
                 ],
                 SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
                 Restrictions = ["no_safe_boot"],
@@ -652,6 +695,13 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.True(app.GetProperty("blockUninstall").GetBoolean());
         Assert.Equal("android.permission.CAMERA", app.GetProperty("runtimePermissions")[0].GetString());
         Assert.False(app.GetProperty("reinstallIfForeignInstaller").GetBoolean());
+        var upgradeWindow = app.GetProperty("upgradeWindow");
+        Assert.Equal(1320, upgradeWindow.GetProperty("startMinutes").GetInt32());
+        Assert.Equal(60, upgradeWindow.GetProperty("endMinutes").GetInt32());
+        // 没有限制时是 JSON null（或不带），管家两种都按「不限制」处理；绝不能是别的形状——管家读不懂会暂停升级。
+        var unrestricted = root.GetProperty("apps")[1];
+        Assert.True(
+            !unrestricted.TryGetProperty("upgradeWindow", out var noWindow) || noWindow.ValueKind == JsonValueKind.Null);
         var systemUpdate = root.GetProperty("systemUpdate");
         Assert.Equal("windowed", systemUpdate.GetProperty("type").GetString());
         Assert.Equal(120, systemUpdate.GetProperty("startMinutes").GetInt32());

@@ -51,6 +51,12 @@ public sealed partial class DeviceAgentService(
     private const string PolicyMutationLockResource = "device-agent-policy";
     private const int MinutesPerDay = 24 * 60;
 
+    /// <summary>
+    /// 升级时间段最短多长。管家约 15 分钟同步一轮，安装包会提前下好，时间段里只剩提交安装；
+    /// 留一小时是为了平板刚开机、网络抖动时还有几轮机会，不至于天天错过。
+    /// </summary>
+    public const int MinUpgradeWindowMinutes = 60;
+
     // 与管家 PolicyParser 接受的集合保持一致；一期不允许由策略关调试功能，否则出问题时现场没有排查手段。
     private static readonly string[] SupportedRestrictions = ["no_factory_reset", "no_safe_boot", "no_add_user"];
     private static readonly string[] SystemUpdateTypes = ["none", "automatic", "postpone", "windowed"];
@@ -218,6 +224,7 @@ public sealed partial class DeviceAgentService(
                 RuntimePermissions = document.Cashier.RuntimePermissions,
                 // 收银 App 有本地数据，任何情况下都只覆盖安装。
                 ReinstallIfForeignInstaller = false,
+                UpgradeWindow = ToWireUpgradeWindow(document.Cashier.UpgradeWindow),
             });
         }
 
@@ -721,6 +728,28 @@ public sealed partial class DeviceAgentService(
             endMinutes = systemUpdate.EndMinutes;
         }
 
+        // 收银 App 的升级时间段：关着就不保留起止时间，开着就必须是管家认得的有效时间段。
+        var upgradeWindow = cashier.UpgradeWindow ?? new DeviceAgentUpgradeWindowPolicy();
+        int? upgradeStartMinutes = null;
+        int? upgradeEndMinutes = null;
+        if (upgradeWindow.Enabled)
+        {
+            if (upgradeWindow.StartMinutes is not (>= 0 and < MinutesPerDay)
+                || upgradeWindow.EndMinutes is not (>= 0 and < MinutesPerDay)
+                || upgradeWindow.StartMinutes == upgradeWindow.EndMinutes)
+            {
+                return (null, "收银 App 升级时间段无效");
+            }
+
+            if (UpgradeWindowLength(upgradeWindow.StartMinutes.Value, upgradeWindow.EndMinutes.Value) < MinUpgradeWindowMinutes)
+            {
+                return (null, $"收银 App 升级时间段至少 {MinUpgradeWindowMinutes} 分钟");
+            }
+
+            upgradeStartMinutes = upgradeWindow.StartMinutes;
+            upgradeEndMinutes = upgradeWindow.EndMinutes;
+        }
+
         var restrictions = (input.Restrictions ?? [])
             .Select(name => name?.Trim() ?? string.Empty)
             .Where(name => name.Length > 0)
@@ -743,6 +772,12 @@ public sealed partial class DeviceAgentService(
                     PilotStoreCodes = pilotStores,
                     BlockUninstall = cashier.BlockUninstall,
                     RuntimePermissions = permissions,
+                    UpgradeWindow = new DeviceAgentUpgradeWindowPolicy
+                    {
+                        Enabled = upgradeWindow.Enabled,
+                        StartMinutes = upgradeStartMinutes,
+                        EndMinutes = upgradeEndMinutes,
+                    },
                 },
                 Rustdesk = new DeviceAgentRustdeskPolicy
                 {
@@ -766,6 +801,19 @@ public sealed partial class DeviceAgentService(
             },
             null);
     }
+
+    /// <summary>时间段有多少分钟；结束早于开始表示跨午夜。</summary>
+    internal static int UpgradeWindowLength(int startMinutes, int endMinutes) =>
+        (endMinutes - startMinutes + MinutesPerDay) % MinutesPerDay;
+
+    /// <summary>
+    /// 库里的时间段转成下发给管家的形状。没启用、或正文里的值不完整（旧正文、手改过的正文）时不下发，
+    /// 即不限制；保存时已经校验过，正常不会走到「不完整」这一支。
+    /// </summary>
+    internal static DeviceAgentWireUpgradeWindow? ToWireUpgradeWindow(DeviceAgentUpgradeWindowPolicy? window) =>
+        window is { Enabled: true, StartMinutes: { } start, EndMinutes: { } end }
+            ? new DeviceAgentWireUpgradeWindow(start, end)
+            : null;
 
     private static List<string> CleanStoreCodes(List<string>? codes) =>
         (codes ?? [])
