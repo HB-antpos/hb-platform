@@ -217,8 +217,11 @@ public sealed class DeviceAgentKioskPolicy
     /// <summary>full：整包放行系统设置；none：不放。没选的 shortcuts 服务端拒收。</summary>
     public string SettingsAccess { get; set; } = DeviceAgentKioskValues.SettingsFull;
 
-    /// <summary>锁着时保留的系统界面：systemInfo / home / overview / notifications / powerMenu。</summary>
-    public List<string> SystemUi { get; set; } = ["systemInfo", "home", "powerMenu"];
+    /// <summary>
+    /// 锁着时保留的系统界面：systemInfo / home / overview / notifications / powerMenu。
+    /// 默认开最近任务（overview）：收银、远程协助等名单内的 App 之间直接切换（用户 12-06 定）。
+    /// </summary>
+    public List<string> SystemUi { get; set; } = ["systemInfo", "home", "overview", "powerMenu"];
 
     /// <summary>桌面页无人操作时自动回到收银 App。</summary>
     public bool AutoLaunchCashier { get; set; } = true;

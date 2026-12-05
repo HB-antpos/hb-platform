@@ -21,8 +21,12 @@ enum class SystemUiItem(val wire: String) {
   companion object {
     fun fromWire(value: String): SystemUiItem? = entries.firstOrNull { it.wire == value }
 
-    /** 策略里没带这一项时的默认值：状态栏信息、主屏键、关机菜单（用户 12-06 定保留主屏键与关机菜单）。 */
-    val DEFAULT: Set<SystemUiItem> = setOf(SYSTEM_INFO, HOME, POWER_MENU)
+    /**
+     * 策略里没带这一项时的默认值：状态栏信息、主屏键、最近任务、关机菜单。
+     * 用户 12-06 定保留主屏键与关机菜单；同日又定「收银、远程协助等名单内的 App 之间能自由切换」，
+     * 所以默认也开最近任务。锁着时最近任务里只拉得起名单内的 App，名单外的点了会被系统拦下。
+     */
+    val DEFAULT: Set<SystemUiItem> = setOf(SYSTEM_INFO, HOME, OVERVIEW, POWER_MENU)
   }
 }
 

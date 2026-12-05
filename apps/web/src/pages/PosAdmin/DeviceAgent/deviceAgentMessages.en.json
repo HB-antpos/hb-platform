@@ -386,11 +386,11 @@
         "settingsGapRustdesk": "Turning off accessibility for the company RustDesk (remote support can then view but not control; the tablet shows as needing action)",
         "settingsGapScreenReader": "Turning on built-in accessibility features such as the screen reader",
         "systemUi": "System UI to keep",
-        "systemUiHint": "Ticking Recent apps or Notifications also ticks the Home button. Without the Home button, staff cannot reach the browser, Settings or remote support on the home screen. Without the power menu, the only way to shut down at closing is a long forced press.",
+        "systemUiHint": "Ticking Recent apps or Notifications also ticks the Home button. Tablets using gesture navigation need Recent apps, otherwise swiping up does not return to the home screen. Without the Home button, staff cannot reach the browser, Settings or remote support on the home screen. Without the power menu, the only way to shut down at closing is a long forced press.",
         "systemUiOptions": {
           "systemInfo": "Status bar info (time, battery, signal; read-only)",
           "home": "Home button (back to the home screen)",
-          "overview": "Recent apps",
+          "overview": "Recent apps (switch directly between allowed apps such as POS and remote support)",
           "notifications": "Notifications and quick settings",
           "powerMenu": "Power button menu (shut down, restart)"
         },

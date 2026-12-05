@@ -153,7 +153,7 @@ adb uninstall com.hbweb.deviceagent
   "kiosk": {
     "enabled": true, "notBeforeMs": 0,
     "settingsAccess": "full",
-    "systemUi": ["systemInfo", "home", "powerMenu"],
+    "systemUi": ["systemInfo", "home", "overview", "powerMenu"],
     "autoLaunchCashier": true, "blockDebugging": true,
     "browser": { "enabled": true, "packageName": "com.android.chrome",
                  "startUrl": "https://hotbargain.vip/", "allowedUrls": [] },
@@ -249,7 +249,7 @@ adb uninstall com.hbweb.deviceagent
 | `enabled` | 总开关 | 不锁 |
 | `notBeforeMs` | 这个时刻之前不锁（给门店留的宽限期），已经锁着的不受影响 | 0（立即） |
 | `settingsAccess` | `full`：系统设置整包放行；`none`：不放行 | 按 `full` 并上报 |
-| `systemUi` | 锁定时保留的系统界面：`systemInfo`、`home`、`overview`、`notifications`、`powerMenu` | 保留 `systemInfo` + `home` + `powerMenu`；没有 `home` 时 `overview`、`notifications` 也去掉（安卓的要求） |
+| `systemUi` | 锁定时保留的系统界面：`systemInfo`、`home`、`overview`、`notifications`、`powerMenu` | 保留 `systemInfo` + `home` + `overview` + `powerMenu`（最近任务用来在名单内的 App 之间直接切换）；没有 `home` 时 `overview`、`notifications` 也去掉（安卓的要求） |
 | `autoLaunchCashier` | 桌面页上没人碰时自动回收银（开机后第一次 10 秒，之后 60 秒） | `true` |
 | `blockDebugging` | 锁着时禁 USB 调试（调试包不执行） | 按 `true` 并上报 |
 | `browser` | `{ enabled, packageName, startUrl, allowedUrls }`；`allowedUrls` 非空时只认 Chrome，用 Chrome 受管配置「全部屏蔽 + 名单放行」并关登录与密码管理 | 任何一处不对就不放行浏览器并上报 |
