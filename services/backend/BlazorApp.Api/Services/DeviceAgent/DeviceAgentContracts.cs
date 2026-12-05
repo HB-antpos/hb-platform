@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace BlazorApp.Api.Services.DeviceAgent;
 
@@ -88,6 +89,61 @@ public sealed class DeviceAgentWirePolicy
 
     /// <summary>给这一台平板的待执行指令，按编号从小到大。管家只执行比它「已处理到的编号」大的。</summary>
     public List<DeviceAgentWireCommand> Commands { get; init; } = new();
+
+    /// <summary>锁机。不在范围内的平板只收到 {"enabled": false}。旧版管家不认识这一项，见到 enabled=true 会报「不支持」。</summary>
+    public DeviceAgentWireKioskPolicy Kiosk { get; init; } = DeviceAgentWireKioskPolicy.Disabled;
+}
+
+/// <summary>
+/// 下发给管家的锁机要求（这台平板该怎样）。字段名与管家的 PolicyParser 一一对应，改名等于改接口。
+/// 不启用时只带 enabled：其余字段为 null 且不写进 JSON，所以无论全局序列化选项怎么配，都只发出 {"enabled": false}。
+/// </summary>
+public sealed class DeviceAgentWireKioskPolicy
+{
+    public static DeviceAgentWireKioskPolicy Disabled => new() { Enabled = false };
+
+    public bool Enabled { get; init; }
+
+    /// <summary>登记时间 + 宽限分钟数，Unix 毫秒；已过为 0。在此之前管家不锁。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? NotBeforeMs { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SettingsAccess { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SystemUi { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoLaunchCashier { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BlockDebugging { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeviceAgentWireKioskBrowser? Browser { get; init; }
+
+    /// <summary>额外常驻放行的包名。三个受管包不在这里，管家自己加。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ExtraPackages { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? MaintenancePackages { get; init; }
+}
+
+/// <summary>浏览器不放行时只带 enabled，其余字段不写进 JSON。</summary>
+public sealed class DeviceAgentWireKioskBrowser
+{
+    public bool Enabled { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PackageName { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StartUrl { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? AllowedUrls { get; init; }
 }
 
 public sealed class DeviceAgentWireCommand
@@ -137,11 +193,94 @@ public sealed class DeviceAgentPolicyDocument
     public DeviceAgentSelfUpdatePolicy Agent { get; set; } = new();
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; set; } = new();
 
-    /// <summary>用户限制，只接受 no_factory_reset / no_safe_boot / no_add_user。</summary>
+    /// <summary>用户限制，只接受 DeviceAgentService.SupportedRestrictions 里的 14 个键（no_debugging_features 不在其中）。</summary>
     public List<string> Restrictions { get; set; } = new();
 
     /// <summary>关锁屏、插电常亮。这一项是后加的，旧策略正文里没有，两项都按「不管」处理。</summary>
     public DeviceAgentScreenPolicy Screen { get; set; } = new();
+
+    /// <summary>锁机。这一项是后加的，旧策略正文里没有，按默认值（不启用）处理。</summary>
+    public DeviceAgentKioskPolicy Kiosk { get; set; } = new();
+}
+
+/// <summary>
+/// 锁机：平板只能用收银 App、公司版 RustDesk、浏览器和系统设置（锁定任务模式，管家当桌面）。
+/// 范围与管家自升级同一种写法：必须明确选门店或打开「全部」，名单留空不代表全部。
+/// 默认值就是方案里定下的推荐值；不启用时各字段照样校验、原样保存，方便先配好再打开。
+/// </summary>
+public sealed class DeviceAgentKioskPolicy
+{
+    public bool Enabled { get; set; }
+    public bool AllStores { get; set; }
+    public List<string> StoreCodes { get; set; } = new();
+
+    /// <summary>full：整包放行系统设置；none：不放。没选的 shortcuts 服务端拒收。</summary>
+    public string SettingsAccess { get; set; } = DeviceAgentKioskValues.SettingsFull;
+
+    /// <summary>锁着时保留的系统界面：systemInfo / home / overview / notifications / powerMenu。</summary>
+    public List<string> SystemUi { get; set; } = ["systemInfo", "home", "powerMenu"];
+
+    /// <summary>桌面页无人操作时自动回到收银 App。</summary>
+    public bool AutoLaunchCashier { get; set; } = true;
+
+    /// <summary>新登记的平板在这段时间内不锁（0–1440 分钟）。</summary>
+    public int EnrollGraceMinutes { get; set; } = 120;
+
+    /// <summary>锁着时禁 USB 调试、无线调试和开发者选项；解除锁机时管家撤掉。</summary>
+    public bool BlockDebugging { get; set; } = true;
+
+    public DeviceAgentKioskBrowserPolicy Browser { get; set; } = new();
+
+    /// <summary>额外常驻放行的包名（只进名单，桌面页不给入口）。默认带系统界面包：USB 授权框归它。</summary>
+    public List<string> ExtraPackages { get; set; } = [DeviceAgentKioskValues.SystemUiPackage];
+
+    /// <summary>维护模式期间临时放行的包名。</summary>
+    public List<string> MaintenancePackages { get; set; } = new();
+}
+
+public sealed class DeviceAgentKioskBrowserPolicy
+{
+    public bool Enabled { get; set; } = true;
+    public string PackageName { get; set; } = DeviceAgentKioskValues.ChromePackage;
+
+    /// <summary>点「浏览器」入口时打开的网址；空着就打开浏览器本身。</summary>
+    public string StartUrl { get; set; } = string.Empty;
+
+    /// <summary>只允许访问这些网站；空着是不限制。只有 Chrome 认这份受管配置。</summary>
+    public List<string> AllowedUrls { get; set; } = new();
+}
+
+/// <summary>锁机用到的固定取值。字符串与管家 KioskPolicy / PolicyParser 一致，改名等于改接口。</summary>
+public static class DeviceAgentKioskValues
+{
+    public const string SettingsFull = "full";
+    public const string SettingsNone = "none";
+    public const string ChromePackage = "com.android.chrome";
+    public const string SettingsPackage = "com.android.settings";
+    public const string SystemUiPackage = "com.android.systemui";
+
+    public static readonly string[] SettingsAccessValues = [SettingsFull, SettingsNone];
+    public static readonly string[] SystemUiValues = ["systemInfo", "home", "overview", "notifications", "powerMenu"];
+
+    /// <summary>应用商店、系统安装器：不能常驻放行（只能进维护名单）。</summary>
+    public static readonly string[] DeniedPackages =
+    [
+        "com.android.vending",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.sec.android.app.samsungapps",
+    ];
+
+    /// <summary>管家自己加进名单的三个受管包，策略里不许出现。</summary>
+    public static readonly string[] ManagedPackages =
+        [DeviceAgentPackages.Agent, DeviceAgentPackages.Cashier, DeviceAgentPackages.Rustdesk];
+
+    /// <summary>应答码的四种动作，编进应答码里（店员改不了）。</summary>
+    public static readonly string[] UnlockActions = ["maintenance15", "maintenance60", "maintenance240", "suspend"];
+
+    /// <summary>心跳里 kiosk.state 的取值。</summary>
+    public static readonly string[] States =
+        ["OFF", "LOCKED", "GRACE", "PENDING_HOME", "MAINTENANCE", "SUSPENDED", "SELF_RELEASED", "BLOCKED", "FAILED"];
 }
 
 /// <summary>
@@ -310,7 +449,32 @@ public sealed class DeviceAgentDeviceDto
 
     /// <summary>最近一条「重置锁屏密码」指令；从没下过为 null。</summary>
     public DeviceAgentCommandDto? LatestLockResetCommand { get; init; }
+
+    /// <summary>心跳里报的锁机状态（OFF / LOCKED / GRACE …）；旧版管家不报、或读不懂时为 null。</summary>
+    public string? KioskState { get; init; }
+
+    /// <summary>锁机这一项需不需要人去看（按方案的 state 表，加上锁着时 RustDesk 无障碍被关）。</summary>
+    public bool KioskNeedsAttention { get; init; }
+
+    /// <summary>
+    /// 需处理的原因：STATE（状态本身就要处理）、PENDING_TOO_LONG（等回主屏超过 24 小时）、
+    /// MAINTENANCE_EXPIRED（维护模式到期仍没退出）、RUSTDESK_ACCESSIBILITY_OFF（锁着时远程协助的无障碍被关）。不需处理为 null。
+    /// </summary>
+    public string? KioskAttentionReason { get; init; }
 }
+
+/// <summary>总部给店里生成锁机应答码：店员报平板上显示的口令，选一个动作。</summary>
+public sealed class DeviceAgentKioskUnlockCodeRequest
+{
+    /// <summary>平板显示的 8 位口令（去歧义字母表）。去首尾空格、不分大小写。</summary>
+    public string? Challenge { get; set; }
+
+    /// <summary>maintenance15 / maintenance60 / maintenance240 / suspend。</summary>
+    public string? Action { get; set; }
+}
+
+/// <summary>8 位十进制应答码。服务端不落库。</summary>
+public sealed record DeviceAgentKioskUnlockCodeDto(string Code);
 
 public sealed class DeviceAgentCommandDto
 {

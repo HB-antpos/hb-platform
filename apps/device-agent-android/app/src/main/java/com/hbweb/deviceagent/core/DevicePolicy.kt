@@ -71,6 +71,8 @@ data class DevicePolicy(
   /** 策略里被忽略的内容及原因，随心跳上报，方便总部发现配错。 */
   val problems: List<String>,
   val screen: ScreenPolicy = ScreenPolicy(),
+  /** 锁机要求（第 3 期）。旧策略里没有这一节，按不锁机处理。 */
+  val kiosk: KioskPolicy = KioskPolicy.OFF,
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -83,10 +85,32 @@ class PolicyFormatException(message: String) : Exception(message)
  * 这样一处配错不会拖住其它应用的更新。
  */
 object PolicyParser {
-  /** 一期只接受这几条，其余一律忽略并上报。 */
-  val SUPPORTED_RESTRICTIONS: Set<String> = setOf("no_factory_reset", "no_safe_boot", "no_add_user")
+  /**
+   * 管家内置可接受的限制名单，其余一律忽略并上报。第 3 期锁机整包放行系统设置之后，
+   * 限制项是挡危险操作的主要手段，在一期三条的基础上放开了一批（键名对过 AOSP UserManager）。
+   * 与主后台的白名单一致。
+   */
+  val SUPPORTED_RESTRICTIONS: Set<String> = setOf(
+    "no_factory_reset",
+    "no_safe_boot",
+    "no_add_user",
+    "no_control_apps",
+    "no_modify_accounts",
+    "no_install_unknown_sources",
+    "no_config_date_time",
+    "no_network_reset",
+    "no_airplane_mode",
+    "no_usb_file_transfer",
+    "no_config_locale",
+    "no_config_vpn",
+    "no_config_tethering",
+    "no_config_screen_timeout",
+  )
 
-  /** 明确禁止由策略开启的限制：一期不关调试功能，否则出问题时现场没有任何排查手段。 */
+  /**
+   * 明确禁止由通用限制项开启的：没锁机的门店照旧保留 adb，出问题时现场还有排查手段。
+   * 锁机门店禁调试走专门的 kiosk.blockDebugging，只在锁着的时候由管家加上（见 KioskController）。
+   */
   private val FORBIDDEN_RESTRICTIONS: Set<String> = setOf("no_debugging_features")
 
   private val SHA256 = Regex("^[A-Fa-f0-9]{64}$")
@@ -107,11 +131,8 @@ object PolicyParser {
     val systemUpdate = parseSystemUpdate(root.optJSONObject("systemUpdate"), problems)
     val restrictions = parseRestrictions(root.optJSONArray("restrictions"), problems)
     val screen = parseScreen(root, problems)
-
-    if (root.optJSONObject("kiosk")?.optBoolean("enabled", false) == true) {
-      problems += "kiosk：这一版管家还不支持锁机，已忽略"
-    }
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen)
+    val kiosk = KioskPolicyParser.parse(root, problems)
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk)
   }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */

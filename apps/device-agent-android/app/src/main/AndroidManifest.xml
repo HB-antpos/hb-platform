@@ -10,13 +10,24 @@
   <!-- 设备所有者读硬件序列号需要它（自己给自己授权）。 -->
   <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
-  <!-- 只需要看见受管的两个应用。 -->
+  <!-- 受管的两个应用；锁机时桌面页还要看得见浏览器、维护名单里的应用（取启动入口、判断装没装）
+       以及当前的默认主屏。用意图查询而不是 QUERY_ALL_PACKAGES，申报保持最小。 -->
   <queries>
     <package android:name="com.hbweb.posipad" />
     <package android:name="com.hbweb.rustdesk" />
+    <package android:name="com.android.chrome" />
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.HOME" />
+    </intent>
   </queries>
 
   <application
+      android:name=".AgentApplication"
       android:allowBackup="false"
       android:dataExtractionRules="@xml/data_extraction_rules"
       android:icon="@drawable/ic_launcher"
@@ -95,6 +106,29 @@
         android:name=".link.CashierLinkProvider"
         android:authorities="com.hbweb.deviceagent.cashierlink"
         android:exported="true" />
+
+    <!-- 锁机时的桌面页（第 3 期）。默认停用：锁机打开时管家才启用它并设为默认主屏，
+         否则没锁机的平板按主屏键会弹「选择主屏幕应用」。包在锁定任务名单里时一启动就自动锁。 -->
+    <activity
+        android:name=".kiosk.KioskHomeActivity"
+        android:enabled="false"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:lockTaskMode="if_whitelisted"
+        android:stateNotNeeded="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.HOME" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
+    <!-- 维护模式到点收回临时放行的包；不要求联网。 -->
+    <service
+        android:name=".kiosk.KioskTimerJobService"
+        android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
 
     <service
         android:name=".sync.PolicySyncJobService"

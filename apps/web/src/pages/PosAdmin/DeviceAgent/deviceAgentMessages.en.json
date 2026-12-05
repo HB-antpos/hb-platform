@@ -24,7 +24,8 @@
       "rustdesk": "RustDesk",
       "heartbeat": "Last report",
       "status": "Status",
-      "actions": "Actions"
+      "actions": "Actions",
+      "kiosk": "Kiosk"
     },
     "status": {
       "revoked": "Revoked",
@@ -39,7 +40,7 @@
       "neverReported": "Registered, but no report has been received yet.",
       "stale": "No report for more than 24 hours. The tablet may be off, offline, or the agent may be disabled.",
       "notOwner": "The agent reports it is no longer the device owner, so the policy and silent installs no longer apply.",
-      "attention": "An app failed to install, or the tablet reported a policy problem. Open the details for the reason.",
+      "attention": "An app failed to install, the tablet reported a policy problem, or kiosk mode needs attention. Open the details for the reason.",
       "healthy": "Reporting on schedule. Apps are up to date or installing."
     },
     "policyLag": "Behind",
@@ -85,7 +86,8 @@
       "scopeNote": "Revoking does not remove management from the tablet and does not uninstall any app. To manage it again, create a new enrolment code and register the tablet again.",
       "ok": "Revoke",
       "success": "Revoked",
-      "failed": "Could not revoke. Try again shortly."
+      "failed": "Could not revoke. Try again shortly.",
+      "kioskNote": "If this tablet is locked in kiosk mode, the agent releases the lock about an hour after it is revoked."
     },
     "lockReset": {
       "title": "Screen lock",
@@ -289,7 +291,24 @@
         "options": {
           "no_factory_reset": "Block factory reset from Settings",
           "no_safe_boot": "Block safe mode",
-          "no_add_user": "Block adding users"
+          "no_add_user": "Block adding users",
+          "no_control_apps": "Block uninstalling, disabling, force-stopping or clearing app data in Settings",
+          "no_modify_accounts": "Block adding or removing accounts (stops Google sign-in)",
+          "no_install_unknown_sources": "Block turning on \"Install unknown apps\"",
+          "no_config_date_time": "Block changing the date, time and time zone",
+          "no_network_reset": "Block resetting network settings",
+          "no_usb_file_transfer": "Block USB file transfer",
+          "no_airplane_mode": "Block airplane mode",
+          "no_config_locale": "Block changing the system language",
+          "no_config_vpn": "Block configuring VPNs",
+          "no_config_tethering": "Block hotspot and tethering",
+          "no_config_screen_timeout": "Block changing the screen timeout"
+        },
+        "kioskNote": "Items tagged for kiosk mode relate to locking. Blocking USB debugging on locked tablets is controlled in Kiosk mode, not here.",
+        "tags": {
+          "kioskRequired": "Required for kiosk",
+          "kioskFullSettingsRequired": "Required for kiosk with full settings",
+          "kioskRecommended": "Recommended for kiosk"
         }
       },
       "screen": {
@@ -318,8 +337,188 @@
         "agentScopeRequired": "Select the stores to upgrade, or turn on \"Upgrade every managed tablet\"",
         "windowRequired": "Select a time",
         "windowSame": "Start and end times cannot be the same",
-        "upgradeWindowTooShort": "The upgrade window must be at least {{minutes}} minutes"
+        "upgradeWindowTooShort": "The upgrade window must be at least {{minutes}} minutes",
+        "kioskScopeRequired": "Select the stores to lock, or turn on \"Lock every managed tablet\"",
+        "kioskTooManyStores": "Up to {{value}} stores",
+        "kioskCashierRequired": "Turn on cashier app management above first (once locked, only the agent can install the cashier app)",
+        "kioskSafeBootRequired": "Kiosk mode requires \"Block safe mode\"",
+        "kioskFactoryResetRequired": "Kiosk mode with full system settings requires \"Block factory reset from Settings\"",
+        "kioskSystemUiNeedsHome": "Recent apps and Notifications need the Home button too",
+        "kioskSettingsNeedsHome": "Keep the Home button when settings are allowed, or staff cannot get back to the home screen",
+        "kioskGraceInvalid": "Enter a whole number from 0 to {{value}}",
+        "kioskPackagesTooMany": "Up to {{value}} packages",
+        "kioskPackageInvalid": "Not a valid package name: {{value}}",
+        "kioskPackageManaged": "{{value}} is managed by the agent itself and cannot be listed here",
+        "kioskPackageSettings": "{{value}} is system Settings. To allow it, choose Full system settings",
+        "kioskPackageDenied": "{{value}} is an app store or the system installer and cannot be allowed permanently (add it to the maintenance list if needed)",
+        "kioskStartUrlInvalid": "Leave it empty, or enter a full address starting with https:// or http:// (up to 2048 characters)",
+        "kioskAllowedUrlsTooMany": "Up to {{value}} sites",
+        "kioskAllowedUrlTooLong": "Each site can be up to {{value}} characters",
+        "kioskAllowedUrlsNeedChrome": "Site limits only work with Chrome: the browser package must be com.android.chrome when sites are listed"
+      },
+      "confirmKioskScopeTitle": "Kiosk mode now covers more tablets",
+      "confirmKioskAllStores": "Kiosk mode now applies to every managed tablet.",
+      "confirmKioskStores": "Stores newly added to kiosk mode:",
+      "confirmKioskEffect": "Tablets in these stores will lock within 15 minutes. To unlock one, the store has to ask head office for a response code.",
+      "confirmMissingRecommendedTitle": "These restrictions strongly recommended for kiosk mode are not ticked:",
+      "confirmMissingRecommendedNote": "With full access to system settings, staff can do these things in Settings. You can still save.",
+      "kiosk": {
+        "title": "Kiosk mode",
+        "agentNote": "Kiosk mode needs a newer device agent. An older agent reports that it does not support kiosk mode yet, and the tablet shows as needing action, which also tells you its agent has not been upgraded.",
+        "enabled": "Lock tablets to the cashier",
+        "enabledHint": "Once locked, a tablet can only open the cashier app, the shortcuts on its home screen and what is allowed below. Turn on cashier app management above and tick the required restrictions first. To unlock in store, staff need a response code from head office.",
+        "storeCodes": "Lock these stores",
+        "storeCodesHint": "Only tablets in these stores lock. Leaving it empty does not mean all stores.",
+        "storeCodesPlaceholder": "Select the stores to lock",
+        "allStores": "Lock every managed tablet",
+        "allStoresHint": "When on, the store list above is ignored and every managed tablet locks.",
+        "settingsAccess": "System settings",
+        "settingsAccessOptions": {
+          "full": "Full system settings",
+          "none": "None"
+        },
+        "settingsAccessHint": {
+          "full": "The home screen has a Settings shortcut, so staff can change Wi-Fi and pair Bluetooth scanners themselves. Risky actions are blocked by the restrictions ticked below.",
+          "none": "Staff cannot reach any system settings: no changing Wi-Fi, no pairing Bluetooth, and head office cannot help once the tablet is offline."
+        },
+        "settingsGapsTitle": "With full settings, restrictions cannot block these:",
+        "settingsGapLockScreen": "Setting a screen lock (the agent clears it when it notices and reports it in the details)",
+        "settingsGapRustdesk": "Turning off accessibility for the company RustDesk (remote support can then view but not control; the tablet shows as needing action)",
+        "settingsGapScreenReader": "Turning on built-in accessibility features such as the screen reader",
+        "systemUi": "System UI to keep",
+        "systemUiHint": "Ticking Recent apps or Notifications also ticks the Home button. Without the Home button, staff cannot reach the browser, Settings or remote support on the home screen. Without the power menu, the only way to shut down at closing is a long forced press.",
+        "systemUiOptions": {
+          "systemInfo": "Status bar info (time, battery, signal; read-only)",
+          "home": "Home button (back to the home screen)",
+          "overview": "Recent apps",
+          "notifications": "Notifications and quick settings",
+          "powerMenu": "Power button menu (shut down, restart)"
+        },
+        "autoLaunchCashier": "Return to the cashier when idle",
+        "enrollGraceMinutes": "Lock after enrolment (minutes)",
+        "enrollGraceMinutesHint": "0 to 1440. Leaves time for set-up steps that need something outside the list, such as dealing with a Play Protect prompt by hand.",
+        "blockDebugging": "Block USB debugging and developer options while locked",
+        "blockDebuggingHint": "Only applies while locked and is removed when kiosk mode ends. On: a tablet whose lock goes wrong and cannot be released by policy or response code can only be factory reset, and adb cannot connect. Off: staff can open developer options and use USB debugging to get around the lock.",
+        "browserEnabled": "Allow the browser",
+        "browserEnabledHint": "The home screen has a Browser shortcut.",
+        "startUrl": "Page to open from the Browser shortcut",
+        "startUrlHint": "Optional. Leave it empty to just open the browser.",
+        "startUrlPlaceholder": "https://",
+        "advanced": "Advanced",
+        "allowedUrls": "Only allow these sites",
+        "allowedUrlsHint": "Empty means no limit. Once filled in, every other site is blocked, so include the page above too. Only works with Chrome.",
+        "allowedUrlsPlaceholder": "e.g. hotbargain.vip, press Enter to add",
+        "browserPackage": "Browser package name",
+        "browserPackageHint": "Chrome (com.android.chrome) by default. Site limits only work with Chrome.",
+        "extraPackages": "Extra allowed packages",
+        "extraPackagesHint": "Only added to the allow list, with no home-screen shortcut. Up to 16. Includes com.android.systemui by default: without it, the USB printer permission prompt cannot appear.",
+        "maintenancePackages": "Packages allowed during maintenance",
+        "maintenancePackagesHint": "Allowed only while maintenance mode is on via a response code. Up to 8. App stores and the system installer are allowed here (for example to deal with a Play Protect prompt).",
+        "packagesPlaceholder": "Type a package name and press Enter"
       }
+    },
+    "kiosk": {
+      "state": {
+        "OFF": "Not locked",
+        "LOCKED": "Locked",
+        "GRACE": "Grace period",
+        "PENDING_HOME": "Waiting for home",
+        "MAINTENANCE": "Maintenance",
+        "SUSPENDED": "Unlocked for now",
+        "SELF_RELEASED": "Released itself",
+        "BLOCKED": "Cannot lock",
+        "FAILED": "Error"
+      },
+      "stateHint": {
+        "OFF": "The policy does not ask for kiosk mode, and the tablet is not locked.",
+        "LOCKED": "Locked as the policy requires.",
+        "GRACE": "The policy asks for kiosk mode, but the tablet is still in its post-enrolment grace period.",
+        "PENDING_HOME": "Ready, and will lock the next time the tablet returns to the home screen or restarts.",
+        "MAINTENANCE": "The store entered maintenance mode with a response code. The lock stays on and maintenance ends on its own.",
+        "SUSPENDED": "The store unlocked kiosk mode with a response code. The policy applies again after the next successful sync.",
+        "SELF_RELEASED": "The home screen kept crashing, so the agent released the lock. It will not try again until the policy version changes.",
+        "BLOCKED": "The policy asks for kiosk mode, but a pre-check failed (for example the cashier app is missing or the agent is not the device owner).",
+        "FAILED": "A system call failed, so the tablet is not locked."
+      },
+      "attention": {
+        "STATE": "Someone should look at why the tablet is in this state",
+        "PENDING_TOO_LONG": "Has been waiting for the home screen for over 24 hours",
+        "MAINTENANCE_EXPIRED": "Maintenance mode has expired but has not ended",
+        "RUSTDESK_ACCESSIBILITY_OFF": "While locked, accessibility for the company RustDesk was turned off, so remote support can view but not control"
+      }
+    },
+    "kioskDetail": {
+      "title": "Kiosk mode",
+      "state": "State",
+      "notReported": "This tablet has not reported kiosk status yet (the agent is too old, or has not reported).",
+      "lockTaskMode": "System lock state",
+      "homeIsAgent": "Agent is the home screen",
+      "settingsAccess": "System settings",
+      "browser": "Browser",
+      "browserValue": {
+        "OFF": "Not requested",
+        "READY": "Available",
+        "MISSING": "Not installed or disabled",
+        "BLOCKED": "Site limits did not take effect, so it is not allowed"
+      },
+      "screenLockSet": "Screen lock",
+      "screenLockSetValue": {
+        "yes": "Set (the agent clears it automatically)",
+        "no": "None"
+      },
+      "rustdeskAccessibility": "RustDesk accessibility",
+      "rustdeskAccessibilityValue": {
+        "yes": "On",
+        "no": "Off"
+      },
+      "debuggingBlocked": "USB debugging",
+      "debuggingBlockedValue": {
+        "yes": "Blocked",
+        "no": "Not blocked"
+      },
+      "maintenanceUntil": "Maintenance ends",
+      "lastChange": "Last change",
+      "lastChangeReason": {
+        "POLICY": "Policy",
+        "UNLOCK_CODE": "Response code",
+        "MAINTENANCE_EXPIRED": "Maintenance ended",
+        "SELF_RELEASE": "Home screen crash recovery",
+        "UNAUTHORIZED": "Revoked by head office",
+        "BOOT": "Startup"
+      },
+      "detail": "Reason",
+      "packages": "Apps allowed right now",
+      "unlockAction": "Create response code"
+    },
+    "unlock": {
+      "title": "Create a kiosk response code",
+      "device": "Tablet",
+      "intro": "When staff long-press \"Admin unlock\" on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
+      "revokedNote": "This tablet is revoked. If it is still locked and cannot reach head office, a response code can still unlock it.",
+      "challenge": "Challenge shown on the tablet",
+      "challengePlaceholder": "e.g. ABCD2345",
+      "challengeRequired": "Enter the challenge shown on the tablet",
+      "challengeInvalid": "The challenge is 8 letters and digits, without 0, 1, I or O. Ask the store to read it again",
+      "action": "What to do",
+      "actions": {
+        "maintenance15": "Maintenance for 15 minutes",
+        "maintenance60": "Maintenance for 1 hour",
+        "maintenance240": "Maintenance for 4 hours",
+        "suspend": "Unlock kiosk mode"
+      },
+      "actionHints": {
+        "maintenance": "The lock stays on, and apps on the maintenance list are allowed for a while. When time is up they are removed again and any of their open screens close.",
+        "suspend": "Leaves kiosk mode completely until the tablet next syncs successfully, then the head-office policy applies again. Use it only when the tablet is offline and something outside the list is needed."
+      },
+      "actionRequired": "Choose what to do",
+      "generate": "Create response code",
+      "codeTitle": "Response code",
+      "codeFor": "Challenge {{challenge}} · {{action}}",
+      "codeHint": "Read these 8 digits to the store so they can enter them on the tablet. The code only works for this challenge and this action. The challenge on the tablet is valid for 10 minutes and changes after each use.",
+      "again": "Create another",
+      "done": "Done",
+      "failed": "Could not create a response code. Try again shortly.",
+      "invalidRequest": "The challenge or action is not valid. Check it and try again."
     }
   }
 }

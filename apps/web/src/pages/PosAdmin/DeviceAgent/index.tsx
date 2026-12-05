@@ -20,6 +20,7 @@ import { P } from '../../../types/permissions'
 import {
   DeviceAgentAge,
   DeviceAgentAppCell,
+  DeviceAgentKioskTag,
   DeviceAgentStatusTag,
   EMPTY_VALUE,
   TwoLine,
@@ -30,6 +31,7 @@ import DeviceDetailDrawer from './DeviceDetailDrawer'
 import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
 import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
 import EnrollmentTokenModal from './EnrollmentTokenModal'
+import KioskUnlockCodeModal from './KioskUnlockCodeModal'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_RUSTDESK_PACKAGE,
@@ -70,6 +72,7 @@ export default function DeviceAgentPage() {
   const [lockResetTarget, setLockResetTarget] = useState<DeviceAgentDevice | null>(null)
   const [lockResetting, setLockResetting] = useState(false)
   const [changeStoreTarget, setChangeStoreTarget] = useState<DeviceAgentDevice | null>(null)
+  const [unlockTarget, setUnlockTarget] = useState<DeviceAgentDevice | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
 
   const loadDevices = useCallback(async () => {
@@ -271,6 +274,12 @@ export default function DeviceAgentPage() {
       render: (_, device) => <DeviceAgentAppCell app={findDeviceAgentApp(device, DEVICE_AGENT_RUSTDESK_PACKAGE)} t={t} />,
     },
     {
+      title: t('deviceAgent.columns.kiosk'),
+      key: 'kiosk',
+      width: 110,
+      render: (_, device) => <DeviceAgentKioskTag device={device} t={t} />,
+    },
+    {
       title: t('deviceAgent.columns.heartbeat'),
       key: 'heartbeat',
       width: 100,
@@ -360,7 +369,7 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1370 }}
+              scroll={{ x: 1480 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (
@@ -390,6 +399,8 @@ export default function DeviceAgentPage() {
         storeLabel={detailDevice ? storeLabel(detailDevice.storeCode) : EMPTY_VALUE}
         canResetLockPassword={canResetLockPassword}
         onResetLockPassword={setLockResetTarget}
+        canCreateUnlockCode={canManage}
+        onCreateUnlockCode={setUnlockTarget}
         onClose={() => setDetailDeviceId(null)}
       />
 
@@ -445,6 +456,7 @@ export default function DeviceAgentPage() {
               })}
             </span>
             <Typography.Text type="secondary">{t('deviceAgent.revoke.scopeNote')}</Typography.Text>
+            <Typography.Text type="secondary">{t('deviceAgent.revoke.kioskNote')}</Typography.Text>
           </Space>
         ) : null}
       </Modal>
@@ -461,6 +473,10 @@ export default function DeviceAgentPage() {
             setChangeStoreTarget(null)
           }}
         />
+      ) : null}
+
+      {canManage ? (
+        <KioskUnlockCodeModal device={unlockTarget} storeLabel={storeLabel} onClose={() => setUnlockTarget(null)} />
       ) : null}
 
       {canManage ? (

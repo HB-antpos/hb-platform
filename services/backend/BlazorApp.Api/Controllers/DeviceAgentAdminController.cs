@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers;
 
 /// <summary>
-/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店、重置锁屏密码。
+/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店、重置锁屏密码、生成锁机应答码。
 /// 权限沿用「设备注册」那一对（看 / 管）；只有「重置锁屏密码」单独一个权限码——它能让一台平板不设防，不该跟着「管」一起发出去。
 /// </summary>
 [ApiController]
@@ -51,6 +51,18 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
     [Authorize(Policy = Permissions.DeviceRegistration.Manage)]
     public async Task<IActionResult> ChangeDeviceStore(string deviceId, [FromBody] DeviceAgentChangeStoreRequest request) =>
         ToResult(await service.ChangeDeviceStoreAsync(deviceId, request, OperatorName));
+
+    /// <summary>锁机应答码：店里离线时凭它进维护模式或解除锁机。已吊销的平板也能生成。</summary>
+    [HttpPost("devices/{deviceId}/kiosk-unlock-code")]
+    [Authorize(Policy = Permissions.DeviceRegistration.Manage)]
+    public async Task<IActionResult> CreateKioskUnlockCode(
+        string deviceId,
+        [FromBody] DeviceAgentKioskUnlockCodeRequest request)
+    {
+        // 响应里是能解开一台平板的应答码，任何一层都不许缓存。
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.CreateKioskUnlockCodeAsync(deviceId, request, OperatorName));
+    }
 
     private string OperatorName => User.Identity?.Name ?? "System";
 

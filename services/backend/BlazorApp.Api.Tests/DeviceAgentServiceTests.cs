@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SqlSugar;
@@ -726,6 +727,22 @@ public sealed class DeviceAgentServiceTests : IDisposable
         // 旧正文里也没有屏幕这一项：关锁屏、插电常亮都按不管处理。
         Assert.False(admin.Data.Document.Screen.KeyguardDisabled);
         Assert.False(admin.Data.Document.Screen.StayOnWhilePluggedIn);
+        // 旧正文里也没有锁机这一节：按默认值（不启用），其余字段是方案定下的推荐值，Web 打开就是这份。
+        var kiosk = admin.Data.Document.Kiosk;
+        Assert.False(kiosk.Enabled);
+        Assert.False(kiosk.AllStores);
+        Assert.Empty(kiosk.StoreCodes);
+        Assert.Equal("full", kiosk.SettingsAccess);
+        Assert.Equal(new[] { "systemInfo", "home", "powerMenu" }, kiosk.SystemUi);
+        Assert.True(kiosk.AutoLaunchCashier);
+        Assert.Equal(120, kiosk.EnrollGraceMinutes);
+        Assert.True(kiosk.BlockDebugging);
+        Assert.True(kiosk.Browser.Enabled);
+        Assert.Equal("com.android.chrome", kiosk.Browser.PackageName);
+        Assert.Equal(string.Empty, kiosk.Browser.StartUrl);
+        Assert.Empty(kiosk.Browser.AllowedUrls);
+        Assert.Equal(new[] { "com.android.systemui" }, kiosk.ExtraPackages);
+        Assert.Empty(kiosk.MaintenancePackages);
         Assert.Empty(admin.Data.Problems);
 
         var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
@@ -733,6 +750,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(new[] { DeviceAgentPackages.Rustdesk }, wire.Data!.Apps.Select(app => app.Package));
         Assert.False(wire.Data.Screen.KeyguardDisabled);
         Assert.False(wire.Data.Screen.StayOnWhilePluggedIn);
+        Assert.Equal("""{"enabled":false}""", WireJson(wire.Data.Kiosk));
     }
 
     [Fact]
@@ -1001,6 +1019,24 @@ public sealed class DeviceAgentServiceTests : IDisposable
                 SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
                 Restrictions = ["no_safe_boot"],
                 Screen = new DeviceAgentScreenPolicy { KeyguardDisabled = true, StayOnWhilePluggedIn = false },
+                Kiosk = new DeviceAgentWireKioskPolicy
+                {
+                    Enabled = true,
+                    NotBeforeMs = 0,
+                    SettingsAccess = "full",
+                    SystemUi = ["systemInfo", "home", "powerMenu"],
+                    AutoLaunchCashier = true,
+                    BlockDebugging = true,
+                    Browser = new DeviceAgentWireKioskBrowser
+                    {
+                        Enabled = true,
+                        PackageName = "com.android.chrome",
+                        StartUrl = string.Empty,
+                        AllowedUrls = [],
+                    },
+                    ExtraPackages = ["com.android.systemui"],
+                    MaintenancePackages = [],
+                },
             },
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using var document = JsonDocument.Parse(json);
@@ -1030,6 +1066,24 @@ public sealed class DeviceAgentServiceTests : IDisposable
         var screen = root.GetProperty("screen");
         Assert.True(screen.GetProperty("keyguardDisabled").GetBoolean());
         Assert.False(screen.GetProperty("stayOnWhilePluggedIn").GetBoolean());
+        // 锁机一节的字段名与方案「下发给管家的策略」逐字一致，管家按名字取。
+        var kiosk = root.GetProperty("kiosk");
+        Assert.Equal(
+            new[]
+            {
+                "autoLaunchCashier", "blockDebugging", "browser", "enabled", "extraPackages", "maintenancePackages",
+                "notBeforeMs", "settingsAccess", "systemUi",
+            },
+            kiosk.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            new[] { "allowedUrls", "enabled", "packageName", "startUrl" },
+            kiosk.GetProperty("browser").EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(JsonValueKind.True, kiosk.GetProperty("enabled").ValueKind);
+        Assert.Equal(0, kiosk.GetProperty("notBeforeMs").GetInt64());
+        Assert.Equal("full", kiosk.GetProperty("settingsAccess").GetString());
+        Assert.Equal("home", kiosk.GetProperty("systemUi")[1].GetString());
+        Assert.Equal(string.Empty, kiosk.GetProperty("browser").GetProperty("startUrl").GetString());
+        Assert.Equal("com.android.systemui", kiosk.GetProperty("extraPackages")[0].GetString());
 
         // 包名与管家里写死的白名单一致。
         Assert.Equal("com.hbweb.deviceagent", DeviceAgentPackages.Agent);
@@ -1371,6 +1425,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.ResetLockPassword)] =
                 Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword,
             [nameof(DeviceAgentAdminController.ChangeDeviceStore)] = Permissions.DeviceRegistration.Manage,
+            // 锁机应答码用现有的「管」，不新增权限码。
+            [nameof(DeviceAgentAdminController.CreateKioskUnlockCode)] = Permissions.DeviceRegistration.Manage,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());
@@ -1612,8 +1668,523 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Contains($"N'{seed.Category}'", apply, StringComparison.Ordinal);
     }
 
-    private DeviceAgentService CreateService() =>
-        new(_db, _rustdesk, _agent, NullLogger<DeviceAgentService>.Instance, _time);
+    // ------------------------------------------------------------ 锁机（kiosk）
+
+    /// <summary>一份能通过校验、对门店 1042 启用锁机的策略：收银 App 管理已启用，必选的两条限制已勾。</summary>
+    private static DeviceAgentPolicyDocument KioskDocument(
+        Action<DeviceAgentKioskPolicy>? change = null,
+        List<string>? restrictions = null,
+        bool cashierEnabled = true)
+    {
+        var kiosk = new DeviceAgentKioskPolicy { Enabled = true, StoreCodes = [StoreCode] };
+        change?.Invoke(kiosk);
+        return new DeviceAgentPolicyDocument
+        {
+            Cashier = new DeviceAgentCashierPolicy { Enabled = cashierEnabled, TargetVersionCode = cashierEnabled ? 20 : null },
+            Restrictions = restrictions ?? ["no_safe_boot", "no_factory_reset"],
+            Kiosk = kiosk,
+        };
+    }
+
+    private async Task<ApiResponse<DeviceAgentPolicyDto>> SaveFirstAsync(DeviceAgentService service, DeviceAgentPolicyDocument document) =>
+        await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document }, "admin");
+
+    /// <summary>按主后台的全局序列化选项（camelCase、跳过 null）写出 JSON：线上发给管家的就是这个形状。</summary>
+    private static string WireJson<T>(T value) =>
+        JsonSerializer.Serialize(
+            value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            });
+
+    [Fact]
+    public async Task 锁机_保存校验_方案第1到13条逐条拒收_不启用时字段照样校验()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        var service = CreateService();
+        var rejected = new (string Name, DeviceAgentPolicyDocument Document)[]
+        {
+            ("1 启用但没选范围", KioskDocument(kiosk => kiosk.StoreCodes = [])),
+            ("2 门店不存在", KioskDocument(kiosk => kiosk.StoreCodes = ["9999"])),
+            ("2 门店超过上限", KioskDocument(kiosk => kiosk.StoreCodes = Enumerable.Range(1, 201).Select(index => $"S{index}").ToList())),
+            ("3 收银 App 管理没启用", KioskDocument(cashierEnabled: false)),
+            ("4 没勾禁止安全模式", KioskDocument(restrictions: ["no_factory_reset"])),
+            ("4 整包放行没勾禁止恢复出厂", KioskDocument(restrictions: ["no_safe_boot"])),
+            ("5 没选的 shortcuts", KioskDocument(kiosk => kiosk.SettingsAccess = "shortcuts")),
+            ("6 不认识的系统界面", KioskDocument(kiosk => kiosk.SystemUi = ["home", "keyguard"])),
+            ("6 最近任务没配主屏键", KioskDocument(kiosk => { kiosk.SettingsAccess = "none"; kiosk.SystemUi = ["overview"]; })),
+            ("6 通知没配主屏键", KioskDocument(kiosk => { kiosk.SettingsAccess = "none"; kiosk.SystemUi = ["notifications"]; })),
+            ("6 放行设置却没有主屏键", KioskDocument(kiosk => kiosk.SystemUi = ["systemInfo", "powerMenu"])),
+            ("7 宽限为负", KioskDocument(kiosk => kiosk.EnrollGraceMinutes = -1)),
+            ("7 宽限超过一天", KioskDocument(kiosk => kiosk.EnrollGraceMinutes = 1441)),
+            ("8 额外放行太多", KioskDocument(kiosk => kiosk.ExtraPackages = Enumerable.Range(1, 17).Select(index => $"com.vendor.p{index}").ToList())),
+            ("8 额外放行只有一段", KioskDocument(kiosk => kiosk.ExtraPackages = ["systemui"])),
+            ("8 额外放行段以数字开头", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.1vendor"])),
+            ("8 额外放行有空段", KioskDocument(kiosk => kiosk.ExtraPackages = ["com..vendor"])),
+            ("8 额外放行带连字符", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.vendor-x"])),
+            ("8 额外放行是受管包", KioskDocument(kiosk => kiosk.ExtraPackages = [DeviceAgentPackages.Cashier])),
+            ("8 额外放行是系统设置", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.android.settings"])),
+            ("8 额外放行是应用商店", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.android.vending"])),
+            ("8 额外放行是系统安装器", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.google.android.packageinstaller"])),
+            ("9 维护名单太多", KioskDocument(kiosk => kiosk.MaintenancePackages = Enumerable.Range(1, 9).Select(index => $"com.vendor.p{index}").ToList())),
+            ("9 维护名单是受管包", KioskDocument(kiosk => kiosk.MaintenancePackages = [DeviceAgentPackages.Rustdesk])),
+            ("9 维护名单形状不对", KioskDocument(kiosk => kiosk.MaintenancePackages = ["vending"])),
+            ("11 浏览器包名为空", KioskDocument(kiosk => kiosk.Browser.PackageName = " ")),
+            ("11 浏览器是系统设置", KioskDocument(kiosk => kiosk.Browser.PackageName = "com.android.settings")),
+            ("11 浏览器是三星应用商店", KioskDocument(kiosk => kiosk.Browser.PackageName = "com.sec.android.app.samsungapps")),
+            ("11 浏览器是受管包", KioskDocument(kiosk => kiosk.Browser.PackageName = DeviceAgentPackages.Agent)),
+            ("12 起始网址不是 http(s)", KioskDocument(kiosk => kiosk.Browser.StartUrl = "ftp://example.com")),
+            ("12 起始网址没写协议", KioskDocument(kiosk => kiosk.Browser.StartUrl = "example.com")),
+            ("12 起始网址没有主机", KioskDocument(kiosk => kiosk.Browser.StartUrl = "https://")),
+            ("12 起始网址带空格", KioskDocument(kiosk => kiosk.Browser.StartUrl = "https://exa mple.com")),
+            ("12 起始网址太长", KioskDocument(kiosk => kiosk.Browser.StartUrl = "https://example.com/" + new string('a', 2029))),
+            ("13 网站名单太多", KioskDocument(kiosk => kiosk.Browser.AllowedUrls = Enumerable.Range(1, 101).Select(index => $"site{index}.com").ToList())),
+            ("13 网站太长", KioskDocument(kiosk => kiosk.Browser.AllowedUrls = [new string('a', 252) + ".com"])),
+            ("13 限网站但浏览器不是 Chrome", KioskDocument(kiosk =>
+            {
+                kiosk.Browser.PackageName = "com.sec.android.app.sbrowser";
+                kiosk.Browser.AllowedUrls = ["example.com"];
+            })),
+            // 10：没启用时照样校验（先配好名单再开），只是不下发。
+            ("10 不启用也校验", new DeviceAgentPolicyDocument
+            {
+                Kiosk = new DeviceAgentKioskPolicy { ExtraPackages = ["com.android.vending"] },
+            }),
+        };
+        foreach (var (name, document) in rejected)
+        {
+            var result = await SaveFirstAsync(service, document);
+            Assert.False(result.Success, name);
+            Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, result.ErrorCode);
+            // 失败原因是中文、会原样显示在 Web 上。
+            Assert.False(string.IsNullOrWhiteSpace(result.Message), name);
+        }
+
+        Assert.Equal(0, await _db.Queryable<DeviceAgentPolicy>().CountAsync());
+
+        // 「强烈建议」的限制项没勾全服务端不拦（Web 保存前逐条警告）；不放行设置时也不要求恢复出厂和主屏键。
+        foreach (var (name, document) in new (string, DeviceAgentPolicyDocument)[]
+        {
+            ("只勾两条必选", KioskDocument()),
+            ("不放行设置只要求安全模式", KioskDocument(kiosk => { kiosk.SettingsAccess = "none"; kiosk.SystemUi = []; }, ["no_safe_boot"])),
+            ("维护名单可以放应用商店、系统安装器和系统设置", KioskDocument(kiosk =>
+                kiosk.MaintenancePackages = ["com.android.vending", "com.google.android.packageinstaller", "com.android.settings"])),
+            ("全部门店不用选名单", KioskDocument(kiosk => { kiosk.AllStores = true; kiosk.StoreCodes = []; })),
+            ("宽限 0 和 1440 都行", KioskDocument(kiosk => kiosk.EnrollGraceMinutes = 1440)),
+            ("Chrome 限网站", KioskDocument(kiosk => kiosk.Browser.AllowedUrls = ["example.com", ".hotbargain.vip"])),
+            ("浏览器关着时包名照样是 Chrome", KioskDocument(kiosk => kiosk.Browser.Enabled = false)),
+        })
+        {
+            var accepted = await service.SavePolicyAsync(
+                new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = (await service.GetPolicyAsync()).Data!.PolicyVersion, Document = document },
+                "admin");
+            Assert.True(accepted.Success, $"{name}: {accepted.Message}");
+        }
+    }
+
+    [Fact]
+    public async Task 锁机_保存时规范化_不启用的配置原样保留_提交null按默认值()
+    {
+        var service = CreateService();
+        // 没启用锁机、也没启用收银 App 管理、一条限制都没勾：都合法，配置原样保留（方便先配好再开）。
+        var saved = await SaveFirstAsync(service, new DeviceAgentPolicyDocument
+        {
+            Kiosk = new DeviceAgentKioskPolicy
+            {
+                StoreCodes = [" 1042 ", "1042", "", "1012"],
+                SettingsAccess = " FULL ",
+                SystemUi = ["powerMenu", " home ", "home", "systemInfo", "notifications"],
+                AutoLaunchCashier = false,
+                EnrollGraceMinutes = 0,
+                BlockDebugging = false,
+                Browser = new DeviceAgentKioskBrowserPolicy
+                {
+                    Enabled = false,
+                    PackageName = " com.android.chrome ",
+                    StartUrl = "  https://hotbargain.vip/shop  ",
+                    AllowedUrls = [" hotbargain.vip ", "hotbargain.vip", ""],
+                },
+                ExtraPackages = [" com.android.systemui ", "com.android.systemui", "com.lenovo.settings.extra"],
+                MaintenancePackages = ["com.android.vending"],
+            },
+        });
+
+        Assert.True(saved.Success, saved.Message);
+        var kiosk = saved.Data!.Document.Kiosk;
+        Assert.False(kiosk.Enabled);
+        Assert.Equal(new[] { "1042", "1012" }, kiosk.StoreCodes);
+        Assert.Equal("full", kiosk.SettingsAccess);
+        // 按固定顺序保存，同样的勾选不因顺序不同而升版。
+        Assert.Equal(new[] { "systemInfo", "home", "notifications", "powerMenu" }, kiosk.SystemUi);
+        Assert.False(kiosk.AutoLaunchCashier);
+        Assert.Equal(0, kiosk.EnrollGraceMinutes);
+        Assert.False(kiosk.BlockDebugging);
+        Assert.False(kiosk.Browser.Enabled);
+        Assert.Equal("com.android.chrome", kiosk.Browser.PackageName);
+        Assert.Equal("https://hotbargain.vip/shop", kiosk.Browser.StartUrl);
+        Assert.Equal(new[] { "hotbargain.vip" }, kiosk.Browser.AllowedUrls);
+        Assert.Equal(new[] { "com.android.systemui", "com.lenovo.settings.extra" }, kiosk.ExtraPackages);
+        Assert.Equal(new[] { "com.android.vending" }, kiosk.MaintenancePackages);
+
+        // 不启用时一律只下发 {"enabled": false}。
+        var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
+        Assert.Equal("""{"enabled":false}""", WireJson(wire.Data!.Kiosk));
+
+        // 整段写成 null 按默认值保存（不启用、推荐值）。
+        var nulled = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = new DeviceAgentPolicyDocument { Kiosk = null! } },
+            "admin");
+        Assert.True(nulled.Success, nulled.Message);
+        Assert.False(nulled.Data!.Document.Kiosk.Enabled);
+        Assert.Equal(new[] { "com.android.systemui" }, nulled.Data.Document.Kiosk.ExtraPackages);
+        Assert.True(nulled.Data.Document.Kiosk.BlockDebugging);
+    }
+
+    [Fact]
+    public async Task 锁机_限制项白名单扩到14条_禁调试仍拒收()
+    {
+        var service = CreateService();
+        var all = new List<string>
+        {
+            "no_factory_reset", "no_safe_boot", "no_add_user", "no_control_apps", "no_modify_accounts",
+            "no_install_unknown_sources", "no_config_date_time", "no_network_reset", "no_airplane_mode",
+            "no_usb_file_transfer", "no_config_locale", "no_config_vpn", "no_config_tethering", "no_config_screen_timeout",
+        };
+        Assert.Equal(all.Order(StringComparer.Ordinal), DeviceAgentService.SupportedRestrictions.Order(StringComparer.Ordinal));
+
+        var saved = await SaveFirstAsync(service, new DeviceAgentPolicyDocument { Restrictions = all });
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(all, saved.Data!.Document.Restrictions);
+        var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
+        Assert.Equal(all, wire.Data!.Restrictions);
+
+        // 通用的限制项里仍然拒收禁调试：没锁机的门店照旧保留 adb，锁机门店走 kiosk.blockDebugging。
+        foreach (var bad in new[] { "no_debugging_features", "no_install_apps", "no_config_wifi", "no_bluetooth", "no_adjust_volume", "no_create_windows" })
+        {
+            var rejected = await service.SavePolicyAsync(
+                new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = new DeviceAgentPolicyDocument { Restrictions = [bad] } },
+                "admin");
+            Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, rejected.ErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task 锁机_只发给范围内的平板_不在范围的只收到enabled_false_宽限期按登记时间算()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        var service = CreateService();
+        var inScope = await AuthenticatedDeviceAsync(service);
+        var outOfScope = await AuthenticatedDeviceAsync(service, "1012");
+        var enrolledAt = _time.GetUtcNow();
+        var saved = await SaveFirstAsync(service, KioskDocument(kiosk =>
+        {
+            // 门店号不分大小写（与管家自升级范围同一种写法）；入库时换成门店档案里的写法。
+            kiosk.StoreCodes = ["1042"];
+            kiosk.Browser.StartUrl = "https://hotbargain.vip";
+            kiosk.MaintenancePackages = ["com.android.vending"];
+        }));
+        Assert.True(saved.Success, saved.Message);
+
+        var wire = (await service.GetDevicePolicyAsync(inScope)).Data!.Kiosk;
+        Assert.True(wire.Enabled);
+        // 刚登记：登记时间 + 120 分钟之前管家不锁。
+        Assert.Equal(enrolledAt.AddMinutes(120).ToUnixTimeMilliseconds(), wire.NotBeforeMs);
+        Assert.Equal("full", wire.SettingsAccess);
+        Assert.Equal(new[] { "systemInfo", "home", "powerMenu" }, wire.SystemUi);
+        Assert.True(wire.AutoLaunchCashier);
+        Assert.True(wire.BlockDebugging);
+        Assert.Equal("com.android.chrome", wire.Browser!.PackageName);
+        Assert.Equal("https://hotbargain.vip", wire.Browser.StartUrl);
+        Assert.Equal(new[] { "com.android.systemui" }, wire.ExtraPackages);
+        Assert.Equal(new[] { "com.android.vending" }, wire.MaintenancePackages);
+        // 总部保存的范围字段（allStores / storeCodes / enrollGraceMinutes）不发给管家。
+        using (var document = JsonDocument.Parse(WireJson(wire)))
+        {
+            var names = document.RootElement.EnumerateObject().Select(property => property.Name).ToList();
+            Assert.DoesNotContain("storeCodes", names);
+            Assert.DoesNotContain("allStores", names);
+            Assert.DoesNotContain("enrollGraceMinutes", names);
+            Assert.Equal("https://hotbargain.vip", document.RootElement.GetProperty("browser").GetProperty("startUrl").GetString());
+        }
+
+        Assert.Equal("""{"enabled":false}""", WireJson((await service.GetDevicePolicyAsync(outOfScope)).Data!.Kiosk));
+
+        // 宽限期过了下发 0。
+        _time.Advance(TimeSpan.FromMinutes(121));
+        Assert.Equal(0, (await service.GetDevicePolicyAsync(inScope)).Data!.Kiosk.NotBeforeMs);
+    }
+
+    [Fact]
+    public void 锁机下发_浏览器关着只发enabled_false_手改正文里的受管包不下发_全部门店与门店号大小写()
+    {
+        var enrolledAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        var now = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc);
+        var kiosk = new DeviceAgentKioskPolicy
+        {
+            Enabled = true,
+            StoreCodes = ["hb1042"],
+            Browser = new DeviceAgentKioskBrowserPolicy { Enabled = false, AllowedUrls = ["example.com"] },
+            ExtraPackages = ["com.android.systemui", DeviceAgentPackages.Cashier],
+            MaintenancePackages = [DeviceAgentPackages.Rustdesk, "com.android.vending"],
+        };
+
+        var wire = DeviceAgentService.ToWireKiosk(kiosk, "HB1042", enrolledAt, now);
+        Assert.True(wire.Enabled);
+        Assert.Equal(0, wire.NotBeforeMs);
+        Assert.Equal("""{"enabled":false}""", WireJson(wire.Browser));
+        Assert.Equal("""{"enabled":false}""", JsonSerializer.Serialize(wire.Browser, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.Equal(new[] { "com.android.systemui" }, wire.ExtraPackages);
+        Assert.Equal(new[] { "com.android.vending" }, wire.MaintenancePackages);
+
+        // 不在范围：不管全局序列化选项跳不跳 null，都只有 enabled 一个字段。
+        var disabled = DeviceAgentService.ToWireKiosk(kiosk, "1012", enrolledAt, now);
+        Assert.Equal("""{"enabled":false}""", WireJson(disabled));
+        Assert.Equal("""{"enabled":false}""", JsonSerializer.Serialize(disabled, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        // 名单留空不代表全部；打开全部才全部；总开关关着时全部也不算。
+        kiosk.StoreCodes = [];
+        Assert.False(DeviceAgentService.IsKioskInScope(kiosk, "1012"));
+        kiosk.AllStores = true;
+        Assert.True(DeviceAgentService.IsKioskInScope(kiosk, "1012"));
+        kiosk.Enabled = false;
+        Assert.False(DeviceAgentService.IsKioskInScope(kiosk, "1012"));
+        Assert.False(DeviceAgentService.IsKioskInScope(null, "1012"));
+    }
+
+    [Fact]
+    public void 锁机心跳_宽松解析_需处理按state表_等主屏超24小时_维护到期_锁着时无障碍被关()
+    {
+        var now = new DateTime(2026, 12, 5, 2, 0, 0, DateTimeKind.Utc);
+        var nowMs = new DateTimeOffset(now).ToUnixTimeMilliseconds();
+        var hour = 3_600_000L;
+        var cases = new (string Kiosk, string? State, string? Reason)[]
+        {
+            // 读不懂就当没有。
+            ("null", null, null),
+            ("[]", null, null),
+            ("""{"state":"locked"}""", null, null),
+            ("""{"state":"WHATEVER"}""", null, null),
+            ("""{"state":1}""", null, null),
+            // state 表。
+            ("""{"state":"OFF"}""", "OFF", null),
+            ("""{"state":"LOCKED","rustdeskAccessibilityOn":true}""", "LOCKED", null),
+            ("""{"state":"GRACE"}""", "GRACE", null),
+            ("""{"state":"SUSPENDED"}""", "SUSPENDED", "STATE"),
+            ("""{"state":"SELF_RELEASED"}""", "SELF_RELEASED", "STATE"),
+            ("""{"state":"BLOCKED","detail":"NOT_DEVICE_OWNER"}""", "BLOCKED", "STATE"),
+            ("""{"state":"FAILED"}""", "FAILED", "STATE"),
+            // 等回主屏：24 小时以内不算，超过才算；不知道从什么时候开始等的不判。
+            ($$$"""{"state":"PENDING_HOME","lastChange":{"atMs":{{{nowMs - (23 * hour)}}},"reason":"POLICY"}}""", "PENDING_HOME", null),
+            ($$$"""{"state":"PENDING_HOME","lastChange":{"atMs":{{{nowMs - (25 * hour)}}},"reason":"POLICY"}}""", "PENDING_HOME", "PENDING_TOO_LONG"),
+            ("""{"state":"PENDING_HOME"}""", "PENDING_HOME", null),
+            ("""{"state":"PENDING_HOME","lastChange":{"atMs":"long ago"}}""", "PENDING_HOME", null),
+            // 维护模式：没到期不算，到期了还是这个状态才算。
+            ($$"""{"state":"MAINTENANCE","maintenanceUntilMs":{{nowMs + hour}}}""", "MAINTENANCE", null),
+            ($$"""{"state":"MAINTENANCE","maintenanceUntilMs":{{nowMs - 60_000}}}""", "MAINTENANCE", "MAINTENANCE_EXPIRED"),
+            // 锁着时 RustDesk 无障碍被关：远程只能看不能点。只认布尔 false；没锁着时不算。
+            ("""{"state":"LOCKED","rustdeskAccessibilityOn":false}""", "LOCKED", "RUSTDESK_ACCESSIBILITY_OFF"),
+            ($$"""{"state":"MAINTENANCE","maintenanceUntilMs":{{nowMs + hour}},"rustdeskAccessibilityOn":false}""", "MAINTENANCE", "RUSTDESK_ACCESSIBILITY_OFF"),
+            ("""{"state":"LOCKED","rustdeskAccessibilityOn":"false"}""", "LOCKED", null),
+            ("""{"state":"OFF","rustdeskAccessibilityOn":false}""", "OFF", null),
+            ("""{"state":"GRACE","rustdeskAccessibilityOn":false}""", "GRACE", null),
+        };
+        foreach (var (kioskJson, state, reason) in cases)
+        {
+            var status = DeviceAgentService.ReadKioskStatus(Json($$"""{"agentVersionCode":5,"kiosk":{{kioskJson}}}"""), now);
+            Assert.True(state == status?.State, $"{kioskJson}: state {status?.State}");
+            Assert.True(reason == status?.AttentionReason, $"{kioskJson}: reason {status?.AttentionReason}");
+        }
+
+        // 旧版管家的心跳没有 kiosk；心跳本身不是对象也不报错。
+        Assert.Null(DeviceAgentService.ReadKioskStatus(Json("""{"agentVersionCode":3}"""), now));
+        Assert.Null(DeviceAgentService.ReadKioskStatus(Json("[1]"), now));
+        Assert.Null(DeviceAgentService.ReadKioskStatus(null, now));
+    }
+
+    [Fact]
+    public async Task 锁机心跳_设备列表带出锁机状态和需处理()
+    {
+        var service = CreateService();
+        var device = await AuthenticatedDeviceAsync(service);
+        var listedBefore = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Null(listedBefore.KioskState);
+        Assert.False(listedBefore.KioskNeedsAttention);
+        Assert.Null(listedBefore.KioskAttentionReason);
+
+        Assert.True((await service.RecordHeartbeatAsync(device, Json("""
+            {"kiosk":{"desired":true,"state":"LOCKED","lockTaskMode":"LOCKED","homeIsAgent":true,"settingsAccess":"full",
+             "packages":["com.hbweb.deviceagent"],"browser":"READY","screenLockSet":false,"rustdeskAccessibilityOn":false,
+             "debuggingBlocked":true,"maintenanceUntilMs":0,"lastChange":{"atMs":0,"reason":"POLICY"},"detail":null}}
+            """))).Success);
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal("LOCKED", listed.KioskState);
+        Assert.True(listed.KioskNeedsAttention);
+        Assert.Equal("RUSTDESK_ACCESSIBILITY_OFF", listed.KioskAttentionReason);
+        // 心跳原文照样整段给 Web，详情抽屉显示完整的 kiosk 一节。
+        Assert.Equal("READY", listed.LastHeartbeat!.Value.GetProperty("kiosk").GetProperty("browser").GetString());
+    }
+
+    // ------------------------------------------------------------ 锁机应答码
+
+    private const string UnlockVectorCredential = "test-device-key-0001";
+    private const string UnlockVectorKeyHash = "42ed4320d2a77550c71af267d79cc42c2ea1b4069107d583bd91128633d7e831";
+
+    private async Task<DeviceAgentDevice> InsertVectorDeviceAsync(string deviceId)
+    {
+        var device = new DeviceAgentDevice
+        {
+            DeviceId = deviceId,
+            KeyHash = UnlockVectorKeyHash,
+            StoreCode = StoreCode,
+            EnrolledAtUtc = _time.GetUtcNow().UtcDateTime,
+            CreatedAt = _time.GetUtcNow().UtcDateTime,
+            CreatedBy = "device-agent",
+        };
+        await _db.Insertable(device).ExecuteCommandAsync();
+        return device;
+    }
+
+    [Theory]
+    [InlineData("suspend", "37580618")]
+    [InlineData("maintenance15", "42028638")]
+    [InlineData("maintenance60", "15130881")]
+    [InlineData("maintenance240", "29410164")]
+    public void 锁机应答码_算法与管家逐字节一致_测试向量(string action, string expected)
+    {
+        // KeyHash 就是凭据 UTF-8 的 SHA-256 小写十六进制（与登记时入库的算法相同）。
+        Assert.Equal(UnlockVectorKeyHash, MobileDeviceCredentialCodec.HashCredentialToHex(UnlockVectorCredential));
+        Assert.Equal(expected, DeviceAgentKioskUnlock.ComputeCode(Convert.FromHexString(UnlockVectorKeyHash), "ABCD2345", action));
+    }
+
+    [Fact]
+    public async Task 锁机应答码_口令不分大小写去首尾空格_已吊销照样能生成_不落库_日志不记口令和应答码()
+    {
+        var logger = new CapturingLogger();
+        var service = CreateService(logger);
+        var deviceId = new string('c', 32);
+        await InsertVectorDeviceAsync(deviceId);
+        var devicesBefore = JsonSerializer.Serialize(await _db.Queryable<DeviceAgentDevice>().ToListAsync());
+
+        var created = await service.CreateKioskUnlockCodeAsync(
+            $" {deviceId.ToUpperInvariant()} ",
+            new DeviceAgentKioskUnlockCodeRequest { Challenge = "  abcd2345 ", Action = "suspend" },
+            "hq-admin");
+        Assert.True(created.Success, created.Message);
+        Assert.Equal("37580618", created.Data!.Code);
+
+        // 吊销后那一行和 KeyHash 都还在：平板可能正锁着又连不上总部，店里仍要能解。
+        await service.RevokeDeviceAsync(deviceId, "hq-admin");
+        var afterRevoke = await service.CreateKioskUnlockCodeAsync(
+            deviceId,
+            new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "maintenance60" },
+            "hq-admin");
+        Assert.True(afterRevoke.Success, afterRevoke.Message);
+        Assert.Equal("15130881", afterRevoke.Data!.Code);
+
+        // 不落库：除了吊销本身，设备行没有别的变化，也没有指令。
+        Assert.Equal(0, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+        Assert.Equal(1, await _db.Queryable<DeviceAgentDevice>().CountAsync());
+        Assert.NotEqual(devicesBefore, JsonSerializer.Serialize(await _db.Queryable<DeviceAgentDevice>().ToListAsync()));
+
+        // 审计日志：记操作人、设备、动作；不记口令和应答码。
+        var unlockLogs = logger.Messages.Where(message => message.Contains("应答码", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, unlockLogs.Count);
+        Assert.Contains(unlockLogs, message => message.Contains("hq-admin", StringComparison.Ordinal)
+            && message.Contains(deviceId, StringComparison.Ordinal)
+            && message.Contains("suspend", StringComparison.Ordinal));
+        Assert.All(logger.Messages, message =>
+        {
+            Assert.DoesNotContain("ABCD2345", message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("37580618", message, StringComparison.Ordinal);
+            Assert.DoesNotContain("15130881", message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task 锁机应答码_口令或动作不对回无效请求_设备不存在回没有这台设备()
+    {
+        var service = CreateService();
+        var deviceId = new string('c', 32);
+        await InsertVectorDeviceAsync(deviceId);
+
+        foreach (var challenge in new string?[] { null, "", "ABCD234", "ABCD23456", "ABCD2340", "ABCD2341", "ABCDI345", "ABCDO345", "ABCD 345", "ABCD-345" })
+        {
+            var invalid = await service.CreateKioskUnlockCodeAsync(
+                deviceId,
+                new DeviceAgentKioskUnlockCodeRequest { Challenge = challenge, Action = "suspend" },
+                "admin");
+            Assert.True(DeviceAgentErrorCodes.InvalidRequest == invalid.ErrorCode, $"口令 {challenge}");
+        }
+
+        foreach (var action in new string?[] { null, "", "maintenance30", "SUSPEND", "unlock" })
+        {
+            var invalid = await service.CreateKioskUnlockCodeAsync(
+                deviceId,
+                new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = action },
+                "admin");
+            Assert.True(DeviceAgentErrorCodes.InvalidRequest == invalid.ErrorCode, $"动作 {action}");
+        }
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.InvalidRequest,
+            (await service.CreateKioskUnlockCodeAsync(deviceId, null, "admin")).ErrorCode);
+        foreach (var missing in new[] { new string('0', 32), "不是设备号", "" })
+        {
+            Assert.Equal(
+                DeviceAgentErrorCodes.DeviceNotFound,
+                (await service.CreateKioskUnlockCodeAsync(
+                    missing,
+                    new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "suspend" },
+                    "admin")).ErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task 管理端_锁机应答码成功回200且不缓存_参数不对回400_设备不存在回404()
+    {
+        await InsertVectorDeviceAsync(new string('c', 32));
+        var controller = new DeviceAgentAdminController(CreateService())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        var ok = Assert.IsType<OkObjectResult>(await controller.CreateKioskUnlockCode(
+            new string('c', 32),
+            new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "maintenance15" }));
+        Assert.Equal("42028638", Assert.IsType<ApiResponse<DeviceAgentKioskUnlockCodeDto>>(ok.Value).Data!.Code);
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        // 响应字段名是 code（与 Web 约定）。
+        Assert.Equal("""{"code":"42028638"}""", WireJson(new DeviceAgentKioskUnlockCodeDto("42028638")));
+
+        Assert.IsType<BadRequestObjectResult>(await controller.CreateKioskUnlockCode(
+            new string('c', 32),
+            new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "reboot" }));
+        Assert.IsType<NotFoundObjectResult>(await controller.CreateKioskUnlockCode(
+            new string('0', 32),
+            new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "suspend" }));
+    }
+
+    /// <summary>把日志按格式化后的文本收下来，用来核对审计日志里有什么、没有什么。</summary>
+    private sealed class CapturingLogger : ILogger<DeviceAgentService>
+    {
+        public List<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
+    }
+
+    private DeviceAgentService CreateService(ILogger<DeviceAgentService>? logger = null) =>
+        new(_db, _rustdesk, _agent, logger ?? NullLogger<DeviceAgentService>.Instance, _time);
 
     private static DeviceAgentController CreateController(
         IDeviceAgentService service,

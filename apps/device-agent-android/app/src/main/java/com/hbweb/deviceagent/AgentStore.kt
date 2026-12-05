@@ -9,10 +9,13 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.hbweb.deviceagent.core.CashierLink
 import com.hbweb.deviceagent.core.CommandJournal
+import com.hbweb.deviceagent.core.CrashLoopGuard
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
 import com.hbweb.deviceagent.core.InstallLedger
+import com.hbweb.deviceagent.core.KioskRuntime
+import com.hbweb.deviceagent.core.UnlockChallenge
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -201,6 +204,41 @@ internal class AgentStore(context: Context) {
       prefs.edit().putString(KEY_COMMANDS, value.toJson()).commit()
     }
 
+  /** 锁机在本机的运行状态：退出时要撤销什么、维护模式到几点、为什么变成现在这样。 */
+  var kioskRuntime: KioskRuntime
+    get() = KioskRuntime.fromJson(prefs.getString(KEY_KIOSK, null))
+    set(value) {
+      prefs.edit().putString(KEY_KIOSK, value.toJson()).commit()
+    }
+
+  /** 桌面页「管理员解锁」的口令与错误计数。 */
+  var unlockChallenge: UnlockChallenge
+    get() = UnlockChallenge.fromJson(prefs.getString(KEY_UNLOCK_CHALLENGE, null))
+    set(value) {
+      prefs.edit().putString(KEY_UNLOCK_CHALLENGE, value.toJson()).commit()
+    }
+
+  /** 锁机期间管家进程最近几次崩溃的时刻，给崩溃自救判断用。 */
+  var crashHistory: List<Long>
+    get() = CrashLoopGuard.fromJson(prefs.getString(KEY_CRASH_HISTORY, null))
+    set(value) {
+      prefs.edit().putString(KEY_CRASH_HISTORY, CrashLoopGuard.toJson(value)).commit()
+    }
+
+  /** 连续几轮取策略被总部以「凭据无效」拒绝；任何一次取成功就清零。 */
+  var unauthorizedStreak: Int
+    get() = prefs.getInt(KEY_UNAUTHORIZED_STREAK, 0)
+    set(value) {
+      prefs.edit().putInt(KEY_UNAUTHORIZED_STREAK, value).commit()
+    }
+
+  /** 只有调试包认：让桌面页一启动就崩，验证崩溃自救（真机验证清单第 3 项）。 */
+  var kioskCrashTest: Boolean
+    get() = BuildConfig.DEBUG && prefs.getBoolean(KEY_KIOSK_CRASH_TEST, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_KIOSK_CRASH_TEST, value).commit()
+    }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -242,6 +280,11 @@ internal class AgentStore(context: Context) {
     const val KEY_CASHIER_DEVICE = "cashierDeviceCode"
     const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"
     const val KEY_LAST_SYNC_AT = "lastSyncAt"
+    const val KEY_KIOSK = "kiosk"
+    const val KEY_UNLOCK_CHALLENGE = "kioskUnlockChallenge"
+    const val KEY_CRASH_HISTORY = "kioskCrashHistory"
+    const val KEY_UNAUTHORIZED_STREAK = "unauthorizedStreak"
+    const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
     const val KEY_LAST_SYNC_SUMMARY = "lastSyncSummary"
   }
 }

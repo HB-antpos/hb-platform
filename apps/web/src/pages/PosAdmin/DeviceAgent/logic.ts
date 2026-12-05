@@ -1,8 +1,12 @@
+import { createDefaultDeviceAgentKioskPolicy } from '../../../services/deviceAgentService'
 import type {
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
+  DeviceAgentKioskPolicy,
+  DeviceAgentKioskSystemUi,
+  DeviceAgentKioskUnlockAction,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
   DeviceAgentSystemUpdateType,
@@ -17,7 +21,63 @@ export const DEVICE_AGENT_SELF_PACKAGE = 'com.hbweb.deviceagent'
 // 管家每 15 分钟同步一次，但门店闭店时平板会关机；超过一天没有心跳才算失联，避免每天早上一片红。
 export const DEVICE_AGENT_STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
-export const DEVICE_AGENT_RESTRICTIONS: DeviceAgentRestriction[] = ['no_factory_reset', 'no_safe_boot', 'no_add_user']
+// 键与主后台 SupportedRestrictions 一致（共 14 条）；显示顺序：一期的三条在前，之后按锁机方案「用户限制」表。
+export const DEVICE_AGENT_RESTRICTIONS: DeviceAgentRestriction[] = [
+  'no_factory_reset',
+  'no_safe_boot',
+  'no_add_user',
+  'no_control_apps',
+  'no_modify_accounts',
+  'no_install_unknown_sources',
+  'no_config_date_time',
+  'no_network_reset',
+  'no_usb_file_transfer',
+  'no_airplane_mode',
+  'no_config_locale',
+  'no_config_vpn',
+  'no_config_tethering',
+  'no_config_screen_timeout',
+]
+
+/** 锁机整包放行系统设置时「强烈建议」勾上的六条：没勾全不拦保存，但保存确认框里逐条列出来。 */
+export const DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS: DeviceAgentRestriction[] = [
+  'no_control_apps',
+  'no_modify_accounts',
+  'no_install_unknown_sources',
+  'no_config_date_time',
+  'no_network_reset',
+  'no_airplane_mode',
+]
+
+export const DEVICE_AGENT_KIOSK_SYSTEM_UI: DeviceAgentKioskSystemUi[] = ['systemInfo', 'home', 'overview', 'notifications', 'powerMenu']
+/** 这几项系统界面依赖主屏键（系统接口本身的要求），勾上时自动带上主屏键。 */
+export const DEVICE_AGENT_KIOSK_SYSTEM_UI_NEEDS_HOME: DeviceAgentKioskSystemUi[] = ['overview', 'notifications']
+export const DEVICE_AGENT_KIOSK_UNLOCK_ACTIONS: DeviceAgentKioskUnlockAction[] = [
+  'maintenance15',
+  'maintenance60',
+  'maintenance240',
+  'suspend',
+]
+export const DEVICE_AGENT_KIOSK_CHROME_PACKAGE = 'com.android.chrome'
+export const DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES = 1440
+export const DEVICE_AGENT_KIOSK_MAX_STORES = 200
+export const DEVICE_AGENT_KIOSK_MAX_EXTRA_PACKAGES = 16
+export const DEVICE_AGENT_KIOSK_MAX_MAINTENANCE_PACKAGES = 8
+export const DEVICE_AGENT_KIOSK_MAX_ALLOWED_URLS = 100
+export const DEVICE_AGENT_KIOSK_MAX_ALLOWED_URL_LENGTH = 255
+const KIOSK_MAX_START_URL_LENGTH = 2048
+const KIOSK_MAX_PACKAGE_NAME_LENGTH = 255
+const KIOSK_SETTINGS_PACKAGE = 'com.android.settings'
+// 应用商店、系统安装器：不能常驻放行，也不能当浏览器；可以放进维护名单。与主后台 DeniedPackages 一致。
+const KIOSK_DENIED_PACKAGES = [
+  'com.android.vending',
+  'com.android.packageinstaller',
+  'com.google.android.packageinstaller',
+  'com.sec.android.app.samsungapps',
+]
+const KIOSK_PACKAGE_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
+// 口令字母表与开通码相同（去掉 0、1、I、O），8 位。
+const KIOSK_CHALLENGE_PATTERN = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/
 export const DEVICE_AGENT_SYSTEM_UPDATE_TYPES: DeviceAgentSystemUpdateType[] = ['none', 'automatic', 'postpone', 'windowed']
 
 /** 开通码有效期选项（分钟）。服务端允许 5 分钟到 7 天。 */
@@ -98,10 +158,14 @@ export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date
     || heartbeat.apps.some((app) => getDeviceAgentAppState(app) === 'failed'))) {
     return 'attention'
   }
+  // 锁机需处理（解除了、自救了、被拦下、失败、等回主屏太久、维护到期没收回、锁着时远程无障碍被关）由主后台按状态表判定。
+  if (device.kioskNeedsAttention) {
+    return 'attention'
+  }
   return 'healthy'
 }
 
-/** 需要人去看一眼的平板数：失联、丢了设备所有者、有应用装不上。已吊销和刚登记还没上报的不算。 */
+/** 需要人去看一眼的平板数：失联、丢了设备所有者、有应用装不上、锁机需处理。已吊销和刚登记还没上报的不算。 */
 export function countDeviceAgentAttention(devices: DeviceAgentDevice[], now = Date.now()) {
   return devices.filter((device) => {
     const status = getDeviceAgentDeviceStatus(device, now)
@@ -214,6 +278,39 @@ function cleanList(values: unknown) {
   return [...new Set(cleaned)]
 }
 
+function toGraceMinutes(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) ? value : null
+}
+
+// 锁机一节的收尾。默认为真的几个开关只有明确为 false 才算关；表单里没有这一节（旧版主后台）时按默认值。
+function buildDeviceAgentKioskPolicy(values: Partial<DeviceAgentKioskPolicy> | undefined): DeviceAgentKioskPolicy {
+  const defaults = createDefaultDeviceAgentKioskPolicy()
+  const kiosk = values ?? {}
+  return {
+    enabled: kiosk.enabled === true,
+    allStores: kiosk.allStores === true,
+    storeCodes: cleanList(kiosk.storeCodes),
+    settingsAccess: kiosk.settingsAccess === 'none' ? 'none' : 'full',
+    // 按固定顺序，同样的勾选不因为点的先后不同而被当成改过。
+    systemUi: Array.isArray(kiosk.systemUi)
+      ? DEVICE_AGENT_KIOSK_SYSTEM_UI.filter((item) => kiosk.systemUi?.includes(item))
+      : defaults.systemUi,
+    autoLaunchCashier: kiosk.autoLaunchCashier !== false,
+    enrollGraceMinutes: values ? toGraceMinutes(kiosk.enrollGraceMinutes) : defaults.enrollGraceMinutes,
+    blockDebugging: kiosk.blockDebugging !== false,
+    browser: {
+      enabled: kiosk.browser?.enabled !== false,
+      packageName: typeof kiosk.browser?.packageName === 'string'
+        ? kiosk.browser.packageName.trim()
+        : defaults.browser.packageName,
+      startUrl: typeof kiosk.browser?.startUrl === 'string' ? kiosk.browser.startUrl.trim() : '',
+      allowedUrls: cleanList(kiosk.browser?.allowedUrls),
+    },
+    extraPackages: Array.isArray(kiosk.extraPackages) ? cleanList(kiosk.extraPackages) : defaults.extraPackages,
+    maintenancePackages: cleanList(kiosk.maintenancePackages),
+  }
+}
+
 /**
  * 把表单值收成要提交的策略正文。表单的字段路径与策略正文同形，这里只做收尾：
  * 去空白与重复、空值统一成 null、非「时间窗」模式不带起止时间。
@@ -257,6 +354,7 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       keyguardDisabled: values.screen?.keyguardDisabled === true,
       stayOnWhilePluggedIn: values.screen?.stayOnWhilePluggedIn === true,
     },
+    kiosk: buildDeviceAgentKioskPolicy(values.kiosk),
   }
 }
 
@@ -269,6 +367,23 @@ export type DeviceAgentPolicyIssueCode =
   | 'windowRequired'
   | 'windowSame'
   | 'upgradeWindowTooShort'
+  | 'kioskScopeRequired'
+  | 'kioskTooManyStores'
+  | 'kioskCashierRequired'
+  | 'kioskSafeBootRequired'
+  | 'kioskFactoryResetRequired'
+  | 'kioskSystemUiNeedsHome'
+  | 'kioskSettingsNeedsHome'
+  | 'kioskGraceInvalid'
+  | 'kioskPackagesTooMany'
+  | 'kioskPackageInvalid'
+  | 'kioskPackageManaged'
+  | 'kioskPackageSettings'
+  | 'kioskPackageDenied'
+  | 'kioskStartUrlInvalid'
+  | 'kioskAllowedUrlsTooMany'
+  | 'kioskAllowedUrlTooLong'
+  | 'kioskAllowedUrlsNeedChrome'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
 export type DeviceAgentPolicyIssueField =
@@ -281,11 +396,145 @@ export type DeviceAgentPolicyIssueField =
   | ['agent', 'storeCodes']
   | ['systemUpdate', 'startMinutes']
   | ['systemUpdate', 'endMinutes']
+  | ['restrictions']
+  | ['kiosk', 'enabled']
+  | ['kiosk', 'storeCodes']
+  | ['kiosk', 'systemUi']
+  | ['kiosk', 'enrollGraceMinutes']
+  | ['kiosk', 'extraPackages']
+  | ['kiosk', 'maintenancePackages']
+  | ['kiosk', 'browser', 'packageName']
+  | ['kiosk', 'browser', 'startUrl']
+  | ['kiosk', 'browser', 'allowedUrls']
 
 export interface DeviceAgentPolicyIssue {
   code: DeviceAgentPolicyIssueCode
   /** 出错的表单字段路径，用来把提示挂到对应输入框下面。 */
   field: DeviceAgentPolicyIssueField
+  /** 提示里要带出的具体内容（出问题的包名、上限条数），没有就不带。 */
+  value?: string | number
+}
+
+/** 「高级」折叠区里的字段：校验出错时要先展开它，提示才看得见。 */
+export function isDeviceAgentKioskAdvancedField(field: DeviceAgentPolicyIssueField) {
+  return field[0] === 'kiosk'
+    && (field[1] === 'extraPackages' || field[1] === 'maintenancePackages'
+      || (field[1] === 'browser' && (field[2] === 'packageName' || field[2] === 'allowedUrls')))
+}
+
+type KioskPackageProblem = 'kioskPackageInvalid' | 'kioskPackageManaged' | 'kioskPackageSettings' | 'kioskPackageDenied'
+
+/**
+ * 一个包名哪里不行；可以返回 null。与主后台 DescribeForbiddenPackage 一致：形状按安卓规则；三个受管包由管家自己加，任何名单都不许出现；
+ * 常驻放行和浏览器另外不许系统设置（要放行请选完整的系统设置）和应用商店、系统安装器（需要时放进维护名单）。
+ */
+export function getDeviceAgentKioskPackageProblem(name: string, allowSettingsAndDenied: boolean): KioskPackageProblem | null {
+  if (!name || name.length > KIOSK_MAX_PACKAGE_NAME_LENGTH || !KIOSK_PACKAGE_NAME_PATTERN.test(name)) {
+    return 'kioskPackageInvalid'
+  }
+  if (name === DEVICE_AGENT_CASHIER_PACKAGE || name === DEVICE_AGENT_RUSTDESK_PACKAGE || name === DEVICE_AGENT_SELF_PACKAGE) {
+    return 'kioskPackageManaged'
+  }
+  if (allowSettingsAndDenied) {
+    return null
+  }
+  if (name === KIOSK_SETTINGS_PACKAGE) {
+    return 'kioskPackageSettings'
+  }
+  return KIOSK_DENIED_PACKAGES.includes(name) ? 'kioskPackageDenied' : null
+}
+
+/** 浏览器起始网址：https:// 或 http:// 开头、带主机名的完整网址，不含空白和控制字符，最长 2048 个字符。与主后台 IsValidStartUrl 一致。 */
+export function isValidDeviceAgentKioskStartUrl(url: string) {
+  if (url.length > KIOSK_MAX_START_URL_LENGTH || !/^https?:\/\//i.test(url) || /[\s\u0000-\u001f\u007f-\u009f]/.test(url)) {
+    return false
+  }
+  try {
+    const parsed = new URL(url)
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0
+  } catch {
+    return false
+  }
+}
+
+// 名单里第一个有问题的包，挂到对应输入框下面（服务端也只报第一个）。
+function pushKioskPackageIssue(
+  issues: DeviceAgentPolicyIssue[],
+  names: string[],
+  allowSettingsAndDenied: boolean,
+  max: number,
+  field: ['kiosk', 'extraPackages'] | ['kiosk', 'maintenancePackages'],
+) {
+  if (names.length > max) {
+    issues.push({ code: 'kioskPackagesTooMany', field, value: max })
+    return
+  }
+  for (const name of names) {
+    const problem = getDeviceAgentKioskPackageProblem(name, allowSettingsAndDenied)
+    if (problem) {
+      issues.push({ code: problem, field, value: name })
+      return
+    }
+  }
+}
+
+/** 锁机一节的本地校验，规则与主后台 NormalizeKioskAsync 一致（门店是否存在仍由服务端核对）。不启用时字段照样校验。 */
+function validateDeviceAgentKioskPolicy(document: DeviceAgentPolicyDocument, issues: DeviceAgentPolicyIssue[]) {
+  const { kiosk, cashier, restrictions } = document
+  if (kiosk.storeCodes.length > DEVICE_AGENT_KIOSK_MAX_STORES) {
+    issues.push({ code: 'kioskTooManyStores', field: ['kiosk', 'storeCodes'], value: DEVICE_AGENT_KIOSK_MAX_STORES })
+  } else if (kiosk.enabled && !kiosk.allStores && kiosk.storeCodes.length === 0) {
+    issues.push({ code: 'kioskScopeRequired', field: ['kiosk', 'storeCodes'] })
+  }
+  // 锁机之后只有管家能装收银 App。
+  if (kiosk.enabled && !cashier.enabled) {
+    issues.push({ code: 'kioskCashierRequired', field: ['kiosk', 'enabled'] })
+  }
+  // 安全模式下管家和桌面页都不运行，等于后门；整包放行设置时设置里能恢复出厂。
+  if (kiosk.enabled && !restrictions.includes('no_safe_boot')) {
+    issues.push({ code: 'kioskSafeBootRequired', field: ['restrictions'] })
+  }
+  if (kiosk.enabled && kiosk.settingsAccess === 'full' && !restrictions.includes('no_factory_reset')) {
+    issues.push({ code: 'kioskFactoryResetRequired', field: ['restrictions'] })
+  }
+  const hasHome = kiosk.systemUi.includes('home')
+  if (!hasHome && DEVICE_AGENT_KIOSK_SYSTEM_UI_NEEDS_HOME.some((item) => kiosk.systemUi.includes(item))) {
+    issues.push({ code: 'kioskSystemUiNeedsHome', field: ['kiosk', 'systemUi'] })
+  } else if (!hasHome && kiosk.settingsAccess !== 'none') {
+    issues.push({ code: 'kioskSettingsNeedsHome', field: ['kiosk', 'systemUi'] })
+  }
+  if (kiosk.enrollGraceMinutes === null || kiosk.enrollGraceMinutes < 0
+    || kiosk.enrollGraceMinutes > DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES) {
+    issues.push({ code: 'kioskGraceInvalid', field: ['kiosk', 'enrollGraceMinutes'], value: DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES })
+  }
+  pushKioskPackageIssue(issues, kiosk.extraPackages, false, DEVICE_AGENT_KIOSK_MAX_EXTRA_PACKAGES, ['kiosk', 'extraPackages'])
+  pushKioskPackageIssue(
+    issues,
+    kiosk.maintenancePackages,
+    true,
+    DEVICE_AGENT_KIOSK_MAX_MAINTENANCE_PACKAGES,
+    ['kiosk', 'maintenancePackages'],
+  )
+  const browserProblem = getDeviceAgentKioskPackageProblem(kiosk.browser.packageName, false)
+  if (browserProblem) {
+    issues.push({ code: browserProblem, field: ['kiosk', 'browser', 'packageName'], value: kiosk.browser.packageName })
+  }
+  if (kiosk.browser.startUrl && !isValidDeviceAgentKioskStartUrl(kiosk.browser.startUrl)) {
+    issues.push({ code: 'kioskStartUrlInvalid', field: ['kiosk', 'browser', 'startUrl'] })
+  }
+  const allowedUrls = kiosk.browser.allowedUrls
+  if (allowedUrls.length > DEVICE_AGENT_KIOSK_MAX_ALLOWED_URLS) {
+    issues.push({ code: 'kioskAllowedUrlsTooMany', field: ['kiosk', 'browser', 'allowedUrls'], value: DEVICE_AGENT_KIOSK_MAX_ALLOWED_URLS })
+  } else if (allowedUrls.some((url) => url.length > DEVICE_AGENT_KIOSK_MAX_ALLOWED_URL_LENGTH)) {
+    issues.push({
+      code: 'kioskAllowedUrlTooLong',
+      field: ['kiosk', 'browser', 'allowedUrls'],
+      value: DEVICE_AGENT_KIOSK_MAX_ALLOWED_URL_LENGTH,
+    })
+  } else if (allowedUrls.length > 0 && kiosk.browser.packageName !== DEVICE_AGENT_KIOSK_CHROME_PACKAGE) {
+    // 网站名单只有 Chrome 自己执行；别的浏览器填了也限制不住。
+    issues.push({ code: 'kioskAllowedUrlsNeedChrome', field: ['kiosk', 'browser', 'allowedUrls'] })
+  }
 }
 
 /**
@@ -342,7 +591,59 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
       issues.push({ code: 'windowSame', field: ['systemUpdate', 'endMinutes'] })
     }
   }
+  validateDeviceAgentKioskPolicy(document, issues)
   return issues
+}
+
+/**
+ * 整包放行系统设置时「强烈建议」却没勾的限制项（按固定顺序）。只在锁机启用时提醒；不拦保存，保存确认框里逐条列出来。
+ */
+export function getDeviceAgentMissingRecommendedRestrictions(document: DeviceAgentPolicyDocument): DeviceAgentRestriction[] {
+  if (!document.kiosk.enabled || document.kiosk.settingsAccess !== 'full') {
+    return []
+  }
+  return DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS.filter((item) => !document.restrictions.includes(item))
+}
+
+/** 锁机范围变大了：新打开「全部」，或者多出了门店。没变大返回 null。 */
+export interface DeviceAgentKioskScopeExpansion {
+  allStores: boolean
+  /** 新加进范围的门店（保存后的写法）；allStores 为真时为空。 */
+  addedStoreCodes: string[]
+}
+
+/**
+ * 对比已保存的策略和要保存的策略，算出锁机范围新加了哪些：保存确认框要把它们列出来，
+ * 告诉人「这些门店的平板会在 15 分钟内锁上」。原来没启用时，现在范围里的全算新加的。门店号不分大小写（与服务端一致）。
+ */
+export function getDeviceAgentKioskScopeExpansion(
+  saved: DeviceAgentPolicyDocument,
+  next: DeviceAgentPolicyDocument,
+): DeviceAgentKioskScopeExpansion | null {
+  if (!next.kiosk.enabled) {
+    return null
+  }
+  const savedKiosk = saved.kiosk
+  const savedActive = savedKiosk?.enabled === true
+  if (next.kiosk.allStores) {
+    return savedActive && savedKiosk.allStores ? null : { allStores: true, addedStoreCodes: [] }
+  }
+  if (savedActive && savedKiosk.allStores) {
+    // 从「全部」收窄成名单：范围只会变小。
+    return null
+  }
+  const before = new Set(savedActive ? savedKiosk.storeCodes.map((code) => code.trim().toUpperCase()) : [])
+  const added = next.kiosk.storeCodes.filter((code) => !before.has(code.trim().toUpperCase()))
+  return added.length > 0 ? { allStores: false, addedStoreCodes: added } : null
+}
+
+/**
+ * 把店员报过来的口令收成服务端要的形状：去掉空白和连字符、转大写；不是 8 位合法字符返回 null。
+ * 字母表去掉了 0、1、I、O，报错时多半是把 O 听成 0、I 听成 1。
+ */
+export function normalizeDeviceAgentKioskChallenge(input: string) {
+  const normalized = input.replace(/[\s-]/g, '').toUpperCase()
+  return KIOSK_CHALLENGE_PATTERN.test(normalized) ? normalized : null
 }
 
 export function isSameDeviceAgentPolicyDocument(left: DeviceAgentPolicyDocument, right: DeviceAgentPolicyDocument) {

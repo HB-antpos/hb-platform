@@ -24,7 +24,8 @@
       "rustdesk": "RustDesk",
       "heartbeat": "最近上报",
       "status": "状态",
-      "actions": "操作"
+      "actions": "操作",
+      "kiosk": "锁机"
     },
     "status": {
       "revoked": "已吊销",
@@ -39,7 +40,7 @@
       "neverReported": "已登记，但还没有收到过上报。",
       "stale": "超过 24 小时没有上报。平板可能关机、断网，或管家被停用。",
       "notOwner": "管家上报它已不是这台平板的设备所有者，策略和静默安装都不再生效。",
-      "attention": "有应用装不上，或平板上报策略有问题。打开详情看原因。",
+      "attention": "有应用装不上、平板上报策略有问题，或锁机需要处理。打开详情看原因。",
       "healthy": "按时上报，应用都已到位或正在安装。"
     },
     "policyLag": "落后",
@@ -85,7 +86,8 @@
       "scopeNote": "吊销不会解除平板上的受管状态，也不会卸载任何应用。要重新纳管，需要生成新的开通码在平板上重新登记。",
       "ok": "吊销",
       "success": "已吊销",
-      "failed": "吊销失败，请稍后重试"
+      "failed": "吊销失败，请稍后重试",
+      "kioskNote": "这台平板如果正锁着，吊销后约 1 小时管家会自动解除锁机。"
     },
     "lockReset": {
       "title": "锁屏密码",
@@ -289,7 +291,24 @@
         "options": {
           "no_factory_reset": "禁止在设置里恢复出厂",
           "no_safe_boot": "禁止进入安全模式",
-          "no_add_user": "禁止添加用户"
+          "no_add_user": "禁止添加用户",
+          "no_control_apps": "禁止在设置里卸载、停用、强行停止应用或清除应用数据",
+          "no_modify_accounts": "禁止添加或删除账号（防止登录谷歌账号）",
+          "no_install_unknown_sources": "禁止打开「安装未知应用」",
+          "no_config_date_time": "禁止修改日期、时间和时区",
+          "no_network_reset": "禁止重置网络设置",
+          "no_usb_file_transfer": "禁止 USB 传文件",
+          "no_airplane_mode": "禁止开飞行模式",
+          "no_config_locale": "禁止修改系统语言",
+          "no_config_vpn": "禁止配置 VPN",
+          "no_config_tethering": "禁止开热点和共享网络",
+          "no_config_screen_timeout": "禁止修改屏幕超时"
+        },
+        "kioskNote": "带「锁机」标签的几条与锁机有关。锁机门店禁用 USB 调试由「锁机」里的开关管，这里不提供。",
+        "tags": {
+          "kioskRequired": "锁机必选",
+          "kioskFullSettingsRequired": "锁机放行设置时必选",
+          "kioskRecommended": "锁机强烈建议"
         }
       },
       "screen": {
@@ -318,8 +337,188 @@
         "agentScopeRequired": "请选择要升级的门店，或打开「全部受管平板都升级」",
         "windowRequired": "请选择时间",
         "windowSame": "开始和结束时间不能相同",
-        "upgradeWindowTooShort": "升级时间段至少 {{minutes}} 分钟"
+        "upgradeWindowTooShort": "升级时间段至少 {{minutes}} 分钟",
+        "kioskScopeRequired": "请选择要锁机的门店，或打开「全部受管平板都锁」",
+        "kioskTooManyStores": "锁机门店最多 {{value}} 家",
+        "kioskCashierRequired": "启用锁机前要先启用上面的收银 App 管理（锁机后只有管家能装收银 App）",
+        "kioskSafeBootRequired": "启用锁机时必须勾选「禁止进入安全模式」",
+        "kioskFactoryResetRequired": "锁机且完整放行系统设置时必须勾选「禁止在设置里恢复出厂」",
+        "kioskSystemUiNeedsHome": "保留「最近任务」或「通知」时必须同时保留主屏键",
+        "kioskSettingsNeedsHome": "放行系统设置时必须保留主屏键，否则店员回不到桌面页",
+        "kioskGraceInvalid": "请填 0 到 {{value}} 之间的整数",
+        "kioskPackagesTooMany": "最多 {{value}} 个",
+        "kioskPackageInvalid": "包名不合法：{{value}}",
+        "kioskPackageManaged": "{{value}} 是管家自己管的包，不用也不能写在这里",
+        "kioskPackageSettings": "{{value}} 是系统设置：要放行请把「系统设置」选成完整的系统设置",
+        "kioskPackageDenied": "{{value}} 是应用商店或系统安装器，不能常驻放行（需要时放进维护模式名单）",
+        "kioskStartUrlInvalid": "要么空着，要么是 https:// 或 http:// 开头的完整网址（最长 2048 个字符）",
+        "kioskAllowedUrlsTooMany": "最多 {{value}} 条",
+        "kioskAllowedUrlTooLong": "每条最多 {{value}} 个字符",
+        "kioskAllowedUrlsNeedChrome": "限制网站只对 Chrome 有效：填了网站名单时浏览器包名必须是 com.android.chrome"
+      },
+      "confirmKioskScopeTitle": "锁机范围变大了",
+      "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
+      "confirmKioskStores": "新加进锁机范围的门店：",
+      "confirmKioskEffect": "这些门店的平板会在 15 分钟内锁上；店里要解开需要向总部要应答码。",
+      "confirmMissingRecommendedTitle": "这几条「锁机强烈建议」的限制项没有勾：",
+      "confirmMissingRecommendedNote": "完整放行系统设置时，不勾的话店员可以在设置里做对应的操作。仍然可以保存。",
+      "kiosk": {
+        "title": "锁机",
+        "agentNote": "锁机需要新版设备管家。旧版管家收到后会报「这一版管家还不支持锁机」，列表里显示为需处理，可以当作这台平板的管家还没升级的提示。",
+        "enabled": "把平板锁成只能用收银",
+        "enabledHint": "锁上后平板只能打开收银 App、桌面页上的入口和下面放行的东西。启用前要先启用上面的收银 App 管理，并在「使用限制」里勾上必选的几条。店里要解开需要向总部要应答码。",
+        "storeCodes": "锁这些门店",
+        "storeCodesHint": "只有这些门店的平板会锁。留空不代表全部门店。",
+        "storeCodesPlaceholder": "选择要锁机的门店",
+        "allStores": "全部受管平板都锁",
+        "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会锁。",
+        "settingsAccess": "系统设置",
+        "settingsAccessOptions": {
+          "full": "完整的系统设置",
+          "none": "不提供"
+        },
+        "settingsAccessHint": {
+          "full": "桌面页上有「设置」入口，店员可以自己换 Wi-Fi、配蓝牙扫码枪。危险操作靠下面「使用限制」里勾的几条挡住。",
+          "none": "店员够不着任何系统设置：换不了 Wi-Fi、配不了蓝牙，断了网总部也帮不上。"
+        },
+        "settingsGapsTitle": "完整放行时，下面几件事限制项挡不住：",
+        "settingsGapLockScreen": "设锁屏密码（管家发现后会自动清掉，并在详情里报出来）",
+        "settingsGapRustdesk": "在无障碍设置里关掉公司版 RustDesk 的无障碍（远程只能看、不能点；列表里会显示需处理）",
+        "settingsGapScreenReader": "打开系统自带的读屏等无障碍功能",
+        "systemUi": "保留的系统界面",
+        "systemUiHint": "勾「最近任务」或「通知」会自动带上主屏键。去掉主屏键，店员够不着桌面页上的浏览器、设置和远程协助；去掉电源菜单，闭店只能长按电源键强制关机。",
+        "systemUiOptions": {
+          "systemInfo": "状态栏信息（时间、电量、信号，只读）",
+          "home": "主屏键（回到桌面页）",
+          "overview": "最近任务",
+          "notifications": "通知与下拉栏",
+          "powerMenu": "长按电源键的菜单（关机、重启）"
+        },
+        "autoLaunchCashier": "无人操作时自动回到收银",
+        "enrollGraceMinutes": "新登记后多久开始锁（分钟）",
+        "enrollGraceMinutesHint": "0 到 1440。留给开通时还要用名单外东西的步骤，比如手动处理 Play 保护机制的弹框。",
+        "blockDebugging": "锁机期间禁用 USB 调试和开发者选项",
+        "blockDebuggingHint": "只在锁着的时候生效，解除锁机时自动撤掉。开着：锁出了问题、应答码和策略又都解不开的平板只能恢复出厂，adb 也连不上。关掉：店员进得了开发者选项，能用 USB 调试绕开锁机。",
+        "browserEnabled": "允许使用浏览器",
+        "browserEnabledHint": "桌面页上有「浏览器」入口。",
+        "startUrl": "点浏览器时打开的网址",
+        "startUrlHint": "可以空着，空着就打开浏览器本身。",
+        "startUrlPlaceholder": "https://",
+        "advanced": "高级",
+        "allowedUrls": "只允许访问这些网站",
+        "allowedUrlsHint": "空着是不限制。填了以后名单以外的网站都打不开，记得把上面那个网址也填进来。只对 Chrome 有效。",
+        "allowedUrlsPlaceholder": "例如 hotbargain.vip，回车添加",
+        "browserPackage": "浏览器包名",
+        "browserPackageHint": "默认 Chrome（com.android.chrome）。限制网站只对 Chrome 有效。",
+        "extraPackages": "额外放行的包名",
+        "extraPackagesHint": "只放进名单，桌面页上不给入口，最多 16 个。默认带 com.android.systemui：去掉它，USB 打印机的授权框会弹不出来。",
+        "maintenancePackages": "维护模式临时放行的包名",
+        "maintenancePackagesHint": "只在凭应答码进入维护模式期间放行，最多 8 个。可以放应用商店或系统安装器（例如处理 Play 保护机制的弹框）。",
+        "packagesPlaceholder": "输入包名后回车"
       }
+    },
+    "kiosk": {
+      "state": {
+        "OFF": "未锁",
+        "LOCKED": "已锁",
+        "GRACE": "登记宽限期",
+        "PENDING_HOME": "等回主屏",
+        "MAINTENANCE": "维护中",
+        "SUSPENDED": "已临时解除",
+        "SELF_RELEASED": "已自动解除",
+        "BLOCKED": "锁不上",
+        "FAILED": "出错"
+      },
+      "stateHint": {
+        "OFF": "策略没要求锁，平板也没锁。",
+        "LOCKED": "按策略锁着。",
+        "GRACE": "策略要求锁，但还在新登记后的宽限期内。",
+        "PENDING_HOME": "已准备好，等下一次回到主屏或重启时锁上。",
+        "MAINTENANCE": "店里凭应答码进了维护模式，锁不退，到点自动收回。",
+        "SUSPENDED": "店里凭应答码解除了锁机，平板下一次成功同步后按策略恢复。",
+        "SELF_RELEASED": "桌面页连续崩溃，管家自动解除了锁机，要等策略版本变化才会再试。",
+        "BLOCKED": "策略要求锁，但前置检查没过（例如收银 App 没装上、不是设备所有者），所以没锁。",
+        "FAILED": "调用系统接口失败，没锁上。"
+      },
+      "attention": {
+        "STATE": "这个状态需要有人看一下原因",
+        "PENDING_TOO_LONG": "等回主屏已超过 24 小时",
+        "MAINTENANCE_EXPIRED": "维护模式已到期，还没收回",
+        "RUSTDESK_ACCESSIBILITY_OFF": "锁着时公司版 RustDesk 的无障碍被关了，远程只能看、不能点"
+      }
+    },
+    "kioskDetail": {
+      "title": "锁机",
+      "state": "状态",
+      "notReported": "这台平板还没有上报锁机状态（管家版本太旧，或还没上报过）。",
+      "lockTaskMode": "系统锁定状态",
+      "homeIsAgent": "桌面页是默认主屏",
+      "settingsAccess": "系统设置",
+      "browser": "浏览器",
+      "browserValue": {
+        "OFF": "策略没要",
+        "READY": "可以用",
+        "MISSING": "没装或被停用",
+        "BLOCKED": "要限制网站但没生效，所以没放"
+      },
+      "screenLockSet": "锁屏密码",
+      "screenLockSetValue": {
+        "yes": "设了（管家会自动清掉）",
+        "no": "没有"
+      },
+      "rustdeskAccessibility": "RustDesk 无障碍",
+      "rustdeskAccessibilityValue": {
+        "yes": "开着",
+        "no": "关着"
+      },
+      "debuggingBlocked": "USB 调试",
+      "debuggingBlockedValue": {
+        "yes": "已禁用",
+        "no": "没禁用"
+      },
+      "maintenanceUntil": "维护到期",
+      "lastChange": "最近一次变化",
+      "lastChangeReason": {
+        "POLICY": "按策略",
+        "UNLOCK_CODE": "应答码",
+        "MAINTENANCE_EXPIRED": "维护到期",
+        "SELF_RELEASE": "桌面页崩溃自救",
+        "UNAUTHORIZED": "被总部吊销",
+        "BOOT": "开机"
+      },
+      "detail": "原因",
+      "packages": "此刻放行的应用",
+      "unlockAction": "生成应答码"
+    },
+    "unlock": {
+      "title": "生成锁机应答码",
+      "device": "平板",
+      "intro": "店员在平板桌面页长按「管理员解锁」后，屏幕上会显示一串 8 位口令。先确认来电的是这家门店的人，再把口令填在下面、选好要做什么，把生成的应答码念给店员在平板上输入。",
+      "revokedNote": "这台平板已经吊销。它如果还锁着、又连不上总部，仍然可以用应答码解开。",
+      "challenge": "平板上显示的口令",
+      "challengePlaceholder": "例如 ABCD2345",
+      "challengeRequired": "请输入平板上显示的口令",
+      "challengeInvalid": "口令是 8 位字母和数字，不含 0、1、I、O。请让店员再念一遍",
+      "action": "要做什么",
+      "actions": {
+        "maintenance15": "维护模式 15 分钟",
+        "maintenance60": "维护模式 1 小时",
+        "maintenance240": "维护模式 4 小时",
+        "suspend": "解除锁机"
+      },
+      "actionHints": {
+        "maintenance": "锁不退，临时放行维护名单里的应用；到点自动收回，届时这些应用里开着的界面会被关掉。",
+        "suspend": "完全退出锁机，直到平板下一次成功同步后按总部策略恢复。只在平板离线、又必须用名单外的东西时用。"
+      },
+      "actionRequired": "请选择要做什么",
+      "generate": "生成应答码",
+      "codeTitle": "应答码",
+      "codeFor": "口令 {{challenge}} · {{action}}",
+      "codeHint": "把这 8 位数字念给店员，在平板上输入。应答码只对这个口令和这个动作有效；平板上的口令 10 分钟内有效，用一次就换。",
+      "again": "再生成一个",
+      "done": "完成",
+      "failed": "应答码生成失败，请稍后重试",
+      "invalidRequest": "口令或动作不对，请核对后重试"
     }
   }
 }

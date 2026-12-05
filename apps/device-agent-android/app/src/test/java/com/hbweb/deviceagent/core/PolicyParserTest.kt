@@ -114,15 +114,16 @@ class PolicyParserTest {
   }
 
   @Test
-  fun `只接受一期支持的限制且不允许关调试功能`() {
+  fun `只接受内置名单里的限制且不允许由通用限制项关调试功能`() {
     val policy = PolicyParser.parse(
       """
       { "policyVersion": 1,
-        "restrictions": ["no_factory_reset", "no_debugging_features", "no_install_unknown_sources", "no_safe_boot"] }
+        "restrictions": ["no_factory_reset", "no_debugging_features", "no_install_unknown_sources", "no_safe_boot", "no_install_apps"] }
       """.trimIndent(),
     )
 
-    assertEquals(setOf("no_factory_reset", "no_safe_boot"), policy.restrictions)
+    // no_install_unknown_sources 是第 3 期放开的；no_install_apps 会连管家自己的安装一起挡，不在名单里。
+    assertEquals(setOf("no_factory_reset", "no_install_unknown_sources", "no_safe_boot"), policy.restrictions)
     assertEquals(2, policy.problems.size)
     assertTrue(policy.problems.any { "no_debugging_features 不允许" in it })
   }
@@ -165,8 +166,11 @@ class PolicyParserTest {
   }
 
   @Test
-  fun `策略要求锁机时记为问题而不是悄悄忽略`() {
+  fun `只开了锁机总开关时照锁_缺的两项按整包放行与禁调试处理并上报`() {
     val policy = PolicyParser.parse("""{ "policyVersion": 1, "kiosk": { "enabled": true } }""")
-    assertEquals(1, policy.problems.size)
+    assertTrue(policy.kiosk.enabled)
+    assertEquals(SettingsAccess.FULL, policy.kiosk.settingsAccess)
+    assertTrue(policy.kiosk.blockDebugging)
+    assertEquals(2, policy.problems.size)
   }
 }

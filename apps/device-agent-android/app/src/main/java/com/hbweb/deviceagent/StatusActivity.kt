@@ -62,6 +62,8 @@ class StatusActivity : Activity() {
    */
   private fun adoptDebugExtras(intent: Intent) {
     if (!BuildConfig.ALLOW_SERVER_OVERRIDE) return
+    // 验证锁机崩溃自救用：adb shell am start -n com.hbweb.deviceagent/.StatusActivity --ez kioskCrashTest true
+    if (intent.hasExtra(KEY_KIOSK_CRASH_TEST)) store.kioskCrashTest = intent.getBooleanExtra(KEY_KIOSK_CRASH_TEST, false)
     val params = EnrollmentParams.from(
       mapOf(
         EnrollmentParams.KEY_TOKEN to intent.getStringExtra(EnrollmentParams.KEY_TOKEN),
@@ -113,6 +115,8 @@ class StatusActivity : Activity() {
     } ?: getString(R.string.status_never)
     lines += getString(R.string.status_last_sync, lastSync)
     lines += getString(R.string.status_agent_version, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    val kiosk = store.kioskRuntime
+    lines += getString(R.string.status_kiosk, listOfNotNull(kiosk.state.name, kiosk.detail).joinToString(" · "))
     lines += ""
     for (packageName in ManagedPackages.packageNames) {
       val installed = inspector.installed(packageName)?.versionCode?.toString()
@@ -174,5 +178,9 @@ class StatusActivity : Activity() {
     root.addView(progress)
 
     setContentView(ScrollView(this).apply { addView(root) })
+  }
+
+  private companion object {
+    const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
   }
 }

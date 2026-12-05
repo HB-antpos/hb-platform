@@ -2,7 +2,54 @@
 
 export type DeviceAgentSystemUpdateType = 'none' | 'automatic' | 'postpone' | 'windowed'
 
-export type DeviceAgentRestriction = 'no_factory_reset' | 'no_safe_boot' | 'no_add_user'
+/** 管家内置可接受的用户限制键（与主后台 SupportedRestrictions、管家 PolicyParser 一致）。禁调试不在这里，锁机门店走 kiosk.blockDebugging。 */
+export type DeviceAgentRestriction =
+  | 'no_factory_reset'
+  | 'no_safe_boot'
+  | 'no_add_user'
+  | 'no_control_apps'
+  | 'no_modify_accounts'
+  | 'no_install_unknown_sources'
+  | 'no_config_date_time'
+  | 'no_network_reset'
+  | 'no_airplane_mode'
+  | 'no_usb_file_transfer'
+  | 'no_config_locale'
+  | 'no_config_vpn'
+  | 'no_config_tethering'
+  | 'no_config_screen_timeout'
+
+/** 锁机时系统设置怎么放：full 整包放行（桌面页有「设置」入口），none 不提供。 */
+export type DeviceAgentKioskSettingsAccess = 'full' | 'none'
+
+/** 锁机时保留的系统界面。overview、notifications 要求同时有 home（系统接口本身的要求）。 */
+export type DeviceAgentKioskSystemUi = 'systemInfo' | 'home' | 'overview' | 'notifications' | 'powerMenu'
+
+/** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机直到下次同步。 */
+export type DeviceAgentKioskUnlockAction = 'maintenance15' | 'maintenance60' | 'maintenance240' | 'suspend'
+
+/** 管家上报的锁机状态（主后台按白名单认过的）。 */
+export type DeviceAgentKioskState =
+  | 'OFF'
+  | 'LOCKED'
+  | 'GRACE'
+  | 'PENDING_HOME'
+  | 'MAINTENANCE'
+  | 'SUSPENDED'
+  | 'SELF_RELEASED'
+  | 'BLOCKED'
+  | 'FAILED'
+
+/**
+ * 主后台判定锁机「需处理」的原因：
+ * STATE 状态本身就要人看（解除了、自救了、拦下了、失败了）；PENDING_TOO_LONG 等回主屏超过 24 小时；
+ * MAINTENANCE_EXPIRED 维护模式到期了还没收回；RUSTDESK_ACCESSIBILITY_OFF 锁着时公司版 RustDesk 的无障碍被关了（远程只能看不能点）。
+ */
+export type DeviceAgentKioskAttentionReason =
+  | 'STATE'
+  | 'PENDING_TOO_LONG'
+  | 'MAINTENANCE_EXPIRED'
+  | 'RUSTDESK_ACCESSIBILITY_OFF'
 
 /** 心跳里每个受管应用的现状。全部来自平板上报，属不可信内容，只能当文本展示。 */
 export interface DeviceAgentHeartbeatApp {
@@ -46,12 +93,37 @@ export interface DeviceAgentHeartbeatLockReset {
   tokenActive: boolean
 }
 
+/**
+ * 管家上报的锁机现状（心跳里的 kiosk 一节）。全部来自平板，属不可信内容：
+ * 枚举类的字段（state、lockTaskMode、browser、lastChange.reason 等）只当文本展示，不当文案键用。旧版管家不上报，此时为 null。
+ */
+export interface DeviceAgentHeartbeatKiosk {
+  desired: boolean | null
+  state: string | null
+  /** 系统自己报的锁定状态，与 state 对不上时以它为准排查。 */
+  lockTaskMode: string | null
+  homeIsAgent: boolean | null
+  settingsAccess: string | null
+  /** 此刻真正写进系统的放行名单；维护模式期间会多出临时放行的包。 */
+  packages: string[]
+  /** OFF / READY / MISSING / BLOCKED。 */
+  browser: string | null
+  screenLockSet: boolean | null
+  rustdeskAccessibilityOn: boolean | null
+  debuggingBlocked: boolean | null
+  maintenanceUntilMs: number | null
+  lastChangeAtMs: number | null
+  lastChangeReason: string | null
+  detail: string | null
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[]
   policyProblems: string[]
   sentAtMs: number | null
   cashier: DeviceAgentHeartbeatCashier | null
   lockReset: DeviceAgentHeartbeatLockReset | null
+  kiosk: DeviceAgentHeartbeatKiosk | null
 }
 
 /** 指令状态。Expired 只出现在管理端结果里：还没被平板取走就过了有效期。 */
@@ -92,6 +164,11 @@ export interface DeviceAgentDevice {
   /** 主后台按最近一次上报判断：现在下达重置指令平板能不能执行。旧版主后台不返回，按不能处理。 */
   canResetLockPassword: boolean
   latestLockResetCommand: DeviceAgentCommand | null
+  /** 主后台从最近一次心跳读出的锁机状态；旧版管家没上报、或上报读不懂时为 null。 */
+  kioskState: DeviceAgentKioskState | null
+  /** 主后台按状态表判定的「需处理」；旧版主后台不返回，按不需要处理。 */
+  kioskNeedsAttention: boolean
+  kioskAttentionReason: DeviceAgentKioskAttentionReason | null
 }
 
 /** 版本发布中心里能选的收银正式包，口径与主后台保存策略时的校验一致。 */
@@ -158,6 +235,39 @@ export interface DeviceAgentScreenPolicy {
   stayOnWhilePluggedIn: boolean
 }
 
+export interface DeviceAgentKioskBrowserPolicy {
+  /** 浏览器进不进放行名单、桌面页有没有「浏览器」入口。锁机总开关关着时没有效果。 */
+  enabled: boolean
+  packageName: string
+  /** 点「浏览器」入口时打开的网址；空着就打开浏览器本身。 */
+  startUrl: string
+  /** 只允许访问这些网站；空着是不限制。只对 Chrome 有效。 */
+  allowedUrls: string[]
+}
+
+/**
+ * 锁机：把平板锁成只能用收银 App 和必要的系统设置。范围与管家自升级同一种写法：
+ * 指定门店，或明确打开「全部」；门店留空不代表全部。不启用时各项照样保存（方便先配好再开），只是不下发。
+ */
+export interface DeviceAgentKioskPolicy {
+  enabled: boolean
+  allStores: boolean
+  storeCodes: string[]
+  settingsAccess: DeviceAgentKioskSettingsAccess
+  systemUi: DeviceAgentKioskSystemUi[]
+  /** 桌面页无人操作时自动进收银。 */
+  autoLaunchCashier: boolean
+  /** 新登记的平板在这段时间内不锁（0–1440 分钟）。表单清空时为 null，保存前拦下。 */
+  enrollGraceMinutes: number | null
+  /** 锁着时禁用 USB 调试、无线调试和开发者选项；解除锁机时管家撤掉。 */
+  blockDebugging: boolean
+  browser: DeviceAgentKioskBrowserPolicy
+  /** 额外常驻放行的包名（只进名单，桌面页不给入口）。默认带 com.android.systemui：USB 授权框要用。 */
+  extraPackages: string[]
+  /** 维护模式期间临时放行的包名。 */
+  maintenancePackages: string[]
+}
+
 /** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */
 export interface DeviceAgentPolicyDocument {
   cashier: DeviceAgentCashierPolicy
@@ -166,6 +276,7 @@ export interface DeviceAgentPolicyDocument {
   systemUpdate: DeviceAgentSystemUpdatePolicy
   restrictions: DeviceAgentRestriction[]
   screen: DeviceAgentScreenPolicy
+  kiosk: DeviceAgentKioskPolicy
 }
 
 export interface DeviceAgentPolicy {

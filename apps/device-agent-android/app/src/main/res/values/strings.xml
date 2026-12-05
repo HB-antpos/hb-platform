@@ -41,4 +41,26 @@
   <string name="sync_policy_failed">could not get policy: %1$s</string>
   <string name="sync_apps_pending">waiting on: %1$s</string>
   <string name="sync_busy">already running</string>
+  <string name="status_kiosk">Kiosk: %1$s</string>
+
+  <string name="kiosk_title">HB POS tablet</string>
+  <string name="kiosk_store_line">Store %1$s</string>
+  <string name="kiosk_maintenance_until">Maintenance mode until %1$s</string>
+  <string name="kiosk_cashier">Cashier</string>
+  <string name="kiosk_remote_assist">Remote assist</string>
+  <string name="kiosk_browser">Browser</string>
+  <string name="kiosk_settings">Settings</string>
+  <string name="kiosk_status">Device status / Sync now</string>
+  <string name="kiosk_unlock">Admin unlock (press and hold)</string>
+  <string name="kiosk_unlock_hint">Press and hold this button</string>
+  <string name="kiosk_app_missing">This app can\'t be opened right now</string>
+  <string name="kiosk_unlock_title">Admin unlock</string>
+  <string name="kiosk_unlock_message">Read this code to head office, then enter the 8-digit reply code they give you.\n\nCode: %1$s\n(valid for 10 minutes)</string>
+  <string name="kiosk_unlock_code_hint">8-digit reply code</string>
+  <string name="kiosk_unlock_wrong">That reply code is wrong. Wrong tries left before a 10-minute wait: %1$d</string>
+  <string name="kiosk_unlock_cooldown">Too many wrong tries. Minutes until you can try again: %1$d</string>
+  <string name="kiosk_unlock_expired">The code has expired. Press and hold Admin unlock again to get a new one.</string>
+  <string name="kiosk_unlock_not_enrolled">This tablet isn\'t registered with head office yet, so reply codes can\'t be used.</string>
+  <string name="kiosk_unlock_maintenance">Maintenance mode is on. Minutes until it ends: %1$d</string>
+  <string name="kiosk_unlock_suspended">Kiosk mode is off. It will lock again after the tablet next syncs with head office.</string>
 </resources>
