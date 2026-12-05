@@ -92,6 +92,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     agent: { enabled: false, allStores: false, storeCodes: [] },
     systemUpdate: { type: 'none', startMinutes: null, endMinutes: null },
     restrictions: ['no_factory_reset'],
+    screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     ...overrides,
   }
 }
@@ -259,7 +260,25 @@ const built = buildDeviceAgentPolicyDocument({
   agent: { enabled: true, allStores: undefined as unknown as boolean, storeCodes: [' 1042 ', '1042', ''] },
   systemUpdate: { type: 'automatic', startMinutes: 60, endMinutes: 120 },
   restrictions: ['no_add_user', 'no_factory_reset', 'made_up' as never],
+  screen: { keyguardDisabled: true, stayOnWhilePluggedIn: undefined as unknown as boolean },
 })
+assertEqual(built.screen.keyguardDisabled, true, '打开的关锁屏照样提交')
+assertEqual(built.screen.stayOnWhilePluggedIn, false, '没碰过的插电常亮按关闭提交')
+assert(
+  // 旧版主后台读回来的策略里没有 screen：两项都按不管提交，不能报错。
+  (() => {
+    const screen = buildDeviceAgentPolicyDocument({ ...policyDocument(), screen: undefined as never }).screen
+    return screen.keyguardDisabled === false && screen.stayOnWhilePluggedIn === false
+  })(),
+  '没有屏幕这一项时两项都按不管',
+)
+assert(
+  !isSameDeviceAgentPolicyDocument(
+    policyDocument(),
+    policyDocument({ screen: { keyguardDisabled: false, stayOnWhilePluggedIn: true } }),
+  ),
+  '屏幕开关变了算改动',
+)
 assertEqual(built.cashier.pilotVersionCode, null, '没填的版本号统一成 null')
 assertEqual(built.cashier.pilotStoreCodes.join(','), '1042', '门店号去空白、去重、去空项')
 assertEqual(built.cashier.runtimePermissions.join(','), 'android.permission.CAMERA', '权限名去空白、去重')

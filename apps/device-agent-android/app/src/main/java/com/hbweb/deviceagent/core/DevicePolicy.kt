@@ -50,6 +50,18 @@ sealed interface SystemUpdateRule {
   data class Windowed(val startMinutes: Int, val endMinutes: Int) : SystemUpdateRule
 }
 
+/**
+ * 屏幕相关的基线。安卓 16 一上锁屏，系统就强制结束所有录屏（MediaProjection 的
+ * STOP_REASON_KEYGUARD），远程协助随即黑屏；不出锁屏、插电不熄屏，录屏才不会被掐。
+ * 旧策略里没有这一项，两项都按「不管」处理。
+ */
+data class ScreenPolicy(
+  /** 关掉锁屏。平板设了锁屏密码 / PIN 时安卓不允许，管家会上报为问题。 */
+  val keyguardDisabled: Boolean = false,
+  /** 插着电（交流、USB、无线、底座）时屏幕不熄灭。 */
+  val stayOnWhilePluggedIn: Boolean = false,
+)
+
 data class DevicePolicy(
   val policyVersion: Long,
   val apps: List<AppPolicy>,
@@ -58,6 +70,7 @@ data class DevicePolicy(
   val restrictions: Set<String>,
   /** 策略里被忽略的内容及原因，随心跳上报，方便总部发现配错。 */
   val problems: List<String>,
+  val screen: ScreenPolicy = ScreenPolicy(),
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -93,11 +106,26 @@ object PolicyParser {
     val apps = parseApps(root.optJSONArray("apps"), problems)
     val systemUpdate = parseSystemUpdate(root.optJSONObject("systemUpdate"), problems)
     val restrictions = parseRestrictions(root.optJSONArray("restrictions"), problems)
+    val screen = parseScreen(root, problems)
 
     if (root.optJSONObject("kiosk")?.optBoolean("enabled", false) == true) {
       problems += "kiosk：这一版管家还不支持锁机，已忽略"
     }
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems)
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen)
+  }
+
+  /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */
+  private fun parseScreen(root: JSONObject, problems: MutableList<String>): ScreenPolicy {
+    if (root.isNull("screen")) return ScreenPolicy()
+    val item = root.optJSONObject("screen")
+    if (item == null) {
+      problems += "screen：格式不对，已按不管理处理"
+      return ScreenPolicy()
+    }
+    return ScreenPolicy(
+      keyguardDisabled = item.optBoolean("keyguardDisabled", false),
+      stayOnWhilePluggedIn = item.optBoolean("stayOnWhilePluggedIn", false),
+    )
   }
 
   private fun parseApps(array: JSONArray?, problems: MutableList<String>): List<AppPolicy> {

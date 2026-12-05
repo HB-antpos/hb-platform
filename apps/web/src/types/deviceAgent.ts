@@ -109,6 +109,17 @@ export interface DeviceAgentSystemUpdatePolicy {
   endMinutes: number | null
 }
 
+/**
+ * 屏幕相关的基线，为远程协助而设：安卓 16 平板一上锁屏，系统就强制结束所有录屏，远程随即黑屏。
+ * 两项都只撤销管家自己改过的；旧版管家不认识这一项，会直接忽略。
+ */
+export interface DeviceAgentScreenPolicy {
+  /** 关掉锁屏。平板设了锁屏密码 / PIN 时安卓不允许，管家会在心跳里上报。 */
+  keyguardDisabled: boolean
+  /** 插着电时屏幕不熄灭；关掉后平板还原成管家改之前的设置。 */
+  stayOnWhilePluggedIn: boolean
+}
+
 /** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */
 export interface DeviceAgentPolicyDocument {
   cashier: DeviceAgentCashierPolicy
@@ -116,6 +127,7 @@ export interface DeviceAgentPolicyDocument {
   agent: DeviceAgentSelfUpdatePolicy
   systemUpdate: DeviceAgentSystemUpdatePolicy
   restrictions: DeviceAgentRestriction[]
+  screen: DeviceAgentScreenPolicy
 }
 
 export interface DeviceAgentPolicy {

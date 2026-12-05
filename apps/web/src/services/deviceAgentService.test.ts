@@ -50,6 +50,8 @@ const policyData = {
     agent: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
     systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 },
     restrictions: ['no_factory_reset', 'something_else'],
+    // 第二项故意给成字符串：只认真正的 true。
+    screen: { keyguardDisabled: true, stayOnWhilePluggedIn: 'yes' },
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
@@ -102,7 +104,7 @@ const deviceData = {
 
 const originalFetch = globalThis.fetch
 const calls: Array<{ url: string; init?: RequestInit }> = []
-// 保存后的回包故意不带 agent、availableAgentVersionCode 与收银的升级时间段：旧版主后台就是这样回的。
+// 保存后的回包故意不带 agent、screen、availableAgentVersionCode 与收银的升级时间段：旧版主后台就是这样回的。
 let policyPutResponse: () => Response = () => json({
   success: true,
   data: {
@@ -111,6 +113,7 @@ let policyPutResponse: () => Response = () => json({
     document: {
       ...policyData.document,
       agent: undefined,
+      screen: undefined,
       cashier: { ...policyData.document.cashier, upgradeWindow: undefined },
     },
     availableAgentVersionCode: undefined,
@@ -228,6 +231,8 @@ try {
   assertEqual(policy.document.agent.enabled, true, '管家自升级开关')
   assertEqual(policy.document.agent.allStores, false, '管家自升级是否全部门店')
   assertEqual(policy.document.agent.storeCodes.join(','), '1042', '管家升级范围只保留字符串')
+  assertEqual(policy.document.screen.keyguardDisabled, true, '关锁屏开关')
+  assertEqual(policy.document.screen.stayOnWhilePluggedIn, false, '插电常亮不是布尔 true 时按不管')
   assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
   assertEqual(policy.problems.length, 1, '下发问题')
   assertEqual(policy.updatedBy, 'admin', '更新人')
@@ -240,6 +245,10 @@ try {
   assertEqual(saved.availableAgentVersionCode, null, '旧版主后台不带管家安装包版本号时为 null')
   assertEqual(saved.document.cashier.upgradeWindow.enabled, false, '旧版主后台不带升级时间段时按不限制')
   assertEqual(saved.document.cashier.upgradeWindow.startMinutes, null, '旧版主后台不带升级时间段时没有起止时间')
+  assert(
+    saved.document.screen.keyguardDisabled === false && saved.document.screen.stayOnWhilePluggedIn === false,
+    '旧版主后台不带屏幕这一项时两项都按不管',
+  )
   const putCall = calls.find((call) => call.init?.method === 'PUT')
   assert(putCall, '应发出 PUT')
   assert(putCall.url.endsWith('/api/device-agent/admin/policy'), 'PUT 地址')
@@ -260,6 +269,11 @@ try {
       .upgradeWindow as Record<string, unknown>).startMinutes,
     1320,
     '收银升级时间段随策略正文提交',
+  )
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).screen as Record<string, unknown>).keyguardDisabled,
+    true,
+    '关锁屏随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
