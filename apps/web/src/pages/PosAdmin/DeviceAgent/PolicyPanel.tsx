@@ -107,6 +107,10 @@ export default function PolicyPanel({
   const windowed = watched?.systemUpdate?.type === 'windowed'
   const cashierEnabled = watched?.cashier?.enabled === true
   const rustdeskEnabled = watched?.rustdesk?.enabled === true
+  const agentEnabled = watched?.agent?.enabled === true
+  const agentAllStores = watched?.agent?.allStores === true
+  // 服务器上没有管家安装包时不能新启用；已经启用的要留着开关，才能关掉。
+  const agentArtifactMissing = policy.availableAgentVersionCode === null
 
   const requestSave = () => {
     const document = buildDeviceAgentPolicyDocument(form.getFieldsValue(true) as DeviceAgentPolicyDocument)
@@ -283,6 +287,45 @@ export default function PolicyPanel({
                 </Form.Item>
               </Col>
             </Row>
+          </Card>
+
+          <Card size="small" title={t('deviceAgent.policy.agent.title')}>
+            <Typography.Paragraph type={agentArtifactMissing ? 'warning' : 'secondary'} style={{ marginBottom: 12 }}>
+              {agentArtifactMissing
+                ? t('deviceAgent.policy.agent.unavailable')
+                : t('deviceAgent.policy.agent.available', { versionCode: policy.availableAgentVersionCode })}
+            </Typography.Paragraph>
+            <Form.Item
+              name={['agent', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.agent.enabled')}
+              extra={t('deviceAgent.policy.agent.enabledHint')}
+            >
+              <Switch disabled={(agentArtifactMissing && !agentEnabled) || undefined} />
+            </Form.Item>
+            <Form.Item
+              name={['agent', 'storeCodes']}
+              label={t('deviceAgent.policy.agent.storeCodes')}
+              extra={t('deviceAgent.policy.agent.storeCodesHint')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                optionFilterProp="label"
+                placeholder={t('deviceAgent.policy.agent.storeCodesPlaceholder')}
+                options={storeOptions}
+                disabled={!agentEnabled || agentAllStores || undefined}
+              />
+            </Form.Item>
+            <Form.Item
+              name={['agent', 'allStores']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.agent.allStores')}
+              extra={t('deviceAgent.policy.agent.allStoresHint')}
+              style={{ marginBottom: 0 }}
+            >
+              <Switch disabled={!agentEnabled || undefined} />
+            </Form.Item>
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.systemUpdate.title')}>

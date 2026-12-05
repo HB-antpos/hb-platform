@@ -3155,6 +3155,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         var service = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
             db,
             new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance);
 
         var token = await service.CreateEnrollmentTokenAsync(
@@ -3227,6 +3228,11 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider
     {
         public BlazorApp.Api.Services.DeviceAgent.DeviceAgentRustdeskArtifact? Get() => null;
+    }
+
+    private sealed class NoAgentArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider
+    {
+        public BlazorApp.Api.Services.DeviceAgent.DeviceAgentSelfArtifact? Get() => null;
     }
 
     [SchemaMigrationSqlServerFact]

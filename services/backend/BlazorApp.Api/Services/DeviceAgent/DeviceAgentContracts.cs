@@ -26,6 +26,9 @@ public static class DeviceAgentPackages
 {
     public const string Cashier = "com.hbweb.posipad";
     public const string Rustdesk = "com.hbweb.rustdesk";
+
+    /// <summary>管家自己。出现在策略里表示「把自己升到这一版」，管家只接受与自己同一张证书签的包。</summary>
+    public const string Agent = "com.hbweb.deviceagent";
 }
 
 // ---------- 管家 ↔ 主后台 ----------
@@ -82,6 +85,9 @@ public sealed class DeviceAgentPolicyDocument
 {
     public DeviceAgentCashierPolicy Cashier { get; set; } = new();
     public DeviceAgentRustdeskPolicy Rustdesk { get; set; } = new();
+
+    /// <summary>管家升级自己。这一项是后加的，旧策略正文里没有，按「不启用」处理。</summary>
+    public DeviceAgentSelfUpdatePolicy Agent { get; set; } = new();
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; set; } = new();
 
     /// <summary>用户限制，只接受 no_factory_reset / no_safe_boot / no_add_user。</summary>
@@ -111,6 +117,20 @@ public sealed class DeviceAgentRustdeskPolicy
     public bool ReinstallIfForeignInstaller { get; set; }
 }
 
+/// <summary>
+/// 管家升级自己。升到哪一版不在策略里写：永远是服务器上配置的那个管家安装包。
+/// 管家是设备所有者，安卓不允许降级，发坏一版没有回滚手段，所以范围必须明确二选一：
+/// 指定门店（先试点），或明确打开「全部门店」。门店留空不代表全部。
+/// </summary>
+public sealed class DeviceAgentSelfUpdatePolicy
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>对所有受管平板生效。为 false 时只对 <see cref="StoreCodes"/> 里的门店生效。</summary>
+    public bool AllStores { get; set; }
+    public List<string> StoreCodes { get; set; } = new();
+}
+
 public sealed class DeviceAgentSystemUpdatePolicy
 {
     /// <summary>none / automatic / postpone / windowed。</summary>
@@ -133,6 +153,9 @@ public sealed class DeviceAgentPolicyDto
 
     /// <summary>按当前策略现在下发会遇到的问题（例如钉住的安装包已不在版本中心）。非空时管家取策略会失败并沿用上一份。</summary>
     public List<string> Problems { get; init; } = new();
+
+    /// <summary>服务器上现在放着的管家安装包版本号；没配或没通过校验为 null，此时不能启用管家自升级。</summary>
+    public long? AvailableAgentVersionCode { get; init; }
 }
 
 public sealed class DeviceAgentSavePolicyRequest

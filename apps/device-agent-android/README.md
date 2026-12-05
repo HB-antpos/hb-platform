@@ -3,7 +3,7 @@
 门店安卓平板上的「设备所有者」应用：替总部静默安装收银 App 和公司版 RustDesk、套用基线设置、定时上报状态。
 方案与真机实测见 [`docs/plans/2026-12-05-android-device-agent-device-owner.md`](../../docs/plans/2026-12-05-android-device-agent-device-owner.md)。
 
-这是方案第 1 期里的**管家 App 部分**。主后台的接口、Web 页面还没做——管家要调用的接口约定写在下面，做接口时照它实现。
+这是方案里的**管家 App 部分**。主后台接口在 `services/backend/BlazorApp.Api/Services/DeviceAgent/`，Web 页面在「设备与远程 › 设备管家」；管家调用的接口约定写在下面，改接口时两边一起改。
 
 ## 一句话结构
 
@@ -84,7 +84,7 @@ adb uninstall com.hbweb.deviceagent
 | `POST /api/device-agent/enroll` | 无（凭一次性开通码，有限流） | 请求 `{ token, storeCode, device }`，`device` 与心跳同形。成功返回 `{ deviceId, deviceKey, storeCode }`；失败一律 400 |
 | `GET /api/device-agent/policy` | 本机凭据 | 返回这台平板的策略。总部还没保存过策略回 404；策略指定的安装包现在解析不出来回 503 |
 | `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状，正文不超过 32 KB |
-| `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载，目前只发公司版 RustDesk，别的包名回 404。支持断点续传 |
+| `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载：公司版 RustDesk 和管家自己，别的包名回 404。支持断点续传 |
 
 - **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，三个接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
 - **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
@@ -93,7 +93,7 @@ adb uninstall com.hbweb.deviceagent
   - 其余失败原因：`DEVICE_AGENT_ENROLL_TOKEN_INVALID`（形状不对或查无此码）、`DEVICE_AGENT_ENROLL_TOKEN_EXPIRED`、`DEVICE_AGENT_ENROLL_TOKEN_USED`（用过了，包括上一次登记其实已成功、平板没收到响应的情况——这时要在 Web 上吊销那条登记并重新生成开通码）。
 - **取策略的两种失败**管家都按「这一轮取不到新策略」处理：照上一份维持基线、不装东西，原因显示在状态页并随下一次同步重试。
   - 404 `DEVICE_AGENT_POLICY_NOT_CONFIGURED`：总部还没保存过策略。新登记的平板在这之前什么都不会做。
-  - 503 `DEVICE_AGENT_POLICY_UNRESOLVED`：策略指定的收银包版本在版本中心里找不到，或公司版 RustDesk 安装包没就绪。Web 策略页顶部会列出同样的问题。
+  - 503 `DEVICE_AGENT_POLICY_UNRESOLVED`：策略指定的收银包版本在版本中心里找不到，或公司版 RustDesk / 管家自己的安装包没就绪。Web 策略页顶部会列出同样的问题。
 - **下载来源**只认两处：主后台自己、版本中心用的对象存储桶。凭据只发给主后台；跳转到桶之后不再带凭据，跳到别处一律拒绝。下载支持断点续传（`Range`）。
 
 策略正文：
@@ -117,6 +117,10 @@ adb uninstall com.hbweb.deviceagent
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - 策略整体结构不对时管家拒收并继续用上一份；单个应用或单条限制有问题只忽略那一项，原因放进心跳的 `policyProblems`。
 - 取不到新策略时，管家照上一份维持基线，但这一轮不装东西。
+- **管家升级自己**：策略的 `apps` 里出现 `com.hbweb.deviceagent` 就是「把自己升到这一版」，不带 `url`（走上面的 artifacts 接口），永远排在最后一项。管家只接受与自己同一张证书签的包，并且只升不降。
+  - 升到哪一版不在 Web 上填：永远是主后台配置里的那个管家安装包（配置节 `DeviceAgent:AgentArtifact`，示例见 `services/backend/BlazorApp.Api/appsettings.DeviceAgent.example.json`）。主后台只核对文件大小与 SHA-256 和配置一致，不解析 APK。
+  - 发给哪些平板由 Web 策略页的「设备管家自身」决定：指定门店，或明确打开「全部受管平板都升级」；门店留空不代表全部。**管家升级后不能退回旧版**，先在一两家门店试。
+  - 放新包的顺序：先把 APK 放到服务器并改配置（重启主后台生效），在 Web 策略页看到新的版本号后，再保存策略放量。
 
 心跳正文（登记请求里的 `device` 同形）：
 
@@ -165,7 +169,7 @@ adb uninstall com.hbweb.deviceagent
 - **扫码开通这条路**（两个开通页在开机向导里的实际表现）。它需要正式签名的包和一个 HTTPS 下载地址，调试包走不了。两个页面的写法照搬已在联想上通过的试验代码。
 - 三星平板。
 - 被 Play 保护机制拦下、会话挂起超时这两种结局只有单元测试（按 12-05 实测到的回调原样构造），没有用新包在真机上再触发一次。
-- 管家升级自己。
+- 管家升级自己：两侧逻辑都有单元测试，还没有在真机上走过一次（调试包之间可以互相升级，可以先用调试包验）。
 - 定时任务被系统叫停后的断点续传。
 - **连真实主后台**。上面那轮实测用的是本机模拟接口；主后台接口上线后要用调试包再走一遍登记 → 取策略 → 安装 → 心跳。
 - 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
@@ -173,7 +177,6 @@ adb uninstall com.hbweb.deviceagent
 ## 这一版没有做的
 
 - **收银中不升级收银 App 的保护。** 管家拿到新目标版本就会装，覆盖安装会直接结束正在运行的收银进程；收银 App 自己的升级是等交易结束才提示的，管家目前不知道交易状态。**给正在营业的门店下发新的收银 App 目标版本之前，必须先把这一条补上**（时间窗，或由收银 App 在空闲时放行）。
-- 管家升级自己的服务端支持：策略里还不会下发管家自己的包，主后台也没有存放管家安装包的配置。管家这一侧的逻辑已经有了（同签名覆盖安装、排在最后装）。
 - 给开机向导用的匿名下载地址（扫码开通需要）和正式签名证书——两件事一起等证书定下来。
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。

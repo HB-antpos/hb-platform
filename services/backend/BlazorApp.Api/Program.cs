@@ -909,10 +909,18 @@ builder.Services.AddScoped<
     BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider,
     BlazorApp.Api.Services.DeviceAgent.RemoteMaintenanceRustdeskArtifactProvider
 >();
+// 管家自己的安装包（给受管平板升级管家用）按 DeviceAgent 配置读；单例是为了让整包 SHA-256 只算一次。
+builder.Services.Configure<BlazorApp.Api.Services.DeviceAgent.DeviceAgentOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Services.DeviceAgent.DeviceAgentOptions.SectionName));
+builder.Services.AddSingleton<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider,
+    BlazorApp.Api.Services.DeviceAgent.ConfiguredDeviceAgentSelfArtifactProvider
+>();
 builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentService>(sp =>
     new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
         sp.GetRequiredService<SqlSugarContext>().Db,
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider>(),
         sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
         sp.GetRequiredService<TimeProvider>()
     ));

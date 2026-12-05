@@ -140,3 +140,98 @@ public sealed class RemoteMaintenanceRustdeskArtifactProvider(
             file.Data.SizeBytes);
     }
 }
+
+public sealed class DeviceAgentOptions
+{
+    public const string SectionName = "DeviceAgent";
+
+    /// <summary>安装包写相对路径时从这个目录找。</summary>
+    public string? ArtifactRootPath { get; set; }
+
+    /// <summary>
+    /// 管家自己的安装包，给已经受管的平板升级管家用。可选：不配（或配得不完整、文件对不上）时
+    /// 策略里不能启用管家自升级，其它功能不受影响。
+    /// </summary>
+    public DeviceAgentSelfArtifactOptions? AgentArtifact { get; set; }
+}
+
+public sealed class DeviceAgentSelfArtifactOptions
+{
+    /// <summary>APK 内的 versionCode，管家据此判断要不要升级。</summary>
+    public long VersionCode { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+}
+
+public sealed record DeviceAgentSelfArtifact(long VersionCode, string Sha256, string Path, string FileName, long SizeBytes);
+
+/// <summary>管家自己的安装包从哪里来。抽成接口是为了测试时不必在磁盘上放真文件。</summary>
+public interface IDeviceAgentSelfArtifactProvider
+{
+    /// <summary>未配置或未通过就绪校验时返回 null。</summary>
+    DeviceAgentSelfArtifact? Get();
+}
+
+/// <summary>
+/// 按配置读管家安装包，并核对文件确实是配置里说的那一个（大小与 SHA-256）。
+/// 服务端不解析 APK：包名、版本号、签名证书由管家安装前自己核对（只接受与自己同一张证书签的包），
+/// 这里把住的是「配置和磁盘上的文件对得上」，避免下发一个注定校验不过的策略。
+/// </summary>
+public sealed class ConfiguredDeviceAgentSelfArtifactProvider(IOptions<DeviceAgentOptions> options)
+    : IDeviceAgentSelfArtifactProvider
+{
+    private readonly object _hashCacheLock = new();
+    private string? _verifiedHashKey;
+
+    public DeviceAgentSelfArtifact? Get()
+    {
+        var configured = options.Value.AgentArtifact;
+        var sha256 = configured?.Sha256?.Trim() ?? string.Empty;
+        var fileName = configured?.FileName?.Trim() ?? string.Empty;
+        if (configured is null
+            || configured.VersionCode <= 0
+            || configured.SizeBytes <= 0
+            || fileName.Length == 0
+            || string.IsNullOrWhiteSpace(configured.Path)
+            || sha256.Length != 64
+            || !sha256.All(Uri.IsHexDigit))
+        {
+            return null;
+        }
+
+        var configuredPath = configured.Path.Trim();
+        var path = Path.IsPathRooted(configuredPath)
+            ? configuredPath
+            : Path.Combine(options.Value.ArtifactRootPath ?? string.Empty, configuredPath);
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length != configured.SizeBytes)
+        {
+            return null;
+        }
+
+        // 整个文件的 SHA-256 只在文件或配置变了之后重算一次：取策略的请求每 15 分钟每台平板来一次。
+        var cacheKey = string.Join('|', info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, sha256.ToUpperInvariant());
+        lock (_hashCacheLock)
+        {
+            if (!string.Equals(_verifiedHashKey, cacheKey, StringComparison.Ordinal))
+            {
+                string actual;
+                using (var stream = File.OpenRead(path))
+                {
+                    actual = Convert.ToHexString(SHA256.HashData(stream));
+                }
+
+                if (!string.Equals(actual, sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                _verifiedHashKey = cacheKey;
+            }
+        }
+
+        return new DeviceAgentSelfArtifact(configured.VersionCode, sha256.ToLowerInvariant(), info.FullName, fileName, info.Length);
+    }
+}
