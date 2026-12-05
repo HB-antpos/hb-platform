@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SqlSugar;
@@ -863,6 +864,86 @@ public sealed class DeviceAgentServiceTests : IDisposable
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// 生产 compose 里的管家安装包映射。服务器 .env 一项都没写时必须照常绑定并判成「没放安装包」
+    /// （数字项的默认值写成空字符串会让整节配置读取失败，主后台起不来）；写全了要能和磁盘上的文件对上。
+    /// </summary>
+    [Fact]
+    public void 管家安装包配置_生产compose的映射_不写按没放处理_写全能就绪()
+    {
+        var notConfigured = BindComposeDeviceAgent(new Dictionary<string, string>());
+        Assert.Equal("/app/App_Data/RemoteMaintenance/artifacts", notConfigured.ArtifactRootPath);
+        Assert.Null(new ConfiguredDeviceAgentSelfArtifactProvider(Options.Create(notConfigured)).Get());
+
+        // 安装包目录复用公司版 RustDesk 那个只读挂载，不另开挂载点。
+        var compose = File.ReadAllText(Path.Combine(FindRepoRoot(), "services/backend/docker-compose.yml"));
+        Assert.Contains(":/app/App_Data/RemoteMaintenance/artifacts:ro", compose);
+
+        var directory = Path.Combine(Path.GetTempPath(), $"device-agent-compose-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var bytes = "not-a-real-apk"u8.ToArray();
+            File.WriteAllBytes(Path.Combine(directory, "hb-device-agent-2.apk"), bytes);
+            var sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+
+            var configured = BindComposeDeviceAgent(new Dictionary<string, string>
+            {
+                ["DEVICE_AGENT_APK_VERSION_CODE"] = "2",
+                ["DEVICE_AGENT_APK_FILE"] = "hb-device-agent-2.apk",
+                ["DEVICE_AGENT_APK_SHA256"] = sha256,
+                ["DEVICE_AGENT_APK_SIZE"] = bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            });
+            Assert.Equal(2, configured.AgentArtifact!.VersionCode);
+            Assert.Equal("hb-device-agent-2.apk", configured.AgentArtifact.FileName);
+            // 文件名与相对路径取同一个变量：安装包就放在 artifacts 目录的第一层。
+            Assert.Equal("hb-device-agent-2.apk", configured.AgentArtifact.Path);
+
+            configured.ArtifactRootPath = directory;
+            var ready = new ConfiguredDeviceAgentSelfArtifactProvider(Options.Create(configured)).Get();
+            Assert.NotNull(ready);
+            Assert.Equal(2, ready!.VersionCode);
+            Assert.Equal(sha256, ready.Sha256);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 按 docker compose 的 ${变量:-默认值} 规则（未设置或为空都取默认值）展开主后台 compose 里的 DeviceAgent 环境变量，
+    /// 再按 Program.cs 用的节名做配置绑定。compose 没有 env_file，只有显式映射的变量才会进容器。
+    /// </summary>
+    private static DeviceAgentOptions BindComposeDeviceAgent(IReadOnlyDictionary<string, string> serverEnv)
+    {
+        var compose = File.ReadAllText(Path.Combine(FindRepoRoot(), "services/backend/docker-compose.yml"));
+        var values = System.Text.RegularExpressions.Regex
+            .Matches(compose, @"^\s*- (DeviceAgent__\w+)=(.*?)\s*$", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .ToDictionary(
+                line => line.Groups[1].Value.Replace("__", ":"),
+                line => (string?)System.Text.RegularExpressions.Regex.Replace(line.Groups[2].Value, @"\$\{(\w+):-([^}]*)\}",
+                    variable => serverEnv.TryGetValue(variable.Groups[1].Value, out var set) && set.Length > 0
+                        ? set
+                        : variable.Groups[2].Value));
+        Assert.NotEmpty(values);
+        return new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(values).Build()
+            .GetSection(DeviceAgentOptions.SectionName).Get<DeviceAgentOptions>()!;
+    }
+
+    private static string FindRepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "services/backend/BlazorApp.Api/Program.cs")))
+                return directory.FullName;
+            directory = directory.Parent;
+        }
+
+        throw new DirectoryNotFoundException("找不到仓库根目录");
     }
 
     // ------------------------------------------------------------ 控制器
