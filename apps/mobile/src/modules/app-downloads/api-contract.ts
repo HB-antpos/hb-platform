@@ -1,5 +1,9 @@
 import { unwrapApiEnvelope } from "../../shared/api/api-envelope";
 import type {
+  AndroidNativeLatestBuild,
+  AndroidNativePolicy,
+  AndroidNativePolicyApp,
+  AndroidNativeTargetDevice,
   AppBuild,
   AppDownloadAppKey,
   AppDownloadEnvironment,
@@ -7,13 +11,17 @@ import type {
   AppUpdateApp,
   HandheldCandidate,
   HandheldPolicy,
+  IpadOtaAssignment,
   IpadOtaRelease,
   IpadOtaRollout,
+  IpadOtaTargetDevice,
   NativePolicy,
   NativeRelease,
+  OtaAdditionalTarget,
   OtaPolicy,
   OtaRelease,
   Paged,
+  PosOtaPlatform,
   Revision,
   StoreOption,
 } from "./types";
@@ -36,6 +44,23 @@ const list = (value: unknown, key = "items") =>
       ? (record(value)[key] as unknown[])
       : [];
 const unwrap = (value: unknown) => unwrapApiEnvelope(value);
+const INT32_MAX = 2_147_483_647;
+/** 非负 int32；空值或非法值一律 null（同 Web nullableInt32）。 */
+const nullableInt32 = (value: unknown) => {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= INT32_MAX
+    ? parsed
+    : null;
+};
+const strings = (value: unknown) =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+const audit = (r: RecordValue) => ({
+  updatedAt: nullable(r.updatedAt),
+  updatedBy: nullable(r.updatedBy),
+});
 
 function page<T>(
   value: unknown,
@@ -64,7 +89,12 @@ function build(value: unknown): AppBuild {
   const r = record(value);
   return {
     id: str(r.id) ?? "",
-    appKey: r.appKey === "pos-handheld" ? "pos-handheld" : "mobile",
+    appKey:
+      r.appKey === "pos-handheld"
+        ? "pos-handheld"
+        : r.appKey === "pos-ipad"
+          ? "pos-ipad"
+          : "mobile",
     appVersion: nullable(r.appVersion),
     appBuildVersion: nullable(r.appBuildVersion),
     platform: nullable(r.platform),
@@ -102,7 +132,24 @@ function otaRelease(value: unknown): OtaRelease {
     dashboardUrl: nullable(r.dashboardUrl),
     publishedAtUtc: str(r.publishedAtUtc) ?? "",
     isRollback: bool(r.isRollback),
+    legacy: bool(r.legacy),
   };
+}
+/** 附加目标只用于展示与确认；缺少发布 ID 的异常项直接丢弃。 */
+function additionalTargets(value: unknown): OtaAdditionalTarget[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const r = record(item);
+    const targetReleaseId = nullable(r.targetReleaseId);
+    return targetReleaseId
+      ? [
+          {
+            targetReleaseId,
+            targetRuntimeVersion: nullable(r.targetRuntimeVersion),
+          },
+        ]
+      : [];
+  });
 }
 function otaPolicy(value: unknown): OtaPolicy {
   const r = record(value);
@@ -117,6 +164,8 @@ function otaPolicy(value: unknown): OtaPolicy {
     targetRuntimeVersion: nullable(r.targetRuntimeVersion),
     releaseMessage: nullable(r.releaseMessage),
     targetRelease: r.targetRelease ? otaRelease(r.targetRelease) : null,
+    additionalTargets: additionalTargets(r.additionalTargets),
+    ...audit(r),
   };
 }
 function nativeRelease(value: unknown): NativeRelease {
@@ -170,13 +219,24 @@ function storeOption(value: unknown): StoreOption {
     storeName: str(r.storeName) ?? "",
   };
 }
+/**
+ * 大屏收银 OTA 平台：只认 android（忽略大小写与空白），其余（含缺失）一律按 ios。
+ * 与后端「不传 platform 按 ios」一致；旧接口不返回 platform，旧数据也都是 iPad。
+ */
+function posOtaPlatform(value: unknown): PosOtaPlatform {
+  return typeof value === "string" && value.trim().toLowerCase() === "android"
+    ? "android"
+    : "ios";
+}
 function ipadRelease(value: unknown): IpadOtaRelease {
   const r = record(value);
   return {
     id: str(r.id) ?? "",
     environment: str(r.environment) ?? "",
+    platform: posOtaPlatform(r.platform),
     updateGroupId: str(r.updateGroupId) ?? "",
-    iosUpdateId: str(r.iosUpdateId) ?? "",
+    iosUpdateId: nullable(r.iosUpdateId),
+    androidUpdateId: nullable(r.androidUpdateId),
     channel: str(r.channel) ?? "",
     runtimeVersion: str(r.runtimeVersion) ?? "",
     dashboardUrl: nullable(r.dashboardUrl),
@@ -188,6 +248,7 @@ function ipadRollout(value: unknown): IpadOtaRollout {
   const r = record(value);
   return {
     id: nullable(r.id),
+    platform: posOtaPlatform(r.platform),
     enabled: bool(r.enabled),
     policyVersion: num(r.policyVersion),
     releaseId: nullable(r.releaseId),
@@ -198,6 +259,99 @@ function ipadRollout(value: unknown): IpadOtaRollout {
       : [],
     releaseMessage: nullable(r.releaseMessage),
     release: r.release ? ipadRelease(r.release) : null,
+    ...audit(r),
+  };
+}
+function ipadAssignment(value: unknown): IpadOtaAssignment {
+  const r = record(value);
+  const release = r.release;
+  return {
+    id: str(r.id) ?? "",
+    platform: posOtaPlatform(r.platform),
+    targetType: r.targetType === "device" ? "device" : "store",
+    storeGuid: nullable(r.storeGuid),
+    storeCode: nullable(r.storeCode),
+    storeName: nullable(r.storeName),
+    deviceRegistrationId: nullableInt32(r.deviceRegistrationId),
+    deviceNumber: nullable(r.deviceNumber),
+    deviceRemarks: nullable(r.deviceRemarks),
+    deviceAppVersion: nullable(r.deviceAppVersion),
+    enabled: bool(r.enabled),
+    expiresAtUtc: nullable(r.expiresAtUtc),
+    isExpired: bool(r.isExpired),
+    policyVersion: num(r.policyVersion),
+    releaseId: str(r.releaseId) ?? "",
+    release:
+      release && typeof release === "object" && !Array.isArray(release)
+        ? ipadRelease(release)
+        : null,
+    forceUpdate: bool(r.forceUpdate),
+    releaseMessage: nullable(r.releaseMessage),
+    note: nullable(r.note),
+    ...audit(r),
+  };
+}
+function ipadTargetDevice(value: unknown): IpadOtaTargetDevice {
+  const r = record(value);
+  return {
+    deviceRegistrationId: nullableInt32(r.deviceRegistrationId) ?? 0,
+    systemDeviceNumber: str(r.systemDeviceNumber) ?? "",
+    storeCode: nullable(r.storeCode),
+    storeName: nullable(r.storeName),
+    remarks: nullable(r.remarks),
+    appVersion: nullable(r.appVersion),
+    isOnline: bool(r.isOnline),
+    lastHeartbeatAt: nullable(r.lastHeartbeatAt),
+  };
+}
+function androidLatestBuild(value: unknown): AndroidNativeLatestBuild | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const r = record(value);
+  // versionCode 必须是正整数，否则视为没有可用公开包，避免放开一个装不上的最低构建号（同 Web）。
+  const appBuildVersion = nullableInt32(r.appBuildVersion);
+  if (appBuildVersion === null || appBuildVersion < 1) return null;
+  return {
+    easBuildId: str(r.easBuildId) ?? "",
+    appVersion: str(r.appVersion) ?? "",
+    appBuildVersion,
+    completedAt: nullable(r.completedAt),
+  };
+}
+function androidTargetDevice(value: unknown): AndroidNativeTargetDevice {
+  const r = record(value);
+  return {
+    deviceRegistrationId: num(r.deviceRegistrationId),
+    systemDeviceNumber: str(r.systemDeviceNumber) ?? "",
+    storeCode: nullable(r.storeCode),
+    remarks: nullable(r.remarks),
+  };
+}
+/** 安卓原生最低构建号策略：员工 App 安卓与安卓平板大屏收银同一形状。 */
+function androidNativePolicy(value: unknown): AndroidNativePolicy {
+  const r = record(value);
+  return {
+    enabled: bool(r.enabled),
+    minimumSupportedBuildNumber: nullableInt32(r.minimumSupportedBuildNumber),
+    releaseMessage: nullable(r.releaseMessage),
+    // 旧后端不返回作用域字段、或返回未知值：一律按 all，不臆造灰度范围。
+    targetScope:
+      r.targetScope === "stores" || r.targetScope === "devices"
+        ? r.targetScope
+        : "all",
+    targetStoreGuids: strings(r.targetStoreGuids),
+    targetDeviceRegistrationIds: Array.isArray(r.targetDeviceRegistrationIds)
+      ? r.targetDeviceRegistrationIds.filter(
+          (v): v is number => Number.isInteger(v) && Number(v) > 0,
+        )
+      : [],
+    targetDevices: Array.isArray(r.targetDevices)
+      ? r.targetDevices
+          .map(androidTargetDevice)
+          .filter((device) => device.deviceRegistrationId > 0)
+      : [],
+    policyVersion: num(r.policyVersion),
+    ...audit(r),
+    latestBuild: androidLatestBuild(r.latestBuild),
   };
 }
 function normalizeLane(
@@ -256,6 +410,9 @@ function handheldPolicy(value: unknown): HandheldPolicy {
         ? null
         : num(r.minimumSupportedBuildNumber),
     releaseMessage: nullable(r.releaseMessage),
+    // 与 Web 一致：显式 managed，或已有策略行（id 非空）即视为数据库托管。
+    managed: bool(r.managed) || (r.id !== null && r.id !== undefined),
+    ...audit(r),
   };
 }
 function revision(value: unknown): Revision {
@@ -277,8 +434,21 @@ export interface AppDownloadsTransport {
     config?: { params?: Record<string, unknown> },
   ): Promise<{ data: unknown }>;
   post(url: string, payload: unknown): Promise<{ data: unknown }>;
-  put(url: string, payload: unknown): Promise<{ data: unknown }>;
+  put(
+    url: string,
+    payload: unknown,
+    config?: { params?: Record<string, unknown> },
+  ): Promise<{ data: unknown }>;
+  delete(
+    url: string,
+    config?: { params?: Record<string, unknown> },
+  ): Promise<{ data: unknown }>;
 }
+
+const ANDROID_NATIVE_POLICY_PATHS: Record<AndroidNativePolicyApp, string> = {
+  "mobile-android": "/app-update-policies/mobile-android",
+  "pos-ipad-android": "/app-update-policies/pos-ipad-android",
+};
 
 export function createAppDownloadsApi(apiClient: AppDownloadsTransport) {
   return {
@@ -303,7 +473,7 @@ export function createAppDownloadsApi(apiClient: AppDownloadsTransport) {
       return value ? build(value) : null;
     },
     async getOtaBuildHistory(
-      appKey: AppDownloadAppKey,
+      appKey: Exclude<AppDownloadAppKey, "pos-ipad">,
       profile: AppDownloadEnvironment,
       runtimeVersion?: string,
       pageNumber = 1,
@@ -437,17 +607,112 @@ export function createAppDownloadsApi(apiClient: AppDownloadsTransport) {
       );
       return list(unwrap(response.data)).map(revision);
     },
-    async getIpadOtaReleases() {
-      const response = await apiClient.get("/pos-ipad/ota-releases");
-      return list(unwrap(response.data)).map(ipadRelease);
+    /** 安卓原生最低构建号策略（员工 App 安卓 / 安卓平板）：同一套请求与响应，只换路由。 */
+    async getAndroidNativePolicy(app: AndroidNativePolicyApp) {
+      const response = await apiClient.get(ANDROID_NATIVE_POLICY_PATHS[app]);
+      return androidNativePolicy(unwrap(response.data));
     },
-    async getIpadOtaRollout() {
-      const response = await apiClient.get("/pos-ipad/ota-rollout");
+    async saveAndroidNativePolicy(
+      app: AndroidNativePolicyApp,
+      payload: Record<string, unknown>,
+    ) {
+      const response = await apiClient.put(
+        ANDROID_NATIVE_POLICY_PATHS[app],
+        payload,
+      );
+      return androidNativePolicy(unwrap(response.data));
+    },
+    // 大屏收银 OTA 的查询与基线保存一律显式带 platform（ios = iPad / android = 安卓平板），
+    // 不依赖后端「缺省按 ios」的兼容行为，避免安卓平板漏传参数时读写到 iPad 的数据。
+    async getIpadOtaReleases(platform: PosOtaPlatform) {
+      const response = await apiClient.get("/pos-ipad/ota-releases", {
+        params: { platform },
+      });
+      // 第二道保险：旧版主后台不认 platform 时会返回 iPad 发布（归一化为 ios），不能混进安卓平板。
+      return list(unwrap(response.data))
+        .map(ipadRelease)
+        .filter((item) => item.platform === platform);
+    },
+    async getIpadOtaRollout(platform: PosOtaPlatform) {
+      const response = await apiClient.get("/pos-ipad/ota-rollout", {
+        params: { platform },
+      });
       return ipadRollout(unwrap(response.data));
     },
-    async saveIpadOtaRollout(payload: Record<string, unknown>) {
-      const response = await apiClient.put("/pos-ipad/ota-rollout", payload);
+    async saveIpadOtaRollout(
+      platform: PosOtaPlatform,
+      payload: Record<string, unknown>,
+    ) {
+      // 请求体不变，平台走 query；乐观并发 expectedPolicyVersion 由后端按平台比较。
+      const response = await apiClient.put("/pos-ipad/ota-rollout", payload, {
+        params: { platform },
+      });
       return ipadRollout(unwrap(response.data));
+    },
+    async getIpadOtaAssignments(platform: PosOtaPlatform) {
+      const response = await apiClient.get("/pos-ipad/ota-assignments", {
+        params: { platform },
+      });
+      return list(unwrap(response.data))
+        .map(ipadAssignment)
+        .filter((item) => item.platform === platform);
+    },
+    /** 设备候选：服务端分页搜索，只列该平台已启用的设备（接口需要管理权限）。 */
+    async getIpadOtaTargetDevices(
+      platform: PosOtaPlatform,
+      query: {
+        storeGuid?: string | null;
+        keyword?: string | null;
+        page?: number;
+        pageSize?: number;
+      } = {},
+    ): Promise<Paged<IpadOtaTargetDevice>> {
+      const keyword = query.keyword?.trim();
+      const response = await apiClient.get(
+        "/pos-ipad/ota-assignments/target-options/devices",
+        {
+          // 空值不入参，避免把「全部分店 / 无关键字」误传成空字符串条件。
+          params: {
+            platform,
+            ...(query.storeGuid ? { storeGuid: query.storeGuid } : {}),
+            ...(keyword ? { keyword } : {}),
+            page: query.page ?? 1,
+            pageSize: query.pageSize ?? 20,
+          },
+        },
+      );
+      const result = page(response.data, ipadTargetDevice);
+      // 没有注册 ID 的行（空对象、非对象）直接丢弃，避免勾选到无效设备。
+      return {
+        ...result,
+        items: result.items.filter((item) => item.deviceRegistrationId > 0),
+      };
+    },
+    // 指派的创建 / 修改 / 删除不带 platform：后端按所选 releaseId 的平台归属。
+    async createIpadOtaAssignment(payload: Record<string, unknown>) {
+      const response = await apiClient.post(
+        "/pos-ipad/ota-assignments",
+        payload,
+      );
+      return ipadAssignment(unwrap(response.data));
+    },
+    async updateIpadOtaAssignment(
+      id: string,
+      payload: Record<string, unknown>,
+    ) {
+      const response = await apiClient.put(
+        `/pos-ipad/ota-assignments/${encodeURIComponent(id)}`,
+        payload,
+      );
+      return ipadAssignment(unwrap(response.data));
+    },
+    async deleteIpadOtaAssignment(id: string, expectedPolicyVersion: number) {
+      const response = await apiClient.delete(
+        `/pos-ipad/ota-assignments/${encodeURIComponent(id)}`,
+        { params: { expectedPolicyVersion } },
+      );
+      // 仅用于让 HTTP 200 的业务失败抛出。
+      unwrap(response.data);
     },
     async getHandheldPolicies() {
       const response = await apiClient.get("/app-update-policies/pos-handheld");
@@ -492,9 +757,11 @@ export function createAppDownloadsApi(apiClient: AppDownloadsTransport) {
 }
 
 export {
+  androidNativePolicy,
   build,
   candidate,
   handheldPolicy,
+  ipadAssignment,
   ipadRelease,
   ipadRollout,
   nativePolicy,

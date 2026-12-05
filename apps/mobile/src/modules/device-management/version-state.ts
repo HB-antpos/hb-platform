@@ -114,6 +114,9 @@ export interface AppVersionOption {
   appBuildVersion?: string;
   total: number;
   online: number;
+  /** 跑在热更新包 / 安装包内置 JS 上的台数（与 Web 版本分布的 OTA / 内置两列同口径）。 */
+  ota: number;
+  embedded: number;
   /** 该系统在用的最高版本（后端分布按新到旧排序，每个系统的第一个有版本的行）。 */
   isLatest: boolean;
 }
@@ -130,6 +133,17 @@ export function appVersionKey(item: Pick<AppVersionDistributionItem, "deviceSyst
 const SYSTEM_ORDER = ["iOS", "Android"];
 
 /** 把版本分布按系统分组：iOS、Android 在前，其他系统按名称，没有系统的垫底；没有版本号的行不进选项（它们属于「未上报」）。 */
+/** 没有上报版本号的 App 设备台数：它们不进版本选项，单独显示成一行「未上报版本」。 */
+export function countUnreportedAppDevices(distribution?: AppVersionDistribution | null) {
+  return (distribution?.items ?? []).reduce((sum, item) => (item.appVersion ? sum : sum + item.total), 0);
+}
+
+/** 某个版本占全部 App 设备的百分比（一位小数，封顶 100，与 Web 同一算法）。 */
+export function getAppVersionShare(count: number, total: number): number {
+  if (!(total > 0) || !(count > 0)) return 0;
+  return Math.min(100, Math.round((count / total) * 1000) / 10);
+}
+
 export function groupAppVersionDistribution(distribution?: AppVersionDistribution | null): AppVersionGroup[] {
   if (!distribution) return [];
   const groups = new Map<string, AppVersionOption[]>();
@@ -144,6 +158,8 @@ export function groupAppVersionDistribution(distribution?: AppVersionDistributio
       appBuildVersion: item.appBuildVersion,
       total: item.total,
       online: item.online,
+      ota: item.ota ?? 0,
+      embedded: item.embedded ?? 0,
       isLatest: options.length === 0,
     });
     groups.set(system, options);

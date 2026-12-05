@@ -7,6 +7,8 @@ import {
   getAppVersionBadge,
   getRegisteredVersionBadge,
   getRelativeAge,
+  countUnreportedAppDevices,
+  getAppVersionShare,
   groupAppVersionDistribution,
   normalizeVersion,
   parseUtcTimestamp,
@@ -105,6 +107,18 @@ assertEqual(groups.map((group) => group.deviceSystem), ["iOS", "Android", "Windo
 assertEqual(groups[1].options.map((option) => [option.appVersion, option.isLatest]), [["1.0.12", true], ["1.0.11", false]], "latest flag");
 assertEqual(groups[1].options[0].key, appVersionKey({ deviceSystem: "Android", appVersion: "1.0.12", appBuildVersion: "76" }), "stable key");
 assertEqual(groupAppVersionDistribution(null), [], "no distribution");
+// OTA / 内置台数跟着选项走；旧数据没有这两个字段时按 0。
+assertEqual([groups[1].options[0].ota, groups[1].options[0].embedded], [0, 0], "ota / embedded default to 0");
+assertEqual(
+  groupAppVersionDistribution({ total: 3, items: [{ deviceSystem: "iOS", appVersion: "1.0.15", appBuildVersion: "70", total: 3, online: 2, ota: 2, embedded: 1 }] })[0].options[0],
+  { key: appVersionKey({ deviceSystem: "iOS", appVersion: "1.0.15", appBuildVersion: "70" }), deviceSystem: "iOS", appVersion: "1.0.15", appBuildVersion: "70", total: 3, online: 2, ota: 2, embedded: 1, isLatest: true },
+  "option carries ota / embedded counts",
+);
+// 未上报版本的设备不进选项，单独计数（上面的分布里只有 Android 那 2 台）。
+assertEqual(countUnreportedAppDevices({ total: 3, items: [{ deviceSystem: "Android", total: 2, online: 0 }, { deviceSystem: "iOS", appVersion: "1.0.15", total: 1, online: 1 }] }), 2, "unreported count");
+assertEqual(countUnreportedAppDevices(null), 0, "unreported count without distribution");
+// 占比：一位小数、封顶 100、总数为 0 时为 0（与 Web 同一算法）。
+assertEqual([getAppVersionShare(1, 3), getAppVersionShare(5, 4), getAppVersionShare(0, 9), getAppVersionShare(2, 0)], [33.3, 100, 0, 0], "version share");
 
 // 状态预设数量：每个系统第一个有版本的行是最新，其余落后，无版本归未上报。
 const stateDistribution = {

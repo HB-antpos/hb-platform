@@ -1,3 +1,5 @@
+import type { PosApiEntryDeviceStats, PosApiEntryStoreItem } from "@/modules/device-management/pos-api-entry-logic";
+import { normalizePosApiEntryMode } from "@/modules/device-management/runtime-presentation";
 import { normalizeDeviceStatus } from "@/modules/device-management/status";
 import type { PersistedDeviceSession } from "@/modules/device/types";
 import type {
@@ -141,6 +143,13 @@ function normalizeDevice(raw: unknown): DeviceManagementDevice | null {
     cashierLoginAt: asString(pick(record, "cashierLoginAt", "CashierLoginAt", "收银员登录时间")) ?? null,
     createdBy: asString(pick(record, "createdBy", "CreatedBy", "创建人")) ?? null,
     lastModifiedBy: asString(pick(record, "lastModifiedBy", "LastModifiedBy", "最后修改人")) ?? null,
+    // 以下运行态字段后端一直在返回（与 Web 设备列表同一接口），未上报时保持 null，不能兜成 0。
+    systemUptimeSeconds: asOptionalNumber(pick(record, "systemUptimeSeconds", "SystemUptimeSeconds")) ?? null,
+    processWorkingSetMb: asOptionalNumber(pick(record, "processWorkingSetMb", "ProcessWorkingSetMb")) ?? null,
+    processHandleCount: asOptionalNumber(pick(record, "processHandleCount", "ProcessHandleCount")) ?? null,
+    rustDeskClientVersion: asString(pick(record, "rustDeskClientVersion", "RustDeskClientVersion")) ?? null,
+    lastApiEntry: normalizePosApiEntryMode(pick(record, "lastApiEntry", "LastApiEntry")),
+    lastApiEntryAt: asString(pick(record, "lastApiEntryAt", "LastApiEntryAt")) ?? null,
   };
 }
 
@@ -172,7 +181,66 @@ export function normalizeDeviceManagementListResponse(payload: unknown): DeviceM
   return {
     devices,
     pagination: normalizePagination(pick(listPayload, "pagination", "Pagination")),
+    rustDeskLatestVersion: asString(pick(listPayload, "rustDeskLatestVersion", "RustDeskLatestVersion")) ?? null,
   };
+}
+
+/** 台数类字段：只认正数并取整，缺失 / 负数 / 非数字一律按 0（与 Web 的归一化同口径）。 */
+function asCount(value: unknown): number {
+  const numeric = asNumber(value, 0);
+  return numeric > 0 ? Math.floor(numeric) : 0;
+}
+
+function normalizePosApiEntryDeviceStats(raw: unknown): PosApiEntryDeviceStats {
+  const record = asRecord(raw) ?? {};
+  const byEntry = asRecord(pick(record, "byEntry", "ByEntry")) ?? {};
+  return {
+    total: asCount(pick(record, "total", "Total")),
+    online: asCount(pick(record, "online", "Online")),
+    byEntry: {
+      edge: asCount(pick(byEntry, "edge", "Edge")),
+      aws: asCount(pick(byEntry, "aws", "Aws")),
+      direct: asCount(pick(byEntry, "direct", "Direct")),
+      unknown: asCount(pick(byEntry, "unknown", "Unknown")),
+    },
+    fallbackCount: asCount(pick(record, "fallbackCount", "FallbackCount")),
+    unsupportedCount: asCount(pick(record, "unsupportedCount", "UnsupportedCount")),
+  };
+}
+
+/**
+ * 各分店的收银入口设置 + 设备实际入口统计（与 Web 读的是同一个接口）。
+ * 设备卡片只用 storeCode / effectiveMode 对照实际线路、标出「回退中」；「收银入口」视图用全部字段。
+ * 缺分店代码或生效首选非法的行丢掉；storeGuid 缺失时保留为空串，由「收银入口」视图自行排除（没有它无法提交修改）。
+ */
+export function normalizePosApiEntryStores(payload: unknown): PosApiEntryStoreItem[] {
+  const root = asRecord(payload);
+  const list = Array.isArray(payload) ? payload : root ? pick(root, "data", "Data", "items", "Items") : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((raw) => {
+    const item = asRecord(raw);
+    if (!item) return [];
+    const storeCode = asString(pick(item, "storeCode", "StoreCode"));
+    const effectiveMode = normalizePosApiEntryMode(pick(item, "effectiveMode", "EffectiveMode"));
+    if (!storeCode || !effectiveMode) return [];
+    return [{
+      storeCode,
+      effectiveMode,
+      storeGuid: asString(pick(item, "storeGuid", "StoreGuid", "storeGUID", "StoreGUID")) ?? "",
+      storeName: asString(pick(item, "storeName", "StoreName")) ?? "",
+      // null＝从未设置（界面标「默认」）；后端对这个字段显式输出 null
+      mode: normalizePosApiEntryMode(pick(item, "mode", "Mode")),
+      updatedAt: asString(pick(item, "updatedAt", "UpdatedAt")) ?? null,
+      updatedBy: asString(pick(item, "updatedBy", "UpdatedBy")) ?? null,
+      devices: normalizePosApiEntryDeviceStats(pick(item, "devices", "Devices")),
+    }];
+  });
+}
+
+export async function fetchPosApiEntryStores(): Promise<PosApiEntryStoreItem[]> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.get("/react/v1/pos-api-entry/stores");
+  return normalizePosApiEntryStores(response.data);
 }
 
 /** 版本多选合并成逗号串：去空白、去重、保持顺序；空数组不传，后端按「不过滤」处理。 */
@@ -414,6 +482,8 @@ export function normalizeAppVersionDistribution(payload: unknown): AppVersionDis
                 appBuildVersion: asString(pick(item, "appBuildVersion", "AppBuildVersion")),
                 total: asNumber(pick(item, "total", "Total"), 0),
                 online: asNumber(pick(item, "online", "Online"), 0),
+                ota: asNumber(pick(item, "ota", "Ota", "OTA"), 0),
+                embedded: asNumber(pick(item, "embedded", "Embedded"), 0),
               }]
             : [];
         })

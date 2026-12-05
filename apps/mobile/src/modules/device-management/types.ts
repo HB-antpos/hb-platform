@@ -1,3 +1,4 @@
+import type { PosApiEntryMode } from "@/modules/device-management/runtime-presentation";
 import type { DeviceStatus } from "@/modules/device-management/status";
 
 /** 设备注册列表（Windows POS）相对 WPF 更新策略的版本状态。 */
@@ -48,6 +49,18 @@ export interface DeviceManagementDevice {
   lastSeenAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** 收银机自开机起的秒数（WPF 随心跳上报）；未上报为 null，0 是合法值（刚开机）。 */
+  systemUptimeSeconds?: number | null;
+  /** WPF 进程工作集（MB）；未上报为 null。 */
+  processWorkingSetMb?: number | null;
+  /** WPF 进程句柄数；未上报为 null。 */
+  processHandleCount?: number | null;
+  /** RustDesk 客户端版本；没有远程维护记录（未安装）为 null。 */
+  rustDeskClientVersion?: string | null;
+  /** 设备最近一次请求实际走的收银入口；未上报为 null。 */
+  lastApiEntry?: PosApiEntryMode | null;
+  /** lastApiEntry 最近一次写入时间（UTC，约每 10 分钟刷新）。 */
+  lastApiEntryAt?: string | null;
 }
 
 export interface DeviceManagementListItem extends DeviceManagementDevice {}
@@ -62,6 +75,8 @@ export interface DeviceManagementPagination {
 export interface DeviceManagementListResult {
   devices: DeviceManagementDevice[];
   pagination: DeviceManagementPagination;
+  /** 远程维护当前下发的 RustDesk 版本，「远程版本落后」按它比较；远程维护未启用时为 null。 */
+  rustDeskLatestVersion: string | null;
 }
 
 export interface DeviceManagementListViewResult {
@@ -110,6 +125,10 @@ export interface AppVersionDistributionItem {
   appBuildVersion?: string;
   total: number;
   online: number;
+  /** 当前跑在热更新包上的台数；旧版后端没有这两个字段。 */
+  ota?: number;
+  /** 当前跑在安装包内置 JS 上的台数。 */
+  embedded?: number;
 }
 
 export interface AppVersionDistribution {

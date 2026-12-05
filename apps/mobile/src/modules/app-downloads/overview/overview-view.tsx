@@ -48,6 +48,7 @@ const STATUS_TONE: Record<ReleaseLaneStatus, Tone> = {
 const TERMINAL_ICONS: Record<OverviewTerminal, string> = {
   mobile: "cellphone",
   ipad: "tablet",
+  "android-pad": "tablet-dashboard",
   handheld: "barcode-scan",
   wpf: "monitor",
 };

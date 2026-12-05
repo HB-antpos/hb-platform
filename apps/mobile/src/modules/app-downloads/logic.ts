@@ -7,11 +7,14 @@ import type {
   NativePolicy,
   NativePolicyForm,
   NativeRelease,
+  OtaAdditionalTarget,
   OtaPolicyForm,
+  OtaRelease,
   TargetScope,
 } from "./types";
 
-export type AppDownloadsApp = "mobile" | "ipad" | "handheld";
+// android-pad = 安卓平板大屏收银：原生是 APK（只设最低构建号），OTA 与 iPad 共用接口、按 platform=android 隔离。
+export type AppDownloadsApp = "mobile" | "ipad" | "android-pad" | "handheld";
 export type AppDownloadsChannel = "native" | "ota";
 
 /** 两级导航（应用 × 渠道）映射回原有数据分区；手持两个渠道共用同一份策略数据，界面按通道过滤。 */
@@ -21,6 +24,8 @@ export function resolveAppDownloadsSection(
 ): AppDownloadsSection {
   if (app === "handheld") return "pos-handheld";
   if (app === "ipad") return channel === "native" ? "ipad-native" : "ipad-ota";
+  if (app === "android-pad")
+    return channel === "native" ? "android-pad-native" : "android-pad-ota";
   return channel === "native" ? "mobile-native" : "mobile-ota";
 }
 
@@ -60,7 +65,9 @@ export function buildStableAndroidDownloadUrl(
   const path =
     appKey === "pos-handheld"
       ? "/mobile-app-builds/pos-handheld/android-latest/download"
-      : "/mobile-app-builds/android-latest/download";
+      : appKey === "pos-ipad"
+        ? "/mobile-app-builds/pos-ipad/android-latest/download"
+        : "/mobile-app-builds/android-latest/download";
   return `${base}${path}?profile=${encodeURIComponent(profile)}`;
 }
 
@@ -447,6 +454,78 @@ export function buildOtaPolicyPayload(
     targetReleaseId: form.enabled ? normalizeText(form.targetReleaseId) : null,
     releaseMessage: form.enabled ? normalizeText(form.releaseMessage) : null,
   };
+}
+
+/**
+ * 从请求异常里取后端业务错误码：HTTP 200 的业务失败由信封解包挂在 error.code，
+ * HTTP 4xx / 409 则在响应体的 errorCode / code 里。
+ */
+export function readApiErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const raw = error as {
+    response?: { data?: unknown };
+    code?: unknown;
+    errorCode?: unknown;
+  };
+  const data = (raw.response?.data ?? null) as {
+    code?: unknown;
+    errorCode?: unknown;
+  } | null;
+  // 响应体里的业务码优先：axios 自己的 error.code 是 ERR_BAD_REQUEST 这类传输码。
+  const candidates = [data?.errorCode, data?.code, raw.errorCode, raw.code];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim())
+      return candidate.trim();
+  }
+  return null;
+}
+
+export type HandheldBlockedReasonKind =
+  | "otaNotHead"
+  | "fingerprintMismatch"
+  | "notActivatable";
+
+/**
+ * 手持候选不可激活的原因分类（同 Web）：不是 channel 头部、发布事实指纹变化、其余。
+ * 其余情况界面优先显示后端给的原始原因，没有才用通用文案。
+ */
+export function resolveHandheldBlockedReason(
+  reason: string | null | undefined,
+): HandheldBlockedReasonKind {
+  if (
+    reason === "OTA_CANDIDATE_NOT_CHANNEL_HEAD" ||
+    reason === "POS_HANDHELD_OTA_CANDIDATE_NOT_CHANNEL_HEAD"
+  )
+    return "otaNotHead";
+  if (reason === "POS_HANDHELD_UPDATE_CANDIDATE_FINGERPRINT_MISMATCH")
+    return "fingerprintMismatch";
+  return "notActivatable";
+}
+
+/** 员工端 OTA 附加目标的一行描述：「Runtime · Update Group 前 8 位」，发布已不在列表时退回发布 ID。 */
+export function formatOtaAdditionalTarget(
+  target: OtaAdditionalTarget,
+  releases: readonly Pick<OtaRelease, "id" | "runtimeVersion" | "updateGroupId">[],
+) {
+  const release = releases.find((item) => item.id === target.targetReleaseId);
+  const runtime = target.targetRuntimeVersion ?? release?.runtimeVersion ?? "—";
+  const identity = (release?.updateGroupId || target.targetReleaseId).slice(
+    0,
+    8,
+  );
+  return `${runtime} · ${identity}`;
+}
+
+/**
+ * 员工端 OTA 的目标候选：旧版登记（legacy）的发布不能再选（同 Web）；
+ * 当前策略仍绑定的那条保留展示，否则管理员看不到线上到底指向哪条。
+ */
+export function selectableOtaReleases<
+  T extends Pick<OtaRelease, "id" | "legacy">,
+>(releases: readonly T[], currentReleaseId: string | null | undefined) {
+  return releases.filter(
+    (release) => !release.legacy || release.id === currentReleaseId,
+  );
 }
 
 export function isPolicyConflict(error: unknown) {

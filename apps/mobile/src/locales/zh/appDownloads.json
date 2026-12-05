@@ -5,8 +5,9 @@
   "terminalNav": "终端",
   "terminals": {
     "overview": "投放总览",
-    "mobile": "员工端",
+    "mobile": "Mobile 员工端",
     "ipad": "iPad POS",
+    "android-pad": "安卓 Pad POS",
     "handheld": "手持 POS",
     "wpf": "WPF 收银端"
   },
@@ -17,11 +18,13 @@
   "apps": {
     "mobile": "员工端",
     "ipad": "POS iPad",
+    "android-pad": "安卓 Pad POS",
     "handheld": "POS 手持"
   },
   "appNames": {
     "mobile": "员工端 · HBGroup",
     "ipad": "POS iPad",
+    "android-pad": "安卓 Pad POS",
     "handheld": "POS 手持"
   },
   "channels": {
@@ -37,6 +40,7 @@
     "label": "平台",
     "ios": "iOS",
     "ipad": "iPad",
+    "androidPad": "安卓平板",
     "android": "Android"
   },
   "download": {
@@ -106,7 +110,56 @@
     "notFilled": "未填写",
     "allDevices": "全部设备",
     "stores": "{count} 家门店",
-    "blocked": "绑定的版本已不可用"
+    "blocked": "绑定的版本已不可用",
+    "managed": "数据库策略",
+    "legacyManaged": "旧配置兜底"
+  },
+  "androidNative": {
+    "title": "Android 强制更新策略",
+    "boundary": {
+      "mobile": "启用后，构建号低于最低支持构建号的安卓设备会被整页拦截（含登录页），只能安装当前公开的生产安装包后继续使用；可选更新提示仍由安装包流程处理，与本策略无关。",
+      "pad": "启用后，构建号低于最低支持构建号的安卓平板会在后台下载当前公开的生产安装包，并在当前交易收完后弹出必须安装的卡片；收银员最多可以推迟 3 次、每次 30 分钟。iPad 不受本策略影响。"
+    },
+    "loadFailed": "安卓原生更新策略加载失败",
+    "latestBuild": "公开安装包",
+    "noLatestBuild": {
+      "mobile": "当前没有公开的生产安卓包，无法启用强制更新。",
+      "pad": "当前没有已完成镜像、带完整校验摘要的生产安装包，无法启用强制更新。"
+    },
+    "minimumBuild": "最低支持构建号",
+    "minimumBuildPlaceholder": "例如 21",
+    "minimumBuildHelp": "安卓构建号（versionCode），范围 1 ~ {max}（当前公开安装包构建号）；低于此值的设备必须更新。",
+    "enabledHint": "关闭后安卓设备不再被强制更新",
+    "blockWarning": {
+      "mobile": "构建号低于 {build} 的安卓设备会被整页拦截，必须安装最新安装包后才能继续使用。",
+      "pad": "构建号低于 {build} 的安卓平板会在后台下载新安装包，当前交易收完后弹出必须安装的卡片；收银员最多可推迟 3 次、每次 30 分钟。"
+    },
+    "scopedBlockWarning": "范围内构建号低于 {build} 的安卓平板会在后台下载新安装包，当前交易收完后弹出必须安装的卡片；收银员最多可推迟 3 次、每次 30 分钟。范围外的平板不受影响。",
+    "disableNote": "停用后安卓设备不再被强制更新，本次保存会同时清空最低支持构建号、发布说明和投放范围。",
+    "scopeHelp": "灰度强制：选「指定分店 / 指定设备」时，只有范围内的平板会被强制安装。范围按平板上报的分店 / 设备身份判断，尚未升级到支持上报的旧版平板和未注册设备不在指定范围内，不会被强制。",
+    "scope": {
+      "all": "全部设备",
+      "stores": "指定分店",
+      "devices": "指定设备"
+    },
+    "scopeStoresCount": "指定 {count} 个分店",
+    "scopeDevicesCount": "指定 {count} 台设备",
+    "selectedDevices": "已选设备",
+    "noneSelected": "尚未选择",
+    "errors": {
+      "NO_LATEST_BUILD": "当前没有公开的生产安装包，无法启用强制更新",
+      "MINIMUM_BUILD_REQUIRED": "启用时必须填写最低支持构建号",
+      "MINIMUM_BUILD_INVALID": "最低支持构建号必须是不小于 1 的整数",
+      "MINIMUM_BUILD_ABOVE_LATEST": "最低支持构建号不能高于当前公开安装包的构建号，否则设备将无包可装",
+      "RELEASE_MESSAGE_TOO_LONG": "发布说明不能超过 1000 个字符",
+      "TARGET_STORES_REQUIRED": "按分店投放时至少选择一个分店",
+      "TARGET_DEVICES_REQUIRED": "按设备投放时至少选择一台设备",
+      "TARGET_SCOPE_INVALID": "投放范围无效，请刷新后重试",
+      "TARGET_SCOPE_NOT_SUPPORTED": "该策略不支持按分店或设备投放",
+      "TARGET_STORES_INVALID": "目标分店必须全部处于启用状态，请刷新后重新选择",
+      "TARGET_DEVICES_INVALID": "目标设备必须全部是已启用的安卓平板，请重新选择",
+      "TARGET_DEVICE_DB_UNAVAILABLE": "设备库暂时不可用，无法按设备投放，请稍后重试"
+    }
   },
   "editor": {
     "cancel": "取消",
@@ -163,7 +216,21 @@
     "build": "Build 号",
     "buildPlaceholder": "App Store Connect 中的 Build",
     "latest": "最新已登记：{label}",
-    "submit": "核验并登记"
+    "submit": "核验并登记",
+    "confirmTitle": "确认 Apple 核验并登记",
+    "confirmDescription": "确认后将向 Apple 查询该版本是否可下载，核验通过后追加一条不可修改的版本记录；不会激活更新策略。",
+    "buildNotVerified": {
+      "mobile-ios": "Apple 不会核验 Mobile iOS 的 Build 号，请务必对照 App Store Connect 手工核对。",
+      "pos-ipad": "Apple 不会核验 iPad 的 Build 号，请务必对照 App Store Connect 手工核对。",
+      "pos-handheld": "Apple 不会核验手持 iOS 的 Build 号，请务必对照 App Store Connect 手工核对。"
+    },
+    "targetApp": "目标应用",
+    "confirmSubmit": "确认登记"
+  },
+  "handheldBlocked": {
+    "otaNotHead": "该 OTA 不是当前 EAS channel / runtime 的头部，设备不会接受，不能激活或伪装回滚。",
+    "fingerprintMismatch": "源发布事实在激活后发生变化，已不匹配绑定指纹；设备会拒绝该绑定。",
+    "notActivatable": "候选未通过服务端安全校验"
   },
   "ota": {
     "live": "线上策略",
@@ -176,7 +243,135 @@
     "rollback": "回滚",
     "revisions": "修订记录",
     "revisionsLatest": "最近：第 {version} 版 · {time}",
-    "noRevisions": "暂无修订记录"
+    "noRevisions": "暂无修订记录",
+    "iosUpdateId": "iOS Update ID",
+    "androidUpdateId": "Android Update ID",
+    "additionalTargets": "附加目标",
+    "additionalTargetsKept": "附加目标（保存后保留不变）",
+    "additionalTargetsNone": "无",
+    "legacy": "旧版登记",
+    "platformMismatch": "所选 OTA 发布与当前平台不一致（iPad 与安卓平板的发布不能混用），请刷新后选择本平台的发布。",
+    "platformInvalid": "平台参数无效（只支持 iPad / 安卓平板），请刷新后重试。"
+  },
+  "assignments": {
+    "title": "分店 / 设备覆盖",
+    "description": "覆盖优先于全局基线，优先级：设备 > 分店 > 基线（先命中的层生效）。覆盖到期后自动回落到下一层。",
+    "add": "新增覆盖",
+    "loadFailed": "加载分店 / 设备覆盖失败",
+    "empty": "暂无覆盖，所有设备都按全局基线更新",
+    "noReleases": "暂无已登记的 OTA 发布，无法新增或修改覆盖。",
+    "targetType": {
+      "store": "分店",
+      "device": "设备"
+    },
+    "unknownStore": "未知分店",
+    "noExpiry": "长期有效",
+    "expired": "已过期",
+    "forceYes": "强制",
+    "forceNo": "可选",
+    "enabled": "启用",
+    "disabled": "停用",
+    "releaseMissing": "发布已不存在（{id}）",
+    "rows": {
+      "release": "覆盖版本",
+      "mode": "更新方式",
+      "expiresAt": "到期时间",
+      "message": "更新说明",
+      "note": "备注",
+      "updated": "最近修改"
+    },
+    "edit": "编辑",
+    "enable": "启用",
+    "disable": "停用",
+    "delete": "删除",
+    "cancel": "取消",
+    "deleteConfirmTitle": "确认删除该覆盖？",
+    "deleteConfirmDescription": "删除后「{target}」将回落到下一层（分店或全局基线）。",
+    "enableConfirmTitle": "确认启用该覆盖？",
+    "enableConfirmDescription": "启用后「{target}」将按该覆盖更新，优先于下一层。",
+    "disableConfirmTitle": "确认停用该覆盖？",
+    "disableConfirmDescription": "停用后「{target}」将回落到下一层（分店或全局基线）。",
+    "expiredEnableHint": "该覆盖已过期，请先修改到期时间再启用。",
+    "form": {
+      "createTitle": "新增覆盖",
+      "editTitle": "编辑覆盖",
+      "targetType": "覆盖类型",
+      "targetTypeStore": "按分店",
+      "targetTypeDevice": "按设备",
+      "target": "目标",
+      "targetImmutable": "目标创建后不可修改；如需换目标，请删除后重新新增。",
+      "store": "目标分店",
+      "deviceStore": "先选分店",
+      "deviceStoreHelp": "先选分店再从该分店下选择设备；不选分店则列出当前平台（{platform}）的全部设备。",
+      "allStores": "全部分店",
+      "device": "目标设备",
+      "release": "OTA 发布",
+      "releaseRuntimeHint": "仅列出 runtime 与全局基线（{runtime}）一致的登记发布。",
+      "releaseRuntimeUnknown": "全局基线未指定发布，无法按 runtime 过滤，已列出全部登记发布；请自行确认 runtime 与目标设备一致。",
+      "forceUpdate": "强制更新",
+      "forceUpdateHint": "开启后客户端必须装好这次更新才能继续使用",
+      "releaseMessage": "更新说明",
+      "releaseMessagePlaceholder": "向客户端说明本次更新内容",
+      "note": "备注",
+      "notePlaceholder": "例如：试点分店、问题设备验证",
+      "expiresAt": "到期时间",
+      "expiresAtHelp": "按本机时区选择；选「长期有效」表示不设到期。到期后该覆盖自动失效，回落到下一层。",
+      "expiresPickDate": "先在上面选一个日期，再调整时间。",
+      "expiresSteps": {
+        "hourMinus": "−1 小时",
+        "minuteMinus": "−5 分钟",
+        "minutePlus": "+5 分钟",
+        "hourPlus": "+1 小时"
+      },
+      "expiresPresets": {
+        "none": "长期有效",
+        "day": "1 天后",
+        "week": "7 天后",
+        "month": "30 天后"
+      },
+      "enabled": "启用覆盖",
+      "enabledHint": "关闭后该覆盖不生效，目标回落到下一层",
+      "save": "保存覆盖"
+    },
+    "validation": {
+      "storeRequired": "请选择目标分店",
+      "deviceRequired": "请选择目标设备",
+      "releaseRequired": "请选择 OTA 发布",
+      "expiresAtFormat": "到期时间格式不对，请按 年-月-日 时:分 填写",
+      "expiresAtInvalid": "启用的覆盖，到期时间必须晚于当前时间",
+      "messageTooLong": "更新说明不能超过 1000 个字符",
+      "noteTooLong": "备注不能超过 200 个字符"
+    },
+    "message": {
+      "createSuccess": "覆盖已新增",
+      "updateSuccess": "覆盖已保存",
+      "deleteSuccess": "覆盖已删除",
+      "toggleEnabledSuccess": "覆盖已启用",
+      "toggleDisabledSuccess": "覆盖已停用",
+      "saveFailed": "保存覆盖失败",
+      "deleteFailed": "删除覆盖失败",
+      "versionConflict": "该覆盖已被他人修改，已刷新列表；本次修改没有自动重放，请核对后重试。",
+      "versionConflictReloadFailed": "该覆盖已被他人修改，但刷新列表失败；请下拉刷新后再核对。",
+      "targetExists": "该目标已有启用的覆盖，请直接编辑原覆盖，或先停用 / 删除后再操作。",
+      "notFound": "该覆盖不存在或已被删除，已刷新列表。",
+      "expiresInvalid": "到期时间必须晚于当前时间",
+      "releaseInvalid": "所选 OTA 发布不存在，请刷新后重选",
+      "releaseRequired": "请选择 OTA 发布",
+      "messageTooLong": "更新说明不能超过 1000 个字符",
+      "noteTooLong": "备注不能超过 200 个字符",
+      "targetInvalid": "目标分店 / 设备无效（分店须为启用状态，设备须为已启用、且与所选发布同平台的设备）",
+      "platformMismatch": "所选 OTA 发布与当前平台不一致（iPad 与安卓平板的发布不能混用），请刷新后选择本平台的发布。",
+      "platformInvalid": "平台参数无效（只支持 iPad / 安卓平板），请刷新后重试。"
+    }
+  },
+  "devicePicker": {
+    "search": "搜索设备编号 / 备注",
+    "empty": "没有符合条件的设备",
+    "loadFailed": "设备列表加载失败",
+    "loadMore": "加载更多（{loaded} / {total}）",
+    "online": "在线",
+    "offline": "离线",
+    "version": "版本 {version}"
   },
   "summary": {
     "enabled": "启用",
