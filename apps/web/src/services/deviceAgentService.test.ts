@@ -380,7 +380,7 @@ try {
   // 旧版主后台不带锁机这一节：按默认值（不启用、推荐配置）显示。
   assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
   assertEqual(saved.document.kiosk.settingsAccess, 'full', '默认完整放行系统设置')
-  assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,powerMenu', '默认保留状态栏信息、主屏键、关机菜单')
+  assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,overview,powerMenu', '默认保留状态栏信息、主屏键、最近任务、关机菜单')
   assertEqual(saved.document.kiosk.blockDebugging, true, '默认禁调试')
   assertEqual(saved.document.kiosk.enrollGraceMinutes, 120, '默认宽限 120 分钟')
   assertEqual(saved.document.kiosk.browser.packageName, 'com.android.chrome', '默认浏览器是 Chrome')

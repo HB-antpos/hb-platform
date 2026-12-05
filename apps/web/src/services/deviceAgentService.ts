@@ -66,7 +66,8 @@ export function createDefaultDeviceAgentKioskPolicy(): DeviceAgentKioskPolicy {
     allStores: false,
     storeCodes: [],
     settingsAccess: 'full',
-    systemUi: ['systemInfo', 'home', 'powerMenu'],
+    // 默认开最近任务：名单内的 App 之间直接切换（用户 12-06 定）。
+    systemUi: ['systemInfo', 'home', 'overview', 'powerMenu'],
     autoLaunchCashier: true,
     enrollGraceMinutes: 120,
     blockDebugging: true,

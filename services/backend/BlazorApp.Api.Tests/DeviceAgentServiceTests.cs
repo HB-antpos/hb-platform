@@ -733,7 +733,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.False(kiosk.AllStores);
         Assert.Empty(kiosk.StoreCodes);
         Assert.Equal("full", kiosk.SettingsAccess);
-        Assert.Equal(new[] { "systemInfo", "home", "powerMenu" }, kiosk.SystemUi);
+        Assert.Equal(new[] { "systemInfo", "home", "overview", "powerMenu" }, kiosk.SystemUi);
         Assert.True(kiosk.AutoLaunchCashier);
         Assert.Equal(120, kiosk.EnrollGraceMinutes);
         Assert.True(kiosk.BlockDebugging);
@@ -1891,7 +1891,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         // 刚登记：登记时间 + 120 分钟之前管家不锁。
         Assert.Equal(enrolledAt.AddMinutes(120).ToUnixTimeMilliseconds(), wire.NotBeforeMs);
         Assert.Equal("full", wire.SettingsAccess);
-        Assert.Equal(new[] { "systemInfo", "home", "powerMenu" }, wire.SystemUi);
+        Assert.Equal(new[] { "systemInfo", "home", "overview", "powerMenu" }, wire.SystemUi);
         Assert.True(wire.AutoLaunchCashier);
         Assert.True(wire.BlockDebugging);
         Assert.Equal("com.android.chrome", wire.Browser!.PackageName);

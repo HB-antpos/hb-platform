@@ -390,7 +390,7 @@
         "systemUiOptions": {
           "systemInfo": "状态栏信息（时间、电量、信号，只读）",
           "home": "主屏键（回到桌面页）",
-          "overview": "最近任务",
+          "overview": "最近任务（在收银、远程协助等名单内的 App 之间直接切换）",
           "notifications": "通知与下拉栏",
           "powerMenu": "长按电源键的菜单（关机、重启）"
         },

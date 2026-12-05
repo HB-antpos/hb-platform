@@ -26,7 +26,7 @@ class KioskPolicyParserTest {
     assertTrue(kiosk.enabled)
     assertEquals(1700000000000, kiosk.notBeforeMs)
     assertEquals(SettingsAccess.FULL, kiosk.settingsAccess)
-    assertEquals(SystemUiItem.DEFAULT, kiosk.systemUi)
+    assertEquals(setOf(SystemUiItem.SYSTEM_INFO, SystemUiItem.HOME, SystemUiItem.POWER_MENU), kiosk.systemUi)
     assertFalse(kiosk.autoLaunchCashier)
     assertTrue(kiosk.blockDebugging)
     assertEquals(BrowserPolicy("com.android.chrome", "https://hotbargain.vip/shop", emptyList()), kiosk.browser)
@@ -75,6 +75,16 @@ class KioskPolicyParserTest {
     )
     assertEquals(setOf(SystemUiItem.HOME, SystemUiItem.OVERVIEW), withHome.kiosk.systemUi)
     assertTrue(withHome.problems.isEmpty())
+  }
+
+  @Test
+  fun `策略没带系统界面时默认开最近任务_名单内的应用之间能直接切换`() {
+    val policy = parse("""{ "enabled": true, "settingsAccess": "full", "blockDebugging": true }""")
+    assertEquals(
+      setOf(SystemUiItem.SYSTEM_INFO, SystemUiItem.HOME, SystemUiItem.OVERVIEW, SystemUiItem.POWER_MENU),
+      policy.kiosk.systemUi,
+    )
+    assertTrue(policy.problems.isEmpty())
   }
 
   @Test

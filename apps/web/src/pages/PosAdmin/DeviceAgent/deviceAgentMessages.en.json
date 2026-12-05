@@ -390,7 +390,7 @@
         "systemUiOptions": {
           "systemInfo": "Status bar info (time, battery, signal; read-only)",
           "home": "Home button (back to the home screen)",
-          "overview": "Recent apps",
+          "overview": "Recent apps (switch directly between allowed apps such as POS and remote support)",
           "notifications": "Notifications and quick settings",
           "powerMenu": "Power button menu (shut down, restart)"
         },
