@@ -42,8 +42,41 @@ PR 检查里对应的组件是 `device-agent-android`（`scripts/ci/run-android-
 两种包：
 
 - **调试包**带 `android:testOnly="true"`，并允许明文流量、允许用开通参数改服务器地址。只能 `adb install -t` 安装，好处是试验平板上可以用 `dpm remove-active-admin` 解除设备所有者，不用恢复出厂。**开机向导的扫码开通装不上调试包。**
-- **正式包**在出包的机器上签名：工程根目录放一个不入库的 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），再跑 `:app:assembleRelease`。没有这个文件时编出来的是未签名包。仓库里没有、也不新增出正式包的 CI。
-  **正式签名证书还没有生成。** 它一旦随第一台平板发出去就永远不能换（换了等于所有平板恢复出厂重新开通），生成和保管方式要先定。
+- **正式包**在出包的机器上签名，步骤见下一节。仓库里没有、也不新增出正式包的 CI。
+
+## 正式签名证书与出正式包
+
+正式签名证书已于 2026-12-05 生成（RSA 4096，自签，`CN=HB Device Agent, O=HB Group, C=AU`，有效期到 2076 年）。**它一旦随第一台平板发出去就永远不能换**——换了等于所有受管平板恢复出厂重新开通；密钥库或口令丢了也是同样的后果。密钥库与口令由负责人保管，不入库、不放进工程目录，另留一份不随云盘同步的离线备份。
+
+下面两个值是公开信息，可以写进二维码、文档和配置：
+
+| 用途 | 值 |
+|---|---|
+| 证书 SHA-256（`apksigner verify --print-certs` 打出来的那一行） | `7658bb33e263bcb86e67b1b6caa095aca1deaca303a0e9a14f4df407b6bcc664` |
+| 扫码开通二维码里的 `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM`（上面那个值的 URL 安全 Base64，去掉填充） | `dli7M-JjvLhuZ7G2yqCVrKHerKMDoOmhT030B7a8xmQ` |
+
+出包：
+
+1. 在密钥库旁边放一个 `keystore.properties`（四行：`storeFile` / `storePassword` / `keyAlias` / `keyPassword`；`storeFile` 写相对路径时按这个文件所在目录算）。里面是明文口令，权限设成仅本人可读。
+2. 定版本号。默认值写在 `app/build.gradle` 里，发新版时随提交改；同一份源码要出两个版本号（验证升级路径）时用参数临时覆盖。**版本号只能往上走**：管家是设备所有者，安卓不允许降级，发坏一版没有回滚手段。
+3. 构建并核对：
+
+```bash
+bash apps/device-agent-android/gradlew -p apps/device-agent-android :app:assembleRelease -PagentKeystoreProperties=<keystore.properties 的绝对路径> -PagentVersionCode=<版本号> -PagentVersionName=<版本名>
+```
+
+```bash
+bash apps/device-agent-android/scripts/release-apk-info.sh apps/device-agent-android/app/build/outputs/apk/release/app-release.apk
+```
+
+   第二条先核对「验签通过、只有一个签名者、证书就是上表那张、包名对、不是调试包」，全部通过才打印要抄进服务器 `.env` 的四个值。指了 `-PagentKeystoreProperties` 却找不到文件时构建直接失败；完全不指、工程根目录也没有 `keystore.properties` 时编出来的是未签名包（`app-release-unsigned.apk`），核对脚本会拒绝它。
+
+放到服务器（给已受管的平板升级管家用，见下文「管家升级自己」）：
+
+1. 把安装包按核对脚本给的文件名放进服务器的 `/www/HBWeb/remote-maintenance/artifacts/`（与公司版 RustDesk 的包同一个目录，容器里只读挂载）。
+2. 把那四行（`DEVICE_AGENT_APK_VERSION_CODE` / `_FILE` / `_SHA256` / `_SIZE`）写进主后台的 `.env`。compose 里的映射在 `services/backend/docker-compose.yml`，一项都不写等于没放安装包。
+3. 重建主后台容器。Web 策略页「设备管家自身」里出现新的版本号，才说明主后台认了这个包（文件大小或 SHA-256 对不上时它当作没放）。
+4. 在策略页指定门店放量。先一两家，确认心跳里的管家版本变了再放开。
 
 ## 在试验平板上联调（adb 开通）
 
@@ -126,9 +159,9 @@ adb uninstall com.hbweb.deviceagent
   - 现在主后台只给收银 App 下发这一项（Web 策略页收银 App 卡片里的「只在指定时间段升级」，至少 60 分钟）；RustDesk 和管家自己不受限。
   - **选时间段时注意**：很多门店闭店会关平板，时间段要选「平板开着但不在收银」的时候（开店前、刚闭店），否则一直等不到。不带这一项的旧版管家不认识它，会立即升级。
 - **管家升级自己**：策略的 `apps` 里出现 `com.hbweb.deviceagent` 就是「把自己升到这一版」，不带 `url`（走上面的 artifacts 接口），永远排在最后一项。管家只接受与自己同一张证书签的包，并且只升不降。
-  - 升到哪一版不在 Web 上填：永远是主后台配置里的那个管家安装包（配置节 `DeviceAgent:AgentArtifact`，示例见 `services/backend/BlazorApp.Api/appsettings.DeviceAgent.example.json`）。主后台只核对文件大小与 SHA-256 和配置一致，不解析 APK。
+  - 升到哪一版不在 Web 上填：永远是主后台配置里的那个管家安装包（配置节 `DeviceAgent:AgentArtifact`；生产由 compose 把服务器 `.env` 的 `DEVICE_AGENT_APK_*` 映射进来，本地示例见 `services/backend/BlazorApp.Api/appsettings.DeviceAgent.example.json`）。主后台只核对文件大小与 SHA-256 和配置一致，不解析 APK。
   - 发给哪些平板由 Web 策略页的「设备管家自身」决定：指定门店，或明确打开「全部受管平板都升级」；门店留空不代表全部。**管家升级后不能退回旧版**，先在一两家门店试。
-  - 放新包的顺序：先把 APK 放到服务器并改配置（重启主后台生效），在 Web 策略页看到新的版本号后，再保存策略放量。
+  - 放新包的顺序：先把 APK 放到服务器并改配置（重建主后台容器生效），在 Web 策略页看到新的版本号后，再保存策略放量。具体步骤见上文「正式签名证书与出正式包」。
 
 心跳正文（登记请求里的 `device` 同形）：
 
@@ -175,22 +208,28 @@ adb uninstall com.hbweb.deviceagent
 - RustDesk 先用 adb 装（安装者不是管家），策略打开 `reinstallIfForeignInstaller` 后被卸载并由管家重装。
 - 策略版本号与安装包不符时被拒（`ARTIFACT_REJECTED / VERSION_MISMATCH`），已装版本不动，进入 60 分钟退避，退避期内不再下载。
 
+12-05 晚主后台与 Web 上线后，同一台联想用调试包（adb 开通）连**生产主后台**又走了一遍，登记在测试门店 1042，全部通过：
+
+- Web 生成开通码 → 管家登记 → 取策略 → 静默装收银 App（vc15，约 31 秒）和 RustDesk → 心跳；Web 的列表、详情、保存策略、吊销显示与行为都对。没保存策略之前平板显示「取不到策略：HTTP 404」。
+- 覆盖升级 vc15 → vc20 成功。全新安装与覆盖升级都没有被 Play 保护机制拦（这两个版本都是已经装到门店的包）。
+- **升级时间段**：目标 vc20、时间段设在当前时间之外时，收银 App 停在 vc15，心跳里 `waitingForUpgradeWindow` 为 `true`、连续失败 0，Web 显示「15 → 20 / 等升级时间段」且不算需处理；把时间段改成包含当前时间后，下一轮同步约 11 秒装上（安装包在等待期间已经下好）。
+- 测完下发一份全部关闭的策略、解除管理、卸载、在 Web 上吊销。
+
 还没有验证的：
 
 - **扫码开通这条路**（两个开通页在开机向导里的实际表现）。它需要正式签名的包和一个 HTTPS 下载地址，调试包走不了。两个页面的写法照搬已在联想上通过的试验代码。
 - 三星平板。
+- **正式签名的包**：证书已经生成，但还没有用它签出来的包装到过任何平板。
 - 被 Play 保护机制拦下、会话挂起超时这两种结局只有单元测试（按 12-05 实测到的回调原样构造），没有用新包在真机上再触发一次。
-- 升级时间段：解析、判断、心跳都有单元测试，还没有在真机上走过一次（时间段外只下载不安装、到点后装上）。
-- 管家升级自己：两侧逻辑都有单元测试，还没有在真机上走过一次（调试包之间可以互相升级，可以先用调试包验）。
+- 管家升级自己：两侧逻辑都有单元测试，还没有在真机上走过一次。调试包带 `testOnly`，设备所有者用安装会话装这类包会不会被系统拒绝没有试过，不能假定可以用调试包验。
 - 定时任务被系统叫停后的断点续传。
-- **连真实主后台**。上面那轮实测用的是本机模拟接口；主后台接口上线后要用调试包再走一遍登记 → 取策略 → 安装 → 心跳。
 - 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
 
 ## 这一版没有做的
 
 - **按交易状态放行收银 App 的升级。** 现在的保护是时间段（见上文「升级时间段」），管家仍然不知道是否正在交易：时间段里还在收银的门店（延长营业、24 小时店）照样会被打断，时间段也要靠人选对。**给正在营业的门店下发新的收银 App 目标版本之前，先确认策略里已经打开升级时间段。** 更彻底的做法是由收银 App 在空闲时放行，还没做。
 - 收银 App 自己的「发现新版本」提示在受管平板上还没改（仍会提示用户自己升级）。
-- 给开机向导用的匿名下载地址（扫码开通需要）和正式签名证书——两件事一起等证书定下来。
+- 给开机向导用的匿名下载地址（扫码开通需要）。证书已经有了，二维码里的签名校验值见上文；下载地址和生成二维码的入口还没做。
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。
 - 把日志送到主后台的日志接口——等接口那边给管家开了项目码再接。

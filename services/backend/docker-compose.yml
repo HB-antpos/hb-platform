@@ -110,6 +110,16 @@ services:
       - RemoteMaintenance__AndroidRustdeskArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_CERT_SHA256:-}
       # 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关（默认关）；关闭时只影响安卓登记与地址簿安卓行。
       - RemoteMaintenance__AndroidRegistrationEnabled=${REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED:-false}
+      # 设备管家自己的安装包（可选，给已受管的平板升级管家用）：APK 与公司版 RustDesk 的包放在同一个挂载的 artifacts 目录，
+      # 四个值照抄 apps/device-agent-android/scripts/release-apk-info.sh 的输出（它会先核对签名证书）。
+      # 全部不写 = 没放管家安装包：Web 策略页里不能启用「管家升级自己」，其它功能不受影响。
+      # 两个数字项的默认值必须是 0（同上：空字符串绑不进数值类型）。
+      - DeviceAgent__ArtifactRootPath=/app/App_Data/RemoteMaintenance/artifacts
+      - DeviceAgent__AgentArtifact__VersionCode=${DEVICE_AGENT_APK_VERSION_CODE:-0}
+      - DeviceAgent__AgentArtifact__FileName=${DEVICE_AGENT_APK_FILE:-}
+      - DeviceAgent__AgentArtifact__Path=${DEVICE_AGENT_APK_FILE:-}
+      - DeviceAgent__AgentArtifact__Sha256=${DEVICE_AGENT_APK_SHA256:-}
+      - DeviceAgent__AgentArtifact__SizeBytes=${DEVICE_AGENT_APK_SIZE:-0}
       # 中心日志状态与保留策略显式写入生产 compose，外部项目摘要只从 .env 注入。
       - ApplicationLogging__Enabled=true
       - ApplicationLogging__DefaultProjectCode=HBBBackend
