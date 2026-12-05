@@ -39,12 +39,14 @@ const policyData = {
       runtimePermissions: ['android.permission.CAMERA'],
     },
     rustdesk: { enabled: true, blockUninstall: false, reinstallIfForeignInstaller: false },
+    agent: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
     systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 },
     restrictions: ['no_factory_reset', 'something_else'],
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
   problems: ['版本中心里没有 versionCode 22 的收银正式包'],
+  availableAgentVersionCode: 4,
 }
 
 const deviceData = {
@@ -90,7 +92,16 @@ const deviceData = {
 
 const originalFetch = globalThis.fetch
 const calls: Array<{ url: string; init?: RequestInit }> = []
-let policyPutResponse: () => Response = () => json({ success: true, data: { ...policyData, policyVersion: 4 } })
+// 保存后的回包故意不带 agent 与 availableAgentVersionCode：旧版主后台就是这样回的。
+let policyPutResponse: () => Response = () => json({
+  success: true,
+  data: {
+    ...policyData,
+    policyVersion: 4,
+    document: { ...policyData.document, agent: undefined },
+    availableAgentVersionCode: undefined,
+  },
+})
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input)
@@ -162,12 +173,19 @@ try {
   assertEqual(policy.document.systemUpdate.type, 'windowed', '系统更新类型')
   assertEqual(policy.document.systemUpdate.startMinutes, 1320, '时间窗开始')
   assertEqual(policy.document.restrictions.join(','), 'no_factory_reset', '不认识的限制项被丢弃')
+  assertEqual(policy.document.agent.enabled, true, '管家自升级开关')
+  assertEqual(policy.document.agent.allStores, false, '管家自升级是否全部门店')
+  assertEqual(policy.document.agent.storeCodes.join(','), '1042', '管家升级范围只保留字符串')
+  assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
   assertEqual(policy.problems.length, 1, '下发问题')
   assertEqual(policy.updatedBy, 'admin', '更新人')
 
   // ---------- 保存策略 ----------
   const saved = await saveDeviceAgentPolicy(3, policy.document)
   assertEqual(saved.policyVersion, 4, '保存后返回新版本')
+  assertEqual(saved.document.agent.enabled, false, '旧版主后台不带管家自升级时按不启用')
+  assertEqual(saved.document.agent.storeCodes.length, 0, '旧版主后台不带管家自升级时范围为空')
+  assertEqual(saved.availableAgentVersionCode, null, '旧版主后台不带管家安装包版本号时为 null')
   const putCall = calls.find((call) => call.init?.method === 'PUT')
   assert(putCall, '应发出 PUT')
   assert(putCall.url.endsWith('/api/device-agent/admin/policy'), 'PUT 地址')
@@ -177,6 +195,11 @@ try {
     ((putBody.document as Record<string, unknown>).cashier as Record<string, unknown>).targetVersionCode,
     21,
     '策略正文原样提交',
+  )
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).agent as Record<string, unknown>).enabled,
+    true,
+    '管家自升级随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。

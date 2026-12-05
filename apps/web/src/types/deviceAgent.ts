@@ -69,6 +69,16 @@ export interface DeviceAgentRustdeskPolicy {
   reinstallIfForeignInstaller: boolean
 }
 
+/**
+ * 管家升级自己。升到哪一版不在策略里写：永远是服务器上放着的那个管家安装包。
+ * 管家升级后不能退回旧版，所以范围必须明确二选一：指定门店，或明确打开「全部」；门店留空不代表全部。
+ */
+export interface DeviceAgentSelfUpdatePolicy {
+  enabled: boolean
+  allStores: boolean
+  storeCodes: string[]
+}
+
 export interface DeviceAgentSystemUpdatePolicy {
   type: DeviceAgentSystemUpdateType
   /** 从零点算起的分钟数（0–1439），只在 windowed 时有值；允许跨午夜。 */
@@ -80,6 +90,7 @@ export interface DeviceAgentSystemUpdatePolicy {
 export interface DeviceAgentPolicyDocument {
   cashier: DeviceAgentCashierPolicy
   rustdesk: DeviceAgentRustdeskPolicy
+  agent: DeviceAgentSelfUpdatePolicy
   systemUpdate: DeviceAgentSystemUpdatePolicy
   restrictions: DeviceAgentRestriction[]
 }
@@ -92,6 +103,8 @@ export interface DeviceAgentPolicy {
   updatedBy: string | null
   /** 按当前策略现在下发会遇到的问题；非空时平板取策略失败并沿用上一份。 */
   problems: string[]
+  /** 服务器上现在放着的管家安装包版本号；没有（或没通过校验）为 null，此时不能启用管家自升级。 */
+  availableAgentVersionCode: number | null
 }
 
 export interface DeviceAgentCreateEnrollmentTokenPayload {

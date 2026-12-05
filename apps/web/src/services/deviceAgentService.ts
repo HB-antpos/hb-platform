@@ -128,6 +128,8 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
   const raw = asRecord(value)
   const cashier = asRecord(raw.cashier)
   const rustdesk = asRecord(raw.rustdesk)
+  // 旧版主后台的策略里没有这一项，按「不启用」处理。
+  const agent = asRecord(raw.agent)
   const systemUpdate = asRecord(raw.systemUpdate)
   const updateType = asString(systemUpdate.type) as DeviceAgentSystemUpdateType
   return {
@@ -143,6 +145,11 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
       enabled: rustdesk.enabled === true,
       blockUninstall: rustdesk.blockUninstall === true,
       reinstallIfForeignInstaller: rustdesk.reinstallIfForeignInstaller === true,
+    },
+    agent: {
+      enabled: agent.enabled === true,
+      allStores: agent.allStores === true,
+      storeCodes: asStringList(agent.storeCodes),
     },
     systemUpdate: {
       // 认不出的类型按「不干预」处理，保存时服务端仍会再校验一次。
@@ -163,6 +170,7 @@ function normalizePolicy(value: unknown): DeviceAgentPolicy {
     updatedAtUtc: asNullableString(raw.updatedAtUtc),
     updatedBy: asNullableString(raw.updatedBy),
     problems: asStringList(raw.problems),
+    availableAgentVersionCode: asNullableNumber(raw.availableAgentVersionCode),
   }
 }
 

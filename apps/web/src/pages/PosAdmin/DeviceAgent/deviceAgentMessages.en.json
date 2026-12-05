@@ -176,6 +176,18 @@
         "reinstallIfForeignInstaller": "Reinstall if not installed by the agent",
         "reinstallHint": "Reinstalling wipes RustDesk's local settings on the tablet. Turn on only when needed."
       },
+      "agent": {
+        "title": "The device agent itself",
+        "available": "Agent package on the server: version code {{versionCode}}. Tablets in scope upgrade to it automatically.",
+        "unavailable": "No agent package is on the server yet, so this cannot be turned on.",
+        "enabled": "Let the agent upgrade itself",
+        "enabledHint": "An upgraded agent cannot be rolled back. Try one or two stores first, then widen the scope.",
+        "storeCodes": "Upgrade these stores first",
+        "storeCodesHint": "Only tablets in these stores upgrade. Leaving it empty does not mean all stores.",
+        "storeCodesPlaceholder": "Select the stores that upgrade the agent first",
+        "allStores": "Upgrade every managed tablet",
+        "allStoresHint": "When on, the store list above is ignored and every managed tablet upgrades."
+      },
       "systemUpdate": {
         "title": "System updates",
         "type": "Handling",
@@ -212,6 +224,7 @@
         "pilotPairRequired": "Fill in both the pilot version code and pilot stores, or neither",
         "permissionInvalid": "Permission names must start with android.permission. followed by capitals, digits and underscores only",
         "permissionTooMany": "Up to 30 permissions",
+        "agentScopeRequired": "Select the stores to upgrade, or turn on \"Upgrade every managed tablet\"",
         "windowRequired": "Select a time",
         "windowSame": "Start and end times cannot be the same"
       }

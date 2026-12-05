@@ -7,9 +7,10 @@ import type {
 } from '../../../types/deviceAgent'
 import { RequestError } from '../../../utils/request'
 
-/** 管家只管这两个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致）。 */
+/** 管家只管这三个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致），最后一个是管家自己。 */
 export const DEVICE_AGENT_CASHIER_PACKAGE = 'com.hbweb.posipad'
 export const DEVICE_AGENT_RUSTDESK_PACKAGE = 'com.hbweb.rustdesk'
+export const DEVICE_AGENT_SELF_PACKAGE = 'com.hbweb.deviceagent'
 
 // 管家每 15 分钟同步一次，但门店闭店时平板会关机；超过一天没有心跳才算失联，避免每天早上一片红。
 export const DEVICE_AGENT_STALE_AFTER_MS = 24 * 60 * 60 * 1000
@@ -142,6 +143,11 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       blockUninstall: values.rustdesk?.blockUninstall === true,
       reinstallIfForeignInstaller: values.rustdesk?.reinstallIfForeignInstaller === true,
     },
+    agent: {
+      enabled: values.agent?.enabled === true,
+      allStores: values.agent?.allStores === true,
+      storeCodes: cleanList(values.agent?.storeCodes),
+    },
     systemUpdate: {
       type: DEVICE_AGENT_SYSTEM_UPDATE_TYPES.includes(values.systemUpdate?.type) ? values.systemUpdate.type : 'none',
       startMinutes: windowed ? toMinutes(values.systemUpdate?.startMinutes) : null,
@@ -156,6 +162,7 @@ export type DeviceAgentPolicyIssueCode =
   | 'pilotPairRequired'
   | 'permissionInvalid'
   | 'permissionTooMany'
+  | 'agentScopeRequired'
   | 'windowRequired'
   | 'windowSame'
 
@@ -165,6 +172,7 @@ export type DeviceAgentPolicyIssueField =
   | ['cashier', 'pilotVersionCode']
   | ['cashier', 'pilotStoreCodes']
   | ['cashier', 'runtimePermissions']
+  | ['agent', 'storeCodes']
   | ['systemUpdate', 'startMinutes']
   | ['systemUpdate', 'endMinutes']
 
@@ -180,7 +188,7 @@ export interface DeviceAgentPolicyIssue {
  */
 export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDocument): DeviceAgentPolicyIssue[] {
   const issues: DeviceAgentPolicyIssue[] = []
-  const { cashier, systemUpdate } = document
+  const { cashier, agent, systemUpdate } = document
 
   // 收银 App 的目标版本必须明确指定：启用了却一个版本都没填，平板不知道要装哪一版。
   if (cashier.enabled && cashier.targetVersionCode === null && cashier.pilotVersionCode === null) {
@@ -197,6 +205,10 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
     issues.push({ code: 'permissionTooMany', field: ['cashier', 'runtimePermissions'] })
   } else if (cashier.runtimePermissions.some((item) => !RUNTIME_PERMISSION_PATTERN.test(item))) {
     issues.push({ code: 'permissionInvalid', field: ['cashier', 'runtimePermissions'] })
+  }
+  // 管家升级后不能退回旧版：范围必须是明确选出来的，门店留空不代表全部。
+  if (agent.enabled && !agent.allStores && agent.storeCodes.length === 0) {
+    issues.push({ code: 'agentScopeRequired', field: ['agent', 'storeCodes'] })
   }
   if (systemUpdate.type === 'windowed') {
     if (systemUpdate.startMinutes === null) {

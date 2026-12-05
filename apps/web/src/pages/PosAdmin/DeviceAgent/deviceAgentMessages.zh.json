@@ -176,6 +176,18 @@
         "reinstallIfForeignInstaller": "不是管家装的就卸载重装",
         "reinstallHint": "重装会丢掉平板上 RustDesk 的本机配置，确认需要再打开。"
       },
+      "agent": {
+        "title": "设备管家自身",
+        "available": "服务器上的管家安装包：版本号 {{versionCode}}。范围内的平板会自动升到这一版。",
+        "unavailable": "服务器上还没有放管家安装包，暂时不能启用。",
+        "enabled": "让管家自动升级自己",
+        "enabledHint": "管家升级后不能退回旧版。建议先选一两家门店试，确认正常再扩大范围。",
+        "storeCodes": "先升级这些门店",
+        "storeCodesHint": "只有这些门店的平板会升级。留空不代表全部门店。",
+        "storeCodesPlaceholder": "选择先升级管家的门店",
+        "allStores": "全部受管平板都升级",
+        "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会升级。"
+      },
       "systemUpdate": {
         "title": "系统更新",
         "type": "处理方式",
@@ -212,6 +224,7 @@
         "pilotPairRequired": "试点版本号和试点门店要么都填，要么都不填",
         "permissionInvalid": "权限名要以 android.permission. 开头，后面只能是大写字母、数字和下划线",
         "permissionTooMany": "最多 30 条权限",
+        "agentScopeRequired": "请选择要升级的门店，或打开「全部受管平板都升级」",
         "windowRequired": "请选择时间",
         "windowSame": "开始和结束时间不能相同"
       }

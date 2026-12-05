@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using SqlSugar;
 using Xunit;
 
@@ -26,11 +27,13 @@ public sealed class DeviceAgentServiceTests : IDisposable
 {
     private const string StoreCode = "1042";
     private static readonly string RustdeskSha = new('b', 64);
+    private static readonly string AgentSha = new('d', 64);
 
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"device-agent-{Guid.NewGuid():N}.db");
     private readonly ISqlSugarClient _db;
     private readonly MutableTimeProvider _time = new(new DateTimeOffset(2026, 12, 5, 2, 0, 0, TimeSpan.Zero));
     private readonly FakeRustdeskArtifacts _rustdesk = new();
+    private readonly FakeAgentArtifacts _agent = new();
 
     public DeviceAgentServiceTests()
     {
@@ -360,6 +363,122 @@ public sealed class DeviceAgentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 取策略_管家自升级只发给明确选中的门店_排在最后_不带地址()
+    {
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true },
+                    Agent = new DeviceAgentSelfUpdatePolicy { Enabled = true, StoreCodes = [" 1042 ", "1042"] },
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(new[] { "1042" }, saved.Data!.Document.Agent.StoreCodes);
+        Assert.False(saved.Data.Document.Agent.AllStores);
+        Assert.Equal(4, saved.Data.AvailableAgentVersionCode);
+        Assert.Empty(saved.Data.Problems);
+
+        var pilotDevice = await AuthenticatedDeviceAsync(service, StoreCode);
+        var otherDevice = await AuthenticatedDeviceAsync(service, "1012");
+        var pilot = await service.GetDevicePolicyAsync(pilotDevice);
+        Assert.True(pilot.Success, pilot.Message);
+        // 管家自己排在最后：它一升级进程就被结束，排前面会让同一轮里其它应用装不上。
+        Assert.Equal(new[] { DeviceAgentPackages.Rustdesk, DeviceAgentPackages.Agent }, pilot.Data!.Apps.Select(app => app.Package));
+        var agent = pilot.Data.Apps[^1];
+        Assert.Equal(4, agent.VersionCode);
+        Assert.Equal(AgentSha, agent.Sha256);
+        Assert.Null(agent.Url);
+        Assert.False(agent.BlockUninstall);
+        Assert.False(agent.ReinstallIfForeignInstaller);
+        Assert.Empty(agent.RuntimePermissions);
+
+        var other = await service.GetDevicePolicyAsync(otherDevice);
+        Assert.True(other.Success, other.Message);
+        Assert.DoesNotContain(other.Data!.Apps, app => app.Package == DeviceAgentPackages.Agent);
+
+        // 服务器上的管家包坏了：范围内的门店整份不下发，范围外的不受影响；管理端能看到原因。
+        _agent.Artifact = null;
+        Assert.Equal(DeviceAgentErrorCodes.PolicyUnresolved, (await service.GetDevicePolicyAsync(pilotDevice)).ErrorCode);
+        Assert.True((await service.GetDevicePolicyAsync(otherDevice)).Success);
+        var admin = await service.GetPolicyAsync();
+        Assert.Null(admin.Data!.AvailableAgentVersionCode);
+        Assert.Contains(admin.Data.Problems, problem => problem.Contains("设备管家安装包", StringComparison.Ordinal));
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+
+        // 明确打开「全部门店」后，名单外的门店也升级。
+        var widened = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 1,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true },
+                    Agent = new DeviceAgentSelfUpdatePolicy { Enabled = true, AllStores = true },
+                },
+            },
+            "admin");
+        Assert.True(widened.Success, widened.Message);
+        Assert.Contains(
+            (await service.GetDevicePolicyAsync(otherDevice)).Data!.Apps,
+            app => app.Package == DeviceAgentPackages.Agent);
+    }
+
+    [Fact]
+    public void 管家自升级范围_名单留空不代表全部_门店号不分大小写()
+    {
+        var agent = new DeviceAgentSelfUpdatePolicy { Enabled = true };
+        // 管家不能降级，误清空名单不应该变成全量推送。
+        Assert.False(DeviceAgentService.IsAgentUpdateInScope(agent, "1042"));
+
+        agent.StoreCodes = ["hb1042"];
+        Assert.True(DeviceAgentService.IsAgentUpdateInScope(agent, "HB1042"));
+        Assert.False(DeviceAgentService.IsAgentUpdateInScope(agent, "1012"));
+
+        agent.AllStores = true;
+        Assert.True(DeviceAgentService.IsAgentUpdateInScope(agent, "1012"));
+
+        agent.Enabled = false;
+        Assert.False(DeviceAgentService.IsAgentUpdateInScope(agent, "1012"));
+    }
+
+    [Fact]
+    public async Task 取策略_加管家自升级之前保存的旧策略照常下发_按不启用处理()
+    {
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+        var service = CreateService();
+        // 旧版主后台存下来的正文里没有 agent 这一项。
+        await _db.Insertable(new DeviceAgentPolicy
+        {
+            PolicyVersion = 7,
+            DocumentJson = """
+                {"cashier":{"enabled":false,"targetVersionCode":null,"pilotVersionCode":null,"pilotStoreCodes":[],
+                 "blockUninstall":false,"runtimePermissions":[]},
+                 "rustdesk":{"enabled":true,"blockUninstall":false,"reinstallIfForeignInstaller":false},
+                 "systemUpdate":{"type":"none","startMinutes":null,"endMinutes":null},"restrictions":[]}
+                """,
+            CreatedAt = _time.GetUtcNow().UtcDateTime,
+            CreatedBy = "admin",
+        }).ExecuteCommandAsync();
+
+        var admin = await service.GetPolicyAsync();
+        Assert.Equal(7, admin.Data!.PolicyVersion);
+        Assert.False(admin.Data.Document.Agent.Enabled);
+        Assert.False(admin.Data.Document.Agent.AllStores);
+        Assert.Empty(admin.Data.Document.Agent.StoreCodes);
+        Assert.Empty(admin.Data.Problems);
+
+        var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
+        Assert.True(wire.Success, wire.Message);
+        Assert.Equal(new[] { DeviceAgentPackages.Rustdesk }, wire.Data!.Apps.Select(app => app.Package));
+    }
+
+    [Fact]
     public async Task 保存策略_乐观锁_内容不变不升版_改了才加一()
     {
         await SeedCashierBuildAsync(20, new string('a', 64));
@@ -415,6 +534,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
         await SeedCashierBuildAsync(33, new string('z', 64));
         var service = CreateService();
         _rustdesk.Artifact = null;
+        // 管家包是就绪的：下面「没选范围」「门店不存在」两条必须是被范围校验本身拦下的。
+        _agent.Artifact = FakeAgentArtifacts.Ready;
 
         DeviceAgentPolicyDocument Cashier(Action<DeviceAgentCashierPolicy> change)
         {
@@ -437,6 +558,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
             ("试点门店不存在", Cashier(cashier => { cashier.PilotVersionCode = 20; cashier.PilotStoreCodes = ["9999"]; })),
             ("权限名不合法", Cashier(cashier => cashier.RuntimePermissions = ["CAMERA"])),
             ("RustDesk 包未就绪", new DeviceAgentPolicyDocument { Rustdesk = new DeviceAgentRustdeskPolicy { Enabled = true } }),
+            ("管家自升级没选范围", new DeviceAgentPolicyDocument { Agent = new DeviceAgentSelfUpdatePolicy { Enabled = true } }),
+            ("管家升级范围里的门店不存在", new DeviceAgentPolicyDocument { Agent = new DeviceAgentSelfUpdatePolicy { StoreCodes = ["9999"] } }),
             ("不认识的系统更新方式", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "weekly" } }),
             ("时间窗缺一端", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120 } }),
             ("时间窗首尾相同", new DeviceAgentPolicyDocument { SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 120 } }),
@@ -457,6 +580,19 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(
             DeviceAgentErrorCodes.InvalidRequest,
             (await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0 }, "admin")).ErrorCode);
+        // 服务器上没有管家安装包时不能启用管家自升级。
+        _agent.Artifact = null;
+        var withoutAgentArtifact = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Agent = new DeviceAgentSelfUpdatePolicy { Enabled = true, AllStores = true },
+                },
+            },
+            "admin");
+        Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, withoutAgentArtifact.ErrorCode);
         Assert.Equal(0, await _db.Queryable<DeviceAgentPolicy>().CountAsync());
 
         // 全部关掉是合法策略（管家什么都不装），非 windowed 时不保留时间窗。
@@ -523,6 +659,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal("no_safe_boot", root.GetProperty("restrictions")[0].GetString());
 
         // 包名与管家里写死的白名单一致。
+        Assert.Equal("com.hbweb.deviceagent", DeviceAgentPackages.Agent);
         Assert.Equal("com.hbweb.rustdesk", DeviceAgentPackages.Rustdesk);
         Assert.Equal(RemoteMaintenanceService.AndroidRustdeskPackageName, DeviceAgentPackages.Rustdesk);
     }
@@ -579,7 +716,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
     }
 
     [Fact]
-    public void 安装包接口只发公司版RustDesk_未就绪时没有()
+    public void 安装包接口只发公司版RustDesk和管家自己_未就绪时没有()
     {
         var service = CreateService();
 
@@ -596,6 +733,86 @@ public sealed class DeviceAgentServiceTests : IDisposable
 
         _rustdesk.Artifact = null;
         Assert.Equal(DeviceAgentErrorCodes.ArtifactNotFound, service.GetArtifact(DeviceAgentPackages.Rustdesk).ErrorCode);
+
+        // 管家自己的包：服务器上配好了才发（上面那一轮没配，所以没有）。
+        _agent.Artifact = FakeAgentArtifacts.Ready;
+        var agent = service.GetArtifact(DeviceAgentPackages.Agent);
+        Assert.True(agent.Success, agent.Message);
+        Assert.Equal("/srv/hb-device-agent-4.apk", agent.Data!.Path);
+        Assert.Equal("hb-device-agent-4.apk", agent.Data.FileName);
+        Assert.Equal(5_000_000L, agent.Data.SizeBytes);
+        Assert.Equal(AgentSha, agent.Data.Sha256);
+    }
+
+    [Fact]
+    public void 管家安装包配置_文件与配置对得上才算就绪()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"device-agent-artifact-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var bytes = "not-a-real-apk"u8.ToArray();
+            File.WriteAllBytes(Path.Combine(directory, "agent.apk"), bytes);
+            var sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+
+            DeviceAgentSelfArtifact? Get(Action<DeviceAgentSelfArtifactOptions>? change = null, string? root = null)
+            {
+                var artifact = new DeviceAgentSelfArtifactOptions
+                {
+                    VersionCode = 4,
+                    FileName = " hb-device-agent-4.apk ",
+                    Path = "agent.apk",
+                    Sha256 = sha256,
+                    SizeBytes = bytes.Length,
+                };
+                change?.Invoke(artifact);
+                return new ConfiguredDeviceAgentSelfArtifactProvider(
+                    Options.Create(new DeviceAgentOptions { ArtifactRootPath = root ?? directory, AgentArtifact = artifact })).Get();
+            }
+
+            var ready = Get();
+            Assert.NotNull(ready);
+            Assert.Equal(4, ready!.VersionCode);
+            // 下发给管家的摘要统一小写（管家按小写比）。
+            Assert.Equal(sha256.ToLowerInvariant(), ready.Sha256);
+            Assert.Equal("hb-device-agent-4.apk", ready.FileName);
+            Assert.Equal(bytes.Length, ready.SizeBytes);
+            Assert.Equal(Path.GetFullPath(Path.Combine(directory, "agent.apk")), ready.Path);
+            // 绝对路径不看根目录。
+            Assert.NotNull(Get(artifact => artifact.Path = Path.Combine(directory, "agent.apk"), root: "/nonexistent"));
+
+            Assert.Null(Get(artifact => artifact.VersionCode = 0));
+            Assert.Null(Get(artifact => artifact.FileName = " "));
+            Assert.Null(Get(artifact => artifact.Path = "missing.apk"));
+            Assert.Null(Get(artifact => artifact.SizeBytes = bytes.Length + 1));
+            Assert.Null(Get(artifact => artifact.Sha256 = new string('0', 64)));
+            Assert.Null(Get(artifact => artifact.Sha256 = "xyz"));
+            Assert.Null(new ConfiguredDeviceAgentSelfArtifactProvider(Options.Create(new DeviceAgentOptions())).Get());
+
+            // 同一个提供者：文件被换掉后不能继续凭上一次的校验结果放行。
+            var provider = new ConfiguredDeviceAgentSelfArtifactProvider(Options.Create(new DeviceAgentOptions
+            {
+                ArtifactRootPath = directory,
+                AgentArtifact = new DeviceAgentSelfArtifactOptions
+                {
+                    VersionCode = 4,
+                    FileName = "hb-device-agent-4.apk",
+                    Path = "agent.apk",
+                    Sha256 = sha256,
+                    SizeBytes = bytes.Length,
+                },
+            }));
+            Assert.NotNull(provider.Get());
+            var tampered = (byte[])bytes.Clone();
+            tampered[0] ^= 0xFF;
+            File.WriteAllBytes(Path.Combine(directory, "agent.apk"), tampered);
+            File.SetLastWriteTimeUtc(Path.Combine(directory, "agent.apk"), DateTime.UtcNow.AddMinutes(5));
+            Assert.Null(provider.Get());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     // ------------------------------------------------------------ 控制器
@@ -706,7 +923,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
     // ------------------------------------------------------------ 辅助
 
     private DeviceAgentService CreateService() =>
-        new(_db, _rustdesk, NullLogger<DeviceAgentService>.Instance, _time);
+        new(_db, _rustdesk, _agent, NullLogger<DeviceAgentService>.Instance, _time);
 
     private static DeviceAgentController CreateController(
         IDeviceAgentService service,
@@ -810,5 +1027,16 @@ public sealed class DeviceAgentServiceTests : IDisposable
         public DeviceAgentRustdeskArtifact? Artifact { get; set; } = Ready;
 
         public DeviceAgentRustdeskArtifact? Get() => Artifact;
+    }
+
+    /// <summary>默认没配管家安装包（与线上现状一致），要测自升级的用例自己设成 Ready。</summary>
+    private sealed class FakeAgentArtifacts : IDeviceAgentSelfArtifactProvider
+    {
+        public static readonly DeviceAgentSelfArtifact Ready =
+            new(4, AgentSha, "/srv/hb-device-agent-4.apk", "hb-device-agent-4.apk", 5_000_000);
+
+        public DeviceAgentSelfArtifact? Artifact { get; set; }
+
+        public DeviceAgentSelfArtifact? Get() => Artifact;
     }
 }

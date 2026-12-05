@@ -11,6 +11,7 @@ import {
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_RUSTDESK_PACKAGE,
+  DEVICE_AGENT_SELF_PACKAGE,
   getDeviceAgentDeviceStatus,
 } from './logic'
 
@@ -36,6 +37,9 @@ export default function DeviceDetailDrawer({ device, storeLabel, onClose }: Devi
     }
     if (packageName === DEVICE_AGENT_RUSTDESK_PACKAGE) {
       return t('deviceAgent.columns.rustdesk')
+    }
+    if (packageName === DEVICE_AGENT_SELF_PACKAGE) {
+      return t('deviceAgent.title')
     }
     return packageName
   }

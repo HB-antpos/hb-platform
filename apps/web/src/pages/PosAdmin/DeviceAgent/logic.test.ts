@@ -84,6 +84,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
       runtimePermissions: ['android.permission.CAMERA'],
     },
     rustdesk: { enabled: true, blockUninstall: true, reinstallIfForeignInstaller: false },
+    agent: { enabled: false, allStores: false, storeCodes: [] },
     systemUpdate: { type: 'none', startMinutes: null, endMinutes: null },
     restrictions: ['no_factory_reset'],
     ...overrides,
@@ -206,6 +207,7 @@ const built = buildDeviceAgentPolicyDocument({
     runtimePermissions: ['android.permission.CAMERA ', 'android.permission.CAMERA'],
   },
   rustdesk: { enabled: false, blockUninstall: true, reinstallIfForeignInstaller: false },
+  agent: { enabled: true, allStores: undefined as unknown as boolean, storeCodes: [' 1042 ', '1042', ''] },
   systemUpdate: { type: 'automatic', startMinutes: 60, endMinutes: 120 },
   restrictions: ['no_add_user', 'no_factory_reset', 'made_up' as never],
 })
@@ -213,6 +215,14 @@ assertEqual(built.cashier.pilotVersionCode, null, '没填的版本号统一成 n
 assertEqual(built.cashier.pilotStoreCodes.join(','), '1042', '门店号去空白、去重、去空项')
 assertEqual(built.cashier.runtimePermissions.join(','), 'android.permission.CAMERA', '权限名去空白、去重')
 assertEqual(built.cashier.blockUninstall, false, '没碰过的开关按关闭提交')
+assertEqual(built.agent.storeCodes.join(','), '1042', '管家升级范围的门店号去空白、去重、去空项')
+assertEqual(built.agent.allStores, false, '没碰过的「全部门店」按关闭提交')
+assertEqual(
+  // 旧版主后台读回来的策略、或表单还没渲染到这一块时没有 agent：按不启用提交，不能报错。
+  buildDeviceAgentPolicyDocument({ ...policyDocument(), agent: undefined as never }).agent.enabled,
+  false,
+  '没有管家自升级这一项时按不启用',
+)
 assertEqual(built.systemUpdate.startMinutes, null, '非时间窗模式不带开始时间')
 assertEqual(built.systemUpdate.endMinutes, null, '非时间窗模式不带结束时间')
 assertEqual(built.restrictions.join(','), 'no_factory_reset,no_add_user', '限制项只保留认识的，顺序固定')
@@ -244,6 +254,13 @@ assert(
 assert(
   !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({ restrictions: [] })),
   '限制项变了算改动',
+)
+assert(
+  !isSameDeviceAgentPolicyDocument(
+    policyDocument(),
+    policyDocument({ agent: { enabled: false, allStores: true, storeCodes: [] } }),
+  ),
+  '管家升级范围变了算改动',
 )
 
 // ---------- 本地校验 ----------
@@ -292,6 +309,26 @@ assertEqual(
   })),
   'permissionTooMany@cashier.runtimePermissions',
   '权限超过 30 条',
+)
+assertEqual(
+  issueCodes(policyDocument({ agent: { enabled: true, allStores: false, storeCodes: [] } })),
+  'agentScopeRequired@agent.storeCodes',
+  '启用管家自升级却没选范围：门店留空不代表全部',
+)
+assertEqual(
+  issueCodes(policyDocument({ agent: { enabled: true, allStores: false, storeCodes: ['1042'] } })),
+  '',
+  '只升级指定门店是允许的',
+)
+assertEqual(
+  issueCodes(policyDocument({ agent: { enabled: true, allStores: true, storeCodes: [] } })),
+  '',
+  '明确打开全部门店是允许的',
+)
+assertEqual(
+  issueCodes(policyDocument({ agent: { enabled: false, allStores: false, storeCodes: [] } })),
+  '',
+  '没启用管家自升级时不要求选范围',
 )
 assertEqual(
   issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: null, endMinutes: 300 } })),

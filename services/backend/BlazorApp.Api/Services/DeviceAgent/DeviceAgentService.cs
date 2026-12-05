@@ -36,6 +36,7 @@ public interface IDeviceAgentService
 public sealed partial class DeviceAgentService(
     ISqlSugarClient db,
     IDeviceAgentRustdeskArtifactProvider rustdeskArtifacts,
+    IDeviceAgentSelfArtifactProvider agentArtifacts,
     ILogger<DeviceAgentService> logger,
     TimeProvider? timeProvider = null) : IDeviceAgentService
 {
@@ -241,6 +242,28 @@ public sealed partial class DeviceAgentService(
             });
         }
 
+        if (IsAgentUpdateInScope(document.Agent, device.StoreCode))
+        {
+            var artifact = agentArtifacts.Get();
+            if (artifact is null)
+            {
+                logger.LogWarning("设备管家策略启用了管家自升级，但服务器上的管家安装包未就绪");
+                return Fail<DeviceAgentWirePolicy>("设备管家安装包未就绪", DeviceAgentErrorCodes.PolicyUnresolved);
+            }
+
+            apps.Add(new DeviceAgentWireApp
+            {
+                Package = DeviceAgentPackages.Agent,
+                VersionCode = artifact.VersionCode,
+                Sha256 = artifact.Sha256,
+                // 不给地址：管家凭本机凭据走 artifacts 接口下载。
+                Url = null,
+                // 设备所有者本来就卸不掉；管家自己任何情况下都只覆盖安装。
+                BlockUninstall = false,
+                ReinstallIfForeignInstaller = false,
+            });
+        }
+
         return ApiResponse<DeviceAgentWirePolicy>.OK(new DeviceAgentWirePolicy
         {
             PolicyVersion = row.PolicyVersion,
@@ -291,8 +314,22 @@ public sealed partial class DeviceAgentService(
 
     public ApiResponse<DeviceAgentArtifactFile> GetArtifact(string? packageName)
     {
-        // 这个接口只发公司版 RustDesk：收银包在公开的对象存储桶里，管家按策略里的地址直接下。
-        if (!string.Equals(packageName?.Trim(), DeviceAgentPackages.Rustdesk, StringComparison.Ordinal))
+        // 这个接口只发公司版 RustDesk 和管家自己：收银包在公开的对象存储桶里，管家按策略里的地址直接下。
+        var requested = packageName?.Trim();
+        if (string.Equals(requested, DeviceAgentPackages.Agent, StringComparison.Ordinal))
+        {
+            var agentArtifact = agentArtifacts.Get();
+            return agentArtifact is null
+                ? Fail<DeviceAgentArtifactFile>("设备管家安装包未就绪", DeviceAgentErrorCodes.ArtifactNotFound)
+                : ApiResponse<DeviceAgentArtifactFile>.OK(
+                    new DeviceAgentArtifactFile(
+                        agentArtifact.Path,
+                        agentArtifact.FileName,
+                        agentArtifact.SizeBytes,
+                        agentArtifact.Sha256));
+        }
+
+        if (!string.Equals(requested, DeviceAgentPackages.Rustdesk, StringComparison.Ordinal))
         {
             return Fail<DeviceAgentArtifactFile>("没有这个安装包", DeviceAgentErrorCodes.ArtifactNotFound);
         }
@@ -530,6 +567,15 @@ public sealed partial class DeviceAgentService(
         return Math.Max(cashier.PilotVersionCode!.Value, cashier.TargetVersionCode ?? 0);
     }
 
+    /// <summary>
+    /// 这台平板要不要升级管家自己。范围必须是明确选出来的：打开了「全部门店」，或门店在名单里；
+    /// 名单留空不代表全部（管家不能降级，误清空名单不应该变成全量推送）。
+    /// </summary>
+    internal static bool IsAgentUpdateInScope(DeviceAgentSelfUpdatePolicy agent, string storeCode) =>
+        agent.Enabled
+        && (agent.AllStores
+            || agent.StoreCodes.Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase)));
+
     private sealed record CashierBuild(string Sha256, string Url);
 
     /// <summary>
@@ -569,11 +615,9 @@ public sealed partial class DeviceAgentService(
         var rustdesk = input.Rustdesk ?? new DeviceAgentRustdeskPolicy();
         var systemUpdate = input.SystemUpdate ?? new DeviceAgentSystemUpdatePolicy();
 
-        var pilotStores = (cashier.PilotStoreCodes ?? [])
-            .Select(code => code?.Trim() ?? string.Empty)
-            .Where(code => code.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var agent = input.Agent ?? new DeviceAgentSelfUpdatePolicy();
+        var pilotStores = CleanStoreCodes(cashier.PilotStoreCodes);
+        var agentStores = CleanStoreCodes(agent.StoreCodes);
         var permissions = (cashier.RuntimePermissions ?? [])
             .Select(name => name?.Trim() ?? string.Empty)
             .Where(name => name.Length > 0)
@@ -599,6 +643,16 @@ public sealed partial class DeviceAgentService(
             return (null, $"试点门店最多 {MaxPilotStores} 家");
         }
 
+        if (agentStores.Count > MaxPilotStores)
+        {
+            return (null, $"设备管家升级范围最多 {MaxPilotStores} 家门店");
+        }
+
+        if (agent.Enabled && !agent.AllStores && agentStores.Count == 0)
+        {
+            return (null, "启用设备管家自升级时要选门店，或明确选择全部门店");
+        }
+
         if (permissions.Count > MaxRuntimePermissions)
         {
             return (null, $"运行时权限最多 {MaxRuntimePermissions} 条");
@@ -610,22 +664,16 @@ public sealed partial class DeviceAgentService(
             return (null, $"权限名 {badPermission} 无效");
         }
 
-        if (pilotStores.Count > 0)
+        string? missingStore;
+        (pilotStores, missingStore) = await CanonicalizeStoreCodesAsync(pilotStores);
+        if (missingStore is null)
         {
-            var known = await db.Queryable<Store>()
-                .Where(item => !item.IsDeleted && pilotStores.Contains(item.StoreCode))
-                .Select(item => item.StoreCode)
-                .ToListAsync();
-            var missing = pilotStores.FirstOrDefault(code => !known.Contains(code, StringComparer.OrdinalIgnoreCase));
-            if (missing is not null)
-            {
-                return (null, $"没有门店 {missing}");
-            }
+            (agentStores, missingStore) = await CanonicalizeStoreCodesAsync(agentStores);
+        }
 
-            // 存门店档案里的写法。
-            pilotStores = pilotStores
-                .Select(code => known.First(item => string.Equals(item, code, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
+        if (missingStore is not null)
+        {
+            return (null, $"没有门店 {missingStore}");
         }
 
         // 钉的版本必须真的在版本中心里，否则保存下去所有平板都取不到策略。
@@ -640,6 +688,11 @@ public sealed partial class DeviceAgentService(
         if (rustdesk.Enabled && rustdeskArtifacts.Get() is null)
         {
             return (null, "服务器上的公司版 RustDesk 安装包未就绪，不能启用");
+        }
+
+        if (agent.Enabled && agentArtifacts.Get() is null)
+        {
+            return (null, "服务器上的设备管家安装包未就绪，不能启用管家自升级");
         }
 
         var type = (systemUpdate.Type ?? string.Empty).Trim().ToLowerInvariant();
@@ -697,6 +750,12 @@ public sealed partial class DeviceAgentService(
                     BlockUninstall = rustdesk.BlockUninstall,
                     ReinstallIfForeignInstaller = rustdesk.ReinstallIfForeignInstaller,
                 },
+                Agent = new DeviceAgentSelfUpdatePolicy
+                {
+                    Enabled = agent.Enabled,
+                    AllStores = agent.AllStores,
+                    StoreCodes = agentStores,
+                },
                 SystemUpdate = new DeviceAgentSystemUpdatePolicy
                 {
                     Type = type,
@@ -708,11 +767,44 @@ public sealed partial class DeviceAgentService(
             null);
     }
 
+    private static List<string> CleanStoreCodes(List<string>? codes) =>
+        (codes ?? [])
+            .Select(code => code?.Trim() ?? string.Empty)
+            .Where(code => code.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>核对门店都存在，并换成门店档案里的写法。有不存在的门店时第二项是它的门店号。</summary>
+    private async Task<(List<string> Codes, string? Missing)> CanonicalizeStoreCodesAsync(List<string> codes)
+    {
+        if (codes.Count == 0)
+        {
+            return (codes, null);
+        }
+
+        var known = await db.Queryable<Store>()
+            .Where(item => !item.IsDeleted && codes.Contains(item.StoreCode))
+            .Select(item => item.StoreCode)
+            .ToListAsync();
+        var missing = codes.FirstOrDefault(code => !known.Contains(code, StringComparer.OrdinalIgnoreCase));
+        if (missing is not null)
+        {
+            return (codes, missing);
+        }
+
+        return (
+            codes
+                .Select(code => known.First(item => string.Equals(item, code, StringComparison.OrdinalIgnoreCase)))
+                .ToList(),
+            null);
+    }
+
     private async Task<DeviceAgentPolicyDto> BuildPolicyDtoAsync(DeviceAgentPolicy? row)
     {
+        var availableAgentVersionCode = agentArtifacts.Get()?.VersionCode;
         if (row is null)
         {
-            return new DeviceAgentPolicyDto();
+            return new DeviceAgentPolicyDto { AvailableAgentVersionCode = availableAgentVersionCode };
         }
 
         var document = ParseDocument(row.DocumentJson);
@@ -738,6 +830,11 @@ public sealed partial class DeviceAgentService(
             {
                 problems.Add("服务器上的公司版 RustDesk 安装包未就绪");
             }
+
+            if (document.Agent.Enabled && availableAgentVersionCode is null)
+            {
+                problems.Add("服务器上的设备管家安装包未就绪");
+            }
         }
 
         return new DeviceAgentPolicyDto
@@ -747,6 +844,7 @@ public sealed partial class DeviceAgentService(
             UpdatedAtUtc = AsUtc(row.UpdatedAt ?? row.CreatedAt),
             UpdatedBy = row.UpdatedBy ?? row.CreatedBy,
             Problems = problems,
+            AvailableAgentVersionCode = availableAgentVersionCode,
         };
     }
 
