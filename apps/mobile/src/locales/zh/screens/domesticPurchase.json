@@ -2,7 +2,8 @@
   "title": "中国采购",
   "subTabs": {
     "creation": "货号条码创建",
-    "products": "国内商品列表"
+    "products": "国内商品列表",
+    "prefixes": "前缀管理"
   },
   "summary": "已显示 {{shown}} / {{total}} 个批次",
   "actions": {
@@ -159,6 +160,7 @@
     "panels": {
       "supplier": "选择供应商",
       "prefix": "选择前缀码",
+      "managePrefix": "管理前缀",
       "templates": "选择套装模板",
       "batch": "批量添加商品",
       "saveTemplate": "存为套装模板"
@@ -180,6 +182,7 @@
     "createCount": "创建套数",
     "setQuantity": "套装数量",
     "setPrice": "套装价格",
+    "setPriceDefault": "留空则取子项零售价之和：{{value}}",
     "subItems": "子项（{{count}}）",
     "subItem": "子项 {{index}}",
     "addSubItem": "添加子项",
@@ -214,12 +217,83 @@
       "missingSubItems": "套装至少需要一个有效子项，请检查第 {{row}} 行。",
       "missingSubItemsGeneral": "套装至少需要一个有效子项。",
       "invalidBatchCount": "每次批量添加数量必须为 1–100 的整数。",
-      "tooManyParentItems": "单批普通商品和展开后的套装父项合计不能超过 100 条，请减少数量或拆分批次。",
       "tooManyExpandedItems": "单批商品及套装子项合计不能超过 10000 条，请减少子项或拆分批次。",
       "templateNameRequired": "请填写模板名称。",
       "setNameRequired": "请填写套装商品名称。",
       "subNameRequired": "请填写第 {{subRow}} 个子项的名称。",
       "subPriceRequired": "请填写第 {{subRow}} 个子项的零售价，允许为 0。"
+    }
+  },
+  "prefix": {
+    "manage": "管理前缀",
+    "manageTitle": "管理前缀 · {{name}}",
+    "headerSubtitle": "新增、编辑、启停国内商品货号前缀",
+    "totalSummary": "共 {{total}} 个 · 启用 {{enabled}}",
+    "supplierScopeHint": "这里只管理「{{name}}」的前缀；返回后可直接选用。",
+    "searchPlaceholder": "搜索 前缀 / 说明",
+    "add": "新增前缀",
+    "editTitle": "编辑前缀 {{name}}",
+    "shown": "已显示 {{shown}} / {{total}} 个",
+    "empty": "还没有前缀，点「新增前缀」创建",
+    "emptyFiltered": "没有符合条件的前缀，试试调整筛选条件",
+    "prefixHint": "仅字母和数字，保存时自动转大写",
+    "sortHint": "数字越小越靠前；留空表示不设",
+    "activeHint": "启用后可在「货号条码创建」里选用此前缀",
+    "fields": {
+      "supplier": "供应商",
+      "prefixName": "前缀",
+      "description": "说明",
+      "sortOrder": "排序",
+      "status": "启用状态",
+      "sortValue": "排序 {{value}}",
+      "updatedAt": "更新 {{value}}"
+    },
+    "status": {
+      "all": "全部",
+      "active": "启用",
+      "inactive": "停用"
+    },
+    "filters": {
+      "allSuppliers": "全部供应商",
+      "supplierTitle": "按供应商筛选",
+      "supplierSearch": "搜索供应商编码或名称",
+      "selectSupplier": "选择供应商"
+    },
+    "actions": {
+      "edit": "编辑",
+      "delete": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "loadMore": "加载更多"
+    },
+    "delete": {
+      "title": "删除前缀 {{name}}？",
+      "description": "删除后不可恢复。已被商品使用的前缀无法删除。"
+    },
+    "errors": {
+      "required": "请输入前缀",
+      "pattern": "前缀只能包含字母和数字",
+      "tooLong": "前缀最多 {{max}} 个字符",
+      "descriptionTooLong": "说明最多 {{max}} 个字符",
+      "duplicateName": "该供应商下已存在同名前缀",
+      "supplierRequired": "请选择供应商"
+    },
+    "messages": {
+      "loadListFailed": "加载前缀列表失败",
+      "loadSuppliersFailed": "加载供应商列表失败",
+      "statusUpdated": "状态已更新",
+      "statusUpdateFailed": "状态更新失败",
+      "createSuccess": "新增前缀成功",
+      "updateSuccess": "更新前缀成功",
+      "saveFailed": "保存前缀失败",
+      "deleteSuccess": "删除前缀成功",
+      "deleteFailed": "删除前缀失败"
+    },
+    "products": {
+      "toggle": "关联商品",
+      "summary": "{{prefix}} 下的国内商品 · 共 {{total}} 件",
+      "empty": "该前缀下还没有国内商品",
+      "loadFailed": "加载关联商品失败"
     }
   }
 }

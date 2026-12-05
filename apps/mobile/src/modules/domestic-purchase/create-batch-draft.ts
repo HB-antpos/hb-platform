@@ -21,7 +21,9 @@ export interface ProductDraft extends SetSubItemDraft {
   subItemsExpanded?: boolean;
 }
 
-export const MAX_BATCH_PARENT_ITEMS = 100;
+/** 「批量添加」一次最多加多少行，与 Web 工具栏的上限一致。 */
+export const MAX_BATCH_ADD_COUNT = 100;
+/** 单批展开后（普通 + 套装父项 + 子项）的总条数上限，与后端和 Web 一致；后端没有单独的父项上限。 */
 export const MAX_BATCH_EXPANDED_ITEMS = 10_000;
 
 let nextKey = 0;
@@ -51,11 +53,11 @@ export function positiveInteger(value: string): number {
   return Number.isSafeInteger(number) && number >= 1 ? number : NaN;
 }
 
-export function validSubItems(product: ProductDraft) {
+export function validSubItems(product: Pick<ProductDraft, "subItems">) {
   return product.subItems.filter((item) => item.productName.trim() || item.privateLabelPrice.trim());
 }
 
-export type DraftErrorCode = "emptyProducts" | "invalidPrice" | "invalidSetCount" | "invalidSetQuantity" | "missingSubItems" | "invalidBatchCount" | "tooManyParentItems" | "tooManyExpandedItems" | "templateNameRequired" | "setNameRequired" | "subNameRequired" | "subPriceRequired";
+export type DraftErrorCode = "emptyProducts" | "invalidPrice" | "invalidSetCount" | "invalidSetQuantity" | "missingSubItems" | "invalidBatchCount" | "tooManyExpandedItems" | "templateNameRequired" | "setNameRequired" | "subNameRequired" | "subPriceRequired";
 
 export class DraftValidationError extends Error {
   constructor(public code: DraftErrorCode, public row = 0, public subRow = 0) {
@@ -69,9 +71,21 @@ function checkedPrice(value: string, row: number, subRow = 0) {
   return price;
 }
 
+/**
+ * 套装子项零售价之和（保留两位小数），与 Web 的 sumSetSubItemPrices 同口径：
+ * 只累计有效子项里填了价格的；一个价格都没填时返回 null，表示「没有默认值」，不能当成 0 提交。
+ * 价格格式不对的子项不参与求和（提交时会单独报错）。
+ */
+export function sumSubItemPrices(product: Pick<ProductDraft, "subItems">): number | null {
+  const prices = validSubItems(product)
+    .map((item) => parsePrice(item.privateLabelPrice))
+    .filter((price): price is number => price !== null && Number.isFinite(price));
+  if (!prices.length) return null;
+  return Math.round((prices.reduce((sum, price) => sum + price, 0) + Number.EPSILON) * 100) / 100;
+}
+
 export function buildBatchItems(products: ProductDraft[]): CreateDomesticProductBatchItem[] {
   if (!products.length) throw new DraftValidationError("emptyProducts");
-  let parentItems = 0;
   let expandedItems = 0;
   return products.map((product, index) => {
     const row = index + 1;
@@ -81,9 +95,7 @@ export function buildBatchItems(products: ProductDraft[]): CreateDomesticProduct
       privateLabelPrice: checkedPrice(product.privateLabelPrice, row),
     };
     if (product.productType === ProductCreationType.Normal) {
-      parentItems++;
       expandedItems++;
-      if (parentItems > MAX_BATCH_PARENT_ITEMS) throw new DraftValidationError("tooManyParentItems", row);
       if (expandedItems > MAX_BATCH_EXPANDED_ITEMS) throw new DraftValidationError("tooManyExpandedItems", row);
       return item;
     }
@@ -94,16 +106,16 @@ export function buildBatchItems(products: ProductDraft[]): CreateDomesticProduct
     const subItems = validSubItems(product);
     if (!subItems.length) throw new DraftValidationError("missingSubItems", row);
     // 只累计请求会实际展开的父项与子项，避免先构造大数组再发现越界。
-    parentItems += createCount;
     expandedItems += createCount * (1 + subItems.length);
-    if (parentItems > MAX_BATCH_PARENT_ITEMS) throw new DraftValidationError("tooManyParentItems", row);
     if (expandedItems > MAX_BATCH_EXPANDED_ITEMS) throw new DraftValidationError("tooManyExpandedItems", row);
+    // 套装零售价留空时默认取子项零售价之和（与 Web 一致）；子项格式错误会在下面逐个报出。
+    const subPrices = subItems.map((sub, subIndex) => checkedPrice(sub.privateLabelPrice, row, subIndex + 1));
     return {
-      ...item, createCount, setQuantity, setPrice: checkedPrice(product.setPrice, row),
+      ...item, privateLabelPrice: item.privateLabelPrice ?? sumSubItemPrices(product), createCount, setQuantity, setPrice: checkedPrice(product.setPrice, row),
       subItems: subItems.map((sub, subIndex) => ({
         productType: ProductCreationType.SetSubItem,
         productName: sub.productName.trim() || undefined,
-        privateLabelPrice: checkedPrice(sub.privateLabelPrice, row, subIndex + 1),
+        privateLabelPrice: subPrices[subIndex],
       })),
     };
   });
@@ -128,13 +140,8 @@ export function summarizeBatch(products: ProductDraft[]) {
 
 export function batchAddDrafts(products: ProductDraft[], type: ProductCreationType, countText: string, price: string, mode: "append" | "overwrite") {
   const count = positiveInteger(countText);
-  if (!Number.isFinite(count) || count > MAX_BATCH_PARENT_ITEMS) throw new DraftValidationError("invalidBatchCount");
+  if (!Number.isFinite(count) || count > MAX_BATCH_ADD_COUNT) throw new DraftValidationError("invalidBatchCount");
   checkedPrice(price, 0);
-  if (mode === "append") {
-    const currentSummary = summarizeBatch(products);
-    const currentParents = currentSummary.normal + currentSummary.sets;
-    if (currentParents + count > MAX_BATCH_PARENT_ITEMS) throw new DraftValidationError("tooManyParentItems");
-  }
   const added = Array.from({ length: count }, () => newProduct(type, price));
   return mode === "append" ? [...products, ...added] : added;
 }

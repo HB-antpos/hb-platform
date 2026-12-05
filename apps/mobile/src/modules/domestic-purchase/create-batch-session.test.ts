@@ -220,12 +220,17 @@ async function run() {
     assert.equal(current.creationUncertain, false, "明确拒绝不能误判成结果未知");
 
     postResponses.push({ batchNumber: "BATCH-RETRY", totalCreated: 1, normalProductCount: 1, setProductCount: 0 });
+    // 选上前缀再提交：与 Web 一致，prefixCode / prefixName 都必须是前缀文本，不能是前缀记录的主键。
+    await act(() => { current.selectPrefix(current.prefixes[0]!); });
     await act(() => {
       current.submit();
       current.submit();
     });
     await waitForCondition(() => assert.equal(created.length, 1, "用户显式重试成功后应通知外层"));
     assert.equal((created[0] as { batchNumber: string }).batchNumber, "BATCH-RETRY");
+    const createBody = calls.filter((call) => call.method === "POST" && call.url.endsWith("/batch")).at(-1)?.value as { prefixCode?: string; prefixName?: string };
+    assert.equal(createBody.prefixCode, "B 前缀", "prefixCode 必须传前缀文本");
+    assert.equal(createBody.prefixName, "B 前缀");
     assert.equal(calls.filter((call) => call.method === "POST" && call.url.endsWith("/batch")).length, 2, "连续点击只能产生一次重试 POST");
     await act(async () => { await current.submit(); });
     assert.equal(calls.filter((call) => call.method === "POST" && call.url.endsWith("/batch")).length, 2, "成功终态不能再次 POST");

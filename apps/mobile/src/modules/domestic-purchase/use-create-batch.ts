@@ -13,7 +13,7 @@ export interface CreateBatchCallbacks {
   onCreated: (result: CreateDomesticProductBatchResult, supplier: DomesticSupplierOption, prefix: ProductPrefixOption | null) => void;
 }
 
-export type CreatePanel = "supplier" | "prefix" | "templates" | "batch" | "saveTemplate" | null;
+export type CreatePanel = "supplier" | "prefix" | "managePrefix" | "templates" | "batch" | "saveTemplate" | null;
 
 export function useCreateBatch({ onDismiss, onReturnToList, onCreated }: CreateBatchCallbacks) {
   const { t, language } = useAppTranslation(["domesticPurchase", "common"]);
@@ -82,7 +82,12 @@ export function useCreateBatch({ onDismiss, onReturnToList, onCreated }: CreateB
     setPrefixLoading(true); setPrefixError("");
     try {
       const items = await fetchProductPrefixes(code);
-      if (current()) setPrefixes(items);
+      if (current()) {
+        setPrefixes(items);
+        // 「管理前缀」里改名 / 停用 / 删除后会重新加载：已选前缀按主键对回最新数据，不在启用列表里了就清掉，
+        // 避免拿旧名称去生成货号。
+        setPrefix((selected) => selected ? items.find((item) => item.prefixCode === selected.prefixCode) ?? null : null);
+      }
     } catch (error) {
       if (current()) setPrefixError(errorMessage(error, "messages.loadPrefixesFailed"));
     } finally { if (current()) setPrefixLoading(false); }
@@ -150,7 +155,9 @@ export function useCreateBatch({ onDismiss, onReturnToList, onCreated }: CreateB
       try {
         result = await createDomesticProductBatch({
           supplierCode: supplier.supplierCode,
-          prefixCode: prefix?.prefixCode || undefined,
+          // 与 Web 一致：两个字段都传前缀文本（如 "ABC"）。prefixCode 若传前缀记录的主键，
+          // 后端会原样写进批次，Web 批次列表的「前缀」列就会显示一串 ID。
+          prefixCode: prefix?.prefixName || undefined,
           prefixName: prefix?.prefixName || undefined,
           items,
         });
