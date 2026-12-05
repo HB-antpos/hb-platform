@@ -127,6 +127,7 @@ adb uninstall com.hbweb.deviceagent
   - 形状是 20 位、显示成 `XXXXX-XXXXX-XXXXX-XXXXX`，字母表去掉了容易看错的 `0`、`1`、`I`、`O`；输入时大小写、连字符、空格都不影响。
   - `storeCode` **可以不带**：开通码本身已经绑定门店，登记成功的响应里会带回门店号。带了但与开通码绑定的门店不一致，回 `DEVICE_AGENT_ENROLL_STORE_MISMATCH`。
   - 其余失败原因：`DEVICE_AGENT_ENROLL_TOKEN_INVALID`（形状不对或查无此码）、`DEVICE_AGENT_ENROLL_TOKEN_EXPIRED`、`DEVICE_AGENT_ENROLL_TOKEN_USED`（用过了，包括上一次登记其实已成功、平板没收到响应的情况——这时要在 Web 上吊销那条登记并重新生成开通码）。
+- **换门店**：平板搬到另一家店，在 Web 列表上点「改门店」（管理端 `POST /api/device-agent/admin/devices/{deviceId}/store`，正文 `{"storeCode":"1012"}`，权限同吊销）。只改总部登记的门店号：凭据不变，平板上不用恢复出厂、不用重新扫码；下一次取策略起按新门店算收银试点版本和管家自升级范围。心跳只写心跳那几列，改完之后到的心跳不会把门店改回去。已吊销的平板不能改（409 `DEVICE_AGENT_DEVICE_REVOKED`）。收银 App 自己的门店绑定要到店换绑；管家状态页上的门店号是开通时的本机记录，不会变。库里不存改门店历史，主后台日志里记一行（谁、哪台、从哪家改到哪家）。
 - **取策略的两种失败**管家都按「这一轮取不到新策略」处理：照上一份维持基线、不装东西，原因显示在状态页并随下一次同步重试。
   - 404 `DEVICE_AGENT_POLICY_NOT_CONFIGURED`：总部还没保存过策略。新登记的平板在这之前什么都不会做。
   - 503 `DEVICE_AGENT_POLICY_UNRESOLVED`：策略指定的收银包版本在版本中心里找不到，或公司版 RustDesk / 管家自己的安装包没就绪。Web 策略页顶部会列出同样的问题。

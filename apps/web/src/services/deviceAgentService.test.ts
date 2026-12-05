@@ -1,4 +1,5 @@
 import {
+  changeDeviceAgentDeviceStore,
   createDeviceAgentEnrollmentToken,
   getDeviceAgentDevices,
   getDeviceAgentPolicy,
@@ -198,6 +199,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     })
   }
+  if (url.endsWith('/store')) {
+    // 服务端回改后的这一行：门店号取自请求正文。
+    return json({ success: true, data: { ...deviceData, storeCode: readBody({ init }).storeCode } })
+  }
   if (url.includes('/revoke')) {
     return json({ success: true, data: { ...deviceData, revokedAtUtc: '2026-12-05T02:00:00Z', revokedBy: 'admin' } })
   }
@@ -356,6 +361,15 @@ try {
   assertEqual(calls[0].init?.method, 'POST', '重置锁屏密码用 POST')
   assertEqual(afterReset.latestLockResetCommand?.commandId, 13, '返回带着刚下达的这条指令')
   assertEqual(afterReset.latestLockResetCommand?.status, 'Unknown', '认不出的状态按结果不明处理，不能当成已完成')
+
+  // ---------- 改门店 ----------
+  calls.length = 0
+  const moved = await changeDeviceAgentDeviceStore('dev/1', '1017')
+  assertEqual(moved.storeCode, '1017', '改门店后返回更新后的这一行')
+  assertEqual(moved.deviceId, 'dev/1', '改门店不换设备编号')
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/store'), '设备编号要做路径转义')
+  assertEqual(calls[0].init?.method, 'POST', '改门店用 POST')
+  assertEqual(readBody(calls[0]).storeCode, '1017', '正文带新门店号')
 } finally {
   globalThis.fetch = originalFetch
 }

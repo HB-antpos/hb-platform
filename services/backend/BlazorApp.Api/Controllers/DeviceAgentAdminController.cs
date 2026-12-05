@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers;
 
 /// <summary>
-/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备。
+/// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店、重置锁屏密码。
 /// 权限沿用「设备注册」那一对（看 / 管）；只有「重置锁屏密码」单独一个权限码——它能让一台平板不设防，不该跟着「管」一起发出去。
 /// </summary>
 [ApiController]
@@ -46,6 +46,11 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
     [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword)]
     public async Task<IActionResult> ResetLockPassword(string deviceId) =>
         ToResult(await service.RequestLockPasswordResetAsync(deviceId, OperatorName));
+
+    [HttpPost("devices/{deviceId}/store")]
+    [Authorize(Policy = Permissions.DeviceRegistration.Manage)]
+    public async Task<IActionResult> ChangeDeviceStore(string deviceId, [FromBody] DeviceAgentChangeStoreRequest request) =>
+        ToResult(await service.ChangeDeviceStoreAsync(deviceId, request, OperatorName));
 
     private string OperatorName => User.Identity?.Name ?? "System";
 

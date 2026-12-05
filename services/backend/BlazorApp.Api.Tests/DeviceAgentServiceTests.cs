@@ -6,6 +6,7 @@ using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.DeviceAgent;
 using BlazorApp.Api.Services.MobileDeviceActivation;
 using BlazorApp.Shared.Constants;
+using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
 using Microsoft.AspNetCore.Authorization;
@@ -306,6 +307,138 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(
             DeviceAgentErrorCodes.DeviceNotFound,
             (await service.RevokeDeviceAsync(new string('0', 32), "admin")).ErrorCode);
+    }
+
+    // ------------------------------------------------------------ 改门店
+
+    [Fact]
+    public async Task 改门店_只改归属不动凭据_下一次取策略按新门店算_之后到的心跳不会把门店改回去()
+    {
+        await SeedCashierBuildAsync(20, new string('a', 64));
+        await SeedCashierBuildAsync(21, new string('c', 64));
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    // 1012 是收银 App 的试点门店：按门店算出来的版本不同，正好看出归属有没有生效。
+                    Cashier = new DeviceAgentCashierPolicy
+                    {
+                        Enabled = true,
+                        TargetVersionCode = 20,
+                        PilotVersionCode = 21,
+                        PilotStoreCodes = ["1012"],
+                    },
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+
+        var enrolled = await EnrollAsync(service);
+        // 平板认证时读到的这一行还是旧门店；后面拿它写心跳，模拟「改门店之前就在路上的那次心跳」。
+        var staleDevice = await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey);
+        Assert.NotNull(staleDevice);
+        Assert.Equal(20, CashierVersion(await service.GetDevicePolicyAsync(staleDevice!)));
+
+        var changed = await service.ChangeDeviceStoreAsync(
+            enrolled.DeviceId.ToUpperInvariant(),
+            new DeviceAgentChangeStoreRequest { StoreCode = " 1012 " },
+            "admin");
+        Assert.True(changed.Success, changed.Message);
+        Assert.Equal("1012", changed.Data!.StoreCode);
+
+        // 凭据不变：平板照常认证，策略按新门店算（试点版 21）。
+        var fresh = await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey);
+        Assert.NotNull(fresh);
+        Assert.Equal("1012", fresh!.StoreCode);
+        Assert.Equal(21, CashierVersion(await service.GetDevicePolicyAsync(fresh)));
+
+        // 心跳只写它带来的列：拿着旧门店那一行写心跳，门店仍是新的。
+        Assert.True((await service.RecordHeartbeatAsync(staleDevice!, Json("{\"agentVersionCode\":2}"))).Success);
+        var row = await _db.Queryable<DeviceAgentDevice>().SingleAsync(item => item.DeviceId == enrolled.DeviceId);
+        Assert.Equal("1012", row.StoreCode);
+        Assert.Equal(2, row.AgentVersionCode);
+
+        // 改到它现在就在的门店：什么都不做，照样成功。
+        var same = await service.ChangeDeviceStoreAsync(
+            enrolled.DeviceId,
+            new DeviceAgentChangeStoreRequest { StoreCode = "1012" },
+            "admin");
+        Assert.True(same.Success, same.Message);
+        Assert.Equal("1012", same.Data!.StoreCode);
+        Assert.Single((await service.ListDevicesAsync()).Data!, item => item.StoreCode == "1012");
+    }
+
+    [Fact]
+    public async Task 改门店_设备或门店不存在_没选门店_已吊销_都被拒且不改库()
+    {
+        var service = CreateService();
+        var enrolled = await EnrollAsync(service);
+        var toOtherStore = new DeviceAgentChangeStoreRequest { StoreCode = "1012" };
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceNotFound,
+            (await service.ChangeDeviceStoreAsync(new string('0', 32), toOtherStore, "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceNotFound,
+            (await service.ChangeDeviceStoreAsync("not-a-device", toOtherStore, "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.InvalidRequest,
+            (await service.ChangeDeviceStoreAsync(enrolled.DeviceId, new DeviceAgentChangeStoreRequest { StoreCode = "  " }, "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.InvalidRequest,
+            (await service.ChangeDeviceStoreAsync(enrolled.DeviceId, null, "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.StoreNotFound,
+            (await service.ChangeDeviceStoreAsync(enrolled.DeviceId, new DeviceAgentChangeStoreRequest { StoreCode = "9999" }, "admin")).ErrorCode);
+
+        // 已删除的门店也不能选。
+        await _db.Updateable<Store>().SetColumns(item => item.IsDeleted == true).Where(item => item.StoreCode == "1012").ExecuteCommandAsync();
+        Assert.Equal(
+            DeviceAgentErrorCodes.StoreNotFound,
+            (await service.ChangeDeviceStoreAsync(enrolled.DeviceId, toOtherStore, "admin")).ErrorCode);
+        await _db.Updateable<Store>().SetColumns(item => item.IsDeleted == false).Where(item => item.StoreCode == "1012").ExecuteCommandAsync();
+
+        // 吊销后的平板连不上总部，改门店没有意义。
+        Assert.True((await service.RevokeDeviceAsync(enrolled.DeviceId, "admin")).Success);
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceRevoked,
+            (await service.ChangeDeviceStoreAsync(enrolled.DeviceId, toOtherStore, "admin")).ErrorCode);
+
+        var row = await _db.Queryable<DeviceAgentDevice>().SingleAsync(item => item.DeviceId == enrolled.DeviceId);
+        Assert.Equal(StoreCode, row.StoreCode);
+    }
+
+    [Fact]
+    public async Task 管理端改门店_成功回200_设备或门店不存在回404_已吊销回409()
+    {
+        var service = CreateService();
+        var enrolled = await EnrollAsync(service);
+        var controller = new DeviceAgentAdminController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        Assert.IsType<NotFoundObjectResult>(
+            await controller.ChangeDeviceStore(new string('0', 32), new DeviceAgentChangeStoreRequest { StoreCode = "1012" }));
+        Assert.IsType<NotFoundObjectResult>(
+            await controller.ChangeDeviceStore(enrolled.DeviceId, new DeviceAgentChangeStoreRequest { StoreCode = "9999" }));
+        Assert.IsType<BadRequestObjectResult>(
+            await controller.ChangeDeviceStore(enrolled.DeviceId, new DeviceAgentChangeStoreRequest()));
+        Assert.IsType<OkObjectResult>(
+            await controller.ChangeDeviceStore(enrolled.DeviceId, new DeviceAgentChangeStoreRequest { StoreCode = "1012" }));
+
+        await service.RevokeDeviceAsync(enrolled.DeviceId, "admin");
+        Assert.IsType<ConflictObjectResult>(
+            await controller.ChangeDeviceStore(enrolled.DeviceId, new DeviceAgentChangeStoreRequest { StoreCode = StoreCode }));
+    }
+
+    private static long? CashierVersion(ApiResponse<DeviceAgentWirePolicy> policy)
+    {
+        Assert.True(policy.Success, policy.Message);
+        return policy.Data!.Apps.SingleOrDefault(app => app.Package == DeviceAgentPackages.Cashier)?.VersionCode;
     }
 
     // ------------------------------------------------------------ 策略
@@ -1175,6 +1308,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
             // 清空锁屏密码单独一个权限码，不跟着「管理设备注册」一起发出去。
             [nameof(DeviceAgentAdminController.ResetLockPassword)] =
                 Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword,
+            [nameof(DeviceAgentAdminController.ChangeDeviceStore)] = Permissions.DeviceRegistration.Manage,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());

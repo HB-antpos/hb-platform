@@ -25,6 +25,7 @@ import {
   TwoLine,
   formatDeviceAgentModel,
 } from './cells'
+import ChangeStoreModal from './ChangeStoreModal'
 import DeviceDetailDrawer from './DeviceDetailDrawer'
 import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
 import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
@@ -68,6 +69,7 @@ export default function DeviceAgentPage() {
   const [revoking, setRevoking] = useState(false)
   const [lockResetTarget, setLockResetTarget] = useState<DeviceAgentDevice | null>(null)
   const [lockResetting, setLockResetting] = useState(false)
+  const [changeStoreTarget, setChangeStoreTarget] = useState<DeviceAgentDevice | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
 
   const loadDevices = useCallback(async () => {
@@ -277,13 +279,19 @@ export default function DeviceAgentPage() {
     {
       title: t('deviceAgent.columns.actions'),
       key: 'actions',
-      width: 120,
+      width: 200,
       fixed: 'right',
       render: (_, device) => (
-        <Space size={0}>
+        // 英文按钮字更长，放不下时换行，不撑宽固定列。
+        <Space size={0} wrap>
           <Button type="link" size="small" onClick={() => setDetailDeviceId(device.deviceId)}>
             {t('deviceAgent.actions.detail')}
           </Button>
+          {canManage && !device.revokedAtUtc ? (
+            <Button type="link" size="small" onClick={() => setChangeStoreTarget(device)}>
+              {t('deviceAgent.actions.changeStore')}
+            </Button>
+          ) : null}
           {canManage && !device.revokedAtUtc ? (
             <Button type="link" size="small" danger onClick={() => setRevokeTarget(device)}>
               {t('deviceAgent.actions.revoke')}
@@ -352,7 +360,7 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1290 }}
+              scroll={{ x: 1370 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (
@@ -440,6 +448,20 @@ export default function DeviceAgentPage() {
           </Space>
         ) : null}
       </Modal>
+
+      {canManage ? (
+        <ChangeStoreModal
+          device={changeStoreTarget}
+          stores={stores}
+          storeLabel={storeLabel}
+          onClose={() => setChangeStoreTarget(null)}
+          onChanged={(changed) => {
+            // 用服务端返回的这一行替换本地行，不必整表重读；详情抽屉读的也是这份列表，会跟着变。
+            setDevices((current) => current.map((device) => (device.deviceId === changed.deviceId ? changed : device)))
+            setChangeStoreTarget(null)
+          }}
+        />
+      ) : null}
 
       {canManage ? (
         <EnrollmentTokenModal

@@ -18,8 +18,8 @@ public static class DeviceAgentErrorCodes
     public const string PolicySaveFailed = "DEVICE_AGENT_POLICY_SAVE_FAILED";
     public const string StoreNotFound = "DEVICE_AGENT_STORE_NOT_FOUND";
     public const string DeviceNotFound = "DEVICE_AGENT_DEVICE_NOT_FOUND";
-    public const string ArtifactNotFound = "DEVICE_AGENT_ARTIFACT_NOT_FOUND";
     public const string DeviceRevoked = "DEVICE_AGENT_DEVICE_REVOKED";
+    public const string ArtifactNotFound = "DEVICE_AGENT_ARTIFACT_NOT_FOUND";
     public const string LockResetUnavailable = "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE";
     public const string CommandPending = "DEVICE_AGENT_COMMAND_PENDING";
 }
@@ -245,6 +245,12 @@ public sealed class DeviceAgentCreateEnrollmentTokenRequest
     /// <summary>有效分钟数，默认 24 小时，最短 5 分钟，最长 7 天。</summary>
     public int? ValidMinutes { get; set; }
     public string? Note { get; set; }
+}
+
+/// <summary>把一台受管平板改到另一家门店。只改总部这边的归属，凭据不变，平板上不用做任何操作。</summary>
+public sealed class DeviceAgentChangeStoreRequest
+{
+    public string? StoreCode { get; set; }
 }
 
 /// <summary>
