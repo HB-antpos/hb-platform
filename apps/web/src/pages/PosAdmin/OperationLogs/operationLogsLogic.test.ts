@@ -256,6 +256,7 @@ assertDeepEqual(
     'API_SERVER_CHANGE',
     'REMOTE_MAINTENANCE_INSTALL',
     'SYSTEM_RESTART',
+    'SYSTEM_HIBERNATE',
     'POS_SETTING_OFFLINE_OVERRIDE',
     'POS_SETTING_CHANGE',
   ],
@@ -345,6 +346,16 @@ assertEqual(
   enLocale.operationLogs.operations.systemRestart,
   'POS restart',
   '收银机重启应提供英文文案',
+)
+assertEqual(
+  zhLocale.operationLogs.operations.systemHibernate,
+  '收银机凌晨休眠',
+  '收银机凌晨休眠应提供中文文案',
+)
+assertEqual(
+  enLocale.operationLogs.operations.systemHibernate,
+  'POS overnight hibernate',
+  '收银机凌晨休眠应提供英文文案',
 )
 // 收银机重启被拦下时 Outcome 为 Skipped，页面标签与筛选依赖 outcomes.skipped 文案。
 assertEqual(zhLocale.operationLogs.outcomes.skipped, '已跳过', 'Skipped 应提供中文文案')

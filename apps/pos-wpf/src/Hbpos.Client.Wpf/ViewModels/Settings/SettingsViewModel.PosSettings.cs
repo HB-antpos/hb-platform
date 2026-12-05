@@ -26,6 +26,7 @@ public sealed partial class SettingsViewModel
         [PosSettingKeys.Voucher] = "voucher",
         [PosSettingKeys.OrderList] = "orderList",
         [PosSettingKeys.AutoRestart] = "autoRestart",
+        [PosSettingKeys.AutoHibernate] = "autoHibernate",
         [PosSettingKeys.ZellerUnmatchedRefund] = "zellerUnmatchedRefund",
         [PosSettingKeys.CustomerDisplayAdvertisements] = "customerDisplayAdvertisements",
         [PosSettingKeys.CustomerDisplayReceiptQr] = "customerDisplayReceiptQr"

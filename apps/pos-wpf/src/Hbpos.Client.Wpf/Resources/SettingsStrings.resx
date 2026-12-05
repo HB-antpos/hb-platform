@@ -706,6 +706,8 @@
   <data name="settings.posSettings.item.orderList.description" xml:space="preserve"><value>Show the item list on the left of the payment page</value></data>
   <data name="settings.posSettings.item.autoRestart.title" xml:space="preserve"><value>Restart overnight after daily close</value></data>
   <data name="settings.posSettings.item.autoRestart.description" xml:space="preserve"><value>Prompt after daily close and restart this register overnight</value></data>
+  <data name="settings.posSettings.item.autoHibernate.title" xml:space="preserve"><value>Hibernate overnight, wake in the morning</value></data>
+  <data name="settings.posSettings.item.autoHibernate.description" xml:space="preserve"><value>Between 2:00 and 5:00 am, with no cashier signed in and no new version, hibernate this register and wake it at 7:30 am</value></data>
   <data name="settings.posSettings.item.zellerUnmatchedRefund.title" xml:space="preserve"><value>Zeller unmatched refunds</value></data>
   <data name="settings.posSettings.item.zellerUnmatchedRefund.description" xml:space="preserve"><value>Allow refunds that are not linked to the original transaction</value></data>
   <data name="settings.posSettings.item.customerDisplayAdvertisements.title" xml:space="preserve"><value>Customer display ads</value></data>

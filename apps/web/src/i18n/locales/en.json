@@ -4055,6 +4055,7 @@
       "apiServerChange": "API Server Changed",
       "remoteMaintenanceInstall": "Remote Maintenance Install",
       "systemRestart": "POS restart",
+      "systemHibernate": "POS overnight hibernate",
       "posSettingOfflineOverride": "POS setting changed offline",
       "posSettingChange": "POS setting change"
     }

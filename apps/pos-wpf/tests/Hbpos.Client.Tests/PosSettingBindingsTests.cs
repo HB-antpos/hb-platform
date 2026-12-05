@@ -37,6 +37,8 @@ public sealed class PosSettingBindingsTests
                 [PosSettingKeys.Voucher] = false,
                 [PosSettingKeys.OrderList] = true,
                 [PosSettingKeys.AutoRestart] = true,
+                // 凌晨自动休眠本机默认关：升级后不会有收银机凭空开始休眠。
+                [PosSettingKeys.AutoHibernate] = false,
                 [PosSettingKeys.ZellerUnmatchedRefund] = false,
                 // 客显广告本机默认播放：从未设置过就是开，升级后不能因为新增这一项而把广告关掉。
                 [PosSettingKeys.CustomerDisplayAdvertisements] = true,
@@ -55,6 +57,7 @@ public sealed class PosSettingBindingsTests
     [InlineData(PosSettingKeys.Voucher)]
     [InlineData(PosSettingKeys.OrderList)]
     [InlineData(PosSettingKeys.AutoRestart)]
+    [InlineData(PosSettingKeys.AutoHibernate)]
     [InlineData(PosSettingKeys.ZellerUnmatchedRefund)]
     [InlineData(PosSettingKeys.CustomerDisplayAdvertisements)]
     [InlineData(PosSettingKeys.CustomerDisplayReceiptQr)]

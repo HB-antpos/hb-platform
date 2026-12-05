@@ -53,6 +53,8 @@ public sealed class SqlSugarOperationAuditIngestService(
         // 离线时在本机临时修改总部下发的业务开关（POS_SETTING_OFFLINE_OVERRIDE，ReasonCode 为 OFFLINE / DETECTED）。
         "CATALOG_RESET", "TEST_SALES_DATA_RESET", "DEVICE_REREGISTER", "API_SERVER_CHANGE",
         "REMOTE_MAINTENANCE_INSTALL", "SYSTEM_RESTART", "POS_SETTING_OFFLINE_OVERRIDE",
+        // 收银机凌晨自动休眠 / 早上唤醒（WPF）：Succeeded = 已休眠或已唤醒，Failed = 休眠命令失败，Skipped = 被拦 / 取消 / 不支持唤醒。
+        "SYSTEM_HIBERNATE",
         // 收银端在设置页保存付款方式 / 付款终端 / 打印机等本机设置（POS_SETTING_CHANGE）：
         // ReasonCode 为分区 PAYMENT_METHODS / PAYMENT_TERMINAL / PRINTER；改动摘要放在 SafeMessage，绝不含密钥；
         // 属性只用已有白名单键 action / screen / mode / result，不新增键。
@@ -64,7 +66,8 @@ public sealed class SqlSugarOperationAuditIngestService(
     private static readonly Dictionary<string, string> OperationSpecificOutcomes =
         new(StringComparer.OrdinalIgnoreCase)
         {
-            ["SYSTEM_RESTART"] = "Skipped"
+            ["SYSTEM_RESTART"] = "Skipped",
+            ["SYSTEM_HIBERNATE"] = "Skipped"
         };
 
     private static readonly HashSet<string> AllowedPropertyKeys = new(StringComparer.OrdinalIgnoreCase)

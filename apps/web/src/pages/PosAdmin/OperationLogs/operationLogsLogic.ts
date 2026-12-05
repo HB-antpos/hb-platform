@@ -156,6 +156,7 @@ export const OPERATION_TYPE_KEYS: Record<string, string> = {
   API_SERVER_CHANGE: 'operationLogs.operations.apiServerChange',
   REMOTE_MAINTENANCE_INSTALL: 'operationLogs.operations.remoteMaintenanceInstall',
   SYSTEM_RESTART: 'operationLogs.operations.systemRestart',
+  SYSTEM_HIBERNATE: 'operationLogs.operations.systemHibernate',
   POS_SETTING_OFFLINE_OVERRIDE: 'operationLogs.operations.posSettingOfflineOverride',
   POS_SETTING_CHANGE: 'operationLogs.operations.posSettingChange',
 }
