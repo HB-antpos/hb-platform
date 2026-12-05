@@ -64,6 +64,8 @@ class StatusActivity : Activity() {
     if (!BuildConfig.ALLOW_SERVER_OVERRIDE) return
     // 验证锁机崩溃自救用：adb shell am start -n com.hbweb.deviceagent/.StatusActivity --ez kioskCrashTest true
     if (intent.hasExtra(KEY_KIOSK_CRASH_TEST)) store.kioskCrashTest = intent.getBooleanExtra(KEY_KIOSK_CRASH_TEST, false)
+    // 验证崩溃一次之后自动锁回：--ez kioskCrashOnce true，之后回到桌面页时崩一次。
+    if (intent.hasExtra(KEY_KIOSK_CRASH_ONCE)) store.armKioskCrashOnce(intent.getBooleanExtra(KEY_KIOSK_CRASH_ONCE, false))
     val params = EnrollmentParams.from(
       mapOf(
         EnrollmentParams.KEY_TOKEN to intent.getStringExtra(EnrollmentParams.KEY_TOKEN),
@@ -182,5 +184,6 @@ class StatusActivity : Activity() {
 
   private companion object {
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
+    const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
   }
 }

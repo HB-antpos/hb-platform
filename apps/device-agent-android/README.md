@@ -16,7 +16,7 @@
 | `core/` | 不引用任何安卓类的判断逻辑：受管应用白名单、策略解析、要不要装、提交前四项校验、失败后的退避、接口报文。全部有单元测试 |
 | `install/` | 读已装应用与安装包的事实；用安装会话静默安装 / 卸载 |
 | `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制、关锁屏、插电常亮）套到本机 |
-| `sync/` | 一轮同步的流程，以及每 15 分钟一次的定时任务 |
+| `sync/` | 一轮同步的流程，每 15 分钟一次的定时任务，以及温控压住任务时补同步的看门狗 |
 | `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
@@ -230,7 +230,7 @@ adb uninstall com.hbweb.deviceagent
 店员忘了平板锁屏密码时，总部下一条指令，管家在下一次同步时清空密码，不用恢复出厂。
 
 - **令牌**：管家解锁状态下同步时向系统登记一个随机的重置令牌（`LockScreenReset.ensureToken`）。令牌只存在本机、不上传。平板还没设密码时登记立即生效，所以**开通要排在设锁屏密码之前**；已有密码的平板要等有人用旧密码解锁一次才生效。
-- **未解锁也能跑**：`AdminReceiver`、`BootReceiver`、`PolicySyncJobService` 标了 `directBootAware`，本机状态放在开机即可读的存储里（0.1.x 的旧状态在解锁后的第一次读取时自动搬过去）。未解锁时一轮同步只做「取策略 → 执行指令 → 发心跳」，不装应用、不套基线。
+- **未解锁也能跑**：`AdminReceiver`、`BootReceiver`、`PolicySyncJobService`、`SyncWatchdogReceiver` 标了 `directBootAware`，本机状态放在开机即可读的存储里（0.1.x 的旧状态在解锁后的第一次读取时自动搬过去）。未解锁时一轮同步只做「取策略 → 执行指令 → 发心跳」，不装应用、不套基线。
 - **指令**：取策略接口的响应里可选带 `commands: [{ "id": 12, "type": "reset_lock_password" }]`。`id` 在同一台平板上必须只增不减：管家只执行比「已处理到的编号」大的，执行过（包括失败、不认识）的不再执行，要再试得下一条新编号的指令。主后台这边：指令存在 `DeviceAgentCommand` 表（迁移 `20261206.001-device-agent-command`，编号是自增列），管理端接口 `POST /api/device-agent/admin/devices/{deviceId}/reset-lock-password`，权限码 `DeviceRegistration.DeviceAgent.ResetLockPassword`（随迁移入库，不授予任何角色）。平板没有生效的令牌、已吊销、或已有一条在等执行时拒绝下达；下达后 24 小时没被平板取走就不再下发。
 - **回报**：心跳多三项——`lockReset: { tokenRegistered, tokenActive }`、`lastCommandId`、`commandResults: [{ id, type, outcome: DONE | FAILED | UNSUPPORTED, detail, finishedAtMs }]`（最近 5 条，每次都带，按 `id` 去重）。`tokenActive` 为 false 的平板下了指令也会失败（`detail` = `TOKEN_NOT_ACTIVE`）。
 
@@ -238,7 +238,7 @@ adb uninstall com.hbweb.deviceagent
 
 **管家本身还没上过真机**，下面几项要在试验平板上走一遍：未解锁时能否解开系统密钥库加密的凭据与令牌；从 0.1.x 覆盖升级后旧状态是否完整搬过来；未解锁那一轮同步的心跳；联想平板。
 
-## 锁机（第 3 期，全部未上真机）
+## 锁机（第 3 期，12-06 联想调试包实测，正式包未验）
 
 方案见 [`docs/plans/2026-12-05-android-device-agent-kiosk.md`](../../docs/plans/2026-12-05-android-device-agent-kiosk.md)。管家用安卓的锁定任务模式（lock task）把平板锁在「收银 App + 几个放行的入口」里，默认主屏换成管家自己的桌面页（`kiosk/KioskHomeActivity`）。
 
@@ -264,11 +264,13 @@ adb uninstall com.hbweb.deviceagent
 
 - 算法（`core/UnlockCode.kt`，主后台 `DeviceAgentSupport.cs` 的 `DeviceAgentKioskUnlock` 必须逐字一致）：key = SHA-256(本机 `deviceKey` 的 UTF-8)，消息 = `"hb-kiosk-unlock:v1:" + 口令 + ":" + 动作`，HMAC-SHA256 后按 RFC 4226 动态截取，对 10⁸ 取模补零到 8 位。动作的线上写法：`maintenance15`、`maintenance60`、`maintenance240`、`suspend`。两边的单元测试锁着同一组测试向量。
 - 总部这一侧：Web 设备详情里的「生成应答码」，接口 `POST /api/device-agent/admin/devices/{deviceId}/kiosk-unlock-code`（正文 `{ challenge, action }`，返回 `{ code }`，权限 `DeviceRegistration.Manage`，响应 `no-store`）。应答码不落库，主后台日志只记谁给哪台平板生成了什么动作。已吊销的平板也能生成（它可能正锁着又连不上总部）。
-- 维护模式到点由 `KioskTimerJobService` 收回，不要求联网。
+- 维护模式到点收回，不要求联网：排一个跨重启保留的任务（`KioskTimerJobService`）和一个闹钟（`KioskAlarmReceiver`，按 `core/ConvergingAlarm` 分几步逼近，不申请精确闹钟权限也不会晚于到点），谁先到谁收回；桌面页每次回到前台也结算一次。只靠任务不够：平板温控到 2 级时系统不让后台任务跑（联想实测）。
 
 **兜底**：
 
-- 桌面页 5 分钟内崩 3 次，下一次进程启动时在 `AgentApplication.onCreate` 里直接解除锁机（只认这一个策略版本）。调试包可以用 `adb shell am start -n com.hbweb.deviceagent/.StatusActivity --ez kioskCrashTest true` 打开「桌面页故意崩溃」来验这一条。
+- 桌面页 5 分钟内崩 3 次，下一次进程启动时在 `AgentApplication.onCreate` 里直接解除锁机（只认这一个策略版本）。
+- 锁机期间管家崩溃**不走系统的崩溃处理**：记日志（标签 `DeviceAgent`）、排一个 5 秒后重新锁上的闹钟，然后自己结束进程；同一窗口里超过 5 次才交还系统。系统的处理在联想上会弹「已停止运行」并挂住进程、结束被锁的任务，一分钟内连崩两次还会把管家标成「坏进程」，之后闹钟和任务都叫不起它。实测崩一次后系统 33 毫秒内重新拉起桌面页、仍锁着；连崩约 2 秒自动解除，都不弹框。
+- 调试包的两个崩溃开关：`adb shell am start -n com.hbweb.deviceagent/.StatusActivity --ez kioskCrashTest true`（桌面页一启动就崩，验连崩自救）；`--ez kioskCrashOnce true`（下次回到桌面页时崩一次，验崩一次后自动锁回）。`am crash` 对设备所有者的包无效。
 - 调试包不禁 USB 调试，`dpm remove-active-admin` 永远可用。
 
 **心跳**的 `kiosk` 一节见上文心跳正文：`state` 取 `OFF` / `LOCKED` / `GRACE` / `PENDING_HOME`（已设好、等桌面页进入锁定任务）/ `MAINTENANCE` / `SUSPENDED` / `SELF_RELEASED` / `BLOCKED` / `FAILED`；`lockTaskMode` 是系统实际状态 `NONE` / `LOCKED` / `PINNED`；`browser` 取 `OFF` / `READY` / `MISSING` / `BLOCKED`。旧版主后台不认识这一节，会直接忽略。
@@ -297,7 +299,7 @@ adb uninstall com.hbweb.deviceagent
 - 管家升级自己：12-05 已用正式包在联想上验过（adb 开通装版本 1 → 策略打开自升级 → 自己升到版本 2，设备所有者与登记身份都保留，没有弹 Play 保护机制的框）。调试包带 `testOnly`，设备所有者用安装会话装这类包会不会被系统拒绝没有试过，不能假定可以用调试包验。
 - 定时任务被系统叫停后的断点续传。
 - 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
-- **锁机整体**：判定、策略解析、应答码、崩溃自救只有单元测试；锁定任务、默认主屏、Chrome 受管配置、禁 USB 调试、维护到期定时任务、桌面页的返回键 / 返回手势都没有上过真机。真机验证按方案「分步上线」第 0 步在联想上做（需要先重新给这台平板开 adb）。
+- **锁机**：12-06 在联想上用调试包验过方案验证清单第 1、3、6、14、17、19 项（结果、发现的同任务口子和本轮修掉的问题见方案「12-06 联想实测」）。还没验的：禁 USB 调试（要正式包）、蓝牙 / USB / HDMI / Zeller 等外设、换 Wi-Fi、收银 App 里的跳转（收银要先注册）、长按电源与安全模式、管家与收银 App 在锁机下的升级、三星。
 
 ## 这一版没有做的
 

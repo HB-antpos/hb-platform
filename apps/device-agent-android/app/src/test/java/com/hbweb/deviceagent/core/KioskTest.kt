@@ -261,6 +261,21 @@ class KioskRuntimeTest {
   }
 
   @Test
+  fun `崩溃自救_安静退出有上限_解除也失败时交还系统`() {
+    var history = emptyList<Long>()
+    // 解除门槛 3 次之后再容 2 次（给解除留重试的余地），第 6 次交给系统的崩溃处理。
+    for (index in 1..5) {
+      history = CrashLoopGuard.record(history, index * 1_000L)
+      assertTrue("第 $index 次还能安静退出", CrashLoopGuard.allowQuietExit(history, index * 1_000L))
+    }
+    history = CrashLoopGuard.record(history, 6_000)
+    assertFalse(CrashLoopGuard.allowQuietExit(history, 6_000))
+    // 隔够 5 分钟，旧的不算，又能安静退出。
+    val later = 6_000 + CrashLoopGuard.WINDOW_MS + 1
+    assertTrue(CrashLoopGuard.allowQuietExit(CrashLoopGuard.record(history, later), later))
+  }
+
+  @Test
   fun `心跳里带上锁机一节`() {
     val status = KioskStatus(
       desired = true,
@@ -353,5 +368,50 @@ class UnlockCodeTest {
     assertNull(state.current(3_000) { next() }.challenge)
     assertTrue(state.current(2_000 + UnlockChallenge.COOLDOWN_MS) { next() }.challenge != null)
     assertEquals(state, UnlockChallenge.fromJson(state.toJson()))
+  }
+}
+
+class ConvergingAlarmTest {
+  /** 按「每一步都拖到系统允许的最晚时刻」走完，返回（实际到点时比目标晚多少，走了几步）。 */
+  private fun worstCase(totalMs: Long): Pair<Long, Int> {
+    var elapsed = 0L
+    var steps = 0
+    while (true) {
+      val delay = ConvergingAlarm.nextDelayMs(totalMs - elapsed)
+      if (delay == 0L) return (elapsed - totalMs) to steps
+      elapsed += ConvergingAlarm.latestFireMs(delay)
+      steps++
+      assertTrue("走了太多步：$steps", steps < 40)
+    }
+  }
+
+  @Test
+  fun `已经到点或过点时不再排闹钟`() {
+    assertEquals(0, ConvergingAlarm.nextDelayMs(0))
+    assertEquals(0, ConvergingAlarm.nextDelayMs(-5_000))
+  }
+
+  @Test
+  fun `剩余不到 10 秒时直接定在目标时刻`() {
+    assertEquals(9_999, ConvergingAlarm.nextDelayMs(9_999))
+    assertEquals(1, ConvergingAlarm.nextDelayMs(1))
+  }
+
+  @Test
+  fun `闹钟哪怕被系统拖到最晚也不会越过目标时刻`() {
+    for (remaining in listOf(10_000L, 17_499L, 17_500L, 60_000L, 15 * 60_000L, 60 * 60_000L, 240 * 60_000L)) {
+      val delay = ConvergingAlarm.nextDelayMs(remaining)
+      assertTrue("剩 $remaining 毫秒时排了 $delay", delay in 1..remaining)
+      assertTrue("剩 $remaining 毫秒时最晚 ${ConvergingAlarm.latestFireMs(delay)}", ConvergingAlarm.latestFireMs(delay) <= remaining)
+    }
+  }
+
+  @Test
+  fun `三档维护时长最坏情况下也准点收敛且步数很少`() {
+    for (minutes in listOf(15L, 60L, 240L)) {
+      val (lateMs, steps) = worstCase(minutes * 60_000)
+      assertEquals("$minutes 分钟：晚了 $lateMs 毫秒", 0L, lateMs)
+      assertTrue("$minutes 分钟走了 $steps 步", steps <= 12)
+    }
   }
 }

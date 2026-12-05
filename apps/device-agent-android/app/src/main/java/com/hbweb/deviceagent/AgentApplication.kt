@@ -1,15 +1,19 @@
 package com.hbweb.deviceagent
 
 import android.app.Application
+import android.os.Process
+import android.util.Log
 import com.hbweb.deviceagent.core.CrashLoopGuard
+import com.hbweb.deviceagent.kiosk.KioskAlarmReceiver
 import com.hbweb.deviceagent.kiosk.KioskController
+import kotlin.system.exitProcess
 
 /**
  * 管家进程的入口。只做一件事：锁机时的崩溃自救。
  *
  * 桌面页是默认主屏，它起不来系统会反复重启它，平板就废了。所以锁机期间管家进程每次崩溃都记一笔，
  * 进程再起来时（在显示任何界面之前）看最近 5 分钟崩了几次，到 3 次就本机解除锁机。
- * 不锁机时不记、不查，对一期二期的行为没有影响。
+ * 不锁机时不记、不查，崩溃照旧交给系统，对一期二期的行为没有影响。
  */
 class AgentApplication : Application() {
   override fun onCreate() {
@@ -19,21 +23,51 @@ class AgentApplication : Application() {
       val now = System.currentTimeMillis()
       if (CrashLoopGuard.shouldRelease(store.crashHistory, now)) {
         KioskController(this).selfRelease()
-        store.crashHistory = emptyList()
+        // 解除没成功（还算锁着）时留着记录：再崩几次就交还系统的崩溃处理，见 CrashLoopGuard.allowQuietExit。
+        if (!store.kioskRuntime.active) store.crashHistory = emptyList()
       }
     }
 
     val previous = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+      var quietExit = false
       try {
         val crashed = AgentStore(this)
         if (crashed.kioskRuntime.active) {
-          crashed.crashHistory = CrashLoopGuard.record(crashed.crashHistory, System.currentTimeMillis())
+          val now = System.currentTimeMillis()
+          val history = CrashLoopGuard.record(crashed.crashHistory, now)
+          crashed.crashHistory = history
+          quietExit = CrashLoopGuard.allowQuietExit(history, now)
         }
       } catch (ignored: Throwable) {
-        // 记不下来也要把崩溃交还给系统，不能在这里吞掉。
+        // 记不下来就交还给系统，不能在这里吞掉。
       }
+      if (quietExit) exitQuietly(thread, error)
       previous?.uncaughtException(thread, error)
     }
+  }
+
+  /**
+   * 锁机期间崩溃不走系统的崩溃处理，自己记日志后直接退出进程。联想实测系统的崩溃处理有两个问题：
+   * - 第一次崩溃就弹「已停止运行」（系统设置 show_first_crash_dialog=1），弹窗点掉之前崩溃的进程一直挂着，
+   *   管家什么都做不了；点掉之后系统结束被锁的任务，平板落在原来的桌面上，锁定退出。
+   * - 一分钟内连崩两次，系统把管家标成「坏进程」，之后闹钟、定时任务都叫不起它（只有人手点开才行），
+   *   崩溃自救数不到 3 次，锁机也重新锁不上。
+   * 安静退出时系统只当进程没了：桌面页还在前台的话系统马上重新拉起它（清单里 stateNotNeeded），
+   * 几秒后的闹钟再兜一次底（见 KioskAlarmReceiver）。代价是这次崩溃不进系统的崩溃记录，只在日志里。
+   */
+  private fun exitQuietly(thread: Thread, error: Throwable): Nothing {
+    try {
+      Log.e(TAG, "锁机期间管家崩溃（线程 ${thread.name}），安静退出，稍后自动重新锁上", error)
+      KioskAlarmReceiver.scheduleRelock(this)
+    } catch (ignored: Throwable) {
+      // 排不上闹钟也照样退出：桌面页在前台时系统会重新拉起它，下一轮同步也会补上。
+    }
+    Process.killProcess(Process.myPid())
+    exitProcess(10)
+  }
+
+  private companion object {
+    const val TAG = "DeviceAgent"
   }
 }

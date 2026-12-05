@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.text.format.DateFormat
 import android.view.Gravity
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -56,12 +57,16 @@ class KioskHomeActivity : Activity() {
     if (store.kioskCrashTest) throw IllegalStateException("调试开关：桌面页故意崩溃")
     controller = KioskController(this)
     buildUi()
+    darkStatusBarIcons()
     swallowBack()
   }
 
   override fun onResume() {
     super.onResume()
+    // 只有调试包认：验证崩溃一次之后自动锁回（真机验证清单第 3 项）。
+    if (store.takeKioskCrashOnce()) throw IllegalStateException("调试开关：桌面页故意崩一次")
     controller.onHomeResumed(this)
+    controller.refreshMaintenance()
     render()
     scheduleAutoLaunch(if (firstResume) FIRST_IDLE_MS else IDLE_MS)
     firstResume = false
@@ -84,6 +89,14 @@ class KioskHomeActivity : Activity() {
   @Deprecated("没走预测返回的系统用；走预测返回的由 swallowBack() 处理")
   override fun onBackPressed() {
     // 桌面页上返回键什么都不做。
+  }
+
+  /** 页面是浅色底：状态栏的时间、电量改用深色字（联想上默认白字，看不清）。 */
+  private fun darkStatusBarIcons() {
+    window.insetsController?.setSystemBarsAppearance(
+      WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+      WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+    )
   }
 
   private fun swallowBack() {
@@ -251,7 +264,11 @@ class KioskHomeActivity : Activity() {
       setPadding(0, padding / 4, 0, padding / 2)
     }
     root.addView(stateLine)
-    entries = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    entries = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      // 按钮定宽 480dp，整列要居中，否则在横屏大平板上全挤在左边（联想实测）。
+      gravity = Gravity.CENTER_HORIZONTAL
+    }
     root.addView(entries)
     setContentView(ScrollView(this).apply { addView(root) })
   }

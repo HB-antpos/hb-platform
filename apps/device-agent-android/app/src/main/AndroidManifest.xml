@@ -108,7 +108,9 @@
         android:exported="true" />
 
     <!-- 锁机时的桌面页（第 3 期）。默认停用：锁机打开时管家才启用它并设为默认主屏，
-         否则没锁机的平板按主屏键会弹「选择主屏幕应用」。包在锁定任务名单里时一启动就自动锁。 -->
+         否则没锁机的平板按主屏键会弹「选择主屏幕应用」。包在锁定任务名单里时一启动就自动锁。
+         taskAffinity 单独一个：不然管家自己拉起桌面页时它会叠进状态页的任务里（联想实测）。
+         stateNotNeeded：管家进程没了，系统直接重新拉起它（锁机期间崩溃时进程是安静退出的，见 AgentApplication）。 -->
     <activity
         android:name=".kiosk.KioskHomeActivity"
         android:enabled="false"
@@ -116,7 +118,8 @@
         android:excludeFromRecents="true"
         android:launchMode="singleTask"
         android:lockTaskMode="if_whitelisted"
-        android:stateNotNeeded="true">
+        android:stateNotNeeded="true"
+        android:taskAffinity="com.hbweb.deviceagent.kiosk">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.HOME" />
@@ -124,11 +127,21 @@
       </intent-filter>
     </activity>
 
-    <!-- 维护模式到点收回临时放行的包；不要求联网。 -->
+    <!-- 维护模式到点收回临时放行的包；不要求联网。任务跨重启保留，闹钟不受温控限制，两个都排，谁先到谁收回。 -->
     <service
         android:name=".kiosk.KioskTimerJobService"
         android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
+    <!-- 维护到点、以及锁机期间崩溃后重新锁上的闹钟。只收本应用自己排的闹钟。 -->
+    <receiver
+        android:name=".kiosk.KioskAlarmReceiver"
+        android:exported="false" />
+
+    <!-- 同步看门狗：温控把定时同步压住时补一次加急同步。开机还没解锁时也要能跑（状态存在开机即可读的位置）。 -->
+    <receiver
+        android:name=".sync.SyncWatchdogReceiver"
+        android:directBootAware="true"
+        android:exported="false" />
 
     <service
         android:name=".sync.PolicySyncJobService"

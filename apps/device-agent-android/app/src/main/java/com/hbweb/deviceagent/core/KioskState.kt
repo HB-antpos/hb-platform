@@ -194,10 +194,19 @@ object CrashLoopGuard {
   const val WINDOW_MS = 5 * 60 * 1000L
   const val THRESHOLD = 3
   private const val KEEP = 10
+  /** 到了解除门槛之后再容几次安静退出（给解除留重试的余地）。 */
+  private const val QUIET_EXIT_EXTRA = 2
 
   fun record(history: List<Long>, nowMs: Long): List<Long> = (recent(history, nowMs) + nowMs).takeLast(KEEP)
 
   fun shouldRelease(history: List<Long>, nowMs: Long): Boolean = recent(history, nowMs).size >= THRESHOLD
+
+  /**
+   * 这一次崩溃（已经记进 [history]）还能不能安静退出。
+   * 正常情况下第 3 次之后进程再起来就解除锁机了，安静退出不会超过 3 次；
+   * 解除本身也失败、一直在崩时，超过上限就交还系统的崩溃处理——系统发现进程连着崩会停止拉起它，不会无限循环。
+   */
+  fun allowQuietExit(history: List<Long>, nowMs: Long): Boolean = recent(history, nowMs).size <= THRESHOLD + QUIET_EXIT_EXTRA
 
   private fun recent(history: List<Long>, nowMs: Long): List<Long> = history.filter { it in (nowMs - WINDOW_MS)..nowMs }
 
