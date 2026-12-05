@@ -84,6 +84,13 @@
       </intent-filter>
     </receiver>
 
+    <!-- 收银 App 报门店号与设备号的本机接口。导出但不设权限：调用方身份在代码里核对
+         （包名必须是收银 App，且签名证书在管家内置名单里）。authorities 写进了收银 App 的原生层，不能改。 -->
+    <provider
+        android:name=".link.CashierLinkProvider"
+        android:authorities="com.hbweb.deviceagent.cashierlink"
+        android:exported="true" />
+
     <service
         android:name=".sync.PolicySyncJobService"
         android:exported="false"

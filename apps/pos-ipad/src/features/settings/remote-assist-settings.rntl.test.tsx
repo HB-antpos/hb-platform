@@ -483,3 +483,49 @@ test("restricted settings: on Android 13-15 an old native build is assumed restr
   expect(fresh.getByTestId("settings-remote-assist-restricted-hint").props.children).toMatch(/^If RustDesk Input is greyed out/u);
   expect(within(fresh.getByTestId("settings-remote-assist-check-input")).getByText("Needs action")).toBeTruthy();
 });
+
+test("managed tablet: no install or update here; the card says the device agent handles it", async () => {
+  // 没装：没有「下载并安装」，也没有一键设置，只说明在等设备管家。
+  const missing = await render(
+    <RemoteAssistCard
+      locale="zh"
+      service={fakeService({
+        kind: "loaded",
+        installed: { ...NOT_INSTALLED, managedByDeviceAgent: true },
+        server: { status: "not-ready" },
+        action: "none",
+      })}
+    />,
+  );
+  expect(await missing.findByText("这台平板由设备管家管理，远程协助由它自动安装和更新。")).toBeTruthy();
+  expect(missing.getByText(/设备管家还没装好远程协助/u)).toBeTruthy();
+  // 「总部尚未发布安装包」说的是收银 App 自己下载那条路，受管平板上不该出现。
+  expect(missing.queryByText("总部尚未发布平板远程协助安装包。")).toBeNull();
+  expect(missing.queryByTestId("settings-remote-assist-install")).toBeNull();
+  expect(missing.queryByTestId("settings-remote-assist-wizard")).toBeNull();
+  await missing.unmount();
+
+  // 设备管家装好的：向导照常走要人点的步骤，但不再显示「受限制的设置」放行引导（安卓 16 也不显示）。
+  const installedView = INSTALLED_VIEW as Extract<RemoteAssistView, { kind: "loaded" }>;
+  const ready = await render(
+    <RemoteAssistCard
+      androidApiLevel={36}
+      locale="zh"
+      service={fakeService(
+        {
+          ...installedView,
+          installed: { ...installedView.installed, managedByDeviceAgent: true, installedByDeviceAgent: true },
+        },
+        {
+          sync: jest.fn(async () => readyState({ canStartOnBoot: true })),
+          canOpenClientAppDetails: true,
+        } as unknown as Partial<RemoteAssistService>,
+      )}
+    />,
+  );
+  expect(await ready.findByText("下一步：开启远程控制（无障碍）")).toBeTruthy();
+  expect(ready.getByText("这台平板由设备管家管理，远程协助由它自动安装和更新。")).toBeTruthy();
+  expect(ready.queryByTestId("settings-remote-assist-restricted")).toBeNull();
+  expect(within(ready.getByTestId("settings-remote-assist-check-input")).queryByText("被系统限制，需先放行")).toBeNull();
+  expect(ready.queryByTestId("settings-remote-assist-install")).toBeNull();
+});

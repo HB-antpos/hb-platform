@@ -1635,6 +1635,13 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
               randomBytes: (length) => Crypto.getRandomBytesAsync(length),
               now: () => Date.now(),
             }),
+            // 受管平板上把门店号与设备号报给设备管家；每次现读，注册 / 换店后不用重启也能报对。
+            cashierIdentity: async () => {
+              const credentials = await deviceCredentials.load();
+              return credentials
+                ? { storeCode: credentials.storeCode, deviceCode: credentials.deviceCode }
+                : null;
+            },
           })
         : null;
 

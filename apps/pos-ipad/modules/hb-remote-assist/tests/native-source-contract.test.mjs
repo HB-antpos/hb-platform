@@ -133,3 +133,39 @@ test("restricted-settings support only reads RustDesk's install source and opens
   // 只引导店员放行，不尝试改 app-op 自己放行。
   assert.doesNotMatch(nativeModule, /ACCESS_RESTRICTED_SETTINGS|setMode\(/u);
 });
+
+test("device agent support asks the system who owns the device and only talks to that owner's provider", async () => {
+  const kotlin = (name) => new RegExp(`const val ${name} = "([^"]+)"`, "u").exec(policy)?.[1];
+  const agentRoot = new URL("../../../../device-agent-android/app/src/main/", import.meta.url);
+  const [agentManifest, agentGradle] = await Promise.all([
+    read(agentRoot, "AndroidManifest.xml"),
+    read(agentRoot, "../../build.gradle"),
+  ]);
+  // 包名、接口名与设备管家工程里的声明一致：任何一边改了另一边没跟，这里先红。
+  assert.equal(kotlin("DEVICE_AGENT_PACKAGE"), "com.hbweb.deviceagent");
+  assert.match(agentGradle, /applicationId\s+['"]com\.hbweb\.deviceagent['"]/u);
+  assert.equal(kotlin("DEVICE_AGENT_LINK_AUTHORITY"), "com.hbweb.deviceagent.cashierlink");
+  assert.match(agentManifest, /android:authorities="com\.hbweb\.deviceagent\.cashierlink"/u);
+  assert.equal(kotlin("DEVICE_AGENT_LINK_METHOD"), "linkCashier");
+  // 看得见设备管家这个包，才能读出安装者、才能找到它的接口。
+  assert.match(manifest.replace(/<!--[\s\S]*?-->/gu, ""), /<package android:name="com\.hbweb\.deviceagent" \/>/u);
+
+  // 受管与否只问系统，不靠「装没装这个包」来猜。
+  assert.match(nativeModule, /isDeviceOwnerApp\(DEVICE_AGENT_PACKAGE\)/u);
+  assert.match(nativeModule, /"managedByDeviceAgent" to isManagedByDeviceAgent\(context\)/u);
+  assert.match(nativeModule, /getInstallSourceInfo\(MANAGED_CLIENT_PACKAGE\)\.installingPackageName/u);
+
+  // 报门店号与设备号：先校验形状，再确认本机受管，再确认接口确实属于设备管家，最后才调用。
+  const report = nativeModule.slice(nativeModule.indexOf("private fun reportCashierToDeviceAgent"));
+  const order = [
+    "HBRemoteAssistPolicy.cashierLink(",
+    "isManagedByDeviceAgent(context)",
+    "resolveContentProvider(DEVICE_AGENT_LINK_AUTHORITY, 0)",
+    "provider?.packageName != DEVICE_AGENT_PACKAGE",
+    ".call(Uri.parse(",
+  ].map((needle) => report.indexOf(needle));
+  assert.ok(order.every((index) => index >= 0), `missing step: ${order}`);
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  // 收银 App 不拿设备管理权限，也不替管家做任何管理动作。
+  assert.doesNotMatch(nativeModule, /setDeviceOwner|clearDeviceOwnerApp|BIND_DEVICE_ADMIN/u);
+});

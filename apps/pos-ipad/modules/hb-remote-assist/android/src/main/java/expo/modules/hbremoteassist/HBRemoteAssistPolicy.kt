@@ -34,9 +34,22 @@ internal const val PROVISIONING_TIMEOUT_MS = 10_000L
  */
 internal const val SETUP_ACTIVITY_CLASS = "com.carriez.flutter_hbb.HbSetupActivity"
 
+/**
+ * 设备管家（apps/device-agent-android）：门店平板的设备所有者 App。
+ * 本机是否受管只问系统（DevicePolicyManager.isDeviceOwnerApp），不看这个包自己怎么说。
+ */
+internal const val DEVICE_AGENT_PACKAGE = "com.hbweb.deviceagent"
+
+/** 设备管家的本机接口（ContentProvider.call）：收银 App 用它报门店号与设备号。与管家清单里的 authorities 一致。 */
+internal const val DEVICE_AGENT_LINK_AUTHORITY = "com.hbweb.deviceagent.cashierlink"
+internal const val DEVICE_AGENT_LINK_METHOD = "linkCashier"
+
 private const val MAX_SAFE_JAVASCRIPT_INTEGER = 9_007_199_254_740_991.0
 private val SHA256_HEX = Regex("^[A-Fa-f0-9]{64}$")
 private val COLON_SHA256 = Regex("^(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$")
+
+/** 门店号（如 1042）与设备号（如 POS_1042_0047）：只放行字母、数字、下划线与连字符，最长 64。 */
+private val CASHIER_LINK_CODE = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 internal class RemoteAssistException(
   code: String,
@@ -71,7 +84,18 @@ internal data class InstalledClientFacts(
   val signer: ClientSignerEvidence,
 )
 
+/** 报给设备管家的收银机身份；只用于总部列表显示与选择放量范围，不是任何授权依据。 */
+internal data class CashierLink(val storeCode: String, val deviceCode: String)
+
 internal object HBRemoteAssistPolicy {
+  /** 桥上传来的门店号与设备号再校验一遍：形状不对直接拒绝，不把任意字符串交给别的应用。 */
+  fun cashierLink(storeCode: String, deviceCode: String): CashierLink {
+    if (!CASHIER_LINK_CODE.matches(storeCode) || !CASHIER_LINK_CODE.matches(deviceCode)) {
+      throw RemoteAssistException("REMOTE_ASSIST_LINK_INVALID", "门店号或设备号格式不对。")
+    }
+    return CashierLink(storeCode, deviceCode)
+  }
+
   fun metadata(
     expectedSha256Hex: String,
     expectedVersionCode: Double,

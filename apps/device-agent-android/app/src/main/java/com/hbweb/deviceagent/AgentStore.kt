@@ -5,6 +5,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.hbweb.deviceagent.core.CashierLink
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
@@ -134,6 +135,26 @@ internal class AgentStore(context: Context) {
       prefs.edit().putStringSet(KEY_RESTRICTIONS, value).commit()
     }
 
+  /** 本机收银 App 报上来的门店号与设备号；没报过为 null。三项一次写入，不会读到半截。 */
+  var cashierLink: CashierLink?
+    get() {
+      val store = prefs.getString(KEY_CASHIER_STORE, null) ?: return null
+      val device = prefs.getString(KEY_CASHIER_DEVICE, null) ?: return null
+      return CashierLink(store, device, prefs.getLong(KEY_CASHIER_REPORTED_AT, 0))
+    }
+    set(value) {
+      val editor = prefs.edit()
+      if (value == null) {
+        editor.remove(KEY_CASHIER_STORE).remove(KEY_CASHIER_DEVICE).remove(KEY_CASHIER_REPORTED_AT)
+      } else {
+        editor
+          .putString(KEY_CASHIER_STORE, value.storeCode)
+          .putString(KEY_CASHIER_DEVICE, value.deviceCode)
+          .putLong(KEY_CASHIER_REPORTED_AT, value.reportedAtMs)
+      }
+      editor.commit()
+    }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -152,6 +173,9 @@ internal class AgentStore(context: Context) {
     const val KEY_APPLIED_VERSION = "appliedPolicyVersion"
     const val KEY_LEDGER = "ledger"
     const val KEY_RESTRICTIONS = "restrictions"
+    const val KEY_CASHIER_STORE = "cashierStoreCode"
+    const val KEY_CASHIER_DEVICE = "cashierDeviceCode"
+    const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"
     const val KEY_LAST_SYNC_AT = "lastSyncAt"
     const val KEY_LAST_SYNC_SUMMARY = "lastSyncSummary"
   }

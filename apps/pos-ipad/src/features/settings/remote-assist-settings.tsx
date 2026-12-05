@@ -14,6 +14,7 @@ import {
   isClientInputLikelyRestricted,
   planRemoteAssistSetup,
   RemoteAssistSetupWizard,
+  type RemoteAssistSetupPlan,
   type RemoteAssistSetupSnapshot,
   type RemoteAssistWizardOutcome,
 } from "@/features/remote-assist/remote-assist-setup";
@@ -248,10 +249,16 @@ export function RemoteAssistCard({
 
   const plan = useMemo(() => planRemoteAssistSetup({ view, readiness }), [view, readiness]);
   // 无障碍多半被「受限制的设置」拦着（判定见 isClientInputLikelyRestricted）：引导写得更明确、清单写明被系统限制。
+  // 设备管家装的 RustDesk 不受限（见 isClientInputLikelyRestricted），放行引导整段不显示。
+  const installedByDeviceAgent = view?.kind === "loaded" && view.installed.installedByDeviceAgent === true;
   const restrictedLikely =
     view?.kind === "loaded" &&
     view.installed.installed &&
-    isClientInputLikelyRestricted(view.installed.installedFromUntrustedSource, androidApiLevel);
+    isClientInputLikelyRestricted(
+      view.installed.installedFromUntrustedSource,
+      androidApiLevel,
+      view.installed.installedByDeviceAgent,
+    );
   const status = describeStatus(view, t);
   const server = view?.kind === "loaded" && view.server.status === "ready"
     ? displayServerHost(view.server.config.idServer)
@@ -274,7 +281,7 @@ export function RemoteAssistCard({
           ) : null}
         </View>
       </View>
-      {renderNotice(view, t)}
+      {renderNotice(view, plan, t)}
       {readiness ? renderChecklist(readiness, t, restrictedLikely) : null}
       {plan.kind === "step" ? (
         <View style={styles.wizard} testID="settings-remote-assist-wizard">
@@ -291,7 +298,7 @@ export function RemoteAssistCard({
             testID="settings-remote-assist-wizard-start"
             tone="primary"
           />
-          {plan.step === "accessibility" ? (
+          {plan.step === "accessibility" && !installedByDeviceAgent ? (
             <View style={styles.restricted} testID="settings-remote-assist-restricted">
               <Text
                 style={restrictedLikely ? styles.feedbackDanger : styles.cardHint}
@@ -362,15 +369,22 @@ function describeStatus(view: RemoteAssistView | null, t: Translate): Readonly<{
   }
 }
 
-function renderNotice(view: RemoteAssistView | null, t: Translate) {
+function renderNotice(view: RemoteAssistView | null, plan: RemoteAssistSetupPlan, t: Translate) {
   if (view === null) return null;
   const notices: SettingsCopyKey[] = [];
   if (view.kind === "native-missing") {
     notices.push("remoteAssist.nativeMissing");
   } else {
+    // 受管平板：安装 / 更新归设备管家，这里没有按钮可点，所以要写明「谁在管、现在等什么」，
+    // 不再提示「总部没发布安装包 / 连不上服务器」那两句——它们说的是收银 App 自己下载的那条路。
+    const managed = view.installed.managedByDeviceAgent === true;
+    if (managed) notices.push("remoteAssist.managed.hint");
+    if (plan.kind === "blocked" && plan.reason === "managed-pending") {
+      notices.push(view.installed.installed ? "remoteAssist.managed.updatePending" : "remoteAssist.managed.installPending");
+    }
     if (view.action === "conflict") notices.push("remoteAssist.conflictHint");
-    if (view.server.status === "not-ready" && !view.installed.installed) notices.push("remoteAssist.notReady");
-    if (view.server.status === "unreachable" && !view.installed.installed) notices.push("remoteAssist.unreachable");
+    if (!managed && view.server.status === "not-ready" && !view.installed.installed) notices.push("remoteAssist.notReady");
+    if (!managed && view.server.status === "unreachable" && !view.installed.installed) notices.push("remoteAssist.unreachable");
     if (view.installed.officialClientInstalled) notices.push("remoteAssist.officialHint");
   }
   if (notices.length === 0) return null;

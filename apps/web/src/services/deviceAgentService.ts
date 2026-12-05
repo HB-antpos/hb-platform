@@ -5,6 +5,7 @@ import type {
   DeviceAgentEnrollmentTokenCreated,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatCashier,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
@@ -68,6 +69,17 @@ function normalizeHeartbeatApp(value: unknown): DeviceAgentHeartbeatApp | null {
   }
 }
 
+function normalizeHeartbeatCashier(value: unknown): DeviceAgentHeartbeatCashier | null {
+  const raw = asRecord(value)
+  const storeCode = clip(asNullableString(raw.storeCode))
+  const deviceCode = clip(asNullableString(raw.deviceCode))
+  // 两项缺一就当没报过：只有门店号或只有设备号对不上任何一台收银机。
+  if (!storeCode || !deviceCode) {
+    return null
+  }
+  return { storeCode, deviceCode, reportedAtMs: asNullableNumber(raw.reportedAtMs) }
+}
+
 function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null
@@ -85,6 +97,7 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
       .slice(0, MAX_HEARTBEAT_PROBLEMS)
       .map((item) => clip(item) ?? ''),
     sentAtMs: asNullableNumber(raw.sentAtMs),
+    cashier: normalizeHeartbeatCashier(raw.cashier),
   }
 }
 

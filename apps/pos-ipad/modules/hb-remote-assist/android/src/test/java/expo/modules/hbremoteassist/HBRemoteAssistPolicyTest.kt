@@ -114,4 +114,24 @@ class HBRemoteAssistPolicyTest {
       codeOf { HBRemoteAssistPolicy.metadata("c".repeat(64), 20.0, " 1.4.9", certA) },
     )
   }
+
+  @Test
+  fun `cashier link only passes plain store and device codes to the device agent`() {
+    assertEquals(
+      CashierLink("1042", "POS_1042_0047"),
+      HBRemoteAssistPolicy.cashierLink("1042", "POS_1042_0047"),
+    )
+    // 空值、空白、路径或控制字符、超长：一律拒绝，不把任意字符串交给别的应用。
+    for ((store, device) in listOf(
+      "" to "POS_1042_0047",
+      "1042" to "",
+      " 1042" to "POS_1042_0047",
+      "1042" to "POS 1042",
+      "1042" to "../POS",
+      "1042" to "POS\n1042",
+      "1042" to "P".repeat(65),
+    )) {
+      assertEquals("REMOTE_ASSIST_LINK_INVALID", codeOf { HBRemoteAssistPolicy.cashierLink(store, device) })
+    }
+  }
 }

@@ -66,7 +66,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     appliedPolicyVersion: 3,
     enrolledAtUtc: '2026-12-01T00:00:00Z',
     lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
-    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000 },
+    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null },
     revokedAtUtc: null,
     revokedBy: null,
     ...overrides,
@@ -161,14 +161,14 @@ assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: false }), NOW), '
 assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: null }), NOW), 'healthy', '没上报设备所有者状态不算丢失')
 assertEqual(
   getDeviceAgentDeviceStatus(
-    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null } }),
+    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null } }),
     NOW,
   ),
   'attention',
   '有应用装不上算需处理',
 )
 assertEqual(
-  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null } }), NOW),
+  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null } }), NOW),
   'attention',
   '平板上报策略问题算需处理',
 )

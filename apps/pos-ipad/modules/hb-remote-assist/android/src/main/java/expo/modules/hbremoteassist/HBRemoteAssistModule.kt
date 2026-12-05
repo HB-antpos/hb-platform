@@ -2,6 +2,7 @@ package expo.modules.hbremoteassist
 
 import android.app.KeyguardManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -39,6 +40,11 @@ internal class ProvisionClientRequestRecord : Record {
   @Field var password: String = ""
 }
 
+internal class CashierLinkRequestRecord : Record {
+  @Field var storeCode: String = ""
+  @Field var deviceCode: String = ""
+}
+
 /**
  * 安卓平板「远程协助」：检测 / 安装 / 打开公司定制版 RustDesk（默认连自建服务器），
  * 以及通过它的登记服务设固定密码、读取 ID 与就绪状态。
@@ -54,7 +60,8 @@ class HBRemoteAssistModule : Module() {
     Name("HBRemoteAssist")
 
     AsyncFunction("getClientStatus") {
-      val packageManager = requireContext().packageManager
+      val context = requireContext()
+      val packageManager = context.packageManager
       val managed = readInstalledPackage(packageManager, MANAGED_CLIENT_PACKAGE)
       val official = readInstalledPackage(packageManager, OFFICIAL_CLIENT_PACKAGE)
       val managedSigner = managed?.let { info ->
@@ -73,7 +80,18 @@ class HBRemoteAssistModule : Module() {
         // 安装来源被系统记为「本地文件 / 下载文件」：多半被「受限制的设置」拦着，JS 据此提示店员先放行。
         // 店员放行后来源不会变，所以只作提示，是否真开了以登记服务回报的 inputEnabled 为准。
         "installedFromUntrustedSource" to (managed != null && installedFromUntrustedSource(packageManager)),
+        // 本机由设备管家管理（系统认定它是设备所有者）：RustDesk 改由管家静默安装和更新，JS 据此收起「下载并安装」。
+        "managedByDeviceAgent" to isManagedByDeviceAgent(context),
+        // 这份 RustDesk 是设备管家装的。12-05 两台真机实测：只有设备所有者全新安装的应用不受「受限制的设置」限制，
+        // JS 据此不再显示放行引导；别的安装者装的（含收银 App 自己）照旧按受限提示。
+        "installedByDeviceAgent" to (managed != null && installedByDeviceAgent(packageManager)),
       )
+    }
+
+    // 把本机收银机的门店号与设备号告诉设备管家，管家随心跳上报，总部据此把「受管平板」和收银机对上号。
+    // 走一次跨进程调用（管家进程没起来时系统要先拉起它），所以移出 Expo 共享异步队列。
+    AsyncFunction("reportCashierToDeviceAgent") Coroutine { request: CashierLinkRequestRecord ->
+      runInterruptible(Dispatchers.IO) { reportCashierToDeviceAgent(request) }
     }
 
     AsyncFunction("getInstallPermissionStatus") {
@@ -200,6 +218,51 @@ class HBRemoteAssistModule : Module() {
     )
   }
 
+  /**
+   * 本机是否由设备管家管理。只问系统：isDeviceOwnerApp 不需要权限，也不受包可见性影响
+   * （安卓 16 源码核对过：只要求调用方与设备所有者在同一个系统用户，门店平板只有一个用户）。
+   * 同名的假包不可能被系统认作设备所有者，所以这个结果可以当信任根。
+   */
+  private fun isManagedByDeviceAgent(context: Context): Boolean {
+    val manager = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+    return runCatching { manager.isDeviceOwnerApp(DEVICE_AGENT_PACKAGE) }.getOrDefault(false)
+  }
+
+  /** 系统记录的安装者是不是设备管家；安卓 11 起才有这项记录，读不出一律按「不是」。 */
+  private fun installedByDeviceAgent(packageManager: PackageManager): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    return runCatching {
+      packageManager.getInstallSourceInfo(MANAGED_CLIENT_PACKAGE).installingPackageName
+    }.getOrNull() == DEVICE_AGENT_PACKAGE
+  }
+
+  /**
+   * 向设备管家的本机接口报门店号与设备号。
+   *
+   * 中文注释：三道闸，任何一道不过都不发、只回「没送达」，由 JS 稍后再试——
+   * 1. 形状校验（HBRemoteAssistPolicy.cashierLink）；
+   * 2. 本机确实受管（系统认定的设备所有者就是设备管家）；
+   * 3. 这个接口确实是设备管家那个包提供的——旧版管家没有这个接口时，别的应用可以抢注同名 authority。
+   * 报的内容不涉密（门店号与设备号），管家那边还会反过来核对调用方是不是公司签名的收银 App。
+   */
+  private fun reportCashierToDeviceAgent(request: CashierLinkRequestRecord): Map<String, Any> {
+    val context = requireContext()
+    val link = HBRemoteAssistPolicy.cashierLink(request.storeCode, request.deviceCode)
+    if (!isManagedByDeviceAgent(context)) return mapOf("managed" to false, "delivered" to false)
+    val delivered = runCatching {
+      val provider = context.packageManager.resolveContentProvider(DEVICE_AGENT_LINK_AUTHORITY, 0)
+      if (provider?.packageName != DEVICE_AGENT_PACKAGE) return@runCatching false
+      val extras = Bundle().apply {
+        putString("storeCode", link.storeCode)
+        putString("deviceCode", link.deviceCode)
+      }
+      context.contentResolver
+        .call(Uri.parse("content://$DEVICE_AGENT_LINK_AUTHORITY"), DEVICE_AGENT_LINK_METHOD, null, extras)
+        ?.getBoolean("ok", false) == true
+    }.getOrDefault(false)
+    return mapOf("managed" to true, "delivered" to delivered)
+  }
+
   /** 把登记服务的回复转成 JS 值；服务端报错（调用方被拒、参数无效等）抛成带原错误码的异常。 */
   private fun provisioningReply(reply: Bundle): Map<String, Any?> {
     if (!reply.getBoolean("ok", false)) {
@@ -263,9 +326,10 @@ class HBRemoteAssistModule : Module() {
    * 用 PackageInstaller 会话安装：写入 APK → 提交 → 系统把确认框经 HBRemoteAssistInstallReceiver 交回来弹出。
    *
    * 中文注释：关键是**不设置 packageSource**（保持 UNSPECIFIED）。安卓 13/14 只对来源为
-   * LOCAL_FILE / DOWNLOADED_FILE 的安装打上「受限制的设置」；安卓 15 起的增强确认模式（ECM）
-   * 在系统未配置可信安装器名单（AOSP 默认为空）时同样放行。厂商若配了名单，仍可能被拦，界面另有放行引导。
-   * 已经被标记过的旧安装，覆盖更新不会解除标记，仍要店员放行一次。
+   * LOCAL_FILE / DOWNLOADED_FILE 的安装打上「受限制的设置」。安卓 15 起的增强确认模式（ECM）改看安装者：
+   * 只有纯 AOSP（没配可信安装器名单）才放行；12-04 / 12-05 在三星 Tab S10+ 与联想 Idea Tab Pro（均安卓 16）
+   * 实测，收银 App 这样装出来的 RustDesk 照样受限，要店员放行一次，界面有放行引导。
+   * 只有设备所有者（设备管家）全新安装的才不受限；已经被标记过的旧安装，覆盖更新也不会解除标记。
    */
   private fun commitInstallSession(context: Context, apk: File, expectedSha256Hex: String) {
     val installer = context.packageManager.packageInstaller
