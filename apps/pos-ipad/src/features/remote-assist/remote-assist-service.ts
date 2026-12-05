@@ -43,7 +43,15 @@ export type RemoteAssistNativePort = Readonly<{
    * 只在改用会话安装之后的原生包里有；更早的安卓包上为 undefined。
    */
   openClientAppDetailsSettings?(): Promise<void>;
+  /**
+   * 把本机收银机的门店号与设备号告诉设备管家（受管平板才会真的发出去）。
+   * 只在带设备管家支持的原生包里有；更早的安卓包上为 undefined。回报 { managed, delivered }。
+   */
+  reportCashierToDeviceAgent?(request: RemoteAssistCashierIdentity): Promise<unknown>;
 }>;
+
+/** 报给设备管家的收银机身份；只用于总部把受管平板和收银机对上号。 */
+export type RemoteAssistCashierIdentity = Readonly<{ storeCode: string; deviceCode: string }>;
 
 export type RemoteAssistInstalledStatus = Readonly<{
   installed: boolean;
@@ -58,6 +66,16 @@ export type RemoteAssistInstalledStatus = Readonly<{
    * 店员放行后这个值也不会变，只作提示；旧原生包不回这个字段（undefined）。
    */
   installedFromUntrustedSource?: boolean;
+  /**
+   * 本机由设备管家管理（系统认定它是设备所有者）：RustDesk 由管家静默安装和更新，
+   * 这里不再提供「下载并安装 / 更新」。旧原生包不回这个字段（undefined），按不受管处理，一切照旧。
+   */
+  managedByDeviceAgent?: boolean;
+  /**
+   * 这份 RustDesk 是设备管家装的：实测不受「受限制的设置」限制，界面不再显示放行引导。
+   * 受管但这份是早先收银 App 自己装的（还没被管家重装）时为 false，照旧按受限提示。
+   */
+  installedByDeviceAgent?: boolean;
 }>;
 
 /** 只用到目录缓存存储的这几个方法（ExpoCatalogFileStore 已实现）。 */
@@ -100,8 +118,15 @@ const SEGMENT_BYTES = 4 * 1024 * 1024;
 /** 登记与心跳复用同一份服务器配置，十分钟内不重复拉取（该接口会校验整包哈希）。 */
 const CONFIG_CACHE_MS = 10 * 60 * 1000;
 
+/** 收银机身份送达设备管家后多久重报一次：管家重新登记或数据被清后能自己补上。 */
+const AGENT_LINK_REFRESH_MS = 6 * 60 * 60 * 1000;
+/** 没送达（不受管、管家太旧、还没注册收银机）多久再试，免得每个心跳周期都跨进程调一次。 */
+const AGENT_LINK_RETRY_MS = 10 * 60 * 1000;
+
 export class RemoteAssistService {
   private cachedConfig: Readonly<{ config: RemoteAssistClientConfig; loadedAt: number }> | null = null;
+  private nextAgentLinkAt = 0;
+  private agentLinkInFlight = false;
 
   public constructor(
     private readonly options: Readonly<{
@@ -110,6 +135,8 @@ export class RemoteAssistService {
       files: RemoteAssistFileStorePort;
       /** 自动登记进公司地址簿并发心跳；不提供时 sync 报「原生包不支持」。 */
       registrar?: RemoteAssistRegistrar;
+      /** 本机收银机的门店号与设备号；还没注册时返回 null。不提供就不向设备管家报身份。 */
+      cashierIdentity?: () => Promise<RemoteAssistCashierIdentity | null>;
       now?: () => number;
     }>,
   ) {}
@@ -122,8 +149,41 @@ export class RemoteAssistService {
   public async sync(): Promise<RemoteAssistReadiness> {
     const native = this.options.native;
     const registrar = this.options.registrar;
+    // 顺路把收银机身份报给设备管家：与 RustDesk 装没装无关，尽力而为、不等结果。
+    void this.reportCashierToDeviceAgent();
     if (!native || !registrar) return readiness("unsupported");
     return registrar.sync(native, () => this.registrationConfig());
+  }
+
+  /**
+   * 把本机收银机的门店号与设备号报给设备管家，管家随心跳带给总部。
+   *
+   * 中文注释：受不受管由原生层问系统决定，这里不判断；没送达隔十分钟再试，送达后六小时重报一次。
+   * 任何失败都只影响总部列表里的「对上号」，绝不影响收银与远程协助，所以全部吞掉。
+   */
+  public async reportCashierToDeviceAgent(): Promise<void> {
+    const native = this.options.native;
+    const loadIdentity = this.options.cashierIdentity;
+    if (!native?.reportCashierToDeviceAgent || !loadIdentity) return;
+    const now = (this.options.now ?? Date.now)();
+    if (this.agentLinkInFlight || now < this.nextAgentLinkAt) return;
+    this.agentLinkInFlight = true;
+    let delivered = false;
+    try {
+      const identity = await loadIdentity();
+      if (identity) {
+        const reply = await native.reportCashierToDeviceAgent({
+          storeCode: identity.storeCode,
+          deviceCode: identity.deviceCode,
+        });
+        delivered = typeof reply === "object" && reply !== null && "delivered" in reply && reply.delivered === true;
+      }
+    } catch {
+      // 原生层拒绝（形状不对等）或读身份失败：按没送达处理。
+    } finally {
+      this.nextAgentLinkAt = now + (delivered ? AGENT_LINK_REFRESH_MS : AGENT_LINK_RETRY_MS);
+      this.agentLinkInFlight = false;
+    }
   }
 
   private async registrationConfig(): Promise<RemoteAssistClientConfig | null> {
@@ -305,7 +365,9 @@ export function resolveAction(
 ): "install" | "update" | "open" | "conflict" | "none" {
   if (server.status !== "ready") return installed.installed ? "open" : "none";
   const artifact = server.config.artifact;
-  if (!installed.installed) return "install";
+  // 受管平板：安装与更新都交给设备管家（它装的才不受「受限制的设置」限制），这里永远不给安装 / 更新。
+  const managed = installed.managedByDeviceAgent === true;
+  if (!installed.installed) return managed ? "none" : "install";
   if (
     installed.signingCertificateSha256 !== null &&
     installed.signingCertificateSha256 !== artifact.signingCertificateSha256
@@ -313,7 +375,7 @@ export function resolveAction(
     // 只拦「明确不同」的签名；读不出时交给原生层安装前再判断（它看得到签名轮换历史）。
     return "conflict";
   }
-  if ((installed.versionCode ?? 0) < artifact.versionCode) return "update";
+  if (!managed && (installed.versionCode ?? 0) < artifact.versionCode) return "update";
   return "open";
 }
 

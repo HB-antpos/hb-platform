@@ -444,3 +444,51 @@ test("restricted settings: likely when the source is untrusted, on Android 16+ f
   assert.equal(isClientInputLikelyRestricted(false, 32), false);
   assert.equal(isClientInputLikelyRestricted(undefined, null), false);
 });
+
+test("plan: on a managed tablet the install step never appears; it waits for the device agent instead", () => {
+  const managedMissing = { ...notInstalled, managedByDeviceAgent: true };
+  const managedInstalled = { ...installed, managedByDeviceAgent: true, installedByDeviceAgent: true };
+  // 没装：不出「安装」，哪怕服务器上有包。
+  assert.deepEqual(planRemoteAssistSetup(snapshot(view("none", managedMissing), null)), {
+    kind: "blocked",
+    reason: "managed-pending",
+  });
+  // 装了但太旧（没有一键设置入口）：等设备管家更新，不出「安装」。
+  assert.deepEqual(planRemoteAssistSetup(snapshot(view("open", managedInstalled), "registered", { protocol: 1 })), {
+    kind: "blocked",
+    reason: "managed-pending",
+  });
+  // 太旧但已经全部就绪：与不受管时一样，不强迫更新。
+  assert.deepEqual(
+    planRemoteAssistSetup(
+      snapshot(view("open", managedInstalled), "registered", {
+        protocol: 1,
+        canStartOnBoot: true,
+        inputEnabled: true,
+        screenCaptureReady: true,
+      }),
+    ),
+    { kind: "done" },
+  );
+  // 装好之后只剩要人点的步骤，顺序不变。
+  assert.deepEqual(planRemoteAssistSetup(snapshot(view("open", managedInstalled), "registered")), {
+    kind: "step",
+    step: "permissions",
+    remaining: ["permissions", "accessibility", "service"],
+  });
+  assert.deepEqual(planRemoteAssistSetup(snapshot(view("open", managedInstalled), "open-client-once")), {
+    kind: "step",
+    step: "open-client",
+    remaining: ["open-client", "permissions", "accessibility", "service"],
+  });
+});
+
+test("restricted settings: a RustDesk installed by the device agent is never treated as restricted", () => {
+  // 设备所有者装的：哪怕安卓 16、哪怕来源字段看着可疑，都不提示放行。
+  assert.equal(isClientInputLikelyRestricted(false, 36, true), false);
+  assert.equal(isClientInputLikelyRestricted(undefined, 36, true), false);
+  assert.equal(isClientInputLikelyRestricted(true, 36, true), false);
+  // 受管但这份是早先收银 App 自己装的：照旧按受限提示。
+  assert.equal(isClientInputLikelyRestricted(false, 36, false), true);
+  assert.equal(isClientInputLikelyRestricted(false, 36, undefined), true);
+});

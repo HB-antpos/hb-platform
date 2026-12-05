@@ -82,6 +82,8 @@ const deviceData = {
     ],
     policyProblems: ['unknown restriction', 42],
     sentAtMs: 1796432000000,
+    // 收银 App 报给管家的收银机身份；多余字段同样不能进前端状态。
+    cashier: { storeCode: '1042', deviceCode: 'POS_1042_0047', reportedAtMs: 1796431000000, note: 'x' },
     secret: 'must-not-leak',
   },
 }
@@ -102,6 +104,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         deviceData,
         // 从未上报的平板：心跳相关字段全是 null（服务端也可能直接不带这些字段）
         { deviceId: 'dev-2', storeCode: '1017', enrolledAtUtc: '2026-12-04T00:00:00Z', lastHeartbeat: null },
+        // 旧版收银 App 不报身份（cashier 为 null），或只报了一半：都当没对上。
+        { deviceId: 'dev-3', storeCode: '1012', lastHeartbeat: { apps: [], cashier: { storeCode: '1012' } } },
         { storeCode: 'no-id' },
       ],
     })
@@ -127,7 +131,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 try {
   // ---------- 受管平板列表 ----------
   const devices = await getDeviceAgentDevices()
-  assertEqual(devices.length, 2, '没有设备编号的行被丢弃')
+  assertEqual(devices.length, 3, '没有设备编号的行被丢弃')
   const [first, second] = devices
   assertEqual(first.deviceId, 'dev/1', '设备编号')
   assertEqual(first.isDeviceOwner, true, '设备所有者')
@@ -141,6 +145,11 @@ try {
   assert(!('extraHtml' in reportedApp), '心跳里的多余字段不进前端状态')
   assert(!('secret' in (first.lastHeartbeat ?? {})), '心跳顶层的多余字段不进前端状态')
   assertEqual(first.lastHeartbeat?.policyProblems.join('|'), 'unknown restriction', '策略问题只保留字符串')
+  assertEqual(first.lastHeartbeat?.cashier?.deviceCode, 'POS_1042_0047', '对应收银机的设备号')
+  assertEqual(first.lastHeartbeat?.cashier?.storeCode, '1042', '对应收银机的门店号')
+  assertEqual(first.lastHeartbeat?.cashier?.reportedAtMs, 1796431000000, '收银机身份的上报时间')
+  assert(!('note' in (first.lastHeartbeat?.cashier ?? {})), '收银机身份里的多余字段不进前端状态')
+  assertEqual(devices[2].lastHeartbeat?.cashier, null, '门店号和设备号缺一就当没对上')
   assertEqual(second.lastHeartbeat, null, '从未上报的平板没有心跳')
   assertEqual(second.lastHeartbeatAtUtc, null, '缺失字段归一成 null')
   assertEqual(second.isDeviceOwner, null, '缺失的布尔字段归一成 null 而不是 false')

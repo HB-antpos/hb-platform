@@ -236,3 +236,110 @@ test("without the native module the view asks for a newer HB POS install", async
   assert.equal(service.supported, false);
   assert.deepEqual(await service.load(), { kind: "native-missing" });
 });
+
+test("managed tablets never offer install or update: the device agent owns both", () => {
+  const config = normalizeRemoteAssistClientConfig(rawConfig());
+  const ready = { status: "ready", config } as const;
+  const managed = { ...notInstalled, managedByDeviceAgent: true };
+  // 没装：等设备管家来装，这里不给安装。
+  assert.equal(resolveAction(managed, ready), "none");
+  const old = { ...managed, installed: true, versionCode: 10, versionName: "1.4.8", signingCertificateSha256: CERT };
+  // 版本旧：等设备管家更新，仍可打开已装的。
+  assert.equal(resolveAction(old, ready), "open");
+  // 签名不对照样要提示（管家也装不上，需要人处理）。
+  assert.equal(resolveAction({ ...old, signingCertificateSha256: "EF".repeat(32) }, ready), "conflict");
+  // 旧原生包不回这个字段、或明确回 false：按不受管处理，一切照旧。
+  assert.equal(resolveAction(notInstalled, ready), "install");
+  assert.equal(resolveAction({ ...notInstalled, managedByDeviceAgent: false }, ready), "install");
+  assert.equal(resolveAction({ ...old, managedByDeviceAgent: false }, ready), "update");
+});
+
+test("cashier identity is reported to the device agent, retried while undelivered and refreshed rarely once delivered", async () => {
+  let now = 1_000_000;
+  let reply: unknown = { managed: true, delivered: false };
+  let identity: { storeCode: string; deviceCode: string } | null = { storeCode: "1042", deviceCode: "POS_1042_0047" };
+  const reported: unknown[] = [];
+  const { native } = fakeNative({
+    reportCashierToDeviceAgent: async (request) => {
+      reported.push(request);
+      return reply;
+    },
+  });
+  const service = new RemoteAssistService({
+    transport: fakeTransport().transport,
+    native,
+    files: new MemoryFiles(),
+    cashierIdentity: async () => identity,
+    now: () => now,
+  });
+
+  await service.reportCashierToDeviceAgent();
+  assert.deepEqual(reported, [{ storeCode: "1042", deviceCode: "POS_1042_0047" }]);
+  // 没送达：十分钟内不重复打扰，过了再试。
+  now += 9 * 60 * 1000;
+  await service.reportCashierToDeviceAgent();
+  assert.equal(reported.length, 1);
+  now += 2 * 60 * 1000;
+  reply = { managed: true, delivered: true };
+  await service.reportCashierToDeviceAgent();
+  assert.equal(reported.length, 2);
+  // 送达后六小时内不再报；之后重报一次（管家重新登记后能自己补上）。
+  now += 5 * 60 * 60 * 1000;
+  await service.reportCashierToDeviceAgent();
+  assert.equal(reported.length, 2);
+  now += 2 * 60 * 60 * 1000;
+  await service.reportCashierToDeviceAgent();
+  assert.equal(reported.length, 3);
+
+  // 还没注册收银机：不调用原生层；原生层抛错也不外泄。
+  now += 7 * 60 * 60 * 1000;
+  identity = null;
+  await service.reportCashierToDeviceAgent();
+  assert.equal(reported.length, 3);
+  now += 11 * 60 * 1000;
+  identity = { storeCode: "1042", deviceCode: "POS_1042_0047" };
+  const throwing = new RemoteAssistService({
+    transport: fakeTransport().transport,
+    native: fakeNative({
+      reportCashierToDeviceAgent: async () => {
+        throw new Error("REMOTE_ASSIST_LINK_INVALID");
+      },
+    }).native,
+    files: new MemoryFiles(),
+    cashierIdentity: async () => identity,
+    now: () => now,
+  });
+  await throwing.reportCashierToDeviceAgent();
+});
+
+test("older native packages and unconfigured runtimes skip the device agent report entirely", async () => {
+  let identityReads = 0;
+  // 旧原生包没有这个函数：连身份都不读。
+  const legacy = new RemoteAssistService({
+    transport: fakeTransport().transport,
+    native: fakeNative().native,
+    files: new MemoryFiles(),
+    cashierIdentity: async () => {
+      identityReads += 1;
+      return { storeCode: "1042", deviceCode: "POS_1042_0047" };
+    },
+  });
+  await legacy.reportCashierToDeviceAgent();
+  assert.equal(identityReads, 0);
+  // sync 顺路触发上报，但不等它、也不受它影响：没有登记器时照旧回「原生包不支持」。
+  const reported: unknown[] = [];
+  const service = new RemoteAssistService({
+    transport: fakeTransport().transport,
+    native: fakeNative({
+      reportCashierToDeviceAgent: async (request) => {
+        reported.push(request);
+        return { managed: true, delivered: true };
+      },
+    }).native,
+    files: new MemoryFiles(),
+    cashierIdentity: async () => ({ storeCode: "1042", deviceCode: "POS_1042_0047" }),
+  });
+  assert.equal((await service.sync()).registration, "unsupported");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reported.length, 1);
+});

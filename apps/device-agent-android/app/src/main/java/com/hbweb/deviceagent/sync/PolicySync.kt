@@ -242,6 +242,7 @@ internal class PolicySync(anyContext: Context) {
       apps = apps,
       policyProblems = policy?.problems.orEmpty() + extraProblems,
       sentAtMs = System.currentTimeMillis(),
+      cashier = store.cashierLink,
     )
   }
 

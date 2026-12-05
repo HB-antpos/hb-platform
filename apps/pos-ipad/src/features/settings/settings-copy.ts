@@ -595,6 +595,12 @@ export const settingsEnglishCopy = {
     "The official RustDesk (public servers) is also installed. Head office cannot reach this tablet through it; uninstall it to avoid mix-ups.",
   "remoteAssist.notReady":
     "Head office has not published the tablet remote assistance package yet.",
+  "remoteAssist.managed.hint":
+    "This tablet is managed by the Device Agent, which installs and updates remote assistance automatically.",
+  "remoteAssist.managed.installPending":
+    "The Device Agent has not installed remote assistance yet. It usually finishes within 15 minutes; then come back and tap Set up automatically. If it never appears, contact head office.",
+  "remoteAssist.managed.updatePending":
+    "The installed remote assistance is too old. The Device Agent will update it automatically; then come back and tap Set up automatically.",
   "remoteAssist.unreachable":
     "Could not reach the server. Check the network and retry.",
   "remoteAssist.nativeMissing":
@@ -1429,6 +1435,11 @@ export const settingsChineseCopy = {
   "remoteAssist.officialHint":
     "本机另装了官方 RustDesk（连公网服务器），总部通过它连不上本机，建议卸载以免混用。",
   "remoteAssist.notReady": "总部尚未发布平板远程协助安装包。",
+  "remoteAssist.managed.hint": "这台平板由设备管家管理，远程协助由它自动安装和更新。",
+  "remoteAssist.managed.installPending":
+    "设备管家还没装好远程协助，通常十五分钟内自动完成，装好后回到这里点「一键设置」。一直没有请联系总部。",
+  "remoteAssist.managed.updatePending":
+    "已装的远程协助版本过旧，设备管家会自动更新，更新后回到这里点「一键设置」。",
   "remoteAssist.unreachable": "连不上服务器，请检查网络后重试。",
   "remoteAssist.nativeMissing":
     "当前 HB POS 安装包版本过旧，不支持远程协助，请联系总部获取最新安装包。",

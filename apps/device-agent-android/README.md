@@ -18,6 +18,7 @@
 | `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制）套到本机 |
 | `sync/` | 一轮同步的流程，以及每 15 分钟一次的定时任务 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
+| `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
 | `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
 
 ## 几条不能破的规矩
@@ -74,19 +75,25 @@ adb uninstall com.hbweb.deviceagent
 
 解除之前最好先下发一份「没有限制、不防卸载」的策略让管家自己撤干净。
 
-## 管家调用的接口（主后台待实现）
+## 管家调用的接口（主后台已实现）
 
-管家直连主后台（正式包固定 `https://hotbargain.vip`），不经收银后台。响应正文可以包在 `data` 里，也可以不包。
+管家直连主后台（正式包固定 `https://hotbargain.vip`），不经收银后台。主后台的实现在 `services/backend/BlazorApp.Api/Services/DeviceAgent/`，响应正文统一包在 `data` 里（管家两种形状都认）。
 
 | 接口 | 认证 | 说明 |
 |---|---|---|
-| `POST /api/device-agent/enroll` | 无（凭一次性开通令牌） | 请求 `{ token, storeCode, device }`，`device` 与心跳同形。成功返回 `{ deviceId, deviceKey, storeCode }` |
-| `GET /api/device-agent/policy` | 本机凭据 | 返回这台平板的策略 |
-| `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状 |
-| `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载（公司版 RustDesk）。可以直接回文件，也可以 302 跳到对象存储桶 |
+| `POST /api/device-agent/enroll` | 无（凭一次性开通码，有限流） | 请求 `{ token, storeCode, device }`，`device` 与心跳同形。成功返回 `{ deviceId, deviceKey, storeCode }`；失败一律 400 |
+| `GET /api/device-agent/policy` | 本机凭据 | 返回这台平板的策略。总部还没保存过策略回 404；策略指定的安装包现在解析不出来回 503 |
+| `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状，正文不超过 32 KB |
+| `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载，目前只发公司版 RustDesk，别的包名回 404。支持断点续传 |
 
-- **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。
-- **开通令牌**要求一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
+- **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，三个接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
+- **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
+  - 形状是 20 位、显示成 `XXXXX-XXXXX-XXXXX-XXXXX`，字母表去掉了容易看错的 `0`、`1`、`I`、`O`；输入时大小写、连字符、空格都不影响。
+  - `storeCode` **可以不带**：开通码本身已经绑定门店，登记成功的响应里会带回门店号。带了但与开通码绑定的门店不一致，回 `DEVICE_AGENT_ENROLL_STORE_MISMATCH`。
+  - 其余失败原因：`DEVICE_AGENT_ENROLL_TOKEN_INVALID`（形状不对或查无此码）、`DEVICE_AGENT_ENROLL_TOKEN_EXPIRED`、`DEVICE_AGENT_ENROLL_TOKEN_USED`（用过了，包括上一次登记其实已成功、平板没收到响应的情况——这时要在 Web 上吊销那条登记并重新生成开通码）。
+- **取策略的两种失败**管家都按「这一轮取不到新策略」处理：照上一份维持基线、不装东西，原因显示在状态页并随下一次同步重试。
+  - 404 `DEVICE_AGENT_POLICY_NOT_CONFIGURED`：总部还没保存过策略。新登记的平板在这之前什么都不会做。
+  - 503 `DEVICE_AGENT_POLICY_UNRESOLVED`：策略指定的收银包版本在版本中心里找不到，或公司版 RustDesk 安装包没就绪。Web 策略页顶部会列出同样的问题。
 - **下载来源**只认两处：主后台自己、版本中心用的对象存储桶。凭据只发给主后台；跳转到桶之后不再带凭据，跳到别处一律拒绝。下载支持断点续传（`Range`）。
 
 策略正文：
@@ -125,11 +132,24 @@ adb uninstall com.hbweb.deviceagent
       "failures": 2, "nextAttemptAtMs": 0 }
   ],
   "policyProblems": [],
-  "sentAtMs": 0
+  "sentAtMs": 0,
+  "cashier": { "storeCode": "1042", "deviceCode": "POS_1042_0047", "reportedAtMs": 0 }
 }
 ```
 
+`cashier` 是本机收银 App 报上来的收银机身份（见下一节）；没报过时为 `null`。
+
 `lastOutcome` 的取值：`SUCCESS`、`IN_FLIGHT`（已提交、还没等到结果）、`DOWNLOAD_FAILED`、`ARTIFACT_REJECTED`（四项校验没过）、`BLOCKED_BY_VERIFIER`（被 Play 保护机制拦）、`TIMED_OUT`（提交后一直没有回调）、`NEEDS_USER_ACTION`、`INSTALL_FAILED`、`UNINSTALL_FAILED`。
+
+## 收银 App 报收银机身份（本机接口）
+
+总部要把「受管平板」和收银机对上号（列表显示、选放量范围），但管家读不到收银 App 的私有存储，所以由收银 App 主动报：
+
+- 管家导出一个只有 `call` 入口的 ContentProvider：authority `com.hbweb.deviceagent.cashierlink`，方法 `linkCashier`，参数 `storeCode`、`deviceCode`（字母、数字、下划线、连字符，最长 64）。成功回 `{ ok: true }`，被拒回 `{ ok: false, error }`。**authority 和方法名写进了收银 App 的原生层，不能改。**
+- 调用方身份在代码里核对（`core/CashierLink.kt`）：系统核对过的调用方包名必须是收银 App，且它当前的签名证书在 `core/ManagedPackages.kt` 的内置名单里。别的包、同名但签名不对的包一律 `CALLER_REJECTED`。
+- 收银 App 那一侧（`apps/pos-ipad/modules/hb-remote-assist`）只在系统认定管家是本机设备所有者时才发，并先确认这个 authority 确实由管家这个包提供。
+- 这份关联**只用于显示与选择放量范围，不是任何授权依据**；接口不返回任何本机信息，也不触发安装、同步等管理动作。管家把它记在本机，随下一次心跳带给总部。
+- 需要带这个接口的收银 App 原生包（PR 标题注明「需重建原生包」的那一版起）。旧版收银 App 不会报，心跳里 `cashier` 为 `null`，Web 上显示「还没有报上来」。
 
 ## 已验证与未验证
 
@@ -147,8 +167,14 @@ adb uninstall com.hbweb.deviceagent
 - 被 Play 保护机制拦下、会话挂起超时这两种结局只有单元测试（按 12-05 实测到的回调原样构造），没有用新包在真机上再触发一次。
 - 管家升级自己。
 - 定时任务被系统叫停后的断点续传。
+- **连真实主后台**。上面那轮实测用的是本机模拟接口；主后台接口上线后要用调试包再走一遍登记 → 取策略 → 安装 → 心跳。
+- 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
 
 ## 这一版没有做的
+
+- **收银中不升级收银 App 的保护。** 管家拿到新目标版本就会装，覆盖安装会直接结束正在运行的收银进程；收银 App 自己的升级是等交易结束才提示的，管家目前不知道交易状态。**给正在营业的门店下发新的收银 App 目标版本之前，必须先把这一条补上**（时间窗，或由收银 App 在空闲时放行）。
+- 管家升级自己的服务端支持：策略里还不会下发管家自己的包，主后台也没有存放管家安装包的配置。管家这一侧的逻辑已经有了（同签名覆盖安装、排在最后装）。
+- 给开机向导用的匿名下载地址（扫码开通需要）和正式签名证书——两件事一起等证书定下来。
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。
 - 把日志送到主后台的日志接口——等接口那边给管家开了项目码再接。

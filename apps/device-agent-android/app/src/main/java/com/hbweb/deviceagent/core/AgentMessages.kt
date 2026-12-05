@@ -61,6 +61,8 @@ data class Heartbeat(
   val apps: List<AppStatus>,
   val policyProblems: List<String>,
   val sentAtMs: Long,
+  /** 本机收银 App 报上来的收银机身份；没报过为 null。 */
+  val cashier: CashierLink? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -124,5 +126,14 @@ object AgentMessages {
       .put("apps", apps)
       .put("policyProblems", JSONArray(heartbeat.policyProblems))
       .put("sentAtMs", heartbeat.sentAtMs)
+      .put(
+        "cashier",
+        heartbeat.cashier?.let { link ->
+          JSONObject()
+            .put("storeCode", link.storeCode)
+            .put("deviceCode", link.deviceCode)
+            .put("reportedAtMs", link.reportedAtMs)
+        } ?: JSONObject.NULL,
+      )
   }
 }

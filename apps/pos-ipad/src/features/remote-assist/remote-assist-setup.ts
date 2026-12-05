@@ -44,7 +44,9 @@ export type RemoteAssistSetupBlockReason =
   /** 已装的 RustDesk 太旧又没有新版可更新。 */
   | "client-outdated"
   /** 读不到 RustDesk 状态（服务没响应等），无法判断。 */
-  | "client-unreadable";
+  | "client-unreadable"
+  /** 受管平板：RustDesk 还没装好或版本太旧，等设备管家自动安装 / 更新，这里不能代劳。 */
+  | "managed-pending";
 
 export type RemoteAssistSetupPlan =
   /** 还在读取状态，先别动。 */
@@ -64,8 +66,11 @@ export function planRemoteAssistSetup(snapshot: RemoteAssistSetupSnapshot): Remo
   if (view === null) return { kind: "loading" };
   if (view.kind === "native-missing") return blocked("native-missing");
   if (view.action === "conflict") return blocked("conflict");
+  // 受管平板上永远不出「安装」这一步：收银 App 自己装的会被「受限制的设置」拦住，必须等设备管家来装。
+  const managed = view.installed.managedByDeviceAgent === true;
 
   if (!view.installed.installed) {
+    if (managed) return blocked("managed-pending");
     return view.server.status === "ready"
       ? stepOf("install", REMOTE_ASSIST_SETUP_ORDER)
       : blocked("server-unavailable");
@@ -94,6 +99,7 @@ export function planRemoteAssistSetup(snapshot: RemoteAssistSetupSnapshot): Remo
   if (outdated) {
     // 已经全部就绪就不强迫更新；否则旧版没有一键设置所需的入口，必须先更新。
     if (client !== null && pending.length === 0 && registration !== "open-client-once") return { kind: "done" };
+    if (managed) return blocked("managed-pending");
     return view.action === "update" && view.server.status === "ready"
       ? stepOf("install", ["install", ...(registration === "open-client-once" ? ["open-client" as const] : []), ...pending])
       : blocked("client-outdated");
@@ -121,11 +127,15 @@ export const ANDROID_RESTRICTED_SETTINGS_ANY_INSTALLER_MIN_API = 36;
  *   新原生包明确回 false（会话安装）时按 AOSP 13～15 的规则不受限，但这条没有真机实测过，
  *   所以界面仍保留兜底说明。
  * 偶尔误判成「受限」（如 adb 装的测试机）代价很小：引导里的做法对没受限的设备无害。
+ * 例外：系统记录的安装者是设备管家（设备所有者）时不受限——12-05 在三星与联想（均安卓 16）实测，
+ * 设备所有者全新安装的 RustDesk 可以直接打开 RustDesk Input，不需要放行。
  */
 export function isClientInputLikelyRestricted(
   installedFromUntrustedSource: boolean | undefined,
   androidApiLevel: number | null,
+  installedByDeviceAgent?: boolean,
 ): boolean {
+  if (installedByDeviceAgent === true) return false;
   if (installedFromUntrustedSource === true) return true;
   if (androidApiLevel === null || androidApiLevel < ANDROID_RESTRICTED_SETTINGS_MIN_API) return false;
   if (androidApiLevel >= ANDROID_RESTRICTED_SETTINGS_ANY_INSTALLER_MIN_API) return true;

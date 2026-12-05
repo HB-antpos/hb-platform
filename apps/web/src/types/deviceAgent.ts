@@ -17,10 +17,21 @@ export interface DeviceAgentHeartbeatApp {
   nextAttemptAtMs: number
 }
 
+/**
+ * 平板上的收银 App 报给管家的收银机身份（门店号与设备号）。只用来把受管平板和收银机对上号，
+ * 不是授权依据；旧版收银 App 不会报，此时为 null。
+ */
+export interface DeviceAgentHeartbeatCashier {
+  storeCode: string
+  deviceCode: string
+  reportedAtMs: number | null
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[]
   policyProblems: string[]
   sentAtMs: number | null
+  cashier: DeviceAgentHeartbeatCashier | null
 }
 
 export interface DeviceAgentDevice {

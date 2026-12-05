@@ -6,6 +6,8 @@
   <queries>
     <package android:name="com.hbweb.rustdesk" />
     <package android:name="com.carriez.flutter_hbb" />
+    <!-- 设备管家（设备所有者 App）：要看得见它，才能读出 RustDesk 是不是它装的、才能调它的本机接口报门店号与设备号。 -->
+    <package android:name="com.hbweb.deviceagent" />
   </queries>
 
   <application>
