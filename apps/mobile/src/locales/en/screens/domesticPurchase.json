@@ -2,7 +2,8 @@
   "title": "China purchasing",
   "subTabs": {
     "creation": "Create item nos.",
-    "products": "China products"
+    "products": "China products",
+    "prefixes": "Prefixes"
   },
   "summary": "Showing {{shown}} / {{total}} batches",
   "actions": {
@@ -159,6 +160,7 @@
     "panels": {
       "supplier": "Select supplier",
       "prefix": "Select prefix",
+      "managePrefix": "Manage prefixes",
       "templates": "Select set template",
       "batch": "Add products in bulk",
       "saveTemplate": "Save set template"
@@ -180,6 +182,7 @@
     "createCount": "Sets to create",
     "setQuantity": "Set quantity",
     "setPrice": "Set price",
+    "setPriceDefault": "Leave blank to use the sum of sub-item prices: {{value}}",
     "subItems": "Set items ({{count}})",
     "subItem": "Set item {{index}}",
     "addSubItem": "Add set item",
@@ -214,12 +217,83 @@
       "missingSubItems": "Each set needs at least one valid set item. Check row {{row}}.",
       "missingSubItemsGeneral": "Each set needs at least one valid set item.",
       "invalidBatchCount": "Bulk add count must be an integer from 1 to 100.",
-      "tooManyParentItems": "A batch can contain at most 100 standard products and expanded set parents. Reduce the quantity or split the batch.",
       "tooManyExpandedItems": "A batch can contain at most 10,000 products and set items. Reduce the set items or split the batch.",
       "templateNameRequired": "Enter a template name.",
       "setNameRequired": "Enter the set product name.",
       "subNameRequired": "Enter the name of set item {{subRow}}.",
       "subPriceRequired": "Enter the retail price of set item {{subRow}}. 0 is allowed."
+    }
+  },
+  "prefix": {
+    "manage": "Manage prefixes",
+    "manageTitle": "Manage prefixes · {{name}}",
+    "headerSubtitle": "Add, edit and switch item number prefixes for domestic products",
+    "totalSummary": "{{total}} prefixes · {{enabled}} active",
+    "supplierScopeHint": "Only prefixes of \"{{name}}\" are managed here. Go back to choose one.",
+    "searchPlaceholder": "Search prefix / description",
+    "add": "Add prefix",
+    "editTitle": "Edit prefix {{name}}",
+    "shown": "Showing {{shown}} / {{total}}",
+    "empty": "No prefixes yet. Tap \"Add prefix\" to create one.",
+    "emptyFiltered": "No prefixes match the current filters. Try adjusting them.",
+    "prefixHint": "Letters and digits only; saved in upper case",
+    "sortHint": "Smaller numbers come first; leave blank for none",
+    "activeHint": "When active, this prefix can be chosen in Product Code Creation",
+    "fields": {
+      "supplier": "Supplier",
+      "prefixName": "Prefix",
+      "description": "Description",
+      "sortOrder": "Sort order",
+      "status": "Active",
+      "sortValue": "Sort {{value}}",
+      "updatedAt": "Updated {{value}}"
+    },
+    "status": {
+      "all": "All",
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "filters": {
+      "allSuppliers": "All suppliers",
+      "supplierTitle": "Filter by supplier",
+      "supplierSearch": "Search supplier code or name",
+      "selectSupplier": "Select a supplier"
+    },
+    "actions": {
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "loadMore": "Load more"
+    },
+    "delete": {
+      "title": "Delete prefix {{name}}?",
+      "description": "This cannot be undone. A prefix already used by products cannot be deleted."
+    },
+    "errors": {
+      "required": "Enter a prefix",
+      "pattern": "A prefix can only contain letters and digits",
+      "tooLong": "A prefix can have at most {{max}} characters",
+      "descriptionTooLong": "The description can have at most {{max}} characters",
+      "duplicateName": "This supplier already has a prefix with the same name",
+      "supplierRequired": "Select a supplier"
+    },
+    "messages": {
+      "loadListFailed": "Failed to load the prefix list",
+      "loadSuppliersFailed": "Failed to load the supplier list",
+      "statusUpdated": "Status updated",
+      "statusUpdateFailed": "Failed to update the status",
+      "createSuccess": "Prefix added",
+      "updateSuccess": "Prefix updated",
+      "saveFailed": "Failed to save the prefix",
+      "deleteSuccess": "Prefix deleted",
+      "deleteFailed": "Failed to delete the prefix"
+    },
+    "products": {
+      "toggle": "Products",
+      "summary": "Domestic products under {{prefix}} · {{total}} in total",
+      "empty": "No domestic products under this prefix yet",
+      "loadFailed": "Failed to load the related products"
     }
   }
 }

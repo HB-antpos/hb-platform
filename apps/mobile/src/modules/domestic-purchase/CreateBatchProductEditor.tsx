@@ -2,7 +2,7 @@ import { memo } from "react";
 import { StyleSheet, View } from "react-native";
 import { Button, IconButton, Text, TextInput } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { newSubItem, type ProductDraft } from "./create-batch-draft";
+import { newSubItem, sumSubItemPrices, type ProductDraft } from "./create-batch-draft";
 import { ProductCreationType } from "./types";
 import { CreateBatchNumberInput } from "./CreateBatchNumberInput";
 
@@ -14,6 +14,8 @@ export const CreateBatchProductEditor = memo(function CreateBatchProductEditor({
   const isSet = product.productType === ProductCreationType.Set;
   const order = index * 10000;
   const change = (patch: Partial<ProductDraft>) => onChange(product.key, patch);
+  // 套装零售价留空时提交子项之和（与 Web 一致），这里提前告诉用户会用哪个数。
+  const defaultSetPrice = isSet && !product.privateLabelPrice.trim() ? sumSubItemPrices(product) : null;
   return <View style={styles.card} testID={`creation-product-${index}`}>
     <View style={styles.header}>
       <Text variant="titleSmall" style={styles.heading}>{index + 1}. {t(isSet ? "types.set" : "types.normal")}</Text>
@@ -22,6 +24,7 @@ export const CreateBatchProductEditor = memo(function CreateBatchProductEditor({
     </View>
     <TextInput mode="outlined" dense label={t("fields.productName")} value={product.productName} onChangeText={(productName) => change({ productName })} style={styles.input} />
     <CreateBatchNumberInput id={`${product.key}-price`} order={order} group={product.key} last={!isSet} label={t("fields.privateLabelPriceLabel")} value={product.privateLabelPrice} onChangeText={(privateLabelPrice) => change({ privateLabelPrice })} />
+    {defaultSetPrice !== null ? <Text variant="bodySmall" style={styles.hint}>{t("wizard.setPriceDefault", { value: defaultSetPrice })}</Text> : null}
     {isSet ? <>
       <View style={styles.numbers}>
         <CreateBatchNumberInput id={`${product.key}-count`} order={order + 1} group={product.key} label={t("wizard.createCount")} integer value={product.createCount} onChangeText={(createCount) => change({ createCount })} />
@@ -56,6 +59,7 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1, borderColor: "#E4E7EC", borderRadius: 12, padding: 12, gap: 10, backgroundColor: "#FFFFFF" },
   header: { flexDirection: "row", alignItems: "center", gap: 4 },
   heading: { flex: 1, fontWeight: "600" },
+  hint: { color: "#667085", marginTop: -4 },
   input: { backgroundColor: "#FFFFFF" },
   numbers: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   leftButton: { justifyContent: "flex-start", minHeight: 44 },
