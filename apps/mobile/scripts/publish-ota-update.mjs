@@ -362,6 +362,10 @@ export function buildEasUpdateCommand(options, environment = process.env) {
       options.message,
       "--json",
       "--non-interactive",
+      // SDK 58 起 eas update 在非交互模式下必须显式指定 EAS 环境，否则直接失败。
+      // 取值与 Mobile 环境一致（production / preview），EAS 两个环境里都没有 EXPO_PUBLIC_*，不会改变打包内容。
+      "--environment",
+      options.environment,
     ],
     env: {
       ...sanitizedEasEnvironment(environment),
