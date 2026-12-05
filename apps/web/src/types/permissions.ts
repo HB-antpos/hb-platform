@@ -149,6 +149,7 @@ export const P = {
     Manage: 'DeviceRegistration.Manage',
     ActivationCodesManage: 'DeviceRegistration.ActivationCodes.Manage',
     MobileActivationCodesManage: 'DeviceRegistration.MobileActivationCodes.Manage',
+    DeviceAgentResetLockPassword: 'DeviceRegistration.DeviceAgent.ResetLockPassword',
   },
   EmployeeProfiles: {
     View: 'EmployeeProfiles.View',

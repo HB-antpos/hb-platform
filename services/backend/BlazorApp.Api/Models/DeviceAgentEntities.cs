@@ -126,3 +126,52 @@ public sealed class DeviceAgentPolicy : BaseEntity
     [SugarColumn(ColumnDataType = StaticConfig.CodeFirst_BigString, IsNullable = false)]
     public string DocumentJson { get; set; } = "{}";
 }
+
+/// <summary>
+/// 总部给某一台受管平板下的一次性指令（目前只有「重置锁屏密码」）及其执行结果。
+/// CommandId 自增：管家只执行比「已处理到的编号」大的指令，编号必须只增不减。
+/// 表由版本化迁移 20261206.001 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentCommand")]
+public sealed class DeviceAgentCommand : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long CommandId { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 64, IsNullable = false)]
+    public string CommandType { get; set; } = string.Empty;
+
+    /// <summary>Pending / Done / Failed / Unsupported / Unknown。过期不改这一列，由 ExpiresAtUtc 判断。</summary>
+    [SugarColumn(Length = 20, IsNullable = false)]
+    public string Status { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 100, IsNullable = false)]
+    public string RequestedBy { get; set; } = string.Empty;
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime RequestedAtUtc { get; set; }
+
+    /// <summary>过了这个时间还没被平板取走就不再下发：清空密码不该在没人记得的时候才发生。</summary>
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime ExpiresAtUtc { get; set; }
+
+    /// <summary>第一次随策略发给平板的时间。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? DeliveredAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? FinishedAtUtc { get; set; }
+
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? ResultDetail { get; set; }
+}

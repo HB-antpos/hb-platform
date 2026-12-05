@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 设备所有者的能力不靠这里申报；这里只列传统设备管理员策略里将来要用到的一条（远程锁屏）。 -->
+<!-- 设备所有者的能力不靠这里申报；这里只列传统设备管理员策略里用到的两条（远程锁屏、重置锁屏密码）。 -->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-policies>
     <force-lock />
+    <reset-password />
   </uses-policies>
 </device-admin>

@@ -5,7 +5,6 @@ import {
   Checkbox,
   Col,
   Form,
-  InputNumber,
   Modal,
   Row,
   Select,
@@ -27,6 +26,7 @@ import {
   DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
   DEVICE_AGENT_RESTRICTIONS,
   DEVICE_AGENT_SYSTEM_UPDATE_TYPES,
+  buildDeviceAgentCashierVersionOptions,
   buildDeviceAgentPolicyDocument,
   getDeviceAgentConflictFeedback,
   getDeviceAgentPolicyInvalidReason,
@@ -91,6 +91,23 @@ export default function PolicyPanel({
   const storeOptions = useMemo(
     () => stores.map((store) => ({ label: `${store.storeCode} / ${store.storeName}`, value: store.storeCode })),
     [stores],
+  )
+  const targetVersionCode = watched?.cashier?.targetVersionCode
+  const pilotVersionCode = watched?.cashier?.pilotVersionCode
+  // 版本号只能从版本发布中心的收银正式包里选（与保存时的校验同一口径），不再手填。
+  const cashierVersionOptions = useMemo(
+    () => buildDeviceAgentCashierVersionOptions(policy?.availableCashierBuilds ?? [], [targetVersionCode, pilotVersionCode])
+      .map((option) => {
+        const date = option.completedAtUtc ? new Date(option.completedAtUtc) : null
+        const extras = option.missing
+          ? [t('deviceAgent.policy.cashier.versionMissing')]
+          : [option.appVersion, date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : null].filter(Boolean)
+        return {
+          value: option.versionCode,
+          label: extras.length > 0 ? `${option.versionCode}（${extras.join(' · ')}）` : String(option.versionCode),
+        }
+      }),
+    [pilotVersionCode, policy?.availableCashierBuilds, t, targetVersionCode],
   )
   const localizedErrors = useMemo<Record<string, string>>(() => ({
     DEVICE_AGENT_INVALID_REQUEST: t('deviceAgent.errors.DEVICE_AGENT_INVALID_REQUEST'),
@@ -215,7 +232,15 @@ export default function PolicyPanel({
                   label={t('deviceAgent.policy.cashier.targetVersionCode')}
                   extra={t('deviceAgent.policy.cashier.targetVersionCodeHint')}
                 >
-                  <InputNumber min={1} precision={0} style={{ width: '100%' }} disabled={!cashierEnabled || undefined} />
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder={t('deviceAgent.policy.cashier.versionPlaceholder')}
+                    notFoundContent={t('deviceAgent.policy.cashier.versionNone')}
+                    options={cashierVersionOptions}
+                    disabled={!cashierEnabled || undefined}
+                  />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
@@ -224,7 +249,15 @@ export default function PolicyPanel({
                   label={t('deviceAgent.policy.cashier.pilotVersionCode')}
                   extra={t('deviceAgent.policy.cashier.pilotVersionCodeHint')}
                 >
-                  <InputNumber min={1} precision={0} style={{ width: '100%' }} disabled={!cashierEnabled || undefined} />
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder={t('deviceAgent.policy.cashier.versionPlaceholder')}
+                    notFoundContent={t('deviceAgent.policy.cashier.versionNone')}
+                    options={cashierVersionOptions}
+                    disabled={!cashierEnabled || undefined}
+                  />
                 </Form.Item>
               </Col>
             </Row>

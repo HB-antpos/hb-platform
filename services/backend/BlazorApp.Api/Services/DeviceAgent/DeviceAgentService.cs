@@ -28,6 +28,7 @@ public interface IDeviceAgentService
     Task<ApiResponse<DeviceAgentPolicyDto>> GetPolicyAsync();
     Task<ApiResponse<DeviceAgentPolicyDto>> SavePolicyAsync(DeviceAgentSavePolicyRequest? request, string operatorName);
     Task<ApiResponse<DeviceAgentDeviceDto>> RevokeDeviceAsync(string? deviceId, string operatorName);
+    Task<ApiResponse<DeviceAgentDeviceDto>> RequestLockPasswordResetAsync(string? deviceId, string operatorName);
     Task<ApiResponse<DeviceAgentDeviceDto>> ChangeDeviceStoreAsync(
         string? deviceId,
         DeviceAgentChangeStoreRequest? request,
@@ -50,6 +51,9 @@ public sealed partial class DeviceAgentService(
     public const int MaxPilotStores = 200;
     public const int MaxRuntimePermissions = 30;
 
+    /// <summary>策略页版本号下拉最多列多少个收银正式包。</summary>
+    public const int MaxCashierBuildOptions = 30;
+
     /// <summary>收银正式包在版本中心里的档位，与安卓平板原生更新策略取包用的是同一个。</summary>
     private const string CashierBuildProfile = "production";
     private const string PolicyMutationLockResource = "device-agent-policy";
@@ -60,6 +64,15 @@ public sealed partial class DeviceAgentService(
     /// 留一小时是为了平板刚开机、网络抖动时还有几轮机会，不至于天天错过。
     /// </summary>
     public const int MinUpgradeWindowMinutes = 60;
+
+    /// <summary>
+    /// 「重置锁屏密码」指令的有效期。平板在线时 15 分钟内就会取走；一直离线的平板过了这个时间就不再下发，
+    /// 免得几天后连上网时，在没人记得的情况下把密码清掉。
+    /// </summary>
+    public const int LockResetCommandValidHours = 24;
+
+    /// <summary>一次取策略最多带多少条指令、一次心跳最多认多少条结果。与管家的上限一致。</summary>
+    private const int MaxCommandsPerExchange = 20;
 
     // 与管家 PolicyParser 接受的集合保持一致；一期不允许由策略关调试功能，否则出问题时现场没有排查手段。
     private static readonly string[] SupportedRestrictions = ["no_factory_reset", "no_safe_boot", "no_add_user"];
@@ -281,7 +294,118 @@ public sealed partial class DeviceAgentService(
             Apps = apps,
             SystemUpdate = document.SystemUpdate,
             Restrictions = document.Restrictions,
+            // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
+            Commands = await TakePendingCommandsAsync(device),
         });
+    }
+
+    /// <summary>这台平板还没执行、也没过期的指令。第一次发出去时记下时间，管理端据此显示「平板已取走」。</summary>
+    private async Task<List<DeviceAgentWireCommand>> TakePendingCommandsAsync(DeviceAgentDevice device)
+    {
+        var now = UtcNow;
+        var rows = await db.Queryable<DeviceAgentCommand>()
+            .Where(item => !item.IsDeleted
+                && item.DeviceRowId == device.Id
+                && item.Status == DeviceAgentCommandStatuses.Pending
+                && item.ExpiresAtUtc > now)
+            .OrderBy(item => item.CommandId)
+            .Take(MaxCommandsPerExchange)
+            .ToListAsync();
+        var firstDelivery = rows.Where(item => item.DeliveredAtUtc is null).Select(item => item.CommandId).ToList();
+        if (firstDelivery.Count > 0)
+        {
+            await db.Updateable<DeviceAgentCommand>()
+                .SetColumns(item => new DeviceAgentCommand
+                {
+                    DeliveredAtUtc = now,
+                    UpdatedAt = now,
+                    UpdatedBy = "device-agent",
+                })
+                .Where(item => firstDelivery.Contains(item.CommandId) && item.DeliveredAtUtc == null)
+                .ExecuteCommandAsync();
+        }
+
+        return rows.Select(item => new DeviceAgentWireCommand { Id = item.CommandId, Type = item.CommandType }).ToList();
+    }
+
+    /// <summary>
+    /// 把心跳里的指令结果记到指令表上。只动「属于这台平板、还在等结果」的行：
+    /// 平板报别的平板的编号、报已经有结果的编号，都不会改到任何东西。
+    /// </summary>
+    private async Task ApplyCommandResultsAsync(DeviceAgentDevice device, JsonElement heartbeat, DateTime now)
+    {
+        var reported = new Dictionary<long, (string Status, string? Detail)>();
+        if (heartbeat.TryGetProperty("commandResults", out var results) && results.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in results.EnumerateArray().Take(MaxCommandsPerExchange))
+            {
+                if (item.ValueKind != JsonValueKind.Object || ReadLong(item, "id") is not (long id and > 0))
+                {
+                    continue;
+                }
+
+                var status = ReadString(item, "outcome", 20) switch
+                {
+                    "DONE" => DeviceAgentCommandStatuses.Done,
+                    "FAILED" => DeviceAgentCommandStatuses.Failed,
+                    "UNSUPPORTED" => DeviceAgentCommandStatuses.Unsupported,
+                    _ => null,
+                };
+                if (status is not null)
+                {
+                    reported[id] = (status, ReadString(item, "detail", 200));
+                }
+            }
+        }
+
+        var handledUpTo = ReadLong(heartbeat, "lastCommandId") ?? 0;
+        if (reported.Count == 0 && handledUpTo <= 0)
+        {
+            return;
+        }
+
+        var waiting = await db.Queryable<DeviceAgentCommand>()
+            .Where(item => !item.IsDeleted
+                && item.DeviceRowId == device.Id
+                && item.Status == DeviceAgentCommandStatuses.Pending)
+            .ToListAsync();
+        foreach (var row in waiting)
+        {
+            string status;
+            string? detail;
+            if (reported.TryGetValue(row.CommandId, out var result))
+            {
+                (status, detail) = result;
+            }
+            else if (handledUpTo >= row.CommandId)
+            {
+                // 管家只保留最近几条结果；它说已经处理过这个编号却没带结果，如实记成「不知道」。
+                (status, detail) = (DeviceAgentCommandStatuses.Unknown, "RESULT_NOT_REPORTED");
+            }
+            else
+            {
+                continue;
+            }
+
+            await db.Updateable<DeviceAgentCommand>()
+                .SetColumns(item => new DeviceAgentCommand
+                {
+                    Status = status,
+                    ResultDetail = detail,
+                    FinishedAtUtc = now,
+                    UpdatedAt = now,
+                    UpdatedBy = "device-agent",
+                })
+                .Where(item => item.CommandId == row.CommandId && item.Status == DeviceAgentCommandStatuses.Pending)
+                .ExecuteCommandAsync();
+            logger.LogInformation(
+                "设备管家设备 {DeviceId} 回报指令 {CommandId}（{CommandType}）：{Status} {Detail}",
+                device.DeviceId,
+                row.CommandId,
+                row.CommandType,
+                status,
+                detail);
+        }
     }
 
     public async Task<ApiResponse<DeviceAgentHeartbeatResponse>> RecordHeartbeatAsync(
@@ -320,6 +444,7 @@ public sealed partial class DeviceAgentService(
                 item.UpdatedBy,
             })
             .ExecuteCommandAsync();
+        await ApplyCommandResultsAsync(device, heartbeat, now);
         return ApiResponse<DeviceAgentHeartbeatResponse>.OK(new DeviceAgentHeartbeatResponse(now));
     }
 
@@ -361,7 +486,10 @@ public sealed partial class DeviceAgentService(
             .OrderBy(item => item.StoreCode)
             .OrderBy(item => item.EnrolledAtUtc)
             .ToListAsync();
-        return ApiResponse<List<DeviceAgentDeviceDto>>.OK(devices.Select(ToDto).ToList());
+        var latest = await LoadLatestLockResetCommandsAsync(devices.Select(item => item.Id).ToList());
+        var now = UtcNow;
+        return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
+            devices.Select(item => ToDto(item, latest.GetValueOrDefault(item.Id), now)).ToList());
     }
 
     public async Task<ApiResponse<DeviceAgentEnrollmentTokenCreatedDto>> CreateEnrollmentTokenAsync(
@@ -541,8 +669,103 @@ public sealed partial class DeviceAgentService(
             logger.LogInformation("{Operator} 吊销了设备管家设备 {DeviceId}", operatorName, normalizedId);
         }
 
-        return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
+        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
     }
+
+    public async Task<ApiResponse<DeviceAgentDeviceDto>> RequestLockPasswordResetAsync(string? deviceId, string operatorName)
+    {
+        var normalizedId = deviceId?.Trim().ToLowerInvariant();
+        if (!DeviceAgentCredentials.IsDeviceIdShapeValid(normalizedId))
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var device = await db.Queryable<DeviceAgentDevice>()
+            .FirstAsync(item => !item.IsDeleted && item.DeviceId == normalizedId);
+        if (device is null)
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        if (device.RevokedAtUtc is not null)
+        {
+            // 吊销的平板取不到策略，指令永远到不了它手上。
+            return Fail<DeviceAgentDeviceDto>("这台设备已被吊销，无法下达指令", DeviceAgentErrorCodes.DeviceRevoked);
+        }
+
+        if (!IsLockResetTokenActive(device.LastHeartbeatJson))
+        {
+            // 平板上没有生效的重置令牌时下了也白下：管家会直接回失败。在这里拦住，不留一条注定失败的记录。
+            return Fail<DeviceAgentDeviceDto>(
+                "这台平板现在不能远程重置：管家版本不支持，或重置令牌还没生效（要有人用现有密码解锁一次）",
+                DeviceAgentErrorCodes.LockResetUnavailable);
+        }
+
+        var now = UtcNow;
+        var alreadyWaiting = await db.Queryable<DeviceAgentCommand>()
+            .AnyAsync(item => !item.IsDeleted
+                && item.DeviceRowId == device.Id
+                && item.CommandType == DeviceAgentCommandTypes.ResetLockPassword
+                && item.Status == DeviceAgentCommandStatuses.Pending
+                && item.ExpiresAtUtc > now);
+        if (alreadyWaiting)
+        {
+            return Fail<DeviceAgentDeviceDto>("已经有一条重置指令在等这台平板执行", DeviceAgentErrorCodes.CommandPending);
+        }
+
+        var commandId = await db.Insertable(new DeviceAgentCommand
+        {
+            DeviceRowId = device.Id,
+            DeviceId = device.DeviceId,
+            StoreCode = device.StoreCode,
+            CommandType = DeviceAgentCommandTypes.ResetLockPassword,
+            Status = DeviceAgentCommandStatuses.Pending,
+            RequestedBy = operatorName.Length <= 100 ? operatorName : operatorName[..100],
+            RequestedAtUtc = now,
+            ExpiresAtUtc = now.AddHours(LockResetCommandValidHours),
+            CreatedAt = now,
+            CreatedBy = operatorName,
+        }).ExecuteReturnBigIdentityAsync();
+        // 这条日志就是审计记录的一部分：谁、什么时候、对哪家店哪台平板下了清空密码的指令。
+        logger.LogWarning(
+            "{Operator} 对门店 {StoreCode} 的设备管家设备 {DeviceId} 下达了重置锁屏密码指令 {CommandId}",
+            operatorName,
+            device.StoreCode,
+            device.DeviceId,
+            commandId);
+        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
+    }
+
+    /// <summary>每台设备最近一条「重置锁屏密码」指令。</summary>
+    private async Task<Dictionary<Guid, DeviceAgentCommand>> LoadLatestLockResetCommandsAsync(List<Guid> deviceRowIds)
+    {
+        if (deviceRowIds.Count == 0)
+        {
+            return new Dictionary<Guid, DeviceAgentCommand>();
+        }
+
+        var rows = await db.Queryable<DeviceAgentCommand>()
+            .Where(item => !item.IsDeleted
+                && item.CommandType == DeviceAgentCommandTypes.ResetLockPassword
+                && deviceRowIds.Contains(item.DeviceRowId))
+            .OrderBy(item => item.CommandId, OrderByType.Desc)
+            .ToListAsync();
+        return rows.GroupBy(item => item.DeviceRowId).ToDictionary(group => group.Key, group => group.First());
+    }
+
+    private async Task<DeviceAgentDeviceDto> ToDtoAsync(DeviceAgentDevice device)
+    {
+        var latest = await LoadLatestLockResetCommandsAsync([device.Id]);
+        return ToDto(device, latest.GetValueOrDefault(device.Id), UtcNow);
+    }
+
+    /// <summary>管家在最近一次心跳里报告重置令牌已生效。旧版管家不报这一项，按不能重置处理。</summary>
+    internal static bool IsLockResetTokenActive(string? heartbeatJson) =>
+        ParseHeartbeat(heartbeatJson) is { ValueKind: JsonValueKind.Object } heartbeat
+        && heartbeat.TryGetProperty("lockReset", out var lockReset)
+        && lockReset.ValueKind == JsonValueKind.Object
+        && lockReset.TryGetProperty("tokenActive", out var active)
+        && active.ValueKind == JsonValueKind.True;
 
     /// <summary>
     /// 平板搬到别的门店时用：只改总部记录里的门店，凭据不变，平板不用恢复出厂、也不用重新登记。
@@ -590,7 +813,7 @@ public sealed partial class DeviceAgentService(
 
         if (string.Equals(device.StoreCode, store.StoreCode, StringComparison.Ordinal))
         {
-            return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
+            return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
         }
 
         var now = UtcNow;
@@ -619,7 +842,7 @@ public sealed partial class DeviceAgentService(
             device.SerialNumber,
             previousStore,
             device.StoreCode);
-        return ApiResponse<DeviceAgentDeviceDto>.OK(ToDto(device));
+        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
     }
 
     // ---------------------------------------------------------------- 内部
@@ -679,26 +902,63 @@ public sealed partial class DeviceAgentService(
     private async Task<CashierBuild?> FindCashierBuildAsync(long versionCode)
     {
         var buildVersion = versionCode.ToString(CultureInfo.InvariantCulture);
-        var candidates = await db.Queryable<MobileAppBuild>()
+        var candidates = await InstallableCashierBuilds()
+            .Where(item => item.AppBuildVersion == buildVersion)
+            .OrderByDescending(item => item.CompletedAt)
+            .OrderByDescending(item => item.ReceivedAt)
+            .Take(8)
+            .ToListAsync();
+        var build = candidates.FirstOrDefault(HasValidSha256);
+        return build is null ? null : new CashierBuild(build.ArtifactSha256!.ToLowerInvariant(), build.CosArtifactUrl!);
+    }
+
+    /// <summary>能下发给平板的收银正式包。按版本号找包和给管理端列可选版本共用这一份筛选，两边口径不会走样。</summary>
+    private ISugarQueryable<MobileAppBuild> InstallableCashierBuilds() =>
+        db.Queryable<MobileAppBuild>()
             .Where(item =>
                 !item.IsDeleted
                 && item.AppKey == MobileAppKeys.PosIpad
                 && item.Platform == "android"
                 && item.Status == "finished"
                 && item.BuildProfile == CashierBuildProfile
-                && item.AppBuildVersion == buildVersion
                 && item.CosMirrorStatus == MobileAppBuildService.CosMirrorStatusSucceeded
                 && !string.IsNullOrEmpty(item.CosArtifactUrl)
                 && item.ArtifactSize != null
                 && item.ArtifactSize > 0
                 && item.ArtifactSize <= MobileAppBuildService.PublicAndroidArtifactMaxBytes
-                && !string.IsNullOrEmpty(item.ArtifactSha256))
+                && !string.IsNullOrEmpty(item.ArtifactSha256));
+
+    private static bool HasValidSha256(MobileAppBuild build) =>
+        build.ArtifactSha256 is { Length: 64 } sha && sha.All(Uri.IsHexDigit);
+
+    /// <summary>
+    /// 管理端策略页版本号下拉的选项：现在保存策略能通过校验的收银正式包，版本号从新到旧。
+    /// 同一个版本号出过多次包时只列一条（取最新完成的那次）。只看最近的一批构建，够选即可。
+    /// </summary>
+    private async Task<List<DeviceAgentCashierBuildOption>> ListCashierBuildOptionsAsync()
+    {
+        var recent = await InstallableCashierBuilds()
             .OrderByDescending(item => item.CompletedAt)
             .OrderByDescending(item => item.ReceivedAt)
-            .Take(8)
+            .Take(MaxCashierBuildOptions * 4)
             .ToListAsync();
-        var build = candidates.FirstOrDefault(item => item.ArtifactSha256 is { Length: 64 } sha && sha.All(Uri.IsHexDigit));
-        return build is null ? null : new CashierBuild(build.ArtifactSha256!.ToLowerInvariant(), build.CosArtifactUrl!);
+        return recent
+            .Where(HasValidSha256)
+            .Select(build => (
+                Build: build,
+                Code: long.TryParse(build.AppBuildVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var code) ? code : 0))
+            .Where(item => item.Code > 0)
+            .GroupBy(item => item.Code)
+            .Select(group => group.First())
+            .OrderByDescending(item => item.Code)
+            .Take(MaxCashierBuildOptions)
+            .Select(item => new DeviceAgentCashierBuildOption
+            {
+                VersionCode = item.Code,
+                AppVersion = string.IsNullOrWhiteSpace(item.Build.AppVersion) ? null : item.Build.AppVersion,
+                CompletedAtUtc = item.Build.CompletedAt is { } completed ? AsUtc(completed) : null,
+            })
+            .ToList();
     }
 
     /// <summary>校验并规范化管理端提交的策略。返回 (null, 原因) 表示不接受。</summary>
@@ -937,9 +1197,14 @@ public sealed partial class DeviceAgentService(
     private async Task<DeviceAgentPolicyDto> BuildPolicyDtoAsync(DeviceAgentPolicy? row)
     {
         var availableAgentVersionCode = agentArtifacts.Get()?.VersionCode;
+        var availableCashierBuilds = await ListCashierBuildOptionsAsync();
         if (row is null)
         {
-            return new DeviceAgentPolicyDto { AvailableAgentVersionCode = availableAgentVersionCode };
+            return new DeviceAgentPolicyDto
+            {
+                AvailableAgentVersionCode = availableAgentVersionCode,
+                AvailableCashierBuilds = availableCashierBuilds,
+            };
         }
 
         var document = ParseDocument(row.DocumentJson);
@@ -980,6 +1245,7 @@ public sealed partial class DeviceAgentService(
             UpdatedBy = row.UpdatedBy ?? row.CreatedBy,
             Problems = problems,
             AvailableAgentVersionCode = availableAgentVersionCode,
+            AvailableCashierBuilds = availableCashierBuilds,
         };
     }
 
@@ -1037,9 +1303,26 @@ public sealed partial class DeviceAgentService(
             ? number
             : null;
 
-    private static DeviceAgentDeviceDto ToDto(DeviceAgentDevice device) =>
+    private static DeviceAgentDeviceDto ToDto(DeviceAgentDevice device, DeviceAgentCommand? latestLockReset, DateTime now) =>
         new()
         {
+            CanResetLockPassword = device.RevokedAtUtc is null && IsLockResetTokenActive(device.LastHeartbeatJson),
+            LatestLockResetCommand = latestLockReset is null
+                ? null
+                : new DeviceAgentCommandDto
+                {
+                    CommandId = latestLockReset.CommandId,
+                    Type = latestLockReset.CommandType,
+                    Status = latestLockReset.Status == DeviceAgentCommandStatuses.Pending && latestLockReset.ExpiresAtUtc <= now
+                        ? DeviceAgentCommandStatuses.Expired
+                        : latestLockReset.Status,
+                    RequestedBy = latestLockReset.RequestedBy,
+                    RequestedAtUtc = AsUtc(latestLockReset.RequestedAtUtc),
+                    ExpiresAtUtc = AsUtc(latestLockReset.ExpiresAtUtc),
+                    DeliveredAtUtc = latestLockReset.DeliveredAtUtc is { } deliveredAt ? AsUtc(deliveredAt) : null,
+                    FinishedAtUtc = latestLockReset.FinishedAtUtc is { } finishedAt ? AsUtc(finishedAt) : null,
+                    ResultDetail = latestLockReset.ResultDetail,
+                },
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             SerialNumber = device.SerialNumber,

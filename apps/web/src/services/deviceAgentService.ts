@@ -1,11 +1,15 @@
 import type { ApiResponse } from '../types/api'
 import type {
+  DeviceAgentCashierBuild,
+  DeviceAgentCommand,
+  DeviceAgentCommandStatus,
   DeviceAgentCreateEnrollmentTokenPayload,
   DeviceAgentDevice,
   DeviceAgentEnrollmentTokenCreated,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatCashier,
+  DeviceAgentHeartbeatLockReset,
   DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
@@ -23,6 +27,8 @@ const MAX_UNTRUSTED_TEXT = 500
 
 const SYSTEM_UPDATE_TYPES: DeviceAgentSystemUpdateType[] = ['none', 'automatic', 'postpone', 'windowed']
 const RESTRICTIONS: DeviceAgentRestriction[] = ['no_factory_reset', 'no_safe_boot', 'no_add_user']
+const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ['Pending', 'Done', 'Failed', 'Unsupported', 'Unknown', 'Expired']
+const MAX_CASHIER_BUILDS = 50
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -98,6 +104,34 @@ function normalizeHeartbeatCashier(value: unknown): DeviceAgentHeartbeatCashier 
   return { storeCode, deviceCode, reportedAtMs: asNullableNumber(raw.reportedAtMs) }
 }
 
+// 旧版管家不上报这一项；两个布尔值都得是真正的布尔才认。
+function normalizeHeartbeatLockReset(value: unknown): DeviceAgentHeartbeatLockReset | null {
+  const raw = asRecord(value)
+  return typeof raw.tokenRegistered === 'boolean' && typeof raw.tokenActive === 'boolean'
+    ? { tokenRegistered: raw.tokenRegistered, tokenActive: raw.tokenActive }
+    : null
+}
+
+function normalizeCommand(value: unknown): DeviceAgentCommand | null {
+  const raw = asRecord(value)
+  const commandId = asNullableNumber(raw.commandId)
+  if (commandId === null) {
+    return null
+  }
+  const status = asString(raw.status) as DeviceAgentCommandStatus
+  return {
+    commandId,
+    // 认不出的状态按「结果不明」显示，不能当成已完成。
+    status: COMMAND_STATUSES.includes(status) ? status : 'Unknown',
+    requestedBy: asNullableString(raw.requestedBy),
+    requestedAtUtc: asNullableString(raw.requestedAtUtc),
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    deliveredAtUtc: asNullableString(raw.deliveredAtUtc),
+    finishedAtUtc: asNullableString(raw.finishedAtUtc),
+    resultDetail: clip(asNullableString(raw.resultDetail)),
+  }
+}
+
 function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null
@@ -116,6 +150,7 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
       .map((item) => clip(item) ?? ''),
     sentAtMs: asNullableNumber(raw.sentAtMs),
     cashier: normalizeHeartbeatCashier(raw.cashier),
+    lockReset: normalizeHeartbeatLockReset(raw.lockReset),
   }
 }
 
@@ -139,7 +174,19 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     lastHeartbeat: normalizeHeartbeat(raw.lastHeartbeat),
     revokedAtUtc: asNullableString(raw.revokedAtUtc),
     revokedBy: asNullableString(raw.revokedBy),
+    canResetLockPassword: raw.canResetLockPassword === true,
+    latestLockResetCommand: normalizeCommand(raw.latestLockResetCommand),
   }
+}
+
+function normalizeCashierBuilds(value: unknown): DeviceAgentCashierBuild[] {
+  return (Array.isArray(value) ? value : []).slice(0, MAX_CASHIER_BUILDS).flatMap((item) => {
+    const raw = asRecord(item)
+    const versionCode = asNullableNumber(raw.versionCode)
+    return versionCode !== null && Number.isInteger(versionCode) && versionCode > 0
+      ? [{ versionCode, appVersion: asNullableString(raw.appVersion), completedAtUtc: asNullableString(raw.completedAtUtc) }]
+      : []
+  })
 }
 
 function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
@@ -196,6 +243,7 @@ function normalizePolicy(value: unknown): DeviceAgentPolicy {
     updatedBy: asNullableString(raw.updatedBy),
     problems: asStringList(raw.problems),
     availableAgentVersionCode: asNullableNumber(raw.availableAgentVersionCode),
+    availableCashierBuilds: normalizeCashierBuilds(raw.availableCashierBuilds),
   }
 }
 
@@ -245,6 +293,18 @@ export async function createDeviceAgentEnrollmentToken(
 export async function revokeDeviceAgentDevice(deviceId: string): Promise<DeviceAgentDevice> {
   const response = await request.post<ApiResponse<unknown>>(
     `${API_BASE}/devices/${encodeURIComponent(deviceId)}/revoke`,
+    {},
+  )
+  return normalizeDevice(unwrapApiData(response))
+}
+
+/**
+ * 给这台平板下达「清空锁屏密码」。平板下次同步（约 15 分钟内，重启后不用解锁也会同步）时执行；
+ * 返回更新后的这一行，里面带着刚下达的这条指令。
+ */
+export async function resetDeviceAgentLockPassword(deviceId: string): Promise<DeviceAgentDevice> {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/reset-lock-password`,
     {},
   )
   return normalizeDevice(unwrapApiData(response))

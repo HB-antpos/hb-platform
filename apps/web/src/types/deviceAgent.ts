@@ -37,11 +37,38 @@ export interface DeviceAgentHeartbeatCashier {
   reportedAtMs: number | null
 }
 
+/**
+ * 管家上报的「远程重置锁屏密码」准备情况。旧版管家不上报，此时为 null。
+ * 重置令牌要等有人用现有密码把平板解锁过一次才生效；没生效时总部重置不了。
+ */
+export interface DeviceAgentHeartbeatLockReset {
+  tokenRegistered: boolean
+  tokenActive: boolean
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[]
   policyProblems: string[]
   sentAtMs: number | null
   cashier: DeviceAgentHeartbeatCashier | null
+  lockReset: DeviceAgentHeartbeatLockReset | null
+}
+
+/** 指令状态。Expired 只出现在管理端结果里：还没被平板取走就过了有效期。 */
+export type DeviceAgentCommandStatus = 'Pending' | 'Done' | 'Failed' | 'Unsupported' | 'Unknown' | 'Expired'
+
+/** 总部给一台平板下的一条指令（目前只有重置锁屏密码）。 */
+export interface DeviceAgentCommand {
+  commandId: number
+  status: DeviceAgentCommandStatus
+  requestedBy: string | null
+  requestedAtUtc: string | null
+  expiresAtUtc: string | null
+  /** 平板取走指令的时间；还没取走为 null。 */
+  deliveredAtUtc: string | null
+  finishedAtUtc: string | null
+  /** 没做成时的原因码（平板上报或主后台判定），只当文本展示。 */
+  resultDetail: string | null
 }
 
 export interface DeviceAgentDevice {
@@ -62,6 +89,17 @@ export interface DeviceAgentDevice {
   lastHeartbeat: DeviceAgentHeartbeat | null
   revokedAtUtc: string | null
   revokedBy: string | null
+  /** 主后台按最近一次上报判断：现在下达重置指令平板能不能执行。旧版主后台不返回，按不能处理。 */
+  canResetLockPassword: boolean
+  latestLockResetCommand: DeviceAgentCommand | null
+}
+
+/** 版本发布中心里能选的收银正式包，口径与主后台保存策略时的校验一致。 */
+export interface DeviceAgentCashierBuild {
+  versionCode: number
+  /** 包的版本名（如 1.0.14），只用于显示。 */
+  appVersion: string | null
+  completedAtUtc: string | null
 }
 
 export interface DeviceAgentCashierPolicy {
@@ -128,6 +166,8 @@ export interface DeviceAgentPolicy {
   problems: string[]
   /** 服务器上现在放着的管家安装包版本号；没有（或没通过校验）为 null，此时不能启用管家自升级。 */
   availableAgentVersionCode: number | null
+  /** 版本号下拉的选项（版本号从新到旧）。旧版主后台不返回，此时为空。 */
+  availableCashierBuilds: DeviceAgentCashierBuild[]
 }
 
 export interface DeviceAgentCreateEnrollmentTokenPayload {

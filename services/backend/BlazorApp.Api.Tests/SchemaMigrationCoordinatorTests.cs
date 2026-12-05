@@ -142,6 +142,8 @@ public sealed class SchemaMigrationCoordinatorTests
         Assert.Contains("VerifyFaceStoreProfileEngineAsync", runtimeMethods);
         Assert.Contains("ApplyDeviceAgentAsync", runtimeMethods);
         Assert.Contains("VerifyDeviceAgentAsync", runtimeMethods);
+        Assert.Contains("ApplyDeviceAgentCommandAsync", runtimeMethods);
+        Assert.Contains("VerifyDeviceAgentCommandAsync", runtimeMethods);
         Assert.Contains("ApplyAppPushAsync", runtimeMethods);
         Assert.Contains("VerifyAppPushAsync", runtimeMethods);
         Assert.Contains("ApplyUserLoginRestrictionAsync", runtimeMethods);
@@ -892,6 +894,7 @@ public sealed class SchemaMigrationCoordinatorTests
             SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId
         );
         runtime.MarkApplied(SchemaDatabase.Main, SchemaMigrationCoordinator.DeviceAgentMigrationId);
+        runtime.MarkApplied(SchemaDatabase.Main, SchemaMigrationCoordinator.DeviceAgentCommandMigrationId);
         runtime.MarkApplied(SchemaDatabase.Posm, SchemaMigrationCoordinator.PosmMigrationId);
         runtime.MarkApplied(
             SchemaDatabase.Posm,
@@ -1415,6 +1418,7 @@ public sealed class SchemaMigrationCoordinatorTests
                 "Check:Main:20261203.001-face-unwelcome-renewal",
                 "Check:Main:20261204.001-face-store-profile-engine",
                 "Check:Main:20261205.001-device-agent",
+                "Check:Main:20261206.001-device-agent-command",
                 "Check:Posm:20260827.001-hbweb-posm-baseline",
                 "Check:Posm:20260831.001-mobile-device-activation",
                 "Check:Posm:20260903.001-linkly-multi-terminal",
@@ -1699,310 +1703,314 @@ public sealed class SchemaMigrationCoordinatorTests
         // 然后是排班用餐次数（10-02）、可上班时间的不能上班类型（10-03）、敏感申请生日列与须改密标记表（10-04），未成年用工合规（10-04），然后是找回密码验证码表（10-04），然后是验证码表的新邮箱列（10-05），然后是 Mobile 安卓原生最低构建号策略表（10-05），然后是门店小票资料下发的两张新表（10-07），然后是考勤用餐休息的两张新表（10-07），然后是分店现金管理的六张新表（10-08），然后是门店小票资料「代金券使用说明 / 分期条款」两列（10-08）、贺卡填报供应商与批次三列（10-09）、客显广告版式三列（10-09），然后是通知平台的两张新表（10-12），然后是人脸抓拍接收的三张新表（10-13），然后是人脸比对的九张新表（10-14），然后是门店价格更新已通知记录表（10-15），然后是新品到店每日推送的两张新表（10-15），然后是班中定位批量上传的两列与过滤唯一索引（10-15），然后是门店分时客流报表表（10-16）与名单命中自动确认阈值列（10-16），然后是 App 系统推送的设备表与发件箱（10-17）、「不允许登录」标记表与价格变更任务页面设置表（10-17），最后是用户姓名拆分的四个新列（10-18）。
         Assert.Equal(
             SchemaMigrationCoordinator.LocalSupplierCategoryMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^77].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^78].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.CompactBoardMonthlyMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^76].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^77].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.WarehouseOrderPickingMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^75].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^76].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.WarehouseOrderPickStockoutMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^74].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^75].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.WarehouseOrderPickAssignmentMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^73].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^74].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceScheduleMealBreakMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^72].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^73].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceAvailabilityUnavailableMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^71].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^72].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.EmployeeProfileSensitiveBirthdayMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^70].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^71].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserPasswordChangeRequirementMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^69].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^70].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.EmployeeMinorComplianceMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^68].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^69].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserPasswordResetCodeMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^67].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^68].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserPasswordResetCodeTargetEmailMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^66].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^67].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MobileAndroidNativeUpdatePolicyMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^65].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^66].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StoreReceiptProfileReleaseMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^64].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^65].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceMealBreakMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^63].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^64].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StoreCashManagementMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^62].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^63].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StoreReceiptTermsMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^61].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^62].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SeasonalCardSupplierBatchMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^60].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^61].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AdvertisementOrientationMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^59].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^60].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AppNotificationMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^58].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^59].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceCaptureMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^57].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^58].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceMatchMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^56].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^57].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StorePriceUpdateNoticeMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^55].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^56].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.ContainerNewProductNoticeMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^54].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^55].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceLocationSampleBatchMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^53].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^54].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceTrafficHourlyMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^52].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^53].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceUnwelcomeAutoConfirmMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^51].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^52].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AppPushMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^50].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^51].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserLoginRestrictionMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^49].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^50].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StorePriceUpdateSettingMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^48].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^49].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserNamePartsMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^47].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^48].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.WarehouseOrderReturnFieldsMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^46].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^47].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SupplierPreorderMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^45].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^46].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SupplierPreorderHistoryMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^44].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^45].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SupplierPreorderItemImageMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^43].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^44].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SupplierPreorderRevisionMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^42].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^43].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StorePosApiEntryMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^41].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^42].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.HelpFaqMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^40].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^41].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceReviewAutoClockOutMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^39].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^40].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendancePayrollLeaveMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^38].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^39].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.RoleLevelMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^37].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^38].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosApiEntryUsageMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^36].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^37].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MainApiEntryUsageMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^35].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^36].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobConnectionMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^34].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^35].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobEmployeeBindingMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^33].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^34].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayCategoryMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^32].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^33].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobEmployeeSyncBatchMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^31].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^32].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayCategoryCasualMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^30].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^31].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayslipMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^29].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^30].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.UserPreferenceMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^28].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^29].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayslipExportMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^27].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^28].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobTimesheetPushMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^26].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^27].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayCategoryPublicHolidayMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^25].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^26].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SmsSendLogMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^24].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^25].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceSettingsSingleActiveMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^23].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^24].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosReceiptShareLinkMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^22].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^23].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PlanogramMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^21].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^22].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StaffNotificationMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^20].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^21].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StaffNotificationSmsSenderMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^19].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^20].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.SupplierPreorderHqAdjustMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^18].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^19].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.StoreSpecialProductCategoryMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^17].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^18].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosCashMovementPermissionMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^16].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^17].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.ScanPackingMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^15].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^16].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PickRecordCartonMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^14].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^15].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosSettingsMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^13].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^14].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PackBlankCartonsMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^12].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^13].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.MyobPayslipSnapshotMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^11].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^12].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.EmployeeProfileHireDateMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^10].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^11].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^9].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^10].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendancePayCashOverrideMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^8].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^9].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceOvertimeThresholdMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^7].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^8].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AttendanceNoShowApprovalMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^6].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^7].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.PosIpadOtaPlatformMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^5].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^6].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.AndroidNativeUpdatePolicyScopeMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^4].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^5].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^3].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^4].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId,
-            SchemaMigrationCoordinator.MainMigrationSteps[^2].MigrationId
+            SchemaMigrationCoordinator.MainMigrationSteps[^3].MigrationId
         );
         Assert.Equal(
             SchemaMigrationCoordinator.DeviceAgentMigrationId,
+            SchemaMigrationCoordinator.MainMigrationSteps[^2].MigrationId
+        );
+        Assert.Equal(
+            SchemaMigrationCoordinator.DeviceAgentCommandMigrationId,
             SchemaMigrationCoordinator.MainMigrationSteps[^1].MigrationId
         );
         Assert.Equal("20261007.001-store-receipt-profile-release", SchemaMigrationCoordinator.StoreReceiptProfileReleaseMigrationId);
@@ -2146,6 +2154,7 @@ public sealed class SchemaMigrationCoordinatorTests
             SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId,
             SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId,
             SchemaMigrationCoordinator.DeviceAgentMigrationId,
+            SchemaMigrationCoordinator.DeviceAgentCommandMigrationId,
         })
         {
             var apply = $"Apply:Main:{migrationId}";
@@ -3378,7 +3387,7 @@ public sealed class SchemaMigrationCoordinatorTests
 
         // 只在 Main 迁移链（之后又追加了「手填现金金额」「加班候选门槛」「缺勤待审设置」迁移，所以现在排在倒数第四）
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal(SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId, mainIds[^9]);
+        Assert.Equal(SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId, mainIds[^10]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,
             step => step.MigrationId == SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId);
@@ -3424,7 +3433,7 @@ public sealed class SchemaMigrationCoordinatorTests
 
         // 只在 Main 迁移链，且是最后一步
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal(SchemaMigrationCoordinator.AttendancePayCashOverrideMigrationId, mainIds[^8]);
+        Assert.Equal(SchemaMigrationCoordinator.AttendancePayCashOverrideMigrationId, mainIds[^9]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,
             step => step.MigrationId == SchemaMigrationCoordinator.AttendancePayCashOverrideMigrationId);
@@ -3450,7 +3459,7 @@ public sealed class SchemaMigrationCoordinatorTests
         Assert.Contains("c.[is_nullable] = 0", AttendanceOvertimeThresholdSchema.VerifySql, StringComparison.Ordinal);
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal(SchemaMigrationCoordinator.AttendanceOvertimeThresholdMigrationId, mainIds[^7]);
+        Assert.Equal(SchemaMigrationCoordinator.AttendanceOvertimeThresholdMigrationId, mainIds[^8]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,
             step => step.MigrationId == SchemaMigrationCoordinator.AttendanceOvertimeThresholdMigrationId);
@@ -3479,7 +3488,7 @@ public sealed class SchemaMigrationCoordinatorTests
         Assert.Contains("ty.[name] = N'int'", AttendanceNoShowApprovalSchema.VerifySql, StringComparison.Ordinal);
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal(SchemaMigrationCoordinator.AttendanceNoShowApprovalMigrationId, mainIds[^6]);
+        Assert.Equal(SchemaMigrationCoordinator.AttendanceNoShowApprovalMigrationId, mainIds[^7]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,
             step => step.MigrationId == SchemaMigrationCoordinator.AttendanceNoShowApprovalMigrationId);
@@ -3535,7 +3544,7 @@ public sealed class SchemaMigrationCoordinatorTests
         }
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal(SchemaMigrationCoordinator.PosIpadOtaPlatformMigrationId, mainIds[^5]);
+        Assert.Equal(SchemaMigrationCoordinator.PosIpadOtaPlatformMigrationId, mainIds[^6]);
         Assert.True(
             mainIds.IndexOf(SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId)
                 < mainIds.IndexOf(SchemaMigrationCoordinator.PosIpadOtaPlatformMigrationId)
@@ -3575,7 +3584,7 @@ public sealed class SchemaMigrationCoordinatorTests
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
         Assert.Equal("20261202.001-android-native-update-policy-scope", SchemaMigrationCoordinator.AndroidNativeUpdatePolicyScopeMigrationId);
-        Assert.Equal(SchemaMigrationCoordinator.AndroidNativeUpdatePolicyScopeMigrationId, mainIds[^4]);
+        Assert.Equal(SchemaMigrationCoordinator.AndroidNativeUpdatePolicyScopeMigrationId, mainIds[^5]);
         Assert.True(
             mainIds.IndexOf(SchemaMigrationCoordinator.MobileAndroidNativeUpdatePolicyMigrationId)
                 < mainIds.IndexOf(SchemaMigrationCoordinator.AndroidNativeUpdatePolicyScopeMigrationId)
@@ -3617,7 +3626,7 @@ public sealed class SchemaMigrationCoordinatorTests
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
         Assert.Equal("20261203.001-face-unwelcome-renewal", SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId);
-        Assert.Equal(SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId, mainIds[^3]);
+        Assert.Equal(SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId, mainIds[^4]);
         Assert.True(
             mainIds.IndexOf(SchemaMigrationCoordinator.FaceMatchMigrationId)
                 < mainIds.IndexOf(SchemaMigrationCoordinator.FaceUnwelcomeRenewalMigrationId)
@@ -3662,7 +3671,7 @@ public sealed class SchemaMigrationCoordinatorTests
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
         Assert.Equal("20261204.001-face-store-profile-engine", SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId);
-        Assert.Equal(SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId, mainIds[^2]);
+        Assert.Equal(SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId, mainIds[^3]);
         Assert.True(
             mainIds.IndexOf(SchemaMigrationCoordinator.FaceMatchMigrationId)
                 < mainIds.IndexOf(SchemaMigrationCoordinator.FaceStoreProfileEngineMigrationId)
@@ -3735,10 +3744,63 @@ public sealed class SchemaMigrationCoordinatorTests
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
         Assert.Equal("20261205.001-device-agent", SchemaMigrationCoordinator.DeviceAgentMigrationId);
-        Assert.Equal(SchemaMigrationCoordinator.DeviceAgentMigrationId, mainIds[^1]);
+        // 后面只多了一条指令表的迁移。
+        Assert.Equal(SchemaMigrationCoordinator.DeviceAgentMigrationId, mainIds[^2]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,
             step => step.MigrationId == SchemaMigrationCoordinator.DeviceAgentMigrationId);
+    }
+
+    [Fact]
+    public void DeviceAgentCommandSchema_错误号54933至54935_指令表幂等新建_编号自增_权限码幂等入库_不动现有表_排在Main迁移链末尾()
+    {
+        var apply = DeviceAgentCommandSchema.ApplySql;
+        var verify = DeviceAgentCommandSchema.VerifySql;
+        // 54933 = 表缺失，54934 = 列签名不兼容，54935 = 自增主键或索引不兼容；三个都只在只读门禁里。
+        foreach (var code in new[] { "THROW 54933", "THROW 54934", "THROW 54935" })
+        {
+            Assert.Contains(code, verify, StringComparison.Ordinal);
+            Assert.DoesNotContain(code, apply, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("IF OBJECT_ID(N'dbo.DeviceAgentCommand', N'U') IS NULL", apply, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE [dbo].[DeviceAgentCommand]", apply, StringComparison.Ordinal);
+        // 管家靠「编号只增不减」防重复执行与重放，所以编号必须由数据库自增分配，门禁也要查这一点。
+        Assert.Contains("[CommandId] bigint IDENTITY(1,1) NOT NULL", apply, StringComparison.Ordinal);
+        Assert.Contains("CONSTRAINT [PK_DeviceAgentCommand] PRIMARY KEY CLUSTERED ([CommandId])", apply, StringComparison.Ordinal);
+        Assert.Contains("sys.identity_columns", verify, StringComparison.Ordinal);
+        Assert.Contains("AND [name] = N'IX_DeviceAgentCommand_Device'", apply, StringComparison.Ordinal);
+        // 非过滤索引：手工用 sqlcmd 执行不需要额外开关。
+        Assert.DoesNotContain("WHERE [IsDeleted]", apply, StringComparison.Ordinal);
+
+        // 新权限码随迁移入库，已存在就不再插；权限表不存在（隔离测试库）时跳过。
+        Assert.Contains("IF OBJECT_ID(N'[dbo].[HbwebSysPermissions]', N'U') IS NOT NULL", apply, StringComparison.Ordinal);
+        Assert.Contains("N'DeviceRegistration.DeviceAgent.ResetLockPassword'", apply, StringComparison.Ordinal);
+        Assert.Contains("WHERE NOT EXISTS (", apply, StringComparison.Ordinal);
+
+        // 只新建一张表、插一行权限，不碰任何现有表的结构与数据。
+        foreach (var forbidden in new[] { "DROP ", "DELETE FROM", "TRUNCATE", "UPDATE ", "ALTER TABLE", "ALTER COLUMN" })
+        {
+            Assert.DoesNotContain(forbidden, apply, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 只读门禁里登记的列数与实体属性数一致：实体加了列却忘了改迁移时在这里就红。
+        var properties = typeof(BlazorApp.Api.Models.DeviceAgentCommand).GetProperties().Select(property => property.Name).ToList();
+        Assert.Equal(
+            properties.Count,
+            System.Text.RegularExpressions.Regex.Matches(verify, @"\(N'DeviceAgentCommand', N'\w+', N'\w+', -?\d+, [01]\)").Count);
+        foreach (var property in properties)
+        {
+            Assert.Contains($"(N'DeviceAgentCommand', N'{property}', ", verify, StringComparison.Ordinal);
+            Assert.Contains($"[{property}] ", apply, StringComparison.Ordinal);
+        }
+
+        var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
+        Assert.Equal("20261206.001-device-agent-command", SchemaMigrationCoordinator.DeviceAgentCommandMigrationId);
+        Assert.Equal(SchemaMigrationCoordinator.DeviceAgentCommandMigrationId, mainIds[^1]);
+        Assert.DoesNotContain(
+            SchemaMigrationCoordinator.PosmMigrationSteps,
+            step => step.MigrationId == SchemaMigrationCoordinator.DeviceAgentCommandMigrationId);
     }
 
     [Fact]
@@ -5839,6 +5901,23 @@ public sealed class SchemaMigrationCoordinatorTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Events.Add("VerifyDeviceAgent");
+            return Task.CompletedTask;
+        }
+
+        public async Task ApplyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+        {
+            await ApplyAsync(
+                SchemaDatabase.Main,
+                SchemaMigrationCoordinator.DeviceAgentCommandMigrationId,
+                cancellationToken
+            );
+            await VerifyDeviceAgentCommandAsync(cancellationToken);
+        }
+
+        public Task VerifyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Events.Add("VerifyDeviceAgentCommand");
             return Task.CompletedTask;
         }
 
