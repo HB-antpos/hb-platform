@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -45,7 +47,8 @@ import com.hbweb.deviceagent.policy.LockScreenReset
  *   → 停用桌面页 → 清浏览器受管配置 → 恢复锁屏。
  * 每一步单独容错，失败原因收集起来随心跳上报（与 BaselineApplier 同一个写法）。
  *
- * 同步线程、桌面页、维护模式到期的定时任务都会调进来，所以本类所有对外方法用同一把进程内的锁串行。
+ * 同步线程、桌面页、维护模式到期的定时（任务和闹钟各一个）、崩溃后重新锁上的闹钟都会调进来，
+ * 所以本类所有对外方法用同一把进程内的锁串行。
  */
 internal class KioskController(context: Context) {
   private val context: Context = context.applicationContext
@@ -65,15 +68,20 @@ internal class KioskController(context: Context) {
    * @param launchHome 是否在锁上时拉起桌面页；桌面页自己调进来时为 false。
    * @return 这一轮遇到的问题，随心跳上报。
    */
-  fun reconcile(policy: KioskPolicy, policyVersion: Long, unauthorized: Boolean, launchHome: Boolean = true): List<String> =
-    synchronized(lock) {
+  fun reconcile(
+    policy: KioskPolicy,
+    policyVersion: Long,
+    unauthorized: Boolean,
+    launchHome: Boolean = true,
+  ): List<String> {
+    val problems = synchronized(lock) {
       val problems = mutableListOf<String>()
       val now = System.currentTimeMillis()
       var runtime = store.kioskRuntime
       if (runtime.maintenanceUntilMs in 1..now) {
         // 维护模式到点：名单在下面按策略重新写一遍，临时放行的包随之收回，属于它们的界面会被系统结束。
         runtime = runtime.copy(maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.MAINTENANCE_EXPIRED)
-        KioskTimerJobService.cancel(context)
+        cancelMaintenanceTimer()
       }
       val decision = KioskDecider.decide(
         KioskFacts(
@@ -93,9 +101,51 @@ internal class KioskController(context: Context) {
         KioskAction.STAY_OUT -> runtime.withState(decision.state, decision.reason, decision.detail, now)
         KioskAction.LOCK -> enter(policy, runtime, decision.state, launchHome, problems, now)
       }
+      // 维护还没到点：把到点的定时再排一遍。闹钟是分几步逼近目标时刻的（见 ConvergingAlarm），每一步都走到这里；
+      // 重启之后闹钟没了，也靠开机那一轮同步在这里补上。
+      if (runtime.active && runtime.maintenanceActive(now)) armMaintenanceTimer(runtime.maintenanceUntilMs - now)
       store.kioskRuntime = runtime
       problems
     }
+    if (launchHome) awaitHome()
+    return problems
+  }
+
+  /**
+   * 拉起桌面页是异步的：等系统真的锁上（通常几百毫秒），把状态落成「已锁」再回去发心跳。
+   * 不等的话这一轮心跳会把刚锁上的平板报成「等待回到主屏」，总部要到下一轮才看到真实状态（联想实测）。
+   * 不能只等桌面页自己落状态：系统进入锁定也是异步的，桌面页回到前台那一刻系统可能还报「没锁」（联想实测）。
+   * 等不到就算了，状态照旧是「等待回到主屏」。在锁外面等：桌面页回到前台时要拿同一把锁。主线程上不等。
+   */
+  private fun awaitHome() {
+    if (Looper.myLooper() == Looper.getMainLooper()) return
+    val deadline = SystemClock.elapsedRealtime() + HOME_WAIT_MS
+    while (SystemClock.elapsedRealtime() < deadline) {
+      if (store.kioskRuntime.state != KioskState.PENDING_HOME) return
+      if (activityManager.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) {
+        settleLocked()
+        return
+      }
+      try {
+        Thread.sleep(HOME_POLL_MS)
+      } catch (error: InterruptedException) {
+        Thread.currentThread().interrupt()
+        return
+      }
+    }
+  }
+
+  /** 系统已经锁上、状态还停在「等待回到主屏」：在这里补做「锁上之后」的事并落状态（与桌面页回到前台时相同）。 */
+  private fun settleLocked() {
+    synchronized(lock) {
+      val runtime = store.kioskRuntime
+      if (!runtime.active || runtime.state != KioskState.PENDING_HOME) return
+      if (activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) return
+      val policy = cachedPolicy()?.kiosk
+      if (policy == null || !policy.enabled) return
+      store.kioskRuntime = markLocked(policy, runtime, System.currentTimeMillis())
+    }
+  }
 
   /** 用本机缓存的策略再算一轮（桌面页、维护模式到期、应答码之后用；不联网）。 */
   fun reconcileFromCache(launchHome: Boolean = true): List<String> {
@@ -106,6 +156,23 @@ internal class KioskController(context: Context) {
       unauthorized = store.unauthorizedStreak >= UNAUTHORIZED_RELEASE_STREAK,
       launchHome = launchHome,
     )
+  }
+
+  /**
+   * 桌面页每次回到前台时调用（主线程）：维护到点了就在这里收回（定时都没响时的兜底），
+   * 还没到点只把定时补上，不拿锁、不动系统设置。没在维护模式时什么都不做。
+   * @return 这一次是否收回了维护（桌面页要重画入口）。
+   */
+  fun refreshMaintenance(): Boolean {
+    val until = store.kioskRuntime.maintenanceUntilMs
+    if (until <= 0) return false
+    val now = System.currentTimeMillis()
+    if (until > now) {
+      armMaintenanceTimer(until - now)
+      return false
+    }
+    reconcileFromCache(launchHome = false)
+    return true
   }
 
   /**
@@ -125,18 +192,22 @@ internal class KioskController(context: Context) {
           // 起不来就留在 PENDING_HOME，心跳里能看到。
         }
       }
-      val now = System.currentTimeMillis()
       if (activityManager.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) {
         val policy = cachedPolicy()?.kiosk
         // 策略已经不要锁（下一轮同步会解开）时不做「锁上之后」的事，免得刚要解开又禁了调试。
         if (policy == null || !policy.enabled) return
-        // 这里的问题没有心跳可带；要紧的（清过锁屏密码）记进运行状态，下一次心跳报。
-        runtime = afterLocked(policy, runtime, mutableListOf())
-        val state = if (runtime.maintenanceActive(now)) KioskState.MAINTENANCE else KioskState.LOCKED
-        runtime = runtime.withState(state, KioskChangeReason.POLICY, null, now)
+        runtime = markLocked(policy, runtime, System.currentTimeMillis())
       }
       store.kioskRuntime = runtime
     }
+  }
+
+  /** 锁上之后：禁调试、清锁屏密码，状态落成「已锁」或「维护中」。调用方持锁。 */
+  private fun markLocked(policy: KioskPolicy, previous: KioskRuntime, now: Long): KioskRuntime {
+    // 这里的问题没有心跳可带；要紧的（清过锁屏密码）记进运行状态，下一次心跳报。
+    val runtime = afterLocked(policy, previous, mutableListOf())
+    val state = if (runtime.maintenanceActive(now)) KioskState.MAINTENANCE else KioskState.LOCKED
+    return runtime.withState(state, KioskChangeReason.POLICY, null, now)
   }
 
   /** 店员输入的应答码对上了：进维护模式，或者完全解除。 */
@@ -148,7 +219,7 @@ internal class KioskController(context: Context) {
         runtime.copy(suspendedAtMs = now, maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.UNLOCK_CODE)
       } else {
         val until = now + action.maintenanceMinutes * 60_000L
-        KioskTimerJobService.schedule(context, until - now)
+        armMaintenanceTimer(until - now)
         runtime.copy(maintenanceUntilMs = until, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.UNLOCK_CODE)
       }
     }
@@ -438,7 +509,7 @@ internal class KioskController(context: Context) {
     } else {
       runtime = runtime.copy(keyguardDisabledByKiosk = false)
     }
-    KioskTimerJobService.cancel(context)
+    cancelMaintenanceTimer()
     // 名单清不掉就还算锁着，下一轮再试；其余几步失败只上报。
     return if (cleared) runtime.copy(active = false, maintenanceUntilMs = 0) else runtime
   }
@@ -455,6 +526,17 @@ internal class KioskController(context: Context) {
   }
 
   // ---------------------------------------------------------------- 小工具
+
+  /** 维护到点的定时：任务（跨重启保留）和闹钟（不受温控限制）各排一个，谁先到谁收回。 */
+  private fun armMaintenanceTimer(remainingMs: Long) {
+    KioskTimerJobService.schedule(context, remainingMs)
+    KioskAlarmReceiver.scheduleMaintenance(context, remainingMs)
+  }
+
+  private fun cancelMaintenanceTimer() {
+    KioskTimerJobService.cancel(context)
+    KioskAlarmReceiver.cancelMaintenance(context)
+  }
 
   private fun cachedPolicy() = store.policyJson?.let { json ->
     try {
@@ -521,5 +603,9 @@ internal class KioskController(context: Context) {
 
     /** 连续这么多轮取策略都被拒绝（约 1 小时）才自动解除锁机。 */
     const val UNAUTHORIZED_RELEASE_STREAK = 4
+
+    /** 拉起桌面页后最多等它落状态这么久（联想上通常几百毫秒）。 */
+    private const val HOME_WAIT_MS = 3_000L
+    private const val HOME_POLL_MS = 100L
   }
 }

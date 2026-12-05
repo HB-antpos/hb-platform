@@ -239,6 +239,18 @@ internal class AgentStore(context: Context) {
       prefs.edit().putBoolean(KEY_KIOSK_CRASH_TEST, value).commit()
     }
 
+  /** 只有调试包认：桌面页下一次回到前台时崩一次，验证崩溃一次之后自动锁回（真机验证清单第 3 项）。 */
+  fun armKioskCrashOnce(value: Boolean) {
+    prefs.edit().putBoolean(KEY_KIOSK_CRASH_ONCE, value).commit()
+  }
+
+  /** 取走「崩一次」开关：开着就先关掉再返回 true，保证只崩一次。 */
+  fun takeKioskCrashOnce(): Boolean {
+    if (!BuildConfig.DEBUG || !prefs.getBoolean(KEY_KIOSK_CRASH_ONCE, false)) return false
+    prefs.edit().putBoolean(KEY_KIOSK_CRASH_ONCE, false).commit()
+    return true
+  }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -285,6 +297,7 @@ internal class AgentStore(context: Context) {
     const val KEY_CRASH_HISTORY = "kioskCrashHistory"
     const val KEY_UNAUTHORIZED_STREAK = "unauthorizedStreak"
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
+    const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
     const val KEY_LAST_SYNC_SUMMARY = "lastSyncSummary"
   }
 }
