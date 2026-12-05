@@ -161,6 +161,10 @@
       "name": "Restart after end of day",
       "hint": "Restart the POS terminal early in the morning after end of day"
     },
+    "maintenance_autoHibernate": {
+      "name": "Overnight hibernate, morning wake-up",
+      "hint": "Between 2:00 and 5:00 am, when no cashier is signed in and no new version is available, the terminal hibernates and wakes up at 7:30 am. The PC must support timed wake-up; older POS versions ignore this setting"
+    },
     "zeller_unmatchedRefund": {
       "name": "Zeller unlinked refunds",
       "hint": "Allow Zeller refunds that have no original transaction to link to"

@@ -50,8 +50,8 @@ public sealed partial class SettingsViewModelTests
         await viewModel.LoadAsync();
 
         Assert.True(viewModel.IsPosSettingsAvailable);
-        // 可下发设置目录现有 11 项（最后一项是「客显小票二维码」）；下一行再逐项对齐目录顺序。
-        Assert.Equal(11, viewModel.PosSettingRows.Count);
+        // 可下发设置目录现有 12 项（最后一项是「客显小票二维码」，「凌晨自动休眠」排在「自动重启」之后）；下一行再逐项对齐目录顺序。
+        Assert.Equal(12, viewModel.PosSettingRows.Count);
         Assert.Equal(PosSettingCatalog.All.Select(item => item.Key), viewModel.PosSettingRows.Select(row => row.Key).Where(PosSettingCatalog.IsKnownKey));
 
         var cash = viewModel.PosSettingRows.Single(row => row.Key == PosSettingKeys.CashMovementEnabled);

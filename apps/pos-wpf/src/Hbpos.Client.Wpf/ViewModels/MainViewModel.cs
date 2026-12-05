@@ -3637,6 +3637,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ExpireEmergencySessionIfNeeded(now);
         _ = AutoLogoutAfterDailyCloseSafeAsync(now);
         _ = RunScheduledRestartIfDueSafeAsync(now);
+        _ = RunNightlyHibernateIfDueSafeAsync(now);
     }
 
     /// <summary>日结保存成功后由日结页调用：安排稍后自动登出当前收银员，返回等待时间；没有收银员登录时返回 null。</summary>

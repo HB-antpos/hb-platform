@@ -775,6 +775,27 @@ public static class ServiceRegistration
             sp.GetRequiredService<SystemRestartOptions>(),
             sp.GetRequiredService<ILocalSqliteCheckpointService>(),
             sp.GetService<IOperationAuditLogger>()));
+
+        // 凌晨自动休眠、早上自动唤醒：开关是总部下发的业务开关（写穿到本机 AppSettings），时间参数来自 appsettings Maintenance:Hibernate；
+        // 与重启共用同一个提示浮层与安全检查。
+        services.AddSingleton(sp => NightlyHibernateOptions.FromConfiguration(
+            sp.GetService<IConfiguration>() ?? new ConfigurationBuilder().Build()));
+        services.AddSingleton<ISystemHibernateSettingsStore, SystemHibernateSettingsStore>();
+        services.AddSingleton<IPowerManagementService, WindowsPowerManagementService>();
+        services.AddSingleton<IHibernatePromptUi>(sp => sp.GetRequiredService<WpfRestartPromptService>());
+        services.AddSingleton<INightlyHibernateCoordinator>(sp => new NightlyHibernateCoordinator(
+            sp.GetRequiredService<ISystemHibernateSettingsStore>(),
+            sp.GetRequiredService<ICashierSessionContext>(),
+            sp.GetRequiredService<IRestartSafetyChecker>(),
+            sp.GetRequiredService<IAppUpdateCoordinator>(),
+            sp.GetRequiredService<IPowerManagementService>(),
+            sp.GetRequiredService<IHibernatePromptUi>(),
+            sp.GetRequiredService<NightlyHibernateOptions>(),
+            sp.GetRequiredService<ISystemRestartSettingsStore>(),
+            sp.GetRequiredService<SystemRestartOptions>(),
+            sp.GetRequiredService<IRuntimeResourceSampler>(),
+            sp.GetRequiredService<ILocalSqliteCheckpointService>(),
+            sp.GetService<IOperationAuditLogger>()));
         services.AddSingleton<WpfLinklyTerminalDialogService>();
         services.AddSingleton<ILinklyTerminalDialogService>(sp => sp.GetRequiredService<WpfLinklyTerminalDialogService>());
         services.AddSingleton<ILinklyTerminalDialogPresenter>(sp => sp.GetRequiredService<WpfLinklyTerminalDialogService>());
@@ -898,6 +919,7 @@ public static class ServiceRegistration
             viewModel.ConfigureRestartPrompt(
                 () => sp.GetService<IPostDailyCloseRestartCoordinator>(),
                 sp.GetRequiredService<ISystemRestartSettingsStore>());
+            viewModel.ConfigureNightlyHibernate(() => sp.GetService<INightlyHibernateCoordinator>());
             viewModel.ConfigureScannerSettings(sp.GetRequiredService<IScannerSettingsStore>());
             viewModel.ConfigureZellerSettings(sp.GetRequiredService<ZellerSettingsCoordinator>());
             viewModel.ConfigurePosSettings(sp.GetRequiredService<IPosSettingsService>());

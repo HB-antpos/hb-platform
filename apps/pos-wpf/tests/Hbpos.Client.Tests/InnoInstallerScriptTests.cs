@@ -59,6 +59,31 @@ public sealed class InnoInstallerScriptTests
     }
 
     [Fact]
+    public void Inno_script_prepares_power_settings_for_overnight_hibernate()
+    {
+        var script = ReadRepoFile("apps/pos-wpf/installer/inno/Hbpos.Client.Wpf.iss");
+        const string powercfg = "Filename: \"{sys}\\powercfg.exe\"";
+
+        // 中文注释：凌晨休眠要用的电源设置只能由安装包（管理员）配置：开休眠、插电允许唤醒定时器、唤醒不要求登录、重新应用电源计划。
+        string[] parameters =
+        [
+            "/hibernate on",
+            "/setacvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1",
+            "/setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0",
+            "/setactive SCHEME_CURRENT"
+        ];
+        var launchIndex = script.IndexOf("Check: not IsUpdateAgentInstall", StringComparison.Ordinal);
+        foreach (var parameter in parameters)
+        {
+            var line = script.Split('\n').Single(item => item.Contains($"Parameters: \"{parameter}\"", StringComparison.Ordinal));
+            Assert.StartsWith(powercfg, line.Trim());
+            // 不带 Check：SYSTEM 更新代理静默安装时也要执行；排在启动收银端之前。
+            Assert.DoesNotContain("Check:", line);
+            Assert.True(script.IndexOf(line, StringComparison.Ordinal) < launchIndex);
+        }
+    }
+
+    [Fact]
     public void Inno_script_skips_launching_the_app_only_for_system_agent_installs()
     {
         var script = ReadRepoFile("apps/pos-wpf/installer/inno/Hbpos.Client.Wpf.iss");

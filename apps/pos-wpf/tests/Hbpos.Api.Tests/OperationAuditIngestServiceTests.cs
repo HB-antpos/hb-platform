@@ -330,6 +330,10 @@ public sealed class OperationAuditIngestServiceTests
     [InlineData("SYSTEM_RESTART", "Failed", "COMMAND_FAILED")]
     [InlineData("SYSTEM_RESTART", "Skipped", "BLOCKED_PAYMENT")]
     [InlineData("SYSTEM_RESTART", "Skipped", "PROMPT_LATER")]
+    [InlineData("SYSTEM_HIBERNATE", "Succeeded", "INITIATED")]
+    [InlineData("SYSTEM_HIBERNATE", "Succeeded", "RESUMED_BY_TIMER")]
+    [InlineData("SYSTEM_HIBERNATE", "Failed", "COMMAND_FAILED")]
+    [InlineData("SYSTEM_HIBERNATE", "Skipped", "WAKE_TIMER_UNAVAILABLE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE", "Succeeded", "OFFLINE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE", "Succeeded", "DETECTED")]
     public async Task IngestAsync_accepts_system_operation_types(
@@ -491,13 +495,34 @@ public sealed class OperationAuditIngestServiceTests
         Assert.Equal("BLOCKED_CART", persisted.ReasonCode);
     }
 
+    [Fact]
+    public async Task IngestAsync_keeps_system_hibernate_skipped_outcome_as_is()
+    {
+        // 凌晨休眠被拦下 / 被取消也记为 Skipped，不能被归一化成「已休眠」。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "SYSTEM_HIBERNATE";
+        request.Events[0].Outcome = "skipped";
+        request.Events[0].ReasonCode = "COUNTDOWN_CANCELLED";
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("SYSTEM_HIBERNATE", persisted.OperationType);
+        Assert.Equal("Skipped", persisted.Outcome);
+        Assert.Equal("COUNTDOWN_CANCELLED", persisted.ReasonCode);
+    }
+
     [Theory]
     [InlineData("PAYMENT_CANCEL")]
     [InlineData("API_SERVER_CHANGE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE")]
     public async Task IngestAsync_rejects_skipped_outcome_for_other_operation_types(string operationType)
     {
-        // Skipped 只对 SYSTEM_RESTART 开放，其他类型仍按三态校验。
+        // Skipped 只对 SYSTEM_RESTART / SYSTEM_HIBERNATE 开放，其他类型仍按三态校验。
         await using var fixture = OperationAuditFixture.Create();
         await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
         var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);

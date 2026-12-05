@@ -2269,4 +2269,24 @@ Logged with reference {2}</value></data>
   <data name="success.card.soldAtFormat" xml:space="preserve">
     <value>MMM dd, yyyy HH:mm</value>
   </data>
+  <data name="hibernate.countdown.title" xml:space="preserve"><value>Hibernating this POS soon</value></data>
+  <data name="hibernate.countdown.subtitle" xml:space="preserve"><value>You can cancel at any time before the countdown ends</value></data>
+  <data name="hibernate.countdown.seconds" xml:space="preserve"><value>seconds left</value></data>
+  <data name="hibernate.countdown.body" xml:space="preserve"><value>Before hibernating, the POS checks nothing is in progress and saves local data. It wakes up automatically on schedule and returns to where it was.</value></data>
+  <data name="hibernate.countdown.cancel" xml:space="preserve"><value>Cancel hibernate</value></data>
+  <data name="hibernate.action.now" xml:space="preserve"><value>Hibernate now</value></data>
+  <data name="hibernate.working.title" xml:space="preserve"><value>Hibernating…</value></data>
+  <data name="hibernate.working.subtitle" xml:space="preserve"><value>Saving data. Please do not use the POS</value></data>
+  <data name="hibernate.working.body" xml:space="preserve"><value>Uploading remaining records and saving local data. The POS will then hibernate and wake up on schedule.</value></data>
+  <data name="hibernate.blocked.title" xml:space="preserve"><value>Can't hibernate right now</value></data>
+  <data name="hibernate.blocked.subtitle" xml:space="preserve"><value>{0} item(s) need attention first. The POS did not hibernate</value></data>
+  <data name="hibernate.blocked.note" xml:space="preserve"><value>After sorting out the items above, tap Check again to continue the hibernate test.</value></data>
+  <data name="hibernate.failed.title" xml:space="preserve"><value>Hibernate didn't work</value></data>
+  <data name="hibernate.failed.subtitle" xml:space="preserve"><value>The POS did not hibernate and is still ready to use</value></data>
+  <data name="hibernate.failed.body" xml:space="preserve"><value>This PC may not have hibernation turned on, or may not support timed wake-up. Please send the code below to support.</value></data>
+  <data name="hibernate.failed.detail" xml:space="preserve"><value>code={0}
+Logged with reference {1}</value></data>
+  <data name="settings.hibernateTest.title" xml:space="preserve"><value>Hibernate test (wakes in about 2 minutes)</value></data>
+  <data name="settings.hibernateTest.help" xml:space="preserve"><value>Try this on the PC before turning on overnight hibernate: after the safety check and a 60-second countdown it really hibernates and should wake up by itself in about 2 minutes. If it doesn't, this PC can't do timed wake-up, so leave overnight hibernate off for it.</value></data>
+  <data name="settings.hibernateTest.button" xml:space="preserve"><value>Hibernate test</value></data>
 </root>

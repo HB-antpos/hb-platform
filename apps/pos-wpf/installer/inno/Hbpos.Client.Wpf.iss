@@ -66,6 +66,15 @@ Filename: "{app}\Hbpos.RemoteMaintenance.Setup.exe"; Parameters: "--register-age
 ; 远程维护状态服务的程序副本在 Program Files\HBPOS\RemoteStatus，不随本安装目录更新；已装状态服务的机器在这里同步成随包的新程序（配置不动）。
 ; 没装远程维护的机器什么也不做；失败只影响状态上报，不影响本次安装。
 Filename: "{app}\Hbpos.RemoteMaintenance.Setup.exe"; Parameters: "--sync-status-agent"; Flags: runhidden waituntilterminated
+; 凌晨自动休眠、早上自动唤醒需要的电源设置（安装包本身以管理员运行，收银端运行时没有权限改这些）：
+;   1) 开启休眠；2) 当前电源计划插电时允许唤醒定时器（RTCWAKE=1，应用设的定时器不算「重要」，必须是「启用」）；
+;   3) 插电时唤醒后不要求登录（CONSOLELOCK=0），否则早上醒来停在 Windows 锁屏；4) 重新应用当前电源计划。
+; 只是让本机「具备」休眠与定时唤醒的能力：收银端只有在总部开了 maintenance.autoHibernate 时才会真的休眠。
+; 不带 Check：SYSTEM 更新代理静默安装时也要执行；任何一条失败都不影响安装，收银端自检会把能力写进日志、不满足就不休眠。
+Filename: "{sys}\powercfg.exe"; Parameters: "/hibernate on"; Flags: runhidden waituntilterminated
+Filename: "{sys}\powercfg.exe"; Parameters: "/setacvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1"; Flags: runhidden waituntilterminated
+Filename: "{sys}\powercfg.exe"; Parameters: "/setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0"; Flags: runhidden waituntilterminated
+Filename: "{sys}\powercfg.exe"; Parameters: "/setactive SCHEME_CURRENT"; Flags: runhidden waituntilterminated
 ; 更新安装完成后始终以原登录用户启动，静默安装也不能跳过；由更新代理（SYSTEM）安装时不启动，交给登录会话里的更新窗口打开。
 Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: not IsUpdateAgentInstall
 

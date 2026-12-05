@@ -5467,4 +5467,62 @@
   <data name="success.card.soldAtFormat" xml:space="preserve">
     <value>yyyy年M月d日 HH:mm</value>
   </data>
+  <data name="hibernate.countdown.title" xml:space="preserve">
+    <value>即将休眠收银机</value>
+  </data>
+  <data name="hibernate.countdown.subtitle" xml:space="preserve">
+    <value>倒计时结束前可以随时取消</value>
+  </data>
+  <data name="hibernate.countdown.seconds" xml:space="preserve">
+    <value>秒后休眠</value>
+  </data>
+  <data name="hibernate.countdown.body" xml:space="preserve">
+    <value>休眠前会确认没有未完成的操作，并保存本地数据；早上会按时自动唤醒，收银机会保持现在的状态。</value>
+  </data>
+  <data name="hibernate.countdown.cancel" xml:space="preserve">
+    <value>取消休眠</value>
+  </data>
+  <data name="hibernate.action.now" xml:space="preserve">
+    <value>立即休眠</value>
+  </data>
+  <data name="hibernate.working.title" xml:space="preserve">
+    <value>正在休眠…</value>
+  </data>
+  <data name="hibernate.working.subtitle" xml:space="preserve">
+    <value>正在保存数据，请不要操作收银机</value>
+  </data>
+  <data name="hibernate.working.body" xml:space="preserve">
+    <value>正在上传剩余记录并保存本地数据，随后收银机会休眠，到点自动唤醒。</value>
+  </data>
+  <data name="hibernate.blocked.title" xml:space="preserve">
+    <value>现在不能休眠</value>
+  </data>
+  <data name="hibernate.blocked.subtitle" xml:space="preserve">
+    <value>还有 {0} 件事需要先处理，收银机没有休眠</value>
+  </data>
+  <data name="hibernate.blocked.note" xml:space="preserve">
+    <value>处理完以上问题后，可以点「重新检查」继续休眠测试。</value>
+  </data>
+  <data name="hibernate.failed.title" xml:space="preserve">
+    <value>休眠没有成功</value>
+  </data>
+  <data name="hibernate.failed.subtitle" xml:space="preserve">
+    <value>收银机没有休眠，可以继续使用</value>
+  </data>
+  <data name="hibernate.failed.body" xml:space="preserve">
+    <value>可能是这台电脑没有开启休眠，或者不支持定时唤醒。请把下面的编号发给技术支持。</value>
+  </data>
+  <data name="hibernate.failed.detail" xml:space="preserve">
+    <value>code={0}
+已写入日志，编号 {1}</value>
+  </data>
+  <data name="settings.hibernateTest.title" xml:space="preserve">
+    <value>休眠测试（约 2 分钟后自动唤醒）</value>
+  </data>
+  <data name="settings.hibernateTest.help" xml:space="preserve">
+    <value>开启「凌晨自动休眠」前先在这台电脑上试一次：安全检查和 60 秒可取消倒计时后真的休眠，约 2 分钟后应自动醒来；醒不来说明这台电脑不支持定时唤醒，不要给它开凌晨休眠。</value>
+  </data>
+  <data name="settings.hibernateTest.button" xml:space="preserve">
+    <value>休眠测试</value>
+  </data>
 </root>

@@ -127,6 +127,38 @@ public sealed class PosSettingMergerTests
     }
 
     [Fact]
+    public void 凌晨自动休眠开关_只有WPF有_三层都没设置时沿用本机值()
+    {
+        var definition = PosSettingCatalog.Find(PosSettingKeys.AutoHibernate);
+
+        Assert.NotNull(definition);
+        Assert.Equal([PosSettingClientKinds.Wpf], definition.ClientKinds);
+        // null = 三层都没设置时收银机沿用本机值（本机默认关），升级后不会有收银机凭空开始休眠。
+        Assert.Null(definition.DefaultWhenUnset);
+        Assert.False(definition.IsNew);
+        Assert.Equal("maintenance.autoHibernate", PosSettingKeys.AutoHibernate);
+
+        var store = Layer((PosSettingKeys.AutoHibernate, true));
+        var device = Layer((PosSettingKeys.AutoHibernate, false));
+
+        Assert.Equal(
+            new PosSettingEffective(null, PosSettingSources.None),
+            PosSettingMerger.Merge(null, null, null, PosSettingClientKinds.Wpf)[PosSettingKeys.AutoHibernate]);
+        Assert.Equal(
+            new PosSettingEffective(true, PosSettingScopes.Store),
+            PosSettingMerger.Merge(null, store, null, PosSettingClientKinds.Wpf)[PosSettingKeys.AutoHibernate]);
+        // 设备层可以单独给某一台（例如不支持定时唤醒的机器）关掉。
+        Assert.Equal(
+            new PosSettingEffective(false, PosSettingScopes.Device),
+            PosSettingMerger.Merge(null, store, device, PosSettingClientKinds.Wpf)[PosSettingKeys.AutoHibernate]);
+
+        foreach (var kind in new[] { PosSettingClientKinds.Ipad, PosSettingClientKinds.Handheld, PosSettingClientKinds.Other })
+        {
+            Assert.DoesNotContain(PosSettingKeys.AutoHibernate, PosSettingMerger.Merge(null, store, device, kind).Keys);
+        }
+    }
+
+    [Fact]
     public void Merge_忽略清单里没有的键()
     {
         var merged = PosSettingMerger.Merge(Layer(("removed.setting", true)), null, null);
