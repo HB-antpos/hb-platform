@@ -77,7 +77,7 @@ sudo chmod 600 .env
 | `FACE_INGEST_STORAGE_HOST_PATH` | 必填 | 原始报文宿主机目录 |
 | `FACE_INGEST_CONFIG_HOST_PATH` | 必填 | `cameras.json` 所在宿主机目录（整个目录只读挂载） |
 | `FACE_INGEST_CAPTURE_ENABLED` | `false` | 是否落盘；关闭时鉴权通过照样回 200，但请求体读掉丢弃 |
-| `FACE_INGEST_RETENTION_DAYS` | `7` | 保留天数 |
+| `FACE_INGEST_RETENTION_DAYS` | `7` | 保留天数（新加坡生产 2026-12-05 起为 `5`，见第 10 节） |
 | `FACE_INGEST_MAX_TOTAL_BYTES` | `5368709120`（5 GB） | 已存 `.bin` + `.json` 总量上限 |
 | `FACE_INGEST_MAX_FILE_COUNT` | `100000` | 已存文件数上限：`.bin`、`.json` 各算 1 个（10 万个文件约 5 万条报文），与 `/health` 的 `storedFileCount` 同口径 |
 | `FACE_INGEST_MIN_FREE_DISK_BYTES` | `10737418240`（10 GB） | 存储所在盘剩余低于此值即停止落盘 |
@@ -554,6 +554,7 @@ ssh -i "$HOTBARGAIN_SSH_KEY" ubuntu@hotbargain.vip "sudo rm -rf '/www/HBWeb/face
   清理跑在容器里：容器停止或起不来期间自动清理暂停，恢复后启动的第一轮会补删超期报文；容器被删除（第 12 节下线）后就不会再清理。
 - 调大上限前先看盘：剩余空间必须明显高于 `FACE_INGEST_MIN_FREE_DISK_BYTES`，给主后端、收银后端和 Docker 构建留余量；改 `.env` 后按第 6 节方式重建容器。
 - 容器日志 json-file `50m × 5`，最多约 250 MB。
+- **2026-12-05 事件**：新加坡只有 1013 一台摄像机，原始报文每天约 0.6–1.0 GB，保留 7 天就超过 5 GB 上限。UTC 04:26:49（悉尼 15:26）起，日志持续出现 `Face ingest storage guard tripped; request body discarded reason=MaxTotalBytes`，推送被全部丢弃到闭店：腾讯云比对、客流计数、名单提醒都停了，悉尼影子机靠镜像照常收到。清理日志一直是 `deletedFiles=0`，因为没有文件超过保留期。处理（用户拍板）：`.env` 的 `FACE_INGEST_RETENTION_DAYS` 从 7 改为 5（备份 `.env.bak-retention-5d-20261205221050`），只重建 `face-ingest`（`up -d --no-build face-ingest`），重建前后用 `docker compose ... config` 和运行中的容器逐项比对，只有 `FaceIngest__RetentionDays` 一项不同。启动后第一轮清理删掉 24,864 个文件、1.66 GB（截止到 UTC 11-30 11:11，按文件名里的接收时间，不按整天），剩 3.71 GB，磁盘占用 87% → 85%。回滚：换回备份的 `.env` 再重建。**以后再看到这条 Warning**，先用 `du -sh raw/*` 看每天的量；新增摄像机之前，按「每天的量 × 保留天数 < 5 GB」重新算一遍保留天数。
 
 ```bash
 df -h /www
