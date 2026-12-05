@@ -37,6 +37,7 @@ import {
 } from "@/modules/domestic-purchase/api";
 import { CreateBatchModal } from "@/modules/domestic-purchase/CreateBatchModal";
 import { DomesticProductList } from "@/modules/domestic-purchase/DomesticProductList";
+import { PrefixCodeManager } from "@/modules/domestic-purchase/PrefixCodeManager";
 import { formatDomesticSupplierLabel } from "@/modules/domestic-purchase/supplier-label";
 import type {
   DomesticProductBatch,
@@ -47,7 +48,7 @@ import { ProductCreationType } from "@/modules/domestic-purchase/types";
 
 const PAGE_SIZE = 20;
 
-type DomesticPurchaseTab = "creation" | "products";
+type DomesticPurchaseTab = "creation" | "products" | "prefixes";
 
 interface DetailEditState {
   productName: string;
@@ -131,6 +132,9 @@ export default function DomesticPurchaseScreen() {
       navigationItems.map((item) => item.routeName),
       "domestic-purchase"
     ) || access.hasPermission("DomesticPurchase.ManageProducts");
+  // 与 Web 菜单同口径：「前缀管理」需要 DomesticPurchase.ManagePrefixCodes（管理员默认可见）。
+  // 后端新接口的写操作只允许 Admin，其他角色点保存会收到后端的拒绝提示，与 Web 一致。
+  const canManagePrefixes = access.isAdmin || access.hasPermission("DomesticPurchase.ManagePrefixCodes");
 
   const [activeTab, setActiveTab] = useState<DomesticPurchaseTab>("creation");
   const [batches, setBatches] = useState<DomesticProductBatch[]>([]);
@@ -152,6 +156,7 @@ export default function DomesticPurchaseScreen() {
   const [detailSaving, setDetailSaving] = useState(false);
 
   const [createVisible, setCreateVisible] = useState(false);
+  const [prefixOverview, setPrefixOverview] = useState<{ total: number; enabled: number } | null>(null);
   const getErrorMessage = useCallback((error: unknown, fallbackKey: string) => (
     resolveLocalizedErrorMessage(error, {
       language,
@@ -314,8 +319,10 @@ export default function DomesticPurchaseScreen() {
     () =>
       activeTab === "products"
         ? t("productList.headerSubtitle")
-        : t("summary", { total, shown: batches.length }),
-    [activeTab, batches.length, t, total]
+        : activeTab === "prefixes"
+          ? prefixOverview ? t("prefix.totalSummary", prefixOverview) : t("prefix.headerSubtitle")
+          : t("summary", { total, shown: batches.length }),
+    [activeTab, batches.length, prefixOverview, t, total]
   );
 
   if (!hasAccess) {
@@ -358,6 +365,7 @@ export default function DomesticPurchaseScreen() {
         buttons={[
           { value: "creation", label: t("subTabs.creation") },
           { value: "products", label: t("subTabs.products") },
+          ...(canManagePrefixes ? [{ value: "prefixes", label: t("subTabs.prefixes") }] : []),
         ]}
         style={styles.tabSwitcher}
       />
@@ -454,6 +462,8 @@ export default function DomesticPurchaseScreen() {
             ) : null
           }
         />
+      ) : activeTab === "prefixes" && canManagePrefixes ? (
+        <PrefixCodeManager scope={{ kind: "all" }} onOverview={setPrefixOverview} />
       ) : (
         <DomesticProductList />
       )}
@@ -473,7 +483,8 @@ export default function DomesticPurchaseScreen() {
               batchNumber: result.batchNumber,
               supplierCode: supplier.supplierCode,
               supplierName: supplier.supplierName,
-              prefixCode: prefix?.prefixCode,
+              // 批次上记录的是前缀文本，与提交时一致。
+              prefixCode: prefix?.prefixName,
               normalCount: result.normalProductCount,
               setCount: result.setProductCount,
               totalCount: result.totalCreated,
