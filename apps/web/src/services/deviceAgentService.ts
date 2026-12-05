@@ -9,8 +9,14 @@ import type {
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatCashier,
+  DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
   DeviceAgentHeartbeatUpgradeWindow,
+  DeviceAgentKioskAttentionReason,
+  DeviceAgentKioskPolicy,
+  DeviceAgentKioskState,
+  DeviceAgentKioskSystemUi,
+  DeviceAgentKioskUnlockAction,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
@@ -26,7 +32,49 @@ const MAX_HEARTBEAT_PROBLEMS = 20
 const MAX_UNTRUSTED_TEXT = 500
 
 const SYSTEM_UPDATE_TYPES: DeviceAgentSystemUpdateType[] = ['none', 'automatic', 'postpone', 'windowed']
-const RESTRICTIONS: DeviceAgentRestriction[] = ['no_factory_reset', 'no_safe_boot', 'no_add_user']
+const RESTRICTIONS: DeviceAgentRestriction[] = [
+  'no_factory_reset',
+  'no_safe_boot',
+  'no_add_user',
+  'no_control_apps',
+  'no_modify_accounts',
+  'no_install_unknown_sources',
+  'no_config_date_time',
+  'no_network_reset',
+  'no_airplane_mode',
+  'no_usb_file_transfer',
+  'no_config_locale',
+  'no_config_vpn',
+  'no_config_tethering',
+  'no_config_screen_timeout',
+]
+const KIOSK_SYSTEM_UI: DeviceAgentKioskSystemUi[] = ['systemInfo', 'home', 'overview', 'notifications', 'powerMenu']
+const KIOSK_STATES: DeviceAgentKioskState[] = [
+  'OFF', 'LOCKED', 'GRACE', 'PENDING_HOME', 'MAINTENANCE', 'SUSPENDED', 'SELF_RELEASED', 'BLOCKED', 'FAILED',
+]
+const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
+  'STATE', 'PENDING_TOO_LONG', 'MAINTENANCE_EXPIRED', 'RUSTDESK_ACCESSIBILITY_OFF',
+]
+const MAX_HEARTBEAT_KIOSK_PACKAGES = 40
+// 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
+const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/
+
+/** 锁机的默认值，与主后台 DeviceAgentKioskPolicy 的默认值一致（旧版主后台的策略里没有这一节时用）。 */
+export function createDefaultDeviceAgentKioskPolicy(): DeviceAgentKioskPolicy {
+  return {
+    enabled: false,
+    allStores: false,
+    storeCodes: [],
+    settingsAccess: 'full',
+    systemUi: ['systemInfo', 'home', 'powerMenu'],
+    autoLaunchCashier: true,
+    enrollGraceMinutes: 120,
+    blockDebugging: true,
+    browser: { enabled: true, packageName: 'com.android.chrome', startUrl: '', allowedUrls: [] },
+    extraPackages: ['com.android.systemui'],
+    maintenancePackages: [],
+  }
+}
 const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ['Pending', 'Done', 'Failed', 'Unsupported', 'Unknown', 'Expired']
 const MAX_CASHIER_BUILDS = 50
 
@@ -112,6 +160,33 @@ function normalizeHeartbeatLockReset(value: unknown): DeviceAgentHeartbeatLockRe
     : null
 }
 
+// 旧版管家不上报锁机这一节；对象都不是就当没有。枚举类字段只当文本，长度设上限。
+function normalizeHeartbeatKiosk(value: unknown): DeviceAgentHeartbeatKiosk | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  const lastChange = asRecord(raw.lastChange)
+  return {
+    desired: asNullableBoolean(raw.desired),
+    state: clip(asNullableString(raw.state)),
+    lockTaskMode: clip(asNullableString(raw.lockTaskMode)),
+    homeIsAgent: asNullableBoolean(raw.homeIsAgent),
+    settingsAccess: clip(asNullableString(raw.settingsAccess)),
+    packages: asStringList(raw.packages)
+      .slice(0, MAX_HEARTBEAT_KIOSK_PACKAGES)
+      .map((item) => clip(item) ?? ''),
+    browser: clip(asNullableString(raw.browser)),
+    screenLockSet: asNullableBoolean(raw.screenLockSet),
+    rustdeskAccessibilityOn: asNullableBoolean(raw.rustdeskAccessibilityOn),
+    debuggingBlocked: asNullableBoolean(raw.debuggingBlocked),
+    maintenanceUntilMs: asNullableNumber(raw.maintenanceUntilMs),
+    lastChangeAtMs: asNullableNumber(lastChange.atMs),
+    lastChangeReason: clip(asNullableString(lastChange.reason)),
+    detail: clip(asNullableString(raw.detail)),
+  }
+}
+
 function normalizeCommand(value: unknown): DeviceAgentCommand | null {
   const raw = asRecord(value)
   const commandId = asNullableNumber(raw.commandId)
@@ -151,6 +226,7 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
     sentAtMs: asNullableNumber(raw.sentAtMs),
     cashier: normalizeHeartbeatCashier(raw.cashier),
     lockReset: normalizeHeartbeatLockReset(raw.lockReset),
+    kiosk: normalizeHeartbeatKiosk(raw.kiosk),
   }
 }
 
@@ -176,6 +252,12 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     revokedBy: asNullableString(raw.revokedBy),
     canResetLockPassword: raw.canResetLockPassword === true,
     latestLockResetCommand: normalizeCommand(raw.latestLockResetCommand),
+    // 锁机状态由主后台按白名单认过，这里再按同一份名单收一遍；认不出的当没有。
+    kioskState: KIOSK_STATES.includes(raw.kioskState as DeviceAgentKioskState) ? raw.kioskState as DeviceAgentKioskState : null,
+    kioskNeedsAttention: raw.kioskNeedsAttention === true,
+    kioskAttentionReason: KIOSK_ATTENTION_REASONS.includes(raw.kioskAttentionReason as DeviceAgentKioskAttentionReason)
+      ? raw.kioskAttentionReason as DeviceAgentKioskAttentionReason
+      : null,
   }
 }
 
@@ -187,6 +269,36 @@ function normalizeCashierBuilds(value: unknown): DeviceAgentCashierBuild[] {
       ? [{ versionCode, appVersion: asNullableString(raw.appVersion), completedAtUtc: asNullableString(raw.completedAtUtc) }]
       : []
   })
+}
+
+// 旧版主后台的策略里没有锁机这一节：按默认值（不启用）处理。有这一节时，默认为真的开关只有明确写 false 才算关。
+function normalizeKioskPolicy(value: unknown): DeviceAgentKioskPolicy {
+  const defaults = createDefaultDeviceAgentKioskPolicy()
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return defaults
+  }
+  const raw = asRecord(value)
+  const browser = asRecord(raw.browser)
+  return {
+    enabled: raw.enabled === true,
+    allStores: raw.allStores === true,
+    storeCodes: asStringList(raw.storeCodes),
+    settingsAccess: raw.settingsAccess === 'none' ? 'none' : 'full',
+    systemUi: Array.isArray(raw.systemUi)
+      ? KIOSK_SYSTEM_UI.filter((item) => (raw.systemUi as unknown[]).includes(item))
+      : defaults.systemUi,
+    autoLaunchCashier: raw.autoLaunchCashier !== false,
+    enrollGraceMinutes: asNullableNumber(raw.enrollGraceMinutes) ?? defaults.enrollGraceMinutes,
+    blockDebugging: raw.blockDebugging !== false,
+    browser: {
+      enabled: browser.enabled !== false,
+      packageName: asString(browser.packageName, defaults.browser.packageName),
+      startUrl: asString(browser.startUrl),
+      allowedUrls: asStringList(browser.allowedUrls),
+    },
+    extraPackages: Array.isArray(raw.extraPackages) ? asStringList(raw.extraPackages) : defaults.extraPackages,
+    maintenancePackages: asStringList(raw.maintenancePackages),
+  }
 }
 
 function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
@@ -237,6 +349,7 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
       keyguardDisabled: screen.keyguardDisabled === true,
       stayOnWhilePluggedIn: screen.stayOnWhilePluggedIn === true,
     },
+    kiosk: normalizeKioskPolicy(raw.kiosk),
   }
 }
 
@@ -323,4 +436,24 @@ export async function changeDeviceAgentDeviceStore(deviceId: string, storeCode: 
     { storeCode },
   )
   return normalizeDevice(unwrapApiData(response))
+}
+
+/**
+ * 生成锁机应答码：店里把平板上显示的口令报给总部，总部选好动作后生成，店员在平板上输入。
+ * 服务端不落库，只记谁给哪台平板生成了什么动作；已吊销的平板也能生成（它可能正锁着又连不上总部）。
+ */
+export async function createDeviceAgentKioskUnlockCode(
+  deviceId: string,
+  challenge: string,
+  action: DeviceAgentKioskUnlockAction,
+): Promise<string> {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/kiosk-unlock-code`,
+    { challenge, action },
+  )
+  const code = asString(asRecord(unwrapApiData(response)).code)
+  if (!KIOSK_UNLOCK_CODE_PATTERN.test(code)) {
+    throw new Error('Unexpected kiosk unlock code response')
+  }
+  return code
 }

@@ -70,6 +70,47 @@ public static class DeviceAgentCredentials
         deviceId is { Length: 32 } && deviceId.All(character => character is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 }
 
+/// <summary>
+/// 锁机的一次性应答码。平板离线时店员把桌面页上的 8 位口令报给总部，总部在 Web 上生成应答码，店员输入后进维护模式或解除锁机。
+/// 两边共用的密钥就是库里的 KeyHash（本机凭据 UTF-8 的 SHA-256）：管家手里有凭据原文、自己算得出同一个值，
+/// 所以不用新增任何密钥，平板也不用联网。算法与管家 core/UnlockCode 逐字节一致，改动等于改接口。
+/// </summary>
+public static class DeviceAgentKioskUnlock
+{
+    public const int ChallengeLength = 8;
+    public const int CodeLength = 8;
+    private const string ChallengeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private const string MessagePrefix = "hb-kiosk-unlock:v1:";
+
+    /// <summary>去首尾空格、转大写；不是 8 个字母表内的字符返回 null。</summary>
+    public static string? NormalizeChallenge(string? input)
+    {
+        var challenge = input?.Trim().ToUpperInvariant();
+        return challenge is { Length: ChallengeLength } && challenge.All(ChallengeAlphabet.Contains)
+            ? challenge
+            : null;
+    }
+
+    public static bool IsKnownAction(string? action) =>
+        action is not null && DeviceAgentKioskValues.UnlockActions.Contains(action, StringComparer.Ordinal);
+
+    /// <summary>
+    /// 应答码 = HMAC-SHA256(KeyHash 的 32 字节, "hb-kiosk-unlock:v1:" + 口令 + ":" + 动作)，
+    /// 按 RFC 4226 的动态截断取 31 位整数，模 10^8 补零到 8 位。
+    /// </summary>
+    public static string ComputeCode(byte[] key, string challenge, string action)
+    {
+        var message = System.Text.Encoding.UTF8.GetBytes(MessagePrefix + challenge + ":" + action);
+        var hash = HMACSHA256.HashData(key, message);
+        var offset = hash[^1] & 0x0F;
+        var binary = ((hash[offset] & 0x7F) << 24)
+            | (hash[offset + 1] << 16)
+            | (hash[offset + 2] << 8)
+            | hash[offset + 3];
+        return (binary % 100_000_000).ToString("D8", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}
+
 /// <summary>登记接口不带任何凭据，按来源 IP 限流，挡住对开通码的穷举。</summary>
 public static class DeviceAgentRateLimits
 {

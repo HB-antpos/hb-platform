@@ -2,6 +2,7 @@ import { Alert, Button, Descriptions, Drawer, Empty, Grid, Space, Tag, Typograph
 import { useTranslation } from 'react-i18next'
 import type { DeviceAgentDevice } from '../../../types/deviceAgent'
 import {
+  DeviceAgentKioskTag,
   DeviceAgentStatusTag,
   EMPTY_VALUE,
   formatDeviceAgentDateTime,
@@ -34,6 +35,10 @@ const COMMAND_STAGE_COLORS: Record<DeviceAgentCommandStage, string> = {
 
 // 认识的失败原因显示成人话；其余按原文当文本显示（来自平板，不可信，不当文案键用）。
 const KNOWN_LOCK_RESET_REASONS = new Set(['NO_TOKEN', 'TOKEN_NOT_ACTIVE', 'REJECTED_BY_SYSTEM', 'RESULT_NOT_REPORTED'])
+// 锁机一节里认识的枚举值显示成人话，其余按原文当文本显示（同样来自平板，不当文案键用）。
+const KNOWN_KIOSK_BROWSER_VALUES = new Set(['OFF', 'READY', 'MISSING', 'BLOCKED'])
+const KNOWN_KIOSK_CHANGE_REASONS = new Set(['POLICY', 'UNLOCK_CODE', 'MAINTENANCE_EXPIRED', 'SELF_RELEASE', 'UNAUTHORIZED', 'BOOT'])
+const KNOWN_KIOSK_SETTINGS_ACCESS = new Set(['full', 'none'])
 
 interface DeviceDetailDrawerProps {
   device: DeviceAgentDevice | null
@@ -41,6 +46,9 @@ interface DeviceDetailDrawerProps {
   /** 当前账号有没有「重置受管平板锁屏密码」权限；没有就不显示按钮。 */
   canResetLockPassword: boolean
   onResetLockPassword: (device: DeviceAgentDevice) => void
+  /** 当前账号能不能生成锁机应答码（与「管设备注册」同一个权限）；不能就不显示按钮。 */
+  canCreateUnlockCode: boolean
+  onCreateUnlockCode: (device: DeviceAgentDevice) => void
   onClose: () => void
 }
 
@@ -49,6 +57,8 @@ export default function DeviceDetailDrawer({
   storeLabel,
   canResetLockPassword,
   onResetLockPassword,
+  canCreateUnlockCode,
+  onCreateUnlockCode,
   onClose,
 }: DeviceDetailDrawerProps) {
   const { t } = useTranslation()
@@ -79,6 +89,24 @@ export default function DeviceDetailDrawer({
     : device?.isDeviceOwner === false
       ? t('deviceAgent.detail.no')
       : t('deviceAgent.detail.unknown')
+
+  const kiosk = heartbeat?.kiosk ?? null
+  // 平板上报的布尔值：没报（旧版管家或读不懂）显示「未知」。
+  const kioskBoolean = (value: boolean | null, key?: string) => {
+    if (value === null) {
+      return t('deviceAgent.detail.unknown')
+    }
+    if (!key) {
+      return t(value ? 'deviceAgent.detail.yes' : 'deviceAgent.detail.no')
+    }
+    return t(`deviceAgent.kioskDetail.${key}.${value ? 'yes' : 'no'}`)
+  }
+  const kioskKnownText = (value: string | null, known: Set<string>, key: string) => {
+    if (!value) {
+      return EMPTY_VALUE
+    }
+    return known.has(value) ? t(`deviceAgent.${key}.${value}`) : value
+  }
 
   return (
     <Drawer
@@ -168,6 +196,80 @@ export default function DeviceDetailDrawer({
                 <Typography.Text type="secondary">{t('deviceAgent.lockReset.none')}</Typography.Text>
               )}
             </Descriptions.Item>
+          </Descriptions>
+
+          {/* 锁机：状态由主后台判定；下面的明细是平板上报的原文。应答码按钮不看上报：已吊销、离线的平板也要能解。 */}
+          <Descriptions
+            bordered
+            size="small"
+            column={columns}
+            styles={LABEL_NOWRAP}
+            title={t('deviceAgent.kioskDetail.title')}
+            extra={canCreateUnlockCode ? (
+              <Button size="small" onClick={() => onCreateUnlockCode(device)}>
+                {t('deviceAgent.kioskDetail.unlockAction')}
+              </Button>
+            ) : null}
+          >
+            <Descriptions.Item label={t('deviceAgent.kioskDetail.state')} span={2}>
+              <Space size={8} wrap>
+                <DeviceAgentKioskTag device={device} t={t} />
+                {device.kioskNeedsAttention && device.kioskAttentionReason ? (
+                  <Typography.Text type="danger">{t(`deviceAgent.kiosk.attention.${device.kioskAttentionReason}`)}</Typography.Text>
+                ) : null}
+                {kiosk ? null : <Typography.Text type="secondary">{t('deviceAgent.kioskDetail.notReported')}</Typography.Text>}
+              </Space>
+            </Descriptions.Item>
+            {kiosk ? (
+              <>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.lockTaskMode')}>{kiosk.lockTaskMode || EMPTY_VALUE}</Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.homeIsAgent')}>{kioskBoolean(kiosk.homeIsAgent)}</Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.settingsAccess')}>
+                  {kioskKnownText(kiosk.settingsAccess, KNOWN_KIOSK_SETTINGS_ACCESS, 'policy.kiosk.settingsAccessOptions')}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.browser')}>
+                  {kioskKnownText(kiosk.browser, KNOWN_KIOSK_BROWSER_VALUES, 'kioskDetail.browserValue')}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.screenLockSet')}>
+                  <Typography.Text type={kiosk.screenLockSet ? 'warning' : undefined}>
+                    {kioskBoolean(kiosk.screenLockSet, 'screenLockSetValue')}
+                  </Typography.Text>
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.rustdeskAccessibility')}>
+                  <Typography.Text type={kiosk.rustdeskAccessibilityOn === false ? 'warning' : undefined}>
+                    {kioskBoolean(kiosk.rustdeskAccessibilityOn, 'rustdeskAccessibilityValue')}
+                  </Typography.Text>
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.debuggingBlocked')}>
+                  {kioskBoolean(kiosk.debuggingBlocked, 'debuggingBlockedValue')}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.maintenanceUntil')}>
+                  {formatDeviceAgentDateTime(kiosk.maintenanceUntilMs)}
+                </Descriptions.Item>
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.lastChange')} span={2}>
+                  {[
+                    kiosk.lastChangeAtMs ? formatDeviceAgentDateTime(kiosk.lastChangeAtMs) : null,
+                    kiosk.lastChangeReason
+                      ? kioskKnownText(kiosk.lastChangeReason, KNOWN_KIOSK_CHANGE_REASONS, 'kioskDetail.lastChangeReason')
+                      : null,
+                  ].filter(Boolean).join(' · ') || EMPTY_VALUE}
+                </Descriptions.Item>
+                {kiosk.detail ? (
+                  <Descriptions.Item label={t('deviceAgent.kioskDetail.detail')} span={2}>
+                    <span style={{ overflowWrap: 'anywhere' }}>{kiosk.detail}</span>
+                  </Descriptions.Item>
+                ) : null}
+                <Descriptions.Item label={t('deviceAgent.kioskDetail.packages')} span={2}>
+                  {kiosk.packages.length > 0 ? (
+                    <Space size={[4, 4]} wrap>
+                      {kiosk.packages.map((name, index) => (
+                        <Typography.Text key={`${index}-${name}`} code style={{ overflowWrap: 'anywhere' }}>{name}</Typography.Text>
+                      ))}
+                    </Space>
+                  ) : EMPTY_VALUE}
+                </Descriptions.Item>
+              </>
+            ) : null}
           </Descriptions>
 
           {device.lastHeartbeatAtUtc ? (

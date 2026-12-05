@@ -1,0 +1,525 @@
+package com.hbweb.deviceagent.kiosk
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.UserManager
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import com.hbweb.deviceagent.AdminReceiver
+import com.hbweb.deviceagent.AgentStore
+import com.hbweb.deviceagent.BuildConfig
+import com.hbweb.deviceagent.core.BrowserPolicy
+import com.hbweb.deviceagent.core.KioskAction
+import com.hbweb.deviceagent.core.KioskBrowserState
+import com.hbweb.deviceagent.core.KioskChangeReason
+import com.hbweb.deviceagent.core.KioskDecider
+import com.hbweb.deviceagent.core.KioskFacts
+import com.hbweb.deviceagent.core.KioskPolicy
+import com.hbweb.deviceagent.core.KioskRules
+import com.hbweb.deviceagent.core.KioskRuntime
+import com.hbweb.deviceagent.core.KioskState
+import com.hbweb.deviceagent.core.KioskStatus
+import com.hbweb.deviceagent.core.ManagedPackages
+import com.hbweb.deviceagent.core.PolicyFormatException
+import com.hbweb.deviceagent.core.PolicyParser
+import com.hbweb.deviceagent.core.SettingsAccess
+import com.hbweb.deviceagent.core.SystemUiItem
+import com.hbweb.deviceagent.core.UnlockAction
+import com.hbweb.deviceagent.policy.LockScreenReset
+
+/**
+ * 把策略里的锁机要求套到本机（第 3 期，方案见 docs/plans/2026-12-05-android-device-agent-kiosk.md）。
+ *
+ * - 进入：关锁屏 → 写名单（含浏览器受管配置）→ 写保留的系统界面 → 启用桌面页并设为默认主屏 → 拉起桌面页；
+ *   系统报已经锁上之后才禁 USB 调试（锁没锁成的时候现场还有 adb）。
+ * - 退出：第一步撤掉禁调试（后面哪一步失败了，现场还有 adb）→ 清默认主屏 → 清空名单（系统随即结束被锁的任务）
+ *   → 停用桌面页 → 清浏览器受管配置 → 恢复锁屏。
+ * 每一步单独容错，失败原因收集起来随心跳上报（与 BaselineApplier 同一个写法）。
+ *
+ * 同步线程、桌面页、维护模式到期的定时任务都会调进来，所以本类所有对外方法用同一把进程内的锁串行。
+ */
+internal class KioskController(context: Context) {
+  private val context: Context = context.applicationContext
+  private val store = AgentStore(this.context)
+  private val manager = this.context.getSystemService(DevicePolicyManager::class.java)
+  private val activityManager = this.context.getSystemService(ActivityManager::class.java)
+  private val keyguard = this.context.getSystemService(KeyguardManager::class.java)
+  private val userManager = this.context.getSystemService(UserManager::class.java)
+  private val packageManager = this.context.packageManager
+  private val admin = AdminReceiver.component(this.context)
+  private val home = ComponentName(this.context, KioskHomeActivity::class.java)
+  private val lockReset = LockScreenReset(this.context, store)
+
+  /**
+   * 一轮同步里调用：按策略算出应该是什么状态，与现状不同才动。
+   * @param unauthorized 连续几轮取策略都被总部拒绝（被吊销），此时不管策略怎么写都解开。
+   * @param launchHome 是否在锁上时拉起桌面页；桌面页自己调进来时为 false。
+   * @return 这一轮遇到的问题，随心跳上报。
+   */
+  fun reconcile(policy: KioskPolicy, policyVersion: Long, unauthorized: Boolean, launchHome: Boolean = true): List<String> =
+    synchronized(lock) {
+      val problems = mutableListOf<String>()
+      val now = System.currentTimeMillis()
+      var runtime = store.kioskRuntime
+      if (runtime.maintenanceUntilMs in 1..now) {
+        // 维护模式到点：名单在下面按策略重新写一遍，临时放行的包随之收回，属于它们的界面会被系统结束。
+        runtime = runtime.copy(maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.MAINTENANCE_EXPIRED)
+        KioskTimerJobService.cancel(context)
+      }
+      val decision = KioskDecider.decide(
+        KioskFacts(
+          policy = policy,
+          policyVersion = policyVersion,
+          nowMs = now,
+          unauthorized = unauthorized,
+          isDeviceOwner = AdminReceiver.isDeviceOwner(context),
+          cashierInstalled = isInstalled(ManagedPackages.CASHIER),
+          safeBootBlocked = userManager.hasUserRestriction(UserManager.DISALLOW_SAFE_BOOT),
+          deviceSecure = keyguard.isDeviceSecure,
+        ),
+        runtime,
+      )
+      runtime = when (decision.action) {
+        KioskAction.RELEASE -> release(runtime, problems).withState(decision.state, decision.reason, decision.detail, now)
+        KioskAction.STAY_OUT -> runtime.withState(decision.state, decision.reason, decision.detail, now)
+        KioskAction.LOCK -> enter(policy, runtime, decision.state, launchHome, problems, now)
+      }
+      store.kioskRuntime = runtime
+      problems
+    }
+
+  /** 用本机缓存的策略再算一轮（桌面页、维护模式到期、应答码之后用；不联网）。 */
+  fun reconcileFromCache(launchHome: Boolean = true): List<String> {
+    val cached = cachedPolicy()
+    return reconcile(
+      policy = cached?.kiosk ?: KioskPolicy.OFF,
+      policyVersion = cached?.policyVersion ?: -1,
+      unauthorized = store.unauthorizedStreak >= UNAUTHORIZED_RELEASE_STREAK,
+      launchHome = launchHome,
+    )
+  }
+
+  /**
+   * 桌面页每次回到前台时调用：还没锁上就补一次 startLockTask()（清单里的 if_whitelisted 是主路径，这里兜底），
+   * 锁上了就做「锁上之后」的事（禁调试、清锁屏密码）。
+   */
+  fun onHomeResumed(activity: Activity) {
+    synchronized(lock) {
+      var runtime = store.kioskRuntime
+      if (!runtime.active) return
+      if (activityManager.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE &&
+        manager.isLockTaskPermitted(context.packageName)
+      ) {
+        try {
+          activity.startLockTask()
+        } catch (error: RuntimeException) {
+          // 起不来就留在 PENDING_HOME，心跳里能看到。
+        }
+      }
+      val now = System.currentTimeMillis()
+      if (activityManager.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) {
+        val policy = cachedPolicy()?.kiosk
+        // 策略已经不要锁（下一轮同步会解开）时不做「锁上之后」的事，免得刚要解开又禁了调试。
+        if (policy == null || !policy.enabled) return
+        // 这里的问题没有心跳可带；要紧的（清过锁屏密码）记进运行状态，下一次心跳报。
+        runtime = afterLocked(policy, runtime, mutableListOf())
+        val state = if (runtime.maintenanceActive(now)) KioskState.MAINTENANCE else KioskState.LOCKED
+        runtime = runtime.withState(state, KioskChangeReason.POLICY, null, now)
+      }
+      store.kioskRuntime = runtime
+    }
+  }
+
+  /** 店员输入的应答码对上了：进维护模式，或者完全解除。 */
+  fun applyUnlock(action: UnlockAction) {
+    synchronized(lock) {
+      val now = System.currentTimeMillis()
+      val runtime = store.kioskRuntime
+      store.kioskRuntime = if (action == UnlockAction.SUSPEND) {
+        runtime.copy(suspendedAtMs = now, maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.UNLOCK_CODE)
+      } else {
+        val until = now + action.maintenanceMinutes * 60_000L
+        KioskTimerJobService.schedule(context, until - now)
+        runtime.copy(maintenanceUntilMs = until, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.UNLOCK_CODE)
+      }
+    }
+    reconcileFromCache(launchHome = false)
+  }
+
+  /**
+   * 下一次成功取到策略时调用：店里凭应答码「解除」的状态到此结束，按总部策略恢复。
+   * 只认在解除之后才开始的那一轮同步，免得正在进行的一轮把刚解除的又锁回去。
+   */
+  fun endSuspensionIfStartedBefore(syncStartedAtMs: Long) {
+    synchronized(lock) {
+      val runtime = store.kioskRuntime
+      if (runtime.suspendedAtMs in 1 until syncStartedAtMs) store.kioskRuntime = runtime.copy(suspendedAtMs = 0)
+    }
+  }
+
+  /** 桌面页连续崩溃：在显示任何界面之前本机解除锁机，同一策略版本不再锁。 */
+  fun selfRelease() {
+    synchronized(lock) {
+      val now = System.currentTimeMillis()
+      val problems = mutableListOf<String>()
+      val version = cachedPolicy()?.policyVersion ?: -1
+      store.kioskRuntime = release(store.kioskRuntime, problems)
+        .copy(selfReleasedPolicyVersion = version)
+        .withState(KioskState.SELF_RELEASED, KioskChangeReason.SELF_RELEASE, problems.firstOrNull() ?: "桌面页连续崩溃，已自动解除锁机", now)
+    }
+  }
+
+  /** 心跳里的 kiosk 一节：全部从系统现读，不用缓存的值，对不上时以系统为准。 */
+  fun status(policy: KioskPolicy?): KioskStatus {
+    val runtime = store.kioskRuntime
+    val packages = try {
+      manager.getLockTaskPackages(admin).toList()
+    } catch (error: SecurityException) {
+      emptyList()
+    }
+    val browser = policy?.browser
+    val browserState = when {
+      policy == null || !policy.enabled || browser == null -> KioskBrowserState.OFF
+      browser.packageName in packages -> KioskBrowserState.READY
+      browser.allowedUrls.isNotEmpty() && isUsable(browser.packageName) -> KioskBrowserState.BLOCKED
+      runtime.active -> KioskBrowserState.MISSING
+      else -> KioskBrowserState.OFF
+    }
+    return KioskStatus(
+      desired = policy?.enabled == true,
+      state = runtime.state,
+      lockTaskMode = when (activityManager.lockTaskModeState) {
+        ActivityManager.LOCK_TASK_MODE_LOCKED -> "LOCKED"
+        ActivityManager.LOCK_TASK_MODE_PINNED -> "PINNED"
+        else -> "NONE"
+      },
+      homeIsAgent = defaultHomePackage() == context.packageName,
+      settingsAccess = policy?.takeIf { it.enabled }?.settingsAccess,
+      packages = packages,
+      browser = browserState,
+      screenLockSet = keyguard.isDeviceSecure,
+      rustdeskAccessibilityOn = rustdeskAccessibilityOn(),
+      debuggingBlocked = runtime.debuggingBlocked,
+      maintenanceUntilMs = runtime.maintenanceUntilMs,
+      lastChangeAtMs = runtime.lastChangeAtMs,
+      lastChangeReason = runtime.lastChangeReason,
+      detail = runtime.detail,
+    )
+  }
+
+  /** 桌面页要显示哪些入口。 */
+  fun homeEntries(): HomeEntries {
+    val policy = cachedPolicy()?.kiosk ?: KioskPolicy.OFF
+    val runtime = store.kioskRuntime
+    val now = System.currentTimeMillis()
+    val packages = try {
+      manager.getLockTaskPackages(admin).toSet()
+    } catch (error: SecurityException) {
+      emptySet()
+    }
+    val maintenance = if (runtime.maintenanceActive(now)) {
+      policy.maintenancePackages.filter { it in packages && packageManager.getLaunchIntentForPackage(it) != null }
+    } else {
+      emptyList()
+    }
+    return HomeEntries(
+      cashier = isInstalled(ManagedPackages.CASHIER),
+      remoteAssist = isInstalled(ManagedPackages.RUSTDESK),
+      browser = policy.browser?.takeIf { it.packageName in packages },
+      settings = policy.settingsAccess == SettingsAccess.FULL,
+      maintenancePackages = maintenance,
+      maintenanceUntilMs = runtime.maintenanceUntilMs.takeIf { runtime.maintenanceActive(now) } ?: 0,
+      autoLaunchCashier = policy.autoLaunchCashier,
+      state = runtime.state,
+    )
+  }
+
+  data class HomeEntries(
+    val cashier: Boolean,
+    val remoteAssist: Boolean,
+    val browser: BrowserPolicy?,
+    val settings: Boolean,
+    val maintenancePackages: List<String>,
+    val maintenanceUntilMs: Long,
+    val autoLaunchCashier: Boolean,
+    val state: KioskState,
+  )
+
+  // ---------------------------------------------------------------- 进入
+
+  private fun enter(
+    policy: KioskPolicy,
+    previous: KioskRuntime,
+    target: KioskState,
+    launchHome: Boolean,
+    problems: MutableList<String>,
+    now: Long,
+  ): KioskRuntime {
+    var runtime = previous
+
+    // 第 2 步：去掉滑动解锁那一屏。有锁屏密码时安卓拒绝——没锁过的不锁；已经锁着的平板上有人设了密码，下面会清掉。
+    if (attempt(problems, "关锁屏") { check(manager.setKeyguardDisabled(admin, true)) { "平板设了锁屏密码" } }) {
+      if (!store.keyguardDisabledByAgent) runtime = runtime.copy(keyguardDisabledByKiosk = true)
+    } else if (!runtime.active) {
+      return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+    }
+
+    // 第 3 步：名单（含浏览器）。从这一步起系统状态被改动了，active 先落下，后面失败也能按退出顺序撤干净。
+    val browserReady = prepareBrowser(policy, runtime, problems).also { runtime = it.second }.first
+    val packages = KioskRules.lockTaskPackages(policy, browserReady, runtime.maintenanceActive(now))
+    runtime = runtime.copy(active = true)
+    store.kioskRuntime = runtime
+    if (!attempt(problems, "写锁定任务名单") { manager.setLockTaskPackages(admin, packages.toTypedArray()) }) {
+      return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+    }
+
+    // 第 4 步：保留哪些系统界面。
+    if (!attempt(problems, "写锁定任务界面选项") { manager.setLockTaskFeatures(admin, lockTaskFeatures(policy.systemUi)) }) {
+      return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+    }
+
+    // 第 5 步：启用桌面页并设成默认主屏。
+    val homeSet = attempt(problems, "设默认主屏") {
+      packageManager.setComponentEnabledSetting(
+        home,
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+        PackageManager.DONT_KILL_APP,
+      )
+      manager.addPersistentPreferredActivity(admin, homeFilter(), home)
+    }
+    if (!homeSet) return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+
+    // 店员在设置里也不能对收银 App 和远程协助强行停止、清数据；无障碍只允许公司版 RustDesk。
+    attempt(problems, "禁止用户停用收银与远程协助") {
+      manager.setUserControlDisabledPackages(admin, listOf(ManagedPackages.CASHIER, ManagedPackages.RUSTDESK))
+    }
+    attempt(problems, "限制无障碍服务") {
+      check(manager.setPermittedAccessibilityServices(admin, listOf(ManagedPackages.RUSTDESK))) { "系统拒绝（有名单外的无障碍服务开着）" }
+    }
+
+    // 第 6 步：拉起桌面页。后台拉不起来不算失败，等下一次回到主屏或重启时锁上。
+    if (launchHome && activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) {
+      try {
+        context.startActivity(Intent(context, KioskHomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (error: RuntimeException) {
+        problems += "拉起桌面页失败：${error.message ?: error.javaClass.simpleName}"
+      }
+    }
+
+    if (activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) {
+      return runtime.withState(KioskState.PENDING_HOME, KioskChangeReason.POLICY, null, now)
+    }
+    runtime = afterLocked(policy, runtime, problems)
+    return runtime.withState(target, KioskChangeReason.POLICY, null, now)
+  }
+
+  /**
+   * 锁上之后才做的事：禁 USB 调试（第 8 步，调试包不执行），以及清掉有人设的锁屏密码。
+   * 策略里关掉 blockDebugging 时，在这里撤掉。
+   */
+  private fun afterLocked(policy: KioskPolicy, previous: KioskRuntime, problems: MutableList<String>): KioskRuntime {
+    var runtime = previous
+    val wantBlock = policy.blockDebugging && BuildConfig.ENFORCE_DEBUG_BLOCK
+    if (wantBlock && !runtime.debuggingBlocked) {
+      // 先记下 USB 调试此刻开没开：撤掉限制时系统不会自己打开，管家只还原锁机前就开着的。
+      val adbOn = Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+      if (attempt(problems, "禁用 USB 调试") { manager.addUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }) {
+        runtime = runtime.copy(debuggingBlocked = true, adbWasEnabled = adbOn)
+      }
+    } else if (!wantBlock && runtime.debuggingBlocked) {
+      runtime = unblockDebugging(runtime, problems)
+    }
+    if (policy.blockDebugging && !BuildConfig.ENFORCE_DEBUG_BLOCK) problems += "调试包不禁 USB 调试（正式包才执行 blockDebugging）"
+
+    // 锁屏密码没有限制键可挡，整包放行系统设置之后随时可能有人设：事后用重置令牌清掉。
+    if (keyguard.isDeviceSecure) {
+      val failure = lockReset.clearPassword()
+      if (failure == null) {
+        runtime = runtime.copy(passwordClearedAtMs = System.currentTimeMillis())
+      } else {
+        problems += "有人设了锁屏密码，清除失败：$failure"
+      }
+    }
+    return runtime
+  }
+
+  /**
+   * 浏览器：装着且可用才放；要限制网站时受管配置必须写成功才放（只有 Chrome 自己执行，没写上就等于没限制）。
+   * 浏览器没装或被停用不拦锁机，只是不放它、桌面页不显示入口。
+   */
+  private fun prepareBrowser(
+    policy: KioskPolicy,
+    previous: KioskRuntime,
+    problems: MutableList<String>,
+  ): Pair<Boolean, KioskRuntime> {
+    var runtime = previous
+    val browser = policy.browser
+    // 换了浏览器或不再放浏览器：先清掉旧包上管家写过的配置。
+    val configured = runtime.browserConfiguredPackage
+    if (configured != null && configured != browser?.packageName) {
+      if (attempt(problems, "清除 $configured 的受管配置") { manager.setApplicationRestrictions(admin, configured, Bundle()) }) {
+        runtime = runtime.copy(browserConfiguredPackage = null)
+      }
+    }
+    if (browser == null) return false to runtime
+
+    if (!isUsable(browser.packageName)) {
+      // 开通流程可能把系统自带的浏览器停用了，先试着恢复。
+      try {
+        manager.enableSystemApp(admin, browser.packageName)
+      } catch (error: RuntimeException) {
+        // 不是系统应用或根本没装，下面如实上报。
+      }
+      if (!isUsable(browser.packageName)) {
+        problems += "浏览器 ${browser.packageName} 没装或被停用，没有放行"
+        return false to runtime
+      }
+    }
+
+    val config = Bundle().apply {
+      // 不让登录谷歌账号（与 no_modify_accounts 双保险）；平板全店共用，不存密码。
+      putInt("BrowserSignin", 0)
+      putBoolean("PasswordManagerEnabled", false)
+      if (browser.allowedUrls.isNotEmpty()) {
+        // 列表类的值按 Chrome 声明的类型传 JSON 数组字符串。放行名单优先级高于拦截名单。
+        putString("URLBlocklist", "[\"*\"]")
+        putString("URLAllowlist", org.json.JSONArray(browser.allowedUrls).toString())
+      }
+    }
+    val written = attempt(problems, "写浏览器受管配置") { manager.setApplicationRestrictions(admin, browser.packageName, config) }
+    if (written) runtime = runtime.copy(browserConfiguredPackage = browser.packageName)
+    if (!written && browser.allowedUrls.isNotEmpty()) {
+      problems += "网站名单没写成功，没有放行浏览器"
+      return false to runtime
+    }
+    return true to runtime
+  }
+
+  // ---------------------------------------------------------------- 退出
+
+  /** 按退出顺序撤掉管家做过的一切。没锁过的什么都不做。 */
+  private fun release(previous: KioskRuntime, problems: MutableList<String>): KioskRuntime {
+    var runtime = previous
+    // 第一步撤禁调试：后面哪一步失败了，现场还有 adb 可用。
+    if (runtime.debuggingBlocked) runtime = unblockDebugging(runtime, problems)
+    if (!runtime.active) return runtime
+
+    attempt(problems, "清除默认主屏") { manager.clearPackagePersistentPreferredActivities(admin, context.packageName) }
+    // 清空名单：系统随即结束被锁的任务，锁定任务模式退出，回到系统原来的桌面。
+    val cleared = attempt(problems, "清空锁定任务名单") { manager.setLockTaskPackages(admin, emptyArray()) }
+    attempt(problems, "停用桌面页") {
+      packageManager.setComponentEnabledSetting(
+        home,
+        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+        PackageManager.DONT_KILL_APP,
+      )
+    }
+    runtime.browserConfiguredPackage?.let { configured ->
+      if (attempt(problems, "清除 $configured 的受管配置") { manager.setApplicationRestrictions(admin, configured, Bundle()) }) {
+        runtime = runtime.copy(browserConfiguredPackage = null)
+      }
+    }
+    attempt(problems, "恢复用户对收银与远程协助的控制") { manager.setUserControlDisabledPackages(admin, emptyList()) }
+    attempt(problems, "取消无障碍服务限制") { manager.setPermittedAccessibilityServices(admin, null) }
+    // 锁屏只在「为锁机关的、且屏幕策略不要求关」时恢复，不动别人设的。
+    if (runtime.keyguardDisabledByKiosk && !store.keyguardDisabledByAgent) {
+      if (attempt(problems, "恢复锁屏") { manager.setKeyguardDisabled(admin, false) }) {
+        runtime = runtime.copy(keyguardDisabledByKiosk = false)
+      }
+    } else {
+      runtime = runtime.copy(keyguardDisabledByKiosk = false)
+    }
+    KioskTimerJobService.cancel(context)
+    // 名单清不掉就还算锁着，下一轮再试；其余几步失败只上报。
+    return if (cleared) runtime.copy(active = false, maintenanceUntilMs = 0) else runtime
+  }
+
+  private fun unblockDebugging(previous: KioskRuntime, problems: MutableList<String>): KioskRuntime {
+    if (!attempt(problems, "撤销禁用 USB 调试") { manager.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }) {
+      return previous
+    }
+    // 只还原 USB 调试；无线调试不替人开（远程打开无线调试等于一条远程控制通道）。
+    if (previous.adbWasEnabled) {
+      attempt(problems, "重新打开 USB 调试") { manager.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "1") }
+    }
+    return previous.copy(debuggingBlocked = false, adbWasEnabled = false)
+  }
+
+  // ---------------------------------------------------------------- 小工具
+
+  private fun cachedPolicy() = store.policyJson?.let { json ->
+    try {
+      PolicyParser.parse(json)
+    } catch (error: PolicyFormatException) {
+      null
+    }
+  }
+
+  private fun lockTaskFeatures(items: Set<SystemUiItem>): Int = items.fold(0) { flags, item ->
+    flags or when (item) {
+      SystemUiItem.SYSTEM_INFO -> DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
+      SystemUiItem.HOME -> DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+      SystemUiItem.OVERVIEW -> DevicePolicyManager.LOCK_TASK_FEATURE_OVERVIEW
+      SystemUiItem.NOTIFICATIONS -> DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
+      SystemUiItem.POWER_MENU -> DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+    }
+  }
+
+  private fun homeFilter() = IntentFilter(Intent.ACTION_MAIN).apply {
+    addCategory(Intent.CATEGORY_HOME)
+    addCategory(Intent.CATEGORY_DEFAULT)
+  }
+
+  private fun defaultHomePackage(): String? = try {
+    packageManager.resolveActivity(
+      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+      PackageManager.MATCH_DEFAULT_ONLY,
+    )?.activityInfo?.packageName
+  } catch (error: RuntimeException) {
+    null
+  }
+
+  private fun isInstalled(packageName: String): Boolean = try {
+    packageManager.getPackageInfo(packageName, 0)
+    true
+  } catch (error: PackageManager.NameNotFoundException) {
+    false
+  }
+
+  private fun isUsable(packageName: String): Boolean = try {
+    packageManager.getApplicationInfo(packageName, 0).enabled
+  } catch (error: PackageManager.NameNotFoundException) {
+    false
+  }
+
+  private fun rustdeskAccessibilityOn(): Boolean? {
+    if (!isInstalled(ManagedPackages.RUSTDESK)) return null
+    val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    return accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+      .any { it.resolveInfo?.serviceInfo?.packageName == ManagedPackages.RUSTDESK }
+  }
+
+  private inline fun attempt(problems: MutableList<String>, what: String, block: () -> Unit): Boolean = try {
+    block()
+    true
+  } catch (error: RuntimeException) {
+    problems += "$what 失败：${error.message ?: error.javaClass.simpleName}"
+    false
+  }
+
+  companion object {
+    private val lock = Any()
+
+    /** 连续这么多轮取策略都被拒绝（约 1 小时）才自动解除锁机。 */
+    const val UNAUTHORIZED_RELEASE_STREAK = 4
+  }
+}

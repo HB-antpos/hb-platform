@@ -4,13 +4,18 @@ import {
   Card,
   Checkbox,
   Col,
+  Collapse,
   Form,
+  Input,
+  InputNumber,
   Modal,
+  Radio,
   Row,
   Select,
   Skeleton,
   Space,
   Switch,
+  Tag,
   TimePicker,
   Typography,
   message,
@@ -19,21 +24,35 @@ import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { saveDeviceAgentPolicy } from '../../../services/deviceAgentService'
-import type { DeviceAgentPolicy, DeviceAgentPolicyDocument } from '../../../types/deviceAgent'
+import type {
+  DeviceAgentKioskSettingsAccess,
+  DeviceAgentKioskSystemUi,
+  DeviceAgentPolicy,
+  DeviceAgentPolicyDocument,
+  DeviceAgentRestriction,
+} from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
 import { formatDeviceAgentDateTime } from './cells'
 import {
+  DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES,
+  DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS,
+  DEVICE_AGENT_KIOSK_SYSTEM_UI,
+  DEVICE_AGENT_KIOSK_SYSTEM_UI_NEEDS_HOME,
   DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
   DEVICE_AGENT_RESTRICTIONS,
   DEVICE_AGENT_SYSTEM_UPDATE_TYPES,
   buildDeviceAgentCashierVersionOptions,
   buildDeviceAgentPolicyDocument,
   getDeviceAgentConflictFeedback,
+  getDeviceAgentKioskScopeExpansion,
+  getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPolicyInvalidReason,
+  isDeviceAgentKioskAdvancedField,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
   resolveDeviceAgentErrorMessage,
   validateDeviceAgentPolicyDocument,
+  type DeviceAgentPolicyIssueField,
 } from './logic'
 
 interface PolicyPanelProps {
@@ -56,6 +75,24 @@ const SUGGESTED_RUNTIME_PERMISSIONS = [
   'android.permission.ACCESS_FINE_LOCATION',
 ].map((value) => ({ label: value, value }))
 
+const KIOSK_SETTINGS_ACCESS_OPTIONS: DeviceAgentKioskSettingsAccess[] = ['full', 'none']
+const KIOSK_ADVANCED_KEY = 'advanced'
+
+/**
+ * 勾「最近任务」或「通知」时自动带上主屏键（系统接口本身的要求）。只在新勾上时补；
+ * 之后有人特意去掉主屏键也照样允许，由保存前的校验提示，免得复选框「点了没反应」。
+ */
+function normalizeKioskSystemUi(
+  value: DeviceAgentKioskSystemUi[] | undefined,
+  previous: DeviceAgentKioskSystemUi[] | undefined,
+): DeviceAgentKioskSystemUi[] {
+  const next = value ?? []
+  const added = next.filter((item) => !(previous ?? []).includes(item))
+  return added.some((item) => DEVICE_AGENT_KIOSK_SYSTEM_UI_NEEDS_HOME.includes(item)) && !next.includes('home')
+    ? [...next, 'home']
+    : next
+}
+
 // 表单里时间窗存的是「从零点算起的分钟数」（与接口一致），只在时间选择器这一层换成 dayjs。
 const minutesFieldProps = {
   getValueProps: (value: unknown) => ({
@@ -77,6 +114,8 @@ export default function PolicyPanel({
   const [form] = Form.useForm<DeviceAgentPolicyDocument>()
   const [pendingDocument, setPendingDocument] = useState<DeviceAgentPolicyDocument | null>(null)
   const [saving, setSaving] = useState(false)
+  // 锁机「高级」折叠区：受控展开，校验出错的字段在里面时自动展开，提示才看得见。
+  const [kioskAdvancedOpen, setKioskAdvancedOpen] = useState(false)
   // preserve: 时间窗两个字段只在「指定时间段」模式下渲染，未渲染时也要算进「是否改过」。
   const watched = Form.useWatch([], { form, preserve: true }) as DeviceAgentPolicyDocument | undefined
 
@@ -92,6 +131,7 @@ export default function PolicyPanel({
     () => stores.map((store) => ({ label: `${store.storeCode} / ${store.storeName}`, value: store.storeCode })),
     [stores],
   )
+  const storeNameMap = useMemo(() => new Map(stores.map((store) => [store.storeCode, store.storeName])), [stores])
   const targetVersionCode = watched?.cashier?.targetVersionCode
   const pilotVersionCode = watched?.cashier?.pilotVersionCode
   // 版本号只能从版本发布中心的收银正式包里选（与保存时的校验同一口径），不再手填。
@@ -130,17 +170,52 @@ export default function PolicyPanel({
   const agentAllStores = watched?.agent?.allStores === true
   // 服务器上没有管家安装包时不能新启用；已经启用的要留着开关，才能关掉。
   const agentArtifactMissing = policy.availableAgentVersionCode === null
+  const kioskAllStores = watched?.kiosk?.allStores === true
+  const kioskSettingsAccess: DeviceAgentKioskSettingsAccess = watched?.kiosk?.settingsAccess === 'none' ? 'none' : 'full'
+  // 保存确认框里的两类提醒：锁机范围变大了（列出新加的门店）、整包放行设置却没勾全「强烈建议」的限制项。
+  const kioskScopeExpansion = pendingDocument ? getDeviceAgentKioskScopeExpansion(policy.document, pendingDocument) : null
+  const missingRecommended = pendingDocument ? getDeviceAgentMissingRecommendedRestrictions(pendingDocument) : []
+  const formatStore = (storeCode: string) => {
+    const name = storeNameMap.get(storeCode)
+    return name ? `${storeCode} / ${name}` : storeCode
+  }
+
+  const restrictionTag = (item: DeviceAgentRestriction) => {
+    if (item === 'no_safe_boot') {
+      return <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('deviceAgent.policy.restrictions.tags.kioskRequired')}</Tag>
+    }
+    if (item === 'no_factory_reset') {
+      return <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('deviceAgent.policy.restrictions.tags.kioskFullSettingsRequired')}</Tag>
+    }
+    return DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS.includes(item)
+      ? <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('deviceAgent.policy.restrictions.tags.kioskRecommended')}</Tag>
+      : null
+  }
 
   const requestSave = () => {
     const document = buildDeviceAgentPolicyDocument(form.getFieldsValue(true) as DeviceAgentPolicyDocument)
     const issues = validateDeviceAgentPolicyDocument(document)
     if (issues.length > 0) {
-      // 把每条问题挂到对应输入框下面，并滚到第一条。
-      form.setFields(issues.map((issue) => ({
-        name: issue.field,
-        errors: [t(`deviceAgent.policy.issues.${issue.code}`, { minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES })],
-      })))
-      form.scrollToField(issues[0].field, { block: 'center' })
+      // 把每条问题挂到对应输入框下面，并滚到第一条。同一个输入框可能有几条（例如限制项同时缺两条必选），合并后一起挂。
+      const grouped = new Map<string, { name: DeviceAgentPolicyIssueField; errors: string[] }>()
+      for (const issue of issues) {
+        const key = issue.field.join('.')
+        const entry = grouped.get(key) ?? { name: issue.field, errors: [] }
+        entry.errors.push(t(`deviceAgent.policy.issues.${issue.code}`, {
+          minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
+          value: issue.value ?? '',
+        }))
+        grouped.set(key, entry)
+      }
+      form.setFields([...grouped.values()])
+      const scrollToFirst = () => form.scrollToField(issues[0].field, { block: 'center' })
+      if (issues.some((issue) => isDeviceAgentKioskAdvancedField(issue.field)) && !kioskAdvancedOpen) {
+        // 出错的字段在折叠起来的「高级」里：先展开，下一轮渲染后再滚过去。
+        setKioskAdvancedOpen(true)
+        window.setTimeout(scrollToFirst, 0)
+      } else {
+        scrollToFirst()
+      }
       return
     }
     setPendingDocument(document)
@@ -397,6 +472,199 @@ export default function PolicyPanel({
             </Form.Item>
           </Card>
 
+          {/* 锁机：把平板锁成只能用收银。范围写法与管家自升级一致；没启用时各项照样保存和校验（方便先配好再开），只是不下发。 */}
+          <Card size="small" title={t('deviceAgent.policy.kiosk.title')}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.kiosk.agentNote')}
+            </Typography.Paragraph>
+            <Form.Item
+              name={['kiosk', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.kiosk.enabled')}
+              extra={t('deviceAgent.policy.kiosk.enabledHint')}
+            >
+              <Switch />
+            </Form.Item>
+            <Form.Item
+              name={['kiosk', 'storeCodes']}
+              label={t('deviceAgent.policy.kiosk.storeCodes')}
+              extra={t('deviceAgent.policy.kiosk.storeCodesHint')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                optionFilterProp="label"
+                placeholder={t('deviceAgent.policy.kiosk.storeCodesPlaceholder')}
+                options={storeOptions}
+                disabled={kioskAllStores || undefined}
+              />
+            </Form.Item>
+            <Form.Item
+              name={['kiosk', 'allStores']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.kiosk.allStores')}
+              extra={t('deviceAgent.policy.kiosk.allStoresHint')}
+            >
+              <Switch />
+            </Form.Item>
+            <Form.Item
+              name={['kiosk', 'settingsAccess']}
+              label={t('deviceAgent.policy.kiosk.settingsAccess')}
+              extra={t(`deviceAgent.policy.kiosk.settingsAccessHint.${kioskSettingsAccess}`)}
+              style={kioskSettingsAccess === 'full' ? { marginBottom: 12 } : undefined}
+            >
+              <Radio.Group
+                options={KIOSK_SETTINGS_ACCESS_OPTIONS.map((value) => ({
+                  label: t(`deviceAgent.policy.kiosk.settingsAccessOptions.${value}`),
+                  value,
+                }))}
+              />
+            </Form.Item>
+            {kioskSettingsAccess === 'full' ? (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message={t('deviceAgent.policy.kiosk.settingsGapsTitle')}
+                description={(
+                  <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+                    <li>{t('deviceAgent.policy.kiosk.settingsGapLockScreen')}</li>
+                    <li>{t('deviceAgent.policy.kiosk.settingsGapRustdesk')}</li>
+                    <li>{t('deviceAgent.policy.kiosk.settingsGapScreenReader')}</li>
+                  </ul>
+                )}
+              />
+            ) : null}
+            <Form.Item
+              name={['kiosk', 'systemUi']}
+              label={t('deviceAgent.policy.kiosk.systemUi')}
+              extra={t('deviceAgent.policy.kiosk.systemUiHint')}
+              normalize={normalizeKioskSystemUi}
+            >
+              <Checkbox.Group
+                style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                options={DEVICE_AGENT_KIOSK_SYSTEM_UI.map((item) => ({
+                  label: t(`deviceAgent.policy.kiosk.systemUiOptions.${item}`),
+                  value: item,
+                }))}
+              />
+            </Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['kiosk', 'autoLaunchCashier']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.kiosk.autoLaunchCashier')}
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['kiosk', 'enrollGraceMinutes']}
+                  label={t('deviceAgent.policy.kiosk.enrollGraceMinutes')}
+                  extra={t('deviceAgent.policy.kiosk.enrollGraceMinutesHint')}
+                >
+                  <InputNumber min={0} max={DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES} precision={0} style={{ width: 160 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Form.Item
+              name={['kiosk', 'blockDebugging']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.kiosk.blockDebugging')}
+              extra={t('deviceAgent.policy.kiosk.blockDebuggingHint')}
+            >
+              <Switch />
+            </Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={8}>
+                <Form.Item
+                  name={['kiosk', 'browser', 'enabled']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.kiosk.browserEnabled')}
+                  extra={t('deviceAgent.policy.kiosk.browserEnabledHint')}
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={16}>
+                <Form.Item
+                  name={['kiosk', 'browser', 'startUrl']}
+                  label={t('deviceAgent.policy.kiosk.startUrl')}
+                  extra={t('deviceAgent.policy.kiosk.startUrlHint')}
+                >
+                  <Input allowClear inputMode="url" placeholder={t('deviceAgent.policy.kiosk.startUrlPlaceholder')} />
+                </Form.Item>
+              </Col>
+            </Row>
+            {/* forceRender：折叠着也要把字段挂到表单上，校验和「是否改过」才算得到。 */}
+            <Collapse
+              ghost
+              size="small"
+              activeKey={kioskAdvancedOpen ? [KIOSK_ADVANCED_KEY] : []}
+              onChange={(key) => setKioskAdvancedOpen((Array.isArray(key) ? key : [key]).includes(KIOSK_ADVANCED_KEY))}
+              items={[
+                {
+                  key: KIOSK_ADVANCED_KEY,
+                  label: t('deviceAgent.policy.kiosk.advanced'),
+                  forceRender: true,
+                  children: (
+                    <>
+                      <Form.Item
+                        name={['kiosk', 'browser', 'allowedUrls']}
+                        label={t('deviceAgent.policy.kiosk.allowedUrls')}
+                        extra={t('deviceAgent.policy.kiosk.allowedUrlsHint')}
+                      >
+                        <Select
+                          mode="tags"
+                          allowClear
+                          open={false}
+                          tokenSeparators={[',', ' ', '\n']}
+                          placeholder={t('deviceAgent.policy.kiosk.allowedUrlsPlaceholder')}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={['kiosk', 'browser', 'packageName']}
+                        label={t('deviceAgent.policy.kiosk.browserPackage')}
+                        extra={t('deviceAgent.policy.kiosk.browserPackageHint')}
+                      >
+                        <Input style={{ maxWidth: 360 }} />
+                      </Form.Item>
+                      <Form.Item
+                        name={['kiosk', 'extraPackages']}
+                        label={t('deviceAgent.policy.kiosk.extraPackages')}
+                        extra={t('deviceAgent.policy.kiosk.extraPackagesHint')}
+                      >
+                        <Select
+                          mode="tags"
+                          allowClear
+                          open={false}
+                          tokenSeparators={[',', ' ', '\n']}
+                          placeholder={t('deviceAgent.policy.kiosk.packagesPlaceholder')}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={['kiosk', 'maintenancePackages']}
+                        label={t('deviceAgent.policy.kiosk.maintenancePackages')}
+                        extra={t('deviceAgent.policy.kiosk.maintenancePackagesHint')}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <Select
+                          mode="tags"
+                          allowClear
+                          open={false}
+                          tokenSeparators={[',', ' ', '\n']}
+                          placeholder={t('deviceAgent.policy.kiosk.packagesPlaceholder')}
+                        />
+                      </Form.Item>
+                    </>
+                  ),
+                },
+              ]}
+            />
+          </Card>
+
           <Card size="small" title={t('deviceAgent.policy.systemUpdate.title')}>
             <Form.Item
               name={['systemUpdate', 'type']}
@@ -470,11 +738,19 @@ export default function PolicyPanel({
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.restrictions.title')}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.restrictions.kioskNote')}
+            </Typography.Paragraph>
             <Form.Item name="restrictions" style={{ marginBottom: 0 }}>
               <Checkbox.Group
                 style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
                 options={DEVICE_AGENT_RESTRICTIONS.map((item) => ({
-                  label: t(`deviceAgent.policy.restrictions.options.${item}`),
+                  label: (
+                    <Space size={6} wrap>
+                      <span>{t(`deviceAgent.policy.restrictions.options.${item}`)}</span>
+                      {restrictionTag(item)}
+                    </Space>
+                  ),
                   value: item,
                 }))}
               />
@@ -515,7 +791,53 @@ export default function PolicyPanel({
         }}
         destroyOnHidden
       >
-        {t('deviceAgent.policy.confirmContent')}
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <span>{t('deviceAgent.policy.confirmContent')}</span>
+          {kioskScopeExpansion ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={t('deviceAgent.policy.confirmKioskScopeTitle')}
+              description={(
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  {kioskScopeExpansion.allStores ? (
+                    <span>{t('deviceAgent.policy.confirmKioskAllStores')}</span>
+                  ) : (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmKioskStores')}</span>
+                      {/* 门店最多 200 家：列表限高滚动，不把确认按钮挤出屏幕。 */}
+                      <div style={{ maxHeight: 160, overflowY: 'auto' }}>
+                        <Space size={[4, 4]} wrap>
+                          {kioskScopeExpansion.addedStoreCodes.map((code) => (
+                            <Tag key={code} style={{ marginInlineEnd: 0 }}>{formatStore(code)}</Tag>
+                          ))}
+                        </Space>
+                      </div>
+                    </>
+                  )}
+                  <Typography.Text strong>{t('deviceAgent.policy.confirmKioskEffect')}</Typography.Text>
+                </Space>
+              )}
+            />
+          ) : null}
+          {missingRecommended.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={t('deviceAgent.policy.confirmMissingRecommendedTitle')}
+              description={(
+                <>
+                  <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+                    {missingRecommended.map((item) => (
+                      <li key={item}>{t(`deviceAgent.policy.restrictions.options.${item}`)}</li>
+                    ))}
+                  </ul>
+                  <Typography.Text type="secondary">{t('deviceAgent.policy.confirmMissingRecommendedNote')}</Typography.Text>
+                </>
+              )}
+            />
+          ) : null}
+        </Space>
       </Modal>
     </Space>
   )

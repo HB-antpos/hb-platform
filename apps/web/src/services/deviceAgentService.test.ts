@@ -1,6 +1,7 @@
 import {
   changeDeviceAgentDeviceStore,
   createDeviceAgentEnrollmentToken,
+  createDeviceAgentKioskUnlockCode,
   getDeviceAgentDevices,
   getDeviceAgentPolicy,
   resetDeviceAgentLockPassword,
@@ -50,9 +51,23 @@ const policyData = {
     rustdesk: { enabled: true, blockUninstall: false, reinstallIfForeignInstaller: false },
     agent: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
     systemUpdate: { type: 'windowed', startMinutes: 1320, endMinutes: 300 },
-    restrictions: ['no_factory_reset', 'something_else'],
+    restrictions: ['no_factory_reset', 'something_else', 'no_control_apps', 'no_debugging_features', 'no_config_screen_timeout'],
     // 第二项故意给成字符串：只认真正的 true。
     screen: { keyguardDisabled: true, stayOnWhilePluggedIn: 'yes' },
+    kiosk: {
+      enabled: true,
+      allStores: false,
+      storeCodes: ['1042', 7],
+      settingsAccess: 'shortcuts',
+      systemUi: ['powerMenu', 'home', 'keyguard', 'systemInfo'],
+      // 默认为真的开关：只有明确写 false 才算关。
+      autoLaunchCashier: false,
+      enrollGraceMinutes: 30,
+      blockDebugging: 'no',
+      browser: { enabled: false, packageName: 'com.android.chrome', startUrl: 'https://hotbargain.vip', allowedUrls: ['hotbargain.vip', 1] },
+      extraPackages: ['com.android.systemui', 'com.lenovo.extra'],
+      maintenancePackages: ['com.android.vending', null],
+    },
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
@@ -107,9 +122,28 @@ const deviceData = {
     // 收银 App 报给管家的收银机身份；多余字段同样不能进前端状态。
     cashier: { storeCode: '1042', deviceCode: 'POS_1042_0047', reportedAtMs: 1796431000000, note: 'x' },
     lockReset: { tokenRegistered: true, tokenActive: true, token: 'must-not-leak' },
+    kiosk: {
+      desired: true,
+      state: 'LOCKED',
+      lockTaskMode: 'LOCKED',
+      homeIsAgent: true,
+      settingsAccess: 'full',
+      packages: ['com.hbweb.deviceagent', 'com.android.chrome', 3],
+      browser: 'READY',
+      screenLockSet: 'false',
+      rustdeskAccessibilityOn: false,
+      debuggingBlocked: true,
+      maintenanceUntilMs: 0,
+      lastChange: { atMs: 1796430000000, reason: 'POLICY', extra: 'x' },
+      detail: 'd'.repeat(2000),
+      unlockSecret: 'must-not-leak',
+    },
     secret: 'must-not-leak',
   },
   canResetLockPassword: true,
+  kioskState: 'LOCKED',
+  kioskNeedsAttention: true,
+  kioskAttentionReason: 'RUSTDESK_ACCESSIBILITY_OFF',
   latestLockResetCommand: {
     commandId: 12,
     type: 'reset_lock_password',
@@ -135,6 +169,7 @@ let policyPutResponse: () => Response = () => json({
       ...policyData.document,
       agent: undefined,
       screen: undefined,
+      kiosk: undefined,
       cashier: { ...policyData.document.cashier, upgradeWindow: undefined },
     },
     availableAgentVersionCode: undefined,
@@ -152,7 +187,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       data: [
         deviceData,
         // 从未上报的平板：心跳相关字段全是 null（服务端也可能直接不带这些字段）
-        { deviceId: 'dev-2', storeCode: '1017', enrolledAtUtc: '2026-12-04T00:00:00Z', lastHeartbeat: null },
+        // 锁机状态不在白名单里的（新版管家加了状态、或内容异常）当没有。
+        {
+          deviceId: 'dev-2',
+          storeCode: '1017',
+          enrolledAtUtc: '2026-12-04T00:00:00Z',
+          lastHeartbeat: null,
+          kioskState: 'HACKED',
+          kioskNeedsAttention: 'yes',
+          kioskAttentionReason: 'WHATEVER',
+        },
         // 旧版收银 App 不报身份（cashier 为 null），或只报了一半：都当没对上。
         // 同一台上的应用项是旧版管家的形状（没有升级时间段两项），另一项的时间段不合法：都按没有处理。
         {
@@ -168,6 +212,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
               },
             ],
             cashier: { storeCode: '1012' },
+            kiosk: 'LOCKED',
           },
         },
         { storeCode: 'no-id' },
@@ -201,6 +246,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         latestLockResetCommand: { commandId: 13, status: 'SomethingNew', requestedBy: 'admin' },
       },
     })
+  }
+  if (url.endsWith('/kiosk-unlock-code')) {
+    // 用口令区分服务端回什么：正常回 8 位数字；BADCODE1 模拟回了别的形状。
+    const body = readBody({ init })
+    return json({ success: true, data: { code: body.challenge === 'BADCODE1' ? '12ab' : '37580618' } })
   }
   if (url.endsWith('/store')) {
     // 服务端回改后的这一行：门店号取自请求正文。
@@ -253,6 +303,23 @@ try {
   assertEqual(second.lastHeartbeatAtUtc, null, '缺失字段归一成 null')
   assertEqual(second.isDeviceOwner, null, '缺失的布尔字段归一成 null 而不是 false')
   assertEqual(second.appliedPolicyVersion, null, '缺失的数字字段归一成 null')
+  const kioskReport = first.lastHeartbeat?.kiosk
+  assert(kioskReport, '心跳里的锁机一节')
+  assertEqual(kioskReport.state, 'LOCKED', '锁机状态原文')
+  assertEqual(kioskReport.packages.join(','), 'com.hbweb.deviceagent,com.android.chrome', '放行名单只保留字符串')
+  assertEqual(kioskReport.screenLockSet, null, '不是布尔的布尔字段归一成 null')
+  assertEqual(kioskReport.rustdeskAccessibilityOn, false, 'RustDesk 无障碍是否开着')
+  assertEqual(kioskReport.lastChangeAtMs, 1796430000000, '最近一次变化的时间')
+  assertEqual(kioskReport.lastChangeReason, 'POLICY', '最近一次变化的原因')
+  assertEqual(kioskReport.detail?.length, 501, '锁机原因原文限长')
+  assert(!('unlockSecret' in kioskReport), '锁机一节里的多余字段不进前端状态')
+  assertEqual(devices[2].lastHeartbeat?.kiosk, null, '锁机一节不是对象就当没有')
+  assertEqual(first.kioskState, 'LOCKED', '主后台判定的锁机状态')
+  assertEqual(first.kioskNeedsAttention, true, '主后台判定的锁机需处理')
+  assertEqual(first.kioskAttentionReason, 'RUSTDESK_ACCESSIBILITY_OFF', '需处理的原因')
+  assertEqual(second.kioskState, null, '认不出的锁机状态当没有')
+  assertEqual(second.kioskNeedsAttention, false, '只有布尔 true 才算需处理')
+  assertEqual(second.kioskAttentionReason, null, '认不出的需处理原因当没有')
 
   // ---------- 读策略 ----------
   const policy = await getDeviceAgentPolicy()
@@ -263,7 +330,24 @@ try {
   assertEqual(policy.document.cashier.upgradeWindow.endMinutes, 60, '收银升级时间段结束')
   assertEqual(policy.document.systemUpdate.type, 'windowed', '系统更新类型')
   assertEqual(policy.document.systemUpdate.startMinutes, 1320, '时间窗开始')
-  assertEqual(policy.document.restrictions.join(','), 'no_factory_reset', '不认识的限制项被丢弃')
+  assertEqual(
+    policy.document.restrictions.join(','),
+    'no_factory_reset,no_control_apps,no_config_screen_timeout',
+    '不认识的限制项被丢弃（禁调试不在可选名单里）',
+  )
+  const kioskPolicy = policy.document.kiosk
+  assertEqual(kioskPolicy.enabled, true, '锁机总开关')
+  assertEqual(kioskPolicy.storeCodes.join(','), '1042', '锁机门店只保留字符串')
+  assertEqual(kioskPolicy.settingsAccess, 'full', '认不出的系统设置放行方式按完整放行显示（保存时服务端会拒收 shortcuts）')
+  assertEqual(kioskPolicy.systemUi.join(','), 'systemInfo,home,powerMenu', '系统界面按固定顺序，不认识的丢掉')
+  assertEqual(kioskPolicy.autoLaunchCashier, false, '明确写 false 才关自动回收银')
+  assertEqual(kioskPolicy.blockDebugging, true, '禁调试不是布尔 false 时按默认禁')
+  assertEqual(kioskPolicy.enrollGraceMinutes, 30, '宽限分钟数')
+  assertEqual(kioskPolicy.browser.enabled, false, '浏览器开关')
+  assertEqual(kioskPolicy.browser.startUrl, 'https://hotbargain.vip', '起始网址')
+  assertEqual(kioskPolicy.browser.allowedUrls.join(','), 'hotbargain.vip', '网站名单只保留字符串')
+  assertEqual(kioskPolicy.extraPackages.join(','), 'com.android.systemui,com.lenovo.extra', '额外放行')
+  assertEqual(kioskPolicy.maintenancePackages.join(','), 'com.android.vending', '维护名单只保留字符串')
   assertEqual(policy.document.agent.enabled, true, '管家自升级开关')
   assertEqual(policy.document.agent.allStores, false, '管家自升级是否全部门店')
   assertEqual(policy.document.agent.storeCodes.join(','), '1042', '管家升级范围只保留字符串')
@@ -293,6 +377,14 @@ try {
     saved.document.screen.keyguardDisabled === false && saved.document.screen.stayOnWhilePluggedIn === false,
     '旧版主后台不带屏幕这一项时两项都按不管',
   )
+  // 旧版主后台不带锁机这一节：按默认值（不启用、推荐配置）显示。
+  assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
+  assertEqual(saved.document.kiosk.settingsAccess, 'full', '默认完整放行系统设置')
+  assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,powerMenu', '默认保留状态栏信息、主屏键、关机菜单')
+  assertEqual(saved.document.kiosk.blockDebugging, true, '默认禁调试')
+  assertEqual(saved.document.kiosk.enrollGraceMinutes, 120, '默认宽限 120 分钟')
+  assertEqual(saved.document.kiosk.browser.packageName, 'com.android.chrome', '默认浏览器是 Chrome')
+  assertEqual(saved.document.kiosk.extraPackages.join(','), 'com.android.systemui', '默认额外放行系统界面（USB 授权框要用）')
   const putCall = calls.find((call) => call.init?.method === 'PUT')
   assert(putCall, '应发出 PUT')
   assert(putCall.url.endsWith('/api/device-agent/admin/policy'), 'PUT 地址')
@@ -318,6 +410,11 @@ try {
     ((putBody.document as Record<string, unknown>).screen as Record<string, unknown>).keyguardDisabled,
     true,
     '关锁屏随策略正文提交',
+  )
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).kiosk as Record<string, unknown>).enabled,
+    true,
+    '锁机随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
@@ -384,6 +481,22 @@ try {
   assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/store'), '设备编号要做路径转义')
   assertEqual(calls[0].init?.method, 'POST', '改门店用 POST')
   assertEqual(readBody(calls[0]).storeCode, '1017', '正文带新门店号')
+
+  // ---------- 锁机应答码 ----------
+  calls.length = 0
+  const unlockCode = await createDeviceAgentKioskUnlockCode('dev/1', 'ABCD2345', 'suspend')
+  assertEqual(unlockCode, '37580618', '返回应答码')
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/kiosk-unlock-code'), '应答码：设备编号要做路径转义')
+  assertEqual(calls[0].init?.method, 'POST', '生成应答码用 POST')
+  assertEqual(readBody(calls[0]).challenge, 'ABCD2345', '正文带口令')
+  assertEqual(readBody(calls[0]).action, 'suspend', '正文带动作')
+  let badCodeError: unknown
+  try {
+    await createDeviceAgentKioskUnlockCode('dev/1', 'BADCODE1', 'maintenance15')
+  } catch (error) {
+    badCodeError = error
+  }
+  assert(badCodeError instanceof Error, '服务端回的不是 8 位数字时当失败，不当应答码给人念')
 } finally {
   globalThis.fetch = originalFetch
 }

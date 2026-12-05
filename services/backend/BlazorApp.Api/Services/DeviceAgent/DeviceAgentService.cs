@@ -33,6 +33,10 @@ public interface IDeviceAgentService
         string? deviceId,
         DeviceAgentChangeStoreRequest? request,
         string operatorName);
+    Task<ApiResponse<DeviceAgentKioskUnlockCodeDto>> CreateKioskUnlockCodeAsync(
+        string? deviceId,
+        DeviceAgentKioskUnlockCodeRequest? request,
+        string operatorName);
 }
 
 /// <summary>
@@ -74,13 +78,47 @@ public sealed partial class DeviceAgentService(
     /// <summary>一次取策略最多带多少条指令、一次心跳最多认多少条结果。与管家的上限一致。</summary>
     private const int MaxCommandsPerExchange = 20;
 
-    // 与管家 PolicyParser 接受的集合保持一致；一期不允许由策略关调试功能，否则出问题时现场没有排查手段。
-    private static readonly string[] SupportedRestrictions = ["no_factory_reset", "no_safe_boot", "no_add_user"];
+    // 与管家 PolicyParser 接受的集合保持一致。no_debugging_features 仍然拒收：没锁机的门店照旧保留 adb，
+    // 锁机门店禁调试走专门的 kiosk.blockDebugging（只在锁着时由管家加上）。
+    internal static readonly string[] SupportedRestrictions =
+    [
+        "no_factory_reset",
+        "no_safe_boot",
+        "no_add_user",
+        "no_control_apps",
+        "no_modify_accounts",
+        "no_install_unknown_sources",
+        "no_config_date_time",
+        "no_network_reset",
+        "no_airplane_mode",
+        "no_usb_file_transfer",
+        "no_config_locale",
+        "no_config_vpn",
+        "no_config_tethering",
+        "no_config_screen_timeout",
+    ];
+
     private static readonly string[] SystemUpdateTypes = ["none", "automatic", "postpone", "windowed"];
     private static readonly JsonSerializerOptions DocumentJsonOptions = new(JsonSerializerDefaults.Web);
 
+    // ---- 锁机的保存校验上限（与方案「策略字段」的校验 1–13 条一致）
+    public const int MaxKioskEnrollGraceMinutes = 1440;
+    public const int MaxKioskExtraPackages = 16;
+    public const int MaxKioskMaintenancePackages = 8;
+    public const int MaxKioskAllowedUrls = 100;
+    public const int MaxKioskAllowedUrlLength = 255;
+    public const int MaxKioskStartUrlLength = 2048;
+    private const int MaxPackageNameLength = 255;
+
+    /// <summary>等回到主屏（PENDING_HOME）超过这么久算需处理。</summary>
+    public static readonly TimeSpan KioskPendingHomeAttentionAfter = TimeSpan.FromHours(24);
+
     [GeneratedRegex(@"^android\.permission\.[A-Z0-9_]+$")]
     private static partial Regex RuntimePermissionPattern();
+
+    // 安卓包名：至少两段，每段字母开头，后面是字母、数字、下划线。
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")]
+    private static partial Regex PackageNamePattern();
 
     private DateTime UtcNow => (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
@@ -296,10 +334,66 @@ public sealed partial class DeviceAgentService(
             Restrictions = document.Restrictions,
             // 正文里写成 null（手改过的旧正文）时按两项都不管下发。
             Screen = document.Screen ?? new DeviceAgentScreenPolicy(),
+            Kiosk = ToWireKiosk(document.Kiosk, device.StoreCode, device.EnrolledAtUtc, UtcNow),
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
     }
+
+    /// <summary>
+    /// 锁机对这台平板生效吗。写法与 <see cref="IsAgentUpdateInScope"/> 相同：打开了「全部门店」，或门店在名单里；
+    /// 名单留空不代表全部。
+    /// </summary>
+    internal static bool IsKioskInScope(DeviceAgentKioskPolicy? kiosk, string storeCode) =>
+        kiosk is { Enabled: true }
+        && (kiosk.AllStores
+            || (kiosk.StoreCodes ?? []).Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// 把总部保存的锁机要求算成「这台平板该怎样」。不在范围内只发 {"enabled": false}；
+    /// 三个受管包由管家自己加，从名单里剔掉（保存时已经拒收，这里防的是手改过的正文）。
+    /// </summary>
+    internal static DeviceAgentWireKioskPolicy ToWireKiosk(
+        DeviceAgentKioskPolicy? kiosk,
+        string storeCode,
+        DateTime enrolledAtUtc,
+        DateTime now)
+    {
+        if (!IsKioskInScope(kiosk, storeCode))
+        {
+            return DeviceAgentWireKioskPolicy.Disabled;
+        }
+
+        // 登记宽限期：登记时间 + 宽限分钟数之前管家不锁。已过（或宽限为 0）下发 0。
+        var notBefore = AsUtc(enrolledAtUtc).AddMinutes(Math.Max(0, kiosk!.EnrollGraceMinutes));
+        var notBeforeMs = notBefore > AsUtc(now) ? new DateTimeOffset(notBefore).ToUnixTimeMilliseconds() : 0;
+        var browser = kiosk.Browser ?? new DeviceAgentKioskBrowserPolicy();
+        return new DeviceAgentWireKioskPolicy
+        {
+            Enabled = true,
+            NotBeforeMs = notBeforeMs,
+            SettingsAccess = kiosk.SettingsAccess,
+            SystemUi = [.. kiosk.SystemUi ?? []],
+            AutoLaunchCashier = kiosk.AutoLaunchCashier,
+            BlockDebugging = kiosk.BlockDebugging,
+            Browser = browser.Enabled
+                ? new DeviceAgentWireKioskBrowser
+                {
+                    Enabled = true,
+                    PackageName = browser.PackageName,
+                    StartUrl = browser.StartUrl ?? string.Empty,
+                    AllowedUrls = [.. browser.AllowedUrls ?? []],
+                }
+                : new DeviceAgentWireKioskBrowser { Enabled = false },
+            ExtraPackages = WithoutManagedPackages(kiosk.ExtraPackages),
+            MaintenancePackages = WithoutManagedPackages(kiosk.MaintenancePackages),
+        };
+    }
+
+    private static List<string> WithoutManagedPackages(List<string>? packages) =>
+        (packages ?? [])
+            .Where(name => !DeviceAgentKioskValues.ManagedPackages.Contains(name, StringComparer.Ordinal))
+            .ToList();
 
     /// <summary>这台平板还没执行、也没过期的指令。第一次发出去时记下时间，管理端据此显示「平板已取走」。</summary>
     private async Task<List<DeviceAgentWireCommand>> TakePendingCommandsAsync(DeviceAgentDevice device)
@@ -847,6 +941,60 @@ public sealed partial class DeviceAgentService(
         return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
     }
 
+    /// <summary>
+    /// 锁机应答码：店员报平板上显示的口令，总部选动作后生成。不落库、不需要平板在线。
+    /// 已吊销的平板照样能生成——吊销后那一行和 KeyHash 都还在，而吊销正是平板可能锁着又连不上总部的时候。
+    /// </summary>
+    public async Task<ApiResponse<DeviceAgentKioskUnlockCodeDto>> CreateKioskUnlockCodeAsync(
+        string? deviceId,
+        DeviceAgentKioskUnlockCodeRequest? request,
+        string operatorName)
+    {
+        var normalizedId = deviceId?.Trim().ToLowerInvariant();
+        if (!DeviceAgentCredentials.IsDeviceIdShapeValid(normalizedId))
+        {
+            return Fail<DeviceAgentKioskUnlockCodeDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var challenge = DeviceAgentKioskUnlock.NormalizeChallenge(request?.Challenge);
+        if (challenge is null)
+        {
+            return Fail<DeviceAgentKioskUnlockCodeDto>(
+                "口令应为平板上显示的 8 位字母和数字",
+                DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        var action = request!.Action?.Trim();
+        if (!DeviceAgentKioskUnlock.IsKnownAction(action))
+        {
+            return Fail<DeviceAgentKioskUnlockCodeDto>("不认识的解锁动作", DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        var device = await db.Queryable<DeviceAgentDevice>()
+            .FirstAsync(item => !item.IsDeleted && item.DeviceId == normalizedId);
+        if (device is null)
+        {
+            return Fail<DeviceAgentKioskUnlockCodeDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        // KeyHash 由登记时写入，正常一定是 64 位小写十六进制；读不出来就生成不了，按这台设备不存在处理。
+        if (!MobileDeviceCredentialCodec.TryParseVerifier(device.KeyHash, out var key))
+        {
+            logger.LogError("设备管家设备 {DeviceId} 的凭据哈希无法解析，生成不了锁机应答码", device.DeviceId);
+            return Fail<DeviceAgentKioskUnlockCodeDto>("这台设备的凭据记录有问题，生成不了应答码", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var code = DeviceAgentKioskUnlock.ComputeCode(key, challenge, action!);
+        // 这条日志就是审计记录：谁、什么时候、给哪家店哪台平板开了什么动作。关键：不记口令和应答码。
+        logger.LogWarning(
+            "{Operator} 为门店 {StoreCode} 的设备管家设备 {DeviceId} 生成了锁机应答码，动作 {Action}",
+            operatorName,
+            device.StoreCode,
+            device.DeviceId,
+            action);
+        return ApiResponse<DeviceAgentKioskUnlockCodeDto>.OK(new DeviceAgentKioskUnlockCodeDto(code));
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private Task<DeviceAgentPolicy> LoadPolicyRowAsync() =>
@@ -1111,6 +1259,12 @@ public sealed partial class DeviceAgentService(
             return (null, $"不支持的限制 {badRestriction}");
         }
 
+        var (kiosk, kioskProblem) = await NormalizeKioskAsync(input.Kiosk, cashier.Enabled, restrictions);
+        if (kiosk is null)
+        {
+            return (null, kioskProblem);
+        }
+
         return (
             new DeviceAgentPolicyDocument
             {
@@ -1153,9 +1307,237 @@ public sealed partial class DeviceAgentService(
                     KeyguardDisabled = screen.KeyguardDisabled,
                     StayOnWhilePluggedIn = screen.StayOnWhilePluggedIn,
                 },
+                Kiosk = kiosk,
             },
             null);
     }
+
+    /// <summary>
+    /// 锁机的保存校验（方案「策略字段」第 1–13 条）。不启用时各字段照样校验、原样保留，只是不下发；
+    /// 「启用」才有的要求（选范围、收银 App 管理已启用、必选的限制项）只在启用时检查。
+    /// 提交时整段写成 null 按默认值（不启用）处理，与旧策略正文没有这一节一致。
+    /// </summary>
+    private async Task<(DeviceAgentKioskPolicy? Kiosk, string? Problem)> NormalizeKioskAsync(
+        DeviceAgentKioskPolicy? input,
+        bool cashierEnabled,
+        List<string> restrictions)
+    {
+        var kiosk = input ?? new DeviceAgentKioskPolicy();
+        var browser = kiosk.Browser ?? new DeviceAgentKioskBrowserPolicy();
+        var storeCodes = CleanStoreCodes(kiosk.StoreCodes);
+
+        // 1、2：范围必须明确选出来；门店数上限与其它范围一致。
+        if (storeCodes.Count > MaxPilotStores)
+        {
+            return (null, $"锁机范围最多 {MaxPilotStores} 家门店");
+        }
+
+        if (kiosk.Enabled && !kiosk.AllStores && storeCodes.Count == 0)
+        {
+            return (null, "启用锁机时要选门店，或明确选择全部门店");
+        }
+
+        // 3：锁机之后只有管家能装收银 App。
+        if (kiosk.Enabled && !cashierEnabled)
+        {
+            return (null, "启用锁机前要先启用收银 App 管理（锁机后只有管家能装收银 App）");
+        }
+
+        // 5：只认 full / none。没选的 shortcuts（只给 Wi-Fi、蓝牙入口）第一版管家不认识，保存了也不生效，直接拒收。
+        var settingsAccess = (kiosk.SettingsAccess ?? string.Empty).Trim().ToLowerInvariant();
+        if (settingsAccess.Length == 0)
+        {
+            settingsAccess = DeviceAgentKioskValues.SettingsFull;
+        }
+
+        if (!DeviceAgentKioskValues.SettingsAccessValues.Contains(settingsAccess))
+        {
+            return (null, $"不支持的系统设置放行方式 {kiosk.SettingsAccess}（只能是 full 或 none）");
+        }
+
+        // 4：安全模式下第三方应用（包括管家）都不运行，等于后门；整包放行设置时设置里能恢复出厂。
+        if (kiosk.Enabled && !restrictions.Contains("no_safe_boot"))
+        {
+            return (null, "启用锁机时必须勾选「禁止进入安全模式」");
+        }
+
+        if (kiosk.Enabled
+            && settingsAccess == DeviceAgentKioskValues.SettingsFull
+            && !restrictions.Contains("no_factory_reset"))
+        {
+            return (null, "锁机整包放行系统设置时必须勾选「禁止在设置里恢复出厂」");
+        }
+
+        // 6：系统界面只认固定取值；最近任务、通知要配主屏键（系统接口的要求），放行设置也要主屏键（否则回不到桌面页）。
+        var systemUi = (kiosk.SystemUi ?? [])
+            .Select(name => name?.Trim() ?? string.Empty)
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var badSystemUi = systemUi.FirstOrDefault(name => !DeviceAgentKioskValues.SystemUiValues.Contains(name, StringComparer.Ordinal));
+        if (badSystemUi is not null)
+        {
+            return (null, $"不认识的系统界面 {badSystemUi}");
+        }
+
+        var hasHome = systemUi.Contains("home");
+        if (!hasHome && (systemUi.Contains("overview") || systemUi.Contains("notifications")))
+        {
+            return (null, "保留「最近任务」或「通知」时必须同时保留主屏键");
+        }
+
+        if (!hasHome && settingsAccess != DeviceAgentKioskValues.SettingsNone)
+        {
+            return (null, "放行系统设置时必须保留主屏键，否则店员回不到桌面页");
+        }
+
+        // 7
+        if (kiosk.EnrollGraceMinutes is < 0 or > MaxKioskEnrollGraceMinutes)
+        {
+            return (null, $"新登记后开始锁机的宽限时间要在 0 到 {MaxKioskEnrollGraceMinutes} 分钟之间");
+        }
+
+        // 8：额外放行只进名单。系统设置走 settingsAccess；应用商店、系统安装器不能常驻放行。
+        var extraPackages = CleanList(kiosk.ExtraPackages);
+        if (extraPackages.Count > MaxKioskExtraPackages)
+        {
+            return (null, $"额外放行的包最多 {MaxKioskExtraPackages} 个");
+        }
+
+        foreach (var name in extraPackages)
+        {
+            if (DescribeForbiddenPackage(name, allowSettingsAndDenied: false) is { } problem)
+            {
+                return (null, $"额外放行的包 {name} {problem}");
+            }
+        }
+
+        // 9：维护名单可以放应用商店、系统安装器（Play 保护机制的弹框预计归它们）。
+        var maintenancePackages = CleanList(kiosk.MaintenancePackages);
+        if (maintenancePackages.Count > MaxKioskMaintenancePackages)
+        {
+            return (null, $"维护模式放行的包最多 {MaxKioskMaintenancePackages} 个");
+        }
+
+        foreach (var name in maintenancePackages)
+        {
+            if (DescribeForbiddenPackage(name, allowSettingsAndDenied: true) is { } problem)
+            {
+                return (null, $"维护模式放行的包 {name} {problem}");
+            }
+        }
+
+        // 11
+        var browserPackage = (browser.PackageName ?? string.Empty).Trim();
+        if (DescribeForbiddenPackage(browserPackage, allowSettingsAndDenied: false) is { } browserProblem)
+        {
+            return (null, $"浏览器包名 {browserPackage} {browserProblem}");
+        }
+
+        // 12
+        var startUrl = (browser.StartUrl ?? string.Empty).Trim();
+        if (startUrl.Length > 0 && !IsValidStartUrl(startUrl))
+        {
+            return (null, $"浏览器起始网址要么空着，要么是 https:// 或 http:// 开头的完整网址（最长 {MaxKioskStartUrlLength} 个字符）");
+        }
+
+        // 13：网站名单只有 Chrome 自己执行；别的浏览器填了也限制不住，直接拒绝，免得总部以为限制住了。
+        var allowedUrls = CleanList(browser.AllowedUrls);
+        if (allowedUrls.Count > MaxKioskAllowedUrls)
+        {
+            return (null, $"只允许访问的网站最多 {MaxKioskAllowedUrls} 条");
+        }
+
+        if (allowedUrls.FirstOrDefault(url => url.Length > MaxKioskAllowedUrlLength) is { } tooLong)
+        {
+            return (null, $"网站 {tooLong[..40]}… 太长（每条最多 {MaxKioskAllowedUrlLength} 个字符）");
+        }
+
+        if (allowedUrls.Count > 0
+            && !string.Equals(browserPackage, DeviceAgentKioskValues.ChromePackage, StringComparison.Ordinal))
+        {
+            return (null, $"填了只允许访问的网站时浏览器必须是 Chrome（{DeviceAgentKioskValues.ChromePackage}），别的浏览器不认这份限制");
+        }
+
+        (storeCodes, var missingStore) = await CanonicalizeStoreCodesAsync(storeCodes);
+        if (missingStore is not null)
+        {
+            return (null, $"没有门店 {missingStore}");
+        }
+
+        return (
+            new DeviceAgentKioskPolicy
+            {
+                Enabled = kiosk.Enabled,
+                AllStores = kiosk.AllStores,
+                StoreCodes = storeCodes,
+                SettingsAccess = settingsAccess,
+                // 按固定顺序保存，同样的勾选不会因为顺序不同而升版。
+                SystemUi = DeviceAgentKioskValues.SystemUiValues.Where(systemUi.Contains).ToList(),
+                AutoLaunchCashier = kiosk.AutoLaunchCashier,
+                EnrollGraceMinutes = kiosk.EnrollGraceMinutes,
+                BlockDebugging = kiosk.BlockDebugging,
+                Browser = new DeviceAgentKioskBrowserPolicy
+                {
+                    Enabled = browser.Enabled,
+                    PackageName = browserPackage,
+                    StartUrl = startUrl,
+                    AllowedUrls = allowedUrls,
+                },
+                ExtraPackages = extraPackages,
+                MaintenancePackages = maintenancePackages,
+            },
+            null);
+    }
+
+    private static List<string> CleanList(List<string>? values) =>
+        (values ?? [])
+            .Select(value => value?.Trim() ?? string.Empty)
+            .Where(value => value.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// 包名哪里不行；可以返回 null。形状按安卓规则；三个受管包由管家自己加，任何名单都不许出现。
+    /// allowSettingsAndDenied 为假时（常驻放行、浏览器）另外不许系统设置和拒绝名单里的应用商店、系统安装器。
+    /// </summary>
+    internal static string? DescribeForbiddenPackage(string name, bool allowSettingsAndDenied)
+    {
+        if (name.Length is 0 or > MaxPackageNameLength || !PackageNamePattern().IsMatch(name))
+        {
+            return "不是合法的安卓包名";
+        }
+
+        if (DeviceAgentKioskValues.ManagedPackages.Contains(name, StringComparer.Ordinal))
+        {
+            return "是管家自己管的包，不用也不能写在这里";
+        }
+
+        if (allowSettingsAndDenied)
+        {
+            return null;
+        }
+
+        if (string.Equals(name, DeviceAgentKioskValues.SettingsPackage, StringComparison.Ordinal))
+        {
+            return "是系统设置，要放行请把「系统设置」选成完整的系统设置";
+        }
+
+        return DeviceAgentKioskValues.DeniedPackages.Contains(name, StringComparer.Ordinal)
+            ? "是应用商店或系统安装器，不能常驻放行（需要时放进维护模式名单）"
+            : null;
+    }
+
+    /// <summary>https:// 或 http:// 开头、带主机名的完整网址，不含空白，最长 2048 个字符。</summary>
+    internal static bool IsValidStartUrl(string url) =>
+        url.Length <= MaxKioskStartUrlLength
+        && (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        && !url.Any(char.IsWhiteSpace)
+        && !url.Any(char.IsControl)
+        && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+        && uri.Host.Length > 0;
 
     /// <summary>时间段有多少分钟；结束早于开始表示跨午夜。</summary>
     internal static int UpgradeWindowLength(int startMinutes, int endMinutes) =>
@@ -1311,9 +1693,58 @@ public sealed partial class DeviceAgentService(
             ? number
             : null;
 
-    private static DeviceAgentDeviceDto ToDto(DeviceAgentDevice device, DeviceAgentCommand? latestLockReset, DateTime now) =>
-        new()
+    internal sealed record KioskStatus(string State, string? AttentionReason);
+
+    /// <summary>
+    /// 从最近一次心跳读锁机状态。心跳来自平板，宽松解析：没有 kiosk、不是对象、state 不认识，都当没有（返回 null）。
+    /// 「需处理」按方案的 state 表：SUSPENDED / SELF_RELEASED / BLOCKED / FAILED 本身就要处理；
+    /// PENDING_HOME 从 lastChange.atMs 起超过 24 小时才算；MAINTENANCE 过了 maintenanceUntilMs 还是这个状态才算；
+    /// 锁着（LOCKED / MAINTENANCE）时 rustdeskAccessibilityOn 明确为 false 也算（远程协助只能看、不能点）。
+    /// 时间拿不到（没报或类型不对）就不判超时，等下一次心跳。
+    /// </summary>
+    internal static KioskStatus? ReadKioskStatus(JsonElement? heartbeat, DateTime now)
+    {
+        if (heartbeat is not { ValueKind: JsonValueKind.Object } root
+            || !root.TryGetProperty("kiosk", out var kiosk)
+            || kiosk.ValueKind != JsonValueKind.Object
+            || ReadString(kiosk, "state", 20) is not { } state
+            || !DeviceAgentKioskValues.States.Contains(state, StringComparer.Ordinal))
         {
+            return null;
+        }
+
+        var nowMs = new DateTimeOffset(AsUtc(now)).ToUnixTimeMilliseconds();
+        string? reason = state switch
+        {
+            "SUSPENDED" or "SELF_RELEASED" or "BLOCKED" or "FAILED" => "STATE",
+            "PENDING_HOME" when kiosk.TryGetProperty("lastChange", out var lastChange)
+                && lastChange.ValueKind == JsonValueKind.Object
+                && ReadLong(lastChange, "atMs") is long changedAtMs and > 0
+                && nowMs - changedAtMs > (long)KioskPendingHomeAttentionAfter.TotalMilliseconds => "PENDING_TOO_LONG",
+            "MAINTENANCE" when ReadLong(kiosk, "maintenanceUntilMs") is long untilMs and > 0
+                && untilMs < nowMs => "MAINTENANCE_EXPIRED",
+            _ => null,
+        };
+        if (reason is null
+            && state is ("LOCKED" or "MAINTENANCE")
+            && kiosk.TryGetProperty("rustdeskAccessibilityOn", out var accessibility)
+            && accessibility.ValueKind == JsonValueKind.False)
+        {
+            reason = "RUSTDESK_ACCESSIBILITY_OFF";
+        }
+
+        return new KioskStatus(state, reason);
+    }
+
+    private static DeviceAgentDeviceDto ToDto(DeviceAgentDevice device, DeviceAgentCommand? latestLockReset, DateTime now)
+    {
+        var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
+        var kiosk = ReadKioskStatus(heartbeat, now);
+        return new()
+        {
+            KioskState = kiosk?.State,
+            KioskNeedsAttention = kiosk?.AttentionReason is not null,
+            KioskAttentionReason = kiosk?.AttentionReason,
             CanResetLockPassword = device.RevokedAtUtc is null && IsLockResetTokenActive(device.LastHeartbeatJson),
             LatestLockResetCommand = latestLockReset is null
                 ? null
@@ -1345,10 +1776,11 @@ public sealed partial class DeviceAgentService(
             AppliedPolicyVersion = device.AppliedPolicyVersion,
             EnrolledAtUtc = AsUtc(device.EnrolledAtUtc),
             LastHeartbeatAtUtc = device.LastHeartbeatAtUtc is { } heartbeatAt ? AsUtc(heartbeatAt) : null,
-            LastHeartbeat = ParseHeartbeat(device.LastHeartbeatJson),
+            LastHeartbeat = heartbeat,
             RevokedAtUtc = device.RevokedAtUtc is { } revokedAt ? AsUtc(revokedAt) : null,
             RevokedBy = device.RevokedBy,
         };
+    }
 
     private static JsonElement? ParseHeartbeat(string? json)
     {

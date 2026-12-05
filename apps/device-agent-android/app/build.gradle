@@ -45,6 +45,9 @@ android {
     buildConfigField 'String', 'SERVER_BASE_URL', '"https://hotbargain.vip"'
     // 只有调试包允许用开通参数改服务器地址（连本机的模拟服务做联调）。
     buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'false'
+    // 锁机期间是否真的禁用 USB 调试（策略 kiosk.blockDebugging）。调试包不执行：
+    // 试验平板要靠 adb（dpm remove-active-admin、读系统日志）兜底，禁了就没有退路。
+    buildConfigField 'boolean', 'ENFORCE_DEBUG_BLOCK', 'true'
   }
 
   signingConfigs {
@@ -64,6 +67,7 @@ android {
   buildTypes {
     debug {
       buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'true'
+      buildConfigField 'boolean', 'ENFORCE_DEBUG_BLOCK', 'false'
     }
     release {
       minifyEnabled true

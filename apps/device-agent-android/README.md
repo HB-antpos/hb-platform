@@ -8,7 +8,7 @@
 ## 一句话结构
 
 - 包名 `com.hbweb.deviceagent`，设备管理员组件 `com.hbweb.deviceagent/.AdminReceiver`。这两个名字写进开通二维码和 adb 命令，**发出去之后不能改**。
-- 纯 Kotlin、普通 Gradle 工程，不用 React Native / Expo，运行时不引入任何第三方库。压缩后的正式包约 100 KB。
+- 纯 Kotlin、普通 Gradle 工程，不用 React Native / Expo，运行时不引入任何第三方库。压缩后的正式包约 160 KB（含第 3 期锁机）。
 - 最低安卓 12（门店平板都是安卓 14 及以上）。
 
 | 目录 | 内容 |
@@ -17,6 +17,7 @@
 | `install/` | 读已装应用与安装包的事实；用安装会话静默安装 / 卸载 |
 | `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制、关锁屏、插电常亮）套到本机 |
 | `sync/` | 一轮同步的流程，以及每 15 分钟一次的定时任务 |
+| `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
 | `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
@@ -29,7 +30,7 @@
 4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
 5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
 6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。
-7. **不允许由策略关闭调试功能**（`no_debugging_features`）。一期只接受 `no_factory_reset`、`no_safe_boot`、`no_add_user` 三条限制。
+7. **通用限制项不能关调试功能**：`restrictions` 里的 `no_debugging_features` 一律拒收并上报，`restrictions` 只认 `core/DevicePolicy.kt` 里 `SUPPORTED_RESTRICTIONS` 那 14 条。锁机门店要禁 USB 调试走 `kiosk.blockDebugging`：跟着锁走、解锁即撤，而且**调试包不执行**（`BuildConfig.ENFORCE_DEBUG_BLOCK`），试验平板永远留着 adb 这条退路。
 
 ## 构建与测试
 
@@ -149,9 +150,19 @@ adb uninstall com.hbweb.deviceagent
   "systemUpdate": { "type": "windowed", "startMinutes": 120, "endMinutes": 240 },
   "restrictions": ["no_factory_reset"],
   "screen": { "keyguardDisabled": true, "stayOnWhilePluggedIn": true },
-  "kiosk": { "enabled": false }
+  "kiosk": {
+    "enabled": true, "notBeforeMs": 0,
+    "settingsAccess": "full",
+    "systemUi": ["systemInfo", "home", "powerMenu"],
+    "autoLaunchCashier": true, "blockDebugging": true,
+    "browser": { "enabled": true, "packageName": "com.android.chrome",
+                 "startUrl": "https://hotbargain.vip/", "allowedUrls": [] },
+    "extraPackages": [], "maintenancePackages": []
+  }
 }
 ```
+
+`kiosk` 的字段含义见下文「锁机」。
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
@@ -188,7 +199,13 @@ adb uninstall com.hbweb.deviceagent
   ],
   "policyProblems": [],
   "sentAtMs": 0,
-  "cashier": { "storeCode": "1042", "deviceCode": "POS_1042_0047", "reportedAtMs": 0 }
+  "cashier": { "storeCode": "1042", "deviceCode": "POS_1042_0047", "reportedAtMs": 0 },
+  "kiosk": {
+    "desired": true, "state": "LOCKED", "lockTaskMode": "LOCKED", "homeIsAgent": true,
+    "settingsAccess": "full", "packages": ["com.hbweb.posipad", "…"], "browser": "READY",
+    "screenLockSet": false, "rustdeskAccessibilityOn": true, "debuggingBlocked": true,
+    "maintenanceUntilMs": 0, "lastChange": { "atMs": 0, "reason": "POLICY" }, "detail": null
+  }
 }
 ```
 
@@ -221,6 +238,41 @@ adb uninstall com.hbweb.deviceagent
 
 **管家本身还没上过真机**，下面几项要在试验平板上走一遍：未解锁时能否解开系统密钥库加密的凭据与令牌；从 0.1.x 覆盖升级后旧状态是否完整搬过来；未解锁那一轮同步的心跳；联想平板。
 
+## 锁机（第 3 期，全部未上真机）
+
+方案见 [`docs/plans/2026-12-05-android-device-agent-kiosk.md`](../../docs/plans/2026-12-05-android-device-agent-kiosk.md)。管家用安卓的锁定任务模式（lock task）把平板锁在「收银 App + 几个放行的入口」里，默认主屏换成管家自己的桌面页（`kiosk/KioskHomeActivity`）。
+
+**策略字段**（`kiosk`；没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不锁）：
+
+| 字段 | 含义 | 没带 / 读不懂时 |
+|---|---|---|
+| `enabled` | 总开关 | 不锁 |
+| `notBeforeMs` | 这个时刻之前不锁（给门店留的宽限期），已经锁着的不受影响 | 0（立即） |
+| `settingsAccess` | `full`：系统设置整包放行；`none`：不放行 | 按 `full` 并上报 |
+| `systemUi` | 锁定时保留的系统界面：`systemInfo`、`home`、`overview`、`notifications`、`powerMenu` | 保留 `systemInfo` + `home` + `powerMenu`；没有 `home` 时 `overview`、`notifications` 也去掉（安卓的要求） |
+| `autoLaunchCashier` | 桌面页上没人碰时自动回收银（开机后第一次 10 秒，之后 60 秒） | `true` |
+| `blockDebugging` | 锁着时禁 USB 调试（调试包不执行） | 按 `true` 并上报 |
+| `browser` | `{ enabled, packageName, startUrl, allowedUrls }`；`allowedUrls` 非空时只认 Chrome，用 Chrome 受管配置「全部屏蔽 + 名单放行」并关登录与密码管理 | 任何一处不对就不放行浏览器并上报 |
+| `extraPackages` | 额外放行的包（最多 16 个） | 受管三个包自动跳过；设置、应用商店、安装器不许出现在这里 |
+| `maintenancePackages` | 只在维护模式里放行的包（最多 8 个），可以包含设置和应用商店 | — |
+
+**一轮判定**（`core/KioskState.kt` 的 `KioskDecider`，越靠前越优先，解开的路都排在「要锁」前面）：连续 4 轮取策略收到 401（被吊销）→ 解除；策略关掉 → 解除；应答码「解除锁机」→ 解除，**下一次成功同步时结束**（只认解除之后才开始的那一轮），然后照策略重新锁；桌面页崩溃自救过、策略版本没变 → 不锁；已经锁着 → 照锁（维护模式里显示维护）；宽限期内 → 不锁；前置检查（是设备所有者、收银 App 已装、`no_safe_boot` 已套用、平板没有锁屏密码）不过 → 不锁并在心跳 `detail` 里说明原因；都过了 → 锁。
+
+**锁上时依次做**：关锁屏（`setKeyguardDisabled`）→ 准备浏览器 → 设锁定任务名单与系统界面选项 → 启用桌面页并设为默认主屏 → 禁止用户停用收银 App 和 RustDesk → 无障碍只许 RustDesk → 拉起桌面页。桌面页进入锁定任务后再禁 USB 调试，并清掉锁着时被人设上的锁屏密码（用 #1620 的重置令牌，心跳的 `policyProblems` 里报一条，24 小时内）。解开时倒着撤，只撤锁机自己改过的：锁屏只在策略的 `screen.keyguardDisabled` 不要求时才恢复；锁定任务名单清不掉时保留「锁着」的记录，下一轮再试。
+
+**离线解锁（应答码）**：长按桌面页的「管理员解锁」显示 8 位口令（字母表 `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`，10 分钟有效，用一次就换）。总部在 Web 上按设备算出 8 位数字应答码，应答码里编着动作：维护 15 / 60 / 240 分钟，或解除锁机。连错 5 次冷却 10 分钟。
+
+- 算法（`core/UnlockCode.kt`，主后台 `DeviceAgentSupport.cs` 的 `DeviceAgentKioskUnlock` 必须逐字一致）：key = SHA-256(本机 `deviceKey` 的 UTF-8)，消息 = `"hb-kiosk-unlock:v1:" + 口令 + ":" + 动作`，HMAC-SHA256 后按 RFC 4226 动态截取，对 10⁸ 取模补零到 8 位。动作的线上写法：`maintenance15`、`maintenance60`、`maintenance240`、`suspend`。两边的单元测试锁着同一组测试向量。
+- 总部这一侧：Web 设备详情里的「生成应答码」，接口 `POST /api/device-agent/admin/devices/{deviceId}/kiosk-unlock-code`（正文 `{ challenge, action }`，返回 `{ code }`，权限 `DeviceRegistration.Manage`，响应 `no-store`）。应答码不落库，主后台日志只记谁给哪台平板生成了什么动作。已吊销的平板也能生成（它可能正锁着又连不上总部）。
+- 维护模式到点由 `KioskTimerJobService` 收回，不要求联网。
+
+**兜底**：
+
+- 桌面页 5 分钟内崩 3 次，下一次进程启动时在 `AgentApplication.onCreate` 里直接解除锁机（只认这一个策略版本）。调试包可以用 `adb shell am start -n com.hbweb.deviceagent/.StatusActivity --ez kioskCrashTest true` 打开「桌面页故意崩溃」来验这一条。
+- 调试包不禁 USB 调试，`dpm remove-active-admin` 永远可用。
+
+**心跳**的 `kiosk` 一节见上文心跳正文：`state` 取 `OFF` / `LOCKED` / `GRACE` / `PENDING_HOME`（已设好、等桌面页进入锁定任务）/ `MAINTENANCE` / `SUSPENDED` / `SELF_RELEASED` / `BLOCKED` / `FAILED`；`lockTaskMode` 是系统实际状态 `NONE` / `LOCKED` / `PINNED`；`browser` 取 `OFF` / `READY` / `MISSING` / `BLOCKED`。旧版主后台不认识这一节，会直接忽略。
+
 ## 已验证与未验证
 
 12-05 在联想 Idea Tab Pro（安卓 16）上用调试包 + 本机模拟接口，经 adb 开通实测通过：
@@ -245,6 +297,7 @@ adb uninstall com.hbweb.deviceagent
 - 管家升级自己：12-05 已用正式包在联想上验过（adb 开通装版本 1 → 策略打开自升级 → 自己升到版本 2，设备所有者与登记身份都保留，没有弹 Play 保护机制的框）。调试包带 `testOnly`，设备所有者用安装会话装这类包会不会被系统拒绝没有试过，不能假定可以用调试包验。
 - 定时任务被系统叫停后的断点续传。
 - 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
+- **锁机整体**：判定、策略解析、应答码、崩溃自救只有单元测试；锁定任务、默认主屏、Chrome 受管配置、禁 USB 调试、维护到期定时任务、桌面页的返回键 / 返回手势都没有上过真机。真机验证按方案「分步上线」第 0 步在联想上做（需要先重新给这台平板开 adb）。
 
 ## 这一版没有做的
 
@@ -254,4 +307,4 @@ adb uninstall com.hbweb.deviceagent
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。
 - 把日志送到主后台的日志接口——等接口那边给管家开了项目码再接。
-- 锁机（kiosk）——第 3 期，方案见 [`docs/plans/2026-12-05-android-device-agent-kiosk.md`](../../docs/plans/2026-12-05-android-device-agent-kiosk.md)，还没开工。管家见到策略里打开它会记成问题而不是悄悄忽略；主后台和 Web 策略页目前都没有这个字段，所以现在下发不出来。
+- 锁机里没做的：主管码临时解锁（只做了总部应答码）；系统设置只能整包放行或不放行，不能只放几页；联网时远程下达「维护 / 解除」指令（现在靠改策略或应答码）。

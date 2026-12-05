@@ -41,4 +41,26 @@
   <string name="sync_policy_failed">取不到策略：%1$s</string>
   <string name="sync_apps_pending">还在等：%1$s</string>
   <string name="sync_busy">已经在同步</string>
+  <string name="status_kiosk">锁机：%1$s</string>
+
+  <string name="kiosk_title">HB 收银平板</string>
+  <string name="kiosk_store_line">门店 %1$s</string>
+  <string name="kiosk_maintenance_until">维护模式中，%1$s 自动恢复</string>
+  <string name="kiosk_cashier">收银</string>
+  <string name="kiosk_remote_assist">远程协助</string>
+  <string name="kiosk_browser">浏览器</string>
+  <string name="kiosk_settings">设置</string>
+  <string name="kiosk_status">设备状态 / 立即同步</string>
+  <string name="kiosk_unlock">管理员解锁（长按）</string>
+  <string name="kiosk_unlock_hint">请长按这个按钮</string>
+  <string name="kiosk_app_missing">这个应用现在打不开</string>
+  <string name="kiosk_unlock_title">管理员解锁</string>
+  <string name="kiosk_unlock_message">把下面的口令报给总部，再输入总部给的 8 位应答码。\n\n口令：%1$s\n（10 分钟内有效）</string>
+  <string name="kiosk_unlock_code_hint">8 位应答码</string>
+  <string name="kiosk_unlock_wrong">应答码不对。再错 %1$d 次要等 10 分钟。</string>
+  <string name="kiosk_unlock_cooldown">错误次数太多，请 %1$d 分钟后再试。</string>
+  <string name="kiosk_unlock_expired">口令已过期，请重新长按「管理员解锁」取新口令。</string>
+  <string name="kiosk_unlock_not_enrolled">这台平板还没在总部登记，不能用应答码。</string>
+  <string name="kiosk_unlock_maintenance">已进入维护模式，%1$d 分钟后自动恢复。</string>
+  <string name="kiosk_unlock_suspended">已解除锁机。平板下一次和总部同步成功后，会按总部的设置重新锁上。</string>
 </resources>

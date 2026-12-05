@@ -1,6 +1,6 @@
 import { Space, Tag, Tooltip, Typography } from 'antd'
 import type { TFunction } from 'i18next'
-import type { DeviceAgentDevice, DeviceAgentHeartbeatApp } from '../../../types/deviceAgent'
+import type { DeviceAgentDevice, DeviceAgentHeartbeatApp, DeviceAgentKioskState } from '../../../types/deviceAgent'
 import {
   formatDeviceAgentMinutes,
   getDeviceAgentAge,
@@ -17,6 +17,19 @@ const STATUS_COLORS: Record<DeviceAgentDeviceStatus, string> = {
   notOwner: 'red',
   attention: 'gold',
   healthy: 'green',
+}
+
+// 锁机状态的颜色：锁着、宽限期是计划内的；维护、等回主屏是过渡；解除、拦下、失败要人看。需处理时一律按红色显示。
+const KIOSK_STATE_COLORS: Record<DeviceAgentKioskState, string> = {
+  OFF: 'default',
+  LOCKED: 'green',
+  GRACE: 'cyan',
+  PENDING_HOME: 'blue',
+  MAINTENANCE: 'orange',
+  SUSPENDED: 'volcano',
+  SELF_RELEASED: 'volcano',
+  BLOCKED: 'red',
+  FAILED: 'red',
 }
 
 // 管家的安装结果枚举；平板上报了别的值（新版管家加了枚举、或内容异常）时统一显示「其他结果」，不把原文当文案键用。
@@ -69,6 +82,27 @@ export function DeviceAgentStatusTag({ status, t }: { status: DeviceAgentDeviceS
   return (
     <Tooltip title={t(`deviceAgent.statusHint.${status}`)}>
       <Tag color={STATUS_COLORS[status]} style={{ marginInlineEnd: 0 }}>{t(`deviceAgent.status.${status}`)}</Tag>
+    </Tooltip>
+  )
+}
+
+/**
+ * 锁机状态标签（列表的「锁机」列、详情抽屉共用）。状态与「需处理」由主后台按白名单判定；
+ * 提示里先写状态的含义，需处理时再写原因。没上报过锁机状态（旧版管家）显示 --。
+ */
+export function DeviceAgentKioskTag({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  const state = device.kioskState
+  if (!state) {
+    return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+  }
+  const reason = device.kioskNeedsAttention && device.kioskAttentionReason
+    ? t(`deviceAgent.kiosk.attention.${device.kioskAttentionReason}`)
+    : null
+  return (
+    <Tooltip title={[t(`deviceAgent.kiosk.stateHint.${state}`), reason].filter(Boolean).join(' ')}>
+      <Tag color={device.kioskNeedsAttention ? 'red' : KIOSK_STATE_COLORS[state]} style={{ marginInlineEnd: 0 }}>
+        {t(`deviceAgent.kiosk.state.${state}`)}
+      </Tag>
     </Tooltip>
   )
 }

@@ -29,6 +29,7 @@ import com.hbweb.deviceagent.core.PolicyParser
 import com.hbweb.deviceagent.core.UntrustedDownloadException
 import com.hbweb.deviceagent.install.PackageInspector
 import com.hbweb.deviceagent.install.SessionInstaller
+import com.hbweb.deviceagent.kiosk.KioskController
 import com.hbweb.deviceagent.net.AgentApi
 import com.hbweb.deviceagent.net.ApiException
 import com.hbweb.deviceagent.policy.BaselineApplier
@@ -57,6 +58,7 @@ internal class PolicySync(anyContext: Context) {
   private val installer = SessionInstaller(context)
   private val baseline = BaselineApplier(context, store, inspector)
   private val lockReset = LockScreenReset(context, store)
+  private val kiosk = KioskController(context)
   // 用到时才取：未解锁时这个目录打不开，而未解锁的那条路径也用不到它。
   private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
@@ -72,6 +74,7 @@ internal class PolicySync(anyContext: Context) {
   }
 
   private fun sync(onStep: (String) -> Unit, cancelled: () -> Boolean): SyncReport {
+    val startedAtMs = System.currentTimeMillis()
     if (!AdminReceiver.isDeviceOwner(context)) return SyncReport(SyncStatus.NOT_OWNER, null)
     val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
     if (unlocked) {
@@ -104,9 +107,15 @@ internal class PolicySync(anyContext: Context) {
       PolicyParser.parse(body).also {
         store.policyJson = body
         freshBody = body
+        store.unauthorizedStreak = 0
+        // 店里凭应答码「解除」的状态到此结束，下面按总部策略恢复锁机。
+        kiosk.endSuspensionIfStartedBefore(startedAtMs)
       }
     } catch (error: ApiException) {
       policyError = error.message
+      // 总部拒绝本机凭据（被吊销）：连续几轮之后自动解除锁机，免得「总部已经不管它，它却永远锁着」。
+      // 连不上、超时这些不算，也不打断计数。
+      if (error.status == HTTP_UNAUTHORIZED) store.unauthorizedStreak = store.unauthorizedStreak + 1
       null
     } catch (error: PolicyFormatException) {
       policyError = error.message
@@ -139,7 +148,11 @@ internal class PolicySync(anyContext: Context) {
     }
 
     onStep(context.getString(R.string.step_applying))
-    val baselineProblems = baseline.apply(policy)
+    val baselineProblems = baseline.apply(policy) + kiosk.reconcile(
+      policy = policy.kiosk,
+      policyVersion = policy.policyVersion,
+      unauthorized = store.unauthorizedStreak >= KioskController.UNAUTHORIZED_RELEASE_STREAK,
+    )
     store.appliedPolicyVersion = policy.policyVersion
 
     onStep(context.getString(R.string.step_reporting))
@@ -311,12 +324,20 @@ internal class PolicySync(anyContext: Context) {
       model = Build.MODEL,
       serialNumber = serialNumber(),
       apps = apps,
-      policyProblems = policy?.problems.orEmpty() + extraProblems,
+      policyProblems = policy?.problems.orEmpty() + extraProblems + kioskNotices(),
       sentAtMs = System.currentTimeMillis(),
       cashier = store.cashierLink,
       lockReset = lockReset.status(),
       commands = store.commandJournal,
+      kiosk = kiosk.status(policy?.kiosk),
     )
+  }
+
+  /** 锁机期间管家事后清过锁屏密码：之后 24 小时内每次心跳都报一条，总部看得到有人在设密码。 */
+  private fun kioskNotices(): List<String> {
+    val clearedAt = store.kioskRuntime.passwordClearedAtMs
+    if (clearedAt <= 0 || System.currentTimeMillis() - clearedAt > NOTICE_WINDOW_MS) return emptyList()
+    return listOf("有人设了锁屏密码，管家已于 ${java.time.Instant.ofEpochMilli(clearedAt)} 清除")
   }
 
   /**
@@ -346,5 +367,7 @@ internal class PolicySync(anyContext: Context) {
     /** 实测设备所有者装 186 MB 的收银 App 提交后约 2 秒出结果；等 3 分钟还没回调就按挂起处理。 */
     private const val INSTALL_TIMEOUT_MS = 180_000L
     private const val UNINSTALL_TIMEOUT_MS = 60_000L
+    private const val HTTP_UNAUTHORIZED = 401
+    private const val NOTICE_WINDOW_MS = 24 * 60 * 60 * 1000L
   }
 }

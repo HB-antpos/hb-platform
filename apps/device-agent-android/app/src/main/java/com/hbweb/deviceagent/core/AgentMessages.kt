@@ -71,6 +71,8 @@ data class Heartbeat(
   val lockReset: LockResetStatus? = null,
   /** 指令已处理到哪个编号，以及最近几条的结果。 */
   val commands: CommandJournal? = null,
+  /** 锁机现状；这一版之前的管家不报这一项。 */
+  val kiosk: KioskStatus? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -161,5 +163,6 @@ object AgentMessages {
         "commandResults",
         JSONArray().also { array -> heartbeat.commands?.results?.forEach { array.put(CommandJournal.resultJson(it)) } },
       )
+      .put("kiosk", heartbeat.kiosk?.toJson() ?: JSONObject.NULL)
   }
 }

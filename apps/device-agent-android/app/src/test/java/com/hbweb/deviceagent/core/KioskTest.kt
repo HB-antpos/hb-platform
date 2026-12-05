@@ -1,0 +1,357 @@
+package com.hbweb.deviceagent.core
+
+import java.security.SecureRandom
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KioskPolicyParserTest {
+  private fun parse(kiosk: String) = PolicyParser.parse("""{ "policyVersion": 3, "kiosk": $kiosk }""")
+
+  private val full = """{
+    "enabled": true, "notBeforeMs": 1700000000000, "settingsAccess": "full",
+    "systemUi": ["systemInfo", "home", "powerMenu"], "autoLaunchCashier": false, "blockDebugging": true,
+    "browser": { "enabled": true, "packageName": "com.android.chrome", "startUrl": "https://hotbargain.vip/shop", "allowedUrls": [] },
+    "extraPackages": ["com.android.systemui"], "maintenancePackages": ["com.android.vending"]
+  }"""
+
+  @Test
+  fun `完整的锁机策略照原样读出且没有问题`() {
+    val policy = parse(full)
+    assertTrue(policy.problems.toString(), policy.problems.isEmpty())
+    val kiosk = policy.kiosk
+    assertTrue(kiosk.enabled)
+    assertEquals(1700000000000, kiosk.notBeforeMs)
+    assertEquals(SettingsAccess.FULL, kiosk.settingsAccess)
+    assertEquals(SystemUiItem.DEFAULT, kiosk.systemUi)
+    assertFalse(kiosk.autoLaunchCashier)
+    assertTrue(kiosk.blockDebugging)
+    assertEquals(BrowserPolicy("com.android.chrome", "https://hotbargain.vip/shop", emptyList()), kiosk.browser)
+    assertEquals(listOf("com.android.systemui"), kiosk.extraPackages)
+    // 应用商店不能常驻放行，但可以进维护名单（Play 保护机制的弹框可能在它里面）。
+    assertEquals(listOf("com.android.vending"), kiosk.maintenancePackages)
+  }
+
+  @Test
+  fun `没有锁机一节或总开关不是明确的 true 时不锁`() {
+    assertFalse(PolicyParser.parse("""{ "policyVersion": 1 }""").kiosk.enabled)
+    for (off in listOf("""{ "enabled": false }""", """{ "enabled": "true" }""", """{ "enabled": 1 }""", "null")) {
+      val policy = parse(off)
+      assertEquals(off, KioskPolicy.OFF, policy.kiosk)
+      assertTrue(off, policy.problems.isEmpty())
+    }
+    val malformed = parse("true")
+    assertFalse(malformed.kiosk.enabled)
+    assertTrue(malformed.problems.single().startsWith("kiosk："))
+  }
+
+  @Test
+  fun `读不懂系统设置与禁调试时分别按整包放行与禁用处理并上报`() {
+    val policy = parse("""{ "enabled": true, "settingsAccess": "shortcuts", "blockDebugging": "yes" }""")
+    assertEquals(SettingsAccess.FULL, policy.kiosk.settingsAccess)
+    assertTrue(policy.kiosk.blockDebugging)
+    assertEquals(2, policy.problems.size)
+
+    val none = parse("""{ "enabled": true, "settingsAccess": "none", "blockDebugging": false }""")
+    assertEquals(SettingsAccess.NONE, none.kiosk.settingsAccess)
+    assertFalse(none.kiosk.blockDebugging)
+    assertTrue(none.problems.isEmpty())
+  }
+
+  @Test
+  fun `系统界面里不认识的项忽略_最近任务与通知离开主屏键时也忽略`() {
+    val policy = parse(
+      """{ "enabled": true, "settingsAccess": "full", "blockDebugging": true,
+          "systemUi": ["systemInfo", "overview", "notifications", "lockscreen"] }""",
+    )
+    assertEquals(setOf(SystemUiItem.SYSTEM_INFO), policy.kiosk.systemUi)
+    assertEquals(3, policy.problems.size)
+
+    val withHome = parse(
+      """{ "enabled": true, "settingsAccess": "full", "blockDebugging": true, "systemUi": ["home", "overview"] }""",
+    )
+    assertEquals(setOf(SystemUiItem.HOME, SystemUiItem.OVERVIEW), withHome.kiosk.systemUi)
+    assertTrue(withHome.problems.isEmpty())
+  }
+
+  @Test
+  fun `浏览器任何一处读不懂都不放_要限制网站却不是 Chrome 也不放`() {
+    fun browser(json: String) = parse(
+      """{ "enabled": true, "settingsAccess": "full", "blockDebugging": true, "browser": $json }""",
+    )
+    val cases = listOf(
+      """{ "enabled": true, "packageName": "not a package" }""",
+      """{ "enabled": true, "packageName": "com.android.settings" }""",
+      """{ "enabled": true, "packageName": "com.android.vending" }""",
+      """{ "enabled": true, "packageName": "com.hbweb.posipad" }""",
+      """{ "enabled": true, "packageName": "com.android.chrome", "startUrl": "javascript:alert(1)" }""",
+      """{ "enabled": true, "packageName": "com.android.chrome", "allowedUrls": "example.com" }""",
+      """{ "enabled": true, "packageName": "com.android.chrome", "allowedUrls": [1] }""",
+      """{ "enabled": true, "packageName": "com.sec.android.app.sbrowser", "allowedUrls": ["example.com"] }""",
+      "[]",
+    )
+    for (json in cases) {
+      val policy = browser(json)
+      assertNull(json, policy.kiosk.browser)
+      assertEquals(json, 1, policy.problems.size)
+    }
+    // 关着的浏览器不是问题。
+    val off = browser("""{ "enabled": false }""")
+    assertNull(off.kiosk.browser)
+    assertTrue(off.problems.isEmpty())
+
+    val limited = browser("""{ "enabled": true, "packageName": "com.android.chrome", "startUrl": "", "allowedUrls": [" example.com ", "example.com"] }""")
+    assertEquals(BrowserPolicy("com.android.chrome", null, listOf("example.com")), limited.kiosk.browser)
+  }
+
+  @Test
+  fun `额外放行的包名逐个筛_受管包静默跳过_系统设置与应用商店拒收`() {
+    val policy = parse(
+      """{ "enabled": true, "settingsAccess": "full", "blockDebugging": true,
+          "extraPackages": ["com.android.systemui", "com.hbweb.rustdesk", "com.android.settings", "com.android.vending", "bad", 7, "com.android.systemui"] }""",
+    )
+    assertEquals(listOf("com.android.systemui"), policy.kiosk.extraPackages)
+    assertEquals(4, policy.problems.size)
+  }
+
+  @Test
+  fun `通用限制项放开到 14 条_禁调试仍然不能由通用限制项开启`() {
+    val all = PolicyParser.SUPPORTED_RESTRICTIONS.joinToString(",") { "\"$it\"" }
+    val policy = PolicyParser.parse("""{ "policyVersion": 1, "restrictions": [$all, "no_debugging_features", "no_install_apps"] }""")
+    assertEquals(14, policy.restrictions.size)
+    assertTrue("no_control_apps" in policy.restrictions)
+    assertTrue("no_airplane_mode" in policy.restrictions)
+    assertFalse("no_debugging_features" in policy.restrictions)
+    assertEquals(2, policy.problems.size)
+  }
+}
+
+class KioskRulesTest {
+  @Test
+  fun `名单里受管包在最前_浏览器只在放得出来时加入_维护名单只在维护期间加入`() {
+    val policy = KioskPolicy(
+      enabled = true,
+      browser = BrowserPolicy("com.android.chrome", null, emptyList()),
+      extraPackages = listOf("com.android.systemui"),
+      maintenancePackages = listOf("com.android.vending"),
+    )
+    assertEquals(
+      listOf(
+        "com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk",
+        "com.android.chrome", "com.android.settings", "com.android.systemui",
+      ),
+      KioskRules.lockTaskPackages(policy, browserReady = true, maintenanceActive = false),
+    )
+    val noBrowser = KioskRules.lockTaskPackages(policy.copy(settingsAccess = SettingsAccess.NONE), false, true)
+    assertEquals(
+      listOf("com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk", "com.android.systemui", "com.android.vending"),
+      noBrowser,
+    )
+  }
+}
+
+class KioskDeciderTest {
+  private val policy = KioskPolicy(enabled = true)
+  private val ready = KioskFacts(
+    policy = policy,
+    policyVersion = 5,
+    nowMs = 1_000_000,
+    unauthorized = false,
+    isDeviceOwner = true,
+    cashierInstalled = true,
+    safeBootBlocked = true,
+    deviceSecure = false,
+  )
+
+  private fun decide(facts: KioskFacts = ready, runtime: KioskRuntime = KioskRuntime()) = KioskDecider.decide(facts, runtime)
+
+  @Test
+  fun `条件都满足时锁上`() {
+    assertEquals(KioskDecision(KioskAction.LOCK, KioskState.LOCKED, KioskChangeReason.POLICY, null), decide())
+  }
+
+  @Test
+  fun `解开的路排在要锁前面`() {
+    val locked = KioskRuntime(state = KioskState.LOCKED, active = true)
+    // 被吊销：不管策略怎么写都解开。
+    val revoked = decide(ready.copy(unauthorized = true), locked)
+    assertEquals(KioskAction.RELEASE, revoked.action)
+    assertEquals(KioskChangeReason.UNAUTHORIZED, revoked.reason)
+    // 策略关掉。
+    assertEquals(KioskAction.RELEASE, decide(ready.copy(policy = KioskPolicy.OFF), locked).action)
+    // 应答码解除。
+    val suspended = decide(runtime = locked.copy(suspendedAtMs = 1))
+    assertEquals(KioskState.SUSPENDED, suspended.state)
+    assertEquals(KioskAction.RELEASE, suspended.action)
+    // 同一策略版本自救过不再锁；版本变了再试。
+    assertEquals(KioskState.SELF_RELEASED, decide(runtime = KioskRuntime(selfReleasedPolicyVersion = 5)).state)
+    assertEquals(KioskAction.LOCK, decide(runtime = KioskRuntime(selfReleasedPolicyVersion = 4)).action)
+  }
+
+  @Test
+  fun `还没锁过的要过宽限期与前置检查_已经锁着的不再查`() {
+    assertEquals(KioskState.GRACE, decide(ready.copy(policy = policy.copy(notBeforeMs = 2_000_000))).state)
+    for (facts in listOf(
+      ready.copy(isDeviceOwner = false),
+      ready.copy(cashierInstalled = false),
+      ready.copy(safeBootBlocked = false),
+      ready.copy(deviceSecure = true),
+    )) {
+      val decision = decide(facts)
+      assertEquals(KioskAction.STAY_OUT, decision.action)
+      assertEquals(KioskState.BLOCKED, decision.state)
+      assertTrue(decision.detail!!.isNotEmpty())
+    }
+    // 锁着的时候收银 App 被卸了、有人设了密码：继续锁着（停在桌面页，密码由管家清）。
+    val locked = KioskRuntime(state = KioskState.LOCKED, active = true)
+    assertEquals(KioskAction.LOCK, decide(ready.copy(cashierInstalled = false, deviceSecure = true), locked).action)
+    // 维护模式中。
+    assertEquals(KioskState.MAINTENANCE, decide(runtime = locked.copy(maintenanceUntilMs = 2_000_000)).state)
+    assertEquals(KioskState.LOCKED, decide(runtime = locked.copy(maintenanceUntilMs = 500_000)).state)
+  }
+}
+
+class KioskRuntimeTest {
+  @Test
+  fun `运行状态整份存取_读不懂按什么都没做过`() {
+    val runtime = KioskRuntime(
+      state = KioskState.MAINTENANCE,
+      active = true,
+      debuggingBlocked = true,
+      adbWasEnabled = true,
+      keyguardDisabledByKiosk = true,
+      browserConfiguredPackage = "com.android.chrome",
+      maintenanceUntilMs = 9,
+      suspendedAtMs = 0,
+      selfReleasedPolicyVersion = 4,
+      passwordClearedAtMs = 7,
+      lastChangeAtMs = 8,
+      lastChangeReason = KioskChangeReason.UNLOCK_CODE,
+      detail = "x",
+    )
+    assertEquals(runtime, KioskRuntime.fromJson(runtime.toJson()))
+    assertEquals(KioskRuntime(), KioskRuntime.fromJson("oops"))
+    assertEquals(KioskRuntime(), KioskRuntime.fromJson(null))
+  }
+
+  @Test
+  fun `状态不变时不刷新最近一次变化的时间`() {
+    val first = KioskRuntime().withState(KioskState.PENDING_HOME, KioskChangeReason.POLICY, null, 100)
+    assertEquals(100, first.lastChangeAtMs)
+    val again = first.withState(KioskState.PENDING_HOME, KioskChangeReason.POLICY, "d", 200)
+    assertEquals(100, again.lastChangeAtMs)
+    assertEquals("d", again.detail)
+  }
+
+  @Test
+  fun `崩溃自救_5 分钟内 3 次才解除`() {
+    var history = emptyList<Long>()
+    history = CrashLoopGuard.record(history, 1_000)
+    history = CrashLoopGuard.record(history, 61_000)
+    assertFalse(CrashLoopGuard.shouldRelease(history, 61_000))
+    history = CrashLoopGuard.record(history, 121_000)
+    assertTrue(CrashLoopGuard.shouldRelease(history, 121_000))
+    // 隔得太久的不算。
+    assertFalse(CrashLoopGuard.shouldRelease(history, 61_000 + CrashLoopGuard.WINDOW_MS + 1))
+    assertEquals(history, CrashLoopGuard.fromJson(CrashLoopGuard.toJson(history)))
+    assertEquals(emptyList<Long>(), CrashLoopGuard.fromJson("oops"))
+  }
+
+  @Test
+  fun `心跳里带上锁机一节`() {
+    val status = KioskStatus(
+      desired = true,
+      state = KioskState.LOCKED,
+      lockTaskMode = "LOCKED",
+      homeIsAgent = true,
+      settingsAccess = SettingsAccess.FULL,
+      packages = listOf("com.hbweb.deviceagent"),
+      browser = KioskBrowserState.READY,
+      screenLockSet = false,
+      rustdeskAccessibilityOn = null,
+      debuggingBlocked = true,
+      maintenanceUntilMs = 0,
+      lastChangeAtMs = 5,
+      lastChangeReason = KioskChangeReason.POLICY,
+      detail = null,
+    )
+    val heartbeat = Heartbeat(
+      agentVersionCode = 1, agentVersionName = "0.1.0", isDeviceOwner = true, appliedPolicyVersion = 3,
+      androidRelease = "16", sdkInt = 36, securityPatch = "2026-11-01", manufacturer = "LENOVO", model = "TB373FU",
+      serialNumber = null, apps = emptyList(), policyProblems = emptyList(), sentAtMs = 9, kiosk = status,
+    )
+    val json = JSONObject(AgentMessages.heartbeat(heartbeat)).getJSONObject("kiosk")
+    assertEquals("LOCKED", json.getString("state"))
+    assertEquals("full", json.getString("settingsAccess"))
+    assertEquals("READY", json.getString("browser"))
+    assertTrue(json.isNull("rustdeskAccessibilityOn"))
+    assertTrue(json.getBoolean("debuggingBlocked"))
+    assertEquals("POLICY", json.getJSONObject("lastChange").getString("reason"))
+    assertEquals(5, json.getJSONObject("lastChange").getLong("atMs"))
+    assertTrue(json.isNull("detail"))
+
+    // 旧心跳不带锁机：明确写 null。
+    assertTrue(JSONObject(AgentMessages.heartbeat(heartbeat.copy(kiosk = null))).isNull("kiosk"))
+  }
+}
+
+class UnlockCodeTest {
+  /** 与主后台单元测试共用的测试向量：凭据原文 test-device-key-0001，口令 ABCD2345。 */
+  @Test
+  fun `应答码与主后台逐字节一致`() {
+    val key = "test-device-key-0001"
+    assertEquals("37580618", UnlockCode.code(key, "ABCD2345", UnlockAction.SUSPEND))
+    assertEquals("42028638", UnlockCode.code(key, "ABCD2345", UnlockAction.MAINTENANCE_15))
+    assertEquals("15130881", UnlockCode.code(key, "ABCD2345", UnlockAction.MAINTENANCE_60))
+    assertEquals("29410164", UnlockCode.code(key, "ABCD2345", UnlockAction.MAINTENANCE_240))
+  }
+
+  @Test
+  fun `输入的应答码对上哪个动作就是哪个_对不上或位数不对为 null`() {
+    val key = "test-device-key-0001"
+    assertEquals(UnlockAction.MAINTENANCE_60, UnlockCode.match(key, "ABCD2345", "1513 0881"))
+    assertEquals(UnlockAction.SUSPEND, UnlockCode.match(key, "ABCD2345", "37580618"))
+    assertNull(UnlockCode.match(key, "ABCD2345", "37580619"))
+    assertNull(UnlockCode.match(key, "ABCD2345", "3758061"))
+    // 换一台平板（凭据不同）、换一个口令，同一个应答码都不认。
+    assertNull(UnlockCode.match("another-device-key", "ABCD2345", "37580618"))
+    assertNull(UnlockCode.match(key, "ABCD2346", "37580618"))
+  }
+
+  @Test
+  fun `口令 8 位且只用开通码的字母表`() {
+    val random = SecureRandom()
+    repeat(50) {
+      val challenge = UnlockCode.newChallenge(random)
+      assertEquals(8, challenge.length)
+      assertTrue(challenge, challenge.all { it in UnlockCode.ALPHABET })
+    }
+  }
+
+  @Test
+  fun `口令 10 分钟有效_用一次就换_连错 5 次冷却 10 分钟`() {
+    var issued = 0
+    fun next() = "CHAL${++issued}"
+    val first = UnlockChallenge().current(1_000) { next() }
+    assertEquals("CHAL1", first.challenge)
+    assertEquals(first, first.current(1_000 + UnlockChallenge.VALID_MS - 1) { next() })
+    assertEquals("CHAL2", first.current(1_000 + UnlockChallenge.VALID_MS) { next() }.challenge)
+
+    assertNull(first.consumed().challenge)
+
+    var state = first
+    repeat(4) { state = state.failed(2_000) }
+    assertEquals(4, state.failures)
+    assertFalse(state.coolingDown(2_000))
+    state = state.failed(2_000)
+    assertTrue(state.coolingDown(2_000))
+    assertNull(state.challenge)
+    // 冷却期内不发新口令。
+    assertNull(state.current(3_000) { next() }.challenge)
+    assertTrue(state.current(2_000 + UnlockChallenge.COOLDOWN_MS) { next() }.challenge != null)
+    assertEquals(state, UnlockChallenge.fromJson(state.toJson()))
+  }
+}
