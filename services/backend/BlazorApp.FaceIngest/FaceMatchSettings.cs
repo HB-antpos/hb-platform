@@ -105,6 +105,7 @@ internal sealed partial class FaceMatchSettings
     /// <summary>
     /// 质量闸门：摄像机人脸评分下限（海康 faceScore，0–100）。0 = 不启用（默认，行为与加这项之前一致）。
     /// 2026-12 用 1013 店实测：门槛 35 可少发约三成搜索，而被挡掉的图里只有约 3.5% 原本能得出有效判定。
+    /// 只拦客流与员工比对；名单比对不受它限制（评分低的抓拍仍会单独搜一次名单库）。
     /// </summary>
     public int MinCameraFaceScore { get; private set; }
 

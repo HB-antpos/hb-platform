@@ -1436,7 +1436,7 @@ ORDER BY StoreCode, StatDate, StatHour;
 
 1. 同摄像机、同请求体哈希在 `DuplicateBodyWindowSeconds`（300 秒）内重复 → 不搜索、不计数（断网续传的重复推送）。
 2. 员工排除开启且该摄像机 `StaffSuppressSeconds`（30 秒）内刚命中过员工 → 直接计 `StaffMatchCount`，不搜索。
-3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。另可设 `Quality:MinCameraScore`（环境变量 `FACE_MATCH_MIN_CAMERA_SCORE`，0–100，默认 0 = 不启用）：摄像机人脸评分（海康 `faceScore`）低于它的同样计低质量、不调用腾讯云；摄像机没给评分的抓拍不受影响。
+3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。另可设 `Quality:MinCameraScore`（环境变量 `FACE_MATCH_MIN_CAMERA_SCORE`，0–100，默认 0 = 不启用）：摄像机人脸评分（海康 `faceScore`）低于它的同样计低质量、不搜访客库、不建当日访客库；摄像机没给评分的抓拍不受影响。**名单比对不受评分门槛限制**：开了名单的门店，评分不达标的抓拍仍会单独搜一次名单库（开了员工排除时连员工库一起搜，员工命中优先），命中照常建任务；所以门槛开着时，这类抓拍每张仍要调用一次比对。尺寸与体积不达标的抓拍什么都不搜。
 4. 一次搜索，groups 按档案开关：员工排除 → `staff`；去重 → 当日访客库 `v{店}_{yyyyMMdd}`；名单 → `unwelcome`。
 5. 判定：员工命中（≥ 员工阈值）→ `StaffMatchCount+1`；否则名单命中（≥ 名单阈值，且条目未过期、门店在范围内）→ 建 `FaceMatchTask`（见 17.8）；
    去重开启时访客命中（≥ 访客阈值）→ `RepeatCount+1`，无命中 → 在当日访客库建一人并 `UniqueVisitorCount+1`、`FaceVisitGroup.VisitorCount+1`；
@@ -1468,7 +1468,7 @@ ORDER BY StoreCode, StatDate, StatHour;
 | `FACE_MATCH_UNWELCOME_THRESHOLD` | `95` | 名单阈值（很严）。**不得低于员工 / 访客阈值**，否则匹配整体关闭 |
 | `FACE_MATCH_STAFF_SUPPRESS_SECONDS` | `30` | 员工命中后同摄像机抑制窗口；`0` 关闭 |
 | `FACE_MATCH_MIN_EDGE_PIXELS` / `FACE_MATCH_MIN_FACE_BYTES` | `80` / `4096` | 质量闸门 |
-| `FACE_MATCH_MIN_CAMERA_SCORE` | `0` | 质量闸门：摄像机人脸评分下限（0–100）；`0` 不启用 |
+| `FACE_MATCH_MIN_CAMERA_SCORE` | `0` | 质量闸门：摄像机人脸评分下限（0–100）；`0` 不启用。只拦客流与员工比对，名单比对不受它限制 |
 | `FACE_MATCH_ENGINE` | `tencent` | 比对引擎：`tencent` 或 `local`（本机模型）。按门店覆盖用配置键 `FaceMatch:Stores:{门店}:Engine`（环境变量形如 `FaceMatch__Stores__1013__Engine=local`，需自行加进 compose）。**写错不猜**：值不是这两个之一时比对整体关闭。**选了 `local` 而本地引擎不可用时，该门店不做比对、计入失败并告警，绝不改用腾讯云** |
 
 不开放 `.env` 覆盖、沿用 appsettings 默认的项：重试次数 / 退避（`FaceMatch:Retry:*`）、熔断时长（`FatalCooldownSeconds=60`）、档案刷新（`ProfileRefreshSeconds=30`）、
@@ -1720,6 +1720,6 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 
 据此在影子机开了评分门槛 40（上表最后一行）。重建后约 2 秒，名单库、员工库就被主后台重新核对完（各 2 人）。开门槛后的头 7 分钟（UTC 02:24–02:31）共 96 条：评分 < 40 的 55 条全部判为质量不达标；逐条一致 85.4%，质量判定一致 88.5%，新访客本地 31 对腾讯云 34，0 失败。
 
-**注意：评分门槛同样会拦名单比对。** `PassesQualityGate` 在访客 / 员工比对和名单比对前都会判断，评分低于门槛的抓拍连名单库也不搜。生产库里从 11-28 有摄像机评分起，名单命中共 29 次，评分 36 的有 2 次（12-04 05:00、12-05 00:29 UTC），其余都 ≥ 41；这两次的前后十几分钟内，同一人都有评分更高的命中，按到店次数算没有漏掉。影子对照期间评估名单召回时，要把这类「评分低于门槛、腾讯云命中」的抓拍单独列出，不能算作本地引擎漏检。
+**评分门槛原先也会拦名单比对（已改，待部署到影子机）。** 原来同一个质量闸门挡在访客 / 员工比对和名单比对前面，评分低于门槛的抓拍连名单库也不搜。生产库里从 11-28 有摄像机评分起，名单命中共 29 次，评分 36 的有 2 次（12-04 05:00、12-05 00:29 UTC），其余都 ≥ 41。这两次的前后十几分钟内，同一人都有评分更高的命中，按到店次数算没有漏掉，但名单提醒宁可多查。用户 12-05 拍板「名单不受门槛」：闸门拆成尺寸体积 / 摄像机评分两段，评分不达标时客流照常计低质量，名单另搜一次（见第 3 步）。**这一改动部署到影子机之前**，影子对照评估名单召回时，要把「评分低于门槛、腾讯云命中」的抓拍单独列出，不能算作本地引擎漏检。
 
-**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少，以及要不要让名单比对绕过评分门槛（目前名单比对也会被拦）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
+**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少（名单比对已不受门槛限制）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
