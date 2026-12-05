@@ -83,6 +83,9 @@ public sealed class DeviceAgentWirePolicy
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; init; } = new();
     public List<string> Restrictions { get; init; } = new();
 
+    /// <summary>关锁屏、插电常亮。旧版管家不认识这一项，会直接忽略。</summary>
+    public DeviceAgentScreenPolicy Screen { get; init; } = new();
+
     /// <summary>给这一台平板的待执行指令，按编号从小到大。管家只执行比它「已处理到的编号」大的。</summary>
     public List<DeviceAgentWireCommand> Commands { get; init; } = new();
 }
@@ -136,6 +139,22 @@ public sealed class DeviceAgentPolicyDocument
 
     /// <summary>用户限制，只接受 no_factory_reset / no_safe_boot / no_add_user。</summary>
     public List<string> Restrictions { get; set; } = new();
+
+    /// <summary>关锁屏、插电常亮。这一项是后加的，旧策略正文里没有，两项都按「不管」处理。</summary>
+    public DeviceAgentScreenPolicy Screen { get; set; } = new();
+}
+
+/// <summary>
+/// 屏幕相关的基线，为远程协助而设：安卓 16 平板一上锁屏，系统就强制结束所有录屏，RustDesk 随即黑屏；
+/// 不出锁屏、插电时不熄屏，远程才能一直看得到画面。两项都只撤销管家自己改过的。
+/// </summary>
+public sealed class DeviceAgentScreenPolicy
+{
+    /// <summary>关掉锁屏（设备所有者 setKeyguardDisabled）。平板设了锁屏密码 / PIN 时安卓不允许，管家会在心跳里上报。</summary>
+    public bool KeyguardDisabled { get; set; }
+
+    /// <summary>插着电（交流、USB、无线、底座）时屏幕不熄灭。关掉时管家把这项系统设置还原成它改之前的值。</summary>
+    public bool StayOnWhilePluggedIn { get; set; }
 }
 
 public sealed class DeviceAgentCashierPolicy

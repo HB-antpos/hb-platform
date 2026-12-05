@@ -294,6 +294,8 @@ public sealed partial class DeviceAgentService(
             Apps = apps,
             SystemUpdate = document.SystemUpdate,
             Restrictions = document.Restrictions,
+            // 正文里写成 null（手改过的旧正文）时按两项都不管下发。
+            Screen = document.Screen ?? new DeviceAgentScreenPolicy(),
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
@@ -968,6 +970,7 @@ public sealed partial class DeviceAgentService(
         var cashier = input.Cashier ?? new DeviceAgentCashierPolicy();
         var rustdesk = input.Rustdesk ?? new DeviceAgentRustdeskPolicy();
         var systemUpdate = input.SystemUpdate ?? new DeviceAgentSystemUpdatePolicy();
+        var screen = input.Screen ?? new DeviceAgentScreenPolicy();
 
         var agent = input.Agent ?? new DeviceAgentSelfUpdatePolicy();
         var pilotStores = CleanStoreCodes(cashier.PilotStoreCodes);
@@ -1145,6 +1148,11 @@ public sealed partial class DeviceAgentService(
                     EndMinutes = endMinutes,
                 },
                 Restrictions = restrictions,
+                Screen = new DeviceAgentScreenPolicy
+                {
+                    KeyguardDisabled = screen.KeyguardDisabled,
+                    StayOnWhilePluggedIn = screen.StayOnWhilePluggedIn,
+                },
             },
             null);
     }

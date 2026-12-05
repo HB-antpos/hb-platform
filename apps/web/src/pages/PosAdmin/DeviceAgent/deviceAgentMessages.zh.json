@@ -292,6 +292,14 @@
           "no_add_user": "禁止添加用户"
         }
       },
+      "screen": {
+        "title": "屏幕",
+        "keyguardDisabled": "关掉锁屏",
+        "keyguardDisabledHint": "安卓 16 一上锁屏就会结束远程协助的录屏，远程只能看到黑屏。平板设了锁屏密码或 PIN 时安卓不允许关，平板会在心跳里报出这个问题。",
+        "stayOnWhilePluggedIn": "插电时屏幕常亮",
+        "stayOnWhilePluggedInHint": "插着电（交流、USB、无线或底座）时屏幕不熄灭。关掉后平板恢复成原来的设置。",
+        "agentNote": "比这项功能旧的设备管家会忽略这两项。"
+      },
       "save": "保存策略",
       "discard": "放弃修改",
       "confirmTitle": "保存并下发这份策略？",

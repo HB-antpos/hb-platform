@@ -141,6 +141,23 @@ internal class AgentStore(context: Context) {
       prefs.edit().putStringSet(KEY_RESTRICTIONS, value).commit()
     }
 
+  /** 管家关过锁屏。只有它为 true 时，策略关掉这一项才去恢复锁屏，不动别人设的。 */
+  var keyguardDisabledByAgent: Boolean
+    get() = prefs.getBoolean(KEY_KEYGUARD_DISABLED, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_KEYGUARD_DISABLED, value).commit()
+    }
+
+  /**
+   * 管家第一次改「插电常亮」之前这项系统设置的原值；没改过为 null。
+   * 策略关掉这一项时还原成它，而不是一律改成「不常亮」。
+   */
+  var stayOnOriginal: Int?
+    get() = prefs.getInt(KEY_STAY_ON_ORIGINAL, -1).takeIf { it >= 0 }
+    set(value) {
+      prefs.edit().putInt(KEY_STAY_ON_ORIGINAL, value ?: -1).commit()
+    }
+
   /** 本机收银 App 报上来的门店号与设备号；没报过为 null。三项一次写入，不会读到半截。 */
   var cashierLink: CashierLink?
     get() {
@@ -219,6 +236,8 @@ internal class AgentStore(context: Context) {
     const val KEY_APPLIED_VERSION = "appliedPolicyVersion"
     const val KEY_LEDGER = "ledger"
     const val KEY_RESTRICTIONS = "restrictions"
+    const val KEY_KEYGUARD_DISABLED = "keyguardDisabledByAgent"
+    const val KEY_STAY_ON_ORIGINAL = "stayOnOriginal"
     const val KEY_CASHIER_STORE = "cashierStoreCode"
     const val KEY_CASHIER_DEVICE = "cashierDeviceCode"
     const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"

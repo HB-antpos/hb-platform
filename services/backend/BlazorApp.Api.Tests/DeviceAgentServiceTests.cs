@@ -723,11 +723,69 @@ public sealed class DeviceAgentServiceTests : IDisposable
         // 旧正文里也没有收银 App 的升级时间段：按不限制处理。
         Assert.False(admin.Data.Document.Cashier.UpgradeWindow.Enabled);
         Assert.Null(admin.Data.Document.Cashier.UpgradeWindow.StartMinutes);
+        // 旧正文里也没有屏幕这一项：关锁屏、插电常亮都按不管处理。
+        Assert.False(admin.Data.Document.Screen.KeyguardDisabled);
+        Assert.False(admin.Data.Document.Screen.StayOnWhilePluggedIn);
         Assert.Empty(admin.Data.Problems);
 
         var wire = await service.GetDevicePolicyAsync(await AuthenticatedDeviceAsync(service));
         Assert.True(wire.Success, wire.Message);
         Assert.Equal(new[] { DeviceAgentPackages.Rustdesk }, wire.Data!.Apps.Select(app => app.Package));
+        Assert.False(wire.Data.Screen.KeyguardDisabled);
+        Assert.False(wire.Data.Screen.StayOnWhilePluggedIn);
+    }
+
+    [Fact]
+    public async Task 保存策略_关锁屏与插电常亮原样保存_下发给管家_关掉后照样下发false()
+    {
+        var service = CreateService();
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 0,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Screen = new DeviceAgentScreenPolicy { KeyguardDisabled = true, StayOnWhilePluggedIn = true },
+                },
+            },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.True(saved.Data!.Document.Screen.KeyguardDisabled);
+        Assert.True(saved.Data.Document.Screen.StayOnWhilePluggedIn);
+
+        var device = await AuthenticatedDeviceAsync(service);
+        var wire = await service.GetDevicePolicyAsync(device);
+        Assert.True(wire.Success, wire.Message);
+        Assert.True(wire.Data!.Screen.KeyguardDisabled);
+        Assert.True(wire.Data.Screen.StayOnWhilePluggedIn);
+
+        // 关掉其中一项算改动、要升版；管家拿到 false 才会去恢复锁屏。
+        var changed = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 1,
+                Document = new DeviceAgentPolicyDocument
+                {
+                    Screen = new DeviceAgentScreenPolicy { KeyguardDisabled = false, StayOnWhilePluggedIn = true },
+                },
+            },
+            "admin");
+        Assert.Equal(2, changed.Data!.PolicyVersion);
+        var after = await service.GetDevicePolicyAsync(device);
+        Assert.False(after.Data!.Screen.KeyguardDisabled);
+        Assert.True(after.Data.Screen.StayOnWhilePluggedIn);
+
+        // 提交时整段写成 null 也接受，按两项都不管保存。
+        var nulled = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = 2,
+                Document = new DeviceAgentPolicyDocument { Screen = null! },
+            },
+            "admin");
+        Assert.True(nulled.Success, nulled.Message);
+        Assert.False(nulled.Data!.Document.Screen.KeyguardDisabled);
+        Assert.False(nulled.Data.Document.Screen.StayOnWhilePluggedIn);
     }
 
     [Fact]
@@ -942,6 +1000,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
                 ],
                 SystemUpdate = new DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
                 Restrictions = ["no_safe_boot"],
+                Screen = new DeviceAgentScreenPolicy { KeyguardDisabled = true, StayOnWhilePluggedIn = false },
             },
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using var document = JsonDocument.Parse(json);
@@ -968,6 +1027,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(120, systemUpdate.GetProperty("startMinutes").GetInt32());
         Assert.Equal(300, systemUpdate.GetProperty("endMinutes").GetInt32());
         Assert.Equal("no_safe_boot", root.GetProperty("restrictions")[0].GetString());
+        var screen = root.GetProperty("screen");
+        Assert.True(screen.GetProperty("keyguardDisabled").GetBoolean());
+        Assert.False(screen.GetProperty("stayOnWhilePluggedIn").GetBoolean());
 
         // 包名与管家里写死的白名单一致。
         Assert.Equal("com.hbweb.deviceagent", DeviceAgentPackages.Agent);

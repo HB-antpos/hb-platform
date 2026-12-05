@@ -144,6 +144,27 @@ class PolicyParserTest {
   }
 
   @Test
+  fun `屏幕两项照策略读_没带或为null时都不管_形状不对时不管并上报`() {
+    fun screen(json: String) = PolicyParser.parse("""{ "policyVersion": 1 $json }""")
+
+    val both = screen(""", "screen": { "keyguardDisabled": true, "stayOnWhilePluggedIn": true }""")
+    assertEquals(ScreenPolicy(keyguardDisabled = true, stayOnWhilePluggedIn = true), both.screen)
+    assertTrue(both.problems.isEmpty())
+    assertEquals(ScreenPolicy(stayOnWhilePluggedIn = true), screen(""", "screen": { "stayOnWhilePluggedIn": true }""").screen)
+
+    // 旧版主后台下发的策略里没有这一项，或显式为 null：两项都不管，也不算问题。
+    for (absent in listOf("", """, "screen": null""")) {
+      val policy = screen(absent)
+      assertEquals(absent, ScreenPolicy(), policy.screen)
+      assertTrue(absent, policy.problems.isEmpty())
+    }
+
+    val malformed = screen(""", "screen": true""")
+    assertEquals(ScreenPolicy(), malformed.screen)
+    assertTrue(malformed.problems.single().startsWith("screen："))
+  }
+
+  @Test
   fun `策略要求锁机时记为问题而不是悄悄忽略`() {
     val policy = PolicyParser.parse("""{ "policyVersion": 1, "kiosk": { "enabled": true } }""")
     assertEquals(1, policy.problems.size)

@@ -438,6 +438,37 @@ export default function PolicyPanel({
             ) : null}
           </Card>
 
+          {/* 关锁屏、插电常亮：安卓 16 一上锁屏就结束录屏，远程协助会黑屏。 */}
+          <Card size="small" title={t('deviceAgent.policy.screen.title')}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.screen.agentNote')}
+            </Typography.Paragraph>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['screen', 'keyguardDisabled']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.screen.keyguardDisabled')}
+                  extra={t('deviceAgent.policy.screen.keyguardDisabledHint')}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['screen', 'stayOnWhilePluggedIn']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.screen.stayOnWhilePluggedIn')}
+                  extra={t('deviceAgent.policy.screen.stayOnWhilePluggedInHint')}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Switch />
+                </Form.Item>
+              </Col>
+            </Row>
+          </Card>
+
           <Card size="small" title={t('deviceAgent.policy.restrictions.title')}>
             <Form.Item name="restrictions" style={{ marginBottom: 0 }}>
               <Checkbox.Group

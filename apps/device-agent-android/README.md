@@ -15,7 +15,7 @@
 |---|---|
 | `core/` | 不引用任何安卓类的判断逻辑：受管应用白名单、策略解析、要不要装、提交前四项校验、失败后的退避、接口报文。全部有单元测试 |
 | `install/` | 读已装应用与安装包的事实；用安装会话静默安装 / 卸载 |
-| `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制）套到本机 |
+| `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制、关锁屏、插电常亮）套到本机 |
 | `sync/` | 一轮同步的流程，以及每 15 分钟一次的定时任务 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
@@ -148,11 +148,16 @@ adb uninstall com.hbweb.deviceagent
   ],
   "systemUpdate": { "type": "windowed", "startMinutes": 120, "endMinutes": 240 },
   "restrictions": ["no_factory_reset"],
+  "screen": { "keyguardDisabled": true, "stayOnWhilePluggedIn": true },
   "kiosk": { "enabled": false }
 }
 ```
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
+- **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
+  - `keyguardDisabled`：设备所有者 `setKeyguardDisabled`。**平板设了锁屏密码 / PIN 时安卓不允许**，管家把「关锁屏 失败」放进 `policyProblems`。
+  - `stayOnWhilePluggedIn`：全局设置 `stay_on_while_plugged_in` 设为交流 / USB / 无线（安卓 13 起加底座）都常亮。
+  - 两项都只撤销管家自己改过的：策略关掉后恢复锁屏；插电常亮还原成管家第一次改之前的原值。没带或为 `null` 表示两项都不管；旧版管家不认识这一项，会直接忽略。
 - 策略整体结构不对时管家拒收并继续用上一份；单个应用或单条限制有问题只忽略那一项，原因放进心跳的 `policyProblems`。
 - 取不到新策略时，管家照上一份维持基线，但这一轮不装东西。
 - **升级时间段（收银中不升级）**：应用项里的 `upgradeWindow` 表示「已经装着的这个应用，只在每天这个时间段里动」。覆盖安装会直接结束正在运行的收银进程，而管家不知道是否正在交易，所以用时间段把升级挡在营业时间之外。
