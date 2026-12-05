@@ -124,6 +124,7 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/cells.tsx',
       'src/pages/PosAdmin/DeviceAgent/DeviceDetailDrawer.tsx',
       'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/ChangeStoreModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
     ],
     messages: {

@@ -127,6 +127,7 @@ adb uninstall com.hbweb.deviceagent
   - 形状是 20 位、显示成 `XXXXX-XXXXX-XXXXX-XXXXX`，字母表去掉了容易看错的 `0`、`1`、`I`、`O`；输入时大小写、连字符、空格都不影响。
   - `storeCode` **可以不带**：开通码本身已经绑定门店，登记成功的响应里会带回门店号。带了但与开通码绑定的门店不一致，回 `DEVICE_AGENT_ENROLL_STORE_MISMATCH`。
   - 其余失败原因：`DEVICE_AGENT_ENROLL_TOKEN_INVALID`（形状不对或查无此码）、`DEVICE_AGENT_ENROLL_TOKEN_EXPIRED`、`DEVICE_AGENT_ENROLL_TOKEN_USED`（用过了，包括上一次登记其实已成功、平板没收到响应的情况——这时要在 Web 上吊销那条登记并重新生成开通码）。
+- **换门店**：平板搬到另一家店，在 Web 列表上点「改门店」（管理端 `POST /api/device-agent/admin/devices/{deviceId}/store`，正文 `{"storeCode":"1012"}`，权限同吊销）。只改总部登记的门店号：凭据不变，平板上不用恢复出厂、不用重新扫码；下一次取策略起按新门店算收银试点版本和管家自升级范围。心跳只写心跳那几列，改完之后到的心跳不会把门店改回去。已吊销的平板不能改（409 `DEVICE_AGENT_DEVICE_REVOKED`）。收银 App 自己的门店绑定要到店换绑；管家状态页上的门店号是开通时的本机记录，不会变。库里不存改门店历史，主后台日志里记一行（谁、哪台、从哪家改到哪家）。
 - **取策略的两种失败**管家都按「这一轮取不到新策略」处理：照上一份维持基线、不装东西，原因显示在状态页并随下一次同步重试。
   - 404 `DEVICE_AGENT_POLICY_NOT_CONFIGURED`：总部还没保存过策略。新登记的平板在这之前什么都不会做。
   - 503 `DEVICE_AGENT_POLICY_UNRESOLVED`：策略指定的收银包版本在版本中心里找不到，或公司版 RustDesk / 管家自己的安装包没就绪。Web 策略页顶部会列出同样的问题。
@@ -206,6 +207,19 @@ adb uninstall com.hbweb.deviceagent
 - 收银 App 那一侧（`apps/pos-ipad/modules/hb-remote-assist`）只在系统认定管家是本机设备所有者时才发，并先确认这个 authority 确实由管家这个包提供。
 - 这份关联**只用于显示与选择放量范围，不是任何授权依据**；接口不返回任何本机信息，也不触发安装、同步等管理动作。管家把它记在本机，随下一次心跳带给总部。
 - 需要带这个接口的收银 App 原生包（PR 标题注明「需重建原生包」的那一版起）。旧版收银 App 不会报，心跳里 `cashier` 为 `null`，Web 上显示「还没有报上来」。
+
+## 远程重置锁屏密码（管家端与主后台已做，Web 按钮未做）
+
+店员忘了平板锁屏密码时，总部下一条指令，管家在下一次同步时清空密码，不用恢复出厂。
+
+- **令牌**：管家解锁状态下同步时向系统登记一个随机的重置令牌（`LockScreenReset.ensureToken`）。令牌只存在本机、不上传。平板还没设密码时登记立即生效，所以**开通要排在设锁屏密码之前**；已有密码的平板要等有人用旧密码解锁一次才生效。
+- **未解锁也能跑**：`AdminReceiver`、`BootReceiver`、`PolicySyncJobService` 标了 `directBootAware`，本机状态放在开机即可读的存储里（0.1.x 的旧状态在解锁后的第一次读取时自动搬过去）。未解锁时一轮同步只做「取策略 → 执行指令 → 发心跳」，不装应用、不套基线。
+- **指令**：取策略接口的响应里可选带 `commands: [{ "id": 12, "type": "reset_lock_password" }]`。`id` 在同一台平板上必须只增不减：管家只执行比「已处理到的编号」大的，执行过（包括失败、不认识）的不再执行，要再试得下一条新编号的指令。主后台这边：指令存在 `DeviceAgentCommand` 表（迁移 `20261206.001-device-agent-command`，编号是自增列），管理端接口 `POST /api/device-agent/admin/devices/{deviceId}/reset-lock-password`，权限码 `DeviceRegistration.DeviceAgent.ResetLockPassword`（随迁移入库，不授予任何角色）。平板没有生效的令牌、已吊销、或已有一条在等执行时拒绝下达；下达后 24 小时没被平板取走就不再下发。
+- **回报**：心跳多三项——`lockReset: { tokenRegistered, tokenActive }`、`lastCommandId`、`commandResults: [{ id, type, outcome: DONE | FAILED | UNSUPPORTED, detail, finishedAtMs }]`（最近 5 条，每次都带，按 `id` 去重）。`tokenActive` 为 false 的平板下了指令也会失败（`detail` = `TOKEN_NOT_ACTIVE`）。
+
+实测依据（2026-12-05，三星 SM-X820 / 安卓 16，一次性试验包，不是管家本身）：重启后不解锁，开机 12 秒收到未解锁开机广播，要求网络的定时任务 15 秒起跑，17 秒联网成功并清空密码，19 秒系统自动转为已解锁；清空后令牌仍然有效。
+
+**管家本身还没上过真机**，下面几项要在试验平板上走一遍：未解锁时能否解开系统密钥库加密的凭据与令牌；从 0.1.x 覆盖升级后旧状态是否完整搬过来；未解锁那一轮同步的心跳；联想平板。
 
 ## 已验证与未验证
 

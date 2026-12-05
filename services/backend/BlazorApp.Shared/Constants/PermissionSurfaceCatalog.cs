@@ -42,6 +42,7 @@ namespace BlazorApp.Shared.Constants
             "Container.Edit",
             "Dashboard",
             "DeviceRegistration.ActivationCodes.Manage",
+            "DeviceRegistration.DeviceAgent.ResetLockPassword",
             "DeviceRegistration.Manage",
             "DeviceRegistration.MobileActivationCodes.Manage",
             "DomesticPurchase.View",

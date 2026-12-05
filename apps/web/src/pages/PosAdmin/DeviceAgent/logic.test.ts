@@ -1,4 +1,5 @@
 import type {
+  DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
   DeviceAgentPolicyDocument,
@@ -7,15 +8,18 @@ import { RequestError } from '../../../utils/request'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_STALE_AFTER_MS,
+  buildDeviceAgentCashierVersionOptions,
   buildDeviceAgentPolicyDocument,
   countDeviceAgentAttention,
   findDeviceAgentApp,
   formatDeviceAgentMinutes,
   getDeviceAgentAge,
   getDeviceAgentAppState,
+  getDeviceAgentCommandStage,
   getDeviceAgentConflictFeedback,
   getDeviceAgentDeviceStatus,
   getDeviceAgentErrorCode,
+  getDeviceAgentLockResetBlocker,
   getDeviceAgentPolicyInvalidReason,
   getDeviceAgentWindowLength,
   isDeviceAgentPolicyConflict,
@@ -70,9 +74,25 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     appliedPolicyVersion: 3,
     enrolledAtUtc: '2026-12-01T00:00:00Z',
     lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
-    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null },
+    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null, lockReset: null },
     revokedAtUtc: null,
     revokedBy: null,
+    canResetLockPassword: false,
+    latestLockResetCommand: null,
+    ...overrides,
+  }
+}
+
+function command(overrides: Partial<DeviceAgentCommand> = {}): DeviceAgentCommand {
+  return {
+    commandId: 12,
+    status: 'Pending',
+    requestedBy: 'admin',
+    requestedAtUtc: '2026-12-05T01:00:00Z',
+    expiresAtUtc: '2026-12-06T01:00:00Z',
+    deliveredAtUtc: null,
+    finishedAtUtc: null,
+    resultDetail: null,
     ...overrides,
   }
 }
@@ -159,6 +179,7 @@ assertEqual(
       policyProblems: [],
       sentAtMs: null,
       cashier: null,
+      lockReset: null,
     },
   }), NOW),
   'healthy',
@@ -210,14 +231,14 @@ assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: false }), NOW), '
 assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: null }), NOW), 'healthy', '没上报设备所有者状态不算丢失')
 assertEqual(
   getDeviceAgentDeviceStatus(
-    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null } }),
+    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null, lockReset: null } }),
     NOW,
   ),
   'attention',
   '有应用装不上算需处理',
 )
 assertEqual(
-  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null } }), NOW),
+  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null, lockReset: null } }), NOW),
   'attention',
   '平板上报策略问题算需处理',
 )
@@ -529,5 +550,68 @@ assertEqual(
 assertEqual(resolveDeviceAgentErrorMessage(new Error('boom'), '通用提示'), '通用提示', '普通异常回退通用提示')
 assertEqual(getDeviceAgentConflictFeedback(true, '已载入', '没载入').type, 'warning', '冲突后读到了最新内容给警告')
 assertEqual(getDeviceAgentConflictFeedback(false, '已载入', '没载入').message, '没载入', '冲突后没读到不能误报已载入')
+
+// ---------- 重置锁屏密码 ----------
+const heartbeatWithLockReset = (tokenActive: boolean) => ({
+  apps: [app()],
+  policyProblems: [],
+  sentAtMs: NOW - 600_000,
+  cashier: null,
+  lockReset: { tokenRegistered: true, tokenActive },
+})
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({ canResetLockPassword: true, lastHeartbeat: heartbeatWithLockReset(true) })),
+  null,
+  '主后台说能重置、也没有在等的指令时可以下达',
+)
+assertEqual(getDeviceAgentLockResetBlocker(device()), 'agentTooOld', '平板没报过重置准备情况：管家太旧或还没上报')
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({ lastHeartbeat: heartbeatWithLockReset(false) })),
+  'tokenInactive',
+  '报过但令牌没生效：要先用现有密码解锁一次',
+)
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({
+    canResetLockPassword: true,
+    latestLockResetCommand: command(),
+    lastHeartbeat: heartbeatWithLockReset(true),
+  })),
+  'pending',
+  '上一条还在等平板执行时不重复下达',
+)
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({
+    canResetLockPassword: true,
+    latestLockResetCommand: command({ status: 'Done' }),
+    lastHeartbeat: heartbeatWithLockReset(true),
+  })),
+  null,
+  '上一条已经有结果后可以再下达',
+)
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({ revokedAtUtc: '2026-12-05T01:00:00Z', latestLockResetCommand: command() })),
+  'revoked',
+  '已吊销优先于其他原因',
+)
+assertEqual(getDeviceAgentCommandStage(command()), 'waiting', '还没被平板取走')
+assertEqual(getDeviceAgentCommandStage(command({ deliveredAtUtc: '2026-12-05T01:10:00Z' })), 'delivered', '平板取走了但还没报结果')
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Done' })), 'done', '已清空')
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Failed' })), 'failed', '没有成功')
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Unsupported' })), 'unsupported', '平板不认识这条指令')
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Expired' })), 'expired', '没取走就过期')
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Unknown' })), 'unknown', '结果不明不能当成已完成')
+
+// ---------- 版本号下拉 ----------
+const builds = [
+  { versionCode: 20, appVersion: '1.0.0', completedAtUtc: '2026-12-01T00:00:00Z' },
+  { versionCode: 21, appVersion: '1.0.1', completedAtUtc: '2026-12-04T00:00:00Z' },
+  { versionCode: 21, appVersion: 'dup', completedAtUtc: null },
+]
+const versionOptions = buildDeviceAgentCashierVersionOptions(builds, [21, 15, null, undefined])
+assertEqual(versionOptions.map((option) => option.versionCode).join(','), '21,20,15', '版本号从新到旧，重复的只留一条')
+assertEqual(versionOptions[0].appVersion, '1.0.1', '重复版本号保留先出现的那条')
+assertEqual(versionOptions[0].missing, false, '版本发布中心里有的包不标缺失')
+assertEqual(versionOptions[2].missing, true, '策略里填着但版本发布中心里没有的版本号仍列出并标缺失')
+assertEqual(buildDeviceAgentCashierVersionOptions([], [null]).length, 0, '没有包也没有已选值时没有选项')
 
 console.log('deviceAgent logic.test: ok')

@@ -1,4 +1,4 @@
-import { Alert, Descriptions, Drawer, Empty, Grid, Space, Typography } from 'antd'
+import { Alert, Button, Descriptions, Drawer, Empty, Grid, Space, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { DeviceAgentDevice } from '../../../types/deviceAgent'
 import {
@@ -13,19 +13,44 @@ import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_RUSTDESK_PACKAGE,
   DEVICE_AGENT_SELF_PACKAGE,
+  getDeviceAgentCommandStage,
   getDeviceAgentDeviceStatus,
+  getDeviceAgentLockResetBlocker,
+  type DeviceAgentCommandStage,
 } from './logic'
 
 // 标签都是短词，不让它们在窄列里折成两行。
 const LABEL_NOWRAP = { label: { whiteSpace: 'nowrap' as const } }
 
+const COMMAND_STAGE_COLORS: Record<DeviceAgentCommandStage, string> = {
+  waiting: 'blue',
+  delivered: 'blue',
+  done: 'green',
+  failed: 'red',
+  unsupported: 'red',
+  unknown: 'gold',
+  expired: 'default',
+}
+
+// 认识的失败原因显示成人话；其余按原文当文本显示（来自平板，不可信，不当文案键用）。
+const KNOWN_LOCK_RESET_REASONS = new Set(['NO_TOKEN', 'TOKEN_NOT_ACTIVE', 'REJECTED_BY_SYSTEM', 'RESULT_NOT_REPORTED'])
+
 interface DeviceDetailDrawerProps {
   device: DeviceAgentDevice | null
   storeLabel: string
+  /** 当前账号有没有「重置受管平板锁屏密码」权限；没有就不显示按钮。 */
+  canResetLockPassword: boolean
+  onResetLockPassword: (device: DeviceAgentDevice) => void
   onClose: () => void
 }
 
-export default function DeviceDetailDrawer({ device, storeLabel, onClose }: DeviceDetailDrawerProps) {
+export default function DeviceDetailDrawer({
+  device,
+  storeLabel,
+  canResetLockPassword,
+  onResetLockPassword,
+  onClose,
+}: DeviceDetailDrawerProps) {
   const { t } = useTranslation()
   // 抽屉宽度固定 640：平板及以上分两栏，手机宽度下抽屉占满屏幕，改成一栏。
   const columns = Grid.useBreakpoint().md ? 2 : 1
@@ -44,6 +69,10 @@ export default function DeviceDetailDrawer({ device, storeLabel, onClose }: Devi
     }
     return packageName
   }
+
+  const lockResetBlocker = device ? getDeviceAgentLockResetBlocker(device) : null
+  const lockResetCommand = device?.latestLockResetCommand ?? null
+  const lockResetStage = lockResetCommand ? getDeviceAgentCommandStage(lockResetCommand) : null
 
   const ownerText = device?.isDeviceOwner === true
     ? t('deviceAgent.detail.yes')
@@ -83,6 +112,62 @@ export default function DeviceDetailDrawer({ device, storeLabel, onClose }: Devi
                 </Descriptions.Item>
               </>
             ) : null}
+          </Descriptions>
+
+          <Descriptions
+            bordered
+            size="small"
+            column={1}
+            styles={LABEL_NOWRAP}
+            title={t('deviceAgent.lockReset.title')}
+            extra={canResetLockPassword ? (
+              <Button danger size="small" disabled={lockResetBlocker !== null} onClick={() => onResetLockPassword(device)}>
+                {t('deviceAgent.lockReset.action')}
+              </Button>
+            ) : null}
+          >
+            <Descriptions.Item label={t('deviceAgent.lockReset.ability')}>
+              {lockResetBlocker === null ? (
+                <Typography.Text type="success">{t('deviceAgent.lockReset.ready')}</Typography.Text>
+              ) : (
+                <Typography.Text type={lockResetBlocker === 'pending' ? undefined : 'warning'}>
+                  {t(`deviceAgent.lockReset.blocked.${lockResetBlocker}`)}
+                </Typography.Text>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.lockReset.latest')}>
+              {lockResetCommand && lockResetStage ? (
+                <Space direction="vertical" size={4}>
+                  <Space size={8} wrap>
+                    <Tag color={COMMAND_STAGE_COLORS[lockResetStage]} style={{ marginInlineEnd: 0 }}>
+                      {t(`deviceAgent.lockReset.stage.${lockResetStage}`)}
+                    </Tag>
+                    <Typography.Text type="secondary">
+                      {t('deviceAgent.lockReset.requestedLine', {
+                        by: lockResetCommand.requestedBy || EMPTY_VALUE,
+                        at: formatDeviceAgentDateTime(lockResetCommand.requestedAtUtc),
+                      })}
+                    </Typography.Text>
+                  </Space>
+                  <Typography.Text type="secondary">
+                    {lockResetCommand.status === 'Pending'
+                      ? t('deviceAgent.lockReset.stageHint.pending', { at: formatDeviceAgentDateTime(lockResetCommand.expiresAtUtc) })
+                      : t(`deviceAgent.lockReset.stageHint.${lockResetStage}`, { at: formatDeviceAgentDateTime(lockResetCommand.finishedAtUtc) })}
+                  </Typography.Text>
+                  {lockResetCommand.resultDetail && lockResetStage !== 'done' ? (
+                    <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+                      {t('deviceAgent.lockReset.reasonLine', {
+                        reason: KNOWN_LOCK_RESET_REASONS.has(lockResetCommand.resultDetail)
+                          ? t(`deviceAgent.lockReset.reason.${lockResetCommand.resultDetail}`)
+                          : lockResetCommand.resultDetail,
+                      })}
+                    </Typography.Text>
+                  ) : null}
+                </Space>
+              ) : (
+                <Typography.Text type="secondary">{t('deviceAgent.lockReset.none')}</Typography.Text>
+              )}
+            </Descriptions.Item>
           </Descriptions>
 
           {device.lastHeartbeatAtUtc ? (

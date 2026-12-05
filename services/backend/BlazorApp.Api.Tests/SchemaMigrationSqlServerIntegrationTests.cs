@@ -3135,11 +3135,74 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家指令表_缺表报54933_可重复执行不丢数据_编号自增_权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54933, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+
+        // 放一张与生产同形的权限表（只含迁移要写的列），再跑两遍：权限行只有一条，名称与种子一致。
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertCommand = """
+            INSERT dbo.DeviceAgentCommand
+                (DeviceRowId, DeviceId, StoreCode, CommandType, Status, RequestedBy, RequestedAtUtc, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 32), N'1042', N'reset_lock_password', N'Pending', N'admin',
+                    SYSUTCDATETIME(), DATEADD(hour, 24, SYSUTCDATETIME()), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertCommand);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertCommand);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentCommand WHERE IsDeleted = 0) <> 2
+               OR (SELECT MIN(CommandId) FROM dbo.DeviceAgentCommand) <> 1
+               OR (SELECT MAX(CommandId) FROM dbo.DeviceAgentCommand) <> 2
+                THROW 54939, 'Re-running the migration lost rows, IsDeleted did not default to 0, or CommandId is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ResetLockPassword'
+                  AND Name = N'重置受管平板锁屏密码' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54939, 'The permission row is missing or duplicated.', 1;
+            """);
+
+        // 列被改窄：只读门禁报 54934。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentCommand ALTER COLUMN ResultDetail nvarchar(50) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54934, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentCommand ALTER COLUMN ResultDetail nvarchar(200) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+
+        // 索引被删：只读门禁报 54935，重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentCommand_Device] ON dbo.DeviceAgentCommand;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54935, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
         var main = databases.MainConnectionString;
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3217,12 +3280,35 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.NotNull(listed.LastHeartbeatAtUtc);
         Assert.NotNull(listed.LastHeartbeat);
 
+        // 重置锁屏密码在真表上走一遍：下达（自增编号由数据库分配）→ 随策略下发 → 心跳回报 → 结案。
+        Assert.False(listed.CanResetLockPassword);
+        using var tokenActive = System.Text.Json.JsonDocument.Parse(
+            """{"lockReset":{"tokenRegistered":true,"tokenActive":true}}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, tokenActive.RootElement.Clone())).Success);
+        var requested = await service.RequestLockPasswordResetAsync(enrolled.Data.DeviceId, "admin");
+        Assert.True(requested.Success, requested.Message);
+        var commandId = requested.Data!.LatestLockResetCommand!.CommandId;
+        Assert.Equal(1, commandId);
+        var delivered = Assert.Single((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        Assert.Equal(commandId, delivered.Id);
+        using var done = System.Text.Json.JsonDocument.Parse(
+            $$"""{"lockReset":{"tokenRegistered":true,"tokenActive":true},"lastCommandId":{{commandId}},"commandResults":[{"id":{{commandId}},"outcome":"DONE"}]}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, done.RootElement.Clone())).Success);
+        var afterReset = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandStatuses.Done, afterReset.LatestLockResetCommand!.Status);
+        Assert.NotNull(afterReset.LatestLockResetCommand.DeliveredAtUtc);
+        Assert.NotNull(afterReset.LatestLockResetCommand.FinishedAtUtc);
+        Assert.Empty((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        var second = await service.RequestLockPasswordResetAsync(enrolled.Data.DeviceId, "admin");
+        Assert.Equal(2, second.Data!.LatestLockResetCommand!.CommandId);
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
 
         // 服务写完之后表结构仍与迁移一致（SqlSugar 没有偷偷改列）。
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider

@@ -133,6 +133,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string FaceUnwelcomeRenewalMigrationId = "20261203.001-face-unwelcome-renewal";
     internal const string FaceStoreProfileEngineMigrationId = "20261204.001-face-store-profile-engine";
     internal const string DeviceAgentMigrationId = "20261205.001-device-agent";
+    internal const string DeviceAgentCommandMigrationId = "20261206.001-device-agent-command";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -579,6 +580,11 @@ internal sealed class SchemaMigrationCoordinator
             DeviceAgentMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyDeviceAgentAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentCommandMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentCommandAsync(cancellationToken)
         ),
     ];
 

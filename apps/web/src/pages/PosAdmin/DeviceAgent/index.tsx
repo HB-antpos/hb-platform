@@ -9,12 +9,14 @@ import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import {
   getDeviceAgentDevices,
   getDeviceAgentPolicy,
+  resetDeviceAgentLockPassword,
   revokeDeviceAgentDevice,
 } from '../../../services/deviceAgentService'
 import { getStoreOptions } from '../../../services/deviceRegistrationService'
 import { useAuthStore } from '../../../store/auth'
 import type { DeviceAgentDevice, DeviceAgentPolicy } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
+import { P } from '../../../types/permissions'
 import {
   DeviceAgentAge,
   DeviceAgentAppCell,
@@ -23,6 +25,7 @@ import {
   TwoLine,
   formatDeviceAgentModel,
 } from './cells'
+import ChangeStoreModal from './ChangeStoreModal'
 import DeviceDetailDrawer from './DeviceDetailDrawer'
 import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
 import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
@@ -48,6 +51,8 @@ export default function DeviceAgentPage() {
   const { t } = useTranslation()
   const access = useAuthStore((state) => state.access)
   const canManage = access.canManageDeviceRegistration
+  // 重置锁屏密码是单独的权限：能管设备注册的人不一定能清别人平板的密码。
+  const canResetLockPassword = access.hasPermission(P.DeviceRegistration.DeviceAgentResetLockPassword)
 
   const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
   const [devices, setDevices] = useState<DeviceAgentDevice[]>([])
@@ -62,6 +67,9 @@ export default function DeviceAgentPage() {
   const [detailDeviceId, setDetailDeviceId] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<DeviceAgentDevice | null>(null)
   const [revoking, setRevoking] = useState(false)
+  const [lockResetTarget, setLockResetTarget] = useState<DeviceAgentDevice | null>(null)
+  const [lockResetting, setLockResetting] = useState(false)
+  const [changeStoreTarget, setChangeStoreTarget] = useState<DeviceAgentDevice | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
 
   const loadDevices = useCallback(async () => {
@@ -158,6 +166,32 @@ export default function DeviceAgentPage() {
     }
   }
 
+  const submitLockReset = async () => {
+    if (!lockResetTarget) {
+      return
+    }
+    setLockResetting(true)
+    try {
+      const updated = await resetDeviceAgentLockPassword(lockResetTarget.deviceId)
+      setDevices((current) => current.map((device) => (device.deviceId === updated.deviceId ? updated : device)))
+      setLockResetTarget(null)
+      message.success(t('deviceAgent.lockReset.success'))
+    } catch (error) {
+      console.error('Reset device agent lock password failed', error)
+      setLockResetTarget(null)
+      message.error(resolveDeviceAgentErrorMessage(error, t('deviceAgent.lockReset.failed'), {
+        DEVICE_AGENT_DEVICE_NOT_FOUND: t('deviceAgent.errors.DEVICE_AGENT_DEVICE_NOT_FOUND'),
+        DEVICE_AGENT_DEVICE_REVOKED: t('deviceAgent.errors.DEVICE_AGENT_DEVICE_REVOKED'),
+        DEVICE_AGENT_LOCK_RESET_UNAVAILABLE: t('deviceAgent.errors.DEVICE_AGENT_LOCK_RESET_UNAVAILABLE'),
+        DEVICE_AGENT_COMMAND_PENDING: t('deviceAgent.errors.DEVICE_AGENT_COMMAND_PENDING'),
+      }))
+      // 被拒多半是页面上的状态旧了（平板刚被吊销、别人刚下达过）：重读一遍，按钮才会跟上。
+      void loadDevices()
+    } finally {
+      setLockResetting(false)
+    }
+  }
+
   const columns: ColumnsType<DeviceAgentDevice> = [
     {
       title: t('deviceAgent.columns.store'),
@@ -245,13 +279,19 @@ export default function DeviceAgentPage() {
     {
       title: t('deviceAgent.columns.actions'),
       key: 'actions',
-      width: 120,
+      width: 200,
       fixed: 'right',
       render: (_, device) => (
-        <Space size={0}>
+        // 英文按钮字更长，放不下时换行，不撑宽固定列。
+        <Space size={0} wrap>
           <Button type="link" size="small" onClick={() => setDetailDeviceId(device.deviceId)}>
             {t('deviceAgent.actions.detail')}
           </Button>
+          {canManage && !device.revokedAtUtc ? (
+            <Button type="link" size="small" onClick={() => setChangeStoreTarget(device)}>
+              {t('deviceAgent.actions.changeStore')}
+            </Button>
+          ) : null}
           {canManage && !device.revokedAtUtc ? (
             <Button type="link" size="small" danger onClick={() => setRevokeTarget(device)}>
               {t('deviceAgent.actions.revoke')}
@@ -320,7 +360,7 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1290 }}
+              scroll={{ x: 1370 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (
@@ -348,8 +388,38 @@ export default function DeviceAgentPage() {
       <DeviceDetailDrawer
         device={detailDevice}
         storeLabel={detailDevice ? storeLabel(detailDevice.storeCode) : EMPTY_VALUE}
+        canResetLockPassword={canResetLockPassword}
+        onResetLockPassword={setLockResetTarget}
         onClose={() => setDetailDeviceId(null)}
       />
+
+      <Modal
+        open={Boolean(lockResetTarget)}
+        title={t('deviceAgent.lockReset.confirmTitle')}
+        okText={t('deviceAgent.lockReset.confirmOk')}
+        okButtonProps={{ danger: true }}
+        cancelText={t('common.cancel')}
+        confirmLoading={lockResetting}
+        onOk={() => void submitLockReset()}
+        onCancel={() => {
+          if (!lockResetting) {
+            setLockResetTarget(null)
+          }
+        }}
+        destroyOnHidden
+      >
+        {lockResetTarget ? (
+          <Space direction="vertical" size={8}>
+            <span>
+              {t('deviceAgent.lockReset.confirmContent', {
+                store: storeLabel(lockResetTarget.storeCode),
+                device: lockResetTarget.serialNumber || formatDeviceAgentModel(lockResetTarget),
+              })}
+            </span>
+            <Typography.Text type="secondary">{t('deviceAgent.lockReset.confirmNote')}</Typography.Text>
+          </Space>
+        ) : null}
+      </Modal>
 
       <Modal
         open={Boolean(revokeTarget)}
@@ -378,6 +448,20 @@ export default function DeviceAgentPage() {
           </Space>
         ) : null}
       </Modal>
+
+      {canManage ? (
+        <ChangeStoreModal
+          device={changeStoreTarget}
+          stores={stores}
+          storeLabel={storeLabel}
+          onClose={() => setChangeStoreTarget(null)}
+          onChanged={(changed) => {
+            // 用服务端返回的这一行替换本地行，不必整表重读；详情抽屉读的也是这份列表，会跟着变。
+            setDevices((current) => current.map((device) => (device.deviceId === changed.deviceId ? changed : device)))
+            setChangeStoreTarget(null)
+          }}
+        />
+      ) : null}
 
       {canManage ? (
         <EnrollmentTokenModal

@@ -52,11 +52,15 @@ class AdminReceiver : DeviceAdminReceiver() {
   }
 }
 
-/** 开机、以及管家自己被覆盖升级之后，重新挂上定时同步并立刻同步一次。 */
+/**
+ * 开机、以及管家自己被覆盖升级之后，重新挂上定时同步并立刻同步一次。
+ * 开机分两次：还没解锁时系统先发 LOCKED_BOOT_COMPLETED（这一次同步只处理总部指令，见 PolicySync），
+ * 解锁之后再发 BOOT_COMPLETED。
+ */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     when (intent.action) {
-      Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+      Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
         PolicySyncJobService.schedulePeriodic(context)
         PolicySyncJobService.requestNow(context)
       }

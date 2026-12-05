@@ -195,6 +195,10 @@
       "name": "Manage device activation codes",
       "description": "Create and revoke one-time POS device activation codes for the stores you manage, on the web admin."
     },
+    "DeviceRegistration.DeviceAgent.ResetLockPassword": {
+      "name": "Reset managed tablet screen lock",
+      "description": "Remotely clear the screen lock on a managed Android tablet when staff have forgotten it, on the web admin."
+    },
     "DeviceRegistration.Manage": {
       "name": "Manage device registrations",
       "description": "Approve, update and manage POS device registrations on the web admin."

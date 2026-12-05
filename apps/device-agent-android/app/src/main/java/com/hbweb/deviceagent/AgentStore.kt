@@ -2,10 +2,13 @@ package com.hbweb.deviceagent
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.hbweb.deviceagent.core.CashierLink
+import com.hbweb.deviceagent.core.CommandJournal
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
@@ -64,10 +67,13 @@ internal object CredentialVault {
 /**
  * 管家的本机状态。写入一律同步落盘（commit 而不是 apply）：进程随时可能被系统结束，
  * 例如管家升级自己时，「已提交安装」这一笔必须先写到磁盘上。所有读写都在后台线程或一次性的界面操作里。
+ *
+ * 状态放在「开机即可读」的存储里：平板重启后还没解锁时管家也要能读到凭据和重置令牌，
+ * 否则店员忘了密码又重启过的平板就救不回来。敏感项（凭据、令牌）仍然用系统密钥库里的密钥加密。
  */
 @SuppressLint("ApplySharedPref")
 internal class AgentStore(context: Context) {
-  private val prefs = context.applicationContext.getSharedPreferences("agent", Context.MODE_PRIVATE)
+  private val prefs = openPrefs(context.applicationContext)
 
   /** 总部接口地址。正式包固定不变；调试包可以被开通参数改到本机模拟服务。 */
   val serverBaseUrl: String
@@ -172,6 +178,29 @@ internal class AgentStore(context: Context) {
       editor.commit()
     }
 
+  /** 远程重置锁屏密码用的令牌。只存在本机，不上传；解不开按没有处理。 */
+  var resetToken: ByteArray?
+    get() = prefs.getString(KEY_RESET_TOKEN, null)?.let(CredentialVault::open)?.let { encoded ->
+      try {
+        Base64.decode(encoded, Base64.NO_WRAP)
+      } catch (error: IllegalArgumentException) {
+        null
+      }
+    }
+    set(value) {
+      val editor = prefs.edit()
+      if (value == null) editor.remove(KEY_RESET_TOKEN)
+      else editor.putString(KEY_RESET_TOKEN, CredentialVault.seal(Base64.encodeToString(value, Base64.NO_WRAP)))
+      editor.commit()
+    }
+
+  /** 总部指令的本机流水。 */
+  var commandJournal: CommandJournal
+    get() = CommandJournal.fromJson(prefs.getString(KEY_COMMANDS, null))
+    set(value) {
+      prefs.edit().putString(KEY_COMMANDS, value.toJson()).commit()
+    }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -180,6 +209,23 @@ internal class AgentStore(context: Context) {
   }
 
   private companion object {
+    const val PREFS_NAME = "agent"
+    private val migrationLock = Any()
+
+    /**
+     * 0.1.x 把状态放在解锁后才可读的存储里，这里搬到开机即可读的位置（搬过之后旧文件不存在，再调用什么都不做）。
+     * 只有解锁后才搬得动；升级后一直没解锁过的平板，这段时间读到的是空状态，同步按「还没登记」处理。
+     */
+    fun openPrefs(app: Context): SharedPreferences {
+      val deviceProtected = app.createDeviceProtectedStorageContext()
+      if (app.getSystemService(UserManager::class.java).isUserUnlocked) {
+        synchronized(migrationLock) { deviceProtected.moveSharedPreferencesFrom(app, PREFS_NAME) }
+      }
+      return deviceProtected.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    const val KEY_RESET_TOKEN = "resetToken"
+    const val KEY_COMMANDS = "commands"
     const val KEY_SERVER_OVERRIDE = "serverOverride"
     const val KEY_DEVICE_ID = "deviceId"
     const val KEY_DEVICE_KEY = "deviceKey"
