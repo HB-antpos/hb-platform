@@ -1222,14 +1222,14 @@ const thresholdDoc = (overrides: Partial<typeof defaultThresholds>) => policyDoc
 })
 assertEqual(
   JSON.stringify(buildDeviceAgentPolicyDocument(policyDocument({ battery: undefined as never })).battery),
-  JSON.stringify({ sampleIntervalMinutes: 5, notify: { enabled: false }, thresholds: defaultThresholds }),
-  '旧正文没有电池这一节：5 分钟、提醒关、默认阈值整段提交',
+  JSON.stringify({ sampleIntervalMinutes: 5, notify: { enabled: true }, thresholds: defaultThresholds }),
+  '旧正文没有电池这一节：5 分钟、提醒开、默认阈值整段提交',
 )
 const legacyBattery = buildDeviceAgentPolicyDocument(policyDocument({
   battery: { sampleIntervalMinutes: 10 } as never,
 })).battery
 assertEqual(legacyBattery.sampleIntervalMinutes, 10, '只有采样间隔的旧写法：采样间隔照留')
-assertEqual(legacyBattery.notify.enabled, false, '没有提醒开关时按关')
+assertEqual(legacyBattery.notify.enabled, true, '没有提醒开关时按开（默认开）')
 assertEqual(JSON.stringify(legacyBattery.thresholds), JSON.stringify(defaultThresholds), '没有阈值时按默认值提交')
 const partialBattery = buildDeviceAgentPolicyDocument(policyDocument({
   battery: {
@@ -1239,7 +1239,14 @@ const partialBattery = buildDeviceAgentPolicyDocument(policyDocument({
     thresholds: { overheatC: null, cycleCountWatch: 900 } as never,
   },
 })).battery
-assertEqual(partialBattery.notify.enabled, false, '提醒开关只认真正的 true')
+assertEqual(partialBattery.notify.enabled, true, '提醒开关只有明确为 false 才关')
+assertEqual(
+  buildDeviceAgentPolicyDocument(policyDocument({
+    battery: { ...createDefaultDeviceAgentBatteryPolicy(), notify: { enabled: false } },
+  })).battery.notify.enabled,
+  false,
+  '关掉的提醒开关照实提交 false',
+)
 assertEqual(partialBattery.thresholds.overheatC, null, '清空的阈值收成 null，交给校验拦下')
 assertEqual(partialBattery.thresholds.hotDayMinutes, 60, '缺项的阈值用默认值')
 assertEqual(partialBattery.thresholds.cycleCountWatch, 900, '改过的阈值原样提交')
@@ -1277,9 +1284,9 @@ assert(!isDeviceAgentBatteryThresholdField(['battery', 'sampleIntervalMinutes'])
 assert(!isSameDeviceAgentPolicyDocument(policyDocument(), thresholdDoc({ overheatC: 55 })), '阈值变了算改动')
 assert(
   !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({
-    battery: { ...createDefaultDeviceAgentBatteryPolicy(), notify: { enabled: true } },
+    battery: { ...createDefaultDeviceAgentBatteryPolicy(), notify: { enabled: false } },
   })),
-  '提醒开关变了算改动',
+  '提醒开关变了算改动（默认开，关掉算改动）',
 )
 assert(
   isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({

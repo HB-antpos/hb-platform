@@ -81,7 +81,7 @@ const policyData = {
     // 第 2 期：提醒开关与判定阈值。阈值不是整数的、缺项的用默认值；越界的整数原样显示（交给保存前校验）；多余的键丢掉。
     battery: {
       sampleIntervalMinutes: 10,
-      notify: { enabled: true, channel: 'x' },
+      notify: { enabled: false, channel: 'x' },
       thresholds: { overheatC: 55, hotDayMinutes: 2.5, cycleCountWatch: '900', cycleCountAlert: 200_000, secret: 1 },
     },
   },
@@ -579,7 +579,7 @@ try {
   assertEqual(policy.document.findDevice.allStores, false, '查找设备是否全部门店')
   assertEqual(policy.document.findDevice.storeCodes.join(','), '1042', '查找设备门店只保留字符串')
   assertEqual(policy.document.battery.sampleIntervalMinutes, 10, '电池采样间隔')
-  assertEqual(policy.document.battery.notify.enabled, true, '电池提醒开关')
+  assertEqual(policy.document.battery.notify.enabled, false, '电池提醒开关明确关掉时读出来是关（不被默认开盖掉）')
   assert(!('channel' in policy.document.battery.notify), '提醒开关里的多余字段不进前端状态')
   const readThresholds = policy.document.battery.thresholds
   assertEqual(readThresholds.overheatC, 55, '读到的阈值原样显示')
@@ -616,7 +616,7 @@ try {
   assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
   assertEqual(saved.document.findDevice.enabled, false, '旧策略正文没有查找设备这一节时按关处理')
   assertEqual(saved.document.battery.sampleIntervalMinutes, 5, '旧策略正文没有电池这一节时按 5 分钟')
-  assertEqual(saved.document.battery.notify.enabled, false, '旧策略正文没有电池这一节时提醒按关')
+  assertEqual(saved.document.battery.notify.enabled, true, '旧策略正文没有电池这一节时提醒按开（默认开）')
   assertEqual(
     JSON.stringify(saved.document.battery.thresholds),
     JSON.stringify(createDefaultDeviceAgentBatteryThresholds()),
@@ -671,7 +671,7 @@ try {
     '电池采样间隔随策略正文提交',
   )
   const putBattery = (putBody.document as Record<string, unknown>).battery as Record<string, Record<string, unknown>>
-  assertEqual(putBattery.notify.enabled, true, '电池提醒开关随策略正文提交')
+  assertEqual(putBattery.notify.enabled, false, '关掉的电池提醒开关随策略正文照实提交')
   assertEqual(putBattery.thresholds.overheatC, 55, '判定阈值随策略正文提交')
   assertEqual(Object.keys(putBattery.thresholds).length, 15, '判定阈值整段提交')
 

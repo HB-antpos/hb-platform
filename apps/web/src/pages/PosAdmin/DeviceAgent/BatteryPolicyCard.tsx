@@ -60,7 +60,7 @@ export default function BatteryPolicyCard({ thresholdsOpen, onThresholdsOpenChan
         <InputNumber min={0} max={DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES} precision={0} style={{ width: 160 }} />
       </Form.Item>
 
-      {/* 电池提醒：主后台据此决定发不发站内通知与推送；默认关，先校准阈值再开。 */}
+      {/* 电池提醒：主后台据此决定发不发站内通知与推送；默认开（用户 12-06 定）。 */}
       <Form.Item
         name={['battery', 'notify', 'enabled']}
         valuePropName="checked"

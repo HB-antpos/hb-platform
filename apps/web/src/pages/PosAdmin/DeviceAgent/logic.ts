@@ -496,7 +496,7 @@ function toBatterySampleInterval(value: unknown) {
 }
 
 /**
- * 电池一节的收尾。表单里没有这一节（旧版主后台读回来的策略）：按默认值提交（5 分钟、提醒关、默认阈值）。
+ * 电池一节的收尾。表单里没有这一节（旧版主后台读回来的策略）：按默认值提交（5 分钟、提醒开、默认阈值）。
  * 阈值：缺项（undefined，旧正文没有）用默认值；表单清空（null）留 null 交给校验拦下；数字原样留着。
  * 按固定的键顺序收，读回来的正文和表单值才能逐字比较「是否改过」。保存时整段提交。
  */
@@ -515,7 +515,8 @@ function buildDeviceAgentBatteryPolicy(values: Partial<DeviceAgentBatteryPolicy>
   }
   return {
     sampleIntervalMinutes: toBatterySampleInterval(values.sampleIntervalMinutes),
-    notify: { enabled: values.notify?.enabled === true },
+    // 提醒默认开：只有开关明确关掉（false）才提交 false。
+    notify: { enabled: values.notify?.enabled !== false },
     thresholds,
   }
 }

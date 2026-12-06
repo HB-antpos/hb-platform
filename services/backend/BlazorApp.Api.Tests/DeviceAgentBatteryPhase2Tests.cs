@@ -177,12 +177,13 @@ public sealed partial class DeviceAgentBatteryTests
     {
         var (defaults, none) = DeviceAgentBatteryPolicyRules.Normalize(null);
         Assert.Null(none);
-        Assert.False(defaults!.Notify.Enabled);
+        // 提醒默认开（用户 12-06 定）。
+        Assert.True(defaults!.Notify.Enabled);
         Assert.Equal(DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes, defaults.SampleIntervalMinutes);
         AssertDefaultThresholds(defaults.Thresholds);
 
         var (partial, _) = DeviceAgentBatteryPolicyRules.Normalize(new DeviceAgentBatteryPolicy { Notify = null!, Thresholds = null! });
-        Assert.False(partial!.Notify.Enabled);
+        Assert.True(partial!.Notify.Enabled);
         AssertDefaultThresholds(partial.Thresholds);
 
         var cases = new (Action<DeviceAgentBatteryThresholds> Change, string Message)[]
@@ -231,9 +232,10 @@ public sealed partial class DeviceAgentBatteryTests
             CycleCountAlert = 1000,
         };
         var (accepted, edgeError) = DeviceAgentBatteryPolicyRules.Normalize(
-            new DeviceAgentBatteryPolicy { Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = true }, Thresholds = edge });
+            new DeviceAgentBatteryPolicy { Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = false }, Thresholds = edge });
         Assert.Null(edgeError);
-        Assert.True(accepted!.Notify.Enabled);
+        // 明确写 false 才关。
+        Assert.False(accepted!.Notify.Enabled);
         Assert.Equal(70, accepted.Thresholds.OverheatC);
         Assert.Equal(0, accepted.Thresholds.LowBatteryAlertLevel);
         // 规整后是新实例，不与提交的对象共用（之后改提交的对象不影响已保存的）。
@@ -241,7 +243,7 @@ public sealed partial class DeviceAgentBatteryTests
 
         var filled = DeviceAgentBatteryPolicyRules.OrDefault(new DeviceAgentBatteryPolicy { SampleIntervalMinutes = 15, Notify = null!, Thresholds = null! });
         Assert.Equal(15, filled.SampleIntervalMinutes);
-        Assert.False(filled.Notify.Enabled);
+        Assert.True(filled.Notify.Enabled);
         AssertDefaultThresholds(filled.Thresholds);
         AssertDefaultThresholds(DeviceAgentBatteryPolicyRules.OrDefault(null).Thresholds);
     }
@@ -264,13 +266,13 @@ public sealed partial class DeviceAgentBatteryTests
             Battery = new DeviceAgentBatteryPolicy
             {
                 SampleIntervalMinutes = 10,
-                Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = true },
+                Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = false },
                 Thresholds = new DeviceAgentBatteryThresholds { OverheatC = 55, HotDayMinutes = 90 },
             },
         });
         Assert.True(saved.Success, saved.Message);
         var policy = (await service.GetPolicyAsync()).Data!.Document.Battery;
-        Assert.True(policy.Notify.Enabled);
+        Assert.False(policy.Notify.Enabled);
         Assert.Equal(55, policy.Thresholds.OverheatC);
         Assert.Equal(90, policy.Thresholds.HotDayMinutes);
         Assert.Equal(10, policy.Thresholds.LowBatteryAlertLevel);
@@ -281,13 +283,13 @@ public sealed partial class DeviceAgentBatteryTests
         var wireBattery = JsonNode.Parse(wire)!["battery"]!.AsObject();
         Assert.Equal(new[] { "sampleIntervalMinutes" }, wireBattery.Select(pair => pair.Key));
 
-        // 第 1 期保存的正文：battery 一节只有采样间隔，或者阈值写成 null。读出来补成默认值（提醒关）。
+        // 第 1 期保存的正文：battery 一节只有采样间隔，或者阈值写成 null。读出来补成默认值（提醒开）。
         var stored = JsonNode.Parse(await _db.Ado.GetStringAsync("SELECT DocumentJson FROM DeviceAgentPolicy"))!.AsObject();
         var batteryKey = stored.ContainsKey("battery") ? "battery" : "Battery";
         stored[batteryKey] = JsonNode.Parse("""{"sampleIntervalMinutes":5,"thresholds":null}""");
         await _db.Ado.ExecuteCommandAsync("UPDATE DeviceAgentPolicy SET DocumentJson = @json", new { json = stored.ToJsonString() });
         var legacy = (await service.GetPolicyAsync()).Data!.Document.Battery;
-        Assert.False(legacy.Notify.Enabled);
+        Assert.True(legacy.Notify.Enabled);
         AssertDefaultThresholds(legacy.Thresholds);
         Assert.Contains("\"battery\":{\"sampleIntervalMinutes\":5}", WireJson((await service.GetDevicePolicyAsync(device)).Data!), StringComparison.Ordinal);
     }
@@ -415,7 +417,7 @@ public sealed partial class DeviceAgentBatteryTests
     // ------------------------------------------------------------ 8 点汇总
 
     [Fact]
-    public async Task 汇总_开关关着不发_没有告警不发_快没电与已吊销平板不算_过去24小时开过的都算_幂等键按悉尼日期()
+    public async Task 汇总_没存过策略按开_开关关着不发_没有告警不发_快没电与已吊销平板不算_过去24小时开过的都算_幂等键按悉尼日期()
     {
         var publisher = new RecordingPublisher();
         var service = CreateService(publisher);
@@ -423,6 +425,9 @@ public sealed partial class DeviceAgentBatteryTests
         var second = await AuthenticatedDeviceAsync(service);
         var lowOnly = await AuthenticatedDeviceAsync(service, "1012");
         var revoked = await AuthenticatedDeviceAsync(service, "1012");
+
+        // 从没保存过策略：提醒默认开，走到「没有告警」而不是「开关关着」。
+        Assert.Equal("no-alerts", (await service.SendBatteryDailySummaryAsync(CancellationToken.None)).Reason);
 
         await SaveBatteryPolicyAsync(service, 0, notify: false);
         var disabled = await service.SendBatteryDailySummaryAsync(CancellationToken.None);

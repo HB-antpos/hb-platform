@@ -567,7 +567,7 @@ export interface DeviceAgentBatteryNotifyPolicy {
 
 /**
  * 电池：采样间隔下发给管家（插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条）；
- * 提醒开关与判定阈值只在主后台用。旧策略正文没有这一节时按 5 分钟、提醒关、默认阈值。
+ * 提醒开关与判定阈值只在主后台用。旧策略正文没有这一节时按 5 分钟、提醒开、默认阈值。
  */
 export interface DeviceAgentBatteryPolicy {
   /** 0–60 的整数。表单清空时为 null，保存前拦下。 */

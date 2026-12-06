@@ -459,7 +459,7 @@
         "agentNote": "Older device agents do not collect battery data and ignore this setting.",
         "notify": {
           "enabled": "Battery alerts (in-app notifications + push)",
-          "enabledHint": "Off by default. Calibrate the thresholds below against about two weeks of real data before turning this on, so false alarms don't bury the real ones.",
+          "enabledHint": "On by default. When off, alerts are still flagged on the web and in the App; only in-app notifications and push are not sent. If there are too many false alarms, adjust the thresholds below first.",
           "noticeTitle": "Once turned on",
           "noticeRecipients": "Recipients: users with the \"Receive managed tablet battery alerts\" permission (Admin has it automatically). No other role has it by default; head office only.",
           "noticePush": "Instant push only for Alert-level overheating, draining while plugged in, not charging and battery health problems; at most once per tablet per type every 24 hours.",

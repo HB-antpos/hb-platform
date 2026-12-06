@@ -12,7 +12,7 @@ public sealed record DeviceAgentBatterySummaryResult(bool Sent, string Reason, i
 /// <summary>
 /// 电池提醒（第 2 期）：告警级即时推送与每天悉尼 8 点的汇总，都走通知平台（站内通知 + App 推送），
 /// 收件人是全公司持有 <see cref="Permissions.DeviceRegistration.DeviceAgent.BatteryAlert"/> 的人（只发总部）。
-/// 策略 battery.notify.enabled 是总开关，默认关；关着时告警照常开在网页 / App 上，只是不发通知。
+/// 策略 battery.notify.enabled 是总开关，默认开（用户 12-06 定）；关着时告警照常开在网页 / App 上，只是不发通知。
 /// 通知文案为英文（与通知平台其它类型一致），不带证据原文（证据是中文、可能含时间与电量），只带类型、门店与机型。
 /// </summary>
 public sealed partial class DeviceAgentService
@@ -35,7 +35,7 @@ public sealed partial class DeviceAgentService
         DeviceAgentBatteryAlertTypes.BatteryHealth,
     ];
 
-    /// <summary>当前策略里的电池一节（缺的节补默认值）。策略读不出来时按默认值（提醒关、阈值同第 1 期），不让心跳失败。</summary>
+    /// <summary>当前策略里的电池一节（缺的节补默认值）。没有策略或读不出来时按默认值（提醒开、阈值同第 1 期），不让心跳失败。</summary>
     private async Task<DeviceAgentBatteryPolicy> LoadBatteryPolicyAsync()
     {
         var row = await LoadPolicyRowAsync();

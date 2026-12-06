@@ -139,11 +139,11 @@ export const DEVICE_AGENT_BATTERY_THRESHOLD_KEYS = Object.keys(
   createDefaultDeviceAgentBatteryThresholds(),
 ) as DeviceAgentBatteryThresholdKey[]
 
-/** 电池一节的默认值：5 分钟采样、提醒关、默认阈值（旧版主后台的策略里没有这一节时用）。 */
+/** 电池一节的默认值：5 分钟采样、提醒开（用户 12-06 定）、默认阈值（旧版主后台的策略里没有这一节时用）。 */
 export function createDefaultDeviceAgentBatteryPolicy(): DeviceAgentBatteryPolicy {
   return {
     sampleIntervalMinutes: DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
-    notify: { enabled: false },
+    notify: { enabled: true },
     thresholds: createDefaultDeviceAgentBatteryThresholds(),
   }
 }
@@ -631,7 +631,7 @@ function normalizeBatteryThresholds(value: unknown): DeviceAgentBatteryThreshold
 }
 
 // 旧策略正文里没有电池这一节、或采样间隔不合法：按默认 5 分钟显示（与主后台、管家一致）。
-// 提醒开关只认真正的 true（默认关）；阈值缺项用默认值。
+// 提醒开关只有明确为 false 才关（默认开，与主后台一致）；阈值缺项用默认值。
 function normalizeBatteryPolicy(value: unknown): DeviceAgentBatteryPolicy {
   const raw = asRecord(value)
   const interval = raw.sampleIntervalMinutes
@@ -639,7 +639,7 @@ function normalizeBatteryPolicy(value: unknown): DeviceAgentBatteryPolicy {
     sampleIntervalMinutes: isValidDeviceAgentBatterySampleInterval(interval)
       ? interval
       : DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
-    notify: { enabled: asRecord(raw.notify).enabled === true },
+    notify: { enabled: asRecord(raw.notify).enabled !== false },
     thresholds: normalizeBatteryThresholds(raw.thresholds),
   }
 }

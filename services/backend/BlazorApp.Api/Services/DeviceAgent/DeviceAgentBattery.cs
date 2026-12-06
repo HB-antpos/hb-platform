@@ -928,7 +928,8 @@ internal static class DeviceAgentBatteryPolicyRules
             new DeviceAgentBatteryPolicy
             {
                 SampleIntervalMinutes = battery.SampleIntervalMinutes,
-                Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = battery.Notify?.Enabled ?? false },
+                // 提醒默认开：notify 整节写成 null 时按开（与旧正文没有这一节一致）。
+                Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = battery.Notify?.Enabled ?? true },
                 Thresholds = new DeviceAgentBatteryThresholds
                 {
                     OverheatC = t.OverheatC,

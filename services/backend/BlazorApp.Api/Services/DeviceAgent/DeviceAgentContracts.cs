@@ -258,7 +258,7 @@ public sealed class DeviceAgentPolicyDocument
 /// 电池监控：对所有受管平板常开，不跟查找设备的开关和门店范围走（电池数据不涉及隐私，读取也不需要权限）。
 /// 管家插着电每 SampleIntervalMinutes 分钟采一次，没插电每 max(15, SampleIntervalMinutes) 分钟采一次；
 /// 0 表示不排采样闹钟，只在每次同步发心跳前采一条。只有采样间隔下发给管家（见 <see cref="DeviceAgentWireBatteryPolicy"/>）。
-/// 第 2 期加了 Notify（提醒总开关）与 Thresholds（判定阈值），旧正文没有这两节时按默认值（提醒关、阈值同第 1 期常量）。
+/// 第 2 期加了 Notify（提醒总开关）与 Thresholds（判定阈值），旧正文没有这两节时按默认值（提醒开、阈值同第 1 期常量）。
 /// </summary>
 public sealed class DeviceAgentBatteryPolicy
 {
@@ -267,7 +267,7 @@ public sealed class DeviceAgentBatteryPolicy
 
     public int SampleIntervalMinutes { get; set; } = DefaultSampleIntervalMinutes;
 
-    /// <summary>电池提醒（站内通知 + 推送）。默认关：先用约两周真实数据校准阈值再打开。</summary>
+    /// <summary>电池提醒（站内通知 + 推送）。默认开（用户 12-06 定）；不想收可在策略页关掉。</summary>
     public DeviceAgentBatteryNotifyPolicy Notify { get; set; } = new();
 
     /// <summary>判定阈值。缺项按默认值（反序列化时属性初始值生效）。</summary>
@@ -276,11 +276,12 @@ public sealed class DeviceAgentBatteryPolicy
 
 /// <summary>
 /// 电池提醒总开关：管每天悉尼 8 点的汇总和告警级即时推送（都是站内通知 + App 推送，收件人是持有
-/// DeviceRegistration.DeviceAgent.BatteryAlert 的人）。关着时告警照常开在网页 / App 上，只是不发通知。
+/// DeviceRegistration.DeviceAgent.BatteryAlert 的人，超级管理员角色自动包含）。关着时告警照常开在网页 / App 上，只是不发通知。
+/// 默认开（用户 12-06 定）：正文里没写 enabled 时按开，只有明确写 false 才关。
 /// </summary>
 public sealed class DeviceAgentBatteryNotifyPolicy
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 }
 
 /// <summary>
