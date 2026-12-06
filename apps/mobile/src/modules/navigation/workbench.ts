@@ -100,6 +100,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       // 旧的「抓拍与比对 / 不受欢迎人员名单 / 人脸比对设置」三个入口只给旧版 App 用，新版菜单里已去掉（见 default-route 的 getVisibleTabRouteNames）。
       { routeName: "face-hub", labelKey: "routes.faceHub", icon: "face-recognition" },
       { routeName: "device-management", labelKey: "routes.deviceManagement", icon: "cellphone-cog" },
+      // 设备管家：受管安卓平板（看状态、查找、锁机应答码、重置锁屏密码），与网页同在「设备与远程」下，紧跟设备管理。
+      { routeName: "device-agent", labelKey: "routes.deviceAgent", icon: "cellphone-lock" },
       // 收银端设置下发：全局 / 门店 / 设备三层开关，与设备管理同属门店设备运维，放在它后面。
       { routeName: "pos-settings", labelKey: "routes.posSettings", icon: "tune-variant" },
       { routeName: "app-install", labelKey: "routes.appInstall", icon: "qrcode" },

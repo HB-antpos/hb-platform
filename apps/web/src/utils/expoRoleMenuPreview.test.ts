@@ -150,6 +150,7 @@ assertArrayEqual(
     'face-capture-results',
     'notifications',
     'device-management',
+    'device-agent',
     'reports',
     'traffic-stats',
     'app-install',

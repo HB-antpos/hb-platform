@@ -1,0 +1,336 @@
+// 设备管家 · 受管平板列表：顶部四个计数可点（等于筛选）、门店筛选、序列号搜索、平板卡片。
+// 只做「看 + 进详情」；改策略、登记、吊销、改门店留在网页端（底部有提示）。
+import { useMemo, useState } from "react";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { Icon, Text } from "react-native-paper";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusTag } from "@/components/device-management/primitives";
+import { BusinessSheet } from "@/components/ui/BusinessSheet";
+import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { useDeviceAgentAccess, useDeviceAgentDevices, useDeviceAgentPolicyVersion, useMinuteClock } from "./hooks";
+import {
+  countDeviceAgentListFilters,
+  filterDeviceAgentDevices,
+  getDeviceAgentDeviceStatus,
+  isDeviceAgentPolicyBehind,
+  listDeviceAgentStoreCodes,
+  type DeviceAgentListFilter,
+} from "./logic";
+import {
+  formatDeviceAgentDate,
+  formatDeviceAgentTitle,
+  getDeviceAgentConnectivityTag,
+  getDeviceAgentFindTag,
+  getDeviceAgentKioskTag,
+} from "./presentation";
+import { buildDeviceAgentDetailHref } from "./routes";
+import type { DeviceAgentDevice } from "./types";
+import { DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, deviceAgentStyles } from "./ui";
+
+type Translate = ReturnType<typeof useAppTranslation>["t"];
+
+const FILTERS: { value: DeviceAgentListFilter; color: string }[] = [
+  { value: "all", color: HB_COLORS.textPrimary },
+  { value: "online", color: HB_COLORS.success },
+  { value: "offline", color: HB_COLORS.warning },
+  { value: "locked", color: HB_COLORS.action },
+];
+
+export function DeviceAgentListScreen() {
+  const router = useRouter();
+  const { t } = useAppTranslation("deviceAgent");
+  const access = useDeviceAgentAccess();
+  const devicesQuery = useDeviceAgentDevices(access.canView);
+  const policyQuery = useDeviceAgentPolicyVersion(access.canView);
+  const now = useMinuteClock();
+  const [filter, setFilter] = useState<DeviceAgentListFilter>("all");
+  const [storeCode, setStoreCode] = useState<string | null>(null);
+  const [serialKeyword, setSerialKeyword] = useState("");
+  const [storeSheetOpen, setStoreSheetOpen] = useState(false);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(shell)/workbench");
+  };
+  const refresh = () => {
+    void devicesQuery.refetch();
+    void policyQuery.refetch();
+  };
+
+  const devices = useMemo(() => devicesQuery.data ?? [], [devicesQuery.data]);
+  // 计数按门店 + 序列号筛过之后算：数字和点进去看到的条数一致。
+  const scoped = useMemo(
+    () => filterDeviceAgentDevices(devices, { filter: "all", storeCode, serialKeyword }, now),
+    [devices, storeCode, serialKeyword, now],
+  );
+  const counts = useMemo(() => countDeviceAgentListFilters(scoped, now), [scoped, now]);
+  const visible = useMemo(
+    () => filterDeviceAgentDevices(devices, { filter, storeCode, serialKeyword }, now),
+    [devices, filter, storeCode, serialKeyword, now],
+  );
+  const storeCodes = useMemo(() => listDeviceAgentStoreCodes(devices), [devices]);
+
+  if (!access.canView) {
+    return (
+      <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right"]}>
+        <DeviceAgentHeader title={t("title")} onBack={goBack} />
+        <DeviceAgentMessage text={t("states.notAllowed")} />
+      </SafeAreaView>
+    );
+  }
+
+  const header = (
+    <View style={styles.listHeader}>
+      <View style={styles.stats}>
+        {FILTERS.map((item) => {
+          const selected = filter === item.value;
+          return (
+            <Pressable
+              key={item.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`${t(`counts.${item.value}`)} ${counts[item.value]}`}
+              onPress={() => setFilter(item.value)}
+              style={({ pressed }) => [styles.stat, selected && styles.statSelected, pressed && styles.pressed]}
+            >
+              <Text style={[styles.statValue, { color: item.color }]}>{counts[item.value]}</Text>
+              <Text style={styles.statLabel} numberOfLines={1}>{t(`counts.${item.value}`)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <View style={styles.filterRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={storeCode ?? t("filters.allStores")}
+          onPress={() => setStoreSheetOpen(true)}
+          style={({ pressed }) => [styles.storeChip, storeCode && styles.storeChipActive, pressed && styles.pressed]}
+        >
+          <Icon source="storefront-outline" size={16} color={storeCode ? HB_COLORS.action : HB_COLORS.textSecondary} />
+          <Text style={[styles.chipText, storeCode && styles.chipTextActive]} numberOfLines={1}>{storeCode ?? t("filters.allStores")}</Text>
+          <Icon source="menu-down" size={18} color={storeCode ? HB_COLORS.action : HB_COLORS.textSecondary} />
+        </Pressable>
+        <View style={styles.search}>
+          <Icon source="magnify" size={16} color={HB_COLORS.textSecondary} />
+          <NativeTextInput
+            value={serialKeyword}
+            onChangeText={setSerialKeyword}
+            placeholder={t("filters.searchPlaceholder")}
+            placeholderTextColor={HB_COLORS.textSecondary}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel={t("filters.searchPlaceholder")}
+            style={styles.searchInput}
+          />
+          {serialKeyword ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t("common:actions.clear")} hitSlop={8} onPress={() => setSerialKeyword("")}>
+              <Icon source="close-circle" size={16} color={HB_COLORS.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+
+  const renderBody = () => {
+    if (devicesQuery.isLoading) return <DeviceAgentLoading />;
+    if (devicesQuery.isError && !devicesQuery.data) {
+      return <DeviceAgentMessage text={t("states.loadFailed")} actionLabel={t("actions.refresh")} onAction={refresh} />;
+    }
+    return (
+      <FlatList
+        data={visible}
+        keyExtractor={(device) => device.deviceId}
+        renderItem={({ item }) => (
+          <DeviceAgentCard
+            device={item}
+            policyVersion={policyQuery.data ?? null}
+            now={now}
+            t={t}
+            onPress={() => router.push(buildDeviceAgentDetailHref(item.deviceId) as Href)}
+          />
+        )}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          <Text style={styles.empty}>{devices.length === 0 ? t("states.empty") : t("states.emptyFiltered")}</Text>
+        }
+        ListFooterComponent={<Text style={styles.footer}>{t("webOnlyNote")}</Text>}
+        contentContainerStyle={deviceAgentStyles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={devicesQuery.isRefetching} onRefresh={refresh} />}
+      />
+    );
+  };
+
+  return (
+    <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right"]}>
+      <DeviceAgentHeader title={t("title")} onBack={goBack} onRefresh={refresh} refreshing={devicesQuery.isFetching} />
+      {renderBody()}
+      <BusinessSheet visible={storeSheetOpen} title={t("filters.storeSheetTitle")} onDismiss={() => setStoreSheetOpen(false)}>
+        <ScrollView style={styles.storeList}>
+          {[null, ...storeCodes].map((code) => {
+            const selected = storeCode === code;
+            return (
+              <Pressable
+                key={code ?? "__all__"}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setStoreCode(code);
+                  setStoreSheetOpen(false);
+                }}
+                style={({ pressed }) => [styles.storeOption, pressed && styles.pressed]}
+              >
+                <Text style={[styles.storeOptionText, selected && styles.chipTextActive]}>{code ?? t("filters.allStores")}</Text>
+                {selected ? <Icon source="check" size={20} color={HB_COLORS.action} /> : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </BusinessSheet>
+    </SafeAreaView>
+  );
+}
+
+/** 一台平板的卡片。已吊销的只留标题和吊销日期，整体置灰。 */
+function DeviceAgentCard({
+  device,
+  policyVersion,
+  now,
+  t,
+  onPress,
+}: {
+  device: DeviceAgentDevice;
+  policyVersion: number | null;
+  now: number;
+  t: Translate;
+  onPress: () => void;
+}) {
+  const revoked = Boolean(device.revokedAtUtc);
+  const connectivity = getDeviceAgentConnectivityTag(device, t, now);
+  const kiosk = getDeviceAgentKioskTag(device, t);
+  const find = getDeviceAgentFindTag(device, t);
+  const status = getDeviceAgentDeviceStatus(device, now);
+  const policyBehind = isDeviceAgentPolicyBehind(device, policyVersion);
+  const serial = device.serialNumber || "—";
+  const dateLine = revoked
+    ? t("card.revokedOn", { date: formatDeviceAgentDate(device.revokedAtUtc) })
+    : t("card.enrolledOn", { date: formatDeviceAgentDate(device.enrolledAtUtc) });
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${formatDeviceAgentTitle(device)}，${connectivity.label}`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, revoked && styles.cardRevoked, pressed && styles.pressed]}
+    >
+      <View style={styles.cardTitleRow}>
+        <Text style={styles.cardTitle} numberOfLines={1}>{formatDeviceAgentTitle(device)}</Text>
+        <StatusTag tone={connectivity.tone} label={connectivity.label} icon={connectivity.icon} />
+      </View>
+      <Text style={styles.cardSub} numberOfLines={1}>{`${t("card.serial", { serial })} · ${dateLine}`}</Text>
+      {revoked ? null : (
+        <>
+          <View style={styles.tags}>
+            {kiosk ? (
+              <StatusTag tone={kiosk.tone} label={kiosk.label} icon={kiosk.icon} />
+            ) : (
+              <StatusTag tone="muted" label={t("card.noKiosk")} icon="lock-question" />
+            )}
+            {find ? <StatusTag tone={find.tone} label={find.label} icon={find.icon} /> : null}
+            {device.agentVersionName ? <StatusTag tone="muted" label={t("card.agent", { version: device.agentVersionName })} /> : null}
+            {status === "attention" || status === "notOwner" ? (
+              <StatusTag tone="danger" label={t(`status.${status}`)} icon="alert-circle-outline" />
+            ) : null}
+          </View>
+          {device.appliedPolicyVersion ? (
+            <View style={styles.meta}>
+              <Icon source="file-cog-outline" size={15} color={HB_COLORS.textSecondary} />
+              <Text style={styles.metaText}>{t("policyVersion", { version: device.appliedPolicyVersion })}</Text>
+              {policyBehind ? <StatusTag tone="warn" label={t("policyLag")} /> : null}
+            </View>
+          ) : null}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  pressed: { opacity: 0.72 },
+  listHeader: { gap: HB_SPACING.xs },
+  stats: { flexDirection: "row", gap: HB_SPACING.xs },
+  stat: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 10,
+    backgroundColor: HB_COLORS.white,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outlineMuted,
+    borderRadius: HB_RADIUS.surface,
+  },
+  statSelected: { borderColor: HB_COLORS.action, backgroundColor: "#EAF2FF" },
+  statValue: { fontSize: 22, lineHeight: 28, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  statLabel: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  filterRow: { flexDirection: "row", gap: HB_SPACING.xs, alignItems: "center" },
+  storeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    height: 36,
+    maxWidth: "45%",
+    paddingHorizontal: HB_SPACING.sm,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: HB_COLORS.white,
+  },
+  storeChipActive: { borderColor: "#84ADFF", backgroundColor: "#EAF2FF" },
+  chipText: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary, flexShrink: 1 },
+  chipTextActive: { color: HB_COLORS.action, fontWeight: "700" },
+  search: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 36,
+    paddingHorizontal: HB_SPACING.sm,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: HB_COLORS.white,
+  },
+  searchInput: { flex: 1, height: 36, paddingVertical: 0, fontSize: 13, color: HB_COLORS.textPrimary },
+  card: {
+    gap: 4,
+    paddingVertical: HB_SPACING.sm,
+    paddingHorizontal: 14,
+    backgroundColor: HB_COLORS.white,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outlineMuted,
+    borderRadius: HB_RADIUS.surface,
+  },
+  cardRevoked: { opacity: 0.72 },
+  cardTitleRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
+  cardTitle: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: "700", color: HB_COLORS.textPrimary },
+  cardSub: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
+  tags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
+  meta: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 },
+  metaText: { fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
+  empty: { paddingVertical: HB_SPACING.xl, textAlign: "center", fontSize: 14, lineHeight: 21, color: HB_COLORS.textSecondary },
+  footer: { paddingVertical: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, textAlign: "center", fontSize: 12.5, lineHeight: 19, color: HB_COLORS.textSecondary },
+  storeList: { maxHeight: 420 },
+  storeOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 48,
+    paddingHorizontal: HB_SPACING.xs,
+    borderBottomWidth: 1,
+    borderBottomColor: HB_COLORS.outlineMuted,
+  },
+  storeOptionText: { fontSize: 15, lineHeight: 20, color: HB_COLORS.textPrimary },
+});

@@ -145,6 +145,8 @@ const MOBILE_MENU: MenuSource[] = ([
   // 与后端一致：门店档案改认 FaceMatch.Settings.Manage，旧版 App 仍按 FaceMatch.Manage 判断，故两码都列。
   ["face-match-settings", "Face match settings", "人脸比对设置", ["FaceMatch.Manage", "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage"]],
   ["device-management", "Device management", "设备管理", ["DeviceRegistration.View"]],
+  // 与后端 FullAppMenu 的 device-agent 一致：入口只认 DeviceRegistration.View（列表接口同口径），页内操作再按各自权限。
+  ["device-agent", "Device Agent", "设备管家", ["DeviceRegistration.View"]],
   ["reports", "Reports", "报表", ["Reports.ProductMovement.View"]],
   // 与后端 FullAppMenu 的 AnyPermissions 一致：老收银或新收银任一查看权限即可见。
   ["legacy-employee-logs", "Employee operation logs", "员工操作日志", ["LegacyEmployeeLogs.View", "Permissions.PosTerminal.Audit.View"]],
