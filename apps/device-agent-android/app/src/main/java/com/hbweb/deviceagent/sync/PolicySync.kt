@@ -119,8 +119,8 @@ internal class PolicySync(anyContext: Context) {
         store.policyJson = body
         freshBody = body
         store.unauthorizedStreak = 0
-        // 店里凭应答码「解除」的状态到此结束，下面按总部策略恢复锁机。
-        kiosk.endSuspensionIfStartedBefore(startedAtMs)
+        // 总部改动过策略（版本变了）时，店里凭应答码「解除」到此结束，下面按新策略恢复锁机；没改动就维持解除（最长 24 小时）。
+        kiosk.endSuspensionIfPolicyChanged(it.policyVersion, startedAtMs)
       }
     } catch (error: ApiException) {
       policyError = error.message

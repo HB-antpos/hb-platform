@@ -83,6 +83,11 @@ internal class KioskController(context: Context) {
         runtime = runtime.copy(maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.MAINTENANCE_EXPIRED)
         cancelMaintenanceTimer()
       }
+      if (runtime.suspendedAtMs > 0 && !runtime.suspensionActive(now)) {
+        // 应答码解除满 24 小时：清掉解除，下面照策略重新锁（原因记 POLICY）。
+        // 每一轮同步都会走到这里，连不上总部时用缓存的策略照样算；完全没网时周期同步不跑，要等联网后的第一轮。
+        runtime = runtime.endSuspension()
+      }
       val decision = KioskDecider.decide(
         KioskFacts(
           policy = policy,
@@ -216,7 +221,14 @@ internal class KioskController(context: Context) {
       val now = System.currentTimeMillis()
       val runtime = store.kioskRuntime
       store.kioskRuntime = if (action == UnlockAction.SUSPEND) {
-        runtime.copy(suspendedAtMs = now, maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.UNLOCK_CODE)
+        // 记下此刻手上的策略版本：之后同步取到的还是这一版就不结束解除，总部改动策略（版本变了）才提前恢复。
+        runtime.copy(
+          suspendedAtMs = now,
+          suspendedPolicyVersion = cachedPolicy()?.policyVersion ?: -1,
+          maintenanceUntilMs = 0,
+          lastChangeAtMs = now,
+          lastChangeReason = KioskChangeReason.UNLOCK_CODE,
+        )
       } else {
         val until = now + action.maintenanceMinutes * 60_000L
         armMaintenanceTimer(until - now)
@@ -227,13 +239,14 @@ internal class KioskController(context: Context) {
   }
 
   /**
-   * 下一次成功取到策略时调用：店里凭应答码「解除」的状态到此结束，按总部策略恢复。
-   * 只认在解除之后才开始的那一轮同步，免得正在进行的一轮把刚解除的又锁回去。
+   * 成功取到策略时调用：总部改动过策略（版本与解除时不同）才结束店里凭应答码的「解除」，按新策略恢复。
+   * 规则见 [KioskRuntime.endSuspensionIfPolicyChanged]；没改动策略时解除最长维持 24 小时，到点由 [reconcile] 收回。
    */
-  fun endSuspensionIfStartedBefore(syncStartedAtMs: Long) {
+  fun endSuspensionIfPolicyChanged(policyVersion: Long, syncStartedAtMs: Long) {
     synchronized(lock) {
       val runtime = store.kioskRuntime
-      if (runtime.suspendedAtMs in 1 until syncStartedAtMs) store.kioskRuntime = runtime.copy(suspendedAtMs = 0)
+      val next = runtime.endSuspensionIfPolicyChanged(policyVersion, syncStartedAtMs)
+      if (next != runtime) store.kioskRuntime = next
     }
   }
 

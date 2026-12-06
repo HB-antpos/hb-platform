@@ -16,7 +16,7 @@ enum class KioskState {
   PENDING_HOME,
   /** 维护模式中（锁不退，临时多放行维护名单）。 */
   MAINTENANCE,
-  /** 店里凭应答码解除了，等下一次成功同步后按策略恢复。 */
+  /** 店里凭应答码解除了：最长 24 小时，总部改动策略（版本变了）后的下一次同步提前恢复。 */
   SUSPENDED,
   /** 桌面页连续崩溃，管家自动解除了；策略版本变了才再试。 */
   SELF_RELEASED,
@@ -55,6 +55,8 @@ data class KioskRuntime(
   val maintenanceUntilMs: Long = 0,
   /** 凭应答码「解除」的时刻，0 表示没有解除。 */
   val suspendedAtMs: Long = 0,
+  /** 解除那一刻本机缓存的策略版本；同步取到的版本与它不同才结束解除。-1 表示不知道（下一次成功同步就结束）。 */
+  val suspendedPolicyVersion: Long = -1,
   /** 桌面页连续崩溃自救时的策略版本；同一版本不再锁，-1 表示没有自救过。 */
   val selfReleasedPolicyVersion: Long = -1,
   /** 管家最近一次清掉锁屏密码的时刻，0 表示没清过；之后 24 小时内随心跳报一条。 */
@@ -64,6 +66,23 @@ data class KioskRuntime(
   val detail: String? = null,
 ) {
   fun maintenanceActive(nowMs: Long): Boolean = maintenanceUntilMs > nowMs
+
+  /**
+   * 解除还在有效期内：从解除起最长 [SUSPEND_MAX_MS]。
+   * 只看本机时钟，不用总部确认；到点之后的下一轮判定恢复锁机。
+   */
+  fun suspensionActive(nowMs: Long): Boolean = suspendedAtMs > 0 && nowMs < suspendedAtMs + SUSPEND_MAX_MS
+
+  /** 把解除的两项一起清掉（到点或总部改了策略）。 */
+  fun endSuspension(): KioskRuntime = copy(suspendedAtMs = 0, suspendedPolicyVersion = -1)
+
+  /**
+   * 一轮同步成功取到策略后调用：总部改动过策略（版本与解除时不同）才结束解除，下面按新策略恢复锁机。
+   * 只认在解除之后才开始的那一轮同步，免得正在进行的一轮把刚解除的又锁回去；
+   * 状态页「立即同步」取到的还是同一版策略，不会结束解除（12-06 联想实测：旧规则下解除 10 秒就被一轮同步锁回）。
+   */
+  fun endSuspensionIfPolicyChanged(policyVersion: Long, syncStartedAtMs: Long): KioskRuntime =
+    if (suspendedAtMs in 1 until syncStartedAtMs && policyVersion != suspendedPolicyVersion) endSuspension() else this
 
   /** 状态变了才更新「最近一次变化」；同一状态反复确认不刷新时间，总部才看得出卡了多久。 */
   fun withState(state: KioskState, reason: String?, detail: String?, nowMs: Long): KioskRuntime =
@@ -82,6 +101,7 @@ data class KioskRuntime(
     .put("browserConfiguredPackage", browserConfiguredPackage ?: JSONObject.NULL)
     .put("maintenanceUntilMs", maintenanceUntilMs)
     .put("suspendedAtMs", suspendedAtMs)
+    .put("suspendedPolicyVersion", suspendedPolicyVersion)
     .put("selfReleasedPolicyVersion", selfReleasedPolicyVersion)
     .put("passwordClearedAtMs", passwordClearedAtMs)
     .put("lastChangeAtMs", lastChangeAtMs)
@@ -90,6 +110,9 @@ data class KioskRuntime(
     .toString()
 
   companion object {
+    /** 应答码「解除锁机」最长多久（用户 12-06 定：最长 24 小时）。 */
+    const val SUSPEND_MAX_MS = 24 * 60 * 60 * 1000L
+
     /**
      * 读不懂时按「什么都没做过」处理。这会让管家在已锁的平板上忘记要撤销什么，
      * 所以写入一律整份同步落盘，正常情况下不会读到半截。
@@ -111,6 +134,8 @@ data class KioskRuntime(
         browserConfiguredPackage = text("browserConfiguredPackage"),
         maintenanceUntilMs = item.optLong("maintenanceUntilMs", 0),
         suspendedAtMs = item.optLong("suspendedAtMs", 0),
+        // 旧版本落的状态没有这一项：按「不知道」处理，下一次成功同步结束解除（与旧行为一致）。
+        suspendedPolicyVersion = item.optLong("suspendedPolicyVersion", -1),
         selfReleasedPolicyVersion = item.optLong("selfReleasedPolicyVersion", -1),
         passwordClearedAtMs = item.optLong("passwordClearedAtMs", 0),
         lastChangeAtMs = item.optLong("lastChangeAtMs", 0),
@@ -159,7 +184,8 @@ object KioskDecider {
       return KioskDecision(KioskAction.RELEASE, KioskState.OFF, KioskChangeReason.UNAUTHORIZED, "总部连续拒绝本机凭据，已自动解除锁机")
     }
     if (!policy.enabled) return KioskDecision(KioskAction.RELEASE, KioskState.OFF, KioskChangeReason.POLICY, null)
-    if (runtime.suspendedAtMs > 0) {
+    // 应答码解除：24 小时内一直解开；到点后往下走，照策略重新锁（已经撤干净了，按「没锁过」过前置检查）。
+    if (runtime.suspensionActive(facts.nowMs)) {
       return KioskDecision(KioskAction.RELEASE, KioskState.SUSPENDED, KioskChangeReason.UNLOCK_CODE, null)
     }
     if (runtime.selfReleasedPolicyVersion >= 0 && runtime.selfReleasedPolicyVersion == facts.policyVersion) {

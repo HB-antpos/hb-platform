@@ -222,6 +222,19 @@ class KioskDeciderTest {
     assertEquals(KioskState.MAINTENANCE, decide(runtime = locked.copy(maintenanceUntilMs = 2_000_000)).state)
     assertEquals(KioskState.LOCKED, decide(runtime = locked.copy(maintenanceUntilMs = 500_000)).state)
   }
+
+  @Test
+  fun `应答码解除最长24小时_到点后照策略重新锁`() {
+    // 解除之后管家已经撤干净（active = false）。
+    val released = KioskRuntime(state = KioskState.SUSPENDED, suspendedPolicyVersion = 5)
+    val later = ready.copy(nowMs = 1_000_000 + KioskRuntime.SUSPEND_MAX_MS)
+    val stillOn = decide(later, released.copy(suspendedAtMs = 1_000_001))
+    assertEquals(KioskAction.RELEASE, stillOn.action)
+    assertEquals(KioskState.SUSPENDED, stillOn.state)
+    // 满 24 小时：不再算解除，按「没锁过」过前置检查后锁上。
+    val expired = decide(later, released.copy(suspendedAtMs = 1_000_000))
+    assertEquals(KioskDecision(KioskAction.LOCK, KioskState.LOCKED, KioskChangeReason.POLICY, null), expired)
+  }
 }
 
 class KioskRuntimeTest {
@@ -235,7 +248,8 @@ class KioskRuntimeTest {
       keyguardDisabledByKiosk = true,
       browserConfiguredPackage = "com.android.chrome",
       maintenanceUntilMs = 9,
-      suspendedAtMs = 0,
+      suspendedAtMs = 3,
+      suspendedPolicyVersion = 6,
       selfReleasedPolicyVersion = 4,
       passwordClearedAtMs = 7,
       lastChangeAtMs = 8,
@@ -245,6 +259,35 @@ class KioskRuntimeTest {
     assertEquals(runtime, KioskRuntime.fromJson(runtime.toJson()))
     assertEquals(KioskRuntime(), KioskRuntime.fromJson("oops"))
     assertEquals(KioskRuntime(), KioskRuntime.fromJson(null))
+    // 旧版本落的状态没有 suspendedPolicyVersion：按「不知道」读成 -1。
+    val legacy = JSONObject(runtime.toJson()).apply { remove("suspendedPolicyVersion") }.toString()
+    assertEquals(runtime.copy(suspendedPolicyVersion = -1), KioskRuntime.fromJson(legacy))
+  }
+
+  @Test
+  fun `总部改动策略才结束解除_同一版策略的同步不结束`() {
+    val suspended = KioskRuntime(state = KioskState.SUSPENDED, suspendedAtMs = 1_000, suspendedPolicyVersion = 11)
+    // 状态页「立即同步」或周期同步取到的还是第 11 版：维持解除。
+    assertEquals(suspended, suspended.endSuspensionIfPolicyChanged(policyVersion = 11, syncStartedAtMs = 2_000))
+    // 总部改动并保存了策略（第 12 版）：解除结束，两项一起清掉。
+    val ended = suspended.endSuspensionIfPolicyChanged(policyVersion = 12, syncStartedAtMs = 2_000)
+    assertEquals(0, ended.suspendedAtMs)
+    assertEquals(-1, ended.suspendedPolicyVersion)
+    // 解除之前就开始的那一轮同步不算，哪怕版本变了。
+    assertEquals(suspended, suspended.endSuspensionIfPolicyChanged(policyVersion = 12, syncStartedAtMs = 900))
+    // 解除时不知道策略版本（-1）：下一次成功同步就结束，与旧行为一致。
+    val unknown = suspended.copy(suspendedPolicyVersion = -1)
+    assertEquals(0, unknown.endSuspensionIfPolicyChanged(policyVersion = 11, syncStartedAtMs = 2_000).suspendedAtMs)
+    // 没解除时什么都不动。
+    assertEquals(KioskRuntime(), KioskRuntime().endSuspensionIfPolicyChanged(policyVersion = 12, syncStartedAtMs = 2_000))
+  }
+
+  @Test
+  fun `解除有效期按解除时刻算满24小时`() {
+    val suspended = KioskRuntime(suspendedAtMs = 1_000)
+    assertTrue(suspended.suspensionActive(1_000 + KioskRuntime.SUSPEND_MAX_MS - 1))
+    assertFalse(suspended.suspensionActive(1_000 + KioskRuntime.SUSPEND_MAX_MS))
+    assertFalse(KioskRuntime().suspensionActive(1_000))
   }
 
   @Test

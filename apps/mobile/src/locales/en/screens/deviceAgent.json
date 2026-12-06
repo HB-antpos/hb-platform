@@ -123,7 +123,7 @@
       "GRACE": "The policy asks for kiosk mode, but the tablet is still in its post-enrolment grace period.",
       "PENDING_HOME": "Ready, and will lock the next time the tablet returns to the home screen or restarts.",
       "MAINTENANCE": "The store entered maintenance mode with a response code. The lock stays on and maintenance ends on its own.",
-      "SUSPENDED": "The store unlocked kiosk mode with a response code. The policy applies again after the next successful sync.",
+      "SUSPENDED": "The store unlocked kiosk mode with a response code. It locks again on its own within 24 hours; to lock it sooner, change and save the policy and the tablet locks at its next sync.",
       "SELF_RELEASED": "The home screen kept crashing, so the agent released the lock. It will not try again until the policy version changes.",
       "BLOCKED": "The policy asks for kiosk mode, but a pre-check failed (for example the cashier app is missing or the agent is not the device owner).",
       "FAILED": "A system call failed, so the tablet is not locked."
@@ -153,7 +153,7 @@
     },
     "actionHints": {
       "maintenance": "The lock stays on, and apps on the maintenance list are allowed for a while. When time is up they are removed again and any of their open screens close.",
-      "suspend": "Leaves kiosk mode completely until the tablet next syncs successfully, then the head-office policy applies again. Use it only when the tablet is offline and something outside the list is needed."
+      "suspend": "Leaves kiosk mode completely for up to 24 hours. If head office changes and saves the policy, the tablet locks again at its next sync. Use it only when the tablet is offline and something outside the list is needed."
     },
     "actionRequired": "Choose what to do",
     "generate": "Create response code",
