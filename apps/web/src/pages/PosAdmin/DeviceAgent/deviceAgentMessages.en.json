@@ -232,7 +232,8 @@
       "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "This tablet has used up its photos for the last 24 hours. Try again later",
       "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "Photo storage is unavailable right now (not configured on the server, or cannot be read). Try again later or contact an administrator",
       "DEVICE_AGENT_PHOTO_NOT_FOUND": "The photo was deleted, has expired or does not exist. Please refresh",
-      "DEVICE_AGENT_PHOTO_HELD": "This photo is on hold. Release the hold before deleting it"
+      "DEVICE_AGENT_PHOTO_HELD": "This photo is on hold. Release the hold before deleting it",
+      "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "Could not save this tablet's kiosk setting. Try again shortly."
     },
     "policy": {
       "neverSavedTitle": "No policy has been saved yet",
@@ -355,7 +356,6 @@
         "windowRequired": "Select a time",
         "windowSame": "Start and end times cannot be the same",
         "upgradeWindowTooShort": "The upgrade window must be at least {{minutes}} minutes",
-        "kioskScopeRequired": "Select the stores to lock, or turn on \"Lock every managed tablet\"",
         "kioskTooManyStores": "Up to {{value}} stores",
         "kioskCashierRequired": "Turn on cashier app management above first (once locked, only the agent can install the cashier app)",
         "kioskSafeBootRequired": "Kiosk mode requires \"Block safe mode\"",
@@ -382,18 +382,21 @@
       "confirmKioskAllStores": "Kiosk mode now applies to every managed tablet.",
       "confirmKioskStores": "Stores newly added to kiosk mode:",
       "confirmKioskEffect": "Tablets in these stores will lock within 15 minutes. To unlock one, the store has to ask head office for a response code.",
+      "confirmKioskOverrideTitle": "Some tablets have their own kiosk setting",
+      "confirmKioskForcedLock": "These tablets are set to \"Always lock\" in tablet details. With the kiosk master switch on, they lock within 15 minutes whether or not their store is in the list:",
+      "confirmKioskForcedUnlock": "In the stores newly added to kiosk mode, these tablets are set to \"Never lock\" and will not lock:",
       "confirmMissingRecommendedTitle": "These restrictions strongly recommended for kiosk mode are not ticked:",
       "confirmMissingRecommendedNote": "With full access to system settings, staff can do these things in Settings. You can still save.",
       "kiosk": {
         "title": "Kiosk mode",
         "agentNote": "Kiosk mode needs a newer device agent. An older agent reports that it does not support kiosk mode yet, and the tablet shows as needing action, which also tells you its agent has not been upgraded.",
         "enabled": "Lock tablets to the cashier",
-        "enabledHint": "Once locked, a tablet can only open the cashier app, the shortcuts on its home screen and what is allowed below. Turn on cashier app management above and tick the required restrictions first. To unlock in store, staff need a response code from head office.",
+        "enabledHint": "Once locked, a tablet can only open the cashier app, the shortcuts on its home screen and what is allowed below. Turn on cashier app management above and tick the required restrictions first. To unlock in store, staff need a response code from head office. This is the kiosk master switch: when it is off, no tablet locks and per-tablet settings in tablet details have no effect.",
         "storeCodes": "Lock these stores",
-        "storeCodesHint": "Only tablets in these stores lock. Leaving it empty does not mean all stores.",
+        "storeCodesHint": "Tablets in these stores lock by store. Leaving it empty does not mean all stores: when empty, only tablets set to \"Always lock\" in tablet details lock. A single tablet can be set to \"Always lock\" or \"Never lock\" in its details.",
         "storeCodesPlaceholder": "Select the stores to lock",
         "allStores": "Lock every managed tablet",
-        "allStoresHint": "When on, the store list above is ignored and every managed tablet locks.",
+        "allStoresHint": "When on, the store list above is ignored and every managed tablet locks, except tablets set to \"Never lock\" in tablet details.",
         "settingsAccess": "System settings",
         "settingsAccessOptions": {
           "full": "Full system settings",
@@ -562,6 +565,72 @@
       "detail": "Reason",
       "packages": "Apps allowed right now",
       "unlockAction": "Create response code"
+    },
+    "kioskOverride": {
+      "effective": "In effect",
+      "effectiveValue": {
+        "locked": "Lock",
+        "unlocked": "Don't lock"
+      },
+      "source": {
+        "policyOff": "kiosk master switch in the policy is off",
+        "store": "follows the policy's store list",
+        "device": "set on this tablet"
+      },
+      "sourceLine": "Source: {{source}}",
+      "effectiveHint": "What head office requires for this tablet, from the current policy and this tablet's setting. See \"State\" above for what the tablet is doing right now.",
+      "inactive": "This tablet is set to \"{{mode}}\", but the kiosk master switch in the policy is off, so the setting has no effect for now.",
+      "setting": "This tablet",
+      "mode": {
+        "follow": "Follow policy",
+        "lock": "Always lock",
+        "unlock": "Never lock"
+      },
+      "modeHint": {
+        "follow": "Decided by the policy's kiosk store list: locks if the store is in it, otherwise not.",
+        "lock": "Locks even if the store is not in the kiosk store list. What is allowed while locked (listed apps, recent apps and so on) comes from the kiosk section of the policy.",
+        "unlock": "Does not lock even if the store is in the kiosk store list."
+      },
+      "draftInactive": "The kiosk master switch in the policy is off, so this setting has no effect until head office turns it on.",
+      "notePlaceholder": "Note for this change (optional), e.g. lock this test tablet on its own",
+      "save": "Save",
+      "discard": "Discard changes",
+      "revokedNote": "This tablet is revoked, so its setting can no longer be changed.",
+      "timingHint": "Changes take effect within about 15 minutes (the tablet's next sync), or right away if staff tap \"Sync now\" on the tablet's home screen. Changing this setting does not bump the policy version.",
+      "suspendHint": "If the tablet was unlocked with a response code (\"Unlock kiosk mode\", up to 24 hours), switching to Always lock does not end that early: it waits until the unlock expires or head office changes the policy. A tablet that released itself after repeated home screen crashes also waits for the policy version to change before it locks again.",
+      "latest": "Setting last changed",
+      "latestLine": "{{by}} set it to \"{{mode}}\" at {{at}}",
+      "noteLine": "Note: {{note}}",
+      "never": "Never changed; it has always followed the policy.",
+      "showHistory": "Show change history",
+      "hideHistory": "Hide change history",
+      "historyEmpty": "No changes yet.",
+      "historyLoadFailed": "Could not load the change history. Try again shortly.",
+      "historyChange": "\"{{from}}\" → \"{{to}}\"",
+      "historyStore": "At store {{store}} then",
+      "confirmTitle": "Change this tablet's kiosk setting?",
+      "confirmDevice": "Tablet",
+      "confirmChange": "Change",
+      "confirmNote": "Note",
+      "confirmEffect": {
+        "follow": "Whether it locks is decided by the policy's kiosk store list again, from the next sync (within about 15 minutes).",
+        "lock": "This tablet will lock within about 15 minutes (right away if staff tap \"Sync now\" on its home screen). To unlock it, the store has to ask head office for a response code.",
+        "unlock": "This tablet no longer locks by store, even if its store is in the kiosk store list. If it is locked now, it unlocks at its next sync (within about 15 minutes)."
+      },
+      "confirmSuspended": "This tablet is currently unlocked with a response code. Always lock does not end that early: it locks only after the unlock expires (up to 24 hours) or head office changes the policy.",
+      "confirmSelfReleased": "This tablet released kiosk mode itself after repeated home screen crashes. It will not lock again until the policy version changes, so this setting does not lock it right away.",
+      "success": "Saved. Takes effect at the tablet's next sync (within about 15 minutes)",
+      "failed": "Could not save this tablet's kiosk setting. Try again shortly.",
+      "invalidRequest": "The setting or note is not valid (the note can be up to 200 characters). Check it and try again.",
+      "tag": {
+        "lock": "Always lock",
+        "unlock": "Never lock"
+      },
+      "tagHint": {
+        "lock": "Set to \"Always lock\" in tablet details: locks even if its store is not in the kiosk store list.",
+        "unlock": "Set to \"Never lock\" in tablet details: does not lock even if its store is in the kiosk store list."
+      },
+      "tagInactiveHint": "The kiosk master switch in the policy is off, so this setting has no effect for now."
     },
     "unlock": {
       "title": "Create a kiosk response code",

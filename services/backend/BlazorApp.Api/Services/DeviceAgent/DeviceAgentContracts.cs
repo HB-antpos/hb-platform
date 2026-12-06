@@ -44,6 +44,9 @@ public static class DeviceAgentErrorCodes
 
     /// <summary>照片在保全中，要先取消保全才能删除。</summary>
     public const string PhotoHeld = "DEVICE_AGENT_PHOTO_HELD";
+
+    /// <summary>单台平板的锁机设置没存进去（数据库出错），可以重试。</summary>
+    public const string KioskOverrideSaveFailed = "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED";
 }
 
 /// <summary>指令类型。字符串与管家 DeviceCommands 里的常量一致，改名等于改接口。</summary>
@@ -600,6 +603,25 @@ public sealed class DeviceAgentDeviceDto
     /// MAINTENANCE_EXPIRED（维护模式到期仍没退出）、RUSTDESK_ACCESSIBILITY_OFF（锁着时远程协助的无障碍被关）。不需处理为 null。
     /// </summary>
     public string? KioskAttentionReason { get; init; }
+
+    /// <summary>这台平板的锁机设置：follow（跟随策略，默认）/ lock（强制锁机）/ unlock（强制不锁）。见 <see cref="DeviceAgentKioskOverrideModes"/>。</summary>
+    public string KioskOverride { get; set; } = DeviceAgentKioskOverrideModes.Follow;
+
+    /// <summary>最近一次设置锁机时写的备注；没写为 null。</summary>
+    public string? KioskOverrideNote { get; set; }
+
+    public DateTime? KioskOverrideChangedAtUtc { get; set; }
+
+    public string? KioskOverrideChangedBy { get; set; }
+
+    /// <summary>按当前策略和本机设置，总部要求这台平板锁机吗（下发给管家的 kiosk.enabled）。平板实际状态看 KioskState。</summary>
+    public bool KioskEffectiveLocked { get; set; }
+
+    /// <summary>
+    /// 上一项是怎么来的：policyOff（策略里锁机总开关关着，本机设置不起作用）、store（跟随策略，按门店范围）、
+    /// device（本机强制锁机 / 强制不锁）。见 <see cref="DeviceAgentKioskEffectiveSources"/>。
+    /// </summary>
+    public string KioskEffectiveSource { get; set; } = DeviceAgentKioskEffectiveSources.PolicyOff;
 
     /// <summary>当前策略的「查找设备」覆盖这台平板。</summary>
     public bool FindDeviceInScope { get; init; }

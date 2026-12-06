@@ -12,6 +12,7 @@ import type {
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatSound,
   DeviceAgentHeartbeatWakeChannel,
+  DeviceAgentKioskOverrideMode,
   DeviceAgentKioskPolicy,
   DeviceAgentLocation,
   DeviceAgentKioskSystemUi,
@@ -603,7 +604,6 @@ export type DeviceAgentPolicyIssueCode =
   | 'windowRequired'
   | 'windowSame'
   | 'upgradeWindowTooShort'
-  | 'kioskScopeRequired'
   | 'kioskTooManyStores'
   | 'kioskCashierRequired'
   | 'kioskSafeBootRequired'
@@ -725,13 +725,14 @@ function pushKioskPackageIssue(
   }
 }
 
-/** 锁机一节的本地校验，规则与主后台 NormalizeKioskAsync 一致（门店是否存在仍由服务端核对）。不启用时字段照样校验。 */
+/**
+ * 锁机一节的本地校验，规则与主后台 NormalizeKioskAsync 一致（门店是否存在仍由服务端核对）。不启用时字段照样校验。
+ * 启用锁机时门店名单可以留空（主后台已放开）：留空仍不代表全部门店，而是只锁在平板详情里设成「强制锁机」的平板。
+ */
 function validateDeviceAgentKioskPolicy(document: DeviceAgentPolicyDocument, issues: DeviceAgentPolicyIssue[]) {
   const { kiosk, cashier, restrictions } = document
   if (kiosk.storeCodes.length > DEVICE_AGENT_KIOSK_MAX_STORES) {
     issues.push({ code: 'kioskTooManyStores', field: ['kiosk', 'storeCodes'], value: DEVICE_AGENT_KIOSK_MAX_STORES })
-  } else if (kiosk.enabled && !kiosk.allStores && kiosk.storeCodes.length === 0) {
-    issues.push({ code: 'kioskScopeRequired', field: ['kiosk', 'storeCodes'] })
   }
   // 锁机之后只有管家能装收银 App。
   if (kiosk.enabled && !cashier.enabled) {
@@ -935,6 +936,40 @@ export function getDeviceAgentKioskScopeExpansion(
   return getDeviceAgentStoreScopeExpansion(saved.kiosk, next.kiosk)
 }
 
+/** 保存策略时受本机锁机设置影响的平板（已吊销的不算）。两项都为空时整体返回 null。 */
+export interface DeviceAgentKioskOverrideImpact {
+  /** 这次把锁机总开关从关打开：设成「强制锁机」的平板也会锁上（不管门店在不在范围里）。 */
+  forcedLock: DeviceAgentDevice[]
+  /** 新加进锁机范围的门店里设成「强制不锁」的平板：它们不会锁。 */
+  forcedUnlock: DeviceAgentDevice[]
+}
+
+/**
+ * 保存确认框用：对比已保存和要保存的策略，找出受本机锁机设置影响的平板。
+ * - 总开关从关打开：列出全部「强制锁机」的平板（总开关关着时本机设置不起作用，打开后才生效）；
+ * - 锁机范围新加了门店（或新打开全部）：列出这些门店里「强制不锁」的平板。门店号不分大小写（与服务端一致）。
+ */
+export function getDeviceAgentKioskOverrideImpact(
+  saved: DeviceAgentPolicyDocument,
+  next: DeviceAgentPolicyDocument,
+  devices: DeviceAgentDevice[],
+): DeviceAgentKioskOverrideImpact | null {
+  if (!next.kiosk.enabled) {
+    return null
+  }
+  const active = devices.filter((device) => !device.revokedAtUtc)
+  const turnedOn = saved.kiosk?.enabled !== true
+  const forcedLock = turnedOn ? active.filter((device) => device.kioskOverride === 'lock') : []
+  const expansion = getDeviceAgentKioskScopeExpansion(saved, next)
+  let forcedUnlock: DeviceAgentDevice[] = []
+  if (expansion) {
+    const added = new Set(expansion.addedStoreCodes.map((code) => code.trim().toUpperCase()))
+    forcedUnlock = active.filter((device) => device.kioskOverride === 'unlock'
+      && (expansion.allStores || added.has(device.storeCode.trim().toUpperCase())))
+  }
+  return forcedLock.length > 0 || forcedUnlock.length > 0 ? { forcedLock, forcedUnlock } : null
+}
+
 /**
  * 查找设备范围新加了哪些门店：保存确认框提醒「这些门店的平板会开始上报位置，先在平板上张贴告示」。
  */
@@ -985,6 +1020,39 @@ export function getDeviceAgentPhotoScopeExpansion(
     return { ...expansion, turnedOn }
   }
   return turnedOn ? { allStores: false, addedStoreCodes: [], turnedOn } : null
+}
+
+// ---------- 本机锁机设置（设备级） ----------
+
+export const DEVICE_AGENT_KIOSK_OVERRIDE_MODES: DeviceAgentKioskOverrideMode[] = ['follow', 'lock', 'unlock']
+/** 备注上限，与主后台一致。 */
+export const DEVICE_AGENT_KIOSK_OVERRIDE_NOTE_MAX_LENGTH = 200
+
+/** 备注去首尾空格，空着为 null（与提交给服务端的口径一致）。 */
+export function normalizeDeviceAgentKioskOverrideNote(note: string | null | undefined) {
+  const trimmed = note?.trim() ?? ''
+  return trimmed ? trimmed : null
+}
+
+/**
+ * 详情里的「保存」能不能点：备注框每次从空开始，填的是「这次修改」的备注。
+ * 换了模式就算改动；模式没换时，只有填了和现有备注不同的内容才算（空着不算，免得误把现有备注清掉）。
+ */
+export function isDeviceAgentKioskOverrideDirty(
+  device: Pick<DeviceAgentDevice, 'kioskOverride' | 'kioskOverrideNote'>,
+  mode: DeviceAgentKioskOverrideMode,
+  note: string | null | undefined,
+) {
+  if (mode !== device.kioskOverride) {
+    return true
+  }
+  const normalized = normalizeDeviceAgentKioskOverrideNote(note)
+  return normalized !== null && normalized !== normalizeDeviceAgentKioskOverrideNote(device.kioskOverrideNote)
+}
+
+/** 本机设了强制锁机 / 强制不锁，但策略里锁机总开关关着：本机设置暂不起作用。 */
+export function isDeviceAgentKioskOverrideInactive(device: Pick<DeviceAgentDevice, 'kioskOverride' | 'kioskEffectiveSource'>) {
+  return device.kioskOverride !== 'follow' && device.kioskEffectiveSource === 'policyOff'
 }
 
 /**

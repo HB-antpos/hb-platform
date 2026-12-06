@@ -27,6 +27,9 @@ import type {
   DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentHeartbeatWakeChannel,
   DeviceAgentKioskAttentionReason,
+  DeviceAgentKioskEffectiveSource,
+  DeviceAgentKioskOverrideHistoryItem,
+  DeviceAgentKioskOverrideMode,
   DeviceAgentKioskPolicy,
   DeviceAgentKioskState,
   DeviceAgentKioskSystemUi,
@@ -47,6 +50,7 @@ import type {
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
+  DeviceAgentSetKioskOverridePayload,
   DeviceAgentSystemUpdateType,
   DeviceAgentTakePhotoPayload,
 } from '../types/deviceAgent'
@@ -84,6 +88,10 @@ const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
   'STATE', 'PENDING_TOO_LONG', 'MAINTENANCE_EXPIRED', 'RUSTDESK_ACCESSIBILITY_OFF',
 ]
 const MAX_HEARTBEAT_KIOSK_PACKAGES = 40
+// 本机锁机设置：模式、来源只认约定里的几种；修改记录服务端最多回 50 条。
+const KIOSK_OVERRIDE_MODES: DeviceAgentKioskOverrideMode[] = ['follow', 'lock', 'unlock']
+const KIOSK_EFFECTIVE_SOURCES: DeviceAgentKioskEffectiveSource[] = ['policyOff', 'store', 'device']
+const MAX_KIOSK_OVERRIDE_HISTORY = 50
 // 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
 const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/
 
@@ -433,6 +441,11 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
   }
 }
 
+// 认不出（或旧版主后台没返回）的模式按跟随策略：不能凭空当成强制锁机 / 强制不锁。
+function normalizeKioskOverrideMode(value: unknown): DeviceAgentKioskOverrideMode {
+  return KIOSK_OVERRIDE_MODES.includes(value as DeviceAgentKioskOverrideMode) ? value as DeviceAgentKioskOverrideMode : 'follow'
+}
+
 function normalizeDevice(value: unknown): DeviceAgentDevice {
   const raw = asRecord(value)
   return {
@@ -461,6 +474,15 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     kioskAttentionReason: KIOSK_ATTENTION_REASONS.includes(raw.kioskAttentionReason as DeviceAgentKioskAttentionReason)
       ? raw.kioskAttentionReason as DeviceAgentKioskAttentionReason
       : null,
+    // 本机锁机设置（设备级）：旧版主后台不返回时按跟随策略、总部要求不锁、来源 policyOff（与「不锁」一致）。
+    kioskOverride: normalizeKioskOverrideMode(raw.kioskOverride),
+    kioskOverrideNote: clip(asNullableString(raw.kioskOverrideNote)),
+    kioskOverrideChangedAtUtc: asNullableString(raw.kioskOverrideChangedAtUtc),
+    kioskOverrideChangedBy: clipShort(asNullableString(raw.kioskOverrideChangedBy)),
+    kioskEffectiveLocked: raw.kioskEffectiveLocked === true,
+    kioskEffectiveSource: KIOSK_EFFECTIVE_SOURCES.includes(raw.kioskEffectiveSource as DeviceAgentKioskEffectiveSource)
+      ? raw.kioskEffectiveSource as DeviceAgentKioskEffectiveSource
+      : 'policyOff',
     // 旧版主后台不返回这几项：按不在范围、没上报、不能下指令处理。
     findDeviceInScope: raw.findDeviceInScope === true,
     findDeviceReporting: raw.findDeviceReporting === true,
@@ -933,6 +955,54 @@ export async function createDeviceAgentKioskUnlockCode(
     throw new Error('Unexpected kiosk unlock code response')
   }
   return code
+}
+
+/**
+ * 改一台平板的本机锁机设置（跟随策略 / 强制锁机 / 强制不锁）。备注去首尾空格，空着提交 null。
+ * 不升策略版本；平板下一次同步（最长约 15 分钟）生效。模式和备注都没变时服务端不写记录，直接回当前这一行。
+ */
+export async function setDeviceAgentKioskOverride(
+  deviceId: string,
+  payload: DeviceAgentSetKioskOverridePayload,
+): Promise<DeviceAgentDevice> {
+  const note = payload.note?.trim()
+  const response = await request.put<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/kiosk-override`,
+    { mode: payload.mode, note: note || null },
+  )
+  return normalizeDevice(unwrapApiData(response))
+}
+
+function normalizeKioskOverrideHistoryItem(value: unknown): DeviceAgentKioskOverrideHistoryItem | null {
+  const raw = asRecord(value)
+  const id = asNullableNumber(raw.id)
+  if (id === null) {
+    return null
+  }
+  return {
+    id,
+    storeCode: clipShort(asNullableString(raw.storeCode)),
+    fromMode: normalizeKioskOverrideMode(raw.fromMode),
+    toMode: normalizeKioskOverrideMode(raw.toMode),
+    note: clip(asNullableString(raw.note)),
+    changedBy: clipShort(asNullableString(raw.changedBy)),
+    changedAtUtc: asNullableString(raw.changedAtUtc),
+  }
+}
+
+/** 本机锁机设置的修改记录：最多 50 条，新的在前（保持服务端顺序）。吊销的平板也能看。 */
+export async function getDeviceAgentKioskOverrideHistory(deviceId: string): Promise<DeviceAgentKioskOverrideHistoryItem[]> {
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/kiosk-override/history`,
+    { cache: 'no-store' },
+  )
+  const data = unwrapApiData(response)
+  return (Array.isArray(data) ? data : [])
+    .slice(0, MAX_KIOSK_OVERRIDE_HISTORY)
+    .flatMap((item) => {
+      const entry = normalizeKioskOverrideHistoryItem(item)
+      return entry ? [entry] : []
+    })
 }
 
 // ---------- 远程拍照 ----------

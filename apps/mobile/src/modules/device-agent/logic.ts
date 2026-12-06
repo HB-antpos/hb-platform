@@ -7,6 +7,8 @@ import type {
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatSound,
   DeviceAgentHeartbeatWakeChannel,
+  DeviceAgentKioskOverrideMode,
+  DeviceAgentKioskOverrideRequest,
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
   DeviceAgentPhoto,
@@ -114,6 +116,48 @@ export function getDeviceAgentCommandStage(command: DeviceAgentCommand): DeviceA
     default:
       return "unknown";
   }
+}
+
+// ---------- 单台平板锁机设置（设备级锁机）：与网页端 logic.ts 同一口径 ----------
+
+export const DEVICE_AGENT_KIOSK_OVERRIDE_MODES: DeviceAgentKioskOverrideMode[] = ["follow", "lock", "unlock"];
+/** 备注上限（与主后台 MaxKioskOverrideNoteLength 一致）。 */
+export const DEVICE_AGENT_KIOSK_OVERRIDE_NOTE_MAX_LENGTH = 200;
+
+/** 本机设了强制锁机 / 强制不锁，但策略里锁机总开关关着：本机设置暂不起作用（总开关是全局「一键全解」，本机设置越不过它）。 */
+export function isDeviceAgentKioskOverrideInactive(
+  device: Pick<DeviceAgentDevice, "kioskOverride" | "kioskEffectiveSource">,
+): boolean {
+  return device.kioskOverride !== "follow" && device.kioskEffectiveSource === "policyOff";
+}
+
+export type DeviceAgentKioskOverrideFormResult =
+  | {
+    ok: true;
+    request: DeviceAgentKioskOverrideRequest;
+    /** 算不算改动；没改动不让保存。 */
+    changed: boolean;
+    /** 换了模式。只改备注时确认框不讲「多久生效」，保存后提示「备注已保存」。 */
+    modeChanged: boolean;
+  }
+  | { ok: false; error: "noteTooLong" };
+
+/**
+ * 选择面板的输入 → 请求体：备注去首尾空格，空的当 null；最多 200 字，按 string.length 算，与 C# 的 Length 一致。
+ * 备注框每次从空开始，填的是「这次修改」的备注（与网页端一致；主后台每次保存整体替换备注）：
+ * 换了模式就算改动（备注空着提交 null，旧备注随之清掉，免得跟着新设置留下过时的说明）；
+ * 模式没换时，只有填了和现有备注不同的内容才算改动——空着不算，免得误把现有备注清掉。
+ */
+export function buildDeviceAgentKioskOverrideRequest(
+  current: Pick<DeviceAgentDevice, "kioskOverride" | "kioskOverrideNote">,
+  input: { mode: DeviceAgentKioskOverrideMode; note: string },
+): DeviceAgentKioskOverrideFormResult {
+  const note = input.note.trim();
+  if (note.length > DEVICE_AGENT_KIOSK_OVERRIDE_NOTE_MAX_LENGTH) return { ok: false, error: "noteTooLong" };
+  const request: DeviceAgentKioskOverrideRequest = { mode: input.mode, note: note || null };
+  const modeChanged = request.mode !== current.kioskOverride;
+  const changed = modeChanged || (request.note !== null && request.note !== (current.kioskOverrideNote?.trim() || null));
+  return { ok: true, request, changed, modeChanged };
 }
 
 // ---------- 查找设备（立即定位 / 响铃 / 位置历史） ----------

@@ -28,6 +28,7 @@ import {
   saveDeviceAgentPolicy,
 } from '../../../services/deviceAgentService'
 import type {
+  DeviceAgentDevice,
   DeviceAgentKioskSettingsAccess,
   DeviceAgentKioskSystemUi,
   DeviceAgentPolicy,
@@ -35,7 +36,7 @@ import type {
   DeviceAgentRestriction,
 } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
-import { formatDeviceAgentDateTime } from './cells'
+import { formatDeviceAgentDateTime, formatDeviceAgentModel } from './cells'
 import {
   DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES,
   DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS,
@@ -48,6 +49,7 @@ import {
   buildDeviceAgentPolicyDocument,
   getDeviceAgentConflictFeedback,
   getDeviceAgentFindDeviceScopeExpansion,
+  getDeviceAgentKioskOverrideImpact,
   getDeviceAgentKioskScopeExpansion,
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPhotoScopeExpansion,
@@ -65,6 +67,8 @@ interface PolicyPanelProps {
   loading: boolean
   loadError: string | null
   stores: StoreOption[]
+  /** 受管平板列表：保存确认框里要列出单独设成「强制锁机 / 强制不锁」、这次会受影响的平板。 */
+  devices: DeviceAgentDevice[]
   canManage: boolean
   /** 重新读取策略；返回是否读到了。 */
   onReload: () => Promise<boolean>
@@ -114,6 +118,7 @@ export default function PolicyPanel({
   loading,
   loadError,
   stores,
+  devices,
   canManage,
   onReload,
   onSaved,
@@ -193,6 +198,10 @@ export default function PolicyPanel({
   const kioskSettingsAccess: DeviceAgentKioskSettingsAccess = watched?.kiosk?.settingsAccess === 'none' ? 'none' : 'full'
   // 保存确认框里的两类提醒：锁机范围变大了（列出新加的门店）、整包放行设置却没勾全「强烈建议」的限制项。
   const kioskScopeExpansion = pendingDocument ? getDeviceAgentKioskScopeExpansion(policy.document, pendingDocument) : null
+  // 单独设置过的平板：总开关从关打开时「强制锁机」的也会锁上；新加进范围的门店里「强制不锁」的不会锁。
+  const kioskOverrideImpact = pendingDocument
+    ? getDeviceAgentKioskOverrideImpact(policy.document, pendingDocument, devices)
+    : null
   // 查找设备范围变大了：这些门店的平板会开始上报位置，保存前再提醒一次张贴告示。
   const findDeviceScopeExpansion = pendingDocument
     ? getDeviceAgentFindDeviceScopeExpansion(policy.document, pendingDocument)
@@ -206,6 +215,18 @@ export default function PolicyPanel({
     const name = storeNameMap.get(storeCode)
     return name ? `${storeCode} / ${name}` : storeCode
   }
+  // 确认框里的一台平板：序列号（没有就型号）+ 门店；门店可能有 200 家、平板更多，列表限高滚动。
+  const deviceTags = (items: DeviceAgentDevice[]) => (
+    <div style={{ maxHeight: 160, overflowY: 'auto' }}>
+      <Space size={[4, 4]} wrap>
+        {items.map((device) => (
+          <Tag key={device.deviceId} style={{ marginInlineEnd: 0 }}>
+            {`${device.serialNumber || formatDeviceAgentModel(device)} · ${formatStore(device.storeCode)}`}
+          </Tag>
+        ))}
+      </Space>
+    </div>
+  )
 
   const restrictionTag = (item: DeviceAgentRestriction) => {
     if (item === 'no_safe_boot') {
@@ -1028,6 +1049,29 @@ export default function PolicyPanel({
                     </>
                   )}
                   <Typography.Text strong>{t('deviceAgent.policy.confirmKioskEffect')}</Typography.Text>
+                </Space>
+              )}
+            />
+          ) : null}
+          {kioskOverrideImpact ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={t('deviceAgent.policy.confirmKioskOverrideTitle')}
+              description={(
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  {kioskOverrideImpact.forcedLock.length > 0 ? (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmKioskForcedLock')}</span>
+                      {deviceTags(kioskOverrideImpact.forcedLock)}
+                    </>
+                  ) : null}
+                  {kioskOverrideImpact.forcedUnlock.length > 0 ? (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmKioskForcedUnlock')}</span>
+                      {deviceTags(kioskOverrideImpact.forcedUnlock)}
+                    </>
+                  ) : null}
                 </Space>
               )}
             />

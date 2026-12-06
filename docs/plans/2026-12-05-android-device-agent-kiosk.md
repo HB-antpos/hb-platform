@@ -453,7 +453,7 @@
 
 保存时的校验（`DeviceAgentService.NormalizeDocumentAsync`，失败回 `DEVICE_AGENT_POLICY_INVALID` 并带中文原因）：
 
-1. `enabled` 且 `allStores` 为假且 `storeCodes` 为空 → 拒绝：「启用锁机时要选门店，或明确选择全部门店」。
+1. ~~`enabled` 且 `allStores` 为假且 `storeCodes` 为空 → 拒绝：「启用锁机时要选门店，或明确选择全部门店」。~~ 12-06 起放宽为允许：名单留空 = 只锁设了「强制锁机」的平板，见文末「设备级锁机」。
 2. `storeCodes` 最多 200 家（`MaxPilotStores`），逐个核对门店存在并规范成库里的写法（`CanonicalizeStoreCodesAsync`）。
 3. `enabled` 时收银 App 管理必须已启用（`cashier.enabled`）：锁机后只有管家能装收银 App。
 4. `enabled` 时 `restrictions` 必须含 `no_safe_boot`；`settingsAccess` 为 `full` 时还必须含 `no_factory_reset`。
@@ -820,3 +820,68 @@ AOSP 与 Chromium 源码（12-05 晚补，「锁机下系统弹框弹不弹」�
 - 主后台：`services/backend/BlazorApp.Api/Services/DeviceAgent/`（`DeviceAgentContracts.cs`、`DeviceAgentService.cs`）、`Controllers/DeviceAgentAdminController.cs`、`Models/DeviceAgentEntities.cs`
 - Web：`apps/web/src/pages/PosAdmin/DeviceAgent/`（`PolicyPanel.tsx`、`logic.ts`、`deviceAgentMessages.*.json`）
 - 收银 App：`apps/pos-ipad/modules/`（`hb-remote-assist`、`hb-app-installer`、`hb-printer`、`hb-external-display`、`hb-spp-scanner`）、`src/features/settings/`、`src/features/operation-authorization/`
+
+## 设备级锁机
+
+12-06 加。用户原话「新会话 实现 设备级别的锁机」：在「按门店范围锁」之外，每台受管平板可以单独设一个锁机设置。**管家不用改，不需要出新版设备管家安装包**；主后台含数据库迁移，员工 App 是纯 JS（可走 OTA）。
+
+### 三种取值
+
+| 取值 | 库里存的 | 含义 |
+| --- | --- | --- |
+| 跟随策略（默认） | `null`（接口里写 `follow`） | 照旧按策略里的门店范围算，和加这个功能之前完全一样 |
+| 强制锁机 | `lock` | 门店不在范围内也锁。锁机内容（名单、浏览器、设置放行、限制项、宽限期）就是策略里 `kiosk` 那一节，和范围内的平板收到的一模一样 |
+| 强制不锁 | `unlock` | 门店在范围内也不锁 |
+
+库里为空、空白或认不出的值（手改过库）一律按「跟随策略」算。
+
+### 怎么算
+
+服务端 `DeviceAgentService.ResolveKiosk` 在原来的 `IsKioskInScope` 之前先看本机设置，按顺序：
+
+1. 策略里的锁机总开关 `kiosk.enabled` 关着（或还没存过策略）→ 一律不锁，来源「总开关关着」（`policyOff`）。**本机设置越不过总开关**：总开关仍是「一处关掉、全部解开」的远程开关（「风险」第 3 条：远程总开关必须先于一切）。所以要单独锁一台，总开关得先打开。
+2. 本机「强制锁机」→ 锁，来源「本机强制」（`device`）。
+3. 本机「强制不锁」→ 不锁，来源「本机强制」。
+4. 否则按门店范围，来源「策略按门店」（`store`）。
+
+下发给管家的 `kiosk.enabled` 就是这个结果，其余字段照抄策略。管家每轮同步本来就按下发的 `kiosk.enabled` 重新对账（门店被移出范围时也是这条路），所以管家一行不用改。
+
+**保存校验第 1 条放宽**：总开关打开、没选「全部门店」、门店名单留空，现在允许保存，意思是「只锁设了强制锁机的那几台」。这样可以只拿一台测试平板试锁机，不牵动任何门店。
+
+### 什么时候生效、几个边界
+
+- 改完后平板在下一轮同步时生效（最长约 15 分钟）；店员在平板上点「设备状态 / 立即同步」可以马上生效。
+- 改本机设置**不升策略版本**（策略正文没变）。这带来两条边界，都是有意的：
+  - 店里用应答码「解除」后处于 `SUSPENDED` 的平板，改成「强制锁机」不会马上重新锁上：它照旧等到解除满 24 小时或策略版本变化。应答码解除是店里经总部同意的人工决定，不应被一次本机设置悄悄推翻。
+  - 桌面页连续崩溃自救（`SELF_RELEASED`）的平板，同一策略版本下不再试锁，改成「强制锁机」也一样；要它再试就得改一次策略。
+- 改成「强制不锁」能把锁着的平板解开（下一轮同步），这条和「把门店移出范围」走的是同一条路。
+- 新登记的平板仍有宽限期（`notBefore`），「强制锁机」也要等宽限期过了才锁。
+- 被吊销的平板不能再改（改了也没意义），修改记录仍能看。
+- 「当前实际」显示的是**总部要求这台锁不锁**；平板此刻锁没锁看心跳里上报的锁机状态，两者可能差一轮同步。
+
+### 存储、迁移与接口
+
+- `DeviceAgentDevice` 加四个可空列：`KioskOverride`、`KioskOverrideNote`（备注，最多 200 字）、`KioskOverrideChangedAtUtc`、`KioskOverrideChangedBy`。存量平板四列为空 = 跟随策略，下发结果与加列前一样。
+- 新表 `DeviceAgentKioskOverrideChange`：每改一次写一行（谁、什么时候、当时的门店、从什么改成什么、备注），与改列在同一个事务里。只改备注也记一行；什么都没变不记。
+- 迁移 `20261206.006-device-agent-kiosk-override`（`DeviceAgentKioskOverrideSchema`，错误号 54970–54973），只加列、建表、建索引，不改任何存量数据，不加权限码。`.005` 留给并行中的 #1642。
+- 接口（都在 `/api/device-agent/admin` 下）：
+  - `PUT devices/{deviceId}/kiosk-override`，请求体 `{ "mode": "follow|lock|unlock", "note": "可空" }`，权限 `DeviceRegistration.Manage`，返回更新后的设备。
+  - `GET devices/{deviceId}/kiosk-override/history`，权限 `DeviceRegistration.View`，最近 50 次，新的在前。
+  - 不新增权限码：能改策略、能吊销平板的人本来就能左右一台平板锁不锁。
+- 设备列表与详情多出：`kioskOverride`、`kioskOverrideNote`、`kioskOverrideChangedAtUtc`、`kioskOverrideChangedBy`、`kioskEffectiveLocked`、`kioskEffectiveSource`（`policyOff` / `store` / `device`）。
+
+### 上线顺序与回退
+
+1. 先对生产显式执行 `--schema=migrate`（只加可空列和一张新表）。
+2. 再发主后台（启动门禁查迁移账本，没跑迁移新版起不来）和 Web。
+3. 员工 App 走 OTA。
+4. 管家不用发包。
+
+### Web 与员工 App
+
+- Web 平板详情抽屉的「锁机」一节：「实际生效」（锁 / 不锁 + 来源：总开关关着 / 跟随策略按门店 / 本机强制）、三选一的「本机设置」加选填备注、「最近一次修改」与按需展开的修改记录。有 `DeviceRegistration.Manage` 才能改，已吊销的平板只能看。保存前的确认框写明从什么改成什么、多久生效；选「强制锁机」时写明店里解开要向总部要应答码。
+- Web 设备列表的「锁机」列下面，设了强制的平板多一个「本机强制锁机 / 本机强制不锁」标签（总开关关着时变灰）。
+- Web 策略页布局不动，只在保存确认框里加一条提醒：总开关从关打开时列出会被锁上的「强制锁机」平板；新加进范围的门店里列出不会锁的「强制不锁」平板。
+- 员工 App（`apps/mobile` 设备管家模块）锁机页签显示同样的「本机设置 / 实际生效 / 最近一次修改」，**能改**：判定与「生成应答码」完全相同（View + Manage），两者都能决定一台平板锁不锁，没理由一个能做一个不能。修改记录 App 里不接。列表卡片同样标出「本机强制」。
+
+回退：回滚主后台与 Web 即可；新列和新表留着无害（旧版不读）。要彻底撤，再 DROP 新表、删四列、移除账本行。回退前设过「强制锁机」的平板会回到按门店范围算，下一轮同步按范围解开或保持。

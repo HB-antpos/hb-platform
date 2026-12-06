@@ -16,6 +16,7 @@ import {
   DEVICE_AGENT_DND_VALUES,
   DEVICE_AGENT_FIND_COMMAND_TYPES,
   DEVICE_AGENT_FIND_RESULT_DETAILS,
+  DEVICE_AGENT_KIOSK_OVERRIDE_MODES,
   DEVICE_AGENT_LOCATION_ERRORS,
   DEVICE_AGENT_LOCATION_REASONS,
   DEVICE_AGENT_RING_END_REASONS,
@@ -48,6 +49,7 @@ import {
   getDeviceAgentConflictFeedback,
   getDeviceAgentDeviceStatus,
   getDeviceAgentErrorCode,
+  getDeviceAgentKioskOverrideImpact,
   getDeviceAgentKioskPackageProblem,
   getDeviceAgentKioskScopeExpansion,
   getDeviceAgentLockResetBlocker,
@@ -55,10 +57,13 @@ import {
   getDeviceAgentPolicyInvalidReason,
   getDeviceAgentWindowLength,
   isDeviceAgentKioskAdvancedField,
+  isDeviceAgentKioskOverrideDirty,
+  isDeviceAgentKioskOverrideInactive,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
   isValidDeviceAgentKioskStartUrl,
   normalizeDeviceAgentKioskChallenge,
+  normalizeDeviceAgentKioskOverrideNote,
   resolveDeviceAgentErrorMessage,
   validateDeviceAgentPolicyDocument,
 } from './logic'
@@ -117,6 +122,12 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     kioskState: null,
     kioskNeedsAttention: false,
     kioskAttentionReason: null,
+    kioskOverride: 'follow',
+    kioskOverrideNote: null,
+    kioskOverrideChangedAtUtc: null,
+    kioskOverrideChangedBy: null,
+    kioskEffectiveLocked: false,
+    kioskEffectiveSource: 'store',
     findDeviceInScope: false,
     findDeviceReporting: false,
     canFindDevice: false,
@@ -656,11 +667,8 @@ function kioskBrowser(change: Partial<DeviceAgentKioskPolicy['browser']>) {
 assertEqual(DEVICE_AGENT_RESTRICTIONS.length, 14, '限制项白名单 14 条（与主后台一致）')
 assert(!DEVICE_AGENT_RESTRICTIONS.includes('no_debugging_features' as never), '通用限制项里没有禁调试')
 assertEqual(issueCodes(kioskDocument()), '', '启用锁机：收银已启用、两条必选限制已勾、选了门店，合法')
-assertEqual(
-  issueCodes(kioskDocument({ storeCodes: [] })),
-  'kioskScopeRequired@kiosk.storeCodes',
-  '启用锁机却没选范围：门店留空不代表全部',
-)
+// 主后台已放开：启用锁机时门店名单可以留空（只锁设成「强制锁机」的平板），留空仍不代表全部门店。
+assertEqual(issueCodes(kioskDocument({ storeCodes: [] })), '', '启用锁机、门店留空是允许的（只锁强制锁机的平板）')
 assertEqual(issueCodes(kioskDocument({ storeCodes: [], allStores: true })), '', '明确打开全部门店是允许的')
 assertEqual(
   issueCodes(kioskDocument({ storeCodes: Array.from({ length: 201 }, (_, index) => `S${index}`) })),
@@ -881,6 +889,83 @@ assertEqual(
     ?.addedStoreCodes.join(','),
   '1042',
   '原来配好名单但没启用，现在打开：名单里的门店全算新加的',
+)
+
+// 单独设置过锁机的平板：总开关从关打开时强制锁机的会锁上；新加进范围的门店里强制不锁的不会锁。
+const forcedLockA = device({ deviceId: 'lock-a', storeCode: '1017', kioskOverride: 'lock' })
+const forcedLockRevoked = device({ deviceId: 'lock-r', storeCode: '1017', kioskOverride: 'lock', revokedAtUtc: '2026-12-04T00:00:00Z' })
+const forcedUnlock1042 = device({ deviceId: 'unlock-1042', storeCode: 'hb1042', kioskOverride: 'unlock' })
+const forcedUnlock1012 = device({ deviceId: 'unlock-1012', storeCode: '1012', kioskOverride: 'unlock' })
+const followDevice = device({ deviceId: 'follow', storeCode: '1042' })
+const overrideDevices = [forcedLockA, forcedLockRevoked, forcedUnlock1042, forcedUnlock1012, followDevice]
+const impactIds = (impact: ReturnType<typeof getDeviceAgentKioskOverrideImpact>) => (impact
+  ? `${impact.forcedLock.map((item) => item.deviceId).join(',')}|${impact.forcedUnlock.map((item) => item.deviceId).join(',')}`
+  : 'null')
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedNone, kioskDocument({ storeCodes: [] }), overrideDevices)),
+  'lock-a|',
+  '总开关从关打开、门店留空：只列出未吊销的强制锁机平板',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedNone, kioskDocument({ storeCodes: ['HB1042'] }), overrideDevices)),
+  'lock-a|unlock-1042',
+  '总开关从关打开并选了门店：门店里强制不锁的也列出（门店号不分大小写）',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedTwo, kioskDocument({ storeCodes: ['1042', '1012', '1017'] }), overrideDevices)),
+  'null',
+  '总开关原来就开着、新加的门店里没有强制不锁的：不提醒',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(kioskDocument({ storeCodes: ['1042'] }), kioskDocument({ storeCodes: ['1042', '1012'] }), overrideDevices)),
+  '|unlock-1012',
+  '总开关原来就开着：只列新加门店里强制不锁的，强制锁机的早就锁着不再列',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedTwo, kioskDocument({ allStores: true }), overrideDevices)),
+  '|unlock-1042,unlock-1012',
+  '新打开全部门店：所有强制不锁的都列出',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedTwo, kioskDocument({ storeCodes: ['1042'] }), overrideDevices)),
+  'null',
+  '范围变小不提醒',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedNone, kioskDocument({ enabled: false, storeCodes: ['1042'] }), overrideDevices)),
+  'null',
+  '总开关关着保存不提醒（本机设置都不起作用）',
+)
+assertEqual(
+  impactIds(getDeviceAgentKioskOverrideImpact(savedNone, kioskDocument({ storeCodes: [] }), [followDevice])),
+  'null',
+  '没有单独设置过的平板不提醒',
+)
+
+// 本机锁机设置
+assertEqual(DEVICE_AGENT_KIOSK_OVERRIDE_MODES.join(','), 'follow,lock,unlock', '三种本机设置')
+assertEqual(normalizeDeviceAgentKioskOverrideNote('  测试机  '), '测试机', '备注去首尾空格')
+assertEqual(normalizeDeviceAgentKioskOverrideNote('   '), null, '只有空白的备注当没有')
+assertEqual(normalizeDeviceAgentKioskOverrideNote(undefined), null, '没填备注')
+const lockedWithNote = { kioskOverride: 'lock' as const, kioskOverrideNote: '测试机' }
+assertEqual(isDeviceAgentKioskOverrideDirty(lockedWithNote, 'lock', ''), false, '模式没换、备注空着：没改动')
+assertEqual(isDeviceAgentKioskOverrideDirty(lockedWithNote, 'lock', ' 测试机 '), false, '模式没换、备注和现有的一样：没改动')
+assertEqual(isDeviceAgentKioskOverrideDirty(lockedWithNote, 'lock', '换成收银台 2 号'), true, '模式没换、备注不同：算改动')
+assertEqual(isDeviceAgentKioskOverrideDirty(lockedWithNote, 'follow', ''), true, '换了模式就算改动（备注可以空着）')
+assertEqual(
+  isDeviceAgentKioskOverrideInactive({ kioskOverride: 'lock', kioskEffectiveSource: 'policyOff' }),
+  true,
+  '强制锁机但总开关关着：暂不起作用',
+)
+assertEqual(
+  isDeviceAgentKioskOverrideInactive({ kioskOverride: 'unlock', kioskEffectiveSource: 'device' }),
+  false,
+  '强制不锁且总开关开着：起作用',
+)
+assertEqual(
+  isDeviceAgentKioskOverrideInactive({ kioskOverride: 'follow', kioskEffectiveSource: 'policyOff' }),
+  false,
+  '跟随策略时不提示本机设置不起作用',
 )
 
 // 口令
@@ -1403,6 +1488,15 @@ const dynamicKeys = [
   ...['findDevicePhotoNeedsFindDevice', 'findDevicePhotoScopeRequired', 'findDevicePhotoTooManyStores']
     .map((code) => `deviceAgent.policy.issues.${code}`),
   ...['legal', 'notice', 'sign', 'privacy'].map((item) => `deviceAgent.policy.confirmPhoto.${item}`),
+  // 本机锁机设置：按模式、来源拼出来的键。
+  ...DEVICE_AGENT_KIOSK_OVERRIDE_MODES.flatMap((mode) => [
+    `deviceAgent.kioskOverride.mode.${mode}`,
+    `deviceAgent.kioskOverride.modeHint.${mode}`,
+    `deviceAgent.kioskOverride.confirmEffect.${mode}`,
+  ]),
+  ...['lock', 'unlock'].flatMap((mode) => [`deviceAgent.kioskOverride.tag.${mode}`, `deviceAgent.kioskOverride.tagHint.${mode}`]),
+  ...['policyOff', 'store', 'device'].map((source) => `deviceAgent.kioskOverride.source.${source}`),
+  ...['locked', 'unlocked'].map((value) => `deviceAgent.kioskOverride.effectiveValue.${value}`),
 ]
 for (const key of dynamicKeys) {
   assert(hasMessage(deviceAgentMessagesZh as Messages, key), `中文缺少文案键 ${key}`)
