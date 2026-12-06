@@ -8,10 +8,12 @@ import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.BuildConfig
 import com.hbweb.deviceagent.R
+import com.hbweb.deviceagent.battery.BatterySampler
 import com.hbweb.deviceagent.core.AgentMessages
 import com.hbweb.deviceagent.core.AppPolicy
 import com.hbweb.deviceagent.core.AppStatus
 import com.hbweb.deviceagent.core.ArtifactVerifier
+import com.hbweb.deviceagent.core.BatteryReport
 import com.hbweb.deviceagent.core.CommandOutcome
 import com.hbweb.deviceagent.core.CommandResult
 import com.hbweb.deviceagent.core.DeviceCommand
@@ -52,7 +54,8 @@ internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILE
 internal data class SyncReport(val status: SyncStatus, val detail: String?)
 
 /**
- * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）→ 发心跳。
+ * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）
+ * → 采一条电池样本 → 发心跳（带电池当前读数与一批本机样本，成功后删掉已上报的样本）。
  * 除了定时任务、开通页、状态页，查找设备的唤醒通道收到「有新指令」时也直接调这里。
  *
  * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 发心跳」：
@@ -78,6 +81,8 @@ internal class PolicySync(anyContext: Context) {
     try {
       val report = sync(onStep, cancelled)
       store.recordSync(System.currentTimeMillis(), summarize(report))
+      // 电池采样闹钟在重启、升级、被系统清掉后都可能不在了：每轮结束确认一次（还排着就不动它）。
+      BatterySampler.ensureScheduled(context)
       return report
     } finally {
       lock.unlock()
@@ -140,14 +145,16 @@ internal class PolicySync(anyContext: Context) {
         null
       }
     } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError)
+    // 电池采样间隔跟着策略走（新取到的或缓存的都一样），变了就重排闹钟。未解锁时也做。
+    BatterySampler.applyPolicy(context, policy.battery)
 
     // 指令只认这一轮刚取到的响应，不认缓存；排在装应用之前，免得被一次大的下载拖住。
     // 这一轮执行过 locate 的话，它取到的位置就是这一轮心跳要报的（reason = locate）。
     val locateReport = freshBody?.let { runCommands(DeviceCommands.parse(it), policy, unlocked, cancelled) }
 
     if (!unlocked) {
-      // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节。
-      sendHeartbeat(api, policy, emptyList(), null)
+      // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节；电池照常采、照常报。
+      reportHeartbeat(api, policy, emptyList(), null)
       return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
     }
 
@@ -177,7 +184,7 @@ internal class PolicySync(anyContext: Context) {
       locateReport != null -> locateReport
       else -> locator.capture(LocationReason.PERIODIC, cancelled)
     }
-    sendHeartbeat(api, policy, baselineProblems + findProblems, location)
+    reportHeartbeat(api, policy, baselineProblems + findProblems, location)
 
     return when {
       fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError)
@@ -186,13 +193,34 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
-  /** @param location 查找设备开着（且已解锁）时这一轮的位置；为 null 时心跳不带查找设备的三节。 */
-  private fun sendHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>, location: LocationReport?) {
-    try {
-      api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems, location)))
-    } catch (error: ApiException) {
-      // 心跳发不出去不算这一轮失败，下一轮会再发。
+  /**
+   * 发心跳前先采一条电池样本进本机缓冲，心跳带上当前读数和缓冲里最早的最多 96 条；
+   * 心跳成功（2xx）后删掉这一批（seq ≤ 本批最大 seq），失败就留着，下一次心跳继续带。
+   * 已解锁、未解锁两条路径都走这里。
+   */
+  private fun reportHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>, location: LocationReport?) {
+    val battery = BatterySampler.sampleForHeartbeat(context)
+    if (sendHeartbeat(api, policy, extraProblems, location, battery) && battery != null) {
+      BatterySampler.acknowledge(context, battery)
     }
+  }
+
+  /**
+   * @param location 查找设备开着（且已解锁）时这一轮的位置；为 null 时心跳不带查找设备的三节。
+   * @param battery 心跳的 battery 一节；为 null 时不带（只有采样出错时才会这样）。
+   * @return 总部回了 2xx。发不出去不算这一轮失败，下一轮会再发；调用方只用它决定要不要删掉已上报的电池样本。
+   */
+  private fun sendHeartbeat(
+    api: AgentApi,
+    policy: DevicePolicy,
+    extraProblems: List<String>,
+    location: LocationReport?,
+    battery: BatteryReport?,
+  ): Boolean = try {
+    api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems, location, battery)))
+    true
+  } catch (error: ApiException) {
+    false
   }
 
   /**
@@ -331,10 +359,12 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
+  /** 登记请求里的心跳（policy 为 null）不带 battery：那时还没有本机凭据，样本也还没开始采。 */
   private fun heartbeat(
     policy: DevicePolicy?,
     extraProblems: List<String> = emptyList(),
     location: LocationReport? = null,
+    battery: BatteryReport? = null,
   ): Heartbeat {
     val ledger = store.ledger
     val targets = policy?.apps.orEmpty().associateBy { it.packageName }
@@ -382,6 +412,7 @@ internal class PolicySync(anyContext: Context) {
       location = location,
       sound = location?.let { RingController.soundStatus(context) },
       wakeChannel = location?.let { WakeChannel.status() },
+      battery = battery,
     )
   }
 

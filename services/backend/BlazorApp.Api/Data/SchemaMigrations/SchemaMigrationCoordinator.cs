@@ -135,6 +135,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string DeviceAgentMigrationId = "20261205.001-device-agent";
     internal const string DeviceAgentCommandMigrationId = "20261206.001-device-agent-command";
     internal const string DeviceAgentLocationMigrationId = "20261206.002-device-agent-location";
+    internal const string DeviceAgentBatteryMigrationId = "20261206.003-device-agent-battery";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -591,6 +592,11 @@ internal sealed class SchemaMigrationCoordinator
             DeviceAgentLocationMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyDeviceAgentLocationAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentBatteryMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentBatteryAsync(cancellationToken)
         ),
     ];
 

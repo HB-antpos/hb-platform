@@ -25,7 +25,8 @@
       "heartbeat": "最近上报",
       "status": "状态",
       "actions": "操作",
-      "kiosk": "锁机"
+      "kiosk": "锁机",
+      "battery": "电池"
     },
     "status": {
       "revoked": "已吊销",
@@ -358,7 +359,8 @@
         "kioskAllowedUrlsTooMany": "最多 {{value}} 条",
         "kioskAllowedUrlTooLong": "每条最多 {{value}} 个字符",
         "kioskAllowedUrlsNeedChrome": "限制网站只对 Chrome 有效：填了网站名单时浏览器包名必须是 com.android.chrome",
-        "findDeviceScopeRequired": "请选择要打开查找设备的门店，或打开「全部受管平板」"
+        "findDeviceScopeRequired": "请选择要打开查找设备的门店，或打开「全部受管平板」",
+        "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数"
       },
       "confirmKioskScopeTitle": "锁机范围变大了",
       "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
@@ -438,6 +440,12 @@
         "storeCodesPlaceholder": "选择要打开查找设备的门店",
         "allStores": "全部受管平板",
         "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会上报位置。"
+      },
+      "battery": {
+        "title": "电池",
+        "sampleIntervalMinutes": "电池采样间隔（分钟）",
+        "sampleIntervalMinutesHint": "插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条",
+        "agentNote": "比这项功能旧的设备管家不采电池数据，会忽略这一项。"
       }
     },
     "kiosk": {
@@ -693,6 +701,155 @@
           "position": "坐标与精度",
           "network": "Wi-Fi / 公网 IP",
           "battery": "电量"
+        }
+      }
+    },
+    "batteryAbnormalOnly": "只看电池异常",
+    "batteryAbnormalOnlyHint": "只列出有未结电池告警的平板，告警在前、关注在后",
+    "battery": {
+      "title": "电池",
+      "notReported": "无电池数据（管家版本过旧）",
+      "neverReported": "还没上报过",
+      "unreadable": "电池数据读不懂",
+      "cellHint": "插电类型：{{plug}} · 采样时间：{{at}}",
+      "plugged": {
+        "yes": "插电",
+        "no": "未插电"
+      },
+      "plugSource": {
+        "none": "未插电",
+        "ac": "交流",
+        "usb": "USB",
+        "wireless": "无线",
+        "dock": "底座",
+        "other": "其他"
+      },
+      "alertType": {
+        "CHRONIC_HEAT": "长期发热",
+        "OVERHEAT": "过热",
+        "PLUGGED_DRAIN": "插电掉电",
+        "NOT_CHARGING": "充不进电",
+        "BATTERY_HEALTH": "电池健康异常",
+        "HIGH_CYCLE_COUNT": "循环次数过高",
+        "LOW_BATTERY": "快没电"
+      },
+      "severity": {
+        "1": "关注",
+        "2": "告警"
+      },
+      "unknownCode": "未知取值（{{value}}）",
+      "unavailable": {
+        "NOT_REPORTED": "本机型不提供",
+        "UNSUPPORTED_SDK": "系统版本不支持",
+        "PERMISSION_DENIED": "无权限读取",
+        "ERROR": "读取出错"
+      },
+      "values": {
+        "status": {
+          "1": "未知",
+          "2": "充电中",
+          "3": "放电",
+          "4": "未在充电",
+          "5": "已充满"
+        },
+        "health": {
+          "1": "未知",
+          "2": "良好",
+          "3": "过热",
+          "4": "损坏",
+          "5": "过压",
+          "6": "未知故障",
+          "7": "过冷"
+        },
+        "chargingState": {
+          "1": "正常",
+          "2": "过冷停充",
+          "3": "过热停充",
+          "4": "长寿命限充",
+          "5": "自适应"
+        },
+        "capacityLevel": {
+          "0": "未知",
+          "1": "危急",
+          "2": "低",
+          "3": "正常",
+          "4": "高",
+          "5": "满",
+          "-1": "不支持"
+        },
+        "thermalStatus": {
+          "0": "正常",
+          "1": "轻微",
+          "2": "中等",
+          "3": "严重",
+          "4": "危急",
+          "5": "紧急",
+          "6": "即将关机"
+        }
+      },
+      "fields": {
+        "state": "当前状态",
+        "level": "电量",
+        "status": "充电状态",
+        "plugged": "插电类型",
+        "temperature": "电池温度",
+        "voltage": "电压",
+        "health": "健康状态",
+        "cycleCount": "循环次数",
+        "chargingState": "充电模式",
+        "thermalStatus": "温控级别",
+        "capacityLevel": "容量等级",
+        "chargeCounter": "充电计数",
+        "currentNow": "电流",
+        "skinTemperature": "机身温度",
+        "stateOfHealth": "健康百分比",
+        "sampledAt": "采样时间"
+      },
+      "currentNowHint": "正数为充入电池，负数为从电池放出",
+      "refreshHint": "重新读取电池告警和曲线",
+      "loadFailed": "电池数据读取失败",
+      "alerts": {
+        "title": "电池告警",
+        "none": "没有未结告警，最近 30 天也没有结案的告警",
+        "noneOpenOnly": "没有未结告警",
+        "open": "未结案",
+        "closed": "已结案",
+        "timeLine": "开始 {{opened}} · 最后出现 {{lastSeen}}",
+        "closedLine": "结案 {{at}}"
+      },
+      "chart": {
+        "title": "电池曲线",
+        "daysLabel": "曲线时间范围",
+        "days": {
+          "1": "24 小时",
+          "7": "7 天",
+          "30": "30 天"
+        },
+        "aria": "电池电量与温度曲线",
+        "ariaDaily": "最近 30 天电池每日汇总",
+        "level": "电量",
+        "temperature": "温度",
+        "pluggedBand": "插电时段",
+        "threshold": "45 ℃",
+        "levelRange": "电量范围（最低–最高）",
+        "maxTemperature": "最高温度",
+        "hotMinutes": "≥ 45 ℃ 分钟数",
+        "empty": "这段时间没有电池数据",
+        "emptyDaily": "还没有每日汇总",
+        "emptyDailyHint": "每天的数据第二天才汇总，今天的不在里面。",
+        "gapHint": "相邻两点间隔超过 20 分钟视为缺数据，折线在那里断开。",
+        "dailyHint": "按悉尼日期汇总，不含今天；没数据的天留空。",
+        "tooltip": {
+          "level": "电量 {{value}}",
+          "temperature": "温度 {{value}}",
+          "plugged": "插着电",
+          "unplugged": "没插电",
+          "levelRange": "电量 {{min}}–{{max}}",
+          "maxTemperature": "最高 {{value}}",
+          "avgTemperature": "平均 {{value}}",
+          "hotMinutes": "≥ 45 ℃ {{minutes}} 分钟",
+          "samples": "样本 {{count}} 条",
+          "noData": "这天没有数据"
         }
       }
     }

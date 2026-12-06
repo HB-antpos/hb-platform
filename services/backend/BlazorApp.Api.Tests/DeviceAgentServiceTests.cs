@@ -1442,6 +1442,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.Locate)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
             [nameof(DeviceAgentAdminController.Ring)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
             [nameof(DeviceAgentAdminController.StopRing)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
+            // 电池曲线与告警：电量温度不算敏感数据，沿用「看设备」，不新增权限码。
+            [nameof(DeviceAgentAdminController.GetBattery)] = Permissions.DeviceRegistration.View,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());

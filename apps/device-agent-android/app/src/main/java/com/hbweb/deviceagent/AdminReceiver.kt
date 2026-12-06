@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import com.hbweb.deviceagent.battery.BatterySampler
 import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.sync.PolicySyncJobService
@@ -57,6 +58,7 @@ class AdminReceiver : DeviceAdminReceiver() {
  * 开机、以及管家自己被覆盖升级之后，重新挂上定时同步并立刻同步一次。
  * 开机分两次：还没解锁时系统先发 LOCKED_BOOT_COMPLETED（这一次同步只处理总部指令，见 PolicySync），
  * 解锁之后再发 BOOT_COMPLETED。解锁之后还按缓存的策略恢复查找设备的唤醒通道（未解锁时它不运行）。
+ * 电池采样闹钟同样被重启、升级清掉，三种广播都重排（未解锁时也采样）。
  */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -65,6 +67,16 @@ class BootReceiver : BroadcastReceiver() {
         PolicySyncJobService.schedulePeriodic(context)
         PolicySyncJobService.requestNow(context)
         FindDevice.restore(context)
+        // 重排要读本机文件、碰系统密钥库（判断是否已登记），放到后台线程，不占开机广播的主线程。
+        val app = context.applicationContext
+        val pending = goAsync()
+        BatterySampler.executor.execute {
+          try {
+            BatterySampler.rescheduleAfterBoot(app)
+          } finally {
+            pending.finish()
+          }
+        }
       }
     }
   }

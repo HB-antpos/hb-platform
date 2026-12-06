@@ -108,7 +108,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     appliedPolicyVersion: 3,
     enrolledAtUtc: '2026-12-01T00:00:00Z',
     lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
-    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null },
+    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null, battery: null },
     revokedAtUtc: null,
     revokedBy: null,
     canResetLockPassword: false,
@@ -120,6 +120,8 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     findDeviceReporting: false,
     canFindDevice: false,
     latestFindCommand: null,
+    batteryReporting: false,
+    batteryAlerts: [],
     ...overrides,
   }
 }
@@ -157,6 +159,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     kiosk: createDefaultDeviceAgentKioskPolicy(),
     findDevice: { enabled: false, allStores: false, storeCodes: [] },
+    battery: { sampleIntervalMinutes: 5 },
     ...overrides,
   }
 }
@@ -227,6 +230,7 @@ assertEqual(
       kiosk: null,
       sound: null,
       wakeChannel: null,
+      battery: null,
     },
   }), NOW),
   'healthy',
@@ -278,14 +282,14 @@ assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: false }), NOW), '
 assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: null }), NOW), 'healthy', '没上报设备所有者状态不算丢失')
 assertEqual(
   getDeviceAgentDeviceStatus(
-    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null } }),
+    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null, battery: null } }),
     NOW,
   ),
   'attention',
   '有应用装不上算需处理',
 )
 assertEqual(
-  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null } }), NOW),
+  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null, battery: null } }), NOW),
   'attention',
   '平板上报策略问题算需处理',
 )
@@ -353,7 +357,10 @@ const built = buildDeviceAgentPolicyDocument({
   kiosk: undefined as never,
   // 旧策略正文里没有查找设备：按不启用提交。
   findDevice: undefined as never,
+  // 旧策略正文里没有电池这一节：按默认 5 分钟提交。
+  battery: undefined as never,
 })
+assertEqual(built.battery.sampleIntervalMinutes, 5, '没有电池这一节时按默认 5 分钟采样提交')
 assertEqual(
   JSON.stringify(built.findDevice),
   JSON.stringify({ enabled: false, allStores: false, storeCodes: [] }),
@@ -894,6 +901,7 @@ const heartbeatWithLockReset = (tokenActive: boolean) => ({
   kiosk: null,
   sound: null,
   wakeChannel: null,
+  battery: null,
 })
 assertEqual(
   getDeviceAgentLockResetBlocker(device({ canResetLockPassword: true, lastHeartbeat: heartbeatWithLockReset(true) })),
@@ -1136,6 +1144,39 @@ assertEqual(
   ),
   null,
   '从全部收窄成名单不提醒',
+)
+
+// 策略：电池采样间隔 0–60 的整数（与主后台同一条规则）。
+const batteryDoc = (sampleIntervalMinutes: number | null) => policyDocument({ battery: { sampleIntervalMinutes } })
+for (const valid of [0, 1, 5, 60]) {
+  assertEqual(issueCodes(batteryDoc(valid)), '', `采样间隔 ${valid} 合法`)
+}
+for (const invalid of [-1, 61, 2.5, null]) {
+  assertEqual(
+    issueCodes(batteryDoc(invalid)),
+    'batterySampleIntervalInvalid@battery.sampleIntervalMinutes',
+    `采样间隔 ${String(invalid)} 要拦下（清空也拦，不悄悄按默认值保存）`,
+  )
+}
+assertEqual(
+  validateDeviceAgentPolicyDocument(batteryDoc(61))[0]?.value,
+  60,
+  '提示里带出上限 60',
+)
+assertEqual(
+  buildDeviceAgentPolicyDocument(batteryDoc(undefined as unknown as null)).battery.sampleIntervalMinutes,
+  null,
+  '表单清空的采样间隔收成 null，交给校验拦下',
+)
+assertEqual(
+  buildDeviceAgentPolicyDocument(batteryDoc(15)).battery.sampleIntervalMinutes,
+  15,
+  '填的采样间隔原样提交',
+)
+assert(!isSameDeviceAgentPolicyDocument(policyDocument(), batteryDoc(10)), '采样间隔变了算改动')
+assert(
+  isSameDeviceAgentPolicyDocument(policyDocument(), { ...policyDocument(), battery: undefined as never }),
+  '旧正文没有电池这一节时与默认 5 分钟视为相同，不误报改动',
 )
 
 // 动态拼出来的文案键（按枚举值拼）静态契约测试扫不到，这里逐个核对中英文都有。

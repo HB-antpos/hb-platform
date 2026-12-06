@@ -73,6 +73,15 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
         return ToResult(await service.GetLocationHistoryAsync(deviceId, days));
     }
 
+    /// <summary>
+    /// 电池与发热：曲线样本（1 / 7 天）、每日汇总、告警历史。电量温度不算敏感数据，沿用「看设备」权限；
+    /// days 只认 1 / 7 / 30，其余按 1 天。
+    /// </summary>
+    [HttpGet("devices/{deviceId}/battery")]
+    [Authorize(Policy = Permissions.DeviceRegistration.View)]
+    public async Task<IActionResult> GetBattery(string deviceId, [FromQuery] int? days) =>
+        ToResult(await service.GetBatteryHistoryAsync(deviceId, days));
+
     /// <summary>查找设备：让平板立即取一次位置并回报。</summary>
     [HttpPost("devices/{deviceId}/locate")]
     [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.FindDevice)]

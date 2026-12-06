@@ -455,6 +455,7 @@
     <Compile Include="AppOtaReleaseSqlParameterTests.cs" />
     <Compile Include="AppUpdatePolicyServiceTests.cs" />
     <Compile Include="MobileAndroidNativeUpdatePolicyServiceTests.cs" />
+    <Compile Include="DeviceAgentBatteryTests.cs" />
     <Compile Include="DeviceAgentServiceTests.cs" />
     <Compile Include="AppUpdatePolicySchemaMigratorSqlServerIntegrationTests.cs" />
     <Compile Include="PosHandheldUpdateDecisionServiceTests.cs" />

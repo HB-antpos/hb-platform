@@ -19,6 +19,7 @@
 | `sync/` | 一轮同步的流程，每 15 分钟一次的定时任务，以及温控压住任务时补同步的看门狗 |
 | `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
 | `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`；权限与定位开关在 `policy/BaselineApplier.kt`。见下文「查找设备」 |
+| `battery/` | 电池监控（第 1 期）：读电池状态、本机样本缓冲、采样闹钟。判断逻辑（策略解析、采样间隔、读数规整、环形缓冲、心跳 `battery` 一节）在 `core/Battery.kt`。见下文「电池监控」 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
 | `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
@@ -161,11 +162,12 @@ adb uninstall com.hbweb.deviceagent
                  "startUrl": "https://hotbargain.vip/", "allowedUrls": [] },
     "extraPackages": [], "maintenancePackages": []
   },
-  "findDevice": { "enabled": true }
+  "findDevice": { "enabled": true },
+  "battery": { "sampleIntervalMinutes": 5 }
 }
 ```
 
-`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用）。
+`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用）；`battery` 见下文「电池监控」。
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
@@ -225,6 +227,8 @@ adb uninstall com.hbweb.deviceagent
 ```
 
 `location`、`sound`、`wakeChannel` 三节只在策略 `findDevice.enabled=true` 且平板已解锁时带，关着时连键都没有（不是 `null`），字段含义见下文「查找设备」。
+
+同步发的心跳（含未解锁时）还带顶层 `battery` 一节，登记请求里的 `device` 不带；形状见下文「电池监控」。
 
 `cashier` 是本机收银 App 报上来的收银机身份（见下一节）；没报过时为 `null`。
 
@@ -359,6 +363,57 @@ adb uninstall com.hbweb.deviceagent
 | `POST_NOTIFICATIONS` | 前台服务的通知显示出来 |
 
 lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`ForegroundServicePermission`），设备所有者本身在允许名单里，不需要，清单里对这两个服务压掉了这条检查。**这一点要真机验证。**
+
+## 电池监控（第 1 期；只在本机单元测试里验过，没上真机）
+
+方案见 [`docs/plans/2026-12-06-device-agent-battery-monitoring.md`](../../docs/plans/2026-12-06-device-agent-battery-monitoring.md)。**和查找设备无关**：对所有受管平板常开，不看 `findDevice` 开关，不需要任何新权限，不弹框、不改系统设置；未解锁时也照常采、照常报。`location.battery {percent, charging}` 保持原样，查找设备照旧用它。
+
+**采什么**（`battery/BatteryReader.kt`，每项单独 try/catch，一项出错不影响其它项）：
+
+- 粘性广播 `ACTION_BATTERY_CHANGED`（`registerReceiver(null, …)` 只取一次，不常驻监听）：电量（`level × 100 ÷ scale` 四舍五入）、`status`、`plugged`（位掩码）、`health`、温度（0.1 ℃）、电压（mV）、电池技术、在位；安卓 14 起循环次数、充电状态（`EXTRA_CHARGING_STATUS`），安卓 16 起容量等级。
+- `BatteryManager.getIntProperty`：充电计数（µAh）、瞬时电流（µA）。健康百分比用数值 10 试读，**每 24 小时最多试一次**，结果（值或原因）缓存在本机；安卓 14–16 上第三方 App 多半拿到 `SecurityException`（报 `PERMISSION_DENIED`）。
+- `PowerManager.getCurrentThermalStatus()`：系统温控级别 0–6。
+- `HardwarePropertiesManager.getDeviceTemperatures(SKIN, CURRENT)`（只有设备所有者能调）：机身表面温度，多个传感器取最高，保留 1 位小数。
+- 读不到的字段一律为 `null`；能力类字段（循环次数、充电状态、容量等级、充电计数、电流、机身温度、健康百分比）另在 `unavailable` 里写原因：`UNSUPPORTED_SDK` / `NOT_REPORTED` / `PERMISSION_DENIED` / `ERROR`。
+
+**多久采一次**（`battery/BatterySampler.kt`）：
+
+- 闹钟 `AlarmManager.set(ELAPSED_REALTIME, …)`：非唤醒、不精确，不申请精确闹钟权限。插着电每 `sampleIntervalMinutes` 分钟，没插电每 `max(15, sampleIntervalMinutes)` 分钟，按刚采的那条的插电状态排下一次。平板息屏睡着时闹钟顺延到下次醒来，不额外叫醒设备，所以间隔不一定均匀。
+- 每轮同步发心跳前也采一条（这一条也算一次采样，闹钟从这时起重新计时）。
+- 只有「设备所有者 + 已登记」才采、才排闹钟。闹钟在重启、管家升级后被系统清掉：开机（含未解锁开机）、升级后由 `BootReceiver` 重排，每轮同步结束再确认一次（记着的那次还在将来、又不晚于现在该有的间隔，就不动它）。
+
+**缓冲**（`battery/BatteryStore.kt`，设备加密存储区里单独的 `battery` 文件，写入一律 `commit`，进程内一把锁保护闹钟线程与同步线程）：
+
+- 环形缓冲最多 576 条（插着电约 48 小时），满了丢最旧的并累计 `dropped`（不清零）。每条样本只留 10 个字段：`seq, atMs, level, status, plugged, temperatureDeciC, voltageMv, health, chargingState, thermalStatus`。
+- `seq` 管家本地自增，从 1 起，跨重启、跨升级只增不减。和样本数组分开存：样本数组读坏了按空缓冲处理，`seq` 与 `dropped` 不受影响（恢复时还取「存着的值」与「已有最大 seq + 1」的较大者）。
+- 每次心跳带缓冲里最早的最多 96 条；主后台回 2xx 后删掉 seq ≤ 本批最大 seq 的样本，失败就留着下一次再带。主后台按（设备、seq）去重，重发无害。
+
+**策略项** `battery.sampleIntervalMinutes`：0–60 的整数，默认 5；0 表示不排闹钟、只在同步发心跳前采。没有这一节或为 `null` 按 5、不算问题；不是对象按 5 并上报「battery：格式不对，已按默认 5 分钟采样」；值不是 0–60 的整数（含缺失、字符串、小数）按 5 并上报「battery：sampleIntervalMinutes 无效，已按默认 5 分钟采样」。间隔变了立刻按新间隔重排闹钟。
+
+**心跳 `battery` 一节**（`current` 17 个键全部出现，读不到为 `null`；全都读到时 `unavailable` 是 `{}`；没有样本时 `rows` 是 `[]`）：
+
+```json
+"battery": {
+  "schema": 1,
+  "current": {
+    "atMs": 1765000000000,
+    "level": 87, "status": 2, "plugged": 1, "health": 2,
+    "temperatureDeciC": 345, "voltageMv": 4310,
+    "technology": "Li-ion", "present": true,
+    "cycleCount": 132, "chargingState": 1, "capacityLevel": null,
+    "chargeCounterUah": 8750000, "currentNowUa": 1250000,
+    "thermalStatus": 0, "skinTemperatureC": null, "stateOfHealthPercent": null
+  },
+  "unavailable": { "capacityLevel": "NOT_REPORTED", "skinTemperatureC": "NOT_REPORTED", "stateOfHealthPercent": "PERMISSION_DENIED" },
+  "samples": {
+    "fields": ["seq", "atMs", "level", "status", "plugged", "temperatureDeciC", "voltageMv", "health", "chargingState", "thermalStatus"],
+    "rows": [[1201, 1764999700000, 88, 2, 1, 344, 4312, 2, 1, 0]],
+    "dropped": 0
+  }
+}
+```
+
+要在真机上看的（方案「真机验证清单」）：各字段在联想 TB373FU、三星上实际给不给、温度是否固定值、电流正负号与单位；设备所有者能否读机身温度；息屏时闹钟实际间隔；未解锁时采样与上报；采样耗电。
 
 ## 已验证与未验证
 

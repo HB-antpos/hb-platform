@@ -1,4 +1,9 @@
-import { createDefaultDeviceAgentKioskPolicy } from '../../../services/deviceAgentService'
+import {
+  DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  createDefaultDeviceAgentKioskPolicy,
+  isValidDeviceAgentBatterySampleInterval,
+} from '../../../services/deviceAgentService'
 import type {
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
@@ -480,6 +485,11 @@ function toGraceMinutes(value: unknown) {
   return typeof value === 'number' && Number.isInteger(value) ? value : null
 }
 
+// 电池采样间隔：表单清空为 null，其余数字原样留着交给校验（不在这里悄悄改成默认值，免得人以为填的值生效了）。
+function toBatterySampleInterval(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 // 锁机一节的收尾。默认为真的几个开关只有明确为 false 才算关；表单里没有这一节（旧版主后台）时按默认值。
 function buildDeviceAgentKioskPolicy(values: Partial<DeviceAgentKioskPolicy> | undefined): DeviceAgentKioskPolicy {
   const defaults = createDefaultDeviceAgentKioskPolicy()
@@ -559,6 +569,12 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       allStores: values.findDevice?.allStores === true,
       storeCodes: cleanList(values.findDevice?.storeCodes),
     },
+    // 表单里没有这一节（旧版主后台读回来的策略）：按默认 5 分钟提交。
+    battery: {
+      sampleIntervalMinutes: values.battery
+        ? toBatterySampleInterval(values.battery.sampleIntervalMinutes)
+        : DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+    },
   }
 }
 
@@ -589,6 +605,7 @@ export type DeviceAgentPolicyIssueCode =
   | 'kioskAllowedUrlTooLong'
   | 'kioskAllowedUrlsNeedChrome'
   | 'findDeviceScopeRequired'
+  | 'batterySampleIntervalInvalid'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
 export type DeviceAgentPolicyIssueField =
@@ -612,6 +629,7 @@ export type DeviceAgentPolicyIssueField =
   | ['kiosk', 'browser', 'startUrl']
   | ['kiosk', 'browser', 'allowedUrls']
   | ['findDevice', 'storeCodes']
+  | ['battery', 'sampleIntervalMinutes']
 
 export interface DeviceAgentPolicyIssue {
   code: DeviceAgentPolicyIssueCode
@@ -802,6 +820,14 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
   const findDevice = document.findDevice
   if (findDevice?.enabled && !findDevice.allStores && findDevice.storeCodes.length === 0) {
     issues.push({ code: 'findDeviceScopeRequired', field: ['findDevice', 'storeCodes'] })
+  }
+  // 电池采样间隔：0–60 的整数（与主后台同一条规则）；清空了也拦下，不悄悄按默认值保存。
+  if (document.battery && !isValidDeviceAgentBatterySampleInterval(document.battery.sampleIntervalMinutes)) {
+    issues.push({
+      code: 'batterySampleIntervalInvalid',
+      field: ['battery', 'sampleIntervalMinutes'],
+      value: DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
+    })
   }
   return issues
 }

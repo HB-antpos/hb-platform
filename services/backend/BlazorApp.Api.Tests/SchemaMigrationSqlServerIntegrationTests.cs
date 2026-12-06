@@ -3259,6 +3259,87 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家电池三张表_缺表报54940_可重复执行不丢数据_复合主键去重_告警编号自增_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+        Assert.Equal(54940, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        const string insertRows = """
+            DECLARE @device uniqueidentifier = '7a0c1d1e-0000-4000-8000-000000000001';
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc, Level, TemperatureDeciC)
+            SELECT @device, ISNULL(MAX(Seq), 0) + 1, SYSUTCDATETIME(), SYSUTCDATETIME(), 87, 345
+            FROM dbo.DeviceAgentBatterySample WHERE DeviceRowId = @device;
+            INSERT dbo.DeviceAgentBatteryAlert (DeviceRowId, DeviceId, StoreCode, AlertType, Severity, OpenedAtUtc, LastSeenAtUtc, CreatedAt)
+            VALUES (@device, REPLICATE(N'a', 32), N'1042', N'OVERHEAT', 2, SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentBatteryDaily (DeviceRowId, StatDate, SampleCount, PluggedMinutes, MinutesAtOrAbove42C,
+                MinutesAtOrAbove45C, PluggedNotChargingMinutes, ComputedAtUtc)
+            VALUES ('7a0c1d1e-0000-4000-8000-000000000001', '2026-12-04', 288, 1440, 0, 0, 0, SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentBatterySample) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentBatteryAlert WHERE IsDeleted = 0 AND ClosedAtUtc IS NULL) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentBatteryAlert) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentBatteryAlert) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentBatteryDaily) <> 1
+                THROW 54949, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            """);
+
+        // 同一台同一个 seq 只能有一行：管家重发样本时靠主键去重。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc)
+            VALUES ('7a0c1d1e-0000-4000-8000-000000000001', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """));
+        Assert.Equal(2627, duplicate.Number);
+
+        // 列被改：三张表各自报 54941 / 54944 / 54947；改回后门禁通过。
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentBatterySample ALTER COLUMN TemperatureDeciC int NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatterySample ALTER COLUMN TemperatureDeciC smallint NULL;", 54941),
+            ("ALTER TABLE dbo.DeviceAgentBatteryDaily ALTER COLUMN LastCycleCount bigint NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatteryDaily ALTER COLUMN LastCycleCount int NULL;", 54944),
+            ("ALTER TABLE dbo.DeviceAgentBatteryAlert ALTER COLUMN Detail nvarchar(200) NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatteryAlert ALTER COLUMN Detail nvarchar(400) NULL;", 54947),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        }
+
+        // 索引被删：报 54942 / 54948，重跑迁移补回。
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [IX_DeviceAgentBatterySample_Time] ON dbo.DeviceAgentBatterySample;", 54942),
+            ("DROP INDEX [IX_DeviceAgentBatteryAlert_Device] ON dbo.DeviceAgentBatteryAlert;", 54948),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        }
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
@@ -3266,6 +3347,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3401,6 +3483,37 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.True(findListed.CanFindDevice);
         Assert.False(findListed.LastHeartbeat!.Value.TryGetProperty("location", out _));
 
+        // 电池监控在真表上走一遍：心跳带样本（两次 ≥ 50 ℃ 开过热告警）→ 列表带告警 → 曲线接口 → 每日任务
+        // （SQL Server 上清理走 DELETE TOP 分批，只有真库走得到）→ 30 天前的样本、90 天前的位置被清掉。
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var battery = System.Text.Json.JsonDocument.Parse($$"""
+            {"sentAtMs":{{nowMs}},"battery":{"schema":1,"current":{"level":80,"cycleCount":850},"unavailable":{},
+             "samples":{"fields":["seq","atMs","level","status","plugged","temperatureDeciC","voltageMv","health","chargingState","thermalStatus"],
+             "rows":[[1,{{nowMs - 300_000}},80,2,1,510,4100,2,1,0],[2,{{nowMs}},80,2,1,520,4100,2,1,0]],"dropped":0} } }
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, battery.RootElement.Clone())).Success);
+        Assert.True((await service.RecordHeartbeatAsync(device, battery.RootElement.Clone())).Success);
+        var batteryListed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.True(batteryListed.BatteryReporting);
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentBatteryAlertTypes.Overheat,
+            Assert.Single(batteryListed.BatteryAlerts).AlertType);
+        var batteryHistory = await service.GetBatteryHistoryAsync(enrolled.Data.DeviceId, 1);
+        Assert.True(batteryHistory.Success, batteryHistory.Message);
+        Assert.Equal(2, batteryHistory.Data!.Samples.Count);
+        await ExecuteNonQueryAsync(main, $"""
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc)
+            VALUES ('{device.Id}', 999, DATEADD(day, -31, SYSUTCDATETIME()), DATEADD(day, -31, SYSUTCDATETIME()));
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'b', 32), N'1042', N'periodic', DATEADD(day, -91, SYSUTCDATETIME()), SYSUTCDATETIME());
+            """);
+        var daily = await service.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Equal(1, daily.SamplesPurged);
+        Assert.Equal(1, daily.LocationsPurged);
+        Assert.Equal(1, daily.AlertsOpenedOrUpdated);
+        Assert.Equal(2, (await service.GetBatteryHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Samples.Count);
+        Assert.Single((await service.GetLocationHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Items);
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
@@ -3409,6 +3522,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider

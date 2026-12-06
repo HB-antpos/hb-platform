@@ -25,7 +25,8 @@
       "heartbeat": "Last report",
       "status": "Status",
       "actions": "Actions",
-      "kiosk": "Kiosk"
+      "kiosk": "Kiosk",
+      "battery": "Battery"
     },
     "status": {
       "revoked": "Revoked",
@@ -358,7 +359,8 @@
         "kioskAllowedUrlsTooMany": "Up to {{value}} sites",
         "kioskAllowedUrlTooLong": "Each site can be up to {{value}} characters",
         "kioskAllowedUrlsNeedChrome": "Site limits only work with Chrome: the browser package must be com.android.chrome when sites are listed",
-        "findDeviceScopeRequired": "Select the stores for Find device, or turn on \"All managed tablets\""
+        "findDeviceScopeRequired": "Select the stores for Find device, or turn on \"All managed tablets\"",
+        "batterySampleIntervalInvalid": "Enter a whole number from 0 to {{value}}"
       },
       "confirmKioskScopeTitle": "Kiosk mode now covers more tablets",
       "confirmKioskAllStores": "Kiosk mode now applies to every managed tablet.",
@@ -438,6 +440,12 @@
         "storeCodesPlaceholder": "Select stores for Find device",
         "allStores": "All managed tablets",
         "allStoresHint": "When on, the store list above is ignored and every managed tablet reports its location."
+      },
+      "battery": {
+        "title": "Battery",
+        "sampleIntervalMinutes": "Battery sampling interval (minutes)",
+        "sampleIntervalMinutesHint": "Samples at this interval while plugged in; at least every 15 minutes when unplugged; 0 means one sample per sync only",
+        "agentNote": "Older device agents do not collect battery data and ignore this setting."
       }
     },
     "kiosk": {
@@ -693,6 +701,155 @@
           "position": "Coordinates and accuracy",
           "network": "Wi-Fi / public IP",
           "battery": "Battery"
+        }
+      }
+    },
+    "batteryAbnormalOnly": "Battery issues only",
+    "batteryAbnormalOnlyHint": "Only tablets with open battery alerts, alerts first, then warnings",
+    "battery": {
+      "title": "Battery",
+      "notReported": "No battery data (device agent too old)",
+      "neverReported": "Not reported yet",
+      "unreadable": "Battery data could not be read",
+      "cellHint": "Power source: {{plug}} · Sampled: {{at}}",
+      "plugged": {
+        "yes": "Plugged in",
+        "no": "Unplugged"
+      },
+      "plugSource": {
+        "none": "Unplugged",
+        "ac": "AC",
+        "usb": "USB",
+        "wireless": "Wireless",
+        "dock": "Dock",
+        "other": "Other"
+      },
+      "alertType": {
+        "CHRONIC_HEAT": "Running hot",
+        "OVERHEAT": "Overheating",
+        "PLUGGED_DRAIN": "Draining while plugged in",
+        "NOT_CHARGING": "Not charging",
+        "BATTERY_HEALTH": "Battery health problem",
+        "HIGH_CYCLE_COUNT": "High cycle count",
+        "LOW_BATTERY": "Battery low"
+      },
+      "severity": {
+        "1": "Watch",
+        "2": "Alert"
+      },
+      "unknownCode": "Unknown value ({{value}})",
+      "unavailable": {
+        "NOT_REPORTED": "Not provided by this model",
+        "UNSUPPORTED_SDK": "Not supported by this Android version",
+        "PERMISSION_DENIED": "No permission to read",
+        "ERROR": "Read error"
+      },
+      "values": {
+        "status": {
+          "1": "Unknown",
+          "2": "Charging",
+          "3": "Discharging",
+          "4": "Not charging",
+          "5": "Full"
+        },
+        "health": {
+          "1": "Unknown",
+          "2": "Good",
+          "3": "Overheat",
+          "4": "Dead",
+          "5": "Over voltage",
+          "6": "Unspecified failure",
+          "7": "Cold"
+        },
+        "chargingState": {
+          "1": "Normal",
+          "2": "Paused (too cold)",
+          "3": "Paused (too hot)",
+          "4": "Long-life limit",
+          "5": "Adaptive"
+        },
+        "capacityLevel": {
+          "0": "Unknown",
+          "1": "Critical",
+          "2": "Low",
+          "3": "Normal",
+          "4": "High",
+          "5": "Full",
+          "-1": "Not supported"
+        },
+        "thermalStatus": {
+          "0": "None",
+          "1": "Light",
+          "2": "Moderate",
+          "3": "Severe",
+          "4": "Critical",
+          "5": "Emergency",
+          "6": "Shutting down"
+        }
+      },
+      "fields": {
+        "state": "Current status",
+        "level": "Level",
+        "status": "Charging status",
+        "plugged": "Power source",
+        "temperature": "Battery temperature",
+        "voltage": "Voltage",
+        "health": "Health",
+        "cycleCount": "Cycle count",
+        "chargingState": "Charging mode",
+        "thermalStatus": "Thermal status",
+        "capacityLevel": "Capacity level",
+        "chargeCounter": "Charge counter",
+        "currentNow": "Current",
+        "skinTemperature": "Device temperature",
+        "stateOfHealth": "State of health",
+        "sampledAt": "Sampled at"
+      },
+      "currentNowHint": "Positive means charging into the battery, negative means drawing from it",
+      "refreshHint": "Reload battery alerts and charts",
+      "loadFailed": "Could not load battery data",
+      "alerts": {
+        "title": "Battery alerts",
+        "none": "No open alerts, and none closed in the last 30 days",
+        "noneOpenOnly": "No open alerts",
+        "open": "Open",
+        "closed": "Closed",
+        "timeLine": "Started {{opened}} · Last seen {{lastSeen}}",
+        "closedLine": "Closed {{at}}"
+      },
+      "chart": {
+        "title": "Battery chart",
+        "daysLabel": "Chart range",
+        "days": {
+          "1": "24 hours",
+          "7": "7 days",
+          "30": "30 days"
+        },
+        "aria": "Battery level and temperature chart",
+        "ariaDaily": "Daily battery summary for the last 30 days",
+        "level": "Level",
+        "temperature": "Temperature",
+        "pluggedBand": "Plugged in",
+        "threshold": "45 ℃",
+        "levelRange": "Level range (min–max)",
+        "maxTemperature": "Max temperature",
+        "hotMinutes": "Minutes at ≥ 45 ℃",
+        "empty": "No battery data in this period",
+        "emptyDaily": "No daily summaries yet",
+        "emptyDailyHint": "Each day is summarised the next day; today is not included.",
+        "gapHint": "A gap of more than 20 minutes between samples counts as missing data, so the line breaks there.",
+        "dailyHint": "Summarised by Sydney date, excluding today; days without data are left blank.",
+        "tooltip": {
+          "level": "Level {{value}}",
+          "temperature": "Temperature {{value}}",
+          "plugged": "Plugged in",
+          "unplugged": "Unplugged",
+          "levelRange": "Level {{min}}–{{max}}",
+          "maxTemperature": "Max {{value}}",
+          "avgTemperature": "Average {{value}}",
+          "hotMinutes": "≥ 45 ℃ for {{minutes}} min",
+          "samples": "{{count}} samples",
+          "noData": "No data for this day"
         }
       }
     }

@@ -23,7 +23,10 @@ import {
 import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { saveDeviceAgentPolicy } from '../../../services/deviceAgentService'
+import {
+  DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  saveDeviceAgentPolicy,
+} from '../../../services/deviceAgentService'
 import type {
   DeviceAgentKioskSettingsAccess,
   DeviceAgentKioskSystemUi,
@@ -793,6 +796,21 @@ export default function PolicyPanel({
                 </Form.Item>
               </Col>
             </Row>
+          </Card>
+
+          {/* 电池采样：插着电按这个间隔采；没插电至少 15 分钟一次；0 只在每次同步时采一条。管家按这一项排采样闹钟。 */}
+          <Card size="small" title={t('deviceAgent.policy.battery.title')}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.battery.agentNote')}
+            </Typography.Paragraph>
+            <Form.Item
+              name={['battery', 'sampleIntervalMinutes']}
+              label={t('deviceAgent.policy.battery.sampleIntervalMinutes')}
+              extra={t('deviceAgent.policy.battery.sampleIntervalMinutesHint')}
+              style={{ marginBottom: 0 }}
+            >
+              <InputNumber min={0} max={DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES} precision={0} style={{ width: 160 }} />
+            </Form.Item>
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.restrictions.title')}>

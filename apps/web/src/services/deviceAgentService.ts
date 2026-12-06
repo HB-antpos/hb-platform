@@ -1,5 +1,14 @@
 import type { ApiResponse } from '../types/api'
 import type {
+  DeviceAgentBatteryAlert,
+  DeviceAgentBatteryCapabilityField,
+  DeviceAgentBatteryCurrent,
+  DeviceAgentBatteryDaily,
+  DeviceAgentBatteryDays,
+  DeviceAgentBatteryHistory,
+  DeviceAgentBatteryPolicy,
+  DeviceAgentBatterySample,
+  DeviceAgentBatteryUnavailableReason,
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
   DeviceAgentCommandStatus,
@@ -9,6 +18,7 @@ import type {
   DeviceAgentFindDevicePolicy,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatBattery,
   DeviceAgentHeartbeatCashier,
   DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
@@ -90,6 +100,21 @@ const MAX_LOCATION_DAYS = 90
 export const DEVICE_AGENT_DEFAULT_LOCATION_DAYS = 7
 // Wi-Fi 名称、提供者名、IP 这类短字段：比通用上限再收紧，异常内容不至于把表格撑宽。
 const MAX_SHORT_TEXT = 100
+// 电池：曲线接口只认 1 / 7 / 30 天（其它值服务端按 1）。告警、样本、每日汇总的条数照样设上限：
+// 7 天按 1 分钟采样最多约 1 万条，留一点余量；超出时保留最新的。
+export const DEVICE_AGENT_BATTERY_DAYS: DeviceAgentBatteryDays[] = [1, 7, 30]
+export const DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES = 5
+export const DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES = 60
+const MAX_BATTERY_ALERTS = 50
+const MAX_BATTERY_SAMPLES = 12_000
+const MAX_BATTERY_DAILY = 40
+const BATTERY_UNAVAILABLE_REASONS: DeviceAgentBatteryUnavailableReason[] = [
+  'UNSUPPORTED_SDK', 'NOT_REPORTED', 'PERMISSION_DENIED', 'ERROR',
+]
+const BATTERY_CAPABILITY_FIELDS: DeviceAgentBatteryCapabilityField[] = [
+  'cycleCount', 'chargingState', 'capacityLevel', 'chargeCounterUah', 'currentNowUa', 'skinTemperatureC', 'stateOfHealthPercent',
+]
+const STAT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -237,6 +262,88 @@ function normalizeHeartbeatWakeChannel(value: unknown): DeviceAgentHeartbeatWake
   }
 }
 
+// 电量、健康百分比这类百分数：越界当没有。
+function asPercent(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number >= 0 && number <= 100 ? number : null
+}
+
+// 计数类（分钟数、样本数）：缺失或不是非负数时按 0。
+function asCount(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number >= 0 ? number : 0
+}
+
+/** 电池当前状态：17 个键都是平板上报的数值原样，读不到为 null；只收数字 / 布尔 / 短文本，别的当没有。 */
+function normalizeBatteryCurrent(value: unknown): DeviceAgentBatteryCurrent | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  return {
+    atMs: asNullableNumber(raw.atMs),
+    level: asPercent(raw.level),
+    status: asNullableNumber(raw.status),
+    plugged: asNullableNumber(raw.plugged),
+    health: asNullableNumber(raw.health),
+    temperatureDeciC: asNullableNumber(raw.temperatureDeciC),
+    voltageMv: asNullableNumber(raw.voltageMv),
+    technology: clipShort(asNullableString(raw.technology)),
+    present: asNullableBoolean(raw.present),
+    cycleCount: asNullableNumber(raw.cycleCount),
+    chargingState: asNullableNumber(raw.chargingState),
+    capacityLevel: asNullableNumber(raw.capacityLevel),
+    chargeCounterUah: asNullableNumber(raw.chargeCounterUah),
+    currentNowUa: asNullableNumber(raw.currentNowUa),
+    thermalStatus: asNullableNumber(raw.thermalStatus),
+    skinTemperatureC: asNullableNumber(raw.skinTemperatureC),
+    stateOfHealthPercent: asPercent(raw.stateOfHealthPercent),
+  }
+}
+
+// 旧版管家不上报电池一节；对象都不是就当没有。原因只认能力类字段、只认四种取值，其余丢掉。
+function normalizeHeartbeatBattery(value: unknown): DeviceAgentHeartbeatBattery | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  const rawUnavailable = asRecord(raw.unavailable)
+  const unavailable: DeviceAgentHeartbeatBattery['unavailable'] = {}
+  for (const field of BATTERY_CAPABILITY_FIELDS) {
+    const reason = rawUnavailable[field]
+    if (BATTERY_UNAVAILABLE_REASONS.includes(reason as DeviceAgentBatteryUnavailableReason)) {
+      unavailable[field] = reason as DeviceAgentBatteryUnavailableReason
+    }
+  }
+  return { current: normalizeBatteryCurrent(raw.current), unavailable }
+}
+
+function normalizeBatteryAlert(value: unknown): DeviceAgentBatteryAlert | null {
+  const raw = asRecord(value)
+  const id = asNullableNumber(raw.id)
+  const alertType = clipShort(asNullableString(raw.alertType))
+  if (id === null || !alertType) {
+    return null
+  }
+  return {
+    id,
+    alertType,
+    // 只认 1 / 2；比 2 还大的（新版主后台加了级别）按「告警」显示，宁可显眼也不漏看。
+    severity: (asNullableNumber(raw.severity) ?? 1) >= 2 ? 2 : 1,
+    openedAtUtc: asNullableString(raw.openedAtUtc),
+    lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
+    closedAtUtc: asNullableString(raw.closedAtUtc),
+    detail: clip(asNullableString(raw.detail)),
+  }
+}
+
+function normalizeBatteryAlerts(value: unknown): DeviceAgentBatteryAlert[] {
+  return (Array.isArray(value) ? value : []).slice(0, MAX_BATTERY_ALERTS).flatMap((item) => {
+    const alert = normalizeBatteryAlert(item)
+    return alert ? [alert] : []
+  })
+}
+
 function normalizeCommand(value: unknown): DeviceAgentCommand | null {
   const raw = asRecord(value)
   const commandId = asNullableNumber(raw.commandId)
@@ -281,6 +388,8 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
     // 位置（location）不在白名单里：即使服务端漏删，也不进前端状态；看位置只能走要权限的位置历史接口。
     sound: normalizeHeartbeatSound(raw.sound),
     wakeChannel: normalizeHeartbeatWakeChannel(raw.wakeChannel),
+    // 电池一节只取当前状态和读不到的原因；万一服务端没删 samples，也不进前端状态。
+    battery: normalizeHeartbeatBattery(raw.battery),
   }
 }
 
@@ -317,6 +426,9 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     findDeviceReporting: raw.findDeviceReporting === true,
     canFindDevice: raw.canFindDevice === true,
     latestFindCommand: normalizeCommand(raw.latestFindCommand),
+    // 旧版主后台不返回这两项：按没上报、没有告警处理。
+    batteryReporting: raw.batteryReporting === true,
+    batteryAlerts: normalizeBatteryAlerts(raw.batteryAlerts),
   }
 }
 
@@ -419,6 +531,24 @@ function normalizeFindDevicePolicy(value: unknown): DeviceAgentFindDevicePolicy 
   }
 }
 
+/** 电池采样间隔是否合法：0–60 的整数（与主后台、管家同一口径）。 */
+export function isValidDeviceAgentBatterySampleInterval(value: unknown): value is number {
+  return typeof value === 'number'
+    && Number.isInteger(value)
+    && value >= 0
+    && value <= DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES
+}
+
+// 旧策略正文里没有电池这一节、或取值不合法：按默认 5 分钟显示（与主后台、管家一致）。
+function normalizeBatteryPolicy(value: unknown): DeviceAgentBatteryPolicy {
+  const interval = asRecord(value).sampleIntervalMinutes
+  return {
+    sampleIntervalMinutes: isValidDeviceAgentBatterySampleInterval(interval)
+      ? interval
+      : DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  }
+}
+
 function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
   const raw = asRecord(value)
   const cashier = asRecord(raw.cashier)
@@ -469,6 +599,7 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
     },
     kiosk: normalizeKioskPolicy(raw.kiosk),
     findDevice: normalizeFindDevicePolicy(raw.findDevice),
+    battery: normalizeBatteryPolicy(raw.battery),
   }
 }
 
@@ -571,6 +702,97 @@ export async function getDeviceAgentLocations(
         const location = normalizeLocation(item)
         return location ? [location] : []
       }),
+  }
+}
+
+/** 天数只认 1 / 7 / 30，其它值按 1（与服务端同一口径）。 */
+export function normalizeDeviceAgentBatteryDays(days: unknown): DeviceAgentBatteryDays {
+  return DEVICE_AGENT_BATTERY_DAYS.includes(days as DeviceAgentBatteryDays) ? days as DeviceAgentBatteryDays : 1
+}
+
+function normalizeBatterySample(value: unknown): DeviceAgentBatterySample | null {
+  const raw = asRecord(value)
+  const sampledAtUtc = asNullableString(raw.sampledAtUtc)
+  // 没有时间、或时间读不懂的样本画不到图上，丢掉。
+  if (!sampledAtUtc || Number.isNaN(Date.parse(sampledAtUtc))) {
+    return null
+  }
+  return {
+    sampledAtUtc,
+    level: asPercent(raw.level),
+    status: asNullableNumber(raw.status),
+    plugged: asNullableNumber(raw.plugged),
+    temperatureDeciC: asNullableNumber(raw.temperatureDeciC),
+    voltageMv: asNullableNumber(raw.voltageMv),
+    health: asNullableNumber(raw.health),
+    chargingState: asNullableNumber(raw.chargingState),
+    thermalStatus: asNullableNumber(raw.thermalStatus),
+  }
+}
+
+function normalizeBatteryDaily(value: unknown): DeviceAgentBatteryDaily | null {
+  const raw = asRecord(value)
+  const statDate = asNullableString(raw.statDate)
+  if (!statDate || !STAT_DATE_PATTERN.test(statDate)) {
+    return null
+  }
+  return {
+    statDate,
+    sampleCount: asCount(raw.sampleCount),
+    pluggedMinutes: asCount(raw.pluggedMinutes),
+    minLevel: asPercent(raw.minLevel),
+    maxLevel: asPercent(raw.maxLevel),
+    maxTemperatureDeciC: asNullableNumber(raw.maxTemperatureDeciC),
+    avgTemperatureDeciC: asNullableNumber(raw.avgTemperatureDeciC),
+    minutesAtOrAbove42C: asCount(raw.minutesAtOrAbove42C),
+    minutesAtOrAbove45C: asCount(raw.minutesAtOrAbove45C),
+    pluggedNotChargingMinutes: asCount(raw.pluggedNotChargingMinutes),
+    maxPluggedDropIn60Min: asNullableNumber(raw.maxPluggedDropIn60Min),
+    lastHealth: asNullableNumber(raw.lastHealth),
+    lastCycleCount: asNullableNumber(raw.lastCycleCount),
+    maxThermalStatus: asNullableNumber(raw.maxThermalStatus),
+  }
+}
+
+/**
+ * 一台平板的电池曲线与告警（权限与设备列表相同）。days = 1 / 7 给原始样本，30 给每日汇总；告警是未结的 + 最近 30 天结案的。
+ * 样本、每日汇总再按时间排一次序：画图和悬停查找都依赖升序。
+ */
+export async function getDeviceAgentBattery(
+  deviceId: string,
+  days: DeviceAgentBatteryDays = 1,
+): Promise<DeviceAgentBatteryHistory> {
+  const requestedDays = normalizeDeviceAgentBatteryDays(days)
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/battery`,
+    { params: { days: requestedDays } },
+  )
+  const raw = asRecord(unwrapApiData(response))
+  const samples = (Array.isArray(raw.samples) ? raw.samples : [])
+    .flatMap((item) => {
+      const sample = normalizeBatterySample(item)
+      return sample ? [sample] : []
+    })
+    .sort((left, right) => Date.parse(left.sampledAtUtc) - Date.parse(right.sampledAtUtc))
+    .slice(-MAX_BATTERY_SAMPLES)
+  const daily = (Array.isArray(raw.daily) ? raw.daily : [])
+    .flatMap((item) => {
+      const day = normalizeBatteryDaily(item)
+      return day ? [day] : []
+    })
+    .sort((left, right) => left.statDate.localeCompare(right.statDate))
+    .slice(-MAX_BATTERY_DAILY)
+  return {
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    // 服务端没回天数（或回了别的）：按这次请求的天数。
+    days: DEVICE_AGENT_BATTERY_DAYS.includes(raw.days as DeviceAgentBatteryDays)
+      ? raw.days as DeviceAgentBatteryDays
+      : requestedDays,
+    lastHeartbeatAtUtc: asNullableString(raw.lastHeartbeatAtUtc),
+    samples,
+    daily,
+    alerts: normalizeBatteryAlerts(raw.alerts),
   }
 }
 

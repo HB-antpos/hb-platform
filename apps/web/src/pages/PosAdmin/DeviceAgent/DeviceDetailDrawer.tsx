@@ -1,6 +1,7 @@
 import { Alert, Button, Descriptions, Drawer, Empty, Grid, Space, Tag, Typography } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { DeviceAgentDevice } from '../../../types/deviceAgent'
+import BatterySection from './BatterySection'
 import {
   DeviceAgentKioskTag,
   DeviceAgentStatusTag,
@@ -154,6 +155,9 @@ export default function DeviceDetailDrawer({
               </>
             ) : null}
           </Descriptions>
+
+          {/* 电池：当前状态、告警、曲线。曲线和告警打开详情时才取；按平板换一份状态（key），换了平板不会串到上一台的数据。 */}
+          <BatterySection key={`battery-${device.deviceId}`} device={device} />
 
           {/* 查找设备：立即定位、响铃、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置。 */}
           <FindDeviceSection
