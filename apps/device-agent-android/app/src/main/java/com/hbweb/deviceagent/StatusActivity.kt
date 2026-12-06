@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -201,7 +202,19 @@ class StatusActivity : Activity() {
     progress = TextView(this).apply { textSize = 14f }
     root.addView(progress)
 
-    setContentView(ScrollView(this).apply { addView(root) })
+    setContentView(
+      ScrollView(this).apply {
+        addView(root)
+        // 安卓 15 起系统强制页面铺到状态栏底下（targetSdk 36）：按状态栏、导航条和挖孔留白，
+        // 不然标题和右上角的语言按钮会压在状态栏的时间、电量图标上（联想实测）。没铺到底下的系统上这里拿到的是 0。
+        clipToPadding = false
+        setOnApplyWindowInsetsListener { view, insets ->
+          val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+          view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+          WindowInsets.CONSUMED
+        }
+      },
+    )
   }
 
   /**
