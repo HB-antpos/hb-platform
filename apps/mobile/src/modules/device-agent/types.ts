@@ -480,6 +480,12 @@ export interface DeviceAgentLostFoundRequest {
   note: string | null;
 }
 
+/** 强制结案：不等平板确认。会删掉解锁 PIN，所以要写原因并再确认一次。 */
+export interface DeviceAgentLostForceCloseRequest {
+  note: string;
+  acknowledged: boolean;
+}
+
 export type DeviceAgentLostAutoPhotoAction = "extend" | "stop";
 
 /** 一个丢失案件（各操作返回的形状，永远不含 PIN）。 */

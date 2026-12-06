@@ -15,6 +15,7 @@ import {
   postDeviceAgentEditLostCase,
   postDeviceAgentFindCommand,
   postDeviceAgentLostAutoPhoto,
+  postDeviceAgentLostForceClose,
   postDeviceAgentLostFound,
   postDeviceAgentMarkLost,
   postDeviceAgentPhotoCommand,
@@ -31,6 +32,7 @@ import type {
   DeviceAgentLostAutoPhotoAction,
   DeviceAgentLostCase,
   DeviceAgentLostCaseDetail,
+  DeviceAgentLostForceCloseRequest,
   DeviceAgentLostFoundRequest,
   DeviceAgentMarkLostRequest,
   DeviceAgentPhotoRequest,
@@ -257,6 +259,10 @@ export function useDeviceAgentLostAutoPhoto(deviceId: string, caseId: number) {
 
 export function useDeviceAgentLostFound(deviceId: string, caseId: number) {
   return useDeviceAgentLostMutation(deviceId, (request: DeviceAgentLostFoundRequest) => postDeviceAgentLostFound(caseId, request));
+}
+
+export function useDeviceAgentLostForceClose(deviceId: string, caseId: number) {
+  return useDeviceAgentLostMutation(deviceId, (request: DeviceAgentLostForceCloseRequest) => postDeviceAgentLostForceClose(caseId, request));
 }
 
 /** 每分钟刷新一次「几分钟前」与在线判定（只重算显示，不重新请求接口）。 */

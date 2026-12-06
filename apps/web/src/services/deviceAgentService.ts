@@ -223,7 +223,7 @@ export const DEVICE_AGENT_DEFAULT_LOST_CASE_DAYS = 90
 export const DEVICE_AGENT_LOST_EVENT_TYPES: DeviceAgentLostEventType[] = [
   'MARKED', 'PIN_APPLIED', 'PIN_FAILED', 'LOCKED', 'EDITED', 'RECONNECTED', 'NOTIFIED',
   'AUTO_PHOTO_REQUESTED', 'AUTO_PHOTO_SKIPPED', 'AUTO_PHOTO_EXTENDED', 'AUTO_PHOTO_STOPPED',
-  'PIN_VIEWED', 'ACKNOWLEDGED', 'FOUND', 'RELEASED', 'PIN_ERASED',
+  'PIN_VIEWED', 'ACKNOWLEDGED', 'FOUND', 'RELEASED', 'FORCE_CLOSED', 'PIN_ERASED',
 ]
 const MIN_LOST_CASE_DAYS = 1
 const MAX_LOST_CASE_DAYS = 366
@@ -1639,7 +1639,7 @@ export async function getDeviceAgentLostCase(caseId: number): Promise<DeviceAgen
 // 案件下的各个操作共用：POST 到子路径，回更新后的案件。
 async function postDeviceAgentLostCase(
   caseId: number,
-  action: 'edit' | 'acknowledge' | 'auto-photo' | 'found',
+  action: 'edit' | 'acknowledge' | 'auto-photo' | 'found' | 'force-close',
   body: Record<string, unknown>,
 ): Promise<DeviceAgentLostCase> {
   const response = await request.post<ApiResponse<unknown>>(`${API_BASE}/lost-cases/${caseId}/${action}`, body)
@@ -1672,6 +1672,11 @@ export function markDeviceAgentFound(
   note: string | null,
 ): Promise<DeviceAgentLostCase> {
   return postDeviceAgentLostCase(caseId, 'found', { reasonCode, note: note?.trim() || null })
+}
+
+/** 强制结案：不等平板确认，只收「等平板确认」的案件。会删掉解锁 PIN，所以要带上再次确认。 */
+export function forceCloseDeviceAgentLostCase(caseId: number, note: string, acknowledged: boolean): Promise<DeviceAgentLostCase> {
+  return postDeviceAgentLostCase(caseId, 'force-close', { note: note.trim(), acknowledged })
 }
 
 /**

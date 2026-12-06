@@ -574,6 +574,7 @@ export type DeviceAgentLostEventType =
   | 'ACKNOWLEDGED'
   | 'FOUND'
   | 'RELEASED'
+  | 'FORCE_CLOSED'
   | 'PIN_ERASED'
 
 export interface DeviceAgentLostEvent {

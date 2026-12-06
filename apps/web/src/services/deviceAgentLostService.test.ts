@@ -1,6 +1,7 @@
 import {
   acknowledgeDeviceAgentLostCase,
   editDeviceAgentLostCase,
+  forceCloseDeviceAgentLostCase,
   getDeviceAgentDevices,
   getDeviceAgentLostCase,
   getDeviceAgentLostCases,
@@ -191,6 +192,8 @@ async function main() {
   assertEqual(JSON.stringify(lastCall().body), '{"action":"stop","acknowledged":false}', '停止')
   await markDeviceAgentFound(42, 'MISTAKEN', '  ')
   assertEqual(`${lastCall().url} ${JSON.stringify(lastCall().body)}`, `${ADMIN}/lost-cases/42/found {"reasonCode":"MISTAKEN","note":null}`, '误标')
+  await forceCloseDeviceAgentLostCase(42, ' 已吊销 ', true)
+  assertEqual(`${lastCall().method} ${lastCall().url} ${JSON.stringify(lastCall().body)}`, `POST ${ADMIN}/lost-cases/42/force-close {"note":"已吊销","acknowledged":true}`, '强制结案')
   respond(null)
   assert(await rejects(() => acknowledgeDeviceAgentLostCase(42)) instanceof Error, '没有案件的响应按失败处理')
 

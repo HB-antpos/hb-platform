@@ -39,6 +39,7 @@ import type {
   DeviceAgentLostCaseStatus,
   DeviceAgentLostCaseSummary,
   DeviceAgentLostEvent,
+  DeviceAgentLostForceCloseRequest,
   DeviceAgentLostFoundRequest,
   DeviceAgentLostPin,
   DeviceAgentLostPrecheck,
@@ -829,7 +830,7 @@ export function parseDeviceAgentLostPin(value: unknown): DeviceAgentLostPin {
   return { pin, pinAppliedAtUtc: asNullableString(raw.pinAppliedAtUtc) };
 }
 
-export type DeviceAgentLostCaseAction = "edit" | "pin" | "acknowledge" | "auto-photo" | "found" | "locations";
+export type DeviceAgentLostCaseAction = "edit" | "pin" | "acknowledge" | "auto-photo" | "found" | "force-close" | "locations";
 
 export function buildDeviceAgentLostCasePath(caseId: number, action?: DeviceAgentLostCaseAction): string {
   if (asCaseId(caseId) === null) throw new Error("Invalid lost case id");
@@ -993,6 +994,13 @@ export async function postDeviceAgentLostAutoPhoto(caseId: number, action: Devic
 export async function postDeviceAgentLostFound(caseId: number, request: DeviceAgentLostFoundRequest): Promise<DeviceAgentLostCase> {
   const apiClient = await getApiClient();
   const response = await apiClient.post(buildDeviceAgentLostCasePath(caseId, "found"), request);
+  return requireLostCase(normalizeDeviceAgentLostCase(response.data));
+}
+
+/** 强制结案（LostMode）：平板吊销或刷机重新登记、等不到确认时用。只收「等平板确认」的案件，PIN 随之删掉。 */
+export async function postDeviceAgentLostForceClose(caseId: number, request: DeviceAgentLostForceCloseRequest): Promise<DeviceAgentLostCase> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.post(buildDeviceAgentLostCasePath(caseId, "force-close"), request);
   return requireLostCase(normalizeDeviceAgentLostCase(response.data));
 }
 
