@@ -4,12 +4,18 @@
 //   立即定位 / 响铃 / 停止  DeviceRegistration.DeviceAgent.FindDevice
 //   重置锁屏密码           DeviceRegistration.DeviceAgent.ResetLockPassword
 //   锁机应答码             DeviceRegistration.Manage
+//   单台平板锁机设置（改）   DeviceRegistration.Manage（与应答码同一个码：两者都能决定一台平板锁不锁；看随设备列表返回，View 即可）
+//   拍照前检查 / 远程拍照   DeviceRegistration.DeviceAgent.TakePhoto
+//   远程照片列表 / 取图     DeviceRegistration.DeviceAgent.ViewPhoto（保全 / 删除也是这个码，员工 App 第 1 期不做）
+// 最近一条拍照指令的状态随设备列表返回（View），能看查找设备的人都能看到，不需要 ViewPhoto。
 export const DEVICE_AGENT_PERMISSIONS = {
   view: "DeviceRegistration.View",
   manage: "DeviceRegistration.Manage",
   viewLocation: "DeviceRegistration.DeviceAgent.ViewLocation",
   findDevice: "DeviceRegistration.DeviceAgent.FindDevice",
   resetLockPassword: "DeviceRegistration.DeviceAgent.ResetLockPassword",
+  takePhoto: "DeviceRegistration.DeviceAgent.TakePhoto",
+  viewPhoto: "DeviceRegistration.DeviceAgent.ViewPhoto",
 } as const;
 
 export interface DeviceAgentAccess {
@@ -18,6 +24,12 @@ export interface DeviceAgentAccess {
   canFindDevice: boolean;
   canResetLockPassword: boolean;
   canCreateUnlockCode: boolean;
+  /** 能改单台平板的锁机设置（跟随策略 / 强制锁机 / 强制不锁），判定同 canCreateUnlockCode。 */
+  canSetKioskOverride: boolean;
+  /** 能下「拍照」指令（含拍照前检查）。 */
+  canTakePhoto: boolean;
+  /** 能看远程照片列表和照片本身。 */
+  canViewPhoto: boolean;
 }
 
 /**
@@ -32,11 +44,15 @@ export function resolveDeviceAgentAccess(
   isReview: boolean,
 ): DeviceAgentAccess {
   const canView = isAuthenticated && !isReview && hasPermission(DEVICE_AGENT_PERMISSIONS.view);
+  const canManage = canView && hasPermission(DEVICE_AGENT_PERMISSIONS.manage);
   return {
     canView,
     canViewLocation: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.viewLocation),
     canFindDevice: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.findDevice),
     canResetLockPassword: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.resetLockPassword),
-    canCreateUnlockCode: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.manage),
+    canCreateUnlockCode: canManage,
+    canSetKioskOverride: canManage,
+    canTakePhoto: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.takePhoto),
+    canViewPhoto: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.viewPhoto),
   };
 }

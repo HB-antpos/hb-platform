@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
 import {
   buildDeviceAgentDevicePath,
+  buildDeviceAgentPhotoPath,
   clampDeviceAgentLocationDays,
+  clampDeviceAgentPhotoDays,
   DEVICE_AGENT_DEFAULT_LOCATION_DAYS,
+  DEVICE_AGENT_DEFAULT_PHOTO_DAYS,
+  normalizeDeviceAgentBatteryAlerts,
+  normalizeDeviceAgentBatteryHealth,
   normalizeDeviceAgentCommand,
   normalizeDeviceAgentDevice,
   normalizeDeviceAgentDevices,
   normalizeDeviceAgentLocationHistory,
+  normalizeDeviceAgentPhotoList,
+  normalizeDeviceAgentPhotoPrecheck,
   parseDeviceAgentKioskUnlockCode,
+  readDeviceAgentBinaryErrorCode,
+  toDeviceAgentPhotoDataUri,
 } from "./api";
+import { getDeviceAgentErrorCode } from "./logic";
 
 // ───────── 设备行：白名单映射、缺字段给稳定默认值 ─────────
 {
@@ -63,6 +73,9 @@ import {
   assert.equal(empty.findDeviceInScope, false);
   assert.equal(empty.canResetLockPassword, false);
   assert.equal(empty.storeCode, "");
+  assert.equal(empty.batteryReporting, false, "旧版主后台不返回电池字段：按没上报处理");
+  assert.deepEqual(empty.batteryAlerts, []);
+  assert.equal(empty.batteryHealth, null);
 
   // 超长的不可信文本截断
   const long = normalizeDeviceAgentDevice({ deviceId: "d-3", model: "x".repeat(800) });
@@ -70,6 +83,99 @@ import {
 
   assert.deepEqual(normalizeDeviceAgentDevices([{ deviceId: "" }, { deviceId: "a" }, null]).map((item) => item.deviceId), ["a"]);
   assert.deepEqual(normalizeDeviceAgentDevices({}), []);
+}
+
+// ───────── 电池：心跳里的电池一节、未结告警、估算健康度 ─────────
+{
+  const device = normalizeDeviceAgentDevice({
+    deviceId: "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c",
+    batteryReporting: true,
+    lastHeartbeat: {
+      battery: {
+        schema: 1,
+        current: {
+          atMs: 1_765_000_000_000,
+          level: 87,
+          status: 2,
+          plugged: 1,
+          health: 2,
+          temperatureDeciC: 345,
+          voltageMv: 4310,
+          technology: "Li-poly",
+          present: true,
+          cycleCount: "12", // 不是数字当没有
+          thermalStatus: 0,
+          stateOfHealthPercent: 140, // 越界当没有
+          currentNowUa: -1250000,
+        },
+        unavailable: {
+          cycleCount: "UNSUPPORTED_SDK",
+          chargingState: "PERMISSION_DENIED",
+          skinTemperatureC: "SOMETHING_ELSE", // 认不出的原因丢掉
+          level: "NOT_REPORTED", // 非能力类字段的原因丢掉
+        },
+        samples: [{ level: 1 }], // 白名单外的键不进状态
+      },
+    },
+    batteryAlerts: [
+      { id: 7, alertType: "OVERHEAT", severity: 2, openedAtUtc: "2026-12-06T07:00:00Z", lastSeenAtUtc: "2026-12-06T07:55:00Z", closedAtUtc: null, detail: "连续 2 个样本 ≥ 50 ℃" },
+      { id: 8, alertType: "NEW_KIND", severity: 5, detail: "x".repeat(800) },
+      { id: 9, alertType: "CHRONIC_HEAT", severity: 0 },
+      { alertType: "OVERHEAT", severity: 2 }, // 没有编号丢弃
+      { id: 10, alertType: "" }, // 没有类型丢弃
+    ],
+    batteryHealth: { estimatedCapacityMah: 9650, nominalCapacityMah: 10200, healthPercent: 95, statDate: "2026-12-05" },
+  });
+  assert.equal(device.batteryReporting, true);
+  const battery = device.lastHeartbeat?.battery;
+  assert.ok(battery?.current);
+  assert.equal(battery.current.level, 87);
+  assert.equal(battery.current.plugged, 1);
+  assert.equal(battery.current.temperatureDeciC, 345);
+  assert.equal(battery.current.cycleCount, null);
+  assert.equal(battery.current.stateOfHealthPercent, null, "健康百分比越界当没有");
+  assert.equal(battery.current.chargingState, null, "缺字段为 null");
+  assert.equal(battery.current.currentNowUa, -1250000);
+  assert.deepEqual(battery.unavailable, { cycleCount: "UNSUPPORTED_SDK", chargingState: "PERMISSION_DENIED" });
+  assert.equal("samples" in (battery as object), false);
+  assert.deepEqual(device.batteryAlerts.map((alert) => [alert.id, alert.alertType, alert.severity]), [
+    [7, "OVERHEAT", 2],
+    [8, "NEW_KIND", 2],
+    [9, "CHRONIC_HEAT", 1],
+  ], "比 2 大的级别按告警，其余按关注");
+  assert.equal(device.batteryAlerts[0].detail, "连续 2 个样本 ≥ 50 ℃");
+  assert.equal(device.batteryAlerts[1].detail?.length, 501, "证据原文超长截断");
+  assert.equal(device.batteryAlerts[2].openedAtUtc, null);
+  assert.deepEqual(device.batteryHealth, { estimatedCapacityMah: 9650, nominalCapacityMah: 10200, healthPercent: 95, statDate: "2026-12-05" });
+
+  // 旧版管家：心跳里没有电池一节；电池一节不是对象当没有；读不懂的当前状态为 null
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { apps: [] } }).lastHeartbeat?.battery, null);
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { battery: [1] } }).lastHeartbeat?.battery, null);
+  assert.deepEqual(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { battery: { current: "x" } } }).lastHeartbeat?.battery, {
+    current: null,
+    unavailable: {},
+  });
+
+  // 告警条数上限 50
+  assert.equal(normalizeDeviceAgentBatteryAlerts(Array.from({ length: 80 }, (_, index) => ({ id: index, alertType: "OVERHEAT" }))).length, 50);
+  assert.deepEqual(normalizeDeviceAgentBatteryAlerts("x"), []);
+
+  // 估算健康度：没有正的估算容量整节当没有；标称 / 百分比 / 日期各自兜底
+  assert.equal(normalizeDeviceAgentBatteryHealth(null), null);
+  assert.equal(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 0, healthPercent: 90 }), null);
+  assert.equal(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: "9650" }), null);
+  assert.deepEqual(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 9650, nominalCapacityMah: null, healthPercent: null, statDate: "2026-12-05" }), {
+    estimatedCapacityMah: 9650,
+    nominalCapacityMah: null,
+    healthPercent: null,
+    statDate: "2026-12-05",
+  }, "对照表里没有这个机型：只有估算容量");
+  assert.deepEqual(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 9650, nominalCapacityMah: -1, healthPercent: -3, statDate: "05/12/2026" }), {
+    estimatedCapacityMah: 9650,
+    nominalCapacityMah: null,
+    healthPercent: null,
+    statDate: null,
+  });
 }
 
 // ───────── 指令：认不出的状态按「结果不明」，不能当完成 ─────────
@@ -109,5 +215,239 @@ assert.throws(() => parseDeviceAgentKioskUnlockCode({ code: "4827" }), "不是 8
 assert.throws(() => parseDeviceAgentKioskUnlockCode(null));
 assert.equal(buildDeviceAgentDevicePath("a/b c"), "/device-agent/admin/devices/a%2Fb%20c");
 assert.equal(buildDeviceAgentDevicePath("d-1", "stop-ring"), "/device-agent/admin/devices/d-1/stop-ring");
+
+// ───────── 远程拍照：设备行新字段（旧版主后台没有这些字段时按不能拍处理） ─────────
+{
+  const device = normalizeDeviceAgentDevice({
+    deviceId: "d-1",
+    photoInScope: true,
+    photoReporting: true,
+    canTakePhoto: false,
+    photoUnavailableReason: "PERMISSION_NOT_GRANTED",
+    latestPhotoCommand: { commandId: 77, type: "photo", status: "Done", resultDetail: "front:OK back:CAMERA_IN_USE" },
+    latestPhotoUploadedCount: 1,
+    lastHeartbeat: {
+      apps: [],
+      // 心跳的相机一节只当能力信息，第 1 期员工 App 不展示：不进状态。
+      camera: { permission: "GRANTED", lenses: { front: true, back: true }, lastCapture: { commandId: 1 } },
+    },
+  });
+  assert.equal(device.photoInScope, true);
+  assert.equal(device.photoReporting, true);
+  assert.equal(device.canTakePhoto, false);
+  assert.equal(device.photoUnavailableReason, "PERMISSION_NOT_GRANTED");
+  assert.equal(device.latestPhotoCommand?.commandId, 77);
+  assert.equal(device.latestPhotoCommand?.type, "photo");
+  assert.equal(device.latestPhotoCommand?.resultDetail, "front:OK back:CAMERA_IN_USE");
+  assert.equal(device.latestPhotoUploadedCount, 1);
+  assert.equal("camera" in (device.lastHeartbeat as object), false);
+
+  const legacy = normalizeDeviceAgentDevice({ deviceId: "d-2", canFindDevice: true });
+  assert.equal(legacy.photoInScope, false, "旧版主后台：不在拍照范围");
+  assert.equal(legacy.photoReporting, false);
+  assert.equal(legacy.canTakePhoto, false, "旧版主后台：不能拍");
+  assert.equal(legacy.photoUnavailableReason, null);
+  assert.equal(legacy.latestPhotoCommand, null);
+  assert.equal(legacy.latestPhotoUploadedCount, 0);
+
+  const weird = normalizeDeviceAgentDevice({
+    deviceId: "d-3",
+    canTakePhoto: "true",
+    latestPhotoUploadedCount: -1,
+    photoUnavailableReason: "x".repeat(300),
+  });
+  assert.equal(weird.canTakePhoto, false, "只认明确的 true");
+  assert.equal(weird.latestPhotoUploadedCount, 0, "负数当 0");
+  assert.equal(weird.photoUnavailableReason?.length, 101, "原因码按短字段截断");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d-4", latestPhotoUploadedCount: 1.5 }).latestPhotoUploadedCount, 0);
+}
+
+// ───────── 远程拍照：拍照前检查（缺项按「不能拍、次数用完」这种安全方向） ─────────
+{
+  assert.deepEqual(
+    normalizeDeviceAgentPhotoPrecheck({
+      canTakePhoto: true,
+      unavailableReason: null,
+      quotaLimit: 3,
+      quotaRemaining: 2,
+      quotaNextSlotAtUtc: "2026-12-07T01:00:00Z",
+      commandPending: false,
+      network: "AWAY",
+      networkObservedAtUtc: "2026-12-06T10:00:00Z",
+    }),
+    {
+      canTakePhoto: true,
+      unavailableReason: null,
+      quotaLimit: 3,
+      quotaRemaining: 2,
+      quotaNextSlotAtUtc: "2026-12-07T01:00:00Z",
+      commandPending: false,
+      network: "AWAY",
+      networkObservedAtUtc: "2026-12-06T10:00:00Z",
+    },
+  );
+  const empty = normalizeDeviceAgentPhotoPrecheck(null);
+  assert.equal(empty.canTakePhoto, false);
+  assert.equal(empty.quotaLimit, 3, "没给上限按 3 次显示");
+  assert.equal(empty.quotaRemaining, 0, "没给剩余次数按用完");
+  assert.equal(empty.network, "UNKNOWN");
+  assert.equal(normalizeDeviceAgentPhotoPrecheck({ network: "HOME" }).network, "UNKNOWN", "认不出的结论不能当在门店");
+  assert.equal(normalizeDeviceAgentPhotoPrecheck({ quotaLimit: 3, quotaRemaining: 9 }).quotaRemaining, 3, "剩余次数不超过上限");
+  assert.equal(normalizeDeviceAgentPhotoPrecheck({ quotaRemaining: -2 }).quotaRemaining, 0);
+  assert.equal(normalizeDeviceAgentPhotoPrecheck({ commandPending: 1 }).commandPending, false);
+}
+
+// ───────── 远程照片列表：编号不合法的照片丢弃，认不出的状态不能当可看 ─────────
+{
+  const list = normalizeDeviceAgentPhotoList({
+    deviceId: "d-1",
+    storeCode: "1042",
+    retentionDays: 30,
+    groups: [
+      {
+        commandId: 123,
+        status: "Done",
+        resultDetail: "front:OK back:OK",
+        requestedBy: "SeanPan",
+        requestedAtUtc: "2026-12-06T10:00:00Z",
+        finishedAtUtc: "2026-12-06T10:00:12Z",
+        expiresAtUtc: "2026-12-06T10:30:00Z",
+        storeCode: "1042",
+        reasonCode: "NOT_FOUND_IN_STORE",
+        reasonNote: null,
+        viewCount: 2,
+        viewers: ["SeanPan", 42],
+        photos: [
+          {
+            photoId: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+            commandId: 123,
+            lens: "front",
+            capturedAtUtc: "2026-12-06T10:00:05Z",
+            receivedAtUtc: "2026-12-06T10:00:09Z",
+            width: 1600,
+            height: 1200,
+            bytes: 234567,
+            isDark: true,
+            expiresAtUtc: "2027-01-05T10:00:09Z",
+            held: false,
+            state: "AVAILABLE",
+          },
+          { photoId: "../../policy", lens: "back", state: "AVAILABLE" },
+          { photoId: "a1b2", lens: "back", state: "SHREDDED", held: true, heldBy: "Boss", holdReason: "已报警" },
+          { photoId: "a1b3", lens: "back", state: "DELETED" },
+        ],
+      },
+      { status: "Done" }, // 没有指令编号丢弃
+      { commandId: 124, status: "Weird", photos: null },
+    ],
+  });
+  assert.equal(list.deviceId, "d-1");
+  assert.equal(list.retentionDays, 30);
+  assert.equal(list.groups.length, 2);
+  const [group, pending] = list.groups;
+  assert.equal(group.reasonCode, "NOT_FOUND_IN_STORE");
+  assert.deepEqual(group.viewers, ["SeanPan"]);
+  assert.equal(group.viewCount, 2);
+  assert.deepEqual(group.photos.map((photo) => photo.photoId), ["3f2504e0-4f89-11d3-9a0c-0305e82c3301", "a1b2"], "编号不合法的丢弃；一组最多 2 张");
+  assert.equal(group.photos[0].isDark, true);
+  assert.equal(group.photos[0].state, "AVAILABLE");
+  assert.equal(group.photos[1].state, "UNKNOWN", "认不出的状态当不可查看");
+  assert.equal(group.photos[1].commandId, 123, "照片没带指令编号时用所在组的");
+  assert.equal(group.photos[1].held, true);
+  assert.equal(group.photos[1].holdReason, "已报警");
+  assert.equal(pending.status, "Unknown", "认不出的指令状态按结果不明");
+  assert.deepEqual(pending.photos, []);
+  assert.deepEqual(normalizeDeviceAgentPhotoList(null).groups, []);
+  assert.equal(normalizeDeviceAgentPhotoList({ groups: Array.from({ length: 250 }, (_, index) => ({ commandId: index })) }).groups.length, 200);
+}
+
+// ───────── 远程照片：取图路径、天数、字节 → data: 地址 ─────────
+{
+  assert.equal(buildDeviceAgentDevicePath("d-1", "photo-precheck"), "/device-agent/admin/devices/d-1/photo-precheck");
+  assert.equal(buildDeviceAgentDevicePath("d-1", "photo"), "/device-agent/admin/devices/d-1/photo");
+  assert.equal(buildDeviceAgentDevicePath("d-1", "photos"), "/device-agent/admin/devices/d-1/photos");
+  assert.equal(
+    buildDeviceAgentPhotoPath("3f2504e0-4f89-11d3-9a0c-0305e82c3301"),
+    "/device-agent/admin/photos/3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+  );
+  assert.equal(buildDeviceAgentPhotoPath("../devices"), null, "编号不合法不发请求");
+  assert.equal(buildDeviceAgentPhotoPath(""), null);
+  assert.equal(clampDeviceAgentPhotoDays(0), 1);
+  assert.equal(clampDeviceAgentPhotoDays(120), 90);
+  assert.equal(clampDeviceAgentPhotoDays(Number.NaN), DEVICE_AGENT_DEFAULT_PHOTO_DAYS);
+  assert.equal(DEVICE_AGENT_DEFAULT_PHOTO_DAYS, 30);
+
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  assert.equal(toDeviceAgentPhotoDataUri(jpeg.buffer), "data:image/jpeg;base64,/9j/4AAQ");
+  assert.equal(toDeviceAgentPhotoDataUri(jpeg), "data:image/jpeg;base64,/9j/4AAQ", "Uint8Array 也认");
+  assert.throws(() => toDeviceAgentPhotoDataUri(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer), /DEVICE_AGENT_PHOTO_UNSUPPORTED/, "不是 JPEG 不显示");
+  assert.throws(() => toDeviceAgentPhotoDataUri("{}"), /DEVICE_AGENT_PHOTO_UNSUPPORTED/);
+  const huge = new Uint8Array(2 * 1024 * 1024 + 1);
+  huge.set([0xff, 0xd8, 0xff]);
+  assert.throws(() => toDeviceAgentPhotoDataUri(huge.buffer), /DEVICE_AGENT_PHOTO_UNSUPPORTED/, "超大响应不进内存");
+}
+
+// ───────── 远程照片：二进制错误体里的错误码 ─────────
+{
+  const body = new TextEncoder().encode(JSON.stringify({ success: false, errorCode: "DEVICE_AGENT_PHOTO_NOT_FOUND", message: "照片已删除" }));
+  assert.equal(readDeviceAgentBinaryErrorCode(body.buffer), "DEVICE_AGENT_PHOTO_NOT_FOUND", "中文提示里的字节不影响解析");
+  assert.equal(readDeviceAgentBinaryErrorCode({ errorCode: "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE" }), "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE");
+  assert.equal(readDeviceAgentBinaryErrorCode(new Uint8Array([0xff, 0xd8, 0xff]).buffer), null, "图片字节不是 JSON");
+  assert.equal(readDeviceAgentBinaryErrorCode(new TextEncoder().encode('{"errorCode":"SOMETHING"}').buffer), null, "只认 DEVICE_AGENT_*");
+  assert.equal(readDeviceAgentBinaryErrorCode(undefined), null);
+  // 挪到 code 上后，通用的错误码解析能读到
+  const error = Object.assign(new Error("DEVICE_AGENT_PHOTO_NOT_FOUND"), { code: "DEVICE_AGENT_PHOTO_NOT_FOUND" });
+  assert.equal(getDeviceAgentErrorCode(error), "DEVICE_AGENT_PHOTO_NOT_FOUND");
+}
+
+// ───────── 本机锁机设置（设备级锁机）：设备行新字段；缺字段或认不出的按跟随策略、不锁、总开关关着 ─────────
+{
+  const device = normalizeDeviceAgentDevice({
+    deviceId: "d-1",
+    storeCode: "1042",
+    kioskState: "LOCKED",
+    kioskOverride: "lock",
+    kioskOverrideNote: "单独锁这台测试机",
+    kioskOverrideChangedAtUtc: "2026-12-06T10:00:00Z",
+    kioskOverrideChangedBy: "SeanPan",
+    kioskEffectiveLocked: true,
+    kioskEffectiveSource: "device",
+  });
+  assert.equal(device.kioskOverride, "lock");
+  assert.equal(device.kioskOverrideNote, "单独锁这台测试机");
+  assert.equal(device.kioskOverrideChangedAtUtc, "2026-12-06T10:00:00Z");
+  assert.equal(device.kioskOverrideChangedBy, "SeanPan");
+  assert.equal(device.kioskEffectiveLocked, true);
+  assert.equal(device.kioskEffectiveSource, "device");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d", kioskOverride: "unlock", kioskEffectiveSource: "store" }).kioskOverride, "unlock");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d", kioskEffectiveSource: "store" }).kioskEffectiveSource, "store");
+
+  const legacy = normalizeDeviceAgentDevice({ deviceId: "d-2", kioskState: "LOCKED" });
+  assert.equal(legacy.kioskOverride, "follow", "旧版主后台：按跟随策略");
+  assert.equal(legacy.kioskOverrideNote, null);
+  assert.equal(legacy.kioskOverrideChangedAtUtc, null);
+  assert.equal(legacy.kioskOverrideChangedBy, null);
+  assert.equal(legacy.kioskEffectiveLocked, false, "旧版主后台：按不要求锁机");
+  assert.equal(legacy.kioskEffectiveSource, "policyOff", "与「不锁」一致，也与主后台 DTO 默认值一致");
+
+  const weird = normalizeDeviceAgentDevice({
+    deviceId: "d-3",
+    kioskOverride: "LOCK_FOREVER",
+    kioskEffectiveLocked: "true",
+    kioskEffectiveSource: "somewhere",
+    kioskOverrideNote: "   ",
+    kioskOverrideChangedBy: "x".repeat(300),
+  });
+  assert.equal(weird.kioskOverride, "follow", "认不出的模式不能当成强制锁机 / 强制不锁");
+  assert.equal(weird.kioskEffectiveLocked, false, "只认明确的 true");
+  assert.equal(weird.kioskEffectiveSource, "policyOff");
+  assert.equal(weird.kioskOverrideNote, null, "空白备注当没有");
+  assert.equal(weird.kioskOverrideChangedBy?.length, 101, "修改人按短字段截断");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d-4", kioskOverride: 1 }).kioskOverride, "follow");
+
+  // 请求路径：PUT devices/{id}/kiosk-override（设备编号转义）
+  assert.equal(buildDeviceAgentDevicePath("d-1", "kiosk-override"), "/device-agent/admin/devices/d-1/kiosk-override");
+  assert.equal(buildDeviceAgentDevicePath("a/b", "kiosk-override"), "/device-agent/admin/devices/a%2Fb/kiosk-override");
+}
 
 console.log("device-agent api-normalization ok");
