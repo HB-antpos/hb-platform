@@ -433,13 +433,19 @@ class KioskHomeActivity : Activity() {
       inputType = InputType.TYPE_CLASS_NUMBER
       setHint(R.string.kiosk_unlock_code_hint)
     }
+    // AlertDialog.setView 直接放控件时系统不加左右内边距，输入框会贴着对话框边（联想实测）。
+    // 外面包一层留 20dp：EditText 自带约 4dp 内缩，合起来和标题、正文的 24dp 左边对齐。
+    val inputFrame = FrameLayout(this).apply {
+      setPadding(dp(20), dp(8), dp(20), 0)
+      addView(input, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
     dialogOpen = true
     handler.removeCallbacks(autoLaunch)
     clearCountdown()
     AlertDialog.Builder(this)
       .setTitle(R.string.kiosk_unlock_title)
       .setMessage(getString(R.string.kiosk_unlock_message, challenge.chunked(4).joinToString(" ")))
-      .setView(input)
+      .setView(inputFrame)
       .setNegativeButton(android.R.string.cancel, null)
       .setPositiveButton(android.R.string.ok) { _, _ -> submitUnlock(deviceKey, challenge, input.text.toString()) }
       .setOnDismissListener {
