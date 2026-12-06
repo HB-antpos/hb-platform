@@ -5,12 +5,21 @@ import { resolveDeviceAgentAccess } from "./access";
 import {
   fetchDeviceAgentDevices,
   fetchDeviceAgentLocations,
+  fetchDeviceAgentPhotoPrecheck,
+  fetchDeviceAgentPhotos,
   fetchDeviceAgentPolicyVersion,
   postDeviceAgentFindCommand,
+  postDeviceAgentPhotoCommand,
+  putDeviceAgentKioskOverride,
   resetDeviceAgentLockPassword,
 } from "./api";
 import { deviceAgentKeys } from "./routes";
-import type { DeviceAgentDevice, DeviceAgentFindCommandType } from "./types";
+import type {
+  DeviceAgentDevice,
+  DeviceAgentFindCommandType,
+  DeviceAgentKioskOverrideRequest,
+  DeviceAgentPhotoRequest,
+} from "./types";
 
 /**
  * 当前账号在设备管家里能做什么（见 access.ts 的接口对照表）。
@@ -93,6 +102,62 @@ export function useDeviceAgentLockReset(deviceId: string) {
     onSuccess: replace,
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });
+    },
+  });
+}
+
+/**
+ * 改本机锁机设置（要 Manage）。成功后把返回的这一行写回列表缓存：锁机页的设置、「实际生效」与列表卡片的「本机强制」立刻跟上。
+ * 被拒多半是页面状态旧了（刚被吊销、别人刚改过），失败后重读列表。
+ */
+export function useDeviceAgentSetKioskOverride(deviceId: string) {
+  const queryClient = useQueryClient();
+  const replace = useReplaceDeviceInCache();
+  return useMutation({
+    mutationFn: (request: DeviceAgentKioskOverrideRequest) => putDeviceAgentKioskOverride(deviceId, request),
+    onSuccess: replace,
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });
+    },
+  });
+}
+
+/** 拍照前检查（要 TakePhoto）：每次打开拍照弹层重新查，不复用旧结果（次数、在不在门店随时会变），关掉就从缓存里删。 */
+export function useDeviceAgentPhotoPrecheck(deviceId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: deviceAgentKeys.photoPrecheck(deviceId),
+    queryFn: () => fetchDeviceAgentPhotoPrecheck(deviceId),
+    enabled: enabled && Boolean(deviceId),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/** 远程照片列表（要 ViewPhoto），只有元数据。照理由、发起人都属敏感信息：离开页面一分钟后从内存缓存里清掉。 */
+export function useDeviceAgentPhotos(deviceId: string, days: number, enabled: boolean) {
+  return useQuery({
+    queryKey: deviceAgentKeys.photos(deviceId, days),
+    queryFn: () => fetchDeviceAgentPhotos(deviceId, days),
+    enabled: enabled && Boolean(deviceId),
+    staleTime: 15_000,
+    gcTime: 60_000,
+  });
+}
+
+/** 下「拍照」指令。成功后写回设备行（按钮立刻显示「等平板执行」）并让照片列表重读；被拒多半是页面状态旧了，重读列表和检查结果。 */
+export function useDeviceAgentTakePhoto(deviceId: string) {
+  const queryClient = useQueryClient();
+  const replace = useReplaceDeviceInCache();
+  return useMutation({
+    mutationFn: (request: DeviceAgentPhotoRequest) => postDeviceAgentPhotoCommand(deviceId, request),
+    onSuccess: (updated) => {
+      replace(updated);
+      void queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "photos", deviceId] });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.photoPrecheck(deviceId) });
     },
   });
 }

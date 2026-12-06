@@ -1,4 +1,5 @@
-// 详情 · 锁机：锁机状态与原因、生成应答码（Manage）、重置锁屏密码（ResetLockPassword，带确认与前置检查）。
+// 详情 · 锁机：锁机状态与原因、生成应答码（Manage）、本机锁机设置（看：View；改：Manage，已吊销不能改）、
+// 重置锁屏密码（ResetLockPassword，带确认与前置检查）。
 import { useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { StatusTag } from "@/components/device-management/primitives";
@@ -7,13 +8,22 @@ import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import type { DeviceAgentAccess } from "./access";
 import { DeviceAgentCommandSummary } from "./command-summary";
 import { useDeviceAgentLockReset } from "./hooks";
+import { KioskOverrideSheet } from "./kiosk-override-sheet";
 import {
   DEVICE_AGENT_KIOSK_CHANGE_REASONS,
   getDeviceAgentKnownValue,
   getDeviceAgentLockResetBlocker,
+  isDeviceAgentKioskOverrideInactive,
   resolveDeviceAgentErrorKey,
 } from "./logic";
-import { DEVICE_AGENT_ERROR_KEYS, formatDeviceAgentDateTime, formatDeviceAgentTitle, getDeviceAgentKioskTag } from "./presentation";
+import {
+  DEVICE_AGENT_ERROR_KEYS,
+  formatDeviceAgentDateTime,
+  formatDeviceAgentKioskEffective,
+  formatDeviceAgentTitle,
+  getDeviceAgentKioskOverrideModeTag,
+  getDeviceAgentKioskTag,
+} from "./presentation";
 import type { DeviceAgentDevice } from "./types";
 import { ActionRow, HintText, InfoRows, SectionCard } from "./ui";
 import { UnlockCodeSheet } from "./unlock-code-sheet";
@@ -32,6 +42,7 @@ export function LockTab({
   onMessage: (message: string) => void;
 }) {
   const [unlockOpen, setUnlockOpen] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const lockReset = useDeviceAgentLockReset(device.deviceId);
   const kioskTag = getDeviceAgentKioskTag(device, t);
   const kiosk = device.lastHeartbeat?.kiosk ?? null;
@@ -54,6 +65,26 @@ export function LockTab({
       ...(kiosk.detail ? [{ label: t("kioskDetail.detail"), value: kiosk.detail }] : []),
     ]
     : [];
+
+  // 本机锁机设置：已吊销的平板取不到策略，主后台也不让改，所以不给修改入口。
+  const revoked = Boolean(device.revokedAtUtc);
+  const canEditOverride = access.canSetKioskOverride && !revoked;
+  const overrideTag = getDeviceAgentKioskOverrideModeTag(device, t);
+  const overrideRows = [
+    { label: t("kioskOverride.effective"), value: formatDeviceAgentKioskEffective(device, t) },
+    {
+      label: t("kioskOverride.lastChange"),
+      value: !device.kioskOverrideChangedAtUtc
+        ? t("kioskOverride.never")
+        : device.kioskOverrideChangedBy
+          ? t("kioskOverride.lastChangeValue", {
+            by: device.kioskOverrideChangedBy,
+            at: formatDeviceAgentDateTime(device.kioskOverrideChangedAtUtc),
+          })
+          : formatDeviceAgentDateTime(device.kioskOverrideChangedAtUtc),
+    },
+    ...(device.kioskOverrideNote ? [{ label: t("kioskOverride.note"), value: device.kioskOverrideNote }] : []),
+  ];
 
   // 清空锁屏密码后任何人不用密码就能进入：先过前置检查，再弹确认（文案与网页端一致）。
   const confirmReset = () => {
@@ -115,6 +146,28 @@ export function LockTab({
         ) : null}
       </SectionCard>
 
+      <SectionCard padded={false}>
+        <ActionRow
+          first
+          icon="cellphone-cog"
+          label={t("kioskOverride.title")}
+          right={<StatusTag tone={overrideTag.tone} label={overrideTag.label} icon={overrideTag.icon} />}
+        />
+        <View style={styles.details}>
+          <HintText>{t(`kioskOverride.modeHint.${device.kioskOverride}`)}</HintText>
+          {isDeviceAgentKioskOverrideInactive(device) ? (
+            <HintText tone="warn">{t("kioskOverride.inactive", { mode: t(`kioskOverride.mode.${device.kioskOverride}`) })}</HintText>
+          ) : null}
+          <InfoRows items={overrideRows} />
+          {revoked
+            ? (access.canSetKioskOverride ? <HintText>{t("kioskOverride.revokedNote")}</HintText> : null)
+            : <HintText>{t("kioskOverride.effectiveHint")}</HintText>}
+        </View>
+        {canEditOverride ? (
+          <ActionRow icon="pencil-outline" label={t("kioskOverride.action")} onPress={() => setOverrideOpen(true)} />
+        ) : null}
+      </SectionCard>
+
       {access.canResetLockPassword ? (
         <SectionCard title={t("lockReset.title")}>
           <HintText tone={blocker && blocker !== "pending" ? "warn" : undefined}>
@@ -130,6 +183,20 @@ export function LockTab({
 
       {access.canCreateUnlockCode ? (
         <UnlockCodeSheet visible={unlockOpen} device={device} t={t} onDismiss={() => setUnlockOpen(false)} />
+      ) : null}
+
+      {canEditOverride ? (
+        <KioskOverrideSheet
+          visible={overrideOpen}
+          device={device}
+          t={t}
+          onDismiss={() => setOverrideOpen(false)}
+          onSaved={(modeChanged) => {
+            // 先关弹层再提示：页面的 Snackbar 会被弹层的原生 Modal 压住。
+            setOverrideOpen(false);
+            onMessage(t(modeChanged ? "kioskOverride.success" : "kioskOverride.successNote"));
+          }}
+        />
       ) : null}
     </View>
   );

@@ -1,29 +1,62 @@
 import assert from "node:assert/strict";
 import {
+  formatDeviceAgentBatteryTemperature,
+  getDeviceAgentBatteryCellState,
+  getDeviceAgentBatteryFieldState,
+  getDeviceAgentBatteryMaxSeverity,
+  getDeviceAgentOpenBatteryAlerts,
+  getDeviceAgentPlugSources,
+  isDeviceAgentBatteryAbnormal,
+  isDeviceAgentBatteryPlugged,
+} from "./battery-logic";
+import {
+  buildDeviceAgentKioskOverrideRequest,
   buildDeviceAgentMapLinks,
   buildOsmMosaic,
+  DEVICE_AGENT_KIOSK_OVERRIDE_MODES,
+  DEVICE_AGENT_KIOSK_OVERRIDE_NOTE_MAX_LENGTH,
   countDeviceAgentListFilters,
   filterDeviceAgentDevices,
   getDeviceAgentConnectivity,
   getDeviceAgentErrorCode,
+  buildDeviceAgentPhotoRequest,
   getDeviceAgentFindActionBlocker,
+  getDeviceAgentLatestPhotoCommand,
   getDeviceAgentLockResetBlocker,
+  getDeviceAgentPhotoBlocker,
+  getDeviceAgentPhotoCommandState,
+  getDeviceAgentPhotoPrecheckBlocker,
+  getDeviceAgentPhotoUnavailableReason,
+  isDeviceAgentPhotoViewable,
+  parseDeviceAgentPhotoResultDetail,
+  sortDeviceAgentPhotos,
   isDeviceAgentKioskEngaged,
+  isDeviceAgentKioskOverrideInactive,
   isDeviceAgentPolicyBehind,
   listDeviceAgentStoreCodes,
   normalizeDeviceAgentKioskChallenge,
   OSM_TILE_SIZE,
+  parseDeviceAgentListFilter,
   pickOsmZoom,
   resolveDeviceAgentErrorKey,
 } from "./logic";
 import {
   DEVICE_AGENT_ERROR_KEYS,
+  describeDeviceAgentPhotoState,
+  formatDeviceAgentBatteryAlertType,
+  formatDeviceAgentBatteryCode,
   formatDeviceAgentDateTime,
+  formatDeviceAgentPlugType,
+  getDeviceAgentBatteryAlertTag,
+  getDeviceAgentBatteryLine,
+  formatDeviceAgentKioskEffective,
   getDeviceAgentConnectivityTag,
   getDeviceAgentFindTag,
+  getDeviceAgentKioskOverrideModeTag,
+  getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
 } from "./presentation";
-import type { DeviceAgentDevice } from "./types";
+import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentPhotoPrecheck } from "./types";
 
 const NOW = Date.parse("2026-12-06T08:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -51,10 +84,80 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     kioskState: null,
     kioskNeedsAttention: false,
     kioskAttentionReason: null,
+    kioskOverride: "follow",
+    kioskOverrideNote: null,
+    kioskOverrideChangedAtUtc: null,
+    kioskOverrideChangedBy: null,
+    kioskEffectiveLocked: false,
+    kioskEffectiveSource: "store",
     findDeviceInScope: false,
     findDeviceReporting: false,
     canFindDevice: false,
     latestFindCommand: null,
+    photoInScope: false,
+    photoReporting: false,
+    canTakePhoto: false,
+    photoUnavailableReason: null,
+    latestPhotoCommand: null,
+    latestPhotoUploadedCount: 0,
+    batteryReporting: false,
+    batteryAlerts: [],
+    batteryHealth: null,
+    ...overrides,
+  };
+}
+
+function command(overrides: Partial<DeviceAgentCommand> = {}): DeviceAgentCommand {
+  return {
+    commandId: 9,
+    type: "photo",
+    status: "Pending",
+    requestedBy: "SeanPan",
+    requestedAtUtc: minutesAgo(2),
+    expiresAtUtc: minutesAgo(-28),
+    deliveredAtUtc: null,
+    finishedAtUtc: null,
+    resultDetail: null,
+    ...overrides,
+  };
+}
+
+function heartbeat(overrides: Partial<DeviceAgentHeartbeat> = {}): DeviceAgentHeartbeat {
+  return { apps: [], policyProblems: [], cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null, battery: null, ...overrides };
+}
+
+function batteryCurrent(overrides: Partial<DeviceAgentBatteryCurrent> = {}): DeviceAgentBatteryCurrent {
+  return {
+    atMs: Date.parse("2026-12-06T07:58:00Z"),
+    level: 87,
+    status: 2,
+    plugged: 1,
+    health: 2,
+    temperatureDeciC: 345,
+    voltageMv: 4310,
+    technology: "Li-poly",
+    present: true,
+    cycleCount: null,
+    chargingState: null,
+    capacityLevel: null,
+    chargeCounterUah: null,
+    currentNowUa: null,
+    thermalStatus: 0,
+    skinTemperatureC: null,
+    stateOfHealthPercent: null,
+    ...overrides,
+  };
+}
+
+function alert(id: number, overrides: Partial<DeviceAgentBatteryAlert> = {}): DeviceAgentBatteryAlert {
+  return {
+    id,
+    alertType: "OVERHEAT",
+    severity: 1,
+    openedAtUtc: minutesAgo(60),
+    lastSeenAtUtc: minutesAgo(5),
+    closedAtUtc: null,
+    detail: null,
     ...overrides,
   };
 }
@@ -84,7 +187,7 @@ assert.equal(
     device({ deviceId: "never", storeCode: "1013", lastHeartbeatAtUtc: null, kioskState: "MAINTENANCE" }),
     device({ deviceId: "revoked", revokedAtUtc: minutesAgo(60), kioskState: "LOCKED" }),
   ];
-  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, online: 1, offline: 2, locked: 2 });
+  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, online: 1, offline: 2, locked: 2, battery: 0 });
   assert.equal(isDeviceAgentKioskEngaged(list[3]), false, "已吊销的锁机状态是旧的，不算锁机中");
   assert.deepEqual(
     filterDeviceAgentDevices(list, { filter: "all", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
@@ -107,6 +210,107 @@ assert.equal(
   assert.deepEqual(listDeviceAgentStoreCodes([device({ storeCode: "1042" }), device({ storeCode: "201" }), device({ storeCode: "1042" })]), ["201", "1042"]);
 }
 
+// ───────── 电池：插电位掩码、格式、卡片一行与告警标签 ─────────
+{
+  assert.deepEqual(getDeviceAgentPlugSources(0), [], "0 = 没插电");
+  assert.deepEqual(getDeviceAgentPlugSources(1 | 4), ["ac", "wireless"]);
+  assert.deepEqual(getDeviceAgentPlugSources(16 | 2), ["usb", "other"], "认不出的位归成 other");
+  assert.equal(getDeviceAgentPlugSources(-1), null);
+  assert.equal(getDeviceAgentPlugSources(1.5), null);
+  assert.equal(isDeviceAgentBatteryPlugged(null), null, "读不到不能当没插电");
+  assert.equal(formatDeviceAgentBatteryTemperature(345), "34.5 ℃");
+  assert.equal(formatDeviceAgentPlugType(2 | 8, t), "deviceAgent:battery.plugSource.usb + deviceAgent:battery.plugSource.dock");
+  assert.equal(formatDeviceAgentPlugType(0, t), "deviceAgent:battery.plugSource.none");
+  assert.equal(formatDeviceAgentPlugType(null, t), null);
+  assert.equal(formatDeviceAgentBatteryCode("health", 3, t), "deviceAgent:battery.values.health.3");
+  assert.equal(formatDeviceAgentBatteryCode("health", 99, t), 'deviceAgent:battery.unknownCode{"value":99}', "认不出的数字不当文案键用");
+  assert.equal(formatDeviceAgentBatteryAlertType("OVERHEAT", t), "deviceAgent:battery.alertType.OVERHEAT");
+  assert.equal(formatDeviceAgentBatteryAlertType("NEW_TYPE", t), "NEW_TYPE", "新类型按原文显示");
+
+  // 卡片一行：从未上报 / 已吊销不显示；管家过旧、读不懂灰字；有数据「87% · 插电 · 34.5 ℃」
+  assert.equal(getDeviceAgentBatteryCellState(device({ lastHeartbeatAtUtc: null })), "neverReported");
+  assert.equal(getDeviceAgentBatteryLine(device({ lastHeartbeatAtUtc: null }), t), null);
+  assert.equal(getDeviceAgentBatteryCellState(device({ lastHeartbeat: heartbeat() })), "notReporting");
+  assert.deepEqual(getDeviceAgentBatteryLine(device({ lastHeartbeat: heartbeat() }), t), {
+    text: "deviceAgent:battery.notReported",
+    icon: "battery-unknown",
+    muted: true,
+  });
+  assert.equal(
+    getDeviceAgentBatteryCellState(device({ batteryReporting: true, lastHeartbeat: heartbeat({ battery: { current: null, unavailable: {} } }) })),
+    "unreadable",
+  );
+  const withBattery = device({ batteryReporting: true, lastHeartbeat: heartbeat({ battery: { current: batteryCurrent(), unavailable: {} } }) });
+  assert.equal(getDeviceAgentBatteryCellState(withBattery), "ok");
+  assert.deepEqual(getDeviceAgentBatteryLine(withBattery, t), {
+    text: "87% · deviceAgent:battery.plugged.yes · 34.5 ℃",
+    icon: "battery-charging-outline",
+    muted: false,
+  });
+  assert.equal(
+    getDeviceAgentBatteryLine(device({ lastHeartbeat: heartbeat({ battery: { current: batteryCurrent({ plugged: 0, temperatureDeciC: null }), unavailable: {} } }) }), t)?.text,
+    "87% · deviceAgent:battery.plugged.no",
+    "读不到的段跳过；主后台没带 batteryReporting 但心跳里有数据照样显示",
+  );
+  assert.equal(getDeviceAgentBatteryLine(device({ ...withBattery, revokedAtUtc: minutesAgo(1) }), t), null, "已吊销不显示电池");
+
+  // 逐项：有值优先；没值看原因，没写原因按「本机型不提供」
+  const battery = { current: batteryCurrent({ cycleCount: 12 }), unavailable: { cycleCount: "UNSUPPORTED_SDK" as const, chargingState: "PERMISSION_DENIED" as const } };
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "cycleCount"), { kind: "value", value: 12 });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "chargingState"), { kind: "unavailable", reason: "PERMISSION_DENIED" });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "voltageMv"), { kind: "value", value: 4310 });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "skinTemperatureC"), { kind: "unavailable", reason: "NOT_REPORTED" });
+
+  // 告警：只取未结的，级别降序、开始时间降序；标签取最严重的一条，多条写「+N」
+  const alerts = [
+    alert(1, { alertType: "CHRONIC_HEAT", severity: 1, openedAtUtc: minutesAgo(600) }),
+    alert(2, { alertType: "PLUGGED_DRAIN", severity: 2, openedAtUtc: minutesAgo(30) }),
+    alert(3, { alertType: "OVERHEAT", severity: 2, openedAtUtc: minutesAgo(10) }),
+    alert(4, { alertType: "LOW_BATTERY", severity: 2, closedAtUtc: minutesAgo(1) }),
+  ];
+  const alerting = device({ batteryAlerts: alerts });
+  assert.deepEqual(getDeviceAgentOpenBatteryAlerts(alerting).map((item) => item.id), [3, 2, 1]);
+  assert.equal(getDeviceAgentBatteryMaxSeverity(alerting), 2);
+  assert.equal(getDeviceAgentBatteryMaxSeverity(device()), 0);
+  assert.deepEqual(getDeviceAgentBatteryAlertTag(alerting, t), {
+    tone: "danger",
+    label: "deviceAgent:battery.alertType.OVERHEAT +2",
+    icon: "battery-alert-variant-outline",
+  });
+  assert.deepEqual(getDeviceAgentBatteryAlertTag(device({ batteryAlerts: [alert(9, { alertType: "CHRONIC_HEAT" })] }), t), {
+    tone: "warn",
+    label: "deviceAgent:battery.alertType.CHRONIC_HEAT",
+    icon: "battery-alert-variant-outline",
+  }, "只有一条：不写 +N；关注级橙色");
+  assert.equal(getDeviceAgentBatteryAlertTag(device(), t), null);
+  assert.equal(getDeviceAgentBatteryAlertTag(device({ batteryAlerts: alerts, revokedAtUtc: minutesAgo(1) }), t), null);
+  assert.equal(isDeviceAgentBatteryAbnormal(device({ batteryAlerts: [alerts[3]] })), false, "只有已结案的不算异常");
+  assert.equal(isDeviceAgentBatteryAbnormal(device({ batteryAlerts: alerts, revokedAtUtc: minutesAgo(1) })), false, "已吊销的不算");
+
+  // 「电池异常」筛选：计数、按最高级别排序（告警在前），与门店 / 序列号筛选叠加
+  const list = [
+    device({ deviceId: "healthy" }),
+    device({ deviceId: "watch", batteryAlerts: [alert(11, { severity: 1 })] }),
+    device({ deviceId: "alert", storeCode: "1013", batteryAlerts: [alert(12, { severity: 2 })] }),
+    device({ deviceId: "watch-2", batteryAlerts: [alert(13, { severity: 1 })] }),
+    device({ deviceId: "revoked", revokedAtUtc: minutesAgo(5), batteryAlerts: [alert(14, { severity: 2 })] }),
+  ];
+  assert.equal(countDeviceAgentListFilters(list, NOW).battery, 3);
+  assert.deepEqual(
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    ["alert", "watch", "watch-2"],
+  );
+  assert.deepEqual(
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: "1042", serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    ["watch", "watch-2"],
+  );
+  assert.equal(parseDeviceAgentListFilter("battery"), "battery");
+  assert.equal(parseDeviceAgentListFilter("locked"), "locked");
+  assert.equal(parseDeviceAgentListFilter("BATTERY"), null);
+  assert.equal(parseDeviceAgentListFilter(""), null);
+  assert.equal(parseDeviceAgentListFilter(undefined), null);
+}
+
 // ───────── 卡片标签 ─────────
 assert.equal(getDeviceAgentKioskTag(device(), t), null, "没上报锁机状态");
 assert.equal(getDeviceAgentKioskTag(device({ kioskState: "LOCKED" }), t)?.tone, "info");
@@ -119,7 +323,7 @@ assert.equal(
     findDeviceInScope: true,
     findDeviceReporting: true,
     canFindDevice: true,
-    lastHeartbeat: { apps: [], policyProblems: [], cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: { state: "CONNECTED", lastOkAtMs: 1 } },
+    lastHeartbeat: heartbeat({ wakeChannel: { state: "CONNECTED", lastOkAtMs: 1 } }),
   }), t)?.label,
   "deviceAgent:card.findInstant",
 );
@@ -192,5 +396,302 @@ assert.equal(
   "deviceAgent:errors.DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE",
 );
 assert.equal(resolveDeviceAgentErrorKey({ code: "SOMETHING_ELSE" }, "fallback", DEVICE_AGENT_ERROR_KEYS), "fallback", "不透传服务端文案与错误码");
+
+// ───────── 远程拍照：按钮前置检查（照网页端） ─────────
+{
+  const ready = device({ photoInScope: true, photoReporting: true, canTakePhoto: true });
+  assert.equal(getDeviceAgentPhotoBlocker(ready), null);
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, revokedAtUtc: minutesAgo(1) }), "REVOKED", "已吊销优先");
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command() }), "pending", "上一条还在等");
+  assert.equal(
+    getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command({ status: "Done" }) }),
+    null,
+    "上一条已结束可以再拍",
+  );
+  assert.equal(getDeviceAgentPhotoBlocker(device({ photoUnavailableReason: "PERMISSION_NOT_GRANTED" })), "PERMISSION_NOT_GRANTED");
+  assert.equal(getDeviceAgentPhotoBlocker(device()), "other", "旧版主后台不返回原因：按「现在不能拍」");
+  assert.equal(getDeviceAgentPhotoBlocker(device({ photoUnavailableReason: "SOMETHING_NEW" })), "other", "认不出的原因不当文案键用");
+  assert.equal(getDeviceAgentPhotoUnavailableReason("NOT_IN_SCOPE"), "NOT_IN_SCOPE");
+  assert.equal(getDeviceAgentPhotoUnavailableReason(null), "other");
+  // 最近一条拍照指令按类型收：不是 photo 的不认
+  assert.equal(getDeviceAgentLatestPhotoCommand(device({ latestPhotoCommand: command({ type: "locate" }) })), null);
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command({ type: "locate" }) }), null);
+}
+
+// ───────── 远程拍照：拍照前检查之后能不能提交 ─────────
+{
+  const precheck = (overrides: Partial<DeviceAgentPhotoPrecheck> = {}): DeviceAgentPhotoPrecheck => ({
+    canTakePhoto: true,
+    unavailableReason: null,
+    quotaLimit: 3,
+    quotaRemaining: 2,
+    quotaNextSlotAtUtc: null,
+    commandPending: false,
+    network: "STORE",
+    networkObservedAtUtc: null,
+    ...overrides,
+  });
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck()), null);
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ network: "AWAY" })), null, "不在门店只提醒，不拦");
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ quotaRemaining: 0 })), "quota");
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ commandPending: true, quotaRemaining: 0 })), "pending");
+  assert.equal(
+    getDeviceAgentPhotoPrecheckBlocker(precheck({ canTakePhoto: false, commandPending: true, quotaRemaining: 0 })),
+    "unavailable",
+  );
+}
+
+// ───────── 远程拍照：理由、说明、知情确认（与主后台同一口径） ─────────
+{
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: null, reasonNote: "", acknowledged: false }), {
+    ok: false,
+    errors: ["reasonRequired", "acknowledgeRequired"],
+  });
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "NOT_FOUND_IN_STORE", reasonNote: "   ", acknowledged: true }), {
+    ok: true,
+    request: { reasonCode: "NOT_FOUND_IN_STORE", reasonNote: null, acknowledged: true },
+  }, "不是「其它」时说明选填，没填提交 null");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: " 已报警 ", acknowledged: true }), {
+    ok: true,
+    request: { reasonCode: "SUSPECTED_STOLEN", reasonNote: "已报警", acknowledged: true },
+  }, "选填的说明短也可以，去首尾空格后提交");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: "长".repeat(201), acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooLong"],
+  }, "任何时候最多 200 字");
+  assert.deepEqual(
+    buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "  一二三四五六七八九十 ", acknowledged: true }),
+    { ok: true, request: { reasonCode: "OTHER", reasonNote: "一二三四五六七八九十", acknowledged: true } },
+    "去首尾空格后正好 10 个字可以",
+  );
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "  一二三四五六七八九 ", acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooShort"],
+  }, "去首尾空格后不满 10 个字");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "长".repeat(201), acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooLong"],
+  });
+  assert.equal(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "长".repeat(200), acknowledged: true }).ok, true);
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: "", acknowledged: false }), {
+    ok: false,
+    errors: ["acknowledgeRequired"],
+  }, "没勾知情确认不能下");
+  assert.deepEqual(
+    buildDeviceAgentPhotoRequest({ reasonCode: "WHATEVER" as never, reasonNote: "", acknowledged: true }),
+    { ok: false, errors: ["reasonRequired"] },
+    "认不出的理由当没选",
+  );
+}
+
+// ───────── 远程拍照：结果原文解析 ─────────
+{
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail("front:OK back:OK"), {
+    kind: "lenses",
+    lenses: [{ lens: "front", status: "OK", dark: false }, { lens: "back", status: "OK", dark: false }],
+  });
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail(" back:CAMERA_IN_USE  front:OK,dark "), {
+    kind: "lenses",
+    lenses: [{ lens: "front", status: "OK", dark: true }, { lens: "back", status: "CAMERA_IN_USE", dark: false }],
+  }, "前摄排在前面");
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail("FGS_NOT_ALLOWED"), { kind: "code", code: "FGS_NOT_ALLOWED" });
+  assert.equal(parseDeviceAgentPhotoResultDetail("front:OK front:OK"), null, "同一只镜头出现两次读不懂");
+  assert.equal(parseDeviceAgentPhotoResultDetail("front:OK garbage"), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail("side:OK"), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail("   "), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail(null), null);
+}
+
+// ───────── 远程拍照：指令到哪一步 + 结论文案 ─────────
+{
+  const state = (overrides: Partial<DeviceAgentCommand>, uploaded: number) => getDeviceAgentPhotoCommandState(command(overrides), uploaded);
+  const label = (overrides: Partial<DeviceAgentCommand>, uploaded: number) => describeDeviceAgentPhotoState(state(overrides, uploaded), t);
+
+  assert.equal(state({}, 0).phase, "waiting");
+  assert.equal(state({ deliveredAtUtc: minutesAgo(1) }, 0).phase, "delivered");
+
+  // 已拍到 2 张：两张都传上来了
+  const done = state({ status: "Done", resultDetail: "front:OK back:OK" }, 2);
+  assert.equal(done.phase, "uploaded");
+  assert.equal(done.capturedCount, 2);
+  assert.deepEqual(describeDeviceAgentPhotoState(done, t), {
+    tone: "ok",
+    label: 'deviceAgent:photo.phase.uploaded{"count":2}',
+    lines: [],
+  });
+  // 已拍到，等平板上传
+  assert.equal(state({ status: "Done", resultDetail: "front:OK back:OK" }, 0).phase, "waitingUpload");
+  assert.equal(label({ status: "Done", resultDetail: "front:OK back:OK" }, 0).label, "deviceAgent:photo.phase.waitingUpload");
+  assert.equal(
+    label({ status: "Done", resultDetail: "front:OK back:OK" }, 1).label,
+    'deviceAgent:photo.phase.partialUpload{"uploaded":1,"captured":2}',
+  );
+  // 只拍到一张：一张到了就算齐；没拍到的那只镜头与黑图写在补充说明里
+  const partial = label({ status: "Done", resultDetail: "front:OK,dark back:CAMERA_IN_USE" }, 1);
+  assert.equal(partial.label, 'deviceAgent:photo.phase.uploaded{"count":1}');
+  assert.deepEqual(partial.lines, [
+    'deviceAgent:photo.missedLine{"lens":"deviceAgent:photo.lens.back","status":"deviceAgent:photo.lensStatus.CAMERA_IN_USE"}',
+    'deviceAgent:photo.darkLine{"lenses":"deviceAgent:photo.lens.front"}',
+  ]);
+  assert.deepEqual(
+    label({ status: "Done", resultDetail: "front:OK,dark back:OK,dark" }, 2).lines,
+    ['deviceAgent:photo.darkLine{"lenses":"deviceAgent:photo.lens.frontdeviceAgent:photo.lensJoinerdeviceAgent:photo.lens.back"}'],
+    "两张都暗：合成一行",
+  );
+  // 结果原文读不懂：有照片到了就算「已拍到」，原文照样显示
+  const odd = state({ status: "Done", resultDetail: "front=ok" }, 1);
+  assert.equal(odd.phase, "uploaded");
+  assert.equal(odd.capturedCount, null);
+  assert.deepEqual(describeDeviceAgentPhotoState(odd, t).lines, ['deviceAgent:photo.rawLine{"detail":"front=ok"}']);
+  assert.equal(state({ status: "Done", resultDetail: null }, 0).phase, "waitingUpload");
+
+  // 拍照失败：整体原因码 / 每只镜头的原因 / 认不出的原文
+  assert.deepEqual(label({ status: "Failed", resultDetail: "NOT_UNLOCKED" }, 0), {
+    tone: "danger",
+    label: 'deviceAgent:photo.phase.failed{"reason":"deviceAgent:photo.failure.NOT_UNLOCKED"}',
+    lines: [],
+  });
+  {
+    const lensLine = (lens: string, status: string) =>
+      t("deviceAgent:photo.lensLine", { lens: t(`deviceAgent:photo.lens.${lens}`), status: t(`deviceAgent:photo.lensStatus.${status}`) });
+    assert.equal(
+      label({ status: "Failed", resultDetail: "front:CAMERA_IN_USE back:TIMEOUT" }, 0).label,
+      t("deviceAgent:photo.phase.failed", {
+        reason: `${lensLine("front", "CAMERA_IN_USE")}${t("deviceAgent:photo.listSeparator")}${lensLine("back", "TIMEOUT")}`,
+      }),
+      "两只镜头都失败：逐只写原因",
+    );
+  }
+  assert.equal(
+    label({ status: "Failed", resultDetail: "NEW_CODE" }, 0).label,
+    'deviceAgent:photo.phase.failed{"reason":"NEW_CODE"}',
+    "认不出的原因码按原文显示",
+  );
+  assert.equal(
+    label({ status: "Failed", resultDetail: null }, 0).label,
+    'deviceAgent:photo.phase.failed{"reason":"deviceAgent:photo.unknownReason"}',
+  );
+  assert.equal(state({ status: "Unsupported" }, 0).phase, "unsupported");
+  assert.equal(state({ status: "Expired" }, 0).phase, "expired");
+  assert.equal(label({ status: "Unknown", resultDetail: "RESULT_NOT_REPORTED" }, 0).tone, "warn");
+  assert.deepEqual(label({ status: "Unknown", resultDetail: "RESULT_NOT_REPORTED" }, 0).lines, [
+    'deviceAgent:photo.rawLine{"detail":"deviceAgent:photo.failure.RESULT_NOT_REPORTED"}',
+  ]);
+}
+
+// ───────── 远程照片：能不能看、排序 ─────────
+assert.equal(isDeviceAgentPhotoViewable({ state: "AVAILABLE" }), true);
+assert.equal(isDeviceAgentPhotoViewable({ state: "DELETED" }), false);
+assert.equal(isDeviceAgentPhotoViewable({ state: "UNKNOWN" }), false);
+assert.deepEqual(
+  sortDeviceAgentPhotos([{ lens: "side" }, { lens: "back" }, { lens: "front" }]).map((item) => item.lens),
+  ["front", "back", "side"],
+);
+
+// ───────── 错误码：拍照的错误提示与网页端同在 errors.* ─────────
+assert.equal(
+  resolveDeviceAgentErrorKey({ code: "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED" }, "fallback", DEVICE_AGENT_ERROR_KEYS),
+  "deviceAgent:errors.DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED",
+);
+for (const code of ["DEVICE_AGENT_PHOTO_UNAVAILABLE", "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE", "DEVICE_AGENT_PHOTO_NOT_FOUND"]) {
+  assert.equal(DEVICE_AGENT_ERROR_KEYS[code], `deviceAgent:errors.${code}`);
+}
+assert.equal(
+  resolveDeviceAgentErrorKey(
+    { code: "ERR_BAD_REQUEST", response: { data: { errorCode: "DEVICE_AGENT_COMMAND_PENDING" } } },
+    "fallback",
+    DEVICE_AGENT_ERROR_KEYS,
+  ),
+  "deviceAgent:errors.DEVICE_AGENT_COMMAND_PENDING",
+);
+assert.equal(
+  resolveDeviceAgentErrorKey({ code: "DEVICE_AGENT_PHOTO_UNSUPPORTED" }, "fallback", DEVICE_AGENT_ERROR_KEYS),
+  "fallback",
+  "取到的不是 JPEG：按通用的加载失败",
+);
+
+// ───────── 本机锁机设置：总开关关着不起作用、标签、实际生效（与网页端同一口径） ─────────
+{
+  assert.deepEqual(DEVICE_AGENT_KIOSK_OVERRIDE_MODES, ["follow", "lock", "unlock"]);
+  assert.equal(DEVICE_AGENT_KIOSK_OVERRIDE_NOTE_MAX_LENGTH, 200, "与主后台 MaxKioskOverrideNoteLength 一致");
+  assert.equal(isDeviceAgentKioskOverrideInactive(device({ kioskOverride: "lock", kioskEffectiveSource: "policyOff" })), true);
+  assert.equal(isDeviceAgentKioskOverrideInactive(device({ kioskOverride: "unlock", kioskEffectiveSource: "policyOff" })), true);
+  assert.equal(isDeviceAgentKioskOverrideInactive(device({ kioskOverride: "follow", kioskEffectiveSource: "policyOff" })), false, "跟随策略谈不上本机设置不起作用");
+  assert.equal(isDeviceAgentKioskOverrideInactive(device({ kioskOverride: "lock", kioskEffectiveLocked: true, kioskEffectiveSource: "device" })), false);
+
+  // 列表卡片：只有强制锁机 / 强制不锁才在锁机状态旁标出来；已吊销不标；总开关关着时置灰
+  assert.equal(getDeviceAgentKioskOverrideTag(device(), t), null, "跟随策略不标");
+  assert.deepEqual(
+    getDeviceAgentKioskOverrideTag(device({ kioskOverride: "lock", kioskEffectiveLocked: true, kioskEffectiveSource: "device" }), t),
+    { tone: "info", label: "deviceAgent:kioskOverride.tag.lock", icon: "cellphone-cog" },
+  );
+  assert.equal(getDeviceAgentKioskOverrideTag(device({ kioskOverride: "unlock", kioskEffectiveSource: "device" }), t)?.tone, "warn", "强制不锁是例外，标黄");
+  assert.equal(getDeviceAgentKioskOverrideTag(device({ kioskOverride: "lock", kioskEffectiveSource: "policyOff" }), t)?.tone, "muted", "总开关关着：不起作用，置灰");
+  assert.equal(getDeviceAgentKioskOverrideTag(device({ kioskOverride: "lock", revokedAtUtc: minutesAgo(1) }), t), null, "已吊销不标");
+
+  // 锁机页：当前设置的标签与「实际生效」一行
+  assert.deepEqual(getDeviceAgentKioskOverrideModeTag(device(), t), {
+    tone: "muted",
+    label: "deviceAgent:kioskOverride.mode.follow",
+    icon: "file-cog-outline",
+  });
+  assert.equal(getDeviceAgentKioskOverrideModeTag(device({ kioskOverride: "lock", kioskEffectiveSource: "device" }), t).tone, "info");
+  assert.equal(getDeviceAgentKioskOverrideModeTag(device({ kioskOverride: "unlock", kioskEffectiveSource: "device" }), t).tone, "warn");
+  assert.equal(getDeviceAgentKioskOverrideModeTag(device({ kioskOverride: "unlock", kioskEffectiveSource: "policyOff" }), t).tone, "muted");
+  assert.equal(
+    formatDeviceAgentKioskEffective(device({ kioskOverride: "lock", kioskEffectiveLocked: true, kioskEffectiveSource: "device" }), t),
+    'deviceAgent:kioskOverride.effectiveLine{"value":"deviceAgent:kioskOverride.effectiveValue.locked","source":"deviceAgent:kioskOverride.source.device"}',
+  );
+  assert.equal(
+    formatDeviceAgentKioskEffective(device({ kioskEffectiveSource: "policyOff" }), t),
+    'deviceAgent:kioskOverride.effectiveLine{"value":"deviceAgent:kioskOverride.effectiveValue.unlocked","source":"deviceAgent:kioskOverride.source.policyOff"}',
+  );
+  assert.equal(isDeviceAgentKioskEngaged(device({ kioskOverride: "lock", kioskEffectiveLocked: true, kioskState: "OFF" })), false, "「锁机中」只看平板实际上报，不看总部要求");
+}
+
+// ───────── 本机锁机设置：保存前的改动判断与请求体（备注每次从空开始，与网页端同一口径） ─────────
+{
+  const current = { kioskOverride: "lock" as const, kioskOverrideNote: "测试机" };
+  assert.deepEqual(
+    buildDeviceAgentKioskOverrideRequest(current, { mode: "lock", note: "" }),
+    { ok: true, request: { mode: "lock", note: null }, changed: false, modeChanged: false },
+    "什么都没改不能保存：模式没换时空备注不算改动（免得误把现有备注清掉）",
+  );
+  assert.deepEqual(
+    buildDeviceAgentKioskOverrideRequest(current, { mode: "lock", note: "  测试机 " }),
+    { ok: true, request: { mode: "lock", note: "测试机" }, changed: false, modeChanged: false },
+    "和现有备注一样（去首尾空格后）不算改动",
+  );
+  assert.deepEqual(
+    buildDeviceAgentKioskOverrideRequest(current, { mode: "lock", note: " 屏幕坏了待修 " }),
+    { ok: true, request: { mode: "lock", note: "屏幕坏了待修" }, changed: true, modeChanged: false },
+    "只改备注也算改动",
+  );
+  assert.deepEqual(
+    buildDeviceAgentKioskOverrideRequest(current, { mode: "follow", note: "   " }),
+    { ok: true, request: { mode: "follow", note: null }, changed: true, modeChanged: true },
+    "换了模式就算改动；备注空着提交 null（旧备注随之清掉）",
+  );
+  assert.deepEqual(buildDeviceAgentKioskOverrideRequest(current, { mode: "lock", note: "x".repeat(201) }), { ok: false, error: "noteTooLong" });
+  assert.equal(buildDeviceAgentKioskOverrideRequest(current, { mode: "unlock", note: ` ${"x".repeat(200)} ` }).ok, true, "按去首尾空格后的长度算");
+  assert.deepEqual(
+    buildDeviceAgentKioskOverrideRequest({ kioskOverride: "follow", kioskOverrideNote: null }, { mode: "follow", note: "  " }),
+    { ok: true, request: { mode: "follow", note: null }, changed: false, modeChanged: false },
+    "默认状态打开面板直接保存：没有改动",
+  );
+}
+
+// ───────── 错误码：本机锁机设置（保存失败可重试；吊销、找不到用通用提示） ─────────
+for (const code of ["DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED", "DEVICE_AGENT_DEVICE_REVOKED", "DEVICE_AGENT_DEVICE_NOT_FOUND", "DEVICE_AGENT_INVALID_REQUEST"]) {
+  assert.equal(
+    resolveDeviceAgentErrorKey({ code: "ERR_BAD_REQUEST", response: { data: { errorCode: code } } }, "deviceAgent:kioskOverride.failed", DEVICE_AGENT_ERROR_KEYS),
+    `deviceAgent:errors.${code}`,
+  );
+}
+assert.equal(
+  resolveDeviceAgentErrorKey(new Error("Network Error"), "deviceAgent:kioskOverride.failed", DEVICE_AGENT_ERROR_KEYS),
+  "deviceAgent:kioskOverride.failed",
+  "没有错误码（断网等）回退到通用的保存失败",
+);
 
 console.log("device-agent logic ok");

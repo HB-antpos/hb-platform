@@ -3,7 +3,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
-import { buildDeviceAgentDetailHref, deviceAgentKeys, firstParam } from "./routes";
+import {
+  buildDeviceAgentDetailHref,
+  buildDeviceAgentListHref,
+  DEFAULT_DEVICE_AGENT_DETAIL_TAB,
+  DEVICE_AGENT_DETAIL_TABS,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
+  deviceAgentKeys,
+  firstParam,
+  normalizeDeviceAgentDeviceId,
+  parseDeviceAgentDetailTab,
+} from "./routes";
 import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
 import { TAB_PATHS, getVisibleTabRouteNames } from "../navigation/default-route";
 import { buildWorkbenchSections } from "../navigation/workbench";
@@ -24,13 +35,28 @@ assert.deepEqual(DEVICE_AGENT_PERMISSIONS, {
   viewLocation: "DeviceRegistration.DeviceAgent.ViewLocation",
   findDevice: "DeviceRegistration.DeviceAgent.FindDevice",
   resetLockPassword: "DeviceRegistration.DeviceAgent.ResetLockPassword",
+  takePhoto: "DeviceRegistration.DeviceAgent.TakePhoto",
+  viewPhoto: "DeviceRegistration.DeviceAgent.ViewPhoto",
 });
+const ALL_DEVICE_AGENT_ACCESS = {
+  canView: true,
+  canViewLocation: true,
+  canFindDevice: true,
+  canResetLockPassword: true,
+  canCreateUnlockCode: true,
+  canSetKioskOverride: true,
+  canTakePhoto: true,
+  canViewPhoto: true,
+};
 assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false), {
   canView: true,
   canViewLocation: false,
   canFindDevice: false,
   canResetLockPassword: false,
   canCreateUnlockCode: false,
+  canSetKioskOverride: false,
+  canTakePhoto: false,
+  canViewPhoto: false,
 });
 assert.deepEqual(
   resolveDeviceAgentAccess(
@@ -41,11 +67,52 @@ assert.deepEqual(
       "DeviceRegistration.DeviceAgent.ViewLocation",
       "DeviceRegistration.DeviceAgent.FindDevice",
       "DeviceRegistration.DeviceAgent.ResetLockPassword",
+      "DeviceRegistration.DeviceAgent.TakePhoto",
+      "DeviceRegistration.DeviceAgent.ViewPhoto",
     ),
     false,
   ),
-  { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
+  ALL_DEVICE_AGENT_ACCESS,
 );
+{
+  // 拍照与看照片分开授权：能拍不等于能看，能看不等于能拍；都要先能看列表。
+  const takeOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.TakePhoto"), false);
+  assert.equal(takeOnly.canTakePhoto, true);
+  assert.equal(takeOnly.canViewPhoto, false);
+  assert.equal(takeOnly.canFindDevice, false, "拍照权限不顺带定位 / 响铃");
+  const viewOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
+  assert.equal(viewOnly.canViewPhoto, true);
+  assert.equal(viewOnly.canTakePhoto, false);
+  const noView = resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.TakePhoto", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
+  assert.equal(noView.canTakePhoto || noView.canViewPhoto, false, "没有 View 拍照、看照片都用不上");
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canViewPhoto, false, "iOS 审核离线会话不可用");
+}
+{
+  // 本机锁机设置：改要 Manage（与应答码同一个码，判定完全相同），看随设备列表返回（View）；不新增权限码。
+  const manage = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.Manage"), false);
+  assert.equal(manage.canSetKioskOverride, true);
+  assert.equal(manage.canCreateUnlockCode, true);
+  assert.equal(manage.canResetLockPassword || manage.canFindDevice || manage.canTakePhoto, false, "Manage 不顺带别的设备管家权限");
+  const matrix = [
+    [],
+    ["DeviceRegistration.View"],
+    ["DeviceRegistration.Manage"],
+    ["DeviceRegistration.View", "DeviceRegistration.Manage"],
+    ["DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ResetLockPassword", "DeviceRegistration.DeviceAgent.FindDevice"],
+  ];
+  for (const codes of matrix) {
+    for (const [isAuthenticated, isReview] of [[true, false], [false, false], [true, true]] as const) {
+      const access = resolveDeviceAgentAccess(isAuthenticated, has(...codes), isReview);
+      assert.equal(access.canSetKioskOverride, access.canCreateUnlockCode, `canSetKioskOverride 判定同 canCreateUnlockCode：${codes.join(",")}`);
+    }
+  }
+  assert.equal(
+    resolveDeviceAgentAccess(true, has("DeviceRegistration.Manage"), false).canSetKioskOverride,
+    false,
+    "没有 View 拿不到设备编号，改不了",
+  );
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canSetKioskOverride, false, "iOS 审核离线会话不可用");
+}
 {
   // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
   const locationOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"), false);
@@ -78,8 +145,8 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
   });
   assert.deepEqual(
     resolveDeviceAgentAccess(true, access.hasPermission, false),
-    { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
-    `${role} 没有授权行也要看到设备管家全部按钮`,
+    ALL_DEVICE_AGENT_ACCESS,
+    `${role} 没有授权行也要看到设备管家全部按钮（含拍照、看照片：方案拍板第 4 条照现状接受）`,
   );
 }
 {
@@ -95,7 +162,16 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
   });
   assert.deepEqual(
     resolveDeviceAgentAccess(true, storeManager.hasPermission, false),
-    { canView: true, canViewLocation: true, canFindDevice: false, canResetLockPassword: false, canCreateUnlockCode: false },
+    {
+      canView: true,
+      canViewLocation: true,
+      canFindDevice: false,
+      canResetLockPassword: false,
+      canCreateUnlockCode: false,
+      canSetKioskOverride: false,
+      canTakePhoto: false,
+      canViewPhoto: false,
+    },
     "非管理员按授权行逐项判断",
   );
 }
@@ -106,9 +182,56 @@ assert.ok(
 
 // ───────── 路径与缓存键 ─────────
 assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");
+// 电池：收件箱点电池告警带 tab=battery；列表的「电池异常」筛选用 filter=battery
+assert.equal(buildDeviceAgentDetailHref("d-1", "battery"), "/device-agent/detail?deviceId=d-1&tab=battery");
+assert.equal(buildDeviceAgentListHref(), "/device-agent");
+assert.equal(buildDeviceAgentListHref("battery"), "/device-agent?filter=battery");
+assert.equal(parseDeviceAgentDetailTab(undefined), "find", "缺 tab 参数退回默认页签");
+assert.equal(parseDeviceAgentDetailTab("Battery"), "find", "大小写不同不认");
+{
+  // 电池通知类型与后端 AppNotificationTypes 一致（去向判定在 notifications/logic.ts 与 push/push-routing.ts，各自有测试）
+  const types = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Shared/Models/HBweb/AppNotification.cs"), "utf8");
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT, "device-agent.battery-alert");
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY, "device-agent.battery-daily");
+  assert.ok(types.includes(`DeviceAgentBatteryAlert = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT}"`), "与后端电池告警类型一致");
+  assert.ok(types.includes(`DeviceAgentBatteryDaily = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY}"`), "与后端电池汇总类型一致");
+}
+// 可选 tab：不传时地址与原来完全一样（列表页点进来照旧停在默认页签），传了才追加
+assert.equal(buildDeviceAgentDetailHref("a/b c", undefined), "/device-agent/detail?deviceId=a%2Fb%20c");
+assert.equal(buildDeviceAgentDetailHref("d-1", "find"), "/device-agent/detail?deviceId=d-1&tab=find");
+assert.equal(buildDeviceAgentDetailHref("d-1", "commands"), "/device-agent/detail?deviceId=d-1&tab=commands");
+assert.deepEqual([...DEVICE_AGENT_DETAIL_TABS], ["find", "status", "battery", "lock", "commands"], "页签顺序即页面顺序，电池放在状态之后");
+assert.equal(DEFAULT_DEVICE_AGENT_DETAIL_TAB, "find", "默认停在查找设备（远程照片也在这一页）");
+for (const tab of DEVICE_AGENT_DETAIL_TABS) assert.equal(parseDeviceAgentDetailTab(tab), tab);
+for (const bad of ["", "FIND", "photos", " find", "find ", "toString", "__proto__"]) {
+  assert.equal(parseDeviceAgentDetailTab(bad), "find", `tab=${JSON.stringify(bad)} 退回默认页签`);
+}
+{
+  // 详情页的初始页签取自 tab 参数（只在进入时取一次），没有就是默认页签
+  const detail = readText("src/modules/device-agent/detail-screen.tsx");
+  assert.ok(detail.includes("useState<DetailTab>(() => parseDeviceAgentDetailTab(firstParam(params.tab)))"), "详情页按 tab 参数决定初始页签");
+  assert.ok(detail.includes("const TABS: readonly DetailTab[] = DEVICE_AGENT_DETAIL_TABS;"), "详情页的页签与路由白名单同一份");
+}
+// 设备编号：与主后台 DeviceAgentCredentials.IsDeviceIdShapeValid 同口径（32 位小写十六进制；查询前 Trim + 转小写）
+{
+  const id = "0123456789abcdef0123456789abcdef";
+  assert.equal(normalizeDeviceAgentDeviceId(id), id);
+  assert.equal(normalizeDeviceAgentDeviceId(` ${id.toUpperCase()} `), id, "去空白、转小写");
+  for (const bad of [undefined, null, 42, {}, "", "  ", id.slice(1), `${id}0`, `${id.slice(0, 31)}g`, "01234567-89ab-cdef-0123-456789abcdef", "../x", "HB-1042"]) {
+    assert.equal(normalizeDeviceAgentDeviceId(bad), null, `${JSON.stringify(bad)} 不是合法设备编号`);
+  }
+  const support = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Api/Services/DeviceAgent/DeviceAgentSupport.cs"), "utf8");
+  assert.ok(support.includes('Guid.NewGuid().ToString("N")'), "主后台设备编号仍是 Guid N 格式（改了要同步 normalizeDeviceAgentDeviceId）");
+  assert.ok(support.includes("deviceId is { Length: 32 }"), "主后台设备编号仍是 32 位（改了要同步 normalizeDeviceAgentDeviceId）");
+}
 assert.equal(firstParam(["x", "y"]), "x");
 assert.equal(firstParam(undefined), "");
 assert.deepEqual(deviceAgentKeys.locations("d-1", 7).slice(0, 3), [...deviceAgentKeys.all, "locations", "d-1"], "刷新按前缀让这台的位置记录失效");
+assert.deepEqual(deviceAgentKeys.photos("d-1", 30).slice(0, 3), [...deviceAgentKeys.all, "photos", "d-1"], "刷新、拍照后按前缀让这台的照片列表失效");
+assert.ok(
+  readText("src/modules/device-agent/detail-screen.tsx").includes('queryKey: [...deviceAgentKeys.all, "photos", deviceId]'),
+  "详情页刷新要连照片列表一起重读",
+);
 
 // ───────── 路由与菜单登记（移动端部分） ─────────
 assert.equal(TAB_PATHS["device-agent"], "/(shell)/device-agent");
@@ -169,12 +292,39 @@ assert.equal(readJson("src/locales/en/screens/workbench.json").routes.deviceAgen
   }
 }
 assert.ok(readText("src/shared/i18n/i18n.ts").includes("deviceAgent: deviceAgentZh"), "i18n 必须注册 deviceAgent 命名空间");
+
+// 新权限码「接收受管平板电池提醒」：名称 / 描述与主后台种子数据逐字一致（中文），英文不含中文。
+{
+  const code = "DeviceRegistration.DeviceAgent.BatteryAlert";
+  assert.deepEqual(readJson("src/locales/zh/accessPermissions.json").permissions[code], {
+    name: "接收受管平板电池提醒",
+    description: "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）",
+  });
+  assert.deepEqual(readJson("src/locales/en/accessPermissions.json").permissions[code], {
+    name: "Receive managed tablet battery alerts",
+    description: "Receive the daily summary and urgent push alerts about managed Android tablet batteries (Device agent).",
+  });
+}
 assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n ns 列表必须包含 deviceAgent");
 
 // ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
 {
   const moduleDir = "src/modules/device-agent";
-  const sources = ["list-screen.tsx", "detail-screen.tsx", "find-device-tab.tsx", "osm-map.tsx", "lock-tab.tsx", "unlock-code-sheet.tsx", "status-tab.tsx", "commands-tab.tsx", "ui.tsx"]
+  const sources = [
+    "list-screen.tsx",
+    "detail-screen.tsx",
+    "find-device-tab.tsx",
+    "osm-map.tsx",
+    "lock-tab.tsx",
+    "unlock-code-sheet.tsx",
+    "status-tab.tsx",
+    "battery-tab.tsx",
+    "commands-tab.tsx",
+    "ui.tsx",
+    "photo-sheet.tsx",
+    "photo-section.tsx",
+    "kiosk-override-sheet.tsx",
+  ]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
   const imported = [...sources.matchAll(/from "([^"]+)"/g)]
@@ -203,10 +353,99 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
   assert.ok(find.includes('action === "ring" ? confirmRing()'), "响铃按钮只能打开确认，不能直接下指令");
   const lock = readText(`${moduleDir}/lock-tab.tsx`);
   assert.ok(/confirmReset[\s\S]*if \(blocker\)[\s\S]*Alert\.alert[\s\S]*confirmTitle/.test(lock), "重置锁屏密码先过前置检查再确认");
+  // 本机锁机设置：有 Manage 且平板没吊销才给入口；保存按钮只打开确认，确认后才提交；改完写回设备缓存，失败重读列表。
+  assert.ok(lock.includes("const canEditOverride = access.canSetKioskOverride && !revoked;"), "已吊销的平板不显示修改入口");
+  assert.ok(/\{canEditOverride \? \(\s*<ActionRow[^>]*kioskOverride\.action/.test(lock), "修改入口只在 canEditOverride 时显示");
+  assert.ok(/\{canEditOverride \? \(\s*<KioskOverrideSheet/.test(lock), "选择面板只在 canEditOverride 时挂载");
+  const overrideSheet = readText(`${moduleDir}/kiosk-override-sheet.tsx`);
+  assert.ok(
+    /const confirmSave = \(\) => \{[\s\S]*Alert\.alert\(t\("kioskOverride\.confirmTitle"\)[\s\S]*onPress: \(\) => submit\(request, modeChanged\)/.test(overrideSheet),
+    "保存前必须弹确认，确认后才提交",
+  );
+  assert.ok(overrideSheet.includes("onPress={confirmSave}"), "保存按钮只能打开确认");
+  assert.ok(overrideSheet.includes("disabled={!canSave}") && overrideSheet.includes("const canSave = form.ok && form.changed && !save.isPending;"), "没改动不能保存");
+  assert.ok(/request\.mode === "lock" && device\.kioskState === "SUSPENDED"/.test(overrideSheet), "强制锁机时提醒应答码解除不会提前结束");
+  assert.ok(!overrideSheet.includes("useQuery") && !overrideSheet.includes("setQueryData"), "选择面板不自己碰缓存，统一走 hooks");
+  assert.ok(
+    readText(`${moduleDir}/api.ts`).includes('apiClient.put(buildDeviceAgentDevicePath(deviceId, "kiosk-override"), request)'),
+    "改本机锁机设置走 PUT devices/{id}/kiosk-override",
+  );
+  assert.ok(
+    /useDeviceAgentSetKioskOverride[\s\S]*?onSuccess: replace,[\s\S]*?invalidateQueries\(\{ queryKey: deviceAgentKeys\.devices\(\) \}\)/.test(readText(`${moduleDir}/hooks.ts`)),
+    "改完把返回的这一行写回列表缓存；失败重读列表",
+  );
+  assert.ok(readText(`${moduleDir}/list-screen.tsx`).includes("getDeviceAgentKioskOverrideTag(device, t)"), "列表卡片在锁机状态旁标「本机强制」");
+
   const unlock = readText(`${moduleDir}/unlock-code-sheet.tsx`);
   assert.ok(!unlock.includes("useQuery") && !unlock.includes("setQueryData"), "应答码不进查询缓存");
   assert.equal(readJson("src/locales/zh/screens/deviceAgent.json").find.attribution, "© OpenStreetMap", "地图必须标注 OSM 版权");
   assert.ok(find.includes("showMap ? ("), "地图点了才加载");
+
+  // 远程拍照：按钮只打开弹层（理由、知情确认在弹层里），弹层先做拍照前检查；照片只看不存。
+  assert.ok(find.includes("onPress={() => setPhotoSheetOpen(true)}"), "拍照按钮只能打开弹层，不能直接下指令");
+  assert.ok(/access\.canTakePhoto \? \(\s*\/\/[^\n]*\n\s*<PhotoCommandButton/.test(find), "没有拍照权限不显示拍照按钮");
+  assert.ok(find.includes("access.canViewPhoto ? <PhotoListSection"), "没有看照片权限不请求、不显示远程照片");
+  const sheet = readText(`${moduleDir}/photo-sheet.tsx`);
+  assert.ok(sheet.includes("useDeviceAgentPhotoPrecheck(device.deviceId, true)"), "打开弹层先做拍照前检查");
+  assert.ok(sheet.includes("buildDeviceAgentPhotoRequest({ reasonCode, reasonNote: note, acknowledged })"), "提交前按同一口径校验理由与知情确认");
+  assert.ok(sheet.includes('precheck.network === "AWAY"'), "平板不在门店时要红字提醒");
+  const section = readText(`${moduleDir}/photo-section.tsx`);
+  const api = readText(`${moduleDir}/api.ts`);
+  for (const forbidden of ["expo-file-system", "expo-media-library", "expo-sharing", "Share.share", "CameraRoll", "download=1", "headers:"]) {
+    assert.ok(!section.includes(forbidden), `远程照片在手机上只能看：photo-section.tsx 不能出现 ${forbidden}`);
+  }
+  assert.ok(!api.includes("download"), "员工 App 不走下载接口");
+  assert.ok(section.includes("fetchDeviceAgentPhotoDataUri(photoId, signal)"), "照片只经带令牌取字节的接口取，不把带鉴权的地址交给 <Image>");
+  assert.ok(section.includes("createReviewImageScrubber()") && section.includes("scrubber.release()"), "iOS 取图后清系统 HTTP 缓存，离开页面再清一遍");
+  assert.ok(/responseType: "arraybuffer"[\s\S]*"X-Skip-Center-Log": "1"/.test(api), "取图按字节取、不进中心日志");
+  assert.ok(!section.includes("useQuery") && !section.includes("setQueryData"), "照片字节不进查询缓存");
+
+  // 远程拍照文案：两份 key 一致（上面已校验整个命名空间），这里校验关键文案逐字与方案一致。
+  const zhPhoto = readJson("src/locales/zh/screens/deviceAgent.json").photo;
+  assert.equal(zhPhoto.sheet.intro, "前后摄像头各拍一张，约 10 秒后可看。平板上会出现相机指示点，拍完后会提示店员。");
+  assert.equal(zhPhoto.sheet.acknowledge, "我知道照片可能拍到员工或顾客，只用于查找这台平板。");
+  assert.deepEqual(Object.keys(zhPhoto.reasons), ["NOT_FOUND_IN_STORE", "SUSPECTED_STOLEN", "OTHER"]);
+  for (const language of ["zh", "en"] as const) {
+    const messages = readJson(`src/locales/${language}/screens/deviceAgent.json`);
+    for (const reason of ["REVOKED", "NOT_IN_SCOPE", "NOT_REPORTING", "PERMISSION_NOT_GRANTED", "CAMERA_DISABLED", "NO_CAMERA", "other"]) {
+      assert.ok(messages.photo.unavailable[reason], `${language} 缺少不能拍的原因 ${reason}`);
+    }
+    // 拍照的错误提示与网页端同在 errors.*（上面已校验 errors 与网页端逐字一致）。
+    for (const code of ["DEVICE_AGENT_PHOTO_UNAVAILABLE", "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED", "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE", "DEVICE_AGENT_PHOTO_NOT_FOUND"]) {
+      assert.ok(messages.errors[code], `${language} 缺少错误提示 ${code}`);
+    }
+    assert.ok(messages.errors.DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED, `${language} 缺少错误提示 DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED`);
+  }
+
+  // 本机锁机设置：三种模式、生效来源齐全；与网页端共用的说法逐字一致（键名按员工 App 版式另取的不比）。
+  for (const language of ["zh", "en"] as const) {
+    const mobile = readJson(`src/locales/${language}/screens/deviceAgent.json`).kioskOverride;
+    const web = JSON.parse(readFileSync(resolve(repoRoot, `apps/web/src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.${language}.json`), "utf8"))
+      .deviceAgent.kioskOverride;
+    assert.deepEqual(Object.keys(mobile.mode), ["follow", "lock", "unlock"]);
+    assert.deepEqual(Object.keys(mobile.confirmEffect), ["follow", "lock", "unlock"]);
+    assert.deepEqual(Object.keys(mobile.source).sort(), ["device", "policyOff", "store"]);
+    for (const key of [
+      "mode",
+      "modeHint",
+      "tag",
+      "effective",
+      "effectiveValue",
+      "source",
+      "inactive",
+      "revokedNote",
+      "never",
+      "confirmTitle",
+      "confirmEffect",
+      "confirmSuspended",
+      "confirmSelfReleased",
+      "success",
+      "failed",
+      "invalidRequest",
+    ]) {
+      assert.deepEqual(mobile[key], web[key], `${language} 的 kioskOverride.${key} 与网页端不一致`);
+    }
+  }
 }
 
 console.log("device-agent routes-access ok");

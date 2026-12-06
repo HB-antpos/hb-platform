@@ -1,8 +1,9 @@
-// 设备管家 · 受管平板列表：顶部四个计数可点（等于筛选）、门店筛选、序列号搜索、平板卡片。
+// 设备管家 · 受管平板列表：顶部五个计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
+// 搜索参数 filter 可直接打开某个筛选（电池每日汇总推送带 filter=battery）。
 // 只做「看 + 进详情」；改策略、登记、吊销、改门店留在网页端（底部有提示）。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
-import { useRouter, type Href } from "expo-router";
+import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { Icon, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusTag } from "@/components/device-management/primitives";
@@ -16,16 +17,20 @@ import {
   getDeviceAgentDeviceStatus,
   isDeviceAgentPolicyBehind,
   listDeviceAgentStoreCodes,
+  parseDeviceAgentListFilter,
   type DeviceAgentListFilter,
 } from "./logic";
 import {
   formatDeviceAgentDate,
   formatDeviceAgentTitle,
+  getDeviceAgentBatteryAlertTag,
+  getDeviceAgentBatteryLine,
   getDeviceAgentConnectivityTag,
   getDeviceAgentFindTag,
+  getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
 } from "./presentation";
-import { buildDeviceAgentDetailHref } from "./routes";
+import { buildDeviceAgentDetailHref, firstParam } from "./routes";
 import type { DeviceAgentDevice } from "./types";
 import { DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, deviceAgentStyles } from "./ui";
 
@@ -36,16 +41,23 @@ const FILTERS: { value: DeviceAgentListFilter; color: string }[] = [
   { value: "online", color: HB_COLORS.success },
   { value: "offline", color: HB_COLORS.warning },
   { value: "locked", color: HB_COLORS.action },
+  { value: "battery", color: HB_COLORS.danger },
 ];
 
 export function DeviceAgentListScreen() {
   const router = useRouter();
   const { t } = useAppTranslation("deviceAgent");
+  const params = useLocalSearchParams<{ filter?: string | string[] }>();
+  const requestedFilter = parseDeviceAgentListFilter(firstParam(params.filter));
   const access = useDeviceAgentAccess();
   const devicesQuery = useDeviceAgentDevices(access.canView);
   const policyQuery = useDeviceAgentPolicyVersion(access.canView);
   const now = useMinuteClock();
-  const [filter, setFilter] = useState<DeviceAgentListFilter>("all");
+  const [filter, setFilter] = useState<DeviceAgentListFilter>(requestedFilter ?? "all");
+  // 页面没卸载、只换了搜索参数（如停在列表上又点了一条每日汇总推送）时，跟着切到参数指定的筛选。
+  useEffect(() => {
+    if (requestedFilter) setFilter(requestedFilter);
+  }, [requestedFilter]);
   const [storeCode, setStoreCode] = useState<string | null>(null);
   const [serialKeyword, setSerialKeyword] = useState("");
   const [storeSheetOpen, setStoreSheetOpen] = useState(false);
@@ -155,7 +167,9 @@ export function DeviceAgentListScreen() {
         )}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          <Text style={styles.empty}>{devices.length === 0 ? t("states.empty") : t("states.emptyFiltered")}</Text>
+          <Text style={styles.empty}>
+            {devices.length === 0 ? t("states.empty") : t(filter === "battery" ? "states.emptyBattery" : "states.emptyFiltered")}
+          </Text>
         }
         ListFooterComponent={<Text style={styles.footer}>{t("webOnlyNote")}</Text>}
         contentContainerStyle={deviceAgentStyles.scrollContent}
@@ -212,7 +226,11 @@ function DeviceAgentCard({
   const revoked = Boolean(device.revokedAtUtc);
   const connectivity = getDeviceAgentConnectivityTag(device, t, now);
   const kiosk = getDeviceAgentKioskTag(device, t);
+  // 本机强制锁机 / 强制不锁时，紧跟锁机状态标出来（跟随策略不标）。
+  const kioskOverride = getDeviceAgentKioskOverrideTag(device, t);
   const find = getDeviceAgentFindTag(device, t);
+  const batteryLine = getDeviceAgentBatteryLine(device, t);
+  const batteryAlert = getDeviceAgentBatteryAlertTag(device, t);
   const status = getDeviceAgentDeviceStatus(device, now);
   const policyBehind = isDeviceAgentPolicyBehind(device, policyVersion);
   const serial = device.serialNumber || "—";
@@ -223,7 +241,7 @@ function DeviceAgentCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${formatDeviceAgentTitle(device)}，${connectivity.label}`}
+      accessibilityLabel={[formatDeviceAgentTitle(device), connectivity.label, batteryAlert?.label].filter(Boolean).join("，")}
       onPress={onPress}
       style={({ pressed }) => [styles.card, revoked && styles.cardRevoked, pressed && styles.pressed]}
     >
@@ -240,12 +258,24 @@ function DeviceAgentCard({
             ) : (
               <StatusTag tone="muted" label={t("card.noKiosk")} icon="lock-question" />
             )}
+            {kioskOverride ? <StatusTag tone={kioskOverride.tone} label={kioskOverride.label} icon={kioskOverride.icon} /> : null}
             {find ? <StatusTag tone={find.tone} label={find.label} icon={find.icon} /> : null}
             {device.agentVersionName ? <StatusTag tone="muted" label={t("card.agent", { version: device.agentVersionName })} /> : null}
             {status === "attention" || status === "notOwner" ? (
               <StatusTag tone="danger" label={t(`status.${status}`)} icon="alert-circle-outline" />
             ) : null}
           </View>
+          {batteryLine || batteryAlert ? (
+            <View style={styles.meta}>
+              <Icon source={batteryLine?.icon ?? "battery-unknown"} size={15} color={HB_COLORS.textSecondary} />
+              {batteryLine ? (
+                <Text style={[styles.metaText, styles.batteryText, !batteryLine.muted && styles.batteryTextStrong]} numberOfLines={1}>
+                  {batteryLine.text}
+                </Text>
+              ) : null}
+              {batteryAlert ? <StatusTag tone={batteryAlert.tone} label={batteryAlert.label} icon={batteryAlert.icon} /> : null}
+            </View>
+          ) : null}
           {device.appliedPolicyVersion ? (
             <View style={styles.meta}>
               <Icon source="file-cog-outline" size={15} color={HB_COLORS.textSecondary} />
@@ -320,6 +350,8 @@ const styles = StyleSheet.create({
   tags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
   meta: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 },
   metaText: { fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
+  batteryText: { flexShrink: 1, fontVariant: ["tabular-nums"] },
+  batteryTextStrong: { color: HB_COLORS.textPrimary },
   empty: { paddingVertical: HB_SPACING.xl, textAlign: "center", fontSize: 14, lineHeight: 21, color: HB_COLORS.textSecondary },
   footer: { paddingVertical: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, textAlign: "center", fontSize: 12.5, lineHeight: 19, color: HB_COLORS.textSecondary },
   storeList: { maxHeight: 420 },
