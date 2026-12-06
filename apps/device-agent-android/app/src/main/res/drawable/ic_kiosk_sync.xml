@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 锁机桌面页图标：同步箭头（设备状态 / 立即同步）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:pathData="M19.5,11a7.5,7.5 0,0 0,-13.4 -4.3L4.5,8.5M4.5,4v4.5H9M4.5,13a7.5,7.5 0,0 0,13.4 4.3l1.6,-1.8M19.5,20v-4.5H15"
+      android:strokeColor="#FF000000"
+      android:strokeWidth="1.8"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round" />
+</vector>

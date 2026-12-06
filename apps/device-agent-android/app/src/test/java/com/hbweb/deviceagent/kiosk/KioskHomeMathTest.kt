@@ -1,0 +1,59 @@
+package com.hbweb.deviceagent.kiosk
+
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class KioskHomeMathTest {
+  @Test
+  fun `倒计时秒数向上取整_到点才显示0`() {
+    assertEquals(10, KioskHomeMath.secondsLeft(0, 10_000))
+    assertEquals(1, KioskHomeMath.secondsLeft(9_001, 10_000))
+    assertEquals(0, KioskHomeMath.secondsLeft(10_000, 10_000))
+    assertEquals(0, KioskHomeMath.secondsLeft(12_000, 10_000))
+  }
+
+  @Test
+  fun `倒计时细条从0走到1000_越界按两头算`() {
+    assertEquals(0, KioskHomeMath.elapsedPermille(0, 0, 10_000))
+    assertEquals(400, KioskHomeMath.elapsedPermille(4_000, 0, 10_000))
+    assertEquals(1000, KioskHomeMath.elapsedPermille(10_000, 0, 10_000))
+    assertEquals(0, KioskHomeMath.elapsedPermille(-500, 0, 10_000))
+    assertEquals(1000, KioskHomeMath.elapsedPermille(20_000, 0, 10_000))
+    assertEquals(1000, KioskHomeMath.elapsedPermille(5, 10, 10))
+  }
+
+  @Test
+  fun `入口不超过4块时均分整排`() {
+    // 联想横屏右侧一排约 872dp、间距 20dp。
+    assertEquals(277, KioskHomeMath.tileWidth(872, 3, 20))
+    assertEquals(203, KioskHomeMath.tileWidth(872, 4, 20))
+    assertEquals(872, KioskHomeMath.tileWidth(872, 1, 20))
+  }
+
+  @Test
+  fun `入口超过4块时排3块半_块宽不随数量变窄`() {
+    val five = KioskHomeMath.tileWidth(872, 5, 20)
+    assertEquals(232, five)
+    assertEquals(five, KioskHomeMath.tileWidth(872, 8, 20))
+    // 3 块加 3 个间距放得下，第 4 块只露出一部分。
+    assertEquals(true, five * 3 + 20 * 3 < 872 && five * 4 + 20 * 3 > 872)
+  }
+
+  @Test
+  fun `没有入口或还没量出宽度时宽度为0`() {
+    assertEquals(0, KioskHomeMath.tileWidth(872, 0, 20))
+    assertEquals(0, KioskHomeMath.tileWidth(0, 3, 20))
+  }
+
+  @Test
+  fun `上次同步是今天只写时分_更早的带月日`() {
+    val sydney = ZoneId.of("Australia/Sydney")
+    val now = ZonedDateTime.of(2026, 12, 6, 9, 5, 0, 0, sydney).toInstant().toEpochMilli()
+    val earlierToday = ZonedDateTime.of(2026, 12, 6, 0, 1, 0, 0, sydney).toInstant().toEpochMilli()
+    val lastNight = ZonedDateTime.of(2026, 12, 5, 23, 59, 0, 0, sydney).toInstant().toEpochMilli()
+    assertEquals("HH:mm", KioskHomeMath.syncTimePattern(earlierToday, now, sydney))
+    assertEquals("MM-dd HH:mm", KioskHomeMath.syncTimePattern(lastNight, now, sydney))
+  }
+}
