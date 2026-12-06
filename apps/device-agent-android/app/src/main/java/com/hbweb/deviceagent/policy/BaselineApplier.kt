@@ -172,12 +172,16 @@ internal class BaselineApplier(
    * - 锁屏：设备所有者的 setKeyguardDisabled 只对没设锁屏密码 / PIN 的平板生效，设了的安卓直接拒绝（返回 false），如实上报；
    * - 插电常亮：第一次改之前记下原值，策略关掉时还原成原值。
    * 目的：安卓 16 一上锁屏就结束所有录屏，远程协助会黑屏；不出锁屏、插电不熄屏，录屏就不会被掐。
+   * 丢失期间不关锁屏：那时就是要出锁屏，有 PIN 时系统也必然拒绝，每轮都会报一条假问题。
+   * keyguardDisabledByAgent 不动，解除后的下一轮自然重新关掉。
    */
   private fun applyScreen(screen: ScreenPolicy, problems: MutableList<String>) {
     if (screen.keyguardDisabled) {
-      attempt(problems, "关锁屏") {
-        check(manager.setKeyguardDisabled(admin, true)) { "平板设了锁屏密码或 PIN，安卓不允许关锁屏" }
-        store.keyguardDisabledByAgent = true
+      if (!store.lostRuntime.active) {
+        attempt(problems, "关锁屏") {
+          check(manager.setKeyguardDisabled(admin, true)) { "平板设了锁屏密码或 PIN，安卓不允许关锁屏" }
+          store.keyguardDisabledByAgent = true
+        }
       }
     } else if (store.keyguardDisabledByAgent) {
       attempt(problems, "恢复锁屏") {

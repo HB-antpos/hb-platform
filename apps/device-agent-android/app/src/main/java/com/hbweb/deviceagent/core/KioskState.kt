@@ -171,6 +171,8 @@ data class KioskFacts(
   val safeBootBlocked: Boolean,
   /** 平板此刻有锁屏密码 / PIN。 */
   val deviceSecure: Boolean,
+  /** 平板在丢失模式中（看本机状态 [LostRuntime.active]，不看缓存的策略）。 */
+  val lostMode: Boolean = false,
 )
 
 /**
@@ -178,6 +180,11 @@ data class KioskFacts(
  * 解开的路（被吊销、策略关掉、应答码、自救）一律排在「要锁」前面——宁可漏锁，不能锁死。
  */
 object KioskDecider {
+  /** 丢失期间没进锁机的原因（心跳 kiosk.detail）。这不是故障。 */
+  const val LOST_MODE_DETAIL = "丢失模式中"
+  /** 锁着、又在丢失模式中时的说明（心跳 kiosk.detail）：平时锁机会清掉锁屏密码，这时故意留着。 */
+  const val LOST_MODE_PIN_DETAIL = "丢失模式中，保留锁屏 PIN"
+
   fun decide(facts: KioskFacts, runtime: KioskRuntime): KioskDecision {
     val policy = facts.policy
     if (facts.unauthorized) {
@@ -200,6 +207,9 @@ object KioskDecider {
       return KioskDecision(KioskAction.STAY_OUT, KioskState.GRACE, KioskChangeReason.POLICY, null)
     }
     val blocked = when {
+      // 丢失期间不新进锁机：锁屏上有丢失模式的 PIN，安卓不建议在锁屏状态下进锁定任务。排在最前，
+      // 免得总部看到的是「设了锁屏密码，先清掉再锁」。解除之后的下一轮照策略锁上。
+      facts.lostMode -> LOST_MODE_DETAIL
       !facts.isDeviceOwner -> "管家不是设备所有者"
       !facts.cashierInstalled -> "收银 App 还没装上"
       !facts.safeBootBlocked -> "no_safe_boot 没有套用（安全模式下管家不运行）"

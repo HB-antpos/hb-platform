@@ -1,5 +1,6 @@
 package com.hbweb.deviceagent.core
 
+import android.app.admin.DevicePolicyManager
 import java.security.SecureRandom
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -177,6 +178,34 @@ class KioskDeciderTest {
   )
 
   private fun decide(facts: KioskFacts = ready, runtime: KioskRuntime = KioskRuntime()) = KioskDecider.decide(facts, runtime)
+
+  @Test
+  fun `丢失期间不新进锁机，原因写丢失模式中而不是设了锁屏密码`() {
+    val lost = ready.copy(lostMode = true, deviceSecure = true)
+    assertEquals(
+      KioskDecision(KioskAction.STAY_OUT, KioskState.BLOCKED, KioskChangeReason.POLICY, "丢失模式中"),
+      decide(lost),
+    )
+    // PIN 没设上（平板没有密码）也一样不进。
+    assertEquals("丢失模式中", decide(lost.copy(deviceSecure = false)).detail)
+    // 解除之后的下一轮照策略锁上。
+    assertEquals(KioskAction.LOCK, decide(ready).action)
+  }
+
+  @Test
+  fun `丢失期间已经锁着的照常锁着，解开锁机的几条路也照旧`() {
+    val lost = ready.copy(lostMode = true, deviceSecure = true)
+    val locked = KioskRuntime(state = KioskState.LOCKED, active = true)
+    assertEquals(KioskDecision(KioskAction.LOCK, KioskState.LOCKED, KioskChangeReason.POLICY, null), decide(lost, locked))
+    assertEquals(KioskAction.RELEASE, decide(lost.copy(unauthorized = true), locked).action)
+    assertEquals(KioskAction.RELEASE, decide(lost.copy(policy = KioskPolicy.OFF), locked).action)
+    val suspended = locked.copy(suspendedAtMs = lost.nowMs - 1, suspendedPolicyVersion = 5)
+    assertEquals(KioskState.SUSPENDED, decide(lost, suspended).state)
+    // 应答码解除满 24 小时、平板还在丢失中：不重新锁机，锁屏 PIN 不受影响。
+    val expired = KioskRuntime(suspendedAtMs = 1)
+    val later = lost.copy(nowMs = KioskRuntime.SUSPEND_MAX_MS + 10)
+    assertEquals(KioskAction.STAY_OUT, decide(later, expired).action)
+  }
 
   @Test
   fun `条件都满足时锁上`() {
@@ -466,5 +495,27 @@ class ConvergingAlarmTest {
       assertEquals("$minutes 分钟：晚了 $lateMs 毫秒", 0L, lateMs)
       assertTrue("$minutes 分钟走了 $steps 步", steps <= 12)
     }
+  }
+}
+
+class LockTaskFeaturesTest {
+  @Test
+  fun `照抄的功能位与安卓公开接口一致`() {
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO, KioskRules.FEATURE_SYSTEM_INFO)
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS, KioskRules.FEATURE_NOTIFICATIONS)
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_HOME, KioskRules.FEATURE_HOME)
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_OVERVIEW, KioskRules.FEATURE_OVERVIEW)
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS, KioskRules.FEATURE_GLOBAL_ACTIONS)
+    assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD, KioskRules.FEATURE_KEYGUARD)
+  }
+
+  @Test
+  fun `平时不出锁屏，丢失期间在原有的界面选项上加出锁屏`() {
+    // 1 系统信息 + 4 主屏键 + 8 最近任务 + 16 关机菜单。
+    assertEquals(29, KioskRules.lockTaskFeatures(SystemUiItem.DEFAULT, keyguard = false))
+    assertEquals(29 + 32, KioskRules.lockTaskFeatures(SystemUiItem.DEFAULT, keyguard = true))
+    assertEquals(31, KioskRules.lockTaskFeatures(SystemUiItem.entries.toSet(), keyguard = false))
+    assertEquals(0, KioskRules.lockTaskFeatures(emptySet(), keyguard = false))
+    assertEquals(32, KioskRules.lockTaskFeatures(emptySet(), keyguard = true))
   }
 }

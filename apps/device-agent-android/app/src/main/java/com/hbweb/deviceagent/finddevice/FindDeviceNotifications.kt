@@ -12,16 +12,18 @@ import android.os.Build
 import com.hbweb.deviceagent.R
 
 /**
- * 查找设备三个前台服务（唤醒通道、响铃、远程拍照）的通知。渠道都不出声（响铃的声音由管家自己放，不靠通知）。
+ * 查找设备四个前台服务（唤醒通道、响铃、远程拍照、丢失模式的高频定位）的通知。渠道都不出声（响铃的声音由管家自己放，不靠通知）。
  * 锁机时通知栏多半拉不下来，所以停止响铃的主入口是全屏页上的大按钮，通知上的「停止」只是补充。
  */
 internal object FindDeviceNotifications {
   private const val CHANNEL_WAKE = "find_device"
   private const val CHANNEL_RING = "find_device_ring"
   private const val CHANNEL_PHOTO = "find_device_photo"
+  private const val CHANNEL_LOST = "lost_mode"
   const val ID_WAKE = 1001
   const val ID_RING = 1002
   const val ID_PHOTO = 1003
+  const val ID_LOST = 1004
 
   /** 唤醒通道常驻的那一条：低优先级，只说明「查找设备已开启」。 */
   fun wake(context: Context): Notification {
@@ -73,6 +75,30 @@ internal object FindDeviceNotifications {
       // 拍照总共十几秒：不让系统把通知推迟显示，拍的时候通知栏里就看得到。
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
       .build()
+  }
+
+  /** 丢失模式高频定位常驻的那一条：「此设备已报失，正在定位」。拿着平板的人看得到，不藏着定位。 */
+  fun lost(context: Context): Notification {
+    ensureChannel(context, CHANNEL_LOST, R.string.lost_channel, NotificationManager.IMPORTANCE_LOW)
+    return Notification.Builder(context, CHANNEL_LOST)
+      .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+      .setContentTitle(context.getString(R.string.lost_notification))
+      .setOngoing(true)
+      .setShowWhen(false)
+      .setCategory(Notification.CATEGORY_SERVICE)
+      .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+      .build()
+  }
+
+  /**
+   * 把丢失模式的定位服务转成 location 类型的前台服务。只带这一个类型：没有它，后台应用每小时只给几次位置。
+   * @return 失败原因；成功为 null。
+   */
+  fun startLocationForeground(service: Service, id: Int, notification: Notification): String? = try {
+    service.startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+    null
+  } catch (error: RuntimeException) {
+    "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
   }
 
   /**

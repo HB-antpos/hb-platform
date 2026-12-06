@@ -30,6 +30,7 @@ import com.hbweb.deviceagent.core.InstallOutcome
 import com.hbweb.deviceagent.core.InstallPlanner
 import com.hbweb.deviceagent.core.LocationReason
 import com.hbweb.deviceagent.core.LocationReport
+import com.hbweb.deviceagent.core.LostModePolicy
 import com.hbweb.deviceagent.core.ManagedPackages
 import com.hbweb.deviceagent.core.PhotoCommands
 import com.hbweb.deviceagent.core.PolicyFormatException
@@ -44,6 +45,8 @@ import com.hbweb.deviceagent.finddevice.WakeChannel
 import com.hbweb.deviceagent.install.PackageInspector
 import com.hbweb.deviceagent.install.SessionInstaller
 import com.hbweb.deviceagent.kiosk.KioskController
+import com.hbweb.deviceagent.lostmode.LostModeController
+import com.hbweb.deviceagent.lostmode.LostReleasedActivity
 import com.hbweb.deviceagent.net.AgentApi
 import com.hbweb.deviceagent.net.ApiException
 import com.hbweb.deviceagent.policy.BaselineApplier
@@ -57,13 +60,13 @@ internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILE
 internal data class SyncReport(val status: SyncStatus, val detail: String?)
 
 /**
- * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）
- * → 采一条电池样本 → 发心跳（带电池当前读数与一批本机样本，成功后删掉已上报的样本）→ 上传远程拍照的本机队列。
- * 除了定时任务、开通页、状态页，查找设备的唤醒通道收到「有新指令」时也直接调这里。
+ * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 核对丢失模式 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）
+ * → 采一条电池样本 → 发心跳（带电池当前读数与一批本机样本，成功后删掉已上报的样本）→ 上传远程拍照与丢失模式的本机队列。
+ * 除了定时任务、开通页、状态页，查找设备的唤醒通道收到「有新指令」「丢失模式有变化」时也直接调这里。
  *
- * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 发心跳」：
- * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径存在的唯一目的，
- * 是让忘了密码又重启过的平板还能收到「重置锁屏密码」。
+ * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 核对丢失模式 → 发心跳」：
+ * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径是为了让忘了密码又重启过的平板还能收到
+ * 「重置锁屏密码」，让丢失后被重启的平板还锁得上、解得开。
  * 定时任务、开通页、状态页的「立即同步」走的都是这一个入口，用一把进程内的锁保证不并发。
  * 只在后台线程调用。
  */
@@ -76,6 +79,7 @@ internal class PolicySync(anyContext: Context) {
   private val lockReset = LockScreenReset(context, store)
   private val kiosk = KioskController(context)
   private val locator = LocationCollector(context)
+  private val lostMode = LostModeController(context, store, lockReset, kiosk)
   // 用到时才取：未解锁时这个目录打不开，而未解锁的那条路径也用不到它。
   private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
@@ -124,7 +128,8 @@ internal class PolicySync(anyContext: Context) {
     val fetched: DevicePolicy? = try {
       val body = AgentMessages.policyBody(api.fetchPolicy()) ?: throw PolicyFormatException("策略响应不是 JSON")
       PolicyParser.parse(body).also {
-        store.policyJson = body
+        // 缓存的策略是明文，丢失模式的 PIN 先抹掉：它只在内存里用这一次，不落盘。
+        store.policyJson = LostModePolicy.redact(body)
         freshBody = body
         store.unauthorizedStreak = 0
         // 总部改动过策略（版本变了）时，店里凭应答码「解除」到此结束，下面按新策略恢复锁机；没改动就维持解除（最长 24 小时）。
@@ -156,14 +161,20 @@ internal class PolicySync(anyContext: Context) {
     // photo 指令在这里同步拍完（最多约 35 秒），照片进本机队列，等这一轮发完心跳再传。
     val locateReport = freshBody?.let { runCommands(DeviceCommands.parse(it), policy, unlocked, cancelled) }
 
+    // 丢失模式：设 PIN、留言、锁屏，或者解除。排在指令之后（「已找回」同时下的清密码指令先执行）、在未解锁就提前返回之前
+    // （丢失后被人重启、没解锁的平板照样锁得上、解得开），也在套基线、对锁机之前（它们要按本机的丢失状态决定留不留锁屏）。
+    val lost = lostMode.reconcile(policy.lostMode, fresh = fetched != null)
+
     if (!unlocked) {
       // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节；电池照常采、照常报。
-      reportHeartbeat(api, policy, emptyList(), null, null)
+      reportHeartbeat(api, policy, lost.problems, null, null)
+      lostMode.uploadPending(api)
       return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
     }
 
     val pending = mutableListOf<String>()
-    if (fetched != null) {
+    // 刚进入、刚解除丢失模式的这一轮不装应用：一次大的下载会把「已锁」「已解除」的心跳拖上几分钟。下一轮照常装。
+    if (fetched != null && !lost.changed) {
       for (app in InstallPlanner.order(policy.apps)) {
         if (cancelled()) break
         if (!ensureInstalled(api, app, onStep, cancelled)) pending += app.packageName
@@ -183,16 +194,22 @@ internal class PolicySync(anyContext: Context) {
     onStep(context.getString(R.string.step_reporting))
     val findDeviceOn = policy.findDevice.enabled
     val findProblems = FindDevice.reconcile(context, findDeviceOn)
+    // 丢失模式的高频定位：定位权限、系统定位开关刚由上面的基线套好，再确保一次。
+    lostMode.ensureTracking()
     // 远程拍照（查找设备的子开关）：关着就删掉本机没传的照片；开着时心跳带 camera 一节。
     val photoOn = policy.findDevice.photoEnabled
     PhotoCapture.reconcile(context, photoOn)
     val location = when {
       !findDeviceOn -> null
       locateReport != null -> locateReport
-      else -> locator.capture(LocationReason.PERIODIC, cancelled)
+      else -> locator.capture(LocationReason.PERIODIC, cancelled, waitForFix = !lost.changed)
     }
     val camera = if (photoOn) PhotoCapture.cameraStatus(context) else null
-    reportHeartbeat(api, policy, baselineProblems + findProblems, location, camera)
+    // 总部刚解除：告诉店里平板可以照常用了。放在对锁机之后，免得被刚拉起的桌面页盖住。
+    if (lost.released) LostReleasedActivity.show(context)
+    reportHeartbeat(api, policy, lost.problems + baselineProblems + findProblems, location, camera)
+    // 丢失模式没传完的点（定位服务在跑的话它自己也在传）。
+    lostMode.uploadPending(api)
     // 发完心跳再传照片（包括唤醒通道触发的这一轮）。照片目录在解锁后才可读，所以只在这条路径上传。
     PhotoCapture.uploadPending(context, api)
 
@@ -260,6 +277,8 @@ internal class PolicySync(anyContext: Context) {
       val (outcome, detail) = when (command.type) {
         DeviceCommands.RESET_LOCK_PASSWORD -> {
           val failure = lockReset.clearPassword()
+          // 总部点「已找回」时会顺带下这一条：丢失模式的 PIN 已经不在了，本机记录跟着改，后面解除时才不会误报清失败。
+          if (failure == null) lostMode.onPasswordCleared()
           (if (failure == null) CommandOutcome.DONE else CommandOutcome.FAILED) to failure
         }
         in FindDeviceCommands.TYPES -> when (val plan = FindDeviceCommands.plan(command.type, policy.findDevice.enabled, unlocked)) {
@@ -435,6 +454,7 @@ internal class PolicySync(anyContext: Context) {
       wakeChannel = location?.let { WakeChannel.status() },
       battery = battery,
       camera = camera,
+      lostMode = lostMode.status(),
     )
   }
 

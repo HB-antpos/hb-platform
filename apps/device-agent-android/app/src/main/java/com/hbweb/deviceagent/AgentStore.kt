@@ -15,6 +15,7 @@ import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
 import com.hbweb.deviceagent.core.InstallLedger
 import com.hbweb.deviceagent.core.KioskRuntime
+import com.hbweb.deviceagent.core.LostRuntime
 import com.hbweb.deviceagent.core.PhotoCaptureRecord
 import com.hbweb.deviceagent.core.RingRuntime
 import com.hbweb.deviceagent.core.UnlockChallenge
@@ -256,6 +257,20 @@ internal class AgentStore(context: Context) {
       prefs.edit().putString(KEY_KIOSK, value.toJson()).commit()
     }
 
+  /** 丢失模式在本机的状态（没有 PIN）。改它一律走 [updateLostRuntime]。 */
+  val lostRuntime: LostRuntime get() = LostRuntime.fromJson(prefs.getString(KEY_LOST, null))
+
+  /**
+   * 读—改—写一步完成：同步线程（进入、解除）和定位服务的线程（主后台说案件已结，停定位）都会改，
+   * 各写各的会互相盖掉。没变就不写。
+   */
+  fun updateLostRuntime(transform: (LostRuntime) -> LostRuntime): LostRuntime = synchronized(lostLock) {
+    val current = lostRuntime
+    val next = transform(current)
+    if (next != current) prefs.edit().putString(KEY_LOST, next.toJson()).commit()
+    next
+  }
+
   /** 桌面页「管理员解锁」的口令与错误计数。 */
   var unlockChallenge: UnlockChallenge
     get() = UnlockChallenge.fromJson(prefs.getString(KEY_UNLOCK_CHALLENGE, null))
@@ -306,6 +321,7 @@ internal class AgentStore(context: Context) {
   private companion object {
     const val PREFS_NAME = "agent"
     private val migrationLock = Any()
+    private val lostLock = Any()
 
     /**
      * 0.1.x 把状态放在解锁后才可读的存储里，这里搬到开机即可读的位置（搬过之后旧文件不存在，再调用什么都不做）。
@@ -338,6 +354,7 @@ internal class AgentStore(context: Context) {
     const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"
     const val KEY_LAST_SYNC_AT = "lastSyncAt"
     const val KEY_KIOSK = "kiosk"
+    const val KEY_LOST = "lostMode"
     const val KEY_UNLOCK_CHALLENGE = "kioskUnlockChallenge"
     const val KEY_CRASH_HISTORY = "kioskCrashHistory"
     const val KEY_UNAUTHORIZED_STREAK = "unauthorizedStreak"

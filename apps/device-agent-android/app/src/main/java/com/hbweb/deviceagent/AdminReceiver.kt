@@ -57,7 +57,7 @@ class AdminReceiver : DeviceAdminReceiver() {
 /**
  * 开机、以及管家自己被覆盖升级之后，重新挂上定时同步并立刻同步一次。
  * 开机分两次：还没解锁时系统先发 LOCKED_BOOT_COMPLETED（这一次同步只处理总部指令，见 PolicySync），
- * 解锁之后再发 BOOT_COMPLETED。解锁之后还按缓存的策略恢复查找设备的唤醒通道（未解锁时它不运行）。
+ * 解锁之后再发 BOOT_COMPLETED。解锁之后还恢复查找设备的唤醒通道和丢失模式的高频定位（未解锁时都不运行）。
  * 电池采样闹钟同样被重启、升级清掉，三种广播都重排（未解锁时也采样）。
  */
 class BootReceiver : BroadcastReceiver() {

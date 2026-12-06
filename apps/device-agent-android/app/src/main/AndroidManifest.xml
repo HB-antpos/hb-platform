@@ -42,6 +42,12 @@
       android:name="android.hardware.camera.autofocus"
       android:required="false" />
 
+  <!-- 丢失模式的高频定位：location 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_LOCATION），没有它后台每小时只给几次位置。
+       定位权限沿用上面查找设备的三项（丢失期间总部下发的策略里查找设备一定开着）。
+       唤醒锁只在丢失模式里用：定位循环期间不让 CPU 睡下；lockNow 熄屏后把「已锁」的心跳发出去。都带超时。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
   <!-- 受管的两个应用；锁机时桌面页还要看得见浏览器、维护名单里的应用（取启动入口、判断装没装）
        以及当前的默认主屏。用意图查询而不是 QUERY_ALL_PACKAGES，申报保持最小。 -->
   <queries>
@@ -248,6 +254,23 @@
         android:launchMode="singleTask"
         android:showWhenLocked="true"
         android:taskAffinity="com.hbweb.deviceagent.photonotice"
+        android:turnScreenOn="true" />
+
+    <!-- 丢失模式的高频定位：只带 location 类型的前台服务，在案且要定位时常驻。不标 directBootAware：平板重启后解锁了才运行
+         （location 不在安卓 15「开机广播不能起」的类型名单里，BOOT_COMPLETED 时恢复）。设 PIN、锁屏、解除走同步，未解锁时也能做。 -->
+    <service
+        android:name=".lostmode.LostModeService"
+        android:exported="false"
+        android:foregroundServiceType="location" />
+
+    <!-- 解除丢失模式后的提示页：写法照拍完提示页，10 秒自动关。 -->
+    <activity
+        android:name=".lostmode.LostReleasedActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.lostreleased"
         android:turnScreenOn="true" />
   </application>
 </manifest>

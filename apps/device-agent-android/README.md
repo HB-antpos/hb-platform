@@ -20,6 +20,7 @@
 | `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
 | `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）；远程拍照（相机前台服务 + Camera2 拍照、本机待传队列、拍完提示页）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`，拍照的判断逻辑（前置检查、尺寸与压缩、方向、判黑、队列、上传结果分类、心跳 `camera` 一节）在 `core/Photo.kt`；权限、定位开关与相机开关锁在 `policy/BaselineApplier.kt`。见下文「查找设备」「远程拍照」 |
 | `battery/` | 电池监控（第 1 期）：读电池状态、本机样本缓冲、采样闹钟。判断逻辑（策略解析、采样间隔、读数规整、环形缓冲、心跳 `battery` 一节）在 `core/Battery.kt`。见下文「电池监控」 |
+| `lostmode/` | 丢失模式（第 1 期）：设 PIN / 留言 / 锁屏的系统动作、高频定位的前台服务、位置队列的落盘、解除提示页。判断逻辑（策略解析与抹掉 PIN、本机状态、进入 / 解除的步骤、心跳 `lostMode` 一节）在 `core/LostMode.kt`，位置队列与补传在 `core/LostLocations.kt`。见下文「丢失模式」 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
 | `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
@@ -31,8 +32,9 @@
 3. **不声明安装来源**（不调 `setPackageSource`）。声明了「本地文件」来源，即使是设备所有者装的也会被「受限制的设置」限制。
 4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
 5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
-6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位、常驻服务与远程拍照新增的几项（含 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`）见下文「查找设备 › 权限与前台服务」；不申请精确闹钟、唤醒锁、改音频设置这类权限。`CAMERA` 只在策略 `findDevice.photo` 开着时由管家自授，关着时固定为拒绝；它和策略里收银 App 的 `runtimePermissions` 里的 `CAMERA` 是两回事（那是收银 App 扫码用的）。
+6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位、常驻服务与远程拍照新增的几项（含 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`）见下文「查找设备 › 权限与前台服务」；丢失模式再加 `FOREGROUND_SERVICE_LOCATION` 与 `WAKE_LOCK`（唤醒锁只在丢失期间拿，一律带超时）；不申请精确闹钟、改音频设置这类权限。`CAMERA` 只在策略 `findDevice.photo` 开着时由管家自授，关着时固定为拒绝；它和策略里收银 App 的 `runtimePermissions` 里的 `CAMERA` 是两回事（那是收银 App 扫码用的）。
 7. **通用限制项不能关调试功能**：`restrictions` 里的 `no_debugging_features` 一律拒收并上报，`restrictions` 只认 `core/DevicePolicy.kt` 里 `SUPPORTED_RESTRICTIONS` 那 14 条。锁机门店要禁 USB 调试走 `kiosk.blockDebugging`：跟着锁走、解锁即撤，而且**调试包不执行**（`BuildConfig.ENFORCE_DEBUG_BLOCK`），试验平板永远留着 adb 这条退路。
+8. **丢失模式的 PIN 只在内存里用一次。** 不落盘（缓存策略前先抹掉）、不进日志、不进心跳、不在状态页显示。`lostMode` 读不懂时维持现状，只有策略里明确的 `active: false` 才解除。
 
 ## 构建与测试
 
@@ -122,8 +124,9 @@ adb uninstall com.hbweb.deviceagent
 | `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状，正文不超过 32 KB |
 | `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载：公司版 RustDesk 和管家自己，别的包名回 404。支持断点续传 |
 | `GET /api/device-agent/provisioning/agent.apk` | 无 | 扫码开通时开机向导从这里下载管家（向导不带任何凭据）。发的就是服务器配置里那个管家安装包，没放包回 404。只有管家这一个包可以匿名下载 |
-| `GET /api/device-agent/commands/wait?after={已处理到的指令编号}` | 本机凭据 | 查找设备的唤醒通道（长轮询）：有编号更大、待执行、没过期的指令就立刻回 `hasCommands=true`，没有最多挂 25 秒回 `false`；不在查找设备范围内立刻回 `enabled=false`。见下文「查找设备 › 唤醒通道」 |
+| `GET /api/device-agent/commands/wait?after={已处理到的指令编号}&lostRev={案件号}.{版本}` | 本机凭据 | 查找设备的唤醒通道（长轮询）：有编号更大、待执行、没过期的指令就立刻回 `hasCommands=true`，没有最多挂 25 秒回 `false`；不在查找设备范围内立刻回 `enabled=false`。`lostRev` 是本机已处理到的丢失案件与版本（没有为 `0.0`），和总部不一致就立刻回 `syncNow=true`。见下文「查找设备 › 唤醒通道」 |
 | `PUT /api/device-agent/photos/{commandId}/{lens}` | 本机凭据 | 远程拍照（第 1 期，与主后台同期开发，**还没联调**）：上传一张照片，`lens` 为 `front` / `back`，正文是 JPEG 原始字节（不超过 600 KB）。见下文「远程拍照 › 上传」 |
+| `POST /api/device-agent/lost-mode/locations` | 本机凭据 | 丢失模式的位置补传（与主后台同期开发，**还没联调**）：同一案件最多 100 个点，回 `{ ackSeq, active }`。见下文「丢失模式 › 高频定位」 |
 
 - **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，要凭据的接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
 - **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
@@ -164,11 +167,12 @@ adb uninstall com.hbweb.deviceagent
     "extraPackages": [], "maintenancePackages": []
   },
   "findDevice": { "enabled": true, "photo": { "enabled": false, "noticeAfterCapture": true } },
-  "battery": { "sampleIntervalMinutes": 5 }
+  "battery": { "sampleIntervalMinutes": 5 },
+  "lostMode": { "active": false }
 }
 ```
 
-`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用），其中 `photo` 见下文「远程拍照」；`battery` 见下文「电池监控」。
+`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用），其中 `photo` 见下文「远程拍照」；`battery` 见下文「电池监控」；`lostMode` 见下文「丢失模式」（**没带不等于不在丢失中**：管家维持现状并上报）。
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
@@ -233,6 +237,8 @@ adb uninstall com.hbweb.deviceagent
 
 同步发的心跳（含未解锁时）还带顶层 `battery` 一节，登记请求里的 `device` 不带；形状见下文「电池监控」。
 
+顶层 `lostMode` 一节**每次都带**（未解锁、不在丢失中、登记请求里也带），主后台据此判断这台平板的管家支不支持丢失模式；形状见下文「丢失模式 › 心跳」。
+
 `cashier` 是本机收银 App 报上来的收银机身份（见下一节）；没报过时为 `null`。
 
 `upgradeWindow` 是策略给这个应用定的升级时间段（没有限制为 `null`）；`waitingForUpgradeWindow` 为 `true` 表示新版本要装、但发心跳时不在时间段里。它与 `lastOutcome` 无关：等时间段不是一次安装尝试，不会改 `lastOutcome`。
@@ -257,6 +263,7 @@ adb uninstall com.hbweb.deviceagent
 - **未解锁也能跑**：`AdminReceiver`、`BootReceiver`、`PolicySyncJobService`、`SyncWatchdogReceiver` 标了 `directBootAware`，本机状态放在开机即可读的存储里（0.1.x 的旧状态在解锁后的第一次读取时自动搬过去）。未解锁时一轮同步只做「取策略 → 执行指令 → 发心跳」，不装应用、不套基线。
 - **指令**：取策略接口的响应里可选带 `commands: [{ "id": 12, "type": "reset_lock_password" }]`。`id` 在同一台平板上必须只增不减：管家只执行比「已处理到的编号」大的，执行过（包括失败、不认识）的不再执行，要再试得下一条新编号的指令。主后台这边：指令存在 `DeviceAgentCommand` 表（迁移 `20261206.001-device-agent-command`，编号是自增列），管理端接口 `POST /api/device-agent/admin/devices/{deviceId}/reset-lock-password`，权限码 `DeviceRegistration.DeviceAgent.ResetLockPassword`（随迁移入库，不授予任何角色）。平板没有生效的令牌、已吊销、或已有一条在等执行时拒绝下达；下达后 24 小时没被平板取走就不再下发。
 - **回报**：心跳多三项——`lockReset: { tokenRegistered, tokenActive }`、`lastCommandId`、`commandResults: [{ id, type, outcome: DONE | FAILED | UNSUPPORTED, detail, finishedAtMs }]`（最近 5 条，每次都带，按 `id` 去重）。`tokenActive` 为 false 的平板下了指令也会失败（`detail` = `TOKEN_NOT_ACTIVE`）。
+- **丢失模式也用这个令牌**设 PIN 和清 PIN（`LockScreenReset.setPassword`，`flags` 固定 0）。丢失期间这条指令执行成功后，本机的 PIN 记录跟着改成「已不在」。
 
 实测依据（2026-12-05，三星 SM-X820 / 安卓 16，一次性试验包，不是管家本身）：重启后不解锁，开机 12 秒收到未解锁开机广播，要求网络的定时任务 15 秒起跑，17 秒联网成功并清空密码，19 秒系统自动转为已解锁；清空后令牌仍然有效。
 
@@ -286,7 +293,7 @@ adb uninstall com.hbweb.deviceagent
 
 **一轮判定**（`core/KioskState.kt` 的 `KioskDecider`，越靠前越优先，解开的路都排在「要锁」前面）：连续 4 轮取策略收到 401（被吊销）→ 解除；策略关掉 → 解除；应答码「解除锁机」→ 解除，**最长 24 小时**（按本机时钟，从解除那一刻算），到点后的下一轮判定照策略重新锁；总部改动策略（同步取到的版本与解除时记下的不同，且这一轮是解除之后才开始的）时提前结束——状态页「立即同步」或周期同步取到同一版策略不会结束解除（12-06 联想实测旧规则下解除 10 秒就被一轮同步锁回）；完全没网时周期同步不跑，满 24 小时也要等联网后的第一轮；桌面页崩溃自救过、策略版本没变 → 不锁；已经锁着 → 照锁（维护模式里显示维护）；宽限期内 → 不锁；前置检查（是设备所有者、收银 App 已装、`no_safe_boot` 已套用、平板没有锁屏密码）不过 → 不锁并在心跳 `detail` 里说明原因；都过了 → 锁。
 
-**锁上时依次做**：关锁屏（`setKeyguardDisabled`）→ 准备浏览器 → 设锁定任务名单与系统界面选项 → 启用桌面页并设为默认主屏 → 禁止用户停用收银 App 和 RustDesk → 无障碍只许 RustDesk → 拉起桌面页。桌面页进入锁定任务后再禁 USB 调试，并清掉锁着时被人设上的锁屏密码（用 #1620 的重置令牌，心跳的 `policyProblems` 里报一条，24 小时内）。解开时倒着撤，只撤锁机自己改过的：锁屏只在策略的 `screen.keyguardDisabled` 不要求时才恢复；锁定任务名单清不掉时保留「锁着」的记录，下一轮再试。
+**锁上时依次做**：关锁屏（`setKeyguardDisabled`）→ 准备浏览器 → 设锁定任务名单与系统界面选项 → 启用桌面页并设为默认主屏 → 禁止用户停用收银 App 和 RustDesk → 无障碍只许 RustDesk → 拉起桌面页。桌面页进入锁定任务后再禁 USB 调试，并清掉锁着时被人设上的锁屏密码（用 #1620 的重置令牌，心跳的 `policyProblems` 里报一条，24 小时内）；**丢失模式设的 PIN 不清**，丢失期间这几步还有别的不同，见下文「丢失模式 › 和锁机的关系」。解开时倒着撤，只撤锁机自己改过的：锁屏只在策略的 `screen.keyguardDisabled` 不要求时才恢复；锁定任务名单清不掉时保留「锁着」的记录，下一轮再试。
 
 **离线解锁（应答码）**：长按桌面页的「管理员解锁」显示 8 位口令（字母表 `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`，10 分钟有效，用一次就换）。总部在 Web 上按设备算出 8 位数字应答码，应答码里编着动作：维护 15 / 60 / 240 分钟，或解除锁机。连错 5 次冷却 10 分钟。
 
@@ -354,6 +361,7 @@ adb uninstall com.hbweb.deviceagent
   - 出错退避 5 → 10 → 20 → 40 → 60 秒封顶；连续 401 时封顶 5 分钟。
   - `hasCommands=true`：直接在服务线程里跑一轮 `PolicySync.run`。返回 `BUSY`（另一轮正在跑）时等 2 秒再发等待请求；两次唤醒触发的同步之间至少隔 5 秒；一轮唤醒同步没有让 `lastHandledId` 前进（例如取策略失败）时从 10 秒起翻倍退避，最长 5 分钟。
   - `hasCommands=false`：立刻再发下一次。**约定之外加了一条防空转**：「没有新指令」却不到 1 秒就回来（服务端或代理不按约定挂起）时歇 2 秒再问；按约定服务端会挂满 25 秒，正常碰不到。
+  - `syncNow=true`（丢失模式的状态和总部不一致）：和 `hasCommands=true` 一样处理，排在 `enabled=false` 前面看。「有进展」= `lastHandledId` 前进，或者本机 `lostRev` 变了；都没变照样从 10 秒起退避，不会紧循环。旧版主后台不回这个字段，按 `false`。
   - `enabled=false`：停掉通道，等下一份策略说 `enabled=true` 再开。
 - 心跳 `wakeChannel.state`：`CONNECTED`（挂着等指令）/ `BACKOFF`（出错或无进展在退避）/ `OFF`；`lastOkAtMs` 是本进程里最近一次等待接口成功返回的时间（只在内存里，进程重来后到下一次成功之前为 `null`）。
 - 已知：唤醒同步与定时同步共用一把锁。定时同步在下大安装包时（几分钟），唤醒通道收到的指令要等它跑完，期间每 2 秒问一次。
@@ -369,6 +377,8 @@ adb uninstall com.hbweb.deviceagent
 | `POST_NOTIFICATIONS` | 前台服务的通知显示出来 |
 | `CAMERA` | 远程拍照。只在 `findDevice.photo` 开着时自授（策略固定的「允许」），关着时固定为「拒绝」 |
 | `FOREGROUND_SERVICE_CAMERA` | 拍照的前台服务 `PhotoService`（类型 `camera`，安卓 14 起要申报）。`systemExempted` 类型不给相机访问权，所以不和响铃 / 唤醒通道共用服务 |
+| `FOREGROUND_SERVICE_LOCATION` | 丢失模式的高频定位服务 `LostModeService`（类型 `location`，安卓 14 起要申报）。没有前台服务时，安卓每小时只给后台应用几次位置 |
+| `WAKE_LOCK` | 熄屏后 CPU 会睡，高频定位的循环就停了。只在丢失期间拿，带超时、每轮续期；`lockNow` 熄屏那一下另拿一个 60 秒的，撑到「已锁」的心跳发出去 |
 
 lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`ForegroundServicePermission`），设备所有者本身在允许名单里，不需要，清单里对这两个服务压掉了这条检查。**这一点要真机验证。** `camera` 类型要求申报 `FOREGROUND_SERVICE_CAMERA` 并持有 `CAMERA`，两项都有，lint 不报，没有压任何检查；但设备所有者从后台把它拉起来、并在后台拿到相机，**同样要真机验证**（见下文「远程拍照」）。
 
@@ -516,6 +526,98 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
 
 要在真机上看的（方案「真机验证清单」）：各字段在联想 TB373FU、三星上实际给不给、温度是否固定值、电流正负号与单位；设备所有者能否读机身温度；息屏时闹钟实际间隔；未解锁时采样与上报；采样耗电。
 
+## 丢失模式（第 1 期；只在本机单元测试里验过，没上真机）
+
+方案见 [`docs/plans/2026-12-06-android-device-agent-lost-mode.md`](../../docs/plans/2026-12-06-android-device-agent-lost-mode.md)（10 项全按推荐拍板）。总部把一台平板标记丢失后，管家给它设锁屏 PIN、在锁屏上显示留言和电话、锁屏，并每 2 分钟报一次位置；标「已找回」后全部收回。自动拍照是总部下的普通 `photo` 指令，管家这边没有另做。
+
+**策略 `lostMode`**（每份策略都带；不在丢失中是 `{ "active": false }`）：
+
+```json
+"lostMode": {
+  "active": true, "caseId": 42, "rev": 3,
+  "message": "This tablet has been reported lost. …", "phone": "+61 2 9000 0000",
+  "pin": "…", "trackLocation": true,
+  "locationIntervalSeconds": 120, "lowBatteryIntervalSeconds": 600, "lowBatteryPercent": 20
+}
+```
+
+- **读不懂就维持现状**：没有这一节、不是对象、`active` 不是布尔值、`active=true` 但 `caseId` 不是正整数，都既不进也不出，`policyProblems` 报一条。所以**主后台要先上线**：旧版主后台不带这一节，新管家每次心跳都会报「lostMode：策略里没有这一节，维持现状」，不影响别的功能。
+- `pin` 只在平板确认之前带，4–16 位数字，别的一律不设并报 `ILLEGAL_ARGUMENT`（空串在系统那里等于清掉密码）。
+- `trackLocation` 不是明确的 `true` 就不定位（「员工未归还」只锁屏和留言）。间隔不在 30–3600 秒用默认 120 / 600，百分比默认 20。
+
+### 进入、改留言、解除（`core/LostMode.kt` 的 `LostModeReconciler`）
+
+每轮同步在执行指令之后核对一次，做过的不重做、没做成的再试。**未解锁（重启后还没输密码）的那一轮也做**，只有高频定位要等解锁。取不到新策略时按缓存的策略走同一套（缓存里没有 PIN，自然不会重设密码）。
+
+1. **进入**：先把案件落盘，再依次设 PIN → 设锁屏留言 → 锁机里允许出锁屏 → 起定位服务 → `lockNow`。只有平板此刻真有锁屏密码才锁、才记时刻，没有密码时 `lockNow` 只是熄屏。每个案件只锁一次：门店凭 PIN 解锁之后不反复锁。
+   - 锁屏文字依次是留言、电话、`If found, please call the number above. This device may be recording its location and taking photos.`、「本设备可能正在定位和拍照」。
+   - **平板原来有锁屏密码的会被这个 PIN 换掉**，解除后是没有密码，不会恢复成原来的。
+2. **改留言 / 电话**（`rev` 变了）：只重设留言，不重锁、不重设 PIN。
+3. **解除**（明确的 `active: false`）：停定位 → 清留言 → 清 PIN → 去掉锁机里的「出锁屏」，锁机与屏幕策略在同一轮里恢复原样（未解锁时解除的，等解锁后的那一轮），再弹一个 10 秒的提示页（`LostReleasedActivity`；未解锁时解除的不弹）。管家没设过 PIN 的案件不碰密码。
+   - **PIN 清不掉**：定位和留言照样收，案件号和 PIN 记录留着（锁机不会去碰这个 PIN，锁屏照样出得来），心跳报 `state=ACTIVE, pinCleared=false, pinError=…`，下一轮再试。
+   - 总部标「已找回」时会顺带下一条 `reset_lock_password` 兜底。它先执行成功的话，解除时不再清第二次，也不会误报失败。
+4. **直接换案件**（先结案再标记，平板没赶上中间那一步）：按新案件重设 PIN、重新锁；新 PIN 没设上之前，平板上旧案件的 PIN 仍由丢失模式管着。
+5. 这一轮丢失状态有变化时，跳过装应用、取位置不等新定位，让「已锁 / 已解除」的心跳尽快发出去。
+
+本机状态（`LostRuntime`）存在设备加密存储里，重启后未解锁也能读，里面没有 PIN。状态页在案时多一行案件号和 PIN 设上没有，**不显示 PIN**；状态页上没有能解除丢失模式或清 PIN 的入口。
+
+### 和锁机的关系
+
+锁机照常开着，桌面页、应答码、维护模式都能用；下面几处丢失期间不一样，解除后的下一次判定自动恢复：
+
+| 平时 | 丢失期间 | 在哪 |
+|---|---|---|
+| 锁着时发现有锁屏密码就清掉 | 丢失模式的 PIN 不清，心跳 `kiosk.detail` 写「丢失模式中，保留锁屏 PIN」 | `KioskController.afterLocked` |
+| 锁机时关锁屏（`setKeyguardDisabled`） | 不关 | `KioskController.enter` |
+| 锁定任务里不出锁屏 | 加 `LOCK_TASK_FEATURE_KEYGUARD` | `KioskRules.lockTaskFeatures` |
+| 没锁着、要锁 | 不新锁（前置检查「平板没有锁屏密码」必然不过），`state=BLOCKED`、`detail`「丢失模式中」，不是故障 | `KioskDecider` |
+| 策略 `screen.keyguardDisabled` 关锁屏 | 不关，也不报「关锁屏 失败」 | `BaselineApplier.applyScreen` |
+
+应答码「解除锁机」只解开锁机，不碰 PIN：锁屏照样要输。策略开着「插电常亮」时，凭 PIN 解锁后插着电不会自动再锁屏。
+
+### 高频定位（`lostmode/LostTracker.kt`、`core/LostLocations.kt`）
+
+- 前台服务 `LostModeService`（类型 `location`，通知常驻），循环期间持带超时的唤醒锁。每 `locationIntervalSeconds` 取一次；电量低于 `lowBatteryPercent` 且没插电时用 `lowBatteryIntervalSeconds`。取法同「查找设备 › 定位怎么取」，每次都重新取。取不到坐标也记一条（Wi-Fi 和电量同样是线索），`errorCode` 写原因。
+- 进程起来、开机解锁后、管家升级后按本机状态恢复；被系统结束后由 `START_STICKY` 拉起。**重启后未解锁时不定位**（服务不支持解锁前运行），心跳 `service=NOT_STARTED`。
+- 本机队列最多 2000 条，满了丢最旧的；`seq` 从 1 起，跨案件、跨重启只增不减。取到就传；断网攒着，**重新联网立刻补传**，不等下一次定位。解除后剩下的由之后的同步补传。
+- 一批最多 100 条、同一案件、正文不超过 60000 字节，一次最多传 5 批。回 2xx 按 `ackSeq` 删；网络错、401、408、429、5xx 留着下次再传；其它 4xx 丢掉这一批，免得一条坏数据堵死整个队列。
+- 主后台回 `active=false` 且说的就是当前案件：只停定位，锁屏和 PIN 不动。
+- 起不来不影响别的：缺权限、系统定位关着、被系统拒绝分别报 `NO_PERMISSION`、`LOCATION_OFF`、`FGS_NOT_ALLOWED`，下一轮同步再试。
+- **熄屏久了进入 Doze 时的退路闹钟这一期没做**：前台服务在 Doze 里还能不能联网、取位置，要等真机验证清单第 7 条的结果再定。
+
+### 心跳
+
+不在丢失中：`{ "state": "NONE", "userUnlocked": true, "releasedCaseId": 42, "pinCleared": true }`（没解除过时后两项为 `null`）。丢失中：
+
+```json
+"lostMode": {
+  "state": "ACTIVE", "caseId": 42, "rev": 3, "userUnlocked": true,
+  "pinApplied": true, "pinError": null,
+  "lockInfoApplied": true, "keyguardInLockTask": true, "lockedAtMs": 1765000000000,
+  "service": "RUNNING", "intervalSeconds": 120, "queued": 37, "oldestQueuedAtMs": 1764990000000,
+  "lastFixAtMs": 1765000000000, "releasedCaseId": null, "pinCleared": null
+}
+```
+
+- `pinError`：`NO_TOKEN` / `TOKEN_NOT_ACTIVE` / `REJECTED_BY_SYSTEM` / `SECURITY_EXCEPTION` / `ILLEGAL_STATE` / `ILLEGAL_ARGUMENT`。重置令牌没生效的平板设不上 PIN（见上文「远程重置锁屏密码」）。
+- `keyguardInLockTask` 从系统现读，没在锁机时为 `null`；`intervalSeconds` 不定位时为 `null`。
+- `service`：`RUNNING` / `NOT_STARTED` / `NO_PERMISSION` / `LOCATION_OFF` / `FGS_NOT_ALLOWED` / `DISABLED`（这个案件不定位）。
+
+### 要在真机上看的
+
+全部没上过真机。方案「真机验证清单」17 项（第 15 项 FRP 这一期不做），重点：
+
+1. 锁机中、未锁机两种情况下设 PIN 是否成功，设完令牌是否仍有效（第 1 项）。
+2. **锁定任务里加 `LOCK_TASK_FEATURE_KEYGUARD` 后 `lockNow` 是否真出 PIN 锁屏，输对后是否回到锁机桌面**；已在锁定任务里时改这个功能位能否立即生效（第 2、3 项）。代码在改完后歇 500 毫秒再锁，够不够也在这里看。不通就退到方案 B：丢失期间解除锁机。
+3. 锁屏留言在 ZUI、One UI 上显示几行、会不会截断，未解锁时显不显示（第 4 项）。
+4. 从同步作业、唤醒通道、开机解锁后拉起 `location` 前台服务会不会被拒（第 5 项）。
+5. 亮屏、熄屏、插电、不插电时的实际间隔与耗电；Doze 里还能不能定位和联网（第 6、7 项）。
+6. 断网一小时后的补传（第 8 项）；回桌面页、手动同步后 PIN 还在（第 9 项）。
+7. 解除：在线、离线凭 PIN 解锁后联网、重启后未解锁三种情况；联想上未解锁时能否清掉 PIN（第 10 项）。
+8. 有 PIN、熄屏时远程拍照能否出图，拍完提示与解除提示页能否盖在锁屏上（第 11 项）。
+9. 不输 PIN 能否在锁屏的快捷设置里关 Wi-Fi、开飞行模式、关机（第 12 项）；未解锁时同步和心跳是否照常（第 13 项）；输错 PIN 的等待时间（第 14 项）。
+10. 正式包自升级时 Play 保护机制会不会拦（第 16 项）；标记、已找回后 `syncNow` 几秒内让平板同步（第 17 项）。
+
 ## 已验证与未验证
 
 12-05 在联想 Idea Tab Pro（安卓 16）上用调试包 + 本机模拟接口，经 adb 开通实测通过：
@@ -552,6 +654,7 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
   - 响铃：插着 HDMI 客显时声音是否从机身出；锁机时全屏页能否弹出、按停后是否回到收银；收银 App 在前台时；开着勿扰（尤其「完全静音」）时；店员把音量调到 0、整机静音时；响完音量是否还原；锁屏（有密码）时全屏页是否盖在锁屏上。
   - 长轮询：主后台重启 / 换容器后能否自动重连；EdgeOne 回源超时的实际值（服务端挂 25 秒是否被提前掐断）；温控 2 级时唤醒通道是否照常；前台服务被系统结束后是否被拉起。
 - **远程拍照（第 1 期）全部没上过真机**，只有本机单元测试（策略解析、前置检查顺序、指令结果与 detail、相机错误映射、时序预算、尺寸选择与重压缩档位、JPEG 方向、EXIF 方向解析、判黑、队列淘汰 / 过期 / 清单读写、上传结果分类、心跳 `camera` 一节的形状）和编译、lint。要在真机上看的见上文「远程拍照 › 要在真机上看的」。
+- **丢失模式（第 1 期）全部没上过真机，也没和主后台联调过**，只有本机单元测试（策略解析与抹掉 PIN、进入 / 改留言 / 解除 / 解除失败重试 / 换案件的步骤、锁机判定与锁定任务功能位的丢失分支、唤醒通道的 `syncNow` 与退避、位置队列与补传、低电间隔、心跳 `lostMode` 一节的形状）和编译、lint。要在真机上看的见上文「丢失模式 › 要在真机上看的」。
 
 ## 这一版没有做的
 
@@ -561,4 +664,5 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
 
 - 远程命令（重启、锁屏、立即检查更新、解除管理）——第 4 期。**正式包目前没有远程解除管理的办法**，开通后要退出只能恢复出厂。
 - 把日志送到主后台的日志接口——等接口那边给管家开了项目码再接。
+- 丢失模式里没做的：Doze 退路闹钟、重启后未解锁时的定位、室内定位、恢复出厂保护（FRP）、远程抹除。
 - 锁机里没做的：主管码临时解锁（只做了总部应答码）；系统设置只能整包放行或不放行，不能只放几页；联网时远程下达「维护 / 解除」指令（现在靠改策略或应答码）。

@@ -19,6 +19,7 @@ import com.hbweb.deviceagent.core.WakeChannelStatus
 import com.hbweb.deviceagent.core.WakeEvent
 import com.hbweb.deviceagent.core.WakeLoop
 import com.hbweb.deviceagent.core.WakeLoopPlanner
+import com.hbweb.deviceagent.core.WakeReply
 import com.hbweb.deviceagent.net.AgentApi
 import com.hbweb.deviceagent.net.ApiException
 import com.hbweb.deviceagent.sync.PolicySync
@@ -33,8 +34,8 @@ import kotlin.concurrent.withLock
 /**
  * 唤醒通道：让总部的「立即定位 / 响铃」几秒内到平板，而不是等下一轮 15 分钟的同步。
  *
- * 自建长轮询，不依赖谷歌推送：常驻前台服务里循环调 `GET /api/device-agent/commands/wait?after={已处理到的编号}`，
- * 服务端最多挂 25 秒；有新指令就立刻在本线程跑一轮 [PolicySync]。节奏（退避、BUSY、最小间隔、无进展退避）
+ * 自建长轮询，不依赖谷歌推送：常驻前台服务里循环调 `GET /api/device-agent/commands/wait?after={已处理到的编号}&lostRev={案件号.版本}`，
+ * 服务端最多挂 25 秒；有新指令、或者丢失模式有变化（syncNow）就立刻在本线程跑一轮 [PolicySync]。节奏（退避、BUSY、最小间隔、无进展退避）
  * 全部由 [WakeLoopPlanner] 算，这里只负责执行。
  *
  * 只在「是设备所有者 + 已登记 + 已解锁 + 当前策略 findDevice.enabled=true」时运行。服务端说不在范围内（enabled=false）就停，
@@ -164,13 +165,15 @@ internal object WakeChannel {
     }
   }
 
-  /** 发一次等待请求；有指令就接着跑一轮同步。@return 这一次的结局；循环已经被停掉时为 null。 */
+  /** 发一次等待请求；有指令或丢失模式有变化就接着跑一轮同步。@return 这一次的结局；循环已经被停掉时为 null。 */
   private fun waitOnce(app: Context, gen: Long, plan: WakeLoop): WakeEvent? {
     val store = AgentStore(app)
     val startedAt = SystemClock.elapsedRealtime()
+    // 等待时报给主后台的、和下面判断「有没有进展」用的是同一个值。
+    val lostRev = store.lostRuntime.lostRev
     val result = try {
       val api = AgentApi(store.serverBaseUrl, store.deviceId, store.deviceKey)
-      WaitResult.parse(api.waitForCommands(store.commandJournal.lastHandledId, WakeLoopPlanner.READ_TIMEOUT_MS, inFlight))
+      WaitResult.parse(api.waitForCommands(store.commandJournal.lastHandledId, lostRev, WakeLoopPlanner.READ_TIMEOUT_MS, inFlight))
     } catch (error: ApiException) {
       if (!alive(gen)) return null
       return if (error.status == HTTP_UNAUTHORIZED) WakeEvent.Unauthorized else WakeEvent.Failed
@@ -179,8 +182,11 @@ internal object WakeChannel {
     if (result == null) return WakeEvent.Failed
     lastOkAtMs = System.currentTimeMillis()
     state = WakeChannelState.CONNECTED
-    if (!result.enabled) return WakeEvent.Disabled
-    if (!result.hasCommands) return WakeEvent.Empty(SystemClock.elapsedRealtime() - startedAt)
+    when (WakeLoopPlanner.reply(result)) {
+      WakeReply.STOP -> return WakeEvent.Disabled
+      WakeReply.WAIT -> return WakeEvent.Empty(SystemClock.elapsedRealtime() - startedAt)
+      WakeReply.SYNC -> Unit
+    }
 
     // 两次唤醒同步之间至少隔 5 秒。
     pause(gen, WakeLoopPlanner.syncDelayMs(plan, SystemClock.elapsedRealtime()))
@@ -188,9 +194,10 @@ internal object WakeChannel {
     val syncAt = SystemClock.elapsedRealtime()
     val before = store.commandJournal.lastHandledId
     val report = PolicySync(app).run(onStep = {}, cancelled = { !alive(gen) })
+    val after = AgentStore(app)
     return WakeEvent.Synced(
       busy = report.status == SyncStatus.BUSY,
-      progressed = AgentStore(app).commandJournal.lastHandledId > before,
+      progressed = WakeLoopPlanner.progressed(before, after.commandJournal.lastHandledId, lostRev, after.lostRuntime.lostRev),
       atMs = syncAt,
     )
   }
