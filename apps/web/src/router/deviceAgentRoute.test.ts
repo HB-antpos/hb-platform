@@ -113,6 +113,47 @@ for (const text of [remotePhotos, photoLogic, photoAudit, source('src/pages/PosA
   assert(!/localStorage|sessionStorage|indexedDB/.test(text), '照片和拍照理由不得写进浏览器存储')
 }
 
+// 丢失模式：标记 / 看案件 / 已找回与看解锁 PIN 各用一个权限码；没有权限不挂载、不请求；都留在设备管家页的 chunk 里，不加新路由。
+const detailDrawer = source('src/pages/PosAdmin/DeviceAgent/DeviceDetailDrawer.tsx')
+const lostFiles = ['MarkLostModal.tsx', 'LostMessageFields.tsx', 'LostModeSection.tsx', 'LostCaseView.tsx', 'LostCaseModals.tsx', 'LostTrackBlock.tsx', 'LostCasesDrawer.tsx', 'LostBanner.tsx', 'lostLogic.ts']
+const lostSources = new Map(lostFiles.map((file) => [file, source(`src/pages/PosAdmin/DeviceAgent/${file}`)]))
+const lostSource = (file: string) => lostSources.get(file) ?? ''
+assert(page.includes('P.DeviceRegistration.DeviceAgentLostMode'), '丢失模式按单独的权限码控制')
+assert(page.includes('P.DeviceRegistration.DeviceAgentViewLostPin'), '看解锁 PIN 按单独的权限码控制')
+assert(/\{canLostMode \? \(\s*<LostBanner\b/.test(page), '没有丢失模式权限时不显示丢失横幅')
+assert(page.includes('onOpenCases={() => setLostCasesOpen(true)}'), '点丢失横幅打开案件列表')
+assert(/\{canLostMode \? \(\s*<LostCasesDrawer\b/.test(page), '没有丢失模式权限时不得挂载丢失案件抽屉')
+assert(/revokeTarget\.lostCase \? <Alert/.test(page), '吊销丢失中的平板前要提醒')
+assert(page.includes('DEVICE_AGENT_LOST_MODE_ACTIVE'), '重置锁屏密码因丢失模式被拒时要说清楚')
+assert(detailDrawer.includes('canLostMode={canLostMode}') && detailDrawer.includes('canViewLostPin={canViewLostPin}'), '两个权限都要传到查找设备区块')
+assert(findDeviceSection.includes('{canLostMode && !device.lostCase ? markLostButton() : null}'), '没有权限、或已在丢失中，不显示「标记丢失」')
+assert(/\{canLostMode \? \(\s*<MarkLostModal\b/.test(findDeviceSection), '没有权限时不挂载标记弹窗，也就不会去预检')
+assert(/if \(canLostMode\) \{[\s\S]*<LostCaseView\b/.test(lostSource('LostModeSection.tsx')), '没有丢失模式权限时只显示摘要，不请求案件')
+assert(/\{canViewLocation \? \([\s\S]*trackBlock\(\)/.test(lostSource('LostCaseView.tsx')), '没有查看位置权限时不请求轨迹')
+assert(/if \(!detail\.trackLocation\) \{[\s\S]*<LostTrackBlock\b/.test(lostSource('LostCaseView.tsx')), '「员工未归还」不定位，不请求轨迹')
+assert(lostSource('LostTrackBlock.tsx').includes("const DeviceLocationMap = lazy(() => import('./DeviceLocationMap'))"), '轨迹地图沿用现有组件，按需加载')
+assert(/points\.length > 0 && mapVisible \?/.test(lostSource('LostTrackBlock.tsx')), '轨迹地图点了才加载')
+for (const [file, text] of [['index.tsx', page], ['FindDeviceSection.tsx', findDeviceSection], ...lostSources] as const) {
+  assert(!/import\(['"]\.\/(?:Mark)?Lost\w*['"]\)/.test(text), `${file} 不得把丢失模式组件单独 lazy 拆块`)
+}
+for (const [file, text] of lostSources) {
+  assert(!text.includes('tile.openstreetmap.org') && !/from 'leaflet'/.test(text), `${file} 不得直接加载地图`)
+  assert(!/localStorage|sessionStorage|indexedDB/.test(text), `${file} 不得写浏览器存储`)
+}
+assert(!routes.includes('lost-case') && !routes.includes('LostCase'), '丢失案件不加新路由')
+// 解锁 PIN：只有 LostPinModal 会请求；关弹窗、到点都清掉；作废在途请求；不写日志、不提供复制。
+const lostModals = lostSource('LostCaseModals.tsx')
+const pinModal = lostModals.slice(lostModals.indexOf('export function LostPinModal'), lostModals.indexOf('interface LostCaseActionModalProps'))
+assert(pinModal.includes('getDeviceAgentLostPin(caseId)'), '解锁 PIN 由查看弹窗请求')
+for (const [file, text] of [['index.tsx', page], ['FindDeviceSection.tsx', findDeviceSection], ...lostSources] as const) {
+  assert(file === 'LostCaseModals.tsx' || !/getDeviceAgentLostPin\b/.test(text), `${file} 不得请求解锁 PIN`)
+}
+assert(lostModals.split('getDeviceAgentLostPin(').length === 2, '解锁 PIN 只有一处请求')
+assert(/onClick=\{\(\) => void view\(\)\}/.test(pinModal) && !/useEffect\([^)]*view\(\)/.test(pinModal), '点「查看」才请求，打开弹窗不自动请求')
+assert(/if \(open\) \{\s*return\s*\}\s*requestIdRef\.current \+= 1\s*setShown\(null\)/.test(pinModal), '关弹窗要作废在途请求并清掉 PIN')
+assert(/if \(left <= 0\) \{\s*setShown\(null\)/.test(pinModal), '到点要清掉 PIN')
+assert(!/console\.|copyable/.test(pinModal), '解锁 PIN 不写控制台、不提供复制')
+
 // 没有工作台权限、只有设备注册查看权限的账号也要能直达本页；没有该权限的不行。
 type PortalAccess = Parameters<typeof resolveAuthorizedWebTarget>[1]
 function portalAccess(overrides: Partial<PortalAccess>): PortalAccess {

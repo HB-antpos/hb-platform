@@ -1,6 +1,5 @@
-import { AimOutlined, CameraOutlined, EnvironmentOutlined, ReloadOutlined, SoundOutlined, StopOutlined } from '@ant-design/icons'
+import { AimOutlined, AlertOutlined, CameraOutlined, EnvironmentOutlined, ReloadOutlined, SoundOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Button, Descriptions, Grid, Modal, Select, Skeleton, Space, Tag, Tooltip, Typography, message, theme } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MeasuredTable } from '../../../components/MeasuredTable'
@@ -19,12 +18,23 @@ import type {
   DeviceAgentLocationHistory,
 } from '../../../types/deviceAgent'
 import { EMPTY_VALUE, formatDeviceAgentDateTime, formatDeviceAgentModel } from './cells'
-import type { DeviceLocationMapPoint } from './DeviceLocationMap'
+import {
+  DeviceAgentLocationCoordinates,
+  DeviceAgentLocationReasonTag,
+  createDeviceAgentLocationColumns,
+  formatDeviceAgentCoordinate,
+  formatDeviceAgentLocationBattery,
+  formatDeviceAgentLocationError,
+  formatDeviceAgentLocationWifi,
+  toDeviceLocationMapPoints,
+} from './locationCells'
+import { getDeviceAgentLostActionBlocker } from './lostLogic'
+import LostModeSection from './LostModeSection'
+import MarkLostModal from './MarkLostModal'
 import RemotePhotosSection from './RemotePhotosSection'
 import TakePhotoModal from './TakePhotoModal'
 import {
   DEVICE_AGENT_DND_VALUES,
-  DEVICE_AGENT_LOCATION_REASONS,
   DEVICE_AGENT_RING_END_REASONS,
   DEVICE_AGENT_WAKE_CHANNEL_STATES,
   buildDeviceAgentLocationTrack,
@@ -35,7 +45,6 @@ import {
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentFindResultDetail,
   getDeviceAgentKnownValue,
-  getDeviceAgentLocationError,
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
   getDeviceAgentRingState,
@@ -46,6 +55,7 @@ import {
 import {
   DEVICE_AGENT_PHOTO_OUTCOME_COLORS,
   describeDeviceAgentPhotoSummary,
+  formatDeviceAgentPhotoRequester,
   getDeviceAgentPhotoActionBlocker,
   getDeviceAgentPhotoCommandSummary,
   type DeviceAgentPhotoAuditOpenOptions,
@@ -82,16 +92,16 @@ interface FindDeviceSectionProps {
   canViewPhoto: boolean
   /** 策略的「拍完提示平板」：拍照确认框里据此告诉人店员会不会看到提示。 */
   photoNoticeAfterCapture: boolean
+  /** 当前账号有没有 LostMode 权限（标记丢失、看案件、已找回）；没有就不请求案件，丢失中的平板只显示摘要。 */
+  canLostMode: boolean
+  /** 当前账号有没有 ViewLostPin 权限（看解锁 PIN）；没有就不显示按钮。 */
+  canViewLostPin: boolean
   /** 指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   /** 重新读取设备列表（下指令被拒、或点刷新时）。 */
   onReloadDevices: () => Promise<void>
   /** 打开页面层的拍照审计抽屉（远程照片每组的「审计」）；不传就不显示这个链接。 */
   onOpenPhotoAudit?: (options: DeviceAgentPhotoAuditOpenOptions) => void
-}
-
-function formatCoordinate(value: number) {
-  return value.toFixed(6)
 }
 
 export default function FindDeviceSection({
@@ -102,6 +112,8 @@ export default function FindDeviceSection({
   canTakePhoto,
   canViewPhoto,
   photoNoticeAfterCapture,
+  canLostMode,
+  canViewLostPin,
   onDeviceUpdated,
   onReloadDevices,
   onOpenPhotoAudit,
@@ -130,6 +142,9 @@ export default function FindDeviceSection({
   const [photoConfirmOpen, setPhotoConfirmOpen] = useState(false)
   // 照片列表重读的信号：下达拍照、点刷新时加一，照片小节看到变化就重读。
   const [photosRefreshToken, setPhotosRefreshToken] = useState(0)
+  const [markLostOpen, setMarkLostOpen] = useState(false)
+  // 丢失案件重读的信号：点刷新时加一，丢失模式小节看到变化就重读案件、时间线和轨迹。
+  const [lostRefreshToken, setLostRefreshToken] = useState(0)
   // 位置表格受控分页 + 高亮：照片组里点「在位置记录中查看」时翻到那一页并标出那一行。
   const [locationPage, setLocationPage] = useState(1)
   const [highlightedLocationId, setHighlightedLocationId] = useState<number | null>(null)
@@ -181,20 +196,7 @@ export default function FindDeviceSection({
 
   const items = useMemo(() => history?.items ?? [], [history])
   const track = useMemo(() => buildDeviceAgentLocationTrack(items), [items])
-  // 地图提示框里的文字：时间 + 精度 + 是否旧位置。
-  const mapPoints = useMemo<DeviceLocationMapPoint[]>(() => track.map((point) => ({
-    key: point.key,
-    latitude: point.latitude,
-    longitude: point.longitude,
-    accuracyMeters: point.accuracyMeters,
-    label: [
-      formatDeviceAgentDateTime(point.at),
-      point.accuracyMeters === null
-        ? null
-        : t('deviceAgent.findDevice.location.accuracyValue', { meters: Math.round(point.accuracyMeters) }),
-      point.isStale ? t('deviceAgent.findDevice.location.stale') : null,
-    ].filter(Boolean).join(' · '),
-  })), [t, track])
+  const mapPoints = useMemo(() => toDeviceLocationMapPoints(track, t), [t, track])
   const latest = items[0] ?? null
 
   // 照片组里点「在位置记录中查看」：翻到那条记录所在的页并高亮，再滚到那一行。
@@ -275,6 +277,7 @@ export default function FindDeviceSection({
   // 有 ViewPhoto 权限时照片列表也跟着重读（拍照后约 10 秒照片才传上来，同样靠人点刷新）。
   const refresh = async () => {
     setRefreshing(true)
+    setLostRefreshToken((value) => value + 1)
     if (canViewPhoto) {
       setPhotosRefreshToken((value) => value + 1)
     }
@@ -337,6 +340,32 @@ export default function FindDeviceSection({
       : button
   }
 
+  // 「标记丢失」按钮：不能标时置灰，悬停说明原因。点了先弹确认框。丢失中的平板不显示它，操作都在上面的「丢失模式」小节。
+  const markLostButton = () => {
+    const blocker = getDeviceAgentLostActionBlocker(device)
+    const button = (
+      <Button
+        size="small"
+        danger
+        icon={<AlertOutlined />}
+        disabled={blocker !== null || acting !== null}
+        onClick={() => setMarkLostOpen(true)}
+      >
+        {t('deviceAgent.lost.mark.action')}
+      </Button>
+    )
+    return blocker
+      ? <Tooltip title={t(`deviceAgent.lost.blocked.${blocker}`)}>{button}</Tooltip>
+      : button
+  }
+
+  const lostAbilityText = () => {
+    const blocker = getDeviceAgentLostActionBlocker(device)
+    return blocker
+      ? <Typography.Text type="warning">{t(`deviceAgent.lost.blocked.${blocker}`)}</Typography.Text>
+      : <Typography.Text type="success">{t('deviceAgent.lost.ready')}</Typography.Text>
+  }
+
   const photoAbilityText = () => {
     if (device.revokedAtUtc) {
       return <Typography.Text type="warning">{t('deviceAgent.photo.blocked.REVOKED')}</Typography.Text>
@@ -364,7 +393,7 @@ export default function FindDeviceSection({
           <Tag color={DEVICE_AGENT_PHOTO_OUTCOME_COLORS[summary.outcome]} style={{ marginInlineEnd: 0 }}>{text.headline}</Tag>
           <Typography.Text type="secondary">
             {t('deviceAgent.photo.requestedLine', {
-              by: command.requestedBy || EMPTY_VALUE,
+              by: formatDeviceAgentPhotoRequester(command.requestedBy, t) ?? EMPTY_VALUE,
               at: formatDeviceAgentDateTime(command.requestedAtUtc),
             })}
           </Typography.Text>
@@ -465,107 +494,7 @@ export default function FindDeviceSection({
     )
   }
 
-  const locationErrorText = (code: string | null) => {
-    const error = getDeviceAgentLocationError(code)
-    if (!error) {
-      return null
-    }
-    return error === 'other'
-      ? t('deviceAgent.findDevice.location.error.other', { code })
-      : t(`deviceAgent.findDevice.location.error.${error}`)
-  }
-
-  const locationReasonTag = (location: DeviceAgentLocation) => {
-    const reason = getDeviceAgentKnownValue(location.reason, DEVICE_AGENT_LOCATION_REASONS)
-    if (!reason && !location.reason) {
-      return null
-    }
-    return (
-      <Tag color={reason === 'locate' ? 'blue' : undefined} style={{ marginInlineEnd: 0 }}>
-        {reason ? t(`deviceAgent.findDevice.location.reason.${reason}`) : location.reason}
-      </Tag>
-    )
-  }
-
-  const coordinateText = (location: DeviceAgentLocation) => {
-    if (location.latitude === null || location.longitude === null) {
-      return (
-        <Typography.Text type="warning">
-          {locationErrorText(location.errorCode) ?? t('deviceAgent.findDevice.location.noCoordinates')}
-        </Typography.Text>
-      )
-    }
-    return (
-      <Space size={[8, 4]} wrap>
-        <Typography.Text copyable={{ text: `${formatCoordinate(location.latitude)},${formatCoordinate(location.longitude)}` }}>
-          {`${formatCoordinate(location.latitude)}, ${formatCoordinate(location.longitude)}`}
-        </Typography.Text>
-        {location.accuracyMeters === null ? null : (
-          <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
-            {t('deviceAgent.findDevice.location.accuracyValue', { meters: Math.round(location.accuracyMeters) })}
-          </Typography.Text>
-        )}
-        {location.isStale ? (
-          <Tooltip title={t('deviceAgent.findDevice.location.staleHint')}>
-            <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('deviceAgent.findDevice.location.stale')}</Tag>
-          </Tooltip>
-        ) : null}
-      </Space>
-    )
-  }
-
-  const wifiText = (location: DeviceAgentLocation) => {
-    if (!location.wifiSsid && !location.wifiBssid) {
-      return t('deviceAgent.findDevice.location.wifiNone')
-    }
-    return [location.wifiSsid, location.wifiBssid ? `(${location.wifiBssid})` : null].filter(Boolean).join(' ')
-  }
-
-  const batteryText = (location: DeviceAgentLocation) => {
-    if (location.batteryPercent === null) {
-      return EMPTY_VALUE
-    }
-    return location.charging
-      ? t('deviceAgent.findDevice.location.batteryCharging', { percent: location.batteryPercent })
-      : t('deviceAgent.findDevice.location.batteryValue', { percent: location.batteryPercent })
-  }
-
-  const locationColumns: ColumnsType<DeviceAgentLocation> = [
-    {
-      title: t('deviceAgent.findDevice.location.columns.time'),
-      key: 'time',
-      width: 150,
-      render: (_, location) => (
-        <Space direction="vertical" size={2}>
-          <span>{formatDeviceAgentDateTime(getDeviceAgentLocationTime(location))}</span>
-          {locationReasonTag(location)}
-        </Space>
-      ),
-    },
-    {
-      title: t('deviceAgent.findDevice.location.columns.position'),
-      key: 'position',
-      render: (_, location) => coordinateText(location),
-    },
-    {
-      title: t('deviceAgent.findDevice.location.columns.network'),
-      key: 'network',
-      width: 160,
-      render: (_, location) => (
-        <Space direction="vertical" size={2} style={{ minWidth: 0 }}>
-          <span style={{ overflowWrap: 'anywhere' }}>{wifiText(location)}</span>
-          {location.clientIp ? <Typography.Text type="secondary">{location.clientIp}</Typography.Text> : null}
-        </Space>
-      ),
-    },
-    {
-      title: t('deviceAgent.findDevice.location.columns.battery'),
-      key: 'battery',
-      width: 116,
-      // 「90%（充电中）」别在括号中间折行。
-      render: (_, location) => <span style={{ whiteSpace: 'nowrap' }}>{batteryText(location)}</span>,
-    },
-  ]
+  const locationColumns = createDeviceAgentLocationColumns(t)
 
   const locationBlock = () => {
     if (!history && historyLoading) {
@@ -589,26 +518,26 @@ export default function FindDeviceSection({
             <Descriptions.Item label={t('deviceAgent.findDevice.location.latestAt')} span={2}>
               <Space size={8} wrap>
                 <span>{formatDeviceAgentDateTime(getDeviceAgentLocationTime(latest))}</span>
-                {locationReasonTag(latest)}
+                <DeviceAgentLocationReasonTag location={latest} t={t} />
               </Space>
             </Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.findDevice.location.position')} span={2}>
-              {coordinateText(latest)}
+              <DeviceAgentLocationCoordinates location={latest} t={t} />
             </Descriptions.Item>
             {/* 最新一条没取到坐标时，告诉人地图上那个点是什么时候的。 */}
             {latestPoint && (latest.latitude === null || latest.longitude === null) ? (
               <Descriptions.Item label={t('deviceAgent.findDevice.location.lastKnown')} span={2}>
                 {t('deviceAgent.findDevice.location.lastKnownValue', {
                   at: formatDeviceAgentDateTime(latestPoint.at),
-                  latitude: formatCoordinate(latestPoint.latitude),
-                  longitude: formatCoordinate(latestPoint.longitude),
+                  latitude: formatDeviceAgentCoordinate(latestPoint.latitude),
+                  longitude: formatDeviceAgentCoordinate(latestPoint.longitude),
                 })}
               </Descriptions.Item>
             ) : null}
             <Descriptions.Item label={t('deviceAgent.findDevice.location.provider')}>{latest.provider || EMPTY_VALUE}</Descriptions.Item>
-            <Descriptions.Item label={t('deviceAgent.findDevice.location.battery')}>{batteryText(latest)}</Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.findDevice.location.battery')}>{formatDeviceAgentLocationBattery(latest, t)}</Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.findDevice.location.wifi')}>
-              <span style={{ overflowWrap: 'anywhere' }}>{wifiText(latest)}</span>
+              <span style={{ overflowWrap: 'anywhere' }}>{formatDeviceAgentLocationWifi(latest, t)}</span>
             </Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.findDevice.location.clientIp')}>{latest.clientIp || EMPTY_VALUE}</Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.findDevice.location.lastHeartbeat')} span={2}>
@@ -626,7 +555,7 @@ export default function FindDeviceSection({
               : t('deviceAgent.findDevice.location.noCoordinatesTitle')}
             description={noCoordinatesReason === 'noRecords'
               ? t('deviceAgent.findDevice.location.emptyHint')
-              : locationErrorText(latest?.errorCode ?? null) ?? t('deviceAgent.findDevice.location.noCoordinatesUnknown')}
+              : formatDeviceAgentLocationError(latest?.errorCode ?? null, t) ?? t('deviceAgent.findDevice.location.noCoordinatesUnknown')}
           />
         ) : mapVisible ? (
           <Suspense fallback={<Skeleton active paragraph={{ rows: 6 }} />}>
@@ -676,6 +605,21 @@ export default function FindDeviceSection({
 
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      {/* 丢失中的平板：案件放在最上面。与设备管家页同一个 chunk，不单独 lazy。换了案件整块重建（key），不沿用上一个案件的内容。 */}
+      {device.lostCase ? (
+        <LostModeSection
+          key={device.lostCase.caseId}
+          lostCase={device.lostCase}
+          deviceText={deviceText}
+          canLostMode={canLostMode}
+          canViewLostPin={canViewLostPin}
+          canTakePhoto={canTakePhoto}
+          canViewLocation={canViewLocation}
+          refreshToken={lostRefreshToken}
+          onChanged={onReloadDevices}
+        />
+      ) : null}
+
       <Descriptions
         bordered
         size="small"
@@ -692,6 +636,7 @@ export default function FindDeviceSection({
               </>
             ) : null}
             {canTakePhoto ? photoButton() : null}
+            {canLostMode && !device.lostCase ? markLostButton() : null}
             {/* 刷新：指令状态、响铃状态和位置记录一起重读。抽屉盖住了页面顶上的刷新，所以这里单放一个。 */}
             <Tooltip title={t('deviceAgent.findDevice.refreshHint')}>
               <Button
@@ -740,6 +685,10 @@ export default function FindDeviceSection({
             <Typography.Text type="secondary">{t('deviceAgent.findDevice.none')}</Typography.Text>
           )}
         </Descriptions.Item>
+        {/* 丢失模式能不能用：有权限的人才看得到这一行；丢失中的平板看最上面的小节。 */}
+        {canLostMode && !device.lostCase ? (
+          <Descriptions.Item label={t('deviceAgent.lost.title')}>{lostAbilityText()}</Descriptions.Item>
+        ) : null}
         {/* 远程拍照：有权限、或这台在拍照范围 / 已在上报相机状态时才显示能力行，免得没开拍照的门店多一行无关说明。 */}
         {canTakePhoto || device.photoInScope || device.photoReporting ? (
           <Descriptions.Item label={t('deviceAgent.photo.label')}>{photoAbilityText()}</Descriptions.Item>
@@ -837,6 +786,24 @@ export default function FindDeviceSection({
             setPhotoConfirmOpen(false)
             message.success(t('deviceAgent.photo.success'))
             setPhotosRefreshToken((value) => value + 1)
+          }}
+          onRejected={() => void onReloadDevices()}
+        />
+      ) : null}
+
+      {canLostMode ? (
+        <MarkLostModal
+          open={markLostOpen}
+          device={device}
+          storeLabel={storeLabel}
+          deviceText={deviceText}
+          canTakePhoto={canTakePhoto}
+          onClose={() => setMarkLostOpen(false)}
+          onMarked={() => {
+            setMarkLostOpen(false)
+            message.success(t('deviceAgent.lost.mark.success'))
+            // 接口回的是案件，不是设备行：重读列表，「丢失中」标签和丢失模式小节才会出来。
+            void onReloadDevices()
           }}
           onRejected={() => void onReloadDevices()}
         />

@@ -1,0 +1,5 @@
+/* 设备管家列表：丢失中（含等平板确认解除）的平板整行标红。固定列的单元格有自己的底色，所以写到单元格上。 */
+.da-lost-row > td.ant-table-cell,
+.da-lost-row:hover > td.ant-table-cell {
+  background: #fff1f0 !important;
+}

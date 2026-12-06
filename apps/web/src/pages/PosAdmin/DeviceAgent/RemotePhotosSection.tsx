@@ -25,13 +25,15 @@ import {
   DEVICE_AGENT_PHOTO_ACTION_REASON_MAX_LENGTH,
   DEVICE_AGENT_PHOTO_ACTION_REASON_MIN_LENGTH,
   DEVICE_AGENT_PHOTO_OUTCOME_COLORS,
-  DEVICE_AGENT_PHOTO_REASON_CODES,
   buildDeviceAgentPhotoFileName,
   checkDeviceAgentPhotoActionReason,
   createDeviceAgentPhotoImageCache,
   describeDeviceAgentPhotoSummary,
   findDeviceAgentPhotoLocation,
+  formatDeviceAgentPhotoAuditActor,
   formatDeviceAgentPhotoLensStatus,
+  formatDeviceAgentPhotoReasonCode,
+  formatDeviceAgentPhotoRequester,
   getDeviceAgentPhotoCommandSummary,
   getDeviceAgentPhotoGroupTime,
   getDeviceAgentPhotoImageError,
@@ -292,9 +294,7 @@ export default function RemotePhotosSection({
   }
 
   const reasonText = (group: DeviceAgentPhotoGroup) => {
-    const code = group.reasonCode
-    const known = DEVICE_AGENT_PHOTO_REASON_CODES.find((item) => item === code)
-    const label = known ? t(`deviceAgent.photo.confirm.reasons.${known}`) : (code || EMPTY_VALUE)
+    const label = formatDeviceAgentPhotoReasonCode(group.reasonCode, t) ?? EMPTY_VALUE
     return group.reasonNote
       ? t('deviceAgent.photo.list.reasonWithNote', { reason: label, note: group.reasonNote })
       : t('deviceAgent.photo.list.reasonLine', { reason: label })
@@ -423,7 +423,8 @@ export default function RemotePhotosSection({
           {photo?.held ? (
             <Tooltip
               title={t('deviceAgent.photo.list.heldLine', {
-                by: photo.heldBy || EMPTY_VALUE,
+                // 丢失模式自动拍的照片由系统保全（heldBy = system），显示成「系统」。
+                by: formatDeviceAgentPhotoAuditActor(photo.heldBy, t) ?? EMPTY_VALUE,
                 at: formatDeviceAgentDateTime(photo.heldAtUtc),
                 reason: photo.holdReason || EMPTY_VALUE,
               })}
@@ -461,7 +462,7 @@ export default function RemotePhotosSection({
           <Tag color={DEVICE_AGENT_PHOTO_OUTCOME_COLORS[summary.outcome]} style={{ marginInlineEnd: 0 }}>{text.headline}</Tag>
           <Typography.Text type="secondary">
             {t('deviceAgent.photo.requestedLine', {
-              by: group.requestedBy || EMPTY_VALUE,
+              by: formatDeviceAgentPhotoRequester(group.requestedBy, t) ?? EMPTY_VALUE,
               at: formatDeviceAgentDateTime(group.requestedAtUtc),
             })}
           </Typography.Text>

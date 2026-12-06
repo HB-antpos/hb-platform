@@ -146,6 +146,17 @@ const pages = [
       // 电池监控第 2 期：策略页的电池卡片（提醒开关、判定阈值）与估算健康度的文案键
       'src/pages/PosAdmin/DeviceAgent/BatteryPolicyCard.tsx',
       'src/pages/PosAdmin/DeviceAgent/batteryPolicyLogic.ts',
+      // 位置记录的共用显示；丢失模式：标记弹窗、案件内容与各弹窗、轨迹、案件抽屉、页顶提醒条、文案转换
+      'src/pages/PosAdmin/DeviceAgent/locationCells.tsx',
+      'src/pages/PosAdmin/DeviceAgent/MarkLostModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostMessageFields.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostModeSection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCaseView.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCaseModals.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostTrackBlock.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCasesDrawer.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostBanner.tsx',
+      'src/pages/PosAdmin/DeviceAgent/lostLogic.ts',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',
