@@ -176,7 +176,8 @@ public sealed partial class DeviceAgentService(
     IDeviceAgentPhotoStore? photoStore = null,
     INotificationPublisher? notificationPublisher = null,
     DeviceAgentLostPinProtector? lostPinProtector = null,
-    INotificationRecipientResolver? notificationRecipients = null) : IDeviceAgentService
+    INotificationRecipientResolver? notificationRecipients = null,
+    IDeviceAgentCashierRegisterSource? cashierRegisters = null) : IDeviceAgentService
 {
     /// <summary>
     /// 唤醒通道一次最多挂多久。要短于各层代理的回源 / 读超时（常见是 30 秒），否则请求会被中间层掐断、管家进退避。
@@ -960,6 +961,7 @@ public sealed partial class DeviceAgentService(
             .ToDictionary(item => item.DeviceRowId);
         var now = UtcNow;
         var batteryHealth = await LoadBatteryHealthAsync(devices, now);
+        var registers = await LoadCashierRegistersAsync(devices);
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item =>
                 {
@@ -977,7 +979,11 @@ public sealed partial class DeviceAgentService(
                             batteryHealth.GetValueOrDefault(item.Id)),
                         item,
                         kiosk);
-                    return WithLostCase(dto, item, findDevice, lostCases.GetValueOrDefault(item.Id));
+                    return WithCashierRegister(
+                        WithLostCase(dto, item, findDevice, lostCases.GetValueOrDefault(item.Id)),
+                        item,
+                        registers,
+                        now);
                 })
                 .ToList());
     }
@@ -1276,7 +1282,11 @@ public sealed partial class DeviceAgentService(
                 batteryHealth.GetValueOrDefault(device.Id)),
             device,
             await LoadKioskPolicyAsync());
-        return WithLostCase(dto, device, findDevice, await LoadOpenLostCaseAsync(device.Id));
+        return WithCashierRegister(
+            WithLostCase(dto, device, findDevice, await LoadOpenLostCaseAsync(device.Id)),
+            device,
+            await LoadCashierRegisterAsync(device),
+            now);
     }
 
     /// <summary>每条 photo 指令已经传上来几张（含后来删掉 / 过期的）。</summary>

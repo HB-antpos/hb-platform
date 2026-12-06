@@ -9,6 +9,7 @@ import { Alert, Button, Dropdown, Input, Modal, Segmented, Select, Spin, Tooltip
 import type { ColumnsType } from 'antd/es/table'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import ActiveFilterBar from '../../../components/listToolbar/ActiveFilterBar'
 import type { ActiveFilterItem } from '../../../components/listToolbar/ActiveFilterBar'
@@ -17,12 +18,14 @@ import { MeasuredTable } from '../../../components/MeasuredTable'
 import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import {
+  DEVICE_REGISTRATION_PATH,
   activateDevice,
   disableDevice,
   getDeviceRegistrations,
   getStoreOptions,
   isDeviceRuntimeOnline,
   lockDevice,
+  readDeviceRegistrationKeyword,
 } from '../../../services/deviceRegistrationService'
 import { useAuthStore } from '../../../store/auth'
 import { getPosApiEntryStores } from '../../../services/posApiEntryService'
@@ -167,6 +170,8 @@ function renderCountedOption(option: CountedOption) {
 
 export default function DeviceRegistrationPage() {
   const { t } = useTranslation()
+  const location = useLocation()
+  const navigate = useNavigate()
   const access = useAuthStore((state) => state.access)
   const canManageActivationCodes = access.hasPermission(
     P.DeviceRegistration.ActivationCodesManage,
@@ -856,6 +861,21 @@ export default function DeviceRegistrationPage() {
         }]
       : []),
   ]
+
+  // 从「设备管家」点收银端 ID 过来：清掉上次留下的筛选，只按这个 ID 筛。用完把参数从地址里去掉，
+  // 否则切走再切回来、或刷新时会把用户后来改的筛选又盖掉。
+  useEffect(() => {
+    const linkedKeyword = readDeviceRegistrationKeyword(location.pathname, location.search)
+    if (!linkedKeyword) {
+      return
+    }
+    if (canViewLegacyDeviceRegistration) {
+      clearFilters()
+      setKeyword(linkedKeyword)
+      setViewMode('registered')
+    }
+    navigate(DEVICE_REGISTRATION_PATH, { replace: true })
+  }, [canViewLegacyDeviceRegistration, location.pathname, location.search, navigate])
 
   function clearFilters() {
     setSelectedStoreCode(undefined)

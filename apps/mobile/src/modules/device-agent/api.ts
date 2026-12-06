@@ -11,6 +11,8 @@ import type {
   DeviceAgentBatteryCurrent,
   DeviceAgentBatteryHealth,
   DeviceAgentBatteryUnavailableReason,
+  DeviceAgentCashierRegister,
+  DeviceAgentCashierRegisterState,
   DeviceAgentCommand,
   DeviceAgentCommandStatus,
   DeviceAgentDevice,
@@ -73,6 +75,10 @@ const KIOSK_STATES: DeviceAgentKioskState[] = [
 ];
 const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
   "STATE", "PENDING_TOO_LONG", "MAINTENANCE_EXPIRED", "RUSTDESK_ACCESSIBILITY_OFF",
+];
+const CASHIER_REGISTER_STATES: DeviceAgentCashierRegisterState[] = [
+  "OK", "STORE_MISMATCH", "DISABLED", "LOCKED", "PENDING", "NOT_REGISTERED", "SUPERSEDED", "UNKNOWN", "REVOKED",
+  "NO_HEARTBEAT", "APP_MISSING", "APP_TOO_OLD", "NOT_REPORTED",
 ];
 // 电池（与网页端 deviceAgentService 同一口径）：告警条数设上限；原因只认四种、只认能力类字段。
 const MAX_BATTERY_ALERTS = 50;
@@ -444,6 +450,26 @@ export function normalizeDeviceAgentDevice(value: unknown): DeviceAgentDevice {
     lostCase: normalizeLostCaseSummary(raw.lostCase),
     canMarkLost: raw.canMarkLost === true,
     lostUnavailableReason: clipShort(asNullableString(raw.lostUnavailableReason)),
+    cashierRegister: normalizeCashierRegister(raw.cashierRegister),
+  };
+}
+
+// 旧版主后台不返回这一节：归 null，页面不显示。认不出的状态（主后台以后新增）按「状态查不到」，ID 照常显示（与网页端一致）。
+function normalizeCashierRegister(value: unknown): DeviceAgentCashierRegister | null {
+  const raw = asRecord(value);
+  if (typeof raw.state !== "string") return null;
+  return {
+    deviceCode: clipShort(asNullableString(raw.deviceCode)) || null,
+    state: CASHIER_REGISTER_STATES.includes(raw.state as DeviceAgentCashierRegisterState)
+      ? (raw.state as DeviceAgentCashierRegisterState)
+      : "UNKNOWN",
+    needsAttention: raw.needsAttention === true,
+    storeCode: clipShort(asNullableString(raw.storeCode)) || null,
+    online: raw.online === true,
+    lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
+    reportedAtUtc: asNullableString(raw.reportedAtUtc),
+    installedAppVersionCode: asNullableNumber(raw.installedAppVersionCode),
+    minimumAppVersionCode: asNullableNumber(raw.minimumAppVersionCode),
   };
 }
 

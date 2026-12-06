@@ -13,7 +13,7 @@
     "neverReported": "Registered, but no report has been received yet.",
     "stale": "No report for more than 24 hours. The tablet may be off, offline, or the agent may be disabled.",
     "notOwner": "The agent reports it is no longer the device owner, so the policy and silent installs no longer apply.",
-    "attention": "An app failed to install, the tablet reported a policy problem, or kiosk mode needs attention. Open the details for the reason.",
+    "attention": "An app failed to install, the tablet reported a policy problem, or kiosk mode or the register needs attention. Open the details for the reason.",
     "healthy": "Reporting on schedule. Apps are up to date or installing."
   },
   "policyVersion": "Version {{version}}",
@@ -340,8 +340,44 @@
     "rustdesk": "RustDesk",
     "agent": "Agent version"
   },
+  "register": {
+    "notReported": "Register not reported yet",
+    "openHint": "Open Device Management searched by this ID",
+    "reportedAt": "Sent to the agent by the POS app at {{time}}",
+    "card": {
+      "ONLINE": "POS online",
+      "OFFLINE": "POS offline, last seen {{age}}",
+      "NEVER_ONLINE": "Register has never connected",
+      "STORE_MISMATCH": "Register store differs",
+      "DISABLED": "Register disabled",
+      "LOCKED": "Register locked",
+      "PENDING": "Register not approved",
+      "NOT_REGISTERED": "Not in the register list",
+      "SUPERSEDED": "A newer record also uses it",
+      "UNKNOWN": "Registration status unavailable",
+      "REVOKED": "Last reported before revocation"
+    },
+    "detail": {
+      "ONLINE": "POS online, registration enabled",
+      "OFFLINE": "Registration enabled. POS offline, last seen {{age}}.",
+      "NEVER_ONLINE": "Registration enabled, but the register has never connected.",
+      "STORE_MISMATCH": "The register belongs to store {{registerStore}}, but this tablet is recorded under store {{deviceStore}}. Fix whichever is wrong: use Change store on the website for the tablet, or switch store in the POS app for the register.",
+      "DISABLED": "The registration is disabled, so this tablet cannot sell. Enable it in Device Management. If the store was just changed or the app was registered again, the new ID shows about 15 minutes after a cashier signs in.",
+      "LOCKED": "The registration is locked, so this tablet cannot sell. Enable it in Device Management.",
+      "PENDING": "The registration has not been approved, so this tablet cannot sell. Enable it in Device Management.",
+      "NOT_REGISTERED": "This register is not in the register list, so this tablet cannot sell. Register again in the POS app.",
+      "SUPERSEDED": "A newer agent record also uses this ID, so that one applies. The tablet was probably factory reset and enrolled again; the old record can be revoked.",
+      "UNKNOWN": "The registration status is unavailable right now. Refresh later.",
+      "REVOKED": "This agent record is revoked. This is the last ID it reported.",
+      "NO_HEARTBEAT": "Not reported yet. The agent has not reported since enrolment.",
+      "APP_MISSING": "Not reported yet. The POS app is not installed on this tablet.",
+      "APP_TOO_OLD": "Not reported yet. The POS app is version {{installed}}; version {{minimum}} or later reports the ID.",
+      "NOT_REPORTED": "Not reported yet. The POS app is not registered, or no cashier has signed in."
+    }
+  },
   "detail": {
     "reportedNote": "The information below is reported by the tablet and is for troubleshooting only.",
+    "register": "Register ID",
     "store": "Store",
     "model": "Model",
     "serial": "Serial number",
@@ -353,10 +389,6 @@
     "no": "No",
     "unknown": "Unknown",
     "appliedPolicy": "Applied policy",
-    "cashier": "Linked register",
-    "cashierValue": "{{deviceCode}} (store {{storeCode}})",
-    "cashierNone": "Not reported yet (needs a newer cashier app with the register enrolled)",
-    "cashierStoreMismatch": "Differs from the store this tablet was enrolled to. Please check.",
     "enrolledAt": "Registered",
     "lastHeartbeat": "Last report",
     "revokedAt": "Revoked at",
@@ -469,7 +501,7 @@
   "filters": {
     "allStores": "All stores",
     "storeSheetTitle": "Choose a store",
-    "searchPlaceholder": "Search serial"
+    "searchPlaceholder": "Register ID or serial"
   },
   "connectivity": {
     "online": "Online · {{age}}",

@@ -942,7 +942,10 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>(),
         sp.GetRequiredService<BlazorApp.Api.Security.DeviceAgentLostPinProtector>(),
         // 自动照片的通知只发给同时能看照片的人，要自己把两批人展开取交集。
-        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationRecipientResolver>()
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationRecipientResolver>(),
+        // 收银端登记表在 POSM 库：设备列表拿平板报的收银端 ID 去对登记状态。
+        new BlazorApp.Api.Services.DeviceAgent.PosmDeviceAgentCashierRegisterSource(
+            sp.GetRequiredService<POSMSqlSugarContext>().Db)
     ));
 // 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；
 // 同一拍里接着删收到满 30 天且没保全的远程照片（依赖迁移 20261206.004）；08:00 后发电池汇总通知（依赖迁移 20261206.005 的权限码）。

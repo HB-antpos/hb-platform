@@ -460,6 +460,7 @@
     <Compile Include="DeviceAgentLostModeTests.cs" />
     <Compile Include="DeviceAgentPhotoTests.cs" />
     <Compile Include="DeviceAgentServiceTests.cs" />
+    <Compile Include="DeviceAgentServiceTests.CashierRegister.cs" />
     <Compile Include="DeviceAgentServiceTests.KioskOverride.cs" />
     <Compile Include="AppUpdatePolicySchemaMigratorSqlServerIntegrationTests.cs" />
     <Compile Include="PosHandheldUpdateDecisionServiceTests.cs" />

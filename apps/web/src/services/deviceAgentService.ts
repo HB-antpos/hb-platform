@@ -13,6 +13,8 @@ import type {
   DeviceAgentBatteryThresholds,
   DeviceAgentBatteryUnavailableReason,
   DeviceAgentCashierBuild,
+  DeviceAgentCashierRegister,
+  DeviceAgentCashierRegisterState,
   DeviceAgentCommand,
   DeviceAgentCommandStatus,
   DeviceAgentCreateEnrollmentTokenPayload,
@@ -232,6 +234,21 @@ const MAX_LOST_CASE_DAYS = 366
 const MAX_LOST_CASES = 200
 const MAX_LOST_EVENTS = 500
 const MAX_LOST_TRACK_ITEMS = 5000
+const CASHIER_REGISTER_STATES: DeviceAgentCashierRegisterState[] = [
+  'OK',
+  'STORE_MISMATCH',
+  'DISABLED',
+  'LOCKED',
+  'PENDING',
+  'NOT_REGISTERED',
+  'SUPERSEDED',
+  'UNKNOWN',
+  'REVOKED',
+  'NO_HEARTBEAT',
+  'APP_MISSING',
+  'APP_TOO_OLD',
+  'NOT_REPORTED',
+]
 const LOST_UNAVAILABLE_REASONS: DeviceAgentLostUnavailableReason[] = ['REVOKED', 'ALREADY_LOST', 'NOT_SUPPORTED', 'NOT_IN_SCOPE']
 // 解锁 PIN 固定 8 位数字；服务端回了别的形状就当失败，不把它当 PIN 念给门店。
 const LOST_PIN_PATTERN = /^\d{8}$/
@@ -606,6 +623,28 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     lostCase: normalizeLostCaseSummary(raw.lostCase),
     canMarkLost: raw.canMarkLost === true,
     lostUnavailableReason: normalizeLostUnavailableReason(raw.lostUnavailableReason),
+    cashierRegister: normalizeCashierRegister(raw.cashierRegister),
+  }
+}
+
+// 旧版主后台不返回这一节：归 null，页面显示 --。认不出的状态（主后台以后新增）按「状态未知」，ID 照常显示。
+function normalizeCashierRegister(value: unknown): DeviceAgentCashierRegister | null {
+  const raw = asRecord(value)
+  if (typeof raw.state !== 'string') {
+    return null
+  }
+  return {
+    deviceCode: clip(asNullableString(raw.deviceCode)) || null,
+    state: CASHIER_REGISTER_STATES.includes(raw.state as DeviceAgentCashierRegisterState)
+      ? raw.state as DeviceAgentCashierRegisterState
+      : 'UNKNOWN',
+    needsAttention: raw.needsAttention === true,
+    storeCode: clip(asNullableString(raw.storeCode)) || null,
+    online: raw.online === true,
+    lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
+    reportedAtUtc: asNullableString(raw.reportedAtUtc),
+    installedAppVersionCode: asNullableNumber(raw.installedAppVersionCode),
+    minimumAppVersionCode: asNullableNumber(raw.minimumAppVersionCode),
   }
 }
 

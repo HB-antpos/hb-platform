@@ -292,6 +292,46 @@ export interface DeviceAgentDevice {
   canMarkLost: boolean;
   /** 不能标记的原因码（见 lost-logic.ts 的 DEVICE_AGENT_LOST_UNAVAILABLE_REASONS）；能标记为 null。只当文本，认识的才翻成人话。 */
   lostUnavailableReason: string | null;
+  /** 这台平板当前注册的收银端；旧版主后台不返回时为 null。 */
+  cashierRegister: DeviceAgentCashierRegister | null;
+}
+
+/**
+ * 收银端这一项的状态（主后台判定，取值与 DeviceAgentCashierRegisterStates、网页端一致）。
+ * 前九种有 ID：正常、登记在别的店、停用、锁定、待确认、登记表里没有、被更新的管家记录取代、登记状态查不到、管家记录已吊销（可能没有 ID）。
+ * 后四种没有 ID：管家没上报过、没装收银 App、收银 App 太旧、没注册或没人登录过。
+ */
+export type DeviceAgentCashierRegisterState =
+  | "OK"
+  | "STORE_MISMATCH"
+  | "DISABLED"
+  | "LOCKED"
+  | "PENDING"
+  | "NOT_REGISTERED"
+  | "SUPERSEDED"
+  | "UNKNOWN"
+  | "REVOKED"
+  | "NO_HEARTBEAT"
+  | "APP_MISSING"
+  | "APP_TOO_OLD"
+  | "NOT_REPORTED";
+
+export interface DeviceAgentCashierRegister {
+  /** 收银端 ID（如 POS_1042_0713）；平板没报过为 null。 */
+  deviceCode: string | null;
+  state: DeviceAgentCashierRegisterState;
+  /** 主后台判断：登记有问题、要人处理。 */
+  needsAttention: boolean;
+  /** 收银端登记在哪家店。 */
+  storeCode: string | null;
+  online: boolean;
+  /** 收银端最近一次连上收银后台的时间。 */
+  lastSeenAtUtc: string | null;
+  /** 收银 App 最近一次把 ID 报给管家的时间（平板时钟）。 */
+  reportedAtUtc: string | null;
+  installedAppVersionCode: number | null;
+  /** 收银 App 从哪个版本起才会报 ID。 */
+  minimumAppVersionCode: number | null;
 }
 
 /** 一条位置记录。坐标属于敏感信息，只走要 ViewLocation 权限的接口；除 clientIp 外都来自平板。 */

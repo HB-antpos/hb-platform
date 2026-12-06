@@ -821,6 +821,79 @@ public sealed class DeviceAgentDeviceDto
 
     /// <summary>估算健康度（第 2 期，只显示、不告警）：近 30 天最近一份带估算容量的每日汇总；没有为 null。</summary>
     public DeviceAgentBatteryHealthDto? BatteryHealth { get; init; }
+
+    /// <summary>这台平板当前注册的收银端（ID、登记状态、在不在线）；没报上来时说明为什么没有。</summary>
+    public DeviceAgentCashierRegisterDto CashierRegister { get; set; } = new();
+}
+
+/// <summary>平板当前注册的收银端。ID 由平板上的收银 App 报给管家，状态来自收银端登记表（「设备管理」页那张表）。</summary>
+public sealed class DeviceAgentCashierRegisterDto
+{
+    /// <summary>收银端 ID（系统设备编号，如 POS_1042_0713）；平板没报过为 null。</summary>
+    public string? DeviceCode { get; init; }
+
+    /// <summary>见 <see cref="DeviceAgentCashierRegisterStates"/>。</summary>
+    public string State { get; init; } = DeviceAgentCashierRegisterStates.NoHeartbeat;
+
+    public bool NeedsAttention { get; init; }
+
+    /// <summary>收银端登记在哪家店：以登记表为准，登记表没查到时用收银 App 自己报的。</summary>
+    public string? StoreCode { get; init; }
+
+    /// <summary>收银端现在在不在线（口径与「设备管理」页一致）。</summary>
+    public bool Online { get; init; }
+
+    /// <summary>收银端最近一次连上收银后台的时间；登记表里没有为 null。</summary>
+    public DateTime? LastSeenAtUtc { get; init; }
+
+    /// <summary>收银 App 最近一次把 ID 报给管家的时间（平板时钟）。</summary>
+    public DateTime? ReportedAtUtc { get; init; }
+
+    /// <summary>平板上装的收银 App 版本号；没装为 null。</summary>
+    public long? InstalledAppVersionCode { get; init; }
+
+    /// <summary>收银 App 从这个版本起才会把 ID 报给管家。</summary>
+    public long MinimumAppVersionCode { get; init; } = DeviceAgentCashierRegisterStates.MinimumCashierVersionCode;
+}
+
+/// <summary>收银端这一项的状态。两端页面按它选文案，新增取值时网页和员工 App 的文案要一起加。</summary>
+public static class DeviceAgentCashierRegisterStates
+{
+    /// <summary>收银 App 从 versionCode 22 起才含「向管家报收银端身份」（#1605；21 是在它之前出的包）。</summary>
+    public const long MinimumCashierVersionCode = 22;
+
+    /// <summary>登记表 设备状态 = 启用。</summary>
+    internal const int EnabledStatus = 1;
+
+    // ---- 有 ID
+    public const string Ok = "OK";
+    public const string StoreMismatch = "STORE_MISMATCH";
+    public const string Disabled = "DISABLED";
+    public const string Locked = "LOCKED";
+    public const string Pending = "PENDING";
+
+    /// <summary>登记表里没有这个 ID，或状态是「未注册」。</summary>
+    public const string NotRegistered = "NOT_REGISTERED";
+
+    /// <summary>另一条更新的管家记录也报了这个 ID，以那条为准。</summary>
+    public const string Superseded = "SUPERSEDED";
+
+    /// <summary>登记表这次没查到，状态未知。</summary>
+    public const string Unknown = "UNKNOWN";
+
+    /// <summary>管家记录已吊销；ID（如果有）是吊销前最后一次报的。</summary>
+    public const string Revoked = "REVOKED";
+
+    // ---- 没有 ID
+    public const string NoHeartbeat = "NO_HEARTBEAT";
+    public const string AppMissing = "APP_MISSING";
+    public const string AppTooOld = "APP_TOO_OLD";
+
+    /// <summary>收银 App 够新但没报：没注册收银端，或还没有收银员登录过。</summary>
+    public const string NotReported = "NOT_REPORTED";
+
+    /// <summary>要人去处理的：要么收不了银，要么登记在别的店。</summary>
+    internal static readonly string[] NeedsAttention = [StoreMismatch, Disabled, Locked, Pending, NotRegistered];
 }
 
 /// <summary>

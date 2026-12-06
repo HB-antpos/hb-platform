@@ -7,6 +7,7 @@ import {
   buildDeviceAgentDetailHref,
   buildDeviceAgentListHref,
   buildDeviceAgentPolicyCategoryHref,
+  buildDeviceManagementHref,
   DEFAULT_DEVICE_AGENT_DETAIL_TAB,
   DEVICE_AGENT_DETAIL_TABS,
   DEVICE_AGENT_LOST_NOTIFICATION_TYPES,
@@ -228,6 +229,7 @@ assert.equal(buildDeviceAgentDetailHref("d-1", "battery"), "/device-agent/detail
 assert.equal(buildDeviceAgentListHref(), "/device-agent");
 assert.equal(buildDeviceAgentListHref("battery"), "/device-agent?filter=battery");
 assert.equal(buildDeviceAgentPolicyCategoryHref("findDevice"), "/device-agent/policy/findDevice");
+assert.equal(buildDeviceManagementHref("POS_1042 0713&x"), "/device-management?keyword=POS_1042%200713%26x");
 assert.equal(parseDeviceAgentDetailTab(undefined), "find", "缺 tab 参数退回默认页签");
 assert.equal(parseDeviceAgentDetailTab("Battery"), "find", "大小写不同不认");
 {
