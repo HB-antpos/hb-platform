@@ -551,6 +551,52 @@ public sealed partial class DeviceAgentService
         });
     }
 
+    /// <summary>
+    /// 强制结案：不等平板确认。只收「等平板确认」的案件，所以一定先点过「已找回」或「误标」，为什么找回有记录。
+    /// 用在平板再也不会回来确认的时候：被吊销了（凭据失效，取不到策略），或刷机后重新登记（设备编号变了）。
+    /// <para>
+    /// 结案会删掉 PIN，所以要多勾一项；平板还锁着又连不上总部的话，之后没有别的办法解锁。
+    /// 只是离线的平板不受影响：没有开着的案件，策略发的就是 active=false，它回来后照样自己解除；
+    /// 「已找回」时下的清密码指令也因此不作废（重新标记丢失时才作废，见 <see cref="MarkLostAsync"/>）。
+    /// </para>
+    /// </summary>
+    public async Task<ApiResponse<DeviceAgentLostCaseDto>> ForceCloseLostCaseAsync(
+        long caseId,
+        DeviceAgentLostForceCloseRequest? request,
+        string operatorName,
+        string? clientIp = null)
+    {
+        var note = request?.Note?.Trim();
+        if (string.IsNullOrEmpty(note))
+        {
+            return Fail<DeviceAgentLostCaseDto>("请写明为什么要强制结案", DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        if (note.Length > DeviceAgentLostValues.MaxNoteLength)
+        {
+            return Fail<DeviceAgentLostCaseDto>(
+                $"说明最多 {DeviceAgentLostValues.MaxNoteLength} 个字",
+                DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        if (!request!.Acknowledged)
+        {
+            return Fail<DeviceAgentLostCaseDto>("请确认平板已经解锁，或者不再需要解锁", DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        return await ChangeLostCaseAsync(caseId, operatorName, async (lostCase, actor, now) =>
+        {
+            if (!await CloseReleasingCaseAsync(caseId, actor, now))
+            {
+                return LostChange.WrongState;
+            }
+
+            await InsertLostEventAsync(lostCase, DeviceAgentLostEventTypes.ForceClosed, actor, clientIp, note, now);
+            await InsertPinErasedEventAsync(lostCase, now);
+            return LostChange.Saved;
+        });
+    }
+
     /// <summary>改案件的结果。</summary>
     private enum LostChange
     {
@@ -1050,33 +1096,14 @@ public sealed partial class DeviceAgentService
         var closed = false;
         var transaction = await db.Ado.UseTranAsync(async () =>
         {
-            closed = await db.Updateable<DeviceAgentLostCase>()
-                .SetColumns(item => new DeviceAgentLostCase
-                {
-                    Status = DeviceAgentLostValues.StatusClosed,
-                    IsOpen = false,
-                    PinCipher = null,
-                    ReconnectUnacknowledged = false,
-                    ClosedAtUtc = now,
-                    RetainUntilUtc = now.AddDays(DeviceAgentLostValues.RetentionDaysAfterClose),
-                    UpdatedAt = now,
-                    UpdatedBy = actor,
-                })
-                .Where(item => item.Id == lostCase.Id && item.Status == DeviceAgentLostValues.StatusReleasing)
-                .ExecuteCommandAsync() == 1;
+            closed = await CloseReleasingCaseAsync(lostCase.Id, actor, now);
             if (!closed)
             {
                 return;
             }
 
             await InsertLostEventAsync(lostCase, DeviceAgentLostEventTypes.Released, actor, clientIp: null, detail: null, now);
-            await InsertLostEventAsync(
-                lostCase,
-                DeviceAgentLostEventTypes.PinErased,
-                DeviceAgentPhotoValues.SystemActor,
-                clientIp: null,
-                detail: null,
-                now);
+            await InsertPinErasedEventAsync(lostCase, now);
             await CancelPendingCommandsAsync(
                 device.Id,
                 DeviceAgentCommandTypes.ResetLockPassword,
@@ -1096,6 +1123,35 @@ public sealed partial class DeviceAgentService
             logger.LogWarning("设备管家设备 {DeviceId} 确认解除丢失模式，案件 {CaseId} 结案", device.DeviceId, lostCase.Id);
         }
     }
+
+    /// <summary>
+    /// 把「等平板确认」的案件结掉：清 PIN 密文、定下位置和照片留到什么时候。平板确认和强制结案都走这里。
+    /// 带状态条件，两边同时来只有一边成功；返回这次有没有结成。
+    /// </summary>
+    private async Task<bool> CloseReleasingCaseAsync(long caseId, string actor, DateTime now) =>
+        await db.Updateable<DeviceAgentLostCase>()
+            .SetColumns(item => new DeviceAgentLostCase
+            {
+                Status = DeviceAgentLostValues.StatusClosed,
+                IsOpen = false,
+                PinCipher = null,
+                ReconnectUnacknowledged = false,
+                ClosedAtUtc = now,
+                RetainUntilUtc = now.AddDays(DeviceAgentLostValues.RetentionDaysAfterClose),
+                UpdatedAt = now,
+                UpdatedBy = actor,
+            })
+            .Where(item => item.Id == caseId && item.Status == DeviceAgentLostValues.StatusReleasing)
+            .ExecuteCommandAsync() == 1;
+
+    private Task InsertPinErasedEventAsync(DeviceAgentLostCase lostCase, DateTime now) =>
+        InsertLostEventAsync(
+            lostCase,
+            DeviceAgentLostEventTypes.PinErased,
+            DeviceAgentPhotoValues.SystemActor,
+            clientIp: null,
+            detail: null,
+            now);
 
     // ---------------------------------------------------------------- 平板：补传位置
 

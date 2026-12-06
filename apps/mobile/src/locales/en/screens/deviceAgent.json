@@ -865,7 +865,7 @@
       "pinSet": "The tablet has set the unlock PIN but has not reported that it is locked.",
       "locked": "The tablet locked at {{at}}. It opens only with the unlock PIN.",
       "releasing": "Marked as found. Lost mode ends once the tablet is online; until then, open it with the unlock PIN. The case closes when the tablet confirms.",
-      "closed": "The tablet has left lost mode."
+      "closed": "The case is closed and the unlock PIN is erased."
     },
     "reconnect": {
       "title": "The tablet is back online",
@@ -902,6 +902,7 @@
       "viewPin": "View unlock PIN",
       "edit": "Edit message",
       "found": "Found",
+      "forceClose": "Force close",
       "extendAutoPhoto": "Extend photos",
       "stopAutoPhoto": "Stop photos",
       "retry": "Reload"
@@ -935,6 +936,19 @@
       },
       "submit": "End lost mode",
       "success": "Submitted. Lost mode ends once the tablet is online.",
+      "failed": "Could not submit. Please try again later."
+    },
+    "forceClose": {
+      "title": "Force close this case?",
+      "hint": "If the tablet was revoked, or was reset and enrolled again, it will never confirm. You can force close the case.",
+      "intro": "Closes the case without waiting for the tablet to confirm. If it was not revoked, it still leaves lost mode by itself when it next comes online.",
+      "pinWarning": "Closing erases the unlock PIN. Nobody can view it afterwards. If the tablet is still locked, view the PIN and unlock it first. A revoked tablet cannot be unlocked any other way.",
+      "note": "Why not wait for the tablet",
+      "notePlaceholder": "For example: the tablet was revoked; it was reset and enrolled again",
+      "noteRequired": "Explain why you are not waiting for the tablet",
+      "acknowledge": "The tablet is unlocked, or no longer needs to be",
+      "submit": "Force close",
+      "success": "Case force closed",
       "failed": "Could not submit. Please try again later."
     },
     "pin": {
@@ -1041,6 +1055,7 @@
       "ACKNOWLEDGED": "Tapped \"Got it\"",
       "FOUND": "Marked as found",
       "RELEASED": "The tablet left lost mode",
+      "FORCE_CLOSED": "Force closed",
       "PIN_ERASED": "Unlock PIN erased"
     },
     "photoSkip": {

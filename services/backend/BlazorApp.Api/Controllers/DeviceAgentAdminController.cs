@@ -305,6 +305,12 @@ public sealed class DeviceAgentAdminController(
     public async Task<IActionResult> MarkLostCaseFound(long caseId, [FromBody] DeviceAgentLostFoundRequest request) =>
         ToResult(await service.MarkLostCaseFoundAsync(caseId, request, OperatorName, ClientIp));
 
+    /// <summary>强制结案：平板被吊销或刷机重新登记、再也不会回来确认时，不等它，直接结案并删掉 PIN。</summary>
+    [HttpPost("lost-cases/{caseId:long}/force-close")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> ForceCloseLostCase(long caseId, [FromBody] DeviceAgentLostForceCloseRequest request) =>
+        ToResult(await service.ForceCloseLostCaseAsync(caseId, request, OperatorName, ClientIp));
+
     /// <summary>当前用户有没有「远程拍照」权限；没有注入授权服务时按没有处理。</summary>
     private async Task<bool> CanTakePhotoAsync() =>
         authorization is not null

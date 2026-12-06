@@ -6,6 +6,7 @@ import type {
   DeviceAgentLostAgentReport,
   DeviceAgentLostCase,
   DeviceAgentLostFoundReason,
+  DeviceAgentLostForceCloseRequest,
   DeviceAgentLostFoundRequest,
   DeviceAgentLostPin,
   DeviceAgentLostPrecheck,
@@ -43,6 +44,7 @@ export const DEVICE_AGENT_LOST_EVENT_TYPES = [
   "ACKNOWLEDGED",
   "FOUND",
   "RELEASED",
+  "FORCE_CLOSED",
   "PIN_ERASED",
 ] as const;
 
@@ -256,6 +258,21 @@ export function buildDeviceAgentLostFoundRequest(input: {
   if (note.length > DEVICE_AGENT_LOST_NOTE_MAX_LENGTH) errors.push("noteTooLong");
   if (errors.length > 0 || !input.reasonCode) return { ok: false, errors };
   return { ok: true, request: { reasonCode: input.reasonCode, note: note || null } };
+}
+
+export type DeviceAgentLostForceCloseFormError = "noteRequired" | "noteTooLong" | "acknowledgeRequired";
+
+/** 强制结案：原因必填，再确认一次平板不需要 PIN 了。 */
+export function buildDeviceAgentLostForceCloseRequest(input: {
+  note: string;
+  acknowledged: boolean;
+}): { ok: true; request: DeviceAgentLostForceCloseRequest } | { ok: false; errors: DeviceAgentLostForceCloseFormError[] } {
+  const note = input.note.trim();
+  const errors: DeviceAgentLostForceCloseFormError[] = [];
+  if (!note) errors.push("noteRequired");
+  if (note.length > DEVICE_AGENT_LOST_NOTE_MAX_LENGTH) errors.push("noteTooLong");
+  if (!input.acknowledged) errors.push("acknowledgeRequired");
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, request: { note, acknowledged: true } };
 }
 
 // ---------- 案件状态 ----------

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   editDeviceAgentLostCase,
+  forceCloseDeviceAgentLostCase,
   getDeviceAgentLostPin,
   markDeviceAgentFound,
   updateDeviceAgentLostAutoPhoto,
@@ -23,7 +24,7 @@ import {
   localizeDeviceAgentLostErrors,
 } from './lostLogic'
 
-// 丢失案件上的几个弹窗：查看解锁 PIN、修改电话和留言、续期 / 停止自动拍照、已找回。
+// 丢失案件上的几个弹窗：查看解锁 PIN、修改电话和留言、续期 / 停止自动拍照、已找回、强制结案。
 
 interface LostPinModalProps {
   open: boolean
@@ -166,7 +167,7 @@ interface LostCaseActionModalProps {
   onRejected: () => void
 }
 
-// 三个会改案件的弹窗共用的提交过程：防连点、失败按错误码提示并让外面重读。
+// 几个会改案件的弹窗共用的提交过程：防连点、失败按错误码提示并让外面重读。
 function useLostCaseSubmit({ onDone, onRejected }: Pick<LostCaseActionModalProps, 'onDone' | 'onRejected'>) {
   const { t } = useTranslation()
   const [submitting, setSubmitting] = useState(false)
@@ -369,6 +370,75 @@ export function LostFoundModal({
               placeholder={t('deviceAgent.lost.found.notePlaceholder')}
             />
           </Form.Item>
+        </Form>
+      </Space>
+    </Modal>
+  )
+}
+
+/** 强制结案：平板吊销了、刷机重新登记了，再也不会回来确认。结案会删掉 PIN，所以要写原因、再勾一次。 */
+export function LostForceCloseModal({
+  open,
+  lostCase,
+  deviceText,
+  onClose,
+  onDone,
+  onRejected,
+}: LostCaseActionModalProps & { deviceText: string }) {
+  const { t } = useTranslation()
+  const { submitting, submit } = useLostCaseSubmit({ onDone, onRejected })
+  const [note, setNote] = useState('')
+  const [acknowledged, setAcknowledged] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setNote('')
+      setAcknowledged(false)
+    }
+  }, [open])
+
+  return (
+    <Modal
+      open={open}
+      title={t('deviceAgent.lost.forceClose.title')}
+      okText={t('deviceAgent.lost.forceClose.action')}
+      okButtonProps={{ danger: true, disabled: !note.trim() || !acknowledged }}
+      cancelText={t('common.cancel')}
+      confirmLoading={submitting}
+      maskClosable={false}
+      onOk={() => void submit(
+        () => forceCloseDeviceAgentLostCase(lostCase.caseId, note, acknowledged),
+        t('deviceAgent.lost.forceClose.failed'),
+      )}
+      onCancel={() => {
+        if (!submitting) {
+          onClose()
+        }
+      }}
+      destroyOnHidden
+    >
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <span>{t('deviceAgent.lost.forceClose.content', { device: deviceText })}</span>
+        <Alert
+          type="warning"
+          showIcon
+          message={t('deviceAgent.lost.forceClose.pinTitle')}
+          description={t('deviceAgent.lost.forceClose.pinHint')}
+        />
+        <Form layout="vertical" component="div" disabled={submitting}>
+          <Form.Item label={t('deviceAgent.lost.forceClose.note')} required>
+            <Input.TextArea
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              maxLength={DEVICE_AGENT_LOST_NOTE_MAX_LENGTH}
+              showCount
+              autoSize={{ minRows: 2, maxRows: 4 }}
+              placeholder={t('deviceAgent.lost.forceClose.notePlaceholder')}
+            />
+          </Form.Item>
+          <Checkbox checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)}>
+            {t('deviceAgent.lost.forceClose.acknowledge')}
+          </Checkbox>
         </Form>
       </Space>
     </Modal>

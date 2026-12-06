@@ -156,6 +156,11 @@ public interface IDeviceAgentService
         DeviceAgentLostFoundRequest? request,
         string operatorName,
         string? clientIp = null);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> ForceCloseLostCaseAsync(
+        long caseId,
+        DeviceAgentLostForceCloseRequest? request,
+        string operatorName,
+        string? clientIp = null);
 }
 
 /// <summary>

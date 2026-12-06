@@ -1536,6 +1536,7 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.AcknowledgeLostCase)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
             [nameof(DeviceAgentAdminController.SetLostAutoPhoto)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
             [nameof(DeviceAgentAdminController.MarkLostCaseFound)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.ForceCloseLostCase)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
             [nameof(DeviceAgentAdminController.GetLostCasePin)] = Permissions.DeviceRegistration.DeviceAgent.ViewLostPin,
             [nameof(DeviceAgentAdminController.GetLostCaseLocations)] = Permissions.DeviceRegistration.DeviceAgent.ViewLocation,
         };

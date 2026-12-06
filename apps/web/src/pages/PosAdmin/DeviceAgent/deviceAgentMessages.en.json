@@ -1386,7 +1386,7 @@
       "statusHint": {
         "OPEN": "Marked as lost. The store cannot use it for sales until head office ends lost mode.",
         "RELEASING": "Marked as found. Lost mode ends once the tablet is online.",
-        "CLOSED": "The tablet has left lost mode."
+        "CLOSED": "The case is closed and the unlock PIN is erased."
       },
       "caseNumber": "Case #{{id}}",
       "noPermission": "Your account does not have the Lost mode (managed tablets) permission, so only the status is shown.",
@@ -1529,6 +1529,19 @@
         "successClosed": "Lost mode ended and the case is closed",
         "failed": "Could not submit. Please try again later."
       },
+      "forceClose": {
+        "action": "Force close",
+        "title": "Force close this case?",
+        "hint": "If the tablet was revoked, or was reset and enrolled again, it will never confirm. You can force close the case.",
+        "content": "Closes the case without waiting for the tablet ({{device}}) to confirm. If it was not revoked, it still leaves lost mode by itself when it next comes online.",
+        "pinTitle": "Closing erases the unlock PIN. Nobody can view it afterwards.",
+        "pinHint": "If the tablet is still locked, view the PIN and unlock it first. A revoked tablet cannot be unlocked any other way.",
+        "note": "Why not wait for the tablet",
+        "notePlaceholder": "For example: the tablet was revoked; it was reset and enrolled again",
+        "acknowledge": "The tablet is unlocked, or no longer needs to be",
+        "success": "Case force closed",
+        "failed": "Could not submit. Please try again later."
+      },
       "acknowledge": {
         "action": "Got it",
         "success": "Noted. This alert will not show again.",
@@ -1624,6 +1637,7 @@
           "ACKNOWLEDGED": "Selected “Got it”",
           "FOUND": "Marked as found",
           "RELEASED": "The tablet left lost mode",
+          "FORCE_CLOSED": "Force closed",
           "PIN_ERASED": "Unlock PIN erased",
           "UNKNOWN": "Other"
         },

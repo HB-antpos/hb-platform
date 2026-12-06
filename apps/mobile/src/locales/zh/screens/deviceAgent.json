@@ -865,7 +865,7 @@
       "pinSet": "平板已设上解锁 PIN，还没回报锁屏。",
       "locked": "平板在 {{at}} 锁屏了，要用解锁 PIN 才能打开。",
       "releasing": "已点「已找回」。平板联网后才会解除；没联网前，可以先用解锁 PIN 打开。平板确认后自动结案。",
-      "closed": "平板已解除丢失模式。"
+      "closed": "案件已结，解锁 PIN 已清除。"
     },
     "reconnect": {
       "title": "平板重新联网了",
@@ -902,6 +902,7 @@
       "viewPin": "看解锁 PIN",
       "edit": "改留言和电话",
       "found": "已找回",
+      "forceClose": "强制结案",
       "extendAutoPhoto": "自动拍照续期",
       "stopAutoPhoto": "停止自动拍照",
       "retry": "重新加载"
@@ -935,6 +936,19 @@
       },
       "submit": "解除丢失模式",
       "success": "已提交，平板联网后解除",
+      "failed": "提交失败，请稍后重试"
+    },
+    "forceClose": {
+      "title": "强制结案？",
+      "hint": "平板已吊销，或刷机后重新登记的，不会再回来确认，可以强制结案。",
+      "intro": "不等平板确认，直接结案。没吊销的平板以后联网时，仍会自己解除。",
+      "pinWarning": "结案会删掉解锁 PIN，之后谁都看不到。平板还锁着的，先看 PIN 把它解开，再来结案。已吊销的平板没有别的办法解锁。",
+      "note": "为什么不等平板确认",
+      "notePlaceholder": "例如：平板已吊销；刷机后重新登记了",
+      "noteRequired": "请写明为什么不等平板确认",
+      "acknowledge": "平板已经解锁，或者不再需要解锁",
+      "submit": "强制结案",
+      "success": "已强制结案",
       "failed": "提交失败，请稍后重试"
     },
     "pin": {
@@ -1041,6 +1055,7 @@
       "ACKNOWLEDGED": "点了「知道了」",
       "FOUND": "点了「已找回」",
       "RELEASED": "平板已解除丢失模式",
+      "FORCE_CLOSED": "强制结案",
       "PIN_ERASED": "解锁 PIN 已清除"
     },
     "photoSkip": {

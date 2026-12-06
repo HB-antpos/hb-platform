@@ -1386,7 +1386,7 @@
       "statusHint": {
         "OPEN": "已标记丢失，门店不能用它收银，直到总部解除。",
         "RELEASING": "已点「已找回」，等平板联网后解除。",
-        "CLOSED": "平板已解除丢失模式。"
+        "CLOSED": "案件已结，解锁 PIN 已清除。"
       },
       "caseNumber": "案件 #{{id}}",
       "noPermission": "你的账号没有「丢失模式（受管平板）」权限，只能看到状态。",
@@ -1529,6 +1529,19 @@
         "successClosed": "已解除，案件已结",
         "failed": "提交失败，请稍后重试"
       },
+      "forceClose": {
+        "action": "强制结案",
+        "title": "强制结案？",
+        "hint": "平板已吊销，或刷机后重新登记的，不会再回来确认，可以强制结案。",
+        "content": "不等平板（{{device}}）确认，直接结案。没吊销的平板以后联网时，仍会自己解除。",
+        "pinTitle": "结案会删掉解锁 PIN，之后谁都看不到",
+        "pinHint": "平板还锁着的，先看 PIN 把它解开，再来结案。已吊销的平板没有别的办法解锁。",
+        "note": "为什么不等平板确认",
+        "notePlaceholder": "例如：平板已吊销；刷机后重新登记了",
+        "acknowledge": "平板已经解锁，或者不再需要解锁",
+        "success": "已强制结案",
+        "failed": "提交失败，请稍后重试"
+      },
       "acknowledge": {
         "action": "知道了",
         "success": "已记下，不再提醒这一次",
@@ -1624,6 +1637,7 @@
           "ACKNOWLEDGED": "点了「知道了」",
           "FOUND": "点了「已找回」",
           "RELEASED": "平板已解除丢失模式",
+          "FORCE_CLOSED": "强制结案",
           "PIN_ERASED": "解锁 PIN 已清除",
           "UNKNOWN": "其它记录"
         },

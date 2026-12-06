@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { acknowledgeDeviceAgentLostCase, getDeviceAgentLostCase } from '../../../services/deviceAgentService'
 import type { DeviceAgentLostCase, DeviceAgentLostCaseDetail, DeviceAgentLostEvent } from '../../../types/deviceAgent'
 import { DeviceAgentLostTag, EMPTY_VALUE, formatDeviceAgentDateTime } from './cells'
-import { LostAutoPhotoModal, LostEditModal, LostFoundModal, LostPinModal } from './LostCaseModals'
+import { LostAutoPhotoModal, LostEditModal, LostForceCloseModal, LostFoundModal, LostPinModal } from './LostCaseModals'
 import {
   DEVICE_AGENT_LOST_CASE_ERROR_CODES,
   DEVICE_AGENT_LOST_EVENT_COLORS,
@@ -69,6 +69,7 @@ export default function LostCaseView({
   const [pinOpen, setPinOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [foundOpen, setFoundOpen] = useState(false)
+  const [forceCloseOpen, setForceCloseOpen] = useState(false)
   const [autoPhotoAction, setAutoPhotoAction] = useState<'extend' | 'stop' | null>(null)
   // 关键并发处理：操作后重读、连点刷新时只认最后一次请求的结果。
   const requestIdRef = useRef(0)
@@ -191,7 +192,21 @@ export default function LostCaseView({
 
   const statusAlert = () => {
     if (detail.status === 'RELEASING') {
-      return <Alert type="warning" showIcon message={t('deviceAgent.lost.releasingTitle')} description={t('deviceAgent.lost.releasingHint')} />
+      // 平板吊销了、刷机重新登记了就永远等不到确认，在这里给一条出路。
+      return (
+        <Alert
+          type="warning"
+          showIcon
+          message={t('deviceAgent.lost.releasingTitle')}
+          description={(
+            <>
+              <div>{t('deviceAgent.lost.releasingHint')}</div>
+              <div>{t('deviceAgent.lost.forceClose.hint')}</div>
+            </>
+          )}
+          action={<Button size="small" danger onClick={() => setForceCloseOpen(true)}>{t('deviceAgent.lost.forceClose.action')}</Button>}
+        />
+      )
     }
     if (isDeviceAgentLostWaitingForLock(detail)) {
       return <Alert type="warning" showIcon message={t('deviceAgent.lost.waitingForLockTitle')} description={t('deviceAgent.lost.waitingForLockHint')} />
@@ -447,6 +462,17 @@ export default function LostCaseView({
         onDone={(updated) => {
           applyUpdated(updated, t(`deviceAgent.lost.autoPhoto.${autoPhotoAction === 'stop' ? 'stopSuccess' : 'extendSuccess'}`))
           setAutoPhotoAction(null)
+        }}
+        onRejected={refresh}
+      />
+      <LostForceCloseModal
+        open={forceCloseOpen}
+        lostCase={detail}
+        deviceText={deviceText}
+        onClose={() => setForceCloseOpen(false)}
+        onDone={(updated) => {
+          setForceCloseOpen(false)
+          applyUpdated(updated, t('deviceAgent.lost.forceClose.success'))
         }}
         onRejected={refresh}
       />
