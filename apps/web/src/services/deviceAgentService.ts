@@ -6,17 +6,22 @@ import type {
   DeviceAgentCreateEnrollmentTokenPayload,
   DeviceAgentDevice,
   DeviceAgentEnrollmentTokenCreated,
+  DeviceAgentFindDevicePolicy,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
   DeviceAgentHeartbeatCashier,
   DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
+  DeviceAgentHeartbeatSound,
   DeviceAgentHeartbeatUpgradeWindow,
+  DeviceAgentHeartbeatWakeChannel,
   DeviceAgentKioskAttentionReason,
   DeviceAgentKioskPolicy,
   DeviceAgentKioskState,
   DeviceAgentKioskSystemUi,
   DeviceAgentKioskUnlockAction,
+  DeviceAgentLocation,
+  DeviceAgentLocationHistory,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
@@ -76,8 +81,15 @@ export function createDefaultDeviceAgentKioskPolicy(): DeviceAgentKioskPolicy {
     maintenancePackages: [],
   }
 }
-const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ['Pending', 'Done', 'Failed', 'Unsupported', 'Unknown', 'Expired']
+const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ['Pending', 'Done', 'Failed', 'Unsupported', 'Unknown', 'Expired', 'Cancelled']
 const MAX_CASHIER_BUILDS = 50
+// 位置历史：服务端最多回 2000 条，天数 1–90（默认 7）。前端照同样的上限再收一遍。
+const MAX_LOCATION_ITEMS = 2000
+const MIN_LOCATION_DAYS = 1
+const MAX_LOCATION_DAYS = 90
+export const DEVICE_AGENT_DEFAULT_LOCATION_DAYS = 7
+// Wi-Fi 名称、提供者名、IP 这类短字段：比通用上限再收紧，异常内容不至于把表格撑宽。
+const MAX_SHORT_TEXT = 100
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -188,6 +200,43 @@ function normalizeHeartbeatKiosk(value: unknown): DeviceAgentHeartbeatKiosk | nu
   }
 }
 
+function clipShort(value: string | null) {
+  return value && value.length > MAX_SHORT_TEXT ? `${value.slice(0, MAX_SHORT_TEXT)}…` : value
+}
+
+// 旧版管家、或查找设备关着时不报声音这一节；对象都不是就当没有。勿扰档位、结束方式只当文本。
+function normalizeHeartbeatSound(value: unknown): DeviceAgentHeartbeatSound | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  const lastRing = raw.lastRing && typeof raw.lastRing === 'object' && !Array.isArray(raw.lastRing)
+    ? asRecord(raw.lastRing)
+    : null
+  return {
+    dnd: clipShort(asNullableString(raw.dnd)),
+    ringing: asNullableBoolean(raw.ringing),
+    lastRing: lastRing
+      ? {
+          startedAtMs: asNullableNumber(lastRing.startedAtMs),
+          endedAtMs: asNullableNumber(lastRing.endedAtMs),
+          endedBy: clipShort(asNullableString(lastRing.endedBy)),
+        }
+      : null,
+  }
+}
+
+function normalizeHeartbeatWakeChannel(value: unknown): DeviceAgentHeartbeatWakeChannel | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  return {
+    state: clipShort(asNullableString(raw.state)),
+    lastOkAtMs: asNullableNumber(raw.lastOkAtMs),
+  }
+}
+
 function normalizeCommand(value: unknown): DeviceAgentCommand | null {
   const raw = asRecord(value)
   const commandId = asNullableNumber(raw.commandId)
@@ -197,6 +246,7 @@ function normalizeCommand(value: unknown): DeviceAgentCommand | null {
   const status = asString(raw.status) as DeviceAgentCommandStatus
   return {
     commandId,
+    type: clipShort(asNullableString(raw.type)),
     // 认不出的状态按「结果不明」显示，不能当成已完成。
     status: COMMAND_STATUSES.includes(status) ? status : 'Unknown',
     requestedBy: asNullableString(raw.requestedBy),
@@ -228,6 +278,9 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
     cashier: normalizeHeartbeatCashier(raw.cashier),
     lockReset: normalizeHeartbeatLockReset(raw.lockReset),
     kiosk: normalizeHeartbeatKiosk(raw.kiosk),
+    // 位置（location）不在白名单里：即使服务端漏删，也不进前端状态；看位置只能走要权限的位置历史接口。
+    sound: normalizeHeartbeatSound(raw.sound),
+    wakeChannel: normalizeHeartbeatWakeChannel(raw.wakeChannel),
   }
 }
 
@@ -259,7 +312,61 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     kioskAttentionReason: KIOSK_ATTENTION_REASONS.includes(raw.kioskAttentionReason as DeviceAgentKioskAttentionReason)
       ? raw.kioskAttentionReason as DeviceAgentKioskAttentionReason
       : null,
+    // 旧版主后台不返回这几项：按不在范围、没上报、不能下指令处理。
+    findDeviceInScope: raw.findDeviceInScope === true,
+    findDeviceReporting: raw.findDeviceReporting === true,
+    canFindDevice: raw.canFindDevice === true,
+    latestFindCommand: normalizeCommand(raw.latestFindCommand),
   }
+}
+
+function asLatitude(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number >= -90 && number <= 90 ? number : null
+}
+
+function asLongitude(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number >= -180 && number <= 180 ? number : null
+}
+
+function normalizeLocation(value: unknown): DeviceAgentLocation | null {
+  const raw = asRecord(value)
+  const id = asNullableNumber(raw.id)
+  if (id === null) {
+    return null
+  }
+  const latitude = asLatitude(raw.latitude)
+  const longitude = asLongitude(raw.longitude)
+  // 经纬度只有一半、或越界的，当没有坐标：地图上画不出来，也不能拿去猜位置。
+  const hasCoordinates = latitude !== null && longitude !== null
+  const accuracyMeters = asNullableNumber(raw.accuracyMeters)
+  const batteryPercent = asNullableNumber(raw.batteryPercent)
+  return {
+    id,
+    reason: clipShort(asNullableString(raw.reason)),
+    capturedAtUtc: asNullableString(raw.capturedAtUtc),
+    receivedAtUtc: asNullableString(raw.receivedAtUtc),
+    latitude: hasCoordinates ? latitude : null,
+    longitude: hasCoordinates ? longitude : null,
+    accuracyMeters: hasCoordinates && accuracyMeters !== null && accuracyMeters >= 0 ? accuracyMeters : null,
+    provider: clipShort(asNullableString(raw.provider)),
+    isStale: raw.isStale === true,
+    wifiSsid: clipShort(asNullableString(raw.wifiSsid)),
+    wifiBssid: clipShort(asNullableString(raw.wifiBssid)),
+    clientIp: clipShort(asNullableString(raw.clientIp)),
+    batteryPercent: batteryPercent !== null && batteryPercent >= 0 && batteryPercent <= 100 ? batteryPercent : null,
+    charging: asNullableBoolean(raw.charging),
+    errorCode: clipShort(asNullableString(raw.errorCode)),
+  }
+}
+
+/** 位置历史的天数：取整并夹在 1–90 之间（服务端同一口径），读不懂的回到默认 7 天。 */
+export function clampDeviceAgentLocationDays(days: number) {
+  if (!Number.isFinite(days)) {
+    return DEVICE_AGENT_DEFAULT_LOCATION_DAYS
+  }
+  return Math.min(MAX_LOCATION_DAYS, Math.max(MIN_LOCATION_DAYS, Math.round(days)))
 }
 
 function normalizeCashierBuilds(value: unknown): DeviceAgentCashierBuild[] {
@@ -299,6 +406,16 @@ function normalizeKioskPolicy(value: unknown): DeviceAgentKioskPolicy {
     },
     extraPackages: Array.isArray(raw.extraPackages) ? asStringList(raw.extraPackages) : defaults.extraPackages,
     maintenancePackages: asStringList(raw.maintenancePackages),
+  }
+}
+
+// 旧策略正文里没有查找设备这一节：按不启用处理（与主后台一致）。
+function normalizeFindDevicePolicy(value: unknown): DeviceAgentFindDevicePolicy {
+  const raw = asRecord(value)
+  return {
+    enabled: raw.enabled === true,
+    allStores: raw.allStores === true,
+    storeCodes: asStringList(raw.storeCodes),
   }
 }
 
@@ -351,6 +468,7 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
       stayOnWhilePluggedIn: screen.stayOnWhilePluggedIn === true,
     },
     kiosk: normalizeKioskPolicy(raw.kiosk),
+    findDevice: normalizeFindDevicePolicy(raw.findDevice),
   }
 }
 
@@ -428,6 +546,56 @@ export async function resetDeviceAgentLockPassword(deviceId: string): Promise<De
     {},
   )
   return normalizeDevice(unwrapApiData(response))
+}
+
+/**
+ * 一台平板最近 days 天（1–90，默认 7）的位置记录，新的在前，最多 2000 条。要 ViewLocation 权限。
+ * 坐标是敏感信息：只在这里取，设备列表里的心跳不带位置。
+ */
+export async function getDeviceAgentLocations(
+  deviceId: string,
+  days = DEVICE_AGENT_DEFAULT_LOCATION_DAYS,
+): Promise<DeviceAgentLocationHistory> {
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/locations`,
+    { params: { days: clampDeviceAgentLocationDays(days) } },
+  )
+  const raw = asRecord(unwrapApiData(response))
+  return {
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    lastHeartbeatAtUtc: asNullableString(raw.lastHeartbeatAtUtc),
+    items: (Array.isArray(raw.items) ? raw.items : [])
+      .slice(0, MAX_LOCATION_ITEMS)
+      .flatMap((item) => {
+        const location = normalizeLocation(item)
+        return location ? [location] : []
+      }),
+  }
+}
+
+// 三个查找动作的公共部分：POST 到设备下的子路径，返回更新后的这一行（里面带着刚下的这条指令）。
+async function postDeviceAgentFindCommand(deviceId: string, action: 'locate' | 'ring' | 'stop-ring') {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/${action}`,
+    {},
+  )
+  return normalizeDevice(unwrapApiData(response))
+}
+
+/** 立即定位：平板收到后取一次新位置，随这一轮心跳上报。指令 30 分钟内没被取走就作废。 */
+export function locateDeviceAgentDevice(deviceId: string): Promise<DeviceAgentDevice> {
+  return postDeviceAgentFindCommand(deviceId, 'locate')
+}
+
+/** 远程响铃：平板以最大音量响 60 秒并弹出全屏页。指令 10 分钟内没被取走就作废。 */
+export function ringDeviceAgentDevice(deviceId: string): Promise<DeviceAgentDevice> {
+  return postDeviceAgentFindCommand(deviceId, 'ring')
+}
+
+/** 停止响铃；还没被平板取走的响铃指令会被取消（状态变成 Cancelled）。 */
+export function stopRingDeviceAgentDevice(deviceId: string): Promise<DeviceAgentDevice> {
+  return postDeviceAgentFindCommand(deviceId, 'stop-ring')
 }
 
 /** 把一台平板改到另一家门店：只改总部登记的门店号，凭据不变。返回改后的这一行。 */

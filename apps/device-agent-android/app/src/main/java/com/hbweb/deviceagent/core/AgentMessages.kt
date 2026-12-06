@@ -73,6 +73,10 @@ data class Heartbeat(
   val commands: CommandJournal? = null,
   /** 锁机现状；这一版之前的管家不报这一项。 */
   val kiosk: KioskStatus? = null,
+  /** 查找设备的三节：只有策略 findDevice.enabled=true（且平板已解锁）时才带，为 null 时心跳里连键都不出现。 */
+  val location: LocationReport? = null,
+  val sound: SoundStatus? = null,
+  val wakeChannel: WakeChannelStatus? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -164,5 +168,11 @@ object AgentMessages {
         JSONArray().also { array -> heartbeat.commands?.results?.forEach { array.put(CommandJournal.resultJson(it)) } },
       )
       .put("kiosk", heartbeat.kiosk?.toJson() ?: JSONObject.NULL)
+      .apply {
+        // 约定：查找设备关着时三节都不带（不是带 null）。主后台以「心跳里有 location 对象」判断管家已开始上报。
+        heartbeat.location?.let { put("location", it.toJson()) }
+        heartbeat.sound?.let { put("sound", it.toJson()) }
+        heartbeat.wakeChannel?.let { put("wakeChannel", it.toJson()) }
+      }
   }
 }

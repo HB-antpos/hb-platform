@@ -73,6 +73,8 @@ data class DevicePolicy(
   val screen: ScreenPolicy = ScreenPolicy(),
   /** 锁机要求（第 3 期）。旧策略里没有这一节，按不锁机处理。 */
   val kiosk: KioskPolicy = KioskPolicy.OFF,
+  /** 查找设备（定位上报、远程响铃、唤醒通道）。旧策略里没有这一节，按不启用处理。 */
+  val findDevice: FindDevicePolicy = FindDevicePolicy.OFF,
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -132,7 +134,8 @@ object PolicyParser {
     val restrictions = parseRestrictions(root.optJSONArray("restrictions"), problems)
     val screen = parseScreen(root, problems)
     val kiosk = KioskPolicyParser.parse(root, problems)
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk)
+    val findDevice = FindDevicePolicyParser.parse(root, problems)
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice)
   }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */

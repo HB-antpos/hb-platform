@@ -916,13 +916,16 @@ builder.Services.AddSingleton<
     BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider,
     BlazorApp.Api.Services.DeviceAgent.ConfiguredDeviceAgentSelfArtifactProvider
 >();
+// 查找设备的「有新指令」信号：下指令的请求与平板挂着的长轮询在不同请求作用域里，必须是单例才能互相叫醒。
+builder.Services.AddSingleton<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>();
 builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentService>(sp =>
     new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
         sp.GetRequiredService<SqlSugarContext>().Db,
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider>(),
         sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
-        sp.GetRequiredService<TimeProvider>()
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>()
     ));
 builder.Services.AddScoped<RemoteMaintenanceSchemaReadiness>();
 builder.Services.AddScoped<IRustDeskCompatService, RustDeskCompatService>();

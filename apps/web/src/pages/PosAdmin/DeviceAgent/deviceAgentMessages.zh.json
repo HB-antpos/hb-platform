@@ -110,7 +110,8 @@
         "failed": "没有成功",
         "unsupported": "平板不支持",
         "unknown": "结果不明",
-        "expired": "已过期"
+        "expired": "已过期",
+        "cancelled": "已取消"
       },
       "stageHint": {
         "pending": "平板约 15 分钟同步一次，重启后不用解锁也会同步。到 {{at}} 还没被取走就作废。",
@@ -118,7 +119,8 @@
         "failed": "{{at}} 平板报告没有成功，密码没有变。",
         "unsupported": "{{at}} 平板上的管家不认识这条指令，需要先升级管家。",
         "unknown": "平板没有报回这一条的结果，做没做成不确定，请向门店确认。",
-        "expired": "平板一直没来取，指令已作废。平板联网后可以重新下达。"
+        "expired": "平板一直没来取，指令已作废。平板联网后可以重新下达。",
+        "cancelled": "这条指令被取消了，没有执行。"
       },
       "reasonLine": "原因：{{reason}}",
       "reason": {
@@ -223,7 +225,8 @@
       "DEVICE_AGENT_DEVICE_REVOKED": "这台平板已被吊销，不能再对它操作",
       "DEVICE_AGENT_POLICY_SAVE_FAILED": "策略保存失败，请稍后重试",
       "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "这台平板现在还不能远程重置：需要先用现有密码解锁一次，或升级管家",
-      "DEVICE_AGENT_COMMAND_PENDING": "已经下达过，正在等平板执行"
+      "DEVICE_AGENT_COMMAND_PENDING": "已经下达过，正在等平板执行",
+      "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "这台平板现在还不能查找：策略没覆盖它，或管家还没开始上报"
     },
     "policy": {
       "neverSavedTitle": "还没有保存过策略",
@@ -354,7 +357,8 @@
         "kioskStartUrlInvalid": "要么空着，要么是 https:// 或 http:// 开头的完整网址（最长 2048 个字符）",
         "kioskAllowedUrlsTooMany": "最多 {{value}} 条",
         "kioskAllowedUrlTooLong": "每条最多 {{value}} 个字符",
-        "kioskAllowedUrlsNeedChrome": "限制网站只对 Chrome 有效：填了网站名单时浏览器包名必须是 com.android.chrome"
+        "kioskAllowedUrlsNeedChrome": "限制网站只对 Chrome 有效：填了网站名单时浏览器包名必须是 com.android.chrome",
+        "findDeviceScopeRequired": "请选择要打开查找设备的门店，或打开「全部受管平板」"
       },
       "confirmKioskScopeTitle": "锁机范围变大了",
       "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
@@ -415,6 +419,25 @@
         "maintenancePackages": "维护模式临时放行的包名",
         "maintenancePackagesHint": "只在凭应答码进入维护模式期间放行，最多 8 个。可以放应用商店或系统安装器（例如处理 Play 保护机制的弹框）。",
         "packagesPlaceholder": "输入包名后回车"
+      },
+      "confirmFindDeviceTitle": "查找设备范围变大了",
+      "confirmFindDeviceAllStores": "查找设备改成了全部受管平板。",
+      "confirmFindDeviceStores": "新加进查找设备范围的门店：",
+      "confirmFindDeviceEffect": "这些门店的平板下次同步（15 分钟内）起开始上报位置。请确认已在平板上张贴「本设备装有定位防丢功能」告示。",
+      "findDevice": {
+        "title": "查找设备（定位与响铃）",
+        "agentNote": "需要新版设备管家，旧版管家会忽略这一项。范围内的平板每 15 分钟随同步上报一次位置（连着的 Wi-Fi、电量一起报），总部可以在平板详情里立即定位、远程响铃。",
+        "noticeTitle": "打开前请先做好告知",
+        "noticeSign": "打开前请在平板上张贴「本设备装有定位防丢功能」告示。",
+        "noticePrivacy": "只定位设备，不关联店员；位置保留 90 天。",
+        "noticePermissions": "看位置和下指令是两个单独的权限（查看受管平板位置、查找受管平板），默认不授给任何角色。",
+        "enabled": "打开查找设备",
+        "enabledHint": "打开后，范围内的平板开始上报位置，通知栏常驻一条低优先级通知「HB 设备管家：查找设备已开启」，总部的指令几秒内就能送达。",
+        "storeCodes": "这些门店的平板",
+        "storeCodesHint": "只有这些门店的平板会上报位置、能被查找。留空不代表全部门店。",
+        "storeCodesPlaceholder": "选择要打开查找设备的门店",
+        "allStores": "全部受管平板",
+        "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会上报位置。"
       }
     },
     "kiosk": {
@@ -519,6 +542,159 @@
       "done": "完成",
       "failed": "应答码生成失败，请稍后重试",
       "invalidRequest": "口令或动作不对，请核对后重试"
+    },
+    "findDevice": {
+      "title": "查找设备",
+      "ability": "能否查找",
+      "status": {
+        "ready": "可以。立即定位、响铃都能下。",
+        "readyNoPermission": "平板这边可以查找，但你的账号没有「查找受管平板」权限，不能下指令。",
+        "revoked": "这台平板已吊销，取不到指令。",
+        "notInScope": "策略的「查找设备」没有覆盖这台平板。要用请到「策略」页打开「查找设备」，并选上这家门店。",
+        "waitingReport": "策略已经覆盖，等平板下一次同步（最长 15 分钟）后开始上报。一直没上报的话，多半是管家版本太旧，要先升级管家。",
+        "unavailable": "主后台说现在不能对这台平板下指令，请点刷新后再试。"
+      },
+      "delivery": "指令送达",
+      "deliveryInstant": "指令几秒内送达",
+      "deliveryNextSync": "指令要等下一轮同步，最长 15 分钟",
+      "wakeChannelLine": "唤醒通道：{{state}}，最近一次连通 {{at}}",
+      "wakeChannel": {
+        "CONNECTED": "已连上",
+        "BACKOFF": "出错，正在重试",
+        "OFF": "没开"
+      },
+      "dnd": "勿扰",
+      "dndSilentWarning": "平板开着完全静音，响铃可能听不到",
+      "dndValue": {
+        "OFF": "关",
+        "PRIORITY": "仅限优先事项（响铃能穿透）",
+        "ALARMS": "仅限闹钟（响铃能穿透）",
+        "NONE": "完全静音",
+        "UNKNOWN": "读不到"
+      },
+      "ringLabel": "响铃",
+      "notReported": "平板还没有上报",
+      "ring": {
+        "never": "还没响过",
+        "ringing": "正在响铃",
+        "startedAt": "{{at}} 开始",
+        "lastLine": "最近一次 {{at}} 响起，{{endedBy}}",
+        "endedBy": {
+          "TIMEOUT": "响满 60 秒自动停止",
+          "LOCAL_STOP": "店里按了停止",
+          "REMOTE_STOP": "总部停止",
+          "ERROR": "出错中断"
+        }
+      },
+      "latest": "最近一次指令",
+      "none": "还没有下过查找指令",
+      "refreshHint": "重新读取指令状态、响铃状态和位置记录",
+      "pendingHint": "上一条同类指令还在等平板执行",
+      "actions": {
+        "locate": "立即定位",
+        "ring": "响铃",
+        "stop_ring": "停止响铃"
+      },
+      "success": {
+        "locate": "已下达立即定位。平板取到新位置后随同步上报，稍后点刷新查看。",
+        "ring": "已下达响铃",
+        "stop_ring": "已下达停止响铃"
+      },
+      "failed": "下达失败，请稍后重试",
+      "requestedLine": "{{by}} 于 {{at}} 下达",
+      "stage": {
+        "waiting": "等平板取走",
+        "delivered": "平板已取走",
+        "done": "已执行",
+        "failed": "失败",
+        "unsupported": "平板不支持",
+        "unknown": "结果不明",
+        "expired": "已过期",
+        "cancelled": "已取消"
+      },
+      "stageHint": {
+        "waiting": "唤醒通道连着时几秒内送达，否则等下一轮同步（最长 15 分钟）。到 {{at}} 还没被取走就作废。",
+        "delivered": "平板已取走，等它报回结果。",
+        "done": "{{at}} 平板报告已执行。",
+        "failed": "{{at}} 平板报告没有成功。",
+        "unsupported": "{{at}} 平板上的管家不认识这条指令，需要先升级管家。",
+        "unknown": "平板没有报回这一条的结果，做没做成不确定。",
+        "expired": "平板一直没来取，指令已作废。平板联网后可以重新下达。",
+        "cancelled": "还没被平板取走，就被后来的「停止响铃」取消了。"
+      },
+      "resultLine": "结果：{{detail}}",
+      "resultDetail": {
+        "STARTED": "已开始响铃",
+        "STOPPED": "已停止响铃",
+        "NOT_RINGING": "平板当时没在响",
+        "NO_FIX": "没取到位置（室内信号弱，或附近没有可用的定位来源）",
+        "LOCATION_OFF": "平板的系统定位关着",
+        "PERMISSION_DENIED": "管家没有定位权限",
+        "AUDIO_ERROR": "放不出声音（音频被占用或出错）",
+        "DISABLED": "平板上的查找设备还没打开（新策略可能还没同步到平板）",
+        "NOT_UNLOCKED": "平板重启后还没解锁过，解锁一次之后才能定位和响铃",
+        "RESULT_NOT_REPORTED": "平板没有报回结果",
+        "CANCELLED_BY_STOP_RING": "已被「停止响铃」撤回"
+      },
+      "ringConfirmTitle": "让这台平板响铃？",
+      "ringConfirmOk": "响铃",
+      "ringConfirmContent": "将对 {{store}} 的这台平板（{{device}}）远程响铃。",
+      "ringConfirmCashier": "平板会以最大音量响 60 秒并弹出全屏页，会盖住正在进行的收银。",
+      "ringConfirmStop": "店里在平板上点「找到了，停止」，或在这里点「停止响铃」，都能停下。",
+      "ringConfirmInstant": "唤醒通道连着，几秒内就会响。",
+      "ringConfirmNextSync": "唤醒通道没连上，要等平板下一轮同步才会响（最长 15 分钟）；10 分钟内没被取走就作废。",
+      "location": {
+        "title": "位置",
+        "daysLabel": "查看多少天的记录",
+        "daysOptions": {
+          "1": "最近 1 天",
+          "7": "最近 7 天",
+          "30": "最近 30 天",
+          "90": "最近 90 天"
+        },
+        "loadFailed": "位置记录加载失败，请稍后重试",
+        "latestAt": "最新一条",
+        "position": "坐标",
+        "accuracyValue": "精度约 {{meters}} 米",
+        "stale": "旧位置",
+        "staleHint": "这一轮没取到新位置，报的是系统缓存的旧位置，时间是缓存里的时间。",
+        "noCoordinates": "没有坐标",
+        "lastKnown": "最后已知坐标",
+        "lastKnownValue": "{{at}}：{{latitude}}, {{longitude}}",
+        "provider": "定位来源",
+        "battery": "电量",
+        "batteryValue": "{{percent}}%",
+        "batteryCharging": "{{percent}}%（充电中）",
+        "wifi": "Wi-Fi",
+        "wifiNone": "没连 Wi-Fi",
+        "clientIp": "公网 IP",
+        "lastHeartbeat": "最近一次上报",
+        "reason": {
+          "periodic": "定时上报",
+          "locate": "立即定位"
+        },
+        "error": {
+          "PERMISSION_DENIED": "管家没有定位权限，取不到坐标。",
+          "LOCATION_OFF": "平板的系统定位关着，取不到坐标。",
+          "NO_FIX": "平板这次没取到位置（室内信号弱，或附近没有可用的定位来源）。",
+          "other": "取不到坐标（原因：{{code}}）。"
+        },
+        "noCoordinatesTitle": "这段时间的记录都没有坐标，地图画不出来",
+        "noCoordinatesUnknown": "平板没有说明原因。Wi-Fi 名称和公网 IP 仍然可以帮助判断它在哪里。",
+        "empty": "最近 {{days}} 天没有位置记录",
+        "emptyHint": "平板开始上报后，每 15 分钟同步时报一次；位置变了、换了 Wi-Fi 或公网 IP、或满 1 小时才记一条。可以点「立即定位」，过一会儿再刷新。",
+        "showMap": "显示地图",
+        "showMapHint": "地图底图来自 OpenStreetMap，点了才加载。",
+        "mapAria": "平板位置地图",
+        "mapLoadFailed": "地图加载失败，可以先看下面的坐标和列表。",
+        "mapTileLoadFailed": "地图底图加载失败，可能显示不全。",
+        "columns": {
+          "time": "时间",
+          "position": "坐标与精度",
+          "network": "Wi-Fi / 公网 IP",
+          "battery": "电量"
+        }
+      }
     }
   }
 }

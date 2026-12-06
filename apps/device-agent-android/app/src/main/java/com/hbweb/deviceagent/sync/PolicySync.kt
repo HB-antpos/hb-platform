@@ -18,15 +18,24 @@ import com.hbweb.deviceagent.core.DeviceCommand
 import com.hbweb.deviceagent.core.DeviceCommands
 import com.hbweb.deviceagent.core.DevicePolicy
 import com.hbweb.deviceagent.core.DownloadSource
+import com.hbweb.deviceagent.core.FindDeviceCommandPlan
+import com.hbweb.deviceagent.core.FindDeviceCommands
 import com.hbweb.deviceagent.core.Heartbeat
 import com.hbweb.deviceagent.core.InstallBackoff
 import com.hbweb.deviceagent.core.InstallDecision
 import com.hbweb.deviceagent.core.InstallOutcome
 import com.hbweb.deviceagent.core.InstallPlanner
+import com.hbweb.deviceagent.core.LocationReason
+import com.hbweb.deviceagent.core.LocationReport
 import com.hbweb.deviceagent.core.ManagedPackages
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
+import com.hbweb.deviceagent.core.RingEndReason
 import com.hbweb.deviceagent.core.UntrustedDownloadException
+import com.hbweb.deviceagent.finddevice.FindDevice
+import com.hbweb.deviceagent.finddevice.LocationCollector
+import com.hbweb.deviceagent.finddevice.RingController
+import com.hbweb.deviceagent.finddevice.WakeChannel
 import com.hbweb.deviceagent.install.PackageInspector
 import com.hbweb.deviceagent.install.SessionInstaller
 import com.hbweb.deviceagent.kiosk.KioskController
@@ -43,7 +52,8 @@ internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILE
 internal data class SyncReport(val status: SyncStatus, val detail: String?)
 
 /**
- * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 发心跳。
+ * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）→ 发心跳。
+ * 除了定时任务、开通页、状态页，查找设备的唤醒通道收到「有新指令」时也直接调这里。
  *
  * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 发心跳」：
  * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径存在的唯一目的，
@@ -59,6 +69,7 @@ internal class PolicySync(anyContext: Context) {
   private val baseline = BaselineApplier(context, store, inspector)
   private val lockReset = LockScreenReset(context, store)
   private val kiosk = KioskController(context)
+  private val locator = LocationCollector(context)
   // 用到时才取：未解锁时这个目录打不开，而未解锁的那条路径也用不到它。
   private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
@@ -131,10 +142,12 @@ internal class PolicySync(anyContext: Context) {
     } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError)
 
     // 指令只认这一轮刚取到的响应，不认缓存；排在装应用之前，免得被一次大的下载拖住。
-    freshBody?.let { runCommands(DeviceCommands.parse(it)) }
+    // 这一轮执行过 locate 的话，它取到的位置就是这一轮心跳要报的（reason = locate）。
+    val locateReport = freshBody?.let { runCommands(DeviceCommands.parse(it), policy, unlocked, cancelled) }
 
     if (!unlocked) {
-      sendHeartbeat(api, policy, emptyList())
+      // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节。
+      sendHeartbeat(api, policy, emptyList(), null)
       return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
     }
 
@@ -155,8 +168,16 @@ internal class PolicySync(anyContext: Context) {
     )
     store.appliedPolicyVersion = policy.policyVersion
 
+    // 查找设备：按开关启停唤醒通道（关掉时正在响的也停），开着时在发心跳之前取位置（最多等 30 秒，算在「上报」这一步里）。
     onStep(context.getString(R.string.step_reporting))
-    sendHeartbeat(api, policy, baselineProblems)
+    val findDeviceOn = policy.findDevice.enabled
+    val findProblems = FindDevice.reconcile(context, findDeviceOn)
+    val location = when {
+      !findDeviceOn -> null
+      locateReport != null -> locateReport
+      else -> locator.capture(LocationReason.PERIODIC, cancelled)
+    }
+    sendHeartbeat(api, policy, baselineProblems + findProblems, location)
 
     return when {
       fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError)
@@ -165,9 +186,10 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
-  private fun sendHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>) {
+  /** @param location 查找设备开着（且已解锁）时这一轮的位置；为 null 时心跳不带查找设备的三节。 */
+  private fun sendHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>, location: LocationReport?) {
     try {
-      api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems)))
+      api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems, location)))
     } catch (error: ApiException) {
       // 心跳发不出去不算这一轮失败，下一轮会再发。
     }
@@ -175,22 +197,44 @@ internal class PolicySync(anyContext: Context) {
 
   /**
    * 执行总部下的指令。每条执行完立刻把「已处理到的编号 + 结果」一次落盘，结果随后面的心跳上报。
-   * 先执行后落盘：中途进程被结束的话这条会再执行一次。目前唯一的指令是清空锁屏密码，重复执行无害。
+   * 先执行后落盘：中途进程被结束的话这条会再执行一次。清空锁屏密码、定位、停止响铃重复执行无害；
+   * 响铃会再响一次（总部的响铃指令 10 分钟就过期，不会拖很久）。
    * 失败的指令同样记为已处理，不自动重试——要再试由总部重新下达（新的编号）。
+   * @return 这一轮执行过 locate 时取到的位置（这一轮心跳报它，reason = locate）；没有为 null。
    */
-  private fun runCommands(commands: List<DeviceCommand>) {
+  private fun runCommands(
+    commands: List<DeviceCommand>,
+    policy: DevicePolicy,
+    unlocked: Boolean,
+    cancelled: () -> Boolean,
+  ): LocationReport? {
     var journal = store.commandJournal
+    var locateReport: LocationReport? = null
     for (command in DeviceCommands.pending(commands, journal.lastHandledId)) {
       val (outcome, detail) = when (command.type) {
         DeviceCommands.RESET_LOCK_PASSWORD -> {
           val failure = lockReset.clearPassword()
           (if (failure == null) CommandOutcome.DONE else CommandOutcome.FAILED) to failure
         }
+        in FindDeviceCommands.TYPES -> when (val plan = FindDeviceCommands.plan(command.type, policy.findDevice.enabled, unlocked)) {
+          is FindDeviceCommandPlan.Reject -> plan.outcome to plan.detail
+          FindDeviceCommandPlan.Execute -> when (command.type) {
+            FindDeviceCommands.LOCATE -> {
+              // locate 一律重新取；同一轮里有两条 locate 时第二条用第一条的结果，不再等一次。
+              val report = locateReport ?: locator.capture(LocationReason.LOCATE, cancelled)
+              locateReport = report
+              FindDeviceCommands.locateOutcome(report)
+            }
+            FindDeviceCommands.RING -> FindDeviceCommands.ringOutcome(RingController.start(context))
+            else -> FindDeviceCommands.stopOutcome(RingController.stop(context, RingEndReason.REMOTE_STOP))
+          }
+        }
         else -> CommandOutcome.UNSUPPORTED to null
       }
       journal = journal.recorded(CommandResult(command.id, command.type, outcome, detail, System.currentTimeMillis()))
       store.commandJournal = journal
     }
+    return locateReport
   }
 
   /** @return 这个应用这一轮是否不用再跟：已处于目标状态，或者按策略要等到升级时间段。 */
@@ -287,7 +331,11 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
-  private fun heartbeat(policy: DevicePolicy?, extraProblems: List<String> = emptyList()): Heartbeat {
+  private fun heartbeat(
+    policy: DevicePolicy?,
+    extraProblems: List<String> = emptyList(),
+    location: LocationReport? = null,
+  ): Heartbeat {
     val ledger = store.ledger
     val targets = policy?.apps.orEmpty().associateBy { it.packageName }
     val minuteOfDay = minuteOfDay()
@@ -330,6 +378,10 @@ internal class PolicySync(anyContext: Context) {
       lockReset = lockReset.status(),
       commands = store.commandJournal,
       kiosk = kiosk.status(policy?.kiosk),
+      // 查找设备的三节同进同出：有位置（查找设备开着、已解锁）才带声音与唤醒通道。
+      location = location,
+      sound = location?.let { RingController.soundStatus(context) },
+      wakeChannel = location?.let { WakeChannel.status() },
     )
   }
 

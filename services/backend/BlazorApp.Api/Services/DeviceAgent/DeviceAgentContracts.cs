@@ -23,6 +23,9 @@ public static class DeviceAgentErrorCodes
     public const string ArtifactNotFound = "DEVICE_AGENT_ARTIFACT_NOT_FOUND";
     public const string LockResetUnavailable = "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE";
     public const string CommandPending = "DEVICE_AGENT_COMMAND_PENDING";
+
+    /// <summary>这台平板现在不能「查找」：策略没覆盖它，或者管家还没开始上报位置（版本太旧、还没同步到新策略）。</summary>
+    public const string FindDeviceUnavailable = "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE";
 }
 
 /// <summary>指令类型。字符串与管家 DeviceCommands 里的常量一致，改名等于改接口。</summary>
@@ -30,6 +33,18 @@ public static class DeviceAgentCommandTypes
 {
     /// <summary>清空锁屏密码（店员忘记密码时由总部下达）。</summary>
     public const string ResetLockPassword = "reset_lock_password";
+
+    /// <summary>立即取一次新位置，随执行这条指令的那一轮心跳上报。</summary>
+    public const string Locate = "locate";
+
+    /// <summary>以最大音量响铃 60 秒并弹出全屏页（找平板用）。</summary>
+    public const string Ring = "ring";
+
+    /// <summary>停止响铃。</summary>
+    public const string StopRing = "stop_ring";
+
+    /// <summary>「查找设备」的三种指令，设备列表里「最近一条查找指令」按这个集合取。</summary>
+    public static readonly string[] FindDevice = [Locate, Ring, StopRing];
 }
 
 public static class DeviceAgentCommandStatuses
@@ -46,6 +61,9 @@ public static class DeviceAgentCommandStatuses
 
     /// <summary>只出现在给管理端的结果里：还没被平板取走就过了有效期。库里仍是 Pending。</summary>
     public const string Expired = "Expired";
+
+    /// <summary>还没被平板取走就被总部撤回（下「停止响铃」时，没送达的响铃指令改成这个状态）。</summary>
+    public const string Cancelled = "Cancelled";
 }
 
 /// <summary>管家只认的包名。与管家里写死的白名单一致（apps/device-agent-android 的 ManagedPackages）。</summary>
@@ -76,6 +94,12 @@ public sealed record DeviceAgentEnrollResponse(string DeviceId, string DeviceKey
 
 public sealed record DeviceAgentHeartbeatResponse(DateTime ReceivedAtUtc);
 
+/// <summary>
+/// 唤醒通道（长轮询）的回答。HasCommands=true：有比 after 大的待执行指令，管家立刻同步一轮；
+/// Enabled=false：这台平板不在「查找设备」范围内，管家停掉唤醒通道，等策略重新打开。
+/// </summary>
+public sealed record DeviceAgentWaitResponse(bool HasCommands, bool Enabled);
+
 /// <summary>下发给管家的策略。字段名与管家的 PolicyParser 一一对应，改名等于改接口。</summary>
 public sealed class DeviceAgentWirePolicy
 {
@@ -92,6 +116,15 @@ public sealed class DeviceAgentWirePolicy
 
     /// <summary>锁机。不在范围内的平板只收到 {"enabled": false}。旧版管家不认识这一项，见到 enabled=true 会报「不支持」。</summary>
     public DeviceAgentWireKioskPolicy Kiosk { get; init; } = DeviceAgentWireKioskPolicy.Disabled;
+
+    /// <summary>查找设备（定位上报、远程响铃、唤醒通道）。每份策略都带；旧版管家不认识这一项，直接忽略。</summary>
+    public DeviceAgentWireFindDevicePolicy FindDevice { get; init; } = new();
+}
+
+/// <summary>下发给管家的「查找设备」开关：这台平板在不在范围内，已经由服务端按门店算好。</summary>
+public sealed class DeviceAgentWireFindDevicePolicy
+{
+    public bool Enabled { get; init; }
 }
 
 /// <summary>
@@ -201,6 +234,21 @@ public sealed class DeviceAgentPolicyDocument
 
     /// <summary>锁机。这一项是后加的，旧策略正文里没有，按默认值（不启用）处理。</summary>
     public DeviceAgentKioskPolicy Kiosk { get; set; } = new();
+
+    /// <summary>查找设备（定位上报 + 远程响铃）。这一项是后加的，旧策略正文里没有，按不启用处理。</summary>
+    public DeviceAgentFindDevicePolicy FindDevice { get; set; } = new();
+}
+
+/// <summary>
+/// 查找设备：平板定时上报位置（经纬度、所连 Wi-Fi、电量），总部可让它立即定位、响铃。
+/// 范围写法与管家自升级相同：必须明确选门店或打开「全部门店」，名单留空不代表全部。
+/// 打开前门店要张贴告示（方案「权限与隐私」），所以默认关、按门店逐步打开。
+/// </summary>
+public sealed class DeviceAgentFindDevicePolicy
+{
+    public bool Enabled { get; set; }
+    public bool AllStores { get; set; }
+    public List<string> StoreCodes { get; set; } = new();
 }
 
 /// <summary>
@@ -464,6 +512,60 @@ public sealed class DeviceAgentDeviceDto
     /// MAINTENANCE_EXPIRED（维护模式到期仍没退出）、RUSTDESK_ACCESSIBILITY_OFF（锁着时远程协助的无障碍被关）。不需处理为 null。
     /// </summary>
     public string? KioskAttentionReason { get; init; }
+
+    /// <summary>当前策略的「查找设备」覆盖这台平板。</summary>
+    public bool FindDeviceInScope { get; init; }
+
+    /// <summary>最近一次心跳里带着位置一节：管家支持并已开始上报。位置本身不在这个 DTO 里，要走位置历史接口（单独权限）。</summary>
+    public bool FindDeviceReporting { get; init; }
+
+    /// <summary>现在能不能下「立即定位 / 响铃 / 停止响铃」：没被吊销、在范围内、已开始上报。</summary>
+    public bool CanFindDevice { get; init; }
+
+    /// <summary>最近一条查找类指令（locate / ring / stop_ring）；从没下过为 null。</summary>
+    public DeviceAgentCommandDto? LatestFindCommand { get; init; }
+}
+
+/// <summary>一台平板的位置记录（新的在前）。坐标属于敏感信息，只走这个要单独权限的接口。</summary>
+public sealed class DeviceAgentLocationHistoryDto
+{
+    public string DeviceId { get; init; } = string.Empty;
+    public string StoreCode { get; init; } = string.Empty;
+
+    /// <summary>平板最近一次心跳的时间。位置没变时不会每次都写记录，「最后在线」看这一项。</summary>
+    public DateTime? LastHeartbeatAtUtc { get; init; }
+    public List<DeviceAgentLocationDto> Items { get; init; } = new();
+}
+
+public sealed class DeviceAgentLocationDto
+{
+    public long Id { get; init; }
+
+    /// <summary>periodic（定时上报）/ locate（总部「立即定位」）。</summary>
+    public string Reason { get; init; } = string.Empty;
+
+    /// <summary>平板取到位置的时间（平板时钟）；没取到位置为 null。</summary>
+    public DateTime? CapturedAtUtc { get; init; }
+
+    /// <summary>主后台收到的时间（服务器时钟）。</summary>
+    public DateTime ReceivedAtUtc { get; init; }
+    public double? Latitude { get; init; }
+    public double? Longitude { get; init; }
+    public double? AccuracyMeters { get; init; }
+    public string? Provider { get; init; }
+
+    /// <summary>平板这一轮没取到新位置，报的是系统缓存的旧位置。</summary>
+    public bool IsStale { get; init; }
+    public string? WifiSsid { get; init; }
+    public string? WifiBssid { get; init; }
+
+    /// <summary>平板连进来的公网 IP（主后台记的，不是平板报的）。</summary>
+    public string? ClientIp { get; init; }
+    public int? BatteryPercent { get; init; }
+    public bool? Charging { get; init; }
+
+    /// <summary>PERMISSION_DENIED / LOCATION_OFF / NO_FIX；取到位置为 null。</summary>
+    public string? ErrorCode { get; init; }
 }
 
 /// <summary>总部给店里生成锁机应答码：店员报平板上显示的口令，选一个动作。</summary>
@@ -484,7 +586,7 @@ public sealed class DeviceAgentCommandDto
     public long CommandId { get; init; }
     public string Type { get; init; } = string.Empty;
 
-    /// <summary>Pending / Done / Failed / Unsupported / Unknown / Expired。</summary>
+    /// <summary>Pending / Done / Failed / Unsupported / Unknown / Expired / Cancelled。</summary>
     public string Status { get; init; } = string.Empty;
     public string RequestedBy { get; init; } = string.Empty;
     public DateTime RequestedAtUtc { get; init; }

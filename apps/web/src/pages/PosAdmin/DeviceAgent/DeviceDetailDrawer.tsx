@@ -10,6 +10,7 @@ import {
   formatDeviceAgentOutcome,
   formatDeviceAgentUpgradeWindow,
 } from './cells'
+import FindDeviceSection from './FindDeviceSection'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_RUSTDESK_PACKAGE,
@@ -31,6 +32,7 @@ const COMMAND_STAGE_COLORS: Record<DeviceAgentCommandStage, string> = {
   unsupported: 'red',
   unknown: 'gold',
   expired: 'default',
+  cancelled: 'default',
 }
 
 // 认识的失败原因显示成人话；其余按原文当文本显示（来自平板，不可信，不当文案键用）。
@@ -49,6 +51,13 @@ interface DeviceDetailDrawerProps {
   /** 当前账号能不能生成锁机应答码（与「管设备注册」同一个权限）；不能就不显示按钮。 */
   canCreateUnlockCode: boolean
   onCreateUnlockCode: (device: DeviceAgentDevice) => void
+  /** 当前账号有没有「查找受管平板」权限（立即定位 / 响铃）；没有就不显示按钮。 */
+  canFindDevice: boolean
+  /** 当前账号有没有「查看受管平板位置」权限；没有就不显示任何位置信息。 */
+  canViewLocation: boolean
+  /** 查找指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
+  onDeviceUpdated: (device: DeviceAgentDevice) => void
+  onReloadDevices: () => Promise<void>
   onClose: () => void
 }
 
@@ -59,6 +68,10 @@ export default function DeviceDetailDrawer({
   onResetLockPassword,
   canCreateUnlockCode,
   onCreateUnlockCode,
+  canFindDevice,
+  canViewLocation,
+  onDeviceUpdated,
+  onReloadDevices,
   onClose,
 }: DeviceDetailDrawerProps) {
   const { t } = useTranslation()
@@ -141,6 +154,17 @@ export default function DeviceDetailDrawer({
               </>
             ) : null}
           </Descriptions>
+
+          {/* 查找设备：立即定位、响铃、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置。 */}
+          <FindDeviceSection
+            key={device.deviceId}
+            device={device}
+            storeLabel={storeLabel}
+            canFindDevice={canFindDevice}
+            canViewLocation={canViewLocation}
+            onDeviceUpdated={onDeviceUpdated}
+            onReloadDevices={onReloadDevices}
+          />
 
           <Descriptions
             bordered

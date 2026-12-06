@@ -8,7 +8,7 @@
 ## 一句话结构
 
 - 包名 `com.hbweb.deviceagent`，设备管理员组件 `com.hbweb.deviceagent/.AdminReceiver`。这两个名字写进开通二维码和 adb 命令，**发出去之后不能改**。
-- 纯 Kotlin、普通 Gradle 工程，不用 React Native / Expo，运行时不引入任何第三方库。压缩后的正式包约 160 KB（含第 3 期锁机）。
+- 纯 Kotlin、普通 Gradle 工程，不用 React Native / Expo，运行时不引入任何第三方库。压缩后的正式包约 200 KB（含第 3 期锁机与查找设备第 1 期）。
 - 最低安卓 12（门店平板都是安卓 14 及以上）。
 
 | 目录 | 内容 |
@@ -18,6 +18,7 @@
 | `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制、关锁屏、插电常亮）套到本机 |
 | `sync/` | 一轮同步的流程，每 15 分钟一次的定时任务，以及温控压住任务时补同步的看门狗 |
 | `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
+| `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`；权限与定位开关在 `policy/BaselineApplier.kt`。见下文「查找设备」 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
 | `StatusActivity` | 只读状态页；用 adb 开通的平板在这里补填开通码 |
@@ -29,7 +30,7 @@
 3. **不声明安装来源**（不调 `setPackageSource`）。声明了「本地文件」来源，即使是设备所有者装的也会被「受限制的设置」限制。
 4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
 5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
-6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。
+6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位与常驻服务新增的几项见下文「查找设备 › 权限与前台服务」；不申请精确闹钟、唤醒锁、改音频设置这类权限。
 7. **通用限制项不能关调试功能**：`restrictions` 里的 `no_debugging_features` 一律拒收并上报，`restrictions` 只认 `core/DevicePolicy.kt` 里 `SUPPORTED_RESTRICTIONS` 那 14 条。锁机门店要禁 USB 调试走 `kiosk.blockDebugging`：跟着锁走、解锁即撤，而且**调试包不执行**（`BuildConfig.ENFORCE_DEBUG_BLOCK`），试验平板永远留着 adb 这条退路。
 
 ## 构建与测试
@@ -120,8 +121,9 @@ adb uninstall com.hbweb.deviceagent
 | `POST /api/device-agent/heartbeat` | 本机凭据 | 上报现状，正文不超过 32 KB |
 | `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载：公司版 RustDesk 和管家自己，别的包名回 404。支持断点续传 |
 | `GET /api/device-agent/provisioning/agent.apk` | 无 | 扫码开通时开机向导从这里下载管家（向导不带任何凭据）。发的就是服务器配置里那个管家安装包，没放包回 404。只有管家这一个包可以匿名下载 |
+| `GET /api/device-agent/commands/wait?after={已处理到的指令编号}` | 本机凭据 | 查找设备的唤醒通道（长轮询）：有编号更大、待执行、没过期的指令就立刻回 `hasCommands=true`，没有最多挂 25 秒回 `false`；不在查找设备范围内立刻回 `enabled=false`。见下文「查找设备 › 唤醒通道」 |
 
-- **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，三个接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
+- **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，要凭据的接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
 - **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
 - **扫码开通**：生成开通码的弹窗同时给出一个二维码（内容由主后台拼好，Web 只负责画；服务器没放管家安装包时不给）。全新或恢复出厂的平板在开机欢迎页空白处连点 6 次、连上 Wi-Fi 后扫它，系统下载管家、核对签名、设为设备所有者，管家再用二维码里带的开通码自己登记。二维码里是五个系统标准字段：管理员组件名、上面那个匿名下载地址、签名校验值、保留系统自带应用、附加参数（`enrollToken`、`storeCode`）。**不带 Wi-Fi**，由开通的人在向导里选。二维码只能在欢迎页扫，设置过的平板要先恢复出厂（恢复出厂前先移除平板上的账号）。
 - 匿名下载不放松安全：安装包里没有任何密钥；系统装之前按二维码里的校验值核对签名证书，换过的包装不上；登记仍然要凭一次性开通码。校验值由 `DeviceAgentProvisioning.ReleaseCertificateSha256` 换算，测试把它和 `scripts/release-apk-info.sh` 里的指纹锁在一起。
@@ -158,11 +160,12 @@ adb uninstall com.hbweb.deviceagent
     "browser": { "enabled": true, "packageName": "com.android.chrome",
                  "startUrl": "https://hotbargain.vip/", "allowedUrls": [] },
     "extraPackages": [], "maintenancePackages": []
-  }
+  },
+  "findDevice": { "enabled": true }
 }
 ```
 
-`kiosk` 的字段含义见下文「锁机」。
+`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用）。
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
@@ -205,9 +208,23 @@ adb uninstall com.hbweb.deviceagent
     "settingsAccess": "full", "packages": ["com.hbweb.posipad", "…"], "browser": "READY",
     "screenLockSet": false, "rustdeskAccessibilityOn": true, "debuggingBlocked": true,
     "maintenanceUntilMs": 0, "lastChange": { "atMs": 0, "reason": "POLICY" }, "detail": null
-  }
+  },
+  "location": {
+    "reason": "periodic", "capturedAtMs": 1765000000000,
+    "latitude": -32.9283, "longitude": 151.7817, "accuracyMeters": 35.0, "provider": "fused",
+    "stale": false, "error": null,
+    "wifi": { "ssid": "HB-Store", "bssid": "aa:bb:cc:dd:ee:ff" },
+    "battery": { "percent": 87, "charging": true }
+  },
+  "sound": {
+    "dnd": "OFF", "ringing": false,
+    "lastRing": { "startedAtMs": 1765000000000, "endedAtMs": 1765000060000, "endedBy": "TIMEOUT" }
+  },
+  "wakeChannel": { "state": "CONNECTED", "lastOkAtMs": 1765000000000 }
 }
 ```
+
+`location`、`sound`、`wakeChannel` 三节只在策略 `findDevice.enabled=true` 且平板已解锁时带，关着时连键都没有（不是 `null`），字段含义见下文「查找设备」。
 
 `cashier` 是本机收银 App 报上来的收银机身份（见下一节）；没报过时为 `null`。
 
@@ -275,6 +292,72 @@ adb uninstall com.hbweb.deviceagent
 
 **心跳**的 `kiosk` 一节见上文心跳正文：`state` 取 `OFF` / `LOCKED` / `GRACE` / `PENDING_HOME`（已设好、等桌面页进入锁定任务）/ `MAINTENANCE` / `SUSPENDED` / `SELF_RELEASED` / `BLOCKED` / `FAILED`；`lockTaskMode` 是系统实际状态 `NONE` / `LOCKED` / `PINNED`；`browser` 取 `OFF` / `READY` / `MISSING` / `BLOCKED`。旧版主后台不认识这一节，会直接忽略。
 
+## 查找设备（第 1 期：定位上报、远程响铃、唤醒通道；只在本机单元测试里验过，没上真机）
+
+方案见 [`docs/plans/2026-12-06-android-device-agent-locate-ring.md`](../../docs/plans/2026-12-06-android-device-agent-locate-ring.md)。总开关是策略里的 `findDevice.enabled`（服务端按门店范围算好，每份策略都带；不在范围内的平板收到 `false`）。旧版管家不认识这一项，直接忽略。
+
+**开着时管家做的事**（每轮同步，`policy/BaselineApplier.kt` 与 `finddevice/`）：
+
+- 设备所有者给自己授 `ACCESS_FINE_LOCATION` → `ACCESS_COARSE_LOCATION` → `ACCESS_BACKGROUND_LOCATION`（策略固定的「允许」，店员改不了；后台定位必须排在后面），安卓 13 起再授 `POST_NOTIFICATIONS`（前台服务的通知要显示出来）。授不上（比如开通时选了不允许管理员授传感器权限）进心跳 `policyProblems`。
+- 系统定位关着就 `setLocationEnabled(true)`，并记下「是管家打开的」；加用户限制 `no_config_location` 不让店员关定位（锁机整包放行了系统设置，必须加），也记下「是管家加的」。这条限制不在策略 `restrictions` 的白名单里，通用限制的对账不会把它当成「策略没要求的」撤掉（`FindDeviceRules.restrictionsToClear`）。
+- 按开关启停唤醒通道；在发心跳之前取一次位置，心跳带 `location`、`sound`、`wakeChannel` 三节。
+
+**关掉时**：自己的三项定位权限固定为「拒绝」；只撤销管家自己改过的（`no_config_location`、定位开关）；停唤醒通道；正在响就停（记 `REMOTE_STOP`）；心跳三节都不带。
+
+**平板重启后还没解锁时**：查找设备不工作——两个前台服务和响铃页面都不在未解锁时运行，这一轮也不取位置，心跳三节都不带。这时收到的 `locate` / `ring` 回 `FAILED` / `NOT_UNLOCKED`（约定之外新增的 detail 值），`stop_ring` 照常回 `NOT_RINGING`。
+
+### 指令
+
+复用现有的 `commands`（形状不变 `{ id, type }`，编号单调、执行后落盘、结果随心跳回报最近 5 条）：
+
+| type | 管家做什么 | `outcome` / `detail` |
+|---|---|---|
+| `locate` | 立即重新取一次位置（不复用），这一轮心跳 `location.reason = "locate"` | 拿到新位置 `DONE` / `fused 35m`（提供者 + 四舍五入的精度）；只拿到系统缓存的旧位置也是 `DONE`，detail 末尾加 ` stale`；拿不到 `FAILED` / `NO_FIX`、`LOCATION_OFF`、`PERMISSION_DENIED` |
+| `ring` | 响 60 秒（已经在响就重新计满 60 秒） | 开始响 `DONE` / `STARTED`；音轨建不起来或放不出来 `FAILED` / `AUDIO_ERROR` |
+| `stop_ring` | 停止响铃（记 `REMOTE_STOP`） | `DONE` / `STOPPED`；没在响 `DONE` / `NOT_RINGING` |
+
+查找设备关着时三种都回 `FAILED` / `DISABLED`。先执行后落盘：执行到一半进程被结束的话这条会再执行一次（响铃会再响一次；总部的响铃指令 10 分钟就过期）。
+
+### 定位怎么取（`finddevice/LocationCollector.kt`）
+
+- 只用系统 `LocationManager`，不引入谷歌 Play 服务库。前台定位（精确或大概）+ 后台定位都有才取，否则 `PERMISSION_DENIED`；系统定位关着是 `LOCATION_OFF`。
+- 依次 `getCurrentLocation`：`fused` → `network` → `gps`，系统没有或没开的跳过；**总共最多等 30 秒**，剩下的时间平分给还没试的提供者（第一个很快放弃时后面的多分）。都拿不到时取各提供者 `getLastKnownLocation` 里最新的一个，标 `stale: true`（`error` 为 `null`）；连缓存都没有是 `NO_FIX`。
+- 周期上报（`reason = periodic`）2 分钟内试过就不再取：上次取到了就复用那个位置，上次没取到就只看系统缓存的旧位置——否则唤醒通道触发的每一轮同步都要多等半分钟才发心跳。`locate` 一律重新取。
+- 同时读当前连着的 Wi-Fi（老接口 `WifiManager.getConnectionInfo`，安卓 12 起没有不过时的同步读法）：SSID 去掉安卓加的引号、`<unknown ssid>` 当 `null`；BSSID 小写、形状不对或 `02:00:00:00:00:00` 当 `null`；两项都没有时整节 `null`。不扫描周边 Wi-Fi。电量与是否充电读 `BatteryManager`。拿不到位置时 Wi-Fi 与电量照样带。
+- 字段：`capturedAtMs` 是系统记下的定位时刻；`provider` 最长 20 字符；`accuracyMeters` 系统没给为 `null`。
+
+### 远程响铃（`finddevice/RingController.kt`、`RingActivity.kt`）
+
+- 声音：管家现场合成的蜂鸣（`core/FindDevice.kt` 的 `BeepPattern`：2.4 kHz 三声一组、1 秒一循环，没有音频文件），`AudioTrack` 静态缓冲无限循环，用途 `USAGE_ALARM`，**用 `setPreferredDevice` 指定机身扬声器**（接 HDMI 客显时声音默认全走 HDMI）。整机静音先取消（`setMasterVolumeMuted(false)`），闹钟音量调到最大；结束时都还原。原值先落盘再改，响到一半进程被结束的话，下次进程起来时还原音量并把那次记成 `ERROR`（结束时刻取「现在」与「开始后 60 秒」较早的）。
+- 进程：响铃期间挂一个前台服务（`RingService`，安卓 14 起类型 `systemExempted`，更旧的不带类型），通知上有「停止」按钮。前台服务拉不起来也照样响。
+- 界面：亮屏、锁屏上可见的全屏页 `RingActivity`，中英文同屏「This tablet is being located by HQ / 总部正在查找这台平板」，大按钮「找到了，停止 / Found it — stop」；按停（或按返回）记 `LOCAL_STOP`，结束整个任务，下面的收银 App 回到前台。页面单独一个任务、不进最近任务，不会把管家状态页带出来。
+- 固定 60 秒，到点记 `TIMEOUT`。结束原因存在本机，随 `sound.lastRing` 上报。
+- 勿扰：设备所有者没有标准接口关勿扰。`sound.dnd` 由 `NotificationManager.getCurrentInterruptionFilter()` 映射：`OFF` / `PRIORITY` / `ALARMS` / `NONE`（完全静音，闹钟也不响）/ `UNKNOWN`。
+- 锁机：`RingActivity` 属于管家包，管家包本来就在锁定任务名单里，可以在锁定状态下弹出（新任务，按停后回到原来的任务）。桌面页离开前台时会取消「自动回收银」，不会把全屏页顶掉。已知的边角：锁机还在 `PENDING_HOME`（没真正锁上）时，同步会重新拉起桌面页盖住全屏页，声音照响、通知仍可停；锁机被解除时系统会结束锁定中的任务（包括全屏页），声音响到 60 秒或从通知停。
+
+### 唤醒通道（`finddevice/WakeChannel.kt`）
+
+- 只在「是设备所有者 + 已登记 + 已解锁 + 当前策略 `findDevice.enabled=true`」时运行。常驻前台服务 `WakeChannelService`（安卓 14 起类型 `systemExempted`，更旧的不带类型），低优先级通知渠道，文案「HB 设备管家：查找设备已开启」。每轮同步套完策略后按开关启停；进程起来、开机解锁后（`BOOT_COMPLETED`）、管家升级后按缓存的策略恢复；被系统结束后由 `START_STICKY` 拉起，拉起时不再符合条件就自己结束。
+- 循环调 `GET /api/device-agent/commands/wait?after={lastHandledId}`，读超时 40 秒。节奏全部由 `core/FindDevice.kt` 的 `WakeLoopPlanner` 算（有单元测试）：
+  - 出错退避 5 → 10 → 20 → 40 → 60 秒封顶；连续 401 时封顶 5 分钟。
+  - `hasCommands=true`：直接在服务线程里跑一轮 `PolicySync.run`。返回 `BUSY`（另一轮正在跑）时等 2 秒再发等待请求；两次唤醒触发的同步之间至少隔 5 秒；一轮唤醒同步没有让 `lastHandledId` 前进（例如取策略失败）时从 10 秒起翻倍退避，最长 5 分钟。
+  - `hasCommands=false`：立刻再发下一次。**约定之外加了一条防空转**：「没有新指令」却不到 1 秒就回来（服务端或代理不按约定挂起）时歇 2 秒再问；按约定服务端会挂满 25 秒，正常碰不到。
+  - `enabled=false`：停掉通道，等下一份策略说 `enabled=true` 再开。
+- 心跳 `wakeChannel.state`：`CONNECTED`（挂着等指令）/ `BACKOFF`（出错或无进展在退避）/ `OFF`；`lastOkAtMs` 是本进程里最近一次等待接口成功返回的时间（只在内存里，进程重来后到下一次成功之前为 `null`）。
+- 已知：唤醒同步与定时同步共用一把锁。定时同步在下大安装包时（几分钟），唤醒通道收到的指令要等它跑完，期间每 2 秒问一次。
+
+### 权限与前台服务
+
+| 申报 | 为什么 |
+|---|---|
+| `ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION` | 取位置 |
+| `ACCESS_BACKGROUND_LOCATION` | 管家取位置时总在后台（定时同步、唤醒通道） |
+| `ACCESS_WIFI_STATE` | 读当前 Wi-Fi 的名称与 BSSID |
+| `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | 唤醒通道常驻、响铃期间的两个前台服务（安卓 14 起类型 `systemExempted`，官方允许名单里有设备所有者） |
+| `POST_NOTIFICATIONS` | 前台服务的通知显示出来 |
+
+lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`ForegroundServicePermission`），设备所有者本身在允许名单里，不需要，清单里对这两个服务压掉了这条检查。**这一点要真机验证。**
+
 ## 已验证与未验证
 
 12-05 在联想 Idea Tab Pro（安卓 16）上用调试包 + 本机模拟接口，经 adb 开通实测通过：
@@ -300,6 +383,16 @@ adb uninstall com.hbweb.deviceagent
 - 定时任务被系统叫停后的断点续传。
 - 收银 App 报收银机身份的本机接口：规则有单元测试，两个 App 之间的真实调用要等带这个接口的收银 App 原生包出来才能在真机上验。
 - **锁机**：12-06 在联想上用调试包验过方案验证清单第 1、3、6、14、17、19、21 项和第 2 项的正常重启（结果、发现的同任务口子和本轮修掉的问题见方案「12-06 联想实测」）。还没验的：禁 USB 调试（要正式包）、蓝牙 / USB / HDMI / Zeller 等外设、换 Wi-Fi、收银 App 里的跳转（收银要先注册）、长按电源与安全模式、管家与收银 App 在锁机下的升级、三星。
+- **查找设备（第 1 期）全部没上过真机**，只有本机单元测试（策略解析、Wi-Fi 规整、心跳三节的形状、指令结果、唤醒退避 / 最小间隔 / 无进展退避、位置复用、响铃记录与中断恢复、蜂鸣合成）和编译、lint。要在真机上看的：
+  - 有没有 GPS（`adb shell pm has-feature android.hardware.location.gps`）；没有 GPS 的纯 Wi-Fi 平板只靠网络定位。
+  - 设备所有者能否给自己授定位三项（尤其后台定位）：`dumpsys package com.hbweb.deviceagent` 里精确、后台定位都是 granted 且带 policy fixed。
+  - `setLocationEnabled` 是否生效；加 `no_config_location` 后设置里的定位开关是否变灰；关掉查找设备后两项是否撤回。
+  - 室内精度：总部与门店各取 10 次，记下提供者与精度；「谷歌位置信息准确度」默认开没开、关了之后网络定位还能不能用。
+  - 后台单次定位：每 15 分钟那一次拿到的是新位置，还是系统只给缓存（`stale`）。
+  - 读 Wi-Fi 名称与 BSSID 的老接口在安卓 16 上是否还给真实值。
+  - `systemExempted` 前台服务能否从后台拉起（两个服务），通知是否显示。
+  - 响铃：插着 HDMI 客显时声音是否从机身出；锁机时全屏页能否弹出、按停后是否回到收银；收银 App 在前台时；开着勿扰（尤其「完全静音」）时；店员把音量调到 0、整机静音时；响完音量是否还原；锁屏（有密码）时全屏页是否盖在锁屏上。
+  - 长轮询：主后台重启 / 换容器后能否自动重连；EdgeOne 回源超时的实际值（服务端挂 25 秒是否被提前掐断）；温控 2 级时唤醒通道是否照常；前台服务被系统结束后是否被拉起。
 
 ## 这一版没有做的
 

@@ -66,6 +66,16 @@ public sealed class DeviceAgentServiceTests : IDisposable
                 FinishedAtUtc DATETIME NULL, ResultDetail TEXT NULL, CreatedAt DATETIME NOT NULL, CreatedBy TEXT NULL,
                 UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
             """);
+        // 位置表的编号同样是自增列，同样手写建表。
+        _db.Ado.ExecuteCommand("""
+            CREATE TABLE DeviceAgentLocation (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, DeviceRowId TEXT NOT NULL, DeviceId TEXT NOT NULL,
+                StoreCode TEXT NOT NULL, Reason TEXT NOT NULL, CapturedAtUtc DATETIME NULL, ReceivedAtUtc DATETIME NOT NULL,
+                Latitude REAL NULL, Longitude REAL NULL, AccuracyMeters REAL NULL, Provider TEXT NULL,
+                IsStale INTEGER NOT NULL DEFAULT 0, WifiSsid TEXT NULL, WifiBssid TEXT NULL, ClientIp TEXT NULL,
+                BatteryPercent INTEGER NULL, Charging INTEGER NULL, ErrorCode TEXT NULL, CreatedAt DATETIME NOT NULL,
+                CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
+            """);
         _db.Insertable(new Store { StoreCode = StoreCode, StoreName = "Test Store" }).ExecuteCommand();
         _db.Insertable(new Store { StoreCode = "1012", StoreName = "Other Store" }).ExecuteCommand();
     }
@@ -1427,6 +1437,11 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.ChangeDeviceStore)] = Permissions.DeviceRegistration.Manage,
             // 锁机应答码用现有的「管」，不新增权限码。
             [nameof(DeviceAgentAdminController.CreateKioskUnlockCode)] = Permissions.DeviceRegistration.Manage,
+            // 查找设备：看位置与下定位 / 响铃各一个权限码，都不跟着「管理设备注册」发出去。
+            [nameof(DeviceAgentAdminController.GetLocations)] = Permissions.DeviceRegistration.DeviceAgent.ViewLocation,
+            [nameof(DeviceAgentAdminController.Locate)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
+            [nameof(DeviceAgentAdminController.Ring)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
+            [nameof(DeviceAgentAdminController.StopRing)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());
@@ -2165,6 +2180,511 @@ public sealed class DeviceAgentServiceTests : IDisposable
             new DeviceAgentKioskUnlockCodeRequest { Challenge = "ABCD2345", Action = "suspend" }));
     }
 
+    // ------------------------------------------------------------ 查找设备（定位 / 响铃 / 唤醒通道）
+
+    private const string Bssid = "aa:bb:cc:dd:ee:01";
+
+    /// <summary>心跳里的位置一节，形状与管家约定的一致（contract §2）。</summary>
+    private static string LocationHeartbeat(
+        double? latitude = -33.8688,
+        double? longitude = 151.2093,
+        string? bssid = Bssid,
+        string reason = "periodic",
+        string? error = null)
+    {
+        var coordinates = latitude is null
+            ? string.Empty
+            : string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"\"latitude\":{latitude},\"longitude\":{longitude},\"accuracyMeters\":35,\"provider\":\"fused\",\"capturedAtMs\":1796000000000,\"stale\":false,");
+        var wifi = bssid is null ? "null" : $$"""{"ssid":"HB-Store","bssid":"{{bssid}}"}""";
+        var errorJson = error is null ? "null" : $"\"{error}\"";
+        return $$$"""
+            {"agentVersionCode":3,"location":{"reason":"{{{reason}}}",{{{coordinates}}}"error":{{{errorJson}}},
+             "wifi":{{{wifi}}},"battery":{"percent":87,"charging":true}},
+             "sound":{"dnd":"OFF","ringing":false,"lastRing":null},"wakeChannel":{"state":"CONNECTED","lastOkAtMs":1796000000000}}
+            """;
+    }
+
+    private static DeviceAgentPolicyDocument FindDeviceDocument(bool enabled = true, bool allStores = false, List<string>? stores = null) =>
+        new()
+        {
+            FindDevice = new DeviceAgentFindDevicePolicy
+            {
+                Enabled = enabled,
+                AllStores = allStores,
+                StoreCodes = stores ?? [StoreCode],
+            },
+        };
+
+    /// <summary>策略对门店 1042 开了查找设备、平板已经报过一次位置：可以下定位 / 响铃的起点。</summary>
+    private async Task<(DeviceAgentService Service, DeviceAgentDevice Device)> FindReadyAsync(DeviceAgentCommandSignal? signal = null)
+    {
+        var service = CreateService(signal: signal);
+        var saved = await SaveFirstAsync(service, FindDeviceDocument());
+        Assert.True(saved.Success, saved.Message);
+        var device = await AuthenticatedDeviceAsync(service);
+        Assert.True((await service.RecordHeartbeatAsync(device, Json(LocationHeartbeat()), "203.0.113.9")).Success);
+        return (service, device);
+    }
+
+    private Task<List<DeviceAgentLocation>> LocationRowsAsync() =>
+        _db.Queryable<DeviceAgentLocation>().OrderBy(item => item.Id).ToListAsync();
+
+    [Fact]
+    public async Task 查找设备_保存校验_启用必须选范围_门店规范化_不启用原样保留()
+    {
+        var service = CreateService();
+
+        var noScope = await SaveFirstAsync(service, FindDeviceDocument(stores: []));
+        Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, noScope.ErrorCode);
+        Assert.Contains("查找设备", noScope.Message, StringComparison.Ordinal);
+        var unknownStore = await SaveFirstAsync(service, FindDeviceDocument(stores: ["9999"]));
+        Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, unknownStore.ErrorCode);
+        Assert.Contains("9999", unknownStore.Message, StringComparison.Ordinal);
+
+        // 不启用时名单原样保存（方便先配好再打开）；空白与重复被清掉。
+        var disabled = await SaveFirstAsync(service, FindDeviceDocument(enabled: false, stores: [" 1042 ", "1042", ""]));
+        Assert.True(disabled.Success, disabled.Message);
+        var saved = disabled.Data!.Document.FindDevice!;
+        Assert.False(saved.Enabled);
+        Assert.Equal(new[] { StoreCode }, saved.StoreCodes);
+
+        // 旧策略正文没有这一节：按不启用处理，保存后补成完整的一节。
+        var legacy = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = disabled.Data.PolicyVersion,
+                Document = new DeviceAgentPolicyDocument { FindDevice = null },
+            },
+            "admin");
+        Assert.True(legacy.Success, legacy.Message);
+        Assert.False(legacy.Data!.Document.FindDevice!.Enabled);
+        Assert.Empty(legacy.Data.Document.FindDevice.StoreCodes);
+    }
+
+    [Fact]
+    public async Task 查找设备_只对范围内的平板下发enabled_true_全部门店都开_字段名与管家约定一致()
+    {
+        var service = CreateService();
+        Assert.True((await SaveFirstAsync(service, FindDeviceDocument())).Success);
+        var inScope = await AuthenticatedDeviceAsync(service);
+        var outOfScope = await AuthenticatedDeviceAsync(service, "1012");
+
+        var wire = await service.GetDevicePolicyAsync(inScope);
+        Assert.True(wire.Data!.FindDevice.Enabled);
+        // 管家按名字取：findDevice.enabled。
+        Assert.Contains("\"findDevice\":{\"enabled\":true}", WireJson(wire.Data), StringComparison.Ordinal);
+        Assert.False((await service.GetDevicePolicyAsync(outOfScope)).Data!.FindDevice.Enabled);
+
+        var all = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest
+            {
+                ExpectedPolicyVersion = wire.Data.PolicyVersion,
+                Document = FindDeviceDocument(allStores: true, stores: []),
+            },
+            "admin");
+        Assert.True(all.Success, all.Message);
+        Assert.True((await service.GetDevicePolicyAsync(outOfScope)).Data!.FindDevice.Enabled);
+    }
+
+    [Fact]
+    public async Task 查找设备_位置记录_首条必写_没变不写_移动满100米_换WiFi_换公网IP_满一小时_立即定位_错误变化才写()
+    {
+        var service = CreateService();
+        var device = await AuthenticatedDeviceAsync(service);
+
+        // 旧版管家没有位置一节：什么都不写。
+        Assert.True((await service.RecordHeartbeatAsync(device, Json("""{"agentVersionCode":2}"""), "203.0.113.9")).Success);
+        Assert.Empty(await LocationRowsAsync());
+
+        Assert.True((await service.RecordHeartbeatAsync(device, Json(LocationHeartbeat()), "203.0.113.9")).Success);
+        var first = Assert.Single(await LocationRowsAsync());
+        Assert.Equal("periodic", first.Reason);
+        Assert.Equal(-33.8688, first.Latitude);
+        Assert.Equal(151.2093, first.Longitude);
+        Assert.Equal(35, first.AccuracyMeters);
+        Assert.Equal("fused", first.Provider);
+        Assert.Equal("HB-Store", first.WifiSsid);
+        Assert.Equal(Bssid, first.WifiBssid);
+        Assert.Equal("203.0.113.9", first.ClientIp);
+        Assert.Equal(87, first.BatteryPercent);
+        Assert.True(first.Charging);
+        Assert.Equal(StoreCode, first.StoreCode);
+        Assert.Equal(device.Id, first.DeviceRowId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1796000000000).UtcDateTime, first.CapturedAtUtc);
+
+        async Task<int> SendAsync(string heartbeat, string ip = "203.0.113.9", int minutesLater = 15)
+        {
+            _time.Advance(TimeSpan.FromMinutes(minutesLater));
+            Assert.True((await service.RecordHeartbeatAsync(device, Json(heartbeat), ip)).Success);
+            return (await LocationRowsAsync()).Count;
+        }
+
+        // 原地不动：不写。0.0004° 纬度约 44 米，算室内漂移，也不写。
+        Assert.Equal(1, await SendAsync(LocationHeartbeat()));
+        Assert.Equal(1, await SendAsync(LocationHeartbeat(latitude: -33.8692)));
+        // 0.0012° 纬度约 133 米：写。
+        Assert.Equal(2, await SendAsync(LocationHeartbeat(latitude: -33.8700)));
+        // 换了 Wi-Fi、换了公网 IP：各写一条。
+        Assert.Equal(3, await SendAsync(LocationHeartbeat(latitude: -33.8700, bssid: "aa:bb:cc:dd:ee:02")));
+        Assert.Equal(4, await SendAsync(LocationHeartbeat(latitude: -33.8700, bssid: "aa:bb:cc:dd:ee:02"), ip: "198.51.100.7"));
+        // 什么都没变，但离上一条满一小时：写一条当「一直在这里」的证据。
+        Assert.Equal(4, await SendAsync(LocationHeartbeat(latitude: -33.8700, bssid: "aa:bb:cc:dd:ee:02"), ip: "198.51.100.7", minutesLater: 59));
+        Assert.Equal(5, await SendAsync(LocationHeartbeat(latitude: -33.8700, bssid: "aa:bb:cc:dd:ee:02"), ip: "198.51.100.7", minutesLater: 1));
+        // 总部点了「立即定位」的回报：什么都没变也写。
+        Assert.Equal(6, await SendAsync(
+            LocationHeartbeat(latitude: -33.8700, bssid: "aa:bb:cc:dd:ee:02", reason: "locate"), ip: "198.51.100.7", minutesLater: 1));
+        // 定位关了：坐标没了、带上错误，写；同样的错误再报，不写。
+        Assert.Equal(7, await SendAsync(
+            LocationHeartbeat(latitude: null, bssid: "aa:bb:cc:dd:ee:02", error: "LOCATION_OFF"), ip: "198.51.100.7"));
+        Assert.Equal(7, await SendAsync(
+            LocationHeartbeat(latitude: null, bssid: "aa:bb:cc:dd:ee:02", error: "LOCATION_OFF"), ip: "198.51.100.7"));
+        var off = (await LocationRowsAsync())[^1];
+        Assert.Null(off.Latitude);
+        Assert.Null(off.CapturedAtUtc);
+        Assert.Null(off.Provider);
+        Assert.Equal("LOCATION_OFF", off.ErrorCode);
+        Assert.Equal("locate", (await LocationRowsAsync())[5].Reason);
+    }
+
+    [Fact]
+    public async Task 查找设备_位置记录_写入时顺带删这台平板90天前的_别的平板不动()
+    {
+        var service = CreateService();
+        var device = await AuthenticatedDeviceAsync(service);
+        var other = await AuthenticatedDeviceAsync(service, "1012");
+        var now = _time.GetUtcNow().UtcDateTime;
+        foreach (var (owner, daysAgo) in new[] { (device, 91), (device, 89), (other, 91) })
+        {
+            await _db.Insertable(new DeviceAgentLocation
+            {
+                DeviceRowId = owner.Id,
+                DeviceId = owner.DeviceId,
+                StoreCode = owner.StoreCode,
+                Reason = "periodic",
+                ReceivedAtUtc = now.AddDays(-daysAgo),
+                CreatedAt = now.AddDays(-daysAgo),
+            }).ExecuteCommandAsync();
+        }
+
+        Assert.True((await service.RecordHeartbeatAsync(device, Json(LocationHeartbeat()), null)).Success);
+
+        var rows = await LocationRowsAsync();
+        Assert.Equal(3, rows.Count);
+        Assert.DoesNotContain(rows, row => row.DeviceRowId == device.Id && row.ReceivedAtUtc < now.AddDays(-90));
+        Assert.Contains(rows, row => row.DeviceRowId == other.Id && row.ReceivedAtUtc < now.AddDays(-90));
+    }
+
+    [Fact]
+    public async Task 查找设备_设备列表里的心跳去掉位置一节_坐标只能从位置历史看_天数越界与设备不存在被拒()
+    {
+        var (service, device) = await FindReadyAsync();
+
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.True(listed.FindDeviceInScope);
+        Assert.True(listed.FindDeviceReporting);
+        Assert.True(listed.CanFindDevice);
+        Assert.False(listed.LastHeartbeat!.Value.TryGetProperty("location", out _));
+        // 其余部分原样保留：响铃状态与唤醒通道是给管理端显示的。
+        Assert.Equal("CONNECTED", listed.LastHeartbeat.Value.GetProperty("wakeChannel").GetProperty("state").GetString());
+        Assert.DoesNotContain("-33.8688", WireJson(listed), StringComparison.Ordinal);
+
+        // 8 天前的一条：默认只看 7 天，查 30 天才带出来。
+        var now = _time.GetUtcNow().UtcDateTime;
+        await _db.Insertable(new DeviceAgentLocation
+        {
+            DeviceRowId = device.Id,
+            DeviceId = device.DeviceId,
+            StoreCode = device.StoreCode,
+            Reason = "periodic",
+            ReceivedAtUtc = now.AddDays(-8),
+            Latitude = -33.9,
+            Longitude = 151.1,
+            CreatedAt = now.AddDays(-8),
+        }).ExecuteCommandAsync();
+
+        var history = await service.GetLocationHistoryAsync($" {device.DeviceId.ToUpperInvariant()} ", null);
+        Assert.True(history.Success, history.Message);
+        var latest = Assert.Single(history.Data!.Items);
+        Assert.Equal(-33.8688, latest.Latitude);
+        Assert.Equal("203.0.113.9", latest.ClientIp);
+        Assert.Equal(DateTimeKind.Utc, latest.ReceivedAtUtc.Kind);
+        Assert.Equal(StoreCode, history.Data.StoreCode);
+        var month = await service.GetLocationHistoryAsync(device.DeviceId, 30);
+        Assert.Equal(2, month.Data!.Items.Count);
+        // 新的在前。
+        Assert.True(month.Data.Items[0].ReceivedAtUtc > month.Data.Items[1].ReceivedAtUtc);
+
+        foreach (var days in new[] { 0, 91 })
+        {
+            Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, (await service.GetLocationHistoryAsync(device.DeviceId, days)).ErrorCode);
+        }
+
+        Assert.Equal(DeviceAgentErrorCodes.DeviceNotFound, (await service.GetLocationHistoryAsync(new string('0', 32), 7)).ErrorCode);
+
+        // 吊销之后仍能看历史（找丢失的平板时正需要），但不能再下指令。
+        Assert.True((await service.RevokeDeviceAsync(device.DeviceId, "admin")).Success);
+        Assert.True((await service.GetLocationHistoryAsync(device.DeviceId, 7)).Success);
+        Assert.Equal(
+            DeviceAgentErrorCodes.DeviceRevoked,
+            (await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Locate, "admin")).ErrorCode);
+    }
+
+    [Fact]
+    public async Task 查找设备_策略没覆盖或平板没上报位置时不让下_也不留记录()
+    {
+        var service = CreateService();
+        Assert.True((await SaveFirstAsync(service, FindDeviceDocument())).Success);
+        // 1012 不在范围内，哪怕它报了位置。
+        var outOfScope = await AuthenticatedDeviceAsync(service, "1012");
+        Assert.True((await service.RecordHeartbeatAsync(outOfScope, Json(LocationHeartbeat()), null)).Success);
+        // 1042 在范围内，但管家是旧版，没报位置。
+        var oldAgent = await AuthenticatedDeviceAsync(service);
+        Assert.True((await service.RecordHeartbeatAsync(oldAgent, Json("""{"agentVersionCode":2}"""), null)).Success);
+
+        foreach (var device in new[] { outOfScope, oldAgent })
+        {
+            foreach (var type in DeviceAgentCommandTypes.FindDevice)
+            {
+                Assert.Equal(
+                    DeviceAgentErrorCodes.FindDeviceUnavailable,
+                    (await service.RequestFindDeviceCommandAsync(device.DeviceId, type, "admin")).ErrorCode);
+            }
+        }
+
+        Assert.Equal(
+            DeviceAgentErrorCodes.InvalidRequest,
+            (await service.RequestFindDeviceCommandAsync(oldAgent.DeviceId, DeviceAgentCommandTypes.ResetLockPassword, "admin")).ErrorCode);
+        Assert.Equal(0, await _db.Queryable<DeviceAgentCommand>().CountAsync());
+        Assert.All((await service.ListDevicesAsync()).Data!, item => Assert.False(item.CanFindDevice));
+    }
+
+    [Fact]
+    public async Task 查找设备_定位与响铃_有效期_同类在等不重复下_停止响铃撤回还没送到的响铃_已送到的留给平板停()
+    {
+        var (service, device) = await FindReadyAsync();
+        var requestedAt = _time.GetUtcNow().UtcDateTime;
+
+        var locate = await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Locate, "hq-admin");
+        Assert.True(locate.Success, locate.Message);
+        var locateCommand = locate.Data!.LatestFindCommand!;
+        Assert.Equal("locate", locateCommand.Type);
+        Assert.Equal(DeviceAgentCommandStatuses.Pending, locateCommand.Status);
+        Assert.Equal(requestedAt.AddMinutes(30), locateCommand.ExpiresAtUtc);
+        Assert.Equal("hq-admin", locateCommand.RequestedBy);
+        Assert.Equal(
+            DeviceAgentErrorCodes.CommandPending,
+            (await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Locate, "hq-admin")).ErrorCode);
+
+        // 响铃：没送到平板就点了停止 → 直接撤回，不再下发。
+        var ring = await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Ring, "hq-admin");
+        Assert.True(ring.Success, ring.Message);
+        Assert.Equal(requestedAt.AddMinutes(10), ring.Data!.LatestFindCommand!.ExpiresAtUtc);
+        var stop = await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.StopRing, "hq-admin");
+        Assert.True(stop.Success, stop.Message);
+        Assert.Equal("stop_ring", stop.Data!.LatestFindCommand!.Type);
+        var cancelled = await _db.Queryable<DeviceAgentCommand>().SingleAsync(item => item.CommandType == "ring");
+        Assert.Equal(DeviceAgentCommandStatuses.Cancelled, cancelled.Status);
+        Assert.Equal("CANCELLED_BY_STOP_RING", cancelled.ResultDetail);
+
+        var wire = (await service.GetDevicePolicyAsync(device)).Data!;
+        Assert.Equal(new[] { "locate", "stop_ring" }, wire.Commands.Select(command => command.Type));
+
+        // 平板回报两条都执行完，再下一次响铃并让平板取走：这时点停止，响铃留着等平板回报，停止响铃照常下发。
+        // 开着查找设备的管家每次心跳都带位置一节；不带就说明平板那头没开，管理端不让再下。
+        var ids = wire.Commands.Select(command => command.Id).ToList();
+        Assert.True((await service.RecordHeartbeatAsync(device, Json($$"""
+            {"location":{"reason":"locate","latitude":-33.8688,"longitude":151.2093},
+             "lastCommandId":{{ids[1]}},"commandResults":[
+              {"id":{{ids[0]}},"type":"locate","outcome":"DONE","detail":"fused 35m"},
+              {"id":{{ids[1]}},"type":"stop_ring","outcome":"DONE","detail":"NOT_RINGING"}]}
+            """), null)).Success);
+        Assert.True((await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Ring, "hq-admin")).Success);
+        Assert.Single((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        Assert.True((await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.StopRing, "hq-admin")).Success);
+        var delivered = await _db.Queryable<DeviceAgentCommand>()
+            .Where(item => item.CommandType == "ring" && item.Status == DeviceAgentCommandStatuses.Pending)
+            .SingleAsync();
+        Assert.NotNull(delivered.DeliveredAtUtc);
+
+        // 过了 10 分钟没人取走的响铃与停止响铃：不再下发，列表里显示过期。
+        _time.Advance(TimeSpan.FromMinutes(10));
+        Assert.Empty((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(DeviceAgentCommandStatuses.Expired, listed.LatestFindCommand!.Status);
+    }
+
+    [Fact]
+    public async Task 唤醒通道_有新指令立即回答_不在范围回enabled_false_没有指令等到超时()
+    {
+        var (service, device) = await FindReadyAsync();
+        var outOfScope = await AuthenticatedDeviceAsync(service, "1012");
+
+        var disabled = await service.WaitForCommandsAsync(outOfScope, 0, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Equal(new DeviceAgentWaitResponse(HasCommands: false, Enabled: false), disabled.Data);
+
+        var idle = await service.WaitForCommandsAsync(device, 0, TimeSpan.FromMilliseconds(50), CancellationToken.None);
+        Assert.Equal(new DeviceAgentWaitResponse(HasCommands: false, Enabled: true), idle.Data);
+
+        var locate = await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Locate, "admin");
+        var commandId = locate.Data!.LatestFindCommand!.CommandId;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pending = await service.WaitForCommandsAsync(device, commandId - 1, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Equal(new DeviceAgentWaitResponse(HasCommands: true, Enabled: true), pending.Data);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+        // 管家说已经处理到这一条了：不算新指令。
+        var handled = await service.WaitForCommandsAsync(device, commandId, TimeSpan.FromMilliseconds(50), CancellationToken.None);
+        Assert.False(handled.Data!.HasCommands);
+
+        // 平板断开（请求被取消）：立即结束，不报错。
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        var aborted = await service.WaitForCommandsAsync(device, commandId, TimeSpan.FromSeconds(30), cancel.Token);
+        Assert.True(aborted.Success);
+        Assert.False(aborted.Data!.HasCommands);
+    }
+
+    [Fact]
+    public async Task 唤醒通道_挂着的等待被新下的指令几秒内叫醒()
+    {
+        // 下指令的请求与平板挂着的长轮询是两个请求作用域：两个服务实例、两条库连接，只共用单例信号。
+        var signal = new DeviceAgentCommandSignal();
+        var (service, device) = await FindReadyAsync(signal);
+        using var waiterDb = new SqlSugarClient(new ConnectionConfig
+        {
+            ConnectionString = $"DataSource={_dbPath}",
+            DbType = DbType.Sqlite,
+            IsAutoCloseConnection = true,
+            InitKeyType = InitKeyType.Attribute,
+        });
+        var waiter = CreateService(signal: signal, db: waiterDb);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var waiting = waiter.WaitForCommandsAsync(device, 0, TimeSpan.FromSeconds(20), CancellationToken.None);
+        await Task.Delay(200);
+        Assert.False(waiting.IsCompleted);
+        Assert.True((await service.RequestFindDeviceCommandAsync(device.DeviceId, DeviceAgentCommandTypes.Ring, "admin")).Success);
+
+        var woke = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(new DeviceAgentWaitResponse(HasCommands: true, Enabled: true), woke.Data);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public void 查找设备_位置一节宽松解析_不合法的字段当没有()
+    {
+        static DeviceAgentReportedLocation? Parse(string location) =>
+            DeviceAgentLocationRules.Parse(Json($$"""{"location":{{location}}}"""));
+
+        Assert.Null(DeviceAgentLocationRules.Parse(Json("""{"agentVersionCode":3}""")));
+        Assert.Null(Parse("\"乱写\""));
+        // 经纬度必须成对且在范围内；精度、来源、取得时间、是否旧值都跟着坐标走。
+        foreach (var bad in new[]
+                 {
+                     """{"latitude":91,"longitude":151,"accuracyMeters":10,"provider":"gps","stale":true}""",
+                     """{"latitude":-33.8,"accuracyMeters":10}""",
+                     """{"latitude":"-33.8","longitude":"151.2"}""",
+                 })
+        {
+            var parsed = Parse(bad)!;
+            Assert.False(parsed.HasCoordinates);
+            Assert.Null(parsed.AccuracyMeters);
+            Assert.Null(parsed.Provider);
+            Assert.False(parsed.IsStale);
+            Assert.Equal("periodic", parsed.Reason);
+        }
+
+        var odd = Parse("""
+            {"reason":"LOCATE","latitude":-33.8,"longitude":151.2,"accuracyMeters":-1,"capturedAtMs":0,"stale":true,
+             "error":"no fix","wifi":{"ssid":"  ","bssid":"AA:BB:CC:DD:EE:0F"},"battery":{"percent":101,"charging":"yes"}}
+            """)!;
+        Assert.True(odd.HasCoordinates);
+        Assert.True(odd.IsStale);
+        // reason 只认管家约定的小写 locate，其余一律按定时上报。
+        Assert.Equal("periodic", odd.Reason);
+        Assert.Null(odd.AccuracyMeters);
+        Assert.Null(odd.CapturedAtUtc);
+        Assert.Equal("INVALID", odd.ErrorCode);
+        Assert.Null(odd.WifiSsid);
+        Assert.Equal("aa:bb:cc:dd:ee:0f", odd.WifiBssid);
+        Assert.Null(odd.BatteryPercent);
+        Assert.Null(odd.Charging);
+        Assert.Null(Parse("""{"wifi":{"bssid":"02:00:00:00:00:0"}}""")!.WifiBssid);
+
+        // 0.001° 纬度约 111 米。
+        Assert.InRange(DeviceAgentLocationRules.DistanceMeters(-33.8688, 151.2093, -33.8698, 151.2093), 110, 112);
+    }
+
+    [Fact]
+    public async Task 管理端_查找设备被状态挡住回409_设备不存在回404_位置历史不缓存()
+    {
+        var service = CreateService();
+        Assert.True((await SaveFirstAsync(service, FindDeviceDocument())).Success);
+        var device = await AuthenticatedDeviceAsync(service);
+        var controller = new DeviceAgentAdminController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        // 还没报过位置。
+        Assert.IsType<ConflictObjectResult>(await controller.Locate(device.DeviceId));
+        Assert.IsType<ConflictObjectResult>(await controller.Ring(device.DeviceId));
+        Assert.IsType<ConflictObjectResult>(await controller.StopRing(device.DeviceId));
+        Assert.IsType<NotFoundObjectResult>(await controller.Locate(new string('0', 32)));
+        Assert.IsType<BadRequestObjectResult>(await controller.GetLocations(device.DeviceId, 0));
+        Assert.IsType<OkObjectResult>(await controller.GetLocations(device.DeviceId, null));
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+
+        Assert.True((await service.RecordHeartbeatAsync(device, Json(LocationHeartbeat()), null)).Success);
+        Assert.IsType<OkObjectResult>(await controller.Locate(device.DeviceId));
+        Assert.IsType<ConflictObjectResult>(await controller.Locate(device.DeviceId));
+    }
+
+    [Fact]
+    public async Task 管家接口_心跳带上来源公网IP_唤醒通道要本机凭据()
+    {
+        var service = CreateService();
+        Assert.True((await SaveFirstAsync(service, FindDeviceDocument())).Success);
+        var enrolled = await EnrollAsync(service);
+
+        var anonymous = CreateController(service);
+        Assert.IsType<UnauthorizedObjectResult>(await anonymous.WaitForCommands(0));
+
+        var controller = CreateController(service, enrolled.DeviceId, enrolled.DeviceKey);
+        controller.HttpContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("203.0.113.44");
+        Assert.IsType<OkObjectResult>(await controller.Heartbeat(Json(LocationHeartbeat())));
+        Assert.Equal("203.0.113.44", Assert.Single(await LocationRowsAsync()).ClientIp);
+
+        // 有一条还在等的指令：立即回答，不挂 25 秒。
+        Assert.True((await service.RequestFindDeviceCommandAsync(enrolled.DeviceId, DeviceAgentCommandTypes.Locate, "admin")).Success);
+        var answered = Assert.IsType<OkObjectResult>(await controller.WaitForCommands(null));
+        var body = Assert.IsType<ApiResponse<DeviceAgentWaitResponse>>(answered.Value);
+        Assert.Equal(new DeviceAgentWaitResponse(HasCommands: true, Enabled: true), body.Data);
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        // 管家按名字取：data.hasCommands / data.enabled。
+        Assert.Contains("\"hasCommands\":true,\"enabled\":true", WireJson(body), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("DeviceRegistration.DeviceAgent.ViewLocation")]
+    [InlineData("DeviceRegistration.DeviceAgent.FindDevice")]
+    public void 查找设备权限码_已登记种子与可见面_不进角色模板_文案与迁移入库的一致(string code)
+    {
+        Assert.Contains(code, new[]
+        {
+            Permissions.DeviceRegistration.DeviceAgent.ViewLocation,
+            Permissions.DeviceRegistration.DeviceAgent.FindDevice,
+        });
+        var seed = Assert.Single(PermissionSeedData.AllPermissions, item => item.Code == code);
+        Assert.All(PermissionSeedData.RolePermissionTemplates, template => Assert.DoesNotContain(code, template.PermissionCodes));
+        Assert.True(PermissionSurfaceCatalog.IsRegistered(code));
+        Assert.Equal(new[] { "web" }, PermissionSurfaceCatalog.ResolveNames(code));
+        var apply = BlazorApp.Api.Data.SchemaMigrations.DeviceAgentLocationSchema.ApplySql;
+        Assert.Contains($"(N'{code}', N'{seed.Name}',", apply, StringComparison.Ordinal);
+        Assert.Contains($"N'{seed.Description}')", apply, StringComparison.Ordinal);
+        Assert.Contains($"N'{seed.Category}'", apply, StringComparison.Ordinal);
+    }
+
     /// <summary>把日志按格式化后的文本收下来，用来核对审计日志里有什么、没有什么。</summary>
     private sealed class CapturingLogger : ILogger<DeviceAgentService>
     {
@@ -2183,8 +2703,11 @@ public sealed class DeviceAgentServiceTests : IDisposable
             Messages.Add(formatter(state, exception));
     }
 
-    private DeviceAgentService CreateService(ILogger<DeviceAgentService>? logger = null) =>
-        new(_db, _rustdesk, _agent, logger ?? NullLogger<DeviceAgentService>.Instance, _time);
+    private DeviceAgentService CreateService(
+        ILogger<DeviceAgentService>? logger = null,
+        DeviceAgentCommandSignal? signal = null,
+        ISqlSugarClient? db = null) =>
+        new(db ?? _db, _rustdesk, _agent, logger ?? NullLogger<DeviceAgentService>.Instance, _time, signal);
 
     private static DeviceAgentController CreateController(
         IDeviceAgentService service,

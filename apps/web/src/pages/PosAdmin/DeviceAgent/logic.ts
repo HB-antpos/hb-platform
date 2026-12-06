@@ -3,8 +3,12 @@ import type {
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
   DeviceAgentDevice,
+  DeviceAgentFindCommandType,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatSound,
+  DeviceAgentHeartbeatWakeChannel,
   DeviceAgentKioskPolicy,
+  DeviceAgentLocation,
   DeviceAgentKioskSystemUi,
   DeviceAgentKioskUnlockAction,
   DeviceAgentPolicyDocument,
@@ -195,8 +199,19 @@ export function getDeviceAgentLockResetBlocker(device: DeviceAgentDevice): Devic
   return device.lastHeartbeat?.lockReset ? 'tokenInactive' : 'agentTooOld'
 }
 
-/** 一条重置指令走到哪一步了：等平板取走 → 平板已取走 → 做成 / 没做成 / 平板不认识 / 结果不明；或没取走就过期。 */
-export type DeviceAgentCommandStage = 'waiting' | 'delivered' | 'done' | 'failed' | 'unsupported' | 'unknown' | 'expired'
+/**
+ * 一条指令走到哪一步了：等平板取走 → 平板已取走 → 做成 / 没做成 / 平板不认识 / 结果不明；
+ * 或没取走就过期；或（响铃）还没取走就被「停止响铃」取消。
+ */
+export type DeviceAgentCommandStage =
+  | 'waiting'
+  | 'delivered'
+  | 'done'
+  | 'failed'
+  | 'unsupported'
+  | 'unknown'
+  | 'expired'
+  | 'cancelled'
 
 export function getDeviceAgentCommandStage(command: DeviceAgentCommand): DeviceAgentCommandStage {
   switch (command.status) {
@@ -210,9 +225,192 @@ export function getDeviceAgentCommandStage(command: DeviceAgentCommand): DeviceA
       return 'unsupported'
     case 'Expired':
       return 'expired'
+    case 'Cancelled':
+      return 'cancelled'
     default:
       return 'unknown'
   }
+}
+
+// ---------- 查找设备（立即定位 / 响铃 / 位置历史） ----------
+
+/**
+ * 这台平板现在能不能「查找」，按最需要人知道的排：
+ * - revoked：已吊销；
+ * - notInScope：策略的「查找设备」没覆盖它（要去策略页打开）；
+ * - waitingReport：覆盖了，但管家还没开始上报（等下一次同步，最长 15 分钟；或管家版本太旧）；
+ * - unavailable：主后台说现在不能下指令（兜底，正常不会出现）；
+ * - ready：可以下指令。
+ */
+export type DeviceAgentFindDeviceStatus = 'revoked' | 'notInScope' | 'waitingReport' | 'unavailable' | 'ready'
+
+export function getDeviceAgentFindDeviceStatus(device: DeviceAgentDevice): DeviceAgentFindDeviceStatus {
+  if (device.revokedAtUtc) {
+    return 'revoked'
+  }
+  if (!device.findDeviceInScope) {
+    return 'notInScope'
+  }
+  if (!device.findDeviceReporting) {
+    return 'waitingReport'
+  }
+  return device.canFindDevice ? 'ready' : 'unavailable'
+}
+
+export const DEVICE_AGENT_FIND_COMMAND_TYPES: DeviceAgentFindCommandType[] = ['locate', 'ring', 'stop_ring']
+
+/** 指令类型原文 → 认识的查找类指令；别的（包括重置锁屏密码）返回 null。 */
+export function getDeviceAgentFindCommandType(command: DeviceAgentCommand | null | undefined): DeviceAgentFindCommandType | null {
+  const type = command?.type
+  return type && (DEVICE_AGENT_FIND_COMMAND_TYPES as string[]).includes(type) ? type as DeviceAgentFindCommandType : null
+}
+
+/**
+ * 某个查找按钮现在为什么不能点；能点返回 null。
+ * - unavailable：主后台说现在不能下指令（已吊销、不在范围、还没上报）；
+ * - pending：最近一条就是同类指令、还在等平板执行，不重复下（主后台也会拒，这里先挡住）。
+ * 只知道「最近一条」：更早的同类指令是否还在等，由主后台判断（回 DEVICE_AGENT_COMMAND_PENDING）。
+ */
+export type DeviceAgentFindActionBlocker = 'unavailable' | 'pending'
+
+export function getDeviceAgentFindActionBlocker(
+  device: DeviceAgentDevice,
+  action: DeviceAgentFindCommandType,
+): DeviceAgentFindActionBlocker | null {
+  if (device.revokedAtUtc || !device.canFindDevice) {
+    return 'unavailable'
+  }
+  const latest = device.latestFindCommand
+  return latest?.status === 'Pending' && getDeviceAgentFindCommandType(latest) === action ? 'pending' : null
+}
+
+/**
+ * 查找类指令回报里认识的原因码（管家的 detail 或主后台判定），显示成人话；其余（如定位成功时的「fused 35m」）按原文当文本显示。
+ */
+export const DEVICE_AGENT_FIND_RESULT_DETAILS = [
+  'STARTED',
+  'STOPPED',
+  'NOT_RINGING',
+  'NO_FIX',
+  'LOCATION_OFF',
+  'PERMISSION_DENIED',
+  'AUDIO_ERROR',
+  'DISABLED',
+  // 管家：平板重启后还没解锁过，定位 / 响铃要等解锁（stop_ring 照常执行）。
+  'NOT_UNLOCKED',
+  'RESULT_NOT_REPORTED',
+  // 主后台：还没送到平板的响铃被后来的「停止响铃」撤回。
+  'CANCELLED_BY_STOP_RING',
+] as const
+export type DeviceAgentFindResultDetail = (typeof DEVICE_AGENT_FIND_RESULT_DETAILS)[number]
+
+export function getDeviceAgentFindResultDetail(detail: string | null | undefined): DeviceAgentFindResultDetail | null {
+  return detail && (DEVICE_AGENT_FIND_RESULT_DETAILS as readonly string[]).includes(detail)
+    ? detail as DeviceAgentFindResultDetail
+    : null
+}
+
+/** 位置记录里认识的错误码；其余显示「其他原因」并附原文。 */
+export const DEVICE_AGENT_LOCATION_ERRORS = ['PERMISSION_DENIED', 'LOCATION_OFF', 'NO_FIX'] as const
+export type DeviceAgentLocationError = (typeof DEVICE_AGENT_LOCATION_ERRORS)[number] | 'other'
+
+/** 错误码 → 文案用的键：没有错误返回 null，认识的原样返回，不认识的归成 other。 */
+export function getDeviceAgentLocationError(code: string | null | undefined): DeviceAgentLocationError | null {
+  if (!code) {
+    return null
+  }
+  return (DEVICE_AGENT_LOCATION_ERRORS as readonly string[]).includes(code) ? code as DeviceAgentLocationError : 'other'
+}
+
+/** 平板上报的勿扰档位、响铃结束方式、唤醒通道状态：认识的翻成人话，不认识的按原文显示（不当文案键用）。 */
+export const DEVICE_AGENT_DND_VALUES = ['OFF', 'PRIORITY', 'ALARMS', 'NONE', 'UNKNOWN'] as const
+export const DEVICE_AGENT_RING_END_REASONS = ['TIMEOUT', 'LOCAL_STOP', 'REMOTE_STOP', 'ERROR'] as const
+export const DEVICE_AGENT_WAKE_CHANNEL_STATES = ['CONNECTED', 'BACKOFF', 'OFF'] as const
+export const DEVICE_AGENT_LOCATION_REASONS = ['periodic', 'locate'] as const
+
+export function getDeviceAgentKnownValue<T extends string>(value: string | null | undefined, known: readonly T[]): T | null {
+  return value && (known as readonly string[]).includes(value) ? value as T : null
+}
+
+/** 勿扰开到「完全静音」（NONE）：闹钟也不响，远程响铃很可能听不到。 */
+export function isDeviceAgentSilentDnd(sound: DeviceAgentHeartbeatSound | null | undefined) {
+  return sound?.dnd === 'NONE'
+}
+
+/** 响铃现状：没上报声音一节 / 正在响 / 响过（看怎么结束的）/ 从没响过。 */
+export type DeviceAgentRingState = 'notReported' | 'ringing' | 'ended' | 'never'
+
+export function getDeviceAgentRingState(sound: DeviceAgentHeartbeatSound | null | undefined): DeviceAgentRingState {
+  if (!sound) {
+    return 'notReported'
+  }
+  if (sound.ringing === true) {
+    return 'ringing'
+  }
+  return sound.lastRing ? 'ended' : 'never'
+}
+
+/**
+ * 指令多快能到平板：唤醒通道连着（CONNECTED）时几秒内；其余（退避、没开、旧版管家没报）要等下一轮同步，最长 15 分钟。
+ * 依据是最近一次心跳，最多晚 15 分钟，所以只当提示。
+ */
+export type DeviceAgentCommandDelivery = 'instant' | 'nextSync'
+
+export function getDeviceAgentCommandDelivery(
+  wakeChannel: DeviceAgentHeartbeatWakeChannel | null | undefined,
+): DeviceAgentCommandDelivery {
+  return wakeChannel?.state === 'CONNECTED' ? 'instant' : 'nextSync'
+}
+
+/** 一条位置记录的时间：优先平板取到位置的时间，没有（没取到位置）就用主后台收到的时间。 */
+export function getDeviceAgentLocationTime(location: DeviceAgentLocation) {
+  return location.capturedAtUtc ?? location.receivedAtUtc
+}
+
+/** 地图上的一个点（只含有坐标的记录）。 */
+export interface DeviceAgentLocationPoint {
+  key: string
+  latitude: number
+  longitude: number
+  accuracyMeters: number | null
+  /** 这个点的时间（ISO 字符串），给提示框用。 */
+  at: string | null
+  isStale: boolean
+}
+
+/** 轨迹：从旧到新，只取有坐标的记录；最后一个点就是最新位置。接口给的是新的在前。 */
+export function buildDeviceAgentLocationTrack(items: DeviceAgentLocation[]): DeviceAgentLocationPoint[] {
+  const points: DeviceAgentLocationPoint[] = []
+  for (const item of items) {
+    if (item.latitude === null || item.longitude === null) {
+      continue
+    }
+    points.push({
+      key: String(item.id),
+      latitude: item.latitude,
+      longitude: item.longitude,
+      accuracyMeters: item.accuracyMeters,
+      at: getDeviceAgentLocationTime(item),
+      isStale: item.isStale,
+    })
+  }
+  return points.reverse()
+}
+
+/**
+ * 地图画不出来时的原因（有任何一条带坐标时返回 null）：
+ * noRecords 这段时间一条记录都没有；否则按最新一条记录的错误码（没权限 / 定位关着 / 取不到），读不懂的归成 other。
+ */
+export type DeviceAgentNoCoordinatesReason = 'noRecords' | DeviceAgentLocationError
+
+export function getDeviceAgentNoCoordinatesReason(items: DeviceAgentLocation[]): DeviceAgentNoCoordinatesReason | null {
+  if (items.length === 0) {
+    return 'noRecords'
+  }
+  if (items.some((item) => item.latitude !== null && item.longitude !== null)) {
+    return null
+  }
+  return getDeviceAgentLocationError(items[0].errorCode) ?? 'other'
 }
 
 export interface DeviceAgentCashierVersionOption extends DeviceAgentCashierBuild {
@@ -355,6 +553,12 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       stayOnWhilePluggedIn: values.screen?.stayOnWhilePluggedIn === true,
     },
     kiosk: buildDeviceAgentKioskPolicy(values.kiosk),
+    // 旧版主后台读回来的策略里没有这一节：按不启用提交。
+    findDevice: {
+      enabled: values.findDevice?.enabled === true,
+      allStores: values.findDevice?.allStores === true,
+      storeCodes: cleanList(values.findDevice?.storeCodes),
+    },
   }
 }
 
@@ -384,6 +588,7 @@ export type DeviceAgentPolicyIssueCode =
   | 'kioskAllowedUrlsTooMany'
   | 'kioskAllowedUrlTooLong'
   | 'kioskAllowedUrlsNeedChrome'
+  | 'findDeviceScopeRequired'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
 export type DeviceAgentPolicyIssueField =
@@ -406,6 +611,7 @@ export type DeviceAgentPolicyIssueField =
   | ['kiosk', 'browser', 'packageName']
   | ['kiosk', 'browser', 'startUrl']
   | ['kiosk', 'browser', 'allowedUrls']
+  | ['findDevice', 'storeCodes']
 
 export interface DeviceAgentPolicyIssue {
   code: DeviceAgentPolicyIssueCode
@@ -592,6 +798,11 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
     }
   }
   validateDeviceAgentKioskPolicy(document, issues)
+  // 查找设备：与管家自升级同一条规则，范围必须明确，门店留空不代表全部（与主后台同一种拒收）。
+  const findDevice = document.findDevice
+  if (findDevice?.enabled && !findDevice.allStores && findDevice.storeCodes.length === 0) {
+    issues.push({ code: 'findDeviceScopeRequired', field: ['findDevice', 'storeCodes'] })
+  }
   return issues
 }
 
@@ -605,36 +816,61 @@ export function getDeviceAgentMissingRecommendedRestrictions(document: DeviceAge
   return DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS.filter((item) => !document.restrictions.includes(item))
 }
 
-/** 锁机范围变大了：新打开「全部」，或者多出了门店。没变大返回 null。 */
-export interface DeviceAgentKioskScopeExpansion {
+/** 按门店圈定的范围（锁机、查找设备）变大了：新打开「全部」，或者多出了门店。没变大返回 null。 */
+export interface DeviceAgentScopeExpansion {
   allStores: boolean
   /** 新加进范围的门店（保存后的写法）；allStores 为真时为空。 */
   addedStoreCodes: string[]
 }
 
+export type DeviceAgentKioskScopeExpansion = DeviceAgentScopeExpansion
+
+interface DeviceAgentStoreScope {
+  enabled: boolean
+  allStores: boolean
+  storeCodes: string[]
+}
+
+// 原来没启用时，现在范围里的全算新加的；门店号不分大小写（与服务端一致）。saved 可能缺这一节（旧版主后台）。
+function getDeviceAgentStoreScopeExpansion(
+  saved: DeviceAgentStoreScope | undefined,
+  next: DeviceAgentStoreScope,
+): DeviceAgentScopeExpansion | null {
+  if (!next.enabled) {
+    return null
+  }
+  const savedActive = saved?.enabled === true
+  if (next.allStores) {
+    return savedActive && saved.allStores ? null : { allStores: true, addedStoreCodes: [] }
+  }
+  if (savedActive && saved.allStores) {
+    // 从「全部」收窄成名单：范围只会变小。
+    return null
+  }
+  const before = new Set(savedActive ? saved.storeCodes.map((code) => code.trim().toUpperCase()) : [])
+  const added = next.storeCodes.filter((code) => !before.has(code.trim().toUpperCase()))
+  return added.length > 0 ? { allStores: false, addedStoreCodes: added } : null
+}
+
 /**
  * 对比已保存的策略和要保存的策略，算出锁机范围新加了哪些：保存确认框要把它们列出来，
- * 告诉人「这些门店的平板会在 15 分钟内锁上」。原来没启用时，现在范围里的全算新加的。门店号不分大小写（与服务端一致）。
+ * 告诉人「这些门店的平板会在 15 分钟内锁上」。
  */
 export function getDeviceAgentKioskScopeExpansion(
   saved: DeviceAgentPolicyDocument,
   next: DeviceAgentPolicyDocument,
 ): DeviceAgentKioskScopeExpansion | null {
-  if (!next.kiosk.enabled) {
-    return null
-  }
-  const savedKiosk = saved.kiosk
-  const savedActive = savedKiosk?.enabled === true
-  if (next.kiosk.allStores) {
-    return savedActive && savedKiosk.allStores ? null : { allStores: true, addedStoreCodes: [] }
-  }
-  if (savedActive && savedKiosk.allStores) {
-    // 从「全部」收窄成名单：范围只会变小。
-    return null
-  }
-  const before = new Set(savedActive ? savedKiosk.storeCodes.map((code) => code.trim().toUpperCase()) : [])
-  const added = next.kiosk.storeCodes.filter((code) => !before.has(code.trim().toUpperCase()))
-  return added.length > 0 ? { allStores: false, addedStoreCodes: added } : null
+  return getDeviceAgentStoreScopeExpansion(saved.kiosk, next.kiosk)
+}
+
+/**
+ * 查找设备范围新加了哪些门店：保存确认框提醒「这些门店的平板会开始上报位置，先在平板上张贴告示」。
+ */
+export function getDeviceAgentFindDeviceScopeExpansion(
+  saved: DeviceAgentPolicyDocument,
+  next: DeviceAgentPolicyDocument,
+): DeviceAgentScopeExpansion | null {
+  return getDeviceAgentStoreScopeExpansion(saved.findDevice, next.findDevice)
 }
 
 /**

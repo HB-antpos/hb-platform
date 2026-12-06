@@ -199,6 +199,14 @@
       "name": "Reset managed tablet screen lock",
       "description": "Remotely clear the screen lock on a managed Android tablet when staff have forgotten it, on the web admin."
     },
+    "DeviceRegistration.DeviceAgent.ViewLocation": {
+      "name": "View managed tablet location",
+      "description": "See the location, connected Wi-Fi and public IP reported by managed Android tablets (Find device), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.FindDevice": {
+      "name": "Find managed tablets",
+      "description": "Ask a managed Android tablet to report its location now, ring, or stop ringing (Find device), on the web admin."
+    },
     "DeviceRegistration.Manage": {
       "name": "Manage device registrations",
       "description": "Approve, update and manage POS device registrations on the web admin."

@@ -596,6 +596,14 @@ namespace BlazorApp.Shared.Constants
                 /// <summary>远程清空受管平板的锁屏密码。</summary>
                 public const string ResetLockPassword =
                     "DeviceRegistration.DeviceAgent.ResetLockPassword";
+
+                /// <summary>查看受管平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）。</summary>
+                public const string ViewLocation =
+                    "DeviceRegistration.DeviceAgent.ViewLocation";
+
+                /// <summary>让受管平板立即定位、远程响铃或停止响铃（查找设备）。</summary>
+                public const string FindDevice =
+                    "DeviceRegistration.DeviceAgent.FindDevice";
             }
         }
 

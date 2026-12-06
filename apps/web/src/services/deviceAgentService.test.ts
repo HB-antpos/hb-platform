@@ -1,12 +1,17 @@
 import {
   changeDeviceAgentDeviceStore,
+  clampDeviceAgentLocationDays,
   createDeviceAgentEnrollmentToken,
   createDeviceAgentKioskUnlockCode,
   getDeviceAgentDevices,
+  getDeviceAgentLocations,
   getDeviceAgentPolicy,
+  locateDeviceAgentDevice,
   resetDeviceAgentLockPassword,
   revokeDeviceAgentDevice,
+  ringDeviceAgentDevice,
   saveDeviceAgentPolicy,
+  stopRingDeviceAgentDevice,
 } from './deviceAgentService'
 import { RequestError } from '../utils/request'
 
@@ -68,6 +73,7 @@ const policyData = {
       extraPackages: ['com.android.systemui', 'com.lenovo.extra'],
       maintenancePackages: ['com.android.vending', null],
     },
+    findDevice: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
@@ -138,9 +144,33 @@ const deviceData = {
       detail: 'd'.repeat(2000),
       unlockSecret: 'must-not-leak',
     },
+    // 查找设备开着时的两节；多余字段、不是对应类型的值都不进前端状态。
+    sound: {
+      dnd: 'NONE',
+      ringing: 'yes',
+      lastRing: { startedAtMs: 1796432000000, endedAtMs: 1796432060000, endedBy: 'LOCAL_STOP', note: 'x' },
+      volume: 7,
+    },
+    wakeChannel: { state: 'CONNECTED', lastOkAtMs: 1796432100000, url: 'must-not-leak' },
+    // 管理端接口本该删掉位置这一节；万一漏删，前端也不能把坐标放进设备状态。
+    location: { latitude: -32.9, longitude: 151.7 },
     secret: 'must-not-leak',
   },
   canResetLockPassword: true,
+  findDeviceInScope: true,
+  findDeviceReporting: true,
+  canFindDevice: true,
+  latestFindCommand: {
+    commandId: 20,
+    type: 'ring',
+    status: 'Cancelled',
+    requestedBy: 'admin',
+    requestedAtUtc: '2026-12-05T01:20:00Z',
+    expiresAtUtc: '2026-12-05T01:30:00Z',
+    deliveredAtUtc: null,
+    finishedAtUtc: '2026-12-05T01:21:00Z',
+    resultDetail: null,
+  },
   kioskState: 'LOCKED',
   kioskNeedsAttention: true,
   kioskAttentionReason: 'RUSTDESK_ACCESSIBILITY_OFF',
@@ -170,6 +200,7 @@ let policyPutResponse: () => Response = () => json({
       agent: undefined,
       screen: undefined,
       kiosk: undefined,
+      findDevice: undefined,
       cashier: { ...policyData.document.cashier, upgradeWindow: undefined },
     },
     availableAgentVersionCode: undefined,
@@ -247,6 +278,50 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     })
   }
+  if (url.includes('/locations?')) {
+    return json({
+      success: true,
+      data: {
+        deviceId: 'dev/1',
+        storeCode: '1042',
+        lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
+        items: [
+          {
+            id: 3,
+            reason: 'locate',
+            capturedAtUtc: '2026-12-05T01:40:00Z',
+            receivedAtUtc: '2026-12-05T01:40:05Z',
+            latitude: -32.9283,
+            longitude: 151.7817,
+            accuracyMeters: 35,
+            provider: 'fused',
+            isStale: false,
+            wifiSsid: 'HB-Store',
+            wifiBssid: 'aa:bb:cc:dd:ee:ff',
+            clientIp: '1.2.3.4',
+            batteryPercent: 87,
+            charging: true,
+            errorCode: null,
+            extraHtml: '<img src=x onerror=alert(1)>',
+          },
+          // 只有一半坐标、精度为负、电量越界：坐标当没有，其余照收。
+          { id: 2, reason: 'periodic', receivedAtUtc: '2026-12-05T01:00:00Z', latitude: -32.9, accuracyMeters: -1, batteryPercent: 120, isStale: 'true', wifiSsid: 'w'.repeat(300) },
+          // 纬度越界：当没有坐标。
+          { id: 1, latitude: 95, longitude: 151.7, errorCode: 'NO_FIX' },
+          { reason: 'no-id' },
+          'not-an-object',
+        ],
+      },
+    })
+  }
+  if (/\/devices\/[^/]+\/(locate|ring|stop-ring)$/.test(url)) {
+    // 服务端回更新后的这一行，里面带着刚下的这条指令。
+    const type = url.endsWith('/stop-ring') ? 'stop_ring' : url.endsWith('/ring') ? 'ring' : 'locate'
+    return json({
+      success: true,
+      data: { ...deviceData, latestFindCommand: { commandId: 21, type, status: 'Pending', requestedBy: 'admin' } },
+    })
+  }
   if (url.endsWith('/kiosk-unlock-code')) {
     // 用口令区分服务端回什么：正常回 8 位数字；BADCODE1 模拟回了别的形状。
     const body = readBody({ init })
@@ -320,6 +395,30 @@ try {
   assertEqual(second.kioskState, null, '认不出的锁机状态当没有')
   assertEqual(second.kioskNeedsAttention, false, '只有布尔 true 才算需处理')
   assertEqual(second.kioskAttentionReason, null, '认不出的需处理原因当没有')
+  // 查找设备
+  assertEqual(first.findDeviceInScope, true, '查找设备覆盖这台')
+  assertEqual(first.findDeviceReporting, true, '管家已开始上报')
+  assertEqual(first.canFindDevice, true, '主后台判断能下查找指令')
+  assertEqual(first.latestFindCommand?.type, 'ring', '最近一条查找指令的类型')
+  assertEqual(first.latestFindCommand?.status, 'Cancelled', '被停止响铃取消的响铃指令')
+  assertEqual(first.latestLockResetCommand?.type, 'reset_lock_password', '重置指令也带类型')
+  assertEqual(second.findDeviceInScope, false, '旧版主后台不返回时按不在范围')
+  assertEqual(second.findDeviceReporting, false, '旧版主后台不返回时按没上报')
+  assertEqual(second.canFindDevice, false, '旧版主后台不返回时按不能下指令')
+  assertEqual(second.latestFindCommand, null, '没下过查找指令')
+  const soundReport = first.lastHeartbeat?.sound
+  assert(soundReport, '心跳里的声音一节')
+  assertEqual(soundReport.dnd, 'NONE', '勿扰档位原文')
+  assertEqual(soundReport.ringing, null, '不是布尔的「正在响」归一成 null')
+  assertEqual(soundReport.lastRing?.endedBy, 'LOCAL_STOP', '最近一次响铃怎么结束的')
+  assertEqual(soundReport.lastRing?.endedAtMs, 1796432060000, '最近一次响铃结束时间')
+  assert(!('volume' in soundReport) && !('note' in (soundReport.lastRing ?? {})), '声音一节里的多余字段不进前端状态')
+  assertEqual(first.lastHeartbeat?.wakeChannel?.state, 'CONNECTED', '唤醒通道状态')
+  assertEqual(first.lastHeartbeat?.wakeChannel?.lastOkAtMs, 1796432100000, '唤醒通道最近一次连通')
+  assert(!('url' in (first.lastHeartbeat?.wakeChannel ?? {})), '唤醒通道里的多余字段不进前端状态')
+  assert(!('location' in (first.lastHeartbeat ?? {})), '心跳里的位置不进设备状态（只能走要权限的位置接口）')
+  assertEqual(devices[2].lastHeartbeat?.sound, null, '查找设备关着、旧版管家：没有声音一节')
+  assertEqual(devices[2].lastHeartbeat?.wakeChannel, null, '查找设备关着、旧版管家：没有唤醒通道一节')
 
   // ---------- 读策略 ----------
   const policy = await getDeviceAgentPolicy()
@@ -353,6 +452,9 @@ try {
   assertEqual(policy.document.agent.storeCodes.join(','), '1042', '管家升级范围只保留字符串')
   assertEqual(policy.document.screen.keyguardDisabled, true, '关锁屏开关')
   assertEqual(policy.document.screen.stayOnWhilePluggedIn, false, '插电常亮不是布尔 true 时按不管')
+  assertEqual(policy.document.findDevice.enabled, true, '查找设备开关')
+  assertEqual(policy.document.findDevice.allStores, false, '查找设备是否全部门店')
+  assertEqual(policy.document.findDevice.storeCodes.join(','), '1042', '查找设备门店只保留字符串')
   assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
   assertEqual(
     policy.availableCashierBuilds.map((build) => build.versionCode).join(','),
@@ -379,6 +481,8 @@ try {
   )
   // 旧版主后台不带锁机这一节：按默认值（不启用、推荐配置）显示。
   assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
+  assertEqual(saved.document.findDevice.enabled, false, '旧策略正文没有查找设备这一节时按关处理')
+  assertEqual(saved.document.findDevice.storeCodes.length, 0, '旧策略正文没有查找设备这一节时范围为空')
   assertEqual(saved.document.kiosk.settingsAccess, 'full', '默认完整放行系统设置')
   assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,overview,powerMenu', '默认保留状态栏信息、主屏键、最近任务、关机菜单')
   assertEqual(saved.document.kiosk.blockDebugging, true, '默认禁调试')
@@ -415,6 +519,11 @@ try {
     ((putBody.document as Record<string, unknown>).kiosk as Record<string, unknown>).enabled,
     true,
     '锁机随策略正文提交',
+  )
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).findDevice as Record<string, unknown>).enabled,
+    true,
+    '查找设备随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
@@ -497,6 +606,54 @@ try {
     badCodeError = error
   }
   assert(badCodeError instanceof Error, '服务端回的不是 8 位数字时当失败，不当应答码给人念')
+
+  // ---------- 位置历史 ----------
+  calls.length = 0
+  const locations = await getDeviceAgentLocations('dev/1')
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/locations?days=7'), '位置历史：设备编号转义，默认 7 天')
+  assertEqual(calls[0].init?.method ?? 'GET', 'GET', '位置历史用 GET')
+  assertEqual(locations.storeCode, '1042', '门店号')
+  assertEqual(locations.lastHeartbeatAtUtc, '2026-12-05T01:50:00Z', '最近一次心跳')
+  assertEqual(locations.items.map((item) => item.id).join(','), '3,2,1', '保持服务端的新在前顺序，丢掉没有编号的行')
+  const [latestLocation, halfLocation, outOfRange] = locations.items
+  assertEqual(latestLocation.latitude, -32.9283, '纬度')
+  assertEqual(latestLocation.longitude, 151.7817, '经度')
+  assertEqual(latestLocation.accuracyMeters, 35, '精度')
+  assertEqual(latestLocation.reason, 'locate', '立即定位触发的记录')
+  assertEqual(latestLocation.wifiBssid, 'aa:bb:cc:dd:ee:ff', 'BSSID')
+  assertEqual(latestLocation.clientIp, '1.2.3.4', '公网 IP')
+  assertEqual(latestLocation.charging, true, '在充电')
+  assert(!('extraHtml' in latestLocation), '位置记录里的多余字段不进前端状态')
+  assertEqual(halfLocation.latitude, null, '只有一半坐标时纬度当没有')
+  assertEqual(halfLocation.longitude, null, '只有一半坐标时经度当没有')
+  assertEqual(halfLocation.accuracyMeters, null, '没坐标时精度也不要')
+  assertEqual(halfLocation.batteryPercent, null, '越界的电量当没有')
+  assertEqual(halfLocation.isStale, false, '只有布尔 true 才算旧位置')
+  assertEqual(halfLocation.wifiSsid?.length, 101, 'Wi-Fi 名称限长（100 字 + 省略号）')
+  assertEqual(outOfRange.latitude, null, '纬度越界当没有坐标')
+  assertEqual(outOfRange.errorCode, 'NO_FIX', '错误码原文')
+
+  calls.length = 0
+  await getDeviceAgentLocations('dev/1', 200)
+  assert(calls[0].url.endsWith('/locations?days=90'), '天数上限 90')
+  assertEqual(clampDeviceAgentLocationDays(0), 1, '天数下限 1')
+  assertEqual(clampDeviceAgentLocationDays(Number.NaN), 7, '读不懂的天数回到 7')
+  assertEqual(clampDeviceAgentLocationDays(29.6), 30, '天数取整')
+
+  // ---------- 立即定位 / 响铃 / 停止响铃 ----------
+  for (const [run, path, type] of [
+    [locateDeviceAgentDevice, 'locate', 'locate'],
+    [ringDeviceAgentDevice, 'ring', 'ring'],
+    [stopRingDeviceAgentDevice, 'stop-ring', 'stop_ring'],
+  ] as const) {
+    calls.length = 0
+    const updated = await run('dev/1')
+    assert(calls[0].url.endsWith(`/api/device-agent/admin/devices/dev%2F1/${path}`), `${path}：设备编号要做路径转义`)
+    assertEqual(calls[0].init?.method, 'POST', `${path} 用 POST`)
+    assertEqual(updated.latestFindCommand?.commandId, 21, `${path} 返回带着刚下的这条指令`)
+    assertEqual(updated.latestFindCommand?.type, type, `${path} 指令类型`)
+    assertEqual(updated.latestFindCommand?.status, 'Pending', `${path} 刚下的指令在等平板`)
+  }
 } finally {
   globalThis.fetch = originalFetch
 }

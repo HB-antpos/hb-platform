@@ -3,12 +3,36 @@ import type {
   DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatSound,
   DeviceAgentKioskPolicy,
+  DeviceAgentLocation,
   DeviceAgentPolicyDocument,
 } from '../../../types/deviceAgent'
 import { RequestError } from '../../../utils/request'
+import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
+import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
+  DEVICE_AGENT_DND_VALUES,
+  DEVICE_AGENT_FIND_COMMAND_TYPES,
+  DEVICE_AGENT_FIND_RESULT_DETAILS,
+  DEVICE_AGENT_LOCATION_ERRORS,
+  DEVICE_AGENT_LOCATION_REASONS,
+  DEVICE_AGENT_RING_END_REASONS,
+  DEVICE_AGENT_WAKE_CHANNEL_STATES,
+  buildDeviceAgentLocationTrack,
+  getDeviceAgentCommandDelivery,
+  getDeviceAgentFindActionBlocker,
+  getDeviceAgentFindCommandType,
+  getDeviceAgentFindDeviceScopeExpansion,
+  getDeviceAgentFindDeviceStatus,
+  getDeviceAgentFindResultDetail,
+  getDeviceAgentKnownValue,
+  getDeviceAgentLocationError,
+  getDeviceAgentLocationTime,
+  getDeviceAgentNoCoordinatesReason,
+  getDeviceAgentRingState,
+  isDeviceAgentSilentDnd,
   DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS,
   DEVICE_AGENT_RESTRICTIONS,
   DEVICE_AGENT_STALE_AFTER_MS,
@@ -84,7 +108,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     appliedPolicyVersion: 3,
     enrolledAtUtc: '2026-12-01T00:00:00Z',
     lastHeartbeatAtUtc: '2026-12-05T01:50:00Z',
-    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null, lockReset: null, kiosk: null },
+    lastHeartbeat: { apps: [app()], policyProblems: [], sentAtMs: NOW - 600_000, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null },
     revokedAtUtc: null,
     revokedBy: null,
     canResetLockPassword: false,
@@ -92,6 +116,10 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     kioskState: null,
     kioskNeedsAttention: false,
     kioskAttentionReason: null,
+    findDeviceInScope: false,
+    findDeviceReporting: false,
+    canFindDevice: false,
+    latestFindCommand: null,
     ...overrides,
   }
 }
@@ -99,6 +127,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
 function command(overrides: Partial<DeviceAgentCommand> = {}): DeviceAgentCommand {
   return {
     commandId: 12,
+    type: 'reset_lock_password',
     status: 'Pending',
     requestedBy: 'admin',
     requestedAtUtc: '2026-12-05T01:00:00Z',
@@ -127,6 +156,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     restrictions: ['no_factory_reset'],
     screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     kiosk: createDefaultDeviceAgentKioskPolicy(),
+    findDevice: { enabled: false, allStores: false, storeCodes: [] },
     ...overrides,
   }
 }
@@ -195,6 +225,8 @@ assertEqual(
       cashier: null,
       lockReset: null,
       kiosk: null,
+      sound: null,
+      wakeChannel: null,
     },
   }), NOW),
   'healthy',
@@ -246,14 +278,14 @@ assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: false }), NOW), '
 assertEqual(getDeviceAgentDeviceStatus(device({ isDeviceOwner: null }), NOW), 'healthy', '没上报设备所有者状态不算丢失')
 assertEqual(
   getDeviceAgentDeviceStatus(
-    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null, lockReset: null, kiosk: null } }),
+    device({ lastHeartbeat: { apps: [app({ installedVersionCode: 20, lastOutcome: 'TIMED_OUT' })], policyProblems: [], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null } }),
     NOW,
   ),
   'attention',
   '有应用装不上算需处理',
 )
 assertEqual(
-  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null, lockReset: null, kiosk: null } }), NOW),
+  getDeviceAgentDeviceStatus(device({ lastHeartbeat: { apps: [app()], policyProblems: ['unknown restriction'], sentAtMs: null, cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null } }), NOW),
   'attention',
   '平板上报策略问题算需处理',
 )
@@ -319,7 +351,14 @@ const built = buildDeviceAgentPolicyDocument({
   screen: { keyguardDisabled: true, stayOnWhilePluggedIn: undefined as unknown as boolean },
   // 旧版主后台读回来的策略里没有锁机：按默认值（不启用）提交，不能报错。
   kiosk: undefined as never,
+  // 旧策略正文里没有查找设备：按不启用提交。
+  findDevice: undefined as never,
 })
+assertEqual(
+  JSON.stringify(built.findDevice),
+  JSON.stringify({ enabled: false, allStores: false, storeCodes: [] }),
+  '没有查找设备这一节时按关处理',
+)
 assertEqual(
   JSON.stringify(built.kiosk),
   JSON.stringify(createDefaultDeviceAgentKioskPolicy()),
@@ -853,6 +892,8 @@ const heartbeatWithLockReset = (tokenActive: boolean) => ({
   cashier: null,
   lockReset: { tokenRegistered: true, tokenActive },
   kiosk: null,
+  sound: null,
+  wakeChannel: null,
 })
 assertEqual(
   getDeviceAgentLockResetBlocker(device({ canResetLockPassword: true, lastHeartbeat: heartbeatWithLockReset(true) })),
@@ -908,5 +949,232 @@ assertEqual(versionOptions[0].appVersion, '1.0.1', '重复版本号保留先出�
 assertEqual(versionOptions[0].missing, false, '版本发布中心里有的包不标缺失')
 assertEqual(versionOptions[2].missing, true, '策略里填着但版本发布中心里没有的版本号仍列出并标缺失')
 assertEqual(buildDeviceAgentCashierVersionOptions([], [null]).length, 0, '没有包也没有已选值时没有选项')
+
+// ---------- 查找设备 ----------
+assertEqual(getDeviceAgentCommandStage(command({ status: 'Cancelled' })), 'cancelled', '还没取走就被停止响铃取消')
+
+const findReady = { findDeviceInScope: true, findDeviceReporting: true, canFindDevice: true }
+assertEqual(getDeviceAgentFindDeviceStatus(device(findReady)), 'ready', '在范围内、已上报、主后台允许：可以查找')
+assertEqual(getDeviceAgentFindDeviceStatus(device()), 'notInScope', '策略没覆盖（旧版主后台不返回时也一样）')
+assertEqual(
+  getDeviceAgentFindDeviceStatus(device({ findDeviceInScope: true })),
+  'waitingReport',
+  '覆盖了但管家还没开始上报：等下一次同步',
+)
+assertEqual(
+  getDeviceAgentFindDeviceStatus(device({ ...findReady, revokedAtUtc: '2026-12-05T01:00:00Z' })),
+  'revoked',
+  '已吊销优先于其他原因',
+)
+assertEqual(
+  getDeviceAgentFindDeviceStatus(device({ ...findReady, canFindDevice: false })),
+  'unavailable',
+  '条件都满足但主后台说不行：兜底提示刷新',
+)
+
+const findCommand = (overrides: Partial<DeviceAgentCommand> = {}) => command({ type: 'locate', expiresAtUtc: '2026-12-05T01:30:00Z', ...overrides })
+assertEqual(getDeviceAgentFindCommandType(findCommand()), 'locate', '认识的查找指令')
+assertEqual(getDeviceAgentFindCommandType(findCommand({ type: 'stop_ring' })), 'stop_ring', '停止响铃')
+assertEqual(getDeviceAgentFindCommandType(findCommand({ type: 'reset_lock_password' })), null, '重置锁屏密码不算查找指令')
+assertEqual(getDeviceAgentFindCommandType(findCommand({ type: 'LOCATE' })), null, '大小写不对的不认')
+assertEqual(getDeviceAgentFindCommandType(findCommand({ type: null })), null, '旧版主后台不带类型')
+assertEqual(getDeviceAgentFindCommandType(null), null, '没有指令')
+
+assertEqual(getDeviceAgentFindActionBlocker(device(), 'locate'), 'unavailable', '主后台不允许时按钮不能点')
+assertEqual(getDeviceAgentFindActionBlocker(device(findReady), 'ring'), null, '可以响铃')
+assertEqual(
+  getDeviceAgentFindActionBlocker(device({ ...findReady, revokedAtUtc: '2026-12-05T01:00:00Z' }), 'stop_ring'),
+  'unavailable',
+  '已吊销时不能点（即使主后台回的旧数据说可以）',
+)
+const pendingLocate = device({ ...findReady, latestFindCommand: findCommand() })
+assertEqual(getDeviceAgentFindActionBlocker(pendingLocate, 'locate'), 'pending', '上一条立即定位还在等：不重复下')
+assertEqual(getDeviceAgentFindActionBlocker(pendingLocate, 'ring'), null, '在等的是定位，响铃照样能下')
+assertEqual(
+  getDeviceAgentFindActionBlocker(
+    device({ ...findReady, latestFindCommand: findCommand({ deliveredAtUtc: '2026-12-05T01:10:00Z' }) }),
+    'locate',
+  ),
+  'pending',
+  '平板取走了但还没报结果，仍算在等',
+)
+assertEqual(
+  getDeviceAgentFindActionBlocker(device({ ...findReady, latestFindCommand: findCommand({ status: 'Done' }) }), 'locate'),
+  null,
+  '上一条有结果后可以再下',
+)
+assertEqual(
+  getDeviceAgentFindActionBlocker(device({ ...findReady, latestFindCommand: findCommand({ type: 'ring' }) }), 'stop_ring'),
+  null,
+  '响铃在等时可以停止响铃（会取消它）',
+)
+
+assertEqual(getDeviceAgentFindResultDetail('STARTED'), 'STARTED', '认识的回报原因')
+assertEqual(getDeviceAgentFindResultDetail('fused 35m'), null, '定位成功时的原文不当原因码')
+assertEqual(getDeviceAgentFindResultDetail(null), null, '没有原因')
+assertEqual(getDeviceAgentLocationError(null), null, '没有错误')
+assertEqual(getDeviceAgentLocationError('NO_FIX'), 'NO_FIX', '认识的错误码')
+assertEqual(getDeviceAgentLocationError('GPS_BROKEN'), 'other', '不认识的错误码归成其他')
+
+const sound = (overrides: Partial<DeviceAgentHeartbeatSound> = {}): DeviceAgentHeartbeatSound => ({
+  dnd: 'OFF',
+  ringing: false,
+  lastRing: null,
+  ...overrides,
+})
+assert(isDeviceAgentSilentDnd(sound({ dnd: 'NONE' })), '完全静音要提醒')
+assert(!isDeviceAgentSilentDnd(sound({ dnd: 'ALARMS' })), '仅限闹钟能穿透，不提醒')
+assert(!isDeviceAgentSilentDnd(null), '没上报不提醒')
+assertEqual(getDeviceAgentRingState(null), 'notReported', '没上报声音一节')
+assertEqual(getDeviceAgentRingState(sound()), 'never', '从没响过')
+assertEqual(
+  getDeviceAgentRingState(sound({ ringing: true, lastRing: { startedAtMs: 1, endedAtMs: null, endedBy: null } })),
+  'ringing',
+  '正在响',
+)
+assertEqual(
+  getDeviceAgentRingState(sound({ lastRing: { startedAtMs: 1, endedAtMs: 60_001, endedBy: 'LOCAL_STOP' } })),
+  'ended',
+  '响过',
+)
+assertEqual(getDeviceAgentCommandDelivery({ state: 'CONNECTED', lastOkAtMs: 1 }), 'instant', '唤醒通道连着：几秒内')
+assertEqual(getDeviceAgentCommandDelivery({ state: 'BACKOFF', lastOkAtMs: 1 }), 'nextSync', '退避中：等下一轮同步')
+assertEqual(getDeviceAgentCommandDelivery(null), 'nextSync', '没上报：等下一轮同步')
+assertEqual(getDeviceAgentKnownValue('LOCAL_STOP', DEVICE_AGENT_RING_END_REASONS), 'LOCAL_STOP', '认识的结束方式')
+assertEqual(getDeviceAgentKnownValue('<b>x</b>', DEVICE_AGENT_RING_END_REASONS), null, '不认识的按原文显示，不当文案键')
+
+function locationRecord(overrides: Partial<DeviceAgentLocation> = {}): DeviceAgentLocation {
+  return {
+    id: 1,
+    reason: 'periodic',
+    capturedAtUtc: '2026-12-05T01:00:00Z',
+    receivedAtUtc: '2026-12-05T01:00:05Z',
+    latitude: -32.9283,
+    longitude: 151.7817,
+    accuracyMeters: 35,
+    provider: 'fused',
+    isStale: false,
+    wifiSsid: 'HB-Store',
+    wifiBssid: 'aa:bb:cc:dd:ee:ff',
+    clientIp: '1.2.3.4',
+    batteryPercent: 87,
+    charging: true,
+    errorCode: null,
+    ...overrides,
+  }
+}
+const noFix = locationRecord({ id: 3, latitude: null, longitude: null, accuracyMeters: null, capturedAtUtc: null, errorCode: 'NO_FIX' })
+// 接口给的是新的在前：3（没坐标）、2、1。
+const locationHistory = [noFix, locationRecord({ id: 2, latitude: -32.93, isStale: true }), locationRecord({ id: 1 })]
+const track = buildDeviceAgentLocationTrack(locationHistory)
+assertEqual(track.map((point) => point.key).join(','), '1,2', '轨迹从旧到新、只取有坐标的记录')
+assertEqual(track[1].isStale, true, '旧位置标记带到地图点上')
+assertEqual(getDeviceAgentLocationTime(noFix), '2026-12-05T01:00:05Z', '没取到位置时用主后台收到的时间')
+assertEqual(getDeviceAgentLocationTime(locationRecord()), '2026-12-05T01:00:00Z', '优先用平板取到位置的时间')
+assertEqual(getDeviceAgentNoCoordinatesReason([]), 'noRecords', '一条记录都没有')
+assertEqual(getDeviceAgentNoCoordinatesReason(locationHistory), null, '有任何一条带坐标就能画地图')
+assertEqual(
+  getDeviceAgentNoCoordinatesReason([locationRecord({ latitude: null, longitude: null, errorCode: 'LOCATION_OFF' }), noFix]),
+  'LOCATION_OFF',
+  '都没坐标时按最新一条的原因',
+)
+assertEqual(
+  getDeviceAgentNoCoordinatesReason([locationRecord({ latitude: null, longitude: null, errorCode: null })]),
+  'other',
+  '没坐标也没说原因',
+)
+
+// 策略：查找设备的范围必须明确（与管家自升级同一条规则）。
+assertEqual(
+  issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: [] } })),
+  'findDeviceScopeRequired@findDevice.storeCodes',
+  '打开查找设备却没选范围：门店留空不代表全部',
+)
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [] } })), '', '明确打开全部门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: ['1042'] } })), '', '只开指定门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: false, allStores: false, storeCodes: [] } })), '', '关着时不要求范围')
+assert(
+  !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [] } })),
+  '查找设备开关变了算改动',
+)
+assertEqual(
+  JSON.stringify(buildDeviceAgentPolicyDocument(policyDocument({
+    findDevice: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''] },
+  })).findDevice),
+  JSON.stringify({ enabled: true, allStores: false, storeCodes: ['1042'] }),
+  '查找设备门店去空白、去重复',
+)
+const findDoc = (findDevice: DeviceAgentPolicyDocument['findDevice']) => policyDocument({ findDevice })
+assertEqual(
+  getDeviceAgentFindDeviceScopeExpansion(
+    findDoc({ enabled: false, allStores: false, storeCodes: ['1042'] }),
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042', '1012'] }),
+  )?.addedStoreCodes.join(','),
+  '1042,1012',
+  '原来没开：现在范围里的全算新加的',
+)
+assertEqual(
+  getDeviceAgentFindDeviceScopeExpansion(
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042'] }),
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042'] }),
+  ),
+  null,
+  '范围没变不提醒',
+)
+assertEqual(
+  getDeviceAgentFindDeviceScopeExpansion(
+    { ...policyDocument(), findDevice: undefined as never },
+    findDoc({ enabled: true, allStores: true, storeCodes: [] }),
+  )?.allStores,
+  true,
+  '旧版主后台读回来的策略没有这一节：按没开，新打开全部门店要提醒',
+)
+assertEqual(
+  getDeviceAgentFindDeviceScopeExpansion(
+    findDoc({ enabled: true, allStores: true, storeCodes: [] }),
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042'] }),
+  ),
+  null,
+  '从全部收窄成名单不提醒',
+)
+
+// 动态拼出来的文案键（按枚举值拼）静态契约测试扫不到，这里逐个核对中英文都有。
+type Messages = { [key: string]: Messages | string }
+function hasMessage(messages: Messages, path: string) {
+  let node: Messages | string | undefined = messages
+  for (const segment of path.split('.')) {
+    if (typeof node !== 'object' || node === null) {
+      return false
+    }
+    node = node[segment]
+  }
+  return typeof node === 'string'
+}
+const dynamicKeys = [
+  ...DEVICE_AGENT_FIND_COMMAND_TYPES.map((type) => `deviceAgent.findDevice.actions.${type}`),
+  ...['ready', 'revoked', 'notInScope', 'waitingReport', 'unavailable'].map((status) => `deviceAgent.findDevice.status.${status}`),
+  ...['waiting', 'delivered', 'done', 'failed', 'unsupported', 'unknown', 'expired', 'cancelled'].flatMap((stage) => [
+    `deviceAgent.findDevice.stage.${stage}`,
+    `deviceAgent.findDevice.stageHint.${stage}`,
+    `deviceAgent.lockReset.stage.${stage}`,
+  ]),
+  ...DEVICE_AGENT_FIND_RESULT_DETAILS.map((code) => `deviceAgent.findDevice.resultDetail.${code}`),
+  ...[...DEVICE_AGENT_LOCATION_ERRORS, 'other'].map((code) => `deviceAgent.findDevice.location.error.${code}`),
+  ...DEVICE_AGENT_LOCATION_REASONS.map((reason) => `deviceAgent.findDevice.location.reason.${reason}`),
+  ...DEVICE_AGENT_DND_VALUES.map((value) => `deviceAgent.findDevice.dndValue.${value}`),
+  ...DEVICE_AGENT_RING_END_REASONS.map((value) => `deviceAgent.findDevice.ring.endedBy.${value}`),
+  ...DEVICE_AGENT_WAKE_CHANNEL_STATES.map((value) => `deviceAgent.findDevice.wakeChannel.${value}`),
+  ...[1, 7, 30, 90].map((days) => `deviceAgent.findDevice.location.daysOptions.${days}`),
+  ...['locate', 'ring', 'stop_ring'].map((type) => `deviceAgent.findDevice.success.${type}`),
+]
+for (const key of dynamicKeys) {
+  assert(hasMessage(deviceAgentMessagesZh as Messages, key), `中文缺少文案键 ${key}`)
+  assert(hasMessage(deviceAgentMessagesEn as Messages, key), `英文缺少文案键 ${key}`)
+}
+// 锁机重置一节的阶段提示：Pending 走 stageHint.pending，其余按阶段名拼。
+for (const stage of ['done', 'failed', 'unsupported', 'unknown', 'expired', 'cancelled']) {
+  assert(hasMessage(deviceAgentMessagesZh as Messages, `deviceAgent.lockReset.stageHint.${stage}`), `中文缺少 lockReset.stageHint.${stage}`)
+  assert(hasMessage(deviceAgentMessagesEn as Messages, `deviceAgent.lockReset.stageHint.${stage}`), `英文缺少 lockReset.stageHint.${stage}`)
+}
 
 console.log('deviceAgent logic.test: ok')

@@ -15,6 +15,7 @@ import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
 import com.hbweb.deviceagent.core.InstallLedger
 import com.hbweb.deviceagent.core.KioskRuntime
+import com.hbweb.deviceagent.core.RingRuntime
 import com.hbweb.deviceagent.core.UnlockChallenge
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -161,6 +162,30 @@ internal class AgentStore(context: Context) {
       prefs.edit().putInt(KEY_STAY_ON_ORIGINAL, value ?: -1).commit()
     }
 
+  /** 查找设备打开时系统定位是关着的、由管家打开的。只有它为 true 时，查找设备关掉才把定位关回去。 */
+  var locationEnabledByAgent: Boolean
+    get() = prefs.getBoolean(KEY_LOCATION_ENABLED_BY_AGENT, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_LOCATION_ENABLED_BY_AGENT, value).commit()
+    }
+
+  /**
+   * no_config_location 是查找设备加的（不在 [appliedRestrictions] 里，那份只记策略 restrictions 的）。
+   * 只有它为 true 时，查找设备关掉才撤销这条限制，不动别人设的。
+   */
+  var locationRestrictedByAgent: Boolean
+    get() = prefs.getBoolean(KEY_LOCATION_RESTRICTED_BY_AGENT, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_LOCATION_RESTRICTED_BY_AGENT, value).commit()
+    }
+
+  /** 最近一次响铃，以及响铃结束时要还原的音量与静音状态。 */
+  var ringRuntime: RingRuntime
+    get() = RingRuntime.fromJson(prefs.getString(KEY_RING, null))
+    set(value) {
+      prefs.edit().putString(KEY_RING, value.toJson()).commit()
+    }
+
   /** 本机收银 App 报上来的门店号与设备号；没报过为 null。三项一次写入，不会读到半截。 */
   var cashierLink: CashierLink?
     get() {
@@ -299,5 +324,8 @@ internal class AgentStore(context: Context) {
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
     const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
     const val KEY_LAST_SYNC_SUMMARY = "lastSyncSummary"
+    const val KEY_LOCATION_ENABLED_BY_AGENT = "locationEnabledByAgent"
+    const val KEY_LOCATION_RESTRICTED_BY_AGENT = "locationRestrictedByAgent"
+    const val KEY_RING = "findDeviceRing"
   }
 }

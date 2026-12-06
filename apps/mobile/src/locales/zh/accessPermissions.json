@@ -199,6 +199,14 @@
       "name": "重置受管平板锁屏密码",
       "description": "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"
     },
+    "DeviceRegistration.DeviceAgent.ViewLocation": {
+      "name": "查看受管平板位置",
+      "description": "Web 页面 /system/device-agent - 查看受管安卓平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.FindDevice": {
+      "name": "查找受管平板",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"

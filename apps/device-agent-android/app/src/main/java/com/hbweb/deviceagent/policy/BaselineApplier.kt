@@ -3,18 +3,22 @@ package com.hbweb.deviceagent.policy
 import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
 import android.content.Context
+import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.UserManager
 import android.provider.Settings
 import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.core.DevicePolicy
+import com.hbweb.deviceagent.core.FindDeviceRules
 import com.hbweb.deviceagent.core.ScreenPolicy
 import com.hbweb.deviceagent.core.SystemUpdateRule
 import com.hbweb.deviceagent.install.PackageInspector
 
 /**
- * 把策略里的基线设置套到本机：防卸载、运行时权限、系统更新窗口、用户限制、锁屏与插电常亮。
+ * 把策略里的基线设置套到本机：防卸载、运行时权限、系统更新窗口、用户限制、锁屏与插电常亮，
+ * 以及查找设备要的定位权限、系统定位开关与 no_config_location。
  * 每一项单独容错——一项设不上不影响其它项，失败原因收集起来随心跳上报。
  */
 internal class BaselineApplier(
@@ -23,8 +27,11 @@ internal class BaselineApplier(
   private val inspector: PackageInspector,
 ) {
   private val manager = context.getSystemService(DevicePolicyManager::class.java)
+  private val locationManager = context.getSystemService(LocationManager::class.java)
+  private val userManager = context.getSystemService(UserManager::class.java)
   private val admin = AdminReceiver.component(context)
   private val resolver = context.contentResolver
+  private val packageName = context.packageName
 
   fun apply(policy: DevicePolicy): List<String> {
     val problems = mutableListOf<String>()
@@ -60,9 +67,72 @@ internal class BaselineApplier(
       )
     }
 
-    applyRestrictions(policy.restrictions, problems)
+    applyRestrictions(policy.restrictions, policy.findDevice.enabled, problems)
     applyScreen(policy.screen, problems)
+    applyFindDevice(policy.findDevice.enabled, policy.restrictions, problems)
     return problems
+  }
+
+  /**
+   * 查找设备的基线。开：给自己授定位三项（策略固定、店员改不了）和通知权限，系统定位关着就打开，
+   * 加 no_config_location 不让店员关定位。关：自己的三项定位权限固定为拒绝，只撤销管家自己改过的
+   * （定位开关、no_config_location）。唤醒通道与响铃的启停在 PolicySync 里，不在这里。
+   */
+  private fun applyFindDevice(enabled: Boolean, desiredRestrictions: Set<String>, problems: MutableList<String>) {
+    if (enabled) {
+      // 顺序有讲究：后台定位要在前台定位授了之后才授得上。通知权限安卓 13 才有，更旧的系统通知不用授权。
+      val notifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        listOf(android.Manifest.permission.POST_NOTIFICATIONS)
+      } else {
+        emptyList()
+      }
+      for (permission in LOCATION_PERMISSIONS + notifications) {
+        setSelfPermission(permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED, "授权", problems)
+      }
+      if (!locationManager.isLocationEnabled) {
+        attempt(problems, "查找设备 打开系统定位") {
+          // 先记再改：改了没记上的话，关掉查找设备时会漏了把定位关回去。
+          store.locationEnabledByAgent = true
+          manager.setLocationEnabled(admin, true)
+        }
+      }
+      if (!userManager.hasUserRestriction(FindDeviceRules.LOCATION_RESTRICTION)) {
+        attempt(problems, "查找设备 加限制 ${FindDeviceRules.LOCATION_RESTRICTION}") {
+          store.locationRestrictedByAgent = true
+          manager.addUserRestriction(admin, FindDeviceRules.LOCATION_RESTRICTION)
+        }
+      }
+      return
+    }
+
+    // 关掉：通知权限不收回（无害，其它前台服务也要用）；定位三项固定为拒绝。
+    for (permission in LOCATION_PERMISSIONS.reversed()) {
+      setSelfPermission(permission, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED, "收回", problems)
+    }
+    // 策略的通用限制里明确要这一条时不撤（目前白名单里没有它，防的是以后加进去）。
+    if (store.locationRestrictedByAgent && FindDeviceRules.LOCATION_RESTRICTION !in desiredRestrictions) {
+      if (attempt(problems, "查找设备 撤销限制 ${FindDeviceRules.LOCATION_RESTRICTION}") {
+          manager.clearUserRestriction(admin, FindDeviceRules.LOCATION_RESTRICTION)
+        }
+      ) {
+        store.locationRestrictedByAgent = false
+      }
+    }
+    if (store.locationEnabledByAgent) {
+      if (attempt(problems, "查找设备 关回系统定位") { manager.setLocationEnabled(admin, false) }) {
+        store.locationEnabledByAgent = false
+      }
+    }
+  }
+
+  /** 设备所有者给自己设运行时权限状态；已经是目标状态就不动，免得每轮都调系统接口。 */
+  private fun setSelfPermission(permission: String, state: Int, verb: String, problems: MutableList<String>) {
+    attempt(problems, "查找设备 $verb $permission") {
+      if (manager.getPermissionGrantState(admin, packageName, permission) != state) {
+        // 返回 false 多半是开通时选了「不允许管理员授传感器权限」，如实上报。
+        check(manager.setPermissionGrantState(admin, packageName, permission, state)) { "系统拒绝" }
+      }
+    }
   }
 
   /**
@@ -104,10 +174,11 @@ internal class BaselineApplier(
   /**
    * 只做差异：策略里去掉的限制要撤销，但只撤销管家自己加过的。
    * 策略里的名字就是安卓的限制键（例如 no_factory_reset），解析时已经用白名单筛过。
+   * 查找设备开着时它要的 no_config_location 不在这里撤（见 FindDeviceRules.restrictionsToClear）。
    */
-  private fun applyRestrictions(desired: Set<String>, problems: MutableList<String>) {
+  private fun applyRestrictions(desired: Set<String>, findDeviceEnabled: Boolean, problems: MutableList<String>) {
     val applied = store.appliedRestrictions.toMutableSet()
-    for (name in applied - desired) {
+    for (name in FindDeviceRules.restrictionsToClear(applied, desired, findDeviceEnabled)) {
       if (attempt(problems, "撤销限制 $name") { manager.clearUserRestriction(admin, name) }) applied -= name
     }
     for (name in desired) {
@@ -147,6 +218,13 @@ internal class BaselineApplier(
   }
 
   private companion object {
+    /** 查找设备要的定位三项。后台定位必须排在前台定位之后。 */
+    val LOCATION_PERMISSIONS = listOf(
+      android.Manifest.permission.ACCESS_FINE_LOCATION,
+      android.Manifest.permission.ACCESS_COARSE_LOCATION,
+      android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+    )
+
     /** 「插电常亮」的取值是充电方式的位或：交流、USB、无线都算；安卓 13 起再加上底座。 */
     val STAY_ON_ANY_POWER: Int =
       BatteryManager.BATTERY_PLUGGED_AC or

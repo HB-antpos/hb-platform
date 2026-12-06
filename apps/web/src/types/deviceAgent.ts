@@ -117,6 +117,31 @@ export interface DeviceAgentHeartbeatKiosk {
   detail: string | null
 }
 
+/** 最近一次响铃。startedAtMs / endedAtMs 是平板时钟；还在响时 endedAtMs、endedBy 为 null。 */
+export interface DeviceAgentHeartbeatLastRing {
+  startedAtMs: number | null
+  endedAtMs: number | null
+  /** TIMEOUT（响满）/ LOCAL_STOP（店里按停）/ REMOTE_STOP（总部停止）/ ERROR；只当文本，认识的才翻成人话。 */
+  endedBy: string | null
+}
+
+/**
+ * 管家上报的声音现状（心跳里的 sound 一节，只有「查找设备」开着时才报）。全部来自平板，属不可信内容：
+ * dnd 是勿扰档位原文（OFF / PRIORITY / ALARMS / NONE / UNKNOWN），NONE = 完全静音，闹钟也不响。
+ */
+export interface DeviceAgentHeartbeatSound {
+  dnd: string | null
+  ringing: boolean | null
+  lastRing: DeviceAgentHeartbeatLastRing | null
+}
+
+/** 管家上报的唤醒通道（长轮询）现状：CONNECTED 正挂着等指令 / BACKOFF 出错在退避 / OFF 没开。只当文本。 */
+export interface DeviceAgentHeartbeatWakeChannel {
+  state: string | null
+  /** 最近一次等待接口成功返回的时间（平板时钟）。 */
+  lastOkAtMs: number | null
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[]
   policyProblems: string[]
@@ -124,14 +149,25 @@ export interface DeviceAgentHeartbeat {
   cashier: DeviceAgentHeartbeatCashier | null
   lockReset: DeviceAgentHeartbeatLockReset | null
   kiosk: DeviceAgentHeartbeatKiosk | null
+  /** 查找设备关着、或旧版管家时为 null。位置（location）不在这里：管理端接口已删掉，只能走单独权限的位置历史接口。 */
+  sound: DeviceAgentHeartbeatSound | null
+  wakeChannel: DeviceAgentHeartbeatWakeChannel | null
 }
 
-/** 指令状态。Expired 只出现在管理端结果里：还没被平板取走就过了有效期。 */
-export type DeviceAgentCommandStatus = 'Pending' | 'Done' | 'Failed' | 'Unsupported' | 'Unknown' | 'Expired'
+/**
+ * 指令状态。Expired 只出现在管理端结果里：还没被平板取走就过了有效期。
+ * Cancelled：下「停止响铃」时，还没被平板取走的响铃指令被取消。
+ */
+export type DeviceAgentCommandStatus = 'Pending' | 'Done' | 'Failed' | 'Unsupported' | 'Unknown' | 'Expired' | 'Cancelled'
 
-/** 总部给一台平板下的一条指令（目前只有重置锁屏密码）。 */
+/** 「查找设备」的三种指令。 */
+export type DeviceAgentFindCommandType = 'locate' | 'ring' | 'stop_ring'
+
+/** 总部给一台平板下的一条指令（重置锁屏密码、立即定位、响铃、停止响铃）。 */
 export interface DeviceAgentCommand {
   commandId: number
+  /** 指令类型原文（reset_lock_password / locate / ring / stop_ring）；只当文本，认识的才翻成人话。旧版主后台不返回时为 null。 */
+  type: string | null
   status: DeviceAgentCommandStatus
   requestedBy: string | null
   requestedAtUtc: string | null
@@ -169,6 +205,51 @@ export interface DeviceAgentDevice {
   /** 主后台按状态表判定的「需处理」；旧版主后台不返回，按不需要处理。 */
   kioskNeedsAttention: boolean
   kioskAttentionReason: DeviceAgentKioskAttentionReason | null
+  /** 当前策略的「查找设备」覆盖这台平板。旧版主后台不返回，按不覆盖处理。 */
+  findDeviceInScope: boolean
+  /** 最近一次心跳里带着位置一节：管家支持并已开始上报。 */
+  findDeviceReporting: boolean
+  /** 主后台判断：现在能不能下「立即定位 / 响铃 / 停止响铃」（没吊销、在范围内、已开始上报）。 */
+  canFindDevice: boolean
+  /** 最近一条 locate / ring / stop_ring 指令；从没下过为 null。 */
+  latestFindCommand: DeviceAgentCommand | null
+}
+
+/**
+ * 一条位置记录（主后台按「位置变了、换了 Wi-Fi / 公网 IP、满 1 小时、立即定位」才写一行）。
+ * 坐标属于敏感信息，只走要 ViewLocation 权限的接口。除了 clientIp（主后台记的）都来自平板，只当文本展示。
+ */
+export interface DeviceAgentLocation {
+  id: number
+  /** periodic（定时上报）/ locate（总部「立即定位」）。 */
+  reason: string | null
+  /** 平板取到位置的时间（平板时钟）；没取到位置为 null。 */
+  capturedAtUtc: string | null
+  /** 主后台收到的时间（服务器时钟）。 */
+  receivedAtUtc: string | null
+  /** 经纬度要么都有、要么都是 null（越界或只有一半的当没有）。 */
+  latitude: number | null
+  longitude: number | null
+  accuracyMeters: number | null
+  provider: string | null
+  /** 平板这一轮没取到新位置，报的是系统缓存的旧位置。 */
+  isStale: boolean
+  wifiSsid: string | null
+  wifiBssid: string | null
+  clientIp: string | null
+  batteryPercent: number | null
+  charging: boolean | null
+  /** PERMISSION_DENIED / LOCATION_OFF / NO_FIX；取到位置为 null。 */
+  errorCode: string | null
+}
+
+export interface DeviceAgentLocationHistory {
+  deviceId: string
+  storeCode: string
+  /** 平板最近一次心跳的时间。位置没变时不会每次都写记录，「最后在线」看这一项。 */
+  lastHeartbeatAtUtc: string | null
+  /** 新的在前，最多 2000 条。 */
+  items: DeviceAgentLocation[]
 }
 
 /** 版本发布中心里能选的收银正式包，口径与主后台保存策略时的校验一致。 */
@@ -268,6 +349,16 @@ export interface DeviceAgentKioskPolicy {
   maintenancePackages: string[]
 }
 
+/**
+ * 查找设备（定位上报、立即定位、远程响铃）。范围与管家自升级同一种写法：指定门店，或明确打开「全部」；门店留空不代表全部。
+ * 旧策略正文里没有这一节时按不启用处理。
+ */
+export interface DeviceAgentFindDevicePolicy {
+  enabled: boolean
+  allStores: boolean
+  storeCodes: string[]
+}
+
 /** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */
 export interface DeviceAgentPolicyDocument {
   cashier: DeviceAgentCashierPolicy
@@ -277,6 +368,7 @@ export interface DeviceAgentPolicyDocument {
   restrictions: DeviceAgentRestriction[]
   screen: DeviceAgentScreenPolicy
   kiosk: DeviceAgentKioskPolicy
+  findDevice: DeviceAgentFindDevicePolicy
 }
 
 export interface DeviceAgentPolicy {

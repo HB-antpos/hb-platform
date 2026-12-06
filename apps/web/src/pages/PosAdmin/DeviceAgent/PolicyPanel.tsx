@@ -44,6 +44,7 @@ import {
   buildDeviceAgentCashierVersionOptions,
   buildDeviceAgentPolicyDocument,
   getDeviceAgentConflictFeedback,
+  getDeviceAgentFindDeviceScopeExpansion,
   getDeviceAgentKioskScopeExpansion,
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPolicyInvalidReason,
@@ -171,9 +172,15 @@ export default function PolicyPanel({
   // 服务器上没有管家安装包时不能新启用；已经启用的要留着开关，才能关掉。
   const agentArtifactMissing = policy.availableAgentVersionCode === null
   const kioskAllStores = watched?.kiosk?.allStores === true
+  const findDeviceEnabled = watched?.findDevice?.enabled === true
+  const findDeviceAllStores = watched?.findDevice?.allStores === true
   const kioskSettingsAccess: DeviceAgentKioskSettingsAccess = watched?.kiosk?.settingsAccess === 'none' ? 'none' : 'full'
   // 保存确认框里的两类提醒：锁机范围变大了（列出新加的门店）、整包放行设置却没勾全「强烈建议」的限制项。
   const kioskScopeExpansion = pendingDocument ? getDeviceAgentKioskScopeExpansion(policy.document, pendingDocument) : null
+  // 查找设备范围变大了：这些门店的平板会开始上报位置，保存前再提醒一次张贴告示。
+  const findDeviceScopeExpansion = pendingDocument
+    ? getDeviceAgentFindDeviceScopeExpansion(policy.document, pendingDocument)
+    : null
   const missingRecommended = pendingDocument ? getDeviceAgentMissingRecommendedRestrictions(pendingDocument) : []
   const formatStore = (storeCode: string) => {
     const name = storeNameMap.get(storeCode)
@@ -665,6 +672,57 @@ export default function PolicyPanel({
             />
           </Card>
 
+          {/* 查找设备（定位上报、立即定位、远程响铃）：范围写法与管家自升级一致，门店留空不代表全部。 */}
+          <Card size="small" title={t('deviceAgent.policy.findDevice.title')}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.findDevice.agentNote')}
+            </Typography.Paragraph>
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={t('deviceAgent.policy.findDevice.noticeTitle')}
+              description={(
+                <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+                  <li>{t('deviceAgent.policy.findDevice.noticeSign')}</li>
+                  <li>{t('deviceAgent.policy.findDevice.noticePrivacy')}</li>
+                  <li>{t('deviceAgent.policy.findDevice.noticePermissions')}</li>
+                </ul>
+              )}
+            />
+            <Form.Item
+              name={['findDevice', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.findDevice.enabled')}
+              extra={t('deviceAgent.policy.findDevice.enabledHint')}
+            >
+              <Switch />
+            </Form.Item>
+            <Form.Item
+              name={['findDevice', 'storeCodes']}
+              label={t('deviceAgent.policy.findDevice.storeCodes')}
+              extra={t('deviceAgent.policy.findDevice.storeCodesHint')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                optionFilterProp="label"
+                placeholder={t('deviceAgent.policy.findDevice.storeCodesPlaceholder')}
+                options={storeOptions}
+                disabled={!findDeviceEnabled || findDeviceAllStores || undefined}
+              />
+            </Form.Item>
+            <Form.Item
+              name={['findDevice', 'allStores']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.findDevice.allStores')}
+              extra={t('deviceAgent.policy.findDevice.allStoresHint')}
+              style={{ marginBottom: 0 }}
+            >
+              <Switch disabled={!findDeviceEnabled || undefined} />
+            </Form.Item>
+          </Card>
+
           <Card size="small" title={t('deviceAgent.policy.systemUpdate.title')}>
             <Form.Item
               name={['systemUpdate', 'type']}
@@ -816,6 +874,32 @@ export default function PolicyPanel({
                     </>
                   )}
                   <Typography.Text strong>{t('deviceAgent.policy.confirmKioskEffect')}</Typography.Text>
+                </Space>
+              )}
+            />
+          ) : null}
+          {findDeviceScopeExpansion ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={t('deviceAgent.policy.confirmFindDeviceTitle')}
+              description={(
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  {findDeviceScopeExpansion.allStores ? (
+                    <span>{t('deviceAgent.policy.confirmFindDeviceAllStores')}</span>
+                  ) : (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmFindDeviceStores')}</span>
+                      <div style={{ maxHeight: 160, overflowY: 'auto' }}>
+                        <Space size={[4, 4]} wrap>
+                          {findDeviceScopeExpansion.addedStoreCodes.map((code) => (
+                            <Tag key={code} style={{ marginInlineEnd: 0 }}>{formatStore(code)}</Tag>
+                          ))}
+                        </Space>
+                      </div>
+                    </>
+                  )}
+                  <Typography.Text strong>{t('deviceAgent.policy.confirmFindDeviceEffect')}</Typography.Text>
                 </Space>
               )}
             />

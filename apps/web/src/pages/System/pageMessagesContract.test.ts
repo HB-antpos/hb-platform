@@ -126,6 +126,8 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/ChangeStoreModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
+      // 查找设备（立即定位 / 响铃 / 位置记录）区块
+      'src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',

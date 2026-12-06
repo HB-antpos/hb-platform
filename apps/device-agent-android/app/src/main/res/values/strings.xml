@@ -63,4 +63,13 @@
   <string name="kiosk_unlock_not_enrolled">This tablet isn\'t registered with head office yet, so reply codes can\'t be used.</string>
   <string name="kiosk_unlock_maintenance">Maintenance mode is on. Minutes until it ends: %1$d</string>
   <string name="kiosk_unlock_suspended">Kiosk mode is off. It will lock again after the tablet next syncs with head office.</string>
+
+  <string name="find_wake_channel">Find device</string>
+  <string name="find_wake_notification">HB Device Agent: Find device is on</string>
+  <string name="find_ring_channel">Find device ringing</string>
+  <string name="find_ring_notification">Head office is locating this tablet</string>
+  <string name="find_ring_stop">Stop</string>
+  <!-- 响铃全屏页中英文同屏（店员可能只看得懂其中一种），不按系统语言切换。 -->
+  <string name="find_ring_title" translatable="false">This tablet is being located by HQ\n总部正在查找这台平板</string>
+  <string name="find_ring_button" translatable="false">找到了，停止\nFound it — stop</string>
 </resources>

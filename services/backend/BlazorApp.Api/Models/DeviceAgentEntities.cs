@@ -175,3 +175,71 @@ public sealed class DeviceAgentCommand : BaseEntity
     [SugarColumn(Length = 200, IsNullable = true)]
     public string? ResultDetail { get; set; }
 }
+
+/// <summary>
+/// 受管平板的位置记录（查找设备）。不是每次心跳都写：位置、所连 Wi-Fi、公网 IP、错误变了，
+/// 或离上一条满一小时，或是总部「立即定位」的结果，才写一行（规则在 DeviceAgentLocationRules）。
+/// 按 ReceivedAtUtc 保留 90 天。表由版本化迁移 20261206.002 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentLocation")]
+public sealed class DeviceAgentLocation : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>写入时这台平板登记的门店（之后改门店不回改历史）。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>periodic / locate。</summary>
+    [SugarColumn(Length = 20, IsNullable = false)]
+    public string Reason { get; set; } = string.Empty;
+
+    /// <summary>平板取到位置的时间（平板时钟，可能不准）；没取到位置为 null。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? CapturedAtUtc { get; set; }
+
+    /// <summary>主后台收到心跳的时间。排序、保留期都按这一列（服务器时钟）。</summary>
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime ReceivedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public double? Latitude { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public double? Longitude { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public double? AccuracyMeters { get; set; }
+
+    [SugarColumn(Length = 20, IsNullable = true)]
+    public string? Provider { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public bool IsStale { get; set; }
+
+    [SugarColumn(Length = 64, IsNullable = true)]
+    public string? WifiSsid { get; set; }
+
+    [SugarColumn(Length = 17, IsNullable = true)]
+    public string? WifiBssid { get; set; }
+
+    [SugarColumn(Length = 50, IsNullable = true)]
+    public string? ClientIp { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? BatteryPercent { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public bool? Charging { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = true)]
+    public string? ErrorCode { get; set; }
+}

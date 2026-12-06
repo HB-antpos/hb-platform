@@ -4,16 +4,19 @@ import android.app.Application
 import android.os.Process
 import android.util.Log
 import com.hbweb.deviceagent.core.CrashLoopGuard
+import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.kiosk.KioskAlarmReceiver
 import com.hbweb.deviceagent.kiosk.KioskController
 import kotlin.system.exitProcess
 
 /**
- * 管家进程的入口。只做一件事：锁机时的崩溃自救。
+ * 管家进程的入口。主要做一件事：锁机时的崩溃自救。
  *
  * 桌面页是默认主屏，它起不来系统会反复重启它，平板就废了。所以锁机期间管家进程每次崩溃都记一笔，
  * 进程再起来时（在显示任何界面之前）看最近 5 分钟崩了几次，到 3 次就本机解除锁机。
  * 不锁机时不记、不查，崩溃照旧交给系统，对一期二期的行为没有影响。
+ *
+ * 另外顺带恢复查找设备：响铃被进程结束打断时还原音量，按缓存的策略重新拉起唤醒通道（见 FindDevice.restore）。
  */
 class AgentApplication : Application() {
   override fun onCreate() {
@@ -45,6 +48,9 @@ class AgentApplication : Application() {
       if (quietExit) exitQuietly(thread, error)
       previous?.uncaughtException(thread, error)
     }
+
+    // 查找设备：进程（重新）起来时，上一次被打断的响铃先还原音量，再按缓存的策略恢复唤醒通道。未解锁时不做。
+    FindDevice.restore(this)
   }
 
   /**
