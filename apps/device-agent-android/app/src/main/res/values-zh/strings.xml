@@ -9,6 +9,9 @@
   <string name="action_retry">重试</string>
   <string name="action_continue">继续</string>
 
+  <string name="language_switch_glyph">EN</string>
+  <string name="language_switch_label">将界面语言切换为英文</string>
+
   <string name="status_title">HB 设备管家</string>
   <string name="status_managed_yes">这台平板由总部管理。</string>
   <string name="status_managed_no">这台平板未受管理（管家不是设备所有者）。</string>

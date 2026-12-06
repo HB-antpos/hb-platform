@@ -42,6 +42,7 @@ import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import com.hbweb.deviceagent.AgentLocale
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.BuildConfig
 import com.hbweb.deviceagent.R
@@ -66,7 +67,7 @@ import kotlin.math.roundToInt
  * 清单里默认停用，锁机打开时 KioskController 才启用它并设为默认主屏。
  *
  * 版式（12-06 定的设计图 A）：左边深色信息卡（门店、时钟、锁机 / 网络 / 同步状态），
- * 右边蓝色「收银」大块带自动进入倒计时，下面一排其余入口，最下面「设备状态」和「管理员解锁」。
+ * 右边蓝色「收银」大块带自动进入倒计时，下面一排其余入口，最下面「设备状态」、中 / 英文切换和「管理员解锁」。
  */
 class KioskHomeActivity : Activity() {
   private lateinit var store: AgentStore
@@ -118,6 +119,9 @@ class KioskHomeActivity : Activity() {
     // 只有调试包认：验证崩溃自救（真机验证清单第 3 项）。
     if (store.kioskCrashTest) throw IllegalStateException("调试开关：桌面页故意崩溃")
     controller = KioskController(this)
+    // 系统重建页面（底栏切了语言、转屏）时带着保存的状态：那是有人正在用，不算「开机后第一次」，
+    // 倒计时照常 60 秒，不然刚点完语言 10 秒就跳进收银。开机、崩溃后重新拉起时没有保存的状态（清单里 stateNotNeeded）。
+    firstResume = savedInstanceState == null
     buildUi()
     setUpSystemBars()
     swallowBack()
@@ -787,7 +791,10 @@ class KioskHomeActivity : Activity() {
     return frame
   }
 
-  /** 最下面一行：左边「设备状态 / 立即同步」，右边「管理员解锁」（单击提示要长按，长按出对话框）。 */
+  /**
+   * 最下面一行：左边「设备状态 / 立即同步」和中 / 英文切换，右边「管理员解锁」（单击提示要长按，长按出对话框）。
+   * 语言按钮跟店员用的「设备状态」放在一起，和要长按的「管理员解锁」隔开。
+   */
   private fun buildFooter(): View {
     val footer = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
@@ -799,6 +806,10 @@ class KioskHomeActivity : Activity() {
       setOnClickListener { startActivity(Intent(this@KioskHomeActivity, StatusActivity::class.java)) }
     }
     footer.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60)))
+    // 安卓 12 没有应用语言接口，不放按钮（见 AgentLocale）。
+    if (AgentLocale.supported) {
+      footer.addView(languageButton(), LinearLayout.LayoutParams(dp(80), dp(60)).apply { marginStart = dp(12) })
+    }
     footer.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     val unlock = pill(filled = false).apply {
       addView(icon(R.drawable.ic_kiosk_lock, 22, MUTED))
@@ -812,6 +823,22 @@ class KioskHomeActivity : Activity() {
     }
     footer.addView(unlock, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(60)))
     return footer
+  }
+
+  /**
+   * 中 / 英文切换（照收银 App 顶栏的语言按钮）：字写要切到的语言，现在中文显示「EN」、现在英文显示「中」；
+   * 读屏念「将界面语言切换为英文」。样式同底栏胶囊；定宽，两种字形来回切时不跳动。
+   * 点了由系统重建页面（AgentLocale），新页面按「有人在用」从 60 秒重新倒计时。
+   */
+  private fun languageButton(): View = text(20f, INK_2, 700).apply {
+    setText(R.string.language_switch_glyph)
+    contentDescription = getString(R.string.language_switch_label)
+    gravity = Gravity.CENTER
+    letterSpacing = 0.04f
+    includeFontPadding = false
+    maxLines = 1
+    pressable(this, rounded(Color.WHITE, 30f, LINE), TILE_RIPPLE, 30f)
+    setOnClickListener { AgentLocale.toggle(this@KioskHomeActivity) }
   }
 
   private fun pill(filled: Boolean): LinearLayout = LinearLayout(this).apply {

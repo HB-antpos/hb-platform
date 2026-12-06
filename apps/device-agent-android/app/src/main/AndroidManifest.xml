@@ -42,12 +42,16 @@
     </intent>
   </queries>
 
+  <!-- localeConfig：页面上的「EN / 中」按钮切管家自己的语言（见 AgentLocale），名单外的语言在管家升级后会被系统重置。
+       它和按钮都只在安卓 13 起有用（targetApi 标明这一点），安卓 12 上系统忽略这个属性、按钮也不显示。 -->
   <application
+      tools:targetApi="33"
       android:name=".AgentApplication"
       android:allowBackup="false"
       android:dataExtractionRules="@xml/data_extraction_rules"
       android:icon="@drawable/ic_launcher"
       android:label="@string/app_name"
+      android:localeConfig="@xml/locales_config"
       android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
     <!-- 组件名 com.hbweb.deviceagent/.AdminReceiver 写进开通二维码与 adb 命令，不能改名。 -->
