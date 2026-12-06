@@ -53,7 +53,17 @@ class KioskHomeMathTest {
     val now = ZonedDateTime.of(2026, 12, 6, 9, 5, 0, 0, sydney).toInstant().toEpochMilli()
     val earlierToday = ZonedDateTime.of(2026, 12, 6, 0, 1, 0, 0, sydney).toInstant().toEpochMilli()
     val lastNight = ZonedDateTime.of(2026, 12, 5, 23, 59, 0, 0, sydney).toInstant().toEpochMilli()
-    assertEquals("HH:mm", KioskHomeMath.syncTimePattern(earlierToday, now, sydney))
-    assertEquals("MM-dd HH:mm", KioskHomeMath.syncTimePattern(lastNight, now, sydney))
+    assertEquals("Hm", KioskHomeMath.syncTimeSkeleton(earlierToday, now, sydney, use24Hour = true))
+    assertEquals("MMMdHm", KioskHomeMath.syncTimeSkeleton(lastNight, now, sydney, use24Hour = true))
+  }
+
+  @Test
+  fun `12小时制时上次同步也用12小时制`() {
+    val sydney = ZoneId.of("Australia/Sydney")
+    val now = ZonedDateTime.of(2026, 12, 6, 19, 35, 0, 0, sydney).toInstant().toEpochMilli()
+    val earlierToday = ZonedDateTime.of(2026, 12, 6, 19, 34, 0, 0, sydney).toInstant().toEpochMilli()
+    val lastNight = ZonedDateTime.of(2026, 12, 5, 23, 59, 0, 0, sydney).toInstant().toEpochMilli()
+    assertEquals("hm", KioskHomeMath.syncTimeSkeleton(earlierToday, now, sydney, use24Hour = false))
+    assertEquals("MMMdhm", KioskHomeMath.syncTimeSkeleton(lastNight, now, sydney, use24Hour = false))
   }
 }

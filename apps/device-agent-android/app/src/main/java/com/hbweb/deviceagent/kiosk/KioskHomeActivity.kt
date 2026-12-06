@@ -329,7 +329,8 @@ class KioskHomeActivity : Activity() {
     val last = store.lastSyncAtMs
     val now = System.currentTimeMillis()
     val syncText = if (last > 0) {
-      DateFormat.format(KioskHomeMath.syncTimePattern(last, now, ZoneId.systemDefault()), Date(last)).toString()
+      val skeleton = KioskHomeMath.syncTimeSkeleton(last, now, ZoneId.systemDefault(), DateFormat.is24HourFormat(this))
+      DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), Date(last)).toString()
     } else {
       getString(R.string.status_none)
     }
@@ -560,17 +561,37 @@ class KioskHomeActivity : Activity() {
 
     // 大时钟：用 dp 而不是 sp，店里把系统字体调大也不会撑破卡片；卡片窄时按宽度缩小。
     val clockDp = ((widthDp - 80f) * 0.36f).coerceAtMost(120f)
-    card.addView(TextClock(this).apply {
-      format12Hour = "h:mm"
-      format24Hour = "HH:mm"
-      setTextSize(TypedValue.COMPLEX_UNIT_DIP, clockDp)
-      setTextColor(ON_DARK)
-      typeface = clockTypeface()
-      fontFeatureSettings = "tnum"
-      letterSpacing = -0.025f
-      includeFontPadding = false
-      maxLines = 1
-    })
+    // 时钟一行：大字时分 + 12 小时制时跟一个小号的 am/pm（按基线对齐）。
+    // 系统没设 12/24 小时制时按语言默认，澳洲英文默认 12 小时制：只写「7:35」分不清早晚（联想实测）。
+    val clockRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    clockRow.addView(
+      TextClock(this).apply {
+        format12Hour = "h:mm"
+        format24Hour = "HH:mm"
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, clockDp)
+        setTextColor(ON_DARK)
+        typeface = clockTypeface()
+        fontFeatureSettings = "tnum"
+        letterSpacing = -0.025f
+        includeFontPadding = false
+        maxLines = 1
+      },
+      wrap(),
+    )
+    clockRow.addView(
+      TextClock(this).apply {
+        // 24 小时制给空格式：什么都不显示。TextClock 自己监听系统 12/24 小时设置，切换后两段一起变。
+        format12Hour = "a"
+        format24Hour = ""
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, clockDp * 0.24f)
+        setTextColor(ON_DARK_DATE)
+        includeFontPadding = false
+        maxLines = 1
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      },
+      wrap().apply { marginStart = dp(10) },
+    )
+    card.addView(clockRow, wrap())
     val datePattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMMdEEEE")
     card.addView(
       TextClock(this).apply {
