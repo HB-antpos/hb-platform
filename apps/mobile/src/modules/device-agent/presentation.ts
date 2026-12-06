@@ -1,0 +1,137 @@
+// 设备管家的展示规则（纯函数，不依赖 React Native）：标签色调、文案键、时间格式。
+// 文案键都在 deviceAgent 命名空间下，与网页端 deviceAgentMessages 同一套键。
+import {
+  getDeviceAgentAge,
+  getDeviceAgentCommandDelivery,
+  getDeviceAgentConnectivity,
+  getDeviceAgentFindDeviceStatus,
+  type DeviceAgentAge,
+  type DeviceAgentCommandStage,
+} from "./logic";
+import type { DeviceAgentDevice, DeviceAgentKioskState } from "./types";
+
+export type DeviceAgentTone = "ok" | "warn" | "info" | "muted" | "danger";
+
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+export interface DeviceAgentTagModel {
+  tone: DeviceAgentTone;
+  label: string;
+  icon?: string;
+}
+
+/** 「3 分钟前」「刚刚」；没有时间返回「从未」。 */
+export function formatDeviceAgentAge(age: DeviceAgentAge | null, t: Translate): string {
+  if (!age) return t("deviceAgent:age.never");
+  return age.unit === "justNow" ? t("deviceAgent:age.justNow") : t(`deviceAgent:age.${age.unit}`, { count: age.count });
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+function toDate(value: string | number | null | undefined): Date | null {
+  if (value === null || value === undefined || value === "" || value === 0) return null;
+  const timestamp = typeof value === "number" ? value : Date.parse(value);
+  return Number.isNaN(timestamp) ? null : new Date(timestamp);
+}
+
+/** 本机时间「12-06」；没有时间返回「—」。 */
+export function formatDeviceAgentDate(value: string | number | null | undefined): string {
+  const date = toDate(value);
+  return date ? `${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : "—";
+}
+
+/** 本机时间：今天的只写「18:42」，其余「12-05 18:42」；没有时间返回「—」。 */
+export function formatDeviceAgentDateTime(value: string | number | null | undefined, now = new Date()): string {
+  const date = toDate(value);
+  if (!date) return "—";
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  return sameDay ? time : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
+}
+
+/** 卡片右上角的在线状态：在线绿；离线 1 小时内灰、超过 1 小时黄；未上报灰；已吊销灰。 */
+export function getDeviceAgentConnectivityTag(device: DeviceAgentDevice, t: Translate, now = Date.now()): DeviceAgentTagModel {
+  const connectivity = getDeviceAgentConnectivity(device, now);
+  const age = formatDeviceAgentAge(getDeviceAgentAge(device.lastHeartbeatAtUtc, now), t);
+  switch (connectivity) {
+    case "revoked":
+      return { tone: "muted", label: t("deviceAgent:connectivity.revoked"), icon: "cancel" };
+    case "neverReported":
+      return { tone: "muted", label: t("deviceAgent:connectivity.neverReported"), icon: "help-circle-outline" };
+    case "online":
+      return { tone: "ok", label: t("deviceAgent:connectivity.online", { age }), icon: "circle-medium" };
+    case "offlineLong":
+      return { tone: "warn", label: t("deviceAgent:connectivity.offline", { age }), icon: "alert-circle-outline" };
+    default:
+      return { tone: "muted", label: t("deviceAgent:connectivity.offline", { age }), icon: "circle-outline" };
+  }
+}
+
+const KIOSK_TONES: Record<DeviceAgentKioskState, DeviceAgentTone> = {
+  OFF: "muted",
+  LOCKED: "info",
+  GRACE: "muted",
+  PENDING_HOME: "info",
+  MAINTENANCE: "warn",
+  SUSPENDED: "warn",
+  SELF_RELEASED: "danger",
+  BLOCKED: "danger",
+  FAILED: "danger",
+};
+
+/** 锁机状态标签。主后台判定「需处理」时一律红色（与网页端一致）；没上报过返回 null。 */
+export function getDeviceAgentKioskTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
+  const state = device.kioskState;
+  if (!state) return null;
+  return {
+    tone: device.kioskNeedsAttention ? "danger" : KIOSK_TONES[state],
+    label: t(`deviceAgent:kiosk.state.${state}`),
+    icon: state === "OFF" || state === "SUSPENDED" || state === "SELF_RELEASED" ? "lock-open-variant-outline" : "lock-outline",
+  };
+}
+
+/** 卡片上的「能否查找」：可查找（唤醒通道连着时注明秒级送达）/ 未开查找 / 等上报；已吊销不显示。 */
+export function getDeviceAgentFindTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
+  const status = getDeviceAgentFindDeviceStatus(device);
+  if (status === "revoked") return null;
+  if (status === "ready") {
+    const instant = getDeviceAgentCommandDelivery(device.lastHeartbeat?.wakeChannel) === "instant";
+    return { tone: "ok", label: t(instant ? "deviceAgent:card.findInstant" : "deviceAgent:card.findReady"), icon: "map-marker-radius-outline" };
+  }
+  if (status === "notInScope") {
+    return { tone: "muted", label: t("deviceAgent:card.findOff"), icon: "map-marker-off-outline" };
+  }
+  return { tone: "muted", label: t("deviceAgent:card.findWaiting"), icon: "map-marker-question-outline" };
+}
+
+/** 指令阶段的色调：做成绿；没做成 / 平板不支持红；过期 / 结果不明黄；等待中蓝；取消灰。 */
+export const DEVICE_AGENT_COMMAND_STAGE_TONES: Record<DeviceAgentCommandStage, DeviceAgentTone> = {
+  waiting: "info",
+  delivered: "info",
+  done: "ok",
+  failed: "danger",
+  unsupported: "danger",
+  unknown: "warn",
+  expired: "warn",
+  cancelled: "muted",
+};
+
+/** 「1042 · Lenovo」；厂商没报时用型号，都没有只写门店号。 */
+export function formatDeviceAgentTitle(device: DeviceAgentDevice): string {
+  const name = device.manufacturer || device.model;
+  return name ? `${device.storeCode} · ${name}` : device.storeCode;
+}
+
+/** 主后台的业务错误码 → 文案键（errors.*）；没有列出的回退到各动作自己的「失败，请稍后重试」。 */
+export const DEVICE_AGENT_ERROR_KEYS: Record<string, string> = Object.fromEntries(
+  [
+    "DEVICE_AGENT_INVALID_REQUEST",
+    "DEVICE_AGENT_DEVICE_NOT_FOUND",
+    "DEVICE_AGENT_DEVICE_REVOKED",
+    "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE",
+    "DEVICE_AGENT_COMMAND_PENDING",
+    "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE",
+  ].map((code) => [code, `deviceAgent:errors.${code}`]),
+);

@@ -199,6 +199,7 @@ const TAB_PATHS: Record<string, string> = {
   'face-capture-results': '/(shell)/face-capture-results',
   notifications: '/(shell)/notifications',
   'device-management': '/(shell)/device-management',
+  'device-agent': '/(shell)/device-agent',
   'app-install': '/(shell)/app-install',
   'app-downloads': '/(shell)/app-downloads',
   'wpf-versions': '/(shell)/wpf-versions',
@@ -252,6 +253,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'face-capture-results': { zhTitle: '抓拍与比对', enTitle: 'Captures & matches' },
   notifications: { zhTitle: '通知', enTitle: 'Notifications' },
   'device-management': { zhTitle: '设备管理', enTitle: 'Devices' },
+  'device-agent': { zhTitle: '设备管家', enTitle: 'Device Agent' },
   'app-install': { zhTitle: 'App 安装', enTitle: 'Install app' },
   'app-downloads': { zhTitle: 'App 下载', enTitle: 'App Downloads' },
   'wpf-versions': { zhTitle: 'WPF 版本管理', enTitle: 'WPF Versions' },
@@ -658,6 +660,15 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     permissionCodes: [P.DeviceRegistration.View],
     order: 59,
     ...ROUTE_LABELS['device-management'],
+  },
+  {
+    routeName: 'device-agent',
+    titleKey: 'tabs.deviceAgent',
+    icon: 'cellphone-lock',
+    // 与后端 FullAppMenu 一致：入口只认 DeviceRegistration.View（受管平板列表接口同口径），页内操作再按各自权限。
+    permissionCodes: [P.DeviceRegistration.View],
+    order: 59,
+    ...ROUTE_LABELS['device-agent'],
   },
   {
     routeName: 'reports',
