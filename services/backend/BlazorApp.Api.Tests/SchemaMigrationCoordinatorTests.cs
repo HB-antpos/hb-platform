@@ -1430,7 +1430,7 @@ public sealed class SchemaMigrationCoordinatorTests
                 "Check:Main:20261206.001-device-agent-command",
                 "Check:Main:20261206.002-device-agent-location",
                 "Check:Main:20261206.003-device-agent-battery",
-                "Check:Main:20261206.004-device-agent-battery-alert",
+                "Check:Main:20261206.005-device-agent-battery-alert",
                 "Check:Posm:20260827.001-hbweb-posm-baseline",
                 "Check:Posm:20260831.001-mobile-device-activation",
                 "Check:Posm:20260903.001-linkly-multi-terminal",
@@ -3984,7 +3984,7 @@ public sealed class SchemaMigrationCoordinatorTests
         }
 
         var mainIds = SchemaMigrationCoordinator.MainMigrationSteps.Select(step => step.MigrationId).ToList();
-        Assert.Equal("20261206.004-device-agent-battery-alert", SchemaMigrationCoordinator.DeviceAgentBatteryAlertMigrationId);
+        Assert.Equal("20261206.005-device-agent-battery-alert", SchemaMigrationCoordinator.DeviceAgentBatteryAlertMigrationId);
         Assert.Equal(SchemaMigrationCoordinator.DeviceAgentBatteryAlertMigrationId, mainIds[^1]);
         Assert.DoesNotContain(
             SchemaMigrationCoordinator.PosmMigrationSteps,

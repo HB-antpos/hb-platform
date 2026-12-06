@@ -929,7 +929,7 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>()
     ));
 // 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；08:00 后发电池汇总通知。
-// 配置节 DeviceAgentBatteryDaily:Enabled 可临时停掉；依赖迁移 20261206.003 的三张表与 20261206.004 的权限码。
+// 配置节 DeviceAgentBatteryDaily:Enabled 可临时停掉；依赖迁移 20261206.003 的三张表与 20261206.005 的权限码。
 builder.Services.AddHostedService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentBatteryDailyWorker>();
 builder.Services.AddScoped<RemoteMaintenanceSchemaReadiness>();
 builder.Services.AddScoped<IRustDeskCompatService, RustDeskCompatService>();

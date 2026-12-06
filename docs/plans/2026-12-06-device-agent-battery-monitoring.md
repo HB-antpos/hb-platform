@@ -403,9 +403,10 @@
 
 **主后台**
 
-- 迁移 `20261206.004-device-agent-battery-alert`：只往 `HbwebSysPermissions` 插一行新权限码 `DeviceRegistration.DeviceAgent.BatteryAlert`（接收受管平板电池提醒），按 Code 判重、可重复执行，不授给任何角色。
+- 迁移 `20261206.005-device-agent-battery-alert`：只往 `HbwebSysPermissions` 插一行新权限码 `DeviceRegistration.DeviceAgent.BatteryAlert`（接收受管平板电池提醒），按 Code 判重、可重复执行，不授给任何角色。
   - 错误号 54960 用于只读门禁，54961 留给集成测试自检。
-  - 原定从 54950 起，但 54950–54959 已被远程拍照方案（#1639）预留，所以顺延。
+  - 原定从 54950 起，但 54950–54959 和迁移号 `20261206.004` 已被远程拍照第 1 期（`20261206.004-device-agent-photo`）占用，所以迁移号用 .005、错误号从 54960 起。
+  - 迁移只认完整编号、按登记顺序执行。两条迁移互不依赖，哪个 PR 先合入都可以。
 - 收件人范围：通知平台补了第三种范围「全公司持有某权限的人」（`NotificationAudience.ForPermissionHolders`），没有让调用方先查人再按「指定用户」发。
   - 理由：收件人判断留在平台一处，和「门店成员 + 权限」同一套 `UserHasPermissionAsync` 口径（超级管理员角色、角色权限、个人直授都算，停用账号不算）；以后别的「只发总部」提醒也能直接用。
   - 解析时先用集合查询把候选人缩小到「有这个码的角色成员 + 直授的人 + 超级管理员角色成员」，再逐人用 `UserHasPermissionAsync` 确认。

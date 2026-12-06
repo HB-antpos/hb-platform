@@ -136,7 +136,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string DeviceAgentCommandMigrationId = "20261206.001-device-agent-command";
     internal const string DeviceAgentLocationMigrationId = "20261206.002-device-agent-location";
     internal const string DeviceAgentBatteryMigrationId = "20261206.003-device-agent-battery";
-    internal const string DeviceAgentBatteryAlertMigrationId = "20261206.004-device-agent-battery-alert";
+    internal const string DeviceAgentBatteryAlertMigrationId = "20261206.005-device-agent-battery-alert";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
