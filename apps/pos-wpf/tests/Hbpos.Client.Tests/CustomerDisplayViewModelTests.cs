@@ -221,7 +221,8 @@ public sealed class CustomerDisplayViewModelTests
     [Fact]
     public void CustomerDisplayView_scales_advertisement_media_inside_promotion_panel()
     {
-        var (xaml, codeBehind) = ReadCustomerDisplayViewFiles();
+        var (xaml, _) = ReadCustomerDisplayViewFiles();
+        var players = ReadAdvertisementVideoPlayersFile();
 
         var document = XDocument.Parse(xaml);
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -235,7 +236,7 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Equal("Uniform", image.Attribute("Stretch")?.Value);
         // 视频播放器改由代码按条新建，XAML 里不再放固定的 MediaElement，缩放方式在代码里保持一致。
         Assert.Empty(document.Descendants(presentation + "MediaElement"));
-        Assert.Contains("Stretch = Stretch.Uniform,", codeBehind);
+        Assert.Contains("Stretch = Stretch.Uniform,", players);
         Assert.DoesNotContain("Stretch=\"UniformToFill\"", xaml);
     }
 
@@ -243,10 +244,13 @@ public sealed class CustomerDisplayViewModelTests
     public void CustomerDisplayView_creates_fresh_video_player_per_advertisement_and_defers_switching()
     {
         var (_, codeBehind) = ReadCustomerDisplayViewFiles();
+        var players = ReadAdvertisementVideoPlayersFile();
 
-        // 复用同一个 MediaElement 换源会让硬解码器残留上一条的状态（多条视频轮播花屏/卡住），每条都要新建、播完 Close。
-        Assert.Contains("var player = new MediaElement", codeBehind);
+        // 复用同一个播放器换源会让硬解码器残留上一条的状态（多条视频轮播花屏/卡住），每条都要新建、播完 Close。
+        Assert.Contains("var player = AdvertisementVideoPlayerFactory.Create(", codeBehind);
+        Assert.Contains("new MediaElement", players);
         Assert.Contains("player.Close();", codeBehind);
+        Assert.Contains("_player.Close();", players);
         Assert.Contains("AdvertisementVideoHost.Child = null;", codeBehind);
         // MediaEnded / MediaFailed 不能在事件里同步切换，要延后到事件处理完之后。
         Assert.Contains("DispatcherPriority.Background", codeBehind);
@@ -254,7 +258,8 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Contains("RunAfterCurrentVideoEvent(SkipCurrentAdvertisementPlayback);", codeBehind);
         // 失败、超时都要写日志，MediaFailed 要带上异常。
         Assert.Contains("reason=media-failed", codeBehind);
-        Assert.Contains("exception: e.ErrorException", codeBehind);
+        Assert.Contains("exception: exception", codeBehind);
+        Assert.Contains("Failed?.Invoke(this, e.ErrorException)", players);
         Assert.Contains("advertisement video timeout action=", codeBehind);
         Assert.Contains("advertisement video opened reason=", codeBehind);
     }
@@ -1092,5 +1097,18 @@ public sealed class CustomerDisplayViewModelTests
             "CustomerDisplayView.xaml");
 
         return (File.ReadAllText(viewPath), File.ReadAllText(viewPath + ".cs"));
+    }
+
+    private static string ReadAdvertisementVideoPlayersFile()
+    {
+        return File.ReadAllText(Path.Combine(
+            FindRepoRoot(),
+            "apps",
+            "pos-wpf",
+            "src",
+            "Hbpos.Client.Wpf",
+            "Views",
+            "Screens",
+            "AdvertisementVideoPlayers.cs"));
     }
 }

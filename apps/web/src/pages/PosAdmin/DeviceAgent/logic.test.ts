@@ -800,7 +800,7 @@ assertEqual(kioskBuilt.kiosk.allStores, false, '没碰过的「全部」按关�
 assertEqual(kioskBuilt.kiosk.settingsAccess, 'full', '认不出的放行方式按完整放行')
 assertEqual(kioskBuilt.kiosk.systemUi.join(','), 'systemInfo,home,powerMenu', '系统界面按固定顺序、只留认识的')
 assertEqual(kioskBuilt.kiosk.autoLaunchCashier, true, '默认为真的开关没碰过时仍为真')
-assertEqual(kioskBuilt.kiosk.blockDebugging, true, '禁调试默认为真')
+assertEqual(kioskBuilt.kiosk.blockDebugging, false, '禁调试默认为假')
 assertEqual(kioskBuilt.kiosk.browser.enabled, true, '浏览器默认为真')
 assertEqual(kioskBuilt.kiosk.enrollGraceMinutes, null, '宽限分钟数不是整数时为 null（保存前拦下）')
 assertEqual(kioskBuilt.kiosk.browser.packageName, 'com.android.chrome', '浏览器包名去空白')

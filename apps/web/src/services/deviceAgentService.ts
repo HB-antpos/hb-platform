@@ -88,7 +88,8 @@ export function createDefaultDeviceAgentKioskPolicy(): DeviceAgentKioskPolicy {
     systemUi: ['systemInfo', 'home', 'overview', 'powerMenu'],
     autoLaunchCashier: true,
     enrollGraceMinutes: 120,
-    blockDebugging: true,
+    // 默认不禁 USB 调试（用户 12-06 定）：禁着时锁出问题连 adb 都没有，要禁由总部在策略页打开。
+    blockDebugging: false,
     browser: { enabled: true, packageName: 'com.android.chrome', startUrl: '', allowedUrls: [] },
     extraPackages: ['com.android.systemui'],
     maintenancePackages: [],
@@ -582,7 +583,8 @@ function normalizeKioskPolicy(value: unknown): DeviceAgentKioskPolicy {
       : defaults.systemUi,
     autoLaunchCashier: raw.autoLaunchCashier !== false,
     enrollGraceMinutes: asNullableNumber(raw.enrollGraceMinutes) ?? defaults.enrollGraceMinutes,
-    blockDebugging: raw.blockDebugging !== false,
+    // 只有明确为 true 才禁；缺失或读不懂按默认的「不禁」。
+    blockDebugging: raw.blockDebugging === true,
     browser: {
       enabled: browser.enabled !== false,
       packageName: asString(browser.packageName, defaults.browser.packageName),

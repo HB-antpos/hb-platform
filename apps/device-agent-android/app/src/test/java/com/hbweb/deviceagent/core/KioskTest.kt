@@ -49,10 +49,10 @@ class KioskPolicyParserTest {
   }
 
   @Test
-  fun `读不懂系统设置与禁调试时分别按整包放行与禁用处理并上报`() {
+  fun `读不懂系统设置与禁调试时分别按整包放行与不禁处理并上报`() {
     val policy = parse("""{ "enabled": true, "settingsAccess": "shortcuts", "blockDebugging": "yes" }""")
     assertEquals(SettingsAccess.FULL, policy.kiosk.settingsAccess)
-    assertTrue(policy.kiosk.blockDebugging)
+    assertFalse(policy.kiosk.blockDebugging)
     assertEquals(2, policy.problems.size)
 
     val none = parse("""{ "enabled": true, "settingsAccess": "none", "blockDebugging": false }""")

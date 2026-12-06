@@ -395,8 +395,11 @@ public sealed class DeviceAgentKioskPolicy
     /// <summary>新登记的平板在这段时间内不锁（0–1440 分钟）。</summary>
     public int EnrollGraceMinutes { get; set; } = 120;
 
-    /// <summary>锁着时禁 USB 调试、无线调试和开发者选项；解除锁机时管家撤掉。</summary>
-    public bool BlockDebugging { get; set; } = true;
+    /// <summary>
+    /// 锁着时禁 USB 调试、无线调试和开发者选项；解除锁机时管家撤掉。
+    /// 默认关（用户 12-06 定）：开着时锁出了问题、应答码和策略又都解不开的平板连 adb 都没有，只能恢复出厂；要禁由总部在策略页逐次打开。
+    /// </summary>
+    public bool BlockDebugging { get; set; } = false;
 
     public DeviceAgentKioskBrowserPolicy Browser { get; set; } = new();
 

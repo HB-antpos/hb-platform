@@ -50,8 +50,8 @@ data class KioskPolicy(
   val settingsAccess: SettingsAccess = SettingsAccess.FULL,
   val systemUi: Set<SystemUiItem> = SystemUiItem.DEFAULT,
   val autoLaunchCashier: Boolean = true,
-  /** 锁着的时候禁用 USB 调试与开发者选项（用户 12-05 定：默认禁）。 */
-  val blockDebugging: Boolean = true,
+  /** 锁着的时候禁用 USB 调试与开发者选项（用户 12-06 改定：默认不禁，要禁由总部在策略里打开）。 */
+  val blockDebugging: Boolean = false,
   val browser: BrowserPolicy? = null,
   val extraPackages: List<String> = emptyList(),
   val maintenancePackages: List<String> = emptyList(),
@@ -129,8 +129,9 @@ internal object KioskPolicyParser {
     val blockDebugging = when (val raw = item.opt("blockDebugging")) {
       is Boolean -> raw
       else -> {
-        problems += "kiosk.blockDebugging：缺失或读不懂，已按禁用调试处理"
-        true
+        // 与默认值一致按「不禁」：读不懂时宁可留着 adb，也不冒锁死后连 adb 都没有的险。
+        problems += "kiosk.blockDebugging：缺失或读不懂，已按不禁用调试处理"
+        false
       }
     }
 
