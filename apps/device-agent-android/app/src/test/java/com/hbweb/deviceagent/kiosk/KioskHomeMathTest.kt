@@ -25,26 +25,35 @@ class KioskHomeMathTest {
   }
 
   @Test
-  fun `入口不超过4块时均分整排`() {
-    // 联想横屏右侧一排约 872dp、间距 20dp。
-    assertEquals(277, KioskHomeMath.tileWidth(872, 3, 20))
-    assertEquals(203, KioskHomeMath.tileWidth(872, 4, 20))
-    assertEquals(872, KioskHomeMath.tileWidth(872, 1, 20))
+  fun `入口不超过4块时均分整列`() {
+    // 一列高 872、间距 20。
+    assertEquals(277, KioskHomeMath.tileExtent(872, 3, 20))
+    assertEquals(203, KioskHomeMath.tileExtent(872, 4, 20))
+    assertEquals(872, KioskHomeMath.tileExtent(872, 1, 20))
   }
 
   @Test
-  fun `入口超过4块时排3块半_块宽不随数量变窄`() {
-    val five = KioskHomeMath.tileWidth(872, 5, 20)
+  fun `入口超过4块时排3块半_块高不随数量变矮`() {
+    val five = KioskHomeMath.tileExtent(872, 5, 20)
     assertEquals(232, five)
-    assertEquals(five, KioskHomeMath.tileWidth(872, 8, 20))
+    assertEquals(five, KioskHomeMath.tileExtent(872, 8, 20))
     // 3 块加 3 个间距放得下，第 4 块只露出一部分。
     assertEquals(true, five * 3 + 20 * 3 < 872 && five * 4 + 20 * 3 > 872)
   }
 
   @Test
-  fun `没有入口或还没量出宽度时宽度为0`() {
-    assertEquals(0, KioskHomeMath.tileWidth(872, 0, 20))
-    assertEquals(0, KioskHomeMath.tileWidth(0, 3, 20))
+  fun `没有入口或还没量出高度时为0`() {
+    assertEquals(0, KioskHomeMath.tileExtent(872, 0, 20))
+    assertEquals(0, KioskHomeMath.tileExtent(0, 3, 20))
+  }
+
+  @Test
+  fun `竖屏这一列的高度与每块高度对得上`() {
+    assertEquals(0, KioskHomeMath.tilesViewport(124, 0, 16))
+    for (count in 1..6) {
+      val viewport = KioskHomeMath.tilesViewport(124, count, 16)
+      assertEquals("$count 块", 124, KioskHomeMath.tileExtent(viewport, count, 16))
+    }
   }
 
   @Test

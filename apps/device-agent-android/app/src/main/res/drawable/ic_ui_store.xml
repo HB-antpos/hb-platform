@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：门店。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:pathData="M4,10v9.5h16V10M3,8.5L5,4h14l2,4.5a2.7,2.7 0 0 1 -5,1a2.7,2.7 0 0 1 -4,0a2.7,2.7 0 0 1 -4,0a2.7,2.7 0 0 1 -5,-1zM9.5,19.5V14h5v5.5"
+      android:strokeColor="#FF000000"
+      android:strokeWidth="1.9"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round" />
+</vector>

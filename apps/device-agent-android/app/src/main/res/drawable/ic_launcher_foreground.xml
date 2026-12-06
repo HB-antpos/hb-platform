@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标的前景层：HB 底座 + 盾牌对勾（与收银 App、员工 App 同一个 HB 字标）。108 画布，桌面只露出中间 72。字标坐标沿用收银图标 1024 原稿。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <group
+      android:scaleX="0.0775"
+      android:scaleY="0.0775"
+      android:translateX="14.3975"
+      android:translateY="8.275">
+    <path
+        android:fillColor="@color/launcher_cream"
+        android:fillType="evenOdd"
+        android:pathData="M230,248h92v156h133V248h225c66,0 111,44 111,103c0,36 -17,67 -43,85c37,16 60,50 60,96c0,60 -40,102 -98,111H230zM322,487v156h133V487zM548,325v242h113c34,0 54,-18 54,-44s-20,-43 -54,-43h-79v-76h78c24,0 39,-16 39,-39s-15,-40 -39,-40z" />
+    <path
+        android:fillColor="@color/launcher_cream"
+        android:pathData="M187,643h649c10,0 16,8 13,18l-25,82c-2,8 -9,12 -16,12H214c-7,0 -14,-4 -16,-12l-25,-82c-3,-10 4,-18 14,-18z" />
+    <path
+        android:fillColor="@color/launcher_navy"
+        android:pathData="M358,665h296l40,92H318z" />
+    <path
+        android:fillColor="@color/launcher_orange"
+        android:pathData="M374,690h264v112c0,66 -52,112 -132,142c-80,-30 -132,-76 -132,-142z" />
+    <path
+        android:pathData="M446,796l44,44l78,-90"
+        android:strokeColor="@color/launcher_cream"
+        android:strokeWidth="36"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+  </group>
+</vector>

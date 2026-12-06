@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ui_online">在线</string>
+  <string name="ui_offline">没有网络</string>
+  <string name="ui_synced_at">%1$s 已同步</string>
+  <string name="ui_never_synced">还没同步过</string>
+  <string name="ui_back">返回</string>
+
+  <string name="ui_hold_keep">继续按住…</string>
+  <string name="ui_hold_short">时间不够，请按住不放</string>
+
+  <string name="home_open_pos">开始收银</string>
+  <string name="home_open_hint">点这里开始收银</string>
+  <string name="home_open_countdown">%1$d 秒后自动打开</string>
+  <string name="home_pos_missing">收银还没装好</string>
+  <string name="home_pos_missing_hint">这台平板还没有收银 App，请打电话给总部。</string>
+  <string name="home_help">远程协助</string>
+  <string name="home_help_caption">总部远程帮忙操作</string>
+  <string name="home_browser">浏览器</string>
+  <string name="home_browser_caption">只能打开允许的网站</string>
+  <string name="home_settings">设置</string>
+  <string name="home_settings_caption">Wi-Fi、蓝牙、显示</string>
+  <string name="home_temp_caption">维护期间临时开放</string>
+  <string name="home_temp_tag">临时</string>
+  <string name="home_check">检查这台平板</string>
+  <string name="home_unlock">总部解锁</string>
+  <string name="home_unlock_hold">按住 2 秒</string>
+  <string name="home_offline_title">没有网络</string>
+  <string name="home_offline_settings">打开「设置」，点 Wi-Fi，选门店的网络。</string>
+  <string name="home_offline_call">先看门店 Wi-Fi 开着没有。开着还是没网，请打电话给总部。</string>
+  <string name="home_offline_button">打开设置</string>
+  <string name="home_maintenance_title">维护中，到 %1$s 结束</string>
+  <string name="home_maintenance_body">到时间平板会自己重新锁上。</string>
+
+  <string name="unlock_read">打电话给总部，念这串口令</string>
+  <string name="unlock_valid_until">口令 %1$s 前有效</string>
+  <string name="unlock_renewed">旧口令过期了，请念这串新的。</string>
+  <string name="unlock_tablet">平板 %1$s</string>
+  <string name="unlock_type">输入 8 位应答码</string>
+  <string name="unlock_type_hint">由总部念给你</string>
+  <string name="unlock_typed">已输入的应答码：%1$s</string>
+  <string name="unlock_clear">清空</string>
+  <string name="unlock_delete">删掉最后一位</string>
+  <string name="unlock_submit">解锁</string>
+  <string name="unlock_again">重新输入</string>
+  <string name="unlock_wrong">应答码不对，还能试 %1$d 次</string>
+  <string name="unlock_wrong_hint">请总部再念一遍。</string>
+  <string name="unlock_cooldown_title">输错次数太多</string>
+  <string name="unlock_cooldown_body">%1$s 以后可以再试。</string>
+  <string name="unlock_off_title">要解除锁机吗？</string>
+  <string name="unlock_off_body">解除后，谁拿到这台平板都能打开任何 App。</string>
+  <string name="unlock_off_auto">最长 24 小时后自动重新锁上</string>
+  <string name="unlock_off_phone">总部正在电话里让你这样做，才解除</string>
+  <string name="unlock_off_keep">保持锁机</string>
+  <string name="unlock_off_hold">按住 2 秒解除锁机</string>
+</resources>

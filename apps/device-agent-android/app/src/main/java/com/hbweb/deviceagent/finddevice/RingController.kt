@@ -14,6 +14,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
@@ -51,6 +52,11 @@ internal object RingController {
 
   @Volatile
   var ringing: Boolean = false
+    private set
+
+  /** 到点自动停的时刻（SystemClock.uptimeMillis，与定时回调同一个时钟）；全屏页的倒计时只看它。 */
+  @Volatile
+  var endsAtUptimeMs: Long = 0L
     private set
 
   /**
@@ -226,7 +232,8 @@ internal object RingController {
     timeout?.let(main::removeCallbacks)
     val runnable = Runnable { stopAsync(app, RingEndReason.TIMEOUT) }
     timeout = runnable
-    main.postDelayed(runnable, RingRuntime.RING_DURATION_MS)
+    endsAtUptimeMs = SystemClock.uptimeMillis() + RingRuntime.RING_DURATION_MS
+    main.postAtTime(runnable, endsAtUptimeMs)
   }
 
   /** 亮屏弹出全屏页。设备所有者不受「后台不能弹界面」的限制；弹不出来不算失败（声音照响）。 */
