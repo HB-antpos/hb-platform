@@ -59,6 +59,7 @@ export type AppTabPath =
   | "/(shell)/legacy-employee-logs"
   | "/(shell)/daily-closes"
   | "/(shell)/device-management"
+  | "/(shell)/device-agent"
   | "/(shell)/app-install"
   | "/(shell)/app-downloads"
   | "/(shell)/wpf-versions"
@@ -116,6 +117,8 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "legacy-employee-logs": "/(shell)/legacy-employee-logs",
   "daily-closes": "/(shell)/daily-closes",
   "device-management": "/(shell)/device-management",
+  // 设备管家：受管安卓平板的列表与远程动作（查找设备、锁机应答码、重置锁屏密码），列表页与详情页同在 device-agent 栈内。
+  "device-agent": "/(shell)/device-agent",
   "app-install": "/(shell)/app-install",
   "app-downloads": "/(shell)/app-downloads",
   "wpf-versions": "/(shell)/wpf-versions",
@@ -164,6 +167,8 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   // 季节商品查询按账号独立权限授权，设备会话没有该权限，接口会直接拒绝。
   "seasonal-product-insights",
   "device-management",
+  // 设备管家的接口按账号的 DeviceRegistration.* 权限授权，设备会话没有用户账号，设备模式不展示入口。
+  "device-agent",
   "reports",
   // 客流统计按账号的 StoreTraffic.View 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "traffic-stats",
