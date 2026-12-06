@@ -311,6 +311,13 @@ internal class AgentStore(context: Context) {
     return true
   }
 
+  /** 上次真正联系上总部（取到策略）的时刻；0 = 从没联系上。[lastSyncAtMs] 是跑完一轮的时刻，断网时也在更新，不能拿来给店里看。 */
+  var lastContactAtMs: Long
+    get() = prefs.getLong(KEY_LAST_CONTACT_AT, 0)
+    set(value) {
+      prefs.edit().putLong(KEY_LAST_CONTACT_AT, value).commit()
+    }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -353,6 +360,7 @@ internal class AgentStore(context: Context) {
     const val KEY_CASHIER_DEVICE = "cashierDeviceCode"
     const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"
     const val KEY_LAST_SYNC_AT = "lastSyncAt"
+    const val KEY_LAST_CONTACT_AT = "lastContactAt"
     const val KEY_KIOSK = "kiosk"
     const val KEY_LOST = "lostMode"
     const val KEY_UNLOCK_CHALLENGE = "kioskUnlockChallenge"

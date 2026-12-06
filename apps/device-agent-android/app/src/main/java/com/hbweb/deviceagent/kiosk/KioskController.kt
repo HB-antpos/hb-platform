@@ -35,6 +35,7 @@ import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
 import com.hbweb.deviceagent.core.SettingsAccess
 import com.hbweb.deviceagent.core.UnlockAction
+import com.hbweb.deviceagent.lostmode.LostNotice
 import com.hbweb.deviceagent.policy.LockScreenReset
 
 /**
@@ -434,7 +435,8 @@ internal class KioskController(context: Context) {
     }
 
     // 第 6 步：拉起桌面页。后台拉不起来不算失败，等下一次回到主屏或重启时锁上。
-    if (launchHome && activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) {
+    // 丢失全屏页正盖着锁屏时不拉：锁着屏桌面页反正锁不上，只会把全屏页挤到后面。凭 PIN 解锁时由 LostNotice 再核对一轮。
+    if (launchHome && activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED && !LostNotice.covering(context)) {
       try {
         context.startActivity(Intent(context, KioskHomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       } catch (error: RuntimeException) {

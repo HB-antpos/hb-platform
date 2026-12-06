@@ -23,6 +23,9 @@ data class LostModePolicy(
   /** 「员工未归还」只锁屏和留言、不高频定位，总部用这一项明确说；不是明确的 true 就不定位。 */
   val trackLocation: Boolean,
   val intervals: LostIntervals = LostIntervals(),
+  /** 丢失全屏页的大标题，总部在后台设置；为空用默认的（见 [LostNoticeText]）。 */
+  val titleEn: String = "",
+  val titleZh: String = "",
 ) {
   /** PIN 不进日志、不进异常信息：data class 默认的 toString 会把它带出来。 */
   override fun toString(): String = "LostModePolicy(caseId=$caseId, rev=$rev, pin=${if (pin == null) "无" else "***"}, trackLocation=$trackLocation)"
@@ -111,6 +114,8 @@ internal object LostModePolicyParser {
       lowBatterySeconds = within(item, "lowBatteryIntervalSeconds", LostIntervals.SECONDS_RANGE, LostIntervals.DEFAULT_LOW_BATTERY_SECONDS),
       lowBatteryPercent = within(item, "lowBatteryPercent", LostIntervals.PERCENT_RANGE, LostIntervals.DEFAULT_LOW_BATTERY_PERCENT),
     ),
+    titleEn = (item.opt("titleEn") as? String)?.trim().orEmpty(),
+    titleZh = (item.opt("titleZh") as? String)?.trim().orEmpty(),
   )
 
   private fun within(item: JSONObject, key: String, range: IntRange, fallback: Int): Int =
@@ -133,14 +138,6 @@ object LostModeRules {
 
   /** 设不上 PIN 的原因里「PIN 本身不对」用的取值，与 LockScreenReset 的其它取值同一套。 */
   const val ERROR_ILLEGAL_ARGUMENT = "ILLEGAL_ARGUMENT"
-
-  /** 英文那行同时写明怎么归还、可能被定位和拍照；中文那行是方案定的告知。锁屏显示行数有限，所以各压成一行。 */
-  const val LOCK_SCREEN_ENGLISH = "If found, please call the number above. This device may be recording its location and taking photos."
-  const val LOCK_SCREEN_CHINESE = "本设备可能正在定位和拍照"
-
-  /** 锁屏上显示的文字：留言、电话、固定的英文一行、固定的中文一行。留言或电话为空时不留空行。 */
-  fun lockScreenText(message: String, phone: String): String =
-    listOf(message.trim(), phone.trim(), LOCK_SCREEN_ENGLISH, LOCK_SCREEN_CHINESE).filter { it.isNotEmpty() }.joinToString("\n")
 }
 
 // ---------------------------------------------------------------- 本机状态
@@ -156,6 +153,13 @@ data class LostRuntime(
   val rev: Long = 0,
   val message: String = "",
   val phone: String = "",
+  val titleEn: String = "",
+  val titleZh: String = "",
+  /**
+   * 这个案件会不会定位，决定给拿着平板的人看哪套文字（要不要告知「可能正在定位和拍照」）。
+   * 和 [trackLocation] 分开：定位服务先停了，告知也不能跟着没了。
+   */
+  val mayTrack: Boolean = false,
   /**
    * 平板上这个 PIN 是管家为哪个案件设的；null = 管家没设过。
    * 记案件号而不是布尔值：总部直接从 A 案换到 B 案、B 的 PIN 又没设上时，平板上还是 A 的 PIN，
@@ -206,6 +210,9 @@ data class LostRuntime(
     .put("rev", rev)
     .put("message", message)
     .put("phone", phone)
+    .put("titleEn", titleEn)
+    .put("titleZh", titleZh)
+    .put("mayTrack", mayTrack)
     .put("pinCaseId", pinCaseId ?: JSONObject.NULL)
     .put("pinPending", pinPending)
     .put("pinSetAtMs", pinSetAtMs)
@@ -236,6 +243,9 @@ data class LostRuntime(
         rev = item.optLong("rev", 0),
         message = item.optString("message"),
         phone = item.optString("phone"),
+        titleEn = item.optString("titleEn"),
+        titleZh = item.optString("titleZh"),
+        mayTrack = item.optBoolean("mayTrack", false),
         pinCaseId = id("pinCaseId"),
         pinPending = item.optBoolean("pinPending", false),
         pinSetAtMs = item.optLong("pinSetAtMs", 0),
@@ -330,6 +340,9 @@ class LostModeReconciler(
           caseId = policy.caseId,
           message = policy.message,
           phone = policy.phone,
+          titleEn = policy.titleEn,
+          titleZh = policy.titleZh,
+          mayTrack = policy.trackLocation,
           pinCaseId = current.pinCaseId,
           pinPending = current.pinPending,
           pinSetAtMs = current.pinSetAtMs,
@@ -340,8 +353,12 @@ class LostModeReconciler(
         current.copy(
           message = policy.message,
           phone = policy.phone,
-          // 总部改了留言或电话：重设一次，不重锁、不重设 PIN。
-          lockInfoSet = current.lockInfoSet && current.message == policy.message && current.phone == policy.phone && current.rev == policy.rev,
+          titleEn = policy.titleEn,
+          titleZh = policy.titleZh,
+          mayTrack = policy.trackLocation,
+          // 总部改了留言或电话（或者改了会不会定位）：重设一次，不重锁、不重设 PIN。
+          lockInfoSet = current.lockInfoSet && current.message == policy.message && current.phone == policy.phone &&
+            current.mayTrack == policy.trackLocation && current.rev == policy.rev,
           // 要不要定位只听新取的策略：上传接口已经说案件结了、服务停了的，不能被缓存的旧策略又叫起来。
           trackLocation = if (fresh) policy.trackLocation else current.trackLocation,
           intervals = policy.intervals,
@@ -373,7 +390,7 @@ class LostModeReconciler(
       if (failure != null) problems += "丢失模式：锁屏 PIN 没设上（$failure）"
     }
     if (!runtime.lockInfoSet) {
-      val done = device.setLockScreenInfo(LostModeRules.lockScreenText(runtime.message, runtime.phone))
+      val done = device.setLockScreenInfo(LostNoticeText.lockScreen(runtime.message, runtime.phone, runtime.mayTrack))
       runtime = store.update { it.copy(lockInfoSet = done) }
       if (!done) problems += "丢失模式：锁屏留言没设上"
     }

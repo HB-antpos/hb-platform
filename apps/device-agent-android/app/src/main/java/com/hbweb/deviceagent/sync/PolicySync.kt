@@ -1,12 +1,12 @@
 package com.hbweb.deviceagent.sync
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.UserManager
 import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.BuildConfig
+import com.hbweb.deviceagent.DeviceSerial
 import com.hbweb.deviceagent.R
 import com.hbweb.deviceagent.battery.BatterySampler
 import com.hbweb.deviceagent.core.AgentMessages
@@ -36,6 +36,7 @@ import com.hbweb.deviceagent.core.PhotoCommands
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
 import com.hbweb.deviceagent.core.RingEndReason
+import com.hbweb.deviceagent.core.SyncStep
 import com.hbweb.deviceagent.core.UntrustedDownloadException
 import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.finddevice.LocationCollector
@@ -57,7 +58,8 @@ import java.util.concurrent.locks.ReentrantLock
 
 internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILED, POLICY_FAILED, APPS_PENDING }
 
-internal data class SyncReport(val status: SyncStatus, val detail: String?)
+/** @param unreachable 没成是因为连不上总部（断网、超时、总部出错），不是总部拒绝：页面据此说「先看 Wi-Fi」还是「找总部要新的开通码」。 */
+internal data class SyncReport(val status: SyncStatus, val detail: String?, val unreachable: Boolean = false)
 
 /**
  * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 核对丢失模式 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）
@@ -67,7 +69,7 @@ internal data class SyncReport(val status: SyncStatus, val detail: String?)
  * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 核对丢失模式 → 发心跳」：
  * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径是为了让忘了密码又重启过的平板还能收到
  * 「重置锁屏密码」，让丢失后被重启的平板还锁得上、解得开。
- * 定时任务、开通页、状态页的「立即同步」走的都是这一个入口，用一把进程内的锁保证不并发。
+ * 定时任务、开通页、「检查这台平板」（见 [PageSync]）走的都是这一个入口，用一把进程内的锁保证不并发。
  * 只在后台线程调用。
  */
 internal class PolicySync(anyContext: Context) {
@@ -83,10 +85,14 @@ internal class PolicySync(anyContext: Context) {
   // 用到时才取：未解锁时这个目录打不开，而未解锁的那条路径也用不到它。
   private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
-  fun run(onStep: (String) -> Unit, cancelled: () -> Boolean): SyncReport {
+  /**
+   * @param byHand 有人在平板前按出来、正看着结果的这一轮：网络原因的下载失败不等退避（见 [InstallBackoff.mayAttempt]）；
+   *   也不等新定位——室内多半取不到，白等 30 秒。下一轮定时同步照常取。
+   */
+  fun run(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean = false): SyncReport {
     if (!lock.tryLock()) return SyncReport(SyncStatus.BUSY, null)
     try {
-      val report = sync(onStep, cancelled)
+      val report = sync(onStep, cancelled, byHand)
       store.recordSync(System.currentTimeMillis(), summarize(report))
       // 电池采样闹钟在重启、升级、被系统清掉后都可能不在了：每轮结束确认一次（还排着就不动它）。
       BatterySampler.ensureScheduled(context)
@@ -96,7 +102,7 @@ internal class PolicySync(anyContext: Context) {
     }
   }
 
-  private fun sync(onStep: (String) -> Unit, cancelled: () -> Boolean): SyncReport {
+  private fun sync(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean): SyncReport {
     val startedAtMs = System.currentTimeMillis()
     if (!AdminReceiver.isDeviceOwner(context)) return SyncReport(SyncStatus.NOT_OWNER, null)
     val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
@@ -110,20 +116,21 @@ internal class PolicySync(anyContext: Context) {
       // 登记要读写开通参数、可能弹界面，都是解锁之后的事。
       if (!unlocked) return SyncReport(SyncStatus.NOT_ENROLLED, null)
       val params = store.pendingEnrollment ?: return SyncReport(SyncStatus.NOT_ENROLLED, null)
-      onStep(context.getString(R.string.step_enrolling))
+      onStep(SyncStep.Registering)
       try {
         val body = AgentApi(store.serverBaseUrl, null, null)
           .enroll(AgentMessages.enrollmentRequest(params, heartbeat(null)))
-        val result = AgentMessages.parseEnrollment(body) ?: throw ApiException(null, "登记响应里没有凭据")
+        val result = AgentMessages.parseEnrollment(body) ?: throw ApiException(HTTP_OK, "登记响应里没有凭据")
         store.saveEnrollment(result, params)
       } catch (error: ApiException) {
-        return SyncReport(SyncStatus.ENROLL_FAILED, error.message)
+        return SyncReport(SyncStatus.ENROLL_FAILED, error.message, error.unreachable)
       }
     }
     val api = AgentApi(store.serverBaseUrl, store.deviceId, store.deviceKey)
 
-    onStep(context.getString(R.string.step_fetching_policy))
+    onStep(SyncStep.FetchingPolicy)
     var policyError: String? = null
+    var unreachable = false
     var freshBody: String? = null
     val fetched: DevicePolicy? = try {
       val body = AgentMessages.policyBody(api.fetchPolicy()) ?: throw PolicyFormatException("策略响应不是 JSON")
@@ -132,11 +139,13 @@ internal class PolicySync(anyContext: Context) {
         store.policyJson = LostModePolicy.redact(body)
         freshBody = body
         store.unauthorizedStreak = 0
+        store.lastContactAtMs = System.currentTimeMillis()
         // 总部改动过策略（版本变了）时，店里凭应答码「解除」到此结束，下面按新策略恢复锁机；没改动就维持解除（最长 24 小时）。
         kiosk.endSuspensionIfPolicyChanged(it.policyVersion, startedAtMs)
       }
     } catch (error: ApiException) {
       policyError = error.message
+      unreachable = error.unreachable
       // 总部拒绝本机凭据（被吊销）：连续几轮之后自动解除锁机，免得「总部已经不管它，它却永远锁着」。
       // 连不上、超时这些不算，也不打断计数。
       if (error.status == HTTP_UNAUTHORIZED) store.unauthorizedStreak = store.unauthorizedStreak + 1
@@ -152,7 +161,7 @@ internal class PolicySync(anyContext: Context) {
       } catch (error: PolicyFormatException) {
         null
       }
-    } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError)
+    } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError, unreachable)
     // 电池采样间隔跟着策略走（新取到的或缓存的都一样），变了就重排闹钟。未解锁时也做。
     BatterySampler.applyPolicy(context, policy.battery)
 
@@ -169,7 +178,7 @@ internal class PolicySync(anyContext: Context) {
       // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节；电池照常采、照常报。
       reportHeartbeat(api, policy, lost.problems, null, null)
       lostMode.uploadPending(api)
-      return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
+      return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError, unreachable) else SyncReport(SyncStatus.OK, null)
     }
 
     val pending = mutableListOf<String>()
@@ -177,12 +186,14 @@ internal class PolicySync(anyContext: Context) {
     if (fetched != null && !lost.changed) {
       for (app in InstallPlanner.order(policy.apps)) {
         if (cancelled()) break
-        if (!ensureInstalled(api, app, onStep, cancelled)) pending += app.packageName
+        val settled = ensureInstalled(api, app, onStep, cancelled, byHand)
+        if (!settled) pending += app.packageName
+        onStep(SyncStep.AppFinished(app.packageName, settled, if (settled) null else store.ledger.get(app.packageName)?.outcome))
       }
       cleanUpArtifacts(policy)
     }
 
-    onStep(context.getString(R.string.step_applying))
+    onStep(SyncStep.Applying)
     val baselineProblems = baseline.apply(policy) + kiosk.reconcile(
       policy = policy.kiosk,
       policyVersion = policy.policyVersion,
@@ -191,7 +202,7 @@ internal class PolicySync(anyContext: Context) {
     store.appliedPolicyVersion = policy.policyVersion
 
     // 查找设备：按开关启停唤醒通道（关掉时正在响的也停），开着时在发心跳之前取位置（最多等 30 秒，算在「上报」这一步里）。
-    onStep(context.getString(R.string.step_reporting))
+    onStep(SyncStep.Reporting)
     val findDeviceOn = policy.findDevice.enabled
     val findProblems = FindDevice.reconcile(context, findDeviceOn)
     // 丢失模式的高频定位：定位权限、系统定位开关刚由上面的基线套好，再确保一次。
@@ -202,7 +213,7 @@ internal class PolicySync(anyContext: Context) {
     val location = when {
       !findDeviceOn -> null
       locateReport != null -> locateReport
-      else -> locator.capture(LocationReason.PERIODIC, cancelled, waitForFix = !lost.changed)
+      else -> locator.capture(LocationReason.PERIODIC, cancelled, waitForFix = !lost.changed && !byHand)
     }
     val camera = if (photoOn) PhotoCapture.cameraStatus(context) else null
     // 总部刚解除：告诉店里平板可以照常用了。放在对锁机之后，免得被刚拉起的桌面页盖住。
@@ -214,7 +225,7 @@ internal class PolicySync(anyContext: Context) {
     PhotoCapture.uploadPending(context, api)
 
     return when {
-      fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError)
+      fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError, unreachable)
       pending.isNotEmpty() -> SyncReport(SyncStatus.APPS_PENDING, pending.joinToString())
       else -> SyncReport(SyncStatus.OK, null)
     }
@@ -308,8 +319,9 @@ internal class PolicySync(anyContext: Context) {
   private fun ensureInstalled(
     api: AgentApi,
     app: AppPolicy,
-    onStep: (String) -> Unit,
+    onStep: (SyncStep) -> Unit,
     cancelled: () -> Boolean,
+    byHand: Boolean,
   ): Boolean {
     val rule = ManagedPackages.find(app.packageName) ?: return true
     val installed = inspector.installed(app.packageName)
@@ -323,7 +335,7 @@ internal class PolicySync(anyContext: Context) {
       is InstallDecision.Install, InstallDecision.ReinstallAsAgent -> Unit
     }
     // 上次被拦或失败还在退避期内：这一轮不碰，免得门店平板反复弹拦截框。
-    if (!InstallBackoff.mayAttempt(store.ledger.get(app.packageName), app, System.currentTimeMillis())) return false
+    if (!InstallBackoff.mayAttempt(store.ledger.get(app.packageName), app, System.currentTimeMillis(), byHand)) return false
 
     fun fail(outcome: InstallOutcome, detail: String?): Boolean {
       store.ledger = store.ledger.failed(app, outcome, detail, System.currentTimeMillis())
@@ -341,7 +353,7 @@ internal class PolicySync(anyContext: Context) {
       val part = File(artifactsDir, apk.name + ".part")
       try {
         api.download(target, part, { percent ->
-          onStep(context.getString(R.string.step_downloading, app.packageName, percent))
+          onStep(SyncStep.Downloading(app.packageName, percent))
         }, cancelled)
       } catch (error: ApiException) {
         // 被系统叫停（定时任务超时）不算失败：已下的部分留着，下一轮接着下。
@@ -368,7 +380,7 @@ internal class PolicySync(anyContext: Context) {
     // 等时间段是按计划推迟，不记失败、不进退避，也不算这一轮没装上。
     if (InstallPlanner.mustWaitForWindow(app, decision, minuteOfDay())) return true
 
-    onStep(context.getString(R.string.step_installing, app.packageName))
+    onStep(SyncStep.Installing(app.packageName))
     if (decision == InstallDecision.ReinstallAsAgent) {
       // 安装包已经下好并核过才卸，尽量缩短应用不在机器上的时间。
       baseline.unblockUninstall(app.packageName)
@@ -440,7 +452,7 @@ internal class PolicySync(anyContext: Context) {
       securityPatch = Build.VERSION.SECURITY_PATCH,
       manufacturer = Build.MANUFACTURER,
       model = Build.MODEL,
-      serialNumber = serialNumber(),
+      serialNumber = DeviceSerial.read(),
       apps = apps,
       policyProblems = policy?.problems.orEmpty() + extraProblems + kioskNotices(),
       sentAtMs = System.currentTimeMillis(),
@@ -465,17 +477,6 @@ internal class PolicySync(anyContext: Context) {
     return listOf("有人设了锁屏密码，管家已于 ${java.time.Instant.ofEpochMilli(clearedAt)} 清除")
   }
 
-  /**
-   * 硬件序列号。lint 认为它需要系统特权权限，但设备所有者只要持有 READ_PHONE_STATE 就能读
-   * （联想安卓 16 实测可读）；读不到时心跳里该字段为空。
-   */
-  @SuppressLint("MissingPermission", "HardwareIds")
-  private fun serialNumber(): String? = try {
-    Build.getSerial().takeIf { it.isNotEmpty() && it != Build.UNKNOWN }
-  } catch (error: SecurityException) {
-    null
-  }
-
   private fun summarize(report: SyncReport): String = when (report.status) {
     SyncStatus.OK -> context.getString(R.string.sync_ok)
     SyncStatus.BUSY -> context.getString(R.string.sync_busy)
@@ -492,6 +493,7 @@ internal class PolicySync(anyContext: Context) {
     /** 实测设备所有者装 186 MB 的收银 App 提交后约 2 秒出结果；等 3 分钟还没回调就按挂起处理。 */
     private const val INSTALL_TIMEOUT_MS = 180_000L
     private const val UNINSTALL_TIMEOUT_MS = 60_000L
+    private const val HTTP_OK = 200
     private const val HTTP_UNAUTHORIZED = 401
     private const val NOTICE_WINDOW_MS = 24 * 60 * 60 * 1000L
   }

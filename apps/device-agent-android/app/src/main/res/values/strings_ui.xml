@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 12-07 页面重设计（收银同款 + 门店路牌）用的文案。写给店员看：短句、说清要做什么，不写技术词。 -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
   <!-- 顶栏 -->
   <string name="ui_online">Online</string>
   <string name="ui_offline">Offline</string>
@@ -90,4 +90,118 @@
   <string name="photo_closes" translatable="false">Closes in %1$d s\n%1$d 秒后关闭</string>
   <string name="photo_taking_en" translatable="false">Head office is taking a photo\nto find this tablet</string>
   <string name="photo_taking_zh" translatable="false">总部正在拍照，用来查找这台平板</string>
+
+  <!-- 检查这台平板 -->
+  <string name="check_ok">This tablet is OK</string>
+  <string name="check_ok_hint">Nothing for you to do.</string>
+  <string name="check_busy">Checking…</string>
+  <!-- %1$s 是下面 check_step_* 里的一句。 -->
+  <string name="check_busy_text">%1$s\nYou can go back to selling.</string>
+  <string name="check_step_asking">Asking head office.</string>
+  <string name="check_step_downloading">Downloading %1$s, %2$d%%.</string>
+  <string name="check_step_installing">Installing %1$s.</string>
+  <string name="check_step_applying">Applying the settings.</string>
+  <string name="check_step_reporting">Telling head office the result.</string>
+  <string name="check_last_contact">Last contact with head office: %1$s</string>
+  <string name="check_no_contact">Can\'t reach head office</string>
+  <string name="check_no_contact_hint">You can keep selling. If it lasts more than an hour, call head office.</string>
+  <string name="check_pos_missing_hint">Stay on Wi-Fi. The tablet keeps trying to install it, or call head office.</string>
+  <string name="check_lock_problem">Tablet lock problem</string>
+  <string name="check_lock_problem_hint">You can keep selling. Please tell head office.</string>
+  <string name="check_battery_low">Battery is low</string>
+  <string name="check_battery_low_hint">Plug the tablet in now.</string>
+  <string name="check_not_managed">Not set up</string>
+  <string name="check_not_managed_hint">Head office can\'t look after this tablet. Please call them.</string>
+  <string name="check_row_internet">Internet</string>
+  <string name="check_row_head_office">Last contact with head office</string>
+  <string name="check_row_pos">POS app</string>
+  <string name="check_row_battery">Battery</string>
+  <string name="check_connected">Connected</string>
+  <string name="check_not_connected">Not connected</string>
+  <string name="check_never">never</string>
+  <string name="check_up_to_date">Up to date</string>
+  <string name="check_ready">Ready</string>
+  <string name="check_not_installed">Not installed</string>
+  <string name="check_updating">Updating</string>
+  <string name="check_update_at">Updates after %1$s</string>
+  <string name="check_update_waiting">Update is waiting</string>
+  <string name="check_update_retry">Update will try again</string>
+  <string name="check_needs_internet">Needs internet</string>
+  <string name="check_battery_plain">%1$d%%</string>
+  <string name="check_battery_plugged">%1$d%%, plugged in</string>
+  <string name="check_battery_plug_in">%1$d%%, plug it in</string>
+  <string name="check_step_number" translatable="false">%1$d</string>
+  <string name="check_steps_heading">How to get back online</string>
+  <string name="check_step_settings">Open Settings</string>
+  <string name="check_step_wifi">Tap Wi-Fi and pick your store network</string>
+  <string name="check_step_again">Come back here and tap Check again</string>
+  <string name="check_step_router">Check that the store Wi-Fi is on</string>
+  <string name="check_step_call">Still offline? Call head office</string>
+  <string name="check_powers_heading">What head office can do here</string>
+  <string name="check_power_location">See where the tablet is</string>
+  <string name="check_power_ring">Make it ring</string>
+  <string name="check_power_photo">Take a photo to find it</string>
+  <string name="check_last_photo">Last photo: %1$s</string>
+  <string name="check_on">On</string>
+  <string name="check_off">Off</string>
+  <string name="check_phone_heading">If head office asks</string>
+  <string name="check_fact_tablet">Tablet</string>
+  <string name="check_fact_agent">Agent</string>
+  <string name="check_fact_settings">Settings</string>
+  <string name="check_fact_settings_value">No. %1$d</string>
+  <string name="check_fact_lost">Lost case</string>
+  <string name="check_lost_pin_set">PIN is set</string>
+  <string name="check_lost_pin_missing">PIN is not set</string>
+  <string name="check_fact_code">Problem</string>
+  <string name="check_again">Check again</string>
+  <string name="check_back_home">Back to start page</string>
+  <string name="check_close">Close</string>
+
+  <!-- 手动登记 -->
+  <string name="register_title">Register this tablet</string>
+  <string name="register_hint">Head office gives you the setup code. It works once.</string>
+  <string name="register_store">Store number</string>
+  <string name="register_code">Setup code</string>
+  <string name="register_button">Register</string>
+  <string name="register_busy">Registering…</string>
+  <string name="register_need_code">Type the setup code first.</string>
+  <string name="register_unreachable">Head office did not answer. Check the Wi-Fi, then try again.</string>
+  <string name="register_rejected">That code did not work. Check capital letters, or ask head office for a new one. (%1$s)</string>
+
+  <!-- 首次开通 -->
+  <string name="setup_title">Setting up this tablet</string>
+  <string name="setup_hint">Keep it plugged in and on Wi-Fi. This takes a few minutes.</string>
+  <string name="setup_row_register">Register with head office</string>
+  <string name="setup_row_settings">Get store settings</string>
+  <string name="setup_row_pos">Install the POS app</string>
+  <string name="setup_row_help">Install Remote help</string>
+  <string name="setup_row_apply">Apply tablet settings</string>
+  <string name="setup_downloading">Downloading</string>
+  <string name="setup_installing">Installing</string>
+  <string name="setup_percent">%1$d%%</string>
+  <string name="setup_not_registered">Not registered yet</string>
+  <string name="setup_register_later">You can finish now and register later: open HB Device Agent and type the setup code.</string>
+  <string name="setup_one_app_missing">One app is not installed yet</string>
+  <!-- 只有两个以上才用这一句，一个的是 setup_one_app_missing。 -->
+  <string name="setup_apps_missing" tools:ignore="PluralsCandidate">%1$d apps are not installed yet</string>
+  <string name="setup_not_finished">Not everything is ready yet</string>
+  <string name="setup_keeps_trying">You can finish now. The tablet keeps trying in the background.</string>
+  <string name="setup_no_code">There is no setup code in the QR code.</string>
+  <string name="setup_unreachable">Head office did not answer. Check the Wi-Fi, then try again.</string>
+  <string name="setup_code_rejected">The setup code did not work. Ask head office for a new one.</string>
+  <string name="setup_download_failed">Download stopped. Check the Wi-Fi, then try again.</string>
+  <string name="setup_install_blocked">Android blocked it. The tablet tries again later by itself.</string>
+  <string name="setup_install_failed">Could not install it. Please tell head office.</string>
+  <string name="setup_retry">Try again</string>
+  <string name="setup_skip">Finish anyway</string>
+
+  <!-- 丢失全屏页、解除提示：中英文同屏，不按语言切换。标题、留言、电话由总部在后台设置，这里只有后台改不掉的固定文字。 -->
+  <string name="lost_locked_tracked" translatable="false">It is locked. It may be sending its location and taking photos.\n本设备已锁定，可能正在定位和拍照。</string>
+  <string name="lost_locked" translatable="false">This tablet is locked.\n本设备已锁定。</string>
+  <string name="lost_pin_en" translatable="false">Store staff: enter PIN</string>
+  <string name="lost_pin_zh" translatable="false">店员：输入 PIN 解锁</string>
+  <string name="lost_released_title_en" translatable="false">Back to normal</string>
+  <string name="lost_released_title_zh" translatable="false">平板恢复正常了</string>
+  <string name="lost_released_body_en" translatable="false">Head office ended lost mode.\nYou no longer need the PIN.</string>
+  <string name="lost_released_body_zh" translatable="false">总部已解除丢失模式，不用再输 PIN。</string>
 </resources>

@@ -51,7 +51,7 @@ class LostModeTest {
   fun `丢失中的策略逐项解析`() {
     val directive = parse(
       """{"active":true,"caseId":42,"rev":3,"message":" 此平板已报失 ","phone":"+61 2 9000 0000","pin":"$pin",
-        "trackLocation":true,"locationIntervalSeconds":90,"lowBatteryIntervalSeconds":900,"lowBatteryPercent":15}""",
+        "titleEn":" Please call us ","titleZh":"请联系我们","trackLocation":true,"locationIntervalSeconds":90,"lowBatteryIntervalSeconds":900,"lowBatteryPercent":15}""",
     )
     assertEquals(
       LostDirective.Active(
@@ -63,6 +63,8 @@ class LostModeTest {
           pin = pin,
           trackLocation = true,
           intervals = LostIntervals(90, 900, 15),
+          titleEn = "Please call us",
+          titleZh = "请联系我们",
         ),
       ),
       directive,
@@ -129,19 +131,7 @@ class LostModeTest {
     assertFalse(PolicyParser.parse("""{"policyVersion":3,"lostMode":{"active":true,"caseId":42,"pin":"$pin"}}""").toString().contains(pin))
   }
 
-  // ---------------------------------------------------------------- 锁屏文案与间隔
-
-  @Test
-  fun `锁屏文案是留言、电话、英文一行、中文告知一行，空的不留空行`() {
-    assertEquals(
-      listOf("此平板已报失", "+61 2 9000 0000", LostModeRules.LOCK_SCREEN_ENGLISH, "本设备可能正在定位和拍照"),
-      LostModeRules.lockScreenText("此平板已报失", "+61 2 9000 0000").split("\n"),
-    )
-    assertEquals(
-      listOf(LostModeRules.LOCK_SCREEN_ENGLISH, LostModeRules.LOCK_SCREEN_CHINESE),
-      LostModeRules.lockScreenText(" ", "").split("\n"),
-    )
-  }
+  // ---------------------------------------------------------------- 间隔
 
   @Test
   fun `电量低于门槛且没插电才降频，读不到按正常节奏`() {
@@ -158,7 +148,7 @@ class LostModeTest {
   @Test
   fun `本机状态存取一致，读不懂按不在丢失中`() {
     val runtime = LostRuntime(
-      caseId = 42, rev = 3, message = "m", phone = "p", pinCaseId = 41, pinPending = true, pinSetAtMs = 5, pinError = "NO_TOKEN",
+      caseId = 42, rev = 3, message = "m", phone = "p", titleEn = "e", titleZh = "z", mayTrack = true, pinCaseId = 41, pinPending = true, pinSetAtMs = 5, pinError = "NO_TOKEN",
       lockInfoSet = true, lockedAtMs = 6, trackLocation = true, intervals = LostIntervals(90, 900, 15), releasing = true,
       releasedCaseId = 40, pinCleared = false,
     )
@@ -292,6 +282,22 @@ class LostModeTest {
     assertTrue(result.changed)
     assertEquals("42.2", store.runtime.lostRev)
     assertEquals(1_000L, store.runtime.lockedAtMs)
+  }
+
+  @Test
+  fun `告知随案件走：定位服务停了也还写着可能正在定位，换成不定位的案件才不写`() {
+    run(policy())
+    assertTrue(store.runtime.mayTrack)
+    assertTrue(device.info!!.contains(LostNoticeText.LOCK_SCREEN_TRACKED_ZH))
+    // 上传接口说案件结了、服务先停了：屏幕上的告知不能跟着没了。
+    store.update { it.copy(trackLocation = false) }
+    run(policy(pin = null), fresh = false)
+    assertTrue(store.runtime.mayTrack)
+    assertFalse("setInfo" in device.actions)
+    // 总部把同一个案件改成「员工未归还」：锁屏文字跟着换。
+    run(policy(rev = 2, pin = null, track = false))
+    assertFalse(store.runtime.mayTrack)
+    assertTrue(device.info!!.endsWith(LostNoticeText.LOCK_SCREEN_LOCKED_ZH))
   }
 
   @Test

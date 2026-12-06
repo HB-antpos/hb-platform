@@ -1,9 +1,7 @@
 package com.hbweb.deviceagent.kiosk
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.hbweb.deviceagent.AgentStore
+import com.hbweb.deviceagent.DeviceSerial
 import com.hbweb.deviceagent.R
 import com.hbweb.deviceagent.core.SpellOut
 import com.hbweb.deviceagent.core.UnlockAction
@@ -228,16 +227,7 @@ class KioskUnlockActivity : Activity() {
   private fun buildFrame() {
     val root = ui.column().apply { setBackgroundColor(Palette.CANVAS) }
     root.addView(topBar.view, ui.fillWidth())
-    val title = ui.row().apply { setPadding(ui.px(32), ui.px(14), ui.px(32), 0) }
-    val back = FrameLayout(this).apply {
-      contentDescription = getString(R.string.ui_back)
-      addView(ui.icon(R.drawable.ic_ui_back, 28, Palette.INK))
-      ui.pressable(this, ui.rounded(Palette.SURFACE, 12f, Palette.INK, 2f), 12f)
-      ui.asButton(this)
-      setOnClickListener { finish() }
-    }
-    title.addView(back, ui.box(64, 60))
-    title.addView(ui.text(34f, Palette.INK, 700).apply { setText(R.string.home_unlock) }, ui.wrap(start = 20))
+    val title = ui.titleRow(R.string.home_unlock) { finish() }
     root.addView(title, ui.fillWidth())
     body = FrameLayout(this)
     root.addView(body, ui.growHeight())
@@ -312,7 +302,7 @@ class KioskUnlockActivity : Activity() {
     addView(View(context).apply { background = DashDrawable(ui) }, ui.fillWidth(top = 22, height = 3))
     val foot = ui.row().apply {
       addView(ui.text(20f, Palette.MUTED, 500).apply { text = getString(R.string.kiosk_store_line, store.storeCode ?: getString(R.string.status_none)) }, ui.growWidth())
-      readSerial()?.let { serial -> addView(ui.text(20f, Palette.MUTED, 500).apply { text = getString(R.string.unlock_tablet, serial) }) }
+      DeviceSerial.read()?.let { serial -> addView(ui.text(20f, Palette.MUTED, 500).apply { text = getString(R.string.unlock_tablet, serial) }) }
     }
     addView(foot, ui.fillWidth(top = 14))
   }
@@ -504,13 +494,6 @@ class KioskUnlockActivity : Activity() {
     addView(centered(ui.fitText(50f, Palette.INK)).apply { setText(R.string.unlock_cooldown_title) }, ui.fillWidth(top = 26))
     addView(centered(ui.text(28f, Palette.INK)).apply { text = getString(R.string.unlock_cooldown_body, until) }, ui.fillWidth(top = 16))
     addView(ui.button(AgentUi.ButtonKind.PRIMARY, getString(R.string.ui_back), 96, 28f) { finish() }, ui.fillWidth(top = 34, height = 96))
-  }
-
-  @SuppressLint("MissingPermission", "HardwareIds")
-  private fun readSerial(): String? = try {
-    Build.getSerial().takeIf { it.isNotEmpty() && it != Build.UNKNOWN }
-  } catch (error: SecurityException) {
-    null
   }
 
   private companion object {

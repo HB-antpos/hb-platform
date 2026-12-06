@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- 盖在锁屏上的页面不要系统的启动画面：安卓 16 上启动画面正在撤、页面又在锁屏上重新布局时，
+       系统服务会空指针，异常抛回来把管家弄崩（模拟器实测）。锁机期间崩几次就会触发自救、解除锁机。 -->
+  <style name="OverLockScreen" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowDisablePreview">true</item>
+    <!-- 内容画出来之前露出的底色：默认是白的，从黑着的锁屏上弹出来会闪一下。 -->
+    <item name="android:windowBackground">@android:color/black</item>
+  </style>
+</resources>
