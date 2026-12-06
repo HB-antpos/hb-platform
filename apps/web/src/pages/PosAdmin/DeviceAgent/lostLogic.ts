@@ -13,6 +13,12 @@ import type {
   DeviceAgentMarkLostPayload,
 } from '../../../types/deviceAgent'
 import { getDeviceAgentKnownValue } from './logic'
+import {
+  checkDeviceAgentLostMessage,
+  checkDeviceAgentLostPhone,
+  type DeviceAgentLostMessageIssue,
+  type DeviceAgentLostPhoneIssue,
+} from './lostNoticeLogic'
 import { DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS } from './photoLogic'
 
 // 丢失模式的纯逻辑：标记表单校验、自动拍照能不能勾、列表排序与提醒、平板执行情况、事件文案。
@@ -30,13 +36,7 @@ export const DEVICE_AGENT_LOST_UNAVAILABLE_REASONS: DeviceAgentLostUnavailableRe
 /** 选「其它」时说明至少几个字；任何时候说明最多几个字（去首尾空格后算，与主后台同一口径）。 */
 export const DEVICE_AGENT_LOST_NOTE_MIN_LENGTH = 10
 export const DEVICE_AGENT_LOST_NOTE_MAX_LENGTH = 200
-/** 锁屏留言最多几个字；电话原文最多几个字符。 */
-export const DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH = 120
-export const DEVICE_AGENT_LOST_PHONE_MAX_LENGTH = 30
 export const DEVICE_AGENT_LOST_CONFIRM_CODE_LENGTH = 4
-/** 锁屏留言的预填模板：Web 和员工 App 逐字一致（约定第 4 节）。给捡到平板的人看，固定中英文，不随界面语言变。 */
-export const DEVICE_AGENT_LOST_MESSAGE_TEMPLATE =
-  'This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。'
 
 /** 看解锁 PIN：显示多少秒后自动隐藏并清掉。 */
 export const DEVICE_AGENT_LOST_PIN_VISIBLE_SECONDS = 30
@@ -88,38 +88,6 @@ export function getDeviceAgentLostActionBlocker(
     return 'ALREADY_LOST'
   }
   return device.canMarkLost ? null : device.lostUnavailableReason ?? 'UNAVAILABLE'
-}
-
-// ---------- 电话与留言 ----------
-
-// 澳洲号码：先去掉空格、连字符、括号，再按三种形状认（与主后台、员工 App 同一规则，约定第 3 节）。
-const PHONE_PATTERNS = [/^(\+61|0)[2-478]\d{8}$/, /^1[38]00\d{6}$/, /^13\d{4}$/]
-
-export function isValidDeviceAgentLostPhone(phone: string) {
-  const compact = phone.replace(/[ ()-]/g, '')
-  return PHONE_PATTERNS.some((pattern) => pattern.test(compact))
-}
-
-export type DeviceAgentLostPhoneIssue = 'required' | 'tooLong' | 'invalid'
-export type DeviceAgentLostMessageIssue = 'required' | 'tooLong'
-
-export function checkDeviceAgentLostPhone(phone: string): DeviceAgentLostPhoneIssue | null {
-  const trimmed = phone.trim()
-  if (!trimmed) {
-    return 'required'
-  }
-  if (trimmed.length > DEVICE_AGENT_LOST_PHONE_MAX_LENGTH) {
-    return 'tooLong'
-  }
-  return isValidDeviceAgentLostPhone(trimmed) ? null : 'invalid'
-}
-
-export function checkDeviceAgentLostMessage(message: string): DeviceAgentLostMessageIssue | null {
-  const trimmed = message.trim()
-  if (!trimmed) {
-    return 'required'
-  }
-  return trimmed.length > DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH ? 'tooLong' : null
 }
 
 // ---------- 标记表单 ----------

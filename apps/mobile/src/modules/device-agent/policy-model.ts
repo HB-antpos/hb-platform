@@ -1,5 +1,6 @@
 // 设备管家策略：固定选项、默认值、把主后台返回的内容收成稳定的形状。
 // 取值与默认值照网页端 services/deviceAgentService.ts 与 pages/PosAdmin/DeviceAgent/{logic,batteryPolicyLogic}.ts（改那边要同步这里）。
+import { normalizeDeviceAgentLostNotice } from "./lost-notice";
 import type {
   DeviceAgentBatteryPolicy,
   DeviceAgentBatteryThresholdKey,
@@ -243,6 +244,7 @@ function normalizeFindDevice(value: unknown): DeviceAgentFindDevicePolicy {
       storeCodes: asStringList(photo.storeCodes),
       noticeAfterCapture: photo.noticeAfterCapture !== false,
     },
+    lostNotice: normalizeDeviceAgentLostNotice(raw.lostNotice),
   };
 }
 

@@ -4,6 +4,7 @@
 // 远程照片：取图带令牌取字节、校验是 JPEG 后转成内存里的 data: 地址交给 <Image>；不把带鉴权的地址直接交给 <Image>，
 // 不写文件、不进 react-query 缓存、不存相册（见 photo-images.ts 与方案「谁能看、怎么看」）。
 import { fromByteArray } from "base64-js";
+import { normalizeDeviceAgentLostNotice } from "./lost-notice";
 import type {
   DeviceAgentBatteryAlert,
   DeviceAgentBatteryCapabilityField,
@@ -834,6 +835,7 @@ export function normalizeDeviceAgentLostPrecheck(value: unknown): DeviceAgentLos
     likelyInUse: raw.likelyInUse === true,
     autoPhotoAvailable: raw.autoPhotoAvailable === true,
     confirmCodeSource: raw.confirmCodeSource === "DEVICE_ID" ? "DEVICE_ID" : "SERIAL",
+    notice: normalizeDeviceAgentLostNotice(raw.notice),
   };
 }
 

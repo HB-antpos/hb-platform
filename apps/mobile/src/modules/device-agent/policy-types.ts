@@ -2,6 +2,8 @@
 // 员工 App 多一份 rawDocument：主后台返回的原始策略正文。保存时只在它上面覆盖改过的地方再整份提交，
 // 这样旧版 App 不会把自己还不认识的新字段冲回默认值（主后台按强类型整份落库，缺的节按默认值存）。
 
+import type { DeviceAgentLostNotice } from "./lost-notice";
+
 export type JsonRecord = Record<string, unknown>;
 
 /** 与主后台 SupportedRestrictions 一致（共 14 条）。 */
@@ -102,6 +104,8 @@ export interface DeviceAgentFindDevicePhotoPolicy extends DeviceAgentSwitchedSco
 
 export interface DeviceAgentFindDevicePolicy extends DeviceAgentSwitchedScope {
   photo: DeviceAgentFindDevicePhotoPolicy;
+  /** 平板丢失时屏幕上写什么；查找设备关着也能先填好。 */
+  lostNotice: DeviceAgentLostNotice;
 }
 
 /** 电池告警的判定阈值：都是整数，只给主后台判定用，不下发给平板。 */

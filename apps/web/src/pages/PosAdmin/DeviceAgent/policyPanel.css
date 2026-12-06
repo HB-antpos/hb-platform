@@ -373,3 +373,81 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- 查找设备 · 平板丢失时显示什么 ---------- */
+.da-lost-notice-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 28px 24px;
+}
+
+.da-lost-notice-kind {
+  min-width: 0;
+}
+
+/*
+ * 平板全屏页的缩小预览：底色与管家一致（报失红、未归还蓝），电话是整条白底。
+ * 默认 16:10，窄屏或留言很长时往下撑高，不切字（overflow 用 clip：hidden 会让宽高比把高度定死）。
+ */
+.da-lost-preview {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 16 / 10;
+  max-width: 440px;
+  margin: 8px 0 16px;
+  overflow: clip;
+  color: #fff;
+  background: #b3261e;
+  border: 6px solid #0b1016;
+  border-radius: 12px;
+}
+
+.da-lost-preview.is-notReturned {
+  background: #1b4b7a;
+}
+
+.da-lost-preview-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding: 10px 14px 0;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.da-lost-preview-title-zh {
+  font-size: 18px;
+}
+
+.da-lost-preview-message {
+  flex: 1 0 auto;
+  padding: 8px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.da-lost-preview-phone {
+  padding: 2px 14px;
+  color: #b3261e;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.3;
+  background: #fff;
+}
+
+.da-lost-preview.is-notReturned .da-lost-preview-phone {
+  color: #1b4b7a;
+}
+
+.da-lost-preview-fixed {
+  padding: 8px 14px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-line;
+}

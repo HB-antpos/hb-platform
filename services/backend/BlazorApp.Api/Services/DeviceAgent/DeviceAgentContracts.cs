@@ -431,6 +431,36 @@ public sealed class DeviceAgentFindDevicePolicy
 
     /// <summary>远程拍照子开关。这一项是后加的，旧策略正文里没有，按不启用处理。</summary>
     public DeviceAgentFindDevicePhotoPolicy Photo { get; set; } = new();
+
+    /// <summary>
+    /// 丢失时屏幕上写什么、打哪个电话。这一项是后加的：读出来为 null（旧正文）按默认文字；
+    /// 保存时为 null（还不认识这一节的旧网页、旧员工 App）保持原样，不能把总部填好的电话清掉。
+    /// </summary>
+    public DeviceAgentLostNoticePolicy? LostNotice { get; set; }
+}
+
+/// <summary>
+/// 丢失提示：标题由平板的全屏页直接用，电话和留言是标记丢失时的预填，每个案件仍可单独改。
+/// 「本设备已锁定，可能正在定位和拍照」是告知内容，由平板按案件自动显示，这里改不掉。
+/// </summary>
+public sealed class DeviceAgentLostNoticePolicy
+{
+    /// <summary>默认联系电话。留空表示标记时现填。</summary>
+    public string ContactPhone { get; set; } = string.Empty;
+
+    /// <summary>被盗、找不到、其它。</summary>
+    public DeviceAgentLostNoticeText Lost { get; set; } = new();
+
+    /// <summary>员工未归还：不说是丢失的平板，只请对方联系。</summary>
+    public DeviceAgentLostNoticeText NotReturned { get; set; } = new();
+}
+
+/// <summary>一套丢失提示文字。哪一项留空就用默认文字（见 DeviceAgentLostNoticeRules）。</summary>
+public sealed class DeviceAgentLostNoticeText
+{
+    public string TitleEn { get; set; } = string.Empty;
+    public string TitleZh { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
 }
 
 /// <summary>

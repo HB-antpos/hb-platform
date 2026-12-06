@@ -50,6 +50,8 @@ import type {
   DeviceAgentLostEventType,
   DeviceAgentLostFoundReason,
   DeviceAgentLostPin,
+  DeviceAgentLostNotice,
+  DeviceAgentLostNoticeText,
   DeviceAgentLostPrecheck,
   DeviceAgentLostTrack,
   DeviceAgentLostUnavailableReason,
@@ -784,6 +786,42 @@ export function createDefaultDeviceAgentFindDevicePhotoPolicy(): DeviceAgentFind
   return { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true }
 }
 
+/** 丢失提示的默认文字，与主后台、员工 App、管家逐字一致。给捡到平板的人看，固定中英文，不随界面语言变。 */
+export function createDefaultDeviceAgentLostNotice(): DeviceAgentLostNotice {
+  return {
+    contactPhone: '',
+    lost: {
+      titleEn: 'Lost tablet',
+      titleZh: '丢失的平板',
+      message: 'This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。',
+    },
+    notReturned: {
+      titleEn: 'Please call us',
+      titleZh: '请联系我们',
+      message: 'This tablet belongs to the store. Please bring it back, or call the number below. 这是门店的平板，请送回或拨打下方电话。',
+    },
+  }
+}
+
+/** 没有这一节（旧版主后台）、缺项或留空都补成默认文字；标题里的换行和连续空格并成一个空格（与主后台同一口径）。 */
+export function normalizeDeviceAgentLostNotice(value: unknown): DeviceAgentLostNotice {
+  const raw = asRecord(value)
+  const defaults = createDefaultDeviceAgentLostNotice()
+  const text = (section: unknown, fallback: DeviceAgentLostNoticeText): DeviceAgentLostNoticeText => {
+    const item = asRecord(section)
+    return {
+      titleEn: asString(item.titleEn).trim().replace(/\s+/g, ' ') || fallback.titleEn,
+      titleZh: asString(item.titleZh).trim().replace(/\s+/g, ' ') || fallback.titleZh,
+      message: asString(item.message).trim() || fallback.message,
+    }
+  }
+  return {
+    contactPhone: asString(raw.contactPhone).trim(),
+    lost: text(raw.lost, defaults.lost),
+    notReturned: text(raw.notReturned, defaults.notReturned),
+  }
+}
+
 // 旧策略正文里没有查找设备这一节：按不启用处理（与主后台一致）。
 // 没有 photo、或 photo 不是对象：拍照按关；拍完提示只有明确写 false 才算关（与管家同一口径）。
 function normalizeFindDevicePolicy(value: unknown): DeviceAgentFindDevicePolicy {
@@ -799,6 +837,7 @@ function normalizeFindDevicePolicy(value: unknown): DeviceAgentFindDevicePolicy 
       storeCodes: asStringList(photo.storeCodes),
       noticeAfterCapture: photo.noticeAfterCapture !== false,
     },
+    lostNotice: normalizeDeviceAgentLostNotice(raw.lostNotice),
   }
 }
 
@@ -1614,6 +1653,7 @@ export async function getDeviceAgentLostPrecheck(deviceId: string): Promise<Devi
     kioskState: KIOSK_STATES.includes(raw.kioskState as DeviceAgentKioskState) ? raw.kioskState as DeviceAgentKioskState : null,
     autoPhotoAvailable: raw.autoPhotoAvailable === true,
     confirmCodeSource: raw.confirmCodeSource === 'DEVICE_ID' ? 'DEVICE_ID' : 'SERIAL',
+    notice: normalizeDeviceAgentLostNotice(raw.notice),
   }
 }
 

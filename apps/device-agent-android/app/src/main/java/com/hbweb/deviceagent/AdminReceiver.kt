@@ -11,6 +11,7 @@ import android.os.PersistableBundle
 import com.hbweb.deviceagent.battery.BatterySampler
 import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.finddevice.FindDevice
+import com.hbweb.deviceagent.lostmode.LostNotice
 import com.hbweb.deviceagent.sync.PolicySyncJobService
 
 /**
@@ -67,6 +68,7 @@ class BootReceiver : BroadcastReceiver() {
         PolicySyncJobService.schedulePeriodic(context)
         PolicySyncJobService.requestNow(context)
         FindDevice.restore(context)
+        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) LostNotice.onBootCompleted(context)
         // 重排要读本机文件、碰系统密钥库（判断是否已登记），放到后台线程，不占开机广播的主线程。
         val app = context.applicationContext
         val pending = goAsync()

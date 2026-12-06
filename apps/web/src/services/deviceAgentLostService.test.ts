@@ -129,6 +129,7 @@ async function main() {
   assertEqual(lastCall().cache, 'no-store', '预检不缓存')
   assert(precheck.canMarkLost && !precheck.canSetPin && precheck.likelyInUse && !precheck.autoPhotoAvailable, '预检布尔值')
   assertEqual(precheck.confirmCodeSource, 'DEVICE_ID', '用设备编号确认')
+  assertEqual(precheck.notice.lost.titleEn, 'Lost tablet', '旧版主后台不返回丢失提示：用默认文字')
   respond({})
   const emptyPrecheck = await getDeviceAgentLostPrecheck('dev-1')
   assert(!emptyPrecheck.canMarkLost && emptyPrecheck.network === 'UNKNOWN' && emptyPrecheck.confirmCodeSource === 'SERIAL', '空响应按最保守的处理')

@@ -18,10 +18,7 @@ import com.hbweb.deviceagent.AgentLocale
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.R
 import com.hbweb.deviceagent.core.KioskState
-import com.hbweb.deviceagent.kiosk.KioskHomeMath
 import com.hbweb.deviceagent.sync.SyncWatchdog
-import java.time.ZoneId
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -93,17 +90,12 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
     }
     set(lockChip, R.drawable.ic_ui_lock, ui.string(lockText), lockDot)
     syncChip?.let { chip ->
-      val last = store.lastSyncAtMs
+      val last = store.lastContactAtMs
       val now = System.currentTimeMillis()
-      // 超过看门狗门槛（25 分钟）没同步上变黄。
+      // 超过看门狗门槛（25 分钟）没联系上总部变黄。
       val dot = if (SyncWatchdog.isStale(last, now)) Palette.DOT_WARN else Palette.DOT_OK
-      set(chip, R.drawable.ic_ui_sync, if (last > 0) ui.string(R.string.ui_synced_at, shortTime(last, now)) else ui.string(R.string.ui_never_synced), dot)
+      set(chip, R.drawable.ic_ui_sync, if (last > 0) ui.string(R.string.ui_synced_at, ui.shortTime(last, now)) else ui.string(R.string.ui_never_synced), dot)
     }
-  }
-
-  private fun shortTime(atMs: Long, nowMs: Long): String {
-    val skeleton = KioskHomeMath.syncTimeSkeleton(atMs, nowMs, ZoneId.systemDefault(), DateFormat.is24HourFormat(activity))
-    return DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), Date(atMs)).toString()
   }
 
   // ---------------------------------------------------------------- 网络
@@ -139,7 +131,7 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
 
   private fun build(): LinearLayout {
     val bar = ui.row()
-    bar.addView(ui.icon(R.drawable.ic_ui_logo, 46, 0).apply { imageTintList = null }, ui.box(46, 46))
+    bar.addView(logo(ui), ui.box(46, 46))
     bar.addView(storeName, ui.wrap(start = 14))
     bar.addView(View(activity).apply { setBackgroundColor(CHROME_LINE) }, ui.box(2, 32, start = 18))
     bar.addView(clock(30f, Color.WHITE, 700, "h:mm", "HH:mm"), ui.wrap(start = 18))
@@ -155,7 +147,7 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
     bar.addView(ui.spacer(), ui.growWidth())
     for (chip in listOfNotNull(networkChip, lockChip, syncChip)) bar.addView(chip.view, ui.wrap(start = 12))
     // 安卓 12 没有应用语言接口，不放按钮（见 AgentLocale）。
-    if (AgentLocale.supported) bar.addView(languageButton(), ui.box(60, 48, start = 14))
+    if (AgentLocale.supported) bar.addView(languageButton(ui), ui.box(60, 48, start = 14))
 
     return ui.column().apply {
       setBackgroundColor(Palette.INK)
@@ -197,26 +189,41 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
     chip.text.text = text
   }
 
-  /**
-   * 中 / 英文切换（同收银 App 顶栏）：字写要切到的语言，现在中文显示「EN」、现在英文显示「中」；读屏念整句。
-   * 点了由系统重建页面（AgentLocale）。
-   */
-  private fun languageButton(): View = ui.text(19f, Color.WHITE, 900).apply {
-    setText(R.string.language_switch_glyph)
-    contentDescription = ui.string(R.string.language_switch_label)
-    gravity = Gravity.CENTER
-    maxLines = 1
-    ui.pressable(this, ui.rounded(Color.TRANSPARENT, 10f, LANGUAGE_LINE), 10f, Palette.RIPPLE_LIGHT)
-    ui.asButton(this)
-    setOnClickListener { AgentLocale.toggle(activity) }
-  }
-
   private companion object {
     const val REFRESH_MS = 30_000L
     const val CHROME_LINE = 0x59FFFFFF
     const val CHIP = 0x1AFFFFFF
     const val CHIP_SOLID = 0xFF283B4E.toInt()
     const val CHIP_ICON = 0xFFC8D4E0.toInt()
-    const val LANGUAGE_LINE = 0x73FFFFFF
   }
+}
+
+private const val LANGUAGE_LINE = 0x73FFFFFF
+
+/** 没登记的平板（首次开通、手动登记）用的顶栏：没有门店和状态可写，只有标志、名字和语言切换。 */
+internal fun plainTopBar(ui: AgentUi): LinearLayout {
+  val bar = ui.row()
+  bar.addView(logo(ui), ui.box(46, 46))
+  bar.addView(ui.text(22f, Color.WHITE, 700).apply { setText(R.string.app_name) }, ui.growWidth(start = 14))
+  if (AgentLocale.supported) bar.addView(languageButton(ui), ui.box(60, 48, start = 14))
+  return ui.column().apply {
+    setBackgroundColor(Palette.INK)
+    addView(bar, ui.fillWidth(height = 58))
+  }
+}
+
+private fun logo(ui: AgentUi): View = ui.icon(R.drawable.ic_ui_logo, 46, 0).apply { imageTintList = null }
+
+/**
+ * 中 / 英文切换（同收银 App 顶栏）：字写要切到的语言，现在中文显示「EN」、现在英文显示「中」；读屏念整句。
+ * 点了由系统重建页面（AgentLocale）。
+ */
+private fun languageButton(ui: AgentUi): View = ui.text(19f, Color.WHITE, 900).apply {
+  setText(R.string.language_switch_glyph)
+  contentDescription = ui.string(R.string.language_switch_label)
+  gravity = Gravity.CENTER
+  maxLines = 1
+  ui.pressable(this, ui.rounded(Color.TRANSPARENT, 10f, LANGUAGE_LINE), 10f, Palette.RIPPLE_LIGHT)
+  ui.asButton(this)
+  setOnClickListener { AgentLocale.toggle(ui.activity) }
 }

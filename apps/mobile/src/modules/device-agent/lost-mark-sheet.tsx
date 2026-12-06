@@ -13,7 +13,6 @@ import { CheckRow, ContactFields, CountedTextField, DangerNote, FieldError, Fiel
 import {
   buildDeviceAgentMarkLostRequest,
   DEVICE_AGENT_LOST_CONFIRM_CODE_LENGTH,
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
   DEVICE_AGENT_LOST_NOTE_MAX_LENGTH,
   DEVICE_AGENT_LOST_NOTE_MIN_LENGTH,
   DEVICE_AGENT_LOST_REASON_CODES,
@@ -21,6 +20,7 @@ import {
   getDeviceAgentLostUnavailableReason,
   type DeviceAgentMarkLostFormError,
 } from "./lost-logic";
+import { getDeviceAgentLostNoticeText } from "./lost-notice";
 import { DEVICE_AGENT_ERROR_KEYS, formatDeviceAgentAge, formatDeviceAgentTitle } from "./presentation";
 import type { DeviceAgentDevice, DeviceAgentLostPrecheck, DeviceAgentLostReasonCode } from "./types";
 import { ActionButton, HintText } from "./ui";
@@ -71,8 +71,9 @@ function MarkLostForm({
   const markLost = useDeviceAgentMarkLost(device.deviceId);
   const [reasonCode, setReasonCode] = useState<DeviceAgentLostReasonCode | null>(null);
   const [note, setNote] = useState("");
-  const [phone, setPhone] = useState("");
-  const [message, setMessage] = useState(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE);
+  // null = 人还没动过：显示策略里设的默认电话和留言，留言跟着理由换；动过就只认人填的。
+  const [phoneInput, setPhoneInput] = useState<string | null>(null);
+  const [messageInput, setMessageInput] = useState<string | null>(null);
   const [autoPhoto, setAutoPhoto] = useState(false);
   const [acknowledgedAutoPhoto, setAcknowledgedAutoPhoto] = useState(false);
   const [confirmCode, setConfirmCode] = useState("");
@@ -87,6 +88,9 @@ function MarkLostForm({
   const autoPhotoBlocker = getDeviceAgentLostAutoPhotoBlocker({ canTakePhoto, reasonCode, precheck });
   const autoPhotoChecked = autoPhoto && autoPhotoBlocker === null;
   const bySerial = precheck?.confirmCodeSource !== "DEVICE_ID";
+  const noticeText = precheck ? getDeviceAgentLostNoticeText(precheck.notice, reasonCode) : null;
+  const phone = phoneInput ?? precheck?.notice.contactPhone ?? "";
+  const message = messageInput ?? noticeText?.message ?? "";
 
   const clearErrors = (...items: DeviceAgentMarkLostFormError[]) => {
     setErrors((current) => (current.some((error) => items.includes(error)) ? current.filter((error) => !items.includes(error)) : current));
@@ -179,14 +183,15 @@ function MarkLostForm({
       <ContactFields
         phone={phone}
         message={message}
+        messageHint={noticeText ? t("lost.sheet.titleHint", { titleEn: noticeText.titleEn, titleZh: noticeText.titleZh }) : undefined}
         errors={errors}
         t={t}
         onPhoneChange={(value) => {
-          setPhone(value);
+          setPhoneInput(value);
           clearErrors("phoneRequired", "phoneInvalid");
         }}
         onMessageChange={(value) => {
-          setMessage(value);
+          setMessageInput(value);
           clearErrors("messageRequired", "messageTooLong");
         }}
       />

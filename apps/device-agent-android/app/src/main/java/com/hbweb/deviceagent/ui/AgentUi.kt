@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -26,7 +27,12 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.hbweb.deviceagent.R
+import com.hbweb.deviceagent.kiosk.KioskHomeMath
 import java.io.File
+import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -40,14 +46,19 @@ internal object Palette {
   const val SURFACE = 0xFFFFFFFF.toInt()
   const val SURFACE_ALT = 0xFFF8F6F1.toInt()
   const val LINE = 0xFFD9D4C9.toInt()
+  /** 卡片里行与行之间的细线，比卡片描边浅。 */
+  const val LINE_SOFT = 0xFFEEE9DF.toInt()
   const val LINE_STRONG = 0xFFBDB7AA.toInt()
   const val DASH = 0xFFC9C3B6.toInt()
   const val ACCENT = 0xFFE65A2F.toInt()
   const val ACCENT_PRESSED = 0xFFB8431F.toInt()
   const val ACCENT_SOFT = 0xFFFCEBE4.toInt()
   const val ON_CHROME_MUTED = 0xFF9DB0C3.toInt()
+  const val GREEN = 0xFF277C63.toInt()
+  const val GREEN_SOFT = 0xFFE5F3ED.toInt()
   const val BLUE = 0xFF235C8C.toInt()
   const val BLUE_SOFT = 0xFFE7F0F8.toInt()
+  const val YELLOW = 0xFFF2B53A.toInt()
   const val YELLOW_SOFT = 0xFFFFF5CF.toInt()
   const val YELLOW_LINE = 0xFFE4CC84.toInt()
   const val YELLOW_INK = 0xFF7A5A0E.toInt()
@@ -232,11 +243,16 @@ internal class AgentUi(val activity: Activity) {
 
   // ---------------------------------------------------------------- 按钮
 
-  enum class ButtonKind { PRIMARY, SECONDARY, DARK }
+  /** [OFF] 是按不了的样子（正在做、还没填完）。 */
+  enum class ButtonKind { PRIMARY, SECONDARY, DARK, OFF }
 
   /** 普通按钮：可带一个图标。读屏按「按钮」念。 */
   fun button(kind: ButtonKind, label: String, height: Int, size: Float, iconRes: Int? = null, onClick: () -> Unit): LinearLayout {
-    val color = if (kind == ButtonKind.SECONDARY) Palette.INK else Color.WHITE
+    val color = when (kind) {
+      ButtonKind.SECONDARY -> Palette.INK
+      ButtonKind.OFF -> Palette.DISABLED_INK
+      ButtonKind.PRIMARY, ButtonKind.DARK -> Color.WHITE
+    }
     return row().apply {
       gravity = Gravity.CENTER
       minimumHeight = px(height)
@@ -253,9 +269,10 @@ internal class AgentUi(val activity: Activity) {
         ButtonKind.PRIMARY -> pressable(this, raised(Palette.ACCENT, Palette.ACCENT_PRESSED, 12f), 12f, Palette.RIPPLE_LIGHT)
         ButtonKind.SECONDARY -> pressable(this, rounded(Palette.SURFACE, 12f, Palette.INK, 2f), 12f)
         ButtonKind.DARK -> pressable(this, rounded(Palette.INK, 12f), 12f, Palette.RIPPLE_LIGHT)
+        ButtonKind.OFF -> background = rounded(Palette.DISABLED, 12f, Palette.LINE)
       }
       asButton(this)
-      setOnClickListener { onClick() }
+      if (kind == ButtonKind.OFF) isEnabled = false else setOnClickListener { onClick() }
     }
   }
 
@@ -270,6 +287,28 @@ internal class AgentUi(val activity: Activity) {
   }
 
   // ---------------------------------------------------------------- 整页
+
+  /** 白底卡片。 */
+  fun card(): LinearLayout = column().apply { background = rounded(Palette.SURFACE, 18f, Palette.LINE) }
+
+  /** 顶栏下面的「返回 + 标题」一行。边距由页面在 [onInsets] 里给。 */
+  fun titleRow(title: Int, onBack: () -> Unit): LinearLayout = row().apply {
+    val back = FrameLayout(activity).apply {
+      contentDescription = string(R.string.ui_back)
+      addView(icon(R.drawable.ic_ui_back, 28, Palette.INK))
+      pressable(this, rounded(Palette.SURFACE, 12f, Palette.INK, 2f), 12f)
+      asButton(this)
+      setOnClickListener { onBack() }
+    }
+    addView(back, box(64, 60))
+    addView(text(34f, Palette.INK, 700).apply { setText(title) }, wrap(start = 20))
+  }
+
+  /** 今天的只写时分，更早的带上月日。 */
+  fun shortTime(atMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val skeleton = KioskHomeMath.syncTimeSkeleton(atMs, nowMs, ZoneId.systemDefault(), DateFormat.is24HourFormat(activity))
+    return DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), Date(atMs)).toString()
+  }
 
   /**
    * 页面铺到状态栏和导航条底下（安卓 15 起系统强制这样，更早的手动打开，看起来一致），
@@ -296,10 +335,11 @@ internal class AgentUi(val activity: Activity) {
     activity.window.decorView.windowInsetsController?.setSystemBarsAppearance(appearance, status or navigation)
   }
 
-  /** 状态栏、手势条、挖孔占掉的边。[apply] 收到四边像素，各页自己决定怎么让。 */
-  fun onInsets(root: View, apply: (left: Int, top: Int, right: Int, bottom: Int) -> Unit) {
+  /** 状态栏、手势条、挖孔占掉的边。[apply] 收到四边像素，各页自己决定怎么让。[keyboard] 为 true 时弹出的键盘也算下边。 */
+  fun onInsets(root: View, keyboard: Boolean = false, apply: (left: Int, top: Int, right: Int, bottom: Int) -> Unit) {
+    val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or (if (keyboard) WindowInsets.Type.ime() else 0)
     root.setOnApplyWindowInsetsListener { _, insets ->
-      val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+      val bars = insets.getInsets(types)
       apply(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsets.CONSUMED
     }

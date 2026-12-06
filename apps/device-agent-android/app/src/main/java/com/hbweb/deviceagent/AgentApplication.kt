@@ -7,6 +7,7 @@ import com.hbweb.deviceagent.core.CrashLoopGuard
 import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.kiosk.KioskAlarmReceiver
 import com.hbweb.deviceagent.kiosk.KioskController
+import com.hbweb.deviceagent.lostmode.LostNotice
 import kotlin.system.exitProcess
 
 /**
@@ -51,6 +52,8 @@ class AgentApplication : Application() {
 
     // 查找设备：进程（重新）起来时，上一次被打断的响铃先还原音量，再按缓存的策略恢复唤醒通道。未解锁时不做。
     FindDevice.restore(this)
+    // 丢失全屏页：进程在锁屏时重新起来（平板重启、管家升级、被系统结束过），补上这一页。没解锁过也补。
+    if (store.lostRuntime.active) LostNotice.restore(this)
   }
 
   /**

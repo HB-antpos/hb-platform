@@ -34,7 +34,7 @@ const lostCase = {
   agent: { state: "ACTIVE", caseId: 42, rev: 1, userUnlocked: true, pinApplied: true, lockInfoApplied: true, service: "RUNNING", intervalSeconds: 120, queued: 0, reportedAtUtc: agoUtc(1) },
   events: [{ id: 1, eventType: "RECONNECTED", actor: "system", detail: "OFFLINE_MINUTES:95", atUtc: agoUtc(5) }],
 };
-const precheck = {
+const precheck: Record<string, unknown> = {
   canMarkLost: true, unavailableReason: null, canSetPin: false, lastContactAtUtc: agoUtc(1), network: "STORE", likelyInUse: true,
   autoPhotoAvailable: true, confirmCodeSource: "SERIAL",
 };
@@ -167,6 +167,7 @@ async function run() {
         assert.ok(node, `找不到输入框「${label}」`);
         await act(async () => { node.props.onChangeText(value); });
       },
+      value: (label: string) => all("TextInput").find((item) => item.props.accessibilityLabel === label)?.props.value,
       unmount: async () => {
         await act(async () => { root.unmount(); });
         client.clear();
@@ -225,9 +226,31 @@ async function run() {
       [body.reasonCode, body.contactPhone, body.autoPhoto, body.acknowledgedAutoPhoto, body.serialLast4, body.acknowledged, body.acknowledgedInStore],
       ["NOT_RETURNED", "0412 345 678", false, false, "LL59", true, true],
     );
+    assert.ok(String(body.message).startsWith("This tablet belongs to the store."), "主后台没给文字时，也按理由用默认留言");
     assert.deepEqual(view.sheets(), [], "标记成功先关弹层");
     assert.deepEqual(view.messages, ["已标记丢失，等平板确认"]);
     await view.unmount();
+  }
+
+  // ───────── 标记：按策略预填电话和留言，人改过的不动 ─────────
+  {
+    precheck.notice = {
+      contactPhone: "1300 123 456",
+      lost: { titleEn: "Lost", titleZh: "丢失", message: "报失留言" },
+      notReturned: { titleEn: "Return me", titleZh: "请归还", message: "归还留言" },
+    };
+    const view = await mount("mark", device(), { canManageLost: true });
+    await view.press("标记丢失");
+    assert.deepEqual([view.value("联系电话"), view.value("锁屏留言")], ["1300 123 456", "报失留言"]);
+    await view.press("员工未归还");
+    assert.equal(view.value("锁屏留言"), "归还留言", "没改过的留言跟着理由换");
+    assert.ok(view.texts().some((text) => text.includes("大标题是「Return me」「请归还」")), "写明平板上的大标题");
+    await view.type("锁屏留言", "自己写的");
+    await view.type("联系电话", "");
+    await view.press("疑似被盗");
+    assert.deepEqual([view.value("联系电话"), view.value("锁屏留言")], ["", "自己写的"], "改过、清空过的不再预填");
+    await view.unmount();
+    delete precheck.notice;
   }
 
   // ───────── 案件：只能看状态的人不请求案件、轨迹、PIN ─────────

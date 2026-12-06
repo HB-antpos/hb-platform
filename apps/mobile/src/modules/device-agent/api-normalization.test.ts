@@ -24,6 +24,7 @@ import {
   readDeviceAgentBinaryErrorCode,
   toDeviceAgentPhotoDataUri,
 } from "./api";
+import { normalizeDeviceAgentLostNotice } from "./lost-notice";
 import { getDeviceAgentErrorCode } from "./logic";
 
 // ───────── 设备行：白名单映射、缺字段给稳定默认值 ─────────
@@ -543,7 +544,14 @@ assert.equal(buildDeviceAgentDevicePath("d-1", "stop-ring"), "/device-agent/admi
     likelyInUse: false,
     autoPhotoAvailable: false,
     confirmCodeSource: "SERIAL",
-  }, "缺的项按安全方向");
+    notice: normalizeDeviceAgentLostNotice(null),
+  }, "缺的项按安全方向；旧版主后台没有 notice 时用默认文字，电话空着");
+  const prefilled = normalizeDeviceAgentLostPrecheck({
+    notice: { contactPhone: " 1300 123 456 ", lost: { titleEn: "Found\n me? ", titleZh: "", message: " Call us " } },
+  }).notice;
+  assert.equal(prefilled.contactPhone, "1300 123 456");
+  assert.deepEqual(prefilled.lost, { titleEn: "Found me?", titleZh: "丢失的平板", message: "Call us" }, "标题并成一行，留空的补默认");
+  assert.equal(prefilled.notReturned.titleEn, "Please call us");
   assert.equal(normalizeDeviceAgentLostPrecheck({ confirmCodeSource: "DEVICE_ID" }).confirmCodeSource, "DEVICE_ID");
 
   const track = normalizeDeviceAgentLostTrack({

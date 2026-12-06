@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import com.hbweb.deviceagent.R
+import com.hbweb.deviceagent.ui.Palette
 
 /**
  * 查找设备四个前台服务（唤醒通道、响铃、远程拍照、丢失模式的高频定位）的通知。渠道都不出声（响铃的声音由管家自己放，不靠通知）。
@@ -29,7 +30,8 @@ internal object FindDeviceNotifications {
   fun wake(context: Context): Notification {
     ensureChannel(context, CHANNEL_WAKE, R.string.find_wake_channel, NotificationManager.IMPORTANCE_LOW)
     return Notification.Builder(context, CHANNEL_WAKE)
-      .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+      .setSmallIcon(R.drawable.ic_stat_agent)
+      .setColor(Palette.INK)
       .setContentTitle(context.getString(R.string.find_wake_notification))
       .setOngoing(true)
       .setShowWhen(false)
@@ -53,7 +55,8 @@ internal object FindDeviceNotifications {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     return Notification.Builder(context, CHANNEL_RING)
-      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setSmallIcon(R.drawable.ic_stat_agent)
+      .setColor(Palette.INK)
       .setContentTitle(context.getString(R.string.find_ring_notification))
       .setContentIntent(open)
       .setOngoing(true)
@@ -67,7 +70,8 @@ internal object FindDeviceNotifications {
   fun photo(context: Context): Notification {
     ensureChannel(context, CHANNEL_PHOTO, R.string.find_photo_channel, NotificationManager.IMPORTANCE_LOW)
     return Notification.Builder(context, CHANNEL_PHOTO)
-      .setSmallIcon(android.R.drawable.ic_menu_camera)
+      .setSmallIcon(R.drawable.ic_stat_agent)
+      .setColor(Palette.INK)
       .setContentTitle(context.getString(R.string.find_photo_notification))
       .setOngoing(true)
       .setShowWhen(false)
@@ -81,7 +85,8 @@ internal object FindDeviceNotifications {
   fun lost(context: Context): Notification {
     ensureChannel(context, CHANNEL_LOST, R.string.lost_channel, NotificationManager.IMPORTANCE_LOW)
     return Notification.Builder(context, CHANNEL_LOST)
-      .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+      .setSmallIcon(R.drawable.ic_stat_agent)
+      .setColor(Palette.INK)
       .setContentTitle(context.getString(R.string.lost_notification))
       .setOngoing(true)
       .setShowWhen(false)

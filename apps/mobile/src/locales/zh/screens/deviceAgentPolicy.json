@@ -113,7 +113,12 @@
   },
   "groups": {
     "restrictions": "使用限制",
-    "photo": "远程拍照"
+    "photo": "远程拍照",
+    "lostNotice": {
+      "title": "平板丢失时显示什么",
+      "lost": "报失",
+      "notReturned": "员工未归还"
+    }
   },
   "sections": {
     "versions": "版本与试点",
@@ -199,6 +204,19 @@
         "enabled": "打开远程拍照",
         "scope": "可拍照的门店",
         "noticeAfterCapture": "拍完提示平板"
+      },
+      "lostNotice": {
+        "contactPhone": "默认联系电话",
+        "lost": {
+          "titleEn": "英文标题",
+          "titleZh": "中文标题",
+          "message": "留言"
+        },
+        "notReturned": {
+          "titleEn": "英文标题",
+          "titleZh": "中文标题",
+          "message": "留言"
+        }
       }
     },
     "battery": {
@@ -259,7 +277,12 @@
     "photoNotice": "拍完亮屏弹 10 秒提示",
     "sample": "插着电按这个间隔采；没插电至少 15 分钟一次",
     "notify": "关掉后告警照常标出，只是不发通知和推送",
-    "thresholds": "阈值只给主后台判定告警用，不下发给平板。"
+    "thresholds": "阈值只给主后台判定告警用，不下发给平板。",
+    "lostNotice": {
+      "lost": "被盗、找不到、其它",
+      "notReturned": "只锁屏和留言，不定位",
+      "note": "标记丢失后，平板整屏显示大标题、留言和电话，在锁屏上也看得到。电话和留言在标记时自动填好，每台仍可单独改。需要新版设备管家，旧版只在锁屏上显示留言和电话。"
+    }
   },
   "tags": {
     "required": "锁机必选",
@@ -347,7 +370,9 @@
     "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数",
     "batteryThresholdRange": "请填 {{min}}–{{max}} 的整数",
     "batteryThresholdBelowWatch": "不能低于关注值 {{value}}",
-    "batteryThresholdAboveWatch": "不能高于关注值 {{value}}"
+    "batteryThresholdAboveWatch": "不能高于关注值 {{value}}",
+    "lostNoticePhoneInvalid": "电话格式不对，请填澳洲座机、手机，或 13 / 1300 / 1800 号码；也可以留空",
+    "lostNoticeTextTooLong": "最多 {{value}} 个字符"
   },
   "sheet": {
     "cancel": "取消",
@@ -445,6 +470,12 @@
   "thresholdSheet": {
     "subtitle": "电池 · 判定阈值",
     "restore": "恢复这一组的默认值"
+  },
+  "lostSheet": {
+    "phoneNote": "捡到平板的人会打这个号码。留空就在每次标记时现填。",
+    "textNote": "中英文会同时显示在平板上。留空就用默认文字。",
+    "count": "{{count}} / {{max}}",
+    "restore": "恢复默认文字"
   },
   "photoGuide": {
     "title": "远程拍照现在不能打开",

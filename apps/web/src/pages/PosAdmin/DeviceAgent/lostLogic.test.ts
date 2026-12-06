@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { DEVICE_AGENT_LOST_EVENT_TYPES } from '../../../services/deviceAgentService'
+import { DEVICE_AGENT_LOST_EVENT_TYPES, createDefaultDeviceAgentLostNotice } from '../../../services/deviceAgentService'
 import type {
   DeviceAgentDevice,
   DeviceAgentLostAgentReport,
@@ -13,16 +13,12 @@ import {
   DEVICE_AGENT_LOST_CASE_ERROR_CODES,
   DEVICE_AGENT_LOST_EVENT_COLORS,
   DEVICE_AGENT_LOST_FOUND_REASONS,
-  DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH,
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
   DEVICE_AGENT_LOST_PIN_ERRORS,
   DEVICE_AGENT_LOST_REASON_CODES,
   DEVICE_AGENT_LOST_SERVICE_STATES,
   DEVICE_AGENT_LOST_UNAVAILABLE_REASONS,
   DEVICE_AGENT_MARK_LOST_ERROR_CODES,
   buildDeviceAgentMarkLostPayload,
-  checkDeviceAgentLostMessage,
-  checkDeviceAgentLostPhone,
   checkDeviceAgentMarkLostForm,
   countDeviceAgentOpenLostCases,
   formatDeviceAgentLostEventDetail,
@@ -40,7 +36,6 @@ import {
   isDeviceAgentLostMessageOutdated,
   isDeviceAgentLostTabletOnline,
   isDeviceAgentLostWaitingForLock,
-  isValidDeviceAgentLostPhone,
   joinDeviceAgentLostNote,
   localizeDeviceAgentLostErrors,
   sortDeviceAgentLostFirst,
@@ -101,29 +96,9 @@ const NOW = Date.parse('2026-12-07T02:00:00Z')
   assertEqual(getDeviceAgentLostActionBlocker({ ...base, canMarkLost: false }), 'UNAVAILABLE', '没给原因（旧版主后台）也不能点')
 }
 
-// ---------- 电话与留言 ----------
-for (const phone of ['02 9000 0000', '+61 2 9000 0000', '0412-345-678', '(02) 9000 0000', '1300 123 456', '1800123456', '13 12 34', '+61412345678']) {
-  assert(isValidDeviceAgentLostPhone(phone), `${phone} 是合法的澳洲号码`)
-}
-for (const phone of ['12345', '0512345678', '+86 13800138000', '02 9000 000', '02 9000 00000', '1400123456', 'call me', '+61 02 9000 0000']) {
-  assert(!isValidDeviceAgentLostPhone(phone), `${phone} 不是合法的澳洲号码`)
-}
-assertEqual(checkDeviceAgentLostPhone('   '), 'required', '电话必填')
-assertEqual(checkDeviceAgentLostPhone(`02 9000 0000${' '.repeat(20)}`), null, '首尾空格不算长度')
-assertEqual(checkDeviceAgentLostPhone(`02${' '.repeat(30)}90000000`), 'tooLong', '原文最多 30 个字符')
-assertEqual(checkDeviceAgentLostPhone('123'), 'invalid', '格式不对')
-assertEqual(checkDeviceAgentLostMessage(' '), 'required', '留言必填')
-assertEqual(checkDeviceAgentLostMessage('字'.repeat(DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH)), null, '正好 120 字可以')
-assertEqual(checkDeviceAgentLostMessage('字'.repeat(DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH + 1)), 'tooLong', '超过 120 字')
-assertEqual(
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
-  'This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。',
-  '留言模板与约定第 4 节逐字一致（员工 App 用同一句）',
-)
-assertEqual(checkDeviceAgentLostMessage(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE), null, '模板本身不超长')
-
 // ---------- 标记表单 ----------
 {
+  const notice = createDefaultDeviceAgentLostNotice()
   const precheck: DeviceAgentLostPrecheck = {
     canMarkLost: true,
     unavailableReason: null,
@@ -134,6 +109,7 @@ assertEqual(checkDeviceAgentLostMessage(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE), nul
     kioskState: 'LOCKED',
     autoPhotoAvailable: true,
     confirmCodeSource: 'SERIAL',
+    notice,
   }
   const context: DeviceAgentMarkLostFormContext = {
     device: { deviceId: '0123456789abcdef0123456789abcdef', serialNumber: 'HA2PLL59' },
@@ -144,7 +120,7 @@ assertEqual(checkDeviceAgentLostMessage(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE), nul
     reasonCode: 'STOLEN',
     note: '  ',
     contactPhone: ' 02 9000 0000 ',
-    message: ` ${DEVICE_AGENT_LOST_MESSAGE_TEMPLATE} `,
+    message: ` ${notice.lost.message} `,
     autoPhoto: false,
     acknowledgedAutoPhoto: false,
     confirmCode: 'll59',
@@ -161,7 +137,7 @@ assertEqual(checkDeviceAgentLostMessage(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE), nul
     reasonCode: 'STOLEN',
     reasonNote: null,
     contactPhone: '02 9000 0000',
-    message: DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
+    message: notice.lost.message,
     autoPhoto: false,
     acknowledgedAutoPhoto: false,
     serialLast4: 'LL59',

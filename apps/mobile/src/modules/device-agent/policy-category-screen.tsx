@@ -20,6 +20,8 @@ import type { DeviceAgentPolicyCategory, DeviceAgentPolicyDocument } from "./pol
 import { PolicySaveBar, PolicyTopNotices } from "./policy-ui";
 import {
   PolicyNumberSheet,
+  PolicyLostPhoneSheet,
+  PolicyLostTextSheet,
   PolicyStartUrlSheet,
   PolicySystemUpdateSheet,
   PolicyThresholdSheet,
@@ -117,7 +119,7 @@ function PolicySheetHost({
 }) {
   const { t } = useAppTranslation("deviceAgentPolicy");
   const patch = usePolicyPatch();
-  const { kiosk } = document;
+  const { kiosk, findDevice: { lostNotice } } = document;
 
   switch (sheet.kind) {
     case "stores": {
@@ -219,6 +221,29 @@ function PolicySheetHost({
           value={kiosk.browser.startUrl}
           onDone={(startUrl) => {
             patch("kiosk", { browser: { ...kiosk.browser, startUrl } });
+            onClose();
+          }}
+          onDismiss={onClose}
+        />
+      );
+    case "lostPhone":
+      return (
+        <PolicyLostPhoneSheet
+          value={lostNotice.contactPhone}
+          onDone={(contactPhone) => {
+            patch("findDevice", { lostNotice: { ...lostNotice, contactPhone } });
+            onClose();
+          }}
+          onDismiss={onClose}
+        />
+      );
+    case "lostText":
+      return (
+        <PolicyLostTextSheet
+          kind={sheet.notice}
+          value={lostNotice[sheet.notice]}
+          onDone={(text) => {
+            patch("findDevice", { lostNotice: { ...lostNotice, [sheet.notice]: text } });
             onClose();
           }}
           onDismiss={onClose}

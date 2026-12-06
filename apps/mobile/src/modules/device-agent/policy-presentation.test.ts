@@ -121,6 +121,8 @@ const ISSUE_PARAMS: Record<DeviceAgentPolicyIssueCode, Record<string, number>> =
   photoNeedsFindDevice: {},
   photoOpenOnWeb: {},
   photoScopeOnWeb: {},
+  lostNoticePhoneInvalid: {},
+  lostNoticeTextTooLong: { value: 40 },
   batterySampleIntervalInvalid: { value: 60 },
   batteryThresholdRange: { min: 1, max: 7 },
   batteryThresholdBelowWatch: { value: 3 },

@@ -5,6 +5,11 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { Icon, Text } from "react-native-paper";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import {
+  DEVICE_AGENT_LOST_NOTICE_FIELDS,
+  DEVICE_AGENT_LOST_NOTICE_KINDS,
+  type DeviceAgentLostNoticeKind,
+} from "./lost-notice";
 import { useDeviceAgentPolicyEditor } from "./policy-draft";
 import { getPolicyKioskOverrideCounts } from "./policy-impact";
 import { getPolicyItemValue, getRequiredKioskRestrictions } from "./policy-logic";
@@ -48,7 +53,8 @@ export type DeviceAgentPolicySheet =
   | { kind: "number"; field: DeviceAgentPolicyNumberField }
   | { kind: "thresholds"; group: DeviceAgentBatteryThresholdGroupKey }
   | { kind: "readOnly"; title: string; sections: { label: string | null; items: string[] }[] }
-  | { kind: "settingsAccess" | "systemUi" | "startUrl" | "systemUpdate" | "photoGuide" };
+  | { kind: "lostText"; notice: DeviceAgentLostNoticeKind }
+  | { kind: "settingsAccess" | "systemUi" | "startUrl" | "systemUpdate" | "photoGuide" | "lostPhone" };
 
 interface FormProps {
   document: DeviceAgentPolicyDocument;
@@ -557,6 +563,27 @@ function FindDeviceForm({ document, base, openSheet }: FormProps) {
           onPress={openPhotoDetails}
         />
       </PolicyCard>
+      <PolicySectionTitle title={t("groups.lostNotice.title")} />
+      <PolicyCard>
+        <PolicyValueRow
+          itemKeys={["findDevice.lostNotice.contactPhone"]}
+          value={valueText("findDevice.lostNotice.contactPhone")}
+          onPress={() => openSheet({ kind: "lostPhone" })}
+        />
+        {/* 一套文字一行：右边写中文标题，三项里改了哪项都算这一行改了。 */}
+        {DEVICE_AGENT_LOST_NOTICE_KINDS.map((kind) => (
+          <PolicyValueRow
+            key={kind}
+            itemKeys={DEVICE_AGENT_LOST_NOTICE_FIELDS.map((field) => `findDevice.lostNotice.${kind}.${field}`)}
+            label={t(`groups.lostNotice.${kind}`)}
+            hint={t(`hints.lostNotice.${kind}`)}
+            before={base.findDevice.lostNotice[kind].titleZh}
+            value={findDevice.lostNotice[kind].titleZh}
+            onPress={() => openSheet({ kind: "lostText", notice: kind })}
+          />
+        ))}
+      </PolicyCard>
+      <HintText>{t("hints.lostNotice.note")}</HintText>
     </>
   );
 }

@@ -13,7 +13,10 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
 
 /** 调总部接口失败。status 为空表示连不上或读写中断。 */
-internal class ApiException(val status: Int?, message: String, cause: Throwable? = null) : Exception(message, cause)
+internal class ApiException(val status: Int?, message: String, cause: Throwable? = null) : Exception(message, cause) {
+  /** 连不上总部，或总部那边出错了：不是这台平板、也不是开通码的问题，过一会儿再试。 */
+  val unreachable: Boolean get() = status == null || status >= 500
+}
 
 /**
  * 管家与总部主后台之间的全部网络往来（管家直连主后台，不经收银后台）。

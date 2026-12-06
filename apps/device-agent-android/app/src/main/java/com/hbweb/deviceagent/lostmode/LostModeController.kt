@@ -46,7 +46,9 @@ internal class LostModeController(
     nowMs = System::currentTimeMillis,
   )
 
-  fun reconcile(directive: LostDirective, fresh: Boolean): LostReconcileResult = reconciler.reconcile(directive, fresh)
+  /** 核对完再对一次丢失全屏页：刚进入的盖上来，改了文字的更新，解除的收起。 */
+  fun reconcile(directive: LostDirective, fresh: Boolean): LostReconcileResult =
+    reconciler.reconcile(directive, fresh).also { LostNotice.sync(context) }
 
   /** 总部的 `reset_lock_password` 刚把锁屏密码清掉：平板上已经没有 PIN 了，记录跟着改。 */
   fun onPasswordCleared() {
@@ -124,6 +126,7 @@ internal class LostModeController(
 
   override fun lockNow(): Boolean = try {
     holdCpu()
+    LostNotice.watch(context)
     manager.lockNow()
     true
   } catch (error: RuntimeException) {

@@ -79,8 +79,13 @@ object InstallBackoff {
     return record.lastAttemptAtMs + delay
   }
 
-  fun mayAttempt(record: AttemptRecord?, app: AppPolicy, nowMs: Long): Boolean {
+  /**
+   * @param byHand 有人在平板前按了「再试一次」。只有网络原因的下载失败不用再等（多半是刚连好 Wi-Fi）；
+   * 会弹拦截框、或者要重下一两百 MB 的那几类照旧等。
+   */
+  fun mayAttempt(record: AttemptRecord?, app: AppPolicy, nowMs: Long, byHand: Boolean = false): Boolean {
     if (record == null || record.target != targetOf(app)) return true
+    if (byHand && record.outcome == InstallOutcome.DOWNLOAD_FAILED) return true
     // 平板时钟被往回拨过（例如开机时还没对时）就不再按旧记录等，否则可能永远不重试。
     if (nowMs < record.lastAttemptAtMs) return true
     return nowMs >= nextAttemptAtMs(record)

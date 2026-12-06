@@ -84,6 +84,15 @@ class InstallLedgerTest {
   }
 
   @Test
+  fun `有人按了重试：下载失败立刻再下，被系统拦下的照旧等`() {
+    val network = InstallLedger.EMPTY.failed(app(), InstallOutcome.DOWNLOAD_FAILED, "timeout", t0).get(ManagedPackages.CASHIER)!!
+    assertFalse(InstallBackoff.mayAttempt(network, app(), t0 + 1))
+    assertTrue(InstallBackoff.mayAttempt(network, app(), t0 + 1, byHand = true))
+    val blocked = InstallLedger.EMPTY.failed(app(), InstallOutcome.BLOCKED_BY_VERIFIER, null, t0).get(ManagedPackages.CASHIER)!!
+    assertFalse(InstallBackoff.mayAttempt(blocked, app(), t0 + 1, byHand = true))
+  }
+
+  @Test
   fun `策略换了目标包就从头再来`() {
     val ledger = InstallLedger.EMPTY
       .started(app(), t0)

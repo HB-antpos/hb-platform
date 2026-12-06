@@ -112,11 +112,12 @@
       </intent-filter>
     </activity>
 
-    <!-- 只读状态页。 -->
+    <!-- 「检查这台平板」；没登记时是登记页（键盘弹出时页面要跟着让开）。组件名写进了调试用的 adb 命令，不改。 -->
     <activity
         android:name=".StatusActivity"
         android:exported="true"
-        android:launchMode="singleTop">
+        android:launchMode="singleTop"
+        android:windowSoftInputMode="adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
@@ -271,6 +272,18 @@
         android:name=".lostmode.LostModeService"
         android:exported="false"
         android:foregroundServiceType="location" />
+
+    <!-- 丢失全屏页：熄屏时盖到系统锁屏上面（见 LostNotice）。写法照响铃页，但不主动亮屏。
+         directBootAware：平板重启后还没解锁时也要能显示，捡到平板的人多半会先重启。 -->
+    <activity
+        android:name=".lostmode.LostNoticeActivity"
+        android:directBootAware="true"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.lostnotice"
+        android:theme="@style/OverLockScreen" />
 
     <!-- 解除丢失模式后的提示页：写法照拍完提示页，10 秒自动关。 -->
     <activity

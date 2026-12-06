@@ -26,6 +26,7 @@ import {
   TimeWindowFields,
   usePolicyFormContext,
 } from './policyFormParts'
+import LostNoticeSection from './LostNoticeSection'
 import { getDeviceAgentKioskOverrideCounts, getDeviceAgentScopeCoverage } from './policyLayoutLogic'
 
 // 收银 App 常用到的运行时权限，仅作下拉提示；也可以直接输入其他权限名。
@@ -733,6 +734,8 @@ export function FindDevicePolicyForm() {
           <Switch disabled={!photoEnabled || undefined} />
         </Form.Item>
       </PolicySection>
+
+      <LostNoticeSection />
     </>
   )
 }

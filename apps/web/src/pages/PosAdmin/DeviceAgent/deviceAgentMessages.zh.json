@@ -425,7 +425,9 @@
         "batteryThresholdAboveWatch": "不能高于关注值 {{value}}",
         "findDevicePhotoNeedsFindDevice": "远程拍照要先打开上面的「查找设备」",
         "findDevicePhotoScopeRequired": "请选择要打开远程拍照的门店，或打开「全部受管平板」",
-        "findDevicePhotoTooManyStores": "远程拍照门店最多 {{value}} 家"
+        "findDevicePhotoTooManyStores": "远程拍照门店最多 {{value}} 家",
+        "lostNoticePhoneInvalid": "电话格式不对，请填澳洲座机、手机，或 13 / 1300 / 1800 号码；也可以留空",
+        "lostNoticeTextTooLong": "最多 {{value}} 个字符"
       },
       "confirmKioskScopeTitle": "锁机范围变大了",
       "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
@@ -521,6 +523,21 @@
           "allStoresHint": "打开后不再看上面的门店名单（仍然只限查找设备范围里的平板）。",
           "noticeAfterCapture": "拍完提示平板",
           "noticeAfterCaptureHint": "拍完立刻亮屏弹 10 秒提示「总部刚才用这台平板拍了照片」。建议保持打开。"
+        },
+        "lostNotice": {
+          "title": "平板丢失时显示什么",
+          "note": "标记丢失后，平板整屏显示这里的大标题、留言和电话，在锁屏上也看得到。电话和留言在标记时自动填好，每台仍可单独改。需要新版设备管家，旧版只在锁屏上显示留言和电话。",
+          "contactPhone": "默认联系电话",
+          "contactPhoneHint": "捡到平板的人会打这个号码。留空就在每次标记时现填。",
+          "titleEn": "英文标题",
+          "titleZh": "中文标题",
+          "message": "留言",
+          "kinds": {
+            "lost": "报失（被盗、找不到、其它）",
+            "notReturned": "员工未归还"
+          },
+          "preview": "平板屏幕预览",
+          "previewNoPhone": "标记时填写"
         }
       },
       "battery": {
@@ -851,7 +868,7 @@
     "unlock": {
       "title": "生成锁机应答码",
       "device": "平板",
-      "intro": "店员在平板桌面页长按「管理员解锁」后，屏幕上会显示一串 8 位口令。先确认来电的是这家门店的人，再把口令填在下面、选好要做什么，把生成的应答码念给店员在平板上输入。",
+      "intro": "店员在平板桌面页长按「总部解锁」（旧版显示「管理员解锁」）后，屏幕上会显示一串 8 位口令。先确认来电的是这家门店的人，再把口令填在下面、选好要做什么，把生成的应答码念给店员在平板上输入。",
       "revokedNote": "这台平板已经吊销。它如果还锁着、又连不上总部，仍然可以用应答码解开。",
       "challenge": "平板上显示的口令",
       "challengePlaceholder": "例如 ABCD2345",
@@ -1516,7 +1533,8 @@
         "confirmDeviceIdHint": "这台平板没有报过序列号。它的设备编号：{{deviceId}}",
         "confirmMismatch": "后 4 位不对，请核对是不是这台平板",
         "acknowledge": "我知道平板会立刻锁上，门店不能再用它收银，直到总部解除",
-        "acknowledgeInStore": "我已和门店确认过，仍要标记这台平板"
+        "acknowledgeInStore": "我已和门店确认过，仍要标记这台平板",
+        "titleHint": "新版设备管家会整屏显示，大标题是「{{titleEn}}」「{{titleZh}}」，可以在策略的「查找设备」里改。"
       },
       "pin": {
         "action": "查看解锁 PIN",
