@@ -3560,7 +3560,116 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
-    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_远程拍照_吊销()
+    public async Task 设备管家丢失模式_缺位置表报54980_可重复执行不动存量行_一台只能一个开着的案件_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missingLocation = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql));
+        Assert.Equal(54980, missingLocation.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        var missingCase = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+        Assert.Equal(54981, missingCase.Number);
+
+        // 加列前就有的位置行：迁移只加可空列，这一行照旧，不属于任何案件。权限表不存在时迁移照样能跑。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'b', 32), N'1042', N'periodic', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        // 位置表自己的门禁不受新列影响（老迁移的校验在新库上仍要通过）。
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertOpenCase = """
+            INSERT dbo.DeviceAgentLostCase (DeviceRowId, DeviceId, StoreCode, IsOpen, Status, ReasonCode, ContactPhone, Message, Rev, MarkedBy, MarkedAtUtc, CreatedAt)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000cc', REPLICATE(N'c', 32), N'1042', 1, N'OPEN', N'STOLEN', N'1300 123 456', N'Lost', 1,
+                    N'admin', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertOpenCase);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLostCase
+                WHERE AutoPhoto = 0 AND ReconnectCount = 0 AND ReconnectUnacknowledged = 0 AND LastLocationSeq = 0 AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentLocation WHERE LostCaseId IS NULL) <> 1
+                THROW 54989, 'Re-running the migration lost rows, or defaults are wrong.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.LostMode'
+                  AND Name = N'丢失模式（受管平板）' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewLostPin'
+                  AND Name = N'查看丢失平板解锁 PIN' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 2
+                THROW 54989, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 同一台平板第二个开着的案件被过滤唯一索引拒绝；前一个结案之后可以再开。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, insertOpenCase));
+        Assert.Equal(2601, duplicate.Number);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.DeviceAgentLostCase SET IsOpen = 0, Status = N'CLOSED';");
+        await ExecuteNonQueryAsync(main, insertOpenCase);
+
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentLostCase ALTER COLUMN Message nvarchar(100) NOT NULL;",
+                "ALTER TABLE dbo.DeviceAgentLostCase ALTER COLUMN Message nvarchar(200) NOT NULL;", 54982),
+            ("ALTER TABLE dbo.DeviceAgentLostEvent ALTER COLUMN Detail nvarchar(200) NULL;",
+                "ALTER TABLE dbo.DeviceAgentLostEvent ALTER COLUMN Detail nvarchar(400) NULL;", 54985),
+            ("DROP INDEX [IX_DeviceAgentLocation_LostCase] ON dbo.DeviceAgentLocation; ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN LostCaseId int NULL;",
+                "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN LostCaseId bigint NULL;", 54987),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            // 位置表那一项连索引也删了，重跑迁移补回。
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        }
+
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase;", 54983),
+            ("DROP INDEX [IX_DeviceAgentLostEvent_Case] ON dbo.DeviceAgentLostEvent;", 54986),
+            ("DROP INDEX [IX_DeviceAgentLocation_LostCase] ON dbo.DeviceAgentLocation;", 54988),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        }
+
+        // 唯一索引的过滤条件丢了：「一台最多一个开着的案件」会变成「一台一辈子只能丢一次」，门禁要拦。
+        await ExecuteNonQueryAsync(main, """
+            DELETE dbo.DeviceAgentLostCase WHERE IsOpen = 0;
+            DROP INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase;
+            CREATE UNIQUE NONCLUSTERED INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase ([DeviceRowId]);
+            """);
+        var notFiltered = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+        Assert.Equal(54983, notFiltered.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_远程拍照_丢失模式_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
         var main = databases.MainConnectionString;
@@ -3570,6 +3679,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3838,6 +3948,104 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(1, overrideHistory.Id);
         Assert.Equal(("follow", "lock", "测试机"), (overrideHistory.FromMode, overrideHistory.ToMode, overrideHistory.Note));
 
+        // 丢失模式在真表上走一遍：两人同时标记只成一个（过滤唯一索引 2601）→ 策略带 PIN → 平板确认 → 补传位置并去重 →
+        // 断线重连（条件 UPDATE 抢占）→ 已找回 → 平板确认结案、清 PIN → 到期清理（DELETE TOP 分批）。
+        var lostClock = new AdjustableTimeProvider();
+        var lostService = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance,
+            lostClock,
+            photoStore: photoStore,
+            lostPinProtector: BlazorApp.Api.Security.DeviceAgentLostPinProtector.Create(
+                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
+        static System.Text.Json.JsonElement LostHeartbeat(string lostMode)
+        {
+            using var parsed = System.Text.Json.JsonDocument.Parse(
+                $$"""{"lockReset":{"tokenRegistered":true,"tokenActive":true},"lostMode":{{lostMode}} }""");
+            return parsed.RootElement.Clone();
+        }
+
+        Assert.True((await lostService.RecordHeartbeatAsync(device, LostHeartbeat("""{"state":"NONE","userUnlocked":true}"""), "203.0.113.9")).Success);
+        var markRequest = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentMarkLostRequest
+        {
+            ReasonCode = "STOLEN",
+            ContactPhone = "1300 123 456",
+            Message = "This tablet has been reported lost.",
+            SerialLast4 = enrolled.Data.DeviceId[^4..],
+            Acknowledged = true,
+            AcknowledgedInStore = true,
+        };
+        lostClock.BeforeRead = () =>
+        {
+            lostClock.BeforeRead = null;
+            db.Ado.ExecuteCommand($"""
+                INSERT dbo.DeviceAgentLostCase (DeviceRowId, DeviceId, StoreCode, IsOpen, Status, ReasonCode, ContactPhone, Message, Rev, MarkedBy, MarkedAtUtc, CreatedAt)
+                VALUES ('{device.Id}', '{device.DeviceId}', N'1042', 1, N'OPEN', N'STOLEN', N'1300 123 456', N'Lost', 1, N'other', SYSUTCDATETIME(), SYSUTCDATETIME());
+                """);
+        };
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.LostModeActive,
+            (await lostService.MarkLostAsync(enrolled.Data.DeviceId, markRequest, "admin")).ErrorCode);
+        await ExecuteNonQueryAsync(main, "DELETE dbo.DeviceAgentLostCase;");
+
+        var marked = await lostService.MarkLostAsync(enrolled.Data.DeviceId, markRequest, "admin", "203.0.113.20");
+        Assert.True(marked.Success, marked.Message);
+        var lostCaseId = marked.Data!.CaseId;
+        var lostWire = (await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode;
+        Assert.True(lostWire.Active);
+        Assert.Matches("^[0-9]{8}$", lostWire.Pin);
+        Assert.Equal(lostWire.Pin, (await lostService.GetLostCasePinAsync(lostCaseId, "admin")).Data!.Pin);
+        Assert.True((await lostService.RecordHeartbeatAsync(
+            device,
+            LostHeartbeat($$"""{"state":"ACTIVE","caseId":{{lostCaseId}},"rev":1,"userUnlocked":true,"pinApplied":true,"lockedAtMs":{{nowMs}} }"""),
+            "198.51.100.7")).Success);
+        Assert.Null((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode.Pin);
+        using var lostPoints = System.Text.Json.JsonDocument.Parse($$"""
+            {"caseId":{{lostCaseId}},"points":[
+              {"seq":1,"capturedAtMs":{{nowMs - 3_600_000}},"latitude":-33.86,"longitude":151.2,"accuracyMeters":12.5,"provider":"fused","stale":false},
+              {"seq":2,"capturedAtMs":{{nowMs}},"errorCode":"NO_FIX","wifiSsid":"x","wifiBssid":"bb:bb:bb:bb:bb:02"}]}
+            """);
+        Assert.Equal(2, (await lostService.RecordLostLocationsAsync(device, lostPoints.RootElement.Clone(), "198.51.100.7")).Data!.AckSeq);
+        Assert.Equal(2, (await lostService.RecordLostLocationsAsync(device, lostPoints.RootElement.Clone(), "198.51.100.7")).Data!.AckSeq);
+        Assert.Equal(2, (await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items.Count);
+
+        lostClock.Offset = TimeSpan.FromMinutes(30);
+        Assert.True((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Success);
+        var reconnectedCase = Assert.Single((await lostService.GetLostCasesAsync(null, null)).Data!);
+        Assert.Equal((1, true), (reconnectedCase.ReconnectCount, reconnectedCase.ReconnectUnacknowledged));
+        Assert.True((await lostService.AcknowledgeLostCaseAsync(lostCaseId, "admin")).Success);
+        Assert.True((await lostService.EditLostCaseAsync(
+            lostCaseId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEditLostCaseRequest { ContactPhone = "1300 123 456", Message = "Reward offered" },
+            "admin")).Success);
+        Assert.Equal(2, (await lostService.GetLostCaseAsync(lostCaseId)).Data!.Rev);
+        Assert.Equal(lostCaseId, Assert.Single((await lostService.ListDevicesAsync()).Data!).LostCase!.CaseId);
+
+        Assert.True((await lostService.MarkLostCaseFoundAsync(
+            lostCaseId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentLostFoundRequest { ReasonCode = "FOUND", Note = "在仓库找到" },
+            "admin")).Success);
+        Assert.False((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode.Active);
+        Assert.True((await lostService.RecordHeartbeatAsync(
+            device,
+            LostHeartbeat($$"""{"state":"NONE","userUnlocked":true,"releasedCaseId":{{lostCaseId}},"pinCleared":true}"""),
+            "203.0.113.9")).Success);
+        var closedCase = (await lostService.GetLostCaseAsync(lostCaseId)).Data!;
+        Assert.Equal(("CLOSED", false), (closedCase.Status, closedCase.PinAvailable));
+        Assert.Contains(closedCase.Events, item => item.EventType == "PIN_VIEWED");
+        await ExecuteNonQueryAsync(main, $"""
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLostCase WHERE Id = {lostCaseId} AND PinCipher IS NULL AND IsOpen = 0) <> 1
+                THROW 54989, 'The PIN was not erased on close.', 1;
+            """);
+        lostClock.Offset = TimeSpan.FromDays(89);
+        await lostService.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Equal(2, (await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items.Count);
+        lostClock.Offset = TimeSpan.FromDays(92);
+        await lostService.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Empty((await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items);
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
@@ -3849,6 +4057,21 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+    }
+
+    /// <summary>系统时间加一个可调的偏移；读时间之前可以先插进一步，模拟另一个人抢在前面。</summary>
+    private sealed class AdjustableTimeProvider : TimeProvider
+    {
+        public TimeSpan Offset { get; set; }
+
+        public Action? BeforeRead { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            BeforeRead?.Invoke();
+            return DateTimeOffset.UtcNow + Offset;
+        }
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider

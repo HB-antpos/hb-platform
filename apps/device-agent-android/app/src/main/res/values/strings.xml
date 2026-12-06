@@ -111,4 +111,13 @@
   <string name="photo_notice_back" translatable="false">总部刚才用这台平板的后摄像头拍了一张照片，用于查找这台平板。\n\nHQ just took a photo with the back camera of this tablet to help locate it.</string>
   <string name="photo_notice_button" translatable="false">知道了 / OK</string>
   <string name="photo_taking_title" translatable="false">HB 设备管家 · 查找设备\nHB Device Agent · Find device</string>
+
+  <string name="lost_channel">Lost mode</string>
+  <string name="lost_notification">This device has been reported lost and is being located</string>
+  <!-- 状态页：只写案件号和 PIN 设上没有，永远不显示 PIN。 -->
+  <string name="status_lost">Lost mode: case #%1$s · %2$s</string>
+  <string name="status_lost_pin_set">unlock PIN set</string>
+  <string name="status_lost_pin_missing">unlock PIN not set</string>
+  <!-- 解除提示页中英文同屏，不按系统语言切换。 -->
+  <string name="lost_released_notice" translatable="false">总部已解除丢失模式，这台平板可以照常使用了。\n\nHQ has ended lost mode. This tablet can be used as normal.</string>
 </resources>

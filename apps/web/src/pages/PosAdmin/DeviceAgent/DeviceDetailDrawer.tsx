@@ -4,7 +4,7 @@ import type { DeviceAgentDevice } from '../../../types/deviceAgent'
 import BatterySection from './BatterySection'
 import {
   DeviceAgentKioskTag,
-  DeviceAgentStatusTag,
+  DeviceAgentStatusTags,
   EMPTY_VALUE,
   formatDeviceAgentDateTime,
   formatDeviceAgentModel,
@@ -18,8 +18,8 @@ import {
   DEVICE_AGENT_RUSTDESK_PACKAGE,
   DEVICE_AGENT_SELF_PACKAGE,
   getDeviceAgentCommandStage,
-  getDeviceAgentDeviceStatus,
   getDeviceAgentLockResetBlocker,
+  isDeviceAgentKioskAttention,
   type DeviceAgentCommandStage,
 } from './logic'
 import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
@@ -66,6 +66,10 @@ interface DeviceDetailDrawerProps {
   canViewPhoto: boolean
   /** 策略的「拍完提示平板」开着没有（拍照确认框里如实告诉人）。 */
   photoNoticeAfterCapture: boolean
+  /** 当前账号有没有「丢失模式（受管平板）」权限；没有就不显示「标记丢失」，丢失中的平板只显示摘要。 */
+  canLostMode: boolean
+  /** 当前账号有没有「查看丢失平板解锁 PIN」权限；没有就不显示按钮。 */
+  canViewLostPin: boolean
   /** 查找指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   onReloadDevices: () => Promise<void>
@@ -87,6 +91,8 @@ export default function DeviceDetailDrawer({
   canTakePhoto,
   canViewPhoto,
   photoNoticeAfterCapture,
+  canLostMode,
+  canViewLostPin,
   onDeviceUpdated,
   onReloadDevices,
   onOpenPhotoAudit,
@@ -139,6 +145,30 @@ export default function DeviceDetailDrawer({
     return known.has(value) ? t(`deviceAgent.${key}.${value}`) : value
   }
 
+  // 电池：当前状态、告警、曲线。曲线和告警打开详情时才取；按平板换一份状态（key），换了平板不会串到上一台的数据。
+  const batterySection = (current: DeviceAgentDevice) => (
+    <BatterySection key={`battery-${current.deviceId}`} device={current} />
+  )
+
+  // 查找设备：丢失模式、立即定位、响铃、远程拍照、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置和照片。
+  const findDeviceSection = (current: DeviceAgentDevice) => (
+    <FindDeviceSection
+      key={current.deviceId}
+      device={current}
+      storeLabel={storeLabel}
+      canFindDevice={canFindDevice}
+      canViewLocation={canViewLocation}
+      canTakePhoto={canTakePhoto}
+      canViewPhoto={canViewPhoto}
+      photoNoticeAfterCapture={photoNoticeAfterCapture}
+      canLostMode={canLostMode}
+      canViewLostPin={canViewLostPin}
+      onDeviceUpdated={onDeviceUpdated}
+      onReloadDevices={onReloadDevices}
+      onOpenPhotoAudit={onOpenPhotoAudit}
+    />
+  )
+
   return (
     <Drawer
       open={Boolean(device)}
@@ -146,7 +176,7 @@ export default function DeviceDetailDrawer({
       width={640}
       onClose={onClose}
       destroyOnHidden
-      extra={device ? <DeviceAgentStatusTag status={getDeviceAgentDeviceStatus(device)} t={t} /> : null}
+      extra={device ? <DeviceAgentStatusTags device={device} t={t} /> : null}
     >
       {device ? (
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -173,23 +203,8 @@ export default function DeviceDetailDrawer({
             ) : null}
           </Descriptions>
 
-          {/* 电池：当前状态、告警、曲线。曲线和告警打开详情时才取；按平板换一份状态（key），换了平板不会串到上一台的数据。 */}
-          <BatterySection key={`battery-${device.deviceId}`} device={device} />
-
-          {/* 查找设备：立即定位、响铃、远程拍照、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置和照片。 */}
-          <FindDeviceSection
-            key={device.deviceId}
-            device={device}
-            storeLabel={storeLabel}
-            canFindDevice={canFindDevice}
-            canViewLocation={canViewLocation}
-            canTakePhoto={canTakePhoto}
-            canViewPhoto={canViewPhoto}
-            photoNoticeAfterCapture={photoNoticeAfterCapture}
-            onDeviceUpdated={onDeviceUpdated}
-            onReloadDevices={onReloadDevices}
-            onOpenPhotoAudit={onOpenPhotoAudit}
-          />
+          {/* 平时先电池、后查找设备；丢失中的平板反过来，打开详情先看到丢失案件。两块都带 key，换顺序不会丢状态。 */}
+          {device.lostCase ? [findDeviceSection(device), batterySection(device)] : [batterySection(device), findDeviceSection(device)]}
 
           <Descriptions
             bordered
@@ -263,7 +278,7 @@ export default function DeviceDetailDrawer({
             <Descriptions.Item label={t('deviceAgent.kioskDetail.state')} span={2}>
               <Space size={8} wrap>
                 <DeviceAgentKioskTag device={device} t={t} />
-                {device.kioskNeedsAttention && device.kioskAttentionReason ? (
+                {isDeviceAgentKioskAttention(device) && device.kioskAttentionReason ? (
                   <Typography.Text type="danger">{t(`deviceAgent.kiosk.attention.${device.kioskAttentionReason}`)}</Typography.Text>
                 ) : null}
                 {kiosk ? null : <Typography.Text type="secondary">{t('deviceAgent.kioskDetail.notReported')}</Typography.Text>}
@@ -297,9 +312,12 @@ export default function DeviceDetailDrawer({
                   {kioskKnownText(kiosk.browser, KNOWN_KIOSK_BROWSER_VALUES, 'kioskDetail.browserValue')}
                 </Descriptions.Item>
                 <Descriptions.Item label={t('deviceAgent.kioskDetail.screenLockSet')}>
-                  <Typography.Text type={kiosk.screenLockSet ? 'warning' : undefined}>
-                    {kioskBoolean(kiosk.screenLockSet, 'screenLockSetValue')}
-                  </Typography.Text>
+                  {/* 平时有锁屏密码要提醒（管家会清掉）；丢失模式中是故意留着的，不提醒。 */}
+                  {kiosk.screenLockSet && device.lostCase ? t('deviceAgent.kioskDetail.screenLockSetValue.lost') : (
+                    <Typography.Text type={kiosk.screenLockSet ? 'warning' : undefined}>
+                      {kioskBoolean(kiosk.screenLockSet, 'screenLockSetValue')}
+                    </Typography.Text>
+                  )}
                 </Descriptions.Item>
                 <Descriptions.Item label={t('deviceAgent.kioskDetail.rustdeskAccessibility')}>
                   <Typography.Text type={kiosk.rustdeskAccessibilityOn === false ? 'warning' : undefined}>

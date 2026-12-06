@@ -40,18 +40,7 @@ public sealed partial class DeviceAgentService
             .OrderBy(item => item.ReceivedAtUtc, OrderByType.Desc)
             .OrderBy(item => item.Id, OrderByType.Desc)
             .FirstAsync();
-        var since = now - DeviceAgentPhotoValues.StoreNetworkLookback;
-        var storeRows = latest is null
-            ? []
-            : await db.Queryable<DeviceAgentLocation>()
-                .Where(item => !item.IsDeleted && item.StoreCode == device.StoreCode && item.ReceivedAtUtc >= since)
-                .Select(item => new DeviceAgentLocation
-                {
-                    ReceivedAtUtc = item.ReceivedAtUtc,
-                    WifiBssid = item.WifiBssid,
-                    ClientIp = item.ClientIp,
-                })
-                .ToListAsync();
+        var storeRows = latest is null ? [] : await LoadStoreNetworkRowsAsync(device.StoreCode, now);
         return ApiResponse<DeviceAgentPhotoPrecheckDto>.OK(new DeviceAgentPhotoPrecheckDto
         {
             CanTakePhoto = reason is null,
@@ -124,6 +113,32 @@ public sealed partial class DeviceAgentService
         }
 
         var requestedBy = Truncate(operatorName, 100);
+        var commandId = await InsertPhotoCommandAsync(device, requestedBy, requestedBy, clientIp, reasonCode!, note, now);
+        // 审计：谁、什么时候、对哪家店哪台平板下了拍照、理由是什么。
+        logger.LogWarning(
+            "{Operator} 对门店 {StoreCode} 的设备管家设备 {DeviceId} 下达了远程拍照指令 {CommandId}，理由 {ReasonCode}",
+            operatorName,
+            device.StoreCode,
+            device.DeviceId,
+            commandId,
+            reasonCode);
+        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
+    }
+
+    /// <summary>
+    /// 写一条 photo 指令和它的 REQUESTED 审计（同一个事务），再叫醒平板。人工下的和丢失模式自动下的都走这里。
+    /// alsoInTransaction：要和指令一起成败的其它写入，参数是指令编号。
+    /// </summary>
+    private async Task<long> InsertPhotoCommandAsync(
+        DeviceAgentDevice device,
+        string requestedBy,
+        string eventActor,
+        string? clientIp,
+        string reasonCode,
+        string? note,
+        DateTime now,
+        Func<long, Task>? alsoInTransaction = null)
+    {
         long commandId = 0;
         var transaction = await db.Ado.UseTranAsync(async () =>
         {
@@ -138,13 +153,13 @@ public sealed partial class DeviceAgentService
                 RequestedAtUtc = now,
                 ExpiresAtUtc = now.Add(DeviceAgentPhotoValues.CommandValidFor),
                 CreatedAt = now,
-                CreatedBy = operatorName,
+                CreatedBy = requestedBy,
             }).ExecuteReturnBigIdentityAsync();
             await db.Insertable(new DeviceAgentPhotoEvent
             {
                 AtUtc = now,
                 EventType = DeviceAgentPhotoValues.EventRequested,
-                Actor = requestedBy,
+                Actor = eventActor,
                 ClientIp = TruncateOrNull(clientIp, 50),
                 CommandId = commandId,
                 DeviceRowId = device.Id,
@@ -152,6 +167,10 @@ public sealed partial class DeviceAgentService
                 ReasonCode = reasonCode,
                 Detail = note,
             }).ExecuteCommandAsync();
+            if (alsoInTransaction is not null)
+            {
+                await alsoInTransaction(commandId);
+            }
         });
         if (!transaction.IsSuccess)
         {
@@ -160,15 +179,7 @@ public sealed partial class DeviceAgentService
         }
 
         _commandSignal.Notify(device.Id);
-        // 审计：谁、什么时候、对哪家店哪台平板下了拍照、理由是什么。
-        logger.LogWarning(
-            "{Operator} 对门店 {StoreCode} 的设备管家设备 {DeviceId} 下达了远程拍照指令 {CommandId}，理由 {ReasonCode}",
-            operatorName,
-            device.StoreCode,
-            device.DeviceId,
-            commandId,
-            reasonCode);
-        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
+        return commandId;
     }
 
     // ---------------------------------------------------------------- 平板：上传
@@ -236,6 +247,8 @@ public sealed partial class DeviceAgentService
         }
 
         var isDark = string.Equals(darkHeader?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+        // 丢失模式自动拍的照片入库时就由系统保全：丢失期间和结案后 90 天内都不能按 30 天删（拍板第 9 条）。
+        var lostCase = await LoadAutoPhotoCaseAsync(command);
         var row = new DeviceAgentPhoto
         {
             PhotoGuid = Guid.NewGuid(),
@@ -253,6 +266,9 @@ public sealed partial class DeviceAgentService
             IsDark = isDark,
             ObjectKey = objectKey,
             ExpiresAtUtc = now.AddDays(DeviceAgentPhotoValues.RetentionDays),
+            HeldAtUtc = lostCase is null ? null : now,
+            HeldBy = lostCase is null ? null : DeviceAgentPhotoValues.SystemActor,
+            HoldReason = lostCase is null ? null : LostCaseLabel(lostCase.Id),
             CreatedAt = now,
             CreatedBy = DeviceAgentPhotoValues.DeviceActor,
         };
@@ -281,6 +297,17 @@ public sealed partial class DeviceAgentService
             clientIp: null,
             detail: $"{width}x{height} {bytes.Length}B{(isDark ? " dark" : string.Empty)}",
             now);
+        if (lostCase is not null)
+        {
+            await InsertPhotoEventAsync(
+                row,
+                DeviceAgentPhotoValues.EventHeld,
+                DeviceAgentPhotoValues.SystemActor,
+                clientIp: null,
+                row.HoldReason,
+                now);
+        }
+
         logger.LogInformation(
             "设备管家设备 {DeviceId} 上传了远程照片 {CommandId}/{Lens}（{Width}x{Height}，{Bytes} 字节）",
             device.DeviceId,
@@ -289,7 +316,15 @@ public sealed partial class DeviceAgentService
             width,
             height,
             bytes.Length);
-        await NotifyPhotoUploadedAsync(command, device, now);
+        if (lostCase is null)
+        {
+            await NotifyPhotoUploadedAsync(command, device, now);
+        }
+        else
+        {
+            await NotifyLostPhotoUploadedAsync(command, device, lostCase, now);
+        }
+
         return ApiResponse<DeviceAgentPhotoUploadResult>.OK(new DeviceAgentPhotoUploadResult(row.PhotoGuid, Duplicate: false));
     }
 
@@ -312,39 +347,18 @@ public sealed partial class DeviceAgentService
 
         try
         {
-            var requester = command.RequestedBy?.Trim();
-            if (string.IsNullOrEmpty(requester))
+            if (await FindUniqueActiveUserAsync(command.RequestedBy) is not { } requester)
             {
                 return;
             }
 
-            var userGuids = await db.Queryable<User>()
-                .Where(user => user.Username == requester && user.IsActive && !user.IsDeleted)
-                .Select(user => user.UserGUID)
-                .Take(2)
-                .ToListAsync();
-            if (userGuids.Count != 1)
-            {
-                logger.LogInformation(
-                    "远程拍照 {CommandId} 的发起人 {Requester} 没有唯一的启用账号（找到 {Count} 个），不推送",
-                    command.CommandId,
-                    requester,
-                    userGuids.Count);
-                return;
-            }
-
-            // 设备编号是 32 位十六进制，人读不懂：正文优先写序列号（Web / 员工 App 列表也这样称呼平板），没有才退回编号前 8 位。
-            // 跳转只认 Data 里的完整 deviceId，正文只给人看。
-            var deviceName = string.IsNullOrWhiteSpace(device.SerialNumber)
-                ? device.DeviceId[..Math.Min(8, device.DeviceId.Length)]
-                : device.SerialNumber.Trim();
             await notificationPublisher.PublishAsync(new NotificationPublishRequest
             {
                 Type = AppNotificationTypes.DeviceAgentPhotoUploaded,
                 // 与其他业务通知同一约定：标题正文是后端固定的英文，员工 App 中英文界面都原样展示（用词对齐 App 英文界面的 Remote photo）。
                 Title = "Remote photo received",
-                Body = $"Tablet {deviceName} (store {device.StoreCode}) has uploaded the remote photo.",
-                Audience = NotificationAudience.ForUsers(userGuids[0]),
+                Body = $"Tablet {DisplayName(device)} (store {device.StoreCode}) has uploaded the remote photo.",
+                Audience = NotificationAudience.ForUsers(requester),
                 Data = new Dictionary<string, string>
                 {
                     ["deviceId"] = device.DeviceId,
@@ -524,7 +538,9 @@ public sealed partial class DeviceAgentService
             return Fail<DeviceAgentPhotoDto>("照片不存在或已删除", DeviceAgentErrorCodes.PhotoNotFound);
         }
 
-        if ((photo.HeldAtUtc is not null) == hold)
+        // 丢失模式由系统保全的照片，人可以再点一次保全接过去：接过去之后，结案满 90 天系统也不会替他取消。
+        var takeOver = hold && photo.HeldBy == DeviceAgentPhotoValues.SystemActor;
+        if ((photo.HeldAtUtc is not null) == hold && !takeOver)
         {
             return ApiResponse<DeviceAgentPhotoDto>.OK(ToPhotoDto(photo, deletedManually: false));
         }
@@ -631,11 +647,19 @@ public sealed partial class DeviceAgentService
     public async Task<DeviceAgentPhotoPurgeResult> PurgeExpiredPhotosAsync(CancellationToken cancellationToken)
     {
         var now = UtcNow;
+        // 先放开结案满 90 天的案件的自动照片，下面这一次就能把它们删掉。
+        await ReleaseExpiredLostPhotoHoldsAsync(now, cancellationToken);
         var due = await db.Queryable<DeviceAgentPhoto>()
             .Where(item => !item.IsDeleted
                 && item.PurgedAtUtc == null
                 && item.HeldAtUtc == null
                 && item.ExpiresAtUtc <= now)
+            // 丢失案件还开着：标记之后收到的照片（含人工拍的）到期也不删，结案后再按平时的规则。
+            .Where(item => SqlFunc.Subqueryable<DeviceAgentLostCase>()
+                .Where(lostCase => lostCase.IsOpen
+                    && lostCase.DeviceRowId == item.DeviceRowId
+                    && item.ReceivedAtUtc >= lostCase.MarkedAtUtc)
+                .NotAny())
             .OrderBy(item => item.ExpiresAtUtc)
             .Take(DeviceAgentPhotoValues.MaxPurgePerRun)
             .ToListAsync();
@@ -735,6 +759,8 @@ public sealed partial class DeviceAgentService
             .Where(item => !item.IsDeleted
                 && item.DeviceRowId == device.Id
                 && item.CommandType == DeviceAgentCommandTypes.Photo
+                // 丢失模式自动拍的不占人工的名额（拍板第 6 条），它自己有每小时一次的限制。
+                && item.RequestedBy != DeviceAgentLostValues.AutoPhotoRequester
                 && item.RequestedAtUtc > since)
             .OrderBy(item => item.RequestedAtUtc)
             .Select(item => item.RequestedAtUtc)
@@ -783,6 +809,41 @@ public sealed partial class DeviceAgentService
         State = DeviceAgentPhotoRules.StateOf(photo, deletedManually),
         RemovedAtUtc = photo.PurgedAtUtc is { } purgedAt ? AsUtc(purgedAt) : null,
     };
+
+    /// <summary>
+    /// 按登录名找要推送的人。指令和案件只记了登录名（<c>User.Identity.Name</c> = <c>User.Username</c>）：
+    /// 只认启用、未删除且唯一的一个；查不到或不唯一返回 null，不猜人。
+    /// </summary>
+    private async Task<string?> FindUniqueActiveUserAsync(string? username)
+    {
+        var name = username?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        var userGuids = await db.Queryable<User>()
+            .Where(user => user.Username == name && user.IsActive && !user.IsDeleted)
+            .Select(user => user.UserGUID)
+            .Take(2)
+            .ToListAsync();
+        if (userGuids.Count == 1)
+        {
+            return userGuids[0];
+        }
+
+        logger.LogInformation("设备管家通知的收件人 {Username} 没有唯一的启用账号（找到 {Count} 个），不推送", name, userGuids.Count);
+        return null;
+    }
+
+    /// <summary>
+    /// 通知正文里怎么称呼一台平板。设备编号是 32 位十六进制，人读不懂：优先写序列号（Web / 员工 App 列表也这样称呼平板），
+    /// 没有才退回编号前 8 位。跳转只认 Data 里的完整 deviceId，正文只给人看。
+    /// </summary>
+    private static string DisplayName(DeviceAgentDevice device) =>
+        string.IsNullOrWhiteSpace(device.SerialNumber)
+            ? device.DeviceId[..Math.Min(8, device.DeviceId.Length)]
+            : device.SerialNumber.Trim();
 
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength];

@@ -81,6 +81,34 @@ object KioskRules {
   const val MAX_URL_LENGTH = 255
   const val MAX_START_URL_LENGTH = 2048
 
+  /*
+   * 锁定任务功能的取值，照抄安卓公开接口 DevicePolicyManager.LOCK_TASK_FEATURE_*（固定值），以便本机测试。
+   */
+  const val FEATURE_SYSTEM_INFO = 1
+  const val FEATURE_NOTIFICATIONS = 2
+  const val FEATURE_HOME = 4
+  const val FEATURE_OVERVIEW = 8
+  const val FEATURE_GLOBAL_ACTIONS = 16
+  const val FEATURE_KEYGUARD = 32
+
+  /**
+   * 策略里保留的系统界面换成系统的功能位。
+   * @param keyguard 丢失期间为 true：锁定任务默认不出锁屏，不加「出锁屏」这一位，丢失模式设的 PIN 等于没设。
+   *   平时不加：锁机的平板不该出锁屏，一上锁屏安卓 16 就掐断远程协助的录屏。
+   */
+  fun lockTaskFeatures(items: Set<SystemUiItem>, keyguard: Boolean): Int {
+    val features = items.fold(0) { flags, item ->
+      flags or when (item) {
+        SystemUiItem.SYSTEM_INFO -> FEATURE_SYSTEM_INFO
+        SystemUiItem.HOME -> FEATURE_HOME
+        SystemUiItem.OVERVIEW -> FEATURE_OVERVIEW
+        SystemUiItem.NOTIFICATIONS -> FEATURE_NOTIFICATIONS
+        SystemUiItem.POWER_MENU -> FEATURE_GLOBAL_ACTIONS
+      }
+    }
+    return if (keyguard) features or FEATURE_KEYGUARD else features
+  }
+
   private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
 
   fun isPackageName(value: String): Boolean = value.length <= 255 && PACKAGE_NAME.matches(value)

@@ -61,10 +61,13 @@ import {
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPolicyInvalidReason,
   getDeviceAgentWindowLength,
+  isDeviceAgentAttention,
   isDeviceAgentBatteryThresholdField,
   isDeviceAgentKioskAdvancedField,
+  isDeviceAgentKioskAttention,
   isDeviceAgentKioskOverrideDirty,
   isDeviceAgentKioskOverrideInactive,
+  isDeviceAgentKioskPausedByLostMode,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
   isValidDeviceAgentKioskStartUrl,
@@ -147,6 +150,9 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     photoUnavailableReason: null,
     latestPhotoCommand: null,
     latestPhotoUploadedCount: 0,
+    lostCase: null,
+    canMarkLost: false,
+    lostUnavailableReason: null,
     ...overrides,
   }
 }
@@ -336,6 +342,27 @@ assertEqual(
   'stale',
   '失联优先于锁机需处理（那份锁机状态也是旧的）',
 )
+// 丢失模式中没进锁机：管家报 BLOCKED + 「丢失模式中」，主后台仍判「需处理」，网页不当异常。
+const blockedKiosk = (detail: string | null) => device({
+  kioskState: 'BLOCKED',
+  kioskNeedsAttention: true,
+  kioskAttentionReason: 'STATE',
+  lastHeartbeat: {
+    ...device().lastHeartbeat!,
+    kiosk: {
+      desired: true, state: 'BLOCKED', lockTaskMode: 'NONE', homeIsAgent: false, settingsAccess: null, packages: [], browser: null,
+      screenLockSet: true, rustdeskAccessibilityOn: null, debuggingBlocked: null, maintenanceUntilMs: null, lastChangeAtMs: null,
+      lastChangeReason: 'POLICY', detail,
+    },
+  },
+})
+assertEqual(isDeviceAgentKioskPausedByLostMode(blockedKiosk('丢失模式中')), true, '丢失模式中没锁机')
+assertEqual(isDeviceAgentKioskAttention(blockedKiosk('丢失模式中')), false, '丢失模式中没锁机不算锁机需处理')
+assertEqual(getDeviceAgentDeviceStatus(blockedKiosk('丢失模式中'), NOW), 'healthy', '丢失模式中没锁机不显示「需处理」')
+for (const detail of ['收银 App 还没装上', null]) {
+  assertEqual(isDeviceAgentKioskPausedByLostMode(blockedKiosk(detail)), false, '别的原因锁不上不受影响')
+  assertEqual(getDeviceAgentDeviceStatus(blockedKiosk(detail), NOW), 'attention', '别的原因锁不上仍要处理')
+}
 assertEqual(
   countDeviceAgentAttention([
     device(),
@@ -349,6 +376,22 @@ assertEqual(
   3,
   '需关注数只算失联 / 丢了设备所有者 / 装不上 / 锁机需处理，不算已吊销和未上报',
 )
+const openLostCase: DeviceAgentDevice['lostCase'] = {
+  caseId: 42,
+  status: 'OPEN',
+  reasonCode: 'STOLEN',
+  markedAtUtc: '2026-12-05T01:00:00Z',
+  pinAppliedAtUtc: null,
+  lockedAtUtc: null,
+  lastContactAtUtc: null,
+  lastReconnectAtUtc: null,
+  reconnectUnacknowledged: false,
+  autoPhoto: false,
+  autoPhotoUntilUtc: null,
+}
+assert(!isDeviceAgentAttention(device(), NOW), '正常的平板不用关注')
+assert(isDeviceAgentAttention(device({ lostCase: openLostCase }), NOW), '丢失案件开着的平板一定要关注，哪怕别的都正常')
+assert(isDeviceAgentAttention(device({ lostCase: openLostCase, lastHeartbeatAtUtc: null }), NOW), '丢失中、没上报过的也要关注')
 
 // ---------- 时间 ----------
 assertEqual(getDeviceAgentAge(null, NOW), null, '没有时间返回 null')
@@ -1072,6 +1115,16 @@ assertEqual(
   getDeviceAgentLockResetBlocker(device({ revokedAtUtc: '2026-12-05T01:00:00Z', latestLockResetCommand: command() })),
   'revoked',
   '已吊销优先于其他原因',
+)
+assertEqual(
+  getDeviceAgentLockResetBlocker(device({
+    canResetLockPassword: true,
+    lostCase: { ...openLostCase, status: 'RELEASING' },
+    latestLockResetCommand: command(),
+    lastHeartbeat: heartbeatWithLockReset(true),
+  })),
+  'lostMode',
+  '丢失案件开着不能重置锁屏密码；「已找回」自己下的清密码指令在等时，也说丢失模式，不说「已经下达过」',
 )
 assertEqual(getDeviceAgentCommandStage(command()), 'waiting', '还没被平板取走')
 assertEqual(getDeviceAgentCommandStage(command({ deliveredAtUtc: '2026-12-05T01:10:00Z' })), 'delivered', '平板取走了但还没报结果')

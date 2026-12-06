@@ -14,6 +14,7 @@ import {
   getDeviceAgentKnownValue,
   getDeviceAgentLockResetBlocker,
   isDeviceAgentKioskOverrideInactive,
+  isDeviceAgentKioskPausedByLostMode,
   resolveDeviceAgentErrorKey,
 } from "./logic";
 import {
@@ -46,6 +47,7 @@ export function LockTab({
   const lockReset = useDeviceAgentLockReset(device.deviceId);
   const kioskTag = getDeviceAgentKioskTag(device, t);
   const kiosk = device.lastHeartbeat?.kiosk ?? null;
+  const pausedByLostMode = isDeviceAgentKioskPausedByLostMode(device);
   const blocker = getDeviceAgentLockResetBlocker(device);
   const changeReason = getDeviceAgentKnownValue(kiosk?.lastChangeReason, DEVICE_AGENT_KIOSK_CHANGE_REASONS);
 
@@ -62,7 +64,7 @@ export function LockTab({
         ].filter(Boolean).join(" · "),
       },
       // 管家上报的原因原文，只当文本显示。
-      ...(kiosk.detail ? [{ label: t("kioskDetail.detail"), value: kiosk.detail }] : []),
+      ...(kiosk.detail && !pausedByLostMode ? [{ label: t("kioskDetail.detail"), value: kiosk.detail }] : []),
     ]
     : [];
 
@@ -126,9 +128,9 @@ export function LockTab({
             : <StatusTag tone="muted" label={t("lock.notReportedTag")} />}
         />
         <View style={styles.details}>
-          {device.kioskState ? <HintText>{t(`kiosk.stateHint.${device.kioskState}`)}</HintText> : null}
+          {device.kioskState ? <HintText>{t(pausedByLostMode ? "kiosk.lostPausedHint" : `kiosk.stateHint.${device.kioskState}`)}</HintText> : null}
           {kiosk ? null : <HintText>{t("kioskDetail.notReported")}</HintText>}
-          {device.kioskNeedsAttention && device.kioskAttentionReason ? (
+          {device.kioskNeedsAttention && device.kioskAttentionReason && !pausedByLostMode ? (
             <HintText tone="danger">{t(`kiosk.attention.${device.kioskAttentionReason}`)}</HintText>
           ) : null}
           {kioskRows.length > 0 ? <InfoRows items={kioskRows} /> : null}
@@ -141,7 +143,8 @@ export function LockTab({
             icon="lock-reset"
             label={t("lockReset.action")}
             onPress={confirmReset}
-            disabled={lockReset.isPending}
+            // 丢失案件开着时直接置灰（原因写在下面「锁屏密码」卡片里）；其余原因点了会说明为什么不行。
+            disabled={lockReset.isPending || blocker === "lostMode"}
           />
         ) : null}
       </SectionCard>

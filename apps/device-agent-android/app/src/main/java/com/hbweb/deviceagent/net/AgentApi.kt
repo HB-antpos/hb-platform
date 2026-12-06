@@ -2,6 +2,7 @@ package com.hbweb.deviceagent.net
 
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.DownloadTarget
+import com.hbweb.deviceagent.core.LostUploader
 import com.hbweb.deviceagent.core.PhotoUpload
 import java.io.File
 import java.io.FileOutputStream
@@ -35,13 +36,19 @@ internal class AgentApi(
   }
 
   /**
-   * 唤醒通道：等编号大于 [afterId] 的新指令。服务端最多挂 25 秒，读超时按 [readTimeoutMs]（约定 40 秒）。
+   * 唤醒通道：等编号大于 [afterId] 的新指令，或者总部的丢失模式与本机的 [lostRev]（案件号.版本，没有案件为 0.0）不一致。
+   * 服务端最多挂 25 秒，读超时按 [readTimeoutMs]（约定 40 秒）。
    * [inFlight] 用来让别的线程在停掉唤醒通道时直接断开这次请求，不用等它挂满。
    */
-  fun waitForCommands(afterId: Long, readTimeoutMs: Int, inFlight: AtomicReference<HttpURLConnection?>? = null): String =
+  fun waitForCommands(
+    afterId: Long,
+    lostRev: String,
+    readTimeoutMs: Int,
+    inFlight: AtomicReference<HttpURLConnection?>? = null,
+  ): String =
     request(
       "GET",
-      "/api/device-agent/commands/wait?after=${afterId.coerceAtLeast(0)}",
+      "/api/device-agent/commands/wait?after=${afterId.coerceAtLeast(0)}&lostRev=$lostRev",
       null,
       authenticated = true,
       readTimeoutMs = readTimeoutMs,
@@ -74,6 +81,9 @@ internal class AgentApi(
       connection.disconnect()
     }
   }
+
+  /** 丢失模式补传一批位置。非 2xx 抛 [ApiException]，怎么处理由 [LostUploader] 定。@return 应答正文。 */
+  fun uploadLostLocations(body: String): String = request("POST", LostUploader.PATH, body, authenticated = true)
 
   private fun request(
     method: String,

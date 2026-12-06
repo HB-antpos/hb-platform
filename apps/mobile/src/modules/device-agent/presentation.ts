@@ -19,6 +19,7 @@ import {
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentKnownValue,
   isDeviceAgentKioskOverrideInactive,
+  isDeviceAgentKioskPausedByLostMode,
   type DeviceAgentAge,
   type DeviceAgentCommandStage,
   type DeviceAgentPhotoCommandState,
@@ -101,6 +102,10 @@ const KIOSK_TONES: Record<DeviceAgentKioskState, DeviceAgentTone> = {
 export function getDeviceAgentKioskTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
   const state = device.kioskState;
   if (!state) return null;
+  // 丢失期间故意不进锁机，不是「锁不上」，不标红。
+  if (isDeviceAgentKioskPausedByLostMode(device)) {
+    return { tone: "muted", label: t("deviceAgent:kiosk.lostPaused"), icon: "lock-open-variant-outline" };
+  }
   return {
     tone: device.kioskNeedsAttention ? "danger" : KIOSK_TONES[state],
     label: t(`deviceAgent:kiosk.state.${state}`),
@@ -191,6 +196,14 @@ export const DEVICE_AGENT_ERROR_KEYS: Record<string, string> = Object.fromEntrie
     "DEVICE_AGENT_PHOTO_NOT_FOUND",
     // 本机锁机设置没存进去（可重试）
     "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED",
+    // 丢失模式
+    "DEVICE_AGENT_LOST_MODE_UNAVAILABLE",
+    "DEVICE_AGENT_LOST_MODE_ACTIVE",
+    "DEVICE_AGENT_LOST_CASE_NOT_FOUND",
+    "DEVICE_AGENT_LOST_CASE_STATE",
+    "DEVICE_AGENT_LOST_PIN_UNAVAILABLE",
+    "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE",
+    "DEVICE_AGENT_LOST_SAVE_FAILED",
   ].map((code) => [code, `deviceAgent:errors.${code}`]),
 );
 

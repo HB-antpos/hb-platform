@@ -73,9 +73,12 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
                 StoreCode TEXT NOT NULL, Reason TEXT NOT NULL, CapturedAtUtc DATETIME NULL, ReceivedAtUtc DATETIME NOT NULL,
                 Latitude REAL NULL, Longitude REAL NULL, AccuracyMeters REAL NULL, Provider TEXT NULL,
                 IsStale INTEGER NOT NULL DEFAULT 0, WifiSsid TEXT NULL, WifiBssid TEXT NULL, ClientIp TEXT NULL,
-                BatteryPercent INTEGER NULL, Charging INTEGER NULL, ErrorCode TEXT NULL, CreatedAt DATETIME NOT NULL,
-                CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
+                BatteryPercent INTEGER NULL, Charging INTEGER NULL, ErrorCode TEXT NULL, LostCaseId INTEGER NULL,
+                CreatedAt DATETIME NOT NULL, CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL,
+                IsDeleted INTEGER NOT NULL DEFAULT 0)
             """);
+        // 设备列表、取策略、心跳、每日清理都会读丢失案件表。
+        DeviceAgentLostModeTestTables.Create(_db);
         _db.Insertable(new Store { StoreCode = StoreCode, StoreName = "Test Store" }).ExecuteCommand();
         _db.Insertable(new Store { StoreCode = "1012", StoreName = "Other Store" }).ExecuteCommand();
     }
@@ -1524,6 +1527,17 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.UnholdPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
             [nameof(DeviceAgentAdminController.DeletePhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
             [nameof(DeviceAgentAdminController.GetPhotoEvents)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            // 丢失模式：标记 / 处理案件一个码，看解锁 PIN 单独一个码（拿到 PIN 就能解锁平板）；轨迹沿用「看位置」。
+            [nameof(DeviceAgentAdminController.GetLostPrecheck)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.MarkLost)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.GetLostCases)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.GetLostCase)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.EditLostCase)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.AcknowledgeLostCase)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.SetLostAutoPhoto)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.MarkLostCaseFound)] = Permissions.DeviceRegistration.DeviceAgent.LostMode,
+            [nameof(DeviceAgentAdminController.GetLostCasePin)] = Permissions.DeviceRegistration.DeviceAgent.ViewLostPin,
+            [nameof(DeviceAgentAdminController.GetLostCaseLocations)] = Permissions.DeviceRegistration.DeviceAgent.ViewLocation,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());

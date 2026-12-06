@@ -16,7 +16,7 @@ import kotlin.system.exitProcess
  * 进程再起来时（在显示任何界面之前）看最近 5 分钟崩了几次，到 3 次就本机解除锁机。
  * 不锁机时不记、不查，崩溃照旧交给系统，对一期二期的行为没有影响。
  *
- * 另外顺带恢复查找设备：响铃被进程结束打断时还原音量，按缓存的策略重新拉起唤醒通道（见 FindDevice.restore）。
+ * 另外顺带恢复查找设备：响铃被进程结束打断时还原音量，按缓存的策略重新拉起唤醒通道，在丢失模式中的恢复高频定位（见 FindDevice.restore）。
  */
 class AgentApplication : Application() {
   override fun onCreate() {

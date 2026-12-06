@@ -32,6 +32,7 @@ import {
   formatDeviceAgentPhotoAuditActor,
   formatDeviceAgentPhotoAuditDetail,
   formatDeviceAgentPhotoReasonCode,
+  formatDeviceAgentPhotoRequester,
   getDeviceAgentPhotoActionBlocker,
   getDeviceAgentPhotoCommandSummary,
   getDeviceAgentPhotoGroupTime,
@@ -124,6 +125,9 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     photoUnavailableReason: null,
     latestPhotoCommand: null,
     latestPhotoUploadedCount: 0,
+    lostCase: null,
+    canMarkLost: false,
+    lostUnavailableReason: null,
     batteryHealth: null,
     ...overrides,
   }
@@ -583,6 +587,10 @@ assertEqual(getDeviceAgentPhotoImageError(new Error('network')), 'failed', '网�
   // 理由码：认识的翻成中文，认不出的按原文。
   assertEqual(formatDeviceAgentPhotoReasonCode('SUSPECTED_STOLEN', zhT), '疑似被盗或被带走', '理由码转中文')
   assertEqual(formatDeviceAgentPhotoReasonCode('NEW_REASON', zhT), 'NEW_REASON', '认不出的理由码按原文')
+  assertEqual(formatDeviceAgentPhotoReasonCode('LOST_MODE_AUTO', zhT), '丢失模式自动拍照', '丢失模式自动拍的理由码')
+  assertEqual(formatDeviceAgentPhotoRequester('lost-mode', zhT), '系统（丢失模式）', '自动拍照的下达人不是登录名')
+  assertEqual(formatDeviceAgentPhotoRequester('SeanPan', zhT), 'SeanPan', '人下的指令显示登录名')
+  assertEqual(formatDeviceAgentPhotoRequester(null, zhT), null, '没有下达人为 null')
   assertEqual(formatDeviceAgentPhotoReasonCode(null, zhT), null, '没有理由码为 null')
 
   // 说明：上传事件的「宽x高 字节B[ dark]」翻成人话；其余与读不懂的按原文。

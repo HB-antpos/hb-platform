@@ -457,6 +457,7 @@
     <Compile Include="MobileAndroidNativeUpdatePolicyServiceTests.cs" />
     <Compile Include="DeviceAgentBatteryTests.cs" />
     <Compile Include="DeviceAgentBatteryPhase2Tests.cs" />
+    <Compile Include="DeviceAgentLostModeTests.cs" />
     <Compile Include="DeviceAgentPhotoTests.cs" />
     <Compile Include="DeviceAgentServiceTests.cs" />
     <Compile Include="DeviceAgentServiceTests.KioskOverride.cs" />

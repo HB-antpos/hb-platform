@@ -423,6 +423,193 @@ export interface DeviceAgentDevice {
   latestPhotoUploadedCount: number
   /** 估算健康度；还没有估算结果、或旧版主后台不返回时为 null。 */
   batteryHealth: DeviceAgentBatteryHealthEstimate | null
+  /** 开着的丢失案件（丢失中 / 等平板确认解除）；没有、或旧版主后台不返回时为 null。 */
+  lostCase: DeviceAgentLostCaseSummary | null
+  /** 现在能不能标记丢失（主后台判定）。 */
+  canMarkLost: boolean
+  /** 不能标记丢失的原因；能标记、或主后台给了认不出的原因时为 null。 */
+  lostUnavailableReason: DeviceAgentLostUnavailableReason | null
+}
+
+// ---------- 丢失模式 ----------
+
+/** 案件状态：OPEN 丢失中；RELEASING 已点「已找回」，等平板确认；CLOSED 已结案。 */
+export type DeviceAgentLostCaseStatus = 'OPEN' | 'RELEASING' | 'CLOSED'
+
+/** 标记理由：疑似被盗 / 店里找不到 / 员工未归还（只锁屏和留言）/ 其它。 */
+export type DeviceAgentLostReasonCode = 'STOLEN' | 'MISSING' | 'NOT_RETURNED' | 'OTHER'
+
+/** 找回理由：已找回 / 误标。 */
+export type DeviceAgentLostFoundReason = 'FOUND' | 'MISTAKEN'
+
+/** 主后台判定的「不能标记丢失」原因（约定第 1 节，顺序即优先级）。 */
+export type DeviceAgentLostUnavailableReason = 'REVOKED' | 'ALREADY_LOST' | 'NOT_SUPPORTED' | 'NOT_IN_SCOPE'
+
+/** 设备行里带的案件摘要：有设备注册查看权限的人都看得到，不含留言、电话、PIN。 */
+export interface DeviceAgentLostCaseSummary {
+  caseId: number
+  status: Exclude<DeviceAgentLostCaseStatus, 'CLOSED'>
+  /** 理由代码原文：认识的翻成人话，认不出的按原文显示。 */
+  reasonCode: string | null
+  markedAtUtc: string | null
+  /** 平板确认设上 PIN 的时间；还没确认为 null。 */
+  pinAppliedAtUtc: string | null
+  /** 平板确认已锁屏的时间；还没确认为 null。 */
+  lockedAtUtc: string | null
+  lastContactAtUtc: string | null
+  lastReconnectAtUtc: string | null
+  /** 有一次「重新联网」还没人点「知道了」。 */
+  reconnectUnacknowledged: boolean
+  autoPhoto: boolean
+  autoPhotoUntilUtc: string | null
+}
+
+/** 标记丢失前查一下（GET devices/{deviceId}/lost-precheck）。 */
+export interface DeviceAgentLostPrecheck {
+  canMarkLost: boolean
+  unavailableReason: DeviceAgentLostUnavailableReason | null
+  /** 能不能在平板上设锁屏 PIN；不能时标记后只能定位、锁不住（仍可标记）。 */
+  canSetPin: boolean
+  lastContactAtUtc: string | null
+  network: DeviceAgentPhotoNetwork
+  /** 在门店网络上、且 10 分钟内联系过：很可能正在使用，要多勾一项才能标记。 */
+  likelyInUse: boolean
+  kioskState: DeviceAgentKioskState | null
+  /** 门店在远程拍照范围内；false 时自动拍照勾不了。 */
+  autoPhotoAvailable: boolean
+  /** 二次确认输的是序列号后 4 位，还是（没有序列号时）设备编号后 4 位。 */
+  confirmCodeSource: 'SERIAL' | 'DEVICE_ID'
+}
+
+export interface DeviceAgentMarkLostPayload {
+  reasonCode: DeviceAgentLostReasonCode
+  /** 去首尾空格；选「其它」时至少 10 个字，任何时候最多 200 字。空着为 null。 */
+  reasonNote: string | null
+  contactPhone: string
+  /** 锁屏留言，最多 120 字。 */
+  message: string
+  autoPhoto: boolean
+  /** 勾了自动拍照时必须再确认一句。 */
+  acknowledgedAutoPhoto: boolean
+  serialLast4: string
+  acknowledged: boolean
+  acknowledgedInStore: boolean
+}
+
+/** 一个丢失案件（列表与各操作返回的形状，永远不含 PIN）。 */
+export interface DeviceAgentLostCase {
+  caseId: number
+  deviceId: string
+  serialNumber: string | null
+  model: string | null
+  storeCode: string
+  status: DeviceAgentLostCaseStatus
+  reasonCode: string | null
+  reasonNote: string | null
+  contactPhone: string
+  message: string
+  /** 留言、电话每改一次加一；平板上报的 rev 小于它就是还没更新到最新留言。 */
+  rev: number
+  trackLocation: boolean
+  /** 库里还有 PIN 可看（结案后清掉）。 */
+  pinAvailable: boolean
+  pinAppliedAtUtc: string | null
+  lockedAtUtc: string | null
+  autoPhoto: boolean
+  /** 标记时没勾自动拍照为 null（不能续期）。 */
+  autoPhotoUntilUtc: string | null
+  lastAutoPhotoAtUtc: string | null
+  lastContactAtUtc: string | null
+  lastReconnectAtUtc: string | null
+  reconnectCount: number
+  reconnectUnacknowledged: boolean
+  markedBy: string | null
+  markedAtUtc: string | null
+  foundBy: string | null
+  foundAtUtc: string | null
+  /** FOUND / MISTAKEN 原文；没点「已找回」为 null。 */
+  foundReason: string | null
+  foundNote: string | null
+  closedAtUtc: string | null
+  /** 结案后位置和自动拍的照片留到什么时候。 */
+  retainUntilUtc: string | null
+}
+
+/** 最近一次心跳里平板自己报的执行情况；除时间外都是平板原文，任何一项都可能为 null。 */
+export interface DeviceAgentLostAgentReport {
+  /** NONE / ACTIVE。 */
+  state: string | null
+  caseId: number | null
+  rev: number | null
+  /** 平板重启后解锁过没有；false 时定位、拍照都不跑。 */
+  userUnlocked: boolean | null
+  pinApplied: boolean | null
+  pinError: string | null
+  lockInfoApplied: boolean | null
+  keyguardInLockTask: boolean | null
+  service: string | null
+  intervalSeconds: number | null
+  /** 存在平板上、还没传上来的位置条数。 */
+  queued: number | null
+  oldestQueuedAtUtc: string | null
+  lastFixAtUtc: string | null
+  pinCleared: boolean | null
+  reportedAtUtc: string | null
+}
+
+/** 案件事件类型（约定第 1 节）；认不出的按 UNKNOWN（不当文案键用）。 */
+export type DeviceAgentLostEventType =
+  | 'MARKED'
+  | 'PIN_APPLIED'
+  | 'PIN_FAILED'
+  | 'LOCKED'
+  | 'EDITED'
+  | 'RECONNECTED'
+  | 'NOTIFIED'
+  | 'AUTO_PHOTO_REQUESTED'
+  | 'AUTO_PHOTO_SKIPPED'
+  | 'AUTO_PHOTO_EXTENDED'
+  | 'AUTO_PHOTO_STOPPED'
+  | 'PIN_VIEWED'
+  | 'ACKNOWLEDGED'
+  | 'FOUND'
+  | 'RELEASED'
+  | 'PIN_ERASED'
+
+export interface DeviceAgentLostEvent {
+  id: number
+  eventType: DeviceAgentLostEventType | 'UNKNOWN'
+  /** 操作人登录名；平板上报为 device-agent，系统为 system。 */
+  actor: string | null
+  clientIp: string | null
+  detail: string | null
+  /** 自动拍照事件对应的拍照指令号。 */
+  commandId: number | null
+  atUtc: string | null
+}
+
+export interface DeviceAgentLostCaseDetail extends DeviceAgentLostCase {
+  /** 平板还没上报过丢失模式的情况为 null。 */
+  agent: DeviceAgentLostAgentReport | null
+  /** 新的在前，最多 500 条。 */
+  events: DeviceAgentLostEvent[]
+}
+
+/** 解锁 PIN：只活在查看弹窗的状态里，30 秒后清掉；服务端每看一次记一条。 */
+export interface DeviceAgentLostPin {
+  pin: string
+  /** 平板确认设上的时间；null = 平板还没确认，这个 PIN 可能还用不了。 */
+  pinAppliedAtUtc: string | null
+}
+
+/** 案件期间的轨迹（要 ViewLocation 权限），新的在前，最多 5000 条。 */
+export interface DeviceAgentLostTrack {
+  caseId: number
+  deviceId: string
+  storeCode: string
+  items: DeviceAgentLocation[]
+  /** 超过 5000 条，只回了最新的一部分。 */
+  truncated: boolean
 }
 
 // ---------- 远程拍照（查找设备的子功能） ----------
@@ -598,7 +785,7 @@ export interface DeviceAgentPhotoEventPage {
  */
 export interface DeviceAgentLocation {
   id: number
-  /** periodic（定时上报）/ locate（总部「立即定位」）。 */
+  /** periodic（定时上报）/ locate（总部「立即定位」）/ lost（丢失模式的高频定位）。 */
   reason: string | null
   /** 平板取到位置的时间（平板时钟）；没取到位置为 null。 */
   capturedAtUtc: string | null

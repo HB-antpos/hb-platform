@@ -119,4 +119,42 @@ class WakeLoopTest {
     assertNull(WaitResult.parse("不是 JSON"))
     assertNull(WaitResult.parse("""{"success":true,"data":{}}"""))
   }
+
+  @Test
+  fun `syncNow 只认明确的 true，旧版主后台没有这一项按 false`() {
+    fun parse(extra: String) = WaitResult.parse("""{"success":true,"data":{"hasCommands":false,"enabled":true$extra}}""")!!
+    assertFalse(parse("").syncNow)
+    assertFalse(parse(""","syncNow":"true"""").syncNow)
+    assertFalse(parse(""","syncNow":null""").syncNow)
+    assertTrue(parse(""","syncNow":true""").syncNow)
+  }
+
+  @Test
+  fun `有指令或丢失模式有变化就同步；不在范围内但要解除丢失时先同步一轮再停`() {
+    assertEquals(WakeReply.WAIT, WakeLoopPlanner.reply(WaitResult(hasCommands = false, enabled = true)))
+    assertEquals(WakeReply.SYNC, WakeLoopPlanner.reply(WaitResult(hasCommands = true, enabled = true)))
+    assertEquals(WakeReply.SYNC, WakeLoopPlanner.reply(WaitResult(hasCommands = false, enabled = true, syncNow = true)))
+    assertEquals(WakeReply.SYNC, WakeLoopPlanner.reply(WaitResult(hasCommands = false, enabled = false, syncNow = true)))
+    assertEquals(WakeReply.STOP, WakeLoopPlanner.reply(WaitResult(hasCommands = true, enabled = false)))
+  }
+
+  @Test
+  fun `指令编号前进或本机的 lostRev 变了都算有进展`() {
+    assertTrue(WakeLoopPlanner.progressed(5, 6, "0.0", "0.0"))
+    assertTrue("标记丢失", WakeLoopPlanner.progressed(5, 5, "0.0", "42.1"))
+    assertTrue("改留言", WakeLoopPlanner.progressed(5, 5, "42.1", "42.2"))
+    assertTrue("已找回", WakeLoopPlanner.progressed(5, 5, "42.2", "0.0"))
+    assertFalse(WakeLoopPlanner.progressed(5, 5, "42.1", "42.1"))
+  }
+
+  @Test
+  fun `主后台一直说 syncNow 而本机没变（例如解除时 PIN 清不掉）：照样退避，不会紧循环`() {
+    val runtime = LostRuntime(caseId = 42, rev = 1, pinCaseId = 42, releasing = true, pinCleared = false)
+    val stuck = WakeEvent.Synced(
+      busy = false,
+      progressed = WakeLoopPlanner.progressed(5, 5, runtime.lostRev, runtime.lostRev),
+      atMs = 1,
+    )
+    assertEquals(listOf(10_000L, 20_000L, 40_000L, 80_000L, 160_000L, 300_000L), delays(stuck, 6))
+  }
 }

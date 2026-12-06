@@ -21,27 +21,30 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 取一次位置，连同当前 Wi-Fi 与电量，拼成心跳里的 `location` 一节。
+ * 取一次位置，连同当前 Wi-Fi 与电量，拼成心跳里的 `location` 一节（丢失模式的高频定位也用它，结果进自己的队列）。
  *
  * 只用系统自带的 LocationManager（管家不引入谷歌 Play 服务库）：依次 getCurrentLocation（fused → network → gps，
  * 总共最多等 30 秒），都拿不到时退回各提供者缓存的旧位置并标 stale。不扫描周边 Wi-Fi，只读当前连着的那个。
- * 只在后台线程调用（会阻塞最多 30 秒）；一轮同步里由 PolicySync 持锁串行调用。
+ * 只在后台线程调用（会阻塞最多 30 秒）。同步线程与丢失模式的定位线程可能同时调：各等各的结果，互不影响，
+ * 共用的只有「上一次尝试」（丢失模式刚取到的位置，周期上报直接复用）。
  */
 internal class LocationCollector(context: Context) {
   private val context: Context = context.applicationContext
   private val locationManager = this.context.getSystemService(LocationManager::class.java)
 
   /**
-   * @param reason `periodic` 或 `locate`。`locate` 一律重新取；`periodic` 在 2 分钟内取过时复用（见 [LocationPlanning.mayReuse]）。
+   * @param reason `periodic`、`locate` 或 `lost`。只有 `periodic` 在 2 分钟内取过时复用，其余一律重新取（见 [LocationPlanning.mayReuse]）。
    * @param cancelled 系统叫停这一轮同步时为 true：不再试后面的提供者。
+   * @param waitForFix 为 false 时不等新定位，只用刚取过的或系统缓存的旧位置：丢失模式刚进入 / 解除的那一轮，
+   *   「已锁」「已解除」的心跳比一个新位置要紧。
    */
-  fun capture(reason: String, cancelled: () -> Boolean): LocationReport {
+  fun capture(reason: String, cancelled: () -> Boolean, waitForFix: Boolean = true): LocationReport {
     val wifi = readWifi()
     val battery = readBattery()
     fun report(fix: LocationFix?, stale: Boolean, error: LocationError?) = LocationReport(reason, fix, stale, error, wifi, battery)
 
     if (!hasPermission()) return report(null, false, LocationError.PERMISSION_DENIED)
-    if (!locationManager.isLocationEnabled) return report(null, false, LocationError.LOCATION_OFF)
+    if (!isLocationEnabled()) return report(null, false, LocationError.LOCATION_OFF)
 
     val now = System.currentTimeMillis()
     val previous = lastAttempt
@@ -50,6 +53,7 @@ internal class LocationCollector(context: Context) {
       // 2 分钟内刚试过、没取到：不再等 30 秒，只看系统缓存的旧位置。
       return fallback(::report)
     }
+    if (!waitForFix) return fallback(::report)
 
     val fix = freshFix(cancelled)
     lastAttempt = Attempt(now, fix)
@@ -123,11 +127,14 @@ internal class LocationCollector(context: Context) {
     fallbackAtMs = now,
   )
 
+  /** 系统定位开着。 */
+  fun isLocationEnabled(): Boolean = locationManager.isLocationEnabled
+
   /**
    * 前台定位（精确或大概）加后台定位都要有：管家取位置时总在后台（定时任务、唤醒通道），
    * 只有前台定位的话系统不给位置。三项都由设备所有者自己授（见 BaselineApplier）。
    */
-  private fun hasPermission(): Boolean {
+  fun hasPermission(): Boolean {
     fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     val foreground = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)
     return foreground && granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)

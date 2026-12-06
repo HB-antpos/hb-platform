@@ -7,6 +7,7 @@ import type {
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
   DeviceAgentKioskState,
+  DeviceAgentLostCaseStatus,
 } from '../../../types/deviceAgent'
 import {
   getDeviceAgentBatteryAlertType,
@@ -18,7 +19,10 @@ import {
   formatDeviceAgentMinutes,
   getDeviceAgentAge,
   getDeviceAgentAppState,
+  getDeviceAgentDeviceStatus,
+  isDeviceAgentKioskAttention,
   isDeviceAgentKioskOverrideInactive,
+  isDeviceAgentKioskPausedByLostMode,
   type DeviceAgentDeviceStatus,
 } from './logic'
 
@@ -92,11 +96,41 @@ export function TwoLine({ primary, secondary }: { primary: string; secondary?: s
   )
 }
 
-export function DeviceAgentStatusTag({ status, t }: { status: DeviceAgentDeviceStatus; t: TFunction }) {
+function DeviceAgentStatusTag({ status, t }: { status: DeviceAgentDeviceStatus; t: TFunction }) {
   return (
     <Tooltip title={t(`deviceAgent.statusHint.${status}`)}>
       <Tag color={STATUS_COLORS[status]} style={{ marginInlineEnd: 0 }}>{t(`deviceAgent.status.${status}`)}</Tag>
     </Tooltip>
+  )
+}
+
+/** 丢失案件状态标签的颜色：丢失中用实心红，在一排浅色标签里一眼能看到；等平板确认解除橙色；已结案灰色。 */
+const LOST_STATUS_COLORS: Record<DeviceAgentLostCaseStatus, string> = {
+  OPEN: 'red-inverse',
+  RELEASING: 'orange',
+  CLOSED: 'default',
+}
+
+/** 「丢失中 / 等平板确认解除 / 已结案」标签：列表、详情抽屉、丢失案件共用。 */
+export function DeviceAgentLostTag({ status, t }: { status: DeviceAgentLostCaseStatus; t: TFunction }) {
+  return (
+    <Tooltip title={t(`deviceAgent.lost.statusHint.${status}`)}>
+      <Tag color={LOST_STATUS_COLORS[status]} style={{ marginInlineEnd: 0 }}>{t(`deviceAgent.lost.status.${status}`)}</Tag>
+    </Tooltip>
+  )
+}
+
+/** 一台平板的状态标签：丢失的先标丢失；这时「正常」只会让人误会，不显示，别的异常照样显示。 */
+export function DeviceAgentStatusTags({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  const status = getDeviceAgentDeviceStatus(device)
+  if (!device.lostCase) {
+    return <DeviceAgentStatusTag status={status} t={t} />
+  }
+  return (
+    <Space size={4} wrap>
+      <DeviceAgentLostTag status={device.lostCase.status} t={t} />
+      {status === 'healthy' ? null : <DeviceAgentStatusTag status={status} t={t} />}
+    </Space>
   )
 }
 
@@ -109,12 +143,21 @@ export function DeviceAgentKioskTag({ device, t }: { device: DeviceAgentDevice; 
   if (!state) {
     return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
   }
-  const reason = device.kioskNeedsAttention && device.kioskAttentionReason
+  // 丢失模式中没锁机是计划内的：用灰色标签说清楚，不显示红色的「锁不上」。
+  if (isDeviceAgentKioskPausedByLostMode(device)) {
+    return (
+      <Tooltip title={t('deviceAgent.kiosk.lostPausedHint')}>
+        <Tag style={{ marginInlineEnd: 0 }}>{t('deviceAgent.kiosk.lostPaused')}</Tag>
+      </Tooltip>
+    )
+  }
+  const needsAttention = isDeviceAgentKioskAttention(device)
+  const reason = needsAttention && device.kioskAttentionReason
     ? t(`deviceAgent.kiosk.attention.${device.kioskAttentionReason}`)
     : null
   return (
     <Tooltip title={[t(`deviceAgent.kiosk.stateHint.${state}`), reason].filter(Boolean).join(' ')}>
-      <Tag color={device.kioskNeedsAttention ? 'red' : KIOSK_STATE_COLORS[state]} style={{ marginInlineEnd: 0 }}>
+      <Tag color={needsAttention ? 'red' : KIOSK_STATE_COLORS[state]} style={{ marginInlineEnd: 0 }}>
         {t(`deviceAgent.kiosk.state.${state}`)}
       </Tag>
     </Tooltip>

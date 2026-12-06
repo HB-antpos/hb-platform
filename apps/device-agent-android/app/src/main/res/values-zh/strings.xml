@@ -99,4 +99,10 @@
   <string name="find_photo_channel">查找设备拍照</string>
   <string name="find_photo_notification">HB 设备管家：查找设备正在拍照</string>
   <string name="status_last_photo">总部最近一次远程拍照：%1$s</string>
+
+  <string name="lost_channel">丢失模式</string>
+  <string name="lost_notification">此设备已报失，正在定位</string>
+  <string name="status_lost">丢失模式：案件 #%1$s · %2$s</string>
+  <string name="status_lost_pin_set">解锁 PIN 已设上</string>
+  <string name="status_lost_pin_missing">解锁 PIN 没设上</string>
 </resources>

@@ -219,6 +219,14 @@
       "name": "查看受管平板远程照片",
       "description": "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"
     },
+    "DeviceRegistration.DeviceAgent.LostMode": {
+      "name": "丢失模式（受管平板）",
+      "description": "Web 页面 /system/device-agent - 把受管安卓平板标记为丢失（锁屏、留言、高频定位）、查看丢失案件、标记已找回"
+    },
+    "DeviceRegistration.DeviceAgent.ViewLostPin": {
+      "name": "查看丢失平板解锁 PIN",
+      "description": "Web 页面 /system/device-agent - 查看丢失案件的平板解锁 PIN，每次查看都会记录"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"

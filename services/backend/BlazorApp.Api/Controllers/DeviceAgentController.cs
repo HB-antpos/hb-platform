@@ -45,7 +45,7 @@ public sealed class DeviceAgentController(
             return DeviceUnauthorized();
         }
 
-        var result = await service.GetDevicePolicyAsync(device);
+        var result = await service.GetDevicePolicyAsync(device, ResolveClientIp());
         if (result.Success)
         {
             return Ok(result);
@@ -71,11 +71,12 @@ public sealed class DeviceAgentController(
     }
 
     /// <summary>
-    /// 唤醒通道（长轮询）：有比 after 更新的待执行指令就立即返回，否则最多挂 25 秒。
-    /// 只回「有没有新指令」，指令本身仍走 policy 下发、结果仍走心跳回报，通道断了也不影响 15 分钟一轮的同步。
+    /// 唤醒通道（长轮询）：有比 after 更新的待执行指令，或丢失案件与平板手里的（lostRev）不一致就立即返回，否则最多挂 25 秒。
+    /// 只回「有没有新指令、要不要马上同步」，指令与丢失模式本身仍走 policy 下发、结果仍走心跳回报，
+    /// 通道断了也不影响 15 分钟一轮的同步。
     /// </summary>
     [HttpGet("commands/wait")]
-    public async Task<IActionResult> WaitForCommands([FromQuery] long? after)
+    public async Task<IActionResult> WaitForCommands([FromQuery] long? after, [FromQuery] string? lostRev = null)
     {
         Response.Headers.CacheControl = "no-store";
         if (await AuthenticateAsync() is not { } device)
@@ -83,8 +84,32 @@ public sealed class DeviceAgentController(
             return DeviceUnauthorized();
         }
 
-        var result = await service.WaitForCommandsAsync(device, Math.Max(0, after ?? 0), HttpContext.RequestAborted);
+        var result = await service.WaitForCommandsAsync(
+            device,
+            Math.Max(0, after ?? 0),
+            lostRev,
+            ResolveClientIp(),
+            HttpContext.RequestAborted);
         return Ok(result);
+    }
+
+    /// <summary>
+    /// 丢失模式：平板批量上传丢失期间的位置（一次最多 100 条，断网时攒下的也从这里补传）。
+    /// 平板见 4xx（401 / 408 / 429 除外）会丢掉这一批，所以只有正文本身不对才回 400；案件对不上照样回 200 让它停。
+    /// </summary>
+    [HttpPost("lost-mode/locations")]
+    [RequestSizeLimit(DeviceAgentLostValues.MaxLocationBodyBytes)]
+    [EnableRateLimiting(DeviceAgentRateLimits.LostLocationPolicy)]
+    public async Task<IActionResult> UploadLostLocations([FromBody] JsonElement body)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is not { } device)
+        {
+            return DeviceUnauthorized();
+        }
+
+        var result = await service.RecordLostLocationsAsync(device, body, ResolveClientIp());
+        return result.Success ? Ok(result) : BadRequest(result);
     }
 
     /// <summary>

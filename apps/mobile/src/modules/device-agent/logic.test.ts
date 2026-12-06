@@ -103,6 +103,9 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     batteryReporting: false,
     batteryAlerts: [],
     batteryHealth: null,
+    lostCase: null,
+    canMarkLost: false,
+    lostUnavailableReason: null,
     ...overrides,
   };
 }
@@ -187,7 +190,7 @@ assert.equal(
     device({ deviceId: "never", storeCode: "1013", lastHeartbeatAtUtc: null, kioskState: "MAINTENANCE" }),
     device({ deviceId: "revoked", revokedAtUtc: minutesAgo(60), kioskState: "LOCKED" }),
   ];
-  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, online: 1, offline: 2, locked: 2, battery: 0 });
+  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, lost: 0, online: 1, offline: 2, locked: 2, battery: 0 });
   assert.equal(isDeviceAgentKioskEngaged(list[3]), false, "已吊销的锁机状态是旧的，不算锁机中");
   assert.deepEqual(
     filterDeviceAgentDevices(list, { filter: "all", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),

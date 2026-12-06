@@ -269,6 +269,9 @@ builder.Services
 builder.Services.AddSingleton<BlazorApp.Api.Security.RemoteMaintenanceSecretProtector>(sp =>
     BlazorApp.Api.Security.RemoteMaintenanceDataProtection.CreateProtector(
         sp.GetRequiredService<IDataProtectionProvider>()));
+// 丢失平板的解锁 PIN 加密存库，同样复用这个 key ring：平板可能离线很久，主后台重启、换版本后都还要解得开。
+builder.Services.AddSingleton<BlazorApp.Api.Security.DeviceAgentLostPinProtector>(sp =>
+    BlazorApp.Api.Security.DeviceAgentLostPinProtector.Create(sp.GetRequiredService<IDataProtectionProvider>()));
 
 var attendanceQrDataProtectionKeysPath = builder.Configuration.GetValue<string>(
     "AttendanceQrDataProtection:KeysPath");
@@ -934,8 +937,12 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<TimeProvider>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>(),
-        // 通知发布器（与本服务同一个请求作用域、同一个数据库连接）：远程拍照第 2 期照片传回后推送给下指令的人；电池告警即时推送与悉尼 8 点汇总。
-        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>()
+        // 通知发布器（与本服务同一个请求作用域、同一个数据库连接）：远程拍照第 2 期照片传回后推送给下指令的人；电池告警即时推送与悉尼 8 点汇总；
+        // 丢失模式的已锁定、重新联网、自动照片。
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>(),
+        sp.GetRequiredService<BlazorApp.Api.Security.DeviceAgentLostPinProtector>(),
+        // 自动照片的通知只发给同时能看照片的人，要自己把两批人展开取交集。
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationRecipientResolver>()
     ));
 // 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；
 // 同一拍里接着删收到满 30 天且没保全的远程照片（依赖迁移 20261206.004）；08:00 后发电池汇总通知（依赖迁移 20261206.005 的权限码）。
