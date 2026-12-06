@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标的单色层：安卓 13 起桌面开「主题图标」时用，颜色由系统给。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <group
+      android:scaleX="0.0775"
+      android:scaleY="0.0775"
+      android:translateX="14.3975"
+      android:translateY="8.275">
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M230,248h92v156h133V248h225c66,0 111,44 111,103c0,36 -17,67 -43,85c37,16 60,50 60,96c0,60 -40,102 -98,111H230zM322,487v156h133V487zM548,325v242h113c34,0 54,-18 54,-44s-20,-43 -54,-43h-79v-76h78c24,0 39,-16 39,-39s-15,-40 -39,-40z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M187,643h649c10,0 16,8 13,18l-25,82c-2,8 -9,12 -16,12H690l-30,-92H352l-30,92H214c-7,0 -14,-4 -16,-12l-25,-82c-3,-10 4,-18 14,-18z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M374,690h264v112c0,66 -52,112 -132,142c-80,-30 -132,-76 -132,-142zM433,809l57,57l92,-105l-27,-24l-66,76l-30,-30z" />
+  </group>
+</vector>

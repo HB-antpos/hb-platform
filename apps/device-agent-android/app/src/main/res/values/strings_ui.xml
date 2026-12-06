@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 12-07 页面重设计（收银同款 + 门店路牌）用的文案。写给店员看：短句、说清要做什么，不写技术词。 -->
+<resources>
+  <!-- 顶栏 -->
+  <string name="ui_online">Online</string>
+  <string name="ui_offline">Offline</string>
+  <string name="ui_synced_at">Synced %1$s</string>
+  <string name="ui_never_synced">Not synced yet</string>
+  <string name="ui_back">Back</string>
+
+  <!-- 按住 2 秒的按钮 -->
+  <string name="ui_hold_keep">Keep holding…</string>
+  <string name="ui_hold_short">Not long enough. Hold it down.</string>
+
+  <!-- 锁机桌面 -->
+  <string name="home_open_pos">Open POS</string>
+  <string name="home_open_hint">Tap here to start selling</string>
+  <string name="home_open_countdown">Opens by itself in %1$d s</string>
+  <string name="home_pos_missing">POS not ready</string>
+  <string name="home_pos_missing_hint">The POS app is not installed yet. Please call head office.</string>
+  <string name="home_help">Remote help</string>
+  <string name="home_help_caption">Head office helps on screen</string>
+  <string name="home_browser">Browser</string>
+  <string name="home_browser_caption">Approved websites only</string>
+  <string name="home_settings">Settings</string>
+  <string name="home_settings_caption">Wi-Fi, Bluetooth</string>
+  <string name="home_temp_caption">Open during maintenance</string>
+  <string name="home_temp_tag">Temporary</string>
+  <string name="home_check">Check this tablet</string>
+  <string name="home_unlock">Head office unlock</string>
+  <string name="home_unlock_hold">Hold for 2 seconds</string>
+  <string name="home_offline_title">No internet</string>
+  <string name="home_offline_settings">Open Settings, tap Wi-Fi and pick your store network.</string>
+  <string name="home_offline_call">Check that the store Wi-Fi is on. If it is, call head office.</string>
+  <string name="home_offline_button">Open Settings</string>
+  <string name="home_maintenance_title">Maintenance until %1$s</string>
+  <string name="home_maintenance_body">The tablet locks again by itself.</string>
+
+  <!-- 总部解锁 -->
+  <string name="unlock_read">Call head office and read this code</string>
+  <string name="unlock_valid_until">This code works until %1$s</string>
+  <string name="unlock_renewed">The old code ran out. Read this new one.</string>
+  <string name="unlock_tablet">Tablet %1$s</string>
+  <string name="unlock_type">Type the 8-digit answer</string>
+  <string name="unlock_type_hint">Head office reads it back to you</string>
+  <string name="unlock_typed">Answer typed so far: %1$s</string>
+  <string name="unlock_clear">Clear</string>
+  <string name="unlock_delete">Delete the last digit</string>
+  <string name="unlock_submit">Unlock</string>
+  <string name="unlock_again">Try again</string>
+  <string name="unlock_wrong">Wrong answer. Tries left: %1$d</string>
+  <string name="unlock_wrong_hint">Ask head office to read it again.</string>
+  <string name="unlock_cooldown_title">Too many wrong answers</string>
+  <string name="unlock_cooldown_body">You can try again at %1$s.</string>
+  <string name="unlock_off_title">Turn the lock off?</string>
+  <string name="unlock_off_body">Anyone who picks up this tablet will be able to open any app.</string>
+  <string name="unlock_off_auto">Locks again by itself within 24 hours</string>
+  <string name="unlock_off_phone">Only do this if head office is on the phone with you</string>
+  <string name="unlock_off_keep">Keep it locked</string>
+  <string name="unlock_off_hold">Hold 2 seconds to turn it off</string>
+
+  <!-- 响铃、拍照提示：中英文同屏（店员可能只看得懂其中一种），不按语言切换。 -->
+  <string name="ring_title_en" translatable="false">Over here!</string>
+  <string name="ring_title_zh" translatable="false">我在这里！</string>
+  <string name="ring_why_en" translatable="false">Head office is looking for this tablet.</string>
+  <string name="ring_why_zh" translatable="false">总部正在找这台平板。</string>
+  <string name="ring_stop_en" translatable="false">Found it. Stop the sound</string>
+  <string name="ring_stop_zh" translatable="false">找到了，停止响铃</string>
+  <string name="ring_seconds" translatable="false">%1$d s</string>
+  <string name="photo_title_one_en" translatable="false">Head office took a photo\nwith this tablet</string>
+  <string name="photo_title_many_en" translatable="false">Head office took photos\nwith this tablet</string>
+  <string name="photo_title_zh" translatable="false">总部刚才用这台平板拍了照片</string>
+  <string name="photo_why_label_en" translatable="false">Why</string>
+  <string name="photo_why_label_zh" translatable="false">原因</string>
+  <string name="photo_why_en" translatable="false">To find this tablet</string>
+  <string name="photo_why_zh" translatable="false">查找这台平板</string>
+  <string name="photo_camera_label_en" translatable="false">Camera</string>
+  <string name="photo_camera_label_zh" translatable="false">摄像头</string>
+  <string name="photo_camera_both_en" translatable="false">Front and back, 1 photo each</string>
+  <string name="photo_camera_both_zh" translatable="false">前后各 1 张</string>
+  <string name="photo_camera_front_en" translatable="false">Front, 1 photo</string>
+  <string name="photo_camera_front_zh" translatable="false">前摄像头，1 张</string>
+  <string name="photo_camera_back_en" translatable="false">Back, 1 photo</string>
+  <string name="photo_camera_back_zh" translatable="false">后摄像头，1 张</string>
+  <string name="photo_when_label_en" translatable="false">When</string>
+  <string name="photo_when_label_zh" translatable="false">时间</string>
+  <string name="photo_later_en" translatable="false">You can see this later in “Check this tablet”.</string>
+  <string name="photo_later_zh" translatable="false">之后可以在「检查这台平板」里看到这次记录。</string>
+  <string name="photo_ok" translatable="false">OK 知道了</string>
+  <string name="photo_closes" translatable="false">Closes in %1$d s\n%1$d 秒后关闭</string>
+  <string name="photo_taking_en" translatable="false">Head office is taking a photo\nto find this tablet</string>
+  <string name="photo_taking_zh" translatable="false">总部正在拍照，用来查找这台平板</string>
+</resources>

@@ -65,7 +65,7 @@
       android:name=".AgentApplication"
       android:allowBackup="false"
       android:dataExtractionRules="@xml/data_extraction_rules"
-      android:icon="@drawable/ic_launcher"
+      android:icon="@mipmap/ic_launcher"
       android:label="@string/app_name"
       android:localeConfig="@xml/locales_config"
       android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
@@ -162,6 +162,15 @@
         <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
     </activity>
+
+    <!-- 总部解锁页：从桌面页按住「总部解锁」2 秒进来。taskAffinity 与桌面页相同，留在同一个被锁的任务里，
+         按主屏键、解锁完都回到桌面页。 -->
+    <activity
+        android:name=".kiosk.KioskUnlockActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTop"
+        android:taskAffinity="com.hbweb.deviceagent.kiosk" />
 
     <!-- 维护模式到点收回临时放行的包；不要求联网。任务跨重启保留，闹钟不受温控限制，两个都排，谁先到谁收回。 -->
     <service

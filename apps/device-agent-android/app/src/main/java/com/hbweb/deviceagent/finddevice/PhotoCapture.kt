@@ -90,7 +90,7 @@ internal object PhotoCapture {
     // 真正开始拍过才记「最近一次拍照」（状态页、心跳 camera.lastCapture）。只记时刻与结果，不记发起人。
     AgentStore(app).photoLastCapture = PhotoCaptureRecord(commandId, job.startedAtMs, front.status, back.status)
     // 拍板第 1 条：拍完立刻亮屏弹 10 秒提示（策略 noticeAfterCapture，默认开）；一张都没拍到不弹。
-    PhotoNoticeVariant.toShow(policy.photo.noticeAfterCapture, front.status, back.status)?.let { PhotoNoticeActivity.show(app, it) }
+    PhotoNoticeVariant.toShow(policy.photo.noticeAfterCapture, front.status, back.status)?.let { PhotoNoticeActivity.show(app, it, job.startedAtMs) }
     return PhotoCommands.outcome(front, back)
   }
 

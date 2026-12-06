@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：收银机。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="#FF000000"
+      android:pathData="M7,2h7v3.6h-2.2V7.4H18a2,2 0 0 1 2,1.7l1,6.9H3l1,-6.9a2,2 0 0 1 2,-1.7h3.2V5.6H7zM8.6,3.4v0.8h3.8v-0.8zM6.6,9.8v1.4h2V9.8zm3.2,0v1.4h2V9.8zM6.6,12.6V14h2v-1.4zm3.2,0V14h2v-1.4zM13.6,9.8v2.6h4V9.8zM2.6,17.4h18.8V22H2.6z" />
+</vector>
