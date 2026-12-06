@@ -43,6 +43,10 @@ public sealed class ExpoPushContentTests
     [InlineData(AppNotificationTypes.ApprovalSubmitted)]
     [InlineData(AppNotificationTypes.ApprovalDecided)]
     [InlineData("FACE.unknown-future-type")]
+    // 设备管家：远程拍照照旧敏感；将来新增的设备管家类型（不在豁免表里）也默认敏感。
+    [InlineData(AppNotificationTypes.DeviceAgentPhotoUploaded)]
+    [InlineData("device-agent.lost-mode")]
+    [InlineData("device-agent.battery-alert-v2")]
     public void 敏感类型_推送只发通用文案_data只有notificationId与type_不合并DataJson(string type)
     {
         var message = ExpoPushContent.Build(Notification(type), Token, new ExpoPushOptions(), Now);
@@ -158,6 +162,87 @@ public sealed class ExpoPushContentTests
         Assert.False(blank.IsSensitiveType("face.unwelcome-hit"));
     }
 
+    // ---------- 豁免表：电池告警 / 每日汇总放开 ----------
+
+    [Fact]
+    public void 豁免表_默认只放开电池告警与每日汇总_精确匹配不区分大小写_拍照与其它设备管家类型仍敏感()
+    {
+        Assert.Equal(
+            [AppNotificationTypes.DeviceAgentBatteryAlert, AppNotificationTypes.DeviceAgentBatteryDaily],
+            ExpoPushOptions.DefaultNonSensitiveTypes);
+
+        var options = new ExpoPushOptions();
+        Assert.False(options.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));
+        Assert.False(options.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryDaily));
+        Assert.False(options.IsSensitiveType("DEVICE-AGENT.Battery-Alert"));
+        Assert.False(options.IsSensitiveType(" device-agent.battery-alert "));
+        // 精确匹配，不是前缀：同名开头的其它类型、同前缀的拍照都仍敏感。
+        Assert.True(options.IsSensitiveType("device-agent.battery-alert-v2"));
+        Assert.True(options.IsSensitiveType(AppNotificationTypes.DeviceAgentPhotoUploaded));
+        Assert.True(options.IsSensitiveType("device-agent.lost-mode"));
+        Assert.True(options.IsSensitiveType("face.unwelcome-hit"));
+    }
+
+    [Fact]
+    public void 豁免表_优先于敏感前缀_生产显式配置了前缀表也照样放开电池()
+    {
+        var options = new ExpoPushOptions { SensitiveTypePrefixes = ["face.", "approval.", "device-agent."] };
+
+        Assert.False(options.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));
+        Assert.False(options.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryDaily));
+        Assert.True(options.IsSensitiveType(AppNotificationTypes.DeviceAgentPhotoUploaded));
+    }
+
+    [Fact]
+    public void 豁免表_配置后完全替换默认值_只含空白项等于没有豁免_电池恢复通用文案()
+    {
+        var custom = new ExpoPushOptions { NonSensitiveTypes = [AppNotificationTypes.DeviceAgentPhotoUploaded] };
+        Assert.False(custom.IsSensitiveType(AppNotificationTypes.DeviceAgentPhotoUploaded));
+        Assert.True(custom.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));   // 替换而不是追加
+
+        var blank = new ExpoPushOptions { NonSensitiveTypes = ["", "  "] };
+        Assert.True(blank.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));
+        Assert.True(blank.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryDaily));
+
+        var none = new ExpoPushOptions { NonSensitiveTypes = [] };
+        Assert.True(none.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));
+    }
+
+    [Fact]
+    public void 电池告警推送_锁屏显示原文_data合并deviceId_storeCode_alertType供App直达电池页()
+    {
+        var notification = Notification(
+            AppNotificationTypes.DeviceAgentBatteryAlert,
+            title: "Tablet battery alert · Store 1013",
+            body: "Tablet SM-X820 at store 1013: Overheating. Open Device agent for details.",
+            dataJson: "{\"deviceId\":\"0123456789abcdef0123456789abcdef\",\"storeCode\":\"1013\",\"alertType\":\"overheat\"}");
+
+        var message = ExpoPushContent.Build(notification, Token, new ExpoPushOptions(), Now);
+
+        Assert.Equal("Tablet battery alert · Store 1013", message.Title);
+        Assert.Equal("Tablet SM-X820 at store 1013: Overheating. Open Device agent for details.", message.Body);
+        Assert.Equal(AppNotificationTypes.DeviceAgentBatteryAlert, message.Data["type"]);
+        Assert.Equal("0123456789abcdef0123456789abcdef", message.Data["deviceId"]);
+        Assert.Equal("1013", message.Data["storeCode"]);
+        Assert.Equal("overheat", message.Data["alertType"]);
+    }
+
+    [Fact]
+    public void 电池每日汇总推送_锁屏显示原文_data带date()
+    {
+        var notification = Notification(
+            AppNotificationTypes.DeviceAgentBatteryDaily,
+            title: "Tablet battery daily summary",
+            body: "2 tablets with battery issues in the last 24 hours (overheating ×2). 1 still open. Stores: 1013, 1042.",
+            dataJson: "{\"date\":\"2026-12-06\"}");
+
+        var message = ExpoPushContent.Build(notification, Token, new ExpoPushOptions(), Now);
+
+        Assert.Equal("Tablet battery daily summary", message.Title);
+        Assert.StartsWith("2 tablets with battery issues", message.Body, StringComparison.Ordinal);
+        Assert.Equal("2026-12-06", message.Data["date"]);
+    }
+
     // ---------- 优先级与 ttl ----------
 
     [Fact]
@@ -258,6 +343,8 @@ public sealed class ExpoPushContentTests
         Assert.Equal(5, options.PollIntervalSeconds);
         Assert.Equal(24, options.StaleAfterHours);
         Assert.Equal(["face.", "approval.", "device-agent."], ExpoPushOptions.DefaultSensitiveTypePrefixes);
+        Assert.Null(options.SensitiveTypePrefixes);
+        Assert.Null(options.NonSensitiveTypes);
     }
 
     [Fact]
@@ -304,6 +391,25 @@ public sealed class ExpoPushContentTests
     }
 
     [Fact]
+    public void 配置绑定_豁免表数组替换默认值_单个空串可让电池恢复通用文案()
+    {
+        IConfiguration Build(string? value) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Push:Expo:NonSensitiveTypes:0"] = value,
+        }).Build();
+
+        var replaced = new ExpoPushOptions();
+        Build("store.price_updates").GetSection(ExpoPushOptions.SectionName).Bind(replaced);
+        Assert.Equal(new[] { "store.price_updates" }, replaced.NonSensitiveTypes!);
+        Assert.True(replaced.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));   // 替换，不是追加
+
+        var blank = new ExpoPushOptions();
+        Build("").GetSection(ExpoPushOptions.SectionName).Bind(blank);
+        Assert.True(blank.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryAlert));
+        Assert.True(blank.IsSensitiveType(AppNotificationTypes.DeviceAgentBatteryDaily));
+    }
+
+    [Fact]
     public void 配置_ToString不带出AccessToken()
     {
         var options = new ExpoPushOptions { Enabled = true, AccessToken = "super-secret-access-token" };
@@ -329,6 +435,7 @@ public sealed class ExpoPushContentTests
         Assert.Equal(5, options.MaxAttempts);
         Assert.Equal(100, options.BatchSize);
         Assert.Equal(new[] { "face.", "approval.", "device-agent." }, options.SensitiveTypePrefixes!);
+        Assert.Equal(ExpoPushOptions.DefaultNonSensitiveTypes, options.NonSensitiveTypes!);
     }
 
     [Fact]

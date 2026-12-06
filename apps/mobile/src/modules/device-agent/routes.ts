@@ -57,7 +57,8 @@ export function firstParam(value: string | string[] | undefined): string {
 
 /**
  * 后端 AppNotificationTypes：实时类电池告警（新开或升到「告警」级，站内通知 data 带 deviceId）、悉尼 8 点的电池每日汇总。
- * 两者都以 device-agent. 开头，属于后端推送敏感前缀：系统推送只有通用文案，data 里没有 deviceId。
+ * 两者虽以 device-agent. 开头（后端推送敏感前缀），但在后端推送豁免表（ExpoPushOptions.DefaultNonSensitiveTypes）里：
+ * 系统推送锁屏显示原文，电池告警的推送 data 带 deviceId，点开直达该平板的「电池」页签。
  * 去向判定见 notifications/logic.ts 的 resolveNotificationTarget（收件箱）与 push/push-routing.ts（推送）。
  */
 export const DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT = "device-agent.battery-alert";
