@@ -63,4 +63,10 @@
   <string name="kiosk_unlock_not_enrolled">这台平板还没在总部登记，不能用应答码。</string>
   <string name="kiosk_unlock_maintenance">已进入维护模式，%1$d 分钟后自动恢复。</string>
   <string name="kiosk_unlock_suspended">已解除锁机。平板下一次和总部同步成功后，会按总部的设置重新锁上。</string>
+
+  <string name="find_wake_channel">查找设备</string>
+  <string name="find_wake_notification">HB 设备管家：查找设备已开启</string>
+  <string name="find_ring_channel">查找设备响铃</string>
+  <string name="find_ring_notification">总部正在查找这台平板</string>
+  <string name="find_ring_stop">停止</string>
 </resources>

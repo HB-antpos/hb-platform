@@ -51,6 +51,30 @@ for (const language of ['zh', 'en'] as const) {
 const page = source('src/pages/PosAdmin/DeviceAgent/index.tsx')
 assert(page.includes('access.canManageDeviceRegistration'), '管理动作按设备注册的管理权限控制')
 
+// 查找设备：地图按需加载、不进首屏，也不进设备管家页的主 chunk；只有地图组件能加载 OSM 图块。
+const findDeviceSection = source('src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx')
+const locationMap = source('src/pages/PosAdmin/DeviceAgent/DeviceLocationMap.tsx')
+assert(
+  findDeviceSection.includes("const DeviceLocationMap = lazy(() => import('./DeviceLocationMap'))"),
+  '设备位置地图必须 lazy() 按需加载',
+)
+assert(findDeviceSection.includes('mapVisible ?'), '地图必须由显式状态门控，打开详情时不得自动加载')
+assert(locationMap.includes("await import('leaflet')"), 'Leaflet 必须在地图组件挂载后动态导入')
+assert(locationMap.includes('https://tile.openstreetmap.org/'), '设备位置地图应使用明确的 OSM 图块地址')
+assert(locationMap.includes('map?.remove()'), '关闭或切换时必须销毁 Leaflet 地图实例')
+// 地图组件只依赖 antd / react / leaflet，不和页面共用运行时模块（类型导入除外）。
+assert(!/^import (?!type )[^\n]*from '\.\//m.test(locationMap), '地图组件不得在运行时引用页面内的其他模块')
+for (const file of ['index.tsx', 'DeviceDetailDrawer.tsx', 'FindDeviceSection.tsx', 'PolicyPanel.tsx', 'cells.tsx', 'logic.ts']) {
+  const text = source(`src/pages/PosAdmin/DeviceAgent/${file}`)
+  assert(!text.includes('tile.openstreetmap.org'), `${file} 不得直接加载 OSM 图块`)
+  assert(!/from 'leaflet'/.test(text), `${file} 不得静态导入 Leaflet`)
+}
+// 位置是敏感信息：没有「查看受管平板位置」权限时不请求位置接口；两个查找权限从权限码读，不复用设备注册的管理权限。
+assert(findDeviceSection.includes('if (canViewLocation)'), '没有查看位置权限时不得请求位置接口')
+assert(findDeviceSection.includes('{canViewLocation ? ('), '没有查看位置权限时不得显示位置区块')
+assert(page.includes('P.DeviceRegistration.DeviceAgentViewLocation'), '看位置按单独的权限码控制')
+assert(page.includes('P.DeviceRegistration.DeviceAgentFindDevice'), '立即定位 / 响铃按单独的权限码控制')
+
 // 没有工作台权限、只有设备注册查看权限的账号也要能直达本页；没有该权限的不行。
 type PortalAccess = Parameters<typeof resolveAuthorizedWebTarget>[1]
 function portalAccess(overrides: Partial<PortalAccess>): PortalAccess {

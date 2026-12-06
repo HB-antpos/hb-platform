@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
 import com.hbweb.deviceagent.core.EnrollmentParams
+import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.sync.PolicySyncJobService
 
 /**
@@ -55,7 +56,7 @@ class AdminReceiver : DeviceAdminReceiver() {
 /**
  * 开机、以及管家自己被覆盖升级之后，重新挂上定时同步并立刻同步一次。
  * 开机分两次：还没解锁时系统先发 LOCKED_BOOT_COMPLETED（这一次同步只处理总部指令，见 PolicySync），
- * 解锁之后再发 BOOT_COMPLETED。
+ * 解锁之后再发 BOOT_COMPLETED。解锁之后还按缓存的策略恢复查找设备的唤醒通道（未解锁时它不运行）。
  */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -63,6 +64,7 @@ class BootReceiver : BroadcastReceiver() {
       Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
         PolicySyncJobService.schedulePeriodic(context)
         PolicySyncJobService.requestNow(context)
+        FindDevice.restore(context)
       }
     }
   }

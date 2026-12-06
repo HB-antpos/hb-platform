@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BlazorApp.Api.Models;
+using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.DeviceAgent;
 using BlazorApp.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -16,7 +17,9 @@ namespace BlazorApp.Api.Controllers;
 [ApiController]
 [Route("api/device-agent")]
 [AllowAnonymous]
-public sealed class DeviceAgentController(IDeviceAgentService service) : ControllerBase
+public sealed class DeviceAgentController(
+    IDeviceAgentService service,
+    IClientIpResolver? clientIpResolver = null) : ControllerBase
 {
     public const string DeviceIdHeader = "X-Device-Agent-Id";
     public const string DeviceKeyHeader = "X-Device-Agent-Key";
@@ -63,8 +66,25 @@ public sealed class DeviceAgentController(IDeviceAgentService service) : Control
             return DeviceUnauthorized();
         }
 
-        var result = await service.RecordHeartbeatAsync(device, heartbeat);
+        var result = await service.RecordHeartbeatAsync(device, heartbeat, ResolveClientIp());
         return result.Success ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// 唤醒通道（长轮询）：有比 after 更新的待执行指令就立即返回，否则最多挂 25 秒。
+    /// 只回「有没有新指令」，指令本身仍走 policy 下发、结果仍走心跳回报，通道断了也不影响 15 分钟一轮的同步。
+    /// </summary>
+    [HttpGet("commands/wait")]
+    public async Task<IActionResult> WaitForCommands([FromQuery] long? after)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is not { } device)
+        {
+            return DeviceUnauthorized();
+        }
+
+        var result = await service.WaitForCommandsAsync(device, Math.Max(0, after ?? 0), HttpContext.RequestAborted);
+        return Ok(result);
     }
 
     /// <summary>策略里没给下载地址的安装包（公司版 RustDesk）从这里下，支持断点续传。</summary>
@@ -109,6 +129,13 @@ public sealed class DeviceAgentController(IDeviceAgentService service) : Control
         service.AuthenticateAsync(
             Request.Headers[DeviceIdHeader].ToString(),
             Request.Headers[DeviceKeyHeader].ToString());
+
+    /// <summary>平板所在网络的公网 IP（经反向代理时取可信转发头），随位置一起记录；取不到时为 null。</summary>
+    private string? ResolveClientIp()
+    {
+        var ip = clientIpResolver?.Resolve(HttpContext) ?? HttpContext.Connection.RemoteIpAddress?.ToString();
+        return string.IsNullOrWhiteSpace(ip) || ip == "unknown" ? null : ip;
+    }
 
     private UnauthorizedObjectResult DeviceUnauthorized() =>
         Unauthorized(ApiResponse<object>.Error("设备凭据无效或已被吊销", DeviceAgentErrorCodes.Unauthorized));

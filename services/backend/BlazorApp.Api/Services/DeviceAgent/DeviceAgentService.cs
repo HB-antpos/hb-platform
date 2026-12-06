@@ -17,8 +17,17 @@ public interface IDeviceAgentService
     Task<ApiResponse<DeviceAgentEnrollResponse>> EnrollAsync(DeviceAgentEnrollRequest? request);
     Task<DeviceAgentDevice?> AuthenticateAsync(string? deviceId, string? deviceKey);
     Task<ApiResponse<DeviceAgentWirePolicy>> GetDevicePolicyAsync(DeviceAgentDevice device);
-    Task<ApiResponse<DeviceAgentHeartbeatResponse>> RecordHeartbeatAsync(DeviceAgentDevice device, JsonElement heartbeat);
+    Task<ApiResponse<DeviceAgentHeartbeatResponse>> RecordHeartbeatAsync(
+        DeviceAgentDevice device,
+        JsonElement heartbeat,
+        string? clientIp = null);
     ApiResponse<DeviceAgentArtifactFile> GetArtifact(string? packageName);
+
+    /// <summary>唤醒通道：有比 after 大的待执行指令就立即回答，否则最多挂 25 秒。</summary>
+    Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
+        DeviceAgentDevice device,
+        long after,
+        CancellationToken cancellationToken);
 
     // 管理端用
     Task<ApiResponse<List<DeviceAgentDeviceDto>>> ListDevicesAsync();
@@ -37,6 +46,13 @@ public interface IDeviceAgentService
         string? deviceId,
         DeviceAgentKioskUnlockCodeRequest? request,
         string operatorName);
+
+    // 查找设备
+    Task<ApiResponse<DeviceAgentLocationHistoryDto>> GetLocationHistoryAsync(string? deviceId, int? days);
+    Task<ApiResponse<DeviceAgentDeviceDto>> RequestFindDeviceCommandAsync(
+        string? deviceId,
+        string commandType,
+        string operatorName);
 }
 
 /// <summary>
@@ -47,8 +63,22 @@ public sealed partial class DeviceAgentService(
     IDeviceAgentRustdeskArtifactProvider rustdeskArtifacts,
     IDeviceAgentSelfArtifactProvider agentArtifacts,
     ILogger<DeviceAgentService> logger,
-    TimeProvider? timeProvider = null) : IDeviceAgentService
+    TimeProvider? timeProvider = null,
+    DeviceAgentCommandSignal? commandSignal = null) : IDeviceAgentService
 {
+    /// <summary>
+    /// 唤醒通道一次最多挂多久。要短于各层代理的回源 / 读超时（常见是 30 秒），否则请求会被中间层掐断、管家进退避。
+    /// 测试里改短。
+    /// </summary>
+    internal TimeSpan CommandWaitTimeout { get; init; } = TimeSpan.FromSeconds(25);
+
+    /// <summary>查找类指令的有效期：响铃过了 10 分钟就没意义了（找的人早走了）；定位放宽到 30 分钟。</summary>
+    public static readonly TimeSpan LocateCommandValidFor = TimeSpan.FromMinutes(30);
+    public static readonly TimeSpan RingCommandValidFor = TimeSpan.FromMinutes(10);
+
+    /// <summary>没注入时用一个只属于本服务实例的信号：等待照样到点查库，只是收不到别处的通知。</summary>
+    private readonly DeviceAgentCommandSignal _commandSignal = commandSignal ?? new DeviceAgentCommandSignal();
+
     public const int DefaultEnrollmentTokenValidMinutes = 24 * 60;
     public const int MinEnrollmentTokenValidMinutes = 5;
     public const int MaxEnrollmentTokenValidMinutes = 7 * 24 * 60;
@@ -335,6 +365,10 @@ public sealed partial class DeviceAgentService(
             // 正文里写成 null（手改过的旧正文）时按两项都不管下发。
             Screen = document.Screen ?? new DeviceAgentScreenPolicy(),
             Kiosk = ToWireKiosk(document.Kiosk, device.StoreCode, device.EnrolledAtUtc, UtcNow),
+            FindDevice = new DeviceAgentWireFindDevicePolicy
+            {
+                Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
+            },
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
@@ -348,6 +382,12 @@ public sealed partial class DeviceAgentService(
         kiosk is { Enabled: true }
         && (kiosk.AllStores
             || (kiosk.StoreCodes ?? []).Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>查找设备对这台平板生效吗。写法与锁机、管家自升级相同：打开了「全部门店」，或门店在名单里。</summary>
+    internal static bool IsFindDeviceInScope(DeviceAgentFindDevicePolicy? findDevice, string storeCode) =>
+        findDevice is { Enabled: true }
+        && (findDevice.AllStores
+            || (findDevice.StoreCodes ?? []).Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// 把总部保存的锁机要求算成「这台平板该怎样」。不在范围内只发 {"enabled": false}；
@@ -506,7 +546,8 @@ public sealed partial class DeviceAgentService(
 
     public async Task<ApiResponse<DeviceAgentHeartbeatResponse>> RecordHeartbeatAsync(
         DeviceAgentDevice device,
-        JsonElement heartbeat)
+        JsonElement heartbeat,
+        string? clientIp = null)
     {
         if (heartbeat.ValueKind != JsonValueKind.Object)
         {
@@ -541,7 +582,103 @@ public sealed partial class DeviceAgentService(
             })
             .ExecuteCommandAsync();
         await ApplyCommandResultsAsync(device, heartbeat, now);
+        await RecordLocationAsync(device, heartbeat, clientIp, now);
         return ApiResponse<DeviceAgentHeartbeatResponse>.OK(new DeviceAgentHeartbeatResponse(now));
+    }
+
+    /// <summary>
+    /// 心跳里带了位置一节时，按 DeviceAgentLocationRules 决定要不要写一行，写的话顺带删掉这台平板过期的记录。
+    /// 位置记录是附带的：写失败只记日志，不让整次心跳失败（心跳失败会让管家以为没连上总部）。
+    /// </summary>
+    private async Task RecordLocationAsync(DeviceAgentDevice device, JsonElement heartbeat, string? clientIp, DateTime now)
+    {
+        if (DeviceAgentLocationRules.Parse(heartbeat) is not { } location)
+        {
+            return;
+        }
+
+        try
+        {
+            var previous = await db.Queryable<DeviceAgentLocation>()
+                .Where(item => !item.IsDeleted && item.DeviceRowId == device.Id)
+                .OrderBy(item => item.ReceivedAtUtc, OrderByType.Desc)
+                .OrderBy(item => item.Id, OrderByType.Desc)
+                .FirstAsync();
+            if (!DeviceAgentLocationRules.ShouldRecord(location, clientIp, previous, now))
+            {
+                return;
+            }
+
+            await db.Insertable(DeviceAgentLocationRules.ToRow(device, location, clientIp, now)).ExecuteCommandAsync();
+            // 只删这一台、只删保留期之前的：每次写入都顺带清，所以每次要删的只有一天量级的几十行。
+            var cutoff = now.AddDays(-DeviceAgentLocationRules.RetentionDays);
+            await db.Deleteable<DeviceAgentLocation>()
+                .Where(item => item.DeviceRowId == device.Id && item.ReceivedAtUtc < cutoff)
+                .ExecuteCommandAsync();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogError(error, "设备管家设备 {DeviceId} 的位置记录写入失败", device.DeviceId);
+        }
+    }
+
+    public Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
+        DeviceAgentDevice device,
+        long after,
+        CancellationToken cancellationToken) =>
+        WaitForCommandsAsync(device, after, CommandWaitTimeout, cancellationToken);
+
+    /// <summary>
+    /// 唤醒通道（长轮询）：先登记信号再查库，有比 after 大的待执行指令立刻回答；
+    /// 没有就等信号或等到超时，到点再查一次库（信号没送到时靠这一次兜底）。
+    /// 不在查找设备范围内的平板立即回答 Enabled=false，管家据此停掉唤醒通道。
+    /// </summary>
+    internal async Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
+        DeviceAgentDevice device,
+        long after,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var row = await LoadPolicyRowAsync();
+        var document = row is null ? null : ParseDocument(row.DocumentJson);
+        if (!IsFindDeviceInScope(document?.FindDevice, device.StoreCode))
+        {
+            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: false, Enabled: false));
+        }
+
+        var handledUpTo = Math.Max(0, after);
+        var signal = _commandSignal.Register(device.Id);
+        if (await HasPendingCommandsAfterAsync(device, handledUpTo))
+        {
+            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: true, Enabled: true));
+        }
+
+        // 信号先到时把计时器一并取消，免得每次唤醒都留下一个要跑满 25 秒的计时器。
+        using (var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            await Task.WhenAny(signal, Task.Delay(timeout, timeProvider ?? TimeProvider.System, delayCancellation.Token));
+            await delayCancellation.CancelAsync();
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: false, Enabled: true));
+        }
+
+        var hasCommands = await HasPendingCommandsAfterAsync(device, handledUpTo);
+        return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(hasCommands, Enabled: true));
+    }
+
+    /// <summary>这台平板有没有编号大于 after、还在等执行、没过期的指令（与随策略下发的口径一致）。</summary>
+    private Task<bool> HasPendingCommandsAfterAsync(DeviceAgentDevice device, long after)
+    {
+        var now = UtcNow;
+        return db.Queryable<DeviceAgentCommand>()
+            .AnyAsync(item => !item.IsDeleted
+                && item.DeviceRowId == device.Id
+                && item.CommandId > after
+                && item.Status == DeviceAgentCommandStatuses.Pending
+                && item.ExpiresAtUtc > now);
     }
 
     public ApiResponse<DeviceAgentArtifactFile> GetArtifact(string? packageName)
@@ -582,10 +719,19 @@ public sealed partial class DeviceAgentService(
             .OrderBy(item => item.StoreCode)
             .OrderBy(item => item.EnrolledAtUtc)
             .ToListAsync();
-        var latest = await LoadLatestLockResetCommandsAsync(devices.Select(item => item.Id).ToList());
+        var rowIds = devices.Select(item => item.Id).ToList();
+        var latestLockReset = await LoadLatestCommandsAsync(rowIds, [DeviceAgentCommandTypes.ResetLockPassword]);
+        var latestFind = await LoadLatestCommandsAsync(rowIds, DeviceAgentCommandTypes.FindDevice);
+        var findDevice = await LoadFindDevicePolicyAsync();
         var now = UtcNow;
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
-            devices.Select(item => ToDto(item, latest.GetValueOrDefault(item.Id), now)).ToList());
+            devices.Select(item => ToDto(
+                    item,
+                    latestLockReset.GetValueOrDefault(item.Id),
+                    latestFind.GetValueOrDefault(item.Id),
+                    findDevice,
+                    now))
+                .ToList());
     }
 
     public async Task<ApiResponse<DeviceAgentEnrollmentTokenCreatedDto>> CreateEnrollmentTokenAsync(
@@ -832,8 +978,8 @@ public sealed partial class DeviceAgentService(
         return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
     }
 
-    /// <summary>每台设备最近一条「重置锁屏密码」指令。</summary>
-    private async Task<Dictionary<Guid, DeviceAgentCommand>> LoadLatestLockResetCommandsAsync(List<Guid> deviceRowIds)
+    /// <summary>每台设备在给定类型里最近的一条指令。</summary>
+    private async Task<Dictionary<Guid, DeviceAgentCommand>> LoadLatestCommandsAsync(List<Guid> deviceRowIds, string[] types)
     {
         if (deviceRowIds.Count == 0)
         {
@@ -842,7 +988,7 @@ public sealed partial class DeviceAgentService(
 
         var rows = await db.Queryable<DeviceAgentCommand>()
             .Where(item => !item.IsDeleted
-                && item.CommandType == DeviceAgentCommandTypes.ResetLockPassword
+                && types.Contains(item.CommandType)
                 && deviceRowIds.Contains(item.DeviceRowId))
             .OrderBy(item => item.CommandId, OrderByType.Desc)
             .ToListAsync();
@@ -851,8 +997,186 @@ public sealed partial class DeviceAgentService(
 
     private async Task<DeviceAgentDeviceDto> ToDtoAsync(DeviceAgentDevice device)
     {
-        var latest = await LoadLatestLockResetCommandsAsync([device.Id]);
-        return ToDto(device, latest.GetValueOrDefault(device.Id), UtcNow);
+        var latestLockReset = await LoadLatestCommandsAsync([device.Id], [DeviceAgentCommandTypes.ResetLockPassword]);
+        var latestFind = await LoadLatestCommandsAsync([device.Id], DeviceAgentCommandTypes.FindDevice);
+        return ToDto(
+            device,
+            latestLockReset.GetValueOrDefault(device.Id),
+            latestFind.GetValueOrDefault(device.Id),
+            await LoadFindDevicePolicyAsync(),
+            UtcNow);
+    }
+
+    /// <summary>当前策略里的「查找设备」一节；还没存过策略、正文读不出来都按不启用。</summary>
+    private async Task<DeviceAgentFindDevicePolicy?> LoadFindDevicePolicyAsync()
+    {
+        var row = await LoadPolicyRowAsync();
+        return row is null ? null : ParseDocument(row.DocumentJson)?.FindDevice;
+    }
+
+    /// <summary>管家在最近一次心跳里带了位置一节：管家支持查找设备，并且在平板上已经打开。</summary>
+    internal static bool IsFindDeviceReporting(JsonElement? heartbeat) =>
+        heartbeat is { ValueKind: JsonValueKind.Object } root
+        && root.TryGetProperty("location", out var location)
+        && location.ValueKind == JsonValueKind.Object;
+
+    // ---------------------------------------------------------------- 查找设备
+
+    /// <summary>
+    /// 下一条查找类指令（locate / ring / stop_ring）。要求：设备存在且没吊销、策略覆盖它、管家已开始上报位置。
+    /// 同类指令还在等就不重复下（stop_ring 也一样）；下「停止响铃」时，还没送到平板的响铃指令直接撤回。
+    /// 下完立即触发唤醒信号，挂着长轮询的平板几秒内就会来取。
+    /// </summary>
+    public async Task<ApiResponse<DeviceAgentDeviceDto>> RequestFindDeviceCommandAsync(
+        string? deviceId,
+        string commandType,
+        string operatorName)
+    {
+        if (!DeviceAgentCommandTypes.FindDevice.Contains(commandType, StringComparer.Ordinal))
+        {
+            return Fail<DeviceAgentDeviceDto>("不支持的指令", DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        var normalizedId = deviceId?.Trim().ToLowerInvariant();
+        if (!DeviceAgentCredentials.IsDeviceIdShapeValid(normalizedId))
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var device = await db.Queryable<DeviceAgentDevice>()
+            .FirstAsync(item => !item.IsDeleted && item.DeviceId == normalizedId);
+        if (device is null)
+        {
+            return Fail<DeviceAgentDeviceDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        if (device.RevokedAtUtc is not null)
+        {
+            return Fail<DeviceAgentDeviceDto>("这台设备已被吊销，无法下达指令", DeviceAgentErrorCodes.DeviceRevoked);
+        }
+
+        if (!IsFindDeviceInScope(await LoadFindDevicePolicyAsync(), device.StoreCode)
+            || !IsFindDeviceReporting(ParseHeartbeat(device.LastHeartbeatJson)))
+        {
+            // 下了也白下：管家要么收不到（不在范围内），要么不认识（旧版）。在这里拦住，不留一条注定失败的记录。
+            return Fail<DeviceAgentDeviceDto>(
+                "这台平板现在不能查找：策略的「查找设备」没覆盖它，或者平板还没开始上报位置（管家版本太旧，或还没同步到新策略）",
+                DeviceAgentErrorCodes.FindDeviceUnavailable);
+        }
+
+        var now = UtcNow;
+        var alreadyWaiting = await db.Queryable<DeviceAgentCommand>()
+            .AnyAsync(item => !item.IsDeleted
+                && item.DeviceRowId == device.Id
+                && item.CommandType == commandType
+                && item.Status == DeviceAgentCommandStatuses.Pending
+                && item.ExpiresAtUtc > now);
+        if (alreadyWaiting)
+        {
+            return Fail<DeviceAgentDeviceDto>("已经有一条同样的指令在等这台平板执行", DeviceAgentErrorCodes.CommandPending);
+        }
+
+        if (commandType == DeviceAgentCommandTypes.StopRing)
+        {
+            // 还没被平板取走的响铃直接撤回；已经取走的只能靠 stop_ring 让平板停。
+            await db.Updateable<DeviceAgentCommand>()
+                .SetColumns(item => new DeviceAgentCommand
+                {
+                    Status = DeviceAgentCommandStatuses.Cancelled,
+                    ResultDetail = "CANCELLED_BY_STOP_RING",
+                    FinishedAtUtc = now,
+                    UpdatedAt = now,
+                    UpdatedBy = operatorName,
+                })
+                .Where(item => !item.IsDeleted
+                    && item.DeviceRowId == device.Id
+                    && item.CommandType == DeviceAgentCommandTypes.Ring
+                    && item.Status == DeviceAgentCommandStatuses.Pending
+                    && item.DeliveredAtUtc == null)
+                .ExecuteCommandAsync();
+        }
+
+        var validFor = commandType == DeviceAgentCommandTypes.Locate ? LocateCommandValidFor : RingCommandValidFor;
+        var commandId = await db.Insertable(new DeviceAgentCommand
+        {
+            DeviceRowId = device.Id,
+            DeviceId = device.DeviceId,
+            StoreCode = device.StoreCode,
+            CommandType = commandType,
+            Status = DeviceAgentCommandStatuses.Pending,
+            RequestedBy = operatorName.Length <= 100 ? operatorName : operatorName[..100],
+            RequestedAtUtc = now,
+            ExpiresAtUtc = now.Add(validFor),
+            CreatedAt = now,
+            CreatedBy = operatorName,
+        }).ExecuteReturnBigIdentityAsync();
+        _commandSignal.Notify(device.Id);
+        // 审计：谁、什么时候、对哪家店哪台平板下了定位 / 响铃。
+        logger.LogWarning(
+            "{Operator} 对门店 {StoreCode} 的设备管家设备 {DeviceId} 下达了查找指令 {CommandType}（{CommandId}）",
+            operatorName,
+            device.StoreCode,
+            device.DeviceId,
+            commandType,
+            commandId);
+        return ApiResponse<DeviceAgentDeviceDto>.OK(await ToDtoAsync(device));
+    }
+
+    /// <summary>一台平板最近几天的位置记录（新的在前）。吊销过的平板也能看（找丢失的平板时正需要）。</summary>
+    public async Task<ApiResponse<DeviceAgentLocationHistoryDto>> GetLocationHistoryAsync(string? deviceId, int? days)
+    {
+        var range = days ?? DeviceAgentLocationRules.DefaultHistoryDays;
+        if (range is < 1 or > DeviceAgentLocationRules.MaxHistoryDays)
+        {
+            return Fail<DeviceAgentLocationHistoryDto>(
+                $"天数要在 1 到 {DeviceAgentLocationRules.MaxHistoryDays} 之间",
+                DeviceAgentErrorCodes.InvalidRequest);
+        }
+
+        var normalizedId = deviceId?.Trim().ToLowerInvariant();
+        if (!DeviceAgentCredentials.IsDeviceIdShapeValid(normalizedId))
+        {
+            return Fail<DeviceAgentLocationHistoryDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var device = await db.Queryable<DeviceAgentDevice>()
+            .FirstAsync(item => !item.IsDeleted && item.DeviceId == normalizedId);
+        if (device is null)
+        {
+            return Fail<DeviceAgentLocationHistoryDto>("没有这台设备", DeviceAgentErrorCodes.DeviceNotFound);
+        }
+
+        var since = UtcNow.AddDays(-range);
+        var rows = await db.Queryable<DeviceAgentLocation>()
+            .Where(item => !item.IsDeleted && item.DeviceRowId == device.Id && item.ReceivedAtUtc >= since)
+            .OrderBy(item => item.ReceivedAtUtc, OrderByType.Desc)
+            .OrderBy(item => item.Id, OrderByType.Desc)
+            .Take(DeviceAgentLocationRules.MaxHistoryItems)
+            .ToListAsync();
+        return ApiResponse<DeviceAgentLocationHistoryDto>.OK(new DeviceAgentLocationHistoryDto
+        {
+            DeviceId = device.DeviceId,
+            StoreCode = device.StoreCode,
+            LastHeartbeatAtUtc = device.LastHeartbeatAtUtc is { } heartbeatAt ? AsUtc(heartbeatAt) : null,
+            Items = rows.Select(item => new DeviceAgentLocationDto
+            {
+                Id = item.Id,
+                Reason = item.Reason,
+                CapturedAtUtc = item.CapturedAtUtc is { } capturedAt ? AsUtc(capturedAt) : null,
+                ReceivedAtUtc = AsUtc(item.ReceivedAtUtc),
+                Latitude = item.Latitude,
+                Longitude = item.Longitude,
+                AccuracyMeters = item.AccuracyMeters,
+                Provider = item.Provider,
+                IsStale = item.IsStale,
+                WifiSsid = item.WifiSsid,
+                WifiBssid = item.WifiBssid,
+                ClientIp = item.ClientIp,
+                BatteryPercent = item.BatteryPercent,
+                Charging = item.Charging,
+                ErrorCode = item.ErrorCode,
+            }).ToList(),
+        });
     }
 
     /// <summary>管家在最近一次心跳里报告重置令牌已生效。旧版管家不报这一项，按不能重置处理。</summary>
@@ -1265,6 +1589,25 @@ public sealed partial class DeviceAgentService(
             return (null, kioskProblem);
         }
 
+        // 查找设备：范围规则与管家自升级一致——启用时必须选门店，或明确勾「全部门店」，防止一保存就全网开始上报位置。
+        var findDevice = input.FindDevice ?? new DeviceAgentFindDevicePolicy();
+        var findDeviceStores = CleanStoreCodes(findDevice.StoreCodes);
+        if (findDeviceStores.Count > MaxPilotStores)
+        {
+            return (null, $"查找设备范围最多 {MaxPilotStores} 家门店");
+        }
+
+        if (findDevice.Enabled && !findDevice.AllStores && findDeviceStores.Count == 0)
+        {
+            return (null, "启用查找设备时要选门店，或明确选择全部门店");
+        }
+
+        (findDeviceStores, missingStore) = await CanonicalizeStoreCodesAsync(findDeviceStores);
+        if (missingStore is not null)
+        {
+            return (null, $"没有门店 {missingStore}");
+        }
+
         return (
             new DeviceAgentPolicyDocument
             {
@@ -1308,6 +1651,12 @@ public sealed partial class DeviceAgentService(
                     StayOnWhilePluggedIn = screen.StayOnWhilePluggedIn,
                 },
                 Kiosk = kiosk,
+                FindDevice = new DeviceAgentFindDevicePolicy
+                {
+                    Enabled = findDevice.Enabled,
+                    AllStores = findDevice.AllStores,
+                    StoreCodes = findDeviceStores,
+                },
             },
             null);
     }
@@ -1736,32 +2085,28 @@ public sealed partial class DeviceAgentService(
         return new KioskStatus(state, reason);
     }
 
-    private static DeviceAgentDeviceDto ToDto(DeviceAgentDevice device, DeviceAgentCommand? latestLockReset, DateTime now)
+    private static DeviceAgentDeviceDto ToDto(
+        DeviceAgentDevice device,
+        DeviceAgentCommand? latestLockReset,
+        DeviceAgentCommand? latestFind,
+        DeviceAgentFindDevicePolicy? findDevice,
+        DateTime now)
     {
         var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
         var kiosk = ReadKioskStatus(heartbeat, now);
+        var findDeviceInScope = IsFindDeviceInScope(findDevice, device.StoreCode);
+        var findDeviceReporting = IsFindDeviceReporting(heartbeat);
         return new()
         {
             KioskState = kiosk?.State,
             KioskNeedsAttention = kiosk?.AttentionReason is not null,
             KioskAttentionReason = kiosk?.AttentionReason,
             CanResetLockPassword = device.RevokedAtUtc is null && IsLockResetTokenActive(device.LastHeartbeatJson),
-            LatestLockResetCommand = latestLockReset is null
-                ? null
-                : new DeviceAgentCommandDto
-                {
-                    CommandId = latestLockReset.CommandId,
-                    Type = latestLockReset.CommandType,
-                    Status = latestLockReset.Status == DeviceAgentCommandStatuses.Pending && latestLockReset.ExpiresAtUtc <= now
-                        ? DeviceAgentCommandStatuses.Expired
-                        : latestLockReset.Status,
-                    RequestedBy = latestLockReset.RequestedBy,
-                    RequestedAtUtc = AsUtc(latestLockReset.RequestedAtUtc),
-                    ExpiresAtUtc = AsUtc(latestLockReset.ExpiresAtUtc),
-                    DeliveredAtUtc = latestLockReset.DeliveredAtUtc is { } deliveredAt ? AsUtc(deliveredAt) : null,
-                    FinishedAtUtc = latestLockReset.FinishedAtUtc is { } finishedAt ? AsUtc(finishedAt) : null,
-                    ResultDetail = latestLockReset.ResultDetail,
-                },
+            LatestLockResetCommand = latestLockReset is null ? null : ToCommandDto(latestLockReset, now),
+            FindDeviceInScope = findDeviceInScope,
+            FindDeviceReporting = findDeviceReporting,
+            CanFindDevice = device.RevokedAtUtc is null && findDeviceInScope && findDeviceReporting,
+            LatestFindCommand = latestFind is null ? null : ToCommandDto(latestFind, now),
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             SerialNumber = device.SerialNumber,
@@ -1776,10 +2121,42 @@ public sealed partial class DeviceAgentService(
             AppliedPolicyVersion = device.AppliedPolicyVersion,
             EnrolledAtUtc = AsUtc(device.EnrolledAtUtc),
             LastHeartbeatAtUtc = device.LastHeartbeatAtUtc is { } heartbeatAt ? AsUtc(heartbeatAt) : null,
-            LastHeartbeat = heartbeat,
+            LastHeartbeat = WithoutLocation(heartbeat),
             RevokedAtUtc = device.RevokedAtUtc is { } revokedAt ? AsUtc(revokedAt) : null,
             RevokedBy = device.RevokedBy,
         };
+    }
+
+    private static DeviceAgentCommandDto ToCommandDto(DeviceAgentCommand command, DateTime now) => new()
+    {
+        CommandId = command.CommandId,
+        Type = command.CommandType,
+        Status = command.Status == DeviceAgentCommandStatuses.Pending && command.ExpiresAtUtc <= now
+            ? DeviceAgentCommandStatuses.Expired
+            : command.Status,
+        RequestedBy = command.RequestedBy,
+        RequestedAtUtc = AsUtc(command.RequestedAtUtc),
+        ExpiresAtUtc = AsUtc(command.ExpiresAtUtc),
+        DeliveredAtUtc = command.DeliveredAtUtc is { } deliveredAt ? AsUtc(deliveredAt) : null,
+        FinishedAtUtc = command.FinishedAtUtc is { } finishedAt ? AsUtc(finishedAt) : null,
+        ResultDetail = command.ResultDetail,
+    };
+
+    /// <summary>
+    /// 设备列表只要「设备注册 · 看」就能看，位置却要单独的「查看受管平板位置」权限，
+    /// 所以给管理端的心跳原文里一律删掉 location 一节；坐标只走位置历史接口。
+    /// </summary>
+    internal static JsonElement? WithoutLocation(JsonElement? heartbeat)
+    {
+        if (heartbeat is not { ValueKind: JsonValueKind.Object } root || !root.TryGetProperty("location", out _))
+        {
+            return heartbeat;
+        }
+
+        var node = System.Text.Json.Nodes.JsonNode.Parse(root.GetRawText())!.AsObject();
+        node.Remove("location");
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
     }
 
     private static JsonElement? ParseHeartbeat(string? json)

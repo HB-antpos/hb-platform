@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.atomic.AtomicReference
 
 /** 调总部接口失败。status 为空表示连不上或读写中断。 */
 internal class ApiException(val status: Int?, message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -32,8 +33,31 @@ internal class AgentApi(
     request("POST", "/api/device-agent/heartbeat", body, authenticated = true)
   }
 
-  private fun request(method: String, path: String, body: String?, authenticated: Boolean): String {
+  /**
+   * 唤醒通道：等编号大于 [afterId] 的新指令。服务端最多挂 25 秒，读超时按 [readTimeoutMs]（约定 40 秒）。
+   * [inFlight] 用来让别的线程在停掉唤醒通道时直接断开这次请求，不用等它挂满。
+   */
+  fun waitForCommands(afterId: Long, readTimeoutMs: Int, inFlight: AtomicReference<HttpURLConnection?>? = null): String =
+    request(
+      "GET",
+      "/api/device-agent/commands/wait?after=${afterId.coerceAtLeast(0)}",
+      null,
+      authenticated = true,
+      readTimeoutMs = readTimeoutMs,
+      inFlight = inFlight,
+    )
+
+  private fun request(
+    method: String,
+    path: String,
+    body: String?,
+    authenticated: Boolean,
+    readTimeoutMs: Int = READ_TIMEOUT_MS,
+    inFlight: AtomicReference<HttpURLConnection?>? = null,
+  ): String {
     val connection = open(origin + path, authenticated)
+    connection.readTimeout = readTimeoutMs
+    inFlight?.set(connection)
     try {
       connection.requestMethod = method
       connection.setRequestProperty("Accept", "application/json")
@@ -48,6 +72,7 @@ internal class AgentApi(
     } catch (error: IOException) {
       throw ApiException(null, error.message ?: error.javaClass.simpleName, error)
     } finally {
+      inFlight?.compareAndSet(connection, null)
       connection.disconnect()
     }
   }

@@ -110,7 +110,8 @@
         "failed": "Did not succeed",
         "unsupported": "Not supported",
         "unknown": "Result unknown",
-        "expired": "Expired"
+        "expired": "Expired",
+        "cancelled": "Cancelled"
       },
       "stageHint": {
         "pending": "The tablet syncs about every 15 minutes, and also after a restart without being unlocked. The request lapses if not picked up by {{at}}.",
@@ -118,7 +119,8 @@
         "failed": "The tablet reported at {{at}} that the reset did not succeed. The passcode is unchanged.",
         "unsupported": "At {{at}} the agent on the tablet did not recognise this command. Upgrade the agent first.",
         "unknown": "The tablet did not report a result for this request, so the outcome is uncertain. Check with the store.",
-        "expired": "The tablet never picked it up and the request lapsed. Request again once the tablet is online."
+        "expired": "The tablet never picked it up and the request lapsed. Request again once the tablet is online.",
+        "cancelled": "This command was cancelled and not carried out."
       },
       "reasonLine": "Reason: {{reason}}",
       "reason": {
@@ -223,7 +225,8 @@
       "DEVICE_AGENT_DEVICE_REVOKED": "This tablet is revoked, so this action is no longer available",
       "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly.",
       "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "This tablet cannot be reset remotely yet: unlock it once with the current passcode, or upgrade the agent",
-      "DEVICE_AGENT_COMMAND_PENDING": "Already requested. Waiting for the tablet to carry it out"
+      "DEVICE_AGENT_COMMAND_PENDING": "Already requested. Waiting for the tablet to carry it out",
+      "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "This tablet cannot be found yet: the policy does not cover it, or the agent has not started reporting"
     },
     "policy": {
       "neverSavedTitle": "No policy has been saved yet",
@@ -354,7 +357,8 @@
         "kioskStartUrlInvalid": "Leave it empty, or enter a full address starting with https:// or http:// (up to 2048 characters)",
         "kioskAllowedUrlsTooMany": "Up to {{value}} sites",
         "kioskAllowedUrlTooLong": "Each site can be up to {{value}} characters",
-        "kioskAllowedUrlsNeedChrome": "Site limits only work with Chrome: the browser package must be com.android.chrome when sites are listed"
+        "kioskAllowedUrlsNeedChrome": "Site limits only work with Chrome: the browser package must be com.android.chrome when sites are listed",
+        "findDeviceScopeRequired": "Select the stores for Find device, or turn on \"All managed tablets\""
       },
       "confirmKioskScopeTitle": "Kiosk mode now covers more tablets",
       "confirmKioskAllStores": "Kiosk mode now applies to every managed tablet.",
@@ -415,6 +419,25 @@
         "maintenancePackages": "Packages allowed during maintenance",
         "maintenancePackagesHint": "Allowed only while maintenance mode is on via a response code. Up to 8. App stores and the system installer are allowed here (for example to deal with a Play Protect prompt).",
         "packagesPlaceholder": "Type a package name and press Enter"
+      },
+      "confirmFindDeviceTitle": "Find device now covers more tablets",
+      "confirmFindDeviceAllStores": "Find device now covers all managed tablets.",
+      "confirmFindDeviceStores": "Stores newly covered by Find device:",
+      "confirmFindDeviceEffect": "Tablets at these stores start reporting their location from their next sync (within 15 minutes). Make sure the \"This device has location tracking for loss prevention\" notice is on each tablet.",
+      "findDevice": {
+        "title": "Find device (location and ring)",
+        "agentNote": "Needs a newer device agent; older agents ignore this setting. Tablets in scope report their location with each 15-minute sync (along with the Wi-Fi they are on and battery level), and head office can locate them or make them ring from the tablet details.",
+        "noticeTitle": "Let people know before turning this on",
+        "noticeSign": "Before turning this on, put a notice on each tablet saying \"This device has location tracking for loss prevention\".",
+        "noticePrivacy": "Only the device is located, never linked to staff. Locations are kept for 90 days.",
+        "noticePermissions": "Viewing locations and sending commands are two separate permissions (view managed tablet location, find managed tablets), not granted to any role by default.",
+        "enabled": "Turn on Find device",
+        "enabledHint": "Tablets in scope start reporting their location and show a low-priority notification \"HB device agent: Find device is on\", so head office commands arrive within seconds.",
+        "storeCodes": "Tablets at these stores",
+        "storeCodesHint": "Only tablets at these stores report their location and can be found. Leaving this empty does not mean all stores.",
+        "storeCodesPlaceholder": "Select stores for Find device",
+        "allStores": "All managed tablets",
+        "allStoresHint": "When on, the store list above is ignored and every managed tablet reports its location."
       }
     },
     "kiosk": {
@@ -519,6 +542,159 @@
       "done": "Done",
       "failed": "Could not create a response code. Try again shortly.",
       "invalidRequest": "The challenge or action is not valid. Check it and try again."
+    },
+    "findDevice": {
+      "title": "Find device",
+      "ability": "Status",
+      "status": {
+        "ready": "Available. You can locate it or make it ring.",
+        "readyNoPermission": "This tablet can be found, but your account does not have the Find managed tablets permission, so you cannot send commands.",
+        "revoked": "This tablet is revoked and cannot receive commands.",
+        "notInScope": "The policy's Find device setting does not cover this tablet. To use it, turn on Find device on the Policy tab and include this store.",
+        "waitingReport": "Covered by the policy. Reporting starts after the tablet's next sync (up to 15 minutes). If it never reports, the agent is probably too old and needs upgrading.",
+        "unavailable": "The server says commands cannot be sent to this tablet right now. Refresh and try again."
+      },
+      "delivery": "Delivery",
+      "deliveryInstant": "Commands arrive within seconds",
+      "deliveryNextSync": "Commands wait for the next sync, up to 15 minutes",
+      "wakeChannelLine": "Wake channel: {{state}}, last connected {{at}}",
+      "wakeChannel": {
+        "CONNECTED": "connected",
+        "BACKOFF": "error, retrying",
+        "OFF": "off"
+      },
+      "dnd": "Do Not Disturb",
+      "dndSilentWarning": "The tablet is set to total silence, so the ring may not be heard",
+      "dndValue": {
+        "OFF": "Off",
+        "PRIORITY": "Priority only (the ring still sounds)",
+        "ALARMS": "Alarms only (the ring still sounds)",
+        "NONE": "Total silence",
+        "UNKNOWN": "Unknown"
+      },
+      "ringLabel": "Ring",
+      "notReported": "Not reported by the tablet yet",
+      "ring": {
+        "never": "Has never rung",
+        "ringing": "Ringing now",
+        "startedAt": "Started {{at}}",
+        "lastLine": "Last rang at {{at}}: {{endedBy}}",
+        "endedBy": {
+          "TIMEOUT": "stopped after the full 60 seconds",
+          "LOCAL_STOP": "stopped by the store",
+          "REMOTE_STOP": "stopped by head office",
+          "ERROR": "interrupted by an error"
+        }
+      },
+      "latest": "Latest command",
+      "none": "No find commands sent yet",
+      "refreshHint": "Reload command status, ring status and location records",
+      "pendingHint": "The previous command of this kind is still waiting for the tablet",
+      "actions": {
+        "locate": "Locate now",
+        "ring": "Ring",
+        "stop_ring": "Stop ringing"
+      },
+      "success": {
+        "locate": "Locate requested. The tablet reports its new location with the sync; refresh shortly to see it.",
+        "ring": "Ring requested",
+        "stop_ring": "Stop requested"
+      },
+      "failed": "Request failed. Please try again later.",
+      "requestedLine": "Requested by {{by}} at {{at}}",
+      "stage": {
+        "waiting": "Waiting for tablet",
+        "delivered": "Picked up",
+        "done": "Done",
+        "failed": "Failed",
+        "unsupported": "Not supported",
+        "unknown": "Result unknown",
+        "expired": "Expired",
+        "cancelled": "Cancelled"
+      },
+      "stageHint": {
+        "waiting": "Arrives within seconds while the wake channel is connected, otherwise at the next sync (up to 15 minutes). It lapses if not picked up by {{at}}.",
+        "delivered": "The tablet picked it up. Waiting for it to report a result.",
+        "done": "The tablet reported at {{at}} that it was carried out.",
+        "failed": "The tablet reported at {{at}} that it did not succeed.",
+        "unsupported": "At {{at}} the agent on the tablet did not recognise this command. Upgrade the agent first.",
+        "unknown": "The tablet did not report a result for this command, so the outcome is uncertain.",
+        "expired": "The tablet never picked it up and the command lapsed. Send it again once the tablet is online.",
+        "cancelled": "Cancelled by a later Stop ringing before the tablet picked it up."
+      },
+      "resultLine": "Result: {{detail}}",
+      "resultDetail": {
+        "STARTED": "Started ringing",
+        "STOPPED": "Stopped ringing",
+        "NOT_RINGING": "The tablet was not ringing",
+        "NO_FIX": "No location fix (weak indoor signal, or no location source available)",
+        "LOCATION_OFF": "Location is turned off on the tablet",
+        "PERMISSION_DENIED": "The agent has no location permission",
+        "AUDIO_ERROR": "Could not play sound (audio busy or failed)",
+        "DISABLED": "Find device is not on yet on the tablet (the new policy may not have synced)",
+        "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted; unlock it once before locating or ringing",
+        "RESULT_NOT_REPORTED": "The tablet did not report a result",
+        "CANCELLED_BY_STOP_RING": "Withdrawn by Stop ringing"
+      },
+      "ringConfirmTitle": "Make this tablet ring?",
+      "ringConfirmOk": "Ring",
+      "ringConfirmContent": "The tablet at {{store}} ({{device}}) will ring remotely.",
+      "ringConfirmCashier": "It rings at full volume for 60 seconds and shows a full-screen page that covers any sale in progress.",
+      "ringConfirmStop": "Staff can tap \"Found it, stop\" on the tablet, or you can click Stop ringing here.",
+      "ringConfirmInstant": "The wake channel is connected, so it rings within seconds.",
+      "ringConfirmNextSync": "The wake channel is not connected, so it rings at the tablet's next sync (up to 15 minutes). The command lapses if not picked up within 10 minutes.",
+      "location": {
+        "title": "Location",
+        "daysLabel": "How many days of records",
+        "daysOptions": {
+          "1": "Last 1 day",
+          "7": "Last 7 days",
+          "30": "Last 30 days",
+          "90": "Last 90 days"
+        },
+        "loadFailed": "Could not load location records. Please try again later.",
+        "latestAt": "Latest record",
+        "position": "Coordinates",
+        "accuracyValue": "accurate to about {{meters}} m",
+        "stale": "Old location",
+        "staleHint": "No new fix this round; this is the location Android had cached, with its cached time.",
+        "noCoordinates": "No coordinates",
+        "lastKnown": "Last known coordinates",
+        "lastKnownValue": "{{at}}: {{latitude}}, {{longitude}}",
+        "provider": "Source",
+        "battery": "Battery",
+        "batteryValue": "{{percent}}%",
+        "batteryCharging": "{{percent}}% (charging)",
+        "wifi": "Wi-Fi",
+        "wifiNone": "Not on Wi-Fi",
+        "clientIp": "Public IP",
+        "lastHeartbeat": "Last report",
+        "reason": {
+          "periodic": "Scheduled",
+          "locate": "Locate now"
+        },
+        "error": {
+          "PERMISSION_DENIED": "The agent has no location permission, so there are no coordinates.",
+          "LOCATION_OFF": "Location is turned off on the tablet, so there are no coordinates.",
+          "NO_FIX": "The tablet could not get a fix this time (weak indoor signal, or no location source available).",
+          "other": "No coordinates (reason: {{code}})."
+        },
+        "noCoordinatesTitle": "None of these records has coordinates, so the map cannot be drawn",
+        "noCoordinatesUnknown": "The tablet gave no reason. The Wi-Fi name and public IP can still help tell where it is.",
+        "empty": "No location records in the last {{days}} days",
+        "emptyHint": "Once reporting starts, the tablet reports at each 15-minute sync; a record is kept only when the location, Wi-Fi or public IP changes, or after an hour. Click Locate now, then refresh in a moment.",
+        "showMap": "Show map",
+        "showMapHint": "Map tiles come from OpenStreetMap and load only when you click.",
+        "mapAria": "Tablet location map",
+        "mapLoadFailed": "The map could not load. Use the coordinates and list below.",
+        "mapTileLoadFailed": "Some map tiles could not load, so the base map may be incomplete.",
+        "columns": {
+          "time": "Time",
+          "position": "Coordinates and accuracy",
+          "network": "Wi-Fi / public IP",
+          "battery": "Battery"
+        }
+      }
     }
   }
 }

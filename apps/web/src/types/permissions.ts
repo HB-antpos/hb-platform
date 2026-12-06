@@ -150,6 +150,9 @@ export const P = {
     ActivationCodesManage: 'DeviceRegistration.ActivationCodes.Manage',
     MobileActivationCodesManage: 'DeviceRegistration.MobileActivationCodes.Manage',
     DeviceAgentResetLockPassword: 'DeviceRegistration.DeviceAgent.ResetLockPassword',
+    // 查找设备：看位置（地图、坐标、Wi-Fi、公网 IP）与下指令（立即定位、响铃）分成两个权限，都不默认授给任何角色。
+    DeviceAgentViewLocation: 'DeviceRegistration.DeviceAgent.ViewLocation',
+    DeviceAgentFindDevice: 'DeviceRegistration.DeviceAgent.FindDevice',
   },
   EmployeeProfiles: {
     View: 'EmployeeProfiles.View',

@@ -3197,12 +3197,75 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家位置表_缺表报54936_可重复执行不丢数据_编号自增_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54936, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertLocation = """
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, Latitude, Longitude, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 32), N'1042', N'periodic', SYSUTCDATETIME(), -33.8688, 151.2093, SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertLocation);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertLocation);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLocation WHERE IsDeleted = 0 AND IsStale = 0) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentLocation) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentLocation) <> 2
+                THROW 54939, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewLocation'
+                  AND Name = N'查看受管平板位置' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.FindDevice'
+                  AND Name = N'查找受管平板' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54939, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 列被改窄：只读门禁报 54937。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN WifiSsid nvarchar(32) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54937, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN WifiSsid nvarchar(64) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        // 索引被删：只读门禁报 54938，重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentLocation_Device] ON dbo.DeviceAgentLocation;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54938, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
         var main = databases.MainConnectionString;
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3302,6 +3365,42 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         var second = await service.RequestLockPasswordResetAsync(enrolled.Data.DeviceId, "admin");
         Assert.Equal(2, second.Data!.LatestLockResetCommand!.CommandId);
 
+        // 查找设备在真表上走一遍：打开策略 → 心跳带位置（写一行）→ 下定位 / 响铃 → 停止响铃撤回没送到的响铃 → 查位置历史。
+        document.FindDevice = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentFindDevicePolicy
+        {
+            Enabled = true,
+            StoreCodes = ["1042"],
+        };
+        Assert.True((await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 2, Document = document },
+            "admin")).Success);
+        Assert.True((await service.GetDevicePolicyAsync(device)).Data!.FindDevice.Enabled);
+        using var located = System.Text.Json.JsonDocument.Parse("""
+            {"location":{"reason":"periodic","latitude":-33.8688,"longitude":151.2093,"accuracyMeters":35,"provider":"fused",
+             "capturedAtMs":1796000000000,"stale":false,"error":null,"wifi":{"ssid":"HB-Store","bssid":"aa:bb:cc:dd:ee:01"},
+             "battery":{"percent":87,"charging":true}}}
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, located.RootElement.Clone(), "203.0.113.9")).Success);
+        var locate = await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.Locate, "admin");
+        Assert.True(locate.Success, locate.Message);
+        Assert.Equal(3, locate.Data!.LatestFindCommand!.CommandId);
+        Assert.True((await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.Ring, "admin")).Success);
+        Assert.True((await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.StopRing, "admin")).Success);
+        Assert.Equal(
+            new[] { "reset_lock_password", "locate", "stop_ring" },
+            (await service.GetDevicePolicyAsync(device)).Data!.Commands.Select(command => command.Type));
+        var history = await service.GetLocationHistoryAsync(enrolled.Data.DeviceId, 7);
+        var row = Assert.Single(history.Data!.Items);
+        Assert.Equal(-33.8688, row.Latitude);
+        Assert.Equal("aa:bb:cc:dd:ee:01", row.WifiBssid);
+        Assert.Equal("203.0.113.9", row.ClientIp);
+        var findListed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.True(findListed.CanFindDevice);
+        Assert.False(findListed.LastHeartbeat!.Value.TryGetProperty("location", out _));
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
@@ -3309,6 +3408,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         // 服务写完之后表结构仍与迁移一致（SqlSugar 没有偷偷改列）。
         await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider

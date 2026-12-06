@@ -64,6 +64,33 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
         return ToResult(await service.CreateKioskUnlockCodeAsync(deviceId, request, OperatorName));
     }
 
+    /// <summary>查找设备：位置历史（最新在前）。坐标属于敏感数据，单独的权限码，且不许缓存。</summary>
+    [HttpGet("devices/{deviceId}/locations")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewLocation)]
+    public async Task<IActionResult> GetLocations(string deviceId, [FromQuery] int? days)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLocationHistoryAsync(deviceId, days));
+    }
+
+    /// <summary>查找设备：让平板立即取一次位置并回报。</summary>
+    [HttpPost("devices/{deviceId}/locate")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.FindDevice)]
+    public async Task<IActionResult> Locate(string deviceId) =>
+        ToResult(await service.RequestFindDeviceCommandAsync(deviceId, DeviceAgentCommandTypes.Locate, OperatorName));
+
+    /// <summary>查找设备：让平板以闹钟音量响铃 60 秒（无视静音与勿扰）。</summary>
+    [HttpPost("devices/{deviceId}/ring")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.FindDevice)]
+    public async Task<IActionResult> Ring(string deviceId) =>
+        ToResult(await service.RequestFindDeviceCommandAsync(deviceId, DeviceAgentCommandTypes.Ring, OperatorName));
+
+    /// <summary>查找设备：停止响铃；还没送达的响铃指令一并作废。</summary>
+    [HttpPost("devices/{deviceId}/stop-ring")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.FindDevice)]
+    public async Task<IActionResult> StopRing(string deviceId) =>
+        ToResult(await service.RequestFindDeviceCommandAsync(deviceId, DeviceAgentCommandTypes.StopRing, OperatorName));
+
     private string OperatorName => User.Identity?.Name ?? "System";
 
     private IActionResult ToResult<T>(ApiResponse<T> response)
@@ -80,6 +107,7 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
             // 设备现在的状态不允许这个操作：让前端刷新列表后再看。
             DeviceAgentErrorCodes.DeviceRevoked
                 or DeviceAgentErrorCodes.LockResetUnavailable
+                or DeviceAgentErrorCodes.FindDeviceUnavailable
                 or DeviceAgentErrorCodes.CommandPending => Conflict(response),
             DeviceAgentErrorCodes.DeviceNotFound or DeviceAgentErrorCodes.StoreNotFound => NotFound(response),
             DeviceAgentErrorCodes.PolicySaveFailed => StatusCode(StatusCodes.Status500InternalServerError, response),

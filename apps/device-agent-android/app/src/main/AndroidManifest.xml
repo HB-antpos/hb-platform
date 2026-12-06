@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
   <!-- 权限申报保持最小：不碰短信、通知监听、无障碍，也故意不申请 REQUEST_INSTALL_PACKAGES
        （设备所有者的静默安装不需要它）。申报越少，越不容易被 Play 保护机制当成可疑应用。 -->
@@ -9,6 +10,21 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- 设备所有者读硬件序列号需要它（自己给自己授权）。 -->
   <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+  <!-- 查找设备（第 1 期：定位上报、远程响铃、唤醒通道）。策略 findDevice 开着时由设备所有者自己给自己授权
+       （策略固定、店员改不了），关着时三项定位权限固定为拒绝。 -->
+  <!-- 取位置：精确与大概两项都申报，系统按提供者给精度。 -->
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <!-- 管家取位置时总在后台（定时同步、唤醒通道），没有后台定位系统不给位置。 -->
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+  <!-- 读当前连着的 Wi-Fi 名称与 BSSID（拿不到经纬度时靠它判断还在不在店里）。不扫描周边 Wi-Fi。 -->
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <!-- 唤醒通道常驻、响铃期间各挂一个前台服务；安卓 14 起类型用 systemExempted（设备所有者可用）。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+  <!-- 前台服务的通知（「查找设备已开启」、响铃时的「停止」按钮）要能显示出来。 -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
   <!-- 受管的两个应用；锁机时桌面页还要看得见浏览器、维护名单里的应用（取启动入口、判断装没装）
        以及当前的默认主屏。用意图查询而不是 QUERY_ALL_PACKAGES，申报保持最小。 -->
@@ -148,5 +164,33 @@
         android:directBootAware="true"
         android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
+
+    <!-- 查找设备的唤醒通道：常驻前台服务里长轮询总部的「等指令」接口，让定位 / 响铃几秒内到平板。
+         不标 directBootAware：平板重启后解锁了才运行（开机广播 BOOT_COMPLETED 时恢复）。
+         systemExempted 类型：lint 按接口注解要求再申报精确闹钟权限，但官方的允许名单里设备所有者本身就在列，
+         不需要精确闹钟权限（申报保持最小），所以这两个服务压掉 ForegroundServicePermission。 -->
+    <service
+        android:name=".finddevice.WakeChannelService"
+        android:exported="false"
+        android:foregroundServiceType="systemExempted"
+        tools:ignore="ForegroundServicePermission" />
+
+    <!-- 响铃期间的前台服务：60 秒里不让系统把管家当后台进程结束。通知上的「停止」也发到这里（只收本应用的 PendingIntent）。 -->
+    <service
+        android:name=".finddevice.RingService"
+        android:exported="false"
+        android:foregroundServiceType="systemExempted"
+        tools:ignore="ForegroundServicePermission" />
+
+    <!-- 响铃时的全屏页：亮屏、锁屏上可见。单独一个任务且不进最近任务，按停之后结束整个任务，
+         下面的收银 App（或锁机桌面页）直接回到前台。锁机时管家包在锁定任务名单里，可以弹出来。 -->
+    <activity
+        android:name=".finddevice.RingActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.ring"
+        android:turnScreenOn="true" />
   </application>
 </manifest>

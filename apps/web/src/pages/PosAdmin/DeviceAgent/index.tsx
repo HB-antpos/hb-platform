@@ -55,6 +55,9 @@ export default function DeviceAgentPage() {
   const canManage = access.canManageDeviceRegistration
   // 重置锁屏密码是单独的权限：能管设备注册的人不一定能清别人平板的密码。
   const canResetLockPassword = access.hasPermission(P.DeviceRegistration.DeviceAgentResetLockPassword)
+  // 查找设备也是两个单独的权限：看位置（坐标、地图、Wi-Fi、公网 IP）与下指令（立即定位、响铃）分开授。
+  const canFindDevice = access.hasPermission(P.DeviceRegistration.DeviceAgentFindDevice)
+  const canViewLocation = access.hasPermission(P.DeviceRegistration.DeviceAgentViewLocation)
 
   const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
   const [devices, setDevices] = useState<DeviceAgentDevice[]>([])
@@ -401,6 +404,13 @@ export default function DeviceAgentPage() {
         onResetLockPassword={setLockResetTarget}
         canCreateUnlockCode={canManage}
         onCreateUnlockCode={setUnlockTarget}
+        canFindDevice={canFindDevice}
+        canViewLocation={canViewLocation}
+        onDeviceUpdated={(updated) => {
+          // 用服务端返回的这一行替换本地行，不必整表重读；抽屉读的也是这份列表，会跟着变。
+          setDevices((current) => current.map((item) => (item.deviceId === updated.deviceId ? updated : item)))
+        }}
+        onReloadDevices={loadDevices}
         onClose={() => setDetailDeviceId(null)}
       />
 
