@@ -8,18 +8,23 @@
 // - face.unwelcome-expiring（名单条目将到期）→ 「名单」页签 · 名单条目；
 // - 其它 face.* → 合并入口（不指定页签，由合并页按各页签权限退回第一个可见页签）；
 // - device-agent.battery-daily（电池每日汇总）→ 设备管家列表，打开「电池异常」筛选：落点不依赖 data，与收件箱点同一条一致；
-// - 其它 device-agent.*（如 device-agent.photo-uploaded 远程拍照已传回照片、device-agent.battery-alert 电池告警）→ 通知收件箱：
-//   device-agent. 是后端的推送敏感前缀，推送 data 只有 notificationId 与 type，没有 deviceId，定位不到是哪台平板；
-//   用户在收件箱里点这条通知，再由 notifications/logic.ts 的 resolveNotificationTarget 读站内通知的 data.deviceId
-//   进该平板详情（拍照 →「查找设备」页签，电池告警 →「电池」页签）。
-//   即使将来推送 data 里多带了 deviceId 也不在这里跳：收件箱那边才有权限判断与设备编号校验；
+// - device-agent.battery-alert（电池告警）→ 该平板详情的「电池」页签：后端把电池两类列在推送豁免表
+//   （ExpoPushOptions.DefaultNonSensitiveTypes）里，推送锁屏显示原文、data 带 deviceId / storeCode / alertType；
+//   deviceId 先按 32 位十六进制校验，缺失或不合法（如仍按敏感处理、只带 notificationId 与 type 的旧后端）→ 通知收件箱，
+//   在收件箱点同一条通知仍由 notifications/logic.ts 的 resolveNotificationTarget 读站内 data.deviceId 进「电池」页签；
+// - 其它 device-agent.*（如 device-agent.photo-uploaded 远程拍照已传回照片）→ 通知收件箱：仍命中后端推送敏感前缀，
+//   推送 data 只有 notificationId 与 type，没有 deviceId；用户在收件箱里点这条通知再进该平板详情（拍照 →「查找设备」页签）。
+//   拍照属于监控类信息，即使将来推送 data 里多带了 deviceId 也不在这里跳；
 // - 其它类型（approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
 // 没有任何页签权限则显示既有的「无权限」提示；设备管家页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
 import {
+  buildDeviceAgentDetailHref,
   buildDeviceAgentListHref,
   DEVICE_AGENT_BATTERY_LIST_FILTER,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
+  normalizeDeviceAgentDeviceId,
 } from "../device-agent/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
 
@@ -48,11 +53,17 @@ export const FACE_HIT_PUSH_PARAMS: FaceHubParams = Object.freeze({
   sub: "review",
 });
 
+/** 从推送 data 里取 deviceId 并校验；data 不是对象、没有该字段或不是 32 位十六进制都返回 null。 */
+function readPushDeviceId(data: unknown): string | null {
+  if (typeof data !== "object" || data === null) return null;
+  return normalizeDeviceAgentDeviceId((data as Record<string, unknown>).deviceId);
+}
+
 /**
  * @param type 推送 data.type（敏感类型的推送 data 只有 notificationId 与 type 两个字段）
- * @param _data 预留给「其它类型多带的跳转标识」；当前所有类型都只靠 type 决定去向，不读取 data 内容
+ * @param data 推送 data；目前只有电池告警读其中的 deviceId（非敏感类型才会带上），其余类型只靠 type 决定去向
  */
-export function resolvePushTarget(type: unknown, _data?: unknown): PushTarget {
+export function resolvePushTarget(type: unknown, data?: unknown): PushTarget {
   if (typeof type !== "string") return INBOX;
   const normalized = type.trim();
   if (!normalized) return INBOX;
@@ -60,10 +71,15 @@ export function resolvePushTarget(type: unknown, _data?: unknown): PushTarget {
   if (normalized === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY) {
     return { kind: "device-agent", href: buildDeviceAgentListHref(DEVICE_AGENT_BATTERY_LIST_FILTER) };
   }
+  // 电池告警：data 带合法 deviceId → 直达该平板的「电池」页签（权限同样由页面自己判断）；否则退回收件箱。
+  if (normalized === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT) {
+    const deviceId = readPushDeviceId(data);
+    return deviceId ? { kind: "device-agent", href: buildDeviceAgentDetailHref(deviceId, "battery") } : INBOX;
+  }
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_HIT) return { kind: "face-hub", params: FACE_HIT_PUSH_PARAMS };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_EXPIRING) return { kind: "face-hub", params: { tab: "list", sub: "entries" } };
   if (normalized.startsWith("face.")) return { kind: "face-hub", params: {} };
-  // 设备管家类：推送 data 里没有 deviceId，明确落到收件箱，由收件箱按站内通知的 data 再跳（见文件头规则）。
+  // 其它设备管家类（如远程拍照）：推送 data 里没有 deviceId，明确落到收件箱，由收件箱按站内通知的 data 再跳（见文件头规则）。
   if (normalized.startsWith(PUSH_TYPE_DEVICE_AGENT_PREFIX)) return INBOX;
   return INBOX;
 }

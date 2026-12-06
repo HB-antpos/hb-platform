@@ -1,3 +1,5 @@
+using BlazorApp.Shared.Models;
+
 namespace BlazorApp.Api.Features.Notifications;
 
 /// <summary>
@@ -50,6 +52,7 @@ public sealed class ExpoPushOptions
 
     /// <summary>
     /// 默认的敏感通知类型前缀：人脸比对（face.*）、考勤审批（approval.*）与设备管家（device-agent.*，远程拍照属于监控类信息）。
+    /// 设备管家里的电池两类由 <see cref="DefaultNonSensitiveTypes"/> 单独豁免。
     /// </summary>
     public static readonly IReadOnlyList<string> DefaultSensitiveTypePrefixes = ["face.", "approval.", "device-agent."];
 
@@ -61,6 +64,27 @@ public sealed class ExpoPushOptions
     /// 不用「属性初始化为默认数组」是因为 .NET 配置绑定会把配置里的项追加到已有数组之后，没法替换。
     /// </summary>
     public string[]? SensitiveTypePrefixes { get; set; }
+
+    /// <summary>
+    /// 默认豁免的通知类型（精确匹配）：设备管家电池告警与电池每日汇总。
+    /// 它们的标题 / 正文只有门店编号、平板型号、告警类别与数量，不含人员或监控信息，所以锁屏直接显示原文、
+    /// <c>data</c> 合并 DataJson（电池告警带 deviceId，App 点开直达该台平板的电池页）。
+    /// 远程拍照等其它 <c>device-agent.*</c> 类型不在这里，照旧按敏感处理；将来新增的设备管家类型也默认敏感。
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultNonSensitiveTypes =
+    [
+        AppNotificationTypes.DeviceAgentBatteryAlert,
+        AppNotificationTypes.DeviceAgentBatteryDaily,
+    ];
+
+    /// <summary>
+    /// 不按敏感处理的通知类型（精确匹配、忽略大小写），<b>优先于</b> <see cref="SensitiveTypePrefixes"/>：
+    /// 某个类型即使以敏感前缀开头，只要在这张表里，推送就用原文。这样不论生产是否显式配置了前缀表，都不用跟着改。
+    /// 未配置（null）时用 <see cref="DefaultNonSensitiveTypes"/>；一旦配置就<b>完全替换</b>默认值（理由同前缀表）。
+    /// 要让电池推送也恢复成通用文案，配置成只含一个空串即可（JSON <c>[""]</c>，或环境变量 <c>Push__Expo__NonSensitiveTypes__0=</c>）：
+    /// 空白项会被忽略，等于没有豁免（有单测固定）。
+    /// </summary>
+    public string[]? NonSensitiveTypes { get; set; }
 
     /// <summary>发件箱记录创建后超过多少小时仍未发出，一律标 Skipped（stale）：避免关了又开推送时补发陈旧通知。小于 1 视为 1。</summary>
     public int StaleAfterHours { get; set; } = 24;
@@ -79,12 +103,27 @@ public sealed class ExpoPushOptions
 
     internal int EffectiveStaleAfterHours => Math.Max(1, StaleAfterHours);
 
-    /// <summary>该通知类型是否敏感（以任一敏感前缀开头，忽略大小写；前缀为空白的配置项被忽略，避免空串匹配所有类型）。</summary>
+    /// <summary>
+    /// 该通知类型是否敏感：先看豁免表（<see cref="NonSensitiveTypes"/>，精确匹配），命中即不敏感；
+    /// 否则以任一敏感前缀开头即敏感。两张表都忽略大小写、去掉首尾空白，空白配置项被忽略（避免空串匹配所有类型）。
+    /// </summary>
     internal bool IsSensitiveType(string? type)
     {
         if (string.IsNullOrWhiteSpace(type))
         {
             return false;
+        }
+
+        // 豁免优先：只放开明确列出的类型，同前缀下的其它类型（如远程拍照）不受影响。
+        var trimmedType = type.Trim();
+        IEnumerable<string> exemptions = NonSensitiveTypes ?? DefaultNonSensitiveTypes;
+        foreach (var exempt in exemptions)
+        {
+            if (!string.IsNullOrWhiteSpace(exempt)
+                && string.Equals(trimmedType, exempt.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
         }
 
         IEnumerable<string> prefixes = SensitiveTypePrefixes ?? DefaultSensitiveTypePrefixes;

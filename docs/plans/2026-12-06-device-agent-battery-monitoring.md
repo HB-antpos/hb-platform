@@ -455,8 +455,17 @@
 - 系统推送点开：#1643 把 `device-agent.*` 设成推送敏感前缀，推送只有通用文案，data 里没有 `deviceId`。
   - 电池告警推送进通知收件箱，再点这条才进「电池」页签。
   - 每日汇总推送直接进列表的「电池异常」筛选，因为它的去向不依赖 data。
-  - 要不要把电池类型从敏感前缀里排除，待另行决定。
+  - 要不要把电池类型从敏感前缀里排除，待另行决定。→ **已定：放开**，见下方「电池推送放开」。
 - 新权限码的中英文案已补进 `accessPermissions.json`，中文与种子数据一致。
+
+**电池推送放开（12-06 用户拍板「放开推送」，第 2 期之后单独一个 PR，无迁移）**
+
+- 后端：`ExpoPushOptions` 新增豁免表 `NonSensitiveTypes`（配置键 `Push:Expo:NonSensitiveTypes`），默认值 `DefaultNonSensitiveTypes` = `device-agent.battery-alert`、`device-agent.battery-daily`。
+  - 精确匹配、忽略大小写，**优先于**敏感前缀：电池两类锁屏显示原文，data 合并站内 DataJson（告警带 `deviceId` / `storeCode` / `alertType`，汇总带 `date`）。
+  - 远程拍照（`device-agent.photo-uploaded`）和将来新增的 `device-agent.*` 类型不在表里，照旧按敏感处理。
+  - 豁免表与前缀表互不依赖：生产不论是否显式配置了 `SensitiveTypePrefixes`，都不用跟着改。
+- 员工 App：电池告警推送 data 带合法 `deviceId`（32 位十六进制）时直达这台平板的「电池」页签；缺失或不合法时退回收件箱（兼容仍脱敏的旧后端）。每日汇总不变。
+- 想恢复成通用文案：把 `Push:Expo:NonSensitiveTypes` 配成只含一个空串（空白项被忽略，等于没有豁免）；compose 目前只映射 `Enabled` 与 `AccessToken`，要用环境变量须先补映射。
 
 **上线顺序（未做，部署须用户另行指示）**
 

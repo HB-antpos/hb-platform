@@ -160,6 +160,7 @@ Content-Type: application/json
 | `DeliveryRetentionDays` | `14` | 已结束的发件箱记录保留天数 |
 | `PollIntervalSeconds` | `5` | 后台任务轮询间隔 |
 | `SensitiveTypePrefixes` | `["face.", "approval.", "device-agent."]` | 敏感通知类型前缀，命中的只发通用文案；一旦配置就**完全替换**默认值 |
+| `NonSensitiveTypes` | `["device-agent.battery-alert", "device-agent.battery-daily"]` | 豁免表：精确列出的类型（忽略大小写）**不按敏感处理**，优先于 `SensitiveTypePrefixes`；一旦配置就**完全替换**默认值，只含空串等于没有豁免 |
 | `StaleAfterHours` | `24` | 发件箱记录创建超过该时长仍没发出就标 Skipped（`stale`），避免关了又开推送时补发陈旧通知 |
 
 非敏感默认值的示例文件：`services/backend/BlazorApp.Api/appsettings.PushExpo.example.json`（不含 AccessToken）。**不要写 `appsettings.Development.json`**。
@@ -204,10 +205,11 @@ Content-Type: application/json
 
 推送的内容会显示在**锁屏**上（旁人看得到），并且会**经过第三方 Expo 服务器**（再到苹果 / 谷歌）。因此敏感类型不得带具体内容：
 
-- 通知类型以 `SensitiveTypePrefixes`（默认 `face.`、`approval.`、`device-agent.`）开头的，推送的 `title` 固定为 `HB`，`body` 固定为 `You have a new notification. Open the app to view it.`，**不带门店名、分数、姓名、日期、编号**；`data` 只放 `notificationId` 与 `type`，**不合并**通知的 `DataJson`（里面有 `taskId` / `storeCode` / `entryId` 等标识）。
+- 通知类型以 `SensitiveTypePrefixes`（默认 `face.`、`approval.`、`device-agent.`）开头、且不在 `NonSensitiveTypes` 豁免表里的，推送的 `title` 固定为 `HB`，`body` 固定为 `You have a new notification. Open the app to view it.`，**不带门店名、分数、姓名、日期、编号**；`data` 只放 `notificationId` 与 `type`，**不合并**通知的 `DataJson`（里面有 `taskId` / `storeCode` / `entryId` 等标识）。
 - 说明：`data.type`（如 `face.unwelcome-hit`）不会显示在锁屏上，但会随请求到达 Expo 服务器——它只暴露「通知类别」，不含任何门店、人员或事件细节；因此这两项（`notificationId`、`type`）是敏感类型推送里唯一保留的结构化字段。
-- 现有类型的归属：`face.unwelcome-hit`（含相似度、任务 / 门店标识）、`face.unwelcome-expiring`（含名单条目标识）、`approval.submitted`（含员工姓名与请假日期）、`approval.decided`（含个人请假信息）是敏感类型；`store.price_updates`、`container.new_products`（只有数量）、`system.test` 不敏感，推送用原文。
-- 新增通知类型时，先判断它的标题 / 正文 / `DataJson` 是否含个人信息或业务敏感标识；含的话要么用默认三个前缀之外的敏感前缀并配进 `SensitiveTypePrefixes`，要么直接按默认前缀命名。**生产如果显式配置了 `SensitiveTypePrefixes`，它会完全替换默认值，新增默认前缀时要同步补进生产配置。**
+- 现有类型的归属：`face.unwelcome-hit`（含相似度、任务 / 门店标识）、`face.unwelcome-expiring`（含名单条目标识）、`approval.submitted`（含员工姓名与请假日期）、`approval.decided`（含个人请假信息）、`device-agent.photo-uploaded`（远程拍照，监控类信息）是敏感类型；`store.price_updates`、`container.new_products`（只有数量）、`system.test` 不敏感，推送用原文。
+- 设备管家电池告警 `device-agent.battery-alert` 与电池每日汇总 `device-agent.battery-daily` 虽以 `device-agent.` 开头，但在 `NonSensitiveTypes` 默认豁免表里（12-06 用户决定放开）：正文只有门店编号、平板型号、告警类别与数量，不含人员或监控信息；锁屏显示原文，告警的 `data` 带 `deviceId` / `storeCode` / `alertType`，员工 App 点开直达该平板的「电池」页签。豁免是**精确匹配**，同前缀下新增的类型仍默认敏感。
+- 新增通知类型时，先判断它的标题 / 正文 / `DataJson` 是否含个人信息或业务敏感标识；含的话要么用默认三个前缀之外的敏感前缀并配进 `SensitiveTypePrefixes`，要么直接按默认前缀命名。**生产如果显式配置了 `SensitiveTypePrefixes`，它会完全替换默认值，新增默认前缀时要同步补进生产配置。** 豁免表 `NonSensitiveTypes` 同理：生产显式配置了它，新增默认豁免类型时也要同步补上；只配了前缀表、没配豁免表时，默认豁免照常生效（豁免优先于前缀）。
 - 实现上是纯函数 `ExpoPushContent.Build`，有单测固定：敏感类型的请求体里不会出现原始文案与 `DataJson` 内容。
 
 日志与审计的纪律：
