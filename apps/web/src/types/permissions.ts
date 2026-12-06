@@ -156,6 +156,9 @@ export const P = {
     // 远程拍照：下拍照指令与看照片（列表、取图、下载、保全、删除）也分成两个权限，都不默认授给任何角色。
     DeviceAgentTakePhoto: 'DeviceRegistration.DeviceAgent.TakePhoto',
     DeviceAgentViewPhoto: 'DeviceRegistration.DeviceAgent.ViewPhoto',
+    // 丢失模式：标记 / 解除 / 看案件，与看解锁 PIN 分成两个权限，都不默认授给任何角色。
+    DeviceAgentLostMode: 'DeviceRegistration.DeviceAgent.LostMode',
+    DeviceAgentViewLostPin: 'DeviceRegistration.DeviceAgent.ViewLostPin',
   },
   EmployeeProfiles: {
     View: 'EmployeeProfiles.View',

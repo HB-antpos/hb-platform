@@ -5,19 +5,34 @@ import { resolveDeviceAgentAccess } from "./access";
 import {
   fetchDeviceAgentDevices,
   fetchDeviceAgentLocations,
+  fetchDeviceAgentLostCase,
+  fetchDeviceAgentLostPrecheck,
+  fetchDeviceAgentLostTrack,
   fetchDeviceAgentPhotoPrecheck,
   fetchDeviceAgentPhotos,
   fetchDeviceAgentPolicyVersion,
+  postDeviceAgentAcknowledgeLostCase,
+  postDeviceAgentEditLostCase,
   postDeviceAgentFindCommand,
+  postDeviceAgentLostAutoPhoto,
+  postDeviceAgentLostFound,
+  postDeviceAgentMarkLost,
   postDeviceAgentPhotoCommand,
   putDeviceAgentKioskOverride,
   resetDeviceAgentLockPassword,
 } from "./api";
+import { applyDeviceAgentLostCase } from "./lost-logic";
 import { deviceAgentKeys } from "./routes";
 import type {
   DeviceAgentDevice,
+  DeviceAgentEditLostCaseRequest,
   DeviceAgentFindCommandType,
   DeviceAgentKioskOverrideRequest,
+  DeviceAgentLostAutoPhotoAction,
+  DeviceAgentLostCase,
+  DeviceAgentLostCaseDetail,
+  DeviceAgentLostFoundRequest,
+  DeviceAgentMarkLostRequest,
   DeviceAgentPhotoRequest,
 } from "./types";
 
@@ -160,6 +175,88 @@ export function useDeviceAgentTakePhoto(deviceId: string) {
       void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.photoPrecheck(deviceId) });
     },
   });
+}
+
+// ───────────── 丢失模式（解锁 PIN 不走 react-query，见 lost-pin-sheet.tsx） ─────────────
+
+/** 标记丢失前检查（要 LostMode）：每次打开标记弹层重新查，关掉就从缓存里删（在不在门店、能不能设 PIN 随时会变）。 */
+export function useDeviceAgentLostPrecheck(deviceId: string) {
+  return useQuery({
+    queryKey: deviceAgentKeys.lostPrecheck(deviceId),
+    queryFn: () => fetchDeviceAgentLostPrecheck(deviceId),
+    enabled: Boolean(deviceId),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/** 案件详情（要 LostMode）。含留言、电话、操作人：离开页面一分钟后从内存缓存里清掉。caseId 为 null 时不请求。 */
+export function useDeviceAgentLostCase(deviceId: string, caseId: number | null) {
+  return useQuery({
+    queryKey: deviceAgentKeys.lostCase(deviceId, caseId ?? 0),
+    queryFn: () => fetchDeviceAgentLostCase(caseId as number),
+    enabled: Boolean(deviceId) && caseId !== null,
+    staleTime: 15_000,
+    gcTime: 60_000,
+  });
+}
+
+/** 案件轨迹（要 ViewLocation）：点开轨迹才请求；坐标是敏感信息，离开一分钟后从内存缓存里清掉。 */
+export function useDeviceAgentLostTrack(deviceId: string, caseId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: deviceAgentKeys.lostTrack(deviceId, caseId),
+    queryFn: () => fetchDeviceAgentLostTrack(caseId),
+    enabled: enabled && Boolean(deviceId),
+    staleTime: 15_000,
+    gcTime: 60_000,
+  });
+}
+
+/**
+ * 丢失模式的每个操作返回的是案件、不是设备行：成功后先把案件写回设备行和案件缓存（标签、按钮立刻跟上），
+ * 再重读设备列表和这台的案件（时间线、平板执行情况）。失败也重读：被拒多半是页面状态旧了（别人刚标记 / 刚找回）。
+ */
+function useDeviceAgentLostMutation<TVariables>(deviceId: string, mutationFn: (variables: TVariables) => Promise<DeviceAgentLostCase>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: (lostCase) => {
+      queryClient.setQueryData<DeviceAgentDevice[]>(deviceAgentKeys.devices(), (current) =>
+        current?.map((device) => (device.deviceId === deviceId ? applyDeviceAgentLostCase(device, lostCase) : device)),
+      );
+      queryClient.setQueryData<DeviceAgentLostCaseDetail>(deviceAgentKeys.lostCase(deviceId, lostCase.caseId), (current) =>
+        current ? { ...current, ...lostCase } : current,
+      );
+    },
+    onSettled: () => {
+      // 重读成败不影响操作结果，所以不等它。
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });
+      void queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "lost", deviceId] });
+      // 标记弹层开着时再查一遍：例如打开后平板回到了门店网络，要让「很可能正在使用」和多勾的一项出现。
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.lostPrecheck(deviceId) });
+    },
+  });
+}
+
+export function useDeviceAgentMarkLost(deviceId: string) {
+  return useDeviceAgentLostMutation(deviceId, (request: DeviceAgentMarkLostRequest) => postDeviceAgentMarkLost(deviceId, request));
+}
+
+export function useDeviceAgentEditLostCase(deviceId: string, caseId: number) {
+  return useDeviceAgentLostMutation(deviceId, (request: DeviceAgentEditLostCaseRequest) => postDeviceAgentEditLostCase(caseId, request));
+}
+
+export function useDeviceAgentAcknowledgeLostCase(deviceId: string, caseId: number) {
+  return useDeviceAgentLostMutation(deviceId, (_: void) => postDeviceAgentAcknowledgeLostCase(caseId));
+}
+
+export function useDeviceAgentLostAutoPhoto(deviceId: string, caseId: number) {
+  return useDeviceAgentLostMutation(deviceId, (action: DeviceAgentLostAutoPhotoAction) => postDeviceAgentLostAutoPhoto(caseId, action));
+}
+
+export function useDeviceAgentLostFound(deviceId: string, caseId: number) {
+  return useDeviceAgentLostMutation(deviceId, (request: DeviceAgentLostFoundRequest) => postDeviceAgentLostFound(caseId, request));
 }
 
 /** 每分钟刷新一次「几分钟前」与在线判定（只重算显示，不重新请求接口）。 */

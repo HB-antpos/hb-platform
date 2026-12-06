@@ -39,6 +39,19 @@ import type {
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
   DeviceAgentLocationHistory,
+  DeviceAgentLostAgentReport,
+  DeviceAgentLostCase,
+  DeviceAgentLostCaseDetail,
+  DeviceAgentLostCaseStatus,
+  DeviceAgentLostCaseSummary,
+  DeviceAgentLostEvent,
+  DeviceAgentLostEventType,
+  DeviceAgentLostFoundReason,
+  DeviceAgentLostPin,
+  DeviceAgentLostPrecheck,
+  DeviceAgentLostTrack,
+  DeviceAgentLostUnavailableReason,
+  DeviceAgentMarkLostPayload,
   DeviceAgentPhoto,
   DeviceAgentPhotoEvent,
   DeviceAgentPhotoEventPage,
@@ -204,6 +217,22 @@ const MAX_PHOTO_EVENT_DAYS = 366
 const MAX_PHOTO_EVENT_PAGE_SIZE = 200
 // 页码服务端只要求 ≥ 1；这里再给个上限，免得异常值拼出超大偏移（200 × 10 万条远超实际记录数）。
 const MAX_PHOTO_EVENT_PAGE = 100_000
+
+// 丢失模式：案件列表的天数只筛已结案的（1–366，默认 90）；案件最多 200 个、事件 500 条、轨迹 5000 点，与服务端上限一致。
+export const DEVICE_AGENT_DEFAULT_LOST_CASE_DAYS = 90
+export const DEVICE_AGENT_LOST_EVENT_TYPES: DeviceAgentLostEventType[] = [
+  'MARKED', 'PIN_APPLIED', 'PIN_FAILED', 'LOCKED', 'EDITED', 'RECONNECTED', 'NOTIFIED',
+  'AUTO_PHOTO_REQUESTED', 'AUTO_PHOTO_SKIPPED', 'AUTO_PHOTO_EXTENDED', 'AUTO_PHOTO_STOPPED',
+  'PIN_VIEWED', 'ACKNOWLEDGED', 'FOUND', 'RELEASED', 'PIN_ERASED',
+]
+const MIN_LOST_CASE_DAYS = 1
+const MAX_LOST_CASE_DAYS = 366
+const MAX_LOST_CASES = 200
+const MAX_LOST_EVENTS = 500
+const MAX_LOST_TRACK_ITEMS = 5000
+const LOST_UNAVAILABLE_REASONS: DeviceAgentLostUnavailableReason[] = ['REVOKED', 'ALREADY_LOST', 'NOT_SUPPORTED', 'NOT_IN_SCOPE']
+// 解锁 PIN 固定 8 位数字；服务端回了别的形状就当失败，不把它当 PIN 念给门店。
+const LOST_PIN_PATTERN = /^\d{8}$/
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -571,6 +600,38 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     latestPhotoUploadedCount: asCount(raw.latestPhotoUploadedCount),
     // 旧版主后台不返回、或还没有估算结果：按没有处理。
     batteryHealth: normalizeBatteryHealth(raw.batteryHealth),
+    // 丢失模式：旧版主后台不返回，按没有案件、不能标记处理。
+    lostCase: normalizeLostCaseSummary(raw.lostCase),
+    canMarkLost: raw.canMarkLost === true,
+    lostUnavailableReason: normalizeLostUnavailableReason(raw.lostUnavailableReason),
+  }
+}
+
+function normalizeLostUnavailableReason(value: unknown): DeviceAgentLostUnavailableReason | null {
+  return LOST_UNAVAILABLE_REASONS.includes(value as DeviceAgentLostUnavailableReason)
+    ? value as DeviceAgentLostUnavailableReason
+    : null
+}
+
+// 设备行只带开着的案件：已结案的当没有；认不出的状态按「丢失中」，宁可多提醒也不能漏掉一台丢失的平板。
+function normalizeLostCaseSummary(value: unknown): DeviceAgentLostCaseSummary | null {
+  const raw = asRecord(value)
+  const caseId = asPositiveId(raw.caseId)
+  if (caseId === null || raw.status === 'CLOSED') {
+    return null
+  }
+  return {
+    caseId,
+    status: raw.status === 'RELEASING' ? 'RELEASING' : 'OPEN',
+    reasonCode: clipShort(asNullableString(raw.reasonCode)),
+    markedAtUtc: asNullableString(raw.markedAtUtc),
+    pinAppliedAtUtc: asNullableString(raw.pinAppliedAtUtc),
+    lockedAtUtc: asNullableString(raw.lockedAtUtc),
+    lastContactAtUtc: asNullableString(raw.lastContactAtUtc),
+    lastReconnectAtUtc: asNullableString(raw.lastReconnectAtUtc),
+    reconnectUnacknowledged: raw.reconnectUnacknowledged === true,
+    autoPhoto: raw.autoPhoto === true,
+    autoPhotoUntilUtc: asNullableString(raw.autoPhotoUntilUtc),
   }
 }
 
@@ -1393,5 +1454,254 @@ export async function getDeviceAgentPhotoEvents(query: DeviceAgentPhotoEventQuer
     pageSize,
     total: Math.max(Math.floor(asCount(raw.total)), (page - 1) * pageSize + items.length),
     items,
+  }
+}
+
+// ---------- 丢失模式 ----------
+
+// 认不出的状态按「丢失中」：界面照样给出「已找回」等按钮，真不能做时由服务端拒。
+function normalizeLostCaseStatus(value: unknown): DeviceAgentLostCaseStatus {
+  return value === 'RELEASING' || value === 'CLOSED' ? value : 'OPEN'
+}
+
+/** 一个案件：没有合法案件号的丢掉。只取约定里的字段，响应里万一带了 PIN 也不进前端状态。 */
+function normalizeLostCase(value: unknown): DeviceAgentLostCase | null {
+  const raw = asRecord(value)
+  const caseId = asPositiveId(raw.caseId)
+  if (caseId === null) {
+    return null
+  }
+  return {
+    caseId,
+    deviceId: asString(raw.deviceId),
+    serialNumber: clipShort(asNullableString(raw.serialNumber)),
+    model: clipShort(asNullableString(raw.model)),
+    storeCode: asString(raw.storeCode),
+    status: normalizeLostCaseStatus(raw.status),
+    reasonCode: clipShort(asNullableString(raw.reasonCode)),
+    reasonNote: clip(asNullableString(raw.reasonNote)),
+    contactPhone: clipShort(asString(raw.contactPhone)) ?? '',
+    message: clip(asString(raw.message)) ?? '',
+    rev: asCount(raw.rev),
+    trackLocation: raw.trackLocation === true,
+    pinAvailable: raw.pinAvailable === true,
+    pinAppliedAtUtc: asNullableString(raw.pinAppliedAtUtc),
+    lockedAtUtc: asNullableString(raw.lockedAtUtc),
+    autoPhoto: raw.autoPhoto === true,
+    autoPhotoUntilUtc: asNullableString(raw.autoPhotoUntilUtc),
+    lastAutoPhotoAtUtc: asNullableString(raw.lastAutoPhotoAtUtc),
+    lastContactAtUtc: asNullableString(raw.lastContactAtUtc),
+    lastReconnectAtUtc: asNullableString(raw.lastReconnectAtUtc),
+    reconnectCount: Math.floor(asCount(raw.reconnectCount)),
+    reconnectUnacknowledged: raw.reconnectUnacknowledged === true,
+    markedBy: clipShort(asNullableString(raw.markedBy)),
+    markedAtUtc: asNullableString(raw.markedAtUtc),
+    foundBy: clipShort(asNullableString(raw.foundBy)),
+    foundAtUtc: asNullableString(raw.foundAtUtc),
+    foundReason: clipShort(asNullableString(raw.foundReason)),
+    foundNote: clip(asNullableString(raw.foundNote)),
+    closedAtUtc: asNullableString(raw.closedAtUtc),
+    retainUntilUtc: asNullableString(raw.retainUntilUtc),
+  }
+}
+
+function requireLostCase(value: unknown): DeviceAgentLostCase {
+  const lostCase = normalizeLostCase(value)
+  if (!lostCase) {
+    throw new Error('Unexpected device agent lost case response')
+  }
+  return lostCase
+}
+
+// 平板自己报的执行情况：枚举类字段只当文本，长度设上限。
+function normalizeLostAgentReport(value: unknown): DeviceAgentLostAgentReport | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  const queued = asNullableNumber(raw.queued)
+  return {
+    state: clipShort(asNullableString(raw.state)),
+    caseId: asPositiveId(raw.caseId),
+    rev: asNullableNumber(raw.rev),
+    userUnlocked: asNullableBoolean(raw.userUnlocked),
+    pinApplied: asNullableBoolean(raw.pinApplied),
+    pinError: clipShort(asNullableString(raw.pinError)),
+    lockInfoApplied: asNullableBoolean(raw.lockInfoApplied),
+    keyguardInLockTask: asNullableBoolean(raw.keyguardInLockTask),
+    service: clipShort(asNullableString(raw.service)),
+    intervalSeconds: asPositiveNumber(raw.intervalSeconds),
+    queued: queued !== null && queued >= 0 ? Math.floor(queued) : null,
+    oldestQueuedAtUtc: asNullableString(raw.oldestQueuedAtUtc),
+    lastFixAtUtc: asNullableString(raw.lastFixAtUtc),
+    pinCleared: asNullableBoolean(raw.pinCleared),
+    reportedAtUtc: asNullableString(raw.reportedAtUtc),
+  }
+}
+
+function normalizeLostEvent(value: unknown): DeviceAgentLostEvent | null {
+  const raw = asRecord(value)
+  const id = asPositiveId(raw.id)
+  if (id === null) {
+    return null
+  }
+  return {
+    id,
+    eventType: DEVICE_AGENT_LOST_EVENT_TYPES.includes(raw.eventType as DeviceAgentLostEventType)
+      ? raw.eventType as DeviceAgentLostEventType
+      : 'UNKNOWN',
+    actor: clipShort(asNullableString(raw.actor)),
+    clientIp: clipShort(asNullableString(raw.clientIp)),
+    detail: clip(asNullableString(raw.detail)),
+    commandId: asPositiveId(raw.commandId),
+    atUtc: asNullableString(raw.atUtc),
+  }
+}
+
+/** 标记丢失前查一下。要 LostMode 权限；每次打开弹窗都重新问，不让浏览器缓存。 */
+export async function getDeviceAgentLostPrecheck(deviceId: string): Promise<DeviceAgentLostPrecheck> {
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/lost-precheck`,
+    { cache: 'no-store' },
+  )
+  const raw = asRecord(unwrapApiData(response))
+  return {
+    canMarkLost: raw.canMarkLost === true,
+    unavailableReason: normalizeLostUnavailableReason(raw.unavailableReason),
+    canSetPin: raw.canSetPin === true,
+    lastContactAtUtc: asNullableString(raw.lastContactAtUtc),
+    network: PHOTO_NETWORKS.includes(raw.network as DeviceAgentPhotoNetwork) ? raw.network as DeviceAgentPhotoNetwork : 'UNKNOWN',
+    likelyInUse: raw.likelyInUse === true,
+    kioskState: KIOSK_STATES.includes(raw.kioskState as DeviceAgentKioskState) ? raw.kioskState as DeviceAgentKioskState : null,
+    autoPhotoAvailable: raw.autoPhotoAvailable === true,
+    confirmCodeSource: raw.confirmCodeSource === 'DEVICE_ID' ? 'DEVICE_ID' : 'SERIAL',
+  }
+}
+
+/**
+ * 标记丢失：平板几秒内（离线的等联网后）设 PIN、显示留言、锁屏。要 LostMode 权限；勾自动拍照还要 TakePhoto。
+ * 文本去首尾空格后提交；没勾自动拍照时连同它的确认一起按 false 提交。
+ */
+export async function markDeviceAgentLost(deviceId: string, payload: DeviceAgentMarkLostPayload): Promise<DeviceAgentLostCase> {
+  const note = payload.reasonNote?.trim()
+  const autoPhoto = payload.autoPhoto === true
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/lost`,
+    {
+      reasonCode: payload.reasonCode,
+      reasonNote: note || null,
+      contactPhone: payload.contactPhone.trim(),
+      message: payload.message.trim(),
+      autoPhoto,
+      acknowledgedAutoPhoto: autoPhoto && payload.acknowledgedAutoPhoto === true,
+      serialLast4: payload.serialLast4.trim(),
+      acknowledged: payload.acknowledged === true,
+      acknowledgedInStore: payload.acknowledgedInStore === true,
+    },
+  )
+  return requireLostCase(unwrapApiData(response))
+}
+
+/** 案件列表（新的在前，最多 200）。open = 丢失中 + 等平板确认解除；days 只筛已结案的，取整并夹在 1–366。 */
+export async function getDeviceAgentLostCases(
+  status: 'open' | 'closed' | 'all' = 'open',
+  days: number = DEVICE_AGENT_DEFAULT_LOST_CASE_DAYS,
+): Promise<DeviceAgentLostCase[]> {
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/lost-cases`, {
+    params: {
+      status,
+      days: clampInteger(days, MIN_LOST_CASE_DAYS, MAX_LOST_CASE_DAYS, DEVICE_AGENT_DEFAULT_LOST_CASE_DAYS),
+    },
+    cache: 'no-store',
+  })
+  const data = unwrapApiData(response)
+  return (Array.isArray(data) ? data : []).slice(0, MAX_LOST_CASES).flatMap((item) => {
+    const lostCase = normalizeLostCase(item)
+    return lostCase ? [lostCase] : []
+  })
+}
+
+/** 案件详情：案件本身 + 平板最近上报的执行情况 + 事件（新的在前）。 */
+export async function getDeviceAgentLostCase(caseId: number): Promise<DeviceAgentLostCaseDetail> {
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/lost-cases/${caseId}`, { cache: 'no-store' })
+  const data = unwrapApiData(response)
+  const raw = asRecord(data)
+  return {
+    ...requireLostCase(data),
+    agent: normalizeLostAgentReport(raw.agent),
+    events: (Array.isArray(raw.events) ? raw.events : []).slice(0, MAX_LOST_EVENTS).flatMap((item) => {
+      const event = normalizeLostEvent(item)
+      return event ? [event] : []
+    }),
+  }
+}
+
+// 案件下的各个操作共用：POST 到子路径，回更新后的案件。
+async function postDeviceAgentLostCase(
+  caseId: number,
+  action: 'edit' | 'acknowledge' | 'auto-photo' | 'found',
+  body: Record<string, unknown>,
+): Promise<DeviceAgentLostCase> {
+  const response = await request.post<ApiResponse<unknown>>(`${API_BASE}/lost-cases/${caseId}/${action}`, body)
+  return requireLostCase(unwrapApiData(response))
+}
+
+/** 改锁屏上的电话和留言；平板下次联系总部时更新。 */
+export function editDeviceAgentLostCase(caseId: number, contactPhone: string, message: string): Promise<DeviceAgentLostCase> {
+  return postDeviceAgentLostCase(caseId, 'edit', { contactPhone: contactPhone.trim(), message: message.trim() })
+}
+
+/** 「知道了」：取消这次「重新联网」的提醒。 */
+export function acknowledgeDeviceAgentLostCase(caseId: number): Promise<DeviceAgentLostCase> {
+  return postDeviceAgentLostCase(caseId, 'acknowledge', {})
+}
+
+/** 续期（现在起 72 小时，要再确认一次）或停止自动拍照。停止只要 LostMode，续期还要 TakePhoto（没有回 403）。 */
+export function updateDeviceAgentLostAutoPhoto(
+  caseId: number,
+  action: 'extend' | 'stop',
+  acknowledged: boolean,
+): Promise<DeviceAgentLostCase> {
+  return postDeviceAgentLostCase(caseId, 'auto-photo', { action, acknowledged: acknowledged === true })
+}
+
+/** 已找回 / 误标：平板联网后清掉 PIN 和留言、停止定位，确认后结案。 */
+export function markDeviceAgentFound(
+  caseId: number,
+  reasonCode: DeviceAgentLostFoundReason,
+  note: string | null,
+): Promise<DeviceAgentLostCase> {
+  return postDeviceAgentLostCase(caseId, 'found', { reasonCode, note: note?.trim() || null })
+}
+
+/**
+ * 看解锁 PIN。要 ViewLostPin 权限，服务端每次都记一条「查看」。
+ * 用 POST 不用 GET：每看一次都写审计，不是只读；而且 GET 的响应可能被系统或浏览器写进缓存文件
+ * （iOS 实测带 no-store 也会），PIN 不能这样留下来。
+ * 只在人点了「查看」后调用；形状不对直接当失败（错误信息里不带响应内容）。
+ */
+export async function getDeviceAgentLostPin(caseId: number): Promise<DeviceAgentLostPin> {
+  const response = await request.post<ApiResponse<unknown>>(`${API_BASE}/lost-cases/${caseId}/pin`, {}, { cache: 'no-store' })
+  const raw = asRecord(unwrapApiData(response))
+  const pin = asString(raw.pin)
+  if (!LOST_PIN_PATTERN.test(pin)) {
+    throw new Error('Unexpected device agent lost pin response')
+  }
+  return { pin, pinAppliedAtUtc: asNullableString(raw.pinAppliedAtUtc) }
+}
+
+/** 案件期间的轨迹（新的在前，最多 5000 条）。要 ViewLocation 权限；位置是敏感信息，不让浏览器缓存。 */
+export async function getDeviceAgentLostLocations(caseId: number): Promise<DeviceAgentLostTrack> {
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/lost-cases/${caseId}/locations`, { cache: 'no-store' })
+  const raw = asRecord(unwrapApiData(response))
+  return {
+    caseId: asPositiveId(raw.caseId) ?? caseId,
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    items: (Array.isArray(raw.items) ? raw.items : []).slice(0, MAX_LOST_TRACK_ITEMS).flatMap((item) => {
+      const location = normalizeLocation(item)
+      return location ? [location] : []
+    }),
+    truncated: raw.truncated === true,
   }
 }

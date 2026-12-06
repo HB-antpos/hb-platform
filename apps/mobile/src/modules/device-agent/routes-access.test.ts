@@ -8,6 +8,7 @@ import {
   buildDeviceAgentListHref,
   DEFAULT_DEVICE_AGENT_DETAIL_TAB,
   DEVICE_AGENT_DETAIL_TABS,
+  DEVICE_AGENT_LOST_NOTIFICATION_TYPES,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
   deviceAgentKeys,
@@ -37,6 +38,8 @@ assert.deepEqual(DEVICE_AGENT_PERMISSIONS, {
   resetLockPassword: "DeviceRegistration.DeviceAgent.ResetLockPassword",
   takePhoto: "DeviceRegistration.DeviceAgent.TakePhoto",
   viewPhoto: "DeviceRegistration.DeviceAgent.ViewPhoto",
+  lostMode: "DeviceRegistration.DeviceAgent.LostMode",
+  viewLostPin: "DeviceRegistration.DeviceAgent.ViewLostPin",
 });
 const ALL_DEVICE_AGENT_ACCESS = {
   canView: true,
@@ -47,6 +50,8 @@ const ALL_DEVICE_AGENT_ACCESS = {
   canSetKioskOverride: true,
   canTakePhoto: true,
   canViewPhoto: true,
+  canManageLost: true,
+  canViewLostPin: true,
 };
 assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false), {
   canView: true,
@@ -57,6 +62,8 @@ assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), 
   canSetKioskOverride: false,
   canTakePhoto: false,
   canViewPhoto: false,
+  canManageLost: false,
+  canViewLostPin: false,
 });
 assert.deepEqual(
   resolveDeviceAgentAccess(
@@ -69,6 +76,8 @@ assert.deepEqual(
       "DeviceRegistration.DeviceAgent.ResetLockPassword",
       "DeviceRegistration.DeviceAgent.TakePhoto",
       "DeviceRegistration.DeviceAgent.ViewPhoto",
+      "DeviceRegistration.DeviceAgent.LostMode",
+      "DeviceRegistration.DeviceAgent.ViewLostPin",
     ),
     false,
   ),
@@ -86,6 +95,19 @@ assert.deepEqual(
   const noView = resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.TakePhoto", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
   assert.equal(noView.canTakePhoto || noView.canViewPhoto, false, "没有 View 拍照、看照片都用不上");
   assert.equal(resolveDeviceAgentAccess(true, () => true, true).canViewPhoto, false, "iOS 审核离线会话不可用");
+}
+{
+  // 标记丢失与看解锁 PIN 分开授权：能标记不等于能看 PIN；都不顺带看位置、拍照；都要先能看列表。
+  const lostOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.LostMode"), false);
+  assert.equal(lostOnly.canManageLost, true);
+  assert.equal(lostOnly.canViewLostPin || lostOnly.canViewLocation || lostOnly.canTakePhoto, false);
+  const pinOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLostPin"), false);
+  assert.equal(pinOnly.canViewLostPin, true);
+  assert.equal(pinOnly.canManageLost, false);
+  const noView = resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.LostMode", "DeviceRegistration.DeviceAgent.ViewLostPin"), false);
+  assert.equal(noView.canManageLost || noView.canViewLostPin, false, "没有 View 拿不到设备编号，用不上");
+  const review = resolveDeviceAgentAccess(true, () => true, true);
+  assert.equal(review.canManageLost || review.canViewLostPin, false, "iOS 审核离线会话不可用");
 }
 {
   // 本机锁机设置：改要 Manage（与应答码同一个码，判定完全相同），看随设备列表返回（View）；不新增权限码。
@@ -171,6 +193,8 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
       canSetKioskOverride: false,
       canTakePhoto: false,
       canViewPhoto: false,
+      canManageLost: false,
+      canViewLostPin: false,
     },
     "非管理员按授权行逐项判断",
   );
@@ -195,6 +219,9 @@ assert.equal(parseDeviceAgentDetailTab("Battery"), "find", "大小写不同不�
   assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY, "device-agent.battery-daily");
   assert.ok(types.includes(`DeviceAgentBatteryAlert = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT}"`), "与后端电池告警类型一致");
   assert.ok(types.includes(`DeviceAgentBatteryDaily = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY}"`), "与后端电池汇总类型一致");
+  // 丢失模式三种通知：锁好了、重新联网、自动拍的照片传回来了
+  assert.deepEqual([...DEVICE_AGENT_LOST_NOTIFICATION_TYPES], ["device-agent.lost-locked", "device-agent.lost-reconnected", "device-agent.lost-photo-uploaded"]);
+  for (const type of DEVICE_AGENT_LOST_NOTIFICATION_TYPES) assert.ok(types.includes(`"${type}"`), `后端没有通知类型 ${type}`);
 }
 // 可选 tab：不传时地址与原来完全一样（列表页点进来照旧停在默认页签），传了才追加
 assert.equal(buildDeviceAgentDetailHref("a/b c", undefined), "/device-agent/detail?deviceId=a%2Fb%20c");
@@ -232,6 +259,14 @@ assert.ok(
   readText("src/modules/device-agent/detail-screen.tsx").includes('queryKey: [...deviceAgentKeys.all, "photos", deviceId]'),
   "详情页刷新要连照片列表一起重读",
 );
+for (const key of [deviceAgentKeys.lostCase("d-1", 42), deviceAgentKeys.lostTrack("d-1", 42)]) {
+  assert.deepEqual(key.slice(0, 3), [...deviceAgentKeys.all, "lost", "d-1"], "刷新、操作后按前缀让这台的案件和轨迹失效");
+}
+assert.ok(
+  readText("src/modules/device-agent/detail-screen.tsx").includes('queryKey: [...deviceAgentKeys.all, "lost", deviceId]'),
+  "详情页刷新要连丢失案件一起重读",
+);
+assert.ok(!Object.keys(deviceAgentKeys).some((name) => /pin/i.test(name)), "解锁 PIN 没有查询键：不进查询缓存");
 
 // ───────── 路由与菜单登记（移动端部分） ─────────
 assert.equal(TAB_PATHS["device-agent"], "/(shell)/device-agent");
@@ -305,6 +340,16 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes("deviceAgent: deviceAgent
     description: "Receive the daily summary and urgent push alerts about managed Android tablet batteries (Device agent).",
   });
 }
+// 丢失模式两个新权限码：中文名称 / 描述与主后台种子数据逐字一致，英文不含中文。
+for (const name of ["LostMode", "ViewLostPin"]) {
+  const code = `DeviceRegistration.DeviceAgent.${name}`;
+  const seed = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Shared/Constants/PermissionSeedData.cs"), "utf8");
+  const row = new RegExp(`new\\(Permissions\\.DeviceRegistration\\.DeviceAgent\\.${name}, "([^"]+)", "[^"]+", "([^"]+)"\\)`).exec(seed);
+  assert.ok(row, `种子数据里没有 ${code}`);
+  assert.deepEqual(readJson("src/locales/zh/accessPermissions.json").permissions[code], { name: row[1], description: row[2] });
+  const english = readJson("src/locales/en/accessPermissions.json").permissions[code];
+  assert.ok(english.name && english.description && !/[\u4e00-\u9fff]/.test(english.name + english.description), `${code} 的英文文案`);
+}
 assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n ns 列表必须包含 deviceAgent");
 
 // ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
@@ -324,6 +369,12 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "photo-sheet.tsx",
     "photo-section.tsx",
     "kiosk-override-sheet.tsx",
+    "location-parts.tsx",
+    "lost-section.tsx",
+    "lost-mark-sheet.tsx",
+    "lost-case-sheets.tsx",
+    "lost-pin-sheet.tsx",
+    "lost-form.tsx",
   ]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
@@ -415,6 +466,36 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
       assert.ok(messages.errors[code], `${language} 缺少错误提示 ${code}`);
     }
     assert.ok(messages.errors.DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED, `${language} 缺少错误提示 DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED`);
+  }
+
+  // 丢失模式：标记按钮只打开弹层；自动拍照续期 / 停止先确认；轨迹、案件按权限才请求；PIN 只在内存里、进后台就清。
+  const lostSection = readText(`${moduleDir}/lost-section.tsx`);
+  assert.ok(lostSection.includes("if (!access.canManageLost || device.revokedAtUtc) return null;"), "没有丢失模式权限或已吊销：不显示标记入口");
+  assert.ok(lostSection.includes("onPress={() => setSheetOpen(true)}") && !lostSection.includes("useDeviceAgentMarkLost"), "标记按钮只能打开弹层");
+  assert.ok(lostSection.includes("access.canManageLost ? summary.caseId : null"), "没有丢失模式权限不请求案件");
+  assert.ok(/\{access\.canViewLocation \? \(\s*<LostTrackCard/.test(lostSection), "没有看位置权限不显示、不请求轨迹");
+  assert.ok(lostSection.includes("open && !notTracked)"), "轨迹点开才请求");
+  assert.ok(lostSection.includes("access.canViewLostPin &&"), "看解锁 PIN 只认 ViewLostPin");
+  assert.ok(/confirmAutoPhoto[\s\S]*Alert\.alert\([\s\S]*lost\.sheet\.autoPhotoAcknowledge[\s\S]*onPress: \(\) => void submitAutoPhoto\(action\)/.test(lostSection), "自动拍照续期、停止先确认再提交");
+  assert.equal(lostSection.split("submitAutoPhoto(").length - 1, 1, "只有确认框能提交自动拍照");
+  const markSheet = readText(`${moduleDir}/lost-mark-sheet.tsx`);
+  assert.ok(markSheet.includes("useDeviceAgentLostPrecheck(device.deviceId)") && markSheet.includes("disabled={!canSubmit}"), "标记前先检查，检查没通过不能提交");
+  assert.ok(markSheet.includes("const [autoPhoto, setAutoPhoto] = useState(false);"), "自动拍照默认不勾");
+  const pinSheet = readText(`${moduleDir}/lost-pin-sheet.tsx`);
+  for (const forbidden of ["useQuery", "useMutation", "setQueryData", "expo-clipboard", "console.", "AsyncStorage", "SecureStore", " selectable"]) {
+    assert.ok(!pinSheet.includes(forbidden), `解锁 PIN 只在内存里：lost-pin-sheet.tsx 不能出现 ${forbidden}`);
+  }
+  assert.ok(/AppState\.addEventListener\("change", \(next\) => \{\s*if \(next !== "active"\) viewer\.hide\(\);/.test(pinSheet), "App 进后台立刻清 PIN");
+  assert.ok(pinSheet.includes("viewer.dispose();"), "离开页面清 PIN");
+  assert.ok(!readText(`${moduleDir}/hooks.ts`).includes("fetchDeviceAgentLostPin"), "取 PIN 不走查询缓存");
+  assert.ok(/fetchDeviceAgentLostPin[\s\S]*?"X-Skip-Center-Log": "1"/.test(api), "取 PIN 不进中心日志");
+  // 理由、找回原因与网页端逐字一致：同一个案件两边看到的说法要一样。
+  for (const language of ["zh", "en"] as const) {
+    const mobile = readJson(`src/locales/${language}/screens/deviceAgent.json`);
+    const web = JSON.parse(readFileSync(resolve(repoRoot, `apps/web/src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.${language}.json`), "utf8")).deviceAgent;
+    for (const key of ["reasons", "foundReasons"]) assert.deepEqual(mobile.lost[key], web.lost[key], `${language} 的 lost.${key} 与网页端不一致`);
+    for (const key of ["autoRequester", "autoReason"]) assert.equal(mobile.photo[key], web.photo[key], `${language} 的 photo.${key} 与网页端不一致`);
+    assert.ok(Object.keys(mobile.errors).filter((code) => code.startsWith("DEVICE_AGENT_LOST_")).length === 7, `${language} 丢失模式 7 个错误提示`);
   }
 
   // 本机锁机设置：三种模式、生效来源齐全；与网页端共用的说法逐字一致（键名按员工 App 版式另取的不比）。

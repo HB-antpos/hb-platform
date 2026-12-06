@@ -1,4 +1,5 @@
-// 设备管家 · 受管平板列表：顶部五个计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
+// 设备管家 · 受管平板列表：顶部计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
+// 丢失的平板带红标签、排最前；重新联网还没人处理的整张卡片标红。「丢失」计数只在有丢失平板时出现，平时不占位置。
 // 搜索参数 filter 可直接打开某个筛选（电池每日汇总推送带 filter=battery）。
 // 只做「看 + 进详情」；改策略、登记、吊销、改门店留在网页端（底部有提示）。
 import { useEffect, useMemo, useState } from "react";
@@ -20,6 +21,7 @@ import {
   parseDeviceAgentListFilter,
   type DeviceAgentListFilter,
 } from "./logic";
+import { getDeviceAgentLostCard } from "./lost-presentation";
 import {
   formatDeviceAgentDate,
   formatDeviceAgentTitle,
@@ -38,11 +40,17 @@ type Translate = ReturnType<typeof useAppTranslation>["t"];
 
 const FILTERS: { value: DeviceAgentListFilter; color: string }[] = [
   { value: "all", color: HB_COLORS.textPrimary },
+  { value: "lost", color: HB_COLORS.danger },
   { value: "online", color: HB_COLORS.success },
   { value: "offline", color: HB_COLORS.warning },
   { value: "locked", color: HB_COLORS.action },
   { value: "battery", color: HB_COLORS.danger },
 ];
+
+const EMPTY_FILTER_KEYS: Partial<Record<DeviceAgentListFilter, string>> = {
+  lost: "states.emptyLost",
+  battery: "states.emptyBattery",
+};
 
 export function DeviceAgentListScreen() {
   const router = useRouter();
@@ -93,10 +101,11 @@ export function DeviceAgentListScreen() {
     );
   }
 
+  const showLost = counts.lost > 0 || filter === "lost";
   const header = (
     <View style={styles.listHeader}>
-      <View style={styles.stats}>
-        {FILTERS.map((item) => {
+      <View style={[styles.stats, showLost && styles.statsTight]}>
+        {FILTERS.filter((item) => item.value !== "lost" || showLost).map((item) => {
           const selected = filter === item.value;
           return (
             <Pressable
@@ -168,7 +177,7 @@ export function DeviceAgentListScreen() {
         ListHeaderComponent={header}
         ListEmptyComponent={
           <Text style={styles.empty}>
-            {devices.length === 0 ? t("states.empty") : t(filter === "battery" ? "states.emptyBattery" : "states.emptyFiltered")}
+            {devices.length === 0 ? t("states.empty") : t(EMPTY_FILTER_KEYS[filter] ?? "states.emptyFiltered")}
           </Text>
         }
         ListFooterComponent={<Text style={styles.footer}>{t("webOnlyNote")}</Text>}
@@ -209,7 +218,7 @@ export function DeviceAgentListScreen() {
   );
 }
 
-/** 一台平板的卡片。已吊销的只留标题和吊销日期，整体置灰。 */
+/** 一台平板的卡片。已吊销的只留标题和吊销日期，整体置灰；丢失标签不受吊销影响。 */
 function DeviceAgentCard({
   device,
   policyVersion,
@@ -229,6 +238,7 @@ function DeviceAgentCard({
   // 本机强制锁机 / 强制不锁时，紧跟锁机状态标出来（跟随策略不标）。
   const kioskOverride = getDeviceAgentKioskOverrideTag(device, t);
   const find = getDeviceAgentFindTag(device, t);
+  const lost = getDeviceAgentLostCard(device, t, now);
   const batteryLine = getDeviceAgentBatteryLine(device, t);
   const batteryAlert = getDeviceAgentBatteryAlertTag(device, t);
   const status = getDeviceAgentDeviceStatus(device, now);
@@ -241,15 +251,21 @@ function DeviceAgentCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[formatDeviceAgentTitle(device), connectivity.label, batteryAlert?.label].filter(Boolean).join("，")}
+      accessibilityLabel={[formatDeviceAgentTitle(device), lost ? `${lost.tag.label} ${lost.line}` : null, connectivity.label, batteryAlert?.label].filter(Boolean).join("，")}
       onPress={onPress}
-      style={({ pressed }) => [styles.card, revoked && styles.cardRevoked, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.card, revoked && !lost && styles.cardRevoked, lost?.alert && styles.cardAlert, pressed && styles.pressed]}
     >
       <View style={styles.cardTitleRow}>
         <Text style={styles.cardTitle} numberOfLines={1}>{formatDeviceAgentTitle(device)}</Text>
         <StatusTag tone={connectivity.tone} label={connectivity.label} icon={connectivity.icon} />
       </View>
       <Text style={styles.cardSub} numberOfLines={1}>{`${t("card.serial", { serial })} · ${dateLine}`}</Text>
+      {lost ? (
+        <View style={styles.lost}>
+          <StatusTag tone={lost.tag.tone} label={lost.tag.label} icon={lost.tag.icon} />
+          <Text style={[styles.lostText, lost.alert && styles.lostTextAlert]}>{lost.line}</Text>
+        </View>
+      ) : null}
       {revoked ? null : (
         <>
           <View style={styles.tags}>
@@ -293,6 +309,8 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.72 },
   listHeader: { gap: HB_SPACING.xs },
   stats: { flexDirection: "row", gap: HB_SPACING.xs },
+  // 多了「丢失」是六格：收窄间距，360 宽的手机上「电池异常」才不会被截断。
+  statsTight: { gap: 4 },
   stat: {
     flex: 1,
     alignItems: "center",
@@ -344,6 +362,11 @@ const styles = StyleSheet.create({
     borderRadius: HB_RADIUS.surface,
   },
   cardRevoked: { opacity: 0.72 },
+  // 丢失平板重新联网、还没人处理：整张卡片浅红底 + 红边，一眼能看到。
+  cardAlert: { borderColor: HB_COLORS.danger, backgroundColor: "#FEF3F2" },
+  lost: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
+  lostText: { flex: 1, fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
+  lostTextAlert: { color: HB_COLORS.danger, fontWeight: "700" },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
   cardTitle: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: "700", color: HB_COLORS.textPrimary },
   cardSub: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },

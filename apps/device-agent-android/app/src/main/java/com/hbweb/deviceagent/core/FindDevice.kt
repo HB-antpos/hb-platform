@@ -64,10 +64,11 @@ object FindDeviceRules {
 
 // ---------------------------------------------------------------- 定位
 
-/** 心跳里 `location.reason` 的两种取值。 */
+/** 取位置的原因。心跳 `location.reason` 只有前两种；`lost` 是丢失模式的高频定位，走单独的补传接口。 */
 object LocationReason {
   const val PERIODIC = "periodic"
   const val LOCATE = "locate"
+  const val LOST = "lost"
 }
 
 /** 拿不到位置的原因，写进心跳 `location.error` 和 `locate` 指令的 detail。 */
@@ -199,7 +200,7 @@ object LocationPlanning {
     if (remainingMs <= 0 || providersLeft <= 0) 0 else remainingMs / providersLeft
 
   /**
-   * 能不能复用上一次尝试：只限周期上报，且上一次尝试在 [REUSE_WINDOW_MS] 之内。
+   * 能不能复用上一次尝试：只限周期上报（`locate`、`lost` 一律重新取），且上一次尝试在 [REUSE_WINDOW_MS] 之内。
    * 上一次没取到时同样不再等 30 秒（只读系统缓存的旧位置）：否则唤醒通道触发的每一轮同步都要多等半分钟才发心跳。
    * 时钟被往回拨（now 比上一次还早）时不复用。
    */
@@ -453,10 +454,15 @@ data class WakeChannelStatus(val state: WakeChannelState, val lastOkAtMs: Long?)
 }
 
 /** 等待接口 `GET /api/device-agent/commands/wait` 的应答。 */
-data class WaitResult(val hasCommands: Boolean, val enabled: Boolean) {
+data class WaitResult(
+  val hasCommands: Boolean,
+  val enabled: Boolean,
+  /** 丢失模式有变化（标记、改留言、已找回），没有新指令也要立刻同步一轮。旧版主后台没有这一项，按 false。 */
+  val syncNow: Boolean = false,
+) {
   companion object {
     /**
-     * 读不懂返回 null（按出错退避）。只认明确的 `hasCommands=true` 才去同步；
+     * 读不懂返回 null（按出错退避）。只认明确的 `hasCommands=true` / `syncNow=true` 才去同步；
      * `enabled` 只认明确的 false 才停——缺这一项时继续等，由下一份策略决定开关。
      */
     fun parse(body: String): WaitResult? {
@@ -467,10 +473,17 @@ data class WaitResult(val hasCommands: Boolean, val enabled: Boolean) {
       }
       val data = root.optJSONObject("data") ?: root
       if (!data.has("hasCommands") && !data.has("enabled")) return null
-      return WaitResult(hasCommands = data.opt("hasCommands") == true, enabled = data.opt("enabled") != false)
+      return WaitResult(
+        hasCommands = data.opt("hasCommands") == true,
+        enabled = data.opt("enabled") != false,
+        syncNow = data.opt("syncNow") == true,
+      )
     }
   }
 }
+
+/** 收到应答之后做什么。 */
+enum class WakeReply { SYNC, STOP, WAIT }
 
 /** 一次等待（以及它触发的那一轮同步）的结局。 */
 sealed interface WakeEvent {
@@ -483,9 +496,9 @@ sealed interface WakeEvent {
   /** 没有新指令（服务端挂满 25 秒返回）。[elapsedMs] 是这次请求实际挂了多久。 */
   data class Empty(val elapsedMs: Long) : WakeEvent
   /**
-   * 有新指令，已经跑了一轮同步（或者撞上另一轮正在跑）。
+   * 有新指令（或丢失模式有变化），已经跑了一轮同步（或者撞上另一轮正在跑）。
    * @param busy 另一轮同步正在跑，这一轮没跑。
-   * @param progressed 这一轮让「已处理到的指令编号」前进了。
+   * @param progressed 这一轮有进展（见 [WakeLoopPlanner.progressed]）。
    * @param atMs 这一轮开始的时刻（单调时钟），用于两轮之间的最小间隔。
    */
   data class Synced(val busy: Boolean, val progressed: Boolean, val atMs: Long) : WakeEvent
@@ -497,7 +510,7 @@ data class WakeLoop(
   val errorStreak: Int = 0,
   /** 连续 401 次数；任何别的结局都清零。 */
   val unauthorizedStreak: Int = 0,
-  /** 连续几轮唤醒同步没有让指令编号前进。 */
+  /** 连续几轮唤醒同步没有进展。 */
   val noProgressStreak: Int = 0,
   /** 上一轮唤醒触发的同步的开始时刻（单调时钟）；0 表示还没有过。 */
   val lastWakeSyncAtMs: Long = 0,
@@ -527,6 +540,24 @@ object WakeLoopPlanner {
   const val QUICK_EMPTY_MS = 1_000L
   const val QUICK_EMPTY_PAUSE_MS = 2_000L
 
+  /**
+   * 收到应答之后做什么。`syncNow` 排在 `enabled=false` 前面：平板的丢失模式要解除时查找设备可能同时关了，
+   * 这时先同步一轮把 PIN 清掉；之后唤醒通道该不该停，由那一轮取到的策略决定。
+   */
+  fun reply(result: WaitResult): WakeReply = when {
+    result.syncNow -> WakeReply.SYNC
+    !result.enabled -> WakeReply.STOP
+    result.hasCommands -> WakeReply.SYNC
+    else -> WakeReply.WAIT
+  }
+
+  /**
+   * 这一轮同步有没有进展：指令编号前进了，或者本机的 `lostRev` 变了。都没有就要退避——
+   * 主后台那边的条件没消失，马上再问会立刻又被叫醒，空转。
+   */
+  fun progressed(commandIdBefore: Long, commandIdAfter: Long, lostRevBefore: String, lostRevAfter: String): Boolean =
+    commandIdAfter > commandIdBefore || lostRevAfter != lostRevBefore
+
   fun next(loop: WakeLoop, event: WakeEvent): WakeStep = when (event) {
     WakeEvent.Failed -> {
       val streak = loop.errorStreak + 1
@@ -553,7 +584,8 @@ object WakeLoopPlanner {
         event.busy -> WakeStep(cleared, WakeChannelState.CONNECTED, BUSY_RETRY_MS)
         event.progressed -> WakeStep(cleared.copy(noProgressStreak = 0, lastWakeSyncAtMs = event.atMs), WakeChannelState.CONNECTED, 0)
         else -> {
-          // 有指令、同步也跑了，编号却没前进（例如取策略失败）：不退避的话服务端会立刻再回「有指令」，空转。
+          // 有指令（或丢失模式有变化）、同步也跑了，却没进展（例如取策略失败、解除时 PIN 清不掉）：
+          // 不退避的话服务端会立刻再叫一次，空转。
           val streak = loop.noProgressStreak + 1
           WakeStep(
             cleared.copy(noProgressStreak = streak, lastWakeSyncAtMs = event.atMs),

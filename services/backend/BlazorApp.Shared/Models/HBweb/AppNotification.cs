@@ -131,4 +131,22 @@ public static class AppNotificationTypes
     /// 收件人同上；正文为英文，只带数量与门店。Data 带 date（悉尼日期 yyyy-MM-dd）。同样在推送豁免表里，锁屏显示原文。
     /// </summary>
     public const string DeviceAgentBatteryDaily = "device-agent.battery-daily";
+
+    /// <summary>
+    /// 丢失模式：平板已设上解锁 PIN 并锁屏（每个案件一次），只发给标记人。正文为英文，Data 带 deviceId、caseId。
+    /// 丢失模式三种通知都是推送敏感类型：系统推送只显示通用文案、不带 data，具体内容只在收件箱里。
+    /// </summary>
+    public const string DeviceAgentLostLocked = "device-agent.lost-locked";
+
+    /// <summary>
+    /// 丢失模式：断开 10 分钟以上的丢失平板重新联网，同一案件每小时最多一条。
+    /// 发给标记人和全公司持有 DeviceRegistration.DeviceAgent.LostMode 的人。Data 带 deviceId、caseId。
+    /// </summary>
+    public const string DeviceAgentLostReconnected = "device-agent.lost-reconnected";
+
+    /// <summary>
+    /// 丢失模式：自动拍的照片第一张入库（同一条指令一次），发给上一种的收件人里同时持有
+    /// DeviceRegistration.DeviceAgent.ViewPhoto 的人。Data 带 deviceId、caseId、commandId，不含照片。
+    /// </summary>
+    public const string DeviceAgentLostPhotoUploaded = "device-agent.lost-photo-uploaded";
 }

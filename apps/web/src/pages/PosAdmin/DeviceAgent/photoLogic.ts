@@ -29,6 +29,10 @@ export const DEVICE_AGENT_PHOTO_LENSES: DeviceAgentPhotoLens[] = ['front', 'back
 
 export const DEVICE_AGENT_PHOTO_REASON_CODES: DeviceAgentPhotoReasonCode[] = ['NOT_FOUND_IN_STORE', 'SUSPECTED_STOLEN', 'OTHER']
 
+/** 丢失模式自动拍照：理由代码和下达人都是主后台写死的常量，不是人选的理由、也不是谁的登录名。 */
+export const DEVICE_AGENT_PHOTO_AUTO_REASON_CODE = 'LOST_MODE_AUTO'
+export const DEVICE_AGENT_PHOTO_AUTO_REQUESTER = 'lost-mode'
+
 export const DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS: DeviceAgentPhotoUnavailableReason[] = [
   'REVOKED',
   'NOT_IN_SCOPE',
@@ -638,10 +642,18 @@ export function formatDeviceAgentPhotoAuditActor(actor: string | null, t: TFunct
   return actor || null
 }
 
+/** 拍照指令的下达人：丢失模式自动下的显示成「系统（丢失模式）」，其余登录名原样；没有为 null。 */
+export function formatDeviceAgentPhotoRequester(requestedBy: string | null, t: TFunction): string | null {
+  return requestedBy === DEVICE_AGENT_PHOTO_AUTO_REQUESTER ? t('deviceAgent.photo.autoRequester') : requestedBy || null
+}
+
 /** 下达拍照的理由代码：认识的翻成人话，认不出的按原文显示（不当文案键用）；没有为 null。 */
 export function formatDeviceAgentPhotoReasonCode(code: string | null, t: TFunction): string | null {
   if (!code) {
     return null
+  }
+  if (code === DEVICE_AGENT_PHOTO_AUTO_REASON_CODE) {
+    return t('deviceAgent.photo.autoReason')
   }
   const known = DEVICE_AGENT_PHOTO_REASON_CODES.find((item) => item === code)
   return known ? t(`deviceAgent.photo.confirm.reasons.${known}`) : code

@@ -123,6 +123,11 @@ public static class DeviceAgentRateLimits
     public const int PhotoUploadPermitLimit = 10;
     public static readonly TimeSpan PhotoUploadWindow = TimeSpan.FromMinutes(1);
 
+    /// <summary>丢失期间补传位置：每台平板每分钟 10 次。断网一天攒的几百条分几批传，正常在线时两分钟才一次。</summary>
+    public const string LostLocationPolicy = "device-agent-lost-location";
+    public const int LostLocationPermitLimit = 10;
+    public static readonly TimeSpan LostLocationWindow = TimeSpan.FromMinutes(1);
+
     public static void Configure(RateLimiterOptions options)
     {
         options.AddPolicy(
@@ -140,13 +145,25 @@ public static class DeviceAgentRateLimits
                     QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                     Window = PhotoUploadWindow,
                 }));
+        options.AddPolicy(
+            LostLocationPolicy,
+            context => RateLimitPartition.GetFixedWindowLimiter(
+                ResolveLostLocationPartitionKey(context),
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    AutoReplenishment = true,
+                    PermitLimit = LostLocationPermitLimit,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    Window = LostLocationWindow,
+                }));
 
-        // 照片上传被限流回 429（管家见 429 留着照片下一轮重试）；别的策略照旧交给之前注册的处理。
+        // 照片、丢失位置上传被限流回 429（管家见 429 留着下一轮重试）；别的策略照旧交给之前注册的处理。
         var previousOnRejected = options.OnRejected;
         options.OnRejected = async (context, cancellationToken) =>
         {
             if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName
-                != PhotoUploadPolicy)
+                is not (PhotoUploadPolicy or LostLocationPolicy))
             {
                 if (previousOnRejected is not null)
                 {
@@ -169,12 +186,19 @@ public static class DeviceAgentRateLimits
     /// 照片上传按平板分区（请求头里的设备编号，限流在认证之前，所以只取形状合法的编号），
     /// 编号不合法的按来源 IP 分区，免得乱填编号绕开限流。
     /// </summary>
-    public static string ResolvePhotoPartitionKey(HttpContext context)
+    public static string ResolvePhotoPartitionKey(HttpContext context) =>
+        ResolveDevicePartitionKey(context, "device-agent-photo");
+
+    /// <summary>丢失位置补传的分区：规则同照片，前缀不同，两边的次数互不占用。</summary>
+    public static string ResolveLostLocationPartitionKey(HttpContext context) =>
+        ResolveDevicePartitionKey(context, "device-agent-lost-location");
+
+    private static string ResolveDevicePartitionKey(HttpContext context, string prefix)
     {
         var deviceId = context.Request.Headers["X-Device-Agent-Id"].ToString().Trim().ToLowerInvariant();
         return DeviceAgentCredentials.IsDeviceIdShapeValid(deviceId)
-            ? $"device-agent-photo:{deviceId}"
-            : $"device-agent-photo-{ResolvePartitionKey(context)}";
+            ? $"{prefix}:{deviceId}"
+            : $"{prefix}-{ResolvePartitionKey(context)}";
     }
 
     public static string ResolvePartitionKey(HttpContext context)

@@ -1,9 +1,9 @@
-// 详情 · 查找设备：能否查找的结论、位置（地图 + 最新一条 + 最近 N 天轨迹）、立即定位 / 响铃 / 停止、远程拍照。
+// 详情 · 查找设备：能否查找的结论、位置（地图 + 最新一条 + 最近 N 天轨迹）、立即定位 / 响铃 / 停止、远程拍照、丢失模式。
 // 看位置要 ViewLocation，下指令要 FindDevice，拍照要 TakePhoto，看照片要 ViewPhoto，各自分开判断：没有的那一块不显示。
 // 最近一次拍照的状态随设备行返回，能看查找设备的人都能看到。
+// 丢失模式（lost-section）：有开着的案件时放在最上面；没有案件时标记入口放在最下面，平时不打扰找平板。
 import { useState } from "react";
-import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
-import * as Linking from "expo-linking";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { Text } from "react-native-paper";
 import { StatusTag } from "@/components/device-management/primitives";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
@@ -13,9 +13,7 @@ import { DEVICE_AGENT_DEFAULT_LOCATION_DAYS } from "./api";
 import { DeviceAgentCommandSummary } from "./command-summary";
 import { useDeviceAgentFindCommand, useDeviceAgentLocations } from "./hooks";
 import {
-  buildDeviceAgentMapLinks,
   DEVICE_AGENT_DND_VALUES,
-  DEVICE_AGENT_LOCATION_REASONS,
   DEVICE_AGENT_RING_END_REASONS,
   findLatestDeviceAgentFix,
   getDeviceAgentCommandDelivery,
@@ -23,7 +21,6 @@ import {
   getDeviceAgentFindCommandType,
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentKnownValue,
-  getDeviceAgentLocationError,
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
   getDeviceAgentPhotoBlocker,
@@ -33,17 +30,16 @@ import {
   type DeviceAgentFindDeviceStatus,
   type DeviceAgentPhotoBlocker,
 } from "./logic";
+import { LocationRows, locationErrorText, openDeviceAgentMaps, TrackList } from "./location-parts";
+import { LostCaseSection, MarkLostSection } from "./lost-section";
 import { OsmMap } from "./osm-map";
 import { PhotoListSection, PhotoStatusCard, shouldShowDeviceAgentPhoto } from "./photo-section";
 import { TakePhotoSheet } from "./photo-sheet";
 import { DEVICE_AGENT_ERROR_KEYS, formatDeviceAgentDateTime, formatDeviceAgentTitle, type DeviceAgentTone } from "./presentation";
-import type { DeviceAgentDevice, DeviceAgentFindCommandType, DeviceAgentHeartbeatSound, DeviceAgentLocation } from "./types";
-import { ActionButton, DeviceAgentBanner, HintText, InfoRows, SectionCard, deviceAgentStyles } from "./ui";
+import type { DeviceAgentDevice, DeviceAgentFindCommandType, DeviceAgentHeartbeatSound } from "./types";
+import { ActionButton, DeviceAgentBanner, HintText, SectionCard, deviceAgentStyles } from "./ui";
 
 type Translate = ReturnType<typeof useAppTranslation>["t"];
-
-// 轨迹列表一次最多画这么多条（接口最多给 2000 条），够用且不拖慢滚动。
-const TRACK_LIMIT = 50;
 
 const FIND_STATUS_TONES: Record<DeviceAgentFindDeviceStatus, DeviceAgentTone> = {
   ready: "ok",
@@ -62,11 +58,13 @@ const FIND_ACTION_ICONS: Record<DeviceAgentFindCommandType, string> = {
 export function FindDeviceTab({
   device,
   access,
+  now,
   t,
   onMessage,
 }: {
   device: DeviceAgentDevice;
   access: DeviceAgentAccess;
+  now: number;
   t: Translate;
   onMessage: (message: string) => void;
 }) {
@@ -135,6 +133,18 @@ export function FindDeviceTab({
 
   return (
     <View style={styles.stack}>
+      {device.lostCase ? (
+        // 换了案件（结案后又标记）就重新挂载：展开的轨迹、开着的弹层不能带到新案件上。
+        <LostCaseSection
+          key={device.lostCase.caseId}
+          device={device}
+          summary={device.lostCase}
+          access={access}
+          now={now}
+          t={t}
+          onMessage={onMessage}
+        />
+      ) : null}
       <DeviceAgentBanner tone={FIND_STATUS_TONES[status]} title={bannerTitle} lines={bannerLines} />
       {status === "ready" && isDeviceAgentSilentDnd(sound) ? (
         <DeviceAgentBanner tone="warn" title={t("findDevice.dndSilentWarning")} />
@@ -192,6 +202,7 @@ export function FindDeviceTab({
 
       {showPhoto ? <PhotoStatusCard device={device} canViewPhoto={access.canViewPhoto} t={t} /> : null}
       {showPhoto && access.canViewPhoto ? <PhotoListSection device={device} t={t} /> : null}
+      {device.lostCase ? null : <MarkLostSection device={device} access={access} t={t} onMessage={onMessage} />}
 
       {access.canTakePhoto ? (
         <TakePhotoSheet
@@ -244,19 +255,6 @@ function ringLine(sound: DeviceAgentHeartbeatSound | null, t: Translate): string
   });
 }
 
-function locationErrorText(code: string | null, t: Translate): string | null {
-  const error = getDeviceAgentLocationError(code);
-  if (!error) return null;
-  return t(`findDevice.location.error.${error}`, { code });
-}
-
-function batteryText(location: DeviceAgentLocation, t: Translate): string {
-  if (location.batteryPercent === null) return "—";
-  return t(location.charging ? "findDevice.location.batteryCharging" : "findDevice.location.batteryValue", {
-    percent: location.batteryPercent,
-  });
-}
-
 /** 位置：最新一条画在地图上（点了才加载瓦片），下面是来源 / Wi-Fi / 公网 IP / 电量，再往下可展开轨迹列表。 */
 function LocationSection({ device, t, onMessage }: { device: DeviceAgentDevice; t: Translate; onMessage: (message: string) => void }) {
   const days = DEVICE_AGENT_DEFAULT_LOCATION_DAYS;
@@ -298,16 +296,7 @@ function LocationSection({ device, t, onMessage }: { device: DeviceAgentDevice; 
 
   const openMaps = async () => {
     if (!latestFix || latestFix.latitude === null || latestFix.longitude === null) return;
-    const links = buildDeviceAgentMapLinks(Platform.OS, latestFix.latitude, latestFix.longitude);
-    try {
-      await Linking.openURL(links.primary);
-    } catch {
-      try {
-        await Linking.openURL(links.fallback);
-      } catch {
-        onMessage(t("find.navigateFailed"));
-      }
-    }
+    if (!(await openDeviceAgentMaps(latestFix.latitude, latestFix.longitude))) onMessage(t("find.navigateFailed"));
   };
 
   return (
@@ -377,54 +366,6 @@ function LocationSection({ device, t, onMessage }: { device: DeviceAgentDevice; 
   );
 }
 
-function LocationRows({ location, t }: { location: DeviceAgentLocation; t: Translate }) {
-  const reason = getDeviceAgentKnownValue(location.reason, DEVICE_AGENT_LOCATION_REASONS);
-  const reasonText = reason ? t(`findDevice.location.reason.${reason}`) : location.reason;
-  const provider = [location.provider, reasonText ? `（${reasonText}）` : null].filter(Boolean).join("");
-  return (
-    <InfoRows
-      items={[
-        { label: t("findDevice.location.provider"), value: provider || "—" },
-        { label: t("findDevice.location.wifi"), value: location.wifiSsid || t("findDevice.location.wifiNone") },
-        { label: t("findDevice.location.clientIp"), value: location.clientIp || "—", mono: true },
-        { label: t("findDevice.location.battery"), value: batteryText(location, t) },
-      ]}
-    />
-  );
-}
-
-/** 最近 N 天的轨迹：新的在前，一条一行（时间、坐标与精度或取不到的原因、Wi-Fi / 公网 IP、电量）。 */
-function TrackList({ items, t }: { items: DeviceAgentLocation[]; t: Translate }) {
-  const shown = items.slice(0, TRACK_LIMIT);
-  return (
-    <View style={styles.track}>
-      {shown.map((item) => {
-        const hasFix = item.latitude !== null && item.longitude !== null;
-        const position = hasFix
-          ? [
-            `${item.latitude?.toFixed(5)}, ${item.longitude?.toFixed(5)}`,
-            item.accuracyMeters !== null ? t("findDevice.location.accuracyValue", { meters: Math.round(item.accuracyMeters) }) : null,
-          ].filter(Boolean).join(" · ")
-          : locationErrorText(item.errorCode, t) ?? t("findDevice.location.noCoordinates");
-        return (
-          <View key={item.id} style={styles.trackRow}>
-            <View style={styles.trackHead}>
-              <Text style={styles.trackTime}>{formatDeviceAgentDateTime(getDeviceAgentLocationTime(item))}</Text>
-              {item.isStale ? <StatusTag tone="warn" label={t("findDevice.location.stale")} /> : null}
-              <Text style={styles.trackBattery}>{batteryText(item, t)}</Text>
-            </View>
-            <Text style={[styles.trackText, !hasFix && styles.trackError]} selectable>{position}</Text>
-            <Text style={styles.trackMeta} numberOfLines={1}>
-              {[item.wifiSsid || t("findDevice.location.wifiNone"), item.clientIp].filter(Boolean).join(" · ")}
-            </Text>
-          </View>
-        );
-      })}
-      {items.length > TRACK_LIMIT ? <HintText>{t("find.trackLimited", { count: TRACK_LIMIT })}</HintText> : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   stack: { gap: HB_SPACING.sm },
   photoRow: { gap: 4 },
@@ -441,12 +382,4 @@ const styles = StyleSheet.create({
   },
   padded: { padding: HB_SPACING.md, paddingTop: HB_SPACING.sm, gap: HB_SPACING.sm },
   staleRow: { gap: 4 },
-  track: { borderTopWidth: 1, borderTopColor: HB_COLORS.outlineMuted },
-  trackRow: { gap: 2, paddingVertical: HB_SPACING.xs, borderBottomWidth: 1, borderBottomColor: HB_COLORS.outlineMuted },
-  trackHead: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
-  trackTime: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "600", color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
-  trackBattery: { fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
-  trackText: { fontSize: 13, lineHeight: 19, color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
-  trackError: { color: HB_COLORS.warning },
-  trackMeta: { fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
 });

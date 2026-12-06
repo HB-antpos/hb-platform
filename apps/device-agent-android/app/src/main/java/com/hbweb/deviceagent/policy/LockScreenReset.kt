@@ -6,10 +6,11 @@ import android.content.Context
 import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.core.LockResetStatus
+import com.hbweb.deviceagent.core.LostModeRules
 import java.security.SecureRandom
 
 /**
- * 远程重置锁屏密码（店员忘记密码时用）。
+ * 远程重置锁屏密码（店员忘记密码时用），以及丢失模式设锁屏 PIN。
  *
  * 靠的是安卓给设备所有者的「重置令牌」：管家事先向系统登记一个随机令牌，之后凭它就能清空密码，
  * 不需要知道旧密码。令牌只存在本机、不上传——总部只能说「重置」，手里没有能重置的东西。
@@ -46,12 +47,26 @@ internal class LockScreenReset(context: Context, private val store: AgentStore) 
   fun status(): LockResetStatus = LockResetStatus(tokenRegistered = store.resetToken != null, tokenActive = isActive())
 
   /** 清空锁屏密码。@return 失败原因；成功为 null。 */
-  fun clearPassword(): String? {
+  fun clearPassword(): String? = resetTo("")
+
+  /**
+   * 设锁屏 PIN（丢失模式用）。平板上原来有密码的话会被换掉，未解锁时也能设。
+   * 不是 4–16 位数字的一律不设：空串在系统那里是「清掉密码」，绝不能当成设成功。
+   * @return 失败原因；成功为 null。
+   */
+  fun setPassword(pin: String): String? =
+    if (LostModeRules.isPin(pin)) resetTo(pin) else LostModeRules.ERROR_ILLEGAL_ARGUMENT
+
+  /**
+   * flags 固定用 0：RESET_PASSWORD_REQUIRE_ENTRY 可能把管家自己之后清密码也挡住；
+   * RESET_PASSWORD_DO_NOT_ASK_CREDENTIALS_ON_BOOT 会让平板开机不要密码。
+   */
+  private fun resetTo(password: String): String? {
     val token = store.resetToken ?: return "NO_TOKEN"
     if (!isActive()) return "TOKEN_NOT_ACTIVE"
     return try {
       // 空字符串 = 不设密码。
-      if (manager.resetPasswordWithToken(admin, "", token, 0)) null else "REJECTED_BY_SYSTEM"
+      if (manager.resetPasswordWithToken(admin, password, token, 0)) null else "REJECTED_BY_SYSTEM"
     } catch (error: SecurityException) {
       "SECURITY_EXCEPTION"
     } catch (error: IllegalStateException) {

@@ -473,8 +473,15 @@ public sealed partial class DeviceAgentService
         var alertsPurged = await PurgeAsync<DeviceAgentBatteryAlert>(
             item => item.ClosedAtUtc != null && item.ClosedAtUtc < alertCutoff, "DeviceAgentBatteryAlert", "ClosedAtUtc", alertCutoff, cancellationToken);
         // 位置表原来只在写入时删「这一台」的旧行，吊销或恢复出厂后不再写入的平板旧行一直留着；这里按全表补上。
+        // 丢失案件的位置不按 90 天删：案件开着时不删，结案满 90 天由下面那一步整案删。
         var locationsPurged = await PurgeAsync<DeviceAgentLocation>(
-            item => item.ReceivedAtUtc < locationCutoff, "DeviceAgentLocation", "ReceivedAtUtc", locationCutoff, cancellationToken);
+            item => item.ReceivedAtUtc < locationCutoff && item.LostCaseId == null,
+            "DeviceAgentLocation",
+            "ReceivedAtUtc",
+            locationCutoff,
+            cancellationToken,
+            extraCondition: "AND [LostCaseId] IS NULL");
+        locationsPurged += await PurgeLostCaseLocationsAsync(now, cancellationToken);
 
         return new DeviceAgentBatteryDailyResult(dailyRows, raised, closed, samplesPurged, dailyPurged, alertsPurged, locationsPurged);
     }
@@ -519,14 +526,16 @@ public sealed partial class DeviceAgentService
 
     /// <summary>
     /// 删 column &lt; cutoff 的行。SQL Server 上按批删（DELETE TOP），每批 5000 行，避免长事务；
-    /// 其它库（单测用的 SQLite）一次删。表名、列名都是代码里的常量，不来自外部输入。
+    /// 其它库（单测用的 SQLite）一次删。表名、列名、extraCondition 都是代码里的常量，不来自外部输入；
+    /// 传了 extraCondition 时 predicate 要写同样的条件，否则两种库删的不一样。
     /// </summary>
     private async Task<int> PurgeAsync<T>(
         Expression<Func<T, bool>> predicate,
         string table,
         string column,
         DateTime cutoff,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string extraCondition = "")
         where T : class, new()
     {
         if (db.CurrentConnectionConfig.DbType != DbType.SqlServer)
@@ -539,7 +548,7 @@ public sealed partial class DeviceAgentService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var deleted = await db.Ado.ExecuteCommandAsync(
-                $"DELETE TOP ({PurgeBatchSize}) FROM [dbo].[{table}] WHERE [{column}] < @cutoff",
+                $"DELETE TOP ({PurgeBatchSize}) FROM [dbo].[{table}] WHERE [{column}] < @cutoff {extraCondition}",
                 new SugarParameter("@cutoff", cutoff));
             total += deleted;
             if (deleted < PurgeBatchSize)

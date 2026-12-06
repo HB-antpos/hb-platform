@@ -1,5 +1,5 @@
-import { FileSearchOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Checkbox, Empty, Input, Modal, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd'
+import { AlertOutlined, FileSearchOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { Alert, Badge, Button, Card, Checkbox, Empty, Input, Modal, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +23,7 @@ import {
   DeviceAgentAppCell,
   DeviceAgentBatteryCell,
   DeviceAgentKioskCell,
-  DeviceAgentStatusTag,
+  DeviceAgentStatusTags,
   EMPTY_VALUE,
   TwoLine,
   formatDeviceAgentModel,
@@ -39,9 +39,13 @@ import {
   DEVICE_AGENT_RUSTDESK_PACKAGE,
   countDeviceAgentAttention,
   findDeviceAgentApp,
-  getDeviceAgentDeviceStatus,
+  isDeviceAgentAttention,
   resolveDeviceAgentErrorMessage,
 } from './logic'
+import LostBanner from './LostBanner'
+import LostCasesDrawer from './LostCasesDrawer'
+import { countDeviceAgentOpenLostCases, sortDeviceAgentLostFirst } from './lostLogic'
+import './lostMode.css'
 import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'
 import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
 import PolicyPanel, { type DeviceAgentPolicyDirtyState } from './PolicyPanel'
@@ -50,8 +54,6 @@ import PolicyPanel, { type DeviceAgentPolicyDirtyState } from './PolicyPanel'
 registerPageMessages({ zh: deviceAgentMessagesZh, en: deviceAgentMessagesEn })
 
 type DeviceAgentViewMode = 'devices' | 'policy'
-
-const ATTENTION_STATUSES = new Set(['stale', 'notOwner', 'attention'])
 
 export default function DeviceAgentPage() {
   const { t } = useTranslation()
@@ -65,6 +67,9 @@ export default function DeviceAgentPage() {
   // 远程拍照同样两个单独的权限：下拍照指令与看照片（列表、取图、下载、保全、删除）分开授。
   const canTakePhoto = access.hasPermission(P.DeviceRegistration.DeviceAgentTakePhoto)
   const canViewPhoto = access.hasPermission(P.DeviceRegistration.DeviceAgentViewPhoto)
+  // 丢失模式也是两个单独的权限：标记丢失 / 看案件 / 已找回，与看解锁 PIN 分开授。
+  const canLostMode = access.hasPermission(P.DeviceRegistration.DeviceAgentLostMode)
+  const canViewLostPin = access.hasPermission(P.DeviceRegistration.DeviceAgentViewLostPin)
 
   const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
   // 策略页有未保存修改：切到「受管平板」前先问（只切换策略页左侧的分类不会丢）。
@@ -87,6 +92,7 @@ export default function DeviceAgentPage() {
   const [changeStoreTarget, setChangeStoreTarget] = useState<DeviceAgentDevice | null>(null)
   const [unlockTarget, setUnlockTarget] = useState<DeviceAgentDevice | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
+  const [lostCasesOpen, setLostCasesOpen] = useState(false)
   // 拍照审计抽屉只挂一份：工具栏按钮打开时不带预设，照片组的「审计」带上指令号；每次打开 key 加一，筛选按这次的预设重来。
   const [photoAuditOpen, setPhotoAuditOpen] = useState(false)
   const [photoAuditPreset, setPhotoAuditPreset] = useState<PhotoAuditDrawerPreset>({ key: 0 })
@@ -151,7 +157,7 @@ export default function DeviceAgentPage() {
   const visibleDevices = useMemo(() => {
     const needle = keyword.trim().toLowerCase()
     const matched = devices.filter((device) => {
-      if (attentionOnly && !ATTENTION_STATUSES.has(getDeviceAgentDeviceStatus(device))) {
+      if (attentionOnly && !isDeviceAgentAttention(device)) {
         return false
       }
       if (!needle) {
@@ -161,7 +167,9 @@ export default function DeviceAgentPage() {
         .some((value) => value?.toLowerCase().includes(needle))
     })
     // 电池异常：只留有未结电池告警的平板，并按最高级别排序（告警在前、关注在后）。
-    return batteryAbnormalOnly ? filterDeviceAgentBatteryAbnormal(matched) : matched
+    const listed = batteryAbnormalOnly ? filterDeviceAgentBatteryAbnormal(matched) : matched
+    // 丢失的平板重新联网、还没人处理：不管怎么筛都排在最前。
+    return sortDeviceAgentLostFirst(listed)
   }, [attentionOnly, batteryAbnormalOnly, devices, keyword, storeNameMap])
 
   const detailDevice = useMemo(
@@ -169,6 +177,7 @@ export default function DeviceAgentPage() {
     [detailDeviceId, devices],
   )
   const currentPolicyVersion = policy?.policyVersion ?? 0
+  const openLostCaseCount = useMemo(() => countDeviceAgentOpenLostCases(devices), [devices])
 
   const submitRevoke = async () => {
     if (!revokeTarget) {
@@ -209,6 +218,7 @@ export default function DeviceAgentPage() {
         DEVICE_AGENT_DEVICE_REVOKED: t('deviceAgent.errors.DEVICE_AGENT_DEVICE_REVOKED'),
         DEVICE_AGENT_LOCK_RESET_UNAVAILABLE: t('deviceAgent.errors.DEVICE_AGENT_LOCK_RESET_UNAVAILABLE'),
         DEVICE_AGENT_COMMAND_PENDING: t('deviceAgent.errors.DEVICE_AGENT_COMMAND_PENDING'),
+        DEVICE_AGENT_LOST_MODE_ACTIVE: t('deviceAgent.errors.DEVICE_AGENT_LOST_MODE_ACTIVE'),
       }))
       // 被拒多半是页面上的状态旧了（平板刚被吊销、别人刚下达过）：重读一遍，按钮才会跟上。
       void loadDevices()
@@ -230,8 +240,8 @@ export default function DeviceAgentPage() {
     {
       title: t('deviceAgent.columns.status'),
       key: 'status',
-      width: 100,
-      render: (_, device) => <DeviceAgentStatusTag status={getDeviceAgentDeviceStatus(device)} t={t} />,
+      width: 140,
+      render: (_, device) => <DeviceAgentStatusTags device={device} t={t} />,
     },
     {
       title: t('deviceAgent.columns.device'),
@@ -396,6 +406,11 @@ export default function DeviceAgentPage() {
           >
             {t('common.refresh')}
           </Button>
+          {canLostMode ? (
+            <Badge count={openLostCaseCount} size="small" title={t('deviceAgent.lost.cases.openCount', { count: openLostCaseCount })}>
+              <Button icon={<AlertOutlined />} onClick={() => setLostCasesOpen(true)}>{t('deviceAgent.lost.cases.title')}</Button>
+            </Badge>
+          ) : null}
           {canViewPhoto ? (
             <Button icon={<FileSearchOutlined />} onClick={() => openPhotoAudit()}>
               {t('deviceAgent.photoAudit.open')}
@@ -409,6 +424,16 @@ export default function DeviceAgentPage() {
         </Space>
       )}
     >
+      {/* 丢失模式横幅：两种视图都放在最上面。只有能处理的人（LostMode）才显示。 */}
+      {canLostMode ? (
+        <LostBanner
+          devices={devices}
+          storeLabel={storeLabel}
+          onOpenCases={() => setLostCasesOpen(true)}
+          onOpenDevice={setDetailDeviceId}
+        />
+      ) : null}
+
       {viewMode === 'devices' ? (
         <Card size="small">
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
@@ -437,7 +462,8 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1660 }}
+              rowClassName={(device) => (device.lostCase ? 'da-lost-row' : '')}
+              scroll={{ x: 1700 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (
@@ -478,6 +504,8 @@ export default function DeviceAgentPage() {
         canViewPhoto={canViewPhoto}
         // 拍照确认框要如实说「拍完会不会提示店员」：策略还没读到时按默认（提示）。
         photoNoticeAfterCapture={policy?.document.findDevice.photo.noticeAfterCapture ?? true}
+        canLostMode={canLostMode}
+        canViewLostPin={canViewLostPin}
         onDeviceUpdated={(updated) => {
           // 用服务端返回的这一行替换本地行，不必整表重读；抽屉读的也是这份列表，会跟着变。
           setDevices((current) => current.map((item) => (item.deviceId === updated.deviceId ? updated : item)))
@@ -495,6 +523,23 @@ export default function DeviceAgentPage() {
           stores={stores}
           storeLabel={storeLabel}
           onClose={() => setPhotoAuditOpen(false)}
+        />
+      ) : null}
+
+      {/* 丢失案件：只有 LostMode 权限才挂载；打开抽屉才请求。 */}
+      {canLostMode ? (
+        <LostCasesDrawer
+          open={lostCasesOpen}
+          storeLabel={storeLabel}
+          canViewLostPin={canViewLostPin}
+          canTakePhoto={canTakePhoto}
+          canViewLocation={canViewLocation}
+          onClose={() => setLostCasesOpen(false)}
+          onOpenDevice={(deviceId) => {
+            setLostCasesOpen(false)
+            setDetailDeviceId(deviceId)
+          }}
+          onChanged={loadDevices}
         />
       ) : null}
 
@@ -549,6 +594,8 @@ export default function DeviceAgentPage() {
                 device: revokeTarget.serialNumber || formatDeviceAgentModel(revokeTarget),
               })}
             </span>
+            {/* 丢失中的平板吊销后取不到策略，定位和远程解除都没了。只提醒、不拦：放弃找回的确实要吊销。 */}
+            {revokeTarget.lostCase ? <Alert type="error" showIcon message={t('deviceAgent.revoke.lostNote')} /> : null}
             <Typography.Text type="secondary">{t('deviceAgent.revoke.scopeNote')}</Typography.Text>
             <Typography.Text type="secondary">{t('deviceAgent.revoke.kioskNote')}</Typography.Text>
           </Space>

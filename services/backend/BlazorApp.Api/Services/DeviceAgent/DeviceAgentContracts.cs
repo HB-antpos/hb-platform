@@ -47,6 +47,23 @@ public static class DeviceAgentErrorCodes
 
     /// <summary>单台平板的锁机设置没存进去（数据库出错），可以重试。</summary>
     public const string KioskOverrideSaveFailed = "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED";
+
+    /// <summary>这台平板现在不能标记丢失：管家太旧，或查找设备没覆盖它。</summary>
+    public const string LostModeUnavailable = "DEVICE_AGENT_LOST_MODE_UNAVAILABLE";
+
+    /// <summary>平板在丢失模式中：不能重复标记，也不能单独重置锁屏密码（会把 PIN 清掉），要用「已找回」。</summary>
+    public const string LostModeActive = "DEVICE_AGENT_LOST_MODE_ACTIVE";
+    public const string LostCaseNotFound = "DEVICE_AGENT_LOST_CASE_NOT_FOUND";
+
+    /// <summary>案件状态不允许这个操作（例如已经点过已找回、已结案）。</summary>
+    public const string LostCaseState = "DEVICE_AGENT_LOST_CASE_STATE";
+
+    /// <summary>解锁 PIN 已清除（案件结了），或密文解不开。</summary>
+    public const string LostPinUnavailable = "DEVICE_AGENT_LOST_PIN_UNAVAILABLE";
+
+    /// <summary>这个案件不能自动拍照：平板不在拍照范围、标记时没勾、或「员工未归还」。</summary>
+    public const string LostAutoPhotoUnavailable = "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE";
+    public const string LostSaveFailed = "DEVICE_AGENT_LOST_SAVE_FAILED";
 }
 
 /// <summary>指令类型。字符串与管家 DeviceCommands 里的常量一致，改名等于改接口。</summary>
@@ -123,9 +140,10 @@ public sealed record DeviceAgentHeartbeatResponse(DateTime ReceivedAtUtc);
 
 /// <summary>
 /// 唤醒通道（长轮询）的回答。HasCommands=true：有比 after 大的待执行指令，管家立刻同步一轮；
-/// Enabled=false：这台平板不在「查找设备」范围内，管家停掉唤醒通道，等策略重新打开。
+/// Enabled=false：这台平板不在「查找设备」范围内，管家停掉唤醒通道，等策略重新打开；
+/// SyncNow=true：丢失模式有变化（标记、改留言、已找回），没有新指令也立刻同步一轮。旧版管家不认识这一项，直接忽略。
 /// </summary>
-public sealed record DeviceAgentWaitResponse(bool HasCommands, bool Enabled);
+public sealed record DeviceAgentWaitResponse(bool HasCommands, bool Enabled, bool SyncNow = false);
 
 /// <summary>下发给管家的策略。字段名与管家的 PolicyParser 一一对应，改名等于改接口。</summary>
 public sealed class DeviceAgentWirePolicy
@@ -152,6 +170,9 @@ public sealed class DeviceAgentWirePolicy
     /// 只下发采样间隔：阈值与提醒开关只在主后台用，不发给平板（第 2 期起与策略正文的类型分开）。
     /// </summary>
     public DeviceAgentWireBatteryPolicy Battery { get; init; } = new();
+
+    /// <summary>丢失模式。每份策略都带；不在丢失中只发 {"active": false}。旧版管家不认识这一项，直接忽略。</summary>
+    public DeviceAgentWireLostMode LostMode { get; init; } = DeviceAgentWireLostMode.Inactive;
 }
 
 /// <summary>下发给管家的电池一节。字段名与管家的 PolicyParser 一一对应，改名等于改接口。</summary>
@@ -686,8 +707,8 @@ public sealed class DeviceAgentDeviceDto
     public DateTime? RevokedAtUtc { get; init; }
     public string? RevokedBy { get; init; }
 
-    /// <summary>现在能不能下「重置锁屏密码」：没被吊销，且管家报告重置令牌已生效。</summary>
-    public bool CanResetLockPassword { get; init; }
+    /// <summary>现在能不能下「重置锁屏密码」：没被吊销，管家报告重置令牌已生效，而且不在丢失模式中（重置会清掉丢失 PIN）。</summary>
+    public bool CanResetLockPassword { get; set; }
 
     /// <summary>最近一条「重置锁屏密码」指令；从没下过为 null。</summary>
     public DeviceAgentCommandDto? LatestLockResetCommand { get; init; }
@@ -722,6 +743,15 @@ public sealed class DeviceAgentDeviceDto
     /// device（本机强制锁机 / 强制不锁）。见 <see cref="DeviceAgentKioskEffectiveSources"/>。
     /// </summary>
     public string KioskEffectiveSource { get; set; } = DeviceAgentKioskEffectiveSources.PolicyOff;
+
+    /// <summary>开着的丢失案件（丢失中，或已点「已找回」等平板确认）；没有为 null。</summary>
+    public DeviceAgentLostCaseSummaryDto? LostCase { get; set; }
+
+    /// <summary>现在能不能标记丢失。</summary>
+    public bool CanMarkLost { get; set; }
+
+    /// <summary>不能标记的原因：REVOKED / ALREADY_LOST / NOT_SUPPORTED（管家太旧）/ NOT_IN_SCOPE（查找设备没覆盖）。能标记为 null。</summary>
+    public string? LostUnavailableReason { get; set; }
 
     /// <summary>当前策略的「查找设备」覆盖这台平板。</summary>
     public bool FindDeviceInScope { get; init; }
@@ -863,10 +893,10 @@ public sealed class DeviceAgentLocationDto
 {
     public long Id { get; init; }
 
-    /// <summary>periodic（定时上报）/ locate（总部「立即定位」）。</summary>
+    /// <summary>periodic（定时上报）/ locate（总部「立即定位」）/ lost（丢失模式高频定位）。</summary>
     public string Reason { get; init; } = string.Empty;
 
-    /// <summary>平板取到位置的时间（平板时钟）；没取到位置为 null。</summary>
+    /// <summary>平板取到位置的时间（平板时钟）；没取到位置为 null（丢失模式的点没取到也有）。</summary>
     public DateTime? CapturedAtUtc { get; init; }
 
     /// <summary>主后台收到的时间（服务器时钟）。</summary>

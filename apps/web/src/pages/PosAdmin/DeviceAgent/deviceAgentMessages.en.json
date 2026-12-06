@@ -88,7 +88,8 @@
       "ok": "Revoke",
       "success": "Revoked",
       "failed": "Could not revoke. Try again shortly.",
-      "kioskNote": "If this tablet is locked in kiosk mode, the agent releases the lock about an hour after it is revoked."
+      "kioskNote": "If this tablet is locked in kiosk mode, the agent releases the lock about an hour after it is revoked.",
+      "lostNote": "This tablet is in lost mode. After revoking, HQ can no longer locate it or remove the screen lock PIN remotely. If it has been found, use “Found” first and revoke once the tablet confirms."
     },
     "lockReset": {
       "title": "Screen lock",
@@ -99,7 +100,8 @@
         "revoked": "This tablet is revoked and cannot receive commands.",
         "pending": "Already requested. Waiting for the tablet to carry it out.",
         "agentTooOld": "Not yet: the tablet has not reported whether it is ready (the agent is too old, or it has never reported).",
-        "tokenInactive": "Not yet: someone must unlock this tablet once with the current passcode before it can be reset remotely."
+        "tokenInactive": "Not yet: someone must unlock this tablet once with the current passcode before it can be reset remotely.",
+        "lostMode": "This tablet is in lost mode. Use “Found” to end it."
       },
       "latest": "Latest reset",
       "none": "Never reset",
@@ -233,7 +235,14 @@
       "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "Photo storage is unavailable right now (not configured on the server, or cannot be read). Try again later or contact an administrator",
       "DEVICE_AGENT_PHOTO_NOT_FOUND": "The photo was deleted, has expired or does not exist. Please refresh",
       "DEVICE_AGENT_PHOTO_HELD": "This photo is on hold. Release the hold before deleting it",
-      "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "Could not save this tablet's kiosk setting. Try again shortly."
+      "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "Could not save this tablet's kiosk setting. Try again shortly.",
+      "DEVICE_AGENT_LOST_MODE_UNAVAILABLE": "This tablet cannot be marked as lost right now. Refresh to see why.",
+      "DEVICE_AGENT_LOST_MODE_ACTIVE": "This tablet is in lost mode. Use “Found” to end it.",
+      "DEVICE_AGENT_LOST_CASE_NOT_FOUND": "This lost case was not found.",
+      "DEVICE_AGENT_LOST_CASE_STATE": "The case has changed. Refresh and try again.",
+      "DEVICE_AGENT_LOST_PIN_UNAVAILABLE": "The unlock PIN for this case has been erased or cannot be read.",
+      "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE": "Automatic photos are not available for this case right now.",
+      "DEVICE_AGENT_LOST_SAVE_FAILED": "Could not save. Please try again later."
     },
     "policy": {
       "neverSavedTitle": "No policy has been saved yet",
@@ -672,6 +681,8 @@
         "BLOCKED": "Cannot lock",
         "FAILED": "Error"
       },
+      "lostPaused": "Paused (lost)",
+      "lostPausedHint": "The kiosk lock is paused while the tablet is in lost mode. This is not a fault. It locks again as the policy says once lost mode ends.",
       "stateHint": {
         "OFF": "The policy does not ask for kiosk mode, and the tablet is not locked.",
         "LOCKED": "Locked as the policy requires.",
@@ -707,7 +718,8 @@
       "screenLockSet": "Screen lock",
       "screenLockSetValue": {
         "yes": "Set (the agent clears it automatically)",
-        "no": "None"
+        "no": "None",
+        "lost": "Set (kept while in lost mode)"
       },
       "rustdeskAccessibility": "RustDesk accessibility",
       "rustdeskAccessibilityValue": {
@@ -957,7 +969,8 @@
         "lastHeartbeat": "Last report",
         "reason": {
           "periodic": "Scheduled",
-          "locate": "Locate now"
+          "locate": "Locate now",
+          "lost": "Lost mode"
         },
         "error": {
           "PERMISSION_DENIED": "The agent has no location permission, so there are no coordinates.",
@@ -1307,7 +1320,9 @@
           "ok": "Download"
         },
         "downloadFailed": "Download failed. Please try again later"
-      }
+      },
+      "autoRequester": "System (lost mode)",
+      "autoReason": "Automatic photos in lost mode"
     },
     "photoAudit": {
       "open": "Photo audit",
@@ -1359,6 +1374,308 @@
       "empty": "No photo audit records in the last {{days}} days",
       "emptyFiltered": "No matching records in the last {{days}} days",
       "loadFailed": "Couldn't load the photo audit. Please try again later."
+    },
+    "lost": {
+      "title": "Lost mode",
+      "ready": "Can be marked as lost.",
+      "status": {
+        "OPEN": "Lost",
+        "RELEASING": "Ending lost mode",
+        "CLOSED": "Closed"
+      },
+      "statusHint": {
+        "OPEN": "Marked as lost. The store cannot use it for sales until head office ends lost mode.",
+        "RELEASING": "Marked as found. Lost mode ends once the tablet is online.",
+        "CLOSED": "The tablet has left lost mode."
+      },
+      "caseNumber": "Case #{{id}}",
+      "noPermission": "Your account does not have the Lost mode (managed tablets) permission, so only the status is shown.",
+      "loadFailed": "Could not load the case. Please try again later.",
+      "refreshHint": "Reload the case, timeline and track",
+      "unknownReason": "unknown reason",
+      "reasonWithNote": "{{reason}} ({{note}})",
+      "retainUntil": "Locations and automatic photos are kept until {{at}}",
+      "blocked": {
+        "REVOKED": "This tablet is revoked and cannot be marked as lost.",
+        "ALREADY_LOST": "This tablet is already in lost mode.",
+        "NOT_SUPPORTED": "The agent on this tablet is too old for lost mode.",
+        "NOT_IN_SCOPE": "The policy's Find device does not cover this store, so it cannot be marked as lost.",
+        "UNAVAILABLE": "This tablet cannot be marked as lost right now. Refresh and try again."
+      },
+      "reasons": {
+        "STOLEN": "Probably stolen",
+        "MISSING": "Cannot be found in store",
+        "NOT_RETURNED": "Not returned by staff",
+        "OTHER": "Other"
+      },
+      "foundReasons": {
+        "FOUND": "Found",
+        "MISTAKEN": "Marked by mistake"
+      },
+      "fields": {
+        "reason": "Reason",
+        "marked": "Marked",
+        "found": "Found",
+        "closed": "Closed",
+        "phone": "Contact phone",
+        "message": "Lock screen message",
+        "pin": "Unlock PIN",
+        "lock": "Lock screen",
+        "lastContact": "Last contact",
+        "reconnects": "Back online"
+      },
+      "phoneHint": "Shown on the lock screen. Whoever finds the tablet will call this number.",
+      "phoneIssue": {
+        "required": "Enter a contact phone number",
+        "tooLong": "The phone number can be at most {{max}} characters",
+        "invalid": "Enter an Australian landline, mobile, or 13 / 1300 / 1800 number"
+      },
+      "messageIssue": {
+        "required": "Enter a lock screen message",
+        "tooLong": "The message can be at most {{max}} characters"
+      },
+      "locked": "Locked ({{at}})",
+      "lockedBefore": "Was locked ({{at}})",
+      "waitingForLock": "Not locked yet. Waiting for the tablet to confirm.",
+      "neverLocked": "The tablet never reported locking",
+      "waitingForLockTitle": "The tablet is not locked yet",
+      "waitingForLockHint": "If the tablet is online it locks within seconds. If it is offline, it locks as soon as it connects.",
+      "releasingTitle": "Marked as found. Waiting for the tablet to confirm.",
+      "releasingHint": "Lost mode ends once the tablet is online; until then, open it with the unlock PIN. The case closes when the tablet confirms.",
+      "mark": {
+        "action": "Mark as lost",
+        "title": "Mark this tablet as lost?",
+        "target": "The tablet {{device}} at {{store}} will be marked as lost.",
+        "intro": "The tablet locks and shows the message and phone number below. If it is offline, it locks as soon as it connects.",
+        "success": "Marked as lost. Waiting for the tablet to confirm.",
+        "failed": "Could not mark as lost. Please try again later.",
+        "precheckFailed": "Check failed. Try again shortly.",
+        "unavailable": "Cannot be marked as lost right now: {{reason}}",
+        "likelyInUse": "This tablet is on the store network right now and is probably in use",
+        "cannotSetPin": "A lock PIN cannot be set on this tablet. It can be located but not locked.",
+        "cannotSetPinNotReturned": "A lock PIN cannot be set on this tablet, and “Not returned by staff” does not track location. It will be neither locked nor located.",
+        "network": "Network",
+        "networkValue": {
+          "STORE": "On the store network",
+          "AWAY": "Not on the store network",
+          "UNKNOWN": "Cannot tell whether it is in the store"
+        },
+        "notReturnedNote": "“Not returned by staff” only locks the tablet and shows the message. No location, no automatic photos.",
+        "note": "Details",
+        "noteOptional": "More details (optional)",
+        "notePlaceholder": "For example: when and where the tablet was last seen, police event number",
+        "noteRequiredHint": "For “Other”, explain why in at least {{min}} characters.",
+        "noteTooShort": "With “Other”, enter at least {{min}} characters of details",
+        "noteTooLong": "Details can be at most {{max}} characters",
+        "autoPhoto": "Take photos automatically when back online",
+        "autoPhotoHint": "When the tablet comes back online outside the store, each camera takes one photo. At most once an hour; stops after {{hours}} hours.",
+        "autoPhotoBlocked": {
+          "noPermission": "Your account does not have the Take remote photos (managed tablets) permission, so automatic photos cannot be turned on.",
+          "notReturned": "Automatic photos are not available for “Not returned by staff”.",
+          "notInScope": "This store is outside the remote photo scope, so automatic photos cannot be turned on."
+        },
+        "confirmSerial": "Enter the last 4 characters of the serial number",
+        "confirmDeviceId": "Enter the last 4 characters of the device ID",
+        "confirmDeviceIdHint": "This tablet has not reported a serial number. Device ID: {{deviceId}}",
+        "confirmMismatch": "The last 4 characters do not match. Check this is the right tablet.",
+        "acknowledge": "I understand the tablet locks immediately and the store cannot use it for sales until head office ends lost mode",
+        "acknowledgeInStore": "I have checked with the store and still want to mark this tablet"
+      },
+      "pin": {
+        "action": "View unlock PIN",
+        "title": "Unlock PIN",
+        "target": "Tablet {{device}}",
+        "intro": "Select View to show the PIN. It hides after {{seconds}} seconds. You can read it to the store over the phone.",
+        "audited": "Every view is recorded with your name. The PIN only opens the screen; it does not end lost mode.",
+        "view": "View",
+        "viewAgain": "View again",
+        "hideIn": "Hides in {{seconds}} s",
+        "expired": "The PIN is hidden. To see it, select View again. That adds another record.",
+        "applied": "The tablet set this PIN at {{at}}",
+        "notApplied": "The tablet has not confirmed this PIN yet, so it may not work.",
+        "failed": "Could not get the PIN. Please try again later."
+      },
+      "pinStage": {
+        "applied": "Set on the tablet ({{at}})",
+        "waiting": "Waiting for the tablet to confirm",
+        "failed": "Not set: {{reason}}. The tablet cannot be locked for now.",
+        "clearFailed": "The tablet could not clear the PIN ({{reason}}). It keeps trying.",
+        "erased": "Erased"
+      },
+      "pinError": {
+        "NO_TOKEN": "No reset token on the tablet",
+        "TOKEN_NOT_ACTIVE": "The reset token is not active yet (unlock once with the current passcode first)",
+        "REJECTED_BY_SYSTEM": "Android rejected it",
+        "SECURITY_EXCEPTION": "The agent is not allowed to",
+        "ILLEGAL_STATE": "Not possible in the tablet's current state",
+        "ILLEGAL_ARGUMENT": "The tablet does not accept this PIN"
+      },
+      "edit": {
+        "action": "Edit message and phone",
+        "title": "Edit the lock screen message and phone",
+        "hint": "The tablet shows the new text next time it is online.",
+        "success": "Saved. The tablet updates once it is online.",
+        "failed": "Could not save. Please try again later."
+      },
+      "found": {
+        "action": "Found",
+        "title": "End lost mode?",
+        "ok": "End lost mode",
+        "content": "Once the tablet ({{device}}) is online, it clears the unlock PIN and message and stops tracking, and the store can use it as usual. The case closes when the tablet confirms.",
+        "offline": "The tablet is offline, so lost mode will not end right away (last contact: {{at}})",
+        "offlinePin": "Until the tablet confirms, you can still view the unlock PIN in the case and read it to the store.",
+        "notePlaceholder": "For example: where it was found, who returned it",
+        "success": "Submitted. Lost mode ends once the tablet is online.",
+        "successClosed": "Lost mode ended and the case is closed",
+        "failed": "Could not submit. Please try again later."
+      },
+      "acknowledge": {
+        "action": "Got it",
+        "success": "Noted. This alert will not show again.",
+        "failed": "Could not submit. Please try again later."
+      },
+      "reconnect": {
+        "title": "The tablet is back online ({{at}})",
+        "hint": "Check the track below, then decide how to get it back. Select Got it when handled.",
+        "count": "{{count}}×"
+      },
+      "autoPhoto": {
+        "title": "Automatic photos",
+        "acknowledge": "I confirm this tablet is probably no longer with staff, and automatic photos will only be used to recover it.",
+        "state": {
+          "notEnabled": "Not turned on when it was marked",
+          "active": "On until {{until}}",
+          "expired": "Stopped at {{until}}",
+          "stopped": "Stopped",
+          "ended": "Stopped"
+        },
+        "last": "Latest {{at}}",
+        "extend": "Extend",
+        "extendTitle": "Extend automatic photos?",
+        "extendContent": "Turns them on for {{hours}} more hours from now. The tablet takes photos when it comes back online outside the store, at most once an hour.",
+        "extendSuccess": "Extended",
+        "stop": "Stop",
+        "stopTitle": "Stop automatic photos?",
+        "stopContent": "The tablet will no longer take photos when it comes back online. You can extend again later.",
+        "stopSuccess": "Automatic photos stopped",
+        "failed": "Could not submit. Please try again later."
+      },
+      "autoPhotoSkipped": {
+        "EXPIRED": "Automatic photos passed the 72-hour limit",
+        "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted",
+        "IN_STORE": "The tablet is on the store network",
+        "RECENT": "Photos were taken within the last hour",
+        "COMMAND_PENDING": "A photo request is still waiting",
+        "STORAGE": "Photo storage is not configured on the server"
+      },
+      "agent": {
+        "title": "On the tablet",
+        "progress": "Progress",
+        "notReported": "The tablet has not reported on lost mode yet. This updates once it is online.",
+        "otherCase": "The last report from the tablet ({{at}}) was not about this case. This updates once it is online.",
+        "unlocked": "Unlocked since restart",
+        "notUnlocked": "Not yet: no location or photos, and it makes contact only about every 15 minutes.",
+        "messageShown": "Shown",
+        "messageNotShown": "Not shown",
+        "messageOutdated": "Still the old text; changes once online",
+        "service": "Location service",
+        "interval": "about every {{minutes}} min",
+        "lastFix": "Last position",
+        "queued": "Not sent yet",
+        "queuedValue": "{{count}} waiting",
+        "oldestQueued": "Oldest {{at}}",
+        "reportedAt": "Reported"
+      },
+      "service": {
+        "RUNNING": "Running",
+        "NOT_STARTED": "Not started",
+        "NO_PERMISSION": "The agent has no location permission",
+        "LOCATION_OFF": "Location is turned off on the tablet",
+        "FGS_NOT_ALLOWED": "Android does not let the agent locate in the background",
+        "DISABLED": "No location tracking"
+      },
+      "track": {
+        "title": "Track",
+        "loadFailed": "Could not load the track. Please try again later.",
+        "disabled": "“Not returned by staff” only locks the tablet and shows the message. There is no location tracking.",
+        "empty": "No positions since it was marked as lost",
+        "count": "Since it was marked as lost: {{count}} records, {{points}} with a position",
+        "truncated": "Too many records. Only the latest {{count}} are shown.",
+        "thinned": "Too many points, so the map shows {{count}} of them. See the list below for all records.",
+        "mapAria": "Map of the track while lost"
+      },
+      "events": {
+        "title": "Timeline",
+        "empty": "No records yet",
+        "command": "Photo command #{{id}}",
+        "type": {
+          "MARKED": "Marked as lost",
+          "PIN_APPLIED": "The tablet set the unlock PIN",
+          "PIN_FAILED": "The tablet could not set the unlock PIN",
+          "LOCKED": "The tablet locked",
+          "EDITED": "Message or phone changed",
+          "RECONNECTED": "The tablet is back online",
+          "NOTIFIED": "Notification sent",
+          "AUTO_PHOTO_REQUESTED": "Automatic photos requested",
+          "AUTO_PHOTO_SKIPPED": "No automatic photos this time",
+          "AUTO_PHOTO_EXTENDED": "Automatic photos extended",
+          "AUTO_PHOTO_STOPPED": "Automatic photos stopped",
+          "PIN_VIEWED": "Viewed the unlock PIN",
+          "ACKNOWLEDGED": "Selected “Got it”",
+          "FOUND": "Marked as found",
+          "RELEASED": "The tablet left lost mode",
+          "PIN_ERASED": "Unlock PIN erased",
+          "UNKNOWN": "Other"
+        },
+        "detail": {
+          "autoPhoto": "Automatic photos for {{hours}} hours",
+          "offline": "Offline for {{minutes}} min",
+          "offlineHours": "Offline for {{hours}} h {{minutes}} min",
+          "notified": "{{type}}, sent to {{people}}",
+          "edited": "Phone: {{phone}}; message: {{message}}",
+          "until": "Until {{at}}"
+        },
+        "notification": {
+          "lost-locked": "Tablet locked",
+          "lost-reconnected": "Tablet back online",
+          "lost-photo-uploaded": "Automatic photos uploaded"
+        }
+      },
+      "banner": {
+        "open": "Tablets in lost mode: {{count}}",
+        "reconnected": "Back online and not handled yet: {{count}}",
+        "line": "{{store}} · {{device}} · back online {{at}}"
+      },
+      "cases": {
+        "title": "Lost cases",
+        "openCount": "Open cases: {{count}}",
+        "filter": {
+          "open": "Open",
+          "closed": "Closed",
+          "all": "All"
+        },
+        "daysLabel": "Closed within",
+        "daysOptions": {
+          "30": "Closed in last 30 days",
+          "90": "Closed in last 90 days",
+          "366": "Closed in last year"
+        },
+        "columns": {
+          "case": "Case",
+          "device": "Store / tablet",
+          "latest": "Last contact / closed"
+        },
+        "unacknowledged": "Back online, not handled",
+        "view": "View",
+        "back": "Back to list",
+        "openDevice": "Tablet details",
+        "loadFailed": "Could not load the cases. Please try again later.",
+        "empty": {
+          "open": "No lost tablets",
+          "closed": "No cases closed in this period",
+          "all": "No lost cases"
+        }
+      }
     }
   }
 }

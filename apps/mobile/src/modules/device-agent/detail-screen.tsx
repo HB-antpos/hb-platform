@@ -1,5 +1,5 @@
 // 设备管家 · 平板详情：顶栏写「门店 · 厂商」和「序列号 · 在线状态」，下面五个页签：查找设备 / 状态 / 电池 / 锁机 / 指令记录。
-// 默认打开「查找设备」；可选参数 tab 指定打开时停在哪个页签（收件箱「远程拍照已传回照片」→ 查找设备、「电池告警」→ 电池），不传或不认识的按默认页签。
+// 默认打开「查找设备」；可选参数 tab 指定打开时停在哪个页签（收件箱「远程拍照已传回照片」、丢失模式三种通知 → 查找设备，「电池告警」→ 电池），不传或不认识的按默认页签。
 // 主后台没有单台查询接口：详情从列表缓存里按设备编号取，刷新就是重读列表（和位置记录）。
 import { useState, type ReactNode } from "react";
 import { RefreshControl, ScrollView } from "react-native";
@@ -41,7 +41,7 @@ export function DeviceAgentDetailScreen() {
     else router.replace(DEVICE_AGENT_ROUTES.home as Href);
   };
 
-  // 刷新：设备行（指令状态、响铃 / 拍照状态、锁机状态）和这台的位置记录、远程照片列表一起重读。
+  // 刷新：设备行（指令状态、响铃 / 拍照状态、锁机状态）和这台的位置记录、远程照片列表、丢失案件与轨迹一起重读。
   // 立即定位、拍照后由人手动刷新，不自动轮询（与网页端一致）。
   const refresh = async () => {
     setRefreshing(true);
@@ -51,6 +51,7 @@ export function DeviceAgentDetailScreen() {
         policyQuery.refetch(),
         queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "locations", deviceId] }),
         queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "photos", deviceId] }),
+        queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "lost", deviceId] }),
       ]);
     } finally {
       setRefreshing(false);
@@ -99,7 +100,7 @@ export function DeviceAgentDetailScreen() {
         contentContainerStyle={deviceAgentStyles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
-        {tab === "find" ? <FindDeviceTab device={device} access={access} t={t} onMessage={setMessage} /> : null}
+        {tab === "find" ? <FindDeviceTab device={device} access={access} now={now} t={t} onMessage={setMessage} /> : null}
         {tab === "status" ? <StatusTab device={device} policyVersion={policyQuery.data ?? null} now={now} t={t} /> : null}
         {tab === "battery" ? <BatteryTab device={device} now={now} t={t} /> : null}
         {tab === "lock" ? <LockTab device={device} access={access} t={t} onMessage={setMessage} /> : null}

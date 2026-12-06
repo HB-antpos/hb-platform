@@ -77,6 +77,11 @@ data class DevicePolicy(
   val findDevice: FindDevicePolicy = FindDevicePolicy.OFF,
   /** 电池监控的采样间隔。对所有受管平板常开；旧策略里没有这一节，按默认 5 分钟采样。 */
   val battery: BatteryPolicy = BatteryPolicy.DEFAULT,
+  /**
+   * 丢失模式。缺这一节或读不懂时是「维持现状」，原因在 [LostDirective.Keep] 里，由丢失模式核对那一步随心跳上报
+   * （不进 [problems]：那里记的是「已忽略 / 已按默认处理」的项，这里没有默认值可按）。
+   */
+  val lostMode: LostDirective = LostDirective.Keep("lostMode：策略里没有这一节，维持现状"),
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -138,7 +143,8 @@ object PolicyParser {
     val kiosk = KioskPolicyParser.parse(root, problems)
     val findDevice = FindDevicePolicyParser.parse(root, problems)
     val battery = BatteryPolicyParser.parse(root, problems)
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery)
+    val lostMode = LostModePolicyParser.parse(root)
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery, lostMode)
   }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */

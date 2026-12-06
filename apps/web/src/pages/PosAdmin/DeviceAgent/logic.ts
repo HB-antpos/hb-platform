@@ -149,6 +149,19 @@ export function getDeviceAgentWindowLength(startMinutes: number, endMinutes: num
   return (endMinutes - startMinutes + MINUTES_PER_DAY) % MINUTES_PER_DAY
 }
 
+// 管家在丢失模式中不进锁机时写的说明（心跳 kiosk.detail，KioskState.kt 的 LOST_MODE_DETAIL），整句相等才算。
+const KIOSK_LOST_MODE_DETAIL = '丢失模式中'
+
+/** 没锁机是因为平板在丢失模式中：状态报的是 BLOCKED，但这是计划内的，不是「锁不上」。 */
+export function isDeviceAgentKioskPausedByLostMode(device: DeviceAgentDevice) {
+  return device.kioskState === 'BLOCKED' && device.lastHeartbeat?.kiosk?.detail === KIOSK_LOST_MODE_DETAIL
+}
+
+/** 锁机要不要人处理：以主后台判定为准，只去掉「丢失模式中没锁机」（主后台把 BLOCKED 一律算需处理）。 */
+export function isDeviceAgentKioskAttention(device: DeviceAgentDevice) {
+  return device.kioskNeedsAttention && !isDeviceAgentKioskPausedByLostMode(device)
+}
+
 /**
  * 一台平板的总体状态，按「最需要人知道的」优先：
  * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上或策略有问题 > 正常。
@@ -174,32 +187,43 @@ export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date
     return 'attention'
   }
   // 锁机需处理（解除了、自救了、被拦下、失败、等回主屏太久、维护到期没收回、锁着时远程无障碍被关）由主后台按状态表判定。
-  if (device.kioskNeedsAttention) {
+  if (isDeviceAgentKioskAttention(device)) {
     return 'attention'
   }
   return 'healthy'
 }
 
-/** 需要人去看一眼的平板数：失联、丢了设备所有者、有应用装不上、锁机需处理。已吊销和刚登记还没上报的不算。 */
+/** 这台平板要不要人去看一眼：失联、丢了设备所有者、有应用装不上、锁机需处理，或有开着的丢失案件。已吊销和刚登记还没上报的不算。 */
+export function isDeviceAgentAttention(device: DeviceAgentDevice, now = Date.now()) {
+  if (device.lostCase) {
+    return true
+  }
+  const status = getDeviceAgentDeviceStatus(device, now)
+  return status === 'stale' || status === 'notOwner' || status === 'attention'
+}
+
+/** 需要人去看一眼的平板数。 */
 export function countDeviceAgentAttention(devices: DeviceAgentDevice[], now = Date.now()) {
-  return devices.filter((device) => {
-    const status = getDeviceAgentDeviceStatus(device, now)
-    return status === 'stale' || status === 'notOwner' || status === 'attention'
-  }).length
+  return devices.filter((device) => isDeviceAgentAttention(device, now)).length
 }
 
 /**
  * 现在为什么不能下达重置锁屏密码；能下达返回 null。
  * - revoked：已吊销，平板取不到指令；
+ * - lostMode：丢失案件开着，清密码等于放开丢失的平板，要用「已找回」解除；
  * - pending：上一条还在等平板执行，不重复下达；
  * - agentTooOld：平板没报过重置准备情况（旧版管家，或还没上报过）；
  * - tokenInactive：重置令牌还没生效，要有人用现有密码把平板解锁一次。
  */
-export type DeviceAgentLockResetBlocker = 'revoked' | 'pending' | 'agentTooOld' | 'tokenInactive'
+export type DeviceAgentLockResetBlocker = 'revoked' | 'lostMode' | 'pending' | 'agentTooOld' | 'tokenInactive'
 
 export function getDeviceAgentLockResetBlocker(device: DeviceAgentDevice): DeviceAgentLockResetBlocker | null {
   if (device.revokedAtUtc) {
     return 'revoked'
+  }
+  // 排在 pending 前面：「已找回」本身会下一条清密码指令，那时也该说「丢失模式」，不说「已经下达过」。
+  if (device.lostCase) {
+    return 'lostMode'
   }
   if (device.latestLockResetCommand?.status === 'Pending') {
     return 'pending'
@@ -337,7 +361,7 @@ export function getDeviceAgentLocationError(code: string | null | undefined): De
 export const DEVICE_AGENT_DND_VALUES = ['OFF', 'PRIORITY', 'ALARMS', 'NONE', 'UNKNOWN'] as const
 export const DEVICE_AGENT_RING_END_REASONS = ['TIMEOUT', 'LOCAL_STOP', 'REMOTE_STOP', 'ERROR'] as const
 export const DEVICE_AGENT_WAKE_CHANNEL_STATES = ['CONNECTED', 'BACKOFF', 'OFF'] as const
-export const DEVICE_AGENT_LOCATION_REASONS = ['periodic', 'locate'] as const
+export const DEVICE_AGENT_LOCATION_REASONS = ['periodic', 'locate', 'lost'] as const
 
 export function getDeviceAgentKnownValue<T extends string>(value: string | null | undefined, known: readonly T[]): T | null {
   return value && (known as readonly string[]).includes(value) ? value as T : null

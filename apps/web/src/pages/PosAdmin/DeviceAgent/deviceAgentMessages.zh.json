@@ -88,7 +88,8 @@
       "ok": "吊销",
       "success": "已吊销",
       "failed": "吊销失败，请稍后重试",
-      "kioskNote": "这台平板如果正锁着，吊销后约 1 小时管家会自动解除锁机。"
+      "kioskNote": "这台平板如果正锁着，吊销后约 1 小时管家会自动解除锁机。",
+      "lostNote": "这台平板在丢失模式中。吊销后总部不能再定位它，也不能远程解除锁屏 PIN。如果已经找回，请先点「已找回」，等平板确认后再吊销。"
     },
     "lockReset": {
       "title": "锁屏密码",
@@ -99,7 +100,8 @@
         "revoked": "这台平板已吊销，取不到指令。",
         "pending": "已经下达过，正在等平板执行。",
         "agentTooOld": "还不行：平板没有上报过重置准备情况（管家版本太旧，或还没有上报过）。",
-        "tokenInactive": "还不行：要先有人用现在的密码把这台平板解锁一次，之后才能远程重置。"
+        "tokenInactive": "还不行：要先有人用现在的密码把这台平板解锁一次，之后才能远程重置。",
+        "lostMode": "这台平板在丢失模式中，请用「已找回」解除。"
       },
       "latest": "最近一次重置",
       "none": "还没有重置过",
@@ -233,7 +235,14 @@
       "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "照片存储暂时不可用（服务器没配置好或读不出来），请稍后重试或联系管理员",
       "DEVICE_AGENT_PHOTO_NOT_FOUND": "照片已删除、已过期或不存在，请刷新",
       "DEVICE_AGENT_PHOTO_HELD": "这张照片在保全中，要先取消保全才能删除",
-      "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "本机锁机设置保存失败，请稍后重试"
+      "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "本机锁机设置保存失败，请稍后重试",
+      "DEVICE_AGENT_LOST_MODE_UNAVAILABLE": "这台平板现在不能标记丢失，请刷新后查看原因",
+      "DEVICE_AGENT_LOST_MODE_ACTIVE": "这台平板在丢失模式中，请用「已找回」解除",
+      "DEVICE_AGENT_LOST_CASE_NOT_FOUND": "找不到这个丢失案件",
+      "DEVICE_AGENT_LOST_CASE_STATE": "案件状态已变，请刷新后再试",
+      "DEVICE_AGENT_LOST_PIN_UNAVAILABLE": "这个案件的解锁 PIN 已清除或无法读取",
+      "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE": "这个案件现在不能自动拍照",
+      "DEVICE_AGENT_LOST_SAVE_FAILED": "保存失败，请稍后再试"
     },
     "policy": {
       "neverSavedTitle": "还没有保存过策略",
@@ -672,6 +681,8 @@
         "BLOCKED": "锁不上",
         "FAILED": "出错"
       },
+      "lostPaused": "丢失中，不锁机",
+      "lostPausedHint": "平板在丢失模式中，暂时不进锁机，这不是故障。解除后按策略锁上。",
       "stateHint": {
         "OFF": "策略没要求锁，平板也没锁。",
         "LOCKED": "按策略锁着。",
@@ -707,7 +718,8 @@
       "screenLockSet": "锁屏密码",
       "screenLockSetValue": {
         "yes": "设了（管家会自动清掉）",
-        "no": "没有"
+        "no": "没有",
+        "lost": "设了（丢失模式中，不会清掉）"
       },
       "rustdeskAccessibility": "RustDesk 无障碍",
       "rustdeskAccessibilityValue": {
@@ -957,7 +969,8 @@
         "lastHeartbeat": "最近一次上报",
         "reason": {
           "periodic": "定时上报",
-          "locate": "立即定位"
+          "locate": "立即定位",
+          "lost": "丢失模式"
         },
         "error": {
           "PERMISSION_DENIED": "管家没有定位权限，取不到坐标。",
@@ -1307,7 +1320,9 @@
           "ok": "下载"
         },
         "downloadFailed": "下载失败，请稍后重试"
-      }
+      },
+      "autoRequester": "系统（丢失模式）",
+      "autoReason": "丢失模式自动拍照"
     },
     "photoAudit": {
       "open": "拍照审计",
@@ -1359,6 +1374,308 @@
       "empty": "最近 {{days}} 天没有拍照审计记录",
       "emptyFiltered": "最近 {{days}} 天没有符合条件的记录",
       "loadFailed": "拍照审计加载失败，请稍后重试"
+    },
+    "lost": {
+      "title": "丢失模式",
+      "ready": "可以标记丢失。",
+      "status": {
+        "OPEN": "丢失中",
+        "RELEASING": "等平板确认解除",
+        "CLOSED": "已结案"
+      },
+      "statusHint": {
+        "OPEN": "已标记丢失，门店不能用它收银，直到总部解除。",
+        "RELEASING": "已点「已找回」，等平板联网后解除。",
+        "CLOSED": "平板已解除丢失模式。"
+      },
+      "caseNumber": "案件 #{{id}}",
+      "noPermission": "你的账号没有「丢失模式（受管平板）」权限，只能看到状态。",
+      "loadFailed": "案件加载失败，请稍后重试",
+      "refreshHint": "重读案件、时间线和轨迹",
+      "unknownReason": "原因不明",
+      "reasonWithNote": "{{reason}}（{{note}}）",
+      "retainUntil": "位置和自动拍的照片保留到 {{at}}",
+      "blocked": {
+        "REVOKED": "这台平板已吊销，不能标记丢失。",
+        "ALREADY_LOST": "这台平板已经在丢失模式中。",
+        "NOT_SUPPORTED": "平板上的管家版本太旧，还不支持丢失模式。",
+        "NOT_IN_SCOPE": "策略的「查找设备」没有覆盖这家门店，不能标记丢失。",
+        "UNAVAILABLE": "现在不能标记丢失，请点刷新后再试。"
+      },
+      "reasons": {
+        "STOLEN": "疑似被盗",
+        "MISSING": "店里找不到",
+        "NOT_RETURNED": "员工未归还",
+        "OTHER": "其它"
+      },
+      "foundReasons": {
+        "FOUND": "已找回",
+        "MISTAKEN": "误标"
+      },
+      "fields": {
+        "reason": "理由",
+        "marked": "标记",
+        "found": "找回",
+        "closed": "结案",
+        "phone": "联系电话",
+        "message": "锁屏留言",
+        "pin": "解锁 PIN",
+        "lock": "锁屏",
+        "lastContact": "最近联系",
+        "reconnects": "重新联网"
+      },
+      "phoneHint": "显示在锁屏上，捡到平板的人会打这个号码。",
+      "phoneIssue": {
+        "required": "请填联系电话",
+        "tooLong": "电话最多 {{max}} 个字符",
+        "invalid": "电话格式不对，请填澳洲座机、手机，或 13 / 1300 / 1800 号码"
+      },
+      "messageIssue": {
+        "required": "请填锁屏留言",
+        "tooLong": "留言最多 {{max}} 个字"
+      },
+      "locked": "已锁（{{at}}）",
+      "lockedBefore": "锁上过（{{at}}）",
+      "waitingForLock": "还没锁上，等平板确认",
+      "neverLocked": "平板没有回报锁屏",
+      "waitingForLockTitle": "平板还没锁上",
+      "waitingForLockHint": "平板在线时几秒内就会锁屏；没联网的，等连上网才会锁。",
+      "releasingTitle": "已点「已找回」，等平板确认",
+      "releasingHint": "平板联网后才会解除；没联网前，可以先用解锁 PIN 打开。平板确认后自动结案。",
+      "mark": {
+        "action": "标记丢失",
+        "title": "标记这台平板丢失？",
+        "target": "将把 {{store}} 的这台平板（{{device}}）标记为丢失。",
+        "intro": "平板会锁屏，显示下面的留言和电话。它没联网时，等连上网就会锁。",
+        "success": "已标记丢失，等平板确认",
+        "failed": "标记失败，请稍后重试",
+        "precheckFailed": "检查失败，请稍后重试",
+        "unavailable": "现在不能标记丢失：{{reason}}",
+        "likelyInUse": "这台平板此刻在门店网络上，很可能正在使用",
+        "cannotSetPin": "这台平板设不了锁屏 PIN，标记后只能定位，锁不住",
+        "cannotSetPinNotReturned": "这台平板设不了锁屏 PIN，「员工未归还」又不定位：标记后既锁不住，也找不到位置",
+        "network": "平板网络",
+        "networkValue": {
+          "STORE": "在门店网络上",
+          "AWAY": "不在门店网络上",
+          "UNKNOWN": "无法判断是否在门店"
+        },
+        "notReturnedNote": "「员工未归还」只锁屏和留言，不定位，也不能自动拍照。",
+        "note": "说明",
+        "noteOptional": "补充说明（选填）",
+        "notePlaceholder": "例如：最后一次见到平板的时间和地点、报警事件号",
+        "noteRequiredHint": "选「其它」时请写明原因，至少 {{min}} 个字。",
+        "noteTooShort": "选「其它」时，说明至少 {{min}} 个字",
+        "noteTooLong": "说明最多 {{max}} 个字",
+        "autoPhoto": "重新联网后自动拍照",
+        "autoPhotoHint": "平板在店外重新联网时，前后摄像头各拍一张。每小时最多一组，{{hours}} 小时后自动停。",
+        "autoPhotoBlocked": {
+          "noPermission": "你的账号没有「远程拍照（受管平板）」权限，不能开自动拍照。",
+          "notReturned": "选「员工未归还」时不能开自动拍照。",
+          "notInScope": "这家门店不在远程拍照范围内，不能开自动拍照。"
+        },
+        "confirmSerial": "输入序列号后 4 位",
+        "confirmDeviceId": "输入设备编号后 4 位",
+        "confirmDeviceIdHint": "这台平板没有报过序列号。它的设备编号：{{deviceId}}",
+        "confirmMismatch": "后 4 位不对，请核对是不是这台平板",
+        "acknowledge": "我知道平板会立刻锁上，门店不能再用它收银，直到总部解除",
+        "acknowledgeInStore": "我已和门店确认过，仍要标记这台平板"
+      },
+      "pin": {
+        "action": "查看解锁 PIN",
+        "title": "解锁 PIN",
+        "target": "平板 {{device}}",
+        "intro": "点「查看」显示 PIN，{{seconds}} 秒后自动隐藏。可以在电话里念给门店。",
+        "audited": "每次查看都会记录是谁看的。PIN 只能打开屏幕，不会解除丢失模式。",
+        "view": "查看",
+        "viewAgain": "再看一次",
+        "hideIn": "{{seconds}} 秒后自动隐藏",
+        "expired": "PIN 已隐藏。要再看请点「再看一次」，会多记一条查看记录。",
+        "applied": "平板已在 {{at}} 设上这个 PIN",
+        "notApplied": "平板还没回报设上这个 PIN，可能还不能用。",
+        "failed": "取 PIN 失败，请稍后重试"
+      },
+      "pinStage": {
+        "applied": "平板已设上（{{at}}）",
+        "waiting": "等平板确认",
+        "failed": "平板没设上：{{reason}}。现在锁不住。",
+        "clearFailed": "平板没能清掉 PIN（{{reason}}），会自己重试。",
+        "erased": "已清除"
+      },
+      "pinError": {
+        "NO_TOKEN": "平板上没有重置令牌",
+        "TOKEN_NOT_ACTIVE": "重置令牌还没生效（要先有人用现有密码解锁一次）",
+        "REJECTED_BY_SYSTEM": "安卓系统拒绝了",
+        "SECURITY_EXCEPTION": "管家没有权限",
+        "ILLEGAL_STATE": "平板现在的状态不允许",
+        "ILLEGAL_ARGUMENT": "平板不接受这个 PIN"
+      },
+      "edit": {
+        "action": "修改留言和电话",
+        "title": "修改锁屏上的留言和电话",
+        "hint": "平板下次联网时换上新内容。",
+        "success": "已保存，平板联网后更新",
+        "failed": "保存失败，请稍后重试"
+      },
+      "found": {
+        "action": "已找回",
+        "title": "解除丢失模式？",
+        "ok": "解除丢失模式",
+        "content": "平板（{{device}}）联网后会清掉解锁 PIN 和留言、停止定位，门店就能照常使用。平板确认后自动结案。",
+        "offline": "平板现在没联网，不会马上解除（最近联系：{{at}}）",
+        "offlinePin": "在平板确认之前，仍然可以在案件里查看解锁 PIN，念给门店先解锁。",
+        "notePlaceholder": "例如：在哪里找到、谁送回来的",
+        "success": "已提交，平板联网后解除",
+        "successClosed": "已解除，案件已结",
+        "failed": "提交失败，请稍后重试"
+      },
+      "acknowledge": {
+        "action": "知道了",
+        "success": "已记下，不再提醒这一次",
+        "failed": "提交失败，请稍后重试"
+      },
+      "reconnect": {
+        "title": "平板重新联网了（{{at}}）",
+        "hint": "先看下面的轨迹，再决定怎么找它。处理后点「知道了」。",
+        "count": "{{count}} 次"
+      },
+      "autoPhoto": {
+        "title": "自动拍照",
+        "acknowledge": "我确认这台平板很可能已不在员工手里，自动拍照只用于找回它。",
+        "state": {
+          "notEnabled": "标记时没开",
+          "active": "开着，{{until}} 自动停",
+          "expired": "已在 {{until}} 自动停",
+          "stopped": "已停止",
+          "ended": "已停止"
+        },
+        "last": "最近一次 {{at}}",
+        "extend": "续期",
+        "extendTitle": "给自动拍照续期？",
+        "extendContent": "从现在起再开 {{hours}} 小时。平板在店外重新联网时自动拍一组，每小时最多一组。",
+        "extendSuccess": "已续期",
+        "stop": "停止",
+        "stopTitle": "停止自动拍照？",
+        "stopContent": "停止后，平板重新联网也不会再拍。需要时可以再续期。",
+        "stopSuccess": "已停止自动拍照",
+        "failed": "提交失败，请稍后重试"
+      },
+      "autoPhotoSkipped": {
+        "EXPIRED": "自动拍照已过 72 小时",
+        "NOT_UNLOCKED": "平板重启后还没解锁过",
+        "IN_STORE": "平板在门店网络上",
+        "RECENT": "一小时内拍过了",
+        "COMMAND_PENDING": "有一条拍照指令还在等",
+        "STORAGE": "服务器没配好照片存储"
+      },
+      "agent": {
+        "title": "平板执行情况",
+        "progress": "进度",
+        "notReported": "平板还没回报丢失模式的情况，联网后会更新。",
+        "otherCase": "平板最近一次回报（{{at}}）时还没有执行这个案件，联网后会更新。",
+        "unlocked": "重启后解锁",
+        "notUnlocked": "还没解锁过：不会定位和拍照，约 15 分钟才联系一次。",
+        "messageShown": "已显示",
+        "messageNotShown": "没显示上",
+        "messageOutdated": "还是旧的，联网后更换",
+        "service": "定位服务",
+        "interval": "约每 {{minutes}} 分钟一次",
+        "lastFix": "最近定位",
+        "queued": "待传位置",
+        "queuedValue": "{{count}} 条",
+        "oldestQueued": "最早 {{at}}",
+        "reportedAt": "回报时间"
+      },
+      "service": {
+        "RUNNING": "正在运行",
+        "NOT_STARTED": "还没启动",
+        "NO_PERMISSION": "管家没有定位权限",
+        "LOCATION_OFF": "平板的系统定位关着",
+        "FGS_NOT_ALLOWED": "系统不让管家在后台定位",
+        "DISABLED": "不定位"
+      },
+      "track": {
+        "title": "轨迹",
+        "loadFailed": "轨迹加载失败，请稍后重试",
+        "disabled": "「员工未归还」只锁屏和留言，不定位，没有轨迹。",
+        "empty": "标记后还没有位置记录",
+        "count": "标记后共 {{count}} 条，有坐标的 {{points}} 条",
+        "truncated": "记录太多，只显示最新的 {{count}} 条。",
+        "thinned": "点太多，地图上只画了 {{count}} 个，完整记录看下面的列表。",
+        "mapAria": "丢失期间的轨迹地图"
+      },
+      "events": {
+        "title": "时间线",
+        "empty": "还没有记录",
+        "command": "拍照指令 #{{id}}",
+        "type": {
+          "MARKED": "标记丢失",
+          "PIN_APPLIED": "平板设上了解锁 PIN",
+          "PIN_FAILED": "平板没设上解锁 PIN",
+          "LOCKED": "平板已锁屏",
+          "EDITED": "改了留言或电话",
+          "RECONNECTED": "平板重新联网",
+          "NOTIFIED": "已发通知",
+          "AUTO_PHOTO_REQUESTED": "已下达自动拍照",
+          "AUTO_PHOTO_SKIPPED": "这次没有自动拍照",
+          "AUTO_PHOTO_EXTENDED": "自动拍照续期",
+          "AUTO_PHOTO_STOPPED": "停止自动拍照",
+          "PIN_VIEWED": "看了解锁 PIN",
+          "ACKNOWLEDGED": "点了「知道了」",
+          "FOUND": "点了「已找回」",
+          "RELEASED": "平板已解除丢失模式",
+          "PIN_ERASED": "解锁 PIN 已清除",
+          "UNKNOWN": "其它记录"
+        },
+        "detail": {
+          "autoPhoto": "自动拍照 {{hours}} 小时",
+          "offline": "断开了 {{minutes}} 分钟",
+          "offlineHours": "断开了 {{hours}} 小时 {{minutes}} 分钟",
+          "notified": "{{type}}，发给 {{people}} 人",
+          "edited": "电话：{{phone}}；留言：{{message}}",
+          "until": "到 {{at}}"
+        },
+        "notification": {
+          "lost-locked": "平板已锁屏",
+          "lost-reconnected": "平板重新联网",
+          "lost-photo-uploaded": "自动拍的照片传上来了"
+        }
+      },
+      "banner": {
+        "open": "{{count}} 台平板处于丢失模式",
+        "reconnected": "{{count}} 台重新联网，还没人处理：",
+        "line": "{{store}} · {{device}} · {{at}} 重新联网"
+      },
+      "cases": {
+        "title": "丢失案件",
+        "openCount": "{{count}} 个案件没结",
+        "filter": {
+          "open": "没结案的",
+          "closed": "已结案",
+          "all": "全部"
+        },
+        "daysLabel": "看多久以内结案的",
+        "daysOptions": {
+          "30": "最近 30 天结案",
+          "90": "最近 90 天结案",
+          "366": "最近 1 年结案"
+        },
+        "columns": {
+          "case": "案件",
+          "device": "门店 / 平板",
+          "latest": "最近联系 / 结案"
+        },
+        "unacknowledged": "重新联网，还没处理",
+        "view": "查看",
+        "back": "返回列表",
+        "openDevice": "平板详情",
+        "loadFailed": "案件列表加载失败，请稍后重试",
+        "empty": {
+          "open": "没有丢失的平板",
+          "closed": "这段时间没有结案的案件",
+          "all": "没有丢失案件"
+        }
+      }
     }
   }
 }

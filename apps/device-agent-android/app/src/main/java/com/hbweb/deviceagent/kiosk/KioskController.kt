@@ -34,7 +34,6 @@ import com.hbweb.deviceagent.core.ManagedPackages
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
 import com.hbweb.deviceagent.core.SettingsAccess
-import com.hbweb.deviceagent.core.SystemUiItem
 import com.hbweb.deviceagent.core.UnlockAction
 import com.hbweb.deviceagent.policy.LockScreenReset
 
@@ -98,6 +97,7 @@ internal class KioskController(context: Context) {
           cashierInstalled = isInstalled(ManagedPackages.CASHIER),
           safeBootBlocked = userManager.hasUserRestriction(UserManager.DISALLOW_SAFE_BOOT),
           deviceSecure = keyguard.isDeviceSecure,
+          lostMode = store.lostRuntime.active,
         ),
         runtime,
       )
@@ -212,7 +212,42 @@ internal class KioskController(context: Context) {
     // 这里的问题没有心跳可带；要紧的（清过锁屏密码）记进运行状态，下一次心跳报。
     val runtime = afterLocked(policy, previous, mutableListOf())
     val state = if (runtime.maintenanceActive(now)) KioskState.MAINTENANCE else KioskState.LOCKED
-    return runtime.withState(state, KioskChangeReason.POLICY, null, now)
+    return runtime.withState(state, KioskChangeReason.POLICY, lockedDetail(), now)
+  }
+
+  /** 锁着时 kiosk.detail 写什么：平时没有；丢失模式的 PIN 故意没清时说明一句，总部不会当成漏清。 */
+  private fun lockedDetail(): String? = if (store.lostRuntime.holdsPin) KioskDecider.LOST_MODE_PIN_DETAIL else null
+
+  /**
+   * 丢失模式进入 / 解除时立即重写锁定任务功能（加上或去掉「出锁屏」），不等后面那次对账：
+   * 紧接着就要 lockNow，没有这一位锁屏出不来。没在锁机、或者已经是该有的值就不动。
+   * 未解锁时也会被调到，那条路径后面没有对账，全靠这里。
+   * @return 这一次真的改了。
+   */
+  fun refreshLockTaskFeatures(): Boolean = synchronized(lock) {
+    val policy = cachedPolicy()?.kiosk
+    // 策略已经不要锁的，后面对账时会整个解开，这里不碰。
+    if (!store.kioskRuntime.active || policy == null || !policy.enabled) return false
+    val wanted = KioskRules.lockTaskFeatures(policy.systemUi, keyguard = store.lostRuntime.active)
+    try {
+      if (manager.getLockTaskFeatures(admin) == wanted) return false
+      manager.setLockTaskFeatures(admin, wanted)
+      true
+    } catch (error: RuntimeException) {
+      // 写不上不单独报：这一轮的对账会再写一次，失败在那里上报；心跳 keyguardInLockTask 也看得到。
+      false
+    }
+  }
+
+  /** 心跳 `lostMode.keyguardInLockTask`：锁定任务功能里此刻有没有「出锁屏」。没在锁机或读不到为 null。 */
+  fun keyguardInLockTask(): Boolean? = if (!store.kioskRuntime.active) {
+    null
+  } else {
+    try {
+      manager.getLockTaskFeatures(admin) and DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD != 0
+    } catch (error: SecurityException) {
+      null
+    }
   }
 
   /** 店员输入的应答码对上了：进维护模式，或者完全解除。 */
@@ -349,12 +384,17 @@ internal class KioskController(context: Context) {
     now: Long,
   ): KioskRuntime {
     var runtime = previous
+    val lostMode = store.lostRuntime.active
 
     // 第 2 步：去掉滑动解锁那一屏。有锁屏密码时安卓拒绝——没锁过的不锁；已经锁着的平板上有人设了密码，下面会清掉。
-    if (attempt(problems, "关锁屏") { check(manager.setKeyguardDisabled(admin, true)) { "平板设了锁屏密码" } }) {
-      if (!store.keyguardDisabledByAgent) runtime = runtime.copy(keyguardDisabledByKiosk = true)
-    } else if (!runtime.active) {
-      return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+    // 丢失期间跳过：这时就是要出锁屏，有 PIN 时系统也必然拒绝。走到这里的一定是已经锁着的（没锁着的在 KioskDecider 里拦下了），
+    // 解除后的下一轮重新关掉。
+    if (!lostMode) {
+      if (attempt(problems, "关锁屏") { check(manager.setKeyguardDisabled(admin, true)) { "平板设了锁屏密码" } }) {
+        if (!store.keyguardDisabledByAgent) runtime = runtime.copy(keyguardDisabledByKiosk = true)
+      } else if (!runtime.active) {
+        return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
+      }
     }
 
     // 第 3 步：名单（含浏览器）。从这一步起系统状态被改动了，active 先落下，后面失败也能按退出顺序撤干净。
@@ -366,8 +406,11 @@ internal class KioskController(context: Context) {
       return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
     }
 
-    // 第 4 步：保留哪些系统界面。
-    if (!attempt(problems, "写锁定任务界面选项") { manager.setLockTaskFeatures(admin, lockTaskFeatures(policy.systemUi)) }) {
+    // 第 4 步：保留哪些系统界面；丢失期间另加「出锁屏」。
+    if (!attempt(problems, "写锁定任务界面选项") {
+        manager.setLockTaskFeatures(admin, KioskRules.lockTaskFeatures(policy.systemUi, keyguard = lostMode))
+      }
+    ) {
       return runtime.withState(KioskState.FAILED, KioskChangeReason.POLICY, problems.lastOrNull(), now)
     }
 
@@ -403,7 +446,7 @@ internal class KioskController(context: Context) {
       return runtime.withState(KioskState.PENDING_HOME, KioskChangeReason.POLICY, null, now)
     }
     runtime = afterLocked(policy, runtime, problems)
-    return runtime.withState(target, KioskChangeReason.POLICY, null, now)
+    return runtime.withState(target, KioskChangeReason.POLICY, lockedDetail(), now)
   }
 
   /**
@@ -425,7 +468,9 @@ internal class KioskController(context: Context) {
     if (policy.blockDebugging && !BuildConfig.ENFORCE_DEBUG_BLOCK) problems += "调试包不禁 USB 调试（正式包才执行 blockDebugging）"
 
     // 锁屏密码没有限制键可挡，整包放行系统设置之后随时可能有人设：事后用重置令牌清掉。
-    if (keyguard.isDeviceSecure) {
+    // 例外：丢失模式设的 PIN 不清。看本机的 lostRuntime（不看缓存的策略，断网也可靠）。
+    // 两个条件的顺序不能换：管家先落盘「要设 PIN」再去设，所以先看到有密码、再读状态，读到的一定是设之后的。
+    if (keyguard.isDeviceSecure && !store.lostRuntime.holdsPin) {
       val failure = lockReset.clearPassword()
       if (failure == null) {
         runtime = runtime.copy(passwordClearedAtMs = System.currentTimeMillis())
@@ -556,16 +601,6 @@ internal class KioskController(context: Context) {
       PolicyParser.parse(json)
     } catch (error: PolicyFormatException) {
       null
-    }
-  }
-
-  private fun lockTaskFeatures(items: Set<SystemUiItem>): Int = items.fold(0) { flags, item ->
-    flags or when (item) {
-      SystemUiItem.SYSTEM_INFO -> DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO
-      SystemUiItem.HOME -> DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-      SystemUiItem.OVERVIEW -> DevicePolicyManager.LOCK_TASK_FEATURE_OVERVIEW
-      SystemUiItem.NOTIFICATIONS -> DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
-      SystemUiItem.POWER_MENU -> DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
     }
   }
 

@@ -130,6 +130,12 @@ class StatusActivity : Activity() {
     lines += getString(R.string.status_agent_version, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     val kiosk = store.kioskRuntime
     lines += getString(R.string.status_kiosk, listOfNotNull(kiosk.state.name, kiosk.detail).joinToString(" · "))
+    // 丢失模式：只在在案时显示案件号和 PIN 设上没有，永远不显示 PIN（本机也没存）。这一页没有能解除它的动作，解除只听总部。
+    val lost = store.lostRuntime
+    if (lost.active) {
+      val pin = getString(if (lost.pinApplied) R.string.status_lost_pin_set else R.string.status_lost_pin_missing)
+      lines += getString(R.string.status_lost, lost.caseId.toString(), listOfNotNull(pin, lost.pinError).joinToString(" · "))
+    }
     // 远程拍照：拍过就一直显示最近一次的时刻（只写「总部」，不显示发起人）；没拍过时只在拍照开着时显示「从未」。
     val lastPhoto = store.photoLastCapture
     if (lastPhoto != null || policy?.findDevice?.photoEnabled == true) {
