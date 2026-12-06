@@ -88,6 +88,57 @@ test("卡号检查不把付款编号里的十六进制当卡号，真实卡号�
   }
 });
 
+test("卡号检查不把 UUID 连字符分段拼成卡号，UUID 旁边的真实卡号仍拦截", async () => {
+  // 2026-12-06 Glendale 卡单的真实编号：4605026-7969-48 去掉连字符得 4605026796948（13 位，恰好通过 Luhn）。
+  const glendaleAttemptId = "b4605026-7969-48a4-a84a-d6f7a4cd3aba";
+  const notPan = [
+    `MANUAL:${glendaleAttemptId}`,
+    glendaleAttemptId,
+    glendaleAttemptId.toUpperCase(),
+    `HBZ-${glendaleAttemptId.replaceAll("-", "")}`,
+  ];
+  // 大批 UUIDv4 形状的编号一律不能被判为卡号（修复前约 0.2% 的手动刷卡参考号会中招）。
+  // 用固定种子的线性同余生成器造编号，结果可复现，也不引入新的模块依赖。
+  let seed = 20_261_206;
+  const hex = (length: number): string => {
+    let out = "";
+    while (out.length < length) {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      out += (seed >>> 28).toString(16);
+    }
+    return out;
+  };
+  for (let index = 0; index < 5_000; index += 1) {
+    const variant = "89ab"[Number.parseInt(hex(1), 16) % 4];
+    const attemptId = `${hex(8)}-${hex(4)}-4${hex(3)}-${variant}${hex(3)}-${hex(12)}`;
+    notPan.push(`MANUAL:${attemptId}`, `HBZ-${attemptId.replaceAll("-", "")}`);
+  }
+  for (const txnRef of notPan) {
+    const encrypted = await encryptPaymentProtectedMaterial(identityEncryptor, {
+      voucherReservationToken: null,
+      cardSyncEvidence: { ...evidence, txnRef },
+    });
+    assert.ok(encrypted instanceof Uint8Array, `${txnRef} 不应被判为卡号`);
+  }
+
+  const pan = [
+    `MANUAL:${glendaleAttemptId} 4111 1111 1111 1111`,
+    `4111-1111-1111-1111 ${glendaleAttemptId}`,
+    `ref ${glendaleAttemptId} card 4111111111111111`,
+    `${glendaleAttemptId}#4111.1111.1111.1111`,
+  ];
+  for (const responseText of pan) {
+    await assert.rejects(
+      () => encryptPaymentProtectedMaterial(identityEncryptor, {
+        voucherReservationToken: null,
+        cardSyncEvidence: { ...evidence, responseText },
+      }),
+      /unmasked PAN/,
+      `${responseText} 应被判为卡号`,
+    );
+  }
+});
+
 test("支付受保护 reader：明文 JSON、版本、shape 与双层 binding 损坏均分类为 typed integrity", async () => {
   const cases = [
     {
