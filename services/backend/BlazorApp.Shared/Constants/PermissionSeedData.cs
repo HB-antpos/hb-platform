@@ -482,6 +482,9 @@ namespace BlazorApp.Shared.Constants
                 // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.002-device-agent-location 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
                 new(Permissions.DeviceRegistration.DeviceAgent.ViewLocation, "查看受管平板位置", "系统管理", "Web 页面 /system/device-agent - 查看受管安卓平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）"),
                 new(Permissions.DeviceRegistration.DeviceAgent.FindDevice, "查找受管平板", "系统管理", "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.004-device-agent-photo 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.TakePhoto, "远程拍照（受管平板）", "系统管理", "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"),
+                new(Permissions.DeviceRegistration.DeviceAgent.ViewPhoto, "查看受管平板远程照片", "系统管理", "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"),
                 new(Permissions.LocalPurchase.View, "查看本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices 与移动端「进货单」- 查看分店进货单"),
                 new(Permissions.LocalPurchase.MobileView, "移动端查看澳洲进货", "本地进货管理", "移动端「进货单」- 查看已授权分店的澳洲进货单列表与详情"),
                 new(Permissions.LocalPurchase.Edit, "编辑本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices - 新增、编辑、提交和维护分店进货单"),

@@ -100,4 +100,15 @@
   <!-- 响铃全屏页中英文同屏（店员可能只看得懂其中一种），不按系统语言切换。 -->
   <string name="find_ring_title" translatable="false">This tablet is being located by HQ\n总部正在查找这台平板</string>
   <string name="find_ring_button" translatable="false">找到了，停止\nFound it — stop</string>
+
+  <string name="find_photo_channel">Find device photos</string>
+  <string name="find_photo_notification">HB Device Agent: Find device is taking photos</string>
+  <!-- 状态页：只写「总部」，不显示发起人。 -->
+  <string name="status_last_photo">Last remote photo by HQ: %1$s</string>
+  <!-- 拍完提示页与备用路线的拍照页中英文同屏（店员可能只看得懂其中一种），不按系统语言切换。按实际拍到几只镜头选措辞。 -->
+  <string name="photo_notice_both" translatable="false">总部刚才用这台平板的前后摄像头各拍了一张照片，用于查找这台平板。\n\nHQ just took one photo with each camera of this tablet to help locate it.</string>
+  <string name="photo_notice_front" translatable="false">总部刚才用这台平板的前摄像头拍了一张照片，用于查找这台平板。\n\nHQ just took a photo with the front camera of this tablet to help locate it.</string>
+  <string name="photo_notice_back" translatable="false">总部刚才用这台平板的后摄像头拍了一张照片，用于查找这台平板。\n\nHQ just took a photo with the back camera of this tablet to help locate it.</string>
+  <string name="photo_notice_button" translatable="false">知道了 / OK</string>
+  <string name="photo_taking_title" translatable="false">HB 设备管家 · 查找设备\nHB Device Agent · Find device</string>
 </resources>

@@ -79,6 +79,8 @@ data class Heartbeat(
   val wakeChannel: WakeChannelStatus? = null,
   /** 电池监控：当前读数与一批本机样本。登记请求里的心跳不带；为 null 时心跳里连键都不出现。 */
   val battery: BatteryReport? = null,
+  /** 远程拍照：只有 findDevice.enabled && photo.enabled 且已解锁时才带，为 null 时心跳里连键都不出现。 */
+  val camera: CameraStatus? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -177,6 +179,8 @@ object AgentMessages {
         heartbeat.wakeChannel?.let { put("wakeChannel", it.toJson()) }
         // 电池监控与查找设备无关：同步发心跳时（含未解锁时）都带；主后台以「心跳里有 battery 对象」判断管家版本支持。
         heartbeat.battery?.let { put("battery", it.toJson()) }
+        // 约定第 4 节：拍照关着时不带（不是带 null）。主后台以「心跳里有 camera 对象」判断能不能下拍照指令。
+        heartbeat.camera?.let { put("camera", it.toJson()) }
       }
   }
 }

@@ -26,6 +26,24 @@ public static class DeviceAgentErrorCodes
 
     /// <summary>这台平板现在不能「查找」：策略没覆盖它，或者管家还没开始上报位置（版本太旧、还没同步到新策略）。</summary>
     public const string FindDeviceUnavailable = "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE";
+
+    /// <summary>这台平板现在不能远程拍照（拍照范围没覆盖、管家没报相机、没拿到相机权限、相机被停用或没有镜头）。</summary>
+    public const string PhotoUnavailable = "DEVICE_AGENT_PHOTO_UNAVAILABLE";
+
+    /// <summary>这台平板 24 小时内（滚动）已经下过 3 条拍照指令。</summary>
+    public const string PhotoQuotaExceeded = "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED";
+
+    /// <summary>服务器没配照片存储（COS），或存取失败；平板上传遇到它会下一轮重试。</summary>
+    public const string PhotoStorageUnavailable = "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE";
+
+    /// <summary>平板上传的照片被永久拒收（指令不对、超过 24 小时、不是合格 JPEG…），管家不再重试这一张。</summary>
+    public const string PhotoUploadRejected = "DEVICE_AGENT_PHOTO_UPLOAD_REJECTED";
+
+    /// <summary>照片不存在、已删除或已过期。</summary>
+    public const string PhotoNotFound = "DEVICE_AGENT_PHOTO_NOT_FOUND";
+
+    /// <summary>照片在保全中，要先取消保全才能删除。</summary>
+    public const string PhotoHeld = "DEVICE_AGENT_PHOTO_HELD";
 }
 
 /// <summary>指令类型。字符串与管家 DeviceCommands 里的常量一致，改名等于改接口。</summary>
@@ -45,6 +63,12 @@ public static class DeviceAgentCommandTypes
 
     /// <summary>「查找设备」的三种指令，设备列表里「最近一条查找指令」按这个集合取。</summary>
     public static readonly string[] FindDevice = [Locate, Ring, StopRing];
+
+    /// <summary>
+    /// 远程拍照：前摄、后摄各拍一张，拍完各自上传。不在 <see cref="FindDevice"/> 里：
+    /// 拍照有单独的权限码与「最近一条拍照指令」，不和定位 / 响铃混在一起显示。
+    /// </summary>
+    public const string Photo = "photo";
 }
 
 public static class DeviceAgentCommandStatuses
@@ -128,6 +152,18 @@ public sealed class DeviceAgentWirePolicy
 public sealed class DeviceAgentWireFindDevicePolicy
 {
     public bool Enabled { get; init; }
+
+    /// <summary>远程拍照。每份策略都带；enabled 已按「查找设备范围 ∧ 拍照范围」算好，旧版管家不认识这一项，直接忽略。</summary>
+    public DeviceAgentWireFindDevicePhotoPolicy Photo { get; init; } = new();
+}
+
+/// <summary>下发给管家的远程拍照开关。关的时候管家把相机权限固定成拒绝、删掉本机还没传的照片。</summary>
+public sealed class DeviceAgentWireFindDevicePhotoPolicy
+{
+    public bool Enabled { get; init; }
+
+    /// <summary>拍完立刻亮屏弹 10 秒提示（方案拍板第 1 条：默认开）。</summary>
+    public bool NoticeAfterCapture { get; init; } = true;
 }
 
 /// <summary>
@@ -268,6 +304,23 @@ public sealed class DeviceAgentFindDevicePolicy
     public bool Enabled { get; set; }
     public bool AllStores { get; set; }
     public List<string> StoreCodes { get; set; } = new();
+
+    /// <summary>远程拍照子开关。这一项是后加的，旧策略正文里没有，按不启用处理。</summary>
+    public DeviceAgentFindDevicePhotoPolicy Photo { get; set; } = new();
+}
+
+/// <summary>
+/// 远程拍照（查找设备的子开关）：范围写法同查找设备，必须明确选门店或打开「全部门店」，名单留空不代表全部；
+/// 启用拍照要求查找设备也启用。打开前要法务确认、提前 14 天书面告知员工（方案拍板第 7 条），所以默认关。
+/// </summary>
+public sealed class DeviceAgentFindDevicePhotoPolicy
+{
+    public bool Enabled { get; set; }
+    public bool AllStores { get; set; }
+    public List<string> StoreCodes { get; set; } = new();
+
+    /// <summary>拍完立刻在平板上亮屏弹 10 秒提示。</summary>
+    public bool NoticeAfterCapture { get; set; } = true;
 }
 
 /// <summary>
@@ -565,6 +618,24 @@ public sealed class DeviceAgentDeviceDto
 
     /// <summary>这台平板未结案的电池告警，按级别降序、开始时间降序；没有为空列表。</summary>
     public List<DeviceAgentBatteryAlertDto> BatteryAlerts { get; init; } = new();
+
+    /// <summary>当前策略的「查找设备」与「远程拍照」都覆盖这台平板的门店。</summary>
+    public bool PhotoInScope { get; init; }
+
+    /// <summary>最近一次心跳带了 camera 一节（管家支持并已按策略打开拍照）。</summary>
+    public bool PhotoReporting { get; init; }
+
+    /// <summary>现在能不能下拍照指令（不含次数与「已有一条在等」，那两项看 photo-precheck）。</summary>
+    public bool CanTakePhoto { get; init; }
+
+    /// <summary>不能拍的原因：REVOKED / NOT_IN_SCOPE / NOT_REPORTING / PERMISSION_NOT_GRANTED / CAMERA_DISABLED / NO_CAMERA；能拍为 null。</summary>
+    public string? PhotoUnavailableReason { get; init; }
+
+    /// <summary>最近一条拍照指令；从没下过为 null。</summary>
+    public DeviceAgentCommandDto? LatestPhotoCommand { get; init; }
+
+    /// <summary>最近那条拍照指令已经传上来几张（0–2）。</summary>
+    public int LatestPhotoUploadedCount { get; init; }
 }
 
 /// <summary>一次电池异常。AlertType 见 <see cref="DeviceAgentBatteryAlertTypes"/>；Severity 1 关注、2 告警。</summary>

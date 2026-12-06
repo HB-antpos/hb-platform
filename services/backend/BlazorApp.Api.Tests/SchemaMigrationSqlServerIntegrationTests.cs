@@ -3340,7 +3340,110 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
-    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
+    public async Task 设备管家远程照片两张表_缺表报54950_可重复执行不丢数据_同一指令同一镜头只收一张_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+        Assert.Equal(54950, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertRows = """
+            DECLARE @device uniqueidentifier = '7a0c1d1e-0000-4000-8000-0000000000aa';
+            DECLARE @next bigint = (SELECT COUNT(*) + 1 FROM dbo.DeviceAgentPhoto);
+            INSERT dbo.DeviceAgentPhoto (PhotoGuid, CommandId, DeviceRowId, DeviceId, StoreCode, Lens, ReceivedAtUtc,
+                Width, Height, Bytes, Sha256, ObjectKey, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), @next, @device, REPLICATE(N'a', 32), N'1042', N'front', SYSUTCDATETIME(),
+                1600, 1200, 234567, REPLICATE(N'0', 64), N'device-agent/photos/x.jpg', DATEADD(day, 30, SYSUTCDATETIME()), SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentPhotoEvent (AtUtc, EventType, Actor, CommandId, PhotoId, DeviceRowId, StoreCode)
+            VALUES (SYSUTCDATETIME(), N'UPLOADED', N'device-agent', @next, SCOPE_IDENTITY(), @device, N'1042');
+            """;
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentPhoto WHERE IsDeleted = 0 AND IsDark = 0) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentPhoto) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentPhoto) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentPhotoEvent) <> 2
+                THROW 54959, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.TakePhoto'
+                  AND Name = N'远程拍照（受管平板）' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewPhoto'
+                  AND Name = N'查看受管平板远程照片' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54959, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 同一指令同一镜头的第二张被唯一索引拒绝（平板重传并发时靠它兜底）。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentPhoto (PhotoGuid, CommandId, DeviceRowId, DeviceId, StoreCode, Lens, ReceivedAtUtc,
+                Width, Height, Bytes, Sha256, ObjectKey, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), 1, NEWID(), REPLICATE(N'a', 32), N'1042', N'front', SYSUTCDATETIME(),
+                1, 1, 1, REPLICATE(N'0', 64), N'k', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """));
+        Assert.Equal(2601, duplicate.Number);
+
+        // 列被改：两张表各自报 54951 / 54954；改回后门禁通过。
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentPhoto ALTER COLUMN ObjectKey nvarchar(200) NOT NULL;",
+                "ALTER TABLE dbo.DeviceAgentPhoto ALTER COLUMN ObjectKey nvarchar(300) NOT NULL;", 54951),
+            ("ALTER TABLE dbo.DeviceAgentPhotoEvent ALTER COLUMN Detail nvarchar(100) NULL;",
+                "ALTER TABLE dbo.DeviceAgentPhotoEvent ALTER COLUMN Detail nvarchar(200) NULL;", 54954),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        }
+
+        // 索引被删：报 54952 / 54955，重跑迁移补回。
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [UX_DeviceAgentPhoto_Command] ON dbo.DeviceAgentPhoto;", 54952),
+            ("DROP INDEX [IX_DeviceAgentPhotoEvent_Command] ON dbo.DeviceAgentPhotoEvent;", 54955),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        }
+
+        // 唯一索引被改成非唯一：同样报 54952，重跑迁移不会自动修（索引名还在），要人工处理。
+        await ExecuteNonQueryAsync(main, """
+            DROP INDEX [UX_DeviceAgentPhoto_PhotoGuid] ON dbo.DeviceAgentPhoto;
+            CREATE NONCLUSTERED INDEX [UX_DeviceAgentPhoto_PhotoGuid] ON dbo.DeviceAgentPhoto ([PhotoGuid]);
+            """);
+        var notUnique = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+        Assert.Equal(54952, notUnique.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_远程拍照_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
         var main = databases.MainConnectionString;
@@ -3348,6 +3451,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3514,6 +3618,76 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(2, (await service.GetBatteryHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Samples.Count);
         Assert.Single((await service.GetLocationHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Items);
 
+        // 远程拍照在真表上走一遍：打开拍照子开关 → 心跳带 camera → 下指令（指令与 REQUESTED 审计同一事务）→ 上传两次
+        // （第二次回原编号）→ 预检（次数、在不在门店）→ 列表 / 取图 / 保全 / 删除 → 到期清理；PhotoGuid、bigint 编号都走真类型。
+        document.FindDevice.Photo = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentFindDevicePhotoPolicy
+        {
+            Enabled = true,
+            StoreCodes = ["1042"],
+        };
+        Assert.True((await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 3, Document = document },
+            "admin")).Success);
+        var photoStore = new InMemoryDeviceAgentPhotoStore();
+        var photoService = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance,
+            photoStore: photoStore);
+        Assert.True((await photoService.GetDevicePolicyAsync(device)).Data!.FindDevice.Photo.Enabled);
+        using var camera = System.Text.Json.JsonDocument.Parse("""
+            {"camera":{"permission":"GRANTED","lenses":{"front":true,"back":true},"disabledByPolicy":false,
+             "toggleLocked":true,"pendingUploads":0,"lastCapture":null}}
+            """);
+        Assert.True((await photoService.RecordHeartbeatAsync(device, camera.RootElement.Clone())).Success);
+        var photoRequested = await photoService.RequestPhotoCommandAsync(
+            enrolled.Data.DeviceId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoRequest { ReasonCode = "NOT_FOUND_IN_STORE", Acknowledged = true },
+            "admin",
+            "203.0.113.9");
+        Assert.True(photoRequested.Success, photoRequested.Message);
+        var photoCommandId = photoRequested.Data!.LatestPhotoCommand!.CommandId;
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.CommandPending,
+            (await photoService.RequestPhotoCommandAsync(
+                enrolled.Data.DeviceId,
+                new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoRequest { ReasonCode = "SUSPECTED_STOLEN", Acknowledged = true },
+                "admin")).ErrorCode);
+        byte[] jpeg =
+        [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0xB0, 0x06, 0x40, 0x03,
+            0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9,
+        ];
+        var uploaded = await photoService.RecordPhotoUploadAsync(device, photoCommandId, "front", jpeg, null, "false");
+        Assert.True(uploaded.Success, uploaded.Message);
+        var reupload = await photoService.RecordPhotoUploadAsync(device, photoCommandId, "front", jpeg, null, "false");
+        Assert.True(reupload.Data!.Duplicate);
+        Assert.Equal(uploaded.Data!.PhotoId, reupload.Data.PhotoId);
+        var precheck = (await photoService.GetPhotoPrecheckAsync(enrolled.Data.DeviceId)).Data!;
+        Assert.Equal(2, precheck.QuotaRemaining);
+        Assert.True(precheck.CommandPending);
+        Assert.Equal("STORE", precheck.Network);
+        var photoListed = Assert.Single((await photoService.ListDevicesAsync()).Data!);
+        Assert.True(photoListed.CanTakePhoto);
+        Assert.Equal(1, photoListed.LatestPhotoUploadedCount);
+        var photoGroup = Assert.Single((await photoService.GetPhotoListAsync(enrolled.Data.DeviceId, 30)).Data!.Groups);
+        Assert.Equal("NOT_FOUND_IN_STORE", photoGroup.ReasonCode);
+        var listedPhoto = Assert.Single(photoGroup.Photos);
+        Assert.Equal((1600, 1200), (listedPhoto.Width, listedPhoto.Height));
+        var photoId = listedPhoto.PhotoId.ToString();
+        Assert.Equal(jpeg, (await photoService.GetPhotoContentAsync(photoId, download: false, "admin")).Data!.Bytes);
+        var reason = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoActionRequest { Reason = "交给警方备案" };
+        Assert.True((await photoService.SetPhotoHoldAsync(photoId, true, reason, "admin")).Data!.Held);
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.PhotoHeld,
+            (await photoService.DeletePhotoAsync(photoId, reason, "admin")).ErrorCode);
+        Assert.False((await photoService.SetPhotoHoldAsync(photoId, false, reason, "admin")).Data!.Held);
+        Assert.Equal("DELETED", (await photoService.DeletePhotoAsync(photoId, reason, "admin")).Data!.State);
+        Assert.Empty(photoStore.Objects);
+        Assert.Equal(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoPurgeResult(0, 0), await photoService.PurgeExpiredPhotosAsync(CancellationToken.None));
+        Assert.Equal(1, (await photoService.GetPhotoListAsync(enrolled.Data.DeviceId, 30)).Data!.Groups[0].ViewCount);
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
@@ -3523,6 +3697,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider
@@ -3533,6 +3708,29 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     private sealed class NoAgentArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider
     {
         public BlazorApp.Api.Services.DeviceAgent.DeviceAgentSelfArtifact? Get() => null;
+    }
+
+    /// <summary>远程照片的内存存储：集成测试只验真表，不连 COS。</summary>
+    private sealed class InMemoryDeviceAgentPhotoStore : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore
+    {
+        public Dictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
+
+        public bool IsConfigured => true;
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<string>> SaveAsync(string objectKey, byte[] bytes, CancellationToken cancellationToken = default)
+        {
+            Objects[objectKey] = bytes;
+            return Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<string>.OK(objectKey));
+        }
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<byte[]>> ReadAsync(string objectKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<byte[]>.OK(Objects[objectKey]));
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<bool>> DeleteAsync(string objectKey, CancellationToken cancellationToken = default)
+        {
+            Objects.Remove(objectKey);
+            return Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<bool>.OK(true));
+        }
     }
 
     [SchemaMigrationSqlServerFact]

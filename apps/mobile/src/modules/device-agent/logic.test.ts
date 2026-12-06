@@ -6,8 +6,17 @@ import {
   filterDeviceAgentDevices,
   getDeviceAgentConnectivity,
   getDeviceAgentErrorCode,
+  buildDeviceAgentPhotoRequest,
   getDeviceAgentFindActionBlocker,
+  getDeviceAgentLatestPhotoCommand,
   getDeviceAgentLockResetBlocker,
+  getDeviceAgentPhotoBlocker,
+  getDeviceAgentPhotoCommandState,
+  getDeviceAgentPhotoPrecheckBlocker,
+  getDeviceAgentPhotoUnavailableReason,
+  isDeviceAgentPhotoViewable,
+  parseDeviceAgentPhotoResultDetail,
+  sortDeviceAgentPhotos,
   isDeviceAgentKioskEngaged,
   isDeviceAgentPolicyBehind,
   listDeviceAgentStoreCodes,
@@ -18,12 +27,13 @@ import {
 } from "./logic";
 import {
   DEVICE_AGENT_ERROR_KEYS,
+  describeDeviceAgentPhotoState,
   formatDeviceAgentDateTime,
   getDeviceAgentConnectivityTag,
   getDeviceAgentFindTag,
   getDeviceAgentKioskTag,
 } from "./presentation";
-import type { DeviceAgentDevice } from "./types";
+import type { DeviceAgentCommand, DeviceAgentDevice, DeviceAgentPhotoPrecheck } from "./types";
 
 const NOW = Date.parse("2026-12-06T08:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -55,6 +65,27 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     findDeviceReporting: false,
     canFindDevice: false,
     latestFindCommand: null,
+    photoInScope: false,
+    photoReporting: false,
+    canTakePhoto: false,
+    photoUnavailableReason: null,
+    latestPhotoCommand: null,
+    latestPhotoUploadedCount: 0,
+    ...overrides,
+  };
+}
+
+function command(overrides: Partial<DeviceAgentCommand> = {}): DeviceAgentCommand {
+  return {
+    commandId: 9,
+    type: "photo",
+    status: "Pending",
+    requestedBy: "SeanPan",
+    requestedAtUtc: minutesAgo(2),
+    expiresAtUtc: minutesAgo(-28),
+    deliveredAtUtc: null,
+    finishedAtUtc: null,
+    resultDetail: null,
     ...overrides,
   };
 }
@@ -192,5 +223,218 @@ assert.equal(
   "deviceAgent:errors.DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE",
 );
 assert.equal(resolveDeviceAgentErrorKey({ code: "SOMETHING_ELSE" }, "fallback", DEVICE_AGENT_ERROR_KEYS), "fallback", "不透传服务端文案与错误码");
+
+// ───────── 远程拍照：按钮前置检查（照网页端） ─────────
+{
+  const ready = device({ photoInScope: true, photoReporting: true, canTakePhoto: true });
+  assert.equal(getDeviceAgentPhotoBlocker(ready), null);
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, revokedAtUtc: minutesAgo(1) }), "REVOKED", "已吊销优先");
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command() }), "pending", "上一条还在等");
+  assert.equal(
+    getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command({ status: "Done" }) }),
+    null,
+    "上一条已结束可以再拍",
+  );
+  assert.equal(getDeviceAgentPhotoBlocker(device({ photoUnavailableReason: "PERMISSION_NOT_GRANTED" })), "PERMISSION_NOT_GRANTED");
+  assert.equal(getDeviceAgentPhotoBlocker(device()), "other", "旧版主后台不返回原因：按「现在不能拍」");
+  assert.equal(getDeviceAgentPhotoBlocker(device({ photoUnavailableReason: "SOMETHING_NEW" })), "other", "认不出的原因不当文案键用");
+  assert.equal(getDeviceAgentPhotoUnavailableReason("NOT_IN_SCOPE"), "NOT_IN_SCOPE");
+  assert.equal(getDeviceAgentPhotoUnavailableReason(null), "other");
+  // 最近一条拍照指令按类型收：不是 photo 的不认
+  assert.equal(getDeviceAgentLatestPhotoCommand(device({ latestPhotoCommand: command({ type: "locate" }) })), null);
+  assert.equal(getDeviceAgentPhotoBlocker({ ...ready, latestPhotoCommand: command({ type: "locate" }) }), null);
+}
+
+// ───────── 远程拍照：拍照前检查之后能不能提交 ─────────
+{
+  const precheck = (overrides: Partial<DeviceAgentPhotoPrecheck> = {}): DeviceAgentPhotoPrecheck => ({
+    canTakePhoto: true,
+    unavailableReason: null,
+    quotaLimit: 3,
+    quotaRemaining: 2,
+    quotaNextSlotAtUtc: null,
+    commandPending: false,
+    network: "STORE",
+    networkObservedAtUtc: null,
+    ...overrides,
+  });
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck()), null);
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ network: "AWAY" })), null, "不在门店只提醒，不拦");
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ quotaRemaining: 0 })), "quota");
+  assert.equal(getDeviceAgentPhotoPrecheckBlocker(precheck({ commandPending: true, quotaRemaining: 0 })), "pending");
+  assert.equal(
+    getDeviceAgentPhotoPrecheckBlocker(precheck({ canTakePhoto: false, commandPending: true, quotaRemaining: 0 })),
+    "unavailable",
+  );
+}
+
+// ───────── 远程拍照：理由、说明、知情确认（与主后台同一口径） ─────────
+{
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: null, reasonNote: "", acknowledged: false }), {
+    ok: false,
+    errors: ["reasonRequired", "acknowledgeRequired"],
+  });
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "NOT_FOUND_IN_STORE", reasonNote: "   ", acknowledged: true }), {
+    ok: true,
+    request: { reasonCode: "NOT_FOUND_IN_STORE", reasonNote: null, acknowledged: true },
+  }, "不是「其它」时说明选填，没填提交 null");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: " 已报警 ", acknowledged: true }), {
+    ok: true,
+    request: { reasonCode: "SUSPECTED_STOLEN", reasonNote: "已报警", acknowledged: true },
+  }, "选填的说明短也可以，去首尾空格后提交");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: "长".repeat(201), acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooLong"],
+  }, "任何时候最多 200 字");
+  assert.deepEqual(
+    buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "  一二三四五六七八九十 ", acknowledged: true }),
+    { ok: true, request: { reasonCode: "OTHER", reasonNote: "一二三四五六七八九十", acknowledged: true } },
+    "去首尾空格后正好 10 个字可以",
+  );
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "  一二三四五六七八九 ", acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooShort"],
+  }, "去首尾空格后不满 10 个字");
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "长".repeat(201), acknowledged: true }), {
+    ok: false,
+    errors: ["noteTooLong"],
+  });
+  assert.equal(buildDeviceAgentPhotoRequest({ reasonCode: "OTHER", reasonNote: "长".repeat(200), acknowledged: true }).ok, true);
+  assert.deepEqual(buildDeviceAgentPhotoRequest({ reasonCode: "SUSPECTED_STOLEN", reasonNote: "", acknowledged: false }), {
+    ok: false,
+    errors: ["acknowledgeRequired"],
+  }, "没勾知情确认不能下");
+  assert.deepEqual(
+    buildDeviceAgentPhotoRequest({ reasonCode: "WHATEVER" as never, reasonNote: "", acknowledged: true }),
+    { ok: false, errors: ["reasonRequired"] },
+    "认不出的理由当没选",
+  );
+}
+
+// ───────── 远程拍照：结果原文解析 ─────────
+{
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail("front:OK back:OK"), {
+    kind: "lenses",
+    lenses: [{ lens: "front", status: "OK", dark: false }, { lens: "back", status: "OK", dark: false }],
+  });
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail(" back:CAMERA_IN_USE  front:OK,dark "), {
+    kind: "lenses",
+    lenses: [{ lens: "front", status: "OK", dark: true }, { lens: "back", status: "CAMERA_IN_USE", dark: false }],
+  }, "前摄排在前面");
+  assert.deepEqual(parseDeviceAgentPhotoResultDetail("FGS_NOT_ALLOWED"), { kind: "code", code: "FGS_NOT_ALLOWED" });
+  assert.equal(parseDeviceAgentPhotoResultDetail("front:OK front:OK"), null, "同一只镜头出现两次读不懂");
+  assert.equal(parseDeviceAgentPhotoResultDetail("front:OK garbage"), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail("side:OK"), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail("   "), null);
+  assert.equal(parseDeviceAgentPhotoResultDetail(null), null);
+}
+
+// ───────── 远程拍照：指令到哪一步 + 结论文案 ─────────
+{
+  const state = (overrides: Partial<DeviceAgentCommand>, uploaded: number) => getDeviceAgentPhotoCommandState(command(overrides), uploaded);
+  const label = (overrides: Partial<DeviceAgentCommand>, uploaded: number) => describeDeviceAgentPhotoState(state(overrides, uploaded), t);
+
+  assert.equal(state({}, 0).phase, "waiting");
+  assert.equal(state({ deliveredAtUtc: minutesAgo(1) }, 0).phase, "delivered");
+
+  // 已拍到 2 张：两张都传上来了
+  const done = state({ status: "Done", resultDetail: "front:OK back:OK" }, 2);
+  assert.equal(done.phase, "uploaded");
+  assert.equal(done.capturedCount, 2);
+  assert.deepEqual(describeDeviceAgentPhotoState(done, t), {
+    tone: "ok",
+    label: 'deviceAgent:photo.phase.uploaded{"count":2}',
+    lines: [],
+  });
+  // 已拍到，等平板上传
+  assert.equal(state({ status: "Done", resultDetail: "front:OK back:OK" }, 0).phase, "waitingUpload");
+  assert.equal(label({ status: "Done", resultDetail: "front:OK back:OK" }, 0).label, "deviceAgent:photo.phase.waitingUpload");
+  assert.equal(
+    label({ status: "Done", resultDetail: "front:OK back:OK" }, 1).label,
+    'deviceAgent:photo.phase.partialUpload{"uploaded":1,"captured":2}',
+  );
+  // 只拍到一张：一张到了就算齐；没拍到的那只镜头与黑图写在补充说明里
+  const partial = label({ status: "Done", resultDetail: "front:OK,dark back:CAMERA_IN_USE" }, 1);
+  assert.equal(partial.label, 'deviceAgent:photo.phase.uploaded{"count":1}');
+  assert.deepEqual(partial.lines, [
+    'deviceAgent:photo.missedLine{"lens":"deviceAgent:photo.lens.back","status":"deviceAgent:photo.lensStatus.CAMERA_IN_USE"}',
+    'deviceAgent:photo.darkLine{"lenses":"deviceAgent:photo.lens.front"}',
+  ]);
+  assert.deepEqual(
+    label({ status: "Done", resultDetail: "front:OK,dark back:OK,dark" }, 2).lines,
+    ['deviceAgent:photo.darkLine{"lenses":"deviceAgent:photo.lens.frontdeviceAgent:photo.lensJoinerdeviceAgent:photo.lens.back"}'],
+    "两张都暗：合成一行",
+  );
+  // 结果原文读不懂：有照片到了就算「已拍到」，原文照样显示
+  const odd = state({ status: "Done", resultDetail: "front=ok" }, 1);
+  assert.equal(odd.phase, "uploaded");
+  assert.equal(odd.capturedCount, null);
+  assert.deepEqual(describeDeviceAgentPhotoState(odd, t).lines, ['deviceAgent:photo.rawLine{"detail":"front=ok"}']);
+  assert.equal(state({ status: "Done", resultDetail: null }, 0).phase, "waitingUpload");
+
+  // 拍照失败：整体原因码 / 每只镜头的原因 / 认不出的原文
+  assert.deepEqual(label({ status: "Failed", resultDetail: "NOT_UNLOCKED" }, 0), {
+    tone: "danger",
+    label: 'deviceAgent:photo.phase.failed{"reason":"deviceAgent:photo.failure.NOT_UNLOCKED"}',
+    lines: [],
+  });
+  {
+    const lensLine = (lens: string, status: string) =>
+      t("deviceAgent:photo.lensLine", { lens: t(`deviceAgent:photo.lens.${lens}`), status: t(`deviceAgent:photo.lensStatus.${status}`) });
+    assert.equal(
+      label({ status: "Failed", resultDetail: "front:CAMERA_IN_USE back:TIMEOUT" }, 0).label,
+      t("deviceAgent:photo.phase.failed", {
+        reason: `${lensLine("front", "CAMERA_IN_USE")}${t("deviceAgent:photo.listSeparator")}${lensLine("back", "TIMEOUT")}`,
+      }),
+      "两只镜头都失败：逐只写原因",
+    );
+  }
+  assert.equal(
+    label({ status: "Failed", resultDetail: "NEW_CODE" }, 0).label,
+    'deviceAgent:photo.phase.failed{"reason":"NEW_CODE"}',
+    "认不出的原因码按原文显示",
+  );
+  assert.equal(
+    label({ status: "Failed", resultDetail: null }, 0).label,
+    'deviceAgent:photo.phase.failed{"reason":"deviceAgent:photo.unknownReason"}',
+  );
+  assert.equal(state({ status: "Unsupported" }, 0).phase, "unsupported");
+  assert.equal(state({ status: "Expired" }, 0).phase, "expired");
+  assert.equal(label({ status: "Unknown", resultDetail: "RESULT_NOT_REPORTED" }, 0).tone, "warn");
+  assert.deepEqual(label({ status: "Unknown", resultDetail: "RESULT_NOT_REPORTED" }, 0).lines, [
+    'deviceAgent:photo.rawLine{"detail":"deviceAgent:photo.failure.RESULT_NOT_REPORTED"}',
+  ]);
+}
+
+// ───────── 远程照片：能不能看、排序 ─────────
+assert.equal(isDeviceAgentPhotoViewable({ state: "AVAILABLE" }), true);
+assert.equal(isDeviceAgentPhotoViewable({ state: "DELETED" }), false);
+assert.equal(isDeviceAgentPhotoViewable({ state: "UNKNOWN" }), false);
+assert.deepEqual(
+  sortDeviceAgentPhotos([{ lens: "side" }, { lens: "back" }, { lens: "front" }]).map((item) => item.lens),
+  ["front", "back", "side"],
+);
+
+// ───────── 错误码：拍照的错误提示与网页端同在 errors.* ─────────
+assert.equal(
+  resolveDeviceAgentErrorKey({ code: "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED" }, "fallback", DEVICE_AGENT_ERROR_KEYS),
+  "deviceAgent:errors.DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED",
+);
+for (const code of ["DEVICE_AGENT_PHOTO_UNAVAILABLE", "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE", "DEVICE_AGENT_PHOTO_NOT_FOUND"]) {
+  assert.equal(DEVICE_AGENT_ERROR_KEYS[code], `deviceAgent:errors.${code}`);
+}
+assert.equal(
+  resolveDeviceAgentErrorKey(
+    { code: "ERR_BAD_REQUEST", response: { data: { errorCode: "DEVICE_AGENT_COMMAND_PENDING" } } },
+    "fallback",
+    DEVICE_AGENT_ERROR_KEYS,
+  ),
+  "deviceAgent:errors.DEVICE_AGENT_COMMAND_PENDING",
+);
+assert.equal(
+  resolveDeviceAgentErrorKey({ code: "DEVICE_AGENT_PHOTO_UNSUPPORTED" }, "fallback", DEVICE_AGENT_ERROR_KEYS),
+  "fallback",
+  "取到的不是 JPEG：按通用的加载失败",
+);
 
 console.log("device-agent logic ok");

@@ -412,3 +412,131 @@ public sealed class DeviceAgentBatteryAlert : BaseEntity
     [SugarColumn(IsNullable = true)]
     public DateTime? NotifiedAtUtc { get; set; }
 }
+
+/// <summary>
+/// 一张远程照片（查找设备 · 远程拍照第 1 期）。一条 photo 指令最多前后两张；照片字节在腾讯云 COS 私有对象里，这里只记索引。
+/// 收到后 30 天到期（ExpiresAtUtc），每日任务删掉 COS 对象后写 PurgedAtUtc；保全中（HeldAtUtc 非空）的不自动删。
+/// 手动删除也是删 COS 对象 + 写 PurgedAtUtc，行本身留着作审计。是到期删还是手动删看审计流水。
+/// 表由版本化迁移 20261206.004 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentPhoto")]
+public sealed class DeviceAgentPhoto : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    /// <summary>对外的照片编号（接口路径里用这个），不暴露自增号。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid PhotoGuid { get; set; }
+
+    /// <summary>DeviceAgentCommand.CommandId（类型 photo）。</summary>
+    [SugarColumn(IsNullable = false)]
+    public long CommandId { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>收到照片时这台平板登记的门店（之后改门店不回改）。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>front / back。</summary>
+    [SugarColumn(Length = 10, IsNullable = false)]
+    public string Lens { get; set; } = string.Empty;
+
+    /// <summary>平板记下的拍照时刻（平板时钟，可能不准）；没报或不合理为 null。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? CapturedAtUtc { get; set; }
+
+    /// <summary>主后台收到照片的时间（服务器时钟），到期时间按它算。</summary>
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime ReceivedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int Width { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int Height { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int Bytes { get; set; }
+
+    /// <summary>照片字节的 SHA-256（小写十六进制），交警方时可以证明没改过。</summary>
+    [SugarColumn(Length = 64, IsNullable = false)]
+    public string Sha256 { get; set; } = string.Empty;
+
+    /// <summary>管家判断拍到的是黑的（在包里、扣着放、关了灯）。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool IsDark { get; set; }
+
+    /// <summary>COS 对象键，带随机段，知道指令编号也猜不出来。</summary>
+    [SugarColumn(Length = 300, IsNullable = false)]
+    public string ObjectKey { get; set; } = string.Empty;
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime ExpiresAtUtc { get; set; }
+
+    [SugarColumn(Length = 100, IsNullable = true)]
+    public string? HeldBy { get; set; }
+
+    /// <summary>保全时间；非空表示保全中，不自动删。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? HeldAtUtc { get; set; }
+
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? HoldReason { get; set; }
+
+    /// <summary>COS 对象已删除的时间（到期清理或手动删除）。非空后不能再取图。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? PurgedAtUtc { get; set; }
+}
+
+/// <summary>
+/// 远程照片的审计流水，只增不改（不带审计列）：下指令、上传、看、下载、保全、取消保全、手动删除、到期清理各写一行。
+/// 保留年限待法务定，第 1 期不自动清。表由版本化迁移 20261206.004 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentPhotoEvent")]
+public sealed class DeviceAgentPhotoEvent
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime AtUtc { get; set; }
+
+    /// <summary>REQUESTED / UPLOADED / VIEWED / DOWNLOADED / HELD / UNHELD / DELETED / PURGED。</summary>
+    [SugarColumn(Length = 20, IsNullable = false)]
+    public string EventType { get; set; } = string.Empty;
+
+    /// <summary>操作人账号；平板上传记 device-agent，到期清理记 system。</summary>
+    [SugarColumn(Length = 100, IsNullable = false)]
+    public string Actor { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 50, IsNullable = true)]
+    public string? ClientIp { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public long CommandId { get; set; }
+
+    /// <summary>DeviceAgentPhoto.Id；下指令（REQUESTED）时还没有照片，为 null。</summary>
+    [SugarColumn(IsNullable = true)]
+    public long? PhotoId { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>下指令时的理由代码（NOT_FOUND_IN_STORE / SUSPECTED_STOLEN / OTHER）；其它事件为 null。</summary>
+    [SugarColumn(Length = 40, IsNullable = true)]
+    public string? ReasonCode { get; set; }
+
+    /// <summary>理由说明、保全 / 删除理由、上传的尺寸等。</summary>
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? Detail { get; set; }
+}

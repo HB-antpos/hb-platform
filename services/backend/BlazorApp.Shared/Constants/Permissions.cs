@@ -604,6 +604,14 @@ namespace BlazorApp.Shared.Constants
                 /// <summary>让受管平板立即定位、远程响铃或停止响铃（查找设备）。</summary>
                 public const string FindDevice =
                     "DeviceRegistration.DeviceAgent.FindDevice";
+
+                /// <summary>让受管平板前后摄像头各拍一张照片（查找设备 · 远程拍照，须填理由）。</summary>
+                public const string TakePhoto =
+                    "DeviceRegistration.DeviceAgent.TakePhoto";
+
+                /// <summary>查看、下载、保全或删除受管平板的远程照片。</summary>
+                public const string ViewPhoto =
+                    "DeviceRegistration.DeviceAgent.ViewPhoto";
             }
         }
 

@@ -18,7 +18,7 @@
 | `policy/` | 把策略里的基线（防卸载、运行时权限、系统更新窗口、用户限制、关锁屏、插电常亮）套到本机 |
 | `sync/` | 一轮同步的流程，每 15 分钟一次的定时任务，以及温控压住任务时补同步的看门狗 |
 | `kiosk/` | 锁机（第 3 期）：把策略里的 `kiosk` 落到本机的控制器、锁机时的桌面页、维护模式到期的定时任务。判断逻辑（状态机、应答码、崩溃自救）在 `core/Kiosk*.kt`、`core/UnlockCode.kt` |
-| `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`；权限与定位开关在 `policy/BaselineApplier.kt`。见下文「查找设备」 |
+| `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）；远程拍照（相机前台服务 + Camera2 拍照、本机待传队列、拍完提示页）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`，拍照的判断逻辑（前置检查、尺寸与压缩、方向、判黑、队列、上传结果分类、心跳 `camera` 一节）在 `core/Photo.kt`；权限、定位开关与相机开关锁在 `policy/BaselineApplier.kt`。见下文「查找设备」「远程拍照」 |
 | `battery/` | 电池监控（第 1 期）：读电池状态、本机样本缓冲、采样闹钟。判断逻辑（策略解析、采样间隔、读数规整、环形缓冲、心跳 `battery` 一节）在 `core/Battery.kt`。见下文「电池监控」 |
 | `provisioning/` | 扫码开通时开机向导调起的两个页面 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
@@ -31,7 +31,7 @@
 3. **不声明安装来源**（不调 `setPackageSource`）。声明了「本地文件」来源，即使是设备所有者装的也会被「受限制的设置」限制。
 4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
 5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
-6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位与常驻服务新增的几项见下文「查找设备 › 权限与前台服务」；不申请精确闹钟、唤醒锁、改音频设置这类权限。
+6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位、常驻服务与远程拍照新增的几项（含 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`）见下文「查找设备 › 权限与前台服务」；不申请精确闹钟、唤醒锁、改音频设置这类权限。`CAMERA` 只在策略 `findDevice.photo` 开着时由管家自授，关着时固定为拒绝；它和策略里收银 App 的 `runtimePermissions` 里的 `CAMERA` 是两回事（那是收银 App 扫码用的）。
 7. **通用限制项不能关调试功能**：`restrictions` 里的 `no_debugging_features` 一律拒收并上报，`restrictions` 只认 `core/DevicePolicy.kt` 里 `SUPPORTED_RESTRICTIONS` 那 14 条。锁机门店要禁 USB 调试走 `kiosk.blockDebugging`：跟着锁走、解锁即撤，而且**调试包不执行**（`BuildConfig.ENFORCE_DEBUG_BLOCK`），试验平板永远留着 adb 这条退路。
 
 ## 构建与测试
@@ -123,6 +123,7 @@ adb uninstall com.hbweb.deviceagent
 | `GET /api/device-agent/artifacts/{包名}` | 本机凭据 | 策略里没给 `url` 的应用从这里下载：公司版 RustDesk 和管家自己，别的包名回 404。支持断点续传 |
 | `GET /api/device-agent/provisioning/agent.apk` | 无 | 扫码开通时开机向导从这里下载管家（向导不带任何凭据）。发的就是服务器配置里那个管家安装包，没放包回 404。只有管家这一个包可以匿名下载 |
 | `GET /api/device-agent/commands/wait?after={已处理到的指令编号}` | 本机凭据 | 查找设备的唤醒通道（长轮询）：有编号更大、待执行、没过期的指令就立刻回 `hasCommands=true`，没有最多挂 25 秒回 `false`；不在查找设备范围内立刻回 `enabled=false`。见下文「查找设备 › 唤醒通道」 |
+| `PUT /api/device-agent/photos/{commandId}/{lens}` | 本机凭据 | 远程拍照（第 1 期，与主后台同期开发，**还没联调**）：上传一张照片，`lens` 为 `front` / `back`，正文是 JPEG 原始字节（不超过 600 KB）。见下文「远程拍照 › 上传」 |
 
 - **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，要凭据的接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
 - **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
@@ -162,12 +163,12 @@ adb uninstall com.hbweb.deviceagent
                  "startUrl": "https://hotbargain.vip/", "allowedUrls": [] },
     "extraPackages": [], "maintenancePackages": []
   },
-  "findDevice": { "enabled": true },
+  "findDevice": { "enabled": true, "photo": { "enabled": false, "noticeAfterCapture": true } },
   "battery": { "sampleIntervalMinutes": 5 }
 }
 ```
 
-`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用）；`battery` 见下文「电池监控」。
+`kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用），其中 `photo` 见下文「远程拍照」；`battery` 见下文「电池监控」。
 
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
@@ -227,6 +228,8 @@ adb uninstall com.hbweb.deviceagent
 ```
 
 `location`、`sound`、`wakeChannel` 三节只在策略 `findDevice.enabled=true` 且平板已解锁时带，关着时连键都没有（不是 `null`），字段含义见下文「查找设备」。
+
+顶层 `camera` 一节只在 `findDevice.enabled` 与 `findDevice.photo.enabled` 都为 `true` 且平板已解锁时带，否则连键都没有；形状见下文「远程拍照 › 心跳」。
 
 同步发的心跳（含未解锁时）还带顶层 `battery` 一节，登记请求里的 `device` 不带；形状见下文「电池监控」。
 
@@ -323,6 +326,7 @@ adb uninstall com.hbweb.deviceagent
 | `locate` | 立即重新取一次位置（不复用），这一轮心跳 `location.reason = "locate"` | 拿到新位置 `DONE` / `fused 35m`（提供者 + 四舍五入的精度）；只拿到系统缓存的旧位置也是 `DONE`，detail 末尾加 ` stale`；拿不到 `FAILED` / `NO_FIX`、`LOCATION_OFF`、`PERMISSION_DENIED` |
 | `ring` | 响 60 秒（已经在响就重新计满 60 秒） | 开始响 `DONE` / `STARTED`；音轨建不起来或放不出来 `FAILED` / `AUDIO_ERROR` |
 | `stop_ring` | 停止响铃（记 `REMOTE_STOP`） | `DONE` / `STOPPED`；没在响 `DONE` / `NOT_RINGING` |
+| `photo` | 前后摄像头各拍一张，见下文「远程拍照」 | 见下文「远程拍照 › 指令结果」 |
 
 查找设备关着时三种都回 `FAILED` / `DISABLED`。先执行后落盘：执行到一半进程被结束的话这条会再执行一次（响铃会再响一次；总部的响铃指令 10 分钟就过期）。
 
@@ -363,8 +367,103 @@ adb uninstall com.hbweb.deviceagent
 | `ACCESS_WIFI_STATE` | 读当前 Wi-Fi 的名称与 BSSID |
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | 唤醒通道常驻、响铃期间的两个前台服务（安卓 14 起类型 `systemExempted`，官方允许名单里有设备所有者） |
 | `POST_NOTIFICATIONS` | 前台服务的通知显示出来 |
+| `CAMERA` | 远程拍照。只在 `findDevice.photo` 开着时自授（策略固定的「允许」），关着时固定为「拒绝」 |
+| `FOREGROUND_SERVICE_CAMERA` | 拍照的前台服务 `PhotoService`（类型 `camera`，安卓 14 起要申报）。`systemExempted` 类型不给相机访问权，所以不和响铃 / 唤醒通道共用服务 |
 
-lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`ForegroundServicePermission`），设备所有者本身在允许名单里，不需要，清单里对这两个服务压掉了这条检查。**这一点要真机验证。**
+lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`ForegroundServicePermission`），设备所有者本身在允许名单里，不需要，清单里对这两个服务压掉了这条检查。**这一点要真机验证。** `camera` 类型要求申报 `FOREGROUND_SERVICE_CAMERA` 并持有 `CAMERA`，两项都有，lint 不报，没有压任何检查；但设备所有者从后台把它拉起来、并在后台拿到相机，**同样要真机验证**（见下文「远程拍照」）。
+
+清单里还把 `android.hardware.camera`、`camera.front`、`camera.autofocus` 都标成 `required="false"`：申报 `CAMERA` 会隐含「必须有相机 / 自动对焦」，标成可选后没有某只镜头的平板照样能装（拍照回 `NO_CAMERA`）。
+
+## 远程拍照（第 1 期；只在本机单元测试里验过，没上真机）
+
+方案见 [`docs/plans/2026-12-06-android-device-agent-remote-photo.md`](../../docs/plans/2026-12-06-android-device-agent-remote-photo.md)（七条全按推荐拍板：拍完提示默认开、指令有效期 30 分钟、断线重连不自动拍）。**开策略之前必须先做完方案「合规前置」**（法务确认、至少提前 14 天书面告知全体员工）。这里只写管家这一侧。
+
+**开关**：策略 `findDevice.photo`，挂在查找设备下面，`findDevice.enabled=false` 时管家自己再取一次「且」，等于关。
+
+```json
+"findDevice": { "enabled": true, "photo": { "enabled": true, "noticeAfterCapture": true } }
+```
+
+- 没有 `photo` 或为 `null`：拍照关、拍完提示按开，不算问题。`photo` 不是对象：拍照关，`policyProblems` 里报「findDevice.photo：格式不对，已按不启用处理」。
+- `enabled` 只认明确的 `true`；`noticeAfterCapture` 缺失或不是布尔按 `true`，只有明确的 `false` 才不提示。其它字段（Web 策略正文里的门店范围等）忽略。
+- 判断逻辑在 `core/Photo.kt` 的 `PhotoPolicyParser`，有单元测试。
+
+**开着时管家做的事**（每轮同步，`policy/BaselineApplier.kt` 的 `applyPhoto`）：
+
+- 设备所有者给自己授 `CAMERA`（策略固定的「允许」）。授不上（开通时选了不允许管理员授传感器权限）进 `policyProblems`，心跳 `camera.permission` 为 `NOT_ADMIN_GRANTABLE`。
+- 加用户限制 `disallow_camera_toggle`（`UserManager.DISALLOW_CAMERA_TOGGLE` 的真实取值；方案里写的 `no_camera_toggle` 不是这个常量的值），不让店员在快捷设置里关「相机访问」，并记下「是管家加的」。和 `no_config_location` 一样不在策略 `restrictions` 白名单里，通用限制的对账在拍照开着时不撤它（`FindDeviceRules.restrictionsToClear` 的 `photoEnabled`）。
+- 只读 `DevicePolicyManager.getCameraDisabled(null)`，**不调 `setCameraDisabled`**。
+
+**关掉时**：`CAMERA` 固定为「拒绝」；只撤销管家自己加的 `disallow_camera_toggle`（策略 `restrictions` 里也要的话留着）；删掉本机所有没传的照片（`noBackupFilesDir/photos/` 里只删管家自己命名的文件）；心跳不带 `camera`。平板未解锁时这些都不做，等解锁后的那一轮。
+
+### 指令结果
+
+复用现有 `commands`，`type = "photo"`。在同步线程里同步执行：先做前置检查，不过就直接回失败、不起服务；过了就起拍照的宿主，同步线程阻塞等结果（宿主报到最多等 10 秒，两只镜头最多再等 25 秒），然后回报。
+
+| 情况 | `outcome` / `detail` |
+|---|---|
+| 前置检查（按这个顺序，前一项不过不看后面的）：拍照没开 / 平板未解锁 / `CAMERA` 没授 / 相机被策略停用 / 一只镜头都没有 | `FAILED` / `DISABLED`、`NOT_UNLOCKED`、`PERMISSION_DENIED`、`CAMERA_DISABLED`、`NO_CAMERA` |
+| 上一次拍照还没结束（同步线程等超时放弃后，拍照线程可能还在拍） | `FAILED` / `BUSY` |
+| 宿主起不来：前台服务抛 `ForegroundServiceStartNotAllowedException` / `SecurityException`、转前台失败、或 10 秒内没报到（备用路线页面没弹出来也算这一种） | `FAILED` / `FGS_NOT_ALLOWED` |
+| 拍了：至少一张拍到 `DONE`，一张都没拍到 `FAILED` | `front:{结果} back:{结果}`，结果取 `OK` / `CAMERA_IN_USE` / `CAMERA_ERROR` / `TIMEOUT` / `NO_CAMERA`；拍到但画面太黑写 `OK,dark`，例如 `front:OK,dark back:CAMERA_IN_USE` |
+
+- 相机被占用（收银 App 在扫码）记 `CAMERA_IN_USE`，不重试、不抢。`CameraAccessException` 的 `CAMERA_IN_USE` / `MAX_CAMERAS_IN_USE` / `CAMERA_DISCONNECTED` 和设备回调的 `onDisconnected`（被优先级更高的应用抢走）都算占用，其它算 `CAMERA_ERROR`。
+- 先执行后落盘：执行到一半进程被结束的话这条会再执行一次（总部的拍照指令 30 分钟过期）。不在断线重连时自动拍。
+- 「最近一次远程拍照」（指令编号、开始拍的时刻、前后两只的结果）存在本机，状态页显示一行「总部最近一次远程拍照：时间」（只写「总部」，不显示发起人；没拍过时只在拍照开着时显示「从未」），心跳 `camera.lastCapture` 带同样的内容。前置检查就没过、宿主没起来的不记。
+
+### 怎么拍（`finddevice/PhotoCapture.kt`、`CameraShooter.kt`）
+
+- **两条路线，共用同一套拍照代码**（`PhotoJob` + `CameraShooter`），由代码常量 `core/Photo.kt` 的 `PhotoRoute.USE_ACTIVITY_ROUTE` 选（改它要出新包）：
+  - 主路线（`false`，默认）：前台服务 `PhotoService`，**只带** `camera` 类型（`systemExempted` 不给相机访问权），通知「HB 设备管家：查找设备正在拍照」，渠道 `find_device_photo` 静音、低优先级。转前台成功后才开始拍，拍完立刻收起，`START_NOT_STICKY`。
+  - 备用路线（`true`）：先弹全屏页 `PhotoActivity`（亮屏、锁屏上可见、黑底中英文「HB 设备管家 · 查找设备」），页面到了最上层才拍，拍完自己关。代价是拍之前平板亮屏、盖住收银。有人按返回或主屏键离开不拦，这只镜头如实记失败。
+  - 两条路线都只在收到指令时启动，**开机 / 升级恢复流程里不碰**（安卓 15 起开机广播不能起 `camera` 类型前台服务）。
+- 先前摄、后后摄（拿着平板的人通常正对屏幕）。一只镜头：Camera2 开相机 → 小尺寸 YUV 流（长边至少 320 的最小一档）重复请求预热，自动曝光 / 对焦 / 白平衡都收敛且满 1 秒就拍，不收敛最多等 1.5 秒 → 对 JPEG `ImageReader` 拍一张 → 关相机。单只封顶 8 秒，两只合计封顶 20 秒，剩下不到 2 秒就不开下一只（记 `TIMEOUT`）。不用 CameraX，不引入任何库。
+- 不开闪光灯（`FLASH_MODE_OFF`）、不写 GPS 标签、不要缩略图；`JPEG_ORIENTATION` 按镜头安装角度与当前屏幕方向算（前摄方向相反）。
+- 尺寸与大小：JPEG 取长边不超过 1600 的最大一档，质量 80。超过 600 KB（或没有合适的档、只能拍更大的）就用 `Bitmap` 解码、按 EXIF 方向转正、缩到长边 1280 质量 80 重新压；还超就依次退到 1280/70、1280/60、1024/60、800/60、640/50，保证上传的每张都不超过 600 KB，压不下来记 `CAMERA_ERROR`。EXIF 方向用 `core/Photo.kt` 自己的小解析器读（不引 `androidx.exifinterface`）。
+- 判黑：预热最后一帧 YUV 的 Y 平面隔 4 点取样求平均，低于 20 记 `dark`（扣在桌上、关了灯）。照片照样传。
+
+### 本机队列与上传（`finddevice/PhotoQueueStore.kt`）
+
+- 照片写进 `noBackupFilesDir/photos/{commandId}-{front|back}.jpg`（不进系统备份、不进相册，其他应用读不到），先写临时文件再改名；清单 `queue.json`（`AtomicFile`）记每张的拍摄时刻、是否太黑、入队时刻。读清单时对账：清单里有、文件没了的出队；不在清单里的照片和临时文件删掉。
+- 最多留 4 张，超出删最旧的；入队满 24 小时还没传上去就放弃删除（平板时钟往回拨超过一天也按过期）。
+- 每轮同步（已解锁时，含唤醒通道触发的那几轮）**发完心跳之后**按入队先后逐张传：`PUT /api/device-agent/photos/{commandId}/{lens}`，带本机凭据两个请求头、`Content-Type: image/jpeg`、`X-Photo-Captured-At-Ms`（拍摄时刻）、`X-Photo-Dark`（`true` / `false`），正文是 JPEG 原始字节。
+  - 2xx：删掉。
+  - 网络错、401、408、429、5xx：留着，这一轮到此为止，下一轮同步再试（24 小时后自然放弃）。约定没提到的 1xx / 3xx 也按重试。
+  - 其它 4xx：永久失败，删掉不再试。
+- 拍照指令所在那一轮里，照片在同一轮心跳之后上传；心跳之前取位置最多要等 30 秒，所以总部看到照片可能比指令结果晚这么久。
+
+### 拍完提示（`finddevice/PhotoActivity.kt` 的 `PhotoNoticeActivity`）
+
+`noticeAfterCapture=true` 且至少拍到一张时，拍完立刻亮屏弹全屏页，中英文同屏，措辞按实际拍到的镜头选（前后各一张 / 只有前摄 / 只有后摄），按「知道了 / OK」、按返回或 10 秒后自动关。写法照响铃页：锁屏上可见、单独一个任务、不进最近任务，关掉后下面的收银 App（或锁机桌面页）回到前台；管家包在锁定任务名单里，锁机时也能弹。
+
+### 心跳
+
+```json
+"camera": {
+  "permission": "GRANTED",
+  "lenses": { "front": true, "back": true },
+  "disabledByPolicy": false,
+  "toggleLocked": true,
+  "pendingUploads": 0,
+  "lastCapture": { "commandId": 123, "atMs": 1765000000000, "front": "OK", "back": "CAMERA_IN_USE" }
+}
+```
+
+- `permission`：`GRANTED` / `DENIED` / `NOT_ADMIN_GRANTABLE`（没授上、而且开通时不允许管理员授传感器权限）。已授就是 `GRANTED`。
+- `lenses`：系统里有没有朝前 / 朝后的镜头；`disabledByPolicy`：`getCameraDisabled(null)`；`toggleLocked`：`disallow_camera_toggle` 现在是否生效（不论是谁加的）；`pendingUploads`：本机还没传的张数；`lastCapture`：从没拍过为 `null`。
+- 只在 `findDevice.enabled && photo.enabled` 且已解锁时带，否则连键都没有。旧版主后台不认识这一节，会直接忽略。
+
+### 要在真机上看的
+
+全部没上过真机。方案「真机验证清单」13 项都要过，重点：
+
+1. **后台起相机前台服务**（第 1、2 项）：收银 App 在前台、息屏（插电 / 不插电）时下 `photo`，`PhotoService` 能不能起来、相机能不能打开、图是不是黑的。不通就把 `PhotoRoute.USE_ACTIVITY_ROUTE` 改成 `true` 出包验备用路线（第 10 项）。
+2. `CAMERA` 自授是否 granted + policy fixed，`canAdminGrantSensorsPermissions()` 的值（第 3 项）。
+3. 联想 TB373FU 前后摄的朝向与 JPEG 尺寸（第 4 项）；预热 1–1.5 秒够不够曝光收敛，单张大小、总耗时（第 7 项）。
+4. 加 `disallow_camera_toggle` 后快捷设置的「相机访问」是否变灰；先关掉再加限制，系统是否自动打开（第 5 项）。如果关着的开关不会被自动打开，拍到的会是黑图或报错。
+5. 绿色指示点（第 6 项）；收银 App 扫码时下 `photo` 报什么、收银会不会被打断（第 8 项）；锁机时拍完提示页能否弹出并亮屏（第 9 项）。
+6. 经 EdgeOne → nginx → 主后台传 600 KB 是否成功，断网补传（第 11 项）；关掉子开关后三项是否撤回（第 12 项）；新包自升级时 Play 保护机制（第 13 项）。
+7. 代码里的一个边角：主路线的服务如果在 `startForeground` 上抛异常，服务随即 `stopSelf`，系统有可能报「没有及时调用 startForeground」把管家进程结束；指令那边仍回 `FGS_NOT_ALLOWED`。
 
 ## 电池监控（第 1 期；只在本机单元测试里验过，没上真机）
 
@@ -452,6 +551,7 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
   - `systemExempted` 前台服务能否从后台拉起（两个服务），通知是否显示。
   - 响铃：插着 HDMI 客显时声音是否从机身出；锁机时全屏页能否弹出、按停后是否回到收银；收银 App 在前台时；开着勿扰（尤其「完全静音」）时；店员把音量调到 0、整机静音时；响完音量是否还原；锁屏（有密码）时全屏页是否盖在锁屏上。
   - 长轮询：主后台重启 / 换容器后能否自动重连；EdgeOne 回源超时的实际值（服务端挂 25 秒是否被提前掐断）；温控 2 级时唤醒通道是否照常；前台服务被系统结束后是否被拉起。
+- **远程拍照（第 1 期）全部没上过真机**，只有本机单元测试（策略解析、前置检查顺序、指令结果与 detail、相机错误映射、时序预算、尺寸选择与重压缩档位、JPEG 方向、EXIF 方向解析、判黑、队列淘汰 / 过期 / 清单读写、上传结果分类、心跳 `camera` 一节的形状）和编译、lint。要在真机上看的见上文「远程拍照 › 要在真机上看的」。
 
 ## 这一版没有做的
 

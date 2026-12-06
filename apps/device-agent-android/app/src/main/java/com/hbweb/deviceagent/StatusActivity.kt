@@ -130,6 +130,12 @@ class StatusActivity : Activity() {
     lines += getString(R.string.status_agent_version, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     val kiosk = store.kioskRuntime
     lines += getString(R.string.status_kiosk, listOfNotNull(kiosk.state.name, kiosk.detail).joinToString(" · "))
+    // 远程拍照：拍过就一直显示最近一次的时刻（只写「总部」，不显示发起人）；没拍过时只在拍照开着时显示「从未」。
+    val lastPhoto = store.photoLastCapture
+    if (lastPhoto != null || policy?.findDevice?.photoEnabled == true) {
+      val at = lastPhoto?.let { DateFormat.format("yyyy-MM-dd HH:mm", Date(it.atMs)).toString() } ?: getString(R.string.status_never)
+      lines += getString(R.string.status_last_photo, at)
+    }
     lines += ""
     for (packageName in ManagedPackages.packageNames) {
       val installed = inspector.installed(packageName)?.versionCode?.toString()

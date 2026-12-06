@@ -24,13 +24,26 @@ assert.deepEqual(DEVICE_AGENT_PERMISSIONS, {
   viewLocation: "DeviceRegistration.DeviceAgent.ViewLocation",
   findDevice: "DeviceRegistration.DeviceAgent.FindDevice",
   resetLockPassword: "DeviceRegistration.DeviceAgent.ResetLockPassword",
+  takePhoto: "DeviceRegistration.DeviceAgent.TakePhoto",
+  viewPhoto: "DeviceRegistration.DeviceAgent.ViewPhoto",
 });
+const ALL_DEVICE_AGENT_ACCESS = {
+  canView: true,
+  canViewLocation: true,
+  canFindDevice: true,
+  canResetLockPassword: true,
+  canCreateUnlockCode: true,
+  canTakePhoto: true,
+  canViewPhoto: true,
+};
 assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false), {
   canView: true,
   canViewLocation: false,
   canFindDevice: false,
   canResetLockPassword: false,
   canCreateUnlockCode: false,
+  canTakePhoto: false,
+  canViewPhoto: false,
 });
 assert.deepEqual(
   resolveDeviceAgentAccess(
@@ -41,11 +54,26 @@ assert.deepEqual(
       "DeviceRegistration.DeviceAgent.ViewLocation",
       "DeviceRegistration.DeviceAgent.FindDevice",
       "DeviceRegistration.DeviceAgent.ResetLockPassword",
+      "DeviceRegistration.DeviceAgent.TakePhoto",
+      "DeviceRegistration.DeviceAgent.ViewPhoto",
     ),
     false,
   ),
-  { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
+  ALL_DEVICE_AGENT_ACCESS,
 );
+{
+  // 拍照与看照片分开授权：能拍不等于能看，能看不等于能拍；都要先能看列表。
+  const takeOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.TakePhoto"), false);
+  assert.equal(takeOnly.canTakePhoto, true);
+  assert.equal(takeOnly.canViewPhoto, false);
+  assert.equal(takeOnly.canFindDevice, false, "拍照权限不顺带定位 / 响铃");
+  const viewOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
+  assert.equal(viewOnly.canViewPhoto, true);
+  assert.equal(viewOnly.canTakePhoto, false);
+  const noView = resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.TakePhoto", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
+  assert.equal(noView.canTakePhoto || noView.canViewPhoto, false, "没有 View 拍照、看照片都用不上");
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canViewPhoto, false, "iOS 审核离线会话不可用");
+}
 {
   // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
   const locationOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"), false);
@@ -78,8 +106,8 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
   });
   assert.deepEqual(
     resolveDeviceAgentAccess(true, access.hasPermission, false),
-    { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
-    `${role} 没有授权行也要看到设备管家全部按钮`,
+    ALL_DEVICE_AGENT_ACCESS,
+    `${role} 没有授权行也要看到设备管家全部按钮（含拍照、看照片：方案拍板第 4 条照现状接受）`,
   );
 }
 {
@@ -95,7 +123,15 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
   });
   assert.deepEqual(
     resolveDeviceAgentAccess(true, storeManager.hasPermission, false),
-    { canView: true, canViewLocation: true, canFindDevice: false, canResetLockPassword: false, canCreateUnlockCode: false },
+    {
+      canView: true,
+      canViewLocation: true,
+      canFindDevice: false,
+      canResetLockPassword: false,
+      canCreateUnlockCode: false,
+      canTakePhoto: false,
+      canViewPhoto: false,
+    },
     "非管理员按授权行逐项判断",
   );
 }
@@ -109,6 +145,11 @@ assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId
 assert.equal(firstParam(["x", "y"]), "x");
 assert.equal(firstParam(undefined), "");
 assert.deepEqual(deviceAgentKeys.locations("d-1", 7).slice(0, 3), [...deviceAgentKeys.all, "locations", "d-1"], "刷新按前缀让这台的位置记录失效");
+assert.deepEqual(deviceAgentKeys.photos("d-1", 30).slice(0, 3), [...deviceAgentKeys.all, "photos", "d-1"], "刷新、拍照后按前缀让这台的照片列表失效");
+assert.ok(
+  readText("src/modules/device-agent/detail-screen.tsx").includes('queryKey: [...deviceAgentKeys.all, "photos", deviceId]'),
+  "详情页刷新要连照片列表一起重读",
+);
 
 // ───────── 路由与菜单登记（移动端部分） ─────────
 assert.equal(TAB_PATHS["device-agent"], "/(shell)/device-agent");
@@ -174,7 +215,19 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
 // ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
 {
   const moduleDir = "src/modules/device-agent";
-  const sources = ["list-screen.tsx", "detail-screen.tsx", "find-device-tab.tsx", "osm-map.tsx", "lock-tab.tsx", "unlock-code-sheet.tsx", "status-tab.tsx", "commands-tab.tsx", "ui.tsx"]
+  const sources = [
+    "list-screen.tsx",
+    "detail-screen.tsx",
+    "find-device-tab.tsx",
+    "osm-map.tsx",
+    "lock-tab.tsx",
+    "unlock-code-sheet.tsx",
+    "status-tab.tsx",
+    "commands-tab.tsx",
+    "ui.tsx",
+    "photo-sheet.tsx",
+    "photo-section.tsx",
+  ]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
   const imported = [...sources.matchAll(/from "([^"]+)"/g)]
@@ -207,6 +260,41 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
   assert.ok(!unlock.includes("useQuery") && !unlock.includes("setQueryData"), "应答码不进查询缓存");
   assert.equal(readJson("src/locales/zh/screens/deviceAgent.json").find.attribution, "© OpenStreetMap", "地图必须标注 OSM 版权");
   assert.ok(find.includes("showMap ? ("), "地图点了才加载");
+
+  // 远程拍照：按钮只打开弹层（理由、知情确认在弹层里），弹层先做拍照前检查；照片只看不存。
+  assert.ok(find.includes("onPress={() => setPhotoSheetOpen(true)}"), "拍照按钮只能打开弹层，不能直接下指令");
+  assert.ok(/access\.canTakePhoto \? \(\s*\/\/[^\n]*\n\s*<PhotoCommandButton/.test(find), "没有拍照权限不显示拍照按钮");
+  assert.ok(find.includes("access.canViewPhoto ? <PhotoListSection"), "没有看照片权限不请求、不显示远程照片");
+  const sheet = readText(`${moduleDir}/photo-sheet.tsx`);
+  assert.ok(sheet.includes("useDeviceAgentPhotoPrecheck(device.deviceId, true)"), "打开弹层先做拍照前检查");
+  assert.ok(sheet.includes("buildDeviceAgentPhotoRequest({ reasonCode, reasonNote: note, acknowledged })"), "提交前按同一口径校验理由与知情确认");
+  assert.ok(sheet.includes('precheck.network === "AWAY"'), "平板不在门店时要红字提醒");
+  const section = readText(`${moduleDir}/photo-section.tsx`);
+  const api = readText(`${moduleDir}/api.ts`);
+  for (const forbidden of ["expo-file-system", "expo-media-library", "expo-sharing", "Share.share", "CameraRoll", "download=1", "headers:"]) {
+    assert.ok(!section.includes(forbidden), `远程照片在手机上只能看：photo-section.tsx 不能出现 ${forbidden}`);
+  }
+  assert.ok(!api.includes("download"), "员工 App 不走下载接口");
+  assert.ok(section.includes("fetchDeviceAgentPhotoDataUri(photoId, signal)"), "照片只经带令牌取字节的接口取，不把带鉴权的地址交给 <Image>");
+  assert.ok(section.includes("createReviewImageScrubber()") && section.includes("scrubber.release()"), "iOS 取图后清系统 HTTP 缓存，离开页面再清一遍");
+  assert.ok(/responseType: "arraybuffer"[\s\S]*"X-Skip-Center-Log": "1"/.test(api), "取图按字节取、不进中心日志");
+  assert.ok(!section.includes("useQuery") && !section.includes("setQueryData"), "照片字节不进查询缓存");
+
+  // 远程拍照文案：两份 key 一致（上面已校验整个命名空间），这里校验关键文案逐字与方案一致。
+  const zhPhoto = readJson("src/locales/zh/screens/deviceAgent.json").photo;
+  assert.equal(zhPhoto.sheet.intro, "前后摄像头各拍一张，约 10 秒后可看。平板上会出现相机指示点，拍完后会提示店员。");
+  assert.equal(zhPhoto.sheet.acknowledge, "我知道照片可能拍到员工或顾客，只用于查找这台平板。");
+  assert.deepEqual(Object.keys(zhPhoto.reasons), ["NOT_FOUND_IN_STORE", "SUSPECTED_STOLEN", "OTHER"]);
+  for (const language of ["zh", "en"] as const) {
+    const messages = readJson(`src/locales/${language}/screens/deviceAgent.json`);
+    for (const reason of ["REVOKED", "NOT_IN_SCOPE", "NOT_REPORTING", "PERMISSION_NOT_GRANTED", "CAMERA_DISABLED", "NO_CAMERA", "other"]) {
+      assert.ok(messages.photo.unavailable[reason], `${language} 缺少不能拍的原因 ${reason}`);
+    }
+    // 拍照的错误提示与网页端同在 errors.*（上面已校验 errors 与网页端逐字一致）。
+    for (const code of ["DEVICE_AGENT_PHOTO_UNAVAILABLE", "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED", "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE", "DEVICE_AGENT_PHOTO_NOT_FOUND"]) {
+      assert.ok(messages.errors[code], `${language} 缺少错误提示 ${code}`);
+    }
+  }
 }
 
 console.log("device-agent routes-access ok");

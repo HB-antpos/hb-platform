@@ -153,6 +153,9 @@ export const P = {
     // 查找设备：看位置（地图、坐标、Wi-Fi、公网 IP）与下指令（立即定位、响铃）分成两个权限，都不默认授给任何角色。
     DeviceAgentViewLocation: 'DeviceRegistration.DeviceAgent.ViewLocation',
     DeviceAgentFindDevice: 'DeviceRegistration.DeviceAgent.FindDevice',
+    // 远程拍照：下拍照指令与看照片（列表、取图、下载、保全、删除）也分成两个权限，都不默认授给任何角色。
+    DeviceAgentTakePhoto: 'DeviceRegistration.DeviceAgent.TakePhoto',
+    DeviceAgentViewPhoto: 'DeviceRegistration.DeviceAgent.ViewPhoto',
   },
   EmployeeProfiles: {
     View: 'EmployeeProfiles.View',

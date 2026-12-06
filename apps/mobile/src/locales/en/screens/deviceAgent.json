@@ -103,7 +103,12 @@
     "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly.",
     "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "This tablet cannot be reset remotely yet: unlock it once with the current passcode, or upgrade the agent",
     "DEVICE_AGENT_COMMAND_PENDING": "Already requested. Waiting for the tablet to carry it out",
-    "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "This tablet cannot be found yet: the policy does not cover it, or the agent has not started reporting"
+    "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "This tablet cannot be found yet: the policy does not cover it, or the agent has not started reporting",
+    "DEVICE_AGENT_PHOTO_UNAVAILABLE": "This tablet cannot take photos right now: it is outside the photo scope, the agent is too old or has not synced the new policy, camera permission was not granted, or the camera is disabled",
+    "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "This tablet has used up its photos for the last 24 hours. Try again later",
+    "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "Photo storage is unavailable right now (not configured on the server, or cannot be read). Try again later or contact an administrator",
+    "DEVICE_AGENT_PHOTO_NOT_FOUND": "The photo was deleted, has expired or does not exist. Please refresh",
+    "DEVICE_AGENT_PHOTO_HELD": "This photo is on hold. Release the hold before deleting it"
   },
   "kiosk": {
     "state": {
@@ -421,6 +426,136 @@
     "trackLimited": "Showing the latest {{count}} records",
     "locationTitle": "Location",
     "commandTitle": "Remote commands"
+  },
+  "photo": {
+    "title": "Remote photo",
+    "action": "Take photo",
+    "pendingHint": "The previous photo command is still waiting for the tablet.",
+    "unavailable": {
+      "REVOKED": "This tablet is revoked and cannot take photos.",
+      "NOT_IN_SCOPE": "Outside the photo scope: the policy's Find device and its Remote photos setting must both cover this store.",
+      "NOT_REPORTING": "The agent is too old, or has not synced the policy that turns photos on (up to 15 minutes). This also happens when the tablet has not been unlocked since a restart.",
+      "PERMISSION_NOT_GRANTED": "The agent was not granted camera permission (enrolment may have opted out of admin-granted sensor permissions).",
+      "CAMERA_DISABLED": "The tablet's camera is disabled by policy.",
+      "NO_CAMERA": "This tablet has no camera.",
+      "other": "The server says photos cannot be taken right now. Refresh and try again."
+    },
+    "success": "Photo requested. Refresh in about 10 seconds to see it.",
+    "failed": "Could not send the photo command. Please try again later",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "Takes one photo with each camera, ready in about 10 seconds. The tablet shows the camera indicator, and staff are told afterwards.",
+      "deliveryInstant": "The wake channel is connected, so it arrives within seconds.",
+      "deliveryNextSync": "The wake channel is not connected, so the photo is taken at the tablet's next sync (up to 15 minutes); the request is void if not picked up within 30 minutes.",
+      "checking": "Checking whether this tablet can take a photo…",
+      "precheckFailed": "Check failed. Try again shortly.",
+      "retry": "Check again",
+      "quota": "{{remaining}} of {{limit}} photos left in the last 24 hours",
+      "quotaExhausted": "All {{limit}} photos for the last 24 hours are used. Next one available at {{at}}",
+      "quotaExhaustedNoTime": "All {{limit}} photos for the last 24 hours are used",
+      "commandPending": "The previous photo request is still waiting for the tablet. Wait until it finishes.",
+      "networkAway": "The tablet may not be in the store: it is not on the store's usual Wi-Fi or network. Photos could capture off-duty staff, which section 16 of the NSW Workplace Surveillance Act prohibits. First make sure the tablet really is lost or stolen.",
+      "networkUnknown": "Cannot tell whether the tablet is in the store.",
+      "reason": "Reason",
+      "note": "Details",
+      "notePlaceholder": "For example: when and where the tablet was last seen, police event number",
+      "noteCount": "{{count}} / {{max}}",
+      "acknowledge": "I understand the photos may capture staff or customers and will only use them to find this tablet.",
+      "errors": {
+        "reasonRequired": "Choose a reason",
+        "noteTooShort": "With \"Other\", enter at least {{min}} characters of details",
+        "noteTooLong": "Details can be at most {{max}} characters",
+        "acknowledgeRequired": "Tick the acknowledgement above first"
+      },
+      "submit": "Take photo",
+      "noteOptional": "More details (optional)",
+      "noteRequiredHint": "For \"Other\", explain why in at least {{min}} characters."
+    },
+    "reasons": {
+      "NOT_FOUND_IN_STORE": "Cannot find it in the store",
+      "SUSPECTED_STOLEN": "Possibly stolen or taken away",
+      "OTHER": "Other"
+    },
+    "lens": {
+      "front": "Front camera",
+      "back": "Back camera"
+    },
+    "lensStatus": {
+      "OK": "taken",
+      "CAMERA_IN_USE": "camera in use",
+      "CAMERA_ERROR": "camera error",
+      "TIMEOUT": "timed out",
+      "NO_CAMERA": "no camera facing this way"
+    },
+    "failure": {
+      "DISABLED": "Photos are not on yet on the tablet (it may not have synced the new policy)",
+      "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted",
+      "PERMISSION_DENIED": "The agent has no camera permission",
+      "CAMERA_DISABLED": "The camera is disabled by policy",
+      "NO_CAMERA": "The tablet has no camera",
+      "FGS_NOT_ALLOWED": "The system would not let the agent open the camera in the background",
+      "BUSY": "The previous photo is still in progress",
+      "RESULT_NOT_REPORTED": "The tablet did not report a result"
+    },
+    "lensLine": "{{lens}}: {{status}}",
+    "listSeparator": "; ",
+    "unknownReason": "unknown reason",
+    "latest": "Latest photo",
+    "none": "No photos taken yet",
+    "requestedLine": "Requested by {{by}} at {{at}}",
+    "phase": {
+      "waiting": "Waiting for the tablet",
+      "delivered": "The tablet is taking photos",
+      "uploaded": "{{count}} photo(s) taken",
+      "waitingUpload": "Taken, waiting for the tablet to upload",
+      "partialUpload": "{{uploaded}} of {{captured}} uploaded",
+      "failed": "Photo failed: {{reason}}",
+      "unsupported": "Tablet does not support photos",
+      "expired": "Expired",
+      "unknown": "Result unknown",
+      "cancelled": "Cancelled"
+    },
+    "stageHint": {
+      "waiting": "Arrives within seconds while the wake channel is connected, otherwise at the next sync (up to 15 minutes). Void if not picked up by {{at}}.",
+      "delivered": "The tablet has picked it up and is taking photos. Refresh in about 10 seconds.",
+      "waitingUpload": "The tablet reports the photos were taken but they have not arrived yet; the tablet uploads them when it is online.",
+      "uploadedCanView": "See them under Remote photos below.",
+      "uploadedNoPermission": "Your account does not have the \"View managed tablet photos\" permission, so the photos are hidden.",
+      "failed": "At {{at}} the tablet reported that no photo was taken.",
+      "unsupported": "The agent on the tablet does not recognise photo requests. Upgrade the agent first.",
+      "expired": "The tablet never picked it up, so the request is void. You can try again once the tablet is online.",
+      "unknown": "The tablet did not report a result, so it is unclear whether photos were taken.",
+      "cancelled": "The request was cancelled."
+    },
+    "missedLine": "{{lens}} not captured: {{status}}",
+    "darkLine": "Very dark: {{lenses}} (it may be in a bag, face down, or the lights are off)",
+    "rawLine": "Result: {{detail}}",
+    "list": {
+      "title": "Remote photos",
+      "viewOnly": "View only on the phone. Download, hold and delete in Device Agent on the web admin.",
+      "loadFailed": "Could not load photos. Please try again later",
+      "empty": "No photos in the last {{days}} days",
+      "retention": "Photos are kept for {{days}} days, then deleted automatically (unless on hold)",
+      "reasonLine": "Reason: {{reason}}",
+      "reasonWithNote": "Reason: {{reason}} ({{note}})",
+      "viewedLine": "Viewed {{count}} time(s) by {{viewers}}",
+      "show": "Show photos",
+      "showHint": "Photos load only when you ask, and each one loaded is audited as a view",
+      "state": {
+        "DELETED": "Deleted",
+        "EXPIRED": "Expired",
+        "UNKNOWN": "Not viewable"
+      },
+      "held": "On hold",
+      "dark": "Very dark",
+      "expires": "Expires {{at}}",
+      "imageFailed": "Failed to load. Tap to retry",
+      "imageAria": "{{lens}} photo, tap to enlarge",
+      "more": "Show {{count}} more",
+      "close": "Close",
+      "capturedAt": "Taken {{at}}"
+    },
+    "lensJoiner": ", "
   },
   "commands": {
     "intro": "Only the latest two kinds of command are listed per tablet: find (locate / ring / stop ringing) and lock screen reset.",

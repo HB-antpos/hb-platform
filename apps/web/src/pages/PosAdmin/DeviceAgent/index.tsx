@@ -60,6 +60,9 @@ export default function DeviceAgentPage() {
   // 查找设备也是两个单独的权限：看位置（坐标、地图、Wi-Fi、公网 IP）与下指令（立即定位、响铃）分开授。
   const canFindDevice = access.hasPermission(P.DeviceRegistration.DeviceAgentFindDevice)
   const canViewLocation = access.hasPermission(P.DeviceRegistration.DeviceAgentViewLocation)
+  // 远程拍照同样两个单独的权限：下拍照指令与看照片（列表、取图、下载、保全、删除）分开授。
+  const canTakePhoto = access.hasPermission(P.DeviceRegistration.DeviceAgentTakePhoto)
+  const canViewPhoto = access.hasPermission(P.DeviceRegistration.DeviceAgentViewPhoto)
 
   const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
   const [devices, setDevices] = useState<DeviceAgentDevice[]>([])
@@ -422,6 +425,10 @@ export default function DeviceAgentPage() {
         onCreateUnlockCode={setUnlockTarget}
         canFindDevice={canFindDevice}
         canViewLocation={canViewLocation}
+        canTakePhoto={canTakePhoto}
+        canViewPhoto={canViewPhoto}
+        // 拍照确认框要如实说「拍完会不会提示店员」：策略还没读到时按默认（提示）。
+        photoNoticeAfterCapture={policy?.document.findDevice.photo.noticeAfterCapture ?? true}
         onDeviceUpdated={(updated) => {
           // 用服务端返回的这一行替换本地行，不必整表重读；抽屉读的也是这份列表，会跟着变。
           setDevices((current) => current.map((item) => (item.deviceId === updated.deviceId ? updated : item)))
