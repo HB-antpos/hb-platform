@@ -918,6 +918,13 @@ builder.Services.AddSingleton<
 >();
 // 查找设备的「有新指令」信号：下指令的请求与平板挂着的长轮询在不同请求作用域里，必须是单例才能互相叫醒。
 builder.Services.AddSingleton<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>();
+// 查找设备 · 远程拍照：照片只放 COS 私有对象（x-cos-acl: private 参与签名），浏览器与平板都只经主后台存取。
+builder.Services.AddHttpClient(BlazorApp.Api.Services.DeviceAgent.CosDeviceAgentPhotoStore.HttpClientName, client =>
+    client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddScoped<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore,
+    BlazorApp.Api.Services.DeviceAgent.CosDeviceAgentPhotoStore
+>();
 builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentService>(sp =>
     new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
         sp.GetRequiredService<SqlSugarContext>().Db,
@@ -926,10 +933,12 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
         sp.GetRequiredService<TimeProvider>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>(),
         sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>()
     ));
-// 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；08:00 后发电池汇总通知。
-// 配置节 DeviceAgentBatteryDaily:Enabled 可临时停掉；依赖迁移 20261206.003 的三张表与 20261206.005 的权限码。
+// 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；
+// 同一拍里接着删收到满 30 天且没保全的远程照片（依赖迁移 20261206.004）；08:00 后发电池汇总通知（依赖迁移 20261206.005 的权限码）。
+// 配置节 DeviceAgentBatteryDaily:Enabled 可临时停掉；依赖迁移 20261206.003 的三张表。
 builder.Services.AddHostedService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentBatteryDailyWorker>();
 builder.Services.AddScoped<RemoteMaintenanceSchemaReadiness>();
 builder.Services.AddScoped<IRustDeskCompatService, RustDeskCompatService>();

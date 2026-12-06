@@ -14,8 +14,12 @@ import kotlin.math.sin
 /**
  * 策略里的 `findDevice` 一节（服务端已按门店范围算好，每份策略都带）。
  * 旧策略里没有这一节、或者读不懂时一律按不启用处理：不授定位权限、不常驻唤醒通道。
+ * [photo] 是远程拍照子开关（见 core/Photo.kt），它的 enabled 已经和 [enabled] 取过「且」。
  */
-data class FindDevicePolicy(val enabled: Boolean) {
+data class FindDevicePolicy(val enabled: Boolean, val photo: PhotoPolicy = PhotoPolicy.OFF) {
+  /** 远程拍照这一轮是否开着（查找设备开 且 拍照子开关开）。 */
+  val photoEnabled: Boolean get() = enabled && photo.enabled
+
   companion object {
     val OFF = FindDevicePolicy(enabled = false)
   }
@@ -30,7 +34,8 @@ internal object FindDevicePolicyParser {
       return FindDevicePolicy.OFF
     }
     // 与 kiosk 一样只认明确的 true：字符串 "true"、数字 1 都不算。
-    return FindDevicePolicy(enabled = item.opt("enabled") == true)
+    val enabled = item.opt("enabled") == true
+    return FindDevicePolicy(enabled = enabled, photo = PhotoPolicyParser.parse(item, enabled, problems))
   }
 }
 
@@ -41,11 +46,19 @@ object FindDeviceRules {
 
   /**
    * 通用限制项对账时要撤销哪些：管家加过、策略不再要求的。
-   * 查找设备开着时 [LOCATION_RESTRICTION] 不能被这里撤掉——它不在 restrictions 里，但查找设备需要它。
+   * 查找设备开着时 [LOCATION_RESTRICTION] 不能被这里撤掉——它不在 restrictions 里，但查找设备需要它；
+   * 远程拍照开着时 [PhotoRules.CAMERA_TOGGLE_RESTRICTION] 同理。
    */
-  fun restrictionsToClear(applied: Set<String>, desired: Set<String>, findDeviceEnabled: Boolean): Set<String> {
-    val clear = applied - desired
-    return if (findDeviceEnabled) clear - LOCATION_RESTRICTION else clear
+  fun restrictionsToClear(
+    applied: Set<String>,
+    desired: Set<String>,
+    findDeviceEnabled: Boolean,
+    photoEnabled: Boolean = false,
+  ): Set<String> {
+    var clear = applied - desired
+    if (findDeviceEnabled) clear = clear - LOCATION_RESTRICTION
+    if (photoEnabled) clear = clear - PhotoRules.CAMERA_TOGGLE_RESTRICTION
+    return clear
   }
 }
 

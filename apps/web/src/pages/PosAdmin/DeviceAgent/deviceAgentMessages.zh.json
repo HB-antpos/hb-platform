@@ -227,7 +227,12 @@
       "DEVICE_AGENT_POLICY_SAVE_FAILED": "策略保存失败，请稍后重试",
       "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "这台平板现在还不能远程重置：需要先用现有密码解锁一次，或升级管家",
       "DEVICE_AGENT_COMMAND_PENDING": "已经下达过，正在等平板执行",
-      "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "这台平板现在还不能查找：策略没覆盖它，或管家还没开始上报"
+      "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "这台平板现在还不能查找：策略没覆盖它，或管家还没开始上报",
+      "DEVICE_AGENT_PHOTO_UNAVAILABLE": "这台平板现在还不能拍照：不在拍照范围、管家太旧或还没同步到新策略、相机权限没授上，或相机被停用",
+      "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "这台平板 24 小时内的拍照次数已经用完，到时间后才能再拍",
+      "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "照片存储暂时不可用（服务器没配置好或读不出来），请稍后重试或联系管理员",
+      "DEVICE_AGENT_PHOTO_NOT_FOUND": "照片已删除、已过期或不存在，请刷新",
+      "DEVICE_AGENT_PHOTO_HELD": "这张照片在保全中，要先取消保全才能删除"
     },
     "policy": {
       "neverSavedTitle": "还没有保存过策略",
@@ -371,7 +376,10 @@
         "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数",
         "batteryThresholdRange": "请填 {{min}}–{{max}} 的整数",
         "batteryThresholdBelowWatch": "不能低于关注值 {{value}}",
-        "batteryThresholdAboveWatch": "不能高于关注值 {{value}}"
+        "batteryThresholdAboveWatch": "不能高于关注值 {{value}}",
+        "findDevicePhotoNeedsFindDevice": "远程拍照要先打开上面的「查找设备」",
+        "findDevicePhotoScopeRequired": "请选择要打开远程拍照的门店，或打开「全部受管平板」",
+        "findDevicePhotoTooManyStores": "远程拍照门店最多 {{value}} 家"
       },
       "confirmKioskScopeTitle": "锁机范围变大了",
       "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
@@ -450,7 +458,21 @@
         "storeCodesHint": "只有这些门店的平板会上报位置、能被查找。留空不代表全部门店。",
         "storeCodesPlaceholder": "选择要打开查找设备的门店",
         "allStores": "全部受管平板",
-        "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会上报位置。"
+        "allStoresHint": "打开后不再看上面的门店名单，所有受管平板都会上报位置。",
+        "photo": {
+          "title": "远程拍照",
+          "note": "需要新版设备管家，旧版管家会忽略这一项。只有同时在上面「查找设备」范围里的门店才生效。每条拍照指令前后摄像头各拍一张，照片保留 30 天。",
+          "enabled": "打开远程拍照",
+          "enabledHint": "打开后，总部可以对范围内的平板远程拍照：每台每 24 小时最多 3 次，必须填理由，看照片和下载都记审计。",
+          "needsFindDevice": "要先打开上面的「查找设备」。",
+          "storeCodes": "这些门店的平板",
+          "storeCodesHint": "建议先只开 1042 试点。留空不代表全部门店。",
+          "storeCodesPlaceholder": "选择要打开远程拍照的门店",
+          "allStores": "全部受管平板",
+          "allStoresHint": "打开后不再看上面的门店名单（仍然只限查找设备范围里的平板）。",
+          "noticeAfterCapture": "拍完提示平板",
+          "noticeAfterCaptureHint": "拍完立刻亮屏弹 10 秒提示「总部刚才用这台平板拍了照片」。建议保持打开。"
+        }
       },
       "battery": {
         "title": "电池",
@@ -507,6 +529,18 @@
             "cycleCount": "循环次数 ≥ 关注 / 告警值；读不到循环次数的机型不判。"
           }
         }
+      },
+      "confirmPhoto": {
+        "title": "远程拍照范围变大了",
+        "turnedOn": "这次打开了远程拍照。",
+        "allStores": "远程拍照改成了查找设备范围内的全部受管平板。",
+        "stores": "新加进远程拍照范围的门店：",
+        "complianceTitle": "保存前请逐条确认以下四件事都已做完",
+        "legal": "法务已确认本方案，包括员工把平板带回家时能不能拍、照片存储（COS 桶）所在的地域。",
+        "notice": "已提前至少 14 天书面告知相关门店全体员工（邮件可以），写明监控类型（摄像）、方式、开始时间、间歇进行（按需远程触发）、长期进行。",
+        "sign": "门店每个入口都有「可能被摄像监控」的告示，平板背面贴了防丢标签。",
+        "privacy": "面向顾客的隐私政策已加说明：收银平板在查找丢失设备时可能拍照。",
+        "allRequired": "四项都勾上才能保存。"
       }
     },
     "kiosk": {
@@ -919,6 +953,177 @@
         "capacityOnly": "估算满电 {{estimated}} · {{date}}（本机型没有登记标称容量，算不出健康度）",
         "none": "暂无估算（要在插着电、电量 ≥ 90% 时才算，每天一次）",
         "hint": "估算，仅供参考，不告警；有的机型电量计按设计容量倒推，会一直接近 100%。"
+      }
+    },
+    "photo": {
+      "label": "远程拍照",
+      "latest": "最近一次拍照",
+      "none": "还没有拍过照片",
+      "ready": "可以拍照。",
+      "readyNoPermission": "平板这边可以拍照，但你的账号没有「远程拍照（受管平板）」权限。",
+      "blocked": {
+        "REVOKED": "这台平板已吊销，不能拍照。",
+        "NOT_IN_SCOPE": "不在拍照范围：策略的「查找设备」和其中的「远程拍照」要同时覆盖这家门店。",
+        "NOT_REPORTING": "管家太旧，或还没同步到打开拍照的新策略（最长 15 分钟）；平板重启后还没解锁过时也会这样。",
+        "PERMISSION_NOT_GRANTED": "管家的相机权限没授上（开通时可能选了不允许管理员代授传感器权限）。",
+        "CAMERA_DISABLED": "平板的相机被策略停用了。",
+        "NO_CAMERA": "这台平板没有摄像头。",
+        "UNAVAILABLE": "主后台说现在不能拍照，请点刷新后再试。",
+        "PENDING": "上一条拍照指令还在等平板执行。"
+      },
+      "action": "拍照",
+      "outcome": {
+        "waiting": "等平板取走",
+        "delivered": "平板正在拍照",
+        "captured": "已拍到 {{count}} 张",
+        "awaitingUpload": "已拍到，等平板上传",
+        "failed": "拍照失败",
+        "unsupported": "平板上的管家不认识拍照指令，需要先升级管家",
+        "expired": "平板一直没来取，指令已作废",
+        "unknown": "平板没有报回结果，拍没拍到不确定",
+        "cancelled": "已取消"
+      },
+      "uploadProgress": "已传上来 {{uploaded}} / {{captured}} 张",
+      "failedWith": "拍照失败：{{reason}}",
+      "failure": {
+        "DISABLED": "平板上的拍照还没打开（新策略可能还没同步到平板）",
+        "NOT_UNLOCKED": "平板重启后还没解锁过",
+        "PERMISSION_DENIED": "管家没有相机权限",
+        "CAMERA_DISABLED": "相机被策略停用",
+        "NO_CAMERA": "平板没有摄像头",
+        "FGS_NOT_ALLOWED": "系统不让管家在后台打开相机",
+        "BUSY": "上一次拍照还没结束",
+        "RESULT_NOT_REPORTED": "平板没有报回结果"
+      },
+      "lens": {
+        "front": "前摄",
+        "back": "后摄"
+      },
+      "lensStatus": {
+        "OK": "拍到了",
+        "CAMERA_IN_USE": "相机被占用（收银 App 可能正在扫码），稍后再试",
+        "CAMERA_ERROR": "相机出错",
+        "TIMEOUT": "超时",
+        "NO_CAMERA": "没有这一朝向的镜头"
+      },
+      "lensIssue": "{{lens}}：{{status}}",
+      "dark": "画面很暗",
+      "darkHint": "可能在包里、扣着放，或关了灯",
+      "darkLine": "画面很暗：{{lenses}}（可能在包里、扣着放，或关了灯）",
+      "resultRaw": "结果：{{detail}}",
+      "requestedLine": "{{by}} 于 {{at}} 下达",
+      "success": "已下达拍照。约 10 秒后点刷新查看。",
+      "failed": "拍照指令下达失败，请稍后重试",
+      "confirm": {
+        "title": "用这台平板拍照？",
+        "ok": "拍照",
+        "target": "将用 {{store}} 的这台平板（{{device}}）拍照。",
+        "intro": "前后摄像头各拍一张，约 10 秒后可看。平板上会出现相机指示点，拍完后会提示店员。",
+        "introNoNotice": "前后摄像头各拍一张，约 10 秒后可看。平板上会出现相机指示点；策略关了「拍完提示平板」，店员不会看到拍完的提示。",
+        "nextSync": "唤醒通道没连上，要等平板下一轮同步才会拍（最长 15 分钟）；30 分钟内没被取走就作废。",
+        "precheckFailed": "检查拍照条件失败，暂时不能拍照",
+        "quota": "24 小时内还能拍 {{remaining}} 次（共 {{limit}} 次）",
+        "quotaExhausted": "24 小时内的 {{limit}} 次已经用完。",
+        "quotaNext": "下一次可拍：{{at}}",
+        "pending": "已经有一条拍照指令在等平板执行，等它有结果后再拍。",
+        "unavailable": "现在不能拍照：{{reason}}",
+        "networkAway": "平板现在可能不在门店：没连门店常用的 Wi-Fi，也不在门店网络里。照片可能拍到下班的员工，NSW《职场监控法》第 16 条禁止，请先确认平板确实丢失或被盗。",
+        "networkUnknown": "无法判断平板是否在门店。",
+        "networkStore": "平板现在连着门店的网络。",
+        "networkObservedAt": "依据 {{at}} 的位置记录",
+        "reason": "理由",
+        "reasons": {
+          "NOT_FOUND_IN_STORE": "店内找不到",
+          "SUSPECTED_STOLEN": "疑似被盗或被带走",
+          "OTHER": "其它"
+        },
+        "note": "说明",
+        "noteOptional": "补充说明（选填）",
+        "notePlaceholder": "例如：最后一次见到平板的时间和地点、报警事件号",
+        "noteRequiredHint": "选「其它」时请写明原因，至少 {{min}} 个字。",
+        "noteTooShort": "至少写 {{min}} 个字",
+        "noteTooLong": "最多 {{max}} 个字",
+        "acknowledge": "我知道照片可能拍到员工或顾客，只用于查找这台平板。"
+      },
+      "list": {
+        "title": "远程照片",
+        "daysLabel": "查看多少天的照片",
+        "daysOptions": {
+          "7": "最近 7 天",
+          "30": "最近 30 天",
+          "90": "最近 90 天"
+        },
+        "loadFailed": "照片列表加载失败，请稍后重试",
+        "empty": "最近 {{days}} 天没有拍过照片",
+        "retention": "照片保留 {{days}} 天后自动删除，保全的不删。每看一次、每下载一次都记审计，只用于查找这台平板。",
+        "reasonLine": "理由：{{reason}}",
+        "reasonWithNote": "理由：{{reason}}（{{note}}）",
+        "store": "门店 {{store}}",
+        "views": "看过 {{count}} 次：{{viewers}}",
+        "viewsNone": "还没人看过",
+        "location": "拍照前后：{{wifi}} · {{at}}",
+        "locationNone": "拍照前后 15 分钟内没有位置记录（或不在当前位置记录的天数内）",
+        "showLocation": "在位置记录中查看",
+        "show": "显示照片",
+        "showHint": "照片要点了才加载，每加载一张都记一次「查看」",
+        "slot": {
+          "awaitingUpload": "已拍到，等平板上传",
+          "noCamera": "没有这一朝向的镜头",
+          "none": "没有照片",
+          "notCaptured": "没拍到：{{reason}}"
+        },
+        "state": {
+          "DELETED": "已删除",
+          "EXPIRED": "已过期",
+          "UNKNOWN": "不能查看"
+        },
+        "removedAt": "{{at}} 删除",
+        "expiresAt": "到期 {{at}}",
+        "held": "保全中",
+        "heldLine": "{{by}} 于 {{at}} 保全：{{reason}}",
+        "imageError": {
+          "gone": "照片已删除或已过期，请刷新",
+          "storage": "照片存储暂时读不出来",
+          "failed": "照片加载失败"
+        },
+        "previewTitle": "{{lens}} · {{at}}",
+        "size": "{{width}} × {{height}} · {{kb}} KB",
+        "openPreview": "查看大图",
+        "actions": {
+          "hold": "保全",
+          "unhold": "取消保全",
+          "delete": "删除",
+          "download": "下载"
+        },
+        "deleteHeldHint": "保全中的照片不能删，先取消保全",
+        "reasonModal": {
+          "title": {
+            "hold": "保全这张照片",
+            "unhold": "取消保全",
+            "delete": "删除这张照片"
+          },
+          "intro": {
+            "hold": "保全的照片不会到期自动删除（例如要交给警方时）。",
+            "unhold": "取消保全后，照片按到期日自动删除；已过到期日的会在下一次清理时删除。",
+            "delete": "删除后无法恢复，只保留这张照片的记录（谁、何时、为什么删）。"
+          },
+          "reason": "理由",
+          "placeholder": "写明原因，会记进审计",
+          "tooShort": "至少写 {{min}} 个字",
+          "tooLong": "最多 {{max}} 个字"
+        },
+        "success": {
+          "hold": "已保全",
+          "unhold": "已取消保全",
+          "delete": "已删除"
+        },
+        "actionFailed": "操作失败，请稍后重试",
+        "downloadConfirm": {
+          "title": "下载这张照片？",
+          "content": "下载会记一条审计（谁、何时下载了哪一张）。照片会存到这台电脑上，只用于查找这台平板或交给警方，用完请删除。",
+          "ok": "下载"
+        },
+        "downloadFailed": "下载失败，请稍后重试"
       }
     }
   }

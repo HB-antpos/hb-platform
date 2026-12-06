@@ -1,6 +1,7 @@
 import {
   createDefaultDeviceAgentBatteryPolicy,
   createDefaultDeviceAgentBatteryThresholds,
+  createDefaultDeviceAgentFindDevicePhotoPolicy,
   createDefaultDeviceAgentKioskPolicy,
 } from '../../../services/deviceAgentService'
 import type {
@@ -29,6 +30,7 @@ import {
   getDeviceAgentFindActionBlocker,
   getDeviceAgentFindCommandType,
   getDeviceAgentFindDeviceScopeExpansion,
+  getDeviceAgentPhotoScopeExpansion,
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentFindResultDetail,
   getDeviceAgentKnownValue,
@@ -128,6 +130,12 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     batteryReporting: false,
     batteryAlerts: [],
     batteryHealth: null,
+    photoInScope: false,
+    photoReporting: false,
+    canTakePhoto: false,
+    photoUnavailableReason: null,
+    latestPhotoCommand: null,
+    latestPhotoUploadedCount: 0,
     ...overrides,
   }
 }
@@ -164,7 +172,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     restrictions: ['no_factory_reset'],
     screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     kiosk: createDefaultDeviceAgentKioskPolicy(),
-    findDevice: { enabled: false, allStores: false, storeCodes: [] },
+    findDevice: { enabled: false, allStores: false, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy() },
     battery: createDefaultDeviceAgentBatteryPolicy(),
     ...overrides,
   }
@@ -369,8 +377,13 @@ const built = buildDeviceAgentPolicyDocument({
 assertEqual(built.battery.sampleIntervalMinutes, 5, '没有电池这一节时按默认 5 分钟采样提交')
 assertEqual(
   JSON.stringify(built.findDevice),
-  JSON.stringify({ enabled: false, allStores: false, storeCodes: [] }),
-  '没有查找设备这一节时按关处理',
+  JSON.stringify({
+    enabled: false,
+    allStores: false,
+    storeCodes: [],
+    photo: { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true },
+  }),
+  '没有查找设备这一节时按关处理（远程拍照也按关）',
 )
 assertEqual(
   JSON.stringify(built.kiosk),
@@ -1131,26 +1144,40 @@ assertEqual(
 )
 
 // 策略：查找设备的范围必须明确（与管家自升级同一条规则）。
+const photoOff = createDefaultDeviceAgentFindDevicePhotoPolicy()
 assertEqual(
-  issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: [] } })),
+  issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: [], photo: photoOff } })),
   'findDeviceScopeRequired@findDevice.storeCodes',
   '打开查找设备却没选范围：门店留空不代表全部',
 )
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [] } })), '', '明确打开全部门店')
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: ['1042'] } })), '', '只开指定门店')
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: false, allStores: false, storeCodes: [] } })), '', '关着时不要求范围')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff } })), '', '明确打开全部门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: ['1042'], photo: photoOff } })), '', '只开指定门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: false, allStores: false, storeCodes: [], photo: photoOff } })), '', '关着时不要求范围')
 assert(
-  !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [] } })),
+  !isSameDeviceAgentPolicyDocument(
+    policyDocument(),
+    policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff } }),
+  ),
   '查找设备开关变了算改动',
 )
 assertEqual(
   JSON.stringify(buildDeviceAgentPolicyDocument(policyDocument({
-    findDevice: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''] },
+    findDevice: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''], photo: photoOff },
   })).findDevice),
-  JSON.stringify({ enabled: true, allStores: false, storeCodes: ['1042'] }),
+  JSON.stringify({
+    enabled: true,
+    allStores: false,
+    storeCodes: ['1042'],
+    photo: { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true },
+  }),
   '查找设备门店去空白、去重复',
 )
-const findDoc = (findDevice: DeviceAgentPolicyDocument['findDevice']) => policyDocument({ findDevice })
+type FindDevicePolicyInput = Omit<DeviceAgentPolicyDocument['findDevice'], 'photo'> & {
+  photo?: Partial<DeviceAgentPolicyDocument['findDevice']['photo']>
+}
+const findDoc = ({ photo, ...findDevice }: FindDevicePolicyInput) => policyDocument({
+  findDevice: { ...findDevice, photo: { ...photoOff, ...photo } },
+})
 assertEqual(
   getDeviceAgentFindDeviceScopeExpansion(
     findDoc({ enabled: false, allStores: false, storeCodes: ['1042'] }),
@@ -1182,6 +1209,141 @@ assertEqual(
   ),
   null,
   '从全部收窄成名单不提醒',
+)
+
+// 策略：远程拍照（查找设备的子开关）。启用要求查找设备也启用、范围必须明确、最多 200 家门店。
+assertEqual(
+  issueCodes(findDoc({ enabled: false, allStores: false, storeCodes: [], photo: { enabled: true, allStores: true } })),
+  'findDevicePhotoNeedsFindDevice@findDevice.photo.enabled',
+  '查找设备关着不能开拍照',
+)
+assertEqual(
+  issueCodes(findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true } })),
+  'findDevicePhotoScopeRequired@findDevice.photo.storeCodes',
+  '打开拍照却没选门店：留空不代表全部',
+)
+assertEqual(
+  issueCodes(findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } })),
+  '',
+  '拍照只开 1042',
+)
+assertEqual(
+  issueCodes(findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, allStores: true } })),
+  '',
+  '拍照明确打开全部',
+)
+assertEqual(
+  issueCodes(findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: false, storeCodes: [] } })),
+  '',
+  '拍照关着时不要求范围',
+)
+assertEqual(
+  issueCodes(findDoc({
+    enabled: true,
+    allStores: true,
+    storeCodes: [],
+    photo: { enabled: true, storeCodes: Array.from({ length: 201 }, (_, index) => `S${index}`) },
+  })),
+  'findDevicePhotoTooManyStores@findDevice.photo.storeCodes',
+  '拍照门店最多 200 家',
+)
+assertEqual(
+  JSON.stringify(buildDeviceAgentPolicyDocument(findDoc({
+    enabled: true,
+    allStores: true,
+    storeCodes: [],
+    photo: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''], noticeAfterCapture: false },
+  })).findDevice.photo),
+  JSON.stringify({ enabled: true, allStores: false, storeCodes: ['1042'], noticeAfterCapture: false }),
+  '拍照门店去空白、去重复，拍完提示照存',
+)
+assertEqual(
+  JSON.stringify(buildDeviceAgentPolicyDocument({
+    ...policyDocument(),
+    findDevice: { enabled: true, allStores: true, storeCodes: [] } as never,
+  }).findDevice.photo),
+  JSON.stringify({ enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true }),
+  '旧正文没有 photo：按关，拍完提示默认开',
+)
+assert(
+  !isSameDeviceAgentPolicyDocument(
+    findDoc({ enabled: true, allStores: true, storeCodes: [] }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { noticeAfterCapture: false } }),
+  ),
+  '拍完提示开关变了算改动',
+)
+
+// 拍照合规确认：从关变开、或真正生效的范围（查找设备 ∩ 拍照）变大才要。
+const photoExpansionText = (
+  saved: DeviceAgentPolicyDocument,
+  next: DeviceAgentPolicyDocument,
+) => {
+  const expansion = getDeviceAgentPhotoScopeExpansion(saved, next)
+  return expansion ? `${expansion.turnedOn}|${expansion.allStores}|${expansion.addedStoreCodes.join(',')}` : 'null'
+}
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: true, storeCodes: [] }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } }),
+  ),
+  'true|false|1042',
+  '从关变开：新范围里的门店都要确认',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1012'] }),
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1012'], photo: { enabled: true, storeCodes: ['1042'] } }),
+  ),
+  'true|false|',
+  '打开了但和查找设备范围没交集：仍要确认（从关变开）',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042', '1012'] } }),
+  ),
+  'false|false|1012',
+  '拍照门店多了一家',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, allStores: true } }),
+  ),
+  'false|true|',
+  '拍照改成全部受管平板',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042'], photo: { enabled: true, allStores: true } }),
+    findDoc({ enabled: true, allStores: false, storeCodes: ['1042', '1012'], photo: { enabled: true, allStores: true } }),
+  ),
+  'false|false|1012',
+  '拍照是「全部」时查找设备范围变大，拍照实际范围也变大',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042', '1012'] } }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'], noticeAfterCapture: false } }),
+  ),
+  'null',
+  '收窄范围、只改拍完提示：不用再确认',
+)
+assertEqual(
+  photoExpansionText(
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } }),
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: false, storeCodes: ['1042'] } }),
+  ),
+  'null',
+  '关掉拍照不用确认',
+)
+assertEqual(
+  photoExpansionText(
+    { ...policyDocument(), findDevice: { enabled: true, allStores: true, storeCodes: [] } as never },
+    findDoc({ enabled: true, allStores: true, storeCodes: [], photo: { enabled: true, storeCodes: ['1042'] } }),
+  ),
+  'true|false|1042',
+  '旧正文没有 photo 按关：这次打开要确认',
 )
 
 // 策略：电池采样间隔 0–60 的整数（与主后台同一条规则）。
@@ -1330,6 +1492,9 @@ const dynamicKeys = [
   // 校验问题按问题码拼键：电池阈值三种。
   ...['batteryThresholdRange', 'batteryThresholdBelowWatch', 'batteryThresholdAboveWatch']
     .map((code) => `deviceAgent.policy.issues.${code}`),
+  ...['findDevicePhotoNeedsFindDevice', 'findDevicePhotoScopeRequired', 'findDevicePhotoTooManyStores']
+    .map((code) => `deviceAgent.policy.issues.${code}`),
+  ...['legal', 'notice', 'sign', 'privacy'].map((item) => `deviceAgent.policy.confirmPhoto.${item}`),
 ]
 for (const key of dynamicKeys) {
   assert(hasMessage(deviceAgentMessagesZh as Messages, key), `中文缺少文案键 ${key}`)

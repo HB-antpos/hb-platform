@@ -87,6 +87,86 @@ public sealed class DeviceAgentController(
         return Ok(result);
     }
 
+    /// <summary>
+    /// 远程拍照：平板上传一张照片（正文是 JPEG 原始字节，每张单独一个请求，≤600 KB）。
+    /// 永久拒收回 4xx（管家删掉本机这张、不再重试）；存储失败回 503、限流回 429（管家下一轮重试）。
+    /// </summary>
+    [HttpPut("photos/{commandId:long}/{lens}")]
+    [RequestSizeLimit(DeviceAgentPhotoValues.MaxUploadBytes)]
+    [EnableRateLimiting(DeviceAgentRateLimits.PhotoUploadPolicy)]
+    public async Task<IActionResult> UploadPhoto(long commandId, string lens)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await AuthenticateAsync() is not { } device)
+        {
+            return DeviceUnauthorized();
+        }
+
+        if (!string.Equals(Request.ContentType?.Split(';')[0].Trim(), "image/jpeg", StringComparison.OrdinalIgnoreCase))
+        {
+            return StatusCode(
+                StatusCodes.Status415UnsupportedMediaType,
+                ApiResponse<object>.Error("只收 image/jpeg", DeviceAgentErrorCodes.PhotoUploadRejected));
+        }
+
+        var bytes = await ReadBodyAsync(DeviceAgentPhotoValues.MaxUploadBytes, HttpContext.RequestAborted);
+        if (bytes is null)
+        {
+            return StatusCode(
+                StatusCodes.Status413PayloadTooLarge,
+                ApiResponse<object>.Error("照片超过 600 KB", DeviceAgentErrorCodes.PhotoUploadRejected));
+        }
+
+        var result = await service.RecordPhotoUploadAsync(
+            device,
+            commandId,
+            lens,
+            bytes,
+            Request.Headers["X-Photo-Captured-At-Ms"].ToString(),
+            Request.Headers["X-Photo-Dark"].ToString(),
+            HttpContext.RequestAborted);
+        if (result.Success)
+        {
+            return Ok(result);
+        }
+
+        return result.ErrorCode == DeviceAgentErrorCodes.PhotoStorageUnavailable
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, result)
+            : BadRequest(result);
+    }
+
+    /// <summary>读请求正文，最多 maxBytes 字节；超过返回 null（不把超大的正文整个读进内存）。</summary>
+    private async Task<byte[]?> ReadBodyAsync(int maxBytes, CancellationToken cancellationToken)
+    {
+        if (Request.ContentLength is { } declared && declared > maxBytes)
+        {
+            return null;
+        }
+
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        try
+        {
+            int read;
+            while ((read = await Request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > maxBytes)
+                {
+                    return null;
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            // Kestrel 按 RequestSizeLimit 截断时抛这个。
+            return null;
+        }
+
+        return buffer.ToArray();
+    }
+
     /// <summary>策略里没给下载地址的安装包（公司版 RustDesk）从这里下，支持断点续传；RustDesk 试点门店下到的是试点包。</summary>
     [HttpGet("artifacts/{packageName}")]
     public async Task<IActionResult> DownloadArtifact(string packageName)

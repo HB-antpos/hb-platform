@@ -49,7 +49,8 @@ export function DeviceAgentDetailScreen() {
     else router.replace(DEVICE_AGENT_ROUTES.home as Href);
   };
 
-  // 刷新：设备行（指令状态、响铃状态、锁机状态）和这台的位置记录一起重读。立即定位后由人手动刷新，不自动轮询（与网页端一致）。
+  // 刷新：设备行（指令状态、响铃 / 拍照状态、锁机状态）和这台的位置记录、远程照片列表一起重读。
+  // 立即定位、拍照后由人手动刷新，不自动轮询（与网页端一致）。
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -57,6 +58,7 @@ export function DeviceAgentDetailScreen() {
         devicesQuery.refetch(),
         policyQuery.refetch(),
         queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "locations", deviceId] }),
+        queryClient.invalidateQueries({ queryKey: [...deviceAgentKeys.all, "photos", deviceId] }),
       ]);
     } finally {
       setRefreshing(false);

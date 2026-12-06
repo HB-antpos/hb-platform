@@ -8,11 +8,12 @@ namespace BlazorApp.Api.Services.DeviceAgent;
 /// <summary>
 /// 设备管家电池监控的每日任务触发器，每 5 分钟看一眼（只是比较时间，不查库）：
 /// 1. 悉尼时间过了 04:10 且今天还没跑成功，就跑一次 <see cref="IDeviceAgentService.RunBatteryDailyAsync"/>
-///    （重算近 3 天日汇总、长期规则、清理过期数据）；
+///    （重算近 3 天日汇总、长期规则、清理过期数据）；同一拍里接着跑远程照片的 30 天到期清理
+///    （<see cref="IDeviceAgentService.PurgeExpiredPhotosAsync"/>）；
 /// 2. 悉尼时间 08:00–12:00 之间且今天还没发过，就发一次电池汇总通知 <see cref="IDeviceAgentService.SendBatteryDailySummaryAsync"/>
 ///    （提醒开关关着、没有告警时不发；过了中午还没发成就算了，免得下午收到「早上」的汇总）。
 /// 失败只记日志，下一拍重试；服务重启后同一天可能再跑一次：每日任务可重复执行（先删后写、按截止时间清理），
-/// 汇总通知有按日期的幂等键，不会重发。配置节 DeviceAgentBatteryDaily:Enabled 只用于运维临时停掉（两件事一起停）。
+/// 汇总通知有按日期的幂等键，不会重发。配置节 DeviceAgentBatteryDaily:Enabled 只用于运维临时停掉（几件事一起停）。
 /// </summary>
 public sealed class DeviceAgentBatteryDailyWorker(
     IServiceScopeFactory scopeFactory,
@@ -71,12 +72,13 @@ public sealed class DeviceAgentBatteryDailyWorker(
         {
             if (ShouldRun(timeProvider.GetUtcNow().UtcDateTime, lastSuccessDate, out var today))
             {
+                var batteryDone = false;
                 try
                 {
                     using var scope = scopeFactory.CreateScope();
                     var service = scope.ServiceProvider.GetRequiredService<IDeviceAgentService>();
                     var result = await service.RunBatteryDailyAsync(stoppingToken);
-                    lastSuccessDate = today;
+                    batteryDone = true;
                     logger.LogInformation(
                         "设备管家电池每日任务完成：日汇总 {DailyRows} 行，告警开或更新 {Opened} 条、关闭 {Closed} 条；"
                             + "清理样本 {Samples} 行、日汇总 {Daily} 行、旧告警 {Alerts} 行、位置 {Locations} 行",
@@ -95,10 +97,44 @@ public sealed class DeviceAgentBatteryDailyWorker(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "设备管家电池每日任务失败，稍后重试");
+                    logger.LogError(ex, "设备管家电池每日任务失败，下一拍（5 分钟后）重试");
+                }
+
+                // 远程拍照第 1 期：照片收到后 30 天自动删（保全的不删）。与电池任务互不影响，抛异常的那样下一拍重试；
+                // 两样都跑完才算今天跑完（两样都可重复执行）。
+                var photosDone = false;
+                try
+                {
+                    using var scope = scopeFactory.CreateScope();
+                    var service = scope.ServiceProvider.GetRequiredService<IDeviceAgentService>();
+                    var purge = await service.PurgeExpiredPhotosAsync(stoppingToken);
+                    // 个别 COS 对象没删掉不算失败：留到明天再试，免得一整天每 5 分钟把电池任务也重跑一遍。
+                    photosDone = true;
+                    if (purge.Purged > 0 || purge.Failed > 0)
+                    {
+                        logger.LogInformation(
+                            "设备管家远程照片到期清理：删除 {Purged} 张，失败 {Failed} 张",
+                            purge.Purged,
+                            purge.Failed
+                        );
+                    }
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "设备管家远程照片到期清理失败，下一拍（5 分钟后）重试");
+                }
+
+                if (batteryDone && photosDone)
+                {
+                    lastSuccessDate = today;
                 }
             }
 
+            // 电池第 2 期：悉尼 08:00–12:00 之间每天发一次电池汇总通知，与上面的每日任务各管各的。
             if (ShouldSendSummary(timeProvider.GetUtcNow().UtcDateTime, lastSummaryDate, out var summaryDay))
             {
                 try

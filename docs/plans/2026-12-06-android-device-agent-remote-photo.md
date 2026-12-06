@@ -1,6 +1,6 @@
 # 安卓平板「设备管家」：查找设备 · 远程拍照（方案）
 
-> 状态：**仅方案，没写代码、没碰平板、没改线上策略**。系统行为逐条标了出处；标「未核实」的要在真机上定论，已列进文末「真机验证清单」。法规部分是工程侧对条文的整理，**不是法律意见**，上线前要法务确认。
+> 状态：**第 1 期已写代码（12-06，见文末「第 1 期实现记录」）：未部署、未出管家安装包、未发 OTA、没在真机上验证过任何一条，线上策略没改（`findDevice.photo` 默认关）**。系统行为逐条标了出处；标「未核实」的要在真机上定论，已列进文末「真机验证清单」。法规部分是工程侧对条文的整理，**不是法律意见**，上线前要法务确认。
 >
 > 起因：12-06 晚在联想 HA2PLL59 上验了查找设备第 1 期。室内「立即定位」回 `NO_FIX`：谷歌「位置信息准确度」在设备所有者开通的平板上默认关着，只剩 GPS。所以光靠定位找不回丢失的平板，用户想加远程拍照。
 >
@@ -58,7 +58,7 @@
 | 6 | 开机广播里能不能起相机服务 | **不能。** 安卓 15 起，`BOOT_COMPLETED` 广播接收器不能启动 `camera` 等类型的前台服务。拍照服务只在收到指令时启动，开机恢复流程里不碰它。 | 安卓 15「Restrictions on BOOT_COMPLETED broadcast receivers launching foreground services」：<https://developer.android.com/about/versions/15/behavior-changes-15> | 文档 |
 | 7 | 设备所有者能不能给自己授 `CAMERA` | **预期能。** 定位与相机同属「传感器权限」。安卓 12 起，工作资料里不能再代授这类权限。完全托管设备的设备所有者仍然可以授，除非开通时用户选了不允许（`EXTRA_PROVISIONING_SENSORS_PERMISSION_GRANT_OPT_OUT`）。旁证：12-06 晚联想上，管家给自己授定位成功了（读得到 Wi-Fi 名称和 BSSID 就要定位权限）。 | Android 12 企业变更：<https://developer.android.com/work/versions/android-12>；定位方案「定位怎么取 › 权限」 | `CAMERA` 本身**未核实**，真机第 3 条 |
 | 8 | 绿色相机指示点能不能关 | **不能，也不该关。** 安卓 12 起，应用用相机时状态栏出指示点，沉浸模式下在右上角。没有任何一页文档给应用或设备管理员提供关掉它的途径。锁机隐藏了状态栏时还显不显示，ZUI 上表现如何，都要真机看。 | 「Indicators」：<https://developer.android.com/training/permissions/explaining-access> | 文档未提供关闭途径。锁机 / ZUI 下表现**未核实**，真机第 6 条 |
-| 9 | 店员在快捷设置里关掉「相机访问」会怎样 | 应用会**收到黑画面**，不报错。设备所有者可以加用户限制 `no_camera_toggle`（`DISALLOW_CAMERA_TOGGLE`），不让店员用这个开关。加这条限制时，如果相机访问正被关着，系统会自动重新打开。这条限制只有设备所有者能设。 | 「Toggles」（同上一行链接）；`UserManager.DISALLOW_CAMERA_TOGGLE`：<https://developer.android.com/reference/android/os/UserManager> | 文档。真机第 5 条 |
+| 9 | 店员在快捷设置里关掉「相机访问」会怎样 | 应用会**收到黑画面**，不报错。设备所有者可以加用户限制 `disallow_camera_toggle`（`DISALLOW_CAMERA_TOGGLE`），不让店员用这个开关。加这条限制时，如果相机访问正被关着，系统会自动重新打开。这条限制只有设备所有者能设。 | 「Toggles」（同上一行链接）；`UserManager.DISALLOW_CAMERA_TOGGLE`：<https://developer.android.com/reference/android/os/UserManager> | 文档。真机第 5 条 |
 | 10 | `setCameraDisabled` 的影响 | 管理员调用后，「这个用户下所有相机」都停用。文档没写管理员自己是否例外，按「连管家自己也用不了」设计。管家现在**没有用**这个接口（代码里搜不到）。以后如果有策略要禁相机，拍照会回 `CAMERA_DISABLED`，不偷偷临时解禁。 | `DevicePolicyManager.setCameraDisabled`：<https://developer.android.com/reference/android/app/admin/DevicePolicyManager> | 对管理员自己是否生效**未核实**（暂不涉及） |
 | 11 | 没有界面能不能拍（Camera2 + ImageReader） | **接口层面可以。** Camera2 的拍照会话只要求输出是受支持的 Surface 组合，不要求预览。用一个小尺寸的 YUV `ImageReader` 先跑约 1 秒，让自动曝光、对焦、白平衡收敛，再对 JPEG `ImageReader` 拍一张。不收敛直接拍，前几帧多半偏暗。不引入 CameraX，管家保持零第三方依赖。 | Camera2 接口文档（`CameraDevice.createCaptureSession`、`ImageReader`） | 收敛要多久、ZUI 上的表现**未核实**，真机第 1、7 条 |
 | 12 | 锁机（lock task）下 | 走前台服务的话没有界面，不受锁定任务名单影响。备用路线和「拍完提示」用的是管家自己的页面，管家包本来就在名单里。12-06 真机上，响铃页已经证明能从后台弹出、盖住锁机桌面。 | 定位方案「远程响铃 › 界面」；12-06 晚联想 HA2PLL59 真机验证 | 拍照页面本身未验 |
@@ -105,7 +105,7 @@
 - **拍照期间又来一条 `photo`：**主后台不会让同类指令同时在等，所以正常碰不到。万一碰到，回 `BUSY`。
 - **关掉拍照子开关时：**
   - 管家把自己的 `CAMERA` 权限固定为「拒绝」；
-  - 撤销自己加的 `no_camera_toggle`；
+  - 撤销自己加的 `disallow_camera_toggle`；
   - 删掉本机还没传的照片。
 
 ## 指令与时序
@@ -284,7 +284,7 @@
 }
 ```
 
-- `permission` 取 `GRANTED` / `DENIED` / `NOT_ADMIN_GRANTABLE`；`toggleLocked` 表示 `no_camera_toggle` 已加上。
+- `permission` 取 `GRANTED` / `DENIED` / `NOT_ADMIN_GRANTABLE`；`toggleLocked` 表示 `disallow_camera_toggle` 已加上。
 - `NOT_ADMIN_GRANTABLE`：`DevicePolicyManager.canAdminGrantSensorsPermissions()` 回 false，也就是开通时选了不允许管理员代授传感器权限。这个接口名出自文档摘要，**未逐字核对**。
 - 主后台的「主后台先拦」用的就是这一节。设备列表接口照第 1 期删 `location` 的做法，把 `camera.lastCapture` 删掉，只保留能力字段。
 
@@ -441,7 +441,7 @@
 
 | 端 | 内容 | 估计 |
 |---|---|---|
-| 管家 | 拍照（Camera2 + 曝光收敛 + 方向）、相机前台服务、备用全屏页、拍完提示页、本机队列与上传重传、策略解析、权限与 `no_camera_toggle`、心跳 `camera` 节、单元测试 | 2.5 |
+| 管家 | 拍照（Camera2 + 曝光收敛 + 方向）、相机前台服务、备用全屏页、拍完提示页、本机队列与上传重传、策略解析、权限与 `disallow_camera_toggle`、心跳 `camera` 节、单元测试 | 2.5 |
 | 主后台 | 迁移（两张表 + 两个权限码）、上传接口与校验、COS 私有存取、看 / 下载 / 保全 / 删除接口、指令类型与拦截、次数上限、策略结构、每日清理、审计 | 2 |
 | Web | 按钮与确认框、远程照片小节、策略子开关与确认、中英文案、测试 | 1.5 |
 | 员工 App | 按钮与理由弹层、照片列表与大图、权限、两份权限文案 | 1 |
@@ -472,14 +472,14 @@
 | 2 | 息屏 | 先息屏（按电源键，插电和不插电两种），再下 `photo`：能不能拍，拍出来是否正常 |
 | 3 | `CAMERA` 自授 | `dumpsys package com.hbweb.deviceagent` 里 `android.permission.CAMERA` 是 granted 且带 policy fixed；`canAdminGrantSensorsPermissions()` 的值 |
 | 4 | 镜头 | `CameraManager.getCameraIdList()` 有几只镜头、朝向、JPEG 支持哪些尺寸。联想 TB373FU 前后摄的规格**未核实** |
-| 5 | 相机访问开关 | 加 `no_camera_toggle` 后，快捷设置里的「相机访问」是否变灰；先关掉再加限制，系统是否自动打开 |
+| 5 | 相机访问开关 | 加 `disallow_camera_toggle` 后，快捷设置里的「相机访问」是否变灰；先关掉再加限制，系统是否自动打开 |
 | 6 | 指示点 | 锁机（`systemInfo` 开和关两种）时绿色指示点在不在、位置在哪；ZUI 的隐私信息中心有没有记录 |
 | 7 | 画质与时长 | 室内开灯、关灯、扣在桌上三种情况下，曝光收敛时间、单张大小、总耗时（从点按钮到 Web 上看到） |
 | 8 | 相机冲突 | 收银 App 正在扫码时下 `photo`：管家这边报什么错，收银扫码会不会被打断 |
 | 9 | 拍完提示页 | 锁机时能否弹出并亮屏；10 秒后自动关掉，收银 App 回到前台 |
 | 10 | 备用路线 | 第 1 条不通时：`PhotoActivity` 从后台弹出后，相机能不能用；按主屏键离开时，拍照是否中止并如实回报 |
 | 11 | 上传 | 经 EdgeOne → nginx → 主后台传 600 KB 的图是否成功；断网时本机留存，联网后自动补传 |
-| 12 | 关掉子开关 | `CAMERA` 是否变成拒绝，`no_camera_toggle` 是否撤销，本机没传的照片是否删掉 |
+| 12 | 关掉子开关 | `CAMERA` 是否变成拒绝，`disallow_camera_toggle` 是否撤销，本机没传的照片是否删掉 |
 | 13 | Play 保护机制 | 正式签名的新包自升级时会不会弹拦截框 |
 
 ## 需要拍板的选择
@@ -505,3 +505,148 @@
 7. **合规前置**（推荐前者）
    - **法务确认 + 提前 14 天书面告知员工 + 入口告示核对 + 机身标签都做完，才打开策略**（推荐）；
    - 先在总部 1042 小范围试，同时补告知。即便只在 1042 试，也要先对 1042 的员工书面告知。
+
+## 第 1 期实现记录（12-06）
+
+用户 12-06 晚拍板，「需要拍板的选择」7 条全按推荐：
+
+1. 拍完立刻亮屏弹 10 秒提示（`noticeAfterCapture` 默认 true），不事先提示；
+2. 策略放在 `findDevice.photo {enabled, allStores, storeCodes, noticeAfterCapture}`，带门店范围，默认关；
+3. 照片 30 天自动删，可保全；
+4. 新权限码 TakePhoto / ViewPhoto，不授任何角色；
+5. 理由必填，每台每 24 小时最多 3 条；
+6. 指令有效期 30 分钟，「重新联网自动拍」不做；
+7. 开线上策略前要法务确认，并提前 14 天书面告知员工。
+
+管家、主后台、Web、员工 App 四端一个 PR。**本次只写代码：未部署、未出管家安装包、未发 OTA、没碰平板、线上策略没改。**
+
+### 四端约定
+
+任何一端改字段名，四端一起改。JSON 一律 camelCase。
+
+- **策略（主后台 → 管家）：**`"findDevice": { "enabled": true, "photo": { "enabled": true, "noticeAfterCapture": true } }`。
+  - `photo.enabled` 由主后台按「查找设备范围 ∧ 拍照范围」算好。`findDevice.enabled=false` 时它一定是 false。
+  - 管家遇到缺失、null、不是对象、或 `enabled` 不是明确的 true，都按拍照关处理；再与 `findDevice.enabled` 取「且」。
+  - `noticeAfterCapture` 缺失或不是布尔时按 true。
+- **指令 `photo`：**复用 commands 表，形状 `{ id, type }`，不带参数。一条指令先前摄、后后摄，各拍一张。有效期 30 分钟。
+  - 至少拍到一张回 `DONE`；一张没拍到回 `FAILED`。
+  - detail 的格式是 `front:<S>[,dark] back:<S>[,dark]`。`<S>` 取 `OK` / `CAMERA_IN_USE` / `CAMERA_ERROR` / `TIMEOUT` / `NO_CAMERA`。
+  - 拍之前就被拦下的，FAILED 的 detail 取 `DISABLED` / `NOT_UNLOCKED` / `PERMISSION_DENIED` / `CAMERA_DISABLED` / `NO_CAMERA` / `FGS_NOT_ALLOWED` / `BUSY`。
+- **上传（管家 → 主后台）：**`PUT /api/device-agent/photos/{commandId}/{front|back}`。
+  - 凭据请求头同心跳；另带 `Content-Type: image/jpeg`、`X-Photo-Captured-At-Ms`、`X-Photo-Dark`。正文是 JPEG 原始字节，≤ 614400 字节。
+  - 成功回 200 `{photoId, duplicate}`。同一指令同一镜头重复上传，回原来那张，不覆盖。
+  - 管家的处理：
+    - 2xx：删本机文件；
+    - 网络错误、401 / 408 / 429 / 5xx：留着，下一轮重试；
+    - 其它 4xx：删掉，不再重试。
+  - 主后台的返回：
+    - 永久拒收回 400 `DEVICE_AGENT_PHOTO_UPLOAD_REJECTED`；
+    - 不是 JPEG 回 415；
+    - 超大回 413；
+    - COS 写失败回 503；
+    - 每台每分钟超过 10 次回 429。
+- **心跳顶层 `camera`：**`{permission, lenses{front,back}, disabledByPolicy, toggleLocked, pendingUploads, lastCapture}`。只在「查找设备开 ∧ 拍照开 ∧ 已解锁」时带。
+  - `permission` 取 `GRANTED` / `DENIED` / `NOT_ADMIN_GRANTABLE`。
+  - 主后台给管理端的心跳原文会删掉 `camera.lastCapture`。
+- **管理端接口（前缀 `/api/device-agent/admin`）：**
+  - `GET devices/{id}/photo-precheck`（TakePhoto）：返回能不能拍、剩余次数与下次可拍时间、有没有一条在等，以及 `network`（`STORE` / `AWAY` / `UNKNOWN`）。`network` 只给结论，不给坐标或 Wi-Fi 名。
+  - `POST devices/{id}/photo`（TakePhoto）：请求 `{reasonCode, reasonNote, acknowledged}`。
+    - `OTHER` 时说明去掉首尾空格后至少 10 个字，任何时候最多 200 字；`acknowledged` 必须为 true。
+  - `GET devices/{id}/photos?days=30`（ViewPhoto）：按指令分组。days 取 1–90，最多 200 组，带「谁看过、看过几次」。
+  - `GET photos/{photoId}`（ViewPhoto）：返回 `image/jpeg` 字节，`no-store`，每次记一条 `VIEWED`。加 `?download=1` 记 `DOWNLOADED`，并作附件下载。
+  - `POST photos/{photoId}/hold`、`/unhold`、`/delete`（ViewPhoto）：理由 4–200 字。保全中的照片不能删（409）。
+- **设备 DTO 新增字段：**`photoInScope`、`photoReporting`、`canTakePhoto`、`photoUnavailableReason`、`latestPhotoCommand`、`latestPhotoUploadedCount`。
+  - `photoUnavailableReason` 取 `REVOKED` / `NOT_IN_SCOPE` / `NOT_REPORTING` / `PERMISSION_NOT_GRANTED` / `CAMERA_DISABLED` / `NO_CAMERA`。
+- **审计事件：**`REQUESTED`（带理由）、`UPLOADED`、`VIEWED`、`DOWNLOADED`、`HELD`、`UNHELD`、`DELETED`、`PURGED`。
+
+### 主后台
+
+- **迁移 `20261206.004-device-agent-photo`：**排在主库迁移链末尾。上线前须显式跑 `--schema=migrate`。
+  - 新建 `DeviceAgentPhoto` 表，索引有 `UX_DeviceAgentPhoto_PhotoGuid`、`UX_DeviceAgentPhoto_Command`（CommandId + Lens 唯一）、`IX_DeviceAgentPhoto_Device`。
+  - 新建 `DeviceAgentPhotoEvent` 表，索引 `IX_DeviceAgentPhotoEvent_Command`。
+  - 幂等插入两个权限码，不改任何现有表。
+  - 只读门禁错误号 54950–54955（54956–54958 预留没用），54959 是集成测试自检。
+- **下拍照指令：**拦截顺序固定：设备不存在 → 已吊销 → 不能拍 → 已有一条在等 → 24 小时次数用完 → 理由不合格 → 服务器没配存储。
+  - 次数按下达时间滚动计算，失败的也算。
+  - 指令和 `REQUESTED` 审计在同一个事务里写，写完唤醒长轮询。
+- **收照片：**依次校验镜头、指令归属与类型；已经收过的回 duplicate；再校验 24 小时接收窗口、大小、JPEG 宽高（≤ 2048）。
+  - 校验通过后写 COS（私有对象，`x-cos-acl: private` 参与签名），再插表。
+  - 两个并发重传撞唯一索引时，输的那个删掉自己刚写的对象，回胜出那张。
+- **照片存储：**照片只存在腾讯云 COS 私有对象里，字节只经主后台进出，不给预签名地址。
+- **到期清理：**接在电池日任务后面，每天跑一次。
+  - 每次最多 500 张，跳过保全中的。
+  - COS 删除失败的留到第二天再删。
+  - 清理有失败不算任务失败，免得电池任务被每 30 分钟重跑一遍。
+- **限流：**新策略 `device-agent-photo-upload`，每台每分钟 10 次。按形状合法的设备编号分区，不合法的按 IP 分区。超限回 429 `RATE_LIMITED`，全局默认是 503。
+
+### 管家
+
+- **新增文件：**`core/Photo.kt`（纯 Kotlin：策略解析、前置检查、结果格式、尺寸与重压缩、上传分类、心跳 `camera`、提示文案选择）；`finddevice/` 下的 `CameraShooter.kt`（Camera2）、`PhotoCapture.kt`（编排与上传）、`PhotoActivity.kt`（备用全屏页与拍完提示页）、`PhotoQueueStore.kt`（本机队列）；测试 `PhotoTest.kt`。
+- **清单：**加 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`。`uses-feature` 一律 `required=false`。`PhotoService` 的类型是 `foregroundServiceType="camera"`。
+- **策略开时：**给自己授 `CAMERA` 并固定，加 `disallow_camera_toggle`。
+- **策略关时：**`CAMERA` 固定为拒绝，只撤销管家自己加的那条限制，并删掉本机还没传的照片。
+- **照片大小：**长边 ≤ 1600、质量 80。超过 600 KB 时转正方向，缩到长边 1280，质量依次降到 70、60 重压。压不下来记 `CAMERA_ERROR`。
+
+### Web
+
+- 平板详情抽屉 › 查找设备一节加「远程拍照」按钮（要 TakePhoto）。点了先调 precheck，再弹 `TakePhotoModal`：
+  - 选理由、填说明，勾「我知道照片可能拍到员工或顾客」。
+  - 显示剩余次数。`AWAY` 时红字提醒，`UNKNOWN` 时灰字提示。
+  - 策略关了「拍完提示平板」时，换成「店员不会看到提示」的文案。
+- 「远程照片」小节（`RemotePhotosSection`，要 ViewPhoto）：
+  - 按指令分组，显示理由、谁下的、谁看过几次。天数可选 7 / 30 / 90，默认 30。
+  - **每组要点「显示照片」才取图**：服务端每取一张就记一条 `VIEWED`，自动加载会把审计记乱。
+  - 取图用带鉴权的 blob → `URL.createObjectURL`，关掉时 revoke。大图复用缩略图的 blob。下载每次都带 `?download=1` 重新取，让服务端记 `DOWNLOADED`。
+  - 保全 / 取消保全 / 删除都要填理由（4–200 字）。
+  - 小节静态引入，留在设备管家页面自己的 chunk 里，不单独 lazy 拆块：单独拆会让 manifest 丢掉页面入口，包体门禁不认。
+- 策略页「查找设备」下加「远程拍照」子开关：门店范围、全部门店、拍完提示平板。
+  - 保存前，如果实际生效范围（查找设备范围 ∩ 拍照范围）变大，或拍照从关变开，就弹合规确认框。
+  - 确认框有四项：法务确认、提前 14 天书面告知员工、入口告示与机身标签、隐私政策。四项全勾才能保存。
+- 中英文案各 860 个键，两边一致。
+
+### 员工 App
+
+- 平板详情的「查找设备」页签加「远程拍照」：
+  - 先调 precheck，再弹确认单：选理由、填说明，并勾选「我知道照片可能拍到员工或顾客」。`AWAY` 时红字提醒，`UNKNOWN` 时灰字提示。
+  - 照片按指令分组，按需加载。
+- 取图带令牌取字节，校验是 JPEG 后转成内存里的 `data:` 地址。不写文件、不进 react-query 缓存、不存相册。
+- 第 1 期只看不下载，不做保全 / 删除。权限码 `canTakePhoto` / `canViewPhoto` 两个都有文案。
+- 纯 JS，可以走 OTA。
+
+### 与方案的差异
+
+1. **用户限制名：**实际值是 `disallow_camera_toggle`（`UserManager.DISALLOW_CAMERA_TOGGLE`），方案原写 `no_camera_toggle`。正文与真机清单已一并改正。
+2. **删除接口改成 `POST photos/{id}/delete`：**方案写的是 `DELETE`。改成 POST 是为了和 hold / unhold 一样带理由正文。
+3. **新增「拍照前查一下」接口 `photo-precheck`：**方案没有。确认框要显示剩余次数和「在不在门店」，所以加了它。
+4. **审计流水不自动清：**方案写保留 2 年。年限要等法务定，第 1 期先不清。照片本身照方案 30 天删。
+5. **拍照要求查找设备已开：**策略保存时，启用拍照必须同时启用查找设备；拍照范围也得选门店，或明确勾「全部门店」。
+6. **`acknowledged` 由服务端强制：**不只是前端勾选，服务端也校验必须为 true。
+7. **设备列表加拍照字段：**见上面「设备 DTO」。`photo` 指令不进 `latestFindCommand`，也不进查找设备的指令类型数组。
+8. **`photo` 不是对象时：**管家照 findDevice 的写法，在 `policyProblems` 报一条，同时按关处理。
+9. **`camera.permission` 的取值口径：**实际已授就报 `GRANTED`；没授时，系统明确说管理员代授不了才报 `NOT_ADMIN_GRANTABLE`，其余报 `DENIED`。
+10. **`FGS_NOT_ALLOWED` 的覆盖面更大：**宿主起不来、转不了前台、10 秒内没报到，都归这一类。
+11. **镜头错误归类：**`CameraAccessException` 的 DISCONNECTED / IN_USE / MAX_CAMERAS_IN_USE 和 `onError` 的「被占用」两种记 `CAMERA_IN_USE`，其余记 `CAMERA_ERROR`。
+12. **上传节奏：**一轮上传遇到第一张要重试的就停（后面的多半也一样）；1xx / 3xx 也按重试，24 小时后服务端拒收，自然放弃。照片在心跳之后才上传，Web 上可能晚约 30 秒才看到。
+13. **存不进本机队列：**照片存不进本机队列（磁盘满 / 写失败）时，那只镜头报 `CAMERA_ERROR`，不报 `OK`。
+14. **自动对焦：**`camera.autofocus` 标为 optional。
+15. **`lastCapture.atMs`：**记的是开始拍的时刻，不是拍完的时刻。
+16. **状态页：**拍过照或拍照开着时，才显示「最近一次远程拍照」。
+17. **Web 缩略图不自动加载：**每组要点「显示照片」才取，原因见上面 Web 一节。下载不复用缩略图的 blob，每次重新取。
+18. **Web 每组的「当时位置」：**从已经加载的位置记录里，挑拍照时刻前后一段时间内最近的一条，显示当时连的 Wi-Fi，可点开看位置。要有 ViewLocation 权限才有；没有时不显示，也不为此单独请求。
+19. **员工 App「指令记录」页签：**不列拍照指令。拍照指令只在「远程拍照」一节里显示。
+
+### 测试
+
+- **主后台：**
+  - 全量单测（不含 `Category=SQL`）全部通过。新增 `DeviceAgentPhotoTests` 16 条，覆盖规则、策略、下指令、上传、管理端、清理和控制器，已加进 csproj 的 Compile 清单。
+  - 本机 SQL Server 容器跑设备管家相关的集成测试 6/6 通过。新增照片迁移的门禁 / 重跑 / 权限行用例，真表跑通「心跳 → 远程拍照 → 上传 → 列表 → 取图 → 保全 → 删除 → 清理 → 吊销」。
+- **管家：**`testDebugUnitTest` 186 条、0 失败；`assembleDebug`、`lintDebug` 通过。新增 `PhotoTest`，只覆盖纯逻辑。用到安卓类的部分（Camera2、前台服务、全屏页、本机队列）只编译过，没有单测；备用路线没跑过。
+- **Web：**`typecheck`、`test:ci`（web-esbuild 573 个文件，含新增的 `photoLogic.test.ts` 与 `deviceAgentPhotoService.test.ts`）、`build:ci --manifest`、`verify:bundle` 都通过。没在浏览器里目测。
+- **员工 App：**`tsc`、`eslint`（0 错误）、`test:ci` 都通过，含新增的 `photo-images.test.ts` 和补充的 logic / api-normalization / routes-access 用例。没在模拟器里点过。
+- GitNexus 索引里没有设备管家的 Kotlin 符号，管家侧的影响面改用 `rg` 与调用点核对。
+
+### 上线前
+
+- 「合规前置」一节的四件事都做完，才打开策略：法务确认、提前 14 天书面告知员工、入口告示核对、机身标签。
+- 顺序照「上线」一节：迁移（显式 `--schema=migrate`）→ 主后台 → Web → 管家安装包（只给 1042 开自升级）→ 策略只给 1042 开 `findDevice.photo` → 联想真机验证 → 员工 App OTA → 逐店放量。
+- 「真机验证清单」13 条一条都没验。碰平板前要先问用户。

@@ -318,7 +318,7 @@ export type DeviceAgentFindCommandType = 'locate' | 'ring' | 'stop_ring'
 /** 总部给一台平板下的一条指令（重置锁屏密码、立即定位、响铃、停止响铃）。 */
 export interface DeviceAgentCommand {
   commandId: number
-  /** 指令类型原文（reset_lock_password / locate / ring / stop_ring）；只当文本，认识的才翻成人话。旧版主后台不返回时为 null。 */
+  /** 指令类型原文（reset_lock_password / locate / ring / stop_ring / photo）；只当文本，认识的才翻成人话。旧版主后台不返回时为 null。 */
   type: string | null
   status: DeviceAgentCommandStatus
   requestedBy: string | null
@@ -369,8 +369,124 @@ export interface DeviceAgentDevice {
   batteryReporting: boolean
   /** 这台平板未结案的电池告警，按严重程度、开始时间降序；没有为空。 */
   batteryAlerts: DeviceAgentBatteryAlert[]
+  /** 策略的「查找设备」与「远程拍照」都覆盖这台平板的门店。旧版主后台不返回，按不覆盖处理。 */
+  photoInScope: boolean
+  /** 最近一次心跳带了相机一节（管家支持拍照，且已同步到打开拍照的策略）。 */
+  photoReporting: boolean
+  /** 主后台判断：现在能不能下拍照指令（没吊销、在范围、在上报、相机权限已授、至少一只镜头、没被策略停用）。 */
+  canTakePhoto: boolean
+  /** 不能拍的原因；能拍、或主后台给了认不出的原因时为 null。 */
+  photoUnavailableReason: DeviceAgentPhotoUnavailableReason | null
+  /** 最近一条拍照指令；从没拍过为 null。 */
+  latestPhotoCommand: DeviceAgentCommand | null
+  /** 最近那条拍照指令已经传上来几张（0–2）。 */
+  latestPhotoUploadedCount: number
   /** 估算健康度；还没有估算结果、或旧版主后台不返回时为 null。 */
   batteryHealth: DeviceAgentBatteryHealthEstimate | null
+}
+
+// ---------- 远程拍照（查找设备的子功能） ----------
+
+/** 主后台判定的「不能拍」原因（约定 5.1）。 */
+export type DeviceAgentPhotoUnavailableReason =
+  | 'REVOKED'
+  | 'NOT_IN_SCOPE'
+  | 'NOT_REPORTING'
+  | 'PERMISSION_NOT_GRANTED'
+  | 'CAMERA_DISABLED'
+  | 'NO_CAMERA'
+
+/**
+ * 平板现在在不在门店（拍照前查一下的结论）：STORE 最新位置记录的 Wi-Fi 或公网 IP 与这家店常见的一致；
+ * AWAY 都不一致；UNKNOWN 没有可比的记录。只给结论，不给坐标 / Wi-Fi 名。
+ */
+export type DeviceAgentPhotoNetwork = 'STORE' | 'AWAY' | 'UNKNOWN'
+
+/** 拍照前查一下（GET devices/{deviceId}/photo-precheck）。 */
+export interface DeviceAgentPhotoPrecheck {
+  canTakePhoto: boolean
+  unavailableReason: DeviceAgentPhotoUnavailableReason | null
+  /** 每台平板 24 小时内最多拍几次（现在是 3）。 */
+  quotaLimit: number
+  /** 24 小时内还能拍几次，0 到 quotaLimit。 */
+  quotaRemaining: number
+  /** 计入次数的最早一条 + 24 小时；一条都没计入为 null。 */
+  quotaNextSlotAtUtc: string | null
+  /** 已经有一条拍照指令在等平板执行。 */
+  commandPending: boolean
+  network: DeviceAgentPhotoNetwork
+  networkObservedAtUtc: string | null
+}
+
+/** 下拍照指令时选的理由。 */
+export type DeviceAgentPhotoReasonCode = 'NOT_FOUND_IN_STORE' | 'SUSPECTED_STOLEN' | 'OTHER'
+
+export interface DeviceAgentTakePhotoPayload {
+  reasonCode: DeviceAgentPhotoReasonCode
+  /** 去首尾空格；选「其它」时至少 10 个字，任何时候最多 200 字。空着为 null。 */
+  reasonNote: string | null
+  /** 必须为 true：「我知道照片可能拍到员工或顾客，只用于查找这台平板」。 */
+  acknowledged: true
+}
+
+export type DeviceAgentPhotoLens = 'front' | 'back'
+
+/** AVAILABLE 能取图；DELETED 有人手动删了；EXPIRED 到期自动删了。认不出的按 UNKNOWN（不能取图）。 */
+export type DeviceAgentPhotoState = 'AVAILABLE' | 'DELETED' | 'EXPIRED' | 'UNKNOWN'
+
+/** 一张远程照片的元数据（不含图片字节；看图走单独的取图接口，每次都记审计）。 */
+export interface DeviceAgentPhoto {
+  /** 对外的照片编号（GUID），取图、保全、删除都用它。 */
+  photoId: string
+  commandId: number
+  lens: DeviceAgentPhotoLens
+  /** 平板拍照的时间（平板时钟）。 */
+  capturedAtUtc: string | null
+  receivedAtUtc: string | null
+  width: number | null
+  height: number | null
+  bytes: number | null
+  /** 画面很暗（可能在包里、扣着放，或关了灯）。 */
+  isDark: boolean
+  /** 到期自动删的时间；保全中的不自动删。 */
+  expiresAtUtc: string | null
+  held: boolean
+  heldBy: string | null
+  heldAtUtc: string | null
+  holdReason: string | null
+  state: DeviceAgentPhotoState
+  /** 删掉（手动或到期）的时间。 */
+  removedAtUtc: string | null
+}
+
+/** 一条拍照指令和它拍到的照片（指令还在等、失败、拍到了还没传上来的也列出，photos 可为空）。 */
+export interface DeviceAgentPhotoGroup {
+  commandId: number
+  status: DeviceAgentCommandStatus
+  /** 平板回报的结果原文（如 front:OK back:CAMERA_IN_USE），只当文本解析，认识的才翻成人话。 */
+  resultDetail: string | null
+  requestedBy: string | null
+  requestedAtUtc: string | null
+  finishedAtUtc: string | null
+  expiresAtUtc: string | null
+  storeCode: string | null
+  /** 理由代码原文：认识的翻成人话，认不出的按原文显示。 */
+  reasonCode: string | null
+  reasonNote: string | null
+  /** 这组照片被看 + 下载的次数。 */
+  viewCount: number
+  /** 看过的人（去重）。 */
+  viewers: string[]
+  photos: DeviceAgentPhoto[]
+}
+
+export interface DeviceAgentPhotoList {
+  deviceId: string
+  storeCode: string
+  /** 照片保留几天（到期自动删）。 */
+  retentionDays: number
+  /** 新的在前，最多 200 组。 */
+  groups: DeviceAgentPhotoGroup[]
 }
 
 /**
@@ -519,6 +635,20 @@ export interface DeviceAgentFindDevicePolicy {
   enabled: boolean
   allStores: boolean
   storeCodes: string[]
+  /** 远程拍照子开关；旧策略正文没有这一节时按关。 */
+  photo: DeviceAgentFindDevicePhotoPolicy
+}
+
+/**
+ * 远程拍照：自己的门店范围，写法同上（指定门店，或明确打开「全部」）。只有同时在查找设备范围里的门店才生效；
+ * 启用拍照要求查找设备也启用。
+ */
+export interface DeviceAgentFindDevicePhotoPolicy {
+  enabled: boolean
+  allStores: boolean
+  storeCodes: string[]
+  /** 拍完立刻在平板上弹 10 秒提示「总部刚才用这台平板拍了照片」，默认开。 */
+  noticeAfterCapture: boolean
 }
 
 /**

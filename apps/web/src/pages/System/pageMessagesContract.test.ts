@@ -128,6 +128,10 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
       // 查找设备（立即定位 / 响铃 / 位置记录）区块
       'src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx',
+      // 远程拍照：拍照确认框、远程照片小节（按需加载）、结果文案
+      'src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/RemotePhotosSection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/photoLogic.ts',
       // 电池监控：详情里的电池一节与按需加载的曲线
       'src/pages/PosAdmin/DeviceAgent/BatterySection.tsx',
       'src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx',

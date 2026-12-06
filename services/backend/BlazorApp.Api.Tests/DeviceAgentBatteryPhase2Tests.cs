@@ -595,7 +595,7 @@ public sealed partial class DeviceAgentBatteryTests
     // ------------------------------------------------------------ 第 2 期工具
 
     private DeviceAgentService CreateService(INotificationPublisher publisher) =>
-        new(_db, new NoRustdesk(), new NoAgentArtifact(), _log, _time, null, publisher);
+        new(_db, new NoRustdesk(), new NoAgentArtifact(), _log, _time, null, notificationPublisher: publisher);
 
     private static async Task SaveBatteryPolicyAsync(
         DeviceAgentService service,

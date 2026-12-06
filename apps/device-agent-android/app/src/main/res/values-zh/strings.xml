@@ -95,4 +95,8 @@
   <string name="find_ring_channel">查找设备响铃</string>
   <string name="find_ring_notification">总部正在查找这台平板</string>
   <string name="find_ring_stop">停止</string>
+
+  <string name="find_photo_channel">查找设备拍照</string>
+  <string name="find_photo_notification">HB 设备管家：查找设备正在拍照</string>
+  <string name="status_last_photo">总部最近一次远程拍照：%1$s</string>
 </resources>

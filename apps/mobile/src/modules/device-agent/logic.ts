@@ -11,6 +11,10 @@ import type {
   DeviceAgentHeartbeatWakeChannel,
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
+  DeviceAgentPhoto,
+  DeviceAgentPhotoPrecheck,
+  DeviceAgentPhotoReasonCode,
+  DeviceAgentPhotoRequest,
 } from "./types";
 
 /** 管家只管这三个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致），最后一个是管家自己。 */
@@ -266,6 +270,218 @@ export function formatDeviceAgentUnlockCode(code: string): string {
 /** 平板的型号显示：厂商 + 型号；都没有返回空串。 */
 export function formatDeviceAgentModel(device: Pick<DeviceAgentDevice, "manufacturer" | "model">): string {
   return [device.manufacturer, device.model].filter(Boolean).join(" ");
+}
+
+// ---------- 查找设备 · 远程拍照 ----------
+
+/** 主后台给的「不能拍」原因码（设备行 photoUnavailableReason、拍照前检查 unavailableReason）。 */
+export const DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS = [
+  "REVOKED",
+  "NOT_IN_SCOPE",
+  "NOT_REPORTING",
+  "PERMISSION_NOT_GRANTED",
+  "CAMERA_DISABLED",
+  "NO_CAMERA",
+] as const;
+export type DeviceAgentPhotoUnavailableReason = (typeof DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS)[number];
+
+/** 原因码 → 认识的原因；没给或认不出（含旧版主后台根本不返回）一律 other。 */
+export function getDeviceAgentPhotoUnavailableReason(reason: string | null | undefined): DeviceAgentPhotoUnavailableReason | "other" {
+  return getDeviceAgentKnownValue(reason, DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS) ?? "other";
+}
+
+/** 最近一条拍照指令；类型不是 photo 的不认（和 latestFindCommand 一样按类型收）。 */
+export function getDeviceAgentLatestPhotoCommand(device: DeviceAgentDevice): DeviceAgentCommand | null {
+  return device.latestPhotoCommand?.type === "photo" ? device.latestPhotoCommand : null;
+}
+
+/** 「拍照」按钮为什么不能点；能点返回 null。上一条还在等排在主后台的判定之前（与重置锁屏密码一致）。 */
+export type DeviceAgentPhotoBlocker = "pending" | DeviceAgentPhotoUnavailableReason | "other";
+
+export function getDeviceAgentPhotoBlocker(device: DeviceAgentDevice): DeviceAgentPhotoBlocker | null {
+  if (device.revokedAtUtc) return "REVOKED";
+  if (getDeviceAgentLatestPhotoCommand(device)?.status === "Pending") return "pending";
+  if (device.canTakePhoto) return null;
+  return getDeviceAgentPhotoUnavailableReason(device.photoUnavailableReason);
+}
+
+/** 拍照前检查之后还能不能提交：不能拍 > 已有一条在等 > 24 小时次数用完。 */
+export type DeviceAgentPhotoPrecheckBlocker = "unavailable" | "pending" | "quota";
+
+export function getDeviceAgentPhotoPrecheckBlocker(precheck: DeviceAgentPhotoPrecheck): DeviceAgentPhotoPrecheckBlocker | null {
+  if (!precheck.canTakePhoto) return "unavailable";
+  if (precheck.commandPending) return "pending";
+  return precheck.quotaRemaining > 0 ? null : "quota";
+}
+
+export const DEVICE_AGENT_PHOTO_REASON_CODES: DeviceAgentPhotoReasonCode[] = ["NOT_FOUND_IN_STORE", "SUSPECTED_STOLEN", "OTHER"];
+export const DEVICE_AGENT_PHOTO_NOTE_MIN_LENGTH = 10;
+export const DEVICE_AGENT_PHOTO_NOTE_MAX_LENGTH = 200;
+
+export type DeviceAgentPhotoFormError = "reasonRequired" | "noteTooShort" | "noteTooLong" | "acknowledgeRequired";
+
+export type DeviceAgentPhotoFormResult =
+  | { ok: true; request: DeviceAgentPhotoRequest }
+  | { ok: false; errors: DeviceAgentPhotoFormError[] };
+
+/**
+ * 拍照弹层的输入 → 请求体（与主后台、网页端同一口径）：
+ * 理由必选；选「其它」时说明去首尾空格后至少 10 个字，其余理由说明选填；说明任何时候最多 200 字；必须勾选知情确认。
+ * 说明去首尾空格后提交，没填为 null。字数按 string.length 算，与 C# 的 Length 一致。
+ */
+export function buildDeviceAgentPhotoRequest(input: {
+  reasonCode: DeviceAgentPhotoReasonCode | null;
+  reasonNote: string;
+  acknowledged: boolean;
+}): DeviceAgentPhotoFormResult {
+  const errors: DeviceAgentPhotoFormError[] = [];
+  const reasonCode = input.reasonCode && DEVICE_AGENT_PHOTO_REASON_CODES.includes(input.reasonCode) ? input.reasonCode : null;
+  const note = input.reasonNote.trim();
+  if (!reasonCode) errors.push("reasonRequired");
+  if (reasonCode === "OTHER" && note.length < DEVICE_AGENT_PHOTO_NOTE_MIN_LENGTH) errors.push("noteTooShort");
+  if (note.length > DEVICE_AGENT_PHOTO_NOTE_MAX_LENGTH) errors.push("noteTooLong");
+  if (input.acknowledged !== true) errors.push("acknowledgeRequired");
+  if (errors.length > 0 || !reasonCode) return { ok: false, errors };
+  return { ok: true, request: { reasonCode, reasonNote: note || null, acknowledged: true } };
+}
+
+export const DEVICE_AGENT_PHOTO_LENSES = ["front", "back"] as const;
+export type DeviceAgentPhotoLens = (typeof DEVICE_AGENT_PHOTO_LENSES)[number];
+/** 每只镜头的结果：拍到 / 相机被占用 / 相机出错 / 超时 / 这台没有这一朝向的镜头。 */
+export const DEVICE_AGENT_PHOTO_LENS_STATUSES = ["OK", "CAMERA_IN_USE", "CAMERA_ERROR", "TIMEOUT", "NO_CAMERA"] as const;
+/** 一张都没拍到时的整体原因码（RESULT_NOT_REPORTED 是主后台判定平板没报回结果）。 */
+export const DEVICE_AGENT_PHOTO_FAILURE_CODES = [
+  "DISABLED",
+  "NOT_UNLOCKED",
+  "PERMISSION_DENIED",
+  "CAMERA_DISABLED",
+  "NO_CAMERA",
+  "FGS_NOT_ALLOWED",
+  "BUSY",
+  "RESULT_NOT_REPORTED",
+] as const;
+export interface DeviceAgentPhotoLensResult {
+  lens: DeviceAgentPhotoLens;
+  /** 镜头结果原文（OK / CAMERA_IN_USE …）；只当文本，认识的才翻成人话。 */
+  status: string;
+  dark: boolean;
+}
+
+export type DeviceAgentPhotoResultDetail =
+  | { kind: "lenses"; lenses: DeviceAgentPhotoLensResult[] }
+  | { kind: "code"; code: string };
+
+const PHOTO_LENS_TOKEN = /^(front|back):([A-Z_]+)(,dark)?$/;
+const PHOTO_RESULT_CODE = /^[A-Z_]+$/;
+
+/**
+ * 解析拍照指令的结果原文（平板上报，不可信）：
+ * - 按镜头写：`front:OK back:CAMERA_IN_USE`、`front:OK,dark back:OK`（每只镜头最多出现一次）；
+ * - 整体原因码：`DISABLED`、`NOT_UNLOCKED` …；
+ * 两种都对不上返回 null，调用方按原文显示。
+ */
+export function parseDeviceAgentPhotoResultDetail(detail: string | null | undefined): DeviceAgentPhotoResultDetail | null {
+  const text = detail?.trim();
+  if (!text) return null;
+  const tokens = text.split(/\s+/);
+  const lenses: DeviceAgentPhotoLensResult[] = [];
+  for (const token of tokens) {
+    const match = PHOTO_LENS_TOKEN.exec(token);
+    if (!match || lenses.some((item) => item.lens === match[1])) {
+      return tokens.length === 1 && PHOTO_RESULT_CODE.test(text) ? { kind: "code", code: text } : null;
+    }
+    lenses.push({ lens: match[1] as DeviceAgentPhotoLens, status: match[2], dark: Boolean(match[3]) });
+  }
+  // 前摄在前，与管家的拍照顺序一致。
+  lenses.sort((left, right) => DEVICE_AGENT_PHOTO_LENSES.indexOf(left.lens) - DEVICE_AGENT_PHOTO_LENSES.indexOf(right.lens));
+  return { kind: "lenses", lenses };
+}
+
+/**
+ * 拍照指令现在到哪一步（Web 同一规则）：
+ * - 等平板取走 / 平板正在拍；
+ * - 已拍到，照片都到了（uploaded）/ 已拍到但还有照片没传上来（waitingUpload）：照片到没到以主后台照片表为准；
+ * - 拍照失败（一张都没拍到）、平板不支持、已过期、结果不明、已取消。
+ */
+export type DeviceAgentPhotoPhase =
+  | "waiting"
+  | "delivered"
+  | "uploaded"
+  | "waitingUpload"
+  | "failed"
+  | "unsupported"
+  | "expired"
+  | "unknown"
+  | "cancelled";
+
+export interface DeviceAgentPhotoCommandState {
+  phase: DeviceAgentPhotoPhase;
+  /** 平板报告拍到几张；结果原文读不懂时为 null。 */
+  capturedCount: number | null;
+  /** 主后台已经收到几张。 */
+  uploadedCount: number;
+  /** 没拍到的镜头与原因（原文）。 */
+  missedLenses: { lens: DeviceAgentPhotoLens; status: string }[];
+  /** 拍到了、但是黑的镜头。 */
+  darkLenses: DeviceAgentPhotoLens[];
+  /** 整体原因码（一张都没拍到、且不是按镜头写的）；没有为 null。 */
+  failureCode: string | null;
+  /** 结果原文两种格式都对不上时的原文，按文本显示。 */
+  rawDetail: string | null;
+}
+
+export function getDeviceAgentPhotoCommandState(
+  command: Pick<DeviceAgentCommand, "status" | "resultDetail"> & { deliveredAtUtc?: string | null },
+  uploadedCount: number,
+): DeviceAgentPhotoCommandState {
+  const parsed = parseDeviceAgentPhotoResultDetail(command.resultDetail);
+  const lenses = parsed?.kind === "lenses" ? parsed.lenses : [];
+  const capturedCount = parsed?.kind === "lenses" ? lenses.filter((item) => item.status === "OK").length : null;
+  const uploaded = Math.max(0, Math.floor(uploadedCount));
+  const base = {
+    capturedCount,
+    uploadedCount: uploaded,
+    missedLenses: lenses.filter((item) => item.status !== "OK").map(({ lens, status }) => ({ lens, status })),
+    darkLenses: lenses.filter((item) => item.status === "OK" && item.dark).map((item) => item.lens),
+    failureCode: parsed?.kind === "code" ? parsed.code : null,
+    rawDetail: parsed ? null : command.resultDetail?.trim() || null,
+  };
+  switch (command.status) {
+    case "Pending":
+      return { ...base, phase: command.deliveredAtUtc ? "delivered" : "waiting" };
+    case "Done": {
+      // 读得懂拍到几张时，传上来的张数够了才算「已拍到」；读不懂时只要有照片到了就算。
+      const complete = uploaded > 0 && (capturedCount === null || uploaded >= capturedCount);
+      return { ...base, phase: complete ? "uploaded" : "waitingUpload" };
+    }
+    case "Failed":
+      return { ...base, phase: "failed" };
+    case "Unsupported":
+      return { ...base, phase: "unsupported" };
+    case "Expired":
+      return { ...base, phase: "expired" };
+    case "Cancelled":
+      return { ...base, phase: "cancelled" };
+    default:
+      return { ...base, phase: "unknown" };
+  }
+}
+
+/** 照片能不能取图看：只有 AVAILABLE 的能；删掉、到期、认不出的只列元数据。 */
+export function isDeviceAgentPhotoViewable(photo: Pick<DeviceAgentPhoto, "state">): boolean {
+  return photo.state === "AVAILABLE";
+}
+
+/** 一组里的照片排序：前摄在前、后摄在后，认不出的镜头放最后（保持原顺序）。 */
+export function sortDeviceAgentPhotos<T extends Pick<DeviceAgentPhoto, "lens">>(photos: T[]): T[] {
+  const rank = (lens: string) => {
+    const index = (DEVICE_AGENT_PHOTO_LENSES as readonly string[]).indexOf(lens);
+    return index === -1 ? DEVICE_AGENT_PHOTO_LENSES.length : index;
+  };
+  return photos
+    .map((photo, index) => ({ photo, index }))
+    .sort((left, right) => rank(left.photo.lens) - rank(right.photo.lens) || left.index - right.index)
+    .map((item) => item.photo);
 }
 
 // ---------- 员工 App：在线判定、计数与筛选 ----------

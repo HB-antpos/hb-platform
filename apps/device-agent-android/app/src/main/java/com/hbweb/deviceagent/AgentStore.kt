@@ -15,6 +15,7 @@ import com.hbweb.deviceagent.core.EnrollmentParams
 import com.hbweb.deviceagent.core.EnrollmentResult
 import com.hbweb.deviceagent.core.InstallLedger
 import com.hbweb.deviceagent.core.KioskRuntime
+import com.hbweb.deviceagent.core.PhotoCaptureRecord
 import com.hbweb.deviceagent.core.RingRuntime
 import com.hbweb.deviceagent.core.UnlockChallenge
 import java.security.GeneralSecurityException
@@ -179,6 +180,25 @@ internal class AgentStore(context: Context) {
       prefs.edit().putBoolean(KEY_LOCATION_RESTRICTED_BY_AGENT, value).commit()
     }
 
+  /**
+   * 远程拍照的「相机访问开关锁」（DISALLOW_CAMERA_TOGGLE）是管家加的。和 [locationRestrictedByAgent] 一样不进
+   * [appliedRestrictions]；只有它为 true 时，拍照关掉才撤销这条限制，不动别人设的。
+   */
+  var cameraToggleRestrictedByAgent: Boolean
+    get() = prefs.getBoolean(KEY_CAMERA_TOGGLE_RESTRICTED_BY_AGENT, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_CAMERA_TOGGLE_RESTRICTED_BY_AGENT, value).commit()
+    }
+
+  /** 最近一次真正开始拍的远程拍照；从没拍过为 null。状态页和心跳 `camera.lastCapture` 都读它。 */
+  var photoLastCapture: PhotoCaptureRecord?
+    get() = PhotoCaptureRecord.fromJson(prefs.getString(KEY_PHOTO_LAST_CAPTURE, null))
+    set(value) {
+      val editor = prefs.edit()
+      if (value == null) editor.remove(KEY_PHOTO_LAST_CAPTURE) else editor.putString(KEY_PHOTO_LAST_CAPTURE, value.toJson().toString())
+      editor.commit()
+    }
+
   /** 最近一次响铃，以及响铃结束时要还原的音量与静音状态。 */
   var ringRuntime: RingRuntime
     get() = RingRuntime.fromJson(prefs.getString(KEY_RING, null))
@@ -327,5 +347,7 @@ internal class AgentStore(context: Context) {
     const val KEY_LOCATION_ENABLED_BY_AGENT = "locationEnabledByAgent"
     const val KEY_LOCATION_RESTRICTED_BY_AGENT = "locationRestrictedByAgent"
     const val KEY_RING = "findDeviceRing"
+    const val KEY_CAMERA_TOGGLE_RESTRICTED_BY_AGENT = "cameraToggleRestrictedByAgent"
+    const val KEY_PHOTO_LAST_CAPTURE = "photoLastCapture"
   }
 }

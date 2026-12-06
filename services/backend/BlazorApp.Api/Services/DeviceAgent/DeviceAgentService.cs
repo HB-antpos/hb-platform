@@ -66,6 +66,44 @@ public interface IDeviceAgentService
 
     /// <summary>电池每日汇总通知（由 DeviceAgentBatteryDailyWorker 每天悉尼 08:00 后调一次；提醒开关关着或没有告警时不发）。</summary>
     Task<DeviceAgentBatterySummaryResult> SendBatteryDailySummaryAsync(CancellationToken cancellationToken);
+
+    // 查找设备 · 远程拍照（第 1 期）
+    Task<ApiResponse<DeviceAgentPhotoPrecheckDto>> GetPhotoPrecheckAsync(string? deviceId);
+    Task<ApiResponse<DeviceAgentDeviceDto>> RequestPhotoCommandAsync(
+        string? deviceId,
+        DeviceAgentPhotoRequest? request,
+        string operatorName,
+        string? clientIp = null);
+    Task<ApiResponse<DeviceAgentPhotoUploadResult>> RecordPhotoUploadAsync(
+        DeviceAgentDevice device,
+        long commandId,
+        string? lens,
+        byte[] bytes,
+        string? capturedAtHeader,
+        string? darkHeader,
+        CancellationToken cancellationToken = default);
+    Task<ApiResponse<DeviceAgentPhotoListDto>> GetPhotoListAsync(string? deviceId, int? days);
+    Task<ApiResponse<DeviceAgentPhotoContent>> GetPhotoContentAsync(
+        string? photoId,
+        bool download,
+        string operatorName,
+        string? clientIp = null,
+        CancellationToken cancellationToken = default);
+    Task<ApiResponse<DeviceAgentPhotoDto>> SetPhotoHoldAsync(
+        string? photoId,
+        bool hold,
+        DeviceAgentPhotoActionRequest? request,
+        string operatorName,
+        string? clientIp = null);
+    Task<ApiResponse<DeviceAgentPhotoDto>> DeletePhotoAsync(
+        string? photoId,
+        DeviceAgentPhotoActionRequest? request,
+        string operatorName,
+        string? clientIp = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>每日任务：删到期（30 天）且没保全的照片（由 DeviceAgentBatteryDailyWorker 在电池每日任务之后调）。</summary>
+    Task<DeviceAgentPhotoPurgeResult> PurgeExpiredPhotosAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -78,6 +116,7 @@ public sealed partial class DeviceAgentService(
     ILogger<DeviceAgentService> logger,
     TimeProvider? timeProvider = null,
     DeviceAgentCommandSignal? commandSignal = null,
+    IDeviceAgentPhotoStore? photoStore = null,
     INotificationPublisher? notificationPublisher = null) : IDeviceAgentService
 {
     /// <summary>
@@ -383,6 +422,12 @@ public sealed partial class DeviceAgentService(
             FindDevice = new DeviceAgentWireFindDevicePolicy
             {
                 Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
+                // 拍照的 enabled 已按「查找设备范围 ∧ 拍照范围」算好；正文里没有 photo 一节按关。
+                Photo = new DeviceAgentWireFindDevicePhotoPolicy
+                {
+                    Enabled = DeviceAgentPhotoRules.IsPhotoInScope(document.FindDevice, device.StoreCode),
+                    NoticeAfterCapture = document.FindDevice?.Photo?.NoticeAfterCapture ?? true,
+                },
             },
             // 电池监控对所有受管平板常开，不分门店；正文里没有或写成 null 时按默认 5 分钟。
             // 只下发采样间隔：阈值与提醒开关只在主后台用（第 2 期），管家收到的 JSON 与第 1 期相同。
@@ -762,19 +807,27 @@ public sealed partial class DeviceAgentService(
         var rowIds = devices.Select(item => item.Id).ToList();
         var latestLockReset = await LoadLatestCommandsAsync(rowIds, [DeviceAgentCommandTypes.ResetLockPassword]);
         var latestFind = await LoadLatestCommandsAsync(rowIds, DeviceAgentCommandTypes.FindDevice);
+        var latestPhoto = await LoadLatestCommandsAsync(rowIds, [DeviceAgentCommandTypes.Photo]);
+        var photoCounts = await LoadUploadedPhotoCountsAsync(latestPhoto.Values.Select(item => item.CommandId).ToList());
         var findDevice = await LoadFindDevicePolicyAsync();
         var batteryAlerts = await LoadOpenBatteryAlertsAsync();
         var now = UtcNow;
         var batteryHealth = await LoadBatteryHealthAsync(devices, now);
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
-            devices.Select(item => ToDto(
-                    item,
-                    latestLockReset.GetValueOrDefault(item.Id),
-                    latestFind.GetValueOrDefault(item.Id),
-                    findDevice,
-                    now,
-                    batteryAlerts.GetValueOrDefault(item.Id),
-                    batteryHealth.GetValueOrDefault(item.Id)))
+            devices.Select(item =>
+                {
+                    var photo = latestPhoto.GetValueOrDefault(item.Id);
+                    return ToDto(
+                        item,
+                        latestLockReset.GetValueOrDefault(item.Id),
+                        latestFind.GetValueOrDefault(item.Id),
+                        findDevice,
+                        now,
+                        batteryAlerts.GetValueOrDefault(item.Id),
+                        photo,
+                        photo is null ? 0 : photoCounts.GetValueOrDefault(photo.CommandId),
+                        batteryHealth.GetValueOrDefault(item.Id));
+                })
                 .ToList());
     }
 
@@ -1043,6 +1096,10 @@ public sealed partial class DeviceAgentService(
     {
         var latestLockReset = await LoadLatestCommandsAsync([device.Id], [DeviceAgentCommandTypes.ResetLockPassword]);
         var latestFind = await LoadLatestCommandsAsync([device.Id], DeviceAgentCommandTypes.FindDevice);
+        var latestPhoto = (await LoadLatestCommandsAsync([device.Id], [DeviceAgentCommandTypes.Photo])).GetValueOrDefault(device.Id);
+        var photoCounts = latestPhoto is null
+            ? new Dictionary<long, int>()
+            : await LoadUploadedPhotoCountsAsync([latestPhoto.CommandId]);
         var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
         var now = UtcNow;
         var batteryHealth = await LoadBatteryHealthAsync([device], now);
@@ -1053,7 +1110,24 @@ public sealed partial class DeviceAgentService(
             await LoadFindDevicePolicyAsync(),
             now,
             batteryAlerts.GetValueOrDefault(device.Id),
+            latestPhoto,
+            latestPhoto is null ? 0 : photoCounts.GetValueOrDefault(latestPhoto.CommandId),
             batteryHealth.GetValueOrDefault(device.Id));
+    }
+
+    /// <summary>每条 photo 指令已经传上来几张（含后来删掉 / 过期的）。</summary>
+    private async Task<Dictionary<long, int>> LoadUploadedPhotoCountsAsync(List<long> commandIds)
+    {
+        if (commandIds.Count == 0)
+        {
+            return new Dictionary<long, int>();
+        }
+
+        var rows = await db.Queryable<DeviceAgentPhoto>()
+            .Where(item => !item.IsDeleted && commandIds.Contains(item.CommandId))
+            .Select(item => item.CommandId)
+            .ToListAsync();
+        return rows.GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
     }
 
     /// <summary>当前策略里的「查找设备」一节；还没存过策略、正文读不出来都按不启用。</summary>
@@ -1691,6 +1765,30 @@ public sealed partial class DeviceAgentService(
             return (null, $"没有门店 {missingStore}");
         }
 
+        // 远程拍照（查找设备的子开关）：范围写法同上；启用拍照要求查找设备也启用，否则平板根本不会收到 photo 指令。
+        var photo = findDevice.Photo ?? new DeviceAgentFindDevicePhotoPolicy();
+        var photoStores = CleanStoreCodes(photo.StoreCodes);
+        if (photoStores.Count > MaxPilotStores)
+        {
+            return (null, $"远程拍照范围最多 {MaxPilotStores} 家门店");
+        }
+
+        if (photo.Enabled && !findDevice.Enabled)
+        {
+            return (null, "启用远程拍照前要先启用查找设备");
+        }
+
+        if (photo.Enabled && !photo.AllStores && photoStores.Count == 0)
+        {
+            return (null, "启用远程拍照时要选门店，或明确选择全部门店");
+        }
+
+        (photoStores, missingStore) = await CanonicalizeStoreCodesAsync(photoStores);
+        if (missingStore is not null)
+        {
+            return (null, $"没有门店 {missingStore}");
+        }
+
         // 电池监控：整段写成 null 按默认值（与旧正文没有这一节一致）；0 表示只在同步时采。
         // 第 2 期起还校验提醒开关与判定阈值（见 DeviceAgentBatteryPolicyRules）。
         var (battery, batteryError) = DeviceAgentBatteryPolicyRules.Normalize(input.Battery);
@@ -1744,6 +1842,13 @@ public sealed partial class DeviceAgentService(
                     Enabled = findDevice.Enabled,
                     AllStores = findDevice.AllStores,
                     StoreCodes = findDeviceStores,
+                    Photo = new DeviceAgentFindDevicePhotoPolicy
+                    {
+                        Enabled = photo.Enabled,
+                        AllStores = photo.AllStores,
+                        StoreCodes = photoStores,
+                        NoticeAfterCapture = photo.NoticeAfterCapture,
+                    },
                 },
                 Battery = battery,
             },
@@ -2228,14 +2333,23 @@ public sealed partial class DeviceAgentService(
         DeviceAgentFindDevicePolicy? findDevice,
         DateTime now,
         List<DeviceAgentBatteryAlertDto>? batteryAlerts = null,
+        DeviceAgentCommand? latestPhoto = null,
+        int latestPhotoUploadedCount = 0,
         DeviceAgentBatteryHealthDto? batteryHealth = null)
     {
         var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
         var kiosk = ReadKioskStatus(heartbeat, now);
         var findDeviceInScope = IsFindDeviceInScope(findDevice, device.StoreCode);
         var findDeviceReporting = IsFindDeviceReporting(heartbeat);
+        var photoUnavailable = DeviceAgentPhotoRules.UnavailableReason(device, findDevice, heartbeat);
         return new()
         {
+            PhotoInScope = DeviceAgentPhotoRules.IsPhotoInScope(findDevice, device.StoreCode),
+            PhotoReporting = DeviceAgentPhotoRules.ParseCamera(heartbeat) is not null,
+            CanTakePhoto = photoUnavailable is null,
+            PhotoUnavailableReason = photoUnavailable,
+            LatestPhotoCommand = latestPhoto is null ? null : ToCommandDto(latestPhoto, now),
+            LatestPhotoUploadedCount = latestPhotoUploadedCount,
             KioskState = kiosk?.State,
             KioskNeedsAttention = kiosk?.AttentionReason is not null,
             KioskAttentionReason = kiosk?.AttentionReason,
@@ -2262,7 +2376,8 @@ public sealed partial class DeviceAgentService(
             AppliedPolicyVersion = device.AppliedPolicyVersion,
             EnrolledAtUtc = AsUtc(device.EnrolledAtUtc),
             LastHeartbeatAtUtc = device.LastHeartbeatAtUtc is { } heartbeatAt ? AsUtc(heartbeatAt) : null,
-            LastHeartbeat = WithoutLocation(heartbeat),
+            // 位置与拍照记录各有单独的权限，设备列表里两样都删掉。
+            LastHeartbeat = DeviceAgentPhotoRules.WithoutLastCapture(WithoutLocation(heartbeat)),
             RevokedAtUtc = device.RevokedAtUtc is { } revokedAt ? AsUtc(revokedAt) : null,
             RevokedBy = device.RevokedBy,
         };

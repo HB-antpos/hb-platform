@@ -110,6 +110,12 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     latestFindCommand: null,
     batteryReporting: true,
     batteryAlerts: [],
+    photoInScope: false,
+    photoReporting: false,
+    canTakePhoto: false,
+    photoUnavailableReason: null,
+    latestPhotoCommand: null,
+    latestPhotoUploadedCount: 0,
     batteryHealth: null,
     ...overrides,
   }

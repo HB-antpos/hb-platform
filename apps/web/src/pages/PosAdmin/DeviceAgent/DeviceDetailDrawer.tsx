@@ -56,6 +56,12 @@ interface DeviceDetailDrawerProps {
   canFindDevice: boolean
   /** 当前账号有没有「查看受管平板位置」权限；没有就不显示任何位置信息。 */
   canViewLocation: boolean
+  /** 当前账号有没有「远程拍照（受管平板）」权限；没有就不显示拍照按钮。 */
+  canTakePhoto: boolean
+  /** 当前账号有没有「查看受管平板远程照片」权限；没有就不请求、不显示照片，只显示指令状态。 */
+  canViewPhoto: boolean
+  /** 策略的「拍完提示平板」开着没有（拍照确认框里如实告诉人）。 */
+  photoNoticeAfterCapture: boolean
   /** 查找指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   onReloadDevices: () => Promise<void>
@@ -71,6 +77,9 @@ export default function DeviceDetailDrawer({
   onCreateUnlockCode,
   canFindDevice,
   canViewLocation,
+  canTakePhoto,
+  canViewPhoto,
+  photoNoticeAfterCapture,
   onDeviceUpdated,
   onReloadDevices,
   onClose,
@@ -159,13 +168,16 @@ export default function DeviceDetailDrawer({
           {/* 电池：当前状态、告警、曲线。曲线和告警打开详情时才取；按平板换一份状态（key），换了平板不会串到上一台的数据。 */}
           <BatterySection key={`battery-${device.deviceId}`} device={device} />
 
-          {/* 查找设备：立即定位、响铃、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置。 */}
+          {/* 查找设备：立即定位、响铃、远程拍照、位置记录。按平板换一份状态（key），换了平板不会串到上一台的位置和照片。 */}
           <FindDeviceSection
             key={device.deviceId}
             device={device}
             storeLabel={storeLabel}
             canFindDevice={canFindDevice}
             canViewLocation={canViewLocation}
+            canTakePhoto={canTakePhoto}
+            canViewPhoto={canViewPhoto}
+            photoNoticeAfterCapture={photoNoticeAfterCapture}
             onDeviceUpdated={onDeviceUpdated}
             onReloadDevices={onReloadDevices}
           />

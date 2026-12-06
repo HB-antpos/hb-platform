@@ -1,6 +1,9 @@
 // 设备管家管理端接口：主后台 /api/device-agent/admin/*（apiClient 的 baseURL 已含 /api，信封已在拦截器里解包）。
 // 规范化照网页端 apps/web/src/services/deviceAgentService.ts：心跳是平板上报的不可信内容，只白名单映射要显示的字段，
 // 条数与字符串长度都设上限；位置（location）不在白名单里，看位置只能走要 ViewLocation 权限的位置历史接口。
+// 远程照片：取图带令牌取字节、校验是 JPEG 后转成内存里的 data: 地址交给 <Image>；不把带鉴权的地址直接交给 <Image>，
+// 不写文件、不进 react-query 缓存、不存相册（见 photo-images.ts 与方案「谁能看、怎么看」）。
+import { fromByteArray } from "base64-js";
 import type {
   DeviceAgentBatteryAlert,
   DeviceAgentBatteryCapabilityField,
@@ -25,6 +28,13 @@ import type {
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
   DeviceAgentLocationHistory,
+  DeviceAgentPhoto,
+  DeviceAgentPhotoGroup,
+  DeviceAgentPhotoList,
+  DeviceAgentPhotoNetwork,
+  DeviceAgentPhotoPrecheck,
+  DeviceAgentPhotoRequest,
+  DeviceAgentPhotoState,
 } from "./types";
 
 export const DEVICE_AGENT_API_BASE = "/device-agent/admin";
@@ -56,6 +66,25 @@ const STAT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ["Pending", "Done", "Failed", "Unsupported", "Unknown", "Expired", "Cancelled"];
 // 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
 const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/;
+
+// 远程照片：列表最多 200 组（服务端同一上限）；一条指令固定前后两张，多给的不要。
+const MAX_PHOTO_GROUPS = 200;
+const MAX_PHOTOS_PER_GROUP = 2;
+const MAX_PHOTO_VIEWERS = 50;
+const MIN_PHOTO_DAYS = 1;
+const MAX_PHOTO_DAYS = 90;
+export const DEVICE_AGENT_DEFAULT_PHOTO_DAYS = 30;
+/** 每台每 24 小时最多几次；旧版 / 异常响应没给上限时按这个显示。 */
+export const DEVICE_AGENT_DEFAULT_PHOTO_QUOTA = 3;
+const PHOTO_STATES: DeviceAgentPhotoState[] = ["AVAILABLE", "DELETED", "EXPIRED"];
+const PHOTO_NETWORKS: DeviceAgentPhotoNetwork[] = ["STORE", "AWAY", "UNKNOWN"];
+// 照片编号是服务端的 GUID：进路径前再校验一遍，避免「..」之类被当成路径穿越指向别的接口（第二道防线）。
+const PHOTO_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+// 管家上传前限 600KB，这里放宽到 2MB 作为上限：超过的不当图片显示（防异常响应撑爆内存）。
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+export const DEVICE_AGENT_PHOTO_TIMEOUT_MS = 30_000;
+// 照片接口：请求也带 no-store（服务端同样回 no-store）；取图关掉中心日志上报，响应体不进日志。
+const NO_STORE_HEADERS = { "Cache-Control": "no-store", Pragma: "no-cache" } as const;
 
 type ApiRecord = Record<string, unknown>;
 
@@ -101,6 +130,10 @@ function clip(value: string | null): string | null {
 
 function clipShort(value: string | null): string | null {
   return value && value.length > MAX_SHORT_TEXT ? `${value.slice(0, MAX_SHORT_TEXT)}…` : value;
+}
+
+function asNonNegativeInteger(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 function asPercent(value: unknown): number | null {
@@ -355,6 +388,13 @@ export function normalizeDeviceAgentDevice(value: unknown): DeviceAgentDevice {
     findDeviceReporting: raw.findDeviceReporting === true,
     canFindDevice: raw.canFindDevice === true,
     latestFindCommand: normalizeDeviceAgentCommand(raw.latestFindCommand),
+    // 远程拍照：旧版主后台不返回这几项，按不在范围、没上报、不能拍、没拍过处理。
+    photoInScope: raw.photoInScope === true,
+    photoReporting: raw.photoReporting === true,
+    canTakePhoto: raw.canTakePhoto === true,
+    photoUnavailableReason: clipShort(asNullableString(raw.photoUnavailableReason)),
+    latestPhotoCommand: normalizeDeviceAgentCommand(raw.latestPhotoCommand),
+    latestPhotoUploadedCount: asNonNegativeInteger(raw.latestPhotoUploadedCount) ?? 0,
     // 电池：旧版主后台不返回这几项，按「没上报、没有告警、没有估算」处理。
     batteryReporting: raw.batteryReporting === true,
     batteryAlerts: normalizeDeviceAgentBatteryAlerts(raw.batteryAlerts),
@@ -441,6 +481,161 @@ export function buildDeviceAgentDevicePath(deviceId: string, action?: string): s
   return action ? `${base}/${action}` : base;
 }
 
+// ───────────────────────── 远程拍照 ─────────────────────────
+
+/** 照片编号能不能进路径（服务端 GUID：字母数字与连字符，1–64 位）。 */
+export function isDeviceAgentPhotoId(value: string): boolean {
+  return PHOTO_ID_PATTERN.test(value);
+}
+
+/** 取图路径：GET /device-agent/admin/photos/{photoId}（ViewPhoto）。编号不合法返回 null，调用方不发请求。 */
+export function buildDeviceAgentPhotoPath(photoId: string): string | null {
+  return isDeviceAgentPhotoId(photoId) ? `${DEVICE_AGENT_API_BASE}/photos/${encodeURIComponent(photoId)}` : null;
+}
+
+/** 照片列表的天数：取整并夹在 1–90 之间（服务端同一口径），读不懂的回到默认 30 天。 */
+export function clampDeviceAgentPhotoDays(days: number): number {
+  if (!Number.isFinite(days)) return DEVICE_AGENT_DEFAULT_PHOTO_DAYS;
+  return Math.min(MAX_PHOTO_DAYS, Math.max(MIN_PHOTO_DAYS, Math.round(days)));
+}
+
+/** 拍照前检查：缺的项按「不能拍、次数用完」这种安全方向处理；剩余次数不超过上限。 */
+export function normalizeDeviceAgentPhotoPrecheck(value: unknown): DeviceAgentPhotoPrecheck {
+  const raw = asRecord(value);
+  const quotaLimit = asNonNegativeInteger(raw.quotaLimit) ?? DEVICE_AGENT_DEFAULT_PHOTO_QUOTA;
+  const network = asString(raw.network) as DeviceAgentPhotoNetwork;
+  return {
+    canTakePhoto: raw.canTakePhoto === true,
+    unavailableReason: clipShort(asNullableString(raw.unavailableReason)),
+    quotaLimit,
+    quotaRemaining: Math.min(quotaLimit, asNonNegativeInteger(raw.quotaRemaining) ?? 0),
+    quotaNextSlotAtUtc: asNullableString(raw.quotaNextSlotAtUtc),
+    commandPending: raw.commandPending === true,
+    // 认不出的结论按「无法判断」，不能当成「在门店」。
+    network: PHOTO_NETWORKS.includes(network) ? network : "UNKNOWN",
+    networkObservedAtUtc: asNullableString(raw.networkObservedAtUtc),
+  };
+}
+
+function normalizeDeviceAgentPhoto(value: unknown, groupCommandId: number): DeviceAgentPhoto | null {
+  const raw = asRecord(value);
+  const photoId = asString(raw.photoId);
+  // 编号不合法的取不了图，也说不清是哪张：整张丢弃。
+  if (!isDeviceAgentPhotoId(photoId)) return null;
+  const state = asString(raw.state) as DeviceAgentPhotoState;
+  return {
+    photoId,
+    commandId: asNullableNumber(raw.commandId) ?? groupCommandId,
+    lens: clipShort(asNullableString(raw.lens)) ?? "",
+    capturedAtUtc: asNullableString(raw.capturedAtUtc),
+    receivedAtUtc: asNullableString(raw.receivedAtUtc),
+    width: asNonNegativeInteger(raw.width),
+    height: asNonNegativeInteger(raw.height),
+    bytes: asNonNegativeInteger(raw.bytes),
+    isDark: raw.isDark === true,
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    held: raw.held === true,
+    heldBy: clipShort(asNullableString(raw.heldBy)),
+    heldAtUtc: asNullableString(raw.heldAtUtc),
+    holdReason: clip(asNullableString(raw.holdReason)),
+    // 认不出的状态当「不可查看」：不能当成还能取图。
+    state: PHOTO_STATES.includes(state) ? state : "UNKNOWN",
+    removedAtUtc: asNullableString(raw.removedAtUtc),
+  };
+}
+
+function normalizeDeviceAgentPhotoGroup(value: unknown): DeviceAgentPhotoGroup | null {
+  const raw = asRecord(value);
+  const commandId = asNullableNumber(raw.commandId);
+  if (commandId === null) return null;
+  const status = asString(raw.status) as DeviceAgentCommandStatus;
+  return {
+    commandId,
+    status: COMMAND_STATUSES.includes(status) ? status : "Unknown",
+    resultDetail: clip(asNullableString(raw.resultDetail)),
+    requestedBy: clipShort(asNullableString(raw.requestedBy)),
+    requestedAtUtc: asNullableString(raw.requestedAtUtc),
+    finishedAtUtc: asNullableString(raw.finishedAtUtc),
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    storeCode: clipShort(asNullableString(raw.storeCode)),
+    reasonCode: clipShort(asNullableString(raw.reasonCode)),
+    reasonNote: clip(asNullableString(raw.reasonNote)),
+    viewCount: asNonNegativeInteger(raw.viewCount) ?? 0,
+    viewers: asStringList(raw.viewers)
+      .slice(0, MAX_PHOTO_VIEWERS)
+      .map((item) => clipShort(item) ?? ""),
+    photos: (Array.isArray(raw.photos) ? raw.photos : [])
+      .flatMap((item) => {
+        const photo = normalizeDeviceAgentPhoto(item, commandId);
+        return photo ? [photo] : [];
+      })
+      .slice(0, MAX_PHOTOS_PER_GROUP),
+  };
+}
+
+export function normalizeDeviceAgentPhotoList(value: unknown): DeviceAgentPhotoList {
+  const raw = asRecord(value);
+  return {
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    retentionDays: asNonNegativeInteger(raw.retentionDays),
+    groups: (Array.isArray(raw.groups) ? raw.groups : [])
+      .slice(0, MAX_PHOTO_GROUPS)
+      .flatMap((item) => {
+        const group = normalizeDeviceAgentPhotoGroup(item);
+        return group ? [group] : [];
+      }),
+  };
+}
+
+function toBytes(data: unknown): Uint8Array | null {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return null;
+}
+
+function photoError(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
+
+/** 取图响应 → 内存里的 data: 地址。只认 JPEG（管家只传 JPEG），别的字节或超大响应一律当失败，不交给 <Image>。 */
+export function toDeviceAgentPhotoDataUri(data: unknown): string {
+  const bytes = toBytes(data);
+  const isJpeg = Boolean(bytes && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff);
+  if (!bytes || !isJpeg || bytes.length > MAX_PHOTO_BYTES) {
+    throw photoError("DEVICE_AGENT_PHOTO_UNSUPPORTED");
+  }
+  return `data:image/jpeg;base64,${fromByteArray(bytes)}`;
+}
+
+/**
+ * 取图失败时响应体也是二进制（responseType 为 arraybuffer）：解出里面的 DEVICE_AGENT_* 错误码。
+ * 只按 ASCII 解码（错误码是纯 ASCII；中文提示里的字节换成「?」不影响 JSON 结构），解不出返回 null。
+ */
+export function readDeviceAgentBinaryErrorCode(data: unknown): string | null {
+  const bytes = toBytes(data);
+  let body: ApiRecord | null = null;
+  if (bytes) {
+    // 错误体很短；太长的多半是图片字节，不当 JSON 解析。
+    if (bytes.length === 0 || bytes.length > 16 * 1024) return null;
+    let text = "";
+    for (let index = 0; index < bytes.length; index += 1) {
+      text += bytes[index] < 0x80 ? String.fromCharCode(bytes[index]) : "?";
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    body = isRecord(parsed) ? (parsed as ApiRecord) : null;
+  } else if (isRecord(data)) {
+    body = data as ApiRecord;
+  }
+  const code = body?.errorCode ?? body?.ErrorCode ?? body?.code;
+  return typeof code === "string" && /^DEVICE_AGENT_[A-Z0-9_]+$/.test(code) ? code : null;
+}
+
 // ───────────────────────── 请求 ─────────────────────────
 
 /** 受管平板列表（DeviceRegistration.View）。主后台不按门店过滤：有这个权限就能看到全部受管平板。 */
@@ -490,6 +685,60 @@ export async function resetDeviceAgentLockPassword(deviceId: string): Promise<De
   const apiClient = await getApiClient();
   const response = await apiClient.post(buildDeviceAgentDevicePath(deviceId, "reset-lock-password"), {});
   return normalizeDeviceAgentDevice(response.data);
+}
+
+/** 拍照前检查（TakePhoto，no-store）：能不能拍、24 小时内还剩几次、是否有指令在等、平板在不在门店。打开拍照弹层时调。 */
+export async function fetchDeviceAgentPhotoPrecheck(deviceId: string): Promise<DeviceAgentPhotoPrecheck> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.get(buildDeviceAgentDevicePath(deviceId, "photo-precheck"), { headers: NO_STORE_HEADERS });
+  return normalizeDeviceAgentPhotoPrecheck(response.data);
+}
+
+/** 下「拍照」指令（TakePhoto）。返回更新后的这一行，里面带着刚下的这条（latestPhotoCommand）。 */
+export async function postDeviceAgentPhotoCommand(deviceId: string, request: DeviceAgentPhotoRequest): Promise<DeviceAgentDevice> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.post(buildDeviceAgentDevicePath(deviceId, "photo"), request);
+  return normalizeDeviceAgentDevice(response.data);
+}
+
+/** 一台平板最近 days 天的远程照片（ViewPhoto，no-store），只有元数据，新的在前。 */
+export async function fetchDeviceAgentPhotos(
+  deviceId: string,
+  days = DEVICE_AGENT_DEFAULT_PHOTO_DAYS,
+): Promise<DeviceAgentPhotoList> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.get(buildDeviceAgentDevicePath(deviceId, "photos"), {
+    params: { days: clampDeviceAgentPhotoDays(days) },
+    headers: NO_STORE_HEADERS,
+  });
+  return normalizeDeviceAgentPhotoList(response.data);
+}
+
+/**
+ * 取一张照片（ViewPhoto），返回内存里的 data:image/jpeg;base64 地址，只交给调用方放进组件状态。
+ * 服务端每次调用记一条「查看」审计；调用方负责同一张图在本屏内只取一次（photo-images.ts）。
+ * 失败时抛出带 code 的错误：DEVICE_AGENT_PHOTO_NOT_FOUND（已删除 / 已过期）、DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE 等。
+ */
+export async function fetchDeviceAgentPhotoDataUri(photoId: string, signal?: AbortSignal): Promise<string> {
+  const path = buildDeviceAgentPhotoPath(photoId);
+  if (!path) throw photoError("DEVICE_AGENT_PHOTO_NOT_FOUND");
+  const apiClient = await getApiClient();
+  let data: unknown;
+  try {
+    const response = await apiClient.get(path, {
+      responseType: "arraybuffer",
+      timeout: DEVICE_AGENT_PHOTO_TIMEOUT_MS,
+      signal,
+      headers: { ...NO_STORE_HEADERS, Accept: "image/jpeg", "X-Skip-Center-Log": "1" },
+    });
+    data = response.data;
+  } catch (error) {
+    const response = asRecord(asRecord(error).response);
+    const code = readDeviceAgentBinaryErrorCode(response.data);
+    // 二进制错误体里的错误码挪到 code 上，让 getDeviceAgentErrorCode 能读到；取消请求原样抛出。
+    throw code ? Object.assign(new Error(code), { code, cause: error }) : error;
+  }
+  return toDeviceAgentPhotoDataUri(data);
 }
 
 /**

@@ -118,11 +118,63 @@ public static class DeviceAgentRateLimits
     public const int PermitLimit = 10;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
 
+    /// <summary>远程照片上传：每台平板每分钟 10 次（一条指令只有前后两张，余量留给重试）。</summary>
+    public const string PhotoUploadPolicy = "device-agent-photo-upload";
+    public const int PhotoUploadPermitLimit = 10;
+    public static readonly TimeSpan PhotoUploadWindow = TimeSpan.FromMinutes(1);
+
     public static void Configure(RateLimiterOptions options)
     {
         options.AddPolicy(
             EnrollPolicy,
             context => RateLimitPartition.GetFixedWindowLimiter(ResolvePartitionKey(context), _ => CreateOptions()));
+        options.AddPolicy(
+            PhotoUploadPolicy,
+            context => RateLimitPartition.GetFixedWindowLimiter(
+                ResolvePhotoPartitionKey(context),
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    AutoReplenishment = true,
+                    PermitLimit = PhotoUploadPermitLimit,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    Window = PhotoUploadWindow,
+                }));
+
+        // 照片上传被限流回 429（管家见 429 留着照片下一轮重试）；别的策略照旧交给之前注册的处理。
+        var previousOnRejected = options.OnRejected;
+        options.OnRejected = async (context, cancellationToken) =>
+        {
+            if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName
+                != PhotoUploadPolicy)
+            {
+                if (previousOnRejected is not null)
+                {
+                    await previousOnRejected(context, cancellationToken);
+                }
+
+                return;
+            }
+
+            context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            context.HttpContext.Response.Headers.RetryAfter = "60";
+            await context.HttpContext.Response.WriteAsJsonAsync(
+                new { success = false, message = "上传过于频繁，请稍后再试", errorCode = "RATE_LIMITED" },
+                cancellationToken);
+        };
+    }
+
+    /// <summary>
+    /// 照片上传按平板分区（请求头里的设备编号，限流在认证之前，所以只取形状合法的编号），
+    /// 编号不合法的按来源 IP 分区，免得乱填编号绕开限流。
+    /// </summary>
+    public static string ResolvePhotoPartitionKey(HttpContext context)
+    {
+        var deviceId = context.Request.Headers["X-Device-Agent-Id"].ToString().Trim().ToLowerInvariant();
+        return DeviceAgentCredentials.IsDeviceIdShapeValid(deviceId)
+            ? $"device-agent-photo:{deviceId}"
+            : $"device-agent-photo-{ResolvePartitionKey(context)}";
     }
 
     public static string ResolvePartitionKey(HttpContext context)

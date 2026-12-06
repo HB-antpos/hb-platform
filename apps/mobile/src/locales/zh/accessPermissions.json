@@ -211,6 +211,14 @@
       "name": "查找受管平板",
       "description": "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"
     },
+    "DeviceRegistration.DeviceAgent.TakePhoto": {
+      "name": "远程拍照（受管平板）",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"
+    },
+    "DeviceRegistration.DeviceAgent.ViewPhoto": {
+      "name": "查看受管平板远程照片",
+      "description": "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"

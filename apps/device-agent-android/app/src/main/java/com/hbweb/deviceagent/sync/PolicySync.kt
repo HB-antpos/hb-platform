@@ -14,6 +14,7 @@ import com.hbweb.deviceagent.core.AppPolicy
 import com.hbweb.deviceagent.core.AppStatus
 import com.hbweb.deviceagent.core.ArtifactVerifier
 import com.hbweb.deviceagent.core.BatteryReport
+import com.hbweb.deviceagent.core.CameraStatus
 import com.hbweb.deviceagent.core.CommandOutcome
 import com.hbweb.deviceagent.core.CommandResult
 import com.hbweb.deviceagent.core.DeviceCommand
@@ -30,12 +31,14 @@ import com.hbweb.deviceagent.core.InstallPlanner
 import com.hbweb.deviceagent.core.LocationReason
 import com.hbweb.deviceagent.core.LocationReport
 import com.hbweb.deviceagent.core.ManagedPackages
+import com.hbweb.deviceagent.core.PhotoCommands
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
 import com.hbweb.deviceagent.core.RingEndReason
 import com.hbweb.deviceagent.core.UntrustedDownloadException
 import com.hbweb.deviceagent.finddevice.FindDevice
 import com.hbweb.deviceagent.finddevice.LocationCollector
+import com.hbweb.deviceagent.finddevice.PhotoCapture
 import com.hbweb.deviceagent.finddevice.RingController
 import com.hbweb.deviceagent.finddevice.WakeChannel
 import com.hbweb.deviceagent.install.PackageInspector
@@ -55,7 +58,7 @@ internal data class SyncReport(val status: SyncStatus, val detail: String?)
 
 /**
  * 一轮同步：登记（如果还没登记）→ 取策略 → 执行总部指令 → 装应用 → 套基线 → 查找设备（启停唤醒通道、取位置）
- * → 采一条电池样本 → 发心跳（带电池当前读数与一批本机样本，成功后删掉已上报的样本）。
+ * → 采一条电池样本 → 发心跳（带电池当前读数与一批本机样本，成功后删掉已上报的样本）→ 上传远程拍照的本机队列。
  * 除了定时任务、开通页、状态页，查找设备的唤醒通道收到「有新指令」时也直接调这里。
  *
  * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 发心跳」：
@@ -150,11 +153,12 @@ internal class PolicySync(anyContext: Context) {
 
     // 指令只认这一轮刚取到的响应，不认缓存；排在装应用之前，免得被一次大的下载拖住。
     // 这一轮执行过 locate 的话，它取到的位置就是这一轮心跳要报的（reason = locate）。
+    // photo 指令在这里同步拍完（最多约 35 秒），照片进本机队列，等这一轮发完心跳再传。
     val locateReport = freshBody?.let { runCommands(DeviceCommands.parse(it), policy, unlocked, cancelled) }
 
     if (!unlocked) {
       // 未解锁时查找设备不工作（响铃页面与两个服务都不在未解锁时运行），心跳里不带查找设备的三节；电池照常采、照常报。
-      reportHeartbeat(api, policy, emptyList(), null)
+      reportHeartbeat(api, policy, emptyList(), null, null)
       return if (fetched == null) SyncReport(SyncStatus.POLICY_FAILED, policyError) else SyncReport(SyncStatus.OK, null)
     }
 
@@ -179,12 +183,18 @@ internal class PolicySync(anyContext: Context) {
     onStep(context.getString(R.string.step_reporting))
     val findDeviceOn = policy.findDevice.enabled
     val findProblems = FindDevice.reconcile(context, findDeviceOn)
+    // 远程拍照（查找设备的子开关）：关着就删掉本机没传的照片；开着时心跳带 camera 一节。
+    val photoOn = policy.findDevice.photoEnabled
+    PhotoCapture.reconcile(context, photoOn)
     val location = when {
       !findDeviceOn -> null
       locateReport != null -> locateReport
       else -> locator.capture(LocationReason.PERIODIC, cancelled)
     }
-    reportHeartbeat(api, policy, baselineProblems + findProblems, location)
+    val camera = if (photoOn) PhotoCapture.cameraStatus(context) else null
+    reportHeartbeat(api, policy, baselineProblems + findProblems, location, camera)
+    // 发完心跳再传照片（包括唤醒通道触发的这一轮）。照片目录在解锁后才可读，所以只在这条路径上传。
+    PhotoCapture.uploadPending(context, api)
 
     return when {
       fetched == null -> SyncReport(SyncStatus.POLICY_FAILED, policyError)
@@ -198,9 +208,15 @@ internal class PolicySync(anyContext: Context) {
    * 心跳成功（2xx）后删掉这一批（seq ≤ 本批最大 seq），失败就留着，下一次心跳继续带。
    * 已解锁、未解锁两条路径都走这里。
    */
-  private fun reportHeartbeat(api: AgentApi, policy: DevicePolicy, extraProblems: List<String>, location: LocationReport?) {
+  private fun reportHeartbeat(
+    api: AgentApi,
+    policy: DevicePolicy,
+    extraProblems: List<String>,
+    location: LocationReport?,
+    camera: CameraStatus?,
+  ) {
     val battery = BatterySampler.sampleForHeartbeat(context)
-    if (sendHeartbeat(api, policy, extraProblems, location, battery) && battery != null) {
+    if (sendHeartbeat(api, policy, extraProblems, location, battery, camera) && battery != null) {
       BatterySampler.acknowledge(context, battery)
     }
   }
@@ -208,6 +224,7 @@ internal class PolicySync(anyContext: Context) {
   /**
    * @param location 查找设备开着（且已解锁）时这一轮的位置；为 null 时心跳不带查找设备的三节。
    * @param battery 心跳的 battery 一节；为 null 时不带（只有采样出错时才会这样）。
+   * @param camera 远程拍照开着（且已解锁）时的 camera 一节；为 null 时不带。
    * @return 总部回了 2xx。发不出去不算这一轮失败，下一轮会再发；调用方只用它决定要不要删掉已上报的电池样本。
    */
   private fun sendHeartbeat(
@@ -216,8 +233,9 @@ internal class PolicySync(anyContext: Context) {
     extraProblems: List<String>,
     location: LocationReport?,
     battery: BatteryReport?,
+    camera: CameraStatus?,
   ): Boolean = try {
-    api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems, location, battery)))
+    api.heartbeat(AgentMessages.heartbeat(heartbeat(policy, extraProblems, location, battery, camera)))
     true
   } catch (error: ApiException) {
     false
@@ -226,7 +244,7 @@ internal class PolicySync(anyContext: Context) {
   /**
    * 执行总部下的指令。每条执行完立刻把「已处理到的编号 + 结果」一次落盘，结果随后面的心跳上报。
    * 先执行后落盘：中途进程被结束的话这条会再执行一次。清空锁屏密码、定位、停止响铃重复执行无害；
-   * 响铃会再响一次（总部的响铃指令 10 分钟就过期，不会拖很久）。
+   * 响铃会再响一次（总部的响铃指令 10 分钟就过期，不会拖很久）；拍照会再拍一次（同一条指令同一只镜头主后台只收第一张）。
    * 失败的指令同样记为已处理，不自动重试——要再试由总部重新下达（新的编号）。
    * @return 这一轮执行过 locate 时取到的位置（这一轮心跳报它，reason = locate）；没有为 null。
    */
@@ -257,6 +275,8 @@ internal class PolicySync(anyContext: Context) {
             else -> FindDeviceCommands.stopOutcome(RingController.stop(context, RingEndReason.REMOTE_STOP))
           }
         }
+        // 前后摄各拍一张，同步拍完才回结果（前置检查、BUSY、超时都在 PhotoCapture 里）。
+        PhotoCommands.PHOTO -> PhotoCapture.execute(context, command.id, policy.findDevice, unlocked)
         else -> CommandOutcome.UNSUPPORTED to null
       }
       journal = journal.recorded(CommandResult(command.id, command.type, outcome, detail, System.currentTimeMillis()))
@@ -365,6 +385,7 @@ internal class PolicySync(anyContext: Context) {
     extraProblems: List<String> = emptyList(),
     location: LocationReport? = null,
     battery: BatteryReport? = null,
+    camera: CameraStatus? = null,
   ): Heartbeat {
     val ledger = store.ledger
     val targets = policy?.apps.orEmpty().associateBy { it.packageName }
@@ -413,6 +434,7 @@ internal class PolicySync(anyContext: Context) {
       sound = location?.let { RingController.soundStatus(context) },
       wakeChannel = location?.let { WakeChannel.status() },
       battery = battery,
+      camera = camera,
     )
   }
 

@@ -18,6 +18,7 @@ import type {
   DeviceAgentCreateEnrollmentTokenPayload,
   DeviceAgentDevice,
   DeviceAgentEnrollmentTokenCreated,
+  DeviceAgentFindDevicePhotoPolicy,
   DeviceAgentFindDevicePolicy,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
@@ -35,10 +36,18 @@ import type {
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
   DeviceAgentLocationHistory,
+  DeviceAgentPhoto,
+  DeviceAgentPhotoGroup,
+  DeviceAgentPhotoList,
+  DeviceAgentPhotoNetwork,
+  DeviceAgentPhotoPrecheck,
+  DeviceAgentPhotoState,
+  DeviceAgentPhotoUnavailableReason,
   DeviceAgentPolicy,
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
   DeviceAgentSystemUpdateType,
+  DeviceAgentTakePhotoPayload,
 } from '../types/deviceAgent'
 import request, { unwrapApiData } from '../utils/request'
 
@@ -157,6 +166,20 @@ const BATTERY_CAPABILITY_FIELDS: DeviceAgentBatteryCapabilityField[] = [
   'cycleCount', 'chargingState', 'capacityLevel', 'chargeCounterUah', 'currentNowUa', 'skinTemperatureC', 'stateOfHealthPercent',
 ]
 const STAT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+// 远程拍照：列表天数 1–90（默认 30，与照片保留期一致）；服务端最多回 200 组，每组前后摄各一张。
+export const DEVICE_AGENT_DEFAULT_PHOTO_DAYS = 30
+export const DEVICE_AGENT_PHOTO_QUOTA_LIMIT = 3
+const MAX_PHOTO_GROUPS = 200
+const MAX_PHOTOS_PER_GROUP = 4
+const MAX_PHOTO_VIEWERS = 50
+const DEFAULT_PHOTO_RETENTION_DAYS = 30
+// 照片编号是 GUID：只认字母、数字和连字符，别的形状当没有（它要拼进取图地址）。
+const PHOTO_ID_PATTERN = /^[0-9A-Za-z-]{1,64}$/
+const PHOTO_UNAVAILABLE_REASONS: DeviceAgentPhotoUnavailableReason[] = [
+  'REVOKED', 'NOT_IN_SCOPE', 'NOT_REPORTING', 'PERMISSION_NOT_GRANTED', 'CAMERA_DISABLED', 'NO_CAMERA',
+]
+const PHOTO_NETWORKS: DeviceAgentPhotoNetwork[] = ['STORE', 'AWAY', 'UNKNOWN']
+const PHOTO_STATES: DeviceAgentPhotoState[] = ['AVAILABLE', 'DELETED', 'EXPIRED']
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -501,9 +524,22 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     // 旧版主后台不返回这两项：按没上报、没有告警处理。
     batteryReporting: raw.batteryReporting === true,
     batteryAlerts: normalizeBatteryAlerts(raw.batteryAlerts),
+    // 远程拍照：旧版主后台不返回，按不在范围、没上报、不能拍处理。不能拍的原因只认约定里的几种。
+    photoInScope: raw.photoInScope === true,
+    photoReporting: raw.photoReporting === true,
+    canTakePhoto: raw.canTakePhoto === true,
+    photoUnavailableReason: normalizePhotoUnavailableReason(raw.photoUnavailableReason),
+    latestPhotoCommand: normalizeCommand(raw.latestPhotoCommand),
+    latestPhotoUploadedCount: asCount(raw.latestPhotoUploadedCount),
     // 旧版主后台不返回、或还没有估算结果：按没有处理。
     batteryHealth: normalizeBatteryHealth(raw.batteryHealth),
   }
+}
+
+function normalizePhotoUnavailableReason(value: unknown): DeviceAgentPhotoUnavailableReason | null {
+  return PHOTO_UNAVAILABLE_REASONS.includes(value as DeviceAgentPhotoUnavailableReason)
+    ? value as DeviceAgentPhotoUnavailableReason
+    : null
 }
 
 function asLatitude(value: unknown) {
@@ -547,12 +583,21 @@ function normalizeLocation(value: unknown): DeviceAgentLocation | null {
   }
 }
 
-/** 位置历史的天数：取整并夹在 1–90 之间（服务端同一口径），读不懂的回到默认 7 天。 */
-export function clampDeviceAgentLocationDays(days: number) {
+function clampDays(days: number, fallback: number) {
   if (!Number.isFinite(days)) {
-    return DEVICE_AGENT_DEFAULT_LOCATION_DAYS
+    return fallback
   }
   return Math.min(MAX_LOCATION_DAYS, Math.max(MIN_LOCATION_DAYS, Math.round(days)))
+}
+
+/** 位置历史的天数：取整并夹在 1–90 之间（服务端同一口径），读不懂的回到默认 7 天。 */
+export function clampDeviceAgentLocationDays(days: number) {
+  return clampDays(days, DEVICE_AGENT_DEFAULT_LOCATION_DAYS)
+}
+
+/** 照片列表的天数：同样夹在 1–90 之间，读不懂的回到默认 30 天。 */
+export function clampDeviceAgentPhotoDays(days: number) {
+  return clampDays(days, DEVICE_AGENT_DEFAULT_PHOTO_DAYS)
 }
 
 function normalizeCashierBuilds(value: unknown): DeviceAgentCashierBuild[] {
@@ -596,13 +641,26 @@ function normalizeKioskPolicy(value: unknown): DeviceAgentKioskPolicy {
   }
 }
 
+/** 远程拍照的默认值（旧策略正文没有 photo 时用）：关、没有门店、拍完提示平板。 */
+export function createDefaultDeviceAgentFindDevicePhotoPolicy(): DeviceAgentFindDevicePhotoPolicy {
+  return { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true }
+}
+
 // 旧策略正文里没有查找设备这一节：按不启用处理（与主后台一致）。
+// 没有 photo、或 photo 不是对象：拍照按关；拍完提示只有明确写 false 才算关（与管家同一口径）。
 function normalizeFindDevicePolicy(value: unknown): DeviceAgentFindDevicePolicy {
   const raw = asRecord(value)
+  const photo = asRecord(raw.photo)
   return {
     enabled: raw.enabled === true,
     allStores: raw.allStores === true,
     storeCodes: asStringList(raw.storeCodes),
+    photo: {
+      enabled: photo.enabled === true,
+      allStores: photo.allStores === true,
+      storeCodes: asStringList(photo.storeCodes),
+      noticeAfterCapture: photo.noticeAfterCapture !== false,
+    },
   }
 }
 
@@ -954,4 +1012,201 @@ export async function createDeviceAgentKioskUnlockCode(
     throw new Error('Unexpected kiosk unlock code response')
   }
   return code
+}
+
+// ---------- 远程拍照 ----------
+
+function normalizePhotoPrecheck(value: unknown): DeviceAgentPhotoPrecheck {
+  const raw = asRecord(value)
+  const limit = asNullableNumber(raw.quotaLimit)
+  const quotaLimit = limit !== null && Number.isInteger(limit) && limit > 0 ? limit : DEVICE_AGENT_PHOTO_QUOTA_LIMIT
+  const remaining = asNullableNumber(raw.quotaRemaining)
+  return {
+    canTakePhoto: raw.canTakePhoto === true,
+    unavailableReason: normalizePhotoUnavailableReason(raw.unavailableReason),
+    quotaLimit,
+    // 读不懂的剩余次数按 0：宁可先拦着，也不显示一个不存在的「还能拍 3 次」。
+    quotaRemaining: remaining !== null && remaining >= 0 ? Math.min(quotaLimit, Math.floor(remaining)) : 0,
+    quotaNextSlotAtUtc: asNullableString(raw.quotaNextSlotAtUtc),
+    commandPending: raw.commandPending === true,
+    network: PHOTO_NETWORKS.includes(raw.network as DeviceAgentPhotoNetwork) ? raw.network as DeviceAgentPhotoNetwork : 'UNKNOWN',
+    networkObservedAtUtc: asNullableString(raw.networkObservedAtUtc),
+  }
+}
+
+function asPositiveSize(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number > 0 ? number : null
+}
+
+/** 一张照片的元数据；没有合法的照片编号、镜头不是 front / back、没有指令号的丢掉。 */
+function normalizePhoto(value: unknown): DeviceAgentPhoto | null {
+  const raw = asRecord(value)
+  const photoId = asString(raw.photoId)
+  const commandId = asNullableNumber(raw.commandId)
+  const lens = raw.lens === 'front' || raw.lens === 'back' ? raw.lens : null
+  if (!PHOTO_ID_PATTERN.test(photoId) || commandId === null || !lens) {
+    return null
+  }
+  return {
+    photoId,
+    commandId,
+    lens,
+    capturedAtUtc: asNullableString(raw.capturedAtUtc),
+    receivedAtUtc: asNullableString(raw.receivedAtUtc),
+    width: asPositiveSize(raw.width),
+    height: asPositiveSize(raw.height),
+    bytes: asPositiveSize(raw.bytes),
+    isDark: raw.isDark === true,
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    held: raw.held === true,
+    heldBy: clipShort(asNullableString(raw.heldBy)),
+    heldAtUtc: asNullableString(raw.heldAtUtc),
+    holdReason: clip(asNullableString(raw.holdReason)),
+    // 认不出的状态当「不能取图」，不能当成还在。
+    state: PHOTO_STATES.includes(raw.state as DeviceAgentPhotoState) ? raw.state as DeviceAgentPhotoState : 'UNKNOWN',
+    removedAtUtc: asNullableString(raw.removedAtUtc),
+  }
+}
+
+const LENS_ORDER: Record<DeviceAgentPhoto['lens'], number> = { front: 0, back: 1 }
+
+function normalizePhotoGroup(value: unknown): DeviceAgentPhotoGroup | null {
+  const raw = asRecord(value)
+  const commandId = asNullableNumber(raw.commandId)
+  if (commandId === null) {
+    return null
+  }
+  const status = asString(raw.status) as DeviceAgentCommandStatus
+  return {
+    commandId,
+    status: COMMAND_STATUSES.includes(status) ? status : 'Unknown',
+    resultDetail: clip(asNullableString(raw.resultDetail)),
+    requestedBy: clipShort(asNullableString(raw.requestedBy)),
+    requestedAtUtc: asNullableString(raw.requestedAtUtc),
+    finishedAtUtc: asNullableString(raw.finishedAtUtc),
+    expiresAtUtc: asNullableString(raw.expiresAtUtc),
+    storeCode: clipShort(asNullableString(raw.storeCode)),
+    reasonCode: clipShort(asNullableString(raw.reasonCode)),
+    reasonNote: clip(asNullableString(raw.reasonNote)),
+    viewCount: asCount(raw.viewCount),
+    viewers: asStringList(raw.viewers)
+      .slice(0, MAX_PHOTO_VIEWERS)
+      .map((item) => clipShort(item) ?? ''),
+    // 前摄在前、后摄在后，与平板拍的顺序一致。
+    photos: (Array.isArray(raw.photos) ? raw.photos : [])
+      .slice(0, MAX_PHOTOS_PER_GROUP)
+      .flatMap((item) => {
+        const photo = normalizePhoto(item)
+        return photo ? [photo] : []
+      })
+      .sort((left, right) => LENS_ORDER[left.lens] - LENS_ORDER[right.lens]),
+  }
+}
+
+/**
+ * 拍照前查一下：还能拍几次、有没有一条在等、平板现在在不在门店。要 TakePhoto 权限；服务端不缓存，这里也不让浏览器缓存。
+ */
+export async function getDeviceAgentPhotoPrecheck(deviceId: string): Promise<DeviceAgentPhotoPrecheck> {
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/photo-precheck`,
+    { cache: 'no-store' },
+  )
+  return normalizePhotoPrecheck(unwrapApiData(response))
+}
+
+/**
+ * 下拍照指令：前后摄各拍一张。理由去首尾空格后提交，空着的说明为 null。返回更新后的这一行（带着刚下的这条拍照指令）。
+ */
+export async function takeDeviceAgentPhoto(
+  deviceId: string,
+  payload: DeviceAgentTakePhotoPayload,
+): Promise<DeviceAgentDevice> {
+  const note = payload.reasonNote?.trim()
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/photo`,
+    { reasonCode: payload.reasonCode, reasonNote: note || null, acknowledged: payload.acknowledged === true },
+  )
+  return normalizeDevice(unwrapApiData(response))
+}
+
+/** 一台平板最近 days 天（1–90，默认 30）的拍照指令与照片元数据，新的在前。要 ViewPhoto 权限；不含图片字节。 */
+export async function getDeviceAgentPhotos(
+  deviceId: string,
+  days = DEVICE_AGENT_DEFAULT_PHOTO_DAYS,
+): Promise<DeviceAgentPhotoList> {
+  const response = await request.get<ApiResponse<unknown>>(
+    `${API_BASE}/devices/${encodeURIComponent(deviceId)}/photos`,
+    { params: { days: clampDeviceAgentPhotoDays(days) }, cache: 'no-store' },
+  )
+  const raw = asRecord(unwrapApiData(response))
+  const retentionDays = asNullableNumber(raw.retentionDays)
+  return {
+    deviceId: asString(raw.deviceId),
+    storeCode: asString(raw.storeCode),
+    retentionDays: retentionDays !== null && retentionDays > 0 ? retentionDays : DEFAULT_PHOTO_RETENTION_DAYS,
+    groups: (Array.isArray(raw.groups) ? raw.groups : [])
+      .slice(0, MAX_PHOTO_GROUPS)
+      .flatMap((item) => {
+        const group = normalizePhotoGroup(item)
+        return group ? [group] : []
+      }),
+  }
+}
+
+// 取图：带登录态按 Blob 取回（不把地址交给 <img>，也不用 COS 预签名地址）。每次调用服务端都记一条审计。
+async function fetchDeviceAgentPhotoBlob(photoId: string, download: boolean, signal?: AbortSignal): Promise<Blob> {
+  const blob = await request.get<Blob>(`${API_BASE}/photos/${encodeURIComponent(photoId)}`, {
+    params: download ? { download: 1 } : undefined,
+    responseType: 'blob',
+    cache: 'no-store',
+    signal,
+  })
+  if (!(blob instanceof Blob)) {
+    throw new Error('Unexpected device agent photo response')
+  }
+  // 业务失败可能仍回 200 + JSON：转成带错误码的 RequestError，不能当图片显示。
+  if (blob.type.includes('json')) {
+    unwrapApiData(JSON.parse(await blob.text()) as ApiResponse<unknown>)
+    throw new Error('Unexpected device agent photo response')
+  }
+  return blob
+}
+
+/** 看图（缩略图与大图共用这一份字节）。服务端记一条「查看」。 */
+export function getDeviceAgentPhotoBlob(photoId: string, signal?: AbortSignal): Promise<Blob> {
+  return fetchDeviceAgentPhotoBlob(photoId, false, signal)
+}
+
+/** 下载原图。服务端记一条「下载」（与查看分开计），所以不复用已经取过的缩略图字节。 */
+export function downloadDeviceAgentPhoto(photoId: string): Promise<Blob> {
+  return fetchDeviceAgentPhotoBlob(photoId, true)
+}
+
+// 保全 / 取消保全 / 删除共用：POST 到照片下的子路径，正文只有理由，回更新后的这一张。
+async function postDeviceAgentPhotoAction(photoId: string, action: 'hold' | 'unhold' | 'delete', reason: string) {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/photos/${encodeURIComponent(photoId)}/${action}`,
+    { reason: reason.trim() },
+  )
+  const photo = normalizePhoto(unwrapApiData(response))
+  if (!photo) {
+    throw new Error('Unexpected device agent photo response')
+  }
+  return photo
+}
+
+/** 保全：这张照片不再到期自动删（交警方等）。理由去首尾空格后 4–200 字。 */
+export function holdDeviceAgentPhoto(photoId: string, reason: string): Promise<DeviceAgentPhoto> {
+  return postDeviceAgentPhotoAction(photoId, 'hold', reason)
+}
+
+/** 取消保全：恢复按到期日自动删。 */
+export function unholdDeviceAgentPhoto(photoId: string, reason: string): Promise<DeviceAgentPhoto> {
+  return postDeviceAgentPhotoAction(photoId, 'unhold', reason)
+}
+
+/** 删除：删掉存储里的图片，元数据保留。保全中的照片服务端回 409，要先取消保全。 */
+export function deleteDeviceAgentPhoto(photoId: string, reason: string): Promise<DeviceAgentPhoto> {
+  return postDeviceAgentPhotoAction(photoId, 'delete', reason)
 }

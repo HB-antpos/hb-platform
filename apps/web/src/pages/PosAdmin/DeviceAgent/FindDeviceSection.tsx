@@ -1,5 +1,5 @@
-import { AimOutlined, EnvironmentOutlined, ReloadOutlined, SoundOutlined, StopOutlined } from '@ant-design/icons'
-import { Alert, Button, Descriptions, Grid, Modal, Select, Skeleton, Space, Tag, Tooltip, Typography, message } from 'antd'
+import { AimOutlined, CameraOutlined, EnvironmentOutlined, ReloadOutlined, SoundOutlined, StopOutlined } from '@ant-design/icons'
+import { Alert, Button, Descriptions, Grid, Modal, Select, Skeleton, Space, Tag, Tooltip, Typography, message, theme } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +20,8 @@ import type {
 } from '../../../types/deviceAgent'
 import { EMPTY_VALUE, formatDeviceAgentDateTime, formatDeviceAgentModel } from './cells'
 import type { DeviceLocationMapPoint } from './DeviceLocationMap'
+import RemotePhotosSection from './RemotePhotosSection'
+import TakePhotoModal from './TakePhotoModal'
 import {
   DEVICE_AGENT_DND_VALUES,
   DEVICE_AGENT_LOCATION_REASONS,
@@ -41,6 +43,12 @@ import {
   resolveDeviceAgentErrorMessage,
   type DeviceAgentCommandStage,
 } from './logic'
+import {
+  DEVICE_AGENT_PHOTO_OUTCOME_COLORS,
+  describeDeviceAgentPhotoSummary,
+  getDeviceAgentPhotoActionBlocker,
+  getDeviceAgentPhotoCommandSummary,
+} from './photoLogic'
 
 // 地图（含 Leaflet 与 OSM 图块）只在点了「显示地图」后才加载，不进设备管家页的主 chunk。
 const DeviceLocationMap = lazy(() => import('./DeviceLocationMap'))
@@ -67,6 +75,12 @@ interface FindDeviceSectionProps {
   canFindDevice: boolean
   /** 当前账号有没有 ViewLocation 权限；没有就不请求、也不显示任何位置信息。 */
   canViewLocation: boolean
+  /** 当前账号有没有 TakePhoto 权限（远程拍照）；没有就不显示「拍照」按钮。 */
+  canTakePhoto: boolean
+  /** 当前账号有没有 ViewPhoto 权限；没有就不请求照片列表，只显示最近一次拍照指令的状态。 */
+  canViewPhoto: boolean
+  /** 策略的「拍完提示平板」：拍照确认框里据此告诉人店员会不会看到提示。 */
+  photoNoticeAfterCapture: boolean
   /** 指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   /** 重新读取设备列表（下指令被拒、或点刷新时）。 */
@@ -82,10 +96,14 @@ export default function FindDeviceSection({
   storeLabel,
   canFindDevice,
   canViewLocation,
+  canTakePhoto,
+  canViewPhoto,
+  photoNoticeAfterCapture,
   onDeviceUpdated,
   onReloadDevices,
 }: FindDeviceSectionProps) {
   const { t } = useTranslation()
+  const { token } = theme.useToken()
   const columns = Grid.useBreakpoint().md ? 2 : 1
   const heartbeat = device.lastHeartbeat
   const sound = heartbeat?.sound ?? null
@@ -95,6 +113,7 @@ export default function FindDeviceSection({
   const silentDnd = isDeviceAgentSilentDnd(sound)
   const ringState = getDeviceAgentRingState(sound)
   const latestCommand = device.latestFindCommand
+  const latestPhotoCommand = device.latestPhotoCommand
 
   const [acting, setActing] = useState<DeviceAgentFindCommandType | null>(null)
   const [ringConfirmOpen, setRingConfirmOpen] = useState(false)
@@ -104,6 +123,14 @@ export default function FindDeviceSection({
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [mapVisible, setMapVisible] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [photoConfirmOpen, setPhotoConfirmOpen] = useState(false)
+  // 照片列表重读的信号：下达拍照、点刷新时加一，照片小节看到变化就重读。
+  const [photosRefreshToken, setPhotosRefreshToken] = useState(0)
+  // 位置表格受控分页 + 高亮：照片组里点「在位置记录中查看」时翻到那一页并标出那一行。
+  const [locationPage, setLocationPage] = useState(1)
+  const [highlightedLocationId, setHighlightedLocationId] = useState<number | null>(null)
+  const [locationScrollRequest, setLocationScrollRequest] = useState(0)
+  const locationTableRef = useRef<HTMLDivElement>(null)
   // 关键并发处理：换天数、连点刷新时只认最后一次请求的结果，旧响应不能覆盖新内容。
   const historyRequestIdRef = useRef(0)
 
@@ -119,6 +146,8 @@ export default function FindDeviceSection({
       }
       setHistory(loaded)
       setHistoryError(null)
+      // 记录重读后行可能变了，旧的高亮作废。
+      setHighlightedLocationId(null)
     } catch (error) {
       if (historyRequestIdRef.current !== requestId) {
         return
@@ -163,6 +192,32 @@ export default function FindDeviceSection({
     ].filter(Boolean).join(' · '),
   })), [t, track])
   const latest = items[0] ?? null
+
+  // 照片组里点「在位置记录中查看」：翻到那条记录所在的页并高亮，再滚到那一行。
+  const showPhotoLocation = useCallback((location: DeviceAgentLocation) => {
+    const index = items.findIndex((item) => item.id === location.id)
+    if (index < 0) {
+      return
+    }
+    setLocationPage(Math.floor(index / LOCATION_PAGE_SIZE) + 1)
+    setHighlightedLocationId(location.id)
+    setLocationScrollRequest((value) => value + 1)
+  }, [items])
+
+  useEffect(() => {
+    if (locationScrollRequest === 0 || highlightedLocationId === null) {
+      return undefined
+    }
+    // 等表格翻页渲染完再滚；系统设置了减少动态效果时不做平滑滚动。
+    const frame = window.requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      locationTableRef.current
+        ?.querySelector(`[data-row-key="${highlightedLocationId}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [highlightedLocationId, locationScrollRequest])
+
   const latestPoint = track.length > 0 ? track[track.length - 1] : null
   const noCoordinatesReason = getDeviceAgentNoCoordinatesReason(items)
 
@@ -213,8 +268,12 @@ export default function FindDeviceSection({
   }
 
   // 刷新：设备行（指令状态、响铃状态）和位置记录一起重读。立即定位后要等平板取走、再随心跳上报，所以由人手动点，不自动轮询。
+  // 有 ViewPhoto 权限时照片列表也跟着重读（拍照后约 10 秒照片才传上来，同样靠人点刷新）。
   const refresh = async () => {
     setRefreshing(true)
+    if (canViewPhoto) {
+      setPhotosRefreshToken((value) => value + 1)
+    }
     try {
       await Promise.all([onReloadDevices(), canViewLocation ? loadHistory(days) : Promise.resolve()])
     } finally {
@@ -254,6 +313,68 @@ export default function FindDeviceSection({
     return blocker === 'pending'
       ? <Tooltip title={t('deviceAgent.findDevice.pendingHint')}>{button}</Tooltip>
       : button
+  }
+
+  // 「拍照」按钮：和立即定位 / 响铃同一排；不能拍时置灰，悬停说明原因。点了先弹确认框，不直接下指令。
+  const photoButton = () => {
+    const blocker = getDeviceAgentPhotoActionBlocker(device)
+    const button = (
+      <Button
+        size="small"
+        icon={<CameraOutlined />}
+        disabled={blocker !== null || acting !== null}
+        onClick={() => setPhotoConfirmOpen(true)}
+      >
+        {t('deviceAgent.photo.action')}
+      </Button>
+    )
+    return blocker
+      ? <Tooltip title={t(`deviceAgent.photo.blocked.${blocker}`)}>{button}</Tooltip>
+      : button
+  }
+
+  const photoAbilityText = () => {
+    if (device.revokedAtUtc) {
+      return <Typography.Text type="warning">{t('deviceAgent.photo.blocked.REVOKED')}</Typography.Text>
+    }
+    if (!device.canTakePhoto) {
+      return (
+        <Typography.Text type={device.photoUnavailableReason === 'NOT_REPORTING' ? undefined : 'warning'}>
+          {t(`deviceAgent.photo.blocked.${device.photoUnavailableReason ?? 'UNAVAILABLE'}`)}
+        </Typography.Text>
+      )
+    }
+    // 平板能拍但当前账号没有 TakePhoto 权限时，别写「可以拍照」，免得误以为自己能操作。
+    return canTakePhoto
+      ? <Typography.Text type="success">{t('deviceAgent.photo.ready')}</Typography.Text>
+      : <Typography.Text>{t('deviceAgent.photo.readyNoPermission')}</Typography.Text>
+  }
+
+  // 最近一次拍照：没有 ViewPhoto 的人只看到这一行（已拍到几张 / 等平板上传 / 失败原因），看不到照片。
+  const photoCommandBlock = (command: DeviceAgentCommand) => {
+    const summary = getDeviceAgentPhotoCommandSummary(command, device.latestPhotoUploadedCount)
+    const text = describeDeviceAgentPhotoSummary(summary, t)
+    return (
+      <Space direction="vertical" size={4}>
+        <Space size={8} wrap>
+          <Tag color={DEVICE_AGENT_PHOTO_OUTCOME_COLORS[summary.outcome]} style={{ marginInlineEnd: 0 }}>{text.headline}</Tag>
+          <Typography.Text type="secondary">
+            {t('deviceAgent.photo.requestedLine', {
+              by: command.requestedBy || EMPTY_VALUE,
+              at: formatDeviceAgentDateTime(command.requestedAtUtc),
+            })}
+          </Typography.Text>
+        </Space>
+        {summary.stage === 'waiting' ? (
+          <Typography.Text type="secondary">
+            {t('deviceAgent.findDevice.stageHint.waiting', { at: formatDeviceAgentDateTime(command.expiresAtUtc) })}
+          </Typography.Text>
+        ) : null}
+        {text.details.map((line) => (
+          <Typography.Text key={line} type="secondary" style={{ overflowWrap: 'anywhere' }}>{line}</Typography.Text>
+        ))}
+      </Space>
+    )
   }
 
   const statusText = () => {
@@ -522,16 +643,28 @@ export default function FindDeviceSection({
         )}
 
         {items.length > 0 ? (
-          <MeasuredTable<DeviceAgentLocation>
-            metricId="pos-admin.device-agent.locations"
-            rowKey="id"
-            size="small"
-            columns={locationColumns}
-            dataSource={items}
-            loading={historyLoading}
-            scroll={{ x: 560 }}
-            pagination={{ pageSize: LOCATION_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, size: 'small' }}
-          />
+          <div ref={locationTableRef}>
+            <MeasuredTable<DeviceAgentLocation>
+              metricId="pos-admin.device-agent.locations"
+              rowKey="id"
+              size="small"
+              columns={locationColumns}
+              dataSource={items}
+              loading={historyLoading}
+              scroll={{ x: 560 }}
+              onRow={(location) => (location.id === highlightedLocationId
+                ? { style: { background: token.colorPrimaryBg } }
+                : {})}
+              pagination={{
+                current: locationPage,
+                onChange: setLocationPage,
+                pageSize: LOCATION_PAGE_SIZE,
+                hideOnSinglePage: true,
+                showSizeChanger: false,
+                size: 'small',
+              }}
+            />
+          </div>
         ) : null}
       </Space>
     )
@@ -554,6 +687,7 @@ export default function FindDeviceSection({
                 {actionButton('stop_ring')}
               </>
             ) : null}
+            {canTakePhoto ? photoButton() : null}
             {/* 刷新：指令状态、响铃状态和位置记录一起重读。抽屉盖住了页面顶上的刷新，所以这里单放一个。 */}
             <Tooltip title={t('deviceAgent.findDevice.refreshHint')}>
               <Button
@@ -602,7 +736,31 @@ export default function FindDeviceSection({
             <Typography.Text type="secondary">{t('deviceAgent.findDevice.none')}</Typography.Text>
           )}
         </Descriptions.Item>
+        {/* 远程拍照：有权限、或这台在拍照范围 / 已在上报相机状态时才显示能力行，免得没开拍照的门店多一行无关说明。 */}
+        {canTakePhoto || device.photoInScope || device.photoReporting ? (
+          <Descriptions.Item label={t('deviceAgent.photo.label')}>{photoAbilityText()}</Descriptions.Item>
+        ) : null}
+        {latestPhotoCommand || canTakePhoto ? (
+          <Descriptions.Item label={t('deviceAgent.photo.latest')}>
+            {latestPhotoCommand ? photoCommandBlock(latestPhotoCommand) : (
+              <Typography.Text type="secondary">{t('deviceAgent.photo.none')}</Typography.Text>
+            )}
+          </Descriptions.Item>
+        ) : null}
       </Descriptions>
+
+      {/* 远程照片：只有 ViewPhoto 权限才渲染这一块、才请求照片列表。
+          组件与设备管家页同一个 chunk（约 5 KB gzip）：单独 lazy 会让页面 chunk 被它静态引用而失去页面级入口。
+          换平板时整块重建（key）：照片列表、已展开的组、取图缓存都不沿用上一台的。 */}
+      {canViewPhoto ? (
+        <RemotePhotosSection
+          key={device.deviceId}
+          device={device}
+          refreshToken={photosRefreshToken}
+          locationItems={canViewLocation && history ? items : null}
+          onShowLocation={showPhotoLocation}
+        />
+      ) : null}
 
       {/* 位置：只有 ViewLocation 权限才请求和显示（地图、坐标、Wi-Fi、公网 IP 都算位置信息）。 */}
       {canViewLocation ? (
@@ -614,7 +772,11 @@ export default function FindDeviceSection({
             <Select
               size="small"
               value={days}
-              onChange={setDays}
+              onChange={(value) => {
+                setDays(value)
+                setLocationPage(1)
+                setHighlightedLocationId(null)
+              }}
               style={{ width: 120 }}
               aria-label={t('deviceAgent.findDevice.location.daysLabel')}
               options={LOCATION_DAY_OPTIONS.map((value) => ({
@@ -655,6 +817,25 @@ export default function FindDeviceSection({
           {silentDnd ? <Alert type="warning" showIcon message={t('deviceAgent.findDevice.dndSilentWarning')} /> : null}
         </Space>
       </Modal>
+
+      {canTakePhoto ? (
+        <TakePhotoModal
+          open={photoConfirmOpen}
+          device={device}
+          storeLabel={storeLabel}
+          deviceText={deviceText}
+          delivery={delivery}
+          noticeAfterCapture={photoNoticeAfterCapture}
+          onClose={() => setPhotoConfirmOpen(false)}
+          onTaken={(updated) => {
+            onDeviceUpdated(updated)
+            setPhotoConfirmOpen(false)
+            message.success(t('deviceAgent.photo.success'))
+            setPhotosRefreshToken((value) => value + 1)
+          }}
+          onRejected={() => void onReloadDevices()}
+        />
+      ) : null}
     </Space>
   )
 }
