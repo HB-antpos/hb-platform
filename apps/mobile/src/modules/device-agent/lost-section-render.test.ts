@@ -40,7 +40,7 @@ const precheck = {
 };
 const NO_ACCESS: DeviceAgentAccess = {
   canView: true, canViewLocation: false, canFindDevice: false, canResetLockPassword: false, canCreateUnlockCode: false,
-  canSetKioskOverride: false, canTakePhoto: false, canViewPhoto: false, canManageLost: false, canViewLostPin: false,
+  canSetKioskOverride: false, canEditPolicy: false, canTakePhoto: false, canViewPhoto: false, canManageLost: false, canViewLostPin: false,
 };
 
 async function run() {
@@ -99,6 +99,7 @@ async function run() {
     [`POST ${base}/lost-cases/42/acknowledge`]: { ...lostCase, reconnectUnacknowledged: false },
     [`POST ${base}/lost-cases/42/auto-photo`]: lostCase,
     [`POST ${base}/lost-cases/42/found`]: { ...lostCase, status: "RELEASING" },
+    [`POST ${base}/lost-cases/42/force-close`]: { ...lostCase, status: "CLOSED", pinAvailable: false },
   };
   const respond = async (method: string, path: string, body?: unknown) => {
     const key = `${method} ${path}`;
@@ -271,6 +272,37 @@ async function run() {
     assert.deepEqual(requests.find((item) => item.key.endsWith("/found"))?.body, { reasonCode: "MISTAKEN", note: null });
     assert.equal(view.messages.at(-1), "已提交，平板联网后解除");
     await view.unmount();
+  }
+
+  // ───────── 等平板确认：只剩强制结案，要写原因并勾一次；丢失中没有这个按钮 ─────────
+  {
+    const open = await mount("case", lostDevice, { canManageLost: true });
+    assert.equal(open.has("强制结案"), false, "丢失中要先点「已找回」");
+    await open.unmount();
+
+    const caseKey = `GET ${base}/lost-cases/42`;
+    responses[caseKey] = { ...lostCase, status: "RELEASING" };
+    const releasing = device({ canMarkLost: false, lostCase: { ...summary, status: "RELEASING" } });
+    const readonly = await mount("case", releasing, {});
+    assert.equal(readonly.has("强制结案"), false, "没有丢失模式权限看不到");
+    await readonly.unmount();
+
+    const view = await mount("case", releasing, { canManageLost: true });
+    for (const label of ["已找回", "改留言和电话"]) assert.equal(view.has(label), false, `不该有「${label}」`);
+    await view.press("强制结案");
+    assert.deepEqual(view.sheets(), ["强制结案？"]);
+    assert.ok(view.texts().some((text) => text.startsWith("结案会删掉解锁 PIN")), "先说清楚 PIN 会没");
+    await view.press("强制结案", true);
+    assert.ok(view.texts().includes("请写明为什么不等平板确认") && view.texts().includes("请先勾选上面这一句"));
+    assert.equal(keys("POST").length, 0, "没填全不提交");
+    await view.type("为什么不等平板确认", " 已吊销 ");
+    await view.press("平板已经解锁，或者不再需要解锁");
+    await view.press("强制结案", true);
+    assert.deepEqual(requests.find((item) => item.key.endsWith("/force-close"))?.body, { note: "已吊销", acknowledged: true });
+    assert.deepEqual(view.messages, ["已强制结案"]);
+    assert.equal(view.client.getQueryData<DeviceAgentDevice[]>(deviceAgentKeys.devices())?.[0]?.lostCase ?? null, null, "列表立刻不再显示丢失");
+    await view.unmount();
+    responses[caseKey] = lostCase;
   }
 
   // ───────── 自动拍照：没有 TakePhoto 也能停止、不能续期；已经停了的两个都没有 ─────────

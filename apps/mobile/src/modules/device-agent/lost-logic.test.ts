@@ -15,6 +15,7 @@ import {
 import {
   applyDeviceAgentLostCase,
   buildDeviceAgentEditLostCaseRequest,
+  buildDeviceAgentLostForceCloseRequest,
   buildDeviceAgentLostFoundRequest,
   buildDeviceAgentMarkLostRequest,
   canExtendDeviceAgentLostAutoPhoto,
@@ -221,6 +222,11 @@ assert.equal(getDeviceAgentLostUnavailableReason(null), "other");
   assert.deepEqual(buildDeviceAgentLostFoundRequest({ reasonCode: "FOUND", note: "  " }), { ok: true, request: { reasonCode: "FOUND", note: null } });
   assert.deepEqual(buildDeviceAgentLostFoundRequest({ reasonCode: "MISTAKEN", note: " 标错了 " }), { ok: true, request: { reasonCode: "MISTAKEN", note: "标错了" } });
   assert.deepEqual(buildDeviceAgentLostFoundRequest({ reasonCode: null, note: "长".repeat(201) }), { ok: false, errors: ["reasonRequired", "noteTooLong"] });
+
+  // 强制结案：原因必填，还要再确认一次
+  assert.deepEqual(buildDeviceAgentLostForceCloseRequest({ note: " 已吊销 ", acknowledged: true }), { ok: true, request: { note: "已吊销", acknowledged: true } });
+  assert.deepEqual(buildDeviceAgentLostForceCloseRequest({ note: "  ", acknowledged: false }), { ok: false, errors: ["noteRequired", "acknowledgeRequired"] });
+  assert.deepEqual(buildDeviceAgentLostForceCloseRequest({ note: "长".repeat(201), acknowledged: true }), { ok: false, errors: ["noteTooLong"] });
 }
 
 // ───────── 案件阶段与自动拍照 ─────────

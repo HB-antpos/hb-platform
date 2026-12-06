@@ -1,18 +1,20 @@
-// 丢失案件的两个小弹层：改锁屏留言与电话、已找回 / 误标。
+// 丢失案件的几个小弹层：改锁屏留言与电话、已找回 / 误标、强制结案。
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "react-native-paper";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { useDeviceAgentEditLostCase, useDeviceAgentLostFound } from "./hooks";
+import { useDeviceAgentEditLostCase, useDeviceAgentLostForceClose, useDeviceAgentLostFound } from "./hooks";
 import { resolveDeviceAgentErrorKey } from "./logic";
-import { ContactFields, CountedTextField, FieldError, FieldLabel, lostFormStyles, RadioOptions } from "./lost-form";
+import { CheckRow, ContactFields, CountedTextField, DangerNote, FieldError, FieldLabel, lostFormStyles, RadioOptions } from "./lost-form";
 import {
   buildDeviceAgentEditLostCaseRequest,
+  buildDeviceAgentLostForceCloseRequest,
   buildDeviceAgentLostFoundRequest,
   DEVICE_AGENT_LOST_FOUND_REASONS,
   DEVICE_AGENT_LOST_NOTE_MAX_LENGTH,
   type DeviceAgentLostContactError,
+  type DeviceAgentLostForceCloseFormError,
   type DeviceAgentLostFoundFormError,
 } from "./lost-logic";
 import { DEVICE_AGENT_ERROR_KEYS } from "./presentation";
@@ -148,6 +150,73 @@ function LostFoundForm({ deviceId, lostCase, t, onSubmitted }: Omit<LostCaseShee
       />
       {submitError ? <HintText tone="danger">{submitError}</HintText> : null}
       <ActionButton label={t("lost.found.submit")} variant="primary" loading={found.isPending} onPress={() => void submit()} />
+    </View>
+  );
+}
+
+export function LostForceCloseSheet({ visible, onDismiss, ...form }: LostCaseSheetProps) {
+  return (
+    <BusinessSheet visible={visible} title={form.t("lost.forceClose.title")} onDismiss={onDismiss}>
+      <LostForceCloseForm {...form} />
+    </BusinessSheet>
+  );
+}
+
+/** 强制结案会删掉解锁 PIN：平板还锁着又连不上总部的话，之后没有别的办法解锁，所以先用红底说清楚，再勾一次。 */
+function LostForceCloseForm({ deviceId, lostCase, t, onSubmitted }: Omit<LostCaseSheetProps, "visible" | "onDismiss">) {
+  const forceClose = useDeviceAgentLostForceClose(deviceId, lostCase.caseId);
+  const [note, setNote] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [errors, setErrors] = useState<DeviceAgentLostForceCloseFormError[]>([]);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const submit = async () => {
+    const result = buildDeviceAgentLostForceCloseRequest({ note, acknowledged });
+    if (!result.ok) {
+      setErrors(result.errors);
+      return;
+    }
+    setSubmitError(null);
+    try {
+      await forceClose.mutateAsync(result.request);
+      onSubmitted();
+    } catch (error) {
+      setSubmitError(t(resolveDeviceAgentErrorKey(error, "deviceAgent:lost.forceClose.failed", DEVICE_AGENT_ERROR_KEYS)));
+    }
+  };
+  const noteError = errors.includes("noteRequired")
+    ? t("lost.forceClose.noteRequired")
+    : errors.includes("noteTooLong")
+      ? t("lost.sheet.errors.noteTooLong", { max: DEVICE_AGENT_LOST_NOTE_MAX_LENGTH })
+      : null;
+
+  return (
+    <View style={lostFormStyles.body}>
+      <Text style={lostFormStyles.intro}>{t("lost.forceClose.intro")}</Text>
+      <DangerNote>{t("lost.forceClose.pinWarning")}</DangerNote>
+      <CountedTextField
+        label={t("lost.forceClose.note")}
+        value={note}
+        maxLength={DEVICE_AGENT_LOST_NOTE_MAX_LENGTH}
+        placeholder={t("lost.forceClose.notePlaceholder")}
+        error={noteError}
+        countText={t("lost.sheet.count", { count: note.trim().length, max: DEVICE_AGENT_LOST_NOTE_MAX_LENGTH })}
+        onChange={(value) => {
+          setNote(value);
+          setErrors((current) => current.filter((error) => error === "acknowledgeRequired"));
+        }}
+      />
+      <CheckRow
+        label={t("lost.forceClose.acknowledge")}
+        checked={acknowledged}
+        onToggle={() => {
+          setAcknowledged((value) => !value);
+          setErrors((current) => current.filter((error) => error !== "acknowledgeRequired"));
+        }}
+      />
+      {errors.includes("acknowledgeRequired") ? <FieldError>{t("lost.sheet.errors.acknowledgeRequired")}</FieldError> : null}
+      {submitError ? <HintText tone="danger">{submitError}</HintText> : null}
+      <ActionButton label={t("lost.forceClose.submit")} variant="danger" loading={forceClose.isPending} onPress={() => void submit()} />
     </View>
   );
 }

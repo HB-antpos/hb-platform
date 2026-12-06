@@ -451,6 +451,7 @@ export const DEVICE_AGENT_LOST_EVENT_COLORS: Record<DeviceAgentLostEventType | '
   ACKNOWLEDGED: 'blue',
   FOUND: 'blue',
   RELEASED: 'green',
+  FORCE_CLOSED: 'volcano',
   PIN_ERASED: 'default',
   UNKNOWN: 'default',
 }

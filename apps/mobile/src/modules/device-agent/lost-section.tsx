@@ -18,7 +18,7 @@ import {
 } from "./hooks";
 import { DEVICE_AGENT_TRACK_PAGE_SIZE, openDeviceAgentMaps, TrackList } from "./location-parts";
 import { findLatestDeviceAgentFix, getDeviceAgentAge, isDeviceAgentLostReconnectAlert, resolveDeviceAgentErrorKey } from "./logic";
-import { EditLostCaseSheet, LostFoundSheet } from "./lost-case-sheets";
+import { EditLostCaseSheet, LostForceCloseSheet, LostFoundSheet } from "./lost-case-sheets";
 import {
   canExtendDeviceAgentLostAutoPhoto,
   getDeviceAgentLostAutoPhotoState,
@@ -214,7 +214,7 @@ function summaryRows(summary: DeviceAgentLostCaseSummary, detail: DeviceAgentLos
   return rows;
 }
 
-/** 丢失中的操作：改留言与电话、已找回、自动拍照续期 / 停止。已点「已找回」后都不能再改，只等平板确认。 */
+/** 丢失中的操作：改留言与电话、已找回、自动拍照续期 / 停止。已点「已找回」后都不能再改，只等平板确认；等不到的可以强制结案。 */
 function LostCaseActions({
   device,
   lostCase,
@@ -230,8 +230,29 @@ function LostCaseActions({
   t: Translate;
   onMessage: (message: string) => void;
 }) {
-  const [sheet, setSheet] = useState<"edit" | "found" | null>(null);
+  const [sheet, setSheet] = useState<"edit" | "found" | "forceClose" | null>(null);
   const autoPhoto = useDeviceAgentLostAutoPhoto(device.deviceId, lostCase.caseId);
+  const submitted = (messageKey: string) => {
+    // 先关弹层再提示：页面的 Snackbar 会被弹层的原生 Modal 压住。
+    setSheet(null);
+    onMessage(t(messageKey));
+  };
+  if (lostCase.status === "RELEASING") {
+    return (
+      <>
+        <HintText>{t("lost.forceClose.hint")}</HintText>
+        <ActionButton label={t("lost.actions.forceClose")} variant="danger" onPress={() => setSheet("forceClose")} />
+        <LostForceCloseSheet
+          visible={sheet === "forceClose"}
+          deviceId={device.deviceId}
+          lostCase={lostCase}
+          t={t}
+          onDismiss={() => setSheet(null)}
+          onSubmitted={() => submitted("lost.forceClose.success")}
+        />
+      </>
+    );
+  }
   if (lostCase.status !== "OPEN") return null;
   const autoPhotoState = getDeviceAgentLostAutoPhotoState(lostCase, now);
   // 续期等于再拍 72 小时，要有拍照权限；停止是收手，能管丢失模式的人都能点。
@@ -257,11 +278,6 @@ function LostCaseActions({
         { text: t(extend ? "lost.autoPhoto.extendOk" : "lost.autoPhoto.stopOk"), onPress: () => void submitAutoPhoto(action) },
       ],
     );
-  };
-  const submitted = (messageKey: string) => {
-    // 先关弹层再提示：页面的 Snackbar 会被弹层的原生 Modal 压住。
-    setSheet(null);
-    onMessage(t(messageKey));
   };
 
   return (

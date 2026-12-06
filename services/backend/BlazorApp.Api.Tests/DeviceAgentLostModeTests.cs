@@ -1072,6 +1072,89 @@ public sealed class DeviceAgentLostModeTests : IDisposable
     }
 
     [Fact]
+    public async Task 强制结案_要先点已找回_要写原因并勾确认_清掉PIN_只是离线的平板回来照样解除()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        var caseId = await MarkedAsync(service, device);
+        await HeartbeatAsync(service, device, Active(caseId, locked: true));
+        Assert.Equal(DeviceAgentErrorCodes.LostCaseNotFound, (await ForceCloseAsync(service, caseId + 1)).ErrorCode);
+        // 丢失中不能直接强制结案：先点「已找回」，找回的原因才有记录。
+        Assert.Equal(DeviceAgentErrorCodes.LostCaseState, (await ForceCloseAsync(service, caseId)).ErrorCode);
+
+        Assert.True((await FoundAsync(service, caseId)).Success);
+        Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, (await ForceCloseAsync(service, caseId, note: "  ")).ErrorCode);
+        Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, (await ForceCloseAsync(service, caseId, note: new string('长', 201))).ErrorCode);
+        Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, (await ForceCloseAsync(service, caseId, acknowledged: false)).ErrorCode);
+        Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, (await service.ForceCloseLostCaseAsync(caseId, null, "boss")).ErrorCode);
+        var waiting = await CaseAsync(caseId);
+        Assert.Equal("RELEASING", waiting.Status);
+        Assert.NotNull(waiting.PinCipher);
+
+        var closed = await ForceCloseAsync(service, caseId, note: " 刷机后重新登记了 ");
+        Assert.True(closed.Success, closed.Message);
+        Assert.Equal(("CLOSED", false), (closed.Data!.Status, closed.Data.PinAvailable));
+        var row = await CaseAsync(caseId);
+        Assert.Equal(("CLOSED", false), (row.Status, row.IsOpen));
+        Assert.Null(row.PinCipher);
+        Assert.Equal((Now, Now.AddDays(90)), (row.ClosedAtUtc, row.RetainUntilUtc));
+        var forced = Assert.Single(await EventsAsync(caseId, "FORCE_CLOSED"));
+        Assert.Equal(("boss", "10.0.0.8", "刷机后重新登记了"), (forced.Actor, forced.ClientIp, forced.Detail));
+        Assert.Single(await EventsAsync(caseId, "PIN_ERASED"));
+        Assert.Equal(DeviceAgentErrorCodes.LostPinUnavailable, (await service.GetLostCasePinAsync(caseId, "boss")).ErrorCode);
+        // 重复点：已经结案了，不再记一遍。
+        Assert.Equal(DeviceAgentErrorCodes.LostCaseState, (await ForceCloseAsync(service, caseId)).ErrorCode);
+
+        // 平板其实只是离线：回来时策略明确说不在丢失中，清密码指令也还在，照样自己解除；迟到的确认不再记。
+        Assert.True((await WaitAsync(service, device, $"{caseId}.1")).SyncNow);
+        var wire = await PolicyAsync(service, device);
+        Assert.False(wire.LostMode.Active);
+        Assert.Equal("reset_lock_password", Assert.Single(wire.Commands).Type);
+        await HeartbeatAsync(service, device, NotLost(releasedCaseId: caseId, pinCleared: true));
+        Assert.Empty(await EventsAsync(caseId, "RELEASED"));
+        Assert.Single(await EventsAsync(caseId, "FORCE_CLOSED"));
+    }
+
+    [Fact]
+    public async Task 吊销的平板_点已找回后等不到确认_强制结案才能结掉()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        var caseId = await MarkedAsync(service, device);
+        await HeartbeatAsync(service, device, Active(caseId, locked: true));
+        Assert.True((await service.RevokeDeviceAsync(device.DeviceId, "boss")).Success);
+        Assert.True((await FoundAsync(service, caseId)).Success);
+        Assert.Equal("RELEASING", (await CaseAsync(caseId)).Status);
+
+        Assert.True((await ForceCloseAsync(service, caseId)).Success);
+        Assert.Equal("CLOSED", (await CaseAsync(caseId)).Status);
+        Assert.Null((await DeviceDtoAsync(service, device)).LostCase);
+    }
+
+    [Fact]
+    public async Task 强制结案后重新标记_旧的清密码指令作废_平板还报旧案件也不影响新案件()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        var oldCase = await MarkedAsync(service, device);
+        await HeartbeatAsync(service, device, Active(oldCase, locked: true));
+        Assert.True((await FoundAsync(service, oldCase)).Success);
+        Assert.True((await ForceCloseAsync(service, oldCase)).Success);
+
+        var newCase = await MarkedAsync(service, device);
+        // 旧指令留着的话，会把新案件刚设上的 PIN 清掉。
+        var command = await _db.Queryable<DeviceAgentCommand>().SingleAsync();
+        Assert.Equal((DeviceAgentCommandStatuses.Cancelled, "CANCELLED_BY_LOST_MODE"), (command.Status, command.ResultDetail));
+        // 平板还停在旧案件、设着旧 PIN：不能当成新案件的 PIN 已设上，新 PIN 要继续发。
+        await HeartbeatAsync(service, device, Active(oldCase, locked: true));
+        Assert.Null((await CaseAsync(newCase)).PinAppliedAtUtc);
+        var wire = await PolicyAsync(service, device);
+        Assert.Equal((true, (long?)newCase), (wire.LostMode.Active, wire.LostMode.CaseId));
+        Assert.Matches("^[0-9]{8}$", wire.LostMode.Pin);
+        Assert.Empty(wire.Commands);
+    }
+
+    [Fact]
     public async Task 丢失中平板说自己不在丢失中_不结案_策略继续发丢失()
     {
         var service = CreateService();
@@ -1187,6 +1270,10 @@ public sealed class DeviceAgentLostModeTests : IDisposable
                 .GetCustomAttributes(typeof(HttpMethodAttribute), inherit: false)
                 .Cast<HttpMethodAttribute>()
                 .SelectMany(attribute => attribute.HttpMethods));
+        // 强制结案：案件还没点「已找回」时回 409。
+        var forceClose = new DeviceAgentLostForceCloseRequest { Note = "平板不会再联网", Acknowledged = true };
+        Assert.IsType<ConflictObjectResult>(await denied.ForceCloseLostCase(caseId, forceClose));
+        Assert.IsType<BadRequestObjectResult>(await denied.ForceCloseLostCase(caseId, new DeviceAgentLostForceCloseRequest()));
         Assert.IsType<NotFoundObjectResult>(await denied.GetLostCase(999));
         Assert.IsType<NotFoundObjectResult>(await denied.GetLostPrecheck(new string('0', 32)));
         Assert.IsType<BadRequestObjectResult>(await denied.GetLostCases("lost", null));
@@ -1293,6 +1380,14 @@ public sealed class DeviceAgentLostModeTests : IDisposable
     private static Task<ApiResponse<DeviceAgentLostCaseDto>> FoundAsync(
         DeviceAgentService service, long caseId, string reason = "FOUND", string? note = null) =>
         service.MarkLostCaseFoundAsync(caseId, new DeviceAgentLostFoundRequest { ReasonCode = reason, Note = note }, "boss");
+
+    private static Task<ApiResponse<DeviceAgentLostCaseDto>> ForceCloseAsync(
+        DeviceAgentService service, long caseId, string? note = "平板不会再联网", bool acknowledged = true) =>
+        service.ForceCloseLostCaseAsync(
+            caseId,
+            new DeviceAgentLostForceCloseRequest { Note = note, Acknowledged = acknowledged },
+            "boss",
+            "10.0.0.8");
 
     private static Task<ApiResponse<DeviceAgentLostCaseDto>> AutoPhotoAsync(
         DeviceAgentService service, long caseId, string action, bool acknowledged = true) =>

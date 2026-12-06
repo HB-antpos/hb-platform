@@ -1,7 +1,7 @@
-// 设备管家 · 受管平板列表：顶部计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
+// 设备管家 · 受管平板列表：最上面是「策略」入口（看和改在 policy-*.tsx），下面的计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
 // 丢失的平板带红标签、排最前；重新联网还没人处理的整张卡片标红。「丢失」计数只在有丢失平板时出现，平时不占位置。
 // 搜索参数 filter 可直接打开某个筛选（电池每日汇总推送带 filter=battery）。
-// 只做「看 + 进详情」；改策略、登记、吊销、改门店留在网页端（底部有提示）。
+// 登记、吊销、改门店留在网页端（底部有提示）。
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -11,7 +11,7 @@ import { StatusTag } from "@/components/device-management/primitives";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
-import { useDeviceAgentAccess, useDeviceAgentDevices, useDeviceAgentPolicyVersion, useMinuteClock } from "./hooks";
+import { useDeviceAgentAccess, useDeviceAgentDevices, useMinuteClock } from "./hooks";
 import {
   countDeviceAgentListFilters,
   filterDeviceAgentDevices,
@@ -22,6 +22,8 @@ import {
   type DeviceAgentListFilter,
 } from "./logic";
 import { getDeviceAgentLostCard } from "./lost-presentation";
+import { DeviceAgentPolicyEntry } from "./policy-entry";
+import { useDeviceAgentPolicy } from "./policy-hooks";
 import {
   formatDeviceAgentDate,
   formatDeviceAgentTitle,
@@ -59,7 +61,7 @@ export function DeviceAgentListScreen() {
   const requestedFilter = parseDeviceAgentListFilter(firstParam(params.filter));
   const access = useDeviceAgentAccess();
   const devicesQuery = useDeviceAgentDevices(access.canView);
-  const policyQuery = useDeviceAgentPolicyVersion(access.canView);
+  const policyQuery = useDeviceAgentPolicy(access.canView);
   const now = useMinuteClock();
   const [filter, setFilter] = useState<DeviceAgentListFilter>(requestedFilter ?? "all");
   // 页面没卸载、只换了搜索参数（如停在列表上又点了一条每日汇总推送）时，跟着切到参数指定的筛选。
@@ -104,6 +106,7 @@ export function DeviceAgentListScreen() {
   const showLost = counts.lost > 0 || filter === "lost";
   const header = (
     <View style={styles.listHeader}>
+      <DeviceAgentPolicyEntry policy={policyQuery.data ?? null} failed={policyQuery.isError} devices={devices} />
       <View style={[styles.stats, showLost && styles.statsTight]}>
         {FILTERS.filter((item) => item.value !== "lost" || showLost).map((item) => {
           const selected = filter === item.value;
@@ -168,7 +171,7 @@ export function DeviceAgentListScreen() {
         renderItem={({ item }) => (
           <DeviceAgentCard
             device={item}
-            policyVersion={policyQuery.data ?? null}
+            policyVersion={policyQuery.data?.policyVersion ?? null}
             now={now}
             t={t}
             onPress={() => router.push(buildDeviceAgentDetailHref(item.deviceId) as Href)}

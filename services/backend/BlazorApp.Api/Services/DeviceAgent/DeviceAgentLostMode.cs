@@ -139,6 +139,8 @@ public static class DeviceAgentLostEventTypes
     public const string Acknowledged = "ACKNOWLEDGED";
     public const string Found = "FOUND";
     public const string Released = "RELEASED";
+    /// <summary>没等到平板确认，总部手动结案。说明里是操作人写的原因。</summary>
+    public const string ForceClosed = "FORCE_CLOSED";
     public const string PinErased = "PIN_ERASED";
 }
 
@@ -253,6 +255,15 @@ public sealed class DeviceAgentLostFoundRequest
     /// <summary>FOUND 已找回 / MISTAKEN 误标。</summary>
     public string? ReasonCode { get; init; }
     public string? Note { get; init; }
+}
+
+public sealed class DeviceAgentLostForceCloseRequest
+{
+    /// <summary>为什么不等平板确认，必填，记进案件时间线。</summary>
+    public string? Note { get; init; }
+
+    /// <summary>「平板已经解锁，或者不再需要解锁」：结案会删掉 PIN，之后谁都看不到。</summary>
+    public bool Acknowledged { get; init; }
 }
 
 /// <summary>设备列表里的案件摘要。没有开着的案件时设备 DTO 的 LostCase 为 null。</summary>
