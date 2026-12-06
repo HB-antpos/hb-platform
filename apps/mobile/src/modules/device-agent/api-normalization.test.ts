@@ -89,6 +89,21 @@ import { getDeviceAgentErrorCode } from "./logic";
 
   assert.deepEqual(normalizeDeviceAgentDevices([{ deviceId: "" }, { deviceId: "a" }, null]).map((item) => item.deviceId), ["a"]);
   assert.deepEqual(normalizeDeviceAgentDevices({}), []);
+
+  // 收银端：旧版主后台不返回归 null；认不出的状态按「查不到」，ID 照常显示；多余字段不带进来
+  const register = (value: unknown) => normalizeDeviceAgentDevice({ deviceId: "d-4", cashierRegister: value }).cashierRegister;
+  assert.equal(register(undefined), null);
+  assert.equal(register({ deviceCode: "POS_1042_0713" }), null);
+  assert.deepEqual(register({ deviceCode: "POS_1042_0713", state: "BRAND_NEW", needsAttention: "yes", online: 1, hardwareId: "secret" }), {
+    deviceCode: "POS_1042_0713", state: "UNKNOWN", needsAttention: false, storeCode: null, online: false,
+    lastSeenAtUtc: null, reportedAtUtc: null, installedAppVersionCode: null, minimumAppVersionCode: null,
+  });
+  assert.deepEqual(register({
+    deviceCode: "", state: "APP_TOO_OLD", storeCode: "", installedAppVersionCode: 20, minimumAppVersionCode: 22,
+  }), {
+    deviceCode: null, state: "APP_TOO_OLD", needsAttention: false, storeCode: null, online: false,
+    lastSeenAtUtc: null, reportedAtUtc: null, installedAppVersionCode: 20, minimumAppVersionCode: 22,
+  });
 }
 
 // ───────── 电池：心跳里的电池一节、未结告警、估算健康度 ─────────

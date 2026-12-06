@@ -253,7 +253,8 @@ adb uninstall com.hbweb.deviceagent
 - 调用方身份在代码里核对（`core/CashierLink.kt`）：系统核对过的调用方包名必须是收银 App，且它当前的签名证书在 `core/ManagedPackages.kt` 的内置名单里。别的包、同名但签名不对的包一律 `CALLER_REJECTED`。
 - 收银 App 那一侧（`apps/pos-ipad/modules/hb-remote-assist`）只在系统认定管家是本机设备所有者时才发，并先确认这个 authority 确实由管家这个包提供。
 - 这份关联**只用于显示与选择放量范围，不是任何授权依据**；接口不返回任何本机信息，也不触发安装、同步等管理动作。管家把它记在本机，随下一次心跳带给总部。
-- 需要带这个接口的收银 App 原生包（PR 标题注明「需重建原生包」的那一版起）。旧版收银 App 不会报，心跳里 `cashier` 为 `null`，Web 上显示「还没有报上来」。
+- 需要带这个接口的收银 App 原生包（versionCode 22 起）。旧版收银 App 不会报，心跳里 `cashier` 为 `null`。
+- 显示：网页端和员工 App 的设备管家都有「收银端」一项，可按 ID 搜索，点 ID 打开「设备管理」。主后台拿这个 `deviceCode` 对照收银端登记表，给出登记状态（正常、门店不一致、停用、锁定、待确认、登记表里没有）；没有 ID 时写明原因（收银 App 太旧、没装、没注册或没人登录过）。判定见主后台 `DeviceAgentService.CashierRegister.cs`。
 
 ## 远程重置锁屏密码（管家端与主后台已做，Web 按钮未做）
 

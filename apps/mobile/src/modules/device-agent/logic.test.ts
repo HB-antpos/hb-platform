@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   formatDeviceAgentBatteryTemperature,
   getDeviceAgentBatteryCellState,
@@ -27,6 +28,8 @@ import {
   getDeviceAgentPhotoCommandState,
   getDeviceAgentPhotoPrecheckBlocker,
   getDeviceAgentPhotoUnavailableReason,
+  getDeviceAgentDeviceStatus,
+  getDeviceAgentRegisterView,
   isDeviceAgentPhotoViewable,
   parseDeviceAgentPhotoResultDetail,
   sortDeviceAgentPhotos,
@@ -55,8 +58,10 @@ import {
   getDeviceAgentKioskOverrideModeTag,
   getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
+  getDeviceAgentRegisterCard,
+  getDeviceAgentRegisterDetail,
 } from "./presentation";
-import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentPhotoPrecheck } from "./types";
+import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCashierRegister, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentPhotoPrecheck } from "./types";
 
 const NOW = Date.parse("2026-12-06T08:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -106,6 +111,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     lostCase: null,
     canMarkLost: false,
     lostUnavailableReason: null,
+    cashierRegister: null,
     ...overrides,
   };
 }
@@ -193,20 +199,20 @@ assert.equal(
   assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, lost: 0, online: 1, offline: 2, locked: 2, battery: 0 });
   assert.equal(isDeviceAgentKioskEngaged(list[3]), false, "已吊销的锁机状态是旧的，不算锁机中");
   assert.deepEqual(
-    filterDeviceAgentDevices(list, { filter: "all", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices(list, { filter: "all", storeCode: null, keyword: "" }, NOW).map((item) => item.deviceId),
     ["online-locked", "offline", "never", "revoked"],
   );
   assert.deepEqual(
-    filterDeviceAgentDevices([list[3], list[0]], { filter: "all", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices([list[3], list[0]], { filter: "all", storeCode: null, keyword: "" }, NOW).map((item) => item.deviceId),
     ["online-locked", "revoked"],
     "已吊销的沉到最后",
   );
   assert.deepEqual(
-    filterDeviceAgentDevices(list, { filter: "offline", storeCode: "1013", serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices(list, { filter: "offline", storeCode: "1013", keyword: "" }, NOW).map((item) => item.deviceId),
     ["offline", "never"],
   );
   assert.deepEqual(
-    filterDeviceAgentDevices(list, { filter: "all", storeCode: null, serialKeyword: " sms-R5 " }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices(list, { filter: "all", storeCode: null, keyword: " sms-R5 " }, NOW).map((item) => item.deviceId),
     ["offline"],
     "序列号搜索忽略大小写与空白",
   );
@@ -300,11 +306,11 @@ assert.equal(
   ];
   assert.equal(countDeviceAgentListFilters(list, NOW).battery, 3);
   assert.deepEqual(
-    filterDeviceAgentDevices(list, { filter: "battery", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: null, keyword: "" }, NOW).map((item) => item.deviceId),
     ["alert", "watch", "watch-2"],
   );
   assert.deepEqual(
-    filterDeviceAgentDevices(list, { filter: "battery", storeCode: "1042", serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: "1042", keyword: "" }, NOW).map((item) => item.deviceId),
     ["watch", "watch-2"],
   );
   assert.equal(parseDeviceAgentListFilter("battery"), "battery");
@@ -312,6 +318,64 @@ assert.equal(
   assert.equal(parseDeviceAgentListFilter("BATTERY"), null);
   assert.equal(parseDeviceAgentListFilter(""), null);
   assert.equal(parseDeviceAgentListFilter(undefined), null);
+}
+
+// ───────── 收银端 ─────────
+{
+  const register = (overrides: Partial<DeviceAgentCashierRegister> = {}): DeviceAgentCashierRegister => ({
+    deviceCode: "POS_1042_0713", state: "OK", needsAttention: false, storeCode: "1042", online: false, lastSeenAtUtc: null, reportedAtUtc: null,
+    installedAppVersionCode: 22, minimumAppVersionCode: 22, ...overrides,
+  });
+  const view = (overrides: Partial<DeviceAgentCashierRegister>) => getDeviceAgentRegisterView(device({ cashierRegister: register(overrides) }));
+
+  assert.equal(getDeviceAgentRegisterView(device()), null, "旧版主后台没有这一项");
+  assert.equal(view({ state: "REVOKED", deviceCode: null }), null, "吊销前就没报过：没什么可说");
+  assert.deepEqual(view({ online: true }), { deviceCode: "POS_1042_0713", linkable: true, tone: "online", textKey: "ONLINE" });
+  assert.equal(view({ lastSeenAtUtc: minutesAgo(180) })?.textKey, "OFFLINE");
+  assert.deepEqual([view({})?.textKey, view({})?.tone], ["NEVER_ONLINE", "muted"]);
+  assert.deepEqual([view({ state: "DISABLED", needsAttention: true })?.tone, view({ state: "DISABLED", needsAttention: true })?.linkable], ["warning", true]);
+  assert.equal(view({ state: "SUPERSEDED" })?.tone, "warning", "不算需处理，但要看得出这条是旧的");
+  assert.equal(view({ state: "UNKNOWN" })?.tone, "muted", "查不到不等于有问题");
+  assert.equal(view({ state: "NOT_REGISTERED", needsAttention: true })?.linkable, false, "登记表里没有，点进去是空的");
+  assert.equal(view({ state: "REVOKED" })?.linkable, false);
+  assert.equal(view({ state: "NOT_REPORTED", deviceCode: null })?.linkable, false);
+
+  // 需处理：只看主后台的判断；失联、已吊销仍然优先
+  const bad = register({ state: "STORE_MISMATCH", needsAttention: true });
+  assert.equal(getDeviceAgentDeviceStatus(device({ cashierRegister: register() }), NOW), "healthy");
+  assert.equal(getDeviceAgentDeviceStatus(device({ cashierRegister: bad }), NOW), "attention");
+  assert.equal(getDeviceAgentDeviceStatus(device({ cashierRegister: register({ state: "SUPERSEDED" }) }), NOW), "healthy");
+  assert.equal(getDeviceAgentDeviceStatus(device({ cashierRegister: bad, lastHeartbeatAtUtc: minutesAgo(60 * 25) }), NOW), "stale");
+
+  // 搜索：收银端 ID 或序列号，忽略大小写与空白；没有 ID 的不误中
+  const list = [device({ deviceId: "with-id", cashierRegister: register() }), device({ deviceId: "no-id", cashierRegister: register({ deviceCode: null, state: "NOT_REPORTED" }) }), device({ deviceId: "old" })];
+  const search = (keyword: string) => filterDeviceAgentDevices(list, { filter: "all", storeCode: null, keyword }, NOW).map((item) => item.deviceId);
+  assert.deepEqual(search(" pos_1042 _0713"), ["with-id"]);
+  assert.deepEqual(search("0713"), ["with-id"]);
+  assert.deepEqual(search("7q2k"), ["with-id", "no-id", "old"]);
+
+  // 文案：每种状态的短句、整句中英文都有，占位都填得上
+  const cardKeys = ["ONLINE", "OFFLINE", "NEVER_ONLINE", "STORE_MISMATCH", "DISABLED", "LOCKED", "PENDING", "NOT_REGISTERED", "SUPERSEDED", "UNKNOWN", "REVOKED"];
+  const detailKeys = [...cardKeys, "NO_HEARTBEAT", "APP_MISSING", "APP_TOO_OLD", "NOT_REPORTED"];
+  for (const language of ["zh", "en"]) {
+    const messages = JSON.parse(readFileSync(new URL(`../../locales/${language}/screens/deviceAgent.json`, import.meta.url), "utf8")).register;
+    assert.deepEqual(Object.keys(messages.card).sort(), [...cardKeys].sort(), language);
+    assert.deepEqual(Object.keys(messages.detail).sort(), [...detailKeys].sort(), language);
+    const placeholders = new Set([...JSON.stringify(messages).matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]));
+    assert.deepEqual([...placeholders].sort(), ["age", "deviceStore", "installed", "minimum", "registerStore", "time"], language);
+  }
+  assert.deepEqual(getDeviceAgentRegisterCard(device({ cashierRegister: register({ lastSeenAtUtc: minutesAgo(180) }) }), t, NOW), {
+    deviceCode: "POS_1042_0713",
+    tone: "muted",
+    text: 'deviceAgent:register.card.OFFLINE{"age":"deviceAgent:age.hours{\\"count\\":3}"}',
+  });
+  assert.deepEqual(getDeviceAgentRegisterCard(device({ cashierRegister: register({ deviceCode: null, state: "APP_MISSING" }) }), t, NOW), {
+    deviceCode: null,
+    tone: "muted",
+    text: "deviceAgent:register.notReported",
+  });
+  assert.equal(getDeviceAgentRegisterDetail(device({ cashierRegister: register() }), t, NOW)?.reportedAt, null, "没有上报时间就不写那一行");
+  assert.match(getDeviceAgentRegisterDetail(device({ storeCode: "1028", cashierRegister: bad }), t, NOW)?.text ?? "", /"registerStore":"1042","deviceStore":"1028"/);
 }
 
 // ───────── 卡片标签 ─────────

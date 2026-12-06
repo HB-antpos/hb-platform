@@ -18,6 +18,7 @@ import {
   getDeviceAgentConnectivity,
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentKnownValue,
+  getDeviceAgentRegisterView,
   isDeviceAgentKioskOverrideInactive,
   isDeviceAgentKioskPausedByLostMode,
   type DeviceAgentAge,
@@ -359,5 +360,59 @@ export function getDeviceAgentBatteryAlertTag(device: DeviceAgentDevice, t: Tran
     tone: DEVICE_AGENT_BATTERY_SEVERITY_TONES[top.severity],
     label: alerts.length > 1 ? `${label} +${alerts.length - 1}` : label,
     icon: "battery-alert-variant-outline",
+  };
+}
+
+// ───────────── 收银端 ─────────────
+
+export interface DeviceAgentRegisterCardModel {
+  deviceCode: string | null;
+  tone: "online" | "muted" | "warning";
+  text: string;
+}
+
+/**
+ * 卡片上的收银端一行：ID + 一句很短的状态（手机窄，整句解释在详情「状态」页签）。
+ * 还没报上来的不分原因，只写「收银端还没报上来」；没什么可说的返回 null。
+ */
+export function getDeviceAgentRegisterCard(device: DeviceAgentDevice, t: Translate, now = Date.now()): DeviceAgentRegisterCardModel | null {
+  const view = getDeviceAgentRegisterView(device);
+  if (!view) return null;
+  return {
+    deviceCode: view.deviceCode,
+    tone: view.tone,
+    text: view.deviceCode
+      ? t(`deviceAgent:register.card.${view.textKey}`, {
+        age: formatDeviceAgentAge(getDeviceAgentAge(device.cashierRegister?.lastSeenAtUtc, now), t),
+      })
+      : t("deviceAgent:register.notReported"),
+  };
+}
+
+export interface DeviceAgentRegisterDetailModel extends DeviceAgentRegisterCardModel {
+  linkable: boolean;
+  /** 「收银 App 08:21 报给管家」；没报过为 null。 */
+  reportedAt: string | null;
+}
+
+/** 详情「收银端 ID」一行：ID、整句状态（哪里不对、去哪里改）、收银 App 什么时候报的。 */
+export function getDeviceAgentRegisterDetail(device: DeviceAgentDevice, t: Translate, now = Date.now()): DeviceAgentRegisterDetailModel | null {
+  const view = getDeviceAgentRegisterView(device);
+  const register = device.cashierRegister;
+  if (!view || !register) return null;
+  return {
+    deviceCode: view.deviceCode,
+    linkable: view.linkable,
+    tone: view.tone,
+    text: t(`deviceAgent:register.detail.${view.textKey}`, {
+      age: formatDeviceAgentAge(getDeviceAgentAge(register.lastSeenAtUtc, now), t),
+      registerStore: register.storeCode || "—",
+      deviceStore: device.storeCode || "—",
+      installed: register.installedAppVersionCode ?? "—",
+      minimum: register.minimumAppVersionCode ?? "—",
+    }),
+    reportedAt: register.reportedAtUtc
+      ? t("deviceAgent:register.reportedAt", { time: formatDeviceAgentDateTime(register.reportedAtUtc, new Date(now)) })
+      : null,
   };
 }

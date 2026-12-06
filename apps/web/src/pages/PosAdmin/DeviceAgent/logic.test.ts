@@ -153,6 +153,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     lostCase: null,
     canMarkLost: false,
     lostUnavailableReason: null,
+    cashierRegister: null,
     ...overrides,
   }
 }

@@ -3,6 +3,7 @@
 // 电池监控的判断在 battery-logic.ts（照网页端 batteryLogic.ts）。
 import { getDeviceAgentBatteryMaxSeverity, isDeviceAgentBatteryAbnormal } from "./battery-logic";
 import type {
+  DeviceAgentCashierRegisterState,
   DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentFindCommandType,
@@ -72,7 +73,7 @@ export function isDeviceAgentKioskPausedByLostMode(device: DeviceAgentDevice): b
 
 /**
  * 一台平板的总体状态，按「最需要人知道的」优先：
- * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上 / 策略有问题 / 锁机需处理 > 正常。
+ * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上 / 策略有问题 / 锁机需处理 / 收银端登记需处理 > 正常。
  */
 export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date.now()): DeviceAgentDeviceStatus {
   if (device.revokedAtUtc) return "revoked";
@@ -86,7 +87,39 @@ export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date
     return "attention";
   }
   if (device.kioskNeedsAttention && !isDeviceAgentKioskPausedByLostMode(device)) return "attention";
+  if (device.cashierRegister?.needsAttention) return "attention";
   return "healthy";
+}
+
+/**
+ * 「收银端」这一项怎么显示（照网页端 registerLogic）。登记状态、要不要处理都由主后台判定，这里只决定用哪句话、什么颜色、ID 能不能点。
+ * 旧版主后台没有这一项、或吊销前就没报过 ID 的返回 null：没什么可说，不显示。
+ */
+export type DeviceAgentRegisterTextKey = Exclude<DeviceAgentCashierRegisterState, "OK"> | "ONLINE" | "OFFLINE" | "NEVER_ONLINE";
+
+export interface DeviceAgentRegisterView {
+  deviceCode: string | null;
+  /** ID 能不能点进「设备管理」。已吊销的只是历史，登记表里没有的点进去也是空的，都不能点。 */
+  linkable: boolean;
+  tone: "online" | "muted" | "warning";
+  textKey: DeviceAgentRegisterTextKey;
+}
+
+export function getDeviceAgentRegisterView(device: DeviceAgentDevice): DeviceAgentRegisterView | null {
+  const register = device.cashierRegister;
+  if (!register || (register.state === "REVOKED" && !register.deviceCode)) return null;
+  const textKey: DeviceAgentRegisterTextKey = register.state !== "OK"
+    ? register.state
+    : register.online
+      ? "ONLINE"
+      : register.lastSeenAtUtc ? "OFFLINE" : "NEVER_ONLINE";
+  return {
+    deviceCode: register.deviceCode,
+    linkable: Boolean(register.deviceCode) && register.state !== "REVOKED" && register.state !== "NOT_REGISTERED",
+    // 同一个 ID 有两条管家记录：不算要处理，但要看得出这条是旧的。
+    tone: textKey === "ONLINE" ? "online" : register.needsAttention || register.state === "SUPERSEDED" ? "warning" : "muted",
+    textKey,
+  };
 }
 
 /**
@@ -623,20 +656,22 @@ export function listDeviceAgentStoreCodes(devices: DeviceAgentDevice[]): string[
 export interface DeviceAgentListQuery {
   filter: DeviceAgentListFilter;
   storeCode: string | null;
-  serialKeyword: string;
+  /** 收银端 ID 或序列号的一部分。 */
+  keyword: string;
 }
 
 /**
- * 筛选 + 排序：顶部计数筛选、门店、序列号关键字（忽略大小写与空白）。
+ * 筛选 + 排序：顶部计数筛选、门店、关键字（收银端 ID 或序列号，忽略大小写与空白）。
  * 有丢失案件的排最前（重新联网没处理的在最上面），已吊销的沉到最后（多半是同一台平板的旧登记），其余保持主后台的顺序（门店号、登记时间）。
  * 「电池异常」按最高级别降序（告警在前、关注在后），同级保持原顺序（与网页端一致），不按丢失排。
  */
 export function filterDeviceAgentDevices(devices: DeviceAgentDevice[], query: DeviceAgentListQuery, now = Date.now()): DeviceAgentDevice[] {
-  const keyword = query.serialKeyword.replace(/\s/g, "").toUpperCase();
+  const normalize = (value: string | null | undefined) => (value ?? "").replace(/\s/g, "").toUpperCase();
+  const keyword = normalize(query.keyword);
   const matched = devices.filter((device) =>
     matchesDeviceAgentListFilter(device, query.filter, now)
     && (!query.storeCode || device.storeCode === query.storeCode)
-    && (!keyword || (device.serialNumber ?? "").replace(/\s/g, "").toUpperCase().includes(keyword)),
+    && (!keyword || [device.cashierRegister?.deviceCode, device.serialNumber].some((value) => normalize(value).includes(keyword))),
   );
   if (query.filter === "battery") {
     const ordered = matched

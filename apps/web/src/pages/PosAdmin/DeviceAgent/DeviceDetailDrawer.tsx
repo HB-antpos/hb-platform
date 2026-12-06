@@ -4,6 +4,7 @@ import type { DeviceAgentDevice } from '../../../types/deviceAgent'
 import BatterySection from './BatterySection'
 import {
   DeviceAgentKioskTag,
+  DeviceAgentRegisterDetail,
   DeviceAgentStatusTags,
   EMPTY_VALUE,
   formatDeviceAgentDateTime,
@@ -182,6 +183,9 @@ export default function DeviceDetailDrawer({
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Descriptions bordered size="small" column={columns} styles={LABEL_NOWRAP}>
             <Descriptions.Item label={t('deviceAgent.detail.store')} span={2}>{storeLabel}</Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.detail.register')} span={2}>
+              <DeviceAgentRegisterDetail device={device} t={t} />
+            </Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.detail.deviceId')} span={2}>
               <Typography.Text code copyable style={{ overflowWrap: 'anywhere' }}>{device.deviceId}</Typography.Text>
             </Descriptions.Item>
@@ -380,24 +384,6 @@ export default function DeviceDetailDrawer({
                   {device.appliedPolicyVersion
                     ? t('deviceAgent.policyVersion', { version: device.appliedPolicyVersion })
                     : EMPTY_VALUE}
-                </Descriptions.Item>
-                <Descriptions.Item label={t('deviceAgent.detail.cashier')} span={2}>
-                  {heartbeat?.cashier ? (
-                    <Space size={8} wrap>
-                      <Typography.Text style={{ overflowWrap: 'anywhere' }}>
-                        {t('deviceAgent.detail.cashierValue', {
-                          deviceCode: heartbeat.cashier.deviceCode,
-                          storeCode: heartbeat.cashier.storeCode,
-                        })}
-                      </Typography.Text>
-                      {/* 管家登记的门店和收银机注册的门店不是同一个：多半是平板换了店没重新登记，提醒核对。 */}
-                      {heartbeat.cashier.storeCode !== device.storeCode ? (
-                        <Typography.Text type="warning">{t('deviceAgent.detail.cashierStoreMismatch')}</Typography.Text>
-                      ) : null}
-                    </Space>
-                  ) : (
-                    <Typography.Text type="secondary">{t('deviceAgent.detail.cashierNone')}</Typography.Text>
-                  )}
                 </Descriptions.Item>
               </Descriptions>
 
