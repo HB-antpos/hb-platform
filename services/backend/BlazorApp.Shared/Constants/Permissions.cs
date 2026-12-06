@@ -589,6 +589,37 @@ namespace BlazorApp.Shared.Constants
                 public const string Manage =
                     "DeviceRegistration.MobileActivationCodes.Manage";
             }
+
+            /// <summary>安卓平板「设备管家」里单独授权的高敏操作。</summary>
+            public static class DeviceAgent
+            {
+                /// <summary>远程清空受管平板的锁屏密码。</summary>
+                public const string ResetLockPassword =
+                    "DeviceRegistration.DeviceAgent.ResetLockPassword";
+
+                /// <summary>查看受管平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）。</summary>
+                public const string ViewLocation =
+                    "DeviceRegistration.DeviceAgent.ViewLocation";
+
+                /// <summary>让受管平板立即定位、远程响铃或停止响铃（查找设备）。</summary>
+                public const string FindDevice =
+                    "DeviceRegistration.DeviceAgent.FindDevice";
+
+                /// <summary>让受管平板前后摄像头各拍一张照片（查找设备 · 远程拍照，须填理由）。</summary>
+                public const string TakePhoto =
+                    "DeviceRegistration.DeviceAgent.TakePhoto";
+
+                /// <summary>查看、下载、保全或删除受管平板的远程照片。</summary>
+                public const string ViewPhoto =
+                    "DeviceRegistration.DeviceAgent.ViewPhoto";
+
+                /// <summary>
+                /// 接收受管平板电池提醒（每天悉尼 8 点汇总 + 告警级即时推送，站内通知与 App 推送）。
+                /// 只发总部：默认不授给任何角色，按人授权；超级管理员角色自动拥有。
+                /// </summary>
+                public const string BatteryAlert =
+                    "DeviceRegistration.DeviceAgent.BatteryAlert";
+            }
         }
 
         public static class LocalPurchase
