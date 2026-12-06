@@ -459,6 +459,7 @@
     <Compile Include="DeviceAgentBatteryPhase2Tests.cs" />
     <Compile Include="DeviceAgentPhotoTests.cs" />
     <Compile Include="DeviceAgentServiceTests.cs" />
+    <Compile Include="DeviceAgentServiceTests.KioskOverride.cs" />
     <Compile Include="AppUpdatePolicySchemaMigratorSqlServerIntegrationTests.cs" />
     <Compile Include="PosHandheldUpdateDecisionServiceTests.cs" />
     <Compile Include="PosHandheldUpdatePolicyServiceTests.cs" />

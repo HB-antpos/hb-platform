@@ -74,6 +74,23 @@ public sealed class DeviceAgentDevice : BaseEntity
 
     [SugarColumn(Length = 100, IsNullable = true)]
     public string? RevokedBy { get; set; }
+
+    /// <summary>
+    /// 这台平板的锁机设置：null 或 follow = 跟随策略（按门店范围），lock = 强制锁机，unlock = 强制不锁。
+    /// 只在策略里锁机总开关打开时起作用。列由版本化迁移 20261206.006 加上；每次修改另记一行 DeviceAgentKioskOverrideChange。
+    /// </summary>
+    [SugarColumn(Length = 10, IsNullable = true)]
+    public string? KioskOverride { get; set; }
+
+    /// <summary>最近一次设置锁机时写的备注（为什么强制，例如「测试机」「屏幕坏了待修」）。</summary>
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? KioskOverrideNote { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? KioskOverrideChangedAtUtc { get; set; }
+
+    [SugarColumn(Length = 100, IsNullable = true)]
+    public string? KioskOverrideChangedBy { get; set; }
 }
 
 /// <summary>
@@ -539,4 +556,44 @@ public sealed class DeviceAgentPhotoEvent
     /// <summary>理由说明、保全 / 删除理由、上传的尺寸等。</summary>
     [SugarColumn(Length = 200, IsNullable = true)]
     public string? Detail { get; set; }
+}
+
+/// <summary>
+/// 单台平板「锁机设置」的修改记录：每改一次写一行，记下谁、什么时候、从什么改成什么。
+/// 当前设置在 DeviceAgentDevice.KioskOverride 上，这张表只用来追溯，不参与下发。
+/// 表由版本化迁移 20261206.006 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentKioskOverrideChange")]
+public sealed class DeviceAgentKioskOverrideChange : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>修改时这台平板登记的门店（之后改门店不回改）。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>改之前的设置：follow / lock / unlock。</summary>
+    [SugarColumn(Length = 10, IsNullable = false)]
+    public string FromMode { get; set; } = string.Empty;
+
+    /// <summary>改之后的设置：follow / lock / unlock。</summary>
+    [SugarColumn(Length = 10, IsNullable = false)]
+    public string ToMode { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? Note { get; set; }
+
+    [SugarColumn(Length = 100, IsNullable = false)]
+    public string ChangedBy { get; set; } = string.Empty;
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime ChangedAtUtc { get; set; }
 }

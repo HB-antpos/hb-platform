@@ -22,7 +22,7 @@ import {
   DeviceAgentAge,
   DeviceAgentAppCell,
   DeviceAgentBatteryCell,
-  DeviceAgentKioskTag,
+  DeviceAgentKioskCell,
   DeviceAgentStatusTag,
   EMPTY_VALUE,
   TwoLine,
@@ -296,8 +296,8 @@ export default function DeviceAgentPage() {
     {
       title: t('deviceAgent.columns.kiosk'),
       key: 'kiosk',
-      width: 110,
-      render: (_, device) => <DeviceAgentKioskTag device={device} t={t} />,
+      width: 120,
+      render: (_, device) => <DeviceAgentKioskCell device={device} t={t} />,
     },
     {
       title: t('deviceAgent.columns.battery'),
@@ -405,7 +405,7 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1650 }}
+              scroll={{ x: 1660 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (
@@ -424,6 +424,7 @@ export default function DeviceAgentPage() {
           loading={policyLoading}
           loadError={policyError}
           stores={stores}
+          devices={devices}
           canManage={canManage}
           onReload={loadPolicy}
           onSaved={setPolicy}
@@ -437,6 +438,7 @@ export default function DeviceAgentPage() {
         onResetLockPassword={setLockResetTarget}
         canCreateUnlockCode={canManage}
         onCreateUnlockCode={setUnlockTarget}
+        canEditKioskOverride={canManage}
         canFindDevice={canFindDevice}
         canViewLocation={canViewLocation}
         canTakePhoto={canTakePhoto}

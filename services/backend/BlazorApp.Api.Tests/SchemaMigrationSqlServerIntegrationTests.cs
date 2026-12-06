@@ -3495,6 +3495,71 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家单台锁机设置_缺设备表报54970_四列可重复加且不动存量行_修改记录表可重复建_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missingDevice = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql));
+        Assert.Equal(54970, missingDevice.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        var missingTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+        Assert.Equal(54971, missingTable.Number);
+
+        // 加列前就登记好的平板：迁移只加可空列，这一行照旧，四列为空（= 跟随策略）。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt, IsDeleted)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000bb', REPLICATE(N'b', 32), REPLICATE(N'0', 64), N'1042',
+                    SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME(), 0);
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentDevice
+                WHERE KioskOverride IS NULL AND KioskOverrideNote IS NULL
+                  AND KioskOverrideChangedAtUtc IS NULL AND KioskOverrideChangedBy IS NULL) <> 1
+                THROW 54979, N'existing device row changed', 1;
+            INSERT dbo.DeviceAgentKioskOverrideChange (DeviceRowId, DeviceId, StoreCode, FromMode, ToMode, ChangedBy, ChangedAtUtc, CreatedAt)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000bb', REPLICATE(N'b', 32), N'1042', N'follow', N'lock', N'admin',
+                    SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentKioskOverrideChange) <> 1
+                THROW 54979, N'change rows lost', 1;
+            """);
+
+        foreach (var (drift, code) in new (string, int)[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN KioskOverride nvarchar(20) NULL;", 54972),
+            ("ALTER TABLE dbo.DeviceAgentKioskOverrideChange ALTER COLUMN Note nvarchar(100) NULL;", 54972),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+        }
+
+        await ExecuteNonQueryAsync(main, """
+            ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN KioskOverride nvarchar(10) NULL;
+            ALTER TABLE dbo.DeviceAgentKioskOverrideChange ALTER COLUMN Note nvarchar(200) NULL;
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentKioskOverrideChange_Device] ON dbo.DeviceAgentKioskOverrideChange;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+        Assert.Equal(54973, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_远程拍照_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
@@ -3504,6 +3569,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
         await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
 
         // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
         using var db = new SqlSugar.SqlSugarClient(
@@ -3761,6 +3827,17 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         })).Data!.Items);
         Assert.Equal(("device-agent", uploaded.Data.PhotoId, "front"), (uploadedEvent.Actor, uploadedEvent.PhotoId!.Value, uploadedEvent.Lens));
 
+        // 设备级锁机在真表上走一遍：设成强制锁机（更新四列 + 自增编号的修改记录，同一个事务）→ 列表与记录都读得回来。
+        var forced = await service.SetKioskOverrideAsync(
+            enrolled.Data.DeviceId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSetKioskOverrideRequest { Mode = "lock", Note = "测试机" },
+            "admin");
+        Assert.True(forced.Success, forced.Message);
+        Assert.Equal("lock", Assert.Single((await service.ListDevicesAsync()).Data!).KioskOverride);
+        var overrideHistory = Assert.Single((await service.GetKioskOverrideHistoryAsync(enrolled.Data.DeviceId)).Data!);
+        Assert.Equal(1, overrideHistory.Id);
+        Assert.Equal(("follow", "lock", "测试机"), (overrideHistory.FromMode, overrideHistory.ToMode, overrideHistory.Note));
+
         var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
         Assert.NotNull(revoked.Data!.RevokedAtUtc);
         Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
@@ -3771,6 +3848,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
         await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
     }
 
     private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider

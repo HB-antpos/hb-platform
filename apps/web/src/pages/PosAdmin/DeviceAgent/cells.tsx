@@ -18,6 +18,7 @@ import {
   formatDeviceAgentMinutes,
   getDeviceAgentAge,
   getDeviceAgentAppState,
+  isDeviceAgentKioskOverrideInactive,
   type DeviceAgentDeviceStatus,
 } from './logic'
 
@@ -117,6 +118,41 @@ export function DeviceAgentKioskTag({ device, t }: { device: DeviceAgentDevice; 
         {t(`deviceAgent.kiosk.state.${state}`)}
       </Tag>
     </Tooltip>
+  )
+}
+
+/**
+ * 本机锁机设置的小标签（列表「锁机」列、详情共用）：跟随策略时不显示；单独设成强制锁机 / 强制不锁的才标出来。
+ * 策略里锁机总开关关着时本机设置不起作用，标签改成灰色，提示里说明。
+ */
+export function DeviceAgentKioskOverrideTag({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  if (device.kioskOverride === 'follow') {
+    return null
+  }
+  const inactive = isDeviceAgentKioskOverrideInactive(device)
+  const hint = [
+    t(`deviceAgent.kioskOverride.tagHint.${device.kioskOverride}`),
+    inactive ? t('deviceAgent.kioskOverride.tagInactiveHint') : null,
+  ].filter(Boolean).join(' ')
+  return (
+    <Tooltip title={hint}>
+      <Tag color={inactive ? 'default' : 'purple'} style={{ marginInlineEnd: 0 }}>
+        {t(`deviceAgent.kioskOverride.tag.${device.kioskOverride}`)}
+      </Tag>
+    </Tooltip>
+  )
+}
+
+/** 列表「锁机」列：平板上报的锁机状态，下面再标出单独设置过的平板。 */
+export function DeviceAgentKioskCell({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  if (device.kioskOverride === 'follow') {
+    return <DeviceAgentKioskTag device={device} t={t} />
+  }
+  return (
+    <Space direction="vertical" size={4}>
+      <DeviceAgentKioskTag device={device} t={t} />
+      <DeviceAgentKioskOverrideTag device={device} t={t} />
+    </Space>
   )
 }
 

@@ -27,6 +27,7 @@ import {
   getDeviceAgentBatteryLine,
   getDeviceAgentConnectivityTag,
   getDeviceAgentFindTag,
+  getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
 } from "./presentation";
 import { buildDeviceAgentDetailHref, firstParam } from "./routes";
@@ -225,6 +226,8 @@ function DeviceAgentCard({
   const revoked = Boolean(device.revokedAtUtc);
   const connectivity = getDeviceAgentConnectivityTag(device, t, now);
   const kiosk = getDeviceAgentKioskTag(device, t);
+  // 本机强制锁机 / 强制不锁时，紧跟锁机状态标出来（跟随策略不标）。
+  const kioskOverride = getDeviceAgentKioskOverrideTag(device, t);
   const find = getDeviceAgentFindTag(device, t);
   const batteryLine = getDeviceAgentBatteryLine(device, t);
   const batteryAlert = getDeviceAgentBatteryAlertTag(device, t);
@@ -255,6 +258,7 @@ function DeviceAgentCard({
             ) : (
               <StatusTag tone="muted" label={t("card.noKiosk")} icon="lock-question" />
             )}
+            {kioskOverride ? <StatusTag tone={kioskOverride.tone} label={kioskOverride.label} icon={kioskOverride.icon} /> : null}
             {find ? <StatusTag tone={find.tone} label={find.label} icon={find.icon} /> : null}
             {device.agentVersionName ? <StatusTag tone="muted" label={t("card.agent", { version: device.agentVersionName })} /> : null}
             {status === "attention" || status === "notOwner" ? (

@@ -137,6 +137,9 @@ internal sealed class SchemaMigrationCoordinator
     internal const string DeviceAgentLocationMigrationId = "20261206.002-device-agent-location";
     internal const string DeviceAgentBatteryMigrationId = "20261206.003-device-agent-battery";
     internal const string DeviceAgentPhotoMigrationId = "20261206.004-device-agent-photo";
+    // .005 留给电池监控第 2 期（PR #1642）；本步骤用 .006，两者互不依赖。
+    internal const string DeviceAgentKioskOverrideMigrationId = "20261206.006-device-agent-kiosk-override";
+    // 电池提醒权限码：号段 .005 早于 .006 登记，但 PR 后合入，按约定追加在迁移链末尾（与 .006 互不依赖，先后都能跑）。
     internal const string DeviceAgentBatteryAlertMigrationId = "20261206.005-device-agent-battery-alert";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
@@ -604,6 +607,11 @@ internal sealed class SchemaMigrationCoordinator
             DeviceAgentPhotoMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyDeviceAgentPhotoAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentKioskOverrideMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentKioskOverrideAsync(cancellationToken)
         ),
         new(
             DeviceAgentBatteryAlertMigrationId,
