@@ -119,6 +119,9 @@ public sealed class DeviceAgentWirePolicy
 
     /// <summary>查找设备（定位上报、远程响铃、唤醒通道）。每份策略都带；旧版管家不认识这一项，直接忽略。</summary>
     public DeviceAgentWireFindDevicePolicy FindDevice { get; init; } = new();
+
+    /// <summary>电池监控的采样间隔。每份策略都带，对所有受管平板一样；旧版管家不认识这一项，直接忽略。</summary>
+    public DeviceAgentBatteryPolicy Battery { get; init; } = new();
 }
 
 /// <summary>下发给管家的「查找设备」开关：这台平板在不在范围内，已经由服务端按门店算好。</summary>
@@ -237,6 +240,22 @@ public sealed class DeviceAgentPolicyDocument
 
     /// <summary>查找设备（定位上报 + 远程响铃）。这一项是后加的，旧策略正文里没有，按不启用处理。</summary>
     public DeviceAgentFindDevicePolicy FindDevice { get; set; } = new();
+
+    /// <summary>电池监控（第 1 期只有采样间隔）。这一项是后加的，旧策略正文里没有，按默认 5 分钟处理。</summary>
+    public DeviceAgentBatteryPolicy Battery { get; set; } = new();
+}
+
+/// <summary>
+/// 电池监控：对所有受管平板常开，不跟查找设备的开关和门店范围走（电池数据不涉及隐私，读取也不需要权限）。
+/// 管家插着电每 SampleIntervalMinutes 分钟采一次，没插电每 max(15, SampleIntervalMinutes) 分钟采一次；
+/// 0 表示不排采样闹钟，只在每次同步发心跳前采一条。字段名与管家的 PolicyParser 一一对应。
+/// </summary>
+public sealed class DeviceAgentBatteryPolicy
+{
+    public const int DefaultSampleIntervalMinutes = 5;
+    public const int MaxSampleIntervalMinutes = 60;
+
+    public int SampleIntervalMinutes { get; set; } = DefaultSampleIntervalMinutes;
 }
 
 /// <summary>
@@ -537,6 +556,76 @@ public sealed class DeviceAgentDeviceDto
 
     /// <summary>最近一条查找类指令（locate / ring / stop_ring）；从没下过为 null。</summary>
     public DeviceAgentCommandDto? LatestFindCommand { get; init; }
+
+    /// <summary>最近一次心跳里带着 battery 一节（管家版本支持电池监控）。当前电池状态在心跳原文的 battery.current 里。</summary>
+    public bool BatteryReporting { get; init; }
+
+    /// <summary>这台平板未结案的电池告警，按级别降序、开始时间降序；没有为空列表。</summary>
+    public List<DeviceAgentBatteryAlertDto> BatteryAlerts { get; init; } = new();
+}
+
+/// <summary>一次电池异常。AlertType 见 <see cref="DeviceAgentBatteryAlertTypes"/>；Severity 1 关注、2 告警。</summary>
+public sealed class DeviceAgentBatteryAlertDto
+{
+    public long Id { get; init; }
+    public string AlertType { get; init; } = string.Empty;
+    public int Severity { get; init; }
+    public DateTime OpenedAtUtc { get; init; }
+    public DateTime LastSeenAtUtc { get; init; }
+    public DateTime? ClosedAtUtc { get; init; }
+
+    /// <summary>主后台写好的中文证据说明，网页原样显示。</summary>
+    public string? Detail { get; init; }
+}
+
+/// <summary>一台平板的电池曲线与告警（GET devices/{deviceId}/battery?days=1|7|30）。</summary>
+public sealed class DeviceAgentBatteryHistoryDto
+{
+    public string DeviceId { get; init; } = string.Empty;
+    public string StoreCode { get; init; } = string.Empty;
+    public int Days { get; init; }
+    public DateTime? LastHeartbeatAtUtc { get; init; }
+
+    /// <summary>days=1/7 时是这段时间的原始样本（时间已按时钟差校正），按时间升序；days=30 时为空。</summary>
+    public List<DeviceAgentBatterySampleDto> Samples { get; init; } = new();
+
+    /// <summary>最近 days 个悉尼日（不含今天）的每日汇总，按日期升序；没数据的天不出现。</summary>
+    public List<DeviceAgentBatteryDailyDto> Daily { get; init; } = new();
+
+    /// <summary>未结的告警加最近 30 天内结案的，按开始时间降序。</summary>
+    public List<DeviceAgentBatteryAlertDto> Alerts { get; init; } = new();
+}
+
+public sealed class DeviceAgentBatterySampleDto
+{
+    public DateTime SampledAtUtc { get; init; }
+    public int? Level { get; init; }
+    public int? Status { get; init; }
+    public int? Plugged { get; init; }
+    public int? TemperatureDeciC { get; init; }
+    public int? VoltageMv { get; init; }
+    public int? Health { get; init; }
+    public int? ChargingState { get; init; }
+    public int? ThermalStatus { get; init; }
+}
+
+public sealed class DeviceAgentBatteryDailyDto
+{
+    /// <summary>悉尼日期，yyyy-MM-dd。</summary>
+    public string StatDate { get; init; } = string.Empty;
+    public int SampleCount { get; init; }
+    public int PluggedMinutes { get; init; }
+    public int? MinLevel { get; init; }
+    public int? MaxLevel { get; init; }
+    public int? MaxTemperatureDeciC { get; init; }
+    public int? AvgTemperatureDeciC { get; init; }
+    public int MinutesAtOrAbove42C { get; init; }
+    public int MinutesAtOrAbove45C { get; init; }
+    public int PluggedNotChargingMinutes { get; init; }
+    public int? MaxPluggedDropIn60Min { get; init; }
+    public int? LastHealth { get; init; }
+    public int? LastCycleCount { get; init; }
+    public int? MaxThermalStatus { get; init; }
 }
 
 /// <summary>一台平板的位置记录（新的在前）。坐标属于敏感信息，只走这个要单独权限的接口。</summary>

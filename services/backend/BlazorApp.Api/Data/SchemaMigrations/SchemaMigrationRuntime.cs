@@ -368,6 +368,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyDeviceAgentLocationAsync(CancellationToken cancellationToken);
 
+    Task ApplyDeviceAgentBatteryAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentBatteryAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2346,6 +2350,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             DeviceAgentLocationSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentBatteryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatterySchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 三张电池表的列、主键与索引签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentBatteryAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentBatteryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatterySchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

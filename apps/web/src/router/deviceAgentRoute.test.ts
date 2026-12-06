@@ -69,6 +69,21 @@ for (const file of ['index.tsx', 'DeviceDetailDrawer.tsx', 'FindDeviceSection.ts
   assert(!text.includes('tile.openstreetmap.org'), `${file} 不得直接加载 OSM 图块`)
   assert(!/from 'leaflet'/.test(text), `${file} 不得静态导入 Leaflet`)
 }
+// 电池曲线：手写 SVG 按需加载，不进设备管家页的主 chunk；曲线组件运行时只依赖同目录的纯计算文件（类型导入除外），不引图表库。
+const batterySection = source('src/pages/PosAdmin/DeviceAgent/BatterySection.tsx')
+const batteryChart = source('src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx')
+assert(batterySection.includes("const BatteryChart = lazy(() => import('./BatteryChart'))"), '电池曲线必须 lazy() 按需加载')
+// 多行 import 也要认：花括号里没有引号，[^']*? 不会越过上一条 import 的路径。
+const batteryChartLocalImports = [...batteryChart.matchAll(/^import (?!type )[^;']*?from '(\.[^']*)'/gm)].map((match) => match[1])
+assert(batteryChartLocalImports.includes('./batteryChartLogic'), '电池曲线组件的计算放在 batteryChartLogic.ts')
+assert(
+  batteryChartLocalImports.every((path) => path === './batteryChartLogic'),
+  `电池曲线组件不得在运行时引用页面内的其他模块：${batteryChartLocalImports.join(', ')}`,
+)
+for (const text of [batteryChart, source('src/pages/PosAdmin/DeviceAgent/batteryChartLogic.ts')]) {
+  assert(!/from '(recharts|echarts|@ant-design\/charts|chart\.js|d3)/.test(text), '电池曲线不得引入图表库')
+}
+
 // 位置是敏感信息：没有「查看受管平板位置」权限时不请求位置接口；两个查找权限从权限码读，不复用设备注册的管理权限。
 assert(findDeviceSection.includes('if (canViewLocation)'), '没有查看位置权限时不得请求位置接口')
 assert(findDeviceSection.includes('{canViewLocation ? ('), '没有查看位置权限时不得显示位置区块')

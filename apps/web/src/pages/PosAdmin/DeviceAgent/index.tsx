@@ -17,9 +17,11 @@ import { useAuthStore } from '../../../store/auth'
 import type { DeviceAgentDevice, DeviceAgentPolicy } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
 import { P } from '../../../types/permissions'
+import { filterDeviceAgentBatteryAbnormal } from './batteryLogic'
 import {
   DeviceAgentAge,
   DeviceAgentAppCell,
+  DeviceAgentBatteryCell,
   DeviceAgentKioskTag,
   DeviceAgentStatusTag,
   EMPTY_VALUE,
@@ -69,6 +71,7 @@ export default function DeviceAgentPage() {
   const [stores, setStores] = useState<StoreOption[]>([])
   const [keyword, setKeyword] = useState('')
   const [attentionOnly, setAttentionOnly] = useState(false)
+  const [batteryAbnormalOnly, setBatteryAbnormalOnly] = useState(false)
   const [detailDeviceId, setDetailDeviceId] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<DeviceAgentDevice | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -133,7 +136,7 @@ export default function DeviceAgentPage() {
   const attentionCount = useMemo(() => countDeviceAgentAttention(devices), [devices])
   const visibleDevices = useMemo(() => {
     const needle = keyword.trim().toLowerCase()
-    return devices.filter((device) => {
+    const matched = devices.filter((device) => {
       if (attentionOnly && !ATTENTION_STATUSES.has(getDeviceAgentDeviceStatus(device))) {
         return false
       }
@@ -143,7 +146,9 @@ export default function DeviceAgentPage() {
       return [device.storeCode, storeNameMap.get(device.storeCode), device.manufacturer, device.model, device.serialNumber]
         .some((value) => value?.toLowerCase().includes(needle))
     })
-  }, [attentionOnly, devices, keyword, storeNameMap])
+    // 电池异常：只留有未结电池告警的平板，并按最高级别排序（告警在前、关注在后）。
+    return batteryAbnormalOnly ? filterDeviceAgentBatteryAbnormal(matched) : matched
+  }, [attentionOnly, batteryAbnormalOnly, devices, keyword, storeNameMap])
 
   const detailDevice = useMemo(
     () => devices.find((device) => device.deviceId === detailDeviceId) ?? null,
@@ -283,6 +288,12 @@ export default function DeviceAgentPage() {
       render: (_, device) => <DeviceAgentKioskTag device={device} t={t} />,
     },
     {
+      title: t('deviceAgent.columns.battery'),
+      key: 'battery',
+      width: 170,
+      render: (_, device) => <DeviceAgentBatteryCell device={device} t={t} />,
+    },
+    {
       title: t('deviceAgent.columns.heartbeat'),
       key: 'heartbeat',
       width: 100,
@@ -314,7 +325,7 @@ export default function DeviceAgentPage() {
     },
   ]
 
-  const filtered = Boolean(keyword.trim()) || attentionOnly
+  const filtered = Boolean(keyword.trim()) || attentionOnly || batteryAbnormalOnly
 
   return (
     <PageContainer
@@ -364,6 +375,11 @@ export default function DeviceAgentPage() {
               <Checkbox checked={attentionOnly} onChange={(event) => setAttentionOnly(event.target.checked)}>
                 {t('deviceAgent.attentionOnly')}
               </Checkbox>
+              <Tooltip title={t('deviceAgent.batteryAbnormalOnlyHint')}>
+                <Checkbox checked={batteryAbnormalOnly} onChange={(event) => setBatteryAbnormalOnly(event.target.checked)}>
+                  {t('deviceAgent.batteryAbnormalOnly')}
+                </Checkbox>
+              </Tooltip>
             </Space>
             <MeasuredTable<DeviceAgentDevice>
               metricId="pos-admin.device-agent.devices"
@@ -372,7 +388,7 @@ export default function DeviceAgentPage() {
               loading={devicesLoading}
               columns={columns}
               dataSource={visibleDevices}
-              scroll={{ x: 1480 }}
+              scroll={{ x: 1650 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (

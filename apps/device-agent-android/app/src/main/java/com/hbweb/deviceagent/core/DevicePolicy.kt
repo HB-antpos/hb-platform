@@ -75,6 +75,8 @@ data class DevicePolicy(
   val kiosk: KioskPolicy = KioskPolicy.OFF,
   /** 查找设备（定位上报、远程响铃、唤醒通道）。旧策略里没有这一节，按不启用处理。 */
   val findDevice: FindDevicePolicy = FindDevicePolicy.OFF,
+  /** 电池监控的采样间隔。对所有受管平板常开；旧策略里没有这一节，按默认 5 分钟采样。 */
+  val battery: BatteryPolicy = BatteryPolicy.DEFAULT,
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -135,7 +137,8 @@ object PolicyParser {
     val screen = parseScreen(root, problems)
     val kiosk = KioskPolicyParser.parse(root, problems)
     val findDevice = FindDevicePolicyParser.parse(root, problems)
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice)
+    val battery = BatteryPolicyParser.parse(root, problems)
+    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery)
   }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */

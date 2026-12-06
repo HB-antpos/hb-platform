@@ -77,6 +77,8 @@ data class Heartbeat(
   val location: LocationReport? = null,
   val sound: SoundStatus? = null,
   val wakeChannel: WakeChannelStatus? = null,
+  /** 电池监控：当前读数与一批本机样本。登记请求里的心跳不带；为 null 时心跳里连键都不出现。 */
+  val battery: BatteryReport? = null,
 )
 
 /** 与总部接口之间的 JSON 往来。主后台的响应统一包在 data 里，这里两种形状都认。 */
@@ -173,6 +175,8 @@ object AgentMessages {
         heartbeat.location?.let { put("location", it.toJson()) }
         heartbeat.sound?.let { put("sound", it.toJson()) }
         heartbeat.wakeChannel?.let { put("wakeChannel", it.toJson()) }
+        // 电池监控与查找设备无关：同步发心跳时（含未解锁时）都带；主后台以「心跳里有 battery 对象」判断管家版本支持。
+        heartbeat.battery?.let { put("battery", it.toJson()) }
       }
   }
 }

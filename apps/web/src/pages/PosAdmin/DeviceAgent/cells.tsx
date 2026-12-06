@@ -1,6 +1,19 @@
 import { Space, Tag, Tooltip, Typography } from 'antd'
 import type { TFunction } from 'i18next'
-import type { DeviceAgentDevice, DeviceAgentHeartbeatApp, DeviceAgentKioskState } from '../../../types/deviceAgent'
+import type { ReactNode } from 'react'
+import type {
+  DeviceAgentBatteryAlert,
+  DeviceAgentBatteryAlertSeverity,
+  DeviceAgentDevice,
+  DeviceAgentHeartbeatApp,
+  DeviceAgentKioskState,
+} from '../../../types/deviceAgent'
+import {
+  getDeviceAgentBatteryAlertType,
+  getDeviceAgentBatteryCellState,
+  getDeviceAgentBatterySummary,
+  getDeviceAgentPlugSources,
+} from './batteryLogic'
 import {
   formatDeviceAgentMinutes,
   getDeviceAgentAge,
@@ -179,6 +192,97 @@ export function DeviceAgentAppCell({ app, t }: { app: DeviceAgentHeartbeatApp | 
           {t(label)}
         </Tag>
       </Tooltip>
+    </Space>
+  )
+}
+
+/** 电池告警级别的颜色：1 关注橙色、2 告警红色。 */
+export const DEVICE_AGENT_BATTERY_SEVERITY_COLORS: Record<DeviceAgentBatteryAlertSeverity, string> = {
+  1: 'orange',
+  2: 'red',
+}
+
+/** 告警类型的文字：认识的翻成人话，认不出的（新版主后台加了类型）按原文显示。 */
+export function formatDeviceAgentBatteryAlertType(alertType: string, t: TFunction) {
+  const known = getDeviceAgentBatteryAlertType(alertType)
+  return known ? t(`deviceAgent.battery.alertType.${known}`) : alertType
+}
+
+/** 插电类型：「交流」「USB + 无线」；0 为「未插电」；读不到为 --。 */
+export function formatDeviceAgentPlugType(plugged: number | null | undefined, t: TFunction) {
+  const sources = getDeviceAgentPlugSources(plugged)
+  if (sources === null) {
+    return EMPTY_VALUE
+  }
+  return sources.length === 0
+    ? t('deviceAgent.battery.plugSource.none')
+    : sources.map((source) => t(`deviceAgent.battery.plugSource.${source}`)).join(' + ')
+}
+
+/**
+ * 一条电池告警的标签：颜色按级别；已结案的不上色（只在详情里出现）。提示里写级别和主后台给的证据原文。
+ */
+export function DeviceAgentBatteryAlertTag({ alert, t }: { alert: DeviceAgentBatteryAlert; t: TFunction }) {
+  const hint = [t(`deviceAgent.battery.severity.${alert.severity}`), alert.detail].filter(Boolean).join(' · ')
+  return (
+    <Tooltip title={hint}>
+      <Tag
+        color={alert.closedAtUtc ? undefined : DEVICE_AGENT_BATTERY_SEVERITY_COLORS[alert.severity]}
+        style={{ marginInlineEnd: 0 }}
+      >
+        {formatDeviceAgentBatteryAlertType(alert.alertType, t)}
+      </Tag>
+    </Tooltip>
+  )
+}
+
+/**
+ * 列表「电池」列：「87% · 插电 · 34.5 ℃」，插电类型和采样时间放在提示里；有未结告警时在下面列出告警标签。
+ * 没有电池数据时显示 --，提示里写原因（管家版本过旧 / 读不懂）。
+ */
+export function DeviceAgentBatteryCell({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  const state = getDeviceAgentBatteryCellState(device)
+  const current = device.lastHeartbeat?.battery?.current ?? null
+  let main: ReactNode
+  if (state === 'ok' && current) {
+    const summary = getDeviceAgentBatterySummary(current)
+    const text = [
+      summary.level,
+      summary.plugged === null ? null : t(`deviceAgent.battery.plugged.${summary.plugged ? 'yes' : 'no'}`),
+      summary.temperature,
+    ].filter(Boolean).join(' · ') || EMPTY_VALUE
+    main = (
+      <Tooltip
+        title={t('deviceAgent.battery.cellHint', {
+          plug: formatDeviceAgentPlugType(current.plugged, t),
+          at: formatDeviceAgentDateTime(current.atMs),
+        })}
+      >
+        <span style={{ whiteSpace: 'nowrap' }}>{text}</span>
+      </Tooltip>
+    )
+  } else {
+    let hint: string | null = null
+    if (state === 'notReporting') {
+      hint = t('deviceAgent.battery.notReported')
+    } else if (state === 'unreadable') {
+      hint = t('deviceAgent.battery.unreadable')
+    }
+    main = (
+      <Tooltip title={hint}>
+        <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+      </Tooltip>
+    )
+  }
+  if (device.batteryAlerts.length === 0) {
+    return main
+  }
+  return (
+    <Space direction="vertical" size={4}>
+      {main}
+      <Space size={[4, 4]} wrap>
+        {device.batteryAlerts.map((alert) => <DeviceAgentBatteryAlertTag key={alert.id} alert={alert} t={t} />)}
+      </Space>
     </Space>
   )
 }

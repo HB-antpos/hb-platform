@@ -159,6 +159,13 @@
         android:directBootAware="true"
         android:exported="false" />
 
+    <!-- 电池采样闹钟（非唤醒、不精确）：采一条电池样本进本机缓冲，随下一次心跳上报。只收本应用自己排的闹钟；
+         不需要任何新权限。开机还没解锁时也要采（缓冲在开机即可读的位置）。 -->
+    <receiver
+        android:name=".battery.BatterySampleReceiver"
+        android:directBootAware="true"
+        android:exported="false" />
+
     <service
         android:name=".sync.PolicySyncJobService"
         android:directBootAware="true"

@@ -3,10 +3,13 @@ import {
   clampDeviceAgentLocationDays,
   createDeviceAgentEnrollmentToken,
   createDeviceAgentKioskUnlockCode,
+  getDeviceAgentBattery,
   getDeviceAgentDevices,
   getDeviceAgentLocations,
   getDeviceAgentPolicy,
+  isValidDeviceAgentBatterySampleInterval,
   locateDeviceAgentDevice,
+  normalizeDeviceAgentBatteryDays,
   resetDeviceAgentLockPassword,
   revokeDeviceAgentDevice,
   ringDeviceAgentDevice,
@@ -74,6 +77,7 @@ const policyData = {
       maintenancePackages: ['com.android.vending', null],
     },
     findDevice: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
+    battery: { sampleIntervalMinutes: 10 },
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
@@ -152,6 +156,28 @@ const deviceData = {
       volume: 7,
     },
     wakeChannel: { state: 'CONNECTED', lastOkAtMs: 1796432100000, url: 'must-not-leak' },
+    // 电池一节：current 17 个键原样；不是对应类型的值归一成 null；unavailable 只认能力类字段和四种原因。
+    battery: {
+      schema: 1,
+      current: {
+        atMs: 1796432000000,
+        level: 87, status: 2, plugged: 1, health: 2,
+        temperatureDeciC: 345, voltageMv: 4310,
+        technology: 'Li-ion', present: true,
+        cycleCount: 132, chargingState: 1, capacityLevel: null,
+        chargeCounterUah: 8750000, currentNowUa: -1250000,
+        thermalStatus: '0', skinTemperatureC: null, stateOfHealthPercent: 120,
+        extraHtml: '<img src=x onerror=alert(1)>',
+      },
+      unavailable: {
+        capacityLevel: 'NOT_REPORTED',
+        skinTemperatureC: 'PERMISSION_DENIED',
+        stateOfHealthPercent: 'SOMETHING_NEW',
+        level: 'ERROR',
+      },
+      // 主后台本该删掉 samples；万一漏删，也不进前端状态。
+      samples: { fields: ['seq'], rows: [[1]], dropped: 0 },
+    },
     // 管理端接口本该删掉位置这一节；万一漏删，前端也不能把坐标放进设备状态。
     location: { latitude: -32.9, longitude: 151.7 },
     secret: 'must-not-leak',
@@ -171,6 +197,19 @@ const deviceData = {
     finishedAtUtc: '2026-12-05T01:21:00Z',
     resultDetail: null,
   },
+  batteryReporting: true,
+  batteryAlerts: [
+    {
+      id: 12, alertType: 'PLUGGED_DRAIN', severity: 1,
+      openedAtUtc: '2026-12-06T03:05:00Z', lastSeenAtUtc: '2026-12-06T04:10:00Z', closedAtUtc: null,
+      detail: '13:05–14:10 插着电从 62% 掉到 55%', secret: 'must-not-leak',
+    },
+    // 新版主后台加的类型照收（按原文显示）；级别比 2 大的按告警；没有编号、没有类型的丢掉。
+    { id: 13, alertType: 'SWOLLEN', severity: 3, detail: 'x'.repeat(2000) },
+    { alertType: 'OVERHEAT', severity: 2 },
+    { id: 14, severity: 2 },
+    'not-an-object',
+  ],
   kioskState: 'LOCKED',
   kioskNeedsAttention: true,
   kioskAttentionReason: 'RUSTDESK_ACCESSIBILITY_OFF',
@@ -201,6 +240,7 @@ let policyPutResponse: () => Response = () => json({
       screen: undefined,
       kiosk: undefined,
       findDevice: undefined,
+      battery: undefined,
       cashier: { ...policyData.document.cashier, upgradeWindow: undefined },
     },
     availableAgentVersionCode: undefined,
@@ -314,6 +354,36 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     })
   }
+  if (url.includes('/battery?')) {
+    // 天数原样回（30 天那次故意不回 days，看前端是否按请求的天数兜底）。
+    const days = Number(new URL(url, 'http://localhost').searchParams.get('days'))
+    return json({
+      success: true,
+      data: {
+        deviceId: 'dev/1',
+        storeCode: '1042',
+        ...(days === 30 ? {} : { days }),
+        lastHeartbeatAtUtc: '2026-12-06T04:10:00Z',
+        samples: days === 30 ? [] : [
+          // 故意乱序：前端要按时间排成升序。
+          { sampledAtUtc: '2026-12-06T04:05:00Z', level: 88, status: 2, plugged: 1, temperatureDeciC: 344, voltageMv: 4312, health: 2, chargingState: 1, thermalStatus: 0, seq: 9 },
+          { sampledAtUtc: '2026-12-06T03:55:00Z', level: 140, status: null, plugged: 0, temperatureDeciC: '330' },
+          { sampledAtUtc: 'not-a-time', level: 50 },
+          { level: 50 },
+        ],
+        daily: [
+          { statDate: '2026-12-05', sampleCount: 250, pluggedMinutes: 1200, minLevel: 40, maxLevel: 100, maxTemperatureDeciC: 412, avgTemperatureDeciC: 330, minutesAtOrAbove42C: 15, minutesAtOrAbove45C: 0, pluggedNotChargingMinutes: 0, maxPluggedDropIn60Min: 2, lastHealth: 2, lastCycleCount: 132, maxThermalStatus: 1 },
+          // 计数类缺失按 0，其余缺失为 null；日期不是 yyyy-MM-dd 的丢掉。
+          { statDate: '2026-12-03', minLevel: null },
+          { statDate: '12/04/2026', sampleCount: 1 },
+        ],
+        alerts: [
+          { id: 12, alertType: 'PLUGGED_DRAIN', severity: 1, openedAtUtc: '2026-12-06T03:05:00Z', closedAtUtc: null },
+          { id: 9, alertType: 'OVERHEAT', severity: 2, openedAtUtc: '2026-11-20T03:05:00Z', closedAtUtc: '2026-11-20T05:00:00Z' },
+        ],
+      },
+    })
+  }
   if (/\/devices\/[^/]+\/(locate|ring|stop-ring)$/.test(url)) {
     // 服务端回更新后的这一行，里面带着刚下的这条指令。
     const type = url.endsWith('/stop-ring') ? 'stop_ring' : url.endsWith('/ring') ? 'ring' : 'locate'
@@ -418,6 +488,35 @@ try {
   assert(!('url' in (first.lastHeartbeat?.wakeChannel ?? {})), '唤醒通道里的多余字段不进前端状态')
   assert(!('location' in (first.lastHeartbeat ?? {})), '心跳里的位置不进设备状态（只能走要权限的位置接口）')
   assertEqual(devices[2].lastHeartbeat?.sound, null, '查找设备关着、旧版管家：没有声音一节')
+  // 电池
+  const batteryReport = first.lastHeartbeat?.battery
+  assert(batteryReport?.current, '心跳里的电池当前状态')
+  assertEqual(batteryReport.current.level, 87, '电量')
+  assertEqual(batteryReport.current.plugged, 1, '插电位掩码原值')
+  assertEqual(batteryReport.current.temperatureDeciC, 345, '温度（0.1 ℃）')
+  assertEqual(batteryReport.current.currentNowUa, -1250000, '电流保留符号')
+  assertEqual(batteryReport.current.technology, 'Li-ion', '电池技术')
+  assertEqual(batteryReport.current.thermalStatus, null, '不是数字的温控级别归一成 null')
+  assertEqual(batteryReport.current.stateOfHealthPercent, null, '越界的健康百分比当没有')
+  assert(!('extraHtml' in batteryReport.current), '电池当前状态里的多余字段不进前端状态')
+  assert(!('samples' in batteryReport), '心跳里残留的样本不进前端状态')
+  assertEqual(
+    JSON.stringify(batteryReport.unavailable),
+    JSON.stringify({ capacityLevel: 'NOT_REPORTED', skinTemperatureC: 'PERMISSION_DENIED' }),
+    '读不到的原因只认能力类字段与四种原因',
+  )
+  assertEqual(devices[2].lastHeartbeat?.battery, null, '旧版管家没有电池一节')
+  assertEqual(first.batteryReporting, true, '主后台判断已上报电池')
+  assertEqual(second.batteryReporting, false, '旧版主后台不返回时按没上报')
+  assertEqual(second.batteryAlerts.length, 0, '旧版主后台不返回时没有告警')
+  assertEqual(first.batteryAlerts.map((alert) => alert.id).join(','), '12,13', '没有编号或类型的告警丢掉')
+  assertEqual(first.batteryAlerts[0].alertType, 'PLUGGED_DRAIN', '告警类型')
+  assertEqual(first.batteryAlerts[0].severity, 1, '关注级')
+  assertEqual(first.batteryAlerts[0].closedAtUtc, null, '未结案')
+  assert(!('secret' in first.batteryAlerts[0]), '告警里的多余字段不进前端状态')
+  assertEqual(first.batteryAlerts[1].alertType, 'SWOLLEN', '认不出的类型照收，按原文显示')
+  assertEqual(first.batteryAlerts[1].severity, 2, '比 2 大的级别按告警')
+  assertEqual(first.batteryAlerts[1].detail?.length, 501, '证据说明限长')
   assertEqual(devices[2].lastHeartbeat?.wakeChannel, null, '查找设备关着、旧版管家：没有唤醒通道一节')
 
   // ---------- 读策略 ----------
@@ -455,6 +554,7 @@ try {
   assertEqual(policy.document.findDevice.enabled, true, '查找设备开关')
   assertEqual(policy.document.findDevice.allStores, false, '查找设备是否全部门店')
   assertEqual(policy.document.findDevice.storeCodes.join(','), '1042', '查找设备门店只保留字符串')
+  assertEqual(policy.document.battery.sampleIntervalMinutes, 10, '电池采样间隔')
   assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
   assertEqual(
     policy.availableCashierBuilds.map((build) => build.versionCode).join(','),
@@ -482,6 +582,7 @@ try {
   // 旧版主后台不带锁机这一节：按默认值（不启用、推荐配置）显示。
   assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
   assertEqual(saved.document.findDevice.enabled, false, '旧策略正文没有查找设备这一节时按关处理')
+  assertEqual(saved.document.battery.sampleIntervalMinutes, 5, '旧策略正文没有电池这一节时按 5 分钟')
   assertEqual(saved.document.findDevice.storeCodes.length, 0, '旧策略正文没有查找设备这一节时范围为空')
   assertEqual(saved.document.kiosk.settingsAccess, 'full', '默认完整放行系统设置')
   assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,overview,powerMenu', '默认保留状态栏信息、主屏键、最近任务、关机菜单')
@@ -524,6 +625,11 @@ try {
     ((putBody.document as Record<string, unknown>).findDevice as Record<string, unknown>).enabled,
     true,
     '查找设备随策略正文提交',
+  )
+  assertEqual(
+    ((putBody.document as Record<string, unknown>).battery as Record<string, unknown>).sampleIntervalMinutes,
+    10,
+    '电池采样间隔随策略正文提交',
   )
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
@@ -639,6 +745,47 @@ try {
   assertEqual(clampDeviceAgentLocationDays(0), 1, '天数下限 1')
   assertEqual(clampDeviceAgentLocationDays(Number.NaN), 7, '读不懂的天数回到 7')
   assertEqual(clampDeviceAgentLocationDays(29.6), 30, '天数取整')
+
+  // ---------- 电池曲线 ----------
+  calls.length = 0
+  const battery = await getDeviceAgentBattery('dev/1')
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/battery?days=1'), '电池曲线：设备编号转义，默认 1 天')
+  assertEqual(calls[0].init?.method ?? 'GET', 'GET', '电池曲线用 GET')
+  assertEqual(battery.days, 1, '天数')
+  assertEqual(battery.storeCode, '1042', '门店号')
+  assertEqual(battery.lastHeartbeatAtUtc, '2026-12-06T04:10:00Z', '最近一次心跳')
+  assertEqual(
+    battery.samples.map((sample) => sample.sampledAtUtc).join(','),
+    '2026-12-06T03:55:00Z,2026-12-06T04:05:00Z',
+    '样本按时间升序，时间读不懂或没有时间的丢掉',
+  )
+  assertEqual(battery.samples[0].level, null, '越界的电量当没有')
+  assertEqual(battery.samples[0].temperatureDeciC, null, '不是数字的温度当没有')
+  assertEqual(battery.samples[0].plugged, 0, '没插电')
+  assert(!('seq' in battery.samples[1]), '样本里的多余字段不进前端状态')
+  assertEqual(battery.daily.map((day) => day.statDate).join(','), '2026-12-03,2026-12-05', '每日汇总按日期升序，日期格式不对的丢掉')
+  assertEqual(battery.daily[0].sampleCount, 0, '计数类缺失按 0')
+  assertEqual(battery.daily[0].minutesAtOrAbove45C, 0, '≥ 45 ℃ 分钟数缺失按 0')
+  assertEqual(battery.daily[0].maxTemperatureDeciC, null, '其余缺失为 null')
+  assertEqual(battery.daily[1].maxTemperatureDeciC, 412, '最高温度')
+  assertEqual(battery.alerts.map((alert) => alert.id).join(','), '12,9', '告警含已结案的')
+  assertEqual(battery.alerts[1].closedAtUtc, '2026-11-20T05:00:00Z', '结案时间')
+
+  calls.length = 0
+  const monthly = await getDeviceAgentBattery('dev/1', 30)
+  assert(calls[0].url.endsWith('/battery?days=30'), '30 天')
+  assertEqual(monthly.days, 30, '服务端没回天数时按请求的天数')
+  assertEqual(monthly.samples.length, 0, '30 天没有原始样本')
+
+  calls.length = 0
+  await getDeviceAgentBattery('dev/1', 14 as never)
+  assert(calls[0].url.endsWith('/battery?days=1'), '只认 1 / 7 / 30，其它按 1')
+  assertEqual(normalizeDeviceAgentBatteryDays(7), 7, '7 天')
+  assertEqual(normalizeDeviceAgentBatteryDays('30'), 1, '字符串不认')
+  assertEqual(isValidDeviceAgentBatterySampleInterval(0), true, '0 合法（只在同步时采）')
+  assertEqual(isValidDeviceAgentBatterySampleInterval(60), true, '60 合法')
+  assertEqual(isValidDeviceAgentBatterySampleInterval(61), false, '超过 60 不合法')
+  assertEqual(isValidDeviceAgentBatterySampleInterval(1.5), false, '小数不合法')
 
   // ---------- 立即定位 / 响铃 / 停止响铃 ----------
   for (const [run, path, type] of [

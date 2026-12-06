@@ -142,6 +142,65 @@ export interface DeviceAgentHeartbeatWakeChannel {
   lastOkAtMs: number | null
 }
 
+/**
+ * 心跳里电池一节的当前状态（battery.current）。全部来自平板，读不到的一律为 null。
+ * 取值都是安卓常量原值：status / plugged / health / chargingState / capacityLevel / thermalStatus 由网页翻成人话，
+ * 认不出的值按原数字显示，不当文案键用。
+ */
+export interface DeviceAgentBatteryCurrent {
+  /** 采这一条的时间（平板时钟 epoch 毫秒）。 */
+  atMs: number | null
+  /** 电量 0–100；越界当没有。 */
+  level: number | null
+  /** 1 未知、2 充电中、3 放电、4 未在充电、5 已充满。 */
+  status: number | null
+  /** 位掩码：0 没插电、1 交流、2 USB、4 无线、8 底座。 */
+  plugged: number | null
+  /** 1 未知、2 良好、3 过热、4 损坏、5 过压、6 未知故障、7 过冷。 */
+  health: number | null
+  /** 0.1 ℃ 的整数。 */
+  temperatureDeciC: number | null
+  voltageMv: number | null
+  technology: string | null
+  present: boolean | null
+  cycleCount: number | null
+  /** 1 正常、2 过冷停充、3 过热停充、4 长寿命限充、5 自适应（安卓 14+）。 */
+  chargingState: number | null
+  /** −1 不支持、0 未知、1 危急、2 低、3 正常、4 高、5 满（安卓 16+）。 */
+  capacityLevel: number | null
+  chargeCounterUah: number | null
+  currentNowUa: number | null
+  /** PowerManager 温控级别 0–6。 */
+  thermalStatus: number | null
+  /** 机身温度，℃ 的小数。 */
+  skinTemperatureC: number | null
+  stateOfHealthPercent: number | null
+}
+
+/** 能力类字段读不到的原因（管家在 battery.unavailable 里写）。 */
+export type DeviceAgentBatteryUnavailableReason = 'UNSUPPORTED_SDK' | 'NOT_REPORTED' | 'PERMISSION_DENIED' | 'ERROR'
+
+/** 只有这几个「能力类」字段会在 unavailable 里写原因。 */
+export type DeviceAgentBatteryCapabilityField =
+  | 'cycleCount'
+  | 'chargingState'
+  | 'capacityLevel'
+  | 'chargeCounterUah'
+  | 'currentNowUa'
+  | 'skinTemperatureC'
+  | 'stateOfHealthPercent'
+
+/**
+ * 心跳原文里的电池一节。主后台入库时已删掉 samples，只剩当前状态和读不到的原因。
+ * 旧版管家不上报，此时整节为 null。
+ */
+export interface DeviceAgentHeartbeatBattery {
+  /** 读不懂时为 null。 */
+  current: DeviceAgentBatteryCurrent | null
+  /** 读到了的字段不在这里；只认四种原因，别的值当没写。 */
+  unavailable: Partial<Record<DeviceAgentBatteryCapabilityField, DeviceAgentBatteryUnavailableReason>>
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[]
   policyProblems: string[]
@@ -152,6 +211,82 @@ export interface DeviceAgentHeartbeat {
   /** 查找设备关着、或旧版管家时为 null。位置（location）不在这里：管理端接口已删掉，只能走单独权限的位置历史接口。 */
   sound: DeviceAgentHeartbeatSound | null
   wakeChannel: DeviceAgentHeartbeatWakeChannel | null
+  /** 旧版管家不上报电池一节时为 null。 */
+  battery: DeviceAgentHeartbeatBattery | null
+}
+
+/** 主后台判定的电池告警类型（阈值是主后台常量）。 */
+export type DeviceAgentBatteryAlertType =
+  | 'CHRONIC_HEAT'
+  | 'OVERHEAT'
+  | 'PLUGGED_DRAIN'
+  | 'NOT_CHARGING'
+  | 'BATTERY_HEALTH'
+  | 'HIGH_CYCLE_COUNT'
+  | 'LOW_BATTERY'
+
+/** 1 关注（橙色）、2 告警（红色）。 */
+export type DeviceAgentBatteryAlertSeverity = 1 | 2
+
+export interface DeviceAgentBatteryAlert {
+  id: number
+  /** 告警类型原文：认识的翻成人话，认不出的（新版主后台加了类型）按原文显示。 */
+  alertType: string
+  severity: DeviceAgentBatteryAlertSeverity
+  openedAtUtc: string | null
+  lastSeenAtUtc: string | null
+  /** 未结案为 null。 */
+  closedAtUtc: string | null
+  /** 主后台写好的中文证据说明，原样显示。 */
+  detail: string | null
+}
+
+/** 电池曲线接口只认 1、7、30 天。 */
+export type DeviceAgentBatteryDays = 1 | 7 | 30
+
+/** 一条原始样本（时间已由主后台按平板与服务器的时钟差校正）。 */
+export interface DeviceAgentBatterySample {
+  sampledAtUtc: string
+  level: number | null
+  status: number | null
+  plugged: number | null
+  temperatureDeciC: number | null
+  voltageMv: number | null
+  health: number | null
+  chargingState: number | null
+  thermalStatus: number | null
+}
+
+/** 一个悉尼日的每日汇总。计数类缺失时为 0，其余缺失为 null。 */
+export interface DeviceAgentBatteryDaily {
+  /** yyyy-MM-dd。 */
+  statDate: string
+  sampleCount: number
+  pluggedMinutes: number
+  minLevel: number | null
+  maxLevel: number | null
+  maxTemperatureDeciC: number | null
+  avgTemperatureDeciC: number | null
+  minutesAtOrAbove42C: number
+  minutesAtOrAbove45C: number
+  pluggedNotChargingMinutes: number
+  maxPluggedDropIn60Min: number | null
+  lastHealth: number | null
+  lastCycleCount: number | null
+  maxThermalStatus: number | null
+}
+
+export interface DeviceAgentBatteryHistory {
+  deviceId: string
+  storeCode: string
+  days: DeviceAgentBatteryDays
+  lastHeartbeatAtUtc: string | null
+  /** days = 1 / 7 时的原始样本，按时间升序；days = 30 时为空。 */
+  samples: DeviceAgentBatterySample[]
+  /** 最近 days 个悉尼日的每日汇总（不含今天），按日期升序，可能缺天。 */
+  daily: DeviceAgentBatteryDaily[]
+  /** 未结的 + 最近 30 天内结案的。 */
+  alerts: DeviceAgentBatteryAlert[]
 }
 
 /**
@@ -213,6 +348,10 @@ export interface DeviceAgentDevice {
   canFindDevice: boolean
   /** 最近一条 locate / ring / stop_ring 指令；从没下过为 null。 */
   latestFindCommand: DeviceAgentCommand | null
+  /** 最近一次心跳里带着电池一节（管家版本支持）。旧版主后台不返回，按没有处理。 */
+  batteryReporting: boolean
+  /** 这台平板未结案的电池告警，按严重程度、开始时间降序；没有为空。 */
+  batteryAlerts: DeviceAgentBatteryAlert[]
 }
 
 /**
@@ -363,6 +502,15 @@ export interface DeviceAgentFindDevicePolicy {
   storeCodes: string[]
 }
 
+/**
+ * 电池采样：插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条。
+ * 旧策略正文没有这一节时按 5 分钟。
+ */
+export interface DeviceAgentBatteryPolicy {
+  /** 0–60 的整数。表单清空时为 null，保存前拦下。 */
+  sampleIntervalMinutes: number | null
+}
+
 /** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */
 export interface DeviceAgentPolicyDocument {
   cashier: DeviceAgentCashierPolicy
@@ -373,6 +521,7 @@ export interface DeviceAgentPolicyDocument {
   screen: DeviceAgentScreenPolicy
   kiosk: DeviceAgentKioskPolicy
   findDevice: DeviceAgentFindDevicePolicy
+  battery: DeviceAgentBatteryPolicy
 }
 
 export interface DeviceAgentPolicy {

@@ -56,6 +56,12 @@ public interface IDeviceAgentService
         string? deviceId,
         string commandType,
         string operatorName);
+
+    // 电池监控
+    Task<ApiResponse<DeviceAgentBatteryHistoryDto>> GetBatteryHistoryAsync(string? deviceId, int? days);
+
+    /// <summary>每日任务：汇总、长期规则、清理（由 DeviceAgentBatteryDailyWorker 每天悉尼 04:10 后调一次）。</summary>
+    Task<DeviceAgentBatteryDailyResult> RunBatteryDailyAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -373,6 +379,11 @@ public sealed partial class DeviceAgentService(
             {
                 Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
             },
+            // 电池监控对所有受管平板常开，不分门店；正文里没有或写成 null 时按默认 5 分钟。
+            Battery = new DeviceAgentBatteryPolicy
+            {
+                SampleIntervalMinutes = document.Battery?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
+            },
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
@@ -561,7 +572,8 @@ public sealed partial class DeviceAgentService(
         var now = UtcNow;
         ApplySnapshot(device, heartbeat);
         device.LastHeartbeatAtUtc = now;
-        device.LastHeartbeatJson = heartbeat.GetRawText();
+        // 电池样本进样本表，设备行只留当前状态（battery.current / unavailable），不把几十条样本反复写进设备行。
+        device.LastHeartbeatJson = DeviceAgentBatteryRules.WithoutSamples(heartbeat);
         device.UpdatedAt = now;
         device.UpdatedBy = "device-agent";
 
@@ -587,6 +599,7 @@ public sealed partial class DeviceAgentService(
             .ExecuteCommandAsync();
         await ApplyCommandResultsAsync(device, heartbeat, now);
         await RecordLocationAsync(device, heartbeat, clientIp, now);
+        await RecordBatteryAsync(device, heartbeat, now);
         return ApiResponse<DeviceAgentHeartbeatResponse>.OK(new DeviceAgentHeartbeatResponse(now));
     }
 
@@ -744,6 +757,7 @@ public sealed partial class DeviceAgentService(
         var latestLockReset = await LoadLatestCommandsAsync(rowIds, [DeviceAgentCommandTypes.ResetLockPassword]);
         var latestFind = await LoadLatestCommandsAsync(rowIds, DeviceAgentCommandTypes.FindDevice);
         var findDevice = await LoadFindDevicePolicyAsync();
+        var batteryAlerts = await LoadOpenBatteryAlertsAsync();
         var now = UtcNow;
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item => ToDto(
@@ -751,7 +765,8 @@ public sealed partial class DeviceAgentService(
                     latestLockReset.GetValueOrDefault(item.Id),
                     latestFind.GetValueOrDefault(item.Id),
                     findDevice,
-                    now))
+                    now,
+                    batteryAlerts.GetValueOrDefault(item.Id)))
                 .ToList());
     }
 
@@ -1020,12 +1035,14 @@ public sealed partial class DeviceAgentService(
     {
         var latestLockReset = await LoadLatestCommandsAsync([device.Id], [DeviceAgentCommandTypes.ResetLockPassword]);
         var latestFind = await LoadLatestCommandsAsync([device.Id], DeviceAgentCommandTypes.FindDevice);
+        var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
         return ToDto(
             device,
             latestLockReset.GetValueOrDefault(device.Id),
             latestFind.GetValueOrDefault(device.Id),
             await LoadFindDevicePolicyAsync(),
-            UtcNow);
+            UtcNow,
+            batteryAlerts.GetValueOrDefault(device.Id));
     }
 
     /// <summary>当前策略里的「查找设备」一节；还没存过策略、正文读不出来都按不启用。</summary>
@@ -1663,6 +1680,13 @@ public sealed partial class DeviceAgentService(
             return (null, $"没有门店 {missingStore}");
         }
 
+        // 电池监控：整段写成 null 按默认 5 分钟（与旧正文没有这一节一致）；0 表示只在同步时采。
+        var battery = input.Battery ?? new DeviceAgentBatteryPolicy();
+        if (battery.SampleIntervalMinutes is < 0 or > DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes)
+        {
+            return (null, $"电池采样间隔要在 0 到 {DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes} 分钟之间");
+        }
+
         return (
             new DeviceAgentPolicyDocument
             {
@@ -1709,6 +1733,7 @@ public sealed partial class DeviceAgentService(
                     AllStores = findDevice.AllStores,
                     StoreCodes = findDeviceStores,
                 },
+                Battery = new DeviceAgentBatteryPolicy { SampleIntervalMinutes = battery.SampleIntervalMinutes },
             },
             null);
     }
@@ -2186,7 +2211,8 @@ public sealed partial class DeviceAgentService(
         DeviceAgentCommand? latestLockReset,
         DeviceAgentCommand? latestFind,
         DeviceAgentFindDevicePolicy? findDevice,
-        DateTime now)
+        DateTime now,
+        List<DeviceAgentBatteryAlertDto>? batteryAlerts = null)
     {
         var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
         var kiosk = ReadKioskStatus(heartbeat, now);
@@ -2203,6 +2229,8 @@ public sealed partial class DeviceAgentService(
             FindDeviceReporting = findDeviceReporting,
             CanFindDevice = device.RevokedAtUtc is null && findDeviceInScope && findDeviceReporting,
             LatestFindCommand = latestFind is null ? null : ToCommandDto(latestFind, now),
+            BatteryReporting = DeviceAgentBatteryRules.HasBatterySection(heartbeat),
+            BatteryAlerts = batteryAlerts ?? new(),
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             SerialNumber = device.SerialNumber,

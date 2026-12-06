@@ -243,3 +243,172 @@ public sealed class DeviceAgentLocation : BaseEntity
     [SugarColumn(Length = 40, IsNullable = true)]
     public string? ErrorCode { get; set; }
 }
+
+/// <summary>
+/// 受管平板的一个电池采样点（电池监控第 1 期）。管家插着电每 5 分钟、没插电每 15 分钟本地采一次，随心跳补报。
+/// 量最大，所以照 FaceTrafficHourly 的写法不带审计列；主键 (DeviceRowId, Seq) 兼做去重。
+/// 按 SampledAtUtc 保留 30 天。表由版本化迁移 20261206.003 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// 枚举类字段一律存安卓常量的原值（见方案「采集」表），由网页翻译成文字。
+/// </summary>
+[SugarTable("DeviceAgentBatterySample")]
+public sealed class DeviceAgentBatterySample
+{
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsPrimaryKey = true, IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    /// <summary>管家本地自增的样本序号，跨重启、跨升级递增。</summary>
+    [SugarColumn(IsPrimaryKey = true, IsNullable = false)]
+    public long Seq { get; set; }
+
+    /// <summary>采样时间：平板时钟按心跳 sentAtMs 与服务器时间的差校正后的 UTC。</summary>
+    [SugarColumn(IsNullable = false)]
+    public DateTime SampledAtUtc { get; set; }
+
+    /// <summary>主后台收到这批样本的时间。</summary>
+    [SugarColumn(IsNullable = false)]
+    public DateTime ReceivedAtUtc { get; set; }
+
+    /// <summary>电量 0–100。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? Level { get; set; }
+
+    /// <summary>EXTRA_STATUS：1 未知、2 充电中、3 放电、4 未在充电、5 已充满。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? Status { get; set; }
+
+    /// <summary>EXTRA_PLUGGED 位掩码：0 没插电、1 交流、2 USB、4 无线、8 底座。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? Plugged { get; set; }
+
+    /// <summary>EXTRA_HEALTH：1 未知、2 良好、3 过热、4 损坏、5 过压、6 未知故障、7 过冷。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? Health { get; set; }
+
+    /// <summary>EXTRA_CHARGING_STATUS（安卓 14 起）：1 正常、2 过冷停充、3 过热停充、4 长寿命限充、5 自适应。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? ChargingState { get; set; }
+
+    /// <summary>PowerManager 温控级别 0–6。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? ThermalStatus { get; set; }
+
+    /// <summary>电池温度，单位 0.1 ℃。</summary>
+    [SugarColumn(IsNullable = true)]
+    public short? TemperatureDeciC { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public short? VoltageMv { get; set; }
+}
+
+/// <summary>
+/// 一台平板一个悉尼日的电池汇总（每日任务写，同一天重算覆盖）。按 StatDate 保留 400 天。
+/// 表由版本化迁移 20261206.003 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentBatteryDaily")]
+public sealed class DeviceAgentBatteryDaily
+{
+    [SugarColumn(IsPrimaryKey = true, IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    /// <summary>悉尼日期（只取日期部分）。</summary>
+    [SugarColumn(IsPrimaryKey = true, IsNullable = false, ColumnDataType = "date")]
+    public DateTime StatDate { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int SampleCount { get; set; }
+
+    /// <summary>插着电的分钟数（按样本间隔累计，间隔超过 20 分钟的那一段不计）。</summary>
+    [SugarColumn(IsNullable = false)]
+    public int PluggedMinutes { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public byte? MinLevel { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public byte? MaxLevel { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public short? MaxTemperatureDeciC { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public short? AvgTemperatureDeciC { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int MinutesAtOrAbove42C { get; set; }
+
+    /// <summary>电池温度 ≥ 45 ℃ 的累计分钟数；≥ 60 分钟算一个「发热日」。</summary>
+    [SugarColumn(IsNullable = false)]
+    public int MinutesAtOrAbove45C { get; set; }
+
+    /// <summary>插着电、状态却是「放电 / 未在充电」的累计分钟数。</summary>
+    [SugarColumn(IsNullable = false)]
+    public int PluggedNotChargingMinutes { get; set; }
+
+    /// <summary>一直插着电的任一 60 分钟内最多掉了几个百分点。</summary>
+    [SugarColumn(IsNullable = true)]
+    public byte? MaxPluggedDropIn60Min { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public byte? LastHealth { get; set; }
+
+    /// <summary>汇总时平板最近一次心跳里报的循环次数（只随 current 报，不进样本）。</summary>
+    [SugarColumn(IsNullable = true)]
+    public int? LastCycleCount { get; set; }
+
+    /// <summary>估算满电容量（第 2 期）；第 1 期恒为 null。</summary>
+    [SugarColumn(IsNullable = true)]
+    public int? EstimatedCapacityMah { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public byte? MaxThermalStatus { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public DateTime ComputedAtUtc { get; set; }
+}
+
+/// <summary>
+/// 一次电池异常。同一台平板同一类告警同时只开一条：持续中只更新 LastSeenAtUtc（级别只升不降），结案写 ClosedAtUtc。
+/// 结案后保留 1 年。表由版本化迁移 20261206.003 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentBatteryAlert")]
+public sealed class DeviceAgentBatteryAlert : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>开告警时这台平板登记的门店。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>CHRONIC_HEAT / OVERHEAT / PLUGGED_DRAIN / NOT_CHARGING / BATTERY_HEALTH / HIGH_CYCLE_COUNT / LOW_BATTERY。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string AlertType { get; set; } = string.Empty;
+
+    /// <summary>1 关注、2 告警。</summary>
+    [SugarColumn(IsNullable = false)]
+    public byte Severity { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public DateTime OpenedAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public DateTime LastSeenAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ClosedAtUtc { get; set; }
+
+    /// <summary>证据说明（中文），例如「13:05–14:10 插着电从 62% 掉到 55%」。</summary>
+    [SugarColumn(Length = 400, IsNullable = true)]
+    public string? Detail { get; set; }
+
+    /// <summary>推送过的时间（第 2 期）；第 1 期恒为 null。</summary>
+    [SugarColumn(IsNullable = true)]
+    public DateTime? NotifiedAtUtc { get; set; }
+}

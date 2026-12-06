@@ -128,6 +128,9 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
       // 查找设备（立即定位 / 响铃 / 位置记录）区块
       'src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx',
+      // 电池监控：详情里的电池一节与按需加载的曲线
+      'src/pages/PosAdmin/DeviceAgent/BatterySection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',
