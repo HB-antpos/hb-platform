@@ -3,6 +3,7 @@ import {
   createDefaultDeviceAgentBatteryThresholds,
   createDefaultDeviceAgentFindDevicePhotoPolicy,
   createDefaultDeviceAgentKioskPolicy,
+  createDefaultDeviceAgentLostNotice,
 } from '../../../services/deviceAgentService'
 import type {
   DeviceAgentCommand,
@@ -189,7 +190,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     restrictions: ['no_factory_reset'],
     screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     kiosk: createDefaultDeviceAgentKioskPolicy(),
-    findDevice: { enabled: false, allStores: false, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy() },
+    findDevice: { enabled: false, allStores: false, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy(), lostNotice: createDefaultDeviceAgentLostNotice() },
     battery: createDefaultDeviceAgentBatteryPolicy(),
     ...overrides,
   }
@@ -436,8 +437,9 @@ assertEqual(
     allStores: false,
     storeCodes: [],
     photo: { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true },
+    lostNotice: createDefaultDeviceAgentLostNotice(),
   }),
-  '没有查找设备这一节时按关处理（远程拍照也按关）',
+  '没有查找设备这一节时按关处理（远程拍照也按关，丢失提示用默认文字）',
 )
 assertEqual(
   JSON.stringify(built.kiosk),
@@ -1283,38 +1285,40 @@ assertEqual(
 
 // 策略：查找设备的范围必须明确（与管家自升级同一条规则）。
 const photoOff = createDefaultDeviceAgentFindDevicePhotoPolicy()
+const lostNotice = createDefaultDeviceAgentLostNotice()
 assertEqual(
-  issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: [], photo: photoOff } })),
+  issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: [], photo: photoOff, lostNotice } })),
   'findDeviceScopeRequired@findDevice.storeCodes',
   '打开查找设备却没选范围：门店留空不代表全部',
 )
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff } })), '', '明确打开全部门店')
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: ['1042'], photo: photoOff } })), '', '只开指定门店')
-assertEqual(issueCodes(policyDocument({ findDevice: { enabled: false, allStores: false, storeCodes: [], photo: photoOff } })), '', '关着时不要求范围')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff, lostNotice } })), '', '明确打开全部门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: true, allStores: false, storeCodes: ['1042'], photo: photoOff, lostNotice } })), '', '只开指定门店')
+assertEqual(issueCodes(policyDocument({ findDevice: { enabled: false, allStores: false, storeCodes: [], photo: photoOff, lostNotice } })), '', '关着时不要求范围')
 assert(
   !isSameDeviceAgentPolicyDocument(
     policyDocument(),
-    policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff } }),
+    policyDocument({ findDevice: { enabled: true, allStores: true, storeCodes: [], photo: photoOff, lostNotice } }),
   ),
   '查找设备开关变了算改动',
 )
 assertEqual(
   JSON.stringify(buildDeviceAgentPolicyDocument(policyDocument({
-    findDevice: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''], photo: photoOff },
+    findDevice: { enabled: true, allStores: false, storeCodes: [' 1042 ', '1042', ''], photo: photoOff, lostNotice },
   })).findDevice),
   JSON.stringify({
     enabled: true,
     allStores: false,
     storeCodes: ['1042'],
     photo: { enabled: false, allStores: false, storeCodes: [], noticeAfterCapture: true },
+    lostNotice,
   }),
   '查找设备门店去空白、去重复',
 )
-type FindDevicePolicyInput = Omit<DeviceAgentPolicyDocument['findDevice'], 'photo'> & {
+type FindDevicePolicyInput = Omit<DeviceAgentPolicyDocument['findDevice'], 'photo' | 'lostNotice'> & {
   photo?: Partial<DeviceAgentPolicyDocument['findDevice']['photo']>
 }
 const findDoc = ({ photo, ...findDevice }: FindDevicePolicyInput) => policyDocument({
-  findDevice: { ...findDevice, photo: { ...photoOff, ...photo } },
+  findDevice: { ...findDevice, photo: { ...photoOff, ...photo }, lostNotice },
 })
 assertEqual(
   getDeviceAgentFindDeviceScopeExpansion(
@@ -1630,7 +1634,7 @@ const dynamicKeys = [
   // 校验问题按问题码拼键：电池阈值三种。
   ...['batteryThresholdRange', 'batteryThresholdBelowWatch', 'batteryThresholdAboveWatch']
     .map((code) => `deviceAgent.policy.issues.${code}`),
-  ...['findDevicePhotoNeedsFindDevice', 'findDevicePhotoScopeRequired', 'findDevicePhotoTooManyStores']
+  ...['findDevicePhotoNeedsFindDevice', 'findDevicePhotoScopeRequired', 'findDevicePhotoTooManyStores', 'lostNoticePhoneInvalid', 'lostNoticeTextTooLong']
     .map((code) => `deviceAgent.policy.issues.${code}`),
   ...['legal', 'notice', 'sign', 'privacy'].map((item) => `deviceAgent.policy.confirmPhoto.${item}`),
   // 本机锁机设置：按模式、来源拼出来的键。

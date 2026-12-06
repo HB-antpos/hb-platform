@@ -7,6 +7,7 @@ import {
   formatDeviceAgentMinutes,
   type DeviceAgentPolicyIssue,
 } from './logic'
+import { DEVICE_AGENT_LOST_NOTICE_KINDS } from './lostNoticeLogic'
 
 /**
  * 策略页按分类分页显示（左侧分类导航 + 右侧只显示一类）。整份策略仍是同一个表单、同一个版本号，
@@ -347,6 +348,22 @@ const CHANGE_ITEMS: ChangeItem[] = [
     field: ['findDevice', 'photo', 'noticeAfterCapture'],
     read: (d) => bool(d.findDevice?.photo?.noticeAfterCapture !== false),
   },
+  {
+    category: 'findDevice',
+    key: 'findDevice.lostNotice.contactPhone',
+    labelKey: `${P}.findDevice.lostNotice.contactPhone`,
+    labelPrefixKey: `${P}.findDevice.lostNotice.title`,
+    field: ['findDevice', 'lostNotice', 'contactPhone'],
+    read: (d) => ({ kind: 'text', value: d.findDevice?.lostNotice?.contactPhone ?? '' }),
+  },
+  ...DEVICE_AGENT_LOST_NOTICE_KINDS.flatMap((kind) => (['titleEn', 'titleZh', 'message'] as const).map((key): ChangeItem => ({
+    category: 'findDevice',
+    key: `findDevice.lostNotice.${kind}.${key}`,
+    labelKey: `${P}.findDevice.lostNotice.${key}`,
+    labelPrefixKey: `${P}.findDevice.lostNotice.kinds.${kind}`,
+    field: ['findDevice', 'lostNotice', kind, key],
+    read: (d) => ({ kind: 'text', value: d.findDevice?.lostNotice?.[kind]?.[key] ?? '' }),
+  }))),
   // 电池
   {
     category: 'battery',

@@ -14,7 +14,6 @@ import LostMessageFields from './LostMessageFields'
 import {
   DEVICE_AGENT_LOST_AUTO_PHOTO_HOURS,
   DEVICE_AGENT_LOST_CONFIRM_CODE_LENGTH,
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
   DEVICE_AGENT_LOST_NOTE_MAX_LENGTH,
   DEVICE_AGENT_LOST_NOTE_MIN_LENGTH,
   DEVICE_AGENT_LOST_REASON_CODES,
@@ -24,6 +23,7 @@ import {
   localizeDeviceAgentLostErrors,
   type DeviceAgentMarkLostFormValues,
 } from './lostLogic'
+import { getDeviceAgentLostNoticeText, prefillDeviceAgentLostMessage } from './lostNoticeLogic'
 
 interface MarkLostModalProps {
   open: boolean
@@ -43,7 +43,7 @@ function createEmptyValues(): DeviceAgentMarkLostFormValues {
     reasonCode: null,
     note: '',
     contactPhone: '',
-    message: DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
+    message: '',
     autoPhoto: false,
     acknowledgedAutoPhoto: false,
     confirmCode: '',
@@ -88,6 +88,8 @@ export default function MarkLostModal({
       if (precheckRequestIdRef.current === requestId) {
         setPrecheck(loaded)
         setPrecheckError(null)
+        // 电话和留言按策略里设的预填；被拒后重查时，人改过的不动。
+        setValues((current) => prefillDeviceAgentLostMessage(current, loaded.notice, current.reasonCode))
       }
     } catch (error) {
       if (precheckRequestIdRef.current !== requestId) {
@@ -111,7 +113,7 @@ export default function MarkLostModal({
       precheckRequestIdRef.current += 1
       return
     }
-    // 每次打开都从空白开始：理由、电话、勾选都不沿用上一次的；留言预填模板。
+    // 每次打开都从空白开始：理由、电话、勾选都不沿用上一次的；检查回来后再预填电话和留言。
     setPrecheck(null)
     setPrecheckError(null)
     setValues(createEmptyValues())
@@ -237,6 +239,7 @@ export default function MarkLostModal({
   const formBlock = (current: DeviceAgentLostPrecheck) => {
     const byDeviceId = current.confirmCodeSource === 'DEVICE_ID'
     const codeMismatch = check?.confirmCode === 'mismatch'
+    const noticeText = getDeviceAgentLostNoticeText(current.notice, values.reasonCode)
     return (
       <Form layout="vertical" component="div" disabled={submitting}>
         <Form.Item
@@ -249,7 +252,11 @@ export default function MarkLostModal({
         >
           <Radio.Group
             value={values.reasonCode}
-            onChange={(event) => patch({ reasonCode: event.target.value as DeviceAgentLostReasonCode })}
+            onChange={(event) => {
+              const reasonCode = event.target.value as DeviceAgentLostReasonCode
+              // 「员工未归还」用另一套留言：没改过的留言跟着理由换。
+              setValues((values) => prefillDeviceAgentLostMessage({ ...values, reasonCode }, current.notice, reasonCode))
+            }}
             options={DEVICE_AGENT_LOST_REASON_CODES.map((code) => ({
               value: code,
               label: t(`deviceAgent.lost.reasons.${code}`),
@@ -277,6 +284,10 @@ export default function MarkLostModal({
         <LostMessageFields
           contactPhone={values.contactPhone}
           message={values.message}
+          messageHint={t('deviceAgent.lost.mark.titleHint', {
+            titleEn: noticeText.titleEn,
+            titleZh: noticeText.titleZh,
+          })}
           onChange={patch}
         />
         {autoPhotoBlock()}

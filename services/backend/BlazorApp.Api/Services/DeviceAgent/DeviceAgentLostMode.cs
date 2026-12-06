@@ -48,6 +48,10 @@ public static class DeviceAgentLostValues
     public const int MaxMessageLength = 120;
     public const int MaxPhoneLength = 30;
 
+    // 全屏页的大标题。再长就要缩到看不清，与管家的排版上限一致。
+    public const int MaxTitleEnLength = 40;
+    public const int MaxTitleZhLength = 20;
+
     public const int PinLength = 8;
 
     // ---- 高频定位（拍板第 4 条）。随策略下发，改这里就行，不用出管家安装包。
@@ -168,6 +172,13 @@ public sealed class DeviceAgentWireLostMode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Phone { get; init; }
 
+    /// <summary>全屏页的大标题（英 / 中）。没有全屏页的旧版管家不认识，直接忽略。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TitleEn { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TitleZh { get; init; }
+
     /// <summary>解锁 PIN 明文。只在平板确认「已设上」之前带，之后为 null 不写出。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Pin { get; init; }
@@ -214,6 +225,9 @@ public sealed class DeviceAgentLostPrecheckDto
 
     /// <summary>二次确认输什么的后 4 位：SERIAL 序列号 / DEVICE_ID 设备编号（平板没报序列号时）。</summary>
     public string ConfirmCodeSource { get; init; } = DeviceAgentLostValues.ConfirmBySerial;
+
+    /// <summary>策略里设的丢失提示（缺的已补默认文字），标记时按理由预填电话和留言。</summary>
+    public DeviceAgentLostNoticePolicy Notice { get; init; } = new();
 }
 
 public sealed class DeviceAgentMarkLostRequest
@@ -408,6 +422,84 @@ internal sealed record DeviceAgentLostPoint(long Seq, DeviceAgentReportedLocatio
 
 /// <summary>标记丢失校验通过后的规范化内容。</summary>
 internal sealed record DeviceAgentLostMark(string ReasonCode, string? ReasonNote, string ContactPhone, string Message);
+
+/// <summary>
+/// 策略正文 findDevice.lostNotice 一节的默认文字、保存校验与读取。
+/// 默认文字与管家的 LostNoticeText、Web 和员工 App 的预填一致，改一处要四处一起改。
+/// </summary>
+internal static class DeviceAgentLostNoticeRules
+{
+    public static readonly DeviceAgentLostNoticeText DefaultLost = new()
+    {
+        TitleEn = "Lost tablet",
+        TitleZh = "丢失的平板",
+        Message = "This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。",
+    };
+
+    public static readonly DeviceAgentLostNoticeText DefaultNotReturned = new()
+    {
+        TitleEn = "Please call us",
+        TitleZh = "请联系我们",
+        Message = "This tablet belongs to the store. Please bring it back, or call the number below. 这是门店的平板，请送回或拨打下方电话。",
+    };
+
+    /// <summary>返回 (规整后的一节, null) 或 (null, 中文原因)。留空的文字补成默认，电话允许留空。</summary>
+    public static (DeviceAgentLostNoticePolicy? Policy, string? Error) Normalize(DeviceAgentLostNoticePolicy? input)
+    {
+        var notice = OrDefault(input);
+        if (notice.ContactPhone.Length > 0 && DeviceAgentLostRules.ValidatePhone(notice.ContactPhone).Problem is { } phoneProblem)
+        {
+            return (null, $"丢失提示：{phoneProblem}");
+        }
+
+        var error = TextProblem(notice.Lost, "丢失提示") ?? TextProblem(notice.NotReturned, "员工未归还提示");
+        return error is null ? (notice, null) : (null, error);
+    }
+
+    /// <summary>去掉首尾空格，没有或留空的文字补成默认。读库、下发、预填都走这里，拿到的一节总是完整的。</summary>
+    public static DeviceAgentLostNoticePolicy OrDefault(DeviceAgentLostNoticePolicy? stored) => new()
+    {
+        ContactPhone = stored?.ContactPhone?.Trim() ?? string.Empty,
+        Lost = Fill(stored?.Lost, DefaultLost),
+        NotReturned = Fill(stored?.NotReturned, DefaultNotReturned),
+    };
+
+    /// <summary>这个标记理由用哪一套文字。</summary>
+    public static DeviceAgentLostNoticeText For(DeviceAgentLostNoticePolicy? stored, string reasonCode)
+    {
+        var notice = OrDefault(stored);
+        return reasonCode == DeviceAgentLostValues.ReasonNotReturned ? notice.NotReturned : notice.Lost;
+    }
+
+    private static DeviceAgentLostNoticeText Fill(DeviceAgentLostNoticeText? text, DeviceAgentLostNoticeText fallback) => new()
+    {
+        TitleEn = OneLine(text?.TitleEn) ?? fallback.TitleEn,
+        TitleZh = OneLine(text?.TitleZh) ?? fallback.TitleZh,
+        Message = string.IsNullOrWhiteSpace(text?.Message) ? fallback.Message : text.Message.Trim(),
+    };
+
+    /// <summary>标题只占一行：换行和连续空格并成一个空格；空的返回 null。</summary>
+    private static string? OneLine(string? text)
+    {
+        var line = string.Join(' ', (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length == 0 ? null : line;
+    }
+
+    private static string? TextProblem(DeviceAgentLostNoticeText text, string name)
+    {
+        if (text.TitleEn.Length > DeviceAgentLostValues.MaxTitleEnLength)
+        {
+            return $"{name}：英文标题最多 {DeviceAgentLostValues.MaxTitleEnLength} 个字符";
+        }
+
+        if (text.TitleZh.Length > DeviceAgentLostValues.MaxTitleZhLength)
+        {
+            return $"{name}：中文标题最多 {DeviceAgentLostValues.MaxTitleZhLength} 个字";
+        }
+
+        return DeviceAgentLostRules.ValidateMessage(text.Message).Problem is { } problem ? $"{name}：{problem}" : null;
+    }
+}
 
 /// <summary>丢失模式的纯规则（解析、校验、PIN、判定），便于单测。</summary>
 internal static partial class DeviceAgentLostRules

@@ -19,11 +19,8 @@ import {
   buildDeviceAgentLostFoundRequest,
   buildDeviceAgentMarkLostRequest,
   canExtendDeviceAgentLostAutoPhoto,
-  cleanDeviceAgentLostPhone,
   createDeviceAgentLostPinViewer,
   DEVICE_AGENT_LOST_EVENT_TYPES,
-  DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH,
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
   DEVICE_AGENT_LOST_NOTIFIED_TYPES,
   DEVICE_AGENT_LOST_PHOTO_SKIP_REASONS,
   DEVICE_AGENT_LOST_PIN_ERRORS,
@@ -35,12 +32,17 @@ import {
   getDeviceAgentLostConfirmCode,
   getDeviceAgentLostPhase,
   getDeviceAgentLostUnavailableReason,
-  isDeviceAgentLostPhone,
   isDeviceAgentLostReportCurrent,
   parseDeviceAgentLostEventDetail,
   type DeviceAgentLostPinState,
   type DeviceAgentMarkLostFormInput,
 } from "./lost-logic";
+import {
+  cleanDeviceAgentLostPhone,
+  DEVICE_AGENT_LOST_NOTICE_DEFAULTS,
+  isDeviceAgentLostPhone,
+  normalizeDeviceAgentLostNotice,
+} from "./lost-notice";
 import {
   describeDeviceAgentLostAgent,
   describeDeviceAgentLostEvent,
@@ -118,12 +120,14 @@ const PRECHECK: DeviceAgentLostPrecheck = {
   likelyInUse: false,
   autoPhotoAvailable: true,
   confirmCodeSource: "SERIAL",
+  notice: normalizeDeviceAgentLostNotice(null),
 };
+const LOST_MESSAGE = DEVICE_AGENT_LOST_NOTICE_DEFAULTS.lost.message;
 const FORM: DeviceAgentMarkLostFormInput = {
   reasonCode: "STOLEN",
   reasonNote: "",
   contactPhone: " 02 9000 0000 ",
-  message: ` ${DEVICE_AGENT_LOST_MESSAGE_TEMPLATE} `,
+  message: ` ${LOST_MESSAGE} `,
   autoPhoto: false,
   acknowledgedAutoPhoto: false,
   confirmCode: "ll59",
@@ -131,19 +135,13 @@ const FORM: DeviceAgentMarkLostFormInput = {
   acknowledgedInStore: false,
 };
 const CONTEXT = { device: device(), precheck: PRECHECK, canTakePhoto: true };
-assert.ok(DEVICE_AGENT_LOST_MESSAGE_TEMPLATE.length <= DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH, "预填的留言不能超过上限");
-assert.equal(
-  DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
-  "This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。",
-  "与网页端同一句",
-);
 assert.deepEqual(buildDeviceAgentMarkLostRequest(FORM, CONTEXT), {
   ok: true,
   request: {
     reasonCode: "STOLEN",
     reasonNote: null,
     contactPhone: "02 9000 0000",
-    message: DEVICE_AGENT_LOST_MESSAGE_TEMPLATE,
+    message: LOST_MESSAGE,
     autoPhoto: false,
     acknowledgedAutoPhoto: false,
     serialLast4: "LL59",

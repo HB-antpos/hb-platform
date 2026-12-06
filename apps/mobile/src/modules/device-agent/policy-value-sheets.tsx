@@ -1,10 +1,21 @@
-// 策略编辑的数值类弹层：升级时间段、系统更新、单个数字、网址、电池阈值（一组一页）。
+// 策略编辑的填写类弹层：升级时间段、系统更新、单个数字、网址、丢失提示的电话与文字、电池阈值（一组一页）。
 // 填错当场标红，「完成」点不了；规则都来自 policy-logic.ts，与提交前检查、主后台一致。
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { HelperText, TextInput } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_SPACING } from "@/shared/theme/tokens";
+import { CountedTextField } from "./lost-form";
+import {
+  cleanDeviceAgentLostPhone,
+  DEVICE_AGENT_LOST_NOTICE_DEFAULTS,
+  DEVICE_AGENT_LOST_NOTICE_LIMITS,
+  DEVICE_AGENT_LOST_PHONE_MAX_LENGTH,
+  isDeviceAgentLostPhone,
+  normalizeDeviceAgentLostNoticeText,
+  type DeviceAgentLostNoticeKind,
+  type DeviceAgentLostNoticeText,
+} from "./lost-notice";
 import {
   getPolicyWindowLength,
   getPolicyWindowProblem,
@@ -266,6 +277,94 @@ export function PolicyStartUrlSheet({
       />
       {invalid ? <HelperText type="error" visible padding="none">{t("issues.kioskStartUrlInvalid")}</HelperText> : null}
       <HintText>{t("urlSheet.note")}</HintText>
+    </PolicyFieldSheet>
+  );
+}
+
+// ───────────────────────── 平板丢失时显示什么 ─────────────────────────
+
+export function PolicyLostPhoneSheet({
+  value,
+  onDone,
+  onDismiss,
+}: {
+  value: string;
+  onDone: (value: string) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useAppTranslation("deviceAgentPolicy");
+  const [text, setText] = useState(value);
+  const phone = cleanDeviceAgentLostPhone(text);
+  const invalid = Boolean(phone) && !isDeviceAgentLostPhone(phone);
+  return (
+    <PolicyFieldSheet
+      title={t("items.findDevice.lostNotice.contactPhone")}
+      subtitle={t("groups.lostNotice.title")}
+      doneDisabled={invalid}
+      onDone={() => onDone(phone)}
+      onDismiss={onDismiss}
+    >
+      <TextInput
+        mode="outlined"
+        label={t("items.findDevice.lostNotice.contactPhone")}
+        placeholder="02 9000 0000"
+        value={text}
+        onChangeText={setText}
+        keyboardType="phone-pad"
+        autoComplete="off"
+        maxLength={DEVICE_AGENT_LOST_PHONE_MAX_LENGTH}
+        error={invalid}
+      />
+      {invalid ? <HelperText type="error" visible padding="none">{t("issues.lostNoticePhoneInvalid")}</HelperText> : null}
+      <HintText>{t("lostSheet.phoneNote")}</HintText>
+    </PolicyFieldSheet>
+  );
+}
+
+/** 一套文字：中英标题 + 留言。中英同屏给捡到的人看，所以不管界面是什么语言，两种都要填。 */
+export function PolicyLostTextSheet({
+  kind,
+  value,
+  onDone,
+  onDismiss,
+}: {
+  kind: DeviceAgentLostNoticeKind;
+  value: DeviceAgentLostNoticeText;
+  onDone: (value: DeviceAgentLostNoticeText) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useAppTranslation("deviceAgentPolicy");
+  const [texts, setTexts] = useState(value);
+  const defaults = DEVICE_AGENT_LOST_NOTICE_DEFAULTS[kind];
+  return (
+    <PolicyFieldSheet
+      title={t(`groups.lostNotice.${kind}`)}
+      subtitle={t("groups.lostNotice.title")}
+      // 留空的当场补成默认文字，草稿里看到的就是平板上会显示的。
+      onDone={() => onDone(normalizeDeviceAgentLostNoticeText(texts, kind))}
+      onDismiss={onDismiss}
+    >
+      <HintText>{t("lostSheet.textNote")}</HintText>
+      {(["titleEn", "titleZh"] as const).map((field) => (
+        <TextInput
+          key={field}
+          mode="outlined"
+          label={t(`items.findDevice.lostNotice.${kind}.${field}`)}
+          placeholder={defaults[field]}
+          value={texts[field]}
+          onChangeText={(text) => setTexts((current) => ({ ...current, [field]: text }))}
+          maxLength={DEVICE_AGENT_LOST_NOTICE_LIMITS[field]}
+        />
+      ))}
+      <CountedTextField
+        label={t(`items.findDevice.lostNotice.${kind}.message`)}
+        placeholder={defaults.message}
+        value={texts.message}
+        maxLength={DEVICE_AGENT_LOST_NOTICE_LIMITS.message}
+        countText={t("lostSheet.count", { count: texts.message.trim().length, max: DEVICE_AGENT_LOST_NOTICE_LIMITS.message })}
+        onChange={(message) => setTexts((current) => ({ ...current, message }))}
+      />
+      <ActionButton label={t("lostSheet.restore")} icon="restore" onPress={() => setTexts({ ...defaults })} />
     </PolicyFieldSheet>
   );
 }

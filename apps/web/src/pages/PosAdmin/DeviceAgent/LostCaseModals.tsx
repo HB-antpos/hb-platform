@@ -18,11 +18,10 @@ import {
   DEVICE_AGENT_LOST_FOUND_REASONS,
   DEVICE_AGENT_LOST_NOTE_MAX_LENGTH,
   DEVICE_AGENT_LOST_PIN_VISIBLE_SECONDS,
-  checkDeviceAgentLostMessage,
-  checkDeviceAgentLostPhone,
   isDeviceAgentLostTabletOnline,
   localizeDeviceAgentLostErrors,
 } from './lostLogic'
+import { checkDeviceAgentLostMessage, checkDeviceAgentLostPhone } from './lostNoticeLogic'
 
 // 丢失案件上的几个弹窗：查看解锁 PIN、修改电话和留言、续期 / 停止自动拍照、已找回、强制结案。
 

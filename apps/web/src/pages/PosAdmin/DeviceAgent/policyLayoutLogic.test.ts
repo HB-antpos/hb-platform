@@ -3,6 +3,7 @@ import {
   createDefaultDeviceAgentBatteryPolicy,
   createDefaultDeviceAgentFindDevicePhotoPolicy,
   createDefaultDeviceAgentKioskPolicy,
+  createDefaultDeviceAgentLostNotice,
 } from '../../../services/deviceAgentService'
 import type { DeviceAgentDevice, DeviceAgentPolicyDocument } from '../../../types/deviceAgent'
 import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
@@ -80,7 +81,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     restrictions: ['no_factory_reset', 'no_safe_boot'],
     screen: { keyguardDisabled: true, stayOnWhilePluggedIn: false },
     kiosk: { ...createDefaultDeviceAgentKioskPolicy(), enabled: true, storeCodes: ['1042'] },
-    findDevice: { enabled: true, allStores: true, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy() },
+    findDevice: { enabled: true, allStores: true, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy(), lostNotice: createDefaultDeviceAgentLostNotice() },
     battery: createDefaultDeviceAgentBatteryPolicy(),
     ...overrides,
   })
@@ -117,7 +118,7 @@ assertEqual(
   const document = policyDocument({
     cashier: { ...policyDocument().cashier, enabled: true, targetVersionCode: null, pilotVersionCode: null },
     restrictions: [],
-    findDevice: { enabled: true, allStores: false, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy() },
+    findDevice: { enabled: true, allStores: false, storeCodes: [], photo: createDefaultDeviceAgentFindDevicePhotoPolicy(), lostNotice: createDefaultDeviceAgentLostNotice() },
   })
   const counts = countDeviceAgentPolicyIssuesByCategory(validateDeviceAgentPolicyDocument(document))
   assert((counts.get('cashier') ?? 0) >= 1, '收银没填版本号算收银的问题')
@@ -245,6 +246,19 @@ assertEqual([...getDeviceAgentAddedStoreCodes(undefined, ['1013'])], ['1013'], '
   assertEqual(formatDeviceAgentPolicyChangeLabel(photoChanges[1], t), '远程拍照 · 这些门店的平板', '拍照范围带前缀')
   assertEqual(formatDeviceAgentPolicyChangeValue(photoChanges[0].before, t), '关', '开关显示开 / 关')
 
+  // 丢失提示：标题、留言、电话各一处，前缀写清是哪一套。
+  const noticeChanges = diffDeviceAgentPolicyDocuments(base, policyDocument({
+    findDevice: {
+      ...base.findDevice,
+      lostNotice: { ...base.findDevice.lostNotice, contactPhone: '1300 123 456', notReturned: { ...base.findDevice.lostNotice.notReturned, titleZh: '请归还' } },
+    },
+  }))
+  assertEqual(
+    noticeChanges.map((change) => `${formatDeviceAgentPolicyChangeLabel(change, t)}：${formatDeviceAgentPolicyChangeValue(change.before, t)} → ${formatDeviceAgentPolicyChangeValue(change.after, t)}`),
+    ['平板丢失时显示什么 · 默认联系电话：— → 1300 123 456', '员工未归还 · 中文标题：请联系我们 → 请归还'],
+    '丢失提示的改动写清是哪一项',
+  )
+
   // 复制改动清单：一行一项，门店带名称。
   const text = formatDeviceAgentPolicyChangesText(kioskChanges, t, (code) => (code === '1013' ? '1013 / Kotara' : code))
   assertEqual(text, '锁机 · 锁这些门店：1042 → 1042、1013 / Kotara', '复制的文字格式')
@@ -281,7 +295,17 @@ assertEqual([...getDeviceAgentAddedStoreCodes(undefined, ['1013'])], ['1013'], '
       extraPackages: ['org.example.extra'],
       maintenancePackages: ['org.example.maintenance'],
     },
-    findDevice: { enabled: false, allStores: false, storeCodes: ['1042'], photo: { enabled: true, allStores: true, storeCodes: [], noticeAfterCapture: false } },
+    findDevice: {
+      enabled: false,
+      allStores: false,
+      storeCodes: ['1042'],
+      photo: { enabled: true, allStores: true, storeCodes: [], noticeAfterCapture: false },
+      lostNotice: {
+        contactPhone: '1300 123 456',
+        lost: { titleEn: 'A', titleZh: '甲', message: 'A 甲' },
+        notReturned: { titleEn: 'B', titleZh: '乙', message: 'B 乙' },
+      },
+    },
     battery: {
       sampleIntervalMinutes: (base.battery.sampleIntervalMinutes ?? 0) + 1,
       notify: { enabled: !base.battery.notify.enabled },
@@ -291,7 +315,7 @@ assertEqual([...getDeviceAgentAddedStoreCodes(undefined, ['1013'])], ['1013'], '
     },
   })
   const changes = diffDeviceAgentPolicyDocuments(base, everything)
-  assertEqual(changes.length, 39 + DEVICE_AGENT_BATTERY_THRESHOLD_KEYS.length, '每一项改动都被识别（39 项 + 每项阈值各一处）')
+  assertEqual(changes.length, 46 + DEVICE_AGENT_BATTERY_THRESHOLD_KEYS.length, '每一项改动都被识别（46 项 + 每项阈值各一处）')
   assertEqual(
     getDeviceAgentPolicyChangedCategories(changes),
     DEVICE_AGENT_POLICY_CATEGORIES,

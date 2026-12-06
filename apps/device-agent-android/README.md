@@ -565,7 +565,7 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
 
 - **读不懂就维持现状**：没有这一节、不是对象、`active` 不是布尔值、`active=true` 但 `caseId` 不是正整数，都既不进也不出，`policyProblems` 报一条。所以**主后台要先上线**：旧版主后台不带这一节，新管家每次心跳都会报「lostMode：策略里没有这一节，维持现状」，不影响别的功能。
 - `pin` 只在平板确认之前带，4–16 位数字，别的一律不设并报 `ILLEGAL_ARGUMENT`（空串在系统那里等于清掉密码）。
-- `titleEn` / `titleZh`（可不带）：丢失全屏页的大标题。没带或为空用默认的，报失是「Lost tablet / 丢失的平板」，员工未归还是「Please call us / 请联系我们」。旧版管家不认识，直接忽略。
+- `titleEn` / `titleZh`（可不带）：丢失全屏页的大标题。没带或为空用默认的，报失是「Lost tablet / 丢失的平板」，员工未归还是「Please call us / 请联系我们」。旧版管家不认识，直接忽略。主后台按案件理由从策略的 `findDevice.lostNotice` 取（网页端和员工 App 的「查找设备」里改）；只改标题时 `rev` 不变，长连接不会叫醒平板，等下一轮常规同步（约 15 分钟）换上。
 - `trackLocation` 不是明确的 `true` 就不定位（「员工未归还」只锁屏和留言）。间隔不在 30–3600 秒用默认 120 / 600，百分比默认 20。
 
 ### 进入、改留言、解除（`core/LostMode.kt` 的 `LostModeReconciler`）

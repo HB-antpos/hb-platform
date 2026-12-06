@@ -510,7 +510,7 @@ public sealed partial class DeviceAgentService(
             {
                 SampleIntervalMinutes = document.Battery?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
             },
-            LostMode = ToWireLostMode(lostCase),
+            LostMode = ToWireLostMode(lostCase, document.FindDevice?.LostNotice),
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
@@ -1955,6 +1955,15 @@ public sealed partial class DeviceAgentService(
             return (null, $"没有门店 {missingStore}");
         }
 
+        // 丢失提示：提交里没有这一节的是还不认识它的旧网页、旧员工 App，沿用库里的，不能把总部填好的电话和文字清掉。
+        // 保存时会核对版本号，这里读到的和马上要覆盖的是同一版。
+        var (lostNotice, lostNoticeError) = DeviceAgentLostNoticeRules.Normalize(
+            findDevice.LostNotice ?? (await LoadFindDevicePolicyAsync())?.LostNotice);
+        if (lostNotice is null)
+        {
+            return (null, lostNoticeError);
+        }
+
         // 电池监控：整段写成 null 按默认值（与旧正文没有这一节一致）；0 表示只在同步时采。
         // 第 2 期起还校验提醒开关与判定阈值（见 DeviceAgentBatteryPolicyRules）。
         var (battery, batteryError) = DeviceAgentBatteryPolicyRules.Normalize(input.Battery);
@@ -2015,6 +2024,7 @@ public sealed partial class DeviceAgentService(
                         StoreCodes = photoStores,
                         NoticeAfterCapture = photo.NoticeAfterCapture,
                     },
+                    LostNotice = lostNotice,
                 },
                 Battery = battery,
             },
@@ -2376,6 +2386,10 @@ public sealed partial class DeviceAgentService(
 
             // 旧正文里电池一节（或其中的提醒开关、阈值）没有或写成 null：按默认值补齐后返回，网页总能拿到完整的一节。
             document.Battery = DeviceAgentBatteryPolicyRules.OrDefault(document.Battery);
+
+            // 丢失提示同理：旧正文没有这一节时补成默认文字。
+            document.FindDevice ??= new DeviceAgentFindDevicePolicy();
+            document.FindDevice.LostNotice = DeviceAgentLostNoticeRules.OrDefault(document.FindDevice.LostNotice);
         }
 
         return new DeviceAgentPolicyDto

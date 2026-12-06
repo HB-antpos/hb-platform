@@ -479,6 +479,28 @@ export interface DeviceAgentLostPrecheck {
   autoPhotoAvailable: boolean
   /** 二次确认输的是序列号后 4 位，还是（没有序列号时）设备编号后 4 位。 */
   confirmCodeSource: 'SERIAL' | 'DEVICE_ID'
+  /** 策略里设的丢失提示：按理由预填电话和留言；旧版主后台不返回时用默认文字。 */
+  notice: DeviceAgentLostNotice
+}
+
+/** 一套丢失提示文字：平板全屏页的大标题（英 / 中）和预填的留言。 */
+export interface DeviceAgentLostNoticeText {
+  titleEn: string
+  titleZh: string
+  message: string
+}
+
+/**
+ * 平板丢失时显示什么。标题由平板直接用；电话和留言是标记丢失时的预填，每个案件仍可单独改。
+ * 「本设备已锁定，可能正在定位和拍照」由平板按案件自动显示，这里改不掉。
+ */
+export interface DeviceAgentLostNotice {
+  /** 默认联系电话；空字符串表示标记时现填。 */
+  contactPhone: string
+  /** 被盗、找不到、其它。 */
+  lost: DeviceAgentLostNoticeText
+  /** 员工未归还。 */
+  notReturned: DeviceAgentLostNoticeText
 }
 
 export interface DeviceAgentMarkLostPayload {
@@ -929,6 +951,8 @@ export interface DeviceAgentFindDevicePolicy {
   storeCodes: string[]
   /** 远程拍照子开关；旧策略正文没有这一节时按关。 */
   photo: DeviceAgentFindDevicePhotoPolicy
+  /** 丢失提示；旧策略正文没有这一节时是默认文字、没有默认电话。 */
+  lostNotice: DeviceAgentLostNotice
 }
 
 /**

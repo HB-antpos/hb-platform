@@ -388,7 +388,9 @@
         "batteryThresholdAboveWatch": "Can't be higher than the Watch value ({{value}})",
         "findDevicePhotoNeedsFindDevice": "Remote photos need Find device above to be on",
         "findDevicePhotoScopeRequired": "Select the stores for remote photos, or turn on \"All managed tablets\"",
-        "findDevicePhotoTooManyStores": "Up to {{value}} stores for remote photos"
+        "findDevicePhotoTooManyStores": "Up to {{value}} stores for remote photos",
+        "lostNoticePhoneInvalid": "Enter an Australian landline, mobile, or 13 / 1300 / 1800 number, or leave it empty",
+        "lostNoticeTextTooLong": "Up to {{value}} characters"
       },
       "confirmKioskScopeTitle": "Kiosk mode now covers more tablets",
       "confirmKioskAllStores": "Kiosk mode now applies to every managed tablet.",
@@ -484,6 +486,21 @@
           "allStoresHint": "When on, the store list above is ignored (still limited to tablets in the Find device scope).",
           "noticeAfterCapture": "Tell the tablet after taking photos",
           "noticeAfterCaptureHint": "Right after the photos are taken, the tablet wakes and shows \"Head office just took photos with this tablet\" for 10 seconds. Keep this on."
+        },
+        "lostNotice": {
+          "title": "What a lost tablet shows",
+          "note": "Once marked as lost, the tablet fills its screen with this title, message and phone number, even while locked. The phone number and message are filled in for you when you mark a tablet, and can still be changed for each one. Needs a newer device agent; older ones only show the message and phone number on the lock screen.",
+          "contactPhone": "Default contact phone",
+          "contactPhoneHint": "Whoever finds the tablet will call this number. Leave it empty to enter one each time.",
+          "titleEn": "English title",
+          "titleZh": "Chinese title",
+          "message": "Message",
+          "kinds": {
+            "lost": "Reported lost (stolen, missing, other)",
+            "notReturned": "Not returned by staff"
+          },
+          "preview": "Tablet screen preview",
+          "previewNoPhone": "Entered when marking"
         }
       },
       "battery": {
@@ -814,7 +831,7 @@
     "unlock": {
       "title": "Create a kiosk response code",
       "device": "Tablet",
-      "intro": "When staff long-press \"Admin unlock\" on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
+      "intro": "When staff long-press \"Head office unlock\" (\"Admin unlock\" on older versions) on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
       "revokedNote": "This tablet is revoked. If it is still locked and cannot reach head office, a response code can still unlock it.",
       "challenge": "Challenge shown on the tablet",
       "challengePlaceholder": "e.g. ABCD2345",
@@ -1479,7 +1496,8 @@
         "confirmDeviceIdHint": "This tablet has not reported a serial number. Device ID: {{deviceId}}",
         "confirmMismatch": "The last 4 characters do not match. Check this is the right tablet.",
         "acknowledge": "I understand the tablet locks immediately and the store cannot use it for sales until head office ends lost mode",
-        "acknowledgeInStore": "I have checked with the store and still want to mark this tablet"
+        "acknowledgeInStore": "I have checked with the store and still want to mark this tablet",
+        "titleHint": "Newer device agents show this full screen under the title \"{{titleEn}}\" / \"{{titleZh}}\". Change the title in the policy, under Find device."
       },
       "pin": {
         "action": "View unlock PIN",

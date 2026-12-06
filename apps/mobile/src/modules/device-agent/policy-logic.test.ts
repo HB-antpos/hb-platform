@@ -211,6 +211,26 @@ test("提交正文只覆盖改过的路径，不认识的字段原样保留", ()
   assert.deepEqual(BASE.rawDocument, RAW_DOCUMENT);
 });
 
+test("丢失提示：只改一项就只提交那一项；查找设备关着也能改", () => {
+  const base = policy(15, (raw) => ({
+    ...raw,
+    findDevice: {
+      enabled: false,
+      lostNotice: {
+        contactPhone: "1300 123 456",
+        lost: { titleEn: "Lost tablet", titleZh: "丢失的平板", message: "Call us", futureLine: "keep" },
+        notReturned: { titleEn: "Please call us", titleZh: "请联系我们", message: "Bring it back" },
+      },
+    },
+  }));
+  const next = edit(base.document, (d) => { d.findDevice.lostNotice.lost.titleZh = "捡到请来电"; });
+  assert.deepEqual(keysOf(diffPolicyDocuments(base.document, next)), ["findDevice.lostNotice.lost.titleZh"]);
+  const expected = structuredClone(base.rawDocument) as Record<string, any>;
+  expected.findDevice.lostNotice.lost.titleZh = "捡到请来电";
+  assert.deepEqual(buildPolicyPayload(base, next), expected);
+  assert.deepEqual(validatePolicyDocument(next, base.document, PACKAGES), []);
+});
+
 test("每个改动项写回再读出来都是同一个值（改动项表的读写成对）", () => {
   const target = normalizeDeviceAgentPolicyDocument({});
   const changes = diffPolicyDocuments(target, BASE.document);
@@ -305,6 +325,14 @@ test("远程拍照：手机上不能打开，能拍的范围也不能间接变�
   // 拍照只点名了 1042：查找设备扩大不会让别的店变得能拍。
   const photo1042 = edit(BASE.document, (d) => { d.findDevice.photo.enabled = true; d.findDevice.photo.storeCodes = ["1042"]; });
   assert.deepEqual(codesOf((d) => { d.findDevice.allStores = true; }, photo1042), []);
+});
+
+test("丢失提示：默认电话可以空着，填了就要是澳洲号码；文字不能超长", () => {
+  assert.deepEqual(codesOf((d) => { d.findDevice.lostNotice.contactPhone = "1300 123 456"; }), []);
+  assert.deepEqual(codesOf((d) => { d.findDevice.lostNotice.contactPhone = "12345"; }), ["findDevice.lostNotice.contactPhone:lostNoticePhoneInvalid"]);
+  assert.deepEqual(codesOf((d) => { d.findDevice.lostNotice.notReturned.titleZh = "长".repeat(21); d.findDevice.lostNotice.lost.titleEn = "a".repeat(40); }), [
+    "findDevice.lostNotice.notReturned.titleZh:lostNoticeTextTooLong",
+  ]);
 });
 
 // ───────────── 覆盖与影响 ─────────────

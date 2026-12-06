@@ -2,6 +2,8 @@
 // 与网页端 apps/web/src/types/deviceAgent.ts 同形，只保留员工 App 用到的部分（不含策略编辑、开通码、电池曲线）。
 // 心跳里的内容全部来自平板上报，属不可信内容：枚举类字段只当文本，认识的才翻成人话。
 
+import type { DeviceAgentLostNotice } from "./lost-notice";
+
 /** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机（最长 24 小时，总部改动策略后的下一次同步提前恢复）。 */
 export type DeviceAgentKioskUnlockAction = "maintenance15" | "maintenance60" | "maintenance240" | "suspend";
 
@@ -452,6 +454,8 @@ export interface DeviceAgentLostPrecheck {
   autoPhotoAvailable: boolean;
   /** 二次确认输的是序列号后 4 位，还是（平板没报序列号时）设备编号后 4 位。 */
   confirmCodeSource: "SERIAL" | "DEVICE_ID";
+  /** 策略里设的默认电话和两套文字：标记时按理由预填。 */
+  notice: DeviceAgentLostNotice;
 }
 
 /** 标记丢失的请求体（POST devices/{id}/lost，LostMode；autoPhoto 还要 TakePhoto）。 */

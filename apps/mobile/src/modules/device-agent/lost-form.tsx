@@ -5,11 +5,8 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { HelperText, Icon, Text, TextInput } from "react-native-paper";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import {
-  DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH,
-  DEVICE_AGENT_LOST_PHONE_MAX_LENGTH,
-  type DeviceAgentLostContactError,
-} from "./lost-logic";
+import type { DeviceAgentLostContactError } from "./lost-logic";
+import { DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH, DEVICE_AGENT_LOST_PHONE_MAX_LENGTH } from "./lost-notice";
 import { HintText } from "./ui";
 
 type Translate = ReturnType<typeof useAppTranslation>["t"];
@@ -144,6 +141,7 @@ export function CountedTextField({
 export function ContactFields({
   phone,
   message,
+  messageHint,
   errors,
   t,
   onPhoneChange,
@@ -151,6 +149,7 @@ export function ContactFields({
 }: {
   phone: string;
   message: string;
+  messageHint?: string;
   errors: readonly string[];
   t: Translate;
   onPhoneChange: (value: string) => void;
@@ -181,6 +180,7 @@ export function ContactFields({
         value={message}
         maxLength={DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH}
         error={errorText(["messageRequired", "messageTooLong"])}
+        hint={messageHint}
         countText={t("lost.sheet.count", { count: message.trim().length, max: DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH })}
         onChange={onMessageChange}
       />

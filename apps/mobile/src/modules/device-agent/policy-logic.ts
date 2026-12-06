@@ -1,6 +1,12 @@
 // 设备管家策略编辑的纯逻辑：改动项表（对比 / 提交正文 / 冲突合并共用）与提交前检查。不依赖 React Native，能在 Node 下测试。
 // 检查规则与主后台 DeviceAgentService.NormalizeDocumentAsync、网页端 DeviceAgent/logic.ts 一致；最终仍以主后台为准。
 import {
+  DEVICE_AGENT_LOST_NOTICE_FIELDS,
+  DEVICE_AGENT_LOST_NOTICE_KINDS,
+  DEVICE_AGENT_LOST_NOTICE_LIMITS,
+  isDeviceAgentLostPhone,
+} from "./lost-notice";
+import {
   asJsonRecord,
   DEVICE_AGENT_BATTERY_THRESHOLD_GROUPS,
   DEVICE_AGENT_BATTERY_THRESHOLD_KEYS,
@@ -223,6 +229,16 @@ const POLICY_ITEMS: PolicyItem[] = [
   pathItem("findDevice", "findDevice.photo.enabled", (d) => bool(d.findDevice.photo.enabled)),
   sectionItem("findDevice", "findDevice.photo.scope", ["findDevice", "photo"], SCOPE_FIELDS, (d) => scope(d.findDevice.photo), "groups.photo"),
   pathItem("findDevice", "findDevice.photo.noticeAfterCapture", (d) => bool(d.findDevice.photo.noticeAfterCapture), "groups.photo"),
+  // 平板丢失时显示什么
+  pathItem("findDevice", "findDevice.lostNotice.contactPhone", (d) => ({ kind: "text", value: d.findDevice.lostNotice.contactPhone }), "groups.lostNotice.title"),
+  ...DEVICE_AGENT_LOST_NOTICE_KINDS.flatMap((kind) =>
+    DEVICE_AGENT_LOST_NOTICE_FIELDS.map((field) =>
+      pathItem(
+        "findDevice",
+        `findDevice.lostNotice.${kind}.${field}`,
+        (d) => ({ kind: "text", value: d.findDevice.lostNotice[kind][field] }),
+        `groups.lostNotice.${kind}`,
+      ))),
   // 电池
   pathItem("battery", "battery.sampleIntervalMinutes", (d) => ({ kind: "number", value: d.battery.sampleIntervalMinutes, unit: "minutes" })),
   pathItem("battery", "battery.notify.enabled", (d) => bool(d.battery.notify.enabled)),
@@ -389,6 +405,8 @@ export type DeviceAgentPolicyIssueCode =
   | "photoNeedsFindDevice"
   | "photoOpenOnWeb"
   | "photoScopeOnWeb"
+  | "lostNoticePhoneInvalid"
+  | "lostNoticeTextTooLong"
   | "batterySampleIntervalInvalid"
   | "batteryThresholdRange"
   | "batteryThresholdBelowWatch"
@@ -562,6 +580,19 @@ export function validatePolicyDocument(
     const after = getPhotoEffectiveScope(document);
     if ((after.enabled && !before.enabled) || getPolicyScopeExpansion(before, after)) {
       push("findDevice", "findDevice.scope", "photoScopeOnWeb");
+    }
+  }
+  // 丢失提示：默认电话可以空着；文字留空的在读取时已补成默认。
+  const { lostNotice } = findDevice;
+  if (lostNotice.contactPhone && !isDeviceAgentLostPhone(lostNotice.contactPhone)) {
+    push("findDevice", "findDevice.lostNotice.contactPhone", "lostNoticePhoneInvalid");
+  }
+  for (const kind of DEVICE_AGENT_LOST_NOTICE_KINDS) {
+    for (const field of DEVICE_AGENT_LOST_NOTICE_FIELDS) {
+      const max = DEVICE_AGENT_LOST_NOTICE_LIMITS[field];
+      if (lostNotice[kind][field].length > max) {
+        push("findDevice", `findDevice.lostNotice.${kind}.${field}`, "lostNoticeTextTooLong", { value: max });
+      }
     }
   }
 

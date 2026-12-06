@@ -4,6 +4,7 @@ import {
   createDefaultDeviceAgentBatteryPolicy,
   createDefaultDeviceAgentKioskPolicy,
   isValidDeviceAgentBatterySampleInterval,
+  normalizeDeviceAgentLostNotice,
 } from '../../../services/deviceAgentService'
 import type {
   DeviceAgentBatteryPolicy,
@@ -18,6 +19,7 @@ import type {
   DeviceAgentKioskOverrideMode,
   DeviceAgentKioskPolicy,
   DeviceAgentLocation,
+  DeviceAgentLostNoticeText,
   DeviceAgentKioskSystemUi,
   DeviceAgentKioskUnlockAction,
   DeviceAgentPolicyDocument,
@@ -27,6 +29,7 @@ import type {
 } from '../../../types/deviceAgent'
 import { RequestError } from '../../../utils/request'
 import { validateDeviceAgentBatteryThresholds } from './batteryPolicyLogic'
+import { validateDeviceAgentLostNotice, type DeviceAgentLostNoticeKind } from './lostNoticeLogic'
 
 /** 管家只管这三个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致），最后一个是管家自己。 */
 export const DEVICE_AGENT_CASHIER_PACKAGE = 'com.hbweb.posipad'
@@ -639,6 +642,8 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
         storeCodes: cleanList(values.findDevice?.photo?.storeCodes),
         noticeAfterCapture: values.findDevice?.photo?.noticeAfterCapture !== false,
       },
+      // 与读取时同一套规整：去空格、留空补默认，改动表里看到的就是最后保存的。
+      lostNotice: normalizeDeviceAgentLostNotice(values.findDevice?.lostNotice),
     },
     // 表单里没有这一节（旧版主后台读回来的策略）：按默认值提交。
     battery: buildDeviceAgentBatteryPolicy(values.battery),
@@ -674,6 +679,8 @@ export type DeviceAgentPolicyIssueCode =
   | 'findDevicePhotoNeedsFindDevice'
   | 'findDevicePhotoScopeRequired'
   | 'findDevicePhotoTooManyStores'
+  | 'lostNoticePhoneInvalid'
+  | 'lostNoticeTextTooLong'
   | 'batterySampleIntervalInvalid'
   | 'batteryThresholdRange'
   | 'batteryThresholdBelowWatch'
@@ -705,6 +712,8 @@ export type DeviceAgentPolicyIssueField =
   | ['findDevice', 'storeCodes']
   | ['findDevice', 'photo', 'enabled']
   | ['findDevice', 'photo', 'storeCodes']
+  | ['findDevice', 'lostNotice', 'contactPhone']
+  | ['findDevice', 'lostNotice', DeviceAgentLostNoticeKind, keyof DeviceAgentLostNoticeText]
   | ['battery', 'sampleIntervalMinutes']
   | ['battery', 'thresholds', DeviceAgentBatteryThresholdKey]
 
@@ -929,6 +938,16 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
     })
   } else if (photo?.enabled && !photo.allStores && photo.storeCodes.length === 0) {
     issues.push({ code: 'findDevicePhotoScopeRequired', field: ['findDevice', 'photo', 'storeCodes'] })
+  }
+  // 丢失提示：默认电话要么空着，要么是能打通的澳洲号码；文字不超长。查找设备关着也照查，先填好再打开。
+  if (findDevice?.lostNotice) {
+    for (const issue of validateDeviceAgentLostNotice(findDevice.lostNotice)) {
+      issues.push({
+        code: issue.code,
+        field: ['findDevice', 'lostNotice', ...issue.field],
+        ...(issue.value === undefined ? {} : { value: issue.value }),
+      })
+    }
   }
   // 电池采样间隔：0–60 的整数（与主后台同一条规则）；清空了也拦下，不悄悄按默认值保存。
   if (document.battery && !isValidDeviceAgentBatterySampleInterval(document.battery.sampleIntervalMinutes)) {

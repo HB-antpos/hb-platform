@@ -80,6 +80,12 @@ function formatStores(codes: readonly string[], { t, storeLabel }: DeviceAgentPo
     : t("summary.stores", { count: codes.length });
 }
 
+/** 空着有特别含义的文字项；其余写「空」。 */
+const EMPTY_TEXT_KEYS: Record<string, string> = {
+  "kiosk.browser.startUrl": "values.browserItself",
+  "findDevice.lostNotice.contactPhone": "values.none",
+};
+
 /** 一项的值写成一行字。itemKey 只用来处理「空 / 0 有特别含义」的几项。 */
 export function formatPolicyValue(value: DeviceAgentPolicyValue, itemKey: string, format: DeviceAgentPolicyFormat): string {
   const { t } = format;
@@ -93,7 +99,7 @@ export function formatPolicyValue(value: DeviceAgentPolicyValue, itemKey: string
         ? t("values.onSync")
         : formatPolicyNumber(value.value, value.unit, t);
     case "text":
-      return value.value || t(itemKey === "kiosk.browser.startUrl" ? "values.browserItself" : "values.empty");
+      return value.value || t(EMPTY_TEXT_KEYS[itemKey] ?? "values.empty");
     case "option":
       return t(`${value.labelPrefix}.${value.value}`);
     case "options":

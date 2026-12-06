@@ -113,7 +113,12 @@
   },
   "groups": {
     "restrictions": "Restrictions",
-    "photo": "Remote photos"
+    "photo": "Remote photos",
+    "lostNotice": {
+      "title": "What a lost tablet shows",
+      "lost": "Reported lost",
+      "notReturned": "Not returned by staff"
+    }
   },
   "sections": {
     "versions": "Versions & pilot",
@@ -199,6 +204,19 @@
         "enabled": "Turn on remote photos",
         "scope": "Stores with remote photos",
         "noticeAfterCapture": "Tell the tablet after taking photos"
+      },
+      "lostNotice": {
+        "contactPhone": "Default contact phone",
+        "lost": {
+          "titleEn": "English title",
+          "titleZh": "Chinese title",
+          "message": "Message"
+        },
+        "notReturned": {
+          "titleEn": "English title",
+          "titleZh": "Chinese title",
+          "message": "Message"
+        }
       }
     },
     "battery": {
@@ -259,7 +277,12 @@
     "photoNotice": "The tablet wakes and shows a message for 10 seconds",
     "sample": "Used while plugged in; at least every 15 minutes when unplugged",
     "notify": "When off, alerts are still flagged but no notifications or push are sent",
-    "thresholds": "Thresholds are only used by the server to raise alerts and are not sent to tablets."
+    "thresholds": "Thresholds are only used by the server to raise alerts and are not sent to tablets.",
+    "lostNotice": {
+      "lost": "Stolen, missing, other",
+      "notReturned": "Locks and shows the message only; no location",
+      "note": "Once marked as lost, the tablet fills its screen with the title, message and phone number, even while locked. The phone number and message are filled in for you when you mark a tablet, and can still be changed for each one. Needs a newer device agent; older ones only show the message and phone number on the lock screen."
+    }
   },
   "tags": {
     "required": "Required for kiosk",
@@ -347,7 +370,9 @@
     "batterySampleIntervalInvalid": "Enter a whole number from 0 to {{value}}",
     "batteryThresholdRange": "Enter a whole number from {{min}} to {{max}}",
     "batteryThresholdBelowWatch": "Can't be lower than the Watch value ({{value}})",
-    "batteryThresholdAboveWatch": "Can't be higher than the Watch value ({{value}})"
+    "batteryThresholdAboveWatch": "Can't be higher than the Watch value ({{value}})",
+    "lostNoticePhoneInvalid": "Enter an Australian landline, mobile, or 13 / 1300 / 1800 number, or leave it empty",
+    "lostNoticeTextTooLong": "Up to {{value}} characters"
   },
   "sheet": {
     "cancel": "Cancel",
@@ -445,6 +470,12 @@
   "thresholdSheet": {
     "subtitle": "Battery · Alert thresholds",
     "restore": "Restore defaults for this group"
+  },
+  "lostSheet": {
+    "phoneNote": "Whoever finds the tablet will call this number. Leave it empty to enter one each time.",
+    "textNote": "The tablet shows English and Chinese together. Leave a field empty to use the default text.",
+    "count": "{{count}} / {{max}}",
+    "restore": "Restore default text"
   },
   "photoGuide": {
     "title": "Remote photos cannot be turned on yet",

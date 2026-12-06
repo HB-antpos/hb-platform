@@ -47,6 +47,7 @@ public sealed partial class DeviceAgentService
             KioskState = ReadKioskStatus(heartbeat, now)?.State,
             AutoPhotoAvailable = DeviceAgentPhotoRules.IsPhotoInScope(findDevice, device.StoreCode),
             ConfirmCodeSource = DeviceAgentLostRules.ConfirmCode(device).Source,
+            Notice = DeviceAgentLostNoticeRules.OrDefault(findDevice?.LostNotice),
         });
     }
 
@@ -667,14 +668,16 @@ public sealed partial class DeviceAgentService
     /// <summary>
     /// 下发给平板的丢失模式。只有丢失中（OPEN）才发 active=true；已点「已找回」的发 false，平板据此解除。
     /// PIN 解不开（密钥环丢了）时照样发 active=true、只是不带 PIN：锁不住也比把丢失的平板放开强。
+    /// 留言和电话是案件自己的；标题取策略里当前的设置，总部改了标题，正在丢失的平板下一轮同步就换。
     /// </summary>
-    private DeviceAgentWireLostMode ToWireLostMode(DeviceAgentLostCase? lostCase)
+    private DeviceAgentWireLostMode ToWireLostMode(DeviceAgentLostCase? lostCase, DeviceAgentLostNoticePolicy? notice)
     {
         if (lostCase is not { Status: DeviceAgentLostValues.StatusOpen })
         {
             return DeviceAgentWireLostMode.Inactive;
         }
 
+        var text = DeviceAgentLostNoticeRules.For(notice, lostCase.ReasonCode);
         return new DeviceAgentWireLostMode
         {
             Active = true,
@@ -682,6 +685,8 @@ public sealed partial class DeviceAgentService
             Rev = lostCase.Rev,
             Message = lostCase.Message,
             Phone = lostCase.ContactPhone,
+            TitleEn = text.TitleEn,
+            TitleZh = text.TitleZh,
             Pin = lostCase.PinAppliedAtUtc is null ? TryReadPin(lostCase) : null,
             TrackLocation = DeviceAgentLostRules.TracksLocation(lostCase),
             LocationIntervalSeconds = DeviceAgentLostValues.LocationIntervalSeconds,

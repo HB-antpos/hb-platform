@@ -1,5 +1,6 @@
 // 丢失模式的纯逻辑（不依赖 React Native）：取值白名单、表单校验、案件阶段、自动拍照状态、时间线说明的解析，
 // 以及解锁 PIN 的「看 30 秒就清」控制器。取值与主后台 DeviceAgentLostMode.cs 一致，校验规则与网页端、主后台同一口径。
+import { cleanDeviceAgentLostPhone, DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH, isDeviceAgentLostPhone } from "./lost-notice";
 import type {
   DeviceAgentDevice,
   DeviceAgentEditLostCaseRequest,
@@ -84,31 +85,9 @@ export const DEVICE_AGENT_PHOTO_AUTO_REASON_CODE = "LOST_MODE_AUTO";
 
 export const DEVICE_AGENT_LOST_NOTE_MIN_LENGTH = 10;
 export const DEVICE_AGENT_LOST_NOTE_MAX_LENGTH = 200;
-export const DEVICE_AGENT_LOST_MESSAGE_MAX_LENGTH = 120;
-export const DEVICE_AGENT_LOST_PHONE_MAX_LENGTH = 30;
 export const DEVICE_AGENT_LOST_CONFIRM_CODE_LENGTH = 4;
 
-/** 锁屏留言的预填模板：给捡到平板的人看，中英写在一起，所以不跟界面语言走（网页端用同一句）。 */
-export const DEVICE_AGENT_LOST_MESSAGE_TEMPLATE =
-  "This tablet has been reported lost. Please call the number below. 此平板已报失，请拨打下方电话。";
-
 // ---------- 表单 ----------
-
-// 澳洲号码：+61 / 0 开头的座机与手机、1300 / 1800、13 xx xx（与主后台 DeviceAgentLostRules 同一条规则）。
-const PHONE_PATTERN = /^(?:(?:\+61|0)[2-478]\d{8}|1[38]00\d{6}|13\d{4})$/;
-
-/**
- * 电话去首尾空格。从通讯录复制的号码常夹着不换行空格和看不见的方向符：主后台只认普通空格，
- * 不换掉会被当成格式不对，而人在屏幕上看不出哪里错。
- */
-export function cleanDeviceAgentLostPhone(value: string): string {
-  return value.replace(/[‎‏‪-‮⁦-⁩]/g, "").replace(/\s/g, " ").trim();
-}
-
-export function isDeviceAgentLostPhone(value: string): boolean {
-  const phone = cleanDeviceAgentLostPhone(value);
-  return phone.length <= DEVICE_AGENT_LOST_PHONE_MAX_LENGTH && PHONE_PATTERN.test(phone.replace(/[ ()-]/g, ""));
-}
 
 export type DeviceAgentLostContactError = "phoneRequired" | "phoneInvalid" | "messageRequired" | "messageTooLong";
 

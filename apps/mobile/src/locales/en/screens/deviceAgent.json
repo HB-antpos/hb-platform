@@ -154,7 +154,7 @@
   "unlock": {
     "title": "Create a kiosk response code",
     "device": "Tablet",
-    "intro": "When staff long-press \"Admin unlock\" on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
+    "intro": "When staff long-press \"Head office unlock\" (\"Admin unlock\" on older versions) on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
     "revokedNote": "This tablet is revoked. If it is still locked and cannot reach head office, a response code can still unlock it.",
     "challenge": "Challenge shown on the tablet",
     "challengePlaceholder": "e.g. ABCD2345",
@@ -823,6 +823,7 @@
       "phonePlaceholder": "For example: 02 9000 0000",
       "phoneHint": "Shown on the lock screen. Whoever finds the tablet will call this number.",
       "message": "Lock screen message",
+      "titleHint": "Newer device agents show this full screen under the title \"{{titleEn}}\" / \"{{titleZh}}\". Change the title in the policy, under Find device.",
       "autoPhoto": "Automatic photos when back online",
       "autoPhotoHint": "When the tablet comes back online outside the store, each camera takes one photo. At most once an hour; stops after 72 hours.",
       "autoPhotoBlocked": {

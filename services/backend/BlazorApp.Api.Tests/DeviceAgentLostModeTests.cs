@@ -474,6 +474,103 @@ public sealed class DeviceAgentLostModeTests : IDisposable
         Assert.Equal(before, await _db.Queryable<DeviceAgentLocation>().CountAsync());
     }
 
+    // ------------------------------------------------------------ 丢失提示（标题、留言、默认电话）
+
+    [Fact]
+    public async Task 丢失提示没设过_预检和策略都给默认文字_按理由分两套()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        var notice = (await service.GetLostPrecheckAsync(device.DeviceId)).Data!.Notice;
+        Assert.Equal(string.Empty, notice.ContactPhone);
+        Assert.Equal(("Lost tablet", "丢失的平板"), (notice.Lost.TitleEn, notice.Lost.TitleZh));
+        Assert.Equal(("Please call us", "请联系我们"), (notice.NotReturned.TitleEn, notice.NotReturned.TitleZh));
+        // 默认留言自己要能过标记时的校验，不然一打开就是错的。
+        Assert.Null(DeviceAgentLostRules.ValidateMessage(notice.Lost.Message).Problem);
+        Assert.Null(DeviceAgentLostRules.ValidateMessage(notice.NotReturned.Message).Problem);
+
+        var caseId = await MarkedAsync(service, device, Mark(reasonCode: "NOT_RETURNED"));
+        var wire = (await PolicyAsync(service, device)).LostMode;
+        Assert.Equal(("Please call us", "请联系我们"), (wire.TitleEn, wire.TitleZh));
+        await CloseAsync(service, device, caseId);
+
+        await MarkedAsync(service, device, Mark(reasonCode: "STOLEN"));
+        wire = (await PolicyAsync(service, device)).LostMode;
+        Assert.Equal(("Lost tablet", "丢失的平板"), (wire.TitleEn, wire.TitleZh));
+    }
+
+    [Fact]
+    public async Task 丢失提示改了_预检带新的_丢失中的平板换标题_留言和电话仍是案件自己的()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        var caseId = await MarkedAsync(service, device);
+        var saved = await SaveNoticeAsync(service, new DeviceAgentLostNoticePolicy
+        {
+            ContactPhone = " 1300 123 456 ",
+            Lost = new DeviceAgentLostNoticeText { TitleEn = "Hot Bargain\n tablet", TitleZh = "Hot Bargain 的平板", Message = " Please call us. 请联系我们。 " },
+            // 只改一项：其余留空的补成默认，不会把空标题发给平板。
+            NotReturned = new DeviceAgentLostNoticeText { TitleZh = "请归还" },
+        });
+        Assert.True(saved.Success, saved.Message);
+        var stored = saved.Data!.Document.FindDevice.LostNotice!;
+        Assert.Equal("1300 123 456", stored.ContactPhone);
+        Assert.Equal(("Hot Bargain tablet", "Please call us. 请联系我们。"), (stored.Lost.TitleEn, stored.Lost.Message));
+        Assert.Equal(("Please call us", "请归还"), (stored.NotReturned.TitleEn, stored.NotReturned.TitleZh));
+        Assert.StartsWith("This tablet belongs to the store.", stored.NotReturned.Message, StringComparison.Ordinal);
+
+        Assert.Equal("1300 123 456", (await service.GetLostPrecheckAsync(device.DeviceId)).Data!.Notice.ContactPhone);
+        var wire = (await PolicyAsync(service, device)).LostMode;
+        Assert.Equal(("Hot Bargain tablet", "Hot Bargain 的平板"), (wire.TitleEn, wire.TitleZh));
+        Assert.Equal((Message, Phone, caseId), (wire.Message, wire.Phone, wire.CaseId!.Value));
+        Assert.Equal(1, wire.Rev);
+    }
+
+    [Fact]
+    public async Task 旧客户端保存策略时没有丢失提示一节_保持原样()
+    {
+        var service = CreateService();
+        await ReadyDeviceAsync(service);
+        Assert.True((await SaveNoticeAsync(service, new DeviceAgentLostNoticePolicy { ContactPhone = "0412 345 678" })).Success);
+
+        var old = (await service.GetPolicyAsync()).Data!;
+        old.Document.FindDevice.LostNotice = null;
+        old.Document.Screen.StayOnWhilePluggedIn = !old.Document.Screen.StayOnWhilePluggedIn;
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = old.PolicyVersion, Document = old.Document },
+            "old-app");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal("0412 345 678", saved.Data!.Document.FindDevice.LostNotice!.ContactPhone);
+    }
+
+    [Fact]
+    public async Task 丢失提示填得不对_不保存()
+    {
+        var service = CreateService();
+        await ReadyDeviceAsync(service);
+        var tooLong = new string('a', 41);
+        await AssertNoticeRejectedAsync(service, "电话格式不对", new DeviceAgentLostNoticePolicy { ContactPhone = "12345" });
+        await AssertNoticeRejectedAsync(service, "丢失提示：英文标题最多 40", new DeviceAgentLostNoticePolicy { Lost = new() { TitleEn = tooLong } });
+        await AssertNoticeRejectedAsync(service, "员工未归还提示：中文标题最多 20", new DeviceAgentLostNoticePolicy { NotReturned = new() { TitleZh = new string('平', 21) } });
+        await AssertNoticeRejectedAsync(service, "员工未归还提示：锁屏留言最多 120", new DeviceAgentLostNoticePolicy { NotReturned = new() { Message = new string('a', 121) } });
+    }
+
+    private static async Task AssertNoticeRejectedAsync(DeviceAgentService service, string expected, DeviceAgentLostNoticePolicy notice)
+    {
+        var result = await SaveNoticeAsync(service, notice);
+        Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, result.ErrorCode);
+        Assert.Contains(expected, result.Message, StringComparison.Ordinal);
+    }
+
+    private static async Task<ApiResponse<DeviceAgentPolicyDto>> SaveNoticeAsync(DeviceAgentService service, DeviceAgentLostNoticePolicy notice)
+    {
+        var current = (await service.GetPolicyAsync()).Data!;
+        current.Document.FindDevice.LostNotice = notice;
+        return await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = current.PolicyVersion, Document = current.Document },
+            "boss");
+    }
+
     // ------------------------------------------------------------ 平板确认
 
     [Fact]
