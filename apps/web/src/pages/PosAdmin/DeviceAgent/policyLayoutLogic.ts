@@ -87,6 +87,40 @@ export function getDeviceAgentScopeCoverage(
   }
 }
 
+/** 锁机范围以外的「本机单独设置」：平板详情里设成强制锁机 / 强制不锁的台数（已吊销的不算）。 */
+export interface DeviceAgentKioskOverrideCounts {
+  /** 不在锁机范围里、但设成「强制锁机」的平板：总开关打开后照样会锁。 */
+  forcedLockOutside: number
+  /** 在锁机范围里、但设成「强制不锁」的平板：不会锁。 */
+  forcedUnlockInside: number
+}
+
+/**
+ * 锁机「生效范围」覆盖行下面的补充说明（#1645 本机锁机设置）：覆盖行只按门店算，
+ * 这里另外数出范围外强制锁机、范围内强制不锁的平板，免得名单留空时看到「0 台」以为一台都不锁。
+ * 判断规则与服务端一致：强制锁机不看门店；强制不锁不看门店；其余跟随门店范围。门店号不分大小写。
+ */
+export function getDeviceAgentKioskOverrideCounts(
+  scope: { allStores: boolean; storeCodes: readonly string[] },
+  devices: readonly DeviceAgentDevice[],
+): DeviceAgentKioskOverrideCounts {
+  const selected = new Set(scope.storeCodes.map(normalizeStoreCode).filter(Boolean))
+  const inScope = (device: DeviceAgentDevice) => scope.allStores || selected.has(normalizeStoreCode(device.storeCode))
+  let forcedLockOutside = 0
+  let forcedUnlockInside = 0
+  for (const device of devices) {
+    if (device.revokedAtUtc) {
+      continue
+    }
+    if (device.kioskOverride === 'lock' && !inScope(device)) {
+      forcedLockOutside += 1
+    } else if (device.kioskOverride === 'unlock' && inScope(device)) {
+      forcedUnlockInside += 1
+    }
+  }
+  return { forcedLockOutside, forcedUnlockInside }
+}
+
 /**
  * 已保存的门店名单里没有的门店（不分大小写）：门店下拉里标蓝「新增」。已保存的是「全部」时不标（名单只会变小）；
  * 旧版主后台读回来的策略里没有这一节时，按空名单算，选了的都标新增。

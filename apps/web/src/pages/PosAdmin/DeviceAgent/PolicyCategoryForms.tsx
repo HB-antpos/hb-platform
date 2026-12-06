@@ -26,7 +26,7 @@ import {
   TimeWindowFields,
   usePolicyFormContext,
 } from './policyFormParts'
-import { getDeviceAgentScopeCoverage } from './policyLayoutLogic'
+import { getDeviceAgentKioskOverrideCounts, getDeviceAgentScopeCoverage } from './policyLayoutLogic'
 
 // 收银 App 常用到的运行时权限，仅作下拉提示；也可以直接输入其他权限名。
 const SUGGESTED_RUNTIME_PERMISSIONS = [
@@ -357,8 +357,23 @@ export function KioskPolicyForm({
   onAdvancedOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
+  const { devices } = usePolicyFormContext()
   const kiosk = useSection('kiosk')
   const settingsAccess: DeviceAgentKioskSettingsAccess = kiosk?.settingsAccess === 'none' ? 'none' : 'full'
+  // #1645：平板详情里可以单台设「强制锁机 / 强制不锁」，覆盖行只按门店算，这里补一句实际会多锁 / 少锁几台。
+  const kioskAllStores = kiosk?.allStores === true
+  const kioskStoreCodes = kiosk?.storeCodes
+  const overrideNotes = useMemo(() => {
+    const counts = getDeviceAgentKioskOverrideCounts({ allStores: kioskAllStores, storeCodes: kioskStoreCodes ?? [] }, devices)
+    const notes: string[] = []
+    if (counts.forcedUnlockInside > 0) {
+      notes.push(t('deviceAgent.policy.scope.kioskForcedUnlockInside', { count: counts.forcedUnlockInside }))
+    }
+    if (counts.forcedLockOutside > 0) {
+      notes.push(t('deviceAgent.policy.scope.kioskForcedLockOutside', { count: counts.forcedLockOutside }))
+    }
+    return notes
+  }, [devices, kioskAllStores, kioskStoreCodes, t])
 
   return (
     <>
@@ -379,6 +394,7 @@ export function KioskPolicyForm({
           hint={t('deviceAgent.policy.kiosk.storeCodesHint')}
           allHint={t('deviceAgent.policy.kiosk.allStoresHint')}
           placeholder={t('deviceAgent.policy.kiosk.storeCodesPlaceholder')}
+          coverageNotes={overrideNotes}
         />
       </PolicySection>
 

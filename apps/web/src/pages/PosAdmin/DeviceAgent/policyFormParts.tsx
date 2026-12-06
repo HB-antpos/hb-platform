@@ -108,6 +108,7 @@ export function PolicyScopeField({
   disabled,
   coverage,
   coverageLabel,
+  coverageNotes,
 }: {
   owner: ScopeOwner
   label: ReactNode
@@ -118,6 +119,8 @@ export function PolicyScopeField({
   /** 不传时按这一节自己的范围算；远程拍照要传「查找设备 ∩ 拍照」的实际范围。 */
   coverage?: DeviceAgentScopeCoverage & { allStores: boolean }
   coverageLabel?: ReactNode
+  /** 覆盖行下面的补充说明，每条一行（锁机用来写平板详情里单独设了强制锁机 / 强制不锁的台数）。 */
+  coverageNotes?: ReactNode[]
 }) {
   const { t } = useTranslation()
   const form = Form.useFormInstance<DeviceAgentPolicyDocument>()
@@ -185,6 +188,9 @@ export function PolicyScopeField({
             </span>
           </Space>
         </Typography.Text>
+        {coverageNotes?.map((note, index) => (
+          <Typography.Text key={index} type="secondary" className="da-policy-scope-coverage-note">{note}</Typography.Text>
+        ))}
       </div>
     </Form.Item>
   )

@@ -10,10 +10,16 @@ import {
   fetchDeviceAgentPolicyVersion,
   postDeviceAgentFindCommand,
   postDeviceAgentPhotoCommand,
+  putDeviceAgentKioskOverride,
   resetDeviceAgentLockPassword,
 } from "./api";
 import { deviceAgentKeys } from "./routes";
-import type { DeviceAgentDevice, DeviceAgentFindCommandType, DeviceAgentPhotoRequest } from "./types";
+import type {
+  DeviceAgentDevice,
+  DeviceAgentFindCommandType,
+  DeviceAgentKioskOverrideRequest,
+  DeviceAgentPhotoRequest,
+} from "./types";
 
 /**
  * 当前账号在设备管家里能做什么（见 access.ts 的接口对照表）。
@@ -93,6 +99,22 @@ export function useDeviceAgentLockReset(deviceId: string) {
   const replace = useReplaceDeviceInCache();
   return useMutation({
     mutationFn: () => resetDeviceAgentLockPassword(deviceId),
+    onSuccess: replace,
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });
+    },
+  });
+}
+
+/**
+ * 改本机锁机设置（要 Manage）。成功后把返回的这一行写回列表缓存：锁机页的设置、「实际生效」与列表卡片的「本机强制」立刻跟上。
+ * 被拒多半是页面状态旧了（刚被吊销、别人刚改过），失败后重读列表。
+ */
+export function useDeviceAgentSetKioskOverride(deviceId: string) {
+  const queryClient = useQueryClient();
+  const replace = useReplaceDeviceInCache();
+  return useMutation({
+    mutationFn: (request: DeviceAgentKioskOverrideRequest) => putDeviceAgentKioskOverride(deviceId, request),
     onSuccess: replace,
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: deviceAgentKeys.devices() });

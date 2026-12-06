@@ -33,12 +33,13 @@ import { useTabsStore } from '../../../store/tabs'
 import type { DeviceAgentDevice, DeviceAgentPolicy, DeviceAgentPolicyDocument } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
 import BatteryPolicyCard from './BatteryPolicyCard'
-import { formatDeviceAgentDateTime } from './cells'
+import { formatDeviceAgentDateTime, formatDeviceAgentModel } from './cells'
 import {
   DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
   buildDeviceAgentPolicyDocument,
   getDeviceAgentConflictFeedback,
   getDeviceAgentFindDeviceScopeExpansion,
+  getDeviceAgentKioskOverrideImpact,
   getDeviceAgentKioskScopeExpansion,
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPhotoScopeExpansion,
@@ -383,6 +384,8 @@ export default function PolicyPanel({
   const issueCategories = sortDeviceAgentPolicyCategories(issueCounts.keys())
   // 保存确认框里的提醒：锁机 / 查找设备范围变大（列出新加的门店）、远程拍照范围变大（四项合规确认）、整包放行设置却没勾全「强烈建议」的限制项。
   const kioskScopeExpansion = pendingDocument ? getDeviceAgentKioskScopeExpansion(current.document, pendingDocument) : null
+  // 单独设置过的平板（#1645）：总开关从关打开时「强制锁机」的也会锁上；新加进范围的门店里「强制不锁」的不会锁。
+  const kioskOverrideImpact = pendingDocument ? getDeviceAgentKioskOverrideImpact(current.document, pendingDocument, devices) : null
   const findDeviceScopeExpansion = pendingDocument ? getDeviceAgentFindDeviceScopeExpansion(current.document, pendingDocument) : null
   const photoScopeExpansion = pendingDocument ? getDeviceAgentPhotoScopeExpansion(current.document, pendingDocument) : null
   const photoComplianceMissing = photoScopeExpansion !== null && PHOTO_COMPLIANCE_ITEMS.some((item) => !photoCompliance.has(item))
@@ -587,6 +590,19 @@ export default function PolicyPanel({
     />
   )
 
+  // 确认框里的一台平板：序列号（没有就型号）+ 门店；平板可能很多，列表限高滚动。
+  const deviceTags = (items: DeviceAgentDevice[]) => (
+    <div style={{ maxHeight: 160, overflowY: 'auto' }}>
+      <Space size={[4, 4]} wrap>
+        {items.map((device) => (
+          <Tag key={device.deviceId} style={{ marginInlineEnd: 0 }}>
+            {`${device.serialNumber || formatDeviceAgentModel(device)} · ${formatStore(device.storeCode)}`}
+          </Tag>
+        ))}
+      </Space>
+    </div>
+  )
+
   const conflictChangedCategories = conflict
     ? getDeviceAgentPolicyChangedCategories(diffDeviceAgentPolicyDocuments(
       buildDeviceAgentPolicyDocument(conflict.previous.document),
@@ -782,6 +798,29 @@ export default function PolicyPanel({
             stores: 'deviceAgent.policy.confirmKioskStores',
             effect: 'deviceAgent.policy.confirmKioskEffect',
           }) : null}
+          {kioskOverrideImpact ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={t('deviceAgent.policy.confirmKioskOverrideTitle')}
+              description={(
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  {kioskOverrideImpact.forcedLock.length > 0 ? (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmKioskForcedLock')}</span>
+                      {deviceTags(kioskOverrideImpact.forcedLock)}
+                    </>
+                  ) : null}
+                  {kioskOverrideImpact.forcedUnlock.length > 0 ? (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmKioskForcedUnlock')}</span>
+                      {deviceTags(kioskOverrideImpact.forcedUnlock)}
+                    </>
+                  ) : null}
+                </Space>
+              )}
+            />
+          ) : null}
           {findDeviceScopeExpansion ? scopeExpansionAlert(findDeviceScopeExpansion, {
             title: 'deviceAgent.policy.confirmFindDeviceTitle',
             allStores: 'deviceAgent.policy.confirmFindDeviceAllStores',

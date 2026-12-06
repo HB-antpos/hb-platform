@@ -20,6 +20,7 @@ import {
   getDeviceAgentAddedStoreCodes,
   getDeviceAgentPolicyChangedCategories,
   getDeviceAgentPolicyFieldCategory,
+  getDeviceAgentKioskOverrideCounts,
   getDeviceAgentScopeCoverage,
   isNewerDeviceAgentPolicyVersion,
   sortDeviceAgentPolicyCategories,
@@ -144,6 +145,40 @@ assertEqual(
     '门店号去空白、去重',
   )
   assertEqual(getDeviceAgentScopeCoverage({ allStores: false, storeCodes: [] }, devices), { stores: 0, tablets: 0 }, '没选门店就是 0')
+}
+
+// ---------- 锁机覆盖行的本机单独设置（#1645） ----------
+{
+  const override = (storeCode: string, mode: 'follow' | 'lock' | 'unlock', revoked = false) =>
+    ({ ...device(storeCode, revoked), kioskOverride: mode }) as DeviceAgentDevice
+  const devices = [
+    override('1042', 'unlock'),
+    override('1042', 'follow'),
+    override('1013', 'lock'),
+    override('2015', 'lock'),
+    override('2015', 'lock', true),
+    override('2015', 'unlock'),
+  ]
+  assertEqual(
+    getDeviceAgentKioskOverrideCounts({ allStores: false, storeCodes: [] }, devices),
+    { forcedLockOutside: 2, forcedUnlockInside: 0 },
+    '名单留空：强制锁机的照样会锁，已吊销的不算',
+  )
+  assertEqual(
+    getDeviceAgentKioskOverrideCounts({ allStores: false, storeCodes: [' 1042', '1013'] }, devices),
+    { forcedLockOutside: 1, forcedUnlockInside: 1 },
+    '指定门店：范围内的强制锁机不另算，范围内的强制不锁算；门店号去空白',
+  )
+  assertEqual(
+    getDeviceAgentKioskOverrideCounts({ allStores: true, storeCodes: [] }, devices),
+    { forcedLockOutside: 0, forcedUnlockInside: 2 },
+    '全部受管平板：没有范围外，强制不锁的都算',
+  )
+  assertEqual(
+    getDeviceAgentKioskOverrideCounts({ allStores: false, storeCodes: ['1042'] }, [device('3001'), device('1042')]),
+    { forcedLockOutside: 0, forcedUnlockInside: 0 },
+    '旧接口没有本机设置字段：按跟随策略算',
+  )
 }
 
 // ---------- 门店下拉里标「新增」 ----------

@@ -123,6 +123,8 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/index.tsx',
       'src/pages/PosAdmin/DeviceAgent/cells.tsx',
       'src/pages/PosAdmin/DeviceAgent/DeviceDetailDrawer.tsx',
+      // 详情里的本机锁机设置（实际生效、强制锁机 / 强制不锁、修改记录）
+      'src/pages/PosAdmin/DeviceAgent/KioskOverrideSection.tsx',
       'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/ChangeStoreModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',

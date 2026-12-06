@@ -291,6 +291,13 @@
   font-size: 13px;
 }
 
+/* 覆盖行下的补充说明（锁机的本机单独设置）：与覆盖行的文字对齐（跳过商店图标的宽度）。 */
+.da-policy-scope-coverage-note {
+  margin-top: -6px;
+  padding-inline-start: 20px;
+  font-size: 12px;
+}
+
 /* 锁机的启用前提（跨分类核对） */
 .da-policy-prereq {
   display: flex;

@@ -44,6 +44,7 @@ const ALL_DEVICE_AGENT_ACCESS = {
   canFindDevice: true,
   canResetLockPassword: true,
   canCreateUnlockCode: true,
+  canSetKioskOverride: true,
   canTakePhoto: true,
   canViewPhoto: true,
 };
@@ -53,6 +54,7 @@ assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), 
   canFindDevice: false,
   canResetLockPassword: false,
   canCreateUnlockCode: false,
+  canSetKioskOverride: false,
   canTakePhoto: false,
   canViewPhoto: false,
 });
@@ -84,6 +86,32 @@ assert.deepEqual(
   const noView = resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.TakePhoto", "DeviceRegistration.DeviceAgent.ViewPhoto"), false);
   assert.equal(noView.canTakePhoto || noView.canViewPhoto, false, "没有 View 拍照、看照片都用不上");
   assert.equal(resolveDeviceAgentAccess(true, () => true, true).canViewPhoto, false, "iOS 审核离线会话不可用");
+}
+{
+  // 本机锁机设置：改要 Manage（与应答码同一个码，判定完全相同），看随设备列表返回（View）；不新增权限码。
+  const manage = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.Manage"), false);
+  assert.equal(manage.canSetKioskOverride, true);
+  assert.equal(manage.canCreateUnlockCode, true);
+  assert.equal(manage.canResetLockPassword || manage.canFindDevice || manage.canTakePhoto, false, "Manage 不顺带别的设备管家权限");
+  const matrix = [
+    [],
+    ["DeviceRegistration.View"],
+    ["DeviceRegistration.Manage"],
+    ["DeviceRegistration.View", "DeviceRegistration.Manage"],
+    ["DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ResetLockPassword", "DeviceRegistration.DeviceAgent.FindDevice"],
+  ];
+  for (const codes of matrix) {
+    for (const [isAuthenticated, isReview] of [[true, false], [false, false], [true, true]] as const) {
+      const access = resolveDeviceAgentAccess(isAuthenticated, has(...codes), isReview);
+      assert.equal(access.canSetKioskOverride, access.canCreateUnlockCode, `canSetKioskOverride 判定同 canCreateUnlockCode：${codes.join(",")}`);
+    }
+  }
+  assert.equal(
+    resolveDeviceAgentAccess(true, has("DeviceRegistration.Manage"), false).canSetKioskOverride,
+    false,
+    "没有 View 拿不到设备编号，改不了",
+  );
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canSetKioskOverride, false, "iOS 审核离线会话不可用");
 }
 {
   // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
@@ -140,6 +168,7 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
       canFindDevice: false,
       canResetLockPassword: false,
       canCreateUnlockCode: false,
+      canSetKioskOverride: false,
       canTakePhoto: false,
       canViewPhoto: false,
     },
@@ -294,6 +323,7 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "ui.tsx",
     "photo-sheet.tsx",
     "photo-section.tsx",
+    "kiosk-override-sheet.tsx",
   ]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
@@ -323,6 +353,29 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
   assert.ok(find.includes('action === "ring" ? confirmRing()'), "响铃按钮只能打开确认，不能直接下指令");
   const lock = readText(`${moduleDir}/lock-tab.tsx`);
   assert.ok(/confirmReset[\s\S]*if \(blocker\)[\s\S]*Alert\.alert[\s\S]*confirmTitle/.test(lock), "重置锁屏密码先过前置检查再确认");
+  // 本机锁机设置：有 Manage 且平板没吊销才给入口；保存按钮只打开确认，确认后才提交；改完写回设备缓存，失败重读列表。
+  assert.ok(lock.includes("const canEditOverride = access.canSetKioskOverride && !revoked;"), "已吊销的平板不显示修改入口");
+  assert.ok(/\{canEditOverride \? \(\s*<ActionRow[^>]*kioskOverride\.action/.test(lock), "修改入口只在 canEditOverride 时显示");
+  assert.ok(/\{canEditOverride \? \(\s*<KioskOverrideSheet/.test(lock), "选择面板只在 canEditOverride 时挂载");
+  const overrideSheet = readText(`${moduleDir}/kiosk-override-sheet.tsx`);
+  assert.ok(
+    /const confirmSave = \(\) => \{[\s\S]*Alert\.alert\(t\("kioskOverride\.confirmTitle"\)[\s\S]*onPress: \(\) => submit\(request, modeChanged\)/.test(overrideSheet),
+    "保存前必须弹确认，确认后才提交",
+  );
+  assert.ok(overrideSheet.includes("onPress={confirmSave}"), "保存按钮只能打开确认");
+  assert.ok(overrideSheet.includes("disabled={!canSave}") && overrideSheet.includes("const canSave = form.ok && form.changed && !save.isPending;"), "没改动不能保存");
+  assert.ok(/request\.mode === "lock" && device\.kioskState === "SUSPENDED"/.test(overrideSheet), "强制锁机时提醒应答码解除不会提前结束");
+  assert.ok(!overrideSheet.includes("useQuery") && !overrideSheet.includes("setQueryData"), "选择面板不自己碰缓存，统一走 hooks");
+  assert.ok(
+    readText(`${moduleDir}/api.ts`).includes('apiClient.put(buildDeviceAgentDevicePath(deviceId, "kiosk-override"), request)'),
+    "改本机锁机设置走 PUT devices/{id}/kiosk-override",
+  );
+  assert.ok(
+    /useDeviceAgentSetKioskOverride[\s\S]*?onSuccess: replace,[\s\S]*?invalidateQueries\(\{ queryKey: deviceAgentKeys\.devices\(\) \}\)/.test(readText(`${moduleDir}/hooks.ts`)),
+    "改完把返回的这一行写回列表缓存；失败重读列表",
+  );
+  assert.ok(readText(`${moduleDir}/list-screen.tsx`).includes("getDeviceAgentKioskOverrideTag(device, t)"), "列表卡片在锁机状态旁标「本机强制」");
+
   const unlock = readText(`${moduleDir}/unlock-code-sheet.tsx`);
   assert.ok(!unlock.includes("useQuery") && !unlock.includes("setQueryData"), "应答码不进查询缓存");
   assert.equal(readJson("src/locales/zh/screens/deviceAgent.json").find.attribution, "© OpenStreetMap", "地图必须标注 OSM 版权");
@@ -360,6 +413,37 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     // 拍照的错误提示与网页端同在 errors.*（上面已校验 errors 与网页端逐字一致）。
     for (const code of ["DEVICE_AGENT_PHOTO_UNAVAILABLE", "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED", "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE", "DEVICE_AGENT_PHOTO_NOT_FOUND"]) {
       assert.ok(messages.errors[code], `${language} 缺少错误提示 ${code}`);
+    }
+    assert.ok(messages.errors.DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED, `${language} 缺少错误提示 DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED`);
+  }
+
+  // 本机锁机设置：三种模式、生效来源齐全；与网页端共用的说法逐字一致（键名按员工 App 版式另取的不比）。
+  for (const language of ["zh", "en"] as const) {
+    const mobile = readJson(`src/locales/${language}/screens/deviceAgent.json`).kioskOverride;
+    const web = JSON.parse(readFileSync(resolve(repoRoot, `apps/web/src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.${language}.json`), "utf8"))
+      .deviceAgent.kioskOverride;
+    assert.deepEqual(Object.keys(mobile.mode), ["follow", "lock", "unlock"]);
+    assert.deepEqual(Object.keys(mobile.confirmEffect), ["follow", "lock", "unlock"]);
+    assert.deepEqual(Object.keys(mobile.source).sort(), ["device", "policyOff", "store"]);
+    for (const key of [
+      "mode",
+      "modeHint",
+      "tag",
+      "effective",
+      "effectiveValue",
+      "source",
+      "inactive",
+      "revokedNote",
+      "never",
+      "confirmTitle",
+      "confirmEffect",
+      "confirmSuspended",
+      "confirmSelfReleased",
+      "success",
+      "failed",
+      "invalidRequest",
+    ]) {
+      assert.deepEqual(mobile[key], web[key], `${language} 的 kioskOverride.${key} 与网页端不一致`);
     }
   }
 }

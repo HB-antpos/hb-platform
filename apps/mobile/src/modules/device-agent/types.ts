@@ -17,6 +17,21 @@ export type DeviceAgentKioskState =
   | "BLOCKED"
   | "FAILED";
 
+/** 单台平板的锁机设置：跟随策略（默认）/ 强制锁机 / 强制不锁。只在策略的锁机总开关打开时起作用。 */
+export type DeviceAgentKioskOverrideMode = "follow" | "lock" | "unlock";
+
+/**
+ * 「总部要求这台平板锁不锁」的来源：
+ * policyOff = 策略的锁机总开关关着（一律不锁，本机设置不起作用）；store = 跟随策略、按门店范围；device = 本机强制锁机 / 强制不锁。
+ */
+export type DeviceAgentKioskEffectiveSource = "policyOff" | "store" | "device";
+
+/** 改本机锁机设置的请求体（PUT devices/{id}/kiosk-override，Manage）。备注去首尾空格，没填为 null，最多 200 字。 */
+export interface DeviceAgentKioskOverrideRequest {
+  mode: DeviceAgentKioskOverrideMode;
+  note: string | null;
+}
+
 /** 主后台判定锁机「需处理」的原因。 */
 export type DeviceAgentKioskAttentionReason =
   | "STATE"
@@ -234,6 +249,16 @@ export interface DeviceAgentDevice {
   kioskState: DeviceAgentKioskState | null;
   kioskNeedsAttention: boolean;
   kioskAttentionReason: DeviceAgentKioskAttentionReason | null;
+  /** 本机锁机设置。旧版主后台不返回，按跟随策略。 */
+  kioskOverride: DeviceAgentKioskOverrideMode;
+  /** 最近一次设置时写的备注；没写为 null。 */
+  kioskOverrideNote: string | null;
+  kioskOverrideChangedAtUtc: string | null;
+  kioskOverrideChangedBy: string | null;
+  /** 按当前策略 + 本机设置，总部要求这台平板锁机吗。平板实际锁没锁仍看 kioskState。 */
+  kioskEffectiveLocked: boolean;
+  /** 上一项的来源。 */
+  kioskEffectiveSource: DeviceAgentKioskEffectiveSource;
   /** 当前策略的「查找设备」覆盖这台平板。 */
   findDeviceInScope: boolean;
   /** 最近一次心跳里带着位置一节：管家支持并已开始上报。 */

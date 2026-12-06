@@ -6,6 +6,7 @@ import {
   createDeviceAgentKioskUnlockCode,
   getDeviceAgentBattery,
   getDeviceAgentDevices,
+  getDeviceAgentKioskOverrideHistory,
   getDeviceAgentLocations,
   getDeviceAgentPolicy,
   isValidDeviceAgentBatterySampleInterval,
@@ -15,6 +16,7 @@ import {
   revokeDeviceAgentDevice,
   ringDeviceAgentDevice,
   saveDeviceAgentPolicy,
+  setDeviceAgentKioskOverride,
   stopRingDeviceAgentDevice,
 } from './deviceAgentService'
 import { RequestError } from '../utils/request'
@@ -221,6 +223,13 @@ const deviceData = {
   kioskState: 'LOCKED',
   kioskNeedsAttention: true,
   kioskAttentionReason: 'RUSTDESK_ACCESSIBILITY_OFF',
+  // 本机锁机设置（设备级）：主后台按策略 + 本机设置算出的要求与来源。
+  kioskOverride: 'lock',
+  kioskOverrideNote: '单独锁这台测试机',
+  kioskOverrideChangedAtUtc: '2026-12-06T09:00:00Z',
+  kioskOverrideChangedBy: 'admin',
+  kioskEffectiveLocked: true,
+  kioskEffectiveSource: 'device',
   latestLockResetCommand: {
     commandId: 12,
     type: 'reset_lock_password',
@@ -277,6 +286,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           kioskAttentionReason: 'WHATEVER',
           // 估算满电不是正数：整项当没有。
           batteryHealth: { estimatedCapacityMah: 0, nominalCapacityMah: 10200, healthPercent: 0, statDate: '2026-12-05' },
+          // 本机锁机设置的值认不出：按跟随策略、不锁、来源 policyOff。
+          kioskOverride: 'FORCE',
+          kioskEffectiveLocked: 'true',
+          kioskEffectiveSource: 'schedule',
         },
         // 旧版收银 App 不报身份（cashier 为 null），或只报了一半：都当没对上。
         // 同一台上的应用项是旧版管家的形状（没有升级时间段两项），另一项的时间段不合法：都按没有处理。
@@ -404,6 +417,35 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       data: { ...deviceData, latestFindCommand: { commandId: 21, type, status: 'Pending', requestedBy: 'admin' } },
     })
   }
+  if (url.endsWith('/kiosk-override') && method === 'PUT') {
+    // 服务端回改后的这一行：模式和备注取自请求正文。
+    const body = readBody({ init })
+    return json({
+      success: true,
+      data: {
+        ...deviceData,
+        kioskOverride: body.mode,
+        kioskOverrideNote: body.note,
+        kioskEffectiveLocked: body.mode === 'lock',
+        kioskEffectiveSource: body.mode === 'follow' ? 'store' : 'device',
+      },
+    })
+  }
+  if (url.endsWith('/kiosk-override/history')) {
+    return json({
+      success: true,
+      data: [
+        { id: 7, storeCode: '1042', fromMode: 'follow', toMode: 'lock', note: '测试机', changedBy: 'admin', changedAtUtc: '2026-12-06T09:00:00Z', secret: 'must-not-leak' },
+        // 认不出的模式按跟随策略；缺的字段归一成 null。
+        { id: 6, storeCode: '1017', fromMode: 'weird', toMode: 'unlock' },
+        // 没有编号、不是对象的丢掉。
+        { fromMode: 'lock', toMode: 'follow' },
+        'not-an-object',
+        // 服务端最多回 50 条：多出来的不进前端状态。
+        ...Array.from({ length: 60 }, (_, index) => ({ id: 100 + index, fromMode: 'follow', toMode: 'lock' })),
+      ],
+    })
+  }
   if (url.endsWith('/kiosk-unlock-code')) {
     // 用口令区分服务端回什么：正常回 8 位数字；BADCODE1 模拟回了别的形状。
     const body = readBody({ init })
@@ -477,6 +519,21 @@ try {
   assertEqual(second.kioskState, null, '认不出的锁机状态当没有')
   assertEqual(second.kioskNeedsAttention, false, '只有布尔 true 才算需处理')
   assertEqual(second.kioskAttentionReason, null, '认不出的需处理原因当没有')
+  // 本机锁机设置
+  assertEqual(first.kioskOverride, 'lock', '本机设置：强制锁机')
+  assertEqual(first.kioskOverrideNote, '单独锁这台测试机', '最近一次设置的备注')
+  assertEqual(first.kioskOverrideChangedAtUtc, '2026-12-06T09:00:00Z', '最近一次设置的时间')
+  assertEqual(first.kioskOverrideChangedBy, 'admin', '最近一次设置的人')
+  assertEqual(first.kioskEffectiveLocked, true, '总部要求锁')
+  assertEqual(first.kioskEffectiveSource, 'device', '来源：本机强制')
+  assertEqual(second.kioskOverride, 'follow', '认不出的本机设置按跟随策略')
+  assertEqual(second.kioskEffectiveLocked, false, '只有布尔 true 才算要求锁')
+  assertEqual(second.kioskEffectiveSource, 'policyOff', '认不出的来源按 policyOff（与不锁一致）')
+  assertEqual(devices[2].kioskOverride, 'follow', '旧版主后台不返回时按跟随策略')
+  assertEqual(devices[2].kioskOverrideNote, null, '旧版主后台不返回时没有备注')
+  assertEqual(devices[2].kioskOverrideChangedAtUtc, null, '旧版主后台不返回时没有修改时间')
+  assertEqual(devices[2].kioskEffectiveLocked, false, '旧版主后台不返回时按不锁')
+  assertEqual(devices[2].kioskEffectiveSource, 'policyOff', '旧版主后台不返回时来源按 policyOff')
   // 查找设备
   assertEqual(first.findDeviceInScope, true, '查找设备覆盖这台')
   assertEqual(first.findDeviceReporting, true, '管家已开始上报')
@@ -755,6 +812,34 @@ try {
     badCodeError = error
   }
   assert(badCodeError instanceof Error, '服务端回的不是 8 位数字时当失败，不当应答码给人念')
+
+  // ---------- 本机锁机设置 ----------
+  calls.length = 0
+  const overridden = await setDeviceAgentKioskOverride('dev/1', { mode: 'unlock', note: '  门店装修期间  ' })
+  assert(calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/kiosk-override'), '本机锁机设置：设备编号要做路径转义')
+  assertEqual(calls[0].init?.method, 'PUT', '改本机锁机设置用 PUT')
+  assertEqual(readBody(calls[0]).mode, 'unlock', '正文带模式')
+  assertEqual(readBody(calls[0]).note, '门店装修期间', '备注去首尾空格')
+  assertEqual(overridden.kioskOverride, 'unlock', '返回改后的这一行')
+  assertEqual(overridden.kioskEffectiveSource, 'device', '返回的这一行带着新的来源')
+  calls.length = 0
+  await setDeviceAgentKioskOverride('dev/1', { mode: 'follow', note: '   ' })
+  assertEqual(readBody(calls[0]).note, null, '只有空白的备注提交 null')
+  calls.length = 0
+  const overrideHistory = await getDeviceAgentKioskOverrideHistory('dev/1')
+  assert(
+    calls[0].url.endsWith('/api/device-agent/admin/devices/dev%2F1/kiosk-override/history'),
+    '修改记录：设备编号要做路径转义',
+  )
+  assertEqual(calls[0].init?.method ?? 'GET', 'GET', '修改记录用 GET')
+  assertEqual(overrideHistory.slice(0, 2).map((item) => item.id).join(','), '7,6', '保持服务端的新在前顺序')
+  assert(overrideHistory.length <= 50, '最多 50 条')
+  assert(overrideHistory.every((item) => typeof item.id === 'number'), '没有编号的记录被丢弃')
+  assertEqual(overrideHistory[0].toMode, 'lock', '改成的模式')
+  assertEqual(overrideHistory[0].note, '测试机', '备注')
+  assert(!('secret' in overrideHistory[0]), '修改记录里的多余字段不进前端状态')
+  assertEqual(overrideHistory[1].fromMode, 'follow', '认不出的模式按跟随策略')
+  assertEqual(overrideHistory[1].changedBy, null, '缺的操作人归一成 null')
 
   // ---------- 位置历史 ----------
   calls.length = 0
