@@ -373,7 +373,7 @@
     {
       "path": "core/db/sqlite-payment-protected-material.ts",
       "package": "pos-db",
-      "reason": "手动刷卡确认材料绑定同一支付动作，允许安全读取和恢复 manual-card 的耐久账本证据；受保护卡证据的通道白名单加入 zeller（Zeller 直连刷卡）；卡号检查不再把字母当分隔符整串折叠，只认空格、连字符、点分隔的数字段，修复 MANUAL:<UUID> / HBZ-<十六进制> 编号被误判为卡号导致已批准付款写不进账本",
+      "reason": "手动刷卡确认材料绑定同一支付动作，允许安全读取和恢复 manual-card 的耐久账本证据；受保护卡证据的通道白名单加入 zeller（Zeller 直连刷卡）；卡号检查不再把字母当分隔符整串折叠，只认空格、连字符、点分隔的数字段，修复 MANUAL:<UUID> / HBZ-<十六进制> 编号被误判为卡号导致已批准付款写不进账本；检查前先把标准 UUID 与 16 位以上含 a-f 字母的十六进制串整段换成占位符，修复 UUID 连字符分段被拼成 13–19 位数字的残留误判（约 0.2% 手动刷卡），纯数字的真实卡号仍按原规则拦截",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -383,8 +383,8 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "19f5246f756e9f2f8c9f93646df9dee23615978fe24492541b565fccb3a91543",
-      "canonicalRuntimeSha256": "edfa7e7522e4599e0a8154a4e22de2a2e08abca91c0f98d04f3a86e4e428d27c",
-      "canonicalTypeSha256": "efca6cf232dc708a698e0a590dbb3eb2b524d68c12aacb8f6b1653d06de17f47"
+      "canonicalRuntimeSha256": "1bbc247c6f871bb5eb7f313c3f79142b6a3438cea05570cccfe726f8ae9a3e2a",
+      "canonicalTypeSha256": "ea739e8e6194f08754cab4f1db3db9ba947bda07fe655967a53540a0742a969f"
     },
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",

@@ -294,12 +294,38 @@ function normalizeProtectedCardSyncEvidence(
   return evidence;
 }
 
-function containsUnmaskedPan(value: string): boolean {
+// 标准 UUID（8-4-4-4-12 位十六进制）：付款编号、手动刷卡参考号 MANUAL:<UUID> 都是这种格式。
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu;
+
+/**
+ * 把已知的标识符格式换成不参与卡号判断的占位符：标准 UUID，以及整段由十六进制组成、
+ * 至少 16 位且含 a-f 字母的字母数字串（如 Zeller 的 HBZ-<32 位十六进制>）。
+ * 纯数字串不含字母，不会被当成标识符挖掉，真实卡号仍按原规则检查。
+ * 占位符用 #：它既不是数字也不是卡号分隔符，挖掉后两侧的数字不会被拼到一起。
+ */
+function maskKnownIdentifiers(value: string): string {
+  return value
+    .replace(UUID_PATTERN, "#")
+    .replace(/[0-9A-Za-z]+/gu, (token) =>
+      token.length >= 16 &&
+      /^[0-9a-f]+$/iu.test(token) &&
+      /[a-f]/iu.test(token)
+        ? "#"
+        : token,
+    );
+}
+
+function containsUnmaskedPan(rawValue: string): boolean {
   // 卡号候选只认「数字之间最多隔一个空格、连字符或点」的一段数字，覆盖 4111111111111111、
   // 4111 1111 1111 1111、4111-1111-1111-1111 等常见写法：去掉分隔符后 13–19 位且通过 Luhn 即判为卡号。
   // 不能把字母也当成分隔符、整串折叠后再判断：手动刷卡参考号 MANUAL:<UUID>、Zeller 的 HBZ-<32 位十六进制>
   // 去掉字母后约 1%–4% 恰好凑出能过 Luhn 的 13–19 位数字，会被误判成卡号，已批准的付款因此永远写不进
   // 本地账本、恢复也永远失败（2026-12-02 Kotara 平板手动刷卡卡单）。
+  // 光靠「只认空格 / 连字符 / 点」还不够：UUID 自己就用连字符分段，例如 b4605026-7969-48a4-… 里的
+  // 4605026-7969-48 拼成 13 位且通过 Luhn，约 0.2% 的手动刷卡仍会卡单（2026-12-06 Glendale 平板 $2.50），
+  // 所以先把 UUID 与长十六进制串整段挖掉再检查。
+  const value = maskKnownIdentifiers(rawValue);
   for (const match of value.matchAll(/\d(?:[ .-]?\d)*/gu)) {
     const digits = match[0].replace(/[ .-]/gu, "");
     if (digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)) {
