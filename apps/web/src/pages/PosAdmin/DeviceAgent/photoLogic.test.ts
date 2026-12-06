@@ -7,11 +7,14 @@ import type {
   DeviceAgentPhotoGroup,
   DeviceAgentPhotoPrecheck,
 } from '../../../types/deviceAgent'
+import { DEVICE_AGENT_PHOTO_EVENT_TYPES } from '../../../services/deviceAgentService'
 import { RequestError } from '../../../utils/request'
 import deviceAgentMessagesEn from './deviceAgentMessages.en.json'
 import deviceAgentMessagesZh from './deviceAgentMessages.zh.json'
 import {
   DEVICE_AGENT_PHOTO_ACTION_ERROR_CODES,
+  DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS,
+  DEVICE_AGENT_PHOTO_EVENT_COLORS,
   DEVICE_AGENT_PHOTO_FAILURE_CODES,
   DEVICE_AGENT_PHOTO_LENSES,
   DEVICE_AGENT_PHOTO_LENS_STATUSES,
@@ -22,9 +25,13 @@ import {
   buildDeviceAgentPhotoFileName,
   checkDeviceAgentPhotoActionReason,
   checkDeviceAgentTakePhotoForm,
+  createDeviceAgentPhotoAuditFilters,
   createDeviceAgentPhotoImageCache,
   describeDeviceAgentPhotoSummary,
   findDeviceAgentPhotoLocation,
+  formatDeviceAgentPhotoAuditActor,
+  formatDeviceAgentPhotoAuditDetail,
+  formatDeviceAgentPhotoReasonCode,
   getDeviceAgentPhotoActionBlocker,
   getDeviceAgentPhotoCommandSummary,
   getDeviceAgentPhotoGroupTime,
@@ -32,8 +39,12 @@ import {
   getDeviceAgentPhotoNetworkLevel,
   getDeviceAgentPhotoPrecheckBlocker,
   getDeviceAgentPhotoSlots,
+  isDeviceAgentPhotoAuditFiltered,
+  parseDeviceAgentPhotoAuditCommandId,
   parseDeviceAgentPhotoResultDetail,
+  pickDeviceAgentPhotoAuditDays,
   replaceDeviceAgentPhoto,
+  toDeviceAgentPhotoEventQuery,
   type DeviceAgentPhotoCommandOutcome,
 } from './photoLogic'
 
@@ -554,6 +565,89 @@ assertEqual(getDeviceAgentPhotoImageError(new Error('network')), 'failed', '网�
   assertEqual(revoked.join(','), 'blob:keep', '卸载时 revoke 全部')
 }
 
+// ---------- 拍照审计明细（第 2 期） ----------
+{
+  // 操作人：平板上传记 device-agent、到期清理记 system，显示成「平板」「系统」；其余登录名原样。
+  assertEqual(formatDeviceAgentPhotoAuditActor('device-agent', zhT), '平板', 'device-agent 显示成平板')
+  assertEqual(formatDeviceAgentPhotoAuditActor('system', zhT), '系统', 'system 显示成系统')
+  assertEqual(formatDeviceAgentPhotoAuditActor('SeanPan', zhT), 'SeanPan', '登录名原样')
+  assertEqual(formatDeviceAgentPhotoAuditActor(null, zhT), null, '没有操作人为 null')
+
+  // 理由码：认识的翻成中文，认不出的按原文。
+  assertEqual(formatDeviceAgentPhotoReasonCode('SUSPECTED_STOLEN', zhT), '疑似被盗或被带走', '理由码转中文')
+  assertEqual(formatDeviceAgentPhotoReasonCode('NEW_REASON', zhT), 'NEW_REASON', '认不出的理由码按原文')
+  assertEqual(formatDeviceAgentPhotoReasonCode(null, zhT), null, '没有理由码为 null')
+
+  // 说明：上传事件的「宽x高 字节B[ dark]」翻成人话；其余与读不懂的按原文。
+  assertEqual(
+    formatDeviceAgentPhotoAuditDetail({ eventType: 'UPLOADED', detail: '1600x1200 234567B dark' }, zhT),
+    '1600 × 1200 · 229 KB · 画面很暗',
+    '上传说明：尺寸、大小、很暗',
+  )
+  assertEqual(formatDeviceAgentPhotoAuditDetail({ eventType: 'UPLOADED', detail: '800x600 100B' }, zhT), '800 × 600 · 1 KB', '不足 1 KB 按 1 KB')
+  assertEqual(formatDeviceAgentPhotoAuditDetail({ eventType: 'UPLOADED', detail: 'weird' }, zhT), 'weird', '读不懂的上传说明按原文')
+  assertEqual(
+    formatDeviceAgentPhotoAuditDetail({ eventType: 'DELETED', detail: '1600x1200 234567B' }, zhT),
+    '1600x1200 234567B',
+    '只有上传事件才按尺寸解析',
+  )
+  assertEqual(formatDeviceAgentPhotoAuditDetail({ eventType: 'HELD', detail: '  交给警方  ' }, zhT), '交给警方', '理由去首尾空格')
+  assertEqual(formatDeviceAgentPhotoAuditDetail({ eventType: 'VIEWED', detail: null }, zhT), null, '没有说明为 null')
+
+  // 从照片组点「审计」：盖得住下达时间的最小天数选项（留 1 小时余量），读不懂时用 366。
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const daysAgo = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000).toISOString()
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(0.5), now), 7, '半天前 → 7 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(6.9), now), 7, '6.9 天前 → 7 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(6.99), now), 30, '离 7 天不到 1 小时 → 30 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(45), now), 90, '45 天前 → 90 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(200), now), 366, '200 天前 → 366 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(daysAgo(500), now), 366, '超过一年也只能 366 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays('2026-12-07T00:00:00Z', now), 7, '下达时间在未来（时钟偏差）→ 7 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays(null, now), 366, '没有下达时间 → 366 天')
+  assertEqual(pickDeviceAgentPhotoAuditDays('bad', now), 366, '读不懂的下达时间 → 366 天')
+
+  // 指令号输入框。
+  assertEqual(parseDeviceAgentPhotoAuditCommandId(''), null, '空着不按指令号筛')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId(' 123 '), 123, '去首尾空格')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId('0'), 'invalid', '0 不合格')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId('-1'), 'invalid', '负数不合格')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId('1.5'), 'invalid', '小数不合格')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId('12a'), 'invalid', '带字母不合格')
+  assertEqual(parseDeviceAgentPhotoAuditCommandId('1234567890123456'), 'invalid', '超过 15 位不合格')
+
+  // 打开时的预设：工具栏不带 → 默认 30 天、全部；照片组带指令号和天数；认不出的天数回到 30。
+  const plain = createDeviceAgentPhotoAuditFilters()
+  assertEqual(plain.days, 30, '默认 30 天')
+  assertEqual(plain.commandId, '', '默认不按指令号筛')
+  assertEqual(isDeviceAgentPhotoAuditFiltered(plain), false, '默认没有筛选')
+  const fromGroup = createDeviceAgentPhotoAuditFilters({ commandId: 123, days: 90 })
+  assertEqual(fromGroup.commandId, '123', '预填指令号')
+  assertEqual(fromGroup.days, 90, '预填天数')
+  assertEqual(isDeviceAgentPhotoAuditFiltered(fromGroup), true, '预填指令号算有筛选')
+  assertEqual(createDeviceAgentPhotoAuditFilters({ commandId: -1, days: 45 }).commandId, '', '不合格的指令号不预填')
+  assertEqual(createDeviceAgentPhotoAuditFilters({ days: 45 }).days, 30, '不在选项里的天数回到 30')
+  assertEqual(isDeviceAgentPhotoAuditFiltered({ ...plain, actor: '   ' }), false, '只有空格不算筛选')
+  assertEqual(isDeviceAgentPhotoAuditFiltered({ ...plain, eventType: 'VIEWED' }), true, '选了事件类型算筛选')
+
+  // 筛选 + 分页 → 查询条件；指令号格式不对不发请求。
+  const query = toDeviceAgentPhotoEventQuery({ ...fromGroup, actor: 'SeanPan', storeCode: '1042' }, 2, 100)
+  assertEqual(
+    JSON.stringify(query),
+    JSON.stringify({ days: 90, storeCode: '1042', deviceId: '', eventType: null, actor: 'SeanPan', commandId: 123, page: 2, pageSize: 100 }),
+    '筛选转成查询条件',
+  )
+  assertEqual(toDeviceAgentPhotoEventQuery({ ...plain, commandId: 'abc' }, 1, 50), null, '指令号格式不对不发请求')
+  assertEqual(toDeviceAgentPhotoEventQuery(plain, 1, 50)?.commandId, null, '没填指令号为 null')
+
+  // 每种事件都有颜色（含未知）。
+  assertEqual(
+    Object.keys(DEVICE_AGENT_PHOTO_EVENT_COLORS).sort().join(','),
+    [...DEVICE_AGENT_PHOTO_EVENT_TYPES, 'UNKNOWN'].sort().join(','),
+    '每种事件都有颜色',
+  )
+}
+
 // ---------- 文案键齐全（模板拼出来的键 pageMessagesContract 扫不到，在这里逐个核对） ----------
 const outcomes: DeviceAgentPhotoCommandOutcome[] = [
   'waiting', 'delivered', 'captured', 'awaitingUpload', 'failed', 'unsupported', 'expired', 'unknown', 'cancelled',
@@ -576,6 +670,8 @@ const dynamicKeys = [
     `deviceAgent.photo.list.success.${action}`,
   ]),
   ...[...DEVICE_AGENT_TAKE_PHOTO_ERROR_CODES, ...DEVICE_AGENT_PHOTO_ACTION_ERROR_CODES].map((code) => `deviceAgent.errors.${code}`),
+  ...[...DEVICE_AGENT_PHOTO_EVENT_TYPES, 'UNKNOWN'].map((type) => `deviceAgent.photoAudit.events.${type}`),
+  ...DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS.map((days) => `deviceAgent.photoAudit.daysOptions.${days}`),
 ]
 for (const key of dynamicKeys) {
   assert(getMessage(deviceAgentMessagesZh as Messages, key), `中文缺少文案键 ${key}`)

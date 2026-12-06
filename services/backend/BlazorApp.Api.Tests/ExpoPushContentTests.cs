@@ -141,6 +141,8 @@ public sealed class ExpoPushContentTests
     {
         Assert.True(new ExpoPushOptions().IsSensitiveType("face.unwelcome-hit"));
         Assert.True(new ExpoPushOptions().IsSensitiveType("approval.decided"));
+        // 设备管家远程拍照的「照片已传回」属于监控类信息：默认就按敏感处理，锁屏上不出现平板与门店。
+        Assert.True(new ExpoPushOptions().IsSensitiveType(BlazorApp.Shared.Models.AppNotificationTypes.DeviceAgentPhotoUploaded));
         Assert.False(new ExpoPushOptions().IsSensitiveType("store.price_updates"));
         Assert.False(new ExpoPushOptions().IsSensitiveType(""));
 
@@ -255,7 +257,7 @@ public sealed class ExpoPushContentTests
         Assert.Equal(14, options.DeliveryRetentionDays);
         Assert.Equal(5, options.PollIntervalSeconds);
         Assert.Equal(24, options.StaleAfterHours);
-        Assert.Equal(["face.", "approval."], ExpoPushOptions.DefaultSensitiveTypePrefixes);
+        Assert.Equal(["face.", "approval.", "device-agent."], ExpoPushOptions.DefaultSensitiveTypePrefixes);
     }
 
     [Fact]
@@ -326,7 +328,7 @@ public sealed class ExpoPushContentTests
         Assert.Equal(new ExpoPushOptions().Endpoint, options.Endpoint);
         Assert.Equal(5, options.MaxAttempts);
         Assert.Equal(100, options.BatchSize);
-        Assert.Equal(new[] { "face.", "approval." }, options.SensitiveTypePrefixes!);
+        Assert.Equal(new[] { "face.", "approval.", "device-agent." }, options.SensitiveTypePrefixes!);
     }
 
     [Fact]

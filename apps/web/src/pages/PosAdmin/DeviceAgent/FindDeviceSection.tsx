@@ -48,6 +48,7 @@ import {
   describeDeviceAgentPhotoSummary,
   getDeviceAgentPhotoActionBlocker,
   getDeviceAgentPhotoCommandSummary,
+  type DeviceAgentPhotoAuditOpenOptions,
 } from './photoLogic'
 
 // 地图（含 Leaflet 与 OSM 图块）只在点了「显示地图」后才加载，不进设备管家页的主 chunk。
@@ -85,6 +86,8 @@ interface FindDeviceSectionProps {
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   /** 重新读取设备列表（下指令被拒、或点刷新时）。 */
   onReloadDevices: () => Promise<void>
+  /** 打开页面层的拍照审计抽屉（远程照片每组的「审计」）；不传就不显示这个链接。 */
+  onOpenPhotoAudit?: (options: DeviceAgentPhotoAuditOpenOptions) => void
 }
 
 function formatCoordinate(value: number) {
@@ -101,6 +104,7 @@ export default function FindDeviceSection({
   photoNoticeAfterCapture,
   onDeviceUpdated,
   onReloadDevices,
+  onOpenPhotoAudit,
 }: FindDeviceSectionProps) {
   const { t } = useTranslation()
   const { token } = theme.useToken()
@@ -759,6 +763,7 @@ export default function FindDeviceSection({
           refreshToken={photosRefreshToken}
           locationItems={canViewLocation && history ? items : null}
           onShowLocation={showPhotoLocation}
+          onOpenAudit={onOpenPhotoAudit}
         />
       ) : null}
 

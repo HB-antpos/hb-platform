@@ -1065,6 +1065,57 @@
         },
         "downloadFailed": "Download failed. Please try again later"
       }
+    },
+    "photoAudit": {
+      "open": "Photo audit",
+      "title": "Remote photo audit",
+      "intro": "Every photo request, tablet upload, view, download, hold, hold release, deletion and expiry purge is logged. Viewing this audit is not.",
+      "groupLink": "Audit",
+      "filters": {
+        "days": "Days to show",
+        "store": "All stores",
+        "deviceId": "Device ID or serial",
+        "eventType": "All events",
+        "actor": "Username",
+        "commandId": "Command ID",
+        "commandIdInvalid": "Command ID must be a positive whole number"
+      },
+      "daysOptions": {
+        "7": "Last 7 days",
+        "30": "Last 30 days",
+        "90": "Last 90 days",
+        "366": "Last 366 days"
+      },
+      "columns": {
+        "time": "Time",
+        "event": "Event",
+        "actor": "By",
+        "target": "Store / tablet",
+        "commandId": "Command",
+        "lens": "Camera",
+        "reason": "Reason",
+        "detail": "Details",
+        "ip": "IP"
+      },
+      "events": {
+        "REQUESTED": "Photo requested",
+        "UPLOADED": "Uploaded by tablet",
+        "VIEWED": "Viewed",
+        "DOWNLOADED": "Downloaded",
+        "HELD": "Held",
+        "UNHELD": "Hold released",
+        "DELETED": "Deleted",
+        "PURGED": "Purged on expiry",
+        "UNKNOWN": "Unknown event"
+      },
+      "actors": {
+        "device": "Tablet",
+        "system": "System"
+      },
+      "deviceMissing": "Tablet record no longer exists",
+      "empty": "No photo audit records in the last {{days}} days",
+      "emptyFiltered": "No matching records in the last {{days}} days",
+      "loadFailed": "Couldn't load the photo audit. Please try again later."
     }
   }
 }

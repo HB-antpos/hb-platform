@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -92,6 +93,30 @@ public static class DeviceAgentPhotoValues
 
     /// <summary>一次每日任务最多清多少张（量很小，只是防止某天 COS 异常时一口气卡太久）。</summary>
     public const int MaxPurgePerRun = 500;
+
+    // ---- 第 2 期：拍照审计明细 ----
+    public const int AuditDefaultDays = 30;
+    /// <summary>审计明细最多往前查一年（含闰年）；流水本身不自动清，年限等法务定。</summary>
+    public const int AuditMaxDays = 366;
+    public const int AuditDefaultPageSize = 50;
+    public const int AuditMaxPageSize = 200;
+
+    /// <summary>审计事件类型全集，查询时只认这几个。</summary>
+    public static readonly string[] EventTypes =
+    [
+        EventRequested,
+        EventUploaded,
+        EventViewed,
+        EventDownloaded,
+        EventHeld,
+        EventUnheld,
+        EventDeleted,
+        EventPurged,
+    ];
+
+    /// <summary>照片传回推送的幂等键：同一条指令只推一次（第一张到就推，第二张命中幂等键不再推）。</summary>
+    public static string PhotoUploadedDedupeKey(long commandId) =>
+        string.Create(CultureInfo.InvariantCulture, $"device-agent-photo:{commandId}");
 }
 
 /// <summary>心跳 camera 一节解析后的结果。平板报上来的一律当不可信输入。</summary>
@@ -583,3 +608,52 @@ public sealed record DeviceAgentPhotoContent(byte[] Bytes, string FileName);
 
 /// <summary>每日任务清理到期照片的结果。</summary>
 public sealed record DeviceAgentPhotoPurgeResult(int Purged, int Failed);
+
+/// <summary>拍照审计明细的查询条件（第 2 期，<c>GET admin/photo-events</c>）。都可选，校验在服务里做。</summary>
+public sealed class DeviceAgentPhotoEventQuery
+{
+    /// <summary>往前查几天，1–366，默认 30。</summary>
+    public int? Days { get; set; }
+    public string? StoreCode { get; set; }
+    public string? DeviceId { get; set; }
+    /// <summary>REQUESTED / UPLOADED / VIEWED / DOWNLOADED / HELD / UNHELD / DELETED / PURGED 之一（不分大小写）。</summary>
+    public string? EventType { get; set; }
+    /// <summary>操作人登录名，精确匹配、不分大小写。平板上传为 device-agent，到期清理为 system。</summary>
+    public string? Actor { get; set; }
+    public long? CommandId { get; set; }
+    /// <summary>从 1 开始，默认 1。</summary>
+    public int? Page { get; set; }
+    /// <summary>1–200，默认 50。</summary>
+    public int? PageSize { get; set; }
+}
+
+/// <summary>一条拍照审计事件。REQUESTED 没有对应照片，PhotoId / Lens 为 null。</summary>
+public sealed class DeviceAgentPhotoEventDto
+{
+    public long Id { get; init; }
+    public DateTime AtUtc { get; init; }
+    public string EventType { get; init; } = string.Empty;
+    public string Actor { get; init; } = string.Empty;
+    public string? ClientIp { get; init; }
+    public long CommandId { get; init; }
+    /// <summary>设备行找不到时为空字符串（吊销的平板设备行仍在，照样能查）。</summary>
+    public string DeviceId { get; init; } = string.Empty;
+    /// <summary>平板序列号（如 HA2PLL59），店里和各端列表都用它称呼平板；设备行找不到或没上报时为 null。</summary>
+    public string? SerialNumber { get; init; }
+    public string StoreCode { get; init; } = string.Empty;
+    public string? ReasonCode { get; init; }
+    /// <summary>REQUESTED：下指令时填的说明；UPLOADED：「宽x高 字节B[ dark]」；HELD / UNHELD / DELETED：当时填的理由；其余为 null。</summary>
+    public string? Detail { get; init; }
+    public Guid? PhotoId { get; init; }
+    public string? Lens { get; init; }
+}
+
+/// <summary>拍照审计明细的一页：新的在前。</summary>
+public sealed class DeviceAgentPhotoEventPageDto
+{
+    public int Days { get; init; }
+    public int Page { get; init; }
+    public int PageSize { get; init; }
+    public int Total { get; init; }
+    public List<DeviceAgentPhotoEventDto> Items { get; init; } = new();
+}

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using BlazorApp.Api.Controllers;
+using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Api.Models;
 using BlazorApp.Api.Services.DeviceAgent;
 using BlazorApp.Shared.Constants;
@@ -58,7 +59,8 @@ public sealed class DeviceAgentPhotoTests : IDisposable
             typeof(DeviceAgentEnrollmentToken),
             typeof(DeviceAgentPolicy),
             typeof(MobileAppBuild),
-            typeof(Store)
+            typeof(Store),
+            typeof(User)
         );
         // 自增列 SQLite 自动建表建不对，这几张表手写；生产库的真表由迁移脚本建，在 SQL Server 集成测试里验。
         _db.Ado.ExecuteCommand("""
@@ -735,12 +737,199 @@ public sealed class DeviceAgentPhotoTests : IDisposable
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, Assert.IsType<ObjectResult>(unavailable).StatusCode);
     }
 
+    // ------------------------------------------------------------ 第 2 期：传回推送与审计明细
+
+    [Fact]
+    public async Task 传回推送_第一张入库就推给发起人_只带平板与指令号_重传不推_第二张同一幂等键交给发布器去重()
+    {
+        var bossGuid = await InsertUserAsync("boss");
+        var publisher = new RecordingPublisher();
+        var service = CreateService(publisher);
+        var device = await ReadyDeviceAsync(service);
+        var commandId = (await TakeAsync(service, device)).Data!.LatestPhotoCommand!.CommandId;
+        Assert.Empty(publisher.Requests);   // 下指令本身不推
+
+        device.SerialNumber = null;   // 没有序列号：正文退回设备编号前 8 位
+        Assert.True((await service.RecordPhotoUploadAsync(device, commandId, "front", Jpeg(1600, 1200), null, null)).Success);
+        var sent = Assert.Single(publisher.Requests);
+        Assert.Equal(AppNotificationTypes.DeviceAgentPhotoUploaded, sent.Type);
+        Assert.Equal([bossGuid], sent.Audience.UserGuids);
+        Assert.Null(sent.Audience.StoreCode);   // 只推发起人，不按门店群发
+        Assert.Equal($"device-agent-photo:{commandId}", sent.DedupeKey);
+        Assert.Equal(
+            new Dictionary<string, string> { ["deviceId"] = device.DeviceId, ["commandId"] = commandId.ToString() },
+            sent.Data);
+        Assert.Equal(StoreCode, sent.StoreCode);
+        Assert.Equal("Remote photo received", sent.Title);
+        Assert.Equal($"Tablet {device.DeviceId[..8]} (store {StoreCode}) has uploaded the remote photo.", sent.Body);
+        Assert.DoesNotContain(device.DeviceId, sent.Body);
+        Assert.Equal(Now.AddDays(30), sent.ExpiresAtUtc);
+
+        // 同一镜头重传：直接回 duplicate，不再走到推送。
+        Assert.True((await service.RecordPhotoUploadAsync(device, commandId, "front", Jpeg(800, 600), null, null)).Data!.Duplicate);
+        Assert.Single(publisher.Requests);
+
+        // 第二只镜头：照样交给发布器，但幂等键相同，真实发布器只发第一条（去重在 NotificationPublisher 里，有它自己的测试）。
+        device.SerialNumber = " HA2PLL59 ";   // 有序列号就写序列号（Web / 员工 App 也这样称呼平板）
+        Assert.True((await service.RecordPhotoUploadAsync(device, commandId, "back", Jpeg(1600, 1200), null, null)).Success);
+        Assert.Equal(2, publisher.Requests.Count);
+        Assert.Equal(publisher.Requests[0].DedupeKey, publisher.Requests[1].DedupeKey);
+        Assert.StartsWith("Tablet HA2PLL59 (store ", publisher.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task 传回推送_发起人没有唯一的启用账号就不推_停用和删除的账号不算_推送抛错不影响上传()
+    {
+        var publisher = new RecordingPublisher();
+        var service = CreateService(publisher);
+        var device = await ReadyDeviceAsync(service);
+
+        // 1) 账号不存在：不推，上传照常成功。
+        var first = (await TakeAsync(service, device)).Data!.LatestPhotoCommand!.CommandId;
+        Assert.True((await service.RecordPhotoUploadAsync(device, first, "front", Jpeg(10, 10), null, null)).Success);
+        Assert.Empty(publisher.Requests);
+        await ReportAsync(service, device, first, "DONE", "front:OK back:NO_CAMERA");
+
+        // 2) 同名的启用账号有两个：不猜人，不推。
+        var bossA = await InsertUserAsync("boss");
+        var bossB = await InsertUserAsync("boss");
+        var second = (await TakeAsync(service, device)).Data!.LatestPhotoCommand!.CommandId;
+        Assert.True((await service.RecordPhotoUploadAsync(device, second, "front", Jpeg(10, 10), null, null)).Success);
+        Assert.Empty(publisher.Requests);
+        await ReportAsync(service, device, second, "DONE", "front:OK back:NO_CAMERA");
+
+        // 3) 其中一个停用、另一个改成已删除再补一个启用的：只剩一个启用账号，推给它。
+        await _db.Updateable<User>().SetColumns(user => user.IsActive == false).Where(user => user.UserGUID == bossA).ExecuteCommandAsync();
+        await _db.Updateable<User>().SetColumns(user => user.IsDeleted == true).Where(user => user.UserGUID == bossB).ExecuteCommandAsync();
+        var bossC = await InsertUserAsync("boss");
+        var third = (await TakeAsync(service, device)).Data!.LatestPhotoCommand!.CommandId;
+        Assert.True((await service.RecordPhotoUploadAsync(device, third, "front", Jpeg(10, 10), null, null)).Success);
+        Assert.Equal([bossC], Assert.Single(publisher.Requests).Audience.UserGuids);
+
+        // 4) 发布器抛错：照片已经存好，上传仍成功，只记一条警告。
+        var throwing = CreateService(new ThrowingPublisher());
+        Assert.True((await throwing.RecordPhotoUploadAsync(device, third, "back", Jpeg(10, 10), null, null)).Success);
+        Assert.Equal(2, await _db.Queryable<DeviceAgentPhoto>().Where(photo => photo.CommandId == third).CountAsync());
+        Assert.Contains(_log.Warnings, message => message.Contains("推送给发起人失败"));
+        Assert.Empty(_log.Errors);
+    }
+
+    [Fact]
+    public async Task 审计明细_默认30天新的在前_补平板编号与照片编号镜头_按门店平板类型操作人指令号筛_分页()
+    {
+        var service = CreateService();
+        var device = await ReadyDeviceAsync(service);
+        await _db.Updateable<DeviceAgentDevice>()
+            .SetColumns(row => row.SerialNumber == "HA2PLL59")
+            .Where(row => row.Id == device.Id)
+            .ExecuteCommandAsync();
+        var commandId = (await TakeAsync(service, device)).Data!.LatestPhotoCommand!.CommandId;   // REQUESTED，操作人 boss
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var photoId = (await service.RecordPhotoUploadAsync(device, commandId, "back", Jpeg(1600, 1200), null, "true")).Data!.PhotoId;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.True((await service.GetPhotoContentAsync(photoId.ToString(), false, "Boss", "10.0.0.9")).Success);
+
+        // 别的门店一条（设备行不存在）、超出 30 天一条。
+        await _db.Insertable(new DeviceAgentPhotoEvent
+        {
+            AtUtc = Now.AddMinutes(-5),
+            EventType = "REQUESTED",
+            Actor = "carol",
+            CommandId = 999,
+            DeviceRowId = Guid.NewGuid(),
+            StoreCode = OtherStore,
+            ReasonCode = "OTHER",
+            Detail = "收银台旁边找不到这台平板",
+        }).ExecuteCommandAsync();
+        await _db.Insertable(new DeviceAgentPhotoEvent
+        {
+            AtUtc = Now.AddDays(-40),
+            EventType = "VIEWED",
+            Actor = "boss",
+            CommandId = commandId,
+            DeviceRowId = device.Id,
+            StoreCode = StoreCode,
+        }).ExecuteCommandAsync();
+
+        var all = (await service.GetPhotoEventsAsync(null)).Data!;
+        Assert.Equal((30, 1, 50, 4), (all.Days, all.Page, all.PageSize, all.Total));
+        Assert.Equal(["VIEWED", "UPLOADED", "REQUESTED", "REQUESTED"], all.Items.Select(item => item.EventType));
+
+        var viewed = all.Items[0];
+        Assert.Equal(("Boss", "10.0.0.9", commandId, device.DeviceId, StoreCode), (viewed.Actor, viewed.ClientIp, viewed.CommandId, viewed.DeviceId, viewed.StoreCode));
+        Assert.Equal((photoId, "back"), (viewed.PhotoId!.Value, viewed.Lens));
+        Assert.Equal(DateTimeKind.Utc, viewed.AtUtc.Kind);
+        var uploaded = all.Items[1];
+        Assert.Equal("device-agent", uploaded.Actor);
+        Assert.StartsWith("1600x1200 ", uploaded.Detail);
+        Assert.EndsWith(" dark", uploaded.Detail);
+        var requested = all.Items[2];
+        Assert.Equal(("boss", "NOT_FOUND_IN_STORE"), (requested.Actor, requested.ReasonCode));
+        Assert.Null(requested.PhotoId);
+        Assert.Null(requested.Lens);
+        Assert.Equal(string.Empty, all.Items[3].DeviceId);   // 设备行找不到回空字符串
+        Assert.Null(all.Items[3].SerialNumber);
+        Assert.All(all.Items.Take(3), item => Assert.Equal("HA2PLL59", item.SerialNumber));
+
+        async Task<DeviceAgentPhotoEventPageDto> Query(DeviceAgentPhotoEventQuery query)
+        {
+            var result = await service.GetPhotoEventsAsync(query);
+            Assert.True(result.Success, result.Message);
+            return result.Data!;
+        }
+
+        Assert.Equal(5, (await Query(new() { Days = 60 })).Total);
+        Assert.Equal(999, Assert.Single((await Query(new() { StoreCode = $" {OtherStore} " })).Items).CommandId);
+        Assert.Equal(3, (await Query(new() { DeviceId = device.DeviceId })).Total);
+        Assert.Equal(3, (await Query(new() { DeviceId = device.DeviceId.ToUpperInvariant() })).Total);   // 编号按小写比
+        Assert.Equal(3, (await Query(new() { DeviceId = " HA2PLL59 " })).Total);   // 序列号也认
+        var unknownDevice = await Query(new() { DeviceId = "no-such-device" });
+        Assert.Equal((0, 0), (unknownDevice.Total, unknownDevice.Items.Count));
+        Assert.Equal("VIEWED", Assert.Single((await Query(new() { EventType = "viewed" })).Items).EventType);
+        Assert.Equal(2, (await Query(new() { Actor = "BOSS" })).Total);   // 不分大小写：boss 的 REQUESTED + Boss 的 VIEWED
+        Assert.Equal(3, (await Query(new() { CommandId = commandId })).Total);
+        var secondPage = await Query(new() { Page = 2, PageSize = 3 });
+        Assert.Equal(4, secondPage.Total);
+        Assert.Equal(999, Assert.Single(secondPage.Items).CommandId);
+    }
+
+    [Fact]
+    public async Task 审计明细_参数不合法回INVALID_REQUEST_控制器不缓存()
+    {
+        var service = CreateService();
+        foreach (var query in new DeviceAgentPhotoEventQuery[]
+        {
+            new() { Days = 0 },
+            new() { Days = 367 },
+            new() { Page = 0 },
+            new() { PageSize = 0 },
+            new() { PageSize = 201 },
+            new() { EventType = "SEEN" },
+            new() { CommandId = 0 },
+            new() { StoreCode = new string('1', 41) },
+            new() { DeviceId = new string('a', 65) },
+            new() { Actor = new string('b', 101) },
+        })
+        {
+            var result = await service.GetPhotoEventsAsync(query);
+            Assert.False(result.Success);
+            Assert.Equal(DeviceAgentErrorCodes.InvalidRequest, result.ErrorCode);
+        }
+
+        Assert.True((await service.GetPhotoEventsAsync(new() { Days = 366, PageSize = 200 })).Success);
+
+        var controller = AdminController(service);
+        Assert.IsType<OkObjectResult>(await controller.GetPhotoEvents(new DeviceAgentPhotoEventQuery()));
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        Assert.IsType<BadRequestObjectResult>(await AdminController(service).GetPhotoEvents(new DeviceAgentPhotoEventQuery { Days = 0 }));
+    }
+
     // ------------------------------------------------------------ 工具
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
-    private DeviceAgentService CreateService() =>
-        new(_db, new NoRustdesk(), new NoAgentArtifact(), _log, _time, null, _store);
+    private DeviceAgentService CreateService(INotificationPublisher? publisher = null) =>
+        new(_db, new NoRustdesk(), new NoAgentArtifact(), _log, _time, null, _store, publisher);
 
     private static DeviceAgentAdminController AdminController(IDeviceAgentService service) =>
         new(service) { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
@@ -965,6 +1154,7 @@ public sealed class DeviceAgentPhotoTests : IDisposable
     private sealed class ErrorCollectingLogger : ILogger<DeviceAgentService>
     {
         public List<string> Errors { get; } = new();
+        public List<string> Warnings { get; } = new();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -981,7 +1171,46 @@ public sealed class DeviceAgentPhotoTests : IDisposable
             {
                 Errors.Add($"{formatter(state, exception)} {exception}");
             }
+            else if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
         }
+    }
+
+    private async Task<string> InsertUserAsync(string username)
+    {
+        var userGuid = Guid.NewGuid().ToString();
+        await _db.Insertable(new User
+        {
+            UserGUID = userGuid,
+            Username = username,
+            Email = $"{userGuid}@example.test",
+            PasswordHash = "x",
+        }).ExecuteCommandAsync();
+        return userGuid;
+    }
+
+    /// <summary>只记下请求、不落库的发布器（真实发布器的落库与去重有它自己的测试）。</summary>
+    private sealed class RecordingPublisher : INotificationPublisher
+    {
+        public List<NotificationPublishRequest> Requests { get; } = new();
+
+        public Task<NotificationPublishResult> PublishAsync(NotificationPublishRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new NotificationPublishResult(Guid.NewGuid().ToString("N"), 1, Deduplicated: false));
+        }
+
+        public Task<bool> RevokeAsync(string dedupeKey, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    }
+
+    private sealed class ThrowingPublisher : INotificationPublisher
+    {
+        public Task<NotificationPublishResult> PublishAsync(NotificationPublishRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("推送通道坏了");
+
+        public Task<bool> RevokeAsync(string dedupeKey, CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 
     private sealed class NoRustdesk : IDeviceAgentRustdeskArtifactProvider

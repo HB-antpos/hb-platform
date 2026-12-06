@@ -1,11 +1,15 @@
 import {
   DEVICE_AGENT_DEFAULT_PHOTO_DAYS,
+  DEVICE_AGENT_PHOTO_EVENT_TYPES,
+  buildDeviceAgentPhotoEventParams,
   clampDeviceAgentPhotoDays,
+  clampDeviceAgentPhotoEventDays,
   createDefaultDeviceAgentFindDevicePhotoPolicy,
   deleteDeviceAgentPhoto,
   downloadDeviceAgentPhoto,
   getDeviceAgentDevices,
   getDeviceAgentPhotoBlob,
+  getDeviceAgentPhotoEvents,
   getDeviceAgentPhotoPrecheck,
   getDeviceAgentPhotos,
   getDeviceAgentPolicy,
@@ -16,6 +20,7 @@ import {
 import { RequestError } from '../utils/request'
 
 // 远程拍照第 1 期的接口约定（四端约定 5.1–5.7）：路径、字段名、错误码逐字核对。
+// 第 2 期拍照审计明细（第 2 期约定第 2 节）：参数夹取与响应白名单规范化也在这里核对。
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -260,6 +265,59 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       }),
     })
   }
+  if (/\/api\/device-agent\/admin\/photo-events(\?|$)/.test(url) && method === 'GET') {
+    const params = new URL(url, 'http://localhost').searchParams
+    if (params.get('actor') === 'bad') {
+      return json({ success: false, errorCode: 'DEVICE_AGENT_INVALID_REQUEST', message: 'bad' }, 400)
+    }
+    if (params.get('actor') === 'legacy') {
+      // 内容异常：页码、条数、天数、总数都读不懂，items 不是数组。
+      return json({ success: true, data: { days: 'x', page: -4, pageSize: 9999, total: 'many', items: 'nope' } })
+    }
+    return json({
+      success: true,
+      data: {
+        days: 30,
+        page: 2,
+        pageSize: 2,
+        total: 1,
+        items: [
+          {
+            id: 456,
+            atUtc: '2026-12-06T10:00:00Z',
+            eventType: 'VIEWED',
+            actor: 'SeanPan',
+            clientIp: '1.2.3.4',
+            commandId: 123,
+            deviceId: 'HB-xxxx',
+            serialNumber: 'HA2PLL59',
+            storeCode: '1042',
+            reasonCode: null,
+            detail: null,
+            photoId: '6f1c2d3e-0000-4000-8000-000000000001',
+            lens: 'front',
+            secret: 'must-not-leak',
+          },
+          {
+            id: 455,
+            atUtc: '2026-12-06T09:59:00Z',
+            eventType: 'HACKED',
+            actor: 'x'.repeat(300),
+            clientIp: null,
+            commandId: -3,
+            storeCode: '1042',
+            reasonCode: 'SUSPECTED_STOLEN',
+            detail: 'y'.repeat(800),
+            photoId: '../etc/passwd',
+            lens: 'side',
+          },
+          { eventType: 'VIEWED' },
+          { id: 'abc', eventType: 'VIEWED' },
+          'not-an-object',
+        ],
+      },
+    })
+  }
   throw new Error(`unexpected request ${method} ${url}`)
 }) as typeof fetch
 
@@ -422,6 +480,97 @@ try {
   assert(heldError instanceof RequestError && heldError.status === 409, '保全中的照片不能删：409')
   assertEqual((heldError.payload as { errorCode?: string }).errorCode, 'DEVICE_AGENT_PHOTO_HELD', '错误码 DEVICE_AGENT_PHOTO_HELD')
   await rejects(() => holdDeviceAgentPhoto('empty', '交给警方'))
+
+  // ---------- 第 2 期：拍照审计明细 ----------
+  assertEqual(
+    DEVICE_AGENT_PHOTO_EVENT_TYPES.join(','),
+    'REQUESTED,UPLOADED,VIEWED,DOWNLOADED,HELD,UNHELD,DELETED,PURGED',
+    '事件类型与约定一致',
+  )
+  calls.length = 0
+  const events = await getDeviceAgentPhotoEvents()
+  assert(calls[0].url.endsWith('/api/device-agent/admin/photo-events?days=30&page=1&pageSize=50'), `审计：默认 30 天、第 1 页、每页 50，空筛选不带：${calls[0].url}`)
+  assertEqual(calls[0].init?.method ?? 'GET', 'GET', '审计用 GET')
+  assertEqual(calls[0].init?.cache, 'no-store', '审计不让浏览器缓存')
+  assertEqual(events.page, 2, '页码按服务端回的')
+  assertEqual(events.pageSize, 2, '每页条数按服务端回的')
+  assertEqual(events.days, 30, '天数按服务端回的')
+  assertEqual(events.items.map((item) => item.id).join(','), '456,455', '没有合法编号、不是对象的行丢掉')
+  assertEqual(events.total, 4, '总数不小于已翻过的条数加本页条数')
+  const [viewed, odd2] = events.items
+  assertEqual(viewed.eventType, 'VIEWED', '认得出的事件类型')
+  assertEqual(viewed.actor, 'SeanPan', '操作人')
+  assertEqual(viewed.clientIp, '1.2.3.4', 'IP')
+  assertEqual(viewed.commandId, 123, '指令号')
+  assertEqual(viewed.deviceId, 'HB-xxxx', '设备编号')
+  assertEqual(viewed.serialNumber, 'HA2PLL59', '序列号')
+  assertEqual(viewed.storeCode, '1042', '门店')
+  assertEqual(viewed.photoId, '6f1c2d3e-0000-4000-8000-000000000001', '照片编号')
+  assertEqual(viewed.lens, 'front', '镜头')
+  assert(!('secret' in viewed), '多余字段不进前端状态')
+  assertEqual(odd2.eventType, 'UNKNOWN', '认不出的事件类型当未知')
+  assertEqual(odd2.actor?.length, 101, '操作人截到 100 字加省略号')
+  assertEqual(odd2.detail?.length, 501, '说明截到 500 字加省略号')
+  assertEqual(odd2.commandId, null, '不是正整数的指令号当没有')
+  assertEqual(odd2.deviceId, '', '没有设备编号回空字符串')
+  assertEqual(odd2.serialNumber, null, '没有序列号回 null')
+  assertEqual(odd2.photoId, null, '不是 GUID 形状的照片编号当没有')
+  assertEqual(odd2.lens, null, '镜头只认 front / back')
+  assertEqual(odd2.reasonCode, 'SUSPECTED_STOLEN', '理由代码原样带出')
+
+  calls.length = 0
+  await getDeviceAgentPhotoEvents({
+    days: 999,
+    storeCode: '  1042  ',
+    deviceId: 'dev/1',
+    eventType: 'DELETED',
+    actor: ' SeanPan ',
+    commandId: 123,
+    page: 3,
+    pageSize: 500,
+  })
+  assert(
+    calls[0].url.endsWith('/photo-events?days=366&storeCode=1042&deviceId=dev%2F1&eventType=DELETED&actor=SeanPan&commandId=123&page=3&pageSize=200'),
+    `审计：天数最多 366、每页最多 200、文本去首尾空格：${calls[0].url}`,
+  )
+  const legacyEvents = await getDeviceAgentPhotoEvents({ actor: 'legacy', page: 3, pageSize: 20, days: 7 })
+  assertEqual(legacyEvents.items.length, 0, 'items 不是数组按空')
+  assertEqual(legacyEvents.days, 7, '读不懂的天数按这次请求的')
+  assertEqual(legacyEvents.page, 1, '页码最少 1')
+  assertEqual(legacyEvents.pageSize, 200, '每页条数最多 200')
+  assertEqual(legacyEvents.total, 0, '读不懂的总数按 0')
+  const invalidError = await rejects(() => getDeviceAgentPhotoEvents({ actor: 'bad' }))
+  assert(invalidError instanceof RequestError && invalidError.status === 400, '参数不合法：400')
+  assertEqual((invalidError.payload as { errorCode?: string }).errorCode, 'DEVICE_AGENT_INVALID_REQUEST', '错误码 DEVICE_AGENT_INVALID_REQUEST')
+
+  // 参数夹取：与服务端同一口径，坏值不带（等于「全部」），不让整条请求变成 400。
+  const clamped = buildDeviceAgentPhotoEventParams({
+    days: 0,
+    page: -2,
+    pageSize: 0,
+    commandId: 1.5,
+    eventType: 'HACKED' as never,
+    storeCode: '   ',
+    deviceId: 'd'.repeat(80),
+    actor: 'a'.repeat(120),
+  })
+  assertEqual(clamped.days, 1, '天数最少 1')
+  assertEqual(clamped.page, 1, '页码最少 1')
+  assertEqual(clamped.pageSize, 1, '每页最少 1')
+  assertEqual(clamped.commandId, undefined, '指令号只认正整数')
+  assertEqual(clamped.eventType, undefined, '事件类型只认白名单')
+  assertEqual(clamped.storeCode, undefined, '空白门店不带')
+  assertEqual(clamped.deviceId?.length, 64, '设备编号截到 64 字')
+  assertEqual(clamped.actor?.length, 100, '操作人截到 100 字')
+  assertEqual(buildDeviceAgentPhotoEventParams({ storeCode: 'S'.repeat(50) }).storeCode?.length, 40, '门店截到 40 字')
+  assertEqual(buildDeviceAgentPhotoEventParams({ commandId: 0 }).commandId, undefined, '指令号 0 不带')
+  assertEqual(buildDeviceAgentPhotoEventParams({ commandId: -5 }).commandId, undefined, '负的指令号不带')
+  assertEqual(buildDeviceAgentPhotoEventParams({ commandId: Number.NaN }).commandId, undefined, 'NaN 指令号不带')
+  assertEqual(buildDeviceAgentPhotoEventParams({ pageSize: Number.POSITIVE_INFINITY }).pageSize, 50, '读不懂的每页条数按 50')
+  assertEqual(buildDeviceAgentPhotoEventParams({ page: 2.4 }).page, 2, '页码取整')
+  assertEqual(clampDeviceAgentPhotoEventDays(Number.NaN), 30, '读不懂的天数按 30')
+  assertEqual(clampDeviceAgentPhotoEventDays(366.4), 366, '366 天可以')
+  assertEqual(clampDeviceAgentPhotoEventDays(400), 366, '天数最多 366')
 } finally {
   globalThis.fetch = originalFetch
 }

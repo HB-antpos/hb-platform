@@ -3,7 +3,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
-import { buildDeviceAgentDetailHref, deviceAgentKeys, firstParam } from "./routes";
+import {
+  DEFAULT_DEVICE_AGENT_DETAIL_TAB,
+  DEVICE_AGENT_DETAIL_TABS,
+  buildDeviceAgentDetailHref,
+  deviceAgentKeys,
+  firstParam,
+  normalizeDeviceAgentDeviceId,
+  parseDeviceAgentDetailTab,
+} from "./routes";
 import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
 import { TAB_PATHS, getVisibleTabRouteNames } from "../navigation/default-route";
 import { buildWorkbenchSections } from "../navigation/workbench";
@@ -142,6 +150,34 @@ assert.ok(
 
 // ───────── 路径与缓存键 ─────────
 assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");
+// 可选 tab：不传时地址与原来完全一样（列表页点进来照旧停在默认页签），传了才追加
+assert.equal(buildDeviceAgentDetailHref("a/b c", undefined), "/device-agent/detail?deviceId=a%2Fb%20c");
+assert.equal(buildDeviceAgentDetailHref("d-1", "find"), "/device-agent/detail?deviceId=d-1&tab=find");
+assert.equal(buildDeviceAgentDetailHref("d-1", "commands"), "/device-agent/detail?deviceId=d-1&tab=commands");
+assert.deepEqual([...DEVICE_AGENT_DETAIL_TABS], ["find", "status", "lock", "commands"], "页签顺序即页面顺序");
+assert.equal(DEFAULT_DEVICE_AGENT_DETAIL_TAB, "find", "默认停在查找设备（远程照片也在这一页）");
+for (const tab of DEVICE_AGENT_DETAIL_TABS) assert.equal(parseDeviceAgentDetailTab(tab), tab);
+for (const bad of ["", "FIND", "photos", " find", "find ", "toString", "__proto__"]) {
+  assert.equal(parseDeviceAgentDetailTab(bad), "find", `tab=${JSON.stringify(bad)} 退回默认页签`);
+}
+{
+  // 详情页的初始页签取自 tab 参数（只在进入时取一次），没有就是默认页签
+  const detail = readText("src/modules/device-agent/detail-screen.tsx");
+  assert.ok(detail.includes("useState<DetailTab>(() => parseDeviceAgentDetailTab(firstParam(params.tab)))"), "详情页按 tab 参数决定初始页签");
+  assert.ok(detail.includes("const TABS: readonly DetailTab[] = DEVICE_AGENT_DETAIL_TABS;"), "详情页的页签与路由白名单同一份");
+}
+// 设备编号：与主后台 DeviceAgentCredentials.IsDeviceIdShapeValid 同口径（32 位小写十六进制；查询前 Trim + 转小写）
+{
+  const id = "0123456789abcdef0123456789abcdef";
+  assert.equal(normalizeDeviceAgentDeviceId(id), id);
+  assert.equal(normalizeDeviceAgentDeviceId(` ${id.toUpperCase()} `), id, "去空白、转小写");
+  for (const bad of [undefined, null, 42, {}, "", "  ", id.slice(1), `${id}0`, `${id.slice(0, 31)}g`, "01234567-89ab-cdef-0123-456789abcdef", "../x", "HB-1042"]) {
+    assert.equal(normalizeDeviceAgentDeviceId(bad), null, `${JSON.stringify(bad)} 不是合法设备编号`);
+  }
+  const support = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Api/Services/DeviceAgent/DeviceAgentSupport.cs"), "utf8");
+  assert.ok(support.includes('Guid.NewGuid().ToString("N")'), "主后台设备编号仍是 Guid N 格式（改了要同步 normalizeDeviceAgentDeviceId）");
+  assert.ok(support.includes("deviceId is { Length: 32 }"), "主后台设备编号仍是 32 位（改了要同步 normalizeDeviceAgentDeviceId）");
+}
 assert.equal(firstParam(["x", "y"]), "x");
 assert.equal(firstParam(undefined), "");
 assert.deepEqual(deviceAgentKeys.locations("d-1", 7).slice(0, 3), [...deviceAgentKeys.all, "locations", "d-1"], "刷新按前缀让这台的位置记录失效");
