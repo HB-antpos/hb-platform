@@ -42,7 +42,7 @@ public partial class CustomerDisplayView : UserControl
     private readonly HashSet<string> _loggedOpenedVideoKeys = new(StringComparer.Ordinal);
     private CustomerDisplayViewModel? _viewModel;
     private DispatcherOperation? _pendingScrollOperation;
-    private MediaElement? _activeVideoPlayer;
+    private IAdvertisementVideoPlayer? _activeVideoPlayer;
     private Uri? _activeVideoUri;
     private AdvertisementPlaybackItemDto? _activeVideoAdvertisement;
     private long _activeVideoStartTimestamp;
@@ -53,6 +53,12 @@ public partial class CustomerDisplayView : UserControl
     private HwndSource? _softwareRenderedVideoHost;
     // 图片、视频混播时每轮都会切换渲染模式，只记第一次。
     private bool _softwareVideoRenderingLogged;
+    private bool _nativeVideoRenderingLogged;
+    // 缺 MFPlay 是整机问题，跟着进程只记一次。
+    private static bool s_nativeUnavailableLogged;
+    // 广告面板圆角（CornerRadius 18 减去 1 像素边框）与遮罩（18% 黑）后的底色，原生播放器留边处用同一颜色。
+    private const double PromotionPanelInnerCornerRadius = 17d;
+    private const double PromotionPanelOverlayOpacity = 0.18d;
 
     public CustomerDisplayView()
     {
@@ -394,20 +400,12 @@ public partial class CustomerDisplayView : UserControl
 
     private void StartVideoPlayer(Uri mediaUri, AdvertisementPlaybackItemDto? advertisement)
     {
-        // 每条视频新建一个 MediaElement、播完销毁：复用同一个控件换源时，显卡硬解码器可能残留上一条视频的状态，
+        // 每条视频新建一个播放器、播完销毁：复用同一个控件换源时，显卡硬解码器可能残留上一条视频的状态，
         // 实测多条视频轮播会花屏或卡住打不开，而单独播任意一条都正常。
-        var player = new MediaElement
-        {
-            Stretch = Stretch.Uniform,
-            LoadedBehavior = MediaState.Manual,
-            UnloadedBehavior = MediaState.Manual,
-            // 视频始终静音，避免干扰收银。
-            IsMuted = true,
-            Volume = 0,
-        };
-        player.MediaOpened += AdvertisementVideo_MediaOpened;
-        player.MediaEnded += AdvertisementVideo_MediaEnded;
-        player.MediaFailed += AdvertisementVideo_MediaFailed;
+        var player = AdvertisementVideoPlayerFactory.Create(ResolveVideoBackgroundColor(), PromotionPanelInnerCornerRadius);
+        player.Opened += AdvertisementVideo_MediaOpened;
+        player.Ended += AdvertisementVideo_MediaEnded;
+        player.Failed += AdvertisementVideo_MediaFailed;
 
         _activeVideoPlayer = player;
         _activeVideoUri = mediaUri;
@@ -417,13 +415,21 @@ public partial class CustomerDisplayView : UserControl
 
         try
         {
-            ApplyVideoRenderMode(advertisement);
+            if (player.RendersOutsideWpfComposition)
+            {
+                // 原生播放器自己把视频呈现到子窗口，客显窗口保持硬件渲染。
+                RestoreHardwareVideoRendering();
+                LogNativeVideoRendering(advertisement);
+            }
+            else
+            {
+                ApplyVideoRenderMode(advertisement);
+            }
+
             AdvertisementImage.Visibility = Visibility.Collapsed;
-            AdvertisementVideoHost.Child = player;
+            AdvertisementVideoHost.Child = player.Element;
             AdvertisementVideoHost.Visibility = Visibility.Visible;
-            // 两种 Behavior 都是 Manual，Play 不依赖控件是否已 Loaded。
-            player.Source = mediaUri;
-            player.Play();
+            player.Play(mediaUri);
             _videoTimeoutTimer.Start();
         }
         catch (Exception ex)
@@ -434,6 +440,32 @@ public partial class CustomerDisplayView : UserControl
                 exception: ex);
             SkipCurrentAdvertisementPlayback();
         }
+    }
+
+    private Color ResolveVideoBackgroundColor()
+    {
+        var surface = TryFindResource("PosCustomerDisplaySurfaceBrush") is SolidColorBrush brush
+            ? brush.Color
+            : Colors.White;
+        var keep = 1d - PromotionPanelOverlayOpacity;
+        return Color.FromRgb((byte)(surface.R * keep), (byte)(surface.G * keep), (byte)(surface.B * keep));
+    }
+
+    private void LogNativeVideoRendering(AdvertisementPlaybackItemDto? advertisement)
+    {
+        if (_nativeVideoRenderingLogged)
+        {
+            return;
+        }
+
+        _nativeVideoRenderingLogged = true;
+        var window = Window.GetWindow(this);
+        var display = window is null ? null : DisplayTopologyService.FindDisplayForWindow(window);
+        ConsoleLog.Write(
+            LogCategory,
+            $"advertisement video render mode=native-hwnd "
+            + $"monitor={display?.MonitorLeft},{display?.MonitorTop},{display?.MonitorWidth}x{display?.MonitorHeight} "
+            + DescribeAdvertisement(advertisement, null));
     }
 
     private void ApplyVideoRenderMode(AdvertisementPlaybackItemDto? advertisement)
@@ -482,6 +514,7 @@ public partial class CustomerDisplayView : UserControl
     /// WPF 的视频表面建在主显示器对应的 D3D9 适配器上，窗口在副屏时硬件合成拿不到新帧：
     /// 播放进度和 MediaEnded 都正常，画面却停在第一帧（淡入类视频第一帧多为黑屏）。
     /// 客显几乎总在副屏，这时改由软件渲染，主屏保持硬件渲染不受影响。
+    /// 只用于 MediaElement 播放器（回退路径）；默认的原生播放器不经过 WPF 合成，不需要切软件渲染。
     /// </summary>
     internal static bool ShouldUseSoftwareVideoRendering(DisplayBounds? display)
     {
@@ -530,16 +563,13 @@ public partial class CustomerDisplayView : UserControl
         _activeVideoPlayer = null;
         _activeVideoUri = null;
         _activeVideoAdvertisement = null;
-        player.MediaOpened -= AdvertisementVideo_MediaOpened;
-        player.MediaEnded -= AdvertisementVideo_MediaEnded;
-        player.MediaFailed -= AdvertisementVideo_MediaFailed;
+        player.Opened -= AdvertisementVideo_MediaOpened;
+        player.Ended -= AdvertisementVideo_MediaEnded;
+        player.Failed -= AdvertisementVideo_MediaFailed;
 
         try
         {
-            player.Stop();
-            // Close 释放底层媒体会话与解码器，下一条视频用全新的播放器打开。
             player.Close();
-            player.Source = null;
         }
         catch (Exception ex)
         {
@@ -565,7 +595,7 @@ public partial class CustomerDisplayView : UserControl
         _viewModel?.SkipCurrentAdvertisement();
     }
 
-    private void AdvertisementVideo_MediaOpened(object sender, RoutedEventArgs e)
+    private void AdvertisementVideo_MediaOpened(object? sender, EventArgs e)
     {
         if (!ReferenceEquals(sender, _activeVideoPlayer) || _activeVideoPlayer is not { } player)
         {
@@ -573,6 +603,11 @@ public partial class CustomerDisplayView : UserControl
         }
 
         _activeVideoOpened = true;
+        if (player.RendersOutsideWpfComposition)
+        {
+            AdvertisementVideoPlayerFactory.NativeFallback.RecordOpened();
+        }
+
         var openElapsed = Stopwatch.GetElapsedTime(_activeVideoStartTimestamp);
         var key = $"{_activeVideoAdvertisement?.Id}|{_activeVideoUri}";
         var isFirstOpen = _loggedOpenedVideoKeys.Add(key);
@@ -600,8 +635,8 @@ public partial class CustomerDisplayView : UserControl
             return;
         }
 
-        var duration = player.NaturalDuration.HasTimeSpan
-            ? player.NaturalDuration.TimeSpan.TotalMilliseconds.ToString("0")
+        var duration = player.NaturalDuration is { } naturalDuration
+            ? naturalDuration.TotalMilliseconds.ToString("0")
             : "unknown";
         ConsoleLog.Write(
             LogCategory,
@@ -610,7 +645,7 @@ public partial class CustomerDisplayView : UserControl
             + DescribeAdvertisement(_activeVideoAdvertisement, _activeVideoUri));
     }
 
-    private void AdvertisementVideo_MediaEnded(object sender, RoutedEventArgs e)
+    private void AdvertisementVideo_MediaEnded(object? sender, EventArgs e)
     {
         if (!ReferenceEquals(sender, _activeVideoPlayer))
         {
@@ -624,7 +659,7 @@ public partial class CustomerDisplayView : UserControl
         RunAfterCurrentVideoEvent(AdvanceAdvertisementPlayback);
     }
 
-    private void AdvertisementVideo_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
+    private void AdvertisementVideo_MediaFailed(object? sender, Exception? exception)
     {
         if (!ReferenceEquals(sender, _activeVideoPlayer))
         {
@@ -637,8 +672,37 @@ public partial class CustomerDisplayView : UserControl
             $"advertisement video skipped reason=media-failed opened={_activeVideoOpened} "
             + $"elapsedMs={Stopwatch.GetElapsedTime(_activeVideoStartTimestamp).TotalMilliseconds:0} "
             + DescribeAdvertisement(_activeVideoAdvertisement, _activeVideoUri),
-            exception: e.ErrorException);
+            exception: exception);
+        RecordNativeOpenFailure("media-failed");
         RunAfterCurrentVideoEvent(SkipCurrentAdvertisementPlayback);
+    }
+
+    /// <summary>原生播放器没打开（失败或卡住）时计数；本机缺 MFPlay 或连续打不开就回退到 MediaElement，并记一次日志。</summary>
+    private void RecordNativeOpenFailure(string reason)
+    {
+        if (_activeVideoOpened || _activeVideoPlayer is not { RendersOutsideWpfComposition: true })
+        {
+            return;
+        }
+
+        var disabledNow = AdvertisementVideoPlayerFactory.NativeFallback.RecordOpenFailure();
+        if (NativeAdvertisementVideoHost.IsUnavailable && !s_nativeUnavailableLogged)
+        {
+            s_nativeUnavailableLogged = true;
+            reason = "mfplay-unavailable";
+            disabledNow = true;
+        }
+
+        if (!disabledNow)
+        {
+            return;
+        }
+
+        ConsoleLog.WriteWarning(
+            LogCategory,
+            $"advertisement video native player disabled reason={reason} "
+            + $"consecutiveLimit={NativeVideoPlayerFallback.ConsecutiveOpenFailureLimit} fallback=media-element "
+            + DescribeAdvertisement(_activeVideoAdvertisement, _activeVideoUri));
     }
 
     private void RunAfterCurrentVideoEvent(Action action)
@@ -666,7 +730,8 @@ public partial class CustomerDisplayView : UserControl
         }
 
         var advertisement = _activeVideoAdvertisement;
-        TimeSpan? naturalDuration = player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan : null;
+        var naturalDuration = player.NaturalDuration;
+        RecordNativeOpenFailure("open-timeout");
         var alreadyRetried = advertisement is not null
             && string.Equals(advertisement.Id, _videoTimeoutRetriedAdvertisementId, StringComparison.Ordinal);
         var action = ResolveVideoTimeoutAction(
