@@ -530,7 +530,8 @@
             "notCharging": "插着电却显示未在充电或放电，连续满关注 / 告警分钟数；电量不低于上限值时不判；电量已低于上面「直接升告警」的值时直接算告警。",
             "lowBattery": "没插电且电量 ≤ 关注 / 告警值。只在网页和 App 上标出，不推送。",
             "cycleCount": "循环次数 ≥ 关注 / 告警值；读不到循环次数的机型不判。"
-          }
+          },
+          "collapseLabel": "{{count}} 项阈值（{{groups}} 组）"
         }
       },
       "confirmPhoto": {
@@ -544,6 +545,119 @@
         "sign": "门店每个入口都有「可能被摄像监控」的告示，平板背面贴了防丢标签。",
         "privacy": "面向顾客的隐私政策已加说明：收银平板在查找丢失设备时可能拍照。",
         "allRequired": "四项都勾上才能保存。"
+      },
+      "categories": {
+        "cashier": "收银 App",
+        "rustdesk": "远程协助（RustDesk）",
+        "agent": "设备管家升级",
+        "kiosk": "锁机",
+        "system": "屏幕与系统",
+        "findDevice": "查找设备",
+        "battery": "电池"
+      },
+      "categoryGroups": {
+        "apps": "应用安装与升级",
+        "control": "管控",
+        "monitor": "监控与找回"
+      },
+      "nav": {
+        "on": "已启用",
+        "off": "未启用",
+        "stores": "{{count}} 家门店",
+        "target": "目标 {{version}}",
+        "pilot": "试点 {{count}} 家",
+        "system": "屏幕 {{screen}} 项 · 限制 {{restrictions}} 项",
+        "photoOn": "拍照开",
+        "photoOff": "拍照关",
+        "sample": "{{minutes}} 分钟采样",
+        "sampleOnSync": "同步时采样",
+        "notifyOn": "提醒开",
+        "notifyOff": "提醒关",
+        "legendDirty": "有未保存修改",
+        "legendIssues": "有问题要处理"
+      },
+      "bar": {
+        "version": "第 {{version}} 版",
+        "stale": "第 {{version}} 版已由 {{by}} 于 {{at}} 保存；你正在改的是第 {{base}} 版。",
+        "dirty": "未保存 {{count}} 处：{{categories}}",
+        "dirtyOrderOnly": "有未保存的修改（只调整了顺序）",
+        "issues": "{{count}} 处要先处理（{{categories}}）",
+        "loadLatest": "载入第 {{version}} 版",
+        "viewChanges": "查看改动",
+        "save": "保存策略…"
+      },
+      "scope": {
+        "stores": "指定门店",
+        "all": "全部受管平板",
+        "coverage": "覆盖 {{stores}} 家门店 · {{tablets}} 台受管平板",
+        "coverageAll": "覆盖全部 {{stores}} 家有受管平板的门店 · {{tablets}} 台受管平板",
+        "photoEffective": "实际可拍照（同时在查找设备范围里）：",
+        "kioskForcedUnlockInside": "其中 {{count}} 台在平板详情里设成了「强制不锁」，不会锁",
+        "kioskForcedLockOutside": "另有 {{count}} 台不在范围里，但在平板详情里设成了「强制锁机」，总开关打开后也会锁"
+      },
+      "sections": {
+        "versions": "版本与试点",
+        "install": "安装与升级",
+        "switchAndScope": "开关与范围",
+        "staffAccess": "店员能用什么",
+        "browserAndDebugging": "浏览器与调试",
+        "sample": "采样",
+        "notify": "电池提醒"
+      },
+      "prereq": {
+        "title": "启用前提",
+        "cashierOk": "收银 App 由管家安装和升级",
+        "cashierMissing": "收银 App 还没交给管家安装和升级",
+        "restrictionOk": "已勾「{{name}}」",
+        "restrictionMissing": "还没勾「{{name}}」"
+      },
+      "changes": {
+        "columns": {
+          "category": "分类",
+          "item": "项目",
+          "before": "原来",
+          "after": "改成"
+        },
+        "values": {
+          "on": "开",
+          "off": "关",
+          "none": "—",
+          "separator": "、",
+          "anyTime": "不限时段"
+        },
+        "systemUpdateWindow": "安装时间段",
+        "addedTag": "新增 · {{name}}",
+        "removedTag": "去掉 · {{name}}",
+        "keptMore": "其余 {{count}} 项不变",
+        "total": "共 {{count}} 项",
+        "copy": "复制改动清单",
+        "copied": "已复制改动清单",
+        "copyFailed": "复制失败，请手动记下这些改动",
+        "viewTitle": "未保存的改动（{{count}} 处）",
+        "close": "知道了"
+      },
+      "confirmOk": "保存为第 {{version}} 版",
+      "confirmOkFirst": "保存为第 1 版",
+      "confirmVersion": "将从第 {{from}} 版保存为第 {{to}} 版。",
+      "confirmFirstVersion": "将保存为第 1 版。",
+      "confirmStale": "第 {{version}} 版已由 {{by}} 于 {{at}} 保存，这次保存会因为版本对不上而失败。建议先取消，载入第 {{version}} 版后再改。",
+      "loadLatest": {
+        "title": "载入第 {{version}} 版？",
+        "content": "载入后，你这 {{count}} 处还没保存的修改会丢掉。需要的话先复制改动清单，载入后照着重新改。",
+        "cancel": "继续编辑"
+      },
+      "conflictModal": {
+        "title": "没保存成功：别人刚保存了第 {{version}} 版",
+        "savedBy": "{{by}} 于 {{at}} 保存了第 {{version}} 版（改了：{{categories}}）。页面已载入第 {{version}} 版。",
+        "savedByNoChanges": "{{by}} 于 {{at}} 保存了第 {{version}} 版。页面已载入第 {{version}} 版。",
+        "lostIntro": "你刚才的这 {{count}} 处改动没有保存，请核对第 {{version}} 版后重新改：",
+        "ok": "知道了，重新改"
+      },
+      "leave": {
+        "title": "策略有 {{count}} 处修改还没保存",
+        "content": "离开后这些修改（{{categories}}）会丢失。只切换左侧分类不会丢，不用保存。",
+        "ok": "放弃修改并离开",
+        "cancel": "继续编辑"
       }
     },
     "kiosk": {
