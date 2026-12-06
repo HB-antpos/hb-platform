@@ -276,7 +276,7 @@ adb uninstall com.hbweb.deviceagent
 | `settingsAccess` | `full`：系统设置整包放行；`none`：不放行 | 按 `full` 并上报 |
 | `systemUi` | 锁定时保留的系统界面：`systemInfo`、`home`、`overview`、`notifications`、`powerMenu` | 保留 `systemInfo` + `home` + `overview` + `powerMenu`（最近任务用来在名单内的 App 之间直接切换）；没有 `home` 时 `overview`、`notifications` 也去掉（安卓的要求） |
 | `autoLaunchCashier` | 桌面页上没人碰时自动回收银（开机后第一次 10 秒，之后 60 秒） | `true` |
-| `blockDebugging` | 锁着时禁 USB 调试（调试包不执行） | 按 `true` 并上报 |
+| `blockDebugging` | 锁着时禁 USB 调试（调试包不执行）；默认不禁（用户 12-06 定） | 按 `false` 并上报 |
 | `browser` | `{ enabled, packageName, startUrl, allowedUrls }`；`allowedUrls` 非空时只认 Chrome，用 Chrome 受管配置「全部屏蔽 + 名单放行」并关登录与密码管理 | 任何一处不对就不放行浏览器并上报 |
 | `extraPackages` | 额外放行的包（最多 16 个） | 受管三个包自动跳过；设置、应用商店、安装器不许出现在这里 |
 | `maintenancePackages` | 只在维护模式里放行的包（最多 8 个），可以包含设置和应用商店 | — |
