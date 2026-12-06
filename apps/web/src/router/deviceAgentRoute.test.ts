@@ -102,7 +102,14 @@ assert(findDeviceSection.includes('{canViewPhoto ? ('), '没有看照片权限�
 assert(findDeviceSection.includes('{canTakePhoto ? photoButton() : null}'), '没有拍照权限时不显示拍照按钮')
 assert(photoLogic.includes('URL.createObjectURL(blob)') && photoLogic.includes('revokeObjectURL'), '照片以 blob: 地址显示，并在用完时释放')
 assert(remotePhotos.includes('created.dispose()'), '照片小节卸载时释放全部 blob: 地址')
-for (const text of [remotePhotos, photoLogic, source('src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx')]) {
+// 拍照审计（第 2 期）：不加新路由，页面层只挂一个抽屉；没有 ViewPhoto 不挂载、不显示入口；同样留在页面 chunk 里不单独 lazy。
+const photoAudit = source('src/pages/PosAdmin/DeviceAgent/PhotoAuditDrawer.tsx')
+assert(page.includes("import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'"), '拍照审计抽屉留在设备管家页的 chunk 里')
+assert(!/import\(['"]\.\/PhotoAuditDrawer['"]\)/.test(page), '拍照审计抽屉不得单独 lazy 拆块')
+assert(/\{canViewPhoto \? \(\s*<PhotoAuditDrawer\b/.test(page), '没有看照片权限时不得挂载拍照审计抽屉')
+assert(/\{canViewPhoto \? \(\s*<Button icon=\{<FileSearchOutlined \/>\}/.test(page), '没有看照片权限时不显示「拍照审计」按钮')
+assert(!routes.includes('photo-audit') && !routes.includes('PhotoAudit'), '拍照审计不加新路由')
+for (const text of [remotePhotos, photoLogic, photoAudit, source('src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx')]) {
   assert(!/localStorage|sessionStorage|indexedDB/.test(text), '照片和拍照理由不得写进浏览器存储')
 }
 

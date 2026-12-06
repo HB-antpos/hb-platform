@@ -187,6 +187,15 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
         return ToResult(await service.SetPhotoHoldAsync(photoId, hold: false, request, OperatorName, ClientIp));
     }
 
+    /// <summary>拍照审计明细（第 2 期）：days 1–366，默认 30；可按门店 / 平板 / 事件类型 / 操作人 / 指令号筛，服务端分页。</summary>
+    [HttpGet("photo-events")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> GetPhotoEvents([FromQuery] DeviceAgentPhotoEventQuery query)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetPhotoEventsAsync(query));
+    }
+
     /// <summary>手动删除一张照片（保全中的要先取消保全）。元数据与审计保留。</summary>
     [HttpPost("photos/{photoId}/delete")]
     [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]

@@ -933,7 +933,9 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
         sp.GetRequiredService<TimeProvider>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>(),
-        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>()
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>(),
+        // 远程拍照第 2 期：照片传回后推送给下指令的人（发布器与本服务同一个请求作用域、同一个数据库连接）。
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>()
     ));
 // 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；
 // 同一拍里接着删收到满 30 天且没保全的远程照片（依赖迁移 20261206.004）。

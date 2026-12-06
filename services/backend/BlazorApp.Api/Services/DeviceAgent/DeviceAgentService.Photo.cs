@@ -1,5 +1,8 @@
+using System.Globalization;
+using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Api.Models;
 using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Models;
 using SqlSugar;
 
 namespace BlazorApp.Api.Services.DeviceAgent;
@@ -7,6 +10,7 @@ namespace BlazorApp.Api.Services.DeviceAgent;
 /// <summary>
 /// 查找设备 · 远程拍照第 1 期（方案 docs/plans/2026-12-06-android-device-agent-remote-photo.md，12-06 用户 7 条全按推荐拍板）：
 /// 下 photo 指令（理由必填、每台每 24 小时 3 次、30 分钟有效）、平板上传照片、管理端看 / 下载 / 保全 / 删除、每日清理到期照片，全程写审计流水。
+/// 第 2 期（不依赖丢失模式的两项）：照片传回后推送给发起人、拍照审计明细查询（见 DeviceAgentService.PhotoEvents.cs）。
 /// 照片字节只在 COS 私有对象里；平板与浏览器都只经主后台存取，不发预签名地址。
 /// </summary>
 public sealed partial class DeviceAgentService
@@ -285,7 +289,76 @@ public sealed partial class DeviceAgentService
             width,
             height,
             bytes.Length);
+        await NotifyPhotoUploadedAsync(command, device, now);
         return ApiResponse<DeviceAgentPhotoUploadResult>.OK(new DeviceAgentPhotoUploadResult(row.PhotoGuid, Duplicate: false));
+    }
+
+    /// <summary>
+    /// 第 2 期：某条拍照指令的照片入库后推送给下指令的人。同一条指令只推一次（幂等键在发布器里去重，第二张不再推）。
+    /// <list type="bullet">
+    /// <item>指令表只记了登录名（<c>User.Identity.Name</c> = <c>User.Username</c>），这里按登录名反查账号：
+    /// 只认启用、未删除且唯一的一个；查不到或不唯一就不推，不猜人。</item>
+    /// <item>正文只给平板编号与门店，不带照片；类型前缀 <c>device-agent.</c> 是推送敏感前缀，锁屏上只显示通用文案。</item>
+    /// <item>照片已经存好：推送失败只记日志，绝不能让上传失败（否则管家会重传）；也不跟随请求的取消令牌，
+    /// 否则管家断开连接会让这次推送丢掉，而重传会直接回 duplicate、不会再走到这里。</item>
+    /// </list>
+    /// </summary>
+    private async Task NotifyPhotoUploadedAsync(DeviceAgentCommand command, DeviceAgentDevice device, DateTime now)
+    {
+        if (notificationPublisher is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var requester = command.RequestedBy?.Trim();
+            if (string.IsNullOrEmpty(requester))
+            {
+                return;
+            }
+
+            var userGuids = await db.Queryable<User>()
+                .Where(user => user.Username == requester && user.IsActive && !user.IsDeleted)
+                .Select(user => user.UserGUID)
+                .Take(2)
+                .ToListAsync();
+            if (userGuids.Count != 1)
+            {
+                logger.LogInformation(
+                    "远程拍照 {CommandId} 的发起人 {Requester} 没有唯一的启用账号（找到 {Count} 个），不推送",
+                    command.CommandId,
+                    requester,
+                    userGuids.Count);
+                return;
+            }
+
+            // 设备编号是 32 位十六进制，人读不懂：正文优先写序列号（Web / 员工 App 列表也这样称呼平板），没有才退回编号前 8 位。
+            // 跳转只认 Data 里的完整 deviceId，正文只给人看。
+            var deviceName = string.IsNullOrWhiteSpace(device.SerialNumber)
+                ? device.DeviceId[..Math.Min(8, device.DeviceId.Length)]
+                : device.SerialNumber.Trim();
+            await notificationPublisher.PublishAsync(new NotificationPublishRequest
+            {
+                Type = AppNotificationTypes.DeviceAgentPhotoUploaded,
+                // 与其他业务通知同一约定：标题正文是后端固定的英文，员工 App 中英文界面都原样展示（用词对齐 App 英文界面的 Remote photo）。
+                Title = "Remote photo received",
+                Body = $"Tablet {deviceName} (store {device.StoreCode}) has uploaded the remote photo.",
+                Audience = NotificationAudience.ForUsers(userGuids[0]),
+                Data = new Dictionary<string, string>
+                {
+                    ["deviceId"] = device.DeviceId,
+                    ["commandId"] = command.CommandId.ToString(CultureInfo.InvariantCulture),
+                },
+                StoreCode = device.StoreCode,
+                DedupeKey = DeviceAgentPhotoValues.PhotoUploadedDedupeKey(command.CommandId),
+                ExpiresAtUtc = now.AddDays(DeviceAgentPhotoValues.RetentionDays),
+            });
+        }
+        catch (Exception error)
+        {
+            logger.LogWarning(error, "远程拍照 {CommandId} 的照片已传回，但推送给发起人失败", command.CommandId);
+        }
     }
 
     // ---------------------------------------------------------------- 管理端：看、保全、删除

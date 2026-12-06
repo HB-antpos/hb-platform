@@ -134,6 +134,8 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/RemotePhotosSection.tsx',
       'src/pages/PosAdmin/DeviceAgent/photoLogic.ts',
+      // 拍照审计明细抽屉（第 2 期）
+      'src/pages/PosAdmin/DeviceAgent/PhotoAuditDrawer.tsx',
       // 电池监控：详情里的电池一节与按需加载的曲线
       'src/pages/PosAdmin/DeviceAgent/BatterySection.tsx',
       'src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx',

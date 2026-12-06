@@ -37,6 +37,10 @@ import type {
   DeviceAgentLocation,
   DeviceAgentLocationHistory,
   DeviceAgentPhoto,
+  DeviceAgentPhotoEvent,
+  DeviceAgentPhotoEventPage,
+  DeviceAgentPhotoEventQuery,
+  DeviceAgentPhotoEventType,
   DeviceAgentPhotoGroup,
   DeviceAgentPhotoList,
   DeviceAgentPhotoNetwork,
@@ -147,6 +151,18 @@ const PHOTO_UNAVAILABLE_REASONS: DeviceAgentPhotoUnavailableReason[] = [
 ]
 const PHOTO_NETWORKS: DeviceAgentPhotoNetwork[] = ['STORE', 'AWAY', 'UNKNOWN']
 const PHOTO_STATES: DeviceAgentPhotoState[] = ['AVAILABLE', 'DELETED', 'EXPIRED']
+// 拍照审计明细（第 2 期约定第 2 节）：天数 1–366（默认 30）、页码 ≥ 1、每页 1–200（默认 50），筛选项长度与服务端同一口径。
+export const DEVICE_AGENT_PHOTO_EVENT_TYPES: DeviceAgentPhotoEventType[] = [
+  'REQUESTED', 'UPLOADED', 'VIEWED', 'DOWNLOADED', 'HELD', 'UNHELD', 'DELETED', 'PURGED',
+]
+export const DEVICE_AGENT_DEFAULT_PHOTO_EVENT_DAYS = 30
+export const DEVICE_AGENT_DEFAULT_PHOTO_EVENT_PAGE_SIZE = 50
+export const DEVICE_AGENT_PHOTO_EVENT_FILTER_MAX_LENGTH = { storeCode: 40, deviceId: 64, actor: 100 } as const
+const MIN_PHOTO_EVENT_DAYS = 1
+const MAX_PHOTO_EVENT_DAYS = 366
+const MAX_PHOTO_EVENT_PAGE_SIZE = 200
+// 页码服务端只要求 ≥ 1；这里再给个上限，免得异常值拼出超大偏移（200 × 10 万条远超实际记录数）。
+const MAX_PHOTO_EVENT_PAGE = 100_000
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -1184,4 +1200,103 @@ export function unholdDeviceAgentPhoto(photoId: string, reason: string): Promise
 /** 删除：删掉存储里的图片，元数据保留。保全中的照片服务端回 409，要先取消保全。 */
 export function deleteDeviceAgentPhoto(photoId: string, reason: string): Promise<DeviceAgentPhoto> {
   return postDeviceAgentPhotoAction(photoId, 'delete', reason)
+}
+
+// ---------- 拍照审计明细 ----------
+
+/** 取整并夹在 [min, max]；不是有限数字的回到 fallback。 */
+function clampInteger(value: unknown, min: number, max: number, fallback: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback
+  }
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+function asPositiveId(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && Number.isSafeInteger(number) && number > 0 ? number : null
+}
+
+/** 审计的天数：取整并夹在 1–366 之间（服务端同一口径），读不懂的回到默认 30 天。 */
+export function clampDeviceAgentPhotoEventDays(days: unknown) {
+  return clampInteger(days, MIN_PHOTO_EVENT_DAYS, MAX_PHOTO_EVENT_DAYS, DEVICE_AGENT_DEFAULT_PHOTO_EVENT_DAYS)
+}
+
+/** 筛选文本：去首尾空格，超长的截到服务端上限（否则整条请求会被回 400），空的不带。 */
+function filterText(value: unknown, maxLength: number) {
+  const trimmed = typeof value === 'string' ? value.trim().slice(0, maxLength).trim() : ''
+  return trimmed || undefined
+}
+
+/**
+ * 审计查询参数：天数、页码、每页条数夹到服务端认的范围；事件类型只认白名单；指令号只认正整数；
+ * 空的、不合格的筛选项不带（等于「全部」），不让一个坏值把整条请求变成 400。
+ */
+export function buildDeviceAgentPhotoEventParams(query: DeviceAgentPhotoEventQuery = {}) {
+  const eventType = query.eventType && DEVICE_AGENT_PHOTO_EVENT_TYPES.includes(query.eventType) ? query.eventType : undefined
+  return {
+    days: clampDeviceAgentPhotoEventDays(query.days),
+    storeCode: filterText(query.storeCode, DEVICE_AGENT_PHOTO_EVENT_FILTER_MAX_LENGTH.storeCode),
+    deviceId: filterText(query.deviceId, DEVICE_AGENT_PHOTO_EVENT_FILTER_MAX_LENGTH.deviceId),
+    eventType,
+    actor: filterText(query.actor, DEVICE_AGENT_PHOTO_EVENT_FILTER_MAX_LENGTH.actor),
+    commandId: asPositiveId(query.commandId) ?? undefined,
+    page: clampInteger(query.page, 1, MAX_PHOTO_EVENT_PAGE, 1),
+    pageSize: clampInteger(query.pageSize, 1, MAX_PHOTO_EVENT_PAGE_SIZE, DEVICE_AGENT_DEFAULT_PHOTO_EVENT_PAGE_SIZE),
+  }
+}
+
+/**
+ * 一条审计记录：没有合法编号的丢掉（表格靠它当行键）；事件类型只认白名单，认不出的当 UNKNOWN；
+ * 镜头只认 front / back；照片编号只认 GUID 形状；字符串照第 1 期的上限截断，多余字段不进前端状态。
+ */
+function normalizePhotoEvent(value: unknown): DeviceAgentPhotoEvent | null {
+  const raw = asRecord(value)
+  const id = asNullableNumber(raw.id)
+  if (id === null || !Number.isSafeInteger(id)) {
+    return null
+  }
+  const photoId = asString(raw.photoId)
+  return {
+    id,
+    atUtc: asNullableString(raw.atUtc),
+    eventType: DEVICE_AGENT_PHOTO_EVENT_TYPES.includes(raw.eventType as DeviceAgentPhotoEventType)
+      ? raw.eventType as DeviceAgentPhotoEventType
+      : 'UNKNOWN',
+    actor: clipShort(asNullableString(raw.actor)),
+    clientIp: clipShort(asNullableString(raw.clientIp)),
+    commandId: asPositiveId(raw.commandId),
+    deviceId: clipShort(asNullableString(raw.deviceId)) ?? '',
+    serialNumber: clipShort(asNullableString(raw.serialNumber)),
+    storeCode: clipShort(asNullableString(raw.storeCode)),
+    reasonCode: clipShort(asNullableString(raw.reasonCode)),
+    detail: clip(asNullableString(raw.detail)),
+    photoId: PHOTO_ID_PATTERN.test(photoId) ? photoId : null,
+    lens: raw.lens === 'front' || raw.lens === 'back' ? raw.lens : null,
+  }
+}
+
+/**
+ * 拍照审计明细（服务端分页，新的在前）。要 ViewPhoto 权限；服务端回 no-store，这里也不让浏览器缓存。
+ * 回来的页码 / 每页条数 / 天数读不懂时按这次请求的值；总数至少不小于已经翻过的条数加本页条数。
+ */
+export async function getDeviceAgentPhotoEvents(query: DeviceAgentPhotoEventQuery = {}): Promise<DeviceAgentPhotoEventPage> {
+  const params = buildDeviceAgentPhotoEventParams(query)
+  const response = await request.get<ApiResponse<unknown>>(`${API_BASE}/photo-events`, { params, cache: 'no-store' })
+  const raw = asRecord(unwrapApiData(response))
+  const page = clampInteger(raw.page, 1, MAX_PHOTO_EVENT_PAGE, params.page)
+  const pageSize = clampInteger(raw.pageSize, 1, MAX_PHOTO_EVENT_PAGE_SIZE, params.pageSize)
+  const items = (Array.isArray(raw.items) ? raw.items : [])
+    .slice(0, MAX_PHOTO_EVENT_PAGE_SIZE)
+    .flatMap((item) => {
+      const event = normalizePhotoEvent(item)
+      return event ? [event] : []
+    })
+  return {
+    days: clampInteger(raw.days, MIN_PHOTO_EVENT_DAYS, MAX_PHOTO_EVENT_DAYS, params.days),
+    page,
+    pageSize,
+    total: Math.max(Math.floor(asCount(raw.total)), (page - 1) * pageSize + items.length),
+    items,
+  }
 }

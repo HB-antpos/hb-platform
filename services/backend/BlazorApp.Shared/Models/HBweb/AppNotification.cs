@@ -111,4 +111,10 @@ public static class AppNotificationTypes
     /// 发给下单人员授权里能替这些店下单的人；正文为英文，只含订单表名称、分店名与截止时间。Data 只带 formGuid。
     /// </summary>
     public const string SupplierPreorderReminder = "supplier-preorder.reminder";
+
+    /// <summary>
+    /// 设备管家远程拍照：某条拍照指令的第一张照片已传回（同一条指令只发一次），只发给下指令的人。
+    /// Data 只带 deviceId 与 commandId，不含照片；<c>device-agent.</c> 是推送敏感前缀，锁屏上只显示通用文案。
+    /// </summary>
+    public const string DeviceAgentPhotoUploaded = "device-agent.photo-uploaded";
 }

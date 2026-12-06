@@ -3754,6 +3754,27 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoPurgeResult(0, 0), await photoService.PurgeExpiredPhotosAsync(CancellationToken.None));
         Assert.Equal(1, (await photoService.GetPhotoListAsync(enrolled.Data.DeviceId, 30)).Data!.Groups[0].ViewCount);
 
+        // 第 2 期拍照审计明细：在 SQL Server 上分页（OFFSET/FETCH + COUNT）、操作人 LOWER() 比较、
+        // 平板「编号或序列号」的 OR 条件、按平板 IN 筛都能正确翻译（编号故意传大写，走按小写比的那一支）。
+        // admin 的事件：REQUESTED / VIEWED / HELD / UNHELD / DELETED 共 5 条（被拒的删除不记）。
+        var auditPage = await photoService.GetPhotoEventsAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoEventQuery
+        {
+            DeviceId = enrolled.Data.DeviceId.ToUpperInvariant(),
+            Actor = "ADMIN",
+            Page = 2,
+            PageSize = 2,
+        });
+        Assert.True(auditPage.Success, auditPage.Message);
+        Assert.Equal(5, auditPage.Data!.Total);
+        Assert.Equal(2, auditPage.Data.Items.Count);
+        Assert.All(auditPage.Data.Items, item => Assert.Equal(("admin", enrolled.Data.DeviceId), (item.Actor, item.DeviceId)));
+        var uploadedEvent = Assert.Single((await photoService.GetPhotoEventsAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoEventQuery
+        {
+            EventType = "uploaded",
+            CommandId = photoCommandId,
+        })).Data!.Items);
+        Assert.Equal(("device-agent", uploaded.Data.PhotoId, "front"), (uploadedEvent.Actor, uploadedEvent.PhotoId!.Value, uploadedEvent.Lens));
+
         // 设备级锁机在真表上走一遍：设成强制锁机（更新四列 + 自增编号的修改记录，同一个事务）→ 列表与记录都读得回来。
         var forced = await service.SetKioskOverrideAsync(
             enrolled.Data.DeviceId,

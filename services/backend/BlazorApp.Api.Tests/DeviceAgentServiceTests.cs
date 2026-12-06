@@ -1523,6 +1523,7 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.HoldPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
             [nameof(DeviceAgentAdminController.UnholdPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
             [nameof(DeviceAgentAdminController.DeletePhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            [nameof(DeviceAgentAdminController.GetPhotoEvents)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());

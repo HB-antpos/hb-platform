@@ -1134,6 +1134,57 @@
         },
         "downloadFailed": "下载失败，请稍后重试"
       }
+    },
+    "photoAudit": {
+      "open": "拍照审计",
+      "title": "拍照审计",
+      "intro": "下达拍照、平板上传、查看、下载、保全、取消保全、删除和到期清理都各记一条；在这里查看审计本身不记。",
+      "groupLink": "审计",
+      "filters": {
+        "days": "查看多少天的记录",
+        "store": "全部门店",
+        "deviceId": "设备编号或序列号",
+        "eventType": "全部事件",
+        "actor": "操作人登录名",
+        "commandId": "指令号",
+        "commandIdInvalid": "指令号只能是正整数"
+      },
+      "daysOptions": {
+        "7": "最近 7 天",
+        "30": "最近 30 天",
+        "90": "最近 90 天",
+        "366": "最近 366 天"
+      },
+      "columns": {
+        "time": "时间",
+        "event": "事件",
+        "actor": "操作人",
+        "target": "门店 / 平板",
+        "commandId": "指令号",
+        "lens": "镜头",
+        "reason": "理由",
+        "detail": "说明",
+        "ip": "IP"
+      },
+      "events": {
+        "REQUESTED": "下达拍照",
+        "UPLOADED": "平板上传",
+        "VIEWED": "查看",
+        "DOWNLOADED": "下载",
+        "HELD": "保全",
+        "UNHELD": "取消保全",
+        "DELETED": "删除",
+        "PURGED": "到期清理",
+        "UNKNOWN": "未知事件"
+      },
+      "actors": {
+        "device": "平板",
+        "system": "系统"
+      },
+      "deviceMissing": "平板记录已不存在",
+      "empty": "最近 {{days}} 天没有拍照审计记录",
+      "emptyFiltered": "最近 {{days}} 天没有符合条件的记录",
+      "loadFailed": "拍照审计加载失败，请稍后重试"
     }
   }
 }
