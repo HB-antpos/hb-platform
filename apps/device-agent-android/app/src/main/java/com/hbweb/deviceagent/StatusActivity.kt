@@ -2,9 +2,17 @@ package com.hbweb.deviceagent
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.format.DateFormat
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,6 +27,7 @@ import com.hbweb.deviceagent.sync.PolicySync
 import com.hbweb.deviceagent.sync.PolicySyncJobService
 import java.util.Date
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 /**
  * 只读状态页：这台平板管没管住、登记到哪家店、各应用装到哪一版、卡在哪里。
@@ -38,7 +47,8 @@ class StatusActivity : Activity() {
     super.onCreate(savedInstanceState)
     store = AgentStore(this)
     buildUi()
-    adoptDebugExtras(intent)
+    // 系统重建页面（右上角切了语言、转屏）时不再处理启动参数：意图还是原来那个，再处理一遍会重复同步、重复设崩溃开关。
+    if (savedInstanceState == null) adoptDebugExtras(intent)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -139,11 +149,23 @@ class StatusActivity : Activity() {
       orientation = LinearLayout.VERTICAL
       setPadding(padding, padding, padding, padding)
     }
-    root.addView(TextView(this).apply {
-      setText(R.string.status_title)
-      textSize = 24f
+    // 标题行：左边标题，右上角中 / 英文切换（安卓 12 不放，见 AgentLocale）。
+    val titleRow = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
       setPadding(0, 0, 0, padding / 2)
-    })
+    }
+    titleRow.addView(
+      TextView(this).apply {
+        setText(R.string.status_title)
+        textSize = 24f
+      },
+      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+    )
+    if (AgentLocale.supported) {
+      titleRow.addView(languageButton(), LinearLayout.LayoutParams(dp(52), dp(44)).apply { marginStart = dp(12) })
+    }
+    root.addView(titleRow)
     status = TextView(this).apply {
       textSize = 16f
       setTextIsSelectable(true)
@@ -182,7 +204,41 @@ class StatusActivity : Activity() {
     setContentView(ScrollView(this).apply { addView(root) })
   }
 
+  /**
+   * 中 / 英文切换，样子照收银 App 顶栏：描边圆角方块（52×44dp、圆角 8、描边 1.5dp），
+   * 字写要切到的语言（现在中文显示「EN」、现在英文显示「中」），读屏念整句。点了系统重建本页。
+   */
+  private fun languageButton(): TextView {
+    val density = resources.displayMetrics.density
+    val outline = GradientDrawable().apply {
+      cornerRadius = 8 * density
+      setStroke((1.5f * density).roundToInt(), LANGUAGE_BORDER)
+    }
+    val mask = GradientDrawable().apply {
+      cornerRadius = 8 * density
+      setColor(Color.WHITE)
+    }
+    return TextView(this).apply {
+      setText(R.string.language_switch_glyph)
+      contentDescription = getString(R.string.language_switch_label)
+      // 字色不设，沿用主题的正文颜色，与标题、状态文字一致。
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+      typeface = Typeface.create(Typeface.DEFAULT, 900, false)
+      gravity = Gravity.CENTER
+      maxLines = 1
+      background = RippleDrawable(ColorStateList.valueOf(LANGUAGE_PRESSED), outline, mask)
+      isClickable = true
+      isFocusable = true
+      setOnClickListener { AgentLocale.toggle(this@StatusActivity) }
+    }
+  }
+
+  private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
   private companion object {
+    /** 语言按钮描边与按下的底色（同收银 App 顶栏按钮的浅灰描边、按下变浅灰底）。 */
+    const val LANGUAGE_BORDER = 0xFFCBD5E1.toInt()
+    const val LANGUAGE_PRESSED = 0x1F0F172A
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
     const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
   }

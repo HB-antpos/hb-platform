@@ -9,6 +9,10 @@
   <string name="action_retry">Try again</string>
   <string name="action_continue">Continue</string>
 
+  <!-- 中 / 英文切换按钮（照收银 App 顶栏）：按钮上写要切到的语言，读屏念整句。 -->
+  <string name="language_switch_glyph">中</string>
+  <string name="language_switch_label">Switch interface language to Chinese</string>
+
   <string name="status_title">HB Device Agent</string>
   <string name="status_managed_yes">This tablet is managed by head office.</string>
   <string name="status_managed_no">This tablet is not managed (the agent is not the device owner).</string>
