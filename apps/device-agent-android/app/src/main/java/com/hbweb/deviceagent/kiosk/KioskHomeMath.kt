@@ -34,10 +34,15 @@ object KioskHomeMath {
     return width.toInt().coerceAtLeast(0)
   }
 
-  /** 「上次同步」的时间格式：今天的只写时分，更早的带上月日。 */
-  fun syncTimePattern(lastSyncMs: Long, nowMs: Long, zone: ZoneId): String {
+  /**
+   * 「上次同步」的时间骨架（交给 DateFormat.getBestDateTimePattern 按语言排版）：
+   * 今天的只写时分，更早的带上月日；跟系统的 12/24 小时制走，和上面的大时钟一致。
+   * 月份用缩写（MMM）而不是数字：澳洲英文是「日/月」顺序，写成 12-05 店员会读成 5 月 12 日。
+   */
+  fun syncTimeSkeleton(lastSyncMs: Long, nowMs: Long, zone: ZoneId, use24Hour: Boolean): String {
     val last = Instant.ofEpochMilli(lastSyncMs).atZone(zone).toLocalDate()
     val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-    return if (last == today) "HH:mm" else "MM-dd HH:mm"
+    val time = if (use24Hour) "Hm" else "hm"
+    return if (last == today) time else "MMMd$time"
   }
 }
