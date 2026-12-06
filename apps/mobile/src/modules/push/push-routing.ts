@@ -7,6 +7,10 @@
 //   用户点开推送时待复核往往已是空的，刚推送的那条在「已确认」里；「未读命中」按通知是否已读列出，不论它此刻是什么复核状态都能看到；
 // - face.unwelcome-expiring（名单条目将到期）→ 「名单」页签 · 名单条目；
 // - 其它 face.* → 合并入口（不指定页签，由合并页按各页签权限退回第一个可见页签）；
+// - device-agent.*（如 device-agent.photo-uploaded 远程拍照已传回照片）→ 通知收件箱：device-agent. 是后端的推送敏感前缀，
+//   推送 data 只有 notificationId 与 type，没有 deviceId，定位不到是哪台平板；用户在收件箱里点这条通知，
+//   再由 notifications/logic.ts 的 resolveNotificationTarget 读站内通知的 data.deviceId 进该平板详情的「查找设备」页签。
+//   即使将来推送 data 里多带了 deviceId 也不在这里跳：收件箱那边才有权限判断与设备编号校验；
 // - 其它类型（approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
 // 没有任何页签权限则显示既有的「无权限」提示，不会在这里做第二套权限判断。
@@ -15,6 +19,8 @@ import type { FaceHubParams } from "../navigation/face-hub";
 /** 后端 AppNotificationTypes.FaceUnwelcomeHit / FaceUnwelcomeExpiring。 */
 export const PUSH_TYPE_FACE_UNWELCOME_HIT = "face.unwelcome-hit";
 export const PUSH_TYPE_FACE_UNWELCOME_EXPIRING = "face.unwelcome-expiring";
+/** 后端 AppNotificationTypes 里设备管家类通知的前缀（ExpoPushOptions.DefaultSensitiveTypePrefixes 之一）。 */
+export const PUSH_TYPE_DEVICE_AGENT_PREFIX = "device-agent.";
 
 export type PushTarget =
   | { kind: "face-hub"; params: FaceHubParams }
@@ -44,5 +50,7 @@ export function resolvePushTarget(type: unknown, _data?: unknown): PushTarget {
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_HIT) return { kind: "face-hub", params: FACE_HIT_PUSH_PARAMS };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_EXPIRING) return { kind: "face-hub", params: { tab: "list", sub: "entries" } };
   if (normalized.startsWith("face.")) return { kind: "face-hub", params: {} };
+  // 设备管家类：推送 data 里没有 deviceId，明确落到收件箱，由收件箱按站内通知的 data 再跳（见文件头规则）。
+  if (normalized.startsWith(PUSH_TYPE_DEVICE_AGENT_PREFIX)) return INBOX;
   return INBOX;
 }

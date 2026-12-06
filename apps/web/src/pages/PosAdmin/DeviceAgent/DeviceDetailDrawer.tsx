@@ -21,6 +21,7 @@ import {
   getDeviceAgentLockResetBlocker,
   type DeviceAgentCommandStage,
 } from './logic'
+import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
 
 // 标签都是短词，不让它们在窄列里折成两行。
 const LABEL_NOWRAP = { label: { whiteSpace: 'nowrap' as const } }
@@ -65,6 +66,8 @@ interface DeviceDetailDrawerProps {
   /** 查找指令下达成功后，用服务端回的这一行替换列表里的旧行。 */
   onDeviceUpdated: (device: DeviceAgentDevice) => void
   onReloadDevices: () => Promise<void>
+  /** 打开页面层的拍照审计抽屉（远程照片每组的「审计」）；不传就不显示这个链接。 */
+  onOpenPhotoAudit?: (options: DeviceAgentPhotoAuditOpenOptions) => void
   onClose: () => void
 }
 
@@ -82,6 +85,7 @@ export default function DeviceDetailDrawer({
   photoNoticeAfterCapture,
   onDeviceUpdated,
   onReloadDevices,
+  onOpenPhotoAudit,
   onClose,
 }: DeviceDetailDrawerProps) {
   const { t } = useTranslation()
@@ -180,6 +184,7 @@ export default function DeviceDetailDrawer({
             photoNoticeAfterCapture={photoNoticeAfterCapture}
             onDeviceUpdated={onDeviceUpdated}
             onReloadDevices={onReloadDevices}
+            onOpenPhotoAudit={onOpenPhotoAudit}
           />
 
           <Descriptions

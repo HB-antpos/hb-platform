@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Api.Models;
 using BlazorApp.Api.Services.MobileDeviceActivation;
 using BlazorApp.Shared.Constants;
@@ -100,6 +101,10 @@ public interface IDeviceAgentService
 
     /// <summary>每日任务：删到期（30 天）且没保全的照片（由 DeviceAgentBatteryDailyWorker 在电池每日任务之后调）。</summary>
     Task<DeviceAgentPhotoPurgeResult> PurgeExpiredPhotosAsync(CancellationToken cancellationToken);
+
+    // 查找设备 · 远程拍照（第 2 期）
+    /// <summary>拍照审计明细：按天数 / 门店 / 平板 / 事件类型 / 操作人 / 指令号筛，服务端分页，新的在前。</summary>
+    Task<ApiResponse<DeviceAgentPhotoEventPageDto>> GetPhotoEventsAsync(DeviceAgentPhotoEventQuery? query);
 }
 
 /// <summary>
@@ -112,7 +117,8 @@ public sealed partial class DeviceAgentService(
     ILogger<DeviceAgentService> logger,
     TimeProvider? timeProvider = null,
     DeviceAgentCommandSignal? commandSignal = null,
-    IDeviceAgentPhotoStore? photoStore = null) : IDeviceAgentService
+    IDeviceAgentPhotoStore? photoStore = null,
+    INotificationPublisher? notificationPublisher = null) : IDeviceAgentService
 {
     /// <summary>
     /// 唤醒通道一次最多挂多久。要短于各层代理的回源 / 读超时（常见是 30 秒），否则请求会被中间层掐断、管家进退避。

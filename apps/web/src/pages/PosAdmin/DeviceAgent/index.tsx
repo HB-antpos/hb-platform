@@ -1,4 +1,4 @@
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { FileSearchOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Checkbox, Empty, Input, Modal, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -42,6 +42,8 @@ import {
   getDeviceAgentDeviceStatus,
   resolveDeviceAgentErrorMessage,
 } from './logic'
+import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'
+import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
 import PolicyPanel from './PolicyPanel'
 
 // 文案随本页懒加载，不占首屏的多语言包。
@@ -83,6 +85,13 @@ export default function DeviceAgentPage() {
   const [changeStoreTarget, setChangeStoreTarget] = useState<DeviceAgentDevice | null>(null)
   const [unlockTarget, setUnlockTarget] = useState<DeviceAgentDevice | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
+  // 拍照审计抽屉只挂一份：工具栏按钮打开时不带预设，照片组的「审计」带上指令号；每次打开 key 加一，筛选按这次的预设重来。
+  const [photoAuditOpen, setPhotoAuditOpen] = useState(false)
+  const [photoAuditPreset, setPhotoAuditPreset] = useState<PhotoAuditDrawerPreset>({ key: 0 })
+  const openPhotoAudit = useCallback((options: DeviceAgentPhotoAuditOpenOptions = {}) => {
+    setPhotoAuditPreset((current) => ({ key: current.key + 1, commandId: options.commandId, days: options.days }))
+    setPhotoAuditOpen(true)
+  }, [])
 
   const loadDevices = useCallback(async () => {
     setDevicesLoading(true)
@@ -355,6 +364,11 @@ export default function DeviceAgentPage() {
           >
             {t('common.refresh')}
           </Button>
+          {canViewPhoto ? (
+            <Button icon={<FileSearchOutlined />} onClick={() => openPhotoAudit()}>
+              {t('deviceAgent.photoAudit.open')}
+            </Button>
+          ) : null}
           {canManage ? (
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setTokenOpen(true)}>
               {t('deviceAgent.createToken')}
@@ -434,8 +448,20 @@ export default function DeviceAgentPage() {
           setDevices((current) => current.map((item) => (item.deviceId === updated.deviceId ? updated : item)))
         }}
         onReloadDevices={loadDevices}
+        onOpenPhotoAudit={canViewPhoto ? openPhotoAudit : undefined}
         onClose={() => setDetailDeviceId(null)}
       />
+
+      {/* 拍照审计：只有 ViewPhoto 权限才挂载；层级比详情抽屉高一层，从照片组点「审计」时盖在详情抽屉上面。 */}
+      {canViewPhoto ? (
+        <PhotoAuditDrawer
+          open={photoAuditOpen}
+          preset={photoAuditPreset}
+          stores={stores}
+          storeLabel={storeLabel}
+          onClose={() => setPhotoAuditOpen(false)}
+        />
+      ) : null}
 
       <Modal
         open={Boolean(lockResetTarget)}
