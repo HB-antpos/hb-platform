@@ -442,14 +442,16 @@
     "loadFailed": "受管平板列表加载失败，请下拉刷新重试",
     "empty": "还没有平板登记。登记新平板请到网页端「设备管家」生成开通码。",
     "emptyFiltered": "没有符合条件的平板",
-    "notFound": "找不到这台平板，列表可能已变化，请返回刷新。"
+    "notFound": "找不到这台平板，列表可能已变化，请返回刷新。",
+    "emptyBattery": "没有电池异常的平板"
   },
   "webOnlyNote": "改策略、登记新平板、吊销、改门店请到网页端（表单多，手机上不顺手）",
   "counts": {
     "all": "全部",
     "online": "在线",
     "offline": "离线",
-    "locked": "锁机中"
+    "locked": "锁机中",
+    "battery": "电池异常"
   },
   "filters": {
     "allStores": "全部门店",
@@ -476,6 +478,7 @@
   "tabs": {
     "find": "查找设备",
     "status": "状态",
+    "battery": "电池",
     "lock": "锁机",
     "commands": "指令记录"
   },
@@ -652,5 +655,98 @@
   "lock": {
     "stateRow": "锁机状态",
     "notReportedTag": "未上报"
+  },
+  "battery": {
+    "notReported": "无电池数据（管家版本过旧）",
+    "neverReported": "还没上报过",
+    "unreadable": "电池数据读不懂",
+    "plugged": {
+      "yes": "插电",
+      "no": "未插电"
+    },
+    "plugSource": {
+      "none": "未插电",
+      "ac": "交流",
+      "usb": "USB",
+      "wireless": "无线",
+      "dock": "底座",
+      "other": "其他"
+    },
+    "alertType": {
+      "CHRONIC_HEAT": "长期发热",
+      "OVERHEAT": "过热",
+      "PLUGGED_DRAIN": "插电掉电",
+      "NOT_CHARGING": "充不进电",
+      "BATTERY_HEALTH": "电池健康异常",
+      "HIGH_CYCLE_COUNT": "循环次数过高",
+      "LOW_BATTERY": "快没电"
+    },
+    "severity": {
+      "1": "关注",
+      "2": "告警"
+    },
+    "unknownCode": "未知取值（{{value}}）",
+    "unavailable": {
+      "NOT_REPORTED": "本机型不提供",
+      "UNSUPPORTED_SDK": "系统版本不支持",
+      "PERMISSION_DENIED": "无权限读取",
+      "ERROR": "读取出错"
+    },
+    "values": {
+      "status": {
+        "1": "未知",
+        "2": "充电中",
+        "3": "放电",
+        "4": "未在充电",
+        "5": "已充满"
+      },
+      "health": {
+        "1": "未知",
+        "2": "良好",
+        "3": "过热",
+        "4": "损坏",
+        "5": "过压",
+        "6": "未知故障",
+        "7": "过冷"
+      },
+      "thermalStatus": {
+        "0": "正常",
+        "1": "轻微",
+        "2": "中等",
+        "3": "严重",
+        "4": "危急",
+        "5": "紧急",
+        "6": "即将关机"
+      }
+    },
+    "fields": {
+      "level": "电量",
+      "status": "充电状态",
+      "plugged": "插电类型",
+      "temperature": "电池温度",
+      "voltage": "电压",
+      "health": "健康状态",
+      "cycleCount": "循环次数",
+      "thermalStatus": "温控级别",
+      "sampledAt": "采样时间"
+    },
+    "alertsTitle": "未结告警",
+    "alertsNone": "没有未结告警",
+    "alertTime": "开始 {{opened}} · 最后出现 {{lastSeen}}",
+    "currentTitle": "当前状态",
+    "healthTitle": "估算健康度",
+    "healthNote": "估算，仅供参考，不告警。按插着电、电量 ≥ 90% 时的充电计数倒推满电容量；有的电量计只是按设计容量倒推，估出来永远约等于 100%。",
+    "healthNone": "还没有估算结果：要平板插着电、电量 ≥ 90% 时上报过，第二天汇总后才有。",
+    "healthFields": {
+      "estimated": "估算满电容量",
+      "nominal": "标称容量",
+      "percent": "估算健康度",
+      "date": "数据日期"
+    },
+    "healthDate": "{{date}}（悉尼日期）",
+    "nominalUnknown": "对照表里没有这个机型",
+    "percentUnknown": "没有标称容量，算不出",
+    "revokedNote": "这台平板已吊销，以下是吊销前最后一次上报的电池数据。",
+    "chartOnWeb": "电量与温度曲线、最近 30 天已结案的告警请到网页端「设备管家」查看。"
   }
 }

@@ -13,7 +13,7 @@ import {
   type NotificationInfiniteData,
   type NotificationTargetAccess,
 } from "./logic";
-import { buildDeviceAgentDetailHref, parseDeviceAgentDetailTab } from "../device-agent/routes";
+import { buildDeviceAgentDetailHref, buildDeviceAgentListHref, parseDeviceAgentDetailTab } from "../device-agent/routes";
 import { buildFaceHubRoute, parseFaceHubParams } from "../navigation/face-hub";
 import type { NotificationItem, NotificationPage } from "./types";
 
@@ -88,6 +88,62 @@ for (const type of [
     { kind: "none" },
     `${type || "(空)"} 按未知类型兜底`,
   );
+}
+// 设备管家电池通知：能进设备管家才跳转；进不了只标已读
+{
+  const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
+  const canOpen: NotificationTargetAccess = { canViewHits: false, canViewList: false, canOpenDeviceAgent: true };
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } }), canOpen),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } },
+    "电池告警：进这台平板详情的「电池」页签",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: ` ${deviceId.toUpperCase()} ` } }), canOpen),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } },
+    "设备编号与拍照通知同一口径：去空白、转小写",
+  );
+  for (const bad of ["NOT-A-DEVICE", "", deviceId.slice(1), "../../x"]) {
+    assert.deepEqual(
+      resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: bad } }), canOpen),
+      { kind: "route", routeName: "device-agent-list", params: {} },
+      `deviceId=${JSON.stringify(bad)} 不合法：进设备管家列表`,
+    );
+  }
+  assert.deepEqual(
+    resolveNotificationTarget({ type: "device-agent.battery-alert" }, canOpen),
+    { kind: "route", routeName: "device-agent-list", params: {} },
+    "没有 data 也能判定",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { date: "2026-12-06" } }), canOpen),
+    { kind: "route", routeName: "device-agent-list", params: { filter: "battery" } },
+    "每日汇总：进设备管家列表并只看电池异常",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { deviceId } }), canOpen),
+    { kind: "route", routeName: "device-agent-list", params: { filter: "battery" } },
+    "每日汇总不看 deviceId",
+  );
+  for (const type of ["device-agent.battery-alert", "device-agent.battery-daily"]) {
+    assert.deepEqual(
+      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
+      { kind: "none" },
+      `${type}：进不了设备管家只标已读`,
+    );
+  }
+  // 两种目标拼出来的地址与详情页 / 列表页能解析的参数一致
+  const alertTarget = resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId } }), canOpen);
+  assert.ok(alertTarget.kind === "route" && alertTarget.routeName === "device-agent-detail");
+  if (alertTarget.kind === "route" && alertTarget.routeName === "device-agent-detail") {
+    assert.equal(buildDeviceAgentDetailHref(alertTarget.params.deviceId, alertTarget.params.tab), `/device-agent/detail?deviceId=${deviceId}&tab=battery`);
+    assert.equal(parseDeviceAgentDetailTab(alertTarget.params.tab), "battery");
+  }
+  const dailyTarget = resolveNotificationTarget(item("x", { type: "device-agent.battery-daily" }), canOpen);
+  assert.ok(dailyTarget.kind === "route" && dailyTarget.routeName === "device-agent-list");
+  if (dailyTarget.kind === "route" && dailyTarget.routeName === "device-agent-list") {
+    assert.equal(buildDeviceAgentListHref(dailyTarget.params.filter), "/device-agent?filter=battery");
+  }
 }
 // 跳转参数能被合并页原样解析（页签 / 筛选 / 状态都在白名单内）
 {

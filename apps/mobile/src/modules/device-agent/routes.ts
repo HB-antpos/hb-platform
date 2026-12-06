@@ -1,11 +1,14 @@
-// 设备管家子页面的路径与参数。纯字符串拼装，不依赖 expo-router（通知收件箱的跳转判定也引用这里，须能在 Node 下测试）。
+// 设备管家子页面的路径与参数。纯字符串拼装，不依赖 expo-router（推送与通知收件箱的跳转判定也引用这里，须能在 Node 下测试）。
 export const DEVICE_AGENT_ROUTES = {
   home: "/device-agent",
   detail: "/device-agent/detail",
 } as const;
 
-/** 平板详情的四个页签，顺序即页面顺序；不带 tab 参数时停在第一个「查找设备」（远程照片也在这一页）。 */
-export const DEVICE_AGENT_DETAIL_TABS = ["find", "status", "lock", "commands"] as const;
+/**
+ * 平板详情的五个页签，顺序即页面顺序；不带 tab 参数时停在第一个「查找设备」（远程照片也在这一页）。
+ * 收件箱点「电池告警」带 tab=battery。
+ */
+export const DEVICE_AGENT_DETAIL_TABS = ["find", "status", "battery", "lock", "commands"] as const;
 export type DeviceAgentDetailTab = (typeof DEVICE_AGENT_DETAIL_TABS)[number];
 export const DEFAULT_DEVICE_AGENT_DETAIL_TAB: DeviceAgentDetailTab = "find";
 
@@ -16,8 +19,19 @@ export function buildDeviceAgentDetailHref(deviceId: string, tab?: DeviceAgentDe
 }
 
 /** 详情页的 tab 参数只认白名单里的页签，缺失或不认识的一律退回默认页签。 */
-export function parseDeviceAgentDetailTab(value: string): DeviceAgentDetailTab {
-  return (DEVICE_AGENT_DETAIL_TABS as readonly string[]).includes(value) ? (value as DeviceAgentDetailTab) : DEFAULT_DEVICE_AGENT_DETAIL_TAB;
+export function parseDeviceAgentDetailTab(value: string | null | undefined): DeviceAgentDetailTab {
+  return value && (DEVICE_AGENT_DETAIL_TABS as readonly string[]).includes(value)
+    ? (value as DeviceAgentDetailTab)
+    : DEFAULT_DEVICE_AGENT_DETAIL_TAB;
+}
+
+/** 列表页「只看电池异常」的搜索参数值（与 logic.ts 的 DeviceAgentListFilter 里的 battery 同名）。 */
+export const DEVICE_AGENT_BATTERY_LIST_FILTER = "battery";
+export type DeviceAgentListHrefFilter = typeof DEVICE_AGENT_BATTERY_LIST_FILTER;
+
+/** 列表页地址。filter 可选：battery 打开「电池异常」筛选；不传就是普通列表。 */
+export function buildDeviceAgentListHref(filter?: DeviceAgentListHrefFilter): string {
+  return filter ? `${DEVICE_AGENT_ROUTES.home}?filter=${encodeURIComponent(filter)}` : DEVICE_AGENT_ROUTES.home;
 }
 
 // 设备编号与主后台 DeviceAgentCredentials 同一口径：Guid "N" 格式，32 位小写十六进制。
@@ -38,6 +52,16 @@ export function firstParam(value: string | string[] | undefined): string {
   const candidate = Array.isArray(value) ? value[0] : value;
   return typeof candidate === "string" ? candidate : "";
 }
+
+// ───────────── 电池通知类型 ─────────────
+
+/**
+ * 后端 AppNotificationTypes：实时类电池告警（新开或升到「告警」级，站内通知 data 带 deviceId）、悉尼 8 点的电池每日汇总。
+ * 两者都以 device-agent. 开头，属于后端推送敏感前缀：系统推送只有通用文案，data 里没有 deviceId。
+ * 去向判定见 notifications/logic.ts 的 resolveNotificationTarget（收件箱）与 push/push-routing.ts（推送）。
+ */
+export const DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT = "device-agent.battery-alert";
+export const DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY = "device-agent.battery-daily";
 
 // react-query 键：设备管家的数据都挂在 ["device-agent"] 下。位置历史、远程照片按设备与天数分开缓存；应答码、照片字节不进缓存。
 export const deviceAgentKeys = {

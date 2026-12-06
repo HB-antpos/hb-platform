@@ -376,6 +376,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyDeviceAgentPhotoAsync(CancellationToken cancellationToken);
 
+    Task ApplyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken);
+
     Task ApplyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
 
     Task VerifyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
@@ -2402,6 +2406,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             DeviceAgentPhotoSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatteryAlertSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 权限行确实在库里，协调器才登记账本。
+        await VerifyDeviceAgentBatteryAlertAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatteryAlertSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

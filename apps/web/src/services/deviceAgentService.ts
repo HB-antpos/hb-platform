@@ -5,9 +5,12 @@ import type {
   DeviceAgentBatteryCurrent,
   DeviceAgentBatteryDaily,
   DeviceAgentBatteryDays,
+  DeviceAgentBatteryHealthEstimate,
   DeviceAgentBatteryHistory,
   DeviceAgentBatteryPolicy,
   DeviceAgentBatterySample,
+  DeviceAgentBatteryThresholdKey,
+  DeviceAgentBatteryThresholds,
   DeviceAgentBatteryUnavailableReason,
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
@@ -127,6 +130,44 @@ const MAX_SHORT_TEXT = 100
 export const DEVICE_AGENT_BATTERY_DAYS: DeviceAgentBatteryDays[] = [1, 7, 30]
 export const DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES = 5
 export const DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES = 60
+
+/**
+ * 电池判定阈值的默认值，与主后台默认值一致（三端契约第 1 节）。
+ * 旧策略正文没有 thresholds、或缺了某一项时用；每次返回新对象，表单改它不会污染默认值。
+ */
+export function createDefaultDeviceAgentBatteryThresholds(): DeviceAgentBatteryThresholds {
+  return {
+    overheatC: 50,
+    hotDayMinutes: 60,
+    chronicHeatWatchDays: 3,
+    chronicHeatAlertDays: 5,
+    drainWatch60MinPercent: 5,
+    drainWatch4HourPercent: 8,
+    drainAlert2HourPercent: 10,
+    drainCriticalLevel: 30,
+    notChargingWatchMinutes: 30,
+    notChargingAlertMinutes: 120,
+    notChargingLevelCeiling: 80,
+    lowBatteryWatchLevel: 20,
+    lowBatteryAlertLevel: 10,
+    cycleCountWatch: 800,
+    cycleCountAlert: 1000,
+  }
+}
+
+/** 15 项阈值的键（按契约顺序）；从默认值取，类型保证不漏项。 */
+export const DEVICE_AGENT_BATTERY_THRESHOLD_KEYS = Object.keys(
+  createDefaultDeviceAgentBatteryThresholds(),
+) as DeviceAgentBatteryThresholdKey[]
+
+/** 电池一节的默认值：5 分钟采样、提醒开（用户 12-06 定）、默认阈值（旧版主后台的策略里没有这一节时用）。 */
+export function createDefaultDeviceAgentBatteryPolicy(): DeviceAgentBatteryPolicy {
+  return {
+    sampleIntervalMinutes: DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+    notify: { enabled: true },
+    thresholds: createDefaultDeviceAgentBatteryThresholds(),
+  }
+}
 const MAX_BATTERY_ALERTS = 50
 const MAX_BATTERY_SAMPLES = 12_000
 const MAX_BATTERY_DAILY = 40
@@ -392,6 +433,36 @@ function normalizeBatteryAlerts(value: unknown): DeviceAgentBatteryAlert[] {
   })
 }
 
+// 容量（mAh）这类只能是正数的量：0、负数、不是数字都当没有。
+function asPositiveNumber(value: unknown) {
+  const number = asNullableNumber(value)
+  return number !== null && number > 0 ? number : null
+}
+
+/**
+ * 估算健康度：没有估算满电容量就整项当没有（旧版主后台不返回、或还没估出来）。
+ * 没有标称容量时健康度一律为 null（契约：算不出百分比）；日期不是 yyyy-MM-dd 的当没有。
+ */
+function normalizeBatteryHealth(value: unknown): DeviceAgentBatteryHealthEstimate | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  const estimatedCapacityMah = asPositiveNumber(raw.estimatedCapacityMah)
+  if (estimatedCapacityMah === null) {
+    return null
+  }
+  const nominalCapacityMah = asPositiveNumber(raw.nominalCapacityMah)
+  const healthPercent = asNullableNumber(raw.healthPercent)
+  const statDate = asNullableString(raw.statDate)
+  return {
+    estimatedCapacityMah,
+    nominalCapacityMah,
+    healthPercent: nominalCapacityMah !== null && healthPercent !== null && healthPercent >= 0 ? healthPercent : null,
+    statDate: statDate && STAT_DATE_PATTERN.test(statDate) ? statDate : null,
+  }
+}
+
 function normalizeCommand(value: unknown): DeviceAgentCommand | null {
   const raw = asRecord(value)
   const commandId = asNullableNumber(raw.commandId)
@@ -498,6 +569,8 @@ function normalizeDevice(value: unknown): DeviceAgentDevice {
     photoUnavailableReason: normalizePhotoUnavailableReason(raw.photoUnavailableReason),
     latestPhotoCommand: normalizeCommand(raw.latestPhotoCommand),
     latestPhotoUploadedCount: asCount(raw.latestPhotoUploadedCount),
+    // 旧版主后台不返回、或还没有估算结果：按没有处理。
+    batteryHealth: normalizeBatteryHealth(raw.batteryHealth),
   }
 }
 
@@ -637,13 +710,33 @@ export function isValidDeviceAgentBatterySampleInterval(value: unknown): value i
     && value <= DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES
 }
 
-// 旧策略正文里没有电池这一节、或取值不合法：按默认 5 分钟显示（与主后台、管家一致）。
+/**
+ * 判定阈值：没有这一节（旧版主后台）或缺了某一项时用默认值；是整数就原样显示，
+ * 即使越界也不悄悄改掉（那就是主后台此刻在用的值），保存前由本地校验挂到输入框下面。
+ */
+function normalizeBatteryThresholds(value: unknown): DeviceAgentBatteryThresholds {
+  const raw = asRecord(value)
+  const thresholds = createDefaultDeviceAgentBatteryThresholds()
+  for (const key of DEVICE_AGENT_BATTERY_THRESHOLD_KEYS) {
+    const item = raw[key]
+    if (typeof item === 'number' && Number.isInteger(item)) {
+      thresholds[key] = item
+    }
+  }
+  return thresholds
+}
+
+// 旧策略正文里没有电池这一节、或采样间隔不合法：按默认 5 分钟显示（与主后台、管家一致）。
+// 提醒开关只有明确为 false 才关（默认开，与主后台一致）；阈值缺项用默认值。
 function normalizeBatteryPolicy(value: unknown): DeviceAgentBatteryPolicy {
-  const interval = asRecord(value).sampleIntervalMinutes
+  const raw = asRecord(value)
+  const interval = raw.sampleIntervalMinutes
   return {
     sampleIntervalMinutes: isValidDeviceAgentBatterySampleInterval(interval)
       ? interval
       : DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+    notify: { enabled: asRecord(raw.notify).enabled !== false },
+    thresholds: normalizeBatteryThresholds(raw.thresholds),
   }
 }
 
@@ -859,6 +952,8 @@ function normalizeBatteryDaily(value: unknown): DeviceAgentBatteryDaily | null {
     lastHealth: asNullableNumber(raw.lastHealth),
     lastCycleCount: asNullableNumber(raw.lastCycleCount),
     maxThermalStatus: asNullableNumber(raw.maxThermalStatus),
+    // 第 2 期新增；旧版主后台不返回、那天没估出来为 null。
+    estimatedCapacityMah: asPositiveNumber(raw.estimatedCapacityMah),
   }
 }
 

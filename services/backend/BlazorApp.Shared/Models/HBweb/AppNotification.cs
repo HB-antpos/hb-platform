@@ -117,4 +117,17 @@ public static class AppNotificationTypes
     /// Data 只带 deviceId 与 commandId，不含照片；<c>device-agent.</c> 是推送敏感前缀，锁屏上只显示通用文案。
     /// </summary>
     public const string DeviceAgentPhotoUploaded = "device-agent.photo-uploaded";
+
+    /// <summary>
+    /// 受管平板电池告警（过热 / 插电掉电 / 充不进电 / 电池健康新开或升到「告警」级），同台同类 24 小时最多一次。
+    /// 只发给全公司持有 DeviceRegistration.DeviceAgent.BatteryAlert 的人；正文为英文。站内通知 Data 带 deviceId、storeCode、alertType；
+    /// 同样命中 <c>device-agent.</c> 推送敏感前缀，系统推送只有通用文案、data 里没有这几项。
+    /// </summary>
+    public const string DeviceAgentBatteryAlert = "device-agent.battery-alert";
+
+    /// <summary>
+    /// 受管平板电池每日汇总（悉尼 8 点）：过去 24 小时开着过的电池告警（不含「快没电」），没有就不发。
+    /// 收件人同上；正文为英文，只带数量与门店。Data 带 date（悉尼日期 yyyy-MM-dd）。
+    /// </summary>
+    public const string DeviceAgentBatteryDaily = "device-agent.battery-daily";
 }

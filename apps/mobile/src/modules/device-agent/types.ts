@@ -1,5 +1,5 @@
 // 设备管家（门店安卓平板的设备所有者 App）管理端类型，对应主后台 /api/device-agent/admin/*。
-// 与网页端 apps/web/src/types/deviceAgent.ts 同形，只保留员工 App 第 1 期用到的部分（不含策略编辑、开通码）。
+// 与网页端 apps/web/src/types/deviceAgent.ts 同形，只保留员工 App 用到的部分（不含策略编辑、开通码、电池曲线）。
 // 心跳里的内容全部来自平板上报，属不可信内容：枚举类字段只当文本，认识的才翻成人话。
 
 /** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机（最长 24 小时，总部改动策略后的下一次同步提前恢复）。 */
@@ -99,6 +99,61 @@ export interface DeviceAgentHeartbeatWakeChannel {
   lastOkAtMs: number | null;
 }
 
+/**
+ * 心跳里电池一节的当前状态（battery.current），与网页端 DeviceAgentBatteryCurrent 同形。全部来自平板，读不到的一律为 null。
+ * 取值都是安卓常量原值：认识的才翻成人话，认不出的按原数字显示，不当文案键用。
+ */
+export interface DeviceAgentBatteryCurrent {
+  /** 采这一条的时间（平板时钟 epoch 毫秒）。 */
+  atMs: number | null;
+  /** 电量 0–100；越界当没有。 */
+  level: number | null;
+  /** 1 未知、2 充电中、3 放电、4 未在充电、5 已充满。 */
+  status: number | null;
+  /** 位掩码：0 没插电、1 交流、2 USB、4 无线、8 底座。 */
+  plugged: number | null;
+  /** 1 未知、2 良好、3 过热、4 损坏、5 过压、6 未知故障、7 过冷。 */
+  health: number | null;
+  /** 0.1 ℃ 的整数。 */
+  temperatureDeciC: number | null;
+  voltageMv: number | null;
+  technology: string | null;
+  present: boolean | null;
+  cycleCount: number | null;
+  /** 1 正常、2 过冷停充、3 过热停充、4 长寿命限充、5 自适应（安卓 14+）。 */
+  chargingState: number | null;
+  /** −1 不支持、0 未知、1 危急、2 低、3 正常、4 高、5 满（安卓 16+）。 */
+  capacityLevel: number | null;
+  chargeCounterUah: number | null;
+  currentNowUa: number | null;
+  /** PowerManager 温控级别 0–6。 */
+  thermalStatus: number | null;
+  /** 机身温度，℃ 的小数。 */
+  skinTemperatureC: number | null;
+  stateOfHealthPercent: number | null;
+}
+
+/** 能力类字段读不到的原因（管家在 battery.unavailable 里写）。 */
+export type DeviceAgentBatteryUnavailableReason = "UNSUPPORTED_SDK" | "NOT_REPORTED" | "PERMISSION_DENIED" | "ERROR";
+
+/** 只有这几个「能力类」字段会在 unavailable 里写原因。 */
+export type DeviceAgentBatteryCapabilityField =
+  | "cycleCount"
+  | "chargingState"
+  | "capacityLevel"
+  | "chargeCounterUah"
+  | "currentNowUa"
+  | "skinTemperatureC"
+  | "stateOfHealthPercent";
+
+/** 心跳原文里的电池一节（主后台入库时已删掉 samples）。旧版管家不上报，此时整节为 null。 */
+export interface DeviceAgentHeartbeatBattery {
+  /** 读不懂时为 null。 */
+  current: DeviceAgentBatteryCurrent | null;
+  /** 读到了的字段不在这里；只认四种原因，别的值当没写。 */
+  unavailable: Partial<Record<DeviceAgentBatteryCapabilityField, DeviceAgentBatteryUnavailableReason>>;
+}
+
 export interface DeviceAgentHeartbeat {
   apps: DeviceAgentHeartbeatApp[];
   policyProblems: string[];
@@ -107,6 +162,48 @@ export interface DeviceAgentHeartbeat {
   kiosk: DeviceAgentHeartbeatKiosk | null;
   sound: DeviceAgentHeartbeatSound | null;
   wakeChannel: DeviceAgentHeartbeatWakeChannel | null;
+  /** 旧版管家不上报电池一节时为 null。 */
+  battery: DeviceAgentHeartbeatBattery | null;
+}
+
+/** 主后台判定的电池告警类型（阈值在主后台策略里）。 */
+export type DeviceAgentBatteryAlertType =
+  | "CHRONIC_HEAT"
+  | "OVERHEAT"
+  | "PLUGGED_DRAIN"
+  | "NOT_CHARGING"
+  | "BATTERY_HEALTH"
+  | "HIGH_CYCLE_COUNT"
+  | "LOW_BATTERY";
+
+/** 1 关注（橙色）、2 告警（红色）。 */
+export type DeviceAgentBatteryAlertSeverity = 1 | 2;
+
+export interface DeviceAgentBatteryAlert {
+  id: number;
+  /** 告警类型原文：认识的翻成人话，认不出的（新版主后台加了类型）按原文显示。 */
+  alertType: string;
+  severity: DeviceAgentBatteryAlertSeverity;
+  openedAtUtc: string | null;
+  lastSeenAtUtc: string | null;
+  /** 未结案为 null。 */
+  closedAtUtc: string | null;
+  /** 主后台写好的中文证据说明，原样显示。 */
+  detail: string | null;
+}
+
+/**
+ * 估算的电池健康度（第 2 期）：来自某一天的每日汇总，只显示、不告警。
+ * 估算 = 充电计数 ÷ 电量%（电量 ≥ 90% 且插着电时）；有的电量计只是按设计容量倒推，估出来永远约等于 100%，仅供参考。
+ */
+export interface DeviceAgentBatteryHealth {
+  estimatedCapacityMah: number;
+  /** 机型标称容量；主后台对照表里没有这个机型为 null。 */
+  nominalCapacityMah: number | null;
+  /** round(估算 ÷ 标称 × 100)；没有标称为 null。 */
+  healthPercent: number | null;
+  /** 来自哪一天的每日汇总（悉尼日期 yyyy-MM-dd）；读不懂为 null。 */
+  statDate: string | null;
 }
 
 export type DeviceAgentCommandStatus = "Pending" | "Done" | "Failed" | "Unsupported" | "Unknown" | "Expired" | "Cancelled";
@@ -181,6 +278,12 @@ export interface DeviceAgentDevice {
   latestPhotoCommand: DeviceAgentCommand | null;
   /** 最近那条拍照指令已经传上来几张（0–2）。 */
   latestPhotoUploadedCount: number;
+  /** 最近一次心跳带着电池一节：管家版本支持电池监控。 */
+  batteryReporting: boolean;
+  /** 未结的电池告警（主后台按级别降序给）。 */
+  batteryAlerts: DeviceAgentBatteryAlert[];
+  /** 估算健康度；没有估算结果为 null。 */
+  batteryHealth: DeviceAgentBatteryHealth | null;
 }
 
 /** 一条位置记录。坐标属于敏感信息，只走要 ViewLocation 权限的接口；除 clientIp 外都来自平板。 */

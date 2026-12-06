@@ -1,6 +1,6 @@
-// 设备管家 · 平板详情：顶栏写「门店 · 厂商」和「序列号 · 在线状态」，下面四个页签：查找设备 / 状态 / 锁机 / 指令记录。
+// 设备管家 · 平板详情：顶栏写「门店 · 厂商」和「序列号 · 在线状态」，下面五个页签：查找设备 / 状态 / 电池 / 锁机 / 指令记录。
+// 默认打开「查找设备」；可选参数 tab 指定打开时停在哪个页签（收件箱「远程拍照已传回照片」→ 查找设备、「电池告警」→ 电池），不传或不认识的按默认页签。
 // 主后台没有单台查询接口：详情从列表缓存里按设备编号取，刷新就是重读列表（和位置记录）。
-// 可选参数 tab 指定打开时停在哪个页签（如收件箱「远程拍照已传回照片」→ 查找设备）；不传或不认识的按默认页签。
 import { useState, type ReactNode } from "react";
 import { RefreshControl, ScrollView } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Snackbar } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { BatteryTab } from "./battery-tab";
 import { CommandsTab } from "./commands-tab";
 import { FindDeviceTab } from "./find-device-tab";
 import { useDeviceAgentAccess, useDeviceAgentDevices, useDeviceAgentPolicyVersion, useMinuteClock } from "./hooks";
@@ -100,6 +101,7 @@ export function DeviceAgentDetailScreen() {
       >
         {tab === "find" ? <FindDeviceTab device={device} access={access} t={t} onMessage={setMessage} /> : null}
         {tab === "status" ? <StatusTab device={device} policyVersion={policyQuery.data ?? null} now={now} t={t} /> : null}
+        {tab === "battery" ? <BatteryTab device={device} now={now} t={t} /> : null}
         {tab === "lock" ? <LockTab device={device} access={access} t={t} onMessage={setMessage} /> : null}
         {tab === "commands" ? <CommandsTab device={device} t={t} /> : null}
       </ScrollView>

@@ -1,6 +1,13 @@
 // 通知收件箱的纯逻辑：类型 → 跳转判定、已读状态写回缓存、时间展示、分页合并。不依赖 React Native，可在 Node 下测试。
 import type { InfiniteData } from "@tanstack/react-query";
-import { normalizeDeviceAgentDeviceId, type DeviceAgentDetailTab } from "../device-agent/routes";
+import {
+  DEVICE_AGENT_BATTERY_LIST_FILTER,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
+  normalizeDeviceAgentDeviceId,
+  type DeviceAgentDetailTab,
+  type DeviceAgentListHrefFilter,
+} from "../device-agent/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
 import type { NotificationItem, NotificationPage } from "./types";
 
@@ -29,14 +36,21 @@ export interface DeviceAgentDetailTarget {
   tab: DeviceAgentDetailTab;
 }
 
+/** 设备管家列表的路由参数：filter 为 battery 时打开「电池异常」筛选。 */
+export interface DeviceAgentListTarget {
+  filter?: DeviceAgentListHrefFilter;
+}
+
 /**
  * 点开通知后的去向（routeName 区分目的页）：
  * - face-hub：「人脸比对」合并页，页签与筛选由 tab / sub / hitStatus 指定；
- * - device-agent-detail：设备管家的平板详情，deviceId 已校验过格式，tab 指定页签。
+ * - device-agent-detail：设备管家的平板详情，deviceId 已校验过格式，tab 指定页签；
+ * - device-agent-list：设备管家列表，filter 指定筛选。
  */
 export type NotificationTarget =
   | { kind: "route"; routeName: "face-hub"; params: FaceHubParams }
   | { kind: "route"; routeName: "device-agent-detail"; params: DeviceAgentDetailTarget }
+  | { kind: "route"; routeName: "device-agent-list"; params: DeviceAgentListTarget }
   | { kind: "none" };
 
 /**
@@ -59,6 +73,9 @@ export interface NotificationTargetAccess {
  * 远程拍照已传回照片：进这台平板详情的「查找设备」页签（远程照片在这一页）——
  * - 当前账号进不了设备管家（权限被收回 / 换了账号），或 data.deviceId 缺失、不是合法设备编号：不跳转，只标已读；
  * - 能进设备管家但没有看照片权限时照样跳转：查找设备页签自己按权限隐藏照片区，这里不做第二套判断。
+ * 电池告警：能进设备管家时，data.deviceId 合法 → 这台平板详情的「电池」页签；缺失或不合法 → 设备管家列表
+ * （电池告警发给持「接收电池提醒」权限的人，一般知道去列表找）。进不了设备管家只标已读。
+ * 电池每日汇总：能进设备管家就去列表并打开「电池异常」筛选（不看 data）；进不了只标已读。
  * 其他类型（含将来新增的）一律是未知类型，只标已读、不跳转。
  */
 export function resolveNotificationTarget(
@@ -80,6 +97,17 @@ export function resolveNotificationTarget(
     const deviceId = normalizeDeviceAgentDeviceId(item.data?.deviceId);
     if (!deviceId) return { kind: "none" };
     return { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "find" } };
+  }
+  if (item.type === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT) {
+    if (!access.canOpenDeviceAgent) return { kind: "none" };
+    const deviceId = normalizeDeviceAgentDeviceId(item.data?.deviceId);
+    return deviceId
+      ? { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } }
+      : { kind: "route", routeName: "device-agent-list", params: {} };
+  }
+  if (item.type === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY) {
+    if (!access.canOpenDeviceAgent) return { kind: "none" };
+    return { kind: "route", routeName: "device-agent-list", params: { filter: DEVICE_AGENT_BATTERY_LIST_FILTER } };
   }
   return { kind: "none" };
 }

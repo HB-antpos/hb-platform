@@ -24,6 +24,7 @@ import {
   type DeviceAgentBatteryCodeField,
   type DeviceAgentBatteryNumericField,
 } from './batteryLogic'
+import { getDeviceAgentBatteryHealthMessage } from './batteryPolicyLogic'
 import {
   DEVICE_AGENT_BATTERY_SEVERITY_COLORS,
   EMPTY_VALUE,
@@ -130,6 +131,24 @@ export default function BatterySection({ device }: BatterySectionProps) {
     return key ? t(`deviceAgent.battery.values.${field}.${key}`) : t('deviceAgent.battery.unknownCode', { value })
   }
 
+  // 估算健康度（来自每日汇总，与当前心跳无关）：只显示、不告警，所以文字始终带着「估算，仅供参考」。
+  const healthItem = () => {
+    const health = getDeviceAgentBatteryHealthMessage(device.batteryHealth)
+    return (
+      // filled：独占剩下的整行（两栏、一栏布局都不越界），长句不挤在半栏里。
+      <Descriptions.Item label={t('deviceAgent.battery.fields.healthEstimate')} span="filled">
+        {health.key === 'deviceAgent.battery.health.none' ? (
+          <Typography.Text type="secondary">{t('deviceAgent.battery.health.none')}</Typography.Text>
+        ) : (
+          <Space direction="vertical" size={0}>
+            <span>{t(health.key, health.params)}</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('deviceAgent.battery.health.hint')}</Typography.Text>
+          </Space>
+        )}
+      </Descriptions.Item>
+    )
+  }
+
   const stateBlock = () => {
     if (!current) {
       let text = t('deviceAgent.battery.neverReported')
@@ -139,9 +158,13 @@ export default function BatterySection({ device }: BatterySectionProps) {
         text = t('deviceAgent.battery.unreadable')
       }
       return (
-        <Descriptions.Item label={t('deviceAgent.battery.fields.state')}>
-          <Typography.Text type="secondary">{text}</Typography.Text>
-        </Descriptions.Item>
+        <>
+          <Descriptions.Item label={t('deviceAgent.battery.fields.state')}>
+            <Typography.Text type="secondary">{text}</Typography.Text>
+          </Descriptions.Item>
+          {/* 读不到当前状态时，有估算结果照样显示；没有就不多写一行「暂无估算」。 */}
+          {device.batteryHealth ? healthItem() : null}
+        </>
       )
     }
     return (
@@ -194,6 +217,7 @@ export default function BatterySection({ device }: BatterySectionProps) {
         <Descriptions.Item label={t('deviceAgent.battery.fields.stateOfHealth')}>
           {fieldText('stateOfHealthPercent', formatDeviceAgentBatteryPercent)}
         </Descriptions.Item>
+        {healthItem()}
         <Descriptions.Item label={t('deviceAgent.battery.fields.sampledAt')} span={2}>
           {formatDeviceAgentDateTime(current.atMs)}
         </Descriptions.Item>

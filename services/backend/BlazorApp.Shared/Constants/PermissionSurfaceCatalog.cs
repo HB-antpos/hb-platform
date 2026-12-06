@@ -123,6 +123,7 @@ namespace BlazorApp.Shared.Constants
             "CashRegisterUsers.MobileManage",
             "CashRegisterUsers.MobilePrint",
             "Container.MobileNewProductsView",
+            "DeviceRegistration.DeviceAgent.BatteryAlert",
             "InstallmentOrders.View",
             "LocalPurchase.MobileView",
             "Orders.Create",

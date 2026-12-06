@@ -21,7 +21,7 @@ namespace BlazorApp.Api.Tests;
 /// 设备管家电池与发热监控第 1 期：心跳 battery 一节的解析（不可信输入）、实时与长期规则的阈值和排除条件、
 /// 每日汇总的时长算法、告警开 / 更新 / 结案、管理端曲线接口、每日任务的重算与清理、策略里的采样间隔。
 /// </summary>
-public sealed class DeviceAgentBatteryTests : IDisposable
+public sealed partial class DeviceAgentBatteryTests : IDisposable
 {
     private const string StoreCode = "1042";
 

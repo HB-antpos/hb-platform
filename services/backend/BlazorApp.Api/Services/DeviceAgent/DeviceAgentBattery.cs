@@ -56,8 +56,9 @@ internal sealed record DeviceAgentBatteryVerdict(string AlertType, DeviceAgentBa
 internal sealed record DeviceAgentBatteryReport(List<DeviceAgentBatterySample> Samples, int? CycleCount);
 
 /// <summary>
-/// 电池监控第 1 期的解析、实时规则、每日汇总与长期规则（方案「判定规则和默认阈值」）。全部是纯函数，便于单测。
-/// 阈值放在这里的常量里，第 2 期再挪到策略页。
+/// 电池监控的解析、实时规则、每日汇总与长期规则（方案「判定规则和默认阈值」）。全部是纯函数，便于单测。
+/// 第 2 期起可调的阈值从策略页来（<see cref="DeviceAgentBatteryThresholds"/>，每个规则函数的 thresholds 参数，不传按默认值）；
+/// 这里的常量只剩写死不让调的（汇总表的 42 / 45 ℃ 列定义、窗口长度、充电上限识别等）。
 /// </summary>
 internal static class DeviceAgentBatteryRules
 {
@@ -93,13 +94,10 @@ internal static class DeviceAgentBatteryRules
     /// <summary>详情里列出最近多少天内结案的告警。</summary>
     public const int HistoryAlertDays = 30;
 
-    // ---- 阈值（方案表）
-    public const int OverheatDeciC = 500;
+    // ---- 写死的阈值（可调的在策略 battery.thresholds 里）
+    /// <summary>每日汇总「≥ 45 ℃ 分钟数」列的定义，也是过热结案线；改它等于改汇总表口径，所以不进策略页。</summary>
     public const int HotDeciC = 450;
     public const int WarmDeciC = 420;
-    public const int HotDayMinutes = 60;
-    public const int ChronicHeatWatchDays = 3;
-    public const int ChronicHeatAlertDays = 5;
     public const int ChronicHeatWindowDays = 7;
     public const int ChronicHeatNormalDaysToClose = 3;
     public const int SevereThermalStatus = 3;
@@ -110,18 +108,31 @@ internal static class DeviceAgentBatteryRules
     public const int ChargeLimitLow = 80;
     public const int ChargeLimitHigh = 90;
     public const int ChargeLimitMargin = 5;
-    public const int DrainCriticalLevel = 30;
     public static readonly TimeSpan DrainRecoverAfter = TimeSpan.FromMinutes(30);
 
-    public static readonly TimeSpan NotChargingWatchAfter = TimeSpan.FromMinutes(30);
-    public static readonly TimeSpan NotChargingAlertAfter = TimeSpan.FromHours(2);
-    public const int NotChargingLevelCeiling = 80;
+    // ---- 估算健康度（第 2 期，只显示、不告警）
+    /// <summary>电量 ≥ 该值且插着电时才用 CHARGE_COUNTER ÷ 电量% 估满电容量：电量低时计数误差被放大。</summary>
+    public const int EstimateMinLevel = 90;
 
-    public const int LowBatteryWatchLevel = 20;
-    public const int LowBatteryAlertLevel = 10;
+    /// <summary>每日任务只用这么新的心跳估算：离线多天的平板不把旧读数记到昨天头上。</summary>
+    public static readonly TimeSpan EstimateMaxHeartbeatAge = TimeSpan.FromHours(26);
 
-    public const int CycleCountWatch = 800;
-    public const int CycleCountAlert = 1000;
+    /// <summary>估出来的值落在这个范围外当读数不可信（单位错、计数没清零等），不记。</summary>
+    public const int EstimateMinMah = 1000;
+    public const int EstimateMaxMah = 50_000;
+
+    /// <summary>
+    /// 机型标称（typical）容量，mAh，按官方规格填：联想 Idea Tab Pro（TB373FU）10200；三星 Galaxy Tab S10+（SM-X820）10090（rated 9800）。
+    /// 对照表里没有的机型只显示估算容量、不算健康度。按型号忽略大小写匹配。
+    /// </summary>
+    private static readonly Dictionary<string, int> NominalCapacityByModel = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["TB373FU"] = 10200,
+        ["SM-X820"] = 10090,
+    };
+
+    /// <summary>同店同日至少这么多台平板都是发热日才算「门店环境」：只有一台的店说明不了是环境。</summary>
+    public const int StoreWideHotMinDevices = 2;
 
     // ---- 安卓常量原值
     public const int StatusCharging = 2;
@@ -136,13 +147,16 @@ internal static class DeviceAgentBatteryRules
     public const int ChargingStateLongLife = 4;
     public const int ChargingStateAdaptive = 5;
 
-    /// <summary>插电掉电的三个窗口：(时长, 掉多少个百分点, 级别)。</summary>
-    private static readonly (TimeSpan Window, int Drop, byte Severity)[] DrainWindows =
+    /// <summary>插电掉电的三个窗口：(时长, 掉多少个百分点, 级别)。窗口长度写死，掉多少按策略。</summary>
+    private static (TimeSpan Window, int Drop, byte Severity)[] DrainWindows(DeviceAgentBatteryThresholds t) =>
     [
-        (TimeSpan.FromHours(2), 10, SeverityAlert),
-        (TimeSpan.FromMinutes(60), 5, SeverityWatch),
-        (TimeSpan.FromHours(4), 8, SeverityWatch),
+        (TimeSpan.FromHours(2), t.DrainAlert2HourPercent, SeverityAlert),
+        (TimeSpan.FromMinutes(60), t.DrainWatch60MinPercent, SeverityWatch),
+        (TimeSpan.FromHours(4), t.DrainWatch4HourPercent, SeverityWatch),
     ];
+
+    /// <summary>没传阈值时用默认值（就是第 1 期的常量）。每次新建一份，不共享可变实例。</summary>
+    private static DeviceAgentBatteryThresholds Use(DeviceAgentBatteryThresholds? thresholds) => thresholds ?? new();
 
     private static readonly Dictionary<int, string> BadHealthNames = new()
     {
@@ -327,32 +341,39 @@ internal static class DeviceAgentBatteryRules
 
     /// <summary>
     /// 收心跳时跑的五条规则。samples 是这台平板最近 4 小时的样本（按时间升序），pluggedMax7d 是近 7 天插电时的最高电量。
-    /// 都以最新一个样本为「现在」：一批里中途出现又恢复的情况不追报。
+    /// 都以最新一个样本为「现在」：一批里中途出现又恢复的情况不追报。thresholds 来自策略页，不传按默认值。
     /// </summary>
-    public static List<DeviceAgentBatteryVerdict> EvaluateRealtime(IReadOnlyList<DeviceAgentBatterySample> samples, int? pluggedMax7d)
+    public static List<DeviceAgentBatteryVerdict> EvaluateRealtime(
+        IReadOnlyList<DeviceAgentBatterySample> samples,
+        int? pluggedMax7d,
+        DeviceAgentBatteryThresholds? thresholds = null)
     {
         if (samples.Count == 0)
         {
             return [];
         }
 
+        var t = Use(thresholds);
         return
         [
-            EvaluateOverheat(samples),
-            EvaluatePluggedDrain(samples, pluggedMax7d),
-            EvaluateNotCharging(samples),
+            EvaluateOverheat(samples, t),
+            EvaluatePluggedDrain(samples, pluggedMax7d, t),
+            EvaluateNotCharging(samples, t),
             EvaluateHealth(samples),
-            EvaluateLowBattery(samples),
+            EvaluateLowBattery(samples, t),
         ];
     }
 
     /// <summary>
-    /// 过热：最近两个样本（间隔不超过 20 分钟）都 ≥ 50 ℃，或系统报电池过热，或温控级别 ≥ 3（严重）。
+    /// 过热：最近两个样本（间隔不超过 20 分钟）都 ≥ overheatC（默认 50 ℃），或系统报电池过热，或温控级别 ≥ 3（严重）。
     /// 结案：最近 1 小时的样本都低于 45 ℃（且覆盖了至少 50 分钟），并且不再报过热、温控降到 3 以下。
     /// </summary>
-    internal static DeviceAgentBatteryVerdict EvaluateOverheat(IReadOnlyList<DeviceAgentBatterySample> samples)
+    internal static DeviceAgentBatteryVerdict EvaluateOverheat(
+        IReadOnlyList<DeviceAgentBatterySample> samples,
+        DeviceAgentBatteryThresholds? thresholds = null)
     {
         var type = DeviceAgentBatteryAlertTypes.Overheat;
+        var overheatDeciC = Use(thresholds).OverheatC * 10;
         var last = samples[^1];
         if (last.Health == HealthOverheat)
         {
@@ -371,12 +392,12 @@ internal static class DeviceAgentBatteryRules
         {
             var previous = samples[^2];
             if (last.SampledAtUtc - previous.SampledAtUtc <= GapTolerance
-                && last.TemperatureDeciC >= OverheatDeciC && previous.TemperatureDeciC >= OverheatDeciC)
+                && last.TemperatureDeciC >= overheatDeciC && previous.TemperatureDeciC >= overheatDeciC)
             {
                 return DeviceAgentBatteryVerdict.Raise(
                     type,
                     SeverityAlert,
-                    $"{Clock(previous.SampledAtUtc)}–{Clock(last.SampledAtUtc)} 电池温度 {Celsius(previous.TemperatureDeciC)}、{Celsius(last.TemperatureDeciC)}（≥ 50 ℃）");
+                    $"{Clock(previous.SampledAtUtc)}–{Clock(last.SampledAtUtc)} 电池温度 {Celsius(previous.TemperatureDeciC)}、{Celsius(last.TemperatureDeciC)}（≥ {overheatDeciC / 10} ℃）");
             }
         }
 
@@ -390,13 +411,17 @@ internal static class DeviceAgentBatteryRules
 
     /// <summary>
     /// 插电掉电：从最新样本往回找「一直插着电、相邻间隔不超过 20 分钟」的一段，段内（刚插上 10 分钟内的点、≥ 95% 的点不当起点）
-    /// 60 分钟内掉 ≥ 5% 或 4 小时内掉 ≥ 8% 为关注；2 小时内掉 ≥ 10%，或掉到 30% 以下为告警。
+    /// 60 分钟内掉 ≥ 5% 或 4 小时内掉 ≥ 8% 为关注；2 小时内掉 ≥ 10%，或掉到 30% 以下为告警（百分点与 30% 都按策略，括号里是默认值）。
     /// 排除：过热停充（归过热）、长寿命限充 / 自适应充电、近 7 天插电最高电量稳定在 80–90% 且当前不低于它减 5（厂商充电上限）。
     /// 结案：已充满，或最近 30 分钟电量一直没降且有回升。
     /// </summary>
-    internal static DeviceAgentBatteryVerdict EvaluatePluggedDrain(IReadOnlyList<DeviceAgentBatterySample> samples, int? pluggedMax7d)
+    internal static DeviceAgentBatteryVerdict EvaluatePluggedDrain(
+        IReadOnlyList<DeviceAgentBatterySample> samples,
+        int? pluggedMax7d,
+        DeviceAgentBatteryThresholds? thresholds = null)
     {
         var type = DeviceAgentBatteryAlertTypes.PluggedDrain;
+        var t = Use(thresholds);
         var last = samples[^1];
         if (!IsPlugged(last) || last.Level is not { } lastLevel)
         {
@@ -421,13 +446,13 @@ internal static class DeviceAgentBatteryRules
         var starts = segment.Take(segment.Count - 1)
             .Where(item => item.SampledAtUtc >= settledAt && item.Level is { } level && level < DrainStartLevelCeiling)
             .ToList();
-        foreach (var (window, drop, severity) in DrainWindows)
+        foreach (var (window, drop, severity) in DrainWindows(t))
         {
             var from = last.SampledAtUtc - window;
             var start = starts.Where(item => item.SampledAtUtc >= from).OrderByDescending(item => item.Level).FirstOrDefault();
             if (start?.Level is { } startLevel && startLevel - lastLevel >= drop)
             {
-                var level = lastLevel < DrainCriticalLevel ? SeverityAlert : severity;
+                var level = lastLevel < t.DrainCriticalLevel ? SeverityAlert : severity;
                 return DeviceAgentBatteryVerdict.Raise(
                     type,
                     level,
@@ -439,15 +464,18 @@ internal static class DeviceAgentBatteryRules
     }
 
     /// <summary>
-    /// 充不进电：插着电、状态是「放电 / 未在充电」、电量 &lt; 80%，连续 ≥ 30 分钟为关注；≥ 2 小时或电量 &lt; 30% 为告警。
+    /// 充不进电：插着电、状态是「放电 / 未在充电」、电量 &lt; 80%，连续 ≥ 30 分钟为关注；≥ 2 小时或电量 &lt; 30% 为告警（都按策略，括号里是默认值）。
     /// 排除：过冷 / 过热停充、长寿命限充、自适应充电，以及健康状态过热、过冷。
     /// 结案：在充电或已充满、拔了电、电量回到 80% 以上。
     /// </summary>
-    internal static DeviceAgentBatteryVerdict EvaluateNotCharging(IReadOnlyList<DeviceAgentBatterySample> samples)
+    internal static DeviceAgentBatteryVerdict EvaluateNotCharging(
+        IReadOnlyList<DeviceAgentBatterySample> samples,
+        DeviceAgentBatteryThresholds? thresholds = null)
     {
         var type = DeviceAgentBatteryAlertTypes.NotCharging;
+        var t = Use(thresholds);
         var last = samples[^1];
-        if (last.Status is StatusCharging or StatusFull || last.Plugged == 0 || last.Level >= NotChargingLevelCeiling)
+        if (last.Status is StatusCharging or StatusFull || last.Plugged == 0 || last.Level >= t.NotChargingLevelCeiling)
         {
             return DeviceAgentBatteryVerdict.Resolve(type);
         }
@@ -461,12 +489,14 @@ internal static class DeviceAgentBatteryRules
 
         var start = samples[SegmentStart(samples, samples.Count - 1, IsNotCharging)];
         var lasting = last.SampledAtUtc - start.SampledAtUtc;
-        if (lasting < NotChargingWatchAfter)
+        if (lasting < TimeSpan.FromMinutes(t.NotChargingWatchMinutes))
         {
             return DeviceAgentBatteryVerdict.Keep(type);
         }
 
-        var severity = lasting >= NotChargingAlertAfter || level < DrainCriticalLevel ? SeverityAlert : SeverityWatch;
+        var severity = lasting >= TimeSpan.FromMinutes(t.NotChargingAlertMinutes) || level < t.DrainCriticalLevel
+            ? SeverityAlert
+            : SeverityWatch;
         return DeviceAgentBatteryVerdict.Raise(
             type,
             severity,
@@ -496,12 +526,15 @@ internal static class DeviceAgentBatteryRules
             : DeviceAgentBatteryVerdict.Keep(type);
     }
 
-    /// <summary>快没电：没插电且电量 ≤ 20% 为关注，≤ 10% 为告警。插回去或电量回到 20% 以上就结案。只标不推。</summary>
-    internal static DeviceAgentBatteryVerdict EvaluateLowBattery(IReadOnlyList<DeviceAgentBatterySample> samples)
+    /// <summary>快没电：没插电且电量 ≤ 20% 为关注，≤ 10% 为告警（按策略）。插回去或电量回到关注线以上就结案。只标不推。</summary>
+    internal static DeviceAgentBatteryVerdict EvaluateLowBattery(
+        IReadOnlyList<DeviceAgentBatterySample> samples,
+        DeviceAgentBatteryThresholds? thresholds = null)
     {
         var type = DeviceAgentBatteryAlertTypes.LowBattery;
+        var t = Use(thresholds);
         var last = samples[^1];
-        if (IsPlugged(last) || last.Level > LowBatteryWatchLevel)
+        if (IsPlugged(last) || last.Level > t.LowBatteryWatchLevel)
         {
             return DeviceAgentBatteryVerdict.Resolve(type);
         }
@@ -513,7 +546,7 @@ internal static class DeviceAgentBatteryRules
 
         return DeviceAgentBatteryVerdict.Raise(
             type,
-            level <= LowBatteryAlertLevel ? SeverityAlert : SeverityWatch,
+            level <= t.LowBatteryAlertLevel ? SeverityAlert : SeverityWatch,
             $"{Clock(last.SampledAtUtc)} 没插电，电量 {level}%");
     }
 
@@ -607,45 +640,144 @@ internal static class DeviceAgentBatteryRules
         };
     }
 
+    /// <summary>一天是不是「发热日」：有样本，且电池 ≥ 45 ℃ 累计满 hotDayMinutes 分钟。</summary>
+    public static bool IsHotDay(DeviceAgentBatteryDaily day, DeviceAgentBatteryThresholds? thresholds = null) =>
+        day.SampleCount > 0 && day.MinutesAtOrAbove45C >= Use(thresholds).HotDayMinutes;
+
     /// <summary>
-    /// 长期发热：近 7 个有数据的悉尼日里，电池 ≥ 45 ℃ 累计满 60 分钟的「发热日」≥ 3 天为关注、≥ 5 天为告警。
+    /// 长期发热：近 7 个有数据的悉尼日里，电池 ≥ 45 ℃ 累计满 60 分钟的「发热日」≥ 3 天为关注、≥ 5 天为告警（分钟数与天数按策略）。
     /// 最近 3 个有数据的日子都正常就结案（没数据的日子不算）。days 是近 7 天的汇总，顺序不限。
+    /// storeWideHotDates 是这台所在门店「同店所有平板都是发热日」的日期（见 <see cref="StoreWideHotDates"/>）：
+    /// 这台的发热日里有这样的日子，证据末尾加一句「可能是门店环境」，提醒先查空调 / 日晒，再怀疑平板本身。
     /// </summary>
-    public static DeviceAgentBatteryVerdict EvaluateChronicHeat(IReadOnlyList<DeviceAgentBatteryDaily> days)
+    public static DeviceAgentBatteryVerdict EvaluateChronicHeat(
+        IReadOnlyList<DeviceAgentBatteryDaily> days,
+        DeviceAgentBatteryThresholds? thresholds = null,
+        IReadOnlySet<DateTime>? storeWideHotDates = null)
     {
         var type = DeviceAgentBatteryAlertTypes.ChronicHeat;
+        var t = Use(thresholds);
         var withData = days.Where(item => item.SampleCount > 0).OrderBy(item => item.StatDate).ToList();
         var recent = withData.TakeLast(ChronicHeatNormalDaysToClose).ToList();
-        if (recent.Count == ChronicHeatNormalDaysToClose && recent.All(item => item.MinutesAtOrAbove45C < HotDayMinutes))
+        if (recent.Count == ChronicHeatNormalDaysToClose && recent.All(item => !IsHotDay(item, t)))
         {
             return DeviceAgentBatteryVerdict.Resolve(type);
         }
 
-        var hotDays = withData.Where(item => item.MinutesAtOrAbove45C >= HotDayMinutes).ToList();
-        if (hotDays.Count < ChronicHeatWatchDays)
+        var hotDays = withData.Where(item => IsHotDay(item, t)).ToList();
+        if (hotDays.Count < t.ChronicHeatWatchDays)
         {
             return DeviceAgentBatteryVerdict.Keep(type);
         }
 
         var hottest = hotDays.Max(item => item.MaxTemperatureDeciC ?? 0);
+        var detail = $"近 {ChronicHeatWindowDays} 天有 {hotDays.Count} 天电池 ≥ 45 ℃ 累计超过 {DurationText(t.HotDayMinutes)}（最高 {Celsius((short)hottest)}）";
+        var storeWide = storeWideHotDates is null ? 0 : hotDays.Count(item => storeWideHotDates.Contains(item.StatDate.Date));
+        if (storeWide > 0)
+        {
+            detail += $"；其中 {storeWide} 天同店所有平板都发热，可能是门店环境（空调 / 日晒）";
+        }
+
         return DeviceAgentBatteryVerdict.Raise(
             type,
-            hotDays.Count >= ChronicHeatAlertDays ? SeverityAlert : SeverityWatch,
-            $"近 {ChronicHeatWindowDays} 天有 {hotDays.Count} 天电池 ≥ 45 ℃ 累计超过 1 小时（最高 {Celsius((short)hottest)}）");
+            hotDays.Count >= t.ChronicHeatAlertDays ? SeverityAlert : SeverityWatch,
+            detail);
     }
 
-    /// <summary>循环次数：≥ 800 关注、≥ 1000 告警；读不到不判；降到 800 以下（换了电池或计数重置）结案。</summary>
-    public static DeviceAgentBatteryVerdict EvaluateCycleCount(int? cycleCount)
+    /// <summary>
+    /// 同店同日：一家门店当天有数据的平板 ≥ 2 台、而且全部是发热日，这一天就算「同店所有平板都发热」。
+    /// 当天没样本的平板（离线、关机）不算进去。rows 是全部未吊销平板近 7 天的汇总；返回 门店 → 日期集合。
+    /// </summary>
+    public static Dictionary<string, HashSet<DateTime>> StoreWideHotDates(
+        IEnumerable<(string StoreCode, DeviceAgentBatteryDaily Day)> rows,
+        DeviceAgentBatteryThresholds? thresholds = null)
+    {
+        var t = Use(thresholds);
+        var result = new Dictionary<string, HashSet<DateTime>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in rows
+            .Where(row => row.Day.SampleCount > 0)
+            .GroupBy(row => (Store: row.StoreCode.ToUpperInvariant(), Date: row.Day.StatDate.Date)))
+        {
+            var devices = group.GroupBy(row => row.Day.DeviceRowId).ToList();
+            if (devices.Count >= StoreWideHotMinDevices && devices.All(device => device.Any(row => IsHotDay(row.Day, t))))
+            {
+                if (!result.TryGetValue(group.Key.Store, out var dates))
+                {
+                    result[group.Key.Store] = dates = [];
+                }
+
+                dates.Add(group.Key.Date);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>循环次数：≥ 800 关注、≥ 1000 告警（按策略）；读不到不判；降到关注线以下（换了电池或计数重置）结案。</summary>
+    public static DeviceAgentBatteryVerdict EvaluateCycleCount(int? cycleCount, DeviceAgentBatteryThresholds? thresholds = null)
     {
         var type = DeviceAgentBatteryAlertTypes.HighCycleCount;
+        var t = Use(thresholds);
         return cycleCount switch
         {
             null => DeviceAgentBatteryVerdict.Keep(type),
-            >= CycleCountAlert => DeviceAgentBatteryVerdict.Raise(type, SeverityAlert, $"循环次数 {cycleCount}（≥ {CycleCountAlert} 为告警）"),
-            >= CycleCountWatch => DeviceAgentBatteryVerdict.Raise(type, SeverityWatch, $"循环次数 {cycleCount}（≥ {CycleCountWatch} 为关注）"),
+            { } count when count >= t.CycleCountAlert =>
+                DeviceAgentBatteryVerdict.Raise(type, SeverityAlert, $"循环次数 {count}（≥ {t.CycleCountAlert} 为告警）"),
+            { } count when count >= t.CycleCountWatch =>
+                DeviceAgentBatteryVerdict.Raise(type, SeverityWatch, $"循环次数 {count}（≥ {t.CycleCountWatch} 为关注）"),
             _ => DeviceAgentBatteryVerdict.Resolve(type),
         };
     }
+
+    // ------------------------------------------------------------ 估算健康度（只显示、不告警）
+
+    /// <summary>
+    /// 用设备行心跳原文里的 battery.current 估满电容量（mAh）：电量 ≥ 90%、插着电、CHARGE_COUNTER &gt; 0 时，
+    /// 满电容量 ≈ CHARGE_COUNTER（µAh）÷ 1000 ÷ 电量%。心跳早于 heartbeatAtUtc 之前 26 小时、条件不满足或结果离谱都返回 null。
+    /// 注意：有的电量计只是按「设计容量 × 电量%」倒推 CHARGE_COUNTER，估出来永远约等于标称，所以只显示、不告警。
+    /// </summary>
+    public static int? EstimateCapacityMah(string? heartbeatJson, DateTime? heartbeatAtUtc, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(heartbeatJson) || heartbeatAtUtc is not { } at || nowUtc - at > EstimateMaxHeartbeatAge)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(heartbeatJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("battery", out var battery)
+                || battery.ValueKind != JsonValueKind.Object
+                || !battery.TryGetProperty("current", out var current)
+                || current.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (InRange(ReadLong(current, "level"), EstimateMinLevel, 100) is not { } level
+                || InRange(ReadLong(current, "plugged"), 1, 15) is null
+                || ReadLong(current, "chargeCounterUah") is not (> 0 and var counterUah))
+            {
+                return null;
+            }
+
+            var estimate = (int)Math.Round(counterUah / 1000.0 * 100 / level);
+            return estimate is >= EstimateMinMah and <= EstimateMaxMah ? estimate : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>机型标称容量（mAh）；对照表里没有为 null。</summary>
+    public static int? NominalCapacityMah(string? model) =>
+        !string.IsNullOrWhiteSpace(model) && NominalCapacityByModel.TryGetValue(model.Trim(), out var mah) ? mah : null;
+
+    /// <summary>估算健康度 = round(估算 ÷ 标称 × 100)；没有标称为 null。可能超过 100（电量计按设计容量倒推、或标称取的是 rated）。</summary>
+    public static int? HealthPercent(int estimatedMah, int? nominalMah) =>
+        nominalMah is > 0 ? (int)Math.Round(estimatedMah * 100.0 / nominalMah.Value) : null;
 
     // ------------------------------------------------------------ 小工具
 
@@ -721,6 +853,9 @@ internal static class DeviceAgentBatteryRules
         return best is null ? null : (byte)Math.Min(best.Value, 100);
     }
 
+    private static string DurationText(int minutes) =>
+        minutes % 60 == 0 ? $"{minutes / 60} 小时" : $"{minutes} 分钟";
+
     private static string Clock(DateTime utc) =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), SydneyZone)
             .ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -749,4 +884,87 @@ internal static class DeviceAgentBatteryRules
         var max = new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
         return ms >= min && ms < max ? DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime : null;
     }
+}
+
+/// <summary>
+/// 策略正文 battery 一节的保存校验（第 2 期）：采样间隔、提醒开关、判定阈值逐项查范围，跨字段的「告警不低于关注」另查。
+/// 整节、notify 或 thresholds 写成 null 都按默认值（与旧正文没有这些节一致）；缺的单项按默认值（反序列化时属性初始值生效）。
+/// 取值范围与 Web 策略页的输入框一致，以这里为准。
+/// </summary>
+internal static class DeviceAgentBatteryPolicyRules
+{
+    /// <summary>返回 (规整后的一节, null) 或 (null, 中文原因)。</summary>
+    public static (DeviceAgentBatteryPolicy? Policy, string? Error) Normalize(DeviceAgentBatteryPolicy? input)
+    {
+        var battery = input ?? new DeviceAgentBatteryPolicy();
+        if (battery.SampleIntervalMinutes is < 0 or > DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes)
+        {
+            return (null, $"电池采样间隔要在 0 到 {DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes} 分钟之间");
+        }
+
+        var t = battery.Thresholds ?? new DeviceAgentBatteryThresholds();
+        var error =
+            Range(t.OverheatC, DeviceAgentBatteryThresholdLimits.OverheatCMin, DeviceAgentBatteryThresholdLimits.OverheatCMax, "过热温度", "℃")
+            ?? Range(t.HotDayMinutes, DeviceAgentBatteryThresholdLimits.HotDayMinutesMin, DeviceAgentBatteryThresholdLimits.HotDayMinutesMax, "发热日累计时长", "分钟")
+            ?? Range(t.ChronicHeatWatchDays, 1, DeviceAgentBatteryThresholdLimits.ChronicHeatDaysMax, "长期发热「关注」天数", "天")
+            ?? Range(t.ChronicHeatAlertDays, t.ChronicHeatWatchDays, DeviceAgentBatteryThresholdLimits.ChronicHeatDaysMax, "长期发热「告警」天数（不能少于关注天数）", "天")
+            ?? Range(t.DrainWatch60MinPercent, DeviceAgentBatteryThresholdLimits.DrainPercentMin, DeviceAgentBatteryThresholdLimits.DrainPercentMax, "插电掉电 60 分钟「关注」幅度", "个百分点")
+            ?? Range(t.DrainWatch4HourPercent, DeviceAgentBatteryThresholdLimits.DrainPercentMin, DeviceAgentBatteryThresholdLimits.DrainPercentMax, "插电掉电 4 小时「关注」幅度", "个百分点")
+            ?? Range(t.DrainAlert2HourPercent, DeviceAgentBatteryThresholdLimits.DrainPercentMin, DeviceAgentBatteryThresholdLimits.DrainPercentMax, "插电掉电 2 小时「告警」幅度", "个百分点")
+            ?? Range(t.DrainCriticalLevel, 0, DeviceAgentBatteryThresholdLimits.DrainCriticalLevelMax, "直接升告警的电量线", "%")
+            ?? Range(t.NotChargingWatchMinutes, DeviceAgentBatteryThresholdLimits.NotChargingMinutesMin, DeviceAgentBatteryThresholdLimits.NotChargingMinutesMax, "充不进电「关注」时长", "分钟")
+            ?? Range(t.NotChargingAlertMinutes, t.NotChargingWatchMinutes, DeviceAgentBatteryThresholdLimits.NotChargingMinutesMax, "充不进电「告警」时长（不能短于关注时长）", "分钟")
+            ?? Range(t.NotChargingLevelCeiling, 1, 100, "充不进电的电量上限", "%")
+            ?? Range(t.LowBatteryWatchLevel, 1, DeviceAgentBatteryThresholdLimits.LowBatteryWatchLevelMax, "快没电「关注」电量", "%")
+            ?? Range(t.LowBatteryAlertLevel, 0, t.LowBatteryWatchLevel, "快没电「告警」电量（不能高于关注电量）", "%")
+            ?? Range(t.CycleCountWatch, 1, DeviceAgentBatteryThresholdLimits.CycleCountMax, "循环次数「关注」线", "次")
+            ?? Range(t.CycleCountAlert, t.CycleCountWatch, DeviceAgentBatteryThresholdLimits.CycleCountMax, "循环次数「告警」线（不能低于关注线）", "次");
+        if (error is not null)
+        {
+            return (null, error);
+        }
+
+        return (
+            new DeviceAgentBatteryPolicy
+            {
+                SampleIntervalMinutes = battery.SampleIntervalMinutes,
+                // 提醒默认开：notify 整节写成 null 时按开（与旧正文没有这一节一致）。
+                Notify = new DeviceAgentBatteryNotifyPolicy { Enabled = battery.Notify?.Enabled ?? true },
+                Thresholds = new DeviceAgentBatteryThresholds
+                {
+                    OverheatC = t.OverheatC,
+                    HotDayMinutes = t.HotDayMinutes,
+                    ChronicHeatWatchDays = t.ChronicHeatWatchDays,
+                    ChronicHeatAlertDays = t.ChronicHeatAlertDays,
+                    DrainWatch60MinPercent = t.DrainWatch60MinPercent,
+                    DrainWatch4HourPercent = t.DrainWatch4HourPercent,
+                    DrainAlert2HourPercent = t.DrainAlert2HourPercent,
+                    DrainCriticalLevel = t.DrainCriticalLevel,
+                    NotChargingWatchMinutes = t.NotChargingWatchMinutes,
+                    NotChargingAlertMinutes = t.NotChargingAlertMinutes,
+                    NotChargingLevelCeiling = t.NotChargingLevelCeiling,
+                    LowBatteryWatchLevel = t.LowBatteryWatchLevel,
+                    LowBatteryAlertLevel = t.LowBatteryAlertLevel,
+                    CycleCountWatch = t.CycleCountWatch,
+                    CycleCountAlert = t.CycleCountAlert,
+                },
+            },
+            null);
+    }
+
+    /// <summary>
+    /// 读库里的策略正文时用：正文里 battery / notify / thresholds 写成 null 或整节没有都补成默认值；
+    /// 存进去的值本就经过 <see cref="Normalize"/>，这里不再校验范围（历史正文万一越界也照用，不让心跳失败）。
+    /// </summary>
+    public static DeviceAgentBatteryPolicy OrDefault(DeviceAgentBatteryPolicy? stored) => new()
+    {
+        SampleIntervalMinutes = stored?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
+        Notify = stored?.Notify ?? new DeviceAgentBatteryNotifyPolicy(),
+        Thresholds = stored?.Thresholds ?? new DeviceAgentBatteryThresholds(),
+    };
+
+    private static string? Range(int value, int min, int max, string name, string unit) =>
+        value >= min && value <= max
+            ? null
+            : unit == "%" ? $"{name}要在 {min}% 到 {max}% 之间" : $"{name}要在 {min} 到 {max} {unit}之间";
 }

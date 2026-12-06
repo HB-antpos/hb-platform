@@ -4,9 +4,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
 import {
+  buildDeviceAgentDetailHref,
+  buildDeviceAgentListHref,
   DEFAULT_DEVICE_AGENT_DETAIL_TAB,
   DEVICE_AGENT_DETAIL_TABS,
-  buildDeviceAgentDetailHref,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
   deviceAgentKeys,
   firstParam,
   normalizeDeviceAgentDeviceId,
@@ -179,11 +182,25 @@ assert.ok(
 
 // ───────── 路径与缓存键 ─────────
 assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");
+// 电池：收件箱点电池告警带 tab=battery；列表的「电池异常」筛选用 filter=battery
+assert.equal(buildDeviceAgentDetailHref("d-1", "battery"), "/device-agent/detail?deviceId=d-1&tab=battery");
+assert.equal(buildDeviceAgentListHref(), "/device-agent");
+assert.equal(buildDeviceAgentListHref("battery"), "/device-agent?filter=battery");
+assert.equal(parseDeviceAgentDetailTab(undefined), "find", "缺 tab 参数退回默认页签");
+assert.equal(parseDeviceAgentDetailTab("Battery"), "find", "大小写不同不认");
+{
+  // 电池通知类型与后端 AppNotificationTypes 一致（去向判定在 notifications/logic.ts 与 push/push-routing.ts，各自有测试）
+  const types = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Shared/Models/HBweb/AppNotification.cs"), "utf8");
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT, "device-agent.battery-alert");
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY, "device-agent.battery-daily");
+  assert.ok(types.includes(`DeviceAgentBatteryAlert = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT}"`), "与后端电池告警类型一致");
+  assert.ok(types.includes(`DeviceAgentBatteryDaily = "${DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY}"`), "与后端电池汇总类型一致");
+}
 // 可选 tab：不传时地址与原来完全一样（列表页点进来照旧停在默认页签），传了才追加
 assert.equal(buildDeviceAgentDetailHref("a/b c", undefined), "/device-agent/detail?deviceId=a%2Fb%20c");
 assert.equal(buildDeviceAgentDetailHref("d-1", "find"), "/device-agent/detail?deviceId=d-1&tab=find");
 assert.equal(buildDeviceAgentDetailHref("d-1", "commands"), "/device-agent/detail?deviceId=d-1&tab=commands");
-assert.deepEqual([...DEVICE_AGENT_DETAIL_TABS], ["find", "status", "lock", "commands"], "页签顺序即页面顺序");
+assert.deepEqual([...DEVICE_AGENT_DETAIL_TABS], ["find", "status", "battery", "lock", "commands"], "页签顺序即页面顺序，电池放在状态之后");
 assert.equal(DEFAULT_DEVICE_AGENT_DETAIL_TAB, "find", "默认停在查找设备（远程照片也在这一页）");
 for (const tab of DEVICE_AGENT_DETAIL_TABS) assert.equal(parseDeviceAgentDetailTab(tab), tab);
 for (const bad of ["", "FIND", "photos", " find", "find ", "toString", "__proto__"]) {
@@ -275,6 +292,19 @@ assert.equal(readJson("src/locales/en/screens/workbench.json").routes.deviceAgen
   }
 }
 assert.ok(readText("src/shared/i18n/i18n.ts").includes("deviceAgent: deviceAgentZh"), "i18n 必须注册 deviceAgent 命名空间");
+
+// 新权限码「接收受管平板电池提醒」：名称 / 描述与主后台种子数据逐字一致（中文），英文不含中文。
+{
+  const code = "DeviceRegistration.DeviceAgent.BatteryAlert";
+  assert.deepEqual(readJson("src/locales/zh/accessPermissions.json").permissions[code], {
+    name: "接收受管平板电池提醒",
+    description: "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）",
+  });
+  assert.deepEqual(readJson("src/locales/en/accessPermissions.json").permissions[code], {
+    name: "Receive managed tablet battery alerts",
+    description: "Receive the daily summary and urgent push alerts about managed Android tablet batteries (Device agent).",
+  });
+}
 assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n ns 列表必须包含 deviceAgent");
 
 // ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
@@ -288,6 +318,7 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "lock-tab.tsx",
     "unlock-code-sheet.tsx",
     "status-tab.tsx",
+    "battery-tab.tsx",
     "commands-tab.tsx",
     "ui.tsx",
     "photo-sheet.tsx",

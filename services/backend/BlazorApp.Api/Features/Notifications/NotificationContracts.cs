@@ -3,7 +3,7 @@ using System.Security.Claims;
 namespace BlazorApp.Api.Features.Notifications;
 
 /// <summary>
-/// 通知接收范围：指定用户与「某门店的成员（可再按权限筛）」取并集。
+/// 通知接收范围：指定用户、「某门店的成员（可再按权限筛）」与「全公司持有某权限的人」三者取并集。
 /// 门店成员按 UserStore 关联计算，只含启用且未删除的账号。
 /// </summary>
 public sealed record NotificationAudience
@@ -15,10 +15,18 @@ public sealed record NotificationAudience
     /// <summary>仅对门店成员生效：持有该权限（含超级管理员）才接收。</summary>
     public string? RequiredPermission { get; init; }
 
+    /// <summary>
+    /// 全公司持有该权限的人（直接授权、角色授权、超级管理员角色都算，与接口鉴权同一口径），不看门店。
+    /// 用于只发总部的提醒：授权给谁就发给谁，不必在业务代码里先查人再按指定用户发。
+    /// </summary>
+    public string? PermissionHolders { get; init; }
+
     public static NotificationAudience ForUsers(params string[] userGuids) => new() { UserGuids = userGuids };
 
     public static NotificationAudience ForStore(string storeCode, string? requiredPermission = null) =>
         new() { StoreCode = storeCode, RequiredPermission = requiredPermission };
+
+    public static NotificationAudience ForPermissionHolders(string permission) => new() { PermissionHolders = permission };
 }
 
 public sealed record NotificationPublishRequest

@@ -87,6 +87,16 @@ public sealed class DeviceAgentPhotoTests : IDisposable
                 ThermalStatus INTEGER NULL, TemperatureDeciC INTEGER NULL, VoltageMv INTEGER NULL,
                 PRIMARY KEY (DeviceRowId, Seq))
             """);
+        // 电池第 2 期起设备列表 / 详情会读日汇总表取估算健康度；缺表会记 warning，让 Dispose 的空日志断言失败。
+        _db.Ado.ExecuteCommand("""
+            CREATE TABLE DeviceAgentBatteryDaily (
+                DeviceRowId TEXT NOT NULL, StatDate DATETIME NOT NULL, SampleCount INTEGER NOT NULL, PluggedMinutes INTEGER NOT NULL,
+                MinLevel INTEGER NULL, MaxLevel INTEGER NULL, MaxTemperatureDeciC INTEGER NULL, AvgTemperatureDeciC INTEGER NULL,
+                MinutesAtOrAbove42C INTEGER NOT NULL, MinutesAtOrAbove45C INTEGER NOT NULL, PluggedNotChargingMinutes INTEGER NOT NULL,
+                MaxPluggedDropIn60Min INTEGER NULL, LastHealth INTEGER NULL, LastCycleCount INTEGER NULL,
+                EstimatedCapacityMah INTEGER NULL, MaxThermalStatus INTEGER NULL, ComputedAtUtc DATETIME NOT NULL,
+                PRIMARY KEY (DeviceRowId, StatDate))
+            """);
         _db.Ado.ExecuteCommand("""
             CREATE TABLE DeviceAgentBatteryAlert (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT, DeviceRowId TEXT NOT NULL, DeviceId TEXT NOT NULL, StoreCode TEXT NOT NULL,

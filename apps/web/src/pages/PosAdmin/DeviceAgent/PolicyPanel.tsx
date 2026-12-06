@@ -23,10 +23,7 @@ import {
 import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
-  saveDeviceAgentPolicy,
-} from '../../../services/deviceAgentService'
+import { saveDeviceAgentPolicy } from '../../../services/deviceAgentService'
 import type {
   DeviceAgentDevice,
   DeviceAgentKioskSettingsAccess,
@@ -36,6 +33,7 @@ import type {
   DeviceAgentRestriction,
 } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
+import BatteryPolicyCard from './BatteryPolicyCard'
 import { formatDeviceAgentDateTime, formatDeviceAgentModel } from './cells'
 import {
   DEVICE_AGENT_KIOSK_MAX_GRACE_MINUTES,
@@ -54,6 +52,7 @@ import {
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPhotoScopeExpansion,
   getDeviceAgentPolicyInvalidReason,
+  isDeviceAgentBatteryThresholdField,
   isDeviceAgentKioskAdvancedField,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
@@ -131,6 +130,8 @@ export default function PolicyPanel({
   const [photoCompliance, setPhotoCompliance] = useState<ReadonlySet<PhotoComplianceItem>>(() => new Set())
   // 锁机「高级」折叠区：受控展开，校验出错的字段在里面时自动展开，提示才看得见。
   const [kioskAdvancedOpen, setKioskAdvancedOpen] = useState(false)
+  // 电池「判定阈值」折叠区：同样受控，出错的阈值在里面时自动展开。
+  const [batteryThresholdsOpen, setBatteryThresholdsOpen] = useState(false)
   // preserve: 时间窗两个字段只在「指定时间段」模式下渲染，未渲染时也要算进「是否改过」。
   const watched = Form.useWatch([], { form, preserve: true }) as DeviceAgentPolicyDocument | undefined
 
@@ -252,14 +253,24 @@ export default function PolicyPanel({
         entry.errors.push(t(`deviceAgent.policy.issues.${issue.code}`, {
           minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES,
           value: issue.value ?? '',
+          min: issue.min ?? '',
+          max: issue.max ?? '',
         }))
         grouped.set(key, entry)
       }
       form.setFields([...grouped.values()])
       const scrollToFirst = () => form.scrollToField(issues[0].field, { block: 'center' })
-      if (issues.some((issue) => isDeviceAgentKioskAdvancedField(issue.field)) && !kioskAdvancedOpen) {
-        // 出错的字段在折叠起来的「高级」里：先展开，下一轮渲染后再滚过去。
+      // 出错的字段在折叠起来的区域里（锁机「高级」、电池「判定阈值」）：先展开，下一轮渲染后再滚过去。
+      const openKioskAdvanced = !kioskAdvancedOpen && issues.some((issue) => isDeviceAgentKioskAdvancedField(issue.field))
+      const openBatteryThresholds = !batteryThresholdsOpen
+        && issues.some((issue) => isDeviceAgentBatteryThresholdField(issue.field))
+      if (openKioskAdvanced) {
         setKioskAdvancedOpen(true)
+      }
+      if (openBatteryThresholds) {
+        setBatteryThresholdsOpen(true)
+      }
+      if (openKioskAdvanced || openBatteryThresholds) {
         window.setTimeout(scrollToFirst, 0)
       } else {
         scrollToFirst()
@@ -954,20 +965,8 @@ export default function PolicyPanel({
             </Row>
           </Card>
 
-          {/* 电池采样：插着电按这个间隔采；没插电至少 15 分钟一次；0 只在每次同步时采一条。管家按这一项排采样闹钟。 */}
-          <Card size="small" title={t('deviceAgent.policy.battery.title')}>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
-              {t('deviceAgent.policy.battery.agentNote')}
-            </Typography.Paragraph>
-            <Form.Item
-              name={['battery', 'sampleIntervalMinutes']}
-              label={t('deviceAgent.policy.battery.sampleIntervalMinutes')}
-              extra={t('deviceAgent.policy.battery.sampleIntervalMinutesHint')}
-              style={{ marginBottom: 0 }}
-            >
-              <InputNumber min={0} max={DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES} precision={0} style={{ width: 160 }} />
-            </Form.Item>
-          </Card>
+          {/* 电池：采样间隔（下发给管家）、电池提醒开关与判定阈值（只给主后台用）。 */}
+          <BatteryPolicyCard thresholdsOpen={batteryThresholdsOpen} onThresholdsOpenChange={setBatteryThresholdsOpen} />
 
           <Card size="small" title={t('deviceAgent.policy.restrictions.title')}>
             <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>

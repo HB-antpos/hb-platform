@@ -1,6 +1,7 @@
 import {
   changeDeviceAgentDeviceStore,
   clampDeviceAgentLocationDays,
+  createDefaultDeviceAgentBatteryThresholds,
   createDeviceAgentEnrollmentToken,
   createDeviceAgentKioskUnlockCode,
   getDeviceAgentBattery,
@@ -79,7 +80,12 @@ const policyData = {
       maintenancePackages: ['com.android.vending', null],
     },
     findDevice: { enabled: true, allStores: false, storeCodes: ['1042', 7] },
-    battery: { sampleIntervalMinutes: 10 },
+    // 第 2 期：提醒开关与判定阈值。阈值不是整数的、缺项的用默认值；越界的整数原样显示（交给保存前校验）；多余的键丢掉。
+    battery: {
+      sampleIntervalMinutes: 10,
+      notify: { enabled: false, channel: 'x' },
+      thresholds: { overheatC: 55, hotDayMinutes: 2.5, cycleCountWatch: '900', cycleCountAlert: 200_000, secret: 1 },
+    },
   },
   updatedAtUtc: '2026-12-05T01:00:00Z',
   updatedBy: 'admin',
@@ -200,6 +206,8 @@ const deviceData = {
     resultDetail: null,
   },
   batteryReporting: true,
+  // 估算健康度：多余字段不进前端状态。
+  batteryHealth: { estimatedCapacityMah: 9650, nominalCapacityMah: 10200, healthPercent: 95, statDate: '2026-12-05', secret: 'x' },
   batteryAlerts: [
     {
       id: 12, alertType: 'PLUGGED_DRAIN', severity: 1,
@@ -276,6 +284,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           kioskState: 'HACKED',
           kioskNeedsAttention: 'yes',
           kioskAttentionReason: 'WHATEVER',
+          // 估算满电不是正数：整项当没有。
+          batteryHealth: { estimatedCapacityMah: 0, nominalCapacityMah: 10200, healthPercent: 0, statDate: '2026-12-05' },
           // 本机锁机设置的值认不出：按跟随策略、不锁、来源 policyOff。
           kioskOverride: 'FORCE',
           kioskEffectiveLocked: 'true',
@@ -298,6 +308,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             cashier: { storeCode: '1012' },
             kiosk: 'LOCKED',
           },
+          // 机型对照表里没有标称容量：健康度一律为 null（即使服务端误带了）；日期格式不对当没有。
+          batteryHealth: { estimatedCapacityMah: 9650.4, nominalCapacityMah: null, healthPercent: 95, statDate: '12/05/2026' },
         },
         { storeCode: 'no-id' },
       ],
@@ -385,7 +397,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           { level: 50 },
         ],
         daily: [
-          { statDate: '2026-12-05', sampleCount: 250, pluggedMinutes: 1200, minLevel: 40, maxLevel: 100, maxTemperatureDeciC: 412, avgTemperatureDeciC: 330, minutesAtOrAbove42C: 15, minutesAtOrAbove45C: 0, pluggedNotChargingMinutes: 0, maxPluggedDropIn60Min: 2, lastHealth: 2, lastCycleCount: 132, maxThermalStatus: 1 },
+          { statDate: '2026-12-05', sampleCount: 250, pluggedMinutes: 1200, minLevel: 40, maxLevel: 100, maxTemperatureDeciC: 412, avgTemperatureDeciC: 330, minutesAtOrAbove42C: 15, minutesAtOrAbove45C: 0, pluggedNotChargingMinutes: 0, maxPluggedDropIn60Min: 2, lastHealth: 2, lastCycleCount: 132, maxThermalStatus: 1, estimatedCapacityMah: 9650 },
           // 计数类缺失按 0，其余缺失为 null；日期不是 yyyy-MM-dd 的丢掉。
           { statDate: '2026-12-03', minLevel: null },
           { statDate: '12/04/2026', sampleCount: 1 },
@@ -575,6 +587,18 @@ try {
   assertEqual(first.batteryAlerts[1].severity, 2, '比 2 大的级别按告警')
   assertEqual(first.batteryAlerts[1].detail?.length, 501, '证据说明限长')
   assertEqual(devices[2].lastHeartbeat?.wakeChannel, null, '查找设备关着、旧版管家：没有唤醒通道一节')
+  // 估算健康度（第 2 期）
+  const healthEstimate = first.batteryHealth
+  assert(healthEstimate, '有估算结果')
+  assertEqual(healthEstimate.estimatedCapacityMah, 9650, '估算满电容量')
+  assertEqual(healthEstimate.nominalCapacityMah, 10200, '标称容量')
+  assertEqual(healthEstimate.healthPercent, 95, '估算健康度')
+  assertEqual(healthEstimate.statDate, '2026-12-05', '来自哪天的每日汇总')
+  assert(!('secret' in healthEstimate), '估算健康度里的多余字段不进前端状态')
+  assertEqual(second.batteryHealth, null, '估算满电不是正数：整项当没有')
+  assertEqual(devices[2].batteryHealth?.estimatedCapacityMah, 9650.4, '没有标称容量时照样有估算满电')
+  assertEqual(devices[2].batteryHealth?.healthPercent, null, '没有标称容量时健康度为 null')
+  assertEqual(devices[2].batteryHealth?.statDate, null, '日期格式不对当没有')
 
   // ---------- 读策略 ----------
   const policy = await getDeviceAgentPolicy()
@@ -612,6 +636,15 @@ try {
   assertEqual(policy.document.findDevice.allStores, false, '查找设备是否全部门店')
   assertEqual(policy.document.findDevice.storeCodes.join(','), '1042', '查找设备门店只保留字符串')
   assertEqual(policy.document.battery.sampleIntervalMinutes, 10, '电池采样间隔')
+  assertEqual(policy.document.battery.notify.enabled, false, '电池提醒开关明确关掉时读出来是关（不被默认开盖掉）')
+  assert(!('channel' in policy.document.battery.notify), '提醒开关里的多余字段不进前端状态')
+  const readThresholds = policy.document.battery.thresholds
+  assertEqual(readThresholds.overheatC, 55, '读到的阈值原样显示')
+  assertEqual(readThresholds.hotDayMinutes, 60, '不是整数的阈值用默认值')
+  assertEqual(readThresholds.cycleCountWatch, 800, '字符串阈值用默认值')
+  assertEqual(readThresholds.cycleCountAlert, 200_000, '越界的整数原样显示，交给保存前校验')
+  assertEqual(readThresholds.lowBatteryAlertLevel, 10, '缺项的阈值用默认值')
+  assertEqual(Object.keys(readThresholds).length, 15, '阈值只有 15 项，多余的键丢掉')
   assertEqual(policy.availableAgentVersionCode, 4, '服务器上的管家安装包版本号')
   assertEqual(
     policy.availableCashierBuilds.map((build) => build.versionCode).join(','),
@@ -640,6 +673,12 @@ try {
   assertEqual(saved.document.kiosk.enabled, false, '旧版主后台不带锁机时按不启用')
   assertEqual(saved.document.findDevice.enabled, false, '旧策略正文没有查找设备这一节时按关处理')
   assertEqual(saved.document.battery.sampleIntervalMinutes, 5, '旧策略正文没有电池这一节时按 5 分钟')
+  assertEqual(saved.document.battery.notify.enabled, true, '旧策略正文没有电池这一节时提醒按开（默认开）')
+  assertEqual(
+    JSON.stringify(saved.document.battery.thresholds),
+    JSON.stringify(createDefaultDeviceAgentBatteryThresholds()),
+    '旧策略正文没有电池这一节时阈值按默认值',
+  )
   assertEqual(saved.document.findDevice.storeCodes.length, 0, '旧策略正文没有查找设备这一节时范围为空')
   assertEqual(saved.document.kiosk.settingsAccess, 'full', '默认完整放行系统设置')
   assertEqual(saved.document.kiosk.systemUi.join(','), 'systemInfo,home,overview,powerMenu', '默认保留状态栏信息、主屏键、最近任务、关机菜单')
@@ -688,6 +727,10 @@ try {
     10,
     '电池采样间隔随策略正文提交',
   )
+  const putBattery = (putBody.document as Record<string, unknown>).battery as Record<string, Record<string, unknown>>
+  assertEqual(putBattery.notify.enabled, false, '关掉的电池提醒开关随策略正文照实提交')
+  assertEqual(putBattery.thresholds.overheatC, 55, '判定阈值随策略正文提交')
+  assertEqual(Object.keys(putBattery.thresholds).length, 15, '判定阈值整段提交')
 
   // 版本冲突：HTTP 409 要以 RequestError 抛出并带上状态码与错误码，页面靠它决定「只重读、不重放」。
   policyPutResponse = () => json({
@@ -853,6 +896,8 @@ try {
   assertEqual(battery.daily[0].minutesAtOrAbove45C, 0, '≥ 45 ℃ 分钟数缺失按 0')
   assertEqual(battery.daily[0].maxTemperatureDeciC, null, '其余缺失为 null')
   assertEqual(battery.daily[1].maxTemperatureDeciC, 412, '最高温度')
+  assertEqual(battery.daily[1].estimatedCapacityMah, 9650, '每日汇总的估算满电容量')
+  assertEqual(battery.daily[0].estimatedCapacityMah, null, '旧版主后台不带估算满电容量时为 null')
   assertEqual(battery.alerts.map((alert) => alert.id).join(','), '12,9', '告警含已结案的')
   assertEqual(battery.alerts[1].closedAtUtc, '2026-11-20T05:00:00Z', '结案时间')
 

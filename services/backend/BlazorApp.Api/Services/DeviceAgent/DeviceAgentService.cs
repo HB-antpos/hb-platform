@@ -73,6 +73,9 @@ public interface IDeviceAgentService
     /// <summary>每日任务：汇总、长期规则、清理（由 DeviceAgentBatteryDailyWorker 每天悉尼 04:10 后调一次）。</summary>
     Task<DeviceAgentBatteryDailyResult> RunBatteryDailyAsync(CancellationToken cancellationToken);
 
+    /// <summary>电池每日汇总通知（由 DeviceAgentBatteryDailyWorker 每天悉尼 08:00 后调一次；提醒开关关着或没有告警时不发）。</summary>
+    Task<DeviceAgentBatterySummaryResult> SendBatteryDailySummaryAsync(CancellationToken cancellationToken);
+
     // 查找设备 · 远程拍照（第 1 期）
     Task<ApiResponse<DeviceAgentPhotoPrecheckDto>> GetPhotoPrecheckAsync(string? deviceId);
     Task<ApiResponse<DeviceAgentDeviceDto>> RequestPhotoCommandAsync(
@@ -441,7 +444,8 @@ public sealed partial class DeviceAgentService(
                 },
             },
             // 电池监控对所有受管平板常开，不分门店；正文里没有或写成 null 时按默认 5 分钟。
-            Battery = new DeviceAgentBatteryPolicy
+            // 只下发采样间隔：阈值与提醒开关只在主后台用（第 2 期），管家收到的 JSON 与第 1 期相同。
+            Battery = new DeviceAgentWireBatteryPolicy
             {
                 SampleIntervalMinutes = document.Battery?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
             },
@@ -851,6 +855,7 @@ public sealed partial class DeviceAgentService(
         var batteryAlerts = await LoadOpenBatteryAlertsAsync();
         var kiosk = await LoadKioskPolicyAsync();
         var now = UtcNow;
+        var batteryHealth = await LoadBatteryHealthAsync(devices, now);
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item =>
                 {
@@ -864,7 +869,8 @@ public sealed partial class DeviceAgentService(
                             now,
                             batteryAlerts.GetValueOrDefault(item.Id),
                             photo,
-                            photo is null ? 0 : photoCounts.GetValueOrDefault(photo.CommandId)),
+                            photo is null ? 0 : photoCounts.GetValueOrDefault(photo.CommandId),
+                            batteryHealth.GetValueOrDefault(item.Id)),
                         item,
                         kiosk);
                 })
@@ -1141,16 +1147,19 @@ public sealed partial class DeviceAgentService(
             ? new Dictionary<long, int>()
             : await LoadUploadedPhotoCountsAsync([latestPhoto.CommandId]);
         var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
+        var now = UtcNow;
+        var batteryHealth = await LoadBatteryHealthAsync([device], now);
         return WithKioskOverride(
             ToDto(
                 device,
                 latestLockReset.GetValueOrDefault(device.Id),
                 latestFind.GetValueOrDefault(device.Id),
                 await LoadFindDevicePolicyAsync(),
-                UtcNow,
+                now,
                 batteryAlerts.GetValueOrDefault(device.Id),
                 latestPhoto,
-                latestPhoto is null ? 0 : photoCounts.GetValueOrDefault(latestPhoto.CommandId)),
+                latestPhoto is null ? 0 : photoCounts.GetValueOrDefault(latestPhoto.CommandId),
+                batteryHealth.GetValueOrDefault(device.Id)),
             device,
             await LoadKioskPolicyAsync());
     }
@@ -1829,11 +1838,12 @@ public sealed partial class DeviceAgentService(
             return (null, $"没有门店 {missingStore}");
         }
 
-        // 电池监控：整段写成 null 按默认 5 分钟（与旧正文没有这一节一致）；0 表示只在同步时采。
-        var battery = input.Battery ?? new DeviceAgentBatteryPolicy();
-        if (battery.SampleIntervalMinutes is < 0 or > DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes)
+        // 电池监控：整段写成 null 按默认值（与旧正文没有这一节一致）；0 表示只在同步时采。
+        // 第 2 期起还校验提醒开关与判定阈值（见 DeviceAgentBatteryPolicyRules）。
+        var (battery, batteryError) = DeviceAgentBatteryPolicyRules.Normalize(input.Battery);
+        if (battery is null)
         {
-            return (null, $"电池采样间隔要在 0 到 {DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes} 分钟之间");
+            return (null, batteryError);
         }
 
         return (
@@ -1889,7 +1899,7 @@ public sealed partial class DeviceAgentService(
                         NoticeAfterCapture = photo.NoticeAfterCapture,
                     },
                 },
-                Battery = new DeviceAgentBatteryPolicy { SampleIntervalMinutes = battery.SampleIntervalMinutes },
+                Battery = battery,
             },
             null);
     }
@@ -2246,6 +2256,9 @@ public sealed partial class DeviceAgentService(
             {
                 problems.Add("服务器上的设备管家安装包未就绪");
             }
+
+            // 旧正文里电池一节（或其中的提醒开关、阈值）没有或写成 null：按默认值补齐后返回，网页总能拿到完整的一节。
+            document.Battery = DeviceAgentBatteryPolicyRules.OrDefault(document.Battery);
         }
 
         return new DeviceAgentPolicyDto
@@ -2367,7 +2380,8 @@ public sealed partial class DeviceAgentService(
         DateTime now,
         List<DeviceAgentBatteryAlertDto>? batteryAlerts = null,
         DeviceAgentCommand? latestPhoto = null,
-        int latestPhotoUploadedCount = 0)
+        int latestPhotoUploadedCount = 0,
+        DeviceAgentBatteryHealthDto? batteryHealth = null)
     {
         var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
         var kiosk = ReadKioskStatus(heartbeat, now);
@@ -2393,6 +2407,7 @@ public sealed partial class DeviceAgentService(
             LatestFindCommand = latestFind is null ? null : ToCommandDto(latestFind, now),
             BatteryReporting = DeviceAgentBatteryRules.HasBatterySection(heartbeat),
             BatteryAlerts = batteryAlerts ?? new(),
+            BatteryHealth = batteryHealth,
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             SerialNumber = device.SerialNumber,

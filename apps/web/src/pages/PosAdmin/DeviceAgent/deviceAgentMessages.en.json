@@ -374,6 +374,9 @@
         "kioskAllowedUrlsNeedChrome": "Site limits only work with Chrome: the browser package must be com.android.chrome when sites are listed",
         "findDeviceScopeRequired": "Select the stores for Find device, or turn on \"All managed tablets\"",
         "batterySampleIntervalInvalid": "Enter a whole number from 0 to {{value}}",
+        "batteryThresholdRange": "Enter a whole number from {{min}} to {{max}}",
+        "batteryThresholdBelowWatch": "Can't be lower than the Watch value ({{value}})",
+        "batteryThresholdAboveWatch": "Can't be higher than the Watch value ({{value}})",
         "findDevicePhotoNeedsFindDevice": "Remote photos need Find device above to be on",
         "findDevicePhotoScopeRequired": "Select the stores for remote photos, or turn on \"All managed tablets\"",
         "findDevicePhotoTooManyStores": "Up to {{value}} stores for remote photos"
@@ -478,7 +481,57 @@
         "title": "Battery",
         "sampleIntervalMinutes": "Battery sampling interval (minutes)",
         "sampleIntervalMinutesHint": "Samples at this interval while plugged in; at least every 15 minutes when unplugged; 0 means one sample per sync only",
-        "agentNote": "Older device agents do not collect battery data and ignore this setting."
+        "agentNote": "Older device agents do not collect battery data and ignore this setting.",
+        "notify": {
+          "enabled": "Battery alerts (in-app notifications + push)",
+          "enabledHint": "On by default. When off, alerts are still flagged on the web and in the App; only in-app notifications and push are not sent. If there are too many false alarms, adjust the thresholds below first.",
+          "noticeTitle": "Once turned on",
+          "noticeRecipients": "Recipients: users with the \"Receive managed tablet battery alerts\" permission (Admin has it automatically). No other role has it by default; head office only.",
+          "noticePush": "Instant push only for Alert-level overheating, draining while plugged in, not charging and battery health problems; at most once per tablet per type every 24 hours.",
+          "noticeDaily": "A daily summary at 8 am Sydney time covering problems seen in the last 24 hours; nothing is sent when there were none.",
+          "noticeLowBattery": "\"Battery low\" is only flagged on the web and in the App, never pushed."
+        },
+        "thresholds": {
+          "title": "Alert thresholds",
+          "customized": "Customized",
+          "intro": "Thresholds are only used by the server to raise alerts and are not sent to tablets. Watch about two weeks of real data before adjusting; each field shows its allowed range, and the server has the final say when saving.",
+          "rangeHint": "Range {{min}}–{{max}}, default {{recommended}}",
+          "fixedNote": "Fixed on the server: the 42 ℃ / 45 ℃ lines in the daily summary, the 7-day window, the 60 min / 2 h / 4 h drain windows, not starting a drain check within 10 minutes of plugging in or at ≥ 95%, detecting an 80–90% charge limit, thermal status ≥ 3 counting as overheating, and auto-closing real-time alerts that haven't recurred for 24 hours.",
+          "restoreDefaults": "Restore default thresholds",
+          "restoredDefaults": "Default thresholds restored. Save to apply.",
+          "fields": {
+            "overheatC": "Alert: temperature ≥",
+            "hotDayMinutes": "Hot day: time at ≥ 45 ℃",
+            "chronicHeatWatchDays": "Watch: hot days ≥",
+            "chronicHeatAlertDays": "Alert: hot days ≥",
+            "drainWatch60MinPercent": "Watch: drop within 60 min ≥",
+            "drainWatch4HourPercent": "Watch: drop within 4 h ≥",
+            "drainAlert2HourPercent": "Alert: drop within 2 h ≥",
+            "drainCriticalLevel": "Escalate to Alert below level (0 = never)",
+            "notChargingWatchMinutes": "Watch: not charging for ≥",
+            "notChargingAlertMinutes": "Alert: not charging for ≥",
+            "notChargingLevelCeiling": "Skip when level ≥",
+            "lowBatteryWatchLevel": "Watch: level ≤",
+            "lowBatteryAlertLevel": "Alert: level ≤",
+            "cycleCountWatch": "Watch: cycle count ≥",
+            "cycleCountAlert": "Alert: cycle count ≥"
+          },
+          "units": {
+            "celsius": "℃",
+            "minutes": "min",
+            "days": "days",
+            "percent": "%",
+            "cycles": "cycles"
+          },
+          "groups": {
+            "overheat": "Alert when 2 consecutive samples are at or above this temperature. A health status of Overheat or a thermal status ≥ 3 also counts (fixed).",
+            "chronicHeat": "A day with at least this much time at ≥ 45 ℃ (fixed) counts as a hot day; hot days are counted over the last 7 days (fixed).",
+            "pluggedDrain": "While plugged in throughout: a drop reaching a Watch value within 60 min or 4 h is Watch, a drop reaching the Alert value within 2 h is Alert (the three windows are fixed). Draining while already below the escalation level is also Alert.",
+            "notCharging": "Plugged in but reporting not charging or discharging for at least the Watch / Alert minutes; skipped when the level is at or above the ceiling. Already below the escalation level above counts as Alert straight away.",
+            "lowBattery": "Unplugged with the level at or below the Watch / Alert value. Only flagged on the web and in the App, never pushed.",
+            "cycleCount": "Cycle count at or above the Watch / Alert value; skipped on models that don't report a cycle count."
+          }
+        }
       },
       "confirmPhoto": {
         "title": "Remote photo scope is growing",
@@ -914,7 +967,8 @@
         "currentNow": "Current",
         "skinTemperature": "Device temperature",
         "stateOfHealth": "State of health",
-        "sampledAt": "Sampled at"
+        "sampledAt": "Sampled at",
+        "healthEstimate": "Estimated health"
       },
       "currentNowHint": "Positive means charging into the battery, negative means drawing from it",
       "refreshHint": "Reload battery alerts and charts",
@@ -962,6 +1016,12 @@
           "samples": "{{count}} samples",
           "noData": "No data for this day"
         }
+      },
+      "health": {
+        "withPercent": "{{percent}} (estimated full charge {{estimated}} / rated {{nominal}} · {{date}})",
+        "capacityOnly": "Estimated full charge {{estimated}} · {{date}} (no rated capacity on file for this model, so no percentage)",
+        "none": "No estimate yet (only calculated while plugged in at ≥ 90%, once a day)",
+        "hint": "An estimate for reference only, never alerted on. Some models derive it from the design capacity, so it stays close to 100%."
       }
     },
     "photo": {

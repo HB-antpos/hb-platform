@@ -2,14 +2,15 @@
 // 标题与正文是后端固定的英文文案，中英文界面都原样展示；只有界面文字（已读、优先级、门店、时间）走 i18n。
 // 点击疑似命中通知进「人脸比对」合并页（有抓拍权限进抓拍的黑名单未读，否则进名单的命中复核）；
 // 点击「远程拍照已传回照片」进设备管家该平板详情的「查找设备」页签（能进设备管家且 data.deviceId 合法才跳）；
-// 其他类型按未知类型兜底（只标已读，不跳转）。本期不做 SignalR 与系统推送。
+// 点击「电池告警」进该平板详情的「电池」页签（data.deviceId 不合法时进设备管家列表），「电池每日汇总」进设备管家列表的「电池异常」筛选
+// （都要能进设备管家，否则只标已读）；其他类型按未知类型兜底（只标已读，不跳转）。本期不做 SignalR 与系统推送。
 import { useEffect, useState } from "react";
 import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { resolveDeviceAgentAccess } from "@/modules/device-agent/access";
-import { buildDeviceAgentDetailHref } from "@/modules/device-agent/routes";
+import { buildDeviceAgentDetailHref, buildDeviceAgentListHref } from "@/modules/device-agent/routes";
 import { FACE_SOFT, FaceCard, FaceScreenFrame, FaceScreenMessage, Tag, faceStyles } from "@/modules/face-match/ui";
 import { buildFaceHubRoute, resolveFaceHubTabs } from "@/modules/navigation/face-hub";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -82,7 +83,8 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
     const target = resolveNotificationTarget(item, targetAccess);
     if (target.kind !== "route") return;
     if (target.routeName === "face-hub") router.push(buildFaceHubRoute(target.params));
-    else router.push(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab) as Href);
+    else if (target.routeName === "device-agent-detail") router.push(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab) as Href);
+    else router.push(buildDeviceAgentListHref(target.params.filter) as Href);
   };
 
   const onMarkAll = () => {

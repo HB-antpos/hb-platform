@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import {
+  formatDeviceAgentBatteryTemperature,
+  getDeviceAgentBatteryCellState,
+  getDeviceAgentBatteryFieldState,
+  getDeviceAgentBatteryMaxSeverity,
+  getDeviceAgentOpenBatteryAlerts,
+  getDeviceAgentPlugSources,
+  isDeviceAgentBatteryAbnormal,
+  isDeviceAgentBatteryPlugged,
+} from "./battery-logic";
+import {
   buildDeviceAgentKioskOverrideRequest,
   buildDeviceAgentMapLinks,
   buildOsmMosaic,
@@ -26,13 +36,19 @@ import {
   listDeviceAgentStoreCodes,
   normalizeDeviceAgentKioskChallenge,
   OSM_TILE_SIZE,
+  parseDeviceAgentListFilter,
   pickOsmZoom,
   resolveDeviceAgentErrorKey,
 } from "./logic";
 import {
   DEVICE_AGENT_ERROR_KEYS,
   describeDeviceAgentPhotoState,
+  formatDeviceAgentBatteryAlertType,
+  formatDeviceAgentBatteryCode,
   formatDeviceAgentDateTime,
+  formatDeviceAgentPlugType,
+  getDeviceAgentBatteryAlertTag,
+  getDeviceAgentBatteryLine,
   formatDeviceAgentKioskEffective,
   getDeviceAgentConnectivityTag,
   getDeviceAgentFindTag,
@@ -40,7 +56,7 @@ import {
   getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
 } from "./presentation";
-import type { DeviceAgentCommand, DeviceAgentDevice, DeviceAgentPhotoPrecheck } from "./types";
+import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentPhotoPrecheck } from "./types";
 
 const NOW = Date.parse("2026-12-06T08:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -84,6 +100,9 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     photoUnavailableReason: null,
     latestPhotoCommand: null,
     latestPhotoUploadedCount: 0,
+    batteryReporting: false,
+    batteryAlerts: [],
+    batteryHealth: null,
     ...overrides,
   };
 }
@@ -99,6 +118,46 @@ function command(overrides: Partial<DeviceAgentCommand> = {}): DeviceAgentComman
     deliveredAtUtc: null,
     finishedAtUtc: null,
     resultDetail: null,
+    ...overrides,
+  };
+}
+
+function heartbeat(overrides: Partial<DeviceAgentHeartbeat> = {}): DeviceAgentHeartbeat {
+  return { apps: [], policyProblems: [], cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: null, battery: null, ...overrides };
+}
+
+function batteryCurrent(overrides: Partial<DeviceAgentBatteryCurrent> = {}): DeviceAgentBatteryCurrent {
+  return {
+    atMs: Date.parse("2026-12-06T07:58:00Z"),
+    level: 87,
+    status: 2,
+    plugged: 1,
+    health: 2,
+    temperatureDeciC: 345,
+    voltageMv: 4310,
+    technology: "Li-poly",
+    present: true,
+    cycleCount: null,
+    chargingState: null,
+    capacityLevel: null,
+    chargeCounterUah: null,
+    currentNowUa: null,
+    thermalStatus: 0,
+    skinTemperatureC: null,
+    stateOfHealthPercent: null,
+    ...overrides,
+  };
+}
+
+function alert(id: number, overrides: Partial<DeviceAgentBatteryAlert> = {}): DeviceAgentBatteryAlert {
+  return {
+    id,
+    alertType: "OVERHEAT",
+    severity: 1,
+    openedAtUtc: minutesAgo(60),
+    lastSeenAtUtc: minutesAgo(5),
+    closedAtUtc: null,
+    detail: null,
     ...overrides,
   };
 }
@@ -128,7 +187,7 @@ assert.equal(
     device({ deviceId: "never", storeCode: "1013", lastHeartbeatAtUtc: null, kioskState: "MAINTENANCE" }),
     device({ deviceId: "revoked", revokedAtUtc: minutesAgo(60), kioskState: "LOCKED" }),
   ];
-  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, online: 1, offline: 2, locked: 2 });
+  assert.deepEqual(countDeviceAgentListFilters(list, NOW), { all: 4, online: 1, offline: 2, locked: 2, battery: 0 });
   assert.equal(isDeviceAgentKioskEngaged(list[3]), false, "已吊销的锁机状态是旧的，不算锁机中");
   assert.deepEqual(
     filterDeviceAgentDevices(list, { filter: "all", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
@@ -151,6 +210,107 @@ assert.equal(
   assert.deepEqual(listDeviceAgentStoreCodes([device({ storeCode: "1042" }), device({ storeCode: "201" }), device({ storeCode: "1042" })]), ["201", "1042"]);
 }
 
+// ───────── 电池：插电位掩码、格式、卡片一行与告警标签 ─────────
+{
+  assert.deepEqual(getDeviceAgentPlugSources(0), [], "0 = 没插电");
+  assert.deepEqual(getDeviceAgentPlugSources(1 | 4), ["ac", "wireless"]);
+  assert.deepEqual(getDeviceAgentPlugSources(16 | 2), ["usb", "other"], "认不出的位归成 other");
+  assert.equal(getDeviceAgentPlugSources(-1), null);
+  assert.equal(getDeviceAgentPlugSources(1.5), null);
+  assert.equal(isDeviceAgentBatteryPlugged(null), null, "读不到不能当没插电");
+  assert.equal(formatDeviceAgentBatteryTemperature(345), "34.5 ℃");
+  assert.equal(formatDeviceAgentPlugType(2 | 8, t), "deviceAgent:battery.plugSource.usb + deviceAgent:battery.plugSource.dock");
+  assert.equal(formatDeviceAgentPlugType(0, t), "deviceAgent:battery.plugSource.none");
+  assert.equal(formatDeviceAgentPlugType(null, t), null);
+  assert.equal(formatDeviceAgentBatteryCode("health", 3, t), "deviceAgent:battery.values.health.3");
+  assert.equal(formatDeviceAgentBatteryCode("health", 99, t), 'deviceAgent:battery.unknownCode{"value":99}', "认不出的数字不当文案键用");
+  assert.equal(formatDeviceAgentBatteryAlertType("OVERHEAT", t), "deviceAgent:battery.alertType.OVERHEAT");
+  assert.equal(formatDeviceAgentBatteryAlertType("NEW_TYPE", t), "NEW_TYPE", "新类型按原文显示");
+
+  // 卡片一行：从未上报 / 已吊销不显示；管家过旧、读不懂灰字；有数据「87% · 插电 · 34.5 ℃」
+  assert.equal(getDeviceAgentBatteryCellState(device({ lastHeartbeatAtUtc: null })), "neverReported");
+  assert.equal(getDeviceAgentBatteryLine(device({ lastHeartbeatAtUtc: null }), t), null);
+  assert.equal(getDeviceAgentBatteryCellState(device({ lastHeartbeat: heartbeat() })), "notReporting");
+  assert.deepEqual(getDeviceAgentBatteryLine(device({ lastHeartbeat: heartbeat() }), t), {
+    text: "deviceAgent:battery.notReported",
+    icon: "battery-unknown",
+    muted: true,
+  });
+  assert.equal(
+    getDeviceAgentBatteryCellState(device({ batteryReporting: true, lastHeartbeat: heartbeat({ battery: { current: null, unavailable: {} } }) })),
+    "unreadable",
+  );
+  const withBattery = device({ batteryReporting: true, lastHeartbeat: heartbeat({ battery: { current: batteryCurrent(), unavailable: {} } }) });
+  assert.equal(getDeviceAgentBatteryCellState(withBattery), "ok");
+  assert.deepEqual(getDeviceAgentBatteryLine(withBattery, t), {
+    text: "87% · deviceAgent:battery.plugged.yes · 34.5 ℃",
+    icon: "battery-charging-outline",
+    muted: false,
+  });
+  assert.equal(
+    getDeviceAgentBatteryLine(device({ lastHeartbeat: heartbeat({ battery: { current: batteryCurrent({ plugged: 0, temperatureDeciC: null }), unavailable: {} } }) }), t)?.text,
+    "87% · deviceAgent:battery.plugged.no",
+    "读不到的段跳过；主后台没带 batteryReporting 但心跳里有数据照样显示",
+  );
+  assert.equal(getDeviceAgentBatteryLine(device({ ...withBattery, revokedAtUtc: minutesAgo(1) }), t), null, "已吊销不显示电池");
+
+  // 逐项：有值优先；没值看原因，没写原因按「本机型不提供」
+  const battery = { current: batteryCurrent({ cycleCount: 12 }), unavailable: { cycleCount: "UNSUPPORTED_SDK" as const, chargingState: "PERMISSION_DENIED" as const } };
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "cycleCount"), { kind: "value", value: 12 });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "chargingState"), { kind: "unavailable", reason: "PERMISSION_DENIED" });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "voltageMv"), { kind: "value", value: 4310 });
+  assert.deepEqual(getDeviceAgentBatteryFieldState(battery, "skinTemperatureC"), { kind: "unavailable", reason: "NOT_REPORTED" });
+
+  // 告警：只取未结的，级别降序、开始时间降序；标签取最严重的一条，多条写「+N」
+  const alerts = [
+    alert(1, { alertType: "CHRONIC_HEAT", severity: 1, openedAtUtc: minutesAgo(600) }),
+    alert(2, { alertType: "PLUGGED_DRAIN", severity: 2, openedAtUtc: minutesAgo(30) }),
+    alert(3, { alertType: "OVERHEAT", severity: 2, openedAtUtc: minutesAgo(10) }),
+    alert(4, { alertType: "LOW_BATTERY", severity: 2, closedAtUtc: minutesAgo(1) }),
+  ];
+  const alerting = device({ batteryAlerts: alerts });
+  assert.deepEqual(getDeviceAgentOpenBatteryAlerts(alerting).map((item) => item.id), [3, 2, 1]);
+  assert.equal(getDeviceAgentBatteryMaxSeverity(alerting), 2);
+  assert.equal(getDeviceAgentBatteryMaxSeverity(device()), 0);
+  assert.deepEqual(getDeviceAgentBatteryAlertTag(alerting, t), {
+    tone: "danger",
+    label: "deviceAgent:battery.alertType.OVERHEAT +2",
+    icon: "battery-alert-variant-outline",
+  });
+  assert.deepEqual(getDeviceAgentBatteryAlertTag(device({ batteryAlerts: [alert(9, { alertType: "CHRONIC_HEAT" })] }), t), {
+    tone: "warn",
+    label: "deviceAgent:battery.alertType.CHRONIC_HEAT",
+    icon: "battery-alert-variant-outline",
+  }, "只有一条：不写 +N；关注级橙色");
+  assert.equal(getDeviceAgentBatteryAlertTag(device(), t), null);
+  assert.equal(getDeviceAgentBatteryAlertTag(device({ batteryAlerts: alerts, revokedAtUtc: minutesAgo(1) }), t), null);
+  assert.equal(isDeviceAgentBatteryAbnormal(device({ batteryAlerts: [alerts[3]] })), false, "只有已结案的不算异常");
+  assert.equal(isDeviceAgentBatteryAbnormal(device({ batteryAlerts: alerts, revokedAtUtc: minutesAgo(1) })), false, "已吊销的不算");
+
+  // 「电池异常」筛选：计数、按最高级别排序（告警在前），与门店 / 序列号筛选叠加
+  const list = [
+    device({ deviceId: "healthy" }),
+    device({ deviceId: "watch", batteryAlerts: [alert(11, { severity: 1 })] }),
+    device({ deviceId: "alert", storeCode: "1013", batteryAlerts: [alert(12, { severity: 2 })] }),
+    device({ deviceId: "watch-2", batteryAlerts: [alert(13, { severity: 1 })] }),
+    device({ deviceId: "revoked", revokedAtUtc: minutesAgo(5), batteryAlerts: [alert(14, { severity: 2 })] }),
+  ];
+  assert.equal(countDeviceAgentListFilters(list, NOW).battery, 3);
+  assert.deepEqual(
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    ["alert", "watch", "watch-2"],
+  );
+  assert.deepEqual(
+    filterDeviceAgentDevices(list, { filter: "battery", storeCode: "1042", serialKeyword: "" }, NOW).map((item) => item.deviceId),
+    ["watch", "watch-2"],
+  );
+  assert.equal(parseDeviceAgentListFilter("battery"), "battery");
+  assert.equal(parseDeviceAgentListFilter("locked"), "locked");
+  assert.equal(parseDeviceAgentListFilter("BATTERY"), null);
+  assert.equal(parseDeviceAgentListFilter(""), null);
+  assert.equal(parseDeviceAgentListFilter(undefined), null);
+}
+
 // ───────── 卡片标签 ─────────
 assert.equal(getDeviceAgentKioskTag(device(), t), null, "没上报锁机状态");
 assert.equal(getDeviceAgentKioskTag(device({ kioskState: "LOCKED" }), t)?.tone, "info");
@@ -163,7 +323,7 @@ assert.equal(
     findDeviceInScope: true,
     findDeviceReporting: true,
     canFindDevice: true,
-    lastHeartbeat: { apps: [], policyProblems: [], cashier: null, lockReset: null, kiosk: null, sound: null, wakeChannel: { state: "CONNECTED", lastOkAtMs: 1 } },
+    lastHeartbeat: heartbeat({ wakeChannel: { state: "CONNECTED", lastOkAtMs: 1 } }),
   }), t)?.label,
   "deviceAgent:card.findInstant",
 );
