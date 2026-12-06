@@ -71,6 +71,7 @@
     "faceHub": "Face matching",
     "notifications": "Notifications",
     "deviceManagement": "Device management",
+    "deviceAgent": "Device Agent",
     "appInstall": "Install app",
     "appDownloads": "Release Centre",
     "wpfVersions": "WPF versions",
