@@ -131,6 +131,9 @@ const pages = [
       // 电池监控：详情里的电池一节与按需加载的曲线
       'src/pages/PosAdmin/DeviceAgent/BatterySection.tsx',
       'src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx',
+      // 电池监控第 2 期：策略页的电池卡片（提醒开关、判定阈值）与估算健康度的文案键
+      'src/pages/PosAdmin/DeviceAgent/BatteryPolicyCard.tsx',
+      'src/pages/PosAdmin/DeviceAgent/batteryPolicyLogic.ts',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',

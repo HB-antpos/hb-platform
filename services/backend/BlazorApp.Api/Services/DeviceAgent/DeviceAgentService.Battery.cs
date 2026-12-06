@@ -18,8 +18,9 @@ public sealed record DeviceAgentBatteryDailyResult(
     int LocationsPurged);
 
 /// <summary>
-/// 电池监控第 1 期的服务端：收心跳时存样本、跑实时规则；管理端的告警与曲线；每日汇总、长期规则与清理。
-/// 规则本身在 <see cref="DeviceAgentBatteryRules"/>（纯函数）。
+/// 电池监控的服务端：收心跳时存样本、跑实时规则（阈值读策略页）、告警级即时推送；管理端的告警、估算健康度与曲线；
+/// 每日汇总、长期规则（含同店同日发热）与清理。规则本身在 <see cref="DeviceAgentBatteryRules"/>（纯函数），
+/// 提醒（即时推送与 8 点汇总）在 DeviceAgentService.BatteryNotify.cs。
 /// </summary>
 public sealed partial class DeviceAgentService
 {
@@ -73,8 +74,11 @@ public sealed partial class DeviceAgentService
                     && item.Plugged > 0
                     && item.Level != null)
                 .MaxAsync(item => item.Level);
-            var verdicts = DeviceAgentBatteryRules.EvaluateRealtime(recent, pluggedMax7d);
-            await ApplyBatteryVerdictsAsync(device, verdicts, now, "device-agent");
+            var policy = await LoadBatteryPolicyAsync();
+            var verdicts = DeviceAgentBatteryRules.EvaluateRealtime(recent, pluggedMax7d, policy.Thresholds);
+            var (_, _, escalated) = await ApplyBatteryVerdictsAsync(device, verdicts, now, "device-agent");
+            // 告警落库之后、在任何事务之外推送；推送失败只记日志（见 PushBatteryAlertsAsync）。
+            await PushBatteryAlertsAsync(device, escalated, policy, now);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -85,17 +89,20 @@ public sealed partial class DeviceAgentService
     /// <summary>
     /// 把规则结论落到告警表：成立时没开着就新开、开着就更新最后出现时间（级别只升不降，证据换成最新的）；
     /// 已恢复时结案。同一台同一类同时只开一条。
+    /// Escalated 是这一次「新开就是告警级」或「从关注升到告警」的告警（带库里的 Id），即时推送只看这些：
+    /// 持续中的告警每次心跳都会更新，但不会重复进 Escalated。
     /// </summary>
-    private async Task<(int Raised, int Closed)> ApplyBatteryVerdictsAsync(
+    private async Task<(int Raised, int Closed, List<DeviceAgentBatteryAlert> Escalated)> ApplyBatteryVerdictsAsync(
         DeviceAgentDevice device,
         IReadOnlyList<DeviceAgentBatteryVerdict> verdicts,
         DateTime now,
         string actor)
     {
         var actionable = verdicts.Where(item => item.Kind != DeviceAgentBatteryVerdictKind.Keep).ToList();
+        var escalated = new List<DeviceAgentBatteryAlert>();
         if (actionable.Count == 0)
         {
-            return (0, 0);
+            return (0, 0, escalated);
         }
 
         var types = actionable.Select(item => item.AlertType).ToList();
@@ -115,7 +122,7 @@ public sealed partial class DeviceAgentService
                 raised++;
                 if (current.Count == 0)
                 {
-                    await db.Insertable(new DeviceAgentBatteryAlert
+                    var opened = new DeviceAgentBatteryAlert
                     {
                         DeviceRowId = device.Id,
                         DeviceId = device.DeviceId,
@@ -127,11 +134,23 @@ public sealed partial class DeviceAgentService
                         Detail = verdict.Detail,
                         CreatedAt = now,
                         CreatedBy = actor,
-                    }).ExecuteCommandAsync();
+                    };
+                    // 要拿回自增 Id：推送后按 Id 记 NotifiedAtUtc。
+                    opened.Id = await db.Insertable(opened).ExecuteReturnBigIdentityAsync();
+                    if (opened.Severity >= DeviceAgentBatteryRules.SeverityAlert)
+                    {
+                        escalated.Add(opened);
+                    }
+
                     continue;
                 }
 
                 var alert = current[0];
+                if (alert.Severity < DeviceAgentBatteryRules.SeverityAlert && verdict.Severity >= DeviceAgentBatteryRules.SeverityAlert)
+                {
+                    escalated.Add(alert);
+                }
+
                 alert.Severity = Math.Max(alert.Severity, verdict.Severity);
                 alert.Detail = verdict.Detail;
                 alert.LastSeenAtUtc = now;
@@ -149,7 +168,7 @@ public sealed partial class DeviceAgentService
             }
         }
 
-        return (raised, closed);
+        return (raised, closed, escalated);
     }
 
     private async Task<int> CloseBatteryAlertAsync(DeviceAgentBatteryAlert alert, DateTime now, string actor)
@@ -190,6 +209,56 @@ public sealed partial class DeviceAgentService
         catch (Exception error) when (error is not OperationCanceledException)
         {
             logger.LogError(error, "设备管家电池告警读取失败");
+            return new();
+        }
+    }
+
+    /// <summary>估算健康度只看最近这么多天的每日汇总：太久没估出来的不显示，免得把旧电池的数当成现在的。</summary>
+    internal const int BatteryHealthLookbackDays = 30;
+
+    /// <summary>
+    /// 每台平板近 30 天最近一份带估算容量的每日汇总，换算成健康度（机型标称见 <see cref="DeviceAgentBatteryRules.NominalCapacityMah"/>）。
+    /// 汇总表读不出来时只记日志、按没有返回，不拖垮设备列表。
+    /// </summary>
+    private async Task<Dictionary<Guid, DeviceAgentBatteryHealthDto>> LoadBatteryHealthAsync(
+        IReadOnlyCollection<DeviceAgentDevice> devices,
+        DateTime now)
+    {
+        if (devices.Count == 0)
+        {
+            return new();
+        }
+
+        try
+        {
+            var since = DeviceAgentBatteryRules.SydneyToday(now).AddDays(-BatteryHealthLookbackDays)
+                .ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+            var ids = devices.Select(item => item.Id).ToList();
+            var rows = await db.Queryable<DeviceAgentBatteryDaily>()
+                .Where(item => item.StatDate >= since && item.EstimatedCapacityMah != null && ids.Contains(item.DeviceRowId))
+                .ToListAsync();
+            var models = devices.ToDictionary(item => item.Id, item => item.Model);
+            return rows
+                .GroupBy(item => item.DeviceRowId)
+                .ToDictionary(
+                    group => group.Key,
+                    group =>
+                    {
+                        var latest = group.OrderByDescending(item => item.StatDate).First();
+                        var estimate = latest.EstimatedCapacityMah!.Value;
+                        var nominal = DeviceAgentBatteryRules.NominalCapacityMah(models.GetValueOrDefault(group.Key));
+                        return new DeviceAgentBatteryHealthDto
+                        {
+                            EstimatedCapacityMah = estimate,
+                            NominalCapacityMah = nominal,
+                            HealthPercent = DeviceAgentBatteryRules.HealthPercent(estimate, nominal),
+                            StatDate = latest.StatDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        };
+                    });
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogError(error, "设备管家电池估算健康度读取失败");
             return new();
         }
     }
@@ -288,6 +357,7 @@ public sealed partial class DeviceAgentService
                 LastHealth = item.LastHealth,
                 LastCycleCount = item.LastCycleCount,
                 MaxThermalStatus = item.MaxThermalStatus,
+                EstimatedCapacityMah = item.EstimatedCapacityMah,
             }).ToList(),
             Alerts = alerts.Select(ToBatteryAlertDto).ToList(),
         });
@@ -297,27 +367,39 @@ public sealed partial class DeviceAgentService
 
     /// <summary>
     /// 每日任务（悉尼时间 04:10 起由 DeviceAgentBatteryDailyWorker 调）：
-    /// 1. 重算最近 3 个悉尼日的每日汇总（样本最晚可能晚 3 天才补报）；
-    /// 2. 跑长期类规则（长期发热、循环次数）；吊销的平板未结告警一律结案；
+    /// 1. 重算最近 3 个悉尼日的每日汇总（样本最晚可能晚 3 天才补报）；「昨天」那一行记上最近心跳里的循环次数与估算满电容量；
+    /// 2. 跑长期类规则（长期发热、循环次数；阈值读策略页）；长期发热先算「同店所有平板都发热」的日子写进证据；
+    ///    吊销的平板未结告警一律结案；
     /// 3. 实时类告警 24 小时没再成立的结案；
     /// 4. 清理：样本 30 天、每日汇总 400 天、已结案告警 1 年，顺带清所有平板 90 天前的位置记录。
-    /// 可重复执行：同一天跑两次结果一样。
+    /// 可重复执行：同一天跑两次结果一样。长期类告警不即时推送，进 8 点汇总。
     /// </summary>
     public async Task<DeviceAgentBatteryDailyResult> RunBatteryDailyAsync(CancellationToken cancellationToken)
     {
         var now = UtcNow;
         var today = DeviceAgentBatteryRules.SydneyToday(now);
+        var thresholds = (await LoadBatteryPolicyAsync()).Thresholds;
         var devices = await db.Queryable<DeviceAgentDevice>().Where(item => !item.IsDeleted).ToListAsync();
         var dailyRows = 0;
         var raised = 0;
         var closed = 0;
+        var cycleCounts = new Dictionary<Guid, int?>();
         foreach (var device in devices)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var cycleCount = DeviceAgentBatteryRules.ReadCycleCount(device.LastHeartbeatJson);
+            cycleCounts[device.Id] = cycleCount;
+            // 估算满电容量同循环次数：只随当前状态报，记到「昨天」（每日任务凌晨跑，平板通常插着电、电量满，正好满足估算条件）。
+            var estimate = DeviceAgentBatteryRules.EstimateCapacityMah(device.LastHeartbeatJson, device.LastHeartbeatAtUtc, now);
             for (var offset = DeviceAgentBatteryRules.DailyRecomputeDays; offset >= 1; offset--)
             {
-                dailyRows += await RecomputeDailyAsync(device, today.AddDays(-offset), offset == 1 ? cycleCount : null, now);
+                var yesterday = offset == 1;
+                dailyRows += await RecomputeDailyAsync(
+                    device,
+                    today.AddDays(-offset),
+                    yesterday ? cycleCount : null,
+                    yesterday ? estimate : null,
+                    now);
             }
 
             if (device.RevokedAtUtc is not null)
@@ -330,18 +412,36 @@ public sealed partial class DeviceAgentService
                 {
                     closed += await CloseBatteryAlertAsync(alert, now, BatteryDailyActor);
                 }
-
-                continue;
             }
+        }
 
-            var weekStart = today.AddDays(-DeviceAgentBatteryRules.ChronicHeatWindowDays).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-            var todayColumn = today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-            var week = await db.Queryable<DeviceAgentBatteryDaily>()
-                .Where(item => item.DeviceRowId == device.Id && item.StatDate >= weekStart && item.StatDate < todayColumn)
-                .ToListAsync();
-            var (r, c) = await ApplyBatteryVerdictsAsync(
+        // 长期规则要看同店其它平板（同店同日都发热 → 可能是门店环境），所以等所有平板的汇总都重算完再统一判。
+        var active = devices.Where(item => item.RevokedAtUtc is null).ToList();
+        var activeIds = active.Select(item => item.Id).ToHashSet();
+        var storeOf = active.ToDictionary(item => item.Id, item => item.StoreCode);
+        var weekStart = today.AddDays(-DeviceAgentBatteryRules.ChronicHeatWindowDays).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var todayColumn = today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var weekRows = (await db.Queryable<DeviceAgentBatteryDaily>()
+                .Where(item => item.StatDate >= weekStart && item.StatDate < todayColumn)
+                .ToListAsync())
+            .Where(item => activeIds.Contains(item.DeviceRowId))
+            .ToList();
+        var storeWide = DeviceAgentBatteryRules.StoreWideHotDates(
+            weekRows.Select(item => (storeOf[item.DeviceRowId], item)),
+            thresholds);
+        var weekByDevice = weekRows.GroupBy(item => item.DeviceRowId).ToDictionary(group => group.Key, group => group.ToList());
+        foreach (var device in active)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (r, c, _) = await ApplyBatteryVerdictsAsync(
                 device,
-                [DeviceAgentBatteryRules.EvaluateChronicHeat(week), DeviceAgentBatteryRules.EvaluateCycleCount(cycleCount)],
+                [
+                    DeviceAgentBatteryRules.EvaluateChronicHeat(
+                        weekByDevice.GetValueOrDefault(device.Id) ?? [],
+                        thresholds,
+                        storeWide.GetValueOrDefault(device.StoreCode)),
+                    DeviceAgentBatteryRules.EvaluateCycleCount(cycleCounts.GetValueOrDefault(device.Id), thresholds),
+                ],
                 now,
                 BatteryDailyActor);
             raised += r;
@@ -379,8 +479,16 @@ public sealed partial class DeviceAgentService
         return new DeviceAgentBatteryDailyResult(dailyRows, raised, closed, samplesPurged, dailyPurged, alertsPurged, locationsPurged);
     }
 
-    /// <summary>重算一台平板一个悉尼日的汇总：先删后插。这一天没有样本就不动（不删已有的行）。返回写了几行。</summary>
-    private async Task<int> RecomputeDailyAsync(DeviceAgentDevice device, DateOnly date, int? cycleCount, DateTime now)
+    /// <summary>
+    /// 重算一台平板一个悉尼日的汇总：先删后插。这一天没有样本就不动（不删已有的行）。返回写了几行。
+    /// cycleCount / estimatedCapacityMah 为 null 时沿用这一行上次算的值（同一天跑两次、心跳这次不满足估算条件都不会把值抹掉）。
+    /// </summary>
+    private async Task<int> RecomputeDailyAsync(
+        DeviceAgentDevice device,
+        DateOnly date,
+        int? cycleCount,
+        int? estimatedCapacityMah,
+        DateTime now)
     {
         var (startUtc, endUtc) = DeviceAgentBatteryRules.SydneyDayRange(date);
         var until = endUtc + DeviceAgentBatteryRules.GapTolerance;
@@ -390,15 +498,17 @@ public sealed partial class DeviceAgentService
             .OrderBy(item => item.Seq)
             .ToListAsync();
         var column = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-        var previous = cycleCount is null
+        var previous = cycleCount is null || estimatedCapacityMah is null
             ? await db.Queryable<DeviceAgentBatteryDaily>().FirstAsync(item => item.DeviceRowId == device.Id && item.StatDate == column)
             : null;
-        // 循环次数只随当前状态报：只有「昨天」用心跳里的值，更早的日子沿用上次算的。
+        // 循环次数与估算容量只随当前状态报：只有「昨天」用心跳里的值，更早的日子沿用上次算的。
         var row = DeviceAgentBatteryRules.BuildDaily(device.Id, date, samples, cycleCount ?? previous?.LastCycleCount, now);
         if (row is null)
         {
             return 0;
         }
+
+        row.EstimatedCapacityMah = estimatedCapacityMah ?? previous?.EstimatedCapacityMah;
 
         await db.Deleteable<DeviceAgentBatteryDaily>()
             .Where(item => item.DeviceRowId == device.Id && item.StatDate == column)

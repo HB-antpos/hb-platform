@@ -1,5 +1,7 @@
 // 设备管家的判断逻辑。前半段照搬网页端 apps/web/src/pages/PosAdmin/DeviceAgent/logic.ts（同名同义，改那边要同步这里）；
 // 后半段是员工 App 才有的：在线判定、顶部计数与筛选、OSM 瓦片拼图换算、系统地图链接、错误码取值。
+// 电池监控的判断在 battery-logic.ts（照网页端 batteryLogic.ts）。
+import { getDeviceAgentBatteryMaxSeverity, isDeviceAgentBatteryAbnormal } from "./battery-logic";
 import type {
   DeviceAgentCommand,
   DeviceAgentDevice,
@@ -289,11 +291,19 @@ export function isDeviceAgentKioskEngaged(device: DeviceAgentDevice): boolean {
   return !device.revokedAtUtc && (device.kioskState === "LOCKED" || device.kioskState === "MAINTENANCE");
 }
 
-export type DeviceAgentListFilter = "all" | "online" | "offline" | "locked";
+/** 顶部计数（等于筛选）：全部 / 在线 / 离线 / 锁机中 / 电池异常（有未结电池告警）。 */
+export const DEVICE_AGENT_LIST_FILTERS = ["all", "online", "offline", "locked", "battery"] as const;
+export type DeviceAgentListFilter = (typeof DEVICE_AGENT_LIST_FILTERS)[number];
+
+/** 列表页搜索参数 filter（如推送「每日电池汇总」带来的 filter=battery）：认识的才用，其余返回 null（按默认「全部」）。 */
+export function parseDeviceAgentListFilter(value: string | null | undefined): DeviceAgentListFilter | null {
+  return value && (DEVICE_AGENT_LIST_FILTERS as readonly string[]).includes(value) ? (value as DeviceAgentListFilter) : null;
+}
 
 export function matchesDeviceAgentListFilter(device: DeviceAgentDevice, filter: DeviceAgentListFilter, now = Date.now()): boolean {
   if (filter === "all") return true;
   if (filter === "locked") return isDeviceAgentKioskEngaged(device);
+  if (filter === "battery") return isDeviceAgentBatteryAbnormal(device);
   const connectivity = getDeviceAgentConnectivity(device, now);
   if (filter === "online") return connectivity === "online";
   // 离线含从未上报：都是「现在联系不上」；已吊销的不算在线也不算离线，只在「全部」里。
@@ -306,6 +316,7 @@ export function countDeviceAgentListFilters(devices: DeviceAgentDevice[], now = 
     online: devices.filter((device) => matchesDeviceAgentListFilter(device, "online", now)).length,
     offline: devices.filter((device) => matchesDeviceAgentListFilter(device, "offline", now)).length,
     locked: devices.filter((device) => matchesDeviceAgentListFilter(device, "locked", now)).length,
+    battery: devices.filter((device) => matchesDeviceAgentListFilter(device, "battery", now)).length,
   };
 }
 
@@ -325,6 +336,7 @@ export interface DeviceAgentListQuery {
 /**
  * 筛选 + 排序：顶部计数筛选、门店、序列号关键字（忽略大小写与空白）。
  * 已吊销的沉到最后（多半是同一台平板的旧登记），其余保持主后台的顺序（门店号、登记时间）。
+ * 「电池异常」按最高级别降序（告警在前、关注在后），同级保持原顺序（与网页端一致）。
  */
 export function filterDeviceAgentDevices(devices: DeviceAgentDevice[], query: DeviceAgentListQuery, now = Date.now()): DeviceAgentDevice[] {
   const keyword = query.serialKeyword.replace(/\s/g, "").toUpperCase();
@@ -333,7 +345,13 @@ export function filterDeviceAgentDevices(devices: DeviceAgentDevice[], query: De
     && (!query.storeCode || device.storeCode === query.storeCode)
     && (!keyword || (device.serialNumber ?? "").replace(/\s/g, "").toUpperCase().includes(keyword)),
   );
-  return [...matched.filter((device) => !device.revokedAtUtc), ...matched.filter((device) => device.revokedAtUtc)];
+  const ordered = query.filter === "battery"
+    ? matched
+      .map((device, index) => ({ device, index, severity: getDeviceAgentBatteryMaxSeverity(device) }))
+      .sort((left, right) => right.severity - left.severity || left.index - right.index)
+      .map((entry) => entry.device)
+    : matched;
+  return [...ordered.filter((device) => !device.revokedAtUtc), ...ordered.filter((device) => device.revokedAtUtc)];
 }
 
 /** 已吊销的平板取不到新策略，落后是必然的，不再标出来（与网页端一致）。 */

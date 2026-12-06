@@ -1,10 +1,13 @@
 import {
-  DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  DEVICE_AGENT_BATTERY_THRESHOLD_KEYS,
   DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
+  createDefaultDeviceAgentBatteryPolicy,
   createDefaultDeviceAgentKioskPolicy,
   isValidDeviceAgentBatterySampleInterval,
 } from '../../../services/deviceAgentService'
 import type {
+  DeviceAgentBatteryPolicy,
+  DeviceAgentBatteryThresholdKey,
   DeviceAgentCashierBuild,
   DeviceAgentCommand,
   DeviceAgentDevice,
@@ -22,6 +25,7 @@ import type {
   DeviceAgentUpgradeWindowPolicy,
 } from '../../../types/deviceAgent'
 import { RequestError } from '../../../utils/request'
+import { validateDeviceAgentBatteryThresholds } from './batteryPolicyLogic'
 
 /** 管家只管这三个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致），最后一个是管家自己。 */
 export const DEVICE_AGENT_CASHIER_PACKAGE = 'com.hbweb.posipad'
@@ -491,6 +495,31 @@ function toBatterySampleInterval(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+/**
+ * 电池一节的收尾。表单里没有这一节（旧版主后台读回来的策略）：按默认值提交（5 分钟、提醒关、默认阈值）。
+ * 阈值：缺项（undefined，旧正文没有）用默认值；表单清空（null）留 null 交给校验拦下；数字原样留着。
+ * 按固定的键顺序收，读回来的正文和表单值才能逐字比较「是否改过」。保存时整段提交。
+ */
+function buildDeviceAgentBatteryPolicy(values: Partial<DeviceAgentBatteryPolicy> | undefined): DeviceAgentBatteryPolicy {
+  const defaults = createDefaultDeviceAgentBatteryPolicy()
+  if (!values) {
+    return defaults
+  }
+  const source: Partial<Record<DeviceAgentBatteryThresholdKey, unknown>> = values.thresholds ?? {}
+  const thresholds = defaults.thresholds
+  for (const key of DEVICE_AGENT_BATTERY_THRESHOLD_KEYS) {
+    const value = source[key]
+    if (value !== undefined) {
+      thresholds[key] = typeof value === 'number' && Number.isFinite(value) ? value : null
+    }
+  }
+  return {
+    sampleIntervalMinutes: toBatterySampleInterval(values.sampleIntervalMinutes),
+    notify: { enabled: values.notify?.enabled === true },
+    thresholds,
+  }
+}
+
 // 锁机一节的收尾。默认为真的几个开关只有明确为 false 才算关；表单里没有这一节（旧版主后台）时按默认值。
 function buildDeviceAgentKioskPolicy(values: Partial<DeviceAgentKioskPolicy> | undefined): DeviceAgentKioskPolicy {
   const defaults = createDefaultDeviceAgentKioskPolicy()
@@ -577,12 +606,8 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       allStores: values.findDevice?.allStores === true,
       storeCodes: cleanList(values.findDevice?.storeCodes),
     },
-    // 表单里没有这一节（旧版主后台读回来的策略）：按默认 5 分钟提交。
-    battery: {
-      sampleIntervalMinutes: values.battery
-        ? toBatterySampleInterval(values.battery.sampleIntervalMinutes)
-        : DEVICE_AGENT_DEFAULT_BATTERY_SAMPLE_INTERVAL_MINUTES,
-    },
+    // 表单里没有这一节（旧版主后台读回来的策略）：按默认值提交。
+    battery: buildDeviceAgentBatteryPolicy(values.battery),
   }
 }
 
@@ -614,6 +639,9 @@ export type DeviceAgentPolicyIssueCode =
   | 'kioskAllowedUrlsNeedChrome'
   | 'findDeviceScopeRequired'
   | 'batterySampleIntervalInvalid'
+  | 'batteryThresholdRange'
+  | 'batteryThresholdBelowWatch'
+  | 'batteryThresholdAboveWatch'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
 export type DeviceAgentPolicyIssueField =
@@ -640,13 +668,22 @@ export type DeviceAgentPolicyIssueField =
   | ['kiosk', 'browser', 'allowedUrls']
   | ['findDevice', 'storeCodes']
   | ['battery', 'sampleIntervalMinutes']
+  | ['battery', 'thresholds', DeviceAgentBatteryThresholdKey]
 
 export interface DeviceAgentPolicyIssue {
   code: DeviceAgentPolicyIssueCode
   /** 出错的表单字段路径，用来把提示挂到对应输入框下面。 */
   field: DeviceAgentPolicyIssueField
-  /** 提示里要带出的具体内容（出问题的包名、上限条数），没有就不带。 */
+  /** 提示里要带出的具体内容（出问题的包名、上限条数、对应的关注值），没有就不带。 */
   value?: string | number
+  /** 提示里要带出的可填范围（电池阈值），没有就不带。 */
+  min?: number
+  max?: number
+}
+
+/** 电池「判定阈值」折叠区里的字段：校验出错时要先展开它，提示才看得见。 */
+export function isDeviceAgentBatteryThresholdField(field: DeviceAgentPolicyIssueField) {
+  return field[0] === 'battery' && field[1] === 'thresholds'
 }
 
 /** 「高级」折叠区里的字段：校验出错时要先展开它，提示才看得见。 */
@@ -847,6 +884,17 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
       field: ['battery', 'sampleIntervalMinutes'],
       value: DEVICE_AGENT_MAX_BATTERY_SAMPLE_INTERVAL_MINUTES,
     })
+  }
+  // 电池判定阈值：范围与跨项约束（告警值不低于关注值等），与主后台同一口径，最终以主后台为准。
+  if (document.battery) {
+    for (const issue of validateDeviceAgentBatteryThresholds(document.battery.thresholds)) {
+      issues.push({
+        code: issue.code,
+        field: ['battery', 'thresholds', issue.field],
+        ...(issue.value === undefined ? {} : { value: issue.value }),
+        ...(issue.min === undefined ? {} : { min: issue.min, max: issue.max }),
+      })
+    }
   }
   return issues
 }

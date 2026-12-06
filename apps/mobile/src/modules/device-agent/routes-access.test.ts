@@ -3,7 +3,19 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
-import { buildDeviceAgentDetailHref, deviceAgentKeys, firstParam } from "./routes";
+import {
+  buildDeviceAgentDetailHref,
+  buildDeviceAgentListHref,
+  DEVICE_AGENT_DEFAULT_DETAIL_TAB,
+  DEVICE_AGENT_DETAIL_TABS,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
+  DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
+  deviceAgentKeys,
+  firstParam,
+  parseDeviceAgentDetailTab,
+  readDeviceAgentNotificationDeviceId,
+  resolveDeviceAgentNotificationHref,
+} from "./routes";
 import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
 import { TAB_PATHS, getVisibleTabRouteNames } from "../navigation/default-route";
 import { buildWorkbenchSections } from "../navigation/workbench";
@@ -106,6 +118,39 @@ assert.ok(
 
 // ───────── 路径与缓存键 ─────────
 assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");
+assert.equal(buildDeviceAgentDetailHref("d-1", "battery"), "/device-agent/detail?deviceId=d-1&tab=battery");
+assert.equal(buildDeviceAgentListHref(), "/device-agent");
+assert.equal(buildDeviceAgentListHref("battery"), "/device-agent?filter=battery");
+// 页签：五个，电池放在状态之后；默认仍是「查找设备」，认不出的 tab 参数回到默认
+assert.deepEqual([...DEVICE_AGENT_DETAIL_TABS], ["find", "status", "battery", "lock", "commands"]);
+assert.equal(DEVICE_AGENT_DEFAULT_DETAIL_TAB, "find");
+assert.equal(parseDeviceAgentDetailTab("battery"), "battery");
+assert.equal(parseDeviceAgentDetailTab("lock"), "lock");
+assert.equal(parseDeviceAgentDetailTab(""), "find");
+assert.equal(parseDeviceAgentDetailTab("Battery"), "find");
+assert.equal(parseDeviceAgentDetailTab(undefined), "find");
+
+// 推送 / 收件箱的去向：电池告警带合法 deviceId → 详情「电池」页签，否则列表；每日汇总 → 列表「电池异常」
+{
+  const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT, "device-agent.battery-alert", "与后端通知类型一致");
+  assert.equal(DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY, "device-agent.battery-daily", "与后端通知类型一致");
+  assert.equal(
+    resolveDeviceAgentNotificationHref("device-agent.battery-alert", { deviceId, storeCode: "1042", alertType: "OVERHEAT" }),
+    `/device-agent/detail?deviceId=${deviceId}&tab=battery`,
+  );
+  for (const bad of [undefined, null, "", deviceId.toUpperCase(), `${deviceId}0`, deviceId.slice(1), "../../x", 42, ["x"]]) {
+    assert.equal(readDeviceAgentNotificationDeviceId({ deviceId: bad }), null, `deviceId=${JSON.stringify(bad)} 当没有`);
+    assert.equal(resolveDeviceAgentNotificationHref("device-agent.battery-alert", { deviceId: bad }), "/device-agent", "没有合法 deviceId 进列表");
+  }
+  assert.equal(resolveDeviceAgentNotificationHref("device-agent.battery-alert", undefined), "/device-agent");
+  assert.equal(resolveDeviceAgentNotificationHref("device-agent.battery-alert", [deviceId]), "/device-agent");
+  assert.equal(resolveDeviceAgentNotificationHref("device-agent.battery-daily", { date: "2026-12-06" }), "/device-agent?filter=battery");
+  assert.equal(resolveDeviceAgentNotificationHref("device-agent.battery-daily", { deviceId }), "/device-agent?filter=battery", "每日汇总不看 deviceId");
+  for (const type of ["face.unwelcome-hit", "device-agent.something-new", "DEVICE-AGENT.BATTERY-ALERT", ""]) {
+    assert.equal(resolveDeviceAgentNotificationHref(type, { deviceId }), null, `${type || "(空)"} 不是设备管家电池通知`);
+  }
+}
 assert.equal(firstParam(["x", "y"]), "x");
 assert.equal(firstParam(undefined), "");
 assert.deepEqual(deviceAgentKeys.locations("d-1", 7).slice(0, 3), [...deviceAgentKeys.all, "locations", "d-1"], "刷新按前缀让这台的位置记录失效");
@@ -169,12 +214,25 @@ assert.equal(readJson("src/locales/en/screens/workbench.json").routes.deviceAgen
   }
 }
 assert.ok(readText("src/shared/i18n/i18n.ts").includes("deviceAgent: deviceAgentZh"), "i18n 必须注册 deviceAgent 命名空间");
+
+// 新权限码「接收受管平板电池提醒」：名称 / 描述与主后台种子数据逐字一致（中文），英文不含中文。
+{
+  const code = "DeviceRegistration.DeviceAgent.BatteryAlert";
+  assert.deepEqual(readJson("src/locales/zh/accessPermissions.json").permissions[code], {
+    name: "接收受管平板电池提醒",
+    description: "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）",
+  });
+  assert.deepEqual(readJson("src/locales/en/accessPermissions.json").permissions[code], {
+    name: "Receive managed tablet battery alerts",
+    description: "Receive the daily summary and urgent push alerts about managed Android tablet batteries (Device agent).",
+  });
+}
 assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n ns 列表必须包含 deviceAgent");
 
 // ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
 {
   const moduleDir = "src/modules/device-agent";
-  const sources = ["list-screen.tsx", "detail-screen.tsx", "find-device-tab.tsx", "osm-map.tsx", "lock-tab.tsx", "unlock-code-sheet.tsx", "status-tab.tsx", "commands-tab.tsx", "ui.tsx"]
+  const sources = ["list-screen.tsx", "detail-screen.tsx", "find-device-tab.tsx", "osm-map.tsx", "lock-tab.tsx", "unlock-code-sheet.tsx", "status-tab.tsx", "battery-tab.tsx", "commands-tab.tsx", "ui.tsx"]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
   const imported = [...sources.matchAll(/from "([^"]+)"/g)]

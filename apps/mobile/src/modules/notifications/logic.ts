@@ -1,5 +1,6 @@
 // 通知收件箱的纯逻辑：类型 → 跳转判定、已读状态写回缓存、时间展示、分页合并。不依赖 React Native，可在 Node 下测试。
 import type { InfiniteData } from "@tanstack/react-query";
+import { resolveDeviceAgentNotificationHref } from "../device-agent/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
 import type { NotificationItem, NotificationPage } from "./types";
 
@@ -17,18 +18,23 @@ export function isHighPriority(item: Pick<NotificationItem, "priority">): boolea
   return item.priority >= NOTIFICATION_PRIORITY_HIGH;
 }
 
-/** 点开通知后的去向：只有「人脸比对」合并页（face-hub），页签与筛选由 tab / sub / hitStatus 指定。 */
+/**
+ * 点开通知后的去向：「人脸比对」合并页（face-hub，页签与筛选由 tab / sub / hitStatus 指定），
+ * 或设备管家页面（href 由 device-agent/routes.ts 拼好，与点推送的落点一致）。
+ */
 export type NotificationTarget =
   | { kind: "route"; routeName: "face-hub"; params: FaceHubParams }
+  | { kind: "device-agent"; href: string }
   | { kind: "none" };
 
 /**
  * 打开合并页所需的页签权限：命中页签（Images.View / Hits.View / Review / Notify 任一）
- * 与名单页签（名单 Manage / Approve / Review 任一）。
+ * 与名单页签（名单 Manage / Approve / Review 任一）；以及能不能看设备管家（DeviceRegistration.View，没给按不能看）。
  */
 export interface NotificationTargetAccess {
   canViewHits: boolean;
   canViewList: boolean;
+  canViewDeviceAgent?: boolean;
 }
 
 /**
@@ -36,9 +42,16 @@ export interface NotificationTargetAccess {
  * - 能看命中流：「命中」页签并只看未读（命中通知只发给持 Notify 的人，Notify 隐含查看命中；数字也是这类通知的未读数）；
  * - 否则有名单页签权限：「名单」页签的「命中复核」（兜底，正常不会走到）；
  * - 两者都没有（权限被收回）就不跳转，只标已读。
+ * 设备管家电池告警 / 每日汇总：能看设备管家就去推送同一个落点（告警 → 平板详情「电池」页签或列表，汇总 → 列表「电池异常」），
+ * 不能看就只标已读、不跳转（推送那边由页面自己显示「没有权限」）。
  * 其他类型（含将来新增的）一律是未知类型，只标已读、不跳转。
  */
-export function resolveNotificationTarget(item: Pick<NotificationItem, "type">, access: NotificationTargetAccess): NotificationTarget {
+export function resolveNotificationTarget(
+  item: Pick<NotificationItem, "type"> & { data?: NotificationItem["data"] },
+  access: NotificationTargetAccess,
+): NotificationTarget {
+  const deviceAgentHref = resolveDeviceAgentNotificationHref(item.type, item.data);
+  if (deviceAgentHref) return access.canViewDeviceAgent ? { kind: "device-agent", href: deviceAgentHref } : { kind: "none" };
   if (item.type !== NOTIFICATION_TYPE_FACE_UNWELCOME_HIT) return { kind: "none" };
   if (access.canViewHits) {
     return { kind: "route", routeName: "face-hub", params: { tab: "hits", hitStatus: "unread" } };

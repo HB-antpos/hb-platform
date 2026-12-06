@@ -356,7 +356,7 @@ public sealed class DeviceAgentBatteryDaily
     [SugarColumn(IsNullable = true)]
     public int? LastCycleCount { get; set; }
 
-    /// <summary>估算满电容量（第 2 期）；第 1 期恒为 null。</summary>
+    /// <summary>估算满电容量（mAh，第 2 期起每日任务按最近一次心跳的 CHARGE_COUNTER ÷ 电量% 估，只给「昨天」写；估不出为 null）。</summary>
     [SugarColumn(IsNullable = true)]
     public int? EstimatedCapacityMah { get; set; }
 
@@ -408,7 +408,7 @@ public sealed class DeviceAgentBatteryAlert : BaseEntity
     [SugarColumn(Length = 400, IsNullable = true)]
     public string? Detail { get; set; }
 
-    /// <summary>推送过的时间（第 2 期）；第 1 期恒为 null。</summary>
+    /// <summary>告警级即时推送发出的时间（第 2 期）；同台同类 24 小时内推过就不再推。没推过为 null。</summary>
     [SugarColumn(IsNullable = true)]
     public DateTime? NotifiedAtUtc { get; set; }
 }

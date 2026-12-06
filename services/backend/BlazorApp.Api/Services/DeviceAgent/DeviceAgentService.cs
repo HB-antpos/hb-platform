@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Api.Models;
 using BlazorApp.Api.Services.MobileDeviceActivation;
 using BlazorApp.Shared.Constants;
@@ -62,6 +63,9 @@ public interface IDeviceAgentService
 
     /// <summary>每日任务：汇总、长期规则、清理（由 DeviceAgentBatteryDailyWorker 每天悉尼 04:10 后调一次）。</summary>
     Task<DeviceAgentBatteryDailyResult> RunBatteryDailyAsync(CancellationToken cancellationToken);
+
+    /// <summary>电池每日汇总通知（由 DeviceAgentBatteryDailyWorker 每天悉尼 08:00 后调一次；提醒开关关着或没有告警时不发）。</summary>
+    Task<DeviceAgentBatterySummaryResult> SendBatteryDailySummaryAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -73,7 +77,8 @@ public sealed partial class DeviceAgentService(
     IDeviceAgentSelfArtifactProvider agentArtifacts,
     ILogger<DeviceAgentService> logger,
     TimeProvider? timeProvider = null,
-    DeviceAgentCommandSignal? commandSignal = null) : IDeviceAgentService
+    DeviceAgentCommandSignal? commandSignal = null,
+    INotificationPublisher? notificationPublisher = null) : IDeviceAgentService
 {
     /// <summary>
     /// 唤醒通道一次最多挂多久。要短于各层代理的回源 / 读超时（常见是 30 秒），否则请求会被中间层掐断、管家进退避。
@@ -380,7 +385,8 @@ public sealed partial class DeviceAgentService(
                 Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
             },
             // 电池监控对所有受管平板常开，不分门店；正文里没有或写成 null 时按默认 5 分钟。
-            Battery = new DeviceAgentBatteryPolicy
+            // 只下发采样间隔：阈值与提醒开关只在主后台用（第 2 期），管家收到的 JSON 与第 1 期相同。
+            Battery = new DeviceAgentWireBatteryPolicy
             {
                 SampleIntervalMinutes = document.Battery?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
             },
@@ -759,6 +765,7 @@ public sealed partial class DeviceAgentService(
         var findDevice = await LoadFindDevicePolicyAsync();
         var batteryAlerts = await LoadOpenBatteryAlertsAsync();
         var now = UtcNow;
+        var batteryHealth = await LoadBatteryHealthAsync(devices, now);
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item => ToDto(
                     item,
@@ -766,7 +773,8 @@ public sealed partial class DeviceAgentService(
                     latestFind.GetValueOrDefault(item.Id),
                     findDevice,
                     now,
-                    batteryAlerts.GetValueOrDefault(item.Id)))
+                    batteryAlerts.GetValueOrDefault(item.Id),
+                    batteryHealth.GetValueOrDefault(item.Id)))
                 .ToList());
     }
 
@@ -1036,13 +1044,16 @@ public sealed partial class DeviceAgentService(
         var latestLockReset = await LoadLatestCommandsAsync([device.Id], [DeviceAgentCommandTypes.ResetLockPassword]);
         var latestFind = await LoadLatestCommandsAsync([device.Id], DeviceAgentCommandTypes.FindDevice);
         var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
+        var now = UtcNow;
+        var batteryHealth = await LoadBatteryHealthAsync([device], now);
         return ToDto(
             device,
             latestLockReset.GetValueOrDefault(device.Id),
             latestFind.GetValueOrDefault(device.Id),
             await LoadFindDevicePolicyAsync(),
-            UtcNow,
-            batteryAlerts.GetValueOrDefault(device.Id));
+            now,
+            batteryAlerts.GetValueOrDefault(device.Id),
+            batteryHealth.GetValueOrDefault(device.Id));
     }
 
     /// <summary>当前策略里的「查找设备」一节；还没存过策略、正文读不出来都按不启用。</summary>
@@ -1680,11 +1691,12 @@ public sealed partial class DeviceAgentService(
             return (null, $"没有门店 {missingStore}");
         }
 
-        // 电池监控：整段写成 null 按默认 5 分钟（与旧正文没有这一节一致）；0 表示只在同步时采。
-        var battery = input.Battery ?? new DeviceAgentBatteryPolicy();
-        if (battery.SampleIntervalMinutes is < 0 or > DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes)
+        // 电池监控：整段写成 null 按默认值（与旧正文没有这一节一致）；0 表示只在同步时采。
+        // 第 2 期起还校验提醒开关与判定阈值（见 DeviceAgentBatteryPolicyRules）。
+        var (battery, batteryError) = DeviceAgentBatteryPolicyRules.Normalize(input.Battery);
+        if (battery is null)
         {
-            return (null, $"电池采样间隔要在 0 到 {DeviceAgentBatteryPolicy.MaxSampleIntervalMinutes} 分钟之间");
+            return (null, batteryError);
         }
 
         return (
@@ -1733,7 +1745,7 @@ public sealed partial class DeviceAgentService(
                     AllStores = findDevice.AllStores,
                     StoreCodes = findDeviceStores,
                 },
-                Battery = new DeviceAgentBatteryPolicy { SampleIntervalMinutes = battery.SampleIntervalMinutes },
+                Battery = battery,
             },
             null);
     }
@@ -2093,6 +2105,9 @@ public sealed partial class DeviceAgentService(
             {
                 problems.Add("服务器上的设备管家安装包未就绪");
             }
+
+            // 旧正文里电池一节（或其中的提醒开关、阈值）没有或写成 null：按默认值补齐后返回，网页总能拿到完整的一节。
+            document.Battery = DeviceAgentBatteryPolicyRules.OrDefault(document.Battery);
         }
 
         return new DeviceAgentPolicyDto
@@ -2212,7 +2227,8 @@ public sealed partial class DeviceAgentService(
         DeviceAgentCommand? latestFind,
         DeviceAgentFindDevicePolicy? findDevice,
         DateTime now,
-        List<DeviceAgentBatteryAlertDto>? batteryAlerts = null)
+        List<DeviceAgentBatteryAlertDto>? batteryAlerts = null,
+        DeviceAgentBatteryHealthDto? batteryHealth = null)
     {
         var heartbeat = ParseHeartbeat(device.LastHeartbeatJson);
         var kiosk = ReadKioskStatus(heartbeat, now);
@@ -2231,6 +2247,7 @@ public sealed partial class DeviceAgentService(
             LatestFindCommand = latestFind is null ? null : ToCommandDto(latestFind, now),
             BatteryReporting = DeviceAgentBatteryRules.HasBatterySection(heartbeat),
             BatteryAlerts = batteryAlerts ?? new(),
+            BatteryHealth = batteryHealth,
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             SerialNumber = device.SerialNumber,

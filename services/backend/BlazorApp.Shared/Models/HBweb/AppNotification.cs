@@ -111,4 +111,16 @@ public static class AppNotificationTypes
     /// 发给下单人员授权里能替这些店下单的人；正文为英文，只含订单表名称、分店名与截止时间。Data 只带 formGuid。
     /// </summary>
     public const string SupplierPreorderReminder = "supplier-preorder.reminder";
+
+    /// <summary>
+    /// 受管平板电池告警（过热 / 插电掉电 / 充不进电 / 电池健康新开或升到「告警」级），同台同类 24 小时最多一次。
+    /// 只发给全公司持有 DeviceRegistration.DeviceAgent.BatteryAlert 的人；正文为英文。Data 带 deviceId、storeCode、alertType。
+    /// </summary>
+    public const string DeviceAgentBatteryAlert = "device-agent.battery-alert";
+
+    /// <summary>
+    /// 受管平板电池每日汇总（悉尼 8 点）：过去 24 小时开着过的电池告警（不含「快没电」），没有就不发。
+    /// 收件人同上；正文为英文，只带数量与门店。Data 带 date（悉尼日期 yyyy-MM-dd）。
+    /// </summary>
+    public const string DeviceAgentBatteryDaily = "device-agent.battery-daily";
 }

@@ -93,4 +93,45 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
   }
 }
 
+// ───────── 设备管家电池告警 / 每日汇总 ─────────
+{
+  const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
+  const detail = { kind: "device-agent", href: `/device-agent/detail?deviceId=${deviceId}&tab=battery` } as const;
+  const list = { kind: "device-agent", href: "/device-agent" } as const;
+  const batteryList = { kind: "device-agent", href: "/device-agent?filter=battery" } as const;
+
+  // 电池告警：合法 deviceId（32 位小写十六进制）→ 这台平板详情的「电池」页签
+  assert.deepEqual(
+    resolvePushTarget("device-agent.battery-alert", { notificationId: "n1", type: "device-agent.battery-alert", deviceId, storeCode: "1042", alertType: "OVERHEAT" }),
+    detail,
+  );
+  assert.deepEqual(resolvePushTarget("  device-agent.battery-alert ", { deviceId }), detail, "前后空白容忍");
+  // 没有 / 不合法的 deviceId → 设备管家列表（不把可疑值拼进路由）
+  for (const data of [undefined, null, {}, { deviceId: deviceId.toUpperCase() }, { deviceId: "a/b" }, { deviceId: 42 }, { deviceId: `${deviceId}&tab=lock` }]) {
+    assert.deepEqual(resolvePushTarget("device-agent.battery-alert", data), list, `data=${JSON.stringify(data)} 进列表`);
+  }
+  // 每日汇总 → 设备管家列表 · 只看电池异常
+  assert.deepEqual(resolvePushTarget("device-agent.battery-daily", { notificationId: "n2", type: "device-agent.battery-daily", date: "2026-12-06" }), batteryList);
+  assert.deepEqual(resolvePushTarget("device-agent.battery-daily"), batteryList, "data 省略也可以");
+  // 其它 device-agent.* 不认识：照旧进收件箱
+  assert.deepEqual(resolvePushTarget("device-agent.something-new", { deviceId }), INBOX);
+
+  // 推送与收件箱点同一条：能看设备管家时落点一致；不能看时收件箱只标已读，推送交给目标页显示「没有权限」
+  const cases: { type: string; data: Record<string, string> }[] = [
+    { type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } },
+    { type: "device-agent.battery-alert", data: { storeCode: "1042" } },
+    { type: "device-agent.battery-daily", data: { date: "2026-12-06" } },
+  ];
+  for (const { type, data } of cases) {
+    const pushTarget = resolvePushTarget(type, data);
+    assert.equal(pushTarget.kind, "device-agent");
+    const inboxTarget = resolveNotificationTarget({ type, data }, { canViewHits: false, canViewList: false, canViewDeviceAgent: true });
+    assert.equal(inboxTarget.kind, "device-agent");
+    if (pushTarget.kind === "device-agent" && inboxTarget.kind === "device-agent") {
+      assert.equal(pushTarget.href, inboxTarget.href, `${type}：推送与收件箱同一落点`);
+    }
+    assert.deepEqual(resolveNotificationTarget({ type, data }, { canViewHits: true, canViewList: true, canViewDeviceAgent: false }), { kind: "none" });
+  }
+}
+
 console.log("push-routing.test.ts: ok");

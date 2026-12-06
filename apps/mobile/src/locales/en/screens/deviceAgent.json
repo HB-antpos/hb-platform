@@ -371,14 +371,16 @@
     "loadFailed": "Could not load managed tablets. Pull down to try again.",
     "empty": "No tablets registered yet. To register a new tablet, create an enrolment code in Device Agent on the web.",
     "emptyFiltered": "No tablets match these filters",
-    "notFound": "This tablet could not be found. The list may have changed; go back and refresh."
+    "notFound": "This tablet could not be found. The list may have changed; go back and refresh.",
+    "emptyBattery": "No tablets with battery alerts"
   },
   "webOnlyNote": "Change the policy, register new tablets, revoke or change store on the web (the forms are long for a phone).",
   "counts": {
     "all": "All",
     "online": "Online",
     "offline": "Offline",
-    "locked": "Locked"
+    "locked": "Locked",
+    "battery": "Battery"
   },
   "filters": {
     "allStores": "All stores",
@@ -405,6 +407,7 @@
   "tabs": {
     "find": "Find",
     "status": "Status",
+    "battery": "Battery",
     "lock": "Kiosk",
     "commands": "Commands"
   },
@@ -451,5 +454,98 @@
   "lock": {
     "stateRow": "Kiosk state",
     "notReportedTag": "Not reported"
+  },
+  "battery": {
+    "notReported": "No battery data (device agent too old)",
+    "neverReported": "Not reported yet",
+    "unreadable": "Battery data could not be read",
+    "plugged": {
+      "yes": "Plugged in",
+      "no": "Unplugged"
+    },
+    "plugSource": {
+      "none": "Unplugged",
+      "ac": "AC",
+      "usb": "USB",
+      "wireless": "Wireless",
+      "dock": "Dock",
+      "other": "Other"
+    },
+    "alertType": {
+      "CHRONIC_HEAT": "Running hot",
+      "OVERHEAT": "Overheating",
+      "PLUGGED_DRAIN": "Draining while plugged in",
+      "NOT_CHARGING": "Not charging",
+      "BATTERY_HEALTH": "Battery health problem",
+      "HIGH_CYCLE_COUNT": "High cycle count",
+      "LOW_BATTERY": "Battery low"
+    },
+    "severity": {
+      "1": "Watch",
+      "2": "Alert"
+    },
+    "unknownCode": "Unknown value ({{value}})",
+    "unavailable": {
+      "NOT_REPORTED": "Not provided by this model",
+      "UNSUPPORTED_SDK": "Not supported by this Android version",
+      "PERMISSION_DENIED": "No permission to read",
+      "ERROR": "Read error"
+    },
+    "values": {
+      "status": {
+        "1": "Unknown",
+        "2": "Charging",
+        "3": "Discharging",
+        "4": "Not charging",
+        "5": "Full"
+      },
+      "health": {
+        "1": "Unknown",
+        "2": "Good",
+        "3": "Overheat",
+        "4": "Dead",
+        "5": "Over voltage",
+        "6": "Unspecified failure",
+        "7": "Cold"
+      },
+      "thermalStatus": {
+        "0": "None",
+        "1": "Light",
+        "2": "Moderate",
+        "3": "Severe",
+        "4": "Critical",
+        "5": "Emergency",
+        "6": "Shutting down"
+      }
+    },
+    "fields": {
+      "level": "Level",
+      "status": "Charging status",
+      "plugged": "Power source",
+      "temperature": "Battery temp",
+      "voltage": "Voltage",
+      "health": "Health",
+      "cycleCount": "Cycle count",
+      "thermalStatus": "Thermal status",
+      "sampledAt": "Sampled at"
+    },
+    "alertsTitle": "Open alerts",
+    "alertsNone": "No open alerts",
+    "alertTime": "Started {{opened}} · Last seen {{lastSeen}}",
+    "currentTitle": "Current status",
+    "healthTitle": "Estimated health",
+    "healthNote": "Estimate for reference only; it never raises alerts. Full capacity is worked out from the charge counter while plugged in at 90% or more. Some fuel gauges simply derive this from the design capacity, so the estimate always stays near 100%.",
+    "healthNone": "No estimate yet. The tablet needs to report while plugged in at 90% or more; the estimate appears after the next day's summary.",
+    "healthFields": {
+      "estimated": "Estimated capacity",
+      "nominal": "Rated capacity",
+      "percent": "Estimated health",
+      "date": "Data date"
+    },
+    "healthDate": "{{date}} (Sydney date)",
+    "nominalUnknown": "This model is not in the capacity table",
+    "percentUnknown": "No rated capacity, so it cannot be worked out",
+    "revokedNote": "This tablet has been revoked. The battery data below is the last report before it was revoked.",
+    "chartOnWeb": "For level and temperature charts, and alerts closed in the last 30 days, open Device Agent on the web."
   }
 }

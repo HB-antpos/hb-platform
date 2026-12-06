@@ -120,8 +120,17 @@ public sealed class DeviceAgentWirePolicy
     /// <summary>查找设备（定位上报、远程响铃、唤醒通道）。每份策略都带；旧版管家不认识这一项，直接忽略。</summary>
     public DeviceAgentWireFindDevicePolicy FindDevice { get; init; } = new();
 
-    /// <summary>电池监控的采样间隔。每份策略都带，对所有受管平板一样；旧版管家不认识这一项，直接忽略。</summary>
-    public DeviceAgentBatteryPolicy Battery { get; init; } = new();
+    /// <summary>
+    /// 电池监控的采样间隔。每份策略都带，对所有受管平板一样；旧版管家不认识这一项，直接忽略。
+    /// 只下发采样间隔：阈值与提醒开关只在主后台用，不发给平板（第 2 期起与策略正文的类型分开）。
+    /// </summary>
+    public DeviceAgentWireBatteryPolicy Battery { get; init; } = new();
+}
+
+/// <summary>下发给管家的电池一节。字段名与管家的 PolicyParser 一一对应，改名等于改接口。</summary>
+public sealed class DeviceAgentWireBatteryPolicy
+{
+    public int SampleIntervalMinutes { get; init; } = DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes;
 }
 
 /// <summary>下发给管家的「查找设备」开关：这台平板在不在范围内，已经由服务端按门店算好。</summary>
@@ -241,14 +250,15 @@ public sealed class DeviceAgentPolicyDocument
     /// <summary>查找设备（定位上报 + 远程响铃）。这一项是后加的，旧策略正文里没有，按不启用处理。</summary>
     public DeviceAgentFindDevicePolicy FindDevice { get; set; } = new();
 
-    /// <summary>电池监控（第 1 期只有采样间隔）。这一项是后加的，旧策略正文里没有，按默认 5 分钟处理。</summary>
+    /// <summary>电池监控（采样间隔、提醒开关、判定阈值）。这一项是后加的，旧策略正文里没有，全部按默认值处理。</summary>
     public DeviceAgentBatteryPolicy Battery { get; set; } = new();
 }
 
 /// <summary>
 /// 电池监控：对所有受管平板常开，不跟查找设备的开关和门店范围走（电池数据不涉及隐私，读取也不需要权限）。
 /// 管家插着电每 SampleIntervalMinutes 分钟采一次，没插电每 max(15, SampleIntervalMinutes) 分钟采一次；
-/// 0 表示不排采样闹钟，只在每次同步发心跳前采一条。字段名与管家的 PolicyParser 一一对应。
+/// 0 表示不排采样闹钟，只在每次同步发心跳前采一条。只有采样间隔下发给管家（见 <see cref="DeviceAgentWireBatteryPolicy"/>）。
+/// 第 2 期加了 Notify（提醒总开关）与 Thresholds（判定阈值），旧正文没有这两节时按默认值（提醒关、阈值同第 1 期常量）。
 /// </summary>
 public sealed class DeviceAgentBatteryPolicy
 {
@@ -256,6 +266,95 @@ public sealed class DeviceAgentBatteryPolicy
     public const int MaxSampleIntervalMinutes = 60;
 
     public int SampleIntervalMinutes { get; set; } = DefaultSampleIntervalMinutes;
+
+    /// <summary>电池提醒（站内通知 + 推送）。默认关：先用约两周真实数据校准阈值再打开。</summary>
+    public DeviceAgentBatteryNotifyPolicy Notify { get; set; } = new();
+
+    /// <summary>判定阈值。缺项按默认值（反序列化时属性初始值生效）。</summary>
+    public DeviceAgentBatteryThresholds Thresholds { get; set; } = new();
+}
+
+/// <summary>
+/// 电池提醒总开关：管每天悉尼 8 点的汇总和告警级即时推送（都是站内通知 + App 推送，收件人是持有
+/// DeviceRegistration.DeviceAgent.BatteryAlert 的人）。关着时告警照常开在网页 / App 上，只是不发通知。
+/// </summary>
+public sealed class DeviceAgentBatteryNotifyPolicy
+{
+    public bool Enabled { get; set; }
+}
+
+/// <summary>
+/// 电池判定阈值（方案「判定规则和默认阈值」）。默认值就是第 1 期写在主后台里的常量。
+/// 不在这里的都写死：42 / 45 ℃ 两条汇总线（是每日汇总表的列定义）、7 天窗口、60 分钟 / 2 小时 / 4 小时三个掉电窗口、
+/// 刚插电 10 分钟不当起点、≥ 95% 不当起点、80–90% 充电上限识别、温控级别 3、24 小时陈旧结案。
+/// 取值范围在 <see cref="DeviceAgentBatteryThresholdLimits"/>，保存策略时逐项校验。
+/// </summary>
+public sealed class DeviceAgentBatteryThresholds
+{
+    /// <summary>过热：最近两个样本都 ≥ 该温度（℃）。</summary>
+    public int OverheatC { get; set; } = 50;
+
+    /// <summary>发热日：一天里电池 ≥ 45 ℃ 累计满这么多分钟。</summary>
+    public int HotDayMinutes { get; set; } = 60;
+
+    /// <summary>长期发热：近 7 天发热日 ≥ 该值为关注。</summary>
+    public int ChronicHeatWatchDays { get; set; } = 3;
+
+    /// <summary>长期发热：近 7 天发热日 ≥ 该值为告警。</summary>
+    public int ChronicHeatAlertDays { get; set; } = 5;
+
+    /// <summary>插电掉电：60 分钟内掉 ≥ 该百分点为关注。</summary>
+    public int DrainWatch60MinPercent { get; set; } = 5;
+
+    /// <summary>插电掉电：4 小时内掉 ≥ 该百分点为关注。</summary>
+    public int DrainWatch4HourPercent { get; set; } = 8;
+
+    /// <summary>插电掉电：2 小时内掉 ≥ 该百分点为告警。</summary>
+    public int DrainAlert2HourPercent { get; set; } = 10;
+
+    /// <summary>插电掉电时电量低于该值直接升告警；同时是「充不进电」直接升告警的电量线。0 = 不按电量升级。</summary>
+    public int DrainCriticalLevel { get; set; } = 30;
+
+    /// <summary>充不进电：插着电不充连续满该分钟为关注。</summary>
+    public int NotChargingWatchMinutes { get; set; } = 30;
+
+    /// <summary>充不进电：连续满该分钟为告警。</summary>
+    public int NotChargingAlertMinutes { get; set; } = 120;
+
+    /// <summary>充不进电：电量 ≥ 该值不判。</summary>
+    public int NotChargingLevelCeiling { get; set; } = 80;
+
+    /// <summary>快没电：没插电且电量 ≤ 该值为关注（只标不推）。</summary>
+    public int LowBatteryWatchLevel { get; set; } = 20;
+
+    /// <summary>快没电：≤ 该值为告警（只标不推）。</summary>
+    public int LowBatteryAlertLevel { get; set; } = 10;
+
+    public int CycleCountWatch { get; set; } = 800;
+
+    public int CycleCountAlert { get; set; } = 1000;
+}
+
+/// <summary>阈值的取值范围（含两端）。与 Web 策略页的输入框范围一致；跨字段约束（告警不低于关注）在校验里另查。</summary>
+public static class DeviceAgentBatteryThresholdLimits
+{
+    public const int OverheatCMin = 45;
+    public const int OverheatCMax = 70;
+    public const int HotDayMinutesMin = 10;
+    public const int HotDayMinutesMax = 720;
+    public const int ChronicHeatDaysMax = 7;
+    public const int DrainPercentMin = 1;
+    public const int DrainPercentMax = 50;
+    public const int DrainCriticalLevelMax = 99;
+
+    /// <summary>
+    /// 「充不进电」的时长上限：实时规则只看最近 4 小时的样本，持续时长最多算到不足 4 小时，
+    /// 按 5 分钟采样（或只随 15 分钟心跳采）留出余量取 210 分钟，超过就永远判不出来。
+    /// </summary>
+    public const int NotChargingMinutesMin = 10;
+    public const int NotChargingMinutesMax = 210;
+    public const int LowBatteryWatchLevelMax = 99;
+    public const int CycleCountMax = 100_000;
 }
 
 /// <summary>
@@ -562,6 +661,27 @@ public sealed class DeviceAgentDeviceDto
 
     /// <summary>这台平板未结案的电池告警，按级别降序、开始时间降序；没有为空列表。</summary>
     public List<DeviceAgentBatteryAlertDto> BatteryAlerts { get; init; } = new();
+
+    /// <summary>估算健康度（第 2 期，只显示、不告警）：近 30 天最近一份带估算容量的每日汇总；没有为 null。</summary>
+    public DeviceAgentBatteryHealthDto? BatteryHealth { get; init; }
+}
+
+/// <summary>
+/// 估算健康度。估算满电容量 = CHARGE_COUNTER ÷ 电量%（电量 ≥ 90% 且插着电时，每日任务按最近一次心跳算）。
+/// 有的电量计只是按设计容量倒推，估出来永远约等于 100%，所以只是参考。
+/// </summary>
+public sealed class DeviceAgentBatteryHealthDto
+{
+    public int EstimatedCapacityMah { get; init; }
+
+    /// <summary>机型标称容量；主后台对照表里没有这个机型为 null。</summary>
+    public int? NominalCapacityMah { get; init; }
+
+    /// <summary>round(估算 ÷ 标称 × 100)；没有标称为 null。</summary>
+    public int? HealthPercent { get; init; }
+
+    /// <summary>来自哪一天的每日汇总（悉尼日期 yyyy-MM-dd）。</summary>
+    public string StatDate { get; init; } = string.Empty;
 }
 
 /// <summary>一次电池异常。AlertType 见 <see cref="DeviceAgentBatteryAlertTypes"/>；Severity 1 关注、2 告警。</summary>
@@ -626,6 +746,9 @@ public sealed class DeviceAgentBatteryDailyDto
     public int? LastHealth { get; init; }
     public int? LastCycleCount { get; init; }
     public int? MaxThermalStatus { get; init; }
+
+    /// <summary>估算满电容量（mAh，第 2 期）；这一天没估出来为 null。</summary>
+    public int? EstimatedCapacityMah { get; init; }
 }
 
 /// <summary>一台平板的位置记录（新的在前）。坐标属于敏感信息，只走这个要单独权限的接口。</summary>

@@ -1,35 +1,46 @@
-// 设备管家 · 平板详情：顶栏写「门店 · 厂商」和「序列号 · 在线状态」，下面四个页签：查找设备 / 状态 / 锁机 / 指令记录。
+// 设备管家 · 平板详情：顶栏写「门店 · 厂商」和「序列号 · 在线状态」，下面五个页签：查找设备 / 状态 / 电池 / 锁机 / 指令记录。
+// 默认打开「查找设备」；搜索参数 tab 可直接打开某一页（电池告警推送带 tab=battery）。
 // 主后台没有单台查询接口：详情从列表缓存里按设备编号取，刷新就是重读列表（和位置记录）。
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { RefreshControl, ScrollView } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Snackbar } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { BatteryTab } from "./battery-tab";
 import { CommandsTab } from "./commands-tab";
 import { FindDeviceTab } from "./find-device-tab";
 import { useDeviceAgentAccess, useDeviceAgentDevices, useDeviceAgentPolicyVersion, useMinuteClock } from "./hooks";
 import { LockTab } from "./lock-tab";
 import { formatDeviceAgentTitle, getDeviceAgentConnectivityTag } from "./presentation";
-import { DEVICE_AGENT_ROUTES, deviceAgentKeys, firstParam } from "./routes";
+import {
+  DEVICE_AGENT_DETAIL_TABS,
+  DEVICE_AGENT_ROUTES,
+  deviceAgentKeys,
+  firstParam,
+  parseDeviceAgentDetailTab,
+  type DeviceAgentDetailTab,
+} from "./routes";
 import { StatusTab } from "./status-tab";
 import { DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, UnderlineTabs, deviceAgentStyles } from "./ui";
-
-type DetailTab = "find" | "status" | "lock" | "commands";
-const TABS: DetailTab[] = ["find", "status", "lock", "commands"];
 
 export function DeviceAgentDetailScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { t } = useAppTranslation("deviceAgent");
-  const params = useLocalSearchParams<{ deviceId?: string | string[] }>();
+  const params = useLocalSearchParams<{ deviceId?: string | string[]; tab?: string | string[] }>();
   const deviceId = firstParam(params.deviceId);
+  const requestedTab = parseDeviceAgentDetailTab(firstParam(params.tab));
   const access = useDeviceAgentAccess();
   const devicesQuery = useDeviceAgentDevices(access.canView);
   const policyQuery = useDeviceAgentPolicyVersion(access.canView);
   const now = useMinuteClock();
-  const [tab, setTab] = useState<DetailTab>("find");
+  const [tab, setTab] = useState<DeviceAgentDetailTab>(requestedTab);
+  // 页面没卸载、只换了搜索参数（如在详情页上再点一条电池告警推送）时，跟着切到参数指定的页签。
+  useEffect(() => {
+    setTab(requestedTab);
+  }, [deviceId, requestedTab]);
   const [message, setMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -89,13 +100,14 @@ export function DeviceAgentDetailScreen() {
   return frame(
     formatDeviceAgentTitle(device),
     <>
-      <UnderlineTabs tabs={TABS.map((value) => ({ value, label: t(`tabs.${value}`) }))} value={tab} onChange={setTab} />
+      <UnderlineTabs tabs={DEVICE_AGENT_DETAIL_TABS.map((value) => ({ value, label: t(`tabs.${value}`) }))} value={tab} onChange={setTab} />
       <ScrollView
         contentContainerStyle={deviceAgentStyles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
         {tab === "find" ? <FindDeviceTab device={device} access={access} t={t} onMessage={setMessage} /> : null}
         {tab === "status" ? <StatusTab device={device} policyVersion={policyQuery.data ?? null} now={now} t={t} /> : null}
+        {tab === "battery" ? <BatteryTab device={device} now={now} t={t} /> : null}
         {tab === "lock" ? <LockTab device={device} access={access} t={t} onMessage={setMessage} /> : null}
         {tab === "commands" ? <CommandsTab device={device} t={t} /> : null}
       </ScrollView>

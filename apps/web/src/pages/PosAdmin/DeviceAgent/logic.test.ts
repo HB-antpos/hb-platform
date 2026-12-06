@@ -1,4 +1,8 @@
-import { createDefaultDeviceAgentKioskPolicy } from '../../../services/deviceAgentService'
+import {
+  createDefaultDeviceAgentBatteryPolicy,
+  createDefaultDeviceAgentBatteryThresholds,
+  createDefaultDeviceAgentKioskPolicy,
+} from '../../../services/deviceAgentService'
 import type {
   DeviceAgentCommand,
   DeviceAgentDevice,
@@ -53,6 +57,7 @@ import {
   getDeviceAgentMissingRecommendedRestrictions,
   getDeviceAgentPolicyInvalidReason,
   getDeviceAgentWindowLength,
+  isDeviceAgentBatteryThresholdField,
   isDeviceAgentKioskAdvancedField,
   isDeviceAgentPolicyConflict,
   isSameDeviceAgentPolicyDocument,
@@ -122,6 +127,7 @@ function device(overrides: Partial<DeviceAgentDevice> = {}): DeviceAgentDevice {
     latestFindCommand: null,
     batteryReporting: false,
     batteryAlerts: [],
+    batteryHealth: null,
     ...overrides,
   }
 }
@@ -159,7 +165,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
     screen: { keyguardDisabled: false, stayOnWhilePluggedIn: false },
     kiosk: createDefaultDeviceAgentKioskPolicy(),
     findDevice: { enabled: false, allStores: false, storeCodes: [] },
-    battery: { sampleIntervalMinutes: 5 },
+    battery: createDefaultDeviceAgentBatteryPolicy(),
     ...overrides,
   }
 }
@@ -1179,7 +1185,9 @@ assertEqual(
 )
 
 // 策略：电池采样间隔 0–60 的整数（与主后台同一条规则）。
-const batteryDoc = (sampleIntervalMinutes: number | null) => policyDocument({ battery: { sampleIntervalMinutes } })
+const batteryDoc = (sampleIntervalMinutes: number | null) => policyDocument({
+  battery: { ...createDefaultDeviceAgentBatteryPolicy(), sampleIntervalMinutes },
+})
 for (const valid of [0, 1, 5, 60]) {
   assertEqual(issueCodes(batteryDoc(valid)), '', `采样间隔 ${valid} 合法`)
 }
@@ -1206,6 +1214,79 @@ assertEqual(
   '填的采样间隔原样提交',
 )
 assert(!isSameDeviceAgentPolicyDocument(policyDocument(), batteryDoc(10)), '采样间隔变了算改动')
+
+// 策略：电池提醒开关与判定阈值（第 2 期）。只给主后台用，表单读写要能来回，保存时整段提交。
+const defaultThresholds = createDefaultDeviceAgentBatteryThresholds()
+const thresholdDoc = (overrides: Partial<typeof defaultThresholds>) => policyDocument({
+  battery: { ...createDefaultDeviceAgentBatteryPolicy(), thresholds: { ...defaultThresholds, ...overrides } },
+})
+assertEqual(
+  JSON.stringify(buildDeviceAgentPolicyDocument(policyDocument({ battery: undefined as never })).battery),
+  JSON.stringify({ sampleIntervalMinutes: 5, notify: { enabled: false }, thresholds: defaultThresholds }),
+  '旧正文没有电池这一节：5 分钟、提醒关、默认阈值整段提交',
+)
+const legacyBattery = buildDeviceAgentPolicyDocument(policyDocument({
+  battery: { sampleIntervalMinutes: 10 } as never,
+})).battery
+assertEqual(legacyBattery.sampleIntervalMinutes, 10, '只有采样间隔的旧写法：采样间隔照留')
+assertEqual(legacyBattery.notify.enabled, false, '没有提醒开关时按关')
+assertEqual(JSON.stringify(legacyBattery.thresholds), JSON.stringify(defaultThresholds), '没有阈值时按默认值提交')
+const partialBattery = buildDeviceAgentPolicyDocument(policyDocument({
+  battery: {
+    sampleIntervalMinutes: 5,
+    notify: { enabled: 'yes' as never },
+    // overheatC 被清空（null）、hotDayMinutes 缺项（旧正文）、cycleCountWatch 改过。
+    thresholds: { overheatC: null, cycleCountWatch: 900 } as never,
+  },
+})).battery
+assertEqual(partialBattery.notify.enabled, false, '提醒开关只认真正的 true')
+assertEqual(partialBattery.thresholds.overheatC, null, '清空的阈值收成 null，交给校验拦下')
+assertEqual(partialBattery.thresholds.hotDayMinutes, 60, '缺项的阈值用默认值')
+assertEqual(partialBattery.thresholds.cycleCountWatch, 900, '改过的阈值原样提交')
+assertEqual(
+  Object.keys(partialBattery.thresholds).join(','),
+  Object.keys(defaultThresholds).join(','),
+  '阈值按固定的键顺序收，「是否改过」才能逐字比较',
+)
+assertEqual(issueCodes(thresholdDoc({})), '', '默认阈值合法')
+assertEqual(
+  issueCodes(thresholdDoc({ overheatC: null })),
+  'batteryThresholdRange@battery.thresholds.overheatC',
+  '清空的阈值要拦下，提示挂在对应输入框下面',
+)
+const rangeIssue = validateDeviceAgentPolicyDocument(thresholdDoc({ overheatC: 71 }))[0]
+assert(rangeIssue?.min === 45 && rangeIssue.max === 70, '越界提示里带出可填范围')
+assertEqual(
+  issueCodes(thresholdDoc({ chronicHeatWatchDays: 4, chronicHeatAlertDays: 3 })),
+  'batteryThresholdBelowWatch@battery.thresholds.chronicHeatAlertDays',
+  '告警天数不能少于关注天数',
+)
+assertEqual(
+  validateDeviceAgentPolicyDocument(thresholdDoc({ chronicHeatWatchDays: 4, chronicHeatAlertDays: 3 }))[0]?.value,
+  4,
+  '跨项提示里带出关注值',
+)
+assertEqual(
+  issueCodes(thresholdDoc({ lowBatteryWatchLevel: 15, lowBatteryAlertLevel: 20 })),
+  'batteryThresholdAboveWatch@battery.thresholds.lowBatteryAlertLevel',
+  '快没电的告警电量不能高于关注电量',
+)
+assertEqual(issueCodes(thresholdDoc({ cycleCountWatch: 1000, cycleCountAlert: 1000 })), '', '告警值等于关注值允许')
+assert(isDeviceAgentBatteryThresholdField(['battery', 'thresholds', 'overheatC']), '阈值字段在折叠区里')
+assert(!isDeviceAgentBatteryThresholdField(['battery', 'sampleIntervalMinutes']), '采样间隔不在折叠区里')
+assert(!isSameDeviceAgentPolicyDocument(policyDocument(), thresholdDoc({ overheatC: 55 })), '阈值变了算改动')
+assert(
+  !isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({
+    battery: { ...createDefaultDeviceAgentBatteryPolicy(), notify: { enabled: true } },
+  })),
+  '提醒开关变了算改动',
+)
+assert(
+  isSameDeviceAgentPolicyDocument(policyDocument(), policyDocument({
+    battery: { sampleIntervalMinutes: 5 } as never,
+  })),
+  '旧正文没有提醒开关和阈值时与默认值视为相同，不误报改动',
+)
 assert(
   isSameDeviceAgentPolicyDocument(policyDocument(), { ...policyDocument(), battery: undefined as never }),
   '旧正文没有电池这一节时与默认 5 分钟视为相同，不误报改动',
@@ -1239,6 +1320,9 @@ const dynamicKeys = [
   ...DEVICE_AGENT_WAKE_CHANNEL_STATES.map((value) => `deviceAgent.findDevice.wakeChannel.${value}`),
   ...[1, 7, 30, 90].map((days) => `deviceAgent.findDevice.location.daysOptions.${days}`),
   ...['locate', 'ring', 'stop_ring'].map((type) => `deviceAgent.findDevice.success.${type}`),
+  // 校验问题按问题码拼键：电池阈值三种。
+  ...['batteryThresholdRange', 'batteryThresholdBelowWatch', 'batteryThresholdAboveWatch']
+    .map((code) => `deviceAgent.policy.issues.${code}`),
 ]
 for (const key of dynamicKeys) {
   assert(hasMessage(deviceAgentMessagesZh as Messages, key), `中文缺少文案键 ${key}`)

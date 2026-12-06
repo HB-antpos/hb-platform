@@ -84,6 +84,82 @@ public sealed class NotificationPlatformTests : IDisposable
     }
 
     [Fact]
+    public async Task Publish_全公司持有权限的人_超管角色_角色授权_直接授权取并集_候选再逐人定论_停用与软删除不算()
+    {
+        const string permission = "DeviceRegistration.DeviceAgent.BatteryAlert";
+        const string hqGuid = "user-hq";
+        const string plainGuid = "user-plain";
+        _db.CodeFirst.InitTables(typeof(Role), typeof(UserRole), typeof(SysUserPermission), typeof(SysRolePermission));
+        _db.Insertable(new List<User>
+        {
+            new() { UserGUID = hqGuid, Username = "hq", IsActive = true },
+            new() { UserGUID = plainGuid, Username = "plain", IsActive = true },
+        }).ExecuteCommand();
+        _db.Insertable(new List<Role>
+        {
+            new() { RoleGUID = "role-admin", RoleName = "Admin", IsActive = true },
+            new() { RoleGUID = "role-hq", RoleName = "HQ Ops", IsActive = true },
+            new() { RoleGUID = "role-staff", RoleName = "StoreStaff", IsActive = true },
+        }).ExecuteCommand();
+        _db.Insertable(new List<UserRole>
+        {
+            new() { UserGUID = ManagerGuid, RoleGUID = "role-admin" },
+            new() { UserGUID = hqGuid, RoleGUID = "role-hq" },
+            new() { UserGUID = plainGuid, RoleGUID = "role-staff" },
+            // 已解除的角色关联不算。
+            new() { UserGUID = plainGuid, RoleGUID = "role-hq", IsDeleted = true },
+        }).ExecuteCommand();
+        _db.Insertable(new List<SysRolePermission>
+        {
+            new() { RoleGuid = "role-hq", PermissionCode = permission },
+            new() { RoleGuid = "role-staff", PermissionCode = permission, IsDeleted = true },
+        }).ExecuteCommand();
+        _db.Insertable(new List<SysUserPermission>
+        {
+            // 直接授权按忽略大小写匹配（与 UserHasPermissionAsync 一致）；停用账号即便有授权也不收。
+            new() { UserGuid = CashierGuid, PermissionCode = permission.ToUpperInvariant() },
+            new() { UserGuid = InactiveGuid, PermissionCode = permission },
+        }).ExecuteCommand();
+
+        // 严格模拟：只有候选人（超管、角色授权、直接授权的启用账号）会被逐人定论；plain 与 OtherStore 根本不该被问到。
+        _roleService
+            .Setup(service => service.UserHasPermissionAsync(ManagerGuid, permission))
+            .ReturnsAsync(ApiResponse<bool>.OK(true));
+        _roleService
+            .Setup(service => service.UserHasPermissionAsync(hqGuid, permission))
+            .ReturnsAsync(ApiResponse<bool>.OK(true));
+        // 定论以 RoleService 为准：候选查询宽了（这里模拟定论为否），照样不发。
+        _roleService
+            .Setup(service => service.UserHasPermissionAsync(CashierGuid, permission))
+            .ReturnsAsync(ApiResponse<bool>.OK(false));
+
+        var result = await CreatePublisher().PublishAsync(Request(NotificationAudience.ForPermissionHolders(permission)));
+
+        Assert.Equal(2, result.RecipientCount);
+        var recipients = await _db.Queryable<AppNotificationRecipient>()
+            .Where(row => row.NotificationId == result.NotificationId)
+            .Select(row => row.UserGUID)
+            .ToListAsync();
+        Assert.Equal([hqGuid, ManagerGuid], recipients.Order(StringComparer.Ordinal));
+        _roleService.Verify(service => service.UserHasPermissionAsync(plainGuid, It.IsAny<string>()), Times.Never);
+        _roleService.Verify(service => service.UserHasPermissionAsync(InactiveGuid, It.IsAny<string>()), Times.Never);
+        _roleService.Verify(service => service.UserHasPermissionAsync(OtherStoreGuid, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Publish_全公司持有权限的人_没有任何人持有时不发也不报错()
+    {
+        _db.CodeFirst.InitTables(typeof(Role), typeof(UserRole), typeof(SysUserPermission), typeof(SysRolePermission));
+
+        var result = await CreatePublisher().PublishAsync(
+            Request(NotificationAudience.ForPermissionHolders("DeviceRegistration.DeviceAgent.BatteryAlert")));
+
+        Assert.Null(result.NotificationId);
+        Assert.Equal(0, result.RecipientCount);
+        Assert.Empty(_dispatcher.Sent);
+    }
+
+    [Fact]
     public async Task Publish_门店不带权限要求时_全部启用成员都收到()
     {
         var result = await CreatePublisher().PublishAsync(Request(NotificationAudience.ForStore(StoreCode)));

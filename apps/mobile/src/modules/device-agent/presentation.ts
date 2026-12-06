@@ -1,5 +1,14 @@
 // 设备管家的展示规则（纯函数，不依赖 React Native）：标签色调、文案键、时间格式。
-// 文案键都在 deviceAgent 命名空间下，与网页端 deviceAgentMessages 同一套键。
+// 文案键都在 deviceAgent 命名空间下，与网页端 deviceAgentMessages 同一套键（电池一节 battery.* 是员工 App 自己的键，措辞照网页端）。
+import {
+  getDeviceAgentBatteryAlertType,
+  getDeviceAgentBatteryCellState,
+  getDeviceAgentBatteryCodeKey,
+  getDeviceAgentBatterySummary,
+  getDeviceAgentOpenBatteryAlerts,
+  getDeviceAgentPlugSources,
+  type DeviceAgentBatteryCodeField,
+} from "./battery-logic";
 import {
   getDeviceAgentAge,
   getDeviceAgentCommandDelivery,
@@ -8,7 +17,7 @@ import {
   type DeviceAgentAge,
   type DeviceAgentCommandStage,
 } from "./logic";
-import type { DeviceAgentDevice, DeviceAgentKioskState } from "./types";
+import type { DeviceAgentBatteryAlertSeverity, DeviceAgentDevice, DeviceAgentKioskState } from "./types";
 
 export type DeviceAgentTone = "ok" | "warn" | "info" | "muted" | "danger";
 
@@ -135,3 +144,82 @@ export const DEVICE_AGENT_ERROR_KEYS: Record<string, string> = Object.fromEntrie
     "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE",
   ].map((code) => [code, `deviceAgent:errors.${code}`]),
 );
+
+// ---------- 电池 ----------
+
+/** 电池告警级别的色调：1 关注橙色、2 告警红色（与网页端 orange / red 对应）。 */
+export const DEVICE_AGENT_BATTERY_SEVERITY_TONES: Record<DeviceAgentBatteryAlertSeverity, DeviceAgentTone> = {
+  1: "warn",
+  2: "danger",
+};
+
+/** 告警类型的文字：认识的翻成人话，认不出的（新版主后台加了类型）按原文显示。 */
+export function formatDeviceAgentBatteryAlertType(alertType: string, t: Translate): string {
+  const known = getDeviceAgentBatteryAlertType(alertType);
+  return known ? t(`deviceAgent:battery.alertType.${known}`) : alertType;
+}
+
+/** 枚举字段：认识的取值翻成人话，认不出的写「未知取值（n）」，不把平板上报的数字当文案键用。 */
+export function formatDeviceAgentBatteryCode(field: DeviceAgentBatteryCodeField, value: number, t: Translate): string {
+  const key = getDeviceAgentBatteryCodeKey(field, value);
+  return key ? t(`deviceAgent:battery.values.${field}.${key}`) : t("deviceAgent:battery.unknownCode", { value });
+}
+
+/** 插电类型：「交流」「USB + 无线」；0 为「未插电」；读不到返回 null。 */
+export function formatDeviceAgentPlugType(plugged: number | null | undefined, t: Translate): string | null {
+  const sources = getDeviceAgentPlugSources(plugged);
+  if (sources === null) return null;
+  return sources.length === 0
+    ? t("deviceAgent:battery.plugSource.none")
+    : sources.map((source) => t(`deviceAgent:battery.plugSource.${source}`)).join(" + ");
+}
+
+export interface DeviceAgentBatteryLineModel {
+  text: string;
+  icon: string;
+  /** 没有电池数据（管家过旧 / 读不懂）时灰字。 */
+  muted: boolean;
+}
+
+/**
+ * 卡片上的电池一行：「87% · 插电 · 34.5 ℃」；管家版本过旧写「无电池数据（管家版本过旧）」，读不懂写「电池数据读不懂」。
+ * 已吊销、从未上报的不显示（返回 null）。
+ */
+export function getDeviceAgentBatteryLine(device: DeviceAgentDevice, t: Translate): DeviceAgentBatteryLineModel | null {
+  if (device.revokedAtUtc) return null;
+  const state = getDeviceAgentBatteryCellState(device);
+  if (state === "neverReported") return null;
+  const current = device.lastHeartbeat?.battery?.current ?? null;
+  if (state !== "ok" || !current) {
+    return {
+      text: t(state === "unreadable" ? "deviceAgent:battery.unreadable" : "deviceAgent:battery.notReported"),
+      icon: "battery-unknown",
+      muted: true,
+    };
+  }
+  const summary = getDeviceAgentBatterySummary(current);
+  const text = [
+    summary.level,
+    summary.plugged === null ? null : t(`deviceAgent:battery.plugged.${summary.plugged ? "yes" : "no"}`),
+    summary.temperature,
+  ].filter(Boolean).join(" · ");
+  return {
+    text: text || "—",
+    icon: summary.plugged ? "battery-charging-outline" : "battery-outline",
+    muted: false,
+  };
+}
+
+/** 卡片上的告警标签：取最严重的一条（类型 + 颜色），多条时写「+N」；没有未结告警或已吊销返回 null。 */
+export function getDeviceAgentBatteryAlertTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
+  if (device.revokedAtUtc) return null;
+  const alerts = getDeviceAgentOpenBatteryAlerts(device);
+  const top = alerts[0];
+  if (!top) return null;
+  const label = formatDeviceAgentBatteryAlertType(top.alertType, t);
+  return {
+    tone: DEVICE_AGENT_BATTERY_SEVERITY_TONES[top.severity],
+    label: alerts.length > 1 ? `${label} +${alerts.length - 1}` : label,
+    icon: "battery-alert-variant-outline",
+  };
+}

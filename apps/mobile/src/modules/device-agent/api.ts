@@ -2,12 +2,18 @@
 // 规范化照网页端 apps/web/src/services/deviceAgentService.ts：心跳是平板上报的不可信内容，只白名单映射要显示的字段，
 // 条数与字符串长度都设上限；位置（location）不在白名单里，看位置只能走要 ViewLocation 权限的位置历史接口。
 import type {
+  DeviceAgentBatteryAlert,
+  DeviceAgentBatteryCapabilityField,
+  DeviceAgentBatteryCurrent,
+  DeviceAgentBatteryHealth,
+  DeviceAgentBatteryUnavailableReason,
   DeviceAgentCommand,
   DeviceAgentCommandStatus,
   DeviceAgentDevice,
   DeviceAgentFindCommandType,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatBattery,
   DeviceAgentHeartbeatCashier,
   DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
@@ -40,6 +46,13 @@ const KIOSK_STATES: DeviceAgentKioskState[] = [
 const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
   "STATE", "PENDING_TOO_LONG", "MAINTENANCE_EXPIRED", "RUSTDESK_ACCESSIBILITY_OFF",
 ];
+// 电池（与网页端 deviceAgentService 同一口径）：告警条数设上限；原因只认四种、只认能力类字段。
+const MAX_BATTERY_ALERTS = 50;
+const BATTERY_UNAVAILABLE_REASONS: DeviceAgentBatteryUnavailableReason[] = ["UNSUPPORTED_SDK", "NOT_REPORTED", "PERMISSION_DENIED", "ERROR"];
+const BATTERY_CAPABILITY_FIELDS: DeviceAgentBatteryCapabilityField[] = [
+  "cycleCount", "chargingState", "capacityLevel", "chargeCounterUah", "currentNowUa", "skinTemperatureC", "stateOfHealthPercent",
+];
+const STAT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ["Pending", "Done", "Failed", "Unsupported", "Unknown", "Expired", "Cancelled"];
 // 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
 const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/;
@@ -88,6 +101,16 @@ function clip(value: string | null): string | null {
 
 function clipShort(value: string | null): string | null {
   return value && value.length > MAX_SHORT_TEXT ? `${value.slice(0, MAX_SHORT_TEXT)}…` : value;
+}
+
+function asPercent(value: unknown): number | null {
+  const number = asNullableNumber(value);
+  return number !== null && number >= 0 && number <= 100 ? number : null;
+}
+
+function asPositiveNumber(value: unknown): number | null {
+  const number = asNullableNumber(value);
+  return number !== null && number > 0 ? number : null;
 }
 
 function asMinuteOfDay(value: unknown): number | null {
@@ -171,6 +194,46 @@ function normalizeHeartbeatWakeChannel(value: unknown): DeviceAgentHeartbeatWake
   return { state: clipShort(asNullableString(raw.state)), lastOkAtMs: asNullableNumber(raw.lastOkAtMs) };
 }
 
+/** 电池当前状态：17 个键都是平板上报的数值原样，读不到为 null；只收数字 / 布尔 / 短文本，别的当没有。 */
+function normalizeBatteryCurrent(value: unknown): DeviceAgentBatteryCurrent | null {
+  if (!isRecord(value)) return null;
+  const raw = asRecord(value);
+  return {
+    atMs: asNullableNumber(raw.atMs),
+    level: asPercent(raw.level),
+    status: asNullableNumber(raw.status),
+    plugged: asNullableNumber(raw.plugged),
+    health: asNullableNumber(raw.health),
+    temperatureDeciC: asNullableNumber(raw.temperatureDeciC),
+    voltageMv: asNullableNumber(raw.voltageMv),
+    technology: clipShort(asNullableString(raw.technology)),
+    present: asNullableBoolean(raw.present),
+    cycleCount: asNullableNumber(raw.cycleCount),
+    chargingState: asNullableNumber(raw.chargingState),
+    capacityLevel: asNullableNumber(raw.capacityLevel),
+    chargeCounterUah: asNullableNumber(raw.chargeCounterUah),
+    currentNowUa: asNullableNumber(raw.currentNowUa),
+    thermalStatus: asNullableNumber(raw.thermalStatus),
+    skinTemperatureC: asNullableNumber(raw.skinTemperatureC),
+    stateOfHealthPercent: asPercent(raw.stateOfHealthPercent),
+  };
+}
+
+// 旧版管家不上报电池一节；对象都不是就当没有。原因只认能力类字段、只认四种取值，其余丢掉。
+function normalizeHeartbeatBattery(value: unknown): DeviceAgentHeartbeatBattery | null {
+  if (!isRecord(value)) return null;
+  const raw = asRecord(value);
+  const rawUnavailable = asRecord(raw.unavailable);
+  const unavailable: DeviceAgentHeartbeatBattery["unavailable"] = {};
+  for (const field of BATTERY_CAPABILITY_FIELDS) {
+    const reason = rawUnavailable[field];
+    if (BATTERY_UNAVAILABLE_REASONS.includes(reason as DeviceAgentBatteryUnavailableReason)) {
+      unavailable[field] = reason as DeviceAgentBatteryUnavailableReason;
+    }
+  }
+  return { current: normalizeBatteryCurrent(raw.current), unavailable };
+}
+
 function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
   if (!isRecord(value)) return null;
   const raw = asRecord(value);
@@ -190,6 +253,52 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
     kiosk: normalizeHeartbeatKiosk(raw.kiosk),
     sound: normalizeHeartbeatSound(raw.sound),
     wakeChannel: normalizeHeartbeatWakeChannel(raw.wakeChannel),
+    battery: normalizeHeartbeatBattery(raw.battery),
+  };
+}
+
+// ───────────────────────── 电池告警与估算健康度 ─────────────────────────
+
+function normalizeBatteryAlert(value: unknown): DeviceAgentBatteryAlert | null {
+  const raw = asRecord(value);
+  const id = asNullableNumber(raw.id);
+  const alertType = clipShort(asNullableString(raw.alertType));
+  if (id === null || !alertType) return null;
+  return {
+    id,
+    alertType,
+    // 只认 1 / 2；比 2 还大的（新版主后台加了级别）按「告警」显示，宁可显眼也不漏看（与网页端一致）。
+    severity: (asNullableNumber(raw.severity) ?? 1) >= 2 ? 2 : 1,
+    openedAtUtc: asNullableString(raw.openedAtUtc),
+    lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
+    closedAtUtc: asNullableString(raw.closedAtUtc),
+    detail: clip(asNullableString(raw.detail)),
+  };
+}
+
+export function normalizeDeviceAgentBatteryAlerts(value: unknown): DeviceAgentBatteryAlert[] {
+  return (Array.isArray(value) ? value : []).slice(0, MAX_BATTERY_ALERTS).flatMap((item) => {
+    const alert = normalizeBatteryAlert(item);
+    return alert ? [alert] : [];
+  });
+}
+
+/**
+ * 估算健康度：没有正的估算容量就整节当没有（旧版主后台不返回、或返回 null）。
+ * 标称容量不是正数当没有；健康度不是非负数当没有；日期不是 yyyy-MM-dd 当没有。
+ */
+export function normalizeDeviceAgentBatteryHealth(value: unknown): DeviceAgentBatteryHealth | null {
+  if (!isRecord(value)) return null;
+  const raw = asRecord(value);
+  const estimatedCapacityMah = asPositiveNumber(raw.estimatedCapacityMah);
+  if (estimatedCapacityMah === null) return null;
+  const healthPercent = asNullableNumber(raw.healthPercent);
+  const statDate = asNullableString(raw.statDate);
+  return {
+    estimatedCapacityMah,
+    nominalCapacityMah: asPositiveNumber(raw.nominalCapacityMah),
+    healthPercent: healthPercent !== null && healthPercent >= 0 ? healthPercent : null,
+    statDate: statDate && STAT_DATE_PATTERN.test(statDate) ? statDate : null,
   };
 }
 
@@ -246,6 +355,10 @@ export function normalizeDeviceAgentDevice(value: unknown): DeviceAgentDevice {
     findDeviceReporting: raw.findDeviceReporting === true,
     canFindDevice: raw.canFindDevice === true,
     latestFindCommand: normalizeDeviceAgentCommand(raw.latestFindCommand),
+    // 电池：旧版主后台不返回这几项，按「没上报、没有告警、没有估算」处理。
+    batteryReporting: raw.batteryReporting === true,
+    batteryAlerts: normalizeDeviceAgentBatteryAlerts(raw.batteryAlerts),
+    batteryHealth: normalizeDeviceAgentBatteryHealth(raw.batteryHealth),
   };
 }
 

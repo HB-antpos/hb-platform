@@ -3340,6 +3340,58 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 设备管家电池提醒权限码_缺行报54960_可重复执行只入库一次_不授予任何角色_软删除也不重复插入()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 权限表不存在时：迁移照样能跑（只是不插），门禁也不拦（没有可校验的表）。
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            CREATE TABLE dbo.HbwebSysRolePermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, RoleGuid nvarchar(36) NOT NULL, PermissionCode nvarchar(200) NOT NULL,
+                IsDeleted bit NOT NULL
+            );
+            """);
+
+        // 权限表在、行不在：只读门禁报 54960。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql));
+        Assert.Equal(54960, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.BatteryAlert'
+                  AND Name = N'接收受管平板电池提醒' AND Category = N'系统管理' AND IsDeleted = 0
+                  AND CreatedBy = N'SchemaMigration') <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysRolePermissions) <> 0
+                THROW 54961, 'The permission row is missing, duplicated, or was granted to a role.', 1;
+            """);
+
+        // 有人软删除了这一行：重跑迁移不会再插一行（按 Code 判断），门禁也照样通过（与 ApplySql 同一口径）。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1;");
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 1
+                THROW 54961, 'Re-running the migration inserted a duplicate permission row.', 1;
+            """);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_吊销()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

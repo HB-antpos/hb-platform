@@ -3,6 +3,8 @@ import {
   buildDeviceAgentDevicePath,
   clampDeviceAgentLocationDays,
   DEVICE_AGENT_DEFAULT_LOCATION_DAYS,
+  normalizeDeviceAgentBatteryAlerts,
+  normalizeDeviceAgentBatteryHealth,
   normalizeDeviceAgentCommand,
   normalizeDeviceAgentDevice,
   normalizeDeviceAgentDevices,
@@ -63,6 +65,9 @@ import {
   assert.equal(empty.findDeviceInScope, false);
   assert.equal(empty.canResetLockPassword, false);
   assert.equal(empty.storeCode, "");
+  assert.equal(empty.batteryReporting, false, "旧版主后台不返回电池字段：按没上报处理");
+  assert.deepEqual(empty.batteryAlerts, []);
+  assert.equal(empty.batteryHealth, null);
 
   // 超长的不可信文本截断
   const long = normalizeDeviceAgentDevice({ deviceId: "d-3", model: "x".repeat(800) });
@@ -70,6 +75,99 @@ import {
 
   assert.deepEqual(normalizeDeviceAgentDevices([{ deviceId: "" }, { deviceId: "a" }, null]).map((item) => item.deviceId), ["a"]);
   assert.deepEqual(normalizeDeviceAgentDevices({}), []);
+}
+
+// ───────── 电池：心跳里的电池一节、未结告警、估算健康度 ─────────
+{
+  const device = normalizeDeviceAgentDevice({
+    deviceId: "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c",
+    batteryReporting: true,
+    lastHeartbeat: {
+      battery: {
+        schema: 1,
+        current: {
+          atMs: 1_765_000_000_000,
+          level: 87,
+          status: 2,
+          plugged: 1,
+          health: 2,
+          temperatureDeciC: 345,
+          voltageMv: 4310,
+          technology: "Li-poly",
+          present: true,
+          cycleCount: "12", // 不是数字当没有
+          thermalStatus: 0,
+          stateOfHealthPercent: 140, // 越界当没有
+          currentNowUa: -1250000,
+        },
+        unavailable: {
+          cycleCount: "UNSUPPORTED_SDK",
+          chargingState: "PERMISSION_DENIED",
+          skinTemperatureC: "SOMETHING_ELSE", // 认不出的原因丢掉
+          level: "NOT_REPORTED", // 非能力类字段的原因丢掉
+        },
+        samples: [{ level: 1 }], // 白名单外的键不进状态
+      },
+    },
+    batteryAlerts: [
+      { id: 7, alertType: "OVERHEAT", severity: 2, openedAtUtc: "2026-12-06T07:00:00Z", lastSeenAtUtc: "2026-12-06T07:55:00Z", closedAtUtc: null, detail: "连续 2 个样本 ≥ 50 ℃" },
+      { id: 8, alertType: "NEW_KIND", severity: 5, detail: "x".repeat(800) },
+      { id: 9, alertType: "CHRONIC_HEAT", severity: 0 },
+      { alertType: "OVERHEAT", severity: 2 }, // 没有编号丢弃
+      { id: 10, alertType: "" }, // 没有类型丢弃
+    ],
+    batteryHealth: { estimatedCapacityMah: 9650, nominalCapacityMah: 10200, healthPercent: 95, statDate: "2026-12-05" },
+  });
+  assert.equal(device.batteryReporting, true);
+  const battery = device.lastHeartbeat?.battery;
+  assert.ok(battery?.current);
+  assert.equal(battery.current.level, 87);
+  assert.equal(battery.current.plugged, 1);
+  assert.equal(battery.current.temperatureDeciC, 345);
+  assert.equal(battery.current.cycleCount, null);
+  assert.equal(battery.current.stateOfHealthPercent, null, "健康百分比越界当没有");
+  assert.equal(battery.current.chargingState, null, "缺字段为 null");
+  assert.equal(battery.current.currentNowUa, -1250000);
+  assert.deepEqual(battery.unavailable, { cycleCount: "UNSUPPORTED_SDK", chargingState: "PERMISSION_DENIED" });
+  assert.equal("samples" in (battery as object), false);
+  assert.deepEqual(device.batteryAlerts.map((alert) => [alert.id, alert.alertType, alert.severity]), [
+    [7, "OVERHEAT", 2],
+    [8, "NEW_KIND", 2],
+    [9, "CHRONIC_HEAT", 1],
+  ], "比 2 大的级别按告警，其余按关注");
+  assert.equal(device.batteryAlerts[0].detail, "连续 2 个样本 ≥ 50 ℃");
+  assert.equal(device.batteryAlerts[1].detail?.length, 501, "证据原文超长截断");
+  assert.equal(device.batteryAlerts[2].openedAtUtc, null);
+  assert.deepEqual(device.batteryHealth, { estimatedCapacityMah: 9650, nominalCapacityMah: 10200, healthPercent: 95, statDate: "2026-12-05" });
+
+  // 旧版管家：心跳里没有电池一节；电池一节不是对象当没有；读不懂的当前状态为 null
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { apps: [] } }).lastHeartbeat?.battery, null);
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { battery: [1] } }).lastHeartbeat?.battery, null);
+  assert.deepEqual(normalizeDeviceAgentDevice({ deviceId: "a", lastHeartbeat: { battery: { current: "x" } } }).lastHeartbeat?.battery, {
+    current: null,
+    unavailable: {},
+  });
+
+  // 告警条数上限 50
+  assert.equal(normalizeDeviceAgentBatteryAlerts(Array.from({ length: 80 }, (_, index) => ({ id: index, alertType: "OVERHEAT" }))).length, 50);
+  assert.deepEqual(normalizeDeviceAgentBatteryAlerts("x"), []);
+
+  // 估算健康度：没有正的估算容量整节当没有；标称 / 百分比 / 日期各自兜底
+  assert.equal(normalizeDeviceAgentBatteryHealth(null), null);
+  assert.equal(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 0, healthPercent: 90 }), null);
+  assert.equal(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: "9650" }), null);
+  assert.deepEqual(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 9650, nominalCapacityMah: null, healthPercent: null, statDate: "2026-12-05" }), {
+    estimatedCapacityMah: 9650,
+    nominalCapacityMah: null,
+    healthPercent: null,
+    statDate: "2026-12-05",
+  }, "对照表里没有这个机型：只有估算容量");
+  assert.deepEqual(normalizeDeviceAgentBatteryHealth({ estimatedCapacityMah: 9650, nominalCapacityMah: -1, healthPercent: -3, statDate: "05/12/2026" }), {
+    estimatedCapacityMah: 9650,
+    nominalCapacityMah: null,
+    healthPercent: null,
+    statDate: null,
+  });
 }
 
 // ───────── 指令：认不出的状态按「结果不明」，不能当完成 ─────────

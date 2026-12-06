@@ -181,6 +181,7 @@ function daily(statDate: string, overrides: Partial<DeviceAgentBatteryDaily> = {
     lastHealth: 2,
     lastCycleCount: 132,
     maxThermalStatus: 1,
+    estimatedCapacityMah: null,
     ...overrides,
   }
 }

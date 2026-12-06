@@ -604,6 +604,13 @@ namespace BlazorApp.Shared.Constants
                 /// <summary>让受管平板立即定位、远程响铃或停止响铃（查找设备）。</summary>
                 public const string FindDevice =
                     "DeviceRegistration.DeviceAgent.FindDevice";
+
+                /// <summary>
+                /// 接收受管平板电池提醒（每天悉尼 8 点汇总 + 告警级即时推送，站内通知与 App 推送）。
+                /// 只发总部：默认不授给任何角色，按人授权；超级管理员角色自动拥有。
+                /// </summary>
+                public const string BatteryAlert =
+                    "DeviceRegistration.DeviceAgent.BatteryAlert";
             }
         }
 

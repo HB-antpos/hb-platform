@@ -274,6 +274,23 @@ export interface DeviceAgentBatteryDaily {
   lastHealth: number | null
   lastCycleCount: number | null
   maxThermalStatus: number | null
+  /** 估算满电容量（mAh，第 2 期）：插着电、电量 ≥ 90% 时用充电计数 ÷ 电量% 估出；那天没估出来为 null。 */
+  estimatedCapacityMah: number | null
+}
+
+/**
+ * 估算健康度（主后台取最近一次有估算结果的每日汇总）。只显示、不告警：
+ * 有的机型电量计只是按设计容量倒推，估出来永远约等于 100%。
+ */
+export interface DeviceAgentBatteryHealthEstimate {
+  /** 估算满电容量（mAh），一定是正数。 */
+  estimatedCapacityMah: number
+  /** 机型标称容量（mAh）；主后台的机型对照表里没有这个机型时为 null。 */
+  nominalCapacityMah: number | null
+  /** round(估算 ÷ 标称 × 100)；没有标称容量时为 null。 */
+  healthPercent: number | null
+  /** 来自哪一天的每日汇总（悉尼日期 yyyy-MM-dd）；读不懂为 null。 */
+  statDate: string | null
 }
 
 export interface DeviceAgentBatteryHistory {
@@ -352,6 +369,8 @@ export interface DeviceAgentDevice {
   batteryReporting: boolean
   /** 这台平板未结案的电池告警，按严重程度、开始时间降序；没有为空。 */
   batteryAlerts: DeviceAgentBatteryAlert[]
+  /** 估算健康度；还没有估算结果、或旧版主后台不返回时为 null。 */
+  batteryHealth: DeviceAgentBatteryHealthEstimate | null
 }
 
 /**
@@ -503,12 +522,58 @@ export interface DeviceAgentFindDevicePolicy {
 }
 
 /**
- * 电池采样：插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条。
- * 旧策略正文没有这一节时按 5 分钟。
+ * 电池告警的判定阈值（第 2 期挪到策略页可调）。只给主后台判定用，不下发给管家。
+ * 各项都是整数；表单清空时为 null，保存前拦下。取值范围与跨项约束见页面的 batteryPolicyLogic。
+ */
+export interface DeviceAgentBatteryThresholds {
+  /** 过热：连续 2 个样本 ≥ 该温度（℃）为告警。 */
+  overheatC: number | null
+  /** 一天里电池 ≥ 45 ℃ 累计满这么多分钟算一个「发热日」。 */
+  hotDayMinutes: number | null
+  /** 近 7 天发热日 ≥ 该值为关注。 */
+  chronicHeatWatchDays: number | null
+  /** 近 7 天发热日 ≥ 该值为告警（不少于关注天数）。 */
+  chronicHeatAlertDays: number | null
+  /** 插着电 60 分钟内掉 ≥ 该百分点为关注。 */
+  drainWatch60MinPercent: number | null
+  /** 插着电 4 小时内掉 ≥ 该百分点为关注。 */
+  drainWatch4HourPercent: number | null
+  /** 插着电 2 小时内掉 ≥ 该百分点为告警。 */
+  drainAlert2HourPercent: number | null
+  /** 插电掉电时电量低于该值直接升告警；0 = 不升。 */
+  drainCriticalLevel: number | null
+  /** 插着电不充连续满该分钟为关注。 */
+  notChargingWatchMinutes: number | null
+  /** 插着电不充连续满该分钟为告警（不少于关注分钟数）。 */
+  notChargingAlertMinutes: number | null
+  /** 电量 ≥ 该值不判「充不进电」。 */
+  notChargingLevelCeiling: number | null
+  /** 没插电且电量 ≤ 该值为关注（只在网页 / App 标出，不推送）。 */
+  lowBatteryWatchLevel: number | null
+  /** 没插电且电量 ≤ 该值为告警（不高于关注电量）。 */
+  lowBatteryAlertLevel: number | null
+  /** 循环次数 ≥ 该值为关注。 */
+  cycleCountWatch: number | null
+  /** 循环次数 ≥ 该值为告警（不少于关注次数）。 */
+  cycleCountAlert: number | null
+}
+
+export type DeviceAgentBatteryThresholdKey = keyof DeviceAgentBatteryThresholds
+
+/** 电池提醒（站内通知 + 推送，含每天 8 点汇总与告警级即时推送）总开关。只给主后台用，不下发给管家。 */
+export interface DeviceAgentBatteryNotifyPolicy {
+  enabled: boolean
+}
+
+/**
+ * 电池：采样间隔下发给管家（插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条）；
+ * 提醒开关与判定阈值只在主后台用。旧策略正文没有这一节时按 5 分钟、提醒关、默认阈值。
  */
 export interface DeviceAgentBatteryPolicy {
   /** 0–60 的整数。表单清空时为 null，保存前拦下。 */
   sampleIntervalMinutes: number | null
+  notify: DeviceAgentBatteryNotifyPolicy
+  thresholds: DeviceAgentBatteryThresholds
 }
 
 /** 总部保存的策略正文：只写「要哪一版」，校验值和下载地址由服务端下发时现查。 */

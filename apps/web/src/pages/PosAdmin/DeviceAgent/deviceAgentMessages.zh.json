@@ -368,7 +368,10 @@
         "kioskAllowedUrlTooLong": "每条最多 {{value}} 个字符",
         "kioskAllowedUrlsNeedChrome": "限制网站只对 Chrome 有效：填了网站名单时浏览器包名必须是 com.android.chrome",
         "findDeviceScopeRequired": "请选择要打开查找设备的门店，或打开「全部受管平板」",
-        "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数"
+        "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数",
+        "batteryThresholdRange": "请填 {{min}}–{{max}} 的整数",
+        "batteryThresholdBelowWatch": "不能低于关注值 {{value}}",
+        "batteryThresholdAboveWatch": "不能高于关注值 {{value}}"
       },
       "confirmKioskScopeTitle": "锁机范围变大了",
       "confirmKioskAllStores": "锁机范围改成了全部受管平板。",
@@ -453,7 +456,57 @@
         "title": "电池",
         "sampleIntervalMinutes": "电池采样间隔（分钟）",
         "sampleIntervalMinutesHint": "插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条",
-        "agentNote": "比这项功能旧的设备管家不采电池数据，会忽略这一项。"
+        "agentNote": "比这项功能旧的设备管家不采电池数据，会忽略这一项。",
+        "notify": {
+          "enabled": "电池提醒（站内通知 + 推送）",
+          "enabledHint": "默认关。先用约两周的真实数据把下面的判定阈值校准好再打开，免得误报太多、真出事时没人看。",
+          "noticeTitle": "打开后会这样发",
+          "noticeRecipients": "收件人：持有「接收受管平板电池提醒」权限的人（Admin 自动包含）；这个权限默认不授给其他角色，只发总部。",
+          "noticePush": "即时推送只发「告警」级的过热、插电掉电、充不进电、电池健康异常；同一台平板同一类 24 小时最多推一次。",
+          "noticeDaily": "每天悉尼时间早上 8 点发一条汇总（过去 24 小时里出现过的异常）；没有异常就不发。",
+          "noticeLowBattery": "「快没电」只在网页和 App 上标出，不推送。"
+        },
+        "thresholds": {
+          "title": "判定阈值",
+          "customized": "已调整",
+          "intro": "阈值只给主后台判定告警用，不下发给平板。先看两周真实数据再调；每项下面写了可填范围，保存时以主后台校验为准。",
+          "rangeHint": "范围 {{min}}–{{max}}，默认 {{recommended}}",
+          "fixedNote": "主后台写死、不可调：每日汇总的 42 ℃ / 45 ℃ 两条线、看近 7 天、60 分钟 / 2 小时 / 4 小时三个掉电窗口、刚插电 10 分钟内和电量 ≥ 95% 的点不当掉电起点、80–90% 充电上限识别、温控级别 ≥ 3 算过热、实时类告警 24 小时没再出现自动结案。",
+          "restoreDefaults": "恢复默认阈值",
+          "restoredDefaults": "已恢复成默认阈值，保存后生效",
+          "fields": {
+            "overheatC": "告警：温度 ≥",
+            "hotDayMinutes": "发热日：≥ 45 ℃ 累计",
+            "chronicHeatWatchDays": "关注：发热日 ≥",
+            "chronicHeatAlertDays": "告警：发热日 ≥",
+            "drainWatch60MinPercent": "关注：60 分钟内掉 ≥",
+            "drainWatch4HourPercent": "关注：4 小时内掉 ≥",
+            "drainAlert2HourPercent": "告警：2 小时内掉 ≥",
+            "drainCriticalLevel": "直接升告警：电量低于（0 = 不升）",
+            "notChargingWatchMinutes": "关注：连续不充 ≥",
+            "notChargingAlertMinutes": "告警：连续不充 ≥",
+            "notChargingLevelCeiling": "电量 ≥ 此值不判",
+            "lowBatteryWatchLevel": "关注：电量 ≤",
+            "lowBatteryAlertLevel": "告警：电量 ≤",
+            "cycleCountWatch": "关注：循环次数 ≥",
+            "cycleCountAlert": "告警：循环次数 ≥"
+          },
+          "units": {
+            "celsius": "℃",
+            "minutes": "分钟",
+            "days": "天",
+            "percent": "%",
+            "cycles": "次"
+          },
+          "groups": {
+            "overheat": "连续 2 个样本电池温度 ≥ 该值为告警；健康状态报「过热」、或温控级别 ≥ 3 也算过热（固定）。",
+            "chronicHeat": "一天里电池 ≥ 45 ℃（固定）累计满下面的分钟数算一个「发热日」；看近 7 天（固定）有几个发热日。",
+            "pluggedDrain": "窗口内一直插着电时：60 分钟或 4 小时内掉到关注值为关注，2 小时内掉到告警值为告警（三个窗口固定）；掉电时电量已低于「直接升告警」的值也算告警。",
+            "notCharging": "插着电却显示未在充电或放电，连续满关注 / 告警分钟数；电量不低于上限值时不判；电量已低于上面「直接升告警」的值时直接算告警。",
+            "lowBattery": "没插电且电量 ≤ 关注 / 告警值。只在网页和 App 上标出，不推送。",
+            "cycleCount": "循环次数 ≥ 关注 / 告警值；读不到循环次数的机型不判。"
+          }
+        }
       }
     },
     "kiosk": {
@@ -811,7 +864,8 @@
         "currentNow": "电流",
         "skinTemperature": "机身温度",
         "stateOfHealth": "健康百分比",
-        "sampledAt": "采样时间"
+        "sampledAt": "采样时间",
+        "healthEstimate": "估算健康度"
       },
       "currentNowHint": "正数为充入电池，负数为从电池放出",
       "refreshHint": "重新读取电池告警和曲线",
@@ -859,6 +913,12 @@
           "samples": "样本 {{count}} 条",
           "noData": "这天没有数据"
         }
+      },
+      "health": {
+        "withPercent": "{{percent}}（估算满电 {{estimated}} / 标称 {{nominal}} · {{date}}）",
+        "capacityOnly": "估算满电 {{estimated}} · {{date}}（本机型没有登记标称容量，算不出健康度）",
+        "none": "暂无估算（要在插着电、电量 ≥ 90% 时才算，每天一次）",
+        "hint": "估算，仅供参考，不告警；有的机型电量计按设计容量倒推，会一直接近 100%。"
       }
     }
   }

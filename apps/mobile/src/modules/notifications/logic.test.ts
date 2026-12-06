@@ -57,6 +57,44 @@ assert.deepEqual(resolveNotificationTarget(hit, { canViewHits: false, canViewLis
 for (const type of ["system.test", "face.unwelcome-expiring", "approval.submitted", "", "FACE.UNWELCOME-HIT", "face.unwelcome-hit.v2"]) {
   assert.deepEqual(resolveNotificationTarget({ type }, { canViewHits: true, canViewList: true }), { kind: "none" }, `${type || "(空)"} 按未知类型兜底`);
 }
+// 设备管家电池通知：能看设备管家（DeviceRegistration.View）才跳转，落点与点推送一致；不能看只标已读
+{
+  const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
+  const canView = { canViewHits: false, canViewList: false, canViewDeviceAgent: true };
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } }), canView),
+    { kind: "device-agent", href: `/device-agent/detail?deviceId=${deviceId}&tab=battery` },
+    "电池告警：进这台平板详情的「电池」页签",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: "NOT-A-DEVICE" } }), canView),
+    { kind: "device-agent", href: "/device-agent" },
+    "deviceId 不合法：进设备管家列表",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget({ type: "device-agent.battery-alert" }, canView),
+    { kind: "device-agent", href: "/device-agent" },
+    "没有 data 也能判定",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { date: "2026-12-06" } }), canView),
+    { kind: "device-agent", href: "/device-agent?filter=battery" },
+    "每日汇总：进设备管家列表并只看电池异常",
+  );
+  for (const type of ["device-agent.battery-alert", "device-agent.battery-daily"]) {
+    assert.deepEqual(
+      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true, canViewDeviceAgent: false }),
+      { kind: "none" },
+      `${type}：没有设备管家查看权限只标已读`,
+    );
+    assert.deepEqual(
+      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true }),
+      { kind: "none" },
+      `${type}：没给设备管家权限按不能看`,
+    );
+  }
+  assert.deepEqual(resolveNotificationTarget({ type: "device-agent.unknown" }, canView), { kind: "none" }, "不认识的设备管家类型按未知类型兜底");
+}
 // 跳转参数能被合并页原样解析（页签 / 筛选 / 状态都在白名单内）
 {
   const target = resolveNotificationTarget(hit, { canViewHits: true, canViewList: true });

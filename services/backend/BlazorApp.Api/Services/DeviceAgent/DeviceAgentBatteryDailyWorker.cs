@@ -6,10 +6,13 @@ using Microsoft.Extensions.Logging;
 namespace BlazorApp.Api.Services.DeviceAgent;
 
 /// <summary>
-/// 设备管家电池监控的每日任务触发器：每 30 分钟看一眼，悉尼时间过了 04:10 且今天还没跑成功就跑一次
-/// <see cref="IDeviceAgentService.RunBatteryDailyAsync"/>（重算近 3 天日汇总、长期规则、清理过期数据）。
-/// 失败只记日志，下一拍重试；服务重启后同一天可能再跑一次，任务本身可重复执行（先删后写、按截止时间清理）。
-/// 配置节 DeviceAgentBatteryDaily:Enabled 只用于运维临时停掉。
+/// 设备管家电池监控的每日任务触发器，每 5 分钟看一眼（只是比较时间，不查库）：
+/// 1. 悉尼时间过了 04:10 且今天还没跑成功，就跑一次 <see cref="IDeviceAgentService.RunBatteryDailyAsync"/>
+///    （重算近 3 天日汇总、长期规则、清理过期数据）；
+/// 2. 悉尼时间 08:00–12:00 之间且今天还没发过，就发一次电池汇总通知 <see cref="IDeviceAgentService.SendBatteryDailySummaryAsync"/>
+///    （提醒开关关着、没有告警时不发；过了中午还没发成就算了，免得下午收到「早上」的汇总）。
+/// 失败只记日志，下一拍重试；服务重启后同一天可能再跑一次：每日任务可重复执行（先删后写、按截止时间清理），
+/// 汇总通知有按日期的幂等键，不会重发。配置节 DeviceAgentBatteryDaily:Enabled 只用于运维临时停掉（两件事一起停）。
 /// </summary>
 public sealed class DeviceAgentBatteryDailyWorker(
     IServiceScopeFactory scopeFactory,
@@ -21,21 +24,36 @@ public sealed class DeviceAgentBatteryDailyWorker(
     /// <summary>悉尼时间每天几点之后才跑：避开凌晨休眠与 23:00 前后的全量刷新高峰，且前一天的样本基本都已上报。</summary>
     internal static readonly TimeSpan RunAfterLocalTime = new(4, 10, 0);
 
-    private static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(30);
+    /// <summary>电池汇总通知的发送时段（悉尼时间）：8 点起，到中午为止。</summary>
+    internal static readonly TimeSpan SummaryFromLocalTime = new(8, 0, 0);
+    internal static readonly TimeSpan SummaryUntilLocalTime = new(12, 0, 0);
+
+    /// <summary>5 分钟一拍，汇总在 8:00–8:05 之间发出；每拍只比较时间，到点才开作用域查库。</summary>
+    private static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// 现在该不该跑：悉尼本地时间已过 <see cref="RunAfterLocalTime"/>，且今天还没成功跑过。
+    /// 现在该不该跑每日任务：悉尼本地时间已过 <see cref="RunAfterLocalTime"/>，且今天还没成功跑过。
     /// 抽成纯函数，单元测试直接覆盖时区与跨日的判断。
     /// </summary>
     internal static bool ShouldRun(DateTime utcNow, DateOnly? lastSuccessDate, out DateOnly sydneyToday)
     {
-        var local = TimeZoneInfo.ConvertTimeFromUtc(
-            DateTime.SpecifyKind(utcNow, DateTimeKind.Utc),
-            DeviceAgentBatteryRules.SydneyZone
-        );
+        var local = ToSydney(utcNow);
         sydneyToday = DateOnly.FromDateTime(local);
         return local.TimeOfDay >= RunAfterLocalTime && lastSuccessDate != sydneyToday;
     }
+
+    /// <summary>现在该不该发汇总：悉尼本地时间在 08:00–12:00 之间，且今天还没发过（或判断过不用发）。</summary>
+    internal static bool ShouldSendSummary(DateTime utcNow, DateOnly? lastSummaryDate, out DateOnly sydneyToday)
+    {
+        var local = ToSydney(utcNow);
+        sydneyToday = DateOnly.FromDateTime(local);
+        return local.TimeOfDay >= SummaryFromLocalTime
+            && local.TimeOfDay < SummaryUntilLocalTime
+            && lastSummaryDate != sydneyToday;
+    }
+
+    private static DateTime ToSydney(DateTime utcNow) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc), DeviceAgentBatteryRules.SydneyZone);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -48,6 +66,7 @@ public sealed class DeviceAgentBatteryDailyWorker(
         await DelayAsync(TimeSpan.FromMinutes(2), stoppingToken);
 
         DateOnly? lastSuccessDate = null;
+        DateOnly? lastSummaryDate = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             if (ShouldRun(timeProvider.GetUtcNow().UtcDateTime, lastSuccessDate, out var today))
@@ -76,7 +95,34 @@ public sealed class DeviceAgentBatteryDailyWorker(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "设备管家电池每日任务失败，30 分钟后重试");
+                    logger.LogError(ex, "设备管家电池每日任务失败，稍后重试");
+                }
+            }
+
+            if (ShouldSendSummary(timeProvider.GetUtcNow().UtcDateTime, lastSummaryDate, out var summaryDay))
+            {
+                try
+                {
+                    using var scope = scopeFactory.CreateScope();
+                    var service = scope.ServiceProvider.GetRequiredService<IDeviceAgentService>();
+                    var result = await service.SendBatteryDailySummaryAsync(stoppingToken);
+                    // 发了、开关关着、没有告警都算今天处理完了；只有抛异常才下一拍重试。
+                    lastSummaryDate = summaryDay;
+                    logger.LogInformation(
+                        "设备管家电池汇总通知：{Outcome}，告警 {Alerts} 条、平板 {Devices} 台、收件人 {Recipients} 人",
+                        result.Reason,
+                        result.Alerts,
+                        result.Devices,
+                        result.Recipients
+                    );
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "设备管家电池汇总通知失败，稍后重试");
                 }
             }
 
