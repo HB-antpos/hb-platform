@@ -23,6 +23,7 @@ import {
   DeviceAgentAppCell,
   DeviceAgentBatteryCell,
   DeviceAgentKioskCell,
+  DeviceAgentRegisterCell,
   DeviceAgentStatusTags,
   EMPTY_VALUE,
   TwoLine,
@@ -49,6 +50,7 @@ import './lostMode.css'
 import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'
 import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
 import PolicyPanel, { type DeviceAgentPolicyDirtyState } from './PolicyPanel'
+import { matchesDeviceAgentKeyword } from './registerLogic'
 
 // 文案随本页懒加载，不占首屏的多语言包。
 registerPageMessages({ zh: deviceAgentMessagesZh, en: deviceAgentMessagesEn })
@@ -155,17 +157,10 @@ export default function DeviceAgentPage() {
 
   const attentionCount = useMemo(() => countDeviceAgentAttention(devices), [devices])
   const visibleDevices = useMemo(() => {
-    const needle = keyword.trim().toLowerCase()
-    const matched = devices.filter((device) => {
-      if (attentionOnly && !isDeviceAgentAttention(device)) {
-        return false
-      }
-      if (!needle) {
-        return true
-      }
-      return [device.storeCode, storeNameMap.get(device.storeCode), device.manufacturer, device.model, device.serialNumber]
-        .some((value) => value?.toLowerCase().includes(needle))
-    })
+    const matched = devices.filter((device) => (
+      (!attentionOnly || isDeviceAgentAttention(device))
+      && matchesDeviceAgentKeyword(device, storeNameMap.get(device.storeCode), keyword)
+    ))
     // 电池异常：只留有未结电池告警的平板，并按最高级别排序（告警在前、关注在后）。
     const listed = batteryAbnormalOnly ? filterDeviceAgentBatteryAbnormal(matched) : matched
     // 丢失的平板重新联网、还没人处理：不管怎么筛都排在最前。
@@ -236,6 +231,12 @@ export default function DeviceAgentPage() {
         const name = storeNameMap.get(device.storeCode)
         return <TwoLine primary={name || device.storeCode || EMPTY_VALUE} secondary={name ? device.storeCode : null} />
       },
+    },
+    {
+      title: t('deviceAgent.columns.register'),
+      key: 'register',
+      width: 240,
+      render: (_, device) => <DeviceAgentRegisterCell device={device} t={t} />,
     },
     {
       title: t('deviceAgent.columns.status'),
@@ -441,7 +442,7 @@ export default function DeviceAgentPage() {
             <Space wrap size={16}>
               <Input.Search
                 allowClear
-                style={{ width: 260 }}
+                style={{ width: 300 }}
                 placeholder={t('deviceAgent.searchPlaceholder')}
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
@@ -463,7 +464,7 @@ export default function DeviceAgentPage() {
               columns={columns}
               dataSource={visibleDevices}
               rowClassName={(device) => (device.lostCase ? 'da-lost-row' : '')}
-              scroll={{ x: 1700 }}
+              scroll={{ x: 1940 }}
               pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
               locale={{
                 emptyText: (

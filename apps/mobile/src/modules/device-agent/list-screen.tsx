@@ -1,4 +1,4 @@
-// 设备管家 · 受管平板列表：最上面是「策略」入口（看和改在 policy-*.tsx），下面的计数可点（等于筛选，含「电池异常」）、门店筛选、序列号搜索、平板卡片（含电池一行）。
+// 设备管家 · 受管平板列表：最上面是「策略」入口（看和改在 policy-*.tsx），下面的计数可点（等于筛选，含「电池异常」）、门店筛选、按收银端 ID 或序列号搜索、平板卡片（含收银端、电池各一行）。
 // 丢失的平板带红标签、排最前；重新联网还没人处理的整张卡片标红。「丢失」计数只在有丢失平板时出现，平时不占位置。
 // 搜索参数 filter 可直接打开某个筛选（电池每日汇总推送带 filter=battery）。
 // 登记、吊销、改门店留在网页端（底部有提示）。
@@ -33,6 +33,7 @@ import {
   getDeviceAgentFindTag,
   getDeviceAgentKioskOverrideTag,
   getDeviceAgentKioskTag,
+  getDeviceAgentRegisterCard,
 } from "./presentation";
 import { buildDeviceAgentDetailHref, firstParam } from "./routes";
 import type { DeviceAgentDevice } from "./types";
@@ -69,7 +70,7 @@ export function DeviceAgentListScreen() {
     if (requestedFilter) setFilter(requestedFilter);
   }, [requestedFilter]);
   const [storeCode, setStoreCode] = useState<string | null>(null);
-  const [serialKeyword, setSerialKeyword] = useState("");
+  const [keyword, setKeyword] = useState("");
   const [storeSheetOpen, setStoreSheetOpen] = useState(false);
 
   const goBack = () => {
@@ -82,15 +83,15 @@ export function DeviceAgentListScreen() {
   };
 
   const devices = useMemo(() => devicesQuery.data ?? [], [devicesQuery.data]);
-  // 计数按门店 + 序列号筛过之后算：数字和点进去看到的条数一致。
+  // 计数按门店 + 搜索词筛过之后算：数字和点进去看到的条数一致。
   const scoped = useMemo(
-    () => filterDeviceAgentDevices(devices, { filter: "all", storeCode, serialKeyword }, now),
-    [devices, storeCode, serialKeyword, now],
+    () => filterDeviceAgentDevices(devices, { filter: "all", storeCode, keyword }, now),
+    [devices, storeCode, keyword, now],
   );
   const counts = useMemo(() => countDeviceAgentListFilters(scoped, now), [scoped, now]);
   const visible = useMemo(
-    () => filterDeviceAgentDevices(devices, { filter, storeCode, serialKeyword }, now),
-    [devices, filter, storeCode, serialKeyword, now],
+    () => filterDeviceAgentDevices(devices, { filter, storeCode, keyword }, now),
+    [devices, filter, storeCode, keyword, now],
   );
   const storeCodes = useMemo(() => listDeviceAgentStoreCodes(devices), [devices]);
 
@@ -139,8 +140,8 @@ export function DeviceAgentListScreen() {
         <View style={styles.search}>
           <Icon source="magnify" size={16} color={HB_COLORS.textSecondary} />
           <NativeTextInput
-            value={serialKeyword}
-            onChangeText={setSerialKeyword}
+            value={keyword}
+            onChangeText={setKeyword}
             placeholder={t("filters.searchPlaceholder")}
             placeholderTextColor={HB_COLORS.textSecondary}
             autoCapitalize="characters"
@@ -149,8 +150,8 @@ export function DeviceAgentListScreen() {
             accessibilityLabel={t("filters.searchPlaceholder")}
             style={styles.searchInput}
           />
-          {serialKeyword ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t("common:actions.clear")} hitSlop={8} onPress={() => setSerialKeyword("")}>
+          {keyword ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t("common:actions.clear")} hitSlop={8} onPress={() => setKeyword("")}>
               <Icon source="close-circle" size={16} color={HB_COLORS.textSecondary} />
             </Pressable>
           ) : null}
@@ -221,7 +222,7 @@ export function DeviceAgentListScreen() {
   );
 }
 
-/** 一台平板的卡片。已吊销的只留标题和吊销日期，整体置灰；丢失标签不受吊销影响。 */
+/** 一台平板的卡片。已吊销的只留标题、吊销前报的收银端和吊销日期，整体置灰；丢失标签不受吊销影响。 */
 function DeviceAgentCard({
   device,
   policyVersion,
@@ -241,6 +242,7 @@ function DeviceAgentCard({
   // 本机强制锁机 / 强制不锁时，紧跟锁机状态标出来（跟随策略不标）。
   const kioskOverride = getDeviceAgentKioskOverrideTag(device, t);
   const find = getDeviceAgentFindTag(device, t);
+  const register = getDeviceAgentRegisterCard(device, t, now);
   const lost = getDeviceAgentLostCard(device, t, now);
   const batteryLine = getDeviceAgentBatteryLine(device, t);
   const batteryAlert = getDeviceAgentBatteryAlertTag(device, t);
@@ -254,7 +256,13 @@ function DeviceAgentCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[formatDeviceAgentTitle(device), lost ? `${lost.tag.label} ${lost.line}` : null, connectivity.label, batteryAlert?.label].filter(Boolean).join("，")}
+      accessibilityLabel={[
+        formatDeviceAgentTitle(device),
+        register ? [register.deviceCode, register.text].filter(Boolean).join(" ") : null,
+        lost ? `${lost.tag.label} ${lost.line}` : null,
+        connectivity.label,
+        batteryAlert?.label,
+      ].filter(Boolean).join("，")}
       onPress={onPress}
       style={({ pressed }) => [styles.card, revoked && !lost && styles.cardRevoked, lost?.alert && styles.cardAlert, pressed && styles.pressed]}
     >
@@ -262,6 +270,20 @@ function DeviceAgentCard({
         <Text style={styles.cardTitle} numberOfLines={1}>{formatDeviceAgentTitle(device)}</Text>
         <StatusTag tone={connectivity.tone} label={connectivity.label} icon={connectivity.icon} />
       </View>
+      {register ? (
+        // 门店最常拿收银端 ID 对平板，排在序列号上面；英文状态较长时换到下一行，不截断 ID。
+        <View style={styles.register}>
+          {register.deviceCode ? <Text style={styles.registerCode}>{register.deviceCode}</Text> : null}
+          {register.tone === "warning" ? (
+            <StatusTag tone="warn" label={register.text} />
+          ) : (
+            <View style={styles.registerState}>
+              {register.tone === "online" ? <View style={styles.registerDot} /> : null}
+              <Text style={styles.cardSub}>{register.text}</Text>
+            </View>
+          )}
+        </View>
+      ) : null}
       <Text style={styles.cardSub} numberOfLines={1}>{`${t("card.serial", { serial })} · ${dateLine}`}</Text>
       {lost ? (
         <View style={styles.lost}>
@@ -372,6 +394,10 @@ const styles = StyleSheet.create({
   lostTextAlert: { color: HB_COLORS.danger, fontWeight: "700" },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
   cardTitle: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: "700", color: HB_COLORS.textPrimary },
+  register: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2 },
+  registerCode: { fontSize: 14, lineHeight: 20, fontWeight: "700", color: HB_COLORS.textPrimary },
+  registerState: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  registerDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: HB_COLORS.success },
   cardSub: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   tags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
   meta: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 },

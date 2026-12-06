@@ -164,7 +164,7 @@ export function isDeviceAgentKioskAttention(device: DeviceAgentDevice) {
 
 /**
  * 一台平板的总体状态，按「最需要人知道的」优先：
- * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上或策略有问题 > 正常。
+ * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上、策略有问题、锁机或收银端登记需处理 > 正常。
  * 失联排在设备所有者之前：心跳都过期了，那份「是否设备所有者」也是旧的。
  */
 export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date.now()): DeviceAgentDeviceStatus {
@@ -190,10 +190,14 @@ export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date
   if (isDeviceAgentKioskAttention(device)) {
     return 'attention'
   }
+  // 收银端登记停用 / 锁定 / 没登记（这台收不了银），或登记在别的店：由主后台对照登记表判定。
+  if (device.cashierRegister?.needsAttention) {
+    return 'attention'
+  }
   return 'healthy'
 }
 
-/** 这台平板要不要人去看一眼：失联、丢了设备所有者、有应用装不上、锁机需处理，或有开着的丢失案件。已吊销和刚登记还没上报的不算。 */
+/** 这台平板要不要人去看一眼：失联、丢了设备所有者、有应用装不上、锁机或收银端登记需处理，或有开着的丢失案件。已吊销和刚登记还没上报的不算。 */
 export function isDeviceAgentAttention(device: DeviceAgentDevice, now = Date.now()) {
   if (device.lostCase) {
     return true

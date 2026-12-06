@@ -259,7 +259,7 @@ assert.equal(getDeviceAgentLostPhase(detail({ status: "CLOSED" })), "closed");
   const revokedLost = device({ deviceId: "f", revokedAtUtc: minutesAgo(5), lostCase: caseRow() });
   const list = [plain, revoked, releasing, lost, alert, revokedLost];
   const order = (filter: "all" | "lost") =>
-    filterDeviceAgentDevices(list, { filter, storeCode: null, serialKeyword: "" }, NOW).map((item) => item.deviceId);
+    filterDeviceAgentDevices(list, { filter, storeCode: null, keyword: "" }, NOW).map((item) => item.deviceId);
   assert.deepEqual(order("all"), ["e", "d", "f", "c", "a", "b"], "重新联网没处理 > 丢失中（吊销了也算）> 等平板解除 > 其余 > 已吊销");
   assert.deepEqual(order("lost"), ["e", "d", "f", "c"]);
   assert.equal(countDeviceAgentListFilters(list, NOW).lost, 4);

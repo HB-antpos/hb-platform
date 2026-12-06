@@ -13,7 +13,7 @@
     "neverReported": "已登记，但还没有收到过上报。",
     "stale": "超过 24 小时没有上报。平板可能关机、断网，或管家被停用。",
     "notOwner": "管家上报它已不是这台平板的设备所有者，策略和静默安装都不再生效。",
-    "attention": "有应用装不上、平板上报策略有问题，或锁机需要处理。打开详情看原因。",
+    "attention": "有应用装不上、平板上报策略有问题，或者锁机、收银端登记需要处理。打开详情看原因。",
     "healthy": "按时上报，应用都已到位或正在安装。"
   },
   "policyVersion": "第 {{version}} 版",
@@ -340,8 +340,44 @@
     "rustdesk": "RustDesk",
     "agent": "管家版本"
   },
+  "register": {
+    "notReported": "收银端还没报上来",
+    "openHint": "打开「设备管理」并按这个 ID 搜好",
+    "reportedAt": "收银 App {{time}} 报给管家",
+    "card": {
+      "ONLINE": "收银在线",
+      "OFFLINE": "收银离线，上次在线 {{age}}",
+      "NEVER_ONLINE": "收银端还没连过后台",
+      "STORE_MISMATCH": "收银端门店不一致",
+      "DISABLED": "收银端已停用",
+      "LOCKED": "收银端已锁定",
+      "PENDING": "收银端还没确认",
+      "NOT_REGISTERED": "登记表里没有它",
+      "SUPERSEDED": "另一条更新的记录也在用",
+      "UNKNOWN": "登记状态暂时查不到",
+      "REVOKED": "吊销前最后一次报的"
+    },
+    "detail": {
+      "ONLINE": "收银在线，登记已启用",
+      "OFFLINE": "登记已启用。收银离线，上次在线 {{age}}。",
+      "NEVER_ONLINE": "登记已启用，但收银端还没连过后台。",
+      "STORE_MISMATCH": "收银端登记在 {{registerStore}} 店，平板在管家里是 {{deviceStore}} 店。哪边错了就改哪边：平板去网页端「改门店」，收银端在收银 App 里换店。",
+      "DISABLED": "登记已停用，这台收不了银。要恢复，到「设备管理」里启用它。如果刚换过店或重新注册过，收银员登录后约 15 分钟会更新成新的 ID。",
+      "LOCKED": "登记已锁定，这台收不了银。要恢复，到「设备管理」里启用它。",
+      "PENDING": "登记还没确认，这台收不了银。到「设备管理」里启用它。",
+      "NOT_REGISTERED": "登记表里没有这个收银端，这台收不了银。要在收银 App 里重新注册。",
+      "SUPERSEDED": "另一条更新的管家记录也在用它，以那条为准。多半是这台平板恢复出厂后重新开通过，旧记录可以吊销。",
+      "UNKNOWN": "登记状态暂时查不到，稍后刷新再看。",
+      "REVOKED": "管家记录已吊销，这是吊销前最后一次报的。",
+      "NO_HEARTBEAT": "还没报上来。管家登记后还没上报过。",
+      "APP_MISSING": "还没报上来。平板上没装收银 App。",
+      "APP_TOO_OLD": "还没报上来。收银 App 现在是 {{installed}}，{{minimum}} 起才会报。",
+      "NOT_REPORTED": "还没报上来。没注册收银端，或还没人登录收银。"
+    }
+  },
   "detail": {
     "reportedNote": "以下内容由平板上报，仅供排查参考。",
+    "register": "收银端 ID",
     "store": "门店",
     "model": "型号",
     "serial": "序列号",
@@ -353,10 +389,6 @@
     "no": "否",
     "unknown": "未知",
     "appliedPolicy": "已套用策略",
-    "cashier": "对应收银机",
-    "cashierValue": "{{deviceCode}}（门店 {{storeCode}}）",
-    "cashierNone": "收银 App 还没有报上来（需要新版收银 App，并完成收银机注册）",
-    "cashierStoreMismatch": "与这台平板登记的门店不一致，请核对",
     "enrolledAt": "登记时间",
     "lastHeartbeat": "最近上报",
     "revokedAt": "吊销时间",
@@ -469,7 +501,7 @@
   "filters": {
     "allStores": "全部门店",
     "storeSheetTitle": "选择门店",
-    "searchPlaceholder": "搜序列号"
+    "searchPlaceholder": "搜收银端 ID 或序列号"
   },
   "connectivity": {
     "online": "在线 · {{age}}",

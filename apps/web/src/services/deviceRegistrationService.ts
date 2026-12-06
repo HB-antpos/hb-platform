@@ -46,6 +46,25 @@ function isInPosQuietHours(timestamp: number) {
   return Number.isFinite(hour) && (hour >= POS_QUIET_HOURS_START_HOUR || hour < POS_QUIET_HOURS_END_HOUR)
 }
 
+export const DEVICE_REGISTRATION_PATH = '/system/device-registration'
+const DEVICE_REGISTRATION_KEYWORD_PARAM = 'keyword'
+
+/** 打开「设备管理」并按关键字（收银端 ID）筛好。 */
+export function buildDeviceRegistrationLink(keyword: string) {
+  return `${DEVICE_REGISTRATION_PATH}?${new URLSearchParams({ [DEVICE_REGISTRATION_KEYWORD_PARAM]: keyword })}`
+}
+
+/**
+ * 地址里带来的关键字；没有、或当前地址不是「设备管理」返回 null。
+ * 页面保活后切到别的页签仍然挂着，这时拿到的是别的页面的地址，不能当成自己的参数。
+ */
+export function readDeviceRegistrationKeyword(pathname: string, search: string) {
+  if (pathname.replace(/\/+$/, '') !== DEVICE_REGISTRATION_PATH) {
+    return null
+  }
+  return new URLSearchParams(search).get(DEVICE_REGISTRATION_KEYWORD_PARAM)?.trim() || null
+}
+
 function getString(raw: Record<string, unknown>, ...keys: string[]) {
   for (const key of keys) {
     const value = raw[key]

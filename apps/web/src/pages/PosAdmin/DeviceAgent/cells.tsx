@@ -1,6 +1,8 @@
-import { Space, Tag, Tooltip, Typography } from 'antd'
+import { Badge, Space, Tag, Tooltip, Typography } from 'antd'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { buildDeviceRegistrationLink } from '../../../services/deviceRegistrationService'
 import type {
   DeviceAgentBatteryAlert,
   DeviceAgentBatteryAlertSeverity,
@@ -25,6 +27,7 @@ import {
   isDeviceAgentKioskPausedByLostMode,
   type DeviceAgentDeviceStatus,
 } from './logic'
+import { getDeviceAgentRegisterView, type DeviceAgentRegisterView } from './registerLogic'
 
 export const EMPTY_VALUE = '--'
 
@@ -199,14 +202,100 @@ export function DeviceAgentKioskCell({ device, t }: { device: DeviceAgentDevice;
   )
 }
 
-export function DeviceAgentAge({ value, t }: { value?: string | null; t: TFunction }) {
+function formatDeviceAgentAge(value: string | null | undefined, t: TFunction) {
   const age = getDeviceAgentAge(value)
   if (!age) {
+    return t('deviceAgent.age.never')
+  }
+  return age.unit === 'justNow' ? t('deviceAgent.age.justNow') : t(`deviceAgent.age.${age.unit}`, { count: age.count })
+}
+
+function formatRegisterText(device: DeviceAgentDevice, view: DeviceAgentRegisterView, kind: 'summary' | 'detail', t: TFunction) {
+  const register = device.cashierRegister
+  return t(`deviceAgent.register.${kind}.${view.textKey}`, {
+    age: formatDeviceAgentAge(register?.lastSeenAtUtc, t),
+    registerStore: register?.storeCode || EMPTY_VALUE,
+    deviceStore: device.storeCode || EMPTY_VALUE,
+    installed: register?.installedAppVersionCode ?? EMPTY_VALUE,
+    minimum: register?.minimumAppVersionCode ?? EMPTY_VALUE,
+  })
+}
+
+/** 收银端 ID：能点的打开「设备管理」并按它筛好；还没报上来、或已吊销的是灰字。 */
+function DeviceAgentRegisterCode({ view, t }: { view: DeviceAgentRegisterView; t: TFunction }) {
+  if (!view.deviceCode) {
+    return <Typography.Text type="secondary">{t('deviceAgent.register.notReported')}</Typography.Text>
+  }
+  if (!view.linkable) {
+    return (
+      <Typography.Text type={view.textKey === 'REVOKED' ? 'secondary' : undefined} style={{ overflowWrap: 'anywhere' }}>
+        {view.deviceCode}
+      </Typography.Text>
+    )
+  }
+  return (
+    <Link
+      to={buildDeviceRegistrationLink(view.deviceCode)}
+      title={t('deviceAgent.register.openHint')}
+      style={{ overflowWrap: 'anywhere' }}
+    >
+      {view.deviceCode}
+    </Link>
+  )
+}
+
+/** 列表「收银端」列：第一行 ID，第二行登记状态，没报上来时说明原因。整句解释放在悬停提示里。 */
+export function DeviceAgentRegisterCell({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  const view = device.cashierRegister ? getDeviceAgentRegisterView(device.cashierRegister) : null
+  // 旧版主后台没有这一项；吊销前就没报过 ID 的也没什么可说。
+  if (!view || (view.textKey === 'REVOKED' && !view.deviceCode)) {
+    return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+  }
+  return (
+    <div style={{ minWidth: 0 }}>
+      <DeviceAgentRegisterCode view={view} t={t} />
+      <Tooltip title={formatRegisterText(device, view, 'detail', t)}>
+        <Typography.Text
+          type={view.tone === 'warning' ? 'warning' : 'secondary'}
+          style={{ display: 'block', fontSize: 12 }}
+        >
+          {view.tone === 'online' ? <Badge status="success" style={{ marginInlineEnd: 6 }} /> : null}
+          {formatRegisterText(device, view, 'summary', t)}
+        </Typography.Text>
+      </Tooltip>
+    </div>
+  )
+}
+
+/** 详情里的「收银端 ID」：ID、整句状态（哪里不对、去哪里改），以及收银 App 什么时候报的。 */
+export function DeviceAgentRegisterDetail({ device, t }: { device: DeviceAgentDevice; t: TFunction }) {
+  const view = device.cashierRegister ? getDeviceAgentRegisterView(device.cashierRegister) : null
+  if (!view || (view.textKey === 'REVOKED' && !view.deviceCode)) {
+    return <Typography.Text type="secondary">{EMPTY_VALUE}</Typography.Text>
+  }
+  return (
+    <Space direction="vertical" size={2}>
+      {view.deviceCode ? <DeviceAgentRegisterCode view={view} t={t} /> : null}
+      <Typography.Text type={view.tone === 'warning' ? 'warning' : view.deviceCode ? undefined : 'secondary'}>
+        {view.tone === 'online' ? <Badge status="success" style={{ marginInlineEnd: 6 }} /> : null}
+        {formatRegisterText(device, view, 'detail', t)}
+      </Typography.Text>
+      {device.cashierRegister?.reportedAtUtc ? (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t('deviceAgent.register.reportedAt', { time: formatDeviceAgentDateTime(device.cashierRegister.reportedAtUtc) })}
+        </Typography.Text>
+      ) : null}
+    </Space>
+  )
+}
+
+export function DeviceAgentAge({ value, t }: { value?: string | null; t: TFunction }) {
+  if (!getDeviceAgentAge(value)) {
     return <Typography.Text type="secondary">{t('deviceAgent.age.never')}</Typography.Text>
   }
   return (
     <Tooltip title={formatDeviceAgentDateTime(value)}>
-      <span>{age.unit === 'justNow' ? t('deviceAgent.age.justNow') : t(`deviceAgent.age.${age.unit}`, { count: age.count })}</span>
+      <span>{formatDeviceAgentAge(value, t)}</span>
     </Tooltip>
   )
 }

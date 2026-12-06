@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   ActivityIndicator,
@@ -35,6 +36,7 @@ import {
   usePendingDeviceCount,
   usePosApiEntryPreferredModes,
 } from "@/modules/device-management/hooks";
+import { firstParam } from "@/modules/device-agent/routes";
 import { getAvailableStatusActions, getPreferredMode } from "@/modules/device-management/runtime-presentation";
 import { DEVICE_STATUS, getDeviceStatusKey } from "@/modules/device-management/status";
 import { ActivationCodePanel, DeviceEditSheet, EmergencyLoginSheet } from "@/modules/device-management/admin-sheets";
@@ -186,6 +188,8 @@ function DeviceManagementAdminContent({
   language: string;
   t: ReturnType<typeof useAppTranslation>["t"];
 }) {
+  const router = useRouter();
+  const linkedKeyword = firstParam(useLocalSearchParams<{ keyword?: string | string[] }>().keyword).trim();
   const { stores, isLoading: storesLoading } = useStores();
   // 后端（旧版）没回填分店名称时，用已加载的分店列表把代码翻成名称。
   const storeNameLookup = useMemo(() => buildStoreNameLookup(stores), [stores]);
@@ -397,6 +401,16 @@ function DeviceManagementAdminContent({
     setAppVersionStateFilter("all");
     clearKeyword();
   }, [clearKeyword]);
+
+  // 从「设备管家」点收银端 ID 过来：清掉之前的筛选，只按这个 ID 搜。用完把参数去掉，之后改搜索词、或再点同一个 ID 都照常生效。
+  useEffect(() => {
+    if (!linkedKeyword) return;
+    clearFilters();
+    setKeywordInput(linkedKeyword);
+    setKeyword(linkedKeyword);
+    setViewMode("registered");
+    router.setParams({ keyword: undefined });
+  }, [clearFilters, linkedKeyword, router]);
 
   const openStorePickerFromFilters = useCallback(() => {
     setResumeFiltersAfterStorePicker(true);

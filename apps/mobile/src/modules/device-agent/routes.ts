@@ -40,6 +40,11 @@ export function buildDeviceAgentListHref(filter?: DeviceAgentListHrefFilter): st
   return filter ? `${DEVICE_AGENT_ROUTES.home}?filter=${encodeURIComponent(filter)}` : DEVICE_AGENT_ROUTES.home;
 }
 
+/** 员工 App「设备管理」页，带上关键字（收银端 ID）：那一页会清掉其他筛选、只按它搜。 */
+export function buildDeviceManagementHref(keyword: string): string {
+  return `/device-management?keyword=${encodeURIComponent(keyword)}`;
+}
+
 // 设备编号与主后台 DeviceAgentCredentials 同一口径：Guid "N" 格式，32 位小写十六进制。
 const DEVICE_ID_PATTERN = /^[0-9a-f]{32}$/;
 
