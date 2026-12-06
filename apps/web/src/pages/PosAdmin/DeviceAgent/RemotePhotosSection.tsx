@@ -1,4 +1,4 @@
-import { DeleteOutlined, DownloadOutlined, LockOutlined, PictureOutlined, UnlockOutlined } from '@ant-design/icons'
+import { DeleteOutlined, DownloadOutlined, FileSearchOutlined, LockOutlined, PictureOutlined, UnlockOutlined } from '@ant-design/icons'
 import { Alert, Button, Descriptions, Form, Input, List, Modal, Select, Skeleton, Space, Spin, Tag, Tooltip, Typography, message, theme } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -36,7 +36,9 @@ import {
   getDeviceAgentPhotoGroupTime,
   getDeviceAgentPhotoImageError,
   getDeviceAgentPhotoSlots,
+  pickDeviceAgentPhotoAuditDays,
   replaceDeviceAgentPhoto,
+  type DeviceAgentPhotoAuditOpenOptions,
   type DeviceAgentPhotoImageCache,
   type DeviceAgentPhotoSlot,
 } from './photoLogic'
@@ -62,6 +64,8 @@ interface RemotePhotosSectionProps {
   locationItems: readonly DeviceAgentLocation[] | null
   /** 点「在位置记录中查看」：让位置表格翻到那一条并高亮。 */
   onShowLocation: (location: DeviceAgentLocation) => void
+  /** 点某组的「审计」：打开页面层的拍照审计抽屉并预填这条指令号；不传就不显示这个链接。 */
+  onOpenAudit?: (options: DeviceAgentPhotoAuditOpenOptions) => void
 }
 
 function findPhoto(list: DeviceAgentPhotoList | null, ref: PhotoRef | null) {
@@ -82,7 +86,13 @@ function availablePhotoIds(list: DeviceAgentPhotoList) {
  * 照片不自动加载：每取一张图主后台都记一条「查看」，所以要人点「显示照片」才取；
  * 取到的字节只以 blob: 地址存在内存里，缩略图和大图共用一份，刷新后不在列表里的、卸载时全部 revoke。
  */
-export default function RemotePhotosSection({ device, refreshToken, locationItems, onShowLocation }: RemotePhotosSectionProps) {
+export default function RemotePhotosSection({
+  device,
+  refreshToken,
+  locationItems,
+  onShowLocation,
+  onOpenAudit,
+}: RemotePhotosSectionProps) {
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const deviceId = device.deviceId
@@ -455,6 +465,21 @@ export default function RemotePhotosSection({ device, refreshToken, locationItem
               at: formatDeviceAgentDateTime(group.requestedAtUtc),
             })}
           </Typography.Text>
+          {/* 这条指令的全部审计（下达、上传、查看、下载、保全、删除）：天数取盖得住下达时间的最小选项。 */}
+          {onOpenAudit ? (
+            <Button
+              size="small"
+              type="link"
+              icon={<FileSearchOutlined />}
+              style={{ paddingInline: 0 }}
+              onClick={() => onOpenAudit({
+                commandId: group.commandId,
+                days: pickDeviceAgentPhotoAuditDays(group.requestedAtUtc),
+              })}
+            >
+              {t('deviceAgent.photoAudit.groupLink')}
+            </Button>
+          ) : null}
         </Space>
         <Typography.Text style={{ overflowWrap: 'anywhere' }}>{reasonText(group)}</Typography.Text>
         <Space size={[12, 2]} wrap>

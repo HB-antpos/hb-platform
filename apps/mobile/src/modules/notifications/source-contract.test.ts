@@ -68,6 +68,9 @@ const sourceOf = (name: string) => read(join(moduleDir, name));
   const types = read(join(repoRoot, "services/backend/BlazorApp.Shared/Models/HBweb/AppNotification.cs"));
   assert.ok(types.includes('FaceUnwelcomeHit = "face.unwelcome-hit"'));
   assert.ok(stripComments(sourceOf("logic.ts")).includes('"face.unwelcome-hit"'));
+  // 远程拍照已传回照片的类型常量与后端一致
+  assert.ok(types.includes('DeviceAgentPhotoUploaded = "device-agent.photo-uploaded"'));
+  assert.ok(stripComments(sourceOf("logic.ts")).includes('"device-agent.photo-uploaded"'));
 }
 
 // ───────── 2. 页面不硬编码中文；通知标题与正文原样展示 ─────────

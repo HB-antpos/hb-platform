@@ -4,6 +4,9 @@ import type {
   DeviceAgentDevice,
   DeviceAgentLocation,
   DeviceAgentPhoto,
+  DeviceAgentPhotoEvent,
+  DeviceAgentPhotoEventQuery,
+  DeviceAgentPhotoEventType,
   DeviceAgentPhotoGroup,
   DeviceAgentPhotoLens,
   DeviceAgentPhotoNetwork,
@@ -601,5 +604,165 @@ export function createDeviceAgentPhotoImageCache(options: DeviceAgentPhotoImageC
       }
       disposed = true
     },
+  }
+}
+
+// ---------- 拍照审计明细（第 2 期约定第 2、3 节） ----------
+
+/** 审计抽屉的天数选项（服务端认 1–366）；默认 30。 */
+export const DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS = [7, 30, 90, 366] as const
+export const DEVICE_AGENT_PHOTO_AUDIT_DEFAULT_DAYS = 30
+export const DEVICE_AGENT_PHOTO_AUDIT_PAGE_SIZES = [20, 50, 100, 200]
+
+/** 审计事件标签的颜色（antd Tag 预设色）：看 / 清理这类常规动作用灰，下载、删除这类要留意的用醒目色。 */
+export const DEVICE_AGENT_PHOTO_EVENT_COLORS: Record<DeviceAgentPhotoEventType | 'UNKNOWN', string> = {
+  REQUESTED: 'blue',
+  UPLOADED: 'cyan',
+  VIEWED: 'default',
+  DOWNLOADED: 'gold',
+  HELD: 'purple',
+  UNHELD: 'geekblue',
+  DELETED: 'red',
+  PURGED: 'default',
+  UNKNOWN: 'default',
+}
+
+/** 操作人：主后台把平板上传记作 device-agent、到期清理记作 system，显示成「平板」「系统」；其余登录名原样；没有为 null。 */
+export function formatDeviceAgentPhotoAuditActor(actor: string | null, t: TFunction): string | null {
+  if (actor === 'device-agent') {
+    return t('deviceAgent.photoAudit.actors.device')
+  }
+  if (actor === 'system') {
+    return t('deviceAgent.photoAudit.actors.system')
+  }
+  return actor || null
+}
+
+/** 下达拍照的理由代码：认识的翻成人话，认不出的按原文显示（不当文案键用）；没有为 null。 */
+export function formatDeviceAgentPhotoReasonCode(code: string | null, t: TFunction): string | null {
+  if (!code) {
+    return null
+  }
+  const known = DEVICE_AGENT_PHOTO_REASON_CODES.find((item) => item === code)
+  return known ? t(`deviceAgent.photo.confirm.reasons.${known}`) : code
+}
+
+// 上传事件的说明是主后台拼的「宽x高 字节B[ dark]」，例如 1600x1200 234567B dark。
+const UPLOAD_DETAIL_PATTERN = /^(\d{1,6})x(\d{1,6}) (\d{1,12})B( dark)?$/
+
+/** 「说明」一列：上传事件的尺寸 / 大小 / 很暗翻成人话；其余（下达说明、保全删除理由）与读不懂的按原文。 */
+export function formatDeviceAgentPhotoAuditDetail(
+  event: Pick<DeviceAgentPhotoEvent, 'eventType' | 'detail'>,
+  t: TFunction,
+): string | null {
+  const detail = event.detail?.trim()
+  if (!detail) {
+    return null
+  }
+  const match = event.eventType === 'UPLOADED' ? UPLOAD_DETAIL_PATTERN.exec(detail) : null
+  if (!match) {
+    return detail
+  }
+  const size = t('deviceAgent.photo.list.size', {
+    width: Number(match[1]),
+    height: Number(match[2]),
+    kb: Math.max(1, Math.round(Number(match[3]) / 1024)),
+  })
+  return match[4] ? `${size} · ${t('deviceAgent.photo.dark')}` : size
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * 从照片组点「审计」时用几天：盖得住这条指令下达时间的最小选项。之后的上传、查看、删除都晚于下达，一并在内。
+ * 留 1 小时余量（从点开到请求到达服务端时间还在走，边界上的下达记录不能刚好漏掉）；下达时间读不懂时用最大的 366 天。
+ */
+export function pickDeviceAgentPhotoAuditDays(requestedAtUtc: string | null | undefined, now = Date.now()): number {
+  const largest = DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS[DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS.length - 1]
+  const requested = requestedAtUtc ? Date.parse(requestedAtUtc) : Number.NaN
+  if (Number.isNaN(requested)) {
+    return largest
+  }
+  const needed = now - requested + HOUR_MS
+  return DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS.find((days) => days * DAY_MS >= needed) ?? largest
+}
+
+/** 审计抽屉的筛选条件（界面状态）。 */
+export interface DeviceAgentPhotoAuditFilters {
+  days: number
+  /** null = 全部门店。 */
+  storeCode: string | null
+  deviceId: string
+  /** null = 全部事件。 */
+  eventType: DeviceAgentPhotoEventType | null
+  actor: string
+  /** 指令号输入框原文；查询时才解析，格式不对不发请求。 */
+  commandId: string
+}
+
+/** 打开审计抽屉时的预设：工具栏按钮不带；照片组的「审计」带上指令号和盖得住它的天数。 */
+export interface DeviceAgentPhotoAuditOpenOptions {
+  commandId?: number | null
+  days?: number
+}
+
+export function createDeviceAgentPhotoAuditFilters(options: DeviceAgentPhotoAuditOpenOptions = {}): DeviceAgentPhotoAuditFilters {
+  const { commandId, days } = options
+  return {
+    days: days !== undefined && (DEVICE_AGENT_PHOTO_AUDIT_DAY_OPTIONS as readonly number[]).includes(days)
+      ? days
+      : DEVICE_AGENT_PHOTO_AUDIT_DEFAULT_DAYS,
+    storeCode: null,
+    deviceId: '',
+    eventType: null,
+    actor: '',
+    commandId: typeof commandId === 'number' && Number.isSafeInteger(commandId) && commandId > 0 ? String(commandId) : '',
+  }
+}
+
+/** 指令号输入框：空着为 null（不按指令号筛）；正整数为数值；其余为 'invalid'（界面提示，不发请求）。 */
+export function parseDeviceAgentPhotoAuditCommandId(text: string): number | null | 'invalid' {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return null
+  }
+  if (!/^\d{1,15}$/.test(trimmed)) {
+    return 'invalid'
+  }
+  const value = Number(trimmed)
+  return value > 0 ? value : 'invalid'
+}
+
+/** 除天数外有没有设筛选（决定空状态说「没有记录」还是「没有符合条件的记录」）。 */
+export function isDeviceAgentPhotoAuditFiltered(filters: DeviceAgentPhotoAuditFilters) {
+  return Boolean(
+    filters.storeCode
+      || filters.deviceId.trim()
+      || filters.eventType
+      || filters.actor.trim()
+      || filters.commandId.trim(),
+  )
+}
+
+/** 筛选 + 分页 → 查询条件（服务层还会再夹一遍范围）；指令号格式不对返回 null。 */
+export function toDeviceAgentPhotoEventQuery(
+  filters: DeviceAgentPhotoAuditFilters,
+  page: number,
+  pageSize: number,
+): DeviceAgentPhotoEventQuery | null {
+  const commandId = parseDeviceAgentPhotoAuditCommandId(filters.commandId)
+  if (commandId === 'invalid') {
+    return null
+  }
+  return {
+    days: filters.days,
+    storeCode: filters.storeCode,
+    deviceId: filters.deviceId,
+    eventType: filters.eventType,
+    actor: filters.actor,
+    commandId,
+    page,
+    pageSize,
   }
 }

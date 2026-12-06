@@ -934,6 +934,7 @@ builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentServic
         sp.GetRequiredService<TimeProvider>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>(),
         sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>(),
+        // 通知发布器（与本服务同一个请求作用域、同一个数据库连接）：远程拍照第 2 期照片传回后推送给下指令的人；电池告警即时推送与悉尼 8 点汇总。
         sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>()
     ));
 // 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；

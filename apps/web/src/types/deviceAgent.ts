@@ -490,6 +490,69 @@ export interface DeviceAgentPhotoList {
 }
 
 /**
+ * 拍照审计的事件类型（第 2 期约定第 2 节）：下达拍照、平板上传、查看、下载、保全、取消保全、删除、到期清理。
+ * 认不出的按 UNKNOWN（不当文案键用）。
+ */
+export type DeviceAgentPhotoEventType =
+  | 'REQUESTED'
+  | 'UPLOADED'
+  | 'VIEWED'
+  | 'DOWNLOADED'
+  | 'HELD'
+  | 'UNHELD'
+  | 'DELETED'
+  | 'PURGED'
+
+/** 一条拍照审计记录（只读；查审计本身不记审计）。 */
+export interface DeviceAgentPhotoEvent {
+  id: number
+  atUtc: string | null
+  eventType: DeviceAgentPhotoEventType | 'UNKNOWN'
+  /** 登录名；平板上传为 device-agent，到期清理为 system。 */
+  actor: string | null
+  clientIp: string | null
+  /** 对应的拍照指令号；读不懂时为 null。 */
+  commandId: number | null
+  /** 设备行找不到（极少见）时为空字符串；吊销的平板照常带出。 */
+  deviceId: string
+  /** 平板序列号（如 HA2PLL59），店里习惯这样称呼平板；设备行找不到或没上报时为 null。 */
+  serialNumber: string | null
+  storeCode: string | null
+  /** 理由代码原文（只有下达拍照有）：认识的翻成人话，认不出的按原文显示。 */
+  reasonCode: string | null
+  /** 下达时的说明 / 上传的「宽x高 字节B[ dark]」/ 保全、取消保全、删除时填的理由；其余为 null。 */
+  detail: string | null
+  /** 下达拍照没有对应照片，photoId / lens 都是 null。 */
+  photoId: string | null
+  lens: DeviceAgentPhotoLens | null
+}
+
+/** 拍照审计的查询条件（都可选）；服务层按服务端口径夹范围、去首尾空格，空的不带。 */
+export interface DeviceAgentPhotoEventQuery {
+  /** 1–366，默认 30。 */
+  days?: number
+  storeCode?: string | null
+  deviceId?: string | null
+  eventType?: DeviceAgentPhotoEventType | null
+  /** 操作人登录名：精确匹配，不分大小写。 */
+  actor?: string | null
+  commandId?: number | null
+  /** ≥ 1，默认 1。 */
+  page?: number
+  /** 1–200，默认 50。 */
+  pageSize?: number
+}
+
+/** 拍照审计的一页（服务端分页，新的在前）。 */
+export interface DeviceAgentPhotoEventPage {
+  days: number
+  page: number
+  pageSize: number
+  total: number
+  items: DeviceAgentPhotoEvent[]
+}
+
+/**
  * 一条位置记录（主后台按「位置变了、换了 Wi-Fi / 公网 IP、满 1 小时、立即定位」才写一行）。
  * 坐标属于敏感信息，只走要 ViewLocation 权限的接口。除了 clientIp（主后台记的）都来自平板，只当文本展示。
  */

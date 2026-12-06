@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  NOTIFICATION_TYPE_DEVICE_AGENT_PHOTO_UPLOADED,
   NOTIFICATION_TYPE_FACE_UNWELCOME_HIT,
   applyMarkAllRead,
   applyMarkRead,
@@ -10,7 +11,9 @@ import {
   mergeNotificationPages,
   resolveNotificationTarget,
   type NotificationInfiniteData,
+  type NotificationTargetAccess,
 } from "./logic";
+import { buildDeviceAgentDetailHref, buildDeviceAgentListHref, parseDeviceAgentDetailTab } from "../device-agent/routes";
 import { buildFaceHubRoute, parseFaceHubParams } from "../navigation/face-hub";
 import type { NotificationItem, NotificationPage } from "./types";
 
@@ -36,76 +39,182 @@ assert.equal(isHighPriority(item("a", { priority: 1 })), true);
 assert.equal(isHighPriority(item("a", { priority: 0 })), false);
 
 // ───────── 点击去向：疑似命中进「人脸比对」合并页，其余未知类型只标已读 ─────────
+const ALL_ACCESS: NotificationTargetAccess = { canViewHits: true, canViewList: true, canOpenDeviceAgent: true };
 assert.equal(NOTIFICATION_TYPE_FACE_UNWELCOME_HIT, "face.unwelcome-hit");
 const hit = { type: "face.unwelcome-hit" };
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewHits: true, canViewList: true }),
+  resolveNotificationTarget(hit, ALL_ACCESS),
   { kind: "route", routeName: "face-hub", params: { tab: "hits", hitStatus: "unread" } },
   "能看命中流：进命中页签并只看未读",
 );
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewHits: true, canViewList: false }),
+  resolveNotificationTarget(hit, { canViewHits: true, canViewList: false, canOpenDeviceAgent: false }),
   { kind: "route", routeName: "face-hub", params: { tab: "hits", hitStatus: "unread" } },
   "只有命中页签（只读看命中 / 收通知的店员）同样进命中页签",
 );
 assert.deepEqual(
-  resolveNotificationTarget(hit, { canViewHits: false, canViewList: true }),
+  resolveNotificationTarget(hit, { canViewHits: false, canViewList: true, canOpenDeviceAgent: false }),
   { kind: "route", routeName: "face-hub", params: { tab: "list", sub: "review" } },
   "没有命中页签（兜底）：进名单页签的命中复核",
 );
-assert.deepEqual(resolveNotificationTarget(hit, { canViewHits: false, canViewList: false }), { kind: "none" }, "两个页签都打不开的账号不跳转");
-for (const type of ["system.test", "face.unwelcome-expiring", "approval.submitted", "", "FACE.UNWELCOME-HIT", "face.unwelcome-hit.v2"]) {
-  assert.deepEqual(resolveNotificationTarget({ type }, { canViewHits: true, canViewList: true }), { kind: "none" }, `${type || "(空)"} 按未知类型兜底`);
+assert.deepEqual(
+  resolveNotificationTarget(hit, { canViewHits: false, canViewList: false, canOpenDeviceAgent: false }),
+  { kind: "none" },
+  "两个页签都打不开的账号不跳转",
+);
+assert.deepEqual(
+  resolveNotificationTarget(hit, { canViewHits: false, canViewList: false, canOpenDeviceAgent: true }),
+  { kind: "none" },
+  "能进设备管家不影响疑似命中的去向",
+);
+{
+  // 疑似命中通知即使带了 deviceId 也不会被当成设备管家通知
+  const withDevice = { ...hit, data: { deviceId: "0123456789abcdef0123456789abcdef" } };
+  assert.deepEqual(resolveNotificationTarget(withDevice, ALL_ACCESS), resolveNotificationTarget(hit, ALL_ACCESS));
 }
-// 设备管家电池通知：能看设备管家（DeviceRegistration.View）才跳转，落点与点推送一致；不能看只标已读
+for (const type of [
+  "system.test",
+  "face.unwelcome-expiring",
+  "approval.submitted",
+  "",
+  "FACE.UNWELCOME-HIT",
+  "face.unwelcome-hit.v2",
+  "device-agent.something-new",
+  "device-agent.photo-uploaded.v2",
+  "DEVICE-AGENT.PHOTO-UPLOADED",
+]) {
+  assert.deepEqual(
+    resolveNotificationTarget({ type, data: { deviceId: "0123456789abcdef0123456789abcdef" } }, ALL_ACCESS),
+    { kind: "none" },
+    `${type || "(空)"} 按未知类型兜底`,
+  );
+}
+// 设备管家电池通知：能进设备管家才跳转；进不了只标已读
 {
   const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
-  const canView = { canViewHits: false, canViewList: false, canViewDeviceAgent: true };
+  const canOpen: NotificationTargetAccess = { canViewHits: false, canViewList: false, canOpenDeviceAgent: true };
   assert.deepEqual(
-    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } }), canView),
-    { kind: "device-agent", href: `/device-agent/detail?deviceId=${deviceId}&tab=battery` },
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } }), canOpen),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } },
     "电池告警：进这台平板详情的「电池」页签",
   );
   assert.deepEqual(
-    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: "NOT-A-DEVICE" } }), canView),
-    { kind: "device-agent", href: "/device-agent" },
-    "deviceId 不合法：进设备管家列表",
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: ` ${deviceId.toUpperCase()} ` } }), canOpen),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } },
+    "设备编号与拍照通知同一口径：去空白、转小写",
   );
+  for (const bad of ["NOT-A-DEVICE", "", deviceId.slice(1), "../../x"]) {
+    assert.deepEqual(
+      resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId: bad } }), canOpen),
+      { kind: "route", routeName: "device-agent-list", params: {} },
+      `deviceId=${JSON.stringify(bad)} 不合法：进设备管家列表`,
+    );
+  }
   assert.deepEqual(
-    resolveNotificationTarget({ type: "device-agent.battery-alert" }, canView),
-    { kind: "device-agent", href: "/device-agent" },
+    resolveNotificationTarget({ type: "device-agent.battery-alert" }, canOpen),
+    { kind: "route", routeName: "device-agent-list", params: {} },
     "没有 data 也能判定",
   );
   assert.deepEqual(
-    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { date: "2026-12-06" } }), canView),
-    { kind: "device-agent", href: "/device-agent?filter=battery" },
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { date: "2026-12-06" } }), canOpen),
+    { kind: "route", routeName: "device-agent-list", params: { filter: "battery" } },
     "每日汇总：进设备管家列表并只看电池异常",
+  );
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type: "device-agent.battery-daily", data: { deviceId } }), canOpen),
+    { kind: "route", routeName: "device-agent-list", params: { filter: "battery" } },
+    "每日汇总不看 deviceId",
   );
   for (const type of ["device-agent.battery-alert", "device-agent.battery-daily"]) {
     assert.deepEqual(
-      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true, canViewDeviceAgent: false }),
+      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
       { kind: "none" },
-      `${type}：没有设备管家查看权限只标已读`,
-    );
-    assert.deepEqual(
-      resolveNotificationTarget(item("x", { type, data: { deviceId } }), { canViewHits: true, canViewList: true }),
-      { kind: "none" },
-      `${type}：没给设备管家权限按不能看`,
+      `${type}：进不了设备管家只标已读`,
     );
   }
-  assert.deepEqual(resolveNotificationTarget({ type: "device-agent.unknown" }, canView), { kind: "none" }, "不认识的设备管家类型按未知类型兜底");
+  // 两种目标拼出来的地址与详情页 / 列表页能解析的参数一致
+  const alertTarget = resolveNotificationTarget(item("x", { type: "device-agent.battery-alert", data: { deviceId } }), canOpen);
+  assert.ok(alertTarget.kind === "route" && alertTarget.routeName === "device-agent-detail");
+  if (alertTarget.kind === "route" && alertTarget.routeName === "device-agent-detail") {
+    assert.equal(buildDeviceAgentDetailHref(alertTarget.params.deviceId, alertTarget.params.tab), `/device-agent/detail?deviceId=${deviceId}&tab=battery`);
+    assert.equal(parseDeviceAgentDetailTab(alertTarget.params.tab), "battery");
+  }
+  const dailyTarget = resolveNotificationTarget(item("x", { type: "device-agent.battery-daily" }), canOpen);
+  assert.ok(dailyTarget.kind === "route" && dailyTarget.routeName === "device-agent-list");
+  if (dailyTarget.kind === "route" && dailyTarget.routeName === "device-agent-list") {
+    assert.equal(buildDeviceAgentListHref(dailyTarget.params.filter), "/device-agent?filter=battery");
+  }
 }
 // 跳转参数能被合并页原样解析（页签 / 筛选 / 状态都在白名单内）
 {
-  const target = resolveNotificationTarget(hit, { canViewHits: true, canViewList: true });
+  const target = resolveNotificationTarget(hit, ALL_ACCESS);
   assert.equal(target.kind, "route");
-  if (target.kind === "route") {
+  if (target.kind === "route" && target.routeName === "face-hub") {
     assert.deepEqual(parseFaceHubParams(target.params), target.params);
     assert.deepEqual(buildFaceHubRoute(target.params), {
       pathname: "/(shell)/face-hub",
       params: { tab: "hits", hitStatus: "unread" },
     });
+  } else {
+    assert.fail("疑似命中必须进 face-hub");
   }
+}
+
+// ───────── 点击去向：远程拍照已传回照片 → 设备管家该平板详情的「查找设备」页签 ─────────
+assert.equal(NOTIFICATION_TYPE_DEVICE_AGENT_PHOTO_UPLOADED, "device-agent.photo-uploaded", "与后端 AppNotificationTypes.DeviceAgentPhotoUploaded 一致");
+{
+  const DEVICE_ID = "0123456789abcdef0123456789abcdef";
+  const photo = (data: Record<string, string> | undefined) => ({ type: "device-agent.photo-uploaded", data });
+  const DEVICE_ONLY: NotificationTargetAccess = { canViewHits: false, canViewList: false, canOpenDeviceAgent: true };
+
+  // 正常跳转：带上 commandId 等其它字段也只取 deviceId
+  const target = resolveNotificationTarget(photo({ deviceId: DEVICE_ID, commandId: "123" }), DEVICE_ONLY);
+  assert.deepEqual(
+    target,
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId: DEVICE_ID, tab: "find" } },
+    "能进设备管家：进该平板详情的查找设备页签",
+  );
+  assert.deepEqual(resolveNotificationTarget(photo({ deviceId: DEVICE_ID }), ALL_ACCESS), target, "人脸权限不影响设备管家通知的去向");
+  // 首尾空白、大写十六进制按主后台口径规范化（主后台查询前也是 Trim + ToLowerInvariant）
+  assert.deepEqual(
+    resolveNotificationTarget(photo({ deviceId: `  ${DEVICE_ID.toUpperCase()}\n` }), DEVICE_ONLY),
+    target,
+    "设备编号去空白并转小写后再用",
+  );
+  // 路由能被详情页原样接受：地址带 deviceId 与 tab，tab 解析回来还是查找设备
+  if (target.kind === "route" && target.routeName === "device-agent-detail") {
+    assert.equal(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab), `/device-agent/detail?deviceId=${DEVICE_ID}&tab=find`);
+    assert.equal(parseDeviceAgentDetailTab(target.params.tab), "find");
+  } else {
+    assert.fail("远程拍照通知必须进设备管家详情");
+  }
+
+  // deviceId 缺失或不合法：只标已读，不跳转（不把可疑内容拼进路由）
+  const invalidData: (Record<string, string> | undefined)[] = [
+    undefined,
+    {},
+    { commandId: "123" },
+    { deviceId: "" },
+    { deviceId: "   " },
+    { deviceId: DEVICE_ID.slice(1) },
+    { deviceId: `${DEVICE_ID}0` },
+    { deviceId: "0123456789abcdef0123456789abcdeg" },
+    { deviceId: "01234567-89ab-cdef-0123-456789abcdef" },
+    { deviceId: "../../notifications" },
+    { deviceId: `${DEVICE_ID.slice(0, 31)}/` },
+    { deviceId: `${DEVICE_ID}&tab=lock` },
+    { deviceId: "HB-1042-0001" },
+  ];
+  for (const data of invalidData) {
+    assert.deepEqual(resolveNotificationTarget(photo(data), DEVICE_ONLY), { kind: "none" }, `data=${JSON.stringify(data)} 不跳转`);
+  }
+
+  // 当前账号进不了设备管家（权限被收回 / 换了账号）：不跳转
+  assert.deepEqual(
+    resolveNotificationTarget(photo({ deviceId: DEVICE_ID }), { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
+    { kind: "none" },
+    "没有进设备管家的权限不跳转",
+  );
 }
 
 // ───────── 已读状态写回缓存 ─────────

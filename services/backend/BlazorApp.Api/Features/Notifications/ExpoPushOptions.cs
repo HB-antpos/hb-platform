@@ -48,13 +48,15 @@ public sealed class ExpoPushOptions
     /// <summary>后台任务轮询间隔（秒）。小于 1 视为 1。</summary>
     public int PollIntervalSeconds { get; set; } = 5;
 
-    /// <summary>默认的敏感通知类型前缀：人脸比对（face.*）与考勤审批（approval.*）。</summary>
-    public static readonly IReadOnlyList<string> DefaultSensitiveTypePrefixes = ["face.", "approval."];
+    /// <summary>
+    /// 默认的敏感通知类型前缀：人脸比对（face.*）、考勤审批（approval.*）与设备管家（device-agent.*，远程拍照属于监控类信息）。
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultSensitiveTypePrefixes = ["face.", "approval.", "device-agent."];
 
     /// <summary>
     /// 敏感通知类型前缀：类型以其中任一项开头的通知，推送只发通用文案（不带门店名、分数、姓名、日期、编号），
     /// <c>data</c> 里也不合并通知的 DataJson。原因见运行手册「隐私」一节：锁屏上别人看得到，推送还会经过第三方 Expo 服务器。
-    /// 未配置（null）时用 <see cref="DefaultSensitiveTypePrefixes"/>（<c>["face.", "approval."]</c>）；
+    /// 未配置（null）时用 <see cref="DefaultSensitiveTypePrefixes"/>（<c>["face.", "approval.", "device-agent."]</c>）；
     /// 一旦配置就<b>完全替换</b>默认值（不是追加，所以默认值里的前缀要保留须自己重复写出）。
     /// 不用「属性初始化为默认数组」是因为 .NET 配置绑定会把配置里的项追加到已有数组之后，没法替换。
     /// </summary>
