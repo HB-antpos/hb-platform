@@ -1,0 +1,590 @@
+{
+  "title": "策略",
+  "version": "第 {{version}} 版",
+  "savedLine": "第 {{version}} 版 · {{by}} {{at}} 保存",
+  "categoryChanged": "第 {{version}} 版 · 这一类改了 {{count}} 处",
+  "unknownUser": "未知用户",
+  "separator": "、",
+  "entry": {
+    "progress": "{{total}} 台里 {{applied}} 台已套用",
+    "loading": "正在读取策略",
+    "failed": "策略没读到，点进去重试",
+    "neverSaved": "还没有保存过策略"
+  },
+  "states": {
+    "loadFailed": "策略没读到，请检查网络后重试。",
+    "refreshFailed": "刚才没刷新成功，下面是上次读到的内容。"
+  },
+  "neverSaved": {
+    "title": "还没有保存过策略",
+    "content": "保存第一版之前，平板取不到策略，管家什么都不会做。"
+  },
+  "problemsTitle": "按当前策略现在无法下发，平板会继续沿用上一份",
+  "readOnly": {
+    "title": "你只有查看权限，不能修改策略。",
+    "content": "要改请联系有「管理设备注册」权限的同事。"
+  },
+  "progress": {
+    "title": "{{total}} 台里 {{applied}} 台已套用第 {{version}} 版",
+    "allApplied": "全部套用了",
+    "noTablets": "还没有受管平板",
+    "pendingOne": "落后 1 台：{{device}}",
+    "pendingMany": "还没套用 {{count}} 台",
+    "devicesFailed": "平板列表没读到，看不到套用进度",
+    "sheetTitle": "还没套用第 {{version}} 版",
+    "sheetSubtitle": "开着机、连着网的平板约 15 分钟内会套用。点一台看详情。",
+    "applied": "现在用第 {{version}} 版",
+    "neverApplied": "还没套用过策略"
+  },
+  "categoryGroups": {
+    "apps": "应用安装与升级",
+    "control": "管控",
+    "monitor": "监控与找回"
+  },
+  "categories": {
+    "cashier": "收银 App",
+    "rustdesk": "远程协助（RustDesk）",
+    "agent": "设备管家升级",
+    "kiosk": "锁机",
+    "system": "屏幕与系统",
+    "findDevice": "查找设备",
+    "battery": "电池"
+  },
+  "summary": {
+    "on": "已启用",
+    "off": "未启用",
+    "target": "目标 {{version}}",
+    "pilot": "试点 {{count}} 家",
+    "stores": "{{count}} 家门店",
+    "all": "全部受管平板",
+    "system": "屏幕 {{screen}} 项 · 限制 {{restrictions}} 项",
+    "photoOn": "拍照开",
+    "photoOff": "拍照关",
+    "sample": "{{minutes}} 分钟采样",
+    "sampleOnSync": "同步时采样",
+    "notifyOn": "提醒开",
+    "notifyOff": "提醒关"
+  },
+  "badges": {
+    "changed": "改 {{count}}",
+    "issues": "{{count}} 处要处理"
+  },
+  "bar": {
+    "dirty": "未保存 {{count}} 处",
+    "issues": "{{count}} 处要先处理",
+    "clean": "没有未保存的修改",
+    "save": "核对并保存",
+    "fix": "去处理"
+  },
+  "saved": {
+    "title": "已保存为第 {{version}} 版",
+    "content": "平板约 15 分钟内同步。",
+    "unchangedTitle": "内容没有变化，仍是第 {{version}} 版"
+  },
+  "stale": {
+    "title": "{{by}} 刚保存了第 {{version}} 版",
+    "content": "改了：{{categories}}。你改的是第 {{base}} 版，直接保存会失败。",
+    "contentNoChanges": "你改的是第 {{base}} 版，直接保存会失败。",
+    "action": "带着我的改动换到第 {{version}} 版"
+  },
+  "row": {
+    "changed": "已改 · 原来 {{value}}",
+    "webOnlyValue": "{{value}}，手机上只能看，到网页端改"
+  },
+  "values": {
+    "on": "开",
+    "off": "关",
+    "none": "不设",
+    "anyTime": "不限时段",
+    "version": "{{code}}（{{name}}）",
+    "count": "{{count}} 项",
+    "empty": "空",
+    "browserItself": "浏览器本身",
+    "onSync": "只在同步时",
+    "emptyScope": "没选门店",
+    "withUnit": "{{value}} {{unit}}"
+  },
+  "units": {
+    "celsius": "℃",
+    "minutes": "分钟",
+    "days": "天",
+    "percent": "%",
+    "cycles": "次"
+  },
+  "groups": {
+    "restrictions": "使用限制",
+    "photo": "远程拍照"
+  },
+  "sections": {
+    "versions": "版本与试点",
+    "install": "安装与升级",
+    "staffAccess": "店员能用什么",
+    "browserAndDebugging": "浏览器与调试",
+    "screen": "屏幕",
+    "systemUpdate": "系统更新",
+    "systemUpdateMode": "处理方式",
+    "restrictions": "使用限制",
+    "restrictionsOn": "已开 {{on}} / {{total}}",
+    "recommended": "锁机强烈建议",
+    "openAll": "全部打开",
+    "others": "其他",
+    "photo": "远程拍照",
+    "sampleAndNotify": "采样与提醒",
+    "thresholds": "判定阈值",
+    "readOnlyItems": "高级（包名与网站名单）"
+  },
+  "items": {
+    "cashier": {
+      "enabled": "由管家安装和升级收银 App",
+      "targetVersionCode": "全部门店的目标版本",
+      "pilotVersionCode": "试点版本",
+      "pilotStoreCodes": "试点门店",
+      "upgradeWindow": "只在指定时间段升级",
+      "blockUninstall": "禁止卸载",
+      "runtimePermissions": "自动授予的权限"
+    },
+    "rustdesk": {
+      "enabled": "由管家安装和升级",
+      "pilotStoreCodes": "试点门店",
+      "upgradeWindow": "只在指定时间段升级",
+      "blockUninstall": "禁止卸载",
+      "reinstallIfForeignInstaller": "不是管家装的就卸载重装"
+    },
+    "agent": {
+      "enabled": "让管家自动升级自己",
+      "scope": "升级这些门店"
+    },
+    "kiosk": {
+      "enabled": "把平板锁成只能用收银",
+      "scope": "锁这些门店",
+      "settingsAccess": "系统设置",
+      "systemUi": "保留的系统界面",
+      "autoLaunchCashier": "无人操作时自动回到收银",
+      "enrollGraceMinutes": "新登记后多久开始锁",
+      "browser": {
+        "enabled": "允许使用浏览器",
+        "startUrl": "点浏览器时打开的网址",
+        "allowedUrls": "只允许访问这些网站",
+        "packageName": "浏览器包名"
+      },
+      "blockDebugging": "锁机期间禁用 USB 调试",
+      "extraPackages": "额外放行的包名",
+      "maintenancePackages": "维护模式临时放行的包名"
+    },
+    "screen": {
+      "keyguardDisabled": "关掉锁屏",
+      "stayOnWhilePluggedIn": "插电时屏幕常亮"
+    },
+    "systemUpdate": "系统更新",
+    "restrictions": {
+      "no_factory_reset": "禁止在设置里恢复出厂",
+      "no_safe_boot": "禁止进入安全模式",
+      "no_add_user": "禁止添加用户",
+      "no_control_apps": "禁止在设置里卸载、停用应用或清数据",
+      "no_modify_accounts": "禁止添加或删除账号",
+      "no_install_unknown_sources": "禁止打开「安装未知应用」",
+      "no_config_date_time": "禁止修改日期、时间和时区",
+      "no_network_reset": "禁止重置网络设置",
+      "no_usb_file_transfer": "禁止 USB 传文件",
+      "no_airplane_mode": "禁止开飞行模式",
+      "no_config_locale": "禁止修改系统语言",
+      "no_config_vpn": "禁止配置 VPN",
+      "no_config_tethering": "禁止开热点和共享网络",
+      "no_config_screen_timeout": "禁止修改屏幕超时"
+    },
+    "findDevice": {
+      "enabled": "打开查找设备",
+      "scope": "这些门店的平板",
+      "photo": {
+        "enabled": "打开远程拍照",
+        "scope": "可拍照的门店",
+        "noticeAfterCapture": "拍完提示平板"
+      }
+    },
+    "battery": {
+      "sampleIntervalMinutes": "电池采样间隔",
+      "notify": {
+        "enabled": "电池提醒（站内通知 + 推送）"
+      },
+      "thresholds": {
+        "overheatC": "告警：温度 ≥",
+        "hotDayMinutes": "发热日：≥ 45 ℃ 累计",
+        "chronicHeatWatchDays": "关注：发热日 ≥",
+        "chronicHeatAlertDays": "告警：发热日 ≥",
+        "drainWatch60MinPercent": "关注：60 分钟内掉 ≥",
+        "drainWatch4HourPercent": "关注：4 小时内掉 ≥",
+        "drainAlert2HourPercent": "告警：2 小时内掉 ≥",
+        "drainCriticalLevel": "直接升告警：电量低于（0 = 不升）",
+        "notChargingWatchMinutes": "关注：连续不充 ≥",
+        "notChargingAlertMinutes": "告警：连续不充 ≥",
+        "notChargingLevelCeiling": "电量 ≥ 此值不判",
+        "lowBatteryWatchLevel": "关注：电量 ≤",
+        "lowBatteryAlertLevel": "告警：电量 ≤",
+        "cycleCountWatch": "关注：循环次数 ≥",
+        "cycleCountAlert": "告警：循环次数 ≥"
+      }
+    }
+  },
+  "hints": {
+    "pilotVersion": "只给试点门店用，先在少数门店验新包",
+    "cashierWindowOn": "时间段以外只下载、不安装。",
+    "cashierWindowOff": "没设时间段：平板拿到新版就立即升级，可能打断正在进行的收银。",
+    "cashierUpgradeTitle": "升级会关掉正在运行的收银 App",
+    "rustdeskUpgradeTitle": "升级会断开正在进行的远程协助",
+    "rustdeskWindowOff": "没设时间段：平板拿到新版就立即升级。",
+    "windowLength": "按平板本机时间，共 {{length}}",
+    "reinstall": "重装会丢掉平板上 RustDesk 的本机配置",
+    "rustdeskPilot": "试点门店装服务器上的试点包，其余门店装正式包",
+    "rustdeskPackages": "服务器上的安装包：正式包 {{stable}}，试点包 {{pilot}}。",
+    "rustdeskMissing": "服务器上的公司版 RustDesk 安装包未就绪。",
+    "pilotPackageNone": "没有",
+    "agentEnabled": "升级后不能退回旧版",
+    "agentPackage": "服务器上的管家安装包：版本号 {{version}}",
+    "agentPackageContent": "范围内的平板会自动升到这一版，以后放了新包也会自动跟上。建议先选一两家门店试。",
+    "agentMissing": "服务器上还没有放管家安装包，暂时不能启用。",
+    "kioskEnabled": "锁上后店里要解开，需向总部要应答码",
+    "kioskEmptyScope": "留空时，只锁在平板详情里设成「强制锁机」的平板。",
+    "kioskForcedLockOutside": "另有 {{count}} 台不在范围里，但设成了「强制锁机」，总开关打开后也会锁",
+    "kioskForcedUnlockInside": "其中 {{count}} 台设成了「强制不锁」，不会锁",
+    "blockDebugging": "开着时锁坏了只能恢复出厂",
+    "keyguard": "一上锁屏，远程协助就黑屏",
+    "requiredRestrictions": "锁机开着时，标了必选的关不掉",
+    "findDevice": "每 15 分钟上报位置，总部可定位、响铃",
+    "findNotice": "打开前先在平板上贴告示",
+    "findNoticeContent": "写明「本设备装有定位防丢功能」。只定位设备，不关联店员；位置保留 90 天。",
+    "photoOffOnPhone": "手机上只能关，打开要到网页端",
+    "photoOnOnPhone": "可以在这里关掉；关掉并保存后，再打开要到网页端",
+    "photoGuide": "打开前要做什么",
+    "photoGuideHint": "法务确认、提前 14 天书面告知等 4 件事",
+    "photoNotice": "拍完亮屏弹 10 秒提示",
+    "sample": "插着电按这个间隔采；没插电至少 15 分钟一次",
+    "notify": "关掉后告警照常标出，只是不发通知和推送",
+    "thresholds": "阈值只给主后台判定告警用，不下发给平板。"
+  },
+  "tags": {
+    "required": "锁机必选",
+    "requiredFullSettings": "放行设置时必选",
+    "added": "新增",
+    "current": "当前"
+  },
+  "prereq": {
+    "ok": "启用前提都满足",
+    "okLine": "收银 App 由管家安装、{{restrictions}}",
+    "missing": "启用前还差 {{count}} 项",
+    "cashier": "收银 App 交给管家安装和升级"
+  },
+  "scope": {
+    "stores": "指定门店",
+    "all": "全部受管平板",
+    "edit": "改门店",
+    "coverage": "覆盖 {{stores}} 家门店 · {{tablets}} 台受管平板",
+    "coverageAll": "覆盖全部 {{stores}} 家有受管平板的门店 · {{tablets}} 台",
+    "before": "已改 · 原来 {{stores}} 家 · {{tablets}} 台",
+    "beforeAll": "已改 · 原来全部受管平板 · {{tablets}} 台",
+    "empty": "还没选门店，留空不代表全部门店",
+    "added": "新增 · {{store}}",
+    "removed": "去掉 · {{store}}"
+  },
+  "options": {
+    "settingsAccess": {
+      "full": "完整的系统设置",
+      "none": "不提供"
+    },
+    "settingsAccessHint": {
+      "full": "店员可以自己换 Wi-Fi、配蓝牙扫码枪。危险操作靠「使用限制」挡住。",
+      "none": "店员够不着任何系统设置：换不了 Wi-Fi、配不了蓝牙，断了网总部也帮不上。"
+    },
+    "systemUi": {
+      "systemInfo": "状态栏信息（时间、电量、信号）",
+      "home": "主屏键",
+      "overview": "最近任务",
+      "notifications": "通知与下拉栏",
+      "powerMenu": "长按电源键的菜单"
+    },
+    "systemUiHint": {
+      "systemInfo": "只能看",
+      "home": "去掉后，店员够不着桌面页上的浏览器、设置和远程协助",
+      "overview": "在名单内的 App 之间切换。手势导航的平板必须保留，否则回不到桌面页",
+      "notifications": "需要主屏键",
+      "powerMenu": "去掉后，闭店只能长按电源键强制关机"
+    },
+    "systemUpdate": {
+      "none": "不干预",
+      "automatic": "有更新就自动安装",
+      "postpone": "推迟（最多 30 天）",
+      "windowed": "只在指定时间段安装"
+    },
+    "systemUpdateHint": {
+      "none": "按平板自己的设置",
+      "automatic": "安装时平板会重启，可能正好在营业时间",
+      "postpone": "30 天后系统会自己装",
+      "windowed": "每天的这个时间段内才装，可以跨午夜"
+    }
+  },
+  "issues": {
+    "title": "{{count}} 处要先处理",
+    "cashierVersionRequired": "启用后至少要选一个版本",
+    "pilotPairRequired": "试点版本和试点门店要么都设，要么都不设",
+    "storesTooMany": "最多 {{value}} 家门店",
+    "windowRequired": "请选择时间",
+    "windowSame": "开始和结束时间不能相同",
+    "upgradeWindowTooShort": "升级时间段至少 {{minutes}} 分钟",
+    "rustdeskPackageMissing": "服务器上的 RustDesk 安装包未就绪，不能启用",
+    "rustdeskPilotPackageMissing": "服务器上没有 RustDesk 试点包，不能设试点门店",
+    "agentPackageMissing": "服务器上没有管家安装包，不能启用",
+    "agentScopeRequired": "请选择要升级的门店，或选全部受管平板",
+    "kioskCashierRequired": "启用锁机前，要先把收银 App 交给管家安装",
+    "kioskSafeBootRequired": "锁机开着时必须打开",
+    "kioskFactoryResetRequired": "锁机且完整放行系统设置时必须打开",
+    "kioskSystemUiNeedsHome": "保留「最近任务」或「通知」时必须同时保留主屏键",
+    "kioskSettingsNeedsHome": "放行系统设置时必须保留主屏键，否则店员回不到桌面页",
+    "kioskGraceInvalid": "请填 0 到 {{value}} 之间的整数",
+    "kioskStartUrlInvalid": "要么空着，要么是 https:// 或 http:// 开头的完整网址",
+    "findDeviceScopeRequired": "请选择要打开查找设备的门店，或选全部受管平板",
+    "photoNeedsFindDevice": "关查找设备前，要先关掉远程拍照",
+    "photoOpenOnWeb": "远程拍照不能在手机上打开，请到网页端",
+    "photoScopeOnWeb": "这样改会让更多平板能被远程拍照，请先关掉远程拍照，或到网页端改",
+    "batterySampleIntervalInvalid": "请填 0–{{value}} 的整数",
+    "batteryThresholdRange": "请填 {{min}}–{{max}} 的整数",
+    "batteryThresholdBelowWatch": "不能低于关注值 {{value}}",
+    "batteryThresholdAboveWatch": "不能高于关注值 {{value}}"
+  },
+  "sheet": {
+    "cancel": "取消",
+    "done": "完成",
+    "gotIt": "知道了"
+  },
+  "storeSheet": {
+    "subtitle": "{{category}} · 留空不代表全部门店",
+    "search": "搜门店名或编号",
+    "selected": "已选 {{stores}} 家 · 覆盖 {{tablets}} 台受管平板",
+    "before": "原来 {{stores}} 家 · {{tablets}} 台",
+    "withTablets": "有受管平板的门店（{{count}} 家）",
+    "others": "其余门店（还没有受管平板）",
+    "tablets": "{{code}} · {{count}} 台",
+    "noResult": "没有找到门店",
+    "loadFailed": "门店名称没读到，下面只列出有受管平板和已选的门店。"
+  },
+  "versionSheet": {
+    "subtitle": "只列版本发布中心的收银正式包",
+    "builtOn": "{{date}} 出包",
+    "inUse": "现在 {{count}} 台在用",
+    "lower": "比当前低：已装新版的平板不会退回",
+    "missing": "版本发布中心里没有这个包",
+    "none": "不指定",
+    "noneTarget": "只按试点版本装，两个都不设不能保存",
+    "nonePilot": "不做试点",
+    "empty": "版本发布中心里还没有可用的收银正式包",
+    "note": "不会自动跟随最新包。选完还要核对并保存才下发。"
+  },
+  "windowSheet": {
+    "title": "升级时间段",
+    "start": "开始时间",
+    "end": "结束时间",
+    "minusHour": "-1h",
+    "minusFive": "-5",
+    "plusFive": "+5",
+    "plusHour": "+1h",
+    "minusHourA11y": "{{label}}往前 1 小时",
+    "minusFiveA11y": "{{label}}往前 5 分钟",
+    "plusFiveA11y": "{{label}}往后 5 分钟",
+    "plusHourA11y": "{{label}}往后 1 小时",
+    "summary": "每天 {{start}}–{{end}}，共 {{length}}",
+    "note": "按每台平板自己的本机时间；可以跨午夜，至少 {{minutes}} 分钟。新平板第一次安装不受限制。",
+    "updateNote": "按每台平板自己的本机时间；可以跨午夜。",
+    "warnTitle": "选平板开着、但不在收银的时间",
+    "warnContent": "闭店会关机的门店，选开店前或刚闭店的时候，否则一直升不上。",
+    "hours": "{{hours}} 小时",
+    "minutes": "{{minutes}} 分钟",
+    "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟"
+  },
+  "numberSheet": {
+    "range": "{{min}}–{{max}}",
+    "rangeDefault": "{{min}}–{{max}}，默认 {{value}}",
+    "decrease": "{{label}}减少",
+    "increase": "{{label}}增加",
+    "tapToType": "点数字可以直接输入。",
+    "graceNote": "留给开通时还要用名单外东西的步骤，比如手动处理 Play 保护机制的弹框。0 表示登记后马上锁。",
+    "sampleNote": "插着电按这个间隔采样；没插电至少 15 分钟一次；0 表示只在每次同步时采一条。"
+  },
+  "urlSheet": {
+    "label": "网址",
+    "placeholder": "https://",
+    "note": "可以空着，空着就打开浏览器本身。"
+  },
+  "readOnlySheet": {
+    "subtitle": "手机上只能看，到网页端改",
+    "none": "没有"
+  },
+  "thresholdGroups": {
+    "overheat": {
+      "title": "过热",
+      "note": "连续 2 个样本电池温度达到这个值为告警；系统报「过热」也算。"
+    },
+    "chronicHeat": {
+      "title": "长期发热",
+      "note": "一天里电池 ≥ 45 ℃ 累计满下面的分钟数，算一个「发热日」；看近 7 天有几个。"
+    },
+    "pluggedDrain": {
+      "title": "插电掉电",
+      "note": "一直插着电却掉电：60 分钟或 4 小时内掉到关注值为关注，2 小时内掉到告警值为告警。"
+    },
+    "notCharging": {
+      "title": "充不进电",
+      "note": "插着电却没在充，连续满下面的分钟数。"
+    },
+    "lowBattery": {
+      "title": "快没电",
+      "note": "没插电且电量低于下面的值。只在网页和 App 上标出，不推送。"
+    },
+    "cycleCount": {
+      "title": "循环次数",
+      "note": "读不到循环次数的机型不判。"
+    }
+  },
+  "thresholdSheet": {
+    "subtitle": "电池 · 判定阈值",
+    "restore": "恢复这一组的默认值"
+  },
+  "photoGuide": {
+    "title": "远程拍照现在不能打开",
+    "subtitle": "手机上只能关，不能开",
+    "warnTitle": "先做完这 4 件事，再到网页端打开",
+    "warnContent": "没做完就打开，可能违反员工监控告知的规定。",
+    "steps": {
+      "legal": "法务确认",
+      "legalHint": "含员工把平板带回家能不能拍、照片存在哪个地域",
+      "notice": "提前至少 14 天书面告知员工",
+      "noticeHint": "写明摄像、方式、开始时间、间歇且长期进行",
+      "sign": "贴入口告示与机身标签",
+      "signHint": "每个入口「可能被摄像监控」，平板背面防丢标签",
+      "privacy": "在顾客隐私政策里加说明",
+      "privacyHint": "收银平板在查找丢失设备时可能拍照"
+    },
+    "earliest": "今天发告知，最早 {{date}} 能打开",
+    "earliestHint": "从发出书面告知那天起算满 14 天。",
+    "copy": "复制清单",
+    "copied": "已复制",
+    "copyFailed": "复制失败，请手动记下"
+  },
+  "review": {
+    "title": "保存为第 {{version}} 版？",
+    "subtitle": "约 15 分钟内，{{count}} 台受管平板按新策略执行",
+    "subtitleNoCount": "受管平板约 15 分钟内按新策略执行",
+    "risks": "影响大的改动，逐条确认（{{count}}）",
+    "others": "其他改动（{{count}}）",
+    "allChanges": "改动（{{count}}）",
+    "remaining": "还有 {{count}} 条没确认",
+    "back": "返回修改",
+    "save": "保存为第 {{version}} 版",
+    "saving": "正在保存",
+    "change": "{{before}} → {{after}}",
+    "labelled": "{{label}}：{{value}}",
+    "tablets": "{{count}} 台",
+    "moreTablets": "+{{count}} 台",
+    "noTablets": "0 台",
+    "irreversible": "不能撤回",
+    "devicesMissing": "平板列表没读到，算不出影响几台",
+    "devicesMissingHint": "读到之前不能保存影响大的改动。",
+    "retry": "重试",
+    "recommendedTitle": "这几条「锁机强烈建议」的限制没开",
+    "recommendedContent": "{{items}}。店员可以在设置里做对应的操作，仍然可以保存。",
+    "relockTitle": "{{count}} 台临时解除了锁机的平板会重新锁上",
+    "relockContent": "{{devices}}。保存任何新版都会这样；店里正在处理的话，先等一下再保存。"
+  },
+  "risk": {
+    "added": "新加：{{stores}}。",
+    "removed": "同时去掉：{{stores}}。",
+    "toAll": "改成了全部受管平板。",
+    "kiosk": {
+      "titleOn": "打开锁机",
+      "title": "锁机范围变大了",
+      "effect": "这些平板会在 15 分钟内锁上；店里要解开，需向总部要应答码。",
+      "noEffect": "现在没有平板会因此锁上。",
+      "forcedLock": "其中 {{count}} 台是在平板详情里设成「强制锁机」的。",
+      "forcedUnlock": "范围里有 {{count}} 台设成了「强制不锁」，不会锁。",
+      "confirm": "门店没选错，可以锁"
+    },
+    "cashierVersion": {
+      "titleTarget": "收银 App 目标版本 {{from}} → {{to}}",
+      "title": "收银 App 的版本安排变了",
+      "effect": "{{stores}} 家门店的平板会装新版，升上去退不回旧版。",
+      "noEffect": "现在没有平板要升级。",
+      "window": "只在 {{start}}–{{end}} 安装，其他时间不装。",
+      "noWindow": "没设升级时间段：拿到新版就立即安装，可能打断正在进行的收银。",
+      "notDowngraded": "{{count}} 台已装了更高的版本，不会退回。",
+      "confirm": "版本没选错，可以升"
+    },
+    "cashierAnyTime": {
+      "title": "收银 App 改成随时升级",
+      "effect": "平板拿到新版就立即升级，会关掉正在运行的收银 App。",
+      "confirm": "知道会打断收银，可以改"
+    },
+    "rustdeskAnyTime": {
+      "title": "RustDesk 改成随时升级",
+      "effect": "平板拿到新版就立即升级，会断开正在进行的远程协助。",
+      "confirm": "知道会断开远程协助，可以改"
+    },
+    "rustdeskReinstall": {
+      "title": "RustDesk 会被卸载重装",
+      "effect": "不是管家装的 RustDesk 会先卸载再装，平板上的 RustDesk 本机配置会丢掉。",
+      "confirm": "知道配置会丢，可以重装"
+    },
+    "systemUpdateAutomatic": {
+      "title": "系统更新改成自动安装",
+      "effect": "有更新就自动装，装的时候平板会重启，可能正好在营业时间。",
+      "confirm": "知道会重启，可以改"
+    },
+    "findDevice": {
+      "titleOn": "打开查找设备",
+      "title": "查找设备范围变大了",
+      "effect": "这些平板 15 分钟内开始上报位置。平板上要先贴「本设备装有定位防丢功能」告示。",
+      "confirm": "告示已经贴好"
+    },
+    "agent": {
+      "titleOn": "打开设备管家自动升级",
+      "title": "设备管家升级范围变大了",
+      "titleAll": "设备管家升级：改成全部受管平板",
+      "effect": "{{stores}} 家门店的 {{count}} 台平板会升到管家 {{version}}。安卓不允许管家降级，升坏了没有回退办法。",
+      "noEffect": "这些平板现在不用升。以后服务器放了新版管家，它们会自动升级，升上去不能退回。",
+      "advice": "建议先选一两家门店试，正常了再扩大。",
+      "countLabel": "输入这次会升级的台数",
+      "countA11y": "会升级的台数",
+      "confirm": "知道升上去不能退回"
+    }
+  },
+  "saveError": {
+    "invalid": "没通过主后台检查：{{reason}}",
+    "invalidNoReason": "没通过主后台检查，请核对后再保存。",
+    "rejected": "没保存成功，请稍后重试。",
+    "unknown": "没拿到保存结果，也没能重新读到策略。请检查网络后再试。",
+    "notSaved": "网络出错，这次没有保存。可以再点一次保存。",
+    "conflictRefreshFailed": "别人刚保存了新版，但新版没能读到。请检查网络后再试。"
+  },
+  "conflict": {
+    "titleFailed": "没保存成功",
+    "titleStale": "换到第 {{version}} 版",
+    "subtitle": "{{by}} {{at}} 先保存了第 {{version}} 版，改了：{{categories}}",
+    "subtitleNoChanges": "{{by}} {{at}} 先保存了第 {{version}} 版",
+    "keptTitle": "你的 {{count}} 处改动还在，没有丢",
+    "keptContent": "勾选要带到第 {{version}} 版的。带过去只是继续编辑，不会自动保存。",
+    "sameTitle": "第 {{version}} 版里已经有你的全部改动",
+    "both": "两边都改了，选一个（{{count}}）",
+    "mineOnly": "只有你改了（{{count}}）",
+    "useTheirs": "用第 {{version}} 版的",
+    "useMine": "用我的",
+    "willRemove": "{{value}}（会去掉 {{stores}}）",
+    "discard": "放弃我的",
+    "carry": "带到第 {{version}} 版继续改",
+    "discardConfirmTitle": "放弃你的修改？",
+    "discardConfirmContent": "你的 {{count}} 处改动会丢掉，页面换成第 {{version}} 版。"
+  },
+  "leave": {
+    "title": "放弃未保存的修改？",
+    "content": "策略有 {{count}} 处修改还没保存（{{categories}}），离开后会丢失。",
+    "keep": "继续编辑",
+    "discard": "放弃修改",
+    "savingTitle": "正在保存",
+    "savingContent": "等保存有结果后再离开。"
+  }
+}

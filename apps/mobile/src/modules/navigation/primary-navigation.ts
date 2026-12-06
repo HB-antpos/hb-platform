@@ -117,7 +117,8 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 // 申请假期的两个子页底部有固定的提交按钮，与拣货一样隐藏一级导航，避免按钮被压住。
 // 扫码打包同样是 PDA 全屏作业（底部是「封箱并打印标签」等操作栏）。
 // 订货助手整页是供应商网页，手机屏幕上把底栏的高度也留给网页。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant"] as const;
+// 设备管家的策略编辑底部是「未保存 N 处 / 核对并保存」栏。
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant", "/device-agent/policy"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;
