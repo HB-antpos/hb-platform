@@ -506,7 +506,8 @@ function buildDeviceAgentKioskPolicy(values: Partial<DeviceAgentKioskPolicy> | u
       : defaults.systemUi,
     autoLaunchCashier: kiosk.autoLaunchCashier !== false,
     enrollGraceMinutes: values ? toGraceMinutes(kiosk.enrollGraceMinutes) : defaults.enrollGraceMinutes,
-    blockDebugging: kiosk.blockDebugging !== false,
+    // 只有勾上才禁，没填按默认的「不禁」（用户 12-06 定）。
+    blockDebugging: kiosk.blockDebugging === true,
     browser: {
       enabled: kiosk.browser?.enabled !== false,
       packageName: typeof kiosk.browser?.packageName === 'string'

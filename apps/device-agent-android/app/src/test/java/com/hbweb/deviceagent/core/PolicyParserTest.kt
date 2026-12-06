@@ -1,6 +1,7 @@
 package com.hbweb.deviceagent.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -166,11 +167,11 @@ class PolicyParserTest {
   }
 
   @Test
-  fun `只开了锁机总开关时照锁_缺的两项按整包放行与禁调试处理并上报`() {
+  fun `只开了锁机总开关时照锁_缺的两项按整包放行与不禁调试处理并上报`() {
     val policy = PolicyParser.parse("""{ "policyVersion": 1, "kiosk": { "enabled": true } }""")
     assertTrue(policy.kiosk.enabled)
     assertEquals(SettingsAccess.FULL, policy.kiosk.settingsAccess)
-    assertTrue(policy.kiosk.blockDebugging)
+    assertFalse(policy.kiosk.blockDebugging)
     assertEquals(2, policy.problems.size)
   }
 }

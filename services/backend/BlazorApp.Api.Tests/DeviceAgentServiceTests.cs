@@ -814,7 +814,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(new[] { "systemInfo", "home", "overview", "powerMenu" }, kiosk.SystemUi);
         Assert.True(kiosk.AutoLaunchCashier);
         Assert.Equal(120, kiosk.EnrollGraceMinutes);
-        Assert.True(kiosk.BlockDebugging);
+        Assert.False(kiosk.BlockDebugging);
         Assert.True(kiosk.Browser.Enabled);
         Assert.Equal("com.android.chrome", kiosk.Browser.PackageName);
         Assert.Equal(string.Empty, kiosk.Browser.StartUrl);
@@ -1923,7 +1923,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.True(nulled.Success, nulled.Message);
         Assert.False(nulled.Data!.Document.Kiosk.Enabled);
         Assert.Equal(new[] { "com.android.systemui" }, nulled.Data.Document.Kiosk.ExtraPackages);
-        Assert.True(nulled.Data.Document.Kiosk.BlockDebugging);
+        Assert.False(nulled.Data.Document.Kiosk.BlockDebugging);
     }
 
     [Fact]
@@ -1978,7 +1978,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal("full", wire.SettingsAccess);
         Assert.Equal(new[] { "systemInfo", "home", "overview", "powerMenu" }, wire.SystemUi);
         Assert.True(wire.AutoLaunchCashier);
-        Assert.True(wire.BlockDebugging);
+        Assert.False(wire.BlockDebugging);
         Assert.Equal("com.android.chrome", wire.Browser!.PackageName);
         Assert.Equal("https://hotbargain.vip", wire.Browser.StartUrl);
         Assert.Equal(new[] { "com.android.systemui" }, wire.ExtraPackages);
