@@ -82,6 +82,9 @@ for (const type of [
   "device-agent.something-new",
   "device-agent.photo-uploaded.v2",
   "DEVICE-AGENT.PHOTO-UPLOADED",
+  "device-agent.lost",
+  "device-agent.lost-reconnected.v2",
+  "DEVICE-AGENT.LOST-RECONNECTED",
 ]) {
   assert.deepEqual(
     resolveNotificationTarget({ type, data: { deviceId: "0123456789abcdef0123456789abcdef" } }, ALL_ACCESS),
@@ -158,6 +161,24 @@ for (const type of [
   } else {
     assert.fail("疑似命中必须进 face-hub");
   }
+}
+
+// ───────── 点击去向：丢失模式三种通知 → 设备管家该平板详情的「查找设备」页签 ─────────
+for (const type of ["device-agent.lost-locked", "device-agent.lost-reconnected", "device-agent.lost-photo-uploaded"]) {
+  const deviceId = "0123456789abcdef0123456789abcdef";
+  const canOpen: NotificationTargetAccess = { canViewHits: false, canViewList: false, canOpenDeviceAgent: true };
+  const expected = { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "find" } };
+  assert.deepEqual(resolveNotificationTarget({ type, data: { deviceId, caseId: "42", commandId: "7" } }, canOpen), expected, `${type} 进查找设备页签`);
+  assert.deepEqual(resolveNotificationTarget({ type, data: { deviceId: ` ${deviceId.toUpperCase()} ` } }, canOpen), expected, "设备编号规范化后再用");
+  const badData: (Record<string, string> | undefined)[] = [undefined, {}, { caseId: "42" }, { deviceId: "../x" }, { deviceId: deviceId.slice(1) }];
+  for (const data of badData) {
+    assert.deepEqual(resolveNotificationTarget({ type, data }, canOpen), { kind: "none" }, `${type} data=${JSON.stringify(data)} 不跳转`);
+  }
+  assert.deepEqual(
+    resolveNotificationTarget({ type, data: { deviceId } }, { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
+    { kind: "none" },
+    "进不了设备管家只标已读",
+  );
 }
 
 // ───────── 点击去向：远程拍照已传回照片 → 设备管家该平板详情的「查找设备」页签 ─────────

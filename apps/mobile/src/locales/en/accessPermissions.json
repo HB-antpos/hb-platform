@@ -219,6 +219,14 @@
       "name": "View managed tablet photos",
       "description": "View, download, hold or delete remote photos from managed Android tablets (Find device), on the web admin."
     },
+    "DeviceRegistration.DeviceAgent.LostMode": {
+      "name": "Lost mode (managed tablets)",
+      "description": "Mark a managed Android tablet as lost (lock it, show a message, track its location often), view lost cases and mark it as found, on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.ViewLostPin": {
+      "name": "View lost tablet unlock PIN",
+      "description": "View the unlock PIN of a lost tablet's case, on the web admin. Every view is recorded."
+    },
     "DeviceRegistration.Manage": {
       "name": "Manage device registrations",
       "description": "Approve, update and manage POS device registrations on the web admin."
