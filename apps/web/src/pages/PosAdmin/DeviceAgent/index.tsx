@@ -44,7 +44,7 @@ import {
 } from './logic'
 import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'
 import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
-import PolicyPanel from './PolicyPanel'
+import PolicyPanel, { type DeviceAgentPolicyDirtyState } from './PolicyPanel'
 
 // 文案随本页懒加载，不占首屏的多语言包。
 registerPageMessages({ zh: deviceAgentMessagesZh, en: deviceAgentMessagesEn })
@@ -67,6 +67,8 @@ export default function DeviceAgentPage() {
   const canViewPhoto = access.hasPermission(P.DeviceRegistration.DeviceAgentViewPhoto)
 
   const [viewMode, setViewMode] = useState<DeviceAgentViewMode>('devices')
+  // 策略页有未保存修改：切到「受管平板」前先问（只切换策略页左侧的分类不会丢）。
+  const [policyDirty, setPolicyDirty] = useState<DeviceAgentPolicyDirtyState | null>(null)
   const [devices, setDevices] = useState<DeviceAgentDevice[]>([])
   const [devicesLoading, setDevicesLoading] = useState(false)
   const [devicesError, setDevicesError] = useState<string | null>(null)
@@ -339,6 +341,28 @@ export default function DeviceAgentPage() {
 
   const filtered = Boolean(keyword.trim()) || attentionOnly || batteryAbnormalOnly
 
+  const changeViewMode = (next: DeviceAgentViewMode) => {
+    if (next === 'devices' && viewMode === 'policy' && policyDirty) {
+      Modal.confirm({
+        title: t('deviceAgent.policy.leave.title', { count: policyDirty.count }),
+        content: t('deviceAgent.policy.leave.content', {
+          categories: policyDirty.categories
+            .map((category) => t(`deviceAgent.policy.categories.${category}`))
+            .join(t('deviceAgent.policy.changes.values.separator')),
+        }),
+        okText: t('deviceAgent.policy.leave.ok'),
+        okButtonProps: { danger: true },
+        cancelText: t('deviceAgent.policy.leave.cancel'),
+        onOk: () => {
+          setPolicyDirty(null)
+          setViewMode('devices')
+        },
+      })
+      return
+    }
+    setViewMode(next)
+  }
+
   return (
     <PageContainer
       compact
@@ -348,10 +372,18 @@ export default function DeviceAgentPage() {
         <Space wrap>
           <Segmented<DeviceAgentViewMode>
             value={viewMode}
-            onChange={setViewMode}
+            onChange={changeViewMode}
             options={[
               { label: t('deviceAgent.views.devices'), value: 'devices' },
-              { label: t('deviceAgent.views.policy'), value: 'policy' },
+              {
+                label: policyDirty ? (
+                  <Space size={4}>
+                    {t('deviceAgent.views.policy')}
+                    <span className="da-policy-dirty-dot" title={t('deviceAgent.policy.nav.legendDirty')} />
+                  </Space>
+                ) : t('deviceAgent.views.policy'),
+                value: 'policy',
+              },
             ]}
           />
           <Button
@@ -424,9 +456,11 @@ export default function DeviceAgentPage() {
           loading={policyLoading}
           loadError={policyError}
           stores={stores}
+          devices={devices}
           canManage={canManage}
           onReload={loadPolicy}
-          onSaved={setPolicy}
+          onPolicyChange={setPolicy}
+          onDirtyChange={setPolicyDirty}
         />
       )}
 

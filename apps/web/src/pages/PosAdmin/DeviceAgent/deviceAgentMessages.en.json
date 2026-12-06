@@ -527,7 +527,8 @@
             "notCharging": "Plugged in but reporting not charging or discharging for at least the Watch / Alert minutes; skipped when the level is at or above the ceiling. Already below the escalation level above counts as Alert straight away.",
             "lowBattery": "Unplugged with the level at or below the Watch / Alert value. Only flagged on the web and in the App, never pushed.",
             "cycleCount": "Cycle count at or above the Watch / Alert value; skipped on models that don't report a cycle count."
-          }
+          },
+          "collapseLabel": "{{count}} thresholds ({{groups}} groups)"
         }
       },
       "confirmPhoto": {
@@ -541,6 +542,117 @@
         "sign": "Every store entrance has a notice that camera surveillance may be in use, and each tablet has an anti-loss label on the back.",
         "privacy": "The customer-facing privacy policy now says register tablets may take photos when looking for a lost device.",
         "allRequired": "All four must be ticked before you can save."
+      },
+      "categories": {
+        "cashier": "Cashier app",
+        "rustdesk": "Remote assistance (RustDesk)",
+        "agent": "Device agent upgrade",
+        "kiosk": "Kiosk lock",
+        "system": "Screen & system",
+        "findDevice": "Find device",
+        "battery": "Battery"
+      },
+      "categoryGroups": {
+        "apps": "App installs & upgrades",
+        "control": "Controls",
+        "monitor": "Monitoring & recovery"
+      },
+      "nav": {
+        "on": "On",
+        "off": "Off",
+        "stores": "{{count}} store(s)",
+        "target": "Target {{version}}",
+        "pilot": "Pilot {{count}} store(s)",
+        "system": "Screen {{screen}} · Restrictions {{restrictions}}",
+        "photoOn": "Photos on",
+        "photoOff": "Photos off",
+        "sample": "Sample every {{minutes}} min",
+        "sampleOnSync": "Sample on sync",
+        "notifyOn": "Alerts on",
+        "notifyOff": "Alerts off",
+        "legendDirty": "Unsaved changes",
+        "legendIssues": "Needs attention"
+      },
+      "bar": {
+        "version": "Version {{version}}",
+        "stale": "Version {{version}} was saved by {{by}} at {{at}}; you are editing version {{base}}.",
+        "dirty": "{{count}} unsaved change(s): {{categories}}",
+        "dirtyOrderOnly": "Unsaved changes (order only)",
+        "issues": "{{count}} issue(s) to fix ({{categories}})",
+        "loadLatest": "Load version {{version}}",
+        "viewChanges": "View changes",
+        "save": "Save policy…"
+      },
+      "scope": {
+        "stores": "Selected stores",
+        "all": "All managed tablets",
+        "coverage": "Covers {{stores}} store(s) · {{tablets}} managed tablet(s)",
+        "coverageAll": "Covers all {{stores}} store(s) with managed tablets · {{tablets}} managed tablet(s)",
+        "photoEffective": "Actually photo-enabled (also within Find device scope):"
+      },
+      "sections": {
+        "versions": "Versions & pilot",
+        "install": "Install & upgrade",
+        "switchAndScope": "Switch & scope",
+        "staffAccess": "What staff can use",
+        "browserAndDebugging": "Browser & debugging",
+        "sample": "Sampling",
+        "notify": "Battery alerts"
+      },
+      "prereq": {
+        "title": "Prerequisites",
+        "cashierOk": "Cashier app is installed and upgraded by the agent",
+        "cashierMissing": "Cashier app is not managed by the agent yet",
+        "restrictionOk": "\"{{name}}\" is checked",
+        "restrictionMissing": "\"{{name}}\" is not checked"
+      },
+      "changes": {
+        "columns": {
+          "category": "Category",
+          "item": "Item",
+          "before": "Before",
+          "after": "After"
+        },
+        "values": {
+          "on": "On",
+          "off": "Off",
+          "none": "—",
+          "separator": ", ",
+          "anyTime": "Any time"
+        },
+        "systemUpdateWindow": "Install window",
+        "addedTag": "Added · {{name}}",
+        "removedTag": "Removed · {{name}}",
+        "keptMore": "{{count}} other item(s) unchanged",
+        "total": "{{count}} item(s)",
+        "copy": "Copy change list",
+        "copied": "Change list copied",
+        "copyFailed": "Copy failed. Please note these changes manually.",
+        "viewTitle": "Unsaved changes ({{count}})",
+        "close": "Got it"
+      },
+      "confirmOk": "Save as version {{version}}",
+      "confirmOkFirst": "Save as version 1",
+      "confirmVersion": "Version {{from}} will be saved as version {{to}}. ",
+      "confirmFirstVersion": "This will be saved as version 1. ",
+      "confirmStale": "Version {{version}} was saved by {{by}} at {{at}}, so this save will fail with a version conflict. Cancel, load version {{version}}, then make your changes again.",
+      "loadLatest": {
+        "title": "Load version {{version}}?",
+        "content": "Loading it discards your {{count}} unsaved change(s). Copy the change list first if you need it, then redo them on the new version.",
+        "cancel": "Keep editing"
+      },
+      "conflictModal": {
+        "title": "Not saved: someone just saved version {{version}}",
+        "savedBy": "{{by}} saved version {{version}} at {{at}} (changed: {{categories}}). The page now shows version {{version}}.",
+        "savedByNoChanges": "{{by}} saved version {{version}} at {{at}}. The page now shows version {{version}}.",
+        "lostIntro": "These {{count}} change(s) were not saved. Check version {{version}} and make them again:",
+        "ok": "Got it, redo changes"
+      },
+      "leave": {
+        "title": "{{count}} policy change(s) are not saved",
+        "content": "Leaving discards these changes ({{categories}}). Switching categories on the left keeps them; no need to save first.",
+        "ok": "Discard and leave",
+        "cancel": "Keep editing"
       }
     },
     "kiosk": {

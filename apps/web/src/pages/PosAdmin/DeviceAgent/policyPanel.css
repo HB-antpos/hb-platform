@@ -1,0 +1,368 @@
+/* 设备管家「策略」页：吸顶保存栏 + 左侧分类导航 + 右侧单分类卡片。类名统一 da-policy- 前缀。 */
+
+.da-policy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 1240px;
+}
+
+/* ---------- 吸顶保存栏（top 由页面按后台页头与固定页签栏的实际高度设置） ---------- */
+.da-policy-bar {
+  position: sticky;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: #fff;
+  border: 1px solid #e8edf5;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.da-policy-bar.is-stale {
+  background: #fffbe6;
+  border-color: #ffe58f;
+}
+
+.da-policy-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.da-policy-bar-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.da-policy-bar-left .ant-tag {
+  margin: 0;
+}
+
+.da-policy-bar-stale {
+  color: #ad6800;
+  font-weight: 500;
+}
+
+.da-policy-bar-error {
+  color: #ff4d4f;
+  font-size: 13px;
+}
+
+.da-policy-bar-actions {
+  margin-inline-start: auto;
+}
+
+/* ---------- 两栏 ---------- */
+.da-policy-layout {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* ---------- 左侧分类导航（同时是策略总览：每类显示开 / 关与范围摘要） ---------- */
+.da-policy-nav {
+  position: sticky;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+  background: #fff;
+  border: 1px solid #e8edf5;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+}
+
+.da-policy-nav-group-title {
+  padding: 12px 10px 4px;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+.da-policy-nav-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  margin: 2px 0;
+  padding: 8px 10px;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.da-policy-nav-item:hover {
+  background: #f5f7fb;
+}
+
+.da-policy-nav-item:focus-visible {
+  outline: 2px solid #91caff;
+  outline-offset: 1px;
+}
+
+.da-policy-nav-item.is-active {
+  background: #e6f4ff;
+}
+
+.da-policy-nav-icon {
+  margin-top: 3px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 16px;
+}
+
+.da-policy-nav-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.da-policy-nav-title {
+  display: block;
+  overflow: hidden;
+  color: rgba(0, 0, 0, 0.88);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.da-policy-nav-item.is-active .da-policy-nav-title,
+.da-policy-nav-item.is-active .da-policy-nav-icon {
+  color: #1677ff;
+  font-weight: 600;
+}
+
+.da-policy-nav-meta {
+  display: block;
+  overflow: hidden;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.da-policy-nav-flag {
+  flex: none;
+  min-width: 8px;
+  padding-top: 4px;
+}
+
+.da-policy-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 4px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: #bfbfbf;
+}
+
+.da-policy-status-dot.is-on {
+  background: #52c41a;
+}
+
+/* 有未保存修改的蓝点：导航、页头「策略」切换上共用 */
+.da-policy-dirty-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #1677ff;
+}
+
+.da-policy-nav-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 4px 0;
+  padding: 10px 6px 0;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.da-policy-nav-legend .da-policy-dirty-dot {
+  margin-inline-end: 6px;
+}
+
+/* ---------- 右侧分类卡片 ---------- */
+.da-policy-card {
+  border-radius: 14px;
+}
+
+.da-policy-card > .ant-card-head {
+  min-height: 52px;
+}
+
+.da-policy-card > .ant-card-head .ant-card-head-title {
+  font-size: 16px;
+}
+
+.da-policy-card-icon {
+  color: #1677ff;
+}
+
+/* 分节：左侧蓝色竖条的小标题 */
+.da-policy-section {
+  padding: 2px 0 14px;
+}
+
+.da-policy-section + .da-policy-section {
+  padding-top: 14px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.da-policy-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.da-policy-section-title {
+  padding-inline-start: 10px;
+  color: rgba(0, 0, 0, 0.88);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 16px;
+  border-inline-start: 3px solid #1677ff;
+}
+
+/* 总开关：浅底框，说明在左、开关在右 */
+.da-policy-master-item {
+  margin-bottom: 16px;
+}
+
+.da-policy-master {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  background: #fafbfd;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+}
+
+.da-policy-master-label {
+  color: rgba(0, 0, 0, 0.88);
+  font-weight: 500;
+}
+
+.da-policy-master-hint {
+  margin-top: 4px;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.da-policy-master .ant-switch {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* 生效范围：二选一 + 门店名单 + 覆盖台数 */
+.da-policy-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #fafbfd;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+}
+
+.da-policy-scope > .ant-radio-group {
+  align-self: flex-start;
+}
+
+.da-policy-scope-coverage {
+  font-size: 13px;
+}
+
+/* 锁机的启用前提（跨分类核对） */
+.da-policy-prereq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.da-policy-prereq.is-ok {
+  background: #f6ffed;
+  border: 1px solid #d9f7be;
+}
+
+.da-policy-prereq.is-missing {
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+}
+
+.da-policy-prereq-title {
+  font-weight: 600;
+}
+
+.da-policy-prereq.is-ok .da-policy-prereq-title {
+  color: #389e0d;
+}
+
+.da-policy-prereq.is-missing .da-policy-prereq-title {
+  color: #ad6800;
+}
+
+.da-policy-prereq-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.da-policy-prereq-ok {
+  color: #52c41a;
+}
+
+.da-policy-prereq-missing {
+  color: #faad14;
+}
+
+.da-policy-checkbox-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+}
+
+/* ---------- 窄屏：1024 宽、左侧菜单展开时导航收窄；再窄就上下排 ---------- */
+@media (max-width: 1279px) {
+  .da-policy-layout {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 899px) {
+  .da-policy-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .da-policy-nav {
+    position: static;
+    max-height: none !important;
+  }
+
+  .da-policy-checkbox-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

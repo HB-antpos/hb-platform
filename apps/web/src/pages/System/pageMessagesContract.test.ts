@@ -126,6 +126,10 @@ const pages = [
       'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/ChangeStoreModal.tsx',
       'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
+      // 策略页按分类拆开后的各分类表单、共用部件（生效范围、总开关）、改动摘要表
+      'src/pages/PosAdmin/DeviceAgent/PolicyCategoryForms.tsx',
+      'src/pages/PosAdmin/DeviceAgent/policyFormParts.tsx',
+      'src/pages/PosAdmin/DeviceAgent/PolicyChangeTable.tsx',
       // 查找设备（立即定位 / 响铃 / 位置记录）区块
       'src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx',
       // 远程拍照：拍照确认框、远程照片小节（按需加载）、结果文案

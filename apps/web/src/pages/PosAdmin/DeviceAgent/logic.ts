@@ -995,7 +995,8 @@ export function getDeviceAgentFindDeviceScopeExpansion(
 }
 
 // 拍照真正生效的范围 = 查找设备范围 ∩ 拍照范围（两边都要开着）。门店号不分大小写，保留拍照一侧的写法。
-function getDeviceAgentPhotoEffectiveScope(document: DeviceAgentPolicyDocument | undefined): DeviceAgentStoreScope {
+// 策略页「实际可拍照」那行覆盖台数也按它算。
+export function getDeviceAgentPhotoEffectiveScope(document: DeviceAgentPolicyDocument | undefined): DeviceAgentStoreScope {
   const findDevice = document?.findDevice
   const photo = findDevice?.photo
   const enabled = findDevice?.enabled === true && photo?.enabled === true
