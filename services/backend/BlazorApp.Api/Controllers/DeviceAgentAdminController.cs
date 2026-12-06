@@ -9,13 +9,15 @@ namespace BlazorApp.Api.Controllers;
 
 /// <summary>
 /// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店、重置锁屏密码、生成锁机应答码。
-/// 权限沿用「设备注册」那一对（看 / 管）；「重置锁屏密码」、查找设备（看位置 / 定位响铃）、远程拍照（拍 / 看照片）各有单独的权限码，
-/// 不该跟着「管」一起发出去。
+/// 权限沿用「设备注册」那一对（看 / 管）；「重置锁屏密码」、查找设备（看位置 / 定位响铃）、远程拍照（拍 / 看照片）、
+/// 丢失模式（标记与找回 / 看解锁 PIN）各有单独的权限码，不该跟着「管」一起发出去。
 /// </summary>
 [ApiController]
 [Route("api/device-agent/admin")]
 [Authorize]
-public sealed class DeviceAgentAdminController(IDeviceAgentService service) : ControllerBase
+public sealed class DeviceAgentAdminController(
+    IDeviceAgentService service,
+    IAuthorizationService? authorization = null) : ControllerBase
 {
     [HttpGet("devices")]
     [Authorize(Policy = Permissions.DeviceRegistration.View)]
@@ -205,6 +207,109 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
         return ToResult(await service.DeletePhotoAsync(photoId, request, OperatorName, ClientIp, HttpContext.RequestAborted));
     }
 
+    // ---------------------------------------------------------------- 丢失模式
+
+    /// <summary>标记前查一下：能不能标、能不能设 PIN、像不像正在门店使用。</summary>
+    [HttpGet("devices/{deviceId}/lost-precheck")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> GetLostPrecheck(string deviceId)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLostPrecheckAsync(deviceId));
+    }
+
+    /// <summary>标记丢失：平板设 PIN、锁屏、留言、高频定位。勾了自动拍照还要有「远程拍照」权限。</summary>
+    [HttpPost("devices/{deviceId}/lost")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> MarkLost(string deviceId, [FromBody] DeviceAgentMarkLostRequest request)
+    {
+        if (request.AutoPhoto && !await CanTakePhotoAsync())
+        {
+            return Forbid();
+        }
+
+        return ToResult(await service.MarkLostAsync(deviceId, request, OperatorName, ClientIp));
+    }
+
+    /// <summary>丢失案件列表：status = open（默认）/ closed / all，days 只筛已结案的。</summary>
+    [HttpGet("lost-cases")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> GetLostCases([FromQuery] string? status, [FromQuery] int? days)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLostCasesAsync(status, days));
+    }
+
+    [HttpGet("lost-cases/{caseId:long}")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> GetLostCase(long caseId)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLostCaseAsync(caseId));
+    }
+
+    /// <summary>丢失期间的轨迹。要「看位置」权限：能标记丢失的人不一定能看平板去过哪里。</summary>
+    [HttpGet("lost-cases/{caseId:long}/locations")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewLocation)]
+    public async Task<IActionResult> GetLostCaseLocations(long caseId)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLostCaseLocationsAsync(caseId));
+    }
+
+    /// <summary>
+    /// 看解锁 PIN：每次都记一条 PIN_VIEWED。用 POST 不用 GET：iOS 会把 GET 的小响应写进系统缓存文件
+    /// （员工 App 2026-10-13 实测，带 no-store 也一样），PIN 会留在手机上；看一次写一条审计，本来也不是只读请求。
+    /// </summary>
+    [HttpPost("lost-cases/{caseId:long}/pin")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewLostPin)]
+    public async Task<IActionResult> GetLostCasePin(long caseId)
+    {
+        // 响应里有 PIN 明文，任何一层都不许缓存。
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetLostCasePinAsync(caseId, OperatorName, ClientIp));
+    }
+
+    /// <summary>改锁屏上的留言和电话。</summary>
+    [HttpPost("lost-cases/{caseId:long}/edit")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> EditLostCase(long caseId, [FromBody] DeviceAgentEditLostCaseRequest request) =>
+        ToResult(await service.EditLostCaseAsync(caseId, request, OperatorName, ClientIp));
+
+    /// <summary>「知道了」：取消重新联网的红标。</summary>
+    [HttpPost("lost-cases/{caseId:long}/acknowledge")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> AcknowledgeLostCase(long caseId) =>
+        ToResult(await service.AcknowledgeLostCaseAsync(caseId, OperatorName, ClientIp));
+
+    /// <summary>自动拍照续期 72 小时或停止。续期等于再次授权拍照，要「远程拍照」权限；停止只会少拍，不用。</summary>
+    [HttpPost("lost-cases/{caseId:long}/auto-photo")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> SetLostAutoPhoto(long caseId, [FromBody] DeviceAgentLostAutoPhotoRequest request)
+    {
+        var stopping = string.Equals(
+            request.Action?.Trim(),
+            DeviceAgentLostValues.AutoPhotoActionStop,
+            StringComparison.OrdinalIgnoreCase);
+        if (!stopping && !await CanTakePhotoAsync())
+        {
+            return Forbid();
+        }
+
+        return ToResult(await service.SetLostAutoPhotoAsync(caseId, request, OperatorName, ClientIp));
+    }
+
+    /// <summary>已找回 / 误标：解除丢失模式，平板确认清掉 PIN 后结案。</summary>
+    [HttpPost("lost-cases/{caseId:long}/found")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.LostMode)]
+    public async Task<IActionResult> MarkLostCaseFound(long caseId, [FromBody] DeviceAgentLostFoundRequest request) =>
+        ToResult(await service.MarkLostCaseFoundAsync(caseId, request, OperatorName, ClientIp));
+
+    /// <summary>当前用户有没有「远程拍照」权限；没有注入授权服务时按没有处理。</summary>
+    private async Task<bool> CanTakePhotoAsync() =>
+        authorization is not null
+        && (await authorization.AuthorizeAsync(User, null, Permissions.DeviceRegistration.DeviceAgent.TakePhoto)).Succeeded;
+
     private string OperatorName => User.Identity?.Name ?? "System";
 
     /// <summary>操作人的来源 IP，记进照片审计流水；经反向代理时取可信转发头。</summary>
@@ -236,14 +341,22 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
                 or DeviceAgentErrorCodes.CommandPending
                 or DeviceAgentErrorCodes.PhotoUnavailable
                 or DeviceAgentErrorCodes.PhotoQuotaExceeded
-                or DeviceAgentErrorCodes.PhotoHeld => Conflict(response),
+                or DeviceAgentErrorCodes.PhotoHeld
+                or DeviceAgentErrorCodes.LostModeUnavailable
+                or DeviceAgentErrorCodes.LostModeActive
+                or DeviceAgentErrorCodes.LostCaseState
+                or DeviceAgentErrorCodes.LostPinUnavailable
+                or DeviceAgentErrorCodes.LostAutoPhotoUnavailable => Conflict(response),
             DeviceAgentErrorCodes.DeviceNotFound
                 or DeviceAgentErrorCodes.StoreNotFound
-                or DeviceAgentErrorCodes.PhotoNotFound => NotFound(response),
+                or DeviceAgentErrorCodes.PhotoNotFound
+                or DeviceAgentErrorCodes.LostCaseNotFound => NotFound(response),
             // 没配照片存储、或存取失败：照约定下指令时回 409，取图 / 删除时回 503。
             DeviceAgentErrorCodes.PhotoStorageUnavailable when response is ApiResponse<DeviceAgentDeviceDto> => Conflict(response),
             DeviceAgentErrorCodes.PhotoStorageUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, response),
-            DeviceAgentErrorCodes.PolicySaveFailed or DeviceAgentErrorCodes.KioskOverrideSaveFailed =>
+            DeviceAgentErrorCodes.PolicySaveFailed
+                or DeviceAgentErrorCodes.KioskOverrideSaveFailed
+                or DeviceAgentErrorCodes.LostSaveFailed =>
                 StatusCode(StatusCodes.Status500InternalServerError, response),
             _ => BadRequest(response),
         };

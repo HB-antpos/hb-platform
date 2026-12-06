@@ -614,6 +614,17 @@ namespace BlazorApp.Shared.Constants
                     "DeviceRegistration.DeviceAgent.ViewPhoto";
 
                 /// <summary>
+                /// 把受管平板标记为丢失（锁屏、留言、高频定位）、看丢失案件、标记已找回，并接收「丢失平板重新联网」通知。
+                /// 勾「自动拍照」还要 TakePhoto；看轨迹要 ViewLocation，看照片要 ViewPhoto。
+                /// </summary>
+                public const string LostMode =
+                    "DeviceRegistration.DeviceAgent.LostMode";
+
+                /// <summary>查看丢失案件的平板解锁 PIN，每次查看都记进案件事件。</summary>
+                public const string ViewLostPin =
+                    "DeviceRegistration.DeviceAgent.ViewLostPin";
+
+                /// <summary>
                 /// 接收受管平板电池提醒（每天悉尼 8 点汇总 + 告警级即时推送，站内通知与 App 推送）。
                 /// 只发总部：默认不授给任何角色，按人授权；超级管理员角色自动拥有。
                 /// </summary>

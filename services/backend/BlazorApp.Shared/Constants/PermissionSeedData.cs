@@ -485,6 +485,9 @@ namespace BlazorApp.Shared.Constants
                 // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.004-device-agent-photo 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
                 new(Permissions.DeviceRegistration.DeviceAgent.TakePhoto, "远程拍照（受管平板）", "系统管理", "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"),
                 new(Permissions.DeviceRegistration.DeviceAgent.ViewPhoto, "查看受管平板远程照片", "系统管理", "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261207.001-device-agent-lost-mode 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.LostMode, "丢失模式（受管平板）", "系统管理", "Web 页面 /system/device-agent - 把受管安卓平板标记为丢失（锁屏、留言、高频定位）、查看丢失案件、标记已找回"),
+                new(Permissions.DeviceRegistration.DeviceAgent.ViewLostPin, "查看丢失平板解锁 PIN", "系统管理", "Web 页面 /system/device-agent - 查看丢失案件的平板解锁 PIN，每次查看都会记录"),
                 // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.005-device-agent-battery-alert 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
                 new(Permissions.DeviceRegistration.DeviceAgent.BatteryAlert, "接收受管平板电池提醒", "系统管理", "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）"),
                 new(Permissions.LocalPurchase.View, "查看本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices 与移动端「进货单」- 查看分店进货单"),

@@ -75,8 +75,9 @@ public sealed partial class DeviceAgentBatteryTests : IDisposable
                 StoreCode TEXT NOT NULL, Reason TEXT NOT NULL, CapturedAtUtc DATETIME NULL, ReceivedAtUtc DATETIME NOT NULL,
                 Latitude REAL NULL, Longitude REAL NULL, AccuracyMeters REAL NULL, Provider TEXT NULL,
                 IsStale INTEGER NOT NULL DEFAULT 0, WifiSsid TEXT NULL, WifiBssid TEXT NULL, ClientIp TEXT NULL,
-                BatteryPercent INTEGER NULL, Charging INTEGER NULL, ErrorCode TEXT NULL, CreatedAt DATETIME NOT NULL,
-                CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
+                BatteryPercent INTEGER NULL, Charging INTEGER NULL, ErrorCode TEXT NULL, LostCaseId INTEGER NULL,
+                CreatedAt DATETIME NOT NULL, CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL,
+                IsDeleted INTEGER NOT NULL DEFAULT 0)
             """);
         _db.Ado.ExecuteCommand("""
             CREATE TABLE DeviceAgentBatterySample (
@@ -101,6 +102,8 @@ public sealed partial class DeviceAgentBatteryTests : IDisposable
                 ClosedAtUtc DATETIME NULL, Detail TEXT NULL, NotifiedAtUtc DATETIME NULL, CreatedAt DATETIME NOT NULL,
                 CreatedBy TEXT NULL, UpdatedAt DATETIME NULL, UpdatedBy TEXT NULL, IsDeleted INTEGER NOT NULL DEFAULT 0)
             """);
+        // 设备列表、取策略、心跳、每日清理都会读丢失案件表。
+        DeviceAgentLostModeTestTables.Create(_db);
         _db.Insertable(new Store { StoreCode = StoreCode, StoreName = "Test Store" }).ExecuteCommand();
         _db.Insertable(new Store { StoreCode = "1012", StoreName = "Other Store" }).ExecuteCommand();
     }

@@ -13,6 +13,7 @@ namespace BlazorApp.Api.Services.DeviceAgent;
 public sealed class DeviceAgentCommandSignal
 {
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _waiters = new();
+    private readonly ConcurrentDictionary<Guid, DateTime> _lastContacts = new();
 
     /// <summary>
     /// 先登记再查库：登记之后才下的指令一定能把这次等待叫醒；
@@ -28,6 +29,16 @@ public sealed class DeviceAgentCommandSignal
             waiter.TrySetResult();
         }
     }
+
+    /// <summary>
+    /// 记下平板刚挂过一次唤醒通道。只放内存、不写库：平时不值得每 25 秒写一次，
+    /// 只有标记丢失那一刻要用它判断「平板现在在不在线」（心跳可能是 15 分钟前的）。
+    /// </summary>
+    public void RecordContact(Guid deviceRowId, DateTime nowUtc) => _lastContacts[deviceRowId] = nowUtc;
+
+    /// <summary>平板最近一次挂唤醒通道的时间；主后台重启后还没挂过为 null。</summary>
+    public DateTime? LastContact(Guid deviceRowId) =>
+        _lastContacts.TryGetValue(deviceRowId, out var at) ? at : null;
 }
 
 /// <summary>心跳里 location 一节解析后的结果。平板报上来的东西一律当不可信输入，取不到或不合法的字段为 null。</summary>
@@ -53,6 +64,9 @@ internal static partial class DeviceAgentLocationRules
 {
     public const string ReasonPeriodic = "periodic";
     public const string ReasonLocate = "locate";
+
+    /// <summary>丢失模式的高频定位补传的点。</summary>
+    public const string ReasonLost = "lost";
 
     /// <summary>离上一条超过这个距离（米）才算「位置变了」。室内网络定位本身就有几十米的漂移。</summary>
     public const double MovedThresholdMeters = 100;
@@ -83,49 +97,25 @@ internal static partial class DeviceAgentLocationRules
             return null;
         }
 
-        var latitude = ReadDouble(location, "latitude");
-        var longitude = ReadDouble(location, "longitude");
-        // 经纬度必须成对且在合法范围内，否则两项都不要：半个坐标画不到地图上，也不能拿来算距离。
-        if (latitude is not (>= -90 and <= 90) || longitude is not (>= -180 and <= 180))
-        {
-            latitude = null;
-            longitude = null;
-        }
-
-        var accuracy = ReadDouble(location, "accuracyMeters");
-        if (accuracy is not (>= 0 and < 1_000_000) || latitude is null)
-        {
-            accuracy = null;
-        }
-
+        var (latitude, longitude, accuracy) = ReadCoordinates(location);
         var wifi = location.TryGetProperty("wifi", out var wifiElement) && wifiElement.ValueKind == JsonValueKind.Object
             ? wifiElement
             : (JsonElement?)null;
-        var bssid = wifi is { } w ? ReadString(w, "bssid", 17)?.ToLowerInvariant() : null;
-        if (bssid is not null && !BssidPattern().IsMatch(bssid))
-        {
-            bssid = null;
-        }
-
+        var bssid = wifi is { } w ? ReadBssid(w, "bssid") : null;
         var battery = location.TryGetProperty("battery", out var batteryElement) && batteryElement.ValueKind == JsonValueKind.Object
             ? batteryElement
             : (JsonElement?)null;
-        int? batteryPercent = battery is { } b && ReadDouble(b, "percent") is double percent and >= 0 and <= 100
-            ? (int)Math.Round(percent)
-            : null;
-        bool? charging = battery is { } c && c.TryGetProperty("charging", out var chargingElement)
-            && chargingElement.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? chargingElement.GetBoolean()
-            : null;
-
-        var error = ReadString(location, "error", 40);
-        if (error is not null && !ErrorCodePattern().IsMatch(error))
-        {
-            error = "INVALID";
-        }
+        var batteryPercent = battery is { } b ? ReadPercent(b, "percent") : null;
+        var charging = battery is { } c ? ReadBool(c, "charging") : null;
+        var error = ReadErrorCode(location, "error");
 
         return new DeviceAgentReportedLocation(
-            Reason: ReadString(location, "reason", 20) == ReasonLocate ? ReasonLocate : ReasonPeriodic,
+            Reason: ReadString(location, "reason", 20) switch
+            {
+                ReasonLocate => ReasonLocate,
+                ReasonLost => ReasonLost,
+                _ => ReasonPeriodic,
+            },
             CapturedAtUtc: latitude is null ? null : ReadEpochMs(location, "capturedAtMs"),
             Latitude: latitude,
             Longitude: longitude,
@@ -140,6 +130,56 @@ internal static partial class DeviceAgentLocationRules
             BatteryPercent: batteryPercent,
             Charging: charging);
     }
+
+    /// <summary>
+    /// 解析丢失模式批量接口里的一个点（字段是平铺的，校验与心跳 location 一节相同）。
+    /// 与心跳不同：没取到坐标也保留取的时间，离线补传的轨迹要靠它排先后。
+    /// </summary>
+    public static DeviceAgentReportedLocation ParseLostPoint(JsonElement point)
+    {
+        var (latitude, longitude, accuracy) = ReadCoordinates(point);
+        return new DeviceAgentReportedLocation(
+            Reason: ReasonLost,
+            CapturedAtUtc: ReadEpochMs(point, "capturedAtMs"),
+            Latitude: latitude,
+            Longitude: longitude,
+            AccuracyMeters: accuracy,
+            Provider: latitude is null ? null : ReadString(point, "provider", 20),
+            IsStale: latitude is not null && ReadBool(point, "stale") == true,
+            ErrorCode: ReadErrorCode(point, "errorCode"),
+            WifiSsid: ReadString(point, "wifiSsid", 64),
+            WifiBssid: ReadBssid(point, "wifiBssid"),
+            BatteryPercent: ReadPercent(point, "batteryPercent"),
+            Charging: ReadBool(point, "charging"));
+    }
+
+    /// <summary>经纬度必须成对且在合法范围内，否则两项都不要：半个坐标画不到地图上，也不能拿来算距离。</summary>
+    private static (double? Latitude, double? Longitude, double? Accuracy) ReadCoordinates(JsonElement source)
+    {
+        var latitude = ReadDouble(source, "latitude");
+        var longitude = ReadDouble(source, "longitude");
+        if (latitude is not (>= -90 and <= 90) || longitude is not (>= -180 and <= 180))
+        {
+            return (null, null, null);
+        }
+
+        var accuracy = ReadDouble(source, "accuracyMeters");
+        return (latitude, longitude, accuracy is >= 0 and < 1_000_000 ? accuracy : null);
+    }
+
+    private static string? ReadBssid(JsonElement source, string name) =>
+        ReadString(source, name, 17)?.ToLowerInvariant() is { } bssid && BssidPattern().IsMatch(bssid) ? bssid : null;
+
+    private static string? ReadErrorCode(JsonElement source, string name) =>
+        ReadString(source, name, 40) is not { } error ? null : ErrorCodePattern().IsMatch(error) ? error : "INVALID";
+
+    private static int? ReadPercent(JsonElement source, string name) =>
+        ReadDouble(source, name) is double percent and >= 0 and <= 100 ? (int)Math.Round(percent) : null;
+
+    private static bool? ReadBool(JsonElement source, string name) =>
+        source.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
 
     /// <summary>
     /// 这一次要不要写一行。规则（任一成立就写）：还没有记录；总部「立即定位」的结果；与上一条都有坐标且相距 ≥ 100 米；
@@ -238,7 +278,7 @@ internal static partial class DeviceAgentLocationRules
     }
 
     /// <summary>平板时钟可能不准，这里只做粗筛：2020–2100 年之外的值当没有。</summary>
-    private static DateTime? ReadEpochMs(JsonElement source, string name)
+    internal static DateTime? ReadEpochMs(JsonElement source, string name)
     {
         if (!source.TryGetProperty(name, out var value)
             || value.ValueKind != JsonValueKind.Number

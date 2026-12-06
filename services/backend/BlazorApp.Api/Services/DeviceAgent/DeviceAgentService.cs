@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Api.Models;
+using BlazorApp.Api.Security;
 using BlazorApp.Api.Services.MobileDeviceActivation;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
@@ -17,7 +18,7 @@ public interface IDeviceAgentService
     // 管家用
     Task<ApiResponse<DeviceAgentEnrollResponse>> EnrollAsync(DeviceAgentEnrollRequest? request);
     Task<DeviceAgentDevice?> AuthenticateAsync(string? deviceId, string? deviceKey);
-    Task<ApiResponse<DeviceAgentWirePolicy>> GetDevicePolicyAsync(DeviceAgentDevice device);
+    Task<ApiResponse<DeviceAgentWirePolicy>> GetDevicePolicyAsync(DeviceAgentDevice device, string? clientIp = null);
     Task<ApiResponse<DeviceAgentHeartbeatResponse>> RecordHeartbeatAsync(
         DeviceAgentDevice device,
         JsonElement heartbeat,
@@ -27,11 +28,21 @@ public interface IDeviceAgentService
     /// <summary>已登记平板下载安装包：RustDesk 按这台平板所在门店决定给正式包还是试点包，与下发的策略一致。</summary>
     Task<ApiResponse<DeviceAgentArtifactFile>> GetDeviceArtifactAsync(DeviceAgentDevice device, string? packageName);
 
-    /// <summary>唤醒通道：有比 after 大的待执行指令就立即回答，否则最多挂 25 秒。</summary>
+    /// <summary>
+    /// 唤醒通道：有比 after 大的待执行指令，或 lostRev（平板手里的丢失案件与版本）和主后台不一致，就立即回答，否则最多挂 25 秒。
+    /// </summary>
     Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
         DeviceAgentDevice device,
         long after,
+        string? lostRev,
+        string? clientIp,
         CancellationToken cancellationToken);
+
+    /// <summary>丢失模式：平板批量上传丢失期间的位置（含断网时攒下的），按序号确认。</summary>
+    Task<ApiResponse<DeviceAgentLostLocationsResponse>> RecordLostLocationsAsync(
+        DeviceAgentDevice device,
+        JsonElement body,
+        string? clientIp = null);
 
     // 管理端用
     Task<ApiResponse<List<DeviceAgentDeviceDto>>> ListDevicesAsync();
@@ -117,6 +128,34 @@ public interface IDeviceAgentService
     // 查找设备 · 远程拍照（第 2 期）
     /// <summary>拍照审计明细：按天数 / 门店 / 平板 / 事件类型 / 操作人 / 指令号筛，服务端分页，新的在前。</summary>
     Task<ApiResponse<DeviceAgentPhotoEventPageDto>> GetPhotoEventsAsync(DeviceAgentPhotoEventQuery? query);
+
+    // 查找设备 · 丢失模式
+    Task<ApiResponse<DeviceAgentLostPrecheckDto>> GetLostPrecheckAsync(string? deviceId);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> MarkLostAsync(
+        string? deviceId,
+        DeviceAgentMarkLostRequest? request,
+        string operatorName,
+        string? clientIp = null);
+    Task<ApiResponse<List<DeviceAgentLostCaseDto>>> GetLostCasesAsync(string? status, int? days);
+    Task<ApiResponse<DeviceAgentLostCaseDetailDto>> GetLostCaseAsync(long caseId);
+    Task<ApiResponse<DeviceAgentLostLocationsDto>> GetLostCaseLocationsAsync(long caseId);
+    Task<ApiResponse<DeviceAgentLostPinDto>> GetLostCasePinAsync(long caseId, string operatorName, string? clientIp = null);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> EditLostCaseAsync(
+        long caseId,
+        DeviceAgentEditLostCaseRequest? request,
+        string operatorName,
+        string? clientIp = null);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> AcknowledgeLostCaseAsync(long caseId, string operatorName, string? clientIp = null);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> SetLostAutoPhotoAsync(
+        long caseId,
+        DeviceAgentLostAutoPhotoRequest? request,
+        string operatorName,
+        string? clientIp = null);
+    Task<ApiResponse<DeviceAgentLostCaseDto>> MarkLostCaseFoundAsync(
+        long caseId,
+        DeviceAgentLostFoundRequest? request,
+        string operatorName,
+        string? clientIp = null);
 }
 
 /// <summary>
@@ -130,7 +169,9 @@ public sealed partial class DeviceAgentService(
     TimeProvider? timeProvider = null,
     DeviceAgentCommandSignal? commandSignal = null,
     IDeviceAgentPhotoStore? photoStore = null,
-    INotificationPublisher? notificationPublisher = null) : IDeviceAgentService
+    INotificationPublisher? notificationPublisher = null,
+    DeviceAgentLostPinProtector? lostPinProtector = null,
+    INotificationRecipientResolver? notificationRecipients = null) : IDeviceAgentService
 {
     /// <summary>
     /// 唤醒通道一次最多挂多久。要短于各层代理的回源 / 读超时（常见是 30 秒），否则请求会被中间层掐断、管家进退避。
@@ -332,8 +373,22 @@ public sealed partial class DeviceAgentService(
         return device;
     }
 
-    public async Task<ApiResponse<DeviceAgentWirePolicy>> GetDevicePolicyAsync(DeviceAgentDevice device)
+    public async Task<ApiResponse<DeviceAgentWirePolicy>> GetDevicePolicyAsync(DeviceAgentDevice device, string? clientIp = null)
     {
+        // 关键位置：丢失案件读不出来就让整次取策略失败（管家沿用上一份），绝不能当成「不在丢失中」发下去——那等于解除锁屏。
+        var lostCase = await LoadOpenLostCaseAsync(device.Id);
+        if (lostCase is not null)
+        {
+            await RecordLostContactAsync(
+                device,
+                lostCase,
+                device.LastHeartbeatJson,
+                userUnlocked: null,
+                clientIp,
+                wifiBssid: null,
+                UtcNow);
+        }
+
         var row = await LoadPolicyRowAsync();
         if (row is null)
         {
@@ -435,7 +490,8 @@ public sealed partial class DeviceAgentService(
             Kiosk = ToWireKiosk(document.Kiosk, device.StoreCode, device.EnrolledAtUtc, UtcNow, device.KioskOverride),
             FindDevice = new DeviceAgentWireFindDevicePolicy
             {
-                Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
+                // 丢失中要高频定位的平板一律打开（标记之后策略范围可能改过）；拍照不跟着强开，仍按策略范围。
+                Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode) || IsTrackingLostDevice(lostCase),
                 // 拍照的 enabled 已按「查找设备范围 ∧ 拍照范围」算好；正文里没有 photo 一节按关。
                 Photo = new DeviceAgentWireFindDevicePhotoPolicy
                 {
@@ -449,6 +505,7 @@ public sealed partial class DeviceAgentService(
             {
                 SampleIntervalMinutes = document.Battery?.SampleIntervalMinutes ?? DeviceAgentBatteryPolicy.DefaultSampleIntervalMinutes,
             },
+            LostMode = ToWireLostMode(lostCase),
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
@@ -663,6 +720,8 @@ public sealed partial class DeviceAgentService(
         }
 
         var now = UtcNow;
+        // 判「重新联网」要看上一次心跳说平板解锁过没有，所以在覆盖之前先留一份。
+        var previousHeartbeatJson = device.LastHeartbeatJson;
         ApplySnapshot(device, heartbeat);
         device.LastHeartbeatAtUtc = now;
         // 电池样本进样本表，设备行只留当前状态（battery.current / unavailable），不把几十条样本反复写进设备行。
@@ -691,16 +750,24 @@ public sealed partial class DeviceAgentService(
             })
             .ExecuteCommandAsync();
         await ApplyCommandResultsAsync(device, heartbeat, now);
-        await RecordLocationAsync(device, heartbeat, clientIp, now);
+        var lostCase = await LoadOpenLostCaseAsync(device.Id);
+        await RecordLocationAsync(device, heartbeat, clientIp, lostCase, now);
         await RecordBatteryAsync(device, heartbeat, now);
+        await RecordLostHeartbeatAsync(device, heartbeat, lostCase, previousHeartbeatJson, clientIp, now);
         return ApiResponse<DeviceAgentHeartbeatResponse>.OK(new DeviceAgentHeartbeatResponse(now));
     }
 
     /// <summary>
     /// 心跳里带了位置一节时，按 DeviceAgentLocationRules 决定要不要写一行，写的话顺带删掉这台平板过期的记录。
+    /// 丢失中的平板每次都写（不去重），并记上案件号：这些行不受 90 天清理，结案后再留 90 天。
     /// 位置记录是附带的：写失败只记日志，不让整次心跳失败（心跳失败会让管家以为没连上总部）。
     /// </summary>
-    private async Task RecordLocationAsync(DeviceAgentDevice device, JsonElement heartbeat, string? clientIp, DateTime now)
+    private async Task RecordLocationAsync(
+        DeviceAgentDevice device,
+        JsonElement heartbeat,
+        string? clientIp,
+        DeviceAgentLostCase? lostCase,
+        DateTime now)
     {
         if (DeviceAgentLocationRules.Parse(heartbeat) is not { } location)
         {
@@ -709,21 +776,27 @@ public sealed partial class DeviceAgentService(
 
         try
         {
-            var previous = await db.Queryable<DeviceAgentLocation>()
-                .Where(item => !item.IsDeleted && item.DeviceRowId == device.Id)
-                .OrderBy(item => item.ReceivedAtUtc, OrderByType.Desc)
-                .OrderBy(item => item.Id, OrderByType.Desc)
-                .FirstAsync();
-            if (!DeviceAgentLocationRules.ShouldRecord(location, clientIp, previous, now))
+            var lostCaseId = IsTrackingLostDevice(lostCase) ? lostCase!.Id : (long?)null;
+            if (lostCaseId is null)
             {
-                return;
+                var previous = await db.Queryable<DeviceAgentLocation>()
+                    .Where(item => !item.IsDeleted && item.DeviceRowId == device.Id)
+                    .OrderBy(item => item.ReceivedAtUtc, OrderByType.Desc)
+                    .OrderBy(item => item.Id, OrderByType.Desc)
+                    .FirstAsync();
+                if (!DeviceAgentLocationRules.ShouldRecord(location, clientIp, previous, now))
+                {
+                    return;
+                }
             }
 
-            await db.Insertable(DeviceAgentLocationRules.ToRow(device, location, clientIp, now)).ExecuteCommandAsync();
+            var row = DeviceAgentLocationRules.ToRow(device, location, clientIp, now);
+            row.LostCaseId = lostCaseId;
+            await db.Insertable(row).ExecuteCommandAsync();
             // 只删这一台、只删保留期之前的：每次写入都顺带清，所以每次要删的只有一天量级的几十行。
             var cutoff = now.AddDays(-DeviceAgentLocationRules.RetentionDays);
             await db.Deleteable<DeviceAgentLocation>()
-                .Where(item => item.DeviceRowId == device.Id && item.ReceivedAtUtc < cutoff)
+                .Where(item => item.DeviceRowId == device.Id && item.ReceivedAtUtc < cutoff && item.LostCaseId == null)
                 .ExecuteCommandAsync();
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -735,32 +808,55 @@ public sealed partial class DeviceAgentService(
     public Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
         DeviceAgentDevice device,
         long after,
+        string? lostRev,
+        string? clientIp,
         CancellationToken cancellationToken) =>
-        WaitForCommandsAsync(device, after, CommandWaitTimeout, cancellationToken);
+        WaitForCommandsAsync(device, after, CommandWaitTimeout, cancellationToken, lostRev, clientIp);
 
     /// <summary>
-    /// 唤醒通道（长轮询）：先登记信号再查库，有比 after 大的待执行指令立刻回答；
-    /// 没有就等信号或等到超时，到点再查一次库（信号没送到时靠这一次兜底）。
+    /// 唤醒通道（长轮询）：先登记信号再查库，有比 after 大的待执行指令、或丢失案件和平板手里的不一致就立刻回答；
+    /// 都没有就等信号或等到超时，到点再查一次库（信号没送到时靠这一次兜底）。
     /// 不在查找设备范围内的平板立即回答 Enabled=false，管家据此停掉唤醒通道。
     /// </summary>
     internal async Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
         DeviceAgentDevice device,
         long after,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? lostRev = null,
+        string? clientIp = null)
     {
+        var contactAt = UtcNow;
+        // 记在内存里：标记丢失时要知道「刚刚还在线」，而心跳可能是十几分钟前的。
+        _commandSignal.RecordContact(device.Id, contactAt);
+        var signal = _commandSignal.Register(device.Id);
+        var lostCase = await LoadOpenLostCaseAsync(device.Id);
+        if (lostCase is not null)
+        {
+            // 唤醒通道只在平板开机解锁过之后才跑，能连上来就说明解锁过。
+            await RecordLostContactAsync(
+                device,
+                lostCase,
+                device.LastHeartbeatJson,
+                userUnlocked: true,
+                clientIp,
+                wifiBssid: null,
+                contactAt);
+        }
+
         var row = await LoadPolicyRowAsync();
         var document = row is null ? null : ParseDocument(row.DocumentJson);
-        if (!IsFindDeviceInScope(document?.FindDevice, device.StoreCode))
+        var syncNow = DeviceAgentLostRules.NeedsSync(lostRev, lostCase);
+        if (!IsFindDeviceInScope(document?.FindDevice, device.StoreCode) && !IsTrackingLostDevice(lostCase))
         {
-            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: false, Enabled: false));
+            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: false, Enabled: false, syncNow));
         }
 
         var handledUpTo = Math.Max(0, after);
-        var signal = _commandSignal.Register(device.Id);
-        if (await HasPendingCommandsAfterAsync(device, handledUpTo))
+        var pending = await HasPendingCommandsAfterAsync(device, handledUpTo);
+        if (pending || syncNow)
         {
-            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(HasCommands: true, Enabled: true));
+            return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(pending, Enabled: true, syncNow));
         }
 
         // 信号先到时把计时器一并取消，免得每次唤醒都留下一个要跑满 25 秒的计时器。
@@ -776,7 +872,8 @@ public sealed partial class DeviceAgentService(
         }
 
         var hasCommands = await HasPendingCommandsAfterAsync(device, handledUpTo);
-        return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(hasCommands, Enabled: true));
+        syncNow = DeviceAgentLostRules.NeedsSync(lostRev, await LoadOpenLostCaseAsync(device.Id));
+        return ApiResponse<DeviceAgentWaitResponse>.OK(new DeviceAgentWaitResponse(hasCommands, Enabled: true, syncNow));
     }
 
     /// <summary>这台平板有没有编号大于 after、还在等执行、没过期的指令（与随策略下发的口径一致）。</summary>
@@ -854,13 +951,15 @@ public sealed partial class DeviceAgentService(
         var findDevice = await LoadFindDevicePolicyAsync();
         var batteryAlerts = await LoadOpenBatteryAlertsAsync();
         var kiosk = await LoadKioskPolicyAsync();
+        var lostCases = (await db.Queryable<DeviceAgentLostCase>().Where(item => !item.IsDeleted && item.IsOpen).ToListAsync())
+            .ToDictionary(item => item.DeviceRowId);
         var now = UtcNow;
         var batteryHealth = await LoadBatteryHealthAsync(devices, now);
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item =>
                 {
                     var photo = latestPhoto.GetValueOrDefault(item.Id);
-                    return WithKioskOverride(
+                    var dto = WithKioskOverride(
                         ToDto(
                             item,
                             latestLockReset.GetValueOrDefault(item.Id),
@@ -873,6 +972,7 @@ public sealed partial class DeviceAgentService(
                             batteryHealth.GetValueOrDefault(item.Id)),
                         item,
                         kiosk);
+                    return WithLostCase(dto, item, findDevice, lostCases.GetValueOrDefault(item.Id));
                 })
                 .ToList());
     }
@@ -1078,6 +1178,14 @@ public sealed partial class DeviceAgentService(
             return Fail<DeviceAgentDeviceDto>("这台设备已被吊销，无法下达指令", DeviceAgentErrorCodes.DeviceRevoked);
         }
 
+        if (await LoadOpenLostCaseAsync(device.Id) is not null)
+        {
+            // 重置会把丢失模式设的 PIN 清掉，等于把丢失的平板解了锁；要解除请走「已找回」，那条路会连案件一起结掉。
+            return Fail<DeviceAgentDeviceDto>(
+                "这台平板在丢失模式中，重置会清掉丢失 PIN；要解除请用「已找回」",
+                DeviceAgentErrorCodes.LostModeActive);
+        }
+
         if (!IsLockResetTokenActive(device.LastHeartbeatJson))
         {
             // 平板上没有生效的重置令牌时下了也白下：管家会直接回失败。在这里拦住，不留一条注定失败的记录。
@@ -1149,12 +1257,13 @@ public sealed partial class DeviceAgentService(
         var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
         var now = UtcNow;
         var batteryHealth = await LoadBatteryHealthAsync([device], now);
-        return WithKioskOverride(
+        var findDevice = await LoadFindDevicePolicyAsync();
+        var dto = WithKioskOverride(
             ToDto(
                 device,
                 latestLockReset.GetValueOrDefault(device.Id),
                 latestFind.GetValueOrDefault(device.Id),
-                await LoadFindDevicePolicyAsync(),
+                findDevice,
                 now,
                 batteryAlerts.GetValueOrDefault(device.Id),
                 latestPhoto,
@@ -1162,6 +1271,7 @@ public sealed partial class DeviceAgentService(
                 batteryHealth.GetValueOrDefault(device.Id)),
             device,
             await LoadKioskPolicyAsync());
+        return WithLostCase(dto, device, findDevice, await LoadOpenLostCaseAsync(device.Id));
     }
 
     /// <summary>每条 photo 指令已经传上来几张（含后来删掉 / 过期的）。</summary>
@@ -1330,26 +1440,28 @@ public sealed partial class DeviceAgentService(
             DeviceId = device.DeviceId,
             StoreCode = device.StoreCode,
             LastHeartbeatAtUtc = device.LastHeartbeatAtUtc is { } heartbeatAt ? AsUtc(heartbeatAt) : null,
-            Items = rows.Select(item => new DeviceAgentLocationDto
-            {
-                Id = item.Id,
-                Reason = item.Reason,
-                CapturedAtUtc = item.CapturedAtUtc is { } capturedAt ? AsUtc(capturedAt) : null,
-                ReceivedAtUtc = AsUtc(item.ReceivedAtUtc),
-                Latitude = item.Latitude,
-                Longitude = item.Longitude,
-                AccuracyMeters = item.AccuracyMeters,
-                Provider = item.Provider,
-                IsStale = item.IsStale,
-                WifiSsid = item.WifiSsid,
-                WifiBssid = item.WifiBssid,
-                ClientIp = item.ClientIp,
-                BatteryPercent = item.BatteryPercent,
-                Charging = item.Charging,
-                ErrorCode = item.ErrorCode,
-            }).ToList(),
+            Items = rows.Select(ToLocationDto).ToList(),
         });
     }
+
+    private static DeviceAgentLocationDto ToLocationDto(DeviceAgentLocation item) => new()
+    {
+        Id = item.Id,
+        Reason = item.Reason,
+        CapturedAtUtc = item.CapturedAtUtc is { } capturedAt ? AsUtc(capturedAt) : null,
+        ReceivedAtUtc = AsUtc(item.ReceivedAtUtc),
+        Latitude = item.Latitude,
+        Longitude = item.Longitude,
+        AccuracyMeters = item.AccuracyMeters,
+        Provider = item.Provider,
+        IsStale = item.IsStale,
+        WifiSsid = item.WifiSsid,
+        WifiBssid = item.WifiBssid,
+        ClientIp = item.ClientIp,
+        BatteryPercent = item.BatteryPercent,
+        Charging = item.Charging,
+        ErrorCode = item.ErrorCode,
+    };
 
     /// <summary>管家在最近一次心跳里报告重置令牌已生效。旧版管家不报这一项，按不能重置处理。</summary>
     internal static bool IsLockResetTokenActive(string? heartbeatJson) =>

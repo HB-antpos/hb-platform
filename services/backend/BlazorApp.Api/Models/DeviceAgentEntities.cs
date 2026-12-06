@@ -215,9 +215,16 @@ public sealed class DeviceAgentLocation : BaseEntity
     [SugarColumn(Length = 40, IsNullable = false)]
     public string StoreCode { get; set; } = string.Empty;
 
-    /// <summary>periodic / locate。</summary>
+    /// <summary>periodic / locate / lost（丢失模式高频定位补传的点）。</summary>
     [SugarColumn(Length = 20, IsNullable = false)]
     public string Reason { get; set; } = string.Empty;
+
+    /// <summary>
+    /// DeviceAgentLostCase.Id：丢失期间记下的位置属于哪个案件；平时为 null。
+    /// 有值的行不跟着 90 天规则清，等案件结案再过保留期才清。列由迁移 20261207.001 增加。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public long? LostCaseId { get; set; }
 
     /// <summary>平板取到位置的时间（平板时钟，可能不准）；没取到位置为 null。</summary>
     [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
@@ -596,4 +603,166 @@ public sealed class DeviceAgentKioskOverrideChange : BaseEntity
 
     [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
     public DateTime ChangedAtUtc { get; set; }
+}
+
+/// <summary>
+/// 丢失案件（查找设备 · 丢失模式）：从「标记丢失」到平板确认解除。一台平板最多一个开着的（过滤唯一索引 DeviceRowId WHERE IsOpen = 1）。
+/// 表由版本化迁移 20261207.001 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentLostCase")]
+public sealed class DeviceAgentLostCase : BaseEntity
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>标记时这台平板登记的门店（之后改门店不回改）。</summary>
+    [SugarColumn(Length = 40, IsNullable = false)]
+    public string StoreCode { get; set; } = string.Empty;
+
+    /// <summary>OPEN、RELEASING 都是 true，CLOSED 才是 false。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool IsOpen { get; set; }
+
+    /// <summary>OPEN 丢失中 / RELEASING 已点「已找回」、等平板确认 / CLOSED 已结案。</summary>
+    [SugarColumn(Length = 12, IsNullable = false)]
+    public string Status { get; set; } = string.Empty;
+
+    /// <summary>STOLEN / MISSING / NOT_RETURNED / OTHER。NOT_RETURNED（员工未归还）不高频定位、不自动拍照。</summary>
+    [SugarColumn(Length = 20, IsNullable = false)]
+    public string ReasonCode { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? ReasonNote { get; set; }
+
+    /// <summary>锁屏上显示的电话。</summary>
+    [SugarColumn(Length = 30, IsNullable = false)]
+    public string ContactPhone { get; set; } = string.Empty;
+
+    /// <summary>锁屏上显示的留言（最多 120 字）。</summary>
+    [SugarColumn(Length = 200, IsNullable = false)]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>从 1 起，改一次留言 / 电话加 1。平板靠它知道内容变了。</summary>
+    [SugarColumn(IsNullable = false)]
+    public int Rev { get; set; }
+
+    /// <summary>解锁 PIN 的 DataProtection 密文；结案时清空。库里从不存明文。</summary>
+    [SugarColumn(ColumnDataType = StaticConfig.CodeFirst_BigString, IsNullable = true)]
+    public string? PinCipher { get; set; }
+
+    /// <summary>主后台第一次收到「PIN 已设上」的时间。有值后策略不再下发 PIN。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? PinAppliedAtUtc { get; set; }
+
+    /// <summary>主后台第一次收到「已锁屏」的时间。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? LockedAtUtc { get; set; }
+
+    /// <summary>重新联网时自动拍照：标记时单独勾，默认不勾；点「停止」后为 false。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool AutoPhoto { get; set; }
+
+    /// <summary>自动拍照到什么时候自动停（标记或续期后 72 小时）。从没勾过为 null。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? AutoPhotoUntilUtc { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? LastAutoPhotoAtUtc { get; set; }
+
+    /// <summary>
+    /// 上一次判定「这次重新联网要不要拍」的时间。早于 LastReconnectAtUtc = 这次联网还没判过；
+    /// 靠它做条件更新，保证一次联网只判一次。
+    /// </summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? AutoPhotoCheckedAtUtc { get; set; }
+
+    /// <summary>平板最近一次联系主后台的时间（不到 60 秒不重复写库，所以可能晚一分钟）。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? LastContactAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? LastReconnectAtUtc { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public int ReconnectCount { get; set; }
+
+    /// <summary>有一次重新联网还没人点「知道了」。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool ReconnectUnacknowledged { get; set; }
+
+    /// <summary>已收到的最大位置序号。平板没收到响应重传时，靠它不重复写。</summary>
+    [SugarColumn(IsNullable = false)]
+    public long LastLocationSeq { get; set; }
+
+    [SugarColumn(Length = 100, IsNullable = false)]
+    public string MarkedBy { get; set; } = string.Empty;
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime MarkedAtUtc { get; set; }
+
+    [SugarColumn(Length = 100, IsNullable = true)]
+    public string? FoundBy { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? FoundAtUtc { get; set; }
+
+    /// <summary>FOUND 已找回 / MISTAKEN 误标。</summary>
+    [SugarColumn(Length = 20, IsNullable = true)]
+    public string? FoundReason { get; set; }
+
+    [SugarColumn(Length = 200, IsNullable = true)]
+    public string? FoundNote { get; set; }
+
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? ClosedAtUtc { get; set; }
+
+    /// <summary>结案后，这个案件的位置和自动拍的照片留到什么时候（结案 + 90 天）；没结案为 null，一直留着。</summary>
+    [SugarColumn(IsNullable = true, ColumnDataType = "datetime2")]
+    public DateTime? RetainUntilUtc { get; set; }
+}
+
+/// <summary>
+/// 丢失案件的事件流水，只增不改，给案件时间线和审计用。只有文字行，不随位置和照片一起清。
+/// 表由版本化迁移 20261207.001 创建，实体不进 SqlSugarContext 的自动建表清单。
+/// </summary>
+[SugarTable("DeviceAgentLostEvent")]
+public sealed class DeviceAgentLostEvent
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    [SugarColumn(IsNullable = false)]
+    public long CaseId { get; set; }
+
+    /// <summary>DeviceAgentDevice.Id。</summary>
+    [SugarColumn(IsNullable = false)]
+    public Guid DeviceRowId { get; set; }
+
+    /// <summary>取值见 DeviceAgentLostEventTypes。</summary>
+    [SugarColumn(Length = 30, IsNullable = false)]
+    public string EventType { get; set; } = string.Empty;
+
+    /// <summary>操作人账号；平板上报记 device-agent，主后台自动做的记 system。</summary>
+    [SugarColumn(Length = 100, IsNullable = false)]
+    public string Actor { get; set; } = string.Empty;
+
+    [SugarColumn(Length = 50, IsNullable = true)]
+    public string? ClientIp { get; set; }
+
+    /// <summary>DeviceAgentCommand.CommandId：自动拍照下的拍照指令、解除时下的重置密码指令；其它事件为 null。</summary>
+    [SugarColumn(IsNullable = true)]
+    public long? CommandId { get; set; }
+
+    [SugarColumn(Length = 400, IsNullable = true)]
+    public string? Detail { get; set; }
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime AtUtc { get; set; }
 }
