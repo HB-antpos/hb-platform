@@ -108,6 +108,15 @@ services:
       - RemoteMaintenance__AndroidRustdeskArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_SIZE:-0}
       - RemoteMaintenance__AndroidRustdeskArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME:-}
       - RemoteMaintenance__AndroidRustdeskArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_CERT_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Version=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__VersionCode=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION_CODE:-0}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__VersionName=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__FileName=${REMOTE_MAINTENANCE_ANDROID_PILOT_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Path=${REMOTE_MAINTENANCE_ANDROID_PILOT_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Sha256=${REMOTE_MAINTENANCE_ANDROID_PILOT_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_PILOT_SIZE:-0}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PILOT_PACKAGE_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_PILOT_CERT_SHA256:-}
       # 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关（默认关）；关闭时只影响安卓登记与地址簿安卓行。
       - RemoteMaintenance__AndroidRegistrationEnabled=${REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED:-false}
       # 设备管家自己的安装包（可选，给已受管的平板升级管家用）：APK 与公司版 RustDesk 的包放在同一个挂载的 artifacts 目录，

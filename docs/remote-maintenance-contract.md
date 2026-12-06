@@ -218,6 +218,8 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    `RemoteMaintenance__IdServer`、`RemoteMaintenance__RelayServer`、`RemoteMaintenance__HeartbeatBaseUrl`、`RemoteMaintenance__ArtifactRootPath` 及默认阈值已由 Compose 明确设置。中心的 `DataProtection__KeysPath=/app/App_Data/DataProtectionKeys` 必须继续挂载原有持久 key ring；POS API 的 `hbpos-api-data-protection-keys` 是独立 ring，不要为了共享 `InterApiKey` 而互换或删除任何 key ring。
 
    安卓包的 APK 同样放进 `/www/HBWeb/remote-maintenance/artifacts`，文件名与 `REMOTE_MAINTENANCE_ANDROID_FILE` 一致。`android-artifact.json` 里的 `RendezvousServer` 与 `SourceCommit` 不用配置，但要确认 `RendezvousServer` 就是中心下发的 ID 服务器主机（公司版 APK 把它编译进了安装包）。改完 `.env` 只需重建 `hb-api` 容器；清单任何一项不符时只有安卓接口返回 `REMOTE_MAINTENANCE_ANDROID_NOT_READY`，Windows 远程维护不受影响。
+
+   **设备管家试点包（可选）。** 要先在少数门店试新版公司版 RustDesk 时，把新 APK 也放进同一目录，再按上面同样的九项填 `REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION`、`_PILOT_VERSION_CODE`、`_PILOT_VERSION_NAME`、`_PILOT_FILE`、`_PILOT_SHA256`、`_PILOT_SIZE`、`_PILOT_PACKAGE_NAME`、`_PILOT_CERT_SHA256`，重建 `hb-api`。校验规则与正式包相同；只有设备管家策略里「RustDesk 试点门店」的受管平板、且试点包 versionCode 高于正式包时才会装它，收银 App 引导安装和远程维护清单仍只用正式包。试点通过后把正式包那一组换成新包、清空试点那一组即可；安卓不能降级，试点门店不会因此退回旧版。策略里还可以给 RustDesk 单独设升级时间段，覆盖升级只在时间段内进行（会断开正在进行的远程协助），全新安装不受限。
 5. **先只读检查，确有缺失才迁移并复验。** 两端仍关闭时，用与 API 完全相同的受保护连接配置先执行只读检查：
 
    ```sh

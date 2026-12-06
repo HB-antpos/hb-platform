@@ -517,7 +517,7 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(new[] { "android.permission.CAMERA" }, cashier.RuntimePermissions);
         // 收银 App 有本地数据，永远不下发「先卸再装」。
         Assert.False(cashier.ReinstallIfForeignInstaller);
-        // 升级时间段只挂在收银那一项上，RustDesk 不受它限制。
+        // 收银的时间段只挂在收银那一项上；RustDesk 没开自己的时间段就不受限。
         Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), cashier.UpgradeWindow);
 
         var rustdesk = Assert.Single(pilot.Data.Apps, app => app.Package == DeviceAgentPackages.Rustdesk);
@@ -538,6 +538,74 @@ public sealed class DeviceAgentServiceTests : IDisposable
         Assert.Equal(new string('a', 64), otherCashier.Sha256);
         // 时间段不分试点与否，全局版同样受限。
         Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), otherCashier.UpgradeWindow);
+    }
+
+    [Fact]
+    public async Task RustDesk_试点门店装试点包_下载接口同口径_升级时间段随RustDesk下发()
+    {
+        var service = CreateService();
+        DeviceAgentPolicyDocument Rustdesk(params string[] pilotStores) => new()
+        {
+            Rustdesk = new DeviceAgentRustdeskPolicy
+            {
+                Enabled = true,
+                PilotStoreCodes = [.. pilotStores],
+                UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 60 },
+            },
+        };
+
+        // 试点包没就绪时不许设试点门店；时间段规则与收银 App 一致。
+        var noPilot = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = Rustdesk("1042") }, "admin");
+        Assert.Equal(DeviceAgentErrorCodes.PolicyInvalid, noPilot.ErrorCode);
+        _rustdesk.Pilot = FakeRustdeskArtifacts.PilotReady;
+        var badWindow = Rustdesk("1042");
+        badWindow.Rustdesk.UpgradeWindow = new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = 1320, EndMinutes = 1379 };
+        Assert.Equal(
+            DeviceAgentErrorCodes.PolicyInvalid,
+            (await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = badWindow }, "admin")).ErrorCode);
+        Assert.Equal(
+            DeviceAgentErrorCodes.PolicyInvalid,
+            (await service.SavePolicyAsync(new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = Rustdesk("9999") }, "admin")).ErrorCode);
+
+        var saved = await service.SavePolicyAsync(
+            new DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = Rustdesk(" 1042 ", "1042") }, "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(new[] { "1042" }, saved.Data!.Document.Rustdesk.PilotStoreCodes);
+        Assert.Empty(saved.Data.Problems);
+        Assert.Equal(6707, saved.Data.AvailableRustdeskVersionCode);
+        Assert.Equal(6708, saved.Data.AvailableRustdeskPilotVersionCode);
+
+        var pilotDevice = await AuthenticatedDeviceAsync(service, StoreCode);
+        var pilotApp = Assert.Single((await service.GetDevicePolicyAsync(pilotDevice)).Data!.Apps);
+        Assert.Equal(6708, pilotApp.VersionCode);
+        Assert.Equal(new string('e', 64), pilotApp.Sha256);
+        Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), pilotApp.UpgradeWindow);
+        Assert.Equal("/srv/rustdesk-hb8.apk", (await service.GetDeviceArtifactAsync(pilotDevice, DeviceAgentPackages.Rustdesk)).Data!.Path);
+
+        var otherDevice = await AuthenticatedDeviceAsync(service, "1012");
+        var otherApp = Assert.Single((await service.GetDevicePolicyAsync(otherDevice)).Data!.Apps);
+        Assert.Equal(6707, otherApp.VersionCode);
+        Assert.Equal(new DeviceAgentWireUpgradeWindow(1320, 60), otherApp.UpgradeWindow);
+        Assert.Equal("/srv/rustdesk-hb7.apk", (await service.GetDeviceArtifactAsync(otherDevice, DeviceAgentPackages.Rustdesk)).Data!.Path);
+
+        // 试点包后来被撤掉：试点门店退回正式包，策略仍完整，总部页面给出提示。
+        _rustdesk.Pilot = null;
+        Assert.Equal(6707, Assert.Single((await service.GetDevicePolicyAsync(pilotDevice)).Data!.Apps).VersionCode);
+        Assert.Equal("/srv/rustdesk-hb7.apk", (await service.GetDeviceArtifactAsync(pilotDevice, DeviceAgentPackages.Rustdesk)).Data!.Path);
+        Assert.Contains((await service.GetPolicyAsync()).Data!.Problems, problem => problem.Contains("试点安装包未就绪"));
+    }
+
+    [Fact]
+    public void RustDesk_试点包不比正式包新时试点门店也装正式包()
+    {
+        var policy = new DeviceAgentRustdeskPolicy { Enabled = true, PilotStoreCodes = ["1042"] };
+        var stable = FakeRustdeskArtifacts.Ready;
+        var older = FakeRustdeskArtifacts.PilotReady with { VersionCode = stable.VersionCode };
+        Assert.Same(stable, DeviceAgentService.PickRustdeskArtifact(policy, "1042", stable, older));
+        Assert.Same(FakeRustdeskArtifacts.PilotReady, DeviceAgentService.PickRustdeskArtifact(policy, "1042", stable, FakeRustdeskArtifacts.PilotReady));
+        Assert.Same(stable, DeviceAgentService.PickRustdeskArtifact(policy, "1012", stable, FakeRustdeskArtifacts.PilotReady));
+        Assert.Same(stable, DeviceAgentService.PickRustdeskArtifact(policy, "1042", stable, null));
     }
 
     [Fact]
@@ -2811,6 +2879,14 @@ public sealed class DeviceAgentServiceTests : IDisposable
         public DeviceAgentRustdeskArtifact? Artifact { get; set; } = Ready;
 
         public DeviceAgentRustdeskArtifact? Get() => Artifact;
+
+        public static readonly DeviceAgentRustdeskArtifact PilotReady =
+            new(6708, new string('e', 64), "/srv/rustdesk-hb8.apk", "rustdesk-hb8.apk", 31_000_000);
+
+        /// <summary>默认没配试点包（与线上现状一致）。</summary>
+        public DeviceAgentRustdeskArtifact? Pilot { get; set; }
+
+        public DeviceAgentRustdeskArtifact? GetPilot() => Pilot;
     }
 
     /// <summary>默认没配管家安装包（与线上现状一致），要测自升级的用例自己设成 Ready。</summary>

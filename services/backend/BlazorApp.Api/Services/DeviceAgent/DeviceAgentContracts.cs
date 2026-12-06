@@ -385,6 +385,15 @@ public sealed class DeviceAgentRustdeskPolicy
 
     /// <summary>不是管家装的就先卸载再全新安装（会丢 RustDesk 的本机配置），总部明确打开才生效。</summary>
     public bool ReinstallIfForeignInstaller { get; set; }
+
+    /// <summary>
+    /// 试点门店：这些门店装服务器上的「试点安装包」（versionCode 更高时），其余门店装正式包。
+    /// 后加的字段，旧策略正文里没有，按「没有试点」处理。
+    /// </summary>
+    public List<string> PilotStoreCodes { get; set; } = new();
+
+    /// <summary>只在这个时间段里覆盖升级 / 先卸再装 RustDesk（会断开正在进行的远程协助）；全新安装不受限。后加的字段，旧正文按「不限制」处理。</summary>
+    public DeviceAgentUpgradeWindowPolicy UpgradeWindow { get; set; } = new();
 }
 
 /// <summary>
@@ -426,6 +435,10 @@ public sealed class DeviceAgentPolicyDto
 
     /// <summary>服务器上现在放着的管家安装包版本号；没配或没通过校验为 null，此时不能启用管家自升级。</summary>
     public long? AvailableAgentVersionCode { get; init; }
+
+    /// <summary>服务器上公司版 RustDesk 正式包 / 试点包的 versionCode；未就绪为 null。</summary>
+    public long? AvailableRustdeskVersionCode { get; init; }
+    public long? AvailableRustdeskPilotVersionCode { get; init; }
 
     /// <summary>版本中心里现在能选的收银正式包（版本号从新到旧），给策略页的版本号下拉用；与保存时的校验同一口径。</summary>
     public List<DeviceAgentCashierBuildOption> AvailableCashierBuilds { get; init; } = new();

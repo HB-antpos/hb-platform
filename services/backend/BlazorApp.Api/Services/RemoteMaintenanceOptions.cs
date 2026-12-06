@@ -17,6 +17,11 @@ public sealed class RemoteMaintenanceOptions
     /// </summary>
     public RemoteMaintenanceAndroidArtifactOptions? AndroidRustdeskArtifact { get; set; }
     /// <summary>
+    /// 公司版 RustDesk 试点安装包；可选。只有设备管家策略里「RustDesk 试点门店」的受管平板会装它，
+    /// 其余平板和收银 App 引导安装仍用 <see cref="AndroidRustdeskArtifact"/>。versionCode 不高于正式包时不生效。
+    /// </summary>
+    public RemoteMaintenanceAndroidArtifactOptions? AndroidRustdeskPilotArtifact { get; set; }
+    /// <summary>
     /// 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关，默认关。
     /// 关闭时 android-register 拒绝登记，地址簿不出安卓行；Windows 远程维护不受影响。
     /// </summary>

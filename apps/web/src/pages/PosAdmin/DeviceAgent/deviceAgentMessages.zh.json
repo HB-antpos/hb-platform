@@ -262,7 +262,15 @@
         "enabled": "由管家安装和升级",
         "blockUninstall": "禁止卸载",
         "reinstallIfForeignInstaller": "不是管家装的就卸载重装",
-        "reinstallHint": "重装会丢掉平板上 RustDesk 的本机配置，确认需要再打开。"
+        "reinstallHint": "重装会丢掉平板上 RustDesk 的本机配置，确认需要再打开。",
+        "pilotStoreCodes": "试点门店",
+        "pilotStoreCodesPlaceholder": "不选就全部门店装正式包",
+        "pilotHint": "试点门店装服务器上的试点安装包，其余门店装正式包。正式包追上试点包后，试点门店自动回到正式包。",
+        "available": "服务器上的安装包：正式包版本号 {{stable}}，试点包 {{pilot}}。",
+        "pilotNone": "没有",
+        "unavailable": "服务器上的公司版 RustDesk 安装包未就绪。",
+        "upgradeWindowEnabled": "只在指定时间段升级（不打断远程协助）",
+        "upgradeWindowEnabledHint": "覆盖升级会断开正在进行的远程协助。不打开的话，平板拿到新版本就立即升级。新平板第一次安装不受限制。"
       },
       "agent": {
         "title": "设备管家自身",

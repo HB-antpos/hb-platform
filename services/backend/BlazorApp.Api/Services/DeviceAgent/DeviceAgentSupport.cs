@@ -155,6 +155,9 @@ public interface IDeviceAgentRustdeskArtifactProvider
 {
     /// <summary>未配置或未通过就绪校验时返回 null。</summary>
     DeviceAgentRustdeskArtifact? Get();
+
+    /// <summary>试点安装包：只给策略里的 RustDesk 试点门店。未配置或未通过就绪校验时返回 null。</summary>
+    DeviceAgentRustdeskArtifact? GetPilot() => null;
 }
 
 /// <summary>
@@ -165,10 +168,18 @@ public sealed class RemoteMaintenanceRustdeskArtifactProvider(
     RemoteMaintenanceService remoteMaintenance,
     IOptions<RemoteMaintenanceOptions> options) : IDeviceAgentRustdeskArtifactProvider
 {
-    public DeviceAgentRustdeskArtifact? Get()
+    public DeviceAgentRustdeskArtifact? Get() =>
+        ToArtifact(
+            remoteMaintenance.GetArtifactFile(RemoteMaintenanceService.AndroidRustdeskArtifactKind),
+            options.Value.AndroidRustdeskArtifact);
+
+    public DeviceAgentRustdeskArtifact? GetPilot() =>
+        ToArtifact(remoteMaintenance.GetAndroidPilotArtifactFile(), options.Value.AndroidRustdeskPilotArtifact);
+
+    private static DeviceAgentRustdeskArtifact? ToArtifact(
+        RemoteMaintenanceResult<RemoteMaintenanceArtifactFile> file,
+        RemoteMaintenanceAndroidArtifactOptions? configured)
     {
-        var file = remoteMaintenance.GetArtifactFile(RemoteMaintenanceService.AndroidRustdeskArtifactKind);
-        var configured = options.Value.AndroidRustdeskArtifact;
         if (!file.Success || file.Data is null || configured is null)
         {
             return null;

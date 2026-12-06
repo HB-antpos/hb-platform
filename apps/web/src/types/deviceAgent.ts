@@ -286,6 +286,10 @@ export interface DeviceAgentRustdeskPolicy {
   enabled: boolean
   blockUninstall: boolean
   reinstallIfForeignInstaller: boolean
+  /** 试点门店：装服务器上的 RustDesk 试点安装包（比正式包新时），其余门店装正式包。 */
+  pilotStoreCodes: string[]
+  /** 只在这个时间段里覆盖升级 RustDesk（会断开正在进行的远程协助）；全新安装不受限。 */
+  upgradeWindow: DeviceAgentUpgradeWindowPolicy
 }
 
 /**
@@ -381,6 +385,9 @@ export interface DeviceAgentPolicy {
   problems: string[]
   /** 服务器上现在放着的管家安装包版本号；没有（或没通过校验）为 null，此时不能启用管家自升级。 */
   availableAgentVersionCode: number | null
+  /** 服务器上公司版 RustDesk 正式包 / 试点包的版本号；没有（或没通过校验）为 null。 */
+  availableRustdeskVersionCode: number | null
+  availableRustdeskPilotVersionCode: number | null
   /** 版本号下拉的选项（版本号从新到旧）。旧版主后台不返回，此时为空。 */
   availableCashierBuilds: DeviceAgentCashierBuild[]
 }
