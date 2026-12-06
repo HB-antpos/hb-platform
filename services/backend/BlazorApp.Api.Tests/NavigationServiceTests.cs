@@ -1142,8 +1142,9 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(52, menu.Count);
+        Assert.Equal(53, menu.Count); // +1 设备管家（device-agent）
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
+        Assert.Contains(menu, item => item.RouteName == "device-agent");
         Assert.Contains(menu, item => item.RouteName == "packing");
         Assert.Contains(menu, item => item.RouteName == "warehouse-packing");
         Assert.Contains(menu, item => item.RouteName == "pos-settings");
@@ -2492,6 +2493,37 @@ public class NavigationServiceTests
         var menu = _service.BuildDeviceAppMenu("Mobile");
 
         Assert.DoesNotContain(menu, item => item.RouteName == "device-management");
+    }
+
+    [Fact]
+    public void BuildAppMenu_设备管家凭设备注册查看权限可见_排在设备管理后面()
+    {
+        var viewer = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.DeviceRegistration.View)));
+        // 只有页内操作权限（看位置 / 查找 / 重置锁屏密码）读不到列表，入口不显示。
+        var findOnly = _service.BuildAppMenu(CreateUser(
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.ViewLocation),
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.FindDevice),
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Store.ManageOperations)));
+
+        var item = Assert.Single(viewer, item => item.RouteName == "device-agent");
+        Assert.Equal("tabs.deviceAgent", item.TitleKey);
+        Assert.Equal("cellphone-lock", item.Icon);
+        Assert.Equal(Permissions.DeviceRegistration.View, item.Permission);
+        var routeNames = viewer.Select(entry => entry.RouteName).ToList();
+        Assert.Equal(routeNames.IndexOf("device-management") + 1, routeNames.IndexOf("device-agent"));
+        Assert.DoesNotContain(findOnly, item => item.RouteName == "device-agent");
+        Assert.DoesNotContain(none, item => item.RouteName == "device-agent");
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示设备管家(string deviceType)
+    {
+        var menu = _service.BuildDeviceAppMenu(deviceType);
+
+        Assert.DoesNotContain(menu, item => item.RouteName == "device-agent");
     }
 
     [Fact]

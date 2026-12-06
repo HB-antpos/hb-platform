@@ -1,0 +1,482 @@
+// 设备管家的判断逻辑。前半段照搬网页端 apps/web/src/pages/PosAdmin/DeviceAgent/logic.ts（同名同义，改那边要同步这里）；
+// 后半段是员工 App 才有的：在线判定、顶部计数与筛选、OSM 瓦片拼图换算、系统地图链接、错误码取值。
+import type {
+  DeviceAgentCommand,
+  DeviceAgentDevice,
+  DeviceAgentFindCommandType,
+  DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatSound,
+  DeviceAgentHeartbeatWakeChannel,
+  DeviceAgentKioskUnlockAction,
+  DeviceAgentLocation,
+} from "./types";
+
+/** 管家只管这三个包（与管家里写死的白名单、主后台的 DeviceAgentPackages 一致），最后一个是管家自己。 */
+export const DEVICE_AGENT_CASHIER_PACKAGE = "com.hbweb.posipad";
+export const DEVICE_AGENT_RUSTDESK_PACKAGE = "com.hbweb.rustdesk";
+export const DEVICE_AGENT_SELF_PACKAGE = "com.hbweb.deviceagent";
+export const DEVICE_AGENT_MANAGED_APPS = [
+  { packageName: DEVICE_AGENT_CASHIER_PACKAGE, labelKey: "columns.cashier" },
+  { packageName: DEVICE_AGENT_RUSTDESK_PACKAGE, labelKey: "columns.rustdesk" },
+  { packageName: DEVICE_AGENT_SELF_PACKAGE, labelKey: "columns.agent" },
+] as const;
+
+// 管家每 15 分钟同步一次，但门店闭店时平板会关机；超过一天没有心跳才算失联，避免每天早上一片红。
+export const DEVICE_AGENT_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export const DEVICE_AGENT_KIOSK_UNLOCK_ACTIONS: DeviceAgentKioskUnlockAction[] = [
+  "maintenance15",
+  "maintenance60",
+  "maintenance240",
+  "suspend",
+];
+// 口令字母表与开通码相同（去掉 0、1、I、O），8 位。
+const KIOSK_CHALLENGE_PATTERN = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/;
+
+export type DeviceAgentDeviceStatus = "revoked" | "neverReported" | "stale" | "notOwner" | "attention" | "healthy";
+export type DeviceAgentAppState = "unmanaged" | "upToDate" | "failed" | "waitingWindow" | "pending";
+
+export function findDeviceAgentApp(device: DeviceAgentDevice, packageName: string): DeviceAgentHeartbeatApp | null {
+  return device.lastHeartbeat?.apps.find((app) => app.packageName === packageName) ?? null;
+}
+
+/** 一个受管应用现在的状态；失败排在等时间段之前：失败需要人去看，等待不需要。 */
+export function getDeviceAgentAppState(app: DeviceAgentHeartbeatApp | null): DeviceAgentAppState {
+  if (!app || app.targetVersionCode === null) return "unmanaged";
+  if (app.installedVersionCode !== null && app.installedVersionCode >= app.targetVersionCode) return "upToDate";
+  if (app.lastOutcome && app.lastOutcome !== "SUCCESS" && app.lastOutcome !== "IN_FLIGHT") return "failed";
+  return app.waitingForUpgradeWindow ? "waitingWindow" : "pending";
+}
+
+/** 从零点算起的分钟数 → HH:mm。 */
+export function formatDeviceAgentMinutes(minutes: number): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/**
+ * 一台平板的总体状态，按「最需要人知道的」优先：
+ * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上 / 策略有问题 / 锁机需处理 > 正常。
+ */
+export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date.now()): DeviceAgentDeviceStatus {
+  if (device.revokedAtUtc) return "revoked";
+  const heartbeatAt = device.lastHeartbeatAtUtc ? Date.parse(device.lastHeartbeatAtUtc) : Number.NaN;
+  if (Number.isNaN(heartbeatAt)) return "neverReported";
+  if (now - heartbeatAt > DEVICE_AGENT_STALE_AFTER_MS) return "stale";
+  if (device.isDeviceOwner === false) return "notOwner";
+  const heartbeat = device.lastHeartbeat;
+  if (heartbeat && (heartbeat.policyProblems.length > 0
+    || heartbeat.apps.some((app) => getDeviceAgentAppState(app) === "failed"))) {
+    return "attention";
+  }
+  if (device.kioskNeedsAttention) return "attention";
+  return "healthy";
+}
+
+/** 现在为什么不能下达重置锁屏密码；能下达返回 null。 */
+export type DeviceAgentLockResetBlocker = "revoked" | "pending" | "agentTooOld" | "tokenInactive";
+
+export function getDeviceAgentLockResetBlocker(device: DeviceAgentDevice): DeviceAgentLockResetBlocker | null {
+  if (device.revokedAtUtc) return "revoked";
+  if (device.latestLockResetCommand?.status === "Pending") return "pending";
+  if (device.canResetLockPassword) return null;
+  return device.lastHeartbeat?.lockReset ? "tokenInactive" : "agentTooOld";
+}
+
+export type DeviceAgentCommandStage =
+  | "waiting"
+  | "delivered"
+  | "done"
+  | "failed"
+  | "unsupported"
+  | "unknown"
+  | "expired"
+  | "cancelled";
+
+export function getDeviceAgentCommandStage(command: DeviceAgentCommand): DeviceAgentCommandStage {
+  switch (command.status) {
+    case "Pending":
+      return command.deliveredAtUtc ? "delivered" : "waiting";
+    case "Done":
+      return "done";
+    case "Failed":
+      return "failed";
+    case "Unsupported":
+      return "unsupported";
+    case "Expired":
+      return "expired";
+    case "Cancelled":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
+
+// ---------- 查找设备（立即定位 / 响铃 / 位置历史） ----------
+
+export type DeviceAgentFindDeviceStatus = "revoked" | "notInScope" | "waitingReport" | "unavailable" | "ready";
+
+export function getDeviceAgentFindDeviceStatus(device: DeviceAgentDevice): DeviceAgentFindDeviceStatus {
+  if (device.revokedAtUtc) return "revoked";
+  if (!device.findDeviceInScope) return "notInScope";
+  if (!device.findDeviceReporting) return "waitingReport";
+  return device.canFindDevice ? "ready" : "unavailable";
+}
+
+export const DEVICE_AGENT_FIND_COMMAND_TYPES: DeviceAgentFindCommandType[] = ["locate", "ring", "stop_ring"];
+
+/** 指令类型原文 → 认识的查找类指令；别的（包括重置锁屏密码）返回 null。 */
+export function getDeviceAgentFindCommandType(command: DeviceAgentCommand | null | undefined): DeviceAgentFindCommandType | null {
+  const type = command?.type;
+  return type && (DEVICE_AGENT_FIND_COMMAND_TYPES as string[]).includes(type) ? (type as DeviceAgentFindCommandType) : null;
+}
+
+/**
+ * 某个查找按钮现在为什么不能点；能点返回 null。
+ * 只知道「最近一条」：更早的同类指令是否还在等，由主后台判断（回 DEVICE_AGENT_COMMAND_PENDING）。
+ */
+export type DeviceAgentFindActionBlocker = "unavailable" | "pending";
+
+export function getDeviceAgentFindActionBlocker(
+  device: DeviceAgentDevice,
+  action: DeviceAgentFindCommandType,
+): DeviceAgentFindActionBlocker | null {
+  if (device.revokedAtUtc || !device.canFindDevice) return "unavailable";
+  const latest = device.latestFindCommand;
+  return latest?.status === "Pending" && getDeviceAgentFindCommandType(latest) === action ? "pending" : null;
+}
+
+/** 查找类指令回报里认识的原因码；其余（如定位成功时的「fused 35m」）按原文当文本显示。 */
+export const DEVICE_AGENT_FIND_RESULT_DETAILS = [
+  "STARTED",
+  "STOPPED",
+  "NOT_RINGING",
+  "NO_FIX",
+  "LOCATION_OFF",
+  "PERMISSION_DENIED",
+  "AUDIO_ERROR",
+  "DISABLED",
+  "NOT_UNLOCKED",
+  "RESULT_NOT_REPORTED",
+  "CANCELLED_BY_STOP_RING",
+] as const;
+
+/** 重置锁屏密码回报里认识的原因码。 */
+export const DEVICE_AGENT_LOCK_RESET_REASONS = ["NO_TOKEN", "TOKEN_NOT_ACTIVE", "REJECTED_BY_SYSTEM", "RESULT_NOT_REPORTED"] as const;
+
+export const DEVICE_AGENT_LOCATION_ERRORS = ["PERMISSION_DENIED", "LOCATION_OFF", "NO_FIX"] as const;
+export type DeviceAgentLocationError = (typeof DEVICE_AGENT_LOCATION_ERRORS)[number] | "other";
+
+export function getDeviceAgentLocationError(code: string | null | undefined): DeviceAgentLocationError | null {
+  if (!code) return null;
+  return (DEVICE_AGENT_LOCATION_ERRORS as readonly string[]).includes(code) ? (code as DeviceAgentLocationError) : "other";
+}
+
+export const DEVICE_AGENT_DND_VALUES = ["OFF", "PRIORITY", "ALARMS", "NONE", "UNKNOWN"] as const;
+export const DEVICE_AGENT_RING_END_REASONS = ["TIMEOUT", "LOCAL_STOP", "REMOTE_STOP", "ERROR"] as const;
+export const DEVICE_AGENT_WAKE_CHANNEL_STATES = ["CONNECTED", "BACKOFF", "OFF"] as const;
+export const DEVICE_AGENT_LOCATION_REASONS = ["periodic", "locate"] as const;
+export const DEVICE_AGENT_KIOSK_CHANGE_REASONS = ["POLICY", "UNLOCK_CODE", "MAINTENANCE_EXPIRED", "SELF_RELEASE", "UNAUTHORIZED", "BOOT"] as const;
+export const DEVICE_AGENT_APP_OUTCOMES = [
+  "SUCCESS",
+  "IN_FLIGHT",
+  "DOWNLOAD_FAILED",
+  "ARTIFACT_REJECTED",
+  "BLOCKED_BY_VERIFIER",
+  "TIMED_OUT",
+  "NEEDS_USER_ACTION",
+  "INSTALL_FAILED",
+  "UNINSTALL_FAILED",
+] as const;
+
+/** 平板上报的原文：认识的返回本身（拿去拼文案键），不认识的返回 null（调用方按原文显示，不当文案键用）。 */
+export function getDeviceAgentKnownValue<T extends string>(value: string | null | undefined, known: readonly T[]): T | null {
+  return value && (known as readonly string[]).includes(value) ? (value as T) : null;
+}
+
+/** 勿扰开到「完全静音」（NONE）：闹钟也不响，远程响铃很可能听不到。 */
+export function isDeviceAgentSilentDnd(sound: DeviceAgentHeartbeatSound | null | undefined): boolean {
+  return sound?.dnd === "NONE";
+}
+
+export type DeviceAgentRingState = "notReported" | "ringing" | "ended" | "never";
+
+export function getDeviceAgentRingState(sound: DeviceAgentHeartbeatSound | null | undefined): DeviceAgentRingState {
+  if (!sound) return "notReported";
+  if (sound.ringing === true) return "ringing";
+  return sound.lastRing ? "ended" : "never";
+}
+
+/** 指令多快能到平板：唤醒通道连着时几秒内；其余要等下一轮同步，最长 15 分钟。依据是最近一次心跳，只当提示。 */
+export type DeviceAgentCommandDelivery = "instant" | "nextSync";
+
+export function getDeviceAgentCommandDelivery(
+  wakeChannel: DeviceAgentHeartbeatWakeChannel | null | undefined,
+): DeviceAgentCommandDelivery {
+  return wakeChannel?.state === "CONNECTED" ? "instant" : "nextSync";
+}
+
+/** 一条位置记录的时间：优先平板取到位置的时间，没有就用主后台收到的时间。 */
+export function getDeviceAgentLocationTime(location: DeviceAgentLocation): string | null {
+  return location.capturedAtUtc ?? location.receivedAtUtc;
+}
+
+/** 最新一条带坐标的记录（接口给的是新的在前）。 */
+export function findLatestDeviceAgentFix(items: DeviceAgentLocation[]): DeviceAgentLocation | null {
+  return items.find((item) => item.latitude !== null && item.longitude !== null) ?? null;
+}
+
+/** 地图画不出来时的原因（有任何一条带坐标时返回 null）。 */
+export type DeviceAgentNoCoordinatesReason = "noRecords" | DeviceAgentLocationError;
+
+export function getDeviceAgentNoCoordinatesReason(items: DeviceAgentLocation[]): DeviceAgentNoCoordinatesReason | null {
+  if (items.length === 0) return "noRecords";
+  if (items.some((item) => item.latitude !== null && item.longitude !== null)) return null;
+  return getDeviceAgentLocationError(items[0].errorCode) ?? "other";
+}
+
+export type DeviceAgentAge =
+  | { unit: "justNow" }
+  | { unit: "minutes" | "hours" | "days"; count: number };
+
+/** 距今多久；没有时间或解析不了返回 null。 */
+export function getDeviceAgentAge(value: string | null | undefined, now = Date.now()): DeviceAgentAge | null {
+  const timestamp = value ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(timestamp)) return null;
+  const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000);
+  if (minutes < 1) return { unit: "justNow" };
+  if (minutes < 60) return { unit: "minutes", count: minutes };
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? { unit: "hours", count: hours } : { unit: "days", count: Math.floor(hours / 24) };
+}
+
+/** 把店员报过来的口令收成服务端要的形状：去掉空白和连字符、转大写；不是 8 位合法字符返回 null。 */
+export function normalizeDeviceAgentKioskChallenge(input: string): string | null {
+  const normalized = input.replace(/[\s-]/g, "").toUpperCase();
+  return KIOSK_CHALLENGE_PATTERN.test(normalized) ? normalized : null;
+}
+
+/** 应答码分成两组念：「4827 1936」。 */
+export function formatDeviceAgentUnlockCode(code: string): string {
+  return code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code;
+}
+
+/** 平板的型号显示：厂商 + 型号；都没有返回空串。 */
+export function formatDeviceAgentModel(device: Pick<DeviceAgentDevice, "manufacturer" | "model">): string {
+  return [device.manufacturer, device.model].filter(Boolean).join(" ");
+}
+
+// ---------- 员工 App：在线判定、计数与筛选 ----------
+
+// 管家每 15 分钟同步一次心跳：20 分钟内（一轮 + 5 分钟余量）有心跳算在线。
+export const DEVICE_AGENT_ONLINE_WITHIN_MS = 20 * 60 * 1000;
+// 设计稿：离线超过 1 小时标黄，1 小时内的离线（多半只是错过一两轮同步）用灰色。
+export const DEVICE_AGENT_OFFLINE_WARN_AFTER_MS = 60 * 60 * 1000;
+
+export type DeviceAgentConnectivity = "revoked" | "neverReported" | "online" | "offline" | "offlineLong";
+
+export function getDeviceAgentConnectivity(device: DeviceAgentDevice, now = Date.now()): DeviceAgentConnectivity {
+  if (device.revokedAtUtc) return "revoked";
+  const heartbeatAt = device.lastHeartbeatAtUtc ? Date.parse(device.lastHeartbeatAtUtc) : Number.NaN;
+  if (Number.isNaN(heartbeatAt)) return "neverReported";
+  const elapsed = now - heartbeatAt;
+  if (elapsed <= DEVICE_AGENT_ONLINE_WITHIN_MS) return "online";
+  return elapsed > DEVICE_AGENT_OFFLINE_WARN_AFTER_MS ? "offlineLong" : "offline";
+}
+
+/** 「锁机中」：锁着（LOCKED），或凭应答码进了维护模式（锁不退）。已吊销的平板状态是旧的，不算。 */
+export function isDeviceAgentKioskEngaged(device: DeviceAgentDevice): boolean {
+  return !device.revokedAtUtc && (device.kioskState === "LOCKED" || device.kioskState === "MAINTENANCE");
+}
+
+export type DeviceAgentListFilter = "all" | "online" | "offline" | "locked";
+
+export function matchesDeviceAgentListFilter(device: DeviceAgentDevice, filter: DeviceAgentListFilter, now = Date.now()): boolean {
+  if (filter === "all") return true;
+  if (filter === "locked") return isDeviceAgentKioskEngaged(device);
+  const connectivity = getDeviceAgentConnectivity(device, now);
+  if (filter === "online") return connectivity === "online";
+  // 离线含从未上报：都是「现在联系不上」；已吊销的不算在线也不算离线，只在「全部」里。
+  return connectivity === "offline" || connectivity === "offlineLong" || connectivity === "neverReported";
+}
+
+export function countDeviceAgentListFilters(devices: DeviceAgentDevice[], now = Date.now()): Record<DeviceAgentListFilter, number> {
+  return {
+    all: devices.length,
+    online: devices.filter((device) => matchesDeviceAgentListFilter(device, "online", now)).length,
+    offline: devices.filter((device) => matchesDeviceAgentListFilter(device, "offline", now)).length,
+    locked: devices.filter((device) => matchesDeviceAgentListFilter(device, "locked", now)).length,
+  };
+}
+
+/** 列表里出现过的门店号（去重、按号排序），给门店筛选用。 */
+export function listDeviceAgentStoreCodes(devices: DeviceAgentDevice[]): string[] {
+  return [...new Set(devices.map((device) => device.storeCode).filter(Boolean))].sort((left, right) =>
+    left.localeCompare(right, "en", { numeric: true }),
+  );
+}
+
+export interface DeviceAgentListQuery {
+  filter: DeviceAgentListFilter;
+  storeCode: string | null;
+  serialKeyword: string;
+}
+
+/**
+ * 筛选 + 排序：顶部计数筛选、门店、序列号关键字（忽略大小写与空白）。
+ * 已吊销的沉到最后（多半是同一台平板的旧登记），其余保持主后台的顺序（门店号、登记时间）。
+ */
+export function filterDeviceAgentDevices(devices: DeviceAgentDevice[], query: DeviceAgentListQuery, now = Date.now()): DeviceAgentDevice[] {
+  const keyword = query.serialKeyword.replace(/\s/g, "").toUpperCase();
+  const matched = devices.filter((device) =>
+    matchesDeviceAgentListFilter(device, query.filter, now)
+    && (!query.storeCode || device.storeCode === query.storeCode)
+    && (!keyword || (device.serialNumber ?? "").replace(/\s/g, "").toUpperCase().includes(keyword)),
+  );
+  return [...matched.filter((device) => !device.revokedAtUtc), ...matched.filter((device) => device.revokedAtUtc)];
+}
+
+/** 已吊销的平板取不到新策略，落后是必然的，不再标出来（与网页端一致）。 */
+export function isDeviceAgentPolicyBehind(device: DeviceAgentDevice, currentPolicyVersion: number | null | undefined): boolean {
+  return Boolean(
+    !device.revokedAtUtc
+      && device.appliedPolicyVersion
+      && currentPolicyVersion
+      && device.appliedPolicyVersion < currentPolicyVersion,
+  );
+}
+
+// ---------- 员工 App：OSM 瓦片拼图 ----------
+
+export const OSM_TILE_SIZE = 256;
+const OSM_MAX_ZOOM = 19;
+// Web Mercator 赤道处 0 级每像素对应的米数（256 像素瓦片）。
+const METERS_PER_PIXEL_AT_ZOOM_0 = 156543.03392;
+
+/** 按精度挑缩放级别：精度越差看得越远，让精度圈落在 3×3 拼图里。没有精度按 16 级。 */
+export function pickOsmZoom(accuracyMeters: number | null): number {
+  if (accuracyMeters === null) return 16;
+  if (accuracyMeters <= 50) return 17;
+  if (accuracyMeters <= 150) return 16;
+  if (accuracyMeters <= 400) return 15;
+  if (accuracyMeters <= 1000) return 14;
+  if (accuracyMeters <= 3000) return 13;
+  return 12;
+}
+
+export interface OsmTile {
+  key: string;
+  url: string;
+  /** 在拼图里的位置（瓦片显示尺寸的整数倍）。 */
+  left: number;
+  top: number;
+}
+
+export interface OsmMosaic {
+  zoom: number;
+  /** 单块瓦片的显示边长：不小于 256，也要够大，3×3 才能盖满视口。 */
+  tileSize: number;
+  /** 拼图左上角相对视口的偏移：让定位点正好落在视口中心。 */
+  offsetLeft: number;
+  offsetTop: number;
+  tiles: OsmTile[];
+  /** 精度圈半径（显示像素）；没有精度为 0。 */
+  accuracyRadius: number;
+}
+
+/**
+ * 以定位点为中心拼 3×3 张 OSM 瓦片（tile.openstreetmap.org，Web Mercator）。
+ * 纯计算：不发请求。横向越过 ±180° 时瓦片号取模回绕；纵向越界的瓦片不画（底色露出来）。
+ */
+export function buildOsmMosaic(input: {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  viewportWidth: number;
+  viewportHeight: number;
+  zoom?: number;
+}): OsmMosaic {
+  const zoom = Math.min(OSM_MAX_ZOOM, Math.max(0, Math.round(input.zoom ?? pickOsmZoom(input.accuracyMeters))));
+  const tileCount = 2 ** zoom;
+  // 3×3 拼图中心那块的任意位置都要能放到视口中心，所以瓦片边长至少是视口宽高的一半。
+  const tileSize = Math.max(OSM_TILE_SIZE, Math.ceil(input.viewportWidth / 2), Math.ceil(input.viewportHeight / 2));
+  const scale = tileSize / OSM_TILE_SIZE;
+
+  // 世界像素坐标（以 256 像素瓦片计）。
+  const latRad = (Math.max(-85.05112878, Math.min(85.05112878, input.latitude)) * Math.PI) / 180;
+  const worldX = ((input.longitude + 180) / 360) * OSM_TILE_SIZE * tileCount;
+  const worldY = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * OSM_TILE_SIZE * tileCount;
+  const centerTileX = Math.floor(worldX / OSM_TILE_SIZE);
+  const centerTileY = Math.floor(worldY / OSM_TILE_SIZE);
+
+  // 定位点在拼图里的位置（显示像素）：拼图从 (中心瓦片 - 1) 开始。
+  const pointX = (worldX - (centerTileX - 1) * OSM_TILE_SIZE) * scale;
+  const pointY = (worldY - (centerTileY - 1) * OSM_TILE_SIZE) * scale;
+
+  const tiles: OsmTile[] = [];
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 3; column += 1) {
+      const tileY = centerTileY - 1 + row;
+      if (tileY < 0 || tileY >= tileCount) continue;
+      const tileX = (((centerTileX - 1 + column) % tileCount) + tileCount) % tileCount;
+      tiles.push({
+        key: `${zoom}/${tileX}/${tileY}`,
+        url: `https://tile.openstreetmap.org/${zoom}/${tileX}/${tileY}.png`,
+        left: column * tileSize,
+        top: row * tileSize,
+      });
+    }
+  }
+
+  const metersPerPixel = (METERS_PER_PIXEL_AT_ZOOM_0 * Math.cos(latRad)) / tileCount / scale;
+  return {
+    zoom,
+    tileSize,
+    offsetLeft: input.viewportWidth / 2 - pointX,
+    offsetTop: input.viewportHeight / 2 - pointY,
+    tiles,
+    accuracyRadius: input.accuracyMeters && metersPerPixel > 0 ? input.accuracyMeters / metersPerPixel : 0,
+  };
+}
+
+// ---------- 员工 App：系统地图导航 ----------
+
+/**
+ * 「用地图 App 导航」的链接：iOS 走 Apple 地图，安卓走 geo: 让系统挑地图 App；打不开时退回网页版 Google 地图。
+ * 只带坐标，不带门店名之类的文字。
+ */
+export function buildDeviceAgentMapLinks(platform: string, latitude: number, longitude: number): { primary: string; fallback: string } {
+  const coordinate = `${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+  const fallback = `https://www.google.com/maps/search/?api=1&query=${coordinate}`;
+  if (platform === "ios") {
+    return { primary: `http://maps.apple.com/?ll=${coordinate}&q=${coordinate}`, fallback };
+  }
+  return { primary: `geo:${coordinate}?q=${coordinate}`, fallback };
+}
+
+// ---------- 员工 App：错误码 ----------
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * 取出错误里的业务错误码（DEVICE_AGENT_*）：
+ * - 200 + success=false 由信封解包抛出，错误码在 error.code；
+ * - 400 / 403 / 404 / 409 走 axios 错误，错误码在 response.data.errorCode。
+ */
+export function getDeviceAgentErrorCode(error: unknown): string | null {
+  const record = asRecord(error);
+  if (!record) return null;
+  const direct = record.code ?? record.errorCode;
+  if (typeof direct === "string" && direct.startsWith("DEVICE_AGENT_")) return direct;
+  const body = asRecord(asRecord(record.response)?.data);
+  const fromBody = body?.errorCode ?? body?.ErrorCode ?? body?.code;
+  return typeof fromBody === "string" && fromBody.trim() ? fromBody.trim() : null;
+}
+
+/** 错误码 → 文案键；没有对应文案的回退到调用方给的通用提示，不把服务端文案和错误码透传到界面（与网页端一致）。 */
+export function resolveDeviceAgentErrorKey(error: unknown, fallbackKey: string, knownKeys: Record<string, string>): string {
+  const code = getDeviceAgentErrorCode(error);
+  return (code && knownKeys[code]) || fallbackKey;
+}

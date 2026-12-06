@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
+import { buildDeviceAgentDetailHref, deviceAgentKeys, firstParam } from "./routes";
+import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
+import { TAB_PATHS, getVisibleTabRouteNames } from "../navigation/default-route";
+import { buildWorkbenchSections } from "../navigation/workbench";
+import { getRoleMenuDefinitions } from "../identity-admin/role-menu-catalog";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const mobileRoot = resolve(here, "../../..");
+const repoRoot = resolve(mobileRoot, "../..");
+const readJson = (path: string) => JSON.parse(readFileSync(resolve(mobileRoot, path), "utf8"));
+const readText = (path: string) => readFileSync(resolve(mobileRoot, path), "utf8");
+
+// ───────── 权限：按接口逐个对应；前提都是能看列表（View）；审核模式 / 未登录一律不可用 ─────────
+const has = (...codes: string[]) => (code: string) => codes.includes(code);
+assert.deepEqual(DEVICE_AGENT_PERMISSIONS, {
+  view: "DeviceRegistration.View",
+  manage: "DeviceRegistration.Manage",
+  viewLocation: "DeviceRegistration.DeviceAgent.ViewLocation",
+  findDevice: "DeviceRegistration.DeviceAgent.FindDevice",
+  resetLockPassword: "DeviceRegistration.DeviceAgent.ResetLockPassword",
+});
+assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false), {
+  canView: true,
+  canViewLocation: false,
+  canFindDevice: false,
+  canResetLockPassword: false,
+  canCreateUnlockCode: false,
+});
+assert.deepEqual(
+  resolveDeviceAgentAccess(
+    true,
+    has(
+      "DeviceRegistration.View",
+      "DeviceRegistration.Manage",
+      "DeviceRegistration.DeviceAgent.ViewLocation",
+      "DeviceRegistration.DeviceAgent.FindDevice",
+      "DeviceRegistration.DeviceAgent.ResetLockPassword",
+    ),
+    false,
+  ),
+  { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
+);
+{
+  // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
+  const locationOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"), false);
+  assert.equal(locationOnly.canViewLocation, true);
+  assert.equal(locationOnly.canFindDevice, false);
+}
+assert.equal(
+  resolveDeviceAgentAccess(true, has("DeviceRegistration.DeviceAgent.FindDevice", "DeviceRegistration.Manage"), false).canFindDevice,
+  false,
+  "没有 View 拿不到设备编号，其余权限都用不上",
+);
+assert.equal(
+  resolveDeviceAgentAccess(true, has("DeviceRegistration.ActivationCodes.Manage"), false).canView,
+  false,
+  "菜单把开通码权限当作 View 的等价，但列表接口只认 View：页面按 View 本身判断",
+);
+assert.equal(resolveDeviceAgentAccess(false, has("DeviceRegistration.View"), false).canView, false, "未登录不可用");
+assert.equal(resolveDeviceAgentAccess(true, () => true, true).canFindDevice, false, "iOS 审核离线会话不可用");
+
+// ───────── 路径与缓存键 ─────────
+assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");
+assert.equal(firstParam(["x", "y"]), "x");
+assert.equal(firstParam(undefined), "");
+assert.deepEqual(deviceAgentKeys.locations("d-1", 7).slice(0, 3), [...deviceAgentKeys.all, "locations", "d-1"], "刷新按前缀让这台的位置记录失效");
+
+// ───────── 路由与菜单登记（移动端部分） ─────────
+assert.equal(TAB_PATHS["device-agent"], "/(shell)/device-agent");
+assert.ok(IOS_REVIEW_EXCLUDED_ROUTE_NAMES.includes("device-agent" as never), "iOS 审核模式必须排除设备管家");
+assert.equal(
+  getVisibleTabRouteNames({ routeNames: ["device-agent"], isDeviceMode: true }).includes("device-agent"),
+  false,
+  "收银机设备模式不展示设备管家",
+);
+assert.equal(getVisibleTabRouteNames({ routeNames: ["device-agent"], isDeviceMode: false }).includes("device-agent"), true);
+{
+  // 工作台：「人员与管理」分组里紧跟设备管理。
+  const sections = buildWorkbenchSections(["device-management", "device-agent", "pos-settings"]);
+  const items = sections.flatMap((section) => section.items);
+  assert.deepEqual(items.map((item) => item.routeName), ["device-management", "device-agent", "pos-settings"]);
+  const entry = items.find((item) => item.routeName === "device-agent");
+  assert.equal(entry?.icon, "cellphone-lock");
+  assert.equal(entry?.labelKey, "routes.deviceAgent");
+}
+assert.deepEqual(
+  getRoleMenuDefinitions("zh").find((item) => item.platform === "mobile" && item.key === "device-agent")?.permissionCodes,
+  ["DeviceRegistration.View"],
+);
+for (const file of ["_layout.tsx", "index.tsx", "detail.tsx"]) {
+  assert.ok(existsSync(resolve(mobileRoot, "app/(shell)/device-agent", file)), `缺少路由文件 ${file}`);
+}
+
+// 后端菜单与移动端登记同口径：路由名、标题键、图标、权限一致。
+{
+  const navigation = readFileSync(resolve(repoRoot, "services/backend/BlazorApp.Api/Services/NavigationService.cs"), "utf8");
+  const block = navigation.slice(navigation.indexOf('RouteName = "device-agent"'), navigation.indexOf('RouteName = "device-agent"') + 300);
+  assert.ok(block.includes('TitleKey = "tabs.deviceAgent"'), "后端菜单标题键");
+  assert.ok(block.includes('Icon = "cellphone-lock"'), "后端菜单图标");
+  assert.ok(block.includes("Permission = Permissions.DeviceRegistration.View"), "后端菜单权限");
+}
+
+// ───────── 文案：入口名称；deviceAgent 命名空间中英文键完全一致；与网页端共用的文案逐字一致 ─────────
+assert.equal(readJson("src/locales/zh/common.json").tabs.deviceAgent, "设备管家");
+assert.equal(readJson("src/locales/en/common.json").tabs.deviceAgent, "Device Agent");
+assert.equal(readJson("src/locales/zh/screens/workbench.json").routes.deviceAgent, "设备管家");
+assert.equal(readJson("src/locales/en/screens/workbench.json").routes.deviceAgent, "Device Agent");
+{
+  const flatten = (value: unknown, prefix = ""): string[] =>
+    value && typeof value === "object"
+      ? Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => flatten(child, prefix ? `${prefix}.${key}` : key))
+      : [prefix];
+  const zh = readJson("src/locales/zh/screens/deviceAgent.json");
+  const en = readJson("src/locales/en/screens/deviceAgent.json");
+  assert.deepEqual(flatten(zh).sort(), flatten(en).sort(), "deviceAgent 中英文键必须一致");
+
+  // 响铃确认、重置锁屏密码确认、错误提示等要与网页端逐字一致（改网页那边要同步这里）。
+  for (const language of ["zh", "en"] as const) {
+    const web = JSON.parse(readFileSync(resolve(repoRoot, `apps/web/src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.${language}.json`), "utf8"));
+    const mobile = language === "zh" ? zh : en;
+    for (const group of ["findDevice", "lockReset", "unlock", "kiosk", "errors", "status", "statusHint", "age"]) {
+      assert.deepEqual(mobile[group], web.deviceAgent[group], `${language} 的 ${group} 文案与网页端不一致`);
+    }
+  }
+}
+assert.ok(readText("src/shared/i18n/i18n.ts").includes("deviceAgent: deviceAgentZh"), "i18n 必须注册 deviceAgent 命名空间");
+assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n ns 列表必须包含 deviceAgent");
+
+// ───────── 源码契约：只走 OTA 能带上的依赖；响铃、重置锁屏密码先确认；应答码不进缓存 ─────────
+{
+  const moduleDir = "src/modules/device-agent";
+  const sources = ["list-screen.tsx", "detail-screen.tsx", "find-device-tab.tsx", "osm-map.tsx", "lock-tab.tsx", "unlock-code-sheet.tsx", "status-tab.tsx", "commands-tab.tsx", "ui.tsx"]
+    .map((file) => readText(`${moduleDir}/${file}`))
+    .join("\n");
+  const imported = [...sources.matchAll(/from "([^"]+)"/g)]
+    .map((match) => match[1])
+    .filter((name) => !name.startsWith(".") && !name.startsWith("@/"));
+  const allowed = new Set([
+    "react",
+    "react-native",
+    "react-native-paper",
+    "react-native-safe-area-context",
+    "expo-router",
+    "expo-linking",
+    "expo-clipboard",
+    "@tanstack/react-query",
+  ]);
+  for (const name of imported) {
+    assert.ok(allowed.has(name), `设备管家页面不能引入新的原生依赖：${name}`);
+  }
+  const packageJson = readJson("package.json");
+  for (const name of ["expo-linking", "expo-clipboard"]) {
+    assert.ok(packageJson.dependencies[name], `${name} 必须已在员工 App 依赖里（已有原生模块，才能走 OTA）`);
+  }
+
+  const find = readText(`${moduleDir}/find-device-tab.tsx`);
+  assert.ok(/confirmRing[\s\S]*Alert\.alert[\s\S]*ringConfirmTitle/.test(find), "响铃前必须弹确认");
+  assert.ok(find.includes('action === "ring" ? confirmRing()'), "响铃按钮只能打开确认，不能直接下指令");
+  const lock = readText(`${moduleDir}/lock-tab.tsx`);
+  assert.ok(/confirmReset[\s\S]*if \(blocker\)[\s\S]*Alert\.alert[\s\S]*confirmTitle/.test(lock), "重置锁屏密码先过前置检查再确认");
+  const unlock = readText(`${moduleDir}/unlock-code-sheet.tsx`);
+  assert.ok(!unlock.includes("useQuery") && !unlock.includes("setQueryData"), "应答码不进查询缓存");
+  assert.equal(readJson("src/locales/zh/screens/deviceAgent.json").find.attribution, "© OpenStreetMap", "地图必须标注 OSM 版权");
+  assert.ok(find.includes("showMap ? ("), "地图点了才加载");
+}
+
+console.log("device-agent routes-access ok");

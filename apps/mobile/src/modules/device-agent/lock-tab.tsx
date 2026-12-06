@@ -1,0 +1,141 @@
+// 详情 · 锁机：锁机状态与原因、生成应答码（Manage）、重置锁屏密码（ResetLockPassword，带确认与前置检查）。
+import { useState } from "react";
+import { Alert, StyleSheet, View } from "react-native";
+import { StatusTag } from "@/components/device-management/primitives";
+import { HB_SPACING } from "@/shared/theme/tokens";
+import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import type { DeviceAgentAccess } from "./access";
+import { DeviceAgentCommandSummary } from "./command-summary";
+import { useDeviceAgentLockReset } from "./hooks";
+import {
+  DEVICE_AGENT_KIOSK_CHANGE_REASONS,
+  getDeviceAgentKnownValue,
+  getDeviceAgentLockResetBlocker,
+  resolveDeviceAgentErrorKey,
+} from "./logic";
+import { DEVICE_AGENT_ERROR_KEYS, formatDeviceAgentDateTime, formatDeviceAgentTitle, getDeviceAgentKioskTag } from "./presentation";
+import type { DeviceAgentDevice } from "./types";
+import { ActionRow, HintText, InfoRows, SectionCard } from "./ui";
+import { UnlockCodeSheet } from "./unlock-code-sheet";
+
+type Translate = ReturnType<typeof useAppTranslation>["t"];
+
+export function LockTab({
+  device,
+  access,
+  t,
+  onMessage,
+}: {
+  device: DeviceAgentDevice;
+  access: DeviceAgentAccess;
+  t: Translate;
+  onMessage: (message: string) => void;
+}) {
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const lockReset = useDeviceAgentLockReset(device.deviceId);
+  const kioskTag = getDeviceAgentKioskTag(device, t);
+  const kiosk = device.lastHeartbeat?.kiosk ?? null;
+  const blocker = getDeviceAgentLockResetBlocker(device);
+  const changeReason = getDeviceAgentKnownValue(kiosk?.lastChangeReason, DEVICE_AGENT_KIOSK_CHANGE_REASONS);
+
+  const kioskRows = kiosk
+    ? [
+      ...(kiosk.maintenanceUntilMs
+        ? [{ label: t("kioskDetail.maintenanceUntil"), value: formatDeviceAgentDateTime(kiosk.maintenanceUntilMs) }]
+        : []),
+      {
+        label: t("kioskDetail.lastChange"),
+        value: [
+          formatDeviceAgentDateTime(kiosk.lastChangeAtMs),
+          kiosk.lastChangeReason ? (changeReason ? t(`kioskDetail.lastChangeReason.${changeReason}`) : kiosk.lastChangeReason) : null,
+        ].filter(Boolean).join(" · "),
+      },
+      // 管家上报的原因原文，只当文本显示。
+      ...(kiosk.detail ? [{ label: t("kioskDetail.detail"), value: kiosk.detail }] : []),
+    ]
+    : [];
+
+  // 清空锁屏密码后任何人不用密码就能进入：先过前置检查，再弹确认（文案与网页端一致）。
+  const confirmReset = () => {
+    if (blocker) {
+      onMessage(t(`lockReset.blocked.${blocker}`));
+      return;
+    }
+    Alert.alert(
+      t("lockReset.confirmTitle"),
+      [
+        t("lockReset.confirmContent", { store: device.storeCode, device: device.serialNumber || formatDeviceAgentTitle(device) }),
+        t("lockReset.confirmNote"),
+      ].join("\n\n"),
+      [
+        { text: t("actions.cancel"), style: "cancel" },
+        {
+          text: t("lockReset.confirmOk"),
+          style: "destructive",
+          onPress: () => {
+            lockReset.mutate(undefined, {
+              onSuccess: () => onMessage(t("lockReset.success")),
+              onError: (error) => onMessage(t(resolveDeviceAgentErrorKey(error, "deviceAgent:lockReset.failed", DEVICE_AGENT_ERROR_KEYS))),
+            });
+          },
+        },
+      ],
+    );
+  };
+
+  return (
+    <View style={styles.stack}>
+      <SectionCard padded={false}>
+        <ActionRow
+          first
+          icon="lock-outline"
+          label={t("lock.stateRow")}
+          right={kioskTag
+            ? <StatusTag tone={kioskTag.tone} label={kioskTag.label} icon={kioskTag.icon} />
+            : <StatusTag tone="muted" label={t("lock.notReportedTag")} />}
+        />
+        <View style={styles.details}>
+          {device.kioskState ? <HintText>{t(`kiosk.stateHint.${device.kioskState}`)}</HintText> : null}
+          {kiosk ? null : <HintText>{t("kioskDetail.notReported")}</HintText>}
+          {device.kioskNeedsAttention && device.kioskAttentionReason ? (
+            <HintText tone="danger">{t(`kiosk.attention.${device.kioskAttentionReason}`)}</HintText>
+          ) : null}
+          {kioskRows.length > 0 ? <InfoRows items={kioskRows} /> : null}
+        </View>
+        {access.canCreateUnlockCode ? (
+          <ActionRow icon="key-chain-variant" label={t("kioskDetail.unlockAction")} onPress={() => setUnlockOpen(true)} />
+        ) : null}
+        {access.canResetLockPassword ? (
+          <ActionRow
+            icon="lock-reset"
+            label={t("lockReset.action")}
+            onPress={confirmReset}
+            disabled={lockReset.isPending}
+          />
+        ) : null}
+      </SectionCard>
+
+      {access.canResetLockPassword ? (
+        <SectionCard title={t("lockReset.title")}>
+          <HintText tone={blocker && blocker !== "pending" ? "warn" : undefined}>
+            {blocker ? t(`lockReset.blocked.${blocker}`) : t("lockReset.ready")}
+          </HintText>
+          {device.latestLockResetCommand ? (
+            <DeviceAgentCommandSummary command={device.latestLockResetCommand} kind="lockReset" t={t} showType={false} />
+          ) : (
+            <HintText>{t("lockReset.none")}</HintText>
+          )}
+        </SectionCard>
+      ) : null}
+
+      {access.canCreateUnlockCode ? (
+        <UnlockCodeSheet visible={unlockOpen} device={device} t={t} onDismiss={() => setUnlockOpen(false)} />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: HB_SPACING.sm },
+  details: { gap: 6, paddingHorizontal: HB_SPACING.md, paddingBottom: HB_SPACING.sm },
+});

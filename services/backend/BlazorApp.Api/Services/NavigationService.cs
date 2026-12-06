@@ -685,6 +685,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                // 设备管家（安卓平板的设备所有者 App）：受管平板列表接口 GET api/device-agent/admin/devices 认 DeviceRegistration.View，入口同口径；
+                // 页内的看位置、定位 / 响铃、重置锁屏密码、锁机应答码再按各自权限显示。与「设备管理」同为 59，靠稳定排序排在它后面。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                RouteName = "device-agent",
+                TitleKey = "tabs.deviceAgent",
+                Icon = "cellphone-lock",
+                Permission = Permissions.DeviceRegistration.View,
+                Order = 59,
+            },
+            new()
+            {
                 RouteName = "reports",
                 TitleKey = "tabs.reports",
                 Icon = "chart-box-outline",
