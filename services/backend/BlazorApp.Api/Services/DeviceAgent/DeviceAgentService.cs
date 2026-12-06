@@ -23,6 +23,9 @@ public interface IDeviceAgentService
         string? clientIp = null);
     ApiResponse<DeviceAgentArtifactFile> GetArtifact(string? packageName);
 
+    /// <summary>已登记平板下载安装包：RustDesk 按这台平板所在门店决定给正式包还是试点包，与下发的策略一致。</summary>
+    Task<ApiResponse<DeviceAgentArtifactFile>> GetDeviceArtifactAsync(DeviceAgentDevice device, string? packageName);
+
     /// <summary>唤醒通道：有比 after 大的待执行指令就立即回答，否则最多挂 25 秒。</summary>
     Task<ApiResponse<DeviceAgentWaitResponse>> WaitForCommandsAsync(
         DeviceAgentDevice device,
@@ -315,7 +318,7 @@ public sealed partial class DeviceAgentService(
 
         if (document.Rustdesk.Enabled)
         {
-            var artifact = rustdeskArtifacts.Get();
+            var artifact = ResolveRustdeskArtifact(document.Rustdesk, device.StoreCode);
             if (artifact is null)
             {
                 logger.LogWarning("设备管家策略启用了公司版 RustDesk，但服务器上的安装包未就绪");
@@ -331,6 +334,7 @@ public sealed partial class DeviceAgentService(
                 Url = null,
                 BlockUninstall = document.Rustdesk.BlockUninstall,
                 ReinstallIfForeignInstaller = document.Rustdesk.ReinstallIfForeignInstaller,
+                UpgradeWindow = ToWireUpgradeWindow(document.Rustdesk.UpgradeWindow),
             });
         }
 
@@ -679,6 +683,23 @@ public sealed partial class DeviceAgentService(
                 && item.CommandId > after
                 && item.Status == DeviceAgentCommandStatuses.Pending
                 && item.ExpiresAtUtc > now);
+    }
+
+    public async Task<ApiResponse<DeviceAgentArtifactFile>> GetDeviceArtifactAsync(DeviceAgentDevice device, string? packageName)
+    {
+        if (!string.Equals(packageName?.Trim(), DeviceAgentPackages.Rustdesk, StringComparison.Ordinal))
+        {
+            return GetArtifact(packageName);
+        }
+
+        // 关键位置：与 GetDevicePolicyAsync 用同一个规则挑包，否则试点门店拿到策略里的试点哈希、却下到正式包，校验必失败。
+        var row = await LoadPolicyRowAsync();
+        var rustdesk = row is null ? null : ParseDocument(row.DocumentJson)?.Rustdesk;
+        var artifact = rustdesk is null ? rustdeskArtifacts.Get() : ResolveRustdeskArtifact(rustdesk, device.StoreCode);
+        return artifact is null
+            ? Fail<DeviceAgentArtifactFile>("公司版 RustDesk 安装包未就绪", DeviceAgentErrorCodes.ArtifactNotFound)
+            : ApiResponse<DeviceAgentArtifactFile>.OK(
+                new DeviceAgentArtifactFile(artifact.Path, artifact.FileName, artifact.SizeBytes, artifact.Sha256));
     }
 
     public ApiResponse<DeviceAgentArtifactFile> GetArtifact(string? packageName)
@@ -1341,6 +1362,33 @@ public sealed partial class DeviceAgentService(
     /// 这台平板该装哪一版收银 App。试点门店取试点版本与全局版本里较大的那个，
     /// 这样全局版本后来超过试点版本时，试点门店不会被忘在旧版上。
     /// </summary>
+    internal DeviceAgentRustdeskArtifact? ResolveRustdeskArtifact(DeviceAgentRustdeskPolicy rustdesk, string storeCode) =>
+        PickRustdeskArtifact(
+            rustdesk,
+            storeCode,
+            rustdeskArtifacts.Get(),
+            rustdesk.PilotStoreCodes.Count > 0 ? rustdeskArtifacts.GetPilot() : null);
+
+    /// <summary>
+    /// 这台平板该装哪个 RustDesk 包。试点门店只在试点包 versionCode 更高时才拿试点包：
+    /// 正式包追上或超过试点包后，试点门店自动回到正式包，不会被忘在旧版上。
+    /// 试点包未就绪时试点门店也退回正式包（策略仍完整；已装试点版的平板因不降级而保持原样）。
+    /// </summary>
+    internal static DeviceAgentRustdeskArtifact? PickRustdeskArtifact(
+        DeviceAgentRustdeskPolicy rustdesk,
+        string storeCode,
+        DeviceAgentRustdeskArtifact? stable,
+        DeviceAgentRustdeskArtifact? pilot)
+    {
+        var isPilotStore = rustdesk.PilotStoreCodes.Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase));
+        if (isPilotStore && pilot is not null && (stable is null || pilot.VersionCode > stable.VersionCode))
+        {
+            return pilot;
+        }
+
+        return stable;
+    }
+
     internal static long? ResolveCashierVersion(DeviceAgentCashierPolicy cashier, string storeCode)
     {
         if (!cashier.Enabled)
@@ -1446,6 +1494,7 @@ public sealed partial class DeviceAgentService(
 
         var agent = input.Agent ?? new DeviceAgentSelfUpdatePolicy();
         var pilotStores = CleanStoreCodes(cashier.PilotStoreCodes);
+        var rustdeskPilotStores = CleanStoreCodes(rustdesk.PilotStoreCodes);
         var agentStores = CleanStoreCodes(agent.StoreCodes);
         var permissions = (cashier.RuntimePermissions ?? [])
             .Select(name => name?.Trim() ?? string.Empty)
@@ -1470,6 +1519,11 @@ public sealed partial class DeviceAgentService(
         if (pilotStores.Count > MaxPilotStores)
         {
             return (null, $"试点门店最多 {MaxPilotStores} 家");
+        }
+
+        if (rustdeskPilotStores.Count > MaxPilotStores)
+        {
+            return (null, $"RustDesk 试点门店最多 {MaxPilotStores} 家");
         }
 
         if (agentStores.Count > MaxPilotStores)
@@ -1500,6 +1554,11 @@ public sealed partial class DeviceAgentService(
             (agentStores, missingStore) = await CanonicalizeStoreCodesAsync(agentStores);
         }
 
+        if (missingStore is null)
+        {
+            (rustdeskPilotStores, missingStore) = await CanonicalizeStoreCodesAsync(rustdeskPilotStores);
+        }
+
         if (missingStore is not null)
         {
             return (null, $"没有门店 {missingStore}");
@@ -1517,6 +1576,11 @@ public sealed partial class DeviceAgentService(
         if (rustdesk.Enabled && rustdeskArtifacts.Get() is null)
         {
             return (null, "服务器上的公司版 RustDesk 安装包未就绪，不能启用");
+        }
+
+        if (rustdesk.Enabled && rustdeskPilotStores.Count > 0 && rustdeskArtifacts.GetPilot() is null)
+        {
+            return (null, "服务器上的公司版 RustDesk 试点安装包未就绪，不能设置试点门店");
         }
 
         if (agent.Enabled && agentArtifacts.Get() is null)
@@ -1550,26 +1614,17 @@ public sealed partial class DeviceAgentService(
             endMinutes = systemUpdate.EndMinutes;
         }
 
-        // 收银 App 的升级时间段：关着就不保留起止时间，开着就必须是管家认得的有效时间段。
-        var upgradeWindow = cashier.UpgradeWindow ?? new DeviceAgentUpgradeWindowPolicy();
-        int? upgradeStartMinutes = null;
-        int? upgradeEndMinutes = null;
-        if (upgradeWindow.Enabled)
+        // 收银 App 与 RustDesk 的升级时间段：关着就不保留起止时间，开着就必须是管家认得的有效时间段。
+        var (upgradeWindow, windowProblem) = NormalizeUpgradeWindow(cashier.UpgradeWindow, "收银 App");
+        if (upgradeWindow is null)
         {
-            if (upgradeWindow.StartMinutes is not (>= 0 and < MinutesPerDay)
-                || upgradeWindow.EndMinutes is not (>= 0 and < MinutesPerDay)
-                || upgradeWindow.StartMinutes == upgradeWindow.EndMinutes)
-            {
-                return (null, "收银 App 升级时间段无效");
-            }
+            return (null, windowProblem);
+        }
 
-            if (UpgradeWindowLength(upgradeWindow.StartMinutes.Value, upgradeWindow.EndMinutes.Value) < MinUpgradeWindowMinutes)
-            {
-                return (null, $"收银 App 升级时间段至少 {MinUpgradeWindowMinutes} 分钟");
-            }
-
-            upgradeStartMinutes = upgradeWindow.StartMinutes;
-            upgradeEndMinutes = upgradeWindow.EndMinutes;
+        var (rustdeskWindow, rustdeskWindowProblem) = NormalizeUpgradeWindow(rustdesk.UpgradeWindow, "RustDesk");
+        if (rustdeskWindow is null)
+        {
+            return (null, rustdeskWindowProblem);
         }
 
         var restrictions = (input.Restrictions ?? [])
@@ -1619,18 +1674,15 @@ public sealed partial class DeviceAgentService(
                     PilotStoreCodes = pilotStores,
                     BlockUninstall = cashier.BlockUninstall,
                     RuntimePermissions = permissions,
-                    UpgradeWindow = new DeviceAgentUpgradeWindowPolicy
-                    {
-                        Enabled = upgradeWindow.Enabled,
-                        StartMinutes = upgradeStartMinutes,
-                        EndMinutes = upgradeEndMinutes,
-                    },
+                    UpgradeWindow = upgradeWindow,
                 },
                 Rustdesk = new DeviceAgentRustdeskPolicy
                 {
                     Enabled = rustdesk.Enabled,
                     BlockUninstall = rustdesk.BlockUninstall,
                     ReinstallIfForeignInstaller = rustdesk.ReinstallIfForeignInstaller,
+                    PilotStoreCodes = rustdeskPilotStores,
+                    UpgradeWindow = rustdeskWindow,
                 },
                 Agent = new DeviceAgentSelfUpdatePolicy
                 {
@@ -1888,6 +1940,32 @@ public sealed partial class DeviceAgentService(
         && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
         && uri.Host.Length > 0;
 
+    /// <summary>校验并整理一个升级时间段；返回 null 时第二项是给总部看的原因。</summary>
+    private static (DeviceAgentUpgradeWindowPolicy? Window, string? Problem) NormalizeUpgradeWindow(
+        DeviceAgentUpgradeWindowPolicy? input,
+        string appLabel)
+    {
+        var window = input ?? new DeviceAgentUpgradeWindowPolicy();
+        if (!window.Enabled)
+        {
+            return (new DeviceAgentUpgradeWindowPolicy(), null);
+        }
+
+        if (window.StartMinutes is not (>= 0 and < MinutesPerDay)
+            || window.EndMinutes is not (>= 0 and < MinutesPerDay)
+            || window.StartMinutes == window.EndMinutes)
+        {
+            return (null, $"{appLabel} 升级时间段无效");
+        }
+
+        if (UpgradeWindowLength(window.StartMinutes.Value, window.EndMinutes.Value) < MinUpgradeWindowMinutes)
+        {
+            return (null, $"{appLabel} 升级时间段至少 {MinUpgradeWindowMinutes} 分钟");
+        }
+
+        return (new DeviceAgentUpgradeWindowPolicy { Enabled = true, StartMinutes = window.StartMinutes, EndMinutes = window.EndMinutes }, null);
+    }
+
     /// <summary>时间段有多少分钟；结束早于开始表示跨午夜。</summary>
     internal static int UpgradeWindowLength(int startMinutes, int endMinutes) =>
         (endMinutes - startMinutes + MinutesPerDay) % MinutesPerDay;
@@ -1936,12 +2014,16 @@ public sealed partial class DeviceAgentService(
     private async Task<DeviceAgentPolicyDto> BuildPolicyDtoAsync(DeviceAgentPolicy? row)
     {
         var availableAgentVersionCode = agentArtifacts.Get()?.VersionCode;
+        var availableRustdeskVersionCode = rustdeskArtifacts.Get()?.VersionCode;
+        var availableRustdeskPilotVersionCode = rustdeskArtifacts.GetPilot()?.VersionCode;
         var availableCashierBuilds = await ListCashierBuildOptionsAsync();
         if (row is null)
         {
             return new DeviceAgentPolicyDto
             {
                 AvailableAgentVersionCode = availableAgentVersionCode,
+                AvailableRustdeskVersionCode = availableRustdeskVersionCode,
+                AvailableRustdeskPilotVersionCode = availableRustdeskPilotVersionCode,
                 AvailableCashierBuilds = availableCashierBuilds,
             };
         }
@@ -1965,9 +2047,21 @@ public sealed partial class DeviceAgentService(
                 }
             }
 
-            if (document.Rustdesk.Enabled && rustdeskArtifacts.Get() is null)
+            if (document.Rustdesk.Enabled && availableRustdeskVersionCode is null)
             {
                 problems.Add("服务器上的公司版 RustDesk 安装包未就绪");
+            }
+
+            if (document.Rustdesk.Enabled && document.Rustdesk.PilotStoreCodes.Count > 0)
+            {
+                if (availableRustdeskPilotVersionCode is null)
+                {
+                    problems.Add("服务器上的公司版 RustDesk 试点安装包未就绪，试点门店暂时装正式包");
+                }
+                else if (availableRustdeskVersionCode is { } stableCode && availableRustdeskPilotVersionCode <= stableCode)
+                {
+                    problems.Add("RustDesk 试点安装包不比正式包新，试点门店装的是正式包");
+                }
             }
 
             if (document.Agent.Enabled && availableAgentVersionCode is null)
@@ -1984,6 +2078,8 @@ public sealed partial class DeviceAgentService(
             UpdatedBy = row.UpdatedBy ?? row.CreatedBy,
             Problems = problems,
             AvailableAgentVersionCode = availableAgentVersionCode,
+            AvailableRustdeskVersionCode = availableRustdeskVersionCode,
+            AvailableRustdeskPilotVersionCode = availableRustdeskPilotVersionCode,
             AvailableCashierBuilds = availableCashierBuilds,
         };
     }

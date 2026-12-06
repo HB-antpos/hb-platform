@@ -87,17 +87,17 @@ public sealed class DeviceAgentController(
         return Ok(result);
     }
 
-    /// <summary>策略里没给下载地址的安装包（公司版 RustDesk）从这里下，支持断点续传。</summary>
+    /// <summary>策略里没给下载地址的安装包（公司版 RustDesk）从这里下，支持断点续传；RustDesk 试点门店下到的是试点包。</summary>
     [HttpGet("artifacts/{packageName}")]
     public async Task<IActionResult> DownloadArtifact(string packageName)
     {
         Response.Headers.CacheControl = "no-store";
-        if (await AuthenticateAsync() is null)
+        if (await AuthenticateAsync() is not { } device)
         {
             return DeviceUnauthorized();
         }
 
-        var result = service.GetArtifact(packageName);
+        var result = await service.GetDeviceArtifactAsync(device, packageName);
         if (!result.Success)
         {
             return NotFound(result);

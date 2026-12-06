@@ -14,6 +14,7 @@ import type {
   DeviceAgentPolicyDocument,
   DeviceAgentRestriction,
   DeviceAgentSystemUpdateType,
+  DeviceAgentUpgradeWindowPolicy,
 } from '../../../types/deviceAgent'
 import { RequestError } from '../../../utils/request'
 
@@ -517,6 +518,7 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
   const windowed = values.systemUpdate?.type === 'windowed'
   // 旧版主后台读回来的策略里没有升级时间段：按不限制提交。
   const upgradeWindowEnabled = values.cashier?.upgradeWindow?.enabled === true
+  const rustdeskWindowEnabled = values.rustdesk?.upgradeWindow?.enabled === true
   return {
     cashier: {
       enabled: values.cashier?.enabled === true,
@@ -535,6 +537,12 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       enabled: values.rustdesk?.enabled === true,
       blockUninstall: values.rustdesk?.blockUninstall === true,
       reinstallIfForeignInstaller: values.rustdesk?.reinstallIfForeignInstaller === true,
+      pilotStoreCodes: cleanList(values.rustdesk?.pilotStoreCodes),
+      upgradeWindow: {
+        enabled: rustdeskWindowEnabled,
+        startMinutes: rustdeskWindowEnabled ? toMinutes(values.rustdesk?.upgradeWindow?.startMinutes) : null,
+        endMinutes: rustdeskWindowEnabled ? toMinutes(values.rustdesk?.upgradeWindow?.endMinutes) : null,
+      },
     },
     agent: {
       enabled: values.agent?.enabled === true,
@@ -598,6 +606,8 @@ export type DeviceAgentPolicyIssueField =
   | ['cashier', 'runtimePermissions']
   | ['cashier', 'upgradeWindow', 'startMinutes']
   | ['cashier', 'upgradeWindow', 'endMinutes']
+  | ['rustdesk', 'upgradeWindow', 'startMinutes']
+  | ['rustdesk', 'upgradeWindow', 'endMinutes']
   | ['agent', 'storeCodes']
   | ['systemUpdate', 'startMinutes']
   | ['systemUpdate', 'endMinutes']
@@ -743,6 +753,28 @@ function validateDeviceAgentKioskPolicy(document: DeviceAgentPolicyDocument, iss
   }
 }
 
+function validateUpgradeWindow(
+  upgradeWindow: DeviceAgentUpgradeWindowPolicy,
+  app: 'cashier' | 'rustdesk',
+  issues: DeviceAgentPolicyIssue[],
+) {
+  if (!upgradeWindow.enabled) {
+    return
+  }
+  if (upgradeWindow.startMinutes === null) {
+    issues.push({ code: 'windowRequired', field: [app, 'upgradeWindow', 'startMinutes'] })
+  } else if (upgradeWindow.endMinutes === null) {
+    issues.push({ code: 'windowRequired', field: [app, 'upgradeWindow', 'endMinutes'] })
+  } else if (upgradeWindow.startMinutes === upgradeWindow.endMinutes) {
+    issues.push({ code: 'windowSame', field: [app, 'upgradeWindow', 'endMinutes'] })
+  } else if (
+    getDeviceAgentWindowLength(upgradeWindow.startMinutes, upgradeWindow.endMinutes)
+      < DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES
+  ) {
+    issues.push({ code: 'upgradeWindowTooShort', field: [app, 'upgradeWindow', 'endMinutes'] })
+  }
+}
+
 /**
  * 提交前的本地校验，规则与主后台一致（服务端仍会再校验一次，并额外核对版本和门店是否真的存在）。
  * 先在本地拦下，是为了把提示挂到具体输入框上，而不是只弹一句服务端的原因。
@@ -767,22 +799,9 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
   } else if (cashier.runtimePermissions.some((item) => !RUNTIME_PERMISSION_PATTERN.test(item))) {
     issues.push({ code: 'permissionInvalid', field: ['cashier', 'runtimePermissions'] })
   }
-  // 收银 App 的升级时间段：开了就必须是完整、够长的时间段（管家读不懂时会暂停升级，不能提交半截的）。
-  const upgradeWindow = cashier.upgradeWindow
-  if (upgradeWindow.enabled) {
-    if (upgradeWindow.startMinutes === null) {
-      issues.push({ code: 'windowRequired', field: ['cashier', 'upgradeWindow', 'startMinutes'] })
-    } else if (upgradeWindow.endMinutes === null) {
-      issues.push({ code: 'windowRequired', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
-    } else if (upgradeWindow.startMinutes === upgradeWindow.endMinutes) {
-      issues.push({ code: 'windowSame', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
-    } else if (
-      getDeviceAgentWindowLength(upgradeWindow.startMinutes, upgradeWindow.endMinutes)
-        < DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES
-    ) {
-      issues.push({ code: 'upgradeWindowTooShort', field: ['cashier', 'upgradeWindow', 'endMinutes'] })
-    }
-  }
+  // 收银 App 与 RustDesk 的升级时间段：开了就必须是完整、够长的时间段（管家读不懂时会暂停升级，不能提交半截的）。
+  validateUpgradeWindow(cashier.upgradeWindow, 'cashier', issues)
+  validateUpgradeWindow(document.rustdesk.upgradeWindow, 'rustdesk', issues)
   // 管家升级后不能退回旧版：范围必须是明确选出来的，门店留空不代表全部。
   if (agent.enabled && !agent.allStores && agent.storeCodes.length === 0) {
     issues.push({ code: 'agentScopeRequired', field: ['agent', 'storeCodes'] })

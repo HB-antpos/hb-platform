@@ -47,7 +47,8 @@ public sealed class RemoteMaintenanceService
     // 安卓包按 4MB 分段下载，每段都会过就绪校验；文件路径、大小、修改时间与期望哈希都没变时复用上次的哈希结果，
     // 避免每段都把整个 APK 重新算一遍 SHA-256。任一项变化（换包、改配置）都会重新计算。
     private static readonly object AndroidHashCacheLock = new();
-    private static string? _androidVerifiedHashKey;
+    // 正式包与试点包各占一格，交替校验两个包时不会互相把对方的缓存挤掉。
+    private static readonly Dictionary<string, string> AndroidVerifiedHashKeys = new(StringComparer.Ordinal);
     private const int MaxComputerNameLength = 120;
     private const int MaxRustdeskIdLength = 120;
     private const int MaxVersionLength = 80;
@@ -671,41 +672,56 @@ public sealed class RemoteMaintenanceService
     }
 
     /// <summary>
+    /// 公司版 RustDesk 试点安装包（配置项 AndroidRustdeskPilotArtifact），只给设备管家按门店试点用；
+    /// 校验规则与正式包完全相同。收银 App 引导安装、远程维护清单都不读它。
+    /// </summary>
+    public RemoteMaintenanceResult<RemoteMaintenanceArtifactFile> GetAndroidPilotArtifactFile()
+    {
+        var readiness = ValidateAndroidArtifactReadiness(pilot: true);
+        if (!readiness.Success) return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail(readiness.Code!, readiness.Message!);
+        var artifact = readiness.Data!;
+        return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Ok(new(
+            AndroidRustdeskArtifactKind, artifact.FileName.Trim(), ResolveArtifactPath(artifact.Path), artifact.SizeBytes, artifact.Sha256));
+    }
+
+    /// <summary>
     /// 安卓 APK 就绪校验，独立于 Windows 的 <see cref="ValidateArtifactReadiness"/>：
     /// 功能开关、服务器配置、清单字段完整、包名必须是 com.hbweb.rustdesk、签名证书指纹格式、文件存在且大小与 SHA-256 一致。
     /// </summary>
-    private RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions> ValidateAndroidArtifactReadiness()
+    private RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions> ValidateAndroidArtifactReadiness(bool pilot = false)
     {
+        var label = pilot ? "安卓 RustDesk 试点安装包" : "安卓 RustDesk 安装包";
+        var cacheSlot = pilot ? "pilot" : "stable";
         static RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions> NotReady(string message) =>
             RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Fail(AndroidNotReadyCode, message);
         if (!IsFeatureEnabled()) return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未启用");
         if (string.IsNullOrWhiteSpace(_options.Value.IdServer) || string.IsNullOrWhiteSpace(_options.Value.RelayServer) || string.IsNullOrWhiteSpace(_options.Value.PublicKey))
             return NotReady("远程维护服务器配置不完整");
-        var artifact = _options.Value.AndroidRustdeskArtifact;
-        if (artifact is null) return NotReady("安卓 RustDesk 安装包未配置");
+        var artifact = pilot ? _options.Value.AndroidRustdeskPilotArtifact : _options.Value.AndroidRustdeskArtifact;
+        if (artifact is null) return NotReady(label + "未配置");
         if (string.IsNullOrWhiteSpace(artifact.Version) || artifact.VersionCode <= 0 || string.IsNullOrWhiteSpace(artifact.VersionName)
             || string.IsNullOrWhiteSpace(artifact.FileName) || string.IsNullOrWhiteSpace(artifact.Path) || artifact.SizeBytes <= 0
             || !IsSha256Hex(artifact.Sha256?.Trim()))
-            return NotReady("安卓 RustDesk 安装包清单不完整");
+            return NotReady(label + "清单不完整");
         if (!string.Equals(artifact.PackageName?.Trim(), AndroidRustdeskPackageName, StringComparison.Ordinal))
-            return NotReady("安卓 RustDesk 安装包包名不是 " + AndroidRustdeskPackageName);
+            return NotReady(label + "包名不是 " + AndroidRustdeskPackageName);
         if (!IsSha256Hex(NormalizeCertificateSha256(artifact.SigningCertificateSha256)))
-            return NotReady("安卓 RustDesk 签名证书指纹无效");
+            return NotReady(label + "签名证书指纹无效");
         var path = ResolveArtifactPath(artifact.Path);
-        if (!File.Exists(path)) return NotReady("安卓 RustDesk 安装包文件不存在");
+        if (!File.Exists(path)) return NotReady(label + "文件不存在");
         var info = new FileInfo(path);
-        if (info.Length != artifact.SizeBytes) return NotReady("安卓 RustDesk 安装包大小校验失败");
+        if (info.Length != artifact.SizeBytes) return NotReady(label + "大小校验失败");
         var expectedSha = artifact.Sha256!.Trim();
         var cacheKey = string.Join('|', info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, expectedSha.ToUpperInvariant());
         lock (AndroidHashCacheLock)
         {
-            if (string.Equals(_androidVerifiedHashKey, cacheKey, StringComparison.Ordinal))
+            if (AndroidVerifiedHashKeys.TryGetValue(cacheSlot, out var verified) && string.Equals(verified, cacheKey, StringComparison.Ordinal))
                 return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Ok(artifact);
         }
         string actual;
         using (var stream = File.OpenRead(path)) actual = Convert.ToHexString(SHA256.HashData(stream));
-        if (!string.Equals(actual, expectedSha, StringComparison.OrdinalIgnoreCase)) return NotReady("安卓 RustDesk 安装包 SHA-256 校验失败");
-        lock (AndroidHashCacheLock) _androidVerifiedHashKey = cacheKey;
+        if (!string.Equals(actual, expectedSha, StringComparison.OrdinalIgnoreCase)) return NotReady(label + " SHA-256 校验失败");
+        lock (AndroidHashCacheLock) AndroidVerifiedHashKeys[cacheSlot] = cacheKey;
         return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Ok(artifact);
     }
 

@@ -429,6 +429,7 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
   const updateType = asString(systemUpdate.type) as DeviceAgentSystemUpdateType
   // 旧版主后台的策略里没有升级时间段，按「不限制」处理。
   const upgradeWindow = asRecord(cashier.upgradeWindow)
+  const rustdeskWindow = asRecord(rustdesk.upgradeWindow)
   // 旧版主后台的策略里没有屏幕这一项，关锁屏、插电常亮都按「不管」处理。
   const screen = asRecord(raw.screen)
   return {
@@ -449,6 +450,13 @@ function normalizePolicyDocument(value: unknown): DeviceAgentPolicyDocument {
       enabled: rustdesk.enabled === true,
       blockUninstall: rustdesk.blockUninstall === true,
       reinstallIfForeignInstaller: rustdesk.reinstallIfForeignInstaller === true,
+      // 旧版主后台没有这两项：按「没有试点、不限制时间」处理。
+      pilotStoreCodes: asStringList(rustdesk.pilotStoreCodes),
+      upgradeWindow: {
+        enabled: rustdeskWindow.enabled === true,
+        startMinutes: asNullableNumber(rustdeskWindow.startMinutes),
+        endMinutes: asNullableNumber(rustdeskWindow.endMinutes),
+      },
     },
     agent: {
       enabled: agent.enabled === true,
@@ -481,6 +489,8 @@ function normalizePolicy(value: unknown): DeviceAgentPolicy {
     updatedBy: asNullableString(raw.updatedBy),
     problems: asStringList(raw.problems),
     availableAgentVersionCode: asNullableNumber(raw.availableAgentVersionCode),
+    availableRustdeskVersionCode: asNullableNumber(raw.availableRustdeskVersionCode),
+    availableRustdeskPilotVersionCode: asNullableNumber(raw.availableRustdeskPilotVersionCode),
     availableCashierBuilds: normalizeCashierBuilds(raw.availableCashierBuilds),
   }
 }

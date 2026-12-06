@@ -167,6 +167,10 @@ export default function PolicyPanel({
   const cashierEnabled = watched?.cashier?.enabled === true
   const upgradeWindowEnabled = watched?.cashier?.upgradeWindow?.enabled === true
   const rustdeskEnabled = watched?.rustdesk?.enabled === true
+  const rustdeskWindowEnabled = watched?.rustdesk?.upgradeWindow?.enabled === true
+  // 试点包没就绪时不能新加试点门店；已经选了的要留着输入框，才能清掉。
+  const rustdeskPilotMissing = policy.availableRustdeskPilotVersionCode === null
+  const rustdeskPilotStoresSelected = (watched?.rustdesk?.pilotStoreCodes?.length ?? 0) > 0
   const agentEnabled = watched?.agent?.enabled === true
   const agentAllStores = watched?.agent?.allStores === true
   // 服务器上没有管家安装包时不能新启用；已经启用的要留着开关，才能关掉。
@@ -438,6 +442,66 @@ export default function PolicyPanel({
                 </Form.Item>
               </Col>
             </Row>
+            <Typography.Paragraph
+              type={policy.availableRustdeskVersionCode === null ? 'warning' : 'secondary'}
+              style={{ margin: '16px 0 12px' }}
+            >
+              {policy.availableRustdeskVersionCode === null
+                ? t('deviceAgent.policy.rustdesk.unavailable')
+                : t('deviceAgent.policy.rustdesk.available', {
+                  stable: policy.availableRustdeskVersionCode,
+                  pilot: policy.availableRustdeskPilotVersionCode ?? t('deviceAgent.policy.rustdesk.pilotNone'),
+                })}
+            </Typography.Paragraph>
+            <Form.Item
+              name={['rustdesk', 'pilotStoreCodes']}
+              label={t('deviceAgent.policy.rustdesk.pilotStoreCodes')}
+              extra={t('deviceAgent.policy.rustdesk.pilotHint')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                optionFilterProp="label"
+                placeholder={t('deviceAgent.policy.rustdesk.pilotStoreCodesPlaceholder')}
+                options={storeOptions}
+                disabled={!rustdeskEnabled || (rustdeskPilotMissing && !rustdeskPilotStoresSelected) || undefined}
+              />
+            </Form.Item>
+            {/* 覆盖升级会断开正在进行的远程协助，与收银 App 一样可以把升级挡在营业时间之外。 */}
+            <Form.Item
+              name={['rustdesk', 'upgradeWindow', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.rustdesk.upgradeWindowEnabled')}
+              extra={t('deviceAgent.policy.rustdesk.upgradeWindowEnabledHint')}
+              style={rustdeskWindowEnabled ? undefined : { marginBottom: 0 }}
+            >
+              <Switch disabled={!rustdeskEnabled || undefined} />
+            </Form.Item>
+            {rustdeskWindowEnabled ? (
+              <>
+                <Space size={16} wrap align="start">
+                  <Form.Item
+                    name={['rustdesk', 'upgradeWindow', 'startMinutes']}
+                    label={t('deviceAgent.policy.cashier.upgradeWindowStart')}
+                    style={{ marginBottom: 8 }}
+                    {...minutesFieldProps}
+                  >
+                    <TimePicker format="HH:mm" minuteStep={5} needConfirm={false} disabled={!rustdeskEnabled || undefined} />
+                  </Form.Item>
+                  <Form.Item
+                    name={['rustdesk', 'upgradeWindow', 'endMinutes']}
+                    label={t('deviceAgent.policy.cashier.upgradeWindowEnd')}
+                    style={{ marginBottom: 8 }}
+                    {...minutesFieldProps}
+                  >
+                    <TimePicker format="HH:mm" minuteStep={5} needConfirm={false} disabled={!rustdeskEnabled || undefined} />
+                  </Form.Item>
+                </Space>
+                <Typography.Text type="secondary" style={{ display: 'block' }}>
+                  {t('deviceAgent.policy.cashier.upgradeWindowHint', { minutes: DEVICE_AGENT_MIN_UPGRADE_WINDOW_MINUTES })}
+                </Typography.Text>
+              </>
+            ) : null}
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.agent.title')}>

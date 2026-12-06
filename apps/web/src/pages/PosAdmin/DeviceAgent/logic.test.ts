@@ -150,7 +150,7 @@ function policyDocument(overrides: Partial<DeviceAgentPolicyDocument> = {}): Dev
       runtimePermissions: ['android.permission.CAMERA'],
       upgradeWindow: { enabled: false, startMinutes: null, endMinutes: null },
     },
-    rustdesk: { enabled: true, blockUninstall: true, reinstallIfForeignInstaller: false },
+    rustdesk: { enabled: true, blockUninstall: true, reinstallIfForeignInstaller: false, pilotStoreCodes: [], upgradeWindow: { enabled: false, startMinutes: null, endMinutes: null } },
     agent: { enabled: false, allStores: false, storeCodes: [] },
     systemUpdate: { type: 'none', startMinutes: null, endMinutes: null },
     restrictions: ['no_factory_reset'],
@@ -344,7 +344,7 @@ const built = buildDeviceAgentPolicyDocument({
     // 开关关着，表单里残留的起止时间不提交。
     upgradeWindow: { enabled: false, startMinutes: 1320, endMinutes: 1380 },
   },
-  rustdesk: { enabled: false, blockUninstall: true, reinstallIfForeignInstaller: false },
+  rustdesk: { enabled: false, blockUninstall: true, reinstallIfForeignInstaller: false, pilotStoreCodes: [], upgradeWindow: { enabled: false, startMinutes: null, endMinutes: null } },
   agent: { enabled: true, allStores: undefined as unknown as boolean, storeCodes: [' 1042 ', '1042', ''] },
   systemUpdate: { type: 'automatic', startMinutes: 60, endMinutes: 120 },
   restrictions: ['no_add_user', 'no_factory_reset', 'made_up' as never],
@@ -566,6 +566,38 @@ assertEqual(
 )
 assertEqual(issueCodes(withUpgradeWindow(1320, 1380)), '', '正好一小时的升级时间段是允许的')
 assertEqual(issueCodes(withUpgradeWindow(1320, 60)), '', '跨午夜的升级时间段是允许的')
+// RustDesk 的升级时间段与收银 App 同一套规则，提示挂在 RustDesk 自己的输入框上。
+function withRustdeskWindow(startMinutes: number | null, endMinutes: number | null) {
+  return policyDocument({
+    rustdesk: { ...policyDocument().rustdesk, upgradeWindow: { enabled: true, startMinutes, endMinutes } },
+  })
+}
+assertEqual(
+  issueCodes(withRustdeskWindow(1320, 1379)),
+  'upgradeWindowTooShort@rustdesk.upgradeWindow.endMinutes',
+  'RustDesk 升级时间段不到一小时',
+)
+assertEqual(
+  issueCodes(withRustdeskWindow(null, 60)),
+  'windowRequired@rustdesk.upgradeWindow.startMinutes',
+  'RustDesk 升级时间段缺开始时间',
+)
+assertEqual(issueCodes(withRustdeskWindow(1320, 60)), '', 'RustDesk 跨午夜的升级时间段是允许的')
+const rustdeskBuilt = buildDeviceAgentPolicyDocument(policyDocument({
+  rustdesk: {
+    ...policyDocument().rustdesk,
+    pilotStoreCodes: [' 1042 ', '1042', ''],
+    upgradeWindow: { enabled: false, startMinutes: 1320, endMinutes: 60 },
+  },
+}))
+assertEqual(rustdeskBuilt.rustdesk.pilotStoreCodes.join(','), '1042', 'RustDesk 试点门店去空白去重')
+assertEqual(rustdeskBuilt.rustdesk.upgradeWindow.startMinutes, null, 'RustDesk 时间段关着时不带起止时间')
+assert(
+  buildDeviceAgentPolicyDocument(policyDocument({
+    rustdesk: { ...policyDocument().rustdesk, pilotStoreCodes: undefined as never, upgradeWindow: undefined as never },
+  })).rustdesk.upgradeWindow.enabled === false,
+  '旧版主后台读回来没有 RustDesk 试点与时间段时按不限制提交',
+)
 assertEqual(
   issueCodes(policyDocument({ systemUpdate: { type: 'windowed', startMinutes: null, endMinutes: 300 } })),
   'windowRequired@systemUpdate.startMinutes',

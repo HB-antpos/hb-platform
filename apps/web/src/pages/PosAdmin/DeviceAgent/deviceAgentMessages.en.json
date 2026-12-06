@@ -262,7 +262,15 @@
         "enabled": "Agent installs and upgrades it",
         "blockUninstall": "Block uninstall",
         "reinstallIfForeignInstaller": "Reinstall if not installed by the agent",
-        "reinstallHint": "Reinstalling wipes RustDesk's local settings on the tablet. Turn on only when needed."
+        "reinstallHint": "Reinstalling wipes RustDesk's local settings on the tablet. Turn on only when needed.",
+        "pilotStoreCodes": "Pilot stores",
+        "pilotStoreCodesPlaceholder": "None: every store gets the stable package",
+        "pilotHint": "Pilot stores install the pilot package on the server; other stores install the stable package. Once the stable package catches up, pilot stores return to it automatically.",
+        "available": "Packages on the server: stable version code {{stable}}, pilot {{pilot}}.",
+        "pilotNone": "none",
+        "unavailable": "The company RustDesk package on the server is not ready.",
+        "upgradeWindowEnabled": "Upgrade only in a time window (never mid-session)",
+        "upgradeWindowEnabledHint": "Upgrading ends any remote assistance session in progress. When this is off, tablets upgrade as soon as they receive a new version. A tablet's first install is never delayed."
       },
       "agent": {
         "title": "The device agent itself",
