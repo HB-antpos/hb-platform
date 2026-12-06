@@ -26,6 +26,22 @@
   <!-- 前台服务的通知（「查找设备已开启」、响铃时的「停止」按钮）要能显示出来。 -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+  <!-- 查找设备 · 远程拍照（第 1 期）。策略 findDevice.photo 开着时设备所有者给自己授 CAMERA（策略固定），
+       关着时固定为拒绝。拍照走只带 camera 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_CAMERA），
+       systemExempted 不给相机访问权，所以单独一个服务。 -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+  <!-- 申报 CAMERA 会隐含「必须有相机 / 自动对焦」：都标成可选，没有某只镜头的平板照样能装（拍照回 NO_CAMERA）。 -->
+  <uses-feature
+      android:name="android.hardware.camera"
+      android:required="false" />
+  <uses-feature
+      android:name="android.hardware.camera.front"
+      android:required="false" />
+  <uses-feature
+      android:name="android.hardware.camera.autofocus"
+      android:required="false" />
+
   <!-- 受管的两个应用；锁机时桌面页还要看得见浏览器、维护名单里的应用（取启动入口、判断装没装）
        以及当前的默认主屏。用意图查询而不是 QUERY_ALL_PACKAGES，申报保持最小。 -->
   <queries>
@@ -202,6 +218,36 @@
         android:launchMode="singleTask"
         android:showWhenLocked="true"
         android:taskAffinity="com.hbweb.deviceagent.ring"
+        android:turnScreenOn="true" />
+
+    <!-- 远程拍照（主路线）：只带 camera 类型的前台服务，收到 photo 指令时才启动，开机 / 升级恢复流程里不碰它
+         （安卓 15 起开机广播不能起 camera 类型前台服务）。不标 directBootAware：未解锁时不拍。 -->
+    <service
+        android:name=".finddevice.PhotoService"
+        android:exported="false"
+        android:foregroundServiceType="camera" />
+
+    <!-- 远程拍照（备用路线，代码常量 PhotoRoute.USE_ACTIVITY_ROUTE 打开时才用）：先弹这个全屏页再拍。写法照响铃页；
+         configChanges：拍的那几秒里转屏不重建页面。 -->
+    <activity
+        android:name=".finddevice.PhotoActivity"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.photo"
+        android:turnScreenOn="true" />
+
+    <!-- 拍完提示页：亮屏、锁屏上可见，10 秒自动关。单独一个任务且不进最近任务，关掉后下面的收银 App（或锁机桌面页）回到前台；
+         锁机时管家包在锁定任务名单里，可以弹出来。 -->
+    <activity
+        android:name=".finddevice.PhotoNoticeActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.photonotice"
         android:turnScreenOn="true" />
   </application>
 </manifest>

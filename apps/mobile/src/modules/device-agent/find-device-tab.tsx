@@ -1,5 +1,6 @@
-// 详情 · 查找设备：能否查找的结论、位置（地图 + 最新一条 + 最近 N 天轨迹）、立即定位 / 响铃 / 停止。
-// 看位置要 ViewLocation，下指令要 FindDevice，两个权限分开判断：没有的那一块不显示。
+// 详情 · 查找设备：能否查找的结论、位置（地图 + 最新一条 + 最近 N 天轨迹）、立即定位 / 响铃 / 停止、远程拍照。
+// 看位置要 ViewLocation，下指令要 FindDevice，拍照要 TakePhoto，看照片要 ViewPhoto，各自分开判断：没有的那一块不显示。
+// 最近一次拍照的状态随设备行返回，能看查找设备的人都能看到。
 import { useState } from "react";
 import { ActivityIndicator, Alert, Platform, StyleSheet, View } from "react-native";
 import * as Linking from "expo-linking";
@@ -25,12 +26,16 @@ import {
   getDeviceAgentLocationError,
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
+  getDeviceAgentPhotoBlocker,
   getDeviceAgentRingState,
   isDeviceAgentSilentDnd,
   resolveDeviceAgentErrorKey,
   type DeviceAgentFindDeviceStatus,
+  type DeviceAgentPhotoBlocker,
 } from "./logic";
 import { OsmMap } from "./osm-map";
+import { PhotoListSection, PhotoStatusCard, shouldShowDeviceAgentPhoto } from "./photo-section";
+import { TakePhotoSheet } from "./photo-sheet";
 import { DEVICE_AGENT_ERROR_KEYS, formatDeviceAgentDateTime, formatDeviceAgentTitle, type DeviceAgentTone } from "./presentation";
 import type { DeviceAgentDevice, DeviceAgentFindCommandType, DeviceAgentHeartbeatSound, DeviceAgentLocation } from "./types";
 import { ActionButton, DeviceAgentBanner, HintText, InfoRows, SectionCard, deviceAgentStyles } from "./ui";
@@ -71,6 +76,7 @@ export function FindDeviceTab({
   const delivery = getDeviceAgentCommandDelivery(heartbeat?.wakeChannel);
   const findCommand = useDeviceAgentFindCommand(device.deviceId);
   const [acting, setActing] = useState<DeviceAgentFindCommandType | null>(null);
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
 
   const dnd = getDeviceAgentKnownValue(sound?.dnd, DEVICE_AGENT_DND_VALUES);
   const dndText = sound?.dnd ? (dnd ? t(`findDevice.dndValue.${dnd}`) : sound.dnd) : null;
@@ -117,7 +123,9 @@ export function FindDeviceTab({
     );
   };
 
-  const showCommands = access.canFindDevice && status !== "revoked";
+  const showCommands = (access.canFindDevice || access.canTakePhoto) && status !== "revoked";
+  const photoBlocker = getDeviceAgentPhotoBlocker(device);
+  const showPhoto = shouldShowDeviceAgentPhoto(device);
   const anyPending = (["locate", "ring", "stop_ring"] as const).some(
     (action) => getDeviceAgentFindActionBlocker(device, action) === "pending",
   );
@@ -142,33 +150,79 @@ export function FindDeviceTab({
 
       {showCommands ? (
         <SectionCard title={t("find.commandTitle")}>
-          <View style={deviceAgentStyles.buttonRow}>
-            {(["locate", "ring", "stop_ring"] as const).map((action) => {
-              const blocker = getDeviceAgentFindActionBlocker(device, action);
-              return (
-                <View key={action} style={deviceAgentStyles.buttonCell}>
-                  <ActionButton
-                    label={action === "stop_ring" ? t("find.stop") : t(`findDevice.actions.${action}`)}
-                    icon={FIND_ACTION_ICONS[action]}
-                    variant={action === "locate" ? "primary" : action === "ring" ? "ring" : "outline"}
-                    disabled={blocker !== null || (acting !== null && acting !== action)}
-                    loading={acting === action}
-                    accessibilityHint={blocker === "pending" ? t("findDevice.pendingHint") : undefined}
-                    onPress={() => (action === "ring" ? confirmRing() : void runCommand(action))}
-                  />
-                </View>
-              );
-            })}
-          </View>
-          {anyPending ? <HintText>{t("findDevice.pendingHint")}</HintText> : null}
-          <View style={styles.divider} />
-          {latestFindCommand ? (
-            <DeviceAgentCommandSummary command={latestFindCommand} kind="find" t={t} />
-          ) : (
-            <HintText>{t("findDevice.none")}</HintText>
-          )}
+          {access.canFindDevice ? (
+            <>
+              <View style={deviceAgentStyles.buttonRow}>
+                {(["locate", "ring", "stop_ring"] as const).map((action) => {
+                  const blocker = getDeviceAgentFindActionBlocker(device, action);
+                  return (
+                    <View key={action} style={deviceAgentStyles.buttonCell}>
+                      <ActionButton
+                        label={action === "stop_ring" ? t("find.stop") : t(`findDevice.actions.${action}`)}
+                        icon={FIND_ACTION_ICONS[action]}
+                        variant={action === "locate" ? "primary" : action === "ring" ? "ring" : "outline"}
+                        disabled={blocker !== null || (acting !== null && acting !== action)}
+                        loading={acting === action}
+                        accessibilityHint={blocker === "pending" ? t("findDevice.pendingHint") : undefined}
+                        onPress={() => (action === "ring" ? confirmRing() : void runCommand(action))}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+              {anyPending ? <HintText>{t("findDevice.pendingHint")}</HintText> : null}
+            </>
+          ) : null}
+          {access.canTakePhoto ? (
+            // 手机宽度放不下四个按钮（文字会被截断），拍照单独占一行，仍在同一张「远程指令」卡片里。
+            <PhotoCommandButton blocker={photoBlocker} t={t} onPress={() => setPhotoSheetOpen(true)} />
+          ) : null}
+          {access.canFindDevice ? (
+            <>
+              <View style={styles.divider} />
+              {latestFindCommand ? (
+                <DeviceAgentCommandSummary command={latestFindCommand} kind="find" t={t} />
+              ) : (
+                <HintText>{t("findDevice.none")}</HintText>
+              )}
+            </>
+          ) : null}
         </SectionCard>
       ) : null}
+
+      {showPhoto ? <PhotoStatusCard device={device} canViewPhoto={access.canViewPhoto} t={t} /> : null}
+      {showPhoto && access.canViewPhoto ? <PhotoListSection device={device} t={t} /> : null}
+
+      {access.canTakePhoto ? (
+        <TakePhotoSheet
+          visible={photoSheetOpen}
+          device={device}
+          t={t}
+          onDismiss={() => setPhotoSheetOpen(false)}
+          onSubmitted={() => {
+            setPhotoSheetOpen(false);
+            onMessage(t("photo.success"));
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** 「拍照」按钮：只是打开拍照弹层（理由、知情确认、次数都在弹层里），不能点时下面写原因。 */
+function PhotoCommandButton({ blocker, t, onPress }: { blocker: DeviceAgentPhotoBlocker | null; t: Translate; onPress: () => void }) {
+  const reason = blocker === null ? null : blocker === "pending" ? t("photo.pendingHint") : t(`photo.unavailable.${blocker}`);
+  return (
+    <View style={styles.photoRow}>
+      <ActionButton
+        label={t("photo.action")}
+        icon="camera-outline"
+        disabled={blocker !== null}
+        accessibilityHint={reason ?? undefined}
+        onPress={onPress}
+      />
+      {/* 不在拍照范围是常态（拍照先只在试点门店开）、上一条在等是正常过程：灰字；其余要人处理：黄字。 */}
+      {reason ? <HintText tone={blocker === "pending" || blocker === "NOT_IN_SCOPE" ? undefined : "warn"}>{reason}</HintText> : null}
     </View>
   );
 }
@@ -373,6 +427,7 @@ function TrackList({ items, t }: { items: DeviceAgentLocation[]; t: Translate })
 
 const styles = StyleSheet.create({
   stack: { gap: HB_SPACING.sm },
+  photoRow: { gap: 4 },
   divider: { height: 1, backgroundColor: HB_COLORS.outlineMuted },
   strong: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.textPrimary },
   mapWrap: { marginTop: HB_SPACING.xs },

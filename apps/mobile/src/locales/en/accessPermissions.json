@@ -207,6 +207,14 @@
       "name": "Find managed tablets",
       "description": "Ask a managed Android tablet to report its location now, ring, or stop ringing (Find device), on the web admin."
     },
+    "DeviceRegistration.DeviceAgent.TakePhoto": {
+      "name": "Take photos with managed tablets",
+      "description": "Have a managed Android tablet take one photo with each camera (Find device; a reason is required, at most 3 times per tablet every 24 hours), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.ViewPhoto": {
+      "name": "View managed tablet photos",
+      "description": "View, download, hold or delete remote photos from managed Android tablets (Find device), on the web admin."
+    },
     "DeviceRegistration.Manage": {
       "name": "Manage device registrations",
       "description": "Approve, update and manage POS device registrations on the web admin."

@@ -1,3 +1,4 @@
+using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.DeviceAgent;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
@@ -8,7 +9,8 @@ namespace BlazorApp.Api.Controllers;
 
 /// <summary>
 /// 总部管理端：看受管平板、生成开通码、读写策略、吊销设备、改门店、重置锁屏密码、生成锁机应答码。
-/// 权限沿用「设备注册」那一对（看 / 管）；只有「重置锁屏密码」单独一个权限码——它能让一台平板不设防，不该跟着「管」一起发出去。
+/// 权限沿用「设备注册」那一对（看 / 管）；「重置锁屏密码」、查找设备（看位置 / 定位响铃）、远程拍照（拍 / 看照片）各有单独的权限码，
+/// 不该跟着「管」一起发出去。
 /// </summary>
 [ApiController]
 [Route("api/device-agent/admin")]
@@ -100,7 +102,95 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
     public async Task<IActionResult> StopRing(string deviceId) =>
         ToResult(await service.RequestFindDeviceCommandAsync(deviceId, DeviceAgentCommandTypes.StopRing, OperatorName));
 
+    // ---------------------------------------------------------------- 查找设备 · 远程拍照（第 1 期）
+    // 两个权限码都不授任何角色（方案拍板第 4 条）；照片属于个人信息，相关响应一律不许缓存，每次看 / 下载 / 保全 / 删除都写审计。
+
+    /// <summary>拍照前查一下：能不能拍、24 小时内还剩几次、有没有一条在等、平板像不像在门店（只给结论不给坐标）。</summary>
+    [HttpGet("devices/{deviceId}/photo-precheck")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.TakePhoto)]
+    public async Task<IActionResult> GetPhotoPrecheck(string deviceId)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetPhotoPrecheckAsync(deviceId));
+    }
+
+    /// <summary>远程拍照：前后摄各拍一张。理由必填、勾选知情，每台每 24 小时最多 3 次。</summary>
+    [HttpPost("devices/{deviceId}/photo")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.TakePhoto)]
+    public async Task<IActionResult> TakePhoto(string deviceId, [FromBody] DeviceAgentPhotoRequest request) =>
+        ToResult(await service.RequestPhotoCommandAsync(deviceId, request, OperatorName, ClientIp));
+
+    /// <summary>一台平板最近几天的拍照指令与照片元数据（days 1–90，默认 30）。</summary>
+    [HttpGet("devices/{deviceId}/photos")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> GetPhotos(string deviceId, [FromQuery] int? days)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.GetPhotoListAsync(deviceId, days));
+    }
+
+    /// <summary>取一张照片的字节（主后台从私有存储读出原样回给浏览器 / App）；download=1 时作为附件下载。</summary>
+    [HttpGet("photos/{photoId}")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> GetPhoto(string photoId, [FromQuery] int? download)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var asAttachment = download == 1;
+        var result = await service.GetPhotoContentAsync(
+            photoId,
+            asAttachment,
+            OperatorName,
+            ClientIp,
+            HttpContext.RequestAborted);
+        if (!result.Success)
+        {
+            return ToResult(result);
+        }
+
+        return asAttachment
+            ? File(result.Data!.Bytes, "image/jpeg", result.Data.FileName)
+            : File(result.Data!.Bytes, "image/jpeg");
+    }
+
+    /// <summary>保全：这张照片不再自动删（交警方等用途）。</summary>
+    [HttpPost("photos/{photoId}/hold")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> HoldPhoto(string photoId, [FromBody] DeviceAgentPhotoActionRequest request)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.SetPhotoHoldAsync(photoId, hold: true, request, OperatorName, ClientIp));
+    }
+
+    /// <summary>取消保全：恢复为收到后 30 天自动删（已经过了 30 天的，下一次每日清理就删）。</summary>
+    [HttpPost("photos/{photoId}/unhold")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> UnholdPhoto(string photoId, [FromBody] DeviceAgentPhotoActionRequest request)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.SetPhotoHoldAsync(photoId, hold: false, request, OperatorName, ClientIp));
+    }
+
+    /// <summary>手动删除一张照片（保全中的要先取消保全）。元数据与审计保留。</summary>
+    [HttpPost("photos/{photoId}/delete")]
+    [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto)]
+    public async Task<IActionResult> DeletePhoto(string photoId, [FromBody] DeviceAgentPhotoActionRequest request)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return ToResult(await service.DeletePhotoAsync(photoId, request, OperatorName, ClientIp, HttpContext.RequestAborted));
+    }
+
     private string OperatorName => User.Identity?.Name ?? "System";
+
+    /// <summary>操作人的来源 IP，记进照片审计流水；经反向代理时取可信转发头。</summary>
+    private string? ClientIp
+    {
+        get
+        {
+            var ip = HttpContext.RequestServices?.GetService<IClientIpResolver>()?.Resolve(HttpContext)
+                ?? HttpContext.Connection.RemoteIpAddress?.ToString();
+            return string.IsNullOrWhiteSpace(ip) || ip == "unknown" ? null : ip;
+        }
+    }
 
     private IActionResult ToResult<T>(ApiResponse<T> response)
     {
@@ -117,8 +207,16 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
             DeviceAgentErrorCodes.DeviceRevoked
                 or DeviceAgentErrorCodes.LockResetUnavailable
                 or DeviceAgentErrorCodes.FindDeviceUnavailable
-                or DeviceAgentErrorCodes.CommandPending => Conflict(response),
-            DeviceAgentErrorCodes.DeviceNotFound or DeviceAgentErrorCodes.StoreNotFound => NotFound(response),
+                or DeviceAgentErrorCodes.CommandPending
+                or DeviceAgentErrorCodes.PhotoUnavailable
+                or DeviceAgentErrorCodes.PhotoQuotaExceeded
+                or DeviceAgentErrorCodes.PhotoHeld => Conflict(response),
+            DeviceAgentErrorCodes.DeviceNotFound
+                or DeviceAgentErrorCodes.StoreNotFound
+                or DeviceAgentErrorCodes.PhotoNotFound => NotFound(response),
+            // 没配照片存储、或存取失败：照约定下指令时回 409，取图 / 删除时回 503。
+            DeviceAgentErrorCodes.PhotoStorageUnavailable when response is ApiResponse<DeviceAgentDeviceDto> => Conflict(response),
+            DeviceAgentErrorCodes.PhotoStorageUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, response),
             DeviceAgentErrorCodes.PolicySaveFailed => StatusCode(StatusCodes.Status500InternalServerError, response),
             _ => BadRequest(response),
         };

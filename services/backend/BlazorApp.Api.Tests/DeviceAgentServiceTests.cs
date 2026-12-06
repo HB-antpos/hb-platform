@@ -1512,6 +1512,14 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.StopRing)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
             // 电池曲线与告警：电量温度不算敏感数据，沿用「看设备」，不新增权限码。
             [nameof(DeviceAgentAdminController.GetBattery)] = Permissions.DeviceRegistration.View,
+            // 远程拍照：拍（含预检）与看照片（含下载 / 保全 / 删除）各一个权限码，都不跟着「管理设备注册」发出去。
+            [nameof(DeviceAgentAdminController.GetPhotoPrecheck)] = Permissions.DeviceRegistration.DeviceAgent.TakePhoto,
+            [nameof(DeviceAgentAdminController.TakePhoto)] = Permissions.DeviceRegistration.DeviceAgent.TakePhoto,
+            [nameof(DeviceAgentAdminController.GetPhotos)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            [nameof(DeviceAgentAdminController.GetPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            [nameof(DeviceAgentAdminController.HoldPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            [nameof(DeviceAgentAdminController.UnholdPhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
+            [nameof(DeviceAgentAdminController.DeletePhoto)] = Permissions.DeviceRegistration.DeviceAgent.ViewPhoto,
         };
         var actions = admin.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
         Assert.Equal(expected.Keys.Order(), actions.Select(action => action.Name).Order());
@@ -2343,8 +2351,11 @@ public sealed class DeviceAgentServiceTests : IDisposable
 
         var wire = await service.GetDevicePolicyAsync(inScope);
         Assert.True(wire.Data!.FindDevice.Enabled);
-        // 管家按名字取：findDevice.enabled。
-        Assert.Contains("\"findDevice\":{\"enabled\":true}", WireJson(wire.Data), StringComparison.Ordinal);
+        // 管家按名字取：findDevice.enabled；远程拍照第 1 期起每份都带 photo（没开拍照时 enabled=false）。
+        Assert.Contains(
+            "\"findDevice\":{\"enabled\":true,\"photo\":{\"enabled\":false,\"noticeAfterCapture\":true}}",
+            WireJson(wire.Data),
+            StringComparison.Ordinal);
         Assert.False((await service.GetDevicePolicyAsync(outOfScope)).Data!.FindDevice.Enabled);
 
         var all = await service.SavePolicyAsync(

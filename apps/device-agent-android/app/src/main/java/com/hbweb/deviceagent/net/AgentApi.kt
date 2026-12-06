@@ -2,6 +2,7 @@ package com.hbweb.deviceagent.net
 
 import com.hbweb.deviceagent.core.DownloadSource
 import com.hbweb.deviceagent.core.DownloadTarget
+import com.hbweb.deviceagent.core.PhotoUpload
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -46,6 +47,33 @@ internal class AgentApi(
       readTimeoutMs = readTimeoutMs,
       inFlight = inFlight,
     )
+
+  /**
+   * 远程拍照上传一张（约定第 3 节）：`PUT /api/device-agent/photos/{commandId}/{lens}`，正文是 JPEG 原始字节，
+   * 带本机凭据、拍照时刻与黑图标记。只发给主后台（与心跳同一个基址），不经对象存储。
+   * 非 2xx 抛 [ApiException]（带状态码），连不上 / 读写中断抛状态码为 null 的；怎么处理由调用方按 PhotoUpload.classify 定。
+   */
+  fun uploadPhoto(path: String, jpeg: ByteArray, capturedAtMs: Long, dark: Boolean) {
+    val connection = open(origin + path, authenticated = true)
+    try {
+      connection.requestMethod = "PUT"
+      connection.doOutput = true
+      connection.setFixedLengthStreamingMode(jpeg.size)
+      connection.setRequestProperty("Accept", "application/json")
+      connection.setRequestProperty("Content-Type", PhotoUpload.CONTENT_TYPE)
+      connection.setRequestProperty(PhotoUpload.HEADER_CAPTURED_AT, capturedAtMs.toString())
+      connection.setRequestProperty(PhotoUpload.HEADER_DARK, dark.toString())
+      connection.outputStream.use { it.write(jpeg) }
+      val status = connection.responseCode
+      if (status !in 200..299) throw ApiException(status, "HTTP $status")
+      // 响应正文（photoId、duplicate）管家用不上，读完让连接能复用。
+      connection.inputStream.use { it.readBytes() }
+    } catch (error: IOException) {
+      throw ApiException(null, error.message ?: error.javaClass.simpleName, error)
+    } finally {
+      connection.disconnect()
+    }
+  }
 
   private fun request(
     method: String,

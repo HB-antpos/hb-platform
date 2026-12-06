@@ -1,12 +1,18 @@
 // 设备管家的展示规则（纯函数，不依赖 React Native）：标签色调、文案键、时间格式。
 // 文案键都在 deviceAgent 命名空间下，与网页端 deviceAgentMessages 同一套键。
 import {
+  DEVICE_AGENT_PHOTO_FAILURE_CODES,
+  DEVICE_AGENT_PHOTO_LENS_STATUSES,
+  DEVICE_AGENT_PHOTO_LENSES,
   getDeviceAgentAge,
   getDeviceAgentCommandDelivery,
   getDeviceAgentConnectivity,
   getDeviceAgentFindDeviceStatus,
+  getDeviceAgentKnownValue,
   type DeviceAgentAge,
   type DeviceAgentCommandStage,
+  type DeviceAgentPhotoCommandState,
+  type DeviceAgentPhotoPhase,
 } from "./logic";
 import type { DeviceAgentDevice, DeviceAgentKioskState } from "./types";
 
@@ -133,5 +139,86 @@ export const DEVICE_AGENT_ERROR_KEYS: Record<string, string> = Object.fromEntrie
     "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE",
     "DEVICE_AGENT_COMMAND_PENDING",
     "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE",
+    // 远程拍照（下指令、取图）
+    "DEVICE_AGENT_PHOTO_UNAVAILABLE",
+    "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED",
+    "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE",
+    "DEVICE_AGENT_PHOTO_NOT_FOUND",
   ].map((code) => [code, `deviceAgent:errors.${code}`]),
 );
+
+/** 拍照指令阶段的色调：照片都到了绿；等待 / 正在拍 / 等上传蓝；失败、不支持红；过期、结果不明黄；取消灰。 */
+export const DEVICE_AGENT_PHOTO_PHASE_TONES: Record<DeviceAgentPhotoPhase, DeviceAgentTone> = {
+  waiting: "info",
+  delivered: "info",
+  uploaded: "ok",
+  waitingUpload: "info",
+  failed: "danger",
+  unsupported: "danger",
+  expired: "warn",
+  unknown: "warn",
+  cancelled: "muted",
+};
+
+export interface DeviceAgentPhotoSummary {
+  tone: DeviceAgentTone;
+  /** 一句话结论：「已拍到 2 张」「已拍到，等平板上传」「拍照失败：相机被占用」等。 */
+  label: string;
+  /** 补充说明：哪只镜头没拍到、哪张是黑的、读不懂的结果原文。 */
+  lines: string[];
+}
+
+/** 拍照指令状态 → 结论与补充说明（Web 同一规则）。平板上报的原文认识的翻成人话，不认识的原样显示。 */
+export function describeDeviceAgentPhotoState(state: DeviceAgentPhotoCommandState, t: Translate): DeviceAgentPhotoSummary {
+  const lensName = (lens: string) => {
+    const known = getDeviceAgentKnownValue(lens, DEVICE_AGENT_PHOTO_LENSES);
+    return known ? t(`deviceAgent:photo.lens.${known}`) : lens;
+  };
+  const lensStatus = (status: string) => {
+    const known = getDeviceAgentKnownValue(status, DEVICE_AGENT_PHOTO_LENS_STATUSES);
+    return known ? t(`deviceAgent:photo.lensStatus.${known}`) : status;
+  };
+  const failureText = (code: string) => {
+    const known = getDeviceAgentKnownValue(code, DEVICE_AGENT_PHOTO_FAILURE_CODES);
+    return known ? t(`deviceAgent:photo.failure.${known}`) : code;
+  };
+
+  let label: string;
+  switch (state.phase) {
+    case "uploaded":
+      label = t("deviceAgent:photo.phase.uploaded", { count: state.uploadedCount });
+      break;
+    case "waitingUpload":
+      label = state.uploadedCount > 0 && state.capturedCount !== null
+        ? t("deviceAgent:photo.phase.partialUpload", { uploaded: state.uploadedCount, captured: state.capturedCount })
+        : t("deviceAgent:photo.phase.waitingUpload");
+      break;
+    case "failed": {
+      // 一张都没拍到：整体原因码 > 每只镜头各自的原因 > 原文 > 原因不明。
+      const reason = state.failureCode
+        ? failureText(state.failureCode)
+        : state.missedLenses.length > 0
+          ? state.missedLenses
+            .map((item) => t("deviceAgent:photo.lensLine", { lens: lensName(item.lens), status: lensStatus(item.status) }))
+            .join(t("deviceAgent:photo.listSeparator"))
+          : state.rawDetail ?? t("deviceAgent:photo.unknownReason");
+      label = t("deviceAgent:photo.phase.failed", { reason });
+      break;
+    }
+    default:
+      label = t(`deviceAgent:photo.phase.${state.phase}`);
+  }
+
+  const lines: string[] = [];
+  if (state.phase !== "failed") {
+    for (const item of state.missedLenses) {
+      lines.push(t("deviceAgent:photo.missedLine", { lens: lensName(item.lens), status: lensStatus(item.status) }));
+    }
+    const detail = state.failureCode ? failureText(state.failureCode) : state.rawDetail;
+    if (detail) lines.push(t("deviceAgent:photo.rawLine", { detail }));
+  }
+  if (state.darkLenses.length > 0) {
+    lines.push(t("deviceAgent:photo.darkLine", { lenses: state.darkLenses.map(lensName).join(t("deviceAgent:photo.lensJoiner")) }));
+  }
+  return { tone: DEVICE_AGENT_PHOTO_PHASE_TONES[state.phase], label, lines };
+}

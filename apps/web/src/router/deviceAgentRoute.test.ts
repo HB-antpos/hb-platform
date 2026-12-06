@@ -90,6 +90,22 @@ assert(findDeviceSection.includes('{canViewLocation ? ('), '没有查看位置�
 assert(page.includes('P.DeviceRegistration.DeviceAgentViewLocation'), '看位置按单独的权限码控制')
 assert(page.includes('P.DeviceRegistration.DeviceAgentFindDevice'), '立即定位 / 响铃按单独的权限码控制')
 
+// 远程拍照：下指令与看照片各用一个权限码；没有 ViewPhoto 不渲染照片小节、不请求；照片字节只以 blob: 地址存在内存，用完 revoke。
+// 照片小节与设备管家页同一个 chunk：单独 lazy 会让页面 chunk 被它静态引用，失去页面级动态入口。
+const remotePhotos = source('src/pages/PosAdmin/DeviceAgent/RemotePhotosSection.tsx')
+const photoLogic = source('src/pages/PosAdmin/DeviceAgent/photoLogic.ts')
+assert(page.includes('P.DeviceRegistration.DeviceAgentTakePhoto'), '拍照按单独的权限码控制')
+assert(page.includes('P.DeviceRegistration.DeviceAgentViewPhoto'), '看照片按单独的权限码控制')
+assert(findDeviceSection.includes("import RemotePhotosSection from './RemotePhotosSection'"), '远程照片小节留在设备管家页的 chunk 里')
+assert(!/import\(['"]\.\/(RemotePhotosSection|TakePhotoModal)['"]\)/.test(findDeviceSection), '照片组件不得单独 lazy 拆块')
+assert(findDeviceSection.includes('{canViewPhoto ? ('), '没有看照片权限时不得渲染照片小节')
+assert(findDeviceSection.includes('{canTakePhoto ? photoButton() : null}'), '没有拍照权限时不显示拍照按钮')
+assert(photoLogic.includes('URL.createObjectURL(blob)') && photoLogic.includes('revokeObjectURL'), '照片以 blob: 地址显示，并在用完时释放')
+assert(remotePhotos.includes('created.dispose()'), '照片小节卸载时释放全部 blob: 地址')
+for (const text of [remotePhotos, photoLogic, source('src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx')]) {
+  assert(!/localStorage|sessionStorage|indexedDB/.test(text), '照片和拍照理由不得写进浏览器存储')
+}
+
 // 没有工作台权限、只有设备注册查看权限的账号也要能直达本页；没有该权限的不行。
 type PortalAccess = Parameters<typeof resolveAuthorizedWebTarget>[1]
 function portalAccess(overrides: Partial<PortalAccess>): PortalAccess {

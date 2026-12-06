@@ -50,6 +50,7 @@ import {
   getDeviceAgentFindDeviceScopeExpansion,
   getDeviceAgentKioskScopeExpansion,
   getDeviceAgentMissingRecommendedRestrictions,
+  getDeviceAgentPhotoScopeExpansion,
   getDeviceAgentPolicyInvalidReason,
   isDeviceAgentKioskAdvancedField,
   isDeviceAgentPolicyConflict,
@@ -80,6 +81,9 @@ const SUGGESTED_RUNTIME_PERMISSIONS = [
 ].map((value) => ({ label: value, value }))
 
 const KIOSK_SETTINGS_ACCESS_OPTIONS: DeviceAgentKioskSettingsAccess[] = ['full', 'none']
+// 远程拍照范围变大时保存前必须逐条确认的四件事（法务、提前 14 天书面告知员工、入口告示与机身标签、隐私政策）。
+const PHOTO_COMPLIANCE_ITEMS = ['legal', 'notice', 'sign', 'privacy'] as const
+type PhotoComplianceItem = (typeof PHOTO_COMPLIANCE_ITEMS)[number]
 const KIOSK_ADVANCED_KEY = 'advanced'
 
 /**
@@ -118,6 +122,8 @@ export default function PolicyPanel({
   const [form] = Form.useForm<DeviceAgentPolicyDocument>()
   const [pendingDocument, setPendingDocument] = useState<DeviceAgentPolicyDocument | null>(null)
   const [saving, setSaving] = useState(false)
+  // 远程拍照合规确认框里勾上的项；每次打开保存确认框都从全不勾开始。
+  const [photoCompliance, setPhotoCompliance] = useState<ReadonlySet<PhotoComplianceItem>>(() => new Set())
   // 锁机「高级」折叠区：受控展开，校验出错的字段在里面时自动展开，提示才看得见。
   const [kioskAdvancedOpen, setKioskAdvancedOpen] = useState(false)
   // preserve: 时间窗两个字段只在「指定时间段」模式下渲染，未渲染时也要算进「是否改过」。
@@ -181,6 +187,9 @@ export default function PolicyPanel({
   const kioskAllStores = watched?.kiosk?.allStores === true
   const findDeviceEnabled = watched?.findDevice?.enabled === true
   const findDeviceAllStores = watched?.findDevice?.allStores === true
+  // 旧策略没有 photo 一节时按关处理（读取时已补成默认值）。
+  const photoEnabled = watched?.findDevice?.photo?.enabled === true
+  const photoAllStores = watched?.findDevice?.photo?.allStores === true
   const kioskSettingsAccess: DeviceAgentKioskSettingsAccess = watched?.kiosk?.settingsAccess === 'none' ? 'none' : 'full'
   // 保存确认框里的两类提醒：锁机范围变大了（列出新加的门店）、整包放行设置却没勾全「强烈建议」的限制项。
   const kioskScopeExpansion = pendingDocument ? getDeviceAgentKioskScopeExpansion(policy.document, pendingDocument) : null
@@ -188,6 +197,10 @@ export default function PolicyPanel({
   const findDeviceScopeExpansion = pendingDocument
     ? getDeviceAgentFindDeviceScopeExpansion(policy.document, pendingDocument)
     : null
+  // 远程拍照从关变开、或真正生效的范围（查找设备 ∩ 拍照）变大：保存前四项合规确认全勾才放行。
+  const photoScopeExpansion = pendingDocument ? getDeviceAgentPhotoScopeExpansion(policy.document, pendingDocument) : null
+  const photoComplianceMissing = photoScopeExpansion !== null
+    && PHOTO_COMPLIANCE_ITEMS.some((item) => !photoCompliance.has(item))
   const missingRecommended = pendingDocument ? getDeviceAgentMissingRecommendedRestrictions(pendingDocument) : []
   const formatStore = (storeCode: string) => {
     const name = storeNameMap.get(storeCode)
@@ -232,11 +245,12 @@ export default function PolicyPanel({
       }
       return
     }
+    setPhotoCompliance(new Set())
     setPendingDocument(document)
   }
 
   const confirmSave = async () => {
-    if (!pendingDocument) {
+    if (!pendingDocument || photoComplianceMissing) {
       return
     }
     setSaving(true)
@@ -788,6 +802,63 @@ export default function PolicyPanel({
             >
               <Switch disabled={!findDeviceEnabled || undefined} />
             </Form.Item>
+
+            {/* 远程拍照：查找设备的子功能，只有同时在查找设备范围里的门店才生效；旧策略没有这一节按关。 */}
+            <Typography.Title level={5} style={{ marginTop: 24, marginBottom: 8 }}>
+              {t('deviceAgent.policy.findDevice.photo.title')}
+            </Typography.Title>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+              {t('deviceAgent.policy.findDevice.photo.note')}
+            </Typography.Paragraph>
+            <Form.Item
+              name={['findDevice', 'photo', 'enabled']}
+              valuePropName="checked"
+              label={t('deviceAgent.policy.findDevice.photo.enabled')}
+              extra={findDeviceEnabled
+                ? t('deviceAgent.policy.findDevice.photo.enabledHint')
+                : t('deviceAgent.policy.findDevice.photo.needsFindDevice')}
+            >
+              {/* 查找设备关着时不能新打开；已经开着的留着开关，才能关掉。 */}
+              <Switch disabled={(!findDeviceEnabled && !photoEnabled) || undefined} />
+            </Form.Item>
+            <Form.Item
+              name={['findDevice', 'photo', 'storeCodes']}
+              label={t('deviceAgent.policy.findDevice.photo.storeCodes')}
+              extra={t('deviceAgent.policy.findDevice.photo.storeCodesHint')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                optionFilterProp="label"
+                placeholder={t('deviceAgent.policy.findDevice.photo.storeCodesPlaceholder')}
+                options={storeOptions}
+                disabled={!photoEnabled || photoAllStores || undefined}
+              />
+            </Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['findDevice', 'photo', 'allStores']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.findDevice.photo.allStores')}
+                  extra={t('deviceAgent.policy.findDevice.photo.allStoresHint')}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Switch disabled={!photoEnabled || undefined} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name={['findDevice', 'photo', 'noticeAfterCapture']}
+                  valuePropName="checked"
+                  label={t('deviceAgent.policy.findDevice.photo.noticeAfterCapture')}
+                  extra={t('deviceAgent.policy.findDevice.photo.noticeAfterCaptureHint')}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Switch disabled={!photoEnabled || undefined} />
+                </Form.Item>
+              </Col>
+            </Row>
           </Card>
 
           <Card size="small" title={t('deviceAgent.policy.systemUpdate.title')}>
@@ -922,6 +993,7 @@ export default function PolicyPanel({
         title={t('deviceAgent.policy.confirmTitle')}
         okText={t('deviceAgent.policy.save')}
         cancelText={t('common.cancel')}
+        okButtonProps={{ disabled: photoComplianceMissing }}
         confirmLoading={saving}
         onOk={() => void confirmSave()}
         onCancel={() => {
@@ -982,6 +1054,58 @@ export default function PolicyPanel({
                     </>
                   )}
                   <Typography.Text strong>{t('deviceAgent.policy.confirmFindDeviceEffect')}</Typography.Text>
+                </Space>
+              )}
+            />
+          ) : null}
+          {photoScopeExpansion ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('deviceAgent.policy.confirmPhoto.title')}
+              description={(
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  {photoScopeExpansion.turnedOn ? <span>{t('deviceAgent.policy.confirmPhoto.turnedOn')}</span> : null}
+                  {photoScopeExpansion.allStores ? (
+                    <span>{t('deviceAgent.policy.confirmPhoto.allStores')}</span>
+                  ) : photoScopeExpansion.addedStoreCodes.length > 0 ? (
+                    <>
+                      <span>{t('deviceAgent.policy.confirmPhoto.stores')}</span>
+                      <div style={{ maxHeight: 160, overflowY: 'auto' }}>
+                        <Space size={[4, 4]} wrap>
+                          {photoScopeExpansion.addedStoreCodes.map((code) => (
+                            <Tag key={code} style={{ marginInlineEnd: 0 }}>{formatStore(code)}</Tag>
+                          ))}
+                        </Space>
+                      </div>
+                    </>
+                  ) : null}
+                  <Typography.Text strong>{t('deviceAgent.policy.confirmPhoto.complianceTitle')}</Typography.Text>
+                  <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                    {PHOTO_COMPLIANCE_ITEMS.map((item) => (
+                      <Checkbox
+                        key={item}
+                        checked={photoCompliance.has(item)}
+                        disabled={saving}
+                        onChange={(event) => {
+                          setPhotoCompliance((current) => {
+                            const next = new Set(current)
+                            if (event.target.checked) {
+                              next.add(item)
+                            } else {
+                              next.delete(item)
+                            }
+                            return next
+                          })
+                        }}
+                      >
+                        {t(`deviceAgent.policy.confirmPhoto.${item}`)}
+                      </Checkbox>
+                    ))}
+                  </Space>
+                  {photoComplianceMissing ? (
+                    <Typography.Text type="secondary">{t('deviceAgent.policy.confirmPhoto.allRequired')}</Typography.Text>
+                  ) : null}
                 </Space>
               )}
             />

@@ -577,6 +577,13 @@ export function buildDeviceAgentPolicyDocument(values: DeviceAgentPolicyDocument
       enabled: values.findDevice?.enabled === true,
       allStores: values.findDevice?.allStores === true,
       storeCodes: cleanList(values.findDevice?.storeCodes),
+      // 远程拍照子开关：旧策略没有这一节按关；拍完提示只有明确关掉才算关。
+      photo: {
+        enabled: values.findDevice?.photo?.enabled === true,
+        allStores: values.findDevice?.photo?.allStores === true,
+        storeCodes: cleanList(values.findDevice?.photo?.storeCodes),
+        noticeAfterCapture: values.findDevice?.photo?.noticeAfterCapture !== false,
+      },
     },
     // 表单里没有这一节（旧版主后台读回来的策略）：按默认 5 分钟提交。
     battery: {
@@ -614,6 +621,9 @@ export type DeviceAgentPolicyIssueCode =
   | 'kioskAllowedUrlTooLong'
   | 'kioskAllowedUrlsNeedChrome'
   | 'findDeviceScopeRequired'
+  | 'findDevicePhotoNeedsFindDevice'
+  | 'findDevicePhotoScopeRequired'
+  | 'findDevicePhotoTooManyStores'
   | 'batterySampleIntervalInvalid'
 
 /** 可能出错的表单字段路径（与策略正文同形），写成精确的元组，表单按路径定位输入框时有类型保护。 */
@@ -640,6 +650,8 @@ export type DeviceAgentPolicyIssueField =
   | ['kiosk', 'browser', 'startUrl']
   | ['kiosk', 'browser', 'allowedUrls']
   | ['findDevice', 'storeCodes']
+  | ['findDevice', 'photo', 'enabled']
+  | ['findDevice', 'photo', 'storeCodes']
   | ['battery', 'sampleIntervalMinutes']
 
 export interface DeviceAgentPolicyIssue {
@@ -841,6 +853,20 @@ export function validateDeviceAgentPolicyDocument(document: DeviceAgentPolicyDoc
   if (findDevice?.enabled && !findDevice.allStores && findDevice.storeCodes.length === 0) {
     issues.push({ code: 'findDeviceScopeRequired', field: ['findDevice', 'storeCodes'] })
   }
+  // 远程拍照：离不开查找设备的唤醒通道和指令通路；范围写法同上，最多 200 家门店（与主后台同一种拒收）。
+  const photo = findDevice?.photo
+  if (photo?.enabled && !findDevice.enabled) {
+    issues.push({ code: 'findDevicePhotoNeedsFindDevice', field: ['findDevice', 'photo', 'enabled'] })
+  }
+  if (photo && photo.storeCodes.length > DEVICE_AGENT_KIOSK_MAX_STORES) {
+    issues.push({
+      code: 'findDevicePhotoTooManyStores',
+      field: ['findDevice', 'photo', 'storeCodes'],
+      value: DEVICE_AGENT_KIOSK_MAX_STORES,
+    })
+  } else if (photo?.enabled && !photo.allStores && photo.storeCodes.length === 0) {
+    issues.push({ code: 'findDevicePhotoScopeRequired', field: ['findDevice', 'photo', 'storeCodes'] })
+  }
   // 电池采样间隔：0–60 的整数（与主后台同一条规则）；清空了也拦下，不悄悄按默认值保存。
   if (document.battery && !isValidDeviceAgentBatterySampleInterval(document.battery.sampleIntervalMinutes)) {
     issues.push({
@@ -917,6 +943,48 @@ export function getDeviceAgentFindDeviceScopeExpansion(
   next: DeviceAgentPolicyDocument,
 ): DeviceAgentScopeExpansion | null {
   return getDeviceAgentStoreScopeExpansion(saved.findDevice, next.findDevice)
+}
+
+// 拍照真正生效的范围 = 查找设备范围 ∩ 拍照范围（两边都要开着）。门店号不分大小写，保留拍照一侧的写法。
+function getDeviceAgentPhotoEffectiveScope(document: DeviceAgentPolicyDocument | undefined): DeviceAgentStoreScope {
+  const findDevice = document?.findDevice
+  const photo = findDevice?.photo
+  const enabled = findDevice?.enabled === true && photo?.enabled === true
+  if (!enabled || !findDevice || !photo) {
+    return { enabled: false, allStores: false, storeCodes: [] }
+  }
+  if (findDevice.allStores) {
+    return { enabled, allStores: photo.allStores, storeCodes: photo.allStores ? [] : photo.storeCodes }
+  }
+  if (photo.allStores) {
+    return { enabled, allStores: false, storeCodes: findDevice.storeCodes }
+  }
+  const findStores = new Set(findDevice.storeCodes.map((code) => code.trim().toUpperCase()))
+  return { enabled, allStores: false, storeCodes: photo.storeCodes.filter((code) => findStores.has(code.trim().toUpperCase())) }
+}
+
+/** 拍照范围变大：在通用的「新打开全部 / 多出门店」之外，多一种「从关变开」（哪怕眼下和查找设备范围没有交集）。 */
+export interface DeviceAgentPhotoScopeExpansion extends DeviceAgentScopeExpansion {
+  /** 原来没开（或查找设备没开），这次打开了。 */
+  turnedOn: boolean
+}
+
+/**
+ * 远程拍照的范围变大了：从关变开，或真正生效的范围（查找设备 ∩ 拍照）新打开全部门店、多出门店。
+ * 保存前要弹合规确认框（法务、提前 14 天书面告知员工、入口告示与机身标签、隐私政策），四项全勾才保存。
+ */
+export function getDeviceAgentPhotoScopeExpansion(
+  saved: DeviceAgentPolicyDocument,
+  next: DeviceAgentPolicyDocument,
+): DeviceAgentPhotoScopeExpansion | null {
+  const before = getDeviceAgentPhotoEffectiveScope(saved)
+  const after = getDeviceAgentPhotoEffectiveScope(next)
+  const turnedOn = after.enabled && !before.enabled
+  const expansion = getDeviceAgentStoreScopeExpansion(before, after)
+  if (expansion) {
+    return { ...expansion, turnedOn }
+  }
+  return turnedOn ? { allStores: false, addedStoreCodes: [], turnedOn } : null
 }
 
 /**

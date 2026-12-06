@@ -144,6 +144,18 @@ export interface DeviceAgentDevice {
   /** 主后台判断：现在能不能下「立即定位 / 响铃 / 停止响铃」。 */
   canFindDevice: boolean;
   latestFindCommand: DeviceAgentCommand | null;
+  /** 策略的「查找设备」与「远程拍照」都覆盖这台平板的门店。旧版主后台不返回，按 false。 */
+  photoInScope: boolean;
+  /** 最近一次心跳带了相机一节（管家支持拍照并已同步到新策略）。 */
+  photoReporting: boolean;
+  /** 主后台判断：现在能不能下「拍照」。 */
+  canTakePhoto: boolean;
+  /** 不能拍的原因码（REVOKED / NOT_IN_SCOPE / …，见 DEVICE_AGENT_PHOTO_UNAVAILABLE_REASONS）；能拍为 null。只当文本，认识的才翻成人话。 */
+  photoUnavailableReason: string | null;
+  /** 最近一条「拍照」指令（type = photo）；不在 latestFindCommand 里。 */
+  latestPhotoCommand: DeviceAgentCommand | null;
+  /** 最近那条拍照指令已经传上来几张（0–2）。 */
+  latestPhotoUploadedCount: number;
 }
 
 /** 一条位置记录。坐标属于敏感信息，只走要 ViewLocation 权限的接口；除 clientIp 外都来自平板。 */
@@ -172,4 +184,91 @@ export interface DeviceAgentLocationHistory {
   lastHeartbeatAtUtc: string | null;
   /** 新的在前，最多 2000 条。 */
   items: DeviceAgentLocation[];
+}
+
+// ───────────────────────── 远程拍照（查找设备 · 第 1 期） ─────────────────────────
+
+/** 下拍照指令时必须选的理由。 */
+export type DeviceAgentPhotoReasonCode = "NOT_FOUND_IN_STORE" | "SUSPECTED_STOLEN" | "OTHER";
+
+/** 主后台按位置记录判断平板现在在不在门店：只给结论，不给坐标 / Wi-Fi 名。 */
+export type DeviceAgentPhotoNetwork = "STORE" | "AWAY" | "UNKNOWN";
+
+/** 拍照前检查（GET devices/{id}/photo-precheck，TakePhoto）。 */
+export interface DeviceAgentPhotoPrecheck {
+  canTakePhoto: boolean;
+  /** 同设备行的 photoUnavailableReason；能拍为 null。 */
+  unavailableReason: string | null;
+  /** 每台每 24 小时最多几次（现为 3）。 */
+  quotaLimit: number;
+  /** 24 小时内还剩几次（按下达时间滚动，失败的也算），最小 0。 */
+  quotaRemaining: number;
+  /** 计入的最早一条 + 24 小时：到这个时间多出一次；一条都没计入为 null。 */
+  quotaNextSlotAtUtc: string | null;
+  /** 已经有一条拍照指令在等平板执行。 */
+  commandPending: boolean;
+  network: DeviceAgentPhotoNetwork;
+  networkObservedAtUtc: string | null;
+}
+
+/** 下拍照指令的请求体（POST devices/{id}/photo，TakePhoto）。 */
+export interface DeviceAgentPhotoRequest {
+  reasonCode: DeviceAgentPhotoReasonCode;
+  /** 去首尾空格后的说明；选「其它」时至少 10 个字，任何时候最多 200 字；没填为 null。 */
+  reasonNote: string | null;
+  acknowledged: true;
+}
+
+/** 一张远程照片的状态：可看 / 有人手动删了 / 到期自动删了；认不出的当 UNKNOWN（不能取图）。 */
+export type DeviceAgentPhotoState = "AVAILABLE" | "DELETED" | "EXPIRED" | "UNKNOWN";
+
+/** 一张远程照片的元数据（不含字节；字节只经 GET photos/{photoId} 取）。 */
+export interface DeviceAgentPhoto {
+  photoId: string;
+  commandId: number;
+  /** front / back；只当文本，认识的才翻成人话。 */
+  lens: string;
+  capturedAtUtc: string | null;
+  receivedAtUtc: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+  /** 管家判断拍到的是黑的（在包里、扣着放、关了灯）。 */
+  isDark: boolean;
+  /** 到期自动删除的时间（保全的不自动删）。 */
+  expiresAtUtc: string | null;
+  held: boolean;
+  heldBy: string | null;
+  heldAtUtc: string | null;
+  holdReason: string | null;
+  state: DeviceAgentPhotoState;
+  removedAtUtc: string | null;
+}
+
+/** 一条拍照指令及其照片（等待中、失败、拍到没传上来的也列出，photos 可为空）。 */
+export interface DeviceAgentPhotoGroup {
+  commandId: number;
+  status: DeviceAgentCommandStatus;
+  /** 平板回报的结果原文（front:OK back:CAMERA_IN_USE 或整体原因码）。 */
+  resultDetail: string | null;
+  requestedBy: string | null;
+  requestedAtUtc: string | null;
+  finishedAtUtc: string | null;
+  expiresAtUtc: string | null;
+  storeCode: string | null;
+  reasonCode: string | null;
+  reasonNote: string | null;
+  /** 这组照片被看 + 下载的次数。 */
+  viewCount: number;
+  /** 看过的人（去重）。 */
+  viewers: string[];
+  photos: DeviceAgentPhoto[];
+}
+
+/** 远程照片列表（GET devices/{id}/photos?days=30，ViewPhoto），新的在前，最多 200 组。 */
+export interface DeviceAgentPhotoList {
+  deviceId: string;
+  storeCode: string;
+  retentionDays: number | null;
+  groups: DeviceAgentPhotoGroup[];
 }

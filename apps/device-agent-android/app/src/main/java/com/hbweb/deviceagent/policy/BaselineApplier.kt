@@ -12,13 +12,14 @@ import com.hbweb.deviceagent.AdminReceiver
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.core.DevicePolicy
 import com.hbweb.deviceagent.core.FindDeviceRules
+import com.hbweb.deviceagent.core.PhotoRules
 import com.hbweb.deviceagent.core.ScreenPolicy
 import com.hbweb.deviceagent.core.SystemUpdateRule
 import com.hbweb.deviceagent.install.PackageInspector
 
 /**
  * 把策略里的基线设置套到本机：防卸载、运行时权限、系统更新窗口、用户限制、锁屏与插电常亮，
- * 以及查找设备要的定位权限、系统定位开关与 no_config_location。
+ * 以及查找设备要的定位权限、系统定位开关与 no_config_location，远程拍照要的 CAMERA 与 disallow_camera_toggle。
  * 每一项单独容错——一项设不上不影响其它项，失败原因收集起来随心跳上报。
  */
 internal class BaselineApplier(
@@ -67,10 +68,41 @@ internal class BaselineApplier(
       )
     }
 
-    applyRestrictions(policy.restrictions, policy.findDevice.enabled, problems)
+    applyRestrictions(policy.restrictions, policy.findDevice.enabled, policy.findDevice.photoEnabled, problems)
     applyScreen(policy.screen, problems)
     applyFindDevice(policy.findDevice.enabled, policy.restrictions, problems)
+    applyPhoto(policy.findDevice.photoEnabled, policy.restrictions, problems)
     return problems
+  }
+
+  /**
+   * 远程拍照的基线（查找设备的子开关）。开：给自己授 CAMERA（策略固定，店员改不了），加 DISALLOW_CAMERA_TOGGLE
+   * 不让店员在快捷设置里关「相机访问」（关了只会拍到黑画面）。关：自己的 CAMERA 固定为拒绝，只撤销管家自己加的那条限制。
+   * 本机没传的照片在关掉时由 PhotoCapture.reconcile 删，不在这里。
+   * 只动管家自己这个包：收银 App 策略 runtimePermissions 里的 CAMERA 是给收银包授的，在上面 apps 那一段，与这里无关。
+   */
+  private fun applyPhoto(enabled: Boolean, desiredRestrictions: Set<String>, problems: MutableList<String>) {
+    val restriction = PhotoRules.CAMERA_TOGGLE_RESTRICTION
+    if (enabled) {
+      // 授不上（多半是开通时选了不允许管理员代授传感器权限）进 policyProblems；心跳 camera.permission 同时报 NOT_ADMIN_GRANTABLE。
+      setSelfPermission(android.Manifest.permission.CAMERA, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED, "授权", problems)
+      if (!userManager.hasUserRestriction(restriction)) {
+        attempt(problems, "远程拍照 加限制 $restriction") {
+          // 先记再加：加上了没记下的话，关掉拍照时会漏撤。
+          store.cameraToggleRestrictedByAgent = true
+          manager.addUserRestriction(admin, restriction)
+        }
+      }
+      return
+    }
+
+    setSelfPermission(android.Manifest.permission.CAMERA, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED, "收回", problems)
+    // 策略的通用限制里明确要这一条时不撤（目前白名单里没有它，防的是以后加进去）。
+    if (store.cameraToggleRestrictedByAgent && restriction !in desiredRestrictions) {
+      if (attempt(problems, "远程拍照 撤销限制 $restriction") { manager.clearUserRestriction(admin, restriction) }) {
+        store.cameraToggleRestrictedByAgent = false
+      }
+    }
   }
 
   /**
@@ -174,11 +206,17 @@ internal class BaselineApplier(
   /**
    * 只做差异：策略里去掉的限制要撤销，但只撤销管家自己加过的。
    * 策略里的名字就是安卓的限制键（例如 no_factory_reset），解析时已经用白名单筛过。
-   * 查找设备开着时它要的 no_config_location 不在这里撤（见 FindDeviceRules.restrictionsToClear）。
+   * 查找设备开着时它要的 no_config_location、远程拍照开着时它要的 disallow_camera_toggle 不在这里撤
+   * （见 FindDeviceRules.restrictionsToClear）。
    */
-  private fun applyRestrictions(desired: Set<String>, findDeviceEnabled: Boolean, problems: MutableList<String>) {
+  private fun applyRestrictions(
+    desired: Set<String>,
+    findDeviceEnabled: Boolean,
+    photoEnabled: Boolean,
+    problems: MutableList<String>,
+  ) {
     val applied = store.appliedRestrictions.toMutableSet()
-    for (name in FindDeviceRules.restrictionsToClear(applied, desired, findDeviceEnabled)) {
+    for (name in FindDeviceRules.restrictionsToClear(applied, desired, findDeviceEnabled, photoEnabled)) {
       if (attempt(problems, "撤销限制 $name") { manager.clearUserRestriction(admin, name) }) applied -= name
     }
     for (name in desired) {

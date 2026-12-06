@@ -12,14 +12,16 @@ import android.os.Build
 import com.hbweb.deviceagent.R
 
 /**
- * 查找设备两个前台服务的通知。两个渠道都不出声（响铃的声音由管家自己放，不靠通知）。
+ * 查找设备三个前台服务（唤醒通道、响铃、远程拍照）的通知。渠道都不出声（响铃的声音由管家自己放，不靠通知）。
  * 锁机时通知栏多半拉不下来，所以停止响铃的主入口是全屏页上的大按钮，通知上的「停止」只是补充。
  */
 internal object FindDeviceNotifications {
   private const val CHANNEL_WAKE = "find_device"
   private const val CHANNEL_RING = "find_device_ring"
+  private const val CHANNEL_PHOTO = "find_device_photo"
   const val ID_WAKE = 1001
   const val ID_RING = 1002
+  const val ID_PHOTO = 1003
 
   /** 唤醒通道常驻的那一条：低优先级，只说明「查找设备已开启」。 */
   fun wake(context: Context): Notification {
@@ -57,6 +59,31 @@ internal object FindDeviceNotifications {
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
       .addAction(Notification.Action.Builder(null, context.getString(R.string.find_ring_stop), stop).build())
       .build()
+  }
+
+  /** 远程拍照期间那一条：静音、低优先级，只说明「查找设备正在拍照」，没有按钮。 */
+  fun photo(context: Context): Notification {
+    ensureChannel(context, CHANNEL_PHOTO, R.string.find_photo_channel, NotificationManager.IMPORTANCE_LOW)
+    return Notification.Builder(context, CHANNEL_PHOTO)
+      .setSmallIcon(android.R.drawable.ic_menu_camera)
+      .setContentTitle(context.getString(R.string.find_photo_notification))
+      .setOngoing(true)
+      .setShowWhen(false)
+      .setCategory(Notification.CATEGORY_SERVICE)
+      // 拍照总共十几秒：不让系统把通知推迟显示，拍的时候通知栏里就看得到。
+      .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+      .build()
+  }
+
+  /**
+   * 把拍照服务转成 camera 类型的前台服务（只带这一个类型；systemExempted 不给相机访问权，见方案「系统能不能做」第 5 行）。
+   * @return 失败原因（ForegroundServiceStartNotAllowedException、缺权限或不在豁免情形的 SecurityException 等）；成功为 null。
+   */
+  fun startCameraForeground(service: Service, id: Int, notification: Notification): String? = try {
+    service.startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+    null
+  } catch (error: RuntimeException) {
+    "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
   }
 
   /**
