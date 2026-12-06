@@ -50,6 +50,15 @@ public interface IDeviceAgentService
         DeviceAgentKioskUnlockCodeRequest? request,
         string operatorName);
 
+    /// <summary>单台平板的锁机设置：跟随策略 / 强制锁机 / 强制不锁。每次修改记一行 DeviceAgentKioskOverrideChange。</summary>
+    Task<ApiResponse<DeviceAgentDeviceDto>> SetKioskOverrideAsync(
+        string? deviceId,
+        DeviceAgentSetKioskOverrideRequest? request,
+        string operatorName);
+
+    /// <summary>这台平板锁机设置的修改记录，新的在前，最多 50 条。</summary>
+    Task<ApiResponse<List<DeviceAgentKioskOverrideChangeDto>>> GetKioskOverrideHistoryAsync(string? deviceId);
+
     // 查找设备
     Task<ApiResponse<DeviceAgentLocationHistoryDto>> GetLocationHistoryAsync(string? deviceId, int? days);
     Task<ApiResponse<DeviceAgentDeviceDto>> RequestFindDeviceCommandAsync(
@@ -413,7 +422,8 @@ public sealed partial class DeviceAgentService(
             Restrictions = document.Restrictions,
             // 正文里写成 null（手改过的旧正文）时按两项都不管下发。
             Screen = document.Screen ?? new DeviceAgentScreenPolicy(),
-            Kiosk = ToWireKiosk(document.Kiosk, device.StoreCode, device.EnrolledAtUtc, UtcNow),
+            // 单台平板的锁机设置（强制锁机 / 强制不锁）在这里叠上去；管家只看结果，不知道是哪一层定的。
+            Kiosk = ToWireKiosk(document.Kiosk, device.StoreCode, device.EnrolledAtUtc, UtcNow, device.KioskOverride),
             FindDevice = new DeviceAgentWireFindDevicePolicy
             {
                 Enabled = IsFindDeviceInScope(document.FindDevice, device.StoreCode),
@@ -450,16 +460,44 @@ public sealed partial class DeviceAgentService(
             || (findDevice.StoreCodes ?? []).Any(code => string.Equals(code, storeCode, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
-    /// 把总部保存的锁机要求算成「这台平板该怎样」。不在范围内只发 {"enabled": false}；
+    /// 总部对这台平板的锁机要求：先看策略总开关，再看本机设置，最后才按门店范围。
+    /// <list type="number">
+    /// <item>总开关关着（或没有 kiosk 一节）→ 不锁，来源 policyOff。本机设成强制锁机也不锁：总开关是「一键全解」的退路，不能被单台设置越过。</item>
+    /// <item>本机强制锁机 → 锁；强制不锁 → 不锁。来源 device。</item>
+    /// <item>跟随策略（含库里为空、写了不认识的值）→ 按 <see cref="IsKioskInScope"/>，来源 store。</item>
+    /// </list>
+    /// </summary>
+    internal static DeviceAgentKioskDecision ResolveKiosk(
+        DeviceAgentKioskPolicy? kiosk,
+        string storeCode,
+        string? kioskOverride)
+    {
+        if (kiosk is not { Enabled: true })
+        {
+            return new DeviceAgentKioskDecision(false, DeviceAgentKioskEffectiveSources.PolicyOff);
+        }
+
+        return DeviceAgentKioskOverrideModes.Normalize(kioskOverride) switch
+        {
+            DeviceAgentKioskOverrideModes.Lock => new DeviceAgentKioskDecision(true, DeviceAgentKioskEffectiveSources.Device),
+            DeviceAgentKioskOverrideModes.Unlock => new DeviceAgentKioskDecision(false, DeviceAgentKioskEffectiveSources.Device),
+            _ => new DeviceAgentKioskDecision(IsKioskInScope(kiosk, storeCode), DeviceAgentKioskEffectiveSources.Store),
+        };
+    }
+
+    /// <summary>
+    /// 把总部保存的锁机要求算成「这台平板该怎样」。不锁的只发 {"enabled": false}；
+    /// 要锁的（按门店在范围内，或本机强制锁机）发同一份锁机内容，名单、最近任务等都沿用策略里 kiosk 那一节。
     /// 三个受管包由管家自己加，从名单里剔掉（保存时已经拒收，这里防的是手改过的正文）。
     /// </summary>
     internal static DeviceAgentWireKioskPolicy ToWireKiosk(
         DeviceAgentKioskPolicy? kiosk,
         string storeCode,
         DateTime enrolledAtUtc,
-        DateTime now)
+        DateTime now,
+        string? kioskOverride = null)
     {
-        if (!IsKioskInScope(kiosk, storeCode))
+        if (!ResolveKiosk(kiosk, storeCode, kioskOverride).Locked)
         {
             return DeviceAgentWireKioskPolicy.Disabled;
         }
@@ -805,20 +843,24 @@ public sealed partial class DeviceAgentService(
         var photoCounts = await LoadUploadedPhotoCountsAsync(latestPhoto.Values.Select(item => item.CommandId).ToList());
         var findDevice = await LoadFindDevicePolicyAsync();
         var batteryAlerts = await LoadOpenBatteryAlertsAsync();
+        var kiosk = await LoadKioskPolicyAsync();
         var now = UtcNow;
         return ApiResponse<List<DeviceAgentDeviceDto>>.OK(
             devices.Select(item =>
                 {
                     var photo = latestPhoto.GetValueOrDefault(item.Id);
-                    return ToDto(
+                    return WithKioskOverride(
+                        ToDto(
+                            item,
+                            latestLockReset.GetValueOrDefault(item.Id),
+                            latestFind.GetValueOrDefault(item.Id),
+                            findDevice,
+                            now,
+                            batteryAlerts.GetValueOrDefault(item.Id),
+                            photo,
+                            photo is null ? 0 : photoCounts.GetValueOrDefault(photo.CommandId)),
                         item,
-                        latestLockReset.GetValueOrDefault(item.Id),
-                        latestFind.GetValueOrDefault(item.Id),
-                        findDevice,
-                        now,
-                        batteryAlerts.GetValueOrDefault(item.Id),
-                        photo,
-                        photo is null ? 0 : photoCounts.GetValueOrDefault(photo.CommandId));
+                        kiosk);
                 })
                 .ToList());
     }
@@ -1093,15 +1135,18 @@ public sealed partial class DeviceAgentService(
             ? new Dictionary<long, int>()
             : await LoadUploadedPhotoCountsAsync([latestPhoto.CommandId]);
         var batteryAlerts = await LoadOpenBatteryAlertsAsync(device.Id);
-        return ToDto(
+        return WithKioskOverride(
+            ToDto(
+                device,
+                latestLockReset.GetValueOrDefault(device.Id),
+                latestFind.GetValueOrDefault(device.Id),
+                await LoadFindDevicePolicyAsync(),
+                UtcNow,
+                batteryAlerts.GetValueOrDefault(device.Id),
+                latestPhoto,
+                latestPhoto is null ? 0 : photoCounts.GetValueOrDefault(latestPhoto.CommandId)),
             device,
-            latestLockReset.GetValueOrDefault(device.Id),
-            latestFind.GetValueOrDefault(device.Id),
-            await LoadFindDevicePolicyAsync(),
-            UtcNow,
-            batteryAlerts.GetValueOrDefault(device.Id),
-            latestPhoto,
-            latestPhoto is null ? 0 : photoCounts.GetValueOrDefault(latestPhoto.CommandId));
+            await LoadKioskPolicyAsync());
     }
 
     /// <summary>每条 photo 指令已经传上来几张（含后来删掉 / 过期的）。</summary>
@@ -1857,15 +1902,12 @@ public sealed partial class DeviceAgentService(
         var browser = kiosk.Browser ?? new DeviceAgentKioskBrowserPolicy();
         var storeCodes = CleanStoreCodes(kiosk.StoreCodes);
 
-        // 1、2：范围必须明确选出来；门店数上限与其它范围一致。
+        // 2：门店数上限与其它范围一致。
+        // 1（12-06 设备级锁机起放开）：打开总开关时门店名单可以留空——留空仍然不代表全部门店，
+        // 而是「没有门店按门店锁，只锁设成强制锁机的平板」，用来单独锁一两台测试机。
         if (storeCodes.Count > MaxPilotStores)
         {
             return (null, $"锁机范围最多 {MaxPilotStores} 家门店");
-        }
-
-        if (kiosk.Enabled && !kiosk.AllStores && storeCodes.Count == 0)
-        {
-            return (null, "启用锁机时要选门店，或明确选择全部门店");
         }
 
         // 3：锁机之后只有管家能装收银 App。

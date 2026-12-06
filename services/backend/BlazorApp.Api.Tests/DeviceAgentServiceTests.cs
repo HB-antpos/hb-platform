@@ -26,7 +26,7 @@ namespace BlazorApp.Api.Tests;
 /// 安卓平板「设备管家」服务端：开通码一次性、本机凭据认证、策略校验与下发、心跳、吊销，
 /// 以及下发给管家的 JSON 字段名（管家的解析器按名字取，改名等于改接口）。
 /// </summary>
-public sealed class DeviceAgentServiceTests : IDisposable
+public sealed partial class DeviceAgentServiceTests : IDisposable
 {
     private const string StoreCode = "1042";
     private static readonly string RustdeskSha = new('b', 64);
@@ -1505,6 +1505,9 @@ public sealed class DeviceAgentServiceTests : IDisposable
             [nameof(DeviceAgentAdminController.ChangeDeviceStore)] = Permissions.DeviceRegistration.Manage,
             // 锁机应答码用现有的「管」，不新增权限码。
             [nameof(DeviceAgentAdminController.CreateKioskUnlockCode)] = Permissions.DeviceRegistration.Manage,
+            // 单台平板的锁机设置与应答码一样能决定一台平板锁不锁，用同一个「管」；修改记录沿用「看」。
+            [nameof(DeviceAgentAdminController.SetKioskOverride)] = Permissions.DeviceRegistration.Manage,
+            [nameof(DeviceAgentAdminController.GetKioskOverrideHistory)] = Permissions.DeviceRegistration.View,
             // 查找设备：看位置与下定位 / 响铃各一个权限码，都不跟着「管理设备注册」发出去。
             [nameof(DeviceAgentAdminController.GetLocations)] = Permissions.DeviceRegistration.DeviceAgent.ViewLocation,
             [nameof(DeviceAgentAdminController.Locate)] = Permissions.DeviceRegistration.DeviceAgent.FindDevice,
@@ -1792,13 +1795,12 @@ public sealed class DeviceAgentServiceTests : IDisposable
             });
 
     [Fact]
-    public async Task 锁机_保存校验_方案第1到13条逐条拒收_不启用时字段照样校验()
+    public async Task 锁机_保存校验_方案第2到13条逐条拒收_名单留空放行_不启用时字段照样校验()
     {
         await SeedCashierBuildAsync(20, new string('a', 64));
         var service = CreateService();
         var rejected = new (string Name, DeviceAgentPolicyDocument Document)[]
         {
-            ("1 启用但没选范围", KioskDocument(kiosk => kiosk.StoreCodes = [])),
             ("2 门店不存在", KioskDocument(kiosk => kiosk.StoreCodes = ["9999"])),
             ("2 门店超过上限", KioskDocument(kiosk => kiosk.StoreCodes = Enumerable.Range(1, 201).Select(index => $"S{index}").ToList())),
             ("3 收银 App 管理没启用", KioskDocument(cashierEnabled: false)),
@@ -1864,6 +1866,8 @@ public sealed class DeviceAgentServiceTests : IDisposable
             ("维护名单可以放应用商店、系统安装器和系统设置", KioskDocument(kiosk =>
                 kiosk.MaintenancePackages = ["com.android.vending", "com.google.android.packageinstaller", "com.android.settings"])),
             ("全部门店不用选名单", KioskDocument(kiosk => { kiosk.AllStores = true; kiosk.StoreCodes = []; })),
+            // 1（12-06 设备级锁机起放开）：名单留空不再拒收，含义是「只锁设成强制锁机的平板」，仍然不代表全部门店。
+            ("1 启用但名单留空", KioskDocument(kiosk => kiosk.StoreCodes = [])),
             ("宽限 0 和 1440 都行", KioskDocument(kiosk => kiosk.EnrollGraceMinutes = 1440)),
             ("Chrome 限网站", KioskDocument(kiosk => kiosk.Browser.AllowedUrls = ["example.com", ".hotbargain.vip"])),
             ("浏览器关着时包名照样是 Chrome", KioskDocument(kiosk => kiosk.Browser.Enabled = false)),

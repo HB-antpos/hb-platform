@@ -9,12 +9,13 @@ import {
   getDeviceAgentConnectivity,
   getDeviceAgentFindDeviceStatus,
   getDeviceAgentKnownValue,
+  isDeviceAgentKioskOverrideInactive,
   type DeviceAgentAge,
   type DeviceAgentCommandStage,
   type DeviceAgentPhotoCommandState,
   type DeviceAgentPhotoPhase,
 } from "./logic";
-import type { DeviceAgentDevice, DeviceAgentKioskState } from "./types";
+import type { DeviceAgentDevice, DeviceAgentKioskOverrideMode, DeviceAgentKioskState } from "./types";
 
 export type DeviceAgentTone = "ok" | "warn" | "info" | "muted" | "danger";
 
@@ -98,6 +99,41 @@ export function getDeviceAgentKioskTag(device: DeviceAgentDevice, t: Translate):
   };
 }
 
+const KIOSK_OVERRIDE_TONES: Record<DeviceAgentKioskOverrideMode, DeviceAgentTone> = {
+  follow: "muted",
+  // 强制锁机同「已锁」的蓝；强制不锁是逃出锁机的例外，用黄提醒。
+  lock: "info",
+  unlock: "warn",
+};
+
+/** 本机锁机设置的标签（锁机页卡片右上角）：跟随策略灰；强制锁机蓝、强制不锁黄；总开关关着、本机设置不起作用时一律灰。 */
+export function getDeviceAgentKioskOverrideModeTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel {
+  const mode = device.kioskOverride;
+  return {
+    tone: isDeviceAgentKioskOverrideInactive(device) ? "muted" : KIOSK_OVERRIDE_TONES[mode],
+    label: t(`deviceAgent:kioskOverride.mode.${mode}`),
+    icon: mode === "unlock" ? "lock-open-variant-outline" : mode === "lock" ? "lock-outline" : "file-cog-outline",
+  };
+}
+
+/** 列表卡片在锁机状态旁标「本机强制」：只有强制锁机 / 强制不锁才标；已吊销的不标（卡片本来就不显示标签）。 */
+export function getDeviceAgentKioskOverrideTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
+  if (device.revokedAtUtc || device.kioskOverride === "follow") return null;
+  return {
+    tone: isDeviceAgentKioskOverrideInactive(device) ? "muted" : KIOSK_OVERRIDE_TONES[device.kioskOverride],
+    label: t(`deviceAgent:kioskOverride.tag.${device.kioskOverride}`),
+    icon: "cellphone-cog",
+  };
+}
+
+/** 「实际生效」一行（总部要求这台平板锁不锁）：「锁 · 本机强制」「不锁 · 策略里锁机总开关关着」。平板此刻锁没锁另看 kioskState。 */
+export function formatDeviceAgentKioskEffective(device: DeviceAgentDevice, t: Translate): string {
+  return t("deviceAgent:kioskOverride.effectiveLine", {
+    value: t(`deviceAgent:kioskOverride.effectiveValue.${device.kioskEffectiveLocked ? "locked" : "unlocked"}`),
+    source: t(`deviceAgent:kioskOverride.source.${device.kioskEffectiveSource}`),
+  });
+}
+
 /** 卡片上的「能否查找」：可查找（唤醒通道连着时注明秒级送达）/ 未开查找 / 等上报；已吊销不显示。 */
 export function getDeviceAgentFindTag(device: DeviceAgentDevice, t: Translate): DeviceAgentTagModel | null {
   const status = getDeviceAgentFindDeviceStatus(device);
@@ -144,6 +180,8 @@ export const DEVICE_AGENT_ERROR_KEYS: Record<string, string> = Object.fromEntrie
     "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED",
     "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE",
     "DEVICE_AGENT_PHOTO_NOT_FOUND",
+    // 本机锁机设置没存进去（可重试）
+    "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED",
   ].map((code) => [code, `deviceAgent:errors.${code}`]),
 );
 

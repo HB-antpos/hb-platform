@@ -108,7 +108,8 @@
     "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "这台平板 24 小时内的拍照次数已经用完，到时间后才能再拍",
     "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "照片存储暂时不可用（服务器没配置好或读不出来），请稍后重试或联系管理员",
     "DEVICE_AGENT_PHOTO_NOT_FOUND": "照片已删除、已过期或不存在，请刷新",
-    "DEVICE_AGENT_PHOTO_HELD": "这张照片在保全中，要先取消保全才能删除"
+    "DEVICE_AGENT_PHOTO_HELD": "这张照片在保全中，要先取消保全才能删除",
+    "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "本机锁机设置保存失败，请稍后重试"
   },
   "kiosk": {
     "state": {
@@ -370,6 +371,71 @@
     },
     "detail": "原因",
     "unlockAction": "生成应答码"
+  },
+  "kioskOverride": {
+    "title": "本机锁机设置",
+    "mode": {
+      "follow": "跟随策略",
+      "lock": "强制锁机",
+      "unlock": "强制不锁"
+    },
+    "modeHint": {
+      "follow": "按策略里锁机的门店范围决定：门店在范围里就锁，不在就不锁。",
+      "lock": "门店不在锁机范围里也锁；锁机内容（名单里的 App、最近任务等）沿用策略里锁机那一节。",
+      "unlock": "门店在锁机范围里也不锁。"
+    },
+    "tag": {
+      "lock": "本机强制锁机",
+      "unlock": "本机强制不锁"
+    },
+    "effective": "实际生效",
+    "effectiveValue": {
+      "locked": "锁",
+      "unlocked": "不锁"
+    },
+    "source": {
+      "policyOff": "策略里锁机总开关关着",
+      "store": "跟随策略，按门店",
+      "device": "本机强制"
+    },
+    "effectiveLine": "{{value}} · {{source}}",
+    "effectiveHint": "「实际生效」是按当前策略和本机设置，总部要求这台平板锁不锁；平板此刻的情况看上面的「锁机状态」。",
+    "inactive": "本机设成了「{{mode}}」，但策略里锁机总开关关着，本机设置暂不起作用。",
+    "policyOffHint": "策略里锁机总开关现在关着，这个设置暂不起作用，总部打开总开关后才生效。",
+    "lastChange": "最近一次修改",
+    "lastChangeValue": "{{by}} · {{at}}",
+    "never": "没有改过，一直跟随策略。",
+    "note": "备注",
+    "revokedNote": "这台平板已经吊销，不能再改本机设置。",
+    "action": "修改本机锁机设置",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "只对这一台平板生效。改了之后最长约 15 分钟（平板下一次同步）生效；店员在平板桌面页点「立即同步」则马上生效。",
+      "modeLabel": "设置为",
+      "current": "当前",
+      "noteLabel": "这次修改的备注（选填）",
+      "notePlaceholder": "例如：单独锁这台测试机",
+      "noteCount": "{{count}} / {{max}}",
+      "noteTooLong": "备注最多 {{max}} 个字",
+      "unchanged": "换一个设置，或填写和现在不同的备注，才能保存。",
+      "save": "保存"
+    },
+    "confirmTitle": "修改这台平板的锁机设置？",
+    "confirmContent": "{{store}} 的这台平板（{{device}}）：从「{{from}}」改为「{{to}}」。",
+    "confirmNoteOnly": "{{store}} 的这台平板（{{device}}）只改备注，锁机设置仍是「{{mode}}」。",
+    "confirmNoteLine": "备注：{{note}}",
+    "confirmEffect": {
+      "follow": "改回按策略里锁机的门店范围决定锁不锁，下一次同步（约 15 分钟内）生效。",
+      "lock": "这台平板会在约 15 分钟内锁上（店员在平板桌面页点「立即同步」则马上锁上）。店里要解开需要向总部要应答码。",
+      "unlock": "这台平板不再按门店锁：门店在锁机范围里也不锁。现在锁着的话，下一次同步（约 15 分钟内）解开。"
+    },
+    "confirmSuspended": "这台平板正在用应答码解除锁机：改成强制锁机不会提前结束解除，要等解除到期（最长 24 小时）或总部改动策略后才会锁上。",
+    "confirmSelfReleased": "这台平板的桌面页连续崩溃后自动解除了锁机：要等策略版本变化才会再锁，改本机设置不会让它马上锁上。",
+    "confirmOk": "保存",
+    "success": "已保存，平板下一次同步（最长约 15 分钟）生效",
+    "successNote": "备注已保存",
+    "failed": "本机锁机设置没有保存成功，请稍后重试",
+    "invalidRequest": "设置或备注不合规（备注最多 200 字），请检查后重试"
   },
   "states": {
     "notAllowed": "你的账号没有「查看设备注册」权限，看不到受管平板。",

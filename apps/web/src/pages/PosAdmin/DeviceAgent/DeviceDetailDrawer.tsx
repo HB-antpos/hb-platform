@@ -12,6 +12,7 @@ import {
   formatDeviceAgentUpgradeWindow,
 } from './cells'
 import FindDeviceSection from './FindDeviceSection'
+import { KioskOverrideEditor, KioskOverrideEffective, KioskOverrideHistory } from './KioskOverrideSection'
 import {
   DEVICE_AGENT_CASHIER_PACKAGE,
   DEVICE_AGENT_RUSTDESK_PACKAGE,
@@ -52,6 +53,8 @@ interface DeviceDetailDrawerProps {
   /** 当前账号能不能生成锁机应答码（与「管设备注册」同一个权限）；不能就不显示按钮。 */
   canCreateUnlockCode: boolean
   onCreateUnlockCode: (device: DeviceAgentDevice) => void
+  /** 当前账号能不能改本机锁机设置（强制锁机 / 强制不锁，与「管设备注册」同一个权限）；不能就只读显示。 */
+  canEditKioskOverride: boolean
   /** 当前账号有没有「查找受管平板」权限（立即定位 / 响铃）；没有就不显示按钮。 */
   canFindDevice: boolean
   /** 当前账号有没有「查看受管平板位置」权限；没有就不显示任何位置信息。 */
@@ -75,6 +78,7 @@ export default function DeviceDetailDrawer({
   onResetLockPassword,
   canCreateUnlockCode,
   onCreateUnlockCode,
+  canEditKioskOverride,
   canFindDevice,
   canViewLocation,
   canTakePhoto,
@@ -259,6 +263,23 @@ export default function DeviceDetailDrawer({
                 ) : null}
                 {kiosk ? null : <Typography.Text type="secondary">{t('deviceAgent.kioskDetail.notReported')}</Typography.Text>}
               </Space>
+            </Descriptions.Item>
+            {/* 本机锁机设置：先看总部要求（策略 + 本机设置），再改、再看谁改过；下面才是平板上报的明细。按平板换一份状态（key）。 */}
+            <Descriptions.Item label={t('deviceAgent.kioskOverride.effective')} span={2}>
+              <KioskOverrideEffective device={device} />
+            </Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.kioskOverride.setting')} span={2}>
+              <KioskOverrideEditor
+                key={`kiosk-override-${device.deviceId}`}
+                device={device}
+                storeLabel={storeLabel}
+                canEdit={canEditKioskOverride}
+                onDeviceUpdated={onDeviceUpdated}
+                onReloadDevices={onReloadDevices}
+              />
+            </Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.kioskOverride.latest')} span={2}>
+              <KioskOverrideHistory key={`kiosk-override-history-${device.deviceId}`} device={device} />
             </Descriptions.Item>
             {kiosk ? (
               <>

@@ -302,4 +302,54 @@ assert.equal(buildDeviceAgentDevicePath("d-1", "stop-ring"), "/device-agent/admi
   assert.equal(getDeviceAgentErrorCode(error), "DEVICE_AGENT_PHOTO_NOT_FOUND");
 }
 
+// ───────── 本机锁机设置（设备级锁机）：设备行新字段；缺字段或认不出的按跟随策略、不锁、总开关关着 ─────────
+{
+  const device = normalizeDeviceAgentDevice({
+    deviceId: "d-1",
+    storeCode: "1042",
+    kioskState: "LOCKED",
+    kioskOverride: "lock",
+    kioskOverrideNote: "单独锁这台测试机",
+    kioskOverrideChangedAtUtc: "2026-12-06T10:00:00Z",
+    kioskOverrideChangedBy: "SeanPan",
+    kioskEffectiveLocked: true,
+    kioskEffectiveSource: "device",
+  });
+  assert.equal(device.kioskOverride, "lock");
+  assert.equal(device.kioskOverrideNote, "单独锁这台测试机");
+  assert.equal(device.kioskOverrideChangedAtUtc, "2026-12-06T10:00:00Z");
+  assert.equal(device.kioskOverrideChangedBy, "SeanPan");
+  assert.equal(device.kioskEffectiveLocked, true);
+  assert.equal(device.kioskEffectiveSource, "device");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d", kioskOverride: "unlock", kioskEffectiveSource: "store" }).kioskOverride, "unlock");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d", kioskEffectiveSource: "store" }).kioskEffectiveSource, "store");
+
+  const legacy = normalizeDeviceAgentDevice({ deviceId: "d-2", kioskState: "LOCKED" });
+  assert.equal(legacy.kioskOverride, "follow", "旧版主后台：按跟随策略");
+  assert.equal(legacy.kioskOverrideNote, null);
+  assert.equal(legacy.kioskOverrideChangedAtUtc, null);
+  assert.equal(legacy.kioskOverrideChangedBy, null);
+  assert.equal(legacy.kioskEffectiveLocked, false, "旧版主后台：按不要求锁机");
+  assert.equal(legacy.kioskEffectiveSource, "policyOff", "与「不锁」一致，也与主后台 DTO 默认值一致");
+
+  const weird = normalizeDeviceAgentDevice({
+    deviceId: "d-3",
+    kioskOverride: "LOCK_FOREVER",
+    kioskEffectiveLocked: "true",
+    kioskEffectiveSource: "somewhere",
+    kioskOverrideNote: "   ",
+    kioskOverrideChangedBy: "x".repeat(300),
+  });
+  assert.equal(weird.kioskOverride, "follow", "认不出的模式不能当成强制锁机 / 强制不锁");
+  assert.equal(weird.kioskEffectiveLocked, false, "只认明确的 true");
+  assert.equal(weird.kioskEffectiveSource, "policyOff");
+  assert.equal(weird.kioskOverrideNote, null, "空白备注当没有");
+  assert.equal(weird.kioskOverrideChangedBy?.length, 101, "修改人按短字段截断");
+  assert.equal(normalizeDeviceAgentDevice({ deviceId: "d-4", kioskOverride: 1 }).kioskOverride, "follow");
+
+  // 请求路径：PUT devices/{id}/kiosk-override（设备编号转义）
+  assert.equal(buildDeviceAgentDevicePath("d-1", "kiosk-override"), "/device-agent/admin/devices/d-1/kiosk-override");
+  assert.equal(buildDeviceAgentDevicePath("a/b", "kiosk-override"), "/device-agent/admin/devices/a%2Fb/kiosk-override");
+}
+
 console.log("device-agent api-normalization ok");

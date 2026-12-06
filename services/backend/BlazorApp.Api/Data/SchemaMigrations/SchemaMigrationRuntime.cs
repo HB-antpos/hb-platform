@@ -376,6 +376,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyDeviceAgentPhotoAsync(CancellationToken cancellationToken);
 
+    Task ApplyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2398,6 +2402,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             DeviceAgentPhotoSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentKioskOverrideSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 设备表四个新列与修改记录表的列、主键与索引签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentKioskOverrideAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentKioskOverrideSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

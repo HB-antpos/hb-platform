@@ -18,6 +18,9 @@ import type {
   DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentHeartbeatWakeChannel,
   DeviceAgentKioskAttentionReason,
+  DeviceAgentKioskEffectiveSource,
+  DeviceAgentKioskOverrideMode,
+  DeviceAgentKioskOverrideRequest,
   DeviceAgentKioskState,
   DeviceAgentKioskUnlockAction,
   DeviceAgentLocation,
@@ -50,6 +53,8 @@ const KIOSK_STATES: DeviceAgentKioskState[] = [
 const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
   "STATE", "PENDING_TOO_LONG", "MAINTENANCE_EXPIRED", "RUSTDESK_ACCESSIBILITY_OFF",
 ];
+const KIOSK_OVERRIDE_MODES: DeviceAgentKioskOverrideMode[] = ["follow", "lock", "unlock"];
+const KIOSK_EFFECTIVE_SOURCES: DeviceAgentKioskEffectiveSource[] = ["policyOff", "store", "device"];
 const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ["Pending", "Done", "Failed", "Unsupported", "Unknown", "Expired", "Cancelled"];
 // 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
 const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/;
@@ -228,6 +233,11 @@ function normalizeHeartbeat(value: unknown): DeviceAgentHeartbeat | null {
 
 // ───────────────────────── 设备与指令 ─────────────────────────
 
+/** 本机锁机设置：认不出（或旧版主后台没返回）的按跟随策略，不能凭空当成强制锁机 / 强制不锁（与网页端一致）。 */
+function normalizeKioskOverrideMode(value: unknown): DeviceAgentKioskOverrideMode {
+  return KIOSK_OVERRIDE_MODES.includes(value as DeviceAgentKioskOverrideMode) ? (value as DeviceAgentKioskOverrideMode) : "follow";
+}
+
 export function normalizeDeviceAgentCommand(value: unknown): DeviceAgentCommand | null {
   const raw = asRecord(value);
   const commandId = asNullableNumber(raw.commandId);
@@ -274,6 +284,16 @@ export function normalizeDeviceAgentDevice(value: unknown): DeviceAgentDevice {
     kioskAttentionReason: KIOSK_ATTENTION_REASONS.includes(raw.kioskAttentionReason as DeviceAgentKioskAttentionReason)
       ? (raw.kioskAttentionReason as DeviceAgentKioskAttentionReason)
       : null,
+    // 本机锁机设置（设备级锁机）：旧版主后台不返回时按跟随策略、总部要求不锁、来源 policyOff（与「不锁」一致，
+    // 也与主后台 DTO 的默认值、网页端同一口径）。备注、修改人仍按不可信文本收上限。
+    kioskOverride: normalizeKioskOverrideMode(raw.kioskOverride),
+    kioskOverrideNote: clip(asNullableString(raw.kioskOverrideNote)),
+    kioskOverrideChangedAtUtc: asNullableString(raw.kioskOverrideChangedAtUtc),
+    kioskOverrideChangedBy: clipShort(asNullableString(raw.kioskOverrideChangedBy)),
+    kioskEffectiveLocked: raw.kioskEffectiveLocked === true,
+    kioskEffectiveSource: KIOSK_EFFECTIVE_SOURCES.includes(raw.kioskEffectiveSource as DeviceAgentKioskEffectiveSource)
+      ? (raw.kioskEffectiveSource as DeviceAgentKioskEffectiveSource)
+      : "policyOff",
     // 旧版主后台不返回这几项：按不在范围、没上报、不能下指令处理。
     findDeviceInScope: raw.findDeviceInScope === true,
     findDeviceReporting: raw.findDeviceReporting === true,
@@ -626,6 +646,19 @@ export async function fetchDeviceAgentPhotoDataUri(photoId: string, signal?: Abo
     throw code ? Object.assign(new Error(code), { code, cause: error }) : error;
   }
   return toDeviceAgentPhotoDataUri(data);
+}
+
+/**
+ * 改这台平板的锁机设置（DeviceRegistration.Manage）：跟随策略 / 强制锁机 / 强制不锁 + 选填备注。
+ * 返回改完的这一行（含「总部要求锁不锁、来源」）；什么都没变时主后台不写记录、照样回当前这一行。已吊销的平板会被拒。
+ */
+export async function putDeviceAgentKioskOverride(
+  deviceId: string,
+  request: DeviceAgentKioskOverrideRequest,
+): Promise<DeviceAgentDevice> {
+  const apiClient = await getApiClient();
+  const response = await apiClient.put(buildDeviceAgentDevicePath(deviceId, "kiosk-override"), request);
+  return normalizeDeviceAgentDevice(response.data);
 }
 
 /**

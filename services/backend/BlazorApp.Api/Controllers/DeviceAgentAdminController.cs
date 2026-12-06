@@ -66,6 +66,23 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
         return ToResult(await service.CreateKioskUnlockCodeAsync(deviceId, request, OperatorName));
     }
 
+    /// <summary>
+    /// 单台平板的锁机设置：跟随策略 / 强制锁机 / 强制不锁。权限与生成应答码相同（Manage）——两者都能决定一台平板锁不锁。
+    /// 返回改完之后的设备（含「总部要求锁不锁、来源」）。
+    /// </summary>
+    [HttpPut("devices/{deviceId}/kiosk-override")]
+    [Authorize(Policy = Permissions.DeviceRegistration.Manage)]
+    public async Task<IActionResult> SetKioskOverride(
+        string deviceId,
+        [FromBody] DeviceAgentSetKioskOverrideRequest request) =>
+        ToResult(await service.SetKioskOverrideAsync(deviceId, request, OperatorName));
+
+    /// <summary>这台平板锁机设置的修改记录（谁、什么时候、从什么改成什么），新的在前。</summary>
+    [HttpGet("devices/{deviceId}/kiosk-override/history")]
+    [Authorize(Policy = Permissions.DeviceRegistration.View)]
+    public async Task<IActionResult> GetKioskOverrideHistory(string deviceId) =>
+        ToResult(await service.GetKioskOverrideHistoryAsync(deviceId));
+
     /// <summary>查找设备：位置历史（最新在前）。坐标属于敏感数据，单独的权限码，且不许缓存。</summary>
     [HttpGet("devices/{deviceId}/locations")]
     [Authorize(Policy = Permissions.DeviceRegistration.DeviceAgent.ViewLocation)]
@@ -217,7 +234,8 @@ public sealed class DeviceAgentAdminController(IDeviceAgentService service) : Co
             // 没配照片存储、或存取失败：照约定下指令时回 409，取图 / 删除时回 503。
             DeviceAgentErrorCodes.PhotoStorageUnavailable when response is ApiResponse<DeviceAgentDeviceDto> => Conflict(response),
             DeviceAgentErrorCodes.PhotoStorageUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, response),
-            DeviceAgentErrorCodes.PolicySaveFailed => StatusCode(StatusCodes.Status500InternalServerError, response),
+            DeviceAgentErrorCodes.PolicySaveFailed or DeviceAgentErrorCodes.KioskOverrideSaveFailed =>
+                StatusCode(StatusCodes.Status500InternalServerError, response),
             _ => BadRequest(response),
         };
     }

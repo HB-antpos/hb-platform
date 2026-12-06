@@ -28,6 +28,36 @@ export type DeviceAgentKioskSystemUi = 'systemInfo' | 'home' | 'overview' | 'not
 /** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机（最长 24 小时，总部改动策略后的下一次同步提前恢复）。 */
 export type DeviceAgentKioskUnlockAction = 'maintenance15' | 'maintenance60' | 'maintenance240' | 'suspend'
 
+/**
+ * 单台平板的锁机设置（设备级）：follow 跟随策略按门店（默认）、lock 强制锁机（门店不在范围也锁）、unlock 强制不锁（门店在范围也不锁）。
+ * 策略里锁机总开关关着时，本机设置一律不起作用。
+ */
+export type DeviceAgentKioskOverrideMode = 'follow' | 'lock' | 'unlock'
+
+/**
+ * 总部要求这台平板锁不锁的依据（主后台按当前策略 + 本机设置算出）：
+ * policyOff 策略里锁机总开关关着，本机设置不起作用；store 跟随策略按门店；device 本机强制。
+ */
+export type DeviceAgentKioskEffectiveSource = 'policyOff' | 'store' | 'device'
+
+/** 本机锁机设置的一条修改记录（新的在前）。 */
+export interface DeviceAgentKioskOverrideHistoryItem {
+  id: number
+  /** 修改时平板登记的门店号。 */
+  storeCode: string | null
+  fromMode: DeviceAgentKioskOverrideMode
+  toMode: DeviceAgentKioskOverrideMode
+  note: string | null
+  changedBy: string | null
+  changedAtUtc: string | null
+}
+
+export interface DeviceAgentSetKioskOverridePayload {
+  mode: DeviceAgentKioskOverrideMode
+  /** 选填，最多 200 字；去首尾空格后为空时提交 null。 */
+  note: string | null
+}
+
 /** 管家上报的锁机状态（主后台按白名单认过的）。 */
 export type DeviceAgentKioskState =
   | 'OFF'
@@ -340,6 +370,16 @@ export interface DeviceAgentDevice {
   /** 主后台按状态表判定的「需处理」；旧版主后台不返回，按不需要处理。 */
   kioskNeedsAttention: boolean
   kioskAttentionReason: DeviceAgentKioskAttentionReason | null
+  /** 本机锁机设置；旧版主后台不返回、或值认不出时按跟随策略。 */
+  kioskOverride: DeviceAgentKioskOverrideMode
+  /** 最近一次设置时的备注（最多 200 字）。 */
+  kioskOverrideNote: string | null
+  kioskOverrideChangedAtUtc: string | null
+  kioskOverrideChangedBy: string | null
+  /** 按当前策略 + 本机设置，总部要求这台平板锁不锁（平板实际状态看 kioskState）。旧版主后台不返回，按不锁。 */
+  kioskEffectiveLocked: boolean
+  /** 上面那个要求的依据；旧版主后台不返回、或值认不出时按 policyOff（与「不锁」一致）。 */
+  kioskEffectiveSource: DeviceAgentKioskEffectiveSource
   /** 当前策略的「查找设备」覆盖这台平板。旧版主后台不返回，按不覆盖处理。 */
   findDeviceInScope: boolean
   /** 最近一次心跳里带着位置一节：管家支持并已开始上报。 */
@@ -586,8 +626,9 @@ export interface DeviceAgentKioskBrowserPolicy {
 }
 
 /**
- * 锁机：把平板锁成只能用收银 App 和必要的系统设置。范围与管家自升级同一种写法：
- * 指定门店，或明确打开「全部」；门店留空不代表全部。不启用时各项照样保存（方便先配好再开），只是不下发。
+ * 锁机：把平板锁成只能用收银 App 和必要的系统设置。按门店的范围：指定门店，或明确打开「全部」；
+ * 门店留空不代表全部，而是没有门店按门店锁、只锁在平板详情里设成「强制锁机」的平板（单台平板可设强制锁机 / 强制不锁）。
+ * enabled 是总开关：关着时任何本机设置都不起作用。不启用时各项照样保存（方便先配好再开），只是不下发。
  */
 export interface DeviceAgentKioskPolicy {
   enabled: boolean
