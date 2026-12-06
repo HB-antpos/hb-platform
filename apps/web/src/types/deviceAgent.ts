@@ -25,7 +25,7 @@ export type DeviceAgentKioskSettingsAccess = 'full' | 'none'
 /** 锁机时保留的系统界面。overview、notifications 要求同时有 home（系统接口本身的要求）。 */
 export type DeviceAgentKioskSystemUi = 'systemInfo' | 'home' | 'overview' | 'notifications' | 'powerMenu'
 
-/** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机直到下次同步。 */
+/** 应答码能做的事：维护模式 15 分钟 / 1 小时 / 4 小时（锁不退，临时多放维护名单），或解除锁机（最长 24 小时，总部改动策略后的下一次同步提前恢复）。 */
 export type DeviceAgentKioskUnlockAction = 'maintenance15' | 'maintenance60' | 'maintenance240' | 'suspend'
 
 /** 管家上报的锁机状态（主后台按白名单认过的）。 */

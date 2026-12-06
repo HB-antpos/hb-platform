@@ -90,7 +90,7 @@
   <string name="kiosk_unlock_expired">The code has expired. Press and hold Admin unlock again to get a new one.</string>
   <string name="kiosk_unlock_not_enrolled">This tablet isn\'t registered with head office yet, so reply codes can\'t be used.</string>
   <string name="kiosk_unlock_maintenance">Maintenance mode is on. Minutes until it ends: %1$d</string>
-  <string name="kiosk_unlock_suspended">Kiosk mode is off. It will lock again after the tablet next syncs with head office.</string>
+  <string name="kiosk_unlock_suspended">Kiosk mode is off for up to 24 hours. If head office changes the policy, it locks again at the next sync.</string>
 
   <string name="find_wake_channel">Find device</string>
   <string name="find_wake_notification">HB Device Agent: Find device is on</string>
