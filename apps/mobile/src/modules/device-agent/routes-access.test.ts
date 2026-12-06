@@ -8,6 +8,7 @@ import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
 import { TAB_PATHS, getVisibleTabRouteNames } from "../navigation/default-route";
 import { buildWorkbenchSections } from "../navigation/workbench";
 import { getRoleMenuDefinitions } from "../identity-admin/role-menu-catalog";
+import { buildAccess } from "../../shared/utils/access";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = resolve(here, "../../..");
@@ -63,6 +64,45 @@ assert.equal(
 );
 assert.equal(resolveDeviceAgentAccess(false, has("DeviceRegistration.View"), false).canView, false, "未登录不可用");
 assert.equal(resolveDeviceAgentAccess(true, () => true, true).canFindDevice, false, "iOS 审核离线会话不可用");
+// 生产上 Admin 角色名下没有任何授权行，靠角色名放行：用 buildAccess 的 hasPermission 判断，管理员要看到全部按钮。
+for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
+  const access = buildAccess({
+    userGUID: "admin",
+    userGuid: "admin",
+    stores: [],
+    username: "admin",
+    email: "",
+    storeNames: [],
+    roleNames: [role],
+    permissions: [],
+  });
+  assert.deepEqual(
+    resolveDeviceAgentAccess(true, access.hasPermission, false),
+    { canView: true, canViewLocation: true, canFindDevice: true, canResetLockPassword: true, canCreateUnlockCode: true },
+    `${role} 没有授权行也要看到设备管家全部按钮`,
+  );
+}
+{
+  const storeManager = buildAccess({
+    userGUID: "manager",
+    userGuid: "manager",
+    stores: [],
+    username: "manager",
+    email: "",
+    storeNames: [],
+    roleNames: ["StoreManager"],
+    permissions: ["DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"],
+  });
+  assert.deepEqual(
+    resolveDeviceAgentAccess(true, storeManager.hasPermission, false),
+    { canView: true, canViewLocation: true, canFindDevice: false, canResetLockPassword: false, canCreateUnlockCode: false },
+    "非管理员按授权行逐项判断",
+  );
+}
+assert.ok(
+  readText("src/modules/device-agent/hooks.ts").includes("useAuthStore((state) => state.access.hasPermission)"),
+  "入口与按钮统一用 auth-store 里 buildAccess 的 hasPermission，不自己比对 permissions 列表",
+);
 
 // ───────── 路径与缓存键 ─────────
 assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId=a%2Fb%20c");

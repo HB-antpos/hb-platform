@@ -12,7 +12,11 @@ import {
 import { deviceAgentKeys } from "./routes";
 import type { DeviceAgentDevice, DeviceAgentFindCommandType } from "./types";
 
-/** 当前账号在设备管家里能做什么（见 access.ts 的接口对照表）。 */
+/**
+ * 当前账号在设备管家里能做什么（见 access.ts 的接口对照表）。
+ * 权限判断统一用 auth-store 里 buildAccess() 给的 hasPermission：Admin / 管理员 / SuperAdmin / 超级管理员按角色名放行
+ * （生产上 Admin 角色名下没有授权行），不要改成自己比对 permissions 列表。
+ */
 export function useDeviceAgentAccess() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasPermission = useAuthStore((state) => state.access.hasPermission);
