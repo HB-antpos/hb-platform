@@ -457,7 +457,7 @@
     "emptyBattery": "没有电池异常的平板",
     "emptyLost": "没有丢失的平板"
   },
-  "webOnlyNote": "改策略、登记新平板、吊销、改门店请到网页端（表单多，手机上不顺手）",
+  "webOnlyNote": "登记新平板、吊销、改门店请到网页端",
   "counts": {
     "all": "全部",
     "lost": "丢失",

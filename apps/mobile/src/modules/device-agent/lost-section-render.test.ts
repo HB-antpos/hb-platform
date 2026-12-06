@@ -40,7 +40,7 @@ const precheck = {
 };
 const NO_ACCESS: DeviceAgentAccess = {
   canView: true, canViewLocation: false, canFindDevice: false, canResetLockPassword: false, canCreateUnlockCode: false,
-  canSetKioskOverride: false, canTakePhoto: false, canViewPhoto: false, canManageLost: false, canViewLostPin: false,
+  canSetKioskOverride: false, canEditPolicy: false, canTakePhoto: false, canViewPhoto: false, canManageLost: false, canViewLostPin: false,
 };
 
 async function run() {

@@ -6,6 +6,7 @@ import { DEVICE_AGENT_PERMISSIONS, resolveDeviceAgentAccess } from "./access";
 import {
   buildDeviceAgentDetailHref,
   buildDeviceAgentListHref,
+  buildDeviceAgentPolicyCategoryHref,
   DEFAULT_DEVICE_AGENT_DETAIL_TAB,
   DEVICE_AGENT_DETAIL_TABS,
   DEVICE_AGENT_LOST_NOTIFICATION_TYPES,
@@ -48,6 +49,7 @@ const ALL_DEVICE_AGENT_ACCESS = {
   canResetLockPassword: true,
   canCreateUnlockCode: true,
   canSetKioskOverride: true,
+  canEditPolicy: true,
   canTakePhoto: true,
   canViewPhoto: true,
   canManageLost: true,
@@ -60,6 +62,7 @@ assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), 
   canResetLockPassword: false,
   canCreateUnlockCode: false,
   canSetKioskOverride: false,
+  canEditPolicy: false,
   canTakePhoto: false,
   canViewPhoto: false,
   canManageLost: false,
@@ -136,6 +139,19 @@ assert.deepEqual(
   assert.equal(resolveDeviceAgentAccess(true, () => true, true).canSetKioskOverride, false, "iOS 审核离线会话不可用");
 }
 {
+  // 策略：看要 View，改要 Manage（主后台 PUT policy 同一个码），不新增权限码；只有 View 时策略页只读。
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false).canEditPolicy, false);
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.Manage"), false).canEditPolicy, true);
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.Manage"), false).canEditPolicy, false, "没有 View 读不到策略，也改不了");
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canEditPolicy, false, "iOS 审核离线会话不可用");
+  const controller = readFileSync(
+    resolve(repoRoot, "services/backend/BlazorApp.Api/Controllers/DeviceAgentAdminController.cs"),
+    "utf8",
+  );
+  assert.ok(/\[HttpGet\("policy"\)\]\s*\[Authorize\(Policy = Permissions\.DeviceRegistration\.View\)\]/.test(controller), "主后台看策略仍是 View");
+  assert.ok(/\[HttpPut\("policy"\)\]\s*\[Authorize\(Policy = Permissions\.DeviceRegistration\.Manage\)\]/.test(controller), "主后台改策略仍是 Manage");
+}
+{
   // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
   const locationOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"), false);
   assert.equal(locationOnly.canViewLocation, true);
@@ -191,6 +207,7 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
       canResetLockPassword: false,
       canCreateUnlockCode: false,
       canSetKioskOverride: false,
+      canEditPolicy: false,
       canTakePhoto: false,
       canViewPhoto: false,
       canManageLost: false,
@@ -210,6 +227,7 @@ assert.equal(buildDeviceAgentDetailHref("a/b c"), "/device-agent/detail?deviceId
 assert.equal(buildDeviceAgentDetailHref("d-1", "battery"), "/device-agent/detail?deviceId=d-1&tab=battery");
 assert.equal(buildDeviceAgentListHref(), "/device-agent");
 assert.equal(buildDeviceAgentListHref("battery"), "/device-agent?filter=battery");
+assert.equal(buildDeviceAgentPolicyCategoryHref("findDevice"), "/device-agent/policy/findDevice");
 assert.equal(parseDeviceAgentDetailTab(undefined), "find", "缺 tab 参数退回默认页签");
 assert.equal(parseDeviceAgentDetailTab("Battery"), "find", "大小写不同不认");
 {
@@ -290,7 +308,7 @@ assert.deepEqual(
   getRoleMenuDefinitions("zh").find((item) => item.platform === "mobile" && item.key === "device-agent")?.permissionCodes,
   ["DeviceRegistration.View"],
 );
-for (const file of ["_layout.tsx", "index.tsx", "detail.tsx"]) {
+for (const file of ["_layout.tsx", "index.tsx", "detail.tsx", "policy/_layout.tsx", "policy/index.tsx", "policy/[category].tsx"]) {
   assert.ok(existsSync(resolve(mobileRoot, "app/(shell)/device-agent", file)), `缺少路由文件 ${file}`);
 }
 
@@ -375,6 +393,18 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "lost-case-sheets.tsx",
     "lost-pin-sheet.tsx",
     "lost-form.tsx",
+    "policy-entry.tsx",
+    "policy-shell.tsx",
+    "policy-draft.tsx",
+    "policy-hooks.ts",
+    "policy-overview-screen.tsx",
+    "policy-category-screen.tsx",
+    "policy-category-forms.tsx",
+    "policy-ui.tsx",
+    "policy-sheet-parts.tsx",
+    "policy-choice-sheets.tsx",
+    "policy-value-sheets.tsx",
+    "policy-save-sheets.tsx",
   ]
     .map((file) => readText(`${moduleDir}/${file}`))
     .join("\n");
@@ -387,6 +417,7 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "react-native-paper",
     "react-native-safe-area-context",
     "expo-router",
+    "expo-router/react-navigation",
     "expo-linking",
     "expo-clipboard",
     "@tanstack/react-query",
@@ -426,6 +457,21 @@ assert.ok(readText("src/shared/i18n/i18n.ts").includes('"deviceAgent"'), "i18n n
     "改完把返回的这一行写回列表缓存；失败重读列表",
   );
   assert.ok(readText(`${moduleDir}/list-screen.tsx`).includes("getDeviceAgentKioskOverrideTag(device, t)"), "列表卡片在锁机状态旁标「本机强制」");
+
+  // 策略编辑：保存只有一个出口（核对弹层里的按钮）；远程拍照原来关着时开关点不动；离开守卫等拦截解除后再放行。
+  const policySave = readText(`${moduleDir}/policy-save-sheets.tsx`);
+  const policyForms = readText(`${moduleDir}/policy-category-forms.tsx`);
+  const policyShell = readText(`${moduleDir}/policy-shell.tsx`);
+  assert.equal((policySave.match(/void save\(\)/g) ?? []).length, 1, "保存只能从核对弹层的按钮发出");
+  for (const file of ["policy-ui.tsx", "policy-overview-screen.tsx", "policy-category-screen.tsx", "policy-category-forms.tsx", "policy-shell.tsx"]) {
+    assert.ok(!/\bsave\(/.test(readText(`${moduleDir}/${file}`)), `${file} 不能绕过核对直接保存`);
+  }
+  assert.ok(policySave.includes("disabled={remaining > 0 || impactUnknown || changes.length === 0}"), "没逐条确认完、算不出影响几台都不能保存");
+  assert.ok(policyForms.includes("disabled={!photoWasOn && !photo.enabled}"), "手机上不能打开远程拍照（要先法务确认、提前 14 天书面告知）");
+  assert.ok(
+    /if \(guarded \|\| !action\) return;[\s\S]*navigation\.dispatch\(\{ \.\.\.action, source: action\.source \}\)/.test(policyShell),
+    "拦截还在时不能重发离开动作（SDK 58 会再拦一次）；重发要显式写回 source，否则从底部导航离开会走不掉",
+  );
 
   const unlock = readText(`${moduleDir}/unlock-code-sheet.tsx`);
   assert.ok(!unlock.includes("useQuery") && !unlock.includes("setQueryData"), "应答码不进查询缓存");

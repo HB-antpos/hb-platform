@@ -457,7 +457,7 @@
     "emptyBattery": "No tablets with battery alerts",
     "emptyLost": "No lost tablets"
   },
-  "webOnlyNote": "Change the policy, register new tablets, revoke or change store on the web (the forms are long for a phone).",
+  "webOnlyNote": "Register new tablets, revoke or change store on the web.",
   "counts": {
     "all": "All",
     "lost": "Lost",

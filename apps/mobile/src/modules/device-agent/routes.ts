@@ -2,7 +2,13 @@
 export const DEVICE_AGENT_ROUTES = {
   home: "/device-agent",
   detail: "/device-agent/detail",
+  policy: "/device-agent/policy",
 } as const;
+
+/** 策略的分类页地址（分类名见 policy-model.ts 的 DEVICE_AGENT_POLICY_CATEGORIES，页面只认那 7 个）。 */
+export function buildDeviceAgentPolicyCategoryHref(category: string): string {
+  return `${DEVICE_AGENT_ROUTES.policy}/${encodeURIComponent(category)}`;
+}
 
 /**
  * 平板详情的五个页签，顺序即页面顺序；不带 tab 参数时停在第一个「查找设备」（远程照片也在这一页）。
@@ -86,6 +92,9 @@ export const deviceAgentKeys = {
   all: ["device-agent"] as const,
   devices: () => ["device-agent", "devices"] as const,
   policyVersion: () => ["device-agent", "policy-version"] as const,
+  // 整份策略（列表页的策略入口与策略编辑页共用）；门店名称只用来显示和选门店。
+  policy: () => ["device-agent", "policy"] as const,
+  stores: () => ["device-agent", "stores"] as const,
   locations: (deviceId: string, days: number) => ["device-agent", "locations", deviceId, days] as const,
   // 远程照片只缓存元数据（不含图片字节，图片只放在组件状态里）；拍照前检查不留缓存，每次打开弹层重新查。
   photos: (deviceId: string, days: number) => ["device-agent", "photos", deviceId, days] as const,
