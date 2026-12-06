@@ -1,9 +1,11 @@
 // 点击推送的去向映射：全部分支。
 import assert from "node:assert/strict";
 import { buildFaceHubRoute, parseFaceHubParams, resolveFaceHubActiveTab, type FaceHubTabKey } from "../navigation/face-hub";
+import { buildDeviceAgentListHref } from "../device-agent/routes";
 import { resolveNotificationTarget } from "../notifications/logic";
 import {
   FACE_HIT_PUSH_PARAMS,
+  PUSH_TYPE_DEVICE_AGENT_PREFIX,
   PUSH_TYPE_FACE_UNWELCOME_EXPIRING,
   PUSH_TYPE_FACE_UNWELCOME_HIT,
   resolvePushTarget,
@@ -40,6 +42,33 @@ for (const type of ["approval.submitted", "approval.decided", "store.price_updat
 assert.deepEqual(resolvePushTarget("interface.changed", {}), INBOX);
 assert.deepEqual(resolvePushTarget("faces.x", {}), INBOX);
 
+// 设备管家类（device-agent.*，推送敏感前缀）→ 通知收件箱：推送 data 只有 notificationId 与 type，没有 deviceId
+assert.equal(PUSH_TYPE_DEVICE_AGENT_PREFIX, "device-agent.", "与后端 ExpoPushOptions.DefaultSensitiveTypePrefixes 里的前缀一致");
+for (const type of ["device-agent.photo-uploaded", "device-agent.something-new", "device-agent.", "  device-agent.photo-uploaded  "]) {
+  assert.deepEqual(resolvePushTarget(type, { notificationId: "n1", type }), INBOX, `${type} 落到收件箱`);
+}
+assert.deepEqual(
+  resolvePushTarget("device-agent.photo-uploaded", { notificationId: "n1", type: "device-agent.photo-uploaded", deviceId: "0123456789abcdef0123456789abcdef" }),
+  INBOX,
+  "即使推送 data 里多带了 deviceId 也不在推送这层跳：权限判断与设备编号校验在收件箱那边",
+);
+{
+  // 推送落到收件箱后，用户在收件箱里点同一条通知（站内通知的 data 带 deviceId）才进该平板详情
+  const inboxTarget = resolveNotificationTarget(
+    { type: "device-agent.photo-uploaded", data: { deviceId: "0123456789abcdef0123456789abcdef", commandId: "7" } },
+    { canViewHits: false, canViewList: false, canOpenDeviceAgent: true },
+  );
+  assert.equal(inboxTarget.kind === "route" ? inboxTarget.routeName : inboxTarget.kind, "device-agent-detail");
+  // 推送 data 本身（没有 deviceId）在收件箱规则下也不会跳：两边口径一致
+  assert.deepEqual(
+    resolveNotificationTarget(
+      { type: "device-agent.photo-uploaded", data: { notificationId: "n1", type: "device-agent.photo-uploaded" } },
+      { canViewHits: false, canViewList: false, canOpenDeviceAgent: true },
+    ),
+    { kind: "none" },
+  );
+}
+
 // 未知 / 缺字段 → 通知收件箱
 for (const type of [undefined, null, "", "   ", 42, {}, [], true]) {
   assert.deepEqual(resolvePushTarget(type, undefined), INBOX, `type=${JSON.stringify(type)} 落到收件箱`);
@@ -70,9 +99,9 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
   assert.equal(pushTarget.kind, "face-hub");
   if (pushTarget.kind === "face-hub") {
     const combos = [
-      { canViewHits: true, canViewList: true },
-      { canViewHits: true, canViewList: false },
-      { canViewHits: false, canViewList: true },
+      { canViewHits: true, canViewList: true, canOpenDeviceAgent: true },
+      { canViewHits: true, canViewList: false, canOpenDeviceAgent: false },
+      { canViewHits: false, canViewList: true, canOpenDeviceAgent: false },
     ];
     for (const access of combos) {
       const visibleTabs: FaceHubTabKey[] = [];
@@ -80,7 +109,9 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
       if (access.canViewList) visibleTabs.push("list");
       const inboxTarget = resolveNotificationTarget({ type: "face.unwelcome-hit" }, access);
       assert.equal(inboxTarget.kind, "route");
-      if (inboxTarget.kind !== "route") continue;
+      if (inboxTarget.kind !== "route" || inboxTarget.routeName !== "face-hub") {
+        assert.fail("疑似命中在收件箱里必须进 face-hub");
+      }
       const label = JSON.stringify(access);
       const pushTab = resolveFaceHubActiveTab(visibleTabs, pushTarget.params.tab);
       assert.equal(pushTab, inboxTarget.params.tab, `${label}：推送与收件箱落在同一个一级页签`);
@@ -91,6 +122,43 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
       }
     }
   }
+}
+
+// ───────── 设备管家电池告警 / 每日汇总 ─────────
+// 两者都在 device-agent. 敏感前缀下：推送只有 notificationId 与 type。
+{
+  const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";
+  const batteryList = { kind: "device-agent", href: "/device-agent?filter=battery" } as const;
+  const canOpen = { canViewHits: false, canViewList: false, canOpenDeviceAgent: true };
+
+  // 电池告警：推送定位不到是哪台 → 收件箱；在收件箱点同一条（站内 data 带 deviceId）才进该平板的「电池」页签
+  for (const data of [
+    { notificationId: "n1", type: "device-agent.battery-alert" },
+    { notificationId: "n1", type: "device-agent.battery-alert", deviceId },
+    undefined,
+  ]) {
+    assert.deepEqual(resolvePushTarget("device-agent.battery-alert", data), INBOX, `data=${JSON.stringify(data)} 落到收件箱`);
+  }
+  assert.deepEqual(resolvePushTarget("  device-agent.battery-alert ", {}), INBOX, "前后空白容忍");
+  assert.deepEqual(
+    resolveNotificationTarget({ type: "device-agent.battery-alert", data: { deviceId, storeCode: "1042", alertType: "OVERHEAT" } }, canOpen),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId, tab: "battery" } },
+  );
+
+  // 每日汇总：落点不依赖 data → 直接进设备管家列表 · 只看电池异常，与收件箱点同一条一致
+  assert.deepEqual(resolvePushTarget("device-agent.battery-daily", { notificationId: "n2", type: "device-agent.battery-daily" }), batteryList);
+  assert.deepEqual(resolvePushTarget("  device-agent.battery-daily ", {}), batteryList, "前后空白容忍");
+  assert.deepEqual(resolvePushTarget("device-agent.battery-daily"), batteryList, "data 省略也可以");
+  const inboxDaily = resolveNotificationTarget({ type: "device-agent.battery-daily", data: { date: "2026-12-06" } }, canOpen);
+  assert.ok(inboxDaily.kind === "route" && inboxDaily.routeName === "device-agent-list");
+  if (inboxDaily.kind === "route" && inboxDaily.routeName === "device-agent-list") {
+    assert.equal(buildDeviceAgentListHref(inboxDaily.params.filter), batteryList.href, "推送与收件箱同一落点");
+  }
+  // 进不了设备管家：收件箱只标已读；推送交给列表页自己显示「没有权限」
+  assert.deepEqual(
+    resolveNotificationTarget({ type: "device-agent.battery-daily" }, { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
+    { kind: "none" },
+  );
 }
 
 console.log("push-routing.test.ts: ok");

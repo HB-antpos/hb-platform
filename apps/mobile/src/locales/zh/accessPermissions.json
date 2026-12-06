@@ -195,6 +195,30 @@
       "name": "管理设备开通码",
       "description": "Web 页面 /system/device-registration - 为可管理分店创建和撤销一次性 POS 设备开通码"
     },
+    "DeviceRegistration.DeviceAgent.BatteryAlert": {
+      "name": "接收受管平板电池提醒",
+      "description": "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）"
+    },
+    "DeviceRegistration.DeviceAgent.ResetLockPassword": {
+      "name": "重置受管平板锁屏密码",
+      "description": "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"
+    },
+    "DeviceRegistration.DeviceAgent.ViewLocation": {
+      "name": "查看受管平板位置",
+      "description": "Web 页面 /system/device-agent - 查看受管安卓平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.FindDevice": {
+      "name": "查找受管平板",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.TakePhoto": {
+      "name": "远程拍照（受管平板）",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"
+    },
+    "DeviceRegistration.DeviceAgent.ViewPhoto": {
+      "name": "查看受管平板远程照片",
+      "description": "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"

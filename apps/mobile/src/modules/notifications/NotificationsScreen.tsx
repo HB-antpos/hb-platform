@@ -1,11 +1,16 @@
 // 通知收件箱：按时间倒序的站内消息，下拉刷新、无限滚动、回到前台刷新；点击即标已读，右上「全部已读」。
 // 标题与正文是后端固定的英文文案，中英文界面都原样展示；只有界面文字（已读、优先级、门店、时间）走 i18n。
-// 点击疑似命中通知进「人脸比对」合并页（有抓拍权限进抓拍的黑名单未读，否则进名单的命中复核），其他类型按未知类型兜底（只标已读，不跳转）。本期不做 SignalR 与系统推送。
+// 点击疑似命中通知进「人脸比对」合并页（有抓拍权限进抓拍的黑名单未读，否则进名单的命中复核）；
+// 点击「远程拍照已传回照片」进设备管家该平板详情的「查找设备」页签（能进设备管家且 data.deviceId 合法才跳）；
+// 点击「电池告警」进该平板详情的「电池」页签（data.deviceId 不合法时进设备管家列表），「电池每日汇总」进设备管家列表的「电池异常」筛选
+// （都要能进设备管家，否则只标已读）；其他类型按未知类型兜底（只标已读，不跳转）。本期不做 SignalR 与系统推送。
 import { useEffect, useState } from "react";
 import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, type Href } from "expo-router";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { resolveDeviceAgentAccess } from "@/modules/device-agent/access";
+import { buildDeviceAgentDetailHref, buildDeviceAgentListHref } from "@/modules/device-agent/routes";
 import { FACE_SOFT, FaceCard, FaceScreenFrame, FaceScreenMessage, Tag, faceStyles } from "@/modules/face-match/ui";
 import { buildFaceHubRoute, resolveFaceHubTabs } from "@/modules/navigation/face-hub";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -37,6 +42,7 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
   const router = useRouter();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasPermission = useAuthStore((state) => state.access.hasPermission);
+  const isReviewGuard = useAuthStore((state) => state.iosReviewOfflineGuardActive);
   const { query, items, unreadCount, refresh } = useNotificationInbox(true);
   const markRead = useMarkNotificationsRead();
   const markAllRead = useMarkAllNotificationsRead();
@@ -44,7 +50,9 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
   const [snack, setSnack] = useState("");
   // 合并页的页签各按各自权限显示：命中页签、名单页签各自能不能打开决定点开命中通知后去哪一页。
   const hubTabs = isAuthenticated ? resolveFaceHubTabs(hasPermission) : [];
-  const targetAccess = { canViewHits: hubTabs.includes("hits"), canViewList: hubTabs.includes("list") };
+  // 能不能进设备管家与设备管家页面同一口径（access.ts 的 canView，与 useDeviceAgentAccess 入参一致），进不去的不跳转。
+  const canOpenDeviceAgent = resolveDeviceAgentAccess(isAuthenticated, hasPermission, isReviewGuard).canView;
+  const targetAccess = { canViewHits: hubTabs.includes("hits"), canViewList: hubTabs.includes("list"), canOpenDeviceAgent };
 
   const describeError = (error: unknown) =>
     resolveLocalizedErrorMessage(error, { t, language, fallbackKey: "errors.generic", allowRawMessageInChinese: false });
@@ -73,7 +81,10 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
       markRead.mutate([item.id], { onError: (error) => setSnack(describeError(error)) });
     }
     const target = resolveNotificationTarget(item, targetAccess);
-    if (target.kind === "route") router.push(buildFaceHubRoute(target.params));
+    if (target.kind !== "route") return;
+    if (target.routeName === "face-hub") router.push(buildFaceHubRoute(target.params));
+    else if (target.routeName === "device-agent-detail") router.push(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab) as Href);
+    else router.push(buildDeviceAgentListHref(target.params.filter) as Href);
   };
 
   const onMarkAll = () => {
