@@ -485,7 +485,13 @@ function ReturnScreenContent({
             <Notice
               icon="alert-outline"
               testID="return-stale-warning"
-              text={t("order.stale")}
+              text={t(
+                state.capacities.some(
+                  (capacity) => capacity.method === "card" && capacity.originalRefundAvailable,
+                )
+                  ? "order.staleSquareVerified"
+                  : "order.stale",
+              )}
               tone="warning"
             />
           ) : null}

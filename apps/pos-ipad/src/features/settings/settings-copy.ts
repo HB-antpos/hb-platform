@@ -184,7 +184,7 @@ export const settingsEnglishCopy = {
   "square.codePending": "Code pending",
   "square.direct": "Connect directly to Square",
   "square.directHint":
-    "Card payments go straight to Square instead of through the HQ server. If Square can't be reached, payments go through the HQ server as before. HQ must also turn this on for the store.",
+    "Card payments go straight to Square instead of through the HQ server. If Square can't be reached, payments go through the HQ server as before. While the HQ server is unreachable, Square payments taken on this register can still be refunded to the original card. HQ must also turn this on for the store.",
   "square.directUnsupported":
     "This register's device code can't be used for a direct connection. Contact HQ.",
   "square.directSaveFirst": "Save and enable Square on this register first.",
@@ -196,6 +196,7 @@ export const settingsEnglishCopy = {
   "square.directNoAccess": "No access yet",
   "square.directPending": "Waiting to register with HQ",
   "square.directPendingCount": "{{count}} payment(s)",
+  "square.directPendingBoth": "{{count}} payment(s), {{refunds}} refund(s)",
   "square.directCheck": "Check again",
   "action.test": "Test",
   "eyebrow.eftpos": "EFTPOS",
@@ -721,6 +722,8 @@ export const settingsEnglishCopy = {
     "Read the impact above, then scan a real employee barcode with device registration permission. Cached, emergency and cross-store authorization is rejected. The barcode is used once and is not saved.",
   "confirmation.squareDirectPending":
     "{{count}} Square payment(s) are not registered with HQ yet. After this action they can't be refunded from the register.",
+  "confirmation.squareDirectClaims":
+    "{{count}} direct Square refund(s) are not confirmed by HQ yet. After this action they can't be confirmed, and HQ will treat them as suspicious. Tell HQ first.",
   "confirmation.forceSkipped": "Will be skipped:",
   "confirmation.forceReregisterWarning":
     "Forcing the change skips the local work above. It stays on this device and is not deleted, but it may never upload to the previous store. An unfinished card payment or the current cart will be abandoned. This cannot be undone and is recorded with the operator.",
@@ -1072,7 +1075,7 @@ export const settingsChineseCopy = {
   "square.codePending": "等待生成配对码",
   "square.direct": "直接连接 Square",
   "square.directHint":
-    "刷卡收款直接发给 Square，不经过总部服务器；连不上 Square 时自动改走总部服务器。总部也要给本店打开才生效。",
+    "刷卡收款直接发给 Square，不经过总部服务器；连不上 Square 时自动改走总部服务器。总部服务器连不上时，本机收的 Square 付款仍可退回原卡。总部也要给本店打开才生效。",
   "square.directUnsupported": "本机的设备号不能用于直接连接，请联系总部。",
   "square.directSaveFirst": "请先在本机保存并启用 Square。",
   "square.directStore": "总部对本店的设置",
@@ -1083,6 +1086,7 @@ export const settingsChineseCopy = {
   "square.directNoAccess": "还没有授权",
   "square.directPending": "等待向总部登记",
   "square.directPendingCount": "{{count}} 笔收款",
+  "square.directPendingBoth": "{{count}} 笔收款，{{refunds}} 笔退款",
   "square.directCheck": "重新检查",
   "action.test": "测试可用性",
   "eyebrow.eftpos": "刷卡终端",
@@ -1578,6 +1582,8 @@ export const settingsChineseCopy = {
     "阅读影响说明后，请重新扫描具备设备注册权限的真实员工条码。离线缓存、紧急登录及跨店授权均会被拒绝；条码仅使用一次且不会保存。",
   "confirmation.squareDirectPending":
     "还有 {{count}} 笔 Square 收款没有向总部登记。继续操作后，这些收款不能再从收银端退款。",
+  "confirmation.squareDirectClaims":
+    "还有 {{count}} 笔直接退给顾客的 Square 退款，总部还没有确认。继续操作后无法再确认，总部会把它们当成可疑退款，请先告诉总部。",
   "confirmation.forceSkipped": "将被跳过：",
   "confirmation.forceReregisterWarning":
     "强行换店会跳过上面这些本机业务：数据留在本机、不会删除，但可能再也无法上传到原分店；未完成的刷卡付款和当前购物车会作废。此操作不可撤销，并会记录操作人。",

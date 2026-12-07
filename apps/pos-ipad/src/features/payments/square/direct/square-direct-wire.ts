@@ -16,6 +16,8 @@ type SquareCreateCheckoutRequest = components["schemas"]["SquareCreateCheckoutRe
 type SquareCheckoutStatusResponse = components["schemas"]["SquareCheckoutStatusResponse"];
 type SquarePaymentStatusDto = components["schemas"]["SquarePaymentStatusDto"];
 type SquareMoneyDto = components["schemas"]["SquareMoneyDto"];
+type SquareRefundRequest = components["schemas"]["SquareRefundRequest"];
+type SquareRefundResponse = components["schemas"]["SquareRefundResponse"];
 
 /** 与 POS API、WPF 的默认接口版本一致。 */
 export const SQUARE_API_VERSION = "2026-01-22";
@@ -43,7 +45,7 @@ const SANDBOX_CHECKOUT_DEVICE_IDS: readonly string[] = [
   "da40d603-c2ea-4a65-8cfd-f42e36dab0c7",
 ];
 
-/** 能直连的五种收款请求。其他请求（退款、设置页、webhook）一律照旧走 POS API。 */
+/** 能直连的五种收款请求。退款另算，见 {@link parseSquareDirectRefund}；其他请求一律照旧走 POS API。 */
 export type SquareDirectRoute =
   | Readonly<{
       kind: "create";
@@ -61,6 +63,24 @@ export type SquareDirectRoute =
       paymentId: string;
     }>;
 
+/** 发起退款。先走 POS API，连不上才直连，和收款相反。 */
+export type SquareDirectRefundRoute = Readonly<{
+  kind: "refund";
+  environment: SquareEnvironmentName;
+  paymentId: string;
+  amountMoney: Readonly<{ amount: number; currency: string }>;
+  request: SquareRefundRequest;
+}>;
+
+/** 断线退款前直接向 Square 核对某一笔退款；平板没有对应的 POS API 请求。 */
+export type SquareDirectRefundQuery = Readonly<{
+  kind: "get-refund";
+  environment: SquareEnvironmentName;
+  refundId: string;
+}>;
+
+export type SquareDirectCall = SquareDirectRoute | SquareDirectRefundRoute | SquareDirectRefundQuery;
+
 export type SquareDirectHttpRequest = Readonly<{
   method: "GET" | "POST";
   url: string;
@@ -69,6 +89,7 @@ export type SquareDirectHttpRequest = Readonly<{
 }>;
 
 const CHECKOUTS_PATH = "/api/v1/square/checkouts";
+const REFUNDS_PATH = "/api/v1/square/refunds";
 const CHECKOUT_ROUTE = /^\/api\/v1\/square\/checkouts\/([^/?#]+)(?:\/(cancel|dismiss))?$/u;
 const PAYMENT_ROUTE = /^\/api\/v1\/square\/payments\/([^/?#]+)$/u;
 
@@ -105,7 +126,26 @@ export function parseSquareDirectRoute(
   return null;
 }
 
-export function buildSquareDirectRequest(route: SquareDirectRoute): SquareDirectHttpRequest {
+/** 认出发起退款的请求。缺付款号、金额不是正整数的返回 null，原样交给 POS API。 */
+export function parseSquareDirectRefund(
+  request: HbposTransportRequest,
+): SquareDirectRefundRoute | null {
+  if (request.method !== "POST" || request.url !== REFUNDS_PATH) return null;
+  const refund = record(request.data) as SquareRefundRequest | null;
+  const environment = squareEnvironmentName(refund?.environment);
+  const { amountMoney } = optionalMoney("amountMoney", refund?.amountMoney);
+  return refund && environment && refund.paymentId && refund.idempotencyKey && (amountMoney?.amount ?? 0) > 0
+    ? {
+        kind: "refund",
+        environment,
+        paymentId: refund.paymentId,
+        amountMoney: { amount: amountMoney!.amount!, currency: amountMoney!.currency ?? "" },
+        request: refund,
+      }
+    : null;
+}
+
+export function buildSquareDirectRequest(route: SquareDirectCall): SquareDirectHttpRequest {
   const base = SQUARE_API_BASE_URLS[route.environment];
   switch (route.kind) {
     case "create":
@@ -133,6 +173,14 @@ export function buildSquareDirectRequest(route: SquareDirectRoute): SquareDirect
         url: `${base}terminals/checkouts/${encodeURIComponent(route.checkoutId)}/${route.kind}`,
         body: "{}",
       };
+    case "refund":
+      return { method: "POST", url: `${base}refunds`, body: JSON.stringify(refundBody(route.request)) };
+    case "get-refund":
+      return {
+        method: "GET",
+        url: `${base}refunds/${encodeURIComponent(route.refundId)}`,
+        body: null,
+      };
   }
 }
 
@@ -158,6 +206,19 @@ function createCheckoutBody(
       note: request.note ?? null,
       order_id: request.orderId ?? null,
     },
+  };
+}
+
+/** 与 HttpSquareTerminalRestClient.CreateRefundAsync 逐字段相同。平板不填原因，也要发 null，不能省略。 */
+function refundBody(request: SquareRefundRequest): unknown {
+  return {
+    idempotency_key: request.idempotencyKey ?? null,
+    payment_id: request.paymentId ?? null,
+    amount_money: {
+      amount: request.amountMoney?.amount ?? null,
+      currency: request.amountMoney?.currency ?? null,
+    },
+    reason: request.reason ?? null,
   };
 }
 
@@ -218,6 +279,57 @@ export function mapSquarePaymentResponse(body: unknown): SquarePaymentStatusDto 
     maskedCardNumber: maskedCardNumber(card?.last_4),
     authCode: trimmedText(cardDetails?.auth_result_code),
     refundIds: textList(payment.refund_ids),
+  };
+}
+
+/** Square 退款响应 → 和 POS API 相同的结果。读不出退款号返回 null，调用方不能当成功处理。 */
+export function mapSquareRefundResponse(
+  environment: SquareEnvironmentName,
+  body: unknown,
+): SquareRefundResponse | null {
+  const refund = record(record(body)?.refund);
+  const refundId = text(refund?.id);
+  if (!refund || !refundId?.trim()) return null;
+  return {
+    refundId,
+    environment,
+    status: text(refund.status),
+    paymentId: text(refund.payment_id),
+    ...optionalMoney("amountMoney", refund.amount_money),
+    updatedAt: instant(refund.updated_at),
+    createdAt: instant(refund.created_at),
+  };
+}
+
+/** 断线退款前要核对的付款信息，POS API 的付款结果里没有这几项。 */
+export type SquareRefundablePayment = Readonly<{
+  paymentId: string;
+  status: string;
+  currency: string;
+  totalCents: number;
+  /** 付款上写的已退金额。官方没写包不包括处理中的退款，所以还要逐笔查 refundIds。 */
+  refundedCents: number;
+  refundIds: readonly string[];
+  /** 这笔付款必须让顾客刷原卡才能退，按付款号退不了。 */
+  requiresCard: boolean;
+}>;
+
+export function mapSquareRefundablePayment(body: unknown): SquareRefundablePayment | null {
+  const payment = record(record(body)?.payment);
+  const paymentId = text(payment?.id);
+  const { total } = optionalMoney("total", payment?.total_money);
+  const refunded = payment?.refunded_money;
+  const { money } = optionalMoney("money", refunded);
+  // 已退金额没有这一项是 0；有却读不懂就当作核对失败，不能当 0。
+  if (!payment || !paymentId?.trim() || !total?.amount || (refunded != null && !money)) return null;
+  return {
+    paymentId,
+    status: (text(payment.status) ?? "").toUpperCase(),
+    currency: (total.currency ?? "").toUpperCase(),
+    totalCents: total.amount,
+    refundedCents: money?.amount ?? 0,
+    refundIds: textList(payment.refund_ids),
+    requiresCard: payment.refund_requires_card_presence === true,
   };
 }
 

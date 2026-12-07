@@ -960,6 +960,7 @@ test("Square 直连端口：改开关和领令牌都要支付设置权限和同�
     serverCheckedAtIso: null,
     credentialValidUntilIso: null,
     pendingCount: 0,
+    pendingClaimCount: 0,
   };
   const control = Object.assign(
     fakeControl({

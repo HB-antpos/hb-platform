@@ -1164,6 +1164,7 @@ test("Square 直连开关：经保护保存并写 POS_SETTING_CHANGE，摘要里
           serverCheckedAtIso: NOW,
           credentialValidUntilIso: null,
           pendingCount: 0,
+          pendingClaimCount: 0,
         }),
         subscribe: () => () => undefined,
         setEnabled: async (next) => {

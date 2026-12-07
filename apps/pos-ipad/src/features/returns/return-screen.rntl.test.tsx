@@ -53,6 +53,31 @@ test("原单已找到但没有可退商品时显示明确提示，而不是「�
   expect(screen.getByText(/no returnable items/i)).toBeTruthy();
 });
 
+test("断线查到的原单：银行卡不能原路退时说明原因；Square 核对通过时说明可以退回原卡", async () => {
+  for (const [substituteOnly, expected] of [
+    [true, /cannot be refunded to the original card/i],
+    [false, /Square confirmed the card payment directly/i],
+  ] as const) {
+    const context = screenReceiptContext();
+    const presenter = createScreenPresenter(new ScreenExecution(), {
+      receiptContext: {
+        ...context,
+        loadedFrom: "local",
+        returnRecordsMayBeStale: true,
+        tenderCapacities: context.tenderCapacities.map((capacity) =>
+          capacity.method === "card" && substituteOnly ? { ...capacity, substituteOnly } : capacity,
+        ),
+      },
+    });
+    const screen = await render(<ReturnScreen locale="en" presenter={presenter} />);
+    await fireEvent.changeText(screen.getByTestId("return-order-query"), "HB-1001");
+    await fireEvent.press(screen.getByTestId("return-order-search"));
+    await waitFor(() => expect(screen.getByTestId("return-stale-warning")).toBeTruthy());
+    expect(screen.getByText(expected)).toBeTruthy();
+    await screen.unmount();
+  }
+});
+
 test("小票退货覆盖查询、数量、容量选择、Unknown 恢复和成功页", async () => {
   expect(RETURN_MIN_TOUCH_TARGET).toBe(44);
   const execution = new ScreenExecution();

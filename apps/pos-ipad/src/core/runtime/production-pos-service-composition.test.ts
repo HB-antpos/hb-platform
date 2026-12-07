@@ -81,6 +81,7 @@ import type {
   DisplayStatus,
   ExternalCustomerDisplayPort,
   HeldOrderRecordRepositoryPort,
+  OutboxLease,
   SpecialProductItem,
   TerminalCartFence,
 } from "../contracts";
@@ -2910,6 +2911,60 @@ test("现金提交耐久化成功后立即触发履约，履约失败不改变�
     "sync-wake-started",
     "drain-started",
   ]);
+});
+
+test("Square 直连接进退货和订单上传：进退货页先准备令牌；网关 5xx 时问能不能断线退卡；传订单前先登记和认领", async () => {
+  const trace: string[] = [];
+  const dailyCloseUploads = new MemoryDailyCloseUploadRepository(new MemoryDailyCloseRepository());
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyCloseUploads,
+      orderSyncLeases: [
+        {
+          messageId: "message-1",
+          aggregateId: "order-1",
+          kind: "order-sync",
+          payloadJson: JSON.stringify({ orderGuid: "order-1" }),
+          attemptCount: 1,
+          leaseId: "lease-1",
+        },
+      ],
+    }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+      supervisorPermissions: [],
+      paymentBootstrap: {
+        ...emptyPaymentBootstrap(),
+        prepareSquareDirect: () => { trace.push("prepare"); },
+        squareOfflineRefund: {
+          isEnabled: () => { trace.push("offline-refund"); return true; },
+          canRefundToCard: async () => false,
+        },
+        squareDirectUploads: {
+          settleBeforeUpload: async () => { trace.push("settle"); },
+          uploadSucceeded: () => { trace.push("uploaded"); },
+        },
+      },
+      transport: {
+        async request() {
+          throw new HbposApiError("bad gateway", { kind: "http", status: 502, apiEnvelope: false });
+        },
+      } as HbposTransport,
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  if (services.returns.status !== "available") throw new Error("returns runtime should be available");
+  trace.length = 0;
+
+  const presenter = await services.returns.createPresenter();
+  assert.deepEqual(trace, ["prepare"]);
+  await presenter.loadReceipt("receipt-1");
+  assert.ok(trace.includes("offline-refund"), trace.join());
+
+  trace.length = 0;
+  await services.sync.requestDrain();
+  assert.deepEqual(trace, ["settle"], "没传成功就不算 POS API 已恢复");
 });
 
 test("生产退货服务按可信收银员作用域启用，缺少主管授权时明确不可用", async () => {
@@ -7659,6 +7714,8 @@ function databaseFor(
     specialProductCategories?: Partial<SpecialProductCategoriesRepositoryPort>;
     dailyClose?: DailyCloseRepositoryPort;
     dailyCloseUploads?: DailyCloseUploadRepositoryPort;
+    /** 配合 dailyCloseUploads 跑完整 drain 时，第一轮取到的待传订单。 */
+    orderSyncLeases?: OutboxLease[];
     /** 现金存入 / 取出仓储与上传端口的内存替身；缺省为各用例独立的空实例。 */
     cashMovements?: MemoryCashMovementStore;
     onSyncHistoryRestore?(): void;
@@ -7786,7 +7843,7 @@ function databaseFor(
     outbox: options.dailyCloseUploads
       ? {
           async enqueue() {},
-          async leaseReady() { return []; },
+          async leaseReady() { return options.orderSyncLeases?.splice(0) ?? []; },
           async nextReadyAtIso() { return null; },
           async markSucceeded() {},
           async releaseRetry() {},
@@ -9046,6 +9103,7 @@ test("设置重置目录与换绑经组合根写系统审计：换绑按新终�
           serverCheckedAtIso: null,
           credentialValidUntilIso: null,
           pendingCount: 0,
+          pendingClaimCount: 0,
         }),
         subscribe: () => () => undefined,
         setEnabled: async () => undefined,

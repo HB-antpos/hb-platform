@@ -21,6 +21,15 @@ export type {
   HbposTransportResponse,
 } from "@hb/pos-api-client/transport";
 
+/** POS API 没有回应，或前面的网关替它回了 5xx（不是我们的格式）。POS API 自己回的错误不算。 */
+export function isHbposApiUnreachable(error: unknown): boolean {
+  return (
+    error instanceof HbposApiError &&
+    (error.code === "NO_HTTP_RESPONSE" ||
+      (error.apiEnvelope === false && (error.status ?? 0) >= 500))
+  );
+}
+
 // iPad 报 iPadOS，安卓平板报 AndroidTablet；激活码与注册都要求和后端登记的平台精确一致。
 export const HBPOS_DEVICE_SYSTEM: DeviceSystem = CURRENT_DEVICE_SYSTEM;
 

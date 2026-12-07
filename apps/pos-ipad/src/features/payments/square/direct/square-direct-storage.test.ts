@@ -17,6 +17,7 @@ import {
   DEFAULT_SQUARE_DIRECT_SETTINGS,
   SquareDirectStateRepository,
   type SquareDirectPendingCheckout,
+  type SquareDirectPendingClaim,
 } from "./square-direct-state-repository";
 import { SQUARE_API_VERSION } from "./square-direct-wire";
 
@@ -151,6 +152,44 @@ test("本机开关默认关；损坏按关闭处理；待登记清单坏一条�
   }
 });
 
+test("待认领的退款单独存；坏一条只丢一条，金额读不懂的不留", async () => {
+  const db = new FakeAppSettings();
+  const repository = new SquareDirectStateRepository(db, () => "2026-12-07T00:00:00.000Z");
+  assert.deepEqual(await repository.loadClaims(), []);
+  const claim: SquareDirectPendingClaim = {
+    environment: "Production",
+    refundId: "refund-1",
+    paymentId: "payment-1",
+    amountCents: 250,
+    currency: "AUD",
+    cashierId: "cashier-1",
+    ...device,
+    createdAtIso: "2026-12-07T00:00:00.000Z",
+  };
+  const withoutCashier = { ...claim, refundId: "refund-2", cashierId: null };
+  await repository.saveClaims([claim, withoutCashier]);
+  assert.deepEqual(await repository.loadClaims(), [claim, withoutCashier]);
+  assert.deepEqual([...db.rows.keys()], ["square_direct_claims_v1"]);
+
+  db.rows.set(
+    "square_direct_claims_v1",
+    JSON.stringify([
+      1,
+      { ...claim, refundId: "" },
+      { ...claim, environment: "Other" },
+      { ...claim, amountCents: 0 },
+      { ...claim, amountCents: "250" },
+      { ...claim, createdAtIso: "昨天" },
+      claim,
+    ]),
+  );
+  assert.deepEqual(await repository.loadClaims(), [claim]);
+  for (const raw of ["{", "{}", "null"]) {
+    db.rows.set("square_direct_claims_v1", raw);
+    assert.deepEqual(await repository.loadClaims(), [], raw);
+  }
+});
+
 test("直连请求只带 Square 需要的头，正文不是 JSON 时不抛", async () => {
   const calls: unknown[] = [];
   const http = createSquareDirectHttpClient(async (url, init) => {
@@ -179,7 +218,16 @@ test("直连请求只带 Square 需要的头，正文不是 JSON 时不抛", asy
   ]);
 });
 
-test("直连日志只有动作、结果、状态码和结账号", () => {
+test("直连日志只有动作、结果、状态码和结账号或退款号", () => {
+  assert.deepEqual(
+    toSquareDirectLogDraft({
+      operation: "claim",
+      outcome: "succeeded",
+      environment: "Production",
+      refundId: "refund-1",
+    }).properties,
+    { operation: "claim", outcome: "succeeded", environment: "Production", refundId: "refund-1" },
+  );
   assert.deepEqual(
     toSquareDirectLogDraft({
       operation: "create",

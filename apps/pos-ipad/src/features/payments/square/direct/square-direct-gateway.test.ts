@@ -458,7 +458,12 @@ test("退款前先把归属和付款号补上，再把原请求交给 POS API；
   const refund: HbposTransportRequest = {
     method: "POST",
     url: "/api/v1/square/refunds",
-    data: { environment: "Production", idempotencyKey: "refund-1", paymentId: "payment-1" },
+    data: {
+      environment: "Production",
+      idempotencyKey: "refund-1",
+      paymentId: "payment-1",
+      amountMoney: { amount: 500, currency: "AUD" },
+    },
   };
   let online = false;
   const { clock, square, api, transport } = await setup({
@@ -481,7 +486,7 @@ test("退款前先把归属和付款号补上，再把原请求交给 POS API；
     "POST /api/v1/square/refunds",
   ]);
   assert.equal(api.calls.at(-1), refund);
-  assert.equal(square.calls.length, 1, "退款不直连（PR 5 再做）");
+  assert.equal(square.calls.length, 1, "POS API 通的时候退款不直连");
   const other = { ...refund, data: { ...(refund.data as object), paymentId: "payment-other" } };
   await transport.request(other);
   assert.equal(api.calls.at(-1), other);

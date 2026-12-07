@@ -315,6 +315,38 @@ test("小票退货当前收银员直通；完整非敏感行冻结入 ledger，�
   assert.equal(publicJson.includes("BARCODE"), false);
 });
 
+test("断线退货：Square 核对通过就原路退卡；核对不上时不会发出退卡", async () => {
+  for (const verified of [true, false]) {
+    const asked: unknown[] = [];
+    const harness = createHarness({
+      squareOfflineRefund: {
+        isEnabled: () => true,
+        canRefundToCard: async (input) => {
+          asked.push(input);
+          return verified;
+        },
+      },
+    });
+    const presenter = await harness.runtime.createPresenter();
+    assert.equal(await presenter.loadReceipt(ORDER_GUID), true);
+    assert.deepEqual(asked, [{ paymentId: "payment-1", remainingCents: 500 }]);
+    const line = presenter.getState().lines[0];
+    assert.ok(line);
+    assert.equal(presenter.setLineQuantity(line.id, 1), true);
+    assert.equal(
+      presenter.getState().capacities.find((capacity) => capacity.method === "card")?.originalRefundAvailable,
+      verified,
+    );
+
+    await presenter.confirm();
+    assert.deepEqual(
+      harness.onlineSubmits.filter((submit) => submit.method === "card").length,
+      verified ? 1 : 0,
+      String(verified),
+    );
+  }
+});
+
 test("小票确认按 AddReceiptLine → Confirm 两步主管授权，之后才允许 ledger/provider", async () => {
   const harness = createHarness({
     cashierPermissions: [POS_RETURN_PERMISSIONS.view],
@@ -1270,6 +1302,8 @@ type HarnessOptions = Readonly<{
   malformedAcknowledgementResult?: boolean;
   /** 查单走远程并返回一张带银行卡原支付的小票：生产里只有这种退货会产生 payment-provider 退款。 */
   remoteCardReceipt?: boolean;
+  /** 本机原单用 Square 刷卡付款，断线时由它回答能不能退回原卡。 */
+  squareOfflineRefund?: ProductionReturnRuntimeDependencies["squareOfflineRefund"];
   supervisorResolve?(record: ReturnSupervisorResolutionRecord): Promise<"declined" | "waiting">;
   supervisorDrain?(): Promise<unknown>;
   /** 在线退款 submit 直接抛错（模拟提供方 / 适配器异常，执行器会把它吞成「未知」）。 */
@@ -1371,13 +1405,22 @@ function createHarness(options: HarnessOptions = {}) {
     }),
     returnExecutionLedger: () => ledger,
   } as unknown as ProductionReturnRuntimeDependencies["database"];
+  const localOrder = (): LocalOrder => {
+    const order = receiptOrder();
+    return options.squareOfflineRefund
+      ? {
+          ...order,
+          tenders: [{ ...order.tenders[0]!, tenderGuid: "card-tender", method: "card", reference: "SQ:payment-1" }],
+        }
+      : order;
+  };
   const repositories = {
     orders: {
       async getByGuid(guid: string) {
-        return guid === ORDER_GUID ? receiptOrder() : null;
+        return guid === ORDER_GUID ? localOrder() : null;
       },
       async listLocal() {
-        return [receiptOrder()];
+        return [localOrder()];
       },
     },
   } as unknown as ProductionReturnRuntimeDependencies["repositories"];
@@ -1474,6 +1517,7 @@ function createHarness(options: HarnessOptions = {}) {
       },
     },
     acknowledgements,
+    squareOfflineRefund: options.squareOfflineRefund,
     ...(options.supervisorResolve
       ? { supervisorResolution: { resolve: options.supervisorResolve } }
       : {}),
