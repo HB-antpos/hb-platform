@@ -1,8 +1,9 @@
 import { AlertOutlined, FileSearchOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Badge, Button, Card, Checkbox, Empty, Input, Modal, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Badge, Button, Card, Divider, Empty, Input, Modal, Segmented, Select, Space, Tag, Tooltip, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { MeasuredTable } from '../../../components/MeasuredTable'
 import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
@@ -17,7 +18,6 @@ import { useAuthStore } from '../../../store/auth'
 import type { DeviceAgentDevice, DeviceAgentPolicy } from '../../../types/deviceAgent'
 import type { StoreOption } from '../../../types/deviceRegistration'
 import { P } from '../../../types/permissions'
-import { filterDeviceAgentBatteryAbnormal } from './batteryLogic'
 import {
   DeviceAgentAge,
   DeviceAgentAppCell,
@@ -40,16 +40,26 @@ import {
   DEVICE_AGENT_RUSTDESK_PACKAGE,
   countDeviceAgentAttention,
   findDeviceAgentApp,
-  isDeviceAgentAttention,
   resolveDeviceAgentErrorMessage,
 } from './logic'
 import LostBanner from './LostBanner'
 import LostCasesDrawer from './LostCasesDrawer'
-import { countDeviceAgentOpenLostCases, sortDeviceAgentLostFirst } from './lostLogic'
+import { countDeviceAgentOpenLostCases } from './lostLogic'
 import './lostMode.css'
 import PhotoAuditDrawer, { type PhotoAuditDrawerPreset } from './PhotoAuditDrawer'
 import type { DeviceAgentPhotoAuditOpenOptions } from './photoLogic'
 import PolicyPanel, { type DeviceAgentPolicyDirtyState } from './PolicyPanel'
+import {
+  DEVICE_AGENT_DEFAULT_LIST_QUERY,
+  DEVICE_AGENT_PATH,
+  applyDeviceAgentQuickFilter,
+  countDeviceAgentQuickFilters,
+  readDeviceAgentListQuery,
+  resolveDeviceAgentListQuerySync,
+  type DeviceAgentListQuery,
+  type DeviceAgentQuickFilter,
+} from './quickFilterLogic'
+import './quickFilters.css'
 import { matchesDeviceAgentKeyword } from './registerLogic'
 
 // 文案随本页懒加载，不占首屏的多语言包。
@@ -57,8 +67,21 @@ registerPageMessages({ zh: deviceAgentMessagesZh, en: deviceAgentMessagesEn })
 
 type DeviceAgentViewMode = 'devices' | 'policy'
 
+// 常用过滤按钮：已吊销单独放在竖线后面。
+const MAIN_QUICK_FILTERS: DeviceAgentQuickFilter[] = [
+  'active',
+  'attention',
+  'cashierUpgrade',
+  'unlocked',
+  'lost',
+  'stale',
+  'batteryAbnormal',
+]
+
 export default function DeviceAgentPage() {
   const { t } = useTranslation()
+  const location = useLocation()
+  const navigate = useNavigate()
   const access = useAuthStore((state) => state.access)
   const canManage = access.canManageDeviceRegistration
   // 重置锁屏密码是单独的权限：能管设备注册的人不一定能清别人平板的密码。
@@ -84,8 +107,12 @@ export default function DeviceAgentPage() {
   const [policyError, setPolicyError] = useState<string | null>(null)
   const [stores, setStores] = useState<StoreOption[]>([])
   const [keyword, setKeyword] = useState('')
-  const [attentionOnly, setAttentionOnly] = useState(false)
-  const [batteryAbnormalOnly, setBatteryAbnormalOnly] = useState(false)
+  // 常用过滤 + 门店：打开时以地址栏为准（转发的链接、刷新），之后由页面写回地址栏。
+  const onDeviceAgentPath = location.pathname === DEVICE_AGENT_PATH
+  const [listQuery, setListQuery] = useState<DeviceAgentListQuery>(() => (
+    onDeviceAgentPath ? readDeviceAgentListQuery(location.search) : DEVICE_AGENT_DEFAULT_LIST_QUERY
+  ))
+  const syncedSearchRef = useRef(onDeviceAgentPath ? location.search : '')
   const [detailDeviceId, setDetailDeviceId] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<DeviceAgentDevice | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -155,17 +182,48 @@ export default function DeviceAgentPage() {
     return name ? `${storeCode} / ${name}` : storeCode || EMPTY_VALUE
   }, [storeNameMap])
 
+  // 页签保活：切到别的页签时本页还挂着，只有地址栏在本页签上才同步，免得把别的页签的地址改掉。
+  useEffect(() => {
+    if (location.pathname !== DEVICE_AGENT_PATH) {
+      return
+    }
+    const sync = resolveDeviceAgentListQuerySync({
+      search: location.search,
+      syncedSearch: syncedSearchRef.current,
+      query: listQuery,
+    })
+    if (sync.action === 'adopt') {
+      syncedSearchRef.current = location.search
+      setListQuery(sync.query)
+    } else if (sync.action === 'write') {
+      syncedSearchRef.current = sync.search
+      navigate({ pathname: DEVICE_AGENT_PATH, search: sync.search }, { replace: true })
+    } else {
+      syncedSearchRef.current = location.search
+    }
+  }, [listQuery, location.pathname, location.search, navigate])
+
   const attentionCount = useMemo(() => countDeviceAgentAttention(devices), [devices])
-  const visibleDevices = useMemo(() => {
-    const matched = devices.filter((device) => (
-      (!attentionOnly || isDeviceAgentAttention(device))
-      && matchesDeviceAgentKeyword(device, storeNameMap.get(device.storeCode), keyword)
-    ))
-    // 电池异常：只留有未结电池告警的平板，并按最高级别排序（告警在前、关注在后）。
-    const listed = batteryAbnormalOnly ? filterDeviceAgentBatteryAbnormal(matched) : matched
-    // 丢失的平板重新联网、还没人处理：不管怎么筛都排在最前。
-    return sortDeviceAgentLostFirst(listed)
-  }, [attentionOnly, batteryAbnormalOnly, devices, keyword, storeNameMap])
+  const activeCount = useMemo(() => devices.filter((device) => !device.revokedAtUtc).length, [devices])
+  const revokedCount = devices.length - activeCount
+  // 门店下拉只列现有平板所在的门店。
+  const storeOptions = useMemo(
+    () => Array.from(new Set(devices.map((device) => device.storeCode).filter(Boolean)))
+      .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
+      .map((storeCode) => ({ value: storeCode, label: storeLabel(storeCode) })),
+    [devices, storeLabel],
+  )
+  // 搜索框和门店先筛一遍：常用过滤的台数按这个范围算，与列表对得上。
+  const scopedDevices = useMemo(() => devices.filter((device) => (
+    (!listQuery.storeCode || device.storeCode === listQuery.storeCode)
+    && matchesDeviceAgentKeyword(device, storeNameMap.get(device.storeCode), keyword)
+  )), [devices, keyword, listQuery.storeCode, storeNameMap])
+  const quickFilterCounts = useMemo(() => countDeviceAgentQuickFilters(scopedDevices), [scopedDevices])
+  // 丢失后重新联网、还没人处理的平板：不管选哪个都排在最前（在 applyDeviceAgentQuickFilter 里排）。
+  const visibleDevices = useMemo(
+    () => applyDeviceAgentQuickFilter(scopedDevices, listQuery.filter),
+    [listQuery.filter, scopedDevices],
+  )
 
   const detailDevice = useMemo(
     () => devices.find((device) => device.deviceId === detailDeviceId) ?? null,
@@ -350,7 +408,36 @@ export default function DeviceAgentPage() {
     },
   ]
 
-  const filtered = Boolean(keyword.trim()) || attentionOnly || batteryAbnormalOnly
+  // 有平板但筛完一台不剩（含全部已吊销、默认「在管」为空）：说「没有符合条件的」，别说「还没有平板登记」。
+  const filtered = devices.length > 0
+
+  const renderQuickFilter = (filter: DeviceAgentQuickFilter) => {
+    const selected = listQuery.filter === filter
+    const count = quickFilterCounts[filter]
+    const classNames = ['da-quick-filter']
+    if (!selected && count === 0) {
+      classNames.push('da-quick-filter-zero')
+    }
+    return (
+      <Tooltip key={filter} title={t(`deviceAgent.quickFilter.hints.${filter}`)}>
+        <Button
+          size="small"
+          shape="round"
+          type={selected ? 'primary' : count === 0 ? 'dashed' : 'default'}
+          aria-pressed={selected}
+          className={classNames.join(' ')}
+          // 一次只选一个；点已选中的不取消，要看全部就点「在管」。
+          onClick={() => setListQuery((current) => (current.filter === filter ? current : { ...current, filter }))}
+        >
+          {filter === 'attention' || filter === 'revoked' ? (
+            <span className={`da-quick-filter-dot da-quick-filter-dot-${filter}`} aria-hidden />
+          ) : null}
+          {t(`deviceAgent.quickFilter.items.${filter}`)}
+          <span className="da-quick-filter-count">{count}</span>
+        </Button>
+      </Tooltip>
+    )
+  }
 
   const changeViewMode = (next: DeviceAgentViewMode) => {
     if (next === 'devices' && viewMode === 'policy' && policyDirty) {
@@ -378,7 +465,14 @@ export default function DeviceAgentPage() {
     <PageContainer
       compact
       title={t('deviceAgent.title')}
-      subtitle={devices.length ? t('deviceAgent.subtitle', { total: devices.length, attention: attentionCount }) : undefined}
+      // 标题数字只算在管的；已吊销的单独提一句。
+      subtitle={devices.length
+        ? t(revokedCount > 0 ? 'deviceAgent.subtitleWithRevoked' : 'deviceAgent.subtitle', {
+          total: activeCount,
+          attention: attentionCount,
+          revoked: revokedCount,
+        })
+        : undefined}
       extra={(
         <Space wrap>
           <Segmented<DeviceAgentViewMode>
@@ -439,7 +533,7 @@ export default function DeviceAgentPage() {
         <Card size="small">
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             {devicesError ? <Alert type="error" showIcon message={devicesError} /> : null}
-            <Space wrap size={16}>
+            <Space wrap size={12}>
               <Input.Search
                 allowClear
                 style={{ width: 300 }}
@@ -447,15 +541,29 @@ export default function DeviceAgentPage() {
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
-              <Checkbox checked={attentionOnly} onChange={(event) => setAttentionOnly(event.target.checked)}>
-                {t('deviceAgent.attentionOnly')}
-              </Checkbox>
-              <Tooltip title={t('deviceAgent.batteryAbnormalOnlyHint')}>
-                <Checkbox checked={batteryAbnormalOnly} onChange={(event) => setBatteryAbnormalOnly(event.target.checked)}>
-                  {t('deviceAgent.batteryAbnormalOnly')}
-                </Checkbox>
-              </Tooltip>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                style={{ width: 240 }}
+                prefix={t('deviceAgent.quickFilter.storePrefix')}
+                placeholder={t('deviceAgent.quickFilter.allStores')}
+                options={storeOptions}
+                value={listQuery.storeCode ?? undefined}
+                onChange={(storeCode?: string) => setListQuery((current) => ({ ...current, storeCode: storeCode || null }))}
+              />
             </Space>
+            <div className="da-quick-filters" role="group" aria-label={t('deviceAgent.quickFilter.label')}>
+              <Typography.Text type="secondary" className="da-quick-filters-label">
+                {t('deviceAgent.quickFilter.label')}
+              </Typography.Text>
+              {MAIN_QUICK_FILTERS.map(renderQuickFilter)}
+              <Divider type="vertical" />
+              {renderQuickFilter('revoked')}
+              <Typography.Text type="secondary" className="da-quick-filters-shown">
+                {t('deviceAgent.quickFilter.shown', { count: visibleDevices.length })}
+              </Typography.Text>
+            </div>
             <MeasuredTable<DeviceAgentDevice>
               metricId="pos-admin.device-agent.devices"
               rowKey="deviceId"
