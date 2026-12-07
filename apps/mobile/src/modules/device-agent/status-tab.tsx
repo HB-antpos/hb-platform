@@ -1,6 +1,7 @@
-// 详情 · 状态：总体结论、平板基本信息、受管应用、平板上报的策略问题。规则照网页端 DeviceDetailDrawer / cells。
-import { StyleSheet, View } from "react-native";
-import { Text } from "react-native-paper";
+// 详情 · 状态：总体结论、平板基本信息（第一行是收银端 ID，点它进「设备管理」）、受管应用、平板上报的策略问题。规则照网页端 DeviceDetailDrawer / cells。
+import { Pressable, StyleSheet, View } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { Icon, Text } from "react-native-paper";
 import { StatusTag } from "@/components/device-management/primitives";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import type { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -17,7 +18,8 @@ import {
   isDeviceAgentPolicyBehind,
   type DeviceAgentDeviceStatus,
 } from "./logic";
-import { formatDeviceAgentAge, formatDeviceAgentDateTime, type DeviceAgentTone } from "./presentation";
+import { formatDeviceAgentAge, formatDeviceAgentDateTime, getDeviceAgentRegisterDetail, type DeviceAgentTone } from "./presentation";
+import { buildDeviceManagementHref } from "./routes";
 import type { DeviceAgentDevice, DeviceAgentHeartbeatApp } from "./types";
 import { DeviceAgentBanner, HintText, InfoRows, SectionCard } from "./ui";
 
@@ -45,7 +47,6 @@ export function StatusTab({
 }) {
   const status = getDeviceAgentDeviceStatus(device, now);
   const heartbeat = device.lastHeartbeat;
-  const cashier = heartbeat?.cashier ?? null;
   const policyBehind = isDeviceAgentPolicyBehind(device, policyVersion);
   const ownerText = device.isDeviceOwner === null ? t("detail.unknown") : t(device.isDeviceOwner ? "detail.yes" : "detail.no");
   const heartbeatAge = formatDeviceAgentAge(getDeviceAgentAge(device.lastHeartbeatAtUtc, now), t);
@@ -54,6 +55,7 @@ export function StatusTab({
     : device.agentVersionCode !== null ? String(device.agentVersionCode) : "—";
 
   const rows = [
+    { label: t("detail.register"), value: <RegisterCell device={device} now={now} t={t} /> },
     { label: t("detail.store"), value: device.storeCode || "—" },
     { label: t("detail.model"), value: formatDeviceAgentModel(device) || "—" },
     { label: t("detail.serial"), value: device.serialNumber || "—", mono: true },
@@ -74,17 +76,6 @@ export function StatusTab({
           ) : null}
         </>
       ) : "—",
-    },
-    {
-      label: t("detail.cashier"),
-      value: cashier ? (
-        <>
-          <Text style={styles.value}>{t("detail.cashierValue", { deviceCode: cashier.deviceCode, storeCode: cashier.storeCode })}</Text>
-          {cashier.storeCode !== device.storeCode ? <HintText tone="warn">{t("detail.cashierStoreMismatch")}</HintText> : null}
-        </>
-      ) : (
-        <HintText>{t("detail.cashierNone")}</HintText>
-      ),
     },
     { label: t("detail.enrolledAt"), value: formatDeviceAgentDateTime(device.enrolledAtUtc, new Date(now)) },
     {
@@ -127,6 +118,42 @@ export function StatusTab({
       </SectionCard>
       <HintText>{t("detail.reportedNote")}</HintText>
     </View>
+  );
+}
+
+/** 收银端 ID：能点的进「设备管理」并按它搜好；下面是登记状态（有问题时写清哪里不对、去哪里改）和收银 App 上报的时间。 */
+function RegisterCell({ device, now, t }: { device: DeviceAgentDevice; now: number; t: Translate }) {
+  const router = useRouter();
+  const register = getDeviceAgentRegisterDetail(device, t, now);
+  if (!register) return <Text style={styles.value}>—</Text>;
+  const { deviceCode } = register;
+  return (
+    <>
+      {deviceCode && register.linkable ? (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={deviceCode}
+          accessibilityHint={t("register.openHint")}
+          hitSlop={8}
+          onPress={() => router.push(buildDeviceManagementHref(deviceCode) as Href)}
+          style={({ pressed }) => [styles.registerLink, pressed && styles.pressed]}
+        >
+          <Text style={[styles.registerCode, styles.registerLinkText]}>{deviceCode}</Text>
+          <Icon source="chevron-right" size={18} color={HB_COLORS.action} />
+        </Pressable>
+      ) : deviceCode ? (
+        <Text style={styles.registerCode} selectable>{deviceCode}</Text>
+      ) : null}
+      {register.tone === "warning" ? (
+        <HintText tone="warn">{register.text}</HintText>
+      ) : (
+        <View style={styles.registerState}>
+          {register.tone === "online" ? <View style={styles.registerDot} /> : null}
+          <Text style={[styles.value, styles.registerStateText]}>{register.text}</Text>
+        </View>
+      )}
+      {register.reportedAt ? <HintText>{register.reportedAt}</HintText> : null}
+    </>
   );
 }
 
@@ -186,4 +213,11 @@ const styles = StyleSheet.create({
   inline: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
   value: { fontSize: 13, lineHeight: 19, color: HB_COLORS.textPrimary },
   secondary: { fontSize: 12, lineHeight: 17, color: HB_COLORS.textSecondary },
+  pressed: { opacity: 0.72 },
+  registerLink: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start" },
+  registerCode: { fontSize: 14, lineHeight: 20, fontWeight: "700", color: HB_COLORS.textPrimary, flexShrink: 1 },
+  registerLinkText: { color: HB_COLORS.action },
+  registerState: { flexDirection: "row", alignItems: "center", gap: 6 },
+  registerStateText: { flexShrink: 1 },
+  registerDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: HB_COLORS.success },
 });

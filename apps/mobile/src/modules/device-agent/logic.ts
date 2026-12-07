@@ -3,6 +3,7 @@
 // 电池监控的判断在 battery-logic.ts（照网页端 batteryLogic.ts）。
 import { getDeviceAgentBatteryMaxSeverity, isDeviceAgentBatteryAbnormal } from "./battery-logic";
 import type {
+  DeviceAgentCashierRegisterState,
   DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentFindCommandType,
@@ -63,8 +64,16 @@ export function formatDeviceAgentMinutes(minutes: number): string {
 }
 
 /**
+ * 丢失的平板、又没在锁机时，管家故意不进锁机，报 BLOCKED +「丢失模式中」（KioskDecider.LOST_MODE_DETAIL）。这不是故障。
+ * 主后台对 BLOCKED 一律判「需处理」，所以在这里认出来。只认这一句：丢失的平板因别的原因锁不上，照样要标出来。
+ */
+export function isDeviceAgentKioskPausedByLostMode(device: DeviceAgentDevice): boolean {
+  return device.kioskState === "BLOCKED" && device.lastHeartbeat?.kiosk?.detail?.trim() === "丢失模式中";
+}
+
+/**
  * 一台平板的总体状态，按「最需要人知道的」优先：
- * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上 / 策略有问题 / 锁机需处理 > 正常。
+ * 已吊销 > 从未上报 > 失联 > 不再是设备所有者 > 有应用装不上 / 策略有问题 / 锁机需处理 / 收银端登记需处理 > 正常。
  */
 export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date.now()): DeviceAgentDeviceStatus {
   if (device.revokedAtUtc) return "revoked";
@@ -77,15 +86,52 @@ export function getDeviceAgentDeviceStatus(device: DeviceAgentDevice, now = Date
     || heartbeat.apps.some((app) => getDeviceAgentAppState(app) === "failed"))) {
     return "attention";
   }
-  if (device.kioskNeedsAttention) return "attention";
+  if (device.kioskNeedsAttention && !isDeviceAgentKioskPausedByLostMode(device)) return "attention";
+  if (device.cashierRegister?.needsAttention) return "attention";
   return "healthy";
 }
 
-/** 现在为什么不能下达重置锁屏密码；能下达返回 null。 */
-export type DeviceAgentLockResetBlocker = "revoked" | "pending" | "agentTooOld" | "tokenInactive";
+/**
+ * 「收银端」这一项怎么显示（照网页端 registerLogic）。登记状态、要不要处理都由主后台判定，这里只决定用哪句话、什么颜色、ID 能不能点。
+ * 旧版主后台没有这一项、或吊销前就没报过 ID 的返回 null：没什么可说，不显示。
+ */
+export type DeviceAgentRegisterTextKey = Exclude<DeviceAgentCashierRegisterState, "OK"> | "ONLINE" | "OFFLINE" | "NEVER_ONLINE";
+
+export interface DeviceAgentRegisterView {
+  deviceCode: string | null;
+  /** ID 能不能点进「设备管理」。已吊销的只是历史，登记表里没有的点进去也是空的，都不能点。 */
+  linkable: boolean;
+  tone: "online" | "muted" | "warning";
+  textKey: DeviceAgentRegisterTextKey;
+}
+
+export function getDeviceAgentRegisterView(device: DeviceAgentDevice): DeviceAgentRegisterView | null {
+  const register = device.cashierRegister;
+  if (!register || (register.state === "REVOKED" && !register.deviceCode)) return null;
+  const textKey: DeviceAgentRegisterTextKey = register.state !== "OK"
+    ? register.state
+    : register.online
+      ? "ONLINE"
+      : register.lastSeenAtUtc ? "OFFLINE" : "NEVER_ONLINE";
+  return {
+    deviceCode: register.deviceCode,
+    linkable: Boolean(register.deviceCode) && register.state !== "REVOKED" && register.state !== "NOT_REGISTERED",
+    // 同一个 ID 有两条管家记录：不算要处理，但要看得出这条是旧的。
+    tone: textKey === "ONLINE" ? "online" : register.needsAttention || register.state === "SUPERSEDED" ? "warning" : "muted",
+    textKey,
+  };
+}
+
+/**
+ * 现在为什么不能下达重置锁屏密码；能下达返回 null。
+ * lostMode：丢失案件开着时清密码等于放开丢失的平板，要用「已找回」解除（主后台也会拒）。
+ */
+export type DeviceAgentLockResetBlocker = "revoked" | "lostMode" | "pending" | "agentTooOld" | "tokenInactive";
 
 export function getDeviceAgentLockResetBlocker(device: DeviceAgentDevice): DeviceAgentLockResetBlocker | null {
   if (device.revokedAtUtc) return "revoked";
+  // 排在 pending 前面：「已找回」本身会下一条清密码指令，那时也该说「丢失模式」，不说「已经下达过」（与网页端一致）。
+  if (device.lostCase) return "lostMode";
   if (device.latestLockResetCommand?.status === "Pending") return "pending";
   if (device.canResetLockPassword) return null;
   return device.lastHeartbeat?.lockReset ? "tokenInactive" : "agentTooOld";
@@ -225,7 +271,7 @@ export function getDeviceAgentLocationError(code: string | null | undefined): De
 export const DEVICE_AGENT_DND_VALUES = ["OFF", "PRIORITY", "ALARMS", "NONE", "UNKNOWN"] as const;
 export const DEVICE_AGENT_RING_END_REASONS = ["TIMEOUT", "LOCAL_STOP", "REMOTE_STOP", "ERROR"] as const;
 export const DEVICE_AGENT_WAKE_CHANNEL_STATES = ["CONNECTED", "BACKOFF", "OFF"] as const;
-export const DEVICE_AGENT_LOCATION_REASONS = ["periodic", "locate"] as const;
+export const DEVICE_AGENT_LOCATION_REASONS = ["periodic", "locate", "lost"] as const;
 export const DEVICE_AGENT_KIOSK_CHANGE_REASONS = ["POLICY", "UNLOCK_CODE", "MAINTENANCE_EXPIRED", "SELF_RELEASE", "UNAUTHORIZED", "BOOT"] as const;
 export const DEVICE_AGENT_APP_OUTCOMES = [
   "SUCCESS",
@@ -551,8 +597,26 @@ export function isDeviceAgentKioskEngaged(device: DeviceAgentDevice): boolean {
   return !device.revokedAtUtc && (device.kioskState === "LOCKED" || device.kioskState === "MAINTENANCE");
 }
 
-/** 顶部计数（等于筛选）：全部 / 在线 / 离线 / 锁机中 / 电池异常（有未结电池告警）。 */
-export const DEVICE_AGENT_LIST_FILTERS = ["all", "online", "offline", "locked", "battery"] as const;
+/**
+ * 丢失平板刚重新联网、还没人点「知道了」：这时最可能找回来，列表整张卡片标红、排最前。
+ * 已点「已找回」（RELEASING）的不再提醒：只剩等平板确认。
+ */
+export function isDeviceAgentLostReconnectAlert(device: Pick<DeviceAgentDevice, "lostCase">): boolean {
+  return device.lostCase?.status === "OPEN" && device.lostCase.reconnectUnacknowledged;
+}
+
+/**
+ * 列表里的先后：重新联网没处理 > 丢失中 > 等平板确认解除 > 其余 > 已吊销。
+ * 吊销了但案件还开着的照样按丢失排：它仍然是一台丢了的平板，不能沉底。
+ */
+function getDeviceAgentListRank(device: DeviceAgentDevice): number {
+  if (isDeviceAgentLostReconnectAlert(device)) return 0;
+  if (device.lostCase) return device.lostCase.status === "OPEN" ? 1 : 2;
+  return device.revokedAtUtc ? 4 : 3;
+}
+
+/** 顶部计数（等于筛选）：全部 / 丢失（有开着的案件）/ 在线 / 离线 / 锁机中 / 电池异常（有未结电池告警）。 */
+export const DEVICE_AGENT_LIST_FILTERS = ["all", "lost", "online", "offline", "locked", "battery"] as const;
 export type DeviceAgentListFilter = (typeof DEVICE_AGENT_LIST_FILTERS)[number];
 
 /** 列表页搜索参数 filter（如推送「每日电池汇总」带来的 filter=battery）：认识的才用，其余返回 null（按默认「全部」）。 */
@@ -562,6 +626,7 @@ export function parseDeviceAgentListFilter(value: string | null | undefined): De
 
 export function matchesDeviceAgentListFilter(device: DeviceAgentDevice, filter: DeviceAgentListFilter, now = Date.now()): boolean {
   if (filter === "all") return true;
+  if (filter === "lost") return device.lostCase !== null;
   if (filter === "locked") return isDeviceAgentKioskEngaged(device);
   if (filter === "battery") return isDeviceAgentBatteryAbnormal(device);
   const connectivity = getDeviceAgentConnectivity(device, now);
@@ -573,6 +638,7 @@ export function matchesDeviceAgentListFilter(device: DeviceAgentDevice, filter: 
 export function countDeviceAgentListFilters(devices: DeviceAgentDevice[], now = Date.now()): Record<DeviceAgentListFilter, number> {
   return {
     all: devices.length,
+    lost: devices.filter((device) => matchesDeviceAgentListFilter(device, "lost", now)).length,
     online: devices.filter((device) => matchesDeviceAgentListFilter(device, "online", now)).length,
     offline: devices.filter((device) => matchesDeviceAgentListFilter(device, "offline", now)).length,
     locked: devices.filter((device) => matchesDeviceAgentListFilter(device, "locked", now)).length,
@@ -590,28 +656,34 @@ export function listDeviceAgentStoreCodes(devices: DeviceAgentDevice[]): string[
 export interface DeviceAgentListQuery {
   filter: DeviceAgentListFilter;
   storeCode: string | null;
-  serialKeyword: string;
+  /** 收银端 ID 或序列号的一部分。 */
+  keyword: string;
 }
 
 /**
- * 筛选 + 排序：顶部计数筛选、门店、序列号关键字（忽略大小写与空白）。
- * 已吊销的沉到最后（多半是同一台平板的旧登记），其余保持主后台的顺序（门店号、登记时间）。
- * 「电池异常」按最高级别降序（告警在前、关注在后），同级保持原顺序（与网页端一致）。
+ * 筛选 + 排序：顶部计数筛选、门店、关键字（收银端 ID 或序列号，忽略大小写与空白）。
+ * 有丢失案件的排最前（重新联网没处理的在最上面），已吊销的沉到最后（多半是同一台平板的旧登记），其余保持主后台的顺序（门店号、登记时间）。
+ * 「电池异常」按最高级别降序（告警在前、关注在后），同级保持原顺序（与网页端一致），不按丢失排。
  */
 export function filterDeviceAgentDevices(devices: DeviceAgentDevice[], query: DeviceAgentListQuery, now = Date.now()): DeviceAgentDevice[] {
-  const keyword = query.serialKeyword.replace(/\s/g, "").toUpperCase();
+  const normalize = (value: string | null | undefined) => (value ?? "").replace(/\s/g, "").toUpperCase();
+  const keyword = normalize(query.keyword);
   const matched = devices.filter((device) =>
     matchesDeviceAgentListFilter(device, query.filter, now)
     && (!query.storeCode || device.storeCode === query.storeCode)
-    && (!keyword || (device.serialNumber ?? "").replace(/\s/g, "").toUpperCase().includes(keyword)),
+    && (!keyword || [device.cashierRegister?.deviceCode, device.serialNumber].some((value) => normalize(value).includes(keyword))),
   );
-  const ordered = query.filter === "battery"
-    ? matched
+  if (query.filter === "battery") {
+    const ordered = matched
       .map((device, index) => ({ device, index, severity: getDeviceAgentBatteryMaxSeverity(device) }))
       .sort((left, right) => right.severity - left.severity || left.index - right.index)
-      .map((entry) => entry.device)
-    : matched;
-  return [...ordered.filter((device) => !device.revokedAtUtc), ...ordered.filter((device) => device.revokedAtUtc)];
+      .map((entry) => entry.device);
+    return [...ordered.filter((device) => !device.revokedAtUtc), ...ordered.filter((device) => device.revokedAtUtc)];
+  }
+  return matched
+    .map((device, index) => ({ device, index, rank: getDeviceAgentListRank(device) }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.device);
 }
 
 /** 已吊销的平板取不到新策略，落后是必然的，不再标出来（与网页端一致）。 */

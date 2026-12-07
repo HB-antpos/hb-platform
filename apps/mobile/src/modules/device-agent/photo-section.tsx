@@ -17,7 +17,6 @@ import { DEVICE_AGENT_DEFAULT_PHOTO_DAYS, fetchDeviceAgentPhotoDataUri } from ".
 import { useDeviceAgentPhotos } from "./hooks";
 import {
   DEVICE_AGENT_PHOTO_LENSES,
-  DEVICE_AGENT_PHOTO_REASON_CODES,
   getDeviceAgentKnownValue,
   getDeviceAgentLatestPhotoCommand,
   getDeviceAgentPhotoCommandState,
@@ -26,6 +25,7 @@ import {
   sortDeviceAgentPhotos,
   type DeviceAgentPhotoCommandState,
 } from "./logic";
+import { formatDeviceAgentPhotoReason, formatDeviceAgentPhotoRequester } from "./lost-presentation";
 import { createDeviceAgentPhotoImageLoader, type DeviceAgentPhotoImageLoader, type DeviceAgentPhotoImageState } from "./photo-images";
 import {
   DEVICE_AGENT_ERROR_KEYS,
@@ -95,7 +95,7 @@ function PhotoCommandSummary({
       <Text style={styles.summaryTitle}>{t("photo.latest")}</Text>
       <SummaryPill tone={summary.tone} label={summary.label} />
       <Text style={styles.secondary}>
-        {t("photo.requestedLine", { by: command.requestedBy || "—", at: formatDeviceAgentDateTime(command.requestedAtUtc) })}
+        {t("photo.requestedLine", { by: formatDeviceAgentPhotoRequester(command.requestedBy, t), at: formatDeviceAgentDateTime(command.requestedAtUtc) })}
       </Text>
       <Text style={styles.secondary}>{stageHint(state, command, canViewPhoto, t)}</Text>
       {summary.lines.map((line) => (
@@ -222,13 +222,12 @@ function PhotoGroupCard({
   const summary = describeDeviceAgentPhotoState(getDeviceAgentPhotoCommandState(group, group.photos.length), t);
   const photos = sortDeviceAgentPhotos(group.photos);
   const notLoaded = photos.filter((photo) => isDeviceAgentPhotoViewable(photo) && !images.get(photo.photoId));
-  const reasonKnown = getDeviceAgentKnownValue(group.reasonCode, DEVICE_AGENT_PHOTO_REASON_CODES);
-  const reason = reasonKnown ? t(`photo.reasons.${reasonKnown}`) : group.reasonCode;
+  const reason = formatDeviceAgentPhotoReason(group.reasonCode, t);
 
   return (
     <View style={styles.group}>
       <Text style={styles.groupHead}>
-        {t("photo.requestedLine", { by: group.requestedBy || "—", at: formatDeviceAgentDateTime(group.requestedAtUtc) })}
+        {t("photo.requestedLine", { by: formatDeviceAgentPhotoRequester(group.requestedBy, t), at: formatDeviceAgentDateTime(group.requestedAtUtc) })}
       </Text>
       <SummaryPill tone={summary.tone} label={summary.label} />
       {reason ? (

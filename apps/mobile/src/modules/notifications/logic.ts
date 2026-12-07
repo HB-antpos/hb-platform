@@ -2,6 +2,7 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import {
   DEVICE_AGENT_BATTERY_LIST_FILTER,
+  DEVICE_AGENT_LOST_NOTIFICATION_TYPES,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
   normalizeDeviceAgentDeviceId,
@@ -73,6 +74,7 @@ export interface NotificationTargetAccess {
  * 远程拍照已传回照片：进这台平板详情的「查找设备」页签（远程照片在这一页）——
  * - 当前账号进不了设备管家（权限被收回 / 换了账号），或 data.deviceId 缺失、不是合法设备编号：不跳转，只标已读；
  * - 能进设备管家但没有看照片权限时照样跳转：查找设备页签自己按权限隐藏照片区，这里不做第二套判断。
+ * 丢失模式三种通知（平板已锁 / 重新联网 / 自动拍的照片已传回）：规则与远程拍照完全相同，也进「查找设备」页签（丢失案件在这一页最上面）。
  * 电池告警：能进设备管家时，data.deviceId 合法 → 这台平板详情的「电池」页签；缺失或不合法 → 设备管家列表
  * （电池告警发给持「接收电池提醒」权限的人，一般知道去列表找）。进不了设备管家只标已读。
  * 电池每日汇总：能进设备管家就去列表并打开「电池异常」筛选（不看 data）；进不了只标已读。
@@ -91,7 +93,7 @@ export function resolveNotificationTarget(
     }
     return { kind: "none" };
   }
-  if (item.type === NOTIFICATION_TYPE_DEVICE_AGENT_PHOTO_UPLOADED) {
+  if (item.type === NOTIFICATION_TYPE_DEVICE_AGENT_PHOTO_UPLOADED || DEVICE_AGENT_LOST_NOTIFICATION_TYPES.includes(item.type)) {
     if (!access.canOpenDeviceAgent) return { kind: "none" };
     // data 来自服务端但仍按不可信输入处理：先校验设备编号格式，不合法就不拼进路由。
     const deviceId = normalizeDeviceAgentDeviceId(item.data?.deviceId);
