@@ -16,6 +16,7 @@ import {
   type ReturnCapacityVaultPort,
   type ReturnHistoryApiPort,
   type ReturnHistorySearchInput,
+  type SquareOfflineRefundPort,
 } from "./return-lookup-adapter";
 
 import type {
@@ -780,6 +781,109 @@ test("本地降级查单：卡额度只能现金 / 代金券代替退款，现�
   );
 });
 
+test("本地降级查单：Square 直连打开并核对通过的付款可以原路退卡，别的卡付款不放开", async () => {
+  const asked: unknown[] = [];
+  const context = await lookupLocalSquare({
+    isEnabled: () => true,
+    async canRefundToCard(input) {
+      asked.push(input);
+      return input.paymentId === "payment-ok";
+    },
+  });
+
+  // 只问还有余额的 Square 付款；Linkly、手工刷卡、现金和已退完的都不问。
+  assert.deepEqual(asked, [
+    { paymentId: "payment-ok", remainingCents: 400 },
+    { paymentId: "payment-other-device", remainingCents: 300 },
+  ]);
+  assert.equal(context?.returnRecordsMayBeStale, true, "别的设备退过哪些商品仍然看不到");
+  assert.deepEqual(substituteOnly(context), [
+    ["cash", 500, false],
+    ["card", 400, false],
+    ["card", 300, true],
+    ["card", 200, true],
+    ["card", 0, true],
+  ]);
+});
+
+test("本地降级查单：没打开直连、核对出错、本机退货记录读不出来，都不能原路退卡", async () => {
+  let asked = 0;
+  const allow = async () => {
+    asked += 1;
+    return true;
+  };
+  const locked = [
+    ["cash", 500, false],
+    ["card", 400, true],
+    ["card", 300, true],
+    ["card", 200, true],
+    ["card", 0, true],
+  ];
+  assert.deepEqual(
+    substituteOnly(await lookupLocalSquare({ isEnabled: () => false, canRefundToCard: allow })),
+    locked,
+    "没打开",
+  );
+  const unreadable = new FakeLocalReturnRecords([]);
+  unreadable.error = new Error("disk I/O error");
+  assert.deepEqual(
+    substituteOnly(await lookupLocalSquare({ isEnabled: () => true, canRefundToCard: allow }, unreadable)),
+    locked,
+    "本机退过多少都不知道",
+  );
+  assert.equal(asked, 0);
+
+  const logs: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => {
+    logs.push(draft);
+  });
+  try {
+    const context = await lookupLocalSquare({
+      isEnabled: () => true,
+      async canRefundToCard() {
+        throw new Error("database is locked");
+      },
+    });
+    assert.deepEqual(substituteOnly(context), locked, "核对出错");
+  } finally {
+    uninstall();
+  }
+  assert.equal(logs.length, 2);
+});
+
+test("网关替 POS API 回的 5xx：Square 直连打开时改查本地订单，没打开时照旧报错；POS API 自己的拒绝不算断线", async () => {
+  const gateway = new HbposApiError("bad gateway", { kind: "http", status: 502, apiEnvelope: false });
+  const rejected = new HbposApiError("failed", {
+    kind: "http",
+    status: 500,
+    code: "RETURN_CONTEXT_FAILED",
+    apiEnvelope: true,
+  });
+  // POS API 自己出错时回的 500 没有格式。改查本地会绕过退货期限，也看不到别的设备退过的。
+  const crashed = new HbposApiError("crashed", { kind: "http", status: 500, apiEnvelope: false });
+  const port = (enabled: boolean): SquareOfflineRefundPort => ({
+    isEnabled: () => enabled,
+    canRefundToCard: async () => true,
+  });
+  const lookup = (error: HbposApiError, squareOfflineRefund?: SquareOfflineRefundPort) => {
+    const remote = new FakeHistoryApi();
+    remote.searchError = error;
+    const local = new FakeLocalOrders();
+    local.result = localSnapshot();
+    return createAdapter({
+      historyApi: remote,
+      localOrders: local,
+      ...(squareOfflineRefund ? { squareOfflineRefund } : {}),
+    }).lookupReceipt("receipt-local");
+  };
+
+  assert.equal((await lookup(gateway, port(true)))?.loadedFrom, "local");
+  await assert.rejects(lookup(gateway, port(false)), gateway);
+  await assert.rejects(lookup(gateway), gateway);
+  await assert.rejects(lookup(rejected, port(true)), rejected);
+  await assert.rejects(lookup(crashed, port(true)), crashed);
+});
+
 test("本地降级查单扣掉本机全部已退数量（含已同步的），不再取原单全量", async () => {
   const remote = new FakeHistoryApi();
   remote.searchError = new HbposApiError("offline", { kind: "transport" });
@@ -845,6 +949,56 @@ test("退货摘要需要的售出时间与收银员：在线取原单 DTO，本�
   assert.equal(fallback?.cashierName, "Bob");
 });
 
+/** 断线查本地订单：现金、两笔 Square、一笔 Linkly、一笔已退完的 Square。 */
+async function lookupLocalSquare(
+  squareOfflineRefund: SquareOfflineRefundPort,
+  localReturnRecords: LocalReturnRecordReader = new FakeLocalReturnRecords([]),
+) {
+  const remote = new FakeHistoryApi();
+  remote.searchError = new HbposApiError("offline", { kind: "transport" });
+  const local = new FakeLocalOrders();
+  const snapshot = localSnapshot();
+  const card = (sourceKey: string, reference: string, remainingCents: number) => ({
+    sourceKey,
+    method: "card" as const,
+    originalOrderGuid: orderGuid,
+    remainingCents,
+    protectedProviderMaterial: { reference, cardTransactions: [] },
+  });
+  local.result = {
+    ...snapshot,
+    capacities: [
+      ...snapshot.capacities,
+      card("square-ok", "SQ:payment-ok", 400),
+      card("square-other", "SQ:payment-other-device", 300),
+      card("linkly", "LINKLY:txn-1", 200),
+      card("square-used", "SQ:payment-used", 100),
+    ],
+  };
+  // 本机之前退过：金库只返回剩下的额度，最后一笔已经退完。
+  const vault = new RecordingVault();
+  const protect = vault.protect.bind(vault);
+  vault.protect = async (input) =>
+    (await protect(input)).map((handle) =>
+      handle.sourceKey === "square-used" ? { ...handle, remainingCents: 0 } : handle,
+    );
+  return createAdapter({
+    capacityVault: vault,
+    historyApi: remote,
+    localOrders: local,
+    localReturnRecords,
+    squareOfflineRefund,
+  }).lookupReceipt("receipt-local");
+}
+
+function substituteOnly(context: Awaited<ReturnType<typeof lookupLocalSquare>>) {
+  return context?.tenderCapacities.map((capacity) => [
+    capacity.method,
+    capacity.remainingCents,
+    capacity.substituteOnly === true,
+  ]);
+}
+
 function createAdapter(
   overrides: Partial<{
     historyApi: ReturnHistoryApiPort;
@@ -853,6 +1007,7 @@ function createAdapter(
     capacityVault: ReturnCapacityVaultPort;
     localReturnRecords: LocalReturnRecordReader;
     zellerOriginalRefundAvailable: (() => boolean) | undefined;
+    squareOfflineRefund: SquareOfflineRefundPort;
     createOpaqueId(kind: "selection" | "source"): string;
   }> = {},
 ): ReturnLookupAdapter {
@@ -864,6 +1019,7 @@ function createAdapter(
     capacityVault: overrides.capacityVault ?? new RecordingVault(),
     localReturnRecords: overrides.localReturnRecords,
     zellerOriginalRefundAvailable: overrides.zellerOriginalRefundAvailable,
+    squareOfflineRefund: overrides.squareOfflineRefund,
     createOpaqueId:
       overrides.createOpaqueId ?? ((kind) => `${kind}-opaque-default`),
   });

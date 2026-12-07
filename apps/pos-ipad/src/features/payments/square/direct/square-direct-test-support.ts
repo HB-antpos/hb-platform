@@ -6,7 +6,9 @@ import type { SecureStorePort } from "@/core/security/secure-storage";
 import type { SquareDirectHttpClient, SquareDirectHttpResponse } from "./square-direct-http";
 import {
   DEFAULT_SQUARE_DIRECT_SETTINGS,
+  type SquareDirectPaymentScope,
   type SquareDirectPendingCheckout,
+  type SquareDirectPendingClaim,
   type SquareDirectSettings,
   type SquareDirectStatePort,
 } from "./square-direct-state-repository";
@@ -100,6 +102,11 @@ export class MemoryState implements SquareDirectStatePort {
   public pending: readonly SquareDirectPendingCheckout[] = [];
   public failSave = false;
   public failLoadPending = false;
+  public claims: readonly SquareDirectPendingClaim[] = [];
+  public failLoadClaims = false;
+  /** 本机收的付款，格式「环境:付款号:门店:设备」。 */
+  public readonly ownPayments = new Set<string>();
+  public readonly refundCashiers = new Map<string, string>();
 
   public async loadSettings(): Promise<SquareDirectSettings> {
     return this.settings;
@@ -118,6 +125,26 @@ export class MemoryState implements SquareDirectStatePort {
   public async savePending(items: readonly SquareDirectPendingCheckout[]): Promise<void> {
     if (this.failSave) throw new Error("disk");
     this.pending = items;
+  }
+
+  public async loadClaims(): Promise<readonly SquareDirectPendingClaim[]> {
+    if (this.failLoadClaims) throw new Error("disk");
+    return this.claims;
+  }
+
+  public async saveClaims(items: readonly SquareDirectPendingClaim[]): Promise<void> {
+    if (this.failSave) throw new Error("disk");
+    this.claims = items;
+  }
+
+  public async isOwnPayment(input: SquareDirectPaymentScope): Promise<boolean> {
+    return this.ownPayments.has(
+      `${input.environment}:${input.paymentId}:${input.storeCode}:${input.deviceCode}`,
+    );
+  }
+
+  public async findRefundCashierId(idempotencyKey: string): Promise<string | null> {
+    return this.refundCashiers.get(idempotencyKey) ?? null;
   }
 }
 

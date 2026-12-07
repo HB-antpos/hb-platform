@@ -52,6 +52,7 @@ import {
 import {
   ReturnLookupAdapter,
   type ReturnHistoryApiPort,
+  type SquareOfflineRefundPort,
 } from "@/features/returns/adapters/return-lookup-adapter";
 import {
   observeReturnPort,
@@ -152,6 +153,8 @@ export type ProductionReturnRuntimeDependencies = Readonly<{
   supervisorAcknowledgements?: Readonly<{ drain(): Promise<unknown> }> | undefined;
   /** 本机此刻是否启用着 Zeller 刷卡通道；缺省时 Zeller 原付款只能代替退款。 */
   zellerOriginalRefundAvailable?: (() => boolean) | undefined;
+  /** POS API 断线时能不能直接退回 Square 原卡；缺省时断线只能代替退款。 */
+  squareOfflineRefund?: SquareOfflineRefundPort | undefined;
   /**
    * 退货各端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）；缺省时静默，
    * 不影响退货流程。
@@ -429,6 +432,7 @@ function createPresenterForLease(
       capacityVault: context.capacityVault,
       localReturnRecords: input.database.localReturnRecords?.(),
       zellerOriginalRefundAvailable: input.zellerOriginalRefundAvailable,
+      squareOfflineRefund: input.squareOfflineRefund,
       createOpaqueId: () => runtimeId(input),
     }),
     collector,

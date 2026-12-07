@@ -35,8 +35,10 @@ import type {
 import {
   squareEnvironmentName,
   type SquareDirectGateway,
+  type SquareDirectUploadPort,
   type SquareEnvironmentName,
 } from "../../features/payments/square/direct";
+import type { SquareOfflineRefundPort } from "../../features/returns/adapters/return-lookup-adapter";
 import { DeferredVoucherContextProvider } from "./deferred-voucher-context-provider";
 import {
   DEFAULT_PAYMENT_METHOD_SETTINGS,
@@ -77,6 +79,10 @@ export type PaymentProviderRuntimeBootstrap = Readonly<{
   prepareSquareDirect?: () => void;
   /** Square 直连的本机开关是否打开；打开时刷卡不一定经过 POS API。 */
   isSquareDirectEnabled?: () => boolean;
+  /** POS API 断线时能不能直接退回 Square 原卡；没配置 Square 时缺省。 */
+  squareOfflineRefund?: SquareOfflineRefundPort;
+  /** 传订单前先登记、认领直连的收款和退款。 */
+  squareDirectUploads?: SquareDirectUploadPort;
   bindVoucherContextProvider(provider: VoucherPaymentContextProvider): void;
   createLinklyOperator(input: Readonly<{
     attempts: PaymentAttemptService;
@@ -137,6 +143,7 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
   const squareEnvironment = providers.getAvailability("square").available
     ? squareEnvironmentName(providers.get("square").providerEnvironment)
     : null;
+  const { squareDirect } = input;
   const selectedCardProvider = configuredCardProvider(input.extra);
   // 设置里选中了 Zeller：启动时就让界面层去加载 Zeller SDK，收银员第一次刷卡时终端已经就绪。
   // 没选中的门店不会走到这里，SDK 不加载。
@@ -170,6 +177,16 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
     linklyPaymentSelection,
     squareEnvironment,
     isSquareDirectEnabled: () => input.squareDirect?.isEnabled() ?? false,
+    ...(squareDirect ? { squareDirectUploads: squareDirect } : {}),
+    ...(squareDirect && squareEnvironment
+      ? {
+          squareOfflineRefund: {
+            isEnabled: () => squareDirect.isRefundEnabled(),
+            canRefundToCard: (payment) =>
+              squareDirect.canRefundToCard({ environment: squareEnvironment, ...payment }),
+          },
+        }
+      : {}),
     prepareSquareDirect: () => {
       // 没选 Square（或改用手动刷卡）时不领令牌，但之前直连收的款仍要补登归属。
       const environment = runtimeProviders.getAvailability("square").available

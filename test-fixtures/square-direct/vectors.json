@@ -248,5 +248,79 @@
         "refundIds": []
       }
     }
+  ],
+  "createRefund": [
+    {
+      "name": "大屏退款：不带原因也要发 null",
+      "request": {
+        "environment": "Production",
+        "idempotencyKey": "return-1-refund-1",
+        "paymentId": "payment-1",
+        "amountMoney": { "amount": 250, "currency": "AUD" }
+      },
+      "url": "https://connect.squareup.com/v2/refunds",
+      "body": {
+        "idempotency_key": "return-1-refund-1",
+        "payment_id": "payment-1",
+        "amount_money": { "amount": 250, "currency": "AUD" },
+        "reason": null
+      }
+    },
+    {
+      "name": "沙盒带原因",
+      "request": {
+        "environment": "Sandbox",
+        "idempotencyKey": "return-2-refund-1",
+        "paymentId": "payment-2",
+        "amountMoney": { "amount": 1, "currency": "AUD" },
+        "reason": "退货 1042"
+      },
+      "url": "https://connect.squareupsandbox.com/v2/refunds",
+      "body": {
+        "idempotency_key": "return-2-refund-1",
+        "payment_id": "payment-2",
+        "amount_money": { "amount": 1, "currency": "AUD" },
+        "reason": "退货 1042"
+      }
+    }
+  ],
+  "refunds": [
+    {
+      "name": "刚提交的退款，Square 还在处理",
+      "environment": "Production",
+      "response": {
+        "refund": {
+          "id": "refund-1",
+          "status": "PENDING",
+          "payment_id": "payment-1",
+          "amount_money": { "amount": 250, "currency": "AUD" },
+          "created_at": "2026-12-07T01:02:03.000Z",
+          "updated_at": "2026-12-07T01:02:04.000Z"
+        }
+      },
+      "expected": {
+        "refundId": "refund-1",
+        "environment": "Production",
+        "status": "PENDING",
+        "paymentId": "payment-1",
+        "amountMoney": { "amount": 250, "currency": "AUD" },
+        "updatedAt": "2026-12-07T01:02:04.000Z",
+        "createdAt": "2026-12-07T01:02:03.000Z"
+      }
+    },
+    {
+      "name": "只有退款号和状态",
+      "environment": "Sandbox",
+      "response": { "refund": { "id": "refund-2", "status": "COMPLETED" } },
+      "expected": {
+        "refundId": "refund-2",
+        "environment": "Sandbox",
+        "status": "COMPLETED",
+        "paymentId": null,
+        "amountMoney": null,
+        "updatedAt": null,
+        "createdAt": null
+      }
+    }
   ]
 }

@@ -327,7 +327,10 @@ test("登记刚好在查询途中完成：之前判的 403 仍当瞬时错误，
 });
 
 test("POS API 也连不上：结束网络冷却，下一次查询先直连；冷却中点取消，马上补试一次直连", async () => {
-  for (const failure of [offlineError, () => new HbposApiError("gateway", { kind: "http", status: 503, apiEnvelope: false })]) {
+  const gatewayError = (status: number) => () =>
+    new HbposApiError("gateway", { kind: "http", status, apiEnvelope: false });
+  // 查结果时 POS API 自己出错也算这条路走不通，同样要结束冷却。
+  for (const failure of [offlineError, gatewayError(503), gatewayError(500)]) {
     const { square, api, transport } = await setup({
       api: () => {
         throw failure();
@@ -458,7 +461,12 @@ test("退款前先把归属和付款号补上，再把原请求交给 POS API；
   const refund: HbposTransportRequest = {
     method: "POST",
     url: "/api/v1/square/refunds",
-    data: { environment: "Production", idempotencyKey: "refund-1", paymentId: "payment-1" },
+    data: {
+      environment: "Production",
+      idempotencyKey: "refund-1",
+      paymentId: "payment-1",
+      amountMoney: { amount: 500, currency: "AUD" },
+    },
   };
   let online = false;
   const { clock, square, api, transport } = await setup({
@@ -481,7 +489,7 @@ test("退款前先把归属和付款号补上，再把原请求交给 POS API；
     "POST /api/v1/square/refunds",
   ]);
   assert.equal(api.calls.at(-1), refund);
-  assert.equal(square.calls.length, 1, "退款不直连（PR 5 再做）");
+  assert.equal(square.calls.length, 1, "POS API 通的时候退款不直连");
   const other = { ...refund, data: { ...(refund.data as object), paymentId: "payment-other" } };
   await transport.request(other);
   assert.equal(api.calls.at(-1), other);

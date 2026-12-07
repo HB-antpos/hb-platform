@@ -9,6 +9,7 @@ import type {
   SqlRunResult,
   SqlValue,
 } from "@hb/pos-db/core/db/types";
+import { ORDER_ACCEPTED_FOLLOW_UP_PENDING } from "@hb/pos-sync/core/sync/sync-coordinator";
 
 import type { LocalOrderState } from "@/core/contracts";
 
@@ -280,6 +281,113 @@ test("真实 SQLite：下一可租时间同时覆盖 pending 重试与崩溃租�
   }
 });
 
+test("真实 SQLite：退货单等原单传完再传，等待期间不唤醒；原单成功或被拒绝后放行", async () => {
+  for (const outcome of ["succeeded", "rejected"] as const) {
+    const connection = await openConnection();
+    try {
+      await seedOrder(connection, "sale-1", 1, "PendingSync");
+      await seedOrder(connection, "return-1", 2, "PendingSync");
+      await seedLine(connection, "sale-1", null);
+      await seedLine(connection, "return-1", "sale-1");
+      // 原单正在等重试；退货单更早就可以传，按原来的写法会先传退货单。
+      await seedOutbox(connection, "message-sale", "sale-1", "order-sync", {
+        nextAttemptAtIso: "2026-07-28T06:05:00.000Z",
+      });
+      await seedOutbox(connection, "message-return", "return-1", "order-sync");
+      let now = nowIso;
+      const { outbox } = repositoriesFor(connection, () => now);
+
+      assert.deepEqual(await outbox.leaseReady(10, 60), []);
+      assert.equal(
+        await outbox.nextReadyAtIso?.(),
+        "2026-07-28T06:05:00.000Z",
+        "下次唤醒看原单；算上等待中的退货单会马上又醒，变成空转",
+      );
+
+      now = "2026-07-28T06:05:00.000Z";
+      const [sale, ...others] = await outbox.leaseReady(10, 60);
+      assert.equal(sale?.messageId, "message-sale");
+      assert.deepEqual(others, []);
+      assert.deepEqual(await outbox.leaseReady(10, 60), [], "原单正在传，退货单还要等");
+
+      if (outcome === "succeeded") await outbox.markSucceeded(sale!);
+      else await outbox.markRejected(sale!, "ORDER_REJECTED");
+      assert.equal(await outbox.nextReadyAtIso?.(), "2026-07-28T05:00:00.000Z", outcome);
+      assert.deepEqual(
+        (await outbox.leaseReady(10, 60)).map((lease) => lease.messageId),
+        ["message-return"],
+        outcome,
+      );
+    } finally {
+      await connection.close();
+    }
+  }
+});
+
+test("真实 SQLite：服务端已收下原单、只差余额联时，退货单不用再等；普通失败还要等", async () => {
+  for (const [errorCode, released] of [
+    [ORDER_ACCEPTED_FOLLOW_UP_PENDING, true],
+    ["SYNC_NETWORK", false],
+  ] as const) {
+    const connection = await openConnection();
+    try {
+      await seedOrder(connection, "sale-1", 1, "PendingSync");
+      await seedOrder(connection, "return-1", 2, "PendingSync");
+      await seedLine(connection, "return-1", "sale-1");
+      await seedOutbox(connection, "message-sale", "sale-1", "order-sync");
+      let now = nowIso;
+      const { outbox } = repositoriesFor(connection, () => now);
+      const [sale] = await outbox.leaseReady(10, 60);
+      // 退货单比原单晚生成（夹具按尝试次数排创建时间）。
+      await seedOutbox(connection, "message-return", "return-1", "order-sync", { attemptCount: 1 });
+      await outbox.releaseRetry(sale!, "2026-07-28T06:05:00.000Z", errorCode);
+      assert.equal(
+        await outbox.nextReadyAtIso?.(),
+        released ? "2026-07-28T05:00:00.000Z" : "2026-07-28T06:05:00.000Z",
+        errorCode,
+      );
+
+      // 原单再次取件重试时标记还在，退货单照样能传。
+      now = "2026-07-28T06:05:00.000Z";
+      assert.equal((await outbox.leaseReady(1, 60))[0]?.messageId, "message-sale");
+      assert.deepEqual(
+        (await outbox.leaseReady(10, 60)).map((lease) => lease.messageId),
+        released ? ["message-return"] : [],
+        errorCode,
+      );
+    } finally {
+      await connection.close();
+    }
+  }
+});
+
+test("真实 SQLite：原单不在本机队列里的退货单、换货单和审计都不用等", async () => {
+  const connection = await openConnection();
+  try {
+    await seedOrder(connection, "return-remote", 1, "PendingSync");
+    await seedLine(connection, "return-remote", "sale-from-another-device");
+    await seedOutbox(connection, "message-remote", "return-remote", "order-sync");
+    await seedOrder(connection, "return-self", 2, "PendingSync");
+    await seedLine(connection, "return-self", "return-self");
+    await seedOutbox(connection, "message-self", "return-self", "order-sync");
+    await seedOrder(connection, "sale-waiting", 3, "PendingSync");
+    await seedOutbox(connection, "message-waiting", "sale-waiting", "order-sync", {
+      nextAttemptAtIso: "2026-07-28T07:00:00.000Z",
+    });
+    await seedOrder(connection, "audit-owner", 4, "PendingSync");
+    await seedLine(connection, "audit-owner", "sale-waiting");
+    await seedOutbox(connection, "message-audit", "audit-owner", "audit-batch");
+
+    const leased = await repositoriesFor(connection).outbox.leaseReady(10, 60);
+    assert.deepEqual(
+      leased.map((lease) => lease.messageId).sort(),
+      ["message-audit", "message-remote", "message-self"],
+    );
+  } finally {
+    await connection.close();
+  }
+});
+
 test("设备重注册后，旧订单与非订单员工审计保持 pending 且不进入新作用域批次", async () => {
   const connection = await openConnection();
   try {
@@ -375,9 +483,9 @@ async function openConnection(): Promise<NodeSqliteConnection> {
   return connection;
 }
 
-function repositoriesFor(connection: SqliteConnectionPort) {
+function repositoriesFor(connection: SqliteConnectionPort, now: () => string = () => nowIso) {
   return createSqliteRepositories(connection, {
-    nowIso: () => nowIso,
+    nowIso: now,
     createLeaseId: () => "lease-test",
     encryptor: {
       async encrypt(value) { return new TextEncoder().encode(value); },
@@ -421,6 +529,22 @@ async function seedOrder(
       "2026-07-28T05:00:00.000Z",
       "2026-07-28T05:00:00.000Z",
     ],
+  );
+}
+
+async function seedLine(
+  connection: SqliteConnectionPort,
+  orderGuid: string,
+  originalOrderGuid: string | null,
+): Promise<void> {
+  await connection.run(
+    `INSERT INTO local_order_lines (
+      line_id, order_guid, line_sequence, product_code, item_number, lookup_code,
+      display_name, quantity, unit_price_cents, discount_cents, actual_amount_cents,
+      price_source, line_kind, return_source_key, original_order_guid,
+      original_order_detail_guid, sync_price_source
+    ) VALUES (?, ?, 1, 'P', NULL, 'P', 'Product', '1', 500, 0, 500, 'catalog', ?, NULL, ?, NULL, 0)`,
+    [`line-${orderGuid}`, orderGuid, originalOrderGuid ? "return" : "sale", originalOrderGuid],
   );
 }
 

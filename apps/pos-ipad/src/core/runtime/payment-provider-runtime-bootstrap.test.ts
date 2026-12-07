@@ -74,6 +74,50 @@ test("Square 直连只包住 Square 的请求；进付款页时按当前收款�
   plain.prepareSquareDirect?.();
 });
 
+test("断线退款按本机配置的 Square 环境核对；改用别的刷卡方式后，以前的 Square 付款仍能退", async () => {
+  const asked: unknown[] = [];
+  let refundEnabled = true;
+  const squareDirect = {
+    isEnabled: () => true,
+    isRefundEnabled: () => refundEnabled,
+    canRefundToCard: async (input: unknown) => {
+      asked.push(input);
+      return true;
+    },
+    wrap: (value: HbposTransport) => value,
+  } as unknown as SquareDirectGateway;
+  const square = { environment: "sandbox", deviceId: "SQ", locationId: "LOC" };
+  const create = (extra: Parameters<typeof createPaymentProviderRuntimeBootstrap>[0]["extra"], direct = true) =>
+    createPaymentProviderRuntimeBootstrap({
+      transport, voucherProtectedTokens: voucherTokens, extra, ...(direct ? { squareDirect } : {}),
+    });
+
+  for (const provider of ["square", "linkly-cloud"] as const) {
+    const bootstrap = await create({ provider, square, linkly: { environment: "Sandbox" } });
+    assert.equal(bootstrap.squareDirectUploads, squareDirect);
+    assert.equal(bootstrap.squareOfflineRefund?.isEnabled(), true);
+    refundEnabled = false;
+    assert.equal(bootstrap.squareOfflineRefund?.isEnabled(), false, "每次都读当前开关，不缓存");
+    refundEnabled = true;
+    assert.equal(
+      await bootstrap.squareOfflineRefund?.canRefundToCard({ paymentId: provider, remainingCents: 250 }),
+      true,
+    );
+  }
+  assert.deepEqual(asked, [
+    { environment: "Sandbox", paymentId: "square", remainingCents: 250 },
+    { environment: "Sandbox", paymentId: "linkly-cloud", remainingCents: 250 },
+  ]);
+
+  // 没配置 Square：不知道该查哪个环境，不能断线退卡；以前直连留下的仍要登记、认领。
+  const withoutSquare = await create({ provider: "linkly-cloud", linkly: { environment: "Sandbox" } });
+  assert.equal(withoutSquare.squareOfflineRefund, undefined);
+  assert.equal(withoutSquare.squareDirectUploads, squareDirect);
+  const plain = await create({ provider: "square", square }, false);
+  assert.equal(plain.squareOfflineRefund, undefined);
+  assert.equal(plain.squareDirectUploads, undefined);
+});
+
 test("手动刷卡替换已配置信用卡，购物券独立启用；分期禁止手动刷卡", async () => {
   for (const giftCardEnabled of [false, true]) {
     for (const allowManualCard of [false, true]) {

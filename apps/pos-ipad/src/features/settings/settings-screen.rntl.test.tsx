@@ -225,6 +225,34 @@ describe("SettingsScreen", () => {
     expect(screen.queryByTestId("settings-square-direct-pending-warning")).toBeNull();
   });
 
+  it("直接连接 Square：总部没确认的退款也显示笔数；清除设备注册和换店前提醒，但不挡操作", async () => {
+    const port = new ScreenSettingsPort();
+    const direct = screenSquareDirectPort({ pendingClaimCount: 2 });
+    Object.assign(port, { squareDirect: direct.port });
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    expect(
+      within(screen.getByTestId("settings-square-direct-pending")).getByText("0 笔收款，2 笔退款"),
+    ).toBeTruthy();
+
+    await act(async () => { presenter.requestDeviceRegistrationReset(); });
+    expect(screen.getByTestId("settings-square-direct-claims-warning")).toHaveTextContent(
+      "还有 2 笔直接退给顾客的 Square 退款，总部还没有确认。继续操作后无法再确认，总部会把它们当成可疑退款，请先告诉总部。",
+    );
+    expect(screen.queryByTestId("settings-square-direct-pending-warning")).toBeNull();
+    await fireEvent.changeText(
+      screen.getByTestId("settings-device-registration-reset-barcode"),
+      "EMPLOYEE-1",
+    );
+    expect(screen.getByTestId("settings-confirm").props.accessibilityState?.disabled).not.toBe(true);
+
+    await act(async () => { presenter.cancelConfirmation(); });
+    await act(async () => { presenter.requestCatalogReset(); });
+    expect(screen.queryByTestId("settings-square-direct-claims-warning")).toBeNull();
+  });
+
   it("通用分区网络卡片提供只读网络检测入口，不受重新绑定权限限制", async () => {
     const presenter = createPresenter(new ScreenSettingsPort());
     await presenter.load();
@@ -4371,6 +4399,7 @@ function screenSquareDirectPort(initial: Partial<SquareDirectView> = {}) {
     serverCheckedAtIso: null,
     credentialValidUntilIso: null,
     pendingCount: 0,
+    pendingClaimCount: 0,
     ...initial,
   };
   const port: SettingsSquareDirectPort = {

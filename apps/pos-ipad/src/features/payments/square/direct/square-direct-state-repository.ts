@@ -34,19 +34,46 @@ export type SquareDirectPendingCheckout = Readonly<{
   createdAtIso: string;
 }>;
 
+/** 一笔直接退给顾客、POS API 还没认领的退款。没认领的退款会被总部当成「令牌可能被盗用」告警。 */
+export type SquareDirectPendingClaim = Readonly<{
+  environment: SquareEnvironmentName;
+  refundId: string;
+  paymentId: string;
+  amountCents: number;
+  currency: string;
+  cashierId: string | null;
+  storeCode: string;
+  deviceCode: string;
+  createdAtIso: string;
+}>;
+
 export interface SquareDirectStatePort {
   loadSettings(): Promise<SquareDirectSettings>;
   saveSettings(settings: SquareDirectSettings): Promise<void>;
   loadPending(): Promise<readonly SquareDirectPendingCheckout[]>;
   savePending(items: readonly SquareDirectPendingCheckout[]): Promise<void>;
+  loadClaims(): Promise<readonly SquareDirectPendingClaim[]>;
+  saveClaims(items: readonly SquareDirectPendingClaim[]): Promise<void>;
+  /** 这笔付款是不是这台设备用当前设备号收的 Square 销售收款。 */
+  isOwnPayment(input: SquareDirectPaymentScope): Promise<boolean>;
+  /** 发起这笔退款的收银员，记在退货单上；查不到返回 null。 */
+  findRefundCashierId(idempotencyKey: string): Promise<string | null>;
 }
+
+export type SquareDirectPaymentScope = Readonly<{
+  environment: SquareEnvironmentName;
+  paymentId: string;
+  storeCode: string;
+  deviceCode: string;
+}>;
 
 // 用独立的键，不并进 payment_methods_v1：旧版本读到不认识的字段会把整份收款方式设置重置成默认值，
 // 热更新回滚时会关掉收款方式。
 const SETTINGS_KEY = "square_direct_v1";
 const PENDING_KEY = "square_direct_pending_v1";
+const CLAIMS_KEY = "square_direct_claims_v1";
 
-/** 本机开关和待登记清单，存在 app_settings 里，不含令牌。 */
+/** 本机开关、待登记和待认领清单，存在 app_settings 里，不含令牌。 */
 export class SquareDirectStateRepository implements SquareDirectStatePort {
   public constructor(
     private readonly db: SqliteConnectionPort,
@@ -74,6 +101,45 @@ export class SquareDirectStateRepository implements SquareDirectStatePort {
 
   public savePending(items: readonly SquareDirectPendingCheckout[]): Promise<void> {
     return this.write(PENDING_KEY, items);
+  }
+
+  public async loadClaims(): Promise<readonly SquareDirectPendingClaim[]> {
+    const value = await this.read(CLAIMS_KEY);
+    return Array.isArray(value) ? value.map(normalizeClaim).filter((item) => item !== null) : [];
+  }
+
+  public saveClaims(items: readonly SquareDirectPendingClaim[]): Promise<void> {
+    return this.write(CLAIMS_KEY, items);
+  }
+
+  /**
+   * 服务端退款时会核对「是不是这台设备收的」，断线时只能自己核对：
+   * 要在本机付款记录里找到这笔已收款，并且当时的门店和设备号就是现在的。
+   */
+  public async isOwnPayment(input: SquareDirectPaymentScope): Promise<boolean> {
+    const row = await this.db.getFirst<{ found: unknown }>(
+      `SELECT 1 AS found
+       FROM payment_attempts AS attempt
+       JOIN local_orders AS sale ON sale.order_guid = attempt.order_guid
+       WHERE attempt.provider = 'square' AND attempt.operation = 'purchase'
+         AND attempt.state = 'Approved' AND attempt.payment_id = ?
+         AND LOWER(attempt.provider_environment) = LOWER(?)
+         AND sale.store_code = ? AND sale.device_code = ?
+       LIMIT 1`,
+      [input.paymentId, input.environment, input.storeCode, input.deviceCode],
+    );
+    return row !== null && row !== undefined;
+  }
+
+  public async findRefundCashierId(idempotencyKey: string): Promise<string | null> {
+    const row = await this.db.getFirst<{ cashier_id: unknown }>(
+      `SELECT refund_order.cashier_id
+       FROM payment_attempts AS attempt
+       JOIN local_orders AS refund_order ON refund_order.order_guid = attempt.order_guid
+       WHERE attempt.idempotency_key = ?`,
+      [idempotencyKey],
+    );
+    return shortText(row?.cashier_id);
   }
 
   private async read(key: string): Promise<unknown> {
@@ -130,6 +196,35 @@ function normalizePending(value: unknown): SquareDirectPendingCheckout | null {
     paymentId: shortText(source.paymentId),
     needsOrigin: source.needsOrigin === true,
     needsPaymentLink: source.needsPaymentLink === true,
+    storeCode,
+    deviceCode,
+    createdAtIso,
+  });
+}
+
+function normalizeClaim(value: unknown): SquareDirectPendingClaim | null {
+  const source = record(value);
+  const environment = squareEnvironmentName(source?.environment);
+  const refundId = shortText(source?.refundId);
+  const paymentId = shortText(source?.paymentId);
+  const currency = shortText(source?.currency);
+  const storeCode = shortText(source?.storeCode);
+  const deviceCode = shortText(source?.deviceCode);
+  const createdAtIso = isoText(source?.createdAtIso);
+  const amountCents = source?.amountCents;
+  if (
+    !source || !environment || !refundId || !paymentId || !currency || !storeCode || !deviceCode ||
+    !createdAtIso || typeof amountCents !== "number" || !Number.isSafeInteger(amountCents) || amountCents <= 0
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    environment,
+    refundId,
+    paymentId,
+    amountCents,
+    currency,
+    cashierId: shortText(source.cashierId),
     storeCode,
     deviceCode,
     createdAtIso,

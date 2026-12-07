@@ -84,6 +84,45 @@ public sealed class SquareDirectWireVectorTests
         }
     }
 
+    /// <summary>
+    /// 平板退款先走 POS API，连不上才用同一个幂等键直连，所以退款请求体也必须两边相同（没有原因时发 null）。
+    /// </summary>
+    [Fact]
+    public async Task Refund_body_and_response_match_the_shared_vectors()
+    {
+        using var document = LoadVectors();
+        var requests = document.RootElement.GetProperty("createRefund").EnumerateArray().ToArray();
+        Assert.True(requests.Length >= 2);
+        foreach (var item in requests)
+        {
+            var handler = new RecordingHandler("""{ "refund": { "id": "refund-vector" } }""");
+            using var httpClient = new HttpClient(handler);
+            var request = item.GetProperty("request").Deserialize<SquareRefundRequest>(WebOptions)!;
+
+            await new SquareTerminalBackendService(
+                new StaticSquareTokenService(),
+                new HttpSquareTerminalRestClient(httpClient)).CreateRefundAsync(request, CancellationToken.None);
+
+            Assert.Equal(item.GetProperty("url").GetString(), handler.Url);
+            Assert.True(
+                JsonNode.DeepEquals(
+                    JsonNode.Parse(item.GetProperty("body").GetRawText()),
+                    JsonNode.Parse(handler.Body!)),
+                $"{item.GetProperty("name").GetString()}: {handler.Body}");
+        }
+
+        var responses = document.RootElement.GetProperty("refunds").EnumerateArray().ToArray();
+        Assert.True(responses.Length >= 2);
+        foreach (var item in responses)
+        {
+            using var httpClient = new HttpClient(new RecordingHandler(item.GetProperty("response").GetRawText()));
+            var actual = await new HttpSquareTerminalRestClient(httpClient).GetRefundAsync(
+                item.GetProperty("environment").GetString()!, "token", "refund", CancellationToken.None);
+
+            Assert.Equal(item.GetProperty("expected").Deserialize<SquareRefundResponse>(WebOptions), actual);
+        }
+    }
+
     private static JsonDocument LoadVectors()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

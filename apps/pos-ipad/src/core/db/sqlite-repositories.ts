@@ -58,6 +58,7 @@ import {
   encryptPaymentProtectedMaterial,
 } from "@hb/pos-db/core/db/sqlite-payment-protected-material";
 import type { SqliteConnectionPort, SqlValue } from "@hb/pos-db/core/db/types";
+import { ORDER_ACCEPTED_FOLLOW_UP_PENDING } from "@hb/pos-sync/core/sync/sync-coordinator";
 
 export interface SensitivePayloadEncryptor {
   encrypt(plaintext: string): Promise<Uint8Array>;
@@ -979,6 +980,27 @@ export async function persistRecalledHoldOrderSourceAndClaim(
   }
 }
 
+/**
+ * 退货单要等原单先传上去：服务端收到退货单时还没有原单，会把它判成永久拒绝。
+ * 断线时卖出又退货，或原单正在等重试时，会出现这种情况。
+ * 原单已传成功、已被拒绝，或根本不在本机队列里的，都不用等。
+ * 服务端已收下、只差查代金券余额的也不用等：余额可能一直查不到（比如换了没权限的收银员）。
+ * 取件和算下次唤醒时间必须用同一个条件，否则等待中的退货单会让定时器以 0 毫秒空转。
+ */
+const NOT_WAITING_FOR_ORIGINAL_ORDER = `NOT (
+  outbox_messages.kind = 'order-sync' AND EXISTS (
+    SELECT 1 FROM local_order_lines AS line
+    JOIN outbox_messages AS original
+      ON original.aggregate_id = line.original_order_guid
+     AND original.kind = 'order-sync'
+     AND original.state IN ('pending', 'leased')
+     AND original.last_error_code IS NOT '${ORDER_ACCEPTED_FOLLOW_UP_PENDING}'
+    WHERE line.order_guid = outbox_messages.aggregate_id
+      AND line.original_order_guid IS NOT NULL
+      AND line.original_order_guid <> line.order_guid
+  )
+)`;
+
 class SqliteOutboxRepository implements OutboxRepositoryPort {
   public constructor(private readonly db: SqliteConnectionPort, private readonly nowIso: () => string, private readonly createLeaseId: () => string) {}
   public enqueue(message: OutboxMessageDraft): Promise<void> { const now = this.nowIso(); return this.db.run("INSERT INTO outbox_messages (message_id,aggregate_id,kind,payload_json,state,attempt_count,next_attempt_at_iso,lease_id,lease_expires_at_iso,last_error_code,created_at_iso,updated_at_iso) VALUES (?,?,?,?,'pending',0,?,NULL,NULL,NULL,?,?)", [message.messageId, message.aggregateId, message.kind, message.payloadJson, message.nextAttemptAtIso, now, now]).then(() => undefined); }
@@ -993,7 +1015,8 @@ class SqliteOutboxRepository implements OutboxRepositoryPort {
          END
        ) AS ready_at_iso
        FROM outbox_messages
-       WHERE state IN ('pending', 'leased')`,
+       WHERE state IN ('pending', 'leased')
+         AND ${NOT_WAITING_FOR_ORIGINAL_ORDER}`,
     );
     return nullable(row?.ready_at_iso);
   }
@@ -1002,7 +1025,10 @@ class SqliteOutboxRepository implements OutboxRepositoryPort {
     const expiry = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
     return this.db.withExclusiveTransaction(async (transaction) => {
       const rows = await transaction.getAll<OutboxRow>(
-        "SELECT * FROM outbox_messages WHERE (state = 'pending' OR (state = 'leased' AND lease_expires_at_iso <= ?)) AND next_attempt_at_iso <= ? ORDER BY created_at_iso LIMIT ?",
+        `SELECT * FROM outbox_messages
+         WHERE (state = 'pending' OR (state = 'leased' AND lease_expires_at_iso <= ?))
+           AND next_attempt_at_iso <= ? AND ${NOT_WAITING_FOR_ORIGINAL_ORDER}
+         ORDER BY created_at_iso LIMIT ?`,
         [now, now, limit],
       );
       const leases: OutboxLease[] = [];

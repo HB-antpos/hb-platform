@@ -91,6 +91,7 @@ import {
   type SupervisorBarcodeScanResult,
 } from "../../features/operation-authorization";
 import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/payments/payment-attempt-service";
+import { settleSquareDirectBeforeUpload } from "../../features/payments/square/direct";
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
 import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
 import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
@@ -1922,19 +1923,22 @@ export function createProductionPosRuntimeServices(
     // 现金存入 / 取出上传：与开关 cashMovement.enabled 无关，注入即传（关闭开关后已有记录照常上传）。
     // scope 每轮现取可信终端范围，其它范围的行保持 pending 不动。
     cashMovementUpload,
-    orderSync: new HbposOrderSyncAdapter(
-      input.transport,
-      repositories.orders,
-      {
-        resolver: input.database.orderSyncMaterial(
-          input.encryptor,
-          input.createId,
-        ),
-        linklyEnvironment: input.payments?.linklyEnvironment ?? null,
-      },
-      voucherBalancePostSync,
-      // 顾客在线小票令牌：只有「客显小票二维码」开关打开时才随订单上传（关闭时不带该字段）。
-      receiptQrRuntime?.orderSyncTokens ?? null,
+    orderSync: settleSquareDirectBeforeUpload(
+      new HbposOrderSyncAdapter(
+        input.transport,
+        repositories.orders,
+        {
+          resolver: input.database.orderSyncMaterial(
+            input.encryptor,
+            input.createId,
+          ),
+          linklyEnvironment: input.payments?.linklyEnvironment ?? null,
+        },
+        voucherBalancePostSync,
+        // 顾客在线小票令牌：只有「客显小票二维码」开关打开时才随订单上传（关闭时不带该字段）。
+        receiptQrRuntime?.orderSyncTokens ?? null,
+      ),
+      input.payments?.bootstrap.squareDirectUploads,
     ),
     auditUploader: new HbposAuditBatchAdapter(
       input.transport,
@@ -3979,6 +3983,7 @@ function createAvailableReturnRuntime(input: Readonly<{
     zellerOriginalRefundAvailable: () =>
       input.input.payments?.bootstrap.providers.getAvailability("zeller")
         .available === true,
+    squareOfflineRefund: input.input.payments?.bootstrap.squareOfflineRefund,
     fulfilment: {
       materializeAction: (actionId) =>
         fulfilment.materializeAction(actionId),
@@ -4000,6 +4005,11 @@ function createAvailableReturnRuntime(input: Readonly<{
   return Object.freeze({
     status: "available" as const,
     ...runtime,
+    createPresenter: () => {
+      // 进退货页就在后台准备好令牌：断线以后再领就来不及了。
+      input.input.payments?.bootstrap.prepareSquareDirect?.();
+      return runtime.createPresenter();
+    },
   });
 }
 

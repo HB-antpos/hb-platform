@@ -56,7 +56,11 @@ test("余额确认网络失败时保留 outbox 重试，AlreadySynced 重放仍�
     JSON.stringify({ orderGuid }),
   );
 
-  assert.deepEqual(first, { kind: "retry", failure: "network" });
+  assert.deepEqual(first, {
+    kind: "retry",
+    failure: "network",
+    code: "ORDER_ACCEPTED_FOLLOW_UP_PENDING",
+  });
   assert.deepEqual(replay, { kind: "synced", alreadySynced: true });
   assert.equal(attempts, 2);
 });
@@ -74,7 +78,7 @@ test("订单已被服务端接受后，余额查询 400 只保留重试且绝不
   assert.deepEqual(result, {
     kind: "retry",
     failure: "server",
-    code: "HTTP_400",
+    code: "ORDER_ACCEPTED_FOLLOW_UP_PENDING",
   });
 });
 

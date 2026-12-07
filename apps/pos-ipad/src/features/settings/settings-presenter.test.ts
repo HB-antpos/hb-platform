@@ -146,6 +146,7 @@ function squareDirectPort(
     serverCheckedAtIso: null,
     credentialValidUntilIso: null,
     pendingCount: 0,
+    pendingClaimCount: 0,
   };
   const port: SettingsSquareDirectPort = {
     load: async () => view,

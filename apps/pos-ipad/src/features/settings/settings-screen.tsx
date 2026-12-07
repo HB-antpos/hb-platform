@@ -493,6 +493,7 @@ export function SettingsScreen({
                 void presenter.confirmDangerousAction(employeeBarcode)
               }
               scanner={scanner}
+              squareDirectPendingClaimCount={state.squareDirect?.pendingClaimCount ?? 0}
               squareDirectPendingCount={state.squareDirect?.pendingCount ?? 0}
               storeCode={state.device.storeCode}
               deviceCode={state.device.deviceCode}
@@ -1958,7 +1959,7 @@ function SquareDirectSection({
           />
         </View>
       </View>
-      {view.enabled || view.pendingCount > 0 ? (
+      {view.enabled || view.pendingCount > 0 || view.pendingClaimCount > 0 ? (
         <View style={styles.squareSummaryRow}>
           {view.enabled ? (
             <>
@@ -1987,7 +1988,10 @@ function SquareDirectSection({
           <SquareSummaryMetric
             label={t("square.directPending")}
             testID="settings-square-direct-pending"
-            value={t("square.directPendingCount", { count: view.pendingCount })}
+            value={t(
+              view.pendingClaimCount > 0 ? "square.directPendingBoth" : "square.directPendingCount",
+              { count: view.pendingCount, refunds: view.pendingClaimCount },
+            )}
           />
         </View>
       ) : null}
@@ -4895,6 +4899,7 @@ function ConfirmationCard({
   onCancel,
   onConfirm,
   scanner,
+  squareDirectPendingClaimCount,
   squareDirectPendingCount,
   storeCode,
   deviceCode,
@@ -4905,6 +4910,8 @@ function ConfirmationCard({
   onCancel(): void;
   onConfirm(employeeBarcode?: string): void;
   scanner: HidScannerRouter | undefined;
+  /** 直接退给顾客、总部还没确认的笔数。 */
+  squareDirectPendingClaimCount: number;
   /** 直连收了款、还没向总部登记归属的笔数。 */
   squareDirectPendingCount: number;
   storeCode: string;
@@ -4989,6 +4996,18 @@ function ConfirmationCard({
           >
             {settingsText(locale, "confirmation.squareDirectPending", {
               count: squareDirectPendingCount,
+            })}
+          </Text>
+        ) : null}
+        {squareDirectPendingClaimCount > 0 &&
+        (confirmation.kind === "reregister-device" ||
+          confirmation.kind === "reset-device-registration") ? (
+          <Text
+            style={styles.confirmationBody}
+            testID="settings-square-direct-claims-warning"
+          >
+            {settingsText(locale, "confirmation.squareDirectClaims", {
+              count: squareDirectPendingClaimCount,
             })}
           </Text>
         ) : null}
