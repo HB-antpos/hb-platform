@@ -284,6 +284,20 @@ public sealed class StartupSchemaMigratorStartupContractTests
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
             entity,
             @"\[SugarColumn\(IsNullable = true\)\]\s+public int\? Media(Width|Height) \{ get; set; \}").Count);
+        // 投放设备必须留在独立表：POS API 启动对广告表执行 InitTables，SqlSugar 会删掉实体里没有的列，
+        // 旧版 POS API 一重启就会丢数据；新表同样不能交给任何一端的 InitTables。
+        Assert.DoesNotContain("TargetDevice", entity, StringComparison.Ordinal);
+        foreach (var path in new[]
+        {
+            "apps/pos-wpf/src/Hbpos.Api/Services/AdvertisementSchemaInitializer.cs",
+            "services/backend/BlazorApp.Api/Data/SqlSugarContext.cs",
+        })
+        {
+            Assert.DoesNotContain(
+                "AdvertisementDeviceTarget",
+                await File.ReadAllTextAsync(Path.Combine(root, path)),
+                StringComparison.Ordinal);
+        }
     }
 
     [Fact]

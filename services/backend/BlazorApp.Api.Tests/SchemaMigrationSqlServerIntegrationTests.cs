@@ -2324,6 +2324,58 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 客显广告投放设备表_可重复执行_旧版POS的InitTables不影响_二选一约束_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(54990);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<BlazorApp.Shared.Models.HBweb.Advertisement, BlazorApp.Shared.Models.HBweb.AdvertisementStore>();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.HBweb.AdvertisementDeviceTarget
+        {
+            AdvertisementId = "ad-1",
+            TargetDeviceSystems = ",AndroidTablet,",
+        }).ExecuteCommandAsync();
+
+        // 这就是投放设备不能做成广告表列的原因：SqlSugar 的 InitTables 会删掉实体里没有的列。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.Advertisement ADD UnknownToPosApi nvarchar(100) NULL;");
+        // 旧版 POS API 重启或回滚时只对这两张表跑 InitTables，独立表与已存的投放设备都不受影响。
+        mainDb.CodeFirst.InitTables<BlazorApp.Shared.Models.HBweb.Advertisement, BlazorApp.Shared.Models.HBweb.AdvertisementStore>();
+        await ExecuteNonQueryAsync(main, """
+            IF COL_LENGTH(N'dbo.Advertisement', N'UnknownToPosApi') IS NOT NULL
+                THROW 54993, 'InitTables no longer drops unknown columns; revisit why device targets live in their own table.', 1;
+            IF (SELECT TargetDeviceSystems FROM dbo.AdvertisementDeviceTarget WHERE AdvertisementId = N'ad-1') <> N',AndroidTablet,'
+                THROW 54994, 'POS API InitTables must not touch device targets.', 1;
+            """);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql);
+
+        // 类型与单台恰好填一个：都填或都空都写不进去（547 = 违反约束）。
+        foreach (var values in new[] { "N',Windows,', N',POS_1,'", "NULL, NULL" })
+        {
+            Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(
+                main,
+                $"INSERT INTO dbo.AdvertisementDeviceTarget VALUES (N'ad-2', {values});"))).Number);
+        }
+
+        // 列宽、约束与主键漂移都被门禁识别。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget DROP CONSTRAINT CK_AdvertisementDeviceTarget_Mode;");
+        await AssertVerifyFailsAsync(54992);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget ALTER COLUMN TargetDeviceCodes nvarchar(2000) NULL;");
+        await AssertVerifyFailsAsync(54991);
+        await ExecuteNonQueryAsync(main, "DROP TABLE dbo.AdvertisementDeviceTarget;");
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget DROP CONSTRAINT PK_AdvertisementDeviceTarget;");
+        await AssertVerifyFailsAsync(54992);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 通知平台两张表_可重复执行_幂等键唯一且允许多个空值_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

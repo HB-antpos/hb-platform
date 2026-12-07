@@ -1,6 +1,7 @@
 import {
   buildAdvertisementUpsertPayload,
   createAdvertisement,
+  getAdvertisementDeviceOptions,
   getAdvertisementGrid,
   getAdvertisementStoreOptions,
   normalizeAdvertisementMediaSize,
@@ -81,6 +82,7 @@ assertDeepEqual(
     orientation: 'Portrait',
     mediaWidth: 772,
     mediaHeight: 870,
+    targetDeviceSystems: ['AndroidTablet'],
     effectiveStart: { toISOString: () => '2026-05-27T10:00:00.000Z' },
     effectiveEnd: '2026-06-01T10:00:00.000Z',
     isEnabled: false,
@@ -100,6 +102,8 @@ assertDeepEqual(
     orientation: 'Portrait',
     mediaWidth: 772,
     mediaHeight: 870,
+    targetDeviceSystems: ['AndroidTablet'],
+    targetDeviceCodes: [],
     effectiveStart: '2026-05-27T10:00:00.000Z',
     effectiveEnd: '2026-06-01T10:00:00.000Z',
     isEnabled: false,
@@ -134,7 +138,8 @@ assertDeepEqual(
 )
 
 assertDeepEqual(
-  (({ orientation, mediaWidth, mediaHeight }) => ({ orientation, mediaWidth, mediaHeight }))(
+  (({ orientation, mediaWidth, mediaHeight, targetDeviceSystems, targetDeviceCodes }) =>
+    ({ orientation, mediaWidth, mediaHeight, targetDeviceSystems, targetDeviceCodes }))(
     buildAdvertisementUpsertPayload({
       title: '旧广告',
       mediaType: 'Video',
@@ -143,8 +148,9 @@ assertDeepEqual(
       effectiveEnd: '2026-06-01T10:00:00.000Z',
     }),
   ),
-  { orientation: 'Any', mediaWidth: null, mediaHeight: null },
-  'Payload without orientation or size should submit Any with null size',
+  // 投放设备两项必须始终提交：服务端把「都不传」当作旧客户端、保持原值，改不回全部设备。
+  { orientation: 'Any', mediaWidth: null, mediaHeight: null, targetDeviceSystems: [], targetDeviceCodes: [] },
+  'Payload without orientation, size or device targets should submit Any, null size and empty targets',
 )
 
 const originalFetch = globalThis.fetch
@@ -180,6 +186,8 @@ try {
       orientation: 'Landscape',
       mediaWidth: 1366,
       mediaHeight: 768,
+      targetDeviceSystems: [],
+      targetDeviceCodes: [],
       effectiveStart: '2026-05-27T10:00:00.000Z',
       effectiveEnd: '2026-06-01T10:00:00.000Z',
       isEnabled: true,
@@ -213,6 +221,8 @@ globalThis.fetch = (async () => new Response(JSON.stringify({
         orientation: 'Portrait',
         mediaWidth: 772,
         mediaHeight: 870,
+        targetDeviceSystems: ['AndroidTablet'],
+        targetDeviceCodes: [],
       },
     ],
   },
@@ -224,6 +234,11 @@ try {
     grid.items.map((item) => [item.id, item.orientation, item.mediaWidth, item.mediaHeight]),
     [['legacy', 'Any', null, null], ['portrait', 'Portrait', 772, 870]],
     'Grid items should normalize missing orientation to Any and keep valid size',
+  )
+  assertDeepEqual(
+    grid.items.map((item) => [item.targetDeviceSystems, item.targetDeviceCodes]),
+    [[[], []], [['AndroidTablet'], []]],
+    'Grid items without device targets should normalize to empty arrays',
   )
 } finally {
   globalThis.fetch = originalFetch
@@ -252,6 +267,25 @@ try {
   )
   if (!requestedUrl.includes('/api/react/v1/advertisements/store-options')) {
     throw new Error(`Store options must use the advertisement endpoint, got ${requestedUrl}`)
+  }
+} finally {
+  globalThis.fetch = originalFetch
+}
+
+// 设备选项同样走广告自己的接口，不依赖设备管理权限。
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  requestedUrl = String(input)
+  return new Response(JSON.stringify({
+    success: true,
+    data: [{ deviceCode: 'POS_1012_0609', deviceSystem: 'AndroidTablet', storeCode: '1012', storeName: 'Glendale' }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+}) as typeof fetch
+
+try {
+  const devices = await getAdvertisementDeviceOptions()
+  assertDeepEqual(devices.map((item) => item.deviceCode), ['POS_1012_0609'], 'Device options should be returned as is')
+  if (!requestedUrl.includes('/api/react/v1/advertisements/device-options')) {
+    throw new Error(`Device options must use the advertisement endpoint, got ${requestedUrl}`)
   }
 } finally {
   globalThis.fetch = originalFetch

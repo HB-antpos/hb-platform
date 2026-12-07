@@ -46,7 +46,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync(" S01 ", 20, CancellationToken.None);
+        var response = await service.GetActiveAsync(" S01 ", "Windows", "POS_S01_0001", 20, CancellationToken.None);
 
         Assert.Equal("S01", response.StoreCode);
         Assert.Equal(["AD-009", "AD-002", "AD-003", "AD-001"], response.Items.Select(item => item.Id).ToArray());
@@ -86,7 +86,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync("S01", requestedTake, CancellationToken.None);
+        var response = await service.GetActiveAsync("S01", "Windows", "POS_S01_0001", requestedTake, CancellationToken.None);
 
         Assert.Equal(expectedCount, response.Items.Count);
     }
@@ -120,7 +120,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync("S01", 20, CancellationToken.None);
+        var response = await service.GetActiveAsync("S01", "Windows", "POS_S01_0001", 20, CancellationToken.None);
 
         // 库里大小写不规范的值也按版式识别；空值与未知值一律回落为 any。
         Assert.Equal(["AD-L", "AD-P", "AD-A", "AD-U", "AD-E"], response.Items.Select(item => item.Id).ToArray());
@@ -133,6 +133,51 @@ public sealed class AdvertisementServiceTests
         Assert.Equal(1920, response.Items[1].MediaHeight);
         Assert.Null(response.Items[2].MediaWidth);
         Assert.Null(response.Items[2].MediaHeight);
+    }
+
+    [Theory]
+    [InlineData("Windows", "POS_S01_0001", "AD-ALL,AD-WIN")]
+    [InlineData("AndroidTablet", "POS_S01_0002", "AD-ALL,AD-TABLET,AD-ONE")]
+    [InlineData("AndroidTablet", "POS_S01_0003", "AD-ALL,AD-TABLET")]
+    [InlineData("iPadOS", "pos_s01_0004", "AD-ALL,AD-TABLET,AD-ONE")]
+    // 手持 Android 不是安卓平板；设备身份缺失时只播不限设备的广告。
+    [InlineData("Android", "POS_S01_0005", "AD-ALL")]
+    [InlineData(null, null, "AD-ALL")]
+    public async Task GetActiveAsync_FiltersByDeviceSystemOrSingleDevice(
+        string? deviceSystem,
+        string? deviceCode,
+        string expectedIds)
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        await fixture.SeedTargetedAsync("AD-WIN", 2, ",Windows,", null);
+        await fixture.SeedTargetedAsync("AD-TABLET", 3, ",AndroidTablet,iPadOS,", null);
+        await fixture.SeedTargetedAsync("AD-ONE", 4, null, ",POS_S01_0002,POS_S01_0004,");
+        // 指定了本机但投放分店不是本店：分店与设备要同时满足。
+        await fixture.SeedTargetedAsync("AD-OTHER-STORE", 5, null, ",POS_S01_0002,", storeCode: "S02");
+
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", deviceSystem, deviceCode, 20, CancellationToken.None);
+
+        Assert.Equal(expectedIds.Split(','), response.Items.Select(item => item.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task GetActiveAsync_AppliesTakeAfterDeviceFilter()
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        for (var index = 1; index <= 25; index++)
+        {
+            await fixture.SeedTargetedAsync($"AD-WIN-{index:D2}", index, ",Windows,", null);
+        }
+
+        await fixture.SeedTargetedAsync("AD-TABLET", 99, ",AndroidTablet,", null);
+
+        // 排在前面的 25 条都投给 Windows，不能占掉平板的 20 条名额。
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", "AndroidTablet", "POS_S01_0002", 20, CancellationToken.None);
+
+        Assert.Equal(["AD-TABLET"], response.Items.Select(item => item.Id).ToArray());
     }
 
     [Fact]
@@ -209,7 +254,7 @@ public sealed class AdvertisementServiceTests
                 IsAutoCloseConnection = true
             });
 
-            client.CodeFirst.InitTables<Advertisement, AdvertisementStore>();
+            client.CodeFirst.InitTables<Advertisement, AdvertisementStore, AdvertisementDeviceTarget>();
             DbContext = CreateDbContext(client);
         }
 
@@ -239,6 +284,30 @@ public sealed class AdvertisementServiceTests
                 StoreCode = storeCode,
                 CreatedAt = advertisement.CreatedAt,
                 IsDeleted = storeIsDeleted
+            }).ExecuteCommandAsync();
+        }
+
+        public async Task SeedTargetedAsync(
+            string id,
+            int sortOrder,
+            string? targetDeviceSystems,
+            string? targetDeviceCodes,
+            string storeCode = "S01")
+        {
+            var now = DateTime.UtcNow;
+            var advertisement = CreateAdvertisement(
+                id, id, "video", sortOrder, now.AddMinutes(-1), now.AddHours(-1), now.AddHours(1));
+            await SeedAdvertisementAsync(advertisement, storeCode);
+            if (targetDeviceSystems is null && targetDeviceCodes is null)
+            {
+                return;
+            }
+
+            await client.Insertable(new AdvertisementDeviceTarget
+            {
+                AdvertisementId = id,
+                TargetDeviceSystems = targetDeviceSystems,
+                TargetDeviceCodes = targetDeviceCodes
             }).ExecuteCommandAsync();
         }
 

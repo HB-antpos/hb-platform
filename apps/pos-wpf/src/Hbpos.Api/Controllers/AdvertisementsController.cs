@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using Hbpos.Api.Auth;
 using Hbpos.Api.Services;
 using Hbpos.Contracts.Advertisements;
 using Hbpos.Contracts.Common;
+using Hbpos.Contracts.Devices;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -32,7 +34,13 @@ public sealed class AdvertisementsController(IAdvertisementPlaybackService adver
                 "Device is not authorized for this store.");
         }
 
-        var response = await advertisementService.GetActiveAsync(storeCode, take, cancellationToken);
+        // 设备类型与编号取自设备认证（登记表），不由收银端上报：旧版收银端不升级也能按投放设备过滤。
+        var response = await advertisementService.GetActiveAsync(
+            storeCode,
+            User.FindFirstValue(DeviceAuthConstants.DeviceSystemClaim),
+            User.FindFirstValue(DeviceAuthConstants.DeviceCodeClaim),
+            take,
+            cancellationToken);
         return Ok(ApiResult<AdvertisementPlaybackResponse>.Ok(response));
     }
 }
