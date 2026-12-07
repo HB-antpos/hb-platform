@@ -467,6 +467,36 @@ test("Zeller 分期尝试：reference 随计划落库，批准后可原样读回
   });
 });
 
+test("Square 分期尝试：冻结的环境随计划落库并原样读回，批准完成后不进入 Linkly ACK 门禁", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const encryptor = new RecordingEncryptor();
+    const terminal = { storeCode: STORE_CODE, deviceCode: DEVICE_CODE };
+    const actions = new SqliteInstallmentActionStore(connection, encryptor, () => NOW);
+    await actions.createIfNone(createAction());
+    await actions.transition({ actionId: ACTION_ID, expectedState: "Created", nextState: "ProviderPending", terminal });
+    const store = new SqliteInstallmentProviderAttemptStore(connection, encryptor, () => NOW);
+    const plan = purchasePlan();
+    const base = plan.attempts[0]!;
+    const created: InstallmentProviderAttemptRecord = Object.freeze({
+      ...base,
+      attempt: Object.freeze({ ...base.attempt, providerEnvironment: "Production" }),
+    });
+    await store.bindPlanOrGet(Object.freeze({ ...plan, attempts: Object.freeze([created]) }));
+    const submitted = withAttempt(created, { state: "Submitted", updatedAtIso: "2026-07-29T01:00:00.001Z" });
+    assert.equal(await store.compareAndUpdateAttempt({ expected: created, nextAttempt: submitted.attempt }), true);
+    const approved = withAttempt(submitted, { state: "Approved", updatedAtIso: "2026-07-29T01:00:00.002Z", receiptText: "PRIVATE RECEIPT", references: { ...submitted.attempt.references, paymentId: "SQ-PAYMENT-SECRET" } });
+    assert.equal(await store.compareAndUpdateAttempt({ expected: submitted, nextAttempt: approved.attempt, approvedMaterial: cardMaterial() }), true);
+
+    assert.equal((await store.loadPlan(ACTION_ID))?.attempts[0]?.attempt.providerEnvironment, "Production");
+    assert.equal((await connection.getFirst<{ provider_environment: unknown }>("SELECT provider_environment FROM installment_provider_attempts WHERE attempt_id = ?", [ATTEMPT_ID]))?.provider_environment, "Production");
+    await actions.transition({ actionId: ACTION_ID, expectedState: "ProviderPending", nextState: "Approved", terminal });
+    await actions.transition({ actionId: ACTION_ID, expectedState: "Approved", nextState: "BackendPending", terminal });
+    await actions.complete({ actionId: ACTION_ID, expectedState: "BackendPending", terminal });
+    // ACK 是 Linkly 独有的；Square 有了环境也不能被当成「还没 ACK」挡住下一笔。
+    assert.equal(await actions.loadProviderAcknowledgementPending(terminal), null);
+  });
+});
+
 test("Linkly 分期 ACK 只在本地完成后写 marker，环境冻结并拒绝重复标记", async () => {
   await withMigratedDatabase(async (connection) => {
     const encryptor = new RecordingEncryptor();

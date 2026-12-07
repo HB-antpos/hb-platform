@@ -864,8 +864,11 @@ export class ProductionInstallmentPaymentAdapter
   }>): InstallmentProviderAttemptRecord {
     const attemptId = generatedId(this.options.createId(), "provider attempt id");
     const nowIso = canonicalIso(this.options.nowIso(), "provider attempt time");
+    // 中文注释：Linkly 的 ACK 和 Square 的创建、查询、取消都只认建记录时冻结的环境，不看当前设置。
+    // 分期不经过 PaymentAttemptService，没有别处替它冻结；漏写时 Square 适配器不会发出请求，
+    // 直接判「结果未知」，恢复也一样，收银台会一直被这笔挡住。
     const providerEnvironment =
-      input.provider === "linkly-cloud"
+      input.provider === "linkly-cloud" || input.provider === "square"
         ? requiredProviderEnvironment(this.requireProvider(input.provider))
         : null;
     return Object.freeze({
@@ -1143,7 +1146,8 @@ export class ProductionInstallmentPaymentAdapter
     }
 
     let execute: (attempt: PaymentAttempt) => Promise<PaymentProviderResult>;
-    if (record.attempt.state === "Created") {
+    const firstSubmission = record.attempt.state === "Created";
+    if (firstSubmission) {
       record = await this.transitionAttempt(record, "Submitted");
       execute =
         record.attempt.operation === "refund"
@@ -1162,7 +1166,22 @@ export class ProductionInstallmentPaymentAdapter
       );
     }
 
-    return this.callProvider(action, record, execute);
+    const execution = await this.callProvider(action, record, execute);
+    const settlePending = (provider as SettlingPurchasePort).settlePending;
+    if (
+      !firstSubmission ||
+      execution.record.attempt.operation !== "purchase" ||
+      execution.record.attempt.state !== "Pending" ||
+      typeof settlePending !== "function"
+    ) {
+      return execution;
+    }
+    // 中文注释：分期页提交后不会轮询等待中的付款，Square 又总是先回 PENDING。不在这里等的话，顾客还在刷卡，
+    // 这笔就已经进入「需要恢复」。必须先落 Pending 和 checkoutId 再等：等待期间 App 被杀，
+    // 重启后还能按 checkoutId 查询或取消。只有首次提交才等，收银员点「恢复」仍是查一次就返回。
+    return this.callProvider(action, execution.record, (attempt) =>
+      settlePending.call(provider, attempt),
+    );
   }
 
   /**
@@ -2090,6 +2109,12 @@ function cardTransaction(
   });
 }
 
+/** 通道可选提供的「等到有结果再返回」入口；没有的通道照常 submit 后由人工恢复。 */
+type SettlingPurchasePort = OnlinePaymentPort & {
+  /** 已经创建、正在等顾客刷卡的付款：有结果或等满时限再返回，期间只查询（目前只有 Square）。 */
+  settlePending?: (attempt: PaymentAttempt) => Promise<PaymentProviderResult>;
+};
+
 function cardReference(evidence: CardSyncEvidenceV1): string | null {
   return evidence.operation === "refund"
     ? evidence.txnRef
@@ -2202,14 +2227,19 @@ function requiredText(value: string | null | undefined, label: string): string {
   return value;
 }
 
+/** Square 适配器的字段叫 providerEnvironment，Linkly 的叫 environment；取法与 PaymentAttemptService 一致。 */
 function requiredProviderEnvironment(provider: OnlinePaymentPort): string {
-  const value = (provider as Readonly<{ environment?: unknown }>).environment;
+  const candidate = provider as Readonly<{
+    providerEnvironment?: unknown;
+    environment?: unknown;
+  }>;
+  const value = candidate.providerEnvironment ?? candidate.environment;
   if (typeof value !== "string") {
-    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Linkly installment provider environment is unavailable.");
+    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Installment card provider environment is unavailable.");
   }
   const environment = value.trim();
   if (!environment || environment.length > 64 || /[\u0000-\u001f\u007f]/u.test(environment)) {
-    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Linkly installment provider environment is invalid.");
+    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Installment card provider environment is invalid.");
   }
   return environment;
 }
