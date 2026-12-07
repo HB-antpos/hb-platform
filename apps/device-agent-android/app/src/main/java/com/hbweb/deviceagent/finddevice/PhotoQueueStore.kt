@@ -33,6 +33,10 @@ internal class PhotoQueueStore(context: Context) {
   fun enqueue(photo: QueuedPhoto, jpeg: ByteArray): Boolean = synchronized(LOCK) {
     try {
       if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了目录 ${dir.name}")
+      // 必须先读清单、再落盘新照片：loadLocked 读清单时会顺带把「目录里有、清单里没有」的照片文件当孤儿删掉。
+      // 先写文件再读清单的话，刚写好的这张还没进清单，会被当场删掉，清单里留下一条没有文件的记录，
+      // 下一次读清单又把它去掉——结果是每张都「拍到了」却永远传不上去（2026-12-07 联想 HA2PLL59 真机上指令 7、8 都这样丢了）。
+      val current = loadLocked()
       val target = File(dir, photo.fileName)
       val temp = File(dir, photo.fileName + TEMP_SUFFIX)
       FileOutputStream(temp).use { output ->
@@ -43,7 +47,8 @@ internal class PhotoQueueStore(context: Context) {
         temp.delete()
         throw IOException("改名失败 ${target.name}")
       }
-      val (queue, evicted) = loadLocked().added(photo)
+      // 从这里到 saveLocked 之间不能再调 loadLocked（同上）；整段在同一把锁里，别的线程也插不进来。
+      val (queue, evicted) = current.added(photo)
       saveLocked(queue)
       for (old in evicted) File(dir, old.fileName).delete()
       true
