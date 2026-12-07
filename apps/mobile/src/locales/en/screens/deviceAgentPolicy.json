@@ -1,0 +1,621 @@
+{
+  "title": "Policy",
+  "version": "Version {{version}}",
+  "savedLine": "Version {{version}} · saved by {{by}} {{at}}",
+  "categoryChanged": "Version {{version}} · {{count}} change(s) here",
+  "unknownUser": "Unknown user",
+  "separator": ", ",
+  "entry": {
+    "progress": "{{applied}} of {{total}} tablets applied",
+    "loading": "Loading the policy",
+    "failed": "Could not load the policy. Open to retry",
+    "neverSaved": "No policy has been saved yet"
+  },
+  "states": {
+    "loadFailed": "Could not load the policy. Check the network and try again.",
+    "refreshFailed": "The last refresh failed. Showing what was loaded earlier."
+  },
+  "neverSaved": {
+    "title": "No policy has been saved yet",
+    "content": "Until the first version is saved, tablets cannot fetch a policy and the agent does nothing."
+  },
+  "problemsTitle": "This policy cannot be delivered right now; tablets keep using the previous one",
+  "readOnly": {
+    "title": "You have view-only access and cannot change the policy.",
+    "content": "Ask someone with the \"Manage device registration\" permission to make changes."
+  },
+  "progress": {
+    "title": "{{applied}} of {{total}} tablets on version {{version}}",
+    "allApplied": "All tablets are up to date",
+    "noTablets": "No managed tablets yet",
+    "pendingOne": "1 behind: {{device}}",
+    "pendingMany": "{{count}} not applied yet",
+    "devicesFailed": "Could not load the tablets, so progress is unknown",
+    "sheetTitle": "Not on version {{version}} yet",
+    "sheetSubtitle": "Tablets that are on and online apply it within about 15 minutes. Tap one for details.",
+    "applied": "Now on version {{version}}",
+    "neverApplied": "Has never applied a policy"
+  },
+  "categoryGroups": {
+    "apps": "App installs & upgrades",
+    "control": "Controls",
+    "monitor": "Monitoring & recovery"
+  },
+  "categories": {
+    "cashier": "Cashier app",
+    "rustdesk": "Remote assistance (RustDesk)",
+    "agent": "Device agent upgrade",
+    "kiosk": "Kiosk lock",
+    "system": "Screen & system",
+    "findDevice": "Find device",
+    "battery": "Battery"
+  },
+  "summary": {
+    "on": "On",
+    "off": "Off",
+    "target": "Target {{version}}",
+    "pilot": "Pilot {{count}} store(s)",
+    "stores": "{{count}} store(s)",
+    "all": "All managed tablets",
+    "system": "Screen {{screen}} · Restrictions {{restrictions}}",
+    "photoOn": "Photos on",
+    "photoOff": "Photos off",
+    "sample": "Sample every {{minutes}} min",
+    "sampleOnSync": "Sample on sync",
+    "notifyOn": "Alerts on",
+    "notifyOff": "Alerts off"
+  },
+  "badges": {
+    "changed": "{{count}} edited",
+    "issues": "{{count}} to fix"
+  },
+  "bar": {
+    "dirty": "{{count}} unsaved change(s)",
+    "issues": "{{count}} to fix first",
+    "clean": "No unsaved changes",
+    "save": "Review & save",
+    "fix": "Fix"
+  },
+  "saved": {
+    "title": "Saved as version {{version}}",
+    "content": "Tablets sync within about 15 minutes.",
+    "unchangedTitle": "Nothing changed; still version {{version}}"
+  },
+  "stale": {
+    "title": "{{by}} just saved version {{version}}",
+    "content": "Changed: {{categories}}. You are editing version {{base}}, so saving now will fail.",
+    "contentNoChanges": "You are editing version {{base}}, so saving now will fail.",
+    "action": "Move my changes to version {{version}}"
+  },
+  "row": {
+    "changed": "Edited · was {{value}}",
+    "webOnlyValue": "{{value}}. View only on the phone; change it on the web"
+  },
+  "values": {
+    "on": "On",
+    "off": "Off",
+    "none": "Not set",
+    "anyTime": "Any time",
+    "version": "{{code}} ({{name}})",
+    "count": "{{count}} item(s)",
+    "empty": "Empty",
+    "browserItself": "The browser itself",
+    "onSync": "On sync only",
+    "emptyScope": "No stores",
+    "withUnit": "{{value}} {{unit}}"
+  },
+  "units": {
+    "celsius": "℃",
+    "minutes": "min",
+    "days": "days",
+    "percent": "%",
+    "cycles": "cycles"
+  },
+  "groups": {
+    "restrictions": "Restrictions",
+    "photo": "Remote photos",
+    "lostNotice": {
+      "title": "What a lost tablet shows",
+      "lost": "Reported lost",
+      "notReturned": "Not returned by staff"
+    }
+  },
+  "sections": {
+    "versions": "Versions & pilot",
+    "install": "Install & upgrade",
+    "staffAccess": "What staff can use",
+    "browserAndDebugging": "Browser & debugging",
+    "screen": "Screen",
+    "systemUpdate": "System updates",
+    "systemUpdateMode": "How to handle them",
+    "restrictions": "Restrictions",
+    "restrictionsOn": "{{on}} of {{total}} on",
+    "recommended": "Recommended for kiosk",
+    "openAll": "Turn all on",
+    "others": "Others",
+    "photo": "Remote photos",
+    "sampleAndNotify": "Sampling & alerts",
+    "thresholds": "Alert thresholds",
+    "readOnlyItems": "Advanced (packages and sites)"
+  },
+  "items": {
+    "cashier": {
+      "enabled": "Agent installs and upgrades the cashier app",
+      "targetVersionCode": "Target version for all stores",
+      "pilotVersionCode": "Pilot version",
+      "pilotStoreCodes": "Pilot stores",
+      "upgradeWindow": "Upgrade only in a time window",
+      "blockUninstall": "Block uninstall",
+      "runtimePermissions": "Permissions granted automatically"
+    },
+    "rustdesk": {
+      "enabled": "Agent installs and upgrades it",
+      "pilotStoreCodes": "Pilot stores",
+      "upgradeWindow": "Upgrade only in a time window",
+      "blockUninstall": "Block uninstall",
+      "reinstallIfForeignInstaller": "Reinstall if not installed by the agent"
+    },
+    "agent": {
+      "enabled": "Let the agent upgrade itself",
+      "scope": "Upgrade these stores"
+    },
+    "kiosk": {
+      "enabled": "Lock tablets to the cashier",
+      "scope": "Lock these stores",
+      "settingsAccess": "System settings",
+      "systemUi": "System UI to keep",
+      "autoLaunchCashier": "Return to the cashier when idle",
+      "enrollGraceMinutes": "Lock after enrolment",
+      "browser": {
+        "enabled": "Allow the browser",
+        "startUrl": "Page to open from the Browser shortcut",
+        "allowedUrls": "Only allow these sites",
+        "packageName": "Browser package name"
+      },
+      "blockDebugging": "Block USB debugging while locked",
+      "extraPackages": "Extra allowed packages",
+      "maintenancePackages": "Packages allowed during maintenance"
+    },
+    "screen": {
+      "keyguardDisabled": "Turn off the lock screen",
+      "stayOnWhilePluggedIn": "Keep the screen on while charging"
+    },
+    "systemUpdate": "System updates",
+    "restrictions": {
+      "no_factory_reset": "Block factory reset from Settings",
+      "no_safe_boot": "Block safe mode",
+      "no_add_user": "Block adding users",
+      "no_control_apps": "Block uninstalling, disabling or clearing apps in Settings",
+      "no_modify_accounts": "Block adding or removing accounts",
+      "no_install_unknown_sources": "Block turning on \"Install unknown apps\"",
+      "no_config_date_time": "Block changing the date, time and time zone",
+      "no_network_reset": "Block resetting network settings",
+      "no_usb_file_transfer": "Block USB file transfer",
+      "no_airplane_mode": "Block airplane mode",
+      "no_config_locale": "Block changing the system language",
+      "no_config_vpn": "Block configuring VPNs",
+      "no_config_tethering": "Block hotspot and tethering",
+      "no_config_screen_timeout": "Block changing the screen timeout"
+    },
+    "findDevice": {
+      "enabled": "Turn on Find device",
+      "scope": "Tablets at these stores",
+      "photo": {
+        "enabled": "Turn on remote photos",
+        "scope": "Stores with remote photos",
+        "noticeAfterCapture": "Tell the tablet after taking photos"
+      },
+      "lostNotice": {
+        "contactPhone": "Default contact phone",
+        "lost": {
+          "titleEn": "English title",
+          "titleZh": "Chinese title",
+          "message": "Message"
+        },
+        "notReturned": {
+          "titleEn": "English title",
+          "titleZh": "Chinese title",
+          "message": "Message"
+        }
+      }
+    },
+    "battery": {
+      "sampleIntervalMinutes": "Battery sampling interval",
+      "notify": {
+        "enabled": "Battery alerts (in-app notifications + push)"
+      },
+      "thresholds": {
+        "overheatC": "Alert: temperature ≥",
+        "hotDayMinutes": "Hot day: time at ≥ 45 ℃",
+        "chronicHeatWatchDays": "Watch: hot days ≥",
+        "chronicHeatAlertDays": "Alert: hot days ≥",
+        "drainWatch60MinPercent": "Watch: drop within 60 min ≥",
+        "drainWatch4HourPercent": "Watch: drop within 4 h ≥",
+        "drainAlert2HourPercent": "Alert: drop within 2 h ≥",
+        "drainCriticalLevel": "Escalate to Alert below level (0 = never)",
+        "notChargingWatchMinutes": "Watch: not charging for ≥",
+        "notChargingAlertMinutes": "Alert: not charging for ≥",
+        "notChargingLevelCeiling": "Skip when level ≥",
+        "lowBatteryWatchLevel": "Watch: level ≤",
+        "lowBatteryAlertLevel": "Alert: level ≤",
+        "cycleCountWatch": "Watch: cycle count ≥",
+        "cycleCountAlert": "Alert: cycle count ≥"
+      }
+    }
+  },
+  "hints": {
+    "pilotVersion": "Pilot stores only, to check a new package in a few stores first",
+    "cashierWindowOn": "Outside the window the package is only downloaded, not installed.",
+    "cashierWindowOff": "No window set: tablets upgrade as soon as they receive a new version, which can interrupt a sale.",
+    "cashierUpgradeTitle": "Upgrading closes the running cashier app",
+    "rustdeskUpgradeTitle": "Upgrading ends any remote session in progress",
+    "rustdeskWindowOff": "No window set: tablets upgrade as soon as they receive a new version.",
+    "windowLength": "Tablet local time, {{length}} in total",
+    "reinstall": "Reinstalling wipes RustDesk's local settings on the tablet",
+    "rustdeskPilot": "Pilot stores get the pilot package on the server; others get the stable one",
+    "rustdeskPackages": "Packages on the server: stable {{stable}}, pilot {{pilot}}.",
+    "rustdeskMissing": "The company RustDesk package on the server is not ready.",
+    "pilotPackageNone": "none",
+    "agentEnabled": "An upgraded agent cannot be rolled back",
+    "agentPackage": "Agent package on the server: version code {{version}}",
+    "agentPackageContent": "Tablets in scope upgrade to it automatically, and to newer packages later. Try one or two stores first.",
+    "agentMissing": "No agent package is on the server yet, so this cannot be turned on.",
+    "kioskEnabled": "To unlock in store, staff need a response code from head office",
+    "kioskEmptyScope": "When empty, only tablets set to \"Always lock\" in tablet details lock.",
+    "kioskForcedLockOutside": "{{count}} more tablet(s) outside the scope are set to \"Always lock\" and will lock once the master switch is on",
+    "kioskForcedUnlockInside": "{{count}} of them are set to \"Never lock\" and will not lock",
+    "blockDebugging": "If the lock goes wrong, the tablet can only be factory reset",
+    "keyguard": "A locked screen turns remote assistance black",
+    "requiredRestrictions": "Items tagged Required cannot be turned off while kiosk lock is on",
+    "findDevice": "Reports location every 15 minutes; head office can locate and ring it",
+    "findNotice": "Put a notice on each tablet first",
+    "findNoticeContent": "It should say \"This device has location tracking for loss prevention\". Only the device is located, never linked to staff. Locations are kept for 90 days.",
+    "photoOffOnPhone": "Can only be turned off here; turn it on from the web",
+    "photoOnOnPhone": "You can turn it off here. Once saved, it can only be turned back on from the web",
+    "photoGuide": "What to do before turning it on",
+    "photoGuideHint": "4 steps, including legal approval and 14 days' written notice",
+    "photoNotice": "The tablet wakes and shows a message for 10 seconds",
+    "sample": "Used while plugged in; at least every 15 minutes when unplugged",
+    "notify": "When off, alerts are still flagged but no notifications or push are sent",
+    "thresholds": "Thresholds are only used by the server to raise alerts and are not sent to tablets.",
+    "lostNotice": {
+      "lost": "Stolen, missing, other",
+      "notReturned": "Locks and shows the message only; no location",
+      "note": "Once marked as lost, the tablet fills its screen with the title, message and phone number, even while locked. The phone number and message are filled in for you when you mark a tablet, and can still be changed for each one. Needs a newer device agent; older ones only show the message and phone number on the lock screen."
+    }
+  },
+  "tags": {
+    "required": "Required for kiosk",
+    "requiredFullSettings": "Required with full settings",
+    "added": "New",
+    "current": "Current"
+  },
+  "prereq": {
+    "ok": "All prerequisites are met",
+    "okLine": "Cashier app is managed by the agent, {{restrictions}}",
+    "missing": "{{count}} prerequisite(s) missing",
+    "cashier": "Let the agent install and upgrade the cashier app"
+  },
+  "scope": {
+    "stores": "Selected stores",
+    "all": "All managed tablets",
+    "edit": "Edit stores",
+    "coverage": "Covers {{stores}} store(s) · {{tablets}} managed tablet(s)",
+    "coverageAll": "Covers all {{stores}} store(s) with managed tablets · {{tablets}} tablet(s)",
+    "before": "Edited · was {{stores}} store(s) · {{tablets}} tablet(s)",
+    "beforeAll": "Edited · was all managed tablets · {{tablets}} tablet(s)",
+    "empty": "No stores selected. Empty does not mean all stores",
+    "added": "New · {{store}}",
+    "removed": "Removed · {{store}}"
+  },
+  "options": {
+    "settingsAccess": {
+      "full": "Full system settings",
+      "none": "None"
+    },
+    "settingsAccessHint": {
+      "full": "Staff can change Wi-Fi and pair Bluetooth scanners themselves. Risky actions are blocked by the restrictions.",
+      "none": "Staff cannot reach any system settings: no changing Wi-Fi, no pairing Bluetooth, and head office cannot help once the tablet is offline."
+    },
+    "systemUi": {
+      "systemInfo": "Status bar info (time, battery, signal)",
+      "home": "Home button",
+      "overview": "Recent apps",
+      "notifications": "Notifications and quick settings",
+      "powerMenu": "Power button menu"
+    },
+    "systemUiHint": {
+      "systemInfo": "Read-only",
+      "home": "Without it, staff cannot reach the browser, Settings or remote support on the home screen",
+      "overview": "Switch between allowed apps. Tablets using gesture navigation need this to get back to the home screen",
+      "notifications": "Needs the Home button",
+      "powerMenu": "Without it, the only way to shut down at closing is a long forced press"
+    },
+    "systemUpdate": {
+      "none": "Leave as is",
+      "automatic": "Install as soon as available",
+      "postpone": "Postpone (up to 30 days)",
+      "windowed": "Install only in a time window"
+    },
+    "systemUpdateHint": {
+      "none": "Uses the tablet's own settings",
+      "automatic": "The tablet restarts to install, possibly during trading hours",
+      "postpone": "After 30 days the system installs it anyway",
+      "windowed": "Installs only within this daily window, which may cross midnight"
+    }
+  },
+  "issues": {
+    "title": "{{count}} to fix first",
+    "cashierVersionRequired": "Select at least one version when this is on",
+    "pilotPairRequired": "Set both the pilot version and pilot stores, or neither",
+    "storesTooMany": "Up to {{value}} stores",
+    "windowRequired": "Select a time",
+    "windowSame": "Start and end times cannot be the same",
+    "upgradeWindowTooShort": "The upgrade window must be at least {{minutes}} minutes",
+    "rustdeskPackageMissing": "The RustDesk package on the server is not ready, so this cannot be on",
+    "rustdeskPilotPackageMissing": "There is no RustDesk pilot package on the server, so pilot stores cannot be set",
+    "agentPackageMissing": "There is no agent package on the server, so this cannot be on",
+    "agentScopeRequired": "Select the stores to upgrade, or choose all managed tablets",
+    "kioskCashierRequired": "Let the agent manage the cashier app before turning on kiosk lock",
+    "kioskSafeBootRequired": "Must be on while kiosk lock is on",
+    "kioskFactoryResetRequired": "Must be on for kiosk lock with full system settings",
+    "kioskSystemUiNeedsHome": "Recent apps and Notifications need the Home button too",
+    "kioskSettingsNeedsHome": "Keep the Home button when settings are allowed, or staff cannot get back to the home screen",
+    "kioskGraceInvalid": "Enter a whole number from 0 to {{value}}",
+    "kioskStartUrlInvalid": "Leave it empty, or enter a full address starting with https:// or http://",
+    "findDeviceScopeRequired": "Select the stores for Find device, or choose all managed tablets",
+    "photoNeedsFindDevice": "Turn off remote photos before turning off Find device",
+    "photoOpenOnWeb": "Remote photos cannot be turned on from the phone. Use the web",
+    "photoScopeOnWeb": "This would let more tablets be photographed remotely. Turn off remote photos first, or make this change on the web",
+    "batterySampleIntervalInvalid": "Enter a whole number from 0 to {{value}}",
+    "batteryThresholdRange": "Enter a whole number from {{min}} to {{max}}",
+    "batteryThresholdBelowWatch": "Can't be lower than the Watch value ({{value}})",
+    "batteryThresholdAboveWatch": "Can't be higher than the Watch value ({{value}})",
+    "lostNoticePhoneInvalid": "Enter an Australian landline, mobile, or 13 / 1300 / 1800 number, or leave it empty",
+    "lostNoticeTextTooLong": "Up to {{value}} characters"
+  },
+  "sheet": {
+    "cancel": "Cancel",
+    "done": "Done",
+    "gotIt": "Got it"
+  },
+  "storeSheet": {
+    "subtitle": "{{category}} · empty does not mean all stores",
+    "search": "Search store name or code",
+    "selected": "{{stores}} selected · {{tablets}} managed tablet(s)",
+    "before": "Was {{stores}} store(s) · {{tablets}} tablet(s)",
+    "withTablets": "Stores with managed tablets ({{count}})",
+    "others": "Other stores (no managed tablets yet)",
+    "tablets": "{{code}} · {{count}} tablet(s)",
+    "noResult": "No stores found",
+    "loadFailed": "Could not load store names. Only stores with managed tablets and selected stores are listed."
+  },
+  "versionSheet": {
+    "subtitle": "Production cashier packages in the Release Center only",
+    "builtOn": "Built {{date}}",
+    "inUse": "{{count}} tablet(s) on it now",
+    "lower": "Lower than current: tablets with a newer version will not go back",
+    "missing": "Not in the Release Center",
+    "none": "Not set",
+    "noneTarget": "Only the pilot version applies. At least one of the two is needed to save",
+    "nonePilot": "No pilot",
+    "empty": "No production cashier package is available in the Release Center yet",
+    "note": "It does not follow the latest package automatically. Nothing is sent until you review and save."
+  },
+  "windowSheet": {
+    "title": "Upgrade window",
+    "start": "Start time",
+    "end": "End time",
+    "minusHour": "-1h",
+    "minusFive": "-5",
+    "plusFive": "+5",
+    "plusHour": "+1h",
+    "minusHourA11y": "{{label}} 1 hour earlier",
+    "minusFiveA11y": "{{label}} 5 minutes earlier",
+    "plusFiveA11y": "{{label}} 5 minutes later",
+    "plusHourA11y": "{{label}} 1 hour later",
+    "summary": "Daily {{start}}–{{end}}, {{length}} in total",
+    "note": "Uses each tablet's own local time, may cross midnight, at least {{minutes}} minutes. The first install on a new tablet is not restricted.",
+    "updateNote": "Uses each tablet's own local time and may cross midnight.",
+    "warnTitle": "Pick a time when tablets are on but not selling",
+    "warnContent": "For stores that power off at closing, choose just before opening or right after closing, or the upgrade never happens.",
+    "hours": "{{hours}} h",
+    "minutes": "{{minutes}} min",
+    "hoursMinutes": "{{hours}} h {{minutes}} min"
+  },
+  "numberSheet": {
+    "range": "{{min}}–{{max}}",
+    "rangeDefault": "{{min}}–{{max}}, default {{value}}",
+    "decrease": "Decrease {{label}}",
+    "increase": "Increase {{label}}",
+    "tapToType": "Tap the number to type it.",
+    "graceNote": "Leaves time for set-up steps that need something outside the list, such as dealing with a Play Protect prompt by hand. 0 locks right after enrolment.",
+    "sampleNote": "Samples at this interval while plugged in; at least every 15 minutes when unplugged; 0 means one sample per sync only."
+  },
+  "urlSheet": {
+    "label": "Address",
+    "placeholder": "https://",
+    "note": "Optional. Leave it empty to just open the browser."
+  },
+  "readOnlySheet": {
+    "subtitle": "View only on the phone; change it on the web",
+    "none": "None"
+  },
+  "thresholdGroups": {
+    "overheat": {
+      "title": "Overheating",
+      "note": "Alert when 2 consecutive samples reach this temperature. A system status of Overheat also counts."
+    },
+    "chronicHeat": {
+      "title": "Frequent heat",
+      "note": "A day with at least this much time at ≥ 45 ℃ counts as a hot day; hot days are counted over the last 7 days."
+    },
+    "pluggedDrain": {
+      "title": "Draining while plugged in",
+      "note": "Losing charge while plugged in throughout: the Watch values apply within 60 min or 4 h, the Alert value within 2 h."
+    },
+    "notCharging": {
+      "title": "Not charging",
+      "note": "Plugged in but not charging for at least this many minutes."
+    },
+    "lowBattery": {
+      "title": "Battery low",
+      "note": "Unplugged with the level at or below these values. Only flagged on the web and in the App, never pushed."
+    },
+    "cycleCount": {
+      "title": "Cycle count",
+      "note": "Skipped on models that don't report a cycle count."
+    }
+  },
+  "thresholdSheet": {
+    "subtitle": "Battery · Alert thresholds",
+    "restore": "Restore defaults for this group"
+  },
+  "lostSheet": {
+    "phoneNote": "Whoever finds the tablet will call this number. Leave it empty to enter one each time.",
+    "textNote": "The tablet shows English and Chinese together. Leave a field empty to use the default text.",
+    "count": "{{count}} / {{max}}",
+    "restore": "Restore default text"
+  },
+  "photoGuide": {
+    "title": "Remote photos cannot be turned on yet",
+    "subtitle": "The phone can only turn them off",
+    "warnTitle": "Finish these 4 steps, then turn it on from the web",
+    "warnContent": "Turning it on earlier may breach workplace surveillance notice rules.",
+    "steps": {
+      "legal": "Get legal approval",
+      "legalHint": "Including photos when staff take a tablet home, and where photos are stored",
+      "notice": "Tell staff in writing at least 14 days ahead",
+      "noticeHint": "State that it is camera surveillance, how, when it starts, and that it is intermittent and ongoing",
+      "sign": "Put up entrance notices and tablet labels",
+      "signHint": "A camera surveillance notice at every entrance and an anti-loss label on the back of each tablet",
+      "privacy": "Update the customer privacy policy",
+      "privacyHint": "Register tablets may take photos when looking for a lost device"
+    },
+    "earliest": "If notice goes out today, the earliest is {{date}}",
+    "earliestHint": "14 full days from the day the written notice is sent.",
+    "copy": "Copy list",
+    "copied": "Copied",
+    "copyFailed": "Copy failed. Please note it down"
+  },
+  "review": {
+    "title": "Save as version {{version}}?",
+    "subtitle": "{{count}} managed tablet(s) follow the new policy within about 15 minutes",
+    "subtitleNoCount": "Managed tablets follow the new policy within about 15 minutes",
+    "risks": "High-impact changes, confirm each ({{count}})",
+    "others": "Other changes ({{count}})",
+    "allChanges": "Changes ({{count}})",
+    "remaining": "{{count}} still to confirm",
+    "back": "Keep editing",
+    "save": "Save as version {{version}}",
+    "saving": "Saving",
+    "change": "{{before}} → {{after}}",
+    "labelled": "{{label}}: {{value}}",
+    "tablets": "{{count}} tablet(s)",
+    "moreTablets": "+{{count}} tablet(s)",
+    "noTablets": "0 tablets",
+    "irreversible": "Can't be undone",
+    "devicesMissing": "Could not load the tablets, so the impact is unknown",
+    "devicesMissingHint": "High-impact changes cannot be saved until they load.",
+    "retry": "Try again",
+    "recommendedTitle": "These restrictions recommended for kiosk are off",
+    "recommendedContent": "{{items}}. Staff can do these things in Settings. You can still save.",
+    "relockTitle": "{{count}} tablet(s) unlocked temporarily will lock again",
+    "relockContent": "{{devices}}. Saving any new version does this. If the store is still working on them, wait before saving."
+  },
+  "risk": {
+    "added": "Added: {{stores}}.",
+    "removed": "Also removed: {{stores}}.",
+    "toAll": "Changed to all managed tablets.",
+    "kiosk": {
+      "titleOn": "Turning on kiosk lock",
+      "title": "Kiosk lock covers more tablets",
+      "effect": "These tablets lock within 15 minutes. To unlock in store, staff need a response code from head office.",
+      "noEffect": "No tablet locks because of this right now.",
+      "forcedLock": "{{count}} of them are set to \"Always lock\" in tablet details.",
+      "forcedUnlock": "{{count}} tablet(s) in scope are set to \"Never lock\" and will not lock.",
+      "confirm": "The stores are right, lock them"
+    },
+    "cashierVersion": {
+      "titleTarget": "Cashier app target {{from}} → {{to}}",
+      "title": "Cashier app versions are changing",
+      "effect": "Tablets at {{stores}} store(s) install a new version and cannot go back to the old one.",
+      "noEffect": "No tablet needs to upgrade right now.",
+      "window": "Installs only between {{start}} and {{end}}.",
+      "noWindow": "No upgrade window is set: tablets install as soon as they receive it, which can interrupt a sale.",
+      "notDowngraded": "{{count}} tablet(s) already have a higher version and will not go back.",
+      "confirm": "The version is right, upgrade"
+    },
+    "cashierAnyTime": {
+      "title": "Cashier app can upgrade at any time",
+      "effect": "Tablets upgrade as soon as they receive a new version, closing the running cashier app.",
+      "confirm": "I know it can interrupt sales"
+    },
+    "rustdeskAnyTime": {
+      "title": "RustDesk can upgrade at any time",
+      "effect": "Tablets upgrade as soon as they receive a new version, ending any remote session in progress.",
+      "confirm": "I know it can end remote sessions"
+    },
+    "rustdeskReinstall": {
+      "title": "RustDesk will be reinstalled",
+      "effect": "Any RustDesk not installed by the agent is removed and installed again. Its local settings on the tablet are lost.",
+      "confirm": "I know the settings will be lost"
+    },
+    "systemUpdateAutomatic": {
+      "title": "System updates will install automatically",
+      "effect": "Updates install as soon as they are available. The tablet restarts to install them, possibly during trading hours.",
+      "confirm": "I know tablets will restart"
+    },
+    "findDevice": {
+      "titleOn": "Turning on Find device",
+      "title": "Find device covers more tablets",
+      "effect": "These tablets start reporting their location within 15 minutes. Each needs a notice saying \"This device has location tracking for loss prevention\" first.",
+      "confirm": "The notices are in place"
+    },
+    "agent": {
+      "titleOn": "Turning on agent upgrades",
+      "title": "Agent upgrades cover more tablets",
+      "titleAll": "Agent upgrades: all managed tablets",
+      "effect": "{{count}} tablet(s) at {{stores}} store(s) upgrade to agent {{version}}. Android does not allow downgrading the agent, so a bad upgrade cannot be rolled back.",
+      "noEffect": "These tablets do not need to upgrade now. When a newer agent is put on the server they upgrade automatically and cannot go back.",
+      "advice": "Try one or two stores first, then widen the scope.",
+      "countLabel": "Type how many tablets will upgrade",
+      "countA11y": "Number of tablets that will upgrade",
+      "confirm": "I know it cannot be rolled back"
+    }
+  },
+  "saveError": {
+    "invalid": "The server rejected it: {{reason}}",
+    "invalidNoReason": "The server rejected it. Check the changes and save again.",
+    "rejected": "Not saved. Please try again later.",
+    "unknown": "No save result was received and the policy could not be reloaded. Check the network and try again.",
+    "notSaved": "Network error. Nothing was saved. You can tap Save again.",
+    "conflictRefreshFailed": "Someone just saved a new version, but it could not be loaded. Check the network and try again."
+  },
+  "conflict": {
+    "titleFailed": "Not saved",
+    "titleStale": "Move to version {{version}}",
+    "subtitle": "{{by}} saved version {{version}} first ({{at}}). Changed: {{categories}}",
+    "subtitleNoChanges": "{{by}} saved version {{version}} first ({{at}})",
+    "keptTitle": "Your {{count}} change(s) are still here",
+    "keptContent": "Select what to move to version {{version}}. It stays a draft and is not saved automatically.",
+    "sameTitle": "Version {{version}} already has all your changes",
+    "both": "Changed by both, choose one ({{count}})",
+    "mineOnly": "Changed only by you ({{count}})",
+    "useTheirs": "Use version {{version}}",
+    "useMine": "Use mine",
+    "willRemove": "{{value}} (removes {{stores}})",
+    "discard": "Discard mine",
+    "carry": "Continue on version {{version}}",
+    "discardConfirmTitle": "Discard your changes?",
+    "discardConfirmContent": "Your {{count}} change(s) will be lost and the page switches to version {{version}}."
+  },
+  "leave": {
+    "title": "Discard unsaved changes?",
+    "content": "{{count}} policy change(s) are not saved ({{categories}}). Leaving will lose them.",
+    "keep": "Keep editing",
+    "discard": "Discard",
+    "savingTitle": "Saving",
+    "savingContent": "Wait for the save to finish before leaving."
+  }
+}
