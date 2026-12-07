@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Hbpos.Api.Tests;
 
-// 直连 Square 的两个接口：凭据领取、结账归属登记。门店 / 设备只信设备令牌声明，不读请求体。
+// 直连 Square 的三个接口：凭据领取、结账归属登记、退款认领。门店 / 设备只信设备令牌声明，不读请求体。
 public sealed class SquareDirectControllerTests
 {
     [Theory]
@@ -153,6 +153,92 @@ public sealed class SquareDirectControllerTests
         Assert.DoesNotContain("EAAAsecret", body.Message ?? string.Empty, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ClaimDirectRefund_needs_device_identity_but_no_cashier_permission()
+    {
+        // 认领只记录、不动钱：当前登录的收银员可能没有退货权限，卡住认领只会造成误报。
+        // 但绝不能匿名，设备身份由控制器级 [Authorize] 保证。
+        var method = typeof(SquareController).GetMethod(nameof(SquareController.ClaimDirectRefund))!;
+
+        Assert.Empty(method.GetCustomAttributes<AuthorizeAttribute>());
+        Assert.Null(method.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.NotNull(typeof(SquareController).GetCustomAttribute<AuthorizeAttribute>());
+        Assert.Equal("refunds/{refundId}/claim", method.GetCustomAttribute<HttpPostAttribute>()!.Template);
+    }
+
+    [Fact]
+    public async Task ClaimDirectRefund_uses_store_and_device_from_claims()
+    {
+        var direct = new StubDirectService();
+        var controller = CreateController(direct, store: "S01", device: "POS-01");
+
+        var result = await controller.ClaimDirectRefund("ref-1", ClaimRequest(), CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var body = Assert.IsType<ApiResult<SquareDirectRefundClaimResponse>>(ok.Value);
+        Assert.Equal("ref-1", body.Data!.RefundId);
+        Assert.Equal(("ref-1", ClaimRequest(), "S01", "POS-01"), direct.LastClaimCall);
+    }
+
+    [Fact]
+    public async Task ClaimDirectRefund_without_device_claims_is_forbidden_and_never_reaches_the_service()
+    {
+        var direct = new StubDirectService();
+        var controller = CreateController(direct, store: null, device: null);
+
+        var result = await controller.ClaimDirectRefund("ref-1", ClaimRequest(), CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsType<ObjectResult>(result.Result).StatusCode);
+        Assert.Null(direct.LastClaimCall);
+    }
+
+    [Theory]
+    [InlineData("SQUARE_DIRECT_REFUND_PAYMENT_NOT_REGISTERED", HttpStatusCode.Conflict)]
+    [InlineData("SQUARE_DIRECT_REFUND_MISMATCH", HttpStatusCode.Forbidden)]
+    [InlineData("SQUARE_DIRECT_REFUND_NOT_FOUND", HttpStatusCode.NotFound)]
+    public async Task ClaimDirectRefund_keeps_the_status_and_code_the_tablet_decides_on(string code, HttpStatusCode status)
+    {
+        // 平板按状态码区分「先登记再重试」「别再试了」，不能被改写成笼统的 500。
+        var direct = new StubDirectService { ClaimException = new SquareTerminalBackendException(code, "claim refused", status) };
+        var controller = CreateController(direct);
+
+        var result = await controller.ClaimDirectRefund("ref-1", ClaimRequest(), CancellationToken.None);
+
+        var response = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal((int)status, response.StatusCode);
+        Assert.Equal(code, Assert.IsType<ApiResult<SquareDirectRefundClaimResponse>>(response.Value).ErrorCode);
+    }
+
+    [Fact]
+    public async Task ClaimDirectRefund_maps_square_upstream_failure_to_502_without_leaking_details()
+    {
+        var direct = new StubDirectService
+        {
+            ClaimException = new SquareTerminalRestException(HttpStatusCode.Unauthorized, "Bearer EAAAsecret rejected")
+        };
+        var controller = CreateController(direct);
+
+        var result = await controller.ClaimDirectRefund("ref-1", ClaimRequest(), CancellationToken.None);
+
+        var response = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status502BadGateway, response.StatusCode);
+        var body = Assert.IsType<ApiResult<SquareDirectRefundClaimResponse>>(response.Value);
+        Assert.DoesNotContain("EAAAsecret", body.Message ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ClaimDirectRefund_returns_503_when_the_direct_service_is_not_registered()
+    {
+        var controller = CreateController(direct: null);
+
+        var result = await controller.ClaimDirectRefund("ref-1", ClaimRequest(), CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, Assert.IsType<ObjectResult>(result.Result).StatusCode);
+    }
+
+    private static SquareDirectRefundClaimRequest ClaimRequest() =>
+        new("Production", "pay-1", new SquareMoneyDto(1347, "AUD"), CashierId: "C01", AuthorizedBy: "M01");
+
     private static SquareController CreateController(ISquareDirectService? direct, string? store = "S01", string? device = "POS-01")
     {
         var claims = new List<Claim>();
@@ -222,9 +308,13 @@ public sealed class SquareDirectControllerTests
 
         public (string Environment, string CheckoutId, string Store, string Device)? LastOriginCall { get; private set; }
 
+        public (string RefundId, SquareDirectRefundClaimRequest Request, string Store, string Device)? LastClaimCall { get; private set; }
+
         public Exception? CredentialException { get; init; }
 
         public Exception? OriginException { get; init; }
+
+        public Exception? ClaimException { get; init; }
 
         public Task<SquareDirectCredentialResponse> IssueCredentialAsync(string environment, string storeCode, string deviceCode, CancellationToken cancellationToken)
         {
@@ -246,6 +336,17 @@ public sealed class SquareDirectControllerTests
 
             LastOriginCall = (environment, checkoutId, storeCode, deviceCode);
             return Task.FromResult(new SquareDirectOriginResponse(checkoutId, environment, storeCode, deviceCode));
+        }
+
+        public Task<SquareDirectRefundClaimResponse> ClaimRefundAsync(string refundId, SquareDirectRefundClaimRequest request, string storeCode, string deviceCode, CancellationToken cancellationToken)
+        {
+            if (ClaimException is not null)
+            {
+                throw ClaimException;
+            }
+
+            LastClaimCall = (refundId, request, storeCode, deviceCode);
+            return Task.FromResult(new SquareDirectRefundClaimResponse(refundId, request.Environment, request.PaymentId));
         }
 
         public Task RecordServerRefundAsync(string environment, string refundId, string? paymentId, CancellationToken cancellationToken) =>

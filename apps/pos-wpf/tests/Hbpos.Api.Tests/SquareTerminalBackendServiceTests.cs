@@ -1089,6 +1089,9 @@ public sealed class SquareTerminalBackendServiceTests
 
         public Task<SquareDirectOriginResponse> RegisterOriginAsync(string environment, string checkoutId, string storeCode, string deviceCode, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+
+        public Task<SquareDirectRefundClaimResponse> ClaimRefundAsync(string refundId, SquareDirectRefundClaimRequest request, string storeCode, string deviceCode, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     [Fact]

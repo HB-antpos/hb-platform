@@ -298,6 +298,39 @@ public sealed class SquareController(
                 cancellationToken));
     }
 
+    /// <summary>
+    /// 直连退款成功后认领。服务端向 Square 核实付款号和金额后记下退款号，之后的退款通知不再按「令牌被盗用」告警。
+    /// 只要求设备身份、不要求退货权限：钱已经退了，认领只记录不动钱；补认领时登录的收银员可能没有退货权限，
+    /// 卡住认领只会造成误报。拿着偷来的令牌退款的人没有设备身份，认领不了。
+    /// </summary>
+    [HttpPost("refunds/{refundId}/claim")]
+    public async Task<ActionResult<ApiResult<SquareDirectRefundClaimResponse>>> ClaimDirectRefund(
+        string refundId,
+        [FromBody] SquareDirectRefundClaimRequest request,
+        CancellationToken cancellationToken)
+    {
+        var scope = GetAuthenticatedDeviceScope<SquareDirectRefundClaimResponse>();
+        if (scope.Result is not null)
+        {
+            return scope.Result;
+        }
+
+        if (directService is null)
+        {
+            return DirectUnavailable<SquareDirectRefundClaimResponse>();
+        }
+
+        return await ExecuteBackendCoreAsync(
+            "direct-refund-claim",
+            backendService,
+            _ => directService.ClaimRefundAsync(
+                refundId,
+                request,
+                scope.StoreCode!,
+                scope.DeviceCode!,
+                cancellationToken));
+    }
+
     private ActionResult<ApiResult<T>> DirectUnavailable<T>()
     {
         return StatusCode(

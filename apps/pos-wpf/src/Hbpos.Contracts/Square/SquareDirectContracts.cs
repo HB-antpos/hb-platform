@@ -22,3 +22,19 @@ public sealed record SquareDirectOriginResponse(
     string Environment,
     string StoreCode,
     string DeviceCode);
+
+/// <summary>
+/// 收银机直连退款成功后向 Hbpos API 认领：这笔退款是本店这台设备退的。服务端向 Square 核对付款号和金额后才记下，
+/// 没认领的退款会被当成「令牌可能被盗用」告警。门店和设备取自设备令牌声明；CashierId / AuthorizedBy 只作审计备注。
+/// </summary>
+public sealed record SquareDirectRefundClaimRequest(
+    string Environment,
+    string PaymentId,
+    SquareMoneyDto AmountMoney,
+    string? CashierId = null,
+    string? AuthorizedBy = null);
+
+public sealed record SquareDirectRefundClaimResponse(
+    string RefundId,
+    string Environment,
+    string PaymentId);
