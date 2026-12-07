@@ -137,6 +137,8 @@ internal class PolicySync(anyContext: Context) {
       PolicyParser.parse(body).also {
         // 缓存的策略是明文，丢失模式的 PIN 先抹掉：它只在内存里用这一次，不落盘。
         store.policyJson = LostModePolicy.redact(body)
+        // 只认刚取到的策略：总部改过门店后，屏幕上的门店号在这一轮就换成新的。
+        store.followStoreCode(it.storeCode)
         freshBody = body
         store.unauthorizedStreak = 0
         store.lastContactAtMs = System.currentTimeMillis()

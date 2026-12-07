@@ -487,6 +487,8 @@ public sealed partial class DeviceAgentService(
         return ApiResponse<DeviceAgentWirePolicy>.OK(new DeviceAgentWirePolicy
         {
             PolicyVersion = row.PolicyVersion,
+            // 「改门店」只改总部这一行、不升策略版本，所以每份策略都带，平板下一次同步就显示新门店。
+            StoreCode = device.StoreCode,
             Apps = apps,
             SystemUpdate = document.SystemUpdate,
             Restrictions = document.Restrictions,

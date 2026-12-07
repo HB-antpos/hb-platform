@@ -89,7 +89,16 @@ internal class AgentStore(context: Context) {
     }
 
   val deviceId: String? get() = prefs.getString(KEY_DEVICE_ID, null)
+
+  /** 屏幕上显示的门店号。登记时写入，之后每次取到新策略照总部的更新（总部「改门店」后跟着变）。只用于显示。 */
   val storeCode: String? get() = prefs.getString(KEY_STORE_CODE, null)
+
+  /** 照总部刚下发的门店号更新显示；没带（旧版主后台）或没变时不写。 */
+  fun followStoreCode(fromPolicy: String?) {
+    if (fromPolicy == null || fromPolicy == storeCode) return
+    prefs.edit().putString(KEY_STORE_CODE, fromPolicy).commit()
+  }
+
   val deviceKey: String? get() = prefs.getString(KEY_DEVICE_KEY, null)?.let(CredentialVault::open)
   val isEnrolled: Boolean get() = deviceId != null && deviceKey != null
 

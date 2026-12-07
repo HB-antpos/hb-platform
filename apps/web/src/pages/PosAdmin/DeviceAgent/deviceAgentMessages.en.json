@@ -216,7 +216,7 @@
       "storesUnavailable": "The store list could not be loaded, so the store cannot be changed right now. Refresh the page and try again.",
       "effectNote": "This only changes the store recorded at head office. The tablet keeps its credentials, so there is no factory reset or new QR scan. From its next policy fetch, the cashier app pilot version and agent self-update scope follow the new store.",
       "cashierNote": "The cashier app's own store binding does not change. Rebind the cashier app to the new store on site; until then, this tablet is marked Action needed because the register's store differs.",
-      "tabletNote": "The agent status screen on the tablet still shows the store from enrolment. That is a local record and does not affect management.",
+      "tabletNote": "The tablet shows the new store after its next sync (within about 15 minutes). Agent 0.1.6 and earlier keep showing the store from enrolment; management is not affected.",
       "success": "Moved to {{store}}",
       "failed": "Could not change the store. Try again shortly."
     },
