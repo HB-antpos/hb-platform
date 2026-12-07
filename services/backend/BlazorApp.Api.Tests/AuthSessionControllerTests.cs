@@ -721,6 +721,42 @@ public sealed class AuthSessionControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task GetCurrentUser_TemporaryAccess_SeparateFromPermissionsAndSkipsFeaturesAlreadyOwned()
+    {
+        await SeedAuthUserAsync("temporary-user", "role-temporary", "StoreStaff");
+        await InsertRolePermissionAsync("role-temporary", Permissions.StorePacking.Use);
+        var temporaryAccess = new Mock<BlazorApp.Api.Features.TemporaryAccess.ITemporaryAccessService>();
+        temporaryAccess
+            .Setup(service => service.GetItemsAsync("temporary-user"))
+            .ReturnsAsync(
+            [
+                new TemporaryAccessItemDto { FeatureKey = "product-query", RouteName = "product-query", StoreCode = "1002" },
+                new TemporaryAccessItemDto { FeatureKey = "packing", RouteName = "packing", StoreCode = "1002" },
+            ]);
+        var controller = CreateController(
+            Mock.Of<IAuthService>(),
+            roleService: CreateRoleService(),
+            userService: CreateEmptyUserService(),
+            temporaryAccessService: temporaryAccess.Object
+        );
+        SetCurrentUser(controller, "temporary-user");
+
+        var result = await controller.GetCurrentUser();
+
+        // 本来就能用分店打包，不列成临时；临时功能也不混进正式权限，Web 后台不受影响。
+        Assert.Equal("product-query", Assert.Single(result.Data!.TemporaryAccess!).FeatureKey);
+        Assert.DoesNotContain(Permissions.StoreProducts.View, result.Data.Permissions);
+
+        // 临时权限查不到时，登录会话照常返回。
+        temporaryAccess
+            .Setup(service => service.GetItemsAsync("temporary-user"))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+        var afterFailure = await controller.GetCurrentUser();
+        Assert.True(afterFailure.Success);
+        Assert.Empty(afterFailure.Data!.TemporaryAccess!);
+    }
+
+    [Fact]
     public async Task GetCurrentUser_WhenPasswordChangeRequired_ReturnsMustChangePassword()
     {
         await SeedAuthUserAsync("first-login-user", "role-user-first", "User");
@@ -915,7 +951,8 @@ public sealed class AuthSessionControllerTests : IDisposable
         IAuthService authService,
         IRoleService? roleService = null,
         IUserService? userService = null,
-        ILoginAttemptLimiter? loginAttemptLimiter = null
+        ILoginAttemptLimiter? loginAttemptLimiter = null,
+        BlazorApp.Api.Features.TemporaryAccess.ITemporaryAccessService? temporaryAccessService = null
     )
     {
         var controller = new AuthController(
@@ -924,7 +961,8 @@ public sealed class AuthSessionControllerTests : IDisposable
             roleService ?? Mock.Of<IRoleService>(),
             userService ?? Mock.Of<IUserService>(),
             Mock.Of<ILogger<AuthController>>(),
-            loginAttemptLimiter: loginAttemptLimiter
+            loginAttemptLimiter: loginAttemptLimiter,
+            temporaryAccessService: temporaryAccessService
         );
 
         var httpContext = new DefaultHttpContext();

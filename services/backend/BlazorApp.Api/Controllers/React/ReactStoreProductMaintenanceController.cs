@@ -110,6 +110,7 @@ namespace BlazorApp.Api.Controllers.React
             }
 
             var result = await _service.ScanLabelAsync(request, access.StoreCodes, HttpContext.RequestAborted);
+            await HidePurchasePricesAsync(result.Data?.Detail);
             _logger.LogInformation(
                 "StoreProductMaintenance scan-label request completed requestedStore={RequestedStore} total_ms={TotalMs}",
                 request.StoreCode,
@@ -151,6 +152,7 @@ namespace BlazorApp.Api.Controllers.React
             }
 
             var result = await _service.GetFastDetailAsync(productCode, storeCode, access.StoreCodes, HttpContext.RequestAborted);
+            await HidePurchasePricesAsync(result.Data);
             _logger.LogInformation(
                 "StoreProductMaintenance fast-detail completed productCode={ProductCode} requestedStore={RequestedStore} total_ms={TotalMs}",
                 productCode,
@@ -194,6 +196,7 @@ namespace BlazorApp.Api.Controllers.React
             }
 
             var result = await _service.GetDetailAsync(productCode, storeCode, access.StoreCodes, includeCodes);
+            await HidePurchasePricesAsync(result.Data);
             _logger.LogInformation(
                 "StoreProductMaintenance detail completed productCode={ProductCode} requestedStore={RequestedStore} includeCodes={IncludeCodes} total_ms={TotalMs}",
                 productCode,
@@ -230,6 +233,7 @@ namespace BlazorApp.Api.Controllers.React
                     keyword,
                     access.StoreCodes
                 );
+                await HidePurchasePricesAsync(setCodes: setResult.Data?.Items);
                 return Ok(setResult);
             }
 
@@ -243,6 +247,7 @@ namespace BlazorApp.Api.Controllers.React
                     keyword,
                     access.StoreCodes
                 );
+                await HidePurchasePricesAsync(multiCodes: multiResult.Data?.Items);
                 return Ok(multiResult);
             }
 
@@ -705,6 +710,42 @@ namespace BlazorApp.Api.Controllers.React
                 DeviceAuthMs = deviceAuthSw.ElapsedMilliseconds,
                 DeviceLoadMs = deviceLoadSw.ElapsedMilliseconds,
             };
+        }
+
+        private Task HidePurchasePricesAsync(StoreProductDetailDto? detail) =>
+            HidePurchasePricesAsync(detail?.StorePrice, detail?.SetCodes, detail?.MultiCodes);
+
+        /// <summary>
+        /// 没有正式 StoreProducts.View 的登录账号（店长临时授权的店员就是这种）看不到进货价。
+        /// 只在页面上藏不够，返回里有就等于能看到；清成 null 后 App 也算不出毛利。
+        /// 匿名绑定设备和全店角色（管理员、仓库）维持原样。没有进货价可藏时不查权限，扫码不多花一次查询。
+        /// </summary>
+        private async Task HidePurchasePricesAsync(
+            StoreProductStorePriceDto? storePrice = null,
+            List<StoreProductSetCodeDto>? setCodes = null,
+            List<StoreProductMultiCodeDto>? multiCodes = null
+        )
+        {
+            var hasPurchasePrice = storePrice?.PurchasePrice != null
+                || setCodes?.Any(item => item.SetPurchasePrice != null) == true
+                || multiCodes?.Any(item => item.PurchasePrice != null) == true;
+            if (
+                !hasPurchasePrice
+                || User?.Identity?.IsAuthenticated != true
+                || HasElevatedStoreAccess()
+                // 扫码查询的临时授权不在任何接口上放行 StoreProducts.View，所以这里通过的一定是正式权限。
+                || (await _authorizationService.AuthorizeAsync(User, resource: null, Permissions.StoreProducts.View)).Succeeded
+            )
+            {
+                return;
+            }
+
+            if (storePrice != null)
+            {
+                storePrice.PurchasePrice = null;
+            }
+            setCodes?.ForEach(item => item.SetPurchasePrice = null);
+            multiCodes?.ForEach(item => item.PurchasePrice = null);
         }
 
         private async Task<IActionResult?> RequireEditPermissionAsync()

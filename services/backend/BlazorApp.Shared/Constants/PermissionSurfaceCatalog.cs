@@ -138,6 +138,7 @@ namespace BlazorApp.Shared.Constants
             "System.ViewMobileAppInstallLinks",
             "Users.CreateStoreStaff",
             "Users.EditStoreStaff",
+            "Users.GrantTemporaryAccess",
             "Users.ResetStoreStaffPassword",
             "Users.ViewStoreStaff",
             "Warehouse.Picking",

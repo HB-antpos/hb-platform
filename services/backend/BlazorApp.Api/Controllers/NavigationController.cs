@@ -1,5 +1,8 @@
+using System.Security.Claims;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Interfaces;
+using BlazorApp.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,14 +15,20 @@ namespace BlazorApp.Api.Controllers
     {
         private readonly INavigationService _navigationService;
         private readonly IDeviceRegistrationService _deviceRegistrationService;
+        private readonly ITemporaryAccessService _temporaryAccessService;
+        private readonly ILogger<NavigationController> _logger;
 
         public NavigationController(
             INavigationService navigationService,
-            IDeviceRegistrationService deviceRegistrationService
+            IDeviceRegistrationService deviceRegistrationService,
+            ITemporaryAccessService temporaryAccessService,
+            ILogger<NavigationController> logger
         )
         {
             _navigationService = navigationService;
             _deviceRegistrationService = deviceRegistrationService;
+            _temporaryAccessService = temporaryAccessService;
+            _logger = logger;
         }
 
         /// <summary>
@@ -35,13 +44,18 @@ namespace BlazorApp.Api.Controllers
         /// <summary>
         /// 获取 Expo app 当前账号或设备可见的底部导航
         /// </summary>
+        /// <param name="temporaryAccess">
+        /// 新版 App 传 true 才会拿到店长临时授权的页面。旧版 App 不认识「临时」，
+        /// 会把可编辑、带进货价的扫码查询页直接显示给店员，所以不传就保持原来的菜单。
+        /// </param>
         [HttpGet("app-menu")]
         [AllowAnonymous]
-        public async Task<IActionResult> GetAppMenu()
+        public async Task<IActionResult> GetAppMenu([FromQuery] bool temporaryAccess = false)
         {
             if (User.Identity?.IsAuthenticated == true)
             {
-                return Ok(_navigationService.BuildAppMenu(User));
+                var menu = _navigationService.BuildAppMenu(User);
+                return Ok(temporaryAccess ? await AppendTemporaryPagesAsync(menu) : menu);
             }
 
             var hardwareId = Request.Headers["X-Device-Id"].FirstOrDefault();
@@ -64,6 +78,30 @@ namespace BlazorApp.Api.Controllers
 
             var device = await _deviceRegistrationService.GetDeviceByHardwareIdAsync(hardwareId);
             return Ok(_navigationService.BuildDeviceAppMenu(device?.设备类型));
+        }
+
+        private async Task<List<AppNavigationMenuDto>> AppendTemporaryPagesAsync(List<AppNavigationMenuDto> menu)
+        {
+            var userGuid = User.FindFirst("userId")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrWhiteSpace(userGuid))
+            {
+                return menu;
+            }
+
+            try
+            {
+                var routeNames = (await _temporaryAccessService.GetItemsAsync(userGuid))
+                    .Where(item => item.Status == TemporaryAccessStatuses.Active)
+                    .Select(item => item.RouteName)
+                    .ToList();
+                return routeNames.Count == 0 ? menu : _navigationService.MergeTemporaryAppMenu(menu, routeNames);
+            }
+            catch (Exception ex)
+            {
+                // 临时权限查不到不能影响正式菜单，否则所有人都打不开 App 首页。
+                _logger.LogError(ex, "查询临时权限失败，只返回正式菜单: User={UserGuid}", userGuid);
+                return menu;
+            }
         }
     }
 }

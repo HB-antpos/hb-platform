@@ -1,3 +1,4 @@
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Constants;
@@ -14,14 +15,17 @@ namespace BlazorApp.Api.Controllers.React
     {
         private readonly IStoreUserReactService _service;
         private readonly StoreUserCashierBarcodeService _cashierBarcodeService;
+        private readonly ITemporaryAccessGrantService _temporaryAccessGrantService;
 
         public ReactStoreUsersController(
             IStoreUserReactService service,
-            StoreUserCashierBarcodeService cashierBarcodeService
+            StoreUserCashierBarcodeService cashierBarcodeService,
+            ITemporaryAccessGrantService temporaryAccessGrantService
         )
         {
             _service = service;
             _cashierBarcodeService = cashierBarcodeService;
+            _temporaryAccessGrantService = temporaryAccessGrantService;
         }
 
         [HttpPost("grid")]
@@ -66,6 +70,30 @@ namespace BlazorApp.Api.Controllers.React
             var result = await _service.GetByUserGuidAsync(userGuid, storeCode);
             return Ok(result);
         }
+
+        /// <summary>店员在这家店的「上班期间临时权限」：每个可授功能的授权和此刻状态。</summary>
+        [HttpGet("{userGuid}/temporary-access")]
+        [Authorize(Policy = Permissions.Users.GrantTemporaryAccess)]
+        public async Task<IActionResult> GetTemporaryAccess(string userGuid, [FromQuery] string? storeCode) =>
+            Ok(await _temporaryAccessGrantService.GetAsync(userGuid, storeCode));
+
+        /// <summary>授予或改期限；不传到期日期 = 仅今天。</summary>
+        [HttpPut("{userGuid}/temporary-access/{featureKey}")]
+        [Authorize(Policy = Permissions.Users.GrantTemporaryAccess)]
+        public async Task<IActionResult> GrantTemporaryAccess(
+            string userGuid,
+            string featureKey,
+            [FromBody] GrantTemporaryAccessRequest request
+        ) => Ok(await _temporaryAccessGrantService.GrantAsync(userGuid, featureKey, request));
+
+        /// <summary>立即收回。</summary>
+        [HttpDelete("{userGuid}/temporary-access/{featureKey}")]
+        [Authorize(Policy = Permissions.Users.GrantTemporaryAccess)]
+        public async Task<IActionResult> RevokeTemporaryAccess(
+            string userGuid,
+            string featureKey,
+            [FromQuery] string? storeCode
+        ) => Ok(await _temporaryAccessGrantService.RevokeAsync(userGuid, featureKey, storeCode));
 
         [HttpGet("{userGuid}/cashier-barcode")]
         [Authorize(Policy = Permissions.Users.EditStoreStaff)]

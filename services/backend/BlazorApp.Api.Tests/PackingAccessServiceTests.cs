@@ -3,9 +3,11 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.Packing;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -198,14 +200,41 @@ public sealed class PackingAccessServiceTests : IDisposable
         }
     }
 
-    private Task<PackingAccessResult> ResolveAsync(ClaimsPrincipal user, IAuthorizationService authorization)
+    [Fact]
+    public async Task 靠临时权限放行的店员_只能操作授权的那家店()
+    {
+        var httpContext = new DefaultHttpContext();
+        TemporaryAccessRequest.Record(httpContext, Permissions.StorePacking.Use, ["1020"]);
+        var permissions = PackingPermissions(Permissions.StorePacking.Use);
+
+        // u-mgr 关联 1013 和 1020：临时授权只给了 1020，1013 不能顺带操作。
+        var temporary = await ResolveAsync(User("u-mgr"), permissions, httpContext);
+        Assert.Equal(new[] { "1020" }, temporary.Operator!.Owners.Select(owner => owner.Code));
+        Assert.False(temporary.Operator.IsManager);
+
+        // 授权的店不在账号关联分店里时没有可操作的地点。
+        var unrelated = await ResolveAsync(User("u-staff"), permissions, httpContext);
+        Assert.Null(unrelated.Operator);
+        Assert.Equal(403, unrelated.StatusCode);
+    }
+
+    private Task<PackingAccessResult> ResolveAsync(
+        ClaimsPrincipal user,
+        IAuthorizationService authorization,
+        HttpContext? httpContext = null
+    )
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Packing:WarehouseName"] = "HB TEST WAREHOUSE" })
             .Build();
         var context = (SqlSugarContext)RuntimeHelpers.GetUninitializedObject(typeof(SqlSugarContext));
         typeof(SqlSugarContext).GetField("_db", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(context, _db);
-        return new PackingAccessService(context, authorization, configuration).ResolveAsync(user);
+        return new PackingAccessService(
+            context,
+            authorization,
+            configuration,
+            new HttpContextAccessor { HttpContext = httpContext }
+        ).ResolveAsync(user);
     }
 
     /// <summary>只放行指定的权限码，其余一律拒绝；管理员角色靠角色名判断，不走这里。</summary>

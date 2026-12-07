@@ -1,3 +1,4 @@
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
@@ -287,6 +288,27 @@ namespace BlazorApp.Api.Controllers.React
                 if (!authorized.Succeeded)
                 {
                     return new PriceTaskGuard(null, Forbid());
+                }
+
+                // 靠店长临时授权进来的店员只能处理授权的那家店，不能顺带处理账号关联的其他分店。
+                var temporaryStoreCodes = TemporaryAccessRequest.FindStoreCodes(
+                    HttpContext,
+                    Permissions.StoreProducts.PriceUpdates
+                );
+                if (temporaryStoreCodes != null)
+                {
+                    access.StoreCodes = temporaryStoreCodes
+                        .Where(code =>
+                            access.StoreCodes == null
+                            || access.StoreCodes.Contains(code, StringComparer.OrdinalIgnoreCase))
+                        .ToList();
+                    if (
+                        requireStoreCode
+                        && !access.StoreCodes.Contains(storeCode!.Trim(), StringComparer.OrdinalIgnoreCase)
+                    )
+                    {
+                        return new PriceTaskGuard(null, Forbid());
+                    }
                 }
             }
 

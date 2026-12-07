@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -32,6 +33,7 @@ public interface IPackingAccessService
 /// <summary>
 /// 打包的数据范围：
 /// - 分店：持有 StorePacking.Use 的账号，操作自己在 UserStore 里关联的全部分店；
+///   靠店长临时授权进来的店员只能操作授权的那家店；
 /// - 总仓：持有 Warehouse.Packing（管理仓库 / 管理仓库订货按别名自动具备）或仓库经理角色；
 /// - 管理员：全部分店加总仓。
 /// 范围只在这里算一次，服务层只认 PackingOperator.Owners，不再各处重复判断。
@@ -39,7 +41,8 @@ public interface IPackingAccessService
 internal sealed class PackingAccessService(
     SqlSugarContext context,
     IAuthorizationService authorizationService,
-    IConfiguration configuration
+    IConfiguration configuration,
+    IHttpContextAccessor httpContextAccessor
 ) : IPackingAccessService
 {
     public async Task<PackingAccessResult> ResolveAsync(ClaimsPrincipal user)
@@ -75,8 +78,17 @@ internal sealed class PackingAccessService(
         var owners = new List<PackingOwner>();
         if (hasStore)
         {
+            // 靠临时权限放行时只留授权的那家店；null = 正式权限，范围不变。
+            var temporaryStoreCodes = TemporaryAccessRequest.FindStoreCodes(
+                httpContextAccessor.HttpContext,
+                Permissions.StorePacking.Use
+            );
             owners.AddRange(
-                (await LoadStoreOwnersAsync(userGuid, allStores: isAdmin)).Select(owner => owner with { CanManage = storeManager })
+                (await LoadStoreOwnersAsync(userGuid, allStores: isAdmin))
+                    .Where(owner =>
+                        temporaryStoreCodes == null
+                        || temporaryStoreCodes.Contains(owner.Code, StringComparer.OrdinalIgnoreCase))
+                    .Select(owner => owner with { CanManage = storeManager })
             );
         }
 

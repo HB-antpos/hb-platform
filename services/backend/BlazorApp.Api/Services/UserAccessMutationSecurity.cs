@@ -767,6 +767,7 @@ namespace BlazorApp.Api.Services
                     Permissions.Users.CreateStoreStaff,
                     Permissions.Users.EditStoreStaff,
                     Permissions.Users.ResetStoreStaffPassword,
+                    Permissions.Users.GrantTemporaryAccess,
                     Permissions.Roles.Create,
                     Permissions.Roles.View,
                     Permissions.Roles.Edit,

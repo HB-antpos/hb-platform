@@ -48,6 +48,8 @@ namespace BlazorApp.Shared.Constants
             public const string CreateStoreStaff = "Users.CreateStoreStaff";
             public const string EditStoreStaff = "Users.EditStoreStaff";
             public const string ResetStoreStaffPassword = "Users.ResetStoreStaffPassword";
+            // 给所管理分店的店员授予 / 收回「上班期间临时权限」。独立授权，Users.Edit 等全局权限不自动包含它。
+            public const string GrantTemporaryAccess = "Users.GrantTemporaryAccess";
         }
 
         public static class EmployeeProfiles

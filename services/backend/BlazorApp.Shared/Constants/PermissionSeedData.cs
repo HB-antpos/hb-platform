@@ -301,6 +301,7 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.Users.CreateStoreStaff, "新建本店店员", "用户管理", "移动端「员工列表」- 为本人主分店新建店员账号（不含 Web 全局用户管理）"),
                 new(Permissions.Users.EditStoreStaff, "编辑本店店员", "用户管理", "移动端「员工列表」- 编辑、停用本人主分店店员并管理其个人码（不含 Web 全局用户管理）"),
                 new(Permissions.Users.ResetStoreStaffPassword, "重置本店店员密码", "用户管理", "移动端「员工列表」- 重置本人主分店店员密码并要求其首次登录改密（不含 Web 全局用户管理）"),
+                new(Permissions.Users.GrantTemporaryAccess, "授予店员临时权限", "用户管理", "移动端「人员管理 > 人员详情」- 给所管理分店的店员授予或收回上班期间的临时功能（扫码查询、价格更新、分店打包）"),
                 new(Permissions.EmployeeProfiles.View, "查看员工个人信息", "用户管理", "Web 页面 /system/employee-profiles 与移动端「员工资料」- 查看员工个人信息列表与详情"),
                 new(Permissions.EmployeeProfiles.Edit, "维护员工个人信息", "用户管理", "移动端「员工资料」编辑本人资料；Web 页面 /system/employee-profiles 后台编辑另需管理员角色 - 维护身份、银行、养老金、地址等资料"),
                 new(Permissions.EmployeeProfiles.EditPositionType, "修改职位类型", "用户管理", "个人信息 - 修改全职、兼职、临时工等职位类型，保存时仍需维护员工个人信息权限"),

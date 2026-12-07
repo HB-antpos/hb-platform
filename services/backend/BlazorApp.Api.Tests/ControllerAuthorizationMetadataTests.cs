@@ -208,6 +208,18 @@ public class ControllerAuthorizationMetadataTests
             nameof(ReactStoreUsersController.UpdatePassword),
             Permissions.Users.ResetStoreStaffPassword
         );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GetTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GrantTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.RevokeTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
 
         yield return Policy<ReactPromotionsController>(
             nameof(ReactPromotionsController.Grid),

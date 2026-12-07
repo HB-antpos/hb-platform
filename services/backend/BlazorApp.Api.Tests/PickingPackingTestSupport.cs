@@ -6,6 +6,7 @@ using BlazorApp.Api.Features.WarehousePicking;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -54,7 +55,7 @@ internal static class PickingPackingTestSupport
         new PackingService(Context(db), Configuration(), NullLogger<PackingService>.Instance, time);
 
     public static IPackingAccessService AccessService(ISqlSugarClient db) =>
-        new PackingAccessService(Context(db), Mock.Of<IAuthorizationService>(), Configuration());
+        new PackingAccessService(Context(db), Mock.Of<IAuthorizationService>(), Configuration(), new HttpContextAccessor());
 
     public static WarehousePickingService PickingService(
         ISqlSugarClient db,
