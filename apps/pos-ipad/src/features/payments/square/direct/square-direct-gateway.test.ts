@@ -140,6 +140,9 @@ test("本机开关没开：同一个请求对象原样交给 POS API，一个请
   assert.equal(api.calls.length, requests.length);
   api.calls.forEach((call, index) => assert.equal(call, requests[index]));
   assert.equal(gateway.referenceForNewAttempt("3b241101-e2bb-4255-8caf-4136c566a962"), null);
+  assert.equal(gateway.isEnabled(), false);
+  assert.equal((await setup()).gateway.isEnabled(), true);
+  assert.equal((await setup({ device: null })).gateway.isEnabled(), false, "设备号不合规时开关打开也不会直连");
   assert.equal(secure.values.size, 0, "关着的设备启动时顺手清掉残留令牌");
   await gateway.warmUp("Production");
   assert.equal(api.calls.length, requests.length, "关着时不领令牌");

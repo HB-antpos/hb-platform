@@ -2242,6 +2242,10 @@ export function createProductionPosRuntimeServices(
           snapshotRepository: installmentSnapshotRepository,
           actionStore,
           payments: installmentPayments,
+          squareDirect: {
+            isEnabled: () => bootstrap.isSquareDirectEnabled?.() ?? false,
+            prepare: () => bootstrap.prepareSquareDirect?.(),
+          },
           ...(prepareInstallmentAcknowledgementRecovery
             ? {
                 prepareProviderAcknowledgementRecovery:

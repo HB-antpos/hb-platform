@@ -75,6 +75,8 @@ export type PaymentProviderRuntimeBootstrap = Readonly<{
   squareEnvironment?: SquareEnvironmentName | null;
   /** 进付款页时在后台准备 Square 直连（领令牌、补登归属）。不等结果、不抛异常。 */
   prepareSquareDirect?: () => void;
+  /** Square 直连的本机开关是否打开；打开时刷卡不一定经过 POS API。 */
+  isSquareDirectEnabled?: () => boolean;
   bindVoucherContextProvider(provider: VoucherPaymentContextProvider): void;
   createLinklyOperator(input: Readonly<{
     attempts: PaymentAttemptService;
@@ -167,6 +169,7 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
         : null,
     linklyPaymentSelection,
     squareEnvironment,
+    isSquareDirectEnabled: () => input.squareDirect?.isEnabled() ?? false,
     prepareSquareDirect: () => {
       // 没选 Square（或改用手动刷卡）时不领令牌，但之前直连收的款仍要补登归属。
       const environment = runtimeProviders.getAvailability("square").available

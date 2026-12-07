@@ -158,6 +158,11 @@ export class SquareDirectGateway {
     };
   }
 
+  /** 本机开关打开且设备号可用：新付款可能绕过 POS API 直接扣款。 */
+  public isEnabled(): boolean {
+    return this.settings.enabled && this.input.device !== null;
+  }
+
   /** 新付款首次落库前取引用号。开关没开、或这台设备的设备号不合规，返回 null，按旧格式走 POS API。 */
   public referenceForNewAttempt(attemptId: string): string | null {
     return this.settings.enabled && this.input.device
