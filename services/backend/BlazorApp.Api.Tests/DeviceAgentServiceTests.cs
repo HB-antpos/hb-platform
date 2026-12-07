@@ -357,6 +357,7 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         Assert.Equal(20, CashierVersion(await service.GetDevicePolicyAsync(staleDevice!)));
         var beforeChange = (await service.GetDevicePolicyAsync(staleDevice!)).Data!;
         Assert.Equal(StoreCode, beforeChange.StoreCode);
+        Assert.Equal("Test Store", beforeChange.StoreName);
 
         var changed = await service.ChangeDeviceStoreAsync(
             enrolled.DeviceId.ToUpperInvariant(),
@@ -370,10 +371,17 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         Assert.NotNull(fresh);
         Assert.Equal("1012", fresh!.StoreCode);
         Assert.Equal(21, CashierVersion(await service.GetDevicePolicyAsync(fresh)));
-        // 策略里带着新门店号，平板照它更新屏幕上显示的门店；改门店不升策略版本。
+        // 策略里带着新门店号和名称，平板照它更新屏幕上显示的门店；改门店不升策略版本。
         var afterChange = (await service.GetDevicePolicyAsync(fresh)).Data!;
         Assert.Equal("1012", afterChange.StoreCode);
+        Assert.Equal("Other Store", afterChange.StoreName);
         Assert.Equal(beforeChange.PolicyVersion, afterChange.PolicyVersion);
+        // 门店被删后策略照常下发，只是不带名称（管家只显示门店号）。
+        await _db.Updateable<Store>().SetColumns(item => item.IsDeleted == true).Where(item => item.StoreCode == "1012").ExecuteCommandAsync();
+        var storeGone = (await service.GetDevicePolicyAsync(fresh)).Data!;
+        Assert.Equal("1012", storeGone.StoreCode);
+        Assert.Null(storeGone.StoreName);
+        await _db.Updateable<Store>().SetColumns(item => item.IsDeleted == false).Where(item => item.StoreCode == "1012").ExecuteCommandAsync();
 
         // 心跳只写它带来的列：拿着旧门店那一行写心跳，门店仍是新的。
         Assert.True((await service.RecordHeartbeatAsync(staleDevice!, Json("{\"agentVersionCode\":2}"))).Success);

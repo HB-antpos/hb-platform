@@ -27,6 +27,7 @@ import com.hbweb.deviceagent.ui.AgentUi
 import com.hbweb.deviceagent.ui.AgentUi.ButtonKind
 import com.hbweb.deviceagent.ui.Palette
 import com.hbweb.deviceagent.ui.SetupPage
+import com.hbweb.deviceagent.ui.storeLine
 
 /**
  * 开机向导在管家成为设备所有者之后调起的「合规」页：登记本机、装收银 App 与远程协助、套基线设置。
@@ -146,7 +147,7 @@ class PolicyComplianceActivity : Activity() {
       item.row == SetupRow.POS || item.row == SetupRow.REMOTE_HELP -> getString(R.string.setup_installing)
       else -> null
     }
-    SetupState.DONE -> if (item.row == SetupRow.REGISTER) AgentStore(this).storeCode?.let { getString(R.string.kiosk_store_line, it) } else null
+    SetupState.DONE -> if (item.row == SetupRow.REGISTER) storeLine(this, AgentStore(this)) else null
     SetupState.FAILED -> getString(
       when (item.row) {
         SetupRow.REGISTER -> when {

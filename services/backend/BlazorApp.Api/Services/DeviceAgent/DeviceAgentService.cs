@@ -489,6 +489,8 @@ public sealed partial class DeviceAgentService(
             PolicyVersion = row.PolicyVersion,
             // 「改门店」只改总部这一行、不升策略版本，所以每份策略都带，平板下一次同步就显示新门店。
             StoreCode = device.StoreCode,
+            // 每次现查：门店改名后，平板下一次同步就显示新名称。
+            StoreName = await LoadStoreNameAsync(device.StoreCode),
             Apps = apps,
             SystemUpdate = document.SystemUpdate,
             Restrictions = document.Restrictions,
@@ -517,6 +519,16 @@ public sealed partial class DeviceAgentService(
             // 放在最后：策略解析不出来时上面已经返回，指令不会夹在一份残缺的策略里发出去。
             Commands = await TakePendingCommandsAsync(device),
         });
+    }
+
+    /// <summary>门店档案里的名称；门店已删或名称是空白时为 null。</summary>
+    private async Task<string?> LoadStoreNameAsync(string storeCode)
+    {
+        var name = await db.Queryable<Store>()
+            .Where(item => !item.IsDeleted && item.StoreCode == storeCode)
+            .Select(item => item.StoreName)
+            .FirstAsync();
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 
     /// <summary>

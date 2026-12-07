@@ -94,7 +94,9 @@ android {
 }
 
 dependencies {
-  // 运行时不引入任何第三方库：只用平台自带接口，安装包才能保持在几百 KB。
+  // 运行时尽量只用平台自带接口，安装包才能保持在几百 KB。唯一的例外是登记页扫码用的二维码解码：
+  // 平台没有、自己写不划算。ZXing core 是纯 Java、没有别的依赖，R8 只留下用到的二维码部分；版本与收银、员工 App 一致。
+  implementation 'com.google.zxing:core:3.5.3'
   testImplementation 'junit:junit:4.13.2'
   // 安卓自带的 org.json 在本机单元测试里只是空壳，测试时换成真实实现。
   testImplementation 'org.json:json:20240303'

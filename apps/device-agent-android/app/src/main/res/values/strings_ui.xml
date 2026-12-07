@@ -159,14 +159,24 @@
 
   <!-- 手动登记 -->
   <string name="register_title">Register this tablet</string>
-  <string name="register_hint">Head office gives you the setup code. It works once.</string>
-  <string name="register_store">Store number</string>
+  <string name="register_hint">Head office gives you the setup code. It works once. No store number needed.</string>
+  <string name="register_scan">Scan QR code</string>
+  <string name="register_type_code">Or type the setup code</string>
   <string name="register_code">Setup code</string>
   <string name="register_button">Register</string>
   <string name="register_busy">Registering…</string>
   <string name="register_need_code">Type the setup code first.</string>
+  <string name="register_need_scan_or_code">Scan the QR code, or type the setup code first.</string>
+  <string name="register_no_camera">The camera is not allowed. Type the setup code instead.</string>
   <string name="register_unreachable">Head office did not answer. Check the Wi-Fi, then try again.</string>
-  <string name="register_rejected">That code did not work. Check capital letters, or ask head office for a new one. (%1$s)</string>
+  <string name="register_rejected">That code did not work. Check for typing mistakes, or ask head office for a new one. (%1$s)</string>
+
+  <!-- 登记页的扫码页 -->
+  <string name="scan_title">Scan setup code</string>
+  <string name="scan_switch">Switch camera</string>
+  <string name="scan_aim">Point the camera at the QR code from head office</string>
+  <string name="scan_wrong">That is not a setup code. Use the QR code from head office.</string>
+  <string name="scan_camera_failed">The camera did not start. Close other apps that use it, or go back and type the code.</string>
 
   <!-- 首次开通 -->
   <string name="setup_title">Setting up this tablet</string>
@@ -180,7 +190,7 @@
   <string name="setup_installing">Installing</string>
   <string name="setup_percent">%1$d%%</string>
   <string name="setup_not_registered">Not registered yet</string>
-  <string name="setup_register_later">You can finish now and register later: open HB Device Agent and type the setup code.</string>
+  <string name="setup_register_later">You can finish now and register later: open HB Device Agent, then scan or type the setup code.</string>
   <string name="setup_one_app_missing">One app is not installed yet</string>
   <!-- 只有两个以上才用这一句，一个的是 setup_one_app_missing。 -->
   <string name="setup_apps_missing" tools:ignore="PluralsCandidate">%1$d apps are not installed yet</string>

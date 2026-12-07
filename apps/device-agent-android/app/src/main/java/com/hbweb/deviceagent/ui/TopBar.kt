@@ -1,5 +1,6 @@
 package com.hbweb.deviceagent.ui
 
+import android.content.Context
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
@@ -38,10 +39,17 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
     }
   }
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
-  private val storeName = ui.text(22f, Color.WHITE, 700).apply {
-    maxLines = 1
-    ellipsize = TextUtils.TruncateAt.END
+  /**
+   * 大字：有名称写名称，没有就写「门店 1042」。限宽，店名再长也不挤掉右边的状态和语言按钮；
+   * 放不下时省掉中间：几家店开头都一样（Discount General …），认店靠的是最后那个地名。
+   */
+  private val storeTitle = ui.text(22f, Color.WHITE, 700).apply {
+    setSingleLine()
+    ellipsize = TextUtils.TruncateAt.MIDDLE
+    maxWidth = ui.px(ui.pick(340, 200))
   }
+  /** 有名称时下面一行小字写门店号：单独一行，店名被截断时号也还在。 */
+  private val storeNumber = ui.text(16f, Palette.ON_CHROME_MUTED, 500).apply { maxLines = 1 }
   private val networkChip = chip()
   private val lockChip = chip()
   /** 竖屏放不下第三个，「上次同步」在「检查这台平板」里看。 */
@@ -72,7 +80,11 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
   }
 
   fun refresh() {
-    storeName.text = ui.string(R.string.kiosk_store_line, store.storeCode ?: ui.string(R.string.status_none))
+    val number = ui.string(R.string.kiosk_store_line, store.storeCode ?: ui.string(R.string.status_none))
+    val name = store.storeName
+    storeTitle.text = name ?: number
+    storeNumber.text = number
+    storeNumber.visibility = if (name == null) View.GONE else View.VISIBLE
     if (networkOk) {
       set(networkChip, R.drawable.ic_ui_wifi, ui.string(R.string.ui_online), Palette.DOT_OK)
     } else {
@@ -132,7 +144,11 @@ internal class TopBar(private val ui: AgentUi, private val store: AgentStore, pr
   private fun build(): LinearLayout {
     val bar = ui.row()
     bar.addView(logo(ui), ui.box(46, 46))
-    bar.addView(storeName, ui.wrap(start = 14))
+    val storeBlock = ui.column().apply {
+      addView(storeTitle, ui.wrap())
+      addView(storeNumber, ui.wrap(top = 3))
+    }
+    bar.addView(storeBlock, ui.wrap(start = 14))
     bar.addView(View(activity).apply { setBackgroundColor(CHROME_LINE) }, ui.box(2, 32, start = 18))
     bar.addView(clock(30f, Color.WHITE, 700, "h:mm", "HH:mm"), ui.wrap(start = 18))
     // 12 小时制时跟一个小号的 am / pm：只写「7:35」分不清早晚。24 小时制给空格式，什么都不显示。
@@ -210,6 +226,13 @@ internal fun plainTopBar(ui: AgentUi): LinearLayout {
     setBackgroundColor(Palette.INK)
     addView(bar, ui.fillWidth(height = 58))
   }
+}
+
+/** 一行写完的门店：有名称写「Orion · 1013」，没有就写「门店 1013」；连门店号都没有为 null。 */
+internal fun storeLine(context: Context, store: AgentStore): String? {
+  val code = store.storeCode ?: return null
+  val name = store.storeName ?: return context.getString(R.string.kiosk_store_line, code)
+  return context.getString(R.string.store_name_and_number, name, code)
 }
 
 private fun logo(ui: AgentUi): View = ui.icon(R.drawable.ic_ui_logo, 46, 0).apply { imageTintList = null }

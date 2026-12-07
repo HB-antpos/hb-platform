@@ -93,10 +93,16 @@ internal class AgentStore(context: Context) {
   /** 屏幕上显示的门店号。登记时写入，之后每次取到新策略照总部的更新（总部「改门店」后跟着变）。只用于显示。 */
   val storeCode: String? get() = prefs.getString(KEY_STORE_CODE, null)
 
-  /** 照总部刚下发的门店号更新显示；没带（旧版主后台）或没变时不写。 */
-  fun followStoreCode(fromPolicy: String?) {
-    if (fromPolicy == null || fromPolicy == storeCode) return
-    prefs.edit().putString(KEY_STORE_CODE, fromPolicy).commit()
+  /** 屏幕上显示的门店名称，随策略来。没取到过策略、总部是旧版或查不到这家店时是 null，只显示门店号。 */
+  val storeName: String? get() = prefs.getString(KEY_STORE_NAME, null)
+
+  /**
+   * 照总部刚下发的门店更新显示；没带门店号（旧版主后台）或都没变时不写。
+   * 号和名称一起换：换了门店却没带名称时，旧名称必须清掉，不能拿上一家店的名字配这一家的号。
+   */
+  fun followStore(codeFromPolicy: String?, nameFromPolicy: String?) {
+    if (codeFromPolicy == null || (codeFromPolicy == storeCode && nameFromPolicy == storeName)) return
+    prefs.edit().putString(KEY_STORE_CODE, codeFromPolicy).putString(KEY_STORE_NAME, nameFromPolicy).commit()
   }
 
   val deviceKey: String? get() = prefs.getString(KEY_DEVICE_KEY, null)?.let(CredentialVault::open)
@@ -125,6 +131,8 @@ internal class AgentStore(context: Context) {
       .putString(KEY_DEVICE_ID, result.deviceId)
       .putString(KEY_DEVICE_KEY, CredentialVault.seal(result.deviceKey))
       .putString(KEY_STORE_CODE, result.storeCode ?: params.storeCode)
+      // 名称随后的第一份策略会带来；以前登记过别的门店时，先把旧名称清掉。
+      .remove(KEY_STORE_NAME)
       .remove(KEY_PENDING_TOKEN)
       .remove(KEY_PENDING_STORE)
       .commit()
@@ -357,6 +365,7 @@ internal class AgentStore(context: Context) {
     const val KEY_DEVICE_ID = "deviceId"
     const val KEY_DEVICE_KEY = "deviceKey"
     const val KEY_STORE_CODE = "storeCode"
+    const val KEY_STORE_NAME = "storeName"
     const val KEY_PENDING_TOKEN = "pendingToken"
     const val KEY_PENDING_STORE = "pendingStore"
     const val KEY_POLICY = "policy"

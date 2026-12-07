@@ -27,6 +27,7 @@ import com.hbweb.deviceagent.ui.HoldButton
 import com.hbweb.deviceagent.ui.Palette
 import com.hbweb.deviceagent.ui.TicketDrawable
 import com.hbweb.deviceagent.ui.TopBar
+import com.hbweb.deviceagent.ui.storeLine
 import java.util.Date
 import kotlin.math.max
 
@@ -302,7 +303,7 @@ class KioskUnlockActivity : Activity() {
     addView(letters, if (ui.landscape) ui.growHeight(top = 24) else ui.fillWidth(top = 18))
     addView(View(context).apply { background = DashDrawable(ui) }, ui.fillWidth(top = 22, height = 3))
     val foot = ui.row().apply {
-      addView(ui.text(20f, Palette.MUTED, 500).apply { text = getString(R.string.kiosk_store_line, store.storeCode ?: getString(R.string.status_none)) }, ui.growWidth())
+      addView(ui.text(20f, Palette.MUTED, 500).apply { text = storeLine(context, store) ?: getString(R.string.kiosk_store_line, getString(R.string.status_none)) }, ui.growWidth())
       DeviceSerial.read()?.let { serial -> addView(ui.text(20f, Palette.MUTED, 500).apply { text = getString(R.string.unlock_tablet, serial) }) }
     }
     addView(foot, ui.fillWidth(top = 14))

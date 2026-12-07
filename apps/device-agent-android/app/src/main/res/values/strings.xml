@@ -17,6 +17,8 @@
   <string name="sync_busy">already running</string>
 
   <string name="kiosk_store_line">Store %1$s</string>
+  <!-- 门店名称 · 门店号。 -->
+  <string name="store_name_and_number" translatable="false">%1$s · %2$s</string>
   <string name="kiosk_lock_locked">Locked</string>
   <string name="kiosk_lock_maintenance">Maintenance</string>
   <string name="kiosk_lock_grace">Grace period</string>

@@ -118,14 +118,23 @@
   <string name="check_close">关闭</string>
 
   <string name="register_title">登记这台平板</string>
-  <string name="register_hint">开通码由总部给你，只能用一次。</string>
-  <string name="register_store">门店号</string>
+  <string name="register_hint">开通码由总部给你，只能用一次。不用填门店。</string>
+  <string name="register_scan">扫二维码</string>
+  <string name="register_type_code">或者手填开通码</string>
   <string name="register_code">开通码</string>
   <string name="register_button">登记</string>
   <string name="register_busy">正在登记…</string>
   <string name="register_need_code">请先填开通码。</string>
+  <string name="register_need_scan_or_code">请先扫二维码，或者填开通码。</string>
+  <string name="register_no_camera">没有允许用相机，请手填开通码。</string>
   <string name="register_unreachable">总部没有回应。先看 Wi-Fi 连上没有，再试一次。</string>
-  <string name="register_rejected">这个开通码不能用。看看大小写对不对，或请总部换一个新的。（%1$s）</string>
+  <string name="register_rejected">这个开通码不能用。看看有没有填错，或请总部换一个新的。（%1$s）</string>
+
+  <string name="scan_title">扫开通码</string>
+  <string name="scan_switch">换镜头</string>
+  <string name="scan_aim">把总部给的二维码对进框里</string>
+  <string name="scan_wrong">这不是开通码，请扫总部给的二维码。</string>
+  <string name="scan_camera_failed">相机打不开。先关掉别的正在用相机的 App，或返回去手填。</string>
 
   <string name="setup_title">正在开通这台平板</string>
   <string name="setup_hint">请插着电、连着 Wi-Fi，要几分钟。</string>
@@ -138,7 +147,7 @@
   <string name="setup_installing">正在安装</string>
   <string name="setup_percent">%1$d%%</string>
   <string name="setup_not_registered">还没有登记上</string>
-  <string name="setup_register_later">可以先完成，以后再登记：打开「HB 设备管家」，填开通码。</string>
+  <string name="setup_register_later">可以先完成，以后再登记：打开「HB 设备管家」，扫二维码或填开通码。</string>
   <string name="setup_one_app_missing">有一个 App 还没装好</string>
   <string name="setup_apps_missing">有 %1$d 个 App 还没装好</string>
   <string name="setup_not_finished">还有一步没做完</string>

@@ -3,6 +3,7 @@ package com.hbweb.deviceagent.policy
 import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
@@ -23,7 +24,7 @@ import com.hbweb.deviceagent.install.PackageInspector
  * 每一项单独容错——一项设不上不影响其它项，失败原因收集起来随心跳上报。
  */
 internal class BaselineApplier(
-  context: Context,
+  private val context: Context,
   private val store: AgentStore,
   private val inspector: PackageInspector,
 ) {
@@ -77,7 +78,8 @@ internal class BaselineApplier(
 
   /**
    * 远程拍照的基线（查找设备的子开关）。开：给自己授 CAMERA（策略固定，店员改不了），加 DISALLOW_CAMERA_TOGGLE
-   * 不让店员在快捷设置里关「相机访问」（关了只会拍到黑画面）。关：自己的 CAMERA 固定为拒绝，只撤销管家自己加的那条限制。
+   * 不让店员在快捷设置里关「相机访问」（关了只会拍到黑画面）。关：自己的 CAMERA 固定为拒绝（正开着的留给 [releaseCamera] 收），
+   * 只撤销管家自己加的那条限制。
    * 本机没传的照片在关掉时由 PhotoCapture.reconcile 删，不在这里。
    * 只动管家自己这个包：收银 App 策略 runtimePermissions 里的 CAMERA 是给收银包授的，在上面 apps 那一段，与这里无关。
    */
@@ -96,13 +98,25 @@ internal class BaselineApplier(
       return
     }
 
-    setSelfPermission(android.Manifest.permission.CAMERA, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED, "收回", problems)
+    // 正开着的（刚扫过开通码、总部刚关掉拍照）不在这里收：系统一收回就结束管家进程，这一轮同步会断在半路，心跳也发不出去。
+    if (!cameraGranted(context)) denyCamera(problems)
     // 策略的通用限制里明确要这一条时不撤（目前白名单里没有它，防的是以后加进去）。
     if (store.cameraToggleRestrictedByAgent && restriction !in desiredRestrictions) {
       if (attempt(problems, "远程拍照 撤销限制 $restriction") { manager.clearUserRestriction(admin, restriction) }) {
         store.cameraToggleRestrictedByAgent = false
       }
     }
+  }
+
+  private fun denyCamera(problems: MutableList<String>) =
+    setSelfPermission(android.Manifest.permission.CAMERA, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED, "收回", problems)
+
+  /**
+   * 远程拍照关着而 CAMERA 还开着时收回它。收回正开着的权限，系统会立刻结束管家进程，
+   * 所以由定时任务在一轮同步全部做完之后调，而且调用方要确认这时没有管家页面开着。
+   */
+  fun releaseCamera(policy: DevicePolicy) {
+    if (!policy.findDevice.photoEnabled && cameraGranted(context)) denyCamera(mutableListOf())
   }
 
   /**
@@ -259,16 +273,34 @@ internal class BaselineApplier(
     false
   }
 
-  private companion object {
+  companion object {
+    private fun cameraGranted(context: Context): Boolean =
+      context.checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** 登记页要扫开通码：设备所有者给自己开 CAMERA，不弹系统授权框。开不了返回 false，由页面去问人。 */
+    fun grantCameraForScan(context: Context): Boolean {
+      if (cameraGranted(context)) return true
+      return try {
+        context.getSystemService(DevicePolicyManager::class.java).setPermissionGrantState(
+          AdminReceiver.component(context),
+          context.packageName,
+          android.Manifest.permission.CAMERA,
+          DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+        ) && cameraGranted(context)
+      } catch (error: RuntimeException) {
+        false
+      }
+    }
+
     /** 查找设备要的定位三项。后台定位必须排在前台定位之后。 */
-    val LOCATION_PERMISSIONS = listOf(
+    private val LOCATION_PERMISSIONS = listOf(
       android.Manifest.permission.ACCESS_FINE_LOCATION,
       android.Manifest.permission.ACCESS_COARSE_LOCATION,
       android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
     )
 
     /** 「插电常亮」的取值是充电方式的位或：交流、USB、无线都算；安卓 13 起再加上底座。 */
-    val STAY_ON_ANY_POWER: Int =
+    private val STAY_ON_ANY_POWER: Int =
       BatteryManager.BATTERY_PLUGGED_AC or
         BatteryManager.BATTERY_PLUGGED_USB or
         BatteryManager.BATTERY_PLUGGED_WIRELESS or
