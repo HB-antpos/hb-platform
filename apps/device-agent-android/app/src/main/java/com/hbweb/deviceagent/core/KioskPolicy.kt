@@ -67,13 +67,20 @@ object KioskRules {
   const val CHROME_PACKAGE = "com.android.chrome"
   const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 
-  /** 应用商店、系统安装器不能常驻放行（只能进维护名单）。与主后台的拒绝名单一致。 */
-  val DENIED_PACKAGES: Set<String> = setOf(
-    "com.android.vending",
+  /**
+   * 系统安装器：可以写进 extraPackages 常驻放行（用户 12-07 定），店员在收银 App 里点更新才装得上；不能当浏览器。
+   * 它没有桌面入口；别的 App（如 Chrome）要发起安装，还得先在系统设置里打开「安装未知应用」。
+   */
+  val INSTALLER_PACKAGES: Set<String> = setOf(
     "com.android.packageinstaller",
     "com.google.android.packageinstaller",
-    "com.sec.android.app.samsungapps",
   )
+
+  /** 应用商店和系统安装器都不能当浏览器；应用商店也不能常驻放行（只能进维护名单）。与主后台一致。 */
+  val DENIED_PACKAGES: Set<String> = setOf(
+    "com.android.vending",
+    "com.sec.android.app.samsungapps",
+  ) + INSTALLER_PACKAGES
 
   const val MAX_EXTRA_PACKAGES = 16
   const val MAX_MAINTENANCE_PACKAGES = 8
@@ -280,7 +287,8 @@ internal object KioskPolicyParser {
         ManagedPackages.find(name) != null -> Unit // 受管包管家自己加，策略里带了也不算错。
         name == KioskRules.SETTINGS_PACKAGE && !allowDenied ->
           problems += "$field：系统设置请用 settingsAccess 放行，已忽略"
-        name in KioskRules.DENIED_PACKAGES && !allowDenied -> problems += "$field：$name 不能常驻放行，已忽略"
+        name in KioskRules.DENIED_PACKAGES && name !in KioskRules.INSTALLER_PACKAGES && !allowDenied ->
+          problems += "$field：$name 不能常驻放行，已忽略"
         result.size >= max -> problems += "$field：超过 $max 个，$name 已忽略"
         else -> result += name
       }

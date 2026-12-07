@@ -97,6 +97,7 @@ class KioskPolicyParserTest {
       """{ "enabled": true, "packageName": "not a package" }""",
       """{ "enabled": true, "packageName": "com.android.settings" }""",
       """{ "enabled": true, "packageName": "com.android.vending" }""",
+      """{ "enabled": true, "packageName": "com.google.android.packageinstaller" }""",
       """{ "enabled": true, "packageName": "com.hbweb.posipad" }""",
       """{ "enabled": true, "packageName": "com.android.chrome", "startUrl": "javascript:alert(1)" }""",
       """{ "enabled": true, "packageName": "com.android.chrome", "allowedUrls": "example.com" }""",
@@ -126,6 +127,20 @@ class KioskPolicyParserTest {
     )
     assertEquals(listOf("com.android.systemui"), policy.kiosk.extraPackages)
     assertEquals(4, policy.problems.size)
+  }
+
+  @Test
+  fun `系统安装器可以常驻放行_不在维护模式也进名单`() {
+    val policy = parse(
+      """{ "enabled": true, "settingsAccess": "full", "blockDebugging": true,
+          "extraPackages": ["com.google.android.packageinstaller", "com.android.packageinstaller", "com.sec.android.app.samsungapps"] }""",
+    )
+    val installers = listOf("com.google.android.packageinstaller", "com.android.packageinstaller")
+    assertEquals(installers, policy.kiosk.extraPackages)
+    assertEquals(1, policy.problems.size)
+    val allowed = KioskRules.lockTaskPackages(policy.kiosk, browserReady = false, maintenanceActive = false)
+    assertTrue(allowed.containsAll(installers))
+    assertFalse("com.sec.android.app.samsungapps" in allowed)
   }
 
   @Test

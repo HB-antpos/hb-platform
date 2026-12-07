@@ -413,7 +413,7 @@
         "kioskPackageInvalid": "包名不合法：{{value}}",
         "kioskPackageManaged": "{{value}} 是管家自己管的包，不用也不能写在这里",
         "kioskPackageSettings": "{{value}} 是系统设置：要放行请把「系统设置」选成完整的系统设置",
-        "kioskPackageDenied": "{{value}} 是应用商店或系统安装器，不能常驻放行（需要时放进维护模式名单）",
+        "kioskPackageDenied": "{{value}} 是应用商店或系统安装器，不能放在这里（应用商店需要时放进维护模式名单）",
         "kioskStartUrlInvalid": "要么空着，要么是 https:// 或 http:// 开头的完整网址（最长 2048 个字符）",
         "kioskAllowedUrlsTooMany": "最多 {{value}} 条",
         "kioskAllowedUrlTooLong": "每条最多 {{value}} 个字符",
@@ -487,7 +487,7 @@
         "browserPackage": "浏览器包名",
         "browserPackageHint": "默认 Chrome（com.android.chrome）。限制网站只对 Chrome 有效。",
         "extraPackages": "额外放行的包名",
-        "extraPackagesHint": "只放进名单，桌面页上不给入口，最多 16 个。默认带 com.android.systemui：去掉它，USB 打印机的授权框会弹不出来。",
+        "extraPackagesHint": "只放进名单，桌面页上不给入口，最多 16 个。默认带 com.android.systemui：去掉它，USB 打印机的授权框会弹不出来。要让店员锁着时也能在收银 App 里点更新，加上系统安装器 com.google.android.packageinstaller（需要设备管家 v7 或更新）；应用商店不能放这里。",
         "maintenancePackages": "维护模式临时放行的包名",
         "maintenancePackagesHint": "只在凭应答码进入维护模式期间放行，最多 8 个。可以放应用商店或系统安装器（例如处理 Play 保护机制的弹框）。",
         "packagesPlaceholder": "输入包名后回车"

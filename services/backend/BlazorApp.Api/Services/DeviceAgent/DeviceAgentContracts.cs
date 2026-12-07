@@ -542,13 +542,19 @@ public static class DeviceAgentKioskValues
     public static readonly string[] SettingsAccessValues = [SettingsFull, SettingsNone];
     public static readonly string[] SystemUiValues = ["systemInfo", "home", "overview", "notifications", "powerMenu"];
 
-    /// <summary>应用商店、系统安装器：不能常驻放行（只能进维护名单）。</summary>
+    /// <summary>
+    /// 系统安装器：可以写进额外放行（用户 12-07 定），锁着时店员在收银 App 里点更新才装得上；不能当浏览器。
+    /// 管家 0.1.5（v6）及更早的版本会忽略它并上报一条策略问题。
+    /// </summary>
+    public static readonly string[] InstallerPackages =
+        ["com.android.packageinstaller", "com.google.android.packageinstaller"];
+
+    /// <summary>应用商店和系统安装器都不能当浏览器；应用商店也不能常驻放行（只能进维护名单）。</summary>
     public static readonly string[] DeniedPackages =
     [
         "com.android.vending",
-        "com.android.packageinstaller",
-        "com.google.android.packageinstaller",
         "com.sec.android.app.samsungapps",
+        .. InstallerPackages,
     ];
 
     /// <summary>管家自己加进名单的三个受管包，策略里不许出现。</summary>

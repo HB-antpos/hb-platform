@@ -1837,13 +1837,14 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
             ("8 额外放行是受管包", KioskDocument(kiosk => kiosk.ExtraPackages = [DeviceAgentPackages.Cashier])),
             ("8 额外放行是系统设置", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.android.settings"])),
             ("8 额外放行是应用商店", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.android.vending"])),
-            ("8 额外放行是系统安装器", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.google.android.packageinstaller"])),
+            ("8 额外放行是三星应用商店", KioskDocument(kiosk => kiosk.ExtraPackages = ["com.sec.android.app.samsungapps"])),
             ("9 维护名单太多", KioskDocument(kiosk => kiosk.MaintenancePackages = Enumerable.Range(1, 9).Select(index => $"com.vendor.p{index}").ToList())),
             ("9 维护名单是受管包", KioskDocument(kiosk => kiosk.MaintenancePackages = [DeviceAgentPackages.Rustdesk])),
             ("9 维护名单形状不对", KioskDocument(kiosk => kiosk.MaintenancePackages = ["vending"])),
             ("11 浏览器包名为空", KioskDocument(kiosk => kiosk.Browser.PackageName = " ")),
             ("11 浏览器是系统设置", KioskDocument(kiosk => kiosk.Browser.PackageName = "com.android.settings")),
             ("11 浏览器是三星应用商店", KioskDocument(kiosk => kiosk.Browser.PackageName = "com.sec.android.app.samsungapps")),
+            ("11 浏览器是系统安装器", KioskDocument(kiosk => kiosk.Browser.PackageName = "com.google.android.packageinstaller")),
             ("11 浏览器是受管包", KioskDocument(kiosk => kiosk.Browser.PackageName = DeviceAgentPackages.Agent)),
             ("12 起始网址不是 http(s)", KioskDocument(kiosk => kiosk.Browser.StartUrl = "ftp://example.com")),
             ("12 起始网址没写协议", KioskDocument(kiosk => kiosk.Browser.StartUrl = "example.com")),
@@ -1879,6 +1880,8 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         {
             ("只勾两条必选", KioskDocument()),
             ("不放行设置只要求安全模式", KioskDocument(kiosk => { kiosk.SettingsAccess = "none"; kiosk.SystemUi = []; }, ["no_safe_boot"])),
+            ("额外放行可以放系统安装器", KioskDocument(kiosk =>
+                kiosk.ExtraPackages = ["com.android.systemui", "com.google.android.packageinstaller", "com.android.packageinstaller"])),
             ("维护名单可以放应用商店、系统安装器和系统设置", KioskDocument(kiosk =>
                 kiosk.MaintenancePackages = ["com.android.vending", "com.google.android.packageinstaller", "com.android.settings"])),
             ("全部门店不用选名单", KioskDocument(kiosk => { kiosk.AllStores = true; kiosk.StoreCodes = []; })),

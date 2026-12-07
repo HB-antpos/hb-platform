@@ -86,12 +86,13 @@ export const DEVICE_AGENT_KIOSK_MAX_ALLOWED_URL_LENGTH = 255
 const KIOSK_MAX_START_URL_LENGTH = 2048
 const KIOSK_MAX_PACKAGE_NAME_LENGTH = 255
 const KIOSK_SETTINGS_PACKAGE = 'com.android.settings'
-// 应用商店、系统安装器：不能常驻放行，也不能当浏览器；可以放进维护名单。与主后台 DeniedPackages 一致。
+// 系统安装器：可以放进额外放行（锁着时在收银 App 里点更新要用），不能当浏览器。与主后台 InstallerPackages 一致。
+const KIOSK_INSTALLER_PACKAGES = ['com.android.packageinstaller', 'com.google.android.packageinstaller']
+// 应用商店和系统安装器都不能当浏览器；应用商店也不能常驻放行，只能进维护名单。与主后台 DeniedPackages 一致。
 const KIOSK_DENIED_PACKAGES = [
   'com.android.vending',
-  'com.android.packageinstaller',
-  'com.google.android.packageinstaller',
   'com.sec.android.app.samsungapps',
+  ...KIOSK_INSTALLER_PACKAGES,
 ]
 const KIOSK_PACKAGE_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
 // 口令字母表与开通码相同（去掉 0、1、I、O），8 位。
@@ -748,9 +749,14 @@ type KioskPackageProblem = 'kioskPackageInvalid' | 'kioskPackageManaged' | 'kios
 
 /**
  * 一个包名哪里不行；可以返回 null。与主后台 DescribeForbiddenPackage 一致：形状按安卓规则；三个受管包由管家自己加，任何名单都不许出现；
- * 常驻放行和浏览器另外不许系统设置（要放行请选完整的系统设置）和应用商店、系统安装器（需要时放进维护名单）。
+ * 常驻放行和浏览器另外不许系统设置（要放行请选完整的系统设置）和应用商店、系统安装器（应用商店需要时放进维护名单）；
+ * allowInstaller 只给额外放行用：系统安装器可以放，应用商店仍然不行。
  */
-export function getDeviceAgentKioskPackageProblem(name: string, allowSettingsAndDenied: boolean): KioskPackageProblem | null {
+export function getDeviceAgentKioskPackageProblem(
+  name: string,
+  allowSettingsAndDenied: boolean,
+  allowInstaller = false,
+): KioskPackageProblem | null {
   if (!name || name.length > KIOSK_MAX_PACKAGE_NAME_LENGTH || !KIOSK_PACKAGE_NAME_PATTERN.test(name)) {
     return 'kioskPackageInvalid'
   }
@@ -762,6 +768,9 @@ export function getDeviceAgentKioskPackageProblem(name: string, allowSettingsAnd
   }
   if (name === KIOSK_SETTINGS_PACKAGE) {
     return 'kioskPackageSettings'
+  }
+  if (allowInstaller && KIOSK_INSTALLER_PACKAGES.includes(name)) {
+    return null
   }
   return KIOSK_DENIED_PACKAGES.includes(name) ? 'kioskPackageDenied' : null
 }
@@ -792,7 +801,7 @@ function pushKioskPackageIssue(
     return
   }
   for (const name of names) {
-    const problem = getDeviceAgentKioskPackageProblem(name, allowSettingsAndDenied)
+    const problem = getDeviceAgentKioskPackageProblem(name, allowSettingsAndDenied, field[1] === 'extraPackages')
     if (problem) {
       issues.push({ code: problem, field, value: name })
       return

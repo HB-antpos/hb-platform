@@ -2132,7 +2132,7 @@ public sealed partial class DeviceAgentService(
 
         foreach (var name in extraPackages)
         {
-            if (DescribeForbiddenPackage(name, allowSettingsAndDenied: false) is { } problem)
+            if (DescribeForbiddenPackage(name, allowSettingsAndDenied: false, allowInstaller: true) is { } problem)
             {
                 return (null, $"额外放行的包 {name} {problem}");
             }
@@ -2225,9 +2225,10 @@ public sealed partial class DeviceAgentService(
 
     /// <summary>
     /// 包名哪里不行；可以返回 null。形状按安卓规则；三个受管包由管家自己加，任何名单都不许出现。
-    /// allowSettingsAndDenied 为假时（常驻放行、浏览器）另外不许系统设置和拒绝名单里的应用商店、系统安装器。
+    /// allowSettingsAndDenied 为假时（常驻放行、浏览器）另外不许系统设置和拒绝名单里的应用商店、系统安装器；
+    /// allowInstaller 只给常驻放行用：系统安装器可以放，应用商店仍然不行。
     /// </summary>
-    internal static string? DescribeForbiddenPackage(string name, bool allowSettingsAndDenied)
+    internal static string? DescribeForbiddenPackage(string name, bool allowSettingsAndDenied, bool allowInstaller = false)
     {
         if (name.Length is 0 or > MaxPackageNameLength || !PackageNamePattern().IsMatch(name))
         {
@@ -2249,8 +2250,13 @@ public sealed partial class DeviceAgentService(
             return "是系统设置，要放行请把「系统设置」选成完整的系统设置";
         }
 
+        if (allowInstaller && DeviceAgentKioskValues.InstallerPackages.Contains(name, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
         return DeviceAgentKioskValues.DeniedPackages.Contains(name, StringComparer.Ordinal)
-            ? "是应用商店或系统安装器，不能常驻放行（需要时放进维护模式名单）"
+            ? "是应用商店或系统安装器，不能放在这里（应用商店需要时放进维护模式名单）"
             : null;
     }
 

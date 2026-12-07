@@ -284,7 +284,7 @@
 
 ### 额外放行
 
-策略里留一个 `extraPackages`，放「不是给店员用、但系统弹框要用到」的包，以及真机验证中发现的厂商专有包（比如三星把某一页设置放在别的包里）。默认值是 `com.android.systemui`。它只决定名单，**桌面页不给这些包放入口**，装包仍然只认管家内置的三个。管家内置一份拒绝名单：应用商店、系统安装器不能通过这一项常驻放行；浏览器走专门的 `browser` 一节，不走这里。
+策略里留一个 `extraPackages`，放「不是给店员用、但系统弹框要用到」的包，以及真机验证中发现的厂商专有包（比如三星把某一页设置放在别的包里）。默认值是 `com.android.systemui`。它只决定名单，**桌面页不给这些包放入口**，装包仍然只认管家内置的三个。管家内置一份拒绝名单：应用商店不能通过这一项常驻放行；系统安装器 12-07 起可以（用户定，管家 v7 起），默认不放，要由总部在策略里填；浏览器走专门的 `browser` 一节，不走这里。
 
 ## 允许打开设置怎么做
 
@@ -460,7 +460,7 @@
 5. `settingsAccess` 只能是 `full` 或 `none`。`shortcuts` 是没选的做法，第一版管家不认识它，服务端直接拒收，免得保存了却不生效。
 6. `systemUi` 都在固定取值内；`overview`、`notifications` 要求同时有 `home`（系统接口本身的要求，不满足会抛异常）；`settingsAccess` 不是 `none` 时要求有 `home`（否则到不了桌面页）。
 7. `enrollGraceMinutes` 在 0 到 1440 之间。
-8. `extraPackages` 最多 16 个，形状是合法包名，不能是三个受管包，不能是 `com.android.settings`（要放行它请用 `settingsAccess: "full"`），不能在拒绝名单里。
+8. `extraPackages` 最多 16 个，形状是合法包名，不能是三个受管包，不能是 `com.android.settings`（要放行它请用 `settingsAccess: "full"`），不能在拒绝名单里（系统安装器除外，12-07 起）。
 9. `maintenancePackages` 最多 8 个，形状是合法包名，不能是三个受管包。
 10. `enabled` 为假时各字段照样校验、原样保留（方便先配好名单再开），只是不下发。
 11. `browser.packageName` 形状是合法包名，不能是三个受管包，不能是 `com.android.settings`，不能在拒绝名单里。

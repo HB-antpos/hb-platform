@@ -772,6 +772,16 @@ assertEqual(
   '额外放行不能是应用商店',
 )
 assertEqual(
+  issueCodes(kioskDocument({ extraPackages: ['com.google.android.packageinstaller', 'com.android.packageinstaller'] })),
+  '',
+  '额外放行可以是系统安装器',
+)
+assertEqual(
+  firstIssue(kioskDocument({ browser: kioskBrowser({ packageName: 'com.google.android.packageinstaller' }) })),
+  'kioskPackageDenied@kiosk.browser.packageName=com.google.android.packageinstaller',
+  '浏览器不能是系统安装器',
+)
+assertEqual(
   firstIssue(kioskDocument({ extraPackages: [DEVICE_AGENT_CASHIER_PACKAGE] })),
   `kioskPackageManaged@kiosk.extraPackages=${DEVICE_AGENT_CASHIER_PACKAGE}`,
   '额外放行不能写受管包',
