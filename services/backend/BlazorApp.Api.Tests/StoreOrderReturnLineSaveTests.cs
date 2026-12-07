@@ -5,6 +5,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.OrderManagement.Domain;
 using BlazorApp.Api.Features.StoreOrders.OrderManagement.Infrastructure;
+using BlazorApp.Api.Features.StoreOrders.PasteReplace;
 using BlazorApp.Api.Features.StoreOrders.PasteReplace.Infrastructure;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
@@ -472,7 +473,295 @@ public sealed class StoreOrderReturnLineSaveTests : IDisposable
         Assert.False(revived.IsDeleted);
     }
 
+    // ---------- 粘贴识别负数发货为退货行 ----------
+
+    [Fact]
+    public async Task 粘贴负数发货_有权限快照_新建退货行_带原因处置备注_进口价取上次正发货价()
+    {
+        await SeedAsync(flowStatus: 1);
+        await _db.Insertable(new List<WareHouseOrderDetails>
+        {
+            Prior("d-old", OtherOrderGuid, StoreCode, "P-CUP", alloc: 10, importPrice: 4.10m, createdAt: new DateTime(2026, 9, 1)),
+            // 最近一次正发货：4.50（应取这条）
+            Prior("d-new", OtherOrderGuid, StoreCode, "P-CUP", alloc: 8, importPrice: 4.50m, createdAt: new DateTime(2026, 10, 1)),
+            // 更晚但不算：发货 0、退货行、别的店
+            Prior("d-zero", OtherOrderGuid, StoreCode, "P-CUP", alloc: 0, importPrice: 9.99m, createdAt: new DateTime(2026, 10, 10)),
+            Prior("d-ret-prev", OtherOrderGuid, StoreCode, "P-CUP", alloc: -2, importPrice: 8.88m, createdAt: new DateTime(2026, 10, 11)),
+            Prior("d-other-store", OtherOrderGuid, "9999", "P-CUP", alloc: 5, importPrice: 7.77m, createdAt: new DateTime(2026, 10, 12)),
+        }).ExecuteCommandAsync();
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [
+                PasteReturn("P-CUP", -3, reason: "damaged", disposition: 1, note: " box 2 "),
+                // Excel 带了价格列：以它为准，不查上次发货价。
+                PasteReturn("P-SPONGE", -2, reason: "QUALITY", importPrice: 2.25m),
+            ],
+            StoreOrderPasteTargetFields.AllocQuantity,
+            canRecordReturns: true
+        );
+        await infrastructure.ApplyAsync(plan);
+
+        Assert.Empty(plan.DetailGuidsToDelete);
+        Assert.Empty(plan.DetailsToUpdate);
+        Assert.Equal(2, plan.DetailsToInsert.Count);
+        var details = await _db.Queryable<WareHouseOrderDetails>().Where(item => item.OrderGUID == OrderGuid).ToListAsync();
+        var cup = details.Single(item => item.ProductCode == "P-CUP");
+        Assert.Equal(0m, cup.Quantity);
+        Assert.Equal(-3m, cup.AllocQuantity);
+        Assert.Equal("damaged", cup.ReturnReason);
+        Assert.Equal(1, cup.ReturnDisposition);
+        Assert.Equal("box 2", cup.ReturnNote);
+        Assert.Equal(4.50m, cup.ImportPrice);
+        Assert.Equal(-3m * 12.99m, cup.OEMAmount);
+        Assert.Equal(0m, cup.ImportAmount);
+        Assert.False(cup.IsDeleted);
+        var sponge = details.Single(item => item.ProductCode == "P-SPONGE");
+        Assert.Equal(-2m, sponge.AllocQuantity);
+        // 原因码入库前规范成码表里的大小写。
+        Assert.Equal("quality", sponge.ReturnReason);
+        Assert.Equal(2.25m, sponge.ImportPrice);
+        // 表头是订货口径：退货行订货为 0，进口金额不变；OEM 金额按发货口径冲减为负。
+        var savedOrder = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+        Assert.Equal(0m, savedOrder.ImportTotalAmount);
+        Assert.Equal(-3m * 12.99m + -2m * 3.99m, savedOrder.OEMTotalAmount);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_取不到上次发货价_回落商品进口价()
+    {
+        await SeedAsync(flowStatus: 1);
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [PasteReturn("P-CUP", -1, reason: "damaged")],
+            StoreOrderPasteTargetFields.AllocQuantity,
+            canRecordReturns: true
+        );
+
+        Assert.Equal(5.00m, Assert.Single(plan.DetailsToInsert).ImportPrice);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_没有权限快照_负数照旧被过滤_正数行照常写入()
+    {
+        await SeedAsync(flowStatus: 1);
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [
+                PasteReturn("P-CUP", -3, reason: "damaged"),
+                new ProductQuantityDto { ProductCode = "P-SPONGE", Quantity = 4, Action = "replace" },
+            ],
+            StoreOrderPasteTargetFields.AllocQuantity
+        );
+
+        var inserted = Assert.Single(plan.DetailsToInsert);
+        Assert.Equal("P-SPONGE", inserted.ProductCode);
+        Assert.Equal(4m, inserted.AllocQuantity);
+        Assert.Null(inserted.ReturnReason);
+    }
+
+    [Fact]
+    public async Task 粘贴负数_写入订货数量_即使有权限也过滤_订货数量永远不为负()
+    {
+        await SeedAsync(flowStatus: 1);
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [PasteReturn("P-CUP", -3, reason: "damaged")],
+            StoreOrderPasteTargetFields.Quantity,
+            canRecordReturns: true
+        );
+
+        Assert.Empty(plan.DetailGuidsToDelete);
+        Assert.Empty(plan.DetailsToUpdate);
+        Assert.Empty(plan.DetailsToInsert);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_本单已有订货的商品_整批拒绝_其它行也不落库()
+    {
+        await SeedAsync(flowStatus: 1);
+        await _db.Insertable(Detail("d-ordered", "P-CUP", quantity: 5, alloc: 0)).ExecuteCommandAsync();
+        var executor = StoreOrderPasteReplaceLegacyFactory.Create(_context, new HttpContextAccessor());
+
+        var result = await executor.PasteReplaceOrderLinesAsync(
+            new PasteReplaceOrderLinesDto
+            {
+                OrderGUID = OrderGuid,
+                TargetField = StoreOrderPasteTargetFields.AllocQuantity,
+                Items =
+                [
+                    PasteReturn("P-SPONGE", -1, reason: "damaged"),
+                    PasteReturn("P-CUP", -2, reason: "damaged"),
+                ],
+            },
+            canRecordReturns: true
+        );
+
+        Assert.False(result.Success);
+        Assert.Contains("P-CUP", result.Message);
+        Assert.Contains("该商品本单已有订货", result.Message);
+        var details = await _db.Queryable<WareHouseOrderDetails>().Where(item => item.OrderGUID == OrderGuid).ToListAsync();
+        var ordered = Assert.Single(details);
+        Assert.Equal(5m, ordered.Quantity);
+        Assert.Equal(0m, ordered.AllocQuantity);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_缺退货原因_整批拒绝()
+    {
+        await SeedAsync(flowStatus: 1);
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var error = await Assert.ThrowsAsync<StoreOrderReturnRuleException>(() =>
+            infrastructure.PrepareAsync(
+                order,
+                [PasteReturn("P-CUP", -2, reason: null)],
+                StoreOrderPasteTargetFields.AllocQuantity,
+                canRecordReturns: true
+            )
+        );
+
+        Assert.Contains("请选择退货原因", error.Message);
+        Assert.Empty(await _db.Queryable<WareHouseOrderDetails>().Where(item => item.OrderGUID == OrderGuid).ToListAsync());
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_已是退货行_设置为新数量而不是累加_原因跟着更新_价格沿用()
+    {
+        await SeedAsync(flowStatus: 1);
+        await _db.Insertable(ReturnDetail("d-ret", "P-CUP", alloc: -3, reason: "damaged", disposition: 0, note: "old")).ExecuteCommandAsync();
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        // 即使请求里写了「追加」，退货行也固定按设置处理。
+        var item = PasteReturn("P-CUP", -5, reason: "quality", disposition: 1, note: "");
+        item.Action = StoreOrderPasteActions.Append;
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [item],
+            StoreOrderPasteTargetFields.AllocQuantity,
+            canRecordReturns: true
+        );
+
+        Assert.Empty(plan.DetailsToInsert);
+        var updated = Assert.Single(plan.DetailsToUpdate);
+        Assert.Equal("d-ret", updated.DetailGUID);
+        Assert.Equal(-5m, updated.AllocQuantity);
+        Assert.Equal("quality", updated.ReturnReason);
+        Assert.Equal(1, updated.ReturnDisposition);
+        // 备注传空串 = 清空。
+        Assert.Null(updated.ReturnNote);
+        Assert.Equal(1m, updated.ImportPrice);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_订货为0的正发货行_改成退货行_沿用这一行原来的发货价()
+    {
+        await SeedAsync(flowStatus: 1);
+        await _db.Insertable(Detail("d-ship", "P-CUP", quantity: 0, alloc: 4)).ExecuteCommandAsync();
+        // 别的订单有更晚的发货价也不取：本单这一行自己的价格才是「原价」。
+        await _db.Insertable(
+            Prior("d-prev", OtherOrderGuid, StoreCode, "P-CUP", alloc: 8, importPrice: 4.50m, createdAt: new DateTime(2026, 10, 1))
+        ).ExecuteCommandAsync();
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [PasteReturn("P-CUP", -4, reason: "overShipped")],
+            StoreOrderPasteTargetFields.AllocQuantity,
+            canRecordReturns: true
+        );
+
+        var updated = Assert.Single(plan.DetailsToUpdate);
+        Assert.Equal("d-ship", updated.DetailGUID);
+        Assert.Equal(0m, updated.Quantity);
+        Assert.Equal(-4m, updated.AllocQuantity);
+        Assert.Equal("overShipped", updated.ReturnReason);
+        Assert.Equal(1m, updated.ImportPrice);
+        Assert.Equal(-4m * 12.99m, updated.OEMAmount);
+    }
+
+    [Fact]
+    public async Task 粘贴负数发货_复活软删行_订货数量归零_按新退货行取价()
+    {
+        await SeedAsync(flowStatus: 1);
+        var deleted = Detail("d-deleted", "P-CUP", quantity: 6, alloc: 0);
+        deleted.IsDeleted = true;
+        await _db.Insertable(deleted).ExecuteCommandAsync();
+        var infrastructure = new PasteReplaceOrderLinesInfrastructure(_context, new HttpContextAccessor());
+        var order = await _db.Queryable<WareHouseOrder>().SingleAsync(item => item.OrderGUID == OrderGuid);
+
+        var plan = await infrastructure.PrepareAsync(
+            order,
+            [PasteReturn("P-CUP", -2, reason: "damaged")],
+            StoreOrderPasteTargetFields.AllocQuantity,
+            canRecordReturns: true
+        );
+
+        Assert.Empty(plan.DetailsToInsert);
+        var revived = Assert.Single(plan.DetailsToUpdate);
+        Assert.Equal("d-deleted", revived.DetailGUID);
+        Assert.False(revived.IsDeleted);
+        // 软删行原来的订货数量不带回来：退货行订货数量恒为 0，所以也不会被「本单已有订货」拦下。
+        Assert.Equal(0m, revived.Quantity);
+        Assert.Equal(-2m, revived.AllocQuantity);
+        Assert.Equal("damaged", revived.ReturnReason);
+        Assert.Equal(5.00m, revived.ImportPrice);
+        Assert.Equal(0m, revived.ImportAmount);
+    }
+
+    [Fact]
+    public async Task 粘贴执行端口_不带权限快照的旧入口_负数发货不落库()
+    {
+        await SeedAsync(flowStatus: 1);
+        var executor = StoreOrderPasteReplaceLegacyFactory.Create(_context, new HttpContextAccessor());
+
+        var result = await executor.PasteReplaceOrderLinesAsync(
+            new PasteReplaceOrderLinesDto
+            {
+                OrderGUID = OrderGuid,
+                TargetField = StoreOrderPasteTargetFields.AllocQuantity,
+                Items = [PasteReturn("P-CUP", -3, reason: "damaged")],
+            }
+        );
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(await _db.Queryable<WareHouseOrderDetails>().Where(item => item.OrderGUID == OrderGuid).ToListAsync());
+    }
+
     // ---------- 辅助 ----------
+
+    private static ProductQuantityDto PasteReturn(
+        string productCode,
+        decimal quantity,
+        string? reason,
+        int? disposition = null,
+        string? note = null,
+        decimal? importPrice = null
+    ) =>
+        new()
+        {
+            ProductCode = productCode,
+            Quantity = quantity,
+            ImportPrice = importPrice,
+            Action = StoreOrderPasteActions.Replace,
+            ReturnReason = reason,
+            ReturnDisposition = disposition,
+            ReturnNote = note,
+        };
 
     private async Task SeedAsync(int flowStatus)
     {

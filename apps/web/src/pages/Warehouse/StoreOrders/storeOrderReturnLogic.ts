@@ -378,6 +378,77 @@ export function computeReturnLinePreview({
   }
 }
 
+/** 批量「改为退货商品」时一行不能改的原因：有订货 / 已经是退货行 / 发货数为 0。 */
+export type StoreOrderBatchReturnSkipReason = 'ordered' | 'alreadyReturn' | 'notShipped'
+
+export interface StoreOrderBatchReturnLine {
+  detailGUID: string
+  /** 订货数量。 */
+  quantity?: number | null
+  /** 当前生效的发货数量（未保存草稿优先）。 */
+  allocQuantity?: number | null
+  /** 当前生效的进口价（未保存草稿优先）。 */
+  importPrice?: number | null
+}
+
+export interface StoreOrderBatchReturnPlan {
+  /** 可以改成退货的行；allocQuantity 已经取负（发货 N → −N）。 */
+  convertible: { detailGUID: string; allocQuantity: number }[]
+  skipped: Record<StoreOrderBatchReturnSkipReason, number>
+  skippedCount: number
+  /** 退回件数（正数）。 */
+  returnQuantity: number
+  /** 退货冲减 ex GST（≤ 0）。 */
+  returnAmount: number
+  /** 这些行改之前的发货金额（≥ 0）。 */
+  shipAmountBefore: number
+}
+
+/**
+ * 批量「改为退货商品」的分拣：只有「订货为 0、发货数 > 0」的行能改（发货 N → −N，进口价不变）。
+ * - 订货 > 0：订货数量永远 ≥ 0，退货不能和订货挤在同一行（与后端 StoreOrderReturnRules 一致），跳过；
+ * - 已经是退货行：不动，避免把别人选好的原因整批覆盖掉；
+ * - 发货数为 0：没有可退的数量。
+ */
+export function planBatchConvertToReturn(lines: readonly StoreOrderBatchReturnLine[]): StoreOrderBatchReturnPlan {
+  const convertible: StoreOrderBatchReturnPlan['convertible'] = []
+  const skipped: StoreOrderBatchReturnPlan['skipped'] = { ordered: 0, alreadyReturn: 0, notShipped: 0 }
+  let returnQuantity = 0
+  let shipAmountBefore = 0
+
+  for (const line of lines) {
+    const alloc = toAmount(line.allocQuantity)
+    if (toAmount(line.quantity) > 0) {
+      skipped.ordered += 1
+    } else if (alloc < 0) {
+      skipped.alreadyReturn += 1
+    } else if (alloc === 0) {
+      skipped.notShipped += 1
+    } else {
+      convertible.push({ detailGUID: line.detailGUID, allocQuantity: -alloc })
+      returnQuantity += alloc
+      shipAmountBefore += alloc * Math.max(0, toAmount(line.importPrice))
+    }
+  }
+
+  return {
+    convertible,
+    skipped,
+    skippedCount: skipped.ordered + skipped.alreadyReturn + skipped.notShipped,
+    returnQuantity,
+    returnAmount: roundCents(-shipAmountBefore),
+    shipAmountBefore: roundCents(shipAmountBefore),
+  }
+}
+
+/** 批量改为退货之后的整单净额 ex GST：这些行从 +金额 变成 −金额，所以净额要减两次。 */
+export function computeBatchReturnNetAfter(
+  currentNetAmount: number | null | undefined,
+  plan: Pick<StoreOrderBatchReturnPlan, 'shipAmountBefore' | 'returnAmount'>,
+): number {
+  return roundCents(toAmount(currentNetAmount) - plan.shipAmountBefore + plan.returnAmount)
+}
+
 /** 退货数量输入是正数，写入时记为 发货 −N；非法或 ≤ 0 返回 null（不能提交）。 */
 export function toReturnAllocQuantity(quantity: number | null | undefined): number | null {
   const qty = Math.floor(toAmount(quantity))

@@ -217,6 +217,13 @@ internal sealed class LegacyStoreOrderSliceAdapter(IStoreOrderReactService servi
         PasteReplaceOrderLinesDto request
     ) => service.PasteReplaceOrderLinesAsync(request);
 
+    // 旧门面没有退货权限快照这个入参：这里不往下传，等同不放行退货行（负数照旧过滤）。
+    // 生产 Controller 由 DI 直接拿到 Handler，不走这个适配器。
+    public Task<ApiResponse<bool>> PasteReplaceOrderLinesAsync(
+        PasteReplaceOrderLinesDto request,
+        bool canRecordReturns
+    ) => service.PasteReplaceOrderLinesAsync(request);
+
     public Task<SyncMissingOrdersResultDto> SyncMissingOrdersFromHqAsync(
         SyncMissingOrdersRequestDto? request
     ) => service.SyncMissingOrdersFromHqAsync(request);

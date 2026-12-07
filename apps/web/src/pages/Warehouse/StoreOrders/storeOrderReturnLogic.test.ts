@@ -4,6 +4,7 @@ import {
   buildReturnPayloadFields,
   buildStoreOrderReturnBanner,
   canEnterNegativeAllocQuantity,
+  computeBatchReturnNetAfter,
   computeReturnLinePreview,
   computeStoreOrderDocumentTotals,
   computeStoreOrderDraftTotals,
@@ -11,6 +12,7 @@ import {
   findPayloadMissingReturnReason,
   isStoreOrderReturnLine,
   isStoreOrderReturnReason,
+  planBatchConvertToReturn,
   resolveReturnLineConflict,
   resolveStoreOrderDocumentType,
   resolveStoreOrderDocumentTypeOf,
@@ -247,6 +249,59 @@ runTest('配货单：去掉退货行，总发货数量加回退回件数；没�
   const result = withoutStoreOrderReturnLines(withReturns)
   assert.deepEqual(result.items, [{ allocQuantity: 12 }])
   assert.equal(result.totalAllocQuantity, 12)
+})
+
+runTest('批量改为退货：只有「订货 0 且发货 > 0」的行会改成 −N，其余按原因分别计入跳过', () => {
+  const plan = planBatchConvertToReturn([
+    { detailGUID: 'push-a', quantity: 0, allocQuantity: 12, importPrice: 0.2 },
+    { detailGUID: 'push-b', quantity: 0, allocQuantity: 3, importPrice: 1.5 },
+    // 有订货：退货不能和订货挤在同一行。
+    { detailGUID: 'ordered', quantity: 6, allocQuantity: 6, importPrice: 2 },
+    { detailGUID: 'ordered-unshipped', quantity: 6, allocQuantity: 0, importPrice: 2 },
+    // 已经是退货行：不动，避免覆盖别人选好的原因。
+    { detailGUID: 'returned', quantity: 0, allocQuantity: -2, importPrice: 3.2 },
+    // 没发货：没有可退的数量。
+    { detailGUID: 'empty', quantity: 0, allocQuantity: 0, importPrice: 9 },
+    { detailGUID: 'blank', quantity: null, allocQuantity: undefined, importPrice: undefined },
+  ])
+
+  assert.deepEqual(plan.convertible, [
+    { detailGUID: 'push-a', allocQuantity: -12 },
+    { detailGUID: 'push-b', allocQuantity: -3 },
+  ])
+  assert.deepEqual(plan.skipped, { ordered: 2, alreadyReturn: 1, notShipped: 2 })
+  assert.equal(plan.skippedCount, 5)
+  assert.equal(plan.returnQuantity, 15)
+  // 12 × 0.20 + 3 × 1.50 = 6.90：改之前是发货金额，改之后是等额的冲减。
+  assert.equal(plan.shipAmountBefore, 6.9)
+  assert.equal(plan.returnAmount, -6.9)
+})
+
+runTest('批量改为退货后的净额：这些行从 +金额 变成 −金额，净额减两次；净额可以转负（退款单）', () => {
+  const plan = planBatchConvertToReturn([
+    { detailGUID: 'push-a', quantity: 0, allocQuantity: 12, importPrice: 0.2 },
+    { detailGUID: 'push-b', quantity: 0, allocQuantity: 3, importPrice: 1.5 },
+  ])
+  assert.equal(computeBatchReturnNetAfter(100, plan), 86.2)
+  assert.equal(computeBatchReturnNetAfter(6.9, plan), -6.9)
+  assert.equal(resolveStoreOrderDocumentType(computeBatchReturnNetAfter(6.9, plan)), 'creditNote')
+  assert.equal(computeBatchReturnNetAfter(undefined, plan), -13.8)
+})
+
+runTest('批量改为退货：全部不可改时没有可转换行，金额为 0；进口价为负或缺失按 0 计', () => {
+  const none = planBatchConvertToReturn([{ detailGUID: 'ordered', quantity: 2, allocQuantity: 2, importPrice: 1 }])
+  assert.deepEqual(none.convertible, [])
+  assert.equal(none.returnQuantity, 0)
+  // 0 而不是 -0：界面直接格式化显示。
+  assert.ok(Object.is(none.returnAmount, 0))
+  assert.equal(computeBatchReturnNetAfter(50, none), 50)
+
+  const noPrice = planBatchConvertToReturn([
+    { detailGUID: 'a', quantity: 0, allocQuantity: 4, importPrice: null },
+    { detailGUID: 'b', quantity: 0, allocQuantity: 4, importPrice: -1 },
+  ])
+  assert.equal(noPrice.convertible.length, 2)
+  assert.equal(noPrice.shipAmountBefore, 0)
 })
 
 console.log('storeOrderReturnLogic.test: ok')

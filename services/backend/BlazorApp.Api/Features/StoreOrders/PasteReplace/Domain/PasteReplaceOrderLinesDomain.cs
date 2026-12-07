@@ -93,27 +93,73 @@ internal static class PasteReplaceOrderLinesRules
         return StoreOrderPasteActions.Replace;
     }
 
+    /// <summary>
+    /// 粘贴里的负数只有「写入发货数量」才有意义（负数发货 = 退货行）；
+    /// 写入订货数量时订货数量永远 ≥ 0，负数照旧过滤。
+    /// </summary>
+    internal static bool IsAllocQuantityTarget(string? targetField)
+    {
+        return string.Equals(
+            targetField?.Trim(),
+            StoreOrderPasteTargetFields.AllocQuantity,
+            StringComparison.OrdinalIgnoreCase
+        );
+    }
+
+    /// <summary>
+    /// 本次粘贴是否放行退货行：必须同时满足「写入发货数量」和「有分店订单退货权限」。
+    /// </summary>
+    internal static bool AllowsReturnLines(string? targetField, bool canRecordReturns)
+    {
+        return canRecordReturns && IsAllocQuantityTarget(targetField);
+    }
+
+    /// <summary>
+    /// 请求里是否带了退货行（写入发货数量、数量为负、没有标成跳过）。
+    /// 控制器用它决定要不要查退货权限：普通粘贴不会多一次授权查询。
+    /// </summary>
+    internal static bool ContainsReturnLines(PasteReplaceOrderLinesDto request)
+    {
+        return IsAllocQuantityTarget(request.TargetField)
+            && request.Items.Any(item => IsImportableItem(item, allowReturnLines: true) && item.Quantity < 0);
+    }
+
+    /// <summary>
+    /// 一行是否会被写入：有商品编码、没标成跳过、数量 ≥ 0（0 用于清零已有明细）；
+    /// 负数只有在放行退货行时才写入，否则照旧过滤。任务的导入 / 跳过计数与实际写入共用这一个判定。
+    /// </summary>
+    internal static bool IsImportableItem(ProductQuantityDto item, bool allowReturnLines)
+    {
+        return !string.IsNullOrWhiteSpace(item.ProductCode)
+            && (item.Quantity >= 0 || allowReturnLines)
+            && !string.Equals(
+                NormalizeAction(item.Action),
+                StoreOrderPasteActions.Skip,
+                StringComparison.OrdinalIgnoreCase
+            );
+    }
+
     internal static List<ProductQuantityDto> NormalizeImportableItems(
-        IReadOnlyCollection<ProductQuantityDto> items
+        IReadOnlyCollection<ProductQuantityDto> items,
+        bool allowReturnLines = false
     )
     {
         return items
-            .Where(item =>
-                !string.IsNullOrWhiteSpace(item.ProductCode)
-                // Excel 粘贴允许 0 写入已有明细用于清零；负数仍过滤。
-                && item.Quantity >= 0
-                && !string.Equals(
-                    NormalizeAction(item.Action),
-                    StoreOrderPasteActions.Skip,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            .Select(item => new ProductQuantityDto
+            .Where(item => IsImportableItem(item, allowReturnLines))
+            .Select(item =>
             {
-                ProductCode = item.ProductCode.Trim(),
-                Quantity = item.Quantity,
-                ImportPrice = item.ImportPrice,
-                Action = NormalizeAction(item.Action),
+                // 退货字段只随负数行带入；正数 / 0 的行即使带了也丢弃，保持原有口径。
+                var isReturnItem = item.Quantity < 0;
+                return new ProductQuantityDto
+                {
+                    ProductCode = item.ProductCode.Trim(),
+                    Quantity = item.Quantity,
+                    ImportPrice = item.ImportPrice,
+                    Action = NormalizeAction(item.Action),
+                    ReturnReason = isReturnItem ? item.ReturnReason : null,
+                    ReturnDisposition = isReturnItem ? item.ReturnDisposition : null,
+                    ReturnNote = isReturnItem ? item.ReturnNote : null,
+                };
             })
             .ToList();
     }

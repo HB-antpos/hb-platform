@@ -7,6 +7,7 @@ import {
   formatPastePreviewQuantity,
   parseStoreOrderPasteRows,
   setExistingPastePreviewAction,
+  summarizePasteReturnItems,
   type ExistingStoreOrderPasteLine,
   type StoreOrderPastePreviewItem,
 } from './pastePreview'
@@ -627,6 +628,208 @@ async function main() {
     assert(enLocaleSource.includes('result is written to order quantity'), '英文文案应说明订货数量按 inner 的写入字段')
   })
   if (defaultQuantityCopyFailure) failures.push(defaultQuantityCopyFailure)
+
+  // ---------- 负数识别为退货 ----------
+
+  const returnMapping = { itemNumber: 0, quantity: 1, price: -1 }
+
+  const returnParseFailure = await runTest('允许负数时，-N / 全角减号 / (N) 解析为退货数量；小数、-0、(0) 仍是异常', () => {
+    const rows = parseStoreOrderPasteRows(
+      'HB001\t-5\nHB002\t−3\nHB003\t(4)\nHB004\t-1.5\nHB005\t-0\nHB006\t(0)\nHB007\t6',
+      returnMapping,
+      'direct',
+      { allowNegative: true },
+    )
+
+    assertDeepEqual(
+      rows.map((row) => [row.quantity, row.quantityValid, row.quantityNegative === true]),
+      [
+        [-5, true, true],
+        [-3, true, true],
+        [-4, true, true],
+        [0, false, false],
+        [0, false, false],
+        [0, false, false],
+        [6, true, false],
+      ],
+      '负数整数应作为退货数量接受，其余写法保持原来的严格度',
+    )
+    assert(!('quantityNegative' in rows[6]), '正数行不应多出 quantityNegative 字段')
+  })
+  if (returnParseFailure) failures.push(returnParseFailure)
+
+  const returnParseDisabledFailure = await runTest('不允许负数时（默认 / 写入订货数量 / 无退货权限），负数仍判异常并标记原因', () => {
+    const rows = parseStoreOrderPasteRows('HB001\t-5\nHB002\t(4)', returnMapping)
+
+    assertEqual(rows[0].quantityValid, false, '默认不允许负数')
+    assertEqual(rows[0].quantity, 0, '被拒的负数数量按 0 记')
+    assertEqual(rows[0].quantityNegative, true, '应标记是负数导致的异常，界面据此说明原因')
+    assertEqual(rows[1].quantityValid, false, '括号负数同样判异常')
+    const preview = createPastePreviewItems(rows, lookupRows, existingLines)
+    assertEqual(preview[0].status, 'invalidQuantity', '预览状态仍是数量异常')
+    assert(!preview[0].isReturn, '被拒的负数不是退货行')
+    assertEqual(buildPasteSubmitItems(preview).length, 0, '数量异常的行不提交')
+  })
+  if (returnParseDisabledFailure) failures.push(returnParseDisabledFailure)
+
+  const returnLookupRows: StoreOrderBatchLookupItem[] = ['001', '002', '003', '004'].map((suffix) => ({
+    lookupCode: `HB${suffix}`,
+    product: {
+      productCode: `P${suffix}`,
+      itemNumber: `HB${suffix}`,
+      productName: `Product ${suffix}`,
+      minOrderQuantity: suffix === '002' ? 6 : 1,
+      stockQuantity: 0,
+      isInStock: false,
+    },
+  }))
+  // P001 本单有订货；P003 订货 0、已发 4（主动配货）；P004 已是退货行；P002 本单没有。
+  const returnExistingLines: ExistingStoreOrderPasteLine[] = [
+    { productCode: 'P001', quantity: 3, allocQuantity: 5 },
+    { productCode: 'P003', quantity: 0, allocQuantity: 4 },
+    { productCode: 'P004', quantity: 0, allocQuantity: -2 },
+  ]
+  const buildReturnPreview = () =>
+    createPastePreviewItems(
+      parseStoreOrderPasteRows('HB001\t-1\nHB002\t-2\nHB003\t-4\nHB004\t-5\nHB404\t-1', returnMapping, 'direct', {
+        allowNegative: true,
+      }),
+      returnLookupRows,
+      returnExistingLines,
+    )
+
+  const returnPreviewFailure = await runTest('退货行预览：有订货不可导入、已有正发货默认跳过、已是退货行与新商品默认覆盖', () => {
+    const preview = buildReturnPreview()
+
+    assertDeepEqual(
+      preview.map((item) => [item.status, item.valid, item.action, item.returnConflict]),
+      [
+        ['returnConflict', false, 'replace', 'ordered'],
+        ['new', true, 'replace', 'none'],
+        ['existing', true, 'skip', 'shipped'],
+        ['existing', true, 'replace', 'existingReturn'],
+        ['unmatched', false, 'replace', 'none'],
+      ],
+      '退货行的状态、能否导入与默认处理方式',
+    )
+    assert(preview.every((item) => item.isReturn === true), '负数行都应标记为退货行')
+    assertEqual(filterPastePreviewItems(preview, 'return').length, 5, '「退货」筛选列出全部退货行')
+    assertDeepEqual(
+      filterPastePreviewItems(preview, 'invalid').map((item) => item.itemNumber),
+      ['HB001'],
+      '退货撞订货归入「异常」筛选',
+    )
+    assertDeepEqual(
+      filterPastePreviewItems(preview, 'importable').map((item) => item.itemNumber),
+      ['HB002', 'HB004'],
+      '默认跳过的行不算本次可导入',
+    )
+  })
+  if (returnPreviewFailure) failures.push(returnPreviewFailure)
+
+  const returnActionFailure = await runTest('退货行没有「追加」：整批设追加时退货行保持原处理方式，设覆盖 / 跳过照常生效', () => {
+    const preview = buildReturnPreview()
+
+    assertDeepEqual(
+      setExistingPastePreviewAction(preview, 'append').map((item) => item.action),
+      ['replace', 'replace', 'skip', 'replace', 'replace'],
+      '追加不应作用到退货行',
+    )
+    assertDeepEqual(
+      setExistingPastePreviewAction(preview, 'replace').map((item) => item.action),
+      ['replace', 'replace', 'replace', 'replace', 'replace'],
+      '整批覆盖应把已有正发货的行也改成覆盖',
+    )
+    assertDeepEqual(
+      setExistingPastePreviewAction(preview, 'skip').map((item) => item.action),
+      ['replace', 'replace', 'skip', 'skip', 'replace'],
+      '整批跳过只作用于本单已存在的可导入行',
+    )
+  })
+  if (returnActionFailure) failures.push(returnActionFailure)
+
+  const returnSubmitFailure = await runTest('提交退货行：负数发货 + 固定覆盖 + 整批共用的原因 / 处置 / 备注；正数行不带退货字段', () => {
+    const mixedPreview = createPastePreviewItems(
+      parseStoreOrderPasteRows('HB002\t-2\nHB003\t7\nHB004\t-5', returnMapping, 'direct', { allowNegative: true }),
+      returnLookupRows,
+      returnExistingLines,
+    )
+    const returnInfo = { returnReason: 'damaged' as const, returnDisposition: 1 as const, returnNote: ' pallet 4 ' }
+
+    assertDeepEqual(
+      buildPasteSubmitItems(mixedPreview, { returnInfo }),
+      [
+        { productCode: 'P002', quantity: -2, action: 'replace', returnReason: 'damaged', returnDisposition: 1, returnNote: 'pallet 4' },
+        { productCode: 'P003', quantity: 7, action: 'replace' },
+        { productCode: 'P004', quantity: -5, action: 'replace', returnReason: 'damaged', returnDisposition: 1, returnNote: 'pallet 4' },
+      ],
+      '退货行应带退货字段，正数行保持原来的形状',
+    )
+    assertDeepEqual(summarizePasteReturnItems(mixedPreview), { lineCount: 2, quantity: 7 }, '退货合计只算会导入的退货行')
+
+    // 按中包：数量 × 商品中包数，符号不变。
+    assertDeepEqual(
+      buildPasteSubmitItems(mixedPreview, { quantityMode: 'inner', returnInfo: { returnReason: 'quality' } })[0],
+      { productCode: 'P002', quantity: -12, action: 'replace', returnReason: 'quality' },
+      '按中包写入时退货数量同样换算',
+    )
+    assertDeepEqual(summarizePasteReturnItems(mixedPreview, 'inner'), { lineCount: 2, quantity: 17 }, '退货合计按换算后的件数')
+    assertEqual(formatPastePreviewQuantity(mixedPreview[0], 'inner'), -12, '预览数量显示换算后的负数')
+
+    // 默认跳过的「已有正发货」行不提交，也不计入合计；改成覆盖后才算。
+    const shippedPreview = buildReturnPreview()
+    assertDeepEqual(
+      buildPasteSubmitItems(shippedPreview, { returnInfo }).map((item) => item.productCode),
+      ['P002', 'P004'],
+      '有订货和默认跳过的行都不提交',
+    )
+    assertDeepEqual(
+      summarizePasteReturnItems(setExistingPastePreviewAction(shippedPreview, 'replace')),
+      { lineCount: 3, quantity: 11 },
+      '改成覆盖后计入退货合计',
+    )
+  })
+  if (returnSubmitFailure) failures.push(returnSubmitFailure)
+
+  const returnOptimisticFailure = await runTest('临时预览行：退货行按设置为 −N 显示并带退货原因，不在原数量上累加', () => {
+    const preview = setExistingPastePreviewAction(buildReturnPreview(), 'replace')
+    const currentItems = [
+      { detailGUID: 'd3', productCode: 'P003', quantity: 0, allocQuantity: 4, price: 2, importPrice: 1.5 },
+      { detailGUID: 'd4', productCode: 'P004', quantity: 0, allocQuantity: -2, price: 2, importPrice: 1.5, returnReason: 'other' },
+    ] as StoreOrderDetailLine[]
+
+    const rows = buildPasteOptimisticRows({
+      currentItems,
+      previewItems: preview,
+      targetField: 'allocQuantity',
+      returnInfo: { returnReason: 'damaged', returnDisposition: 0, returnNote: '' },
+    })
+
+    assertDeepEqual(
+      rows.map((row) => [row.productCode, row.allocQuantity, row.returnReason, row.importAmount]),
+      [
+        ['P003', -4, 'damaged', -6],
+        ['P004', -5, 'damaged', -7.5],
+        ['P002', -2, 'damaged', 0],
+      ],
+      '退货行应显示为负数发货并带本次选择的原因',
+    )
+  })
+  if (returnOptimisticFailure) failures.push(returnOptimisticFailure)
+
+  const returnUiFailure = await runTest('详情页：负数只在「写入发货数量 + 有退货权限」时放行，有退货行必须先选原因', () => {
+    assert(
+      detailSource.includes("const pasteAllowNegative = canReturnGoods && pasteApiTargetField === 'allocQuantity'"),
+      '负数放行条件应同时看退货权限和写入目标',
+    )
+    assert(detailSource.includes('allowNegative: pasteAllowNegative,'), '解析时应把放行条件传给粘贴解析')
+    assert(detailSource.includes('pasteReturnSummary.lineCount > 0 && !pasteReturnInfo.returnReason'), '有退货行但没选原因时不能导入')
+    assert(detailSource.includes("t('warehouseUi.storeOrderDetail.pasteReturn.reasonRequired')"), '缺原因时应给出明确提示')
+    assert(detailSource.includes('returnInfo: pasteReturnInfo'), '提交与临时预览都应带上整批共用的退货信息')
+    assert(detailSource.includes("record.status === 'returnConflict'"), '预览表格应单独标出退货撞订货的行')
+    assert(detailSource.includes('...(record.isReturn'), '退货行的处理方式不应提供「追加」')
+  })
+  if (returnUiFailure) failures.push(returnUiFailure)
 
   const packageFailure = await runTest('store-order-detail 测试脚本应接入粘贴预览测试', () => {
     assert(packageSource.includes('src/pages/Warehouse/StoreOrders/pastePreview.test.ts'), 'test:store-order-detail 应运行 pastePreview.test.ts')
