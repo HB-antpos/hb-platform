@@ -825,9 +825,14 @@ export interface PasteReplaceStoreOrderLinesPayload {
   targetField: StoreOrderPasteTargetField
   items: Array<{
     productCode: string
+    /** 写入目标是发货数量时，负数 = 导入退货行（需 Warehouse.StoreOrderReturn 且必须带 returnReason）。 */
     quantity: number
     importPrice?: number
     action?: StoreOrderPasteAction
+    /** 仅退货行（quantity < 0）携带。 */
+    returnReason?: StoreOrderReturnReason
+    returnDisposition?: StoreOrderReturnDisposition
+    returnNote?: string
   }>
 }
 

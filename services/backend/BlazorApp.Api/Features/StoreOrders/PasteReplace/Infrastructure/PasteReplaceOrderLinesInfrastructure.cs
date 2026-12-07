@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.PasteReplace.Domain;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
@@ -12,10 +13,15 @@ internal interface IPasteReplaceOrderLinesInfrastructure
 {
     Task<WareHouseOrder?> GetEditableOrderAsync(string orderGuid);
 
+    /// <summary>
+    /// canRecordReturns：建任务的请求里判定好的「分店订单退货」权限快照（后台任务里拿不到登录人）。
+    /// 默认 false = 不放行退货行，负数照旧过滤，与改动前行为一致。
+    /// </summary>
     Task<PasteReplaceMutationPlan> PrepareAsync(
         WareHouseOrder order,
         IReadOnlyCollection<ProductQuantityDto> items,
-        string targetField
+        string targetField,
+        bool canRecordReturns = false
     );
 
     Task ApplyAsync(PasteReplaceMutationPlan plan);
@@ -43,10 +49,19 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
     public async Task<PasteReplaceMutationPlan> PrepareAsync(
         WareHouseOrder order,
         IReadOnlyCollection<ProductQuantityDto> items,
-        string targetField
+        string targetField,
+        bool canRecordReturns = false
     )
     {
-        var importableItems = PasteReplaceOrderLinesRules.NormalizeImportableItems(items);
+        // 退货行只在「写入发货数量 + 有退货权限」时放行；否则负数照旧过滤，下面的退货分支不会走到。
+        var allowReturnLines = PasteReplaceOrderLinesRules.AllowsReturnLines(
+            targetField,
+            canRecordReturns
+        );
+        var importableItems = PasteReplaceOrderLinesRules.NormalizeImportableItems(
+            items,
+            allowReturnLines
+        );
         if (importableItems.Count == 0)
         {
             return new PasteReplaceMutationPlan(
@@ -118,6 +133,24 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
         var touchedDetails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var detailsToDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // 本单还没有（或只有软删行）的退货商品，Excel 又没带价格时，进口价取该店该商品上次正发货的价格。
+        // 只为这些行批量查一次，普通粘贴不会多这条查询。
+        var lastShippedImportPriceByCode = await LoadLastShippedImportPricesAsync(
+            order,
+            importableItems
+                .Where(item =>
+                    item.Quantity < 0
+                    && !item.ImportPrice.HasValue
+                    && (
+                        !detailByProductCode.TryGetValue(item.ProductCode, out var existingLine)
+                        || existingLine.IsDeleted
+                    )
+                )
+                .Select(item => item.ProductCode)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        );
+
         foreach (var item in importableItems)
         {
             var warehouseProduct = warehouseProductByCode.TryGetValue(
@@ -133,7 +166,26 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
                     MinOrderQuantity = 1,
                 };
 
-            // 退货行（发货数量为负）不属于粘贴范围：粘贴不能录入退货，也不能覆盖 / 清零已有退货行。
+            if (item.Quantity < 0)
+            {
+                // 负数发货 = 退货行（只有放行退货行时才会进到这里）。
+                ApplyReturnItem(
+                    order,
+                    item,
+                    canRecordReturns,
+                    warehouseProduct,
+                    detailByProductCode,
+                    lastShippedImportPriceByCode,
+                    insertedDetails,
+                    touchedDetails,
+                    detailsToDelete,
+                    now,
+                    currentUser
+                );
+                continue;
+            }
+
+            // 正数 / 0 的粘贴行不碰退货行（发货数量为负）：不能覆盖 / 清零已有退货行。
             // 活的退货行整行跳过；已软删的退货行被「复活」时先清掉退货痕迹，当作普通空行处理。
             if (
                 detailByProductCode.TryGetValue(item.ProductCode, out var returnLine)
@@ -228,7 +280,7 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
             detail.UpdatedAt = now;
             detail.UpdatedBy = currentUser;
 
-            // 空行 = 订货数量 <= 0 且发货数量恰好为 0（发货数量为负的是退货行，上面已跳过，不会走到这里）。
+            // 空行 = 订货数量 <= 0 且发货数量恰好为 0（发货数量为负的是退货行，上面已单独处理，不会走到这里）。
             if ((detail.Quantity ?? 0) <= 0 && allocQuantity == 0)
             {
                 if (!isNewDetail && !string.IsNullOrWhiteSpace(detail.DetailGUID))
@@ -244,8 +296,9 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
             }
         }
 
+        // 新增行里发货数量为负的是退货行，同样要落库（用 != 0，而不是 > 0）。
         var detailsToInsert = insertedDetails
-            .Where(detail => (detail.Quantity ?? 0) > 0 || (detail.AllocQuantity ?? 0) > 0)
+            .Where(detail => (detail.Quantity ?? 0) > 0 || (detail.AllocQuantity ?? 0) != 0)
             .ToList();
         var detailsToUpdate = existingDetails
             .Where(detail =>
@@ -261,6 +314,166 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
             detailsToUpdate,
             detailsToInsert
         );
+    }
+
+    /// <summary>
+    /// 把一行负数发货写成退货行。规则与明细保存共用 <see cref="StoreOrderReturnRules.Evaluate"/>
+    /// （必须有原因、本单已有订货的商品不能退等）；任何一行不合规都抛 <see cref="StoreOrderReturnRuleException"/>，
+    /// 此时还没开始写库，整批都不落库。
+    /// 退货行固定按「设置为 −N」处理，不追加：重复导入同一份表不会越退越多。
+    /// </summary>
+    private static void ApplyReturnItem(
+        WareHouseOrder order,
+        ProductQuantityDto item,
+        bool canRecordReturns,
+        WarehouseProduct warehouseProduct,
+        Dictionary<string, WareHouseOrderDetails> detailByProductCode,
+        IReadOnlyDictionary<string, decimal> lastShippedImportPriceByCode,
+        List<WareHouseOrderDetails> insertedDetails,
+        HashSet<string> touchedDetails,
+        HashSet<string> detailsToDelete,
+        DateTime now,
+        string currentUser
+    )
+    {
+        detailByProductCode.TryGetValue(item.ProductCode, out var detail);
+        // 已软删的行等同于「本单没有该商品」：它的订货数量、旧退货字段都不参与判定。
+        var liveDetail = detail is { IsDeleted: false } ? detail : null;
+
+        var decision = StoreOrderReturnRules.Evaluate(
+            canRecordReturns,
+            item.Quantity,
+            liveDetail?.Quantity,
+            liveDetail?.AllocQuantity,
+            liveDetail?.ReturnReason,
+            liveDetail?.ReturnDisposition,
+            liveDetail?.ReturnNote,
+            new StoreOrderReturnLineRequest(
+                item.ReturnReason,
+                item.ReturnDisposition,
+                item.ReturnNote
+            )
+        );
+        if (decision.Error != null)
+        {
+            // 带上商品编码，方便在一批里定位是哪一行不合规。
+            throw new StoreOrderReturnRuleException($"{item.ProductCode}：{decision.Error}");
+        }
+
+        var isNewDetail = detail == null;
+        if (detail == null)
+        {
+            detail = new WareHouseOrderDetails
+            {
+                DetailGUID = UuidHelper.GenerateUuid7(),
+                OrderGUID = order.OrderGUID,
+                StoreCode = order.StoreCode,
+                ProductCode = item.ProductCode,
+                Quantity = 0,
+                AllocQuantity = 0,
+                OEMPrice = warehouseProduct.OEMPrice ?? 0,
+                OEMAmount = 0,
+                ImportPrice = 0,
+                ImportAmount = 0,
+                IsDeleted = false,
+                CreatedAt = now,
+                UpdatedAt = now,
+                CreatedBy = currentUser,
+                UpdatedBy = currentUser,
+            };
+            detailByProductCode[item.ProductCode] = detail;
+            insertedDetails.Add(detail);
+        }
+
+        if (liveDetail == null)
+        {
+            // 新建 / 复活软删行：退货行的订货数量恒为 0；
+            // 进口价按「Excel 价格列 → 该店该商品上次正发货价 → 商品进口价」取（退货按原价冲减）。
+            detail.Quantity = 0;
+            detail.ImportPrice =
+                item.ImportPrice
+                ?? (
+                    lastShippedImportPriceByCode.TryGetValue(item.ProductCode, out var lastPrice)
+                        ? lastPrice
+                        : (decimal?)null
+                )
+                ?? warehouseProduct.ImportPrice
+                ?? 0;
+        }
+        else if (item.ImportPrice.HasValue)
+        {
+            // 本单已有的行：Excel 带了价格才改，否则沿用这一行原来的发货价。
+            detail.ImportPrice = item.ImportPrice.Value;
+        }
+
+        detail.IsDeleted = false;
+        detail.AllocQuantity = item.Quantity;
+        detail.ReturnReason = decision.Reason;
+        detail.ReturnDisposition = decision.Disposition;
+        detail.ReturnNote = decision.Note;
+        // 金额口径与普通行一致：OEMAmount 按发货数量（退货行为负 = 冲减）；ImportAmount 是订货金额，退货行订货为 0。
+        detail.OEMAmount = item.Quantity * (detail.OEMPrice ?? 0);
+        detail.ImportAmount = PasteReplaceOrderLinesRules.CalculateImportAmount(
+            detail.Quantity,
+            detail.ImportPrice
+        );
+        detail.UpdatedAt = now;
+        detail.UpdatedBy = currentUser;
+
+        if (!isNewDetail && !string.IsNullOrWhiteSpace(detail.DetailGUID))
+        {
+            touchedDetails.Add(detail.DetailGUID);
+            // 同一批里前面的行把它清零过（已进待删清单）时要撤回，否则这条退货行会被删掉。
+            detailsToDelete.Remove(detail.DetailGUID);
+        }
+    }
+
+    /// <summary>
+    /// 批量取「该店这些商品最近一次正发货的进口价」，口径与单行录入退货一致（排除本单、排除软删行）。
+    /// 条件只用 &gt; 0 的直接比较，不写 x.Col.HasValue &amp;&amp; …（SQL Server 下会把值为 0 的行误排除，见 #904）。
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, decimal>> LoadLastShippedImportPricesAsync(
+        WareHouseOrder order,
+        IReadOnlyCollection<string> productCodes
+    )
+    {
+        var priceByCode = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var storeCode = order.StoreCode;
+        if (productCodes.Count == 0 || string.IsNullOrWhiteSpace(storeCode))
+        {
+            return priceByCode;
+        }
+
+        var codes = productCodes.ToList();
+        var orderGuid = order.OrderGUID;
+        var rows = await _db.Queryable<WareHouseOrderDetails>()
+            .Where(detail =>
+                detail.StoreCode == storeCode
+                && detail.ProductCode != null
+                && codes.Contains(detail.ProductCode)
+                && detail.OrderGUID != orderGuid
+                && !detail.IsDeleted
+                && detail.AllocQuantity > 0
+                && detail.ImportPrice > 0
+            )
+            .OrderBy(detail => detail.CreatedAt, OrderByType.Desc)
+            .Select(detail => new PasteLastShippedImportPriceRow
+            {
+                ProductCode = detail.ProductCode!,
+                ImportPrice = detail.ImportPrice ?? 0,
+            })
+            .ToListAsync();
+
+        // 已按创建时间倒序：每个商品第一次出现的那条就是最近一次正发货。
+        foreach (var row in rows)
+        {
+            if (row.ImportPrice > 0)
+            {
+                priceByCode.TryAdd(row.ProductCode, row.ImportPrice);
+            }
+        }
+
+        return priceByCode;
     }
 
     public async Task ApplyAsync(PasteReplaceMutationPlan plan)
@@ -356,6 +569,12 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
     private static long ToCartRevision(DateTime revisionAt)
     {
         return new DateTimeOffset(revisionAt).ToUnixTimeMilliseconds();
+    }
+
+    private sealed class PasteLastShippedImportPriceRow
+    {
+        public string ProductCode { get; set; } = string.Empty;
+        public decimal ImportPrice { get; set; }
     }
 
     private sealed class PasteReplaceOrderTotalRow

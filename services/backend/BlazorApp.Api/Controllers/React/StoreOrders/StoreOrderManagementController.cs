@@ -2,6 +2,7 @@ using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Api.Features.StoreOrders.OrderManagement;
 using BlazorApp.Api.Features.StoreOrders.OrderPlacement;
 using BlazorApp.Api.Features.StoreOrders.PasteReplace;
+using BlazorApp.Api.Features.StoreOrders.PasteReplace.Domain;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -144,7 +145,13 @@ public sealed class StoreOrderManagementController(
                 return forbidden;
             }
 
-            var result = await pasteReplace.PasteReplaceOrderLinesAsync(request);
+            var (canRecordReturns, returnDenied) = await ResolvePasteReturnPermissionAsync(request);
+            if (returnDenied != null)
+            {
+                return returnDenied;
+            }
+
+            var result = await pasteReplace.PasteReplaceOrderLinesAsync(request, canRecordReturns);
             if (result.Success)
             {
                 return Ok(new { success = true, data = result.Data });
@@ -177,8 +184,15 @@ public sealed class StoreOrderManagementController(
                 return forbidden;
             }
 
+            var (canRecordReturns, returnDenied) = await ResolvePasteReturnPermissionAsync(request);
+            if (returnDenied != null)
+            {
+                return returnDenied;
+            }
+
             var job = await pasteReplaceJobService.StartJobAsync(
                 request,
+                canRecordReturns,
                 HttpContext.RequestAborted
             );
             return Ok(new { success = true, data = job });
@@ -188,6 +202,38 @@ public sealed class StoreOrderManagementController(
             logger.LogError(ex, "CreatePasteReplaceOrderLinesJob failed");
             return StatusCode(500, new { success = false, message = "服务器内部错误" });
         }
+    }
+
+    /// <summary>
+    /// Excel 粘贴里带退货行（写入发货数量且数量为负）时，在请求线程里判定「分店订单退货」权限：
+    /// 后台任务跑在新作用域里拿不到登录人，所以这里取一次快照传下去；没有权限直接拒绝，不建任务。
+    /// 请求里没有退货行时不查权限，普通粘贴的行为和授权查询次数都不变。
+    /// </summary>
+    private async Task<(bool CanRecordReturns, IActionResult? Denied)> ResolvePasteReturnPermissionAsync(
+        PasteReplaceOrderLinesDto request
+    )
+    {
+        if (!PasteReplaceOrderLinesRules.ContainsReturnLines(request))
+        {
+            return (false, null);
+        }
+
+        if (await AccessPolicy.CanRecordStoreOrderReturnsAsync())
+        {
+            return (true, null);
+        }
+
+        // 文案与单行录入退货被拒时一致。
+        return (
+            false,
+            BadRequest(
+                new
+                {
+                    success = false,
+                    message = "没有「分店订单退货」权限，不能录入退货（负数发货）",
+                }
+            )
+        );
     }
 
     /// <summary>

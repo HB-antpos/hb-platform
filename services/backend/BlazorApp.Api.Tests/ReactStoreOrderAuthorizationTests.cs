@@ -3108,6 +3108,109 @@ public class ReactStoreOrderAuthorizationTests : IDisposable
     }
 
     [Fact]
+    public async Task CreatePasteReplaceOrderLinesJob_含负数发货但没有退货权限_直接拒绝_不建任务()
+    {
+        var request = CreatePasteReturnRequest(StoreOrderPasteTargetFields.AllocQuantity);
+        var jobService = new Mock<IStoreOrderPasteReplaceJobService>(MockBehavior.Strict);
+        var controller = CreateController(
+            new Mock<IStoreOrderReactService>(MockBehavior.Strict),
+            CreateAuthorizationService(Permissions.Orders.Edit),
+            CreateScopeService(),
+            new[] { "Order" },
+            pasteReplaceJobService: jobService
+        );
+
+        var result = await controller.CreatePasteReplaceOrderLinesJob(request);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        jobService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CreatePasteReplaceOrderLinesJob_含负数发货且有退货权限_把权限快照传给后台任务()
+    {
+        var request = CreatePasteReturnRequest(StoreOrderPasteTargetFields.AllocQuantity);
+        var jobService = new Mock<IStoreOrderPasteReplaceJobService>(MockBehavior.Strict);
+        jobService
+            .Setup(item => item.StartJobAsync(request, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoreOrderPasteReplaceJobDto { JobId = "job-return" });
+        var controller = CreateController(
+            new Mock<IStoreOrderReactService>(MockBehavior.Strict),
+            CreateAuthorizationService(
+                Permissions.Orders.Edit,
+                Permissions.Warehouse.StoreOrderReturn
+            ),
+            CreateScopeService(),
+            new[] { "Order" },
+            pasteReplaceJobService: jobService
+        );
+
+        var result = await controller.CreatePasteReplaceOrderLinesJob(request);
+
+        Assert.IsType<OkObjectResult>(result);
+        jobService.Verify(
+            item => item.StartJobAsync(request, true, It.IsAny<CancellationToken>()),
+            Times.Once
+        );
+    }
+
+    [Fact]
+    public async Task CreatePasteReplaceOrderLinesJob_负数写入订货数量_不算退货_快照为false也不拒绝()
+    {
+        // 写入订货数量时负数只是无效数量（后面照旧过滤），不需要退货权限，也不能因此被拒。
+        var request = CreatePasteReturnRequest(StoreOrderPasteTargetFields.Quantity);
+        var jobService = new Mock<IStoreOrderPasteReplaceJobService>(MockBehavior.Strict);
+        jobService
+            .Setup(item => item.StartJobAsync(request, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoreOrderPasteReplaceJobDto { JobId = "job-normal" });
+        var controller = CreateController(
+            new Mock<IStoreOrderReactService>(MockBehavior.Strict),
+            CreateAuthorizationService(Permissions.Orders.Edit),
+            CreateScopeService(),
+            new[] { "Order" },
+            pasteReplaceJobService: jobService
+        );
+
+        var result = await controller.CreatePasteReplaceOrderLinesJob(request);
+
+        Assert.IsType<OkObjectResult>(result);
+        jobService.Verify(
+            item => item.StartJobAsync(request, false, It.IsAny<CancellationToken>()),
+            Times.Once
+        );
+    }
+
+    [Fact]
+    public async Task PasteReplaceOrderLines_含负数发货但没有退货权限_直接拒绝_不执行粘贴()
+    {
+        var request = CreatePasteReturnRequest(StoreOrderPasteTargetFields.AllocQuantity);
+        var service = new Mock<IStoreOrderReactService>(MockBehavior.Strict);
+        var controller = CreateController(
+            service,
+            CreateAuthorizationService(Permissions.Orders.Edit),
+            CreateScopeService(),
+            new[] { "Order" }
+        );
+
+        var result = await controller.PasteReplaceOrderLines(request);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        service.VerifyNoOtherCalls();
+    }
+
+    private static PasteReplaceOrderLinesDto CreatePasteReturnRequest(string targetField) =>
+        new()
+        {
+            OrderGUID = "order-1",
+            TargetField = targetField,
+            Items = new List<ProductQuantityDto>
+            {
+                new() { ProductCode = "P001", Quantity = 3 },
+                new() { ProductCode = "P002", Quantity = -2, ReturnReason = "damaged" },
+            },
+        };
+
+    [Fact]
     public async Task WarehouseStaffLegacyManage_ForbidsStoreOrderWriteActions()
     {
         var service = new Mock<IStoreOrderReactService>(MockBehavior.Strict);

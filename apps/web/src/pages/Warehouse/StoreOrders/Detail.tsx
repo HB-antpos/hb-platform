@@ -159,6 +159,7 @@ import {
   formatPastePreviewQuantity,
   parseStoreOrderPasteRows,
   setExistingPastePreviewAction,
+  summarizePasteReturnItems,
   type StoreOrderPasteAction,
   type StoreOrderPasteQuantityMode,
   type StoreOrderPastePreviewFilter,
@@ -175,6 +176,7 @@ import {
   resolvePasteOptimisticPendingAfterJob,
   type StoreOrderPasteOptimisticPending,
 } from './pasteOptimisticRows'
+import StoreOrderBatchReturnModal, { type StoreOrderBatchReturnInfo } from './StoreOrderBatchReturnModal'
 import StoreOrderReturnLineModal from './StoreOrderReturnLineModal'
 import {
   resolveStoreOrderReturnDispositionLabel,
@@ -190,6 +192,7 @@ import {
   computeStoreOrderDraftTotals,
   findPayloadMissingReturnReason,
   isStoreOrderReturnLine,
+  planBatchConvertToReturn,
   type StoreOrderDraftEdit,
 } from './storeOrderReturnLogic'
 import PickingAssignmentSection, { type LineAssigneeMap } from './pickingAssignment/PickingAssignmentSection'
@@ -1722,6 +1725,12 @@ export default function StoreOrderDetailPage() {
   })
   const [pastePreviewItems, setPastePreviewItems] = useState<StoreOrderPastePreviewItem[]>([])
   const [pastePreviewFilter, setPastePreviewFilter] = useState<StoreOrderPastePreviewFilter>('all')
+  // Excel 粘贴里的退货行（数量为负）整批共用的原因 / 处置 / 备注；只有预览里出现退货行时才显示这一块。
+  const [pasteReturnInfo, setPasteReturnInfo] = useState<{
+    returnReason: StoreOrderReturnReason | null
+    returnDisposition: StoreOrderReturnDisposition
+    returnNote: string
+  }>({ returnReason: null, returnDisposition: 0, returnNote: '' })
   const [parsingPaste, setParsingPaste] = useState(false)
   const [submittingPaste, setSubmittingPaste] = useState(false)
   const [pasteOptimisticPending, setPasteOptimisticPending] = useState<StoreOrderPasteOptimisticPending | null>(null)
@@ -1754,6 +1763,8 @@ export default function StoreOrderDetailPage() {
   // 发货格输入负数后弹出的退货原因气泡：new = 刚录入负数（取消则改回原值），edit = 修改已有退货行的原因。
   const [returnPopover, setReturnPopover] = useState<{ detailGUID: string; mode: 'new' | 'edit' } | null>(null)
   const [returnModalOpen, setReturnModalOpen] = useState(false)
+  // 勾选行后「改为退货商品」：整批选一次原因，把发货 N 改成 −N 写入草稿。
+  const [batchReturnModalOpen, setBatchReturnModalOpen] = useState(false)
   const initialOrderNo =
     typeof location.state === 'object' &&
     location.state !== null &&
@@ -2121,6 +2132,14 @@ export default function StoreOrderDetailPage() {
   )
   const pasteQuantityMode = resolvePasteQuantityMode(pasteTargetField)
   const pasteApiTargetField = resolvePasteTargetField(pasteTargetField)
+  // 负数 = 退货只对「写入发货数量 + 有退货权限」开放；写入订货数量或无权限时负数仍判数量异常。
+  const pasteAllowNegative = canReturnGoods && pasteApiTargetField === 'allocQuantity'
+  // 本次会导入的退货行（不含跳过 / 不可导入的）：决定是否显示退货原因块、是否要求先选原因。
+  const pasteReturnSummary = useMemo(
+    () => summarizePasteReturnItems(pastePreviewItems, pasteQuantityMode),
+    [pastePreviewItems, pasteQuantityMode],
+  )
+  const hasPasteReturnRows = useMemo(() => pastePreviewItems.some((item) => item.isReturn), [pastePreviewItems])
 
   const filteredPastePreviewItems = useMemo(
     () => filterPastePreviewItems(pastePreviewItems, pastePreviewFilter),
@@ -2135,6 +2154,20 @@ export default function StoreOrderDetailPage() {
   const selectedLines = useMemo(
     () => detail?.items.filter((item) => selectedLineKeys.includes(item.detailGUID)) ?? [],
     [detail?.items, selectedLineKeys],
+  )
+
+  // 批量改为退货的分拣结果：发货数 / 进口价都取当前生效值（未保存草稿优先），与表格里看到的一致。
+  const batchReturnPlan = useMemo(
+    () =>
+      planBatchConvertToReturn(
+        selectedLines.map((line) => ({
+          detailGUID: line.detailGUID,
+          quantity: line.quantity,
+          allocQuantity: editingRows[line.detailGUID]?.allocQuantity ?? line.allocQuantity,
+          importPrice: editingRows[line.detailGUID]?.importPrice ?? line.importPrice,
+        })),
+      ),
+    [editingRows, selectedLines],
   )
 
   const getEditedLinePayloads = (syncImportPrice = true) =>
@@ -2786,6 +2819,40 @@ export default function StoreOrderDetailPage() {
     }
   }
 
+  // 批量改为退货：只写页面草稿（发货 N → −N + 整批共用的原因 / 处置 / 备注），再由底部保存条统一提交，
+  // 与「发货数 = 订货数」同一条路；保存时仍走 findPayloadMissingReturnReason 与后端退货规则。
+  const handleBatchReturnConfirm = (info: StoreOrderBatchReturnInfo) => {
+    if (!detail || batchReturnPlan.convertible.length === 0) {
+      return
+    }
+    if (!ensureOrderEditable()) {
+      return
+    }
+
+    const { convertible, skippedCount } = batchReturnPlan
+    setEditingRows((current) => {
+      const next = { ...current }
+      convertible.forEach((item) => {
+        next[item.detailGUID] = {
+          ...next[item.detailGUID],
+          allocQuantity: item.allocQuantity,
+          returnReason: info.returnReason,
+          returnDisposition: info.returnDisposition,
+          returnNote: info.returnNote.trim(),
+        }
+      })
+      return next
+    })
+    setReturnPopover(null)
+    setBatchReturnModalOpen(false)
+    setSelectedLineKeys([])
+    message.success(
+      skippedCount > 0
+        ? t('warehouseUi.storeOrderDetail.batchReturn.appliedWithSkipped', { count: convertible.length, skipped: skippedCount })
+        : t('warehouseUi.storeOrderDetail.batchReturn.applied', { count: convertible.length }),
+    )
+  }
+
   // 说明弹窗提交：按来源转交行开关或批量改状态，说明随下架同一请求提交；取消则不下架。
   const handleSupplyNoticeSubmit = async (notice: SupplyNoticeInput) => {
     if (!supplyNoticeTarget) {
@@ -2916,6 +2983,7 @@ export default function StoreOrderDetailPage() {
     })
     setPastePreviewItems([])
     setPastePreviewFilter('all')
+    setPasteReturnInfo({ returnReason: null, returnDisposition: 0, returnNote: '' })
   }
 
   const handleChangePasteTargetField = (targetField: StoreOrderPasteWriteTarget) => {
@@ -2936,7 +3004,9 @@ export default function StoreOrderDetailPage() {
 
     setParsingPaste(true)
     try {
-      const items = parseStoreOrderPasteRows(pasteData, columnMapping, pasteQuantityMode)
+      const items = parseStoreOrderPasteRows(pasteData, columnMapping, pasteQuantityMode, {
+        allowNegative: pasteAllowNegative,
+      })
 
       if (!items.length) {
         message.warning(t('storeOrders.detail.noValidPasteItems'))
@@ -2976,10 +3046,18 @@ export default function StoreOrderDetailPage() {
       return
     }
 
-    const validItems = buildPasteSubmitItems(pastePreviewItems, { quantityMode: pasteQuantityMode })
+    const validItems = buildPasteSubmitItems(pastePreviewItems, {
+      quantityMode: pasteQuantityMode,
+      returnInfo: pasteReturnInfo,
+    })
 
     if (!validItems.length) {
       message.warning(t('storeOrders.detail.noValidImportProducts'))
+      return
+    }
+    // 退货行必须带原因：后端缺原因会整批拒绝，这里先拦下，不让任务白建一次。
+    if (pasteReturnSummary.lineCount > 0 && !pasteReturnInfo.returnReason) {
+      message.warning(t('warehouseUi.storeOrderDetail.pasteReturn.reasonRequired'))
       return
     }
 
@@ -3005,6 +3083,7 @@ export default function StoreOrderDetailPage() {
         previewItems: pastePreviewItems,
         targetField: pasteApiTargetField,
         quantityMode: pasteQuantityMode,
+        returnInfo: pasteReturnInfo,
       })
 
       // 后端批量导入改为后台 job，前端只负责等待终态并刷新当前订单。
@@ -5073,6 +5152,18 @@ export default function StoreOrderDetailPage() {
                   >
                     {t('warehouseUi.storeOrderDetail.batchModify')}
                   </Button>
+                  {/* 「改为退货商品」：需要 Warehouse.StoreOrderReturn；哪些行能改、哪些跳过在弹窗里写明。 */}
+                  {canReturnGoods ? (
+                    <Button
+                      size="small"
+                      className="wh-order-return-add-button"
+                      icon={<RollbackOutlined />}
+                      disabled={isReadonlyOrder || isPasteOptimisticPreviewActive || !selectedLineKeys.length}
+                      onClick={() => setBatchReturnModalOpen(true)}
+                    >
+                      {t('warehouseUi.storeOrderDetail.batchReturn.button')}
+                    </Button>
+                  ) : null}
                   {/* 有勾选时「更新进货价」只作用于选中行（确认弹窗会写明范围）。 */}
                   <Button
                     size="small"
@@ -5241,6 +5332,17 @@ export default function StoreOrderDetailPage() {
             />
           ) : null}
 
+          {canReturnGoods ? (
+            <StoreOrderBatchReturnModal
+              open={batchReturnModalOpen}
+              selectedCount={selectedLines.length}
+              plan={batchReturnPlan}
+              currentNetAmount={draftTotals.netAmount}
+              onCancel={() => setBatchReturnModalOpen(false)}
+              onConfirm={handleBatchReturnConfirm}
+            />
+          ) : null}
+
           <ContainerProductPicker
             open={containerPickerOpen}
             loading={lineActionLoading || containerPickerLoading}
@@ -5310,6 +5412,8 @@ export default function StoreOrderDetailPage() {
                     : pasteTargetField === 'quantityByInner'
                       ? t('storeOrders.detail.orderQuantityByInnerHelp')
                     : t('storeOrders.detail.writeTargetHelp')}
+                  {/* 负数 = 退货只在「写入发货数量 + 有退货权限」时生效，提示也只在这时出现。 */}
+                  {pasteAllowNegative ? ` ${t('warehouseUi.storeOrderDetail.pasteReturn.targetHint')}` : null}
                 </Typography.Text>
               </div>
 
@@ -5402,6 +5506,10 @@ export default function StoreOrderDetailPage() {
                         <Radio.Button value="invalid">{t('storeOrders.detail.pasteFilterInvalid', '异常')}</Radio.Button>
                         <Radio.Button value="unmatched">{t('storeOrders.detail.pasteFilterUnmatched', '未匹配')}</Radio.Button>
                         <Radio.Button value="existing">{t('storeOrders.detail.pasteFilterExisting', '已存在')}</Radio.Button>
+                        {/* 「退货」筛选只在本次粘贴里有退货行时出现，没有退货行时筛选条与改动前一致。 */}
+                        {hasPasteReturnRows ? (
+                          <Radio.Button value="return">{t('warehouseUi.storeOrderDetail.pasteReturn.filterReturn')}</Radio.Button>
+                        ) : null}
                       </Radio.Group>
                     </Space>
                     <Space wrap size={[8, 8]}>
@@ -5418,6 +5526,54 @@ export default function StoreOrderDetailPage() {
                         {t('storeOrders.detail.pasteActionSkipAll', '全部跳过')}
                       </Button>
                     </Space>
+                    {/* 本次要导入退货行时才出现：整批共用一个原因，选了才能导入。 */}
+                    {pasteReturnSummary.lineCount > 0 ? (
+                      <div className="wh-order-return-paste-block">
+                        <div className="wh-order-return-paste-block-title">
+                          {t('warehouseUi.storeOrderDetail.pasteReturn.blockTitle', {
+                            lines: pasteReturnSummary.lineCount,
+                            qty: formatCount(pasteReturnSummary.quantity),
+                          })}
+                        </div>
+                        <div className="wh-order-return-field">
+                          <div className="wh-order-return-label">
+                            {t('warehouseUi.storeOrderDetail.returnModal.reason')} <span className="wh-order-return-req">*</span>
+                          </div>
+                          <StoreOrderReturnReasonChips
+                            t={t}
+                            compact
+                            value={pasteReturnInfo.returnReason}
+                            ariaLabel={t('warehouseUi.storeOrderDetail.returnModal.reason')}
+                            onChange={(returnReason) => setPasteReturnInfo((current) => ({ ...current, returnReason }))}
+                          />
+                        </div>
+                        <div className="wh-order-return-field">
+                          <div className="wh-order-return-label">
+                            {t('warehouseUi.storeOrderDetail.returnModal.disposition')}
+                            <span className="wh-order-return-hint">{t('warehouseUi.storeOrderDetail.returnModal.dispositionHint')}</span>
+                          </div>
+                          <StoreOrderReturnDispositionSegment
+                            t={t}
+                            value={pasteReturnInfo.returnDisposition}
+                            ariaLabel={t('warehouseUi.storeOrderDetail.returnModal.disposition')}
+                            onChange={(returnDisposition) => setPasteReturnInfo((current) => ({ ...current, returnDisposition }))}
+                          />
+                        </div>
+                        <div className="wh-order-return-field">
+                          <div className="wh-order-return-label">
+                            {t('warehouseUi.storeOrderDetail.returnModal.note')}
+                            <span className="wh-order-return-hint">{t('warehouseUi.storeOrderDetail.returnModal.optional')}</span>
+                          </div>
+                          <StoreOrderReturnNoteInput
+                            rows={1}
+                            value={pasteReturnInfo.returnNote}
+                            placeholder={t('warehouseUi.storeOrderDetail.returnModal.notePlaceholder')}
+                            onChange={(returnNote) => setPasteReturnInfo((current) => ({ ...current, returnNote }))}
+                          />
+                        </div>
+                        <div className="wh-order-return-help">{t('warehouseUi.storeOrderDetail.pasteReturn.blockHint')}</div>
+                      </div>
+                    ) : null}
                   </Space>
                   <MeasuredTable<StoreOrderPastePreviewItem> metricId="warehouse.store-orders.detail.table-3"
                     size="small"
@@ -5438,13 +5594,52 @@ export default function StoreOrderDetailPage() {
                       {
                         title: t('column.status'),
                         dataIndex: 'status',
-                        width: 100,
+                        // 有退货行时一格里会出现「退货 + 已存在」两个标签，加宽避免折行；没有退货行时列宽不变。
+                        width: hasPasteReturnRows ? 150 : 100,
                         render: (_, record) => {
                           if (record.status === 'invalidQuantity') {
-                            return <Tag color="warning">{t('storeOrders.detail.invalidQuantity', '数量异常')}</Tag>
+                            // 负数被拒的两种原因说清楚：写入目标是订货数量，或没有退货权限。
+                            const negativeHint = record.quantityNegative
+                              ? pasteApiTargetField === 'allocQuantity'
+                                ? t('warehouseUi.storeOrderDetail.pasteReturn.negativeNeedsPermission')
+                                : t('warehouseUi.storeOrderDetail.pasteReturn.negativeNeedsAllocTarget')
+                              : undefined
+                            return (
+                              <Tooltip title={negativeHint}>
+                                <Tag color="warning">{t('storeOrders.detail.invalidQuantity', '数量异常')}</Tag>
+                              </Tooltip>
+                            )
                           }
                           if (record.status === 'unmatched') {
                             return <Tag color="error">{t('storeOrders.detail.unmatched')}</Tag>
+                          }
+                          if (record.status === 'returnConflict') {
+                            return (
+                              <Tooltip title={t('warehouseUi.storeOrderDetail.pasteReturn.conflictOrderedHint')}>
+                                <Tag color="error">{t('warehouseUi.storeOrderDetail.pasteReturn.conflictOrdered')}</Tag>
+                              </Tooltip>
+                            )
+                          }
+                          if (record.isReturn) {
+                            // 退货行：红色标签只给退货；本单已有正发货的行额外说明「默认跳过，改覆盖才变退货」。
+                            return (
+                              <Tooltip
+                                title={
+                                  record.returnConflict === 'shipped'
+                                    ? t('warehouseUi.storeOrderDetail.pasteReturn.shippedHint', {
+                                        qty: formatCount(Number(record.existingAllocQuantity ?? 0)),
+                                      })
+                                    : undefined
+                                }
+                              >
+                                <span>
+                                  <Tag color="error">{t('warehouseUi.storeOrderDetail.returnTag')}</Tag>
+                                  {record.status === 'existing' ? (
+                                    <Tag color="processing">{t('storeOrders.detail.existingLine', '已存在')}</Tag>
+                                  ) : null}
+                                </span>
+                              </Tooltip>
+                            )
                           }
                           if (record.status === 'existing') {
                             return <Tag color="processing">{t('storeOrders.detail.existingLine', '已存在')}</Tag>
@@ -5476,7 +5671,12 @@ export default function StoreOrderDetailPage() {
                         title: pasteApiTargetField === 'allocQuantity' ? t('column.shipQuantity') : t('column.orderQuantity'),
                         dataIndex: 'quantity',
                         width: 110,
-                        render: (_, record) => formatPastePreviewQuantity(record, pasteQuantityMode),
+                        render: (_, record) =>
+                          record.isReturn ? (
+                            <span className="wh-order-detail-negative">{formatPastePreviewQuantity(record, pasteQuantityMode)}</span>
+                          ) : (
+                            formatPastePreviewQuantity(record, pasteQuantityMode)
+                          ),
                       },
                       {
                         title: t('storeOrders.detail.pasteAction', '处理方式'),
@@ -5488,9 +5688,12 @@ export default function StoreOrderDetailPage() {
                               size="small"
                               style={{ width: 112 }}
                               value={value}
+                              // 退货行没有「追加」：只能设置为 −N 或跳过，重复导入不会越加越多。
                               options={[
                                 { value: 'replace', label: t('storeOrders.detail.pasteActionReplace', '覆盖') },
-                                { value: 'append', label: t('storeOrders.detail.pasteActionAppend', '追加') },
+                                ...(record.isReturn
+                                  ? []
+                                  : [{ value: 'append', label: t('storeOrders.detail.pasteActionAppend', '追加') }]),
                                 { value: 'skip', label: t('storeOrders.detail.pasteActionSkip', '跳过') },
                               ]}
                               onChange={(nextValue) => handleChangePastePreviewAction(record.rowIndex, nextValue)}
