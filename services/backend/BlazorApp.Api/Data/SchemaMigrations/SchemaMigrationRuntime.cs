@@ -388,6 +388,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyDeviceAgentLostModeAsync(CancellationToken cancellationToken);
 
+    Task ApplyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken);
+
+    Task VerifyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2476,6 +2480,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             DeviceAgentLostModeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AdvertisementDeviceTargetSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyAdvertisementDeviceTargetAsync(cancellationToken);
+    }
+
+    public async Task VerifyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AdvertisementDeviceTargetSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

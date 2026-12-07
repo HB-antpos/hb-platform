@@ -65,7 +65,29 @@
       "mismatchWithRatio": "{{ratio}}, {{text}}",
       "labelSeparator": ": ",
       "thumbnailAutoHint": "For videos, a cover image is created automatically from the video when you upload it. You can still replace the URL.",
-      "thumbnailAutoFailed": "Could not create a cover image from the video. You can enter a thumbnail URL manually."
+      "thumbnailAutoFailed": "Could not create a cover image from the video. You can enter a thumbnail URL manually.",
+      "deviceTarget": "Devices",
+      "deviceTargetAll": "All",
+      "deviceTargetModes": {
+        "all": "All devices",
+        "system": "By device type",
+        "device": "Specific devices"
+      },
+      "deviceSystems": {
+        "windows": "Windows register",
+        "androidTablet": "Android tablet",
+        "ipad": "iPad"
+      },
+      "deviceTargetCount": "Specific devices: {{count}}",
+      "deviceSystemsHint": "Plays only on these device types in the selected stores. Selecting all three means all devices.",
+      "deviceSystemsRequired": "Please select at least one device type",
+      "devicesPlaceholder": "Search by device code, store, type or note",
+      "devicesRequired": "Please select at least one device",
+      "deviceUnavailable": "{{code}} (disabled)",
+      "deviceLastSeen": "Last online {{time}}",
+      "deviceNeverSeen": "Never online",
+      "storesFollowDevices": "Stores are set automatically from the selected devices.",
+      "loadDevicesFailed": "Failed to load devices. Please reopen this dialog and try again."
     }
   }
 }

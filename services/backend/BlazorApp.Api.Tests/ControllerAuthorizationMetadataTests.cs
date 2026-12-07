@@ -762,6 +762,10 @@ public class ControllerAuthorizationMetadataTests
             Permissions.Advertisements.View
         );
         yield return Policy<ReactAdvertisementsController>(
+            nameof(ReactAdvertisementsController.DeviceOptions),
+            Permissions.Advertisements.View
+        );
+        yield return Policy<ReactAdvertisementsController>(
             nameof(ReactAdvertisementsController.Create),
             Permissions.Advertisements.Edit
         );

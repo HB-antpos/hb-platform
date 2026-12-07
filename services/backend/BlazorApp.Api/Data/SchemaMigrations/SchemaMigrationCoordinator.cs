@@ -143,6 +143,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string DeviceAgentBatteryAlertMigrationId = "20261206.005-device-agent-battery-alert";
     // 依赖 20261206.002 建的位置表（给它加一列）。
     internal const string DeviceAgentLostModeMigrationId = "20261207.001-device-agent-lost-mode";
+    internal const string AdvertisementDeviceTargetMigrationId = "20261207.002-advertisement-device-target";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -624,6 +625,11 @@ internal sealed class SchemaMigrationCoordinator
             DeviceAgentLostModeMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyDeviceAgentLostModeAsync(cancellationToken)
+        ),
+        new(
+            AdvertisementDeviceTargetMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAdvertisementDeviceTargetAsync(cancellationToken)
         ),
     ];
 

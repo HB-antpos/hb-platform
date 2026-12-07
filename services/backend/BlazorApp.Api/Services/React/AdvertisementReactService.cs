@@ -7,6 +7,7 @@ using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
+using BlazorApp.Shared.Models.POSM;
 using Microsoft.Extensions.Options;
 using SqlSugar;
 
@@ -51,17 +52,25 @@ namespace BlazorApp.Api.Services.React
             ["video/quicktime"] = ".mov",
         };
 
+        // 指定单台的上限：再多就该按设备类型投放。总长度上限对应 TargetDeviceCodes 列宽。
+        private const int MaxTargetDeviceCount = 100;
+        private const int MaxTargetDeviceCodesLength = 4000;
+        private const string PosDeviceType = "POS";
+
         private readonly SqlSugarContext _context;
+        private readonly POSMSqlSugarContext _posmContext;
         private readonly TencentCloudUploadService _uploadService;
         private readonly TencentCloudSettings _tencentSettings;
 
         public AdvertisementReactService(
             SqlSugarContext context,
+            POSMSqlSugarContext posmContext,
             TencentCloudUploadService uploadService,
             IOptions<TencentCloudSettings> tencentSettings
         )
         {
             _context = context;
+            _posmContext = posmContext;
             _uploadService = uploadService;
             _tencentSettings = tencentSettings.Value;
         }
@@ -89,6 +98,11 @@ namespace BlazorApp.Api.Services.React
             }
 
             ApplySimpleFilters(ref query, request);
+            if (!string.IsNullOrWhiteSpace(request.DeviceSystem))
+            {
+                query = await ApplyDeviceSystemFilterAsync(query, request.DeviceSystem);
+            }
+
             ApplyFilterModel(ref query, request.FilterModel);
             ApplySorting(ref query, request.SortModel);
 
@@ -99,12 +113,12 @@ namespace BlazorApp.Api.Services.React
                 ? (pageNumber - 1) * take
                 : request.StartRow;
             var items = await query.Skip(Math.Max(0, startRow)).Take(take).ToListAsync();
-            var storesByAdvertisementId = await GetStoresByAdvertisementIdsAsync(
-                items.Select(item => item.Id).ToList()
-            );
+            var itemIds = items.Select(item => item.Id).ToList();
+            var storesByAdvertisementId = await GetStoresByAdvertisementIdsAsync(itemIds);
+            var targetsByAdvertisementId = await GetDeviceTargetsAsync(itemIds);
 
             return GridResponseDto<AdvertisementListDto>.OK(
-                items.Select(item => MapToListDto(item, storesByAdvertisementId)).ToList(),
+                items.Select(item => MapToListDto(item, storesByAdvertisementId, targetsByAdvertisementId)).ToList(),
                 total
             );
         }
@@ -135,6 +149,44 @@ namespace BlazorApp.Api.Services.React
             );
         }
 
+        /// <summary>
+        /// 「指定单台」选择器的数据源：全部启用中、有客显的 POS 设备（Windows 收银机 / 安卓平板 / iPad）。
+        /// 与分店选项一样只要求广告查看权限，且只返回展示字段。
+        /// </summary>
+        public async Task<ApiResponse<List<AdvertisementDeviceOptionDto>>> GetDeviceOptionsAsync()
+        {
+            var devices = (await LoadPosDevicesAsync(null))
+                .Where(device => device.设备状态 == (int)DeviceStatus.启用 && !string.IsNullOrWhiteSpace(device.分店代码))
+                .ToList();
+            var storeNames = (await _context
+                .StoreDb.AsQueryable()
+                .Where(store => store.IsActive && !store.IsDeleted)
+                .Select(store => new { store.StoreCode, store.StoreName })
+                .ToListAsync())
+                .Where(store => !string.IsNullOrWhiteSpace(store.StoreCode))
+                .GroupBy(store => store.StoreCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().StoreName, StringComparer.OrdinalIgnoreCase);
+
+            return ApiResponse<List<AdvertisementDeviceOptionDto>>.OK(
+                devices
+                    // 停用分店不能投放（保存时同样拒绝），它的设备也不列出来。
+                    .Where(device => storeNames.ContainsKey(device.分店代码!.Trim()))
+                    .Select(device => new AdvertisementDeviceOptionDto
+                    {
+                        DeviceCode = device.系统设备编号.Trim(),
+                        DeviceSystem = ResolveDeviceSystem(device)!,
+                        StoreCode = device.分店代码!.Trim(),
+                        StoreName = storeNames[device.分店代码!.Trim()],
+                        Remarks = device.备注,
+                        // 库里是 UTC 但读出来不带时区标记，不标成 UTC 网页会差 10–11 小时。
+                        LastHeartbeatAt = DeviceRuntimeTime.AsUtc(device.最后心跳时间),
+                    })
+                    .OrderBy(device => device.StoreCode, StringComparer.Ordinal)
+                    .ThenBy(device => device.DeviceCode, StringComparer.Ordinal)
+                    .ToList()
+            );
+        }
+
         public async Task<ApiResponse<AdvertisementDetailDto>> GetByIdAsync(string id)
         {
             var entity = await _context
@@ -146,12 +198,26 @@ namespace BlazorApp.Api.Services.React
             }
 
             var storesByAdvertisementId = await GetStoresByAdvertisementIdsAsync(new List<string> { id });
-            return ApiResponse<AdvertisementDetailDto>.OK(MapToDetailDto(entity, storesByAdvertisementId));
+            var targetsByAdvertisementId = await GetDeviceTargetsAsync([id]);
+            return ApiResponse<AdvertisementDetailDto>.OK(
+                MapToDetailDto(entity, storesByAdvertisementId, targetsByAdvertisementId)
+            );
         }
 
         public async Task<ApiResponse<AdvertisementDetailDto>> CreateAsync(CreateAdvertisementDto dto)
         {
-            var validationError = await ValidatePayloadAsync(dto);
+            if (dto == null)
+            {
+                return ApiResponse<AdvertisementDetailDto>.Error("请求不能为空", "INVALID_REQUEST");
+            }
+
+            var targets = await ResolveDeviceTargetsAsync(dto, null);
+            if (targets.Error != null)
+            {
+                return ApiResponse<AdvertisementDetailDto>.Error(targets.Error, "INVALID_DEVICE_TARGET");
+            }
+
+            var validationError = await ValidatePayloadAsync(dto, targets.Stores);
             if (validationError != null)
             {
                 return validationError;
@@ -179,10 +245,11 @@ namespace BlazorApp.Api.Services.React
                 MediaHeight = dto.MediaHeight,
             };
 
-            var stores = BuildStoreRelations(entity.Id, dto.Stores);
+            var stores = BuildStoreRelations(entity.Id, targets.Stores);
             var result = await _context.Db.Ado.UseTranAsync(async () =>
             {
                 await _context.AdvertisementDb.InsertAsync(entity);
+                await SaveDeviceTargetAsync(entity.Id, targets);
                 if (stores.Count > 0)
                 {
                     await _context.AdvertisementStoreDb.InsertRangeAsync(stores);
@@ -206,10 +273,9 @@ namespace BlazorApp.Api.Services.React
             UpdateAdvertisementDto dto
         )
         {
-            var validationError = await ValidatePayloadAsync(dto);
-            if (validationError != null)
+            if (dto == null)
             {
-                return validationError;
+                return ApiResponse<AdvertisementDetailDto>.Error("请求不能为空", "INVALID_REQUEST");
             }
 
             var entity = await _context
@@ -219,6 +285,23 @@ namespace BlazorApp.Api.Services.React
             {
                 return ApiResponse<AdvertisementDetailDto>.Error("广告不存在", "NOT_FOUND");
             }
+
+            var storedTarget = (await GetDeviceTargetsAsync([id])).GetValueOrDefault(id);
+            var targets = await ResolveDeviceTargetsAsync(dto, storedTarget);
+            if (targets.Error != null)
+            {
+                return ApiResponse<AdvertisementDetailDto>.Error(targets.Error, "INVALID_DEVICE_TARGET");
+            }
+
+            var validationError = await ValidatePayloadAsync(dto, targets.Stores);
+            if (validationError != null)
+            {
+                return validationError;
+            }
+
+            // 员工 App 不认识版式、保存时不传：没换素材就保持原版式与宽高，避免在 App 里改个标题就把横版 / 竖版冲成通用。
+            var keepMediaLayout = dto.Orientation is null
+                && string.Equals(entity.ObjectKey, dto.ObjectKey.Trim(), StringComparison.OrdinalIgnoreCase);
 
             entity.Title = dto.Title.Trim();
             entity.Description = dto.Description?.Trim();
@@ -233,14 +316,18 @@ namespace BlazorApp.Api.Services.React
             entity.EffectiveEnd = dto.EffectiveEnd;
             entity.IsEnabled = dto.IsEnabled;
             entity.SortOrder = dto.SortOrder;
-            entity.Orientation = AdvertisementOrientations.Normalize(dto.Orientation)!;
-            entity.MediaWidth = dto.MediaWidth;
-            entity.MediaHeight = dto.MediaHeight;
+            if (!keepMediaLayout)
+            {
+                entity.Orientation = AdvertisementOrientations.Normalize(dto.Orientation)!;
+                entity.MediaWidth = dto.MediaWidth;
+                entity.MediaHeight = dto.MediaHeight;
+            }
 
-            var stores = BuildStoreRelations(id, dto.Stores);
+            var stores = BuildStoreRelations(id, targets.Stores);
             var result = await _context.Db.Ado.UseTranAsync(async () =>
             {
                 await _context.AdvertisementDb.UpdateAsync(entity);
+                await SaveDeviceTargetAsync(id, targets);
                 await _context.AdvertisementStoreDb.DeleteAsync(item => item.AdvertisementId == id);
                 if (stores.Count > 0)
                 {
@@ -265,6 +352,9 @@ namespace BlazorApp.Api.Services.React
             var result = await _context.Db.Ado.UseTranAsync(async () =>
             {
                 await _context.AdvertisementStoreDb.DeleteAsync(item => item.AdvertisementId == id);
+                await _context.Db.Deleteable<AdvertisementDeviceTarget>()
+                    .Where(item => item.AdvertisementId == id)
+                    .ExecuteCommandAsync();
                 await _context.AdvertisementDb.DeleteAsync(item => item.Id == id);
             });
 
@@ -415,19 +505,194 @@ namespace BlazorApp.Api.Services.React
                 : "Image";
         }
 
-        private async Task<ApiResponse<AdvertisementDetailDto>?> ValidatePayloadAsync(CreateAdvertisementDto dto)
+        /// <summary>
+        /// 算出要保存的投放设备与投放分店。existing 是这条广告现有的投放设备，null 表示新建或原来不限设备。
+        /// 指定单台时，分店由设备所在分店决定：员工 App 与旧版 POS API 只认分店，范围也不会比设备更宽。
+        /// </summary>
+        private async Task<DeviceTargetResolution> ResolveDeviceTargetsAsync(
+            CreateAdvertisementDto dto,
+            AdvertisementDeviceTarget? existing
+        )
         {
-            if (dto == null)
+            var storedCodes = AdvertisementDeviceTargets.Parse(existing?.TargetDeviceCodes);
+            if (dto.TargetDeviceSystems is null && dto.TargetDeviceCodes is null)
             {
-                return ApiResponse<AdvertisementDetailDto>.Error("请求不能为空", "INVALID_REQUEST");
+                // 旧客户端不认识投放设备：保持原值。已指定单台的广告，分店跟着设备走，不能在这些客户端里单独改。
+                if (storedCodes.Count > 0)
+                {
+                    var currentStores = await _context
+                        .AdvertisementStoreDb.AsQueryable()
+                        .Where(item => item.AdvertisementId == existing!.AdvertisementId && !item.IsDeleted)
+                        .Select(item => item.StoreCode)
+                        .ToListAsync();
+                    if (!currentStores.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                        .SetEquals(NormalizeStoreCodes(dto.Stores)))
+                    {
+                        return DeviceTargetResolution.Fail("这条广告指定了单台设备，投放分店由设备决定；请在网页后台修改投放设备");
+                    }
+                }
+
+                return new(existing?.TargetDeviceSystems, existing?.TargetDeviceCodes, dto.Stores, null);
             }
 
+            var requestedSystems = NormalizeValues(dto.TargetDeviceSystems);
+            var requestedCodes = NormalizeValues(dto.TargetDeviceCodes);
+            if (requestedSystems.Count > 0 && requestedCodes.Count > 0)
+            {
+                return DeviceTargetResolution.Fail("设备类型和指定单台只能选一种");
+            }
+
+            if (requestedCodes.Count == 0)
+            {
+                var invalidSystems = requestedSystems
+                    .Where(system => AdvertisementDeviceTargets.NormalizeSystem(system) == null)
+                    .ToList();
+                if (invalidSystems.Count > 0)
+                {
+                    return DeviceTargetResolution.Fail($"设备类型无效: {string.Join(", ", invalidSystems)}");
+                }
+
+                // 按固定顺序存；三种都选等于不限，统一按「全部设备」处理，列表与筛选就只有一种写法。
+                var systems = AdvertisementDeviceTargets.SupportedSystems
+                    .Where(system => requestedSystems.Contains(system, StringComparer.OrdinalIgnoreCase))
+                    .ToList();
+                return new(
+                    systems.Count == AdvertisementDeviceTargets.SupportedSystems.Count
+                        ? null
+                        : AdvertisementDeviceTargets.Serialize(systems),
+                    null,
+                    dto.Stores,
+                    null
+                );
+            }
+
+            if (requestedCodes.Count > MaxTargetDeviceCount)
+            {
+                return DeviceTargetResolution.Fail($"最多指定 {MaxTargetDeviceCount} 台设备，更多请按设备类型投放");
+            }
+
+            var devicesByCode = (await LoadPosDevicesAsync(requestedCodes))
+                .ToDictionary(device => device.系统设备编号.Trim(), StringComparer.OrdinalIgnoreCase);
+            // 已经选进这条广告的设备后来停用了，允许原样保留，不然改个标题都存不了；新选的必须是启用中的设备。
+            var invalidCodes = requestedCodes
+                .Where(code => !devicesByCode.TryGetValue(code, out var device)
+                    || string.IsNullOrWhiteSpace(device.分店代码)
+                    || (device.设备状态 != (int)DeviceStatus.启用
+                        && !storedCodes.Contains(code, StringComparer.OrdinalIgnoreCase)))
+                .ToList();
+            if (invalidCodes.Count > 0)
+            {
+                return DeviceTargetResolution.Fail($"设备不存在或未启用: {string.Join(", ", invalidCodes)}");
+            }
+
+            var devices = requestedCodes.Select(code => devicesByCode[code]).ToList();
+            var codes = AdvertisementDeviceTargets.Serialize(devices.Select(device => device.系统设备编号.Trim()));
+            if (codes!.Length > MaxTargetDeviceCodesLength)
+            {
+                return DeviceTargetResolution.Fail("指定的设备过多，请按设备类型投放");
+            }
+
+            return new(
+                null,
+                codes,
+                devices
+                    .Select(device => device.分店代码!.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(storeCode => new AdvertisementStoreItemDto { StoreCode = storeCode })
+                    .ToList(),
+                null
+            );
+        }
+
+        /// <summary>整行替换一条广告的投放设备；不限设备时只删不插（没有行 = 全部设备）。须在保存广告的事务里调用。</summary>
+        private async Task SaveDeviceTargetAsync(string advertisementId, DeviceTargetResolution targets)
+        {
+            await _context.Db.Deleteable<AdvertisementDeviceTarget>()
+                .Where(item => item.AdvertisementId == advertisementId)
+                .ExecuteCommandAsync();
+            if (targets.Systems == null && targets.Codes == null)
+            {
+                return;
+            }
+
+            await _context.Db.Insertable(new AdvertisementDeviceTarget
+            {
+                AdvertisementId = advertisementId,
+                TargetDeviceSystems = targets.Systems,
+                TargetDeviceCodes = targets.Codes,
+            }).ExecuteCommandAsync();
+        }
+
+        private async Task<Dictionary<string, AdvertisementDeviceTarget>> GetDeviceTargetsAsync(
+            List<string> advertisementIds
+        )
+        {
+            return advertisementIds.Count == 0
+                ? []
+                : (await _context
+                    .Db.Queryable<AdvertisementDeviceTarget>()
+                    .Where(item => advertisementIds.Contains(item.AdvertisementId))
+                    .ToListAsync())
+                    .ToDictionary(item => item.AdvertisementId);
+        }
+
+        /// <summary>
+        /// 读取有客显的 POS 设备；codes 为 null 表示全部。
+        /// 同一编号有多条注册记录时取启用的、其次取最新的一条。
+        /// </summary>
+        private async Task<List<POSM_设备注册信息表>> LoadPosDevicesAsync(IReadOnlyCollection<string>? codes)
+        {
+            var query = _posmContext
+                .Db.Queryable<POSM_设备注册信息表>()
+                .Where(device => device.设备类型 == PosDeviceType && device.系统设备编号 != string.Empty);
+            if (codes != null)
+            {
+                query = query.Where(device => codes.Contains(device.系统设备编号));
+            }
+
+            return (await query.ToListAsync())
+                .Where(device => ResolveDeviceSystem(device) != null)
+                .GroupBy(device => device.系统设备编号.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(group => group
+                    .OrderByDescending(device => device.设备状态 == (int)DeviceStatus.启用)
+                    .ThenByDescending(device => device.ID)
+                    .First())
+                .ToList();
+        }
+
+        /// <summary>登记表里没写系统的旧设备按 Windows 处理，与 POS API 的设备认证一致；手持端返回 null。</summary>
+        private static string? ResolveDeviceSystem(POSM_设备注册信息表 device) =>
+            AdvertisementDeviceTargets.NormalizeSystem(
+                DeviceRegistrationDeviceSystems.NormalizeForDisplay(device.设备系统));
+
+        private static List<string> NormalizeValues(IEnumerable<string>? values) =>
+            (values ?? Array.Empty<string>())
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => value.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        private sealed record DeviceTargetResolution(
+            string? Systems,
+            string? Codes,
+            List<AdvertisementStoreItemDto>? Stores,
+            string? Error
+        )
+        {
+            public static DeviceTargetResolution Fail(string message) => new(null, null, null, message);
+        }
+
+        private async Task<ApiResponse<AdvertisementDetailDto>?> ValidatePayloadAsync(
+            CreateAdvertisementDto dto,
+            IEnumerable<AdvertisementStoreItemDto>? stores
+        )
+        {
             if (string.IsNullOrWhiteSpace(dto.Title))
             {
                 return ApiResponse<AdvertisementDetailDto>.Error("标题不能为空", "INVALID_REQUEST");
             }
 
-            var storeCodes = NormalizeStoreCodes(dto.Stores);
+            var storeCodes = NormalizeStoreCodes(stores);
 
             var activeStoreCodes = await _context
                 .StoreDb.AsQueryable()
@@ -734,6 +999,57 @@ namespace BlazorApp.Api.Services.React
             query = query.Where(item => values.Contains(item.Orientation));
         }
 
+        /// <summary>
+        /// 按「这类设备会播」筛选：不限设备的广告、按类型投放且包含该类型的广告，以及指定单台里有该类型设备的广告。
+        /// </summary>
+        private async Task<ISugarQueryable<Advertisement>> ApplyDeviceSystemFilterAsync(
+            ISugarQueryable<Advertisement> query,
+            string rawSystem
+        )
+        {
+            var system = AdvertisementDeviceTargets.NormalizeSystem(rawSystem);
+            if (system == null)
+            {
+                // 无法识别的取值返回空结果，而不是放宽过滤。
+                return query.Where(item => false);
+            }
+
+            // 指定单台的广告很少，设备类型又在另一个库里，所以先取出来在内存里对设备编号。
+            var deviceAds = await _context
+                .Db.Queryable<AdvertisementDeviceTarget>()
+                .Where(item => item.TargetDeviceCodes != null)
+                .ToListAsync();
+            var matchedIds = new List<string>();
+            if (deviceAds.Count > 0)
+            {
+                var systemDeviceCodes = (await LoadPosDevicesAsync(null))
+                    .Where(device => ResolveDeviceSystem(device) == system)
+                    .Select(device => device.系统设备编号.Trim())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                matchedIds = deviceAds
+                    .Where(item => AdvertisementDeviceTargets.Parse(item.TargetDeviceCodes).Any(systemDeviceCodes.Contains))
+                    .Select(item => item.AdvertisementId)
+                    .ToList();
+            }
+
+            var token = AdvertisementDeviceTargets.Serialize([system])!;
+            return query.Where(item =>
+                !SqlFunc
+                    .Subqueryable<AdvertisementDeviceTarget>()
+                    .Where(target => target.AdvertisementId == item.Id)
+                    .Any()
+                || SqlFunc
+                    .Subqueryable<AdvertisementDeviceTarget>()
+                    .Where(target =>
+                        target.AdvertisementId == item.Id
+                        && target.TargetDeviceSystems != null
+                        && target.TargetDeviceSystems.Contains(token)
+                    )
+                    .Any()
+                || matchedIds.Contains(item.Id)
+            );
+        }
+
         private static void ApplyBoolFilter(
             ref ISugarQueryable<Advertisement> query,
             FilterModelDto filter
@@ -943,9 +1259,11 @@ namespace BlazorApp.Api.Services.React
 
         private static AdvertisementListDto MapToListDto(
             Advertisement entity,
-            IReadOnlyDictionary<string, List<AdvertisementStoreItemDto>> storesByAdvertisementId
+            IReadOnlyDictionary<string, List<AdvertisementStoreItemDto>> storesByAdvertisementId,
+            IReadOnlyDictionary<string, AdvertisementDeviceTarget> targetsByAdvertisementId
         )
         {
+            var target = targetsByAdvertisementId.GetValueOrDefault(entity.Id);
             return new AdvertisementListDto
             {
                 Id = entity.Id,
@@ -967,6 +1285,8 @@ namespace BlazorApp.Api.Services.React
                     ?? AdvertisementOrientations.Any,
                 MediaWidth = entity.MediaWidth,
                 MediaHeight = entity.MediaHeight,
+                TargetDeviceSystems = AdvertisementDeviceTargets.Parse(target?.TargetDeviceSystems).ToList(),
+                TargetDeviceCodes = AdvertisementDeviceTargets.Parse(target?.TargetDeviceCodes).ToList(),
                 CreatedAt = entity.CreatedAt,
                 CreatedBy = entity.CreatedBy,
                 UpdatedAt = entity.UpdatedAt,
@@ -979,10 +1299,11 @@ namespace BlazorApp.Api.Services.React
 
         private static AdvertisementDetailDto MapToDetailDto(
             Advertisement entity,
-            IReadOnlyDictionary<string, List<AdvertisementStoreItemDto>> storesByAdvertisementId
+            IReadOnlyDictionary<string, List<AdvertisementStoreItemDto>> storesByAdvertisementId,
+            IReadOnlyDictionary<string, AdvertisementDeviceTarget> targetsByAdvertisementId
         )
         {
-            var listDto = MapToListDto(entity, storesByAdvertisementId);
+            var listDto = MapToListDto(entity, storesByAdvertisementId, targetsByAdvertisementId);
             return new AdvertisementDetailDto
             {
                 Id = listDto.Id,
@@ -1002,6 +1323,8 @@ namespace BlazorApp.Api.Services.React
                 Orientation = listDto.Orientation,
                 MediaWidth = listDto.MediaWidth,
                 MediaHeight = listDto.MediaHeight,
+                TargetDeviceSystems = listDto.TargetDeviceSystems,
+                TargetDeviceCodes = listDto.TargetDeviceCodes,
                 CreatedAt = listDto.CreatedAt,
                 CreatedBy = listDto.CreatedBy,
                 UpdatedAt = listDto.UpdatedAt,

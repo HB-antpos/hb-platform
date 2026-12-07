@@ -39,6 +39,7 @@ import {
   deleteAdvertisement,
   enableAdvertisement,
   getAdvertisementById,
+  getAdvertisementDeviceOptions,
   getAdvertisementGrid,
   getAdvertisementStoreOptions,
   requestAdvertisementUploadSignature,
@@ -55,6 +56,8 @@ import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { useAuthStore } from '../../../store/auth'
 import type {
   AdvertisementDetailDto,
+  AdvertisementDeviceOptionDto,
+  AdvertisementDeviceSystem,
   AdvertisementListDto,
   AdvertisementMediaType,
   AdvertisementOrientation,
@@ -84,6 +87,15 @@ import {
   OrientationSegmented,
   getOrientationLabel,
 } from './OrientationParts'
+import { DeviceCodeSelect, DeviceTargetCell, getDeviceSystemLabel } from './DeviceTargetParts'
+import {
+  ADVERTISEMENT_DEVICE_SYSTEM_VALUES,
+  buildDeviceTargets,
+  getStoresOfSelectedDevices,
+  indexDeviceOptions,
+  resolveDeviceTargetMode,
+  type DeviceTargetMode,
+} from './deviceTarget'
 import advertisementsMessagesEn from './advertisementsMessages.en.json'
 import advertisementsMessagesZh from './advertisementsMessages.zh.json'
 
@@ -103,6 +115,8 @@ interface QueryFormValues {
   mediaType?: AdvertisementMediaType
   /** 空字符串 = 全部（不过滤）。 */
   orientation?: AdvertisementOrientation | ''
+  /** 空字符串 = 全部；选了类型 = 这类设备会播的广告（含不限设备的广告）。 */
+  deviceSystem?: AdvertisementDeviceSystem | ''
   isEnabled?: boolean
   effectiveRange?: [Dayjs, Dayjs]
 }
@@ -126,6 +140,10 @@ interface AdvertisementFormValues {
   effectiveEnd: Dayjs
   isEnabled: boolean
   sortOrder: number
+  deviceTargetMode: DeviceTargetMode
+  targetDeviceSystems: AdvertisementDeviceSystem[]
+  targetDeviceCodes: string[]
+  /** 指定单台时不显示也不提交，由服务端按设备所在分店推出。 */
   stores: string[]
 }
 
@@ -210,6 +228,9 @@ export default function AdvertisementsPage() {
   const [storeOptions, setStoreOptions] = useState<BrandedStoreOption[]>([])
   // 编辑弹窗里分店范围的品牌筛选；null 表示全部品牌。只影响下拉可选项与全选范围，不改已选分店。
   const [storeBrandKey, setStoreBrandKey] = useState<string | null>(null)
+  // 「指定单台」的设备选项，首次切到该方式时才加载；null = 还没加载到。
+  const [deviceOptions, setDeviceOptions] = useState<AdvertisementDeviceOptionDto[] | null>(null)
+  const [devicesLoading, setDevicesLoading] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorSaving, setEditorSaving] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -224,6 +245,8 @@ export default function AdvertisementsPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const selectedStores = Form.useWatch('stores', editorForm) ?? []
+  const deviceTargetMode = Form.useWatch('deviceTargetMode', editorForm) ?? 'all'
+  const selectedDeviceCodes = Form.useWatch('targetDeviceCodes', editorForm)
   const currentMediaType = Form.useWatch('mediaType', editorForm)
   const currentMediaUrl = Form.useWatch('mediaUrl', editorForm)
   const currentThumbnailUrl = Form.useWatch('thumbnailUrl', editorForm)
@@ -251,6 +274,11 @@ export default function AdvertisementsPage() {
     [storeOptions],
   )
 
+  const selectedDeviceStores = useMemo(
+    () => getStoresOfSelectedDevices(indexDeviceOptions(deviceOptions ?? []), selectedDeviceCodes ?? []),
+    [deviceOptions, selectedDeviceCodes],
+  )
+
   const mediaTypeOptions = useMemo(
     () => [
       { label: t('posAdmin.advertisements.mediaTypes.image'), value: 'Image' },
@@ -269,6 +297,27 @@ export default function AdvertisementsPage() {
     ],
     [t],
   )
+
+  const deviceSystemOptions = useMemo(
+    () =>
+      ADVERTISEMENT_DEVICE_SYSTEM_VALUES.map((system) => ({
+        label: getDeviceSystemLabel(t, system),
+        value: system,
+      })),
+    [t],
+  )
+
+  const loadDeviceOptions = async () => {
+    try {
+      setDevicesLoading(true)
+      setDeviceOptions(await getAdvertisementDeviceOptions())
+    } catch (error) {
+      console.error(t('posAdmin.advertisements.loadDevicesFailed'), error)
+      messageApi.error(t('posAdmin.advertisements.loadDevicesFailed'))
+    } finally {
+      setDevicesLoading(false)
+    }
+  }
 
   const loadStoreOptions = async () => {
     try {
@@ -304,6 +353,7 @@ export default function AdvertisementsPage() {
         storeCode: values.storeCode || undefined,
         mediaType: values.mediaType || undefined,
         orientation: values.orientation || undefined,
+        deviceSystem: values.deviceSystem || undefined,
         isEnabled: typeof values.isEnabled === 'boolean' ? values.isEnabled : undefined,
         effectiveStart: values.effectiveRange?.[0]?.startOf('day').toISOString(),
         effectiveEnd: values.effectiveRange?.[1]?.endOf('day').toISOString(),
@@ -342,6 +392,13 @@ export default function AdvertisementsPage() {
     void loadStoreOptions()
   }, [])
 
+  // 弹窗打开且选了「指定单台」时取最新设备列表；失败后重新打开弹窗或重新切换方式会再试。
+  useEffect(() => {
+    if (editorOpen && deviceTargetMode === 'device') {
+      void loadDeviceOptions()
+    }
+  }, [editorOpen, deviceTargetMode])
+
   useEffect(() => {
     void loadData()
   }, [page, pageSize, sortField, sortOrder])
@@ -363,6 +420,9 @@ export default function AdvertisementsPage() {
       mediaType: 'Image',
       isEnabled: true,
       sortOrder: 0,
+      deviceTargetMode: 'all',
+      targetDeviceSystems: [],
+      targetDeviceCodes: [],
       stores: [],
       mediaUrl: '',
       thumbnailUrl: '',
@@ -407,6 +467,9 @@ export default function AdvertisementsPage() {
         effectiveEnd: dayjs(detail.effectiveEnd),
         isEnabled: detail.isEnabled,
         sortOrder: detail.sortOrder,
+        deviceTargetMode: resolveDeviceTargetMode(detail),
+        targetDeviceSystems: detail.targetDeviceSystems,
+        targetDeviceCodes: detail.targetDeviceCodes,
         stores: detail.stores?.map((store) => store.storeCode) ?? [],
       })
       setEditorOpen(true)
@@ -513,7 +576,11 @@ export default function AdvertisementsPage() {
       }
 
       setEditorSaving(true)
-      const payload = buildAdvertisementUpsertPayload(values)
+      const payload = buildAdvertisementUpsertPayload({
+        ...values,
+        ...buildDeviceTargets(values.deviceTargetMode, values.targetDeviceSystems, values.targetDeviceCodes),
+        stores: values.deviceTargetMode === 'device' ? [] : values.stores,
+      })
 
       if (editingId) {
         await updateAdvertisement(editingId, payload)
@@ -638,6 +705,14 @@ export default function AdvertisementsPage() {
       width: 110,
     },
     {
+      title: t('posAdmin.advertisements.deviceTarget'),
+      key: 'deviceTarget',
+      width: 180,
+      render: (_, record) => (
+        <DeviceTargetCell systems={record.targetDeviceSystems} codes={record.targetDeviceCodes} />
+      ),
+    },
+    {
       title: t('posAdmin.advertisements.stores'),
       dataIndex: 'stores',
       key: 'stores',
@@ -744,6 +819,12 @@ export default function AdvertisementsPage() {
           <Form.Item name="orientation" label={t('posAdmin.advertisements.orientation')} initialValue="">
             <Select options={orientationFilterOptions} style={{ width: 120 }} />
           </Form.Item>
+          <Form.Item name="deviceSystem" label={t('posAdmin.advertisements.deviceTarget')} initialValue="">
+            <Select
+              options={[{ label: t('posAdmin.advertisements.deviceTargetAll'), value: '' }, ...deviceSystemOptions]}
+              style={{ width: 150 }}
+            />
+          </Form.Item>
           <Form.Item name="isEnabled" label={t('posAdmin.advertisements.enabled')}>
             <Select
               allowClear
@@ -788,7 +869,7 @@ export default function AdvertisementsPage() {
           loading={loading}
           dataSource={data}
           columns={columns}
-          scroll={{ x: 1590 + ROW_INDEX_COLUMN_WIDTH }}
+          scroll={{ x: 1770 + ROW_INDEX_COLUMN_WIDTH }}
           pagination={{
             total,
             current: page,
@@ -859,73 +940,125 @@ export default function AdvertisementsPage() {
             </Form.Item>
           </Space>
 
-          <Form.Item
-            label={t('posAdmin.advertisements.stores')}
-            required
-          >
+          {/* 投放设备决定分店要不要选，所以放在分店前面。 */}
+          <Form.Item label={t('posAdmin.advertisements.deviceTarget')} required>
             <Space direction="vertical" style={{ width: '100%' }} size={8}>
-              {storeBrandGroups.length > 1 && (
-                <Space size={8} wrap>
-                  <Typography.Text type="secondary">{t('posAdmin.advertisements.brandFilter')}</Typography.Text>
-                  <Segmented
-                    size="small"
-                    aria-label={t('posAdmin.advertisements.brandFilter')}
-                    value={storeBrandKey ?? ALL_STORE_BRANDS}
-                    onChange={(value) => setStoreBrandKey(value === ALL_STORE_BRANDS ? null : String(value))}
-                    options={[
-                      {
-                        value: ALL_STORE_BRANDS,
-                        label: `${t('posAdmin.advertisements.allBrands')} · ${storeOptions.length}`,
-                      },
-                      ...storeBrandGroups.map((group) => ({
-                        value: group.key,
-                        label: `${group.brandName ?? t('posAdmin.advertisements.unbrandedStores')} · ${group.count}`,
-                      })),
-                    ]}
-                  />
-                </Space>
-              )}
-              <Checkbox
-                checked={storeScopeSelection.checked}
-                indeterminate={storeScopeSelection.indeterminate}
-                disabled={brandFilteredStoreOptions.length === 0}
-                onChange={(event) =>
-                  editorForm.setFieldsValue({
-                    stores: applyScopeSelection(
-                      editorForm.getFieldValue('stores') ?? [],
-                      brandFilteredStoreOptions.map((item) => item.value),
-                      event.target.checked,
-                    ),
-                  })
-                }
-              >
-                {activeStoreBrandGroup
-                  ? t('posAdmin.advertisements.selectAllBrandStores', {
-                      brand:
-                        activeStoreBrandGroup.key === UNBRANDED_STORE_KEY
-                          ? t('posAdmin.advertisements.unbrandedStores')
-                          : activeStoreBrandGroup.brandName,
-                      count: activeStoreBrandGroup.count,
-                    })
-                  : t('posAdmin.advertisements.selectAllStoresWithCount', { count: storeOptions.length })}
-              </Checkbox>
-              <Form.Item
-                name="stores"
-                noStyle
-                rules={[{ required: true, message: t('posAdmin.advertisements.storesRequired') }]}
-              >
-                <Select
-                  mode="multiple"
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  options={brandFilteredStoreOptions}
-                  labelRender={(option) => storeLabelByCode.get(String(option.value)) ?? option.label}
-                  placeholder={t('posAdmin.advertisements.storesPlaceholder')}
+              <Form.Item name="deviceTargetMode" noStyle>
+                <Segmented
+                  aria-label={t('posAdmin.advertisements.deviceTarget')}
+                  options={[
+                    { value: 'all', label: t('posAdmin.advertisements.deviceTargetModes.all') },
+                    { value: 'system', label: t('posAdmin.advertisements.deviceTargetModes.system') },
+                    { value: 'device', label: t('posAdmin.advertisements.deviceTargetModes.device') },
+                  ]}
                 />
               </Form.Item>
+              {deviceTargetMode === 'system' ? (
+                <>
+                  <Form.Item
+                    name="targetDeviceSystems"
+                    noStyle
+                    rules={[{ required: true, message: t('posAdmin.advertisements.deviceSystemsRequired') }]}
+                  >
+                    <Checkbox.Group options={deviceSystemOptions} />
+                  </Form.Item>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('posAdmin.advertisements.deviceSystemsHint')}
+                  </Typography.Text>
+                </>
+              ) : null}
+              {deviceTargetMode === 'device' ? (
+                <Form.Item
+                  name="targetDeviceCodes"
+                  noStyle
+                  rules={[{ required: true, message: t('posAdmin.advertisements.devicesRequired') }]}
+                >
+                  <DeviceCodeSelect options={deviceOptions} loading={devicesLoading} formatTime={formatDateTime} />
+                </Form.Item>
+              ) : null}
             </Space>
           </Form.Item>
+
+          {deviceTargetMode === 'device' ? (
+            <Form.Item label={t('posAdmin.advertisements.stores')}>
+              <Space size={[4, 4]} wrap>
+                {selectedDeviceStores.map((storeName) => (
+                  <Tag key={storeName}>{storeName}</Tag>
+                ))}
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('posAdmin.advertisements.storesFollowDevices')}
+                </Typography.Text>
+              </Space>
+            </Form.Item>
+          ) : (
+            <Form.Item
+              label={t('posAdmin.advertisements.stores')}
+              required
+            >
+              <Space direction="vertical" style={{ width: '100%' }} size={8}>
+                {storeBrandGroups.length > 1 && (
+                  <Space size={8} wrap>
+                    <Typography.Text type="secondary">{t('posAdmin.advertisements.brandFilter')}</Typography.Text>
+                    <Segmented
+                      size="small"
+                      aria-label={t('posAdmin.advertisements.brandFilter')}
+                      value={storeBrandKey ?? ALL_STORE_BRANDS}
+                      onChange={(value) => setStoreBrandKey(value === ALL_STORE_BRANDS ? null : String(value))}
+                      options={[
+                        {
+                          value: ALL_STORE_BRANDS,
+                          label: `${t('posAdmin.advertisements.allBrands')} · ${storeOptions.length}`,
+                        },
+                        ...storeBrandGroups.map((group) => ({
+                          value: group.key,
+                          label: `${group.brandName ?? t('posAdmin.advertisements.unbrandedStores')} · ${group.count}`,
+                        })),
+                      ]}
+                    />
+                  </Space>
+                )}
+                <Checkbox
+                  checked={storeScopeSelection.checked}
+                  indeterminate={storeScopeSelection.indeterminate}
+                  disabled={brandFilteredStoreOptions.length === 0}
+                  onChange={(event) =>
+                    editorForm.setFieldsValue({
+                      stores: applyScopeSelection(
+                        editorForm.getFieldValue('stores') ?? [],
+                        brandFilteredStoreOptions.map((item) => item.value),
+                        event.target.checked,
+                      ),
+                    })
+                  }
+                >
+                  {activeStoreBrandGroup
+                    ? t('posAdmin.advertisements.selectAllBrandStores', {
+                        brand:
+                          activeStoreBrandGroup.key === UNBRANDED_STORE_KEY
+                            ? t('posAdmin.advertisements.unbrandedStores')
+                            : activeStoreBrandGroup.brandName,
+                        count: activeStoreBrandGroup.count,
+                      })
+                    : t('posAdmin.advertisements.selectAllStoresWithCount', { count: storeOptions.length })}
+                </Checkbox>
+                <Form.Item
+                  name="stores"
+                  noStyle
+                  rules={[{ required: true, message: t('posAdmin.advertisements.storesRequired') }]}
+                >
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    options={brandFilteredStoreOptions}
+                    labelRender={(option) => storeLabelByCode.get(String(option.value)) ?? option.label}
+                    placeholder={t('posAdmin.advertisements.storesPlaceholder')}
+                  />
+                </Form.Item>
+              </Space>
+            </Form.Item>
+          )}
 
           <Card
             size="small"
@@ -958,6 +1091,8 @@ export default function AdvertisementsPage() {
                       orientation: currentOrientation ?? 'Any',
                       mediaWidth: currentMediaSize?.width ?? null,
                       mediaHeight: currentMediaSize?.height ?? null,
+                      targetDeviceSystems: [],
+                      targetDeviceCodes: [],
                       effectiveStart: editorForm.getFieldValue('effectiveStart')?.toISOString?.() || '',
                       effectiveEnd: editorForm.getFieldValue('effectiveEnd')?.toISOString?.() || '',
                       isEnabled: editorForm.getFieldValue('isEnabled') ?? true,

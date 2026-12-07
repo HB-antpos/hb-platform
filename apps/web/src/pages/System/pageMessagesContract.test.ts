@@ -359,6 +359,7 @@ const pages = [
       'src/pages/PosAdmin/Advertisements/index.tsx',
       // 广告版式：列表版式列 / 版式选择 / 客显效果预览组件用的也是 posAdmin.advertisements.* 文案
       'src/pages/PosAdmin/Advertisements/OrientationParts.tsx',
+      'src/pages/PosAdmin/Advertisements/DeviceTargetParts.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/Advertisements/advertisementsMessages.zh.json',

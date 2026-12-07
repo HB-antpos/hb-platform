@@ -9,6 +9,8 @@ public interface IAdvertisementPlaybackService
 {
     Task<AdvertisementPlaybackResponse> GetActiveAsync(
         string storeCode,
+        string? deviceSystem,
+        string? deviceCode,
         int take,
         CancellationToken cancellationToken);
 }
@@ -21,6 +23,8 @@ public sealed class AdvertisementPlaybackService(HbposSqlSugarContext dbContext)
 
     public async Task<AdvertisementPlaybackResponse> GetActiveAsync(
         string storeCode,
+        string? deviceSystem,
+        string? deviceCode,
         int take,
         CancellationToken cancellationToken)
     {
@@ -29,8 +33,10 @@ public sealed class AdvertisementPlaybackService(HbposSqlSugarContext dbContext)
         var normalizedTake = NormalizeTake(take);
 
         // 直接查询管理主库，只返回当前门店可播放且仍在有效期内的广告。
+        // 投放设备用同一条语句带出来：分两次查的话，中间恰好改了或删了广告，就会把「只投平板」误当成「全部设备」下发。
         var advertisements = await dbContext.MainDb.Queryable<Advertisement>()
-            .Where(ad => !ad.IsDeleted
+            .LeftJoin<AdvertisementDeviceTarget>((ad, target) => target.AdvertisementId == ad.Id)
+            .Where((ad, target) => !ad.IsDeleted
                 && ad.IsEnabled
                 && ad.EffectiveStart <= generatedAt.UtcDateTime
                 && ad.EffectiveEnd >= generatedAt.UtcDateTime
@@ -42,15 +48,21 @@ public sealed class AdvertisementPlaybackService(HbposSqlSugarContext dbContext)
                         && store.AdvertisementId == ad.Id
                         && store.StoreCode == normalizedStoreCode)
                     .Any()))
-            .OrderBy(ad => ad.SortOrder, OrderByType.Asc)
-            .OrderBy(ad => ad.CreatedAt, OrderByType.Desc)
-            .Take(normalizedTake)
+            .OrderBy((ad, target) => ad.SortOrder, OrderByType.Asc)
+            .OrderBy((ad, target) => ad.CreatedAt, OrderByType.Desc)
+            .Select((ad, target) => new { Advertisement = ad, Target = target })
             .ToListAsync(cancellationToken);
 
         return new AdvertisementPlaybackResponse(
             normalizedStoreCode,
             generatedAt,
-            advertisements.Select(MapToDto).ToArray());
+            // 先按投放设备过滤再截取条数，否则投给别的设备的广告会占掉名额，本机该播的反而下发不到。
+            // 单店有效广告只有几十条，在内存里过滤即可，规则与主后台共用一份。
+            advertisements
+                .Where(item => AdvertisementDeviceTargets.IsTargeted(item.Target, deviceSystem, deviceCode))
+                .Take(normalizedTake)
+                .Select(item => MapToDto(item.Advertisement))
+                .ToArray());
     }
 
     private static AdvertisementPlaybackItemDto MapToDto(Advertisement advertisement)
