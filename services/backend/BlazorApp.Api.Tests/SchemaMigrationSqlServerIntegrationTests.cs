@@ -2324,6 +2324,68 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 临时权限授权表_可重复执行不丢数据_权限码只入库一次_到期不能早于授予_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(54995);
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+
+        // 实体与表对得上：用 SqlSugar 真写一行再读回来。
+        var mainDb = databases.CreateMainContext().Db;
+        await mainDb.Insertable(new BlazorApp.Shared.Models.TemporaryAccessGrant
+        {
+            GrantGuid = "grant-1",
+            UserGuid = "user-1",
+            StoreCode = "1042",
+            FeatureKey = "product-query",
+            ValidFrom = new DateTime(2026, 12, 7),
+            ExpiresOn = new DateTime(2026, 12, 9),
+            GrantedAtUtc = new DateTime(2026, 12, 7, 1, 2, 3),
+            GrantedByUserGuid = "manager-1",
+            GrantedByName = "Manager",
+        }).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql);
+        var stored = Assert.Single(await mainDb.Queryable<BlazorApp.Shared.Models.TemporaryAccessGrant>()
+            .Where(grant => grant.UserGuid == "user-1" && grant.ExpiresOn >= new DateTime(2026, 12, 9))
+            .ToListAsync());
+        Assert.Equal(new DateTime(2026, 12, 9), stored.ExpiresOn);
+        Assert.Null(stored.RevokedAtUtc);
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'Users.GrantTemporaryAccess' AND IsDeleted = 0"));
+
+        // 到期早于授予写不进去（547 = 违反约束）。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.TemporaryAccessGrant (GrantGuid, UserGuid, StoreCode, FeatureKey, ValidFrom, ExpiresOn, GrantedAtUtc, GrantedByUserGuid, GrantedByName)
+            VALUES (N'grant-2', N'user-1', N'1042', N'packing', '2026-12-07', '2026-12-06', SYSUTCDATETIME(), N'm', N'm');
+            """))).Number);
+
+        // 索引、约束和列宽漂移都被门禁识别；索引丢了重跑迁移能补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_TemporaryAccessGrant_User ON dbo.TemporaryAccessGrant;");
+        await AssertVerifyFailsAsync(54997);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.TemporaryAccessGrant DROP CONSTRAINT CK_TemporaryAccessGrant_Dates;");
+        await AssertVerifyFailsAsync(54997);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.TemporaryAccessGrant ALTER COLUMN FeatureKey nvarchar(20) NOT NULL;");
+        await AssertVerifyFailsAsync(54996);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 客显广告投放设备表_可重复执行_旧版POS的InitTables不影响_二选一约束_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

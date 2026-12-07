@@ -29,7 +29,7 @@ internal static class StoreCashClock
 
     public static DateTime? AsUtc(DateTime? value) => value.HasValue ? AsUtc(value.Value) : null;
 
-    private static TimeZoneInfo FindTimeZone(string timeZoneId)
+    public static TimeZoneInfo FindTimeZone(string timeZoneId)
     {
         try
         {

@@ -947,6 +947,10 @@
       "name": "Reset store staff passwords",
       "description": "In the app's staff list, reset passwords for staff at your primary store and make them change it at their next login (not web user management)."
     },
+    "Users.GrantTemporaryAccess": {
+      "name": "Grant temporary access",
+      "description": "In the app under Staff > staff details, give staff at stores you manage temporary features while they are on shift (product lookup, Prices & labels, Store packing), or take them back."
+    },
     "Users.View": {
       "name": "View users",
       "description": "View user lists and details in the app's Staff and User management pages."

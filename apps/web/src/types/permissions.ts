@@ -22,6 +22,8 @@ export const P = {
     EditStoreStaff: 'Users.EditStoreStaff',
     ResetStoreStaffPassword: 'Users.ResetStoreStaffPassword',
     ViewStoreStaff: 'Users.ViewStoreStaff',
+    // 移动端「人员详情 > 临时权限」：给店员授予上班期间的临时功能，Web 端没有对应页面。
+    GrantTemporaryAccess: 'Users.GrantTemporaryAccess',
   },
   Roles: {
     View: 'Roles.View',

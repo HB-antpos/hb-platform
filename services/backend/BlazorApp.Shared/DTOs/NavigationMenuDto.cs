@@ -32,5 +32,8 @@ namespace BlazorApp.Shared.DTOs
         public string Icon { get; set; } = string.Empty;
         public string? Permission { get; set; }
         public int Order { get; set; }
+
+        /// <summary>靠店长的临时授权才出现的页面；正式权限的页面为 null（不输出），旧版 App 拿到的菜单不变。</summary>
+        public bool? Temporary { get; set; }
     }
 }

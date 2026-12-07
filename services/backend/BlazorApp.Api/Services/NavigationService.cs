@@ -10,6 +10,12 @@ namespace BlazorApp.Api.Services
         List<NavigationMenuDto> BuildMenu(ClaimsPrincipal user);
         List<AppNavigationMenuDto> BuildAppMenu(ClaimsPrincipal user);
         List<AppNavigationMenuDto> BuildDeviceAppMenu(string? deviceType);
+
+        /// <summary>把正在生效的临时页面并进正式菜单；账号本来就有的页面保持原样，不标「临时」。</summary>
+        List<AppNavigationMenuDto> MergeTemporaryAppMenu(
+            List<AppNavigationMenuDto> menu,
+            IReadOnlyCollection<string> temporaryRouteNames
+        );
     }
 
     public class NavigationService : INavigationService
@@ -911,6 +917,26 @@ namespace BlazorApp.Api.Services
                 .OrderBy(node => node.Order)
                 .Select(ToAppNavigationMenuDto)
                 .ToList();
+        }
+
+        public List<AppNavigationMenuDto> MergeTemporaryAppMenu(
+            List<AppNavigationMenuDto> menu,
+            IReadOnlyCollection<string> temporaryRouteNames
+        )
+        {
+            var existing = menu.Select(node => node.RouteName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var temporary = FullAppMenu
+                .Where(node =>
+                    temporaryRouteNames.Contains(node.RouteName, StringComparer.OrdinalIgnoreCase)
+                    && !existing.Contains(node.RouteName)
+                )
+                .Select(node =>
+                {
+                    var dto = ToAppNavigationMenuDto(node);
+                    dto.Temporary = true;
+                    return dto;
+                });
+            return menu.Concat(temporary).OrderBy(node => node.Order).ToList();
         }
 
         private static List<NavigationMenuDto> FilterMenu(
