@@ -46,6 +46,13 @@ import {
 import { HbposCatalogFileSync } from "../../features/catalog/catalog-file-sync";
 import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-store";
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
+import {
+  clearSquareDirectCredentials,
+  createSquareDirectHttpClient,
+  SquareDirectCredentialStore,
+  SquareDirectGateway,
+  toSquareDirectLogDraft,
+} from "../../features/payments/square/direct";
 import { installSwallowedErrorSink } from "../logging/swallowed-error-log";
 import { ReceiptShareTokenService } from "../../features/receipt-share/receipt-share-token";
 import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/return-diagnostics";
@@ -575,6 +582,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     invalidateCurrentCashier: () => {
       cashierSessionInvalidation.notify("device-scope-change");
     },
+    clearPaymentSecrets: () => clearSquareDirectCredentials(secureStore),
     apiPartitionGuard,
   });
   await resetRecovery.recover();
@@ -802,6 +810,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         invalidateCurrentCashier: () => {
           cashierSessionInvalidation.notify("device-scope-change");
         },
+        clearPaymentSecrets: () => clearSquareDirectCredentials(secureStore),
         apiPartitionGuard,
       });
     // 主管代授权复用同一加密离线缓存，但紧急二维码不得替换当前收银员或主管票据。
@@ -815,9 +824,23 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       );
     const paymentMethodSettingsRepository = database.paymentMethodSettings();
     let paymentMethods = await paymentMethodSettingsRepository.load();
+    // Square 直连默认关闭；销售和分期共用这一个实例，令牌、冷却和待登记清单才一致。
+    const squareDirectDevice = runtimeCredentials
+      ? { storeCode: runtimeCredentials.storeCode, deviceCode: runtimeCredentials.deviceCode }
+      : null;
+    const squareDirect = new SquareDirectGateway({
+      api: transport,
+      http: createSquareDirectHttpClient(),
+      credentials: new SquareDirectCredentialStore(secureStore, squareDirectDevice, Date.now),
+      state: database.squareDirectState(),
+      device: squareDirectDevice,
+      report: (event) => applicationLog?.record(toSquareDirectLogDraft(event)),
+    });
+    await squareDirect.initialize();
     const paymentBootstrap =
       await createPaymentProviderRuntimeBootstrap({
         transport,
+        squareDirect,
         extra: paymentPublicConfiguration,
         readPaymentMethods: () => paymentMethods,
         voucherProtectedTokens: database.voucherProtectedTokens(
@@ -825,11 +848,13 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           createId,
         ),
       });
+    const squareDirectEnvironment = paymentBootstrap.squareEnvironment ?? null;
     const installmentPaymentPersistence =
       database.installmentPaymentPersistence(encryptor, createId);
     const installmentPaymentBootstrap =
       await createPaymentProviderRuntimeBootstrap({
         transport,
+        squareDirect,
         extra: paymentPublicConfiguration,
         readPaymentMethods: () => paymentMethods,
         // 中文注释：分期续付支持手动刷卡（独立刷卡机收款、收银员确认，对齐 WPF #1195）；
@@ -1348,6 +1373,19 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         appVersion,
         updateChannel,
         squareSetup: squareSetupApi,
+        squareDirect: {
+          load: () => squareDirect.view(squareDirectEnvironment),
+          subscribe: (listener) => squareDirect.subscribe(listener),
+          setEnabled: (enabled) => squareDirect.setEnabled(enabled),
+          refresh: async () => {
+            // 顺便补登遗留的结账；不等它，登记完页面会自己更新笔数。
+            void squareDirect.warmUp(null).catch(() => undefined);
+            return squareDirectEnvironment
+              ? squareDirect.refresh(squareDirectEnvironment)
+              : { outcome: "failed", code: null };
+          },
+          settlePending: () => squareDirect.warmUp(null),
+        },
         linklySetup: linklySetupApi,
         printer,
         // 设置页「扫码枪重复读码过滤」保存时写收银设置变更审计（观察者由设置组合登记，同一运行时只组合一次）。

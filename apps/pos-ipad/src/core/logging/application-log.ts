@@ -1413,6 +1413,8 @@ function sanitizeFlatText(value: string): string {
             : match,
       )
       .replace(/(bearer\s+)[^\s,;]+/giu, "$1[REDACTED]")
+      // Square 访问令牌和应用密钥的固定前缀，没带 Bearer 或键名也要遮掉（与 POS API 同一条规则）。
+      .replace(/\b(?:EAAA|sq0(?:atp|csp|idp)-)[A-Za-z0-9._~-]{8,}/gu, "[REDACTED]")
       .replace(
         /\b([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[:=]\s*)(?:bearer\s+)?(?!["'])[^\s,;]+/giu,
         (match, key: string, separator: string) =>

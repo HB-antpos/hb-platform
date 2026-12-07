@@ -53,6 +53,7 @@ import { PosIpadOtaUpdatePolicyRepository } from "./pos-ipad-ota-update-policy-r
 import { PosIpadUpdatePolicyRepository } from "./pos-ipad-update-policy-repository";
 import { PosSettingsSyncRepository } from "./pos-settings-sync-repository";
 import { PosSettingsRepository } from "./pos-settings-repository";
+import { SquareDirectStateRepository } from "@/features/payments/square/direct/square-direct-state-repository";
 import { PaymentMethodSettingsRepository } from "@/features/settings/payment-method-settings";
 import { ReceiptCompletionSettlementRepository } from "./receipt-completion-settlement-repository";
 import { ScanRepeatWindowRepository } from "./scan-repeat-window-repository";
@@ -527,6 +528,11 @@ export class PosDatabase implements DatabasePort {
 
   public paymentMethodSettings(): PaymentMethodSettingsRepository {
     return new PaymentMethodSettingsRepository(this.connection, this.nowIso);
+  }
+
+  /** Square 直连的本机开关和待登记清单，只经此窄 facade 读写 app_settings 的两个固定键（不含令牌，不加迁移）。 */
+  public squareDirectState(): SquareDirectStateRepository {
+    return new SquareDirectStateRepository(this.connection, this.nowIso);
   }
 
   /** 总部设置下发的本机快照与现金进出开关只经此窄 facade 读写（app_settings 固定键，不加迁移）。 */

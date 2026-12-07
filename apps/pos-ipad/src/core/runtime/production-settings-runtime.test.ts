@@ -945,6 +945,72 @@ test("总部设置端口：视图 / 订阅透传，读取与同步过 lease 复�
   assert.equal(syncCalls, before);
 });
 
+test("Square 直连端口：改开关和领令牌都要支付设置权限和同一会话，换班后旧页面不再收到通知", async () => {
+  let epoch = 1;
+  let permissionCodes: readonly string[] = [
+    "Permissions.PosTerminal.Settings.View",
+    "Permissions.PosTerminal.Settings.PaymentTerminal",
+  ];
+  const events: string[] = [];
+  const listeners = new Set<() => void>();
+  const view = {
+    supported: true,
+    enabled: false,
+    serverState: "unknown" as const,
+    serverCheckedAtIso: null,
+    credentialValidUntilIso: null,
+    pendingCount: 0,
+  };
+  const control = Object.assign(
+    fakeControl({
+      loadSnapshot: async () => SNAPSHOT,
+      squareDirect: {
+        load: async () => { events.push("load"); return view; },
+        subscribe: (listener) => {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+        // 外层必须走带保护的 setSquareDirectEnabled，不能直接调用这个。
+        setEnabled: async () => { events.push("unguarded"); },
+        refresh: async () => { events.push("refresh"); return { outcome: "refreshed" as const, code: null }; },
+      },
+    }),
+    {
+      setSquareDirectEnabled: async (enabled: boolean, _signal: AbortSignal, assertActive?: () => void) => {
+        assertActive?.();
+        events.push(`guarded:${String(enabled)}`);
+      },
+    },
+  );
+  const runtime = createProductionSettingsRuntime({
+    createSessionLease: () => ({
+      get: () => {
+        if (epoch !== 1) throw new Error("SESSION_REPLACED");
+        return { storeCode: "S1", deviceCode: "IPAD-1", permissionCodes };
+      },
+    }),
+    control,
+    runDangerousExclusive: (operation) => operation(),
+  });
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+  await presenter.setSquareDirectEnabled(true);
+  assert.deepEqual(events, ["load", "guarded:true", "refresh", "load"]);
+
+  // 会话期间权限被收回：页面还显示着开关，也写不进去。
+  permissionCodes = ["Permissions.PosTerminal.Settings.View"];
+  events.length = 0;
+  await presenter.setSquareDirectEnabled(false);
+  await presenter.refreshSquareDirect();
+  assert.equal(events.includes("guarded:false") || events.includes("refresh"), false);
+
+  epoch = 2;
+  events.length = 0;
+  for (const listener of [...listeners]) listener();
+  await Promise.resolve();
+  assert.deepEqual(events, []);
+});
+
 test("控制端没有总部设置端口时，presenter 视为不支持（posSettings 为 null）", async () => {
   const runtime = createProductionSettingsRuntime({
     createSessionLease: () => ({

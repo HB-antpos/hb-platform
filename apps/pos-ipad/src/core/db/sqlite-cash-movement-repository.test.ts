@@ -64,11 +64,14 @@ function commitOf(overrides: Partial<BuildCashMovementInput> = {}): CashMovement
   });
 }
 
-test("迁移登记：现金进出迁移已登记（其后只有 M62 分期移交），SQL 与共享 DDL 字节一致，版本号连续", () => {
+test("迁移登记：现金进出迁移已登记（其后是 M62 分期移交、M63 付款引用号），SQL 与共享 DDL 字节一致，版本号连续", () => {
   assert.ok(CASH_MOVEMENT_MIGRATION);
-  // M62（分期移交）追加在现金进出之后；现金进出迁移必须紧邻其前，内容与共享 DDL 一致。
-  assert.equal(POS_DATABASE_MIGRATIONS.at(-2), CASH_MOVEMENT_MIGRATION);
-  assert.equal(POS_DATABASE_MIGRATIONS.at(-1)?.name, "M62_installment_action_parking");
+  // M62（分期移交）、M63（付款引用号）追加在现金进出之后；现金进出迁移必须紧邻其前，内容与共享 DDL 一致。
+  assert.equal(POS_DATABASE_MIGRATIONS.at(-3), CASH_MOVEMENT_MIGRATION);
+  assert.deepEqual(POS_DATABASE_MIGRATIONS.slice(-2).map((migration) => migration.name), [
+    "M62_installment_action_parking",
+    "M63_payment_request_reference",
+  ]);
   assert.equal(CASH_MOVEMENT_MIGRATION.sql, CASH_MOVEMENT_MIGRATION_SQL);
   const versions = POS_DATABASE_MIGRATIONS.map((migration) => migration.version);
   assert.deepEqual(versions, versions.map((_, index) => index + 1));

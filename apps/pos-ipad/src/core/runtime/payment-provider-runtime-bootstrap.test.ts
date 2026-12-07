@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { SquareDirectGateway } from "../../features/payments/square/direct";
 import type { VoucherProtectedTokenPort } from "../../features/payments/voucher";
 import type { HbposTransport } from "../api";
 
@@ -24,6 +25,47 @@ test("持久化成功后更新共享快照，原 provider registry 即时切换�
   methods = { useManualCard: false, giftCardEnabled: false };
   assert.equal(bootstrap.providers.getAvailability("square").available, true);
   assert.equal(bootstrap.providers.getAvailability("manual-card").available, false);
+});
+
+test("Square 直连只包住 Square 的请求；进付款页时按当前收款方式决定领令牌还是只补登", async () => {
+  let methods = { useManualCard: false, giftCardEnabled: false };
+  const wrapped: unknown[] = [];
+  const warmUps: (string | null)[] = [];
+  const squareDirect = {
+    wrap: (value: HbposTransport) => {
+      wrapped.push(value);
+      return value;
+    },
+    referenceForNewAttempt: (attemptId: string) => `REF-${attemptId}`,
+    warmUp: async (environment: string | null) => {
+      warmUps.push(environment);
+      throw new Error("后台准备失败不能影响付款页");
+    },
+  } as unknown as SquareDirectGateway;
+  const extra = {
+    provider: "square",
+    square: { environment: "sandbox", deviceId: "SQ", locationId: "LOC" },
+    linkly: { environment: "Sandbox" },
+  } as const;
+  const bootstrap = await createPaymentProviderRuntimeBootstrap({
+    transport, voucherProtectedTokens: voucherTokens, readPaymentMethods: () => methods, extra, squareDirect,
+  });
+  assert.deepEqual(wrapped, [transport]);
+  assert.equal(bootstrap.providers.get("square").requestReferenceForNewAttempt?.("attempt-1"), "REF-attempt-1");
+  bootstrap.prepareSquareDirect?.();
+  methods = { useManualCard: true, giftCardEnabled: false };
+  bootstrap.prepareSquareDirect?.();
+  const linkly = await createPaymentProviderRuntimeBootstrap({
+    transport, voucherProtectedTokens: voucherTokens, extra: { ...extra, provider: "linkly-cloud" }, squareDirect,
+  });
+  linkly.prepareSquareDirect?.();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(warmUps, ["Sandbox", null, null]);
+
+  // 没装直连时一切照旧：不取引用号，预热什么也不做。
+  const plain = await createPaymentProviderRuntimeBootstrap({ transport, voucherProtectedTokens: voucherTokens, extra });
+  assert.equal(plain.providers.get("square").requestReferenceForNewAttempt?.("attempt-1"), null);
+  plain.prepareSquareDirect?.();
 });
 
 test("手动刷卡替换已配置信用卡，购物券独立启用；分期禁止手动刷卡", async () => {

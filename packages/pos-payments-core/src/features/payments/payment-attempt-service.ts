@@ -410,6 +410,7 @@ export class PaymentAttemptService {
       binding,
       input,
       this.providerEnvironmentForNewAttempt(input.provider),
+      this.requestReferenceForNewAttempt(input, binding.attemptId),
     );
     // 受保护原支付引用只能在 action/在线门禁完成后、首次 Created 落库前注入。
     const created = await this.seedTrustedRefundReferences(
@@ -470,6 +471,25 @@ export class PaymentAttemptService {
       );
     }
     return value.trim();
+  }
+
+  /**
+   * Square 收款的商户引用号必须和幂等键一起在 Created 落库前定下来，恢复重放时内容才不会变。
+   * 取不到就不写，按旧格式创建；这里绝不能挡住收款。
+   */
+  private requestReferenceForNewAttempt(
+    input: StartPaymentAttemptInput,
+    attemptId: string,
+  ): string | null {
+    if (input.provider !== "square" || input.operation !== "purchase") return null;
+    try {
+      const reference = this.options.providers
+        .get(input.provider)
+        .requestReferenceForNewAttempt?.(attemptId);
+      return reference?.trim() ? reference.trim() : null;
+    } catch {
+      return null;
+    }
   }
 
   private async recoverAttemptOnce(
@@ -1405,6 +1425,7 @@ function attemptFromBinding(
   binding: PaymentActionBinding,
   input: StartPaymentAttemptInput,
   providerEnvironment: string | null,
+  providerRequestReference: string | null,
 ): PaymentAttempt {
   return {
     attemptId: binding.attemptId,
@@ -1420,6 +1441,8 @@ function attemptFromBinding(
     updatedAtIso: binding.createdAtIso,
     lastErrorCode: null,
     providerEnvironment,
+    // 没有引用号时不带这个字段，其他支付方式的记录和原来完全一样。
+    ...(providerRequestReference ? { providerRequestReference } : {}),
     providerAcknowledgedAtIso: null,
     receiptText: null,
     responseCode: null,

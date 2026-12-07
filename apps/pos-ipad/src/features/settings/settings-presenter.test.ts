@@ -35,6 +35,7 @@ import {
   type SettingsReceiptProfileDraft,
   type SettingsReceiptProfileSyncResult,
   type SettingsSnapshot,
+  type SettingsSquareDirectPort,
 } from "./settings-presenter";
 
 import {
@@ -44,6 +45,7 @@ import {
 import type { ApplicationLogDraft } from "@/core/logging/application-log";
 import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
+import type { SquareDirectView } from "@/features/payments/square/direct";
 import {
   SETTINGS_SQUARE_SANDBOX_CHECKOUT_DEVICES,
   type SettingsSquareDevice,
@@ -129,6 +131,142 @@ test("支付方式保存进行中冻结编辑与重复提交", async () => {
   await save;
   assert.equal(presenter.getState().paymentMethods.useManualCard, true);
   presenter.destroy();
+});
+
+/** 模拟网关：开关、领令牌和通知都按真实顺序发生。 */
+function squareDirectPort(
+  refreshOutcome: "refreshed" | "disabled" | "failed" = "refreshed",
+) {
+  const events: string[] = [];
+  const listeners = new Set<() => void>();
+  let view: SquareDirectView = {
+    supported: true,
+    enabled: false,
+    serverState: "unknown",
+    serverCheckedAtIso: null,
+    credentialValidUntilIso: null,
+    pendingCount: 0,
+  };
+  const port: SettingsSquareDirectPort = {
+    load: async () => view,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setEnabled: async (enabled) => {
+      events.push(`set:${String(enabled)}`);
+      view = { ...view, enabled, credentialValidUntilIso: null };
+    },
+    refresh: async () => {
+      events.push("refresh");
+      view = {
+        ...view,
+        serverState: refreshOutcome === "refreshed" ? "enabled" : refreshOutcome === "disabled" ? "disabled" : view.serverState,
+        credentialValidUntilIso: refreshOutcome === "refreshed" ? "2026-12-08T10:00:00.000Z" : null,
+      };
+      return { outcome: refreshOutcome, code: null };
+    },
+  };
+  return {
+    port,
+    events,
+    listeners,
+    publish: (patch: Partial<SquareDirectView>) => {
+      view = { ...view, ...patch };
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+test("Square 直连：打开后接着领令牌，关闭不领；状态跟着读到的视图走", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, { squareDirect: direct.port });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  assert.equal(presenter.getState().squareDirect, null);
+  await presenter.load();
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+
+  await presenter.setSquareDirectEnabled(true);
+  assert.deepEqual(direct.events, ["set:true", "refresh"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(presenter.getState().squareDirect?.serverState, "enabled");
+  assert.equal(presenter.getState().statusCode, "square-direct-on");
+
+  await presenter.setSquareDirectEnabled(false);
+  assert.deepEqual(direct.events, ["set:true", "refresh", "set:false"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+  assert.equal(presenter.getState().statusCode, "square-direct-off");
+  presenter.destroy();
+});
+
+test("Square 直连：总部没开、领取失败各有提示，本机开关保持打开；「重新检查」只领令牌", async () => {
+  for (const [outcome, expected] of [
+    ["disabled", "square-direct-hq-disabled"],
+    ["failed", "square-direct-refresh-failed"],
+  ] as const) {
+    const port = new FakeSettingsPort();
+    const direct = squareDirectPort(outcome);
+    Object.assign(port, { squareDirect: direct.port });
+    const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+    await presenter.load();
+    await presenter.setSquareDirectEnabled(true);
+    assert.equal(presenter.getState().statusCode, expected);
+    assert.equal(presenter.getState().squareDirect?.enabled, true);
+    await presenter.refreshSquareDirect();
+    assert.deepEqual(direct.events, ["set:true", "refresh", "refresh"]);
+    assert.equal(presenter.getState().statusCode, expected);
+    presenter.destroy();
+  }
+});
+
+test("Square 直连：保存被拒时不领令牌，开关显示实际值；没有权限不调用", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, {
+    squareDirect: {
+      ...direct.port,
+      setEnabled: async () => { throw new Error("PAYMENT_METHOD_SETTINGS_BLOCKED"); },
+    },
+  });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  await presenter.load();
+  await presenter.setSquareDirectEnabled(true);
+  assert.equal(presenter.getState().statusCode, "payment-method-settings-blocked");
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+  assert.deepEqual(direct.events, []);
+  presenter.destroy();
+
+  Object.assign(port, { squareDirect: direct.port });
+  const restricted = new SettingsPresenter({ permissions: [SETTINGS_VIEW_PERMISSION], port });
+  await restricted.load();
+  await restricted.setSquareDirectEnabled(true);
+  await restricted.refreshSquareDirect();
+  assert.equal(restricted.getState().statusCode, "permission-required");
+  assert.deepEqual(direct.events, []);
+  restricted.destroy();
+});
+
+test("Square 直连：登记完成后笔数自动更新；读取失败不影响设置页；离开后取消订阅", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, { squareDirect: direct.port });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  await presenter.load();
+  direct.publish({ pendingCount: 2 });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(presenter.getState().squareDirect?.pendingCount, 2);
+  presenter.destroy();
+  assert.equal(direct.listeners.size, 0);
+
+  Object.assign(port, {
+    squareDirect: { ...direct.port, load: async () => { throw new Error("secure store locked"); } },
+  });
+  const unreadable = new SettingsPresenter({ permissions: allPermissions, port });
+  await unreadable.load();
+  assert.equal(unreadable.getState().kind, "ready");
+  assert.equal(unreadable.getState().squareDirect, null);
+  unreadable.destroy();
 });
 
 test("支付方式保存运行时门禁错误映射为可操作提示，保留已保存值", async () => {

@@ -49,6 +49,7 @@ import {
   type SettingsLinklyTerminalAssignmentInput,
   type PaymentEnvironment,
   type SettingsScannerTestResult,
+  type SettingsSquareDirectPort,
   type SettingsSquareSetupControlPort,
   type SettingsSnapshot,
 } from "@/features/settings/settings-presenter";
@@ -92,6 +93,15 @@ type LeaseAwareClearSavedPrinter = (
   assertActive?: () => void,
 ) => Promise<SettingsClearSavedPrinterResult>;
 
+/** Square 直连的本机开关和状态。 */
+export type ProductionSquareDirectPort = Omit<SettingsSquareDirectPort, "setEnabled"> &
+  Readonly<{
+    /** 只负责落库和清令牌；封门、未决支付检查和审计由设置组合在外面做。 */
+    setEnabled(enabled: boolean): Promise<void>;
+    /** 换店检查前补登一次还没登记归属的结账，换了店就登记不上了。 */
+    settlePending(): Promise<void>;
+  }>;
+
 export type ProductionSettingsCompositionInput = Readonly<{
   paymentMethods?: Readonly<{
     load(): Promise<PaymentMethodSettings>;
@@ -123,6 +133,7 @@ export type ProductionSettingsCompositionInput = Readonly<{
   updateChannel: string;
   createId(): string;
   squareSetup?: SettingsSquareSetupPort | undefined;
+  squareDirect?: ProductionSquareDirectPort | undefined;
   linklySetup?:
     | (SettingsLinklySetupControlPort & SettingsLinklyPairingPort)
     | undefined;
@@ -496,6 +507,20 @@ export function createProductionSettingsComposition(
         );
       },
     } } : {}),
+    ...(input.squareDirect ? { squareDirectSwitch: {
+      save: (enabled: boolean) =>
+        auditedSettingChange(
+          {
+            section: "PAYMENT_TERMINAL",
+            action: "save-square-direct",
+            mode: "square",
+            summary: `squareDirect=${String(!enabled)}->${String(enabled)}`,
+          },
+          () => input.squareDirect!.setEnabled(enabled),
+          savedSettingChange,
+          false,
+        ),
+    } } : {}),
     ...(input.linklySetup
       ? {
           linklySetup: {
@@ -712,6 +737,7 @@ export function createProductionSettingsComposition(
   });
   const control: SettingsControlPort = Object.assign(productionControl, {
     ...(input.posSettings ? { posSettings: input.posSettings } : {}),
+    ...(input.squareDirect ? { squareDirect: input.squareDirect } : {}),
     ...(squareSetup
       ? {
           squareSetup: Object.freeze({

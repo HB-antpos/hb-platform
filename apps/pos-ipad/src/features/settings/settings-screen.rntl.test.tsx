@@ -42,6 +42,7 @@ import {
   type SettingsLinklySetupControlPort,
   type SettingsLinklyTerminalSelectionSnapshot,
   type SettingsSnapshot,
+  type SettingsSquareDirectPort,
   type SettingsSquareSetupControlPort,
 } from "./index";
 
@@ -57,6 +58,7 @@ import {
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import { pauseBleWhileSerial } from "@/core/peripherals/scanner/spp/pause-ble-while-serial";
 import { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
+import type { SquareDirectView } from "@/features/payments/square/direct";
 import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { ZellerTerminalBoundaryContext } from "@/features/zeller-terminal/zeller-terminal-boundary";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
@@ -143,6 +145,84 @@ describe("SettingsScreen", () => {
     await fireEvent.press(screen.getByTestId("settings-payment-methods-save"));
     await waitFor(() => expect(saved).toEqual([{ useManualCard: true, giftCardEnabled: true }]));
     expect(presenter.getState().paymentMethods.useManualCard).toBe(true);
+  });
+
+  it("直接连接 Square：关着只有一行开关，打开后显示总部设置、有效期、待登记笔数和重新检查", async () => {
+    const port = new ScreenSettingsPort();
+    const direct = screenSquareDirectPort();
+    Object.assign(port, { squareDirect: direct.port });
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    const toggle = screen.getByTestId("settings-square-direct-switch");
+    expect(toggle.props.value).toBe(false);
+    expect(toggle.props.disabled).toBe(false);
+    expect(screen.queryByTestId("settings-square-direct-store")).toBeNull();
+    expect(screen.queryByTestId("settings-square-direct-check")).toBeNull();
+
+    await fireEvent(toggle, "valueChange", true);
+    await waitFor(() => expect(screen.getByText("可以直接连接 Square 收款了")).toBeTruthy());
+    expect(direct.calls).toEqual(["set:true", "refresh"]);
+    expect(within(screen.getByTestId("settings-square-direct-store")).getByText("已打开")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("settings-square-direct-valid-until")).queryByText("还没有授权"),
+    ).toBeNull();
+    expect(within(screen.getByTestId("settings-square-direct-pending")).getByText("0 笔收款")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("settings-square-direct-check"));
+    await waitFor(() => expect(direct.calls).toEqual(["set:true", "refresh", "refresh"]));
+  });
+
+  it("直接连接 Square：没接直连不显示；设备号不合规或没启用 Square 时灰显并说明；已打开的随时能关", async () => {
+    const without = createPresenter(new ScreenSettingsPort());
+    await without.load();
+    const plain = await render(<SettingsScreen locale="zh" presenter={without} />);
+    await fireEvent.press(plain.getByTestId("settings-nav-payments"));
+    expect(plain.queryByTestId("settings-square-direct")).toBeNull();
+
+    for (const [view, paymentProvider, hint, disabled] of [
+      [{ supported: false }, "square", "本机的设备号不能用于直接连接，请联系总部。", true],
+      [{}, "linkly", "请先在本机保存并启用 Square。", true],
+      [{ enabled: true }, "linkly", "请先在本机保存并启用 Square。", false],
+    ] as const) {
+      const port = new ScreenSettingsPort();
+      port.snapshotValue = { ...snapshot(), paymentProvider };
+      Object.assign(port, { squareDirect: screenSquareDirectPort(view).port });
+      const presenter = createPresenter(port);
+      await presenter.load();
+      const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+      await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+      expect(screen.getByTestId("settings-square-direct-hint")).toHaveTextContent(hint);
+      expect(screen.getByTestId("settings-square-direct-switch").props.disabled).toBe(disabled);
+      await screen.unmount();
+    }
+  });
+
+  it("直接连接 Square：关了开关仍显示待登记笔数；清除设备注册的确认框提醒，但不挡操作", async () => {
+    const port = new ScreenSettingsPort();
+    const direct = screenSquareDirectPort({ pendingCount: 3 });
+    Object.assign(port, { squareDirect: direct.port });
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    expect(within(screen.getByTestId("settings-square-direct-pending")).getByText("3 笔收款")).toBeTruthy();
+    expect(screen.queryByTestId("settings-square-direct-store")).toBeNull();
+
+    await act(async () => { presenter.requestDeviceRegistrationReset(); });
+    expect(screen.getByTestId("settings-square-direct-pending-warning")).toHaveTextContent(
+      "还有 3 笔 Square 收款没有向总部登记。继续操作后，这些收款不能再从收银端退款。",
+    );
+    await fireEvent.changeText(
+      screen.getByTestId("settings-device-registration-reset-barcode"),
+      "EMPLOYEE-1",
+    );
+    expect(screen.getByTestId("settings-confirm").props.accessibilityState?.disabled).not.toBe(true);
+
+    await act(async () => { presenter.cancelConfirmation(); });
+    await act(async () => { presenter.requestCatalogReset(); });
+    expect(screen.queryByTestId("settings-square-direct-pending-warning")).toBeNull();
   });
 
   it("通用分区网络卡片提供只读网络检测入口，不受重新绑定权限限制", async () => {
@@ -4280,6 +4360,33 @@ function createPresenter(port: ScreenSettingsPort): SettingsPresenter {
   });
   presenters.push(presenter);
   return presenter;
+}
+
+function screenSquareDirectPort(initial: Partial<SquareDirectView> = {}) {
+  const calls: string[] = [];
+  let view: SquareDirectView = {
+    supported: true,
+    enabled: false,
+    serverState: "unknown",
+    serverCheckedAtIso: null,
+    credentialValidUntilIso: null,
+    pendingCount: 0,
+    ...initial,
+  };
+  const port: SettingsSquareDirectPort = {
+    load: async () => view,
+    subscribe: () => () => undefined,
+    setEnabled: async (enabled) => {
+      calls.push(`set:${String(enabled)}`);
+      view = { ...view, enabled };
+    },
+    refresh: async () => {
+      calls.push("refresh");
+      view = { ...view, serverState: "enabled", credentialValidUntilIso: "2026-12-08T10:00:00.000Z" };
+      return { outcome: "refreshed", code: null };
+    },
+  };
+  return { calls, port };
 }
 
 class ScreenSettingsPort implements SettingsControlPort {
