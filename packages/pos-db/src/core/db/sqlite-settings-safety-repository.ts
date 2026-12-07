@@ -37,7 +37,13 @@ export class SqliteSettingsSafetyRepository {
                THEN 1
                ELSE 0
              END
-           ) AS invalid_line_count
+           ) AS invalid_line_count,
+           EXISTS (
+             SELECT 1
+             FROM payment_order_draft_bindings closed_draft
+             WHERE closed_draft.order_guid = orders.order_guid
+               AND closed_draft.state IN ('Abandoned', 'CancelledClosed')
+           ) AS closed_payment_draft
          FROM local_orders orders
          LEFT JOIN local_order_lines lines
            ON lines.order_guid = orders.order_guid
@@ -150,6 +156,7 @@ type OrderSafetyRow = Readonly<{
   sale_line_count: unknown;
   return_line_count: unknown;
   invalid_line_count: unknown;
+  closed_payment_draft: unknown;
 }>;
 
 type PaymentSafetyRow = Readonly<{
@@ -259,7 +266,16 @@ function countPendingOrders(
     ) {
       throw new Error("Invalid persisted settings safety order lines.");
     }
+    const closedPaymentDraft = sqliteBoolean(
+      row.closed_payment_draft,
+      "closed payment draft",
+    );
     if (state === "Synced") continue;
+    // 付款草稿已关闭（终端明确取消、从未付款即放弃、全额冲正后关闭）时，订单按设计永久停在
+    // Draft/Completing：不进上传队列，同步记录、本机历史、支付恢复中心都不显示，也没有任何操作能清掉它。
+    // 算作「待同步销售」会让换分店、重新注册永远被挡（12-07 联想 1042-0713 实测）。钱的事实不靠这里把关：
+    // 这类订单上任何未决的付款尝试仍由下面的未决支付计数照常阻断。
+    if ((state === "Draft" || state === "Completing") && closedPaymentDraft) continue;
     // 一笔订单若同时包含销售和退货行，两类风险都必须显式保留。
     if (saleLineCount > 0) {
       pendingSaleCount = incrementSafe(
@@ -559,6 +575,15 @@ function nonNegativeInteger(value: unknown, label: string): number {
     throw new Error(`Invalid persisted settings safety ${label}.`);
   }
   return parsed;
+}
+
+/** SQLite 的 EXISTS 只会是 0 / 1；其它值说明查询或驱动异常，失败关闭。 */
+function sqliteBoolean(value: unknown, label: string): boolean {
+  const parsed = safeInteger(value, label);
+  if (parsed !== 0 && parsed !== 1) {
+    throw new Error(`Invalid persisted settings safety ${label}.`);
+  }
+  return parsed === 1;
 }
 
 function incrementSafe(value: number, label: string): number {

@@ -411,6 +411,76 @@ test("PosDatabase.settingsSafety 仅暴露窄只读仓储", async () => {
   }
 });
 
+test("真实 SQLite：付款草稿已关闭的订单不再算待同步销售，进行中与无绑定的草稿照旧阻断", async () => {
+  await withMigratedDatabase(async (connection) => {
+    // 12-07 联想 1042-0713：付款取消后的草稿单按设计永久停在 Draft/Completing，
+    // 却被算成「待同步销售」，换分店永远过不去（同步记录里看不到、也没有任何操作能清掉）。
+    await insertOrder(connection, "abandoned-draft", "Draft", "sale");
+    await insertAudit(connection, "abandon-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "abandoned-draft",
+      state: "Abandoned",
+      auditEventId: "abandon-audit",
+    });
+    await insertOrder(connection, "cancelled-draft", "Completing", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "terminal-cancelled",
+      orderGuid: "cancelled-draft",
+      state: "Cancelled",
+    });
+    await insertAudit(connection, "close-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "cancelled-draft",
+      state: "CancelledClosed",
+      auditEventId: "close-audit",
+      closeAttemptId: "terminal-cancelled",
+    });
+
+    assert.deepEqual(
+      await new SqliteSettingsSafetyRepository(connection).read(),
+      {
+        pendingDurableWriteCount: 0,
+        pendingReturnCount: 0,
+        pendingSaleCount: 0,
+        unresolvedPaymentCount: 0,
+        paymentConfigurationSensitiveOrderCount: 0,
+      },
+    );
+
+    // 进行中的付款草稿、没有付款绑定的草稿仍是待处理；关闭草稿上若有未决付款，照样由未决支付计数阻断。
+    // 草稿关闭后触发器禁止再插付款尝试，所以未决付款要在关闭前落库（模拟脏数据），
+    // 证明这里只放行「待同步销售」，不放行钱的事实。
+    await insertOrder(connection, "active-draft", "Draft", "sale");
+    await insertDraftBinding(connection, {
+      orderGuid: "active-draft",
+      state: "Active",
+    });
+    await insertOrder(connection, "unbound-draft", "Draft", "sale");
+    await insertOrder(connection, "closed-unknown-draft", "Completing", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "closed-unknown-cancelled",
+      orderGuid: "closed-unknown-draft",
+      state: "Cancelled",
+    });
+    await insertPaymentAttempt(connection, {
+      attemptId: "closed-draft-unknown",
+      orderGuid: "closed-unknown-draft",
+      state: "Unknown",
+    });
+    await insertAudit(connection, "closed-unknown-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "closed-unknown-draft",
+      state: "CancelledClosed",
+      auditEventId: "closed-unknown-audit",
+      closeAttemptId: "closed-unknown-cancelled",
+    });
+
+    const blocked = await new SqliteSettingsSafetyRepository(connection).read();
+    assert.equal(blocked.pendingSaleCount, 2);
+    assert.equal(blocked.unresolvedPaymentCount, 1);
+  });
+});
+
 async function insertOrder(
   connection: SqliteConnectionPort,
   orderGuid: string,
@@ -532,6 +602,42 @@ async function insertOutbox(
       next_attempt_at_iso, created_at_iso, updated_at_iso
     ) VALUES (?, ?, 'audit-batch', '{}', ?, 0, ?, ?, ?)`,
     [messageId, `${messageId}-aggregate`, state, NOW, NOW, NOW],
+  );
+}
+
+async function insertDraftBinding(
+  connection: SqliteConnectionPort,
+  input: Readonly<{
+    orderGuid: string;
+    state: "Active" | "Abandoned" | "CancelledClosed";
+    auditEventId?: string;
+    closeAttemptId?: string;
+  }>,
+): Promise<void> {
+  const abandoned = input.state === "Abandoned";
+  const closed = input.state === "CancelledClosed";
+  await connection.run(
+    `INSERT INTO payment_order_draft_bindings (
+      draft_id, request_fingerprint, pricing_state_json, order_guid,
+      store_code, device_code, state,
+      abandon_action_id, abandon_audit_event_id, abandoned_at_iso,
+      close_action_id, close_attempt_id, close_audit_event_id, closed_at_iso,
+      created_at_iso
+    ) VALUES (?, ?, '{}', ?, 'STORE-1', 'DEVICE-1', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      `${input.orderGuid}-draft`,
+      `${input.orderGuid}-fingerprint`,
+      input.orderGuid,
+      input.state,
+      abandoned ? `${input.orderGuid}-abandon` : null,
+      abandoned ? (input.auditEventId ?? null) : null,
+      abandoned ? NOW : null,
+      closed ? `${input.orderGuid}-close` : null,
+      closed ? (input.closeAttemptId ?? null) : null,
+      closed ? (input.auditEventId ?? null) : null,
+      closed ? NOW : null,
+      NOW,
+    ],
   );
 }
 
