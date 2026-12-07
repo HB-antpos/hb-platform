@@ -1380,6 +1380,123 @@ test("分期开单扣首付前先过服务端拒收规则：0 元行 / 超长文
   }
 });
 
+/** 刷卡首付，没有指定通道（由支付适配器按已配置的通道选）。 */
+const CARD_DEPOSIT = {
+  draftRevision: 1,
+  customerName: "Customer",
+  customerPhone: "0400000000",
+  note: null,
+  downPaymentCents: 2_000,
+  method: "card" as const,
+  voucherReference: null,
+  voucherReservationToken: null,
+};
+const DIRECT_DEPOSIT = { ...CARD_DEPOSIT, cardProvider: "square" as const };
+
+test("Square 直连打开、POS API 没有回应：首付不扣款、不留待恢复记录，收银台不会被锁住", async () => {
+  for (const [name, status, code] of [
+    ["连不上", null, "online-required"],
+    ["网关 503", 503, "service-unavailable"],
+  ] as const) {
+    const harness = createHarness({
+      squareDirect: { isEnabled: () => true, prepare: () => undefined },
+      ...(status === null ? {} : { capabilityErrorStatus: status }),
+    });
+    harness.api.capabilityTransportFails = status === null;
+    await assert.rejects(
+      workflowOf(harness.runtime.createPresenter()).create(DIRECT_DEPOSIT),
+      (error: unknown) => error instanceof InstallmentWorkflowError && error.code === code,
+      name,
+    );
+    assert.equal(harness.payments.beginCalls, 0, name);
+    assert.equal(harness.actionStore.createdCandidates.length, 0, name);
+    assert.equal(harness.actionStore.getCurrent(), null, name);
+  }
+});
+
+test("Square 直连打开、POS API 正常：扣首付前确认一次，没指定通道的刷卡也算，之后照常建单", async () => {
+  for (const input of [DIRECT_DEPOSIT, CARD_DEPOSIT]) {
+    const harness = createHarness({
+      squareDirect: { isEnabled: () => true, prepare: () => undefined },
+    });
+    await workflowOf(harness.runtime.createPresenter()).create(input);
+    assert.equal(harness.api.capabilityCalls, 1);
+    assert.equal(harness.payments.beginCalls, 1);
+    assert.ok(
+      harness.events.indexOf("capabilities") < harness.events.indexOf("payments-begin"),
+      "确认在扣款之前",
+    );
+  }
+});
+
+test("直连没打开，或首付不走 Square：不多发请求，能力接口坏了也不影响收款", async () => {
+  const off = { isEnabled: () => false, prepare: () => undefined };
+  const on = { isEnabled: () => true, prepare: () => undefined };
+  for (const [name, squareDirect, input] of [
+    ["没装直连", undefined, DIRECT_DEPOSIT],
+    ["本机开关关着", off, DIRECT_DEPOSIT],
+    ["Linkly", on, { ...CARD_DEPOSIT, cardProvider: "linkly-cloud" as const }],
+    ["购物券", on, { ...CARD_DEPOSIT, method: "voucher" as const, voucherReference: "VOUCHER-CODE-ONLY" }],
+  ] as const) {
+    const harness = createHarness({
+      ...(squareDirect ? { squareDirect } : {}),
+      capabilityErrorStatus: 503,
+    });
+    await workflowOf(harness.runtime.createPresenter()).create(input);
+    assert.equal(harness.api.capabilityCalls, 0, name);
+    assert.equal(harness.payments.beginCalls, 1, name);
+  }
+});
+
+test("首付记下后还没扣款就中断：恢复时同样先确认 POS API，没有回应就原样留着", async () => {
+  const harness = createHarness({
+    squareDirect: { isEnabled: () => true, prepare: () => undefined },
+  });
+  harness.actionStore.failNextTransitionTo = "ProviderPending";
+  await assert.rejects(workflowOf(harness.runtime.createPresenter()).create(DIRECT_DEPOSIT));
+  assert.equal(harness.actionStore.getCurrent()?.state, "Created");
+  assert.equal(harness.payments.beginCalls, 0);
+
+  harness.api.capabilityTransportFails = true;
+  const restarted = workflowOf(harness.rebuildRuntime().createPresenter());
+  await assert.rejects(
+    restarted.recoverBlocking(),
+    (error: unknown) => error instanceof InstallmentWorkflowError && error.code === "online-required",
+  );
+  assert.equal(harness.actionStore.getCurrent()?.state, "Created");
+  assert.equal(harness.payments.beginCalls, 0);
+
+  harness.api.capabilityTransportFails = false;
+  await restarted.recoverBlocking();
+  assert.equal(harness.payments.beginCalls, 1);
+  assert.equal(harness.actionStore.getCurrent(), null);
+});
+
+test("首付已经开始扣款：恢复只查原来那笔，不因为 POS API 的能力接口坏了而查不了", async () => {
+  const harness = createHarness({
+    squareDirect: { isEnabled: () => true, prepare: () => undefined },
+    paymentOutcomes: ["unknown", "approved"],
+  });
+  const workflow = workflowOf(harness.runtime.createPresenter());
+  await assert.rejects(workflow.create(DIRECT_DEPOSIT));
+  assert.equal(harness.actionStore.getCurrent()?.state, "Unknown");
+  harness.api.capabilityTransportFails = true;
+  await workflow.recoverBlocking();
+  assert.equal(harness.payments.recoverCalls, 1);
+  assert.equal(harness.actionStore.getCurrent(), null);
+});
+
+test("进分期付款页和分期管理页都会在后台准备 Square 直连", () => {
+  let prepared = 0;
+  const harness = createHarness({
+    squareDirect: { isEnabled: () => true, prepare: () => void (prepared += 1) },
+  });
+  harness.runtime.createPresenter();
+  assert.equal(prepared, 1);
+  harness.runtime.createCheckoutPresenter(null);
+  assert.equal(prepared, 2);
+});
+
 test("分期开单：正好在服务端列宽上限的内容照常通过（不误伤）", async () => {
   const harness = createHarness();
   harness.cart.linePatch = {
@@ -4783,7 +4900,16 @@ class ScriptedApi {
       options.cancelClaimCommitTransportFailsOnce ?? false;
   }
 
+  /** 读能力位的次数；Square 直连用它确认 POS API 现在连得上。 */
+  public capabilityCalls = 0;
+  public capabilityTransportFails = false;
+
   public async getCapabilities() {
+    this.capabilityCalls += 1;
+    this.events.push("capabilities");
+    if (this.capabilityTransportFails) {
+      throw new HbposApiError("offline", { kind: "transport" });
+    }
     if (this.capabilityErrorStatus !== null) {
       throw new HbposApiError("capabilities unavailable", {
         kind: "http",
@@ -5279,6 +5405,7 @@ function createHarness(options: Readonly<{
   useAtomicFinalizer?: boolean;
   finalizerFailsOnce?: boolean;
   capturePerformance?: boolean;
+  squareDirect?: ProductionInstallmentRuntimeDependencies["squareDirect"];
 }> = {}) {
   const currentCashier = new CurrentCashierSession();
   activateCashier(currentCashier, options.permissions ?? ALL_PERMISSIONS);
@@ -5358,6 +5485,7 @@ function createHarness(options: Readonly<{
       : {}),
     actionStore,
     payments,
+    ...(options.squareDirect ? { squareDirect: options.squareDirect } : {}),
     ...(options.receiptReprint
       ? { receiptReprint: options.receiptReprint }
       : {}),

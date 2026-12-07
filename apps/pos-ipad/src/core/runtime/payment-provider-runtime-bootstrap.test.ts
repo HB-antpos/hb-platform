@@ -31,7 +31,9 @@ test("Square 直连只包住 Square 的请求；进付款页时按当前收款�
   let methods = { useManualCard: false, giftCardEnabled: false };
   const wrapped: unknown[] = [];
   const warmUps: (string | null)[] = [];
+  let enabled = true;
   const squareDirect = {
+    isEnabled: () => enabled,
     wrap: (value: HbposTransport) => {
       wrapped.push(value);
       return value;
@@ -52,6 +54,9 @@ test("Square 直连只包住 Square 的请求；进付款页时按当前收款�
   });
   assert.deepEqual(wrapped, [transport]);
   assert.equal(bootstrap.providers.get("square").requestReferenceForNewAttempt?.("attempt-1"), "REF-attempt-1");
+  assert.equal(bootstrap.isSquareDirectEnabled?.(), true);
+  enabled = false;
+  assert.equal(bootstrap.isSquareDirectEnabled?.(), false, "每次都读当前开关，不缓存");
   bootstrap.prepareSquareDirect?.();
   methods = { useManualCard: true, giftCardEnabled: false };
   bootstrap.prepareSquareDirect?.();
@@ -65,6 +70,7 @@ test("Square 直连只包住 Square 的请求；进付款页时按当前收款�
   // 没装直连时一切照旧：不取引用号，预热什么也不做。
   const plain = await createPaymentProviderRuntimeBootstrap({ transport, voucherProtectedTokens: voucherTokens, extra });
   assert.equal(plain.providers.get("square").requestReferenceForNewAttempt?.("attempt-1"), null);
+  assert.equal(plain.isSquareDirectEnabled?.(), false);
   plain.prepareSquareDirect?.();
 });
 

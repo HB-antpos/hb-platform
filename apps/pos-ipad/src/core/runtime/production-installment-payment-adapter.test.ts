@@ -15,6 +15,17 @@ import {
 } from "./production-installment-payment-adapter";
 import type { PersistedInstallmentAction } from "./production-installment-runtime";
 import { ManualCardPaymentAdapter } from "@/features/payments/manual/manual-card-payment-adapter";
+import { SquareDirectCredentialStore } from "@/features/payments/square/direct/square-direct-credential-store";
+import { SquareDirectGateway } from "@/features/payments/square/direct/square-direct-gateway";
+import {
+  FakePosApi,
+  FakeSquare,
+  MemorySecureStore,
+  MemoryState,
+  offlineError,
+  settleMicrotasks,
+  VirtualClock,
+} from "@/features/payments/square/direct/square-direct-test-support";
 import { SquarePaymentAdapter } from "@/features/payments/square/square-payment-adapter";
 import { ZellerPaymentAdapter } from "@/features/payments/zeller/zeller-payment-adapter";
 import { ZellerTerminalRegistry } from "@/features/payments/zeller/zeller-terminal-registry";
@@ -995,6 +1006,170 @@ test("Square 分期续付（真适配器）：环境随 Created 落库，请求�
   assert.equal(h.calls.length, 4);
 });
 
+/** 直连引用号要求设备号里含门店号（服务端按它核对归属），所以用真实格式的设备号。 */
+const SQUARE_DIRECT_DEVICE = { storeCode: "1042", deviceCode: "POS_1042_0047" };
+
+/** 真的直连网关 + 真的 Square 适配器，只有网络是假的。 */
+async function squareDirectHarness(input: Readonly<{
+  enabled: boolean;
+  square: FakeSquare["handler"];
+  api?: FakePosApi["handler"];
+}>) {
+  const clock = new VirtualClock();
+  const device = SQUARE_DIRECT_DEVICE;
+  const credentials = new SquareDirectCredentialStore(new MemorySecureStore(), device, clock.now);
+  await credentials.save("Production", "test-square-token-value", clock.nowMs + 8 * 3_600_000);
+  const state = new MemoryState();
+  state.settings = { enabled: input.enabled, serverState: "enabled", serverCheckedAtIso: null };
+  const square = new FakeSquare(input.square);
+  const api = new FakePosApi(input.api ?? (() => ({})));
+  const gateway = new SquareDirectGateway({
+    api,
+    http: square.client,
+    credentials,
+    state,
+    device,
+    nowMs: clock.now,
+    sleep: clock.sleep,
+    random: () => 0.5,
+    report: () => undefined,
+  });
+  await gateway.initialize();
+  const adapter = new SquarePaymentAdapter(
+    gateway.wrap(api),
+    async () => ({
+      environment: "Production",
+      deviceId: "device:terminal-1",
+      locationId: "location-1",
+    }),
+    "Production",
+    {
+      nowMs: clock.now,
+      sleep: async () => undefined,
+      referenceForNewAttempt: (attemptId) => gateway.referenceForNewAttempt(attemptId),
+    },
+  );
+  return { adapter, api, square, state, gateway };
+}
+
+const directCheckout = (status: string) => ({
+  status: 200,
+  body: {
+    checkout: {
+      id: SQUARE_CHECKOUT_ID,
+      status,
+      payment_ids: status === "COMPLETED" ? [SQUARE_PAYMENT_ID] : [],
+      amount_money: { amount: 2_500, currency: "AUD" },
+    },
+  },
+});
+const directPayment = {
+  status: 200,
+  body: {
+    payment: {
+      id: SQUARE_PAYMENT_ID,
+      status: "COMPLETED",
+      approved_money: { amount: 2_500, currency: "AUD" },
+      total_money: { amount: 2_500, currency: "AUD" },
+      card_details: { auth_result_code: "456321", card: { card_brand: "VISA" } },
+      updated_at: "2026-07-29T01:02:30Z",
+    },
+  },
+};
+
+test("Square 直连打开：分期首付和续付都直接向 Square 收款，引用号带设备号并随 Created 冻结", async () => {
+  for (const action of [squareDownPaymentAction(), paymentAction("card", "square")]) {
+    const store = new MemoryAttemptStore(action);
+    let polls = 0;
+    const h = await squareDirectHarness({
+      enabled: true,
+      square: (request) =>
+        request.url.includes("/payments/")
+          ? directPayment
+          : directCheckout(request.method === "GET" && (polls += 1) > 1 ? "COMPLETED" : "PENDING"),
+    });
+
+    const result = await squareInstallmentAdapter(store, h.adapter).beginOrRecover(ACTION_ID);
+    await settleMicrotasks();
+
+    assert.equal(result.kind, "approved");
+    const attempt = store.plans.get(ACTION_ID)!.attempts[0]!.attempt;
+    const reference = h.gateway.referenceForNewAttempt(attempt.attemptId);
+    assert.ok(reference?.startsWith("POS_1042_0047-"));
+    assert.equal(attempt.references.txnRef, reference);
+    const created = JSON.parse(h.square.calls[0]!.request.body!) as Readonly<{
+      idempotency_key: string;
+      checkout: Readonly<{ reference_id: string; note: string }>;
+    }>;
+    assert.equal(created.idempotency_key, attempt.idempotencyKey);
+    assert.equal(created.checkout.reference_id, reference);
+    // 备注里既有本机引用号，也有分期单号，对账时两边都能查。
+    assert.ok(created.checkout.note.includes(reference!));
+    assert.ok(created.checkout.note.includes(INSTALLMENT_GUID));
+    // 收款全程没有经过 POS API，只在后台登记归属。
+    assert.ok(!h.api.lines().includes("POST /api/v1/square/checkouts"));
+    assert.equal(
+      h.api.lines()[0],
+      `POST /api/v1/square/checkouts/${SQUARE_CHECKOUT_ID}/origin`,
+    );
+    // 引用号只是发给 Square 的，上报的刷卡凭据仍以 Square 付款号为准。
+    assert.ok(result.kind === "approved" && "payment" in result);
+    assert.equal(result.payment.cardTransactions?.[0]?.txnRef, SQUARE_PAYMENT_ID);
+  }
+});
+
+test("Square 直连创建没有回音：先用原请求问 POS API，都没结果才记未知；恢复时开关已关，内容也不变", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  let offline = true;
+  const h = await squareDirectHarness({
+    enabled: true,
+    square: () => Promise.reject(new Error("Network request failed")),
+    api: (request) => {
+      if (offline) throw offlineError();
+      return request.url.includes("/payments/") ? squarePayment() : squareCheckout("COMPLETED");
+    },
+  });
+  const adapter = squareInstallmentAdapter(store, h.adapter);
+
+  assert.deepEqual(await adapter.beginOrRecover(ACTION_ID), { kind: "unknown" });
+  await h.gateway.setEnabled(false);
+  offline = false;
+  assert.equal((await adapter.recoverBlocking(ACTION_ID)).kind, "approved");
+
+  const creates = h.api.calls.filter((call) => call.url === "/api/v1/square/checkouts");
+  assert.equal(creates.length, 2);
+  assert.deepEqual(creates[0]!.data, creates[1]!.data);
+  assert.match((creates[1]!.data as { referenceId: string }).referenceId, /^POS_1042_0047-/u);
+});
+
+test("没开直连时分期照旧发分期单号；之后打开开关，恢复旧付款也不换引用号", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  let offline = true;
+  const h = await squareDirectHarness({
+    enabled: false,
+    square: () => Promise.reject(new Error("不该请求 Square")),
+    api: (request) => {
+      if (offline) throw offlineError();
+      return request.url.includes("/payments/") ? squarePayment() : squareCheckout("COMPLETED");
+    },
+  });
+  const adapter = squareInstallmentAdapter(store, h.adapter);
+
+  assert.deepEqual(await adapter.beginOrRecover(ACTION_ID), { kind: "unknown" });
+  assert.equal(store.plans.get(ACTION_ID)!.attempts[0]!.attempt.references.txnRef, null);
+  h.state.settings = { ...h.state.settings, enabled: true };
+  await h.gateway.initialize();
+  offline = false;
+  assert.equal((await adapter.recoverBlocking(ACTION_ID)).kind, "approved");
+
+  const creates = h.api.calls.filter((call) => call.url === "/api/v1/square/checkouts");
+  assert.equal(creates.length, 2);
+  for (const call of creates) {
+    assert.equal((call.data as { referenceId: string }).referenceId, INSTALLMENT_GUID);
+  }
+  assert.ok(h.square.calls.every(({ request }) => request.method === "GET"));
+});
+
 test("Square 分期付款：顾客在终端上取消就按未付款收尾，不进入需要恢复", async () => {
   const store = new MemoryAttemptStore(paymentAction("card", "square"));
   const h = squareHarness([
@@ -1206,6 +1381,8 @@ test("取消按 paymentGuid 精确绑定现金/Square/券原付款，先完成 p
     ]),
   );
   const square = new ScriptedProvider("square");
+  // Square 直连打开也一样：引用号只给新收款，退款的引用由原付款凭据决定。
+  Object.assign(square, { requestReferenceForNewAttempt: () => "POS_1042_0047-REF" });
   square.refundResults.push(
     approvedCardResult(
       "square",
@@ -1274,6 +1451,7 @@ test("取消按 paymentGuid 精确绑定现金/Square/券原付款，先完成 p
     square.calls[0]?.attempt.references.paymentId,
     "ORIGINAL-SQUARE-PAYMENT",
   );
+  assert.equal(square.calls[0]?.attempt.references.txnRef, null);
   assert.equal(voucher.calls[0]?.attempt.operation, "refund");
   // 中文注释：服务端按 VOUCHER_REFUND:{券码} 核验新签发退款券；裸券码会被拒绝。
   assert.equal(

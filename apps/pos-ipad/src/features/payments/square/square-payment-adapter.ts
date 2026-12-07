@@ -291,7 +291,8 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
     }
     // 引用号只用落库时冻结的那一个：没有就按旧格式发订单号，不能因为现在开了直连就换，
     // 否则恢复重放时同一个幂等键带着不同内容，Square 会拒绝。
-    const reference = attempt.providerRequestReference ?? null;
+    // 销售冻结在单独的列里（订单上传要求 Square 的 txnRef 为空），分期没有这个限制，冻结在 txnRef。
+    const reference = attempt.providerRequestReference ?? attempt.references.txnRef;
     // 中文注释：响应丢失后的恢复仍进入本方法，但请求体只复用耐久 attempt 的同一幂等键。
     const request: SquareCreateCheckoutRequest = {
       environment: configuration.environment,

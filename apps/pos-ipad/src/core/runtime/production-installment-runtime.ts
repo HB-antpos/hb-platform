@@ -452,6 +452,12 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   snapshotRepository?: SqliteInstallmentSnapshotRepository;
   actionStore: InstallmentActionStorePort;
   payments: InstallmentMutationPaymentPort;
+  /** Square 直连；缺省表示刷卡一定经过 POS API。 */
+  squareDirect?: Readonly<{
+    isEnabled(): boolean;
+    /** 进分期付款页时在后台领令牌、补登归属；不等结果、不抛异常。 */
+    prepare(): void;
+  }>;
   /** 仅将服务端当前未确认 session 强匹配到旧账本，绝不重放金融操作。 */
   prepareProviderAcknowledgementRecovery?: () => Promise<void>;
   receiptReprint?: InstallmentReceiptReprintRuntimePort | null;
@@ -527,6 +533,7 @@ export function createProductionInstallmentRuntime(
     createPresenter(): InstallmentPresenter {
       const lease = input.currentCashier.createLease();
       const session = requireScopedLease(lease, terminal);
+      input.squareDirect?.prepare();
       const workflow = new LeaseBoundInstallmentWorkflow({
         input,
         lease,
@@ -568,6 +575,7 @@ export function createProductionInstallmentRuntime(
     ): InstallmentCheckoutPresenter {
       const lease = input.currentCashier.createLease();
       const session = requireScopedLease(lease, terminal);
+      input.squareDirect?.prepare();
       const workflow = new LeaseBoundInstallmentWorkflow({
         input,
         lease,
@@ -1378,8 +1386,9 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       assertCreateAcceptedByServer(input, cart.cart);
 
       const candidate = await this.createCreateAction(input, cart.cart);
+      await this.assertDirectDepositCanCommit(candidate.persisted);
       const persisted = await this.persistCandidate(candidate);
-      return this.executePersistedAction(persisted, cartLease);
+      return this.executePersistedAction(persisted, cartLease, true);
     });
   }
 
@@ -2698,9 +2707,35 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     return Object.freeze({ persisted, claim, binding });
   }
 
+  /**
+   * 首付在建分期单之前就会扣下。刷卡走 POS API 时，断线自然扣不了款；
+   * Square 直连打开后断线也能扣到款，分期单却建不了，收银台会一直锁到 POS API 恢复。
+   * 所以扣款前先问一次 POS API，没有回应就不扣。续付不用问：刷卡前本来就要向 POS API 占用。
+   */
+  private async assertDirectDepositCanCommit(
+    { action, command }: PersistedInstallmentAction,
+  ): Promise<void> {
+    if (
+      command.kind !== "create" ||
+      action.method !== "card" ||
+      (command.cardProvider !== undefined && command.cardProvider !== "square") ||
+      !this.context.input.squareDirect?.isEnabled()
+    ) {
+      return;
+    }
+    try {
+      // 不用缓存的能力位，那是进页面时读的，证明不了现在连得上。
+      await this.context.input.api.getCapabilities();
+    } catch (error) {
+      throw mapRemoteError(error);
+    }
+    requireScopedLease(this.context.lease, this.context.terminal);
+  }
+
   private async executePersistedAction(
     persistedInput: PersistedInstallmentAction,
     cartLease?: ActivePricingCartLease,
+    depositCanCommit = false,
   ): Promise<InstallmentDetails> {
     let persisted = validatePersistedAction(
       persistedInput,
@@ -2717,6 +2752,10 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     }
     if (persisted.action.kind === "cancel-refund") {
       return this.executeCancelClaimAction(persisted);
+    }
+    // 上次记下了首付、还没开始扣款就中断：现在接着扣，同样要先确认。
+    if (persisted.state === "Created" && !depositCanCommit) {
+      await this.assertDirectDepositCanCommit(persisted);
     }
 
     let result: Awaited<

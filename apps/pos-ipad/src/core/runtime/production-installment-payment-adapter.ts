@@ -900,6 +900,7 @@ export class ProductionInstallmentPaymentAdapter
         // 预置后再由收银员确认才会 Approved，绝不会因恢复而凭空批准。
         // Zeller 发给刷卡机的 reference（HBZ-…）由尝试号派生，必须在这里随 Created 一起落库：
         // 分期不经过 PaymentAttemptService，没有别处替它预置；它也是崩溃后查回这笔交易的唯一线索。
+        // Square 直连打开时，发给 Square 的引用号同样在这里冻结；没打开就是 null，按旧格式发订单号。
         references:
           input.provider === "manual-card"
             ? Object.freeze({ ...emptyReferences(), txnRef: `MANUAL:${attemptId}` })
@@ -908,7 +909,13 @@ export class ProductionInstallmentPaymentAdapter
                   ...emptyReferences(),
                   txnRef: requiredZellerReference(attemptId, input.operation),
                 })
-              : emptyReferences(),
+              : input.provider === "square" && input.operation === "purchase"
+                ? Object.freeze({
+                    ...emptyReferences(),
+                    txnRef:
+                      this.requireProvider("square").requestReferenceForNewAttempt?.(attemptId) ?? null,
+                  })
+                : emptyReferences(),
         createdAtIso: nowIso,
         updatedAtIso: nowIso,
         lastErrorCode: null,
