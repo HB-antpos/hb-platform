@@ -1,9 +1,11 @@
 package com.hbweb.deviceagent
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.BatteryManager
 import android.os.Bundle
@@ -32,13 +34,17 @@ import com.hbweb.deviceagent.core.InstallOutcome
 import com.hbweb.deviceagent.core.ManagedPackages
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
+import com.hbweb.deviceagent.core.SetupCode
 import com.hbweb.deviceagent.core.SyncStep
 import com.hbweb.deviceagent.core.TabletCheck
 import com.hbweb.deviceagent.core.TabletFacts
 import com.hbweb.deviceagent.core.UpgradeWindow
+import com.hbweb.deviceagent.finddevice.CameraShooter
 import com.hbweb.deviceagent.install.PackageInspector
 import com.hbweb.deviceagent.kiosk.KioskController
 import com.hbweb.deviceagent.kiosk.KioskTaskbar
+import com.hbweb.deviceagent.policy.BaselineApplier
+import com.hbweb.deviceagent.provisioning.ScanCodeActivity
 import com.hbweb.deviceagent.sync.PageSync
 import com.hbweb.deviceagent.sync.SyncStatus
 import com.hbweb.deviceagent.ui.AgentUi
@@ -54,7 +60,8 @@ import kotlin.math.max
  * 「检查这台平板」：先给一句结论（绿色就是没事），再列五项，右边写明总部能对这台平板做什么、打电话时要念什么。
  * 给店员看的字里没有包名和英文代号，只有出问题时才在「打电话给总部时念这些」里带上。
  *
- * 还没登记的平板（用 adb 开通的没有二维码参数，或二维码里的开通码用不了）在这里显示登记页，手填门店号和开通码。
+ * 还没登记的平板（用 adb 开通的没有二维码参数，或二维码里的开通码用不了）在这里显示登记页：扫总部网页上的开通二维码，
+ * 或手填开通码。不用填门店：开通码是给哪家店生成的，总部就把平板登记到哪家店。
  * 这一页没有任何能解除锁机、解除丢失模式的动作。
  */
 class StatusActivity : Activity() {
@@ -86,13 +93,13 @@ class StatusActivity : Activity() {
   private var busyBar: View? = null
 
   // 登记页
-  private var storeInput: EditText? = null
   private var codeInput: EditText? = null
   private var registerError: TextView? = null
+  private lateinit var scanHolder: FrameLayout
+  private var hasCamera = false
   private lateinit var setup: SetupPage
   private var registering: Boolean? = null
   /** 重建页面前填到一半的内容。 */
-  private var savedStoreText = ""
   private var savedCodeText = ""
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +111,6 @@ class StatusActivity : Activity() {
     KioskTaskbar.attach(ui, store)
     savedInstanceState?.let { saved ->
       autoChecked = saved.getBoolean(KEY_AUTO_CHECKED)
-      savedStoreText = saved.getString(KEY_STORE_TEXT).orEmpty()
       savedCodeText = saved.getString(KEY_CODE_TEXT).orEmpty()
     }
     showPage()
@@ -120,7 +126,6 @@ class StatusActivity : Activity() {
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
     outState.putBoolean(KEY_AUTO_CHECKED, autoChecked)
-    outState.putString(KEY_STORE_TEXT, storeInput?.text?.toString().orEmpty())
     outState.putString(KEY_CODE_TEXT, codeInput?.text?.toString().orEmpty())
   }
 
@@ -599,17 +604,24 @@ class StatusActivity : Activity() {
     setup.title.setText(R.string.register_title)
     setup.subtitle.setText(R.string.register_hint)
     ui.pad(setup.card, 34, 32)
-    val storeField = input(savedStoreText, EditorInfo.IME_ACTION_NEXT)
-    val codeField = input(savedCodeText, EditorInfo.IME_ACTION_DONE)
+    hasCamera = CameraShooter.lenses(this).any
+    scanHolder = FrameLayout(this)
+    if (hasCamera) setup.card.addView(scanHolder, ui.fillWidth())
+    val codeField = codeInput(savedCodeText)
     codeField.setOnEditorActionListener { _, action, _ ->
       if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
       register()
       true
     }
-    storeInput = storeField
     codeInput = codeField
-    addField(R.string.register_store, storeField, top = 0)
-    addField(R.string.register_code, codeField, top = 26)
+    setup.card.addView(
+      ui.text(22f, Palette.INK, 700).apply {
+        setText(if (hasCamera) R.string.register_type_code else R.string.register_code)
+        labelFor = codeField.id
+      },
+      ui.fillWidth(top = if (hasCamera) 30 else 0),
+    )
+    setup.card.addView(codeField, ui.fillWidth(top = 12, height = 80))
     val error = ui.text(23f, Palette.RED, 700).apply { visibility = View.GONE }
     registerError = error
     setup.card.addView(error, ui.fillWidth(top = 22))
@@ -617,23 +629,12 @@ class StatusActivity : Activity() {
     setContentView(setup.view)
   }
 
-  private fun addField(label: Int, field: EditText, top: Int) {
-    setup.card.addView(
-      ui.text(22f, Palette.INK, 700).apply {
-        setText(label)
-        labelFor = field.id
-      },
-      ui.fillWidth(top = top),
-    )
-    setup.card.addView(field, ui.fillWidth(top = 12, height = 80))
-  }
-
-  /** 开通码区分大小写：不自动大写、不联想、不改字。 */
-  private fun input(text: String, imeAction: Int): EditText = EditText(this).apply {
+  /** 不联想、不改字：开通码不是单词。大小写和中间的横线都不要紧，总部会统一。 */
+  private fun codeInput(text: String): EditText = EditText(this).apply {
     id = View.generateViewId()
     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
     // 横屏时键盘不要换成整屏的输入框，店员要看得见这一页。
-    imeOptions = imeAction or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+    imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     ui.style(this, 32f, Palette.INK, 700)
     setSingleLine()
     setPadding(ui.px(24), 0, ui.px(24), 0)
@@ -645,16 +646,42 @@ class StatusActivity : Activity() {
     setOnFocusChangeListener { _, focused -> paint(focused) }
   }
 
-  private fun register() {
+  /** 相机权限平时是收回的：点了扫码才由设备所有者给自己开，登记完再收回（见 BaselineApplier.releaseCamera）。 */
+  private fun scan() {
     if (PageSync.running) return
-    val params = EnrollmentParams.from(
-      mapOf(
-        EnrollmentParams.KEY_TOKEN to codeInput?.text?.toString(),
-        EnrollmentParams.KEY_STORE to storeInput?.text?.toString(),
-      ),
-    )
+    if (BaselineApplier.grantCameraForScan(this)) openScanner() else requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+  }
+
+  /** 开通时选了「不允许管理员代授传感器权限」的平板走这里：由人在系统弹窗里点允许。 */
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != REQUEST_CAMERA) return
+    if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) openScanner() else showRegisterError(getString(R.string.register_no_camera))
+  }
+
+  private fun openScanner() {
+    showRegisterError(null)
+    @Suppress("DEPRECATION")
+    startActivityForResult(Intent(this, ScanCodeActivity::class.java), REQUEST_SCAN)
+  }
+
+  @Deprecated("系统推荐的写法要引入 androidx，这里只有这一处用到")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    @Suppress("DEPRECATION")
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != REQUEST_SCAN || resultCode != RESULT_OK || page != Page.REGISTER) return
+    val text = data?.getStringExtra(ScanCodeActivity.EXTRA_TEXT) ?: return
+    // 扫到就直接登记，不用再按一下。码留在框里：连不上总部时看得到、可以再试。
+    codeInput?.setText(SetupCode.read(text)?.token ?: return)
+    register(text)
+  }
+
+  /** [text] 是手填的、扫码枪打进来的或相机扫到的内容。认不出形状的也照样交给总部判断，免得总部改了开通码的样子旧管家就登记不了。 */
+  private fun register(text: String = codeInput?.text?.toString().orEmpty()) {
+    if (PageSync.running) return
+    val params = SetupCode.read(text) ?: EnrollmentParams.from(mapOf(EnrollmentParams.KEY_TOKEN to text))
     if (params == null) {
-      showRegisterError(getString(R.string.register_need_code))
+      showRegisterError(getString(if (hasCamera) R.string.register_need_scan_or_code else R.string.register_need_code))
       codeInput?.requestFocus()
       return
     }
@@ -669,10 +696,14 @@ class StatusActivity : Activity() {
       setup.actions.removeAllViews()
       setup.actions.addView(
         if (busy) ui.button(ButtonKind.OFF, getString(R.string.register_busy), 80, 24f) {}
-        else ui.button(ButtonKind.PRIMARY, getString(R.string.register_button), 80, 24f) { register() },
+        // 有相机时主要动作是扫码，「登记」让出橙色。
+        else ui.button(if (hasCamera) ButtonKind.DARK else ButtonKind.PRIMARY, getString(R.string.register_button), 80, 24f) { register() },
         ui.growWidth(),
       )
-      storeInput?.isEnabled = !busy
+      scanHolder.removeAllViews()
+      scanHolder.addView(
+        ui.button(if (busy) ButtonKind.OFF else ButtonKind.PRIMARY, getString(R.string.register_scan), 96, 28f, R.drawable.ic_ui_scan) { scan() },
+      )
       codeInput?.isEnabled = !busy
       // 填的内容留着：开通码打错一个字，改了再试就行。
       val report = PageSync.report
@@ -693,11 +724,12 @@ class StatusActivity : Activity() {
 
   private companion object {
     const val REFRESH_MS = 30_000L
+    const val REQUEST_CAMERA = 1
+    const val REQUEST_SCAN = 2
     const val BUSY_TRACK = 0x40000000
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
     const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
     const val KEY_AUTO_CHECKED = "autoChecked"
-    const val KEY_STORE_TEXT = "storeText"
     const val KEY_CODE_TEXT = "codeText"
   }
 }

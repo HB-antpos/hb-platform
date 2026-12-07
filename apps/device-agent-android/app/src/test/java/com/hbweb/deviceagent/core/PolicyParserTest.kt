@@ -187,4 +187,16 @@ class PolicyParserTest {
       assertTrue(absent, policy(absent).problems.isEmpty())
     }
   }
+
+  @Test
+  fun `门店名称照策略读_没带或读不懂时为空且不影响门店号`() {
+    fun policy(json: String) = PolicyParser.parse("""{ "policyVersion": 1, "storeCode": "1013" $json }""")
+
+    assertEquals("Orion", policy(""", "storeName": " Orion " """).storeName)
+    for (absent in listOf("", """, "storeName": null""", """, "storeName": "  " """, """, "storeName": 7""")) {
+      assertNull(absent, policy(absent).storeName)
+      assertEquals(absent, "1013", policy(absent).storeCode)
+      assertTrue(absent, policy(absent).problems.isEmpty())
+    }
+  }
 }

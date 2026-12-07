@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.UserManager
 import com.hbweb.deviceagent.AdminReceiver
+import com.hbweb.deviceagent.AgentApplication
 import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.BuildConfig
 import com.hbweb.deviceagent.DeviceSerial
@@ -104,6 +105,24 @@ internal class PolicySync(anyContext: Context) {
     report
   } ?: SyncReport(SyncStatus.BUSY, null)
 
+  /**
+   * 收回扫开通码时临时开的相机权限（总部关掉远程拍照后也走这里）。系统收回权限时会结束管家进程，所以只在一轮定时同步做完之后调：
+   * 别的同步正在跑、或有管家页面开着（多半是店员刚登记完还在看）就不收，等下一轮。进程随后由系统按常驻服务、闹钟重新拉起。
+   */
+  fun releaseCamera() {
+    gate.enter {
+      if (store.isEnrolled && !AgentApplication.pageShowing) cachedPolicy()?.let(baseline::releaseCamera)
+    }
+  }
+
+  private fun cachedPolicy(): DevicePolicy? = store.policyJson?.let { cached ->
+    try {
+      PolicyParser.parse(cached)
+    } catch (error: PolicyFormatException) {
+      null
+    }
+  }
+
   private fun sync(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean, waitForFix: Boolean): SyncReport {
     val startedAtMs = System.currentTimeMillis()
     if (!AdminReceiver.isDeviceOwner(context)) return SyncReport(SyncStatus.NOT_OWNER, null)
@@ -139,8 +158,8 @@ internal class PolicySync(anyContext: Context) {
       PolicyParser.parse(body).also {
         // 缓存的策略是明文，丢失模式的 PIN 先抹掉：它只在内存里用这一次，不落盘。
         store.policyJson = LostModePolicy.redact(body)
-        // 只认刚取到的策略：总部改过门店后，屏幕上的门店号在这一轮就换成新的。
-        store.followStoreCode(it.storeCode)
+        // 只认刚取到的策略：总部改过门店后，屏幕上的门店在这一轮就换成新的。
+        store.followStore(it.storeCode, it.storeName)
         freshBody = body
         store.unauthorizedStreak = 0
         store.lastContactAtMs = System.currentTimeMillis()
@@ -159,13 +178,7 @@ internal class PolicySync(anyContext: Context) {
       null
     }
     // 取不到新策略时照上一份维持基线（防卸载、限制等不能因为断网就松掉），但这一轮不装东西。
-    val policy = fetched ?: store.policyJson?.let { cached ->
-      try {
-        PolicyParser.parse(cached)
-      } catch (error: PolicyFormatException) {
-        null
-      }
-    } ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError, unreachable)
+    val policy = fetched ?: cachedPolicy() ?: return SyncReport(SyncStatus.POLICY_FAILED, policyError, unreachable)
     // 电池采样间隔跟着策略走（新取到的或缓存的都一样），变了就重排闹钟。未解锁时也做。
     BatterySampler.applyPolicy(context, policy.battery)
 

@@ -109,7 +109,19 @@ export default function EnrollmentTokenModal({ open, stores, storeLabel, onClose
           ) : (
             <Alert type="info" showIcon message={t('deviceAgent.token.qrUnavailable')} />
           )}
-          {/* 平板上要手敲，所以用等宽大字、5 位一组原样显示 */}
+          {/* 只含开通码的二维码，给管家登记页的「扫二维码」用。上面那个有 80 多个点宽，平板斜着拿不好认；
+              这个只有 25 个点宽，离远、斜着都扫得到。管家两个都认，但开机向导只认上面那个。 */}
+          <div style={{ width: 168, margin: '0 auto' }}>
+            <QRCodeSVG
+              value={created.token}
+              size={168}
+              marginSize={4}
+              level="M"
+              title={t('deviceAgent.token.codeQrAlt')}
+              style={{ display: 'block' }}
+            />
+          </div>
+          {/* 平板上可能要手敲，所以用等宽大字、5 位一组原样显示 */}
           <Typography.Text
             copyable={{ text: created.token }}
             style={{

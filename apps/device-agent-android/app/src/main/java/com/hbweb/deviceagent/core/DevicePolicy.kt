@@ -87,6 +87,8 @@ data class DevicePolicy(
    * 旧版主后台不带、为 null 或读不懂时是 null，本机沿用原来记着的。
    */
   val storeCode: String? = null,
+  /** 门店名称，只用来显示。旧版主后台不带；总部的门店档案里查不到时是 null。 */
+  val storeName: String? = null,
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -151,13 +153,14 @@ object PolicyParser {
     val lostMode = LostModePolicyParser.parse(root)
     return DevicePolicy(
       policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery, lostMode,
-      storeCode = parseStoreCode(root),
+      storeCode = parseShownText(root, "storeCode"),
+      storeName = parseShownText(root, "storeName"),
     )
   }
 
   /** 只认非空字符串。不用 optString：它会把 JSON null 读成字符串 "null"，那会直接显示在屏幕上。 */
-  private fun parseStoreCode(root: JSONObject): String? =
-    (root.opt("storeCode") as? String)?.trim()?.ifEmpty { null }
+  private fun parseShownText(root: JSONObject, key: String): String? =
+    (root.opt(key) as? String)?.trim()?.ifEmpty { null }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */
   private fun parseScreen(root: JSONObject, problems: MutableList<String>): ScreenPolicy {

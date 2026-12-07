@@ -26,8 +26,8 @@
   <!-- 前台服务的通知（「查找设备已开启」、响铃时的「停止」按钮）要能显示出来。 -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-  <!-- 查找设备 · 远程拍照（第 1 期）。策略 findDevice.photo 开着时设备所有者给自己授 CAMERA（策略固定），
-       关着时固定为拒绝。拍照走只带 camera 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_CAMERA），
+  <!-- CAMERA 两处用：登记页扫开通码（点了扫码才开，登记后收回），和查找设备 · 远程拍照（第 1 期）。
+       策略 findDevice.photo 开着时设备所有者给自己授 CAMERA（策略固定），关着时固定为拒绝。拍照走只带 camera 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_CAMERA），
        systemExempted 不给相机访问权，所以单独一个服务。 -->
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
@@ -128,6 +128,11 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+
+    <!-- 登记页的扫码页，只由登记页打开。 -->
+    <activity
+        android:name=".provisioning.ScanCodeActivity"
+        android:exported="false" />
 
     <!-- 安装 / 卸载会话的结果回调，只接收本应用自己发出的 PendingIntent。 -->
     <receiver

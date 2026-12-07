@@ -20,8 +20,11 @@ class PolicySyncJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     stopped.remove(params.jobId)
     executor.execute {
-      PolicySync(applicationContext).run(onStep = {}, cancelled = { params.jobId in stopped })
+      val sync = PolicySync(applicationContext)
+      sync.run(onStep = {}, cancelled = { params.jobId in stopped })
       jobFinished(params, false)
+      // 放在报完「任务跑完」之后：真要收回时进程会在这一句里被系统结束。
+      sync.releaseCamera()
     }
     return true
   }

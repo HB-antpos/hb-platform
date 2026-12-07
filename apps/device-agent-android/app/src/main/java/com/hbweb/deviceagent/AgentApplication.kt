@@ -1,6 +1,8 @@
 package com.hbweb.deviceagent
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import com.hbweb.deviceagent.core.CrashLoopGuard
@@ -22,6 +24,7 @@ import kotlin.system.exitProcess
 class AgentApplication : Application() {
   override fun onCreate() {
     super.onCreate()
+    registerActivityLifecycleCallbacks(PageCounter)
     val store = AgentStore(this)
     if (store.kioskRuntime.active) {
       val now = System.currentTimeMillis()
@@ -76,7 +79,35 @@ class AgentApplication : Application() {
     exitProcess(10)
   }
 
-  private companion object {
-    const val TAG = "DeviceAgent"
+  /** 数着屏幕上有几个管家页面。转屏重建时新旧两个页面会短暂同时在，所以用计数不用开关。 */
+  private object PageCounter : ActivityLifecycleCallbacks {
+    @Volatile
+    var started = 0
+      private set
+
+    override fun onActivityStarted(activity: Activity) {
+      started++
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+      started--
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
+  }
+
+  companion object {
+    private const val TAG = "DeviceAgent"
+
+    /** 现在有没有管家页面正显示着（锁机桌面页也算）。 */
+    val pageShowing: Boolean get() = PageCounter.started > 0
   }
 }

@@ -21,10 +21,10 @@
 | `finddevice/` | 查找设备（第 1 期）：定位采集、远程响铃（前台服务 + 全屏页）、唤醒通道（长轮询前台服务）；远程拍照（相机前台服务 + Camera2 拍照、本机待传队列、拍完提示页）。判断逻辑（Wi-Fi 规整、指令结果、退避节奏、响铃记录、蜂鸣合成）在 `core/FindDevice.kt`，拍照的判断逻辑（前置检查、尺寸与压缩、方向、判黑、队列、上传结果分类、心跳 `camera` 一节）在 `core/Photo.kt`；权限、定位开关与相机开关锁在 `policy/BaselineApplier.kt`。见下文「查找设备」「远程拍照」 |
 | `battery/` | 电池监控（第 1 期）：读电池状态、本机样本缓冲、采样闹钟。判断逻辑（策略解析、采样间隔、读数规整、环形缓冲、心跳 `battery` 一节）在 `core/Battery.kt`。见下文「电池监控」 |
 | `lostmode/` | 丢失模式（第 1 期）：设 PIN / 留言 / 锁屏的系统动作、高频定位的前台服务、位置队列的落盘、丢失全屏页（`LostNotice`）、解除提示页。判断逻辑（策略解析与抹掉 PIN、本机状态、进入 / 解除的步骤、心跳 `lostMode` 一节）在 `core/LostMode.kt`，位置队列与补传在 `core/LostLocations.kt`，锁屏与全屏页上的文字在 `core/LostNoticeText.kt`。见下文「丢失模式」 |
-| `provisioning/` | 扫码开通时开机向导调起的两个页面 |
+| `provisioning/` | 扫码开通时开机向导调起的两个页面；登记页的扫码页（`ScanCodeActivity`）和它的相机、二维码识别（`QrCamera`）。认开通码、取景尺寸在 `core/SetupCode.kt` |
 | `ui/` | 各页面共用的零件：配色、字号与等比换算、系统栏（`AgentUi`），顶栏（`TopBar`），要按住 2 秒的按钮（`HoldButton`），开通与登记共用的版面（`SetupPage`）。见下文「界面」 |
 | `link/` | 收银 App 报门店号与设备号的本机接口（见下文「收银 App 报收银机身份」） |
-| `StatusActivity` | 「检查这台平板」页（下文有的地方仍叫状态页）；还没登记的平板在这里填开通码 |
+| `StatusActivity` | 「检查这台平板」页（下文有的地方仍叫状态页）；还没登记的平板在这里扫码或填开通码登记 |
 
 ## 界面
 
@@ -46,6 +46,13 @@
 
 **首次开通**（`PolicyComplianceActivity`，清单在 `core/SyncProgress.kt`）：五行清单，哪一步没成、怎么办就写在那一行。全部完成自动放行；没成可以「再试一次」或「先完成」，绝不让开机向导失败。
 
+**登记页**（`StatusActivity`，是设备所有者但还没登记时显示）：只要开通码，不填门店——开通码是给哪家店生成的，就登记到哪家店。
+
+- 「扫二维码」打开 `ScanCodeActivity`，扫到就直接登记。认两种内容（`core/SetupCode.kt`）：单独一串开通码，和开机向导用的那个二维码（从附加参数里取）。别的二维码只提示一句，不发给总部。也可以手填，或用 USB 扫码枪打进输入框。
+- 画面只在内存里过，不存、不上传。没有相机的平板不显示「扫二维码」。
+- `CAMERA` 平时是收回的：点了「扫二维码」才由设备所有者给自己开，不弹系统授权框（开通时选了不允许管理员代授的，弹系统的授权框问人）。远程拍照没开的话，登记后由定时同步收回（`BaselineApplier.releaseCamera`）。**系统收回正开着的权限时会立刻结束管家进程**，所以放在一轮定时同步全部做完之后，而且有管家页面开着时不收、等下一轮；进程约 1 秒后由唤醒通道拉起。
+- 二维码解码用 ZXing core，是管家唯一的运行时第三方库，原因写在 `app/build.gradle`。
+
 ## 几条不能破的规矩
 
 1. **白名单写死在管家里。** 只认三个包：收银 App、公司版 RustDesk、管家自己；前两个的签名证书也写死（`core/ManagedPackages.kt`）。策略里出现别的包一律忽略并上报。新增受管应用必须发新版管家。
@@ -53,7 +60,7 @@
 3. **不声明安装来源**（不调 `setPackageSource`）。声明了「本地文件」来源，即使是设备所有者装的也会被「受限制的设置」限制。
 4. **对收银 App 只覆盖安装，任何情况下都不卸载。**「先卸再装」只对 RustDesk 开放，而且要策略里明确打开 `reinstallIfForeignInstaller`。
 5. **被 Play 保护机制拦、或安装会话一直没有回调，是正常结果不是异常。** 管家不会替用户点确认，也不立刻重试：间隔从 1 小时起翻倍、最长一天一次，原因随心跳上报（见 `core/InstallLedger.kt`）。
-6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位、常驻服务与远程拍照新增的几项（含 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`）见下文「查找设备 › 权限与前台服务」；丢失模式再加 `FOREGROUND_SERVICE_LOCATION` 与 `WAKE_LOCK`（唤醒锁只在丢失期间拿，一律带超时）；不申请精确闹钟、改音频设置这类权限。`CAMERA` 只在策略 `findDevice.photo` 开着时由管家自授，关着时固定为拒绝；它和策略里收银 App 的 `runtimePermissions` 里的 `CAMERA` 是两回事（那是收银 App 扫码用的）。
+6. **权限申报保持最小。** 不碰短信、通知监听、无障碍，也不申请 `REQUEST_INSTALL_PACKAGES` / `REQUEST_DELETE_PACKAGES`（设备所有者不需要）。查找设备为定位、常驻服务与远程拍照新增的几项（含 `CAMERA`、`FOREGROUND_SERVICE_CAMERA`）见下文「查找设备 › 权限与前台服务」；丢失模式再加 `FOREGROUND_SERVICE_LOCATION` 与 `WAKE_LOCK`（唤醒锁只在丢失期间拿，一律带超时）；不申请精确闹钟、改音频设置这类权限。`CAMERA` 只在策略 `findDevice.photo` 开着时由管家自授，关着时固定为拒绝（登记页扫开通码时临时开一下，见「界面 › 登记页」）；它和策略里收银 App 的 `runtimePermissions` 里的 `CAMERA` 是两回事（那是收银 App 扫码用的）。
 7. **通用限制项不能关调试功能**：`restrictions` 里的 `no_debugging_features` 一律拒收并上报，`restrictions` 只认 `core/DevicePolicy.kt` 里 `SUPPORTED_RESTRICTIONS` 那 14 条。锁机门店要禁 USB 调试走 `kiosk.blockDebugging`：跟着锁走、解锁即撤，而且**调试包不执行**（`BuildConfig.ENFORCE_DEBUG_BLOCK`），试验平板永远留着 adb 这条退路。
 8. **丢失模式的 PIN 只在内存里用一次。** 不落盘（缓存策略前先抹掉）、不进日志、不进心跳、不在状态页显示。`lostMode` 读不懂时维持现状，只有策略里明确的 `active: false` 才解除。
 
@@ -151,7 +158,8 @@ adb uninstall com.hbweb.deviceagent
 
 - **本机凭据**放在两个请求头里：`X-Device-Agent-Id`（`deviceId`）、`X-Device-Agent-Key`（`deviceKey`）。`deviceKey` 在平板上用系统密钥库里的密钥加密保存。凭据无效或已被总部吊销时，要凭据的接口都回 401（`DEVICE_AGENT_UNAUTHORIZED`）。
 - **开通码**在 Web「设备与远程 › 设备管家」里按门店生成，一次性、短时有效、绑定门店；登记成功后管家立刻从本机清掉。
-- **扫码开通**：生成开通码的弹窗同时给出一个二维码（内容由主后台拼好，Web 只负责画；服务器没放管家安装包时不给）。全新或恢复出厂的平板在开机欢迎页空白处连点 6 次、连上 Wi-Fi 后扫它，系统下载管家、核对签名、设为设备所有者，管家再用二维码里带的开通码自己登记。二维码里是五个系统标准字段：管理员组件名、上面那个匿名下载地址、签名校验值、保留系统自带应用、附加参数（`enrollToken`、`storeCode`）。**不带 Wi-Fi**，由开通的人在向导里选。二维码只能在欢迎页扫，设置过的平板要先恢复出厂（恢复出厂前先移除平板上的账号）。
+- **扫码开通**：生成开通码的弹窗同时给出一个二维码（内容由主后台拼好，Web 只负责画；服务器没放管家安装包时不给）。全新或恢复出厂的平板在开机欢迎页空白处连点 6 次、连上 Wi-Fi 后扫它，系统下载管家、核对签名、设为设备所有者，管家再用二维码里带的开通码自己登记。二维码里是五个系统标准字段：管理员组件名、上面那个匿名下载地址、签名校验值、保留系统自带应用、附加参数（`enrollToken`、`storeCode`）。**不带 Wi-Fi**，由开通的人在向导里选。设置过、没装管家的平板要先恢复出厂才能扫（恢复出厂前先移除平板上的账号）。
+- **扫码登记**：同一个弹窗下面还有一个只含开通码的二维码，给已经装好管家、还没登记的平板在登记页扫。上面那个有 80 多个点宽，斜着拿不好认；这个只有 25 个点宽。登记页两个都认，开机向导只认上面那个。
 - 匿名下载不放松安全：安装包里没有任何密钥；系统装之前按二维码里的校验值核对签名证书，换过的包装不上；登记仍然要凭一次性开通码。校验值由 `DeviceAgentProvisioning.ReleaseCertificateSha256` 换算，测试把它和 `scripts/release-apk-info.sh` 里的指纹锁在一起。
   - 形状是 20 位、显示成 `XXXXX-XXXXX-XXXXX-XXXXX`，字母表去掉了容易看错的 `0`、`1`、`I`、`O`；输入时大小写、连字符、空格都不影响。
   - `storeCode` **可以不带**：开通码本身已经绑定门店，登记成功的响应里会带回门店号。带了但与开通码绑定的门店不一致，回 `DEVICE_AGENT_ENROLL_STORE_MISMATCH`。
@@ -168,6 +176,7 @@ adb uninstall com.hbweb.deviceagent
 {
   "policyVersion": 3,
   "storeCode": "1042",
+  "storeName": "TestStore",
   "apps": [
     { "package": "com.hbweb.posipad", "versionCode": 22, "sha256": "…", "url": "…",
       "blockUninstall": true,
@@ -197,6 +206,7 @@ adb uninstall com.hbweb.deviceagent
 `kiosk` 的字段含义见下文「锁机」；`findDevice` 见下文「查找设备」（没带、为 `null` 或 `enabled` 不是明确的 `true` 都等于不启用），其中 `photo` 见下文「远程拍照」；`battery` 见下文「电池监控」；`lostMode` 见下文「丢失模式」（**没带不等于不在丢失中**：管家维持现状并上报）。
 
 - `storeCode`：这台平板在总部登记的门店号，每份策略都带，管家只用它更新屏幕上显示的门店。没带、为 `null` 或不是字符串时沿用本机记着的。各种门店范围都由主后台按登记的门店算好再下发，管家不拿它做判断。
+- `storeName`：这家门店现在的名称，主后台每次取策略时现查，只用于显示（顶栏大字写名称、小字写门店号，别处写成「Orion · 1013」）。跟着 `storeCode` 一起换：没带或为 `null`（门店已删、没填名称）就只显示门店号，不会留着上一家的名称。
 - `systemUpdate.type`：`windowed` / `automatic` / `postpone` / `none`。
 - **`screen`（关锁屏、插电常亮）**：为远程协助而设。安卓 16 一上锁屏，系统就强制结束所有录屏（日志 `Stopping MediaProjection due to reason: STOP_REASON_KEYGUARD`），RustDesk 随即黑屏，锁屏状态下也不准重新开始录屏。
   - `keyguardDisabled`：设备所有者 `setKeyguardDisabled`。**平板设了锁屏密码 / PIN 时安卓不允许**，管家把「关锁屏 失败」放进 `policyProblems`。
@@ -404,7 +414,7 @@ adb uninstall com.hbweb.deviceagent
 | `ACCESS_WIFI_STATE` | 读当前 Wi-Fi 的名称与 BSSID |
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | 唤醒通道常驻、响铃期间的两个前台服务（安卓 14 起类型 `systemExempted`，官方允许名单里有设备所有者） |
 | `POST_NOTIFICATIONS` | 前台服务的通知显示出来 |
-| `CAMERA` | 远程拍照。只在 `findDevice.photo` 开着时自授（策略固定的「允许」），关着时固定为「拒绝」 |
+| `CAMERA` | 远程拍照。只在 `findDevice.photo` 开着时自授（策略固定的「允许」），关着时固定为「拒绝」。登记页扫开通码也用它，见「界面 › 登记页」 |
 | `FOREGROUND_SERVICE_CAMERA` | 拍照的前台服务 `PhotoService`（类型 `camera`，安卓 14 起要申报）。`systemExempted` 类型不给相机访问权，所以不和响铃 / 唤醒通道共用服务 |
 | `FOREGROUND_SERVICE_LOCATION` | 丢失模式的高频定位服务 `LostModeService`（类型 `location`，安卓 14 起要申报）。没有前台服务时，安卓每小时只给后台应用几次位置 |
 | `WAKE_LOCK` | 熄屏后 CPU 会睡，高频定位的循环就停了。只在丢失期间拿，带超时、每轮续期；`lockNow` 熄屏那一下另拿一个 60 秒的，撑到「已锁」的心跳发出去 |
@@ -433,7 +443,7 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
 - 加用户限制 `disallow_camera_toggle`（`UserManager.DISALLOW_CAMERA_TOGGLE` 的真实取值；方案里写的 `no_camera_toggle` 不是这个常量的值），不让店员在快捷设置里关「相机访问」，并记下「是管家加的」。和 `no_config_location` 一样不在策略 `restrictions` 白名单里，通用限制的对账在拍照开着时不撤它（`FindDeviceRules.restrictionsToClear` 的 `photoEnabled`）。
 - 只读 `DevicePolicyManager.getCameraDisabled(null)`，**不调 `setCameraDisabled`**。
 
-**关掉时**：`CAMERA` 固定为「拒绝」；只撤销管家自己加的 `disallow_camera_toggle`（策略 `restrictions` 里也要的话留着）；删掉本机所有没传的照片（`noBackupFilesDir/photos/` 里只删管家自己命名的文件）；心跳不带 `camera`。平板未解锁时这些都不做，等解锁后的那一轮。
+**关掉时**：`CAMERA` 固定为「拒绝」（正开着的等这一轮全部做完、没有管家页面开着时再收，见「界面 › 登记页」）；只撤销管家自己加的 `disallow_camera_toggle`（策略 `restrictions` 里也要的话留着）；删掉本机所有没传的照片（`noBackupFilesDir/photos/` 里只删管家自己命名的文件）；心跳不带 `camera`。平板未解锁时这些都不做，等解锁后的那一轮。
 
 ### 指令结果
 

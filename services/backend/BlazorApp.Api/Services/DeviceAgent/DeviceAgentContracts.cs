@@ -156,6 +156,12 @@ public sealed class DeviceAgentWirePolicy
     /// </summary>
     public string? StoreCode { get; init; }
 
+    /// <summary>
+    /// 这家门店在门店档案里的名称，同样只用于屏幕显示。档案里查不到（门店已删）时为 null，管家只显示门店号。
+    /// 0.1.7 及更早的管家不认识这一项，直接忽略。
+    /// </summary>
+    public string? StoreName { get; init; }
+
     public List<DeviceAgentWireApp> Apps { get; init; } = new();
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; init; } = new();
     public List<string> Restrictions { get; init; } = new();
