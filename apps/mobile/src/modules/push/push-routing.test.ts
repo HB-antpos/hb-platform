@@ -47,6 +47,16 @@ assert.equal(PUSH_TYPE_DEVICE_AGENT_PREFIX, "device-agent.", "与后端 ExpoPush
 for (const type of ["device-agent.photo-uploaded", "device-agent.something-new", "device-agent.", "  device-agent.photo-uploaded  "]) {
   assert.deepEqual(resolvePushTarget(type, { notificationId: "n1", type }), INBOX, `${type} 落到收件箱`);
 }
+// 丢失模式三种也是敏感类型：推送一律落到收件箱（多带了 deviceId 也不跳），在收件箱里点同一条才进该平板详情
+for (const type of ["device-agent.lost-locked", "device-agent.lost-reconnected", "device-agent.lost-photo-uploaded"]) {
+  const data = { deviceId: "0123456789abcdef0123456789abcdef", caseId: "42" };
+  assert.deepEqual(resolvePushTarget(type, { notificationId: "n1", type }), INBOX, `${type} 落到收件箱`);
+  assert.deepEqual(resolvePushTarget(type, { notificationId: "n1", type, ...data }), INBOX, `${type} 带了 deviceId 也落到收件箱`);
+  assert.deepEqual(
+    resolveNotificationTarget({ type, data }, { canViewHits: false, canViewList: false, canOpenDeviceAgent: true }),
+    { kind: "route", routeName: "device-agent-detail", params: { deviceId: data.deviceId, tab: "find" } },
+  );
+}
 assert.deepEqual(
   resolvePushTarget("device-agent.photo-uploaded", { notificationId: "n1", type: "device-agent.photo-uploaded", deviceId: "0123456789abcdef0123456789abcdef" }),
   INBOX,

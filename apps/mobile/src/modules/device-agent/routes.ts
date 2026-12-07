@@ -2,7 +2,13 @@
 export const DEVICE_AGENT_ROUTES = {
   home: "/device-agent",
   detail: "/device-agent/detail",
+  policy: "/device-agent/policy",
 } as const;
+
+/** 策略的分类页地址（分类名见 policy-model.ts 的 DEVICE_AGENT_POLICY_CATEGORIES，页面只认那 7 个）。 */
+export function buildDeviceAgentPolicyCategoryHref(category: string): string {
+  return `${DEVICE_AGENT_ROUTES.policy}/${encodeURIComponent(category)}`;
+}
 
 /**
  * 平板详情的五个页签，顺序即页面顺序；不带 tab 参数时停在第一个「查找设备」（远程照片也在这一页）。
@@ -32,6 +38,11 @@ export type DeviceAgentListHrefFilter = typeof DEVICE_AGENT_BATTERY_LIST_FILTER;
 /** 列表页地址。filter 可选：battery 打开「电池异常」筛选；不传就是普通列表。 */
 export function buildDeviceAgentListHref(filter?: DeviceAgentListHrefFilter): string {
   return filter ? `${DEVICE_AGENT_ROUTES.home}?filter=${encodeURIComponent(filter)}` : DEVICE_AGENT_ROUTES.home;
+}
+
+/** 员工 App「设备管理」页，带上关键字（收银端 ID）：那一页会清掉其他筛选、只按它搜。 */
+export function buildDeviceManagementHref(keyword: string): string {
+  return `/device-management?keyword=${encodeURIComponent(keyword)}`;
 }
 
 // 设备编号与主后台 DeviceAgentCredentials 同一口径：Guid "N" 格式，32 位小写十六进制。
@@ -64,13 +75,37 @@ export function firstParam(value: string | string[] | undefined): string {
 export const DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT = "device-agent.battery-alert";
 export const DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY = "device-agent.battery-daily";
 
-// react-query 键：设备管家的数据都挂在 ["device-agent"] 下。位置历史、远程照片按设备与天数分开缓存；应答码、照片字节不进缓存。
+// ───────────── 丢失模式通知类型 ─────────────
+
+/**
+ * 后端 AppNotificationTypes：平板已锁（只发标记人）、丢失平板重新联网、自动拍的照片已传回。
+ * 三种都是推送敏感类型：系统推送只有通用文案、不带 data，点开落到收件箱；收件箱里点这一条，
+ * 按站内通知 data 的 deviceId 直达该平板的「查找设备」页签（丢失案件、照片都在那一页）。
+ */
+export const DEVICE_AGENT_NOTIFICATION_TYPE_LOST_LOCKED = "device-agent.lost-locked";
+export const DEVICE_AGENT_NOTIFICATION_TYPE_LOST_RECONNECTED = "device-agent.lost-reconnected";
+export const DEVICE_AGENT_NOTIFICATION_TYPE_LOST_PHOTO_UPLOADED = "device-agent.lost-photo-uploaded";
+export const DEVICE_AGENT_LOST_NOTIFICATION_TYPES: readonly string[] = [
+  DEVICE_AGENT_NOTIFICATION_TYPE_LOST_LOCKED,
+  DEVICE_AGENT_NOTIFICATION_TYPE_LOST_RECONNECTED,
+  DEVICE_AGENT_NOTIFICATION_TYPE_LOST_PHOTO_UPLOADED,
+];
+
+// react-query 键：设备管家的数据都挂在 ["device-agent"] 下。位置历史、远程照片按设备与天数分开缓存；
+// 应答码、照片字节、丢失平板的解锁 PIN 不进缓存（所以没有 PIN 的键）。
 export const deviceAgentKeys = {
   all: ["device-agent"] as const,
   devices: () => ["device-agent", "devices"] as const,
   policyVersion: () => ["device-agent", "policy-version"] as const,
+  // 整份策略（列表页的策略入口与策略编辑页共用）；门店名称只用来显示和选门店。
+  policy: () => ["device-agent", "policy"] as const,
+  stores: () => ["device-agent", "stores"] as const,
   locations: (deviceId: string, days: number) => ["device-agent", "locations", deviceId, days] as const,
   // 远程照片只缓存元数据（不含图片字节，图片只放在组件状态里）；拍照前检查不留缓存，每次打开弹层重新查。
   photos: (deviceId: string, days: number) => ["device-agent", "photos", deviceId, days] as const,
   photoPrecheck: (deviceId: string) => ["device-agent", "photo-precheck", deviceId] as const,
+  // 丢失模式：案件详情与轨迹都挂在「lost + 设备编号」下，刷新、操作后按这个前缀一起失效。
+  lostCase: (deviceId: string, caseId: number) => ["device-agent", "lost", deviceId, "case", caseId] as const,
+  lostTrack: (deviceId: string, caseId: number) => ["device-agent", "lost", deviceId, "track", caseId] as const,
+  lostPrecheck: (deviceId: string) => ["device-agent", "lost-precheck", deviceId] as const,
 };

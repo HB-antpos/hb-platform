@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   buildDeviceAgentDevicePath,
+  buildDeviceAgentLostCasePath,
   buildDeviceAgentPhotoPath,
   clampDeviceAgentLocationDays,
   clampDeviceAgentPhotoDays,
@@ -12,12 +13,18 @@ import {
   normalizeDeviceAgentDevice,
   normalizeDeviceAgentDevices,
   normalizeDeviceAgentLocationHistory,
+  normalizeDeviceAgentLostCase,
+  normalizeDeviceAgentLostCaseDetail,
+  normalizeDeviceAgentLostPrecheck,
+  normalizeDeviceAgentLostTrack,
   normalizeDeviceAgentPhotoList,
   normalizeDeviceAgentPhotoPrecheck,
   parseDeviceAgentKioskUnlockCode,
+  parseDeviceAgentLostPin,
   readDeviceAgentBinaryErrorCode,
   toDeviceAgentPhotoDataUri,
 } from "./api";
+import { normalizeDeviceAgentLostNotice } from "./lost-notice";
 import { getDeviceAgentErrorCode } from "./logic";
 
 // ───────── 设备行：白名单映射、缺字段给稳定默认值 ─────────
@@ -83,6 +90,21 @@ import { getDeviceAgentErrorCode } from "./logic";
 
   assert.deepEqual(normalizeDeviceAgentDevices([{ deviceId: "" }, { deviceId: "a" }, null]).map((item) => item.deviceId), ["a"]);
   assert.deepEqual(normalizeDeviceAgentDevices({}), []);
+
+  // 收银端：旧版主后台不返回归 null；认不出的状态按「查不到」，ID 照常显示；多余字段不带进来
+  const register = (value: unknown) => normalizeDeviceAgentDevice({ deviceId: "d-4", cashierRegister: value }).cashierRegister;
+  assert.equal(register(undefined), null);
+  assert.equal(register({ deviceCode: "POS_1042_0713" }), null);
+  assert.deepEqual(register({ deviceCode: "POS_1042_0713", state: "BRAND_NEW", needsAttention: "yes", online: 1, hardwareId: "secret" }), {
+    deviceCode: "POS_1042_0713", state: "UNKNOWN", needsAttention: false, storeCode: null, online: false,
+    lastSeenAtUtc: null, reportedAtUtc: null, installedAppVersionCode: null, minimumAppVersionCode: null,
+  });
+  assert.deepEqual(register({
+    deviceCode: "", state: "APP_TOO_OLD", storeCode: "", installedAppVersionCode: 20, minimumAppVersionCode: 22,
+  }), {
+    deviceCode: null, state: "APP_TOO_OLD", needsAttention: false, storeCode: null, online: false,
+    lastSeenAtUtc: null, reportedAtUtc: null, installedAppVersionCode: 20, minimumAppVersionCode: 22,
+  });
 }
 
 // ───────── 电池：心跳里的电池一节、未结告警、估算健康度 ─────────
@@ -448,6 +470,109 @@ assert.equal(buildDeviceAgentDevicePath("d-1", "stop-ring"), "/device-agent/admi
   // 请求路径：PUT devices/{id}/kiosk-override（设备编号转义）
   assert.equal(buildDeviceAgentDevicePath("d-1", "kiosk-override"), "/device-agent/admin/devices/d-1/kiosk-override");
   assert.equal(buildDeviceAgentDevicePath("a/b", "kiosk-override"), "/device-agent/admin/devices/a%2Fb/kiosk-override");
+}
+
+// ───────── 丢失模式：设备行摘要、案件、检查、轨迹、PIN ─────────
+{
+  const row = normalizeDeviceAgentDevice({
+    deviceId: "d-1",
+    canMarkLost: false,
+    lostUnavailableReason: "ALREADY_LOST",
+    lostCase: {
+      caseId: 42,
+      status: "OPEN",
+      reasonCode: "STOLEN",
+      markedAtUtc: "2026-12-07T01:00:00Z",
+      reconnectUnacknowledged: true,
+      autoPhoto: true,
+      autoPhotoUntilUtc: "2026-12-10T01:00:00Z",
+      // 摘要随列表发给所有能看设备的人：即使服务端多给了也不留。
+      pin: "48302917",
+      contactPhone: "02 9000 0000",
+    },
+  });
+  assert.equal(row.lostCase?.caseId, 42);
+  assert.equal(row.lostCase?.reconnectUnacknowledged, true);
+  assert.equal(row.lostCase?.lockedAtUtc, null);
+  assert.equal(row.lostUnavailableReason, "ALREADY_LOST");
+  assert.equal(JSON.stringify(row).includes("48302917"), false, "设备行里永远不留 PIN");
+  assert.equal(JSON.stringify(row).includes("9000"), false, "摘要只白名单映射，不留电话");
+
+  const legacy = normalizeDeviceAgentDevice({ deviceId: "d-2" });
+  assert.equal(legacy.lostCase, null, "旧版主后台：没有案件");
+  assert.equal(legacy.canMarkLost, false, "旧版主后台：不能标记");
+  const summary = (lostCase: unknown) => normalizeDeviceAgentDevice({ deviceId: "d", lostCase }).lostCase;
+  assert.equal(summary({ caseId: 42, status: "CLOSED" }), null, "已结案的不算开着的案件");
+  assert.equal(summary({ caseId: 42, status: "RELEASING" })?.status, "RELEASING");
+  assert.equal(summary({ caseId: 42, status: "SOMETHING" })?.status, "OPEN", "认不出的状态按丢失中，不能让丢了的平板从界面上消失");
+  for (const caseId of [0, -1, 1.5, "42", null, undefined]) assert.equal(summary({ caseId, status: "OPEN" }), null, `案件号 ${String(caseId)} 不合法`);
+
+  const lostCase = normalizeDeviceAgentLostCaseDetail({
+    caseId: 42,
+    deviceId: "d-1",
+    status: "OPEN",
+    reasonCode: "MISSING",
+    contactPhone: "02 9000 0000",
+    message: "x".repeat(600),
+    rev: 3,
+    trackLocation: true,
+    pinAvailable: true,
+    pin: "48302917",
+    reconnectCount: 2,
+    markedBy: "sean",
+    agent: { state: "ACTIVE", caseId: 42, rev: 3, userUnlocked: "yes", pinApplied: true, queued: -1, service: "RUNNING" },
+    events: [{ id: 9, eventType: "PIN_VIEWED", actor: "sean", clientIp: "1.2.3.4", atUtc: "2026-12-07T01:00:00Z" }, { eventType: "MARKED" }],
+  });
+  assert.ok(lostCase);
+  assert.equal(lostCase.message.length, 501, "文本设上限");
+  assert.equal(lostCase.pinAvailable, true);
+  assert.equal(lostCase.agent?.userUnlocked, null, "布尔只认 true / false");
+  assert.equal(lostCase.agent?.queued, null, "负数当没报");
+  assert.equal(lostCase.agent?.pinApplied, true);
+  assert.deepEqual(lostCase.events, [{ id: 9, eventType: "PIN_VIEWED", actor: "sean", detail: null, atUtc: "2026-12-07T01:00:00Z" }], "没有编号的事件丢弃，不留操作人 IP");
+  assert.equal(JSON.stringify(lostCase).includes("48302917"), false, "案件里永远不留 PIN");
+  assert.equal(normalizeDeviceAgentLostCaseDetail({ caseId: 42, events: new Array(600).fill({ id: 1 }) })?.events.length, 500);
+  assert.equal(normalizeDeviceAgentLostCaseDetail({ caseId: 42 })?.agent, null);
+  assert.equal(normalizeDeviceAgentLostCase({ status: "OPEN" }), null, "没有案件号的响应当失败");
+
+  assert.deepEqual(normalizeDeviceAgentLostPrecheck({}), {
+    canMarkLost: false,
+    unavailableReason: null,
+    canSetPin: false,
+    lastContactAtUtc: null,
+    network: "UNKNOWN",
+    likelyInUse: false,
+    autoPhotoAvailable: false,
+    confirmCodeSource: "SERIAL",
+    notice: normalizeDeviceAgentLostNotice(null),
+  }, "缺的项按安全方向；旧版主后台没有 notice 时用默认文字，电话空着");
+  const prefilled = normalizeDeviceAgentLostPrecheck({
+    notice: { contactPhone: " 1300 123 456 ", lost: { titleEn: "Found\n me? ", titleZh: "", message: " Call us " } },
+  }).notice;
+  assert.equal(prefilled.contactPhone, "1300 123 456");
+  assert.deepEqual(prefilled.lost, { titleEn: "Found me?", titleZh: "丢失的平板", message: "Call us" }, "标题并成一行，留空的补默认");
+  assert.equal(prefilled.notReturned.titleEn, "Please call us");
+  assert.equal(normalizeDeviceAgentLostPrecheck({ confirmCodeSource: "DEVICE_ID" }).confirmCodeSource, "DEVICE_ID");
+
+  const track = normalizeDeviceAgentLostTrack({
+    caseId: 42,
+    items: [{ id: 1, reason: "lost", latitude: -33.8, longitude: 151.2 }, { id: 2, latitude: 999, longitude: 1 }, { latitude: 1, longitude: 1 }],
+    truncated: true,
+  });
+  assert.deepEqual(track.items.map((item) => [item.id, item.latitude]), [[1, -33.8], [2, null]], "与位置历史同一套规范化");
+  assert.equal(track.truncated, true);
+  assert.equal(normalizeDeviceAgentLostTrack({ items: new Array(5100).fill(0).map((_, id) => ({ id })) }).items.length, 5000, "轨迹上限 5000");
+
+  assert.deepEqual(parseDeviceAgentLostPin({ pin: "48302917", pinAppliedAtUtc: "2026-12-07T01:00:00Z" }), { pin: "48302917", pinAppliedAtUtc: "2026-12-07T01:00:00Z" });
+  assert.equal(parseDeviceAgentLostPin({ pin: "48302917" }).pinAppliedAtUtc, null);
+  for (const pin of ["", "12ab5678", "<b>1</b>", 48302917, null]) {
+    assert.throws(() => parseDeviceAgentLostPin({ pin }), (error: Error) => error.message === "Unexpected lost mode PIN response", "不合格的当失败，错误里不带响应内容");
+  }
+
+  assert.equal(buildDeviceAgentLostCasePath(42), "/device-agent/admin/lost-cases/42");
+  assert.equal(buildDeviceAgentLostCasePath(42, "auto-photo"), "/device-agent/admin/lost-cases/42/auto-photo");
+  for (const caseId of [0, -1, 1.5, Number.NaN]) assert.throws(() => buildDeviceAgentLostCasePath(caseId));
+  assert.equal(buildDeviceAgentDevicePath("d-1", "lost-precheck"), "/device-agent/admin/devices/d-1/lost-precheck");
 }
 
 console.log("device-agent api-normalization ok");

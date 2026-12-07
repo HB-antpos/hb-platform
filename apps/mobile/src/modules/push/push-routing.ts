@@ -12,9 +12,9 @@
 //   （ExpoPushOptions.DefaultNonSensitiveTypes）里，推送锁屏显示原文、data 带 deviceId / storeCode / alertType；
 //   deviceId 先按 32 位十六进制校验，缺失或不合法（如仍按敏感处理、只带 notificationId 与 type 的旧后端）→ 通知收件箱，
 //   在收件箱点同一条通知仍由 notifications/logic.ts 的 resolveNotificationTarget 读站内 data.deviceId 进「电池」页签；
-// - 其它 device-agent.*（如 device-agent.photo-uploaded 远程拍照已传回照片）→ 通知收件箱：仍命中后端推送敏感前缀，
-//   推送 data 只有 notificationId 与 type，没有 deviceId；用户在收件箱里点这条通知再进该平板详情（拍照 →「查找设备」页签）。
-//   拍照属于监控类信息，即使将来推送 data 里多带了 deviceId 也不在这里跳；
+// - 其它 device-agent.*（device-agent.photo-uploaded 远程拍照已传回照片、device-agent.lost-* 丢失模式三种）→ 通知收件箱：
+//   仍命中后端推送敏感前缀，推送 data 只有 notificationId 与 type，没有 deviceId；用户在收件箱里点这条通知再进该平板详情
+//   （都是「查找设备」页签）。拍照、丢失都属于监控类信息，即使将来推送 data 里多带了 deviceId 也不在这里跳；
 // - 其它类型（approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
 // 没有任何页签权限则显示既有的「无权限」提示；设备管家页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
