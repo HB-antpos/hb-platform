@@ -48,6 +48,7 @@ import { ExpoCatalogFileStore } from "../../features/catalog/expo-catalog-file-s
 import { toPaymentDiagnosticLogDraft } from "../../features/payments/diagnostics/payment-diagnostics";
 import {
   clearSquareDirectCredentials,
+  clearSquareDirectCredentialsIfLocked,
   createSquareDirectHttpClient,
   SquareDirectCredentialStore,
   SquareDirectGateway,
@@ -828,6 +829,11 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const squareDirectDevice = runtimeCredentials
       ? { storeCode: runtimeCredentials.storeCode, deviceCode: runtimeCredentials.deviceCode }
       : null;
+    // 启动验证时发现设备被停用，或运行中收到「设备无权」：都已锁机，顺手删掉 Square 令牌。
+    await clearSquareDirectCredentialsIfLocked(deviceLock, secureStore);
+    cashierSessionInvalidation.subscribe(
+      () => void clearSquareDirectCredentialsIfLocked(deviceLock, secureStore),
+    );
     const squareDirect = new SquareDirectGateway({
       api: transport,
       http: createSquareDirectHttpClient(),

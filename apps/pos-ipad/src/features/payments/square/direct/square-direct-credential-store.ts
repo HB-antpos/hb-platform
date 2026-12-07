@@ -165,6 +165,21 @@ export async function clearSquareDirectCredentials(secureStore: SecureStorePort)
   for (const environment of ENVIRONMENTS) await secureStore.remove(storageKey(environment));
 }
 
+/**
+ * 总部停用了这台设备就删掉令牌：平板丢了，停用设备之后令牌不该还留在上面。
+ * 启动和收到「设备无权」时调用；恢复使用后，进付款页会重新领。失败不抛，不影响锁机。
+ */
+export async function clearSquareDirectCredentialsIfLocked(
+  deviceLock: Readonly<{ isLocked(): Promise<boolean> }>,
+  secureStore: SecureStorePort,
+): Promise<void> {
+  try {
+    if (await deviceLock.isLocked()) await clearSquareDirectCredentials(secureStore);
+  } catch {
+    // 下次启动会再删一次。
+  }
+}
+
 function storageKey(environment: SquareEnvironmentName): string {
   return `hbpos.ipad.square-direct-credential.${environment.toLowerCase()}.v1`;
 }

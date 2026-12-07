@@ -7,6 +7,7 @@ import type { SecureStorePort, SecureStoreWriteOptions } from "@/core/security/s
 
 import {
   clearSquareDirectCredentials,
+  clearSquareDirectCredentialsIfLocked,
   SQUARE_DIRECT_CREDENTIAL_MAX_AGE_MS,
   SquareDirectCredentialStore,
 } from "./square-direct-credential-store";
@@ -202,6 +203,19 @@ test("直连日志只有动作、结果、状态码和结账号", () => {
       },
     },
   );
+});
+
+test("总部停用设备后删掉令牌；设备正常时不动；安全存储出错不影响锁机", async () => {
+  const secure = new MemorySecureStore();
+  const store = new SquareDirectCredentialStore(secure, device, () => 10 * HOUR);
+  assert.equal(await store.save("Production", "test-token", 20 * HOUR), true);
+  await clearSquareDirectCredentialsIfLocked({ isLocked: async () => false }, secure);
+  assert.equal(secure.values.size, 1);
+  secure.failRemove = true;
+  await clearSquareDirectCredentialsIfLocked({ isLocked: async () => true }, secure);
+  secure.failRemove = false;
+  await clearSquareDirectCredentialsIfLocked({ isLocked: async () => true }, secure);
+  assert.equal(secure.values.size, 0);
 });
 
 class MemorySecureStore implements SecureStorePort {
