@@ -23,7 +23,16 @@ import {
   weekdayAverages,
   weekendAverage,
 } from "./metrics";
-import { formatClock, formatMonthDay, formatShortSlash, isFutureDate, parseAsOf, weekdayLabel, weekdayLabels } from "./period";
+import {
+  formatClock,
+  formatMonthDay,
+  formatShortSlash,
+  isComparedWithLastWeek,
+  isFutureDate,
+  parseAsOf,
+  weekdayLabel,
+  weekdayLabels,
+} from "./period";
 import { TRAFFIC_CHART_COLORS, TrafficLineChart, type LineChartTooltip } from "./TrafficLineChart";
 import { TrafficBarChart } from "./TrafficBarChart";
 import {
@@ -71,7 +80,7 @@ export function TrafficBody(props: TrafficBodyProps) {
         value={formatCount(overview.current.total.visitCount)}
         unit={t("unit.visits")}
         percent={compare?.percent ?? null}
-        compareText={compareText(overview, compare, t)}
+        compareText={compareText(overview, compare, props.language, t)}
         kpis={buildKpis(overview, props.language, t)}
       />
       {overview.period === "day" ? <DayCards {...props} /> : <MultiDayCards {...props} />}
@@ -89,10 +98,15 @@ function heroLabel(overview: TrafficOverview, t: Translate): string {
   return t(`hero.${overview.period}${live ? "Live" : "Past"}`);
 }
 
-function compareText(overview: TrafficOverview, compare: ReturnType<typeof resolveCompare>, t: Translate): string {
+function compareText(overview: TrafficOverview, compare: ReturnType<typeof resolveCompare>, language: AppLanguage, t: Translate): string {
   if (!compare) return t(overview.isCurrent ? "compare.notYet" : "compare.noBase");
   if (compare.percent === null) return t("compare.noBase");
   const { basis } = compare;
+  if (overview.period === "day" && isComparedWithLastWeek(overview)) {
+    return basis.kind === "hours"
+      ? t("compare.hoursLastWeek", { weekday: weekdayLabel(overview.prevFrom, language), time: formatClock(basis.throughHour) })
+      : t("compare.fullDayLastWeek", { date: formatMonthDay(overview.prevFrom, language) });
+  }
   if (basis.kind === "hours") return t("compare.hours", { time: formatClock(basis.throughHour) });
   if (basis.kind === "days") return t(overview.period === "week" ? "compare.daysWeek" : "compare.daysMonth", { days: basis.days });
   return t(overview.period === "day" ? "compare.fullDay" : overview.period === "week" ? "compare.fullWeek" : "compare.fullMonth");
@@ -144,9 +158,15 @@ function buildKpis(overview: TrafficOverview, language: AppLanguage, t: Translat
   ];
 }
 
-function legendLabels(overview: TrafficOverview, t: Translate): { current: string; compare: string } {
+function legendLabels(overview: TrafficOverview, language: AppLanguage, t: Translate): { current: string; compare: string } {
   const key = overview.period === "day" ? "Day" : overview.period === "week" ? "Week" : "Month";
   if (overview.period === "day") {
+    if (isComparedWithLastWeek(overview)) {
+      // 「上周一」只对今天成立；翻看历史日时对照日不在上周，改用「前一周同日」。
+      return overview.isCurrent
+        ? { current: t("legend.today"), compare: t("legend.lastWeekday", { weekday: weekdayLabel(overview.prevFrom, language) }) }
+        : { current: t("legend.selectedDay"), compare: t("legend.weekBefore") };
+    }
     return overview.isCurrent
       ? { current: t("legend.today"), compare: t("legend.yesterday") }
       : { current: t("legend.selectedDay"), compare: t("legend.previousDay") };
@@ -162,7 +182,7 @@ function legendLabels(overview: TrafficOverview, t: Translate): { current: strin
 function DayCards({ overview, language, t, storeLabel, selectedIndex, onSelect, tableExpanded, onToggleTable }: TrafficBodyProps) {
   const model = useMemo(() => buildHourlyChart(overview), [overview]);
   const scale = useMemo(() => niceScale(seriesMax(model.current, model.previous)), [model]);
-  const legend = legendLabels(overview, t);
+  const legend = legendLabels(overview, language, t);
   const dedup = overview.trafficDedupEnabled;
   const asOf = overview.isCurrent ? parseAsOf(overview.asOfLocal) : null;
   const total = overview.current.total;
@@ -221,7 +241,7 @@ function DayCards({ overview, language, t, storeLabel, selectedIndex, onSelect, 
       <TrafficCard>
         <CardHeader title={t("chart.hourlyTitle")} right={<LegendRow current={legend.current} compare={legend.compare} />} />
         {noData ? (
-          <ChartNote text={t("chart.noDataToday")} />
+          <ChartNote text={t("chart.noDataToday", { label: legend.compare })} />
         ) : null}
         <TrafficLineChart
           count={model.current.length}
@@ -293,7 +313,7 @@ function MultiDayCards({ overview, language, t, storeLabel, selectedIndex, onSel
   const scale = useMemo(() => niceScale(seriesMax(daily.current, daily.previous)), [daily]);
   const profileScale = useMemo(() => niceScale(profile ? seriesMax(profile.values) : 0), [profile]);
   const weekdayValues = useMemo(() => (overview.period === "month" ? weekdayAverages(overview) : null), [overview]);
-  const legend = legendLabels(overview, t);
+  const legend = legendLabels(overview, language, t);
   const dedup = overview.trafficDedupEnabled;
   const isWeek = overview.period === "week";
   const dayLabel = (date: string) => (isWeek ? weekdayLabel(date, language) : String(Number(date.slice(8, 10))));

@@ -48,9 +48,11 @@
   },
   "compare": {
     "hours": "较昨日同时段（截至 {{time}}）",
+    "hoursLastWeek": "较上{{weekday}}同时段（截至 {{time}}）",
     "daysWeek": "较上周同期（已结束的 {{days}} 天）",
     "daysMonth": "较上月同期（已结束的 {{days}} 天）",
     "fullDay": "较前一天",
+    "fullDayLastWeek": "较前一周同日（{{date}}）",
     "fullWeek": "较上一周",
     "fullMonth": "较上一月",
     "noBase": "对照期没有数据，暂不比较",
@@ -84,13 +86,15 @@
     "averageNote": "日均与最忙一天只统计已结束且有抓拍的日子",
     "peakNote": "高峰 {{range}}，日均 {{value}} 人次",
     "noData": "这段时间还没有数据",
-    "noDataToday": "今天还没有数据（门店未开门，或摄像机还没上报）。灰色虚线为昨天，作对照"
+    "noDataToday": "今天还没有数据（门店未开门，或摄像机还没上报）。灰色虚线为{{label}}，作对照"
   },
   "legend": {
     "today": "今天",
     "yesterday": "昨天",
     "selectedDay": "当日",
     "previousDay": "前一天",
+    "lastWeekday": "上{{weekday}}",
+    "weekBefore": "前一周同日",
     "thisWeek": "本周",
     "lastWeek": "上周",
     "selectedWeek": "该周",

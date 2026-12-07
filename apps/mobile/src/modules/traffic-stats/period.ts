@@ -120,6 +120,14 @@ export function resolvePeriodHeadline(overview: TrafficOverview, language: AppLa
   return { kind: "text", text: formatYearMonth(from, language) };
 }
 
+/**
+ * 日视图的对照日是不是上周同一天。按服务端实际返回的 prevFrom 判断，不按请求参数猜：
+ * 后端还没支持 compare 时返回的是前一天，文案必须跟着数据走，不能把昨天的数字标成上周。
+ */
+export function isComparedWithLastWeek(overview: Pick<TrafficOverview, "from" | "prevFrom">): boolean {
+  return isValidDate(overview.from) && overview.prevFrom === addDays(overview.from, -7);
+}
+
 /** 步进到上一个周期：返回新的 anchor（周期内任一日期）。 */
 export function previousAnchor(overview: Pick<TrafficOverview, "from">): string {
   return addDays(overview.from, -1);
