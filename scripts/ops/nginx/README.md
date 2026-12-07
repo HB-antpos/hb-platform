@@ -10,6 +10,7 @@
 | `hotbargain-face-ingest.location.conf` | `/face-ingest/` 反向代理到人脸抓拍原始报文接收服务（`127.0.0.1:5004`）；门店海康摄像机推送依赖这条路由。token 在 URL 里，所以关闭 `access_log`、把 `error_log` 指到 `/dev/null`，并用 `/hik/` 兜底块挡住漏写前缀的推送；明文 HTTP 直接 `403`；不加 IP 白名单。宝塔里 80 与 443 是两个独立 `server` 块：443 块放完整片段，80 块只放文件末尾注释里的「只拒绝」两段（`/face-ingest/` 403、`/hik/` 404）。内部管理接口 `/face-ingest/internal/` 连同大小写变体公网一律 `404`（约束 12，2026-12-04 已上线） |
 | `face-ingest-local-engine.internal.location.conf` | 跑本地引擎的人脸接收服务机器（悉尼试点机）上 `/face-ingest/internal/` 只放行主后台出口 IP；主后台靠它把名单库 / 员工库同步过去。占位符没换时 `nginx -t` 会失败 |
 | `hotbargain-face-ingest.shadow-mirror.conf` | 阶段 2 影子试点：新加坡 `/face-ingest/` 把每条推送镜像一份给悉尼影子机（默认不启用；启用与回退步骤见文件头） |
+| `face-ingest-camera-forward.conf` | 阶段 3 过渡：悉尼 `/face-ingest/` 把摄像头直推的请求转给新加坡处理，摄像头可以先改域名、引擎以后再切。删掉它之前先看文件头的回退说明，否则 1013 生产断流 |
 
 ## 改动后的验证
 

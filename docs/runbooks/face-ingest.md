@@ -438,7 +438,7 @@ find /www/wwwlogs -type f | {
 1. 在门店内网用浏览器登录摄像机 Web 页面（菜单名称随固件不同，试点机型多为国内固件）。
 2. **配置 → 网络 → 高级配置 → 报警主机**（Alarm Server；老固件叫 HTTP 监听 / HTTP Listening），选一个空闲条目：
    - 协议：**HTTPS**
-   - 地址类型：域名；域名：**`hotbargain.vip`**
+   - 地址类型：域名；域名：**`hotbargain.vip`**（1013 的 001 改用 `face.hotbargain.vip`，只改域名，步骤见 17.13「改摄像头」）
    - 端口：**443**
    - URL：**`/face-ingest/hik/v1/<token>`**（token 见第 4 节）
    - 认证方式：none（token 已在 URL 里；只有 URL 带不了 token 时才按 4.1 节改用 Basic）
@@ -1666,6 +1666,7 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 | `scripts/ops/nginx/face-ingest-local-engine.internal.location.conf` | 那台机器上 `/face-ingest/internal/` 只放行主后台出口 IP |
 | `scripts/ops/nginx/hotbargain-face-ingest.location.conf` | 新加坡现有片段，新增「`/face-ingest/internal/` 公网一律 404」（约束 12） |
 | `scripts/ops/nginx/hotbargain-face-ingest.shadow-mirror.conf` | 阶段 2：新加坡入口把推送镜像一份给悉尼影子机（默认不启用） |
+| `scripts/ops/nginx/face-ingest-camera-forward.conf` | 阶段 3 过渡：悉尼入口把摄像头直推的请求转给新加坡，摄像头可以先改、引擎以后再切（2026-12-08 已启用） |
 | `services/backend/SqlScripts/face-ingest-shadow-db-login.sql` | 影子机专用只读数据库账号 `face_ingest_shadow`（三张表只读，名单表只给五列，带自检） |
 
 **模型**（不进镜像：镜像保持与新加坡同一份 Dockerfile，换模型不用重建镜像）：
@@ -1708,6 +1709,7 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 | 新加坡镜像 | 443 块加 `upstream face_ingest_shadow`、`/face-ingest/` 里两行 `mirror`、`location = /__face_ingest_shadow`（含 `proxy_ssl_verify_depth 3`） | 删两行 `mirror`；整文件备份 `.bak-face-shadow-mirror-20261205063722`（镜像前）与 `.bak-face-shadow-depth-20261205063848` |
 | 影子机评分门槛（12-05 13:24 悉尼时间） | 影子机 `.env` 追加 `FACE_MATCH_MIN_CAMERA_SCORE=40`，用上面的启动命令 `up -d --no-build` 重建；只影响影子机，新加坡（腾讯云）不变 | 删掉这一行再重建；`.env` 备份 `/opt/hb-face/.env.bak-min-camera-score-20261205132436` |
 | 影子机升级到 #1609（名单不受评分门槛，12-05 21:55 悉尼时间） | `git archive` main `4e53bbb30`（与原来同一组目录）传到影子机，和旧目录比对只差 #1609 的 3 个文件及新加坡用的镜像片段；在影子机上重建 `hb-face-ingest:local`（`358c482df3d8`），换目录后用上面的启动命令 `up -d --no-build` 重建容器。门槛仍是 40；启动 37 秒后主后台重新核对完名单库、员工库 | 旧镜像标签 `hb-face-ingest:rollback-unwelcome-gate-20261205215127`：`docker tag` 回 `:local` 再重建；旧源码目录 `/opt/hb-face/src.bak-90b1992d2-20261205215534` |
+| 过渡入口（12-08 08:56 悉尼时间） | 影子机 Nginx 按 `face-ingest-camera-forward.conf` 加三段；安全组 `hb-face-syd` 加一条 443 ← `0.0.0.0/0`（`sgr-033f1f05a64ed7e35`，原有两条没动）。容器、`.env`、新加坡都没改 | 见下面「过渡入口」。Nginx 整文件备份 `/etc/nginx/sites-available/face-ingest.conf.bak-camera-forward-20261207215636`；安全组删这一条规则 |
 
 上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。上线时门店未营业；12-05 开门后真实抓拍已走完影子流程，结果见下面「首个营业上午对照」。
 
@@ -1724,4 +1726,22 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 
 **评分门槛原先也会拦名单比对（#1609 已改，12-05 21:55 部署到影子机）。** 原来同一个质量闸门挡在访客 / 员工比对和名单比对前面，评分低于门槛的抓拍连名单库也不搜。生产库里从 11-28 有摄像机评分起，名单命中共 29 次，评分 36 的有 2 次（12-04 05:00、12-05 00:29 UTC），其余都 ≥ 41。这两次的前后十几分钟内，同一人都有评分更高的命中，按到店次数算没有漏掉，但名单提醒宁可多查。用户 12-05 拍板「名单不受门槛」：闸门拆成尺寸体积 / 摄像机评分两段，评分不达标时客流照常计低质量，名单另搜一次（见第 3 步）。评估名单召回时，12-05 13:24–21:55（门槛开着、改动未部署）这段里「评分低于门槛、腾讯云命中」的抓拍要单独列出，不能算作本地引擎漏检；这段时间腾讯云没有名单命中，实际为 0 条（注意 UTC 04:26 起新加坡因本地存储到了 `FACE_INGEST_MAX_TOTAL_BYTES` 上限，推送全被丢弃、没有入库，腾讯云那边本来就没有数据；影子机靠镜像照常收到）。部署后的确认方法：门店开门后，看 `shadow-yyyyMMdd.jsonl` 里判为 `LowQuality` 的行，耗时应从约 0.5ms 升到几百毫秒（另搜了一次名单库）。
 
-**阶段 3（切换）之前**还要另外拍板的事：摄像头改推悉尼域名（只改一次）；去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少（名单比对已不受门槛限制）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
+**过渡入口（2026-12-08 上线）：摄像头先改，引擎以后再切。** 影子机不写生产库，直接把摄像头指到悉尼会让 1013 的客流和名单提醒断掉。所以悉尼入口把摄像头直推的请求原样转给新加坡：
+
+- 摄像头 → 悉尼 Nginx → 新加坡（腾讯云引擎，照常入库）→ 镜像回悉尼影子机。改摄像头之前、之后，两边都各收到 1 次。
+- 两道防循环：来源是新加坡出口 IP 的、带 `X-HB-Face-Forwarded` 头的，一律在悉尼本机处理、不再转发。
+- 代价：摄像头改过之后，悉尼 Nginx 或机器停了，1013 的推送就断（摄像头拿到的是连接失败或 5xx，不会误以为已送达）。影子容器停了没有影响，推送照常到新加坡。
+- 新加坡元数据里的 `X-Real-IP` 会从门店出口 IP 变成悉尼 IP `32.237.25.185`，门店 IP 看 `X-Forwarded-For`。7.2 里按 `source=` 认门店的办法对这台摄像机不再适用。
+- 上线前用悉尼的真实配置和同版本 Nginx（1.24.0）在本机模拟了 11 种情况，包括 3.5MB 大包、大小写变体、`..` 路径、新加坡出口 IP 变化、影子容器停止、新加坡不可达（回 504）。上线后从公网发错误 token，回 401，新加坡日志 `source=32.237.25.185`、悉尼日志 `source=43.160.208.238` 各一条。
+
+**改摄像头**（1013 的 001，在门店内网操作，只改一处）：
+
+1. **配置 → 网络 → 高级配置 → 报警主机**，打开**现在正在用的那一条**，域名从 `hotbargain.vip` 改成 **`face.hotbargain.vip`**。协议 HTTPS、端口 443、URL（含 token）、图片上传方式 binary 都不动。不要新增第二条，否则每张抓拍会推两遍。
+2. 保存后**重新打开页面**，确认协议、域名、端口没被固件写回 HTTP / `0.0.0.0` / 80。
+3. 点「测试」，再让人从镜头前走过。新加坡最新抓拍的元数据里应出现 `X-HB-Face-Forwarded: syd`（没有这个头说明还在直推新加坡），影子结果文件同时多一行。
+
+**摄像头改过之后的回退**：在门店内网把摄像机域名改回 `hotbargain.vip`。不要只删悉尼 Nginx 的转发段：那样推送只进影子机，生产会断。
+
+**缺口：悉尼整机故障时还不能靠改 DNS 回退。** 2026-12-08 实测，把 `face.hotbargain.vip` 指到新加坡时请求会落到同机另一个站点：证书不匹配，不校验证书则返回 301。要用这条回退，先在新加坡给这个域名配好证书和 `server_name`（HTTP-01 验证走的是 DNS 指向的悉尼，新加坡这边要另想签发办法），再把 DNSPod 的 `face` A 记录（TTL 60）指过去。摄像机多久重新解析一次域名也还没实测。
+
+**阶段 3（切换引擎）之前**还要另外拍板的事：去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少（名单比对已不受门槛限制）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。
