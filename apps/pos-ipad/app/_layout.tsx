@@ -7,6 +7,10 @@ import "@/core/peripherals/customer-display/native";
 import { PosNavigationBridge } from "@/features/navigation/pos-navigation-bridge";
 import { ZellerAppBoundary } from "@/features/zeller-terminal/zeller-app-boundary";
 import { ScannerRouteProvider } from "@/ui/scanner/scanner-route-bridge";
+import {
+  SystemTaskbarProvider,
+  useSystemTaskbarHidden,
+} from "@/ui/shell/system-taskbar";
 import { usePosThemeVersion } from "@/ui/theme";
 
 // 外接客显会创建第二个 React surface；主路由加载后显式移除启动遮罩，
@@ -20,19 +24,36 @@ export default function RootLayout() {
 
   return (
     <AppProviders>
-      <ScannerRouteProvider>
-        {/* 全 App 唯一的 Zeller SDK 挂载点：默认不加载，设置里用到或运行时需要时才加载。 */}
-        <ZellerAppBoundary>
-          {/* 侧栏 / 面板导航桥：收银页 push，其他页 replace。 */}
-          <PosNavigationBridge>
-            {/*
-              带左侧栏的功能页在 app/(pos) 分组里共用常驻外壳，组内切页只淡入淡出内容区；
-              根路由栈只在分组与付款、登录、注册等子流程之间切换，保留默认滑入。
-            */}
-            <Stack screenOptions={{ headerShown: false }} />
-          </PosNavigationBridge>
-        </ZellerAppBoundary>
-      </ScannerRouteProvider>
+      {/* 设备管家管理的安卓平板：藏起底部系统任务栏，同时让页面下边距保持不变。 */}
+      <SystemTaskbarProvider>
+        <ScannerRouteProvider>
+          {/* 全 App 唯一的 Zeller SDK 挂载点：默认不加载，设置里用到或运行时需要时才加载。 */}
+          <ZellerAppBoundary>
+            {/* 侧栏 / 面板导航桥：收银页 push，其他页 replace。 */}
+            <PosNavigationBridge>
+              <RootStack />
+            </PosNavigationBridge>
+          </ZellerAppBoundary>
+        </ScannerRouteProvider>
+      </SystemTaskbarProvider>
     </AppProviders>
+  );
+}
+
+/**
+ * 带左侧栏的功能页在 app/(pos) 分组里共用常驻外壳，组内切页只淡入淡出内容区；
+ * 根路由栈只在分组与付款、登录、注册等子流程之间切换，保留默认滑入。
+ */
+function RootStack() {
+  const navigationBarHidden = useSystemTaskbarHidden();
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        // 不藏时不传这一项（不是传 false）：react-native-screens 只要收到过值，就会在每次切页时改写系统导航栏。
+        // 分组里的内层路由栈没设这一项，原生侧会沿用这里的值。
+        ...(navigationBarHidden ? { navigationBarHidden } : {}),
+      }}
+    />
   );
 }

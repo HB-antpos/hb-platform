@@ -17,6 +17,7 @@ import {
 import { PosAppRail, type PosNavModel } from "./pos-app-rail";
 import type { PosActiveDestination } from "./pos-navigation";
 import { PosStatusStrip } from "./status-strip";
+import { useStableSafeAreaProps } from "./system-taskbar";
 
 import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
 
@@ -147,12 +148,17 @@ export function PosShellHost({
     () => providedStore ?? new PosShellChromeStore(),
     [providedStore],
   );
+  const safeArea = useStableSafeAreaProps(EDGES_WITHOUT_TOP);
 
   return (
     <PosShellHostContext.Provider value={store}>
       <View style={styles.root} testID="pos-shell-host">
         <PosShellTopOutlet store={store} />
-        <SafeAreaView edges={EDGES_WITHOUT_TOP} style={styles.frame}>
+        <SafeAreaView
+          edges={safeArea.edges}
+          style={[styles.frame, safeArea.reservedStyle]}
+          testID="pos-shell-safe-area"
+        >
           <PosShellStatusOutlet store={store} />
           <View style={styles.body}>
             <View style={styles.content} testID="pos-shell-content">
