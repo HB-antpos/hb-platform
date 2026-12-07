@@ -2,7 +2,7 @@
 //
 // 口径（与方案文档 §3 一致，改动前先看文档）：
 // - 主指标是「进店人次」(visitCount)，不依赖去重，最稳定；独立访客只在门店开启去重时展示，且是估算值。
-// - 同比只比「已完整结束」的时间：今天比昨天只取到上一个完整小时；本周 / 本月不含今天，
+// - 同比只比「已完整结束」的时间：今天比上周同一天只取到上一个完整小时；本周 / 本月不含今天，
 //   避免把一半的当天数据拿去和整天比，得出虚假的下降。
 // - 日均 / 最忙一天 / 周末日均 / 按星期平均 同样只用已结束且有抓拍的日子；有抓拍才算营业日，
 //   没数据的日子（歇业、摄像机离线）不拉低平均。
@@ -210,7 +210,7 @@ export interface HourlyChartModel {
   nowLabel: string | null;
 }
 
-/** 「今天」分时曲线：今天（到当前小时为止）与昨天（整天）。 */
+/** 「今天」分时曲线：今天（到当前小时为止）与对照日（整天，默认上周同一天）。 */
 export function buildHourlyChart(overview: TrafficOverview): HourlyChartModel {
   const currentAll = hourlyVisits(overview.current.hours);
   const previousAll = hourlyVisits(overview.previous.hours);
