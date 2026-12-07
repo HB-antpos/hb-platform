@@ -8,6 +8,12 @@ import type {
 } from "@hb/pos-domain/core/contracts/repositories";
 import type { OrderSyncPort, SyncOrderResult } from "@hb/pos-domain/core/contracts/sync";
 
+/**
+ * 服务端已经收下订单，只差后续的本地工作（查代金券余额、出余额联），所以还要重试。
+ * 这个代码会写进上传队列：大屏靠它判断原单已到服务端，等着原单的退货单可以先传。
+ */
+export const ORDER_ACCEPTED_FOLLOW_UP_PENDING = "ORDER_ACCEPTED_FOLLOW_UP_PENDING";
+
 export interface SyncSecurityPort {
   lockDevice(reason: string): Promise<void>;
 }
@@ -418,7 +424,8 @@ export class PosSyncCoordinator {
       return;
     }
     if (result.kind === "retry") {
-      await this.retry(item, result.code === "ORDER_SYNC_QUANTITY_UNSUPPORTED"
+      await this.retry(item, result.code === "ORDER_SYNC_QUANTITY_UNSUPPORTED" ||
+        result.code === ORDER_ACCEPTED_FOLLOW_UP_PENDING
         ? result.code
         : `SYNC_${result.failure.toUpperCase()}`);
       report.orderRetried += 1;

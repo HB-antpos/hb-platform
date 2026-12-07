@@ -1,5 +1,6 @@
 import {
   HbposApiError,
+  isHbposApiUnavailable,
   isHbposApiUnreachable,
   unwrapHbposEnvelope,
   type HbposEnvelope,
@@ -368,7 +369,7 @@ export class SquareDirectGateway {
     try {
       return await this.relay(relay, route, request, startedAtMs);
     } catch (error) {
-      if (!isHbposApiUnreachable(error)) throw error;
+      if (!isHbposApiUnavailable(error)) throw error;
       // POS API 也连不上，再躲着 Square 就两条路都不通了：提前结束冷却，下一次查询先直连。
       // 冷却比付款页的等待时间还长，不结束的话，顾客付完款也查不到结果。
       this.networkCooldownUntilMs = 0;
@@ -599,7 +600,7 @@ export class SquareDirectGateway {
 
   /**
    * 退款先走 POS API：它会核对收银员此刻的权限、这笔款是不是这台设备收的，并记下退款号。
-   * 只有**连不上**才直接请求 Square；POS API 明确拒绝，或回「Square 出错」，都不换线路。
+   * 只有**连不上**才直接请求 Square；POS API 明确拒绝、自己出错，或回「Square 出错」，都不换线路。
    *
    * 不会重复退款：两条路用同一个幂等键和同样的请求体。POS API 可能已经退成、只是响应丢了，
    * 这时直连拿回的是原来那笔，所以改走直连时不再查剩余金额，查了反而会挡住这种情况。

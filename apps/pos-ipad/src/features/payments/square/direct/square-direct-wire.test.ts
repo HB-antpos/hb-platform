@@ -130,7 +130,7 @@ test("核对付款：已退金额没有这一项是 0，有却读不懂就不算
       ...payment,
       refunded_money: { amount: 300, currency: "AUD" },
       refund_ids: ["refund-1"],
-      refund_requires_card_presence: true,
+      card_details: { refund_requires_card_presence: true },
     },
   });
   assert.equal(refunded?.refundedCents, 300);

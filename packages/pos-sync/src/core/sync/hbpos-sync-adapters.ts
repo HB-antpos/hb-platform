@@ -15,7 +15,11 @@ import {
   type ResolvedHeldOrderSource,
 } from "@hb/pos-db/core/db/order-sync-material-contract";
 
-import type { AuditBatchUploadPort, AuditUploadResult } from "./sync-coordinator";
+import {
+  ORDER_ACCEPTED_FOLLOW_UP_PENDING,
+  type AuditBatchUploadPort,
+  type AuditUploadResult,
+} from "./sync-coordinator";
 
 import type { components } from "@hb/pos-api-client/openapi";
 
@@ -225,7 +229,9 @@ function mapPostAcceptFailure(
   error: unknown,
 ): Extract<AdapterFailure, { kind: "retry" }> {
   const failure = mapFailure(error);
-  if (failure.kind === "retry") return failure;
+  // 固定用这个代码，不用余额查询自己的：队列要靠它知道服务端已经有这张单。
+  const code = ORDER_ACCEPTED_FOLLOW_UP_PENDING;
+  if (failure.kind === "retry") return { ...failure, code };
   // 服务端已接受订单后，余额联旁路故障绝不能再把同一订单改写为 Rejected/Blocked。
   return {
     kind: "retry",
@@ -235,7 +241,7 @@ function mapPostAcceptFailure(
       (error.status === 401 || error.status === 403)
         ? "unauthorized"
         : "server",
-    code: failure.code,
+    code,
   };
 }
 

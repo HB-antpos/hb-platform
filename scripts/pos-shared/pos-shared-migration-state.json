@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "6779db30c625239725dd5dd365289021f744ca2447689cfff442e2f986b36d17",
+  "reviewedModuleTopologySha256": "26cf520b625824ee7651358d88999f295272508d7c85934d7f1e6fb0554f19fb",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -167,6 +167,12 @@
       "requiredAssertion": "卡号检查不把付款编号里的十六进制当卡号，真实卡号的常见写法仍拦截"
     },
     {
+      "path": "core/sync/hbpos-order-sync-post-accept.test.ts",
+      "package": "pos-sync",
+      "reason": "服务端已收下订单、只差余额联时改用专用代码，大屏靠它放行等着原单的退货单",
+      "requiredAssertion": "订单已被服务端接受后，余额查询 400 只保留重试且绝不改写为 Rejected"
+    },
+    {
       "path": "core/sync/sync-coordinator.test.ts",
       "package": "pos-sync",
       "reason": "共享包测试改用只实现 UpdateOperationLeasePort 的测试租约，避免反向依赖 App-local OTA 状态机",
@@ -213,10 +219,10 @@
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "3a2a7648efecfc8bfcfe597ca7e11b9337f5b1b0d6d890a6fd99112ddefea6ed",
-      "canonicalTypeSha256": "b17e31caad9112ed30580496732f6af8303ce4af09217ca4d2d3f7dae89842f5",
+      "canonicalRuntimeSha256": "a99e4dfe1314f288d83cf174a14f5194e76c4bd834e62ec94c371cd159d76ff2",
+      "canonicalTypeSha256": "f8f59ae49949a444c8d475fcdd74d9ee99adaff421372c5a4c777c93aabac5b5",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -235,10 +241,10 @@
     {
       "path": "core/sync/sync-coordinator.ts",
       "package": "pos-sync",
-      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制",
+      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制；ORDER_ACCEPTED_FOLLOW_UP_PENDING 原样写进上传队列，大屏靠它判断服务端已有原单",
       "baselineCanonicalRuntimeSha256": "3ea1a760b8bef7d1df2cd3e2db0a3a10597e193bfa8fb3dd5b9af5e5657cc7dc",
-      "canonicalRuntimeSha256": "9a866a0107a04cc3e1255ddf1584ae499dfb6860354ad66a3cd206d20cd9b012",
-      "canonicalTypeSha256": "5482d0ecd7da326889c43db1dc460113fece32c82c9ff0f99a7e9eaa52e65c56",
+      "canonicalRuntimeSha256": "6b3acec27b1c21d69edb6d7cf59a508b1ba72d4a5360f90b40924ad51d22a671",
+      "canonicalTypeSha256": "828c8e554c81b57955c3449cbdd94a6971a9f93fb6a25772bb6cb4a16dd2cec8",
       "behaviorTests": [
         {
           "workspace": "packages/pos-sync",

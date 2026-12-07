@@ -1,6 +1,6 @@
 # 大屏收银直连 Square（方案）
 
-> 状态：**代码已写完。PR 1（#1673）、PR 2（#1674）、PR 3（#1675）已合并，PR 4（分期）单独一个 PR，PR 5（退款）和这次更新一起提交。** 没有部署 POS API，没有发热更新，没有上真机，也没有连过真实的 Square。
+> 状态：**代码已写完。PR 1（#1673）、PR 2（#1674）、PR 3（#1675）、PR 4（#1676，分期）已合并，PR 5（退款）和这次更新一起提交。** 没有部署 POS API，没有发热更新，没有上真机，也没有连过真实的 Square。
 >
 > 「大屏」指 `apps/pos-ipad`，iPad 和安卓平板共用这一套代码。文中行号以 main `da5e8b188` 为准。门店开关的数据是 11-21 只读查到的，这次没有重查。
 >
@@ -186,7 +186,8 @@ POS API 退款时，按付款号反查结账属于哪台设备，查不到就回
 
 | POS API 的反应 | 处理 |
 |---|---|
-| 连不上、超时、网关返回的 5xx（不是我们的格式） | 用**同一个幂等键、同样的请求体**直接请求 Square |
+| 连不上、超时、网关返回的 502、503、504（不是我们的格式） | 用**同一个幂等键、同样的请求体**直接请求 Square |
+| 500 | 不直连。POS API 没有统一的异常处理，自己出错时回的就是没有格式的 500，说明请求已经到了 |
 | 明确拒绝（4xx，比如没权限、不是这台设备收的） | **不直连。** 不能用直连绕过服务端的拒绝 |
 | 回复「Square 出错」（502，是我们的格式） | 不直连，换线路结果也一样 |
 | 两条路都没拿到结果 | 记为「结果未知」。恢复时按同样的规则重发同一个请求，不另开一笔 |
@@ -208,7 +209,7 @@ POS API 退款时，按付款号反查结账属于哪台设备，查不到就回
 
 Linkly、Zeller、手工刷卡照旧，断线时只能用现金或代金券代替。
 
-另外，现在只有「完全没有响应」才会改查本地订单，网关返回 502 / 503 时直接报错。两个开关都打开时，网关的 5xx 也算断线。
+另外，现在只有「完全没有响应」才会改查本地订单，网关返回 502 / 503 时直接报错。两个开关都打开时，网关的 5xx 也算断线。500 不算，那是 POS API 自己出错，照旧报错。否则改查本地会绕过退货期限，也看不到别的设备退过的。认领也一样：遇到 500 只推迟这一笔，不挡后面的。
 
 **仍然看不到的：** 别的设备用现金或代金券退过同一件商品，以及退货期限。现在断线退现金也看不到这两样，风险没有变大。退货页会提示「看不到其他收银机退过的商品」。
 
@@ -236,7 +237,9 @@ Linkly、Zeller、手工刷卡照旧，断线时只能用现金或代金券代�
 
 **改法：** 原单还在等上传或正在传时，退货单先不发。原单传成功、被拒绝，或根本不在本机队列里，都不用等。
 
-这条规则对所有退货单都生效，**不看直连开关**，手持端不受影响。
+**例外：** 用代金券付的单，服务端收下以后还要查一次余额、打余额联，查不到就一直重试。这时服务端已经有原单了，退货单不用等，否则换了没有代金券权限的收银员，退货单会一直传不上去。上传队列用一个专用代码 `ORDER_ACCEPTED_FOLLOW_UP_PENDING` 记下这种情况，写在共享包里。
+
+这条规则对所有大屏的退货单都生效，**不看直连开关**。手持端没有这条规则，只是同步记录页上这种订单显示的错误代码会变成上面那个。
 
 ## 改哪些文件
 
@@ -377,7 +380,7 @@ PR 3、4、5 用同一个本机开关，合在一次热更新里发：
 | 等待中的状态有 `PENDING`、`IN_PROGRESS`、`CANCEL_REQUESTED` | [一致](https://developer.squareup.com/reference/square/objects/TerminalCheckoutQueryFilter)，另外两个是终态 `CANCELED`、`COMPLETED` |
 | 付款完成后才有付款号 | [一致](https://developer.squareup.com/reference/square/objects/TerminalCheckout)。所以登记归属时带不上，要事后补 |
 | 金额以付款详情为准 | [官方也要求](https://developer.squareup.com/docs/terminal-api/square-terminal-payments)查付款记录来确认实收金额 |
-| 退款按付款号退，不用顾客再刷卡 | [多数付款可以](https://developer.squareup.com/docs/terminal-api/square-terminal-refunds)。付款上标明 `refund_requires_card_presence` 的必须刷卡，平板不退这种。澳洲没有单独说明 |
+| 退款按付款号退，不用顾客再刷卡 | [多数付款可以](https://developer.squareup.com/docs/terminal-api/square-terminal-refunds)。付款的 `card_details` 里标明 `refund_requires_card_presence` 的必须刷卡，平板不退这种。澳洲没有单独说明 |
 | 退款「处理中」就当场完成退货 | [一致](https://developer.squareup.com/docs/payments-api/refund-payments)。处理中多数几小时，最长 14 天 |
 | 退款不能超过剩余金额 | [Square 自己也会拦](https://developer.squareup.com/reference/square/refunds-api/refund-payment)，回 `REFUND_AMOUNT_INVALID`。另外，付款超过 1 年不能退，一笔付款最多退 20 次 |
 | POS API 断线时，Square 的退款通知会晚到 | [最多重试 24 小时](https://developer.squareup.com/docs/webhooks/overview)，之后丢弃。认领不依赖通知，所以不受影响 |

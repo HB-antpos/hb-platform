@@ -58,6 +58,7 @@ import {
   encryptPaymentProtectedMaterial,
 } from "@hb/pos-db/core/db/sqlite-payment-protected-material";
 import type { SqliteConnectionPort, SqlValue } from "@hb/pos-db/core/db/types";
+import { ORDER_ACCEPTED_FOLLOW_UP_PENDING } from "@hb/pos-sync/core/sync/sync-coordinator";
 
 export interface SensitivePayloadEncryptor {
   encrypt(plaintext: string): Promise<Uint8Array>;
@@ -983,6 +984,7 @@ export async function persistRecalledHoldOrderSourceAndClaim(
  * 退货单要等原单先传上去：服务端收到退货单时还没有原单，会把它判成永久拒绝。
  * 断线时卖出又退货，或原单正在等重试时，会出现这种情况。
  * 原单已传成功、已被拒绝，或根本不在本机队列里的，都不用等。
+ * 服务端已收下、只差查代金券余额的也不用等：余额可能一直查不到（比如换了没权限的收银员）。
  * 取件和算下次唤醒时间必须用同一个条件，否则等待中的退货单会让定时器以 0 毫秒空转。
  */
 const NOT_WAITING_FOR_ORIGINAL_ORDER = `NOT (
@@ -992,6 +994,7 @@ const NOT_WAITING_FOR_ORIGINAL_ORDER = `NOT (
       ON original.aggregate_id = line.original_order_guid
      AND original.kind = 'order-sync'
      AND original.state IN ('pending', 'leased')
+     AND original.last_error_code IS NOT '${ORDER_ACCEPTED_FOLLOW_UP_PENDING}'
     WHERE line.order_guid = outbox_messages.aggregate_id
       AND line.original_order_guid IS NOT NULL
       AND line.original_order_guid <> line.order_guid

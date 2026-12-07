@@ -139,7 +139,7 @@ async function run<T>(clock: VirtualClock, task: Promise<T>, durationMs: number)
   return result.value;
 }
 
-test("POS API 正常时退款只走 POS API；它明确拒绝或说 Square 出错，也不改走直连", async () => {
+test("POS API 正常时退款只走 POS API；它明确拒绝、自己出错或说 Square 出错，也不改走直连", async () => {
   const online = await setup({ api: () => ({ refundId: "refund-1" }) });
   await online.transport.request(refundRequest);
   assert.equal(online.api.calls[0], refundRequest);
@@ -152,6 +152,8 @@ test("POS API 正常时退款只走 POS API；它明确拒绝或说 Square 出�
     httpError(400, "SQUARE_IDEMPOTENCY_KEY_INVALID"),
     httpError(502, "SQUARE_UPSTREAM_ERROR"),
     httpError(500, "INTERNAL_ERROR"),
+    // POS API 自己出错时回的 500 没有格式：请求已经到了，不是断线。
+    gatewayError(500),
     new HbposApiError("cancelled", { kind: "transport", code: "REQUEST_ABORTED" }),
     new HbposApiError("gateway", { kind: "http", status: 404, apiEnvelope: false }),
   ]) {
@@ -336,7 +338,7 @@ test("断线核对：付款、逐笔退款都对得上、剩下的钱够，才�
 
   for (const [label, payment] of [
     ["没完成", squarePayment({ status: "APPROVED" })],
-    ["必须刷原卡", squarePayment({ refund_requires_card_presence: true })],
+    ["必须刷原卡", squarePayment({ card_details: { refund_requires_card_presence: true } })],
     ["别的付款", squarePayment({ id: "payment-2" })],
     ["外币", squarePayment({ total_money: { amount: 1_250, currency: "USD" } })],
     ["没有总额", squarePayment({ total_money: undefined })],
@@ -589,6 +591,28 @@ test("认领清单：POS API 连不上就停、10 秒内不再试；别的设备
     "POST /api/v1/square/refunds/refund-2/claim",
   ]);
   assert.deepEqual(state.claims, [foreign]);
+});
+
+test("认领时 POS API 自己出错（没有格式的 500）：只推迟这一笔，不挡住后面的", async () => {
+  const { clock, api, state, gateway } = await setup({
+    claims: [claimOf(), claimOf({ refundId: "refund-2" })],
+    api: (request) => {
+      if (request.url.includes("/refund-1/")) throw gatewayError(500);
+      return {};
+    },
+  });
+  await gateway.warmUp(null);
+  assert.deepEqual(api.lines(), [
+    "POST /api/v1/square/refunds/refund-1/claim",
+    "POST /api/v1/square/refunds/refund-2/claim",
+  ]);
+  assert.deepEqual(state.claims, [claimOf()]);
+  await clock.advance(10_000);
+  await gateway.warmUp(null);
+  assert.equal(api.calls.length, 2, "这一笔要隔 1 分钟");
+  await clock.advance(MINUTE);
+  await gateway.warmUp(null);
+  assert.equal(api.calls.length, 3);
 });
 
 test("原付款还没登记好：先登记，没登记成就不认领；登记成了接着认领", async () => {

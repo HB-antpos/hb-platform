@@ -21,13 +21,22 @@ export type {
   HbposTransportResponse,
 } from "@hb/pos-api-client/transport";
 
-/** POS API 没有回应，或前面的网关替它回了 5xx（不是我们的格式）。POS API 自己回的错误不算。 */
-export function isHbposApiUnreachable(error: unknown): boolean {
+/** POS API 这条路暂时用不了：没有回应，或回的 5xx 不是我们的格式。POS API 明确回的错误不算。 */
+export function isHbposApiUnavailable(error: unknown): boolean {
   return (
     error instanceof HbposApiError &&
     (error.code === "NO_HTTP_RESPONSE" ||
       (error.apiEnvelope === false && (error.status ?? 0) >= 500))
   );
+}
+
+/**
+ * 请求没到 POS API：没有回应，或前面的网关替它回了 502、503、504 这类错误。
+ * 500 不算：POS API 没有统一的异常处理，自己出错时回的就是没有格式的 500。
+ * 当成断线的话，会绕过它的权限、设备和退货期限检查。
+ */
+export function isHbposApiUnreachable(error: unknown): boolean {
+  return isHbposApiUnavailable(error) && (error as HbposApiError).status !== 500;
 }
 
 // iPad 报 iPadOS，安卓平板报 AndroidTablet；激活码与注册都要求和后端登记的平台精确一致。

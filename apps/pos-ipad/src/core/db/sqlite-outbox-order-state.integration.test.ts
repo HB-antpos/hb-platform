@@ -9,6 +9,7 @@ import type {
   SqlRunResult,
   SqlValue,
 } from "@hb/pos-db/core/db/types";
+import { ORDER_ACCEPTED_FOLLOW_UP_PENDING } from "@hb/pos-sync/core/sync/sync-coordinator";
 
 import type { LocalOrderState } from "@/core/contracts";
 
@@ -316,6 +317,43 @@ test("真实 SQLite：退货单等原单传完再传，等待期间不唤醒；�
         (await outbox.leaseReady(10, 60)).map((lease) => lease.messageId),
         ["message-return"],
         outcome,
+      );
+    } finally {
+      await connection.close();
+    }
+  }
+});
+
+test("真实 SQLite：服务端已收下原单、只差余额联时，退货单不用再等；普通失败还要等", async () => {
+  for (const [errorCode, released] of [
+    [ORDER_ACCEPTED_FOLLOW_UP_PENDING, true],
+    ["SYNC_NETWORK", false],
+  ] as const) {
+    const connection = await openConnection();
+    try {
+      await seedOrder(connection, "sale-1", 1, "PendingSync");
+      await seedOrder(connection, "return-1", 2, "PendingSync");
+      await seedLine(connection, "return-1", "sale-1");
+      await seedOutbox(connection, "message-sale", "sale-1", "order-sync");
+      let now = nowIso;
+      const { outbox } = repositoriesFor(connection, () => now);
+      const [sale] = await outbox.leaseReady(10, 60);
+      // 退货单比原单晚生成（夹具按尝试次数排创建时间）。
+      await seedOutbox(connection, "message-return", "return-1", "order-sync", { attemptCount: 1 });
+      await outbox.releaseRetry(sale!, "2026-07-28T06:05:00.000Z", errorCode);
+      assert.equal(
+        await outbox.nextReadyAtIso?.(),
+        released ? "2026-07-28T05:00:00.000Z" : "2026-07-28T06:05:00.000Z",
+        errorCode,
+      );
+
+      // 原单再次取件重试时标记还在，退货单照样能传。
+      now = "2026-07-28T06:05:00.000Z";
+      assert.equal((await outbox.leaseReady(1, 60))[0]?.messageId, "message-sale");
+      assert.deepEqual(
+        (await outbox.leaseReady(10, 60)).map((lease) => lease.messageId),
+        released ? ["message-return"] : [],
+        errorCode,
       );
     } finally {
       await connection.close();

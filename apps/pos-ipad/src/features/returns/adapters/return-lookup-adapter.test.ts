@@ -859,6 +859,8 @@ test("网关替 POS API 回的 5xx：Square 直连打开时改查本地订单，
     code: "RETURN_CONTEXT_FAILED",
     apiEnvelope: true,
   });
+  // POS API 自己出错时回的 500 没有格式。改查本地会绕过退货期限，也看不到别的设备退过的。
+  const crashed = new HbposApiError("crashed", { kind: "http", status: 500, apiEnvelope: false });
   const port = (enabled: boolean): SquareOfflineRefundPort => ({
     isEnabled: () => enabled,
     canRefundToCard: async () => true,
@@ -879,6 +881,7 @@ test("网关替 POS API 回的 5xx：Square 直连打开时改查本地订单，
   await assert.rejects(lookup(gateway, port(false)), gateway);
   await assert.rejects(lookup(gateway), gateway);
   await assert.rejects(lookup(rejected, port(true)), rejected);
+  await assert.rejects(lookup(crashed, port(true)), crashed);
 });
 
 test("本地降级查单扣掉本机全部已退数量（含已同步的），不再取原单全量", async () => {

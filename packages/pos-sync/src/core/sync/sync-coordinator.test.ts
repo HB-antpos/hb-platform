@@ -13,6 +13,7 @@ import type { OrderSyncPort, SyncOrderResult } from "@hb/pos-domain/core/contrac
 import type { UpdateOperationLeasePort } from "@hb/pos-domain/core/contracts/update-operation-lease";
 
 import {
+  ORDER_ACCEPTED_FOLLOW_UP_PENDING,
   PosSyncCoordinator,
   SyncLifecycleController,
   type AuditBatchUploadPort,
@@ -285,6 +286,19 @@ test("不支持的小数数量仅以专用码持久重试，保留原订单", as
     errorCode: "ORDER_SYNC_QUANTITY_UNSUPPORTED",
   }]);
   assert.deepEqual(outbox.rejected, []);
+});
+
+test("服务端已收下、只差余额联的订单用专用码记录；其他失败照旧按类别记录", async () => {
+  const outbox = new FakeOutbox([[lease("accepted"), lease("plain")]]);
+  const coordinator = createCoordinator(outbox, {
+    "order-accepted": { kind: "retry", failure: "unauthorized", code: ORDER_ACCEPTED_FOLLOW_UP_PENDING },
+    "order-plain": { kind: "retry", failure: "server", code: "HTTP_500" },
+  });
+  await coordinator.requestDrain();
+  assert.deepEqual(
+    outbox.retries.map(({ messageId, errorCode }) => [messageId, errorCode]),
+    [["accepted", "ORDER_ACCEPTED_FOLLOW_UP_PENDING"], ["plain", "SYNC_SERVER"]],
+  );
 });
 
 test("启动、前台、联网恢复共享同一个单飞 drain，不会重复补传同一 OrderGuid", async () => {

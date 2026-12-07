@@ -329,7 +329,7 @@ export function mapSquareRefundablePayment(body: unknown): SquareRefundablePayme
     totalCents: total.amount,
     refundedCents: money?.amount ?? 0,
     refundIds: textList(payment.refund_ids),
-    requiresCard: payment.refund_requires_card_presence === true,
+    requiresCard: record(payment.card_details)?.refund_requires_card_presence === true,
   };
 }
 
