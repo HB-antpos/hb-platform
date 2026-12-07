@@ -17,7 +17,6 @@ import com.hbweb.deviceagent.core.LocationReport
 import com.hbweb.deviceagent.core.WifiSnapshot
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -34,9 +33,9 @@ internal class LocationCollector(context: Context) {
 
   /**
    * @param reason `periodic`、`locate` 或 `lost`。只有 `periodic` 在 2 分钟内取过时复用，其余一律重新取（见 [LocationPlanning.mayReuse]）。
-   * @param cancelled 系统叫停这一轮同步时为 true：不再试后面的提供者。
-   * @param waitForFix 为 false 时不等新定位，只用刚取过的或系统缓存的旧位置：丢失模式刚进入 / 解除的那一轮，
-   *   「已锁」「已解除」的心跳比一个新位置要紧。
+   * @param cancelled 变成 true 就不再等（半秒内放开，也不试后面的提供者），退回系统缓存的旧位置。
+   * @param waitForFix 为 false 时不等新定位，只用刚取过的或系统缓存的旧位置：这一轮的心跳、或者接着去听下一条指令，
+   *   比一个新位置要紧。
    */
   fun capture(reason: String, cancelled: () -> Boolean, waitForFix: Boolean = true): LocationReport {
     val wifi = readWifi()
@@ -81,15 +80,15 @@ internal class LocationCollector(context: Context) {
       if (cancelled()) return null
       val slice = LocationPlanning.sliceMs(deadline - System.currentTimeMillis(), providers.size - index)
       if (slice <= 0) return null
-      val location = currentLocation(provider, slice) ?: continue
+      val location = currentLocation(provider, slice, cancelled) ?: continue
       toFix(location, System.currentTimeMillis())?.let { return it }
     }
     return null
   }
 
-  /** 单个提供者取一次当前位置，最多等 [timeoutMs]；超时就取消请求。 */
+  /** 单个提供者取一次当前位置，最多等 [timeoutMs]；超时或被叫停就取消请求。 */
   @SuppressLint("MissingPermission") // 调用前已在 capture() 里核过定位权限。
-  private fun currentLocation(provider: String, timeoutMs: Long): Location? {
+  private fun currentLocation(provider: String, timeoutMs: Long, cancelled: () -> Boolean): Location? {
     val result = AtomicReference<Location?>()
     val done = CountDownLatch(1)
     val signal = CancellationSignal()
@@ -103,7 +102,7 @@ internal class LocationCollector(context: Context) {
       return null
     }
     try {
-      if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) signal.cancel()
+      if (!LocationPlanning.awaitFix(done, timeoutMs, cancelled)) signal.cancel()
     } catch (error: InterruptedException) {
       signal.cancel()
       Thread.currentThread().interrupt()

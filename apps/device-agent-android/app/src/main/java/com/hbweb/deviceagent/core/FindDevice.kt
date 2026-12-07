@@ -2,6 +2,8 @@ package com.hbweb.deviceagent.core
 
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -185,6 +187,9 @@ object LocationPlanning {
   /** 一次新定位总共最多等这么久。 */
   const val CAPTURE_BUDGET_MS = 30_000L
 
+  /** 等位置的时候，每隔这么久看一眼要不要提前放弃。 */
+  const val CANCEL_CHECK_MS = 500L
+
   /** 周期上报时，这么久之内取过一次就复用，不再重新取（locate 指令一律重新取）。 */
   const val REUSE_WINDOW_MS = 2 * 60 * 1000L
 
@@ -200,8 +205,22 @@ object LocationPlanning {
     if (remainingMs <= 0 || providersLeft <= 0) 0 else remainingMs / providersLeft
 
   /**
+   * 等 [done] 放开（位置到手），最多 [timeoutMs]；中途 [cancelled] 变成 true 就不等了，最多晚 [CANCEL_CHECK_MS] 发现。
+   * @return 等到了没有。
+   */
+  fun awaitFix(done: CountDownLatch, timeoutMs: Long, cancelled: () -> Boolean): Boolean {
+    val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    while (done.count > 0) {
+      val left = until - System.nanoTime()
+      if (left <= 0 || cancelled()) return false
+      done.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(CANCEL_CHECK_MS)), TimeUnit.NANOSECONDS)
+    }
+    return true
+  }
+
+  /**
    * 能不能复用上一次尝试：只限周期上报（`locate`、`lost` 一律重新取），且上一次尝试在 [REUSE_WINDOW_MS] 之内。
-   * 上一次没取到时同样不再等 30 秒（只读系统缓存的旧位置）：否则唤醒通道触发的每一轮同步都要多等半分钟才发心跳。
+   * 上一次没取到时同样不再等 30 秒（只读系统缓存的旧位置）：刚等过一次，马上再等多半还是取不到。
    * 时钟被往回拨（now 比上一次还早）时不复用。
    */
   fun mayReuse(lastAttemptAtMs: Long?, nowMs: Long, reason: String): Boolean {
