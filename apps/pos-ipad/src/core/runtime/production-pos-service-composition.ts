@@ -2501,6 +2501,10 @@ export function createProductionPosRuntimeServices(
             });
           },
         },
+        // 换店检查前先立即跑一轮同步（单飞：已在跑就并入当前这轮），不等后台定时。
+        pendingUploads: {
+          drain: () => coordinator.requestDrain(),
+        },
         cashDrawerTest: {
           execute: () => openCashDrawer.execute(),
         },

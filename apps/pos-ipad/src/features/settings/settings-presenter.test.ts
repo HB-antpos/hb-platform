@@ -52,7 +52,7 @@ import {
   type SettingsSquareLocation,
   type SettingsSquareTokenStatus,
 } from "@hb/pos-domain/features/settings/settings-square-setup";
-import { derivePendingWorkBlockers } from "@hb/pos-domain";
+import { derivePendingWorkBlockers, type PendingWorkBlocker } from "@hb/pos-domain";
 import type {
   PosSettingsSyncResult,
   PosSettingsView,
@@ -2621,6 +2621,56 @@ test("换店先只读预检并保存八类脱敏阻断；修改开通码清除�
   );
 });
 
+test("强行换店只能从「被本地数据挡住」进入，确认框带跳过清单，确认后跳过阻断换店", async () => {
+  const port = new FakeSettingsPort();
+  port.pending = safePending({ pendingDurableWriteCount: 1, pendingSaleCount: 2 });
+  const presenter = createPresenter(port);
+  await presenter.load();
+  presenter.setDeviceActivationCode(deviceActivationCode);
+  await presenter.previewDeviceReregistration();
+
+  // 还没检查：不可强行。
+  assert.equal(presenter.requestForcedDeviceReregistration(), false);
+  assert.equal(presenter.getState().confirmation, null);
+
+  await presenter.requestDeviceReregistration();
+  assert.equal(presenter.getState().statusCode, "pending-local-data");
+  const blockers = derivePendingWorkBlockers(port.pending);
+
+  assert.equal(presenter.requestForcedDeviceReregistration(), true);
+  const confirmation = presenter.getState().confirmation;
+  assert.equal(confirmation?.kind, "reregister-device");
+  assert.deepEqual(
+    confirmation?.kind === "reregister-device" ? confirmation.force : null,
+    { blockers },
+  );
+
+  await presenter.confirmDangerousAction();
+  assert.deepEqual(port.forcedReregistrationBlockers, [blockers]);
+  assert.equal(port.reregistrations.length, 1);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().statusCode, "device-reregister-started");
+});
+
+test("强行换店：检查失败（非本地数据）或无换店权限时不给强行入口", async () => {
+  const port = new FakeSettingsPort();
+  port.failPreflight = true;
+  const presenter = createPresenter(port);
+  await presenter.load();
+  presenter.setDeviceActivationCode(deviceActivationCode);
+  await presenter.previewDeviceReregistration();
+  await presenter.requestDeviceReregistration();
+  assert.equal(
+    (presenter.getState() as unknown as {
+      deviceReregistrationPreflight: { kind: string };
+    }).deviceReregistrationPreflight.kind,
+    "failed",
+  );
+  assert.equal(presenter.requestForcedDeviceReregistration(), false);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(port.dangerousActionCalls, 0);
+});
+
 test("换店提交 side-channel 显示必须重启并保持 busy，销毁后退订", async () => {
   const port = new FakeSettingsPort();
   port.deviceReregistrationHold = new Promise<SettingsDangerousActionResult>(
@@ -3717,6 +3767,8 @@ class FakeSettingsPort implements SettingsControlPort {
   public loadCalls = 0;
   public safetyCalls = 0;
   public dangerousActionCalls = 0;
+  /** 每次强行换店带过来的跳过清单。 */
+  public forcedReregistrationBlockers: (readonly PendingWorkBlocker[])[] = [];
   public reregistrationPreflightCalls = 0;
   public catalogDownloadCalls = 0;
   public catalogResetCalls = 0;
@@ -3889,15 +3941,22 @@ class FakeSettingsPort implements SettingsControlPort {
         reason: "safety-check-failed" as const,
       };
     }
+    // 与生产控制层一致：强行换店跳过本地待处理阻断。
+    const forcedReregistration =
+      action.kind === "reregister-device" && action.force !== undefined;
+    if (forcedReregistration && action.kind === "reregister-device") {
+      this.forcedReregistrationBlockers.push(action.force?.blockers ?? []);
+    }
     if (
-      this.pending.hasActiveCart ||
+      !forcedReregistration &&
+      (this.pending.hasActiveCart ||
       this.pending.hasFulfilmentInFlight ||
       this.pending.hasSyncOrAuditInFlight ||
       this.pending.paymentConfigurationSensitiveOrderCount > 0 ||
       this.pending.pendingDurableWriteCount > 0 ||
       this.pending.pendingReturnCount > 0 ||
       this.pending.pendingSaleCount > 0 ||
-      this.pending.unresolvedPaymentCount > 0
+      this.pending.unresolvedPaymentCount > 0)
     ) {
       return {
         status: "blocked" as const,

@@ -619,6 +619,210 @@ test("设备换店预检读取期间若目录刷新启动，不得短暂返回 r
   );
 });
 
+test("设备换店预检先立即上传一轮，传完才读待处理快照", async () => {
+  const events: string[] = [];
+  let pending: SettingsPendingDataSnapshot = {
+    ...CLEAR,
+    pendingDurableWriteCount: 1,
+  };
+  const subject = new ProductionSettingsControl(
+    deps({
+      pendingUploads: {
+        drain: async () => {
+          events.push("drain:start");
+          await Promise.resolve();
+          // 上传成功后耐久写入清零。
+          pending = CLEAR;
+          events.push("drain:end");
+        },
+      },
+      pendingData: {
+        read: async () => {
+          events.push("pending:read");
+          return pending;
+        },
+      },
+    }),
+  );
+
+  assert.deepEqual(
+    await subject.preflightDeviceReregistration(new AbortController().signal),
+    { status: "ready" },
+  );
+  assert.deepEqual(events, ["drain:start", "drain:end", "pending:read"]);
+});
+
+test("设备换店预检的上传失败或超时都不挡检查，快照如实反映剩余阻断", async () => {
+  const pending: SettingsPendingDataSnapshot = {
+    ...CLEAR,
+    pendingDurableWriteCount: 1,
+  };
+  const failing = new ProductionSettingsControl(
+    deps({
+      pendingUploads: {
+        drain: async () => {
+          throw new Error("offline");
+        },
+      },
+      pendingData: { read: async () => pending },
+    }),
+  );
+  assert.deepEqual(
+    await failing.preflightDeviceReregistration(new AbortController().signal),
+    {
+      status: "blocked",
+      reason: "pending-local-data",
+      blockers: [{ kind: "count", code: "pending-durable-writes", count: 1 }],
+    },
+  );
+
+  const hanging = new ProductionSettingsControl(
+    deps({
+      pendingUploads: {
+        drain: () => new Promise<never>(() => undefined),
+        timeoutMs: 5,
+      },
+      pendingData: {
+        read: async () => ({ ...pending, hasSyncOrAuditInFlight: true }),
+      },
+    }),
+  );
+  const result = await hanging.preflightDeviceReregistration(
+    new AbortController().signal,
+  );
+  assert.equal(result.status, "blocked");
+
+  // 页面取消：不再等上传，直接抛出取消。
+  const controller = new AbortController();
+  const aborted = new ProductionSettingsControl(
+    deps({
+      pendingUploads: { drain: () => new Promise<never>(() => undefined) },
+      pendingData: { read: async () => CLEAR },
+    }),
+  );
+  const preflight = aborted.preflightDeviceReregistration(controller.signal);
+  controller.abort();
+  await assert.rejects(preflight);
+});
+
+test("强行换店跳过全部本地阻断，审计记 ACTIVATION_REBIND_FORCED 与跳过明细", async () => {
+  const log: string[] = [];
+  const audit = systemAuditPort({ log });
+  const pending: SettingsPendingDataSnapshot = {
+    ...CLEAR,
+    hasActiveCart: true,
+    pendingSaleCount: 2,
+    pendingDurableWriteCount: 1,
+    unresolvedPaymentCount: 1,
+  };
+  const subject = new ProductionSettingsControl(
+    deps({
+      systemAudit: audit,
+      pendingData: { read: async () => pending },
+      device: {
+        reregister: async (_request, _signal, onCredentialsCommitted) => {
+          log.push("device:committed");
+          onCredentialsCommitted();
+        },
+        resetRegistration: async () => "completed",
+      },
+      runtimeReload: {
+        reload: async () => {
+          log.push("reload");
+        },
+      },
+    }),
+  );
+
+  // 不带 force：照旧被挡，不提交凭据。
+  const blocked = await subject.executeDangerousAction(
+    reregisterAction(),
+    new AbortController().signal,
+  );
+  assert.equal(blocked.status, "blocked");
+  // 只有被拒审计，没有提交凭据或重载。
+  assert.deepEqual(log, ["audit:DEVICE_REREGISTER"]);
+  log.length = 0;
+  audit.appends.length = 0;
+
+  const forced = await subject.executeDangerousAction(
+    {
+      ...reregisterAction(),
+      force: { blockers: derivePendingWorkBlockers(pending) },
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(forced, { status: "completed", kind: "reregister-device" });
+  assert.deepEqual(log, ["device:committed", "audit:rebound", "reload"]);
+  const event = onlyEvent(audit.appends);
+  assertSystemAuditEnvelope(event, "DEVICE_REREGISTER");
+  assert.equal(event.payload.reasonCode, "ACTIVATION_REBIND_FORCED");
+  assert.equal(
+    event.payload.safeMessage,
+    "S1/IPAD-1 -> S2/IPAD-9; skipped=" +
+      derivePendingWorkBlockers(pending)
+        .map((blocker) =>
+          blocker.kind === "count" ? `${blocker.code}:${blocker.count}` : blocker.code,
+        )
+        .join(","),
+  );
+  assert.match(String(event.payload.safeMessage), /pending-sales:2/u);
+  assert.match(String(event.payload.safeMessage), /active-cart/u);
+});
+
+test("强行换店仍不跨过目录刷新中的安全阻断", async () => {
+  let reregistered = false;
+  const subject = new ProductionSettingsControl(
+    deps({
+      pendingData: { read: async () => ({ ...CLEAR, pendingSaleCount: 1 }) },
+      catalog: {
+        getRefreshState: () => ({
+          kind: "running",
+          storeCode: "S1",
+          progress: {
+            currentStep: "prepare",
+            overallPercent: 0,
+            elapsedMilliseconds: 1,
+            steps: [
+              { step: "prepare", percent: 0 },
+              { step: "products", percent: 0 },
+              { step: "promotions", percent: 0 },
+              { step: "activate", percent: 0 },
+            ],
+          },
+        }),
+        subscribeRefresh: () => () => undefined,
+        runExclusive: (operation) => operation(),
+        download: async () => {
+          throw new Error("not implemented");
+        },
+        reset: async () => {
+          throw new Error("not implemented");
+        },
+      },
+      device: {
+        reregister: async () => {
+          reregistered = true;
+        },
+        resetRegistration: async () => "completed",
+      },
+    }),
+  );
+  assert.deepEqual(
+    await subject.executeDangerousAction(
+      {
+        ...reregisterAction(),
+        force: {
+          blockers: [{ kind: "count", code: "pending-sales", count: 1 }],
+        },
+      },
+      new AbortController().signal,
+    ),
+    { status: "blocked", reason: "safety-check-failed" },
+  );
+  assert.equal(reregistered, false);
+});
+
 test("设备换店已在全局 transition 内时不重复申请目录锁，并在写入前重读 pending", async () => {
   const events: string[] = [];
   const subject = new ProductionSettingsControl(

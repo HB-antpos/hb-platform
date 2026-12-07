@@ -117,6 +117,18 @@ export type ProductionSettingsControlDependencies = Readonly<{
   pendingData: Readonly<{
     read(signal: AbortSignal): Promise<SettingsPendingDataSnapshot>;
   }>;
+  /**
+   * 换店预检前先把本机待上传数据（订单、审计、现金进出、日结）立即传一轮，不等后台定时。
+   * 尽力而为：失败、超时都不报错，随后照常读取快照，没传上去的照样如实阻断。
+   * 必须在任何独占门闩之外调用：上传本身要走同步协调器自己的租约。
+   */
+  pendingUploads?:
+    | Readonly<{
+        drain(): Promise<unknown>;
+        /** 最长等待毫秒数，缺省 15 秒；超时后 drain 继续在后台跑，快照会显示「同步进行中」。 */
+        timeoutMs?: number | undefined;
+      }>
+    | undefined;
   apiConfiguration: Readonly<{
     /**
      * 仅供本机开发构建切换调试后端；生产组合根必须保持 false/undefined。
@@ -252,6 +264,9 @@ export class ProductionSettingsControl implements SettingsControlPort {
   ): Promise<SettingsDeviceReregistrationPreflightResult> {
     throwIfAborted(signal);
     if (this.catalogRefreshBlocks()) return safetyBlocked();
+    // 先立即上传一轮：未上传的审计、订单不必等后台定时，传完再检查（门店 12-07 要求）。
+    await this.drainPendingUploads(signal);
+    if (this.catalogRefreshBlocks()) return safetyBlocked();
     try {
       const pending = await abortChecked(signal, () =>
         this.input.pendingData.read(signal),
@@ -270,6 +285,39 @@ export class ProductionSettingsControl implements SettingsControlPort {
       if (signal.aborted) throw error;
       return safetyBlocked();
     }
+  }
+
+  /**
+   * 立即上传一轮本机待传数据，最多等 timeoutMs。上传失败只吞掉不报错（之后的快照会如实反映），
+   * 页面取消时立刻停止等待并抛出取消；上传本身不随页面取消，由同步协调器自己收尾。
+   */
+  private async drainPendingUploads(signal: AbortSignal): Promise<void> {
+    const uploads = this.input.pendingUploads;
+    if (!uploads) return;
+    const timeoutMs = uploads.timeoutMs ?? DEFAULT_PENDING_UPLOAD_DRAIN_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve()
+          .then(() => uploads.drain())
+          .then(
+            () => undefined,
+            () => undefined,
+          ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+        new Promise<void>((resolve) => {
+          onAbort = resolve;
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+    throwIfAborted(signal);
   }
 
   public testPaymentProvider(
@@ -636,9 +684,14 @@ export class ProductionSettingsControl implements SettingsControlPort {
       if (signal.aborted) throw error;
       return safetyBlocked();
     }
+    // 强行换店：收银员在二次确认里已看到将被跳过的本地业务并确认，本地阻断不再拦截。
+    // 被跳过的数据原样留在本机（不删除），按各自入库时冻结的旧门店身份处理；跳过明细写进换店审计。
+    const forcedReregistration =
+      action.kind === "reregister-device" && action.force !== undefined;
     const mayBypassPendingData =
-      action.kind === "change-api-address" &&
-      this.input.apiConfiguration.allowSwitchWithPendingLocalData === true;
+      forcedReregistration ||
+      (action.kind === "change-api-address" &&
+        this.input.apiConfiguration.allowSwitchWithPendingLocalData === true);
     if (blockers.length > 0 && !mayBypassPendingData) {
       return Object.freeze({
         status: "blocked",
@@ -776,9 +829,15 @@ export class ProductionSettingsControl implements SettingsControlPort {
         }
         // 重载前按「新终端身份」写入：新运行时只上传本身份的事件，旧身份的事件
         // 既永远选不中又会一直计入待处理数据、阻断之后的危险动作。
+        // 强行换店另记原因码与被跳过的阻断（类别:数量），总部据此追查留在平板上的数据。
         await audit?.recordAfterDeviceRebind({
-          reasonCode: "ACTIVATION_REBIND",
+          reasonCode: forcedReregistration
+            ? "ACTIVATION_REBIND_FORCED"
+            : "ACTIVATION_REBIND",
           result: "committed",
+          ...(forcedReregistration
+            ? { detail: forcedBlockerSummary(blockers) }
+            : {}),
         });
         try {
           await this.input.runtimeReload.reload(
@@ -947,6 +1006,18 @@ function holdCommittedDeviceReregistrationFence(): Promise<never> {
   return new Promise<never>(() => {
     // 进程重启会丢弃旧 runtime；此前始终持有 transition，禁止任何旧写入恢复。
   });
+}
+
+const DEFAULT_PENDING_UPLOAD_DRAIN_TIMEOUT_MS = 15_000;
+
+/** 强行换店审计里的跳过明细：只写脱敏类别与数量，如 `skipped=pending-sales:2,sync-or-audit-in-flight`。 */
+function forcedBlockerSummary(blockers: readonly PendingWorkBlocker[]): string {
+  if (blockers.length === 0) return "skipped=none";
+  return `skipped=${blockers
+    .map((blocker) =>
+      blocker.kind === "count" ? `${blocker.code}:${blocker.count}` : blocker.code,
+    )
+    .join(",")}`;
 }
 
 function safetyBlocked(): Readonly<{

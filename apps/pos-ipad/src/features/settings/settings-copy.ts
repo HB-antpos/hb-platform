@@ -649,7 +649,7 @@ export const settingsEnglishCopy = {
   "device.reviewReregistration": "Review device store change",
   "device.blockers.title": "Store change is temporarily unavailable",
   "device.blockers.body":
-    "Finish or synchronize the local work below, then check again. No local data was removed.",
+    "Pending uploads were sent first. Finish or synchronize the local work below, then check again, or force the store change. No local data was removed.",
   "device.blockers.failedTitle": "Local safety status unavailable",
   "device.blockers.failedBody":
     "Local work could not be checked safely, so the store change was blocked to protect your data. Check again.",
@@ -681,6 +681,7 @@ export const settingsEnglishCopy = {
   "device.blockers.unresolved-payments.hint":
     "Return to sales and complete payment recovery.",
   "device.blockers.recheck": "Check again",
+  "device.blockers.force": "Force store change",
   "device.blockers.openSyncHistory": "Open sync records",
   "device.blockers.contactSupervisor":
     "Ask a supervisor to review the sync records.",
@@ -703,6 +704,10 @@ export const settingsEnglishCopy = {
     "Local pending data is never cleared; any pending work blocks this action.",
   "confirmation.resetDeviceBody":
     "Read the impact above, then scan a real employee barcode with device registration permission. Cached, emergency and cross-store authorization is rejected. The barcode is used once and is not saved.",
+  "confirmation.forceSkipped": "Will be skipped:",
+  "confirmation.forceReregisterWarning":
+    "Forcing the change skips the local work above. It stays on this device and is not deleted, but it may never upload to the previous store. An unfinished card payment or the current cart will be abandoned. This cannot be undone and is recorded with the operator.",
+  "action.forceReregister": "Force change anyway",
   "field.employeeBarcode": "Employee barcode",
   "field.employeeBarcodeHint": "Scan now — no value is prefilled",
   "action.cancel": "Cancel",
@@ -1484,7 +1489,7 @@ export const settingsChineseCopy = {
   "device.reviewReregistration": "检查并确认设备换店",
   "device.blockers.title": "暂时无法更换分店",
   "device.blockers.body":
-    "请先完成或同步下列本地业务，再重新检查。本地数据未被清除。",
+    "已先自动上传一轮。请完成或同步下列本地业务后重新检查，或强行换店。本地数据未被清除。",
   "device.blockers.failedTitle": "无法确认本地安全状态",
   "device.blockers.failedBody":
     "无法安全确认是否仍有本地业务；为保护数据，设备换店已被阻断。请重新检查。",
@@ -1512,6 +1517,7 @@ export const settingsChineseCopy = {
   "device.blockers.unresolved-payments": "未决支付或支付恢复",
   "device.blockers.unresolved-payments.hint": "请返回收银完成支付恢复。",
   "device.blockers.recheck": "重新检查",
+  "device.blockers.force": "强行换店",
   "device.blockers.openSyncHistory": "打开同步记录",
   "device.blockers.contactSupervisor": "请联系主管检查同步记录。",
   "eyebrow.dangerZone": "危险操作",
@@ -1532,6 +1538,10 @@ export const settingsChineseCopy = {
     "确认前会再次检查活动购物车、待同步销售或退款、未决支付与耐久写入。待同步数据不会被清除；存在任何项目时操作会被阻断。",
   "confirmation.resetDeviceBody":
     "阅读影响说明后，请重新扫描具备设备注册权限的真实员工条码。离线缓存、紧急登录及跨店授权均会被拒绝；条码仅使用一次且不会保存。",
+  "confirmation.forceSkipped": "将被跳过：",
+  "confirmation.forceReregisterWarning":
+    "强行换店会跳过上面这些本机业务：数据留在本机、不会删除，但可能再也无法上传到原分店；未完成的刷卡付款和当前购物车会作废。此操作不可撤销，并会记录操作人。",
+  "action.forceReregister": "仍然强行换店",
   "field.employeeBarcode": "员工条码",
   "field.employeeBarcodeHint": "请现在扫码，不会预填任何条码",
   "action.cancel": "取消",
