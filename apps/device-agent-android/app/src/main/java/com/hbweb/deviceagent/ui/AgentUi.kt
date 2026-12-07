@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Insets
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -335,12 +336,18 @@ internal class AgentUi(val activity: Activity) {
     activity.window.decorView.windowInsetsController?.setSystemBarsAppearance(appearance, status or navigation)
   }
 
+  /** 手势条（平板上连同任务栏）看不看得见，每次系统报告占边时通知一次；只有锁机页面用，见 KioskTaskbar。 */
+  var onNavigationBarVisible: ((Boolean) -> Unit)? = null
+
   /** 状态栏、手势条、挖孔占掉的边。[apply] 收到四边像素，各页自己决定怎么让。[keyboard] 为 true 时弹出的键盘也算下边。 */
   fun onInsets(root: View, keyboard: Boolean = false, apply: (left: Int, top: Int, right: Int, bottom: Int) -> Unit) {
-    val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or (if (keyboard) WindowInsets.Type.ime() else 0)
+    val always = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+    val types = always or (if (keyboard) WindowInsets.Type.ime() else 0)
     root.setOnApplyWindowInsetsListener { _, insets ->
-      val bars = insets.getInsets(types)
+      // 锁机页面会把手势条藏起来（见 KioskTaskbar）：藏着时也照样留出它的位置，不然一藏一显页面就跳一下。
+      val bars = Insets.max(insets.getInsets(types), insets.getInsetsIgnoringVisibility(always))
       apply(bars.left, bars.top, bars.right, bars.bottom)
+      onNavigationBarVisible?.invoke(insets.isVisible(WindowInsets.Type.navigationBars()))
       WindowInsets.CONSUMED
     }
   }

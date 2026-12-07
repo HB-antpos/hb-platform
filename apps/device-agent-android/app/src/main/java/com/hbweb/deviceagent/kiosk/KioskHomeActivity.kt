@@ -99,6 +99,7 @@ class KioskHomeActivity : Activity() {
     ui = AgentUi(this)
     topBar = TopBar(ui, store) { scheduleOfflineBanner() }
     ui.edgeToEdge(darkStatusIcons = false, darkNavigationIcons = true)
+    KioskTaskbar.attach(ui, store)
     buildUi()
     swallowBack()
   }

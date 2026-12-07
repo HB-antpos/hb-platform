@@ -80,6 +80,7 @@ class KioskUnlockActivity : Activity() {
     }
     lastTouchAt = SystemClock.uptimeMillis()
     ui.edgeToEdge(darkStatusIcons = false, darkNavigationIcons = true)
+    KioskTaskbar.attach(ui, store)
     buildFrame()
   }
 
