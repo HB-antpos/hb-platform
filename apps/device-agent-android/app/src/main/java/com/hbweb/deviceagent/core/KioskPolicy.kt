@@ -67,12 +67,31 @@ object KioskRules {
   const val CHROME_PACKAGE = "com.android.chrome"
   const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 
-  /** 应用商店、系统安装器不能常驻放行（只能进维护名单）。与主后台的拒绝名单一致。 */
+  /**
+   * 不接受由策略常驻放行的包（只能进维护名单）。与主后台的拒绝名单一致。
+   * 系统安装器也在这里，但它已由管家自己固定放行（见 [SYSTEM_INSTALLER_PACKAGES]），策略里不需要、也不接受再写一遍。
+   */
   val DENIED_PACKAGES: Set<String> = setOf(
     "com.android.vending",
     "com.android.packageinstaller",
     "com.google.android.packageinstaller",
     "com.sec.android.app.samsungapps",
+  )
+
+  /**
+   * 系统安装器：锁着时一律放行（12-07 用户要求「锁机模式不能阻拦 App 自己更新」）。
+   *
+   * - 收银 App 的「发现新版本」、RustDesk 的升级都要拉起系统安装器让店员点「安装」；
+   *   安装器不在名单里时系统直接拦下（日志 `Attempted Lock Task Mode violation … InstallStart`），店员点了没反应。
+   * - 管家静默安装被 Play 保护机制拦下时（新包它「还不认识」），这条店员确认的路就是兜底：
+   *   经系统安装器、有人点「安装」的覆盖升级，Play 保护机制不拦（12-05 联想实测）。
+   * - 安装器没有桌面图标，桌面页不会多出入口；它只在别的 App 发起安装时出现，装什么由发起方决定。
+   *
+   * 不同厂商包名不同：这里放两个常见名，管家再把平板上实际处理安装包的系统应用补进来（见 KioskController）。
+   */
+  val SYSTEM_INSTALLER_PACKAGES: List<String> = listOf(
+    "com.google.android.packageinstaller",
+    "com.android.packageinstaller",
   )
 
   const val MAX_EXTRA_PACKAGES = 16
@@ -114,14 +133,22 @@ object KioskRules {
   fun isPackageName(value: String): Boolean = value.length <= 255 && PACKAGE_NAME.matches(value)
 
   /**
-   * 此刻应当写进系统的锁定任务名单。三个受管包固定在最前（管家自己必须在名单里，桌面页才锁得住）；
+   * 此刻应当写进系统的锁定任务名单。三个受管包固定在最前（管家自己必须在名单里，桌面页才锁得住），
+   * 紧跟着系统安装器（两个常见名 + 平板上解析到的 [resolvedInstallers]，不像包名的丢掉）；
    * 浏览器只在「放得出来」时加入；维护模式期间临时加上维护名单。
    */
-  fun lockTaskPackages(policy: KioskPolicy, browserReady: Boolean, maintenanceActive: Boolean): List<String> {
+  fun lockTaskPackages(
+    policy: KioskPolicy,
+    browserReady: Boolean,
+    maintenanceActive: Boolean,
+    resolvedInstallers: Collection<String> = emptyList(),
+  ): List<String> {
     val result = LinkedHashSet<String>()
     result += ManagedPackages.AGENT
     result += ManagedPackages.CASHIER
     result += ManagedPackages.RUSTDESK
+    result += SYSTEM_INSTALLER_PACKAGES
+    result += resolvedInstallers.filter { isPackageName(it) }
     if (browserReady) policy.browser?.let { result += it.packageName }
     if (policy.settingsAccess == SettingsAccess.FULL) result += SETTINGS_PACKAGE
     result += policy.extraPackages

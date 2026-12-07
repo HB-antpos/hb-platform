@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -400,7 +401,12 @@ internal class KioskController(context: Context) {
 
     // 第 3 步：名单（含浏览器）。从这一步起系统状态被改动了，active 先落下，后面失败也能按退出顺序撤干净。
     val browserReady = prepareBrowser(policy, runtime, problems).also { runtime = it.second }.first
-    val packages = KioskRules.lockTaskPackages(policy, browserReady, runtime.maintenanceActive(now))
+    val packages = KioskRules.lockTaskPackages(
+      policy,
+      browserReady,
+      runtime.maintenanceActive(now),
+      resolvedInstallers = systemInstallerPackages(),
+    )
     runtime = runtime.copy(active = true)
     store.kioskRuntime = runtime
     if (!attempt(problems, "写锁定任务名单") { manager.setLockTaskPackages(admin, packages.toTypedArray()) }) {
@@ -620,6 +626,24 @@ internal class KioskController(context: Context) {
     null
   }
 
+  /**
+   * 平板上实际处理「安装 APK」的系统应用（个别厂商的包名不是两个常见名），一起放进锁定任务名单，
+   * 让 App 自己的更新确认框弹得出来（见 KioskRules.SYSTEM_INSTALLER_PACKAGES）。
+   * 只认系统应用：防止有人装个同样声明了打开安装包的普通 App 混进名单。查不到就只用常见名。
+   * 清单里有对应的 queries 声明，否则安卓 11 起查不到。
+   */
+  private fun systemInstallerPackages(): List<String> = try {
+    val probe = Intent(Intent.ACTION_VIEW).setDataAndType(
+      Uri.parse("content://com.hbweb.deviceagent.probe/update.apk"),
+      APK_MIME_TYPE,
+    )
+    packageManager.queryIntentActivities(probe, PackageManager.MATCH_SYSTEM_ONLY)
+      .mapNotNull { it.activityInfo?.packageName }
+      .distinct()
+  } catch (error: RuntimeException) {
+    emptyList()
+  }
+
   private fun isInstalled(packageName: String): Boolean = try {
     packageManager.getPackageInfo(packageName, 0)
     true
@@ -657,5 +681,8 @@ internal class KioskController(context: Context) {
     /** 拉起桌面页后最多等它落状态这么久（联想上通常几百毫秒）。 */
     private const val HOME_WAIT_MS = 3_000L
     private const val HOME_POLL_MS = 100L
+
+    /** 安装包的类型；与清单 queries 里的声明一致。 */
+    private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
   }
 }

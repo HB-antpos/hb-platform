@@ -152,15 +152,47 @@ class KioskRulesTest {
     assertEquals(
       listOf(
         "com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk",
+        "com.google.android.packageinstaller", "com.android.packageinstaller",
         "com.android.chrome", "com.android.settings", "com.android.systemui",
       ),
       KioskRules.lockTaskPackages(policy, browserReady = true, maintenanceActive = false),
     )
     val noBrowser = KioskRules.lockTaskPackages(policy.copy(settingsAccess = SettingsAccess.NONE), false, true)
     assertEquals(
-      listOf("com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk", "com.android.systemui", "com.android.vending"),
+      listOf(
+        "com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk",
+        "com.google.android.packageinstaller", "com.android.packageinstaller",
+        "com.android.systemui", "com.android.vending",
+      ),
       noBrowser,
     )
+  }
+
+  @Test
+  fun `系统安装器一律放行_平板上解析到的厂商安装器补在常见名后面_去重并丢掉不像包名的`() {
+    // 12-07：锁机挡住了收银 App 自己的「发现新版本」（拉不起系统安装器），安装器必须常驻名单。
+    val locked = KioskRules.lockTaskPackages(KioskPolicy(enabled = true), browserReady = false, maintenanceActive = false)
+    assertTrue(KioskRules.SYSTEM_INSTALLER_PACKAGES.all { it in locked })
+
+    val withVendor = KioskRules.lockTaskPackages(
+      KioskPolicy(enabled = true, settingsAccess = SettingsAccess.NONE),
+      browserReady = false,
+      maintenanceActive = false,
+      resolvedInstallers = listOf("com.google.android.packageinstaller", "com.vendor.installer", "not a package", ""),
+    )
+    assertEquals(
+      listOf(
+        "com.hbweb.deviceagent", "com.hbweb.posipad", "com.hbweb.rustdesk",
+        "com.google.android.packageinstaller", "com.android.packageinstaller", "com.vendor.installer",
+      ),
+      withVendor,
+    )
+  }
+
+  @Test
+  fun `安装器由管家固定放行_策略里照旧不接受手动写进常驻名单`() {
+    // 拒绝名单不变：与主后台、Web 的校验保持一致；名单里有没有安装器不靠策略。
+    assertTrue(KioskRules.SYSTEM_INSTALLER_PACKAGES.all { it in KioskRules.DENIED_PACKAGES })
   }
 }
 
