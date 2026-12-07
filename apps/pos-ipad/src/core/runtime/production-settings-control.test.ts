@@ -73,6 +73,39 @@ test("支付方式保存复核未决数据与等待期间会话，任何失败�
   assert.equal(saves, 0);
 });
 
+test("Square 直连开关和支付方式用同一套保护：封门内保存，有未决支付或换了收银员都不写", async () => {
+  const events: string[] = [];
+  const allowed = new ProductionSettingsControl(deps({
+    pendingData: { read: async () => CLEAR },
+    paymentConfigurationTransition: { run: async (operation) => {
+      events.push("enter");
+      try { return await operation(); } finally { events.push("exit"); }
+    } },
+    squareDirectSwitch: { save: async (enabled) => { events.push(`save:${String(enabled)}`); } },
+  }));
+  await allowed.setSquareDirectEnabled(true, new AbortController().signal, () => events.push("lease"));
+  assert.deepEqual(events, ["enter", "lease", "lease", "save:true", "exit"]);
+
+  let saves = 0;
+  const squareDirectSwitch = { save: async () => { saves++; } };
+  for (const pending of [{ ...CLEAR, hasActiveCart: true }, { ...CLEAR, unresolvedPaymentCount: 1 }]) {
+    const blocked = new ProductionSettingsControl(deps({ pendingData: { read: async () => pending }, squareDirectSwitch }));
+    await assert.rejects(blocked.setSquareDirectEnabled(false, new AbortController().signal), /PAYMENT_METHOD_SETTINGS_BLOCKED/);
+  }
+  let active = true;
+  const replaced = new ProductionSettingsControl(deps({
+    pendingData: { read: async () => { active = false; return CLEAR; } },
+    squareDirectSwitch,
+  }));
+  await assert.rejects(replaced.setSquareDirectEnabled(true, new AbortController().signal, () => {
+    if (!active) throw new Error("SESSION_REPLACED");
+  }), /SESSION_REPLACED/);
+  assert.equal(saves, 0);
+
+  const unavailable = new ProductionSettingsControl(deps({ pendingData: { read: async () => CLEAR } }));
+  await assert.rejects(unavailable.setSquareDirectEnabled(true, new AbortController().signal), /PAYMENT_METHOD_SETTINGS_UNAVAILABLE/);
+});
+
 function pendingBlocked(pending: SettingsPendingDataSnapshot) {
   return {
     status: "blocked" as const,

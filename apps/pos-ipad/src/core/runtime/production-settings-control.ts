@@ -45,6 +45,8 @@ export type ProductionSettingsControlDependencies = Readonly<{
    */
   systemAudit?: SettingsSystemAuditPort | undefined;
   paymentMethods?: Readonly<{ save(input: PaymentMethodSettings): Promise<void> }>;
+  /** Square 直连的本机开关；缺省表示没有接直连。 */
+  squareDirectSwitch?: Readonly<{ save(enabled: boolean): Promise<void> }>;
   readSnapshot(signal: AbortSignal): Promise<SettingsSnapshot>;
   catalog: Readonly<{
     getRefreshState(): CatalogRefreshState;
@@ -188,7 +190,27 @@ export class ProductionSettingsControl implements SettingsControlPort {
     signal: AbortSignal,
     assertActive: () => void = () => undefined,
   ): Promise<void> {
-    if (!this.input.paymentMethods) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    const { paymentMethods } = this.input;
+    if (!paymentMethods) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    await this.runPaymentMethodChange(signal, assertActive, () => paymentMethods.save(settings));
+  }
+
+  /** 打开、关闭 Square 直连用同一套检查：有付款没结果时不能改，关闭会立即删掉令牌。 */
+  public async setSquareDirectEnabled(
+    enabled: boolean,
+    signal: AbortSignal,
+    assertActive: () => void = () => undefined,
+  ): Promise<void> {
+    const { squareDirectSwitch } = this.input;
+    if (!squareDirectSwitch) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    await this.runPaymentMethodChange(signal, assertActive, () => squareDirectSwitch.save(enabled));
+  }
+
+  private async runPaymentMethodChange(
+    signal: AbortSignal,
+    assertActive: () => void,
+    save: () => Promise<void>,
+  ): Promise<void> {
     // 与既有支付配置共享全局封门；等待期间换班或开始付款均不得穿过保存检查。
     await this.input.paymentConfigurationTransition.run(async () => {
       throwIfAborted(signal);
@@ -204,7 +226,7 @@ export class ProductionSettingsControl implements SettingsControlPort {
       throwIfAborted(signal);
       assertActive();
       if (blockers.length || this.catalogRefreshBlocks()) throw new Error("PAYMENT_METHOD_SETTINGS_BLOCKED");
-      await this.input.paymentMethods!.save(settings);
+      await save();
       // 保存端口在提交成功时同步发布内存快照；提交后不因页面取消而伪报失败。
     });
   }

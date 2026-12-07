@@ -182,6 +182,21 @@ export const settingsEnglishCopy = {
     "Sandbox uses official Square test devices; no Device Code needs to be created or paired.",
   "square.currentDeviceCode": "Current",
   "square.codePending": "Code pending",
+  "square.direct": "Connect directly to Square",
+  "square.directHint":
+    "Card payments go straight to Square instead of through the HQ server. If Square can't be reached, payments go through the HQ server as before. HQ must also turn this on for the store.",
+  "square.directUnsupported":
+    "This register's device code can't be used for a direct connection. Contact HQ.",
+  "square.directSaveFirst": "Save and enable Square on this register first.",
+  "square.directStore": "HQ setting for this store",
+  "square.directStoreEnabled": "On",
+  "square.directStoreDisabled": "Off",
+  "square.directStoreUnknown": "Not checked yet",
+  "square.directValidUntil": "Access valid until",
+  "square.directNoAccess": "No access yet",
+  "square.directPending": "Waiting to register with HQ",
+  "square.directPendingCount": "{{count}} payment(s)",
+  "square.directCheck": "Check again",
   "action.test": "Test",
   "eyebrow.eftpos": "EFTPOS",
   "payments.linklyHint":
@@ -704,6 +719,8 @@ export const settingsEnglishCopy = {
     "Local pending data is never cleared; any pending work blocks this action.",
   "confirmation.resetDeviceBody":
     "Read the impact above, then scan a real employee barcode with device registration permission. Cached, emergency and cross-store authorization is rejected. The barcode is used once and is not saved.",
+  "confirmation.squareDirectPending":
+    "{{count}} Square payment(s) are not registered with HQ yet. After this action they can't be refunded from the register.",
   "confirmation.forceSkipped": "Will be skipped:",
   "confirmation.forceReregisterWarning":
     "Forcing the change skips the local work above. It stays on this device and is not deleted, but it may never upload to the previous store. An unfinished card payment or the current cart will be abandoned. This cannot be undone and is recorded with the operator.",
@@ -868,6 +885,13 @@ export const settingsEnglishCopy = {
   "status.safety-check-failed": "Safety state unavailable; action blocked",
   "status.scanner-test-failed": "Scanner test failed",
   "status.scanner-test-passed": "Scan received",
+  "status.square-direct-hq-disabled":
+    "Turned on for this register, but HQ has not turned it on for the store. Payments keep going through the HQ server.",
+  "status.square-direct-off":
+    "Direct connection is off. Payments go through the HQ server.",
+  "status.square-direct-on": "Direct connection to Square is ready",
+  "status.square-direct-refresh-failed":
+    "Could not get Square access from HQ. Payments keep going through the HQ server, and this register will try again at the next payment.",
 } as const;
 
 export type SettingsCopyKey = keyof typeof settingsEnglishCopy;
@@ -1046,6 +1070,20 @@ export const settingsChineseCopy = {
     "Sandbox 使用 Square 官方测试终端，无需创建或配对 Device Code。",
   "square.currentDeviceCode": "当前",
   "square.codePending": "等待生成配对码",
+  "square.direct": "直接连接 Square",
+  "square.directHint":
+    "刷卡收款直接发给 Square，不经过总部服务器；连不上 Square 时自动改走总部服务器。总部也要给本店打开才生效。",
+  "square.directUnsupported": "本机的设备号不能用于直接连接，请联系总部。",
+  "square.directSaveFirst": "请先在本机保存并启用 Square。",
+  "square.directStore": "总部对本店的设置",
+  "square.directStoreEnabled": "已打开",
+  "square.directStoreDisabled": "未打开",
+  "square.directStoreUnknown": "还没检查",
+  "square.directValidUntil": "授权有效到",
+  "square.directNoAccess": "还没有授权",
+  "square.directPending": "等待向总部登记",
+  "square.directPendingCount": "{{count}} 笔收款",
+  "square.directCheck": "重新检查",
   "action.test": "测试可用性",
   "eyebrow.eftpos": "刷卡终端",
   "payments.linklyHint":
@@ -1538,6 +1576,8 @@ export const settingsChineseCopy = {
     "确认前会再次检查活动购物车、待同步销售或退款、未决支付与耐久写入。待同步数据不会被清除；存在任何项目时操作会被阻断。",
   "confirmation.resetDeviceBody":
     "阅读影响说明后，请重新扫描具备设备注册权限的真实员工条码。离线缓存、紧急登录及跨店授权均会被拒绝；条码仅使用一次且不会保存。",
+  "confirmation.squareDirectPending":
+    "还有 {{count}} 笔 Square 收款没有向总部登记。继续操作后，这些收款不能再从收银端退款。",
   "confirmation.forceSkipped": "将被跳过：",
   "confirmation.forceReregisterWarning":
     "强行换店会跳过上面这些本机业务：数据留在本机、不会删除，但可能再也无法上传到原分店；未完成的刷卡付款和当前购物车会作废。此操作不可撤销，并会记录操作人。",
@@ -1688,6 +1728,12 @@ export const settingsChineseCopy = {
   "status.safety-check-failed": "无法确认本地安全状态，操作已阻断",
   "status.scanner-test-failed": "扫码测试失败",
   "status.scanner-test-passed": "已收到扫码",
+  "status.square-direct-hq-disabled":
+    "本机已打开，但总部还没有给本店打开，收款仍走总部服务器。",
+  "status.square-direct-off": "已关闭直接连接，收款走总部服务器。",
+  "status.square-direct-on": "可以直接连接 Square 收款了",
+  "status.square-direct-refresh-failed":
+    "没有从总部领到 Square 授权，收款仍走总部服务器；下次收款时会自动再试。",
 } as const satisfies Record<SettingsCopyKey, string>;
 
 const settingsCopy = {

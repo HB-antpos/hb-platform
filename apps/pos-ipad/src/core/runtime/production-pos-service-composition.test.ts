@@ -9027,6 +9027,7 @@ test("设置重置目录与换绑经组合根写系统审计：换绑按新终�
     deviceCode: "IPAD-1",
   };
   const settings = settingsRuntimeConfiguration();
+  let squareDirectSettles = 0;
   const services = createTestComposition(database, {
     appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
     cashierPermissions: [
@@ -9037,6 +9038,20 @@ test("设置重置目录与换绑经组合根写系统审计：换绑按新终�
     deviceIdentity: () => committedIdentity,
     settings: {
       ...settings,
+      squareDirect: {
+        load: async () => ({
+          supported: true,
+          enabled: false,
+          serverState: "unknown",
+          serverCheckedAtIso: null,
+          credentialValidUntilIso: null,
+          pendingCount: 0,
+        }),
+        subscribe: () => () => undefined,
+        setEnabled: async () => undefined,
+        refresh: async () => ({ outcome: "failed", code: null }),
+        settlePending: async () => { squareDirectSettles += 1; },
+      },
       device: {
         previewActivationCode: async () => ({
           isAllowed: true,
@@ -9067,6 +9082,8 @@ test("设置重置目录与换绑经组合根写系统审计：换绑按新终�
   );
   await presenter.previewDeviceReregistration();
   await presenter.requestDeviceReregistration();
+  // 换店检查前补登一次 Square 直连归属；换了店就登记不上了。
+  assert.equal(squareDirectSettles, 1);
   assert.equal(presenter.getState().confirmation?.kind, "reregister-device");
   await presenter.confirmDangerousAction();
   presenter.destroy();

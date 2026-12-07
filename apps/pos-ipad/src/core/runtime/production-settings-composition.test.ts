@@ -1143,6 +1143,62 @@ test("保存打印机设置写一条 POS_SETTING_CHANGE（只记改了什么，�
   assert.equal(appended.length, 1);
 });
 
+test("Square 直连开关：经保护保存并写 POS_SETTING_CHANGE，摘要里没有令牌；存不进去记 Failed", async () => {
+  const appended: AuditEventDraft[] = [];
+  const events: string[] = [];
+  let failSave = false;
+  let enabled = false;
+  let id = 0;
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      createId: () => `7a1b2c3d-0000-4000-8000-00000000000${++id}`,
+      systemAudit: {
+        nowIso: () => NOW,
+        append: async (drafts) => { appended.push(...drafts); },
+      },
+      squareDirect: {
+        load: async () => ({
+          supported: true,
+          enabled,
+          serverState: "enabled",
+          serverCheckedAtIso: NOW,
+          credentialValidUntilIso: null,
+          pendingCount: 0,
+        }),
+        subscribe: () => () => undefined,
+        setEnabled: async (next) => {
+          if (failSave) throw new Error("disk full");
+          enabled = next;
+          events.push(`set:${String(next)}`);
+        },
+        refresh: async () => {
+          events.push("refresh");
+          return { outcome: "refreshed", code: null };
+        },
+        settlePending: async () => undefined,
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+  await presenter.setSquareDirectEnabled(true);
+  assert.deepEqual(events, ["set:true", "refresh"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0]?.eventType, "POS_SETTING_CHANGE");
+  assert.equal(appended[0]?.payload.reasonCode, "PAYMENT_TERMINAL");
+  assert.equal(appended[0]?.payload.action, "save-square-direct");
+  assert.equal(appended[0]?.payload.outcome, "Succeeded");
+  assert.equal(appended[0]?.payload.safeMessage, "squareDirect=false->true");
+
+  failSave = true;
+  await presenter.setSquareDirectEnabled(false);
+  assert.equal(presenter.getState().statusCode, "payment-settings-save-failed");
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(appended[1]?.payload.outcome, "Failed");
+  presenter.destroy();
+});
+
 test("扫码枪重复读码过滤保存写一条 POS_SETTING_CHANGE（分区 SCANNER，旧值->新值）；未改动不记；落库失败记 Failed；审计写失败不影响保存", async () => {
   const appended: AuditEventDraft[] = [];
   const uploads: boolean[] = [];

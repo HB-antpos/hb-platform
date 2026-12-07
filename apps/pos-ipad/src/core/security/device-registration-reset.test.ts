@@ -38,7 +38,10 @@ const resetResponse = {
   disabledAtUtc: "2026-08-18T02:00:01.000Z",
 };
 
-function createHarness(api: DeviceRegistrationResetApi) {
+function createHarness(
+  api: DeviceRegistrationResetApi,
+  clearPaymentSecrets?: () => Promise<void>,
+) {
   const secureStore = new InMemorySecureStore();
   const credentialStore = new DeviceCredentialStore(secureStore);
   const presentationStore = new DevicePresentationStore(secureStore);
@@ -76,6 +79,7 @@ function createHarness(api: DeviceRegistrationResetApi) {
     invalidateCurrentCashier: () => {
       invalidations += 1;
     },
+    ...(clearPaymentSecrets ? { clearPaymentSecrets } : {}),
   });
   return {
     secureStore,
@@ -324,6 +328,39 @@ test("服务端成功后清除固定注册凭据但保留 installation ID 和其
     "database-secret",
   );
   assert.equal(harness.invalidations(), 1);
+});
+
+test("清除注册会删掉本机支付令牌；删不掉时保留 marker 和设备身份，启动恢复时重来", async () => {
+  let failing = true;
+  let cleared = 0;
+  const harness = createHarness(
+    {
+      resetRegistration: async () => resetResponse,
+      verify: async (input) => ({
+        deviceCode: input.deviceCode,
+        storeCode: input.storeCode,
+        deviceStatus: 0,
+        isAllowed: false,
+        message: "disabled",
+        exactIdentityMatched: true,
+      }) as DeviceVerifyResponse & { exactIdentityMatched: true },
+    },
+    async () => {
+      if (failing) throw new Error("secure store unavailable");
+      cleared += 1;
+    },
+  );
+  await seedRegistered(harness);
+
+  await assert.rejects(() => harness.subject.reset("EMPLOYEE-BARCODE"));
+  assert.notEqual(await harness.credentialStore.load(), null);
+  assert.notEqual(await harness.markerStore.load(), null);
+
+  failing = false;
+  assert.equal(await harness.subject.recover(), "completed");
+  assert.equal(cleared, 1);
+  assert.equal(await harness.credentialStore.load(), null);
+  assert.equal(await harness.markerStore.load(), null);
 });
 
 test("启动恢复仅在匿名 verify 确认精确设备已停用后继续本机清理", async () => {

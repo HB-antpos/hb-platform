@@ -7,6 +7,7 @@ import {
   type SettingsDangerousConfirmation,
   type SettingsLinklySetupReadPort,
   type SettingsLinklyTerminalSelectionSnapshot,
+  type SettingsSquareDirectPort,
   type SettingsSquareSetupControlPort,
 } from "../../features/settings/settings-presenter";
 import type { SettingsRuntimeFactory } from "../../features/settings/settings-runtime";
@@ -44,6 +45,11 @@ type LeaseAwareSettingsControlPort = SettingsControlPort &
   Readonly<{
     savePaymentMethods?(
       input: PaymentMethodSettings,
+      signal: AbortSignal,
+      assertActive?: () => void,
+    ): Promise<void>;
+    setSquareDirectEnabled?(
+      enabled: boolean,
       signal: AbortSignal,
       assertActive?: () => void,
     ): Promise<void>;
@@ -167,6 +173,22 @@ function securedSettingsPort(
   const squareSetup = input.control.squareSetup;
   const linklySetup = input.control.linklySetup;
   const posSettings = input.control.posSettings;
+  const squareDirect = input.control.squareDirect;
+  /** 换班后旧设置页不再收到通知。 */
+  const whileSameSession = (listener: () => void) => () => {
+    try {
+      assertSameSession(lease.get(), identity);
+    } catch {
+      return;
+    }
+    listener();
+  };
+  const assertPaymentAccess = () => {
+    const current = lease.get();
+    assertSameSession(current, identity);
+    const access = resolveSettingsAccess(current.permissionCodes);
+    if (!access.canView || !access.canConfigurePayments) throw new Error("SETTINGS_PERMISSION_DENIED");
+  };
 
   const secured: SettingsControlPort = {
     // 总部下发设置：读视图与订阅不改任何状态；换班后旧 presenter 不再收到通知，读取 / 同步照常过 lease 复核。
@@ -175,14 +197,7 @@ function securedSettingsPort(
           posSettings: Object.freeze({
             getView: () => posSettings.getView(),
             subscribe: (listener: () => void) =>
-              posSettings.subscribe(() => {
-                try {
-                  assertSameSession(lease.get(), identity);
-                } catch {
-                  return;
-                }
-                listener();
-              }),
+              posSettings.subscribe(whileSameSession(listener)),
             load: () => run(() => posSettings.load()),
             syncNow: () => run(() => posSettings.syncNow()),
             // 「客显小票二维码」开关写入：与其它设置写入一样过 lease 复核（换班后旧 presenter 不能再改）。
@@ -359,15 +374,23 @@ function securedSettingsPort(
       run(() => input.control.savePrinterSettings(settings, signal)),
     ...(leaseAwareControl.savePaymentMethods ? {
       savePaymentMethods: async (settings: PaymentMethodSettings, signal: AbortSignal) => {
-        const assertAccess = () => {
-          const current = lease.get();
-          assertSameSession(current, identity);
-          const access = resolveSettingsAccess(current.permissionCodes);
-          if (!access.canView || !access.canConfigurePayments) throw new Error("SETTINGS_PERMISSION_DENIED");
-        };
-        assertAccess();
-        await leaseAwareControl.savePaymentMethods!(settings, signal, assertAccess);
+        assertPaymentAccess();
+        await leaseAwareControl.savePaymentMethods!(settings, signal, assertPaymentAccess);
       },
+    } : {}),
+    ...(squareDirect && leaseAwareControl.setSquareDirectEnabled ? {
+      squareDirect: Object.freeze({
+        load: () => run(() => squareDirect.load()),
+        subscribe: (listener) => squareDirect.subscribe(whileSameSession(listener)),
+        setEnabled: async (enabled, signal) => {
+          assertPaymentAccess();
+          await leaseAwareControl.setSquareDirectEnabled!(enabled, signal, assertPaymentAccess);
+        },
+        refresh: async () => {
+          assertPaymentAccess();
+          return squareDirect.refresh();
+        },
+      } satisfies SettingsSquareDirectPort),
     } : {}),
     loadReceiptProfile: (signal) =>
       run(() => input.control.loadReceiptProfile(signal)),

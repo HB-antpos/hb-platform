@@ -97,6 +97,7 @@ import {
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import type { SquareDirectView } from "@/features/payments/square/direct";
 import { PosSwitch } from "@/ui/controls/pos-switch";
 import {
   POS_SETTING_KEYS,
@@ -194,6 +195,8 @@ export type SettingsScreenPresenter = Pick<
   Partial<Pick<SettingsPresenter, "recordRemoteMaintenanceInstall">> &
   // 可选：「客显小票二维码」开关；旧替身不提供时点开关不产生动作。
   Partial<Pick<SettingsPresenter, "setCustomerDisplayReceiptQrEnabled">> &
+  // 可选：「直接连接 Square」；没接直连的运行时不显示这一块。
+  Partial<Pick<SettingsPresenter, "refreshSquareDirect" | "setSquareDirectEnabled">> &
   Readonly<{ getState(): SettingsState }>;
 
 type SettingsScreenProps = Readonly<{
@@ -490,6 +493,7 @@ export function SettingsScreen({
                 void presenter.confirmDangerousAction(employeeBarcode)
               }
               scanner={scanner}
+              squareDirectPendingCount={state.squareDirect?.pendingCount ?? 0}
               storeCode={state.device.storeCode}
               deviceCode={state.device.deviceCode}
             />
@@ -1646,6 +1650,15 @@ function PaymentsPane({
                   </>
                 )}
               </View>
+              {state.squareDirect ? (
+                <SquareDirectSection
+                  disabled={disabled || catalogRefreshRunning}
+                  locale={locale}
+                  presenter={presenter}
+                  squareActive={state.paymentProvider === "square"}
+                  view={state.squareDirect}
+                />
+              ) : null}
               <View style={styles.actionRow}>
                 <ActionButton
                   disabled={squareRuntimeDisabled}
@@ -1889,6 +1902,107 @@ function SquareSummaryMetric({
       <Text numberOfLines={2} style={styles.squareSummaryValue}>
         {value}
       </Text>
+    </View>
+  );
+}
+
+/** 「直接连接 Square」：关着时只有一行开关，打开后才显示状态；即点即存，不进支付设置草稿。 */
+function SquareDirectSection({
+  disabled,
+  locale,
+  presenter,
+  squareActive,
+  view,
+}: Readonly<{
+  disabled: boolean;
+  locale: SettingsLocale;
+  presenter: SettingsScreenPresenter;
+  /** 看已保存的通道，不看草稿：没在用 Square 时没有环境可以领授权。 */
+  squareActive: boolean;
+  view: SquareDirectView;
+}>) {
+  usePosThemeVersion();
+  const t = (
+    key: SettingsCopyKey,
+    values?: Readonly<Record<string, string | number>>,
+  ) => settingsText(locale, key, values);
+  // 已经打开的任何时候都能关掉。
+  const switchDisabled =
+    disabled || (!view.enabled && (!view.supported || !squareActive));
+  return (
+    <View style={styles.squareDeviceCodeSection} testID="settings-square-direct">
+      <View style={styles.switchRowGroup}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchCopy}>
+            <Text style={styles.switchLabel}>{t("square.direct")}</Text>
+            <Text style={styles.switchHint} testID="settings-square-direct-hint">
+              {t(
+                !view.supported
+                  ? "square.directUnsupported"
+                  : !squareActive
+                    ? "square.directSaveFirst"
+                    : "square.directHint",
+              )}
+            </Text>
+          </View>
+          <PosSwitch
+            accessibilityLabel={t("square.direct")}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: view.enabled, disabled: switchDisabled }}
+            disabled={switchDisabled}
+            onValueChange={(enabled) => void presenter.setSquareDirectEnabled?.(enabled)}
+            style={styles.settingSwitch}
+            testID="settings-square-direct-switch"
+            {...switchTint()}
+            value={view.enabled}
+          />
+        </View>
+      </View>
+      {view.enabled || view.pendingCount > 0 ? (
+        <View style={styles.squareSummaryRow}>
+          {view.enabled ? (
+            <>
+              <SquareSummaryMetric
+                label={t("square.directStore")}
+                testID="settings-square-direct-store"
+                value={t(
+                  view.serverState === "enabled"
+                    ? "square.directStoreEnabled"
+                    : view.serverState === "disabled"
+                      ? "square.directStoreDisabled"
+                      : "square.directStoreUnknown",
+                )}
+              />
+              <SquareSummaryMetric
+                label={t("square.directValidUntil")}
+                testID="settings-square-direct-valid-until"
+                value={
+                  view.credentialValidUntilIso
+                    ? compactDate(view.credentialValidUntilIso)
+                    : t("square.directNoAccess")
+                }
+              />
+            </>
+          ) : null}
+          <SquareSummaryMetric
+            label={t("square.directPending")}
+            testID="settings-square-direct-pending"
+            value={t("square.directPendingCount", { count: view.pendingCount })}
+          />
+        </View>
+      ) : null}
+      {view.enabled ? (
+        <View style={styles.actionRow}>
+          <ActionButton
+            disabled={disabled || !squareActive}
+            icon="refresh"
+            label={t("square.directCheck")}
+            onPress={() => void presenter.refreshSquareDirect?.()}
+            testID="settings-square-direct-check"
+            tone="quiet"
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -4781,6 +4895,7 @@ function ConfirmationCard({
   onCancel,
   onConfirm,
   scanner,
+  squareDirectPendingCount,
   storeCode,
   deviceCode,
 }: Readonly<{
@@ -4790,6 +4905,8 @@ function ConfirmationCard({
   onCancel(): void;
   onConfirm(employeeBarcode?: string): void;
   scanner: HidScannerRouter | undefined;
+  /** 直连收了款、还没向总部登记归属的笔数。 */
+  squareDirectPendingCount: number;
   storeCode: string;
   deviceCode: string;
 }>) {
@@ -4860,6 +4977,19 @@ function ConfirmationCard({
                   settingsText(locale, "confirmation.linklyNoTargetLine"),
               },
             )}
+          </Text>
+        ) : null}
+        {/* 只提醒不阻断：总部关开关超过 24 小时后这些收款永远登记不上，阻断会让设备一直换不了店。 */}
+        {squareDirectPendingCount > 0 &&
+        (confirmation.kind === "reregister-device" ||
+          confirmation.kind === "reset-device-registration") ? (
+          <Text
+            style={styles.confirmationBody}
+            testID="settings-square-direct-pending-warning"
+          >
+            {settingsText(locale, "confirmation.squareDirectPending", {
+              count: squareDirectPendingCount,
+            })}
           </Text>
         ) : null}
         {forcedBlockers ? (
@@ -5599,6 +5729,8 @@ function isSuccessStatus(statusCode: SettingsStatusCode): boolean {
     "receipt-profile-synced",
     "receipt-profile-up-to-date",
     "scanner-test-passed",
+    "square-direct-off",
+    "square-direct-on",
   ].includes(statusCode);
 }
 

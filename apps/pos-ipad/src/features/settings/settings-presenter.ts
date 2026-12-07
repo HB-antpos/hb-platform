@@ -30,6 +30,10 @@ import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
 import { parseDeviceActivationCode } from "@/core/security/device-activation-code";
 import type {
+  SquareDirectRefreshResult,
+  SquareDirectView,
+} from "@/features/payments/square/direct";
+import type {
   PendingWorkBlocker,
   PendingWorkSnapshot,
 } from "@hb/pos-domain";
@@ -549,9 +553,23 @@ export interface SettingsPosSettingsPort {
   setCustomerDisplayReceiptQr?(enabled: boolean): Promise<PosSettingsTrySetResult>;
 }
 
+/**
+ * Square 直连的本机开关和状态。缺省 = 没有接直连，设置页不显示这一块。
+ * 视图里没有令牌；令牌只在网关和加密存储之间流动。
+ */
+export interface SettingsSquareDirectPort {
+  load(): Promise<SquareDirectView>;
+  subscribe(listener: () => void): () => void;
+  /** 组合根在互斥临界区内复核权限、会话与未决支付后保存；关闭会立即删掉令牌。 */
+  setEnabled(enabled: boolean, signal: AbortSignal): Promise<void>;
+  /** 向 POS API 重新领取令牌，顺带得知总部开关；不 reject。 */
+  refresh(): Promise<SquareDirectRefreshResult>;
+}
+
 export interface SettingsControlPort {
   /** 总部下发的收银端设置（可选）。 */
   posSettings?: SettingsPosSettingsPort | undefined;
+  squareDirect?: SettingsSquareDirectPort | undefined;
   squareSetup?: SettingsSquareSetupControlPort | undefined;
   /** 只允许读取 health；配对必须经过 executeDangerousAction。 */
   linklySetup?: SettingsLinklySetupReadPort | undefined;
@@ -734,7 +752,11 @@ export type SettingsStatusCode =
   | "restart-failed"
   | "safety-check-failed"
   | "scanner-test-failed"
-  | "scanner-test-passed";
+  | "scanner-test-passed"
+  | "square-direct-hq-disabled"
+  | "square-direct-off"
+  | "square-direct-on"
+  | "square-direct-refresh-failed";
 
 export type SettingsState = Readonly<{
   access: SettingsAccess;
@@ -766,6 +788,8 @@ export type SettingsState = Readonly<{
   printer: ReceiptPrinterSettings;
   printerDevices: readonly SettingsPrinterDevice[];
   square: SettingsSquareSnapshot;
+  /** Square 直连状态；null = 没有接直连，或还没读到。 */
+  squareDirect: SquareDirectView | null;
   squareDraft: SettingsPaymentDraft["square"];
   squareDeviceCodeNameDraft: string;
   squareSetup: SettingsSquareSetupState;
@@ -789,6 +813,8 @@ export class SettingsPresenter {
   private deviceReregistrationCommittedUnsubscribe: () => void =
     () => undefined;
   private posSettingsUnsubscribe: () => void = () => undefined;
+  private squareDirectUnsubscribe: () => void = () => undefined;
+  private squareDirectGeneration = 0;
   private state: SettingsState;
   private destroyed = false;
   private loadGeneration = 0;
@@ -853,6 +879,8 @@ export class SettingsPresenter {
     this.deviceReregistrationCommittedUnsubscribe = () => undefined;
     this.posSettingsUnsubscribe();
     this.posSettingsUnsubscribe = () => undefined;
+    this.squareDirectUnsubscribe();
+    this.squareDirectUnsubscribe = () => undefined;
     this.lifetime.abort();
     this.listeners.clear();
   }
@@ -932,6 +960,9 @@ export class SettingsPresenter {
         statusCode: null,
         terminalNameDraft: snapshot.device.terminalName,
       });
+      this.subscribeSquareDirect();
+      await this.reloadSquareDirect();
+      if (!this.isCurrentLoad(generation)) return;
       if (
         this.options.port.linklySetup &&
         this.state.access.canConfigurePayments
@@ -1906,19 +1937,48 @@ export class SettingsPresenter {
             });
             return;
           }
-          const code = error instanceof Error ? error.message : "";
           // 中文注释：总部锁定属预期提示不上报；其余保存失败把原始异常写中心日志。
           reportSettingsFailure("save-payment-methods", null, error);
-          this.patch({ statusCode: code === "SETTINGS_PERMISSION_DENIED"
-            ? "permission-required"
-            : code === "PAYMENT_METHOD_SETTINGS_BLOCKED"
-              ? "payment-method-settings-blocked"
-              : code === "PAYMENT_METHOD_SETTINGS_UNAVAILABLE"
-                ? "payment-method-settings-unavailable"
-                : "payment-settings-save-failed" });
+          this.patch({ statusCode: paymentMethodFailureStatus(error) });
         }
       }
     });
+  }
+
+  /**
+   * 「直接连接 Square」本机开关：即点即存，不走草稿。
+   * 打开后接着领一次令牌，当场就能看到总部有没有给这家店打开。
+   */
+  public setSquareDirectEnabled(enabled: boolean): Promise<void> {
+    if (!this.requirePermission(this.state.access.canConfigurePayments) || !this.canEdit()) return Promise.resolve();
+    const port = this.options.port.squareDirect;
+    if (!port || this.catalogRefreshRunning()) {
+      this.patch({ statusCode: "safety-check-failed" });
+      return Promise.resolve();
+    }
+    return this.runAction(async () => {
+      try {
+        await port.setEnabled(enabled, this.lifetime.signal);
+      } catch (error) {
+        reportSettingsFailure("save-square-direct", null, error, { enabled });
+        await this.reloadSquareDirect();
+        this.patch({ statusCode: paymentMethodFailureStatus(error) });
+        return;
+      }
+      if (enabled) {
+        await this.refreshSquareDirectCredential(port);
+      } else {
+        await this.reloadSquareDirect();
+        this.patch({ statusCode: "square-direct-off" });
+      }
+    });
+  }
+
+  /** 「重新检查」：重新领令牌，并更新总部开关和待登记笔数。 */
+  public refreshSquareDirect(): Promise<void> {
+    if (!this.requirePermission(this.state.access.canConfigurePayments) || !this.canEdit()) return Promise.resolve();
+    const port = this.options.port.squareDirect;
+    return port ? this.runAction(() => this.refreshSquareDirectCredential(port)) : Promise.resolve();
   }
 
   /** 付款方式分区「立即同步」总部设置；结果映射为状态文案，视图由订阅自动刷新。 */
@@ -3813,6 +3873,44 @@ export class SettingsPresenter {
     );
   }
 
+  private async refreshSquareDirectCredential(port: SettingsSquareDirectPort): Promise<void> {
+    let outcome: SquareDirectRefreshResult["outcome"] = "failed";
+    try {
+      ({ outcome } = await port.refresh());
+    } catch (error) {
+      reportSettingsFailure("refresh-square-direct", "square-direct-refresh-failed", error);
+    }
+    await this.reloadSquareDirect();
+    this.patch({
+      statusCode:
+        outcome === "refreshed"
+          ? "square-direct-on"
+          : outcome === "disabled"
+            ? "square-direct-hq-disabled"
+            : "square-direct-refresh-failed",
+    });
+  }
+
+  private subscribeSquareDirect(): void {
+    const port = this.options.port.squareDirect;
+    if (!port || this.destroyed) return;
+    this.squareDirectUnsubscribe();
+    this.squareDirectUnsubscribe = port.subscribe(() => void this.reloadSquareDirect());
+  }
+
+  /** 读取要查加密存储，是异步的：连续几次变化时只采用最后一次读到的，读不到就保留原来的。 */
+  private async reloadSquareDirect(): Promise<void> {
+    const port = this.options.port.squareDirect;
+    if (!port || this.destroyed) return;
+    const generation = ++this.squareDirectGeneration;
+    try {
+      const squareDirect = await port.load();
+      if (generation === this.squareDirectGeneration) this.patch({ squareDirect });
+    } catch (error) {
+      reportSettingsFailure("load-square-direct", null, error);
+    }
+  }
+
   private async loadPosSettingsView(): Promise<PosSettingsView | null> {
     const port = this.options.port.posSettings;
     if (!port) return null;
@@ -3877,6 +3975,20 @@ function applyLockedPosSettings(
     if (item?.isLocked) next = Object.freeze({ ...next, [field]: item.value });
   }
   return next;
+}
+
+/** 付款方式和直连开关走同一套保存检查，失败原因也一样。 */
+function paymentMethodFailureStatus(error: unknown): SettingsStatusCode {
+  switch (error instanceof Error ? error.message : "") {
+    case "SETTINGS_PERMISSION_DENIED":
+      return "permission-required";
+    case "PAYMENT_METHOD_SETTINGS_BLOCKED":
+      return "payment-method-settings-blocked";
+    case "PAYMENT_METHOD_SETTINGS_UNAVAILABLE":
+      return "payment-method-settings-unavailable";
+    default:
+      return "payment-settings-save-failed";
+  }
 }
 
 function isPosSettingManagedError(error: unknown): boolean {
@@ -4005,6 +4117,7 @@ function initialState(
     printer,
     printerDevices: Object.freeze([]),
     square,
+    squareDirect: null,
     squareDraft: Object.freeze({
       deviceId: "",
       environment: square.environment,

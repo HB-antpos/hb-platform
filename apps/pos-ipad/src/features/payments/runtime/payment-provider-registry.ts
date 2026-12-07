@@ -22,6 +22,7 @@ import {
   SquarePaymentAdapter,
   type SquareTerminalConfiguration,
 } from "@/features/payments/square/square-payment-adapter";
+import type { SquareDirectGateway } from "@/features/payments/square/direct";
 import {
   VoucherHbposApi,
   VoucherPaymentAdapter,
@@ -215,6 +216,8 @@ export type PaymentProviderRegistryDependencies = Readonly<{
   linklyTerminalSelection?: LinklyTerminalSelectionPort;
   /** Zeller 终端来源；缺省用界面层登记的进程内登记处。测试可注入。 */
   zellerTerminals?: ZellerTerminalSource;
+  /** Square 直连；缺省全部走 POS API。只影响 Square 适配器，其他支付方式仍用原来的网络层。 */
+  squareDirect?: Pick<SquareDirectGateway, "wrap" | "referenceForNewAttempt"> | undefined;
 }>;
 
 export async function createConfiguredPaymentProviderRegistry(
@@ -230,14 +233,18 @@ export async function createConfiguredPaymentProviderRegistry(
   const squareConfiguration = normalizeSquareConfiguration(square);
   if (squareConfiguration.kind === "configured") {
     const frozen = Object.freeze(squareConfiguration.value);
+    const { squareDirect } = dependencies;
     entries.set(
       "square",
       configured(
         "square",
         new SquarePaymentAdapter(
-          dependencies.transport,
+          squareDirect?.wrap(dependencies.transport) ?? dependencies.transport,
           async (): Promise<SquareTerminalConfiguration> => frozen,
           frozen.environment,
+          squareDirect
+            ? { referenceForNewAttempt: (attemptId) => squareDirect.referenceForNewAttempt(attemptId) }
+            : {},
         ),
       ),
     );

@@ -1224,6 +1224,7 @@ export function createProductionPaymentRuntime(
       autoParkInterrupted,
       createPresenter(entry) {
         const context = createContext();
+        input.bootstrap!.prepareSquareDirect?.();
         const presenter = instrumentPaymentPresenter(new PaymentPresenter({
           runtime: context.runtime,
           ...(context.linkly

@@ -52,10 +52,12 @@ type SquareRecoveryControl = Readonly<{
   deadlineAtMs: number;
 }>;
 
-/** 可注入的时钟与等待，仅供测试推进虚拟时间；生产使用系统时钟。 */
 export type SquarePaymentAdapterOptions = Readonly<{
+  /** 可注入的时钟与等待，仅供测试推进虚拟时间；生产使用系统时钟。 */
   nowMs?: () => number;
   sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
+  /** Square 直连打开时，给新收款取「设备号-付款记录号」引用号；没开返回 null。 */
+  referenceForNewAttempt?: (attemptId: string) => string | null;
 }>;
 
 /** 结账已 COMPLETED 但 payment 仍是 APPROVED（已授权未入账）时，最多再等这么久（对齐 WPF #700）。 */
@@ -71,13 +73,15 @@ export const SQUARE_RECOVERY_TRANSIENT_ERROR = "SQUARE_RECOVERY_TRANSIENT_ERROR"
 export const SQUARE_REFUND_PENDING_SETTLEMENT = "SQUARE_REFUND_PENDING";
 
 /**
- * Square access token 永远只存在 Hbpos.Api；iPad 仅携带设备/收银员认证并调用后端代理路由。
+ * 这里只认 POS API 的接口格式，不碰 Square 访问令牌。开了直连的设备由 direct/ 下的网络层包装
+ * 决定请求发给 Square 还是 POS API，对本类没有区别。
  */
 export class SquarePaymentAdapter implements OnlinePaymentPort {
   public readonly provider = "square" as const;
   public readonly providerEnvironment: string;
   private readonly nowMs: () => number;
   private readonly sleep: (delayMs: number, signal?: AbortSignal) => Promise<void>;
+  private readonly referenceForNewAttempt: (attemptId: string) => string | null;
 
   public constructor(
     private readonly transport: HbposTransport,
@@ -88,6 +92,11 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
     this.providerEnvironment = requiredSquareEnvironment(providerEnvironment);
     this.nowMs = options.nowMs ?? Date.now;
     this.sleep = options.sleep ?? abortableDelay;
+    this.referenceForNewAttempt = options.referenceForNewAttempt ?? (() => null);
+  }
+
+  public requestReferenceForNewAttempt(attemptId: string): string | null {
+    return this.referenceForNewAttempt(attemptId);
   }
 
   public submit(attempt: PaymentAttempt): Promise<PaymentProviderResult> {
@@ -280,6 +289,9 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
         SQUARE_SANDBOX_AMOUNT_LIMIT_EXCEEDED,
       );
     }
+    // 引用号只用落库时冻结的那一个：没有就按旧格式发订单号，不能因为现在开了直连就换，
+    // 否则恢复重放时同一个幂等键带着不同内容，Square 会拒绝。
+    const reference = attempt.providerRequestReference ?? null;
     // 中文注释：响应丢失后的恢复仍进入本方法，但请求体只复用耐久 attempt 的同一幂等键。
     const request: SquareCreateCheckoutRequest = {
       environment: configuration.environment,
@@ -290,8 +302,8 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
         amount: amountCents,
         currency: "AUD",
       },
-      referenceId: limit(attempt.orderGuid, 40),
-      note: limit(`HB POS iPad ${attempt.orderGuid}`, 500),
+      referenceId: reference ?? limit(attempt.orderGuid, 40),
+      note: limit(`HB POS iPad ${reference ? `${reference} ` : ""}${attempt.orderGuid}`, 500),
     };
     const checkout = await this.requestData<SquareCheckoutStatusResponse>(
       {

@@ -1288,7 +1288,7 @@ class SqlitePaymentAttemptRepository implements PaymentAttemptRepositoryPort {
       const blocking = await this.findBlockingWith(transaction, attempt.orderGuid);
       if (blocking) return blocking;
       const inserted = await transaction.run(
-        "INSERT INTO payment_attempts (attempt_id,idempotency_key,order_guid,provider,operation,amount_cents,state,checkout_id,payment_id,session_id,txn_ref,rfn,provider_payload_ciphertext,provider_receipt_ciphertext,provider_response_code,created_at_iso,updated_at_iso,last_error_code,provider_environment,provider_acknowledged_at_iso) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO payment_attempts (attempt_id,idempotency_key,order_guid,provider,operation,amount_cents,state,checkout_id,payment_id,session_id,txn_ref,rfn,provider_payload_ciphertext,provider_receipt_ciphertext,provider_response_code,created_at_iso,updated_at_iso,last_error_code,provider_environment,provider_acknowledged_at_iso,provider_request_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         insertParameters(attempt, ciphertext, receiptCiphertext, responseCode),
       );
       if (inserted.changes !== 1) {
@@ -1534,8 +1534,9 @@ class SqlitePaymentAttemptRepository implements PaymentAttemptRepositoryPort {
     ]);
     const responseCode = responseCodeOrNull(nullable(r.provider_response_code));
     const providerEnvironment = providerEnvironmentOrNull(nullable(r.provider_environment));
+    const providerRequestReference = providerRequestReferenceOrNull(nullable(r.provider_request_reference));
     const providerAcknowledgedAtIso = nullable(r.provider_acknowledged_at_iso);
-    return { attemptId:text(r.attempt_id),idempotencyKey:text(r.idempotency_key),orderGuid:text(r.order_guid),provider:r.provider as never,operation:r.operation as never,amount:money(r.amount_cents),state:r.state as never,references:{checkoutId:nullable(r.checkout_id),paymentId:nullable(r.payment_id),sessionId:nullable(r.session_id),txnRef:nullable(r.txn_ref),rfn:nullable(r.rfn),voucherReservationToken:protectedMaterial.voucherReservationToken},createdAtIso:text(r.created_at_iso),updatedAtIso:text(r.updated_at_iso),lastErrorCode:nullable(r.last_error_code),...(providerEnvironment ? { providerEnvironment } : {}),...(providerAcknowledgedAtIso ? { providerAcknowledgedAtIso } : {}),receiptText,responseCode};
+    return { attemptId:text(r.attempt_id),idempotencyKey:text(r.idempotency_key),orderGuid:text(r.order_guid),provider:r.provider as never,operation:r.operation as never,amount:money(r.amount_cents),state:r.state as never,references:{checkoutId:nullable(r.checkout_id),paymentId:nullable(r.payment_id),sessionId:nullable(r.session_id),txnRef:nullable(r.txn_ref),rfn:nullable(r.rfn),voucherReservationToken:protectedMaterial.voucherReservationToken},createdAtIso:text(r.created_at_iso),updatedAtIso:text(r.updated_at_iso),lastErrorCode:nullable(r.last_error_code),...(providerEnvironment ? { providerEnvironment } : {}),...(providerRequestReference ? { providerRequestReference } : {}),...(providerAcknowledgedAtIso ? { providerAcknowledgedAtIso } : {}),receiptText,responseCode};
   }
 }
 
@@ -1582,7 +1583,7 @@ function assertCardSyncEvidenceBinding(
 }
 
 function insertParameters(attempt: PaymentAttempt, ciphertext: Uint8Array | null, receiptCiphertext: Uint8Array | null, responseCode: string | null): readonly SqlValue[] {
-  return [attempt.attemptId,attempt.idempotencyKey,attempt.orderGuid,attempt.provider,attempt.operation,attempt.amount.cents,attempt.state,attempt.references.checkoutId,attempt.references.paymentId,attempt.references.sessionId,attempt.references.txnRef,attempt.references.rfn,ciphertext,receiptCiphertext,responseCode,attempt.createdAtIso,attempt.updatedAtIso,attempt.lastErrorCode,providerEnvironmentOrNull(attempt.providerEnvironment),null];
+  return [attempt.attemptId,attempt.idempotencyKey,attempt.orderGuid,attempt.provider,attempt.operation,attempt.amount.cents,attempt.state,attempt.references.checkoutId,attempt.references.paymentId,attempt.references.sessionId,attempt.references.txnRef,attempt.references.rfn,ciphertext,receiptCiphertext,responseCode,attempt.createdAtIso,attempt.updatedAtIso,attempt.lastErrorCode,providerEnvironmentOrNull(attempt.providerEnvironment),null,providerRequestReferenceOrNull(attempt.providerRequestReference)];
 }
 
 function providerEnvironmentOrNull(value: unknown): string | null {
@@ -1593,6 +1594,15 @@ function providerEnvironmentOrNull(value: unknown): string | null {
     throw new Error("Payment provider environment is invalid.");
   }
   return normalized;
+}
+
+/** 商户引用号只在插入时写一次，之后的状态更新都不碰它，恢复重放才能发出同样的内容。 */
+function providerRequestReferenceOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,40}$/u.test(value)) {
+    throw new Error("Payment provider request reference is invalid.");
+  }
+  return value;
 }
 
 function isLinklyFinalState(state: PaymentAttempt["state"]): boolean {

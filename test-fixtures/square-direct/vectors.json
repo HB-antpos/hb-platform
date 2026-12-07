@@ -1,0 +1,252 @@
+{
+  "description": "直连 Square 跨端样例：POS API（SquareTerminalBackendService + HttpSquareTerminalRestClient）和大屏收银（square-direct-wire.ts）对同一个请求必须发出逐字段相同的 Square 请求体（含 null 字段），对同一份 Square 响应必须转出相同的结果。Square 对同一幂等键只认同样的请求体，两边不一致会让改走另一条路的付款变成「结果未知」。",
+  "squareVersion": "2026-01-22",
+  "createCheckout": [
+    {
+      "name": "正式环境，新引用号",
+      "request": {
+        "environment": "Production",
+        "idempotencyKey": "3b241101-e2bb-4255-8caf-4136c566a962",
+        "deviceId": "995CS397A6475287",
+        "locationId": "L1042",
+        "amountMoney": { "amount": 1299, "currency": "AUD" },
+        "referenceId": "POS_1042_0047-89bd9d8d69a248038f8d830ec6",
+        "note": "HB POS iPad POS_1042_0047-89bd9d8d69a248038f8d830ec6 7c6d7a4e-2c1b-4f0e-9d58-0a1b2c3d4e5f"
+      },
+      "url": "https://connect.squareup.com/v2/terminals/checkouts",
+      "body": {
+        "idempotency_key": "3b241101-e2bb-4255-8caf-4136c566a962",
+        "checkout": {
+          "amount_money": { "amount": 1299, "currency": "AUD" },
+          "device_options": { "device_id": "995CS397A6475287", "skip_receipt_screen": true },
+          "location_id": "L1042",
+          "reference_id": "POS_1042_0047-89bd9d8d69a248038f8d830ec6",
+          "note": "HB POS iPad POS_1042_0047-89bd9d8d69a248038f8d830ec6 7c6d7a4e-2c1b-4f0e-9d58-0a1b2c3d4e5f",
+          "order_id": null
+        }
+      }
+    },
+    {
+      "name": "缺省的引用号和备注发 null，不省略",
+      "request": {
+        "environment": "Production",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000001",
+        "deviceId": "995CS397A6475287",
+        "locationId": "L1042",
+        "amountMoney": { "amount": 1, "currency": "AUD" }
+      },
+      "url": "https://connect.squareup.com/v2/terminals/checkouts",
+      "body": {
+        "idempotency_key": "00000000-0000-4000-8000-000000000001",
+        "checkout": {
+          "amount_money": { "amount": 1, "currency": "AUD" },
+          "device_options": { "device_id": "995CS397A6475287", "skip_receipt_screen": true },
+          "location_id": "L1042",
+          "reference_id": null,
+          "note": null,
+          "order_id": null
+        }
+      }
+    },
+    {
+      "name": "沙盒：普通终端号改成官方的刷卡成功终端",
+      "request": {
+        "environment": "Sandbox",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000002",
+        "deviceId": "995CS397A6475287",
+        "locationId": "L-sandbox",
+        "amountMoney": { "amount": 2500, "currency": "AUD" },
+        "referenceId": "POS_1042_0047-00000000000040008000000000",
+        "note": "HB POS iPad"
+      },
+      "url": "https://connect.squareupsandbox.com/v2/terminals/checkouts",
+      "body": {
+        "idempotency_key": "00000000-0000-4000-8000-000000000002",
+        "checkout": {
+          "amount_money": { "amount": 2500, "currency": "AUD" },
+          "device_options": { "device_id": "9fa747a2-25ff-48ee-b078-04381f7c828f", "skip_receipt_screen": true },
+          "location_id": "L-sandbox",
+          "reference_id": "POS_1042_0047-00000000000040008000000000",
+          "note": "HB POS iPad",
+          "order_id": null
+        }
+      }
+    },
+    {
+      "name": "沙盒：官方测试终端带 device: 前缀时去掉前缀",
+      "request": {
+        "environment": "Sandbox",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000003",
+        "deviceId": "device:841100b9-ee60-4537-9bcf-e30b2ba5e215",
+        "locationId": "L-sandbox",
+        "amountMoney": { "amount": 100, "currency": "AUD" },
+        "referenceId": "R",
+        "note": "N"
+      },
+      "url": "https://connect.squareupsandbox.com/v2/terminals/checkouts",
+      "body": {
+        "idempotency_key": "00000000-0000-4000-8000-000000000003",
+        "checkout": {
+          "amount_money": { "amount": 100, "currency": "AUD" },
+          "device_options": { "device_id": "841100b9-ee60-4537-9bcf-e30b2ba5e215", "skip_receipt_screen": true },
+          "location_id": "L-sandbox",
+          "reference_id": "R",
+          "note": "N",
+          "order_id": null
+        }
+      }
+    },
+    {
+      "name": "沙盒：官方测试终端只是大小写不同时原样发送",
+      "request": {
+        "environment": "Sandbox",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000004",
+        "deviceId": "DA40D603-C2EA-4A65-8CFD-F42E36DAB0C7",
+        "locationId": "L-sandbox",
+        "amountMoney": { "amount": 100, "currency": "AUD" },
+        "referenceId": "R",
+        "note": "N"
+      },
+      "url": "https://connect.squareupsandbox.com/v2/terminals/checkouts",
+      "body": {
+        "idempotency_key": "00000000-0000-4000-8000-000000000004",
+        "checkout": {
+          "amount_money": { "amount": 100, "currency": "AUD" },
+          "device_options": { "device_id": "DA40D603-C2EA-4A65-8CFD-F42E36DAB0C7", "skip_receipt_screen": true },
+          "location_id": "L-sandbox",
+          "reference_id": "R",
+          "note": "N",
+          "order_id": null
+        }
+      }
+    }
+  ],
+  "checkouts": [
+    {
+      "name": "等待刷卡",
+      "environment": "Production",
+      "response": {
+        "checkout": {
+          "id": "checkout-1",
+          "amount_money": { "amount": 1299, "currency": "AUD" },
+          "reference_id": "POS_1042_0047-89bd9d8d69a248038f8d830ec6",
+          "device_options": { "device_id": "995CS397A6475287", "skip_receipt_screen": true },
+          "deadline_duration": "PT5M",
+          "status": "PENDING",
+          "location_id": "L1042",
+          "created_at": "2026-12-07T01:02:03.004Z",
+          "updated_at": "2026-12-07T01:02:03.004Z"
+        }
+      },
+      "expected": {
+        "checkoutId": "checkout-1",
+        "environment": "Production",
+        "status": "PENDING",
+        "deviceId": "995CS397A6475287",
+        "locationId": "L1042",
+        "amountMoney": { "amount": 1299, "currency": "AUD" },
+        "paymentIds": [],
+        "cancelReason": null,
+        "updatedAt": "2026-12-07T01:02:03.004Z"
+      }
+    },
+    {
+      "name": "已完成，带付款号，空付款号去掉",
+      "environment": "Sandbox",
+      "response": {
+        "checkout": {
+          "id": "checkout-2",
+          "amount_money": { "amount": 500, "currency": "AUD" },
+          "device_id": "legacy-device",
+          "status": "COMPLETED",
+          "payment_ids": ["payment-2", "", " "],
+          "updated_at": "2026-12-07T11:02:03+10:00"
+        }
+      },
+      "expected": {
+        "checkoutId": "checkout-2",
+        "environment": "Sandbox",
+        "status": "COMPLETED",
+        "deviceId": "legacy-device",
+        "locationId": null,
+        "amountMoney": { "amount": 500, "currency": "AUD" },
+        "paymentIds": ["payment-2"],
+        "cancelReason": null,
+        "updatedAt": "2026-12-07T01:02:03.000Z"
+      }
+    },
+    {
+      "name": "顾客取消，金额字段坏掉",
+      "environment": "Production",
+      "response": {
+        "checkout": {
+          "id": "checkout-3",
+          "amount_money": { "amount": "500", "currency": "AUD" },
+          "status": "CANCELED",
+          "cancel_reason": "BUYER_CANCELED",
+          "updated_at": "not a date"
+        }
+      },
+      "expected": {
+        "checkoutId": "checkout-3",
+        "environment": "Production",
+        "status": "CANCELED",
+        "deviceId": null,
+        "locationId": null,
+        "amountMoney": null,
+        "paymentIds": [],
+        "cancelReason": "BUYER_CANCELED",
+        "updatedAt": null
+      }
+    }
+  ],
+  "payments": [
+    {
+      "name": "刷卡成功，只带出卡号后四位",
+      "environment": "Production",
+      "response": {
+        "payment": {
+          "id": "payment-1",
+          "status": "COMPLETED",
+          "amount_money": { "amount": 1299, "currency": "AUD" },
+          "approved_money": { "amount": 1299, "currency": "AUD" },
+          "total_money": { "amount": 1299, "currency": "AUD" },
+          "card_details": {
+            "status": "CAPTURED",
+            "card": { "card_brand": " VISA ", "last_4": "1111", "bin": "411111", "exp_month": 11, "exp_year": 2030, "fingerprint": "fp" },
+            "auth_result_code": " 68aLBM "
+          },
+          "refund_ids": ["refund-a"],
+          "updated_at": "2026-12-07T01:02:05Z"
+        }
+      },
+      "expected": {
+        "paymentId": "payment-1",
+        "status": "COMPLETED",
+        "approvedMoney": { "amount": 1299, "currency": "AUD" },
+        "totalMoney": { "amount": 1299, "currency": "AUD" },
+        "updatedAt": "2026-12-07T01:02:05.000Z",
+        "cardBrand": "VISA",
+        "maskedCardNumber": "****1111",
+        "authCode": "68aLBM",
+        "refundIds": ["refund-a"]
+      }
+    },
+    {
+      "name": "没有卡资料",
+      "environment": "Production",
+      "response": { "payment": { "id": "payment-2", "status": "APPROVED", "card_details": { "card": { "last_4": "ab" } } } },
+      "expected": {
+        "paymentId": "payment-2",
+        "status": "APPROVED",
+        "approvedMoney": null,
+        "totalMoney": null,
+        "updatedAt": null,
+        "cardBrand": null,
+        "maskedCardNumber": null,
+        "authCode": null,
+        "refundIds": []
+      }
+    }
+  ]
+}

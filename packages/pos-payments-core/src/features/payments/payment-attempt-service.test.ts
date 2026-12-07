@@ -169,6 +169,42 @@ test("Linkly 缺少可冻结环境时在 Created/provider 调用前失败关闭"
   assert.equal(provider.submitCalls, 0);
 });
 
+test("Square 收款的引用号在首次落库前冻结，恢复时不再重新取；取不到或出错都照常收款", async () => {
+  const ledger = new MemoryLedger();
+  const provider = new FakeProvider("square");
+  const asked: string[] = [];
+  provider.requestReferenceForNewAttempt = (attemptId) => {
+    asked.push(attemptId);
+    return `POS_1042_0047-${asked.length}`;
+  };
+  provider.submitResult = async (value) => {
+    assert.equal(ledger.attempts.get(value.attemptId)?.providerRequestReference, "POS_1042_0047-1");
+    assert.equal(value.providerRequestReference, "POS_1042_0047-1");
+    return result("Pending", { checkoutId: "checkout-1" });
+  };
+  const service = createService({ ledger, provider });
+  const pending = await service.startAttempt({ ...input(), provider: "square" });
+  assert.deepEqual(asked, [pending.attempt.attemptId]);
+  provider.recoverResult = async (value) => {
+    assert.equal(value.providerRequestReference, "POS_1042_0047-1");
+    return result("Declined", { checkoutId: "checkout-1" });
+  };
+  await service.recoverAttempt(pending.attempt.attemptId);
+  assert.equal(asked.length, 1);
+
+  for (const read of [() => null, () => "  ", () => { throw new Error("settings"); }]) {
+    const plain = new FakeProvider("square");
+    plain.requestReferenceForNewAttempt = read;
+    const started = await createService({ ledger: new MemoryLedger(), provider: plain }).startAttempt({ ...input(), provider: "square" });
+    assert.equal(started.attempt.state, "Approved");
+    assert.equal("providerRequestReference" in started.attempt, false);
+  }
+  // 其他支付方式不取引用号，记录和原来一样。
+  const linkly = new FakeProvider("linkly-cloud");
+  linkly.requestReferenceForNewAttempt = () => assert.fail("只有 Square 收款才取引用号");
+  await createService({ ledger: new MemoryLedger(), provider: linkly }).startAttempt({ ...input(), provider: "linkly-cloud" });
+});
+
 test("Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef，早于 provider 边界", async () => {
   const guid = "3b241101-e2bb-4255-8caf-4136c566a962";
   for (const operation of ["purchase", "refund"] as const) {
@@ -2442,6 +2478,7 @@ class FakeProvider implements OnlinePaymentPort {
     result("Approved");
   /** Linkly 新 attempt 必须在 provider 边界冻结环境。 */
   public providerEnvironment?: string;
+  public requestReferenceForNewAttempt?: (attemptId: string) => string | null;
 
   public constructor(public readonly provider: PaymentProvider) {
     // 测试 provider 也必须提供创建前冻结的环境；生产实现对 Square/Linkly 一致执行该门禁。

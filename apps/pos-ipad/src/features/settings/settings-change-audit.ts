@@ -34,6 +34,7 @@ export type PosSettingChangeRecord = Readonly<{
   action:
     | "save-payment-methods"
     | "save-payment-terminal"
+    | "save-square-direct"
     | "pair-linkly"
     | "assign-linkly-terminal"
     | "select-linkly-terminal"

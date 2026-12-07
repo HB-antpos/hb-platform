@@ -1039,6 +1039,14 @@ test("程序日志脱敏自由文本中的 PAN 与全部敏感键，保留 autho
   );
 });
 
+test("程序日志遮掉没带键名的 Square 访问令牌和应用密钥", () => {
+  // 测试值按前缀拼出来，避免仓库里出现像真令牌的字符串。
+  const accessToken = `${"EAAA"}${"x".repeat(60)}`;
+  const applicationSecret = `${"sq0"}csp-${"y".repeat(40)}`;
+  const text = sanitizeText(`Square 401 for ${accessToken} (${applicationSecret}) checkout termapiaCheckout1`, 1_000);
+  assert.equal(text, "Square 401 for [REDACTED] ([REDACTED]) checkout termapiaCheckout1");
+});
+
 test("程序日志脱敏 JSON 双引号和单引号的敏感键值，保留 authorizationMode", () => {
   const doubleQuoted = sanitizeText(
     '{"password":"hunter2","TOKEN":"abc123","apiKey":"api-value","Secret":"top-secret",' +

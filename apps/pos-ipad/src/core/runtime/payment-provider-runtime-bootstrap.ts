@@ -32,6 +32,11 @@ import type {
   PaymentProvider,
 } from "../contracts";
 
+import {
+  squareEnvironmentName,
+  type SquareDirectGateway,
+  type SquareEnvironmentName,
+} from "../../features/payments/square/direct";
 import { DeferredVoucherContextProvider } from "./deferred-voucher-context-provider";
 import {
   DEFAULT_PAYMENT_METHOD_SETTINGS,
@@ -66,6 +71,10 @@ export type PaymentProviderRuntimeBootstrap = Readonly<{
     port: LinklyTerminalSelectionPort;
   }> | null;
   linklyPaymentSelection?: LinklyPaymentTerminalSelectionBindingPort | null;
+  /** 本机已配置的 Square 环境；没配置为 null。 */
+  squareEnvironment?: SquareEnvironmentName | null;
+  /** 进付款页时在后台准备 Square 直连（领令牌、补登归属）。不等结果、不抛异常。 */
+  prepareSquareDirect?: () => void;
   bindVoucherContextProvider(provider: VoucherPaymentContextProvider): void;
   createLinklyOperator(input: Readonly<{
     attempts: PaymentAttemptService;
@@ -95,6 +104,8 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
   allowManualCard?: boolean;
   /** Zeller 终端来源；缺省用界面层登记的进程内登记处。测试可注入。 */
   zellerTerminals?: ZellerTerminalSource;
+  /** Square 直连；销售和分期必须传同一个实例，令牌、冷却和待登记清单才一致。 */
+  squareDirect?: SquareDirectGateway;
 }>): Promise<PaymentProviderRuntimeBootstrapWithVoucherRelease> {
   const sources = createPaymentConfigurationSources(input.extra);
   const methods = () => input.readPaymentMethods?.() ?? input.paymentMethods ?? DEFAULT_PAYMENT_METHOD_SETTINGS;
@@ -119,7 +130,11 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
       ? { linklyTerminalSelection: linklySelectionCandidate }
       : {}),
     ...(input.zellerTerminals ? { zellerTerminals: input.zellerTerminals } : {}),
+    squareDirect: input.squareDirect,
   });
+  const squareEnvironment = providers.getAvailability("square").available
+    ? squareEnvironmentName(providers.get("square").providerEnvironment)
+    : null;
   const selectedCardProvider = configuredCardProvider(input.extra);
   // 设置里选中了 Zeller：启动时就让界面层去加载 Zeller SDK，收银员第一次刷卡时终端已经就绪。
   // 没选中的门店不会走到这里，SDK 不加载。
@@ -151,6 +166,14 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
           })
         : null,
     linklyPaymentSelection,
+    squareEnvironment,
+    prepareSquareDirect: () => {
+      // 没选 Square（或改用手动刷卡）时不领令牌，但之前直连收的款仍要补登归属。
+      const environment = runtimeProviders.getAvailability("square").available
+        ? squareEnvironment
+        : null;
+      void input.squareDirect?.warmUp(environment).catch(() => undefined);
+    },
     voucherApprovedPurchaseRelease:
       providers.getVoucherApprovedPurchaseReleasePort(),
     bindVoucherContextProvider: (provider) => voucherContext.bind(provider),

@@ -7838,6 +7838,15 @@ BEGIN
 END;
 `;
 
+/**
+ * M63：付款记录加「商户引用号」，Square 直连创建结账时用，和幂等键一起在首次落库前冻结。
+ * 可空、没有默认值：升级前的付款留空，恢复时仍按订单号重放。不能改用 txn_ref，
+ * 订单上传要求 Square 付款的 txn_ref 为空，写了会让已收款的订单传不上去。
+ */
+const M63 = `
+ALTER TABLE payment_attempts ADD COLUMN provider_request_reference TEXT NULL;
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -7900,6 +7909,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 59, name: "M59_recovery_reconciliation_zeller", sql: M59 },
   { version: 60, name: "M60_special_product_categories", sql: M60 },  { version: 61, name: "M61_cash_movements", sql: M61_CASH_MOVEMENTS },
   { version: 62, name: "M62_installment_action_parking", sql: M62 },
+  { version: 63, name: "M63_payment_request_reference", sql: M63 },
 ];
 
 export async function applyMigrations(
