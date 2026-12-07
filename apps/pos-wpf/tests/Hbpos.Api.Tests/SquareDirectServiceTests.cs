@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Hbpos.Api.Tests;
 
-// 收银机直连 Square（默认关闭，按门店开关）的服务端部分：凭据下发、结账归属登记、非服务端退款告警。
+// 收银机直连 Square（默认关闭，按门店开关）的服务端部分：凭据下发、结账归属登记、退款认领、非服务端退款告警。
 public sealed class SquareDirectServiceTests
 {
     private const string Store = "1031";
@@ -230,6 +230,298 @@ public sealed class SquareDirectServiceTests
         Assert.Equal(HttpStatusCode.NotFound, exception.StatusCode);
     }
 
+    [Fact]
+    public async Task RegisterOrigin_is_still_accepted_within_24_hours_after_the_switch_was_turned_off()
+    {
+        // 付款中途总部关了开关：这笔结账不登记，以后就没法在系统里退款。
+        var harness = new Harness();
+        harness.Repository.DisabledStores[Store] = harness.Now.UtcDateTime.AddHours(-23);
+        harness.Rest.Checkouts["chk-1"] = Checkout("chk-1", $"{Device}-1", $"HBPOS {Store} {Device}");
+
+        var response = await harness.Service.RegisterOriginAsync("Production", "chk-1", Store, Device, CancellationToken.None);
+
+        Assert.Equal("chk-1", response.CheckoutId);
+        var audit = Assert.Single(harness.Repository.Audits, a => a.EventType == "OriginRegistered");
+        Assert.Contains("store switch is off", audit.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(24)]
+    [InlineData(25)]
+    public async Task RegisterOrigin_is_rejected_once_the_switch_has_been_off_for_24_hours(int hours)
+    {
+        var harness = new Harness();
+        harness.Repository.DisabledStores[Store] = harness.Now.UtcDateTime.AddHours(-hours);
+        harness.Rest.Checkouts["chk-1"] = Checkout("chk-1", $"{Device}-1", $"HBPOS {Store} {Device}");
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.RegisterOriginAsync("Production", "chk-1", Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_DISABLED", exception.Code);
+        Assert.Equal(0, harness.Rest.GetCheckoutCalls);
+        Assert.Empty(harness.Sessions.Sessions);
+    }
+
+    [Fact]
+    public async Task IssueCredential_has_no_grace_period_after_the_switch_was_turned_off()
+    {
+        // 宽限只给「登记已发生的结账」，令牌一关就不再下发。
+        var harness = new Harness();
+        harness.Repository.DisabledStores[Store] = harness.Now.UtcDateTime.AddMinutes(-1);
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.IssueCredentialAsync("Production", Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_DISABLED", exception.Code);
+        Assert.Equal(0, harness.Tokens.Calls);
+    }
+
+    // ===== 退款认领 =====
+
+    [Fact]
+    public async Task ClaimRefund_verifies_with_square_then_records_the_refund_so_the_notification_does_not_alert()
+    {
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+
+        var response = await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+        await harness.Service.CheckRefundNotificationAsync("Production", "ref-1", "pay-1", CancellationToken.None);
+
+        Assert.Equal(new SquareDirectRefundClaimResponse("ref-1", "Production", "pay-1"), response);
+        // 核实用的是服务端自己的令牌。
+        Assert.Equal(SecretToken, harness.Rest.LastAccessToken);
+        var audit = Assert.Single(harness.Repository.Audits);
+        Assert.Equal("RefundClaimed", audit.EventType);
+        Assert.Equal(Store, audit.StoreCode);
+        Assert.Equal(Device, audit.DeviceCode);
+        Assert.Equal("chk-1", audit.CheckoutId);
+        Assert.Equal("ref-1", audit.RefundId);
+        Assert.Contains("paymentId=pay-1", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains("amount=1347 AUD", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains("status=COMPLETED", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains("refundedAt=2026-10-20T02:30:00", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains("cashier=C01", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains("authorizedBy=M01", audit.Detail, StringComparison.Ordinal);
+        Assert.Empty(harness.Logger.Errors);
+    }
+
+    [Fact]
+    public async Task ClaimRefund_ignores_the_store_switch()
+    {
+        // 钱已经退了：门店开关关了多久都要能认领。
+        var harness = DirectStoreWithPayment();
+        harness.Repository.EnabledStores.Clear();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+
+        await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+
+        Assert.True(await harness.Repository.IsServerRefundAsync("Production", "ref-1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ClaimRefund_twice_succeeds_without_a_second_audit_or_square_lookup()
+    {
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+
+        await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+        var second = await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+
+        Assert.Equal("ref-1", second.RefundId);
+        Assert.Single(harness.Repository.Audits, a => a.EventType == "RefundClaimed");
+        Assert.Equal(1, harness.Rest.GetRefundCalls);
+    }
+
+    [Fact]
+    public async Task ClaimRefund_of_a_refund_created_by_the_server_succeeds_without_a_claim_audit()
+    {
+        // 平板先走 POS API、响应丢了又来认领：退款号服务端已经记过，直接成功。
+        var harness = DirectStoreWithPayment();
+        await harness.Service.RecordServerRefundAsync("Production", "ref-1", "pay-1", CancellationToken.None);
+
+        await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+
+        Assert.Empty(harness.Repository.Audits);
+        Assert.Equal(0, harness.Rest.GetRefundCalls);
+    }
+
+    [Fact]
+    public async Task ClaimRefund_retry_after_recording_failed_keeps_exactly_one_audit()
+    {
+        // 审计写完、退款号没记上就断了：重试要把退款号补上，审计不重复。
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+        harness.Repository.RecordRefundException = new InvalidOperationException("database is down");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None));
+        harness.Repository.RecordRefundException = null;
+
+        await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+
+        Assert.Single(harness.Repository.Audits, a => a.EventType == "RefundClaimed");
+        Assert.True(await harness.Repository.IsServerRefundAsync("Production", "ref-1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ClaimRefund_after_the_alert_keeps_the_alert_and_notes_that_it_was_claimed()
+    {
+        // 断线恢复后 Square 的通知可能比认领先到：先误报一次，认领时注明，告警本身不删。
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+        await harness.Service.CheckRefundNotificationAsync("Production", "ref-1", "pay-1", CancellationToken.None);
+
+        await harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None);
+
+        Assert.Single(harness.Repository.Audits, a => a.EventType == "RefundNotFromServer");
+        var claimed = Assert.Single(harness.Repository.Audits, a => a.EventType == "RefundClaimed");
+        Assert.Contains("alertedBefore=true", claimed.Detail, StringComparison.Ordinal);
+        Assert.Contains(harness.Logger.Warnings, message => message.Contains("ref-1", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("pay-other", 1347, "AUD")]
+    [InlineData("pay-1", 1300, "AUD")]
+    [InlineData("pay-1", 1347, "USD")]
+    public async Task ClaimRefund_rejects_when_square_reports_a_different_payment_amount_or_currency(
+        string squarePaymentId,
+        long squareAmount,
+        string squareCurrency)
+    {
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1") with
+        {
+            PaymentId = squarePaymentId,
+            AmountMoney = new SquareMoneyDto(squareAmount, squareCurrency)
+        };
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_REFUND_MISMATCH", exception.Code);
+        Assert.Equal(HttpStatusCode.Forbidden, exception.StatusCode);
+        Assert.Contains(harness.Repository.Audits, a => a.EventType == "RefundClaimRejected" && a.RefundId == "ref-1");
+        // 没认领成功的退款照常告警。
+        await harness.Service.CheckRefundNotificationAsync("Production", "ref-1", "pay-1", CancellationToken.None);
+        Assert.Contains(harness.Repository.Audits, a => a.EventType == "RefundNotFromServer");
+    }
+
+    [Theory]
+    [InlineData(Store, "POS_1031_0900")]
+    [InlineData("1042", Device)]
+    public async Task ClaimRefund_rejects_a_payment_taken_by_another_device_or_store(string store, string device)
+    {
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), store, device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_REFUND_SCOPE_MISMATCH", exception.Code);
+        Assert.Equal(HttpStatusCode.Forbidden, exception.StatusCode);
+        Assert.Contains(harness.Repository.Audits, a => a.EventType == "RefundClaimRejected" && a.DeviceCode == device);
+        Assert.Equal(0, harness.Rest.GetRefundCalls);
+        Assert.False(await harness.Repository.IsServerRefundAsync("Production", "ref-1", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaimRefund_asks_for_registration_first_when_the_payment_has_no_known_origin(bool sessionWithoutOrigin)
+    {
+        // 原付款也是直连收的、归属还没登记上：回 409，平板先登记再重试，不当成永久失败。
+        var harness = new Harness();
+        if (sessionWithoutOrigin)
+        {
+            harness.Sessions.Sessions["Production::chk-1"] = new SquareCheckoutSessionRecord
+            {
+                Environment = "Production",
+                CheckoutId = "chk-1",
+                Status = "COMPLETED",
+                RawCheckoutJson = "{}",
+                PaymentId = "pay-1"
+            };
+        }
+
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_REFUND_PAYMENT_NOT_REGISTERED", exception.Code);
+        Assert.Equal(HttpStatusCode.Conflict, exception.StatusCode);
+        Assert.Empty(harness.Repository.Audits);
+    }
+
+    [Fact]
+    public async Task ClaimRefund_reports_a_refund_unknown_to_square_as_not_found()
+    {
+        var harness = DirectStoreWithPayment();
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync("ref-missing", ClaimRequest(), Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_DIRECT_REFUND_NOT_FOUND", exception.Code);
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCode);
+        Assert.False(await harness.Repository.IsServerRefundAsync("Production", "ref-missing", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ClaimRefund_reports_missing_token_as_not_found()
+    {
+        var harness = DirectStoreWithPayment();
+        harness.NoToken = true;
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync("ref-1", ClaimRequest(), Store, Device, CancellationToken.None));
+
+        Assert.Equal("SQUARE_TOKEN_NOT_CONFIGURED", exception.Code);
+        Assert.Equal(HttpStatusCode.NotFound, exception.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Staging", "ref-1", "pay-1", 1347, "AUD")]
+    [InlineData("Production", " ", "pay-1", 1347, "AUD")]
+    [InlineData("Production", "ref-1", " ", 1347, "AUD")]
+    [InlineData("Production", "ref-1", "pay-1", 0, "AUD")]
+    [InlineData("Production", "ref-1", "pay-1", 1347, " ")]
+    public async Task ClaimRefund_rejects_incomplete_requests_before_any_lookup(
+        string environment,
+        string refundId,
+        string paymentId,
+        long amount,
+        string currency)
+    {
+        var harness = DirectStoreWithPayment();
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalBackendException>(() =>
+            harness.Service.ClaimRefundAsync(
+                refundId,
+                new SquareDirectRefundClaimRequest(environment, paymentId, new SquareMoneyDto(amount, currency)),
+                Store,
+                Device,
+                CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+        Assert.Equal(0, harness.Tokens.Calls);
+        Assert.Empty(harness.Repository.Audits);
+    }
+
+    [Fact]
+    public async Task ClaimRefund_audit_detail_fits_the_column_and_strips_control_characters()
+    {
+        // 收银员、授权人是平板自报的文本：去掉换行等控制字符并截断，别让超长文本把认领卡在写库上。
+        var harness = DirectStoreWithPayment();
+        harness.Rest.Refunds["ref-1"] = Refund("ref-1");
+        var request = ClaimRequest() with { CashierId = "C01\r\nstatus=FAKE" + new string('x', 600), AuthorizedBy = new string('y', 600) };
+
+        await harness.Service.ClaimRefundAsync("ref-1", request, Store, Device, CancellationToken.None);
+
+        var detail = Assert.Single(harness.Repository.Audits).Detail!;
+        Assert.True(detail.Length <= 512, $"detail length {detail.Length}");
+        Assert.DoesNotContain(detail, char.IsControl);
+        Assert.Contains("authorizedBy=yyy", detail, StringComparison.Ordinal);
+    }
+
     // ===== 退款对账告警 =====
 
     [Fact]
@@ -301,6 +593,13 @@ public sealed class SquareDirectServiceTests
         return harness;
     }
 
+    private static SquareDirectRefundClaimRequest ClaimRequest() =>
+        new("production", "pay-1", new SquareMoneyDto(1347, "AUD"), CashierId: "C01", AuthorizedBy: "M01");
+
+    private static SquareRefundResponse Refund(string id) =>
+        new(id, "Production", "COMPLETED", "pay-1", new SquareMoneyDto(1347, "AUD"),
+            CreatedAt: new DateTimeOffset(2026, 10, 20, 2, 30, 0, TimeSpan.Zero));
+
     private static SquareTerminalCheckoutRecord Checkout(string id, string? referenceId, string? note) =>
         new(id, "Production", Status: "PENDING", DeviceId: "DEV-1", LocationId: "LOC-1",
             AmountMoney: new SquareMoneyDto(1347, "AUD"), ReferenceId: referenceId, Note: note);
@@ -360,12 +659,16 @@ public sealed class SquareDirectServiceTests
         }
     }
 
-    /// <summary>只实现 GetCheckoutAsync，其余方法被调用就说明直连登记误用了别的 Square 接口。</summary>
+    /// <summary>只实现查结账和查退款，其余方法被调用就说明直连登记 / 认领误用了别的 Square 接口（尤其是会动钱的）。</summary>
     private sealed class FakeRestClient : ISquareTerminalRestClient
     {
         public Dictionary<string, SquareTerminalCheckoutRecord> Checkouts { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, SquareRefundResponse> Refunds { get; } = new(StringComparer.Ordinal);
+
         public int GetCheckoutCalls { get; private set; }
+
+        public int GetRefundCalls { get; private set; }
 
         public string? LastAccessToken { get; private set; }
 
@@ -410,10 +713,14 @@ public sealed class SquareDirectServiceTests
         public Task<SquareRefundResponse> CreateRefundAsync(string environment, string accessToken, SquareRefundRequest request, CancellationToken cancellationToken) =>
             throw Unexpected();
 
-        public Task<SquareRefundResponse?> GetRefundAsync(string environment, string accessToken, string refundId, CancellationToken cancellationToken) =>
-            throw Unexpected();
+        public Task<SquareRefundResponse?> GetRefundAsync(string environment, string accessToken, string refundId, CancellationToken cancellationToken)
+        {
+            GetRefundCalls++;
+            LastAccessToken = accessToken;
+            return Task.FromResult(Refunds.GetValueOrDefault(refundId));
+        }
 
-        private static NotSupportedException Unexpected() => new("direct registration must only read the checkout");
+        private static NotSupportedException Unexpected() => new("direct registration and claims must only read from Square");
     }
 
     private sealed class InMemoryDirectRepository : ISquareDirectRepository
@@ -422,10 +729,21 @@ public sealed class SquareDirectServiceTests
 
         public HashSet<string> EnabledStores { get; } = [];
 
+        /// <summary>开过又关掉的门店和关闭时间（UTC）；两边都没有 = 从没开过。</summary>
+        public Dictionary<string, DateTime> DisabledStores { get; } = [];
+
+        public Exception? RecordRefundException { get; set; }
+
         public List<SquareDirectAuditRecord> Audits { get; } = [];
 
         public Task<bool> IsStoreEnabledAsync(string storeCode, CancellationToken cancellationToken) =>
             Task.FromResult(EnabledStores.Contains(storeCode));
+
+        public Task<SquareDirectStoreSwitch?> GetStoreSwitchAsync(string storeCode, CancellationToken cancellationToken) =>
+            Task.FromResult<SquareDirectStoreSwitch?>(
+                EnabledStores.Contains(storeCode) ? new SquareDirectStoreSwitch { IsEnabled = true }
+                : DisabledStores.TryGetValue(storeCode, out var disabledAt) ? new SquareDirectStoreSwitch { IsEnabled = false, UpdatedAt = disabledAt }
+                : null);
 
         public Task AddAuditAsync(SquareDirectAuditRecord audit, CancellationToken cancellationToken)
         {
@@ -441,6 +759,11 @@ public sealed class SquareDirectServiceTests
 
         public Task RecordServerRefundAsync(string environment, string refundId, string? paymentId, CancellationToken cancellationToken)
         {
+            if (RecordRefundException is not null)
+            {
+                throw RecordRefundException;
+            }
+
             _serverRefunds.Add($"{environment}::{refundId}");
             return Task.CompletedTask;
         }
@@ -510,6 +833,8 @@ public sealed class SquareDirectServiceTests
     {
         public List<string> Errors { get; } = [];
 
+        public List<string> Warnings { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
 
         public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
@@ -524,6 +849,10 @@ public sealed class SquareDirectServiceTests
             if (logLevel >= Microsoft.Extensions.Logging.LogLevel.Error)
             {
                 Errors.Add(formatter(state, exception));
+            }
+            else if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
             }
         }
 

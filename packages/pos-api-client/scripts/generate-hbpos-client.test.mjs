@@ -9,11 +9,11 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 140, "共享 OpenAPI 必须锁定当前 140 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 141, "共享 OpenAPI 必须锁定当前 141 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  334,
-  "共享 OpenAPI 必须锁定当前 334 个 schema",
+  337,
+  "共享 OpenAPI 必须锁定当前 337 个 schema",
 );
 
 for (const route of [
@@ -52,6 +52,10 @@ for (const route of [
   "/api/v1/cashiers/barcode-login",
   "/api/v1/cashiers/me/preferences/color-theme",
   "/api/v1/square/checkouts",
+  // 大屏直连 Square：领令牌、登记结账归属、退款后认领。
+  "/api/v1/square/direct-credential",
+  "/api/v1/square/checkouts/{checkoutId}/origin",
+  "/api/v1/square/refunds/{refundId}/claim",
   "/api/v1/linkly/cloud-backend/terminals",
   "/api/v1/linkly/cloud-backend/terminal-selection",
   "/api/v1/linkly/cloud-backend/terminals/{terminalId}/pair",
