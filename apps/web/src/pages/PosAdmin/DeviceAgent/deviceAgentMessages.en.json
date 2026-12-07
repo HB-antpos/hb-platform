@@ -1,14 +1,40 @@
 {
   "deviceAgent": {
     "title": "Device Agent",
-    "subtitle": "{{total}} managed tablets, {{attention}} need attention",
+    "subtitle": "{{total}} active tablets, {{attention}} need attention",
+    "subtitleWithRevoked": "{{total}} active tablets, {{attention}} need attention · {{revoked}} revoked",
     "views": {
       "devices": "Managed tablets",
       "policy": "Policy"
     },
     "createToken": "New enrolment code",
     "searchPlaceholder": "Search store, register ID, model or serial",
-    "attentionOnly": "Needs attention only",
+    "quickFilter": {
+      "label": "Quick filters",
+      "storePrefix": "Store",
+      "allStores": "All stores",
+      "shown": "Showing {{count}}",
+      "items": {
+        "active": "Active",
+        "attention": "Needs attention",
+        "cashierUpgrade": "Cashier app update pending",
+        "unlocked": "Not locked",
+        "lost": "Lost",
+        "stale": "Offline",
+        "batteryAbnormal": "Battery issues",
+        "revoked": "Revoked"
+      },
+      "hints": {
+        "active": "Tablets that are not revoked (default). Use Revoked at the end to see revoked ones",
+        "attention": "Offline, no longer device owner, app install failing, kiosk or register needs attention, or an open lost case",
+        "cashierUpgrade": "Cashier app is not on the version the policy requires: install failing, waiting for the update window, or not started yet",
+        "unlocked": "The kiosk state reported by the tablet is not Locked, including tablets the policy does not lock",
+        "lost": "Has an open lost case (including ones waiting for the tablet to confirm release)",
+        "stale": "No report for more than 24 hours",
+        "batteryAbnormal": "Has open battery alerts, alerts first, then warnings",
+        "revoked": "Revoked tablets, details only, most recently revoked first"
+      }
+    },
     "loadDevicesFailed": "Could not load managed tablets. Try again shortly.",
     "loadPolicyFailed": "Could not load the policy. Try again shortly.",
     "loadStoresFailed": "Could not load stores. Store names are unavailable for now.",
@@ -1049,8 +1075,6 @@
         }
       }
     },
-    "batteryAbnormalOnly": "Battery issues only",
-    "batteryAbnormalOnlyHint": "Only tablets with open battery alerts, alerts first, then warnings",
     "battery": {
       "title": "Battery",
       "notReported": "No battery data (device agent too old)",

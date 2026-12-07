@@ -1,14 +1,40 @@
 {
   "deviceAgent": {
     "title": "设备管家",
-    "subtitle": "{{total}} 台受管平板，{{attention}} 台需要关注",
+    "subtitle": "{{total}} 台在管平板，{{attention}} 台需要关注",
+    "subtitleWithRevoked": "{{total}} 台在管平板，{{attention}} 台需要关注 · 另有 {{revoked}} 台已吊销",
     "views": {
       "devices": "受管平板",
       "policy": "策略"
     },
     "createToken": "生成开通码",
     "searchPlaceholder": "搜门店、收银端 ID、型号或序列号",
-    "attentionOnly": "只看需要关注的",
+    "quickFilter": {
+      "label": "常用过滤",
+      "storePrefix": "门店",
+      "allStores": "全部门店",
+      "shown": "显示 {{count}} 台",
+      "items": {
+        "active": "在管",
+        "attention": "需要关注",
+        "cashierUpgrade": "收银 App 待升级",
+        "unlocked": "未锁机",
+        "lost": "丢失中",
+        "stale": "失联",
+        "batteryAbnormal": "电池异常",
+        "revoked": "已吊销"
+      },
+      "hints": {
+        "active": "没吊销的平板（默认）。已吊销的历史记录点最后的「已吊销」看",
+        "attention": "失联、不再是设备所有者、应用装不上、锁机或收银端登记需处理，或有开着的丢失案件",
+        "cashierUpgrade": "收银 App 还没装到策略要求的版本：装不上、等升级时间段或还没轮到",
+        "unlocked": "平板报上来的锁机状态不是「已锁」，包括策略没要求锁的",
+        "lost": "有开着的丢失案件（含等平板确认解除的）",
+        "stale": "超过 24 小时没上报",
+        "batteryAbnormal": "有未结电池告警，告警在前、关注在后",
+        "revoked": "已吊销的平板，只能看详情，按吊销时间倒序"
+      }
+    },
     "loadDevicesFailed": "受管平板列表加载失败，请稍后重试",
     "loadPolicyFailed": "策略加载失败，请稍后重试",
     "loadStoresFailed": "门店列表加载失败，门店名称暂时显示不出来",
@@ -1049,8 +1075,6 @@
         }
       }
     },
-    "batteryAbnormalOnly": "只看电池异常",
-    "batteryAbnormalOnlyHint": "只列出有未结电池告警的平板，告警在前、关注在后",
     "battery": {
       "title": "电池",
       "notReported": "无电池数据（管家版本过旧）",

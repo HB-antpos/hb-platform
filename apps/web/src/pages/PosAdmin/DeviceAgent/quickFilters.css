@@ -1,0 +1,47 @@
+/* 设备管家列表的「常用过滤」：一排圆角小按钮，右边是「显示 N 台」。 */
+.da-quick-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.da-quick-filters-label {
+  margin-inline-end: 2px;
+}
+
+.da-quick-filters .ant-divider-vertical {
+  margin-inline: 4px;
+}
+
+.da-quick-filters-shown {
+  margin-inline-start: auto;
+}
+
+.da-quick-filter-count {
+  margin-inline-start: 6px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+/* 0 台：虚线、浅色，但仍可点（数字随搜索和门店变，0 也要能选上看空表）。 */
+.da-quick-filter-zero.ant-btn {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.da-quick-filter-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+}
+
+.da-quick-filter-dot-attention {
+  background: #fa8c16;
+}
+
+.da-quick-filter-dot-revoked {
+  background: #bfbfbf;
+}
