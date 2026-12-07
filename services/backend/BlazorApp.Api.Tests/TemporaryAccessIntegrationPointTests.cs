@@ -152,6 +152,12 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
             Assert.Equal(visible ? 1.5m : null, detail.StorePrice!.PurchasePrice);
             Assert.Equal(visible ? 2.5m : null, detail.SetCodes.Single().SetPurchasePrice);
             Assert.Equal(visible ? 3.5m : null, detail.MultiCodes.Single().PurchasePrice);
+            // 倍率能除出进货价，策略文字写着进货价区间，要一起藏。
+            Assert.Equal(visible ? 6.6m : null, detail.StorePrice.Rate);
+            Assert.Equal(visible ? "默认全局" : null, detail.StorePrice.StrategySourceLabel);
+            Assert.Equal(visible ? "0 - 5" : null, detail.StorePrice.StrategyRuleLabel);
+            Assert.Equal(visible ? 2.8m : null, detail.MultiCodes.Single().Rate);
+            Assert.Equal(visible ? "0 - 5" : null, detail.MultiCodes.Single().StrategyRuleLabel);
             // 零售价不受影响。
             Assert.Equal(9.9m, detail.StorePrice.RetailPrice);
         }
@@ -309,9 +315,9 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
     private static StoreProductDetailDto Detail() => new()
     {
         ProductCode = "P1",
-        StorePrice = new() { PurchasePrice = 1.5m, RetailPrice = 9.9m },
+        StorePrice = new() { PurchasePrice = 1.5m, RetailPrice = 9.9m, Rate = 6.6m, StrategySourceLabel = "默认全局", StrategyRuleLabel = "0 - 5" },
         SetCodes = [new() { SetPurchasePrice = 2.5m }],
-        MultiCodes = [new() { PurchasePrice = 3.5m }],
+        MultiCodes = [new() { PurchasePrice = 3.5m, Rate = 2.8m, StrategySourceLabel = "默认全局", StrategyRuleLabel = "0 - 5" }],
     };
 
     private static T Data<T>(IActionResult result) =>

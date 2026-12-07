@@ -1,0 +1,72 @@
+{
+  "tag": "Temporary",
+  "separator": ", ",
+  "accessibility": {
+    "temporaryFunction": "{{label}}, temporary access, ends when you clock out or the store closes"
+  },
+  "card": {
+    "title": "Temporary access",
+    "featureUntil": "{{name}} (until {{date}})",
+    "goClockIn": "Clock in",
+    "status": {
+      "active": "Ends when you clock out or the store closes",
+      "waitingClockIn": "Available after you clock in with the app",
+      "clockedOut": "You have clocked out. Clock in again to restore it",
+      "storeClosed": "The store has done its daily close. Not available for now"
+    }
+  },
+  "lost": {
+    "title": "{{name}} is no longer available",
+    "confirm": "OK",
+    "reasons": {
+      "clockedOut": "You have clocked out. Clock in again to keep using it.",
+      "storeClosed": "All registers have done the daily close, so your temporary access has ended.",
+      "waitingClockIn": "You have not clocked in today. Clock in to keep using it.",
+      "ended": "Your temporary access has expired or was removed. Contact your store manager if you still need it."
+    }
+  },
+  "manage": {
+    "row": "Temporary access",
+    "rowActive": "{{count}} in use",
+    "rowGranted": "{{count}} granted",
+    "rowNone": "None",
+    "rowOpen": "Tap to view",
+    "title": "Temporary access",
+    "subtitle": "{{name}} · {{store}}",
+    "intro": "Available after this person clocks in at this store with the app. Ends when they clock out or the store does its daily close.",
+    "onlyToday": "Today only",
+    "setExpiry": "Set end date",
+    "until": "Until {{date}}",
+    "expiryHint": "Works on every shift up to and including this date",
+    "grantedBy": "Granted by {{name}}, {{time}}",
+    "grantedAt": "Granted {{time}}",
+    "loadFailed": "Couldn't load temporary access",
+    "disabledNotice": "Head office has turned off temporary access. You can only remove existing access.",
+    "features": {
+      "product-query": "View products and retail prices only. No cost prices, no price changes",
+      "price-updates": "Handle this store's price and label tasks, using prices set by the warehouse",
+      "packing": "Record packing for this store. Reopening a box still needs a manager"
+    },
+    "status": {
+      "active": "In use",
+      "waitingClockIn": "Waiting to clock in",
+      "clockedOut": "Clocked out",
+      "storeClosed": "Store closed"
+    },
+    "unavailable": {
+      "permanent": "This person already has this function",
+      "notOwned": "You don't have this function, so you can't grant it",
+      "disabled": "Can't be granted right now"
+    }
+  },
+  "errors": {
+    "fallback": "Not saved. Please try again",
+    "disabled": "Head office has turned off temporary access",
+    "featureInvalid": "This function can't be granted temporarily",
+    "featureNotOwned": "You can only grant functions you have",
+    "expiryInvalid": "The end date must be between today and one year from now",
+    "storeNotFound": "The store doesn't exist or is inactive",
+    "storeDenied": "You can't manage this store",
+    "userDenied": "This person isn't at this store, or the account is disabled"
+  }
+}

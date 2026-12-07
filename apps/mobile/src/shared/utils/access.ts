@@ -93,6 +93,8 @@ export const PERMISSIONS = {
     ManageStores: "Users.ManageStores",
     ManagePos: "Users.ManagePosTerminalPermissions",
     ManagePosTerminalPermissions: "Users.ManagePosTerminalPermissions",
+    // 给本店店员授予「上班期间的临时权限」；只能授自己本来就有的功能，范围由后端校验。
+    GrantTemporaryAccess: "Users.GrantTemporaryAccess",
   },
   CashRegisterUsers: {
     // 移动端「收银用户条码」独立权限：管理（查看/创建/更新/启停）与打印（查看/打印计数）分开授予。
@@ -148,6 +150,10 @@ export const PERMISSIONS = {
     SyncToOtherStores: "StoreProducts.SyncToOtherStores",
     EditName: "StoreProducts.EditName",
     PriceUpdates: "StoreProducts.PriceUpdates",
+  },
+  StorePacking: {
+    // 分店打包：入口由后端菜单控制，这里只用来判断账号有没有正式权限。
+    Use: "StorePacking.Use",
   },
   Warehouse: {
     // 仓库商品管理：Web「价格变更任务」页撤销未完成任务的后端策略就是它，移动端撤销入口沿用同一权限。

@@ -718,6 +718,7 @@ namespace BlazorApp.Api.Controllers.React
         /// <summary>
         /// 没有正式 StoreProducts.View 的登录账号（店长临时授权的店员就是这种）看不到进货价。
         /// 只在页面上藏不够，返回里有就等于能看到；清成 null 后 App 也算不出毛利。
+        /// 倍率和定价策略一起清：零售价除以倍率就是进货价，策略文字里写着进货价区间。
         /// 匿名绑定设备和全店角色（管理员、仓库）维持原样。没有进货价可藏时不查权限，扫码不多花一次查询。
         /// </summary>
         private async Task HidePurchasePricesAsync(
@@ -743,9 +744,18 @@ namespace BlazorApp.Api.Controllers.React
             if (storePrice != null)
             {
                 storePrice.PurchasePrice = null;
+                storePrice.Rate = null;
+                storePrice.StrategySourceLabel = null;
+                storePrice.StrategyRuleLabel = null;
             }
             setCodes?.ForEach(item => item.SetPurchasePrice = null);
-            multiCodes?.ForEach(item => item.PurchasePrice = null);
+            multiCodes?.ForEach(item =>
+            {
+                item.PurchasePrice = null;
+                item.Rate = null;
+                item.StrategySourceLabel = null;
+                item.StrategyRuleLabel = null;
+            });
         }
 
         private async Task<IActionResult?> RequireEditPermissionAsync()

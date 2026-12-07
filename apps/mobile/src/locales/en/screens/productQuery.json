@@ -426,6 +426,9 @@
     "confirmFailed": "Warehouse retail price update failed. Try again.",
     "conflict": "Prices have changed. The latest values are now shown, so please confirm again."
   },
+  "viewOnly": {
+    "editingUnavailable": "Temporary access is view only. You can't change prices, barcodes or product details."
+  },
   "offline": {
     "bannerTitle": "Offline mode · Data updated {{time}}",
     "bannerMeta": "{{count}} items · Downloaded {{time}}",

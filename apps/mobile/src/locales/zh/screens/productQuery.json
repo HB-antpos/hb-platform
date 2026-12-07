@@ -426,6 +426,9 @@
     "confirmFailed": "仓库零售价更新失败，请重试",
     "conflict": "价格已发生变化，已刷新为最新内容，请重新确认"
   },
+  "viewOnly": {
+    "editingUnavailable": "临时权限只能查看，不能修改价格、条码或商品信息"
+  },
   "offline": {
     "bannerTitle": "离线模式 · 数据更新于 {{time}}",
     "bannerMeta": "{{count}} 件 · 下载于 {{time}}",
