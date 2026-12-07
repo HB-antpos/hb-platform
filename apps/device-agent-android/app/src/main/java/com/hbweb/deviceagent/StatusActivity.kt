@@ -38,6 +38,7 @@ import com.hbweb.deviceagent.core.TabletFacts
 import com.hbweb.deviceagent.core.UpgradeWindow
 import com.hbweb.deviceagent.install.PackageInspector
 import com.hbweb.deviceagent.kiosk.KioskController
+import com.hbweb.deviceagent.kiosk.KioskTaskbar
 import com.hbweb.deviceagent.sync.PageSync
 import com.hbweb.deviceagent.sync.SyncStatus
 import com.hbweb.deviceagent.ui.AgentUi
@@ -100,6 +101,7 @@ class StatusActivity : Activity() {
     ui = AgentUi(this)
     topBar = TopBar(ui, store) { render() }
     ui.edgeToEdge(darkStatusIcons = false, darkNavigationIcons = true)
+    KioskTaskbar.attach(ui, store)
     savedInstanceState?.let { saved ->
       autoChecked = saved.getBoolean(KEY_AUTO_CHECKED)
       savedStoreText = saved.getString(KEY_STORE_TEXT).orEmpty()
