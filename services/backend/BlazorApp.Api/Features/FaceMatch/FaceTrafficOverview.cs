@@ -65,7 +65,7 @@ public sealed record FaceTrafficOverviewDto
     public string From { get; init; } = string.Empty;
     public string To { get; init; } = string.Empty;
 
-    /// <summary>对照周期：前一天 / 上一整周 / 上一整月。</summary>
+    /// <summary>对照周期：前一天（compare=lastWeek 时为上周同一天）/ 上一整周 / 上一整月。</summary>
     public string PrevFrom { get; init; } = string.Empty;
     public string PrevTo { get; init; } = string.Empty;
 

@@ -17,6 +17,8 @@ export function createTrafficStatsApi(http: TrafficHttp) {
       const params: Record<string, string> = { store: query.storeCode, period: query.period };
       // anchor 缺省 = 门店本地今天，由服务端按门店时区解释，客户端不传「今天」。
       if (query.anchor) params.anchor = query.anchor;
+      // 日视图默认和上周同一天比（周末和工作日客流差很多，比昨天看不出涨跌）；周 / 月的对照期本来就是上一周 / 上一月。
+      if (query.period === "day") params.compare = "lastWeek";
       const response = await http.get(TRAFFIC_OVERVIEW_PATH, {
         params,
         signal,

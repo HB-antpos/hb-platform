@@ -182,17 +182,20 @@ public sealed class FaceMatchController(
         return await RunAsync(() => trafficService.GetTrafficAsync(store ?? string.Empty, from, to, ResolveActor(), cancellationToken));
     }
 
-    /// <summary>移动端客流统计总览：period = day / week / month，anchor 缺省为门店本地今天；一次返回当期与对照期。</summary>
+    /// <summary>
+    /// 移动端客流统计总览：period = day / week / month，anchor 缺省为门店本地今天；一次返回当期与对照期。
+    /// compare = lastWeek 时 day 与上周同一天对照，缺省与前一天对照。
+    /// </summary>
     [HttpGet("traffic/overview")]
     public async Task<IActionResult> TrafficOverview(
-        [FromQuery] string? store, [FromQuery] string? period, [FromQuery] string? anchor, CancellationToken cancellationToken)
+        [FromQuery] string? store, [FromQuery] string? period, [FromQuery] string? anchor, [FromQuery] string? compare, CancellationToken cancellationToken)
     {
         if (!await CanViewTrafficAsync())
         {
             return Forbidden();
         }
 
-        return await RunAsync(() => trafficService.GetOverviewAsync(store ?? string.Empty, period, anchor, ResolveActor(), cancellationToken));
+        return await RunAsync(() => trafficService.GetOverviewAsync(store ?? string.Empty, period, anchor, ResolveActor(), compare, cancellationToken));
     }
 
     [HttpGet("audit")]

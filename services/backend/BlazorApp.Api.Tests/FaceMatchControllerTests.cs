@@ -716,11 +716,11 @@ public sealed class FaceMatchControllerTests
         var calls = 0;
         _traffic.Setup(t => t.GetTrafficAsync("1013", null, null, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
             .Callback(() => calls++).ReturnsAsync(new FaceTrafficDto());
-        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", It.IsAny<CancellationToken>()))
             .Callback(() => calls++).ReturnsAsync(new FaceTrafficOverviewDto());
 
         var traffic = await CreateController(granted).Traffic("1013", null, null, default);
-        var overview = await CreateController(granted).TrafficOverview("1013", "day", null, default);
+        var overview = await CreateController(granted).TrafficOverview("1013", "day", null, "lastWeek", default);
 
         Assert.Equal(allowed ? 200 : 403, StatusOf(traffic));
         Assert.Equal(allowed ? 200 : 403, StatusOf(overview));
