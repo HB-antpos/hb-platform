@@ -45,7 +45,7 @@ export interface TrafficOverview {
   /** 当期完整周期（含未到的日子）。 */
   from: string;
   to: string;
-  /** 对照周期：昨天 / 上一整周 / 上一整月。 */
+  /** 对照周期：上周同一天（后端不支持 compare 时为前一天）/ 上一整周 / 上一整月。 */
   prevFrom: string;
   prevTo: string;
   /** 门店本地今天，客户端不用手机日期判断「今天」。 */

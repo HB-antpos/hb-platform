@@ -48,9 +48,11 @@
   },
   "compare": {
     "hours": "vs yesterday, same hours (to {{time}})",
+    "hoursLastWeek": "vs last {{weekday}}, same hours (to {{time}})",
     "daysWeek": "vs last week ({{days}} finished days)",
     "daysMonth": "vs last month ({{days}} finished days)",
     "fullDay": "vs previous day",
+    "fullDayLastWeek": "vs same day a week earlier ({{date}})",
     "fullWeek": "vs previous week",
     "fullMonth": "vs previous month",
     "noBase": "No data in the comparison period",
@@ -84,13 +86,15 @@
     "averageNote": "Daily average and busiest day only count finished days with captures",
     "peakNote": "Peak {{range}}, avg {{value}} visits",
     "noData": "No data for this period yet",
-    "noDataToday": "No data yet today (store not open, or cameras haven't reported). The grey dashed line is yesterday, for reference"
+    "noDataToday": "No data yet today (store not open, or cameras haven't reported). The grey dashed line ({{label}}) is for reference"
   },
   "legend": {
     "today": "Today",
     "yesterday": "Yesterday",
     "selectedDay": "Selected",
     "previousDay": "Previous day",
+    "lastWeekday": "Last {{weekday}}",
+    "weekBefore": "Week before",
     "thisWeek": "This week",
     "lastWeek": "Last week",
     "selectedWeek": "Selected",
