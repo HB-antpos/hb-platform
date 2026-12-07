@@ -5605,6 +5605,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/square/refunds/{refundId}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    refundId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                    "text/json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                    "application/*+json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
+                        "application/json": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
+                        "text/json": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/square/checkouts/{checkoutId}": {
         parameters: {
             query?: never;
@@ -8967,6 +9012,24 @@ export interface components {
         SquareDirectOriginResponseApiResult: {
             success?: boolean;
             data?: components["schemas"]["SquareDirectOriginResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        SquareDirectRefundClaimRequest: {
+            environment?: string | null;
+            paymentId?: string | null;
+            amountMoney?: components["schemas"]["SquareMoneyDto"];
+            cashierId?: string | null;
+            authorizedBy?: string | null;
+        };
+        SquareDirectRefundClaimResponse: {
+            refundId?: string | null;
+            environment?: string | null;
+            paymentId?: string | null;
+        };
+        SquareDirectRefundClaimResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["SquareDirectRefundClaimResponse"];
             errorCode?: string | null;
             message?: string | null;
         };

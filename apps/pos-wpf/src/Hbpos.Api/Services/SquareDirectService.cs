@@ -11,7 +11,8 @@ namespace Hbpos.Api.Services;
 /// 收银机直连 Square（默认关闭，按门店开关）。服务端负责：
 /// ① 开关打开的门店才下发令牌（审计 + 限流）；
 /// ② 直连创建的结账，向 Square 核实归属后才登记（恢复中心 / 退款查询仍靠「门店 + 设备」校验）；
-/// ③ 记录服务端自己发起的退款，Square 推来「不是服务端发起」的退款时告警（令牌被盗用时最重要的发现手段）。
+/// ③ 收银机直连退款后来认领，向 Square 核实后记下退款号；
+/// ④ 记录服务端自己发起的退款，Square 推来「既不是服务端发起、也没人认领」的退款时告警（令牌被盗用时最重要的发现手段）。
 /// </summary>
 public interface ISquareDirectService
 {
@@ -24,6 +25,14 @@ public interface ISquareDirectService
     Task<SquareDirectOriginResponse> RegisterOriginAsync(
         string environment,
         string checkoutId,
+        string storeCode,
+        string deviceCode,
+        CancellationToken cancellationToken);
+
+    /// <summary>收银机直连退款成功后认领：核实通过就记下退款号，之后的 webhook 不再告警。只记录，不动钱。</summary>
+    Task<SquareDirectRefundClaimResponse> ClaimRefundAsync(
+        string refundId,
+        SquareDirectRefundClaimRequest request,
         string storeCode,
         string deviceCode,
         CancellationToken cancellationToken);
@@ -59,15 +68,34 @@ public sealed class SquareDirectService(
     internal const string CheckoutNotFoundCode = "SQUARE_DIRECT_CHECKOUT_NOT_FOUND";
     internal const string OriginMismatchCode = "SQUARE_DIRECT_ORIGIN_MISMATCH";
     internal const string ScopeConflictCode = "SQUARE_CHECKOUT_SCOPE_CONFLICT";
+    internal const string RefundInvalidCode = "SQUARE_DIRECT_REFUND_INVALID";
+    internal const string RefundPaymentNotRegisteredCode = "SQUARE_DIRECT_REFUND_PAYMENT_NOT_REGISTERED";
+    internal const string RefundScopeMismatchCode = "SQUARE_DIRECT_REFUND_SCOPE_MISMATCH";
+    internal const string RefundNotFoundCode = "SQUARE_DIRECT_REFUND_NOT_FOUND";
+    internal const string RefundMismatchCode = "SQUARE_DIRECT_REFUND_MISMATCH";
 
     internal const string AuditCredentialIssued = "CredentialIssued";
     internal const string AuditCredentialDenied = "CredentialDenied";
     internal const string AuditOriginRegistered = "OriginRegistered";
     internal const string AuditOriginRejected = "OriginRejected";
     internal const string AuditRefundNotFromServer = "RefundNotFromServer";
+    internal const string AuditRefundClaimed = "RefundClaimed";
+    internal const string AuditRefundClaimRejected = "RefundClaimRejected";
 
     /// <summary>本机凭据最长有效期：总部关掉开关后，收银机最迟一个周期内删掉令牌。</summary>
     internal static readonly TimeSpan CredentialLifetime = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// 门店开关关掉后，仍接受归属登记的时长。付款中途关开关、或收款时 POS API 断线没登记上的结账，
+    /// 不登记就没法在系统里退款；只影响登记已经发生的结账，令牌一关就不再下发。
+    /// </summary>
+    internal static readonly TimeSpan OriginGraceAfterDisabled = TimeSpan.FromHours(24);
+
+    /// <summary>退款号、付款号在审计表和退款表里的列宽。</summary>
+    private const int MaxSquareIdLength = 128;
+
+    /// <summary>收银机自报的收银员、授权人在审计里最多保留的长度（Detail 列共 512）。</summary>
+    private const int MaxReportedNameLength = 64;
 
     /// <summary>每台设备每小时最多领取次数；正常使用一天只领 2~3 次，超出多半是异常。</summary>
     internal const int MaxCredentialsPerDevicePerHour = 10;
@@ -144,7 +172,11 @@ public sealed class SquareDirectService(
             throw new SquareTerminalBackendException(CheckoutNotFoundCode, "checkoutId is required.", HttpStatusCode.BadRequest);
         }
 
-        if (!await repository.IsStoreEnabledAsync(storeCode, cancellationToken))
+        // 没有行 = 从没开过，没有宽限；关掉不满 24 小时的照常登记（关闭时间用开关行的 UpdatedAt）。
+        var storeSwitch = await repository.GetStoreSwitchAsync(storeCode, cancellationToken);
+        var acceptedInGrace = storeSwitch is { IsEnabled: false } &&
+            _timeProvider.GetUtcNow().UtcDateTime - storeSwitch.UpdatedAt < OriginGraceAfterDisabled;
+        if (storeSwitch is not { IsEnabled: true } && !acceptedInGrace)
         {
             throw new SquareTerminalBackendException(
                 DisabledCode,
@@ -241,8 +273,141 @@ public sealed class SquareDirectService(
             deviceCode,
             normalizedEnvironment,
             checkoutId: checkout.CheckoutId,
+            detail: acceptedInGrace ? "store switch is off; accepted within the 24-hour grace period" : null,
             cancellationToken: cancellationToken);
         return new SquareDirectOriginResponse(checkout.CheckoutId, normalizedEnvironment, storeCode, deviceCode);
+    }
+
+    public async Task<SquareDirectRefundClaimResponse> ClaimRefundAsync(
+        string refundId,
+        SquareDirectRefundClaimRequest request,
+        string storeCode,
+        string deviceCode,
+        CancellationToken cancellationToken)
+    {
+        var environment = NormalizeEnvironmentOrThrow(request.Environment);
+        var id = refundId?.Trim() ?? string.Empty;
+        var paymentId = request.PaymentId?.Trim() ?? string.Empty;
+        var currency = request.AmountMoney?.Currency?.Trim() ?? string.Empty;
+        if (id.Length is 0 or > MaxSquareIdLength ||
+            paymentId.Length is 0 or > MaxSquareIdLength ||
+            request.AmountMoney is not { Amount: > 0 } ||
+            currency.Length == 0)
+        {
+            throw new SquareTerminalBackendException(
+                RefundInvalidCode,
+                "refundId, paymentId and a positive amountMoney are required.",
+                HttpStatusCode.BadRequest);
+        }
+
+        // 故意不看门店开关：钱已经退了，开关关了多久都要能认领。
+        var session = await checkoutSessionRepository.GetCheckoutSessionByPaymentIdAsync(environment, paymentId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(session?.OriginStoreCode) || string.IsNullOrWhiteSpace(session.OriginDeviceCode))
+        {
+            // 原付款也是直连收的、归属或付款号还没补上：不是拒绝，收银机登记完再来。
+            throw new SquareTerminalBackendException(
+                RefundPaymentNotRegisteredCode,
+                "The refunded payment has no registered POS origin yet. Register the checkout first, then retry.",
+                HttpStatusCode.Conflict);
+        }
+
+        // 和中转退款同一条规则：只有收这笔款的设备能退、也只有它能认领。
+        if (!string.Equals(session.OriginStoreCode, storeCode, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(session.OriginDeviceCode, deviceCode, StringComparison.OrdinalIgnoreCase))
+        {
+            await AuditAsync(
+                AuditRefundClaimRejected,
+                storeCode,
+                deviceCode,
+                environment,
+                checkoutId: session.CheckoutId,
+                refundId: id,
+                detail: $"payment was taken by another device; paymentId={paymentId}",
+                cancellationToken: cancellationToken);
+            throw new SquareTerminalBackendException(
+                RefundScopeMismatchCode,
+                "The refunded payment belongs to a different POS device.",
+                HttpStatusCode.Forbidden);
+        }
+
+        // 已经记过（服务端自己退的，或上次认领成功但响应丢了）：直接成功，不再问 Square。
+        if (await repository.IsServerRefundAsync(environment, id, cancellationToken))
+        {
+            return new SquareDirectRefundClaimResponse(id, environment, paymentId);
+        }
+
+        var token = await squareTokenService.GetActiveTokenAsync(environment, cancellationToken);
+        if (token is null || string.IsNullOrWhiteSpace(token.AccessToken))
+        {
+            throw new SquareTerminalBackendException(
+                TokenNotConfiguredCode,
+                "Square token is not configured for this environment.",
+                HttpStatusCode.NotFound);
+        }
+
+        // 不信收银机说的：用服务端自己的令牌查这笔退款，付款号、金额、币种都要对上。
+        // 退款状态不限：刚退完多半还是 PENDING，失败的退款认领了也不影响什么，状态记进审计即可。
+        var refund = await restClient.GetRefundAsync(environment, token.AccessToken, id, cancellationToken);
+        if (refund is null)
+        {
+            throw new SquareTerminalBackendException(
+                RefundNotFoundCode,
+                "Square refund was not found.",
+                HttpStatusCode.NotFound);
+        }
+
+        if (!string.Equals(refund.PaymentId, paymentId, StringComparison.Ordinal) ||
+            refund.AmountMoney?.Amount != request.AmountMoney.Amount ||
+            !string.Equals(refund.AmountMoney?.Currency, currency, StringComparison.OrdinalIgnoreCase))
+        {
+            await AuditAsync(
+                AuditRefundClaimRejected,
+                storeCode,
+                deviceCode,
+                environment,
+                checkoutId: session.CheckoutId,
+                refundId: id,
+                detail: $"claimed paymentId={paymentId} amount={request.AmountMoney.Amount} {AuditText(currency, 8)}; " +
+                    $"Square paymentId={AuditText(refund.PaymentId, MaxSquareIdLength)} amount={refund.AmountMoney?.Amount} {AuditText(refund.AmountMoney?.Currency, 8)}",
+                cancellationToken: cancellationToken);
+            throw new SquareTerminalBackendException(
+                RefundMismatchCode,
+                "Square refund does not match the claimed payment or amount.",
+                HttpStatusCode.Forbidden);
+        }
+
+        // 断线恢复后 Square 的通知可能比认领先到，已经误报过一次：告警不删，在这里注明。
+        var alertedBefore = await repository.HasAuditAsync(AuditRefundNotFromServer, id, cancellationToken);
+
+        // 先写审计、再记退款号：退款号一记下，后面的重试就直接返回成功，反过来写会在中途失败时永远缺一条审计。
+        if (!await repository.HasAuditAsync(AuditRefundClaimed, id, cancellationToken))
+        {
+            await AuditAsync(
+                AuditRefundClaimed,
+                storeCode,
+                deviceCode,
+                environment,
+                checkoutId: session.CheckoutId,
+                refundId: id,
+                // 退款时间、状态以 Square 为准；收银员和授权人是收银机自报的，放最后，免得夹带的文本冒充前面的字段。
+                detail: $"paymentId={paymentId} amount={request.AmountMoney.Amount} {refund.AmountMoney!.Currency} " +
+                    $"status={AuditText(refund.Status, 32)} refundedAt={refund.CreatedAt?.UtcDateTime:O} " +
+                    $"alertedBefore={(alertedBefore ? "true" : "false")} " +
+                    $"cashier={AuditText(request.CashierId, MaxReportedNameLength)} authorizedBy={AuditText(request.AuthorizedBy, MaxReportedNameLength)}",
+                cancellationToken: cancellationToken);
+        }
+
+        await repository.RecordServerRefundAsync(environment, id, paymentId, cancellationToken);
+        if (alertedBefore)
+        {
+            logger.LogWarning(
+                "Square refund {RefundId} of store {StoreCode} was alerted as not created by the server, and has now been claimed by POS device {DeviceCode}.",
+                id,
+                storeCode,
+                deviceCode);
+        }
+
+        return new SquareDirectRefundClaimResponse(id, environment, paymentId);
     }
 
     public Task RecordServerRefundAsync(
@@ -342,6 +507,13 @@ public sealed class SquareDirectService(
                 HttpStatusCode.BadRequest);
     }
 
+    /// <summary>外来文本进审计前：控制字符换成空格、去首尾空白、截断；空的记成「-」。</summary>
+    private static string AuditText(string? value, int maxLength)
+    {
+        var text = new string((value ?? string.Empty).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+        return text.Length == 0 ? "-" : text.Length <= maxLength ? text : text[..maxLength];
+    }
+
     internal static string Fingerprint(string accessToken)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(accessToken));
@@ -395,9 +567,20 @@ public sealed class SquareDirectAuditRecord
     public DateTime CreatedAt { get; set; }
 }
 
+/// <summary>门店直连开关的当前状态；UpdatedAt 是最近一次保存的 UTC 时间，关着的时候就是关闭时间。</summary>
+public sealed class SquareDirectStoreSwitch
+{
+    public bool IsEnabled { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}
+
 public interface ISquareDirectRepository
 {
     Task<bool> IsStoreEnabledAsync(string storeCode, CancellationToken cancellationToken);
+
+    /// <summary>读门店开关；从没设置过返回 null。</summary>
+    Task<SquareDirectStoreSwitch?> GetStoreSwitchAsync(string storeCode, CancellationToken cancellationToken);
 
     Task AddAuditAsync(SquareDirectAuditRecord audit, CancellationToken cancellationToken);
 
@@ -422,6 +605,17 @@ public sealed class SqlSugarSquareDirectRepository(HbposSqlSugarContext dbContex
             """;
         var value = await dbContext.PosmDb.Ado.GetScalarAsync(sql, new SugarParameter("@StoreCode", storeCode));
         return Convert.ToInt32(value ?? 0) > 0;
+    }
+
+    public async Task<SquareDirectStoreSwitch?> GetStoreSwitchAsync(string storeCode, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT [IsEnabled], [UpdatedAt] FROM [dbo].[POSM_SquareDirectStore]
+            WHERE [StoreCode] = @StoreCode;
+            """;
+        return await dbContext.PosmDb.Ado.SqlQuerySingleAsync<SquareDirectStoreSwitch>(
+            sql,
+            new SugarParameter("@StoreCode", storeCode));
     }
 
     public Task AddAuditAsync(SquareDirectAuditRecord audit, CancellationToken cancellationToken)
@@ -542,7 +736,7 @@ public sealed class SqlSugarSquareDirectSchemaInitializer(
         END;
         """;
 
-    // 审计：令牌下发 / 拒绝、结账归属登记 / 拒绝、非服务端退款告警。不存令牌本身，只存指纹。
+    // 审计：令牌下发 / 拒绝、结账归属登记 / 拒绝、退款认领 / 拒绝、非服务端退款告警。不存令牌本身，只存指纹。
     internal const string EnsureAuditTableSql = """
         IF OBJECT_ID(N'[dbo].[POSM_SquareDirectAudit]', N'U') IS NULL
         BEGIN
@@ -572,7 +766,7 @@ public sealed class SqlSugarSquareDirectSchemaInitializer(
         END;
         """;
 
-    // 服务端自己创建的退款号：webhook 里出现的退款不在此表，就说明不是服务端发起的。
+    // 服务端自己创建、或收银机直连退款后认领并核实过的退款号：webhook 里出现的退款不在此表，就说明来路不明。
     internal const string EnsureServerRefundTableSql = """
         IF OBJECT_ID(N'[dbo].[POSM_SquareServerRefund]', N'U') IS NULL
         BEGIN
