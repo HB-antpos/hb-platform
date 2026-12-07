@@ -506,7 +506,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           await SecureStorage.setUser(cachedUser);
           await setAuthSessionMarker("deviceAccount");
           set({
-            user: cachedUser,
+            // 缓存里的临时权限是上次联网时的状态，现在多半已下班或闭店：离线恢复一律不带，联网后重新拉。
+            user: { ...cachedUser, temporaryAccess: [] },
             access: buildAccess(cachedUser),
             sessionKind: "deviceAccount",
             iosReviewOfflineGuardActive: false,
@@ -563,6 +564,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const sameUser = (current.user?.userGUID || current.user?.userGuid) === (user.userGUID || user.userGuid);
     if (!current.isAuthenticated || !sameUser) {
       return false;
+    }
+    if (JSON.stringify(current.user) === JSON.stringify(user)) {
+      // 自动刷新大多数时候没有变化：不写回，避免所有用到账号信息的页面跟着重新渲染。
+      return true;
     }
     await SecureStorage.setUser(user);
     set({ user, access: buildAccess(user) });

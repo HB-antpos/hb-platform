@@ -119,6 +119,7 @@ import {
 } from "@/modules/product-maintenance/offline-eligibility";
 import { useOfflineCatalogStore } from "@/modules/product-maintenance/offline-catalog/offline-catalog-store";
 import { useStores } from "@/modules/shop/use-stores";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
 import { NETWORK_TEST_ROUTE, useNetworkTestAvailable } from "@/modules/network-test";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 
@@ -554,9 +555,11 @@ export default function Settings() {
   const showProfileAction = shouldShowProfileAction(settingsAuthMode);
   const canViewDeviceCard = Boolean(user || deviceSession || accountBinding);
   // 离线商品数据只对设备注册绑定会话开放，与商品查询页的离线资格口径一致。
+  const productQueryViewOnly = useIsTemporaryRoute("product-query");
   const offlineEligible = isOfflineProductQueryEligible({
     sessionKind,
     hasStoredDeviceSession: hasStoredDeviceSession(deviceSession),
+    viewOnly: productQueryViewOnly,
   });
   const { selectedStore: offlineSelectedStore, selectedStoreCode: offlineSelectedStoreCode } =
     useStores();

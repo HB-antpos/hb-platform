@@ -45,8 +45,13 @@ interface StorePriceStrategyCardProps {
   onEditDiscountedRetailPrice: () => void;
   onToggleAutoPricing: (value: boolean) => void;
   onToggleSpecial: (value: boolean) => void;
-  /** 离线态只读：价格单元与自动/特殊开关全部不可编辑，打印不受影响。 */
+  /** 只读：价格单元与自动/特殊开关全部不可编辑，打印不受影响。 */
   readOnly?: boolean;
+  /**
+   * 不显示成本：进货价、毛利、倍率、策略整组不渲染（零售价除以倍率就是进货价，策略文字里有进货价区间）。
+   * 后端对这类账号也不返回这些字段，这里避免留下一排「--」。
+   */
+  hideCost?: boolean;
 }
 
 /** 门店名 + 下拉；锁定或不可切换时只显示名称，不可点。 */
@@ -112,6 +117,7 @@ const PriceField = memo(function PriceField({
   valueColor,
   muted = false,
   readOnly = false,
+  dimmed = readOnly,
 }: {
   label: string;
   value?: string;
@@ -120,6 +126,8 @@ const PriceField = memo(function PriceField({
   valueColor?: string;
   muted?: boolean;
   readOnly?: boolean;
+  /** 只读时默认压暗，提示「现在不能改」；只给人看价的场景传 false，数字保持清晰。 */
+  dimmed?: boolean;
 }) {
   const { t } = useAppTranslation("productQuery");
   const changed = original != null;
@@ -133,7 +141,7 @@ const PriceField = memo(function PriceField({
         styles.field,
         muted ? styles.fieldMuted : null,
         changed ? styles.fieldChanged : null,
-        readOnly ? styles.readOnly : null,
+        dimmed ? styles.readOnly : null,
         pressed ? styles.pressed : null,
       ]}
     >
@@ -190,11 +198,13 @@ export const StorePriceStrategyCard = memo(function StorePriceStrategyCard({
   onToggleAutoPricing,
   onToggleSpecial,
   readOnly = false,
+  hideCost = false,
 }: StorePriceStrategyCardProps) {
   const { t } = useAppTranslation("productQuery");
   const strategyText = evaluatingRate
     ? t("storePrice.calculating")
     : [strategySourceLabel, strategyRuleLabel].filter(Boolean).join(" ");
+  const dimmed = readOnly && !hideCost;
   const gpColor = getMarginTrendColor(retailGpTrend, HB_COLORS.action);
   const discountedGpColor = getMarginTrendColor(discountedRetailGpTrend, HB_COLORS.action);
 
@@ -217,13 +227,15 @@ export const StorePriceStrategyCard = memo(function StorePriceStrategyCard({
 
       <View style={styles.body}>
         <View style={styles.grid}>
-          <PriceField readOnly={readOnly}
-            label={t("storePrice.grid.purchase")}
-            value={purchasePrice}
-            original={originalValues?.purchasePrice}
-            onPress={onEditPurchasePrice}
-          />
-          <PriceField readOnly={readOnly}
+          {hideCost ? null : (
+            <PriceField readOnly={readOnly} dimmed={dimmed}
+              label={t("storePrice.grid.purchase")}
+              value={purchasePrice}
+              original={originalValues?.purchasePrice}
+              onPress={onEditPurchasePrice}
+            />
+          )}
+          <PriceField readOnly={readOnly} dimmed={dimmed}
             label={t("storePrice.grid.retail")}
             value={retailPrice}
             original={originalValues?.retailPrice}
@@ -231,7 +243,7 @@ export const StorePriceStrategyCard = memo(function StorePriceStrategyCard({
           />
         </View>
         <View style={styles.grid}>
-          <PriceField readOnly={readOnly}
+          <PriceField readOnly={readOnly} dimmed={dimmed}
             label={t("storePrice.grid.discountPercent")}
             value={discountPercent}
             original={originalValues?.discountPercent}
@@ -239,7 +251,7 @@ export const StorePriceStrategyCard = memo(function StorePriceStrategyCard({
             valueColor={HB_COLORS.danger}
           />
           {/* 折后价由零售价和折扣推算，视觉上按只读灰底呈现；仍保留原来的点击反推折扣入口。 */}
-          <PriceField readOnly={readOnly}
+          <PriceField readOnly={readOnly} dimmed={dimmed}
             label={t("storePrice.grid.discountedRetail")}
             value={discountedRetailPrice}
             original={originalValues?.discountedRetailPrice}
@@ -249,23 +261,25 @@ export const StorePriceStrategyCard = memo(function StorePriceStrategyCard({
           />
         </View>
 
-        <View style={styles.metrics}>
-          <Metric label={t("storePrice.rateLabel")} value={rate || "--"} />
-          <View style={styles.metricDivider} />
-          <Metric
-            label={t("storePrice.gp")}
-            value={`${retailGp || "--"}${getMarginTrendArrow(retailGpTrend)}`}
-            color={gpColor}
-          />
-          <View style={styles.metricDivider} />
-          <Metric
-            label={t("storePrice.discountedGp")}
-            value={`${discountedRetailGp || "--"}${getMarginTrendArrow(discountedRetailGpTrend)}`}
-            color={discountedGpColor}
-          />
-          <View style={styles.metricDivider} />
-          <Metric label={t("storePrice.strategy")} value={strategyText || "--"} color={HB_COLORS.textSecondary} wide />
-        </View>
+        {hideCost ? null : (
+          <View style={styles.metrics}>
+            <Metric label={t("storePrice.rateLabel")} value={rate || "--"} />
+            <View style={styles.metricDivider} />
+            <Metric
+              label={t("storePrice.gp")}
+              value={`${retailGp || "--"}${getMarginTrendArrow(retailGpTrend)}`}
+              color={gpColor}
+            />
+            <View style={styles.metricDivider} />
+            <Metric
+              label={t("storePrice.discountedGp")}
+              value={`${discountedRetailGp || "--"}${getMarginTrendArrow(discountedRetailGpTrend)}`}
+              color={discountedGpColor}
+            />
+            <View style={styles.metricDivider} />
+            <Metric label={t("storePrice.strategy")} value={strategyText || "--"} color={HB_COLORS.textSecondary} wide />
+          </View>
+        )}
       </View>
 
       {footer ? <View style={styles.footer}>{footer}</View> : null}

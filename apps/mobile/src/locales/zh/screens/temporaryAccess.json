@@ -1,0 +1,72 @@
+{
+  "tag": "临时",
+  "separator": "、",
+  "accessibility": {
+    "temporaryFunction": "{{label}}，临时功能，下班或闭店后收回"
+  },
+  "card": {
+    "title": "临时功能",
+    "featureUntil": "{{name}}（到 {{date}}）",
+    "goClockIn": "去打卡",
+    "status": {
+      "active": "打卡下班或门店日结后收回",
+      "waitingClockIn": "用 App 打卡上班后可用",
+      "clockedOut": "已打卡下班，再次打卡上班后恢复",
+      "storeClosed": "门店已日结，暂时不能用"
+    }
+  },
+  "lost": {
+    "title": "{{name}}已收回",
+    "confirm": "知道了",
+    "reasons": {
+      "clockedOut": "你已打卡下班。再次打卡上班后可以继续使用。",
+      "storeClosed": "门店的收银机都已日结，临时权限已收回。",
+      "waitingClockIn": "今天还没有打卡上班。打卡后可以继续使用。",
+      "ended": "店长授予的临时权限已到期或被收回。还需要使用请联系店长。"
+    }
+  },
+  "manage": {
+    "row": "临时权限",
+    "rowActive": "{{count}} 项使用中",
+    "rowGranted": "已授予 {{count}} 项",
+    "rowNone": "未授予",
+    "rowOpen": "点击查看",
+    "title": "临时权限",
+    "subtitle": "{{name}} · {{store}}",
+    "intro": "员工用 App 在这家店打卡上班后可用，打卡下班或门店日结后自动收回。",
+    "onlyToday": "仅今天",
+    "setExpiry": "设置到期日期",
+    "until": "到 {{date}}",
+    "expiryHint": "到期前每次上班都可用，当天仍可用",
+    "grantedBy": "{{name}} 于 {{time}} 授予",
+    "grantedAt": "{{time}} 授予",
+    "loadFailed": "没有读到临时权限",
+    "disabledNotice": "总部已停用临时权限，现在只能收回已有的授权。",
+    "features": {
+      "product-query": "只能查看商品和零售价，看不到进货价，不能改价",
+      "price-updates": "处理本店的改价和换标签任务，只能改成仓库下发的价格",
+      "packing": "登记本店装箱，重新开箱仍要店长操作"
+    },
+    "status": {
+      "active": "使用中",
+      "waitingClockIn": "等待打卡",
+      "clockedOut": "已下班",
+      "storeClosed": "已闭店"
+    },
+    "unavailable": {
+      "permanent": "该员工本来就有这个功能，不用临时授予",
+      "notOwned": "你没有这个功能，不能授予别人",
+      "disabled": "现在不能新授予"
+    }
+  },
+  "errors": {
+    "fallback": "没有保存成功，请重试",
+    "disabled": "总部已停用临时权限，不能新授予",
+    "featureInvalid": "这个功能不能临时授予",
+    "featureNotOwned": "只能授予你自己有的功能",
+    "expiryInvalid": "到期日期只能选今天到一年以内",
+    "storeNotFound": "分店不存在或已停用",
+    "storeDenied": "你不能管理这家分店",
+    "userDenied": "该员工不在这家分店，或账号已停用"
+  }
+}

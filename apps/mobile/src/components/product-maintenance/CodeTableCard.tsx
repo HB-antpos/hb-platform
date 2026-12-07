@@ -33,8 +33,8 @@ interface CodeTableCardProps {
   onAddItem: () => void;
   onLoadMore?: () => void;
   /**
-   * 离线态只读：隐藏新增与整行保存、关闭「加载更多」（离线快照已含全部码），
-   * 打印保留 —— 打标签是纯本地的蓝牙操作，断网时正是最需要的功能。
+   * 只读（离线，或店长临时授权的店员）：隐藏新增与整行保存，打印保留 —— 打标签是纯本地的蓝牙操作。
+   * 「加载更多」不跟着只读走：在线只读仍要能翻完全部编码；离线快照已含全部码，由页面不传 onLoadMore 关闭。
    */
   readOnly?: boolean;
   /** 本次扫到的码所在行：绿底 + 左侧色条标出，便于在几十行里一眼找到。 */
@@ -196,7 +196,7 @@ export function CodeTableCard({
         );
       })}
 
-      {hasMore && onLoadMore && !readOnly ? (
+      {hasMore && onLoadMore ? (
         <Button
           compact
           mode="text"

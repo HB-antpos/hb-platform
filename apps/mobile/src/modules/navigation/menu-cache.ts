@@ -28,6 +28,14 @@ export const asyncStorageNavigationMenuCache: NavigationMenuCacheStorage = {
   clear: () => AppAsyncStorage.removeItem(NAVIGATION_MENU_CACHE_KEY),
 };
 
+/**
+ * 写缓存前去掉临时页面：它们下班或闭店就失效，缓存下来会在断网重启后继续出现。
+ * 去掉后只剩设置页之类的兜底项也照常返回，由调用方决定要不要写。
+ */
+export function withoutTemporaryMenuItems(items: AppNavigationMenuItem[]): AppNavigationMenuItem[] {
+  return items.some((item) => item.temporary) ? items.filter((item) => !item.temporary) : items;
+}
+
 export function buildNavigationMenuScopeKey(input: {
   sessionKind: string | null | undefined;
   hardwareId: string | null | undefined;

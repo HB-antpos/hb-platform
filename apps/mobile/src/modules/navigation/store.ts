@@ -10,6 +10,7 @@ import {
   asyncStorageNavigationMenuCache,
   buildNavigationMenuScopeKey,
   resolveCachedNavigationMenu,
+  withoutTemporaryMenuItems,
 } from "@/modules/navigation/menu-cache";
 import { i18n } from "@/shared/i18n/i18n";
 
@@ -118,6 +119,17 @@ function scheduleNavigationRecovery(expectedGeneration: number) {
   }, delay);
 }
 
+/** 写本机菜单缓存；临时页面不写，只剩设置页时也不写（等于没有可用菜单）。 */
+function saveMenuCache(scopeKey: string | null, items: AppNavigationMenuItem[]) {
+  const cacheableItems = withoutTemporaryMenuItems(items);
+  if (!scopeKey || !cacheableItems.some((item) => item.routeName !== SETTINGS_FALLBACK_ROUTE_NAME)) {
+    return;
+  }
+  void asyncStorageNavigationMenuCache
+    .save({ scopeKey, items: cacheableItems, savedAtIso: new Date().toISOString() })
+    .catch(() => undefined);
+}
+
 interface FetchMenuOptions {
   background?: boolean;
 }
@@ -141,8 +153,20 @@ interface AppNavigationState {
    */
   servedFromCache: boolean;
   fetchMenu: (options?: FetchMenuOptions) => Promise<AppNavigationMenuItem[]>;
+  /**
+   * 静默刷新菜单（临时权限的自动刷新用）：只在菜单已就绪且没有其它请求时跑，失败时什么都不改，
+   * 不会像 fetchMenu 那样把工作台变成「加载失败」。返回是否拿到了最新菜单。
+   */
+  refreshQuietly: () => Promise<boolean>;
   replaceMenu: (items: AppNavigationMenuItem[]) => void;
   reset: (options?: ResetMenuOptions) => void;
+}
+
+/** 这个页面此刻是不是靠临时权限进来的（有正式权限时菜单项不带标记）。 */
+export function useIsTemporaryRoute(routeName: string): boolean {
+  return useAppNavigationStore((state) =>
+    state.items.some((item) => item.routeName === routeName && item.temporary === true)
+  );
 }
 
 export const useAppNavigationStore = create<AppNavigationState>((set, get) => ({
@@ -201,10 +225,8 @@ export const useAppNavigationStore = create<AppNavigationState>((set, get) => ({
       console.warn("[app-navigation] failed to load app menu", { error, servedFromCache });
     }
 
-    if (error === null && cacheScopeKey && hasUsableCurrentMenu) {
-      void asyncStorageNavigationMenuCache
-        .save({ scopeKey: cacheScopeKey, items: nextItems, savedAtIso: new Date().toISOString() })
-        .catch(() => undefined);
+    if (error === null) {
+      saveMenuCache(cacheScopeKey, nextItems);
     }
 
     if (error !== null && (!hasUsableCurrentMenu || servedFromCache)) {
@@ -226,6 +248,45 @@ export const useAppNavigationStore = create<AppNavigationState>((set, get) => ({
       servedFromCache,
     });
     return nextItems;
+  },
+
+  async refreshQuietly() {
+    const before = get();
+    if (!before.isReady || before.isLoading || activeRequestController) {
+      return false;
+    }
+    // 不占用新的请求代号：期间若有正式加载、登出或换账号，代号会变，本次结果直接丢弃；
+    // 失败时也不影响已经排好的恢复重试。
+    const generation = requestGeneration;
+    let items: AppNavigationMenuItem[];
+    try {
+      items = await fetchAppNavigationMenu();
+    } catch (error) {
+      console.warn("[app-navigation] quiet menu refresh failed", error);
+      return false;
+    }
+    if (requestGeneration !== generation || items.length === 0) {
+      return false;
+    }
+    const cacheScopeKey = await resolveNavigationMenuScopeKey();
+    if (requestGeneration !== generation) {
+      return false;
+    }
+
+    cancelScheduledRecovery();
+    recoveryAttempt = 0;
+    saveMenuCache(cacheScopeKey, items);
+    const current = get();
+    if (
+      current.errorMessage === null
+      && !current.servedFromCache
+      && JSON.stringify(current.items) === JSON.stringify(items)
+    ) {
+      // 菜单没变就不写回，避免每次自动刷新都让整个外壳重新渲染。
+      return true;
+    }
+    set({ items, errorMessage: null, servedFromCache: false });
+    return true;
   },
 
   replaceMenu(items) {

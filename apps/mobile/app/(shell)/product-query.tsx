@@ -182,6 +182,8 @@ import { playScanHighlight } from "@/modules/scanner/scan-highlight-feedback";
 import { resolveScanHighlight } from "@/modules/scanner/scan-highlight";
 import type { ScanSource } from "@/modules/scanner/types";
 import { getManageableStoresForSession, isStoreManageable } from "@/modules/shop/store-scope";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
 import { PERMISSIONS } from "@/shared/utils/access";
@@ -602,14 +604,34 @@ function ProductQueryContent() {
     ],
   );
   const {
-    stores,
-    selectedStore: globalSelectedStore,
-    selectedStoreCode: globalSelectedStoreCode,
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
+    selectedStoreCode: assignedSelectedStoreCode,
     selectStore,
     isDeviceMode,
     isLoading: storesLoading,
     isHydratingSelection,
   } = useStores();
+  // 店员靠店长的临时授权进来时只能看、不能改，分店也只能是授权的那家。
+  // 有正式权限的人（含设备模式）菜单里不带「临时」标记，行为与原来完全一样。
+  const viewOnly = useIsTemporaryRoute("product-query");
+  const viewOnlyRef = useRef(viewOnly);
+  viewOnlyRef.current = viewOnly;
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore: globalSelectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary: viewOnly,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "product-query",
+      }),
+    [assignedSelectedStore, assignedStores, temporaryAccess, viewOnly],
+  );
+  const globalSelectedStoreCode = viewOnly
+    ? globalSelectedStore?.storeCode
+    : assignedSelectedStoreCode;
   const editorStoreScope = resolveProductEditorStoreScope({
     invoiceStoreCode: firstParam(queryParams.storeCode),
     selectedStoreCode: globalSelectedStoreCode,
@@ -629,6 +651,7 @@ function ProductQueryContent() {
   const offlineEligible = isOfflineProductQueryEligible({
     sessionKind,
     hasStoredDeviceSession: hasStoredDeviceSession(deviceSession),
+    viewOnly,
   });
   const { state: recoveryState, triggerRecovery } = useNetworkRecovery();
   const [connectivity, dispatchConnectivity] = useReducer(
@@ -640,6 +663,8 @@ function ProductQueryContent() {
   offlineModeRef.current = offlineMode;
   const offlineEligibleRef = useRef(offlineEligible);
   offlineEligibleRef.current = offlineEligible;
+  // 所有改价、改码、改商品信息的入口都看这一个开关；打印标签是本机操作，不受影响。
+  const editingLocked = offlineMode || viewOnly;
   const offlineCatalogActiveMeta = useOfflineCatalogStore((state) =>
     selectedStoreCode ? (state.activeMeta[selectedStoreCode] ?? null) : null,
   );
@@ -649,6 +674,7 @@ function ProductQueryContent() {
   );
   // 同步其它分店：仅登录账号（非设备模式）+ 权限码 + 当前分店可管理（isPrimary 或管理员）时开放，后端同样校验。
   const canSyncToOtherStores =
+    !viewOnly &&
     !isDeviceMode &&
     isAuthenticated &&
     access.hasPermission(PERMISSIONS.StoreProducts.SyncToOtherStores) &&
@@ -661,13 +687,13 @@ function ProductQueryContent() {
   const canEditProductName =
     !isDeviceMode &&
     isAuthenticated &&
-    !offlineMode &&
+    !editingLocked &&
     access.hasPermission(PERMISSIONS.StoreProducts.EditName);
   // 本商品促销：显示看 Promotions.View，操作看 Promotions.Edit；设备模式 / 离线只读。
   const promotionAccessMode = resolveProductPromotionAccess({
     canView: access.hasPermission(PERMISSIONS.Promotions.View),
     canEdit: access.hasPermission(PERMISSIONS.Promotions.Edit),
-    interactive: !isDeviceMode && isAuthenticated && !offlineMode,
+    interactive: !isDeviceMode && isAuthenticated && !editingLocked,
   });
   const promotionCanViewRef = useRef(promotionAccessMode !== "hidden");
   promotionCanViewRef.current = promotionAccessMode !== "hidden";
@@ -1329,9 +1355,9 @@ function ProductQueryContent() {
     [triggerRecovery],
   );
 
-  const notifyOfflineEditing = useCallback(() => {
-    setSnackbarMessage(t("offline.editingUnavailable"));
-  }, [t]);
+  const notifyEditingLocked = useCallback(() => {
+    setSnackbarMessage(t(viewOnly ? "viewOnly.editingUnavailable" : "offline.editingUnavailable"));
+  }, [t, viewOnly]);
 
   // 扫码忙碌状态变化时保留状态行回调，避免重复格式化未变的目录时间和件数。
   const handleCancelOfflineCatalog = useCallback(() => {
@@ -1628,6 +1654,8 @@ function ProductQueryContent() {
       let detailWithStorePrice = payload;
       if (
         !payload.storePrice &&
+        // 补建分店价是写操作，只读账号一定被拒，不发这次请求。
+        !viewOnlyRef.current &&
         detailRequestCoordinatorRef.current.isCurrent(request)
       ) {
         const mutation = beginHqSyncMutation(productCode, targetStoreCode);
@@ -2580,7 +2608,8 @@ function ProductQueryContent() {
 
       const shouldEvaluate =
         options?.forceAutoPricing === true || storePrice.isAutoPricing;
-      if (!shouldEvaluate) {
+      // 只读账号不能改价：不评估、不弹「需要调价」，按当前分店价显示和打印。
+      if (!shouldEvaluate || viewOnlyRef.current) {
         return DEFAULT_LOOKUP_FLOW_RESULT;
       }
 
@@ -4891,8 +4920,9 @@ function ProductQueryContent() {
     normalizedStoreDiscountRate && normalizedStoreDiscountRate > 0,
   );
   // 海报入口：审核演示会话离线不可用；无商品或无门店时不显示（启用规则与「折扣」标签按钮一致）。
+  // 海报编辑和待打印队列是另外的页面，不在临时授权范围里。
   const showPosterEntry =
-    !isIosReviewSessionActive() && Boolean(detail?.productCode && selectedStoreCode);
+    !isIosReviewSessionActive() && !viewOnly && Boolean(detail?.productCode && selectedStoreCode);
   const posterAvailability = resolveScanPosterAvailability({
     discountRate: normalizedStoreDiscountRate,
     // 新接口还返回未开始 / 已停用的促销，海报只数此刻生效中的。
@@ -5010,23 +5040,23 @@ function ProductQueryContent() {
   );
   const handleStorePriceAutoPricingToggle = useCallback(
     (value: boolean) => {
-      if (offlineMode) {
-        notifyOfflineEditing();
+      if (editingLocked) {
+        notifyEditingLocked();
       } else {
         void handleToggleAutoPricing(value);
       }
     },
-    [handleToggleAutoPricing, notifyOfflineEditing, offlineMode],
+    [editingLocked, handleToggleAutoPricing, notifyEditingLocked],
   );
   const handleStorePriceSpecialToggle = useCallback(
     (value: boolean) => {
-      if (offlineMode) {
-        notifyOfflineEditing();
+      if (editingLocked) {
+        notifyEditingLocked();
       } else {
         handleChangeStorePrice({ isSpecialProduct: value });
       }
     },
-    [handleChangeStorePrice, notifyOfflineEditing, offlineMode],
+    [editingLocked, handleChangeStorePrice, notifyEditingLocked],
   );
   const retailGpTrend = baselineStorePrice
     ? getMarginTrend(
@@ -5125,7 +5155,7 @@ function ProductQueryContent() {
         onRefreshPress={() => void handleRefresh()}
         onOpenPrintSettings={() => setPrintSettingsVisible(true)}
         onCreateProduct={
-          access.canCreateStoreProducts && detail && !offlineMode
+          access.canCreateStoreProducts && detail && !editingLocked
             ? openCreateProductModal
             : undefined
         }
@@ -5187,7 +5217,7 @@ function ProductQueryContent() {
             />
           </View>
         ) : null}
-        {access.canCreateStoreProducts && !detail && !offlineMode ? (
+        {access.canCreateStoreProducts && !detail && !editingLocked ? (
           <View style={styles.createProductBar}>
             <Button
               icon="plus"
@@ -5230,7 +5260,7 @@ function ProductQueryContent() {
                   : ""}
               </Text>
             </View>
-            {hqSyncDisplay.canRetry && !offlineMode ? (
+            {hqSyncDisplay.canRetry && !editingLocked ? (
               <Button
                 compact
                 mode="text"
@@ -5271,10 +5301,11 @@ function ProductQueryContent() {
               grade={detail.grade}
               variant={hasCodeSection && editorTab === "codes" ? "compact" : "full"}
               mainRetailPrice={formatFixedDecimal(storePrice?.retailPrice)}
-              onPressProductType={offlineMode ? undefined : handleOpenProductTypeDialog}
+              onPressProductType={editingLocked ? undefined : handleOpenProductTypeDialog}
               onPressEditName={canEditProductName ? handleOpenNameEdit : undefined}
               onOpenInsights={
-                isIosReviewSessionActive()
+                // 商品进销是另一个页面，临时授权不包含它。
+                isIosReviewSessionActive() || viewOnly
                   ? undefined
                   : offlineMode
                     ? handleOfflineInsightsUnavailable
@@ -5390,18 +5421,19 @@ function ProductQueryContent() {
                   rate={formatFixedDecimal(storePrice.rate)}
                   strategySourceLabel={storePrice.strategySourceLabel}
                   strategyRuleLabel={storePrice.strategyRuleLabel}
-                  readOnly={offlineMode}
+                  readOnly={editingLocked}
+                  hideCost={viewOnly}
                   onEditPurchasePrice={
-                    offlineMode ? notifyOfflineEditing : openStorePurchasePriceEditor
+                    editingLocked ? notifyEditingLocked : openStorePurchasePriceEditor
                   }
                   onEditRetailPrice={
-                    offlineMode ? notifyOfflineEditing : openStoreRetailPriceEditor
+                    editingLocked ? notifyEditingLocked : openStoreRetailPriceEditor
                   }
                   onEditDiscountPercent={
-                    offlineMode ? notifyOfflineEditing : openStoreDiscountPercentEditor
+                    editingLocked ? notifyEditingLocked : openStoreDiscountPercentEditor
                   }
                   onEditDiscountedRetailPrice={
-                    offlineMode ? notifyOfflineEditing : openStoreDiscountedRetailEditor
+                    editingLocked ? notifyEditingLocked : openStoreDiscountedRetailEditor
                   }
                   onToggleAutoPricing={handleStorePriceAutoPricingToggle}
                   onToggleSpecial={handleStorePriceSpecialToggle}
@@ -5419,9 +5451,9 @@ function ProductQueryContent() {
                   clearanceBarcode={clearancePrice?.clearanceBarcode}
                   clearancePrice={clearancePriceInput}
                   isPrintingClearance={printingAction === "clearance"}
-                  readOnly={offlineMode}
+                  readOnly={editingLocked}
                   onEditClearancePrice={
-                    offlineMode ? notifyOfflineEditing : openClearancePriceEditor
+                    editingLocked ? notifyEditingLocked : openClearancePriceEditor
                   }
                   onPrintClearance={
                     printingAction && printingAction !== "clearance"
@@ -5458,25 +5490,25 @@ function ProductQueryContent() {
                     loading={codesLoading}
                     loadingMore={codesLoadingMore}
                     hasMore={codesHasMore}
-                    readOnly={offlineMode}
+                    readOnly={editingLocked}
                     highlightedBarcode={scannedCodeFocus?.kind === "set" ? scannedCodeFocus.barcode : null}
                     highlightedRowRef={highlightedCodeRowRef}
                     onEditItemBarcode={
-                      offlineMode ? notifyOfflineEditing : openEditSetCodeBarcode
+                      editingLocked ? notifyEditingLocked : openEditSetCodeBarcode
                     }
                     onEditItemRetailPrice={
-                      offlineMode ? notifyOfflineEditing : openEditSetCodeRetailPrice
+                      editingLocked ? notifyEditingLocked : openEditSetCodeRetailPrice
                     }
                     onSaveItem={(setCodeId) =>
-                      offlineMode
-                        ? notifyOfflineEditing()
+                      editingLocked
+                        ? notifyEditingLocked()
                         : void handleSaveSetCode(setCodeId)
                     }
                     onPrintItem={(setCodeId) =>
                       void handlePrintSetCodeProduct(setCodeId)
                     }
-                    onAddItem={offlineMode ? notifyOfflineEditing : openAddSetCode}
-                    onLoadMore={handleLoadMoreCodes}
+                    onAddItem={editingLocked ? notifyEditingLocked : openAddSetCode}
+                    onLoadMore={offlineMode ? undefined : handleLoadMoreCodes}
                   />
                 ) : null}
                 {codeSections.showMulti ? (
@@ -5493,25 +5525,25 @@ function ProductQueryContent() {
                     loading={codesLoading}
                     loadingMore={codesLoadingMore}
                     hasMore={codesHasMore}
-                    readOnly={offlineMode}
+                    readOnly={editingLocked}
                     highlightedBarcode={scannedCodeFocus?.kind === "multi" ? scannedCodeFocus.barcode : null}
                     highlightedRowRef={highlightedCodeRowRef}
                     onEditItemBarcode={
-                      offlineMode ? notifyOfflineEditing : openEditMultiCodeBarcode
+                      editingLocked ? notifyEditingLocked : openEditMultiCodeBarcode
                     }
                     onEditItemRetailPrice={
-                      offlineMode ? notifyOfflineEditing : openEditMultiCodeRetailPrice
+                      editingLocked ? notifyEditingLocked : openEditMultiCodeRetailPrice
                     }
                     onSaveItem={(setCodeId) =>
-                      offlineMode
-                        ? notifyOfflineEditing()
+                      editingLocked
+                        ? notifyEditingLocked()
                         : void handleSaveMultiCode(setCodeId)
                     }
                     onPrintItem={(setCodeId) =>
                       void handlePrintMultiCodeProduct(setCodeId)
                     }
-                    onAddItem={offlineMode ? notifyOfflineEditing : openAddMultiCode}
-                    onLoadMore={handleLoadMoreCodes}
+                    onAddItem={editingLocked ? notifyEditingLocked : openAddMultiCode}
+                    onLoadMore={offlineMode ? undefined : handleLoadMoreCodes}
                   />
                 ) : null}
               </View>
@@ -5623,12 +5655,12 @@ function ProductQueryContent() {
       ) : null}
 
       {/* 待打印海报浮条：有未保存修改时让位给保存操作条，避免底部叠两层操作。 */}
-      {!isIosReviewSessionActive() && !(dirtyCount > 0 && !scannerInputBlocked) ? (
+      {!isIosReviewSessionActive() && !viewOnly && !(dirtyCount > 0 && !scannerInputBlocked) ? (
         <PosterQueueBar onOpen={handleOpenPromoPosterQueue} />
       ) : null}
 
       <StickyActionBar
-        visible={dirtyCount > 0 && !scannerInputBlocked && !offlineMode}
+        visible={dirtyCount > 0 && !scannerInputBlocked && !editingLocked}
         dirtyCount={dirtyCount}
         saving={saving}
         savingAndPrinting={savingAndPrinting}

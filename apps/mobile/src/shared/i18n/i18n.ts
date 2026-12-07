@@ -61,6 +61,7 @@ import peopleAccessEn from "@/locales/en/screens/peopleAccess.json";
 import cashRegisterUsersEn from "@/locales/en/screens/cashRegisterUsers.json";
 import peopleRolesEn from "@/locales/en/screens/peopleRoles.json";
 import warehouseEn from "@/locales/en/screens/warehouse.json";
+import temporaryAccessEn from "@/locales/en/screens/temporaryAccess.json";
 import workbenchEn from "@/locales/en/screens/workbench.json";
 import accountSwitchEn from "@/locales/en/screens/accountSwitch.json";
 import networkTestEn from "@/locales/en/screens/networkTest.json";
@@ -121,6 +122,7 @@ import peopleAccessZh from "@/locales/zh/screens/peopleAccess.json";
 import cashRegisterUsersZh from "@/locales/zh/screens/cashRegisterUsers.json";
 import peopleRolesZh from "@/locales/zh/screens/peopleRoles.json";
 import warehouseZh from "@/locales/zh/screens/warehouse.json";
+import temporaryAccessZh from "@/locales/zh/screens/temporaryAccess.json";
 import workbenchZh from "@/locales/zh/screens/workbench.json";
 import accountSwitchZh from "@/locales/zh/screens/accountSwitch.json";
 import networkTestZh from "@/locales/zh/screens/networkTest.json";
@@ -192,6 +194,7 @@ const resources = {
     cashRegisterUsers: cashRegisterUsersZh,
     peopleRoles: peopleRolesZh,
     warehouse: warehouseZh,
+    temporaryAccess: temporaryAccessZh,
     workbench: workbenchZh,
     accountSwitch: accountSwitchZh,
     networkTest: networkTestZh,
@@ -256,6 +259,7 @@ const resources = {
     cashRegisterUsers: cashRegisterUsersEn,
     peopleRoles: peopleRolesEn,
     warehouse: warehouseEn,
+    temporaryAccess: temporaryAccessEn,
     workbench: workbenchEn,
     accountSwitch: accountSwitchEn,
     networkTest: networkTestEn,
@@ -284,7 +288,7 @@ if (!i18n.isInitialized) {
     lng: DEFAULT_APP_LANGUAGE,
     fallbackLng: DEFAULT_APP_LANGUAGE,
     defaultNS: "common",
-    ns: ["appDownloads", "wpfVersions", "common", "advertisements", "attendance", "login", "home", "cart", "domesticPurchase", "deviceManagement", "employeeProfile", "employeeProfileReview", "minorEmployment", "installmentOrders", "localSupplierInvoices", "orders", "promotions", "preorder", "seasonalCards", "settings", "storeVouchers", "storeCash", "dailyCloses", "pricingStrategies", "specialProductCategories", "faceMatch", "notifications", "push", "productQuery", "productInsights", "priceUpdates", "warehouseProductInsights", "warehousePicking", "packing", "posSettings", "deviceAgent", "deviceAgentPolicy", "seasonalProductInsights", "containerNewProducts", "containerDetail", "appInstall", "salesOrders", "legacyEmployeeLogs", "userManagement", "people", "cashRegisterUsers", "warehouse", "workbench", "peopleDetail", "peopleProfiles", "peopleForm", "peoplePos", "peopleRoles", "peopleAccess", "accountSwitch", "networkTest", "staffNotices"],
+    ns: ["appDownloads", "wpfVersions", "common", "advertisements", "attendance", "login", "home", "cart", "domesticPurchase", "deviceManagement", "employeeProfile", "employeeProfileReview", "minorEmployment", "installmentOrders", "localSupplierInvoices", "orders", "promotions", "preorder", "seasonalCards", "settings", "storeVouchers", "storeCash", "dailyCloses", "pricingStrategies", "specialProductCategories", "faceMatch", "notifications", "push", "productQuery", "productInsights", "priceUpdates", "warehouseProductInsights", "warehousePicking", "packing", "posSettings", "deviceAgent", "deviceAgentPolicy", "seasonalProductInsights", "containerNewProducts", "containerDetail", "appInstall", "salesOrders", "legacyEmployeeLogs", "userManagement", "people", "cashRegisterUsers", "warehouse", "workbench", "peopleDetail", "peopleProfiles", "peopleForm", "peoplePos", "peopleRoles", "peopleAccess", "accountSwitch", "networkTest", "staffNotices", "temporaryAccess"],
     interpolation: {
       escapeValue: false,
     },
