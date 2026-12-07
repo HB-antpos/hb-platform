@@ -11,6 +11,7 @@
 | `face-ingest-local-engine.internal.location.conf` | 跑本地引擎的人脸接收服务机器（悉尼试点机）上 `/face-ingest/internal/` 只放行主后台出口 IP；主后台靠它把名单库 / 员工库同步过去。占位符没换时 `nginx -t` 会失败 |
 | `hotbargain-face-ingest.shadow-mirror.conf` | 阶段 2 影子试点：新加坡 `/face-ingest/` 把每条推送镜像一份给悉尼影子机（默认不启用；启用与回退步骤见文件头） |
 | `face-ingest-camera-forward.conf` | 阶段 3 过渡：悉尼 `/face-ingest/` 把摄像头直推的请求转给新加坡处理，摄像头可以先改域名、引擎以后再切。删掉它之前先看文件头的回退说明，否则 1013 生产断流 |
+| `face-ingest-standby.conf` | 备用入口：新加坡也能接 `face.hotbargain.vip`（独立站点文件 + 自己的证书），悉尼整机故障时改 DNS 切过去。悉尼 80 端口的验证转发是它续期证书的前提，不要删 |
 
 ## 改动后的验证
 
