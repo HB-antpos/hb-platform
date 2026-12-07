@@ -302,6 +302,128 @@ test("顾客正在刷卡时改走 POS API：归属没登记好的 403 当瞬时�
   });
 });
 
+test("登记刚好在查询途中完成：之前判的 403 仍当瞬时错误，不把正在刷卡的付款送进恢复中心", async () => {
+  let finishOrigin: () => void = () => undefined;
+  const { clock, square, transport, gateway } = await setup({
+    api: async (request) => {
+      if (request.url.endsWith("/origin")) {
+        await new Promise<void>((resolve) => (finishOrigin = resolve));
+        return { checkoutId: "checkout-1" };
+      }
+      // 服务端判 403 时还没有归属；登记成功的响应比这个 403 先回到平板。
+      finishOrigin();
+      await settleMicrotasks();
+      throw httpError(403, "DEVICE_SCOPE_FORBIDDEN");
+    },
+  });
+  await transport.request(createRequest());
+  square.handler = () => Promise.reject(new Error("offline"));
+  await assert.rejects(run(clock, transport.request(getCheckout), 4_000), (error: unknown) => {
+    assert.ok(error instanceof HbposApiError);
+    assert.equal(error.code, "SQUARE_DIRECT_ORIGIN_PENDING");
+    return true;
+  });
+  assert.equal((await gateway.view("Production")).pendingCount, 0, "登记确实已经完成");
+});
+
+test("POS API 也连不上：结束网络冷却，下一次查询先直连；冷却中点取消，马上补试一次直连", async () => {
+  for (const failure of [offlineError, () => new HbposApiError("gateway", { kind: "http", status: 503, apiEnvelope: false })]) {
+    const { square, api, transport } = await setup({
+      api: () => {
+        throw failure();
+      },
+    });
+    square.handler = () => Promise.reject(new Error("offline"));
+    await assert.rejects(transport.request(getCheckout));
+    square.handler = () => squareCheckout("IN_PROGRESS");
+    const response = await transport.request<{ data: { status: string } }>(getCheckout);
+    assert.equal(response.data.data.status, "IN_PROGRESS");
+    assert.equal(api.calls.length, 1, "第二次查询直接问 Square，没有再等 POS API");
+  }
+
+  // 先进入冷却（当时 POS API 还通），然后 POS API 断线，收银员点取消。
+  let online = true;
+  const cancelling = await setup({
+    api: () => {
+      if (!online) throw offlineError();
+      return { checkoutId: "checkout-1", status: "PENDING" };
+    },
+  });
+  cancelling.square.handler = () => Promise.reject(new Error("offline"));
+  await cancelling.transport.request(getCheckout);
+  online = false;
+  cancelling.square.handler = () => squareCheckout("CANCEL_REQUESTED");
+  const response = await cancelling.transport.request<{ data: { status: string } }>(cancelCheckout);
+  assert.equal(response.data.data.status, "CANCEL_REQUESTED");
+  assert.equal(cancelling.square.lines().at(-1), "POST /v2/terminals/checkouts/checkout-1/cancel");
+});
+
+test("POS API 连不上，但 Square 是在限流或不认令牌：照样等到冷却结束，不提前重试", async () => {
+  for (const status of [429, 401]) {
+    const { clock, square, transport } = await setup({
+      square: () => ({ status, body: null }),
+      api: () => {
+        throw offlineError();
+      },
+    });
+    await assert.rejects(transport.request(getCheckout));
+    square.handler = () => squareCheckout("PENDING");
+    await assert.rejects(transport.request(getCheckout));
+    await assert.rejects(transport.request(cancelCheckout));
+    assert.equal(square.calls.length, 1, String(status));
+    await clock.advance(2 * MINUTE);
+    if (status === 429) await transport.request(getCheckout);
+    assert.equal(square.calls.length, status === 429 ? 2 : 1);
+  }
+});
+
+test("重新领到令牌就恢复直连，不等冷却结束", async () => {
+  for (const failure of [
+    () => Promise.reject(new Error("offline")),
+    () => ({ status: 429, body: null }),
+  ]) {
+    const { clock, square, transport, gateway } = await setup({
+      square: failure,
+      api: (request) =>
+        request.url.endsWith("/direct-credential")
+          ? { environment: "Production", accessToken: "new-token", validUntil: new Date(clock.nowMs + 60 * MINUTE).toISOString() }
+          : { checkoutId: "checkout-1", status: "PENDING" },
+    });
+    await transport.request(getCheckout).catch(() => undefined);
+    square.handler = () => squareCheckout("PENDING");
+    await transport.request(getCheckout);
+    assert.equal(square.calls.length, 1, "冷却中");
+    assert.equal((await gateway.refresh("Production")).outcome, "refreshed");
+    await transport.request(getCheckout);
+    assert.equal(square.calls.at(-1)?.accessToken, "new-token");
+  }
+});
+
+test("POS API 明确回了错误（我们自己的格式）：冷却照旧，不因此改回直连", async () => {
+  const { square, transport } = await setup({
+    api: () => {
+      throw httpError(502, "SQUARE_UPSTREAM_REQUEST_FAILED");
+    },
+  });
+  square.handler = () => Promise.reject(new Error("offline"));
+  await assert.rejects(transport.request(getCheckout));
+  await assert.rejects(transport.request(getCheckout));
+  assert.equal(square.calls.length, 1);
+});
+
+test("总时限快用完时的短超时不算 Square 有问题，下一次照常直连；给足时间的超时才冷却", async () => {
+  for (const [timeoutMs, cooled] of [
+    [2_000, false],
+    [20_000, true],
+  ] as const) {
+    const { clock, square, transport } = await setup({ square: () => new Promise(() => undefined) });
+    await run(clock, transport.request({ ...getCheckout, timeoutMs }), 4_000);
+    square.handler = () => squareCheckout("PENDING");
+    await transport.request(getCheckout);
+    assert.equal(square.calls.length, cooled ? 1 : 2, String(timeoutMs));
+  }
+});
+
 test("付款中途总部关了开关：停止新建，手上这笔照样直连查完，有结果后删令牌", async () => {
   const { square, secure, state, transport, gateway, api } = await setup({
     api: (request) => {

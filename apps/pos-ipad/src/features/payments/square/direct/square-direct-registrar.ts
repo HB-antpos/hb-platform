@@ -55,6 +55,8 @@ export class SquareDirectRegistrar {
   private readonly lastStartedAtMs = new Map<string, number>();
   private readonly linked = new Set<string>();
   private lastFlushAtMs: number | null = null;
+  /** 读到本机已存的清单之前不能整份写回去，否则会把以前没登记完的覆盖掉。 */
+  private loaded = false;
   private writes: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -73,6 +75,7 @@ export class SquareDirectRegistrar {
       // 初始化期间已经有新付款写进来的，以新的为准。
       if (isOwn(item) && !this.pending.has(keyOf(item))) this.pending.set(keyOf(item), item);
     }
+    this.loaded = true;
   }
 
   public get pendingCount(): number {
@@ -144,6 +147,8 @@ export class SquareDirectRegistrar {
 
   /** 进付款页时补登遗留的。POS API 连不上就停，留给下一次。 */
   public async flush(): Promise<void> {
+    // 启动时没读成功的，进付款页再读一次。
+    if (!this.loaded) await this.initialize().catch(() => undefined);
     if (
       this.pending.size === 0 ||
       (this.lastFlushAtMs !== null && this.elapsed(this.lastFlushAtMs) < FLUSH_SPACING_MS)
@@ -295,6 +300,7 @@ export class SquareDirectRegistrar {
   private persist(): Promise<void> {
     this.writes = this.writes.then(async () => {
       try {
+        if (!this.loaded) await this.initialize();
         await this.input.state.savePending([...this.foreign, ...this.pending.values()]);
       } catch {
         reportSquareDirect(this.input.report, {

@@ -99,6 +99,7 @@ export class MemoryState implements SquareDirectStatePort {
   public settings: SquareDirectSettings = DEFAULT_SQUARE_DIRECT_SETTINGS;
   public pending: readonly SquareDirectPendingCheckout[] = [];
   public failSave = false;
+  public failLoadPending = false;
 
   public async loadSettings(): Promise<SquareDirectSettings> {
     return this.settings;
@@ -110,6 +111,7 @@ export class MemoryState implements SquareDirectStatePort {
   }
 
   public async loadPending(): Promise<readonly SquareDirectPendingCheckout[]> {
+    if (this.failLoadPending) throw new Error("disk");
     return this.pending;
   }
 

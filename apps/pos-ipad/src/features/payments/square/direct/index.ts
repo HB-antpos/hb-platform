@@ -1,5 +1,6 @@
 export {
   clearSquareDirectCredentials,
+  clearSquareDirectCredentialsIfLocked,
   SquareDirectCredentialStore,
   type SquareDirectDevice,
 } from "./square-direct-credential-store";

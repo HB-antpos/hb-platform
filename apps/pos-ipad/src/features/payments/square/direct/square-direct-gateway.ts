@@ -108,7 +108,10 @@ export class SquareDirectGateway {
   private readonly random: () => number;
   private readonly registrar: SquareDirectRegistrar;
   private settings: SquareDirectSettings = DEFAULT_SQUARE_DIRECT_SETTINGS;
-  private cooldownUntilMs = 0;
+  /** 连不上 Square（断网、超时、5xx）之后先走 POS API。POS API 也连不上时提前结束，见 {@link request}。 */
+  private networkCooldownUntilMs = 0;
+  /** Square 明确拒绝（限流、不认令牌）之后不再请求，到点才恢复。 */
+  private rejectedUntilMs = 0;
   private lastRefreshAttemptAtMs: number | null = null;
   private refreshing: Promise<SquareDirectRefreshResult> | null = null;
   /** 直连建的、还没看到结果的结账。总部关开关时，要等它们结束再删令牌。 */
@@ -241,9 +244,22 @@ export class SquareDirectGateway {
       await this.settleBeforeRefund(request);
       return relay.request(this.withRemainingTimeout(request, startedAtMs));
     }
+    const skippedDirect = this.nowMs() < this.networkCooldownUntilMs;
     const direct = await this.tryDirect(route, request);
     if (direct) return direct;
-    return this.relay(relay, route, request, startedAtMs);
+    try {
+      return await this.relay(relay, route, request, startedAtMs);
+    } catch (error) {
+      if (!isPosApiUnreachable(error)) throw error;
+      // POS API 也连不上，再躲着 Square 就两条路都不通了：提前结束冷却，下一次查询先直连。
+      // 冷却比付款页的等待时间还长，不结束的话，顾客付完款也查不到结果。
+      this.networkCooldownUntilMs = 0;
+      if (!skippedDirect) throw error;
+      // 这次还没试过直连，现在补试一次。收银员点的取消没有下一轮，不能留到以后。
+      const retried = await this.tryDirect(route, this.withRemainingTimeout(request, startedAtMs));
+      if (retried) return retried;
+      throw error;
+    }
   }
 
   /** 直连拿到明确的成功结果才返回；返回 null 表示这次没直连或没成功，由调用方改走 POS API。 */
@@ -267,7 +283,8 @@ export class SquareDirectGateway {
     if (sent.kind !== "response") {
       if (request.signal?.aborted) throw requestAborted();
       // 断网或超时：请求可能已经到了 Square，这里不下结论，用同一个请求改走 POS API。
-      this.startCooldown(SQUARE_DIRECT_NETWORK_COOLDOWN_MS);
+      // 总时限快用完时只分到一小段时间，这样的超时说明不了 Square 有问题，不进入冷却。
+      if (sent.kind === "network" || timeoutMs >= limitMs) this.startNetworkCooldown();
       this.reportFallback(route, sent.kind, null);
       return null;
     }
@@ -284,7 +301,15 @@ export class SquareDirectGateway {
   }
 
   private mayTryDirect(route: SquareDirectRoute): boolean {
-    if (!this.settings.enabled || !this.input.device || this.nowMs() < this.cooldownUntilMs) return false;
+    const nowMs = this.nowMs();
+    if (
+      !this.settings.enabled ||
+      !this.input.device ||
+      nowMs < this.networkCooldownUntilMs ||
+      nowMs < this.rejectedUntilMs
+    ) {
+      return false;
+    }
     if (route.kind !== "create") return true;
     // 引用号不是本机格式的（开关打开前建的付款、分期的旧格式）：直连建了也登记不上归属，只走 POS API。
     return (
@@ -367,7 +392,7 @@ export class SquareDirectGateway {
   ): Promise<void> {
     this.reportFallback(route, "http", status);
     if (status === 429) {
-      this.startCooldown(SQUARE_DIRECT_NETWORK_COOLDOWN_MS);
+      this.stopDirectFor(SQUARE_DIRECT_NETWORK_COOLDOWN_MS);
       if (route.kind === "get-checkout" || route.kind === "get-payment") {
         // POS API 用的是同一个令牌，马上改走也会被限流：这一轮跳过，页面 2 秒后会再查。
         throw new HbposApiError("Square is rate limiting requests.", {
@@ -382,7 +407,7 @@ export class SquareDirectGateway {
       return;
     }
     if (status === 408 || status >= 500) {
-      this.startCooldown(SQUARE_DIRECT_NETWORK_COOLDOWN_MS);
+      this.startNetworkCooldown();
       return;
     }
     // 付款详情回 403 多半是令牌缺读权限，「关闭」要什么权限官方没写；结账接口用同一个令牌是通的，不能因此删令牌。
@@ -390,7 +415,7 @@ export class SquareDirectGateway {
       status === 401 ||
       (status === 403 && route.kind !== "get-payment" && route.kind !== "dismiss");
     if (!tokenRejected) return;
-    this.startCooldown(SQUARE_DIRECT_AUTH_COOLDOWN_MS);
+    this.stopDirectFor(SQUARE_DIRECT_AUTH_COOLDOWN_MS);
     // 请求途中可能刚好领到了新令牌，只删被拒的那一个。
     const current = await this.input.credentials.load(credential.environment);
     if (current === null || current.accessToken === credential.accessToken) {
@@ -426,10 +451,11 @@ export class SquareDirectGateway {
         error instanceof HbposApiError &&
         error.status === 403 &&
         SCOPE_FORBIDDEN_CODES.has(error.code ?? "") &&
-        this.unsettledFor(route)
+        unsettled
       ) {
         // 归属还没登记好造成的 403 不是「这笔不是你的」。当成瞬时错误，页面继续等，
         // 否则顾客还在刷卡，付款就被送进恢复中心了。
+        // 看的是发请求之前的状态：登记可能正好在这期间完成，403 却是完成之前判的。
         throw new HbposApiError("Square checkout origin is not registered yet.", {
           kind: "http",
           status: 503,
@@ -520,7 +546,8 @@ export class SquareDirectGateway {
       this.report({ operation: "refresh", outcome: "failed", environment, reason: "not-saved" });
       return { outcome: "failed", code: "SQUARE_DIRECT_NOT_SAVED" };
     }
-    this.cooldownUntilMs = 0;
+    this.networkCooldownUntilMs = 0;
+    this.rejectedUntilMs = 0;
     this.report({ operation: "refresh", outcome: "succeeded", environment });
     return { outcome: "refreshed", code: null };
   }
@@ -597,8 +624,12 @@ export class SquareDirectGateway {
     return { ...request, timeoutMs };
   }
 
-  private startCooldown(durationMs: number): void {
-    this.cooldownUntilMs = Math.max(this.cooldownUntilMs, this.nowMs() + durationMs);
+  private startNetworkCooldown(): void {
+    this.networkCooldownUntilMs = this.nowMs() + SQUARE_DIRECT_NETWORK_COOLDOWN_MS;
+  }
+
+  private stopDirectFor(durationMs: number): void {
+    this.rejectedUntilMs = Math.max(this.rejectedUntilMs, this.nowMs() + durationMs);
   }
 
   private elapsed(sinceMs: number): number {
@@ -630,6 +661,15 @@ export class SquareDirectGateway {
       }
     }
   }
+}
+
+/** POS API 没有回应，或前面的网关替它回了 5xx（不是我们的格式）。 */
+function isPosApiUnreachable(error: unknown): boolean {
+  return (
+    error instanceof HbposApiError &&
+    (error.code === "NO_HTTP_RESPONSE" ||
+      (error.apiEnvelope === false && (error.status ?? 0) >= 500))
+  );
 }
 
 function requestAborted(): HbposApiError {

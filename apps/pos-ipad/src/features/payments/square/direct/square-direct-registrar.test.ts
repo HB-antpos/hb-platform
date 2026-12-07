@@ -176,6 +176,30 @@ test("别的设备身份留下的记录只保留不处理，超过 30 天的不�
   assert.deepEqual(state.pending, [foreign]);
 });
 
+test("启动时没读到旧清单：不会被新付款整份覆盖，读得到之后两笔都补登", async () => {
+  const old = pendingItem("checkout-old");
+  const { registrar, state, clock } = setup(() => new Promise(() => undefined), [old]);
+  state.failLoadPending = true;
+  await assert.rejects(registrar.initialize());
+  await registrar.checkoutCreated("Production", "checkout-new");
+  assert.deepEqual(state.pending, [old], "还没读到旧的，就先不写");
+
+  state.failLoadPending = false;
+  await registrar.checkoutCompleted("Production", "checkout-new", "payment-new");
+  assert.deepEqual(new Set(state.pending.map((item) => item.checkoutId)), new Set(["checkout-old", "checkout-new"]));
+  assert.equal(registrar.pendingCount, 2);
+
+  // 之后没有新付款，进付款页也会再读一次。
+  const idle = setup(() => null, [pendingItem("checkout-1")]);
+  idle.state.failLoadPending = true;
+  await assert.rejects(idle.registrar.initialize());
+  idle.state.failLoadPending = false;
+  await idle.registrar.flush();
+  assert.deepEqual(idle.api.lines(), [ORIGIN]);
+  assert.deepEqual(idle.state.pending, []);
+  await clock.advance(0);
+});
+
 test("等登记有上限；刚试过的 10 秒内不重发；本机写不进清单也照常登记", async () => {
   const { registrar, clock, api, state } = setup(() => new Promise(() => undefined));
   state.failSave = true;
