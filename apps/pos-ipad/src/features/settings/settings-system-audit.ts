@@ -130,7 +130,12 @@ export class SettingsSystemAuditRecorder {
 
   /** 换绑凭据提交后按新终端身份记录；拿不到新身份时放弃，不回退旧 scope。 */
   public async recordAfterDeviceRebind(
-    input: Readonly<{ reasonCode: string; result: string }>,
+    input: Readonly<{
+      reasonCode: string;
+      result: string;
+      /** 追加在「旧 → 新」之后的脱敏补充（强行换店时写被跳过的阻断类别与数量）。 */
+      detail?: string | undefined;
+    }>,
   ): Promise<void> {
     this.scopeLeft = true;
     if (this.recorded) return;
@@ -145,7 +150,8 @@ export class SettingsSystemAuditRecorder {
           result: input.result,
           safeMessage:
             `${previous.storeCode}/${previous.deviceCode} -> ` +
-            `${next.storeCode}/${next.deviceCode}`,
+            `${next.storeCode}/${next.deviceCode}` +
+            (input.detail ? `; ${input.detail}` : ""),
         }),
       ]);
     } catch {

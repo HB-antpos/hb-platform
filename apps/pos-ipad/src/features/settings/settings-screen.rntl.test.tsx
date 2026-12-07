@@ -3038,6 +3038,51 @@ describe("SettingsScreen", () => {
     expect(screen.getByText("请联系主管检查同步记录。")).toBeTruthy();
   });
 
+  it("强行换店：阻断面板给危险按钮，确认框列出跳过项与后果，确认后跳过阻断", async () => {
+    const port = new ScreenSettingsPort();
+    port.pendingWorkSnapshot = {
+      ...clearPendingWorkSnapshot(),
+      pendingDurableWriteCount: 1,
+    };
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-nav-device"));
+    await fireEvent.changeText(
+      screen.getByTestId("settings-reregister-store"),
+      DEVICE_ACTIVATION_CODE,
+    );
+    await fireEvent.press(screen.getByTestId("settings-reregister-preview"));
+    await screen.findByTestId("settings-reregister-preview-card");
+    await fireEvent.press(screen.getByTestId("settings-reregister-request"));
+    await screen.findByTestId("settings-reregister-blockers");
+
+    const force = screen.getByTestId("settings-reregister-force");
+    expect(screen.getByText("强行换店")).toBeTruthy();
+    expect(
+      StyleSheet.flatten(force.props.style).minHeight,
+    ).toBeGreaterThanOrEqual(SETTINGS_MIN_TOUCH_TARGET);
+    await fireEvent.press(force);
+
+    await screen.findByTestId("settings-confirmation");
+    expect(screen.getByText("将被跳过：")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-reregister-force-skipped-pending-durable-writes"),
+    ).toBeTruthy();
+    expect(screen.getByText("• 未完成耐久写入  1 笔")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-reregister-force-warning").props.children,
+    ).toMatch(/不可撤销/u);
+    expect(screen.getByText("仍然强行换店")).toBeTruthy();
+    expect(port.forcedReregistrations).toBe(0);
+
+    await fireEvent.press(screen.getByTestId("settings-confirm"));
+    expect(port.forcedReregistrations).toBe(1);
+  });
+
   it.each([
     {
       body: "无法安全确认是否仍有本地业务；为保护数据，设备换店已被阻断。请重新检查。",
@@ -3083,6 +3128,8 @@ describe("SettingsScreen", () => {
     expect(screen.queryAllByTestId(/^settings-reregister-blocker-/)).toEqual(
       [],
     );
+    // 检查失败不是「本地数据挡住」，不给强行入口。
+    expect(screen.queryByTestId("settings-reregister-force")).toBeNull();
     expect(screen.getByText(recheck)).toBeTruthy();
 
     port.preflightFailure = false;
@@ -4236,6 +4283,7 @@ function createPresenter(port: ScreenSettingsPort): SettingsPresenter {
 }
 
 class ScreenSettingsPort implements SettingsControlPort {
+  public forcedReregistrations = 0;
   public readonly apiAddresses: string[] = [];
   public readonly apiAddressTests: string[] = [];
   public readonly connectedPrinters: string[] = [];
@@ -4426,9 +4474,14 @@ class ScreenSettingsPort implements SettingsControlPort {
     employeeBarcode?: string,
   ): Promise<SettingsDangerousActionResult> {
     if (action.kind === "reregister-device") {
-      const blockers = derivePendingWorkBlockers(this.pendingWorkSnapshot);
-      if (blockers.length > 0) {
-        return { status: "blocked", reason: "pending-local-data", blockers };
+      if (action.force) {
+        // 强行换店：与生产控制层一致，跳过本地待处理阻断。
+        this.forcedReregistrations += 1;
+      } else {
+        const blockers = derivePendingWorkBlockers(this.pendingWorkSnapshot);
+        if (blockers.length > 0) {
+          return { status: "blocked", reason: "pending-local-data", blockers };
+        }
       }
     }
     if (action.kind === "change-api-address") {

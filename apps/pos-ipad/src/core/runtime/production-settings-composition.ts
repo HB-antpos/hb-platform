@@ -178,6 +178,12 @@ export type ProductionSettingsCompositionInput = Readonly<{
   pendingData: Readonly<{
     read(): Promise<Omit<SettingsPendingDataSnapshot, "hasActiveCart">>;
   }>;
+  /** 换店检查前立即上传一轮本机待传数据（订单、审计、现金流水、日结）。 */
+  pendingUploads?:
+    | Readonly<{
+        drain(): Promise<unknown>;
+      }>
+    | undefined;
   apiConfiguration: Readonly<{
     /**
      * 仅允许开发构建在调试 API 时跨过本地待处理门禁。
@@ -699,6 +705,7 @@ export function createProductionSettingsComposition(
         });
       },
     },
+    pendingUploads: input.pendingUploads,
     apiConfiguration: input.apiConfiguration,
     device: input.device,
     receiptProfile: input.receiptProfile,

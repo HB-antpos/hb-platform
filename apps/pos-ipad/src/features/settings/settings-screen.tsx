@@ -140,6 +140,7 @@ export type SettingsScreenPresenter = Pick<
   | "requestAppRestart"
   | "requestCatalogReset"
   | "requestDeviceReregistration"
+  | "requestForcedDeviceReregistration"
   | "previewDeviceReregistration"
   | "requestDeviceRegistrationReset"
   | "requestEnableZeller"
@@ -4471,6 +4472,7 @@ function DevicePane({
               failed={state.deviceReregistrationPreflight.kind === "failed"}
               locale={locale}
               onBack={onBack}
+              onForce={() => presenter.requestForcedDeviceReregistration()}
               onOpenSyncHistory={onOpenSyncHistory}
               onRecheck={() => void presenter.requestDeviceReregistration()}
             />
@@ -4563,6 +4565,7 @@ function DeviceReregistrationBlockers({
   failed,
   locale,
   onBack,
+  onForce,
   onOpenSyncHistory,
   onRecheck,
 }: Readonly<{
@@ -4571,6 +4574,8 @@ function DeviceReregistrationBlockers({
   failed: boolean;
   locale: SettingsLocale;
   onBack: (() => void) | undefined;
+  /** 「强行换店」：只在确有本地阻断（非检查失败）时显示，点了先弹二次确认。 */
+  onForce?: (() => void) | undefined;
   onOpenSyncHistory: (() => void) | undefined;
   onRecheck(): void;
 }>) {
@@ -4675,6 +4680,16 @@ function DeviceReregistrationBlockers({
           onPress={onRecheck}
           testID="settings-reregister-recheck"
         />
+        {!failed && blockers.length > 0 && onForce ? (
+          <ActionButton
+            disabled={disabled}
+            icon="alert-octagon-outline"
+            label={t("device.blockers.force")}
+            onPress={onForce}
+            testID="settings-reregister-force"
+            tone="danger"
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -4781,6 +4796,11 @@ function ConfirmationCard({
   usePosThemeVersion();
   const requiresEmployeeScan =
     confirmation.kind === "reset-device-registration";
+  // 强行换店：确认框列出将被跳过的本机业务，并把「检查会阻断」的通用说明换成跳过后果。
+  const forcedBlockers =
+    confirmation.kind === "reregister-device" && confirmation.force
+      ? confirmation.force.blockers
+      : null;
   const [employeeBarcode, setEmployeeBarcode] = useState("");
   // 蓝牙扫码枪不经过键盘，打不进下面的员工条码框：等待扫码期间登记接收器，把整码填进输入框；
   // 仍由收银员点「确认」执行，扫码本身不触发清除注册。
@@ -4842,12 +4862,42 @@ function ConfirmationCard({
             )}
           </Text>
         ) : null}
-        <Text style={styles.confirmationBody}>
+        {forcedBlockers ? (
+          <View testID="settings-reregister-force-skipped">
+            <Text style={styles.confirmationBody}>
+              {settingsText(locale, "confirmation.forceSkipped")}
+            </Text>
+            {forcedBlockers.map((blocker) => (
+              <Text
+                key={blocker.code}
+                style={styles.confirmationBody}
+                testID={`settings-reregister-force-skipped-${blocker.code}`}
+              >
+                {`• ${settingsText(
+                  locale,
+                  DEVICE_REREGISTRATION_BLOCKER_COPY[blocker.code].label,
+                )}  ${
+                  blocker.kind === "count"
+                    ? settingsText(locale, "device.blockers.count", {
+                        count: blocker.count,
+                      })
+                    : settingsText(locale, "device.blockers.inProgress")
+                }`}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        <Text
+          style={styles.confirmationBody}
+          testID={forcedBlockers ? "settings-reregister-force-warning" : undefined}
+        >
           {settingsText(
             locale,
             requiresEmployeeScan
               ? "confirmation.resetDeviceBody"
-              : "confirmation.body",
+              : forcedBlockers
+                ? "confirmation.forceReregisterWarning"
+                : "confirmation.body",
           )}
         </Text>
         {requiresEmployeeScan ? (
@@ -4884,7 +4934,11 @@ function ConfirmationCard({
             disabled={busy || (requiresEmployeeScan && !employeeBarcode.trim())}
             label={settingsText(
               locale,
-              busy ? "action.checking" : "action.confirm",
+              busy
+                ? "action.checking"
+                : forcedBlockers
+                  ? "action.forceReregister"
+                  : "action.confirm",
             )}
             onPress={submit}
             size="button"

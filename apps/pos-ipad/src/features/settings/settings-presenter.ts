@@ -477,6 +477,11 @@ export type SettingsDangerousConfirmation =
       currentStoreCode: string;
       preview: SettingsDeviceActivationPreview;
       terminalName?: string;
+      /**
+       * 强行换店：跳过本机全部待处理阻断（仍在本机、不删除）。只能从「被本地数据挡住」
+       * 的检查结果进入；blockers 是确认框里展示给收银员的那份清单。
+       */
+      force?: Readonly<{ blockers: readonly PendingWorkBlocker[] }>;
     }>
   | Readonly<{ kind: "reset-device-registration" }>
   | Readonly<{ kind: "restart-app" }>;
@@ -3011,6 +3016,49 @@ export class SettingsPresenter {
         });
       }
     });
+  }
+
+  /**
+   * 「强行换店」：只在检查结果为「被本地数据挡住」时可用，弹出带跳过清单的二次确认。
+   * 确认后由控制层跳过本地阻断直接换店，跳过的类别与数量写进换店审计。
+   */
+  public requestForcedDeviceReregistration(): boolean {
+    if (this.catalogRefreshRunning()) {
+      this.patch({
+        confirmation: null,
+        deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
+        statusCode: "safety-check-failed",
+      });
+      return false;
+    }
+    if (!this.requirePermission(this.state.access.canReregisterDevice)) {
+      return false;
+    }
+    const preflight = this.state.deviceReregistrationPreflight;
+    if (preflight.kind !== "blocked") return false;
+    const activationCode = parseDeviceActivationCode(
+      this.state.deviceActivationCodeDraft,
+    );
+    const preview = this.state.deviceActivationPreview;
+    const terminalName = this.state.terminalNameDraft.trim();
+    if (!activationCode || !preview || preview.activationCode !== activationCode) {
+      this.patch({
+        confirmation: null,
+        deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
+        statusCode: "invalid-device-registration",
+      });
+      return false;
+    }
+    return this.requestConfirmation(
+      Object.freeze({
+        kind: "reregister-device" as const,
+        activationCode,
+        currentStoreCode: this.state.device.storeCode,
+        preview,
+        ...(terminalName ? { terminalName } : {}),
+        force: Object.freeze({ blockers: preflight.blockers }),
+      }),
+    );
   }
 
   public dismissDeviceReregistrationPreflight(): void {
