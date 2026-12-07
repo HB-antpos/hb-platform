@@ -107,7 +107,7 @@ public sealed class FaceTrafficService(
     private static readonly DateTime MinOverviewAnchor = new(2000, 1, 1);
 
     public async Task<FaceTrafficOverviewDto> GetOverviewAsync(
-        string storeCode, string? period, string? anchor, FaceMatchActor actor, CancellationToken cancellationToken = default)
+        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, CancellationToken cancellationToken = default)
     {
         var code = storeCode?.Trim();
         if (!BlazorApp.Api.Features.FaceCameras.FaceCameraRules.IsValidStoreCode(code))
@@ -120,6 +120,15 @@ public sealed class FaceTrafficService(
         if (periodName is not ("day" or "week" or "month"))
         {
             throw FaceMatchErrors.Invalid("period", "统计周期必须是 day、week 或 month。");
+        }
+
+        // compare 缺省 = 上一个相邻周期。lastWeek 只改 day 的对照日（上周同一天）；week / month 的对照期不受影响。
+        // 必须由客户端显式传：已安装的旧版 App 不传，且把对照日固定写成「昨天」，默认值一改它们就会标错。
+        var compareName = compare?.Trim();
+        var compareLastWeek = string.Equals(compareName, "lastWeek", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(compareName) && !compareLastWeek)
+        {
+            throw FaceMatchErrors.Invalid("compare", "对照方式只支持 lastWeek。");
         }
 
         var store = await FaceMatchStoreInfo.FindAsync(_db, code!, cancellationToken)
@@ -152,6 +161,7 @@ public sealed class FaceTrafficService(
         var (from, to) = ResolveOverviewPeriod(periodName, anchorDay);
         var (prevFrom, prevTo) = periodName switch
         {
+            "day" when compareLastWeek => (from.AddDays(-7), from.AddDays(-7)),
             "day" => (from.AddDays(-1), from.AddDays(-1)),
             "week" => (from.AddDays(-7), from.AddDays(-1)),
             // 上一整月：to 之前一天就是上月最后一天，再取其所在月。

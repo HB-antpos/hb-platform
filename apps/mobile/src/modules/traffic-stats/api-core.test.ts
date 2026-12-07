@@ -37,7 +37,12 @@ async function run() {
 
   // 带 anchor
   await api.fetchOverview({ storeCode: "1008", period: "day", anchor: "2026-10-10" });
-  assert.deepEqual(calls[1].config?.params, { store: "1008", period: "day", anchor: "2026-10-10" });
+  // 日视图固定请求「上周同一天」对照；周 / 月不带 compare
+  assert.deepEqual(calls[1].config?.params, { store: "1008", period: "day", anchor: "2026-10-10", compare: "lastWeek" });
+  await api.fetchOverview({ storeCode: "1008", period: "day" });
+  assert.deepEqual(calls[2].config?.params, { store: "1008", period: "day", compare: "lastWeek" });
+  await api.fetchOverview({ storeCode: "1008", period: "month" });
+  assert.deepEqual(calls[3].config?.params, { store: "1008", period: "month" });
 
   // 入口守卫
   const allow = (code: string) => code === "StoreTraffic.View";

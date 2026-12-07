@@ -125,6 +125,71 @@ public sealed class FaceTrafficOverviewTests : IDisposable
         Assert.Equal("2026-10-14", result.Today);
     }
 
+    [Fact]
+    public async Task day_对照上周同一天_只取那一天_不混入中间几天()
+    {
+        Bucket("1013", "2026-10-14T01:00:00", capture: 20);   // 今天（周三）本地 11:00
+        Bucket("1013", "2026-10-13T01:00:00", capture: 6);    // 昨天，不应进对照
+        Bucket("1013", "2026-10-07T01:00:00", capture: 9);    // 上周三本地 11:00
+        Bucket("1013", "2026-10-07T13:00:00", capture: 3);    // 上周三本地 23:00
+        Bucket("1013", "2026-10-07T14:00:00", capture: 5);    // 本地已是上周四 00:00
+        Bucket("1013", "2026-10-06T13:00:00", capture: 4);    // 本地还是上周二 23:00
+
+        var result = await Overview("1013", "day", null, "lastWeek");
+
+        Assert.Equal(("2026-10-14", "2026-10-14"), (result.From, result.To));
+        Assert.Equal(("2026-10-07", "2026-10-07"), (result.PrevFrom, result.PrevTo));
+        Assert.Equal(20, result.Current.Total.VisitCount);
+        Assert.Equal("2026-10-07", Assert.Single(result.Previous.Days).Date);
+        Assert.Equal(9, Hour(result.Previous, 11).VisitCount);
+        Assert.Equal(3, Hour(result.Previous, 23).VisitCount);
+        Assert.Equal(12, result.Previous.Total.VisitCount);
+    }
+
+    [Fact]
+    public async Task day_历史日对照上周同一天_跨月()
+    {
+        var result = await Overview("1013", "day", "2026-10-01", "lastweek");   // 大小写不敏感
+
+        Assert.False(result.IsCurrent);
+        Assert.Equal(("2026-09-24", "2026-09-24"), (result.PrevFrom, result.PrevTo));
+    }
+
+    [Fact]
+    public async Task day_对照上周同一天_跨夏令时开始日_按门店本地日归并()
+    {
+        // 悉尼 2026-10-04 进入夏令时：对照日 10-03 是 UTC+10，当天 10-10 是 UTC+11，本地 11 点对本地 11 点。
+        Bucket("2001", "2026-10-03T01:00:00", capture: 7);    // 10-03 本地 11:00（UTC+10）
+        Bucket("2001", "2026-10-10T00:00:00", capture: 8);    // 10-10 本地 11:00（UTC+11）
+
+        var result = await Overview("2001", "day", "2026-10-10", "lastWeek");
+
+        Assert.Equal("2026-10-03", result.PrevFrom);
+        Assert.Equal(8, Hour(result.Current, 11).VisitCount);
+        Assert.Equal(7, Hour(result.Previous, 11).VisitCount);
+    }
+
+    [Fact]
+    public async Task week与month_带lastWeek_对照期不变()
+    {
+        var week = await Overview("1013", "week", null, "lastWeek");
+        var month = await Overview("1013", "month", null, "lastWeek");
+
+        Assert.Equal(("2026-10-05", "2026-10-11"), (week.PrevFrom, week.PrevTo));
+        Assert.Equal(("2026-09-01", "2026-09-30"), (month.PrevFrom, month.PrevTo));
+    }
+
+    [Fact]
+    public async Task compare不支持的取值_400_空白按缺省()
+    {
+        var ex = await Assert.ThrowsAsync<FaceMatchException>(() => Overview("1013", "day", null, "lastYear"));
+        var blank = await Overview("1013", "day", null, " ");
+
+        Assert.Equal(400, ex.StatusCode);
+        Assert.Equal("FACE_MATCH_FIELD_INVALID", ex.Code);
+        Assert.Equal("2026-10-13", blank.PrevFrom);
+    }
+
     // ---------- week ----------
 
     [Fact]
@@ -458,8 +523,8 @@ public sealed class FaceTrafficOverviewTests : IDisposable
 
     // ---------- 辅助 ----------
 
-    private Task<FaceTrafficOverviewDto> Overview(string store, string period, string? anchor) =>
-        _h.Traffic.GetOverviewAsync(store, period, anchor, FaceMatchTestHarness.Admin);
+    private Task<FaceTrafficOverviewDto> Overview(string store, string period, string? anchor, string? compare = null) =>
+        _h.Traffic.GetOverviewAsync(store, period, anchor, FaceMatchTestHarness.Admin, compare);
 
     private static FaceTrafficOverviewCountsDto Hour(FaceTrafficOverviewSegmentDto segment, int hour) =>
         segment.Hours.Single(h => h.Hour == hour).Counts;
