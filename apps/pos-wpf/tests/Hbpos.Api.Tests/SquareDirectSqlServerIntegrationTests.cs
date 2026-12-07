@@ -85,6 +85,68 @@ public sealed class SquareDirectSqlServerIntegrationTests : IAsyncLifetime
         Assert.False(await repository.IsServerRefundAsync("Sandbox", "ref-1", default));
     }
 
+    // 退款时补付款号只带付款号，其余参数是空串或 null：其他列必须原样保留，不能因为空参数报类型错误。
+    [LinklyLineSqlServerFact]
+    public async Task Linking_only_the_payment_keeps_every_other_session_column()
+    {
+        await new SqlSugarSquareWebhookSchemaInitializer(new SqlSugarSquareWebhookSchemaSqlExecutor(CreateContext())).InitializeAsync();
+        var repository = new SqlSugarSquareCheckoutSessionRepository(CreateContext());
+
+        await AssertLinkingOnlyAddsPaymentAsync(repository, "PENDING");
+        await AssertLinkingOnlyAddsPaymentAsync(repository, "COMPLETED");
+    }
+
+    private static async Task AssertLinkingOnlyAddsPaymentAsync(
+        SqlSugarSquareCheckoutSessionRepository repository,
+        string status)
+    {
+        var checkoutId = $"chk-{status}";
+        var paymentId = $"pay-{status}";
+        await repository.UpsertCheckoutSessionAsync(
+            new SquareCheckoutSessionRecord
+            {
+                Environment = "Production",
+                CheckoutId = checkoutId,
+                Status = status,
+                Amount = 1299,
+                Currency = "AUD",
+                DeviceId = "device-1",
+                LocationId = "location-1",
+                OriginStoreCode = "2010",
+                OriginDeviceCode = "POS_2010_0645",
+                RawCheckoutJson = "{\"original\":true}",
+                LastEventId = "event-1",
+                UpdatedAt = new DateTimeOffset(2026, 12, 7, 8, 52, 10, TimeSpan.Zero)
+            },
+            default);
+        var before = (await repository.GetCheckoutSessionAsync("Production", checkoutId, default))!;
+        var link = new SquareCheckoutSessionRecord
+        {
+            Environment = before.Environment,
+            CheckoutId = before.CheckoutId,
+            PaymentId = paymentId,
+            PaymentIdsJson = $"[\"{paymentId}\"]",
+            RawCheckoutJson = "{}",
+            UpdatedAt = before.UpdatedAt
+        };
+
+        // 别的设备补不进来。
+        Assert.False(await repository.RefreshCheckoutSessionFromLookupAsync(link, "2010", "POS_2010_0243", default));
+        Assert.Null(await repository.GetCheckoutSessionByPaymentIdAsync("Production", paymentId, default));
+        Assert.True(await repository.RefreshCheckoutSessionFromLookupAsync(link, "2010", "POS_2010_0645", default));
+
+        var after = (await repository.GetCheckoutSessionByPaymentIdAsync("Production", paymentId, default))!;
+        Assert.Equal(paymentId, after.PaymentId);
+        Assert.Equal($"[\"{paymentId}\"]", after.PaymentIdsJson);
+        Assert.Equal(
+            (before.CheckoutId, before.Status, before.Amount, before.Currency, before.DeviceId, before.LocationId),
+            (after.CheckoutId, after.Status, after.Amount, after.Currency, after.DeviceId, after.LocationId));
+        Assert.Equal(
+            (before.OriginStoreCode, before.OriginDeviceCode, before.RawCheckoutJson, before.LastEventId, before.UpdatedAt),
+            (after.OriginStoreCode, after.OriginDeviceCode, after.RawCheckoutJson, after.LastEventId, after.UpdatedAt));
+        Assert.Equal((status, 1299L), (after.Status, after.Amount));
+    }
+
     private HbposSqlSugarContext CreateContext()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

@@ -41,6 +41,12 @@ public interface ISquareTerminalBackendService
         string paymentId,
         CancellationToken cancellationToken);
 
+    /// <summary>向 Square 查这笔付款是哪个终端结账收的；查无此付款或不是终端结账收的返回 null。</summary>
+    Task<string?> GetPaymentCheckoutIdAsync(
+        string environment,
+        string paymentId,
+        CancellationToken cancellationToken);
+
     Task<SquareCheckoutStatusResponse> CancelCheckoutAsync(
         string checkoutId,
         SquareCheckoutActionRequest request,

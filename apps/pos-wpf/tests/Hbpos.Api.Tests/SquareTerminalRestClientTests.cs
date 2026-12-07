@@ -242,6 +242,32 @@ public sealed class SquareTerminalRestClientTests
         Assert.Equal(["refund-a", "refund-b"], response.RefundIds);
     }
 
+    [Theory]
+    [InlineData("""{"payment":{"id":"payment-001","terminal_checkout_id":"checkout-001"}}""", "checkout-001")]
+    // 不是终端收的款（例如网上付款）没有结账号。
+    [InlineData("""{"payment":{"id":"payment-001"}}""", null)]
+    [InlineData("""{"payment":{"id":"payment-001","terminal_checkout_id":" "}}""", null)]
+    // 返回了别的付款：不能用它的结账号。
+    [InlineData("""{"payment":{"id":"payment-002","terminal_checkout_id":"checkout-002"}}""", null)]
+    [InlineData("{}", null)]
+    public async Task GetPaymentCheckoutIdAsync_ReadsCheckoutOfRequestedPayment(string json, string? expected)
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse(json));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(httpClient);
+
+        var checkoutId = await client.GetPaymentCheckoutIdAsync(
+            "Production",
+            "secret-square-token",
+            "payment-001",
+            CancellationToken.None);
+
+        Assert.Equal(expected, checkoutId);
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
+        Assert.Equal("https://connect.squareup.com/v2/payments/payment-001", handler.LastRequest.RequestUri!.AbsoluteUri);
+        Assert.Equal("secret-square-token", handler.LastRequest.Headers.Authorization?.Parameter);
+    }
+
     [Fact]
     public async Task GetDevicesAsync_MapsOfficialDeviceAttributesAndStatus()
     {

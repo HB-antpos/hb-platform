@@ -522,6 +522,199 @@ public sealed class SquareControllerTests
 
         Assert.IsType<OkObjectResult>(result.Result);
         Assert.Equal(1, backendService.CreateRefundCalls);
+        // 本地已有付款号的门店不应多问一次 Square。
+        Assert.Equal(0, backendService.GetPaymentCheckoutIdCalls);
+    }
+
+    [Fact]
+    public async Task CreateRefund_WhenPaymentWasNeverLinked_LinksItFromSquareBeforeRefunding()
+    {
+        // 用自己 Square 账户的门店收不到通知，会话上一直没有付款号（2010 店）。
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        var session = CreateCheckoutSession("S01", "POS-01");
+        session.Amount = 1299;
+        session.RawCheckoutJson = "{\"original\":true}";
+        await repository.UpsertCheckoutSessionAsync(session, CancellationToken.None);
+        string? linkedWhenRefunding = null;
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = paymentId =>
+                Task.FromResult<string?>(paymentId == "payment-001" ? "checkout-001" : null),
+            OnCreateRefund = () => linkedWhenRefunding = Assert.Single(repository.Sessions).PaymentId
+        };
+        var controller = CreateController(repository, backendService);
+
+        var first = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+        var retry = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(first.Result);
+        Assert.IsType<OkObjectResult>(retry.Result);
+        Assert.Equal("payment-001", linkedWhenRefunding);
+        Assert.Equal(2, backendService.CreateRefundCalls);
+        // 补上之后重试不再问 Square：反查失败才能确定代表退款没有发出。
+        Assert.Equal(1, backendService.GetPaymentCheckoutIdCalls);
+        var linked = Assert.Single(repository.Sessions);
+        Assert.Equal("PENDING", linked.Status);
+        Assert.Equal(1299, linked.Amount);
+        Assert.Equal("{\"original\":true}", linked.RawCheckoutJson);
+        Assert.Equal(new DateTimeOffset(2026, 7, 14, 0, 0, 0, TimeSpan.Zero), linked.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData("S02", "POS-01")]
+    [InlineData("S01", "POS-02")]
+    [InlineData(null, null)]
+    public async Task CreateRefund_WhenUnlinkedPaymentIsNotFromThisDevice_IsRejectedWithoutLinking(
+        string? originStoreCode,
+        string? originDeviceCode)
+    {
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession(originStoreCode, originDeviceCode),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => Task.FromResult<string?>("checkout-001")
+        };
+        var controller = CreateController(repository, backendService);
+
+        var result = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+
+        AssertRefundForbidden(result, backendService);
+        Assert.Null(Assert.Single(repository.Sessions).PaymentId);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("checkout-unknown")]
+    public async Task CreateRefund_WhenSquareCannotTiePaymentToLocalCheckout_IsRejected(string? checkoutId)
+    {
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession("S01", "POS-01"),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => Task.FromResult(checkoutId)
+        };
+        var controller = CreateController(repository, backendService);
+
+        var result = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+
+        AssertRefundForbidden(result, backendService);
+    }
+
+    [Fact]
+    public async Task CreateRefund_WhenPaymentCannotBeSavedToCheckout_IsRejected()
+    {
+        var repository = new InMemorySquareCheckoutSessionRepository { RejectRefresh = true };
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession("S01", "POS-01"),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => Task.FromResult<string?>("checkout-001")
+        };
+        var controller = CreateController(repository, backendService);
+
+        var result = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+
+        AssertRefundForbidden(result, backendService);
+    }
+
+    [Fact]
+    public async Task CreateRefund_WhenSquareLookupFails_ReturnsUpstreamErrorWithoutRefunding()
+    {
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession("S01", "POS-01"),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => throw new SquareTerminalRestException(
+                HttpStatusCode.ServiceUnavailable,
+                "Square lookup failed.")
+        };
+        var controller = CreateController(repository, backendService);
+
+        var result = await controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None);
+
+        var failure = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status502BadGateway, failure.StatusCode);
+        Assert.Equal(
+            "SQUARE_UPSTREAM_REQUEST_FAILED",
+            Assert.IsType<ApiResult<SquareRefundResponse>>(failure.Value).ErrorCode);
+        Assert.Equal(0, backendService.CreateRefundCalls);
+        Assert.Null(Assert.Single(repository.Sessions).PaymentId);
+    }
+
+    [Fact]
+    public async Task CreateRefund_WhenSquareIsUnreachable_DoesNotRefund()
+    {
+        // 断网和超时不是 Square 的答复，照旧由全局异常处理返回 500；这里只保证不会接着退款。
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession("S01", "POS-01"),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => throw new HttpRequestException("Square is unreachable.")
+        };
+        var controller = CreateController(repository, backendService);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            controller.CreateRefund(CreateRefundRequest("payment-001"), CancellationToken.None));
+
+        Assert.Equal(0, backendService.CreateRefundCalls);
+    }
+
+    [Fact]
+    public async Task CreateRefund_WithBlankPaymentId_IsRejectedWithoutAskingSquare()
+    {
+        var backendService = new CapturingSquareTerminalBackendService();
+        var controller = CreateController(new InMemorySquareCheckoutSessionRepository(), backendService);
+
+        var result = await controller.CreateRefund(CreateRefundRequest(" "), CancellationToken.None);
+
+        AssertRefundForbidden(result, backendService);
+        Assert.Equal(0, backendService.GetPaymentCheckoutIdCalls);
+    }
+
+    [Fact]
+    public async Task GetPayment_WhenPaymentWasNeverLinked_LinksItFromSquare()
+    {
+        // 退款结果丢失后的恢复要先查付款，同样不能卡在归属上。
+        var repository = new InMemorySquareCheckoutSessionRepository();
+        await repository.UpsertCheckoutSessionAsync(
+            CreateCheckoutSession("S01", "POS-01"),
+            CancellationToken.None);
+        var backendService = new CapturingSquareTerminalBackendService
+        {
+            PaymentCheckoutId = _ => Task.FromResult<string?>("checkout-001"),
+            PaymentResponse = new SquarePaymentStatusDto("payment-001", Status: "COMPLETED")
+        };
+        var controller = CreateController(repository, backendService);
+
+        var result = await controller.GetPayment("payment-001", "Production", CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(1, backendService.GetPaymentCalls);
+        Assert.Equal("payment-001", Assert.Single(repository.Sessions).PaymentId);
+    }
+
+    private static SquareRefundRequest CreateRefundRequest(string paymentId) =>
+        new("Production", "idem-refund-lookup", paymentId, new SquareMoneyDto(1299, "AUD"));
+
+    private static void AssertRefundForbidden(
+        ActionResult<ApiResult<SquareRefundResponse>> result,
+        CapturingSquareTerminalBackendService backendService)
+    {
+        var forbidden = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+        Assert.Equal(
+            "DEVICE_SCOPE_FORBIDDEN",
+            Assert.IsType<ApiResult<SquareRefundResponse>>(forbidden.Value).ErrorCode);
+        Assert.Equal(0, backendService.CreateRefundCalls);
     }
 
     [Fact]
@@ -1253,6 +1446,11 @@ public sealed class SquareControllerTests
             throw exceptionFactory();
         }
 
+        public Task<string?> GetPaymentCheckoutIdAsync(string environment, string paymentId, CancellationToken cancellationToken)
+        {
+            throw exceptionFactory();
+        }
+
         public Task<SquareCheckoutStatusResponse> CancelCheckoutAsync(string checkoutId, SquareCheckoutActionRequest request, CancellationToken cancellationToken)
         {
             throw exceptionFactory();
@@ -1287,6 +1485,10 @@ public sealed class SquareControllerTests
 
         public SquarePaymentStatusDto? PaymentResponse { get; init; }
 
+        public Func<string, Task<string?>>? PaymentCheckoutId { get; init; }
+
+        public Action? OnCreateRefund { get; init; }
+
         public int CreateDeviceCodeCalls { get; private set; }
 
         public int CreateCheckoutCalls { get; private set; }
@@ -1294,6 +1496,8 @@ public sealed class SquareControllerTests
         public int GetCheckoutCalls { get; private set; }
 
         public int GetPaymentCalls { get; private set; }
+
+        public int GetPaymentCheckoutIdCalls { get; private set; }
 
         public int CreateRefundCalls { get; private set; }
 
@@ -1357,6 +1561,12 @@ public sealed class SquareControllerTests
             return Task.FromResult(PaymentResponse);
         }
 
+        public Task<string?> GetPaymentCheckoutIdAsync(string environment, string paymentId, CancellationToken cancellationToken)
+        {
+            GetPaymentCheckoutIdCalls++;
+            return PaymentCheckoutId?.Invoke(paymentId) ?? Task.FromResult<string?>(null);
+        }
+
         public Task<SquareCheckoutStatusResponse> CancelCheckoutAsync(string checkoutId, SquareCheckoutActionRequest request, CancellationToken cancellationToken)
         {
             throw new NotImplementedException();
@@ -1370,6 +1580,7 @@ public sealed class SquareControllerTests
         public Task<SquareRefundResponse> CreateRefundAsync(SquareRefundRequest request, CancellationToken cancellationToken)
         {
             CreateRefundCalls++;
+            OnCreateRefund?.Invoke();
             return Task.FromResult(new SquareRefundResponse(
                 "refund-001",
                 request.Environment,
@@ -1402,6 +1613,8 @@ public sealed class SquareControllerTests
             new(StringComparer.OrdinalIgnoreCase);
 
         public IReadOnlyCollection<SquareCheckoutSessionRecord> Sessions => sessions.Values;
+
+        public bool RejectRefresh { get; init; }
 
         public Task<SquareCheckoutSessionRecord?> BindCheckoutOriginAsync(
             string environment,
@@ -1450,7 +1663,8 @@ public sealed class SquareControllerTests
             CancellationToken cancellationToken)
         {
             var key = $"{session.Environment}::{session.CheckoutId}";
-            if (!sessions.TryGetValue(key, out var existing) ||
+            if (RejectRefresh ||
+                !sessions.TryGetValue(key, out var existing) ||
                 !string.Equals(existing.OriginStoreCode, originStoreCode, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(existing.OriginDeviceCode, originDeviceCode, StringComparison.OrdinalIgnoreCase))
             {
