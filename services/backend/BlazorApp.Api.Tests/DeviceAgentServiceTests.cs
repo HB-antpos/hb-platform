@@ -355,6 +355,8 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         var staleDevice = await service.AuthenticateAsync(enrolled.DeviceId, enrolled.DeviceKey);
         Assert.NotNull(staleDevice);
         Assert.Equal(20, CashierVersion(await service.GetDevicePolicyAsync(staleDevice!)));
+        var beforeChange = (await service.GetDevicePolicyAsync(staleDevice!)).Data!;
+        Assert.Equal(StoreCode, beforeChange.StoreCode);
 
         var changed = await service.ChangeDeviceStoreAsync(
             enrolled.DeviceId.ToUpperInvariant(),
@@ -368,6 +370,10 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         Assert.NotNull(fresh);
         Assert.Equal("1012", fresh!.StoreCode);
         Assert.Equal(21, CashierVersion(await service.GetDevicePolicyAsync(fresh)));
+        // 策略里带着新门店号，平板照它更新屏幕上显示的门店；改门店不升策略版本。
+        var afterChange = (await service.GetDevicePolicyAsync(fresh)).Data!;
+        Assert.Equal("1012", afterChange.StoreCode);
+        Assert.Equal(beforeChange.PolicyVersion, afterChange.PolicyVersion);
 
         // 心跳只写它带来的列：拿着旧门店那一行写心跳，门店仍是新的。
         Assert.True((await service.RecordHeartbeatAsync(staleDevice!, Json("{\"agentVersionCode\":2}"))).Success);
@@ -1082,6 +1088,7 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
             new DeviceAgentWirePolicy
             {
                 PolicyVersion = 3,
+                StoreCode = "1042",
                 Apps =
                 [
                     new DeviceAgentWireApp
@@ -1124,6 +1131,7 @@ public sealed partial class DeviceAgentServiceTests : IDisposable
         var root = document.RootElement;
 
         Assert.Equal(3, root.GetProperty("policyVersion").GetInt64());
+        Assert.Equal("1042", root.GetProperty("storeCode").GetString());
         var app = root.GetProperty("apps")[0];
         Assert.Equal("com.hbweb.posipad", app.GetProperty("package").GetString());
         Assert.Equal(20, app.GetProperty("versionCode").GetInt64());

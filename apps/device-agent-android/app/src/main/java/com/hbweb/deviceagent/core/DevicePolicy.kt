@@ -82,6 +82,11 @@ data class DevicePolicy(
    * （不进 [problems]：那里记的是「已忽略 / 已按默认处理」的项，这里没有默认值可按）。
    */
   val lostMode: LostDirective = LostDirective.Keep("lostMode：策略里没有这一节，维持现状"),
+  /**
+   * 这台平板在总部登记的门店号，只用来更新屏幕上显示的门店。
+   * 旧版主后台不带、为 null 或读不懂时是 null，本机沿用原来记着的。
+   */
+  val storeCode: String? = null,
 )
 
 class PolicyFormatException(message: String) : Exception(message)
@@ -144,8 +149,15 @@ object PolicyParser {
     val findDevice = FindDevicePolicyParser.parse(root, problems)
     val battery = BatteryPolicyParser.parse(root, problems)
     val lostMode = LostModePolicyParser.parse(root)
-    return DevicePolicy(policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery, lostMode)
+    return DevicePolicy(
+      policyVersion, apps, systemUpdate, restrictions, problems, screen, kiosk, findDevice, battery, lostMode,
+      storeCode = parseStoreCode(root),
+    )
   }
+
+  /** 只认非空字符串。不用 optString：它会把 JSON null 读成字符串 "null"，那会直接显示在屏幕上。 */
+  private fun parseStoreCode(root: JSONObject): String? =
+    (root.opt("storeCode") as? String)?.trim()?.ifEmpty { null }
 
   /** 没带或是 null 就是两项都不管；带了但不是对象时同样不管，并上报让总部发现。 */
   private fun parseScreen(root: JSONObject, problems: MutableList<String>): ScreenPolicy {

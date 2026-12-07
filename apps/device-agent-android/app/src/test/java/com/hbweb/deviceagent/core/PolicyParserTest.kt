@@ -174,4 +174,17 @@ class PolicyParserTest {
     assertFalse(policy.kiosk.blockDebugging)
     assertEquals(2, policy.problems.size)
   }
+
+  @Test
+  fun `门店号照策略读_没带或读不懂时为空且不算问题`() {
+    fun policy(json: String) = PolicyParser.parse("""{ "policyVersion": 1 $json }""")
+
+    assertEquals("1013", policy(""", "storeCode": "1013" """).storeCode)
+    assertEquals("1013", policy(""", "storeCode": " 1013 " """).storeCode)
+    // 旧版主后台不带这一项；null、空串、形状不对都不能冲掉本机记着的门店号，更不能显示成 "null"。
+    for (absent in listOf("", """, "storeCode": null""", """, "storeCode": "  " """, """, "storeCode": {}""")) {
+      assertNull(absent, policy(absent).storeCode)
+      assertTrue(absent, policy(absent).problems.isEmpty())
+    }
+  }
 }

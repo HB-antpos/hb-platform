@@ -149,6 +149,13 @@ public sealed record DeviceAgentWaitResponse(bool HasCommands, bool Enabled, boo
 public sealed class DeviceAgentWirePolicy
 {
     public long PolicyVersion { get; init; }
+
+    /// <summary>
+    /// 这台平板在总部登记的门店号。管家只拿它更新屏幕上显示的门店，不参与任何判断（范围都由服务端算好再下发）。
+    /// 旧版管家不认识这一项，直接忽略。
+    /// </summary>
+    public string? StoreCode { get; init; }
+
     public List<DeviceAgentWireApp> Apps { get; init; } = new();
     public DeviceAgentSystemUpdatePolicy SystemUpdate { get; init; } = new();
     public List<string> Restrictions { get; init; } = new();
