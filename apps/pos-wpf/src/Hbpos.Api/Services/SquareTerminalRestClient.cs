@@ -72,6 +72,13 @@ public interface ISquareTerminalRestClient
         string paymentId,
         CancellationToken cancellationToken);
 
+    /// <summary>这笔付款是哪个终端结账收的；不是终端结账收的返回 null。只在服务端内部用，不进对外契约。</summary>
+    Task<string?> GetPaymentCheckoutIdAsync(
+        string environment,
+        string accessToken,
+        string paymentId,
+        CancellationToken cancellationToken);
+
     Task<SquareRefundResponse> CreateRefundAsync(
         string environment,
         string accessToken,
@@ -361,6 +368,27 @@ public sealed class HttpSquareTerminalRestClient(
             "payment",
             MapPayment,
             cancellationToken);
+    }
+
+    public async Task<string?> GetPaymentCheckoutIdAsync(
+        string environment,
+        string accessToken,
+        string paymentId,
+        CancellationToken cancellationToken)
+    {
+        var checkoutId = await SendOptionalAsync(
+            HttpMethod.Get,
+            environment,
+            accessToken,
+            $"payments/{Uri.EscapeDataString(paymentId)}",
+            body: null,
+            "payment",
+            // 返回的不是要查的那笔付款时当作没有结账号：这个结果会用来放行退款，不能拿别的付款的归属。
+            payment => string.Equals(TryGetString(payment, "id"), paymentId, StringComparison.Ordinal)
+                ? TryGetString(payment, "terminal_checkout_id") ?? string.Empty
+                : string.Empty,
+            cancellationToken);
+        return NormalizeOptionalText(checkoutId);
     }
 
     public Task<SquareRefundResponse> CreateRefundAsync(

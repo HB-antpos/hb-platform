@@ -289,6 +289,8 @@ public sealed class SquareDirectControllerTests
 
         public Task<SquarePaymentStatusDto?> GetPaymentAsync(string environment, string paymentId, CancellationToken cancellationToken) => throw Unexpected();
 
+        public Task<string?> GetPaymentCheckoutIdAsync(string environment, string paymentId, CancellationToken cancellationToken) => throw Unexpected();
+
         public Task<SquareCheckoutStatusResponse> CancelCheckoutAsync(string checkoutId, SquareCheckoutActionRequest request, CancellationToken cancellationToken) => throw Unexpected();
 
         public Task<SquareCheckoutStatusResponse> DismissCheckoutAsync(string checkoutId, SquareCheckoutActionRequest request, CancellationToken cancellationToken) => throw Unexpected();

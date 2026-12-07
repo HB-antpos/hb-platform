@@ -782,6 +782,29 @@ public sealed class SquareController(
             ? await checkoutSessionRepository.GetCheckoutSessionAsync(environment, checkoutId, cancellationToken)
             : await checkoutSessionRepository.GetCheckoutSessionByPaymentIdAsync(environment, paymentId!, cancellationToken);
 
+        // 会话上的付款号平时由 Square 通知补上。用自己 Square 账户的门店收不到通知，本地按付款号查不到，
+        // 要先问 Square 这笔付款是哪个结账收的，再拿那个结账的登记来源做下面同样的校验。
+        // 只看付款自带的结账号，不查结账：Square 的终端结账只能查 30 天，超过后就退不了了。
+        var linkPayment = session is null && !string.IsNullOrWhiteSpace(paymentId);
+        if (linkPayment)
+        {
+            string? paymentCheckoutId = null;
+            var lookup = await ExecuteBackendAsync<T>("payment-checkout", async service =>
+            {
+                paymentCheckoutId = await service.GetPaymentCheckoutIdAsync(environment, paymentId!, cancellationToken);
+                return default!;
+            });
+            if (lookup.Result is not OkObjectResult)
+            {
+                // 没问到答案：按上游错误返回，既不放行，也不谎称是别的设备收的。
+                return lookup;
+            }
+
+            session = paymentCheckoutId is null
+                ? null
+                : await checkoutSessionRepository.GetCheckoutSessionAsync(environment, paymentCheckoutId, cancellationToken);
+        }
+
         // 历史无来源行必须关闭续接权限；不能用当前收银员身份猜测或补写来源。
         if (session is null ||
             string.IsNullOrWhiteSpace(session.OriginStoreCode) ||
@@ -793,7 +816,46 @@ public sealed class SquareController(
                 "Square checkout belongs to a different POS device or has no trusted origin scope.");
         }
 
+        // 付款号必须先存好再放行退款：这样反查失败就一定代表退款还没发出，重试也不用再问 Square。
+        if (linkPayment &&
+            !await LinkPaymentToCheckoutSessionAsync(session, paymentId!, scope.StoreCode!, scope.DeviceCode!, cancellationToken))
+        {
+            return DeviceAuthorizationExtensions.DeviceScopeForbidden<T>(
+                "Square checkout belongs to a different POS device or has no trusted origin scope.");
+        }
+
         return null;
+    }
+
+    private async Task<bool> LinkPaymentToCheckoutSessionAsync(
+        SquareCheckoutSessionRecord session,
+        string paymentId,
+        string originStoreCode,
+        string originDeviceCode,
+        CancellationToken cancellationToken)
+    {
+        // 只补付款号：状态、金额等留空，更新时间沿用原值，会话其余内容保持不变。
+        var linked = await checkoutSessionRepository!.RefreshCheckoutSessionFromLookupAsync(
+            new SquareCheckoutSessionRecord
+            {
+                Environment = session.Environment,
+                CheckoutId = session.CheckoutId,
+                PaymentId = paymentId,
+                PaymentIdsJson = JsonSerializer.Serialize(new[] { paymentId }),
+                RawCheckoutJson = "{}",
+                UpdatedAt = session.UpdatedAt
+            },
+            originStoreCode,
+            originDeviceCode,
+            cancellationToken);
+        logger.LogInformation(
+            "Square payment {PaymentId} looked up for checkout {CheckoutId} of store {StoreCode} device {DeviceCode}. Linked={Linked}",
+            paymentId,
+            session.CheckoutId,
+            originStoreCode,
+            originDeviceCode,
+            linked);
+        return linked;
     }
 
     private async Task<ActionResult<ApiResult<T>>> ExecuteBackendCoreAsync<T>(

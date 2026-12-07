@@ -435,6 +435,55 @@ public sealed class SquareTerminalBackendServiceTests
     }
 
     [Fact]
+    public async Task GetPaymentCheckoutIdAsync_UsesActiveTokenAndReturnsCheckoutId()
+    {
+        var service = CreatePaymentCheckoutLookupService((environment, accessToken, paymentId, _) =>
+        {
+            Assert.Equal("Production", environment);
+            Assert.Equal("token-store", accessToken);
+            Assert.Equal("payment-001", paymentId);
+            return Task.FromResult<string?>("checkout-001");
+        });
+
+        Assert.Equal(
+            "checkout-001",
+            await service.GetPaymentCheckoutIdAsync("production", "payment-001", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetPaymentCheckoutIdAsync_WhenSquareHasNoSuchPayment_ReturnsNull()
+    {
+        var service = CreatePaymentCheckoutLookupService((_, _, _, _) =>
+            throw new SquareTerminalRestException(HttpStatusCode.NotFound, "Payment not found."));
+
+        Assert.Null(await service.GetPaymentCheckoutIdAsync("Production", "payment-001", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task GetPaymentCheckoutIdAsync_WhenSquareDoesNotAnswer_Throws(HttpStatusCode statusCode)
+    {
+        // 没问到答案不等于「没有归属」，不能吞成 null。
+        var service = CreatePaymentCheckoutLookupService((_, _, _, _) =>
+            throw new SquareTerminalRestException(statusCode, "Square lookup failed."));
+
+        var exception = await Assert.ThrowsAsync<SquareTerminalRestException>(() =>
+            service.GetPaymentCheckoutIdAsync("Production", "payment-001", CancellationToken.None));
+
+        Assert.Equal(statusCode, exception.StatusCode);
+    }
+
+    private static SquareTerminalBackendService CreatePaymentCheckoutLookupService(
+        Func<string, string, string, CancellationToken, Task<string?>> handler)
+    {
+        return new SquareTerminalBackendService(
+            new RecordingSquareTokenService(new SquareTokenResponse("Production", "token-store", DateTimeOffset.UtcNow)),
+            new FakeSquareTerminalRestClient { GetPaymentCheckoutIdAsyncHandler = handler });
+    }
+
+    [Fact]
     public async Task GetRefundAsync_UsesActiveTokenAndReturnsCurrentStatus()
     {
         var tokenService = new RecordingSquareTokenService(new SquareTokenResponse(
@@ -859,6 +908,8 @@ public sealed class SquareTerminalBackendServiceTests
 
         public Func<string, string, string, CancellationToken, Task<SquarePaymentStatusDto?>>? GetPaymentAsyncHandler { get; init; }
 
+        public Func<string, string, string, CancellationToken, Task<string?>>? GetPaymentCheckoutIdAsyncHandler { get; init; }
+
         public Func<string, string, SquareRefundRequest, CancellationToken, Task<SquareRefundResponse>>? CreateRefundAsyncHandler { get; init; }
 
         public Func<string, string, string, CancellationToken, Task<SquareRefundResponse?>>? GetRefundAsyncHandler { get; init; }
@@ -921,6 +972,12 @@ public sealed class SquareTerminalBackendServiceTests
         {
             return GetPaymentAsyncHandler?.Invoke(environment, accessToken, paymentId, cancellationToken)
                 ?? Task.FromResult<SquarePaymentStatusDto?>(null);
+        }
+
+        public Task<string?> GetPaymentCheckoutIdAsync(string environment, string accessToken, string paymentId, CancellationToken cancellationToken)
+        {
+            return GetPaymentCheckoutIdAsyncHandler?.Invoke(environment, accessToken, paymentId, cancellationToken)
+                ?? Task.FromResult<string?>(null);
         }
 
         public Task<SquareRefundResponse> CreateRefundAsync(string environment, string accessToken, SquareRefundRequest request, CancellationToken cancellationToken)
