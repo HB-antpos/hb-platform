@@ -35,8 +35,8 @@ import kotlin.concurrent.withLock
  * 唤醒通道：让总部的「立即定位 / 响铃」几秒内到平板，而不是等下一轮 15 分钟的同步。
  *
  * 自建长轮询，不依赖谷歌推送：常驻前台服务里循环调 `GET /api/device-agent/commands/wait?after={已处理到的编号}&lostRev={案件号.版本}`，
- * 服务端最多挂 25 秒；有新指令、或者丢失模式有变化（syncNow）就立刻在本线程跑一轮 [PolicySync]。节奏（退避、BUSY、最小间隔、无进展退避）
- * 全部由 [WakeLoopPlanner] 算，这里只负责执行。
+ * 服务端最多挂 25 秒；有新指令、或者丢失模式有变化（syncNow）就立刻在本线程跑一轮 [PolicySync]，跑完接着听——所以这一轮不等新定位。
+ * 节奏（退避、BUSY、最小间隔、无进展退避）全部由 [WakeLoopPlanner] 算，这里只负责执行。
  *
  * 只在「是设备所有者 + 已登记 + 已解锁 + 当前策略 findDevice.enabled=true」时运行。服务端说不在范围内（enabled=false）就停，
  * 等下一份策略打开再开。前台服务被系统结束了也不要紧：每 15 分钟的同步照样兜底，下一轮同步会把它重新拉起来。
@@ -193,7 +193,7 @@ internal object WakeChannel {
     if (!alive(gen)) return null
     val syncAt = SystemClock.elapsedRealtime()
     val before = store.commandJournal.lastHandledId
-    val report = PolicySync(app).run(onStep = {}, cancelled = { !alive(gen) })
+    val report = PolicySync(app).run(onStep = {}, cancelled = { !alive(gen) }, waitForFix = false)
     val after = AgentStore(app)
     return WakeEvent.Synced(
       busy = report.status == SyncStatus.BUSY,

@@ -54,7 +54,6 @@ import com.hbweb.deviceagent.policy.BaselineApplier
 import com.hbweb.deviceagent.policy.LockScreenReset
 import java.io.File
 import java.time.LocalTime
-import java.util.concurrent.locks.ReentrantLock
 
 internal enum class SyncStatus { OK, BUSY, NOT_OWNER, NOT_ENROLLED, ENROLL_FAILED, POLICY_FAILED, APPS_PENDING }
 
@@ -69,7 +68,7 @@ internal data class SyncReport(val status: SyncStatus, val detail: String?, val 
  * 平板重启后还没解锁时也会跑（定时任务声明了未解锁可运行），但只做「取策略 → 执行指令 → 核对丢失模式 → 发心跳」：
  * 这时候应用自己的文件目录还打不开，装应用和套基线留到解锁之后。这条路径是为了让忘了密码又重启过的平板还能收到
  * 「重置锁屏密码」，让丢失后被重启的平板还锁得上、解得开。
- * 定时任务、开通页、「检查这台平板」（见 [PageSync]）走的都是这一个入口，用一把进程内的锁保证不并发。
+ * 定时任务、开通页、「检查这台平板」（见 [PageSync]）走的都是这一个入口，用一道进程内的门（[SyncGate]）保证不并发。
  * 只在后台线程调用。
  */
 internal class PolicySync(anyContext: Context) {
@@ -86,23 +85,26 @@ internal class PolicySync(anyContext: Context) {
   private val artifactsDir by lazy { File(context.filesDir, "artifacts") }
 
   /**
-   * @param byHand 有人在平板前按出来、正看着结果的这一轮：网络原因的下载失败不等退避（见 [InstallBackoff.mayAttempt]）；
-   *   也不等新定位——室内多半取不到，白等 30 秒。下一轮定时同步照常取。
+   * @param byHand 有人在平板前按出来、正看着结果的这一轮：网络原因的下载失败不等退避（见 [InstallBackoff.mayAttempt]）。
+   * @param waitForFix 发心跳之前要不要等一个新定位（最多 30 秒，室内多半白等）。只有定时同步等；另外两种不等，
+   *   报系统缓存的旧位置，下一轮定时同步照常取：
+   *   - 人在平板前按的：他正看着结果；
+   *   - 唤醒通道叫起的：跑这一轮的就是听指令的那个线程，它等定位的时候没人听下一条，响铃之后半分钟内点「停止响铃」就送不到。
    */
-  fun run(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean = false): SyncReport {
-    if (!lock.tryLock()) return SyncReport(SyncStatus.BUSY, null)
-    try {
-      val report = sync(onStep, cancelled, byHand)
-      store.recordSync(System.currentTimeMillis(), summarize(report))
-      // 电池采样闹钟在重启、升级、被系统清掉后都可能不在了：每轮结束确认一次（还排着就不动它）。
-      BatterySampler.ensureScheduled(context)
-      return report
-    } finally {
-      lock.unlock()
-    }
-  }
+  fun run(
+    onStep: (SyncStep) -> Unit,
+    cancelled: () -> Boolean,
+    byHand: Boolean = false,
+    waitForFix: Boolean = !byHand,
+  ): SyncReport = gate.enter {
+    val report = sync(onStep, cancelled, byHand, waitForFix)
+    store.recordSync(System.currentTimeMillis(), summarize(report))
+    // 电池采样闹钟在重启、升级、被系统清掉后都可能不在了：每轮结束确认一次（还排着就不动它）。
+    BatterySampler.ensureScheduled(context)
+    report
+  } ?: SyncReport(SyncStatus.BUSY, null)
 
-  private fun sync(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean): SyncReport {
+  private fun sync(onStep: (SyncStep) -> Unit, cancelled: () -> Boolean, byHand: Boolean, waitForFix: Boolean): SyncReport {
     val startedAtMs = System.currentTimeMillis()
     if (!AdminReceiver.isDeviceOwner(context)) return SyncReport(SyncStatus.NOT_OWNER, null)
     val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
@@ -215,7 +217,12 @@ internal class PolicySync(anyContext: Context) {
     val location = when {
       !findDeviceOn -> null
       locateReport != null -> locateReport
-      else -> locator.capture(LocationReason.PERIODIC, cancelled, waitForFix = !lost.changed && !byHand)
+      else -> locator.capture(
+        LocationReason.PERIODIC,
+        // 等的时候有别的同步要进来（总部有新指令、店员按了检查），就不等了，发完心跳让它进来。
+        cancelled = { cancelled() || gate.someoneWaiting },
+        waitForFix = waitForFix && !lost.changed,
+      )
     }
     val camera = if (photoOn) PhotoCapture.cameraStatus(context) else null
     // 总部刚解除：告诉店里平板可以照常用了。放在对锁机之后，免得被刚拉起的桌面页盖住。
@@ -490,7 +497,7 @@ internal class PolicySync(anyContext: Context) {
   }
 
   companion object {
-    private val lock = ReentrantLock()
+    private val gate = SyncGate()
 
     /** 实测设备所有者装 186 MB 的收银 App 提交后约 2 秒出结果；等 3 分钟还没回调就按挂起处理。 */
     private const val INSTALL_TIMEOUT_MS = 180_000L

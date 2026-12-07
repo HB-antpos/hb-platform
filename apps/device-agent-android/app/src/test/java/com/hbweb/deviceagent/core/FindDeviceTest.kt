@@ -6,6 +6,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.abs
 
 class FindDeviceTest {
@@ -123,6 +126,33 @@ class FindDeviceTest {
     assertFalse(LocationPlanning.mayReuse(null, now, LocationReason.PERIODIC))
     // 时钟被往回拨：不复用。
     assertFalse(LocationPlanning.mayReuse(now + 5_000, now, LocationReason.PERIODIC))
+  }
+
+  @Test(timeout = 20_000)
+  fun `等位置：来了就返回，到点放弃，中途叫停不用等到点`() {
+    val never = CountDownLatch(1)
+    fun elapsedMs(block: () -> Unit): Long {
+      val startedAt = System.nanoTime()
+      block()
+      return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+    }
+
+    // 来了就返回：已经到手的，叫停了也算等到。
+    assertTrue(LocationPlanning.awaitFix(CountDownLatch(0), 30_000) { true })
+    val soon = CountDownLatch(1)
+    thread { Thread.sleep(50); soon.countDown() }
+    assertTrue(elapsedMs { assertTrue(LocationPlanning.awaitFix(soon, 30_000) { false }) } < 5_000)
+
+    // 到点放弃：不会因为分段等就多等或少等。
+    val full = elapsedMs { assertFalse(LocationPlanning.awaitFix(never, 700) { false }) }
+    assertTrue("等了 $full 毫秒", full in 700..5_000)
+    assertFalse(LocationPlanning.awaitFix(never, 0) { false })
+
+    // 叫停：一开始就叫停的一刻不等；中途叫停的最多晚一小段发现。
+    assertTrue(elapsedMs { assertFalse(LocationPlanning.awaitFix(never, 30_000) { true }) } < LocationPlanning.CANCEL_CHECK_MS)
+    var checks = 0
+    val stopped = elapsedMs { assertFalse(LocationPlanning.awaitFix(never, 30_000) { ++checks > 1 }) }
+    assertTrue("叫停后等了 $stopped 毫秒", stopped < 5_000)
   }
 
   @Test

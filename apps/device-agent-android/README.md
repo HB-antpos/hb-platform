@@ -369,7 +369,8 @@ adb uninstall com.hbweb.deviceagent
 
 - 只用系统 `LocationManager`，不引入谷歌 Play 服务库。前台定位（精确或大概）+ 后台定位都有才取，否则 `PERMISSION_DENIED`；系统定位关着是 `LOCATION_OFF`。
 - 依次 `getCurrentLocation`：`fused` → `network` → `gps`，系统没有或没开的跳过；**总共最多等 30 秒**，剩下的时间平分给还没试的提供者（第一个很快放弃时后面的多分）。都拿不到时取各提供者 `getLastKnownLocation` 里最新的一个，标 `stale: true`（`error` 为 `null`）；连缓存都没有是 `NO_FIX`。
-- 周期上报（`reason = periodic`）2 分钟内试过就不再取：上次取到了就复用那个位置，上次没取到就只看系统缓存的旧位置——否则唤醒通道触发的每一轮同步都要多等半分钟才发心跳。`locate` 一律重新取。
+- 周期上报（`reason = periodic`）2 分钟内试过就不再取：上次取到了就复用那个位置，上次没取到就只看系统缓存的旧位置。`locate` 一律重新取。
+- **周期上报只有定时同步会等新位置。** 唤醒通道叫起的、人在平板前按的那几轮不等（`PolicySync.run` 的 `waitForFix = false`），报系统缓存的旧位置。定时同步正在等、又有别的同步要进来时（`SyncGate.someoneWaiting`），半秒内放弃等待，发完心跳让它进来。`locate` 和丢失模式的高频定位不受影响，照样等满。
 - 同时读当前连着的 Wi-Fi（老接口 `WifiManager.getConnectionInfo`，安卓 12 起没有不过时的同步读法）：SSID 去掉安卓加的引号、`<unknown ssid>` 当 `null`；BSSID 小写、形状不对或 `02:00:00:00:00:00` 当 `null`；两项都没有时整节 `null`。不扫描周边 Wi-Fi。电量与是否充电读 `BatteryManager`。拿不到位置时 Wi-Fi 与电量照样带。
 - 字段：`capturedAtMs` 是系统记下的定位时刻；`provider` 最长 20 字符；`accuracyMeters` 系统没给为 `null`。
 
@@ -387,12 +388,12 @@ adb uninstall com.hbweb.deviceagent
 - 只在「是设备所有者 + 已登记 + 已解锁 + 当前策略 `findDevice.enabled=true`」时运行。常驻前台服务 `WakeChannelService`（安卓 14 起类型 `systemExempted`，更旧的不带类型），低优先级通知渠道，文案「HB 设备管家：查找设备已开启」。每轮同步套完策略后按开关启停；进程起来、开机解锁后（`BOOT_COMPLETED`）、管家升级后按缓存的策略恢复；被系统结束后由 `START_STICKY` 拉起，拉起时不再符合条件就自己结束。
 - 循环调 `GET /api/device-agent/commands/wait?after={lastHandledId}`，读超时 40 秒。节奏全部由 `core/FindDevice.kt` 的 `WakeLoopPlanner` 算（有单元测试）：
   - 出错退避 5 → 10 → 20 → 40 → 60 秒封顶；连续 401 时封顶 5 分钟。
-  - `hasCommands=true`：直接在服务线程里跑一轮 `PolicySync.run`。返回 `BUSY`（另一轮正在跑）时等 2 秒再发等待请求；两次唤醒触发的同步之间至少隔 5 秒；一轮唤醒同步没有让 `lastHandledId` 前进（例如取策略失败）时从 10 秒起翻倍退避，最长 5 分钟。
+  - `hasCommands=true`：直接在服务线程里跑一轮 `PolicySync.run`，不等新定位——这个线程在等的时候没人在听下一条指令，响铃之后半分钟内点「停止响铃」就送不到。返回 `BUSY`（另一轮正在跑）时等 2 秒再发等待请求；两次唤醒触发的同步之间至少隔 5 秒；一轮唤醒同步没有让 `lastHandledId` 前进（例如取策略失败）时从 10 秒起翻倍退避，最长 5 分钟。
   - `hasCommands=false`：立刻再发下一次。**约定之外加了一条防空转**：「没有新指令」却不到 1 秒就回来（服务端或代理不按约定挂起）时歇 2 秒再问；按约定服务端会挂满 25 秒，正常碰不到。
   - `syncNow=true`（丢失模式的状态和总部不一致）：和 `hasCommands=true` 一样处理，排在 `enabled=false` 前面看。「有进展」= `lastHandledId` 前进，或者本机 `lostRev` 变了；都没变照样从 10 秒起退避，不会紧循环。旧版主后台不回这个字段，按 `false`。
   - `enabled=false`：停掉通道，等下一份策略说 `enabled=true` 再开。
 - 心跳 `wakeChannel.state`：`CONNECTED`（挂着等指令）/ `BACKOFF`（出错或无进展在退避）/ `OFF`；`lastOkAtMs` 是本进程里最近一次等待接口成功返回的时间（只在内存里，进程重来后到下一次成功之前为 `null`）。
-- 已知：唤醒同步与定时同步共用一把锁。定时同步在下大安装包时（几分钟），唤醒通道收到的指令要等它跑完，期间每 2 秒问一次。
+- 已知：唤醒同步与定时同步共用一道门（`sync/SyncGate.kt`），同一时刻只跑一轮。定时同步在等新定位时会让路，指令晚两三秒；在下大安装包时（几分钟）不让，指令要等它跑完，期间每 2 秒问一次。指令按编号一条一条执行，所以「立即定位」等位置的那 30 秒里再下的指令，要等它定位完。
 
 ### 权限与前台服务
 
@@ -468,7 +469,7 @@ lint 按接口注解认为 `systemExempted` 还要精确闹钟权限（`Foregrou
   - 2xx：删掉。
   - 网络错、401、408、429、5xx：留着，这一轮到此为止，下一轮同步再试（24 小时后自然放弃）。约定没提到的 1xx / 3xx 也按重试。
   - 其它 4xx：永久失败，删掉不再试。
-- 拍照指令所在那一轮里，照片在同一轮心跳之后上传；心跳之前取位置最多要等 30 秒，所以总部看到照片可能比指令结果晚这么久。
+- 拍照指令所在那一轮里，照片在同一轮心跳之后上传。唤醒通道叫起的那一轮不等新定位，心跳发完就传；由定时同步执行的（唤醒通道没连着时），心跳之前取位置最多要等 30 秒，照片相应晚到。
 
 ### 拍完提示（`finddevice/PhotoActivity.kt` 的 `PhotoNoticeActivity`）
 
