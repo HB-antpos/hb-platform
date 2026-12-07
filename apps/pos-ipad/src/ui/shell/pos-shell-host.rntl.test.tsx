@@ -1,7 +1,8 @@
 import { expect, jest, test } from "@jest/globals";
 import { act, render } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import type { PosNavModel } from "./pos-app-rail";
 import { PosScreenFrame } from "./pos-screen-frame";
@@ -11,6 +12,7 @@ import {
   PosShellScreen,
   type PosShellScreenNavigation,
 } from "./pos-shell-host";
+import { SystemTaskbarProvider } from "./system-taskbar";
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -157,4 +159,29 @@ test("不在常驻外壳里（登录、付款、单独渲染）时照旧整页�
   expect(screen.getByTestId("mock-rail")).toBeTruthy();
   expect(screen.getByTestId("mock-status-strip")).toBeTruthy();
   expect(screen.queryByTestId("pos-shell-host")).toBeNull();
+});
+
+test("系统任务栏：受管平板藏栏后外壳照样留出下边距；不受管时安全区和以前一样", async () => {
+  for (const managed of [false, true]) {
+    const screen = await render(
+      <SafeAreaInsetsContext.Provider
+        value={{ bottom: 15, left: 0, right: 0, top: 24 }}
+      >
+        <SystemTaskbarProvider readManaged={() => Promise.resolve(managed)}>
+          <PosShellHost>{null}</PosShellHost>
+        </SystemTaskbarProvider>
+      </SafeAreaInsetsContext.Provider>,
+    );
+    const { edges, style } = screen.getByTestId("pos-shell-safe-area").props;
+    expect(edges).toEqual({
+      bottom: managed ? "maximum" : "additive",
+      left: "additive",
+      right: "additive",
+      top: "off",
+    });
+    expect(StyleSheet.flatten(style).paddingBottom).toBe(
+      managed ? 15 : undefined,
+    );
+    await screen.unmount();
+  }
 });

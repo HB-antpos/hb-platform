@@ -16,6 +16,7 @@ import type { PosActiveDestination } from "./pos-navigation";
 import { usePosNavigation } from "./pos-navigation-context";
 import { usePosScreenFocused, usePosShellHost } from "./pos-shell-host";
 import { PosStatusStrip } from "./status-strip";
+import { useStableSafeAreaProps } from "./system-taskbar";
 
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import { createPosStyles, posTouch, usePosThemeVersion } from "@/ui/theme";
@@ -77,6 +78,10 @@ export function PosScreenFrame({
   usePosThemeVersion();
   // 没有 SafeAreaProvider 时（单独渲染、测试）取到 null，按 0 处理。
   const topInset = useContext(SafeAreaInsetsContext)?.top ?? 0;
+  const showTopInsetFill = topBar !== false && topInset > 0;
+  const safeArea = useStableSafeAreaProps(
+    showTopInsetFill ? EDGES_WITHOUT_TOP : EDGES_ALL,
+  );
   const navigation = usePosNavigation();
   const model =
     rail === "none" ? null : rail === "auto" ? (navigation?.model ?? null) : rail;
@@ -129,8 +134,6 @@ export function PosScreenFrame({
   // 否则系统时间和电量会落在浅色页面底上看不清。
   // 这块深色用普通流式布局放在 SafeAreaView 外面（SafeAreaView 只处理左右下），
   // 不用绝对定位：原生 SafeAreaView 的内边距会让绝对定位的填充层落不到屏幕最顶端。
-  const showTopInsetFill = topBar !== false && topInset > 0;
-
   return (
     <View style={styles.root}>
       {showTopInsetFill ? (
@@ -142,8 +145,8 @@ export function PosScreenFrame({
       ) : null}
     <SafeAreaView
       accessibilityRole={accessibilityRole}
-      edges={showTopInsetFill ? EDGES_WITHOUT_TOP : EDGES_ALL}
-      style={[styles.frame, style]}
+      edges={safeArea.edges}
+      style={[styles.frame, style, safeArea.reservedStyle]}
       testID={testID}
     >
       {topBar === false

@@ -1,4 +1,4 @@
-import { expect, jest, test } from "@jest/globals";
+import { beforeEach, expect, jest, test } from "@jest/globals";
 import { render } from "@testing-library/react-native";
 
 import RootLayout from "../../../app/_layout";
@@ -11,14 +11,26 @@ jest.mock("expo-splash-screen", () => ({
   hideAsync: jest.fn(() => Promise.reject(new Error("native-hide-failed"))),
 }));
 
+const mockStackProps = jest.fn();
 jest.mock("expo-router", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } =
     jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    Stack: () => React.createElement(Text, { testID: "root-stack" }, "stack"),
+    Stack: (props: unknown) => {
+      mockStackProps(props);
+      return React.createElement(Text, { testID: "root-stack" }, "stack");
+    },
   };
 });
+
+// 本机是否由设备管家管理：默认 null，等同 iPad / 没有这个原生模块的旧包。
+let mockRemoteAssistModule: {
+  getClientStatus(): Promise<{ managedByDeviceAgent: boolean }>;
+} | null = null;
+jest.mock("@/features/remote-assist/remote-assist-native", () => ({
+  loadRemoteAssistNativeModule: () => mockRemoteAssistModule,
+}));
 
 jest.mock("@/app-providers", () => ({
   AppProviders: ({ children }: { children: React.ReactNode }) => children,
@@ -49,6 +61,11 @@ const mockedSplashScreen = jest.requireMock<{ hideAsync: jest.Mock }>(
   "expo-splash-screen",
 );
 
+beforeEach(() => {
+  mockRemoteAssistModule = null;
+  mockStackProps.mockClear();
+});
+
 test("启动遮罩关闭失败也不阻断根路由与常亮能力", async () => {
   expect(mockedSplashScreen.hideAsync).toHaveBeenCalledTimes(1);
 
@@ -56,4 +73,20 @@ test("启动遮罩关闭失败也不阻断根路由与常亮能力", async () =>
 
   expect(mockedKeepAwake.useKeepAwake).toHaveBeenCalledTimes(1);
   expect(screen.getByTestId("root-stack")).toBeTruthy();
+});
+
+test("系统导航栏：默认连选项都不传给路由栈，只有受管平板才请求隐藏", async () => {
+  const plain = await render(<RootLayout />);
+  expect(mockStackProps).toHaveBeenLastCalledWith({
+    screenOptions: { headerShown: false },
+  });
+  await plain.unmount();
+
+  mockRemoteAssistModule = {
+    getClientStatus: () => Promise.resolve({ managedByDeviceAgent: true }),
+  };
+  await render(<RootLayout />);
+  expect(mockStackProps).toHaveBeenLastCalledWith({
+    screenOptions: { headerShown: false, navigationBarHidden: true },
+  });
 });
