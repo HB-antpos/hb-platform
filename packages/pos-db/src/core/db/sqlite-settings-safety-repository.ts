@@ -60,6 +60,7 @@ export class SqliteSettingsSafetyRepository {
            attempts.provider,
            attempts.operation,
            attempts.amount_cents,
+           attempts.provider_environment,
            orders.state AS order_state,
            COUNT(tenders.tender_guid) AS bound_tender_count,
            SUM(
@@ -101,6 +102,7 @@ export class SqliteSettingsSafetyRepository {
            attempts.provider,
            attempts.operation,
            attempts.amount_cents,
+           attempts.provider_environment,
            orders.state
          ORDER BY attempts.attempt_id`,
       );
@@ -166,6 +168,7 @@ type PaymentSafetyRow = Readonly<{
   provider: unknown;
   operation: unknown;
   amount_cents: unknown;
+  provider_environment: unknown;
   order_state: unknown;
   bound_tender_count: unknown;
   invalid_tender_count: unknown;
@@ -357,9 +360,15 @@ function countPaymentConfigurationSensitiveOrders(
       row.matching_tender_count,
       "matching payment tender count",
     );
-    // 订单同步仍会读取当前 Linkly 环境，因此只保护已精确落成 card tender 的订单。
+    // 订单上传用付款时冻结的 Linkly 环境，换通道或换环境都不影响补传；
+    // 只有没冻结环境的历史付款仍要读当前配置，才保护已精确落成 card tender 的订单。
+    // 否则连不上服务器时，刚用 Linkly 收完款、还没传上去的订单会挡住改用 Zeller。
+    const environmentFrozen =
+      row.provider_environment === "Sandbox" ||
+      row.provider_environment === "Production";
     if (
       provider === "linkly-cloud" &&
+      !environmentFrozen &&
       persistedOrderState !== "Synced" &&
       matchingTenderCount === 1
     ) {

@@ -28,6 +28,10 @@ class TestUpdateOperationLease implements UpdateOperationLeasePort {
   private readonly operationWaiters = new Set<() => void>();
   private readonly transitionReleaseListeners = new Set<() => void>();
 
+  public isReleaseRequested(): boolean {
+    return this.transitionActive;
+  }
+
   public subscribeTransitionReleased(listener: () => void): () => void {
     this.transitionReleaseListeners.add(listener);
     return () => {
@@ -127,9 +131,14 @@ class HandoffOutbox implements OutboxRepositoryPort {
   public readonly retries: { messageId: string; nextAttemptAtIso: string; errorCode: string }[] = [];
   public leaseCalls = 0;
   private initialLeased = false;
-  private readonly ready: OutboxLease[] = [];
+  private ready: OutboxLease[] = [];
+  private readonly readyAt = new Map<string, string>();
 
-  public constructor(private readonly initial: readonly OutboxLease[]) {}
+  /** 传入时钟后按重试时间出货，并报告最早的待传时间；不传则归还后立即可取。 */
+  public constructor(
+    private readonly initial: readonly OutboxLease[],
+    private readonly now: (() => Date) | null = null,
+  ) {}
 
   public async enqueue(): Promise<void> {}
 
@@ -139,14 +148,19 @@ class HandoffOutbox implements OutboxRepositoryPort {
       this.initialLeased = true;
       return this.initial.slice(0, limit);
     }
-    return this.ready.splice(0, limit).map((item, index) => ({
+    const due = this.ready
+      .filter((item) => !this.now || this.readyAt.get(item.messageId)! <= this.now().toISOString())
+      .slice(0, limit);
+    this.ready = this.ready.filter((item) => !due.includes(item));
+    return due.map((item, index) => ({
       ...item,
       leaseId: `handoff-${this.leaseCalls}-${index}`,
     }));
   }
 
   public async nextReadyAtIso(): Promise<string | null> {
-    return null;
+    if (!this.now) return null;
+    return this.ready.map((item) => this.readyAt.get(item.messageId)!).sort()[0] ?? null;
   }
 
   public async markSucceeded(item: OutboxLease): Promise<void> {
@@ -155,6 +169,7 @@ class HandoffOutbox implements OutboxRepositoryPort {
 
   public async releaseRetry(item: OutboxLease, nextAttemptAtIso: string, errorCode: string): Promise<void> {
     this.retries.push({ messageId: item.messageId, nextAttemptAtIso, errorCode });
+    this.readyAt.set(item.messageId, nextAttemptAtIso);
     this.ready.push({ ...item, attemptCount: item.attemptCount + 1 });
   }
 
@@ -1168,6 +1183,135 @@ test("更新 transition 等待在途同步，并拒绝 transition 期间的新 d
   transitionRelease.resolve();
   await update;
   await assert.doesNotReject(coordinator.requestDrain());
+});
+
+test("服务器连不上时，等待中的切换只等当前这一单，其余归还并在切换结束后补传", async () => {
+  const firstAttempt = deferred<void>();
+  const transitionRelease = deferred<void>();
+  const transition = new TestUpdateOperationLease();
+  const scheduled: { delayMs: number; callback: () => void }[] = [];
+  const synced: string[] = [];
+  let auditUploads = 0;
+  let serverReachable = false;
+  let nowIso = "2026-07-28T00:00:00.000Z";
+  const now = () => new Date(nowIso);
+  const outbox = new HandoffOutbox(
+    [lease("timing-out"), lease("waiting-1"), lease("waiting-2")],
+    now,
+  );
+  const coordinator = new PosSyncCoordinator({
+    outbox,
+    auditRepository: new FakeAuditRepository([audit("waiting-audit")]),
+    orderSync: {
+      async sync(orderGuid) {
+        synced.push(orderGuid);
+        if (serverReachable) return { kind: "synced", alreadySynced: false };
+        await firstAttempt.promise;
+        return { kind: "retry", failure: "network" };
+      },
+    },
+    auditUploader: {
+      async upload() {
+        auditUploads += 1;
+        return { kind: "uploaded" };
+      },
+    },
+    security: { async lockDevice() {} },
+    now,
+    operationLease: transition,
+    timer: {
+      set(delayMs, callback) {
+        scheduled.push({ delayMs, callback });
+        return scheduled.length;
+      },
+      clear() {},
+    },
+  });
+
+  const drain = coordinator.requestDrain();
+  await waitUntil(() => synced.length === 1);
+  let transitionStarted = false;
+  const update = transition.runTransition(async () => {
+    transitionStarted = true;
+    await transitionRelease.promise;
+  });
+  firstAttempt.resolve(undefined);
+  await drain;
+  await waitUntil(() => transitionStarted);
+
+  // 后面两单和审计都没有再去等超时；没开始的两单立即归还，没有丢。
+  assert.deepEqual(synced, ["order-timing-out"]);
+  assert.equal(auditUploads, 0);
+  assert.deepEqual(
+    outbox.retries.map(({ messageId, errorCode }) => ({ messageId, errorCode })),
+    [
+      { messageId: "timing-out", errorCode: "SYNC_NETWORK" },
+      { messageId: "waiting-1", errorCode: "SYNC_YIELDED_TO_TRANSITION" },
+      { messageId: "waiting-2", errorCode: "SYNC_YIELDED_TO_TRANSITION" },
+    ],
+  );
+
+  // 切换没有重启 App（例如被取消）时，定时唤醒在切换结束后接着补传。
+  serverReachable = true;
+  nowIso = "2026-07-28T00:10:00.000Z";
+  assert.equal(scheduled[0]?.delayMs, 0);
+  scheduled[0]?.callback();
+  transitionRelease.resolve(undefined);
+  await update;
+  await waitUntil(() => outbox.succeeded.length === 3);
+  await waitUntil(() => auditUploads === 1);
+});
+
+test("服务器正常时，等待中的切换仍等本轮全部传完", async () => {
+  const firstAttempt = deferred<void>();
+  const transition = new TestUpdateOperationLease();
+  const outbox = new FakeOutbox([[lease("one"), lease("two")], []]);
+  const synced: string[] = [];
+  const coordinator = new PosSyncCoordinator({
+    outbox,
+    auditRepository: new FakeAuditRepository(),
+    orderSync: {
+      async sync(orderGuid) {
+        synced.push(orderGuid);
+        await firstAttempt.promise;
+        return { kind: "synced", alreadySynced: false };
+      },
+    },
+    auditUploader: { async upload() { return { kind: "uploaded" }; } },
+    security: { async lockDevice() {} },
+    now: () => new Date("2026-07-28T00:00:00.000Z"),
+    operationLease: transition,
+  });
+
+  const drain = coordinator.requestDrain();
+  await waitUntil(() => synced.length === 1);
+  const update = transition.runTransition(async () => [...outbox.succeeded]);
+  firstAttempt.resolve(undefined);
+  await drain;
+
+  assert.deepEqual(await update, ["one", "two"]);
+});
+
+test("没有切换在等时，连不上服务器也照旧逐单尝试", async () => {
+  const outbox = new FakeOutbox([[lease("one"), lease("two")], []]);
+  const synced: string[] = [];
+  const coordinator = new PosSyncCoordinator({
+    outbox,
+    auditRepository: new FakeAuditRepository(),
+    orderSync: {
+      async sync(orderGuid) {
+        synced.push(orderGuid);
+        return { kind: "retry", failure: "network" };
+      },
+    },
+    auditUploader: { async upload() { return { kind: "uploaded" }; } },
+    security: { async lockDevice() {} },
+    now: () => new Date("2026-07-28T00:00:00.000Z"),
+    operationLease: new TestUpdateOperationLease(),
+  });
+
+  await coordinator.requestDrain();
+  assert.deepEqual(synced, ["order-one", "order-two"]);
 });
 
 test("定时 drain 被更新切换拒绝后，在切换释放时自动单飞重试", async () => {

@@ -1525,6 +1525,97 @@ describe("SettingsScreen", () => {
     expect(screen.getByTestId("settings-payment-save")).toBeTruthy();
   });
 
+  it("连不上服务器时支付页仍是同样的页签，Zeller 照常查配对并启用", async () => {
+    const port = new ScreenSettingsPort();
+    port.linklySetup.lineManagementSupported = true;
+    port.linklySetup.terminalsError = new Error("network down");
+    const presenter = createPresenter(port);
+    await presenter.load();
+    expect(presenter.getState().linklySetup?.terminals.kind).toBe("failed");
+    const terminal = {
+      initialise: jest.fn(() => Promise.resolve(true)),
+      setup: jest.fn(() => Promise.resolve(true)),
+      purchase: jest.fn(),
+      refund: jest.fn(),
+      getTransactions: jest.fn(),
+    };
+    const screen = await render(
+      <ZellerTerminalBoundaryContext.Provider
+        value={{ state: { status: "ready", terminal: terminal as never }, activate: jest.fn(), settingsTabAvailable: true }}
+      >
+        <SettingsScreen locale="zh" presenter={presenter} />
+      </ZellerTerminalBoundaryContext.Provider>,
+    );
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    for (const provider of ["square", "linkly", "zeller"]) {
+      expect(
+        screen.getByTestId(`settings-payment-tab-${provider}`).props.accessibilityState.disabled,
+      ).toBe(false);
+    }
+
+    await fireEvent.press(screen.getByTestId("settings-payment-tab-zeller"));
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-zeller-status").props.children).toBe("已配对"),
+    );
+    await fireEvent.press(screen.getByTestId("settings-zeller-enable"));
+    await fireEvent.press(await screen.findByTestId("settings-confirm"));
+    await waitFor(() =>
+      expect(port.savedPayments).toEqual([{ provider: "zeller", square: null, linkly: null }]),
+    );
+  });
+
+  it("连不上服务器时 Linkly 页签说明线路取不到，不显示旧式配对表单；恢复后点刷新即可", async () => {
+    const port = new ScreenSettingsPort();
+    port.linklySetup.lineManagementSupported = true;
+    port.linklySetup.terminalsError = new Error("network down");
+    const presenter = createPresenter(port);
+    await presenter.load();
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    await fireEvent.press(screen.getByTestId("settings-payment-tab-linkly"));
+
+    expect(screen.getByTestId("settings-linkly-terminals-unavailable").props.children).toBe(
+      "连不上服务器，暂时取不到刷卡机线路。网络恢复后点「刷新状态」。",
+    );
+    expect(screen.getByTestId("settings-linkly-backend-ready").props.children).toBe("不可用");
+    // 没取到不等于没有：不能说「没有可用的刷卡机」，也不能拿旧式配对表单顶上。
+    expect(screen.queryByText("当前没有可用的 Linkly 云端刷卡机。")).toBeNull();
+    expect(screen.queryByTestId("settings-linkly-pairing-form")).toBeNull();
+    expect(screen.queryByTestId("settings-linkly-store-credentials")).toBeNull();
+
+    port.linklySetup.terminalsError = null;
+    await fireEvent.press(screen.getByTestId("settings-linkly-refresh"));
+    await screen.findByTestId("settings-linkly-card-terminal-1");
+    expect(screen.queryByTestId("settings-linkly-terminals-unavailable")).toBeNull();
+  });
+
+  it("Linkly 线路还在读取时就用页签布局，不先闪一下旧布局", async () => {
+    const port = new ScreenSettingsPort();
+    port.linklySetup.lineManagementSupported = true;
+    let release: () => void = () => undefined;
+    port.linklySetup.terminalsGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const presenter = createPresenter(port);
+    const loading = presenter.load();
+    await waitFor(() =>
+      expect(presenter.getState().linklySetup?.terminals.kind).toBe("loading"),
+    );
+    const screen = await render(<SettingsScreen locale="zh" presenter={presenter} />);
+    await fireEvent.press(screen.getByTestId("settings-nav-payments"));
+    expect(screen.getByTestId("settings-payment-toolbar")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("settings-payment-tab-linkly"));
+    expect(screen.getByTestId("settings-linkly-backend-ready").props.children).toBe("正在检查…");
+    expect(screen.queryByTestId("settings-linkly-terminals-unavailable")).toBeNull();
+    expect(screen.queryByTestId("settings-linkly-pairing-form")).toBeNull();
+
+    await act(async () => {
+      release();
+      await loading;
+    });
+    expect(screen.getByTestId("settings-linkly-card-terminal-1")).toBeTruthy();
+  });
+
   it("管理标签不启用支付；每条线路独立重新配对，切换清空输入", async () => {
     const port = new ScreenSettingsPort();
     port.linklySetup.multiTerminal = true;
@@ -4748,6 +4839,10 @@ class ScreenLinklySetupControlPort implements SettingsLinklySetupControlPort {
   public selectionRevision = 1;
   public persistedHealthStatus: string | null = null;
   public persistedHealthAt: string | null = null;
+  /** 模拟连不上服务器：读取线路直接失败。 */
+  public terminalsError: Error | null = null;
+  /** 模拟线路还在读取：放行前一直等待。 */
+  public terminalsGate: Promise<void> | null = null;
 
   public async readState(
     environment: "Sandbox" | "Production",
@@ -4780,6 +4875,8 @@ class ScreenLinklySetupControlPort implements SettingsLinklySetupControlPort {
   public async readTerminals(
     environment: "Sandbox" | "Production",
   ): Promise<SettingsLinklyTerminalSelectionSnapshot> {
+    await this.terminalsGate;
+    if (this.terminalsError) throw this.terminalsError;
     return {
       environment,
       mode: "Active",

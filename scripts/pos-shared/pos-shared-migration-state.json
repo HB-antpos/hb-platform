@@ -253,10 +253,10 @@
     {
       "path": "core/sync/sync-coordinator.ts",
       "package": "pos-sync",
-      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制；ORDER_ACCEPTED_FOLLOW_UP_PENDING 原样写进上传队列，大屏靠它判断服务端已有原单",
+      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制；ORDER_ACCEPTED_FOLLOW_UP_PENDING 原样写进上传队列，大屏靠它判断服务端已有原单；连不上服务器且租约方在等本轮结束时，归还未开始的项目并提前收尾（切换结束后补传），服务器正常时仍传完本轮",
       "baselineCanonicalRuntimeSha256": "3ea1a760b8bef7d1df2cd3e2db0a3a10597e193bfa8fb3dd5b9af5e5657cc7dc",
-      "canonicalRuntimeSha256": "6b3acec27b1c21d69edb6d7cf59a508b1ba72d4a5360f90b40924ad51d22a671",
-      "canonicalTypeSha256": "828c8e554c81b57955c3449cbdd94a6971a9f93fb6a25772bb6cb4a16dd2cec8",
+      "canonicalRuntimeSha256": "c0c6243c0a1779f3210e591dd94df156716655f70a343b02028ce5b4a19eafaf",
+      "canonicalTypeSha256": "e28f542179438a841950db9eafc94864400fa71bb9c660bc094f7813d1dd34e8",
       "behaviorTests": [
         {
           "workspace": "packages/pos-sync",
@@ -407,7 +407,7 @@
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",
       "package": "pos-db",
-      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁；打印与钱箱只计尚未下发的 Queued / Required，结果不确定、失败与中断遗留记录没有处理出口，原样保留但不再永久阻断，在途硬件动作由组合根的在途门禁拦截；付款草稿已关闭（Abandoned / CancelledClosed）的 Draft / Completing 订单按设计永久停留、没有任何清理出口，不再计为待同步销售（否则换分店与重新注册被永久挡住），其上的未决付款仍由未决支付计数阻断",
+      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁；打印与钱箱只计尚未下发的 Queued / Required，结果不确定、失败与中断遗留记录没有处理出口，原样保留但不再永久阻断，在途硬件动作由组合根的在途门禁拦截；付款草稿已关闭（Abandoned / CancelledClosed）的 Draft / Completing 订单按设计永久停留、没有任何清理出口，不再计为待同步销售（否则换分店与重新注册被永久挡住），其上的未决付款仍由未决支付计数阻断；Linkly 配置敏感订单只计没有冻结 provider_environment 的历史付款：上传已改用付款时冻结的环境，连不上服务器时未同步的 Linkly 订单不再挡住改用 Zeller",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -423,8 +423,8 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "948600d0fb3c5027f60f8cfe9c57fc2bbc192abc1901915e86418c2b09fb92a7",
-      "canonicalRuntimeSha256": "a88ff0f1aae09e4c0bb6e315d518ce39454eddc9bf2e3b66870918efcc8dfe04",
-      "canonicalTypeSha256": "5d8fc3ab841a35448f82f653cc2cc3bc328bcb9a2808fd9e9fb1799049f82f87"
+      "canonicalRuntimeSha256": "9e2bba5e3ebb6e5ceb4ddf921f79f865ff3131636e22303088f9014aa8305487",
+      "canonicalTypeSha256": "fc9cedcc77757472b02194203beea051560353c790483723361a86affdb074d4"
     },
     {
       "path": "core/contracts/payment.ts",
