@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers.React;
 
 /// <summary>
-/// 月度日销售下载页的数据入口：一次返回某个月内授权分店逐日的营业额、刷卡、现金。
+/// 月度日销售下载页的数据入口：一次返回某个月内授权分店逐日的营业额、刷卡、现金、实点现金。
 /// 只读已发布的统计与 POSM 支付明细，不触发任何后台重算。
 /// </summary>
 [ApiController]

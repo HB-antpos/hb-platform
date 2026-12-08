@@ -4,10 +4,11 @@
   --ink: #172033; --ink-2: #344054; --muted: #667085;
   --line: #e8edf4; --line-2: #dde4ef; --line-3: #eef1f6; --head: #f8fafc; --control-line: #d0d7e2;
   --primary: #1677ff; --primary-strong: #0958d9; --primary-bg: #edf4ff;
-  --card: #1677ff; --cash: #fa8c16; --other: #c4cbd6; --purple: #722ed1;
+  --card: #1677ff; --cash: #fa8c16; --voucher: #c4cbd6; --purple: #722ed1;
   --amber-bg: #fff7e6; --amber-ink: #ad4e00; --amber-line: #ffe58f; --amber-soft: #fffbe6; --amber-icon: #ad6800;
   --info-bg: #f0f5ff; --info-line: #d6e4ff; --info-ink: #10239e;
   --danger-bg: #fff2f0; --danger-line: #ffccc7; --danger-ink: #820014; --danger-icon: #cf1322;
+  --diff-short: #cf1322; --diff-over: #237804;
   box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; min-height: 100%; padding: 12px;
   background: #f5f7fb; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums;
 }
@@ -43,7 +44,7 @@
 .swatch { display: inline-block; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 2px; }
 .swatchCard { background: var(--card); }
 .swatchCash { background: var(--cash); }
-.swatchOther { background: var(--other); }
+.swatchVoucher { background: var(--voucher); }
 .kpiMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-left: auto; color: var(--muted); }
 .kpiWarn { color: var(--amber-ink); font-size: 11px; }
 .tagPartial { padding: 1px 7px; border-radius: 4px; background: var(--amber-bg); color: var(--amber-ink); font-size: 11px; font-weight: 600; }
@@ -52,8 +53,8 @@
 /* ---------- 主体：左分店 / 右逐日 ---------- */
 .grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
 .panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 8px; background: #fff; }
-.panelStores { flex: 5 1 440px; }
-.panelDaily { flex: 7 1 520px; }
+.panelStores { flex: 5 1 500px; }
+.panelDaily { flex: 7 1 600px; }
 .panelHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-height: 44px; padding: 4px 10px 4px 12px; border-bottom: 1px solid var(--line); }
 .panelTitle, .dailyTitle { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dailyTitle { flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
@@ -85,8 +86,8 @@
 
 /* 左栏分店表 */
 .scrollX { overflow-x: auto; }
-.storeTable { min-width: 500px; }
-.storeRow { display: grid; grid-template-columns: 42px minmax(120px, 1fr) 80px 76px 76px 84px; align-items: center; }
+.storeTable { min-width: 628px; }
+.storeRow { display: grid; grid-template-columns: 42px minmax(120px, 1fr) 78px 76px 68px 88px 72px 84px; align-items: center; }
 .headRow { height: 32px; border-bottom: 1px solid var(--line); background: var(--head); color: #475467; font-size: 11px; font-weight: 650; white-space: nowrap; }
 .bodyRow { min-height: 42px; border-bottom: 1px solid var(--line-3); }
 .rowFocus { background: var(--primary-bg); }
@@ -113,7 +114,7 @@
 .mixTrack i { display: block; height: 100%; }
 .mixCard { background: var(--card); }
 .mixCash { background: var(--cash); }
-.mixOther { background: var(--other); }
+.mixVoucher { background: var(--voucher); }
 
 /* 提示条：缺数（琥珀）/ 无支付方式拆分（蓝灰），不拦截下载 */
 .banners { display: flex; flex-direction: column; gap: 8px; margin: 10px 12px; }
@@ -129,15 +130,16 @@
 
 /* 右栏逐日表 */
 .dailyBody { max-height: 560px; overflow: auto; }
-.dailyTable { min-width: 520px; }
-.dayRow { display: grid; grid-template-columns: 64px 56px minmax(120px, 1.5fr) minmax(84px, 1fr) minmax(84px, 1fr) minmax(72px, .9fr); align-items: center; height: 28px; border-bottom: 1px solid var(--line-3); }
+.dailyTable { min-width: 678px; }
+.dayRow { display: grid; grid-template-columns: 60px 54px minmax(92px, 1.4fr) minmax(84px, 1fr) minmax(76px, 1fr) minmax(88px, 1fr) minmax(70px, .9fr) minmax(74px, .9fr) minmax(80px, .9fr); align-items: center; height: 28px; border-bottom: 1px solid var(--line-3); }
 .dayHead { position: sticky; top: 0; z-index: 1; height: 32px; border-bottom: 1px solid var(--line); background: var(--head); color: #475467; font-size: 11px; font-weight: 650; white-space: nowrap; }
 .dayDate { padding: 0 8px 0 14px; font-weight: 550; white-space: nowrap; }
 .dayWeekday { padding: 0 8px; color: var(--muted); white-space: nowrap; }
-.dayNum { padding: 0 12px; text-align: right; white-space: nowrap; }
-.dayNumLast { padding: 0 14px 0 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+.dayNum { padding: 0 10px; text-align: right; white-space: nowrap; }
+.dayNumMuted { padding: 0 10px; color: var(--muted); text-align: right; white-space: nowrap; }
+.dayNumMuted:last-child { padding-right: 14px; }
 .dayHead .dayDate, .dayHead .dayWeekday { color: #475467; font-weight: 650; }
-.dayHead .dayNumLast { color: #475467; }
+.dayHead .dayNumMuted { color: #475467; line-height: 1.2; white-space: normal; }
 .dayWeekend { background: #fafbfd; }
 .dayFlagged { background: #fffaf0; }
 .revenueCell { position: relative; height: 18px; line-height: 18px; }
@@ -145,8 +147,14 @@
 .revenueBar { position: absolute; top: 1px; right: 0; bottom: 1px; border-radius: 2px; background: #e3edff; }
 .dayTotal { position: sticky; bottom: 0; z-index: 1; height: 34px; border-top: 1px solid var(--line-2); border-bottom: 0; background: var(--head); font-weight: 650; }
 .dayTotalLabel { grid-column: 1 / 3; padding: 0 8px 0 14px; }
-.dayTotal .dayNumLast { color: var(--muted); }
+.dayTotal .dayNumMuted { color: var(--muted); }
+/* 表头英文与合计的六位数金额比正文宽：去掉左内边距，窄屏下仍与正文右对齐 */
+.dayHead .dayNum, .dayHead .dayNumMuted, .dayTotal .dayNum, .dayTotal .dayNumMuted { padding-left: 0; }
 .dailyLegend { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--amber-ink); font-size: 11px; }
+
+/* 差额：短款红、长款绿（数字同时带正负号）；带 .page 前缀以盖过各表格单元格自己的文字色 */
+.page .diffShort { color: var(--diff-short); }
+.page .diffOver { color: var(--diff-over); }
 
 /* ---------- 底部下载栏 ---------- */
 .footer { position: sticky; bottom: 8px; z-index: 2; overflow: hidden; border: 1px solid var(--line-2); border-radius: 8px; background: #fff; box-shadow: 0 -8px 20px rgba(16, 24, 40, .08); }

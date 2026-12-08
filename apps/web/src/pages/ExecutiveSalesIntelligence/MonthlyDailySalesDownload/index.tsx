@@ -26,11 +26,15 @@ import {
   dayTextParams,
   defaultMonth,
   describeCoverage,
+  differenceKind,
+  differenceKindInDollars,
   displayTotals,
   EMPTY_CELL,
   formatAmount,
   formatDollars,
   formatPercent,
+  formatSignedAmount,
+  formatSignedDollars,
   isWeekend,
   listDates,
   matchesStoreSearch,
@@ -43,6 +47,7 @@ import {
   summarizeSelection,
   summarizeStores,
   toggleExcluded,
+  type DifferenceKind,
   type DownloadFormat,
   type StoreSummary,
 } from './logic'
@@ -76,6 +81,11 @@ const SKELETON_ROWS = 8
 
 function classNames(...names: (string | false | null | undefined)[]) {
   return names.filter(Boolean).join(' ')
+}
+
+/** 差额颜色：短款红、长款绿；正好或没有差额用默认色。 */
+function differenceClass(kind: DifferenceKind) {
+  return classNames(kind === 'short' && styles.diffShort, kind === 'over' && styles.diffOver)
 }
 
 const MonthlyDailySalesDownloadPage: FC = () => {
@@ -287,13 +297,15 @@ const MonthlyDailySalesDownloadPage: FC = () => {
   const fileName = buildFileName(text('monthlyDailySalesDownload.export.fileNamePrefix'), month, format)
   const columnsLine = [
     tr('columns.date'), tr('columns.code'), tr('columns.name'), tr('columns.revenue'),
-    tr('columns.card'), tr('columns.cash'), tr('columns.other'),
+    tr('columns.card'), tr('columns.cash'), tr('columns.countedCash'), tr('columns.difference'),
+    tr('columns.voucherPaid'), tr('columns.voucherRefunded'),
   ].join(tr('listSeparator'))
   const weekdayLabels = [
     tr('weekday.sun'), tr('weekday.mon'), tr('weekday.tue'), tr('weekday.wed'),
     tr('weekday.thu'), tr('weekday.fri'), tr('weekday.sat'),
   ]
   const focusTotals = focus ? displayTotals(focus.totals) : null
+  const noCountDates = new Set(focus?.noCountDates)
   const noData = Boolean(coverage && coverage.throughDay === 0)
   // 首次加载（还没有任何数据）时，标题 / 摘要显示「加载中」，不显示「暂无分店」之类的空状态文案。
   const showLoadingText = loading && !data
@@ -384,15 +396,30 @@ const MonthlyDailySalesDownloadPage: FC = () => {
           <strong>{kpi(total.cash)}</strong>
           <em>{loading ? '' : formatPercent(selection.totals.cash, selection.totals.splitRevenue)}</em>
         </div>
-        <div className={styles.kpiItem}>
-          <i className={classNames(styles.swatch, styles.swatchOther)} aria-hidden="true" />
-          <span>{tr('columns.other')}</span>
-          <strong>{kpi(total.other)}</strong>
-          <em>{loading ? '' : formatPercent(selection.totals.other, selection.totals.splitRevenue)}</em>
+        {/* 实点现金是日结点钱的金额，不属于营业额的支付构成，所以没有色块和占比。 */}
+        <div className={styles.kpiItem} title={tr('columns.countedCashHint')}>
+          <span>{tr('columns.countedCash')}</span>
+          <strong>{kpi(total.countedCash)}</strong>
+        </div>
+        <div className={styles.kpiItem} title={tr('columns.differenceHint')}>
+          <span>{tr('columns.difference')}</span>
+          <strong className={differenceClass(differenceKindInDollars(total.difference))}>{loading ? kpi(null) : formatSignedDollars(total.difference)}</strong>
+        </div>
+        {/* 代金券只占营业额的万分之几，占比会显示成 0.0%，所以只给金额。 */}
+        <div className={styles.kpiItem} title={tr('columns.voucherPaidHint')}>
+          <span>{tr('columns.voucherPaid')}</span>
+          <strong>{kpi(total.voucherPaid)}</strong>
+        </div>
+        <div className={styles.kpiItem} title={tr('columns.voucherRefundedHint')}>
+          <span>{tr('columns.voucherRefunded')}</span>
+          <strong>{kpi(total.voucherRefunded)}</strong>
         </div>
         <div className={styles.kpiMeta}>
           {selection.missingStoreDays > 0 && <span className={styles.kpiWarn}>{tr('kpi.missing', { count: selection.missingStoreDays })}</span>}
           {selection.noSplitStoreDays > 0 && <span className={styles.kpiWarn}>{tr('kpi.noSplit', { count: selection.noSplitStoreDays })}</span>}
+          {total.countedCash !== null && selection.noCountStoreDays > 0 && (
+            <span className={styles.kpiWarn}>{tr('kpi.noCount', { count: selection.noCountStoreDays })}</span>
+          )}
           {coverage?.isPartial && <span className={styles.tagPartial}>{tr('kpi.partial')}</span>}
           <span>{freshness}</span>
         </div>
@@ -456,6 +483,8 @@ const MonthlyDailySalesDownloadPage: FC = () => {
                 <div role="columnheader" className={styles.cellNum}>{tr('columns.revenue')}</div>
                 <div role="columnheader" className={styles.cellNum}>{tr('columns.card')}</div>
                 <div role="columnheader" className={styles.cellNum}>{tr('columns.cash')}</div>
+                <div role="columnheader" className={styles.cellNum} title={tr('columns.countedCashHint')}>{tr('columns.countedCash')}</div>
+                <div role="columnheader" className={styles.cellNum} title={tr('columns.differenceHint')}>{tr('columns.difference')}</div>
                 <div role="columnheader" className={styles.cellMix}>{tr('stores.colMix')}</div>
               </div>
               {loading && !data && Array.from({ length: SKELETON_ROWS }, (_, index) => (
@@ -503,7 +532,7 @@ const MonthlyDailySalesDownloadPage: FC = () => {
             <span>{tr('stores.colMix')}</span>
             <span className={styles.legendItem}><i className={classNames(styles.swatch, styles.swatchCard)} aria-hidden="true" />{tr('columns.card')}</span>
             <span className={styles.legendItem}><i className={classNames(styles.swatch, styles.swatchCash)} aria-hidden="true" />{tr('columns.cash')}</span>
-            <span className={styles.legendItem}><i className={classNames(styles.swatch, styles.swatchOther)} aria-hidden="true" />{tr('stores.legendOther')}</span>
+            <span className={styles.legendItem}><i className={classNames(styles.swatch, styles.swatchVoucher)} aria-hidden="true" />{tr('stores.legendVoucher')}</span>
           </div>
         </section>
 
@@ -532,7 +561,10 @@ const MonthlyDailySalesDownloadPage: FC = () => {
                 <div role="columnheader" className={styles.dayNum}>{tr('columns.revenue')}</div>
                 <div role="columnheader" className={styles.dayNum}>{tr('columns.card')}</div>
                 <div role="columnheader" className={styles.dayNum}>{tr('columns.cash')}</div>
-                <div role="columnheader" className={styles.dayNumLast}>{tr('columns.other')}</div>
+                <div role="columnheader" className={styles.dayNum} title={tr('columns.countedCashHint')}>{tr('columns.countedCash')}</div>
+                <div role="columnheader" className={styles.dayNum} title={tr('columns.differenceHint')}>{tr('columns.difference')}</div>
+                <div role="columnheader" className={styles.dayNumMuted} title={tr('columns.voucherPaidHint')}>{tr('columns.voucherPaid')}</div>
+                <div role="columnheader" className={styles.dayNumMuted} title={tr('columns.voucherRefundedHint')}>{tr('columns.voucherRefunded')}</div>
               </div>
               {loading && !data && Array.from({ length: SKELETON_ROWS }, (_, index) => (
                 <div key={index} role="row" className={styles.skeletonRow} aria-hidden="true"><span /></div>
@@ -563,7 +595,13 @@ const MonthlyDailySalesDownloadPage: FC = () => {
                     {row.status === 'noSplit' && <span className={styles.srOnly}>{tr('daily.noSplitTitle')}</span>}
                   </div>
                   <div role="cell" className={styles.dayNum} title={row.status === 'noSplit' ? tr('daily.noSplitTitle') : undefined}>{formatAmount(row.cash)}</div>
-                  <div role="cell" className={styles.dayNumLast} title={row.status === 'noSplit' ? tr('daily.noSplitTitle') : undefined}>{formatAmount(row.other)}</div>
+                  <div role="cell" className={styles.dayNum} title={noCountDates.has(row.date) ? tr('daily.noCountTitle') : undefined}>
+                    {formatAmount(row.countedCash)}
+                    {noCountDates.has(row.date) && <span className={styles.srOnly}>{tr('daily.noCountTitle')}</span>}
+                  </div>
+                  <div role="cell" className={classNames(styles.dayNum, differenceClass(differenceKind(row.difference)))}>{formatSignedAmount(row.difference)}</div>
+                  <div role="cell" className={styles.dayNumMuted} title={row.status === 'noSplit' ? tr('daily.noSplitTitle') : undefined}>{formatAmount(row.voucherPaid)}</div>
+                  <div role="cell" className={styles.dayNumMuted} title={row.status === 'noSplit' ? tr('daily.noSplitTitle') : undefined}>{formatAmount(row.voucherRefunded)}</div>
                 </div>
               ))}
               {focus && (
@@ -572,20 +610,28 @@ const MonthlyDailySalesDownloadPage: FC = () => {
                   <div role="cell" className={styles.dayNum}>{formatAmount(focusTotals?.revenue ?? null)}</div>
                   <div role="cell" className={styles.dayNum}>{formatAmount(focusTotals?.card ?? null)}</div>
                   <div role="cell" className={styles.dayNum}>{formatAmount(focusTotals?.cash ?? null)}</div>
-                  <div role="cell" className={styles.dayNumLast}>{formatAmount(focusTotals?.other ?? null)}</div>
+                  <div role="cell" className={styles.dayNum}>{formatAmount(focusTotals?.countedCash ?? null)}</div>
+                  <div role="cell" className={classNames(styles.dayNum, differenceClass(differenceKind(focusTotals?.difference ?? null)))}>
+                    {formatSignedAmount(focusTotals?.difference ?? null)}
+                  </div>
+                  <div role="cell" className={styles.dayNumMuted}>{formatAmount(focusTotals?.voucherPaid ?? null)}</div>
+                  <div role="cell" className={styles.dayNumMuted}>{formatAmount(focusTotals?.voucherRefunded ?? null)}</div>
                 </div>
               )}
               {!loading && data && !focus && <div className={styles.empty}>{tr('daily.noStores')}</div>}
               {!loading && focus && focus.rows.length === 0 && <div className={styles.empty}>{tr('footer.noData')}</div>}
             </div>
           </div>
-          {focus && (focus.missingDates.length > 0 || focus.noSplitDates.length > 0) && (
+          {focus && (focus.missingDates.length > 0 || focus.noSplitDates.length > 0 || focus.noCountDates.length > 0) && (
             <div className={styles.dailyLegend}>
               {focus.missingDates.length > 0 && (
                 <span>{tr('daily.legendMissing', { count: focus.missingDates.length, dates: formatDayList(focus.missingDates) })}</span>
               )}
               {focus.noSplitDates.length > 0 && (
                 <span>{tr('daily.legendNoSplit', { count: focus.noSplitDates.length, dates: formatDayList(focus.noSplitDates) })}</span>
+              )}
+              {focus.noCountDates.length > 0 && (
+                <span>{tr('daily.legendNoCount', { count: focus.noCountDates.length, dates: formatDayList(focus.noCountDates) })}</span>
               )}
             </div>
           )}
@@ -688,12 +734,12 @@ interface StoreListRowProps {
   onFocus: () => void
 }
 
-/** 左栏一行：勾选 + 分店（点名称预览逐日）+ 营业额 / 刷卡 / 现金 + 支付构成条 + 缺数标记。 */
+/** 左栏一行：勾选 + 分店（点名称预览逐日）+ 营业额 / 刷卡 / 现金 / 实点现金 / 差额 + 支付构成条 + 缺数标记。 */
 function StoreListRow({ store, checked, focused, disabled, tr, formatDayList, onToggle, onFocus }: StoreListRowProps) {
   const display = displayTotals(store.totals)
   const mix = compositionOf(store.totals)
   const mixLabel = mix
-    ? tr('stores.mixLabel', { card: mix.card.toFixed(1), cash: mix.cash.toFixed(1), other: mix.other.toFixed(1) })
+    ? tr('stores.mixLabel', { card: mix.card.toFixed(1), cash: mix.cash.toFixed(1), voucher: mix.voucher.toFixed(1) })
     : tr('stores.mixNone')
   return (
     <div role="row" className={classNames(styles.storeRow, styles.bodyRow, focused && styles.rowFocus)}>
@@ -727,13 +773,15 @@ function StoreListRow({ store, checked, focused, disabled, tr, formatDayList, on
       <div role="cell" className={classNames(styles.cellNum, styles.cellStrong)}>{formatDollars(display.revenue)}</div>
       <div role="cell" className={styles.cellNum}>{formatDollars(display.card)}</div>
       <div role="cell" className={styles.cellNum}>{formatDollars(display.cash)}</div>
+      <div role="cell" className={styles.cellNum}>{formatDollars(display.countedCash)}</div>
+      <div role="cell" className={classNames(styles.cellNum, differenceClass(differenceKindInDollars(display.difference)))}>{formatSignedDollars(display.difference)}</div>
       <div role="cell" className={styles.cellMix}>
         <div role="img" aria-label={mixLabel} title={mix ? undefined : EMPTY_CELL} className={styles.mixTrack}>
           {mix && (
             <>
               <i className={styles.mixCard} style={{ width: `${mix.card.toFixed(2)}%` }} />
               <i className={styles.mixCash} style={{ width: `${mix.cash.toFixed(2)}%` }} />
-              <i className={styles.mixOther} style={{ width: `${mix.other.toFixed(2)}%` }} />
+              <i className={styles.mixVoucher} style={{ width: `${mix.voucher.toFixed(2)}%` }} />
             </>
           )}
         </div>

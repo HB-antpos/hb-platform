@@ -14,13 +14,18 @@ import {
   daysInMonth,
   defaultMonth,
   describeCoverage,
+  differenceKind,
+  differenceKindInDollars,
   displayTotals,
   escapeCsvField,
   formatAmount,
   formatCsvAmount,
   formatDollars,
   formatPercent,
+  formatSignedAmount,
+  formatSignedDollars,
   guardCsvText,
+  hasPartialCountedCash,
   listDates,
   matchesStoreSearch,
   monthTextParams,
@@ -110,7 +115,7 @@ assert.equal(formatPercent(0, 100), '0.0%')
 assert.equal(formatPercent(1, 0), '—')
 
 // ---------------------------------------------------------------------------
-// 夹具：9 月前 4 天；A 有休业日 / 缺数日 / 无拆分日，B 全部完整，C 接口一天都没返回
+// 夹具：9 月前 4 天；A 有休业日 / 缺数日 / 无拆分日，B 只有第 1 天没有日结，C 接口一天都没返回
 // ---------------------------------------------------------------------------
 
 const data: MonthlyStoreDailySales = {
@@ -123,16 +128,18 @@ const data: MonthlyStoreDailySales = {
       branchCode: '1001',
       branchName: 'Alpha',
       days: [
-        { date: '2026-09-01', revenue: 100.1, card: 60.05, cash: 30.03, other: 10.02 },
-        { date: '2026-09-02', revenue: 0, card: 0, cash: 0, other: 0 },
-        { date: '2026-09-03', revenue: null, card: null, cash: null, other: null },
-        { date: '2026-09-04', revenue: 200.2, card: null, cash: null, other: null },
+        { date: '2026-09-01', revenue: 100.1, card: 60.05, cash: 30.03, countedCash: 29.95, voucherPaid: 15.02, voucherRefunded: -5 },
+        { date: '2026-09-02', revenue: 0, card: 0, cash: 0, countedCash: null, voucherPaid: 0, voucherRefunded: 0 },
+        // 缺数日：整行都不可用，即使带了实点现金也不显示、不计入
+        { date: '2026-09-03', revenue: null, card: null, cash: null, countedCash: 5, voucherPaid: null, voucherRefunded: null },
+        // 无拆分日：实点现金照常显示并计入
+        { date: '2026-09-04', revenue: 200.2, card: null, cash: null, countedCash: 70.1, voucherPaid: null, voucherRefunded: null },
       ],
     },
     {
       branchCode: '1002',
       branchName: 'Beta',
-      days: ['01', '02', '03', '04'].map(day => ({ date: `2026-09-${day}`, revenue: 100.1, card: 50, cash: 40, other: 10.1 })),
+      days: ['01', '02', '03', '04'].map(day => ({ date: `2026-09-${day}`, revenue: 100.1, card: 50, cash: 40, countedCash: day === '01' ? null : 40.05, voucherPaid: 10.1, voucherRefunded: 0 })),
     },
     { branchCode: '1010', branchName: 'Gamma', days: [] },
   ],
@@ -150,21 +157,27 @@ const gammaRows = buildDayRows(data.stores[2], '2026-09', 4)
 assert.equal(gammaRows.length, 4)
 assert.ok(gammaRows.every(row => row.status === 'missing' && row.revenue === null && row.card === null))
 
-// 拆分不全（只缺一项）也整体视为无拆分，三列都为空。
-const partialSplit = buildDayRows({ branchCode: 'X', branchName: 'X', days: [{ date: '2026-09-01', revenue: 10, card: 6, cash: null, other: 1 }] }, '2026-09', 1)
+// 拆分不全（只缺一项）也整体视为无拆分，各支付方式都为空。
+const partialSplit = buildDayRows({ branchCode: 'X', branchName: 'X', days: [{ date: '2026-09-01', revenue: 10, card: 6, cash: null, countedCash: 2, voucherPaid: 1, voucherRefunded: 0 }] }, '2026-09', 1)
 assert.equal(partialSplit[0].status, 'noSplit')
-assert.deepEqual([partialSplit[0].revenue, partialSplit[0].card, partialSplit[0].cash, partialSplit[0].other], [1000, null, null, null])
+assert.deepEqual(
+  [partialSplit[0].revenue, partialSplit[0].card, partialSplit[0].cash, partialSplit[0].voucherPaid, partialSplit[0].voucherRefunded],
+  [1000, null, null, null, null],
+)
+assert.equal(partialSplit[0].countedCash, 200, '实点现金来自日结，与支付方式拆分是否可靠无关')
 
 const summaries = summarizeStores(data)
 assert.deepEqual(summaries.map(store => store.branchCode), ['1002', '1001', '1010'], '按营业额降序')
 const [beta, alpha, gamma] = summaries
 
-// A：休业日（0）计入且算有拆分；缺数日不计入；无拆分日营业额计入、三列不计入。
+// A：休业日（0）计入且算有拆分；缺数日不计入；无拆分日营业额计入、各支付方式不计入。
 assert.equal(alpha.totals.revenue, 30030, '100.10 + 0 + 200.20 按分累加 = 300.30，没有浮点尾差')
 assert.equal(alpha.totals.revenueDays, 3)
 assert.equal(alpha.totals.card, 6005)
 assert.equal(alpha.totals.cash, 3003)
-assert.equal(alpha.totals.other, 1002)
+assert.equal(alpha.totals.voucherPaid, 1502)
+assert.equal(alpha.totals.voucherRefunded, -500, '退成券单独累计，不与券付款抵消')
+assert.equal(alpha.totals.card + alpha.totals.cash + alpha.totals.voucherPaid + alpha.totals.voucherRefunded, alpha.totals.splitRevenue, '各支付方式相加等于营业额')
 assert.equal(alpha.totals.splitRevenue, 10010)
 assert.equal(alpha.totals.splitDays, 2, '休业日 0 也算有拆分')
 assert.deepEqual(alpha.missingDates, ['2026-09-03'])
@@ -175,16 +188,45 @@ assert.equal(beta.totals.splitDays, 4)
 assert.deepEqual(beta.missingDates, [])
 
 // C：一天都没有数据：合计项为 null（显示「—」/ 文件留空），不是 0。
-assert.deepEqual(displayTotals(gamma.totals), { revenue: null, card: null, cash: null, other: null })
+assert.deepEqual(displayTotals(gamma.totals), { revenue: null, card: null, cash: null, countedCash: null, difference: null, voucherPaid: null, voucherRefunded: null })
 assert.equal(gamma.missingDates.length, 4)
 assert.equal(compositionOf(gamma.totals), null)
-// A 的营业额有值，但「其他」等三列只来自有拆分的日子。
-assert.deepEqual(displayTotals(alpha.totals), { revenue: 30030, card: 6005, cash: 3003, other: 1002 })
+// A 的营业额有值，但各支付方式只来自有拆分的日子。
+assert.deepEqual(displayTotals(alpha.totals), { revenue: 30030, card: 6005, cash: 3003, countedCash: 10005, difference: -8, voucherPaid: 1502, voucherRefunded: -500 })
+
+// 实点现金：只累加有日结的日子；休业日没有日结是正常的，不算缺；缺数日整行不计。
+assert.equal(alpha.totals.countedCash, 2995 + 7010)
+assert.equal(alpha.totals.countedCashDays, 2)
+assert.deepEqual(alpha.noCountDates, [], '休业日、缺数日都不算「没有日结」')
+assert.equal(hasPartialCountedCash(alpha), false)
+assert.equal(beta.totals.countedCash, 3 * 4005)
+assert.deepEqual(beta.noCountDates, ['2026-09-01'], '有营业但没有日结的日子要列出来')
+assert.equal(hasPartialCountedCash(beta), true, '只有一部分日子有实点现金时必须提示，否则合计会被误读成短款')
+// 整月都没有日结（老系统月份）：合计是 null（显示「—」），不是 0，也不算「缺一部分」。
+const legacyStore = summarizeStores({
+  ...data,
+  stores: [{ ...data.stores[1], days: data.stores[1].days.map(item => ({ ...item, countedCash: null })) }],
+})[0]
+assert.equal(displayTotals(legacyStore.totals).countedCash, null)
+assert.equal(displayTotals(legacyStore.totals).difference, null)
+assert.equal(legacyStore.noCountDates.length, 4)
+assert.equal(hasPartialCountedCash(legacyStore), false)
+
+// 差额 = 实点现金 − 现金，两边都有数的日子才有；合计是逐日相加，不是两列合计相减。
+assert.deepEqual(alpha.rows.map(row => row.difference), [-8, null, null, null], '没有日结、缺数、无拆分的日子都没有差额')
+assert.deepEqual(beta.rows.map(row => row.difference), [null, 5, 5, 5])
+assert.equal(beta.totals.difference, 15)
+assert.equal(beta.totals.differenceDays, 3)
+assert.notEqual(beta.totals.difference, beta.totals.countedCash - beta.totals.cash, '没有日结那天的现金不能算成短款')
+assert.deepEqual([-1, 0, 1, null].map(differenceKind), ['short', 'even', 'over', 'none'])
+assert.deepEqual([-50, -49, 49, 50, null].map(differenceKindInDollars), ['short', 'even', 'even', 'over', 'none'])
+assert.deepEqual([-86164, 0, 35, null].map(formatSignedAmount), ['-861.64', '0.00', '+0.35', '—'])
+assert.deepEqual([-86164, -49, 49, 50, 123456, null].map(formatSignedDollars), ['-$862', '$0', '$0', '+$1', '+$1,235', '—'])
 
 const mix = compositionOf(beta.totals)!
-assert.ok(Math.abs(mix.card + mix.cash + mix.other - 100) < 1e-9, '支付构成三段加起来是 100%')
+assert.ok(Math.abs(mix.card + mix.cash + mix.voucher - 100) < 1e-9, '支付构成三段加起来是 100%')
 assert.ok(Math.abs(mix.card - (5000 / 10010) * 100) < 1e-9)
-assert.ok(compositionOf({ ...alpha.totals, card: 99999 })!.other >= 0, '刷卡异常偏大时其他段也不会是负数')
+assert.ok(compositionOf({ ...alpha.totals, card: 99999 })!.voucher >= 0, '刷卡异常偏大时代金券段也不会是负数')
 
 const all = summarizeSelection(summaries)
 assert.equal(all.storeCount, 3)
@@ -194,8 +236,11 @@ assert.equal(all.missingStoreDays, 5, 'A 缺 1 天 + C 缺 4 天')
 assert.deepEqual(all.missingStores.map(store => store.branchCode), ['1001', '1010'])
 assert.equal(all.noSplitStoreDays, 1)
 assert.deepEqual(all.noSplitStores.map(store => store.branchCode), ['1001'])
+assert.equal(all.totals.countedCash, 10005 + 12015)
+assert.equal(all.totals.difference, -8 + 15)
+assert.equal(all.noCountStoreDays, 1)
 assert.equal(all.csvRowCount, 12, '3 家 × 4 天，缺数日也占一行（金额留空）')
-// 刷卡 / 现金 / 其他的合计不含无拆分日与缺数日，占比分母只含有拆分日的营业额。
+// 各支付方式的合计不含无拆分日与缺数日，占比分母只含有拆分日的营业额。
 assert.equal(all.totals.card, 6005 + 4 * 5000)
 assert.equal(all.totals.splitRevenue, 10010 + 40040)
 assert.equal(formatPercent(all.totals.card, all.totals.splitRevenue), `${(((6005 + 20000) / 50050) * 100).toFixed(1)}%`)
@@ -304,7 +349,7 @@ assert.equal(formatCsvAmount(0), '0.00', '休业日是 0.00，不是空')
 assert.equal(formatCsvAmount(-5), '-0.05')
 assert.equal(formatCsvAmount(null), '', '缺数留空')
 
-const header = ['日期', '分店编码', '分店', '营业额', '刷卡', '现金', '其他']
+const header = ['日期', '分店编码', '分店', '营业额', '刷卡', '现金', '实点现金', '差额', '券付款', '退成券']
 const csvStores = summarizeStores({
   ...data,
   countedThroughDate: '2026-09-04',
@@ -313,14 +358,14 @@ const csvStores = summarizeStores({
     {
       branchCode: '2',
       branchName: 'Odd, "Name"',
-      days: [{ date: '2026-09-01', revenue: 10, card: 6, cash: 3, other: 1 }],
+      days: [{ date: '2026-09-01', revenue: 10, card: 6, cash: 3, countedCash: 3.05, voucherPaid: 1, voucherRefunded: 0 }],
     },
-    { branchCode: '10', branchName: '=cmd', days: [{ date: '2026-09-01', revenue: 1, card: 1, cash: 0, other: 0 }] },
+    { branchCode: '10', branchName: '=cmd', days: [{ date: '2026-09-01', revenue: 1, card: 1, cash: 0, countedCash: 0, voucherPaid: 0, voucherRefunded: 0 }] },
   ],
 })
 const csv = buildCsv(csvStores, header)
 assert.equal(csv.charCodeAt(0), 0xfeff, '以 BOM 开头')
-assert.ok(csv.startsWith(`${CSV_BOM}日期,分店编码,分店,营业额,刷卡,现金,其他\r\n`))
+assert.ok(csv.startsWith(`${CSV_BOM}日期,分店编码,分店,营业额,刷卡,现金,实点现金,差额,券付款,退成券\r\n`))
 assert.ok(csv.endsWith('\r\n'))
 const lines = csv.slice(1).split('\r\n')
 assert.equal(lines.pop(), '', '末尾以换行结束')
@@ -328,12 +373,12 @@ assert.equal(lines.length, 1 + 4 * 4, '表头 + 4 家 × 4 天')
 // 先按编码（数字感知：2 < 10 < 1001）再按日期。
 const keys = lines.slice(1).map(line => line.split(',').slice(0, 2).join('|'))
 assert.deepEqual(keys.slice(0, 4), ['2026-09-01|2', '2026-09-02|2', '2026-09-03|2', '2026-09-04|2'])
-assert.equal(lines[1], '2026-09-01,2,"Odd, ""Name""",10.00,6.00,3.00,1.00')
-assert.ok(lines.includes("2026-09-01,10,'=cmd,1.00,1.00,0.00,0.00"), '公式前缀被防护')
-assert.ok(lines.includes('2026-09-01,1001,Alpha,100.10,60.05,30.03,10.02'))
-assert.ok(lines.includes('2026-09-02,1001,Alpha,0.00,0.00,0.00,0.00'), '休业日写 0.00')
-assert.ok(lines.includes('2026-09-03,1001,Alpha,,,,'), '缺数日金额全部留空')
-assert.ok(lines.includes('2026-09-04,1001,Alpha,200.20,,,'), '无拆分日营业额照写，三列留空')
+assert.equal(lines[1], '2026-09-01,2,"Odd, ""Name""",10.00,6.00,3.00,3.05,0.05,1.00,0.00')
+assert.ok(lines.includes("2026-09-01,10,'=cmd,1.00,1.00,0.00,0.00,0.00,0.00,0.00"), '公式前缀被防护')
+assert.ok(lines.includes('2026-09-01,1001,Alpha,100.10,60.05,30.03,29.95,-0.08,15.02,-5.00'))
+assert.ok(lines.includes('2026-09-02,1001,Alpha,0.00,0.00,0.00,,,0.00,0.00'), '休业日写 0.00；没有日结的实点现金与差额留空')
+assert.ok(lines.includes('2026-09-03,1001,Alpha,,,,,,,'), '缺数日金额全部留空')
+assert.ok(lines.includes('2026-09-04,1001,Alpha,200.20,,,70.10,,,'), '无拆分日营业额与实点现金照写，其余留空')
 
 // ---------------------------------------------------------------------------
 // 文案参数

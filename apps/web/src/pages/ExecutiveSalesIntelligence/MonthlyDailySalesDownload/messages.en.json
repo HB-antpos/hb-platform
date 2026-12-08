@@ -1,7 +1,7 @@
 {
   "monthlyDailySalesDownload": {
     "title": "Monthly Daily Sales Download",
-    "subtitle": "Export revenue, card and cash by store and by day",
+    "subtitle": "Export revenue, card, cash, counted cash and difference by store and by day",
     "monthLabel": "{{monthName}} {{year}}",
     "monthDay": "{{day}} {{monthName}}",
     "listSeparator": ", ",
@@ -17,7 +17,8 @@
       "selected": "Total of {{count}} selected store(s)",
       "partial": "Month in progress",
       "missing": "{{count}} store-day(s) with no data are excluded",
-      "noSplit": "Card, cash and other exclude {{count}} store-day(s) without a payment split"
+      "noSplit": "Card, cash, difference and vouchers exclude {{count}} store-day(s) without a payment split",
+      "noCount": "Counted cash and difference exclude {{count}} store-day(s) without a daily close"
     },
     "freshness": {
       "complete": "Counted through {{day}} {{monthName}} · {{counted}} / {{total}} days",
@@ -32,7 +33,14 @@
       "revenue": "Revenue",
       "card": "Card",
       "cash": "Cash",
-      "other": "Other",
+      "countedCash": "Counted cash",
+      "countedCashHint": "Cash counted at the register daily close (float excluded), added up across all registers. Daily closes from the old system are not included; days without a daily close show —",
+      "difference": "Difference",
+      "differenceHint": "Difference = counted cash − cash: red negative is short, green positive is over. Days without a daily close are skipped; the total adds up the daily differences",
+      "voucherPaid": "Voucher paid",
+      "voucherPaidHint": "Amount customers paid with vouchers",
+      "voucherRefunded": "Voucher refund",
+      "voucherRefundedHint": "Amount refunded to vouchers, shown as negative; card + cash + voucher paid + voucher refund = revenue",
       "remark": "Remarks"
     },
     "weekday": {
@@ -57,13 +65,13 @@
       "colStore": "Store",
       "colMix": "Payment mix",
       "checkLabel": "Include in download: {{name}}",
-      "legendOther": "Other (vouchers etc., revenue minus card minus cash)",
+      "legendVoucher": "Vouchers (voucher paid less voucher refund)",
       "tagMissing": "{{count}} day(s) missing",
       "tagNoSplit": "{{count}} day(s) no split",
       "tagNoSplitTitle": "Days without a payment split: {{dates}}",
       "emptyAll": "No store data for this month",
       "emptySearch": "No matching stores",
-      "mixLabel": "Card {{card}}%, cash {{cash}}%, other {{other}}%",
+      "mixLabel": "Card {{card}}%, cash {{cash}}%, vouchers {{voucher}}%",
       "mixNone": "No reliable payment split available"
     },
     "banner": {
@@ -74,7 +82,7 @@
       "excludeMany": "Exclude these {{count}} stores for now",
       "noSplitLeadOne": "{{name}} has {{count}} day(s) without a payment split: {{dates}}.",
       "noSplitLeadMany": "{{stores}} stores have {{count}} day(s) without a payment split ({{names}}).",
-      "noSplitTail": " Revenue for these days is still counted; card, cash and other are left blank (shown as —) and excluded from those three totals."
+      "noSplitTail": " Revenue for these days is still counted; card, cash, difference and vouchers are left blank (shown as —) and excluded from those totals."
     },
     "daily": {
       "region": "Daily detail for one store",
@@ -86,9 +94,11 @@
       "totalLabel": "{{monthName}} total",
       "missingTitle": "Statistics for this day are not published yet (no data)",
       "noSplitTitle": "No reliable payment split for this day",
+      "noCountTitle": "No register daily close for this day, so no counted cash",
       "noStores": "No store to preview",
       "legendMissing": "{{count}} day(s) with no data: {{dates}}. Shown as — and excluded from totals.",
-      "legendNoSplit": "{{count}} day(s) without a payment split: {{dates}}. Card, cash and other are shown as — and excluded from those three totals."
+      "legendNoSplit": "{{count}} day(s) without a payment split: {{dates}}. Card, cash, difference and vouchers are shown as — and excluded from those totals.",
+      "legendNoCount": "{{count}} day(s) without a register daily close: {{dates}}. Counted cash and difference are shown as — and excluded from those two totals."
     },
     "footer": {
       "region": "Download",
@@ -107,7 +117,7 @@
       "partial": "This month is not over: the file only covers 1–{{last}} {{monthName}}; data from {{next}} {{monthName}} onward needs a new download once available",
       "partialOneDay": "This month is not over: the file only covers 1 {{monthName}}; data from {{next}} {{monthName}} onward needs a new download once available",
       "noteMissing": "{{count}} store-day(s) with no data: left blank in the file, not counted as 0 in totals",
-      "noteNoSplit": "{{count}} store-day(s) without a payment split: card, cash and other are left blank and excluded from those three totals"
+      "noteNoSplit": "{{count}} store-day(s) without a payment split: card, cash, difference and vouchers are left blank and excluded from those totals"
     },
     "progress": {
       "preparing": "Preparing export…",
@@ -146,12 +156,14 @@
       "storeTitle": "{{name}} · {{code}} · {{monthLabel}}",
       "total": "Total",
       "dayMissing": "No data (statistics not published yet, left blank)",
-      "dayNoSplit": "No payment split (card, cash and other left blank)",
+      "dayNoSplit": "No payment split (card, cash, difference and vouchers left blank)",
       "noteMissing": "{{count}} day(s) with no data: {{dates}} (left blank, not counted in totals)",
-      "noteNoSplit": "{{count}} day(s) without a payment split: {{dates}} (card, cash and other left blank, excluded from those three totals)",
+      "noteNoSplit": "{{count}} day(s) without a payment split: {{dates}} (card, cash, difference and vouchers left blank, excluded from those totals)",
+      "noteNoCount": "{{count}} day(s) without a register daily close: {{dates}} (counted cash and difference left blank, excluded from those two totals)",
       "noteSeparator": "; ",
       "footnoteMissing": "Note: a day with no data means its statistics are not published yet. The cells are left blank and are not counted as 0 in any total.",
-      "footnoteNoSplit": "Note: on days without a payment split, revenue does not reconcile with the POS payment records (older-system data has no payment breakdown, or statistics have not yet caught up with late-uploaded orders). Revenue is still counted; card, cash and other are left blank and the totals of those three columns exclude these days.",
+      "footnoteNoSplit": "Note: on days without a payment split, revenue does not reconcile with the POS payment records (older-system data has no payment breakdown, or statistics have not yet caught up with late-uploaded orders). Revenue is still counted; card, cash, difference and vouchers are left blank and the totals of those columns exclude these days.",
+      "footnoteNoCount": "Note: counted cash is the cash counted at the register daily close (float excluded). Daily closes from the old system are not included. Difference = counted cash − cash; negative is short, positive is over. Days without a daily close leave both columns blank and are excluded from their totals, so the total difference adds up the daily differences and does not equal one column total minus the other.",
       "footnotePartial": "Note: this month is not over. The file only has data through {{through}}; days counted later need a new download."
     }
   }

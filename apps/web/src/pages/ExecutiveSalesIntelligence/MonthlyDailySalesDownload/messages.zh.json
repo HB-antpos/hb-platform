@@ -1,7 +1,7 @@
 {
   "monthlyDailySalesDownload": {
     "title": "月度日销售下载",
-    "subtitle": "按分店、按日导出营业额、刷卡和现金",
+    "subtitle": "按分店、按日导出营业额、刷卡、现金、实点现金和差额",
     "monthLabel": "{{year}} 年 {{month}} 月",
     "monthDay": "{{month}} 月 {{day}} 日",
     "listSeparator": "、",
@@ -17,7 +17,8 @@
       "selected": "已选 {{count}} 家合计",
       "partial": "本月进行中",
       "missing": "缺数 {{count}} 个店日未计入",
-      "noSplit": "刷卡、现金、其他不含 {{count}} 个无支付方式拆分的店日"
+      "noSplit": "刷卡、现金、差额、券付款、退成券不含 {{count}} 个无支付方式拆分的店日",
+      "noCount": "实点现金、差额不含 {{count}} 个没有日结的店日"
     },
     "freshness": {
       "complete": "统计截至 {{month}} 月 {{day}} 日 · {{counted}} / {{total}} 天已出数",
@@ -32,7 +33,14 @@
       "revenue": "营业额",
       "card": "刷卡",
       "cash": "现金",
-      "other": "其他",
+      "countedCash": "实点现金",
+      "countedCashHint": "收银端日结时点钱的金额（不含备用金），当天各台收银机相加；老系统的日结不统计，没有日结显示「—」",
+      "difference": "差额",
+      "differenceHint": "差额 = 实点现金 − 现金：红色负数是短款，绿色正数是长款；没有日结的日子不算，合计是逐日差额相加",
+      "voucherPaid": "券付款",
+      "voucherPaidHint": "顾客用代金券付的金额",
+      "voucherRefunded": "退成券",
+      "voucherRefundedHint": "退货时退成代金券的金额，记为负数；刷卡 + 现金 + 券付款 + 退成券 = 营业额",
       "remark": "备注"
     },
     "weekday": {
@@ -57,13 +65,13 @@
       "colStore": "分店",
       "colMix": "支付构成",
       "checkLabel": "纳入下载：{{name}}",
-      "legendOther": "其他（代金券等，营业额减刷卡减现金）",
+      "legendVoucher": "代金券（券付款减去退成券）",
       "tagMissing": "缺 {{count}} 天",
       "tagNoSplit": "无拆分 {{count}} 天",
       "tagNoSplitTitle": "没有支付方式拆分的日子：{{dates}}",
       "emptyAll": "这个月没有分店数据",
       "emptySearch": "没有匹配的分店",
-      "mixLabel": "刷卡 {{card}}%，现金 {{cash}}%，其他 {{other}}%",
+      "mixLabel": "刷卡 {{card}}%，现金 {{cash}}%，代金券 {{voucher}}%",
       "mixNone": "没有可用的支付方式拆分"
     },
     "banner": {
@@ -74,7 +82,7 @@
       "excludeMany": "先排除这 {{count}} 家店",
       "noSplitLeadOne": "{{name}} 有 {{count}} 天没有支付方式拆分：{{dates}}。",
       "noSplitLeadMany": "{{stores}} 家分店共有 {{count}} 天没有支付方式拆分（{{names}}）。",
-      "noSplitTail": "这些日子的营业额照常计入；刷卡、现金、其他显示为「—」并留空，且不计入这三列的合计。"
+      "noSplitTail": "这些日子的营业额照常计入；刷卡、现金、差额、券付款、退成券显示为「—」并留空，且不计入这些列的合计。"
     },
     "daily": {
       "region": "单店逐日明细",
@@ -86,9 +94,11 @@
       "totalLabel": "{{month}} 月合计",
       "missingTitle": "该日统计尚未发布（缺数）",
       "noSplitTitle": "该日没有可靠的支付方式拆分",
+      "noCountTitle": "该日没有收银端日结，没有实点现金",
       "noStores": "没有可预览的分店",
       "legendMissing": "缺数 {{count}} 天：{{dates}}，显示为「—」，不计入合计。",
-      "legendNoSplit": "无支付方式拆分 {{count}} 天：{{dates}}，刷卡、现金、其他显示为「—」，不计入这三列的合计。"
+      "legendNoSplit": "无支付方式拆分 {{count}} 天：{{dates}}，刷卡、现金、差额、券付款、退成券显示为「—」，不计入这些列的合计。",
+      "legendNoCount": "没有收银端日结 {{count}} 天：{{dates}}，实点现金和差额显示为「—」，不计入这两列的合计。"
     },
     "footer": {
       "region": "下载",
@@ -107,7 +117,7 @@
       "partial": "本月还没结束：文件只含 {{month}} 月 1–{{last}} 日，{{next}} 日起的数据出数后需要重新下载",
       "partialOneDay": "本月还没结束：文件只含 {{month}} 月 1 日，{{next}} 日起的数据出数后需要重新下载",
       "noteMissing": "缺数 {{count}} 个店日：文件中留空，不按 0 计入合计",
-      "noteNoSplit": "{{count}} 个店日没有支付方式拆分：刷卡、现金、其他留空，不计入这三列的合计"
+      "noteNoSplit": "{{count}} 个店日没有支付方式拆分：刷卡、现金、差额、券付款、退成券留空，不计入这些列的合计"
     },
     "progress": {
       "preparing": "正在准备导出…",
@@ -146,12 +156,14 @@
       "storeTitle": "{{name}} · {{code}} · {{monthLabel}}",
       "total": "合计",
       "dayMissing": "缺数（统计尚未发布，留空）",
-      "dayNoSplit": "无支付方式拆分（刷卡、现金、其他留空）",
+      "dayNoSplit": "无支付方式拆分（刷卡、现金、差额、券付款、退成券留空）",
       "noteMissing": "缺数 {{count}} 天：{{dates}}（留空，不计入合计）",
-      "noteNoSplit": "无支付方式拆分 {{count}} 天：{{dates}}（刷卡、现金、其他留空，不计入这三列的合计）",
+      "noteNoSplit": "无支付方式拆分 {{count}} 天：{{dates}}（刷卡、现金、差额、券付款、退成券留空，不计入这些列的合计）",
+      "noteNoCount": "没有收银端日结 {{count}} 天：{{dates}}（实点现金和差额留空，不计入这两列的合计）",
       "noteSeparator": "；",
       "footnoteMissing": "说明：缺数日表示该日统计尚未发布，单元格留空，不按 0 计入任何合计。",
-      "footnoteNoSplit": "说明：无支付方式拆分的日子，营业额与收银支付明细对不上（旧系统数据没有支付方式明细，或统计尚未追上迟到上传的订单），营业额照常计入，刷卡、现金、其他留空，且这三列的合计不含这些日子。",
+      "footnoteNoSplit": "说明：无支付方式拆分的日子，营业额与收银支付明细对不上（旧系统数据没有支付方式明细，或统计尚未追上迟到上传的订单），营业额照常计入，刷卡、现金、差额、券付款、退成券留空，且这些列的合计不含这些日子。",
+      "footnoteNoCount": "说明：实点现金是收银端日结时点钱的金额（不含备用金），老系统的日结不统计；差额 = 实点现金 − 现金，负数为短款，正数为长款；没有日结的日子这两列留空，不计入合计，所以差额合计是逐日相加，不等于两列合计相减。",
       "footnotePartial": "说明：本月还没结束，文件只含截至 {{through}} 的数据，之后出数的日子需要重新下载。"
     }
   }

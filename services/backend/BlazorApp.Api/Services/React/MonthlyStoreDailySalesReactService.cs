@@ -1,6 +1,7 @@
 using System.Globalization;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.POSM;
@@ -10,16 +11,19 @@ using SqlSugar;
 namespace BlazorApp.Api.Services.React;
 
 /// <summary>
-/// 月度日销售下载页的数据：某个月内每家分店逐日的营业额、刷卡、现金。
+/// 月度日销售下载页的数据：某个月内每家分店逐日的营业额、刷卡、现金、代金券。
 ///
 /// 口径（与营业额日报一致，不另起炉灶）：
 /// - 营业额取 StoreSalesStatistic.TotalAmount。统计任务里这个值 = 对 Status 为 1/3/4 订单的 payment_detail.Amount 求和
 ///   （3 是旧 POS 的退款单，支付为负数；见 <see cref="SalesOrderStatusRules"/>），
-///   所以按支付方式拆分后，刷卡 + 现金 + 其他（代金券等）恒等于营业额，且是扣掉退款的净额，与日结小票一致。
+///   所以按支付方式拆分后，刷卡 + 现金 + 券付款 + 退成券（负数）等于营业额，且是扣掉退款的净额，与日结小票一致。
+/// - 代金券按每笔支付的正负号拆成券付款（正）与退成券（负），不能用当天净额：同一天退成券又拿券付款时净额可能是 0。
 /// - 刷卡/现金读 POSM：payment_detail 关联 sales_order，订单状态、OrderTime 墙钟日、分店解析（订单无分店时按设备注册表回填）
 ///   与统计任务逐项相同。
 /// - 2024-09-14 至 2026-04-30 的营业额还叠加了 HBSales 旧系统（没有支付方式），这些日子 POSM 合计小于营业额，
 ///   没法给出可靠的刷卡/现金，只返回营业额，拆分留空（null），不做估算。
+/// - 实点现金是另一个来源：收银端日结时点钱的金额（<see cref="ICashDailyCloseSource"/>，只有新收银端上传的日结），
+///   不参与「各支付方式相加 = 营业额」。老系统的日结（CashUp 表）不统计，没有日结的日子为 null。
 /// - 空值语义见 <see cref="MonthlyStoreDailySalesDayDto"/>：缺数是 null，休业日是 0。
 /// </summary>
 public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySalesReactService
@@ -33,16 +37,19 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
     private readonly SqlSugarContext _context;
     private readonly POSMSqlSugarContext _posmContext;
     private readonly IMemoryCache _cache;
+    private readonly ICashDailyCloseSource _closeSource;
 
     public MonthlyStoreDailySalesReactService(
         SqlSugarContext context,
         POSMSqlSugarContext posmContext,
-        IMemoryCache cache
+        IMemoryCache cache,
+        ICashDailyCloseSource closeSource
     )
     {
         _context = context;
         _posmContext = posmContext;
         _cache = cache;
+        _closeSource = closeSource;
     }
 
     /// <summary>测试钩子：悉尼业务日期的"今天"。今天还没统计完，不计入月度数据。</summary>
@@ -117,7 +124,13 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
             .Where(row => !string.IsNullOrWhiteSpace(row.BranchCode)
                 && (scope == null || scope.Contains(row.BranchCode.Trim())))
             .GroupBy(row => row.BranchCode.Trim(), StringComparer.OrdinalIgnoreCase)
-            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var countedCash = await GetCountedCashAsync(
+            stores.Select(group => group.Key).ToList(),
+            monthStart,
+            countedThrough,
+            cancellationToken);
         foreach (var storeRows in stores)
         {
             var branchCode = storeRows.Key;
@@ -139,7 +152,8 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
                     branchKey,
                     published,
                     revenueByStoreDay,
-                    payments));
+                    payments,
+                    countedCash));
             }
 
             result.Stores.Add(store);
@@ -154,7 +168,8 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
         string branchKey,
         PublishedDays published,
         IReadOnlyDictionary<(string Branch, DateTime Day), decimal> revenueByStoreDay,
-        IReadOnlyDictionary<(string Branch, DateTime Day), PaymentTotals> payments
+        IReadOnlyDictionary<(string Branch, DateTime Day), PaymentTotals> payments,
+        IReadOnlyDictionary<(string Branch, DateTime Day), decimal> countedCash
     )
     {
         var dto = new MonthlyStoreDailySalesDayDto { Date = FormatDate(day) };
@@ -165,20 +180,27 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
         var revenue = revenueByStoreDay.TryGetValue((branchKey, day), out var amount) ? amount : 0m;
         dto.Revenue = Round2(revenue);
 
+        // 实点现金与支付方式拆分无关：拆分对不上的日子只要有日结，实点照给；没有日结是 null，不是 0。
+        if (countedCash.TryGetValue((branchKey, day), out var counted))
+            dto.CountedCash = Round2(counted);
+
         payments.TryGetValue((branchKey, day), out var paid);
         // POSM 支付合计与营业额对不上，说明营业额里含 HBSales 旧系统来源，或统计还没追上 POSM 的迟到上传；
         // 这时刷卡/现金只是一部分，宁可留空也不给一个看似完整的数字。
+        // 合计只算现金、刷卡、代金券这三种已知方式：以后出现新的支付方式时这天会留空，而不是被悄悄算进代金券。
         if (Math.Abs(paid.Total - revenue) > ReconcileTolerance)
             return dto;
 
         dto.Card = Round2(paid.Card);
         dto.Cash = Round2(paid.Cash);
+        dto.VoucherPaid = Round2(paid.VoucherPaid);
+        dto.VoucherRefunded = Round2(paid.VoucherRefunded);
         dto.Other = Round2(revenue - paid.Card - paid.Cash);
         return dto;
     }
 
     /// <summary>
-    /// 读取（并缓存）整月 POSM 支付汇总：按 分店 × 日期 汇总 总额 / 刷卡 / 现金。
+    /// 读取（并缓存）整月 POSM 支付汇总：按 分店 × 日期 汇总 刷卡 / 现金 / 券付款 / 退成券。
     /// 缓存的是不含授权范围的整月结果，不同用户共用；缓存键含截止日期，跨天自动换键。
     /// </summary>
     private async Task<IReadOnlyDictionary<(string Branch, DateTime Day), PaymentTotals>> GetPaymentSummaryAsync(
@@ -219,6 +241,7 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
                 DeviceCode = so.DeviceCode,
                 PaymentMethod = pd.PaymentMethod,
                 Amount = SqlFunc.AggregateSum(pd.Amount) ?? 0m,
+                RefundAmount = SqlFunc.AggregateSum(SqlFunc.IIF(pd.Amount < 0, pd.Amount, 0)) ?? 0m,
             })
             .ToListAsync();
 
@@ -236,15 +259,74 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
 
             var key = (branch.ToUpperInvariant(), row.Date.Date);
             totals.TryGetValue(key, out var current);
-            totals[key] = new PaymentTotals(
-                current.Total + row.Amount,
-                current.Card + (row.PaymentMethod == (int)PaymentMethod.Card ? row.Amount : 0m),
-                current.Cash + (row.PaymentMethod == (int)PaymentMethod.Cash ? row.Amount : 0m));
+            totals[key] = row.PaymentMethod switch
+            {
+                (int)PaymentMethod.Card => current with { Card = current.Card + row.Amount },
+                (int)PaymentMethod.Cash => current with { Cash = current.Cash + row.Amount },
+                (int)PaymentMethod.Voucher => current with
+                {
+                    VoucherPaid = current.VoucherPaid + row.Amount - row.RefundAmount,
+                    VoucherRefunded = current.VoucherRefunded + row.RefundAmount,
+                },
+                _ => current,
+            };
         }
 
         _cache.Set(cacheKey, (IReadOnlyDictionary<(string Branch, DateTime Day), PaymentTotals>)totals, PaymentSummaryCacheDuration);
         return totals;
     }
+
+    /// <summary>
+    /// 实点现金：按 分店 × 营业日 汇总当天各台收银机的日结实点。
+    /// 同一台机同一天存了多份日结时，取哪几份沿用「现金管理」页的规则（<see cref="CashCloseSelectionResolver"/>：
+    /// 默认最新一份，店长手选过就按手选的），两个页面才不会算出两个数。
+    /// 这里取的是点钱金额 CountedCash，不是现金池的入池金额 PoolInflow（后者还加减收银端的现金存入 / 取出）。
+    /// </summary>
+    private async Task<IReadOnlyDictionary<(string Branch, DateTime Day), decimal>> GetCountedCashAsync(
+        IReadOnlyCollection<string> branchCodes,
+        DateTime monthStart,
+        DateTime countedThrough,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = new Dictionary<(string Branch, DateTime Day), decimal>();
+        var archives = await _closeSource.GetArchivesAsync(
+            branchCodes,
+            DateOnly.FromDateTime(monthStart),
+            DateOnly.FromDateTime(countedThrough),
+            cancellationToken);
+        if (archives.Count == 0)
+            return result;
+
+        var selections = await _context.Db.Queryable<StoreCashCloseSelection>()
+            .Where(item => item.IsCurrent
+                && item.BusinessDate >= monthStart
+                && item.BusinessDate <= countedThrough)
+            .ToListAsync(cancellationToken);
+        var selectionByDeviceDay = selections
+            .GroupBy(item => DeviceDayKey(item.StoreCode, item.DeviceCode, item.BusinessDate))
+            .ToDictionary(group => group.Key, group => group.First());
+
+        var deviceDays = archives.GroupBy(archive => DeviceDayKey(
+            archive.StoreCode,
+            archive.DeviceCode,
+            archive.BusinessDate.ToDateTime(TimeOnly.MinValue)));
+        foreach (var deviceDay in deviceDays)
+        {
+            selectionByDeviceDay.TryGetValue(deviceDay.Key, out var selection);
+            var included = CashCloseSelectionResolver.Resolve(deviceDay.ToList(), selection).Included;
+            var key = (deviceDay.Key.Branch, deviceDay.Key.Day);
+            result[key] = result.GetValueOrDefault(key) + included.Sum(archive => archive.CountedCash);
+        }
+
+        return result;
+    }
+
+    private static (string Branch, string Device, DateTime Day) DeviceDayKey(
+        string branchCode,
+        string deviceCode,
+        DateTime day
+    ) => (branchCode.Trim().ToUpperInvariant(), deviceCode.Trim().ToUpperInvariant(), day.Date);
 
     private static DateTime ParseMonth(string? month)
     {
@@ -335,7 +417,13 @@ public sealed class MonthlyStoreDailySalesReactService : IMonthlyStoreDailySales
         public string? DeviceCode { get; set; }
         public int PaymentMethod { get; set; }
         public decimal Amount { get; set; }
+
+        /// <summary>其中的负数支付之和（退款），为负数或 0。</summary>
+        public decimal RefundAmount { get; set; }
     }
 
-    internal readonly record struct PaymentTotals(decimal Total, decimal Card, decimal Cash);
+    internal readonly record struct PaymentTotals(decimal Card, decimal Cash, decimal VoucherPaid, decimal VoucherRefunded)
+    {
+        public decimal Total => Card + Cash + VoucherPaid + VoucherRefunded;
+    }
 }
