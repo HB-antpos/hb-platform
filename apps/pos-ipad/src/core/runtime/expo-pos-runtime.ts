@@ -189,6 +189,7 @@ import { HbposSettingsLinklySetupApi } from "./settings-linkly-setup-api";
 import { HbposSettingsPaymentTestApi } from "./settings-payment-test-api";
 import { SettingsScannerTestCoordinator } from "./settings-scanner-test";
 import { HbposSettingsSquareSetupApi } from "./settings-square-setup-api";
+import { reloadWithSoundsReleased } from "./sound-reload";
 import { resolveStartupDeviceGate } from "./startup-device-gate";
 
 const POS_DATABASE_NAME = "hb-pos-ipad.db";
@@ -1109,11 +1110,13 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         });
       },
     });
-    // 应用内重载的唯一入口（支付配置切换、OTA「立即重启」）：先释放蓝牙扫码枪再换 JS，
-    // 否则安卓上旧连接会一直叠着（见 ble-scanner-reload.ts）。新增重载入口请走这里。
+    // 应用内重载的唯一入口（支付配置切换、OTA「立即重启」）：先释放蓝牙扫码枪和提示音再换 JS，
+    // 否则安卓上旧连接、旧音轨会一直叠着（见 ble-scanner-reload.ts、sound-reload.ts）。新增重载入口请走这里。
     const reloadAppRuntime = (): Promise<void> =>
       reloadWithBleScannerReleased(bleScanner, () =>
-        reloadWithBleScannerReleased(sppScanner, () => Updates.reloadAsync()),
+        reloadWithBleScannerReleased(sppScanner, () =>
+          reloadWithSoundsReleased(() => Updates.reloadAsync()),
+        ),
       );
     const paymentTestApi =
       new HbposSettingsPaymentTestApi(transport);

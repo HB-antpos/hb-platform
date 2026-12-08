@@ -145,6 +145,7 @@ import { HbposSettingsLinklySetupApi } from "./settings-linkly-setup-api";
 import { HbposSettingsPaymentTestApi } from "./settings-payment-test-api";
 import { SettingsScannerTestCoordinator } from "./settings-scanner-test";
 import { HbposSettingsSquareSetupApi } from "./settings-square-setup-api";
+import { reloadWithSoundsReleased } from "./sound-reload";
 import { resolveStartupDeviceGate } from "./startup-device-gate";
 
 const POS_DATABASE_NAME = "hb-pos-handheld.db";
@@ -882,7 +883,9 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           Updates.setUpdateRequestHeadersOverride(headers),
         checkForUpdateAsync: () => Updates.checkForUpdateAsync(),
         fetchUpdateAsync: () => Updates.fetchUpdateAsync(),
-        reloadAsync: () => Updates.reloadAsync(),
+        // 换 JS 前先释放提示音，否则安卓上旧音轨会一直叠着（见 sound-reload.ts）。
+        reloadAsync: () =>
+          reloadWithSoundsReleased(() => Updates.reloadAsync()),
       },
     });
     const otaAppUpdates = new OtaUpdateCoordinator({
@@ -1217,7 +1220,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           reload: async (signal) => {
             throwIfRuntimeAborted(signal);
             return reloadSettingsRuntimeTerminally(() =>
-              Updates.reloadAsync(),
+              reloadWithSoundsReleased(() => Updates.reloadAsync()),
             );
           },
         },
