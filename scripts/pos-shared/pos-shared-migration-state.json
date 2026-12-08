@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "2bdc3d3e52fc343082d341fae2bd5fcd0597718a0c644901656921580ca1cff4",
+  "reviewedModuleTopologySha256": "3ba4727ada615e73d10266ee20b098880609bad6d8be7957a656d3e733d60702",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -217,14 +217,14 @@
     {
       "path": "features/remote-history/remote-history-api.test.ts",
       "package": "pos-api-client",
-      "reason": "新增商品名称带换行的历史订单仍能打开、名称换成单行的行为测试",
-      "requiredAssertion": "历史订单里商品名称带换行时换成空格，整单仍能打开"
+      "reason": "新增商品名称、货号带换行的历史订单仍能打开、换成单行的行为测试",
+      "requiredAssertion": "历史订单里商品名称、货号带换行时换成空格，整单仍能打开"
     },
     {
       "path": "features/special-products/hbpos-special-products-api.test.ts",
       "package": "pos-api-client",
-      "reason": "新增一件商品名称带换行时整页快捷商品仍能加载、名称换成单行的行为测试",
-      "requiredAssertion": "快捷商品名称带换行时换成空格，不会让整页商品都加载失败"
+      "reason": "新增一件商品名称、货号带换行时整页快捷商品仍能加载、换成单行的行为测试",
+      "requiredAssertion": "快捷商品名称、货号带换行时换成空格，不会让整页商品都加载失败"
     }
   ],
   "runtimeAdaptations": [
@@ -845,10 +845,10 @@
     {
       "path": "features/remote-history/remote-history-api.ts",
       "package": "pos-api-client",
-      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝",
+      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有",
       "baselineCanonicalRuntimeSha256": "975199f428f0455f252701fef775a09b61d16aa6198930ebe9925f32d767f7f8",
-      "canonicalRuntimeSha256": "56cd2a10fa36b2a628019fd61bc3930f3e25ef9056a82770d761e9894f3fe72e",
-      "canonicalTypeSha256": "3876a899afda98ce732591bef12ebca346982e4e4158fdab53e1ea66e0b86fee",
+      "canonicalRuntimeSha256": "20ede604999b4e78d52f75ef418d5307709d58de3faab10100f29689a5582276",
+      "canonicalTypeSha256": "c6ba2b12f1cbe39947746cf134943101649ebe30a92afb7bca5683d5e36a2717",
       "behaviorTests": [
         {
           "workspace": "packages/pos-api-client",
@@ -861,16 +861,38 @@
     {
       "path": "features/special-products/hbpos-special-products-api.ts",
       "package": "pos-api-client",
-      "reason": "商品资料里有名称中间带换行的在用商品，快捷商品先用 printableProductName 把控制字符换成空格再校验，避免一件商品让整页响应判为无效；名称正常的商品结果不变，空名称仍拒绝",
+      "reason": "商品资料里有名称中间带换行的在用商品，快捷商品先用 printableProductName 把控制字符换成空格再校验，避免一件商品让整页响应判为无效；名称正常的商品结果不变，空名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有",
       "baselineCanonicalRuntimeSha256": "1531ad35759733fd0cadcbf83e70de2e3986a192a7f894560ab0a4b5d0f57eb6",
-      "canonicalRuntimeSha256": "b174d25a64d7642f308c65bfdff468a6334836fa529c56d810b3d62ab540ada1",
-      "canonicalTypeSha256": "8a1bea2dccee644f375e3de953ed375685b041ebb416646e5ba9615c8866a48e",
+      "canonicalRuntimeSha256": "eb77aaefd33d61c5f87f5560acdbe4ec6a7c971bfa73e54fab0e1f82898491db",
+      "canonicalTypeSha256": "859cdb3328b12dde7e88f97cbfbf07fa49630c5567680e2e62bc8bcc5f1fff1b",
       "behaviorTests": [
         {
           "workspace": "packages/pos-api-client",
           "script": "test",
           "path": "src/features/special-products/hbpos-special-products-api.test.ts",
           "pattern": "src/**/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "core/db/sqlite-special-products-repository.ts",
+      "package": "pos-db",
+      "reason": "快捷商品候选搜索直接读目录原文，读出时把名称、货号里的控制字符换成空格再校验，避免一件名称或货号带换行的商品让整次搜索失败；正常商品结果不变，空名称仍拒绝",
+      "baselineCanonicalRuntimeSha256": "7f5854eb8e0ad46aa940eed39e1fdeb6728bd95a2ddf21bcbabc48ec3764a38b",
+      "canonicalRuntimeSha256": "86fea5ffb12fa8203e3dc82ee6d69c8dbaebb53b55efdb6f606b9132fcb33647",
+      "canonicalTypeSha256": "e52e481bb657bb91a8e0c0076f1b1459b26be7f60988d7e85bb4314bf336d541",
+      "behaviorTests": [
+        {
+          "workspace": "apps/pos-ipad",
+          "script": "test:db",
+          "path": "src/core/db/sqlite-special-products-repository.test.ts",
+          "pattern": "src/core/db/*.test.ts"
+        },
+        {
+          "workspace": "apps/pos-handheld",
+          "script": "test:db",
+          "path": "src/core/db/sqlite-special-products-repository.test.ts",
+          "pattern": "src/core/db/*.test.ts"
         }
       ]
     }

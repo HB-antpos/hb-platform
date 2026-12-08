@@ -1,4 +1,8 @@
 import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
+import {
   normalizeSpecialProductOrder,
   type SpecialProductItem,
   type SpecialProductsRepositoryPort,
@@ -487,8 +491,17 @@ function mapItem(row: SpecialProductRow): SpecialProductItem {
       128,
     ),
     referenceCode: optionalText(row.reference_code, "reference code", 256),
-    itemNumber: optionalText(row.item_number, "item number", 256),
-    displayName: boundedText(row.display_name, "display name", 512),
+    // 候选搜索直接读目录原文，货号和名称可能带换行；不整理的话一条就让整次搜索失败。
+    itemNumber: optionalText(
+      printableItemNumber(row.item_number),
+      "item number",
+      256,
+    ),
+    displayName: boundedText(
+      printableProductName(row.display_name),
+      "display name",
+      512,
+    ),
     barcode: optionalText(row.barcode, "barcode", 256),
     lookupCode: boundedText(row.lookup_code, "lookup code", 256),
     retailPriceCents: safeInteger(row.retail_price_cents, "retail price"),

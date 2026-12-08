@@ -2602,6 +2602,100 @@ test("真实 SQLite：商品名称带换行也能建付款草稿，订单行存�
   });
 });
 
+test("真实 SQLite：货号带换行、有一行折到 0 元，整单合计大于 0 时照样能建付款草稿", async () => {
+  await withDatabase("draft-zero-line", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-zero-line", "audit-zero-line"),
+      () => T2,
+    );
+    const cart = new PricingCart({ asOfIso: T0 });
+    cart.addItem({
+      lineId: "line-paid",
+      productCode: "P-PAID",
+      // 生产有 22 个在用商品的货号中间带换行，旧实现报「payment item number is invalid」。
+      itemNumber: "YM1751-\n*NFD*",
+      lookupCode: "9300000000011",
+      displayName: "Photo frame",
+      unitPrice: { currency: "AUD", cents: 900 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    cart.addItem({
+      lineId: "line-free",
+      productCode: "P-FREE",
+      itemNumber: null,
+      lookupCode: "9300000000028",
+      displayName: "Free gift",
+      unitPrice: { currency: "AUD", cents: 250 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    // 送一件：收银页允许把单价大于 0 的行折到 0 元，旧实现到付款才报「amount sign is invalid」。
+    assert.equal(cart.setLineDiscountPercentBps("line-free", 10_000), true);
+    const input = draftInput({
+      draftId: "draft-zero-line",
+      cart: cart.snapshot(),
+      pricingState: cart.stateSnapshot(),
+    });
+
+    const created = await store.createOrReuseDraft(input);
+    const replay = await store.createOrReuseDraft(input);
+
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.orderGuid, created.orderGuid);
+    // 重启恢复走同一份校验，也要读得回来。
+    const recovery = await store.findBlockingRecovery(input.identity);
+    assert.deepEqual(
+      recovery?.cart.lines.map((line) => [line.itemNumber, line.actualAmount.cents]),
+      [["YM1751- *NFD*", 900], [null, 0]],
+    );
+  });
+});
+
+test("真实 SQLite：销售行金额为负、整单合计为 0 仍然拒绝建付款草稿", async () => {
+  await withDatabase("draft-negative-line", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-negative-line", "audit-negative-line"),
+      () => T2,
+    );
+    const base = draftInput({ draftId: "draft-negative-line" });
+    const [line] = base.cart.lines;
+    assert.ok(line);
+    await assert.rejects(
+      async () => store.createOrReuseDraft({
+        ...base,
+        cart: {
+          ...base.cart,
+          lines: [{ ...line, actualAmount: { currency: "AUD", cents: -1 } }],
+        },
+      }),
+      /amount sign is invalid/,
+    );
+    await assert.rejects(
+      async () => store.createOrReuseDraft({
+        ...base,
+        cart: {
+          ...base.cart,
+          lines: [{
+            ...line,
+            discount: line.unitPrice,
+            actualAmount: { currency: "AUD", cents: 0 },
+          }],
+          discount: line.unitPrice,
+          actualAmount: { currency: "AUD", cents: 0 },
+        },
+      }),
+      /monetary truth is inconsistent/,
+    );
+    assert.equal(
+      await scalar(connection, "SELECT COUNT(*) AS count FROM local_orders"),
+      0,
+    );
+  });
+});
+
 test("真实 SQLite：payment draft 要求 cart/定价状态冻结同步来源并逐行原子写入", async () => {
   await withDatabase("draft-line-provenance", async (connection) => {
     await migrateFresh(connection);
@@ -6009,6 +6103,61 @@ test("真实 SQLite：多次已拒付 binding 可重试且不遮蔽 Cancelled �
       ),
       3,
     );
+  });
+});
+
+test("真实 SQLite：同一单刷卡取消多次不再卡死，恢复最近一次", async () => {
+  await withDatabase("draft-cancelled-binding-history", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-cancelled-history", "audit-cancelled-history"),
+      () => T1,
+    );
+    const input = draftInput({
+      draftId: "draft-cancelled-history",
+      identity: {
+        storeCode: "S-CANCELLED-HISTORY",
+        deviceCode: "D-CANCELLED-HISTORY",
+        cashierId: "C-CANCELLED-HISTORY",
+        cashierName: "Cancelled history",
+      },
+    });
+    const draft = await store.createOrReuseDraft(input);
+    const addAttempt = async (
+      suffix: string,
+      state: "Cancelled" | "Unknown",
+    ) => {
+      await insertActionBinding(
+        connection,
+        draft.orderGuid,
+        `binding-${suffix}`,
+        `attempt-${suffix}`,
+        `idempotency-${suffix}`,
+        ["square", "purchase", "AUD", 900],
+      );
+      await insertAttempt(connection, {
+        attemptId: `attempt-${suffix}`,
+        idempotencyKey: `idempotency-${suffix}`,
+        orderGuid: draft.orderGuid,
+        provider: "square",
+        operation: "purchase",
+        amountCents: 900,
+        state,
+      });
+    };
+
+    // 顾客在刷卡机上取消两次：两次都没扣钱，重启后应能继续收这一单，而不是整机起不来。
+    await addAttempt("cancelled-1", "Cancelled");
+    await addAttempt("cancelled-2", "Cancelled");
+    const cancelled = await store.findBlockingRecovery(input.identity);
+    assert.equal(cancelled?.orderGuid, draft.orderGuid);
+    assert.equal(cancelled?.boundAction?.attemptId, "attempt-cancelled-2");
+
+    // 取消之后又刷了一次、结果未知：恢复的必须是这条未决付款。
+    await addAttempt("z-unknown", "Unknown");
+    const unresolved = await store.findBlockingRecovery(input.identity);
+    assert.equal(unresolved?.boundAction?.attemptId, "attempt-z-unknown");
   });
 });
 

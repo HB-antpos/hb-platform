@@ -697,7 +697,7 @@ test("历史查询固定可信门店并严格映射状态、时间和整数分",
   ]);
 });
 
-test("分期详情里商品名称带换行时换成空格，整单仍能打开", async () => {
+test("分期详情里商品名称、货号带换行时换成空格，整单仍能打开", async () => {
   const transport = new QueueTransport([
     {
       success: true,
@@ -728,7 +728,7 @@ test("分期详情里商品名称带换行时换成空格，整单仍能打开",
             unitPrice: 100,
             discountAmount: 0,
             actualAmount: 100,
-            itemNumber: "I1",
+            itemNumber: "YM1751-\n*NFD*",
           },
         ],
         payments: [],
@@ -745,6 +745,7 @@ test("分期详情里商品名称带换行时换成空格，整单仍能打开",
   ).getDetails(installmentGuid);
 
   assert.equal(details?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+  assert.equal(details?.lines[0]?.itemNumber, "YM1751- *NFD*");
 });
 
 test("详情只投影 UI 白名单，不暴露支付引用、授权码或原始回单", async () => {
