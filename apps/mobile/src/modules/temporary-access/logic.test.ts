@@ -4,7 +4,6 @@ import { PERMISSIONS } from "@/shared/utils/access";
 import {
   activeTemporaryStoreCodes,
   canChangeExpiry,
-  defaultExpiryDate,
   findLostTemporaryRoutes,
   findRouteForPath,
   formatExpiryDate,
@@ -182,12 +181,6 @@ test("人员详情摘要：分别数已授和使用中", () => {
     features: [feature({ grant }), feature({ grant: { ...grant, status: "waitingClockIn" } }), feature()],
   };
   assert.deepEqual(summarizeGrants(access), { granted: 2, active: 1 });
-});
-
-test("日历默认从明天开始，跨月跨年正确，且不超过最晚可选日", () => {
-  assert.equal(defaultExpiryDate({ storeToday: "2026-12-07", maxExpiresOn: "2027-12-07" }), "2026-12-08");
-  assert.equal(defaultExpiryDate({ storeToday: "2026-12-31", maxExpiresOn: "2027-12-31" }), "2027-01-01");
-  assert.equal(defaultExpiryDate({ storeToday: "2026-12-07", maxExpiresOn: "2026-12-07" }), "2026-12-07");
 });
 
 test("业务错误码对应专门文案，不认识的交给通用提示", () => {

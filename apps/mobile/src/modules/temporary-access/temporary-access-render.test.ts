@@ -182,7 +182,8 @@ async function run() {
     const calendar = all("MonthDatePicker")[0];
     assert.deepEqual(
       [calendar.props.value, calendar.props.minDate, calendar.props.maxDate],
-      ["2026-12-08", "2026-12-07", "2027-12-07"],
+      ["2026-12-07", "2026-12-07", "2027-12-07"],
+      "高亮已保存的到期日（仅今天 = 今天），不预先高亮还没保存的日期",
     );
     await perform(() => calendar.props.onChange("2026-12-20"));
     assert.deepEqual(calls.splice(0), ["grant 1002 product-query 2026-12-20"]);
