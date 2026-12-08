@@ -1,6 +1,7 @@
 import {
   createAudioPlayer,
   setAudioModeAsync,
+  setIsAudioActiveAsync,
   type AudioPlayer,
 } from "expo-audio";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import {
   type PosSoundCue,
 } from "./pos-sound-context";
 
+import { registerReloadSoundHolder } from "@/core/runtime/sound-reload";
 import {
   readButtonSoundEnabled,
   readSpecialNodeSoundEnabled,
@@ -84,6 +86,8 @@ export function PosSoundProvider({
   const [specialNodeSoundEnabled, setSpecialNodeSoundEnabledState] = useState(
     readSpecialNodeSoundEnabled,
   );
+  /** 重载失败后加一，让下面的预载重新执行。 */
+  const [playersGeneration, setPlayersGeneration] = useState(0);
   const enabledByGroup = useRef<Record<PosSoundGroup, boolean>>({
     button: buttonSoundEnabled,
     "special-node": specialNodeSoundEnabled,
@@ -122,7 +126,11 @@ export function PosSoundProvider({
       }
     }
 
-    return () => {
+    let released = false;
+    const releasePlayers = () => {
+      // 重载前会先释放一次，随后组件卸载不能重复释放。
+      if (released) return;
+      released = true;
       // 使所有未完成的原生 seek 失效，防止卸载后异步回调反播。
       mounted.current = false;
       playbackSequence.current += 1;
@@ -148,7 +156,29 @@ export function PosSoundProvider({
         }
       }
     };
-  }, []);
+
+    // 只有安卓限制单个 App 的音轨数；iOS 重载保持原样。
+    const unregister =
+      Platform.OS === "android"
+        ? registerReloadSoundHolder({
+            release: async () => {
+              releasePlayers();
+              // release() 只是把原生释放排进主线程队列。这一步也要在主线程上执行，
+              // 它返回就说明排在前面的释放都做完了。
+              await setIsAudioActiveAsync(false);
+            },
+            restore: () => {
+              void setIsAudioActiveAsync(true).catch(() => undefined);
+              setPlayersGeneration((current) => current + 1);
+            },
+          })
+        : null;
+
+    return () => {
+      unregister?.();
+      releasePlayers();
+    };
+  }, [playersGeneration]);
 
   const requestPlayback = useCallback((cue: PosSoundCue) => {
     const group = SOUND_GROUP_BY_CUE[cue];

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import * as ExpoAudio from "expo-audio";
 import { Platform, Pressable, Text, View } from "react-native";
 
 import { usePosSound } from "./pos-sound-context";
 import { PosSoundProvider } from "./pos-sound-provider";
 
+import { reloadWithSoundsReleased } from "@/core/runtime/sound-reload";
 import {
   readButtonSoundEnabled,
   readSpecialNodeSoundEnabled,
@@ -693,6 +694,84 @@ test("音频模式初始化失败时安全 no-op，不影响业务", async () =>
 
   expect(player.play).not.toHaveBeenCalled();
   expect(player.seekTo).not.toHaveBeenCalled();
+});
+
+test("安卓重载前先释放全部播放器并等主线程处理完，之后卸载不重复释放", async () => {
+  setPlatform("android");
+  const screen = await render(
+    <PosSoundProvider>
+      <SoundProbe />
+    </PosSoundProvider>,
+  );
+  const nativeReleased = deferredVoid();
+  jest
+    .mocked(ExpoAudio.setIsAudioActiveAsync)
+    .mockReturnValueOnce(nativeReleased.promise);
+  const reload = jest.fn(async () => undefined);
+
+  const reloading = reloadWithSoundsReleased(reload);
+  expect(__mockAudioPlayers).toHaveLength(11);
+  for (const player of __mockAudioPlayers) {
+    expect(player.release).toHaveBeenCalledTimes(1);
+  }
+  expect(ExpoAudio.setIsAudioActiveAsync).toHaveBeenCalledWith(false);
+  await Promise.resolve();
+  expect(reload).not.toHaveBeenCalled();
+
+  nativeReleased.resolve();
+  await reloading;
+  expect(reload).toHaveBeenCalledTimes(1);
+
+  // 重载已经开始，旧界面这时的点击不能再碰释放掉的播放器。
+  await fireEvent.press(screen.getByTestId("sound-play-tap"));
+  expect(preloadedPlayer(0).play).not.toHaveBeenCalled();
+
+  await screen.unmount();
+  for (const player of __mockAudioPlayers) {
+    expect(player.release).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("安卓重载失败后重新预载全部播放器", async () => {
+  setPlatform("android");
+  await render(
+    <PosSoundProvider>
+      <SoundProbe />
+    </PosSoundProvider>,
+  );
+  expect(__mockAudioPlayers).toHaveLength(11);
+
+  await act(async () => {
+    await expect(
+      reloadWithSoundsReleased(async () => {
+        throw new Error("reload failed");
+      }),
+    ).rejects.toThrow("reload failed");
+  });
+
+  await waitFor(() => expect(__mockAudioPlayers).toHaveLength(11 * 2));
+  expect(ExpoAudio.setIsAudioActiveAsync).toHaveBeenLastCalledWith(true);
+  __mockAudioPlayers.forEach((player, index) => {
+    expect(player.release).toHaveBeenCalledTimes(index < 11 ? 1 : 0);
+  });
+});
+
+test("iOS 重载不动播放器和音频会话", async () => {
+  setPlatform("ios");
+  await render(
+    <PosSoundProvider>
+      <SoundProbe />
+    </PosSoundProvider>,
+  );
+  const reload = jest.fn(async () => undefined);
+
+  await reloadWithSoundsReleased(reload);
+
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(ExpoAudio.setIsAudioActiveAsync).not.toHaveBeenCalled();
+  for (const player of __mockAudioPlayers) {
+    expect(player.release).not.toHaveBeenCalled();
+  }
 });
 
 function deferredVoid() {
