@@ -290,7 +290,7 @@ function localItem(overrides: Partial<LocalCatalogMatch> = {}): LocalCatalogMatc
   };
 }
 
-test("远程 lookup 返回的商品名称带换行时换成空格，不再整条判为无效", async () => {
+test("远程 lookup 返回的商品名称、货号带换行时换成空格，不再整条判为无效", async () => {
   const transport: HbposTransport = {
     async request<T>() {
       return {
@@ -302,7 +302,11 @@ test("远程 lookup 返回的商品名称带换行时换成空格，不再整条
             lookupCode: "930000000001",
             lookupCodeNormalized: "930000000001",
             found: true,
-            item: { ...remoteItem, displayName: "Deluxe Latex\r\nGloves" },
+            item: {
+              ...remoteItem,
+              displayName: "Deluxe Latex\r\nGloves",
+              itemNumber: "YM1751-\n*NFD*",
+            },
           },
         } as T,
       };
@@ -315,4 +319,5 @@ test("远程 lookup 返回的商品名称带换行时换成空格，不再整条
   });
 
   assert.equal(result.item?.displayName, "Deluxe Latex Gloves");
+  assert.equal(result.item?.itemNumber, "YM1751- *NFD*");
 });

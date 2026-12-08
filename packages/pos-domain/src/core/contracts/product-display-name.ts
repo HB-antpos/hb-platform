@@ -15,3 +15,12 @@ export function printableProductName<T>(value: T): T | string {
   if (typeof value !== "string" || !CONTROL_CHARACTER.test(value)) return value;
   return value.replace(CONTROL_RUN_WITH_SPACES, " ").trim();
 }
+
+/**
+ * 货号同样整理成一行；整理后什么都不剩就当作没有货号。
+ * 商品编码和条码是上传、查价用的身份，不在这里改写。
+ */
+export function printableItemNumber<T>(value: T): T | string | null {
+  const printable = printableProductName(value);
+  return typeof printable === "string" && printable.trim() === "" ? null : printable;
+}

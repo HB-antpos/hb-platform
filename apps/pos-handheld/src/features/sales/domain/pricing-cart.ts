@@ -9,7 +9,10 @@ import {
   normalizeLineSyncProvenance,
 } from "../../../core/contracts";
 import { multiplyCentsAwayFromZero } from "@hb/pos-domain/core/contracts/money";
-import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 
 import type {
   AddCartItemInput,
@@ -490,24 +493,17 @@ export class PricingCart {
     if (kind === "sale") {
       // 一码多商品（套装码、共用条码）时同码可对应不同商品：与 WPF 一致，
       // 查询码与商品编码都相同才并入已有行，选了不同商品必须分行各按自身价格。
+      // 售卖来源（目录刷新或联网补查后可能变化）也要一致：不一致就另起一行，与扫码加购相同，
+      // 不能抛错让商品加不进购物车。
       const existing = this.lines.find(
         (line) =>
           line.kind === "sale" &&
           line.basePriceSource !== "open-item" &&
           normalizeLookupCode(line.lookupCode) === normalizedLookup &&
-          normalizeProductCode(line.productCode) === normalizedProduct,
+          normalizeProductCode(line.productCode) === normalizedProduct &&
+          hasSameSyncProvenance(line.syncProvenance, syncProvenance),
       );
       if (existing) {
-        if (
-          !hasSameSyncProvenance(
-            existing.syncProvenance,
-            syncProvenance,
-          )
-        ) {
-          throw new TypeError(
-            "cart line sync provenance conflicts with the existing lookup",
-          );
-        }
         const nextQuantity = sumSafe(
           [existing.quantity, quantity],
           "merged cart quantity",
@@ -987,10 +983,10 @@ export class PricingCart {
       return {
         lineId: line.lineId,
         productCode: line.productCode,
-        itemNumber: line.itemNumber,
-        lookupCode: line.lookupCode,
-        // 付款、分期、小票和客显都从这份快照取名称，而它们拒绝换行等控制字符，所以在出口整理。
+        // 付款、分期、小票和客显都从这份快照取货号和名称，而它们拒绝换行等控制字符，所以在出口整理。
         // 内部状态（stateSnapshot）保留原文：取回挂单要拿它和服务器上的挂单逐字比对。
+        itemNumber: printableItemNumber(line.itemNumber),
+        lookupCode: line.lookupCode,
         displayName: printableProductName(line.displayName),
         quantity: String(line.quantity),
         unitPrice: createAud(line.unitPriceCents),

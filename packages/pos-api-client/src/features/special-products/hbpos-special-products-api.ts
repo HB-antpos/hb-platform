@@ -1,5 +1,8 @@
 import { HbposApiError, unwrapHbposEnvelope, type HbposEnvelope, type HbposTransport } from "../../transport";
-import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 import type { SpecialProductItem, SpecialProductsRemotePort } from "@hb/pos-domain/core/contracts/special-products";
 import type { components } from "../../openapi";
 
@@ -182,7 +185,10 @@ function normalizeItem(
       item.referenceCode,
       "item.referenceCode",
     ),
-    itemNumber: responseOptionalText(item.itemNumber, "item.itemNumber"),
+    itemNumber: responseOptionalText(
+      printableItemNumber(item.itemNumber),
+      "item.itemNumber",
+    ),
     displayName: responseText(
       printableProductName(item.displayName),
       "item.displayName",

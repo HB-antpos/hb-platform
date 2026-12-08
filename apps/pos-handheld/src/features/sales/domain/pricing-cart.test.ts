@@ -958,3 +958,19 @@ test("商品名称带换行：对外快照换成空格，内部定价状态保�
   ]);
   assert.deepEqual(PricingCart.restore(state).snapshot(), cart.snapshot());
 });
+
+test("货号带换行：对外快照换成空格，只有空白的货号当作没有，内部定价状态保留原文", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(item("frame", { itemNumber: "AT588-W-\n*NFD*" }));
+  cart.addItem(item("blank", { itemNumber: "\r\n" }));
+  cart.addItem(item("plain", { itemNumber: "HB034-148" }));
+  cart.addItem(item("none", { itemNumber: null }));
+
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => line.itemNumber),
+    ["AT588-W- *NFD*", null, "HB034-148", null],
+  );
+  const state = cart.stateSnapshot();
+  assert.equal(state.lines[0]?.itemNumber, "AT588-W-\n*NFD*");
+  assert.deepEqual(PricingCart.restore(state).snapshot(), cart.snapshot());
+});

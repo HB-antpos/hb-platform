@@ -1245,7 +1245,7 @@ function PaymentContextPane({
             tone="quiet"
           />
         ) : null}
-        {onOpenRecoveryCenter && ["recovery-required", "declined", "cancelled"].includes(state.phase) ? (
+        {onOpenRecoveryCenter && canOpenRecoveryCenter(state) ? (
           <ActionButton
             disabled={state.busy || state.recoveryInFlight === true}
             label={locale === "zh" ? "支付恢复中心" : "Payment recovery"}
@@ -2358,6 +2358,24 @@ function canCancelPreparedCash(state: PaymentPresenterState): boolean {
     state.tenders.some(
       (tender) => isPreparedCollectionTender(tender),
     )
+  );
+}
+
+/**
+ * 付款页什么时候给「支付恢复中心」入口：移交后原单留在恢复中心查询，本机可以继续收下一单。
+ * 刷卡结果未知也要给：断网时「恢复」一直查不到结果，这一阶段又不能返回，没有入口就只能杀掉 App。
+ * 购物券和分期不能这样移交（恢复中心只收普通销售的刷卡），不显示。
+ */
+function canOpenRecoveryCenter(state: PaymentPresenterState): boolean {
+  if (["recovery-required", "declined", "cancelled"].includes(state.phase)) {
+    return true;
+  }
+  return (
+    state.phase === "unknown" &&
+    state.checkout.flow === "regular" &&
+    (state.provider === "square" ||
+      state.provider === "linkly-cloud" ||
+      state.provider === "zeller")
   );
 }
 

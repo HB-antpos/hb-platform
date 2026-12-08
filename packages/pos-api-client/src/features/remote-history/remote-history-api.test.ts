@@ -104,7 +104,7 @@ test("list 未指定终端时不附加有效终端筛选", async () => {
   assert.equal(transport.requests[0]?.params?.deviceCode, undefined);
 });
 
-test("历史订单里商品名称带换行时换成空格，整单仍能打开", async () => {
+test("历史订单里商品名称、货号带换行时换成空格，整单仍能打开", async () => {
   const transport = new QueueTransport([
     {
       success: true,
@@ -124,7 +124,7 @@ test("历史订单里商品名称带换行时换成空格，整单仍能打开",
             referenceCode: null,
             displayName: "Fringe Door Curtain\n1*2M Gold",
             lookupCode: "930001",
-            itemNumber: "I1",
+            itemNumber: "YM1751-\n*NFD*",
             quantity: 1,
             unitPrice: 4.99,
             discountAmount: 0,
@@ -142,6 +142,7 @@ test("历史订单里商品名称带换行时换成空格，整单仍能打开",
   );
 
   assert.equal(details?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+  assert.equal(details?.lines[0]?.itemNumber, "YM1751- *NFD*");
 });
 
 test("details 将数量转为十进制字符串，并只保留付款脱敏白名单", async () => {

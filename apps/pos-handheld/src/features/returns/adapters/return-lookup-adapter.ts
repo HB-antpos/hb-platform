@@ -19,7 +19,10 @@ import {
   normalizeLineSyncProvenance,
   type LineSyncProvenance,
 } from "@hb/pos-domain/core/contracts/line-sync-provenance";
-import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 import type { components } from "@hb/pos-api-client/openapi";
 import type {
   LocalReturnRecord,
@@ -612,7 +615,7 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
       selectionKey: this.options.createOpaqueId("selection"),
       returnSourceKey: this.options.createOpaqueId("source"),
       productCode: requiredText(item.productCode),
-      itemNumber: item.itemNumber?.trim() || null,
+      itemNumber: printableItemNumber(item.itemNumber?.trim() || null),
       lookupCode: requiredText(item.lookupCode),
       displayName: requiredText(printableProductName(item.displayName)),
       unitRefundCents: item.retailPriceCents,
@@ -730,7 +733,7 @@ function mapRemoteLine(
       line.returnSourceKey?.trim() ||
       `receipt:${originalOrderGuid}:${detailGuid}`,
     productCode: requiredText(line.productCode),
-    itemNumber: line.itemNumber?.trim() || null,
+    itemNumber: printableItemNumber(line.itemNumber?.trim() || null),
     lookupCode: requiredText(line.lookupCode),
     displayName: requiredText(printableProductName(line.displayName)),
     availableQuantity,

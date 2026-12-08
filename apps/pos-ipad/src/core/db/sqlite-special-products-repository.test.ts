@@ -508,6 +508,24 @@ test("候选搜索使用 active catalog；mark 和完整排列顺序跨实例持
   });
 });
 
+test("候选搜索命中名称或货号带换行的商品时整理成一行，不会让整次搜索失败", async () => {
+  await withDatabase(async (connection) => {
+    await applyMigrations(connection, () => T0);
+    await seedCatalog(connection);
+    await connection.run(
+      "UPDATE catalog_items SET display_name = ?, item_number = ? WHERE product_code = 'PRODUCT-B'",
+      ["Product Beta\n1*2M Gold", "YM1751-\n*NFD*"],
+    );
+    const repository = new SqliteSpecialProductsRepository(connection);
+
+    const candidates = await repository.searchCandidates("STORE-1", "product", 20);
+    assert.deepEqual(
+      candidates.map((entry) => [entry.displayName, entry.itemNumber]),
+      [["Product Alpha", "ITEM-AAA"], ["Product Beta 1*2M Gold", "YM1751- *NFD*"]],
+    );
+  });
+});
+
 function item(
   productCode: string,
   lookupCode: string,
