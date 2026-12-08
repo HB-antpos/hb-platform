@@ -11,7 +11,7 @@
     "status": {
       "active": "打卡下班或门店日结后收回",
       "waitingClockIn": "用 App 打卡上班后可用",
-      "clockedOut": "已打卡下班，再次打卡上班后恢复",
+      "clockedOut": "已下班，再次打卡后恢复",
       "storeClosed": "门店已日结，暂时不能用"
     }
   },
@@ -37,13 +37,13 @@
     "onlyToday": "仅今天",
     "setExpiry": "设置到期日期",
     "until": "到 {{date}}",
-    "expiryHint": "到期前每次上班都可用，当天仍可用",
+    "expiryHint": "点日期即保存。到期前每次上班都可用，含当天",
     "grantedBy": "{{name}} 于 {{time}} 授予",
     "grantedAt": "{{time}} 授予",
     "loadFailed": "没有读到临时权限",
     "disabledNotice": "总部已停用临时权限，现在只能收回已有的授权。",
     "features": {
-      "product-query": "只能查看商品和零售价，看不到进货价，不能改价",
+      "product-query": "只能查看，看不到进货价，不能改价",
       "price-updates": "处理本店的改价和换标签任务，只能改成仓库下发的价格",
       "packing": "登记本店装箱，重新开箱仍要店长操作"
     },

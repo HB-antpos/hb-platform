@@ -37,7 +37,7 @@
     "onlyToday": "Today only",
     "setExpiry": "Set end date",
     "until": "Until {{date}}",
-    "expiryHint": "Works on every shift up to and including this date",
+    "expiryHint": "Tap a date to save it. Works on every shift up to and including that date",
     "grantedBy": "Granted by {{name}}, {{time}}",
     "grantedAt": "Granted {{time}}",
     "loadFailed": "Couldn't load temporary access",

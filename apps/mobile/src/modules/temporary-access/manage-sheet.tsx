@@ -14,7 +14,6 @@ import { useChangeStoreUserTemporaryAccess, useStoreUserTemporaryAccess, type Te
 import {
   TEMPORARY_ACCESS_LABEL_KEYS,
   canChangeExpiry,
-  defaultExpiryDate,
   formatExpiryDate,
   resolveGrantRowMode,
   summarizeGrants,
@@ -280,8 +279,9 @@ function FeatureRow({
           {calendarOpen && expiryEditable ? (
             <View style={styles.calendar}>
               <Text style={styles.grantedBy}>{t("manage.expiryHint")}</Text>
+              {/* 点日期就保存，所以高亮的必须是已保存的到期日；高亮一个建议日期会让店长以为已经设好。 */}
               <MonthDatePicker
-                value={grant.expiresToday ? defaultExpiryDate(access) : grant.expiresOn}
+                value={grant.expiresOn}
                 minDate={access.storeToday}
                 maxDate={access.maxExpiresOn}
                 disabled={busy}

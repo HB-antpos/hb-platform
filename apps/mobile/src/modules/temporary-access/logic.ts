@@ -211,14 +211,6 @@ export function summarizeGrants(access: StoreUserTemporaryAccess): { granted: nu
   return { granted: grants.length, active: grants.filter((grant) => grant.status === "active").length };
 }
 
-/** 「设置到期日期」打开日历时默认选中的日子：已有的到期日期，没有就从明天开始。 */
-export function defaultExpiryDate(access: Pick<StoreUserTemporaryAccess, "storeToday" | "maxExpiresOn">): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(access.storeToday);
-  if (!match) return access.storeToday;
-  const next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1)).toISOString().slice(0, 10);
-  return access.maxExpiresOn && next > access.maxExpiresOn ? access.maxExpiresOn : next;
-}
-
 const ERROR_KEYS: Record<string, string> = {
   TEMPORARY_ACCESS_DISABLED: "disabled",
   TEMPORARY_ACCESS_FEATURE_INVALID: "featureInvalid",
