@@ -289,3 +289,30 @@ function localItem(overrides: Partial<LocalCatalogMatch> = {}): LocalCatalogMatc
     ...overrides,
   };
 }
+
+test("远程 lookup 返回的商品名称带换行时换成空格，不再整条判为无效", async () => {
+  const transport: HbposTransport = {
+    async request<T>() {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            storeCode: "S01",
+            lookupCode: "930000000001",
+            lookupCodeNormalized: "930000000001",
+            found: true,
+            item: { ...remoteItem, displayName: "Deluxe Latex\r\nGloves" },
+          },
+        } as T,
+      };
+    },
+  };
+
+  const result = await new HbposCatalogLookupApi(transport).lookup({
+    storeCode: "S01",
+    lookupCode: "930000000001",
+  });
+
+  assert.equal(result.item?.displayName, "Deluxe Latex Gloves");
+});

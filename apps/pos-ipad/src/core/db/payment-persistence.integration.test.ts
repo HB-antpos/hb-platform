@@ -2561,6 +2561,47 @@ test("真实 SQLite：payment draft 完成现金支付后可通过 Hbpos 同步�
   });
 });
 
+test("真实 SQLite：商品名称带换行也能建付款草稿，订单行存成单行名称，重放不换单", async () => {
+  await withDatabase("draft-newline-name", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-newline-name", "audit-newline-name"),
+      () => T2,
+    );
+    // 2026-12-08 门店 1013：货号 HB034-148 名称中间带换行，加购正常，一点付款就报
+    // 「payment display name is invalid」，现金和刷卡都付不了。
+    const cart = new PricingCart({ asOfIso: T0 });
+    cart.addItem({
+      lineId: "line-curtain",
+      productCode: "P-CURTAIN",
+      itemNumber: "HB034-148",
+      lookupCode: "9525810340030",
+      displayName: "Fringe Door Curtain\n1*2M Gold",
+      unitPrice: { currency: "AUD", cents: 499 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    const input = draftInput({
+      draftId: "draft-newline-name",
+      cart: cart.snapshot(),
+      pricingState: cart.stateSnapshot(),
+    });
+
+    const created = await store.createOrReuseDraft(input);
+    const replay = await store.createOrReuseDraft(input);
+
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.orderGuid, created.orderGuid);
+    const rows = await connection.getAll<{ display_name: unknown }>(
+      "SELECT display_name FROM local_order_lines WHERE order_guid = ?",
+      [created.orderGuid],
+    );
+    assert.deepEqual(rows.map((row) => row.display_name), [
+      "Fringe Door Curtain 1*2M Gold",
+    ]);
+  });
+});
+
 test("真实 SQLite：payment draft 要求 cart/定价状态冻结同步来源并逐行原子写入", async () => {
   await withDatabase("draft-line-provenance", async (connection) => {
     await migrateFresh(connection);

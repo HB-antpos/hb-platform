@@ -6,6 +6,7 @@ import {
 } from "@/core/api/hbpos-api";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
 import type { components } from "@hb/pos-api-client/openapi";
+import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
 
 type GeneratedLookupItem = components["schemas"]["CatalogLookupItemDto"];
 type GeneratedLookupResponse = components["schemas"]["CatalogLookupResponse"];
@@ -306,7 +307,10 @@ function normalizeItem(
     storeCode,
     productCode: responseText(item.productCode, "item.productCode"),
     referenceCode: optionalText(item.referenceCode, "item.referenceCode"),
-    displayName: responseText(item.displayName, "item.displayName"),
+    displayName: responseText(
+      printableProductName(item.displayName),
+      "item.displayName",
+    ),
     lookupCode,
     lookupCodeNormalized,
     itemNumber: optionalText(item.itemNumber, "item.itemNumber"),

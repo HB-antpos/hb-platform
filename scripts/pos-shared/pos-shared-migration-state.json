@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "26cf520b625824ee7651358d88999f295272508d7c85934d7f1e6fb0554f19fb",
+  "reviewedModuleTopologySha256": "2bdc3d3e52fc343082d341fae2bd5fcd0597718a0c644901656921580ca1cff4",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -213,6 +213,18 @@
       "package": "pos-receipt-core",
       "reason": "Code128 集合 C 数字对改为数值字节（ESC/POS Function B 规范），解码器按规范解码，新增 C8A16203 事故回归与随机短码属性测试",
       "requiredAssertion": "回归：订单短码 C8A16203 的集合 C 数字对必须是数值字节"
+    },
+    {
+      "path": "features/remote-history/remote-history-api.test.ts",
+      "package": "pos-api-client",
+      "reason": "新增商品名称带换行的历史订单仍能打开、名称换成单行的行为测试",
+      "requiredAssertion": "历史订单里商品名称带换行时换成空格，整单仍能打开"
+    },
+    {
+      "path": "features/special-products/hbpos-special-products-api.test.ts",
+      "package": "pos-api-client",
+      "reason": "新增一件商品名称带换行时整页快捷商品仍能加载、名称换成单行的行为测试",
+      "requiredAssertion": "快捷商品名称带换行时换成空格，不会让整页商品都加载失败"
     }
   ],
   "runtimeAdaptations": [
@@ -827,6 +839,38 @@
           "script": "test:receipts",
           "path": "src/features/receipts/receipt-document.test.ts",
           "pattern": "src/features/receipts/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "features/remote-history/remote-history-api.ts",
+      "package": "pos-api-client",
+      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝",
+      "baselineCanonicalRuntimeSha256": "975199f428f0455f252701fef775a09b61d16aa6198930ebe9925f32d767f7f8",
+      "canonicalRuntimeSha256": "56cd2a10fa36b2a628019fd61bc3930f3e25ef9056a82770d761e9894f3fe72e",
+      "canonicalTypeSha256": "3876a899afda98ce732591bef12ebca346982e4e4158fdab53e1ea66e0b86fee",
+      "behaviorTests": [
+        {
+          "workspace": "packages/pos-api-client",
+          "script": "test",
+          "path": "src/features/remote-history/remote-history-api.test.ts",
+          "pattern": "src/**/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "features/special-products/hbpos-special-products-api.ts",
+      "package": "pos-api-client",
+      "reason": "商品资料里有名称中间带换行的在用商品，快捷商品先用 printableProductName 把控制字符换成空格再校验，避免一件商品让整页响应判为无效；名称正常的商品结果不变，空名称仍拒绝",
+      "baselineCanonicalRuntimeSha256": "1531ad35759733fd0cadcbf83e70de2e3986a192a7f894560ab0a4b5d0f57eb6",
+      "canonicalRuntimeSha256": "b174d25a64d7642f308c65bfdff468a6334836fa529c56d810b3d62ab540ada1",
+      "canonicalTypeSha256": "8a1bea2dccee644f375e3de953ed375685b041ebb416646e5ba9615c8866a48e",
+      "behaviorTests": [
+        {
+          "workspace": "packages/pos-api-client",
+          "script": "test",
+          "path": "src/features/special-products/hbpos-special-products-api.test.ts",
+          "pattern": "src/**/*.test.ts"
         }
       ]
     }
