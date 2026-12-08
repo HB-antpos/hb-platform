@@ -46,6 +46,27 @@ test("分页 API 原样映射 generated priceSource 0..4 与金额分值", async
   ]);
 });
 
+test("快捷商品名称带换行时换成空格，不会让整页商品都加载失败", async () => {
+  const transport = new RecordingTransport([
+    envelope(
+      pageResponse({
+        items: [
+          generatedItem({ displayName: "Fringe Door Curtain\n1*2M Gold" }),
+        ],
+        totalCount: 1,
+      }),
+    ),
+  ]);
+
+  const result = await new HbposSpecialProductsApi(transport).getPage({
+    cursor: null,
+    pageSize: 200,
+    storeCode: "S1",
+  });
+
+  assert.equal(result.items[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+});
+
 test("分页 API 不会把越界或字符串 priceSource 强制转换为合法来源", async () => {
   for (const invalid of [-1, 5, "1", null]) {
     const transport = new RecordingTransport([

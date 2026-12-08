@@ -1071,3 +1071,22 @@ test("叠加封顶 D3c：被封顶的行仍占分母，其余行按各自比例�
   }
   assert.deepEqual(discountsByLine(cart), { "line-A": 200, "line-B": 100, "line-C": 100 });
 });
+
+test("商品名称带换行：对外快照换成空格，内部定价状态保留原文，恢复后结果一致", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(item("curtain", { displayName: "Fringe Door Curtain\n1*2M Gold" }));
+  cart.addItem(item("sock", { displayName: "Elves Plush\r\n\r\nAssorted" }));
+  cart.addItem(item("plain", { displayName: "Tablecloth  2 Asstd" }));
+
+  const names = ["Fringe Door Curtain 1*2M Gold", "Elves Plush Assorted", "Tablecloth  2 Asstd"];
+  assert.deepEqual(cart.snapshot().lines.map((line) => line.displayName), names);
+
+  // 挂单取回会拿定价状态和服务器上的挂单原文逐字比对，所以状态里不能改名称。
+  const state = cart.stateSnapshot();
+  assert.deepEqual(state.lines.map((line) => line.displayName), [
+    "Fringe Door Curtain\n1*2M Gold",
+    "Elves Plush\r\n\r\nAssorted",
+    "Tablecloth  2 Asstd",
+  ]);
+  assert.deepEqual(PricingCart.restore(state).snapshot(), cart.snapshot());
+});

@@ -40,6 +40,7 @@ import type {
   InstallmentStatus,
   InstallmentSummary,
 } from "@hb/pos-domain/core/contracts/installments";
+import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
 
 type GeneratedAppendRequest =
   components["schemas"]["InstallmentAppendPaymentRequest"];
@@ -1102,7 +1103,7 @@ function mapLine(line: GeneratedLine): InstallmentLine {
       128,
     ),
     displayName: responseText(
-      line.displayName,
+      printableProductName(line.displayName),
       "line.displayName",
       512,
     ),

@@ -8,6 +8,7 @@ import {
   type RemoteOrderHistoryQuery,
   type RemoteOrderHistorySummary,
 } from "@hb/pos-domain/core/contracts/remote-history";
+import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
 import type { components } from "../../openapi";
 
 type GeneratedHistoryResponse =
@@ -203,7 +204,7 @@ function mapLine(value: GeneratedHistoryLine): RemoteOrderHistoryLine {
       128,
     ),
     displayName: requiredText(
-      value.displayName,
+      printableProductName(value.displayName),
       "Remote history product name",
       256,
     ),

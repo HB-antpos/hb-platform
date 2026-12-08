@@ -697,6 +697,56 @@ test("历史查询固定可信门店并严格映射状态、时间和整数分",
   ]);
 });
 
+test("分期详情里商品名称带换行时换成空格，整单仍能打开", async () => {
+  const transport = new QueueTransport([
+    {
+      success: true,
+      data: {
+        installmentGuid,
+        installmentNumber: "IP-0002",
+        storeCode: "S1",
+        deviceCode: "IPAD-1",
+        cashierId: "C1",
+        cashierName: "Alice",
+        customerName: "Bob",
+        customerPhone: "0400000000",
+        createdAt: "2026-07-27T01:02:03Z",
+        totalAmount: 100,
+        minimumDownPayment: 20,
+        downPaymentAmount: 0,
+        paidAmount: 0,
+        balanceAmount: 100,
+        status: 1,
+        lines: [
+          {
+            installmentLineGuid: lineGuid,
+            productCode: "P1",
+            referenceCode: "R1",
+            displayName: "Fringe Door Curtain\n1*2M Gold",
+            lookupCode: "930001",
+            quantity: 1,
+            unitPrice: 100,
+            discountAmount: 0,
+            actualAmount: 100,
+            itemNumber: "I1",
+          },
+        ],
+        payments: [],
+        pickupInfo: null,
+        cancellationInfo: null,
+        note: null,
+      },
+    },
+  ]);
+
+  const details = await new HbposInstallmentsApi(
+    transport,
+    "S1",
+  ).getDetails(installmentGuid);
+
+  assert.equal(details?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+});
+
 test("详情只投影 UI 白名单，不暴露支付引用、授权码或原始回单", async () => {
   const transport = new QueueTransport([
     {

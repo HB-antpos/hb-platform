@@ -104,6 +104,46 @@ test("list 未指定终端时不附加有效终端筛选", async () => {
   assert.equal(transport.requests[0]?.params?.deviceCode, undefined);
 });
 
+test("历史订单里商品名称带换行时换成空格，整单仍能打开", async () => {
+  const transport = new QueueTransport([
+    {
+      success: true,
+      data: {
+        orderGuid: "10000000-0000-4000-8000-000000000001",
+        storeCode: "S1",
+        deviceCode: "POS-2",
+        cashierName: "Alice",
+        soldAt: "2026-07-27T01:02:03Z",
+        totalAmount: 4.99,
+        discountAmount: 0,
+        actualAmount: 4.99,
+        lines: [
+          {
+            orderLineGuid: "20000000-0000-4000-8000-000000000001",
+            productCode: "P1",
+            referenceCode: null,
+            displayName: "Fringe Door Curtain\n1*2M Gold",
+            lookupCode: "930001",
+            itemNumber: "I1",
+            quantity: 1,
+            unitPrice: 4.99,
+            discountAmount: 0,
+            actualAmount: 4.99,
+            kind: 1,
+          },
+        ],
+        payments: [],
+      },
+    },
+  ]);
+
+  const details = await new HbposRemoteHistoryApi(transport, "S1").getDetails(
+    "10000000-0000-4000-8000-000000000001",
+  );
+
+  assert.equal(details?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+});
+
 test("details 将数量转为十进制字符串，并只保留付款脱敏白名单", async () => {
   const transport = new QueueTransport([
     {

@@ -9,6 +9,7 @@ import {
   normalizeLineSyncProvenance,
 } from "../../../core/contracts";
 import { multiplyCentsAwayFromZero } from "@hb/pos-domain/core/contracts/money";
+import { printableProductName } from "@hb/pos-domain/core/contracts/product-display-name";
 
 import type {
   AddCartItemInput,
@@ -1000,7 +1001,9 @@ export class PricingCart {
         productCode: line.productCode,
         itemNumber: line.itemNumber,
         lookupCode: line.lookupCode,
-        displayName: line.displayName,
+        // 付款、分期、小票和客显都从这份快照取名称，而它们拒绝换行等控制字符，所以在出口整理。
+        // 内部状态（stateSnapshot）保留原文：取回挂单要拿它和服务器上的挂单逐字比对。
+        displayName: printableProductName(line.displayName),
         quantity: String(line.quantity),
         unitPrice: createAud(line.unitPriceCents),
         discount: createAud(discount),

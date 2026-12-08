@@ -447,6 +447,32 @@ test("本地小票回退拒绝缺失交易行同步来源，绝不查询当前�
   );
 });
 
+test("商品名称带换行：按小票查单和无小票查商品都给出单行名称，后续退款建单不会被拒", async () => {
+  const remote = new FakeHistoryApi();
+  remote.searchResult = { orders: [{ orderGuid, storeCode: "S01" }] };
+  const source = remoteContext();
+  remote.contextResult = {
+    ...source,
+    order: {
+      ...source.order!,
+      lines: source.order!.lines!.map((line) => ({
+        ...line,
+        displayName: "Fringe Door Curtain\n1*2M Gold",
+      })),
+    },
+  };
+  const catalog = new FakeCatalog();
+  catalog.exact = [];
+  catalog.searchResult = [catalogItem({ displayName: "Deluxe Latex\r\nGloves" })];
+  const adapter = createAdapter({ historyApi: remote, localCatalog: catalog });
+
+  const receipt = await adapter.lookupReceipt("receipt-9001");
+  assert.equal(receipt?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+
+  const item = await adapter.lookupNoReceiptProduct("gloves");
+  assert.equal(item?.displayName, "Deluxe Latex Gloves");
+});
+
 test("无小票商品只查同门店本地目录，OPENITEM 必须走唯一专用映射", async () => {
   const catalog = new FakeCatalog();
   catalog.exact = [];
