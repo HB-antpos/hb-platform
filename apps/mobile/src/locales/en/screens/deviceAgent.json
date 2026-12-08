@@ -211,7 +211,9 @@
       "UNKNOWN": "Unknown"
     },
     "media": {
+      "label": "Media volume",
       "silent": "Muted: checkout sounds can't be heard",
+      "notReported": "No volume reported (older device agents don't report it)",
       "outputLine": "plays through {{outputs}}",
       "output": {
         "SPEAKER": "the tablet speaker",
