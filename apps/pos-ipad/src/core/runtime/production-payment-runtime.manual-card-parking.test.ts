@@ -29,6 +29,7 @@ import { PaymentAttemptService } from "@hb/pos-payments-core/features/payments/p
 const T0 = "2026-12-02T00:00:00.000Z";
 const TERMINAL = { storeCode: "S1", deviceCode: "IPAD-1" } as const;
 const ACTOR = { cashierId: "cashier-1", cashierName: "Cashier", userGuid: null } as const;
+const RECALL_BINDING = { kind: "recalled", scope: TERMINAL, holdId: "hold-1", recallAttemptId: "recall-1" } as const;
 const PERMISSIONS = [
   "Permissions.PosTerminal.Payment.View",
   "Permissions.PosTerminal.Payment.TakeCash",
@@ -160,10 +161,61 @@ test("手动刷卡移交：「已付款」等人工核实对手动刷卡明确�
   });
 });
 
-type Harness = Awaited<ReturnType<typeof buildHarness>>;
+test("取单订单移交：重启后不锁购物车，从恢复中心继续能放回原购物车并完成，挂单一起收尾", async () => {
+  await withHarness(async (h) => {
+    const first = h.createRuntime();
+    first.activeCart.blockForRecallRecovery(RECALL_BINDING);
+    await first.runtime.initializeRecovery();
+    await first.runtime.service.recoveryCenter?.parkCurrent();
+    assert.equal(await h.held().isRecallParkedForRecovery(RECALL_BINDING), true);
 
-async function withHarness(operation: (harness: Harness) => Promise<void>): Promise<void> {
-  const harness = await buildHarness();
+    // 重启：购物车是空的，也没有被取单锁住。
+    const { runtime, activeCart } = h.createRuntime();
+    await runtime.initializeRecovery();
+    const center = runtime.service.recoveryCenter;
+    assert.ok(center);
+    const [record] = await center.list();
+    assert.ok(record);
+    await center.recoverOriginalPayment(record.recordId);
+
+    assert.equal(await h.scalar("SELECT COUNT(*) AS count FROM order_tenders WHERE order_guid = ?", [h.orderGuid]), 1);
+    assert.equal(await h.scalar("SELECT COUNT(*) AS count FROM held_order_records WHERE status = 'Recalled'"), 1);
+    assert.equal(await h.scalar("SELECT COUNT(*) AS count FROM terminal_cart_fences"), 0);
+    assert.equal(activeCart.read().terminalRecoveryRequired, false);
+  }, { recalled: true });
+});
+
+test("取单订单移交：挂单已退回待取的，恢复中心不再放回购物车，也不会锁住当前收银", async () => {
+  await withHarness(async (h) => {
+    const { runtime, activeCart } = h.createRuntime();
+    activeCart.blockForRecallRecovery(RECALL_BINDING);
+    await runtime.initializeRecovery();
+    const center = runtime.service.recoveryCenter;
+    assert.ok(center);
+    await center.parkCurrent();
+    assert.equal(await h.held().releaseRecallAfterCartCleared({ binding: RECALL_BINDING, releasedAtIso: T0 }), true);
+
+    const [record] = await center.list();
+    assert.ok(record);
+    await assert.rejects(
+      async () => center.recoverOriginalPayment(record.recordId),
+      /PAYMENT_RECOVERY_RECALLED_HOLD_RELEASED/u,
+    );
+    assert.equal(activeCart.read().terminalRecoveryRequired, false);
+    activeCart.addItem(cartItem("line-next", 700));
+    assert.equal(activeCart.read().cart.lines.length, 1);
+    assert.equal((await center.list())[0]?.isParked, true);
+  }, { recalled: true });
+});
+
+type Harness = Awaited<ReturnType<typeof buildHarness>>;
+type HarnessOptions = Readonly<{ recalled?: boolean }>;
+
+async function withHarness(
+  operation: (harness: Harness) => Promise<void>,
+  options: HarnessOptions = {},
+): Promise<void> {
+  const harness = await buildHarness(options);
   try {
     await operation(harness);
   } finally {
@@ -171,7 +223,7 @@ async function withHarness(operation: (harness: Harness) => Promise<void>): Prom
   }
 }
 
-async function buildHarness() {
+async function buildHarness(options: HarnessOptions) {
   const database = new DatabaseSync(":memory:");
   database.exec("PRAGMA foreign_keys = ON");
   const connection = createSerializedConnection(database);
@@ -212,13 +264,25 @@ async function buildHarness() {
   // 种子：Kotara 场景——一张 Draft 订单（1 件商品）+ 手动刷卡 attempt 卡在 Created。
   const seedCart = new PricingCart();
   seedCart.addItem(cartItem("line-1", 1_000));
+  if (options.recalled) {
+    // 原单来自取回的挂单：挂单处于 Recalling，并占着本机唯一的取单围栏。
+    const heldBy = { cashierId: ACTOR.cashierId, cashierName: ACTOR.cashierName };
+    const { scope, holdId, recallAttemptId } = RECALL_BINDING;
+    await repositories.heldOrderRecords.hold({
+      holdId, scope, heldBy, heldAtIso: T0,
+      payload: { version: 1, pricingState: seedCart.stateSnapshot() },
+      audit: { eventId: "audit-hold", eventType: "ORDER_HOLD", occurredAtIso: T0, orderGuid: null, correlationId: holdId, payload: { source: "test" } },
+    });
+    await repositories.heldOrderRecords.confirmHoldCartCleared({ scope, holdId });
+    await repositories.heldOrderRecords.claimRecall({ holdId, scope, recalledBy: heldBy, recallAttemptId, recallingAtIso: T0 });
+  }
   const draft = await drafts().createOrReuseDraft({
     draftId: "draft-kotara",
     identity: { ...TERMINAL, cashierId: ACTOR.cashierId, cashierName: ACTOR.cashierName },
     soldAtIso: T0,
     cart: seedCart.snapshot(),
     pricingState: seedCart.stateSnapshot(),
-    recallBinding: null,
+    recallBinding: options.recalled ? RECALL_BINDING : null,
   });
   await attempts().prepareAttempt(manualInput(draft.orderGuid, "manual-action-kotara", 1_000));
 
@@ -228,6 +292,7 @@ async function buildHarness() {
     drafts,
     attempts,
     posDatabase: () => posDatabase,
+    held: () => repositories.heldOrderRecords,
     scalar: async (sql: string, parameters: readonly SqlValue[] = []) =>
       Number((await connection.getFirst<{ count: unknown }>(sql, parameters))?.count),
     createRuntime(options: Readonly<{ withoutManualCardSwitch?: boolean; onAuthorize?: () => void }> = {}) {

@@ -61,6 +61,7 @@ import {
   SqliteCashMovementRepository,
   SqliteCashMovementUploadRepository,
 } from "@hb/pos-db/core/db/sqlite-cash-movement-repository";
+import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
 import { SqliteDailyCloseRepository } from "@hb/pos-db/core/db/sqlite-daily-close-repository";
 import { SqliteDailyCloseUploadRepository } from "@hb/pos-db/core/db/sqlite-daily-close-upload-repository";
 import { SqliteOrderSyncStatusRepository } from "@hb/pos-db";
@@ -959,6 +960,7 @@ export class SqliteAtomicCashOrderCommitter implements DurableCashOrderCommitPor
         transaction,
         input.command.order.storeCode,
         input.command.order.deviceCode,
+        recallCompletion === null ? input.command.order.orderGuid : null,
       );
       validateTerminalFenceForCheckout(
         input,
@@ -1165,6 +1167,7 @@ export class SqliteApprovedPaymentOrderCommitter implements ApprovedPaymentOrder
         transaction,
         intentText(order.store_code),
         intentText(order.device_code),
+        recalledHoldCompletion === null ? input.orderGuid : null,
       );
       validateApprovedPaymentRecallFence(
         recalledHoldCompletion,
@@ -1701,6 +1704,8 @@ async function readTerminalCartFenceForCheckout(
   transaction: SqliteConnectionPort,
   storeCodeInput: string,
   deviceCodeInput: string,
+  /** 正在入账的普通单；取单订单传 null，必须看到自己的围栏。 */
+  ordinaryOrderGuid: string | null,
 ): Promise<TerminalCartFenceCheckoutState | null> {
   const storeCode = strictIdentifier(storeCodeInput, "cash order store code");
   const deviceCode = strictIdentifier(
@@ -1732,6 +1737,23 @@ async function readTerminalCartFenceForCheckout(
   }
   if (kind !== "HoldClear" && kind !== "RecallActive") {
     throw new Error("Terminal cart fence has an invalid kind.");
+  }
+  // 挂单已随异常付款移交恢复中心：购物车早已清空，围栏留给恢复中心结案，不拦后面的普通单。
+  if (
+    ordinaryOrderGuid !== null &&
+    recallAttemptId !== null &&
+    await isRecallParkedInRecoveryCenter(
+      transaction,
+      {
+        kind: "recalled",
+        scope: { storeCode, deviceCode },
+        holdId: strictIdentifier(row.hold_id, "terminal fence hold id"),
+        recallAttemptId,
+      },
+      ordinaryOrderGuid,
+    )
+  ) {
+    return null;
   }
   return {
     fence: {
@@ -2016,6 +2038,7 @@ export function createManualPaymentRecallPort(): ManualPaymentRecallPort {
         transaction,
         binding.scope.storeCode,
         binding.scope.deviceCode,
+        null,
       );
       validateApprovedPaymentRecallFence(completion, fence);
       return completion;

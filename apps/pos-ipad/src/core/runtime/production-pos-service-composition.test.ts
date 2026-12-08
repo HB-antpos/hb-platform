@@ -1948,6 +1948,59 @@ test("RecallActive 启动只建立隐藏门禁，登录后仍需双权限 recove
   presenter.destroy();
 });
 
+test("RecallActive 已随异常付款移交恢复中心：启动不锁购物车，普通销售照常收现金", async () => {
+  const durableCommits: DurableCashOrderCommit[] = [];
+  const asked: unknown[] = [];
+  const scope = { storeCode: "S001", deviceCode: "IPAD-1" } as const;
+  const services = createTestComposition(
+    databaseFor(durableCommits, {
+      heldOrderRecords: {
+        async getTerminalFence() {
+          return {
+            scope,
+            kind: "RecallActive",
+            holdId: "hold-parked-1",
+            recallAttemptId: "recall-parked-1",
+            boundOrderGuid: null,
+            createdAtIso: "2026-07-28T00:00:00.000Z",
+          };
+        },
+        async isRecallParkedForRecovery(binding) {
+          asked.push(binding);
+          return true;
+        },
+      },
+    }),
+    {
+      cashierPermissions: [
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      supervisorPermissions: [],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  const presenter = services.sales.createPresenter();
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), true);
+  assert.equal(await presenter.openCash(), true);
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+
+  assert.deepEqual(asked[0], {
+    kind: "recalled",
+    scope,
+    holdId: "hold-parked-1",
+    recallAttemptId: "recall-parked-1",
+  });
+  assert.equal(durableCommits.length, 1);
+  assert.equal(durableCommits[0]?.recalledHoldCompletion ?? null, null);
+  presenter.destroy();
+});
+
 test("本地挂单取回后从销售页清空会释放 legacy fence，不误走不存在的共享 claim", async () => {
   let releaseCalls = 0;
   const pricingCart = new PricingCart();
@@ -7347,6 +7400,9 @@ function unavailableHeldOrderRecords(): HeldOrderRecordRepositoryPort {
     },
     async getTerminalFence() {
       return null;
+    },
+    async isRecallParkedForRecovery() {
+      return false;
     },
     async loadRecallForFence() {
       return null;
