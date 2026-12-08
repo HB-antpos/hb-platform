@@ -195,7 +195,12 @@ class FindDeviceTest {
       wifi = WifiSnapshot("HB-Store", "aa:bb:cc:dd:ee:ff"),
       battery = BatterySnapshot(87, true),
     )
-    val sound = SoundStatus(DndState.OFF, ringing = false, lastRing = RingRecord(now - 120_000, now - 60_000, RingEndReason.TIMEOUT))
+    val sound = SoundStatus(
+      DndState.OFF,
+      ringing = false,
+      lastRing = RingRecord(now - 120_000, now - 60_000, RingEndReason.TIMEOUT),
+      media = MediaVolume(volume = 0, maxVolume = 15, muted = true, masterMuted = false, outputs = listOf(MediaOutput.SPEAKER, MediaOutput.HDMI)),
+    )
     val json = JSONObject(AgentMessages.heartbeat(heartbeat(location, sound, WakeChannelStatus(WakeChannelState.CONNECTED, now))))
 
     val loc = json.getJSONObject("location")
@@ -217,13 +222,20 @@ class FindDeviceTest {
     assertTrue(loc.getJSONObject("battery").getBoolean("charging"))
 
     val soundJson = json.getJSONObject("sound")
-    assertEquals(setOf("dnd", "ringing", "lastRing"), soundJson.keyNames())
+    assertEquals(setOf("dnd", "ringing", "lastRing", "media"), soundJson.keyNames())
     assertEquals("OFF", soundJson.getString("dnd"))
     assertFalse(soundJson.getBoolean("ringing"))
     val lastRing = soundJson.getJSONObject("lastRing")
     assertEquals(now - 120_000, lastRing.getLong("startedAtMs"))
     assertEquals(now - 60_000, lastRing.getLong("endedAtMs"))
     assertEquals("TIMEOUT", lastRing.getString("endedBy"))
+    val media = soundJson.getJSONObject("media")
+    assertEquals(setOf("volume", "maxVolume", "muted", "masterMuted", "outputs"), media.keyNames())
+    assertEquals(0, media.getInt("volume"))
+    assertEquals(15, media.getInt("maxVolume"))
+    assertTrue(media.getBoolean("muted"))
+    assertFalse(media.getBoolean("masterMuted"))
+    assertEquals("""["SPEAKER","HDMI"]""", media.getJSONArray("outputs").toString())
 
     val wake = json.getJSONObject("wakeChannel")
     assertEquals(setOf("state", "lastOkAtMs"), wake.keyNames())
@@ -251,6 +263,33 @@ class FindDeviceTest {
     assertEquals("OFF", json.getJSONObject("wakeChannel").getString("state"))
     assertTrue(JSONObject(AgentMessages.heartbeat(heartbeat(location, SoundStatus(DndState.ALARMS, false, null), null)))
       .getJSONObject("sound").isNull("lastRing"))
+  }
+
+  @Test
+  fun `媒体音量读不到时为 null；安卓 12 不知道从哪里出声、不是设备所有者读不到整机静音，也是 null`() {
+    assertTrue(SoundStatus(DndState.OFF, false, null).toJson().isNull("media"))
+    val media = MediaVolume(volume = 7, maxVolume = 15, muted = false, masterMuted = null, outputs = null).toJson()
+    assertEquals(7, media.getInt("volume"))
+    assertTrue(media.isNull("masterMuted"))
+    assertTrue(media.isNull("outputs"))
+  }
+
+  @Test
+  fun `出声位置由系统的设备类型映射，不认识的归其他`() {
+    val expected = mapOf(
+      2 to MediaOutput.SPEAKER,
+      24 to MediaOutput.SPEAKER,
+      9 to MediaOutput.HDMI,
+      10 to MediaOutput.HDMI,
+      29 to MediaOutput.HDMI,
+      8 to MediaOutput.BLUETOOTH,
+      27 to MediaOutput.BLUETOOTH,
+      4 to MediaOutput.WIRED,
+      22 to MediaOutput.USB,
+      13 to MediaOutput.OTHER,
+      99 to MediaOutput.OTHER,
+    )
+    for ((type, output) in expected) assertEquals("type=$type", output, MediaOutput.fromDeviceType(type))
   }
 
   @Test

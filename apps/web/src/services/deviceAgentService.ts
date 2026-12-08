@@ -28,6 +28,7 @@ import type {
   DeviceAgentHeartbeatCashier,
   DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
+  DeviceAgentHeartbeatMedia,
   DeviceAgentHeartbeatSound,
   DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentHeartbeatWakeChannel,
@@ -108,6 +109,7 @@ const KIOSK_ATTENTION_REASONS: DeviceAgentKioskAttentionReason[] = [
   'STATE', 'PENDING_TOO_LONG', 'MAINTENANCE_EXPIRED', 'RUSTDESK_ACCESSIBILITY_OFF',
 ]
 const MAX_HEARTBEAT_KIOSK_PACKAGES = 40
+const MAX_HEARTBEAT_MEDIA_OUTPUTS = 8
 // 本机锁机设置：模式、来源只认约定里的几种；修改记录服务端最多回 50 条。
 const KIOSK_OVERRIDE_MODES: DeviceAgentKioskOverrideMode[] = ['follow', 'lock', 'unlock']
 const KIOSK_EFFECTIVE_SOURCES: DeviceAgentKioskEffectiveSource[] = ['policyOff', 'store', 'device']
@@ -366,6 +368,23 @@ function clipShort(value: string | null) {
   return value && value.length > MAX_SHORT_TEXT ? `${value.slice(0, MAX_SHORT_TEXT)}…` : value
 }
 
+// 媒体音量：旧版管家不报这一节；出声位置只当文本，多报的截掉。
+function normalizeHeartbeatMedia(value: unknown): DeviceAgentHeartbeatMedia | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const raw = asRecord(value)
+  return {
+    volume: asNullableNumber(raw.volume),
+    maxVolume: asNullableNumber(raw.maxVolume),
+    muted: asNullableBoolean(raw.muted),
+    masterMuted: asNullableBoolean(raw.masterMuted),
+    outputs: Array.isArray(raw.outputs)
+      ? asStringList(raw.outputs).slice(0, MAX_HEARTBEAT_MEDIA_OUTPUTS).map((item) => clipShort(item) ?? '')
+      : null,
+  }
+}
+
 // 旧版管家、或查找设备关着时不报声音这一节；对象都不是就当没有。勿扰档位、结束方式只当文本。
 function normalizeHeartbeatSound(value: unknown): DeviceAgentHeartbeatSound | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -385,6 +404,7 @@ function normalizeHeartbeatSound(value: unknown): DeviceAgentHeartbeatSound | nu
           endedBy: clipShort(asNullableString(lastRing.endedBy)),
         }
       : null,
+    media: normalizeHeartbeatMedia(raw.media),
   }
 }
 

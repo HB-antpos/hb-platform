@@ -24,6 +24,7 @@ import {
   getDeviceAgentFindActionBlocker,
   getDeviceAgentLatestPhotoCommand,
   getDeviceAgentLockResetBlocker,
+  getDeviceAgentMediaVolume,
   getDeviceAgentPhotoBlocker,
   getDeviceAgentPhotoCommandState,
   getDeviceAgentPhotoPrecheckBlocker,
@@ -61,7 +62,7 @@ import {
   getDeviceAgentRegisterCard,
   getDeviceAgentRegisterDetail,
 } from "./presentation";
-import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCashierRegister, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentPhotoPrecheck } from "./types";
+import type { DeviceAgentBatteryAlert, DeviceAgentBatteryCurrent, DeviceAgentCashierRegister, DeviceAgentCommand, DeviceAgentDevice, DeviceAgentHeartbeat, DeviceAgentHeartbeatMedia, DeviceAgentPhotoPrecheck } from "./types";
 
 const NOW = Date.parse("2026-12-06T08:00:00Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -760,5 +761,23 @@ assert.equal(
   "deviceAgent:kioskOverride.failed",
   "没有错误码（断网等）回退到通用的保存失败",
 );
+
+// ───────── 媒体音量（收银提示音走这一路；与网页端同规则） ─────────
+{
+  const media = (overrides: Partial<DeviceAgentHeartbeatMedia> = {}) =>
+    getDeviceAgentMediaVolume({
+      dnd: "OFF",
+      ringing: false,
+      lastRing: null,
+      media: { volume: 7, maxVolume: 15, muted: false, masterMuted: null, outputs: null, ...overrides },
+    });
+  assert.deepEqual(getDeviceAgentMediaVolume(null), { state: "notReported" });
+  assert.deepEqual(getDeviceAgentMediaVolume({ dnd: "OFF", ringing: false, lastRing: null, media: null }), { state: "notReported" }, "旧版管家不报");
+  assert.deepEqual(media(), { state: "audible", percent: 47 });
+  assert.deepEqual(media({ volume: 0 }), { state: "silent" }, "音量调到 0");
+  assert.deepEqual(media({ muted: true }), { state: "silent" }, "媒体静音");
+  assert.deepEqual(media({ masterMuted: true }), { state: "silent" }, "整机静音");
+  assert.deepEqual(media({ maxVolume: 0 }), { state: "notReported" }, "最大档不对，当没上报");
+}
 
 console.log("device-agent logic ok");

@@ -210,6 +210,20 @@
       "NONE": "Total silence",
       "UNKNOWN": "Unknown"
     },
+    "media": {
+      "label": "Media volume",
+      "silent": "Muted: checkout sounds can't be heard",
+      "notReported": "No volume reported (older device agents don't report it)",
+      "outputLine": "plays through {{outputs}}",
+      "output": {
+        "SPEAKER": "the tablet speaker",
+        "HDMI": "the external display (HDMI)",
+        "BLUETOOTH": "a Bluetooth device",
+        "WIRED": "wired headphones or speakers",
+        "USB": "a USB audio device",
+        "OTHER": "another device"
+      }
+    },
     "ringLabel": "Ring",
     "notReported": "Not reported by the tablet yet",
     "ring": {
@@ -529,6 +543,7 @@
   },
   "find": {
     "dndLine": "Do Not Disturb: {{value}}",
+    "mediaLine": "Media volume: {{value}}",
     "stop": "Stop",
     "navigate": "Navigate in Maps",
     "navigateFailed": "Could not open a maps app",

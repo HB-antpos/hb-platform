@@ -14,6 +14,7 @@ import { DeviceAgentCommandSummary } from "./command-summary";
 import { useDeviceAgentFindCommand, useDeviceAgentLocations } from "./hooks";
 import {
   DEVICE_AGENT_DND_VALUES,
+  DEVICE_AGENT_MEDIA_OUTPUTS,
   DEVICE_AGENT_RING_END_REASONS,
   findLatestDeviceAgentFix,
   getDeviceAgentCommandDelivery,
@@ -24,6 +25,7 @@ import {
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
   getDeviceAgentPhotoBlocker,
+  getDeviceAgentMediaVolume,
   getDeviceAgentRingState,
   isDeviceAgentSilentDnd,
   resolveDeviceAgentErrorKey,
@@ -86,6 +88,7 @@ export function FindDeviceTab({
     ? [
       t(delivery === "instant" ? "findDevice.deliveryInstant" : "findDevice.deliveryNextSync"),
       dndText ? t("find.dndLine", { value: dndText }) : null,
+      mediaLine(sound, t),
       ringLine(sound, t),
     ]
     : [];
@@ -236,6 +239,21 @@ function PhotoCommandButton({ blocker, t, onPress }: { blocker: DeviceAgentPhoto
       {reason ? <HintText tone={blocker === "pending" || blocker === "NOT_IN_SCOPE" ? undefined : "warn"}>{reason}</HintText> : null}
     </View>
   );
+}
+
+/** 媒体音量的一行：收银提示音走这一路，店里说「没声音」先看这里。没上报（旧版管家）不写。 */
+function mediaLine(sound: DeviceAgentHeartbeatSound | null, t: Translate): string | null {
+  const mediaVolume = getDeviceAgentMediaVolume(sound);
+  if (mediaVolume.state === "notReported") return null;
+  const value = mediaVolume.state === "silent" ? t("findDevice.media.silent") : `${mediaVolume.percent}%`;
+  const outputs = (sound?.media?.outputs ?? []).map((item) => {
+    const known = getDeviceAgentKnownValue(item, DEVICE_AGENT_MEDIA_OUTPUTS);
+    return known ? t(`findDevice.media.output.${known}`) : item;
+  });
+  return [
+    t("find.mediaLine", { value }),
+    outputs.length > 0 ? t("findDevice.media.outputLine", { outputs: outputs.join(" / ") }) : null,
+  ].filter(Boolean).join(" · ");
 }
 
 /** 响铃现状的一行：正在响 / 最近一次何时响起、怎么停的；还没响过或没上报不写。 */

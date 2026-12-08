@@ -364,8 +364,9 @@ export function getDeviceAgentLocationError(code: string | null | undefined): De
   return (DEVICE_AGENT_LOCATION_ERRORS as readonly string[]).includes(code) ? code as DeviceAgentLocationError : 'other'
 }
 
-/** 平板上报的勿扰档位、响铃结束方式、唤醒通道状态：认识的翻成人话，不认识的按原文显示（不当文案键用）。 */
+/** 平板上报的勿扰档位、出声位置、响铃结束方式、唤醒通道状态：认识的翻成人话，不认识的按原文显示（不当文案键用）。 */
 export const DEVICE_AGENT_DND_VALUES = ['OFF', 'PRIORITY', 'ALARMS', 'NONE', 'UNKNOWN'] as const
+export const DEVICE_AGENT_MEDIA_OUTPUTS = ['SPEAKER', 'HDMI', 'BLUETOOTH', 'WIRED', 'USB', 'OTHER'] as const
 export const DEVICE_AGENT_RING_END_REASONS = ['TIMEOUT', 'LOCAL_STOP', 'REMOTE_STOP', 'ERROR'] as const
 export const DEVICE_AGENT_WAKE_CHANNEL_STATES = ['CONNECTED', 'BACKOFF', 'OFF'] as const
 export const DEVICE_AGENT_LOCATION_REASONS = ['periodic', 'locate', 'lost'] as const
@@ -390,6 +391,29 @@ export function getDeviceAgentRingState(sound: DeviceAgentHeartbeatSound | null 
     return 'ringing'
   }
   return sound.lastRing ? 'ended' : 'never'
+}
+
+/**
+ * 媒体音量（收银提示音走这一路）：没上报 / 静音（调到 0、媒体静音或整机静音，任一成立就听不到）/ 有声音和百分比。
+ * 依据是最近一次心跳，只当提示。
+ */
+export type DeviceAgentMediaVolume =
+  | { state: 'notReported' }
+  | { state: 'silent' }
+  | { state: 'audible'; percent: number }
+
+export function getDeviceAgentMediaVolume(sound: DeviceAgentHeartbeatSound | null | undefined): DeviceAgentMediaVolume {
+  const media = sound?.media
+  if (!media) {
+    return { state: 'notReported' }
+  }
+  if (media.muted === true || media.masterMuted === true || media.volume === 0) {
+    return { state: 'silent' }
+  }
+  if (media.volume === null || media.maxVolume === null || media.volume < 0 || media.maxVolume <= 0) {
+    return { state: 'notReported' }
+  }
+  return { state: 'audible', percent: Math.min(100, Math.round((media.volume / media.maxVolume) * 100)) }
 }
 
 /**

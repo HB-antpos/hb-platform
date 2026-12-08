@@ -210,6 +210,20 @@
       "NONE": "完全静音",
       "UNKNOWN": "读不到"
     },
+    "media": {
+      "label": "媒体音量",
+      "silent": "静音，收银提示音听不到",
+      "notReported": "平板没有上报音量（旧版管家不会报）",
+      "outputLine": "从{{outputs}}出声",
+      "output": {
+        "SPEAKER": "平板喇叭",
+        "HDMI": "外接屏（HDMI）",
+        "BLUETOOTH": "蓝牙设备",
+        "WIRED": "有线耳机或音箱",
+        "USB": "USB 音频设备",
+        "OTHER": "其他设备"
+      }
+    },
     "ringLabel": "响铃",
     "notReported": "平板还没有上报",
     "ring": {
@@ -529,6 +543,7 @@
   },
   "find": {
     "dndLine": "勿扰：{{value}}",
+    "mediaLine": "媒体音量：{{value}}",
     "stop": "停止",
     "navigate": "用地图 App 导航",
     "navigateFailed": "打不开地图 App",

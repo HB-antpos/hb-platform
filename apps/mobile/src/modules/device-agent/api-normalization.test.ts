@@ -55,7 +55,12 @@ import { getDeviceAgentErrorCode } from "./logic";
       cashier: { storeCode: "1042", deviceCode: "0047" },
       lockReset: { tokenRegistered: true, tokenActive: true },
       kiosk: { state: "LOCKED", lastChange: { atMs: 1_765_000_000_000, reason: "POLICY" } },
-      sound: { dnd: "OFF", ringing: false, lastRing: { startedAtMs: 1, endedAtMs: 2, endedBy: "TIMEOUT" } },
+      sound: {
+        dnd: "OFF",
+        ringing: false,
+        lastRing: { startedAtMs: 1, endedAtMs: 2, endedBy: "TIMEOUT" },
+        media: { volume: 0, maxVolume: 15, muted: "no", masterMuted: true, outputs: ["SPEAKER", 3], device: "x" },
+      },
       wakeChannel: { state: "CONNECTED", lastOkAtMs: 3 },
       // 安全边界：心跳里的位置一节即使服务端漏删也不能进状态（看位置要 ViewLocation 走位置接口）。
       location: { latitude: -33.86, longitude: 151.2 },
@@ -69,6 +74,11 @@ import { getDeviceAgentErrorCode } from "./logic";
   assert.deepEqual(device.lastHeartbeat?.cashier, { storeCode: "1042", deviceCode: "0047" });
   assert.equal(device.lastHeartbeat?.kiosk?.lastChangeReason, "POLICY");
   assert.equal(device.lastHeartbeat?.sound?.lastRing?.endedBy, "TIMEOUT");
+  assert.deepEqual(
+    device.lastHeartbeat?.sound?.media,
+    { volume: 0, maxVolume: 15, muted: null, masterMuted: true, outputs: ["SPEAKER"] },
+    "音量 0 要保留；类型不对的归一成 null，多余字段不进状态",
+  );
   assert.equal(device.lastHeartbeat?.wakeChannel?.state, "CONNECTED");
   assert.equal("location" in (device.lastHeartbeat as object), false, "心跳的位置一节不进状态");
 

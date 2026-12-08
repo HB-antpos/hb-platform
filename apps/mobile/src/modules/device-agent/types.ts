@@ -88,11 +88,22 @@ export interface DeviceAgentHeartbeatLastRing {
   endedBy: string | null;
 }
 
-/** 声音现状（只有「查找设备」开着时才报）。dnd 是勿扰档位原文：OFF / PRIORITY / ALARMS / NONE / UNKNOWN。 */
+/** 媒体音量现状（收银提示音走媒体音量），与网页端同形。volume 是当前出声那一路的档位；outputs 读不到为 null。 */
+export interface DeviceAgentHeartbeatMedia {
+  volume: number | null;
+  maxVolume: number | null;
+  muted: boolean | null;
+  masterMuted: boolean | null;
+  /** SPEAKER / HDMI / BLUETOOTH / WIRED / USB / OTHER；只当文本。 */
+  outputs: string[] | null;
+}
+
+/** 声音现状（只有「查找设备」开着时才报）。dnd 是勿扰档位原文：OFF / PRIORITY / ALARMS / NONE / UNKNOWN。旧版管家没有 media。 */
 export interface DeviceAgentHeartbeatSound {
   dnd: string | null;
   ringing: boolean | null;
   lastRing: DeviceAgentHeartbeatLastRing | null;
+  media: DeviceAgentHeartbeatMedia | null;
 }
 
 /** 唤醒通道（长轮询）现状：CONNECTED / BACKOFF / OFF。 */
