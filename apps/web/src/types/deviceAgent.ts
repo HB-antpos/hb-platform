@@ -156,13 +156,27 @@ export interface DeviceAgentHeartbeatLastRing {
 }
 
 /**
+ * 媒体音量现状（收银提示音走媒体音量）。安卓按输出设备分别记音量，volume 是当前出声那一路的档位；
+ * outputs 是从哪里出声（SPEAKER / HDMI / BLUETOOTH / WIRED / USB / OTHER，只当文本），安卓 12 读不到为 null。
+ */
+export interface DeviceAgentHeartbeatMedia {
+  volume: number | null
+  maxVolume: number | null
+  muted: boolean | null
+  masterMuted: boolean | null
+  outputs: string[] | null
+}
+
+/**
  * 管家上报的声音现状（心跳里的 sound 一节，只有「查找设备」开着时才报）。全部来自平板，属不可信内容：
  * dnd 是勿扰档位原文（OFF / PRIORITY / ALARMS / NONE / UNKNOWN），NONE = 完全静音，闹钟也不响。
+ * media 为 null：旧版管家（vc9 及更早）不报，或平板读不到。
  */
 export interface DeviceAgentHeartbeatSound {
   dnd: string | null
   ringing: boolean | null
   lastRing: DeviceAgentHeartbeatLastRing | null
+  media: DeviceAgentHeartbeatMedia | null
 }
 
 /** 管家上报的唤醒通道（长轮询）现状：CONNECTED 正挂着等指令 / BACKOFF 出错在退避 / OFF 没开。只当文本。 */

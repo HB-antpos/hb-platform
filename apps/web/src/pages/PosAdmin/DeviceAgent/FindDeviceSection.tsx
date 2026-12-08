@@ -35,6 +35,7 @@ import RemotePhotosSection from './RemotePhotosSection'
 import TakePhotoModal from './TakePhotoModal'
 import {
   DEVICE_AGENT_DND_VALUES,
+  DEVICE_AGENT_MEDIA_OUTPUTS,
   DEVICE_AGENT_RING_END_REASONS,
   DEVICE_AGENT_WAKE_CHANNEL_STATES,
   buildDeviceAgentLocationTrack,
@@ -47,6 +48,7 @@ import {
   getDeviceAgentKnownValue,
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
+  getDeviceAgentMediaVolume,
   getDeviceAgentRingState,
   isDeviceAgentSilentDnd,
   resolveDeviceAgentErrorMessage,
@@ -458,6 +460,35 @@ export default function FindDeviceSection({
     )
   }
 
+  // 媒体音量：收银提示音走这一路，店里说「没声音」先看这里。
+  const mediaText = () => {
+    const mediaVolume = getDeviceAgentMediaVolume(sound)
+    if (mediaVolume.state === 'notReported') {
+      return (
+        <Typography.Text type="secondary">
+          {t(sound ? 'deviceAgent.findDevice.media.notReported' : 'deviceAgent.findDevice.notReported')}
+        </Typography.Text>
+      )
+    }
+    const outputs = sound?.media?.outputs ?? []
+    return (
+      <Space size={8} wrap>
+        {mediaVolume.state === 'silent' ? (
+          <Typography.Text type="danger">{t('deviceAgent.findDevice.media.silent')}</Typography.Text>
+        ) : (
+          <Typography.Text>{`${mediaVolume.percent}%`}</Typography.Text>
+        )}
+        {outputs.length > 0 ? (
+          <Typography.Text type="secondary">
+            {t('deviceAgent.findDevice.media.outputLine', {
+              outputs: outputs.map((item) => knownText(item, DEVICE_AGENT_MEDIA_OUTPUTS, 'media.output')).join(' / '),
+            })}
+          </Typography.Text>
+        ) : null}
+      </Space>
+    )
+  }
+
   const commandBlock = (command: DeviceAgentCommand) => {
     const stage = getDeviceAgentCommandStage(command)
     const type = getDeviceAgentFindCommandType(command)
@@ -677,6 +708,7 @@ export default function FindDeviceSection({
                 <Typography.Text type="secondary">{t('deviceAgent.findDevice.notReported')}</Typography.Text>
               )}
             </Descriptions.Item>
+            <Descriptions.Item label={t('deviceAgent.findDevice.media.label')}>{mediaText()}</Descriptions.Item>
             <Descriptions.Item label={t('deviceAgent.findDevice.ringLabel')}>{ringText()}</Descriptions.Item>
           </>
         ) : null}

@@ -9,6 +9,7 @@ import type {
   DeviceAgentCommand,
   DeviceAgentDevice,
   DeviceAgentHeartbeatApp,
+  DeviceAgentHeartbeatMedia,
   DeviceAgentHeartbeatSound,
   DeviceAgentKioskPolicy,
   DeviceAgentLocation,
@@ -25,6 +26,7 @@ import {
   DEVICE_AGENT_KIOSK_OVERRIDE_MODES,
   DEVICE_AGENT_LOCATION_ERRORS,
   DEVICE_AGENT_LOCATION_REASONS,
+  DEVICE_AGENT_MEDIA_OUTPUTS,
   DEVICE_AGENT_RING_END_REASONS,
   DEVICE_AGENT_WAKE_CHANNEL_STATES,
   buildDeviceAgentLocationTrack,
@@ -39,6 +41,7 @@ import {
   getDeviceAgentLocationError,
   getDeviceAgentLocationTime,
   getDeviceAgentNoCoordinatesReason,
+  getDeviceAgentMediaVolume,
   getDeviceAgentRingState,
   isDeviceAgentSilentDnd,
   DEVICE_AGENT_KIOSK_RECOMMENDED_RESTRICTIONS,
@@ -1220,6 +1223,7 @@ const sound = (overrides: Partial<DeviceAgentHeartbeatSound> = {}): DeviceAgentH
   dnd: 'OFF',
   ringing: false,
   lastRing: null,
+  media: null,
   ...overrides,
 })
 assert(isDeviceAgentSilentDnd(sound({ dnd: 'NONE' })), '完全静音要提醒')
@@ -1237,6 +1241,20 @@ assertEqual(
   'ended',
   '响过',
 )
+const media = (overrides: Partial<DeviceAgentHeartbeatMedia> = {}): DeviceAgentHeartbeatSound =>
+  sound({ media: { volume: 7, maxVolume: 15, muted: false, masterMuted: false, outputs: ['SPEAKER'], ...overrides } })
+const mediaState = (value: DeviceAgentHeartbeatSound | null) => JSON.stringify(getDeviceAgentMediaVolume(value))
+assertEqual(mediaState(null), '{"state":"notReported"}', '没上报声音一节')
+assertEqual(mediaState(sound()), '{"state":"notReported"}', '旧版管家没有媒体音量')
+assertEqual(mediaState(media()), '{"state":"audible","percent":47}', '有声音：档位换成百分比')
+assertEqual(mediaState(media({ masterMuted: null, outputs: null })), '{"state":"audible","percent":47}', '整机静音、出声位置读不到不影响音量')
+assertEqual(mediaState(media({ volume: 0 })), '{"state":"silent"}', '音量调到 0')
+assertEqual(mediaState(media({ muted: true })), '{"state":"silent"}', '媒体静音')
+assertEqual(mediaState(media({ masterMuted: true })), '{"state":"silent"}', '整机静音')
+assertEqual(mediaState(media({ volume: 99 })), '{"state":"audible","percent":100}', '超过最大档按 100%')
+assertEqual(mediaState(media({ maxVolume: 0 })), '{"state":"notReported"}', '最大档不对，当没上报')
+assertEqual(mediaState(media({ volume: null })), '{"state":"notReported"}', '音量不是数字，当没上报')
+assertEqual(getDeviceAgentKnownValue('HDMI', DEVICE_AGENT_MEDIA_OUTPUTS), 'HDMI', '认识的出声位置')
 assertEqual(getDeviceAgentCommandDelivery({ state: 'CONNECTED', lastOkAtMs: 1 }), 'instant', '唤醒通道连着：几秒内')
 assertEqual(getDeviceAgentCommandDelivery({ state: 'BACKOFF', lastOkAtMs: 1 }), 'nextSync', '退避中：等下一轮同步')
 assertEqual(getDeviceAgentCommandDelivery(null), 'nextSync', '没上报：等下一轮同步')

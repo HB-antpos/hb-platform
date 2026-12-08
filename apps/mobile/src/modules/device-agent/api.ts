@@ -24,6 +24,7 @@ import type {
   DeviceAgentHeartbeatCashier,
   DeviceAgentHeartbeatKiosk,
   DeviceAgentHeartbeatLockReset,
+  DeviceAgentHeartbeatMedia,
   DeviceAgentHeartbeatSound,
   DeviceAgentHeartbeatUpgradeWindow,
   DeviceAgentHeartbeatWakeChannel,
@@ -61,6 +62,7 @@ export const DEVICE_AGENT_API_BASE = "/device-agent/admin";
 
 const MAX_HEARTBEAT_APPS = 20;
 const MAX_HEARTBEAT_PROBLEMS = 20;
+const MAX_HEARTBEAT_MEDIA_OUTPUTS = 8;
 const MAX_UNTRUSTED_TEXT = 500;
 // Wi-Fi 名称、提供者名、IP 这类短字段：比通用上限再收紧，异常内容不至于把卡片撑宽。
 const MAX_SHORT_TEXT = 100;
@@ -236,6 +238,20 @@ function normalizeHeartbeatKiosk(value: unknown): DeviceAgentHeartbeatKiosk | nu
   };
 }
 
+function normalizeHeartbeatMedia(value: unknown): DeviceAgentHeartbeatMedia | null {
+  if (!isRecord(value)) return null;
+  const raw = asRecord(value);
+  return {
+    volume: asNullableNumber(raw.volume),
+    maxVolume: asNullableNumber(raw.maxVolume),
+    muted: asNullableBoolean(raw.muted),
+    masterMuted: asNullableBoolean(raw.masterMuted),
+    outputs: Array.isArray(raw.outputs)
+      ? asStringList(raw.outputs).slice(0, MAX_HEARTBEAT_MEDIA_OUTPUTS).map((item) => clipShort(item) ?? "")
+      : null,
+  };
+}
+
 function normalizeHeartbeatSound(value: unknown): DeviceAgentHeartbeatSound | null {
   if (!isRecord(value)) return null;
   const raw = asRecord(value);
@@ -250,6 +266,7 @@ function normalizeHeartbeatSound(value: unknown): DeviceAgentHeartbeatSound | nu
           endedBy: clipShort(asNullableString(lastRing.endedBy)),
         }
       : null,
+    media: normalizeHeartbeatMedia(raw.media),
   };
 }
 

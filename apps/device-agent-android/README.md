@@ -258,11 +258,14 @@ adb uninstall com.hbweb.deviceagent
   },
   "sound": {
     "dnd": "OFF", "ringing": false,
-    "lastRing": { "startedAtMs": 1765000000000, "endedAtMs": 1765000060000, "endedBy": "TIMEOUT" }
+    "lastRing": { "startedAtMs": 1765000000000, "endedAtMs": 1765000060000, "endedBy": "TIMEOUT" },
+    "media": { "volume": 7, "maxVolume": 15, "muted": false, "masterMuted": false, "outputs": ["SPEAKER"] }
   },
   "wakeChannel": { "state": "CONNECTED", "lastOkAtMs": 1765000000000 }
 }
 ```
+
+`sound.media` 是媒体音量现状（收银提示音走媒体音量，店里说「没声音」先看这里），整节读不到为 `null`，vc9 及更早的管家没有这个键。安卓按输出设备分别记音量，所以 `volume` / `maxVolume` 是**当前出声那一路**的档位，接着外接屏时不是平板喇叭的档位；`outputs` 是当前从哪里出声（`SPEAKER`、`HDMI`、`BLUETOOTH`、`WIRED`、`USB`、`OTHER`），安卓 12 读不到为 `null`；`muted` 是媒体这一路静音，`masterMuted` 是整机静音。只读不改。收银 App 自己的音效开关在它的「设置」里，管家读不到。
 
 `location`、`sound`、`wakeChannel` 三节只在策略 `findDevice.enabled=true` 且平板已解锁时带，关着时连键都没有（不是 `null`），字段含义见下文「查找设备」。
 

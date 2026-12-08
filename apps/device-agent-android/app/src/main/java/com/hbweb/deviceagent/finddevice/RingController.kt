@@ -11,6 +11,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -21,6 +22,8 @@ import com.hbweb.deviceagent.AgentStore
 import com.hbweb.deviceagent.core.BeepPattern
 import com.hbweb.deviceagent.core.DndState
 import com.hbweb.deviceagent.core.FindDeviceCommands
+import com.hbweb.deviceagent.core.MediaOutput
+import com.hbweb.deviceagent.core.MediaVolume
 import com.hbweb.deviceagent.core.RingEndReason
 import com.hbweb.deviceagent.core.RingRuntime
 import com.hbweb.deviceagent.core.SoundStatus
@@ -162,7 +165,38 @@ internal object RingController {
     } catch (error: RuntimeException) {
       NotificationManager.INTERRUPTION_FILTER_UNKNOWN
     }
-    return SoundStatus(DndState.fromInterruptionFilter(filter), ringing, AgentStore(context).ringRuntime.last)
+    return SoundStatus(
+      DndState.fromInterruptionFilter(filter),
+      ringing,
+      AgentStore(context).ringRuntime.last,
+      mediaVolume(context),
+    )
+  }
+
+  /** 媒体音量现状，只读不改。读不到就不报，不能影响心跳。 */
+  private fun mediaVolume(context: Context): MediaVolume? = try {
+    val audio = context.getSystemService(AudioManager::class.java)
+    MediaVolume(
+      volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+      maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+      muted = audio.isStreamMute(AudioManager.STREAM_MUSIC),
+      masterMuted = try {
+        context.getSystemService(DevicePolicyManager::class.java).isMasterVolumeMuted(AdminReceiver.component(context))
+      } catch (error: SecurityException) {
+        null
+      },
+      outputs = mediaOutputs(audio),
+    )
+  } catch (error: RuntimeException) {
+    Log.w(TAG, "媒体音量读不到", error)
+    null
+  }
+
+  /** 媒体声音现在从哪里出。安卓 13 起才有公开接口，更早的返回 null。 */
+  private fun mediaOutputs(audio: AudioManager): List<MediaOutput>? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+    val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+    return audio.getAudioDevicesForAttributes(media).map { MediaOutput.fromDeviceType(it.type) }.distinct()
   }
 
   /** 全屏页挂上 / 摘下。主线程调用。 */

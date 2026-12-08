@@ -162,6 +162,7 @@ const deviceData = {
       ringing: 'yes',
       lastRing: { startedAtMs: 1796432000000, endedAtMs: 1796432060000, endedBy: 'LOCAL_STOP', note: 'x' },
       volume: 7,
+      media: { volume: 0, maxVolume: 15, muted: 'no', masterMuted: true, outputs: ['SPEAKER', 3, 'x'.repeat(500)], device: 'must-not-leak' },
     },
     wakeChannel: { state: 'CONNECTED', lastOkAtMs: 1796432100000, url: 'must-not-leak' },
     // 电池一节：current 17 个键原样；不是对应类型的值归一成 null；unavailable 只认能力类字段和四种原因。
@@ -552,6 +553,14 @@ try {
   assertEqual(soundReport.lastRing?.endedBy, 'LOCAL_STOP', '最近一次响铃怎么结束的')
   assertEqual(soundReport.lastRing?.endedAtMs, 1796432060000, '最近一次响铃结束时间')
   assert(!('volume' in soundReport) && !('note' in (soundReport.lastRing ?? {})), '声音一节里的多余字段不进前端状态')
+  assertEqual(soundReport.media?.volume, 0, '媒体音量 0 不能被当成没有')
+  assertEqual(soundReport.media?.maxVolume, 15, '媒体音量最大档')
+  assertEqual(soundReport.media?.muted, null, '不是布尔的静音归一成 null')
+  assertEqual(soundReport.media?.masterMuted, true, '整机静音')
+  assertEqual(soundReport.media?.outputs?.length, 2, '出声位置只收文本')
+  assertEqual(soundReport.media?.outputs?.[0], 'SPEAKER', '出声位置原文')
+  assert((soundReport.media?.outputs?.[1].length ?? 0) <= 101, '过长的出声位置截短')
+  assert(!('device' in (soundReport.media ?? {})), '媒体音量里的多余字段不进前端状态')
   assertEqual(first.lastHeartbeat?.wakeChannel?.state, 'CONNECTED', '唤醒通道状态')
   assertEqual(first.lastHeartbeat?.wakeChannel?.lastOkAtMs, 1796432100000, '唤醒通道最近一次连通')
   assert(!('url' in (first.lastHeartbeat?.wakeChannel ?? {})), '唤醒通道里的多余字段不进前端状态')

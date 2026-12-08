@@ -1,5 +1,6 @@
 package com.hbweb.deviceagent.core
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -408,12 +409,63 @@ data class RingRuntime(
   }
 }
 
-/** 心跳里的 `sound` 一节。 */
-data class SoundStatus(val dnd: DndState, val ringing: Boolean, val lastRing: RingRecord?) {
+/** 媒体声音从哪里出，写进心跳 `sound.media.outputs`。取值与 Web、员工 App 共用。 */
+enum class MediaOutput {
+  SPEAKER,
+  HDMI,
+  BLUETOOTH,
+  WIRED,
+  USB,
+  OTHER,
+  ;
+
+  companion object {
+    /** 由 AudioDeviceInfo.getType() 的值映射；那些常量是安卓公开接口的固定值，这里照抄以便本机测试。 */
+    fun fromDeviceType(type: Int): MediaOutput = when (type) {
+      2, 24 -> SPEAKER // BUILTIN_SPEAKER、BUILTIN_SPEAKER_SAFE
+      9, 10, 29 -> HDMI // HDMI、HDMI_ARC、HDMI_EARC
+      7, 8, 23, 26, 27, 30 -> BLUETOOTH // SCO、A2DP、助听器、BLE 耳机 / 音箱 / 广播
+      3, 4, 5, 6 -> WIRED // 有线耳麦、耳机、模拟 / 数字线路
+      11, 12, 22 -> USB // USB_DEVICE、USB_ACCESSORY、USB_HEADSET
+      else -> OTHER
+    }
+  }
+}
+
+/**
+ * 媒体音量现状，写进心跳 `sound.media`：收银提示音走的就是媒体音量，店里说「没声音」时先看这里。
+ * 安卓按输出设备分别记音量，[volume] 是当前出声那一路（[outputs]）的档位：接着外接屏时不是平板喇叭的档位。
+ */
+data class MediaVolume(
+  val volume: Int,
+  val maxVolume: Int,
+  /** 媒体这一路被静音。 */
+  val muted: Boolean,
+  /** 整机静音（设备所有者才读得到）；读不到为 null。 */
+  val masterMuted: Boolean?,
+  /** 当前从哪里出声；安卓 12 没有这个接口，为 null。 */
+  val outputs: List<MediaOutput>?,
+) {
+  fun toJson(): JSONObject = JSONObject()
+    .put("volume", volume)
+    .put("maxVolume", maxVolume)
+    .put("muted", muted)
+    .put("masterMuted", masterMuted ?: JSONObject.NULL)
+    .put("outputs", outputs?.let { list -> JSONArray(list.map { it.name }) } ?: JSONObject.NULL)
+}
+
+/** 心跳里的 `sound` 一节。[media] 读不到时为 null。 */
+data class SoundStatus(
+  val dnd: DndState,
+  val ringing: Boolean,
+  val lastRing: RingRecord?,
+  val media: MediaVolume? = null,
+) {
   fun toJson(): JSONObject = JSONObject()
     .put("dnd", dnd.name)
     .put("ringing", ringing)
     .put("lastRing", lastRing?.toJson() ?: JSONObject.NULL)
+    .put("media", media?.toJson() ?: JSONObject.NULL)
 }
 
 /**
