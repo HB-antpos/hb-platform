@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Services.React;
+using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.POSM;
@@ -14,7 +15,7 @@ namespace BlazorApp.Api.Tests;
 
 /// <summary>
 /// 月度日销售下载页的数据口径：营业额取分店日统计，刷卡/现金取 POSM 支付明细，
-/// 两边对不上（旧系统来源）时只给营业额、拆分留空；缺数留空而不是 0。
+/// 两边对不上（旧系统来源）时只给营业额、拆分留空；缺数留空而不是 0。实点现金取收银端日结，没有日结为空。
 /// </summary>
 public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
 {
@@ -29,6 +30,7 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
     private readonly SqlSugarClient _localDb;
     private readonly SqlSugarClient _posmDb;
     private readonly IMemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
+    private readonly FakeCloseSource _closeSource = new();
 
     public MonthlyStoreDailySalesReactServiceTests()
     {
@@ -40,7 +42,10 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
         _posmConnection.Open();
         _localDb = new SqlSugarClient(CreateConfig(_localConnection.ConnectionString));
         _posmDb = new SqlSugarClient(CreateConfig(_posmConnection.ConnectionString));
-        _localDb.CodeFirst.InitTables(typeof(StoreSalesStatistic), typeof(SalesStatisticRefreshState));
+        _localDb.CodeFirst.InitTables(
+            typeof(StoreSalesStatistic),
+            typeof(SalesStatisticRefreshState),
+            typeof(StoreCashCloseSelection));
         _posmDb.CodeFirst.InitTables(typeof(SalesOrder), typeof(PaymentDetail), typeof(POSM_设备注册信息表));
     }
 
@@ -107,6 +112,52 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 代金券按每笔正负拆成券付款与退成券_同一天先退成券再用券不互相抵消()
+    {
+        await SeedFreshStatesAsync(new DateTime(2026, 9, 1), new DateTime(2026, 9, 3));
+        // 9-1：退货 24.99 退成券，随后拿这张券付款并补现金；券的净额是 0，两列都必须有数
+        await SeedOrderAsync("o1", new DateTime(2026, 9, 1, 9, 0, 0), "S1", null, 1, (Voucher, -24.99m));
+        await SeedOrderAsync("o2", new DateTime(2026, 9, 1, 9, 5, 0), "S1", null, 1, (Voucher, 24.99m), (Cash, 0.49m));
+        await SeedStatAsync("2026-09-01", "S1", "分店一", 0.49m);
+        // 9-2：旧 POS 的退款单（Status=3）退成券
+        await SeedOrderAsync("o3", new DateTime(2026, 9, 2, 9, 0, 0), "S1", null, 1, (Card, 50m));
+        await SeedOrderAsync("o4", new DateTime(2026, 9, 2, 9, 5, 0), "S1", null, 3, (Voucher, -12.5m));
+        await SeedStatAsync("2026-09-02", "S1", "分店一", 37.5m);
+
+        var result = await CreateService().GetMonthlyStoreDailySalesAsync("2026-09", null, false, default);
+
+        var days = Assert.Single(result.Stores).Days;
+        Assert.Equal(24.99m, days[0].VoucherPaid);
+        Assert.Equal(-24.99m, days[0].VoucherRefunded);
+        Assert.Equal(0m, days[1].VoucherPaid);
+        Assert.Equal(-12.5m, days[1].VoucherRefunded);
+        // 休业日是 0，不是空
+        Assert.Equal(0m, days[2].VoucherPaid);
+        Assert.Equal(0m, days[2].VoucherRefunded);
+        Assert.All(days.Take(3), day =>
+        {
+            Assert.Equal(day.Revenue, day.Card + day.Cash + day.VoucherPaid + day.VoucherRefunded);
+            Assert.Equal(day.Other, day.VoucherPaid + day.VoucherRefunded);
+        });
+    }
+
+    [Fact]
+    public async Task 出现未知支付方式的日子拆分留空_不算进代金券()
+    {
+        await SeedFreshStatesAsync(new DateTime(2026, 9, 1), new DateTime(2026, 9, 1));
+        await SeedOrderAsync("o1", new DateTime(2026, 9, 1, 9, 0, 0), "S1", null, 1, (Cash, 30m), (9, 10m));
+        await SeedStatAsync("2026-09-01", "S1", "分店一", 40m);
+
+        var result = await CreateService().GetMonthlyStoreDailySalesAsync("2026-09", null, false, default);
+
+        var day = Assert.Single(result.Stores).Days[0];
+        Assert.Equal(40m, day.Revenue);
+        Assert.Null(day.Cash);
+        Assert.Null(day.VoucherPaid);
+        Assert.Null(day.VoucherRefunded);
+    }
+
+    [Fact]
     public async Task 营业额含旧系统来源时只给营业额_刷卡现金其他留空()
     {
         await SeedFreshStatesAsync(new DateTime(2026, 4, 1), new DateTime(2026, 4, 1));
@@ -120,6 +171,8 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
         Assert.Equal(500m, day.Revenue);
         Assert.Null(day.Card);
         Assert.Null(day.Cash);
+        Assert.Null(day.VoucherPaid);
+        Assert.Null(day.VoucherRefunded);
         Assert.Null(day.Other);
     }
 
@@ -264,6 +317,78 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
         Assert.Equal("新名", result.Stores[1].BranchName);
     }
 
+    [Fact]
+    public async Task 实点现金按营业日汇总各台收银机_没有日结的日子为空_不参与营业额拆分()
+    {
+        await SeedFreshStatesAsync(new DateTime(2026, 9, 1), new DateTime(2026, 9, 3));
+        await SeedOrderAsync("o1", new DateTime(2026, 9, 1, 9, 0, 0), "S1", "D1", 1, (Cash, 100.03m), (Card, 50m));
+        await SeedStatAsync("2026-09-01", "S1", "分店一", 150.03m);
+        await SeedOrderAsync("o2", new DateTime(2026, 9, 2, 9, 0, 0), "S1", "D1", 1, (Cash, 20m));
+        await SeedStatAsync("2026-09-02", "S1", "分店一", 20m);
+        SeedClose("2026-09-01", "S1", "D1", "c1", savedHour: 8, counted: 60.05m);
+        SeedClose("2026-09-01", "S1", "D2", "c2", savedHour: 9, counted: 38.50m);
+        // 其他分店、其他月份的日结不能串进来
+        SeedClose("2026-09-01", "S2", "D9", "c3", savedHour: 9, counted: 999m);
+        SeedClose("2026-08-31", "S1", "D1", "c4", savedHour: 9, counted: 888m);
+
+        var result = await CreateService().GetMonthlyStoreDailySalesAsync("2026-09", null, false, default);
+
+        var days = Assert.Single(result.Stores).Days;
+        Assert.Equal(98.55m, days[0].CountedCash);
+        // 现金列仍是系统现金收款，各支付方式相加仍等于营业额
+        Assert.Equal(100.03m, days[0].Cash);
+        Assert.Equal(days[0].Revenue, days[0].Card + days[0].Cash + days[0].Other);
+        // 有销售但没有日结（含老系统收银的日子）：留空，不是 0
+        Assert.Equal(20m, days[1].Cash);
+        Assert.Null(days[1].CountedCash);
+        Assert.Null(days[2].CountedCash);
+    }
+
+    [Fact]
+    public async Task 同一台机同一天多份日结_默认取最新一份_手选过按手选的_取点钱金额而不是入池金额()
+    {
+        await SeedFreshStatesAsync(new DateTime(2026, 9, 1), new DateTime(2026, 9, 2));
+        await SeedStatAsync("2026-09-01", "S1", "分店一", 0m);
+        foreach (var date in new[] { "2026-09-01", "2026-09-02" })
+        {
+            SeedClose(date, "S1", "D1", $"first-{date}", savedHour: 8, counted: 500m);
+            // 最新一份带 30 元收银端取出：实点就是点到的 470，不把取出加回来
+            SeedClose(date, "S1", "D1", $"second-{date}", savedHour: 10, counted: 470m, cashOut: 30m);
+        }
+        await _localDb.Insertable(new[]
+        {
+            Selection("2026-09-02", "S1", "D1", "first-2026-09-02", isCurrent: true),
+            // 已被替换的旧手选记录不再生效
+            Selection("2026-09-01", "S1", "D1", "first-2026-09-01", isCurrent: false),
+        }).ExecuteCommandAsync();
+
+        var result = await CreateService().GetMonthlyStoreDailySalesAsync("2026-09", null, false, default);
+
+        var days = Assert.Single(result.Stores).Days;
+        Assert.Equal(470m, days[0].CountedCash);
+        Assert.Equal(500m, days[1].CountedCash);
+    }
+
+    [Fact]
+    public async Task 支付方式拆分对不上的日子仍给实点现金_统计未发布的日子整行为空()
+    {
+        await SeedFreshStatesAsync(new DateTime(2026, 9, 1), new DateTime(2026, 9, 1));
+        await SeedStateAsync("2026-09-02", SalesStatisticRefreshStatus.Pending, lastAggregated: DateTime.UtcNow, completed: null);
+        // 9-1 统计 100、POSM 只有 80：刷卡现金留空，但钱是真点过的
+        await SeedOrderAsync("o1", new DateTime(2026, 9, 1, 9, 0, 0), "S1", "D1", 1, (Cash, 80m));
+        await SeedStatAsync("2026-09-01", "S1", "分店一", 100m);
+        SeedClose("2026-09-01", "S1", "D1", "c1", savedHour: 8, counted: 79.95m);
+        SeedClose("2026-09-02", "S1", "D1", "c2", savedHour: 8, counted: 10m);
+
+        var result = await CreateService().GetMonthlyStoreDailySalesAsync("2026-09", null, false, default);
+
+        var days = Assert.Single(result.Stores).Days;
+        Assert.Null(days[0].Cash);
+        Assert.Equal(79.95m, days[0].CountedCash);
+        Assert.Null(days[1].Revenue);
+        Assert.Null(days[1].CountedCash);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("2026-13")]
@@ -277,10 +402,67 @@ public sealed class MonthlyStoreDailySalesReactServiceTests : IDisposable
     }
 
     private MonthlyStoreDailySalesReactService CreateService() =>
-        new(CreateContext<SqlSugarContext>(_localDb), CreateContext<POSMSqlSugarContext>(_posmDb), _cache)
+        new(CreateContext<SqlSugarContext>(_localDb), CreateContext<POSMSqlSugarContext>(_posmDb), _cache, _closeSource)
         {
             BusinessTodayProvider = () => new DateTime(2026, 10, 7),
         };
+
+    private void SeedClose(
+        string date,
+        string storeCode,
+        string deviceCode,
+        string closeId,
+        int savedHour,
+        decimal counted,
+        decimal cashOut = 0m
+    )
+    {
+        var day = DateTime.SpecifyKind(DateTime.Parse(date), DateTimeKind.Utc);
+        _closeSource.Archives.Add(new CashCloseArchive(
+            storeCode,
+            DateOnly.FromDateTime(day),
+            deviceCode,
+            closeId,
+            day,
+            day.AddDays(1),
+            day.AddHours(savedHour),
+            counted,
+            counted,
+            0m,
+            cashOut));
+    }
+
+    private static StoreCashCloseSelection Selection(
+        string date,
+        string storeCode,
+        string deviceCode,
+        string closeId,
+        bool isCurrent
+    ) => new()
+    {
+        StoreCode = storeCode,
+        BusinessDate = DateTime.Parse(date),
+        DeviceCode = deviceCode,
+        Mode = "Manual",
+        CloseIdsJson = CashCloseSelectionResolver.SerializeCloseIds(new[] { closeId }),
+        IsCurrent = isCurrent,
+        SelectedAtUtc = DateTime.UtcNow,
+    };
+
+    private sealed class FakeCloseSource : ICashDailyCloseSource
+    {
+        public bool IsConnected => true;
+        public List<CashCloseArchive> Archives { get; } = new();
+
+        public Task<IReadOnlyList<CashCloseArchive>> GetArchivesAsync(
+            IReadOnlyCollection<string> storeCodes,
+            DateOnly from,
+            DateOnly to,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<IReadOnlyList<CashCloseArchive>>(Archives
+            .Where(item => storeCodes.Contains(item.StoreCode) && item.BusinessDate >= from && item.BusinessDate <= to)
+            .ToList());
+    }
 
     private async Task SeedStatAsync(string date, string branchCode, string branchName, decimal amount)
     {

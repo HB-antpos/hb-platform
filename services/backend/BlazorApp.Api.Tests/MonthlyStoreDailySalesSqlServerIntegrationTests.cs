@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Services.React;
+using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Caching.Memory;
@@ -46,12 +47,20 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
         Assert.Equal(100m, day1.Card);
         Assert.Equal(30m, day1.Cash);
         Assert.Equal(10m, day1.Other);
+        Assert.Equal(10m, day1.VoucherPaid);
+        Assert.Equal(0m, day1.VoucherRefunded);
+        // 实点现金：同一台机的两份日结取最新一份，营业日列是生产同款 date 类型；9-2 没有日结
+        Assert.Equal(29.95m, day1.CountedCash);
         // 9-2 零点整的订单属于 9-2，不能被算进 9-1；退款支付按净额进入对应方式
         var day2 = s1.Days[1];
         Assert.Equal(30m, day2.Revenue);
         Assert.Equal(50m, day2.Card);
         Assert.Equal(-20m, day2.Cash);
+        Assert.Null(day2.CountedCash);
+        // 同一天退成券 7.25 又拿券付款 7.25：净额为 0，但两列各自有数
         Assert.Equal(0m, day2.Other);
+        Assert.Equal(7.25m, day2.VoucherPaid);
+        Assert.Equal(-7.25m, day2.VoucherRefunded);
         // 9-1 23:59:59 的订单仍属于 9-1（上面的 140 已含它）；9-3 没有销售但已发布 → 0
         Assert.Equal(0m, s1.Days[2].Revenue);
 
@@ -97,6 +106,7 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
                 fixture._db.CodeFirst.InitTables(
                     typeof(StoreSalesStatistic),
                     typeof(SalesStatisticRefreshState),
+                    typeof(StoreCashCloseSelection),
                     typeof(BlazorApp.Shared.Models.POSM.POSM_设备注册信息表));
                 await fixture.SeedAsync();
                 return fixture;
@@ -112,7 +122,8 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
             new(
                 CreateContext<SqlSugarContext>(_db),
                 CreateContext<POSMSqlSugarContext>(_db),
-                new MemoryCache(new MemoryCacheOptions()))
+                new MemoryCache(new MemoryCacheOptions()),
+                new PosmCashDailyCloseSource(_db))
             {
                 BusinessTodayProvider = () => new DateTime(2026, 10, 7),
             };
@@ -153,9 +164,13 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
             await Order("a2", "2026-09-01 23:59:59", "S1", "D1", 4, (2, 40m));
             await Order("a3", "2026-09-01 11:00:00", "S1", "D1", 2, (2, 999m));
             await Order("a4", "2026-09-02 00:00:00", "S1", "D1", 1, (2, 50m), (1, -20m));
+            await Order("a5", "2026-09-02 10:00:00", "S1", "D1", 1, (3, -7.25m));
+            await Order("a6", "2026-09-02 10:05:00", "S1", "D1", 1, (3, 7.25m));
             await Order("b1", "2026-08-31 23:59:59", "S1", "D1", 1, (2, 777m));
             await Order("b2", "2026-10-01 00:00:00", "S1", "D1", 1, (2, 888m));
             await Order("c1", "2026-09-01 10:00:00", null, "D2", 1, (2, 80m));
+            await Close("S1", "D1", "2026-09-01", "2026-09-01 08:00:00", 28m);
+            await Close("S1", "D1", "2026-09-01", "2026-09-01 09:00:00", 29.95m);
         }
 
         private async Task Order(string guid, string time, string? branch, string device, int status, params (int Method, decimal Amount)[] payments)
@@ -170,6 +185,11 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
                     new { id = Guid.NewGuid().ToString("D"), o = guid, m = method, a = amount });
             }
         }
+
+        private Task Close(string store, string device, string businessDate, string savedAtUtc, decimal counted) =>
+            _db.Ado.ExecuteCommandAsync(
+                "INSERT INTO POSM_DailyClose (DailyCloseGuid, StoreCode, DeviceCode, BusinessDate, SavedAtUtc, CountedCashAmount) VALUES (@g, @s, @d, @b, @t, @c)",
+                new { g = Guid.NewGuid(), s = store, d = device, b = DateTime.Parse(businessDate), t = DateTime.Parse(savedAtUtc), c = counted });
 
         public async ValueTask DisposeAsync()
         {
@@ -197,6 +217,18 @@ public sealed class MonthlyStoreDailySalesSqlServerIntegrationTests
                 OrderGuid varchar(255) NULL,
                 PaymentMethod int NOT NULL,
                 Amount decimal(18, 4) NULL
+            );
+            CREATE TABLE dbo.POSM_DailyClose (
+                DailyCloseGuid uniqueidentifier NOT NULL PRIMARY KEY,
+                StoreCode nvarchar(50) NOT NULL,
+                DeviceCode nvarchar(50) NOT NULL,
+                BusinessDate date NOT NULL,
+                PeriodFromUtc datetime2 NULL,
+                PeriodToUtc datetime2 NULL,
+                SavedAtUtc datetime2 NOT NULL,
+                CountedCashAmount decimal(18, 2) NULL,
+                ExpectedCashAmount decimal(18, 2) NULL,
+                CashDifference decimal(18, 2) NULL
             );
             """;
     }

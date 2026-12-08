@@ -5,12 +5,15 @@ import {
   buildFileName,
   buildSheetNames,
   compareBranchCode,
+  differenceKind,
   displayTotals,
+  hasPartialCountedCash,
   isWeekend,
   listDates,
   ZERO_TOTALS,
   type Coverage,
   type DayRow,
+  type DisplayTotals,
   type StoreSummary,
 } from './logic'
 
@@ -18,7 +21,7 @@ import {
  * 月度日销售导出：xlsx（汇总 + 每店一页）与 CSV 长表。
  *
  * - 所有文案经 text() 取得，页面传入 i18n 翻译函数，单测传入简易替身，本文件不依赖 i18n 与 DOM（下载动作可注入）。
- * - 缺数日、无支付方式拆分日在文件里一律留空，不写 0；备注列与说明行明确标注。
+ * - 缺数日、无支付方式拆分日、没有收银端日结的实点现金在文件里一律留空，不写 0；备注列与说明行明确标注。
  * - xlsx 按分店逐个组装并回调进度；某一家失败时返回「中断」结果与检查点，已完成的工作表不会丢，
  *   可「重试未完成的」或「只下载已完成的」。
  */
@@ -106,9 +109,22 @@ const COLORS = {
   // 设计稿的网页端周末底色 #fafbfd 在 Excel 里几乎看不出，这里取稍深一点的淡灰。
   weekendFill: 'FFF3F5F8',
   warning: 'FFAD4E00',
+  // 差额：短款红、长款绿，与页面一致
+  short: 'FFCF1322',
+  over: 'FF237804',
 }
 const MONEY_FORMAT = '#,##0.00'
+const SIGNED_MONEY_FORMAT = '+#,##0.00;-#,##0.00;0.00'
 const DATE_FORMAT = 'yyyy-mm-dd'
+
+// 汇总页与单店页的列位置一致：前两列是标识，第 3–9 列是金额
+// （营业额、刷卡、现金、实点现金、差额、券付款、退成券），第 10 列是备注。
+const FIRST_MONEY_COLUMN = 3
+const DIFFERENCE_COLUMN = 7
+const VOUCHER_PAID_COLUMN = 8
+const VOUCHER_REFUNDED_COLUMN = 9
+const LAST_MONEY_COLUMN = VOUCHER_REFUNDED_COLUMN
+const REMARK_COLUMN = 10
 
 const WEEKDAY_KEYS = [
   'monthlyDailySalesDownload.weekday.sun',
@@ -163,13 +179,31 @@ function moneyValue(cents: number | null): number | null {
   return cents === null ? null : cents / 100
 }
 
+/** 写一行的金额列：空值留空不写 0（缺数 / 无拆分 / 没有日结）；差额带正负号，短款红、长款绿；代金券两列用灰色。 */
+function writeMoneyCells(row: ExcelJS.Row, values: DisplayTotals) {
+  ;([
+    values.revenue, values.card, values.cash, values.countedCash, values.difference, values.voucherPaid, values.voucherRefunded,
+  ] as const).forEach((cents, index) => {
+    const cell = row.getCell(FIRST_MONEY_COLUMN + index)
+    cell.value = moneyValue(cents)
+    cell.numFmt = MONEY_FORMAT
+    cell.alignment = { horizontal: 'right' }
+  })
+  const difference = row.getCell(DIFFERENCE_COLUMN)
+  difference.numFmt = SIGNED_MONEY_FORMAT
+  const kind = differenceKind(values.difference)
+  if (kind === 'short' || kind === 'over') difference.font = { color: { argb: COLORS[kind] } }
+  row.getCell(VOUCHER_PAID_COLUMN).font = { color: { argb: COLORS.muted } }
+  row.getCell(VOUCHER_REFUNDED_COLUMN).font = { color: { argb: COLORS.muted } }
+}
+
 /** 备注里的日期用 MM-DD，最多列 6 个，其余用省略号。 */
 function formatShortDates(dates: readonly string[], text: TextFn): string {
   const { shown, hidden } = listDates(dates)
   return `${shown.map(date => date.slice(5)).join(text('monthlyDailySalesDownload.listSeparator'))}${hidden > 0 ? '…' : ''}`
 }
 
-/** 汇总页「备注」：缺数与无支付方式拆分的日期。 */
+/** 汇总页「备注」：缺数、无支付方式拆分、缺一部分实点现金的日期。 */
 function summaryRemark(store: StoreSummary, text: TextFn): string {
   const parts: string[] = []
   if (store.missingDates.length > 0) {
@@ -184,6 +218,13 @@ function summaryRemark(store: StoreSummary, text: TextFn): string {
       dates: formatShortDates(store.noSplitDates, text),
     }))
   }
+  // 整月都没有日结的店，实点现金那格本来就是空的，不用再逐店写备注；只提示「缺一部分天」的店。
+  if (hasPartialCountedCash(store)) {
+    parts.push(text('monthlyDailySalesDownload.export.noteNoCount', {
+      count: store.noCountDates.length,
+      dates: formatShortDates(store.noCountDates, text),
+    }))
+  }
   return parts.join(text('monthlyDailySalesDownload.export.noteSeparator'))
 }
 
@@ -193,11 +234,12 @@ function dayRemark(row: DayRow, text: TextFn): string {
   return ''
 }
 
-/** 文件里的说明行：缺数、无拆分、本月进行中各一行，只写实际出现的情况。 */
+/** 文件里的说明行：缺数、无拆分、没有日结、本月进行中各一行，只写实际出现的情况。 */
 function footnotes(stores: readonly StoreSummary[], context: ExportContext, text: TextFn): string[] {
   const notes: string[] = []
   if (stores.some(store => store.missingDates.length > 0)) notes.push(text('monthlyDailySalesDownload.export.footnoteMissing'))
   if (stores.some(store => store.noSplitDates.length > 0)) notes.push(text('monthlyDailySalesDownload.export.footnoteNoSplit'))
+  if (stores.some(store => store.noCountDates.length > 0)) notes.push(text('monthlyDailySalesDownload.export.footnoteNoCount'))
   if (context.isPartial) {
     notes.push(text('monthlyDailySalesDownload.export.footnotePartial', {
       through: context.throughDate ?? '—',
@@ -206,14 +248,14 @@ function footnotes(stores: readonly StoreSummary[], context: ExportContext, text
   return notes
 }
 
-/** 表头：淡蓝底、蓝色粗下边线；金额列（第 3–6 列）右对齐，其余左对齐。 */
+/** 表头：淡蓝底、蓝色粗下边线；金额列右对齐，其余左对齐。 */
 function styleHeaderRow(row: ExcelJS.Row, columnCount: number) {
   for (let column = 1; column <= columnCount; column += 1) {
     const cell = row.getCell(column)
     cell.font = { bold: true, color: { argb: COLORS.ink } }
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.headerFill } }
     cell.border = { bottom: { style: 'medium', color: { argb: COLORS.accent } } }
-    cell.alignment = { vertical: 'middle', horizontal: column >= 3 && column <= 6 ? 'right' : 'left' }
+    cell.alignment = { vertical: 'middle', horizontal: column >= FIRST_MONEY_COLUMN && column <= LAST_MONEY_COLUMN ? 'right' : 'left' }
   }
   row.height = 22
 }
@@ -263,9 +305,9 @@ export function fillSummarySheet(
   text: TextFn,
   selectedCount: number,
 ) {
-  const hasRemarks = stores.some(store => store.missingDates.length > 0 || store.noSplitDates.length > 0)
-  const columnCount = hasRemarks ? 7 : 6
-  const widths = [12, 28, 16, 16, 16, 16, 64]
+  const hasRemarks = stores.some(store => store.missingDates.length > 0 || store.noSplitDates.length > 0 || hasPartialCountedCash(store))
+  const columnCount = hasRemarks ? REMARK_COLUMN : LAST_MONEY_COLUMN
+  const widths = [12, 28, 16, 16, 16, 16, 14, 14, 14, 64]
   widths.slice(0, columnCount).forEach((width, index) => { sheet.getColumn(index + 1).width = width })
 
   writeTitle(sheet, 1, text('monthlyDailySalesDownload.export.summaryTitle', { monthLabel: context.monthLabel }), columnCount, false)
@@ -287,7 +329,10 @@ export function fillSummarySheet(
     text('monthlyDailySalesDownload.columns.revenue'),
     text('monthlyDailySalesDownload.columns.card'),
     text('monthlyDailySalesDownload.columns.cash'),
-    text('monthlyDailySalesDownload.columns.other'),
+    text('monthlyDailySalesDownload.columns.countedCash'),
+    text('monthlyDailySalesDownload.columns.difference'),
+    text('monthlyDailySalesDownload.columns.voucherPaid'),
+    text('monthlyDailySalesDownload.columns.voucherRefunded'),
     ...(hasRemarks ? [text('monthlyDailySalesDownload.columns.remark')] : []),
   ]
   headers.forEach((value, index) => { header.getCell(index + 1).value = value })
@@ -298,22 +343,15 @@ export function fillSummarySheet(
   let totals = ZERO_TOTALS
   for (const store of ordered) {
     totals = addTotals(totals, store.totals)
-    const display = displayTotals(store.totals)
     const row = sheet.getRow(rowNumber)
     row.getCell(1).value = store.branchCode
     row.getCell(2).value = store.branchName
-    ;([display.revenue, display.card, display.cash, display.other] as const).forEach((cents, index) => {
-      const cell = row.getCell(3 + index)
-      cell.value = moneyValue(cents)
-      cell.numFmt = MONEY_FORMAT
-      cell.alignment = { horizontal: 'right' }
-    })
-    if (hasRemarks) row.getCell(7).value = summaryRemark(store, text) || null
+    writeMoneyCells(row, displayTotals(store.totals))
+    if (hasRemarks) row.getCell(REMARK_COLUMN).value = summaryRemark(store, text) || null
     row.getCell(1).font = { color: { argb: COLORS.muted } }
-    row.getCell(6).font = { color: { argb: COLORS.muted } }
     row.getCell(1).alignment = { horizontal: 'left' }
     row.getCell(2).alignment = { horizontal: 'left' }
-    if (hasRemarks) row.getCell(7).font = { color: { argb: COLORS.warning } }
+    if (hasRemarks) row.getCell(REMARK_COLUMN).font = { color: { argb: COLORS.warning } }
     for (let column = 1; column <= columnCount; column += 1) styleBodyCell(row.getCell(column))
     row.height = 20
     rowNumber += 1
@@ -322,14 +360,7 @@ export function fillSummarySheet(
   const totalRow = sheet.getRow(rowNumber)
   totalRow.getCell(1).value = text('monthlyDailySalesDownload.export.total')
   sheet.mergeCells(rowNumber, 1, rowNumber, 2)
-  const display = displayTotals(totals)
-  ;([display.revenue, display.card, display.cash, display.other] as const).forEach((cents, index) => {
-    const cell = totalRow.getCell(3 + index)
-    cell.value = moneyValue(cents)
-    cell.numFmt = MONEY_FORMAT
-    cell.alignment = { horizontal: 'right' }
-  })
-  totalRow.getCell(6).font = { color: { argb: COLORS.muted } }
+  writeMoneyCells(totalRow, displayTotals(totals))
   styleTotalRow(totalRow, columnCount)
   writeFootnotes(sheet, rowNumber + 2, footnotes(ordered, context, text))
   sheet.views = [{ state: 'frozen', ySplit: 3 }]
@@ -338,8 +369,8 @@ export function fillSummarySheet(
 /** 单店页：每天一行，周末淡灰底，末行合计；有缺数 / 无拆分的日子才出现「备注」列。 */
 export function fillStoreSheet(sheet: ExcelJS.Worksheet, store: StoreSummary, context: ExportContext, text: TextFn) {
   const hasRemarks = store.missingDates.length > 0 || store.noSplitDates.length > 0
-  const columnCount = hasRemarks ? 7 : 6
-  const widths = [13, 9, 16, 16, 16, 16, 38]
+  const columnCount = hasRemarks ? REMARK_COLUMN : LAST_MONEY_COLUMN
+  const widths = [13, 9, 16, 16, 16, 16, 14, 14, 14, 46]
   widths.slice(0, columnCount).forEach((width, index) => { sheet.getColumn(index + 1).width = width })
 
   writeTitle(sheet, 1, text('monthlyDailySalesDownload.export.storeTitle', {
@@ -353,7 +384,10 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, store: StoreSummary, co
     text('monthlyDailySalesDownload.columns.revenue'),
     text('monthlyDailySalesDownload.columns.card'),
     text('monthlyDailySalesDownload.columns.cash'),
-    text('monthlyDailySalesDownload.columns.other'),
+    text('monthlyDailySalesDownload.columns.countedCash'),
+    text('monthlyDailySalesDownload.columns.difference'),
+    text('monthlyDailySalesDownload.columns.voucherPaid'),
+    text('monthlyDailySalesDownload.columns.voucherRefunded'),
     ...(hasRemarks ? [text('monthlyDailySalesDownload.columns.remark')] : []),
   ]
   headers.forEach((value, index) => { header.getCell(index + 1).value = value })
@@ -372,17 +406,10 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, store: StoreSummary, co
     weekdayCell.value = text(weekdayKey(day.weekday))
     weekdayCell.font = { color: { argb: COLORS.muted } }
     weekdayCell.alignment = { horizontal: 'left' }
-    ;([day.revenue, day.card, day.cash, day.other] as const).forEach((cents, index) => {
-      const cell = row.getCell(3 + index)
-      // 缺数 / 无拆分：留空，不写 0。
-      cell.value = moneyValue(cents)
-      cell.numFmt = MONEY_FORMAT
-      cell.alignment = { horizontal: 'right' }
-    })
-    row.getCell(6).font = { color: { argb: COLORS.muted } }
+    writeMoneyCells(row, day)
     if (hasRemarks) {
-      row.getCell(7).value = dayRemark(day, text) || null
-      row.getCell(7).font = { color: { argb: COLORS.warning } }
+      row.getCell(REMARK_COLUMN).value = dayRemark(day, text) || null
+      row.getCell(REMARK_COLUMN).font = { color: { argb: COLORS.warning } }
     }
     for (let column = 1; column <= columnCount; column += 1) {
       const cell = row.getCell(column)
@@ -396,14 +423,7 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, store: StoreSummary, co
   const totalRow = sheet.getRow(rowNumber)
   totalRow.getCell(1).value = text('monthlyDailySalesDownload.export.total')
   sheet.mergeCells(rowNumber, 1, rowNumber, 2)
-  const display = displayTotals(store.totals)
-  ;([display.revenue, display.card, display.cash, display.other] as const).forEach((cents, index) => {
-    const cell = totalRow.getCell(3 + index)
-    cell.value = moneyValue(cents)
-    cell.numFmt = MONEY_FORMAT
-    cell.alignment = { horizontal: 'right' }
-  })
-  totalRow.getCell(6).font = { color: { argb: COLORS.muted } }
+  writeMoneyCells(totalRow, displayTotals(store.totals))
   styleTotalRow(totalRow, columnCount)
   writeFootnotes(sheet, rowNumber + 2, footnotes([store], context, text))
   sheet.views = [{ state: 'frozen', ySplit: 2 }]
@@ -558,7 +578,10 @@ export function exportCsvFile(
     text('monthlyDailySalesDownload.columns.revenue'),
     text('monthlyDailySalesDownload.columns.card'),
     text('monthlyDailySalesDownload.columns.cash'),
-    text('monthlyDailySalesDownload.columns.other'),
+    text('monthlyDailySalesDownload.columns.countedCash'),
+    text('monthlyDailySalesDownload.columns.difference'),
+    text('monthlyDailySalesDownload.columns.voucherPaid'),
+    text('monthlyDailySalesDownload.columns.voucherRefunded'),
   ]
   const fileName = buildCsvFileName(text, context.month)
   const download = deps?.download ?? defaultDownload
