@@ -170,6 +170,35 @@ test("真实 SQLite：Approved 未消费或订单尚未完成均保持 unresolve
   });
 });
 
+test("真实 SQLite：Linkly 付款已冻结环境时，未同步订单不再挡住切换刷卡通道", async () => {
+  await withMigratedDatabase(async (connection) => {
+    // 连不上服务器时订单传不上去；上传用的是付款时冻结的环境，换到 Zeller 也不影响补传。
+    await insertOrder(connection, "linkly-frozen", "PendingSync", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "linkly-frozen-attempt",
+      orderGuid: "linkly-frozen",
+      state: "Approved",
+      provider: "linkly-cloud",
+      providerEnvironment: "Production",
+    });
+    await insertTender(connection, {
+      tenderGuid: "linkly-frozen-tender",
+      orderGuid: "linkly-frozen",
+      paymentAttemptId: "linkly-frozen-attempt",
+    });
+    const repository = new SqliteSettingsSafetyRepository(connection);
+    const snapshot = await repository.read();
+    assert.equal(snapshot.paymentConfigurationSensitiveOrderCount, 0);
+    assert.equal(snapshot.pendingSaleCount, 1);
+
+    // 环境不是上传认得的值时，补传要退回当前配置或直接失败，继续阻断。
+    await connection.run(
+      "UPDATE payment_attempts SET provider_environment = NULL WHERE attempt_id = 'linkly-frozen-attempt'",
+    );
+    assert.equal((await repository.read()).paymentConfigurationSensitiveOrderCount, 1);
+  });
+});
+
 test("真实 SQLite：仅按未同步订单去重统计 Linkly 配置敏感支付", async () => {
   await withMigratedDatabase(async (connection) => {
     await insertOrder(connection, "linkly-purchase", "PendingSync", "sale");
@@ -541,6 +570,7 @@ async function insertPaymentAttempt(
     provider?: "square" | "linkly-cloud" | "voucher";
     operation?: "purchase" | "refund";
     amountCents?: number;
+    providerEnvironment?: "Sandbox" | "Production";
   }>,
 ): Promise<void> {
   const operation = input.operation ?? "purchase";
@@ -549,8 +579,8 @@ async function insertPaymentAttempt(
   await connection.run(
     `INSERT INTO payment_attempts (
       attempt_id, idempotency_key, order_guid, provider, operation,
-      amount_cents, state, created_at_iso, updated_at_iso
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      amount_cents, state, created_at_iso, updated_at_iso, provider_environment
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.attemptId,
       `${input.attemptId}-idempotency`,
@@ -561,6 +591,7 @@ async function insertPaymentAttempt(
       input.state,
       NOW,
       NOW,
+      input.providerEnvironment ?? null,
     ],
   );
 }

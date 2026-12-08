@@ -40,6 +40,8 @@ test("transition 同步封闭新 operation，并等待已在途 operation 完成
   });
 
   assert.equal(coordinator.isTransitionActive(), true);
+  // 在途操作（同步）靠它知道切换在等自己。
+  assert.equal(coordinator.isReleaseRequested(), true);
   await assert.rejects(
     coordinator.runOperation(async () => {
       trace.push("operation:must-not-run");

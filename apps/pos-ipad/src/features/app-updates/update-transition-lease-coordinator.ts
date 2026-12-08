@@ -50,6 +50,11 @@ export class UpdateTransitionLeaseCoordinator {
     return this.transitionActive;
   }
 
+  /** 给在途的共享同步看：切换已封门、正等它结束；连不上服务器时同步据此提前收尾。 */
+  public isReleaseRequested(): boolean {
+    return this.transitionActive;
+  }
+
   /**
    * 只有此状态为 true 时，组合根才可忽略由更新自身持有的购物车 exclusive lease。
    */

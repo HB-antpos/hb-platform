@@ -321,8 +321,7 @@ export function SettingsScreen({
     values?: Readonly<Record<string, string | number>>,
   ) => settingsText(locale, key, values);
   const { width: windowWidth } = useWindowDimensions();
-  const modernPayments = state.activePane === "payments" &&
-    state.linklySetup?.terminals.value?.lineManagementSupported === true;
+  const modernPayments = state.activePane === "payments" && usesPaymentTabs(state);
   const interactionLocked = state.busy || state.confirmation !== null;
   const cancelConfirmation = (): void => {
     if (state.busy) return;
@@ -1182,6 +1181,19 @@ function CatalogRefreshStatus({
   );
 }
 
+/**
+ * 支付页用页签布局（Square / Linkly / Zeller）还是旧布局。
+ * 只有服务器明确答复不支持线路管理，或没有权限、不加载线路时才用旧布局。
+ * 线路还没取到（加载中、断网、服务器连不上）不等于不支持：断网时页面要和联网时一样，
+ * 而且 Zeller 不经过我们的服务器，不能因为 Linkly 线路取不到就连页签都没有。
+ */
+function usesPaymentTabs(state: SettingsState): boolean {
+  const terminals = state.linklySetup?.terminals;
+  if (!terminals || !state.access.canConfigurePayments) return false;
+  if (terminals.value) return terminals.value.lineManagementSupported === true;
+  return terminals.kind !== "ready";
+}
+
 function PaymentsPane({
   locale,
   presenter,
@@ -1195,7 +1207,7 @@ function PaymentsPane({
   const [squarePicker, setSquarePicker] = useState<
     "device" | "location" | null
   >(null);
-  const modernLayout = state.linklySetup?.terminals.value?.lineManagementSupported === true;
+  const modernLayout = usesPaymentTabs(state);
   // 查看配置与启用支付分开，未配对线路也能进入管理页。
   const [providerPanel, setProviderPanel] = useState<PaymentProviderPanel>(
     state.paymentProviderDraft ?? "linkly",
@@ -2046,7 +2058,9 @@ function LinklySetupCard({
   if (!setup) return null;
   const health = setup.health.value;
   const terminalSnapshot = setup.terminals.value;
-  const lineManagementSupported = terminalSnapshot?.lineManagementSupported === true;
+  const lineManagementSupported = usesPaymentTabs(state);
+  // 页签布局下线路还没取到：显示原因，不能说成「没有可用的刷卡机」。
+  const terminalsPending = lineManagementSupported && terminalSnapshot === null;
   const currentDeviceCode = state.device.deviceCode.trim();
   const pairTerminal = terminalSnapshot?.terminals.find(
     (terminal) => terminal.terminalId === pairTerminalId,
@@ -2149,7 +2163,7 @@ function LinklySetupCard({
         {lineManagementSupported ? (
           <View style={styles.linklyStatusCopy}>
             <Text style={styles.metricLabel}>{t("linkly.backendReady")}</Text>
-            <Text style={styles.linklyStatusValue} testID="settings-linkly-backend-ready">{terminalSnapshot?.selectedTerminalId ? healthStatus : t("linkly.noLocalSelection")}</Text>
+            <Text style={styles.linklyStatusValue} testID="settings-linkly-backend-ready">{terminalsPending || terminalSnapshot?.selectedTerminalId ? healthStatus : t("linkly.noLocalSelection")}</Text>
           </View>
         ) : null}
         <ActionButton
@@ -2327,6 +2341,12 @@ function LinklySetupCard({
             );
           })}
         </View>
+      ) : terminalsPending ? (
+        setup.terminals.kind === "failed" ? (
+          <Text style={styles.fieldHint} testID="settings-linkly-terminals-unavailable">
+            {t("linkly.terminalsUnavailable")}
+          </Text>
+        ) : null
       ) : (
         <Text style={styles.fieldHint}>{t("linkly.noTerminals")}</Text>
       )}

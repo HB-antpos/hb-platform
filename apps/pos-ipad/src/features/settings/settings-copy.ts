@@ -268,6 +268,8 @@ export const settingsEnglishCopy = {
     "Update the Linkly service to manage line assignments from this device.",
   "linkly.terminals": "Linkly Cloud terminals",
   "linkly.noTerminals": "No Linkly Cloud terminals are available.",
+  "linkly.terminalsUnavailable":
+    "Can’t reach the server, so terminal lines aren’t available right now. Tap “Refresh status” once the connection is back.",
   "linkly.refresh": "Refresh status",
   "linkly.pairCode": "6-digit Pair Code",
   "linkly.pairCodeHint":
@@ -1156,6 +1158,7 @@ export const settingsChineseCopy = {
     "当前 Linkly 服务版本不支持线路管理，请先更新服务。",
   "linkly.terminals": "Linkly 云端刷卡机",
   "linkly.noTerminals": "当前没有可用的 Linkly 云端刷卡机。",
+  "linkly.terminalsUnavailable": "连不上服务器，暂时取不到刷卡机线路。网络恢复后点「刷新状态」。",
   "linkly.refresh": "刷新状态",
   "linkly.pairCode": "6 位配对码",
   "linkly.pairCodeHint": "输入终端显示的六位数字配对码。",
