@@ -57,6 +57,7 @@ import {
   decryptPaymentProtectedMaterial,
   encryptPaymentProtectedMaterial,
 } from "@hb/pos-db/core/db/sqlite-payment-protected-material";
+import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
 import type { SqliteConnectionPort, SqlValue } from "@hb/pos-db/core/db/types";
 import { ORDER_ACCEPTED_FOLLOW_UP_PENDING } from "@hb/pos-sync/core/sync/sync-coordinator";
 
@@ -541,6 +542,21 @@ export class SqliteHeldOrderRecordRepository implements HeldOrderRecordRepositor
       [scope.storeCode, scope.deviceCode],
     );
     return row ? readTerminalCartFence(row) : null;
+  }
+
+  public async isRecallParkedForRecovery(
+    bindingInput: RecallActiveBinding,
+  ): Promise<boolean> {
+    const binding = validateRecallBinding(bindingInput);
+    const fence = await this.getTerminalFence(binding.scope);
+    if (
+      fence?.kind !== "RecallActive" ||
+      fence.holdId !== binding.holdId ||
+      fence.recallAttemptId !== binding.recallAttemptId
+    ) {
+      return false;
+    }
+    return isRecallParkedInRecoveryCenter(this.db, binding);
   }
 
   public async loadRecallForFence(

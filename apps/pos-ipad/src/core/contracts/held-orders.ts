@@ -94,6 +94,8 @@ export interface HeldOrderRecordRepositoryPort {
     recallingAtIso: string;
   }>): Promise<RecallClaim | null>;
   getTerminalFence(scope: HeldOrderScope): Promise<TerminalCartFence | null>;
+  /** 本机围栏上的这次取单是否已随异常付款移交恢复中心；是的话购物车并没有被它占用。 */
+  isRecallParkedForRecovery(binding: RecallActiveBinding): Promise<boolean>;
   loadRecallForFence(
     binding: RecallActiveBinding,
   ): Promise<RecallClaim | null>;

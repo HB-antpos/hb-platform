@@ -17,6 +17,7 @@ import {
   persistRecalledHoldOrderSourceAndClaim,
   type SensitivePayloadEncryptor,
 } from "./sqlite-repositories";
+import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
 import type { SqliteConnectionPort } from "@hb/pos-db/core/db/types";
 
 import type {
@@ -718,7 +719,21 @@ async function completeRecalledHoldInMixedCashTransaction(
     [storeCode, deviceCode],
   );
   if (completion === null) {
-    if (fence) {
+    // 挂单已随异常付款移交恢复中心时，围栏不代表购物车被占用，不拦后面的普通单。
+    if (
+      fence &&
+      !(text(fence.kind, "mixed cash fence kind") === "RecallActive" &&
+        await isRecallParkedInRecoveryCenter(
+          transaction,
+          {
+            kind: "recalled",
+            scope: { storeCode, deviceCode },
+            holdId: text(fence.hold_id, "mixed cash fence hold"),
+            recallAttemptId: text(fence.recall_attempt_id, "mixed cash fence attempt"),
+          },
+          orderGuid,
+        ))
+    ) {
       throw new Error(
         "Ordinary mixed cash completion is blocked by an active terminal cart fence.",
       );

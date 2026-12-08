@@ -2152,6 +2152,8 @@ export function createProductionPosRuntimeServices(
       localPublications,
       activeCart: createHeldActiveCartPort(activePricingCart),
       identity: session,
+      isRecallParked: (binding) =>
+        repositories.heldOrderRecords.isRecallParkedForRecovery(binding),
       createId: input.createId,
       nowIso: input.clock.nowIso,
     });
@@ -3446,6 +3448,8 @@ async function initializeTerminalCartFence(
   }
 
   const binding = recallBindingFromFence(fence);
+  // 这笔取单已随异常付款移交恢复中心：购物车不再属于它，锁车只会挡住后面的收银。
+  if (await repository.isRecallParkedForRecovery(binding)) return;
   // 启动时绝不读取或展示上一位收银员的冻结购物车；只保存私有 binding 并锁住
   // 普通编辑。之后必须由已登录收银员完成双权限 recover/release 才能继续。
   activeCart.blockForRecallRecovery(binding);

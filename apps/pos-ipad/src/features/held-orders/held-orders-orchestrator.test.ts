@@ -272,6 +272,10 @@ class Repository implements HeldOrderRecordRepositoryPort {
     return this.fence;
   }
 
+  public async isRecallParkedForRecovery(): Promise<boolean> {
+    return false;
+  }
+
   public async loadRecallForFence(
     binding: RecallActiveBinding,
   ): Promise<RecallClaim | null> {

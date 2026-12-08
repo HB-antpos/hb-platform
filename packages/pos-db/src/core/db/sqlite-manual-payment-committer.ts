@@ -454,7 +454,7 @@ function parseActor(value: unknown, code: string): AuditActorSnapshot {
  * 读草稿指纹里的取单绑定：没有取单绑定返回 null。结构不完整的绑定一律按 MANUAL_PAYMENT_RECALL_UNSUPPORTED
  * fail-closed，不去猜，也不让半截绑定走到取单收尾。
  */
-function decodeRecallBinding(value: unknown): RecallActiveBinding | null {
+export function decodeRecallBinding(value: unknown): RecallActiveBinding | null {
   let decoded: unknown;
   try {
     decoded = JSON.parse(text(value, "manual draft fingerprint"));

@@ -228,6 +228,18 @@ export class SqlitePaymentRecoveryCenterStore {
          AND p.operation = 'purchase' AND p.provider IN (${providers})
          AND p.state IN ('Created', 'Submitted', 'Pending', 'Unknown', 'Approved', 'Declined', 'Cancelled')
          AND NOT EXISTS (SELECT 1 FROM payment_recovery_cases c WHERE c.attempt_id = p.attempt_id AND c.is_parked = 1)
+         -- 订单已移交、只剩有结论的刷卡（被拒、取消或已入账）时，它不再是当前订单；
+         -- 否则下一张异常单会和它凑成两张「当前订单」，移交不了。
+         AND (
+           p.state IN ('Created', 'Submitted', 'Pending', 'Unknown')
+           OR (p.state = 'Approved' AND NOT EXISTS (
+             SELECT 1 FROM order_tenders t WHERE t.payment_attempt_id = p.attempt_id
+           ))
+           OR NOT EXISTS (
+             SELECT 1 FROM payment_recovery_cases handed
+             WHERE handed.order_guid = o.order_guid AND handed.is_parked = 1
+           )
+         )
        ORDER BY o.local_sequence DESC LIMIT 2`,
       [scope.storeCode, scope.deviceCode],
     );

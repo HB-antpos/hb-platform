@@ -14,6 +14,7 @@ import type {
   PaymentAttempt,
   PaymentAttemptRepositoryPort,
   PaymentProvider,
+  RecallActiveBinding,
 } from "@/core/contracts";
 import type { PosDatabase } from "@/core/db/pos-database";
 import type {
@@ -1484,6 +1485,58 @@ test("provider 已配置但离线时人工未收款仍可恢复原单改收现�
   assert.equal((await repositoryBundle.payments.get(attempt.attemptId))?.state, "Unknown");
 });
 
+test("取单订单从恢复中心继续：挂单仍归这次取单才放回原购物车，已退回待取的拒绝且不锁车", async () => {
+  const scope = { storeCode: "S1", deviceCode: "IPAD-1" };
+  const binding = { kind: "recalled" as const, scope, holdId: "hold-1", recallAttemptId: "recall-1" };
+  for (const released of [false, true]) {
+    let resumeCalls = 0;
+    const repositoryBundle = {
+      ...repositories(recoveryAttempt("Unknown")),
+      heldOrderRecords: {
+        async getTerminalFence() {
+          return released ? null : {
+            scope,
+            kind: "RecallActive",
+            holdId: binding.holdId,
+            recallAttemptId: binding.recallAttemptId,
+            boundOrderGuid: null,
+            createdAtIso: "2026-07-28T00:00:00.000Z",
+          };
+        },
+      },
+    } as unknown as PosRepositoryBundle;
+    const record = recoveryCenterRecord({ status: "manual-unpaid", attemptState: "Unknown" });
+    const activeCart = new ActivePricingCartSession(new PricingCart(), () => new PricingCart());
+    const runtime = createProductionPaymentRuntime({
+      database: recoveryCenterDatabase(record, repositoryBundle, () => { resumeCalls += 1; }, binding),
+      repositories: repositoryBundle,
+      encryptor,
+      activeCart,
+      currentCashier: activeCashier(),
+      terminal: scope,
+      clock: testClock(),
+      createId: idFactory(),
+      connectivity: { async isOnline() { return false; } },
+      bootstrap: queryOnlyBootstrap({ query: 0, submit: 0, refund: 0, recover: 0, cancel: 0 }),
+      async drainFulfilment() {},
+    });
+    await runtime.initializeRecovery();
+    const center = runtime.service.recoveryCenter;
+    assert.ok(center);
+    if (released) {
+      await assert.rejects(
+        async () => center.recoverOriginalPayment(record.recordId),
+        /PAYMENT_RECOVERY_RECALLED_HOLD_RELEASED/u,
+      );
+    } else {
+      assert.equal(await center.recoverOriginalPayment(record.recordId), undefined);
+    }
+    assert.equal(resumeCalls, released ? 0 : 1);
+    assert.deepEqual(activeCart.read().recallBinding, released ? null : binding);
+    assert.equal(activeCart.read().terminalRecoveryRequired, false);
+  }
+});
+
 test("人工仍未知 Created 保持 parked 且不提交或恢复金融请求", async () => {
   const calls = { query: 0, submit: 0, refund: 0, recover: 0, cancel: 0 };
   let resumeCalls = 0;
@@ -2029,6 +2082,7 @@ function recoveryCenterDatabase(
   baseRecord: PaymentRecoveryCenterRecord,
   repositoryBundle: PosRepositoryBundle,
   onResume: () => void = () => undefined,
+  recallBinding: RecallActiveBinding | null = null,
 ): PosDatabase {
   const cart = pricedCart();
   const base = database();
@@ -2043,7 +2097,7 @@ function recoveryCenterDatabase(
           checkoutIntentId: baseRecord.checkoutIntentId,
           cart: cart.snapshot(),
           pricingState: cart.stateSnapshot(),
-          recallBinding: null,
+          recallBinding,
         };
       },
     }),
