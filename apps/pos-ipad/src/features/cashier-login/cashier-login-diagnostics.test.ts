@@ -75,6 +75,7 @@ test("中心日志草稿为 Warning，属性 key 不会被敏感词过滤吞掉�
     trace: {
       nativeTextLength: 11,
       staleNativePrefixLength: 7,
+      repeatedReadLength: 0,
       jsMirrorMatched: false,
       inputDurationMs: 42,
       maxCharacterGapMs: 230,
@@ -99,6 +100,7 @@ test("中心日志草稿为 Warning，属性 key 不会被敏感词过滤吞掉�
     errorCode: "http:401:CASHIER_LOGIN_FAILED",
     nativeTextLength: "11",
     staleNativePrefixLength: "7",
+    repeatedReadLength: "0",
     jsMirrorMatched: "false",
     inputDurationMs: "42",
     maxCharacterGapMs: "230",

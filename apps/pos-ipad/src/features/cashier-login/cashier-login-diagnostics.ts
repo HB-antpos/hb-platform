@@ -38,6 +38,8 @@ export type CashierLoginInputTrace = Readonly<{
   nativeTextLength: number;
   /** 原生文本里属于上一次提交、清空被原生丢弃后残留的前缀长度。 */
   staleNativePrefixLength: number;
+  /** 扫码枪一码连读时被去掉的第二遍长度；0 = 没有连读。 */
+  repeatedReadLength: number;
   /** JS 侧显示镜像是否与本次提交内容一致；不一致说明原生与 JS 已错位。 */
   jsMirrorMatched: boolean;
   /** 从首个字符到提交的耗时；扫码枪通常 < 150ms。 */
@@ -163,6 +165,7 @@ export function toCashierLoginLogDraft(
         ? {
             nativeTextLength: trace.nativeTextLength,
             staleNativePrefixLength: trace.staleNativePrefixLength,
+            repeatedReadLength: trace.repeatedReadLength,
             jsMirrorMatched: trace.jsMirrorMatched,
             inputDurationMs: trace.inputDurationMs,
             maxCharacterGapMs: trace.maxCharacterGapMs,

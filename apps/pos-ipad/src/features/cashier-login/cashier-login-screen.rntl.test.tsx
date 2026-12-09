@@ -676,6 +676,146 @@ test("回车与停顿自动提交先后到达同一枪时只提交一次", async
   await screen.unmount();
 });
 
+test("扫码枪一码连读两遍：登录只提交第一遍，并留一条带重复长度的诊断", async () => {
+  // 整码两遍（26 位）与第一遍回车处理前只挤进第二遍开头 2 位（15 位），都是线上出现过的长度。
+  const code = "2900000000012";
+  for (const nativeText of [code + code, code + code.slice(0, 2)]) {
+    const signIn = jest.fn(async () => cashier());
+    const onLoginDiagnostic = jest.fn();
+    const onSuccess = jest.fn();
+    const screen = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="zh"
+        onLoginDiagnostic={onLoginDiagnostic}
+        onSuccess={onSuccess}
+        runtime={runtime(signIn)}
+      />,
+    );
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByTestId("cashier-login-barcode"),
+        nativeText,
+      );
+    });
+    await act(async () => {
+      fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+        nativeEvent: { text: nativeText },
+      });
+    });
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(signIn.mock.calls).toEqual([[code]]);
+    expect(onLoginDiagnostic).toHaveBeenCalledTimes(1);
+    expect(onLoginDiagnostic.mock.calls[0]?.[0]).toMatchObject({
+      outcome: "accepted-after-mismatch",
+      submittedLength: 13,
+      trace: {
+        nativeTextLength: nativeText.length,
+        repeatedReadLength: nativeText.length - code.length,
+        staleNativePrefixLength: 0,
+      },
+    });
+    await screen.unmount();
+  }
+});
+
+test("核验期间挤进来的第二遍剩余数字作废：登录失败后不会留在框里，也不会拼进下一枪", async () => {
+  let rejectSignIn: ((reason: Error) => void) | undefined;
+  const signIn = jest
+    .fn<(barcode: string) => Promise<PosCashierSummary>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise<PosCashierSummary>((_resolve, reject) => {
+          rejectSignIn = reject;
+        }),
+    )
+    .mockResolvedValueOnce(cashier());
+  const onSuccess = jest.fn();
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onSuccess={onSuccess}
+      runtime={runtime(signIn)}
+    />,
+  );
+  const first = "2900000000012";
+  const second = "2900000000029";
+  const input = screen.getByTestId("cashier-login-barcode");
+  await act(async () => {
+    input.props.onChangeText(first + first.slice(0, 2));
+  });
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onSubmitEditing({
+      nativeEvent: { text: first + first.slice(0, 2) },
+    });
+    await Promise.resolve();
+  });
+  // 输入框变为不可编辑之前，第二遍又挤进 4 位（原生清空被丢弃，接在旧内容后面）。
+  const residue = first + first.slice(0, 6);
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onChangeText(residue);
+  });
+  await act(async () => {
+    rejectSignIn?.(new Error("rejected"));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("cashier-login-error")).toBeTruthy(),
+  );
+
+  // 点登录按钮：剩余的 4 位已作废，只提示扫码，不发请求。
+  await fireEvent.press(screen.getByTestId("cashier-login-submit"));
+  await waitFor(() =>
+    expect(screen.getByText("请输入或扫描收银员条码。")).toBeTruthy(),
+  );
+  expect(signIn.mock.calls).toEqual([[first]]);
+
+  // 下一枪只取新增部分。
+  await act(async () => {
+    fireEvent.changeText(
+      screen.getByTestId("cashier-login-barcode"),
+      residue + second,
+    );
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: residue + second },
+    });
+  });
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+  expect(signIn.mock.calls).toEqual([[first], [second]]);
+  await screen.unmount();
+});
+
+test("应用内键盘手输的内容不按连读处理，原样提交", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const signIn = jest.fn(async () => cashier());
+    const screen = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="zh"
+        onSuccess={jest.fn()}
+        runtime={runtime(signIn)}
+      />,
+    );
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    for (let index = 0; index < 14; index += 1) {
+      await fireEvent.press(
+        screen.getByTestId("cashier-login-manual-keyboard-key-1"),
+      );
+    }
+    await fireEvent.press(screen.getByTestId("cashier-login-submit"));
+    await waitFor(() => expect(signIn.mock.calls).toEqual([["1".repeat(14)]]));
+    await screen.unmount();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
 test("扫码登录被拒时回调脱敏诊断：只有长度、类别、与上一枪的关系，不含条码内容", async () => {
   const signIn = jest.fn(async () => {
     throw new HbposApiError("rejected", {
