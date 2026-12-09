@@ -25,6 +25,9 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/pos-settings/index.tsx",
   "app/(shell)/pos-settings/store.tsx",
   "app/(shell)/pos-settings/device.tsx",
+  "app/(shell)/pos-messages/index.tsx", // 收银屏消息：消息记录
+  "app/(shell)/pos-messages/new.tsx", // 收银屏消息：写消息
+  "app/(shell)/pos-messages/detail.tsx", // 收银屏消息：详情与回执
   "app/(shell)/daily-closes/index.tsx",
   "app/(shell)/daily-closes/detail.tsx",
   "app/(shell)/face-hub.tsx",
@@ -79,6 +82,7 @@ const EXISTING_TAB_PATHS = {
   "store-vouchers": "/(shell)/store-vouchers",
   "store-cash": "/(shell)/store-cash",
   "pos-settings": "/(shell)/pos-settings",
+  "pos-messages": "/(shell)/pos-messages",
   "daily-closes": "/(shell)/daily-closes",
   "face-hub": "/(shell)/face-hub",
   "face-unwelcome": "/(shell)/face-unwelcome",
@@ -109,21 +113,22 @@ async function assertFileExists(relativePath: string) {
 async function run() {
   assert.equal(
     EXISTING_REAL_PAGE_FILES.length,
-    55,
-    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页）"
+    58,
+    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页）"
   );
   await Promise.all(EXISTING_REAL_PAGE_FILES.map(assertFileExists));
   await assertFileExists("app/(shell)/workbench.tsx");
   await assertFileExists("app/(shell)/containers/_layout.tsx");
   await assertFileExists("app/(shell)/store-cash/_layout.tsx");
   await assertFileExists("app/(shell)/pos-settings/_layout.tsx");
+  await assertFileExists("app/(shell)/pos-messages/_layout.tsx");
   await assertFileExists("app/(shell)/daily-closes/_layout.tsx");
   await assertFileExists("app/(shell)/face-unwelcome/_layout.tsx");
   await assertFileExists("app/(shell)/users/_layout.tsx");
 
   assert.equal(
     EXISTING_REAL_PAGE_FILES.filter((path) => path.startsWith("app/(shell)/")).length,
-    53,
+    56,
     "除认证和隐私政策外，所有真实业务页面（含详情）都必须位于 Shell Stack"
   );
   await assert.rejects(

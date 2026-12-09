@@ -103,6 +103,8 @@ const MOBILE_MENU: MenuSource[] = ([
   ["store-cash", "Cash", "现金", ["Cash.Overview.View"]],
   // 与后端 FullAppMenu 的 pos-settings 一致：入口只认 PosSettings.View（Manage 只决定页面里能不能改）。
   ["pos-settings", "POS Settings", "收银端设置", ["PosSettings.View"]],
+  // 与后端 FullAppMenu 的 pos-messages 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
+  ["pos-messages", "POS Screen Messages", "收银屏消息", ["PosMessages.View"]],
   ["attendance-personal", "My attendance", "我的考勤", ["Attendance.Schedule.ViewSelf"]],
   ["attendance-management", "Attendance management", "考勤管理", [
     "Attendance.Schedule.ViewStore", "Attendance.Schedule.EditManagedStore", "Attendance.Availability.ViewManagedStore",

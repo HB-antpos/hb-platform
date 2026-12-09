@@ -334,6 +334,9 @@ namespace BlazorApp.Shared.Constants
                 // 现金管理五个码仅注册，不写入角色模板：涉及现金流水，由管理员显式授予；入库由版本号迁移 20261008.001 幂等完成。
                 new(Permissions.PosSettings.View, "查看收银端设置", "POS 管理", "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 查看全局、门店、设备的收银端设置与设备应用情况"),
                 new(Permissions.PosSettings.Manage, "管理收银端设置", "POS 管理", "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 修改全局、门店、设备的收银端设置并下发到收银机"),
+                // 收银屏消息两个码仅注册，不写入角色模板；入库由版本号迁移 20261209.001 幂等完成，名称 / 描述须与迁移保持一致。
+                new(Permissions.PosMessages.View, "查看收银屏消息", "POS 管理", "员工 App「收银屏消息」- 查看发给门店收银设备的消息和每台设备的回执"),
+                new(Permissions.PosMessages.Send, "发送收银屏消息", "POS 管理", "员工 App「收银屏消息」- 给门店收银设备发送、撤回消息"),
                 new(Permissions.Cash.OverviewView, "查看现金管理", "分店财务", "移动端「现金」- 查看分店现金池余额、按日明细、存款与现金支出记录；店长只限自己关联的分店"),
                 new(Permissions.Cash.DepositCreate, "登记存银行", "分店财务", "移动端「现金」- 登记现金存银行并上传存单、选择纳入现金池的日结、录入期初现金与盘点"),
                 new(Permissions.Cash.ExpenseCreate, "录入现金支出", "分店财务", "移动端「现金」- 录入现金工资、现金购物、T2 与其他现金支出，录入即生效"),

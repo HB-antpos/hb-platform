@@ -11,6 +11,8 @@ import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { resolveDeviceAgentAccess } from "@/modules/device-agent/access";
 import { buildDeviceAgentDetailHref, buildDeviceAgentListHref } from "@/modules/device-agent/routes";
+import { resolvePosMessagesAccess } from "@/modules/pos-messages/access";
+import { buildPosMessageDetailHref, POS_MESSAGES_ROUTES } from "@/modules/pos-messages/routes";
 import { FACE_SOFT, FaceCard, FaceScreenFrame, FaceScreenMessage, Tag, faceStyles } from "@/modules/face-match/ui";
 import { buildFaceHubRoute, resolveFaceHubTabs } from "@/modules/navigation/face-hub";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -52,7 +54,9 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
   const hubTabs = isAuthenticated ? resolveFaceHubTabs(hasPermission) : [];
   // 能不能进设备管家与设备管家页面同一口径（access.ts 的 canView，与 useDeviceAgentAccess 入参一致），进不去的不跳转。
   const canOpenDeviceAgent = resolveDeviceAgentAccess(isAuthenticated, hasPermission, isReviewGuard).canView;
-  const targetAccess = { canViewHits: hubTabs.includes("hits"), canViewList: hubTabs.includes("list"), canOpenDeviceAgent };
+  // 收银屏消息同理：与页面同一口径（pos-messages/access.ts 的 canView）。
+  const canOpenPosMessages = resolvePosMessagesAccess(isAuthenticated, hasPermission, isReviewGuard).canView;
+  const targetAccess = { canViewHits: hubTabs.includes("hits"), canViewList: hubTabs.includes("list"), canOpenDeviceAgent, canOpenPosMessages };
 
   const describeError = (error: unknown) =>
     resolveLocalizedErrorMessage(error, { t, language, fallbackKey: "errors.generic", allowRawMessageInChinese: false });
@@ -84,6 +88,8 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
     if (target.kind !== "route") return;
     if (target.routeName === "face-hub") router.push(buildFaceHubRoute(target.params));
     else if (target.routeName === "device-agent-detail") router.push(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab) as Href);
+    else if (target.routeName === "pos-message-detail") router.push(buildPosMessageDetailHref(target.params.messageId) as Href);
+    else if (target.routeName === "pos-messages-list") router.push(POS_MESSAGES_ROUTES.home as Href);
     else router.push(buildDeviceAgentListHref(target.params.filter) as Href);
   };
 

@@ -15,9 +15,11 @@
 // - 其它 device-agent.*（device-agent.photo-uploaded 远程拍照已传回照片、device-agent.lost-* 丢失模式三种）→ 通知收件箱：
 //   仍命中后端推送敏感前缀，推送 data 只有 notificationId 与 type，没有 deviceId；用户在收件箱里点这条通知再进该平板详情
 //   （都是「查找设备」页签）。拍照、丢失都属于监控类信息，即使将来推送 data 里多带了 deviceId 也不在这里跳；
+// - pos-message.acknowledged（收银设备上有人确认了你发的收银屏消息）→ 这条消息的详情（每台设备的回执）：
+//   不在后端推送敏感前缀里，推送 data 带 messageId；messageId 先按 guid 校验，缺失或不合法 → 通知收件箱；
 // - 其它类型（approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
-// 没有任何页签权限则显示既有的「无权限」提示；设备管家页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
+// 没有任何页签权限则显示既有的「无权限」提示；设备管家、收银屏消息页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
 import {
   buildDeviceAgentDetailHref,
   buildDeviceAgentListHref,
@@ -27,6 +29,7 @@ import {
   normalizeDeviceAgentDeviceId,
 } from "../device-agent/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
+import { buildPosMessageDetailHref, normalizePosMessageId, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
 
 /** 后端 AppNotificationTypes.FaceUnwelcomeHit / FaceUnwelcomeExpiring。 */
 export const PUSH_TYPE_FACE_UNWELCOME_HIT = "face.unwelcome-hit";
@@ -38,6 +41,8 @@ export type PushTarget =
   | { kind: "face-hub"; params: FaceHubParams }
   /** 设备管家的页面路径（含搜索参数），由 device-agent/routes.ts 拼好。 */
   | { kind: "device-agent"; href: string }
+  /** 收银屏消息的页面路径（含搜索参数），由 pos-messages/routes.ts 拼好。 */
+  | { kind: "pos-messages"; href: string }
   | { kind: "notifications" };
 
 const INBOX: PushTarget = { kind: "notifications" };
@@ -59,9 +64,15 @@ function readPushDeviceId(data: unknown): string | null {
   return normalizeDeviceAgentDeviceId((data as Record<string, unknown>).deviceId);
 }
 
+/** 从推送 data 里取 messageId 并校验；data 不是对象、没有该字段或不是 guid 都返回 null。 */
+function readPushMessageId(data: unknown): string | null {
+  if (typeof data !== "object" || data === null) return null;
+  return normalizePosMessageId((data as Record<string, unknown>).messageId);
+}
+
 /**
  * @param type 推送 data.type（敏感类型的推送 data 只有 notificationId 与 type 两个字段）
- * @param data 推送 data；目前只有电池告警读其中的 deviceId（非敏感类型才会带上），其余类型只靠 type 决定去向
+ * @param data 推送 data；电池告警读其中的 deviceId、收银屏消息确认读其中的 messageId（非敏感类型才会带上），其余类型只靠 type 决定去向
  */
 export function resolvePushTarget(type: unknown, data?: unknown): PushTarget {
   if (typeof type !== "string") return INBOX;
@@ -75,6 +86,11 @@ export function resolvePushTarget(type: unknown, data?: unknown): PushTarget {
   if (normalized === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT) {
     const deviceId = readPushDeviceId(data);
     return deviceId ? { kind: "device-agent", href: buildDeviceAgentDetailHref(deviceId, "battery") } : INBOX;
+  }
+  // 收银屏消息被确认：data 带合法 messageId → 直达这条消息的详情（权限由页面自己判断）；否则退回收件箱。
+  if (normalized === POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED) {
+    const messageId = readPushMessageId(data);
+    return messageId ? { kind: "pos-messages", href: buildPosMessageDetailHref(messageId) } : INBOX;
   }
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_HIT) return { kind: "face-hub", params: FACE_HIT_PUSH_PARAMS };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_EXPIRING) return { kind: "face-hub", params: { tab: "list", sub: "entries" } };
