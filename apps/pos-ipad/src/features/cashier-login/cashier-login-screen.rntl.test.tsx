@@ -1427,3 +1427,134 @@ test("安卓平板：再点键盘图标收起面板，恢复原生扫码输入�
     Platform.OS = original;
   }
 });
+
+test("登录页远程协助入口：传回调才显示，与其他次要按钮同尺寸同样式；没配好挂黄点、读屏说「需要配置」", async () => {
+  const onOpenRemoteAssist = jest.fn();
+  const notReady = {
+    ...runtime(async () => cashier()),
+    services: null,
+  } as unknown as CashierLoginRuntime;
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onOpenBleScanner={jest.fn()}
+      onOpenRemoteAssist={onOpenRemoteAssist}
+      onSuccess={jest.fn()}
+      runtime={notReady}
+    />,
+  );
+  const button = screen.getByTestId("cashier-login-remote-assist");
+  expect(screen.getByText("远程协助")).toBeTruthy();
+  // 终端未就绪也能点（登录前就要能叫总部帮忙）。
+  await fireEvent.press(button);
+  expect(onOpenRemoteAssist).toHaveBeenCalledTimes(1);
+  // 与蓝牙扫码枪按钮同高、同底色（quiet）。
+  const remoteStyle = StyleSheet.flatten(button.props.style);
+  const bleStyle = StyleSheet.flatten(
+    screen.getByTestId("cashier-login-ble-scanner").props.style,
+  );
+  expect(remoteStyle.minHeight).toBe(bleStyle.minHeight);
+  expect(remoteStyle.backgroundColor).toBe(bleStyle.backgroundColor);
+  expect(remoteStyle.borderColor).toBe(bleStyle.borderColor);
+  expect(screen.getAllByLabelText("headset").length).toBeGreaterThan(0);
+  // 默认（已就绪或读不到）不挂黄点，读屏只读按钮名。
+  expect(screen.queryByTestId("cashier-login-remote-assist-attention")).toBeNull();
+  expect(button.props.accessibilityLabel).toBe("远程协助");
+
+  await screen.rerender(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onOpenRemoteAssist={onOpenRemoteAssist}
+      onSuccess={jest.fn()}
+      remoteAssistNeedsAttention
+      runtime={notReady}
+    />,
+  );
+  expect(screen.getByTestId("cashier-login-remote-assist-attention")).toBeTruthy();
+  expect(
+    screen.getByTestId("cashier-login-remote-assist").props.accessibilityLabel,
+  ).toBe("远程协助，需要配置");
+
+  await screen.rerender(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="en"
+      onOpenRemoteAssist={onOpenRemoteAssist}
+      onSuccess={jest.fn()}
+      remoteAssistNeedsAttention
+      runtime={notReady}
+    />,
+  );
+  expect(screen.getByText("Remote help")).toBeTruthy();
+  expect(
+    screen.getByTestId("cashier-login-remote-assist").props.accessibilityLabel,
+  ).toBe("Remote help, needs setup");
+
+  // 不传回调（iPad、旧安卓包）：不显示按钮，传了黄点也不显示。
+  await screen.rerender(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onSuccess={jest.fn()}
+      remoteAssistNeedsAttention
+      runtime={notReady}
+    />,
+  );
+  expect(screen.queryByTestId("cashier-login-remote-assist")).toBeNull();
+  expect(screen.queryByTestId("cashier-login-remote-assist-attention")).toBeNull();
+  await screen.unmount();
+});
+
+test("远程协助对话框关上后把焦点拉回条码框；拉不回时扫码留给隐藏捕获", async () => {
+  const textInputPrototype = textInputPrototypeMocks();
+  const onManualInputFocusChange = jest.fn();
+  const element = (open: boolean) => (
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onManualInputFocusChange={onManualInputFocusChange}
+      onOpenRemoteAssist={jest.fn()}
+      onSuccess={jest.fn()}
+      remoteAssistOpen={open}
+      runtime={runtime(async () => cashier())}
+    />
+  );
+  const screen = await render(element(false));
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onFocus();
+  });
+  // 打开对话框时收起软键盘会让条码框失焦，扫码交给隐藏捕获。
+  await screen.rerender(element(true));
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onBlur();
+  });
+  expect(onManualInputFocusChange.mock.calls).toEqual([[true], [false]]);
+  // 开着的时候不抢焦点。
+  expect(textInputPrototype.focus).not.toHaveBeenCalled();
+
+  textInputPrototype.focus.mockImplementationOnce(function (this: {
+    props: { onFocus?: () => void };
+  }) {
+    this.props.onFocus?.();
+  });
+  await screen.rerender(element(false));
+  await waitFor(() => expect(textInputPrototype.focus).toHaveBeenCalledTimes(1));
+  expect(textInputPrototype.setNativeProps).toHaveBeenCalledWith({
+    showSoftInputOnFocus: false,
+  });
+  expect(onManualInputFocusChange.mock.calls).toEqual([[true], [false], [true]]);
+
+  // 再开再关、这次 focus() 落空（0256 那种情况）：没收到 onFocus 就不认领扫码，隐藏捕获继续接下一枪。
+  await screen.rerender(element(true));
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onBlur();
+  });
+  onManualInputFocusChange.mockClear();
+  await screen.rerender(element(false));
+  await waitFor(() => expect(textInputPrototype.focus).toHaveBeenCalledTimes(2));
+  await waitPastFocusRestoreCheck();
+  expect(onManualInputFocusChange).not.toHaveBeenCalled();
+  await screen.unmount();
+});

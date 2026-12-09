@@ -73,6 +73,9 @@ type LoginCopy = Readonly<{
   emergencyInvalid: string;
   networkCheck: string;
   bleScanner: string;
+  remoteAssist: string;
+  /** 远程协助还没配好时追加在按钮读屏标签后面（按钮右上角黄点的文字版）。 */
+  remoteAssistNeedsAttention: string;
   backToEntry: string;
 }>;
 
@@ -110,6 +113,8 @@ const rawCopy: Record<"en" | "zh", LoginCopy> = {
     emergencyInvalid: "This emergency sign-in QR is invalid.",
     networkCheck: "Network check",
     bleScanner: "Bluetooth scanner",
+    remoteAssist: "Remote help",
+    remoteAssistNeedsAttention: "needs setup",
     backToEntry: "Back to home",
   },
   zh: {
@@ -140,6 +145,8 @@ const rawCopy: Record<"en" | "zh", LoginCopy> = {
     emergencyInvalid: "紧急登录二维码无效。",
     networkCheck: "网络检测",
     bleScanner: "蓝牙扫码枪",
+    remoteAssist: "远程协助",
+    remoteAssistNeedsAttention: "需要配置",
     backToEntry: "返回首页",
   },
 };
@@ -173,8 +180,11 @@ export function CashierLoginScreen({
   onManualInputFocusChange,
   onOpenBleScanner,
   onOpenNetworkCheck,
+  onOpenRemoteAssist,
   onSwitchLanguage,
   onSuccess,
+  remoteAssistNeedsAttention = false,
+  remoteAssistOpen = false,
   runtime,
   versionInfo = DEFAULT_VERSION_INFO,
 }: Readonly<{
@@ -194,8 +204,14 @@ export function CashierLoginScreen({
   onOpenBleScanner?(): void;
   /** 打开只读网络检测页；登录前就能用，不受终端就绪状态限制。 */
   onOpenNetworkCheck?(): void;
+  /** 打开「远程协助」对话框；登录前就能用。只在安卓平板、原生带远程协助模块时传，不传则不显示按钮。 */
+  onOpenRemoteAssist?(): void;
   onSwitchLanguage?: () => void;
   onSuccess(): void;
+  /** 远程协助确定还没配好：按钮右上角挂小黄点，读屏标签追加「需要配置」。 */
+  remoteAssistNeedsAttention?: boolean;
+  /** 路由层的远程协助对话框是否开着；从开变关时把焦点拉回条码框，下一枪照常进框。 */
+  remoteAssistOpen?: boolean;
   runtime: CashierLoginRuntime;
   versionInfo?: CashierLoginVersionInfo;
 }>) {
@@ -343,6 +359,15 @@ export function CashierLoginScreen({
     },
     [clearKeyboardRefreshTimer],
   );
+
+  // 远程协助对话框关上后，复用下面「被拒后拉回焦点」的同一套逻辑（含拉不回时交给隐藏扫码捕获的兜底），
+  // 不另写一份焦点处理，免得两条路径对 12-09 那次「焦点跳到顶栏」的修复各管各的。
+  const remoteAssistWasOpenRef = useRef(remoteAssistOpen);
+  useEffect(() => {
+    const wasOpen = remoteAssistWasOpenRef.current;
+    remoteAssistWasOpenRef.current = remoteAssistOpen;
+    if (wasOpen && !remoteAssistOpen) setRestoreScannerFocusAfterFailure(true);
+  }, [remoteAssistOpen]);
 
   useEffect(() => {
     if (!restoreScannerFocusAfterFailure || submitting || blocked) {
@@ -775,7 +800,7 @@ export function CashierLoginScreen({
               testID="cashier-login-submit"
               tone="primary"
             />
-            {onOpenNetworkCheck || onOpenBleScanner || onBackToEntry ? (
+            {onOpenNetworkCheck || onOpenBleScanner || onOpenRemoteAssist || onBackToEntry ? (
               // 次要入口横排一行、等分宽度，与上面的条码框和主按钮同宽；原先各自居中竖排成一根窄柱子。
               <View style={styles.secondaryActions}>
                 {onOpenNetworkCheck ? (
@@ -805,6 +830,35 @@ export function CashierLoginScreen({
                     testID="cashier-login-ble-scanner"
                     tone="quiet"
                   />
+                ) : null}
+                {onOpenRemoteAssist ? (
+                  // 外面包一层只为挂右上角黄点（PosButton 不带角标）；等分宽度的规则放在外层，按钮随外层撑满。
+                  <View style={[styles.secondaryActionButton, styles.secondaryActionSlot]}>
+                    <PosButton
+                      accessibilityLabel={
+                        remoteAssistNeedsAttention
+                          ? `${text.remoteAssist}${locale === "zh" ? "，" : ", "}${text.remoteAssistNeedsAttention}`
+                          : text.remoteAssist
+                      }
+                      disabled={submitting}
+                      icon="headset"
+                      label={text.remoteAssist}
+                      numberOfLines={2}
+                      onPress={onOpenRemoteAssist}
+                      size="medium"
+                      sound="navigate"
+                      testID="cashier-login-remote-assist"
+                      tone="quiet"
+                    />
+                    {remoteAssistNeedsAttention ? (
+                      <View
+                        accessible={false}
+                        pointerEvents="none"
+                        style={styles.attentionDot}
+                        testID="cashier-login-remote-assist-attention"
+                      />
+                    ) : null}
+                  </View>
                 ) : null}
                 {onBackToEntry ? (
                   <PosButton
@@ -1100,5 +1154,19 @@ const styles = createPosStyles((colors) => ({
   secondaryActionButton: {
     flex: 1,
     minWidth: 0,
+  },
+  // 远程协助按钮外层：给黄点定位用；按钮本身在里面撑满。
+  secondaryActionSlot: { position: "relative" },
+  // 「还没配好」的小黄点，位置、大小照设计图（右上角 12px，白边）。
+  attentionDot: {
+    backgroundColor: colors.yellow,
+    borderColor: colors.surface,
+    borderRadius: 7,
+    borderWidth: 2,
+    height: 14,
+    position: "absolute",
+    right: 10,
+    top: 9,
+    width: 14,
   },
 }));

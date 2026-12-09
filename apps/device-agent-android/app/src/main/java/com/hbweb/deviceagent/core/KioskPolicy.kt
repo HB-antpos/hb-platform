@@ -136,12 +136,14 @@ object KioskRules {
    * 此刻应当写进系统的锁定任务名单。三个受管包固定在最前（管家自己必须在名单里，桌面页才锁得住），
    * 紧跟着系统安装器（两个常见名 + 平板上解析到的 [resolvedInstallers]，不像包名的丢掉）；
    * 浏览器只在「放得出来」时加入；维护模式期间临时加上维护名单。
+   * [temporaryPackages]：远程协助一键配置期间临时放行的系统设置（悬浮窗、无障碍两页），不像包名的丢掉。
    */
   fun lockTaskPackages(
     policy: KioskPolicy,
     browserReady: Boolean,
     maintenanceActive: Boolean,
     resolvedInstallers: Collection<String> = emptyList(),
+    temporaryPackages: Collection<String> = emptyList(),
   ): List<String> {
     val result = LinkedHashSet<String>()
     result += ManagedPackages.AGENT
@@ -153,6 +155,7 @@ object KioskRules {
     if (policy.settingsAccess == SettingsAccess.FULL) result += SETTINGS_PACKAGE
     result += policy.extraPackages
     if (maintenanceActive) result += policy.maintenancePackages
+    result += temporaryPackages.filter { isPackageName(it) }
     return result.toList()
   }
 }

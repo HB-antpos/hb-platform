@@ -34,6 +34,10 @@ import com.hbweb.deviceagent.R
 import com.hbweb.deviceagent.StatusActivity
 import com.hbweb.deviceagent.core.KioskState
 import com.hbweb.deviceagent.core.ManagedPackages
+import com.hbweb.deviceagent.core.RemoteHelp
+import com.hbweb.deviceagent.core.RemoteVerdict
+import com.hbweb.deviceagent.remote.RemoteHelpActivity
+import com.hbweb.deviceagent.remote.RemoteHelpProbe
 import com.hbweb.deviceagent.ui.AgentUi
 import com.hbweb.deviceagent.ui.HoldButton
 import com.hbweb.deviceagent.ui.Palette
@@ -188,6 +192,17 @@ class KioskHomeActivity : Activity() {
     renderHero()
     renderTiles(home)
     renderCountdown()
+    if (home.remoteAssist) refreshRemoteHelp()
+  }
+
+  /** 问一遍 RustDesk 远程协助配好了没有（只绑定一下它的服务，很快）；和上次不一样才重画入口。 */
+  private fun refreshRemoteHelp() {
+    val before = RemoteHelpProbe.last?.let(RemoteHelp::summarize) to RemoteHelpProbe.last?.status?.id
+    RemoteHelpProbe.read(this) { facts ->
+      if (isDestroyed) return@read
+      val after = RemoteHelp.summarize(facts) to facts.status?.id
+      if (after != before) renderTiles(controller.homeEntries())
+    }
   }
 
   private fun renderHero() {
@@ -269,11 +284,7 @@ class KioskHomeActivity : Activity() {
 
   private fun renderTiles(home: KioskController.HomeEntries) {
     tilesColumn.removeAllViews()
-    if (home.remoteAssist) {
-      tilesColumn.addView(tile(R.drawable.ic_ui_headset, R.string.home_help, R.string.home_help_caption) {
-        launch(packageManager.getLaunchIntentForPackage(ManagedPackages.RUSTDESK))
-      })
-    }
+    if (home.remoteAssist) tilesColumn.addView(helpTile())
     home.browser?.let { browser ->
       tilesColumn.addView(tile(R.drawable.ic_ui_globe, R.string.home_browser, R.string.home_browser_caption) {
         val intent = browser.startUrl?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)).setPackage(browser.packageName) }
@@ -450,17 +461,38 @@ class KioskHomeActivity : Activity() {
 
   /** 一块入口：左边图标方块，中间标题和一行说明；临时放行的用暖色底并标「临时」。 */
   private fun tile(iconRes: Int, titleRes: Int, captionRes: Int, onClick: () -> Unit): View =
-    tile(ui.icon(iconRes, 38, Palette.BLUE), getString(titleRes), getString(captionRes), temp = false, onClick)
+    tile(ui.icon(iconRes, 38, Palette.BLUE), getString(titleRes), getString(captionRes), temp = false, onClick = onClick)
 
-  private fun tile(iconView: View, title: String, caption: String, temp: Boolean, onClick: () -> Unit): View = ui.row().apply {
-    val fill = if (temp) TEMP_BG else Palette.SURFACE
-    ui.pressable(this, ui.rounded(fill, 18f, if (temp) Palette.YELLOW_LINE else Palette.LINE), 18f)
+  /**
+   * [warn]：要店员处理（远程协助没配好）——与临时放行同一种暖色底，但仍带箭头，右边挂 [tag]；
+   * [dot]：图标方块右上角的小圆点（黄 = 待配置，绿勾 = 就绪）。
+   */
+  private fun tile(
+    iconView: View,
+    title: String,
+    caption: String,
+    temp: Boolean,
+    warn: Boolean = false,
+    captionColor: Int = Palette.MUTED,
+    tag: String? = null,
+    dot: View? = null,
+    onClick: () -> Unit,
+  ): View = ui.row().apply {
+    val warm = temp || warn
+    val fill = if (warm) TEMP_BG else Palette.SURFACE
+    ui.pressable(this, ui.rounded(fill, 18f, if (warm) Palette.YELLOW_LINE else Palette.LINE), 18f)
     ui.asButton(this)
     setPadding(ui.px(24), 0, ui.px(24), 0)
     setOnClickListener { onClick() }
+    // 小圆点压在方块的角外面一点，方块和这一行都不裁子视图。
+    clipChildren = false
     val box = FrameLayout(context).apply {
-      background = ui.rounded(if (temp) Palette.YELLOW_SOFT else Palette.BLUE_SOFT, 16f)
+      background = ui.rounded(if (warm) Palette.YELLOW_SOFT else Palette.BLUE_SOFT, 16f)
+      clipChildren = false
       addView(iconView)
+      if (dot != null) {
+        addView(dot, FrameLayout.LayoutParams(ui.px(24), ui.px(24), Gravity.TOP or Gravity.END).apply { setMargins(0, -ui.px(6), -ui.px(6), 0) })
+      }
     }
     addView(box, ui.box(72, 72))
     val texts = ui.column().apply {
@@ -469,24 +501,64 @@ class KioskHomeActivity : Activity() {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
       })
-      addView(ui.text(19f, Palette.MUTED).apply {
+      addView(ui.text(19f, captionColor, if (captionColor == Palette.MUTED) 400 else 500).apply {
         text = caption
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
       }, ui.wrap(top = 6))
     }
     addView(texts, ui.growWidth(start = 20))
-    if (temp) {
+    val label = if (temp) getString(R.string.home_temp_tag) else tag
+    if (label != null) {
       addView(
         ui.text(16f, Palette.YELLOW_INK, 700).apply {
-          setText(R.string.home_temp_tag)
-          background = ui.rounded(Palette.YELLOW_SOFT, 8f)
+          text = label
+          background = ui.rounded(Palette.YELLOW_SOFT, 8f, if (warn) Palette.YELLOW_LINE else null)
           ui.pad(this, 12, 7)
         },
         ui.wrap(start = 12),
       )
-    } else {
-      addView(ui.icon(R.drawable.ic_ui_chevron, 26, CHEVRON), ui.box(26, 26, start = 12))
+    }
+    if (!temp) addView(ui.icon(R.drawable.ic_ui_chevron, 26, CHEVRON), ui.box(26, 26, start = 12))
+  }
+
+  /**
+   * 远程协助块：点了进「远程协助」页（远程号、清单、一键配置），不再直接打开 RustDesk。
+   * 副标题按最近一次读到的状态：还差几步就整块转黄；就绪写远程号；读不到（旧版 RustDesk、还没读完）照旧一句说明。
+   */
+  private fun helpTile(): View {
+    val summary = RemoteHelpProbe.last?.let(RemoteHelp::summarize)
+    val open = { startActivity(Intent(this, RemoteHelpActivity::class.java)) }
+    val icon = ui.icon(R.drawable.ic_ui_headset, 38, Palette.BLUE)
+    val title = getString(R.string.home_help)
+    return when (summary?.verdict) {
+      RemoteVerdict.STEPS_LEFT -> {
+        val taps = summary.tapSteps.size
+        icon.imageTintList = android.content.res.ColorStateList.valueOf(Palette.YELLOW_INK)
+        val dot = View(this).apply { background = ui.rounded(Palette.DOT_WARN, 12f, Color.WHITE, 3f) }
+        tile(
+          icon,
+          title,
+          resources.getQuantityString(R.plurals.home_help_todo, taps, taps),
+          temp = false,
+          warn = true,
+          captionColor = HELP_TODO_INK,
+          tag = getString(R.string.home_help_todo_tag),
+          dot = dot,
+          onClick = open,
+        ).apply { contentDescription = "$title, ${getString(R.string.home_help_attention)}" }
+      }
+      RemoteVerdict.READY -> {
+        val id = RemoteHelpProbe.last?.status?.id
+        val dot = FrameLayout(this).apply {
+          background = ui.rounded(Palette.GREEN, 12f, Color.WHITE, 3f)
+          addView(ui.icon(R.drawable.ic_ui_check, 12, Color.WHITE))
+        }
+        val caption = id?.let { getString(R.string.home_help_ready, RemoteHelp.groupId(it).joinToString(" ")) } ?: getString(R.string.home_help_ready_no_id)
+        tile(icon, title, caption, temp = false, captionColor = Palette.GREEN, dot = dot, onClick = open)
+      }
+      RemoteVerdict.WAIT_REGISTER -> tile(icon, title, getString(R.string.home_help_wait_register), temp = false, onClick = open)
+      else -> tile(icon, title, getString(R.string.home_help_caption), temp = false, onClick = open)
     }
   }
 
@@ -532,6 +604,8 @@ class KioskHomeActivity : Activity() {
 
     const val BANNER_BODY = 0xFF5E4A16.toInt()
     const val TEMP_BG = 0xFFFFFBEF.toInt()
+    /** 远程协助块没配好时副标题的暖褐色（黄底上读得清）。 */
+    const val HELP_TODO_INK = 0xFF6B5112.toInt()
     const val CHEVRON = 0xFF7F8C99.toInt()
     const val HOLD_FILL = 0xFFF3C9B8.toInt()
   }
