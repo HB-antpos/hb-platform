@@ -646,6 +646,7 @@
   <data name="settings.zeller.status.cancelled" xml:space="preserve"><value>Pairing was cancelled.</value></data>
   <data name="settings.zeller.status.failed" xml:space="preserve"><value>Could not reach Zeller. Check the internet connection and try again.</value></data>
   <data name="settings.zeller.status.failedWithReason" xml:space="preserve"><value>Could not reach Zeller: {0}</value></data>
+  <data name="settings.zeller.status.webView2Missing" xml:space="preserve"><value>This PC is missing the Microsoft Edge WebView2 Runtime that Zeller needs (or it could not start). Updating or reinstalling HB POS installs it; you can also install the WebView2 Runtime from Microsoft. Restart HB POS afterwards and try again.</value></data>
   <data name="settings.zeller.status.checkDone" xml:space="preserve"><value>Checked. This POS is not paired with a Zeller terminal yet.</value></data>
   <data name="settings.zeller.active.yes" xml:space="preserve"><value>Zeller is active: card payments on this POS use the Zeller terminal.</value></data>
   <data name="settings.zeller.active.no" xml:space="preserve"><value>Zeller is not active on this POS.</value></data>
