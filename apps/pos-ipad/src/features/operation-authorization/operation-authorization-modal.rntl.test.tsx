@@ -312,9 +312,10 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
     screen.getByTestId("operation-authorization-submit").props
       .accessibilityState,
   ).toEqual({ disabled: true });
+  // 核验中仍可编辑：安卓不会把焦点交给弹窗里的其它按钮，被拒后再扫主管卡仍能进框（2026-12-09）。
   expect(
     screen.getByTestId("operation-authorization-barcode").props.editable,
-  ).toBe(false);
+  ).toBe(true);
   expect(
     screen.getByTestId("operation-authorization-barcode").props
       .showSoftInputOnFocus,
@@ -323,6 +324,18 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
     screen.getByTestId("operation-authorization-show-keyboard").props
       .accessibilityState,
   ).toEqual({ disabled: true });
+  // 核验中又扫一枪：不收、不留在框里、不重复提交。
+  await act(async () => {
+    fireEvent.changeText(
+      screen.getByTestId("operation-authorization-barcode"),
+      "SUP-008\r",
+    );
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("operation-authorization-barcode").props.value).toBe(
+    "",
+  );
+  expect(submittedBarcodes).toEqual(["SUP-007"]);
 
   await act(async () => {
     fireEvent.press(screen.getByTestId("operation-authorization-submit"));
