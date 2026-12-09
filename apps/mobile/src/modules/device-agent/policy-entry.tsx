@@ -15,10 +15,13 @@ export function DeviceAgentPolicyEntry({
   policy,
   failed,
   devices,
+  grouped = false,
 }: {
   policy: DeviceAgentPolicy | null;
   failed: boolean;
   devices: readonly DeviceAgentDevice[];
+  /** 和「开通新平板」放在同一张卡片里时为 true：边框、圆角由外面的卡片给，这一行只管内容。 */
+  grouped?: boolean;
 }) {
   const router = useRouter();
   const { t } = useAppTranslation("deviceAgentPolicy");
@@ -35,7 +38,7 @@ export function DeviceAgentPolicyEntry({
     <Pressable
       accessibilityRole="button"
       onPress={() => router.push(DEVICE_AGENT_ROUTES.policy as Href)}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.card, grouped && styles.grouped, pressed && styles.pressed]}
     >
       <View style={styles.iconBox}>
         <Icon source="file-cog-outline" size={22} color={HB_COLORS.action} />
@@ -65,6 +68,7 @@ const styles = StyleSheet.create({
     borderColor: HB_COLORS.outlineMuted,
     borderRadius: HB_RADIUS.surface,
   },
+  grouped: { borderWidth: 0, borderRadius: 0 },
   iconBox: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: HB_RADIUS.control, backgroundColor: "#EAF2FF" },
   text: { flex: 1, minWidth: 0, gap: 2 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },

@@ -1,7 +1,7 @@
 // 设备管家 · 受管平板列表：最上面是「策略」入口（看和改在 policy-*.tsx），下面的计数可点（等于筛选，含「电池异常」）、门店筛选、按收银端 ID 或序列号搜索、平板卡片（含收银端、电池各一行）。
 // 丢失的平板带红标签、排最前；重新联网还没人处理的整张卡片标红。「丢失」计数只在有丢失平板时出现，平时不占位置。
 // 搜索参数 filter 可直接打开某个筛选（电池每日汇总推送带 filter=battery）。
-// 登记、吊销、改门店留在网页端（底部有提示）。
+// 有「设备管理」权限的账号在策略入口下面多一行「开通新平板」（生成开通码，见 enroll-screen.tsx）；吊销、改门店留在网页端（底部有提示）。
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -35,7 +35,7 @@ import {
   getDeviceAgentKioskTag,
   getDeviceAgentRegisterCard,
 } from "./presentation";
-import { buildDeviceAgentDetailHref, firstParam } from "./routes";
+import { buildDeviceAgentDetailHref, DEVICE_AGENT_ROUTES, firstParam } from "./routes";
 import type { DeviceAgentDevice } from "./types";
 import { DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, deviceAgentStyles } from "./ui";
 
@@ -107,7 +107,15 @@ export function DeviceAgentListScreen() {
   const showLost = counts.lost > 0 || filter === "lost";
   const header = (
     <View style={styles.listHeader}>
-      <DeviceAgentPolicyEntry policy={policyQuery.data ?? null} failed={policyQuery.isError} devices={devices} />
+      {access.canCreateEnrollmentToken ? (
+        // 策略与开通新平板同在一张卡片里：都是管理入口，不占两张卡片的高度。
+        <View style={styles.entryCard}>
+          <DeviceAgentPolicyEntry policy={policyQuery.data ?? null} failed={policyQuery.isError} devices={devices} grouped />
+          <EnrollEntry t={t} onPress={() => router.push(DEVICE_AGENT_ROUTES.enroll as Href)} />
+        </View>
+      ) : (
+        <DeviceAgentPolicyEntry policy={policyQuery.data ?? null} failed={policyQuery.isError} devices={devices} />
+      )}
       <View style={[styles.stats, showLost && styles.statsTight]}>
         {FILTERS.filter((item) => item.value !== "lost" || showLost).map((item) => {
           const selected = filter === item.value;
@@ -181,10 +189,12 @@ export function DeviceAgentListScreen() {
         ListHeaderComponent={header}
         ListEmptyComponent={
           <Text style={styles.empty}>
-            {devices.length === 0 ? t("states.empty") : t(EMPTY_FILTER_KEYS[filter] ?? "states.emptyFiltered")}
+            {devices.length === 0
+              ? t(access.canCreateEnrollmentToken ? "states.emptyCanEnroll" : "states.empty")
+              : t(EMPTY_FILTER_KEYS[filter] ?? "states.emptyFiltered")}
           </Text>
         }
-        ListFooterComponent={<Text style={styles.footer}>{t("webOnlyNote")}</Text>}
+        ListFooterComponent={<Text style={styles.footer}>{t(access.canCreateEnrollmentToken ? "webOnlyNoteCanEnroll" : "webOnlyNote")}</Text>}
         contentContainerStyle={deviceAgentStyles.scrollContent}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={devicesQuery.isRefetching} onRefresh={refresh} />}
@@ -219,6 +229,27 @@ export function DeviceAgentListScreen() {
         </ScrollView>
       </BusinessSheet>
     </SafeAreaView>
+  );
+}
+
+/** 列表顶部「开通新平板」一行：进开通页生成开通码（只有能生成的账号看得到）。 */
+function EnrollEntry({ t, onPress }: { t: Translate; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${t("enroll.entryTitle")}，${t("enroll.entryHint")}`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.enrollEntry, pressed && styles.pressed]}
+    >
+      <View style={styles.enrollIcon}>
+        <Icon source="qrcode-plus" size={22} color={HB_COLORS.action} />
+      </View>
+      <View style={styles.enrollText}>
+        <Text style={styles.enrollTitle}>{t("enroll.entryTitle")}</Text>
+        <Text style={styles.enrollHint} numberOfLines={1}>{t("enroll.entryHint")}</Text>
+      </View>
+      <Icon source="chevron-right" size={22} color={HB_COLORS.textSecondary} />
+    </Pressable>
   );
 }
 
@@ -333,6 +364,28 @@ function DeviceAgentCard({
 const styles = StyleSheet.create({
   pressed: { opacity: 0.72 },
   listHeader: { gap: HB_SPACING.xs },
+  entryCard: {
+    overflow: "hidden",
+    backgroundColor: HB_COLORS.white,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outlineMuted,
+    borderRadius: HB_RADIUS.surface,
+  },
+  // 与策略那一行同样的内边距和图标框（policy-entry.tsx），中间一条分隔线。
+  enrollEntry: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: HB_SPACING.sm,
+    paddingVertical: HB_SPACING.sm,
+    paddingHorizontal: 14,
+    borderTopWidth: 1,
+    borderTopColor: HB_COLORS.outlineMuted,
+    backgroundColor: HB_COLORS.white,
+  },
+  enrollIcon: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: HB_RADIUS.control, backgroundColor: "#EAF2FF" },
+  enrollText: { flex: 1, minWidth: 0, gap: 2 },
+  enrollTitle: { fontSize: 16, lineHeight: 22, fontWeight: "700", color: HB_COLORS.textPrimary },
+  enrollHint: { fontSize: 12.5, lineHeight: 18, color: HB_COLORS.textSecondary },
   stats: { flexDirection: "row", gap: HB_SPACING.xs },
   // 多了「丢失」是六格：收窄间距，360 宽的手机上「电池异常」才不会被截断。
   statsTight: { gap: 4 },
