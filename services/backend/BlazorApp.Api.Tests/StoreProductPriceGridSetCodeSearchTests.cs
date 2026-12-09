@@ -173,6 +173,95 @@ public sealed class StoreProductPriceGridSetCodeSearchTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task 命中子项条码的商品超过IN列表上限时_改走子查询_结果与分页不变()
+    {
+        // 上限是 500 个商品：这里 501 个商品各有一个含 BULK 的子项条码，走 EXISTS 子查询那条路
+        const int productCount = 501;
+        var products = new List<Product>();
+        var prices = new List<StoreRetailPrice>();
+        var setCodes = new List<ProductSetCode>();
+        for (var i = 0; i < productCount; i++)
+        {
+            var code = $"BULKP{i:D4}";
+            products.Add(new Product
+            {
+                UUID = $"product-{code}",
+                ProductCode = code,
+                ProductName = $"商品 {code}",
+                ItemNumber = $"XB{i:D6}",
+                Barcode = $"94{i:D10}",
+                ProductType = 2,
+                IsActive = true,
+                IsDeleted = false,
+                UpdatedAt = DateTime.Now,
+            });
+            prices.Add(new StoreRetailPrice
+            {
+                StoreCode = "1012",
+                ProductCode = code,
+                PurchasePrice = 2m,
+                StoreRetailPriceValue = 5m,
+                IsDeleted = false,
+            });
+            setCodes.Add(new ProductSetCode
+            {
+                ProductCode = code,
+                SetProductCode = $"{code}-CHILD",
+                SetItemNumber = $"BULK-CHILD-{i:D4}",
+                SetBarcode = $"BULK-CHILD-{i:D4}",
+                SetType = 2,
+                IsActive = true,
+                IsDeleted = false,
+            });
+        }
+        await _db.Insertable(products).ExecuteCommandAsync();
+        await _db.Insertable(prices).ExecuteCommandAsync();
+        await _db.Insertable(setCodes).ExecuteCommandAsync();
+        // 只靠商品自身字段命中的商品、以及完全不相干的商品
+        await SeedProductAsync("OWNHIT", "BULK-CHILD-OWN", "9300000000901");
+        await SeedPriceAsync("1012", "OWNHIT");
+        await SeedProductAsync("OTHER", "XP0000999", "9300000000999");
+        await SeedPriceAsync("1012", "OTHER");
+
+        var result = await QueryAsync("1012", "bulk-child");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(productCount + 1, result.Total);
+        Assert.Equal(50, result.Items!.Count);
+        Assert.DoesNotContain(result.Items!, row => row.ProductCode == "OTHER");
+        Assert.All(
+            result.Items!.Where(row => row.ProductCode != "OWNHIT"),
+            row =>
+            {
+                Assert.StartsWith("BULK-CHILD-", row.MatchedSetBarcode);
+                Assert.Equal(1, row.SetCodeCount);
+            }
+        );
+    }
+
+    [Fact]
+    public async Task 命中子项条码的商品刚好在IN列表上限内_与只按自身字段命中的商品一起返回()
+    {
+        await SeedProductAsync("SET1", "XP0000600", "9300000000600", productType: 1);
+        await SeedPriceAsync("1012", "SET1");
+        await SeedSetCodeAsync("SET1", "MIX-600-CHILD", setType: 1);
+        // 货号里含关键字：靠商品自身字段命中，没有子码
+        await SeedProductAsync("OWNHIT", "MIX-600-OWN", "9300000000601");
+        await SeedPriceAsync("1012", "OWNHIT");
+        await SeedProductAsync("OTHER", "XP0000602", "9300000000602");
+        await SeedPriceAsync("1012", "OTHER");
+
+        var result = await QueryAsync("1012", "mix-600");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, result.Total);
+        var rows = result.Items!.OrderBy(row => row.ProductCode).ToList();
+        Assert.Equal(new[] { "OWNHIT", "SET1" }, rows.Select(row => row.ProductCode));
+        Assert.Null(rows[0].MatchedSetBarcode);
+        Assert.Equal("MIX-600-CHILD", rows[1].MatchedSetBarcode);
+    }
+
     private Task<GridResponseDto<StoreProductPriceListDto>> QueryAsync(string storeCode, string? search) =>
         CreateService().GetGridDataAsync(new StoreProductPriceQueryDto
         {
