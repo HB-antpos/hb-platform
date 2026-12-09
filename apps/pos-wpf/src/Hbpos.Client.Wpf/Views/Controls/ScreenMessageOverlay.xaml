@@ -1,0 +1,484 @@
+<UserControl x:Class="Hbpos.Client.Wpf.Views.Controls.ScreenMessageOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Hbpos.Client.Wpf.Views.Controls"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Focusable="False"
+             IsTabStop="False"
+             KeyboardNavigation.TabNavigation="None"
+             KeyboardNavigation.DirectionalNavigation="None"
+             AutomationProperties.AutomationId="ScreenMessageOverlay">
+    <!-- 收银屏消息大卡片：DataContext 为 ScreenMessageViewModel。
+         卡片上没有任何能拿到键盘焦点的东西：Esc、回车、扫码枪输入都碰不到它，扫码照常进购物车；
+         点遮罩空白处没有任何反应。只有「按住 2 秒」「先收银」两个鼠标 / 触屏操作。 -->
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- 不接收键盘焦点的按钮外壳：只保留按下时变淡的反馈，圆角由 Tag 给出。 -->
+        <Style x:Key="ScreenMessageButtonStyle" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Tag">
+                <Setter.Value>
+                    <CornerRadius>8</CornerRadius>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 看大图时的圆形图标按钮（关闭、上一张、下一张）。 -->
+        <Style x:Key="ScreenMessageViewerButtonStyle" TargetType="Button" BasedOn="{StaticResource ScreenMessageButtonStyle}">
+            <Setter Property="Width" Value="56" />
+            <Setter Property="Height" Value="56" />
+            <Setter Property="Background" Value="#33FFFFFF" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Tag">
+                <Setter.Value>
+                    <CornerRadius>28</CornerRadius>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ScreenMessageMutedTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="#99000000">
+        <Border x:Name="MessageCard"
+                Width="840"
+                Margin="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{DynamicResource PosSurfaceBrush}"
+                CornerRadius="12"
+                AutomationProperties.AutomationId="ScreenMessageCard">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="32" ShadowDepth="10" Opacity="0.3" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 标题行：图标、标题（紧急标记、1 / N）、谁发给谁；右侧是发送时间与「N 分钟前」。 -->
+                <Border Padding="26,20,26,16"
+                        BorderBrush="{DynamicResource PosDividerBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Width="52"
+                                Height="52"
+                                CornerRadius="26"
+                                Background="{DynamicResource PosPrimarySoftBrush}"
+                                VerticalAlignment="Center">
+                            <materialDesign:PackIcon Kind="BullhornOutline"
+                                                     Width="28"
+                                                     Height="28"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center"
+                                                     Foreground="{DynamicResource PosPrimaryTextBrush}" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{loc:Loc screenMessage.title}"
+                                           FontSize="24"
+                                           FontWeight="ExtraBold"
+                                           Foreground="{DynamicResource PosTextBrush}"
+                                           VerticalAlignment="Center" />
+                                <Border Height="26"
+                                        Margin="10,0,0,0"
+                                        Padding="10,0"
+                                        CornerRadius="6"
+                                        Background="{DynamicResource PosDangerBrush}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="ScreenMessageUrgentBadge"
+                                        Visibility="{Binding IsUrgent, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <materialDesign:PackIcon Kind="BellRingOutline"
+                                                                 Width="15"
+                                                                 Height="15"
+                                                                 Margin="0,0,4,0"
+                                                                 VerticalAlignment="Center"
+                                                                 Foreground="White" />
+                                        <TextBlock Text="{loc:Loc screenMessage.urgent}"
+                                                   FontSize="14"
+                                                   FontWeight="Bold"
+                                                   Foreground="White"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <!-- 待确认的消息多于一条时显示「1 / N」，确认完一条自动显示下一条。 -->
+                                <Border Height="26"
+                                        Margin="10,0,0,0"
+                                        Padding="10,0"
+                                        CornerRadius="6"
+                                        Background="{DynamicResource PosSurfaceMutedBrush}"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding HasQueue, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding QueueText}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PosTextSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding SubtitleText}"
+                                       Margin="0,3,0,0"
+                                       FontSize="15.5"
+                                       Foreground="{DynamicResource PosMutedForegroundBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SentTimeText}"
+                                       FontSize="20"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource PosTextBrush}"
+                                       HorizontalAlignment="Right" />
+                            <TextBlock Text="{Binding AgeText}"
+                                       FontSize="15"
+                                       Foreground="{DynamicResource PosMutedForegroundBrush}"
+                                       HorizontalAlignment="Right" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 正文与图片。正文很长时只在这一块里上下滚动，按钮始终留在屏幕内。 -->
+                <Grid Grid.Row="1" Margin="26,22">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ScrollViewer MaxHeight="300"
+                                  Style="{StaticResource PosVerticalTouchScrollViewerStyle}"
+                                  Focusable="False"
+                                  IsTabStop="False"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock Text="{Binding BodyText}"
+                                   FontSize="23"
+                                   FontWeight="Medium"
+                                   LineHeight="35.5"
+                                   Foreground="{DynamicResource PosTextBrush}"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="ScreenMessageBody" />
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Column="1"
+                                Width="260"
+                                Margin="24,0,0,0"
+                                VerticalAlignment="Top"
+                                Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}">
+                        <!-- 缩略图 260×195，裁切填满；还没下载好或没下载下来时露出下面的占位图标。 -->
+                        <Button Style="{StaticResource ScreenMessageButtonStyle}"
+                                Command="{Binding OpenImageViewerCommand}"
+                                Width="260"
+                                Height="195"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
+                                AutomationProperties.AutomationId="ScreenMessageThumbnail">
+                            <Grid>
+                                <Border CornerRadius="10" Background="{DynamicResource PosSurfaceMutedBrush}" />
+                                <materialDesign:PackIcon Width="44"
+                                                         Height="44"
+                                                         HorizontalAlignment="Center"
+                                                         VerticalAlignment="Center"
+                                                         Foreground="{DynamicResource PosSubtleForegroundBrush}">
+                                    <materialDesign:PackIcon.Style>
+                                        <Style TargetType="materialDesign:PackIcon">
+                                            <Setter Property="Kind" Value="ImageOutline" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CurrentImage.IsFailed}" Value="True">
+                                                    <Setter Property="Kind" Value="ImageOffOutline" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </materialDesign:PackIcon.Style>
+                                </materialDesign:PackIcon>
+                                <Border CornerRadius="10">
+                                    <Border.Background>
+                                        <ImageBrush ImageSource="{Binding CurrentImage.Source}" Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                            </Grid>
+                        </Button>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ItemsControl ItemsSource="{Binding Images}"
+                                          Focusable="False"
+                                          IsTabStop="False"
+                                          VerticalAlignment="Center"
+                                          Visibility="{Binding HasMultipleImages, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Ellipse Width="8" Height="8" Margin="0,0,6,0">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Fill" Value="{DynamicResource PosBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                            <Setter Property="Fill" Value="{DynamicResource PosTextBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <materialDesign:PackIcon Kind="MagnifyPlusOutline"
+                                                         Width="15"
+                                                         Height="15"
+                                                         Margin="0,0,4,0"
+                                                         VerticalAlignment="Center"
+                                                         Foreground="{DynamicResource PosMutedForegroundBrush}" />
+                                <TextBlock Text="{Binding ImageCaptionText}"
+                                           Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                           FontSize="13.5" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 按钮区。两个按钮都不接收键盘焦点。 -->
+                <Border Grid.Row="2"
+                        Padding="26,16,26,20"
+                        Background="{DynamicResource PosSurfaceAltBrush}"
+                        BorderBrush="{DynamicResource PosDividerBrush}"
+                        BorderThickness="0,1,0,0"
+                        CornerRadius="0,0,12,12">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="210" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 「先收银」：消息缩到底部状态栏，不会消失。 -->
+                            <Button x:Name="LaterButton"
+                                    Style="{StaticResource ScreenMessageButtonStyle}"
+                                    Command="{Binding MinimizeCommand}"
+                                    Height="76"
+                                    Padding="8,0"
+                                    Background="{DynamicResource PosSurfaceBrush}"
+                                    BorderBrush="{DynamicResource PosBorderStrongBrush}"
+                                    BorderThickness="1"
+                                    HorizontalContentAlignment="Center"
+                                    VerticalContentAlignment="Center"
+                                    AutomationProperties.AutomationId="ScreenMessageLaterButton">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc screenMessage.card.later}"
+                                               FontSize="18"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource PosTextBrush}"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc screenMessage.card.laterHint}"
+                                               Margin="0,3,0,0"
+                                               FontSize="12.5"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource PosMutedForegroundBrush}"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- 「按住 2 秒，确认已看到」：不是 Button，单击、回车、空格都触发不了；
+                                 按下 / 松开 / 移出只转发给 ViewModel 计时，深色进度从左往右走满才发确认。
+                                 关掉触屏的「长按 = 右键」手势，否则手指按住时系统会先等着判断手势。 -->
+                            <Grid x:Name="HoldButton"
+                                  Grid.Column="2"
+                                  Height="76"
+                                  Cursor="Hand"
+                                  Background="Transparent"
+                                  Focusable="False"
+                                  Stylus.IsPressAndHoldEnabled="False"
+                                  Stylus.IsFlicksEnabled="False"
+                                  Stylus.IsTapFeedbackEnabled="False"
+                                  PreviewMouseLeftButtonDown="OnHoldPressed"
+                                  PreviewMouseLeftButtonUp="OnHoldReleased"
+                                  MouseLeave="OnHoldReleased"
+                                  TouchDown="OnHoldPressed"
+                                  TouchUp="OnHoldReleased"
+                                  TouchLeave="OnHoldReleased"
+                                  LostTouchCapture="OnHoldReleased"
+                                  AutomationProperties.AutomationId="ScreenMessageHoldButton">
+                                <Border x:Name="HoldShape"
+                                        CornerRadius="8"
+                                        Background="{DynamicResource PosPrimaryBrush}" />
+                                <!-- 进度层用按钮外形做透明蒙版，走到两头时也不会露出直角。 -->
+                                <Grid IsHitTestVisible="False">
+                                    <Grid.OpacityMask>
+                                        <VisualBrush Visual="{Binding ElementName=HoldShape}" Stretch="None" />
+                                    </Grid.OpacityMask>
+                                    <Border Background="#47000000" RenderTransformOrigin="0,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleX="{Binding HoldProgress}" ScaleY="1" />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            IsHitTestVisible="False">
+                                    <materialDesign:PackIcon Kind="GestureTapHold"
+                                                             Width="32"
+                                                             Height="32"
+                                                             Margin="0,0,12,0"
+                                                             VerticalAlignment="Center"
+                                                             Foreground="White" />
+                                    <TextBlock Text="{Binding HoldButtonText}"
+                                               FontSize="22"
+                                               FontWeight="ExtraBold"
+                                               Foreground="White"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+
+                        <!-- 确认没发出去：卡片留着，提示稍后再按一次。 -->
+                        <TextBlock Text="{loc:Loc screenMessage.card.ackFailed}"
+                                   Margin="226,8,0,0"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PosDangerTextBrush}"
+                                   TextAlignment="Center"
+                                   AutomationProperties.AutomationId="ScreenMessageAckFailedText"
+                                   Visibility="{Binding IsAckFailed, Converter={StaticResource BoolToVis}}" />
+
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock local:ScreenMessageOverlay.Segments="{Binding AckNoticeSegments}"
+                                       Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1"
+                                       Margin="16,0,0,0"
+                                       Text="{loc:Loc screenMessage.card.cannotDismiss}"
+                                       Style="{StaticResource ScreenMessageMutedTextStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 看大图：仍在同一个遮罩里，图片等比完整显示；多张可左右切换，右上角关闭回到卡片。 -->
+        <Grid Background="#F2000000"
+              AutomationProperties.AutomationId="ScreenMessageImageViewer"
+              Visibility="{Binding IsImageViewerOpen, Converter={StaticResource BoolToVis}}">
+            <Image Source="{Binding CurrentImage.Source}"
+                   Margin="96,64"
+                   Stretch="Uniform"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc screenMessage.card.imageLoading}"
+                           FontSize="18"
+                           Foreground="White"
+                           Visibility="{Binding CurrentImage.IsLoading, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                <StackPanel Visibility="{Binding CurrentImage.IsFailed, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                    <materialDesign:PackIcon Kind="ImageOffOutline"
+                                             Width="56"
+                                             Height="56"
+                                             Margin="0,0,0,10"
+                                             HorizontalAlignment="Center"
+                                             Foreground="White" />
+                    <TextBlock Text="{loc:Loc screenMessage.card.imageFailed}"
+                               FontSize="18"
+                               Foreground="White"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </StackPanel>
+
+            <Button Style="{StaticResource ScreenMessageViewerButtonStyle}"
+                    Command="{Binding PreviousImageCommand}"
+                    Margin="20,0,0,0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="ScreenMessagePreviousImageButton"
+                    Visibility="{Binding HasMultipleImages, Converter={StaticResource BoolToVis}}">
+                <materialDesign:PackIcon Kind="ChevronLeft" Width="34" Height="34" Foreground="White" />
+            </Button>
+            <Button Style="{StaticResource ScreenMessageViewerButtonStyle}"
+                    Command="{Binding NextImageCommand}"
+                    Margin="0,0,20,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="ScreenMessageNextImageButton"
+                    Visibility="{Binding HasMultipleImages, Converter={StaticResource BoolToVis}}">
+                <materialDesign:PackIcon Kind="ChevronRight" Width="34" Height="34" Foreground="White" />
+            </Button>
+            <Button Style="{StaticResource ScreenMessageViewerButtonStyle}"
+                    Command="{Binding CloseImageViewerCommand}"
+                    Margin="0,20,20,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="ScreenMessageCloseImageButton">
+                <materialDesign:PackIcon Kind="Close" Width="28" Height="28" Foreground="White" />
+            </Button>
+            <TextBlock Text="{Binding ImageCounterText}"
+                       Margin="0,0,0,22"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       Foreground="White"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Bottom"
+                       Visibility="{Binding HasMultipleImages, Converter={StaticResource BoolToVis}}" />
+        </Grid>
+    </Grid>
+</UserControl>

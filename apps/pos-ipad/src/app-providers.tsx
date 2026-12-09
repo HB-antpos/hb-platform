@@ -22,6 +22,7 @@ import {
 import { CashierSessionInvalidationBridge } from "@/features/cashier-login";
 import { OperationAuthorizationModal } from "@/features/operation-authorization/operation-authorization-modal";
 import { setOpenItemTimingSink } from "@/features/sales/runtime/open-item-timing";
+import { ScreenMessageBridge } from "@/features/screen-messages";
 import { PosSoundProvider } from "@/ui/feedback/pos-sound-provider";
 import {
   readStoredTheme,
@@ -95,6 +96,8 @@ export function AppProviders({ children }: PropsWithChildren) {
                 <RuntimeWorkBridge />
                 <OperationAuthorizationModalBridge />
                 {children}
+                {/* 收银屏消息（总部 / 店长发来的常驻消息）：盖在所有页面之上，层级低于下面的更新提示与强制更新门。 */}
+                <ScreenMessageBridge />
                 {/* BLE 扫码枪扫到码但当前页面不收时的轻提示，浮在页面之上、不拦截触摸。 */}
                 <BleScanNoticeBridge />
                 {/* 安卓平板 APK 更新提示卡；iPad 与旧安卓包上不渲染。放在 OTA 门之前，强制 OTA 全屏门仍盖在最上层。 */}

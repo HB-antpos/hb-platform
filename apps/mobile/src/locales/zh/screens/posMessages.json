@@ -1,0 +1,181 @@
+{
+  "title": "收银屏消息",
+  "tabs": {
+    "active": "显示中",
+    "activeCount": "显示中 {{count}}",
+    "ended": "已结束"
+  },
+  "states": {
+    "notAllowed": "当前账号没有查看收银屏消息的权限。",
+    "loadFailed": "加载失败，请稍后重试。",
+    "loadMoreFailed": "后面的没读出来，点这里重试"
+  },
+  "list": {
+    "compose": "发新消息",
+    "activeHint": "「显示中」= 已经在收银屏上、还没人确认。店员确认后会给你发一条推送。",
+    "emptyActive": "现在没有正在显示的消息。",
+    "emptyEnded": "还没有已结束的消息。"
+  },
+  "images": {
+    "label": "第 {{index}} 张图片"
+  },
+  "target": {
+    "all": "全部收银设备",
+    "devices": "{{count}} 台设备"
+  },
+  "tags": {
+    "urgent": "紧急",
+    "acked": "已确认 {{acked}} / {{total}}",
+    "showing": "显示中 {{count}}",
+    "undelivered": "未送达 {{count}}",
+    "expires": "{{when}} 到期",
+    "expired": "已过期",
+    "revoked": "已撤回"
+  },
+  "time": {
+    "today": "今天 {{time}}",
+    "yesterday": "昨天 {{time}}",
+    "tomorrow": "明天 {{time}}",
+    "date": "{{date}} {{time}}"
+  },
+  "age": {
+    "minutes": "{{count}} 分钟",
+    "hours": "{{count}} 小时",
+    "days": "{{count}} 天"
+  },
+  "chips": {
+    "expiry": {
+      "today": "显示到今天闭店",
+      "thatDay": "显示到当天闭店",
+      "24h": "显示 24 小时",
+      "untilRevoked": "直到撤回（最长 7 天）"
+    }
+  },
+  "expiry": {
+    "today": "今天闭店",
+    "24h": "24 小时",
+    "untilRevoked": "直到撤回（最长 7 天）"
+  },
+  "ackMode": {
+    "any": "一台确认即可",
+    "each": "每台都要确认"
+  },
+  "ackModeOption": {
+    "any": "一台确认即可（同店其他设备跟着收起）",
+    "each": "每台都要确认（各自确认后才收起）"
+  },
+  "summary": {
+    "someoneAcked": "已有人确认",
+    "allAcked": "全部已确认",
+    "noneAcked": "还没人确认"
+  },
+  "systems": {
+    "androidTablet": "安卓平板"
+  },
+  "receipt": {
+    "acked": {
+      "byAt": "已确认 · {{name}} · {{time}}",
+      "at": "已确认 · {{time}}",
+      "by": "已确认 · {{name}}",
+      "plain": "已确认"
+    },
+    "dismissed": {
+      "at": "已随同店确认收起 · {{time}}",
+      "plain": "已随同店确认收起"
+    },
+    "showing": {
+      "active": "显示中 · 还没人确认",
+      "ended": "已送达 · 没人确认"
+    },
+    "undelivered": {
+      "unsupported": "未送达 · 版本太旧，暂时收不到",
+      "offline": "未送达 · 设备离线",
+      "pending": "未送达 · 设备在线，稍后会显示",
+      "plain": "未送达"
+    },
+    "parts": {
+      "delivered": "{{time}} 送达",
+      "shownFor": "已显示 {{age}}",
+      "minimized": "中途收起过 {{count}} 次",
+      "noAck": "这台没人按确认",
+      "noAckOnly": "这台没人按确认",
+      "heartbeat": "上次心跳 {{time}}",
+      "noHeartbeat": "还没有心跳记录",
+      "ended": {
+        "acked": "{{heartbeat}}；已有人确认，上线后不再显示",
+        "expired": "{{heartbeat}}；消息已过期，上线后不再显示",
+        "revoked": "{{heartbeat}}；消息已撤回，上线后不再显示"
+      }
+    }
+  },
+  "devices": {
+    "online": "在线",
+    "offline": "离线",
+    "offlineFor": "离线 {{age}}",
+    "cashier": "收银员 {{name}}",
+    "noCashier": "未登录",
+    "offlineHint": "上线后才会显示",
+    "unsupported": "版本太旧，暂时收不到"
+  },
+  "detail": {
+    "title": "消息详情",
+    "subtitle": "{{store}} · {{time}} 发出",
+    "sender": "发送人：{{name}}",
+    "receipts": "设备回执",
+    "noReceipts": "还没有设备回执。",
+    "notFound": "找不到这条消息。",
+    "revoke": "撤回消息",
+    "revokeTitle": "撤回这条消息？",
+    "revokeContent": "正在显示的收银屏会马上撤掉它，还没送达的设备也不会再显示。撤回后不能恢复。",
+    "revokeConfirm": "撤回",
+    "revoked": "消息已撤回。",
+    "revokeFailed": "撤回没成功，请稍后重试。",
+    "resend": "再发一次",
+    "resendHint": "带着这条消息的内容去写一条新消息，图片不会带过去。"
+  },
+  "compose": {
+    "title": "发新消息",
+    "notAllowed": "当前账号没有发送收银屏消息的权限。",
+    "noStores": "没有可以发消息的分店。",
+    "resendTitle": "已带上原消息的内容",
+    "resendHint": "发送前请再核对一遍。",
+    "resendImagesHint": "原消息的图片不会带过来，需要的话请重新添加。",
+    "resendMissing": "原消息没读出来，请重新填写。",
+    "targetTitle": "发到哪里",
+    "store": "分店",
+    "storePlaceholder": "请选择分店",
+    "targetAll": "全店收银设备",
+    "targetPicked": "指定设备",
+    "pickStoreFirst": "先选分店，再看这家店的收银设备。",
+    "devicesLoading": "正在读取收银设备…",
+    "bodyTitle": "内容",
+    "bodyPlaceholder": "要告诉门店什么？",
+    "bodyHint": "收银屏上用大字显示，建议 3 行以内",
+    "photos": "图片（可选）",
+    "photosHint": "最多 {{max}} 张，店员可以在收银屏上点开看大图。",
+    "urgent": "紧急",
+    "urgentHint": "没确认前每分钟响一次提示音",
+    "expiry": "显示到",
+    "ackMode": "谁确认算数",
+    "send": "发送",
+    "sendTo_one": "发送到 {{count}} 台设备",
+    "sendTo_other": "发送到 {{count}} 台设备",
+    "sending": "正在发送…",
+    "leaveTitle": "放弃这条消息？",
+    "leaveContent": "已经写的内容和选的图片不会保存。",
+    "leaveStay": "继续写",
+    "leaveConfirm": "放弃",
+    "errors": {
+      "storeRequired": "请先选择分店。",
+      "devicesNotReady": "收银设备还没读出来，请稍等或重试。",
+      "noDevices": "这家分店没有登记收银设备（Windows、安卓平板、iPad），发不了消息。",
+      "devicesRequired": "请至少勾选一台设备。",
+      "tooManyDevices": "一次最多指定 {{max}} 台；更多请选「全店收银设备」。",
+      "bodyRequired": "请填写内容。",
+      "bodyTooLong": "内容不能超过 {{max}} 个字。",
+      "photoUpload": "有图片没传上去。点图片重试或删掉它，然后再发一次。",
+      "sendFailed": "消息没发出去，请再试一次。",
+      "retryHint": "已填的内容都还在；再点一次发送不会重复发。"
+    }
+  }
+}

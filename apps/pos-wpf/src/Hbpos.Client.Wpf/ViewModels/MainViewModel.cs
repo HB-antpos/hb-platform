@@ -2752,6 +2752,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 await TrySyncReceiptProfileAsync(refreshCancellation);
                 // 总部下发的业务开关紧跟在小票资料之后：同样每 4 拍才真正请求一次，且同样要先于订单重试生效。
                 await TrySyncPosSettingsAsync(refreshCancellation);
+                // 收银屏消息每一拍都拉（带指纹，没变化时服务端只回一个标记）；同样先于订单重试，消息要尽快上屏。
+                await TrySyncScreenMessagesAsync(refreshCancellation);
                 // 促销同样放在订单重试之前：PDA / 后台新建的促销要尽快在收银端生效。
                 await TryRefreshPromotionsAsync(refreshCancellation);
                 await TryAutoRetryPendingOrdersAsync(refreshCancellation);

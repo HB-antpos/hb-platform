@@ -2386,6 +2386,294 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(53210);
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        // 权限表在、权限码还没入库：门禁拦住。
+        await AssertVerifyFailsAsync(53215);
+
+        // 实体与表对得上：五个实体都用 SqlSugar 真写一行再读回来。
+        var mainDb = databases.CreateMainContext().Db;
+        var sentAt = new DateTime(2026, 12, 9, 3, 0, 0);
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessage
+        {
+            Id = "m-1",
+            StoreCode = "1042",
+            TargetAllDevices = false,
+            Body = "今天下班前把促销牌换掉",
+            IsUrgent = true,
+            AckMode = "any",
+            ExpiresAtUtc = sentAt.AddHours(10),
+            SenderUserId = "user-1",
+            SenderName = "Amy",
+            CreatedAtUtc = sentAt,
+            ClientRequestId = "req-1",
+        }).ExecuteCommandAsync();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageDevice { MessageId = "m-1", DeviceCode = "POS_1042_0001" })
+            .ExecuteCommandAsync();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageImage
+        {
+            Id = "i-1",
+            ObjectKey = "pos-messages/202612/i1.jpg",
+            ContentType = "image/jpeg",
+            SizeBytes = 5L * 1024 * 1024,
+            SortOrder = 0,
+            UploadedBy = "user-1",
+            CreatedAtUtc = sentAt,
+        }).ExecuteCommandAsync();
+        // 回执由 POS API 写：不带 MinimizeCount / SenderNotifiedAtUtc 也能插入，默认 0 / NULL。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc)
+            VALUES (N'm-1', N'POS_1042_0001', N'1042', N'Windows', '2026-12-09T03:05:00');
+            """);
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageClient
+        {
+            DeviceCode = "POS_1042_0001",
+            StoreCode = "1042",
+            DeviceSystem = "Windows",
+            AppVersion = "1.0.121",
+            FirstSeenAtUtc = sentAt,
+            LastSeenAtUtc = sentAt,
+        }).ExecuteCommandAsync();
+
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+
+        var message = await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessage>().SingleAsync();
+        Assert.Equal(sentAt.AddHours(10), message.ExpiresAtUtc);
+        Assert.Null(message.RevokedAtUtc);
+        Assert.True(message.IsUrgent);
+        var receipt = await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageReceipt>().SingleAsync();
+        Assert.Equal(0, receipt.MinimizeCount);
+        Assert.Null(receipt.AckedAtUtc);
+        Assert.Null(receipt.SenderNotifiedAtUtc);
+        Assert.Equal(5L * 1024 * 1024, (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageImage>().SingleAsync()).SizeBytes);
+        Assert.Equal("POS_1042_0001", (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageDevice>().SingleAsync()).DeviceCode);
+        Assert.Equal("1.0.121", (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageClient>().SingleAsync()).AppVersion);
+        Assert.Equal(2, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code IN (N'PosMessages.View', N'PosMessages.Send') AND IsDeleted = 0"));
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'PosMessages.Send' AND Category = N'POS 管理' AND Name = N'发送收银屏消息'"));
+
+        // 服务里的两种条件更新在真 SQL Server 上也成立：认领图片（MessageId IS NULL 才能挂）、撤回（只记第一次）。
+        DateTime? expiresAt = sentAt.AddHours(11);
+        Assert.Equal(1, await mainDb.Updateable<BlazorApp.Shared.Models.PosScreenMessageImage>()
+            .SetColumns(item => new BlazorApp.Shared.Models.PosScreenMessageImage
+            {
+                MessageId = "m-1",
+                DownloadUrl = "https://example.invalid/i1.jpg",
+                DownloadUrlExpiresAtUtc = expiresAt,
+            })
+            .Where(item => item.Id == "i-1" && item.MessageId == null)
+            .ExecuteCommandAsync());
+        Assert.Equal(0, await mainDb.Updateable<BlazorApp.Shared.Models.PosScreenMessageImage>()
+            .SetColumns(item => new BlazorApp.Shared.Models.PosScreenMessageImage { MessageId = "m-2" })
+            .Where(item => item.Id == "i-1" && item.MessageId == null)
+            .ExecuteCommandAsync());
+
+        // 发送幂等：同一个 ClientRequestId 第二条写不进去（2601 = 唯一索引冲突）；为空的可以有多条。
+        const string insertMessage = """
+            INSERT dbo.PosScreenMessage (Id, StoreCode, TargetAllDevices, Body, IsUrgent, AckMode, ExpiresAtUtc, SenderUserId, SenderName, CreatedAtUtc, ClientRequestId)
+            VALUES (N'{0}', N'1042', 1, N'x', 0, N'{1}', SYSUTCDATETIME(), N'u', N'u', SYSUTCDATETIME(), {2});
+            """;
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-2", "each", "N'req-1'")))).Number);
+        await ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-3", "each", "NULL"));
+        await ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-4", "any", "NULL"));
+        // 确认方式只能是 any / each（547 = 违反约束）。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-5", "all", "NULL")))).Number);
+        // 同一条消息同一台设备只有一行回执（2627 = 主键冲突）。
+        Assert.Equal(2627, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeliveredAtUtc)
+            VALUES (N'm-1', N'POS_1042_0001', N'1042', SYSUTCDATETIME());
+            """))).Number);
+
+        // 索引、约束、列宽、权限码漂移都被门禁识别；索引丢了重跑迁移能补回，数据不丢。
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_PosScreenMessageReceipt_Notify ON dbo.PosScreenMessageReceipt;");
+        await AssertVerifyFailsAsync(53214);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        // 幂等索引被换成不带过滤条件的普通索引：同样拦住。
+        await ExecuteNonQueryAsync(main, """
+            DROP INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage;
+            CREATE NONCLUSTERED INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage (ClientRequestId);
+            """);
+        await AssertVerifyFailsAsync(53214);
+        await ExecuteNonQueryAsync(main, """
+            SET QUOTED_IDENTIFIER ON;
+            DROP INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage;
+            CREATE UNIQUE NONCLUSTERED INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage (ClientRequestId) WHERE ClientRequestId IS NOT NULL;
+            """);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'PosMessages.View';");
+        await AssertVerifyFailsAsync(53215);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 0 WHERE Code = N'PosMessages.View';");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessage DROP CONSTRAINT CK_PosScreenMessage_AckMode;");
+        await AssertVerifyFailsAsync(53213);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessage ADD CONSTRAINT CK_PosScreenMessage_AckMode CHECK (AckMode IN (N'any', N'each'));");
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            ALTER TABLE dbo.PosScreenMessageClient DROP CONSTRAINT PK_PosScreenMessageClient;
+            ALTER TABLE dbo.PosScreenMessageClient ADD CONSTRAINT PK_PosScreenMessageClient PRIMARY KEY CLUSTERED (DeviceCode, StoreCode);
+            """);
+        await AssertVerifyFailsAsync(53212);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessageImage ALTER COLUMN DownloadUrl nvarchar(500) NULL;");
+        await AssertVerifyFailsAsync(53211);
+        Assert.Equal(3, await mainDb.Ado.GetIntAsync("SELECT COUNT(*) FROM dbo.PosScreenMessage"));
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 收银屏消息服务_真实SQLServer_并发重复提交只落一条_列表筛选_撤回_确认后只推一次()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        var mainDb = databases.CreateMainContext().Db;
+        var posmDb = databases.CreatePosmContext().Db;
+        // 分店表和设备登记表不归这次迁移管，测试库里用 InitTables 现建。
+        mainDb.CodeFirst.InitTables<Store>();
+        posmDb.CodeFirst.InitTables<POSM_设备注册信息表>();
+        await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
+            .ExecuteCommandAsync();
+        foreach (var (code, system) in new[] { ("POS_1042_0001", "Windows"), ("POS_1042_0002", "AndroidTablet") })
+        {
+            await posmDb.Insertable(new POSM_设备注册信息表
+            {
+                设备硬件识别码 = $"hw-{code}",
+                系统设备编号 = code,
+                分店代码 = "1042",
+                设备类型 = "POS",
+                设备系统 = system,
+                设备状态 = 1,
+                设备授权码 = "auth",
+            }).ExecuteCommandAsync();
+        }
+
+        var storage = new TencentCloudUploadService(
+            Microsoft.Extensions.Options.Options.Create(new BlazorApp.Api.Models.TencentCloudSettings
+            {
+                SecretId = "id",
+                SecretKey = "key",
+                BucketName = "bucket",
+                Region = "region",
+            }),
+            NullLogger<TencentCloudUploadService>.Instance,
+            new HttpClient());
+        // 每次新建一套上下文 = 各用各的数据库连接，和线上每个请求一个作用域一样。
+        BlazorApp.Api.Services.PosMessages.PosMessageService CreateService() => new(
+            databases.CreateMainContext(),
+            databases.CreatePosmContext(),
+            storage,
+            TimeProvider.System,
+            NullLogger<BlazorApp.Api.Services.PosMessages.PosMessageService>.Instance);
+        var manager = new BlazorApp.Api.Services.PosMessages.PosMessageActor("user-1", "amy", "Amy Chen", false, ["1042"], true);
+        BlazorApp.Shared.DTOs.SendPosMessageRequest Request(string clientRequestId, string ackMode) => new()
+        {
+            ClientRequestId = clientRequestId,
+            StoreCode = "1042",
+            TargetAllDevices = true,
+            Body = "今天下班前把促销牌换掉",
+            AckMode = ackMode,
+            Expiry = "24h",
+        };
+
+        // 同一个 clientRequestId 六路并发提交：过滤唯一索引只放进一条，其余五路都拿到同一条消息，没有一路报错。
+        // 主库连接默认带 WITH (NOLOCK)：幂等检查如果脏读，会读到别的请求还没提交、马上被唯一索引拒掉的行，
+        // 把一条不存在的消息当成功返回——这里专门防它（服务里这几张表一律读已提交）。
+        var results = await Task.WhenAll(Enumerable.Range(0, 6)
+            .Select(_ => Task.Run(() => CreateService().SendAsync(manager, Request("req-race", "any"), default))));
+        Assert.All(results, result => Assert.True(result.Success, result.Message));
+        var messageId = Assert.Single(results.Select(result => result.Data!.Id).Distinct());
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync("SELECT COUNT(*) FROM dbo.PosScreenMessage"));
+        Assert.Equal(2, results[0].Data!.Counts.Total);
+        Assert.Equal("active", results[0].Data!.Status);
+
+        var second = await CreateService().SendAsync(manager, Request("req-2", "each"), default);
+        Assert.True(second.Success, second.Message);
+
+        // POS API 写回执：第一条消息在一台设备上被确认。
+        await ExecuteNonQueryAsync(main, $"""
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc, AckedAtUtc, AckedByCashierName)
+            VALUES (N'{messageId}', N'POS_1042_0001', N'1042', N'Windows', SYSUTCDATETIME(), SYSUTCDATETIME(), N'Bob');
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc)
+            VALUES (N'{messageId}', N'POS_1042_0002', N'1042', N'AndroidTablet', SYSUTCDATETIME());
+            """);
+        var detail = (await CreateService().GetAsync(manager, messageId, default)).Data!;
+        Assert.Equal("acked", detail.Status);
+        Assert.Equal(["acked", "dismissedByPeer"], detail.Receipts.Select(item => item.State));
+        Assert.Equal("Bob", detail.Receipts[0].AckedByCashierName);
+        Assert.Equal("Glendale", detail.StoreName);
+
+        // 列表：显示中 / 已结束在真 SQL Server 上的筛选与计数；撤回后进「已结束」。
+        var active = (await CreateService().ListAsync(manager, "active", null, 1, 20, default)).Data!;
+        Assert.Equal([second.Data!.Id], active.Items.Select(item => item.Id));
+        var revoked = await CreateService().RevokeAsync(manager, second.Data.Id, default);
+        Assert.True(revoked.Success, revoked.Message);
+        Assert.Equal("revoked", revoked.Data!.Status);
+        var ended = (await CreateService().ListAsync(manager, "ended", null, 1, 20, default)).Data!;
+        Assert.Equal(2, ended.Total);
+        Assert.Equal(
+            new[] { messageId, second.Data.Id }.Order(),
+            ended.Items.Select(item => item.Id).Order());
+        Assert.Empty((await CreateService().ListAsync(manager, "active", null, 1, 20, default)).Data!.Items);
+        Assert.Equal(2, (await CreateService().ListAsync(manager, null, "1042", 1, 1, default)).Data!.Total);
+        Assert.Equal(
+            BlazorApp.Api.Services.PosMessages.PosMessageErrorCodes.Forbidden,
+            (await CreateService().GetAsync(manager with { StoreCodes = ["9999"] }, messageId, default)).ErrorCode);
+
+        // 确认后推送给发送人：any 模式只推一次，推完写标记，再跑不重复。
+        var publisher = new PosMessageRecordingPublisher();
+        BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier CreateNotifier() => new(
+            databases.CreateMainContext(),
+            publisher,
+            TimeProvider.System,
+            NullLogger<BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier>.Instance);
+        Assert.Equal(1, await CreateNotifier().RunOnceAsync(default));
+        Assert.Equal(0, await CreateNotifier().RunOnceAsync(default));
+        var notification = Assert.Single(publisher.Requests);
+        Assert.Equal($"pos-message:ack:{messageId}", notification.DedupeKey);
+        Assert.Equal(["user-1"], notification.Audience.UserGuids);
+        Assert.Equal("POS_1042_0001", notification.Data!["deviceCode"]);
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.PosScreenMessageReceipt WHERE SenderNotifiedAtUtc IS NOT NULL"));
+    }
+
+    private sealed class PosMessageRecordingPublisher : BlazorApp.Api.Features.Notifications.INotificationPublisher
+    {
+        public List<BlazorApp.Api.Features.Notifications.NotificationPublishRequest> Requests { get; } = new();
+
+        public Task<BlazorApp.Api.Features.Notifications.NotificationPublishResult> PublishAsync(
+            BlazorApp.Api.Features.Notifications.NotificationPublishRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new BlazorApp.Api.Features.Notifications.NotificationPublishResult(
+                Guid.NewGuid().ToString("N"), 1, Deduplicated: false));
+        }
+
+        public Task<bool> RevokeAsync(string dedupeKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 客显广告投放设备表_可重复执行_旧版POS的InitTables不影响_二选一约束_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

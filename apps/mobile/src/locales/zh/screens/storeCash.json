@@ -296,7 +296,7 @@
     "full": "已达上限 {{max}} 张，点「完成」返回。",
     "captureFailed": "这张没拍成，请重试。",
     "permissionTitle": "需要相机权限",
-    "permissionDescription": "拍摄存单与收据需要使用相机。",
+    "permissionDescription": "拍照需要使用相机。",
     "grantPermission": "允许使用相机",
     "openSettings": "去系统设置"
   },

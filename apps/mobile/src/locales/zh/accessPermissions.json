@@ -371,6 +371,14 @@
       "name": "管理收银端设置",
       "description": "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 修改全局、门店、设备的收银端设置并下发到收银机"
     },
+    "PosMessages.View": {
+      "name": "查看收银屏消息",
+      "description": "员工 App「收银屏消息」- 查看发给门店收银设备的消息和每台设备的回执"
+    },
+    "PosMessages.Send": {
+      "name": "发送收银屏消息",
+      "description": "员工 App「收银屏消息」- 给门店收银设备发送、撤回消息"
+    },
     "SalesOrders.View": {
       "name": "查看 POS 订单",
       "description": "移动端「POS 订单」- 按分店、日期与订单类型查看 POS 订单、明细及发票"

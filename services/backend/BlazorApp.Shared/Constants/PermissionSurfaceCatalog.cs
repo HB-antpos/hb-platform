@@ -129,6 +129,9 @@ namespace BlazorApp.Shared.Constants
             "InstallmentOrders.View",
             "LocalPurchase.MobileView",
             "Orders.Create",
+            // 收银屏消息：目前只有员工 App 有页面（给门店收银设备发消息、看回执）。
+            "PosMessages.Send",
+            "PosMessages.View",
             "SalesOrders.View",
             "SeasonalProductInsights.View",
             "StoreProducts.EditName",

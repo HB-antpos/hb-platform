@@ -165,6 +165,10 @@ public static class ServiceRegistration
         services.AddScoped<IStoreReceiptProfileReleaseService, StoreReceiptProfileReleaseService>();
         services.AddScoped<IPosSettingsRepository, SqlSugarPosSettingsRepository>();
         services.AddScoped<IPosSettingsSyncService, PosSettingsSyncService>();
+        // 收银屏消息：服务与仓储跟随请求；「设备支持本功能」登记的节流表是进程内单例（10 分钟才写一次库）。
+        services.AddSingleton<ScreenMessageClientThrottle>();
+        services.AddScoped<IScreenMessageRepository, SqlSugarScreenMessageRepository>();
+        services.AddScoped<IScreenMessageService, ScreenMessageService>();
         // 收银入口：分店首选入口的下发（20 秒进程内缓存，单例）与设备实际入口的回显（节流表，单例）。
         services.AddSingleton<StoreApiEntryModeCache>();
         services.AddSingleton<DeviceApiEntryThrottle>();

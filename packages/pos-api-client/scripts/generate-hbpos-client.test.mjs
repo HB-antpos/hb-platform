@@ -9,11 +9,11 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 141, "共享 OpenAPI 必须锁定当前 141 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 143, "共享 OpenAPI 必须锁定当前 143 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  337,
-  "共享 OpenAPI 必须锁定当前 337 个 schema",
+  344,
+  "共享 OpenAPI 必须锁定当前 344 个 schema",
 );
 
 for (const route of [
@@ -23,6 +23,9 @@ for (const route of [
   "/api/v1/stores/current/receipt-profile",
   "/api/v1/stores/current/receipt-profile/sync",
   "/api/v1/stores/current/receipt-profile/ack",
+  // 收银屏消息：收银端拉取待显示的消息、按住确认后回执。
+  "/api/v1/stores/current/screen-messages/pending",
+  "/api/v1/stores/current/screen-messages/{id}/ack",
   "/api/v1/app-updates/pos-ipad",
   // 安卓平板 OTA 决策（只认 AndroidTablet 设备，响应带 androidUpdateId）。
   "/api/v1/app-updates/pos-ipad/android-ota",

@@ -1,0 +1,49 @@
+namespace Hbpos.Contracts.ScreenMessages;
+
+/// <summary>
+/// 收银屏消息的接口数据结构：总部 / 店长在员工 App 里给门店收银设备发文字和图片，
+/// 收银端（Windows 收银、大屏平板）轮询拉取并常驻显示，店员按住确认后回执。
+/// 新增字段只能追加在末尾并带默认值，保证新旧客户端与服务端互相兼容。
+/// </summary>
+public sealed record PosScreenMessageImageDto(
+    string Id,
+    // 发送时由主后台签好的私有下载地址，有效期覆盖消息的显示截止时间；收银端直接下载，不带设备凭据。
+    string Url,
+    int? Width,
+    int? Height);
+
+public sealed record PosScreenMessageDto(
+    string Id,
+    string Body,
+    bool IsUrgent,
+    string SenderName,
+    // true = 发给本店全部收银设备；false = 只发给指定的几台（本机在其中）。只用于卡片上的说明文字。
+    bool TargetAllDevices,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    IReadOnlyList<PosScreenMessageImageDto> Images);
+
+/// <summary>
+/// 待确认消息的轮询响应。Changed 为 false 表示客户端手里的指纹已是最新，不带 Messages；
+/// 为 true 时 Messages 是本机当前应当显示的全部消息（最早的在前），不在列表里的要从屏幕上撤掉
+/// （已被撤回、已过期，或「一台确认即可」的消息已被同店另一台确认）。
+/// </summary>
+public sealed record PosScreenMessageSyncDto(
+    bool Changed,
+    string Hash,
+    IReadOnlyList<PosScreenMessageDto>? Messages,
+    DateTimeOffset ServerTimeUtc);
+
+/// <summary>
+/// 确认回执。收银员信息取本机当前登录的收银员，登录页（没人登录）确认时两项都为空。
+/// MinimizeCount 是这条消息在本机被手动点「先收银」收起的次数。
+/// </summary>
+public sealed record PosScreenMessageAckRequest(
+    string? CashierId,
+    string? CashierName,
+    int MinimizeCount = 0,
+    string? AppVersion = null);
+
+public sealed record PosScreenMessageAckResultDto(
+    string Id,
+    DateTimeOffset AckedAtUtc);

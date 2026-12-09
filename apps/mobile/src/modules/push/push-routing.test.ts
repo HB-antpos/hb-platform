@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { buildFaceHubRoute, parseFaceHubParams, resolveFaceHubActiveTab, type FaceHubTabKey } from "../navigation/face-hub";
 import { buildDeviceAgentDetailHref, buildDeviceAgentListHref } from "../device-agent/routes";
 import { resolveNotificationTarget } from "../notifications/logic";
+import { buildPosMessageDetailHref, POS_MESSAGES_ROUTES } from "../pos-messages/routes";
 import {
   FACE_HIT_PUSH_PARAMS,
   PUSH_TYPE_DEVICE_AGENT_PREFIX,
@@ -186,6 +187,42 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
     resolveNotificationTarget({ type: "device-agent.battery-daily" }, { canViewHits: true, canViewList: true, canOpenDeviceAgent: false }),
     { kind: "none" },
   );
+}
+
+// 收银屏消息被确认（pos-message.acknowledged，不在敏感前缀里，推送 data 带 messageId）→ 这条消息的详情；
+// messageId 缺失或不合法 → 通知收件箱。与收件箱里点同一条通知落在同一页。
+{
+  const messageId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const detail = { kind: "pos-messages", href: `/pos-messages/detail?id=${messageId}` } as const;
+  const data = { notificationId: "n1", type: "pos-message.acknowledged", messageId, storeCode: "1013", deviceCode: "POS_1013_0256" };
+  assert.deepEqual(resolvePushTarget("pos-message.acknowledged", data), detail);
+  assert.deepEqual(resolvePushTarget("  pos-message.acknowledged ", data), detail, "类型前后空白容忍");
+  assert.deepEqual(resolvePushTarget("pos-message.acknowledged", { ...data, messageId: ` ${messageId.toUpperCase()} ` }), detail, "编号去空白、转小写");
+  for (const bad of [
+    undefined,
+    null,
+    "messageId",
+    {},
+    { notificationId: "n1", type: "pos-message.acknowledged" },
+    { ...data, messageId: "" },
+    { ...data, messageId: 42 },
+    { ...data, messageId: "../pos-messages/new" },
+    { ...data, messageId: messageId.replace(/-/g, "") },
+    { ...data, messageId: `${messageId}/revoke` },
+  ]) {
+    assert.deepEqual(resolvePushTarget("pos-message.acknowledged", bad), INBOX, `data=${JSON.stringify(bad)} 落到收件箱`);
+  }
+  // 只认这一个类型：同前缀的其它类型（将来新增的）仍落收件箱，等有了明确去向再加。
+  assert.deepEqual(resolvePushTarget("pos-message.something-new", data), INBOX);
+  assert.deepEqual(resolvePushTarget("pos-message.", data), INBOX);
+
+  const canOpen = { canViewHits: false, canViewList: false, canOpenDeviceAgent: false, canOpenPosMessages: true };
+  const inboxTarget = resolveNotificationTarget({ type: "pos-message.acknowledged", data: { messageId, storeCode: "1013", deviceCode: "POS_1013_0256" } }, canOpen);
+  assert.deepEqual(inboxTarget, { kind: "route", routeName: "pos-message-detail", params: { messageId } });
+  if (inboxTarget.kind === "route" && inboxTarget.routeName === "pos-message-detail") {
+    assert.equal(buildPosMessageDetailHref(inboxTarget.params.messageId), detail.href, "推送与收件箱同一落点");
+  }
+  assert.ok(detail.href.startsWith(`${POS_MESSAGES_ROUTES.detail}?`));
 }
 
 console.log("push-routing.test.ts: ok");

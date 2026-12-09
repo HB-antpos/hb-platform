@@ -149,4 +149,10 @@ public static class AppNotificationTypes
     /// DeviceRegistration.DeviceAgent.ViewPhoto 的人。Data 带 deviceId、caseId、commandId，不含照片。
     /// </summary>
     public const string DeviceAgentLostPhotoUploaded = "device-agent.lost-photo-uploaded";
+
+    /// <summary>
+    /// 收银屏消息已被收银设备确认，只发给发送人。「一台确认即可」的消息只在第一台确认时发一次，「每台都要确认」的每台各发一次。
+    /// 正文为英文，只带确认人、设备编号与门店，不含消息正文。Data 带 messageId、storeCode、deviceCode，App 点开跳到该条消息的详情。
+    /// </summary>
+    public const string PosMessageAcknowledged = "pos-message.acknowledged";
 }

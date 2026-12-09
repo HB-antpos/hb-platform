@@ -145,6 +145,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string DeviceAgentLostModeMigrationId = "20261207.001-device-agent-lost-mode";
     internal const string AdvertisementDeviceTargetMigrationId = "20261207.002-advertisement-device-target";
     internal const string TemporaryAccessGrantMigrationId = "20261207.003-temporary-access-grant";
+    // 收银屏消息：五张新表 + 两个权限码，要先于 POS API 与主 API 上线。
+    internal const string PosScreenMessageMigrationId = "20261209.001-pos-screen-message";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -636,6 +638,11 @@ internal sealed class SchemaMigrationCoordinator
             TemporaryAccessGrantMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyTemporaryAccessGrantAsync(cancellationToken)
+        ),
+        new(
+            PosScreenMessageMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPosScreenMessageAsync(cancellationToken)
         ),
     ];
 

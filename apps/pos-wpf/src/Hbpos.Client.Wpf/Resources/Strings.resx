@@ -2289,4 +2289,32 @@ Logged with reference {1}</value></data>
   <data name="settings.hibernateTest.title" xml:space="preserve"><value>Hibernate test (wakes in about 2 minutes)</value></data>
   <data name="settings.hibernateTest.help" xml:space="preserve"><value>Try this on the PC before turning on overnight hibernate: after the safety check and a 60-second countdown it really hibernates and should wake up by itself in about 2 minutes. If it doesn't, this PC can't do timed wake-up, so leave overnight hibernate off for it.</value></data>
   <data name="settings.hibernateTest.button" xml:space="preserve"><value>Hibernate test</value></data>
+  <data name="screenMessage.title" xml:space="preserve"><value>Head office message</value></data>
+  <data name="screenMessage.urgent" xml:space="preserve"><value>Urgent</value></data>
+  <data name="screenMessage.sender.fallback" xml:space="preserve"><value>Head office</value></data>
+  <data name="screenMessage.card.subtitleAll" xml:space="preserve"><value>{0} sent this to every till in this store</value></data>
+  <data name="screenMessage.card.subtitleThis" xml:space="preserve"><value>{0} sent this to this till</value></data>
+  <data name="screenMessage.age.justNow" xml:space="preserve"><value>Just now</value></data>
+  <data name="screenMessage.age.minutes" xml:space="preserve"><value>{0} min ago</value></data>
+  <data name="screenMessage.age.hours" xml:space="preserve"><value>{0} h ago</value></data>
+  <data name="screenMessage.age.days" xml:space="preserve"><value>{0} d ago</value></data>
+  <data name="screenMessage.unconfirmed.justNow" xml:space="preserve"><value>Just in, not confirmed yet</value></data>
+  <data name="screenMessage.unconfirmed.minutes" xml:space="preserve"><value>{0} min without confirmation</value></data>
+  <data name="screenMessage.unconfirmed.hours" xml:space="preserve"><value>{0} h without confirmation</value></data>
+  <data name="screenMessage.unconfirmed.days" xml:space="preserve"><value>{0} d without confirmation</value></data>
+  <data name="screenMessage.card.later" xml:space="preserve"><value>Serve first</value></data>
+  <data name="screenMessage.card.laterHint" xml:space="preserve"><value>Moves to the status bar. It won't go away.</value></data>
+  <data name="screenMessage.card.hold" xml:space="preserve"><value>Hold 2 seconds to confirm you've seen it</value></data>
+  <data name="screenMessage.card.holding" xml:space="preserve"><value>Keep holding…</value></data>
+  <data name="screenMessage.card.confirming" xml:space="preserve"><value>Confirming…</value></data>
+  <data name="screenMessage.card.ackFailed" xml:space="preserve"><value>No connection. Try again shortly.</value></data>
+  <data name="screenMessage.card.ackNoticeCashier" xml:space="preserve"><value>The sender will see: {0} saw this on {1}</value></data>
+  <data name="screenMessage.card.ackNoticeDevice" xml:space="preserve"><value>The sender will see: {0} has seen this</value></data>
+  <data name="screenMessage.card.cannotDismiss" xml:space="preserve"><value>Esc, Enter and tapping outside won't close this</value></data>
+  <data name="screenMessage.card.imageEnlarge" xml:space="preserve"><value>Tap to enlarge</value></data>
+  <data name="screenMessage.card.imageLoading" xml:space="preserve"><value>Loading image…</value></data>
+  <data name="screenMessage.card.imageFailed" xml:space="preserve"><value>Image didn't download</value></data>
+  <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 image</value></data>
+  <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} images</value></data>
+  <data name="screenMessage.strip.view" xml:space="preserve"><value>View</value></data>
 </root>

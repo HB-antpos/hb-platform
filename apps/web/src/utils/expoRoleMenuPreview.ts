@@ -175,6 +175,7 @@ const TAB_PATHS: Record<string, string> = {
   'store-vouchers': '/(shell)/store-vouchers',
   'store-cash': '/(shell)/store-cash',
   'pos-settings': '/(shell)/pos-settings',
+  'pos-messages': '/(shell)/pos-messages',
   'seasonal-cards': '/(shell)/seasonal-cards',
   'attendance-personal': '/(shell)/attendance-personal',
   'attendance-management': '/(shell)/attendance-management',
@@ -231,6 +232,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'store-vouchers': { zhTitle: '门店代金券', enTitle: 'Vouchers' },
   'store-cash': { zhTitle: '现金', enTitle: 'Cash' },
   'pos-settings': { zhTitle: '收银端设置', enTitle: 'POS Settings' },
+  'pos-messages': { zhTitle: '收银屏消息', enTitle: 'POS Screen Messages' },
   'seasonal-cards': { zhTitle: '节日贺卡', enTitle: 'Seasonal Cards' },
   'attendance-personal': { zhTitle: '考勤', enTitle: 'Attendance' },
   'attendance-management': { zhTitle: '考勤管理', enTitle: 'Attendance Management' },
@@ -494,6 +496,16 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     permissionCodes: [P.PosSettings.View],
     order: 54,
     ...ROUTE_LABELS['pos-settings'],
+  },
+  {
+    routeName: 'pos-messages',
+    titleKey: 'tabs.posMessages',
+    icon: 'bullhorn-outline',
+    // 与后端 FullAppMenu 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
+    // order 与下一项（attendance-personal）同为 55：排序是稳定的，按书写顺序紧跟在 pos-settings 后面。
+    permissionCodes: [P.PosMessages.View],
+    order: 55,
+    ...ROUTE_LABELS['pos-messages'],
   },
   {
     routeName: 'attendance-personal',

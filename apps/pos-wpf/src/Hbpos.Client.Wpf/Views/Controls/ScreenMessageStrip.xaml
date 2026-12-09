@@ -1,0 +1,103 @@
+<UserControl x:Class="Hbpos.Client.Wpf.Views.Controls.ScreenMessageStrip"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Focusable="False"
+             IsTabStop="False"
+             KeyboardNavigation.TabNavigation="None"
+             AutomationProperties.AutomationId="ScreenMessageStrip">
+    <!-- 收银屏消息条：DataContext 为 ScreenMessageViewModel。盖住整条底部状态栏（42 高），不挡任何页面按钮；
+         点任意位置展开成大卡片。整条不接收键盘焦点，回车和扫码枪都碰不到它。
+         底色用各配色都有的提醒色，文字用各配色里都是深色的反色面，八套配色下都看得清。 -->
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="StripTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="14.5" />
+            <Setter Property="Foreground" Value="{DynamicResource PosInverseSurfaceBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <Button Command="{Binding ExpandCommand}"
+            Focusable="False"
+            IsTabStop="False"
+            Cursor="Hand"
+            AutomationProperties.AutomationId="ScreenMessageStripButton">
+        <Button.Template>
+            <ControlTemplate TargetType="Button">
+                <ContentPresenter />
+            </ControlTemplate>
+        </Button.Template>
+        <Border Background="{DynamicResource PosWarningBrush}"
+                BorderBrush="{DynamicResource PosWarningStrongBrush}"
+                BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Background="{DynamicResource PosPrimaryBrush}" Padding="14,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <materialDesign:PackIcon Kind="BullhornOutline"
+                                                 Width="19"
+                                                 Height="19"
+                                                 Margin="0,0,6,0"
+                                                 VerticalAlignment="Center"
+                                                 Foreground="White" />
+                        <TextBlock Text="{loc:Loc screenMessage.title}"
+                                   FontSize="14.5"
+                                   FontWeight="Bold"
+                                   Foreground="White"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Column="1"
+                           Margin="12,0,0,0"
+                           Text="{Binding StripSenderText}"
+                           Style="{StaticResource StripTextStyle}"
+                           FontWeight="Bold" />
+
+                <TextBlock Grid.Column="2"
+                           Margin="12,0"
+                           Text="{Binding StripBodyText}"
+                           Style="{StaticResource StripTextStyle}"
+                           TextTrimming="CharacterEllipsis" />
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <materialDesign:PackIcon Kind="ImageOutline"
+                                             Width="15"
+                                             Height="15"
+                                             Margin="0,0,4,0"
+                                             VerticalAlignment="Center"
+                                             Foreground="{DynamicResource PosInverseSurfaceBrush}"
+                                             Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Text="{Binding StripStatusText}"
+                               Style="{StaticResource StripTextStyle}"
+                               FontSize="13.5"
+                               FontWeight="SemiBold" />
+                </StackPanel>
+
+                <Border Grid.Column="4"
+                        Height="30"
+                        Margin="12,0,6,0"
+                        Padding="14,0"
+                        CornerRadius="6"
+                        Background="{DynamicResource PosInverseSurfaceBrush}"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{loc:Loc screenMessage.strip.view}"
+                               FontSize="13.5"
+                               FontWeight="Bold"
+                               Foreground="White"
+                               VerticalAlignment="Center" />
+                </Border>
+            </Grid>
+        </Border>
+    </Button>
+</UserControl>

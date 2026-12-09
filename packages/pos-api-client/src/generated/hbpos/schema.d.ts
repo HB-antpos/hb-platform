@@ -5248,6 +5248,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stores/current/screen-messages/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    knownHash?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                        "application/json": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                        "text/json": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/screen-messages/{id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PosScreenMessageAckRequest"];
+                    "text/json": components["schemas"]["PosScreenMessageAckRequest"];
+                    "application/*+json": components["schemas"]["PosScreenMessageAckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                        "application/json": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                        "text/json": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/square/token": {
         parameters: {
             query?: never;
@@ -8428,6 +8512,57 @@ export interface components {
         PosIpadOtaUpdateResponseApiResult: {
             success?: boolean;
             data?: components["schemas"]["PosIpadOtaUpdateResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        PosScreenMessageAckRequest: {
+            cashierId?: string | null;
+            cashierName?: string | null;
+            /** Format: int32 */
+            minimizeCount?: number;
+            appVersion?: string | null;
+        };
+        PosScreenMessageAckResultDto: {
+            id?: string | null;
+            /** Format: date-time */
+            ackedAtUtc?: string;
+        };
+        PosScreenMessageAckResultDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosScreenMessageAckResultDto"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        PosScreenMessageDto: {
+            id?: string | null;
+            body?: string | null;
+            isUrgent?: boolean;
+            senderName?: string | null;
+            targetAllDevices?: boolean;
+            /** Format: date-time */
+            createdAtUtc?: string;
+            /** Format: date-time */
+            expiresAtUtc?: string;
+            images?: components["schemas"]["PosScreenMessageImageDto"][] | null;
+        };
+        PosScreenMessageImageDto: {
+            id?: string | null;
+            url?: string | null;
+            /** Format: int32 */
+            width?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+        };
+        PosScreenMessageSyncDto: {
+            changed?: boolean;
+            hash?: string | null;
+            messages?: components["schemas"]["PosScreenMessageDto"][] | null;
+            /** Format: date-time */
+            serverTimeUtc?: string;
+        };
+        PosScreenMessageSyncDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosScreenMessageSyncDto"];
             errorCode?: string | null;
             message?: string | null;
         };
