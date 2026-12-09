@@ -26,6 +26,9 @@ import type {
   SyncProductsToStoresRequest,
   SyncProductsToStoresJobResult,
   SyncProductsToStoresJobStatus,
+  SyncProductsToStoresMode,
+  SyncProductsToStoresPreview,
+  SyncProductsToStoresPriceTaskSummary,
   SyncProductsToStoresResult,
 } from '../types/posProduct'
 import { SUPPLIER_CATEGORY_SOURCES, type SupplierCategorySource } from '../types/localSupplierCategory'
@@ -608,6 +611,81 @@ function normalizeSyncProductsToStoresResult(raw: unknown): SyncProductsToStores
     successCount: Number(raw.successCount ?? createdCount + updatedCount),
     errors,
     message: typeof raw.message === 'string' ? raw.message : undefined,
+    mode: normalizeSyncProductsToStoresMode(raw.mode),
+    storeRetailPriceCreatedCount: readOptionalCount(raw.storeRetailPriceCreatedCount),
+    storeRetailPriceUpdatedCount: readOptionalCount(raw.storeRetailPriceUpdatedCount),
+    skippedSpecialCount: readOptionalCount(raw.skippedSpecialCount),
+    failedStoreCodes: readStringList(raw.failedStoreCodes),
+    priceTasks: normalizeSyncProductsToStoresPriceTaskSummary(raw.priceTasks),
+    priceTaskError: typeof raw.priceTaskError === 'string' && raw.priceTaskError ? raw.priceTaskError : null,
+  }
+}
+
+function readOptionalCount(value: unknown): number | undefined {
+  const parsed = Number(value)
+  return value === undefined || value === null || !Number.isFinite(parsed) ? undefined : parsed
+}
+
+function readStringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.length > 0) : []
+}
+
+/** 未知模式按「直接改价」处理，与后端 ProductStoreSyncModes.Normalize 一致。 */
+function normalizeSyncProductsToStoresMode(value: unknown): SyncProductsToStoresMode {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'notifystores' ? 'NotifyStores' : 'DirectUpdate'
+}
+
+function normalizeSyncProductsToStoresPriceTaskSummary(raw: unknown): SyncProductsToStoresPriceTaskSummary | null {
+  if (!isRecord(raw)) {
+    // null = 任务表不可用或没评估（例如没勾零售价 / 折扣），页面不显示「换标签任务」块。
+    return null
+  }
+  const count = (value: unknown) => Number(value ?? 0) || 0
+  return {
+    labelOnlyCreated: count(raw.labelOnlyCreated),
+    priceUpdateCreated: count(raw.priceUpdateCreated),
+    refreshed: count(raw.refreshed),
+    convertedToLabelOnly: count(raw.convertedToLabelOnly),
+    closed: count(raw.closed),
+    unchanged: count(raw.unchanged),
+    notNotified: count(raw.notNotified),
+    labelOnlyStoreCodes: readStringList(raw.labelOnlyStoreCodes),
+    priceUpdateStoreCodes: readStringList(raw.priceUpdateStoreCodes),
+  }
+}
+
+function normalizeSyncProductsToStoresPreview(payload: unknown): SyncProductsToStoresPreview {
+  const raw = unwrapApiData(payload) as Record<string, unknown> | null
+  const data = isRecord(raw) ? raw : {}
+  const count = (value: unknown) => Number(value ?? 0) || 0
+  const storeRecordCounts: Record<string, number> = {}
+  if (isRecord(data.storeRecordCounts)) {
+    for (const [storeCode, value] of Object.entries(data.storeRecordCounts)) {
+      storeRecordCounts[storeCode] = count(value)
+    }
+  }
+  return {
+    mode: normalizeSyncProductsToStoresMode(data.mode),
+    totalProducts: count(data.totalProducts),
+    totalStores: count(data.totalStores),
+    totalRows: count(data.totalRows),
+    labelOnlyCount: count(data.labelOnlyCount),
+    priceUpdateCount: count(data.priceUpdateCount),
+    unchangedCount: count(data.unchangedCount),
+    updatedCount: count(data.updatedCount),
+    createdCount: count(data.createdCount),
+    skippedSpecialCount: count(data.skippedSpecialCount),
+    specialNoTaskCount: count(data.specialNoTaskCount),
+    notNotifiedCount: count(data.notNotifiedCount),
+    taskClosedCount: count(data.taskClosedCount),
+    retailChangedStoreCount: count(data.retailChangedStoreCount),
+    priceTasksAvailable: data.priceTasksAvailable !== false,
+    rowsTruncated: data.rowsTruncated === true,
+    rows: Array.isArray(data.rows) ? (data.rows.filter(isRecord) as unknown as SyncProductsToStoresPreview['rows']) : [],
+    products: Array.isArray(data.products)
+      ? (data.products.filter(isRecord) as unknown as SyncProductsToStoresPreview['products'])
+      : [],
+    storeRecordCounts,
   }
 }
 
@@ -749,6 +827,22 @@ export async function syncProductsToStores(syncRequest: SyncProductsToStoresRequ
     syncRequest,
   )
   return unwrapApiData(response)
+}
+
+/**
+ * 同步到分店预览：只读，不写库。storeCodes 为空时只返回商品主档值和各店已有记录数（弹窗打开时用来标「无记录」）。
+ */
+export async function previewSyncProductsToStores(
+  syncRequest: SyncProductsToStoresRequest,
+  signal?: AbortSignal,
+): Promise<SyncProductsToStoresPreview> {
+  const response = await request.post<ApiResponse<unknown>>(
+    `${API_BASE}/sync-to-stores/preview`,
+    syncRequest,
+    { signal },
+  )
+  assertApiSuccess(response, '预览同步到分店失败')
+  return normalizeSyncProductsToStoresPreview(response)
 }
 
 export async function startSyncProductsToStoresJob(

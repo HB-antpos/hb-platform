@@ -76,6 +76,135 @@
         "columnCurrent": "Current name",
         "columnNew": "New English name",
         "sourceText": "No photo, translated from name"
+      },
+      "syncToStoresDialog": {
+        "title": "Sync to stores",
+        "selectedProducts": "{{count}} product(s) selected",
+        "productList": "{{count}} product(s): {{items}}",
+        "noPermission": "You need the \"Sync to other stores\" permission. Please contact an administrator.",
+        "footerHint": "Runs in the background after you submit; you can close this dialog.",
+        "cancel": "Cancel",
+        "confirm": "Sync to {{count}} store(s)",
+        "yes": "Yes",
+        "no": "No",
+        "none": "None",
+        "empty": "Empty",
+        "stores": {
+          "title": "Target stores",
+          "selected": "{{selected}} / {{total}} selected",
+          "selectAll": "Select all ({{count}})",
+          "onlyWithRecords": "Only stores that have it ({{count}})",
+          "search": "Search stores",
+          "noRecord": "No record",
+          "empty": "No stores available"
+        },
+        "fields": {
+          "title": "What to sync",
+          "hint": "Values on the right come from Product management",
+          "field": "Field",
+          "master": "Product value",
+          "affectsLabel": "Affects label",
+          "purchasePrice": "Cost price",
+          "retailPrice": "Retail price",
+          "discountRate": "Discount",
+          "discountRateNote": "(suggested discount)",
+          "isAutoPricing": "Auto pricing",
+          "isSpecialProduct": "Special product flag",
+          "isSpecialProductNote": "(overwrites store flag)",
+          "perProduct": "Per product",
+          "discountNotSet": "Not set · skipped",
+          "emptySkip": "Empty · skipped"
+        },
+        "mode": {
+          "title": "Sync mode",
+          "DirectUpdate": {
+            "title": "Update prices now",
+            "description": "Store prices change right away and the register charges the new price. Stores whose price changed get a \"Label only\" task to swap the shelf label."
+          },
+          "NotifyStores": {
+            "title": "Ask stores to update",
+            "description": "Store retail price and discount stay as they are. Stores with a different price get a \"Price update\" task; staff tap \"Update and print\" to change the price and label together. Cost price and auto pricing are still written directly."
+          },
+          "onlyFillEmpty": "Only fill empty values (keep existing store values)"
+        },
+        "options": {
+          "skipSpecial": "Skip records the store marked as special products (store-set prices)",
+          "createTasks": "Create label tasks for stores whose price changed (off = change prices without notifying stores)",
+          "createTasksNotify": "Send \"Price update\" tasks to stores with a different price (required in this mode)"
+        },
+        "preview": {
+          "title": "Impact preview",
+          "hint": "Calculated from current data; the latest values are used when you submit",
+          "noFields": "Select at least one field to sync",
+          "noStores": "Select stores to see how each store will change",
+          "failed": "Failed to load the preview",
+          "truncated": "{{total}} rows, showing the first {{shown}}; totals above cover all rows",
+          "total": "{{total}} rows"
+        },
+        "stats": {
+          "labelOnly": "Price changed · label task",
+          "priceUpdate": "Price update task",
+          "unchanged": "Label unchanged · no task",
+          "created": "New store records",
+          "skippedSpecial": "Special products (no task)",
+          "notNotified": "Different but not notified",
+          "taskClosed": "Existing task closed"
+        },
+        "columns": {
+          "store": "Store",
+          "item": "Item no.",
+          "retail": "Retail price",
+          "purchase": "Cost price",
+          "discount": "Discount",
+          "autoPricing": "Auto pricing",
+          "outcome": "Result"
+        },
+        "outcome": {
+          "LabelOnly": "Label only",
+          "PriceUpdate": "Price update",
+          "Created": "New record",
+          "SkippedSpecial": "Special · skipped",
+          "SpecialNoTask": "Special · no task",
+          "NotNotified": "Not sent",
+          "TaskClosed": "Existing task closed",
+          "Updated": "Updated",
+          "Unchanged": "Unchanged",
+          "converted": "Price update task becomes label only",
+          "refreshed": "Existing task refreshed"
+        },
+        "alerts": {
+          "direct": "Updating prices now changes the register price at {{count}} store(s) immediately; shelf labels show the old price until staff replace them.",
+          "directSingle": "Updating prices now changes the register price at {{count}} store(s) to {{price}} immediately; shelf labels show the old price until staff replace them.",
+          "notify": "{{count}} store(s) will get a \"Price update\" task; the register price and label change together after staff tap \"Update and print\" in the staff app.",
+          "retailSource": "Retail price is synced from the warehouse retail price (same as price update tasks). These products have a different retail price in Product management:",
+          "retailSourceItem": "{{item}}: warehouse {{warehouse}}, product management {{product}}",
+          "tasksUnavailable": "Price update tasks are unavailable: prices will change but no label or price update tasks will be sent."
+        },
+        "result": {
+          "summary": "{{products}} product(s) → {{stores}} store(s) · {{mode}} · synced {{fields}}",
+          "prices": {
+            "title": "Store prices",
+            "updated": "Updated",
+            "created": "New records",
+            "skippedSpecial": "Special products skipped",
+            "failedStores": "Failed stores"
+          },
+          "tasks": {
+            "title": "Label tasks",
+            "labelOnly": "New \"Label only\"",
+            "priceUpdate": "New \"Price update\"",
+            "converted": "Existing tasks became label only",
+            "refreshed": "Existing tasks refreshed",
+            "unchanged": "Unchanged, not sent",
+            "notNotified": "Different but not sent",
+            "closed": "Existing tasks closed",
+            "stores": "Stores: {{stores}}"
+          },
+          "taskError": "Store prices were updated, but label tasks could not be created. Please check the price update tasks page.",
+          "failures": "Failure reasons (failed stores were not changed)",
+          "retryFailed": "Retry failed stores only ({{count}})",
+          "viewTasks": "View price update tasks"
+        }
       }
     }
   }

@@ -32,8 +32,8 @@ const en = JSON.parse(read(`${pageDir}/messages.en.json`)) as { posAdmin: { prod
 assert.deepEqual(Object.keys(zh), ['posAdmin'], '页面文案只放 posAdmin 命名空间')
 assert.deepEqual(
   Object.keys(zh.posAdmin.products),
-  ['duplicateBarcode', 'supplierCategory', 'imageNames'],
-  '页面文案只新增 posAdmin.products.duplicateBarcode（条码已有商品提示）、supplierCategory 与 imageNames（看图生成英文名）',
+  ['duplicateBarcode', 'supplierCategory', 'imageNames', 'syncToStoresDialog'],
+  '页面文案只新增 posAdmin.products.duplicateBarcode（条码已有商品提示）、supplierCategory、imageNames（看图生成英文名）与 syncToStoresDialog（同步到分店弹窗）',
 )
 
 // 看图生成英文名：页面与预览弹窗引用的 imageNames 键必须中英文都存在

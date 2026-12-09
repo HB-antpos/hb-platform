@@ -51,6 +51,7 @@ import { MeasuredTable } from '../../../components/MeasuredTable'
 import type { ClipboardEvent, ReactNode, UIEvent } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import BarcodePreview from '../../../components/BarcodePreview'
 import PageContainer from '../../../components/PageContainer'
 import ActiveFilterBar, { type ActiveFilterItem } from '../../../components/listToolbar/ActiveFilterBar'
@@ -94,11 +95,13 @@ import { getActiveStores } from '../../../services/storeService'
 import { describeProductsFromImages } from '../../../services/productDescriptionService'
 import { getCategoryTree as getWarehouseCategoryTree, type WarehouseCategoryNode } from '../../../services/warehouseCategoryService'
 import { useAuthStore } from '../../../store/auth'
+import { P } from '../../../types/permissions'
+import { buildPriceUpdateTasksLink } from '../../../utils/priceNotification'
 import PosHqPushModal from '../../../components/posHqPush/PosHqPushModal'
 import { createPushToHqStoreOptionsGuard } from '../../../components/posHqPush/storeSelection'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { RequestError } from '../../../utils/request'
-import type { BatchUpdatePosProductDto, BatchUpdateProductStoreRecordsChanges, BatchUpdateSupplierImagesJobResult, BatchUpdateSupplierImagesResult, PosProductColumnFilters, PosProductDateFilterOperator, PosProductDto, PosProductFilterParams, PosProductNumberFilterOperator, PosProductTextFilterOperator, ProductStoreRecordDto, PushProductsToHqResult, PushProductsToHqStoreOption, PushProductsToHqUpdateField, SyncProductsToStoresField, SyncProductsToStoresJobResult, SyncProductsToStoresRequest, SyncProductsToStoresResult } from '../../../types/posProduct'
+import type { BatchUpdatePosProductDto, BatchUpdateProductStoreRecordsChanges, BatchUpdateSupplierImagesJobResult, BatchUpdateSupplierImagesResult, PosProductColumnFilters, PosProductDateFilterOperator, PosProductDto, PosProductFilterParams, PosProductNumberFilterOperator, PosProductTextFilterOperator, ProductStoreRecordDto, PushProductsToHqResult, PushProductsToHqStoreOption, PushProductsToHqUpdateField, SyncProductsToStoresJobResult, SyncProductsToStoresRequest, SyncProductsToStoresResult } from '../../../types/posProduct'
 import type { ProductCategoryDto } from '../../../types/productCategory'
 import type { ProductIntegrityCheckResultDto, ProductIntegrityFixResultDto } from '../../../types/productIntegrity'
 import type { MulticodeSetItem } from '../../../types/multiCodeSet'
@@ -171,6 +174,14 @@ import SupplierCategoryCell from './SupplierCategoryCell'
 import SupplierCategoryFormField from './SupplierCategoryFormField'
 import SupplierCategoryManagerModal from './SupplierCategoryManagerModal'
 import ImageEnglishNamePreviewModal from './ImageEnglishNamePreviewModal'
+import SyncToStoresModal, { SyncToStoresResultContent } from './SyncToStoresModal'
+import {
+  SYNC_TO_STORES_I18N,
+  buildRetryFailedStoresState,
+  buildSyncResultView,
+  filterStoresByScope,
+  type SyncToStoresFormState,
+} from './syncToStoresLogic'
 import {
   buildImageEnglishNamePreviewRows,
   buildImageEnglishNameUpdates,
@@ -519,6 +530,13 @@ export default function ProductManagementPage() {
   const { token } = theme.useToken()
   const { active } = useKeepAliveContext()
   const canManagePosProducts = useAuthStore((state) => state.access.canManagePosProducts)
+  // 同步到分店 = 商品管理 + 「同步到其它分店」两个权限（Admin 自动拥有），与后端控制器一致。
+  const canSyncProductsToStores = useAuthStore(
+    (state) => state.access.canManagePosProducts && state.access.hasPermission(P.StoreProducts.SyncToOtherStores),
+  )
+  const canViewPriceUpdateTasks = useAuthStore((state) => state.access.canManageWarehouseProducts)
+  const syncWarehouseStoreCodes = useAuthStore((state) => state.access.warehouseStoreCodes)
+  const navigate = useNavigate()
   const canManageStoreProducts = useAuthStore((state) => state.access.canManageStoreProducts)
   const canEditStoreProducts = useAuthStore((state) => state.access.canEditStoreProducts)
   const canCreateStoreProducts = useAuthStore((state) => state.access.canCreateStoreProducts)
@@ -569,6 +587,8 @@ export default function ProductManagementPage() {
   const [warehouseCategoryLoadFailed, setWarehouseCategoryLoadFailed] = useState(false)
   const [chinaSupplierOptions, setChinaSupplierOptions] = useState<ChinaSupplierOption[]>([])
   const [storeOptions, setStoreOptions] = useState<StoreOption[]>([])
+  // 同步到分店只列当前账号能管理的分店（与后端 GetWarehouseScopeAsync 一致；null = 不限分店）。
+  const syncStoreOptions = useMemo(() => filterStoresByScope(storeOptions, syncWarehouseStoreCodes()), [storeOptions, syncWarehouseStoreCodes])
 
   const [editVisible, setEditVisible] = useState(false)
   const [editingProduct, setEditingProduct] = useState<PosProductDto | null>(null)
@@ -588,9 +608,10 @@ export default function ProductManagementPage() {
   const [imageBatchForm] = Form.useForm()
 
   const [syncToStoreVisible, setSyncToStoreVisible] = useState(false)
-  const [syncToStoreForm] = Form.useForm()
   const [syncToStoreLoading, setSyncToStoreLoading] = useState(false)
-  const [syncSelectAll, setSyncSelectAll] = useState(false)
+  // 弹窗要同步的商品与初始选项：普通打开用勾选的商品；「只重试失败的分店」带入上次的选项。
+  const [syncToStoreTarget, setSyncToStoreTarget] = useState<{ productCodes: string[]; initialState?: SyncToStoresFormState }>({ productCodes: [] })
+  const lastSyncToStoreRequestRef = useRef<SyncProductsToStoresRequest | null>(null)
   const [pushToHqLoading, setPushToHqLoading] = useState(false)
   const pushToHqLoadingRef = useRef(false)
   const pushToHqConfirmLoadingRef = useRef(false)
@@ -1842,15 +1863,6 @@ export default function ProductManagementPage() {
     return false
   }
 
-  const buildSyncProductsToStoresFields = (values: Record<string, unknown>): SyncProductsToStoresField[] => {
-    const fields: SyncProductsToStoresField[] = []
-    if (values.syncPurchasePrice) fields.push('purchasePrice')
-    if (values.syncRetailPrice) fields.push('retailPrice')
-    if (values.syncIsAutoPricing) fields.push('isAutoPricing')
-    if (values.syncIsSpecialProduct) fields.push('isSpecialProduct')
-    return fields
-  }
-
   const showPushToHqResult = useCallback((result: PushProductsToHqResult) => {
     const errors = result.errors ?? []
     const detailStats = [
@@ -1912,48 +1924,71 @@ export default function ProductManagementPage() {
     if (!result.errors?.length && errors.length) {
       result.errors = errors
     }
+    const lastRequest = lastSyncToStoreRequestRef.current
+    const view = buildSyncResultView(result)
+    const storeName = (storeCode: string) => storeOptions.find((option) => option.value === storeCode)?.label ?? storeCode
+    const retry = buildRetryFailedStoresState(lastRequest, view.failedStoreCodes)
+    const viewTasksKeyword = lastRequest?.productCodes.length === 1 ? resolveSyncItemKeyword(lastRequest.productCodes[0]) : ''
+    const hasTasks = !!view.tasks && (view.tasks.labelOnly + view.tasks.priceUpdate + view.tasks.refreshed + view.tasks.converted) > 0
+    let closeResult: (() => void) | undefined
     const content = (
-      <Space direction="vertical" size={6}>
-        {(job.message || result.message) ? <div>{job.message || result.message}</div> : null}
-        <div>
-          {t('posAdmin.products.syncToStoreJobResult', '同步完成：新建 {{created}}，更新 {{updated}}，失败 {{failed}}', {
-            created: result.createdCount ?? 0,
-            updated: result.updatedCount ?? 0,
-            failed: result.failedCount ?? 0,
-          })}
-        </div>
-        {errors.length ? (
-          <div style={{ whiteSpace: 'pre-wrap' }}>
-            {t('posAdmin.products.partialSyncError', '部分同步错误')}：{result.errors.join('\n')}
-          </div>
-        ) : null}
-      </Space>
+      <SyncToStoresResultContent
+        view={view}
+        productCount={lastRequest?.productCodes.length ?? 0}
+        storeCount={lastRequest?.storeCodes.length ?? 0}
+        fieldsText={(lastRequest?.fields ?? []).map((field) => t(`${SYNC_TO_STORES_I18N}.fields.${field}`)).join('、')}
+        message={job.message || result.message}
+        failureMessages={errors}
+        storeName={storeName}
+        onRetryFailed={retry && canSyncProductsToStores ? () => {
+          closeResult?.()
+          setSyncToStoreTarget({ productCodes: retry.productCodes, initialState: retry.state })
+          setSyncToStoreVisible(true)
+        } : undefined}
+        onViewTasks={hasTasks && canViewPriceUpdateTasks ? () => {
+          closeResult?.()
+          // 单个商品按货号筛选；多个商品打开「按商品」看全部。
+          navigate(buildPriceUpdateTasksLink({ tab: 'by-product', keyword: viewTasksKeyword }))
+        } : undefined}
+      />
     )
 
     if (job.status === 'Failed') {
-      Modal.error({
+      const modal = Modal.error({
         title: t('posAdmin.products.syncToStoreFailed', '同步到分店失败'),
         content,
+        width: 560,
       })
+      closeResult = () => modal.destroy()
       return
     }
 
     if (errors.length || (result.failedCount ?? 0) > 0) {
-      Modal.warning({
+      const modal = Modal.warning({
         title: t('posAdmin.products.syncToStorePartialSucceeded', '同步到分店部分成功'),
         content,
+        width: 560,
       })
+      closeResult = () => modal.destroy()
       setSelectedRowKeys([])
       void loadData()
       return
     }
 
-    Modal.success({
+    const modal = Modal.success({
       title: t('posAdmin.products.syncToStoreSucceeded', '同步到分店完成'),
       content,
+      width: 560,
     })
+    closeResult = () => modal.destroy()
     setSelectedRowKeys([])
     void loadData()
+  }
+
+  /** 结果页跳价格变更任务用货号筛选：当前页有该商品就取货号，否则退回商品编码。 */
+  function resolveSyncItemKeyword(productCode: string): string {
+    const row = data.find((item) => item.productCode === productCode)
+    return row?.itemNumber?.trim() || productCode
   }
 
   // 换了澳洲供应商后旧分类不属于新供应商：清空让用户在新供应商的树里重选，保存时按「换供应商」恢复自动归类。
@@ -2522,57 +2557,43 @@ export default function ProductManagementPage() {
 
   const openSyncToStoreModal = () => {
     if (!ensureCanManagePosProducts()) return
-    syncToStoreForm.resetFields()
-    setSyncSelectAll(false)
-    syncToStoreForm.setFieldsValue({
-      syncPurchasePrice: true,
-      syncRetailPrice: true,
-      syncIsAutoPricing: true,
-      syncIsSpecialProduct: true,
-    })
-    if (selectedRowKeys.length) {
-      syncToStoreForm.setFieldsValue({
-        productCodes: selectedRowKeys.map(String),
-      })
+    if (!canSyncProductsToStores) {
+      message.warning(t(`${SYNC_TO_STORES_I18N}.noPermission`))
+      return
     }
+    if (!selectedRowKeys.length) {
+      message.warning(t('posAdmin.products.selectProductsToSync', '请选择要同步的商品'))
+      return
+    }
+    setSyncToStoreTarget({ productCodes: selectedRowKeys.map(String) })
     setSyncToStoreVisible(true)
   }
 
-  const handleSyncToStores = async () => {
+  const handleSyncToStores = async (req: SyncProductsToStoresRequest) => {
     if (!ensureCanManagePosProducts()) return
+    if (!req.fields.length) {
+      message.warning(t('posAdmin.products.selectSyncFields', '请选择要同步的字段'))
+      return
+    }
+    if (!req.productCodes.length) {
+      message.warning(t('posAdmin.products.selectProductsToSync', '请选择要同步的商品'))
+      return
+    }
+    if (!req.storeCodes.length) {
+      message.warning(t('posAdmin.productPrice.selectTargetStore', '请选择目标分店'))
+      return
+    }
     try {
-      const values = await syncToStoreForm.validateFields()
-      const syncFields = buildSyncProductsToStoresFields(values)
-      if (!syncFields.length) {
-        message.warning(t('posAdmin.products.selectSyncFields', '请选择要同步的字段'))
-        return
-      }
       setSyncToStoreLoading(true)
-      const req: SyncProductsToStoresRequest = {
-        productCodes: values.productCodes || [],
-        storeCodes: values.storeCodes || [],
-        overwrite: values.overwrite ?? false,
-        fields: syncFields,
-      }
-      if (!req.productCodes.length && selectedRowKeys.length) {
-        req.productCodes = selectedRowKeys.map(String)
-      }
-      if (!req.productCodes.length) {
-        message.warning(t('posAdmin.products.selectProductsToSync', '请选择要同步的商品'))
-        return
-      }
-      if (!req.storeCodes.length) {
-        message.warning(t('posAdmin.productPrice.selectTargetStore', '请选择目标分店'))
-        return
-      }
       // 同步到分店改为后台 job，避免前端等待长任务后只能拿到不准确的即时统计。
       const job = await startSyncProductsToStoresJob(req)
       if (!job.jobId) {
         message.error(job.message || t('posAdmin.products.syncToStoreFailed', '同步到分店失败'))
         return
       }
+      // 结果弹窗的「只重试失败的分店」「查看价格变更任务」要用本次请求。
+      lastSyncToStoreRequestRef.current = req
       setSyncToStoreVisible(false)
-      syncToStoreForm.resetFields()
       if (job.status === 'Succeeded' || job.status === 'Failed') {
         showSyncToStoreJobResult(job)
         return
@@ -3547,7 +3568,7 @@ export default function ProductManagementPage() {
                 key: 'syncToStore',
                 icon: <CloudUploadOutlined />,
                 label: t('posAdmin.products.syncToStore', '同步到分店'),
-                visible: canManagePosProducts,
+                visible: canSyncProductsToStores,
                 onClick: openSyncToStoreModal,
               },
             ]}
@@ -3758,6 +3779,11 @@ export default function ProductManagementPage() {
                   {t('posAdmin.products.imageNames.action', '看图生成英文名')}
                 </Button>
               </>
+            )}
+            {canSyncProductsToStores && (
+              <Button size="small" icon={<CloudUploadOutlined />} disabled={!selectedRowKeys.length} onClick={openSyncToStoreModal}>
+                {t('posAdmin.products.syncToStore', '同步到分店')}
+              </Button>
             )}
             {HQ_ACTIONS_ENABLED && canManagePosProducts && (
               <Button
@@ -4412,72 +4438,15 @@ export default function ProductManagementPage() {
         </Form>
       </Modal>
 
-      <Modal
+      <SyncToStoresModal
         open={syncToStoreVisible}
-        title={t('posAdmin.products.syncToStoreTitle', '同步到分店 (已选 {{count}} 个商品)', { count: selectedRowKeys.length })}
+        productCodes={syncToStoreTarget.productCodes}
+        initialState={syncToStoreTarget.initialState}
+        storeOptions={syncStoreOptions}
+        submitting={syncToStoreLoading}
         onCancel={() => setSyncToStoreVisible(false)}
-        onOk={handleSyncToStores}
-        confirmLoading={syncToStoreLoading}
-        width={600}
-        destroyOnHidden
-      >
-        <Form form={syncToStoreForm} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
-          <Form.Item label={t('posAdmin.products.syncFields', '同步字段')} required>
-            <Form.Item name="syncPurchasePrice" valuePropName="checked" noStyle>
-              <Checkbox>{t('posAdmin.products.purchasePrice', '进货价')}</Checkbox>
-            </Form.Item>
-            <div />
-            <Form.Item name="syncRetailPrice" valuePropName="checked" noStyle>
-              <Checkbox>{t('posAdmin.products.retailPrice', '零售价')}</Checkbox>
-            </Form.Item>
-            <div />
-            <Form.Item name="syncIsAutoPricing" valuePropName="checked" noStyle>
-              <Checkbox>{t('posAdmin.products.isAutoPricing', '是否自动定价')}</Checkbox>
-            </Form.Item>
-            <div />
-            <Form.Item name="syncIsSpecialProduct" valuePropName="checked" noStyle>
-              <Checkbox>{t('posAdmin.products.isSpecialProduct', '是否特殊商品')}</Checkbox>
-            </Form.Item>
-          </Form.Item>
-          <Form.Item name="storeCodes" label={t('posAdmin.products.targetStore', '目标分店')} rules={[{ required: true, message: t('posAdmin.products.targetStoreRequired', '请选择目标分店') }]}>
-            <Select
-              mode="multiple"
-              showSearch
-              allowClear
-              optionFilterProp="label"
-              placeholder={t('posAdmin.products.selectTargetStore', '选择目标分店')}
-              options={storeOptions}
-              onChange={(values) => setSyncSelectAll(values.length === storeOptions.length)}
-            />
-          </Form.Item>
-          <Form.Item label=" " colon={false}>
-            <Checkbox
-              checked={syncSelectAll}
-              onChange={(e) => {
-                const checked = e.target.checked
-                setSyncSelectAll(checked)
-                if (checked) {
-                  syncToStoreForm.setFieldValue('storeCodes', storeOptions.map((s) => s.value))
-                } else {
-                  syncToStoreForm.setFieldValue('storeCodes', [])
-                }
-              }}
-            >
-              {t('posAdmin.products.selectAllStores', '全选所有分店 ({{count}} 个)', { count: storeOptions.length })}
-            </Checkbox>
-          </Form.Item>
-          <div style={{ marginTop: 16, color: '#888' }}>
-            <p>
-              {t('posAdmin.products.selectedProducts', '已选商品: ')}<strong>{selectedRowKeys.length}</strong> {t('posAdmin.products.unit', '个')}
-            </p>
-            <p>{t('posAdmin.products.copyExplanation', '说明：')}</p>
-            <ul style={{ margin: 0, paddingLeft: 20 }}>
-              <li>{t('posAdmin.products.description1', '如果分店不存在该商品，将创建包含所有字段的新记录')}</li>
-              <li>{t('posAdmin.products.description2', '如果分店已存在该商品，将只更新选中的字段')}</li>
-            </ul>
-          </div>
-        </Form>
-      </Modal>
+        onSubmit={(req) => void handleSyncToStores(req)}
+      />
 
       <PosHqPushModal
         open={pushToHqModalOpen}

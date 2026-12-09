@@ -297,8 +297,22 @@ public sealed class ProductStoreSyncJobServiceTests
             Mock.Of<ILogger<ReactProductController>>(),
             Mock.Of<ICurrentUserService>(),
             supplierImageJobService: null,
-            productStoreSyncJobService: jobService
+            productStoreSyncJobService: jobService,
+            authorizationService: SyncToOtherStoresAuthorization()
         );
+    }
+
+    private static IAuthorizationService SyncToOtherStoresAuthorization(bool allowed = true)
+    {
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(service => service.AuthorizeAsync(
+                It.IsAny<System.Security.Claims.ClaimsPrincipal>(),
+                It.IsAny<object?>(),
+                Permissions.StoreProducts.SyncToOtherStores
+            ))
+            .ReturnsAsync(allowed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        return authorization.Object;
     }
 
     [Fact]

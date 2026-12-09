@@ -58,7 +58,7 @@ const t = (key: string, options?: Record<string, unknown>) => {
 }
 
 // ---------- 来源映射（契约第 1 节） ----------
-for (const code of ['WarehouseProducts', 'MobileWarehouse', 'BatchUpdate', 'WarehouseAutoSync', 'LocalSupplierInvoice', 'DomesticImport', 'StoreOrderImportPriceVariance']) {
+for (const code of ['WarehouseProducts', 'MobileWarehouse', 'BatchUpdate', 'WarehouseAutoSync', 'LocalSupplierInvoice', 'DomesticImport', 'StoreOrderImportPriceVariance', 'ProductSync']) {
   assertEqual(resolveInitiatorSourceLabel(code, null, t), `sources.${code}`, `${code} 应映射到对应文案`)
 }
 assertEqual(resolveInitiatorSourceLabel('StoreSync', '1001', t), 'sources.StoreSyncWithStore{"store":"1001"}', 'StoreSync 应带来源分店代码')
@@ -70,6 +70,7 @@ assertEqual(resolveInitiatorSourceLabel('ContainerDetail', null, t), 'sources.Co
 assertEqual(resolveInitiatorSourceLabel('DomesticProductBatch', null, t), 'sources.DomesticProduct', '国内采购各变体按前缀归类')
 assertEqual(resolveInitiatorSourceLabel('LocalSupplierInvoiceHqProductSync', null, t), 'sources.LocalSupplierInvoice', '发票各变体按前缀归类')
 assertEqual(resolveInitiatorSourceLabel('StoreOrderProductStatus', null, t), 'sources.StoreOrder', '分店订货各变体按前缀归类')
+assertEqual(resolveInitiatorSourceLabel('ProductSync', 'job:abc', t), 'sources.ProductSync', '商品管理同步不显示 job 引用')
 assertEqual(resolveInitiatorSourceLabel('', null, t), '--', '空来源显示占位')
 assertEqual(resolveInitiatorName('System', t), 'initiator.system', 'System 显示为系统')
 assertEqual(resolveInitiatorName('system', t), 'initiator.system', 'System 大小写不敏感')

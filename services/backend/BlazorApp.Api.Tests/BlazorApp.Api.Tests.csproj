@@ -387,6 +387,8 @@
     <Compile Include="LocalSupplierListLastPurchaseTests.cs" />
     <Compile Include="ProductIntegrityServiceTests.cs" />
     <Compile Include="ProductStoreSyncServiceTests.cs" />
+    <Compile Include="ProductStoreSyncPriceTaskTests.cs" />
+    <Compile Include="ProductStoreSyncPlannerTests.cs" />
     <Compile Include="ProductStoreSyncJobServiceTests.cs" />
     <Compile Include="ReactProductStoreSyncJobContractTests.cs" />
     <Compile Include="ProductSyncServiceTests.cs" />
