@@ -31,6 +31,7 @@ export type AppTabPath =
   | "/(shell)/store-vouchers"
   | "/(shell)/store-cash"
   | "/(shell)/pos-settings"
+  | "/(shell)/pos-messages"
   | "/(shell)/seasonal-cards"
   | "/(shell)/attendance-personal"
   | "/(shell)/attendance-management"
@@ -90,6 +91,8 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "store-vouchers": "/(shell)/store-vouchers",
   "store-cash": "/(shell)/store-cash",
   "pos-settings": "/(shell)/pos-settings",
+  // 收银屏消息：给门店收银设备发文字和图片，消息记录、写消息、详情与回执同在 pos-messages 栈内。
+  "pos-messages": "/(shell)/pos-messages",
   "seasonal-cards": "/(shell)/seasonal-cards",
   "attendance-personal": "/(shell)/attendance-personal",
   "attendance-management": "/(shell)/attendance-management",
@@ -169,6 +172,8 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   "store-cash",
   // 收银端设置按账号的 PosSettings.View / Manage 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "pos-settings",
+  // 收银屏消息按账号的 PosMessages.View / Send 与可操作分店授权，设备会话没有用户账号，设备模式不展示入口。
+  "pos-messages",
   // 季节商品查询按账号独立权限授权，设备会话没有该权限，接口会直接拒绝。
   "seasonal-product-insights",
   "device-management",

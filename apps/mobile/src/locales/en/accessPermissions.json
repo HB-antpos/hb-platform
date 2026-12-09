@@ -371,6 +371,14 @@
       "name": "Manage POS settings",
       "description": "On the web admin (System > POS settings) and in the app (POS Settings), change global, store and device POS settings and push them to POS terminals. Only admins can change the global level."
     },
+    "PosMessages.View": {
+      "name": "View POS screen messages",
+      "description": "In the app (POS Screen Messages), view messages sent to store POS devices and each device's receipt."
+    },
+    "PosMessages.Send": {
+      "name": "Send POS screen messages",
+      "description": "In the app (POS Screen Messages), send messages to store POS devices and withdraw them."
+    },
     "SalesOrders.View": {
       "name": "View POS orders",
       "description": "In the app, view POS orders, lines and invoices by store, date and order type."
