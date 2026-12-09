@@ -22,6 +22,7 @@ import type {
 } from "./operation-authorization-service";
 
 import type { HidScannerRouter } from "@/core/peripherals/scanner";
+import { collapseRepeatedCashierScan } from "@/features/cashier-login/cashier-login-repeat-read";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
@@ -198,7 +199,10 @@ export function OperationAuthorizationModal({
 
       resetToScannerMode();
       // 原值只活在本次调用栈内；受控输入与原生输入缓冲在网络请求前立即清空。
-      const normalizedBarcode = barcodeInput.replace(/[\r\n].*$/s, "").trim();
+      // 主管码与登录用的是同一种员工条码：扫码枪一码连读两遍时只取第一遍。
+      const normalizedBarcode = collapseRepeatedCashierScan(
+        barcodeInput.replace(/[\r\n].*$/s, "").trim(),
+      );
       setBarcode("");
       inputRef.current?.clear();
       if (!normalizedBarcode) {
@@ -273,6 +277,9 @@ export function OperationAuthorizationModal({
 
   const handleChangeText = useCallback(
     (value: string) => {
+      // 核验期间还能进来的只有同一枪连读的剩余数字：不收，受控输入框会回到空值，
+      // 免得被拒后留在框里拼进下一枪。
+      if (submittingRef.current) return;
       const terminator = value.search(/[\r\n]/);
       if (terminator >= 0) {
         void submitBarcode(value.slice(0, terminator));
