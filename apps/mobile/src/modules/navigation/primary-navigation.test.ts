@@ -214,6 +214,7 @@ assert.equal(shouldHidePrimaryTabBar("/warehouse-pickingx"), false, "只按完�
 assert.equal(shouldHidePrimaryTabBar("/attendance-leave-paid"), true, "带薪假申请页底部有固定提交按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent"), false, "设备管家列表仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/attendance-personal"), false, "我的考勤仍显示全局底栏");
 assert.equal(

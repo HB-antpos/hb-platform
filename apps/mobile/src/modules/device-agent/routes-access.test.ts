@@ -13,6 +13,7 @@ import {
   DEVICE_AGENT_LOST_NOTIFICATION_TYPES,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_ALERT,
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
+  DEVICE_AGENT_ROUTES,
   deviceAgentKeys,
   firstParam,
   normalizeDeviceAgentDeviceId,
@@ -49,6 +50,7 @@ const ALL_DEVICE_AGENT_ACCESS = {
   canFindDevice: true,
   canResetLockPassword: true,
   canCreateUnlockCode: true,
+  canCreateEnrollmentToken: true,
   canSetKioskOverride: true,
   canEditPolicy: true,
   canTakePhoto: true,
@@ -62,6 +64,7 @@ assert.deepEqual(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), 
   canFindDevice: false,
   canResetLockPassword: false,
   canCreateUnlockCode: false,
+  canCreateEnrollmentToken: false,
   canSetKioskOverride: false,
   canEditPolicy: false,
   canTakePhoto: false,
@@ -153,6 +156,24 @@ assert.deepEqual(
   assert.ok(/\[HttpPut\("policy"\)\]\s*\[Authorize\(Policy = Permissions\.DeviceRegistration\.Manage\)\]/.test(controller), "主后台改策略仍是 Manage");
 }
 {
+  // 开通新平板（生成开通码）：要 View + Manage，与主后台 POST enrollment-tokens 同一个码；不新增权限码。
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.Manage"), false).canCreateEnrollmentToken, true);
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.View"), false).canCreateEnrollmentToken, false, "只能看列表的店长看不到入口");
+  assert.equal(resolveDeviceAgentAccess(true, has("DeviceRegistration.Manage"), false).canCreateEnrollmentToken, false, "没有 View 进不了设备管家");
+  assert.equal(resolveDeviceAgentAccess(false, () => true, false).canCreateEnrollmentToken, false, "没登录不可用");
+  assert.equal(resolveDeviceAgentAccess(true, () => true, true).canCreateEnrollmentToken, false, "iOS 审核离线会话不可用");
+  const controller = readFileSync(
+    resolve(repoRoot, "services/backend/BlazorApp.Api/Controllers/DeviceAgentAdminController.cs"),
+    "utf8",
+  );
+  assert.ok(
+    /\[HttpPost\("enrollment-tokens"\)\]\s*\[Authorize\(Policy = Permissions\.DeviceRegistration\.Manage\)\]/.test(controller),
+    "主后台生成开通码仍是 Manage",
+  );
+  assert.equal(DEVICE_AGENT_ROUTES.enroll, "/device-agent/enroll");
+  assert.ok(existsSync(resolve(mobileRoot, "app/(shell)/device-agent/enroll.tsx")), "开通页有对应路由文件");
+}
+{
   // 只有位置权限、没有下指令权限：看得到位置，按钮不显示（设计稿：两个权限分开）。
   const locationOnly = resolveDeviceAgentAccess(true, has("DeviceRegistration.View", "DeviceRegistration.DeviceAgent.ViewLocation"), false);
   assert.equal(locationOnly.canViewLocation, true);
@@ -207,6 +228,7 @@ for (const role of ["Admin", "管理员", "SuperAdmin", "超级管理员"]) {
       canFindDevice: false,
       canResetLockPassword: false,
       canCreateUnlockCode: false,
+      canCreateEnrollmentToken: false,
       canSetKioskOverride: false,
       canEditPolicy: false,
       canTakePhoto: false,
