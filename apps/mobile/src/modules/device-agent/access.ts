@@ -5,6 +5,7 @@
 //   立即定位 / 响铃 / 停止  DeviceRegistration.DeviceAgent.FindDevice
 //   重置锁屏密码           DeviceRegistration.DeviceAgent.ResetLockPassword
 //   锁机应答码             DeviceRegistration.Manage
+//   生成开通码（开通新平板） DeviceRegistration.Manage（主后台 POST enrollment-tokens 只认这个码，与网页「生成开通码」相同）
 //   单台平板锁机设置（改）   DeviceRegistration.Manage（与应答码同一个码：两者都能决定一台平板锁不锁；看随设备列表返回，View 即可）
 //   拍照前检查 / 远程拍照   DeviceRegistration.DeviceAgent.TakePhoto
 //   远程照片列表 / 取图     DeviceRegistration.DeviceAgent.ViewPhoto（保全 / 删除也是这个码，员工 App 第 1 期不做）
@@ -31,6 +32,11 @@ export interface DeviceAgentAccess {
   canFindDevice: boolean;
   canResetLockPassword: boolean;
   canCreateUnlockCode: boolean;
+  /**
+   * 能生成开通码（列表上的「开通新平板」入口与开通页）。主后台接口只要 Manage；这里仍要求能看列表，
+   * 与其余管理动作同一口径（入口在列表页上）。
+   */
+  canCreateEnrollmentToken: boolean;
   /** 能改单台平板的锁机设置（跟随策略 / 强制锁机 / 强制不锁），判定同 canCreateUnlockCode。 */
   canSetKioskOverride: boolean;
   /** 能改策略（整份保存）；只有 View 时策略页只读。 */
@@ -64,6 +70,7 @@ export function resolveDeviceAgentAccess(
     canFindDevice: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.findDevice),
     canResetLockPassword: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.resetLockPassword),
     canCreateUnlockCode: canManage,
+    canCreateEnrollmentToken: canManage,
     canSetKioskOverride: canManage,
     canEditPolicy: canManage,
     canTakePhoto: canView && hasPermission(DEVICE_AGENT_PERMISSIONS.takePhoto),
