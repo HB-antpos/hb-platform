@@ -361,7 +361,7 @@ adb uninstall com.hbweb.deviceagent
 - 系统定位关着就 `setLocationEnabled(true)`，并记下「是管家打开的」；加用户限制 `no_config_location` 不让店员关定位（锁机整包放行了系统设置，必须加），也记下「是管家加的」。这条限制不在策略 `restrictions` 的白名单里，通用限制的对账不会把它当成「策略没要求的」撤掉（`FindDeviceRules.restrictionsToClear`）。
 - 按开关启停唤醒通道；在发心跳之前取一次位置，心跳带 `location`、`sound`、`wakeChannel` 三节。
 
-**关掉时**：自己的三项定位权限固定为「拒绝」；只撤销管家自己改过的（`no_config_location`、定位开关）；停唤醒通道；正在响就停（记 `REMOTE_STOP`）；心跳三节都不带。
+**关掉时**：只撤销管家自己改过的（`no_config_location`、定位开关）；停唤醒通道；正在响就停（记 `REMOTE_STOP`）；心跳三节都不带。自己的三项定位权限**不收回**：收回正开着的定位权限，系统会立刻结束管家进程，而这一步排在发心跳之前，精确定位那一项每轮都来不及收回，平板从此发不出心跳（12-07 斑马 TC26 安卓 10、安卓 16 模拟器实测）。关掉后不取位置由同步（不取）和 `locate`（回 `FAILED` / `DISABLED`）保证；丢失中的平板主后台会强制打开查找设备，不受影响。
 
 **平板重启后还没解锁时**：查找设备不工作——两个前台服务和响铃页面都不在未解锁时运行，这一轮也不取位置，心跳三节都不带。这时收到的 `locate` / `ring` 回 `FAILED` / `NOT_UNLOCKED`（约定之外新增的 detail 值），`stop_ring` 照常回 `NOT_RINGING`。
 
