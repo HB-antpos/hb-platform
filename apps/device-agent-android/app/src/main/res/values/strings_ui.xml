@@ -214,4 +214,94 @@
   <string name="lost_released_title_zh" translatable="false">平板恢复正常了</string>
   <string name="lost_released_body_en" translatable="false">Head office ended lost mode.\nYou no longer need the PIN.</string>
   <string name="lost_released_body_zh" translatable="false">总部已解除丢失模式，不用再输 PIN。</string>
+
+  <!-- 远程协助：桌面块、检查页、远程协助页（12-09） -->
+  <plurals name="home_help_todo">
+    <item quantity="one">1 step left. Tap to set up</item>
+    <item quantity="other">%1$d steps left. Tap to set up</item>
+  </plurals>
+  <string name="home_help_todo_tag">Set up</string>
+  <string name="home_help_ready">Ready · ID %1$s</string>
+  <string name="home_help_ready_no_id">Ready</string>
+  <string name="home_help_wait_register">Listed at head office after a cashier logs in</string>
+  <string name="home_help_attention">Needs setting up</string>
+  <string name="remote_loading">Checking…</string>
+  <string name="remote_loading_hint">Asking remote help how it is set up.</string>
+  <string name="remote_ready">Head office can help remotely</string>
+  <string name="remote_ready_hint">Nothing for you to do. Head office connects from its address book.</string>
+  <plurals name="remote_steps">
+    <item quantity="one">1 step left</item>
+    <item quantity="other">%1$d steps left</item>
+  </plurals>
+  <plurals name="remote_steps_hint">
+    <item quantity="one">Tap “Set up” and follow the prompt. About 1 minute.</item>
+    <item quantity="other">Tap “Set up” and follow the prompts, %1$d taps. About 1 minute.</item>
+  </plurals>
+  <string name="remote_wait_register">Waiting for a cashier</string>
+  <string name="remote_wait_register_hint">Everything else is ready. Once a cashier logs in to the POS, the tablet is listed at head office.</string>
+  <string name="remote_not_installed">Remote help is not installed yet</string>
+  <string name="remote_not_installed_hint">Stay on Wi-Fi. The tablet installs it by itself.</string>
+  <string name="remote_needs_update">Remote help needs an update</string>
+  <string name="remote_needs_update_hint">This version can\'t tell the agent how it is set up. Head office will update it.</string>
+  <string name="remote_step_install">Install remote help</string>
+  <string name="remote_step_register">Listed at head office</string>
+  <string name="remote_step_boot">Comes back after restart</string>
+  <string name="remote_step_overlay">Allow display over apps</string>
+  <string name="remote_step_input">Turn on remote control (RustDesk Input)</string>
+  <string name="remote_step_share">Start screen sharing</string>
+  <string name="remote_state_installed">Installed by the agent</string>
+  <string name="remote_state_registered">Listed</string>
+  <string name="remote_state_register_wait">After a cashier logs in</string>
+  <string name="remote_state_agent_done">Done by the agent</string>
+  <string name="remote_state_allowed">Allowed</string>
+  <string name="remote_state_on">On</string>
+  <string name="remote_state_started">Started</string>
+  <string name="remote_state_tap">Needs your tap</string>
+  <string name="remote_state_unknown" translatable="false">—</string>
+  <string name="remote_id_heading">If head office asks, read this ID</string>
+  <string name="remote_id_label">Remote ID</string>
+  <string name="remote_id_missing">Shows after RustDesk is opened once</string>
+  <string name="remote_id_in_app">Open RustDesk to see it</string>
+  <string name="remote_note_ready_title">Nothing to look after</string>
+  <string name="remote_note_ready">When head office connects, a notice shows at the top of the screen. You can keep selling, or stop sharing at any time.</string>
+  <string name="remote_note_steps_title">Why you need to tap</string>
+  <string name="remote_note_steps">Android only lets the person at the tablet turn these on, so the agent can\'t do it for you. It has done everything else.</string>
+  <string name="remote_note_wait_title">Before it is listed</string>
+  <string name="remote_note_wait">Head office can still connect with the ID and the one-time password in RustDesk.</string>
+  <string name="remote_note_update_title">What you can do now</string>
+  <string name="remote_note_update">Tap “Open RustDesk” and read the ID and one-time password to head office.</string>
+  <string name="remote_open_rustdesk">Open RustDesk</string>
+  <string name="remote_setup">Set up</string>
+  <string name="remote_go">Open</string>
+  <string name="remote_skip">Not now</string>
+  <string name="remote_run_title">Setting up remote help</string>
+  <string name="remote_run_progress">Step %1$d of %2$d. You come back here after each step.</string>
+  <string name="remote_run_done_auto">Done by the agent</string>
+  <string name="remote_run_done">Already done</string>
+  <string name="remote_run_now">Step %1$d · needs your tap</string>
+  <string name="remote_run_later">Step %1$d</string>
+  <string name="remote_how_overlay_1">Tap “Open” below. The “Display over other apps” page opens.</string>
+  <string name="remote_how_overlay_2">Turn the switch on.</string>
+  <string name="remote_how_input_1">Tap “Open” below. The accessibility settings open.</string>
+  <string name="remote_how_input_2">Tap “RustDesk Input”, turn it on, then tap “Allow”.</string>
+  <string name="remote_how_share_1">Tap “Open” below. A screen sharing prompt pops up.</string>
+  <string name="remote_how_share_2">If asked, choose “Entire screen”. Then tap “Start”.</string>
+  <string name="remote_how_back">Press Back to come back here.</string>
+  <string name="remote_how_auto_back">You come back here by yourself.</string>
+  <string name="remote_mini_overlay_row">Allow display over other apps</string>
+  <string name="remote_mini_input_row">Use RustDesk Input</string>
+  <string name="remote_mini_input_ask">Allow RustDesk Input to have full control of your device?</string>
+  <string name="remote_mini_share_ask">Start recording or casting with RustDesk?</string>
+  <string name="remote_mini_deny">Deny</string>
+  <string name="remote_mini_allow">Allow</string>
+  <string name="remote_mini_cancel">Cancel</string>
+  <string name="remote_mini_start">Start</string>
+  <string name="remote_open_failed">Couldn\'t open that page. Please call head office.</string>
+  <string name="remote_share_failed">RustDesk didn\'t start sharing. Try again, or call head office.</string>
+  <string name="check_remote_wait">Waiting for a cashier</string>
+  <string name="check_power_remote">See the screen and help out</string>
+  <plurals name="check_power_remote_note">
+    <item quantity="one">1 step left. Works once set up</item>
+    <item quantity="other">%1$d steps left. Works once set up</item>
+  </plurals>
 </resources>

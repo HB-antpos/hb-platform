@@ -10,13 +10,17 @@ import {
   REMOTE_ASSIST_ARTIFACT_PATH,
   REMOTE_ASSIST_CLIENT_CONFIG_PATH,
 } from "./remote-assist-contract";
+import { RemoteAssistRegistrar } from "./remote-assist-registrar";
 import {
+  REMOTE_ASSIST_LAST_CONFIG_KEY,
   RemoteAssistService,
   resolveAction,
   type RemoteAssistFileStorePort,
   type RemoteAssistInstalledStatus,
   type RemoteAssistNativePort,
 } from "./remote-assist-service";
+
+import type { SecureStorePort } from "@/core/security/secure-storage";
 
 const CERT = "AB".repeat(32);
 const SHA = "cd".repeat(32);
@@ -342,4 +346,128 @@ test("older native packages and unconfigured runtimes skip the device agent repo
   assert.equal((await service.sync()).registration, "unsupported");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(reported.length, 1);
+});
+
+/** 登录页场景：上一份配置记在本机，配置接口因为没有收银员票据被拒（403）。 */
+function loginPageSetup(options: { configError?: unknown } = {}) {
+  const values = new Map<string, string>();
+  const secrets: SecureStorePort = {
+    get: async (key) => values.get(key) ?? null,
+    set: async (key, value) => {
+      values.set(key, value);
+    },
+    remove: async (key) => {
+      values.delete(key);
+    },
+  };
+  const provisioned: string[] = [];
+  const setupRequests: unknown[] = [];
+  const state = {
+    configReady: true,
+    id: "1242514838",
+    versionCode: 6709,
+    screenCaptureReady: false,
+    inputEnabled: false,
+    startOnBoot: true,
+    canStartOnBoot: true,
+    permanentPasswordSet: true,
+    verificationMethod: "use-permanent-password",
+    approveMode: "password",
+  };
+  const certificates: string[] = [];
+  const { native } = fakeNative({
+    getClientStatus: async () => ({ ...notInstalled, installed: true, versionCode: 6709, versionName: "1.4.9" }),
+    getDeviceInfo: async () => ({ model: "TB-X", deviceSecure: true }),
+    getProvisioningStatus: async ({ expectedSigningCertificateSha256 }) => {
+      certificates.push(expectedSigningCertificateSha256);
+      return { ...state };
+    },
+    provisionClient: async ({ password }) => {
+      provisioned.push(password);
+      return { ...state };
+    },
+    launchClientSetup: async (request) => {
+      setupRequests.push(request);
+    },
+  });
+  const { transport, requests } = fakeTransport(options);
+  const service = new RemoteAssistService({
+    transport,
+    native,
+    files: new MemoryFiles(),
+    secrets,
+    registrar: new RemoteAssistRegistrar({
+      transport,
+      secrets,
+      createId: () => "op-1",
+      randomBytes: async (length) => new Uint8Array(length).fill(7),
+      now: () => 1_000,
+    }),
+  });
+  return { service, values, state, provisioned, setupRequests, certificates, requests };
+}
+
+const CASHIER_TICKET_MISSING = new HbposApiError("forbidden", { kind: "http", status: 403 });
+
+test("a successfully loaded config is remembered on the device, invalid ones are not", async () => {
+  const { service, values } = loginPageSetup();
+  await service.load();
+  const remembered = values.get(REMOTE_ASSIST_LAST_CONFIG_KEY);
+  assert.ok(remembered);
+  assert.deepEqual(normalizeRemoteAssistClientConfig(JSON.parse(remembered)), normalizeRemoteAssistClientConfig(rawConfig()));
+
+  const rejected = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  await rejected.service.load();
+  assert.equal(rejected.values.has(REMOTE_ASSIST_LAST_CONFIG_KEY), false);
+});
+
+test("without a cashier ticket the remembered config is used only to read RustDesk, never to provision or register", async () => {
+  const { service, values, provisioned, certificates, requests } = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  // 没记过配置：和原来一样什么都读不到。
+  const before = await service.sync();
+  assert.equal(before.registration, "server-not-ready");
+  assert.equal(before.client, null);
+
+  values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig()));
+  const fresh = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  fresh.values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig()));
+  const after = await fresh.service.sync();
+  assert.equal(after.registration, "server-not-ready");
+  assert.equal(after.client?.id, "1242514838");
+  assert.equal(after.client?.inputEnabled, false);
+  assert.equal(after.deviceSecure, true);
+  // 签名指纹来自记住的配置；不设密码、不登记、不发心跳。
+  assert.deepEqual(fresh.certificates, [CERT]);
+  assert.deepEqual(fresh.provisioned, []);
+  assert.deepEqual(
+    fresh.requests.map((request) => request.url),
+    [REMOTE_ASSIST_CLIENT_CONFIG_PATH],
+  );
+  assert.deepEqual(provisioned, []);
+  assert.deepEqual(certificates, []);
+  assert.equal(requests.length, 1);
+});
+
+test("a remembered config reports open-client-once and ignores tampered values", async () => {
+  const { service, values, state } = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig()));
+  state.configReady = false;
+  assert.equal((await service.sync()).registration, "open-client-once");
+
+  const tampered = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  tampered.values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig({ packageName: "com.example.fake" })));
+  const result = await tampered.service.sync();
+  assert.equal(result.client, null);
+  assert.deepEqual(tampered.certificates, []);
+});
+
+test("one-click setup steps fall back to the remembered config on the login page", async () => {
+  const { service, values, setupRequests } = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  await assert.rejects(service.runSetupStep("permissions"), { code: "REMOTE_ASSIST_SERVER_NOT_READY" });
+  values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig()));
+  const fresh = loginPageSetup({ configError: CASHIER_TICKET_MISSING });
+  fresh.values.set(REMOTE_ASSIST_LAST_CONFIG_KEY, JSON.stringify(rawConfig()));
+  await fresh.service.runSetupStep("permissions");
+  assert.deepEqual(fresh.setupRequests, [{ expectedSigningCertificateSha256: CERT }]);
+  assert.deepEqual(setupRequests, []);
 });

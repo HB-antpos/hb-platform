@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：地址簿。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:pathData="M5,4.5A1.5,1.5 0 0 1 6.5,3H19v15H6.5A1.5,1.5 0 0 0 5,19.5zM5,19.5A1.5,1.5 0 0 0 6.5,21H19v-3M9,8h6M9,11.5h4"
+      android:strokeColor="#FF000000"
+      android:strokeWidth="1.9"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round" />
+</vector>

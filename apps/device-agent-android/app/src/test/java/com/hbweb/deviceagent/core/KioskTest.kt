@@ -190,6 +190,27 @@ class KioskRulesTest {
   }
 
   @Test
+  fun `远程协助一键配置临时放行的设置排在最后_已在名单里的不重复_不像包名的丢掉`() {
+    // 12-09：悬浮窗、无障碍两页在系统设置里；策略不放行设置的门店，配置期间临时加进名单。
+    val policy = KioskPolicy(enabled = true, settingsAccess = SettingsAccess.NONE)
+    assertFalse("com.android.settings" in KioskRules.lockTaskPackages(policy, browserReady = false, maintenanceActive = false))
+    val during = KioskRules.lockTaskPackages(
+      policy,
+      browserReady = false,
+      maintenanceActive = false,
+      temporaryPackages = listOf("com.android.settings", "com.android.settings", "com.vendor.accessibility", "bad name"),
+    )
+    assertEquals(listOf("com.android.settings", "com.vendor.accessibility"), during.takeLast(2))
+    assertEquals(1, during.count { it == "com.android.settings" })
+    // 策略本来就放行设置：临时放行不改变名单。
+    val full = KioskPolicy(enabled = true, settingsAccess = SettingsAccess.FULL)
+    assertEquals(
+      KioskRules.lockTaskPackages(full, browserReady = false, maintenanceActive = false),
+      KioskRules.lockTaskPackages(full, browserReady = false, maintenanceActive = false, temporaryPackages = listOf("com.android.settings")),
+    )
+  }
+
+  @Test
   fun `安装器由管家固定放行_策略里照旧不接受手动写进常驻名单`() {
     // 拒绝名单不变：与主后台、Web 的校验保持一致；名单里有没有安装器不靠策略。
     assertTrue(KioskRules.SYSTEM_INSTALLER_PACKAGES.all { it in KioskRules.DENIED_PACKAGES })

@@ -335,6 +335,16 @@ internal class AgentStore(context: Context) {
       prefs.edit().putLong(KEY_LAST_CONTACT_AT, value).commit()
     }
 
+  /**
+   * 远程协助一键配置临时放行系统设置到这个时刻（Unix 毫秒），0 = 没在配置。
+   * 存起来而不是只放内存：配置中途跑一轮同步（重写锁定名单）时不能把正开着的设置页踢掉。
+   */
+  var remoteSetupUntilMs: Long
+    get() = prefs.getLong(KEY_REMOTE_SETUP_UNTIL, 0)
+    set(value) {
+      prefs.edit().putLong(KEY_REMOTE_SETUP_UNTIL, value).commit()
+    }
+
   val lastSyncAtMs: Long get() = prefs.getLong(KEY_LAST_SYNC_AT, 0)
   val lastSyncSummary: String? get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)
 
@@ -379,6 +389,7 @@ internal class AgentStore(context: Context) {
     const val KEY_CASHIER_REPORTED_AT = "cashierReportedAt"
     const val KEY_LAST_SYNC_AT = "lastSyncAt"
     const val KEY_LAST_CONTACT_AT = "lastContactAt"
+    const val KEY_REMOTE_SETUP_UNTIL = "remoteSetupUntil"
     const val KEY_KIOSK = "kiosk"
     const val KEY_LOST = "lostMode"
     const val KEY_UNLOCK_CHALLENGE = "kioskUnlockChallenge"

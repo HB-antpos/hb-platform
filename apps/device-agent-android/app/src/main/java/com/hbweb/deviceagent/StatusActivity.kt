@@ -34,6 +34,9 @@ import com.hbweb.deviceagent.core.InstallOutcome
 import com.hbweb.deviceagent.core.ManagedPackages
 import com.hbweb.deviceagent.core.PolicyFormatException
 import com.hbweb.deviceagent.core.PolicyParser
+import com.hbweb.deviceagent.core.RemoteHelp
+import com.hbweb.deviceagent.core.RemoteHelpSummary
+import com.hbweb.deviceagent.core.RemoteVerdict
 import com.hbweb.deviceagent.core.SetupCode
 import com.hbweb.deviceagent.core.SyncStep
 import com.hbweb.deviceagent.core.TabletCheck
@@ -45,6 +48,8 @@ import com.hbweb.deviceagent.kiosk.KioskController
 import com.hbweb.deviceagent.kiosk.KioskTaskbar
 import com.hbweb.deviceagent.policy.BaselineApplier
 import com.hbweb.deviceagent.provisioning.ScanCodeActivity
+import com.hbweb.deviceagent.remote.RemoteHelpActivity
+import com.hbweb.deviceagent.remote.RemoteHelpProbe
 import com.hbweb.deviceagent.sync.PageSync
 import com.hbweb.deviceagent.sync.SyncStatus
 import com.hbweb.deviceagent.ui.AgentUi
@@ -140,6 +145,16 @@ class StatusActivity : Activity() {
     render()
     handler.removeCallbacks(tick)
     handler.postDelayed(tick, REFRESH_MS)
+    refreshRemoteHelp()
+  }
+
+  /** 远程协助配好了没有、远程号是多少：问 RustDesk 一遍（从远程协助页回来也会走这里），和上次不同才重画。 */
+  private fun refreshRemoteHelp() {
+    if (page != Page.CHECK) return
+    val before = RemoteHelpProbe.last
+    RemoteHelpProbe.read(this) { facts ->
+      if (!isDestroyed && page == Page.CHECK && facts != before) render()
+    }
   }
 
   override fun onPause() {
@@ -163,6 +178,8 @@ class StatusActivity : Activity() {
     if (intent.hasExtra(KEY_KIOSK_CRASH_TEST)) store.kioskCrashTest = intent.getBooleanExtra(KEY_KIOSK_CRASH_TEST, false)
     // 验证崩溃一次之后自动锁回：--ez kioskCrashOnce true，之后回到桌面页时崩一次。
     if (intent.hasExtra(KEY_KIOSK_CRASH_ONCE)) store.armKioskCrashOnce(intent.getBooleanExtra(KEY_KIOSK_CRASH_ONCE, false))
+    // 看远程协助页各状态用（模拟器上没有公司版 RustDesk）：--es remoteHelpDemo steps|ready|wait|old|off。
+    intent.getStringExtra(KEY_REMOTE_HELP_DEMO)?.let { RemoteHelpProbe.setDemo(it) }
     val params = EnrollmentParams.from(
       mapOf(
         EnrollmentParams.KEY_TOKEN to intent.getStringExtra(EnrollmentParams.KEY_TOKEN),
@@ -388,11 +405,17 @@ class StatusActivity : Activity() {
     val fresh = TabletCheck.contactFresh(facts.lastContactAtMs, facts.nowMs)
     addRow(R.drawable.ic_ui_store, R.string.check_row_head_office, contactTime(facts), if (fresh) CheckLevel.GOOD else CheckLevel.WAIT)
     addRow(R.drawable.ic_ui_register, R.string.check_row_pos, appText(facts.pos, ManagedPackages.CASHIER, policy, R.string.check_up_to_date), TabletCheck.level(facts.pos))
+    // 装上了这一行就能点，进「远程协助」页看远程号、一键配置。
+    val openHelp = if (help != null && help != AppCheck.NOT_INSTALLED) ({ openRemoteHelp() }) else null
     when {
       help == null -> Unit
+      help == AppCheck.READY && facts.online -> {
+        val (text, level) = remoteText(RemoteHelpProbe.last?.let(RemoteHelp::summarize))
+        addRow(R.drawable.ic_ui_headset, R.string.home_help, text, level, openHelp)
+      }
       help == AppCheck.NOT_INSTALLED || facts.online ->
-        addRow(R.drawable.ic_ui_headset, R.string.home_help, appText(help, ManagedPackages.RUSTDESK, policy, R.string.check_ready), TabletCheck.level(help))
-      else -> addRow(R.drawable.ic_ui_headset, R.string.home_help, getString(R.string.check_needs_internet), CheckLevel.BAD)
+        addRow(R.drawable.ic_ui_headset, R.string.home_help, appText(help, ManagedPackages.RUSTDESK, policy, R.string.check_ready), TabletCheck.level(help), openHelp)
+      else -> addRow(R.drawable.ic_ui_headset, R.string.home_help, getString(R.string.check_needs_internet), CheckLevel.BAD, openHelp)
     }
     facts.batteryPercent?.let { percent ->
       val low = TabletCheck.batteryLow(percent, facts.pluggedIn)
@@ -405,7 +428,22 @@ class StatusActivity : Activity() {
     }
   }
 
-  private fun addRow(icon: Int, label: Int, value: String, level: CheckLevel) {
+  /** 装好、版本也对时，「远程协助」那一行写配置情况：还差几步、等收银员登录；读不到（旧版）就照旧写「已就绪」。 */
+  private fun remoteText(summary: RemoteHelpSummary?): Pair<String, CheckLevel> = when (summary?.verdict) {
+    RemoteVerdict.STEPS_LEFT -> {
+      val taps = summary.tapSteps.size
+      resources.getQuantityString(R.plurals.remote_steps, taps, taps) to CheckLevel.WAIT
+    }
+    RemoteVerdict.WAIT_REGISTER -> getString(R.string.check_remote_wait) to CheckLevel.WAIT
+    else -> getString(R.string.check_ready) to CheckLevel.GOOD
+  }
+
+  private fun openRemoteHelp() {
+    startActivity(Intent(this, RemoteHelpActivity::class.java))
+  }
+
+  /** [onClick] 不为 null 时整行能点，右边多一个箭头。 */
+  private fun addRow(icon: Int, label: Int, value: String, level: CheckLevel, onClick: (() -> Unit)? = null) {
     if (rowsHolder.childCount > 0) {
       rowsHolder.addView(View(this).apply { setBackgroundColor(Palette.LINE_SOFT) }, ui.fillWidth(height = 2))
     }
@@ -426,6 +464,13 @@ class StatusActivity : Activity() {
         ui.growWidth(start = 18),
       )
       addView(ui.badge(mark, 36, if (level == CheckLevel.WAIT) 22 else 20, soft, ink), ui.box(36, 36, start = 18))
+      if (onClick != null) {
+        addView(ui.icon(R.drawable.ic_ui_chevron, 24, ROW_CHEVRON), ui.box(24, 24, start = 10))
+        // 按下去有水波纹；左右各借出一点边距，水波纹不贴着字。
+        ui.pressable(this, ui.rounded(Color.TRANSPARENT, 12f), 12f)
+        ui.asButton(this)
+        setOnClickListener { onClick() }
+      }
     }
     rowsHolder.addView(row, if (ui.landscape) ui.growHeight() else ui.fillWidth())
   }
@@ -478,8 +523,23 @@ class StatusActivity : Activity() {
   }
 
   private fun powersCard(policy: DevicePolicy?): View = cardWithHeading(R.string.check_powers_heading).apply {
+    // 远程看屏幕：装了远程协助、读得到配置情况才写（读不到时写「开」也说不准）。等登记时总部用临时密码也能连，算「开」。
+    val remote = RemoteHelpProbe.last?.let(RemoteHelp::summarize)
+    when (remote?.verdict) {
+      RemoteVerdict.STEPS_LEFT -> {
+        val taps = remote.tapSteps.size
+        val note = resources.getQuantityString(R.plurals.check_power_remote_note, taps, taps)
+        addView(
+          powerRow(R.drawable.ic_ui_monitor, getString(R.string.check_power_remote), note, on = false, state = getString(R.string.home_help_todo_tag), stateColor = Palette.YELLOW_INK),
+          ui.fillWidth(top = 6),
+        )
+      }
+      RemoteVerdict.READY, RemoteVerdict.WAIT_REGISTER ->
+        addView(powerRow(R.drawable.ic_ui_monitor, getString(R.string.check_power_remote), null, on = true), ui.fillWidth(top = 6))
+      else -> Unit
+    }
     val find = policy?.findDevice
-    addView(powerRow(R.drawable.ic_ui_pin, getString(R.string.check_power_location), null, find?.enabled == true), ui.fillWidth(top = 6))
+    addView(powerRow(R.drawable.ic_ui_pin, getString(R.string.check_power_location), null, find?.enabled == true), ui.fillWidth(top = if (childCount > 1) 0 else 6))
     addView(powerRow(R.drawable.ic_ui_bell, getString(R.string.check_power_ring), null, find?.enabled == true), ui.fillWidth())
     // 拍过就一直写着最近一次是什么时候（拍照关掉之后也写），只说「总部」，不显示是谁发起的。
     val last = store.photoLastCapture?.let { ui.shortTime(it.atMs) } ?: getString(R.string.check_never)
@@ -489,7 +549,8 @@ class StatusActivity : Activity() {
     )
   }
 
-  private fun powerRow(icon: Int, title: String, note: String?, on: Boolean): View = ui.row().apply {
+  /** [state] 不为 null 时右边写它（如「待配置」），不写开 / 关。 */
+  private fun powerRow(icon: Int, title: String, note: String?, on: Boolean, state: String? = null, stateColor: Int = Palette.MUTED): View = ui.row().apply {
     minimumHeight = ui.px(56)
     addView(ui.icon(icon, 26, Palette.MUTED), ui.box(26, 26))
     val words = ui.column().apply {
@@ -498,7 +559,9 @@ class StatusActivity : Activity() {
     }
     addView(words, ui.growWidth(start = 16))
     addView(
-      ui.text(22f, if (on) Palette.GREEN else Palette.MUTED, 700).apply { setText(if (on) R.string.check_on else R.string.check_off) },
+      ui.text(22f, if (state != null) stateColor else if (on) Palette.GREEN else Palette.MUTED, 700).apply {
+        if (state != null) text = state else setText(if (on) R.string.check_on else R.string.check_off)
+      },
       ui.wrap(start = 16),
     )
   }
@@ -506,6 +569,7 @@ class StatusActivity : Activity() {
   private fun phoneCard(codes: List<String>): View = cardWithHeading(R.string.check_phone_heading).apply {
     val none = getString(R.string.status_none)
     addFact(R.string.check_fact_tablet, DeviceSerial.read() ?: none)
+    RemoteHelpProbe.last?.status?.id?.let { addFact(R.string.remote_id_label, RemoteHelp.groupId(it).joinToString(" ")) }
     addFact(R.string.check_fact_agent, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     addFact(R.string.check_fact_settings, store.appliedPolicyVersion?.let { getString(R.string.check_fact_settings_value, it) } ?: none)
     // 丢失模式：只写案件号和 PIN 设上没有，永远不显示 PIN（本机也没存）。解除只听总部。
@@ -727,8 +791,10 @@ class StatusActivity : Activity() {
     const val REQUEST_CAMERA = 1
     const val REQUEST_SCAN = 2
     const val BUSY_TRACK = 0x40000000
+    const val ROW_CHEVRON = 0xFF9AA6B2.toInt()
     const val KEY_KIOSK_CRASH_TEST = "kioskCrashTest"
     const val KEY_KIOSK_CRASH_ONCE = "kioskCrashOnce"
+    const val KEY_REMOTE_HELP_DEMO = "remoteHelpDemo"
     const val KEY_AUTO_CHECKED = "autoChecked"
     const val KEY_CODE_TEXT = "codeText"
   }

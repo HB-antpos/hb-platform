@@ -1,7 +1,7 @@
 import { router, type Href, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Keyboard } from "react-native";
+import { Keyboard, Platform } from "react-native";
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { RoutedScanEvent } from "@/core/peripherals/scanner";
@@ -26,6 +26,12 @@ import {
   toCashierLoginLogDraft,
   useCashierLoginStore,
 } from "@/features/cashier-login";
+import {
+  remoteAssistNeedsAttention,
+  RemoteAssistLoginDialog,
+} from "@/features/remote-assist/remote-assist-login-dialog";
+import { resolveRemoteAssistService } from "@/features/remote-assist/remote-assist-runtime";
+import { useRemoteAssistSetup } from "@/features/remote-assist/use-remote-assist-setup";
 import { BleScannerLoginPanel } from "@/features/settings/ble-scanner-settings";
 import { toggleAppLanguage } from "@/i18n";
 import {
@@ -42,6 +48,9 @@ export default function LoginRoute() {
     runtime.services?.nativeAppVersion,
   );
   const { i18n } = useTranslation();
+  const locale = (i18n.resolvedLanguage ?? i18n.language).toLowerCase().startsWith("zh")
+    ? "zh"
+    : "en";
   const scanInFlight = useRef(false);
   // 可见条码框会 autoFocus，首帧先禁用隐藏输入，避免两者竞争焦点。
   const [manualInputActive, setManualInputActive] = useState(true);
@@ -138,6 +147,43 @@ export default function LoginRoute() {
     setBleScannerOpen(true);
   }, []);
   const handleCloseBleScanner = useCallback(() => setBleScannerOpen(false), []);
+
+  // 远程协助：只在安卓平板、原生带远程协助模块时有入口（iPad 没有服务，旧安卓包 supported=false）。
+  // 状态在登录页常驻读取，按钮上的黄点才能反映「还没配好」；登录页没有收银员票据，
+  // 服务器接口会被拒，能读到多少就显示多少（见 describeRemoteAssistLogin）。
+  const remoteAssistCandidate = runtime.services
+    ? resolveRemoteAssistService(runtime.services)
+    : null;
+  const remoteAssistService =
+    Platform.OS === "android" && remoteAssistCandidate?.supported === true
+      ? remoteAssistCandidate
+      : null;
+  const remoteAssist = useRemoteAssistSetup({ service: remoteAssistService });
+  const [remoteAssistOpen, setRemoteAssistOpen] = useState(false);
+  const [remoteAssistDevice, setRemoteAssistDevice] = useState<
+    Readonly<{ storeCode: string; deviceCode: string }> | null
+  >(null);
+  const deviceSession = runtime.services?.deviceSession ?? null;
+  const { refresh: refreshRemoteAssist, stopWizard } = remoteAssist;
+  const handleOpenRemoteAssist = useCallback(() => {
+    // 与蓝牙面板一样先收起软键盘，免得盖住对话框；扫码仍照常可以登录。
+    Keyboard.dismiss();
+    setRemoteAssistOpen(true);
+    // 登录页可能停了很久：打开时重读一次，对话框显示的是此刻的状态。
+    void refreshRemoteAssist();
+    // 远程号卡片下面写「门店 xxxx · 设备编号」，方便总部对号；读不到就不写。
+    void deviceSession
+      ?.getDeviceIdentity()
+      .then((identity) => {
+        if (mountedRef.current) setRemoteAssistDevice(identity);
+      })
+      .catch(() => undefined);
+  }, [deviceSession, refreshRemoteAssist]);
+  const handleCloseRemoteAssist = useCallback(() => {
+    // 关掉就收起向导：免得店员回到前台时还在背后自动拉起下一个系统页面。
+    stopWizard();
+    setRemoteAssistOpen(false);
+  }, [stopWizard]);
   const handleSwitchLanguage = useCallback(() => {
     void toggleAppLanguage();
   }, []);
@@ -197,6 +243,13 @@ export default function LoginRoute() {
         onManualInputFocusChange={handleManualInputFocusChange}
         {...(bleScanner ? { onOpenBleScanner: handleOpenBleScanner } : {})}
         onOpenNetworkCheck={() => router.push("/network-check" as Href)}
+        {...(remoteAssistService
+          ? {
+              onOpenRemoteAssist: handleOpenRemoteAssist,
+              remoteAssistNeedsAttention: remoteAssistNeedsAttention(remoteAssist.plan),
+              remoteAssistOpen,
+            }
+          : {})}
         onSwitchLanguage={handleSwitchLanguage}
         onSuccess={() => router.replace("/sales" as Href)}
         // 登录屏幕只得到受限 runtime facade；不从路由注入门店、设备或授权票据。
@@ -205,14 +258,19 @@ export default function LoginRoute() {
       />
       {bleScannerOpen && bleScanner ? (
         <BleScannerLoginPanel
-          locale={
-            (i18n.resolvedLanguage ?? i18n.language).toLowerCase().startsWith("zh")
-              ? "zh"
-              : "en"
-          }
+          locale={locale}
           onClose={handleCloseBleScanner}
           router={runtime.services?.scanner?.router}
           service={bleScanner}
+        />
+      ) : null}
+      {remoteAssistOpen && remoteAssistService ? (
+        <RemoteAssistLoginDialog
+          deviceCode={remoteAssistDevice?.deviceCode ?? null}
+          locale={locale}
+          onClose={handleCloseRemoteAssist}
+          setup={remoteAssist}
+          storeCode={remoteAssistDevice?.storeCode ?? null}
         />
       ) : null}
     </>

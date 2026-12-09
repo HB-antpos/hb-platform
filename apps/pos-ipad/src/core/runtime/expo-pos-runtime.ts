@@ -1682,6 +1682,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
               randomBytes: (length) => Crypto.getRandomBytesAsync(length),
               now: () => Date.now(),
             }),
+            // 记住最近一次拉到的服务器配置：登录页没有收银员票据时，远程协助对话框靠它读 RustDesk 状态。
+            secrets: secureStore,
             // 受管平板上把门店号与设备号报给设备管家；每次现读，注册 / 换店后不用重启也能报对。
             cashierIdentity: async () => {
               const credentials = await deviceCredentials.load();

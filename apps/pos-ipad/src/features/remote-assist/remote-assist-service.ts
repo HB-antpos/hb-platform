@@ -2,6 +2,7 @@ import { HbposApiError, type HbposTransport } from "@hb/pos-api-client/transport
 
 import {
   normalizeRemoteAssistClientConfig,
+  normalizeRemoteAssistClientState,
   REMOTE_ASSIST_APK_FILE_NAME,
   REMOTE_ASSIST_ARTIFACT_PATH,
   REMOTE_ASSIST_CLIENT_CONFIG_PATH,
@@ -10,6 +11,8 @@ import {
 } from "./remote-assist-contract";
 import { readiness, type RemoteAssistReadiness, type RemoteAssistRegistrar } from "./remote-assist-registrar";
 import type { RemoteAssistSetupStep } from "./remote-assist-setup";
+
+import type { SecureStorePort } from "@/core/security/secure-storage";
 
 /** 原生模块 HBRemoteAssist 的 JS 视图；iPad 与没带该模块的旧安卓原生包上为 null。 */
 export type RemoteAssistNativePort = Readonly<{
@@ -118,6 +121,9 @@ const SEGMENT_BYTES = 4 * 1024 * 1024;
 /** 登记与心跳复用同一份服务器配置，十分钟内不重复拉取（该接口会校验整包哈希）。 */
 const CONFIG_CACHE_MS = 10 * 60 * 1000;
 
+/** 最近一次拉到的服务器配置在本机的存放键（只含服务器地址、包版本与签名指纹，不含密码）。 */
+export const REMOTE_ASSIST_LAST_CONFIG_KEY = "hbpos.android.remote-assist-config.v1";
+
 /** 收银机身份送达设备管家后多久重报一次：管家重新登记或数据被清后能自己补上。 */
 const AGENT_LINK_REFRESH_MS = 6 * 60 * 60 * 1000;
 /** 没送达（不受管、管家太旧、还没注册收银机）多久再试，免得每个心跳周期都跨进程调一次。 */
@@ -125,6 +131,8 @@ const AGENT_LINK_RETRY_MS = 10 * 60 * 1000;
 
 export class RemoteAssistService {
   private cachedConfig: Readonly<{ config: RemoteAssistClientConfig; loadedAt: number }> | null = null;
+  /** 本机记住的上一份配置（JSON 原文）；undefined＝还没从存储读过。 */
+  private rememberedRaw: string | null | undefined = undefined;
   private nextAgentLinkAt = 0;
   private agentLinkInFlight = false;
 
@@ -137,6 +145,8 @@ export class RemoteAssistService {
       registrar?: RemoteAssistRegistrar;
       /** 本机收银机的门店号与设备号；还没注册时返回 null。不提供就不向设备管家报身份。 */
       cashierIdentity?: () => Promise<RemoteAssistCashierIdentity | null>;
+      /** 记住最近一次拉到的服务器配置；登录页没有收银员票据、拉不到配置时靠它核对签名读状态。不提供就不记。 */
+      secrets?: SecureStorePort;
       now?: () => number;
     }>,
   ) {}
@@ -152,7 +162,34 @@ export class RemoteAssistService {
     // 顺路把收银机身份报给设备管家：与 RustDesk 装没装无关，尽力而为、不等结果。
     void this.reportCashierToDeviceAgent();
     if (!native || !registrar) return readiness("unsupported");
-    return registrar.sync(native, () => this.registrationConfig());
+    const result = await registrar.sync(native, () => this.registrationConfig());
+    if (result.registration !== "server-not-ready") return result;
+    // 中文注释：登录页没有收银员票据，配置接口会被拒，登记器只能报「服务器没准备好」、什么状态都读不到。
+    // 这时用本机记住的上一份配置（签名指纹）只「读」RustDesk 状态：不设密码、不登记，这些仍等收银员登录后的心跳做。
+    // 这样登录页的远程协助对话框照样能显示清单和远程号，也能带店员一键配置。
+    return (await this.readWithRememberedConfig(native, result.deviceSecure)) ?? result;
+  }
+
+  /** 用本机记住的配置只读 RustDesk 状态；没记过、没装或读失败都返回 null，调用方沿用原结果。 */
+  private async readWithRememberedConfig(
+    native: RemoteAssistNativePort,
+    deviceSecure: boolean | null,
+  ): Promise<RemoteAssistReadiness | null> {
+    if (!native.getProvisioningStatus) return null;
+    const config = await this.rememberedConfig();
+    if (!config) return null;
+    try {
+      if (!(await native.getClientStatus()).installed) return null;
+      const client = normalizeRemoteAssistClientState(
+        await native.getProvisioningStatus({
+          expectedSigningCertificateSha256: config.artifact.signingCertificateSha256,
+        }),
+      );
+      // 与登记器同一口径：RustDesk 还没打开过（没有配置目录）就是「先打开一次」。
+      return readiness(client.configReady ? "server-not-ready" : "open-client-once", client, deviceSecure);
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -253,7 +290,8 @@ export class RemoteAssistService {
       await native.openClientAccessibilitySettings();
       return;
     }
-    const config = await this.registrationConfig();
+    // 登录页拉不到配置时用本机记住的那份：这两步只拉起 RustDesk 自己的页面，签名指纹照样由原生层核对。
+    const config = (await this.registrationConfig()) ?? (await this.rememberedConfig());
     if (!config) throw setupError("REMOTE_ASSIST_SERVER_NOT_READY");
     const request = { expectedSigningCertificateSha256: config.artifact.signingCertificateSha256 };
     if (step === "permissions") {
@@ -294,7 +332,9 @@ export class RemoteAssistService {
         // 这里的 401 只表示「当前收银员不能用远程协助」，不能顺手把收银员登出。
         authenticationFailurePolicy: "suppress-unauthorized",
       });
-      return { status: "ready", config: normalizeRemoteAssistClientConfig(response.data) };
+      const config = normalizeRemoteAssistClientConfig(response.data);
+      await this.rememberConfig(response.data);
+      return { status: "ready", config };
     } catch (error) {
       if (error instanceof HbposApiError && error.kind === "http" && error.status !== undefined) {
         // 4xx/503：中心没配好或本机不是登记过的安卓平板，重试也没用。
@@ -304,6 +344,32 @@ export class RemoteAssistService {
       }
       if (error instanceof TypeError) return { status: "not-ready" };
       return { status: "unreachable" };
+    }
+  }
+
+  /** 校验通过的配置原样记到本机；内容没变就不重写。存储失败只影响登录页，吞掉。 */
+  private async rememberConfig(raw: unknown): Promise<void> {
+    const secrets = this.options.secrets;
+    if (!secrets) return;
+    try {
+      const text = JSON.stringify(raw);
+      if (text === this.rememberedRaw) return;
+      await secrets.set(REMOTE_ASSIST_LAST_CONFIG_KEY, text, { requireThisDeviceOnly: true });
+      this.rememberedRaw = text;
+    } catch {
+      // 记不住下次再记。
+    }
+  }
+
+  private async rememberedConfig(): Promise<RemoteAssistClientConfig | null> {
+    const secrets = this.options.secrets;
+    if (!secrets) return null;
+    try {
+      if (this.rememberedRaw === undefined) this.rememberedRaw = await secrets.get(REMOTE_ASSIST_LAST_CONFIG_KEY);
+      // 读出来照样走一遍校验：包名不是公司版、指纹格式不对的一律不用。
+      return this.rememberedRaw ? normalizeRemoteAssistClientConfig(JSON.parse(this.rememberedRaw)) : null;
+    } catch {
+      return null;
     }
   }
 

@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -84,6 +85,8 @@ internal class KioskController(context: Context) {
         runtime = runtime.copy(maintenanceUntilMs = 0, lastChangeAtMs = now, lastChangeReason = KioskChangeReason.MAINTENANCE_EXPIRED)
         cancelMaintenanceTimer()
       }
+      // 远程协助一键配置的临时放行到点（店员走开了没点「先不配了」）：下面重写名单时就不再带系统设置。
+      if (store.remoteSetupUntilMs in 1..now) store.remoteSetupUntilMs = 0
       if (runtime.suspendedAtMs > 0 && !runtime.suspensionActive(now)) {
         // 应答码解除满 24 小时：清掉解除，下面照策略重新锁（原因记 POLICY）。
         // 每一轮同步都会走到这里，连不上总部时用缓存的策略照样算；完全没网时周期同步不跑，要等联网后的第一轮。
@@ -110,7 +113,11 @@ internal class KioskController(context: Context) {
       }
       // 维护还没到点：把到点的定时再排一遍。闹钟是分几步逼近目标时刻的（见 ConvergingAlarm），每一步都走到这里；
       // 重启之后闹钟没了，也靠开机那一轮同步在这里补上。
-      if (runtime.active && runtime.maintenanceActive(now)) armMaintenanceTimer(runtime.maintenanceUntilMs - now)
+      // 远程协助配置的临时放行也靠同一个定时收回：两个都在时按先到点的排（到点那一轮会再按剩下的排）。
+      if (runtime.active) {
+        val due = listOf(runtime.maintenanceUntilMs, store.remoteSetupUntilMs).filter { it > now }.minOrNull()
+        if (due != null) armMaintenanceTimer(due - now)
+      }
       store.kioskRuntime = runtime
       problems
     }
@@ -375,6 +382,43 @@ internal class KioskController(context: Context) {
     val state: KioskState,
   )
 
+  // ---------------------------------------------------------------- 远程协助一键配置
+
+  /**
+   * 开始一键配置：悬浮窗、无障碍两个开关在系统设置里，锁机时设置不在名单里就打不开，
+   * 这里临时把它放进名单，[REMOTE_SETUP_MS] 后（或 [endRemoteSetup]）收回。录屏授权框属于系统界面，不用放行。
+   * 没锁机、或策略本来就放行了设置时，写一遍名单也不改变什么。主线程上调用（只改系统名单，很快）。
+   */
+  fun beginRemoteSetup() {
+    store.remoteSetupUntilMs = System.currentTimeMillis() + REMOTE_SETUP_MS
+    if (store.kioskRuntime.active) reconcileFromCache(launchHome = false)
+  }
+
+  /** 配置做完、店员点了「先不配了」或离开远程协助页：马上收回临时放行的设置。 */
+  fun endRemoteSetup() {
+    if (store.remoteSetupUntilMs == 0L) return
+    store.remoteSetupUntilMs = 0
+    if (store.kioskRuntime.active) reconcileFromCache(launchHome = false)
+  }
+
+  /**
+   * 一键配置要打开的两页所在的包：通常就是系统设置；个别厂商把无障碍页放在别的包里，按平板上实际解析到的加。
+   * 只取系统应用，免得有人装个同名意图的应用混进名单。
+   */
+  private fun remoteSetupPackages(): List<String> {
+    val result = linkedSetOf(KioskRules.SETTINGS_PACKAGE)
+    for (action in listOf(Settings.ACTION_ACCESSIBILITY_SETTINGS, Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) {
+      val info = try {
+        packageManager.resolveActivity(Intent(action), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+      } catch (error: RuntimeException) {
+        null
+      }
+      val system = info?.applicationInfo?.let { it.flags and ApplicationInfo.FLAG_SYSTEM != 0 } == true
+      if (info != null && system) result += info.packageName
+    }
+    return result.toList()
+  }
+
   // ---------------------------------------------------------------- 进入
 
   private fun enter(
@@ -406,6 +450,7 @@ internal class KioskController(context: Context) {
       browserReady,
       runtime.maintenanceActive(now),
       resolvedInstallers = systemInstallerPackages(),
+      temporaryPackages = if (store.remoteSetupUntilMs > now) remoteSetupPackages() else emptyList(),
     )
     runtime = runtime.copy(active = true)
     store.kioskRuntime = runtime
@@ -681,6 +726,9 @@ internal class KioskController(context: Context) {
     /** 拉起桌面页后最多等它落状态这么久（联想上通常几百毫秒）。 */
     private const val HOME_WAIT_MS = 3_000L
     private const val HOME_POLL_MS = 100L
+
+    /** 一键配置临时放行系统设置最长这么久；正常做完或离开页面时立即收回。 */
+    const val REMOTE_SETUP_MS = 10 * 60_000L
 
     /** 安装包的类型；与清单 queries 里的声明一致。 */
     private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
