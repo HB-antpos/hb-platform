@@ -1380,8 +1380,17 @@ export function PaymentScreen({
                       autoCapitalize="characters"
                       autoCorrect={false}
                       autoFocus
-                      editable={!state.busy}
-                      onChangeText={(value) => presenter.setVoucherCode(value)}
+                      // 收款中不能设成不可编辑：收款结束时券码框会重新挂载（sensitiveInputRevision），
+                      // 不可编辑时 autoFocus 落空，之后也没人再聚焦；弹窗收不到窗口层的原生扫码，
+                      // 券付款失败后再扫券就无处可去（2026-12-09）。
+                      onChangeText={(value) => {
+                        // 收款中打进来的字 presenter 不收；非受控框里也要清掉，免得框里有圆点、实际却没有券码。
+                        if (presenter.getState().busy) {
+                          voucherInputRef.current?.clear();
+                          return;
+                        }
+                        presenter.setVoucherCode(value);
+                      }}
                       placeholder={t("voucher.placeholder")}
                       placeholderTextColor={posColors.placeholder}
                       secureTextEntry

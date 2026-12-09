@@ -6,7 +6,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react-native";
-import { Dimensions, Platform, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet, TextInput } from "react-native";
 
 import {
   PaymentPresenter,
@@ -613,6 +613,56 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
   expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
   await fireEvent.press(screen.getByTestId("payment-complete"));
   expect(onComplete).toHaveBeenCalledWith("order-ui-1");
+});
+
+test("券付款失败（安卓 2026-12-09）：收款中券码框不禁用，失败后重新挂载的券码框仍自动聚焦，收款中扫进来的字被清掉", async () => {
+  let rejectStart: (error: Error) => void = () => {};
+  const runtime = new ScreenPaymentRuntime();
+  runtime.startImpl = () =>
+    new Promise<PaymentCheckoutPublicSnapshot>((_resolve, reject) => {
+      rejectStart = reject;
+    });
+  const presenter = screenPresenter(runtime);
+  const clear = (
+    TextInput as unknown as { prototype: { clear: jest.Mock } }
+  ).prototype.clear;
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      onComplete={jest.fn()}
+      presenter={presenter}
+      showStatusStrip={false}
+    />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() => expect(presenter.getState().busy).toBe(true));
+  // 收款中券码框保持可编辑：安卓禁用时 autoFocus 落空、焦点交给别的按钮，失败后再扫券无处可去。
+  expect(screen.getByTestId("payment-voucher-code").props.editable).not.toBe(
+    false,
+  );
+
+  // 收款中又扫一枪：presenter 不收，原生框里的字也清掉，不留「有圆点却没有券码」。
+  clear.mockClear();
+  await fireEvent.changeText(
+    screen.getByTestId("payment-voucher-code"),
+    "VOUCHER-DURING-BUSY",
+  );
+  expect(clear).toHaveBeenCalled();
+
+  await act(async () => {
+    rejectStart(new Error("voucher service unavailable"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(presenter.getState().busy).toBe(false));
+  // 失败后弹窗还在，重新挂载的券码框可编辑且自动聚焦，下一枪直接进框。
+  expect(screen.queryByTestId("payment-voucher-captured")).toBeNull();
+  const retryInput = screen.getByTestId("payment-voucher-code");
+  expect(retryInput.props.editable).not.toBe(false);
+  expect(retryInput.props.autoFocus).toBe(true);
+  await fireEvent.changeText(retryInput, "VOUCHER-RETRY");
+  expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+  expect(runtime.startCalls).toHaveLength(1);
 });
 
 async function openVoucherAndSubmit(
