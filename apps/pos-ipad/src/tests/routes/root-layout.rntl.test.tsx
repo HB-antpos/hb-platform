@@ -54,6 +54,11 @@ jest.mock("@/features/navigation/pos-navigation-bridge", () => ({
     children,
 }));
 
+// 订货闲置守卫有自己的测试（ordering-idle-guard.rntl.test.tsx）；这里同样只验证装配。
+jest.mock("@/features/ordering/ordering-idle-guard", () => ({
+  OrderingIdleGuard: () => null,
+}));
+
 const mockedKeepAwake = jest.requireMock<{ useKeepAwake: jest.Mock }>(
   "expo-keep-awake",
 );

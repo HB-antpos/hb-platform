@@ -5,6 +5,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { AppProviders } from "@/app-providers";
 import "@/core/peripherals/customer-display/native";
 import { PosNavigationBridge } from "@/features/navigation/pos-navigation-bridge";
+import { OrderingIdleGuard } from "@/features/ordering/ordering-idle-guard";
 import { ZellerAppBoundary } from "@/features/zeller-terminal/zeller-app-boundary";
 import { ScannerRouteProvider } from "@/ui/scanner/scanner-route-bridge";
 import {
@@ -32,6 +33,8 @@ export default function RootLayout() {
             {/* 侧栏 / 面板导航桥：收银页 push，其他页 replace。 */}
             <PosNavigationBridge>
               <RootStack />
+              {/* 订货账号离开订货页后接着算闲置时间，到点自动退出（不跳转页面）。 */}
+              <OrderingIdleGuard />
             </PosNavigationBridge>
           </ZellerAppBoundary>
         </ScannerRouteProvider>

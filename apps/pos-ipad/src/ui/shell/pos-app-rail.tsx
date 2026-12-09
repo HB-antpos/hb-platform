@@ -49,6 +49,14 @@ export type PosNavEntry = Readonly<{
   testID?: string;
 }>;
 
+/** 「全部功能」面板里的「订货」入口：不是收银功能页，不能固定到侧栏，也没有权限码（订货另用员工账号登录）。 */
+export type PosNavOrderingEntry = Readonly<{
+  label: string;
+  /** 平时是功能说明；订货账号还登录着时是「某某 已登录 · 继续订货」。 */
+  description: string;
+  onPress(): void;
+}>;
+
 export type PosNavModel = Readonly<{
   /** 当前收银员可用的入口；没权限的入口不要放进来。 */
   entries: readonly PosNavEntry[];
@@ -60,6 +68,8 @@ export type PosNavModel = Readonly<{
   onLock?(): void;
   lockDisabled?: boolean;
   lockTestID?: string;
+  /** 去订货（收银员保持登录）；不传时面板里没有「订货」。 */
+  ordering?: PosNavOrderingEntry;
   /**
    * 固定在「更多 / 锁屏」上方的页面专属格子（收银页的「考勤」二维码入口）。
    * 不参与固定 / 高亮逻辑，也不进「全部功能」面板；不传时侧栏与原来完全一致。
@@ -369,7 +379,11 @@ export function PosMorePanel({
           >
             {groups.map(({ entries, group }) => {
               const deviceGroup = group === "device";
-              if (entries.length === 0 && !deviceGroup) return null;
+              // 「订货」排在「门店」一组的最后；这一组没有别的入口时也要为它显示出来。
+              const orderingEntry = group === "store" ? model.ordering : undefined;
+              if (entries.length === 0 && !deviceGroup && !orderingEntry) {
+                return null;
+              }
               return (
                 <View key={group} style={styles.group}>
                   <Text style={styles.groupTitle}>{groupLabel(t, group)}</Text>
@@ -402,6 +416,21 @@ export function PosMorePanel({
                         testID={`pos-more-${entry.id}`}
                       />
                     ))}
+                    {orderingEntry ? (
+                      <MoreTile
+                        active={false}
+                        description={orderingEntry.description}
+                        disabled={false}
+                        icon="cart-outline"
+                        label={orderingEntry.label}
+                        onPress={() => {
+                          close();
+                          orderingEntry.onPress();
+                        }}
+                        pin={null}
+                        testID="pos-more-ordering"
+                      />
+                    ) : null}
                     {deviceGroup && model.onSwitchLanguage ? (
                       <MoreTile
                         active={false}

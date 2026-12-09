@@ -45,6 +45,13 @@ export type OrderingWorkbenchScreenProps = Readonly<{
   registerScanHandler?: (handler: ((barcode: string) => void) | null) => void;
   /** 打开蓝牙扫码枪配对面板；原生包没有 BLE 服务（旧包）时不传，顶栏不显示按钮。 */
   onOpenBleScanner?: () => void;
+  /**
+   * 去收银（订货账号不退出）。没有收银可去的平板（没注册成收银机）不传：
+   * 顶栏不显示「去收银」，左上角照旧显示「订货」标题。
+   */
+  onGoCashier?: () => void;
+  /** 员工有操作时回报时间（毫秒）：路由层写进订货登录状态，离开订货页后全局守卫接着计时。 */
+  onActivity?: (at: number) => void;
   onSwitchLanguage?: () => void;
   /** 测试注入；默认用全局 fetch。 */
   fetchImpl?: FetchLike;
@@ -67,6 +74,7 @@ const defaultFetch: FetchLike = (input, init) => fetch(input, init);
  * 2. 订货助手页签第一次打开时才加载（拿令牌、拉分店），之后两个页签都保留浏览位置。
  * 3. 闲置 60 分钟（两个网页里都没有点按 / 输入、App 自己的按钮也没点）自动退出；
  *    App 切到后台超过 60 分钟，回来时同样退出。倒计时只在最后 2 分钟出现，点一下即继续使用。
+ * 4. 左上角「去收银」：直接去收银，订货账号不退出；离开后由全局闲置守卫接着算这 60 分钟。
  */
 export function OrderingWorkbenchScreen({
   crypto,
@@ -74,6 +82,8 @@ export function OrderingWorkbenchScreen({
   fetchImpl = defaultFetch,
   language,
   now = Date.now,
+  onActivity,
+  onGoCashier,
   onOpenBleScanner,
   onSwitchLanguage,
   registerScanHandler,
@@ -121,9 +131,18 @@ export function OrderingWorkbenchScreen({
 
   // ---- 闲置自动退出 ----
   const lastActivityRef = useRef(now());
+  // 回报函数放进 ref：路由层每次渲染传进来的可能是新函数，不能因此重跑下面的 effect 把计时冲掉。
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
   const touch = useCallback(() => {
-    lastActivityRef.current = now();
+    const at = now();
+    lastActivityRef.current = at;
+    onActivityRef.current?.(at);
   }, [now]);
+  // 进订货页本身算一次操作（只在挂载时回报一次）。
+  useEffect(() => {
+    onActivityRef.current?.(lastActivityRef.current);
+  }, []);
   const signOutIdle = useCallback(() => doSignOut("idle"), [doSignOut]);
   const signOutSessionLost = useCallback(() => doSignOut("session-lost"), [doSignOut]);
   const showBlockedNotice = useCallback(() => setNotice(t("workbench.shopBlocked")), [t]);
@@ -171,11 +190,11 @@ export function OrderingWorkbenchScreen({
   // 蓝牙扫码枪（路由转来）与仓库订货网页里识别出的键盘模式扫码枪共用这一个分发。
   const dispatchScan = useCallback(
     (barcode: string) => {
-      lastActivityRef.current = now();
+      touch();
       if (tabRef.current === "assistant") assistantScanRef.current?.(barcode);
       else shopRef.current?.sendScan(barcode);
     },
-    [now],
+    [touch],
   );
   useEffect(() => {
     if (!registerScanHandler) return undefined;
@@ -202,9 +221,25 @@ export function OrderingWorkbenchScreen({
 
   const header = (
     <View style={styles.bar} testID="ordering-workbench-bar">
-      <Text accessibilityRole="header" style={styles.title}>
-        {t("workbench.title")}
-      </Text>
+      {onGoCashier ? (
+        // 和收银里其它页面左上角的「返回收银」同一个位置；和右边的「退出」（注销账号）分开放，免得点混。
+        // 有它时不再显示「订货」标题：两个页签名都带「订货」，而最挤时（供应商页签 + 倒计时）多这两个字就放不下。
+        <PosButton
+          accessibilityHint={t("workbench.goCashierHint")}
+          disabled={signingOut}
+          icon="cash-register"
+          label={t("workbench.goCashier")}
+          onPress={onGoCashier}
+          size="small"
+          sound="navigate"
+          testID="ordering-go-cashier"
+          tone="secondary"
+        />
+      ) : (
+        <Text accessibilityRole="header" style={styles.title}>
+          {t("workbench.title")}
+        </Text>
+      )}
       <View accessibilityRole="tablist" style={styles.segment}>
         <SegmentTab
           icon="warehouse"
@@ -228,8 +263,10 @@ export function OrderingWorkbenchScreen({
           disabled={stores.phase !== "ready" || stores.stores.length === 0}
           icon="storefront-outline"
           label={storeLabel}
+          numberOfLines={1}
           onPress={() => setPickerVisible(true)}
           size="small"
+          style={styles.shrinkable}
           testID="ordering-store"
           tone="secondary"
         />
@@ -411,7 +448,9 @@ function IdleCountdown({
       testID="ordering-idle"
     >
       <MaterialCommunityIcons color={posColors.yellowInk} name="timer-outline" size={16} />
-      <Text style={styles.idleText}>{label}</Text>
+      <Text numberOfLines={1} style={styles.idleText}>
+        {label}
+      </Text>
     </PosPressable>
   );
 }
@@ -520,6 +559,9 @@ const styles = createPosStyles((colors) => ({
   segmentLabel: { color: colors.mutedInk, fontSize: 15, fontWeight: "800" },
   segmentLabelSelected: { color: colors.ink },
   spacer: { flex: 1 },
+  // 顶栏一行排不下时（英文界面 + 供应商页签 + 倒计时最挤）：分店按钮、员工名、倒计时这三项可以被压窄、
+  // 文字省略；其余按钮保持原宽。React Native 的子项默认不收缩，不这样做最右边的「退出」会被挤出屏幕。
+  shrinkable: { flexShrink: 1 },
   idle: {
     alignItems: "center",
     backgroundColor: colors.yellowSoft,
@@ -527,13 +569,15 @@ const styles = createPosStyles((colors) => ({
     borderRadius: 999,
     borderWidth: 1.5,
     flexDirection: "row",
+    flexShrink: 1,
     gap: 6,
     // 胶囊可点（点此继续），按触控下限给足高度。
     minHeight: posTouch.min,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  idleText: { color: colors.yellowInk, fontSize: 13, fontWeight: "800" },
+  // 文字放不下时省略；倒计时的时间在最前面，省略的是后半句。
+  idleText: { color: colors.yellowInk, flexShrink: 1, fontSize: 13, fontWeight: "800" },
   who: {
     alignItems: "center",
     backgroundColor: colors.surfaceAlt,
@@ -541,6 +585,7 @@ const styles = createPosStyles((colors) => ({
     borderRadius: 999,
     borderWidth: 1.5,
     flexDirection: "row",
+    flexShrink: 1,
     gap: 8,
     maxWidth: 200,
     paddingLeft: 5,

@@ -244,3 +244,26 @@ test("页面锁住导航时，侧栏所有跳转都不可点", async () => {
   expect(presses.get("held-orders")).not.toHaveBeenCalled();
   expect(screen.queryByTestId("pos-more")).toBeNull();
 });
+
+test("「全部功能」面板：给了订货入口才显示「订货」，点了先关面板再去订货", async () => {
+  const without = createModel();
+  const plain = await render(<PosAppRail active="sales" model={without.model} />);
+  await fireEvent.press(plain.getByTestId("pos-rail-more"));
+  expect(plain.queryByTestId("pos-more-ordering")).toBeNull();
+  await plain.unmount();
+
+  const onPress = jest.fn();
+  // 「门店」一组没有别的入口（收银员没有这些权限）时，也要为「订货」把这一组显示出来。
+  const { model } = createModel({
+    entries: [],
+    ordering: { description: "Sean 已登录", label: "订货", onPress },
+  });
+  const screen = await render(<PosAppRail active="sales" model={model} />);
+  await fireEvent.press(screen.getByTestId("pos-rail-more"));
+
+  expect(screen.getByText("订货")).toBeTruthy();
+  expect(screen.getByText("Sean 已登录")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("pos-more-ordering"));
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("pos-more")).toBeNull();
+});
