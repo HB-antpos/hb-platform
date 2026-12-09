@@ -10,6 +10,7 @@ import {
   type DeviceAgentListHrefFilter,
 } from "../device-agent/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
+import { normalizePosMessageId, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
 import type { NotificationItem, NotificationPage } from "./types";
 
 export const NOTIFICATION_PAGE_SIZE = 20;
@@ -46,23 +47,29 @@ export interface DeviceAgentListTarget {
  * 点开通知后的去向（routeName 区分目的页）：
  * - face-hub：「人脸比对」合并页，页签与筛选由 tab / sub / hitStatus 指定；
  * - device-agent-detail：设备管家的平板详情，deviceId 已校验过格式，tab 指定页签；
- * - device-agent-list：设备管家列表，filter 指定筛选。
+ * - device-agent-list：设备管家列表，filter 指定筛选；
+ * - pos-message-detail：收银屏消息的详情（每台设备的回执），messageId 已校验过格式；
+ * - pos-messages-list：收银屏消息记录。
  */
 export type NotificationTarget =
   | { kind: "route"; routeName: "face-hub"; params: FaceHubParams }
   | { kind: "route"; routeName: "device-agent-detail"; params: DeviceAgentDetailTarget }
   | { kind: "route"; routeName: "device-agent-list"; params: DeviceAgentListTarget }
+  | { kind: "route"; routeName: "pos-message-detail"; params: { messageId: string } }
+  | { kind: "route"; routeName: "pos-messages-list"; params: Record<string, never> }
   | { kind: "none" };
 
 /**
  * 打开目的页所需的权限：
  * - 人脸合并页：命中页签（Images.View / Hits.View / Review / Notify 任一）与名单页签（名单 Manage / Approve / Review 任一）；
- * - 设备管家：能进设备管家（device-agent/access.ts 的 canView：已登录、非 iOS 审核离线会话、持 DeviceRegistration.View）。
+ * - 设备管家：能进设备管家（device-agent/access.ts 的 canView：已登录、非 iOS 审核离线会话、持 DeviceRegistration.View）；
+ * - 收银屏消息：能进收银屏消息（pos-messages/access.ts 的 canView：已登录、非 iOS 审核离线会话、持 PosMessages.View）。不传按不能进处理。
  */
 export interface NotificationTargetAccess {
   canViewHits: boolean;
   canViewList: boolean;
   canOpenDeviceAgent: boolean;
+  canOpenPosMessages?: boolean;
 }
 
 /**
@@ -78,6 +85,7 @@ export interface NotificationTargetAccess {
  * 电池告警：能进设备管家时，data.deviceId 合法 → 这台平板详情的「电池」页签；缺失或不合法 → 设备管家列表
  * （电池告警发给持「接收电池提醒」权限的人，一般知道去列表找）。进不了设备管家只标已读。
  * 电池每日汇总：能进设备管家就去列表并打开「电池异常」筛选（不看 data）；进不了只标已读。
+ * 收银屏消息被确认（发给发送人）：能进收银屏消息时，data.messageId 合法 → 这条消息的详情；缺失或不合法 → 消息记录。进不了只标已读。
  * 其他类型（含将来新增的）一律是未知类型，只标已读、不跳转。
  */
 export function resolveNotificationTarget(
@@ -110,6 +118,14 @@ export function resolveNotificationTarget(
   if (item.type === DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY) {
     if (!access.canOpenDeviceAgent) return { kind: "none" };
     return { kind: "route", routeName: "device-agent-list", params: { filter: DEVICE_AGENT_BATTERY_LIST_FILTER } };
+  }
+  if (item.type === POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED) {
+    if (!access.canOpenPosMessages) return { kind: "none" };
+    // data 来自服务端但仍按不可信输入处理：先校验消息编号格式，不合法就不拼进路由。
+    const messageId = normalizePosMessageId(item.data?.messageId);
+    return messageId
+      ? { kind: "route", routeName: "pos-message-detail", params: { messageId } }
+      : { kind: "route", routeName: "pos-messages-list", params: {} };
   }
   return { kind: "none" };
 }

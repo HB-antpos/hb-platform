@@ -120,6 +120,8 @@ function navigateToPushTarget(target: PushTarget): void {
   if (target.kind === "face-hub") router.push(buildFaceHubRoute(target.params));
   // 设备管家（电池告警 / 每日汇总）：路径由 device-agent/routes.ts 拼好；没有查看权限时由目标页自己显示「没有权限」。
   else if (target.kind === "device-agent") router.push(target.href as Href);
+  // 收银屏消息（有人确认）：路径由 pos-messages/routes.ts 拼好；没有查看权限时同样由目标页自己显示「没有权限」。
+  else if (target.kind === "pos-messages") router.push(target.href as Href);
   else router.push("/(shell)/notifications");
 }
 
