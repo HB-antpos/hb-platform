@@ -2808,6 +2808,41 @@ describe("SettingsScreen", () => {
     expect(presenter.getState().hardware.lastScannerValue).not.toBeNull();
   });
 
+  it("外设页显示键盘模式卡片时打开扫码接收，切走即释放，回硬件测试页仍可用", async () => {
+    const presenter = createPresenter(new ScreenSettingsPort());
+    await presenter.load();
+    const scanner = new HidScannerRouter();
+    const routed: string[] = [];
+    scanner.subscribeRouted((event) => {
+      if (event.context === "dialog") routed.push(event.value);
+    });
+    const screen = await render(
+      <SettingsScreen locale="zh" presenter={presenter} scanner={scanner} />,
+    );
+    await screen.findByTestId("settings-pane-content-general");
+    const hiddenInputs = () =>
+      screen.container.queryAll(
+        (node) => node.props.caretHidden === true && node.props.editable === true,
+      );
+    expect(hiddenInputs()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByTestId("settings-nav-peripherals"));
+    expect(hiddenInputs()).toHaveLength(1);
+    await fireEvent(hiddenInputs()[0]!, "focus");
+    expect(scanner.getCaptureStatus()).toBe("capturing");
+    await fireEvent(hiddenInputs()[0]!, "submitEditing", {
+      nativeEvent: { text: "9528503822011" },
+    });
+    expect(routed).toEqual(["9528503822011"]);
+
+    await fireEvent.press(screen.getByTestId("settings-peripheral-tab-printer"));
+    expect(hiddenInputs()).toHaveLength(0);
+    expect(scanner.getCaptureStatus()).toBe("inactive");
+
+    await fireEvent.press(screen.getByTestId("settings-nav-hardware"));
+    expect(hiddenInputs()).toHaveLength(1);
+  });
+
   it("iPad 上 USB 与经典蓝牙磁贴灰掉并写明仅安卓平板支持", async () => {
     const port = new ScreenSettingsPort();
     const presenter = createPresenter(port);
