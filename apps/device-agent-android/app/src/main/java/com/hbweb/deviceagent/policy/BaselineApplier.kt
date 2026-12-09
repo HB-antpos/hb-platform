@@ -121,8 +121,9 @@ internal class BaselineApplier(
 
   /**
    * 查找设备的基线。开：给自己授定位三项（策略固定、店员改不了）和通知权限，系统定位关着就打开，
-   * 加 no_config_location 不让店员关定位。关：自己的三项定位权限固定为拒绝，只撤销管家自己改过的
-   * （定位开关、no_config_location）。唤醒通道与响铃的启停在 PolicySync 里，不在这里。
+   * 加 no_config_location 不让店员关定位。关：只撤销管家自己改过的（定位开关、no_config_location），
+   * 自己的定位权限维持原样、不收回（原因见下面）。关掉后不取位置由 PolicySync（不取）和
+   * FindDeviceCommands（立即定位回 DISABLED）保证。唤醒通道与响铃的启停在 PolicySync 里，不在这里。
    */
   private fun applyFindDevice(enabled: Boolean, desiredRestrictions: Set<String>, problems: MutableList<String>) {
     if (enabled) {
@@ -151,10 +152,11 @@ internal class BaselineApplier(
       return
     }
 
-    // 关掉：通知权限不收回（无害，其它前台服务也要用）；定位三项固定为拒绝。
-    for (permission in LOCATION_PERMISSIONS.reversed()) {
-      setSelfPermission(permission, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED, "收回", problems)
-    }
+    // 关掉时定位三项和通知权限都不收回。收回正开着的定位权限，系统会立刻结束管家进程，而这里排在发心跳之前；
+    // 精确定位那一项每轮都来不及收回进程就没了，于是每一轮同步都断在同一处，平板从此再也发不出心跳、和总部失联
+    // （12-07 斑马 TC26 安卓 10 真机、安卓 16 模拟器都实测过，重新打开查找设备才恢复）。
+    // 代价是关掉之后系统里仍显示管家有定位权限（策略固定），但管家不会再取位置。
+
     // 策略的通用限制里明确要这一条时不撤（目前白名单里没有它，防的是以后加进去）。
     if (store.locationRestrictedByAgent && FindDeviceRules.LOCATION_RESTRICTION !in desiredRestrictions) {
       if (attempt(problems, "查找设备 撤销限制 ${FindDeviceRules.LOCATION_RESTRICTION}") {
