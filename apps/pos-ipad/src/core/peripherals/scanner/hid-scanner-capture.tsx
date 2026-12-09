@@ -1,5 +1,5 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
-import { Platform, TextInput, type TextInput as TextInputInstance } from "react-native";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Platform, TextInput, View, type TextInput as TextInputInstance } from "react-native";
 
 import { HidScannerRouter } from "./hid-scanner";
 import { getNativeHidKeyCapture, type NativeHidKeyCapture } from "./native-hid-keys";
@@ -36,6 +36,8 @@ const ANDROID_REFOCUS_DELAY_MS = 80;
  * 都可能让隐藏框在没有再次收到 blur 的情况下停在失焦状态，之后每一枪都会丢。
  */
 const ANDROID_FOCUS_WATCHDOG_MS = 500;
+/** 扫码启用期间多久看一次「有没有输入框用过又放开了」；连续两次都没有输入框聚焦才算放开。 */
+const IME_RESET_WATCH_MS = 150;
 
 /**
  * 蓝牙 / USB HID 在 iPadOS 被当作普通键盘。组件仅在这个输入框实际聚焦时接收字符，
@@ -62,9 +64,11 @@ export const HidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerC
 HidScannerCapture.displayName = "HidScannerCapture";
 
 /**
- * 安卓：扫码枪按键由原生模块在 Activity 窗口层截下、拼成整码后交过来，页面上不再有隐藏输入框。
- * 没有输入框聚焦，输入法（三星键盘）就不会介入：不弹实体键盘工具栏、不吃回车、连扫不丢字符，
+ * 安卓：扫码枪按键由原生模块在 Activity 窗口层截下、拼成整码后交过来，不靠隐藏输入框收码。
+ * 没有输入框聚焦时输入法（三星键盘）不弹实体键盘工具栏、不吃回车、连扫不丢字符，
  * 也不依赖焦点——回车 / Tab 到不了按钮，焦点在哪都能收到整码。
+ *
+ * 但按键仍是先问输入法、再到窗口层：只要用过普通文本框，放开后输入法可能继续吃键，见 ImeResetAnchor。
  */
 export const NativeKeyHidScannerCapture = forwardRef<
   HidScannerCaptureHandle,
@@ -105,10 +109,68 @@ export const NativeKeyHidScannerCapture = forwardRef<
     };
   }, [active, capture, scanner]);
 
-  return null;
+  return <ImeResetAnchor active={active} />;
 });
 
 NativeKeyHidScannerCapture.displayName = "NativeKeyHidScannerCapture";
+
+/**
+ * 让输入法别再吃扫码枪的按键。
+ *
+ * 现象（2026-12-09 门店反馈）：用过输入框后扫码没反应，要再点一下「搜索商品」才扫得进。
+ * 原因：安卓把实体按键先交给输入法，输入法不要才轮到窗口层的扫码拦截。手指点过的输入框放开焦点或被卸载后，
+ * 如果没有别的控件接过焦点，系统不会通知输入法，它仍以为文本框还在，继续把数字键吃掉：
+ * 放开焦点丢第一枪，输入框被卸载则之后每一枪都丢。
+ * 做法：扫码启用时、以及期间每次有输入框用过又放开后，让一个看不见的普通视图取得焦点，
+ * 系统就会告诉输入法「现在没有文本框」，按键原样放行。
+ *
+ * - hasTVPreferredFocus 由 false 变 true 时，原生会立即 requestFocus()；RN 里只有它能让普通视图主动取焦点。
+ * - 有输入框聚焦时绝不取焦点，收银员打字不受影响。
+ */
+function ImeResetAnchor({ active }: Readonly<{ active: boolean }>) {
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    // 刚启用时不知道之前用过什么输入框，一律先取一次焦点。
+    let pending = true;
+    let settled = true;
+    const check = (): void => {
+      if (TextInput.State.currentlyFocusedInput() != null) {
+        pending = true;
+        settled = false;
+        // 先回到 false，放开后才能再次由 false 变 true。
+        setFocused(false);
+        return;
+      }
+      if (!pending) return;
+      if (!settled) {
+        // 从一个输入框切到另一个时，中间会短暂没有焦点：多等一轮，避免抢走后一个的焦点。
+        settled = true;
+        return;
+      }
+      pending = false;
+      setFocused(true);
+    };
+    check();
+    const watch = setInterval(check, IME_RESET_WATCH_MS);
+    return () => {
+      clearInterval(watch);
+      setFocused(false);
+    };
+  }, [active]);
+
+  return (
+    <View
+      accessible={false}
+      collapsable={false}
+      hasTVPreferredFocus={focused}
+      importantForAccessibility="no"
+      pointerEvents="none"
+      style={styles.imeResetAnchor}
+    />
+  );
+}
 
 /** iPad 与旧安卓原生包：隐藏输入框接收键盘模式扫码枪的字符（原 HidScannerCapture 实现）。 */
 const TextInputHidScannerCapture = forwardRef<HidScannerCaptureHandle, HidScannerCaptureProps>(
@@ -321,6 +383,15 @@ const styles = createPosStyles((colors) => ({
     opacity: 0,
     position: "absolute",
     top: -10_000,
+    width: 1,
+  },
+  // 不放到屏幕外：安卓 ScrollView 会滚到取得焦点的控件，坐标在屏幕外会把设置页拉回顶部。
+  imeResetAnchor: {
+    height: 1,
+    left: 0,
+    opacity: 0,
+    position: "absolute",
+    top: 0,
     width: 1,
   },
 }));
