@@ -132,7 +132,10 @@ namespace BlazorApp.Api.Services.React
             {
                 using var scope = _serviceScopeFactory.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<IProductStoreSyncService>();
-                var response = await service.SyncProductsToStoresAsync(CloneRequest(jobState.Request));
+                var executionRequest = CloneRequest(jobState.Request);
+                // 价格任务记下这次 job，任务明细里能追溯到是哪一次商品管理同步。
+                executionRequest.PriceTaskReference = $"job:{jobState.JobId}";
+                var response = await service.SyncProductsToStoresAsync(executionRequest);
 
                 var status = response.Success
                     ? ProductStoreSyncJobStatusConstants.Succeeded
@@ -297,7 +300,11 @@ namespace BlazorApp.Api.Services.React
                 request.SyncRetailPrice,
                 request.SyncIsAutoPricing,
                 request.SyncIsSpecialProduct,
-                request.SyncDiscountRate
+                request.SyncDiscountRate,
+                request.Mode,
+                request.OnlyFillEmpty,
+                request.SkipSpecialProducts,
+                request.CreatePriceTasks
             );
         }
 
@@ -328,6 +335,12 @@ namespace BlazorApp.Api.Services.React
                 SyncIsAutoPricing = request.SyncIsAutoPricing,
                 SyncIsSpecialProduct = request.SyncIsSpecialProduct,
                 SyncDiscountRate = request.SyncDiscountRate,
+                Mode = request.Mode,
+                OnlyFillEmpty = request.OnlyFillEmpty,
+                SkipSpecialProducts = request.SkipSpecialProducts,
+                CreatePriceTasks = request.CreatePriceTasks,
+                RequestedBy = request.RequestedBy,
+                PriceTaskReference = request.PriceTaskReference,
             };
         }
 

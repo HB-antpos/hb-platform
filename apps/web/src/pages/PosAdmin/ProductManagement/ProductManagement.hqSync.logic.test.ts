@@ -59,6 +59,7 @@ async function runTest(name: string, execute: () => void | Promise<void>): Promi
 }
 
 const pageFile = path.resolve(process.cwd(), 'src/pages/PosAdmin/ProductManagement/index.tsx')
+const syncToStoresModalFile = path.resolve(process.cwd(), 'src/pages/PosAdmin/ProductManagement/SyncToStoresModal.tsx')
 const typeFile = path.resolve(process.cwd(), 'src/types/posProduct.ts')
 const productIntegrityTypeFile = path.resolve(process.cwd(), 'src/types/productIntegrity.ts')
 const serviceFile = path.resolve(process.cwd(), 'src/services/posProductService.ts')
@@ -67,6 +68,7 @@ const globalStyleFile = path.resolve(process.cwd(), 'src/styles/global.css')
 const zhLocaleFile = path.resolve(process.cwd(), 'src/i18n/locales/zh.json')
 const enLocaleFile = path.resolve(process.cwd(), 'src/i18n/locales/en.json')
 const pageSource = readFileSync(pageFile, 'utf8')
+const syncToStoresModalSource = readFileSync(syncToStoresModalFile, 'utf8')
 const typeSource = readFileSync(typeFile, 'utf8')
 const productIntegrityTypeSource = readFileSync(productIntegrityTypeFile, 'utf8')
 const serviceSource = readFileSync(serviceFile, 'utf8')
@@ -629,10 +631,11 @@ async function main() {
       '服务层应提供同步到分店 job 的创建与查询接口',
     )
     assert(
-      pageSource.includes('buildSyncProductsToStoresFields(values)') &&
-        pageSource.includes('fields: syncFields') &&
+      syncToStoresModalSource.includes('buildSyncToStoresRequest(productCodes, state)') &&
+        syncToStoresModalSource.includes('onSubmit(request)') &&
+        pageSource.includes('if (!req.fields.length)') &&
         pageSource.includes('selectSyncFields'),
-      '同步到分店应根据复选框构造 fields，并校验至少选择一个字段',
+      '同步到分店应由弹窗按勾选拼装请求（含 fields），页面提交前仍校验至少选择一个字段',
     )
     assert(
       pageSource.includes('startSyncProductsToStoresJob(req)') &&
@@ -966,7 +969,7 @@ async function main() {
     const handleBatchEditEnd = pageSource.indexOf('\n  const openHqSyncModal', handleBatchEditStart)
     const handleBatchEditSource = pageSource.slice(handleBatchEditStart, handleBatchEditEnd)
     const batchEditModalStart = pageSource.indexOf('<Modal\n        open={batchEditVisible}')
-    const batchEditModalEnd = pageSource.indexOf('<Modal\n        open={syncToStoreVisible}', batchEditModalStart)
+    const batchEditModalEnd = pageSource.indexOf('<SyncToStoresModal\n        open={syncToStoreVisible}', batchEditModalStart)
     const batchEditModalSource = pageSource.slice(batchEditModalStart, batchEditModalEnd)
     const autoPricingFieldStart = batchEditModalSource.indexOf("<Form.Item label={t('posAdmin.products.isAutoPricing', '自动定价')}>")
     const specialProductFieldStart = batchEditModalSource.indexOf("<Form.Item label={t('posAdmin.products.isSpecialProduct', '特殊商品')}>")
@@ -1904,9 +1907,9 @@ async function main() {
         !syncMenuSource.includes("key: 'fullHqSync'") &&
         !syncMenuSource.includes('openHqSyncModal') &&
         syncMenuSource.includes("key: 'syncToStore'") &&
-        syncMenuSource.includes('visible: canManagePosProducts,') &&
+        syncMenuSource.includes('visible: canSyncProductsToStores,') &&
         syncMenuSource.includes('onClick: openSyncToStoreModal'),
-      '「同步」菜单应只包含商品管理权限可见的同步到分店',
+      '「同步」菜单应只包含同步到分店，且要商品管理 + 同步到其它分店两个权限才可见',
     )
     assert(
       syncMenuSource.includes('icon={<SyncOutlined />}'),

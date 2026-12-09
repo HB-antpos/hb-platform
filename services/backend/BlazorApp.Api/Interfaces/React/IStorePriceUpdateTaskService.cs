@@ -18,6 +18,21 @@ public sealed record StorePriceOverwrite(
     decimal? OldDiscountRate
 );
 
+/// <summary>分店 + 商品，用来限定「允许新建任务」的组合。</summary>
+public sealed record StorePriceTaskKey(string StoreCode, string ProductCode);
+
+/// <summary>任务引擎眼里的「目标价」：零售价取仓库零售价（OEMPrice）优先、其次商品主档；折扣取建议折扣（null = 未设置，不比较）。</summary>
+public sealed record StorePriceTarget(decimal? RetailPrice, decimal? DiscountRate);
+
+/// <summary>某店某商品当前未完成的价格任务（预览用：形态与货架基准）。</summary>
+public sealed record StorePendingPriceTask(
+    string StoreCode,
+    string ProductCode,
+    string Kind,
+    decimal? ShelfRetailPrice,
+    decimal? ShelfDiscountRate
+);
+
 /// <summary>
 /// 请求级（scoped）的通知汇总收集器：任务服务写入，controller 在响应前读取。
 /// 这样改价链路上的方法签名都不需要为了"回传通知了几家店"而改动。
@@ -65,6 +80,33 @@ public interface IStorePriceUpdateTaskService
     Task RefreshPendingForProductsAsync(
         IReadOnlyCollection<string> productCodes,
         PriceTaskInitiator initiator,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// 商品管理「同步到分店」用：只评估 storeCodes 里的分店（未选中的分店不动、不发任务）。
+    /// 已有未完成任务照常刷新 / 结束；只有 createKeys 里的组合才允许新建任务。
+    /// overwrites 是被覆盖前的旧值（货架价），须在覆盖写库之后调用。任务表不可用时返回 null。
+    /// </summary>
+    Task<SyncProductsToStoresPriceTaskSummary?> EvaluateSelectedStoresAsync(
+        IReadOnlyCollection<string> productCodes,
+        IReadOnlyCollection<string> storeCodes,
+        IReadOnlyCollection<StorePriceOverwrite> overwrites,
+        IReadOnlyCollection<StorePriceTaskKey> createKeys,
+        PriceTaskInitiator initiator,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>读取商品的任务目标价（与任务比较同一口径），没有主档的商品不在结果里。</summary>
+    Task<IReadOnlyDictionary<string, StorePriceTarget>> GetPriceTargetsAsync(
+        IReadOnlyCollection<string> productCodes,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>读取指定分店 × 商品的未完成任务；任务表不可用时返回 null。</summary>
+    Task<IReadOnlyList<StorePendingPriceTask>?> GetPendingTasksAsync(
+        IReadOnlyCollection<string> productCodes,
+        IReadOnlyCollection<string> storeCodes,
         CancellationToken cancellationToken = default
     );
 

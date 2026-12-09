@@ -115,18 +115,45 @@ export interface CreateProductWithPricesResultDto {
   product?: PosProductDto
 }
 
+/**
+ * 同步到分店的两种模式：
+ * - DirectUpdate 直接改价：立即写分店价，价格变了的分店收到「待换标签」；
+ * - NotifyStores 通知分店改价：零售价 / 折扣不写，价格不同的分店收到「需改价」。
+ */
+export type SyncProductsToStoresMode = 'DirectUpdate' | 'NotifyStores'
+
 export interface SyncProductsToStoresRequest {
   productCodes: string[]
   storeCodes: string[]
   overwrite?: boolean
   fields: SyncProductsToStoresField[]
+  mode?: SyncProductsToStoresMode
+  /** 只补空值（仅直接改价有效）：分店已有值的字段不改。 */
+  onlyFillEmpty?: boolean
+  /** 跳过分店标为「特殊商品」的记录，后端默认 true。 */
+  skipSpecialProducts?: boolean
+  /** 为价格变化的分店创建换标签 / 改价任务，后端默认 true。 */
+  createPriceTasks?: boolean
 }
 
 export type SyncProductsToStoresField =
   | 'purchasePrice'
   | 'retailPrice'
+  | 'discountRate'
   | 'isAutoPricing'
   | 'isSpecialProduct'
+
+export interface SyncProductsToStoresPriceTaskSummary {
+  labelOnlyCreated: number
+  priceUpdateCreated: number
+  refreshed: number
+  convertedToLabelOnly: number
+  closed: number
+  unchanged: number
+  notNotified: number
+  labelOnlyStoreCodes: string[]
+  priceUpdateStoreCodes: string[]
+}
 
 export interface SyncProductsToStoresResult {
   createdCount: number
@@ -135,6 +162,79 @@ export interface SyncProductsToStoresResult {
   successCount?: number
   errors: string[]
   message?: string
+  mode?: SyncProductsToStoresMode
+  storeRetailPriceCreatedCount?: number
+  storeRetailPriceUpdatedCount?: number
+  skippedSpecialCount?: number
+  failedStoreCodes?: string[]
+  priceTasks?: SyncProductsToStoresPriceTaskSummary | null
+  priceTaskError?: string | null
+}
+
+export type SyncProductsToStoresPreviewOutcome =
+  | 'LabelOnly'
+  | 'PriceUpdate'
+  | 'Unchanged'
+  | 'Updated'
+  | 'Created'
+  | 'SkippedSpecial'
+  | 'SpecialNoTask'
+  | 'NotNotified'
+  | 'TaskClosed'
+
+export interface SyncProductsToStoresPreviewRow {
+  storeCode: string
+  storeName?: string | null
+  productCode: string
+  itemNumber?: string | null
+  productName?: string | null
+  hasRecord: boolean
+  retailPriceBefore?: number | null
+  retailPriceAfter?: number | null
+  purchasePriceBefore?: number | null
+  purchasePriceAfter?: number | null
+  discountRateBefore?: number | null
+  discountRateAfter?: number | null
+  isAutoPricingBefore?: boolean | null
+  isAutoPricingAfter?: boolean | null
+  outcome: SyncProductsToStoresPreviewOutcome
+  existingTaskKind?: string | null
+}
+
+export interface SyncProductsToStoresPreviewProduct {
+  productCode: string
+  itemNumber?: string | null
+  productName?: string | null
+  purchasePrice?: number | null
+  /** 要同步的零售价：仓库零售价优先，其次商品主档（与价格任务同一口径）。 */
+  retailPrice?: number | null
+  /** 商品管理里的零售价，和 retailPrice 不同时提示「按仓库零售价同步」。 */
+  productRetailPrice?: number | null
+  isAutoPricing: boolean
+  suggestedDiscountRate?: number | null
+}
+
+export interface SyncProductsToStoresPreview {
+  mode: SyncProductsToStoresMode
+  totalProducts: number
+  totalStores: number
+  totalRows: number
+  labelOnlyCount: number
+  priceUpdateCount: number
+  unchangedCount: number
+  updatedCount: number
+  createdCount: number
+  skippedSpecialCount: number
+  specialNoTaskCount: number
+  notNotifiedCount: number
+  taskClosedCount: number
+  retailChangedStoreCount: number
+  priceTasksAvailable: boolean
+  rowsTruncated: boolean
+  rows: SyncProductsToStoresPreviewRow[]
+  products: SyncProductsToStoresPreviewProduct[]
+  /** 各店已有记录的选中商品数（不在里面 = 0）。 */
+  storeRecordCounts: Record<string, number>
 }
 
 export type SyncProductsToStoresJobStatus = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | (string & {})

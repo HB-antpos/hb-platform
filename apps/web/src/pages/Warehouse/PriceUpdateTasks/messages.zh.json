@@ -140,6 +140,7 @@
         "WarehouseAutoSync": "仓库下发",
         "StoreSync": "分店同步",
         "StoreSyncWithStore": "{{store}} 分店同步",
+        "ProductSync": "商品管理同步",
         "LocalSupplierInvoice": "供应商发票",
         "DomesticImport": "国内商品导入",
         "StoreOrderImportPriceVariance": "订货价差",

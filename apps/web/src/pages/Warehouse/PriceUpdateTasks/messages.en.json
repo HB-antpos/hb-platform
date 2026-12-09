@@ -140,6 +140,7 @@
         "WarehouseAutoSync": "Warehouse auto sync",
         "StoreSync": "Store sync",
         "StoreSyncWithStore": "Store sync from {{store}}",
+        "ProductSync": "Product sync",
         "LocalSupplierInvoice": "Supplier invoice",
         "DomesticImport": "Domestic product import",
         "StoreOrderImportPriceVariance": "Order price variance",

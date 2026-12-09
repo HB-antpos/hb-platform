@@ -322,10 +322,84 @@ public class ReactProductStoreSyncJobContractTests
         syncService.VerifyAll();
     }
 
+    [Fact]
+    public async Task StartSyncProductsToStoresJob_没有同步到其它分店权限时返回Forbidden且不启动Job()
+    {
+        var jobService = new Mock<IProductStoreSyncJobService>(MockBehavior.Strict);
+        var controller = CreateController(jobService: jobService.Object, canSyncToOtherStores: false);
+
+        var response = await controller.StartSyncProductsToStoresJob(
+            new SyncProductsToStoresRequest { ProductCodes = ["P001"], StoreCodes = ["S01"], Fields = ["retailPrice"] },
+            CancellationToken.None
+        );
+
+        Assert.IsType<ForbidResult>(response);
+        jobService.Verify(
+            service => service.StartJobAsync(It.IsAny<SyncProductsToStoresRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never
+        );
+    }
+
+    [Fact]
+    public async Task StartSyncProductsToStoresJob_操作人取当前登录账号并清掉客户端传的任务引用()
+    {
+        SyncProductsToStoresRequest? captured = null;
+        var jobService = new Mock<IProductStoreSyncJobService>(MockBehavior.Strict);
+        jobService
+            .Setup(service => service.StartJobAsync(It.IsAny<SyncProductsToStoresRequest>(), CancellationToken.None))
+            .Callback<SyncProductsToStoresRequest, CancellationToken>((request, _) => captured = request)
+            .ReturnsAsync(new SyncProductsToStoresJobDto { JobId = "job-1", Status = ProductStoreSyncJobStatusConstants.Running });
+        var controller = CreateController(jobService: jobService.Object, currentUsername: "alice");
+
+        await controller.StartSyncProductsToStoresJob(
+            new SyncProductsToStoresRequest
+            {
+                ProductCodes = ["P001"],
+                StoreCodes = ["S01"],
+                Fields = ["retailPrice"],
+                RequestedBy = "mallory",
+                PriceTaskReference = "forged",
+            },
+            CancellationToken.None
+        );
+
+        Assert.Equal("alice", captured?.RequestedBy);
+        Assert.Null(captured?.PriceTaskReference);
+    }
+
+    [Fact]
+    public async Task PreviewSyncProductsToStores_要求商品管理权限和同步权限并返回预览()
+    {
+        var authorize = typeof(ReactProductController)
+            .GetMethod(nameof(ReactProductController.PreviewSyncProductsToStores))!
+            .GetCustomAttribute<AuthorizeAttribute>();
+        Assert.Equal(Permissions.PosProducts.Manage, authorize?.Policy);
+
+        var syncService = new Mock<IProductStoreSyncService>(MockBehavior.Strict);
+        syncService
+            .Setup(service => service.PreviewSyncProductsToStoresAsync(It.IsAny<SyncProductsToStoresRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApiResponse<SyncProductsToStoresPreviewDto>.OK(new SyncProductsToStoresPreviewDto { LabelOnlyCount = 6 }));
+        var request = new SyncProductsToStoresRequest { ProductCodes = ["P001"], StoreCodes = [" S01 "], Fields = ["retailPrice"] };
+
+        var ok = Assert.IsType<OkObjectResult>(
+            await CreateController(syncService: syncService.Object).PreviewSyncProductsToStores(request, CancellationToken.None)
+        );
+        var data = Assert.IsType<SyncProductsToStoresPreviewDto>(ReadPropertyValue(ok.Value!, "data"));
+        Assert.Equal(6, data.LabelOnlyCount);
+        Assert.Equal(["S01"], request.StoreCodes);
+
+        Assert.IsType<ForbidResult>(
+            await CreateController(syncService: syncService.Object, canSyncToOtherStores: false)
+                .PreviewSyncProductsToStores(request, CancellationToken.None)
+        );
+    }
+
     private static ReactProductController CreateController(
         CurrentUserManageableStoreScope? scope = null,
         IProductStoreSyncService? syncService = null,
-        IProductStoreSyncJobService? jobService = null
+        IProductStoreSyncJobService? jobService = null,
+        bool canSyncToOtherStores = true,
+        string currentUsername = "tester"
     )
     {
         var scopeService = new Mock<ICurrentUserManageableStoreScopeService>();
@@ -343,10 +417,24 @@ public class ReactProductStoreSyncJobContractTests
             Mock.Of<IProductHqSyncService>(),
             scopeService.Object,
             Mock.Of<ILogger<ReactProductController>>(),
-            Mock.Of<ICurrentUserService>(),
+            Mock.Of<ICurrentUserService>(user => user.GetCurrentUsername() == currentUsername),
             supplierImageJobService: null,
-            productStoreSyncJobService: jobService
+            productStoreSyncJobService: jobService,
+            authorizationService: SyncToOtherStoresAuthorization(canSyncToOtherStores)
         );
+    }
+
+    private static IAuthorizationService SyncToOtherStoresAuthorization(bool allowed = true)
+    {
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(service => service.AuthorizeAsync(
+                It.IsAny<System.Security.Claims.ClaimsPrincipal>(),
+                It.IsAny<object?>(),
+                Permissions.StoreProducts.SyncToOtherStores
+            ))
+            .ReturnsAsync(allowed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        return authorization.Object;
     }
 
     private static T ReadProperty<T>(object instance, string propertyName)
