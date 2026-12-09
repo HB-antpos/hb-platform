@@ -7,9 +7,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   Share,
   StyleSheet,
   TextInput as NativeTextInput,
@@ -267,14 +269,20 @@ function EnrollForm({
 }) {
   const insets = useSafeAreaInsets();
   const storeLabel = form.storeCode ? formatDeviceAgentEnrollStore(form.storeCode, stores) : null;
+  // 备注框在卡片下半部：键盘弹起后可视区只剩上面一截，聚焦时把它滚到顶部（等键盘动画走完再滚）。
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const cardY = useRef(0);
+  const noteY = useRef(0);
+  const revealNote = () => {
+    setTimeout(() => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, cardY.current + noteY.current - HB_SPACING.sm), animated: true });
+    }, 300);
+  };
   return (
-    <>
-      <ScrollView
-        contentContainerStyle={deviceAgentStyles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-      >
-        <View style={styles.card}>
+    // 填备注时键盘会盖住底部「生成开通码」：iOS 整块随键盘上移（安卓窗口本身会缩，不用处理）。
+    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <ScrollView ref={scrollRef} contentContainerStyle={deviceAgentStyles.scrollContent} keyboardShouldPersistTaps="handled">
+        <View style={styles.card} onLayout={(event) => { cardY.current = event.nativeEvent.layout.y; }}>
           <Text style={styles.label}>
             {t("enroll.store")} <Text style={styles.required}>*</Text>
           </Text>
@@ -315,10 +323,13 @@ function EnrollForm({
           </View>
           <HintText>{t("enroll.validityHint")}</HintText>
 
-          <Text style={[styles.label, styles.labelGap]}>{t("enroll.note")}</Text>
+          <Text style={[styles.label, styles.labelGap]} onLayout={(event) => { noteY.current = event.nativeEvent.layout.y; }}>
+            {t("enroll.note")}
+          </Text>
           <NativeTextInput
             value={form.note}
             onChangeText={(note) => onChange({ ...form, note })}
+            onFocus={revealNote}
             placeholder={t("enroll.notePlaceholder")}
             placeholderTextColor={HB_COLORS.textSecondary}
             maxLength={DEVICE_AGENT_ENROLL_NOTE_MAX}
@@ -354,7 +365,7 @@ function EnrollForm({
           onPress={onSubmit}
         />
       </View>
-    </>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -620,6 +631,7 @@ function Steps({ title, steps }: { title: string; steps: string[] }) {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.72 },
+  fill: { flex: 1 },
   card: {
     padding: HB_SPACING.md,
     gap: HB_SPACING.xs,

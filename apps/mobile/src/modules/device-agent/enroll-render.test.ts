@@ -55,7 +55,7 @@ async function run() {
     Share: { share: async (content: { title?: string; message: string }) => { shared.push(content); return { action: "sharedAction" }; } },
     useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     View: host("View"), Pressable: host("Pressable"), ScrollView: host("ScrollView"), TextInput: host("TextInput"),
-    ActivityIndicator: host("ActivityIndicator"),
+    KeyboardAvoidingView: host("View"), ActivityIndicator: host("ActivityIndicator"),
   });
   mockModule("react-native-paper", { Text: host("Text"), Icon: nothing, IconButton: host("IconButton"), Button: host("Button") });
   mockModule("react-native-safe-area-context", { SafeAreaView: host("View"), useSafeAreaInsets: () => ({ top: 0, bottom: 20, left: 0, right: 0 }) });
