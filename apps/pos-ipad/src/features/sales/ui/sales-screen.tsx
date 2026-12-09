@@ -102,6 +102,7 @@ import {
   usePinnedCapacity,
   type PosNavEntry,
   type PosNavModel,
+  type PosNavOrderingEntry,
 } from "@/ui/shell/pos-app-rail";
 import {
   DEFAULT_PINNED_DESTINATIONS,
@@ -255,6 +256,8 @@ export type SalesScreenProps = Readonly<{
   onOpenSettings?: () => void;
   onOpenSpecialProducts?: () => void;
   onOpenSyncHistory?: () => void;
+  /** 「全部功能」面板里的「订货」入口（路由层从导航桥取来）；不传就没有。 */
+  orderingEntry?: PosNavOrderingEntry;
   onSwitchLanguage?: () => void;
   /** 固定到左侧栏的入口发生变化（在「全部功能」面板里点了图钉）。 */
   onPinnedDestinationsChange?: (pinned: PosDestinationId[]) => void;
@@ -422,6 +425,7 @@ export function SalesScreen({
   onOpenSettings,
   onOpenSpecialProducts,
   onOpenSyncHistory,
+  orderingEntry,
   onSwitchLanguage,
   onPinnedDestinationsChange,
   onManualInputFocusChange,
@@ -1416,6 +1420,7 @@ export function SalesScreen({
       ? { onPinnedChange: onPinnedDestinationsChange }
       : {}),
     ...(onSwitchLanguage ? { onSwitchLanguage } : {}),
+    ...(orderingEntry ? { ordering: orderingEntry } : {}),
     // 「考勤」格子固定在「更多 / 锁屏」上方；缩略码只是入口，点开放大再扫。
     ...(attendanceQrState
       ? {

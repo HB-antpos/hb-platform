@@ -74,6 +74,25 @@ describe("PosEntryScreen", () => {
     expect(screen.getByText("选择要做的事")).toBeTruthy();
     expect(screen.getByText("收银员登录")).toBeTruthy();
     expect(screen.getByText("员工账号登录")).toBeTruthy();
+    expect(screen.queryByTestId("pos-entry-ordering-signed-in")).toBeNull();
+  });
+
+  it("订货账号还登录着：订货卡片亮出员工名，入口文字改成「继续订货」", async () => {
+    await render(
+      <PosEntryScreen
+        language="zh"
+        onCashier={jest.fn()}
+        onOrdering={jest.fn()}
+        orderingUserName="Sean Pan"
+        registered
+      />,
+    );
+    expect(screen.getByTestId("pos-entry-ordering-signed-in")).toBeTruthy();
+    expect(screen.getByText("Sean Pan 已登录")).toBeTruthy();
+    expect(screen.getByText("继续订货")).toBeTruthy();
+    expect(screen.queryByText("员工账号登录")).toBeNull();
+    // 收银卡片不受影响。
+    expect(screen.getByText("收银员登录")).toBeTruthy();
   });
 });
 
@@ -153,6 +172,8 @@ describe("OrderingWorkbenchScreen", () => {
       deviceStoreCode: string | null;
       now: () => number;
       onOpenBleScanner: () => void;
+      onGoCashier: () => void;
+      onActivity: (at: number) => void;
     }> = {},
   ) {
     for (const key of Object.keys(mockWebViews)) delete mockWebViews[key];
@@ -167,6 +188,8 @@ describe("OrderingWorkbenchScreen", () => {
         language="zh"
         {...(options.now ? { now: options.now } : {})}
         {...(options.onOpenBleScanner ? { onOpenBleScanner: options.onOpenBleScanner } : {})}
+        {...(options.onGoCashier ? { onGoCashier: options.onGoCashier } : {})}
+        {...(options.onActivity ? { onActivity: options.onActivity } : {})}
         registerScanHandler={(handler) => {
           scan = handler;
         }}
@@ -243,6 +266,31 @@ describe("OrderingWorkbenchScreen", () => {
     expect(screen.getByText("扫码枪")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("ordering-ble-scanner"));
     expect(onOpenBleScanner).toHaveBeenCalledTimes(1);
+  });
+
+  it("顶栏「去收银」：路由给了入口才显示并顶替「订货」标题，点了不退出订货账号", async () => {
+    await renderWorkbench();
+    expect(screen.queryByTestId("ordering-go-cashier")).toBeNull();
+    expect(screen.getByText("订货")).toBeTruthy();
+
+    const onGoCashier = jest.fn();
+    const { signOut } = await renderWorkbench({ onGoCashier });
+    expect(screen.getByText("去收银")).toBeTruthy();
+    expect(screen.queryByText("订货")).toBeNull();
+    await fireEvent.press(screen.getByTestId("ordering-go-cashier"));
+    expect(onGoCashier).toHaveBeenCalledTimes(1);
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("员工有操作就把时间回报给路由：进页面算一次，扫码、点倒计时也算", async () => {
+    let clock = 5_000_000;
+    const onActivity = jest.fn();
+    const { scan } = await renderWorkbench({ now: () => clock, onActivity });
+    expect(onActivity).toHaveBeenLastCalledWith(5_000_000);
+
+    clock += 30_000;
+    await act(async () => scan("9300601123456"));
+    expect(onActivity).toHaveBeenLastCalledWith(5_030_000);
   });
 
   it("闲置倒计时平时不显示，最后 2 分钟才出现、点一下继续；闲置满 60 分钟自动退出", async () => {

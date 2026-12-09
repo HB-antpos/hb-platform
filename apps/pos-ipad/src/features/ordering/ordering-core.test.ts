@@ -8,6 +8,7 @@ import vm from "node:vm";
 import { ORDERING_SHOP_SCAN_SCRIPT, ORDERING_SHOP_SCAN_SOURCE_HASH } from "./generated/ordering-shop-scan.generated";
 import { canUseOrdering, OrderingAuthError, signInOrdering, type OrderingFetch } from "./ordering-auth";
 import { isOrderingLoginUrl, isOrderingShopUrl, ORDERING_SCAN_CHANNEL } from "./ordering-config";
+import { isSalesShellMounted, resolveOrderingLeaveHref } from "./ordering-leave";
 import { formatIdleRemaining, resolveDefaultOrderingStore, toOrderingStores } from "./ordering-stores";
 import {
   bytesToBase64Url,
@@ -409,4 +410,37 @@ test("仓库订货扫码：手动慢速打字加回车不当成扫码；4 位以
 
   assert.deepEqual(page.messages, [{ channel: ORDERING_SCAN_CHANNEL, barcode: "MA18" }]);
   assert.deepEqual(page.swallowed, ["Enter"]);
+});
+
+/* ---------------- 离开订货页的去向 ---------------- */
+
+test("离开订货页：收银页还压在下面时一律回到它，不再另开一个", () => {
+  const rootWithSales = { routes: [{ name: "index" }, { name: "(pos)" }, { name: "ordering" }] };
+  assert.equal(isSalesShellMounted(rootWithSales), true);
+  for (const intent of ["cashier", "sign-out", "back"] as const) {
+    // 收银员这时就算已被退出（cashierRoute 是 /login），也回下面那个收银页，由它自己跳登录。
+    assert.equal(resolveOrderingLeaveHref({ intent, salesShellMounted: true, cashierRoute: "/login" }), "/sales");
+  }
+});
+
+test("离开订货页：从首页进来的，「去收银」按收银入口走，退出和返回回首页", () => {
+  const rootFromHome = { routes: [{ name: "index" }, { name: "ordering" }] };
+  assert.equal(isSalesShellMounted(rootFromHome), false);
+  assert.equal(isSalesShellMounted(undefined), false);
+  assert.equal(isSalesShellMounted({}), false);
+
+  const from = (intent: "cashier" | "sign-out" | "back", cashierRoute: string | null) =>
+    resolveOrderingLeaveHref({ intent, salesShellMounted: false, cashierRoute });
+  assert.equal(from("cashier", "/login"), "/login");
+  assert.equal(from("cashier", "/sales"), "/sales");
+  assert.equal(from("sign-out", "/login"), "/");
+  assert.equal(from("back", "/sales"), "/");
+});
+
+test("只订货的平板（设备没注册好或运行环境没就绪）没有收银可去", () => {
+  for (const cashierRoute of ["/registration", null]) {
+    assert.equal(resolveOrderingLeaveHref({ intent: "cashier", salesShellMounted: false, cashierRoute }), null);
+    // 退出照常回首页。
+    assert.equal(resolveOrderingLeaveHref({ intent: "sign-out", salesShellMounted: false, cashierRoute }), "/");
+  }
 });

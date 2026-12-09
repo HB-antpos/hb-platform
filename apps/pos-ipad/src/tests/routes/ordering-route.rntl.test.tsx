@@ -13,15 +13,28 @@ let mockLoginProps: any;
 let mockBleScanOptions: any;
 let mockBlePanelProps: any;
 let mockIsFocused = true;
+// 根路由栈里现在有哪些页面（订货页自己总在最上面）。
+let mockStackRoutes: { name: string }[] = [];
+let mockCashierRoute: string | null = null;
+const mockDismissTo = jest.fn();
+const mockClearUser = jest.fn();
+const mockTouch = jest.fn();
 
 jest.mock("expo-router", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
     Redirect: ({ href }: { href: string }) => React.createElement(Text, { testID: "redirect" }, href),
-    router: { dismissTo: jest.fn(), replace: jest.fn() },
+    router: { dismissTo: (href: string) => mockDismissTo(href), replace: jest.fn() },
+    useNavigation: () => ({ getState: () => ({ routes: mockStackRoutes }) }),
   };
 });
+
+jest.mock("@/features/cashier-login", () => ({
+  resolvePosEntryRoute: () => mockCashierRoute,
+  useCashierLoginStore: (selector: (state: { activeCashier: unknown }) => unknown) =>
+    selector({ activeCashier: null }),
+}));
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({ i18n: { language: "zh", resolvedLanguage: "zh" } }),
@@ -38,7 +51,12 @@ jest.mock("@/core/runtime/pos-runtime-context", () => ({
 jest.mock("@/features/ordering", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } = jest.requireActual<typeof import("react-native")>("react-native");
+  const leave = jest.requireActual<typeof import("@/features/ordering/ordering-leave")>(
+    "@/features/ordering/ordering-leave",
+  );
   return {
+    isSalesShellMounted: leave.isSalesShellMounted,
+    resolveOrderingLeaveHref: leave.resolveOrderingLeaveHref,
     OrderingWorkbenchScreen: (props: unknown) => {
       mockWorkbenchProps = props;
       return React.createElement(Text, { testID: "ordering-workbench" }, "workbench");
@@ -50,7 +68,12 @@ jest.mock("@/features/ordering", () => {
     signInOrdering: jest.fn(),
     signOutOrderingNative: jest.fn(),
     useOrderingSessionStore: (selector: (state: unknown) => unknown) =>
-      selector({ user: mockUser, signIn: () => undefined, signOut: () => undefined }),
+      selector({
+        user: mockUser,
+        signIn: () => undefined,
+        signOut: mockClearUser,
+        touch: mockTouch,
+      }),
   };
 });
 
@@ -89,6 +112,11 @@ beforeEach(() => {
   mockBleScanOptions = null;
   mockBlePanelProps = null;
   mockIsFocused = true;
+  mockStackRoutes = [{ name: "index" }, { name: "ordering" }];
+  mockCashierRoute = null;
+  mockDismissTo.mockReset();
+  mockClearUser.mockReset();
+  mockTouch.mockReset();
   usePosShellStore.getState().setBleScannerOpenPairing(null);
 });
 
@@ -165,4 +193,70 @@ test("离开订货页只清自己登记的配对入口；页面没获得焦点�
   // 没获得焦点不影响页面自己的按钮入口。
   expect(typeof mockLoginProps.onOpenBleScanner).toBe("function");
   await unfocused.unmount();
+});
+
+const WEB_BRIDGE_LOGGED_OUT = { logout: async () => true };
+
+test("已注册的平板从首页进订货：「去收银」去收银员登录页且不退出订货账号；「退出」回首页", async () => {
+  mockRuntime = runtimeWith(false);
+  mockUser = { userGuid: "G1", username: "sean", displayName: "Sean" };
+  mockCashierRoute = "/login";
+  const screen = await render(<OrderingRoute />);
+
+  expect(typeof mockWorkbenchProps.onGoCashier).toBe("function");
+  await act(async () => mockWorkbenchProps.onGoCashier());
+  expect(mockDismissTo.mock.calls).toEqual([["/login"]]);
+  expect(mockClearUser).not.toHaveBeenCalled();
+
+  mockDismissTo.mockReset();
+  await act(async () => mockWorkbenchProps.signOut("manual", WEB_BRIDGE_LOGGED_OUT));
+  expect(mockDismissTo.mock.calls).toEqual([["/"]]);
+  expect(mockClearUser).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test("从收银页「更多」进订货：「去收银」和「退出」都回到下面那个收银页，不另开一个", async () => {
+  mockRuntime = runtimeWith(false);
+  mockUser = { userGuid: "G1", username: "sean", displayName: "Sean" };
+  mockCashierRoute = "/sales";
+  mockStackRoutes = [{ name: "index" }, { name: "(pos)" }, { name: "ordering" }];
+  const screen = await render(<OrderingRoute />);
+
+  await act(async () => mockWorkbenchProps.onGoCashier());
+  expect(mockDismissTo.mock.calls).toEqual([["/sales"]]);
+  expect(mockClearUser).not.toHaveBeenCalled();
+
+  mockDismissTo.mockReset();
+  await act(async () => mockWorkbenchProps.signOut("idle", WEB_BRIDGE_LOGGED_OUT));
+  expect(mockDismissTo.mock.calls).toEqual([["/sales"]]);
+  expect(mockClearUser).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test("只订货的平板（没注册成收银机）不显示「去收银」；工作台回报的操作时间写进订货登录状态", async () => {
+  mockRuntime = runtimeWith(false);
+  mockUser = { userGuid: "G1", username: "sean", displayName: "Sean" };
+  mockCashierRoute = "/registration";
+  const screen = await render(<OrderingRoute />);
+
+  expect(mockWorkbenchProps.onGoCashier).toBeUndefined();
+  mockWorkbenchProps.onActivity(123456);
+  expect(mockTouch).toHaveBeenCalledWith(123456);
+  await screen.unmount();
+});
+
+test("订货登录页「返回」：从首页进来回首页，从收银页进来回收银页", async () => {
+  mockRuntime = runtimeWith(false);
+  mockUser = null;
+  const fromHome = await render(<OrderingLoginRoute />);
+  mockLoginProps.onBack();
+  expect(mockDismissTo.mock.calls).toEqual([["/"]]);
+  await fromHome.unmount();
+
+  mockDismissTo.mockReset();
+  mockStackRoutes = [{ name: "index" }, { name: "(pos)" }, { name: "ordering-login" }];
+  const fromSales = await render(<OrderingLoginRoute />);
+  mockLoginProps.onBack();
+  expect(mockDismissTo.mock.calls).toEqual([["/sales"]]);
+  await fromSales.unmount();
 });

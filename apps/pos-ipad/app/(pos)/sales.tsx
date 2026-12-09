@@ -672,6 +672,9 @@ export default function SalesRoute() {
           ? { onPinnedDestinationsChange: navigation.model.onPinnedChange }
           : {})}
         {...(navigation ? { pinnedDestinations: navigation.model.pinned } : {})}
+        {...(navigation?.model.ordering
+          ? { orderingEntry: navigation.model.ordering }
+          : {})}
         {...(appStoreUrl
           ? {
               onOpenRequiredUpdate: () => {

@@ -43,11 +43,17 @@ jest.mock("@/features/ordering", () => {
   return {
     useOrderingSessionStore: (selector: (state: { user: unknown }) => unknown) =>
       selector({ user: mockOrderingUser }),
-    PosEntryScreen: (props: { registered: boolean; onCashier(): void; onOrdering(): void }) =>
+    PosEntryScreen: (props: {
+      registered: boolean;
+      orderingUserName?: string | null;
+      onCashier(): void;
+      onOrdering(): void;
+    }) =>
       React.createElement(
         React.Fragment,
         null,
         React.createElement(Text, { testID: "entry-mode" }, props.registered ? "registered" : "unregistered"),
+        React.createElement(Text, { testID: "entry-ordering-user" }, props.orderingUserName ?? ""),
         React.createElement(Pressable, { testID: "entry-cashier", onPress: props.onCashier }),
         React.createElement(Pressable, { testID: "entry-ordering", onPress: props.onOrdering }),
       ),
@@ -100,6 +106,7 @@ test("未注册设备：两个入口，收银去注册，订货去员工登录",
   const screen = await render(<IndexScreen />);
 
   expect(screen.getByTestId("entry-mode").props.children).toBe("unregistered");
+  expect(screen.getByTestId("entry-ordering-user").props.children).toBe("");
   await fireEvent.press(screen.getByTestId("entry-cashier"));
   await fireEvent.press(screen.getByTestId("entry-ordering"));
   expect(mockRouterPush.mock.calls).toEqual([["/registration"], ["/ordering-login"]]);
@@ -113,6 +120,8 @@ test("已注册设备：收银去收银员登录；订货已登录时直接回�
   const screen = await render(<IndexScreen />);
 
   expect(screen.getByTestId("entry-mode").props.children).toBe("registered");
+  // 订货账号还登录着：把员工名交给首页，订货卡片上亮出来。
+  expect(screen.getByTestId("entry-ordering-user").props.children).toBe("Sean");
   await fireEvent.press(screen.getByTestId("entry-cashier"));
   await fireEvent.press(screen.getByTestId("entry-ordering"));
   expect(mockRouterPush.mock.calls).toEqual([["/login"], ["/ordering"]]);
