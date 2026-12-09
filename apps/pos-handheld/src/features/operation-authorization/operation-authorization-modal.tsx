@@ -242,6 +242,9 @@ export function OperationAuthorizationModal({
 
   const handleChangeText = useCallback(
     (value: string) => {
+      // 核验期间输入框保持可编辑（保住扫码焦点），这时进来的字（同一枪连读的剩余部分，或核验中又扫的一枪）
+      // 一律不收，受控输入框会回到空值，免得被拒后留在框里拼进下一枪。
+      if (submittingRef.current) return;
       const terminator = value.search(/[\r\n]/);
       if (terminator >= 0) {
         void submitBarcode(value.slice(0, terminator));
@@ -315,7 +318,10 @@ export function OperationAuthorizationModal({
                   autoCorrect={false}
                   autoFocus
                   blurOnSubmit={false}
-                  editable={!verifying}
+                  // 核验期间不能设成不可编辑：安卓会把焦点交给弹窗里别的按钮，被拒后 focusScanner 拉不回来，
+                  // 弹窗又不在隐藏扫码捕获所在的主窗口里，再扫主管卡就无处可去（2026-12-09 安卓平板实测）。
+                  // 核验中进来的字由 handleChangeText 忽略，受控输入框随即回到空值。
+                  editable
                   onBlur={resetToScannerMode}
                   onChangeText={handleChangeText}
                   onSubmitEditing={(event) =>
