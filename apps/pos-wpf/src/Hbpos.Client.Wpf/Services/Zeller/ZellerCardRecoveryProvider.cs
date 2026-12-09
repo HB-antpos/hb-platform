@@ -440,7 +440,8 @@ public sealed class ZellerCardRecoveryProvider
             null,
             attempt.ResponseCode,
             // 中文注释：恢复中心这一栏只做显示。没有交易响应文字时显示 SDK 错误，主管能看出是刷卡机拒绝、超时还是取消。
-            attempt.ResponseText ?? FormatCallError(attempt),
+            // 批准存疑的记录不能显示落库的响应文字：那是查询到的那笔交易的文字（写着批准），主管照着它就会确认已付款。
+            IsDisputedApproval(attempt) ? FormatDisputedApproval(attempt) : attempt.ResponseText ?? FormatCallError(attempt),
             null,
             attempt.TransactionUuid,
             attempt.OperationGuid,
@@ -449,6 +450,14 @@ public sealed class ZellerCardRecoveryProvider
             IsOpen = isOpen,
             ReceiptApprovalReference = attempt.ApprovalCode ?? attempt.Rrn
         };
+
+    private static bool IsDisputedApproval(LocalZellerPaymentAttempt attempt) =>
+        attempt is { Status: ZellerAttemptStatus.Unknown, UnknownReason: ZellerUnknownReason.ApprovedAfterCardError };
+
+    /// <summary>批准存疑的记录在恢复中心显示的说明：刷卡机报了什么错，以及结案前要去 Zeller 后台核对。</summary>
+    internal static string FormatDisputedApproval(LocalZellerPaymentAttempt attempt) =>
+        $"The terminal reported {FormatCallError(attempt) ?? "a card error"}, but Zeller's lookup showed this {(attempt.OperationKind == ZellerAttemptOperation.Refund ? "refund" : "payment")} as approved. " +
+        "Check it in Zeller Dashboard before confirming: if Zeller shows Declined, confirm it as not paid.";
 
     internal static string? FormatCallError(LocalZellerPaymentAttempt attempt) =>
         attempt.CallErrorType is null

@@ -102,6 +102,88 @@ public sealed class ZellerPaymentRecoveryServiceTests
         Assert.Equal("51", attempt.ResponseCode);
     }
 
+    // ── 批准存疑：扣款调用报了卡片类错误，查询却说批准 ──
+
+    [Fact]
+    public async Task Disputed_approval_is_not_turned_into_an_approval_by_recovery()
+    {
+        // 生产 2026-12-10：Zeller 的查询结果停在「批准」，后台最终是拒付。恢复再查多少次都不能自动建单。
+        await using var harness = new Harness();
+        var disputed = await harness.SeedAsync(
+            ZellerAttemptStatus.Unknown,
+            attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Queried(reference));
+
+        var result = await harness.Recovery.RecoverAttemptAsync(disputed.AttemptGuid);
+        var summary = await harness.Recovery.AutoRecoverAsync("S001", "POS-01");
+        var attempt = await harness.GetAsync(disputed);
+
+        Assert.Equal(ZellerRecoveryStatus.StillUnknown, result.Status);
+        Assert.Equal(ZellerPaymentState.Unknown, result.Outcome!.State);
+        Assert.Equal(ZellerAttemptStatus.Unknown, attempt.Status);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, attempt.UnknownReason);
+        Assert.Equal(Uuid, attempt.TransactionUuid);
+        // 启动时的自动恢复同样不会把它翻成批准，也就不会有等着补单的记录。
+        Assert.Equal(ZellerRecoveryStatus.StillUnknown, Assert.Single(summary.Results).Status);
+        Assert.Empty(summary.AwaitingOrderCompletion);
+    }
+
+    [Fact]
+    public async Task Disputed_approval_found_declined_later_is_closed_as_declined()
+    {
+        await using var harness = new Harness();
+        var disputed = await harness.SeedAsync(
+            ZellerAttemptStatus.Unknown,
+            attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(
+            Queried(reference) with { Status = ZellerTransactionStatus.Declined, ResponseCode = "1002" });
+
+        var result = await harness.Recovery.RecoverAttemptAsync(disputed.AttemptGuid);
+        var attempt = await harness.GetAsync(disputed);
+
+        Assert.Equal(ZellerRecoveryStatus.Resolved, result.Status);
+        Assert.Equal(ZellerPaymentState.Declined, result.Outcome!.State);
+        Assert.Equal(ZellerAttemptStatus.Declined, attempt.Status);
+    }
+
+    [Fact]
+    public async Task Disputed_approval_with_no_transaction_found_stays_disputed()
+    {
+        await using var harness = new Harness();
+        var disputed = await harness.SeedAsync(
+            ZellerAttemptStatus.Unknown,
+            attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+        harness.Gateway.OnQuery = (_, _) => ZellerQueryResult.Found();
+
+        var result = await harness.Recovery.RecoverAttemptAsync(disputed.AttemptGuid);
+        var attempt = await harness.GetAsync(disputed);
+
+        Assert.Equal(ZellerRecoveryStatus.StillUnknown, result.Status);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, attempt.UnknownReason);
+        Assert.Equal(disputed.Version, attempt.Version);
+    }
+
+    [Fact]
+    public async Task Supervisor_can_close_a_disputed_approval_either_way()
+    {
+        // 批准存疑由主管对照 Zeller 后台决定：两种结论都必须允许（Zeller 后台是拒付时要能确认未付款）。
+        await using var harness = new Harness();
+        var notPaid = await harness.SeedAsync(
+            ZellerAttemptStatus.Unknown,
+            attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+        var paid = await harness.SeedAsync(
+            ZellerAttemptStatus.Unknown,
+            attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+
+        var declinedResult = await harness.Recovery.ResolveAsync(notPaid.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmNotPaid, "Zeller dashboard shows declined"));
+        var paidResult = await harness.Recovery.ResolveAsync(paid.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmPaid));
+
+        Assert.True(declinedResult.Succeeded, declinedResult.Error);
+        Assert.Equal(ZellerAttemptStatus.Canceled, (await harness.GetAsync(notPaid)).Status);
+        Assert.True(paidResult.Succeeded, paidResult.Error);
+        Assert.Equal($"ZELLER:{paid.Reference}:{Uuid}", paidResult.OrderPaymentReference);
+    }
+
     [Fact]
     public async Task Two_approvals_found_during_recovery_are_recorded_for_a_supervisor()
     {

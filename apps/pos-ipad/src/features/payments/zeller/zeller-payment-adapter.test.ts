@@ -5,7 +5,11 @@ import type { PaymentAttempt } from "@hb/pos-domain/core/contracts/payment";
 import { normalizeCardSyncEvidence } from "@hb/pos-domain/core/contracts/payment";
 import { formatZellerPayment } from "@hb/pos-payments-core/features/payments/zeller/zeller-payment-reference";
 
-import { ZELLER_NOT_PAID_SETTLE_MS, ZellerPaymentAdapter } from "./zeller-payment-adapter";
+import {
+  ZELLER_DISPUTED_APPROVAL_CODE,
+  ZELLER_NOT_PAID_SETTLE_MS,
+  ZellerPaymentAdapter,
+} from "./zeller-payment-adapter";
 import { ZellerTerminalRegistry } from "./zeller-terminal-registry";
 
 import type {
@@ -293,6 +297,159 @@ test("被拒的交易以交易形式返回：按拒付收尾，不查询", async
   assert.equal(declined.responseCode, "51");
   assert.equal(declined.protectedSyncEvidence, undefined);
   assert.equal(h.queries.length, 0);
+});
+
+/** 按 reference 查回来的批准交易：文案与调用返回的不同，没有小票和批准码（生产上那一笔就是这个样子）。 */
+function queriedApproval(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return sdkTransaction({
+    responseText: "Approved or completed successfully",
+    receiptText: undefined,
+    approvalCode: undefined,
+    ...over,
+  });
+}
+
+test("读卡失败后查询却显示批准（生产 2026-12-10，Zeller 最终为拒付）：绝不当成批准，落成结果未知交主管", async () => {
+  const h = harness();
+  h.setQuery(() => [queriedApproval()]);
+  await h.adapter.submit(attempt());
+  h.purchases[0]!.call.emit("AWAITING_PAYMENT_METHOD");
+  h.purchases[0]!.call.emit("PROCESSING");
+  await h.purchases[0]!.call.resolve(sdkError("Card Read Failure"));
+
+  const disputed = await h.adapter.recover(attempt({ state: "Pending" }));
+  assert.equal(disputed.state, "Unknown");
+  assert.equal(disputed.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+  // 不产生批准才有的东西：没有卡证据，引用原样不动（不写入 Zeller 的交易号）。
+  assert.equal(disputed.protectedSyncEvidence, undefined);
+  assert.deepEqual(disputed.references, attempt().references);
+
+  // 只要 Zeller 还显示批准，再查多少次都是结果未知。传进来的 attempt 不带落库的结果码也一样（靠内存里的调用记录）。
+  for (const lastErrorCode of [ZELLER_DISPUTED_APPROVAL_CODE, null]) {
+    const again = await h.adapter.recover(attempt({ state: "Unknown", lastErrorCode }));
+    assert.equal(again.state, "Unknown");
+    assert.equal(again.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+  }
+
+  // 查到过批准之后又查不到：不能当成没付，仍是批准存疑。
+  h.setQuery(() => []);
+  const vanished = await h.adapter.recover(attempt({ state: "Unknown" }));
+  assert.equal(vanished.state, "Unknown");
+  assert.equal(vanished.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+
+  // 查询失败：不下结论，结果码不变（换成别的码会把批准存疑的标记抹掉）。
+  h.setQuery(() => sdkError("Network Failure"));
+  const failed = await h.adapter.recover(attempt({ state: "Unknown" }));
+  assert.equal(failed.state, "Unknown");
+  assert.equal(failed.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+
+  // Zeller 把记录改成拒付：自动收尾为拒付，可以重新收款。
+  h.setQuery(() => [queriedApproval({ status: "DECLINED", responseCode: "1002", responseText: "Card declined" })]);
+  const declined = await h.adapter.recover(attempt({ state: "Unknown" }));
+  assert.equal(declined.state, "Declined");
+  assert.equal(declined.responseCode, "1002");
+  // 整个过程只发起过一次扣款。
+  assert.equal(h.purchases.length, 1);
+});
+
+test("批准存疑在进程重启后仍然有效：靠落库的结果码认出来，只读查询也不会把它翻成批准", async () => {
+  const stored = attempt({ state: "Unknown", lastErrorCode: ZELLER_DISPUTED_APPROVAL_CODE });
+
+  // 重启后内存里没有这笔调用，Zeller 仍显示批准。
+  const h = harness();
+  h.setQuery(() => [queriedApproval()]);
+  const recovered = await h.adapter.recover(stored);
+  assert.equal(recovered.state, "Unknown");
+  assert.equal(recovered.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+
+  // 主管结案前的只读查询：查过了，结论仍是未知，所以按主管对照 Zeller 后台的人工结论走。
+  const queried = await h.adapter.queryExistingPayment(stored);
+  assert.equal(queried.state, "Unknown");
+  assert.equal(queried.queryVerified, true);
+
+  // 没有可取消的调用：结果码仍是批准存疑。
+  const cancel = await h.adapter.cancel(stored);
+  assert.equal(cancel.state, "Unknown");
+  assert.equal(cancel.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+
+  // Zeller 改成拒付后自动收尾。
+  h.setQuery(() => [queriedApproval({ status: "DECLINED", responseCode: "1002" })]);
+  assert.equal((await h.adapter.recover(stored)).state, "Declined");
+  assert.equal(h.purchases.length, 0);
+
+  // 终端不在或 SDK 正忙：保持结果未知，结果码不能被换掉。
+  const offline = harness();
+  offline.unregister();
+  const noTerminal = await offline.adapter.recover(stored);
+  assert.equal(noTerminal.state, "Unknown");
+  assert.equal(noTerminal.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+
+  const busy = harness();
+  const otherId = "3b241101-e2bb-4255-8caf-4136c566a962";
+  await busy.adapter.submit(
+    attempt({
+      attemptId: otherId,
+      references: { ...attempt().references, txnRef: "HBZ-3b241101e2bb42558caf4136c566a962" },
+    }),
+  );
+  const held = await busy.adapter.recover(stored);
+  assert.equal(held.state, "Unknown");
+  assert.equal(held.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+  assert.equal(busy.queries.length, 0);
+
+  // 没有这个标记的普通结果未知不受影响：重启后查到批准仍然是批准。
+  const ordinary = harness();
+  ordinary.setQuery(() => [queriedApproval()]);
+  const approved = await ordinary.adapter.recover(
+    attempt({ state: "Unknown", lastErrorCode: "ZELLER_UNKNOWN_NOT_FOUND" }),
+  );
+  assert.equal(approved.state, "Approved");
+});
+
+test("批准存疑的那笔在本进程里遇到 SDK 正忙：保持结果未知，不回到等待中（等待中会清掉落库的结果码）", async () => {
+  const h = harness();
+  h.setQuery(() => [queriedApproval()]);
+  await h.adapter.submit(attempt());
+  await h.purchases[0]!.call.resolve(sdkError("Card Read Failure"));
+  assert.equal((await h.adapter.recover(attempt({ state: "Pending" }))).state, "Unknown");
+
+  // 另一笔扣款占着 SDK。
+  await h.adapter.submit(
+    attempt({
+      attemptId: "3b241101-e2bb-4255-8caf-4136c566a962",
+      references: { ...attempt().references, txnRef: "HBZ-3b241101e2bb42558caf4136c566a962" },
+    }),
+  );
+  const held = await h.adapter.recover(attempt({ state: "Unknown" }));
+  assert.equal(held.state, "Unknown");
+  assert.equal(held.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+});
+
+test("卡片类错误而查询确实查不到交易：照旧按拒付收尾，不受批准存疑规则影响", async () => {
+  const h = harness();
+  await h.adapter.submit(attempt());
+  await h.purchases[0]!.call.resolve(sdkError("Card Read Failure"));
+
+  const declined = await h.adapter.recover(attempt({ state: "Pending" }));
+  assert.equal(declined.state, "Declined");
+  assert.deepEqual(h.queries, [{ reference: REFERENCE }]);
+});
+
+test("原路退款：退款调用报卡片类错误而查询显示退款批准，同样不能当成已退", async () => {
+  const h = harness();
+  h.setQuery(() => [sdkRefund()]);
+  const refunding = h.adapter.refund(refundAttempt());
+  await flush();
+  await h.refunds[0]!.call.resolve(sdkError("Card Read Failure"));
+
+  const disputed = await refunding;
+  assert.equal(disputed.state, "Unknown");
+  assert.equal(disputed.responseCode, ZELLER_DISPUTED_APPROVAL_CODE);
+  assert.equal(disputed.protectedSyncEvidence, undefined);
+  // 重复提交同一笔退款：只收结果，不发第二次，结论不变。
+  const again = await h.adapter.refund(refundAttempt({ state: "Unknown" }));
+  assert.equal(again.state, "Unknown");
+  assert.equal(h.refunds.length, 1);
 });
 
 test("取消：只是请求取消，结果仍以 SDK 返回为准；没读到卡时查到 0 笔即收尾为已取消", async () => {

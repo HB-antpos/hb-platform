@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   classifyZellerCall,
+  classifyZellerDisputedApprovalRecheck,
   classifyZellerLateRecheck,
   classifyZellerVerification,
   type ZellerAttemptExpectation,
@@ -52,6 +53,12 @@ type Vectors = Readonly<{
     expected: VerificationExpected;
   }[];
   lateRecheck: readonly {
+    name: string;
+    expectation: ZellerAttemptExpectation;
+    query: ZellerQueryResult;
+    expected: VerificationExpected;
+  }[];
+  disputedApprovalRecheck: readonly {
     name: string;
     expectation: ZellerAttemptExpectation;
     query: ZellerQueryResult;
@@ -175,5 +182,47 @@ test("未付款收尾后的复核与 C# 一致（共用向量）", () => {
       vector.expected,
       vector.name,
     );
+  }
+});
+
+test("批准存疑后的复查与 C# 一致（共用向量），且任何情况下都不会自动判成批准", () => {
+  assert.ok(vectors.disputedApprovalRecheck.length >= 10);
+  for (const vector of vectors.disputedApprovalRecheck) {
+    assert.ok(!("throws" in vector.expected), vector.name);
+    const actual = classifyZellerDisputedApprovalRecheck(vector.query, vector.expectation);
+    assert.notEqual(actual.decision, "Approved", vector.name);
+    assertVerification(actual, vector.query, vector.expected, vector.name);
+  }
+});
+
+test("读卡失败后查询却显示批准（生产 2026-12-10，Zeller 最终为拒付）：不能当批准", () => {
+  const expectation: ZellerAttemptExpectation = {
+    type: "Purchase",
+    amountCents: 399,
+    reference: "HBZ-1ea64324e28f4d0e81c553500b435231",
+  };
+  const call = classifyZellerCall(
+    { outcome: "Error", errorType: "CardReadFailure", reachedTerminal: true, processingStarted: true },
+    expectation,
+  );
+  assert.equal(call.decision, "VerifyThenDeclined");
+
+  const approved = {
+    status: "Approved",
+    type: "Purchase",
+    amountCents: 399,
+    transactionUuid: "2b603a30-9bab-44f1-8b55-d0e868f0d621",
+    externalReference: expectation.reference,
+  } as const;
+  const query: ZellerQueryResult = { succeeded: true, transactions: [approved] };
+  const verification = classifyZellerVerification(call.decision, query, expectation);
+  assert.equal(verification.decision, "KeepUnknown");
+  assert.equal(verification.unknownReason, "ApprovedAfterCardError");
+  // 交易带出来落库：主管核对后确认已付款时，订单引用要用它的 transactionUuid。
+  assert.equal(verification.transaction, approved);
+
+  // 调用没有报卡片类错误的（断网、取消等）不受影响：查到批准仍然是批准。
+  for (const pending of ["Unknown", "VerifyThenNotPaid"] as const) {
+    assert.equal(classifyZellerVerification(pending, query, expectation).decision, "Approved");
   }
 });

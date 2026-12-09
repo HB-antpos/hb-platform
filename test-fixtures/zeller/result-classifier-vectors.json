@@ -1,5 +1,5 @@
 {
-  "description": "Zeller 结果分类器跨语言黄金向量：C#（Hbpos.Client.Wpf.Services.Zeller.ZellerResultClassifier）与 TS（pos-payments-core zeller-result-classifier）必须得到相同结论。期望值来自 2026-11-05 真机验证后定下的规则表，取值字符串与 C# 枚举成员名相同。verification / lateRecheck 的 transactionIndex 指结论带出的是 query.transactions 里的第几笔（null 表示不带交易）。",
+  "description": "Zeller 结果分类器跨语言黄金向量：C#（Hbpos.Client.Wpf.Services.Zeller.ZellerResultClassifier）与 TS（pos-payments-core zeller-result-classifier）必须得到相同结论。期望值来自 2026-11-05 真机验证后定下的规则表，取值字符串与 C# 枚举成员名相同。verification / lateRecheck / disputedApprovalRecheck 的 transactionIndex 指结论带出的是 query.transactions 里的第几笔（null 表示不带交易）。2026-12-10 补充（依据：生产上一笔读卡失败后查询却显示批准、Zeller 最终为拒付的交易）：调用自己报了卡片类错误而查询显示批准时是「批准存疑」（ApprovedAfterCardError），不能当批准；disputedApprovalRecheck 是此后复查用的规则，只有查到明确的拒绝才收尾，绝不自动判批准。",
   "call": [
     {
       "name": "Purchase 返回错误 OperationRequestInvalid（未到刷卡机）",
@@ -2852,7 +2852,7 @@
       }
     },
     {
-      "name": "查到一笔批准（VerifyThenDeclined）→ 批准",
+      "name": "卡片类错误后查到一笔批准 → 批准存疑，不能当批准",
       "pending": "VerifyThenDeclined",
       "expectation": {
         "type": "Purchase",
@@ -2872,8 +2872,119 @@
         ]
       },
       "expected": {
-        "decision": "Approved",
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "卡片类错误后只查到被拒 → 拒付",
+      "pending": "VerifyThenDeclined",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Declined",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "Declined",
         "unknownReason": "None",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "卡片类错误后查到先拒后批 → 批准存疑",
+      "pending": "VerifyThenDeclined",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Declined",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          },
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": 1
+      }
+    },
+    {
+      "name": "卡片类错误后查到批准但金额不同 → 金额不符",
+      "pending": "VerifyThenDeclined",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 250,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "AmountMismatch",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "退款：卡片类错误后查到一笔批准的退款 → 批准存疑",
+      "pending": "VerifyThenDeclined",
+      "expectation": {
+        "type": "Refund",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Refund",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
         "transactionIndex": 0
       }
     },
@@ -3441,6 +3552,307 @@
           {
             "status": "Declined",
             "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "Declined",
+        "unknownReason": "None",
+        "transactionIndex": 0
+      }
+    }
+  ],
+  "disputedApprovalRecheck": [
+    {
+      "name": "复查仍是一笔批准 → 保持批准存疑，绝不自动判批准",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "Zeller 改口成被拒 → 拒付",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Declined",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "Declined",
+        "unknownReason": "None",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "Zeller 改口成失败 → 拒付",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Failed",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "Declined",
+        "unknownReason": "None",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "先拒后批：仍有一笔批准 → 保持批准存疑",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Declined",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          },
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": 1
+      }
+    },
+    {
+      "name": "查到 0 笔：之前查到过批准，不能当成没付 → 保持批准存疑",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": []
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": null
+      }
+    },
+    {
+      "name": "只查到别的 reference 的交易：等于 0 笔 → 保持批准存疑",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-00000000000000000000000000000001"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": null
+      }
+    },
+    {
+      "name": "查询失败 → 不下结论",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": false,
+        "transactions": [],
+        "errorType": "NetworkFailure"
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "VerificationFailed",
+        "transactionIndex": null
+      }
+    },
+    {
+      "name": "出现两笔批准 → 多笔批准，交主管",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          },
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "98b690b7-5eaa-41ec-8ff8-168c60364aac",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "MultipleApproved",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "批准的金额不同 → 金额不符",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Purchase",
+            "amountCents": 250,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "AmountMismatch",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "状态读不懂 → 不下结论",
+      "expectation": {
+        "type": "Purchase",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Unknown",
+            "type": "Purchase",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "UnrecognisedStatus",
+        "transactionIndex": null
+      }
+    },
+    {
+      "name": "退款：复查仍是批准的退款 → 保持批准存疑",
+      "expectation": {
+        "type": "Refund",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Approved",
+            "type": "Refund",
+            "amountCents": 100,
+            "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
+            "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "KeepUnknown",
+        "unknownReason": "ApprovedAfterCardError",
+        "transactionIndex": 0
+      }
+    },
+    {
+      "name": "退款：只查到被拒的退款 → 未退款",
+      "expectation": {
+        "type": "Refund",
+        "amountCents": 100,
+        "reference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
+      },
+      "query": {
+        "succeeded": true,
+        "transactions": [
+          {
+            "status": "Declined",
+            "type": "Refund",
             "amountCents": 100,
             "transactionUuid": "65c4b343-03e6-49ef-a54d-012e3f2c222c",
             "externalReference": "HBZ-799287a33dc24df1bca3d33eea19b35a"
