@@ -58,6 +58,36 @@
     "noBase": "No data in the comparison period",
     "notYet": "No finished time to compare yet"
   },
+  "sales": {
+    "amount": "Revenue",
+    "orders": "Txns",
+    "vs": "vs {{basis}}",
+    "noBase": "No comparison data",
+    "notYet": "Nothing to compare yet",
+    "wholeDay": "{{label}} all day",
+    "wholeWeek": "{{label}} total",
+    "wholeMonth": "{{label}} total",
+    "conversion": "Txns per 100 visits",
+    "ordersUnit": "{{value}}",
+    "averageOrder": "AOV",
+    "ratioBase": "({{basis}}: {{value}})",
+    "basis": {
+      "hoursLastWeek": "last {{weekday}}, same hours",
+      "weekBefore": "same day a week earlier",
+      "hoursYesterday": "yesterday, same hours",
+      "previousDay": "previous day",
+      "weekLive": "same days last week",
+      "weekPast": "previous week",
+      "monthLive": "same days last month",
+      "monthPast": "previous month"
+    }
+  },
+  "metric": {
+    "visits": "Visits",
+    "sales": "Revenue",
+    "orders": "Txns",
+    "switch": "Chart data"
+  },
   "kpi": {
     "uniqueVisitors": "Visitors",
     "repeat": "Repeat visits",
@@ -86,7 +116,11 @@
     "averageNote": "Daily average and busiest day only count finished days with captures",
     "peakNote": "Peak {{range}}, avg {{value}} visits",
     "noData": "No data for this period yet",
-    "noDataToday": "No data yet today (store not open, or cameras haven't reported). The grey dashed line ({{label}}) is for reference"
+    "noDataToday": "No data yet today (store not open, or cameras haven't reported). The grey dashed line ({{label}}) is for reference",
+    "hourlyTrendTitle": "Hourly trend",
+    "dailyTrendTitle": "Daily trend",
+    "salesThroughHint": "Press and drag the curve for hourly details. {{metric}} counted to {{time}}",
+    "salesNotYetHint": "Till statistics haven't covered a finished hour today yet"
   },
   "legend": {
     "today": "Today",
@@ -107,7 +141,9 @@
   "tooltip": {
     "visits": "{{label}} {{value}} visits",
     "unique": "Unique visitors {{value}} (est.)",
-    "inProgress": " (in progress)"
+    "inProgress": " (in progress)",
+    "visitsLabel": "Visits",
+    "uniqueLabel": "Unique (est.)"
   },
   "composition": {
     "title": "Visit mix",
@@ -127,7 +163,10 @@
     "change": "Change",
     "inProgress": "Live",
     "expand": "Show all {{count}} rows",
-    "collapse": "Show less"
+    "collapse": "Show less",
+    "visitsShort": "Visits",
+    "stackTop": "Top: {{label}}",
+    "stackBottom": "Bottom: {{label}}"
   },
   "notice": {
     "estimateDedup": "Unique visitors is an estimate: the same person from a different angle or wearing a mask can be counted twice. \"Visits\" doesn't rely on de-duplication and is more stable. Only stores with counting enabled are included; staff are excluded.",
@@ -136,7 +175,9 @@
   "basis": {
     "title": "How it's counted",
     "formula": "Captures {{capture}} − staff {{staff}} − low quality {{low}} − recognition failed {{fail}} = visits {{visit}}",
-    "timezone": "Times use the store's time zone ({{zone}}); daylight-saving changeover days have one hour fewer / more."
+    "timezone": "Times use the store's time zone ({{zone}}); daylight-saving changeover days have one hour fewer / more.",
+    "sales": "Revenue and transactions come from till statistics, refreshed every half hour.",
+    "salesUpdated": "Revenue and transactions come from till statistics, refreshed every half hour; last at {{time}}."
   },
   "disabled": {
     "title": "Foot traffic counting is off for this store",
@@ -151,6 +192,8 @@
     "hourlyChart": "{{store}} hourly visits curve, {{total}} visits in total",
     "dailyChart": "{{store}} daily visits curve, {{total}} visits in total",
     "profileChart": "Average visits by hour curve",
-    "weekdayChart": "Average visits by weekday bar chart"
+    "weekdayChart": "Average visits by weekday bar chart",
+    "hourlyMetricChart": "{{store}} hourly {{metric}} chart, total so far {{total}}",
+    "dailyMetricChart": "{{store}} daily {{metric}} chart, total {{total}}"
   }
 }

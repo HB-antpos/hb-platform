@@ -58,6 +58,36 @@
     "noBase": "对照期没有数据，暂不比较",
     "notYet": "还没有已结束的时间可对比"
   },
+  "sales": {
+    "amount": "营业额",
+    "orders": "客单数",
+    "vs": "较{{basis}}",
+    "noBase": "对照期没有数据",
+    "notYet": "还没有可对比的时间",
+    "wholeDay": "{{label}}全天",
+    "wholeWeek": "{{label}}全周",
+    "wholeMonth": "{{label}}全月",
+    "conversion": "每 100 人次成交",
+    "ordersUnit": "{{value}} 单",
+    "averageOrder": "客单价",
+    "ratioBase": "（{{basis}} {{value}}）",
+    "basis": {
+      "hoursLastWeek": "上{{weekday}}同时段",
+      "weekBefore": "前一周同日",
+      "hoursYesterday": "昨日同时段",
+      "previousDay": "前一天",
+      "weekLive": "上周同期",
+      "weekPast": "上一周",
+      "monthLive": "上月同期",
+      "monthPast": "上一月"
+    }
+  },
+  "metric": {
+    "visits": "人次",
+    "sales": "营业额",
+    "orders": "客单数",
+    "switch": "曲线显示的数据"
+  },
   "kpi": {
     "uniqueVisitors": "独立访客",
     "repeat": "重复到访",
@@ -86,7 +116,11 @@
     "averageNote": "日均与最忙一天只统计已结束且有抓拍的日子",
     "peakNote": "高峰 {{range}}，日均 {{value}} 人次",
     "noData": "这段时间还没有数据",
-    "noDataToday": "今天还没有数据（门店未开门，或摄像机还没上报）。灰色虚线为{{label}}，作对照"
+    "noDataToday": "今天还没有数据（门店未开门，或摄像机还没上报）。灰色虚线为{{label}}，作对照",
+    "hourlyTrendTitle": "分时走势",
+    "dailyTrendTitle": "每日走势",
+    "salesThroughHint": "按住曲线可查看每小时明细；{{metric}}统计到 {{time}}",
+    "salesNotYetHint": "收银统计还没有覆盖今天已结束的小时"
   },
   "legend": {
     "today": "今天",
@@ -107,7 +141,9 @@
   "tooltip": {
     "visits": "{{label}} {{value}} 人次",
     "unique": "独立访客 {{value}}（估算）",
-    "inProgress": "（进行中）"
+    "inProgress": "（进行中）",
+    "visitsLabel": "人次",
+    "uniqueLabel": "独立访客（估算）"
   },
   "composition": {
     "title": "客流构成",
@@ -127,7 +163,10 @@
     "change": "同比",
     "inProgress": "进行中",
     "expand": "展开全部 {{count}} 行",
-    "collapse": "收起"
+    "collapse": "收起",
+    "visitsShort": "人次",
+    "stackTop": "上行{{label}}",
+    "stackBottom": "下行{{label}}"
   },
   "notice": {
     "estimateDedup": "独立访客为估算值：同一个人换角度、戴口罩都可能被算成两个人。「进店人次」不依赖去重，更稳定。仅统计开启计数的门店，不含员工。",
@@ -136,7 +175,9 @@
   "basis": {
     "title": "数据口径",
     "formula": "抓拍 {{capture}} − 员工 {{staff}} − 低质量 {{low}} − 识别失败 {{fail}} = 进店人次 {{visit}}",
-    "timezone": "时间按门店所在时区（{{zone}}）计算；夏令时切换日会少 / 多一个小时。"
+    "timezone": "时间按门店所在时区（{{zone}}）计算；夏令时切换日会少 / 多一个小时。",
+    "sales": "营业额、客单数来自收银统计，每半小时更新一次。",
+    "salesUpdated": "营业额、客单数来自收银统计，每半小时更新一次，最近 {{time}}。"
   },
   "disabled": {
     "title": "该门店未开启客流计数",
@@ -151,6 +192,8 @@
     "hourlyChart": "{{store}} 分时进店人次曲线，当前合计 {{total}} 人次",
     "dailyChart": "{{store}} 每日进店人次曲线，合计 {{total}} 人次",
     "profileChart": "各时段平均进店曲线",
-    "weekdayChart": "按星期平均进店柱状图"
+    "weekdayChart": "按星期平均进店柱状图",
+    "hourlyMetricChart": "{{store}} 分时{{metric}}曲线，当前合计 {{total}}",
+    "dailyMetricChart": "{{store}} 每日{{metric}}曲线，合计 {{total}}"
   }
 }

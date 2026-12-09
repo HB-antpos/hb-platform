@@ -6,7 +6,7 @@ import Module from "node:module";
 import { resolve } from "node:path";
 import React, { act } from "react";
 import type { AppLanguage } from "@/shared/i18n/types";
-import { counts, dayOverview } from "./fixtures";
+import { counts, dayOverview, weekOverview, withDailySales, withDaySales } from "./fixtures";
 import type { TrafficOverview } from "./types";
 
 type Node = { type: string; props: Record<string, any>; children: (Node | string)[] };
@@ -81,8 +81,14 @@ async function run() {
       ),
     );
     const texts = container.queryAll((node) => node.type === "Text").map(textOf);
-    const chart = container.queryAll((node) => node.type === "LineChart")[0];
-    return { texts, tooltip: (chart.props.tooltipFor(0) as { lines: string[] }).lines };
+    const chart = () => container.queryAll((node) => node.type === "LineChart")[0];
+    return { texts, tooltip: (chart().props.tooltipFor(0) as { lines: string[] }).lines, chart };
+  };
+  /** 点曲线上方的数据切换（人次 / 营业额 / 客单数）。 */
+  const pressMetric = async (label: string) => {
+    const chip = container.queryAll((node) => node.type === "Pressable" && node.props.accessibilityRole === "radio" && textOf(node) === label)[0];
+    assert.ok(chip, `找不到切换「${label}」`);
+    await act(async () => chip.props.onPress());
   };
   /** 图例 + 明细表列名各出现一次。 */
   const assertLabelTwice = (texts: string[], label: string) =>
@@ -129,6 +135,67 @@ async function run() {
     const past = await render(dayOverview({ from: "2026-10-14", to: "2026-10-14", prevFrom: "2026-10-13", prevTo: "2026-10-13", isCurrent: false }), "zh");
     assert.ok(past.texts.includes("较前一天"));
     assertLabelTwice(past.texts, "前一天");
+  }
+
+  // ── 有营业额权限：汇总卡、曲线切换、提示框、明细表、数据口径 ──
+  {
+    const overview = withDaySales(today);
+    const zh = await render(overview, "zh");
+    // 汇总卡：今天至今合计；涨跌只比 0–13 点；旁边是上周六全天
+    assert.ok(zh.texts.includes("$8,760"));
+    assert.ok(zh.texts.includes("-22%"));
+    assert.equal(zh.texts.filter((text) => text === "较上周六同时段").length, 2, "营业额、客单数两栏都写对照日");
+    assert.ok(zh.texts.includes("上周六全天 $19,500"));
+    assert.ok(zh.texts.includes("上周六全天 818"));
+    assert.ok(zh.texts.includes("每 100 人次成交 204 单（上周六同时段 205 单）"));
+    assert.ok(zh.texts.includes("客单价 $18.36（上周六同时段 $24.04）"));
+    // 明细表：三项并排，右上角说明上下两行
+    assert.ok(zh.texts.includes("上行今天 · 下行上周六"));
+    assert.ok(zh.texts.includes("分时走势"));
+    assert.ok(zh.texts.includes("营业额、客单数来自收银统计，每半小时更新一次，最近 14:02。"));
+
+    // 提示框：同一小时三项一起列；进行中的小时营业额还没统计显示「—」
+    const grid = (index: number) => (zh.chart().props.tooltipFor(index) as { grid: string[][] }).grid;
+    assert.deepEqual(grid(3), [
+      ["11:00–12:00", "今天", "上周六"],
+      ["人次", "55", "49"],
+      ["营业额", "$1,400", "$3,700"],
+      ["客单数", "80", "120"],
+      ["独立访客（估算）", "0", ""],
+    ]);
+    assert.deepEqual(grid(6)[0], ["14:00–15:00（进行中）", "今天", "上周六"]);
+    assert.deepEqual(grid(6)[2], ["营业额", "—", "$2,300"]);
+
+    // 切到营业额：曲线换成金额（画到 13 点）、刻度用 $k、说明写统计到几点
+    assert.equal(zh.chart().props.formatTick, undefined);
+    await pressMetric("营业额");
+    const chart = zh.chart();
+    assert.deepEqual(chart.props.series[1].values.slice(0, 7), [60, 1300, 2200, 1400, 1400, 2400, null]);
+    assert.equal(chart.props.formatTick(2500), "$2.5k");
+    assert.deepEqual(chart.props.peak, { index: 5, label: "$2,400" });
+    const afterSwitch = container.queryAll((node) => node.type === "Text").map(textOf);
+    assert.ok(afterSwitch.includes("按住曲线可查看每小时明细；营业额统计到 14:00"));
+
+    const en = await render(overview, "en");
+    assert.ok(en.texts.includes("Txns per 100 visits 204 (last Sat, same hours: 205)"));
+    assert.ok(en.texts.includes("Top: Today · Bottom: Last Sat"));
+  }
+
+  // 本周：上行本周、下行上周；对照值是上周全周
+  {
+    const zh = await render(withDailySales(weekOverview()), "zh");
+    assert.ok(zh.texts.includes("上行本周 · 下行上周"));
+    assert.ok(zh.texts.includes("上周全周 $19,540"));
+    assert.ok(zh.texts.includes("较上周同期"));
+    assert.ok(zh.texts.includes("每日走势"));
+  }
+
+  // 没有营业额权限：页面不出现任何营业额字样，标题与明细表保持原样
+  {
+    const zh = await render(today, "zh");
+    assert.equal(zh.texts.some((text) => /营业额|客单|\$/.test(text)), false);
+    assert.ok(zh.texts.includes("分时进店人次"));
+    assert.equal(container.queryAll((node) => node.props.accessibilityRole === "radio").length, 0, "没有数据切换");
   }
 
   console.log("traffic-stats body render tests passed");
