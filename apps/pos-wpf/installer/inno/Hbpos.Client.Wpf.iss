@@ -10,6 +10,10 @@
   #error PublishDir is required. Pass /DPublishDir=<publish-output> to ISCC.exe.
 #endif
 
+#ifndef WebView2BootstrapperPath
+  #error WebView2BootstrapperPath is required. Pass /DWebView2BootstrapperPath=<MicrosoftEdgeWebview2Setup.exe> to ISCC.exe.
+#endif
+
 #ifndef OutputDir
   #define OutputDir "."
 #endif
@@ -51,6 +55,9 @@ VersionInfoProductVersion={#AppVersion}
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\src\Hbpos.Client.Wpf\Resources\AppIcon.ico"; DestDir: "{app}"; DestName: "AppIcon-{#AppVersion}.ico"; Flags: ignoreversion
+; Zeller 刷卡机 SDK 的配对窗口要用 WebView2 运行时；Windows 11 自带，部分 Windows 10 没有。
+; 只在本机没装时才解出微软的 Evergreen 安装器（构建脚本下载并校验过微软签名），放在安装临时目录，安装结束自动删除。
+Source: "{#WebView2BootstrapperPath}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: ignoreversion; Check: not IsWebView2RuntimeInstalled
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\AppIcon-{#AppVersion}.ico"
@@ -75,6 +82,9 @@ Filename: "{sys}\powercfg.exe"; Parameters: "/hibernate on"; Flags: runhidden wa
 Filename: "{sys}\powercfg.exe"; Parameters: "/setacvalueindex SCHEME_CURRENT SUB_SLEEP RTCWAKE 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\powercfg.exe"; Parameters: "/setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0"; Flags: runhidden waituntilterminated
 Filename: "{sys}\powercfg.exe"; Parameters: "/setactive SCHEME_CURRENT"; Flags: runhidden waituntilterminated
+; 本机没有 WebView2 运行时就按机器装上（安装器联网下载约 150MB）。等它装完再启动收银端，Zeller 一打开就能用。
+; 不区分安装方式：SYSTEM 更新代理静默更新时也要补装；没网或安装失败不影响本次安装，下次更新会再试。
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime (required by Zeller)..."; Flags: runhidden waituntilterminated; Check: not IsWebView2RuntimeInstalled
 ; 更新安装完成后始终以原登录用户启动，静默安装也不能跳过；由更新代理（SYSTEM）安装时不启动，交给登录会话里的更新窗口打开。
 Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: not IsUpdateAgentInstall
 
@@ -89,9 +99,29 @@ Type: filesandordirs; Name: "{app}\UpdateAgent"
 Type: filesandordirs; Name: "{app}\RemoteMaintenanceAgent"
 
 [Code]
+const
+  WebView2RuntimeClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
 var
   UpdateProgressFile: String;
   LastReportedUpdateProgress: Integer;
+
+function HasWebView2RuntimeVersion(RootKey: Integer): Boolean;
+var
+  Version: String;
+begin
+  Result :=
+    RegQueryStringValue(RootKey, WebView2RuntimeClientKey, 'pv', Version) and
+    (Trim(Version) <> '') and
+    (Trim(Version) <> '0.0.0.0');
+end;
+
+function IsWebView2RuntimeInstalled: Boolean;
+begin
+  // 中文注释：按微软文档检测 WebView2 运行时：按机器安装在 HKLM 的 32 位视图（64 位系统即 WOW6432Node），
+  // 按用户安装在 HKCU；pv 非空且不是 0.0.0.0 才算装了。
+  Result := HasWebView2RuntimeVersion(HKLM32) or HasWebView2RuntimeVersion(HKCU);
+end;
 
 function IsUpdateAgentInstall: Boolean;
 begin

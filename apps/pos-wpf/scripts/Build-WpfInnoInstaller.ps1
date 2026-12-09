@@ -183,12 +183,40 @@ if (!(Test-Path -LiteralPath $mainExe)) {
     throw "Publish output is missing Hbpos.Client.Wpf.exe: $mainExe"
 }
 
+# 中文注释：Zeller SDK 的配对窗口依赖 WebView2 运行时，部分 Windows 10 收银机没有。
+# 每次构建从微软官方固定链接下载 Evergreen 安装器（约 2MB，安装时再联网下载运行时），校验是微软有效签名后才打进安装包。
+# 必须放在 publish 目录之外：publish 目录整个会被装进 {app}。
+$webView2BootstrapperUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
+$webView2BootstrapperPath = Join-Path $versionOutputRoot 'MicrosoftEdgeWebview2Setup.exe'
+if (Test-Path -LiteralPath $webView2BootstrapperPath) {
+    Remove-Item -LiteralPath $webView2BootstrapperPath -Force
+}
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$previousProgressPreference = $ProgressPreference
+# Windows PowerShell 5.1 的下载进度条会把下载拖慢很多倍。
+$ProgressPreference = 'SilentlyContinue'
+try {
+    Invoke-WebRequest -Uri $webView2BootstrapperUrl -OutFile $webView2BootstrapperPath -UseBasicParsing
+}
+finally {
+    $ProgressPreference = $previousProgressPreference
+}
+
+$webView2Signature = Get-AuthenticodeSignature -LiteralPath $webView2BootstrapperPath
+$webView2Signer = if ($null -ne $webView2Signature.SignerCertificate) { $webView2Signature.SignerCertificate.Subject } else { '' }
+if ($webView2Signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
+    $webView2Signer -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+    throw "WebView2 bootstrapper signature check failed: status=$($webView2Signature.Status) signer=$webView2Signer"
+}
+
 & $iscc `
     "/DAppVersion=$normalizedVersion" `
     "/DVersionInfoVersion=$versionInfoVersion" `
     "/DPublishDir=$publishDir" `
     "/DOutputDir=$versionOutputRoot" `
     "/DLegacyMsiProductCodes=$legacyMsiProductCodes" `
+    "/DWebView2BootstrapperPath=$webView2BootstrapperPath" `
     $innoScript
 
 $installerPath = Join-Path $versionOutputRoot "Hbpos.Client.Wpf-$normalizedVersion-x64.exe"

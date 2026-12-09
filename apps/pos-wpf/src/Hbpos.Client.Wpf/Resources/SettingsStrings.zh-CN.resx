@@ -646,6 +646,7 @@
   <data name="settings.zeller.status.cancelled" xml:space="preserve"><value>已取消配对。</value></data>
   <data name="settings.zeller.status.failed" xml:space="preserve"><value>连不上 Zeller，请检查网络后重试。</value></data>
   <data name="settings.zeller.status.failedWithReason" xml:space="preserve"><value>连不上 Zeller：{0}</value></data>
+  <data name="settings.zeller.status.webView2Missing" xml:space="preserve"><value>这台电脑缺少 Zeller 需要的 Microsoft Edge WebView2 运行时（或者它启动不了）。升级或重新安装 HB POS 会自动装上；也可以从微软官网安装「WebView2 Runtime」。装好后重启收银软件再试。</value></data>
   <data name="settings.zeller.status.checkDone" xml:space="preserve"><value>检查完成：这台收银机还没有和 Zeller 刷卡机配对。</value></data>
   <data name="settings.zeller.active.yes" xml:space="preserve"><value>已启用 Zeller：这台收银机的刷卡走 Zeller 刷卡机。</value></data>
   <data name="settings.zeller.active.no" xml:space="preserve"><value>这台收银机还没有启用 Zeller。</value></data>

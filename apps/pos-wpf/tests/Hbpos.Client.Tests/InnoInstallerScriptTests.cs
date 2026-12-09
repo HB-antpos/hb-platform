@@ -84,6 +84,59 @@ public sealed class InnoInstallerScriptTests
     }
 
     [Fact]
+    public void Inno_script_installs_the_webview2_runtime_for_zeller_only_when_missing()
+    {
+        var script = ReadRepoFile("apps/pos-wpf/installer/inno/Hbpos.Client.Wpf.iss");
+        const string bootstrapper = "{tmp}\\MicrosoftEdgeWebview2Setup.exe";
+
+        // 中文注释：构建时必须传入安装器路径；只在没装运行时才解到临时目录（不进 {app}）。
+        Assert.Contains("#ifndef WebView2BootstrapperPath", script);
+        var fileLine = script.Split('\n').Single(line => line.Contains("Source: \"{#WebView2BootstrapperPath}\"", StringComparison.Ordinal));
+        Assert.Contains("DestDir: \"{tmp}\"", fileLine);
+        Assert.Contains("DestName: \"MicrosoftEdgeWebview2Setup.exe\"", fileLine);
+        Assert.Contains("Check: not IsWebView2RuntimeInstalled", fileLine);
+
+        // 中文注释：按机器静默安装、等它装完；不跳过 SYSTEM 更新代理安装；排在启动收银端之前。
+        var runLine = script.Split('\n').Single(line => line.Contains($"Filename: \"{bootstrapper}\"", StringComparison.Ordinal));
+        Assert.Contains("Parameters: \"/silent /install\"", runLine);
+        Assert.Contains("waituntilterminated", runLine);
+        Assert.DoesNotContain("nowait", runLine);
+        Assert.Contains("Check: not IsWebView2RuntimeInstalled", runLine);
+        Assert.DoesNotContain("IsUpdateAgentInstall", runLine);
+        var launchIndex = script.IndexOf("Check: not IsUpdateAgentInstall", StringComparison.Ordinal);
+        Assert.True(script.IndexOf(runLine, StringComparison.Ordinal) < launchIndex, "WebView2 must be installed before launching the app.");
+
+        // 中文注释：检测用微软文档里的 WebView2 运行时客户端键与 pv 值。
+        Assert.Contains("function IsWebView2RuntimeInstalled: Boolean;", script);
+        Assert.Contains("'SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'", script);
+        Assert.Contains("'pv'", script);
+        Assert.Contains("'0.0.0.0'", script);
+        Assert.Contains("HasWebView2RuntimeVersion(HKLM32) or HasWebView2RuntimeVersion(HKCU)", script);
+    }
+
+    [Fact]
+    public void Build_script_downloads_and_verifies_the_webview2_bootstrapper_outside_the_publish_folder()
+    {
+        var script = ReadRepoFile("apps/pos-wpf/scripts/Build-WpfInnoInstaller.ps1");
+
+        // 中文注释：微软官方 Evergreen 安装器固定链接；校验微软有效签名后才交给 ISCC。
+        Assert.Contains("'https://go.microsoft.com/fwlink/p/?LinkId=2124703'", script);
+        Assert.Contains("$webView2BootstrapperPath = Join-Path $versionOutputRoot 'MicrosoftEdgeWebview2Setup.exe'", script);
+        Assert.Contains("Get-AuthenticodeSignature -LiteralPath $webView2BootstrapperPath", script);
+        Assert.Contains("[System.Management.Automation.SignatureStatus]::Valid", script);
+        Assert.Contains("O=Microsoft Corporation", script);
+        Assert.Contains("\"/DWebView2BootstrapperPath=$webView2BootstrapperPath\"", script);
+
+        // 中文注释：publish 目录会被整个装进 {app}，安装器不能放在里面。
+        Assert.DoesNotContain("Join-Path $publishDir 'MicrosoftEdgeWebview2Setup.exe'", script);
+
+        // 中文注释：下载和签名校验必须在调用 ISCC 之前。
+        var signatureIndex = script.IndexOf("Get-AuthenticodeSignature -LiteralPath $webView2BootstrapperPath", StringComparison.Ordinal);
+        var isccIndex = script.IndexOf("& $iscc", StringComparison.Ordinal);
+        Assert.True(signatureIndex > 0 && isccIndex > signatureIndex, "The bootstrapper must be verified before compiling the installer.");
+    }
+
+    [Fact]
     public void Inno_script_skips_launching_the_app_only_for_system_agent_installs()
     {
         var script = ReadRepoFile("apps/pos-wpf/installer/inno/Hbpos.Client.Wpf.iss");
