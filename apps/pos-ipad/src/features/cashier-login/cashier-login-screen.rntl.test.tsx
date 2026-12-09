@@ -1149,6 +1149,48 @@ test("安卓平板：键盘图标改开 App 内键盘，手输草稿经同一 co
   }
 });
 
+test("安卓平板：App 内键盘打开时，点页面上的登录大按钮也提交键盘草稿；收起键盘后仍提交扫码输入框", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const signIn = jest.fn(async () => {
+      throw new Error("rejected");
+    });
+    const screen = await render(
+      <CashierLoginScreen
+        controller={new CashierLoginController(store())}
+        language="en"
+        onSuccess={jest.fn()}
+        runtime={runtime(signIn)}
+      />,
+    );
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    for (const key of ["2", "9", "1"]) {
+      await fireEvent.press(
+        screen.getByTestId(`cashier-login-manual-keyboard-key-${key}`),
+      );
+    }
+    await fireEvent.press(screen.getByTestId("cashier-login-submit"));
+    // 回归：大按钮曾只读原生输入框（此时已卸载、内容为空），提示「Enter or scan a cashier barcode.」且不发请求。
+    await waitFor(() => expect(signIn.mock.calls).toEqual([["291"]]));
+    expect(screen.queryByText("Enter or scan a cashier barcode.")).toBeNull();
+
+    // 收起键盘后回到扫码输入框：大按钮仍取原生文本，不受键盘草稿影响。
+    await fireEvent.press(screen.getByTestId("cashier-login-show-keyboard"));
+    await fireEvent.changeText(
+      screen.getByTestId("cashier-login-barcode"),
+      "1042701",
+    );
+    await fireEvent.press(screen.getByTestId("cashier-login-submit"));
+    await waitFor(() =>
+      expect(signIn.mock.calls).toEqual([["291"], ["1042701"]]),
+    );
+    await screen.unmount();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
 test("安卓平板：再点键盘图标收起面板，恢复原生扫码输入框；iPad 不显示该面板", async () => {
   const original = Platform.OS;
   try {

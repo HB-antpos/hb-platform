@@ -457,6 +457,15 @@ export function CashierLoginScreen({
     }
   };
 
+  // 页面登录大按钮和 App 内键盘的登录键共用：键盘打开时原生输入框已卸载，内容只在键盘草稿里，必须提交草稿。
+  const submitFromButton = (): void => {
+    void submit(
+      "button",
+      undefined,
+      manualKeyboard.visible ? manualDraft : undefined,
+    );
+  };
+
   const inputLocked = submitting || blocked;
 
   return (
@@ -702,7 +711,7 @@ export function CashierLoginScreen({
               icon="login"
               label={submitting ? text.submitting : text.submit}
               loading={submitting}
-              onPress={() => void submit("button")}
+              onPress={submitFromButton}
               size="primary"
               testID="cashier-login-submit"
               tone="primary"
@@ -763,7 +772,7 @@ export function CashierLoginScreen({
               onEditKey={(key) =>
                 setManualDraft((draft) => applyManualKeyboardKey(draft, key))
               }
-              onSubmit={() => void submit("button", undefined, manualDraft)}
+              onSubmit={submitFromButton}
               submitLabel={text.submit}
               testID="cashier-login-manual-keyboard"
             />
