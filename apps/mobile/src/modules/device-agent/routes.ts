@@ -3,6 +3,8 @@ export const DEVICE_AGENT_ROUTES = {
   home: "/device-agent",
   detail: "/device-agent/detail",
   policy: "/device-agent/policy",
+  // 开通新平板：生成开通码给平板扫（要 Manage）。
+  enroll: "/device-agent/enroll",
 } as const;
 
 /** 策略的分类页地址（分类名见 policy-model.ts 的 DEVICE_AGENT_POLICY_CATEGORIES，页面只认那 7 个）。 */

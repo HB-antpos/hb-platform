@@ -8,19 +8,21 @@ import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import type { DeviceAgentTone } from "./presentation";
 
-/** 顶栏：返回 + 标题（可带一行副标题）+ 刷新。 */
+/** 顶栏：返回 + 标题（可带一行副标题）+ 刷新；right 给了就放在右侧代替刷新（如开通页的「完成」）。 */
 export function DeviceAgentHeader({
   title,
   subtitle,
   onBack,
   onRefresh,
   refreshing,
+  right,
 }: {
   title: string;
   subtitle?: string | null;
   onBack: () => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  right?: ReactNode;
 }) {
   const { t } = useAppTranslation("common");
   return (
@@ -30,7 +32,9 @@ export function DeviceAgentHeader({
         <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">{title}</Text>
         {subtitle ? <Text style={styles.headerSubtitle} numberOfLines={1}>{subtitle}</Text> : null}
       </View>
-      {onRefresh ? (
+      {right ? (
+        right
+      ) : onRefresh ? (
         <IconButton
           icon="refresh"
           size={22}
