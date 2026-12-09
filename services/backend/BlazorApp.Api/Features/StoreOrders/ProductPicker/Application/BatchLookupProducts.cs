@@ -61,13 +61,28 @@ internal sealed class BatchLookupProductsHandler(
         try
         {
             var products = await queryStore.LookupAsync(input);
+            var results = ProductPickerRules.BuildBatchLookupResults(input.Codes, products);
+
+            // 仓库商品优先；仓库里没有的码再到商品主档里找非仓库商品，逐列查、只查还没匹配上的。
+            foreach (var key in ProductPickerRules.NonWarehouseLookupKeys)
+            {
+                var unmatchedCodes = ProductPickerRules.GetUnmatchedLookupCodes(results);
+                if (unmatchedCodes.Count == 0)
+                {
+                    break;
+                }
+
+                ProductPickerRules.ApplyNonWarehouseMatches(
+                    results,
+                    await queryStore.LookupNonWarehouseAsync(unmatchedCodes, key),
+                    key
+                );
+            }
+
             return new ApiResponse<List<StoreOrderBatchLookupItemDto>>
             {
                 Success = true,
-                Data = ProductPickerRules.BuildBatchLookupResults(
-                    input.Codes,
-                    products
-                ),
+                Data = results,
             };
         }
         catch (Exception ex)

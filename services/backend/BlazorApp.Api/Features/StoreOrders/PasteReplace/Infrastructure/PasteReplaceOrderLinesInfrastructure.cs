@@ -107,23 +107,42 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
                 StringComparer.OrdinalIgnoreCase
             );
 
-        var productCodesMissingWarehouse = productCodes
-            .Where(code => !warehouseProductByCode.ContainsKey(code))
+        // 非仓库商品（没有仓库商品记录，或记录已删除）的价格取商品主档：进口价 = 进货价，零售价 = 主档零售价，
+        // 与解析预览（LookupNonWarehouseAsync）同一口径；否则 Excel 没带价格列时会写成 0 元。
+        var nonWarehouseCodes = productCodes
+            .Where(code =>
+                !warehouseProductByCode.TryGetValue(code, out var warehouseProduct)
+                || warehouseProduct.IsDeleted
+            )
             .ToList();
-        var productMasterCodes = productCodesMissingWarehouse.Count == 0
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : (await _db.Queryable<Product>()
+        var productMasters = nonWarehouseCodes.Count == 0
+            ? new List<PasteProductMasterPriceRow>()
+            : await _db.Queryable<Product>()
                 .Where(product =>
                     product.ProductCode != null
-                    && productCodesMissingWarehouse.Contains(product.ProductCode)
+                    && nonWarehouseCodes.Contains(product.ProductCode)
                 )
-                .Select(product => product.ProductCode!)
-                .ToListAsync())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var productCode in productCodesMissingWarehouse)
+                .Select(product => new PasteProductMasterPriceRow
+                {
+                    ProductCode = product.ProductCode!,
+                    PurchasePrice = product.PurchasePrice,
+                    RetailPrice = product.RetailPrice,
+                })
+                .ToListAsync();
+        foreach (var master in productMasters)
         {
-            if (!productMasterCodes.Contains(productCode))
+            warehouseProductByCode[master.ProductCode] = new WarehouseProduct
+            {
+                ProductCode = master.ProductCode,
+                OEMPrice = master.RetailPrice ?? 0,
+                ImportPrice = master.PurchasePrice ?? 0,
+                MinOrderQuantity = 1,
+            };
+        }
+
+        foreach (var productCode in nonWarehouseCodes)
+        {
+            if (!warehouseProductByCode.ContainsKey(productCode))
             {
                 throw new Exception($"Product {productCode} not found");
             }
@@ -153,18 +172,8 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
 
         foreach (var item in importableItems)
         {
-            var warehouseProduct = warehouseProductByCode.TryGetValue(
-                item.ProductCode,
-                out var existingWarehouseProduct
-            )
-                ? existingWarehouseProduct
-                : new WarehouseProduct
-                {
-                    ProductCode = item.ProductCode,
-                    OEMPrice = 0,
-                    ImportPrice = 0,
-                    MinOrderQuantity = 1,
-                };
+            // 上面已保证每个商品都有价格来源：仓库商品用仓库价，非仓库商品用主档价。
+            var warehouseProduct = warehouseProductByCode[item.ProductCode];
 
             if (item.Quantity < 0)
             {
@@ -575,6 +584,13 @@ internal sealed class PasteReplaceOrderLinesInfrastructure(
     {
         public string ProductCode { get; set; } = string.Empty;
         public decimal ImportPrice { get; set; }
+    }
+
+    private sealed class PasteProductMasterPriceRow
+    {
+        public string ProductCode { get; set; } = string.Empty;
+        public decimal? PurchasePrice { get; set; }
+        public decimal? RetailPrice { get; set; }
     }
 
     private sealed class PasteReplaceOrderTotalRow

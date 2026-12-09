@@ -13,9 +13,25 @@ import {
 } from './storeOrderReturnLogic'
 export type { StoreOrderPasteAction } from '../../../types/storeOrder'
 
-/** returnConflict：负数（退货）行撞上本单已有订货的同一商品，不能导入。 */
-export type StoreOrderPastePreviewStatus = 'new' | 'existing' | 'invalidQuantity' | 'unmatched' | 'returnConflict'
-export type StoreOrderPastePreviewFilter = 'all' | 'importable' | 'invalid' | 'unmatched' | 'existing' | 'return'
+/**
+ * returnConflict：负数（退货）行撞上本单已有订货的同一商品，不能导入。
+ * ambiguous：货号对应多个非仓库商品，选定其中一个之前不能导入。
+ */
+export type StoreOrderPastePreviewStatus =
+  | 'new'
+  | 'existing'
+  | 'invalidQuantity'
+  | 'unmatched'
+  | 'returnConflict'
+  | 'ambiguous'
+export type StoreOrderPastePreviewFilter =
+  | 'all'
+  | 'importable'
+  | 'invalid'
+  | 'unmatched'
+  | 'existing'
+  | 'return'
+  | 'nonWarehouse'
 
 export interface StoreOrderPasteColumnMapping {
   itemNumber: number
@@ -74,6 +90,10 @@ export interface StoreOrderPastePreviewItem extends ParsedStoreOrderPasteItem {
   isReturn?: true
   /** 退货行与本单已有明细的关系（见 resolveReturnLineConflict）；只有退货行才带。 */
   returnConflict?: StoreOrderReturnLineConflict
+  /** 匹配到的不是仓库商品（含货号重名待选的行）。有值才带，仓库商品行的形状与改动前一致。 */
+  isNonWarehouseProduct?: true
+  /** 货号重名时每个候选商品各自算好的预览行；用户选中哪个就整行换成哪个，选完仍可改选。 */
+  candidateItems?: StoreOrderPastePreviewItem[]
 }
 
 export type StoreOrderPasteSubmitItem = PasteReplaceStoreOrderLinesPayload['items'][number]
@@ -194,12 +214,12 @@ export function createPastePreviewItems(
   lookupResult: StoreOrderBatchLookupItem[],
   existingLines: ExistingStoreOrderPasteLine[],
 ): StoreOrderPastePreviewItem[] {
-  const productMap = new Map<string, StoreOrderProductItem>()
+  const lookupMap = new Map<string, StoreOrderBatchLookupItem>()
   const existingMap = new Map<string, ExistingStoreOrderPasteLine>()
 
   lookupResult.forEach((entry) => {
-    if (entry.lookupCode && entry.product) {
-      productMap.set(normalizeLookupKey(entry.lookupCode), entry.product)
+    if (entry.lookupCode && (entry.product || entry.candidates?.length)) {
+      lookupMap.set(normalizeLookupKey(entry.lookupCode), entry)
     }
   })
 
@@ -209,8 +229,10 @@ export function createPastePreviewItems(
     }
   })
 
-  return parsedItems.map((item) => {
-    const product = productMap.get(normalizeLookupKey(item.itemNumber))
+  const buildPreviewItem = (
+    item: ParsedStoreOrderPasteItem,
+    product: StoreOrderProductItem | undefined,
+  ): StoreOrderPastePreviewItem => {
     const existingLine = product?.productCode ? existingMap.get(normalizeLookupKey(product.productCode)) : undefined
 
     if (isPasteReturnItem(item)) {
@@ -261,6 +283,44 @@ export function createPastePreviewItems(
       existingQuantity: existingLine?.quantity,
       existingAllocQuantity: existingLine?.allocQuantity,
     }
+  }
+
+  return parsedItems.map((item) => {
+    const lookup = lookupMap.get(normalizeLookupKey(item.itemNumber))
+    const previewItem = buildPreviewItem(item, lookup?.product)
+    if (!lookup?.isNonWarehouseProduct) {
+      return previewItem
+    }
+
+    const nonWarehouseItem: StoreOrderPastePreviewItem = { ...previewItem, isNonWarehouseProduct: true }
+    // 数量本身有误的行选了商品也导不进去，保持「数量异常」，不让用户白选。
+    if (lookup.product || nonWarehouseItem.status !== 'unmatched') {
+      return nonWarehouseItem
+    }
+
+    return {
+      ...nonWarehouseItem,
+      status: 'ambiguous',
+      candidateItems: (lookup.candidates ?? []).map((candidate) => ({
+        ...buildPreviewItem(item, candidate),
+        isNonWarehouseProduct: true as const,
+      })),
+    }
+  })
+}
+
+/** 货号重名的行选定商品：整行换成该候选算好的预览，并保留候选列表以便改选。 */
+export function selectPasteCandidate(
+  items: StoreOrderPastePreviewItem[],
+  rowIndex: number,
+  productCode: string,
+): StoreOrderPastePreviewItem[] {
+  return items.map((item) => {
+    if (item.rowIndex !== rowIndex) {
+      return item
+    }
+    const selected = item.candidateItems?.find((candidate) => candidate.product?.productCode === productCode)
+    return selected ? { ...selected, candidateItems: item.candidateItems } : item
   })
 }
 
@@ -270,10 +330,15 @@ export function filterPastePreviewItems(
 ) {
   if (filter === 'all') return items
   if (filter === 'importable') return items.filter((item) => item.valid && item.action !== 'skip')
-  // 「异常」同时包含数量异常和退货撞订货，两种都是这一行导不进去。
-  if (filter === 'invalid') return items.filter((item) => item.status === 'invalidQuantity' || item.status === 'returnConflict')
+  // 「异常」包含数量异常、退货撞订货和货号重名待选，都是这一行现在导不进去。
+  if (filter === 'invalid') {
+    return items.filter(
+      (item) => item.status === 'invalidQuantity' || item.status === 'returnConflict' || item.status === 'ambiguous',
+    )
+  }
   if (filter === 'unmatched') return items.filter((item) => item.status === 'unmatched')
   if (filter === 'return') return items.filter((item) => item.isReturn === true)
+  if (filter === 'nonWarehouse') return items.filter((item) => item.isNonWarehouseProduct === true)
   return items.filter((item) => item.status === 'existing')
 }
 

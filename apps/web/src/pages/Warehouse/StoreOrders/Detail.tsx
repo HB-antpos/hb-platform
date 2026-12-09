@@ -158,6 +158,7 @@ import {
   filterPastePreviewItems,
   formatPastePreviewQuantity,
   parseStoreOrderPasteRows,
+  selectPasteCandidate,
   setExistingPastePreviewAction,
   summarizePasteReturnItems,
   type StoreOrderPasteAction,
@@ -2140,6 +2141,10 @@ export default function StoreOrderDetailPage() {
     [pastePreviewItems, pasteQuantityMode],
   )
   const hasPasteReturnRows = useMemo(() => pastePreviewItems.some((item) => item.isReturn), [pastePreviewItems])
+  const hasPasteNonWarehouseRows = useMemo(
+    () => pastePreviewItems.some((item) => item.isNonWarehouseProduct),
+    [pastePreviewItems],
+  )
 
   const filteredPastePreviewItems = useMemo(
     () => filterPastePreviewItems(pastePreviewItems, pastePreviewFilter),
@@ -3176,6 +3181,10 @@ export default function StoreOrderDetailPage() {
 
   const handleSetExistingPastePreviewAction = (action: StoreOrderPasteAction) => {
     setPastePreviewItems((current) => setExistingPastePreviewAction(current, action))
+  }
+
+  const handleSelectPasteCandidate = (rowIndex: number, productCode: string) => {
+    setPastePreviewItems((current) => selectPasteCandidate(current, rowIndex, productCode))
   }
 
   const handleChangePastePreviewAction = (rowIndex: number, action: StoreOrderPasteAction) => {
@@ -5371,7 +5380,8 @@ export default function StoreOrderDetailPage() {
           <Modal
             title={t('storeOrders.detail.excelPasteTitle')}
             open={pasteModalOpen}
-            width={880}
+            // 其余列宽固定，商品名称列吃剩余宽度；要放得下「非仓库商品」标签和货号重名的选择框。
+            width={1080}
             destroyOnHidden
             onCancel={() => setPasteModalOpen(false)}
             footer={[
@@ -5510,6 +5520,12 @@ export default function StoreOrderDetailPage() {
                         {hasPasteReturnRows ? (
                           <Radio.Button value="return">{t('warehouseUi.storeOrderDetail.pasteReturn.filterReturn')}</Radio.Button>
                         ) : null}
+                        {/* 「非仓库商品」同理：方便导入前单独核对这些行匹配得对不对。 */}
+                        {hasPasteNonWarehouseRows ? (
+                          <Radio.Button value="nonWarehouse">
+                            {t('warehouseUi.storeOrderDetail.pasteNonWarehouse.tag')}
+                          </Radio.Button>
+                        ) : null}
                       </Radio.Group>
                     </Space>
                     <Space wrap size={[8, 8]}>
@@ -5613,6 +5629,13 @@ export default function StoreOrderDetailPage() {
                           if (record.status === 'unmatched') {
                             return <Tag color="error">{t('storeOrders.detail.unmatched')}</Tag>
                           }
+                          if (record.status === 'ambiguous') {
+                            return (
+                              <Tooltip title={t('warehouseUi.storeOrderDetail.pasteNonWarehouse.ambiguousHint')}>
+                                <Tag color="warning">{t('warehouseUi.storeOrderDetail.pasteNonWarehouse.ambiguous')}</Tag>
+                              </Tooltip>
+                            )
+                          }
                           if (record.status === 'returnConflict') {
                             return (
                               <Tooltip title={t('warehouseUi.storeOrderDetail.pasteReturn.conflictOrderedHint')}>
@@ -5656,7 +5679,50 @@ export default function StoreOrderDetailPage() {
                         title: t('column.productName'),
                         key: 'productName',
                         ellipsis: true,
-                        render: (_, record) => record.product?.productName || '--',
+                        render: (_, record) => {
+                          if (record.candidateItems) {
+                            // 货号重名：让用户按供应商和名称选定商品，选完仍可改选。
+                            return (
+                              <Select
+                                size="small"
+                                style={{ width: '100%' }}
+                                popupMatchSelectWidth={false}
+                                value={record.product?.productCode}
+                                placeholder={t('warehouseUi.storeOrderDetail.pasteNonWarehouse.selectPlaceholder', {
+                                  count: record.candidateItems.length,
+                                })}
+                                options={record.candidateItems.map(({ product }) => ({
+                                  value: product?.productCode ?? '',
+                                  label: [
+                                    product?.localSupplierName || product?.localSupplierCode,
+                                    product?.productName,
+                                    formatCurrencyAmount(product?.importPrice),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · '),
+                                }))}
+                                onChange={(productCode) => handleSelectPasteCandidate(record.rowIndex, productCode)}
+                              />
+                            )
+                          }
+                          const productName = record.product?.productName || '--'
+                          if (!record.isNonWarehouseProduct || !record.product) {
+                            return productName
+                          }
+                          return (
+                            <Tooltip
+                              title={t('warehouseUi.storeOrderDetail.pasteNonWarehouse.hint', {
+                                supplier: record.product.localSupplierName || record.product.localSupplierCode || '--',
+                                price: formatCurrencyAmount(record.price ?? record.product.importPrice),
+                              })}
+                            >
+                              <span>
+                                <Tag>{t('warehouseUi.storeOrderDetail.pasteNonWarehouse.tag')}</Tag>
+                                {productName}
+                              </span>
+                            </Tooltip>
+                          )
+                        },
                       },
                       {
                         title: t('storeOrders.detail.currentQuantity', '当前数量'),
