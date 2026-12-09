@@ -18,6 +18,7 @@ import {
   type CashierLoginDiagnostic,
   type CashierLoginTrigger,
 } from "./cashier-login-diagnostics";
+import { collapseRepeatedCashierScan } from "./cashier-login-repeat-read";
 import { useCashierLoginStore } from "./cashier-login-store";
 
 import { HbposApiError } from "@/core/api/hbpos-api";
@@ -358,6 +359,12 @@ export function CashierLoginScreen({
       consumedTextRef.current = "";
     }
     nativeTextRef.current = nextValue;
+    // 核验期间还能进来的只有同一枪连读的剩余数字（输入框随即不可编辑，必然是残码）：直接记为已提交，
+    // 免得登录失败后留在框里，被当成新条码提交或拼进下一枪。
+    if (submittingRef.current) {
+      consumedTextRef.current = nextValue;
+      return;
+    }
     const pending = pendingTextOf(nextValue);
     // 记录本次输入节奏，供诊断判断「一枪是否被拆成多段送达」。
     const now = Date.now();
@@ -392,14 +399,21 @@ export function CashierLoginScreen({
       ? ""
       : (nativeText ?? nativeTextRef.current);
     if (!fromManualKeyboard) nativeTextRef.current = fullNativeText;
-    const submittedBarcode = fromManualKeyboard
+    const pendingText = fromManualKeyboard
       ? manualText
       : pendingTextOf(fullNativeText);
+    // 扫码枪一码连读两遍时只取第一遍；应用内键盘是逐键手输，不做处理。
+    const submittedBarcode = fromManualKeyboard
+      ? pendingText
+      : collapseRepeatedCashierScan(pendingText);
     const trace = inputTraceRef.current;
     const inputTrace = {
       nativeTextLength: fullNativeText.length,
-      staleNativePrefixLength: fullNativeText.length - submittedBarcode.length,
-      jsMirrorMatched: fromManualKeyboard || barcode === submittedBarcode,
+      staleNativePrefixLength: fromManualKeyboard
+        ? 0
+        : fullNativeText.length - pendingText.length,
+      repeatedReadLength: pendingText.length - submittedBarcode.length,
+      jsMirrorMatched: fromManualKeyboard || barcode === pendingText,
       inputDurationMs: trace.changes > 0 ? Math.max(0, Date.now() - trace.firstAt) : 0,
       maxCharacterGapMs: trace.maxGapMs,
       changeEvents: trace.changes,
@@ -418,8 +432,12 @@ export function CashierLoginScreen({
     setSubmitting(true);
     try {
       await activeController.login(submittedBarcode, runtime);
-      if (inputTrace.staleNativePrefixLength > 0 || !inputTrace.jsMirrorMatched) {
-        // 成功但原生与 JS 已错位：说明本次修复兜住了旧问题，留一条记录便于现场核实。
+      if (
+        inputTrace.staleNativePrefixLength > 0 ||
+        inputTrace.repeatedReadLength > 0 ||
+        !inputTrace.jsMirrorMatched
+      ) {
+        // 成功但原生与 JS 已错位，或去掉了连读的第二遍：说明修复兜住了问题，留一条记录便于现场核实。
         onLoginDiagnosticRef.current?.(
           buildCashierLoginDiagnostic({
             outcome: "accepted-after-mismatch",
