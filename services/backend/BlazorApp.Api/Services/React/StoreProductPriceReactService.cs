@@ -197,6 +197,7 @@ namespace BlazorApp.Api.Services.React
                             }
                     )
                     .ToPageListAsync(pageIndex, pageSize, totalRef);
+                await FillSetCodeInfoAsync(db, items, query.Search);
                 return GridResponseDto<StoreProductPriceListDto>.OK(items, totalRef.Value);
             }
             catch (Exception ex)
@@ -391,11 +392,93 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await FillSetCodeInfoAsync(db, items, query.Search);
             return GridResponseDto<StoreProductPriceListDto>.OK(items, total);
         }
 
         private static string BuildStoreProductKey(string? storeCode, string? productCode) =>
             $"{storeCode?.Trim()}\u001f{productCode?.Trim()}";
+
+        /// <summary>
+        /// 给本页行补子码信息：子码数量（未删除的多码条码 / 套装子项，含停用）；
+        /// 关键字没有命中货号、名称、商品编码、主条码，而是靠子项条码命中时，带上命中的子码，供列表提示「通过子项条码匹配」。
+        /// 只按本页商品编码查一次子码主表，不进主查询，不影响分页与排序。
+        /// </summary>
+        private static async Task FillSetCodeInfoAsync(
+            ISqlSugarClient db,
+            List<StoreProductPriceListDto> items,
+            string? search
+        )
+        {
+            var productCodes = items
+                .Select(item => item.ProductCode)
+                .Where(code => !string.IsNullOrWhiteSpace(code))
+                .Select(code => code!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (productCodes.Count == 0)
+            {
+                return;
+            }
+
+            var setCodes = await db.Queryable<ProductSetCode>()
+                .With(SqlWith.NoLock)
+                .Where(sc => sc.IsDeleted == false && productCodes.Contains(sc.ProductCode))
+                .Select(sc => new
+                {
+                    sc.ProductCode,
+                    sc.SetBarcode,
+                    sc.SetType,
+                    sc.IsActive,
+                })
+                .ToListAsync();
+            if (setCodes.Count == 0)
+            {
+                return;
+            }
+
+            var codesByProduct = setCodes
+                .GroupBy(sc => sc.ProductCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+            var keyword = search?.Trim();
+            foreach (var item in items)
+            {
+                if (item.ProductCode == null || !codesByProduct.TryGetValue(item.ProductCode, out var codes))
+                {
+                    continue;
+                }
+
+                item.SetCodeCount = codes.Count;
+                if (string.IsNullOrEmpty(keyword) || MatchesProductOwnFields(item, keyword))
+                {
+                    continue;
+                }
+
+                // 与 SQL Server 默认排序规则一致按不区分大小写匹配；完整匹配优先，其次启用的，再按条码排序保证稳定
+                var matched = codes
+                    .Where(sc => sc.SetBarcode != null
+                        && sc.SetBarcode.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(sc => string.Equals(sc.SetBarcode!.Trim(), keyword, StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(sc => sc.IsActive)
+                    .ThenBy(sc => sc.SetBarcode, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (matched.Count == 0)
+                {
+                    continue;
+                }
+
+                item.MatchedSetBarcode = matched[0].SetBarcode;
+                item.MatchedSetType = matched[0].SetType;
+                item.MatchedSetActive = matched[0].IsActive;
+                item.MatchedSetCount = matched.Count;
+            }
+        }
+
+        private static bool MatchesProductOwnFields(StoreProductPriceListDto item, string keyword) =>
+            (item.ProductName?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.ProductCode?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.ItemNumber?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.Barcode?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false);
 
         /// <summary>
         /// 多分店网格的商品排序：只支持商品自身字段；价格类排序依赖单个分店的价格，多分店时回落到默认顺序。
@@ -455,6 +538,17 @@ namespace BlazorApp.Api.Services.React
                     || (p.ProductCode != null && p.ProductCode.Contains(keyword))
                     || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
                     || (p.Barcode != null && p.Barcode.Contains(keyword))
+                    // 子项条码（多码条码 / 套装子项，含停用）也能搜到主商品。
+                    // 只认全局子码主表 ProductSetCode：分店投影表 StoreMultiCodeProduct 有历史孤儿行，按它匹配会把已删除的条码又搜出来。
+                    || SqlFunc
+                        .Subqueryable<ProductSetCode>()
+                        .Where(sc =>
+                            sc.ProductCode == p.ProductCode
+                            && sc.IsDeleted == false
+                            && sc.SetBarcode != null
+                            && sc.SetBarcode.Contains(keyword)
+                        )
+                        .Any()
                 );
             }
 
