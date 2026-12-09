@@ -219,6 +219,19 @@ export default function LoginRoute() {
     }, [attendanceFactory, deviceReady]),
   );
 
+  // 没有收银员登录时，客显只在本页（收银员登录页）在前台时播广告；
+  // 离开本页（回首页入口、去网络检测）即停。登录成功后的播放由运行时接手，不受这里影响。
+  const customerDisplay = runtime.services?.customerDisplay;
+  useFocusEffect(
+    useCallback(() => {
+      if (!deviceReady || customerDisplay?.status !== "available") {
+        return undefined;
+      }
+      customerDisplay.setCashierLoginScreenActive(true);
+      return () => customerDisplay.setCashierLoginScreenActive(false);
+    }, [customerDisplay, deviceReady]),
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {

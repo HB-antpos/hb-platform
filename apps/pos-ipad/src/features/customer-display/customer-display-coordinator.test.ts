@@ -110,6 +110,81 @@ test("会话失效时立即发布不含上一笔交易和广告的 idle 快照",
   assert.equal(cleared?.advert, null);
 });
 
+test("锁屏清屏可保留广告：之后的广告帧和刷新都不带保留的购物车，重新登录后才放回", async () => {
+  // 手动锁屏不清购物车：这里的购物车全程都有商品。
+  const cart = new MutableCart(populatedCart());
+  const publisher = new RecordingPublisher();
+  const coordinator = new CustomerDisplayCoordinator(cart, publisher);
+  const slots: string[] = [];
+  coordinator.setAdvertSlotListener((slot) => slots.push(slot));
+  await coordinator.initialize();
+  const firstAdvert = {
+    kind: "image" as const,
+    localUri: "file:///cache/customer-display/ad-1.jpg",
+  };
+  const secondAdvert = {
+    kind: "image" as const,
+    localUri: "file:///cache/customer-display/ad-2.jpg",
+  };
+  await coordinator.setAdvert(firstAdvert);
+
+  await coordinator.clearSensitiveContent({ keepAdvert: true });
+  const locked = publisher.frames.at(-1);
+  assert.equal(locked?.mode, "idle");
+  assert.equal(locked?.cart, null);
+  assert.deepEqual(locked?.advert, firstAdvert);
+  // 没有购物车 = 空闲全屏广告位。
+  assert.deepEqual(slots, ["checkout", "idle"]);
+
+  // 登录页期间轮播换条、缩略图晚到刷新：都不能把保留的购物车带回客显。
+  await coordinator.setAdvert(secondAdvert);
+  assert.equal(publisher.frames.at(-1)?.cart, null);
+  assert.deepEqual(publisher.frames.at(-1)?.advert, secondAdvert);
+  await coordinator.refresh();
+  assert.equal(publisher.frames.at(-1)?.cart, null);
+  assert.equal(publisher.frames.at(-1)?.mode, "idle");
+
+  // 重新登录：购物车回到客显，广告位回到收银右侧位；再调一次什么都不做。
+  await coordinator.revealCart();
+  const resumed = publisher.frames.at(-1);
+  assert.equal(resumed?.mode, "cart");
+  assert.equal(resumed?.cart?.actualAmount.cents, 1_234);
+  assert.deepEqual(resumed?.advert, secondAdvert);
+  assert.deepEqual(slots, ["checkout", "idle", "checkout"]);
+  assert.equal(coordinator.revealCart(), null);
+});
+
+test("连广告一起清屏后，晚到的广告帧同样不带保留的购物车", async () => {
+  const cart = new MutableCart(populatedCart());
+  const publisher = new RecordingPublisher();
+  const coordinator = new CustomerDisplayCoordinator(cart, publisher);
+  await coordinator.initialize();
+
+  await coordinator.clearSensitiveContent();
+  // 停播前已在途的广告刷新可能在清屏之后才回来。
+  await coordinator.setAdvert({
+    kind: "image",
+    localUri: "file:///cache/customer-display/ad.jpg",
+  });
+  assert.equal(publisher.frames.at(-1)?.cart, null);
+
+  // 主屏明确重新展示后恢复跟随购物车。
+  await coordinator.showCart();
+  assert.equal(publisher.frames.at(-1)?.mode, "cart");
+  assert.equal(publisher.frames.at(-1)?.cart?.actualAmount.cents, 1_234);
+});
+
+test("未初始化或没有清屏过时 revealCart 什么都不做", async () => {
+  const cart = new MutableCart(populatedCart());
+  const publisher = new RecordingPublisher();
+  const coordinator = new CustomerDisplayCoordinator(cart, publisher);
+  assert.equal(coordinator.revealCart(), null);
+  await coordinator.initialize();
+  assert.equal(coordinator.revealCart(), null);
+  assert.equal(publisher.frames.length, 1);
+  coordinator.destroy();
+});
+
 test("广告位随展示购物车是否有商品行变化，只在变化时通知；付款与成功沿用最后非空购物车", async () => {
   const cart = new MutableCart(emptyCart());
   const publisher = new RecordingPublisher();

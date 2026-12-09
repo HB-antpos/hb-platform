@@ -1,10 +1,13 @@
+import type { CustomerDisplayClearOptions } from "./customer-display-coordinator";
 import type { CustomerDisplayPublishResult } from "./customer-display-publisher";
 
 import type { ExternalCustomerDisplayPort } from "@/core/contracts";
 import { clearCustomerDisplayReceiptQr } from "@/core/peripherals/customer-display/receipt-qr-store";
 
 type SensitiveContentPublisherPort = Readonly<{
-  clearSensitiveContent(): Promise<CustomerDisplayPublishResult>;
+  clearSensitiveContent(
+    options?: CustomerDisplayClearOptions,
+  ): Promise<CustomerDisplayPublishResult>;
 }>;
 
 type NativeSafeBlankCapability = Readonly<{
@@ -54,7 +57,13 @@ export class CustomerDisplaySensitiveContentGuard {
     }
   }
 
-  public async clearSensitiveContent(): Promise<CustomerDisplayPublishResult> {
+  /**
+   * options.keepAdvert 原样交给协调器：锁屏后保留广告。
+   * 发布连续失败时不管这个选项，仍走原生清空 / 隐藏外屏，安全优先。
+   */
+  public async clearSensitiveContent(
+    options?: CustomerDisplayClearOptions,
+  ): Promise<CustomerDisplayPublishResult> {
     // 小票二维码走 JS 侧通道，不在快照里：清屏第一步就同步清空它，
     // 即使后面发布 idle 快照失败或超时，客显也不会再画出上一单的二维码。
     clearCustomerDisplayReceiptQr();
@@ -63,7 +72,7 @@ export class CustomerDisplaySensitiveContentGuard {
     for (let attempt = 0; attempt < this.publishAttempts; attempt += 1) {
       try {
         const result = await withTimeout(
-          this.publisher.clearSensitiveContent(),
+          this.publisher.clearSensitiveContent(options),
           this.operationTimeoutMs,
         );
         if (result.status !== "failed") return result;
