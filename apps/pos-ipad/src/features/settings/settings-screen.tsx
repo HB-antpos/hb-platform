@@ -3683,6 +3683,7 @@ function PeripheralsPane({
             <KeyboardScannerCard
               locale={locale}
               onTest={() => void presenter.testScanner()}
+              scanner={scanner}
               showDualModeNote={bleScanner !== undefined}
               state={state}
               testDisabled={scannerTestDisabled}
@@ -4332,12 +4333,14 @@ function PeripheralsPane({
 function KeyboardScannerCard({
   locale,
   onTest,
+  scanner,
   showDualModeNote,
   state,
   testDisabled,
 }: Readonly<{
   locale: SettingsLocale;
   onTest(): void;
+  scanner: HidScannerRouter | undefined;
   /** 本机带低功耗蓝牙扫码枪时才提醒「同一把枪不要两种模式都开」。 */
   showDualModeNote: boolean;
   state: SettingsState;
@@ -4345,6 +4348,7 @@ function KeyboardScannerCard({
 }>) {
   usePosThemeVersion();
   const t = (key: SettingsCopyKey) => settingsText(locale, key);
+  const reportCaptureStatus = useScannerCaptureStatusReporter();
   return (
     <SectionCard
       hint={t("keyboardScanner.hint")}
@@ -4358,6 +4362,15 @@ function KeyboardScannerCard({
         />
       }
     >
+      {/* 「等待一次扫码」要靠它收键盘模式扫码枪的按键。只随本卡片挂载：切到蓝牙磁贴、打印机或客显页签就释放，
+          不和蓝牙测试面板自带的捕获冲突，也不抢其他输入框的焦点。 */}
+      {scanner ? (
+        <HidScannerCapture
+          active={state.confirmation === null}
+          onCaptureStatusChange={reportCaptureStatus}
+          scanner={scanner}
+        />
+      ) : null}
       <View style={styles.factRow}>
         <MaterialCommunityIcons
           accessible={false}
