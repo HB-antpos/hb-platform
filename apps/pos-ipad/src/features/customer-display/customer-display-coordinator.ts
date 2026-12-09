@@ -37,6 +37,14 @@ export type CustomerDisplayCoordinatorOptions = Readonly<{
   clearTimer?(handle: unknown): void;
 }>;
 
+export type CustomerDisplayClearOptions = Readonly<{
+  /**
+   * true = 只清交易内容，广告照常留在客显上（锁屏 / 收银员票据失效后平板回到登录页）。
+   * 缺省 = 连广告一起清（runtime 退出、设备换店）。
+   */
+  keepAdvert?: boolean;
+}>;
+
 export interface CustomerDisplayCartPort {
   getSnapshot(): CartSnapshot;
   subscribe(listener: () => void): () => void;
@@ -64,6 +72,11 @@ export class CustomerDisplayCoordinator {
   private advert: CustomerDisplaySnapshot["advert"] = null;
   private advertSlot: CustomerDisplayAdvertSlot | null = null;
   private advertSlotListener: CustomerDisplayAdvertSlotListener | null = null;
+  /**
+   * 清屏之后为 true：手动锁屏不清购物车，这期间的广告帧和缩略图刷新都不能再带上它。
+   * 主屏明确重新展示（showCart 等）、购物车出现新变化或重新登录（revealCart）后恢复。
+   */
+  private cartConcealed = false;
   private changeCents = 0;
   private destroyed = false;
   private initialized = false;
@@ -98,6 +111,7 @@ export class CustomerDisplayCoordinator {
   public showCart(): Promise<CustomerDisplayPublishResult> {
     this.assertReady();
     this.endReceiptQr();
+    this.cartConcealed = false;
     const current = this.readCart();
     this.changeCents = 0;
     this.mode = current.lines.length > 0 ? "cart" : "idle";
@@ -107,6 +121,7 @@ export class CustomerDisplayCoordinator {
   public showPayment(): Promise<CustomerDisplayPublishResult> {
     this.assertReady();
     this.endReceiptQr();
+    this.cartConcealed = false;
     this.changeCents = 0;
     this.mode = "payment";
     return this.publish(this.transactionCart());
@@ -115,6 +130,7 @@ export class CustomerDisplayCoordinator {
   public showChange(changeCents: number): Promise<CustomerDisplayPublishResult> {
     this.assertReady();
     this.endReceiptQr();
+    this.cartConcealed = false;
     this.changeCents = changeCents;
     this.mode = "change";
     return this.publish(this.transactionCart());
@@ -125,6 +141,7 @@ export class CustomerDisplayCoordinator {
   ): Promise<CustomerDisplayPublishResult> {
     this.assertReady();
     this.endReceiptQr();
+    this.cartConcealed = false;
     this.changeCents = changeCents;
     this.mode = "success";
     return this.publish(this.transactionCart());
@@ -156,6 +173,7 @@ export class CustomerDisplayCoordinator {
       url: request.url,
       shortCode: request.shortCode,
     });
+    this.cartConcealed = false;
     this.changeCents = request.changeCents;
     this.mode = "success";
     this.beginReceiptQr();
@@ -203,11 +221,7 @@ export class CustomerDisplayCoordinator {
   ): Promise<CustomerDisplayPublishResult> {
     this.assertReady();
     this.advert = advert;
-    return this.publish(
-      this.mode === "idle" || this.mode === "cart"
-        ? this.readCart()
-        : this.transactionCart(),
-    );
+    return this.publish(this.currentFrameCart());
   }
 
   /**
@@ -228,25 +242,40 @@ export class CustomerDisplayCoordinator {
    */
   public refresh(): Promise<CustomerDisplayPublishResult> | null {
     if (this.destroyed || !this.initialized) return null;
-    return this.publish(
-      this.mode === "idle" || this.mode === "cart"
-        ? this.readCart()
-        : this.transactionCart(),
-    );
+    return this.publish(this.currentFrameCart());
+  }
+
+  /**
+   * 收银员重新登录后，把清屏期间藏起来的购物车放回客显（手动锁屏不清购物车）。
+   * 不在「清屏后只播广告」状态、已销毁或尚未初始化时什么都不做。
+   */
+  public revealCart(): Promise<CustomerDisplayPublishResult> | null {
+    if (this.destroyed || !this.initialized || !this.cartConcealed) return null;
+    this.cartConcealed = false;
+    const current = this.readCart();
+    this.mode = current.lines.length > 0 ? "cart" : "idle";
+    return this.publish(current);
   }
 
   /**
    * 锁屏、设备拒绝与 runtime 退出都必须主动覆盖公共外屏；
    * 不能依赖下一笔购物车变更来清除上一位顾客的交易。
+   *
+   * 广告不是交易内容：keepAdvert 为 true 时保留当前广告，客显直接进入空闲全屏广告位，
+   * 平板停在收银员登录页时继续轮播；缺省仍连广告一起清。
    */
-  public clearSensitiveContent(): Promise<CustomerDisplayPublishResult> {
+  public clearSensitiveContent(
+    options: CustomerDisplayClearOptions = {},
+  ): Promise<CustomerDisplayPublishResult> {
     // 放在 assertReady 之前：协调器状态异常时也必须先清掉二维码侧通道。
     this.endReceiptQr();
     this.assertReady();
     this.lastNonEmptyCart = null;
     this.changeCents = 0;
-    this.advert = null;
+    if (!options.keepAdvert) this.advert = null;
     this.mode = "idle";
+    // 之后的广告帧 / 缩略图刷新一律不带购物车，直到主屏重新展示。
+    this.cartConcealed = true;
     return this.publish(null);
   }
 
@@ -271,6 +300,8 @@ export class CustomerDisplayCoordinator {
     } else if (this.mode !== "idle" && this.mode !== "cart") {
       return;
     }
+    // 购物车有新变化（沿用原有行为，照常跟随购物车），清屏后的隐藏状态到此结束。
+    this.cartConcealed = false;
     this.mode = current.lines.length > 0 ? "cart" : "idle";
     void this.publish(current).catch(() => {
       // 客显验证或桥接异常不能传播到共享购物车的主交易通知。
@@ -341,6 +372,17 @@ export class CustomerDisplayCoordinator {
       this.lastNonEmptyCart = current;
     }
     return current;
+  }
+
+  /**
+   * 不改变 mode 的重发（换广告、缩略图就绪）该带哪份购物车。
+   * 清屏后一律不带：锁屏保留下来的购物车不能跟着广告帧回到客显。
+   */
+  private currentFrameCart(): CartSnapshot | null {
+    if (this.cartConcealed) return null;
+    return this.mode === "idle" || this.mode === "cart"
+      ? this.readCart()
+      : this.transactionCart();
   }
 
   private transactionCart(): CartSnapshot | null {

@@ -53,6 +53,37 @@ test("安全清屏在第三次发布成功时不触发原生兜底", async () =>
   assert.equal(disableCalls, 0);
 });
 
+test("保留广告的选项每次重试都原样交给协调器，连续失败仍走原生清屏", async () => {
+  const received: unknown[] = [];
+  let forceBlankCalls = 0;
+  const capableDisplay = Object.assign(fakeDisplay({ onDisable: () => undefined }), {
+    async forceBlank() {
+      forceBlankCalls += 1;
+    },
+  });
+  const guard = new CustomerDisplaySensitiveContentGuard(
+    {
+      async clearSensitiveContent(options) {
+        received.push(options);
+        return failedResult(received.length);
+      },
+    },
+    capableDisplay,
+  );
+
+  assert.deepEqual(
+    await guard.clearSensitiveContent({ keepAdvert: true }),
+    failedResult(3),
+  );
+  assert.deepEqual(received, [
+    { keepAdvert: true },
+    { keepAdvert: true },
+    { keepAdvert: true },
+  ]);
+  // 广告留不留是次要的：客显发不出清屏帧时照样要求原生清空。
+  assert.equal(forceBlankCalls, 1);
+});
+
 test("安全清屏发布连续失败后调用窄原生 forceBlank 能力", async () => {
   let publishCalls = 0;
   let forceBlankCalls = 0;

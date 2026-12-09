@@ -331,6 +331,60 @@ test("登录页聚焦时创建设备级考勤码并启动，失焦时销毁并�
   await screen.unmount();
 });
 
+test("登录页聚焦时通知客显可以播广告，失焦时通知停播", async () => {
+  const setCashierLoginScreenActive = jest.fn();
+  mockRuntime = {
+    state: { phase: "ready", device: "authorized-online" },
+    services: {
+      customerDisplay: { status: "available", setCashierLoginScreenActive },
+    },
+  };
+  mockScreenProps = null;
+  mockFocusEffects.clear();
+  const screen = await render(<LoginRoute />);
+  // 还没聚焦：不通知。
+  expect(setCashierLoginScreenActive).not.toHaveBeenCalled();
+
+  const cleanups = await focusLoginRoute();
+  expect(setCashierLoginScreenActive.mock.calls).toEqual([[true]]);
+
+  // 登录进入收银页 / 回首页入口 / 去网络检测页（失焦）。
+  await act(async () => {
+    for (const cleanup of cleanups) {
+      if (typeof cleanup === "function") cleanup();
+    }
+    await Promise.resolve();
+  });
+  expect(setCashierLoginScreenActive.mock.calls).toEqual([[true], [false]]);
+  await screen.unmount();
+});
+
+test.each([
+  {
+    name: "设备被服务端锁定",
+    state: { phase: "ready", device: "locked" },
+    status: "available",
+  },
+  {
+    name: "没有接客显",
+    state: { phase: "ready", device: "authorized-online" },
+    status: "unavailable",
+  },
+])("$name 时登录页不通知客显播广告", async ({ state, status }) => {
+  const setCashierLoginScreenActive = jest.fn();
+  mockRuntime = {
+    state,
+    services: { customerDisplay: { status, setCashierLoginScreenActive } },
+  };
+  mockScreenProps = null;
+  mockFocusEffects.clear();
+  const screen = await render(<LoginRoute />);
+
+  await focusLoginRoute();
+  expect(setCashierLoginScreenActive).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
 test.each([
   { name: "设备被服务端锁定", state: { phase: "ready", device: "locked" } },
   { name: "终端还没就绪", state: { phase: "starting", device: "unknown" } },

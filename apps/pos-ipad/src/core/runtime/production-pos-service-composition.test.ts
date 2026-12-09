@@ -5240,6 +5240,160 @@ test("可信收银员登录后缓存当前门店广告，并只向客显发布�
   services.customerDisplay.stopAdvertisements();
 });
 
+test("没有收银员时客显只在收银员登录页在前台时播广告，离开登录页即停；读不到设备身份时不请求广告", async () => {
+  const display = new RecordingExternalDisplay();
+  let requests = 0;
+  const services = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: display,
+    transport: loginPageAdvertisementTransport(() => {
+      requests += 1;
+    }),
+  });
+  if (services.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  const customerDisplay = services.customerDisplay;
+  try {
+    // 只是启动完成（停在首页入口 / 订货页）：不拉广告，客显保持待机画面。
+    await services.initialize();
+    await settleLoginPageAdvertisements();
+    assert.equal(requests, 0);
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+
+    // 收银员登录页到前台：没有任何收银员登录，客显在空闲全屏位播横版广告。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, 1);
+    assert.equal(display.snapshots.at(-1)?.mode, "idle");
+    assert.equal(display.snapshots.at(-1)?.items.length, 0);
+
+    // 离开登录页（回首页入口、去订货）：撤下广告。之后晚到的广告帧也上不了客显。
+    customerDisplay.setCashierLoginScreenActive(false);
+    await settleLoginPageAdvertisements();
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+    await customerDisplay.advanceAdvertisement();
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+
+    // 再回到登录页：接着播，清单还新鲜就不重新拉。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, 1);
+  } finally {
+    // 断言失败也要停掉广告定时器，否则测试进程不会退出。
+    await services.shutdownBackgroundWork();
+  }
+
+  // 未注册 / 已锁定：读不到设备身份，登录页在前台也不请求广告。
+  const unregisteredDisplay = new RecordingExternalDisplay();
+  let unregisteredRequests = 0;
+  const unregistered = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: unregisteredDisplay,
+    transport: loginPageAdvertisementTransport(() => {
+      unregisteredRequests += 1;
+    }),
+    deviceIdentity: () => null,
+  });
+  if (unregistered.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  try {
+    await unregistered.initialize();
+    unregistered.customerDisplay.setCashierLoginScreenActive(true);
+    await settleLoginPageAdvertisements();
+    assert.equal(unregisteredRequests, 0);
+    assert.equal(
+      unregisteredDisplay.snapshots.every((snapshot) => snapshot.advert === null),
+      true,
+    );
+  } finally {
+    await unregistered.shutdownBackgroundWork();
+  }
+});
+
+test("收银页锁屏先清成待机画面，回到登录页后接着播广告且不带保留的购物车，重新登录后购物车回到客显", async () => {
+  const display = new RecordingExternalDisplay();
+  const invalidationCapture: { listener?: () => void } = {};
+  let requests = 0;
+  const services = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: display,
+    transport: loginPageAdvertisementTransport(() => {
+      requests += 1;
+    }),
+    captureInvalidation(listener) {
+      invalidationCapture.listener = listener;
+    },
+  });
+  if (services.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  const customerDisplay = services.customerDisplay;
+  const last = () => display.snapshots.at(-1);
+
+  try {
+    await services.initialize();
+    // 登录页登录，然后进入收银页（登录页离开前台）。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await services.cashierSession.signIn("cashier");
+    customerDisplay.setCashierLoginScreenActive(false);
+    const sales = services.sales.createPresenter();
+    sales.setQuery("930000000001");
+    assert.equal(await sales.addLookupCode(), true);
+    // 有收银员：离开登录页不影响广告。购物车有商品，收银右侧位播竖版。
+    await waitForLoginPageAdvert(display, "port");
+    assert.equal(last()?.mode, "cart");
+    assert.equal(last()?.items.length, 1);
+
+    // 收银页点锁屏：收银员失效，购物车保留（与 WPF 一致）。此刻登录页还没到前台，
+    // 客显清成待机画面；清屏引起的广告位切换也不能把广告带回来。
+    invalidationCapture.listener?.();
+    assert.throws(
+      () => services.sales.createPresenter(),
+      /CURRENT_CASHIER_REQUIRED/,
+    );
+    await settleLoginPageAdvertisements();
+    assert.equal(last()?.mode, "idle");
+    assert.equal(last()?.items.length, 0);
+    assert.equal(last()?.advert, null);
+
+    // 平板回到登录页：接着播（不重新拉清单），空闲全屏位的横版，不带保留的购物车。
+    const requestsBeforeLoginScreen = requests;
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, requestsBeforeLoginScreen);
+    assert.equal(last()?.items.length, 0);
+
+    // 登录页期间继续轮播：每一帧都有广告、都不带购物车。
+    const countBeforeRotation = display.snapshots.length;
+    assert.equal(await customerDisplay.advanceAdvertisement(), true);
+    for (const snapshot of display.snapshots.slice(countBeforeRotation - 1)) {
+      assert.notEqual(snapshot.advert, null);
+      assert.equal(snapshot.items.length, 0);
+    }
+
+    // 停在登录页时票据再次失效（例如 401）：广告不断，仍然不带购物车。
+    invalidationCapture.listener?.();
+    await settleLoginPageAdvertisements();
+    assert.notEqual(last()?.advert, null);
+    assert.equal(last()?.items.length, 0);
+
+    // 重新登录：保留的购物车回到客显，广告回到收银右侧位。
+    await services.cashierSession.signIn("cashier");
+    await waitForLoginPageAdvert(display, "port");
+    assert.equal(last()?.mode, "cart");
+    assert.equal(last()?.items.length, 1);
+    sales.destroy();
+  } finally {
+    // 断言失败也要停掉广告定时器，否则测试进程不会退出。
+    await services.shutdownBackgroundWork();
+  }
+});
+
 test("广告位随购物车变化：空闲播横版，加商品后立即换成竖版", async () => {
   const display = new RecordingExternalDisplay();
   const adItem = (id: string, sortOrder: number, orientation: string) => ({
@@ -6788,6 +6942,73 @@ test("组合根同步构造失败时不遗留 device scope listener", async () =
   await coordinator.reregister({ targetStoreCode: "S002" });
   assert.equal(staleRuntimeInvalidations, 0);
 });
+
+/** 登录页广告测试用：一条横版（空闲全屏位）、一条竖版（收银右侧位）。 */
+function loginPageAdvertisementTransport(onAdvertRequest?: () => void): HbposTransport {
+  const adItem = (id: string, sortOrder: number, orientation: string) => ({
+    id,
+    title: id,
+    description: null,
+    mediaType: "image",
+    mediaUrl: `https://cdn.example.com/${id}.png`,
+    thumbnailUrl: null,
+    objectKey: `ads/${id}.png`,
+    originalFileName: `${id}.png`,
+    contentType: "image/png",
+    fileSize: 1_024,
+    effectiveStart: "2026-07-27T00:00:00.000Z",
+    effectiveEnd: "2026-07-29T00:00:00.000Z",
+    sortOrder,
+    orientation,
+  });
+  return {
+    async request<T>(request: HbposTransportRequest) {
+      // 登录后的后台促销刷新不是广告请求：让它安静失败（刷新器会吞掉）。
+      if (request.url === BACKGROUND_PROMOTIONS_URL) {
+        throw new Error("promotions are not part of this scenario");
+      }
+      onAdvertRequest?.();
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            storeCode: "S001",
+            generatedAt: "2026-07-28T00:00:00.000Z",
+            items: [adItem("land", 0, "landscape"), adItem("port", 1, "portrait")],
+          },
+        } as T,
+      };
+    },
+  };
+}
+
+const loginPageAdvertisementCache: CustomerDisplayAdvertisementCachePort = {
+  async cache(items) {
+    return items.map((item) => ({
+      ...item,
+      localUri: `file:///cache/customer-display/${item.id}.png`,
+    }));
+  },
+};
+
+/** 没有可等待的事件时用：给后台的身份读取、广告位切换、清屏发布留出足够的轮次。 */
+function settleLoginPageAdvertisements(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 25));
+}
+
+async function waitForLoginPageAdvert(
+  display: RecordingExternalDisplay,
+  name: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (display.snapshots.at(-1)?.advert?.localUri.endsWith(`/${name}.png`)) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(`advert ${name} was not published`);
+}
 
 function createTestComposition(
   database: PosDatabase,

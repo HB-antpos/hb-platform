@@ -450,6 +450,11 @@ export type PosCustomerDisplayRuntimeService =
       ): Promise<AdvertisementRefreshResult | "unavailable">;
       advanceAdvertisement(): Promise<boolean>;
       stopAdvertisements(): void;
+      /**
+       * 收银员登录页是否在前台。没有收银员登录时，只有它为 true 客显才播广告，
+       * 首页入口、订货页等其他页面保持待机画面；有收银员登录时不受它影响。
+       */
+      setCashierLoginScreenActive(active: boolean): void;
     }>
   | Readonly<{
       status: "unavailable";
@@ -785,9 +790,14 @@ export function createProductionPosRuntimeServices(
     input.createId,
     input.auditMetadata,
   );
+  // 客显广告的两个放行条件：有收银员登录，或收银员登录页在前台。
+  // 不用 currentCashier.require() 判断：它在应急授权到期时有副作用，不能被广告轮播定时调用。
+  let cashierSignedIn = false;
+  let cashierLoginScreenActive = false;
   const currentCashier = new CurrentCashierSession(
     input.systemUptimeMilliseconds,
     () => {
+      cashierSignedIn = false;
       // 内存 session/lease 已由 CurrentCashierSession 先失效；Keychain 清理异步收口。
       void input.cashierSessionSecurity
         .clearAuthorization()
@@ -817,12 +827,18 @@ export function createProductionPosRuntimeServices(
     : null;
   const invalidateCurrentCashier = () => {
     sharedHeldOrderPublicationLoop?.pause();
-    customerDisplayAdvertisementPlayback?.stop();
+    cashierSignedIn = false;
+    // 没有收银员时，客显只在收银员登录页在前台时播广告。
+    // 登录页此刻就在前台（停在登录页时票据失效）：广告不断，只清交易内容。
+    // 其他页面（收银页点锁屏的那一刻、首页入口、订货页）：照旧停播并清成待机画面；
+    // 平板回到登录页后由 setCashierLoginScreenActive(true) 接着播。
+    const keepAdvert = cashierLoginScreenActive;
+    if (!keepAdvert) customerDisplayAdvertisementPlayback?.stop();
     currentCashier.clear();
     operationAuthorization?.clearRequestingCashier();
     try {
       void customerDisplaySensitiveContentGuard
-        ?.clearSensitiveContent()
+        ?.clearSensitiveContent({ keepAdvert })
         .catch(() => {
           // 原生 producer end 仍会在 JS 销毁时清空旧快照。
         });
@@ -1008,7 +1024,14 @@ export function createProductionPosRuntimeServices(
       ? new CustomerDisplayAdvertisementPlayback({
           remote: new HbposAdvertisementApi(input.transport),
           cache: input.advertisementCache,
-          sink: customerDisplayCoordinator,
+          sink: {
+            // 广告上客显前的最后一道关口：没有收银员、登录页也不在前台时一律发「无广告」。
+            // 停播前在途的清单刷新、清屏引起的广告位切换都会走到这里，不能只靠停定时器。
+            setAdvert: (advert) =>
+              customerDisplayCoordinator.setAdvert(
+                cashierSignedIn || cashierLoginScreenActive ? advert : null,
+              ),
+          },
           now: input.clock.now,
         })
       : null;
@@ -1020,6 +1043,31 @@ export function createProductionPosRuntimeServices(
       void advertisementPlayback.setSlot(slot).catch(() => undefined);
     });
   }
+  // 收银员登录页到前台、且没有收银员时开始（或接着）播广告。广告清单只认设备凭据，
+  // 不依赖收银员。未注册 / 已锁定的设备读不到设备身份，保持待机画面。
+  let advertisementAutoStartAllowed = true;
+  const resumeAdvertisementsOnLoginScreen = async (): Promise<void> => {
+    const playback = customerDisplayAdvertisementPlayback;
+    if (!playback) return;
+    try {
+      const identity = await input.cashierSessionSecurity.getDeviceIdentity();
+      // 读身份期间情况可能已变：runtime 已关闭、已离开登录页、收银员已登录（登录时自己会启动），
+      // 或设备身份与本 runtime 绑定的分店 / 设备不一致（不能把别的分店的广告放上来）。
+      if (
+        !advertisementAutoStartAllowed ||
+        !cashierLoginScreenActive ||
+        cashierSignedIn ||
+        identity === null ||
+        identity.storeCode !== input.auditMetadata.storeCode ||
+        identity.deviceCode !== input.auditMetadata.deviceCode
+      ) {
+        return;
+      }
+      playback.resume(identity.storeCode);
+    } catch {
+      // 读不到设备身份或分店号不合法：不播广告，不影响收银员登录。
+    }
+  };
   // 登录后立刻拉一次最新促销；刷新器在目录协调器之后才创建，这里先放占位，创建后再接上。
   let requestPromotionRefreshAfterLogin: () => void = () => undefined;
   const cashierSession: PosCashierSessionRuntimeService = {
@@ -1060,7 +1108,10 @@ export function createProductionPosRuntimeServices(
       });
       // 先装入本机快照（上面），再在后台拉远端最新规则；不等待它，失败不影响登录。
       requestPromotionRefreshAfterLogin();
+      cashierSignedIn = true;
       customerDisplayAdvertisementPlayback?.start(summary.storeCode);
+      // 锁屏期间客显只播广告、不带购物车；重新登录后把保留的购物车放回客显。
+      void customerDisplayCoordinator?.revealCart()?.catch(() => undefined);
       try {
         await repositories.audit.append([{
           eventId: createOperationAuditId(),
@@ -2891,6 +2942,16 @@ export function createProductionPosRuntimeServices(
       // 进程内 cashier/cart 的 fail-closed 边界不能依赖外部回调成功。
     }
     invalidateCurrentCashier();
+    // 设备换了分店 / 设备号：旧分店的广告不能留在客显上，停播并连广告一起清。
+    advertisementAutoStartAllowed = false;
+    customerDisplayAdvertisementPlayback?.stop();
+    try {
+      void customerDisplaySensitiveContentGuard
+        ?.clearSensitiveContent()
+        .catch(() => undefined);
+    } catch {
+      // 客显尚未初始化时没有内容可清。
+    }
     activePricingCart.invalidateForDeviceScope();
   });
 
@@ -2909,6 +2970,9 @@ export function createProductionPosRuntimeServices(
         if (refundSettlementTimer !== null) clearInterval(refundSettlementTimer);
         // 停止商品缩略图的排队与完成回调，退出后不再触发客显刷新。
         customerDisplayProductImageResolver?.dispose();
+        // 广告在登录页就可能已启动（没有收银员），关闭 runtime 时必须停掉定时器，也不再允许晚到的启动。
+        advertisementAutoStartAllowed = false;
+        customerDisplayAdvertisementPlayback?.stop();
         shutdown ??= Promise.all([
           catalogRefreshCoordinator.shutdown(),
           sharedHeldOrderPublicationLoop!.shutdown(),
@@ -3113,6 +3177,25 @@ export function createProductionPosRuntimeServices(
               Promise.resolve(false),
             stopAdvertisements: () => {
               customerDisplayAdvertisementPlayback?.stop();
+            },
+            setCashierLoginScreenActive: (active) => {
+              if (cashierLoginScreenActive === active) return;
+              cashierLoginScreenActive = active;
+              // 有收银员登录时广告照常播，和停在哪个页面无关。
+              if (cashierSignedIn) return;
+              if (active) {
+                void resumeAdvertisementsOnLoginScreen();
+                return;
+              }
+              // 没有收银员又离开了登录页（回首页入口、去网络检测等）：停播并撤下广告，客显回到待机画面。
+              customerDisplayAdvertisementPlayback?.stop();
+              try {
+                void customerDisplayCoordinator
+                  .setAdvert(null)
+                  .catch(() => undefined);
+              } catch {
+                // 协调器已销毁（旧 runtime）时没有画面可撤。
+              }
             },
           }
         : {
