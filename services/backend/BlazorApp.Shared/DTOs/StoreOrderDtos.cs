@@ -176,6 +176,18 @@ namespace BlazorApp.Shared.DTOs
   {
     public string LookupCode { get; set; } = string.Empty;
     public StoreOrderProductDto? Product { get; set; }
+
+    /// <summary>
+    /// 命中的是商品主档里的非仓库商品（没有有效的仓库商品记录）。
+    /// 此时 Product 的进口价取主档进货价、零售价取主档零售价、最小订货量固定为 1。
+    /// </summary>
+    public bool IsNonWarehouseProduct { get; set; }
+
+    /// <summary>
+    /// 同一个码对应多个非仓库商品时的候选（不同供应商的货号会重名）：
+    /// 此时 Product 为空，由用户选定，不能替用户取第一条。只有一个或没有命中时为 null。
+    /// </summary>
+    public List<StoreOrderProductDto>? Candidates { get; set; }
   }
 
   /// <summary>

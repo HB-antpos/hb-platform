@@ -164,6 +164,13 @@
         "reasonRequired": "请先选择退货原因，再导入退货行",
         "filterReturn": "退货"
       },
+      "pasteNonWarehouse": {
+        "tag": "非仓库商品",
+        "hint": "供应商：{{supplier}}；按进口价 {{price}} 写入新明细",
+        "ambiguous": "货号重名",
+        "ambiguousHint": "这个货号对应多个商品，请先在商品名称里选定一个",
+        "selectPlaceholder": "有 {{count}} 个商品，请选择"
+      },
       "returnModal": {
         "title": "添加退货商品",
         "subtitle": "{{store}} · 订单 {{orderNo}}",

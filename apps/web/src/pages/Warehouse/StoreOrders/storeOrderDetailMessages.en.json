@@ -164,6 +164,13 @@
         "reasonRequired": "Choose a return reason before importing return lines",
         "filterReturn": "Returns"
       },
+      "pasteNonWarehouse": {
+        "tag": "Non-warehouse",
+        "hint": "Supplier: {{supplier}}; new lines use import price {{price}}",
+        "ambiguous": "Duplicate",
+        "ambiguousHint": "This item no. belongs to more than one product; pick one in the product name column first",
+        "selectPlaceholder": "{{count}} products, pick one"
+      },
       "returnModal": {
         "title": "Add returned item",
         "subtitle": "{{store}} · Order {{orderNo}}",

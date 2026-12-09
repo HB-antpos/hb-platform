@@ -6,6 +6,7 @@ import {
   filterPastePreviewItems,
   formatPastePreviewQuantity,
   parseStoreOrderPasteRows,
+  selectPasteCandidate,
   setExistingPastePreviewAction,
   summarizePasteReturnItems,
   type ExistingStoreOrderPasteLine,
@@ -830,6 +831,76 @@ async function main() {
     assert(detailSource.includes('...(record.isReturn'), '退货行的处理方式不应提供「追加」')
   })
   if (returnUiFailure) failures.push(returnUiFailure)
+
+  const buildLocalProduct = (productCode: string, supplier: string) => ({
+    productCode,
+    itemNumber: '12345',
+    productName: `Local ${productCode}`,
+    localSupplierName: supplier,
+    oemPrice: 6,
+    importPrice: 2.5,
+    minOrderQuantity: 1,
+    stockQuantity: 0,
+    isInStock: false,
+  })
+  const nonWarehouseLookupRows: StoreOrderBatchLookupItem[] = [
+    { ...lookupRows[0], isNonWarehouseProduct: false, candidates: null },
+    { lookupCode: 'LOCAL-1', product: buildLocalProduct('L1', 'Alpha'), isNonWarehouseProduct: true, candidates: null },
+    {
+      lookupCode: '12345',
+      isNonWarehouseProduct: true,
+      candidates: [buildLocalProduct('D1', 'Alpha'), buildLocalProduct('D2', 'Beta')],
+    },
+  ]
+
+  const nonWarehouseFailure = await runTest('非仓库商品：唯一命中可直接导入并打标记，仓库商品行的形状不变', () => {
+    const rows = parseStoreOrderPasteRows('HB001\t2\nlocal-1\t10', { itemNumber: 0, quantity: 1, price: -1 })
+    const preview = createPastePreviewItems(rows, nonWarehouseLookupRows, existingLines)
+
+    assert(!('isNonWarehouseProduct' in preview[0]), '仓库商品行不应带非仓库标记')
+    assertEqual(preview[1].status, 'new', '非仓库商品唯一命中时应可新增')
+    assertEqual(preview[1].isNonWarehouseProduct, true, '非仓库商品应带标记')
+    assertDeepEqual(
+      filterPastePreviewItems(preview, 'nonWarehouse').map((item) => item.itemNumber),
+      ['local-1'],
+      '「非仓库商品」筛选只列出非仓库行',
+    )
+    assertDeepEqual(
+      buildPasteSubmitItems(preview).map((item) => item.productCode),
+      ['P001', 'L1'],
+      '仓库与非仓库商品应一起提交',
+    )
+    const optimisticRow = buildPasteOptimisticRows({ currentItems: [], previewItems: preview, targetField: 'allocQuantity' })
+      .find((line) => line.productCode === 'L1')
+    assertEqual(optimisticRow?.importPrice, 2.5, '临时预览行应使用主档进货价')
+    assertEqual(optimisticRow?.price, 6, '临时预览行应使用主档零售价')
+  })
+  if (nonWarehouseFailure) failures.push(nonWarehouseFailure)
+
+  const ambiguousFailure = await runTest('货号重名：选定商品前不能导入，选定后按该商品重新判定且可改选', () => {
+    const rows = parseStoreOrderPasteRows('12345\t4\n12345\tabc', { itemNumber: 0, quantity: 1, price: -1 })
+    const preview = createPastePreviewItems(rows, nonWarehouseLookupRows, [{ productCode: 'D2', quantity: 0, allocQuantity: 9 }])
+
+    assertEqual(preview[0].status, 'ambiguous', '多个候选时应标为货号重名')
+    assertEqual(preview[0].valid, false, '选定前不可导入')
+    assertEqual(preview[0].product, undefined, '不能替用户挑商品')
+    assertEqual(preview[1].status, 'invalidQuantity', '数量有误的行仍是数量异常')
+    assertEqual(preview[1].candidateItems, undefined, '数量有误的行不提供候选')
+    assertEqual(buildPasteSubmitItems(preview).length, 0, '选定前不提交')
+    assertEqual(filterPastePreviewItems(preview, 'invalid').length, 2, '货号重名归入「异常」筛选')
+
+    const picked = selectPasteCandidate(preview, 0, 'D2')
+    assertEqual(picked[0].status, 'existing', '选中的商品已在本单，应按已存在处理')
+    assertEqual(picked[0].existingAllocQuantity, 9, '应带出该商品的当前发货数量')
+    assertEqual(picked[0].isNonWarehouseProduct, true, '选定后仍是非仓库商品')
+    assertDeepEqual(buildPasteSubmitItems(picked).map((item) => [item.productCode, item.quantity]), [['D2', 4]], '选定后可提交')
+
+    const repicked = selectPasteCandidate(picked, 0, 'D1')
+    assertEqual(repicked[0].status, 'new', '改选后应重新判定')
+    assertEqual(repicked[0].existingAllocQuantity, undefined, '改选后不应残留上一个商品的数量')
+    assertEqual(selectPasteCandidate(picked, 0, 'NOPE')[0], picked[0], '候选之外的编码应忽略')
+  })
+  if (ambiguousFailure) failures.push(ambiguousFailure)
 
   const packageFailure = await runTest('store-order-detail 测试脚本应接入粘贴预览测试', () => {
     assert(packageSource.includes('src/pages/Warehouse/StoreOrders/pastePreview.test.ts'), 'test:store-order-detail 应运行 pastePreview.test.ts')

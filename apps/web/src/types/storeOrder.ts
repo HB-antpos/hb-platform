@@ -651,6 +651,10 @@ export type StoreOrderPasteAction = 'replace' | 'append' | 'skip'
 export interface StoreOrderBatchLookupItem {
   lookupCode: string
   product?: StoreOrderProductItem
+  /** 命中的是商品主档里的非仓库商品；旧后端不返回。 */
+  isNonWarehouseProduct?: boolean
+  /** 同一个码对应多个非仓库商品时的候选，此时 product 为空，需要用户选定。 */
+  candidates?: StoreOrderProductItem[] | null
 }
 
 export interface StoreOrderScanLookupResult {

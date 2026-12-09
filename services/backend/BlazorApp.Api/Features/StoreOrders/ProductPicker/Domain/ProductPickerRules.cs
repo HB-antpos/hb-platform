@@ -15,6 +15,14 @@ internal sealed record ProductPickerPageInput(
 
 internal sealed record ProductPickerBatchLookupInput(IReadOnlyList<string> Codes);
 
+/// <summary>非仓库商品按哪一列匹配；枚举顺序就是匹配优先级，与仓库商品一致：货号 > 条码 > 商品编码。</summary>
+internal enum ProductPickerLookupKey
+{
+    ItemNumber,
+    Barcode,
+    ProductCode,
+}
+
 internal sealed record ProductPickerScanLookupInput(string Barcode, string? StoreCode);
 
 internal sealed record ProductPickerHomePageInput(
@@ -206,6 +214,78 @@ internal static class ProductPickerRules
             })
             .ToList();
     }
+
+    internal static readonly IReadOnlyList<ProductPickerLookupKey> NonWarehouseLookupKeys =
+    [
+        ProductPickerLookupKey.ItemNumber,
+        ProductPickerLookupKey.Barcode,
+        ProductPickerLookupKey.ProductCode,
+    ];
+
+    /// <summary>还没有匹配到任何商品（也没有待选候选）的码。</summary>
+    internal static IReadOnlyList<string> GetUnmatchedLookupCodes(
+        IEnumerable<StoreOrderBatchLookupItemDto> results
+    )
+    {
+        return results.Where(IsUnmatched).Select(result => result.LookupCode).ToList();
+    }
+
+    /// <summary>
+    /// 把按某一列查到的非仓库商品填进仍未匹配的结果：唯一命中直接采用；
+    /// 多个命中只给候选，不替用户挑，避免把别家供应商的同货号商品加进订单。
+    /// </summary>
+    internal static void ApplyNonWarehouseMatches(
+        IEnumerable<StoreOrderBatchLookupItemDto> results,
+        IEnumerable<StoreOrderProductDto> products,
+        ProductPickerLookupKey key
+    )
+    {
+        var productsByKey = products
+            .Select(product => (Key: NormalizeMatchKey(GetLookupValue(product, key)), Product: product))
+            .Where(entry => entry.Key != null)
+            .ToLookup(
+                entry => entry.Key!,
+                entry => entry.Product,
+                StringComparer.OrdinalIgnoreCase
+            );
+
+        foreach (var result in results.Where(IsUnmatched))
+        {
+            var matches = productsByKey[result.LookupCode]
+                .OrderBy(product => product.LocalSupplierName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(product => product.ProductName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(product => product.ProductCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (matches.Count == 0)
+            {
+                continue;
+            }
+
+            result.IsNonWarehouseProduct = true;
+            if (matches.Count == 1)
+            {
+                result.Product = matches[0];
+            }
+            else
+            {
+                result.Candidates = matches;
+            }
+        }
+    }
+
+    private static bool IsUnmatched(StoreOrderBatchLookupItemDto result) =>
+        result.Product == null && result.Candidates == null;
+
+    private static string? GetLookupValue(
+        StoreOrderProductDto product,
+        ProductPickerLookupKey key
+    ) =>
+        key switch
+        {
+            ProductPickerLookupKey.ItemNumber => product.ItemNumber,
+            ProductPickerLookupKey.Barcode => product.Barcode,
+            _ => product.ProductCode,
+        };
 
     internal static StoreOrderFilterDto CreateDefaultHomePageFilter(int pageSize)
     {
