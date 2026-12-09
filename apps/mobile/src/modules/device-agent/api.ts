@@ -15,8 +15,10 @@ import type {
   DeviceAgentCashierRegisterState,
   DeviceAgentCommand,
   DeviceAgentCommandStatus,
+  DeviceAgentCreateEnrollmentTokenRequest,
   DeviceAgentDevice,
   DeviceAgentEditLostCaseRequest,
+  DeviceAgentEnrollmentToken,
   DeviceAgentFindCommandType,
   DeviceAgentHeartbeat,
   DeviceAgentHeartbeatApp,
@@ -94,6 +96,10 @@ const KIOSK_EFFECTIVE_SOURCES: DeviceAgentKioskEffectiveSource[] = ["policyOff",
 const COMMAND_STATUSES: DeviceAgentCommandStatus[] = ["Pending", "Done", "Failed", "Unsupported", "Unknown", "Expired", "Cancelled"];
 // 应答码固定 8 位数字；服务端回了别的形状就当失败，不把它当应答码给人念。
 const KIOSK_UNLOCK_CODE_PATTERN = /^\d{8}$/;
+// 开通码：主后台 DeviceAgentCredentials 的字母表（去掉 0/1/I/O），20 位、按 5 位一组用连字符分隔。
+const ENROLLMENT_TOKEN_PATTERN = /^[2-9A-HJ-NP-Z]{5}(?:-[2-9A-HJ-NP-Z]{5}){3}$/;
+// 开机向导二维码内容现约 600 字节；放宽到 4KB 作上限，超过就当没有（防异常响应撑爆二维码）。
+const MAX_PROVISIONING_QR_PAYLOAD = 4096;
 
 // 远程照片：列表最多 200 组（服务端同一上限）；一条指令固定前后两张，多给的不要。
 const MAX_PHOTO_GROUPS = 200;
@@ -565,6 +571,25 @@ export function parseDeviceAgentKioskUnlockCode(value: unknown): string {
     throw new Error("Unexpected kiosk unlock code response");
   }
   return code;
+}
+
+/**
+ * 开通码响应：开通码形状不对就整体当失败（不给人一串扫了也用不上的码）；
+ * 开机向导二维码内容只做长度兜底、不解析，缺了或太长就当 null（页面只剩「已装好管家」一种）。
+ */
+export function normalizeDeviceAgentEnrollmentToken(value: unknown): DeviceAgentEnrollmentToken {
+  const record = asRecord(value);
+  const token = asString(record.token).trim().toUpperCase();
+  if (!ENROLLMENT_TOKEN_PATTERN.test(token)) {
+    throw new Error("Unexpected enrollment token response");
+  }
+  const payload = asNullableString(record.provisioningQrPayload);
+  return {
+    token,
+    storeCode: asString(record.storeCode).trim(),
+    expiresAtUtc: asNullableString(record.expiresAtUtc),
+    provisioningQrPayload: payload && payload.length <= MAX_PROVISIONING_QR_PAYLOAD ? payload : null,
+  };
 }
 
 /** 设备编号进路径前要转义（与网页端一致）。 */
@@ -1095,4 +1120,21 @@ export async function createDeviceAgentKioskUnlockCode(
   const apiClient = await getApiClient();
   const response = await apiClient.post(buildDeviceAgentDevicePath(deviceId, "kiosk-unlock-code"), { challenge, action });
   return parseDeviceAgentKioskUnlockCode(response.data);
+}
+
+/**
+ * 生成开通码（DeviceRegistration.Manage）。响应里有明文，请求也带 no-store（服务端同样回 no-store）；
+ * 结果只交给开通页的组件状态，不进查询缓存。备注为空时不带这个字段（与网页端一致）。
+ */
+export async function createDeviceAgentEnrollmentToken(
+  request: DeviceAgentCreateEnrollmentTokenRequest,
+): Promise<DeviceAgentEnrollmentToken> {
+  const apiClient = await getApiClient();
+  const note = request.note?.trim();
+  const response = await apiClient.post(
+    `${DEVICE_AGENT_API_BASE}/enrollment-tokens`,
+    { storeCode: request.storeCode, validMinutes: request.validMinutes, ...(note ? { note } : {}) },
+    { headers: NO_STORE_HEADERS },
+  );
+  return normalizeDeviceAgentEnrollmentToken(response.data);
 }

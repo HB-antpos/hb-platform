@@ -623,3 +623,25 @@ export interface DeviceAgentLostTrack {
   /** 超过 5000 条，只给了最新的一部分。 */
   truncated: boolean;
 }
+
+// ───────────── 开通码（开通新平板） ─────────────
+
+/** 生成开通码（POST enrollment-tokens，DeviceRegistration.Manage）：门店必填，有效期分钟数与备注选填。 */
+export interface DeviceAgentCreateEnrollmentTokenRequest {
+  storeCode: string;
+  validMinutes: number;
+  note?: string;
+}
+
+/**
+ * 刚生成的开通码。明文只在这一次响应里出现（主后台只存哈希），只放在开通页的组件状态里：
+ * 不进查询缓存、不存本机，离开页面就丢。
+ */
+export interface DeviceAgentEnrollmentToken {
+  /** 主后台已按「5 位一组、连字符分隔」格式化好，原样显示、原样放进小二维码（管家两种写法都认）。 */
+  token: string;
+  storeCode: string;
+  expiresAtUtc: string | null;
+  /** 安卓开机向导用的大二维码内容，由服务端拼好、原样交给二维码组件；服务器没放管家安装包时为 null。 */
+  provisioningQrPayload: string | null;
+}
