@@ -49,6 +49,11 @@ export interface LineChartSeries {
 export interface LineChartTooltip {
   title: string;
   lines: string[];
+  /**
+   * 表格式提示（可选）：第一行是表头（时段 / 今天 / 对照），其余每行「名称 / 当期 / 对照」，首列左对齐、其余右对齐。
+   * 给了 grid 时忽略 title 与 lines。
+   */
+  grid?: readonly (readonly string[])[];
   /** 选中位置上要标出的圆点（按序列顺序）。 */
   dots: { value: number; color: string }[];
 }
@@ -73,6 +78,8 @@ export interface TrafficLineChartProps {
   tooltipFor: (index: number) => LineChartTooltip | null;
   /** 提示框放在竖线左侧（被右侧的「现在」标签挡住时）。 */
   tooltipOnLeft?: boolean;
+  /** 纵轴刻度文案（营业额用 $1k 这类），缺省为整数。 */
+  formatTick?: (value: number) => string;
   height?: number;
   accessibilityLabel: string;
 }
@@ -92,6 +99,7 @@ export function TrafficLineChart({
   onSelect,
   tooltipFor,
   tooltipOnLeft = false,
+  formatTick = defaultTick,
   height = 196,
   accessibilityLabel,
 }: TrafficLineChartProps) {
@@ -239,7 +247,7 @@ export function TrafficLineChart({
   );
 }
 
-function formatTick(value: number): string {
+function defaultTick(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
 }
 
@@ -331,11 +339,20 @@ function TooltipMark({
   baseline: number;
 }) {
   const x = xAt(layout, index);
-  const rows = [tooltip.title, ...tooltip.lines];
-  const boxWidth = Math.ceil(Math.max(...rows.map((row) => estimateTextWidth(row, 11)))) + 20;
+  const grid = tooltip.grid;
+  const rows = grid ?? [[tooltip.title], ...tooltip.lines.map((line) => [line])];
+  // 表格式：各列宽取该列最长的一格，列间留 12；首列左对齐，其余右对齐（数字对齐好比较）。
+  const columnCount = Math.max(...rows.map((row) => row.length));
+  const columnWidths = Array.from({ length: columnCount }, (_, column) =>
+    Math.ceil(Math.max(0, ...rows.map((row) => (row[column] ? estimateTextWidth(row[column], 11) : 0)))),
+  );
+  const gap = 12;
+  const boxWidth = columnWidths.reduce((sum, width) => sum + width, 0) + gap * (columnCount - 1) + 20;
   const boxHeight = rows.length * 14 + 14;
   const left = onLeft ? Math.max(layout.margin.left, x - boxWidth - 10) : tooltipLeft(layout, x, boxWidth);
   const top = layout.margin.top;
+  const columnRight = (column: number) =>
+    left + 10 + columnWidths.slice(0, column + 1).reduce((sum, width) => sum + width, 0) + gap * column;
   return (
     <G>
       <Line x1={x} x2={x} y1={layout.margin.top} y2={baseline} stroke={TRAFFIC_CHART_COLORS.tooltip} strokeWidth={1} opacity={0.35} />
@@ -343,18 +360,21 @@ function TooltipMark({
         <Circle key={`tip-dot-${dotIndex}`} cx={x} cy={yAt(layout, dot.value)} r={5} fill={dot.color} stroke="#FFFFFF" strokeWidth={2.2} />
       ))}
       <Rect x={left} y={top} width={boxWidth} height={boxHeight} rx={8} fill={TRAFFIC_CHART_COLORS.tooltip} opacity={0.94} />
-      {rows.map((row, rowIndex) => (
-        <SvgText
-          key={`tip-${rowIndex}`}
-          x={left + 10}
-          y={top + 17 + rowIndex * 14}
-          fontSize={11}
-          fontWeight={rowIndex === 0 ? "700" : "500"}
-          fill={rowIndex === 0 ? "#FFFFFF" : "#D0D5DD"}
-        >
-          {row}
-        </SvgText>
-      ))}
+      {rows.map((row, rowIndex) =>
+        row.map((cell, column) => (
+          <SvgText
+            key={`tip-${rowIndex}-${column}`}
+            x={column === 0 ? left + 10 : columnRight(column)}
+            y={top + 17 + rowIndex * 14}
+            fontSize={11}
+            fontWeight={rowIndex === 0 || (grid && column === 1) ? "700" : "500"}
+            fill={rowIndex === 0 || (grid && column === 1) ? "#FFFFFF" : "#D0D5DD"}
+            textAnchor={column === 0 ? "start" : "end"}
+          >
+            {cell}
+          </SvgText>
+        )),
+      )}
     </G>
   );
 }

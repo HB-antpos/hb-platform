@@ -185,6 +185,7 @@ public sealed class FaceMatchController(
     /// <summary>
     /// 移动端客流统计总览：period = day / week / month，anchor 缺省为门店本地今天；一次返回当期与对照期。
     /// compare = lastWeek 时 day 与上周同一天对照，缺省与前一天对照。
+    /// 营业额与客单数只给有营业额报表权限（Reports.ProductMovement.View，登录时由 Reports.View 展开）的人；没有就不查不返回。
     /// </summary>
     [HttpGet("traffic/overview")]
     public async Task<IActionResult> TrafficOverview(
@@ -195,7 +196,9 @@ public sealed class FaceMatchController(
             return Forbidden();
         }
 
-        return await RunAsync(() => trafficService.GetOverviewAsync(store ?? string.Empty, period, anchor, ResolveActor(), compare, cancellationToken));
+        var includeSales = await HasAsync(Permissions.Reports.ProductMovementView);
+        return await RunAsync(() => trafficService.GetOverviewAsync(
+            store ?? string.Empty, period, anchor, ResolveActor(), compare, includeSales, cancellationToken));
     }
 
     [HttpGet("audit")]

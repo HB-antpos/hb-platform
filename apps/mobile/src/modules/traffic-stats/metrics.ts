@@ -54,7 +54,7 @@ export function completedHourCount(overview: TrafficOverview): number {
 }
 
 /** 当期已完整结束的日子下标（相对 current.days）：当前周期不含今天及以后；历史周期全部。 */
-function completedDayIndexes(overview: TrafficOverview): number[] {
+export function completedDayIndexes(overview: TrafficOverview): number[] {
   const indexes: number[] = [];
   overview.current.days.forEach((day, index) => {
     const ended = overview.isCurrent ? !isFutureDate(day.date, overview.today) && day.date !== overview.today : true;
@@ -210,24 +210,44 @@ export interface HourlyChartModel {
   nowLabel: string | null;
 }
 
-/** 「今天」分时曲线：今天（到当前小时为止）与对照日（整天，默认上周同一天）。 */
-export function buildHourlyChart(overview: TrafficOverview): HourlyChartModel {
-  const currentAll = hourlyVisits(overview.current.hours);
-  const previousAll = hourlyVisits(overview.previous.hours);
+/** 今天的分时进店人次，今天还没到的小时为 null（历史日全部有值）。 */
+export function visibleHourlyVisits(overview: TrafficOverview): (number | null)[] {
+  const liveHour = overview.isCurrent ? (parseAsOf(overview.asOfLocal)?.hour ?? null) : null;
+  return hourlyVisits(overview.current.hours).map((value, hour) => (liveHour !== null && hour > liveHour ? null : value));
+}
+
+/**
+ * 分时曲线模型（通用）：current / previous 是 24 项；partialHour 是要画成虚线末段的小时（进行中），没有为 null。
+ * windowSeries 决定横轴范围：切换人次 / 营业额 / 客单数时传同一组，横轴不跳。
+ */
+export function buildHourlyChartFrom(
+  overview: TrafficOverview,
+  current: readonly (number | null)[],
+  previous: readonly number[],
+  partialHour: number | null,
+  windowSeries: readonly (readonly (number | null)[])[],
+): HourlyChartModel {
   const asOf = overview.isCurrent ? parseAsOf(overview.asOfLocal) : null;
   const liveHour = asOf?.hour ?? null;
-  const visible = currentAll.map((value, hour) => (liveHour !== null && hour > liveHour ? null : value));
-  const window = resolveHourWindow(visible, previousAll);
+  const window = resolveHourWindow(...windowSeries);
   const slice = <T,>(values: readonly T[]) => values.slice(window.start, window.end + 1);
-  const inWindow = liveHour !== null && liveHour >= window.start && liveHour <= window.end;
+  const inWindow = (hour: number | null): hour is number => hour !== null && hour >= window.start && hour <= window.end;
   return {
     window,
-    current: slice(visible),
-    previous: slice(previousAll),
-    partialIndex: inWindow ? liveHour - window.start : null,
-    nowIndex: inWindow && asOf ? liveHour - window.start + asOf.minute / 60 : null,
+    current: slice(current),
+    previous: slice(previous),
+    partialIndex: inWindow(partialHour) ? partialHour - window.start : null,
+    nowIndex: inWindow(liveHour) && asOf ? liveHour - window.start + asOf.minute / 60 : null,
     nowLabel: asOf ? `${String(asOf.hour).padStart(2, "0")}:${String(asOf.minute).padStart(2, "0")}` : null,
   };
+}
+
+/** 「今天」分时曲线：今天（到当前小时为止）与对照日（整天，默认上周同一天）。 */
+export function buildHourlyChart(overview: TrafficOverview): HourlyChartModel {
+  const visible = visibleHourlyVisits(overview);
+  const previousAll = hourlyVisits(overview.previous.hours);
+  const liveHour = overview.isCurrent ? (parseAsOf(overview.asOfLocal)?.hour ?? null) : null;
+  return buildHourlyChartFrom(overview, visible, previousAll, liveHour, [visible, previousAll]);
 }
 
 export interface DailyChartModel {

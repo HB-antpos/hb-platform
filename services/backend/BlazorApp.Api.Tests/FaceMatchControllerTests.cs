@@ -716,7 +716,7 @@ public sealed class FaceMatchControllerTests
         var calls = 0;
         _traffic.Setup(t => t.GetTrafficAsync("1013", null, null, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
             .Callback(() => calls++).ReturnsAsync(new FaceTrafficDto());
-        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", It.IsAny<CancellationToken>()))
+        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", false, It.IsAny<CancellationToken>()))
             .Callback(() => calls++).ReturnsAsync(new FaceTrafficOverviewDto());
 
         var traffic = await CreateController(granted).Traffic("1013", null, null, default);
@@ -725,6 +725,23 @@ public sealed class FaceMatchControllerTests
         Assert.Equal(allowed ? 200 : 403, StatusOf(traffic));
         Assert.Equal(allowed ? 200 : 403, StatusOf(overview));
         Assert.Equal(allowed ? 2 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, 200, false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View, Permissions.Reports.ProductMovementView }, 200, true)]
+    [InlineData(new[] { Permissions.Reports.ProductMovementView }, 403, null)]   // 只有营业额权限进不了客流页
+    public async Task 客流总览_有营业额报表权限才带营业额(string[] granted, int status, bool? includeSales)
+    {
+        var received = new List<bool>();
+        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string?, string?, FaceMatchActor, string?, bool, CancellationToken>((_, _, _, _, _, sales, _) => received.Add(sales))
+            .ReturnsAsync(new FaceTrafficOverviewDto());
+
+        var result = await CreateController(granted).TrafficOverview("1013", "day", null, "lastWeek", default);
+
+        Assert.Equal(status, StatusOf(result));
+        Assert.Equal(includeSales is null ? Array.Empty<bool>() : new[] { includeSales.Value }, received);
     }
 
     [Fact]
