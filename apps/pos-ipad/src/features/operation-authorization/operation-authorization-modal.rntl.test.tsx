@@ -402,6 +402,91 @@ test("拒绝后保留弹窗并恢复扫码，重试成功且界面不泄漏条�
   expect(submittedBarcodes).toEqual(["LEAK-ME", "APPROVED"]);
 });
 
+test("扫码枪把主管码连读两遍：只提交第一遍并批准", async () => {
+  // 整码两遍（26 位）与第一遍回车处理前只挤进第二遍开头 2 位（15 位），登录页线上都出现过。
+  const code = "2900000000012";
+  for (const nativeText of [code + code, code + code.slice(0, 2)]) {
+    const { service, submittedBarcodes } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByTestId("operation-authorization-barcode"),
+        nativeText,
+      );
+    });
+    await act(async () => {
+      fireEvent(
+        screen.getByTestId("operation-authorization-barcode"),
+        "submitEditing",
+        { nativeEvent: { text: nativeText } },
+      );
+      await Promise.resolve();
+    });
+    await expect(authorization).resolves.toEqual({
+      authorized: true,
+      value: "completed",
+    });
+    expect(submittedBarcodes).toEqual([code]);
+    await screen.unmount();
+  }
+});
+
+test("核验期间挤进来的第二遍剩余数字作废：被拒后框是空的，下一枪不会拼接", async () => {
+  const firstLogin = deferred<CashierLoginResult>();
+  let attempt = 0;
+  const { service, submittedBarcodes } = createHarness(async () => {
+    attempt += 1;
+    return attempt === 1
+      ? firstLogin.promise
+      : { session: supervisor(), source: "online" };
+  });
+  const authorization = startAuthorization(service);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+  );
+  const first = "2900000000012";
+  const second = "2900000000029";
+  const input = screen.getByTestId("operation-authorization-barcode");
+  await act(async () => {
+    input.props.onSubmitEditing({ nativeEvent: { text: first } });
+    // 同一轮里输入框还没变成不可编辑，第二遍又挤进 4 位。
+    input.props.onChangeText(first.slice(0, 4));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(submittedBarcodes).toEqual([first]));
+  expect(
+    screen.getByTestId("operation-authorization-barcode").props.value,
+  ).toBe("");
+
+  await act(async () => {
+    firstLogin.resolve({ session: supervisor([]), source: "online" });
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByText("该主管没有批准此操作的权限。")).toBeTruthy(),
+  );
+  expect(
+    screen.getByTestId("operation-authorization-barcode").props.value,
+  ).toBe("");
+
+  await act(async () => {
+    fireEvent.changeText(
+      screen.getByTestId("operation-authorization-barcode"),
+      `${second}\r`,
+    );
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  expect(submittedBarcodes).toEqual([first, second]);
+  await screen.unmount();
+});
+
 test("主管授权弹窗点击面板外遮罩取消", async () => {
   const { service } = createHarness();
   const authorization = startAuthorization(service);
