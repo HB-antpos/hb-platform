@@ -63,6 +63,11 @@ import { toTakeoverLogDraft } from "../logging/takeover-log";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
 import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
 import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
+import {
+  HbposScreenMessageApi,
+  type ScreenMessageAckInput,
+  type ScreenMessageRuntimeService,
+} from "../../features/screen-messages/screen-message-api";
 import type { SettingsPaymentSettingsInput } from "../../features/settings";
 import { getApiEntryModeCoordinator } from "../api/api-entry-mode-store";
 import {
@@ -259,6 +264,11 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
     updateIdentity: ExpoPosUpdateIdentity;
     /** 设备运行状态心跳（在线、应用版本），由运行时工作桥按节奏触发；失败由调用方吞掉。 */
     runtimeStatus: Pick<RuntimeStatusReporter, "report">;
+    /**
+     * 收银屏消息（总部 / 店长发给收银设备的常驻消息）：拉取待确认消息、回执确认。
+     * 只认设备凭据，收银员登录页也能调。可选字段，避免旧测试桩全部要补。
+     */
+    screenMessages?: ScreenMessageRuntimeService;
     /** 原生壳版本号与 build 号，供登录页、收银页显示，路由层无需直接加载原生模块。 */
     nativeAppVersion: NativeAppVersion;
   }>;
@@ -1694,10 +1704,27 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           })
         : null;
 
+    // 心跳和收银屏消息回执报同一个版本号串，后台看到的两处版本一致。
+    const heartbeatAppVersion = formatIpadHeartbeatAppVersion(
+      appVersion,
+      Application.nativeBuildVersion ?? Constants.nativeBuildVersion,
+      updateIdentity,
+    );
+    // 收银屏消息：和远程协助一样直接挂到返回的服务对象上（生产组合函数只传出它认识的服务）。
+    const screenMessageApi = new HbposScreenMessageApi(transport);
+    const screenMessages: ScreenMessageRuntimeService = Object.freeze({
+      appVersion: heartbeatAppVersion,
+      fetchPending: (knownHash: string) =>
+        screenMessageApi.fetchPending(knownHash),
+      acknowledge: (id: string, input: ScreenMessageAckInput) =>
+        screenMessageApi.acknowledge(id, input),
+    });
+
     return {
       ...services,
       cashierSession,
       remoteAssist,
+      screenMessages,
       apiBaseUrl,
       deviceSession: publicDeviceSession,
       cashierSessionInvalidation: publicCashierSessionInvalidation,
@@ -1730,11 +1757,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
       updateIdentity,
       runtimeStatus: new RuntimeStatusReporter({
         api: deviceApi,
-        appVersion: formatIpadHeartbeatAppVersion(
-          appVersion,
-          Application.nativeBuildVersion ?? Constants.nativeBuildVersion,
-          updateIdentity,
-        ),
+        appVersion: heartbeatAppVersion,
       }),
       nativeAppVersion: resolveNativeAppVersion({
         applicationVersion: Application.nativeApplicationVersion,

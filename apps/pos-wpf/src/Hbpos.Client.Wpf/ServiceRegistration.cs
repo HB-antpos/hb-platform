@@ -399,6 +399,20 @@ public static class ServiceRegistration
         })
         .AddRuntimeApiEndpoint()
         .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
+        // 收银屏消息：轮询与确认只要设备认证（登录页也要能拉），与其他接口同一套入口切换。
+        // 轮询挂在连通性探测里，超时给短一点，网络不好时不拖住后面的同步。
+        services.AddHttpClient<IScreenMessageApiClient, ScreenMessageApiClient>(client =>
+        {
+            client.BaseAddress = initialApiAddress;
+            client.Timeout = TimeSpan.FromSeconds(8);
+        })
+        .AddRuntimeApiEndpoint()
+        .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
+        // 消息图片是发送时签好名的私有地址，直接下载，不带设备凭据（与客显广告素材同一做法）。
+        services.AddHttpClient<IScreenMessageImageLoader, ScreenMessageImageLoader>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
         services.AddHttpClient<IOrderSyncApiClient, OrderSyncApiClient>(client =>
         {
             client.BaseAddress = initialApiAddress;
@@ -556,6 +570,30 @@ public static class ServiceRegistration
             sp.GetRequiredService<DeviceAuthorizationState>(),
             sp.GetRequiredService<IOperationAuditLogger>(),
             sp.GetRequiredService<IAppVersionProvider>()));
+        // 收银屏消息：业务编排、主界面状态读取、界面状态。
+        services.AddSingleton<IScreenMessageService>(sp => new ScreenMessageService(
+            sp.GetRequiredService<IScreenMessageApiClient>(),
+            sp.GetRequiredService<IScreenMessageImageLoader>(),
+            sp.GetRequiredService<DeviceAuthorizationState>(),
+            sp.GetRequiredService<IAppVersionProvider>()));
+        // 主界面用委托延迟取得：ScreenMessageViewModel 是在创建 MainViewModel 的过程中解析的，这里不能直接要 MainViewModel。
+        services.AddSingleton<IScreenMessageShellState>(sp => new ShellScreenMessageShellState(
+            sp.GetRequiredService<PosCartService>(),
+            () => sp.GetRequiredService<MainViewModel>(),
+            sp.GetRequiredService<DeviceAuthorizationState>()));
+        services.AddSingleton(sp =>
+        {
+            // 在创建主界面的线程（界面线程）上解析：定时器和跨线程回调都绑定到这个 Dispatcher。
+            var screenMessages = new ScreenMessageViewModel(
+                sp.GetRequiredService<IScreenMessageService>(),
+                sp.GetRequiredService<IScreenMessageShellState>(),
+                sp.GetRequiredService<ILocalizationService>(),
+                sp.GetRequiredService<IUserFeedbackService>(),
+                runOnUi: ScreenMessageViewModel.CreateDispatcherInvoker(
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher));
+            screenMessages.Start();
+            return screenMessages;
+        });
         services.AddSingleton<IReceiptTextFormatter, ReceiptTextFormatter>();
         // 中文注释：位图条码输出口暂为「不可用」默认实现（SDK 位图函数签名未验证），原生条码失败时降级为文字单号。
         services.AddSingleton<IReceiptBitmapSink>(UnavailableReceiptBitmapSink.Instance);
@@ -925,6 +963,7 @@ public static class ServiceRegistration
             viewModel.ConfigurePosSettings(sp.GetRequiredService<IPosSettingsService>());
             // 必须排在 ConfigurePosSettings 之后：它要订阅设置变化来显示 / 隐藏成功卡片上的「显示小票二维码」按钮。
             viewModel.ConfigureReceiptShareLinks(sp.GetRequiredService<IReceiptShareLinkService>());
+            viewModel.ConfigureScreenMessages(sp.GetRequiredService<ScreenMessageViewModel>());
             viewModel.ConfigureCashierColorTheme(sp.GetRequiredService<ColorThemeOnboardingViewModel>().HandleCashierLoginAsync);
             viewModel.ConfigureCatalogAutoSync(sp.GetRequiredService<CatalogAutoSyncOptions>());
             viewModel.ConfigureAuditSyncCenter(

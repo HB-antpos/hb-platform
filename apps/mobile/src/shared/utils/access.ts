@@ -143,6 +143,11 @@ export const PERMISSIONS = {
     View: "PosSettings.View",
     Manage: "PosSettings.Manage",
   },
+  // 收银屏消息：View 看消息记录与每台设备的回执；Send 才能发送、撤回（只能操作自己关联的分店，管理员不限，服务端把关）。
+  PosMessages: {
+    View: "PosMessages.View",
+    Send: "PosMessages.Send",
+  },
   StoreProducts: {
     View: "StoreProducts.View",
     Create: "StoreProducts.Create",

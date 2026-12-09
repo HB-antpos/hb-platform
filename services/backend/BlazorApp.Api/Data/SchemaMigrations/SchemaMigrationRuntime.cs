@@ -396,6 +396,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyTemporaryAccessGrantAsync(CancellationToken cancellationToken);
 
+    Task ApplyPosScreenMessageAsync(CancellationToken cancellationToken);
+
+    Task VerifyPosScreenMessageAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2528,6 +2532,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             TemporaryAccessGrantSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPosScreenMessageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosScreenMessageSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyPosScreenMessageAsync(cancellationToken);
+    }
+
+    public async Task VerifyPosScreenMessageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosScreenMessageSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

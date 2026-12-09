@@ -388,6 +388,16 @@ namespace BlazorApp.Shared.Constants
         }
 
         /// <summary>
+        /// 收银屏消息：员工 App 给门店收银设备（Windows 收银、大屏平板）发文字和图片（迁移 20261209.001 入库，不授予任何角色）。
+        /// View 看消息与每台设备的回执；Send 发送、撤回。只能操作自己关联的分店，管理员不限（服务端校验）。
+        /// </summary>
+        public static class PosMessages
+        {
+            public const string View = "PosMessages.View";
+            public const string Send = "PosMessages.Send";
+        }
+
+        /// <summary>
         /// 分店现金管理：店长把现金存银行、记现金支出，管理员与财务查看统计并对账。
         /// 新码不写入角色模板，上线后由管理员在角色管理里显式授予。
         /// </summary>

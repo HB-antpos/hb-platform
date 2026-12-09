@@ -1142,12 +1142,13 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(53, menu.Count); // +1 设备管家（device-agent）
+        Assert.Equal(54, menu.Count); // +1 收银屏消息（pos-messages）
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
         Assert.Contains(menu, item => item.RouteName == "device-agent");
         Assert.Contains(menu, item => item.RouteName == "packing");
         Assert.Contains(menu, item => item.RouteName == "warehouse-packing");
         Assert.Contains(menu, item => item.RouteName == "pos-settings");
+        Assert.Contains(menu, item => item.RouteName == "pos-messages");
         Assert.Contains(menu, item => item.RouteName == "daily-closes");
         Assert.Contains(menu, item => item.RouteName == "payslips");
         Assert.Contains(menu, item => item.RouteName == "pricing-strategies");
@@ -2524,6 +2525,41 @@ public class NavigationServiceTests
         var menu = _service.BuildDeviceAppMenu(deviceType);
 
         Assert.DoesNotContain(menu, item => item.RouteName == "device-agent");
+    }
+
+    [Fact]
+    public void BuildAppMenu_收银屏消息凭查看权限可见_排在收银端设置后面_只有发送权限看不到()
+    {
+        var viewer = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosMessages.View)));
+        // 列表与详情接口要 View：只有 Send 进去也读不到数据，入口不显示。
+        var sendOnly = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosMessages.Send)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosSettings.View)));
+
+        var item = Assert.Single(viewer, item => item.RouteName == "pos-messages");
+        Assert.Equal("tabs.posMessages", item.TitleKey);
+        Assert.Equal("bullhorn-outline", item.Icon);
+        Assert.Equal(Permissions.PosMessages.View, item.Permission);
+        Assert.Equal(55, item.Order);
+        Assert.DoesNotContain(sendOnly, item => item.RouteName == "pos-messages");
+        Assert.DoesNotContain(none, item => item.RouteName == "pos-messages");
+
+        // Web 角色菜单预览按本菜单的源码顺序逐项对照：这一项紧跟在 pos-settings 后面、个人考勤前面。
+        var routeNames = _service
+            .BuildAppMenu(CreateUser(new Claim(ClaimTypes.Role, "Admin")))
+            .Select(entry => entry.RouteName)
+            .ToList();
+        Assert.Equal(routeNames.IndexOf("pos-settings") + 1, routeNames.IndexOf("pos-messages"));
+        Assert.True(routeNames.IndexOf("pos-messages") < routeNames.IndexOf("attendance-personal"));
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示收银屏消息(string deviceType)
+    {
+        var menu = _service.BuildDeviceAppMenu(deviceType);
+
+        Assert.DoesNotContain(menu, item => item.RouteName == "pos-messages");
     }
 
     [Fact]

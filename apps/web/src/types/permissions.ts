@@ -112,6 +112,12 @@ export const P = {
     View: 'PosSettings.View',
     Manage: 'PosSettings.Manage',
   },
+  // 收银屏消息（员工 App「收银屏消息」）：与后端 Permissions.PosMessages 一致。
+  // View 看消息记录与每台设备的回执；Send 才能发送、撤回。Web 端目前只在「手机端菜单预览」里用到。
+  PosMessages: {
+    View: 'PosMessages.View',
+    Send: 'PosMessages.Send',
+  },
   DomesticPurchase: {
     ManageSuppliers: 'DomesticPurchase.ManageSuppliers',
     ManageProducts: 'DomesticPurchase.ManageProducts',

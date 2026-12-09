@@ -1609,6 +1609,12 @@ builder.Services.AddScoped<BlazorApp.Api.Services.StoreCash.IPosCashMovementSour
 builder.Services.AddScoped<BlazorApp.Api.Services.StoreCash.IStoreCashService, BlazorApp.Api.Services.StoreCash.StoreCashService>();
 // 收银端设置下发（管理侧）：全局 / 门店 / 设备三层已设置值、修改记录、设备应用情况。
 builder.Services.AddScoped<BlazorApp.Api.Services.PosSettings.IPosSettingsService, BlazorApp.Api.Services.PosSettings.PosSettingsService>();
+// 收银屏消息（员工 App 管理侧）：给门店收银设备发文字 / 图片、看回执、撤回。表由迁移 20261209.001-pos-screen-message 创建。
+builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.IPosMessageService, BlazorApp.Api.Services.PosMessages.PosMessageService>();
+// 收银屏消息被确认后推送给发送人：后台扫「已确认、还没通知」的回执，经通知平台发布（事务之外）；没迁移时安静跳过。
+// 配置节 PosMessageAckNotifications（Enabled / IntervalSeconds）。
+builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.PosMessages.PosMessageAckNotificationWorker>();
 // 收银端小额支出 → 后台现金支出（类别 Purchase），每 2 分钟增量同步。
 builder.Services.AddHostedService<BlazorApp.Api.Services.StoreCash.PosPaidOutExpenseSyncBackgroundService>();
 builder.Services.AddScoped<ISalesDashboardCacheWarmer, SalesDashboardCacheWarmer>();

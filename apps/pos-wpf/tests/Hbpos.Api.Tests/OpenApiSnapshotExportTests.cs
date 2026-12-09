@@ -49,6 +49,9 @@ public sealed class OpenApiSnapshotExportTests
         Assert.Contains("/api/v1/stores/current/pos-settings/sync", document, StringComparison.Ordinal);
         Assert.Contains("/api/v1/stores/current/pos-settings/ack", document, StringComparison.Ordinal);
         Assert.Contains("PosSettingsSyncDto", document, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/stores/current/screen-messages/pending", document, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/stores/current/screen-messages/{id}/ack", document, StringComparison.Ordinal);
+        Assert.Contains("PosScreenMessageSyncDto", document, StringComparison.Ordinal);
 
         AssertSharedSaleCartOpenApiContract(document);
         AssertDeviceActivationRequestOpenApiContract(document);

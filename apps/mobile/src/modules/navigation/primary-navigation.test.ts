@@ -216,6 +216,11 @@ assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编�
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent"), false, "设备管家列表仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages"), true, "收银屏消息记录底部是「发新消息」按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages/new"), true, "写消息底部是「发送到 N 台设备」按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages/detail"), true, "消息详情底部是「撤回消息 / 再发一次」，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messagesx"), false, "只按完整路径段匹配，避免误伤相似路由");
+assert.equal(shouldHidePrimaryTabBar("/pos-settings"), false, "收银端设置仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/attendance-personal"), false, "我的考勤仍显示全局底栏");
 assert.equal(
   compactPrimaryItems("legacy-employee-logs", [...fullMenu, "legacy-employee-logs"])[0]?.active,

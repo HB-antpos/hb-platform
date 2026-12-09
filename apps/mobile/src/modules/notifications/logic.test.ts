@@ -15,6 +15,7 @@ import {
 } from "./logic";
 import { buildDeviceAgentDetailHref, buildDeviceAgentListHref, parseDeviceAgentDetailTab } from "../device-agent/routes";
 import { buildFaceHubRoute, parseFaceHubParams } from "../navigation/face-hub";
+import { buildPosMessageDetailHref, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
 import type { NotificationItem, NotificationPage } from "./types";
 
 const item = (id: string, patch: Partial<NotificationItem> = {}): NotificationItem => ({
@@ -264,6 +265,37 @@ assert.deepEqual(mergeNotificationPages([page([item("a"), item("b")], 0), page([
 assert.equal(currentUnreadCount(undefined), 0);
 assert.equal(currentUnreadCount([]), 0);
 assert.equal(currentUnreadCount([page([], 6), page([], 4)]), 6, "以最新一页的服务端未读总数为准");
+
+// ───────── 收银屏消息被确认：能进收银屏消息才跳；编号合法进详情，否则进消息记录 ─────────
+{
+  const messageId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const type = POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED;
+  assert.equal(type, "pos-message.acknowledged");
+  const canOpen: NotificationTargetAccess = { canViewHits: false, canViewList: false, canOpenDeviceAgent: false, canOpenPosMessages: true };
+  const detail = { kind: "route", routeName: "pos-message-detail", params: { messageId } } as const;
+  assert.deepEqual(
+    resolveNotificationTarget(item("x", { type, data: { messageId, storeCode: "1013", deviceCode: "POS_1013_0256" } }), canOpen),
+    detail,
+  );
+  assert.deepEqual(resolveNotificationTarget(item("x", { type, data: { messageId: ` ${messageId.toUpperCase()} ` } }), canOpen), detail, "编号去空白、转小写");
+  assert.deepEqual(resolveNotificationTarget(item("x", { type, data: { messageId } }), { ...ALL_ACCESS, canOpenPosMessages: true }), detail, "别的权限不影响去向");
+  // 编号缺失或不合法：不拼进路由，落到消息记录
+  // data 的类型声明是字符串字典，但内容来自服务端：数字、缺字段也要走到「不合法」这条路上。
+  for (const bad of [undefined, "", 42, "../x", messageId.replace(/-/g, ""), `${messageId}/revoke`]) {
+    assert.deepEqual(
+      resolveNotificationTarget({ type, data: { messageId: bad } as unknown as Record<string, string> }, canOpen),
+      { kind: "route", routeName: "pos-messages-list", params: {} },
+      `messageId=${JSON.stringify(bad)} 落到消息记录`,
+    );
+  }
+  assert.deepEqual(resolveNotificationTarget({ type }, canOpen), { kind: "route", routeName: "pos-messages-list", params: {} }, "没有 data 也不抛错");
+  // 进不了收银屏消息（没有 PosMessages.View，或旧调用方没传这一项）：只标已读、不跳转
+  assert.deepEqual(resolveNotificationTarget(item("x", { type, data: { messageId } }), { ...ALL_ACCESS, canOpenPosMessages: false }), { kind: "none" });
+  assert.deepEqual(resolveNotificationTarget(item("x", { type, data: { messageId } }), ALL_ACCESS), { kind: "none" }, "不传 canOpenPosMessages 按不能进处理");
+  // 只认这一个类型
+  assert.deepEqual(resolveNotificationTarget(item("x", { type: "pos-message.something-new", data: { messageId } }), canOpen), { kind: "none" });
+  if (detail.kind === "route") assert.equal(buildPosMessageDetailHref(detail.params.messageId), `/pos-messages/detail?id=${messageId}`);
+}
 
 // ───────── 时间：当天 HH:mm、昨天、更早 MM-dd、跨年带年份 ─────────
 {

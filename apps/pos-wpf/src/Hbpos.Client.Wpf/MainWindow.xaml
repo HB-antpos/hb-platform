@@ -1875,6 +1875,30 @@
             </Border>
         </Grid>
 
+        <!-- 收银屏消息（总部 / 店长发来的消息），两种形态都必须写在收银员登录遮罩之后：同层级时后写的画在上面。
+             消息条：盖住整条底部状态栏（含更新提示条），不挡页面按钮；平时在所有弹窗之下，
+             停在登录页时提到与登录遮罩同层，没人登录也看得到、点得开。
+             大卡片：与登录遮罩同层，低于主管授权 / 确认框 / 强制更新；只在空闲时出现，不会盖住层级更低的刷卡弹窗。
+             两者都不接收键盘焦点，也不加入扫码拦截：扫码照常进购物车。 -->
+        <controls:ScreenMessageStrip Grid.Row="2"
+                                     DataContext="{Binding ScreenMessages}"
+                                     Visibility="{Binding IsStripVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+            <controls:ScreenMessageStrip.Style>
+                <Style TargetType="{x:Type controls:ScreenMessageStrip}">
+                    <Setter Property="Panel.ZIndex" Value="10" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding DataContext.IsCashierLoginOverlayOpen, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
+                            <Setter Property="Panel.ZIndex" Value="97" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </controls:ScreenMessageStrip.Style>
+        </controls:ScreenMessageStrip>
+        <controls:ScreenMessageOverlay Grid.RowSpan="3"
+                                       Panel.ZIndex="97"
+                                       DataContext="{Binding ScreenMessages}"
+                                       Visibility="{Binding IsCardVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+
         <!-- 单次操作授权遮罩：只接收授权扫码，不显示或保存条码内容。 -->
         <Grid Grid.RowSpan="3"
               AutomationProperties.AutomationId="OperationAuthorizationOverlay"

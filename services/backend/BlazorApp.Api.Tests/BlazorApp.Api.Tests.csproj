@@ -133,6 +133,8 @@
     <Compile Include="StoreCashServiceTests.cs" />
     <Compile Include="StoreCashRulesTests.cs" />
     <Compile Include="PosSettingMergerTests.cs" />
+    <Compile Include="PosMessageAckNotifierTests.cs" />
+    <Compile Include="PosMessageServiceTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceSqlServerTests.cs" />

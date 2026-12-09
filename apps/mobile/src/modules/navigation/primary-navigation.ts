@@ -77,7 +77,7 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
     return "scan";
   }
 
-  // 商品进销、仓库商品进销、订单拣货、POS 订单查询、员工操作日志、日结记录、自动价格策略、特殊商品分类、收银端设置、人脸比对（合并入口 face-hub 与保留的旧三个路由）与通知收件箱都从工作台进入，是子页，不额外占用一级导航。
+  // 商品进销、仓库商品进销、订单拣货、POS 订单查询、员工操作日志、日结记录、自动价格策略、特殊商品分类、收银端设置、收银屏消息、人脸比对（合并入口 face-hub 与保留的旧三个路由）与通知收件箱都从工作台进入，是子页，不额外占用一级导航。
   if (
     routeName === "product-insights" ||
     routeName === "warehouse-picking" ||
@@ -90,6 +90,7 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
     routeName === "pricing-strategies" ||
     routeName === "special-product-categories" ||
     routeName === "pos-settings" ||
+    routeName === "pos-messages" ||
     routeName === "supplier-assistant" ||
     routeName === FACE_HUB_ROUTE_NAME ||
     isLegacyFaceRouteName(routeName) ||
@@ -118,7 +119,8 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 // 扫码打包同样是 PDA 全屏作业（底部是「封箱并打印标签」等操作栏）。
 // 订货助手整页是供应商网页，手机屏幕上把底栏的高度也留给网页。
 // 设备管家的策略编辑底部是「未保存 N 处 / 核对并保存」栏；开通新平板的填写页底部是「生成开通码」按钮。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll"] as const;
+// 收银屏消息的三个页面底部都是固定按钮（发新消息 / 发送到 N 台设备 / 撤回消息 · 再发一次），整个栈都不显示全局底栏。
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;

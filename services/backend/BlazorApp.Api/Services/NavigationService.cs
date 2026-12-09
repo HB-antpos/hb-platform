@@ -464,6 +464,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                RouteName = "pos-messages",
+                TitleKey = "tabs.posMessages",
+                Icon = "bullhorn-outline",
+                // 收银屏消息：读接口要 View，所以入口以 View 为准（只有 Send 进去也读不到列表）。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                // Order 与下一项同为 55：排序是稳定的，按源码顺序紧跟在 pos-settings 后面。
+                Permission = Permissions.PosMessages.View,
+                Order = 55,
+            },
+            new()
+            {
                 RouteName = "attendance-personal",
                 TitleKey = "tabs.attendancePersonal",
                 Icon = "calendar-clock",
