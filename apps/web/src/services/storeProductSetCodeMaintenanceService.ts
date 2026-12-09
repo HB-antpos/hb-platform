@@ -5,10 +5,24 @@ const API_BASE = '/api/react/v1/store-product-maintenance'
 
 export type ProductCodeMode = 1 | 2
 
+export type StoreProductMaintenanceStorePrice = {
+  storeCode?: string
+  storeName?: string
+  /** 无「查看进货价」权限时后端会隐藏为空 */
+  purchasePrice?: number | null
+  retailPrice?: number | null
+}
+
 export type StoreProductMaintenanceDetail = {
   productCode: string
   productName: string
   productType?: number | null
+  itemNumber?: string
+  barcode?: string
+  productImage?: string
+  localSupplierName?: string
+  /** 当前分店的主商品价格，弹窗商品卡与套装进货价分摊预估用 */
+  storePrice?: StoreProductMaintenanceStorePrice
 }
 
 export type StoreProductCodeRow = {
@@ -19,6 +33,8 @@ export type StoreProductCodeRow = {
   retailPrice?: number | null
   isActive: boolean
   setType: ProductCodeMode
+  /** 子项商品编码；后端分摊进货价时按它排序决定尾差归属 */
+  setProductCode?: string
 }
 
 export type StoreProductCodePage = {
@@ -68,12 +84,35 @@ function toNullableNumber(value: unknown): number | null {
   return null
 }
 
+function toOptionalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
 function normalizeDetail(value: unknown): StoreProductMaintenanceDetail {
   const data = toRecord(value)
+  const rawStorePrice = data.storePrice ?? data.StorePrice
+  const storePrice = rawStorePrice && typeof rawStorePrice === 'object'
+    ? (() => {
+        const price = toRecord(rawStorePrice)
+        return {
+          storeCode: toOptionalString(price.storeCode ?? price.StoreCode),
+          storeName: toOptionalString(price.storeName ?? price.StoreName),
+          purchasePrice: toNullableNumber(price.purchasePrice ?? price.PurchasePrice),
+          retailPrice: toNullableNumber(price.retailPrice ?? price.RetailPrice),
+        }
+      })()
+    : undefined
   return {
     productCode: String(data.productCode ?? data.ProductCode ?? ''),
     productName: String(data.productName ?? data.ProductName ?? ''),
     productType: toNullableNumber(data.productType ?? data.ProductType),
+    itemNumber: toOptionalString(data.itemNumber ?? data.ItemNumber),
+    barcode: toOptionalString(data.barcode ?? data.Barcode),
+    productImage: toOptionalString(data.productImage ?? data.ProductImage),
+    localSupplierName: toOptionalString(data.localSupplierName ?? data.LocalSupplierName),
+    storePrice,
   }
 }
 
@@ -92,6 +131,10 @@ function normalizeCodeRow(value: unknown, type: ProductCodeMode): StoreProductCo
     ),
     isActive: Boolean(data.isActive ?? data.IsActive ?? true),
     setType: responseSetType === 1 || responseSetType === 2 ? responseSetType : type,
+    // 套装返回 setProductCode，多码返回 multiCodeProductCode，两者都是子项商品编码
+    setProductCode: toOptionalString(
+      data.setProductCode ?? data.SetProductCode ?? data.multiCodeProductCode ?? data.MultiCodeProductCode,
+    ),
   }
 }
 

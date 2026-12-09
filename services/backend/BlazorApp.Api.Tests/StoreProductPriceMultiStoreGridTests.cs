@@ -32,7 +32,8 @@ public sealed class StoreProductPriceMultiStoreGridTests : IDisposable
             IsAutoCloseConnection = false,
             InitKeyType = InitKeyType.Attribute,
         });
-        _db.CodeFirst.InitTables(typeof(Product), typeof(StoreRetailPrice), typeof(HBLocalSupplier));
+        // 网格会按本页商品补查子码数量，测试库也要有子码主表
+        _db.CodeFirst.InitTables(typeof(Product), typeof(StoreRetailPrice), typeof(HBLocalSupplier), typeof(ProductSetCode));
     }
 
     public void Dispose()

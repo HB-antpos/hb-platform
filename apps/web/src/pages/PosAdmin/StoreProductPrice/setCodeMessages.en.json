@@ -1,0 +1,22 @@
+{
+  "posAdmin": {
+    "productPrice": {
+      "setCodes": {
+        "searchPlaceholder": "Code/name/item/barcode/part barcode",
+        "allTypes": "All types",
+        "typeWithCount": "{{type}} · {{count}}",
+        "editTooltip": "Click to edit multi-codes / set",
+        "viewTooltip": "Click to view multi-codes / set",
+        "actionEdit": "Multi-code / Set",
+        "actionView": "View",
+        "matchedSet": "Part {{barcode}}",
+        "matchedMulti": "Alt {{barcode}}",
+        "matchedSetTooltip": "Matched by set part barcode {{barcode}}; click to open and locate it",
+        "matchedMultiTooltip": "Matched by multi-code barcode {{barcode}}; click to open and locate it",
+        "matchedInactive": "inactive",
+        "matchedMore": "+{{count}} more",
+        "missingStore": "This row has no store, so its multi-codes / set can't be opened"
+      }
+    }
+  }
+}

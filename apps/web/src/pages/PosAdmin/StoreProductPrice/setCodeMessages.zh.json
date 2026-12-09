@@ -1,0 +1,22 @@
+{
+  "posAdmin": {
+    "productPrice": {
+      "setCodes": {
+        "searchPlaceholder": "商品代码/名称/货号/条码/子项条码",
+        "allTypes": "全部类型",
+        "typeWithCount": "{{type}} · {{count}}",
+        "editTooltip": "点击编辑多码 / 套装",
+        "viewTooltip": "点击查看多码 / 套装",
+        "actionEdit": "多码 / 套装",
+        "actionView": "查看",
+        "matchedSet": "子项 {{barcode}}",
+        "matchedMulti": "多码 {{barcode}}",
+        "matchedSetTooltip": "通过套装子项条码 {{barcode}} 匹配到本商品，点击打开并定位",
+        "matchedMultiTooltip": "通过多码条码 {{barcode}} 匹配到本商品，点击打开并定位",
+        "matchedInactive": "已停用",
+        "matchedMore": "等 {{count}} 个",
+        "missingStore": "这一行没有分店，无法打开多码 / 套装"
+      }
+    }
+  }
+}

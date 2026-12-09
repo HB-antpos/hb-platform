@@ -236,6 +236,7 @@
     <Compile Include="WarehouseProductBatchUpdateJobServiceTests.cs" />
     <Compile Include="WarehouseStorePriceSyncContractTests.cs" />
     <Compile Include="StoreProductPriceMultiStoreGridTests.cs" />
+    <Compile Include="StoreProductPriceGridSetCodeSearchTests.cs" />
     <Compile Include="WarehouseStorePriceSyncServiceTests.cs" />
     <Compile Include="WarehouseStorePriceHqSyncTests.cs" />
     <Compile Include="WarehouseStorePriceHqSyncEnqueuerTests.cs" />
