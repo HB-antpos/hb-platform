@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeDeviceAgentEnrollmentToken } from "./api";
@@ -24,14 +24,17 @@ const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 // ───────── 有效期与网页端、主后台一致 ─────────
 {
-  const web = readFileSync(resolve(repoRoot, "apps/web/src/pages/PosAdmin/DeviceAgent/logic.ts"), "utf8");
-  const match = /DEVICE_AGENT_TOKEN_VALIDITY_MINUTES\s*=\s*\[([^\]]+)\]/.exec(web);
-  assert.ok(match, "网页端有效期选项还在");
-  assert.deepEqual(
-    match[1].split(",").map((item) => Number(item.trim())).filter(Number.isFinite),
-    [...DEVICE_AGENT_ENROLL_VALIDITY_MINUTES],
-    "手机端四档有效期与网页端相同",
-  );
+  // OTA 旧线的源码树里没有网页端设备管家页（只在 main 上对照）；有这个文件时才比对。
+  const webPath = resolve(repoRoot, "apps/web/src/pages/PosAdmin/DeviceAgent/logic.ts");
+  if (existsSync(webPath)) {
+    const match = /DEVICE_AGENT_TOKEN_VALIDITY_MINUTES\s*=\s*\[([^\]]+)\]/.exec(readFileSync(webPath, "utf8"));
+    assert.ok(match, "网页端有效期选项还在");
+    assert.deepEqual(
+      match[1].split(",").map((item) => Number(item.trim())).filter(Number.isFinite),
+      [...DEVICE_AGENT_ENROLL_VALIDITY_MINUTES],
+      "手机端四档有效期与网页端相同",
+    );
+  }
   assert.equal(DEVICE_AGENT_ENROLL_DEFAULT_VALIDITY, 1440, "默认 24 小时（主后台不传时也是 24 小时）");
   for (const minutes of DEVICE_AGENT_ENROLL_VALIDITY_MINUTES) {
     assert.ok(minutes >= 5 && minutes <= 7 * 24 * 60, `${minutes} 在主后台接受的 5 分钟到 7 天之间`);

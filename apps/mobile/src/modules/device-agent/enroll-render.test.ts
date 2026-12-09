@@ -71,7 +71,7 @@ async function run() {
   // 用 as 声明：回调里才赋值，避免 TS 把它收窄成 null
   let guard = null as Guard | null;
   mockModule("expo-router", { useRouter: () => router, useNavigation: () => navigation });
-  mockModule("expo-router/react-navigation", {
+  mockModule("@react-navigation/native", {
     usePreventRemove: (prevent: boolean, callback: Guard["callback"]) => { guard = { prevent, callback }; },
   });
   mockModule(require.resolve("../../shared/i18n/use-app-translation"), {
