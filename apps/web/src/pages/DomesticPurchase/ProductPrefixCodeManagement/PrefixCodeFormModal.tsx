@@ -86,8 +86,27 @@ function ActiveSwitchRow({ checked, onChange }: { checked?: boolean; onChange?: 
 /**
  * 新增 / 编辑前缀的共用弹窗：前缀管理页和「货号条码创建」里的「管理前缀」共用同一份表单与规则。
  * 规则：仅字母数字、长度 ≤ 10、保存自动转大写（见 prefixCodeRules.ts）。
+ *
+ * 每次从关到开都换一个编号当 key，让弹窗连同表单实例整个重建。复用同一个表单实例时，里面留着上一个前缀的值，
+ * 而且旧值优先于新的 initialValues：标题是新前缀、内容却是上一个，保存就会写错前缀。
+ * 在渲染阶段换编号（而不是 effect 里），旧内容一帧都不会画出来；关闭时不换，关闭动画照常播放。
  */
-export default function PrefixCodeFormModal({
+export default function PrefixCodeFormModal(props: PrefixCodeFormModalProps) {
+  const [formSession, setFormSession] = useState(0)
+  const [wasOpen, setWasOpen] = useState(props.open)
+
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open)
+    if (props.open) {
+      setFormSession((session) => session + 1)
+    }
+  }
+
+  return <PrefixCodeFormDialog key={formSession} {...props} />
+}
+
+/** 弹窗本体：表单实例与提交状态都以重新挂载为准，只能由上面的 PrefixCodeFormModal 带着 key 使用。 */
+function PrefixCodeFormDialog({
   open,
   mode,
   initialValues,
@@ -170,8 +189,7 @@ export default function PrefixCodeFormModal({
       destroyOnHidden
       data-testid="prefix-code-form-modal"
     >
-      {/* preserve={false}：弹窗关闭后清空字段，下次打开按 initialValues 重新初始化，不会残留上次的输入。 */}
-      <Form form={form} layout="vertical" initialValues={initialValues} autoComplete="off" preserve={false}>
+      <Form form={form} layout="vertical" initialValues={initialValues} autoComplete="off">
         <div className="prefix-code-form-grid">
           {showSupplierSelect ? (
             <Form.Item
