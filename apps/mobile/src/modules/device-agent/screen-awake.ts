@@ -1,16 +1,19 @@
 // 页面开着时让手机不自动锁屏（开通页的二维码要对着平板扫，店员同时在平板上连 Wi-Fi，常要一两分钟）。
-// expo-keep-awake 是 expo 自带的依赖：两端 autolinking 都会把它的原生模块打进安装包，用它不需要重建原生包。
-// 仍按需加载并吞掉异常：万一哪个旧安装包里没有这个原生模块，只是不常亮，页面照常可用。
+// SDK 54 的线：expo-keep-awake 只装在 expo 包内部（App 代码 require 不到），但它的原生模块 ExpoKeepAwake 随 expo 一起链接进安装包。
+// 这里直接按名取原生模块，调用 activate / deactivate（与 expo-keep-awake 自己的 JS 做法相同）；取不到就不常亮，页面照常可用。
 import { useEffect } from "react";
+import { requireOptionalNativeModule } from "expo";
 
-type KeepAwakeModule = Pick<typeof import("expo-keep-awake"), "activateKeepAwakeAsync" | "deactivateKeepAwake">;
+interface KeepAwakeNative {
+  activate?: (tag: string) => Promise<unknown>;
+  deactivate?: (tag: string) => Promise<unknown>;
+}
 
 const TAG = "device-agent-enroll";
 
-function loadKeepAwake(): KeepAwakeModule | null {
+function loadKeepAwake(): KeepAwakeNative | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- 按需加载，原生模块缺失时 require 会抛错，要能接住
-    return require("expo-keep-awake") as KeepAwakeModule;
+    return requireOptionalNativeModule<KeepAwakeNative>("ExpoKeepAwake");
   } catch {
     return null;
   }
@@ -21,10 +24,10 @@ export function useDeviceAgentScreenAwake(active: boolean) {
   useEffect(() => {
     if (!active) return undefined;
     const keepAwake = loadKeepAwake();
-    if (!keepAwake) return undefined;
-    keepAwake.activateKeepAwakeAsync(TAG).catch(() => undefined);
+    if (!keepAwake?.activate) return undefined;
+    keepAwake.activate(TAG).catch(() => undefined);
     return () => {
-      keepAwake.deactivateKeepAwake(TAG).catch(() => undefined);
+      keepAwake.deactivate?.(TAG).catch(() => undefined);
     };
   }, [active]);
 }

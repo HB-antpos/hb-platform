@@ -11,7 +11,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  type ScrollViewInstance,
   Share,
   StyleSheet,
   TextInput as NativeTextInput,
@@ -20,7 +19,8 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useNavigation, useRouter } from "expo-router";
-import { usePreventRemove } from "expo-router/react-navigation";
+// SDK 54：usePreventRemove 从 @react-navigation/native 引入（与本线 policy-shell.tsx 一致）。
+import { usePreventRemove, type NavigationAction } from "@react-navigation/native";
 import { Icon, Text } from "react-native-paper";
 import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -197,7 +197,7 @@ function useEnrollLeaveGuard(created: CreatedEnrollment | null, t: Translate, go
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [released, setReleased] = useState(false);
   const guarded = isAuthenticated && Boolean(created) && !released;
-  const pendingActionRef = useRef<Parameters<typeof navigation.dispatch>[0] | null>(null);
+  const pendingActionRef = useRef<NavigationAction | null>(null);
   const pendingDoneRef = useRef(false);
 
   useEffect(() => {
@@ -270,7 +270,7 @@ function EnrollForm({
   const insets = useSafeAreaInsets();
   const storeLabel = form.storeCode ? formatDeviceAgentEnrollStore(form.storeCode, stores) : null;
   // 备注框在卡片下半部：键盘弹起后可视区只剩上面一截，聚焦时把它滚到顶部（等键盘动画走完再滚）。
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollRef = useRef<ScrollView>(null);
   const cardY = useRef(0);
   const noteY = useRef(0);
   const revealNote = () => {
@@ -736,7 +736,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   expired: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
     gap: HB_SPACING.xs,
