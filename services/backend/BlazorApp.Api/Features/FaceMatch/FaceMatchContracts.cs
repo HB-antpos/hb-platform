@@ -769,9 +769,11 @@ public interface IFaceTrafficService
     /// <summary>
     /// 移动端客流总览：按周期（day / week / month）一次返回当期与对照期，口径（今天、周起点、对照期）全部由服务端按门店时区算。
     /// compare = lastWeek 时 day 的对照日为上周同一天，缺省为前一天。
+    /// includeSales 由控制器按营业额报表权限决定：为 true 时同一批日子 / 小时附带营业额与客单数。
     /// </summary>
     Task<FaceTrafficOverviewDto> GetOverviewAsync(
-        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, CancellationToken cancellationToken = default);
+        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, bool includeSales = false,
+        CancellationToken cancellationToken = default);
 
     Task<FaceMatchPageDto<FaceAuditItemDto>> ListAuditAsync(
         string? storeCode, string? action, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken cancellationToken = default);

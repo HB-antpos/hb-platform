@@ -54,7 +54,9 @@ internal sealed class FaceMatchTestDatabase : IDisposable
             typeof(FaceStoreProfile), typeof(FaceConsentRecord), typeof(FaceEnrollment), typeof(FaceVisitGroup),
             typeof(FaceTrafficBucket), typeof(FaceTrafficHourly), typeof(FaceMatchEvaluation),
             typeof(FaceUnwelcomeEntry), typeof(FaceMatchTask), typeof(FaceCaptureEvent),
-            typeof(AppNotification), typeof(AppNotificationRecipient));
+            typeof(AppNotification), typeof(AppNotificationRecipient),
+            // 客流总览附带的营业额 / 客单数来自收银分时统计表，统计截至时刻来自统计发布状态表。
+            typeof(HourlySalesStatistic), typeof(SalesStatisticRefreshState));
         // 与迁移 20261014.001-face-match 同名的过滤唯一索引：每个员工同时只能有一条有效登记。
         Db.Ado.ExecuteCommand("CREATE UNIQUE INDEX UX_FaceEnrollment_UserGuid_Active ON FaceEnrollment (UserGuid) WHERE Status = 1");
         // 审计表的 bigint 自增主键 SQLite CodeFirst 建不出来（只允许 INTEGER PRIMARY KEY AUTOINCREMENT），按迁移的列手工建。

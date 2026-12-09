@@ -107,7 +107,8 @@ public sealed class FaceTrafficService(
     private static readonly DateTime MinOverviewAnchor = new(2000, 1, 1);
 
     public async Task<FaceTrafficOverviewDto> GetOverviewAsync(
-        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, CancellationToken cancellationToken = default)
+        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, bool includeSales = false,
+        CancellationToken cancellationToken = default)
     {
         var code = storeCode?.Trim();
         if (!BlazorApp.Api.Features.FaceCameras.FaceCameraRules.IsValidStoreCode(code))
@@ -181,6 +182,14 @@ public sealed class FaceTrafficService(
             .GroupBy(item => item.Local.Date)
             .ToDictionary(group => group.Key, group => group.ToList());
 
+        // 营业额：收银分时统计本身就是门店本地日期 + 小时（BranchCode = 门店编码），直接按同一组日期取，不做时区换算。
+        // 没有营业额权限时不查、不返回（null），页面保持只看客流。
+        var sales = includeSales
+            ? await LoadOverviewSalesAsync(store.StoreCode, prevFrom, to, cancellationToken)
+            : null;
+        var isCurrent = from <= today && today <= to;
+        var salesPublishedUtc = includeSales && isCurrent ? await LoadSalesPublishedAtUtcAsync(today, cancellationToken) : null;
+
         return new FaceTrafficOverviewDto
         {
             StoreCode = store.StoreCode,
@@ -193,12 +202,95 @@ public sealed class FaceTrafficService(
             PrevTo = FaceMatchRules.FormatDate(prevTo)!,
             Today = FaceMatchRules.FormatDate(today)!,
             AsOfLocal = nowLocal.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture),
-            IsCurrent = from <= today && today <= to,
+            IsCurrent = isCurrent,
             CountingEnabled = profile?.Mode == FaceStoreMode.Match,
             TrafficDedupEnabled = profile?.TrafficDedupEnabled ?? false,
-            Current = BuildOverviewSegment(byDate, from, to, periodName, today),
-            Previous = BuildOverviewSegment(byDate, prevFrom, prevTo, periodName, today),
+            SalesIncluded = sales is not null,
+            SalesUpdatedLocal = salesPublishedUtc is DateTime published
+                ? TimeZoneInfo.ConvertTimeFromUtc(published, zone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)
+                : null,
+            Current = BuildOverviewSegment(byDate, sales, from, to, periodName, today),
+            Previous = BuildOverviewSegment(byDate, sales, prevFrom, prevTo, periodName, today),
         };
+    }
+
+    /// <summary>收银分时统计的一行（只取页面需要的三列）。</summary>
+    private sealed class OverviewSalesRow
+    {
+        public DateTime Date { get; set; }
+        public int Hour { get; set; }
+        public decimal TotalAmount { get; set; }
+        public int? OrderCount { get; set; }
+    }
+
+    /// <summary>按本地日期 → 小时 → 营业额 / 客单数 取 [from, to] 的收银分时统计（同一小时多行时相加）。</summary>
+    private async Task<Dictionary<DateTime, Dictionary<int, (decimal Amount, int Orders)>>> LoadOverviewSalesAsync(
+        string storeCode, DateTime from, DateTime to, CancellationToken cancellationToken)
+    {
+        var endExclusive = to.AddDays(1);
+        var rows = await _db.Queryable<HourlySalesStatistic>()
+            .Where(s => s.BranchCode == storeCode && s.Date >= from && s.Date < endExclusive)
+            .Select(s => new OverviewSalesRow { Date = s.Date, Hour = s.Hour, TotalAmount = s.TotalAmount, OrderCount = s.OrderCount })
+            .ToListAsync(cancellationToken);
+
+        var result = new Dictionary<DateTime, Dictionary<int, (decimal Amount, int Orders)>>();
+        foreach (var row in rows)
+        {
+            if (row.Hour is < 0 or > 23)
+            {
+                continue;
+            }
+
+            if (!result.TryGetValue(row.Date.Date, out var hours))
+            {
+                hours = new Dictionary<int, (decimal Amount, int Orders)>();
+                result[row.Date.Date] = hours;
+            }
+
+            (decimal Amount, int Orders) previous = hours.TryGetValue(row.Hour, out var existing) ? existing : (0m, 0);
+            hours[row.Hour] = (previous.Amount + row.TotalAmount, previous.Orders + (row.OrderCount ?? 0));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 收银统计最近一次成功发布的时刻（UTC）：与报表中心 GetStatisticsFreshnessAsync 同一张状态表、同一个发布类型。
+    /// 半点任务先写分时统计、再写发布记录，所以发布时刻之前结束的小时都已统计完整。只看最近一周（按类型 + 日期走索引）。
+    /// </summary>
+    private async Task<DateTime?> LoadSalesPublishedAtUtcAsync(DateTime today, CancellationToken cancellationToken)
+    {
+        var since = today.AddDays(-7);
+        var latest = await _db.Queryable<SalesStatisticRefreshState>()
+            .Where(state => state.StatisticType == SalesStatisticType.RevenueReportPublished
+                && state.Status == SalesStatisticRefreshStatus.Fresh
+                && state.CompletedAtUtc != null
+                && state.Date >= since)
+            .OrderByDescending(state => state.CompletedAtUtc)
+            .FirstAsync(cancellationToken);
+        return latest?.CompletedAtUtc is DateTime completed ? DateTime.SpecifyKind(completed, DateTimeKind.Utc) : null;
+    }
+
+    private static FaceTrafficOverviewSalesDto ToSalesDto(decimal amount, int orders) => new()
+    {
+        Amount = amount,
+        OrderCount = orders,
+    };
+
+    private static FaceTrafficOverviewSalesDto SumSales(
+        Dictionary<DateTime, Dictionary<int, (decimal Amount, int Orders)>> sales, DateTime date, int? hour = null)
+    {
+        if (!sales.TryGetValue(date, out var hours))
+        {
+            return ToSalesDto(0m, 0);
+        }
+
+        if (hour is int h)
+        {
+            return hours.TryGetValue(h, out var value) ? ToSalesDto(value.Amount, value.Orders) : ToSalesDto(0m, 0);
+        }
+
+        return ToSalesDto(hours.Values.Sum(v => v.Amount), hours.Values.Sum(v => v.Orders));
     }
 
     /// <summary>锚点所在周期的完整起止日：day 为当天；week 为周一到周日；month 为 1 日到月末。</summary>
@@ -219,6 +311,7 @@ public sealed class FaceTrafficService(
 
     private static FaceTrafficOverviewSegmentDto BuildOverviewSegment(
         Dictionary<DateTime, List<(DateTime Local, FaceTrafficBucket Bucket)>> byDate,
+        Dictionary<DateTime, Dictionary<int, (decimal Amount, int Orders)>>? sales,
         DateTime from, DateTime to, string period, DateTime today)
     {
         var days = new List<FaceTrafficOverviewDayDto>();
@@ -236,6 +329,7 @@ public sealed class FaceTrafficService(
             {
                 Date = FaceMatchRules.FormatDate(day)!,
                 Counts = SumOverview(dayBuckets),
+                Sales = sales is null ? null : SumSales(sales, day),
             });
 
             var hasCapture = dayBuckets.Any(b => b.CaptureCount > 0);
@@ -254,6 +348,8 @@ public sealed class FaceTrafficService(
             {
                 Hour = h,
                 Counts = SumOverview(hourItems.Where(item => item.Local.Hour == h).Select(item => item.Bucket)),
+                // 分小时营业额只给 day：周 / 月页面只用每日营业额，不画各时段平均营业额。
+                Sales = sales is not null && period == "day" ? SumSales(sales, from, h) : null,
             });
         }
 
@@ -262,6 +358,9 @@ public sealed class FaceTrafficService(
             Days = days,
             Hours = hours,
             Total = SumOverview(all),
+            SalesTotal = sales is null
+                ? null
+                : ToSalesDto(days.Sum(day => day.Sales!.Amount), days.Sum(day => day.Sales!.OrderCount)),
             HourlyDays = hourlyDates.Count,
         };
     }
