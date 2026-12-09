@@ -1,5 +1,6 @@
-import { expect, jest, test } from "@jest/globals";
+import { afterEach, expect, jest, test } from "@jest/globals";
 import { act, render } from "@testing-library/react-native";
+import { TextInput } from "react-native";
 
 import { NativeKeyHidScannerCapture } from "./hid-scanner-capture";
 import { HidScannerRouter } from "./hid-scanner";
@@ -121,14 +122,87 @@ test("原生拦截版扫码捕获：启用时申请拦截，整码经路由器�
   expect(routed).toHaveLength(3);
 });
 
-test("原生拦截版不渲染隐藏输入框", async () => {
-  const fake = createFakeModule();
-  const screen = await render(
-    <NativeKeyHidScannerCapture
-      active
-      capture={createNativeHidKeyCapture(fake.module)}
-      scanner={new HidScannerRouter()}
-    />,
+/**
+ * 输入法复位（ImeResetAnchor）：Jest 里没有真实焦点，用 currentlyFocusedInput 模拟「现在有没有输入框聚焦」。
+ * 输入法吃不吃键只能在真机 / 模拟器上验，这里守住的是时机：该取焦点时取，收银员打字时绝不抢。
+ */
+async function renderImeReset(inputFocused = false) {
+  jest.useFakeTimers();
+  type Focused = ReturnType<typeof TextInput.State.currentlyFocusedInput>;
+  let focused = inputFocused;
+  // RN 的类型声明漏了「没有任何输入框聚焦」时返回的 null。
+  jest
+    .spyOn(TextInput.State, "currentlyFocusedInput")
+    .mockImplementation(() => (focused ? {} : null) as Focused);
+  const capture = createNativeHidKeyCapture(createFakeModule().module);
+  const scanner = new HidScannerRouter();
+  const ui = (active: boolean) => (
+    <NativeKeyHidScannerCapture active={active} capture={capture} scanner={scanner} />
   );
-  expect(screen.toJSON()).toBeNull();
+  const screen = await render(ui(true));
+  return {
+    screen,
+    /** 普通视图已取得焦点（原生只在这个属性由 false 变 true 时取焦点）。 */
+    anchored: () =>
+      screen.container.queryAll((node) => node.props.hasTVPreferredFocus === true).length === 1,
+    setInputFocused: (next: boolean) => { focused = next; },
+    advance: (ms: number) => act(async () => { jest.advanceTimersByTime(ms); }),
+    setActive: (active: boolean) => screen.rerender(ui(active)),
+  };
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+test("输入法复位：启用扫码时让普通视图取得焦点，且页面上没有隐藏输入框", async () => {
+  const ime = await renderImeReset();
+  expect(ime.anchored()).toBe(true);
+  // 有隐藏输入框就会让输入法重新介入（弹工具栏、吃回车），原生拦截版不能再有。
+  expect(ime.screen.container.queryAll((node) => node.type === "TextInput")).toHaveLength(0);
+});
+
+test("输入法复位：输入框用着时绝不抢焦点，放开后再取一次", async () => {
+  const ime = await renderImeReset();
+  ime.setInputFocused(true);
+  await ime.advance(5_000);
+  expect(ime.anchored()).toBe(false);
+
+  ime.setInputFocused(false);
+  await ime.advance(300);
+  expect(ime.anchored()).toBe(true);
+});
+
+test("输入法复位：启用时已有输入框聚焦（如登录框自动聚焦），等它放开才取焦点", async () => {
+  const ime = await renderImeReset(true);
+  await ime.advance(5_000);
+  expect(ime.anchored()).toBe(false);
+
+  ime.setInputFocused(false);
+  await ime.advance(300);
+  expect(ime.anchored()).toBe(true);
+});
+
+test("输入法复位：从一个输入框切到另一个，中间短暂没有焦点时不抢", async () => {
+  const ime = await renderImeReset();
+  ime.setInputFocused(true);
+  await ime.advance(150);
+  ime.setInputFocused(false);
+  await ime.advance(150);
+  expect(ime.anchored()).toBe(false);
+  ime.setInputFocused(true);
+  await ime.advance(5_000);
+  expect(ime.anchored()).toBe(false);
+});
+
+test("输入法复位：停用时复位属性，重新启用时才能再次取得焦点", async () => {
+  const ime = await renderImeReset();
+  await ime.setActive(false);
+  expect(ime.anchored()).toBe(false);
+  await ime.advance(5_000);
+  expect(ime.anchored()).toBe(false);
+
+  await ime.setActive(true);
+  expect(ime.anchored()).toBe(true);
 });
