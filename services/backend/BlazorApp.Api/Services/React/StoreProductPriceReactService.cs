@@ -74,7 +74,11 @@ namespace BlazorApp.Api.Services.React
                 }
 
                 var storeCode = storeCodes.FirstOrDefault();
-                var baseQuery = BuildGridProductQuery(db, query);
+                var setCodeMatchedProductCodes = await FindSetCodeMatchedProductCodesAsync(
+                    db,
+                    query.Search
+                );
+                var baseQuery = BuildGridProductQuery(db, query, setCodeMatchedProductCodes);
 
                 var joinQuery = baseQuery
                     .LeftJoin<StoreRetailPrice>(
@@ -265,7 +269,11 @@ namespace BlazorApp.Api.Services.React
             var pageSize = Math.Max(1, query.PageSize);
             var storeCount = storeCodes.Count;
 
-            var productQuery = BuildGridProductQuery(db, query);
+            var setCodeMatchedProductCodes = await FindSetCodeMatchedProductCodesAsync(
+                db,
+                query.Search
+            );
+            var productQuery = BuildGridProductQuery(db, query, setCodeMatchedProductCodes);
             var productTotal = await productQuery.Clone().CountAsync();
             var rowTotal = (long)productTotal * storeCount;
             var total = (int)Math.Min(rowTotal, int.MaxValue);
@@ -514,9 +522,54 @@ namespace BlazorApp.Api.Services.React
         /// <summary>
         /// 网格的商品侧筛选（单店与多分店共用）
         /// </summary>
+        /// <summary>
+        /// 关键字命中子项条码的主商品不超过这个数量时，展开成 IN 列表；超过就改回 EXISTS 子查询。
+        /// 生产库实测（17.7 万商品、约 9,700 条子码）：命中很少时 EXISTS 会让分页查询逐行探测子码表，多花约 2.5 秒，IN 列表不多花；
+        /// 命中上千个时反过来，IN 列表光编译就要 0.5–1.3 秒，EXISTS 很快凑满一页。500 以内两种写法都测过不慢。
+        /// </summary>
+        private const int MaxSetCodeMatchedProductCodesInList = 500;
+
+        /// <summary>
+        /// 关键字搜索用：先在全局子码主表里查出条码包含关键字的主商品编码（未删除，含停用）。
+        /// 返回空列表 = 没有子项条码命中；返回 null = 命中的商品太多，调用方改用 EXISTS 子查询。
+        /// 只认 ProductSetCode：分店投影表 StoreMultiCodeProduct 有历史孤儿行，按它匹配会把已删除的条码又搜出来。
+        /// </summary>
+        private static async Task<List<string>?> FindSetCodeMatchedProductCodesAsync(
+            ISqlSugarClient db,
+            string? search
+        )
+        {
+            if (string.IsNullOrWhiteSpace(search))
+            {
+                return new List<string>();
+            }
+
+            var keyword = search.Trim();
+            var productCodes = await db.Queryable<ProductSetCode>()
+                .With(SqlWith.NoLock)
+                .Where(sc =>
+                    sc.IsDeleted == false
+                    && sc.SetBarcode != null
+                    && sc.SetBarcode.Contains(keyword)
+                )
+                .Select(sc => sc.ProductCode)
+                .Distinct()
+                .ToListAsync();
+
+            var distinctCodes = productCodes
+                .Where(code => !string.IsNullOrWhiteSpace(code))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return distinctCodes.Count > MaxSetCodeMatchedProductCodesInList ? null : distinctCodes;
+        }
+
+        /// <param name="setCodeMatchedProductCodes">
+        /// <see cref="FindSetCodeMatchedProductCodesAsync"/> 的结果：空 = 关键字没有命中任何子项条码；null = 命中太多，用 EXISTS。
+        /// </param>
         private static ISugarQueryable<Product> BuildGridProductQuery(
             ISqlSugarClient db,
-            StoreProductPriceQueryDto query
+            StoreProductPriceQueryDto query,
+            IReadOnlyCollection<string>? setCodeMatchedProductCodes
         )
         {
             var baseQuery = db.Queryable<Product>()
@@ -533,23 +586,48 @@ namespace BlazorApp.Api.Services.React
             if (!string.IsNullOrWhiteSpace(query.Search))
             {
                 var keyword = query.Search.Trim();
-                baseQuery = baseQuery.Where(p =>
-                    p.ProductName.Contains(keyword)
-                    || (p.ProductCode != null && p.ProductCode.Contains(keyword))
-                    || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
-                    || (p.Barcode != null && p.Barcode.Contains(keyword))
-                    // 子项条码（多码条码 / 套装子项，含停用）也能搜到主商品。
-                    // 只认全局子码主表 ProductSetCode：分店投影表 StoreMultiCodeProduct 有历史孤儿行，按它匹配会把已删除的条码又搜出来。
-                    || SqlFunc
-                        .Subqueryable<ProductSetCode>()
-                        .Where(sc =>
-                            sc.ProductCode == p.ProductCode
-                            && sc.IsDeleted == false
-                            && sc.SetBarcode != null
-                            && sc.SetBarcode.Contains(keyword)
-                        )
-                        .Any()
-                );
+                // 子项条码（多码条码 / 套装子项，含停用）也能搜到主商品。三种写法只差最后一个条件：
+                if (setCodeMatchedProductCodes == null)
+                {
+                    // 命中子项条码的商品太多：用 EXISTS 子查询，命中多时分页很快凑满一页
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                        || SqlFunc
+                            .Subqueryable<ProductSetCode>()
+                            .Where(sc =>
+                                sc.ProductCode == p.ProductCode
+                                && sc.IsDeleted == false
+                                && sc.SetBarcode != null
+                                && sc.SetBarcode.Contains(keyword)
+                            )
+                            .Any()
+                    );
+                }
+                else if (setCodeMatchedProductCodes.Count > 0)
+                {
+                    // 命中少：直接按预查到的商品编码过滤，避免分页查询逐行探测子码表
+                    var matchedProductCodes = setCodeMatchedProductCodes.ToList();
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                        || matchedProductCodes.Contains(p.ProductCode)
+                    );
+                }
+                else
+                {
+                    // 没有子项条码命中：只按商品自身字段搜，和加子项条码搜索之前的查询完全一样
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                    );
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(query.ProductName))
