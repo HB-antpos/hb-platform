@@ -1593,6 +1593,7 @@ builder.Services.Configure<BlazorApp.Api.Features.PosReceipts.PosReceiptOptions>
     builder.Configuration.GetSection(BlazorApp.Api.Features.PosReceipts.PosReceiptOptions.SectionName));
 // 收银机随订单上传登记的顾客小票令牌（客显二维码）：公开小票接口查不到员工链接时回退查它。
 builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosReceiptDeviceLinkStore, BlazorApp.Api.Features.PosReceipts.PosmReceiptDeviceLinkStore>();
+builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosOrderCashSettlementStore, BlazorApp.Api.Features.PosReceipts.PosmOrderCashSettlementStore>();
 builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosReceiptService, BlazorApp.Api.Features.PosReceipts.PosReceiptService>();
 builder.Services.AddScoped<ISalesDashboardReactService, SalesDashboardReactService>();
 builder.Services.AddScoped<IMonthlyStoreDailySalesReactService, MonthlyStoreDailySalesReactService>();

@@ -161,8 +161,10 @@ test("真实 SQLite：只从唯一现金完成审计读取整数找零", async (
       changeCents: 235,
     });
 
+    // 旧审计没有记现金应收：找零照常返回，实收证明不了就是 null。
     assert.deepEqual(await repository.getByOrderGuid("order-1"), {
       cashChangeCents: 235,
+      cashTenderedCents: null,
     });
     assert.equal(await repository.getByOrderGuid("unknown-order"), null);
   } finally {
@@ -196,6 +198,7 @@ test("真实 SQLite：只兼容同一 action 的最终完成、现金入账和�
 
     assert.deepEqual(await repository.getByOrderGuid("order-1"), {
       cashChangeCents: 400,
+      cashTenderedCents: 500,
     });
   } finally {
     await connection.close();
@@ -234,7 +237,10 @@ test("真实 SQLite：最终现金按五分舍入验证小票找零", async () =
 
       assert.deepEqual(
         await repository.getByOrderGuid("order-1"),
-        { cashChangeCents: scenario.changeCents },
+        {
+          cashChangeCents: scenario.changeCents,
+          cashTenderedCents: scenario.tenderedCents,
+        },
         scenario.name,
       );
     } finally {
@@ -282,6 +288,7 @@ test("真实 SQLite：精确部分现金后允许最终现金按五分舍入", a
 
     assert.deepEqual(await repository.getByOrderGuid("order-1"), {
       cashChangeCents: 399,
+      cashTenderedCents: 900,
     });
   } finally {
     await connection.close();
@@ -326,6 +333,7 @@ test("真实 SQLite：部分现金后由卡完成时核对全部有效 tender �
 
     assert.deepEqual(await repository.getByOrderGuid("order-1"), {
       cashChangeCents: 400,
+      cashTenderedCents: 500,
     });
   } finally {
     await connection.close();
@@ -587,6 +595,93 @@ test("真实 SQLite：重复、损坏、负数或非整数完成审计全部 fai
       "RETURN_REFUND_COMPLETE",
     );
     assert.equal(await repository.getByOrderGuid("order-1"), null);
+  } finally {
+    await connection.close();
+  }
+});
+
+test("真实 SQLite：纯现金完成审计带现金应收时，实收等于应收加找零；退款单不给实收", async () => {
+  for (const scenario of [
+    { name: "有找零", cashDueCents: 765, changeCents: 235, tendered: 1_000 },
+    { name: "刚好付清", cashDueCents: 250, changeCents: 0, tendered: 250 },
+    { name: "现金退款应收为负", cashDueCents: -250, changeCents: 0, tendered: null },
+  ]) {
+    const { connection, repository } = await harness();
+    try {
+      await insertAudit(connection, "audit-1", {
+        checkoutIntentId: "intent-1",
+        cashDueCents: scenario.cashDueCents,
+        changeCents: scenario.changeCents,
+      });
+
+      assert.deepEqual(
+        await repository.getByOrderGuid("order-1"),
+        {
+          cashChangeCents: scenario.changeCents,
+          cashTenderedCents: scenario.tendered,
+        },
+        scenario.name,
+      );
+    } finally {
+      await connection.close();
+    }
+  }
+});
+
+test("真实 SQLite：卡或券收尾前，已追加的部分现金可给出实收与找零", async () => {
+  const { connection, repository } = await harness();
+  try {
+    // 没有任何现金 tender：没有可印的实收 / 找零。
+    assert.equal(await repository.getAppendedMixedCashSettlement("order-1"), null);
+    assert.equal(await repository.getAppendedMixedCashSettlement(" "), null);
+
+    await insertCashTender(connection, "tender-cash-partial", 100);
+    // 现金 tender 还没有对应的追加审计：证明不了，不能推算。
+    assert.equal(await repository.getAppendedMixedCashSettlement("order-1"), null);
+
+    await insertAudit(
+      connection,
+      "audit-cash-partial",
+      {
+        appliedCents: 100,
+        changeCents: 400,
+        tenderedCents: 500,
+        tenderGuid: "tender-cash-partial",
+      },
+      "MIXED_CASH_TENDER_APPENDED",
+      "action-cash-partial",
+    );
+
+    // 此时还没有任何完成审计：完成后的读取口径仍然拒绝，收尾前的口径可以给出结果。
+    assert.equal(await repository.getByOrderGuid("order-1"), null);
+    assert.deepEqual(await repository.getAppendedMixedCashSettlement("order-1"), {
+      cashChangeCents: 400,
+      cashTenderedCents: 500,
+    });
+  } finally {
+    await connection.close();
+  }
+});
+
+test("真实 SQLite：卡或券收尾前，部分现金不是精确结算时不给实收与找零", async () => {
+  const { connection, repository } = await harness();
+  try {
+    await insertCashTender(connection, "tender-cash-partial", 699);
+    await insertAudit(
+      connection,
+      "audit-cash-partial",
+      {
+        // 只有最终现金才允许五分舍入；部分现金出现 699 入账 / 700 实收说明账对不上。
+        appliedCents: 699,
+        changeCents: 0,
+        tenderedCents: 700,
+        tenderGuid: "tender-cash-partial",
+      },
+      "MIXED_CASH_TENDER_APPENDED",
+      "action-cash-partial",
+    );
+
+    assert.equal(await repository.getAppendedMixedCashSettlement("order-1"), null);
   } finally {
     await connection.close();
   }

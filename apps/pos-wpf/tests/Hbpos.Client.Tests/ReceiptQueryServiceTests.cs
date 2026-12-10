@@ -42,6 +42,48 @@ public sealed class ReceiptQueryServiceTests
     }
 
     [Fact]
+    public async Task Remote_order_history_carries_cash_tendered_and_change_into_receipt()
+    {
+        // 别的收银机收的现金单：服务端存有实收 / 找零时带进小票，重打才印得出找零。
+        var orderGuid = Guid.NewGuid();
+        var details = CreateRemoteDetails(
+            orderGuid,
+            2.50m,
+            [new OrderHistoryPaymentDto(Guid.NewGuid(), PaymentMethodKind.Cash, 2.50m, null)]) with
+        {
+            CashTenderedAmount = 5.00m,
+            CashChangeAmount = 2.50m
+        };
+        var service = new RemoteOrderHistoryService(new StubOrderHistoryApiClient(details));
+
+        var receipt = await service.GetDetailsAsync(orderGuid);
+
+        Assert.NotNull(receipt);
+        Assert.Equal(5.00m, receipt.TenderedAmount);
+        Assert.Equal(2.50m, receipt.ChangeAmount);
+        Assert.True(ReceiptTextFormatter.ShouldPrintCashChange(receipt));
+    }
+
+    [Fact]
+    public async Task Remote_order_history_without_stored_cash_settlement_prints_no_change()
+    {
+        // 旧订单或旧服务端：没有实收 / 找零，小票按原样不印找零。
+        var orderGuid = Guid.NewGuid();
+        var details = CreateRemoteDetails(
+            orderGuid,
+            2.50m,
+            [new OrderHistoryPaymentDto(Guid.NewGuid(), PaymentMethodKind.Cash, 2.50m, null)]);
+        var service = new RemoteOrderHistoryService(new StubOrderHistoryApiClient(details));
+
+        var receipt = await service.GetDetailsAsync(orderGuid);
+
+        Assert.NotNull(receipt);
+        Assert.Null(receipt.TenderedAmount);
+        Assert.Null(receipt.ChangeAmount);
+        Assert.False(ReceiptTextFormatter.ShouldPrintCashChange(receipt));
+    }
+
+    [Fact]
     public async Task Remote_order_history_preserves_product_identity_for_order_details()
     {
         var orderGuid = Guid.NewGuid();

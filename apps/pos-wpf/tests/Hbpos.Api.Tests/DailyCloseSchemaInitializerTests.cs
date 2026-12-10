@@ -338,3 +338,8 @@ internal sealed class TestNoOpReceiptDeviceLinkSchemaInitializer : IReceiptDevic
 {
     public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
+
+internal sealed class TestNoOpOrderCashSettlementSchemaInitializer : IOrderCashSettlementSchemaInitializer
+{
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+}

@@ -3,6 +3,7 @@ using BlazorApp.Shared.Models.POSM;
 using Hbpos.Api.Data;
 using Hbpos.Contracts.Linkly;
 using Hbpos.Contracts.Orders;
+using Microsoft.Extensions.Logging;
 using SqlSugar;
 
 namespace Hbpos.Api.Services;
@@ -52,7 +53,9 @@ public interface IOrderHistoryRepository
 
 public sealed class SqlSugarOrderHistoryRepository(
     HbposSqlSugarContext dbContext,
-    IStoreTimeZoneResolver storeTimeZoneResolver) : IOrderHistoryRepository
+    IStoreTimeZoneResolver storeTimeZoneResolver,
+    IOrderCashSettlementStore? cashSettlements = null,
+    ILogger<SqlSugarOrderHistoryRepository>? logger = null) : IOrderHistoryRepository
 {
     public async Task<OrderHistoryQueryResponse> QueryAsync(
         OrderHistoryQueryRequest request,
@@ -391,7 +394,45 @@ public sealed class SqlSugarOrderHistoryRepository(
         CancellationToken cancellationToken)
     {
         var orders = await GetDetailsByOrderGuidsAsync([orderGuid], cancellationToken);
-        return orders.GetValueOrDefault(orderGuid);
+        var details = orders.GetValueOrDefault(orderGuid);
+        return details is null ? null : await WithCashSettlementAsync(details, cancellationToken);
+    }
+
+    /// <summary>
+    /// 给单张订单详情补上现金实收 / 找零（收银机上传订单时带来并已入库的值），供异地重打小票打印。
+    /// 只在单张详情这条路径上补：批量读取（退货上下文）用不到，不多查一次。
+    /// 只对「销售单 + 有现金付款」的订单去读；读失败只记日志，不能让整张订单详情打不开。
+    /// </summary>
+    private async Task<OrderHistoryDetailsDto> WithCashSettlementAsync(
+        OrderHistoryDetailsDto details,
+        CancellationToken cancellationToken)
+    {
+        if (cashSettlements is null
+            || details.ActualAmount <= 0m
+            || !details.Payments.Any(payment => payment.Method == PaymentMethodKind.Cash && payment.Amount > 0m))
+        {
+            return details;
+        }
+
+        try
+        {
+            var settlement = await cashSettlements.FindAsync(details.OrderGuid, cancellationToken);
+            return settlement is null
+                ? details
+                : details with
+                {
+                    CashTenderedAmount = settlement.CashTenderedAmount,
+                    CashChangeAmount = settlement.CashChangeAmount
+                };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(
+                ex,
+                "OrderHistory cash settlement read failed orderGuid={OrderGuid}",
+                details.OrderGuid);
+            return details;
+        }
     }
 
     public async Task<IReadOnlyDictionary<Guid, OrderHistoryDetailsDto>> GetDetailsByOrderGuidsAsync(

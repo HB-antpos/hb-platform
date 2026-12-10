@@ -221,3 +221,68 @@ function receiptSettings() {
     profileAckedVersion: 0,
   };
 }
+
+test("卡或券收尾的混合单小票补印已收现金的实收与找零，证明不了时照常出票但不印", async () => {
+  const requested: string[] = [];
+  const render = async (
+    cashSettlements?: ConstructorParameters<typeof OrderRepositoryPaymentReceiptRenderer>[2],
+    method: "card" | "cash" = "card",
+  ) =>
+    new TextDecoder().decode(
+      await new OrderRepositoryPaymentReceiptRenderer(
+        {
+          async getByGuid() {
+            return order({ tenders: [tender("cash-1", "cash", 400)] });
+          },
+        },
+        {
+          async getReceiptPrinterSettings() {
+            return receiptSettings();
+          },
+        },
+        cashSettlements,
+      ).render({
+        orderGuid: "order-1",
+        method,
+        amount: { currency: "AUD", cents: 600 },
+        attemptId: "attempt-1",
+      }),
+    );
+
+  const proven = await render({
+    async getAppendedMixedCashSettlement(orderGuid) {
+      requested.push(orderGuid);
+      return { cashChangeCents: 100, cashTenderedCents: 500 };
+    },
+  });
+  assert.deepEqual(requested, ["order-1"]);
+  assert.match(
+    proven,
+    /Cash\s+\$4\.00[\s\S]*Card\s+\$6\.00[\s\S]*Cash Tendered\s+\$5\.00[\s\S]*Change\s+\$1\.00/,
+  );
+
+  // 没接数据源、数据源证明不了、数据源抛错：小票都照常渲染，只是不印实收 / 找零。
+  for (const cashSettlements of [
+    undefined,
+    { async getAppendedMixedCashSettlement() { return null; } },
+    { async getAppendedMixedCashSettlement(): Promise<never> { throw new Error("db closed"); } },
+  ]) {
+    const text = await render(cashSettlements);
+    assert.match(text, /Cash\s+\$4\.00[\s\S]*Card\s+\$6\.00/);
+    assert.doesNotMatch(text, /Cash Tendered|Change/);
+  }
+
+  // 本次计划 tender 就是现金时，它的实收 / 找零还没落库，不读也不猜。
+  requested.length = 0;
+  const cashFinal = await render(
+    {
+      async getAppendedMixedCashSettlement(orderGuid) {
+        requested.push(orderGuid);
+        return { cashChangeCents: 100, cashTenderedCents: 500 };
+      },
+    },
+    "cash",
+  );
+  assert.deepEqual(requested, []);
+  assert.doesNotMatch(cashFinal, /Cash Tendered|Change/);
+});

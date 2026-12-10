@@ -904,6 +904,19 @@ public sealed class ReceiptTextFormatter : IReceiptTextFormatter
             }
         }
 
+        // 中文注释：现金销售在付款行之后补「现金实收 / 找零」，找零为 0 也印，方便顾客与收银员当场核对。
+        // 只认订单头已落库的找零；退款单、没有现金付款、旧订单没存找零时一行都不加，其它小票输出不变。
+        if (ShouldPrintCashChange(receipt) && receipt.ChangeAmount is { } changeAmount)
+        {
+            // 实收对不上（没存、比找零还少）就只印找零，不能因为一行辅助信息把票面印错。
+            if (receipt.TenderedAmount is { } tenderedAmount && tenderedAmount >= changeAmount)
+            {
+                builder.Text(FitTwoColumns("Cash Tendered", Money(tenderedAmount)));
+            }
+
+            builder.Text(FitTwoColumns("Change", Money(changeAmount)));
+        }
+
         // 中文注释：设置关闭时整段跳过银行原文，只保留上方付款行里的卡类型/后四位，缩短客人小票。
         var receiptTexts = settings.PrintBankReceiptText
             ? receipt.Payments
@@ -1221,6 +1234,18 @@ public sealed class ReceiptTextFormatter : IReceiptTextFormatter
             or >= 0x20000 and <= 0x3FFFD
             ? 2
             : 1;
+    }
+
+    /// <summary>
+    /// 小票与支付成功页共用的「是否展示现金找零」规则：正数销售、含现金付款、且订单头存了找零（含 0）。
+    /// 旧订单没有持久化找零字段时不推测，避免历史交易印出错误找零。
+    /// </summary>
+    public static bool ShouldPrintCashChange(ReceiptDetails receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        return receipt.ActualAmount > 0m &&
+            receipt.ChangeAmount is >= 0m &&
+            receipt.Payments.Any(payment => payment.Method == PaymentMethodKind.Cash && payment.Amount > 0m);
     }
 
     private static string Money(decimal amount)
@@ -1552,6 +1577,9 @@ public sealed class ReceiptPrintService(
             9.00m,
             [new ReceiptPreviewLine("Test Item", "TEST-001", 1m, 9.00m, 0m, 9.00m)],
             [new ReceiptPaymentLine(PaymentMethodKind.Cash, 9.00m, null)],
+            // 测试页也把「现金实收 / 找零」两行印出来，店员能直接看到正式小票的版式。
+            TenderedAmount: 9.00m,
+            ChangeAmount: 0m,
             DocumentTitle: "===== TEST =====",
             StatusText: "*** NOT A SALE ***");
     }

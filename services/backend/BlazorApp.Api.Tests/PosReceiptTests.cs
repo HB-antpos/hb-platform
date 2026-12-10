@@ -304,6 +304,76 @@ public sealed class PosReceiptTests
     }
 
     [Fact]
+    public void 现金单存有找零_付款行之后补实收与找零两行()
+    {
+        // 净额 23.85：刷卡 20.00 + 现金 3.85，顾客现金给了 5.00，找零 1.15。
+        var source = Sale() with { CashSettlement = new PosOrderCashSettlement(5.00m, 1.15m) };
+
+        var lines = TextOf(PosReceiptBuilder.Build(source, shareUrl: null, includeBankReceipt: false));
+
+        var cashRow = Array.IndexOf(lines, "Cash".PadRight(30) + "$3.85".PadLeft(12));
+        Assert.True(cashRow > 0);
+        Assert.Equal("Cash Tendered".PadRight(30) + "$5.00".PadLeft(12), lines[cashRow + 1]);
+        Assert.Equal("Change".PadRight(30) + "$1.15".PadLeft(12), lines[cashRow + 2]);
+        // 只多出这两行，其余与没有找零数据时逐行一致。
+        var withoutChange = TextOf(PosReceiptBuilder.Build(Sale(), shareUrl: null, includeBankReceipt: false));
+        Assert.Equal(withoutChange, lines.Where((_, index) => index != cashRow + 1 && index != cashRow + 2).ToArray());
+    }
+
+    [Fact]
+    public void 刚好付清印零找零_实收证明不了时只印找零()
+    {
+        var exact = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(3.85m, 0m) }, shareUrl: null, includeBankReceipt: false));
+        var changeOnly = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(null, 1.15m) }, shareUrl: null, includeBankReceipt: false));
+        // 实收小于找零是脏数据：不印实收，找零照印。
+        var tenderedBelowChange = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(1.00m, 1.15m) }, shareUrl: null, includeBankReceipt: false));
+
+        Assert.Contains("Cash Tendered".PadRight(30) + "$3.85".PadLeft(12), exact);
+        Assert.Contains("Change".PadRight(30) + "$0.00".PadLeft(12), exact);
+        Assert.DoesNotContain(changeOnly, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+        Assert.Contains("Change".PadRight(30) + "$1.15".PadLeft(12), changeOnly);
+        Assert.DoesNotContain(tenderedBelowChange, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+        Assert.Contains("Change".PadRight(30) + "$1.15".PadLeft(12), tenderedBelowChange);
+    }
+
+    [Fact]
+    public void 没有现金付款_退款单_找零为负_都不印找零()
+    {
+        var settlement = new PosOrderCashSettlement(5.00m, 1.15m);
+        // 纯刷卡单：即使库里有找零也不印。
+        var cardOnly = Sale(payments =>
+        {
+            payments.Clear();
+            payments.Add(new(2, 23.85m, "VISA ****4321"));
+        }) with { CashSettlement = settlement };
+        // 退款单：净额为负。
+        var refund = Sale(payments =>
+        {
+            payments.Clear();
+            payments.Add(new(1, -5.00m, null));
+        }) with { TotalAmount = -5.00m, DiscountAmount = 0m, CashSettlement = settlement };
+        var negativeChange = Sale() with { CashSettlement = new PosOrderCashSettlement(5.00m, -1.15m) };
+
+        foreach (var source in new[] { cardOnly, refund, negativeChange })
+        {
+            var lines = TextOf(PosReceiptBuilder.Build(source, shareUrl: null, includeBankReceipt: false));
+            Assert.DoesNotContain(lines, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, line => line.StartsWith("Change", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void 找零查询只按订单号取一行()
+    {
+        Assert.Contains("FROM [dbo].[POSM_OrderCashSettlement]", PosmOrderCashSettlementStore.FindSql);
+        Assert.Contains("WHERE [OrderGuid] = @OrderGuid", PosmOrderCashSettlementStore.FindSql);
+        Assert.Contains("TOP (1)", PosmOrderCashSettlementStore.FindSql);
+    }
+
+    [Fact]
     public void 收银机令牌查询只按哈希取一行_撤销只动未撤销的行()
     {
         Assert.Contains("WHERE [TokenHash] = @TokenHash", PosmReceiptDeviceLinkStore.FindSql);

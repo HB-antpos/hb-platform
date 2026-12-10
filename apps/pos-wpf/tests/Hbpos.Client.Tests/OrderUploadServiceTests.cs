@@ -100,6 +100,78 @@ public sealed class OrderUploadServiceTests
     }
 
     [Fact]
+    public void ToRequest_carries_cash_tendered_and_change_for_cash_sale()
+    {
+        // 照片里那张单：应收 2.50，顾客给 5.00，找零 2.50；带给服务端后别的收银机重打才印得出找零。
+        var order = CreateCashSettlementOrder(2.50m, PaymentMethodKind.Cash, tenderedAmount: 5.00m, changeAmount: 2.50m);
+
+        var request = OrderUploadService.ToRequest(order);
+
+        Assert.Equal(5.00m, request.CashTenderedAmount);
+        Assert.Equal(2.50m, request.CashChangeAmount);
+    }
+
+    [Fact]
+    public void ToRequest_carries_zero_change_and_missing_tendered_as_stored()
+    {
+        var exact = OrderUploadService.ToRequest(
+            CreateCashSettlementOrder(2.50m, PaymentMethodKind.Cash, tenderedAmount: 2.50m, changeAmount: 0m));
+        var changeOnly = OrderUploadService.ToRequest(
+            CreateCashSettlementOrder(2.50m, PaymentMethodKind.Cash, tenderedAmount: null, changeAmount: 2.50m));
+
+        Assert.Equal(2.50m, exact.CashTenderedAmount);
+        Assert.Equal(0m, exact.CashChangeAmount);
+        Assert.Null(changeOnly.CashTenderedAmount);
+        Assert.Equal(2.50m, changeOnly.CashChangeAmount);
+    }
+
+    [Fact]
+    public void ToRequest_omits_cash_settlement_for_card_refund_and_orders_without_stored_change()
+    {
+        // 纯刷卡单：订单头即使存了实收 / 找零也不带。
+        var cardOnly = OrderUploadService.ToRequest(
+            CreateCashSettlementOrder(2.50m, PaymentMethodKind.Card, tenderedAmount: 2.50m, changeAmount: 0m));
+        // 现金退款单：不存在找零。
+        var refund = OrderUploadService.ToRequest(
+            CreateCashSettlementOrder(-2.50m, PaymentMethodKind.Cash, tenderedAmount: -2.50m, changeAmount: 0m));
+        // 旧订单：订单头没存找零。
+        var legacy = OrderUploadService.ToRequest(
+            CreateCashSettlementOrder(2.50m, PaymentMethodKind.Cash, tenderedAmount: null, changeAmount: null));
+
+        foreach (var request in new[] { cardOnly, refund, legacy })
+        {
+            Assert.Null(request.CashTenderedAmount);
+            Assert.Null(request.CashChangeAmount);
+        }
+    }
+
+    private static LocalOrder CreateCashSettlementOrder(
+        decimal actualAmount,
+        PaymentMethodKind method,
+        decimal? tenderedAmount,
+        decimal? changeAmount)
+    {
+        return new LocalOrder(
+            Guid.NewGuid(),
+            "1020",
+            "POS_1020_0819",
+            "C001",
+            "Alice",
+            DateTimeOffset.UtcNow,
+            actualAmount,
+            0m,
+            actualAmount,
+            [
+                new LocalOrderLine(
+                    Guid.NewGuid(), "SKU-101", null, "Gift Bag", "690101", "ITEM-101",
+                    1m, actualAmount, 0m, actualAmount, PriceSourceKind.StoreRetailPrice)
+            ],
+            [new LocalPayment(Guid.NewGuid(), method, actualAmount, null)],
+            tenderedAmount,
+            changeAmount);
+    }
+
+    [Fact]
     public async Task ExecuteSelectedAsync_preserves_order_deduplicates_and_summarizes_failures()
     {
         var first = Guid.NewGuid();

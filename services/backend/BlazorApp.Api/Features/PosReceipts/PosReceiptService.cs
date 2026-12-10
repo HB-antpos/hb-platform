@@ -56,6 +56,7 @@ internal sealed class PosReceiptService : IPosReceiptService
     private readonly POSMSqlSugarContext _posm;
     private readonly SqlSugarContext _main;
     private readonly IPosReceiptDeviceLinkStore _deviceLinks;
+    private readonly IPosOrderCashSettlementStore _cashSettlements;
     private readonly IDataProtector _protector;
     private readonly IOptions<PosReceiptOptions> _options;
     private readonly TimeProvider _clock;
@@ -65,6 +66,7 @@ internal sealed class PosReceiptService : IPosReceiptService
         POSMSqlSugarContext posm,
         SqlSugarContext main,
         IPosReceiptDeviceLinkStore deviceLinks,
+        IPosOrderCashSettlementStore cashSettlements,
         IDataProtectionProvider dataProtection,
         IOptions<PosReceiptOptions> options,
         TimeProvider clock,
@@ -73,6 +75,7 @@ internal sealed class PosReceiptService : IPosReceiptService
         _posm = posm;
         _main = main;
         _deviceLinks = deviceLinks;
+        _cashSettlements = cashSettlements;
         _protector = dataProtection.CreateProtector(TokenProtectorPurpose);
         _options = options;
         _clock = clock;
@@ -336,6 +339,13 @@ internal sealed class PosReceiptService : IPosReceiptService
             })
             .ToList();
 
+        // 现金实收 / 找零：只有「销售单 + 有现金付款」才去读；存储层自己吞掉读取错误，读不到就不印。
+        var netAmount = (order.TotalAmount ?? 0m) - Math.Abs(order.DiscountAmount ?? 0m);
+        var cashSettlement = netAmount > 0m
+            && paymentSources.Any(p => p.Method == PosReceiptBuilder.CashPaymentMethod && p.Amount > 0m)
+                ? await _cashSettlements.FindAsync(order.OrderGuid ?? key, cancellationToken)
+                : null;
+
         var bankTexts = bankTransactions
             .OrderBy(b => b.BankDateTime ?? DateTime.MinValue)
             .Select(b => b.ReceiptText)
@@ -353,7 +363,8 @@ internal sealed class PosReceiptService : IPosReceiptService
             order.DiscountAmount ?? 0m,
             lines,
             paymentSources,
-            bankTexts));
+            bankTexts,
+            cashSettlement));
     }
 
     /// <summary>

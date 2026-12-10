@@ -713,6 +713,8 @@ function buildPrinterTestDocument(
       totalCents,
       tenders: [{ method: "cash", amountCents: totalCents, reference: null }],
       cashChangeCents: 0,
+      // 测试页也把「现金实收 / 找零」两行印出来，店员能直接看到正式小票的版式。
+      cashTenderedCents: totalCents,
       title: "===== TEST =====",
       statusText: "*** NOT A SALE ***",
     }),

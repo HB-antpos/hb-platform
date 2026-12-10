@@ -37,6 +37,7 @@ implements LocalHistoryReceiptPreviewPort {
       if (!settings) return null;
 
       let cashChangeCents: number | null = null;
+      let cashTenderedCents: number | null = null;
       if (requiresCashSettlementAudit(order)) {
         const settlement = await this.options.settlements
           .getCompletionSettlement(order.orderGuid);
@@ -49,6 +50,8 @@ implements LocalHistoryReceiptPreviewPort {
           return null;
         }
         cashChangeCents = settlement.cashChangeCents;
+        // 实收只是票面辅助信息：证明不了就留空，票面只印找零。
+        cashTenderedCents = settlement.cashTenderedCents ?? null;
       }
 
       return renderLocalOrderReceiptDocument(
@@ -59,6 +62,7 @@ implements LocalHistoryReceiptPreviewPort {
           isReprint: true,
           // 预览是稳定的订单快照，不能每次打开都显示新的设备时间。
           printedAtIso: order.soldAtIso,
+          cashTenderedCents,
         },
       );
     } catch {
