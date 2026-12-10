@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -57,6 +56,7 @@ import {
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -85,7 +85,8 @@ export function PaymentRecoveryScreen({
 }: PaymentRecoveryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(service.subscribe, service.getState, service.getState);
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const compact = width < COMPACT_BREAKPOINT;
   const { i18n } = useTranslation();
   const locale = resolvePaymentRecoveryLocale(i18n.resolvedLanguage ?? i18n.language);

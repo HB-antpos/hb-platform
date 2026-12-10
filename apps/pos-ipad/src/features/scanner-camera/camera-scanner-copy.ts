@@ -19,7 +19,9 @@ export const cameraScannerEnglishCopy = {
   "unavailable.body": "This device or Development Build has no camera scanning capability, so no barcode will be delivered.",
   "permission.required.title": "Camera permission required",
   "permission.required.body": "Camera access is used only while scanning.",
-  "action.allowCamera": "Allow camera",
+  // App Store 审核 5.1.1(iv)：系统权限弹窗之前的说明页，按钮不能写「允许」这类引导授权的词，
+  // 只能用「继续」这种中性说法，让用户在系统弹窗里自己决定。
+  "action.continue": "Continue",
   "checking": "Checking camera",
   "starting": "Starting camera",
   "context.cashier-login": "Cashier sign-in",
@@ -52,7 +54,7 @@ const cameraScannerChineseCopy = {
   "unavailable.body": "此设备或 Development Build 未提供相机扫码能力；为防止误入账，本次不会交付任何条码。",
   "permission.required.title": "需要相机权限",
   "permission.required.body": "相机只在本次扫码期间使用。",
-  "action.allowCamera": "允许相机",
+  "action.continue": "继续",
   "checking": "正在检查相机",
   "starting": "正在启动相机",
   "context.cashier-login": "收银员登录",

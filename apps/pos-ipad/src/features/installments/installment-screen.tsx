@@ -12,7 +12,6 @@ import {
   FlatList,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ScrollView,
 } from "react-native";
@@ -50,6 +49,7 @@ import {
   usePosManualKeyboard,
 } from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -176,7 +176,8 @@ export function InstallmentScreen({
     presenter.getState,
     presenter.getState,
   );
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const layout = installmentLayoutForWidth(width);
   const { i18n } = useTranslation();
   // 安卓平板插着扫码枪时系统不弹软键盘：历史搜索框配一个 App 内键盘。

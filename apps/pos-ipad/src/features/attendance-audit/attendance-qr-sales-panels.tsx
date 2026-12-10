@@ -6,7 +6,6 @@ import {
   Image,
   Modal,
   Text,
-  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
@@ -27,6 +26,7 @@ import {
 import { PosButton } from "@/ui/controls/pos-button";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { POS_RAIL_METRICS } from "@/ui/shell/pos-navigation";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -341,7 +341,8 @@ export function AttendanceQrLoginCard({
 }: Readonly<{ language?: string; state: AttendanceQrState }>) {
   usePosThemeVersion();
   const t = useAttendanceQrCopy(language);
-  const { height } = useWindowDimensions();
+  // 登录页在缩放画布里，二维码大小按缩放前的排版高度算。
+  const { height } = usePosViewport();
   const qrSize = Math.min(
     ATTENDANCE_SALES_QR_SIZE,
     Math.max(176, height - 516),
