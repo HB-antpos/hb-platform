@@ -368,6 +368,8 @@ export const settingsEnglishCopy = {
   "printer.connectFailedHint":
     "Check the printer is switched on and near the {{device}}, then tap Connect & Save again.",
   "peripherals.receiptOptions": "Receipt & cash drawer",
+  "peripherals.receiptOptionsHint":
+    "When on, receipts print automatically after card or voucher payments, returns, end-of-day close and cash in/out. Cash sales never print automatically. You can still reprint a receipt when this is off.",
   "peripherals.saveNote":
     "Switches, paper width, receipt language, printer ID and store profile are applied together when you tap Save.",
   "peripherals.displayHint":
@@ -380,7 +382,7 @@ export const settingsEnglishCopy = {
   "bleScanner.guide.step2": "Tap Find scanner and pick it from the list",
   "eyebrow.receipt": "RECEIPT",
   "peripherals.printer": "Printer",
-  "peripherals.printing": "Printing",
+  "peripherals.printing": "Auto print",
   "peripherals.drawer": "Drawer",
   "printer.locale.en": "English",
   "printer.locale.zhCN": "Chinese",
@@ -1289,6 +1291,8 @@ export const settingsChineseCopy = {
   "printer.connectFailedHint":
     "请确认打印机已开机并靠近 {{device}}，再点一次「连接并保存」。",
   "peripherals.receiptOptions": "小票与钱箱",
+  "peripherals.receiptOptionsHint":
+    "开启后，刷卡或礼券付款、退货、日结、现金存取会自动出票。现金付款不自动出票；关闭后仍可手动重打小票。",
   "peripherals.saveNote":
     "开关、纸宽、小票语言、设备 ID 和门店小票资料在点「保存」时一起生效。",
   "peripherals.displayHint": "在接到这台 {{device}} 的屏幕上向顾客显示购物车与合计。",
@@ -1299,7 +1303,7 @@ export const settingsChineseCopy = {
   "bleScanner.guide.step2": "点「搜索扫码枪」，在列表里选它",
   "eyebrow.receipt": "小票",
   "peripherals.printer": "小票打印机",
-  "peripherals.printing": "打印",
+  "peripherals.printing": "自动打印",
   "peripherals.drawer": "钱箱",
   "printer.locale.en": "英文",
   "printer.locale.zhCN": "中文",
