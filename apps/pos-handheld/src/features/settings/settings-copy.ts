@@ -215,7 +215,9 @@ export const settingsEnglishCopy = {
     "Discover, connect and verify local printers and scanners.",
   "eyebrow.receipt": "RECEIPT",
   "peripherals.printer": "Printer",
-  "peripherals.printing": "Printing",
+  "peripherals.printing": "Auto print",
+  "peripherals.printingHint":
+    "When on, receipts print automatically after card or voucher payments, returns, end-of-day close and cash in/out. Cash sales never print automatically. You can still reprint a receipt when this is off.",
   "peripherals.drawer": "Drawer",
   "printer.locale.en": "English",
   "printer.locale.zhCN": "Chinese",
@@ -681,7 +683,9 @@ export const settingsChineseCopy = {
   "peripherals.subtitle": "发现、连接并验证本机打印机、钱箱与扫描器。",
   "eyebrow.receipt": "小票",
   "peripherals.printer": "小票打印机",
-  "peripherals.printing": "打印",
+  "peripherals.printing": "自动打印",
+  "peripherals.printingHint":
+    "开启后，刷卡或礼券付款、退货、日结、现金存取会自动出票。现金付款不自动出票；关闭后仍可手动重打小票。",
   "peripherals.drawer": "钱箱",
   "printer.locale.en": "英文",
   "printer.locale.zhCN": "中文",

@@ -1314,6 +1314,13 @@ describe("SettingsScreen", () => {
     expect(
       screen.getByTestId("handheld-state-peripheral-settings"),
     ).toBeTruthy();
+    // 开关叫「自动打印」，上方说明它管哪些出票：只写「打印」看不出现金不自动出票、手动重打不受影响。
+    expect(screen.getByTestId("settings-printer-enabled")).toHaveTextContent(
+      /Auto print/,
+    );
+    expect(
+      screen.getByTestId("settings-printer-auto-print-hint"),
+    ).toHaveTextContent(/print automatically after card or voucher payments/);
     await fireEvent.press(screen.getByTestId("settings-printer-scan"));
     await screen.findByText(/\[printer-scan-finished\]/);
     expect(
