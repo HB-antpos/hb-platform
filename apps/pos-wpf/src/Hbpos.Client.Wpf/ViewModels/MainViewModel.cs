@@ -1028,7 +1028,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             setStatusMessage: msg => StatusMessage = msg,
             getLastCompletedOrder: () => _lastCompletedOrder,
             setLastCompletedOrder: value => _lastCompletedOrder = value,
-            printInstallmentRefundVouchersAsync: PrintInstallmentRefundVouchersAfterCancelAsync);
+            printInstallmentRefundVouchersAsync: PrintInstallmentRefundVouchersAfterCancelAsync,
+            printInstallmentReceiptAsync: PrintInstallmentReceiptAutomaticallyAsync);
 
     public PosTerminalViewModel? PosTerminal
     {
@@ -4606,6 +4607,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _screenNavigator.ResetForNewTransaction();
             PosTerminal?.RefreshCart();
         }
+    }
+
+    // 中文注释：分期中心还款、取消分期、交易记录修改商品行完成后自动出一张最新的分期小票。
+    // 和付款页完成分期时一样用 InstallmentAuto：属于系统完成交易的一部分，不检查「补打上一张」权限。
+    // 小票按本地最新快照生成，带当前状态、还款历史和余额，所以取消或修改后也能看出变化。
+    private async Task PrintInstallmentReceiptAutomaticallyAsync(Guid installmentGuid)
+    {
+        var order = await _installmentOrderService.GetLocalOrderAsync(installmentGuid);
+        if (order is null)
+        {
+            return;
+        }
+
+        await PrintReceiptWithShellPermissionAsync(
+            InstallmentReceiptMapper.CreateReceipt(order),
+            ReceiptPrintReason.InstallmentAuto);
     }
 
     private async Task<string?> PrintInstallmentRefundVouchersAfterCancelAsync(Guid installmentGuid)

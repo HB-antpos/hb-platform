@@ -8521,6 +8521,36 @@ public sealed class MainViewModelScannerTests
             printService.Calls.Select(call => call.Receipt!.RefundVoucher!.VoucherCode));
     }
 
+    [Fact]
+    public async Task Navigator_wires_the_auto_installment_receipt_into_the_center_and_transaction_history()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var installmentService = new RecordingInstallmentOrderService();
+        installmentService.SeedCancelledVoucherRefundOrder();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            installmentOrderService: installmentService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        printService.Calls.Clear();
+        var installmentGuid = installmentService.CreatedLocalOrder!.InstallmentGuid;
+
+        // 导航器创建的分期中心和交易记录都必须接上主界面的分期小票自动打印回调。
+        var navigator = typeof(MainViewModel).GetField("_screenNavigator", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
+        var center = (InstallmentCenterViewModel)navigator.GetType().GetMethod("CreateInstallmentCenterViewModel", BindingFlags.Instance | BindingFlags.Public)!.Invoke(navigator, null)!;
+        var history = (TransactionHistoryViewModel)navigator.GetType().GetMethod("CreateTransactionHistoryViewModel", BindingFlags.Instance | BindingFlags.Public)!.Invoke(navigator, null)!;
+        Assert.NotNull(center.PrintInstallmentReceiptAsync);
+        Assert.NotNull(history.PrintInstallmentReceiptAsync);
+
+        await center.PrintInstallmentReceiptAsync!(installmentGuid);
+
+        // 出的是整张分期小票（不是退款券券面），原因是自动打印，不看补打权限。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(ReceiptPrintReason.InstallmentAuto, call.Reason);
+        Assert.Equal(installmentService.CreatedLocalOrder.OrderGuid, call.OrderGuid);
+        Assert.Null(call.Receipt!.RefundVoucher);
+    }
+
     private static async Task InvokeShowInstallmentRepaymentAsync(MainViewModel viewModel, InstallmentOrderSummary order)
     {
         var navigatorField = typeof(MainViewModel).GetField("_screenNavigator", BindingFlags.Instance | BindingFlags.NonPublic);
