@@ -3856,8 +3856,13 @@ function PeripheralsPane({
               </SectionCard>
             )}
 
-            {/* 打印 / 钱箱开关，纸宽与小票语言二选一：和「怎么连」分开成一张卡。 */}
-            <SectionCard title={t("peripherals.receiptOptions")}>
+            {/* 打印 / 钱箱开关，纸宽与小票语言二选一：和「怎么连」分开成一张卡。
+                「自动打印」是本机所有自动出票的总开关（刷卡 / 礼券付款、退货、日结、现金存取），
+                不管手动重打，现金付款本来也不自动出票；标题下的说明把这个范围写清楚。 */}
+            <SectionCard
+              hint={t("peripherals.receiptOptionsHint")}
+              title={t("peripherals.receiptOptions")}
+            >
               <View style={styles.printerOptionRow}>
                 <View style={styles.inlineSwitch}>
                   <Text style={styles.switchLabel}>
