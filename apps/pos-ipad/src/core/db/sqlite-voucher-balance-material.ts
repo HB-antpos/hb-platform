@@ -58,20 +58,30 @@ implements VoucherBalanceMaterialPort {
 
   public async listSyncedPendingPrints(
     limitInput = 200,
+    soldAtOrAfterIsoInput?: string,
   ): Promise<readonly VoucherBalanceMaterial[]> {
     const limit = positiveLimit(limitInput);
+    // 补打时间窗：sold_at_iso 是 UTC 的 toISOString 形态，字符串比较即时间比较。
+    const soldAtOrAfterIso =
+      soldAtOrAfterIsoInput === undefined
+        ? null
+        : exactText(soldAtOrAfterIsoInput, 64);
+    if (soldAtOrAfterIsoInput !== undefined && !soldAtOrAfterIso) {
+      throw new TypeError("Voucher balance recovery cutoff is invalid.");
+    }
     const result: VoucherBalanceMaterial[] = [];
     const scanSize = 200;
     let offset = 0;
     while (result.length < limit) {
       const page = await this.readMaterials(
         `o.state = 'Synced'
+         ${soldAtOrAfterIso ? "AND o.sold_at_iso >= ?" : ""}
          AND NOT EXISTS (
            SELECT 1
            FROM print_jobs job
            WHERE job.job_id = 'voucher-balance:' || attempt.attempt_id
          )`,
-        [],
+        soldAtOrAfterIso ? [soldAtOrAfterIso] : [],
         scanSize,
         offset,
       );

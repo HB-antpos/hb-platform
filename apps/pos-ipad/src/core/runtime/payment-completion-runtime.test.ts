@@ -50,6 +50,23 @@ test("完成设置不为混合现金自动打印，并从可信 session 决定�
   });
 });
 
+test("打印开关关闭时刷卡完成不自动打印，代金券完成仍自动打印", async () => {
+  const settings = new PersistedPaymentCompletionSettings(
+    {
+      async getReceiptPrinterSettings() {
+        return { ...receiptSettings(), printEnabled: false };
+      },
+    },
+    { canOpenCashDrawer: () => true },
+  );
+
+  assert.deepEqual((await settings.load()).automaticPrint, {
+    cash: false,
+    card: false,
+    voucher: true,
+  });
+});
+
 test("支付小票在批准 tender 落库前以持久订单加计划 tender 渲染且不含 provider reference", async () => {
   const renderer = new OrderRepositoryPaymentReceiptRenderer(
     {
