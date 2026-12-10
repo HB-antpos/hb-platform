@@ -104,6 +104,7 @@ import {
 } from "./fulfilment-port-diagnostics";
 import { VoucherHbposApi } from "../../features/payments/voucher";
 import { createVoucherBalanceLookup } from "../../features/payments/voucher/voucher-shortfall";
+import { InstallmentReceiptAutoPrintService } from "../../features/receipts/installment-receipt-auto-print-service";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
 import {
   CashFulfilmentPlanner,
@@ -1815,6 +1816,15 @@ export function createProductionPosRuntimeServices(
         refundVouchers: installmentRefundVoucherPrinter,
       })
     : null;
+  // 分期动作（新建首付、还款、取消、作废）成功后自动出分期小票（与 WPF 对齐）。渲染复用补打的
+  // 准备服务，它用的冻结设置不看「打印」开关，只要求配了打印机。
+  const installmentReceiptAutoPrinter = installmentHistoryReceiptReprint
+    ? new InstallmentReceiptAutoPrintService({
+        receipts: installmentHistoryReceiptReprint,
+        printQueue: fulfilmentStore,
+        requestPrintDrain: (): Promise<unknown> => fulfilment.drainAutomaticQueue(),
+      })
+    : null;
   const localHistoryReceiptPreview = new LocalHistoryReceiptPreviewService({
     orders: receiptOrderSource,
     settings: receiptPreviewSettings(baseReceiptSettings),
@@ -2308,6 +2318,7 @@ export function createProductionPosRuntimeServices(
               }
             : {}),
           refundVoucherPrinter: installmentRefundVoucherPrinter,
+          installmentReceiptPrinter: installmentReceiptAutoPrinter,
           receiptReprint: {
             canReprint: isInstallmentReceiptReprintEligible,
             execute: (installmentGuid, authorization, assertActive) =>
