@@ -101,6 +101,37 @@ public sealed class InstallmentRepaymentClaimOperationServiceTests
     }
 
     [Fact]
+    public async Task Cash_repayment_commit_carries_cash_tendered_and_change_from_the_persisted_request()
+    {
+        var path = CreateTempDatabasePath();
+        try
+        {
+            var events = new List<string>();
+            var repository = await CreateRepositoryAsync(path);
+            // 中文注释：实收 / 找零跟着追加付款请求落到本机操作记录里，提交认领时从这条记录取出带给服务端。
+            var request = CreateRequest(PaymentMethodKind.Cash) with
+            {
+                CashTenderedAmount = 50m,
+                CashChangeAmount = 20m
+            };
+            var api = new ClaimApi(request, events);
+            var terminal = new RecordingTerminal(events, new PaymentAuthorizationResult(false));
+            var service = new InstallmentOperationService(repository, api, terminal, new NoopVoucherTenderClient());
+
+            var result = await service.ExecuteRepaymentAsync(Session, request, authorizeCard: false);
+
+            Assert.True(result.Succeeded, result.Message);
+            Assert.Equal(1, api.CommitCalls);
+            Assert.Equal(50m, api.LastCommittedRequest!.CashTenderedAmount);
+            Assert.Equal(20m, api.LastCommittedRequest.CashChangeAmount);
+        }
+        finally
+        {
+            DeleteTempDatabase(path);
+        }
+    }
+
+    [Fact]
     public async Task Busy_claim_stops_before_card_provider()
     {
         var path = CreateTempDatabasePath();

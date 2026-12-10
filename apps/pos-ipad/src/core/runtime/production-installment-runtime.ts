@@ -3443,12 +3443,26 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     binding: Readonly<{ provider: string; providerAttemptId: string }>,
     recovery: boolean,
   ): Promise<InstallmentRepaymentClaim> {
+    // 中文注释：现金还款把本机存下的实收和算出的找零随提交带给服务端，只用于分期小票；
+    // 恢复重发用的是同一条已落盘的动作，所以带上去的值不变。
+    const settled = withCashSettlement(
+      payment,
+      persisted.command.kind === "repayment"
+        ? persisted.command.cashTenderedCents
+        : undefined,
+    );
     const command = Object.freeze({
       installmentGuid: persisted.action.installmentGuid,
       operationGuid: persisted.action.actionId,
       reference: payment.reference,
       reservationToken: payment.reservationToken,
       cardTransactions: payment.cardTransactions,
+      ...(settled.cashChangeCents === undefined
+        ? {}
+        : {
+            cashTenderedCents: settled.cashTenderedCents,
+            cashChangeCents: settled.cashChangeCents,
+          }),
     });
     const validate = (claim: InstallmentRepaymentClaim) => {
       validateRepaymentClaim(claim, persisted.action, binding);
@@ -4038,23 +4052,29 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         cartFingerprint: _cartFingerprint,
         draftRevision: _draftRevision,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } =
         persisted.command;
       return this.context.input.api.create(
-        Object.freeze({ ...command, downPayment: payment }),
+        Object.freeze({
+          ...command,
+          downPayment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "repayment" && payment) {
       const {
         kind: _kind,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } = persisted.command;
       return this.context.input.api.appendPayment(
-        Object.freeze({ ...command, payment }),
+        Object.freeze({
+          ...command,
+          payment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "cancel-refund" && refunds) {
@@ -5452,6 +5472,29 @@ function isProviderUntouchedFailure(error: unknown): boolean {
 
 function paymentRecoveryError(message: string): InstallmentWorkflowError {
   return workflowError("payment-recovery-required", message);
+}
+
+/**
+ * 现金付款时，把顾客递来的金额和找零（实收 − 入账金额）附到付款命令上，随请求带给服务端供分期小票打印。
+ * 只是小票上的辅助信息：不是现金、没有实收（旧版动作）、或实收小于入账金额时原样返回，不影响收款。
+ */
+function withCashSettlement(
+  payment: InstallmentPaymentCommand,
+  cashTenderedCents: number | undefined,
+): InstallmentPaymentCommand {
+  if (
+    payment.method !== "cash" ||
+    cashTenderedCents === undefined ||
+    !Number.isSafeInteger(cashTenderedCents) ||
+    cashTenderedCents < payment.amountCents
+  ) {
+    return payment;
+  }
+  return Object.freeze({
+    ...payment,
+    cashTenderedCents,
+    cashChangeCents: cashTenderedCents - payment.amountCents,
+  });
 }
 
 function paymentCommandMetadata(

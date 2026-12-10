@@ -196,6 +196,8 @@ public static class ServiceRegistration
         services.AddScoped<IOrderCashSettlementStore, SqlSugarOrderCashSettlementStore>();
         services.AddScoped<IOrderCashSettlementRecorder, OrderCashSettlementRecorder>();
         services.AddScoped<IOrderCashSettlementSchemaInitializer, SqlSugarOrderCashSettlementSchemaInitializer>();
+        services.AddScoped<IInstallmentPaymentCashSettlementStore, SqlSugarInstallmentPaymentCashSettlementStore>();
+        services.AddScoped<IInstallmentPaymentCashSettlementService, InstallmentPaymentCashSettlementService>();
         services.AddScoped<IOrderSyncService, OrderSyncService>();
         services.AddScoped<ISharedHeldOrderPayloadProtector, SharedHeldOrderPayloadProtector>();
         services.AddScoped<ISharedHeldOrderRepository, SqlSugarSharedHeldOrderRepository>();

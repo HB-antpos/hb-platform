@@ -8006,6 +8006,9 @@ public sealed class PosTerminalCashPaymentViewModelTests
         Assert.NotNull(installmentService.LastCreateRequest);
         Assert.Equal(80m, installmentService.LastCreateRequest!.DownPaymentAmount);
         Assert.Equal(80m, installmentService.LastCreateRequest.DownPayment.Amount);
+        // 顾客递来的 100 和屏幕上显示的找零 20 随草稿带给服务端，供分期小票打印。
+        Assert.Equal(100m, installmentService.LastCreateRequest.DownPayment.CashTenderedAmount);
+        Assert.Equal(20m, installmentService.LastCreateRequest.DownPayment.CashChangeAmount);
     }
 
     [Fact]
@@ -8142,6 +8145,9 @@ public sealed class PosTerminalCashPaymentViewModelTests
         Assert.NotNull(installmentService.LastRepaymentRequest);
         Assert.Equal(order.OrderId, installmentService.LastRepaymentRequest!.InstallmentGuid);
         Assert.Equal(48m, installmentService.LastRepaymentRequest.Payment.Amount);
+        // 顾客递来的 50 和屏幕上显示的找零 2 随草稿带给服务端，供分期小票打印。
+        Assert.Equal(50m, installmentService.LastRepaymentRequest.Payment.CashTenderedAmount);
+        Assert.Equal(2m, installmentService.LastRepaymentRequest.Payment.CashChangeAmount);
     }
 
     [Fact]
@@ -8170,6 +8176,9 @@ public sealed class PosTerminalCashPaymentViewModelTests
         Assert.NotNull(installmentService.LastRepaymentRequest);
         Assert.Equal("VIP002", installmentService.LastRepaymentRequest!.Payment.Reference);
         Assert.True(string.IsNullOrWhiteSpace(installmentService.LastRepaymentRequest.Payment.ReservationToken));
+        // 代金券付款没有实收 / 找零。
+        Assert.Null(installmentService.LastRepaymentRequest.Payment.CashTenderedAmount);
+        Assert.Null(installmentService.LastRepaymentRequest.Payment.CashChangeAmount);
     }
 
     [Fact]

@@ -3081,6 +3081,61 @@ test("单次 mutation 更新快照时不会把第 101 条以后的本机历史�
   assert.equal(harness.cache.all().length, 151);
 });
 
+test("现金首付和现金还款把实收与找零带给服务端；刷卡或没有实收时请求不带这两个字段", async () => {
+  // 现金首付：首付 20、顾客递 50 → 实收 50、找零 30。
+  const cashCreate = createHarness();
+  await workflowOf(cashCreate.runtime.createPresenter()).create({
+    draftRevision: 1,
+    customerName: "Customer",
+    customerPhone: "0400000000",
+    note: null,
+    downPaymentCents: 2_000,
+    method: "cash",
+    voucherReference: null,
+    voucherReservationToken: null,
+    cashTenderedCents: 5_000,
+  });
+  assert.equal(cashCreate.api.createCalls.length, 1);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.amountCents, 2_000);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.cashTenderedCents, 5_000);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.cashChangeCents, 3_000);
+
+  // 代金券首付：没有实收概念，请求不带。
+  const voucherCreate = createHarness();
+  await workflowOf(voucherCreate.runtime.createPresenter()).create({
+    draftRevision: 1,
+    customerName: "Customer",
+    customerPhone: "0400000000",
+    note: null,
+    downPaymentCents: 2_000,
+    method: "voucher",
+    voucherReference: "VOUCHER-CODE-ONLY",
+    voucherReservationToken: null,
+  });
+  const voucherDownPayment = voucherCreate.api.createCalls[0]?.downPayment;
+  assert.ok(voucherDownPayment);
+  assert.equal("cashTenderedCents" in voucherDownPayment, false);
+  assert.equal("cashChangeCents" in voucherDownPayment, false);
+
+  // 现金还款（认领提交）：还 10、顾客递 20 → 实收 20、找零 10；刚好付清时找零 0 也带。
+  for (const [tendered, change] of [[2_000, 1_000], [1_000, 0]] as const) {
+    const repayment = createHarness({ repaymentClaimPrepareProviderV1: true });
+    const workflow = workflowOf(repayment.runtime.createPresenter());
+    await workflow.prepareCashRepayment?.({
+      installmentGuid: "installment-1",
+      amountCents: 1_000,
+      method: "cash",
+      voucherReference: null,
+      voucherReservationToken: null,
+      cashTenderedCents: tendered,
+    });
+    await workflow.confirmPreparedCashRepayment?.();
+    assert.equal(repayment.api.commitClaimCalls.length, 1);
+    assert.equal(repayment.api.commitClaimCalls[0]?.cashTenderedCents, tendered);
+    assert.equal(repayment.api.commitClaimCalls[0]?.cashChangeCents, change);
+  }
+});
+
 test("create 在后端失败后以同一 action 恢复，绝不重复扣款且不清车", async () => {
   const harness = createHarness({ createFailsOnce: true });
   const presenter = harness.runtime.createPresenter();

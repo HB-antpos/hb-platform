@@ -45,6 +45,12 @@ export type InstallmentPayment = Readonly<{
   deviceCode: string;
   cardType: string | null;
   maskedCardNumber: string | null;
+  /**
+   * 这笔现金付款的找零 / 实收（分）。收款的收银机上传、服务端存下后带回；
+   * 没有存过（旧服务端、旧收银端、刷卡或代金券付款）时不出现。实收证明不了时为 null，小票只印找零。
+   */
+  cashChangeCents?: number;
+  cashTenderedCents?: number | null;
 }>;
 
 export type InstallmentPickupInfo = Readonly<{
@@ -294,6 +300,9 @@ export type InstallmentRepaymentClaimCommitCommand =
       reference: string | null;
       reservationToken: string | null;
       cardTransactions: readonly CardTransaction[];
+      /** 现金还款时顾客递来的金额与找零（分），只用于小票；不带则服务端不存。 */
+      cashTenderedCents?: number;
+      cashChangeCents?: number;
     }>;
 
 export type InstallmentPaymentCommand = Readonly<{
@@ -304,6 +313,9 @@ export type InstallmentPaymentCommand = Readonly<{
   reservationToken: string | null;
   cardTransactions: readonly CardTransaction[];
   idempotencyKey: string;
+  /** 现金付款时顾客递来的金额与找零（分），只用于小票；不带则服务端不存。 */
+  cashTenderedCents?: number;
+  cashChangeCents?: number;
 }>;
 
 export type InstallmentRefundCommand = Readonly<{

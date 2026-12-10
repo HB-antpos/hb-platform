@@ -10266,6 +10266,16 @@
           "idempotencyKey": {
             "type": "string",
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -11044,6 +11054,16 @@
           "idempotencyKey": {
             "type": "string",
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -11094,6 +11114,16 @@
           },
           "cashierName": {
             "type": "string",
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
             "nullable": true
           }
         },
@@ -11297,6 +11327,16 @@
             "items": {
               "$ref": "#/components/schemas/CardTransactionDto"
             },
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
             "nullable": true
           }
         },

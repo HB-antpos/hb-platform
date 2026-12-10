@@ -403,6 +403,88 @@ test("prepare 点击时重读可信分期并按 WPF 字段生成带 REPRINT 的�
   assert.doesNotMatch(receipt, new RegExp(installmentGuid, "u"));
 });
 
+test("分期小票只给最近一笔已入账的现金付款印实收和找零，紧跟在它的付款行后面", async () => {
+  const cashLatest = details({
+    payments: [
+      payment("12345678-1234-1234-1234-000000000002", 4_000, "2026-08-01T02:00:00.000Z", {
+        method: "cash",
+        cardType: null,
+        maskedCardNumber: null,
+        cashTenderedCents: 5_000,
+        cashChangeCents: 1_000,
+      }),
+      payment("12345678-1234-1234-1234-000000000003", 6_000, "2026-08-02T02:00:00.000Z", {
+        method: "cash",
+        cardType: null,
+        maskedCardNumber: null,
+        cashTenderedCents: 10_000,
+        cashChangeCents: 4_000,
+      }),
+    ],
+  });
+  const receipt = decoder.decode(
+    (await createService({ response: cashLatest }).service.prepare(installmentGuid))
+      ?.receiptBytes,
+  );
+
+  // 只印最近一笔（实收 100、找零 40），更早那笔的实收 50 / 找零 10 不印。
+  // 小票字节里夹着打印机控制码，所以按整段文本匹配：60 元付款行 → 实收 → 找零三行相邻。
+  assert.match(
+    receipt,
+    /\$60\.00[^\n]*\n[^\n]*Cash Tendered\s+\$100\.00[^\n]*\n[^\n]*Change\s+\$40\.00/u,
+  );
+  assert.equal(receipt.match(/Cash Tendered/gu)?.length, 1);
+  assert.equal(receipt.match(/Change\s+\$/gu)?.length, 1);
+  assert.doesNotMatch(receipt, /\$50\.00|\$10\.00/u);
+
+  // 实收证明不了（null）时只印找零。
+  const changeOnly = decoder.decode(
+    (await createService({
+      response: details({
+        payments: [
+          payment("12345678-1234-1234-1234-000000000002", 10_000, "2026-08-01T02:00:00.000Z", {
+            method: "cash",
+            cardType: null,
+            maskedCardNumber: null,
+            cashTenderedCents: null,
+            cashChangeCents: 0,
+          }),
+        ],
+      }),
+    }).service.prepare(installmentGuid))?.receiptBytes,
+  );
+  assert.doesNotMatch(changeOnly, /Cash Tendered/u);
+  assert.match(changeOnly, /Change\s+\$0\.00/u);
+});
+
+test("最近一笔付款不是现金、或服务端没存过找零时，分期小票与原来逐字节一致", async () => {
+  const earlierCash = payment("12345678-1234-1234-1234-000000000002", 4_000, "2026-08-01T02:00:00.000Z", {
+    method: "cash",
+    cardType: null,
+    maskedCardNumber: null,
+  });
+  const laterCard = payment("12345678-1234-1234-1234-000000000003", 6_000, "2026-08-02T02:00:00.000Z");
+  const render = async (payments: InstallmentDetails["payments"]) =>
+    decoder.decode(
+      (await createService({ response: details({ payments }) }).service.prepare(installmentGuid))
+        ?.receiptBytes,
+    );
+
+  const baseline = await render([earlierCash, laterCard]);
+  // 更早的现金付款带着找零，但最近一笔是刷卡：不印。
+  const earlierCashWithChange = await render([
+    { ...earlierCash, cashTenderedCents: 5_000, cashChangeCents: 1_000 },
+    laterCard,
+  ]);
+
+  assert.doesNotMatch(baseline, /Cash Tendered|Change/u);
+  assert.equal(earlierCashWithChange, baseline);
+
+  // 最近一笔是现金但没有找零数据（旧单、旧版本）：不印。
+  const cashWithoutChange = await render([laterCard, { ...earlierCash, recordedAtIso: "2026-08-03T02:00:00.000Z" }]);
+  assert.doesNotMatch(cashWithoutChange, /Cash Tendered|Change/u);
+});
+
 test("分期补打顶部印单号末 8 位条码（对齐 WPF #1207），在「Order:」行之前，完整单号仍照印", async () => {
   const installmentNumber = "IP-1013-0d4c2c7e9a8b4f7c8e6a5b4c3d2e1f00";
   const harness = createService({ response: details({ installmentNumber }) });

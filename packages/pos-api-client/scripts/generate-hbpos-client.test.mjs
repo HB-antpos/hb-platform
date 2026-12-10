@@ -468,7 +468,19 @@ assert.deepEqual(
 );
 assert.deepEqual(
   Object.keys(schemas.InstallmentRepaymentClaimCommitRequest?.properties ?? {}),
-  ["reference", "reservationToken", "cardTransactions"]
+  // 现金还款的实收 / 找零是可选尾字段，只用于分期小票；旧收银端不带。
+  [
+    "reference",
+    "reservationToken",
+    "cardTransactions",
+    "cashTenderedAmount",
+    "cashChangeAmount",
+  ]
+);
+assert.equal(
+  schemas.InstallmentRepaymentClaimCommitRequest?.required,
+  undefined,
+  "现金实收 / 找零不得升级为 required，旧收银端提交认领时不带"
 );
 assert.equal(
   schemas.InstallmentRepaymentClaimCommitRequest?.properties?.cardTransactions?.items?.$ref,

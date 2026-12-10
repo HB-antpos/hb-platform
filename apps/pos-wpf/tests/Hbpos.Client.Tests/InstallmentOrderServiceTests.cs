@@ -541,6 +541,52 @@ public sealed class InstallmentOrderServiceTests
     }
 
     [Fact]
+    public async Task CreateOrderAsync_carries_cash_tendered_and_change_into_api_request()
+    {
+        var databasePath = CreateTempDatabasePath();
+
+        try
+        {
+            var store = new LocalSqliteStore(databasePath);
+            var schema = new LocalSchemaService(store);
+            var repository = new LocalInstallmentOrderRepository(store);
+            var apiClient = new StubInstallmentApiClient
+            {
+                CreateResponse = CreateCreateResponse()
+            };
+            var service = new InstallmentOrderService(repository, apiClient);
+
+            await schema.InitializeAsync();
+
+            var result = await service.CreateOrderAsync(
+                new InstallmentOrderCreateRequest(
+                    CreateOnlineSession(),
+                    CreateCartSnapshot(),
+                    "张三",
+                    "0400111222",
+                    30m,
+                    new InstallmentPaymentDraft(
+                        Guid.Parse("12345678-1111-2222-3333-555555555555"),
+                        PaymentMethodKind.Cash,
+                        30m,
+                        CashTenderedAmount: 50m,
+                        CashChangeAmount: 20m),
+                    string.Empty));
+
+            Assert.True(result.Succeeded);
+            Assert.NotNull(apiClient.LastCreateRequest);
+            // 现金实收 / 找零原样带进下单请求的首付里，供服务端保存后打印在分期小票上。
+            Assert.Equal(30m, apiClient.LastCreateRequest!.DownPayment.Amount);
+            Assert.Equal(50m, apiClient.LastCreateRequest.DownPayment.CashTenderedAmount);
+            Assert.Equal(20m, apiClient.LastCreateRequest.DownPayment.CashChangeAmount);
+        }
+        finally
+        {
+            DeleteTempDatabase(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task CreateOrderAsync_authorizes_card_down_payment_before_create_and_uses_authorized_details()
     {
         var databasePath = CreateTempDatabasePath();
