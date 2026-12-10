@@ -44,6 +44,8 @@
 }
 ```
 
+`deviceRegistrationId`、`storeCode`、`deviceCode` 每次读取时按设备当前的 POSM 登记解析（与公司通讯录同一套规则，含开通码换店的完整 Rebind 链），不依赖收银端对账把安装快照更新过来；`keyword` 和 `storeCode` 筛选也按解析后的值比对，`total` 是筛选后的总数。解析不出（设备已停用、换店证据不完整）或 POSM 暂时查不了时，沿用安装快照里的值。读取不改写快照，登记 ID 的迁移仍只在 `prepare` 核对操作号后进行。
+
 `onlineStatus` 只有 `online`、`offline`、`never`。服务端接收心跳时间在最近 60 秒内为 `online`；没有任何成功心跳为 `never`；曾经心跳但已超过 60 秒为 `offline`。`isStale` 表示持久化快照已经超过 60 秒，供 UI 区分旧状态。`serviceStatus` 只有 `notInstalled`、`running`、`stopped`、`starting`、`stopping`、`checkFailed`。
 
 ### 管理员读取密码
