@@ -192,7 +192,8 @@ public sealed class ZellerCardRecoveryProvider
     // ───────────── 主管结案 ─────────────
 
     /// <summary>
-    /// 恢复中心的主管结案。以人工确认为准；决定和本地结案日志在同一个事务里写入，提交后上传审计。
+    /// 恢复中心的主管结案。确认已付款 / 未付款之前恢复服务会先只读查一次，Zeller 给出明确的批准或拒绝就直接采用；
+    /// 查不出结论才以人工确认为准，决定和本地结案日志在同一个事务里写入，提交后上传审计。
     /// 确认已付款时随即按草稿补单。确认未付款不把草稿交回付款页：付款页再「检查上一笔」时这条已结，自然解锁。
     /// </summary>
     public async Task<CardRecoveryResolutionResult> ResolveAttemptAsync(
@@ -245,6 +246,27 @@ public sealed class ZellerCardRecoveryProvider
         if (!result.Succeeded)
         {
             return new CardRecoveryResolutionResult(false, result.Error ?? UnknownMessage(), LockRetained: true);
+        }
+
+        if (result.ProviderOutcome is not null)
+        {
+            // 中文注释：结案前的查询里 Zeller 自己给出了明确结论，按它处理，和「重新检查」查到结论时一样：
+            // 批准就按草稿补单，拒绝就放行重新收款。主管的决定没有落库，所以没有结案日志要上传，ResolutionPersisted 保持 false。
+            Log($"zeller answered before the supervisor decision attemptGuid={attemptGuid:D} status={result.Attempt?.Status} decision={decision}");
+            if (result.Attempt?.Status == ZellerAttemptStatus.Approved)
+            {
+                var completedByZeller = await CompleteOrderAsync(result.Attempt);
+                return new CardRecoveryResolutionResult(
+                    completedByZeller.Outcome == CardPaymentRecoveryOutcome.OrderCompleted,
+                    completedByZeller.Message,
+                    completedByZeller,
+                    LockRetained: completedByZeller.Outcome != CardPaymentRecoveryOutcome.OrderCompleted);
+            }
+
+            return new CardRecoveryResolutionResult(
+                true,
+                T("cardRecovery.zeller.notPaid", "Zeller reports this payment was not approved. The customer was not charged."),
+                RetryAllowed: true);
         }
 
         await PersistAuditAfterCommitAsync(result.Journal, attemptGuid);

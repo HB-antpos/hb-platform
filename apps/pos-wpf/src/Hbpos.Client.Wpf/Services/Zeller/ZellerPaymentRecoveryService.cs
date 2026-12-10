@@ -62,8 +62,15 @@ public sealed record ZellerResolutionResult(
     string? Error = null,
     LocalZellerPaymentAttempt? Attempt = null,
     string? OrderPaymentReference = null,
-    LocalFinancialSupervisorResolution? Journal = null)
+    LocalFinancialSupervisorResolution? Journal = null,
+    ZellerRecoveryResult? ProviderOutcome = null)
 {
+    /// <summary>
+    /// 不为空时：结案前的查询里 Zeller 自己给出了明确的批准或拒绝，记录已经按 Zeller 的结论收尾。
+    /// 主管的决定没有采用、没有落库，也没有结案日志（Journal 为空）。
+    /// </summary>
+    public ZellerRecoveryResult? ProviderOutcome { get; init; } = ProviderOutcome;
+
     public static ZellerResolutionResult Fail(string error) => new(false, error);
 }
 
@@ -75,8 +82,9 @@ public sealed record ZellerResolutionResult(
 /// 1. 恢复只查询，不重提。查到一笔批准就标记为批准，由调用方用订单草稿补单，补完再调 MarkOrderCompletedAsync。
 /// 2. 进程在调用中途退出（记录停在「已发出」）后查到 0 笔，试点期间不自动收尾，转为结果未知交主管。
 /// 3. 记录停在「待发出」说明进程在调用刷卡机之前就退出了，请求确定没发出，可以直接按未付款关闭。
-/// 4. 主管结案以人工确认为准，不实时查询；只保留本机证据的保险：
-///    本地已经存下这一笔的批准交易（迟到的批准、同一 reference 多笔批准）时，拒绝「确认未付款」。
+/// 4. 主管确认已付款 / 未付款之前先按 reference 只读查一次（2026-12-10 起，和大屏收银一致）：
+///    Zeller 给出明确的批准或拒绝就直接采用，主管的决定不落库；查不出结论才以人工确认为准。
+///    另外保留本机证据的保险：本地已经存下这一笔的批准交易（迟到的批准、同一 reference 多笔批准）时，拒绝「确认未付款」。
 /// 5. 和扣款客户端共用 ZellerAttemptActivity，正在处理的记录不碰。
 /// 主管结案还没有写进现有的主管结案日志和审计上传，接入收款流程时再接。
 /// </remarks>
@@ -220,7 +228,10 @@ public sealed class ZellerPaymentRecoveryService
             Outcome(unknown, ZellerPaymentState.Unknown, verification.Transaction));
     }
 
-    /// <summary>主管结案。以人工确认为准，不实时查询（恢复中心打开结案弹窗前应先调 RecoverAttemptAsync 查一次）。</summary>
+    /// <summary>
+    /// 主管结案。确认已付款 / 未付款之前先只读查一次：Zeller 给出明确的批准或拒绝就直接采用（见返回值的 ProviderOutcome），
+    /// 查不出结论才以人工确认为准。「继续等待」不查询。
+    /// </summary>
     /// <param name="journalFactory">
     /// 给出时，用结案后的记录生成一条主管结案日志，和记录的更新在同一个事务里写入（LocalFinancialSupervisorResolutions），
     /// 写入的日志随结果返回，调用方提交后再触发审计上传。
@@ -247,6 +258,24 @@ public sealed class ZellerPaymentRecoveryService
         if (financialReference?.Length > MaxFinancialReferenceLength)
         {
             return ZellerResolutionResult.Fail($"The payment reference must be at most {MaxFinancialReferenceLength} characters.");
+        }
+
+        // 中文注释：主管下结论之前先按 reference 只读查一次，和大屏收银一致（2026-12-10 统一）。
+        // Zeller 给出明确的批准或拒绝就直接采用：记录按 Zeller 的结论收尾，主管的决定不落库、不写结案日志。
+        // 查不出结论（刷卡机离线、查询报错、0 笔、多笔批准、批准存疑等）才按主管的人工结论继续。
+        // 查询用的就是恢复中心的 RecoverAttemptAsync，所以批准存疑的记录在这里也不会被翻成批准。
+        if (resolution.Decision != ZellerSupervisorDecision.ContinueWaiting)
+        {
+            var queried = await QueryBeforeResolutionAsync(attemptGuid, cancellationToken).ConfigureAwait(false);
+            if (queried is { Status: ZellerRecoveryStatus.Resolved, Attempt: not null })
+            {
+                Log($"attempt {attemptGuid}: Zeller answered {queried.Attempt.Status} before the supervisor decision; {resolution.Decision} by {resolution.OperatorId.Trim()} was not applied");
+                return new ZellerResolutionResult(
+                    true,
+                    Attempt: queried.Attempt,
+                    OrderPaymentReference: queried.Attempt.Status == ZellerAttemptStatus.Approved ? queried.PaymentReference : null,
+                    ProviderOutcome: queried);
+            }
         }
 
         using var lease = _activity.TryEnter(attemptGuid);
@@ -335,6 +364,27 @@ public sealed class ZellerPaymentRecoveryService
     }
 
     // ───────────── 辅助 ─────────────
+
+    /// <summary>
+    /// 主管结案前的只读查询。查询做不成（刷卡机离线、SDK 报错、记录被别的流程改了）不拦主管：返回 null，按人工结论继续。
+    /// </summary>
+    private async Task<ZellerRecoveryResult?> QueryBeforeResolutionAsync(Guid attemptGuid, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RecoverAttemptAsync(attemptGuid, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            // 记下查询为什么没做成，事后核对主管结论时要用。
+            Log($"attempt {attemptGuid}: query before the supervisor decision failed ({ex.GetType().Name}: {ex.Message}); continuing with the supervisor decision");
+            return null;
+        }
+    }
 
     /// <summary>关闭一条从未发出的记录（Pending 且本进程没有在处理它）：请求没到刷卡机，按未付款收尾。</summary>
     public Task<ZellerRecoveryResult> ClosePendingAttemptAsync(Guid attemptGuid) => ClosePendingAsync(attemptGuid);
