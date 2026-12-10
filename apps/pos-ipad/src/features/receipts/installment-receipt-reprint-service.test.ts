@@ -669,6 +669,98 @@ test("58mm 下自定义分期条款长句按 32 字符在单词边界换行，zh
   assert.doesNotMatch(receipt, /Order total/u);
 });
 
+test("自动出票直接用传入的分期事实渲染：不重读远程、不带 REPRINT 标记，字段与补打一致", async () => {
+  const active = activeInstallment();
+  const harness = createService({ response: null });
+  const prepared = await harness.service.prepareAutomatic(active);
+  assert.equal(prepared?.orderGuid, installmentGuid);
+  assert.equal(prepared?.externalOrderGuid, installmentGuid);
+  assert.equal(prepared?.printerId, "printer-installment");
+  // 动作刚提交成功，手里就是服务端返回的事实：不再多请求一次。
+  assert.deepEqual(harness.detailCalls, []);
+  assert.equal(harness.settingsCalls, 1);
+  const receipt = decoder.decode(prepared?.receiptBytes);
+  assert.doesNotMatch(receipt, /REPRINT/u);
+  assert.match(receipt, /Lay-by No: INS-100/u);
+  assert.match(receipt, /Balance due: \$60\.00/u);
+  assert.match(receipt, /\*\*\* Deposit Received \*\*\*/u);
+  assert.match(receipt, /LAY-BY TERMS/u);
+
+  // 同一份事实走补打：只多出 REPRINT 标记。
+  const reprinted = decoder.decode(
+    (await createService({ response: active }).service.prepare(installmentGuid))?.receiptBytes,
+  );
+  assert.match(reprinted, /\*\*\* REPRINT \*\*\*/u);
+});
+
+test("已取消分期自动出票只出分期小票，不追加退款券券面（券面由取消流程另行入队）", async () => {
+  const cancelled = details({
+    paidCents: 0,
+    balanceCents: 0,
+    status: "Cancelled",
+    payments: [
+      payment(
+        "12345678-1234-1234-1234-000000000002",
+        10_000,
+        "2026-08-01T02:00:00.000Z",
+        { method: "cash", cardType: null, maskedCardNumber: null },
+      ),
+      payment(
+        "12345678-1234-1234-1234-000000000005",
+        -10_000,
+        "2026-08-03T01:02:03.000Z",
+        { method: "voucher", cardType: null, maskedCardNumber: null },
+      ),
+    ],
+    cancellationInfo: {
+      kind: "RefundCancel",
+      cancelledAtIso: "2026-08-03T01:02:03.000Z",
+      cancelledBy: "Alice",
+      reason: "Customer request",
+    },
+  });
+  let voucherRenders = 0;
+  const harness = createService({
+    response: null,
+    refundVouchers: {
+      async renderVouchers() {
+        voucherRenders += 1;
+        return {
+          printerId: "printer-installment",
+          receiptBytes: new TextEncoder().encode("REFUND VOUCHER APPENDIX"),
+        };
+      },
+    },
+  });
+  const receipt = decoder.decode(
+    (await harness.service.prepareAutomatic(cancelled))?.receiptBytes,
+  );
+  assert.match(receipt, /\*\*\* Lay-by Cancelled \*\*\*/u);
+  assert.doesNotMatch(receipt, /REFUND VOUCHER APPENDIX/u);
+  assert.doesNotMatch(receipt, /REPRINT/u);
+  assert.equal(voucherRenders, 0);
+});
+
+test("自动出票对门店不一致、金额不一致、没配打印机同样 fail closed", async () => {
+  assert.equal(
+    await createService({}).service.prepareAutomatic(details({ storeCode: "SYD" })),
+    null,
+  );
+  assert.equal(
+    await createService({}).service.prepareAutomatic(details({ paidCents: 9_999 })),
+    null,
+  );
+  assert.equal(
+    await createService({ settingValue: null }).service.prepareAutomatic(details()),
+    null,
+  );
+  // 同门店其他设备开的分期（A 机开单、B 机续付）照样自动出票。
+  assert.notEqual(
+    await createService({}).service.prepareAutomatic(details({ deviceCode: "POS-2" })),
+    null,
+  );
+});
+
 test("prepare 对 GUID 或门店不一致 fail closed 且不读取设置", async () => {
   for (const response of [
     details({ installmentGuid: `${installmentGuid}-other` }),

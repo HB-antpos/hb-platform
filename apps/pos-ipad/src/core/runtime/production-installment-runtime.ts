@@ -465,6 +465,13 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   refundVoucherPrinter?: Readonly<{
     printAfterCancel(installmentGuid: string, orderLabel: string): Promise<unknown>;
   }> | null;
+  /**
+   * 新建首付、还款、取消、作废提交成功后自动出一张分期小票；只是收尾，失败不影响动作结果。
+   * actionKey 是本次动作的标识，同一动作重放时不会重复出票。
+   */
+  installmentReceiptPrinter?: Readonly<{
+    printAfterAction(details: InstallmentDetails, actionKey: string): Promise<unknown>;
+  }> | null;
   voucherIntents: InstallmentVoucherIntentVaultPort;
   /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
   lookupVoucherBalance?: VoucherBalanceLookup;
@@ -2395,6 +2402,10 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         "Installment lifecycle committed remotely but local settlement failed; recovery is required.",
       );
     }
+    if (persisted.kind === "void") {
+      // 作废后出一张标着已取消的分期小票；单独的「确认取货」不出票（与 WPF 一致）。
+      await this.printInstallmentReceiptAfterAction(details, persisted.operationGuid);
+    }
     return details;
   }
 
@@ -2889,6 +2900,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       });
       await this.acknowledgeCompletedAction(persisted.action.actionId);
       requireScopedLease(this.context.lease, this.context.terminal);
+      await this.printInstallmentReceiptAfterAction(details, persisted.action.actionId);
       return details;
     } catch (error) {
       if (
@@ -3572,6 +3584,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     });
     requireScopedLease(this.context.lease, this.context.terminal);
     await this.acknowledgeCompletedAction(action.actionId);
+    await this.printInstallmentReceiptAfterAction(claim.commit.details, action.actionId);
     return claim.commit.details;
   }
 
@@ -3902,8 +3915,30 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     await this.cacheDetails(details);
     await this.context.input.actionStore.complete({ actionId: persisted.action.actionId, expectedState: "BackendPending", terminal: this.context.terminal });
     await this.acknowledgeCompletedAction(persisted.action.actionId);
+    // 先出取消后的分期小票，再出退款券券面（与 WPF 顺序一致）；原路退没有券面，也有这张小票。
+    await this.printInstallmentReceiptAfterAction(details, persisted.action.actionId);
     await this.printRefundVouchersAfterCancel(details);
     return details;
+  }
+
+  // 与 WPF 对齐：分期动作成功后自动出分期小票；打印失败只能补打，绝不回滚或改写动作结果。
+  private async printInstallmentReceiptAfterAction(
+    details: InstallmentDetails,
+    actionKey: string,
+  ): Promise<void> {
+    const printer = this.context.input.installmentReceiptPrinter;
+    if (!printer) return;
+    try {
+      await printer.printAfterAction(details, actionKey);
+    } catch (error) {
+      // 动作已提交；打印异常留给分期管理补打，不向动作流程抛出。原始异常要进中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "print-receipt-after-action",
+        error,
+        context: { installmentGuid: details.installmentGuid },
+      });
+    }
   }
 
   // 与 WPF 对齐：取消（含恢复后完成）成功后自动出退款券；打印失败只能补打，绝不回滚或改写取消结果。

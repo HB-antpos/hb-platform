@@ -2776,9 +2776,13 @@ describe("SettingsScreen", () => {
     expect(screen.getByText("Receipt printer · Bluetooth LE")).toBeTruthy();
     expect(screen.getByText("Receipt & cash drawer")).toBeTruthy();
     // 开关叫「自动打印」并在卡片标题下说明它管哪些出票：只写「打印」看不出现金不自动出票、手动重打不受影响。
+    // 退款、分期、礼券的小票一律出票，不归这个开关管，说明里要写明。
     expect(screen.getByText("Auto print")).toBeTruthy();
     expect(
-      screen.getByText(/print automatically after card or voucher payments/),
+      screen.getByText(/print automatically after card payments, end-of-day close/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Refund, lay-by and voucher receipts always print/),
     ).toBeTruthy();
     expect(screen.getByTestId("settings-printer-footer")).toBeTruthy();
     expect(screen.queryByTestId("settings-scanner-test")).toBeNull();

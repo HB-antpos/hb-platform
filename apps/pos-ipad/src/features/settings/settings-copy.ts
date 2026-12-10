@@ -369,7 +369,7 @@ export const settingsEnglishCopy = {
     "Check the printer is switched on and near the {{device}}, then tap Connect & Save again.",
   "peripherals.receiptOptions": "Receipt & cash drawer",
   "peripherals.receiptOptionsHint":
-    "When on, receipts print automatically after card or voucher payments, returns, end-of-day close and cash in/out. Cash sales never print automatically. You can still reprint a receipt when this is off.",
+    "When on, receipts print automatically after card payments, end-of-day close and cash in/out. Refund, lay-by and voucher receipts always print, even when this is off. Cash sales never print automatically. You can still reprint a receipt when this is off.",
   "peripherals.saveNote":
     "Switches, paper width, receipt language, printer ID and store profile are applied together when you tap Save.",
   "peripherals.displayHint":
@@ -1292,7 +1292,7 @@ export const settingsChineseCopy = {
     "请确认打印机已开机并靠近 {{device}}，再点一次「连接并保存」。",
   "peripherals.receiptOptions": "小票与钱箱",
   "peripherals.receiptOptionsHint":
-    "开启后，刷卡或礼券付款、退货、日结、现金存取会自动出票。现金付款不自动出票；关闭后仍可手动重打小票。",
+    "开启后，刷卡付款、日结、现金存取会自动出票。退款、分期、礼券的小票不受这个开关影响，一律出票。现金付款不自动出票；关闭后仍可手动重打小票。",
   "peripherals.saveNote":
     "开关、纸宽、小票语言、设备 ID 和门店小票资料在点「保存」时一起生效。",
   "peripherals.displayHint": "在接到这台 {{device}} 的屏幕上向顾客显示购物车与合计。",

@@ -70,6 +70,86 @@ test("取消分期退款券以外部订单身份幂等入队，触发器只放�
   }
 });
 
+test("分期小票自动打印以外部订单身份按动作幂等入队，触发器只多放行这一个前缀", async () => {
+  const connection = new NodeSqliteConnection();
+  try {
+    await applyMigrations(connection, () => NOW);
+    const store = new SqliteFulfilmentStore(connection, {
+      encryptor: {
+        async encrypt(plaintext) {
+          return new TextEncoder().encode(plaintext);
+        },
+        async decrypt(ciphertext) {
+          return new TextDecoder().decode(ciphertext);
+        },
+      },
+      nowIso: () => NOW,
+      createPrintJobId: () => "unused",
+    });
+    const installmentGuid = "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d99";
+    const input = {
+      jobId: "installment-receipt:action-create-1",
+      installmentGuid,
+      printerId: "printer-1",
+      receiptBytes: Uint8Array.of(9, 8, 7),
+    } as const;
+
+    assert.equal(await store.enqueueInstallmentReceiptPrintJob(input), "created");
+    // 同一动作重放（打印时间不同、字节不同）视为已入队，不重复出票。
+    assert.equal(
+      await store.enqueueInstallmentReceiptPrintJob({ ...input, receiptBytes: Uint8Array.of(1) }),
+      "existing",
+    );
+    // 同一分期单的另一个动作（例如后来的还款）各出各的一张。
+    assert.equal(
+      await store.enqueueInstallmentReceiptPrintJob({
+        ...input,
+        jobId: "installment-receipt:action-repayment-2",
+      }),
+      "created",
+    );
+    const queued = (await store.listQueuedPrintJobs()).filter(
+      (item) => item.externalOrderGuid === installmentGuid,
+    );
+    assert.deepEqual(
+      queued.map((item) => [item.jobId, item.orderGuid, item.isReprint]).sort(),
+      [
+        ["installment-receipt:action-create-1", installmentGuid, false],
+        ["installment-receipt:action-repayment-2", installmentGuid, false],
+      ],
+    );
+
+    // 任务号必须带固定前缀且前缀后有动作标识；同一任务号不能挂到别的分期单上。
+    for (const jobId of ["other:action-1", "installment-receipt:"]) {
+      await assert.rejects(
+        () => store.enqueueInstallmentReceiptPrintJob({ ...input, jobId }),
+        /job id is invalid/,
+      );
+    }
+    await assert.rejects(
+      () => store.enqueueInstallmentReceiptPrintJob({
+        ...input,
+        installmentGuid: "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d00",
+      }),
+      /does not match frozen material/,
+    );
+    // 其他外部订单身份的非重打任务仍被迁移触发器拒绝（前缀差一个字符也不行）。
+    await assert.rejects(
+      () => connection.run(
+        `INSERT INTO print_jobs (
+          job_id, order_guid, external_order_guid, state, printer_id,
+          receipt_ciphertext, is_reprint, retry_count, last_error_code,
+          created_at_iso, updated_at_iso
+        ) VALUES ('installment-receipt-x', NULL, ?, 'Queued', 'printer-1', ?, 0, 0, NULL, ?, ?)`,
+        [installmentGuid, Uint8Array.of(1), NOW, NOW],
+      ),
+      /PRINT_JOB_EXTERNAL_ORDER_INVALID/,
+    );
+  } finally {
+    await connection.close();
+  }
+});
+
 test("礼券余额打印任务按稳定 jobId 幂等入队且校验冻结字节", async () => {
   const connection = new NodeSqliteConnection();
   try {

@@ -7847,6 +7847,35 @@ const M63 = `
 ALTER TABLE payment_attempts ADD COLUMN provider_request_reference TEXT NULL;
 `;
 
+/**
+ * M64：分期动作（新建首付、还款、取消、作废）完成后自动出一张分期小票。分期单不在 local_orders，
+ * 以 external_order_guid 记 installmentGuid。在 M49 的基础上再放行 job_id 以
+ * 'installment-receipt:' 为前缀的非重打自动任务；其余外部订单身份仍然拒绝。
+ * 只是把触发器放宽一个前缀，不动表结构和已有数据。
+ */
+const M64 = `
+DROP TRIGGER IF EXISTS trg_print_jobs_external_order_insert_valid;
+
+CREATE TRIGGER trg_print_jobs_external_order_insert_valid
+BEFORE INSERT ON print_jobs
+FOR EACH ROW
+WHEN NEW.external_order_guid IS NOT NULL
+  AND (
+    NEW.order_guid IS NOT NULL
+    OR (
+      NEW.is_reprint <> 1
+      AND SUBSTR(NEW.job_id, 1, 27) <> 'installment-refund-voucher:'
+      AND SUBSTR(NEW.job_id, 1, 20) <> 'installment-receipt:'
+    )
+    OR TYPEOF(NEW.external_order_guid) <> 'text'
+    OR LENGTH(TRIM(NEW.external_order_guid)) = 0
+    OR LENGTH(NEW.external_order_guid) > 128
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'PRINT_JOB_EXTERNAL_ORDER_INVALID');
+END;
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -7910,6 +7939,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 60, name: "M60_special_product_categories", sql: M60 },  { version: 61, name: "M61_cash_movements", sql: M61_CASH_MOVEMENTS },
   { version: 62, name: "M62_installment_action_parking", sql: M62 },
   { version: 63, name: "M63_payment_request_reference", sql: M63 },
+  { version: 64, name: "M64_installment_receipt_auto_print_jobs", sql: M64 },
 ];
 
 export async function applyMigrations(

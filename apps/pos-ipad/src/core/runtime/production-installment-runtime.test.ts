@@ -3499,6 +3499,144 @@ test("取消退款完成后才打印退款券；打印异常不影响取消结�
   }
 });
 
+test("新建首付、还款、取消、作废完成后自动出分期小票，单独确认取货不出", async () => {
+  const recorder = () => {
+    const prints: { installmentGuid: string; status: string; actionKey: string }[] = [];
+    return {
+      prints,
+      printer: {
+        async printAfterAction(printed: InstallmentDetails, actionKey: string) {
+          prints.push({
+            installmentGuid: printed.installmentGuid,
+            status: printed.status,
+            actionKey,
+          });
+        },
+      },
+    };
+  };
+
+  // 新建首付：打印发生在本地 action 完成之后，任务标识就是这次动作的 actionId。
+  const created = recorder();
+  const createHarnessResult = createHarness({ installmentReceiptPrinter: created.printer });
+  const createPresenter = createHarnessResult.runtime.createPresenter();
+  fillCreate(createPresenter);
+  await createPresenter.create();
+  assert.equal(created.prints.length, 1);
+  assert.ok(createHarnessResult.events.includes("action-complete"));
+  assert.equal(
+    created.prints[0]?.actionKey,
+    createHarnessResult.payments.actions[0]?.actionId,
+  );
+
+  // 还款。
+  const repaid = recorder();
+  const repayHarness = createHarness({ installmentReceiptPrinter: repaid.printer });
+  await workflowOf(repayHarness.runtime.createPresenter()).addRepayment({
+    installmentGuid: "installment-1",
+    amountCents: 1_000,
+    method: "card",
+    cardProvider: "square",
+    voucherReference: null,
+    voucherReservationToken: null,
+  });
+  assert.equal(repaid.prints.length, 1);
+  assert.equal(repaid.prints[0]?.installmentGuid, "installment-1");
+  assert.equal(
+    repaid.prints[0]?.actionKey,
+    repayHarness.payments.actions[0]?.actionId,
+  );
+
+  // 取消退款：先出取消后的分期小票，再出退款券券面。
+  const order: string[] = [];
+  const cancelHarness = createHarness({
+    installmentReceiptPrinter: {
+      async printAfterAction(printed, actionKey) {
+        order.push(`receipt:${printed.status}:${actionKey}`);
+      },
+    },
+    refundVoucherPrinter: {
+      async printAfterCancel() {
+        order.push("vouchers");
+      },
+    },
+  });
+  const cancelPresenter = cancelHarness.runtime.createPresenter();
+  await cancelPresenter.select("installment-1");
+  await cancelPresenter.cancelWithRefund();
+  assert.deepEqual(order, [
+    `receipt:Cancelled:${cancelHarness.payments.actions[0]?.actionId}`,
+    "vouchers",
+  ]);
+
+  // 作废：出一张已取消的分期小票，任务标识是这次作废操作的 operationGuid。
+  const voided = recorder();
+  const voidHarness = createHarness({ installmentReceiptPrinter: voided.printer });
+  await workflowOf(voidHarness.runtime.createPresenter()).void({
+    installmentGuid: "installment-1",
+    reason: "duplicate",
+  });
+  assert.equal(voided.prints.length, 1);
+  assert.equal(voided.prints[0]?.status, "Cancelled");
+  assert.equal(
+    voided.prints[0]?.actionKey,
+    voidHarness.actionStore.lifecycleCandidates[0]?.operationGuid,
+  );
+
+  // 单独确认取货没有钱和商品变化，不出票（与 WPF 一致）。
+  const pickedUp = recorder();
+  const pickupHarness = createHarness({ installmentReceiptPrinter: pickedUp.printer });
+  pickupHarness.api.detailsResponse = details({ status: "PaidOff" });
+  await workflowOf(pickupHarness.runtime.createPresenter()).confirmPickup({
+    installmentGuid: "installment-1",
+    note: null,
+  });
+  assert.equal(pickupHarness.api.pickupCalls.length, 1);
+  assert.deepEqual(pickedUp.prints, []);
+});
+
+test("分期小票自动打印抛错不影响动作结果，也不挡住后面的退款券券面", async () => {
+  const failing = {
+    async printAfterAction(): Promise<never> {
+      throw new Error("printer offline");
+    },
+  };
+
+  const repayHarness = createHarness({ installmentReceiptPrinter: failing });
+  const repaid = await workflowOf(repayHarness.runtime.createPresenter()).addRepayment({
+    installmentGuid: "installment-1",
+    amountCents: 1_000,
+    method: "card",
+    cardProvider: "square",
+    voucherReference: null,
+    voucherReservationToken: null,
+  });
+  assert.equal(repaid.installmentGuid, "installment-1");
+  assert.equal(await repayHarness.runtime.hasRecoveryRequired(), false);
+
+  let voucherPrints = 0;
+  const cancelHarness = createHarness({
+    installmentReceiptPrinter: failing,
+    refundVoucherPrinter: {
+      async printAfterCancel() {
+        voucherPrints += 1;
+      },
+    },
+  });
+  const presenter = cancelHarness.runtime.createPresenter();
+  await presenter.select("installment-1");
+  await presenter.cancelWithRefund();
+  assert.equal(presenter.getState().statusCode, "cancel-complete");
+  assert.equal(voucherPrints, 1);
+
+  const voidHarness = createHarness({ installmentReceiptPrinter: failing });
+  await workflowOf(voidHarness.runtime.createPresenter()).void({
+    installmentGuid: "installment-1",
+    reason: "duplicate",
+  });
+  assert.equal(await voidHarness.runtime.hasRecoveryRequired(), false);
+});
+
 test("取消 claim 指纹与后端/WPF 共享固定 golden vector，并忽略输入付款顺序", async () => {
   const installmentGuid = "11111111-1111-4111-8111-111111111111";
   const sourceGuids = [
@@ -5400,6 +5538,9 @@ function createHarness(options: Readonly<{
   refundVoucherPrinter?: Readonly<{
     printAfterCancel(installmentGuid: string, orderLabel: string): Promise<unknown>;
   }>;
+  installmentReceiptPrinter?: Readonly<{
+    printAfterAction(details: InstallmentDetails, actionKey: string): Promise<unknown>;
+  }>;
   cacheUpsertFailsOnce?: boolean;
   lifecycleCompleteFailsOnce?: boolean;
   useAtomicFinalizer?: boolean;
@@ -5491,6 +5632,9 @@ function createHarness(options: Readonly<{
       : {}),
     ...(options.refundVoucherPrinter
       ? { refundVoucherPrinter: options.refundVoucherPrinter }
+      : {}),
+    ...(options.installmentReceiptPrinter
+      ? { installmentReceiptPrinter: options.installmentReceiptPrinter }
       : {}),
     voucherIntents,
     sha256Hex: async (material: string) => {
