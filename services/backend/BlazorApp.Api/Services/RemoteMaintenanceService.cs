@@ -116,9 +116,9 @@ public sealed class RemoteMaintenanceService
                 LastSeenAtUtc = x.LastSeenAtUtc, RegisteredAtUtc = x.RegisteredAtUtc
             })
             .ToListAsync();
-        await ApplyCurrentRegistrationAsync(rows, cancellationToken);
+        var visible = await ApplyCurrentRegistrationAsync(rows, cancellationToken);
 
-        IEnumerable<RemoteMaintenanceDevice> matched = rows;
+        IEnumerable<RemoteMaintenanceDevice> matched = visible;
         var keyword = Normalize(query.Keyword, 120);
         if (!string.IsNullOrWhiteSpace(keyword))
         {
@@ -144,33 +144,57 @@ public sealed class RemoteMaintenanceService
     }
 
     /// <summary>
-    /// 把列表行的登记 ID、分店和设备号换成这台设备当前的登记（与公司通讯录同一套解析）。
+    /// 把列表行的登记 ID、分店和设备号换成这台设备当前的登记（与公司通讯录同一套解析），并去掉已经失效的行。
     /// 快照里的值只在收银端对账成功时才更新，设备换店后没人登录就一直是旧分店；这里每次读取都现算，不写回快照。
-    /// 解析不出的行（设备已停用、没有完整换店记录）和 POSM 查询失败时保留快照里的值，列表照常返回。
+    /// 失效的行 = 解析不到当前登记，且快照记下的那条登记已停用或已不存在（设备停用，或安卓平板换店后留下的旧行）。
+    /// 这种行通讯录不收、密码也读不了，列表里不再显示；只是不显示，不改数据，登记重新启用后会自动回来。
+    /// 解析不出但登记仍启用的行保留快照里的值；POSM 查询失败时全部照常返回，不隐藏任何行。
     /// </summary>
-    private async Task ApplyCurrentRegistrationAsync(
+    private async Task<IReadOnlyList<RemoteMaintenanceDevice>> ApplyCurrentRegistrationAsync(
         IReadOnlyList<RemoteMaintenanceDevice> rows, CancellationToken cancellationToken)
     {
-        if (rows.Count == 0) return;
+        if (rows.Count == 0) return rows;
         Dictionary<Guid, POSM_设备注册信息表> registrations;
+        HashSet<int> enabledSnapshotRegistrationIds;
         try
         {
             registrations = await RemoteMaintenanceRegistrationResolver.ResolveAsync(_posmContext, rows, cancellationToken);
+            // 只对解析不出的行补查一次：快照记下的登记是否还启用。正常情况下这批很少（个位数）。
+            var unresolvedRegistrationIds = rows
+                .Where(row => !registrations.ContainsKey(row.Id))
+                .Select(row => row.DeviceRegistrationId)
+                .Distinct()
+                .ToArray();
+            enabledSnapshotRegistrationIds = unresolvedRegistrationIds.Length == 0
+                ? []
+                : (await _posmContext.Db.Queryable<POSM_设备注册信息表>()
+                    .Where(x => unresolvedRegistrationIds.Contains(x.ID) && x.设备状态 == EnabledDeviceStatus)
+                    .Select(x => x.ID)
+                    .ToListAsync()).ToHashSet();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "读取设备当前登记失败，远程维护列表沿用快照里的分店和设备号");
-            return;
+            return rows;
         }
 
+        var visible = new List<RemoteMaintenanceDevice>(rows.Count);
         foreach (var row in rows)
         {
-            if (!registrations.TryGetValue(row.Id, out var registration)) continue;
-            row.DeviceRegistrationId = registration.ID;
-            row.StoreCode = Normalize(registration.分店代码, 50) ?? row.StoreCode;
-            row.DeviceCode = Normalize(registration.系统设备编号, 100) ?? row.DeviceCode;
+            if (registrations.TryGetValue(row.Id, out var registration))
+            {
+                row.DeviceRegistrationId = registration.ID;
+                row.StoreCode = Normalize(registration.分店代码, 50) ?? row.StoreCode;
+                row.DeviceCode = Normalize(registration.系统设备编号, 100) ?? row.DeviceCode;
+                visible.Add(row);
+            }
+            else if (enabledSnapshotRegistrationIds.Contains(row.DeviceRegistrationId))
+            {
+                visible.Add(row);
+            }
         }
+        return visible;
     }
 
     private static bool ContainsIgnoreCase(string? value, string keyword) =>
