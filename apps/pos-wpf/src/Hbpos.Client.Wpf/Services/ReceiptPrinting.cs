@@ -21,7 +21,9 @@ public enum ReceiptPrintReason
     Test,
     // 中文注释：用了代金券（付款或退成退款券）的销售/退款，收款完成后自动出普通小票（随后再出券面/余额凭证）。
     // 放在末尾，避免改动既有成员的数值。
-    VoucherOrderAuto
+    VoucherOrderAuto,
+    // 中文注释：不含卡、不含退款券的退款（即纯现金退款）完成后自动出退款小票。同样放在末尾。
+    RefundAuto
 }
 
 public enum ReceiptPrintElementKind
