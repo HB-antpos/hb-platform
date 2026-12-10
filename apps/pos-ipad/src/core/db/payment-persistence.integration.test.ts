@@ -40,7 +40,10 @@ import { SqliteReturnApiAttemptStore } from "./sqlite-return-api-attempt-store";
 import { ProductionReturnOnlineRefundRouter } from "../runtime/production-return-online-refund-router";
 import { SqliteReturnCapacityVault } from "./sqlite-return-capacity-vault";
 import { SqliteReturnExecutionLedger } from "./sqlite-return-execution-ledger";
-import { SqliteReturnFulfilmentPlanStore } from "./sqlite-return-fulfilment-plan-store";
+import {
+  RETURN_FULFILMENT_PENDING_MAX_AGE_MS,
+  SqliteReturnFulfilmentPlanStore,
+} from "./sqlite-return-fulfilment-plan-store";
 import { SqliteVoucherPreparationStore } from "./sqlite-voucher-preparation-store";
 import { SqliteVoucherProtectedTokenStore } from "./sqlite-voucher-protected-token-store";
 
@@ -4029,6 +4032,18 @@ test("真实 SQLite：退货多 allocation 在 provider 前耐久绑定，Unknow
       () => T2,
     );
     assert.equal((await fulfilmentPlans.listPending())[0]?.actionId, draft.actionId);
+    // 补做只管最近 12 小时：时钟走到时间窗之外后，这条计划不再被自动列出（仍留在库里）。
+    const createdAtIso = (await fulfilmentPlans.get(draft.actionId))!.createdAtIso;
+    const clockAt = (offsetMs: number) =>
+      new SqliteReturnFulfilmentPlanStore(connection, encryptor, () =>
+        new Date(
+          Date.parse(createdAtIso) +
+            RETURN_FULFILMENT_PENDING_MAX_AGE_MS +
+            offsetMs,
+        ).toISOString(),
+      );
+    assert.equal((await clockAt(0).listPending()).length, 1);
+    assert.equal((await clockAt(1).listPending()).length, 0);
     const materialization = {
       actionId: draft.actionId,
       expectedReturnOrderGuid: draft.returnOrderGuid,

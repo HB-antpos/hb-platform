@@ -4814,8 +4814,12 @@ function receiptPreviewSettings(
 }
 
 /**
- * 每次退货履约物化只读取一次当前持久化设置。未明确启用打印或外设身份
- * 损坏时保持 plan pending，由设置页修复后人工重试，不能猜测旧打印机。
+ * 每次退货履约物化只读取一次当前持久化设置。外设身份损坏（没配好打印机）时保持
+ * plan pending，由设置页修复后人工重试，不能猜测旧打印机。
+ *
+ * 这里故意不看设置页的「打印」开关（printEnabled）：退款小票、退款券券面、取消分期的券面、
+ * 代金券余额凭证都是顾客必须拿到的凭据，只要配了打印机就一律出票。那个开关只管普通刷卡销售。
+ *
  * 同时带出总部下发的退款券使用说明正文（空串 = 未定制）；导出仅供测试核对冻结设置的字段映射。
  */
 export function returnReceiptSettings(
@@ -4824,7 +4828,7 @@ export function returnReceiptSettings(
   return {
     async getFrozenReturnReceiptSettings() {
       const current = await settings.get();
-      if (!current.printEnabled || !isValidPeripheralId(current.peripheralId)) {
+      if (!isValidPeripheralId(current.peripheralId)) {
         return null;
       }
       return {

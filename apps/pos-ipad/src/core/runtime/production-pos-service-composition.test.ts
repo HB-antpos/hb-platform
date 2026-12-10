@@ -4281,7 +4281,7 @@ test("设置页本机填写券使用说明与分期条款（未下发）→ 保�
   presenter.destroy();
 });
 
-test("冻结设置映射：打印未启用时退款券设置为 null（保持 plan pending），外设损坏时分期补打设置为 null", async () => {
+test("冻结设置映射：退款 / 退款券设置不看打印开关，外设损坏时为 null（保持 plan pending）；外设损坏时分期补打设置为 null", async () => {
   const frozenFor = (overrides: Partial<ReceiptPrinterSettings>) => ({
     get: async (): Promise<ReceiptPrinterSettings> => ({
       ...BASE_RECEIPT_SETTINGS,
@@ -4291,8 +4291,17 @@ test("冻结设置映射：打印未启用时退款券设置为 null（保持 pl
     }),
   });
 
+  // 「打印」开关关着：退款小票、退款券券面、余额凭证照样拿得到冻结设置（一律出票）。
+  const switchedOff = await returnReceiptSettings(
+    frozenFor({ printEnabled: false }),
+  ).getFrozenReturnReceiptSettings();
+  assert.equal(switchedOff?.printerId, "printer-1");
+  assert.equal(switchedOff?.voucherTerms, "Voucher rule.");
+  // 没配好打印机才拿不到设置：不能猜测旧打印机。
   assert.equal(
-    await returnReceiptSettings(frozenFor({ printEnabled: false })).getFrozenReturnReceiptSettings(),
+    await returnReceiptSettings(
+      frozenFor({ printEnabled: true, peripheralId: null }),
+    ).getFrozenReturnReceiptSettings(),
     null,
   );
   assert.equal(

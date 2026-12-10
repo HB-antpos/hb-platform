@@ -50,7 +50,8 @@ implements PaymentCompletionProjectionPort {
 
 /**
  * 当前设置只决定新建履约任务；已经排队的任务仍使用 SQLCipher 中冻结的 bytes。
- * 普通混合现金不自动打印，但符合 WPF 流程的卡/券完成可按打印开关排队。
+ * 普通混合现金不自动打印；刷卡完成按「打印」开关排队；代金券完成一律排队（不看开关，
+ * 与 WPF 一致：用券的小票是顾客核对扣款的凭据），仍要求配了打印机。
  */
 export class PersistedPaymentCompletionSettings
 implements PaymentCompletionSettingsPort {
@@ -66,7 +67,7 @@ implements PaymentCompletionSettingsPort {
       automaticPrint: {
         cash: false,
         card: settings.printEnabled,
-        voucher: settings.printEnabled,
+        voucher: true,
       },
       cashDrawerEnabled: settings.drawerEnabled,
       cashDrawerPermissionAllowed: this.session.canOpenCashDrawer(),
