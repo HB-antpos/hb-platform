@@ -70,6 +70,67 @@ public sealed class CustomerDisplayViewModelTests
     }
 
     [Fact]
+    public void Receipt_qr_suspends_advertisement_playback_until_it_is_hidden()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+        viewModel.LoadAdvertisements([
+            CreateAdvertisement("video-1", "video", "https://cdn.example.com/video-1.mp4"),
+            CreateAdvertisement("image-1", "image", "https://cdn.example.com/image-1.png")
+        ]);
+        var changed = new List<string?>();
+        viewModel.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.False(viewModel.IsAdvertisementPlaybackSuspended);
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 7m, 7m)],
+            Subtotal: 7m,
+            SavingsAmount: 0m,
+            ChangeAmount: null,
+            IsRefund: false));
+
+        // 二维码一出现就要通知视图停广告：视频广告的原生子窗口画在 WPF 之上，不停就会把二维码盖住。
+        Assert.True(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.Contains(nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended), changed);
+
+        // 展示期间轮播照常能切到下一条（列表刷新、过期剔除都会触发），但暂停状态不变，视图不会开播。
+        viewModel.AdvanceAdvertisement();
+        Assert.True(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.NotNull(viewModel.CurrentAdvertisement);
+
+        changed.Clear();
+        viewModel.HideReceiptQr();
+
+        // 收起后要再通知一次，视图据此从当前这条广告重新开始播。
+        Assert.False(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.Contains(nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended), changed);
+        Assert.True(viewModel.IsAdvertisementAvailable);
+        Assert.NotNull(viewModel.CurrentAdvertisement);
+    }
+
+    [Fact]
+    public void CustomerDisplayView_stops_advertisement_playback_while_receipt_qr_is_showing()
+    {
+        var (_, codeBehind) = ReadCustomerDisplayViewFiles();
+
+        // 暂停状态变化必须触发重新评估播放：出现时停、收起时恢复。
+        Assert.Contains("or nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended))", codeBehind);
+
+        // 暂停判断要排在「按素材类型开播」之前，并且走停止分支（停播放器、销毁原生子窗口）。
+        var refreshStart = codeBehind.IndexOf("private void RefreshAdvertisementPlayback()", StringComparison.Ordinal);
+        var refreshEnd = codeBehind.IndexOf("private void ShowImageAdvertisement(", StringComparison.Ordinal);
+        Assert.True(refreshStart >= 0 && refreshEnd > refreshStart);
+        var refreshBody = codeBehind[refreshStart..refreshEnd];
+        var suspendedCheck = refreshBody.IndexOf("_viewModel?.IsAdvertisementPlaybackSuspended == true", StringComparison.Ordinal);
+        var stop = refreshBody.IndexOf("StopAdvertisementPlayback();", StringComparison.Ordinal);
+        var showVideo = refreshBody.IndexOf("ShowVideoAdvertisement(mediaUrl);", StringComparison.Ordinal);
+        var showImage = refreshBody.IndexOf("ShowImageAdvertisement(mediaUrl);", StringComparison.Ordinal);
+        Assert.True(suspendedCheck >= 0, "RefreshAdvertisementPlayback 必须检查 IsAdvertisementPlaybackSuspended");
+        Assert.True(suspendedCheck < stop && stop < showVideo && stop < showImage);
+    }
+
+    [Fact]
     public void Receipt_qr_screen_uses_refund_wording_and_no_change_for_card_payments()
     {
         var viewModel = new CustomerDisplayViewModel();

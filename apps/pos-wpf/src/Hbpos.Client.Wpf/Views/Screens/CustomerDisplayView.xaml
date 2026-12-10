@@ -320,8 +320,9 @@
             </Border>
 
             <!-- 付款完成后的小票二维码：收银员在成功卡片上点了「显示小票二维码」才出现。
-                 此时商品行非空，广告固定在右侧这一格（见 ApplyPromotionLayout），这块不透明面板叠在广告之上把它盖住；
-                 广告视频本身静音，被盖住期间继续播放不会出声。
+                 此时商品行非空，广告固定在右侧这一格（见 ApplyPromotionLayout），这块不透明面板叠在广告位之上。
+                 Panel.ZIndex 只盖得住图片广告：视频广告由原生子窗口播放，永远画在 WPF 内容之上，
+                 所以二维码展示期间广告整体暂停（见 CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended），收起后恢复。
                  内容按 400 宽设计，窄画布（4:3 屏右侧只有约 300 宽）时由 Viewbox 整块等比缩小，二维码不裁切。 -->
             <Border x:Name="ReceiptQrPanel"
                     Grid.Row="1"
