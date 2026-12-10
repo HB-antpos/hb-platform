@@ -238,11 +238,24 @@ public sealed class CustomerDisplayOrchestratorTests
             }),
             TimeSpan.FromMilliseconds(25));
         var customerDisplay = new CustomerDisplayViewModel();
+        var session = CreateSession();
+        var cart = new PosCartService();
 
-        orchestrator.LoadFromCart(customerDisplay, CreateSession(), new PosCartService());
+        try
+        {
+            orchestrator.LoadFromCart(customerDisplay, session, cart);
 
-        await secondRefresh.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
-        Assert.True(callCount >= 2);
+            await secondRefresh.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+            Assert.True(callCount >= 2);
+        }
+        finally
+        {
+            // 必须把这里启动的周期刷新停掉：编排器没有 Dispose，生产里靠"客屏关闭"取消刷新。
+            // 不停的话，这个 25 毫秒间隔的循环会一直跑到测试进程退出，每次往进程级的 ConsoleLog
+            // 打两行日志（整轮测试累计上万次），成为其他依赖全局日志状态的测试的并发干扰源。
+            // 走公开的关闭路径取消：取消后 PeriodicTimer 的等待立即结束，循环不会再开始下一轮。
+            orchestrator.SetMode(CustomerDisplayWindowMode.Closed, customerDisplay, session, cart, owner: null);
+        }
     }
 
     [Fact]
