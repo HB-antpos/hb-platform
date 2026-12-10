@@ -131,16 +131,136 @@ public sealed class RemoteMaintenanceRebindPrepareTests
         Assert.False((await fixture.RowAsync(currentRow.Id)).IsDeleted);
     }
 
+    [Fact]
+    public async Task List_AfterRebind_ShowsCurrentStoreBeforeAnyReconcile()
+    {
+        using var fixture = new RebindFixture();
+        var (source, target) = await fixture.AddReboundRegistrationsAsync();
+        var committed = await fixture.AddCommittedRowAsync(source);
+
+        var result = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+
+        // 收银端还没对账过（没人登录），列表也要按当前登记显示新分店。
+        Assert.True(result.Success, result.Code);
+        var item = Assert.Single(result.Data!.Items);
+        Assert.Equal(committed.Id, item.Id);
+        Assert.Equal(target.ID, item.DeviceRegistrationId);
+        Assert.Equal("1016", item.StoreCode);
+        Assert.Equal("POS_1016_0738", item.DeviceCode);
+        // 只是读取时现算，不改写安装快照：登记 ID 的迁移仍只由 prepare 在核对操作号后进行。
+        var row = await fixture.RowAsync(committed.Id);
+        Assert.Equal(source.ID, row.DeviceRegistrationId);
+        Assert.Equal("1012", row.StoreCode);
+    }
+
+    [Fact]
+    public async Task List_StoreFilterAndKeyword_MatchCurrentStore()
+    {
+        using var fixture = new RebindFixture();
+        var (source, _) = await fixture.AddReboundRegistrationsAsync();
+        await fixture.AddCommittedRowAsync(source);
+
+        var byNewStore = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { StoreCode = "1016" });
+        var byOldStore = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { StoreCode = "1012" });
+        var byNewCode = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { Keyword = "pos_1016" });
+        var byOldCode = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { Keyword = "POS_1012_0715" });
+        var byComputer = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { Keyword = "desktop-test" });
+
+        // 筛选和显示用同一份身份，不能出现「筛旧分店却列出一台显示新分店的机器」。
+        Assert.Equal(1, byNewStore.Data!.Total);
+        Assert.Single(byNewStore.Data.Items);
+        Assert.Equal(0, byOldStore.Data!.Total);
+        Assert.Empty(byOldStore.Data.Items);
+        Assert.Equal(1, byNewCode.Data!.Total);
+        Assert.Equal(0, byOldCode.Data!.Total);
+        Assert.Equal(1, byComputer.Data!.Total);
+    }
+
+    [Fact]
+    public async Task List_WithoutRebindEvidence_KeepsSnapshotStore()
+    {
+        using var fixture = new RebindFixture();
+        var source = await fixture.AddRegistrationAsync("1012", "POS_1012_0715", "source-auth", status: 0);
+        await fixture.AddRegistrationAsync("1016", "POS_1016_0738", "target-auth", status: 1);
+        var committed = await fixture.AddCommittedRowAsync(source);
+
+        var result = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+
+        // 证明不了是同一次换店时不猜，保留安装时记下的分店。
+        var item = Assert.Single(result.Data!.Items);
+        Assert.Equal(source.ID, item.DeviceRegistrationId);
+        Assert.Equal("1012", item.StoreCode);
+        Assert.Equal("POS_1012_0715", item.DeviceCode);
+        Assert.Equal(committed.Id, item.Id);
+    }
+
+    [Fact]
+    public async Task List_PagesAfterFilteringOnCurrentStore()
+    {
+        using var fixture = new RebindFixture();
+        var (source, _) = await fixture.AddReboundRegistrationsAsync();
+        await fixture.AddCommittedRowAsync(source, rustdeskId: "100000001");
+        // 另外三台没换过店的设备，其中两台本来就在 1016。
+        var second = await fixture.AddRegistrationAsync("1016", "POS_1016_0002", "auth-2", status: 1, hardwareId: "hw-2");
+        var third = await fixture.AddRegistrationAsync("1016", "POS_1016_0003", "auth-3", status: 1, hardwareId: "hw-3");
+        var other = await fixture.AddRegistrationAsync("1020", "POS_1020_0001", "auth-4", status: 1, hardwareId: "hw-4");
+        await fixture.AddCommittedRowAsync(second, rustdeskId: "100000002");
+        await fixture.AddCommittedRowAsync(third, rustdeskId: "100000003");
+        await fixture.AddCommittedRowAsync(other, rustdeskId: "100000004");
+
+        var all = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+        var firstPage = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { StoreCode = "1016", Page = 1, PageSize = 2 });
+        var secondPage = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { StoreCode = "1016", Page = 2, PageSize = 2 });
+
+        Assert.Equal(4, all.Data!.Total);
+        // 总数是筛选后的总数，换店过来的那台算在 1016 里。
+        Assert.Equal(3, firstPage.Data!.Total);
+        Assert.Equal(2, firstPage.Data.Items.Count);
+        Assert.Equal(3, secondPage.Data!.Total);
+        Assert.Single(secondPage.Data.Items);
+        var listed = firstPage.Data.Items.Concat(secondPage.Data.Items).Select(x => x.DeviceCode).OrderBy(x => x).ToArray();
+        Assert.Equal(["POS_1016_0002", "POS_1016_0003", "POS_1016_0738"], listed);
+    }
+
+    [Fact]
+    public async Task List_WhenRegistrationLookupFails_FallsBackToSnapshot()
+    {
+        using var fixture = new RebindFixture(posmUnavailable: true);
+        var (source, _) = await fixture.AddReboundRegistrationsAsync();
+        var committed = await fixture.AddCommittedRowAsync(source);
+
+        var result = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+
+        // POSM 查不了时列表不能跟着报错，退回快照里的分店。
+        Assert.True(result.Success, result.Code);
+        var item = Assert.Single(result.Data!.Items);
+        Assert.Equal(committed.Id, item.Id);
+        Assert.Equal("1012", item.StoreCode);
+        Assert.Equal("POS_1012_0715", item.DeviceCode);
+    }
+
     private sealed class RebindFixture : IDisposable
     {
         private static readonly DateTime InstalledAtUtc = new(2026, 10, 17, 7, 18, 5, DateTimeKind.Utc);
         private readonly string _artifactPath = Path.GetTempFileName();
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        // 模拟 POSM 库查不了：另开一个没有任何表的内存库给服务的 POSM 上下文用。
+        private readonly SqlSugarClient? _emptyPosmDb;
         private readonly SqlSugarClient _db;
         private readonly RemoteMaintenanceService _service;
 
-        public RebindFixture()
+        public RebindFixture(bool posmUnavailable = false)
         {
+            if (posmUnavailable)
+            {
+                _emptyPosmDb = new SqlSugarClient(new ConnectionConfig
+                {
+                    ConnectionString = "Data Source=:memory:",
+                    DbType = SqlSugar.DbType.Sqlite,
+                    IsAutoCloseConnection = false,
+                    InitKeyType = InitKeyType.Attribute,
+                });
+            }
             _connection.Open();
             _db = new SqlSugarClient(new ConnectionConfig
             {
@@ -248,7 +368,7 @@ public sealed class RemoteMaintenanceRebindPrepareTests
             };
             _service = new RemoteMaintenanceService(
                 CreateContext<SqlSugarContext>(_db),
-                CreateContext<POSMSqlSugarContext>(_db),
+                CreateContext<POSMSqlSugarContext>(_emptyPosmDb ?? (ISqlSugarClient)_db),
                 null!,
                 Options.Create(new RemoteMaintenanceOptions
                 {
@@ -263,12 +383,15 @@ public sealed class RemoteMaintenanceRebindPrepareTests
         public Task<RemoteMaintenanceResult<RemoteMaintenancePrepareResponseDto>> PrepareAsync(Guid operationId) =>
             _service.PrepareAsync(new RemoteMaintenancePrepareInternalRequest(operationId, HardwareId, "DESKTOP-TEST"));
 
+        public Task<RemoteMaintenanceResult<RemoteMaintenanceDeviceListResponseDto>> ListAsync(
+            RemoteMaintenanceDeviceQueryDto query) => _service.ListAsync(query);
+
         public async Task<POSM_设备注册信息表> AddRegistrationAsync(
-            string storeCode, string deviceCode, string authorizationCode, int status)
+            string storeCode, string deviceCode, string authorizationCode, int status, string hardwareId = HardwareId)
         {
             var row = new POSM_设备注册信息表
             {
-                设备硬件识别码 = HardwareId,
+                设备硬件识别码 = hardwareId,
                 系统设备编号 = deviceCode,
                 分店代码 = storeCode,
                 设备类型 = "POS",
@@ -310,17 +433,17 @@ public sealed class RemoteMaintenanceRebindPrepareTests
         }
 
         public async Task<RemoteMaintenanceDevice> AddCommittedRowAsync(
-            POSM_设备注册信息表 registration, Guid? operationId = null)
+            POSM_设备注册信息表 registration, Guid? operationId = null, string rustdeskId = "337614965")
         {
             var row = new RemoteMaintenanceDevice
             {
                 Id = Guid.NewGuid(),
                 DeviceRegistrationId = registration.ID,
-                HardwareId = HardwareId,
+                HardwareId = registration.设备硬件识别码,
                 StoreCode = registration.分店代码!,
                 DeviceCode = registration.系统设备编号,
                 ComputerName = "DESKTOP-TEST",
-                RustdeskId = "337614965",
+                RustdeskId = rustdeskId,
                 ClientVersion = "1.4.9",
                 ServiceStatus = "running",
                 RegisteredAtUtc = InstalledAtUtc,
@@ -369,6 +492,7 @@ public sealed class RemoteMaintenanceRebindPrepareTests
         public void Dispose()
         {
             _db.Dispose();
+            _emptyPosmDb?.Dispose();
             _connection.Dispose();
             File.Delete(_artifactPath);
         }

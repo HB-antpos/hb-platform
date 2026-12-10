@@ -95,16 +95,7 @@ public sealed class RemoteMaintenanceService
         var dbQuery = _dbContext.Db.Queryable<RemoteMaintenanceDevice>()
             .Where(x => !x.IsDeleted);
 
-        var keyword = Normalize(query.Keyword, 120);
-        if (!string.IsNullOrWhiteSpace(keyword))
-        {
-            dbQuery = dbQuery.Where(x => x.StoreCode.Contains(keyword)
-                || x.DeviceCode.Contains(keyword)
-                || x.ComputerName.Contains(keyword)
-                || (x.RustdeskId != null && x.RustdeskId.Contains(keyword)));
-        }
-        var storeCode = Normalize(query.StoreCode, 50);
-        if (!string.IsNullOrWhiteSpace(storeCode)) dbQuery = dbQuery.Where(x => x.StoreCode == storeCode);
+        // 服务状态和在线状态是快照自己的字段，继续在数据库里过滤；分店和关键字要按当前登记比对，放到下面解析之后。
         var serviceStatus = Normalize(query.ServiceStatus, 20);
         if (!string.IsNullOrWhiteSpace(serviceStatus)) dbQuery = dbQuery.Where(x => x.ServiceStatus == serviceStatus);
         var onlineStatus = Normalize(query.OnlineStatus, 20)?.ToLowerInvariant();
@@ -113,20 +104,77 @@ public sealed class RemoteMaintenanceService
         if (onlineStatus == RemoteMaintenanceOnlineStatuses.Offline) dbQuery = dbQuery.Where(x => x.LastSeenAtUtc != null && x.LastSeenAtUtc < threshold);
 
         cancellationToken.ThrowIfCancellationRequested();
-        var total = await dbQuery.CountAsync();
+        // 一台收银设备一行，总量是百级：全部取出后在内存里筛选和分页。只取列表要用的列，不读凭据和 token。
         var rows = await dbQuery.OrderByDescending(x => x.LastSeenAtUtc)
             .OrderByDescending(x => x.RegisteredAtUtc)
-            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+            .Select(x => new RemoteMaintenanceDevice
+            {
+                Id = x.Id, DeviceRegistrationId = x.DeviceRegistrationId, HardwareId = x.HardwareId,
+                StoreCode = x.StoreCode, DeviceCode = x.DeviceCode, ComputerName = x.ComputerName,
+                RustdeskId = x.RustdeskId, ClientVersion = x.ClientVersion, AgentVersion = x.AgentVersion,
+                ObservedRustDeskVersion = x.ObservedRustDeskVersion, ServiceStatus = x.ServiceStatus,
+                LastSeenAtUtc = x.LastSeenAtUtc, RegisteredAtUtc = x.RegisteredAtUtc
+            })
+            .ToListAsync();
+        await ApplyCurrentRegistrationAsync(rows, cancellationToken);
+
+        IEnumerable<RemoteMaintenanceDevice> matched = rows;
+        var keyword = Normalize(query.Keyword, 120);
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            matched = matched.Where(x => ContainsIgnoreCase(x.StoreCode, keyword)
+                || ContainsIgnoreCase(x.DeviceCode, keyword)
+                || ContainsIgnoreCase(x.ComputerName, keyword)
+                || ContainsIgnoreCase(x.RustdeskId, keyword));
+        }
+        var storeCode = Normalize(query.StoreCode, 50);
+        if (!string.IsNullOrWhiteSpace(storeCode))
+            matched = matched.Where(x => string.Equals(x.StoreCode, storeCode, StringComparison.OrdinalIgnoreCase));
+        var filtered = matched.ToList();
+        var skip = (int)Math.Min(int.MaxValue, ((long)page - 1) * pageSize);
         var response = new RemoteMaintenanceDeviceListResponseDto
         {
-            Items = rows.Select(x => MapListItem(x, threshold, GetConfiguredRustdeskVersion())).ToList(),
-            Total = total,
+            Items = filtered.Skip(skip).Take(pageSize).Select(x => MapListItem(x, threshold, GetConfiguredRustdeskVersion())).ToList(),
+            Total = filtered.Count,
             Page = page,
             PageSize = pageSize,
             ServerTimeUtc = now
         };
         return RemoteMaintenanceResult<RemoteMaintenanceDeviceListResponseDto>.Ok(response);
     }
+
+    /// <summary>
+    /// 把列表行的登记 ID、分店和设备号换成这台设备当前的登记（与公司通讯录同一套解析）。
+    /// 快照里的值只在收银端对账成功时才更新，设备换店后没人登录就一直是旧分店；这里每次读取都现算，不写回快照。
+    /// 解析不出的行（设备已停用、没有完整换店记录）和 POSM 查询失败时保留快照里的值，列表照常返回。
+    /// </summary>
+    private async Task ApplyCurrentRegistrationAsync(
+        IReadOnlyList<RemoteMaintenanceDevice> rows, CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0) return;
+        Dictionary<Guid, POSM_设备注册信息表> registrations;
+        try
+        {
+            registrations = await RemoteMaintenanceRegistrationResolver.ResolveAsync(_posmContext, rows, cancellationToken);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取设备当前登记失败，远程维护列表沿用快照里的分店和设备号");
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            if (!registrations.TryGetValue(row.Id, out var registration)) continue;
+            row.DeviceRegistrationId = registration.ID;
+            row.StoreCode = Normalize(registration.分店代码, 50) ?? row.StoreCode;
+            row.DeviceCode = Normalize(registration.系统设备编号, 100) ?? row.DeviceCode;
+        }
+    }
+
+    private static bool ContainsIgnoreCase(string? value, string keyword) =>
+        value is not null && value.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 设备管理列表用：按设备注册 ID 批量取 RustDesk 客户端版本（只读，只带版本号，不碰 ID/密码/令牌）。
