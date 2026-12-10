@@ -178,6 +178,11 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     private readonly IReceiptPrinterSettingsStore? _receiptPrinterSettingsStore;
     private readonly Func<Task>? _onSuspendedOrderRecalledAsync;
     private readonly Func<InstallmentOrderSummary, Task>? _continueInstallmentPaymentAsync;
+
+    /// <summary>
+    /// 修改分期商品行保存成功后自动出一张最新的分期小票（由主界面提供）。没有提供时不打印。
+    /// </summary>
+    public Func<Guid, Task>? PrintInstallmentReceiptAsync { get; set; }
     private readonly Action? _returnToPos;
     private readonly ILocalizationService? _localization;
     private readonly ICashierSessionContext _cashierSessionContext;
@@ -4100,6 +4105,28 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         }
     }
 
+    // 中文注释：修改已经保存，商品和余额都变了，自动出一张新的分期小票给客人替换旧的。
+    // 打印慢或失败不能把保存结果改成失败：只记日志，可在交易记录补打。
+    private async Task PrintInstallmentReceiptAfterAmendAsync(Guid installmentGuid)
+    {
+        if (PrintInstallmentReceiptAsync is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PrintInstallmentReceiptAsync(installmentGuid);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            LogHistoryWarning(
+                $"installment receipt auto print failed installmentGuid={installmentGuid:D} error={ex.GetType().Name}",
+                installmentGuid.ToString("D"),
+                ex);
+        }
+    }
+
     private async Task ApplyInstallmentAmendResultAsync(
         HistoryOrderListItem orderSnapshot,
         LocalInstallmentOrder baseline,
@@ -4122,6 +4149,7 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 await RefreshOrderAfterAmendAsync(orderSnapshot, result.Summary);
                 ShowInstallmentEditorNotice(message, isError: false);
                 StatusMessage = message;
+                await PrintInstallmentReceiptAfterAmendAsync(installmentGuid);
                 return;
             }
 

@@ -498,6 +498,170 @@ public sealed class InstallmentCenterViewModelTests
     }
 
     [Fact]
+    public async Task Successful_cancel_prints_the_installment_receipt_before_the_refund_vouchers()
+    {
+        var targetOrder = CreateOrder("IO-PAID", "张三", "0400111222", "待提货", canCancelWithRefund: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            CancelWithRefundResult = new InstallmentOrderActionResult(true, "分期单已取消，退款代金券：RF-1 $20.00")
+        };
+        var printed = new List<string>();
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            printRefundVouchersAsync: orderId =>
+            {
+                printed.Add($"vouchers:{orderId:D}");
+                return Task.FromResult<string?>(null);
+            })
+        {
+            PrintInstallmentReceiptAsync = orderId =>
+            {
+                printed.Add($"receipt:{orderId:D}");
+                return Task.CompletedTask;
+            }
+        };
+
+        await viewModel.LoadAsync();
+        await viewModel.CancelWithVoucherRefundCommand.ExecuteAsync(null);
+
+        // 先出取消后的分期小票，再出退款券券面。
+        Assert.Equal([$"receipt:{targetOrder.OrderId:D}", $"vouchers:{targetOrder.OrderId:D}"], printed);
+    }
+
+    [Fact]
+    public async Task Original_route_cancel_and_void_cancel_each_print_the_installment_receipt()
+    {
+        var targetOrder = CreateOrder("IO-001", "张三", "0400111222", "待补款", canAddRepayment: true, canCancelWithRefund: true, canVoidCancel: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            CancelWithRefundResult = new InstallmentOrderActionResult(true, "已取消退款"),
+            VoidCancelResult = new InstallmentOrderActionResult(true, "已作废")
+        };
+        var printedOrderIds = new List<Guid>();
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { })
+        {
+            PrintInstallmentReceiptAsync = orderId =>
+            {
+                printedOrderIds.Add(orderId);
+                return Task.CompletedTask;
+            }
+        };
+
+        await viewModel.LoadAsync();
+        viewModel.VoidReason = "客户改主意";
+        // 原路退现金 / 刷卡没有退款券券面，以前一张都不打；现在出取消后的分期小票。
+        await viewModel.CancelWithRefundCommand.ExecuteAsync(null);
+        Assert.Equal([targetOrder.OrderId], printedOrderIds);
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+        Assert.Equal([targetOrder.OrderId, targetOrder.OrderId], printedOrderIds);
+    }
+
+    [Fact]
+    public async Task Failed_cancel_does_not_print_the_installment_receipt()
+    {
+        var targetOrder = CreateOrder("IO-PAID", "张三", "0400111222", "待提货", canCancelWithRefund: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            CancelWithRefundResult = new InstallmentOrderActionResult(false, "退款结果未知，已锁定等待处理。", RequiresReview: true)
+        };
+        var printCalls = 0;
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { })
+        {
+            PrintInstallmentReceiptAsync = _ =>
+            {
+                printCalls++;
+                return Task.CompletedTask;
+            }
+        };
+
+        await viewModel.LoadAsync();
+        await viewModel.CancelWithRefundCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, printCalls);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task Repayment_prints_the_installment_receipt_only_when_it_succeeds(bool succeeded, int expectedPrints)
+    {
+        var targetOrder = CreateOrder("IO-001", "张三", "0400111222", "待补款", canAddRepayment: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            AddRepaymentResult = new InstallmentOrderActionResult(succeeded, succeeded ? "补款完成" : "补款失败")
+        };
+        var printedOrderIds = new List<Guid>();
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { })
+        {
+            PrintInstallmentReceiptAsync = orderId =>
+            {
+                printedOrderIds.Add(orderId);
+                return Task.CompletedTask;
+            }
+        };
+
+        await viewModel.LoadAsync();
+        viewModel.RepaymentMethod = PaymentMethodKind.Cash;
+        viewModel.RepaymentAmount = 40m;
+        await viewModel.AddRepaymentCommand.ExecuteAsync(null);
+
+        Assert.Equal(expectedPrints, printedOrderIds.Count);
+        Assert.All(printedOrderIds, orderId => Assert.Equal(targetOrder.OrderId, orderId));
+    }
+
+    [Fact]
+    public async Task Installment_receipt_print_failure_does_not_change_the_cancel_result()
+    {
+        var targetOrder = CreateOrder("IO-PAID", "张三", "0400111222", "待提货", canCancelWithRefund: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            CancelWithRefundResult = new InstallmentOrderActionResult(true, "已取消退款")
+        };
+        var voucherPrintCalls = 0;
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            printRefundVouchersAsync: _ =>
+            {
+                voucherPrintCalls++;
+                return Task.FromResult<string?>(null);
+            })
+        {
+            PrintInstallmentReceiptAsync = _ => throw new InvalidOperationException("printer offline")
+        };
+
+        await viewModel.LoadAsync();
+        await viewModel.CancelWithRefundCommand.ExecuteAsync(null);
+
+        // 小票打印抛错只记日志：取消结果照常显示，退款券券面照常出。
+        Assert.Contains("已取消退款", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal(1, voucherPrintCalls);
+    }
+
+    [Fact]
     public async Task Failed_cancel_does_not_print_refund_vouchers()
     {
         var targetOrder = CreateOrder("IO-PAID", "张三", "0400111222", "待提货", canCancelWithRefund: true);
