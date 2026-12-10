@@ -27,8 +27,12 @@ using InstallmentPickupInfoDto = Hbpos.Contracts.Installments.InstallmentPickupI
 namespace Hbpos.Client.Tests;
 
 [Collection(ProductThumbnailImageSourceConverterTestCollection.Name)]
-public sealed class MainViewModelScannerTests
+public sealed class MainViewModelScannerTests : IDisposable
 {
+    // 测试结束时关掉本条测试创建的所有假客屏窗口，让编排器取消周期广告刷新循环，
+    // 不把后台循环留到测试进程退出（原因见 CustomerDisplayCloseRegistry）。
+    public void Dispose() => FakeCustomerDisplayWindowService.Created.CloseAll();
+
     private const string DeviceActivationCode = "HBDEV1-0123456789ABCDEFGHJKMNPQRS-6789ABCDEFGHJKMNPQRSTVWXYZ";
 
     [Fact]
@@ -10915,6 +10919,13 @@ public sealed class MainViewModelScannerTests
 
     private sealed class FakeCustomerDisplayWindowService : ICustomerDisplayWindowService
     {
+        internal static readonly CustomerDisplayCloseRegistry Created = new();
+
+        public FakeCustomerDisplayWindowService()
+        {
+            Created.Register(RaiseClosed);
+        }
+
         public CustomerDisplayWindowResult SetModeResult { get; init; } = new(
             CustomerDisplayWindowMode.Fullscreen,
             CustomerDisplayWindowService.OpenedFullscreenStatusKey);
