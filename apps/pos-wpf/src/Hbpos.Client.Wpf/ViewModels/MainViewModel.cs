@@ -3521,6 +3521,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await ExecuteCardRecoveryPostResultStepAsync(
                 "pending-sync-refresh",
                 RefreshPendingSyncAsync);
+            if (result.Order is { ActualAmount: < 0m } recoveredRefund)
+            {
+                // 中文注释：从恢复中心补完成的退款，和正常完成的退款一样自动出退款小票（含退款券券面）。
+                // 排在界面收尾和待同步刷新之后：打印慢或失败只在状态栏留提示，不影响已经落库的退款。
+                await ExecuteCardRecoveryPostResultStepAsync(
+                    "refund-receipt-print",
+                    () => PrintAutomaticallyAfterPaymentAsync(recoveredRefund));
+            }
+
             return;
         }
 
@@ -4325,8 +4334,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 收款完成后的自动打印：不含卡、不含代金券的普通销售/退款不自动打印；
-    /// 刷卡退款自动出普通小票；用了代金券（付款或退成退款券）的单子先自动出普通小票，再出退款券券面/余额凭证。
+    /// 收款完成后的自动打印：不含卡、不含代金券的普通销售不自动打印；
+    /// 退款一律自动出退款小票（刷卡、现金、退成退款券都出），退成退款券的再逐张出券面；
+    /// 用代金券付款的销售先自动出普通小票，再出余额凭证。
     /// 返回本次是否有自动打印把结果（成功或失败）写到了状态栏，供随后的待同步刷新判断能否覆盖状态栏。
     /// </summary>
     private async Task<bool> PrintAutomaticallyAfterPaymentAsync(LocalOrder order)
@@ -4375,6 +4385,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     () => PrintAsync(
                         ReceiptQueryService.CreateReceipt(order),
                         ReceiptPrintReason.VoucherOrderAuto));
+            }
+            else
+            {
+                // 中文注释：其余退款（纯现金退款）也自动出退款小票：钱已经退给客人，双方都要留退款凭证，
+                // 不能靠收银员记得去点成功卡片上的「打印小票」。
+                await ExecutePaymentCompletionFollowUpAsync(
+                    "refund-receipt-print",
+                    () => PrintAsync(
+                        ReceiptQueryService.CreateReceipt(order),
+                        ReceiptPrintReason.RefundAuto));
             }
 
             // 代金券买的商品须退代金券后，刷卡/现金 + 退款券的混合退款变得常见；每张退款券都要能扫码使用。
@@ -4698,7 +4718,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ReceiptPrintReason.InstallmentAuto or
             ReceiptPrintReason.VoucherRefundAuto or
             ReceiptPrintReason.VoucherBalanceAuto or
-            ReceiptPrintReason.VoucherOrderAuto;
+            ReceiptPrintReason.VoucherOrderAuto or
+            ReceiptPrintReason.RefundAuto;
         if (isAutomatic)
         {
             return await _receiptCoordinator.PrintReceiptAsync(receipt, reason);

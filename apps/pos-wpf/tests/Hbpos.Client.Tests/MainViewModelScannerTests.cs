@@ -2322,6 +2322,114 @@ public sealed class MainViewModelScannerTests
     }
 
     [Fact]
+    public async Task Cash_refund_completion_auto_prints_refund_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var cashDrawerService = new RecordingCashDrawerService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            cashDrawerService: cashDrawerService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateCashRefundOrder();
+
+        InvokePaymentCompleted(viewModel, order);
+
+        await WaitUntilAsync(() =>
+            IsShowingCompletedSale(viewModel) &&
+            printService.Calls.Count == 1 &&
+            cashDrawerService.OpenCallCount == 1);
+        await Task.Delay(50);
+        // 纯现金退款：只出一张带商品明细的退款小票，没有退款券券面；钱箱照常打开。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(order.OrderGuid, call.OrderGuid);
+        Assert.Equal(ReceiptPrintReason.RefundAuto, call.Reason);
+        Assert.Null(call.Receipt!.RefundVoucher);
+        AssertOrdinaryRefundReceipt(call.Receipt, order.SoldAt);
+        Assert.Equal(1, cashDrawerService.OpenCallCount);
+    }
+
+    [Fact]
+    public async Task Cash_refund_completion_auto_prints_without_receipt_permission()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var cashierContext = new CashierSessionContext();
+        cashierContext.SetCurrent(CreateCashierSession(Permissions.PosTerminal.Sales.AddItem));
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            cashierSessionContext: cashierContext,
+            enforceCashierPermissions: true);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateCashRefundOrder();
+
+        InvokePaymentCompleted(viewModel, order);
+
+        // 自动出退款小票是系统完成交易的一部分，不看「补打上一张」权限。
+        await WaitUntilAsync(() => IsShowingCompletedSale(viewModel) && printService.Calls.Count == 1);
+        Assert.Equal(ReceiptPrintReason.RefundAuto, Assert.Single(printService.Calls).Reason);
+        Assert.False(cashierContext.RequirePermission(Permissions.PosTerminal.Receipt.PrintLast, out _));
+    }
+
+    [Fact]
+    public async Task Card_recovery_center_completed_refund_auto_prints_refund_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateReceiptPrintOrder(PaymentMethodKind.Card) with
+        {
+            TotalAmount = -10m,
+            ActualAmount = -10m,
+            Payments =
+            [
+                new LocalPayment(
+                    Guid.NewGuid(),
+                    PaymentMethodKind.Card,
+                    -10m,
+                    "CARD-REFUND-RECOVERED")
+            ]
+        };
+
+        await InvokeHandleCardRecoveryCenterResultAsync(
+            viewModel,
+            new CardPaymentRecoveryResult(CardPaymentRecoveryOutcome.OrderCompleted, "Recovered", Order: order));
+
+        // 从恢复中心补完成的退款和正常完成的退款一样出退款小票。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(order.OrderGuid, call.OrderGuid);
+        Assert.Equal(ReceiptPrintReason.CardAuto, call.Reason);
+    }
+
+    [Fact]
+    public async Task Card_recovery_center_completed_sale_does_not_auto_print_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateReceiptPrintOrder(PaymentMethodKind.Card);
+
+        await InvokeHandleCardRecoveryCenterResultAsync(
+            viewModel,
+            new CardPaymentRecoveryResult(CardPaymentRecoveryOutcome.OrderCompleted, "Recovered", Order: order));
+
+        // 这次只补退款；销售的补单仍和正常刷卡销售一样不自动出小票。
+        Assert.Empty(printService.Calls);
+    }
+
+    private static LocalOrder CreateCashRefundOrder() =>
+        CreateReceiptPrintOrder(PaymentMethodKind.Cash) with
+        {
+            TotalAmount = -10m,
+            ActualAmount = -10m,
+            Payments = [new LocalPayment(Guid.NewGuid(), PaymentMethodKind.Cash, -10m, null)]
+        };
+
+    [Fact]
     public async Task Payment_page_new_installment_auto_prints_receipt_and_returns_to_pos()
     {
         var cart = new PosCartService();
