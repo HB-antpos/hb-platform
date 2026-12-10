@@ -31,6 +31,84 @@ public sealed class ReceiptPrintingTests
     }
 
     [Fact]
+    public void Installment_receipt_mapper_prints_cash_tendered_and_change_only_for_latest_recorded_cash_payment()
+    {
+        var depositTime = new DateTimeOffset(2026, 7, 4, 12, 30, 0, TimeSpan.Zero);
+        var repaymentTime = new DateTimeOffset(2026, 7, 4, 12, 45, 0, TimeSpan.Zero);
+        InstallmentPaymentDto Payment(PaymentMethodKind method, decimal amount, DateTimeOffset recordedAt, decimal? tendered = null, decimal? change = null) =>
+            new(
+                Guid.NewGuid(),
+                method,
+                amount,
+                method == PaymentMethodKind.Cash ? "CASH" : "CARD-REF",
+                InstallmentPaymentStatus.Recorded,
+                recordedAt,
+                "user-1",
+                "POS-01",
+                CashTenderedAmount: tendered,
+                CashChangeAmount: change);
+        LocalInstallmentOrder Order(params InstallmentPaymentDto[] payments) =>
+            new(
+                Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                "IO-20260704-0001",
+                "S001",
+                "POS-01",
+                "user-1",
+                "Alice",
+                "Bob Buyer",
+                "0400111222",
+                depositTime,
+                repaymentTime,
+                80m,
+                20m,
+                20m,
+                payments.Sum(payment => payment.Amount),
+                80m - payments.Sum(payment => payment.Amount),
+                InstallmentStatus.Active,
+                [
+                    new InstallmentLineDto(Guid.NewGuid(), "SKU-INST", null, "Installment Tea", "939003", 1m, 80m, 0m, 80m, "ITEM-INST")
+                ],
+                payments,
+                null);
+        var formatter = new ReceiptTextFormatter();
+        var settings = ReceiptPrinterSettings.Default with { StoreName = "Main Store" };
+
+        // 两笔现金：只印最近一笔（实收 50、找零 35），更早那笔的实收 100 / 找零 80 不印。
+        var latestCash = InstallmentReceiptMapper.CreateReceipt(Order(
+            Payment(PaymentMethodKind.Cash, 20m, depositTime, tendered: 100m, change: 80m),
+            Payment(PaymentMethodKind.Cash, 15m, repaymentTime, tendered: 50m, change: 35m)));
+        Assert.Equal(50m, latestCash.TenderedAmount);
+        Assert.Equal(35m, latestCash.ChangeAmount);
+        var latestCashText = formatter.Build(latestCash, settings, depositTime).PlainText;
+        Assert.Contains("Cash Tendered", latestCashText, StringComparison.Ordinal);
+        Assert.Contains("$50.00", latestCashText, StringComparison.Ordinal);
+        Assert.Contains("$35.00", latestCashText, StringComparison.Ordinal);
+        Assert.DoesNotContain("$100.00", latestCashText, StringComparison.Ordinal);
+        Assert.True(
+            latestCashText.IndexOf("Cash Tendered", StringComparison.Ordinal) <
+            latestCashText.LastIndexOf("Change", StringComparison.Ordinal));
+
+        // 最近一笔是刷卡：更早的现金付款带着找零也不印。
+        var latestCard = InstallmentReceiptMapper.CreateReceipt(Order(
+            Payment(PaymentMethodKind.Cash, 20m, depositTime, tendered: 100m, change: 80m),
+            Payment(PaymentMethodKind.Card, 15m, repaymentTime)));
+        Assert.Null(latestCard.TenderedAmount);
+        Assert.Null(latestCard.ChangeAmount);
+        Assert.DoesNotContain("Cash Tendered", formatter.Build(latestCard, settings, depositTime).PlainText, StringComparison.Ordinal);
+
+        // 最近一笔是现金但服务端没存过找零（旧单、旧版本）：不印。
+        var legacyCash = InstallmentReceiptMapper.CreateReceipt(Order(Payment(PaymentMethodKind.Cash, 20m, depositTime)));
+        Assert.Null(legacyCash.TenderedAmount);
+        Assert.Null(legacyCash.ChangeAmount);
+
+        // 实收证明不了时只带找零。
+        var changeOnly = InstallmentReceiptMapper.CreateReceipt(Order(Payment(PaymentMethodKind.Cash, 20m, depositTime, change: 0m)));
+        Assert.Null(changeOnly.TenderedAmount);
+        Assert.Equal(0m, changeOnly.ChangeAmount);
+    }
+
+    [Fact]
     public void Installment_receipt_mapper_builds_deposit_receipt_document()
     {
         var depositTime = new DateTimeOffset(2026, 7, 4, 12, 30, 0, TimeSpan.Zero);

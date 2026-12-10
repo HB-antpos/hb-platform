@@ -406,6 +406,7 @@ export class HbposInstallmentsApi implements InstallmentsRemotePort {
           "reservationToken",
         ),
         cardTransactions: [...command.cardTransactions],
+        ...cashSettlementRequestFields(command),
       },
     });
     return this.mapRepaymentClaim(
@@ -602,6 +603,7 @@ export class HbposInstallmentsApi implements InstallmentsRemotePort {
       reservationToken: payment.reservationToken,
       cardTransactions: payment.cardTransactions,
       idempotencyKey: payment.idempotencyKey,
+      ...paymentCashSettlementRequestFields(command.payment),
     };
     const response = await this.transport.request<
       HbposEnvelope<GeneratedAppendResponse>
@@ -1040,9 +1042,79 @@ function mapLineCommand(line: InstallmentLine): GeneratedLine {
   };
 }
 
+/**
+ * 现金实收 / 找零（分 → 元）。找零是非负整数分时才带；实收只在不小于找零时带。
+ * 这是小票上的辅助信息：任何不合法都按「没有」处理，绝不能因此让收款请求发不出去。
+ * 不带时请求体与原来逐字段一致，旧服务端也不受影响。
+ */
+function cashSettlementRequestFields(
+  input: Readonly<{ cashTenderedCents?: number; cashChangeCents?: number }>,
+): { cashTenderedAmount?: number; cashChangeAmount?: number } {
+  const changeCents = input.cashChangeCents;
+  if (
+    changeCents === undefined ||
+    !Number.isSafeInteger(changeCents) ||
+    changeCents < 0
+  ) {
+    return {};
+  }
+  const tenderedCents = input.cashTenderedCents;
+  return {
+    cashChangeAmount: changeCents / 100,
+    ...(tenderedCents !== undefined &&
+    Number.isSafeInteger(tenderedCents) &&
+    tenderedCents >= changeCents
+      ? { cashTenderedAmount: tenderedCents / 100 }
+      : {}),
+  };
+}
+
+/** 只有现金付款才上传实收 / 找零。 */
+function paymentCashSettlementRequestFields(
+  payment: InstallmentPaymentCommand,
+): { cashTenderedAmount?: number; cashChangeAmount?: number } {
+  return payment.method === "cash" ? cashSettlementRequestFields(payment) : {};
+}
+
+/**
+ * 响应里这笔付款的找零 / 实收（元 → 分）。只用于小票显示，所以宽松处理：
+ * 没有找零、不是合法金额、付款不是正数现金时都当作没有；实收不合法或小于找零时为 null。
+ */
+function optionalPaymentCashSettlement(
+  payment: GeneratedPayment,
+  method: InstallmentPaymentMethod,
+  amountCents: number,
+): Readonly<{ cashChangeCents?: number; cashTenderedCents?: number | null }> {
+  if (method !== "cash" || amountCents <= 0) return {};
+  const changeCents = optionalNonNegativeCents(payment.cashChangeAmount);
+  if (changeCents === null) return {};
+  const tenderedCents = optionalNonNegativeCents(payment.cashTenderedAmount);
+  return {
+    cashChangeCents: changeCents,
+    cashTenderedCents:
+      tenderedCents !== null && tenderedCents >= changeCents
+        ? tenderedCents
+        : null,
+  };
+}
+
+function optionalNonNegativeCents(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  const scaled = value * 100;
+  const cents = Math.round(scaled);
+  return Number.isSafeInteger(cents) && Math.abs(scaled - cents) <= 1e-7
+    ? cents
+    : null;
+}
+
 function mapPaymentCommand(
   payment: InstallmentPaymentCommand,
-): Required<GeneratedPaymentCommand> {
+): Required<
+  Omit<GeneratedPaymentCommand, "cashTenderedAmount" | "cashChangeAmount">
+> &
+  Pick<GeneratedPaymentCommand, "cashTenderedAmount" | "cashChangeAmount"> {
   return {
     paymentGuid: requestUuid(payment.paymentGuid, "paymentGuid"),
     method: METHOD_TO_API[payment.method],
@@ -1058,6 +1130,7 @@ function mapPaymentCommand(
       "idempotencyKey",
       256,
     ),
+    ...paymentCashSettlementRequestFields(payment),
   };
 }
 
@@ -1134,20 +1207,21 @@ function mapLine(line: GeneratedLine): InstallmentLine {
 
 function mapPayment(payment: GeneratedPayment): InstallmentPayment {
   const safeCard = safeCardDisplay(payment.cardTransactions?.[0]);
+  const method = responsePaymentMethod(payment.method, "payment.method");
+  const amountCents = responseMoneyCents(
+    payment.amount,
+    "payment.amount",
+    true,
+  );
   return Object.freeze({
     paymentGuid: responseUuid(
       payment.paymentGuid,
       "payment.paymentGuid",
     ),
-    method: responsePaymentMethod(
-      payment.method,
-      "payment.method",
-    ),
-    amountCents: responseMoneyCents(
-      payment.amount,
-      "payment.amount",
-      true,
-    ),
+    method,
+    amountCents,
+    // 现金实收 / 找零只在服务端存过时出现；其它付款的投影与原来逐字段一致。
+    ...optionalPaymentCashSettlement(payment, method, amountCents),
     status: responsePaymentStatus(
       payment.status,
       "payment.status",

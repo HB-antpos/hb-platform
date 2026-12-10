@@ -2544,7 +2544,10 @@ public sealed class InstallmentOperationService(
                 new InstallmentRepaymentClaimCommitRequest(
                     request.Reference,
                     request.ReservationToken,
-                    request.CardTransactions),
+                    request.CardTransactions,
+                    // 中文注释：现金还款的实收 / 找零随提交带给服务端，只用于分期小票；旧操作记录里没有时为 null。
+                    request.CashTenderedAmount,
+                    request.CashChangeAmount),
                 cancellationToken);
             var response = committedClaim.Commit;
             if (committedClaim.Status != InstallmentRepaymentClaimStatus.Committed || response is null)

@@ -170,7 +170,8 @@ export class InstallmentReceiptReprintPreparationService {
         amountCents: payment.amountCents,
         reference: safePaymentReference(payment) ?? null,
       })),
-      cashChangeCents: null,
+      // 中文注释：只印最近一笔已入账付款的现金实收 / 找零（见 latestCashSettlement）。
+      ...latestCashSettlement(recordedPayments),
       statusText: statusText(details),
       // 自动出的第一张不带重打标记；手动补打才带。
       isReprint: mode.isReprint,
@@ -240,6 +241,30 @@ function concatBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
  */
 function shouldPrintInstallmentTerms(details: InstallmentDetails): boolean {
   return details.status === "Active" && !details.pickupInfo;
+}
+
+/**
+ * 分期小票只印「最近一笔已入账付款」的现金实收 / 找零：小票反映的是刚发生的这次收款，
+ * 更早几笔的找零对顾客没有意义。付款已按入账时间升序排好，最近一笔在最后，
+ * 所以这两行正好紧跟在它的付款行后面。
+ * 最近一笔不是正数现金、或服务端没有存过找零（旧单、旧版本）时返回 null，小票与原来逐字节一致。
+ */
+function latestCashSettlement(
+  recordedPayments: readonly InstallmentPayment[],
+): Readonly<{ cashChangeCents: number | null; cashTenderedCents: number | null }> {
+  const latest = recordedPayments[recordedPayments.length - 1];
+  if (
+    !latest ||
+    latest.method !== "cash" ||
+    latest.amountCents <= 0 ||
+    latest.cashChangeCents === undefined
+  ) {
+    return { cashChangeCents: null, cashTenderedCents: null };
+  }
+  return {
+    cashChangeCents: latest.cashChangeCents,
+    cashTenderedCents: latest.cashTenderedCents ?? null,
+  };
 }
 
 function installmentInfoLines(

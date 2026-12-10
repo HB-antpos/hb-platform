@@ -1241,6 +1241,160 @@ test("响应门店越权、金额精度漂移或写响应缺少详情时失败�
   );
 });
 
+test("现金实收 / 找零：现金付款才上传，响应里只投影到正数现金付款，非法值当作没有", async () => {
+  const cashPaymentGuid = "20000000-0000-4000-8000-0000000000c1";
+  const cardPaymentGuid = "20000000-0000-4000-8000-0000000000c2";
+  const oldCashPaymentGuid = "20000000-0000-4000-8000-0000000000c3";
+  const badCashPaymentGuid = "20000000-0000-4000-8000-0000000000c4";
+  const details = {
+    ...detailsPayload({ status: 1, balanceAmount: 50 }),
+    payments: [
+      {
+        ...paymentPayload({ amount: 20, method: 1, paymentGuid: cashPaymentGuid }),
+        cashTenderedAmount: 50,
+        cashChangeAmount: 30,
+      },
+      // 刷卡付款即使带了这两个字段也不投影。
+      {
+        ...paymentPayload({ amount: 10, method: 2, paymentGuid: cardPaymentGuid }),
+        cashTenderedAmount: 50,
+        cashChangeAmount: 40,
+      },
+      // 旧服务端 / 旧收银端：没有这两个字段。
+      paymentPayload({ amount: 10, method: 1, paymentGuid: oldCashPaymentGuid }),
+      // 实收比找零小：只留找零；这是显示用字段，不能让整张详情打不开。
+      {
+        ...paymentPayload({ amount: 10, method: 1, paymentGuid: badCashPaymentGuid }),
+        cashTenderedAmount: 1,
+        cashChangeAmount: 5,
+      },
+    ],
+  };
+  const claimPayload = {
+    installmentGuid,
+    operationGuid,
+    paymentGuid: cashPaymentGuid,
+    amount: 20,
+    method: 1,
+    idempotencyKey: operationGuid,
+    status: 3,
+    provider: "cash",
+    providerAttemptId: "attempt-1",
+    createdAtUtc: "2026-08-04T01:00:00Z",
+    updatedAtUtc: "2026-08-04T01:01:00Z",
+    expiresAtUtc: null,
+    commit: { details, alreadyRecorded: false },
+    alreadyExists: false,
+  };
+  const transport = new QueueTransport([
+    { success: true, data: { details } },
+    { success: true, data: { details } },
+    { success: true, data: { details } },
+    { success: true, data: claimPayload },
+    { success: true, data: claimPayload },
+  ]);
+  const api = new HbposInstallmentsApi(transport, "S1");
+  const identity = { cashierId: "C1", cashierName: "Alice", deviceCode: "IPAD-1" };
+  const cashPayment = {
+    paymentGuid: cashPaymentGuid,
+    method: "cash" as const,
+    amountCents: 2_000,
+    reference: null,
+    reservationToken: null,
+    cardTransactions: [],
+    idempotencyKey: "cash-key",
+    cashTenderedCents: 5_000,
+    cashChangeCents: 3_000,
+  };
+
+  const created = await api.create({
+    ...identity,
+    installmentGuid,
+    createdAtIso: "2026-07-27T01:02:03Z",
+    totalCents: 10_000,
+    downPaymentCents: 2_000,
+    customerName: "Bob",
+    customerPhone: "0400000000",
+    note: null,
+    lines: [
+      {
+        installmentLineGuid: lineGuid,
+        productCode: "P1",
+        referenceCode: "R1",
+        displayName: "Tea",
+        lookupCode: "930001",
+        quantity: "1",
+        unitPriceCents: 10_000,
+        discountCents: 0,
+        actualAmountCents: 10_000,
+        itemNumber: "I1",
+      },
+    ],
+    downPayment: cashPayment,
+  });
+  await api.appendPayment({ ...identity, installmentGuid, payment: cashPayment });
+  // 刷卡付款：即使命令上带了也不上传。
+  await api.appendPayment({
+    ...identity,
+    installmentGuid,
+    payment: { ...cashPayment, method: "card", reference: "REF" },
+  });
+  await api.commitRepaymentClaim({
+    installmentGuid,
+    operationGuid,
+    reference: null,
+    reservationToken: null,
+    cardTransactions: [],
+    cashTenderedCents: 5_000,
+    cashChangeCents: 3_000,
+  });
+  // 找零不是合法的非负整数分：整组不带，请求体与旧版一致。
+  await api.commitRepaymentClaim({
+    installmentGuid,
+    operationGuid,
+    reference: null,
+    reservationToken: null,
+    cardTransactions: [],
+    cashTenderedCents: 5_000,
+    cashChangeCents: -1,
+  });
+
+  const createBody = transport.requests[0]?.data as {
+    downPayment: Record<string, unknown>;
+  };
+  assert.equal(createBody.downPayment.cashTenderedAmount, 50);
+  assert.equal(createBody.downPayment.cashChangeAmount, 30);
+  const appendBody = transport.requests[1]?.data as Record<string, unknown>;
+  assert.equal(appendBody.cashTenderedAmount, 50);
+  assert.equal(appendBody.cashChangeAmount, 30);
+  const cardBody = transport.requests[2]?.data as Record<string, unknown>;
+  assert.equal("cashTenderedAmount" in cardBody, false);
+  assert.equal("cashChangeAmount" in cardBody, false);
+  assert.deepEqual(transport.requests[3]?.data, {
+    reference: null,
+    reservationToken: null,
+    cardTransactions: [],
+    cashChangeAmount: 30,
+    cashTenderedAmount: 50,
+  });
+  assert.deepEqual(transport.requests[4]?.data, {
+    reference: null,
+    reservationToken: null,
+    cardTransactions: [],
+  });
+
+  const byGuid = new Map(
+    created.payments.map((payment) => [payment.paymentGuid, payment]),
+  );
+  assert.equal(byGuid.get(cashPaymentGuid)?.cashTenderedCents, 5_000);
+  assert.equal(byGuid.get(cashPaymentGuid)?.cashChangeCents, 3_000);
+  assert.equal("cashChangeCents" in byGuid.get(cardPaymentGuid)!, false);
+  assert.equal("cashTenderedCents" in byGuid.get(cardPaymentGuid)!, false);
+  assert.equal("cashChangeCents" in byGuid.get(oldCashPaymentGuid)!, false);
+  assert.equal(byGuid.get(badCashPaymentGuid)?.cashChangeCents, 500);
+  assert.equal(byGuid.get(badCashPaymentGuid)?.cashTenderedCents, null);
+});
+
 function summaryPayload() {
   return {
     installmentGuid,

@@ -199,6 +199,98 @@ public sealed class InstallmentServiceTests
     }
 
     [Fact]
+    public async Task 现金首付带实收和找零时存下来并补到返回的详情上()
+    {
+        var store = new InMemoryInstallmentPaymentCashSettlementStore();
+        var service = CreateServiceWithCashSettlements(store);
+        var request = CreateRequest(totalAmount: 60m, downPaymentAmount: 20m);
+        request = request with
+        {
+            DownPayment = request.DownPayment with { CashTenderedAmount = 50m, CashChangeAmount = 30m }
+        };
+
+        var created = await service.CreateAsync(request, CancellationToken.None);
+        // 重发同一个请求（收银端没收到响应时会这样做）：不改写已存的值，仍带回找零。
+        var replay = await service.CreateAsync(
+            request with { DownPayment = request.DownPayment with { CashTenderedAmount = 100m, CashChangeAmount = 80m } },
+            CancellationToken.None);
+        var details = await service.GetDetailsAsync(created.InstallmentGuid, CancellationToken.None);
+
+        Assert.Equal(new OrderCashSettlement(50m, 30m), store.Rows[request.DownPayment.PaymentGuid]);
+        foreach (var payment in new[]
+                 {
+                     Assert.Single(created.Details.Payments),
+                     Assert.Single(replay.Details.Payments),
+                     Assert.Single(details!.Payments)
+                 })
+        {
+            Assert.Equal(50m, payment.CashTenderedAmount);
+            Assert.Equal(30m, payment.CashChangeAmount);
+        }
+        Assert.True(replay.AlreadyExists);
+    }
+
+    [Fact]
+    public async Task 旧收银端不带找零时分期详情不带实收和找零()
+    {
+        var store = new InMemoryInstallmentPaymentCashSettlementStore();
+        var service = CreateServiceWithCashSettlements(store);
+
+        var created = await service.CreateAsync(CreateRequest(totalAmount: 60m, downPaymentAmount: 20m), CancellationToken.None);
+
+        Assert.Empty(store.Rows);
+        Assert.Equal(0, store.InsertCalls);
+        var payment = Assert.Single(created.Details.Payments);
+        Assert.Null(payment.CashTenderedAmount);
+        Assert.Null(payment.CashChangeAmount);
+    }
+
+    [Fact]
+    public async Task 现金还款带实收和找零时只补到这一笔付款上()
+    {
+        var store = new InMemoryInstallmentPaymentCashSettlementStore();
+        var service = CreateServiceWithCashSettlements(store);
+        var created = await service.CreateAsync(CreateRequest(totalAmount: 60m, downPaymentAmount: 20m), CancellationToken.None);
+        var paymentGuid = Guid.NewGuid();
+        var repayment = CreatePayment(created.InstallmentGuid, paymentGuid, amount: 10m) with
+        {
+            CashTenderedAmount = 20m,
+            CashChangeAmount = 10m
+        };
+
+        var appended = await service.AppendPaymentAsync(repayment, CancellationToken.None);
+        var replay = await service.AppendPaymentAsync(repayment, CancellationToken.None);
+
+        Assert.Equal(new OrderCashSettlement(20m, 10m), Assert.Single(store.Rows).Value);
+        foreach (var response in new[] { appended, replay })
+        {
+            var recorded = response.Details.Payments.Single(payment => payment.PaymentGuid == paymentGuid);
+            Assert.Equal(20m, recorded.CashTenderedAmount);
+            Assert.Equal(10m, recorded.CashChangeAmount);
+            var downPayment = response.Details.Payments.Single(payment => payment.PaymentGuid != paymentGuid);
+            Assert.Null(downPayment.CashChangeAmount);
+        }
+        Assert.True(replay.AlreadyRecorded);
+    }
+
+    [Fact]
+    public async Task 存找零出错不影响分期付款入账()
+    {
+        var store = new InMemoryInstallmentPaymentCashSettlementStore { ThrowOnAccess = true };
+        var service = CreateServiceWithCashSettlements(store);
+        var request = CreateRequest(totalAmount: 60m, downPaymentAmount: 20m);
+        request = request with
+        {
+            DownPayment = request.DownPayment with { CashTenderedAmount = 50m, CashChangeAmount = 30m }
+        };
+
+        var created = await service.CreateAsync(request, CancellationToken.None);
+
+        Assert.Equal(20m, created.PaidAmount);
+        Assert.Null(Assert.Single(created.Details.Payments).CashChangeAmount);
+    }
+
+    [Fact]
     public async Task Append_payment_is_idempotent_by_idempotency_key()
     {
         var service = CreateService();
@@ -1405,6 +1497,15 @@ public sealed class InstallmentServiceTests
             service.VoidAsync(CreateVoid(created.InstallmentGuid), CancellationToken.None));
 
         Assert.Contains("conflicts", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static InstallmentService CreateServiceWithCashSettlements(
+        IInstallmentPaymentCashSettlementStore store)
+    {
+        return new InstallmentService(
+            new InMemoryInstallmentRepository(),
+            new FakeReservationService(),
+            cashSettlements: new InstallmentPaymentCashSettlementService(store));
     }
 
     private static InstallmentService CreateService(FakeReservationService? reservation = null)

@@ -7182,6 +7182,10 @@ export interface components {
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentAppendPaymentResponse: {
             /** Format: uuid */
@@ -7444,6 +7448,10 @@ export interface components {
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentPaymentDto: {
             /** Format: uuid */
@@ -7460,6 +7468,10 @@ export interface components {
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
             cashierName?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         /**
          * Format: int32
@@ -7526,6 +7538,10 @@ export interface components {
             reference?: string | null;
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentRepaymentClaimCreateRequest: {
             /** Format: uuid */
