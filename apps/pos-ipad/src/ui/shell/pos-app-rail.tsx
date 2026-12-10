@@ -5,7 +5,6 @@ import {
   Modal,
   ScrollView,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
@@ -21,6 +20,7 @@ import {
   type PosNavGroup,
 } from "./pos-navigation";
 import { PosThemePicker } from "./pos-theme-picker";
+import { usePosViewport } from "./pos-viewport-fit";
 import { POS_TOP_BAR_HEIGHT } from "./status-strip";
 
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
@@ -95,7 +95,8 @@ export type PosAppRailProps = Readonly<{
  * 是因为每个页面各自渲染侧栏，onLayout 会让每次换页先显示 5 个再跳成 6 个。
  */
 export function usePinnedCapacity(): number {
-  const { height } = useWindowDimensions();
+  // 侧栏在缩放画布里，能放几个入口按缩放前的排版高度算。
+  const { height } = usePosViewport();
   const insets = useContext(SafeAreaInsetsContext);
   const railHeight =
     height - (insets?.top ?? 0) - (insets?.bottom ?? 0) - POS_TOP_BAR_HEIGHT;

@@ -111,6 +111,7 @@ import {
 } from "@/ui/shell/pos-navigation";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
 const CATALOG_VERIFYING_SHOW_DELAY_MS = 300;
@@ -465,11 +466,9 @@ export function SalesScreen({
   const [checkoutTotalWidth, setCheckoutTotalWidth] = useState<number | null>(
     null,
   );
-  const {
-    fontScale,
-    height: windowHeight,
-    width: windowWidth,
-  } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { height: windowHeight, width: windowWidth } = usePosViewport();
   // 横屏宽度够（安卓平板、iPad Air / 10 代 / Pro / 13 寸）用三栏：购物车 | 键盘 | 功能键；
   // 更窄的窗口（iPad mini、10.2 寸 iPad、分屏）保持原来的两栏 + 导航栏。
   const threeColumnLayout =

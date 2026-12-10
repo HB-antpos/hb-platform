@@ -32,6 +32,7 @@ import { BleScanNoticeBridge } from "@/ui/shell/ble-scan-notice-bridge";
 import { BleScannerStatusBridge } from "@/ui/shell/ble-scanner-status-bridge";
 import { NetworkStatusBridge } from "@/ui/shell/network-status-bridge";
 import { PeripheralStatusBridge } from "@/ui/shell/peripheral-status-bridge";
+import { PosViewportFit } from "@/ui/shell/pos-viewport-fit";
 import { PrinterStatusBridge } from "@/ui/shell/printer-status-bridge";
 import { RestartReminderBridge } from "@/ui/shell/restart-reminder-bridge";
 import { RuntimeStatusBridge } from "@/ui/shell/runtime-status-bridge";
@@ -95,6 +96,8 @@ export function AppProviders({ children }: PropsWithChildren) {
                 <RestartReminderBridge />
                 <RuntimeWorkBridge />
                 <OperationAuthorizationModalBridge />
+                {/* iPad 竖屏 / 小窗口时按横屏尺寸排版再整体缩小；页面和下面几个浮层都在画布里，缩放一致。 */}
+                <PosViewportFit>
                 {children}
                 {/* 收银屏消息（总部 / 店长发来的常驻消息）：盖在所有页面之上，层级低于下面的更新提示与强制更新门。 */}
                 <ScreenMessageBridge />
@@ -103,6 +106,7 @@ export function AppProviders({ children }: PropsWithChildren) {
                 {/* 安卓平板 APK 更新提示卡；iPad 与旧安卓包上不渲染。放在 OTA 门之前，强制 OTA 全屏门仍盖在最上层。 */}
                 <AndroidApkUpdateBridge />
                 <AppUpdateGateBridge />
+                </PosViewportFit>
               </ApplicationErrorObservationBridge>
             </PosRuntimeProvider>
           </PosSoundProvider>

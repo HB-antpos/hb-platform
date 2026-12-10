@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ActivityIndicator, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 
 import {
   resolveReturnLocale,
@@ -37,6 +37,7 @@ import {
   type ManualKeyboardEditKey,
 } from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -791,7 +792,8 @@ function StatusPage({
   usePosThemeVersion();
   // 一屏显示：结果未知页（带主管结案面板）纵向叠放会超出一屏。平板横屏时改成左右两栏——
   // 左边状态与两个按钮，右边主管结案面板，整体垂直居中，不需要滚动；窄屏 / 竖屏仍纵向，但缩小图标与间距。
-  const { width: windowWidth } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width: windowWidth } = usePosViewport();
   const compact = Boolean(resolution);
   const split = compact && windowWidth >= STATUS_SPLIT_MIN_WIDTH;
   const body = (

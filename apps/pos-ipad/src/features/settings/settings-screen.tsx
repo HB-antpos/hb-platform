@@ -11,7 +11,6 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -110,6 +109,7 @@ import {
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { PosThemePicker } from "@/ui/shell/pos-theme-picker";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import { useScannerCaptureStatusReporter } from "@/ui/shell/scanner-capture-status";
 import {
   createPosStyles,
@@ -320,7 +320,8 @@ export function SettingsScreen({
     key: SettingsCopyKey,
     values?: Readonly<Record<string, string | number>>,
   ) => settingsText(locale, key, values);
-  const { width: windowWidth } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width: windowWidth } = usePosViewport();
   const modernPayments = state.activePane === "payments" && usesPaymentTabs(state);
   const interactionLocked = state.busy || state.confirmation !== null;
   const cancelConfirmation = (): void => {

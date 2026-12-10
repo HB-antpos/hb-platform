@@ -14,7 +14,6 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
   type TextInput,
@@ -72,6 +71,7 @@ import {
   usePosManualKeyboard,
 } from "@/ui/keyboard/pos-manual-keyboard";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -305,7 +305,8 @@ export function PaymentScreen({
     localeOverride ??
     resolvePaymentLocale(i18n.resolvedLanguage ?? i18n.language);
   const t: Translate = (key, values) => paymentText(locale, key, values);
-  const { width, height: windowHeight } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width, height: windowHeight } = usePosViewport();
   // 应用只支持横屏 iPad；宽度不足 900 时退回单列（分屏、测试夹具），整页可滚动。
   const compact = width < 900;
   const [

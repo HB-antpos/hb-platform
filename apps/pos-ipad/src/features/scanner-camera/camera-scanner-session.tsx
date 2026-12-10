@@ -322,7 +322,7 @@ export function CameraScannerState({
         <Text style={styles.stateCopy}>{t("permission.required.body")}</Text>
         <PosButton
           icon="camera-outline"
-          label={t("action.allowCamera")}
+          label={t("action.continue")}
           onPress={onRequestPermission}
           size="medium"
           style={styles.permissionButton}

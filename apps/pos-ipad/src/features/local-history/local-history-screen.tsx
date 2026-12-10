@@ -12,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -54,6 +53,7 @@ import {
   usePosManualKeyboard,
 } from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -144,7 +144,8 @@ export function LocalHistoryScreen({
     presenter.getState,
     presenter.getState,
   );
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const layout = localHistoryLayoutForWidth(width);
   const { i18n } = useTranslation();
   const locale = resolveLocalHistoryLocale(
