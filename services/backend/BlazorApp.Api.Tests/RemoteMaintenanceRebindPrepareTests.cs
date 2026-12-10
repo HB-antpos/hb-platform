@@ -177,7 +177,7 @@ public sealed class RemoteMaintenanceRebindPrepareTests
     }
 
     [Fact]
-    public async Task List_WithoutRebindEvidence_KeepsSnapshotStore()
+    public async Task List_DisabledRegistrationWithoutRebindEvidence_IsHidden()
     {
         using var fixture = new RebindFixture();
         var source = await fixture.AddRegistrationAsync("1012", "POS_1012_0715", "source-auth", status: 0);
@@ -186,12 +186,55 @@ public sealed class RemoteMaintenanceRebindPrepareTests
 
         var result = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
 
-        // 证明不了是同一次换店时不猜，保留安装时记下的分店。
+        // 证明不了是同一次换店时不猜新分店；旧登记又已停用，这一行连不上也读不了密码，不再显示。
+        Assert.True(result.Success, result.Code);
+        Assert.Empty(result.Data!.Items);
+        Assert.Equal(0, result.Data.Total);
+        // 只是不显示，数据一点不动：登记重新启用后这一行要能自己回来。
+        var row = await fixture.RowAsync(committed.Id);
+        Assert.False(row.IsDeleted);
+        Assert.Equal(source.ID, row.DeviceRegistrationId);
+        Assert.Equal("1012", row.StoreCode);
+    }
+
+    [Fact]
+    public async Task List_RetiredDevice_IsHiddenAndNotCounted()
+    {
+        using var fixture = new RebindFixture();
+        // 一台已停用、之后没再登记的收银机，加一台正常在用的。
+        var retired = await fixture.AddRegistrationAsync("1012", "POS_1012_0721", "retired-auth", status: 0);
+        var active = await fixture.AddRegistrationAsync("1016", "POS_1016_0002", "active-auth", status: 1, hardwareId: "hw-2");
+        await fixture.AddCommittedRowAsync(retired, rustdeskId: "100000001");
+        var activeRow = await fixture.AddCommittedRowAsync(active, rustdeskId: "100000002");
+
+        var all = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+        var byRetiredStore = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { StoreCode = "1012" });
+        var byRetiredCode = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto { Keyword = "POS_1012_0721" });
+
+        // 总数和分页都按去掉失效行之后算，按旧分店、旧设备号也搜不到。
+        var item = Assert.Single(all.Data!.Items);
+        Assert.Equal(activeRow.Id, item.Id);
+        Assert.Equal(1, all.Data.Total);
+        Assert.Equal(0, byRetiredStore.Data!.Total);
+        Assert.Equal(0, byRetiredCode.Data!.Total);
+    }
+
+    [Fact]
+    public async Task List_UnresolvedButRegistrationStillEnabled_KeepsSnapshotStore()
+    {
+        using var fixture = new RebindFixture();
+        // 同一台硬件有两条启用中的登记（异常数据）：解析不出当前登记，但快照那条登记还启用，要留着给人处理。
+        var first = await fixture.AddRegistrationAsync("1012", "POS_1012_0715", "first-auth", status: 1);
+        await fixture.AddRegistrationAsync("1016", "POS_1016_0738", "second-auth", status: 1);
+        var committed = await fixture.AddCommittedRowAsync(first);
+
+        var result = await fixture.ListAsync(new RemoteMaintenanceDeviceQueryDto());
+
         var item = Assert.Single(result.Data!.Items);
-        Assert.Equal(source.ID, item.DeviceRegistrationId);
+        Assert.Equal(committed.Id, item.Id);
+        Assert.Equal(first.ID, item.DeviceRegistrationId);
         Assert.Equal("1012", item.StoreCode);
         Assert.Equal("POS_1012_0715", item.DeviceCode);
-        Assert.Equal(committed.Id, item.Id);
     }
 
     [Fact]
