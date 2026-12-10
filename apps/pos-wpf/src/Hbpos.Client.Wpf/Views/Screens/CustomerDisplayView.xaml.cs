@@ -195,8 +195,10 @@ public partial class CustomerDisplayView : UserControl
             RefreshPromotionLayout();
         }
 
+        // IsAdvertisementPlaybackSuspended：小票二维码出现时停掉广告，收起时从当前这条重新开始。
         if (e.PropertyName is nameof(CustomerDisplayViewModel.CurrentAdvertisement)
-            or nameof(CustomerDisplayViewModel.IsAdvertisementAvailable))
+            or nameof(CustomerDisplayViewModel.IsAdvertisementAvailable)
+            or nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended))
         {
             RefreshAdvertisementPlayback();
         }
@@ -209,7 +211,11 @@ public partial class CustomerDisplayView : UserControl
         // 已取消内置的默认促销文案：没有后台广告时广告区只保留纯底色，不再显示任何文字。
         PromotionFallbackBackground.Visibility = hasAdvertisement ? Visibility.Collapsed : Visibility.Visible;
 
-        if (_viewModel?.CurrentAdvertisementMediaUrl is not { Length: > 0 } mediaUrl)
+        // 关键逻辑：小票二维码展示期间不播广告。二维码面板（WPF 元素）整块盖在广告位上，
+        // 而视频广告的原生子窗口永远画在 WPF 内容之上，继续播的话下一条视频一打开就把二维码盖住，顾客来不及扫。
+        // 这里拦住的还有展示期间的轮播切换、广告列表定时刷新；收起二维码时属性变更会再走一遍这里恢复播放。
+        if (_viewModel?.IsAdvertisementPlaybackSuspended == true
+            || _viewModel?.CurrentAdvertisementMediaUrl is not { Length: > 0 } mediaUrl)
         {
             StopAdvertisementPlayback();
             RestoreHardwareVideoRendering();

@@ -51,6 +51,7 @@ public sealed partial class CustomerDisplayViewModel : ObservableObject
     /// <summary>顾客扫码打开的小票链接；非空即表示客显正处在「付款完成 + 二维码」画面。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsReceiptQrVisible))]
+    [NotifyPropertyChangedFor(nameof(IsAdvertisementPlaybackSuspended))]
     private string? _receiptQrUrl;
 
     [ObservableProperty]
@@ -91,6 +92,13 @@ public sealed partial class CustomerDisplayViewModel : ObservableObject
     public bool HasSavings => SavingsAmount > 0m;
 
     public bool IsReceiptQrVisible => !string.IsNullOrEmpty(ReceiptQrUrl);
+
+    /// <summary>
+    /// 小票二维码展示期间暂停广告播放。二维码面板整块盖在广告位上，而视频广告由原生子窗口播放，
+    /// 原生窗口永远画在 WPF 内容之上（airspace），不停掉的话下一条视频一打开就把二维码盖住。
+    /// 广告列表与轮播位置保持不动，收起二维码后从当前这条重新开始播。
+    /// </summary>
+    public bool IsAdvertisementPlaybackSuspended => IsReceiptQrVisible;
 
     public bool HasReceiptChange => ReceiptChangeAmount is > 0m;
 
