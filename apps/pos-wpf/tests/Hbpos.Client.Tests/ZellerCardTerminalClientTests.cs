@@ -292,6 +292,94 @@ public sealed class ZellerCardTerminalClientTests
         Assert.Equal(ZellerFailureKind.CardProblem, outcome.FailureKind);
     }
 
+    // ── 批准存疑：调用报了卡片类错误，查询却说批准 ──
+
+    [Fact]
+    public async Task Card_error_whose_query_reports_an_approval_is_never_approved_and_goes_to_recovery()
+    {
+        // 生产 2026-12-10（分店 1020）：读卡失败 0.45 秒后查询返回批准，Zeller 最终是拒付，当时被记成了已付款。
+        await using var harness = new Harness();
+        harness.Gateway.OnPurchase = (_, _, _) => Task.FromResult(
+            ZellerCallResult.FromError(ZellerErrorType.CardReadFailure, reachedTerminal: true, processingStarted: true));
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Queried(reference));
+
+        var purchase = harness.Client.PurchaseAsync(Context);
+        await harness.AdvanceUntilAsync(() => purchase.IsCompleted, TimeSpan.FromSeconds(5), maxSteps: 60);
+        var outcome = await purchase.WaitAsync(TimeSpan.FromSeconds(10));
+        var attempt = await harness.AttemptAsync(outcome);
+
+        Assert.Equal(ZellerPaymentState.Unknown, outcome.State);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, outcome.UnknownReason);
+        Assert.Equal(ZellerAttemptStatus.Unknown, attempt.Status);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, attempt.UnknownReason);
+        // 查到的交易落库：主管核对后确认已付款时，订单引用要带它的交易号。
+        Assert.Equal(Uuid, attempt.TransactionUuid);
+        Assert.Null(attempt.CompletedAt);
+        // 只在 30 秒内重查（第一次核实 1 次 + 之后每 5 秒 1 次，最多 8 次），不是普通结果未知的 3 分钟（约 37 次）。
+        // 下限放宽：假时钟推进和计时器登记有先后，CI 负载高时会少查几次。
+        Assert.InRange(harness.Gateway.QueryCount, 3, 8);
+        Assert.Equal(harness.Gateway.QueryCount, attempt.VerificationRounds);
+        Assert.Contains(attempt, await harness.Attempts.ListOpenAsync("S001", "POS-01"));
+        Assert.DoesNotContain(harness.Log.ToArray(), line => line.Contains("approved, transaction", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Disputed_approval_that_zeller_then_reports_as_declined_is_declined()
+    {
+        await using var harness = new Harness();
+        harness.Gateway.OnPurchase = (_, _, _) => Task.FromResult(
+            ZellerCallResult.FromError(ZellerErrorType.CardReadFailure, reachedTerminal: true, processingStarted: true));
+        // 前两次查询 Zeller 还停在「批准」，第三次改成了拒付。
+        harness.Gateway.OnQuery = (reference, index) => ZellerQueryResult.Found(index < 2
+            ? Queried(reference)
+            : Queried(reference) with { Status = ZellerTransactionStatus.Declined, ResponseCode = "1002", ResponseText = "Card declined" });
+
+        var purchase = harness.Client.PurchaseAsync(Context);
+        await harness.AdvanceUntilAsync(() => purchase.IsCompleted, TimeSpan.FromSeconds(5), maxSteps: 60);
+        var outcome = await purchase.WaitAsync(TimeSpan.FromSeconds(10));
+        var attempt = await harness.AttemptAsync(outcome);
+
+        Assert.Equal(ZellerPaymentState.Declined, outcome.State);
+        Assert.Equal(ZellerAttemptStatus.Declined, attempt.Status);
+        Assert.Equal(ZellerUnknownReason.None, attempt.UnknownReason);
+        Assert.Equal("1002", attempt.ResponseCode);
+        Assert.Equal(3, harness.Gateway.QueryCount);
+    }
+
+    [Fact]
+    public async Task Disputed_approval_whose_transaction_disappears_stays_unknown()
+    {
+        await using var harness = new Harness();
+        harness.Gateway.OnPurchase = (_, _, _) => Task.FromResult(ZellerCallResult.FromError(ZellerErrorType.CardReadFailure, reachedTerminal: true));
+        // 查到过批准，之后又查不到了：不能据此判成没付。
+        harness.Gateway.OnQuery = (reference, index) => index == 0 ? ZellerQueryResult.Found(Queried(reference)) : ZellerQueryResult.Found();
+
+        var purchase = harness.Client.PurchaseAsync(Context);
+        await harness.AdvanceUntilAsync(() => purchase.IsCompleted, TimeSpan.FromSeconds(5), maxSteps: 60);
+        var outcome = await purchase.WaitAsync(TimeSpan.FromSeconds(10));
+        var attempt = await harness.AttemptAsync(outcome);
+
+        Assert.Equal(ZellerPaymentState.Unknown, outcome.State);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, attempt.UnknownReason);
+        Assert.Equal(Uuid, attempt.TransactionUuid);
+    }
+
+    [Fact]
+    public async Task Refund_card_error_whose_query_reports_an_approved_refund_is_not_treated_as_refunded()
+    {
+        await using var harness = new Harness();
+        harness.Gateway.OnRefund = (_, _, _) => Task.FromResult(ZellerCallResult.FromError(ZellerErrorType.CardReadFailure, reachedTerminal: true));
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(RefundApproved(reference));
+
+        var refund = harness.Client.RefundAsync(Refund);
+        await harness.AdvanceUntilAsync(() => refund.IsCompleted, TimeSpan.FromSeconds(5), maxSteps: 60);
+        var outcome = await refund.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(ZellerPaymentState.Unknown, outcome.State);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, outcome.UnknownReason);
+        Assert.Single(harness.Gateway.RefundRequests.ToArray());
+    }
+
     [Fact]
     public async Task Cancelled_purchase_whose_query_fails_keeps_polling_instead_of_assuming_not_paid()
     {
@@ -745,6 +833,7 @@ public sealed class ZellerCardTerminalClientTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new ZellerCardTerminalClient(gateway, attempts, new ZellerClientOptions { VerificationInterval = TimeSpan.Zero }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new ZellerCardTerminalClient(gateway, attempts, new ZellerClientOptions { VerificationWindow = TimeSpan.Zero }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new ZellerCardTerminalClient(gateway, attempts, new ZellerClientOptions { LateRecheckDelay = TimeSpan.Zero }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ZellerCardTerminalClient(gateway, attempts, new ZellerClientOptions { DisputedApprovalWindow = TimeSpan.Zero }));
     }
 
     // ── 辅助 ──

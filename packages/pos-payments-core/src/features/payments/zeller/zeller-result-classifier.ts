@@ -65,7 +65,12 @@ export type ZellerUnknownReason =
   | "LateApproval"
   | "VerificationFailed"
   | "ProcessExited"
-  | "RefundAlreadyInProgress";
+  | "RefundAlreadyInProgress"
+  /**
+   * 批准存疑：扣款或退款调用自己报了卡片类错误（读卡失败、被拒等），按 reference 查询却显示批准。
+   * 两个说法互相矛盾，不能自动判成批准，由主管对照 Zeller 后台核实。
+   */
+  | "ApprovedAfterCardError";
 
 /** 本地 attempt 对这次调用的预期：类型、金额（分）和发给 Zeller 的 reference。 */
 export type ZellerAttemptExpectation = Readonly<{
@@ -168,8 +173,15 @@ export function classifyZellerVerification(
     if (onlyApproved.amountCents !== expected.amountCents) {
       return keepUnknown("AmountMismatch", onlyApproved);
     }
-    return isBlank(onlyApproved.transactionUuid)
-      ? keepUnknown("MissingTransactionUuid", onlyApproved)
+    if (isBlank(onlyApproved.transactionUuid)) {
+      return keepUnknown("MissingTransactionUuid", onlyApproved);
+    }
+    // 中文注释：调用自己刚报了卡片类错误，查询却说批准：两个说法矛盾，不能当成批准。
+    // 依据是生产 2026-12-10 的一笔交易：芯片卡在银行批准之后的最后一步失败，刷卡机当场冲正并报读卡失败，
+    // 而查询结果在不到半秒后还停在「批准」，Zeller 后台最终是拒付，钱没有收到。
+    // 把这笔交易带出来，主管核对后确认已付款时要用它的交易号。
+    return pending === "VerifyThenDeclined"
+      ? keepUnknown("ApprovedAfterCardError", onlyApproved)
       : { decision: "Approved", unknownReason: "None", transaction: onlyApproved };
   }
 
@@ -211,6 +223,23 @@ export function classifyZellerLateRecheck(
     return { decision: "NotPaid", unknownReason: "VerificationFailed", transaction: null };
   }
   return verification;
+}
+
+/**
+ * 批准存疑（ApprovedAfterCardError）之后的复查。只有查到明确的拒绝或失败才收尾为拒付；
+ * 仍然显示批准、或者查不到交易，都保持批准存疑。任何情况下都不返回 Approved。
+ *
+ * 中文注释：查到 0 笔也不收尾。这笔记录之前明明查到过批准，现在查不到说明查询结果本身不可靠，
+ * 不能据此判成没付。查询失败、多笔批准、金额不符等沿用 classifyZellerVerification 的结论。
+ */
+export function classifyZellerDisputedApprovalRecheck(
+  query: ZellerQueryResult,
+  expected: ZellerAttemptExpectation,
+): ZellerVerificationClassification {
+  const verification = classifyZellerVerification("VerifyThenDeclined", query, expected);
+  return verification.decision === "Declined" && verification.transaction === null
+    ? keepUnknown("ApprovedAfterCardError")
+    : verification;
 }
 
 function classifyReturnedTransaction(

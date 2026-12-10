@@ -294,6 +294,35 @@ public sealed class ZellerCardRecoveryProviderTests
                 isOpen: true).ResponseText);
     }
 
+    [Fact]
+    public void Recovery_queue_does_not_show_a_disputed_approval_as_approved()
+    {
+        // 批准存疑：落库的响应文字来自查询到的那笔交易（写着批准），原样显示会让主管以为钱已经收到。
+        var attempt = new LocalZellerPaymentAttempt(
+            Guid.NewGuid(), ZellerAttemptOperation.Sale, "HBZ-799287a33dc24df1bca3d33eea19b35a", 399, ZellerAttemptStatus.Unknown,
+            "{}", "S001", "POS-01", "C001", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)
+        {
+            UnknownReason = ZellerUnknownReason.ApprovedAfterCardError,
+            ResponseText = "Approved or completed successfully",
+            CallErrorType = "CardReadFailure",
+            CallErrorMessage = "Card Read Failure"
+        };
+
+        var shown = ZellerCardRecoveryProvider.ToQueueItem(attempt, "Production", isOpen: true).ResponseText;
+
+        Assert.NotNull(shown);
+        Assert.DoesNotContain("Approved or completed successfully", shown, StringComparison.Ordinal);
+        Assert.Contains("CardReadFailure: Card Read Failure", shown, StringComparison.Ordinal);
+        Assert.Contains("Zeller Dashboard", shown, StringComparison.Ordinal);
+        // 主管结案之后（不再是结果未知）照常显示交易自己的文字。
+        Assert.Equal(
+            "Approved or completed successfully",
+            ZellerCardRecoveryProvider.ToQueueItem(
+                attempt with { Status = ZellerAttemptStatus.Approved, UnknownReason = ZellerUnknownReason.None },
+                "Production",
+                isOpen: false).ResponseText);
+    }
+
     private static CardPaymentOrderDraft DraftOf(LocalZellerPaymentAttempt attempt) =>
         JsonSerializer.Deserialize<CardPaymentOrderDraft>(attempt.OrderDraftJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 

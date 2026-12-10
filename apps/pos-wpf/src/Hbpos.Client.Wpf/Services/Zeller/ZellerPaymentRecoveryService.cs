@@ -162,7 +162,12 @@ public sealed class ZellerPaymentRecoveryService
 
         var expectation = Expectation(attempt);
         var query = await _gateway.GetTransactionsAsync(attempt.Reference, cancellationToken).ConfigureAwait(false);
-        var verification = ZellerResultClassifier.ClassifyVerification(ZellerCallDecision.Unknown, query, expectation);
+        // 中文注释：批准存疑的记录（扣款调用报了卡片类错误、查询却显示批准）不能按普通的结果未知恢复：
+        // 那样查询只要还显示批准就会被翻成已批准并补单，而 Zeller 后台可能已经是拒付。
+        // 这类记录只在查到明确的拒绝时自动收尾，其余留给主管对照 Zeller 后台结案。
+        var verification = attempt is { Status: ZellerAttemptStatus.Unknown, UnknownReason: ZellerUnknownReason.ApprovedAfterCardError }
+            ? ZellerResultClassifier.ClassifyDisputedApprovalRecheck(query, expectation)
+            : ZellerResultClassifier.ClassifyVerification(ZellerCallDecision.Unknown, query, expectation);
         var now = _time.GetUtcNow();
 
         switch (verification.Decision)
