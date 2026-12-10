@@ -62,6 +62,11 @@ export type SaleInput = Readonly<{
   totalCents: number;
   tenders: readonly Readonly<{ method: "cash" | "card" | "voucher" | "other"; amountCents: number; reference?: string | null }>[];
   cashChangeCents: number | null;
+  /**
+   * 顾客实际递来的现金（分）。只在能从完成审计证明时传入；不传或为 null 时票面只印找零、不印实收。
+   * 不能用「现金入账额 + 找零」反推：现金应收按 5 分取整，入账额仍是未取整的订单金额。
+   */
+  cashTenderedCents?: number | null;
   isReprint?: boolean;
   title?: string;
   /** 完整订单 GUID，用于机读码；普通销售也可选择直接作为可见订单标识。 */
@@ -252,6 +257,19 @@ export function buildSaleReceiptDocument(input: SaleInput): EscPosDocument {
   for (const tender of input.tenders) {
     b.two(tenderLabel(tender.method, zh), money(tender.amountCents));
     if (tender.reference) b.text(`  Ref: ${maskReference(tender.reference)}`);
+  }
+  // 中文注释：现金销售在付款行之后补「现金实收 / 找零」（与 WPF 同文案、同位置），找零为 0 也印，
+  // 方便顾客与收银员当场核对。只认已落库的找零：退款单、没有现金付款、或找零未知（null）时一行都不加，
+  // 因此其它小票的输出保持字节级不变。
+  const cashChangeCents = input.cashChangeCents;
+  const paidInCash = input.tenders.some((tender) => tender.method === "cash" && tender.amountCents > 0);
+  if (input.totalCents > 0 && paidInCash && isNonNegativeCents(cashChangeCents)) {
+    const cashTenderedCents = input.cashTenderedCents;
+    // 实收对不上（缺失、为负、比找零还少）就只印找零，不能因为一行辅助信息让整张小票打不出来。
+    if (isNonNegativeCents(cashTenderedCents) && cashTenderedCents >= cashChangeCents) {
+      b.two(zh ? "现金实收" : "Cash Tendered", money(cashTenderedCents));
+    }
+    b.two(zh ? "找零" : "Change", money(cashChangeCents));
   }
 
   const returnPolicy = nonBlank(input.store.returnPolicy);
@@ -557,6 +575,10 @@ function money(cents: number): string {
 function assertCents(value: number): number {
   if (!Number.isSafeInteger(value)) throw new Error("Receipt amounts must be integer cents.");
   return value;
+}
+
+function isNonNegativeCents(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function two(left: string, right: string, width: number): string {

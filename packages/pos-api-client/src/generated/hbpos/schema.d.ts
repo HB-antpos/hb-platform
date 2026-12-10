@@ -8196,6 +8196,10 @@ export interface components {
             actualAmount?: number;
             lines?: components["schemas"]["OrderHistoryLineDto"][] | null;
             payments?: components["schemas"]["OrderHistoryPaymentDto"][] | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         OrderHistoryDetailsDtoApiResult: {
             success?: boolean;
@@ -8397,6 +8401,10 @@ export interface components {
             payments?: components["schemas"]["PaymentSyncDto"][] | null;
             heldOrderSource?: components["schemas"]["HeldOrderSourceDto"];
             receiptShareToken?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         OrderSyncResponse: {
             /** Format: uuid */

@@ -1480,6 +1480,20 @@ export function createProductionPosRuntimeServices(
         linklyEnvironment: input.payments?.linklyEnvironment ?? null,
       },
       voucherBalancePostSync,
+      // 本端不上传顾客在线小票令牌。
+      null,
+      {
+        // 现金实收 / 找零：读本机收款时落库的审计，随订单上传给服务端另存，
+        // 供别的收银机重打小票和顾客在线小票打印找零。刷卡或用券收尾的混合单
+        // 若完成审计尚不可用，用已追加的现金记录兜底；两者都证明不了就不带。
+        settlementForOrder: async (orderGuid: string) => {
+          const settlements = input.database.receiptCompletionSettlements();
+          return (
+            (await settlements.getByOrderGuid(orderGuid)) ??
+            (await settlements.getAppendedMixedCashSettlement(orderGuid))
+          );
+        },
+      },
     ),
     auditUploader: new HbposAuditBatchAdapter(
       input.transport,

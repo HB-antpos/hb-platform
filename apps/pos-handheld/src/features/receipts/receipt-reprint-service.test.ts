@@ -307,3 +307,28 @@ test("历史重打遇到可注入 ESC/POS 的账本文本时 fail closed", async
 
   assert.equal(prepared, null);
 });
+
+test("现金订单重打在付款行之后印现金实收与找零；审计证明不了实收时只印找零", async () => {
+  const current = order();
+  const prepare = async (settlement: Readonly<{ cashChangeCents: number; cashTenderedCents?: number | null }>) => {
+    const prepared = await new ReceiptReprintPreparationService({
+      orders: new MemoryOrderSource(new Map([[current.orderGuid, current]]), current),
+      settings: { getFrozenReceiptSettings: async () => settings },
+      settlements: { getCompletionSettlement: async () => settlement },
+    }).prepareCurrent(current.orderGuid);
+    assert.ok(prepared);
+    return encoder.decode(prepared.receiptBytes);
+  };
+
+  const full = await prepare({ cashChangeCents: 240, cashTenderedCents: 1_000 });
+  assert.match(full, /Cash\s+\$7\.62[\s\S]*Cash Tendered\s+\$10\.00[\s\S]*Change\s+\$2\.40/);
+
+  for (const settlement of [
+    { cashChangeCents: 240 },
+    { cashChangeCents: 240, cashTenderedCents: null },
+  ]) {
+    const changeOnly = await prepare(settlement);
+    assert.match(changeOnly, /Cash\s+\$7\.62[\s\S]*Change\s+\$2\.40/);
+    assert.doesNotMatch(changeOnly, /Cash Tendered/);
+  }
+});

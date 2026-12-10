@@ -231,10 +231,10 @@
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试；新增可选的现金结算来源 OrderCashSettlementPort：销售单有现金付款且本机存有找零时随订单上传 cashChangeAmount / cashTenderedAmount，不注入、取不到、抛错或数值不合法都不带且不影响订单上传",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "a99e4dfe1314f288d83cf174a14f5194e76c4bd834e62ec94c371cd159d76ff2",
-      "canonicalTypeSha256": "f8f59ae49949a444c8d475fcdd74d9ee99adaff421372c5a4c777c93aabac5b5",
+      "canonicalRuntimeSha256": "3faf0aeb9b44e96d9bbbf42c9c570d7537af65856cd19d637210f666e1a2c3c1",
+      "canonicalTypeSha256": "41fd2e66c8f5695061df61dbeb7450fb7b00cb099758db0cd8bf23864d80428c",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -553,10 +553,10 @@
     {
       "path": "features/receipts/receipt-reprint-service.ts",
       "package": "pos-receipt-core",
-      "reason": "退单（实收为负）没有找零结算，现金退单的历史重打与预览不再要求结算记录，按 WPF 打负数金额整单小票；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）",
+      "reason": "退单（实收为负）没有找零结算，现金退单的历史重打与预览不再要求结算记录，按 WPF 打负数金额整单小票；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；完成结算记录新增可选 cashTenderedCents（现金实收），随找零一起传给销售小票文档用于印「Cash Tendered / Change」，它不参与能否重打的判断",
       "baselineCanonicalRuntimeSha256": "684c7d190c53bc82ae8b0aec7c52e7eec4c5dc3e3fc2ea76a3d774c962c59b04",
-      "canonicalRuntimeSha256": "ce68be79337f2d1c42fc8e951c182d5a143908f54b6153c4a9f338a9030dc5ff",
-      "canonicalTypeSha256": "a775d2e8e23b6431eacf25ec02e6caacd54ac481800663edd0f9f04e19b6e6c6",
+      "canonicalRuntimeSha256": "2175982f1589f27d824c15bfe6d82b26c46ec037b179b68a1e61ecb3008c9e40",
+      "canonicalTypeSha256": "20d81fcedc001e55d7c7b08a1b78610098fd7b86c450aead93c0077a744f31c1",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -643,10 +643,10 @@
     {
       "path": "features/receipts/receipt-document.ts",
       "package": "pos-receipt-core",
-      "reason": "销售小票文档新增可选 termsBlock 条款块（退货政策之后、条码之前，含控制字符校验），仅分期补打传入；未传入时输出与固定基线一致。同时保留抽取 ReceiptStoreHeading 命名类型的原适配；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；新增可选 orderBarcode 顶部单号条码（Order 行之前，含控制字符校验，放不下或非可打印 ASCII 时静默省略）与 receiptOrderShortCode（取显示单号末 8 位转大写，对齐 WPF #1207），仅分期补打传入，未传入时输出与此前逐字节一致；销售小票对齐 WPF 的订单单号打印：普通销售 / 退货（orderPresentation 为 guid-only）未传 orderBarcode 时，顶部自动印订单 GUID 去横杠末 8 位大写短码的一维条码（receiptOrderShortCodeFromGuid，非标准 GUID 回退印完整 GUID 文本），条码行新增 presentation=order（条宽首选 3 点放不下退回 2 点、高 80、下方印可读短码，对齐 WPF）；不再印底部完整 GUID 一维码与二维码（includeMachineCodes 保留为空操作，对齐 WPF 2026-10-31 产品决定）；新增 isReceiptOrderShortCode / matchesReceiptOrderShortCode 供退货本机查单使用；其余条码与未传入的小票输出保持不变",
+      "reason": "销售小票文档新增可选 termsBlock 条款块（退货政策之后、条码之前，含控制字符校验），仅分期补打传入；未传入时输出与固定基线一致。同时保留抽取 ReceiptStoreHeading 命名类型的原适配；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；新增可选 orderBarcode 顶部单号条码（Order 行之前，含控制字符校验，放不下或非可打印 ASCII 时静默省略）与 receiptOrderShortCode（取显示单号末 8 位转大写，对齐 WPF #1207），仅分期补打传入，未传入时输出与此前逐字节一致；销售小票对齐 WPF 的订单单号打印：普通销售 / 退货（orderPresentation 为 guid-only）未传 orderBarcode 时，顶部自动印订单 GUID 去横杠末 8 位大写短码的一维条码（receiptOrderShortCodeFromGuid，非标准 GUID 回退印完整 GUID 文本），条码行新增 presentation=order（条宽首选 3 点放不下退回 2 点、高 80、下方印可读短码，对齐 WPF）；不再印底部完整 GUID 一维码与二维码（includeMachineCodes 保留为空操作，对齐 WPF 2026-10-31 产品决定）；新增 isReceiptOrderShortCode / matchesReceiptOrderShortCode 供退货本机查单使用；其余条码与未传入的小票输出保持不变；现金销售（正数金额、含现金付款、cashChangeCents 非 null）在付款行之后印「Cash Tendered / Change」（找零为 0 也印，对齐 WPF；2026-12-10 业主要求所有收银端小票带找零），新增可选 cashTenderedCents，实收缺失或对不上时只印找零；退款单、无现金付款、找零未知时输出不变",
       "baselineCanonicalRuntimeSha256": "be588d9a3581e769fb819e30d22bc72e1f4873eaf98c2aa754416e1ccc9af8bc",
-      "canonicalRuntimeSha256": "5e5d71cf8fb6b866c32b47db28fb51ce9240c46ad2c4fa70137b46f950808017",
-      "canonicalTypeSha256": "179ba386575fd0245df5cbe72a56786a18b163cb7f039beab536bf4e0658ffe2",
+      "canonicalRuntimeSha256": "a34380924bd5bba2262548d863749fd5d4bf8943efc2d4e38200ff9561264b13",
+      "canonicalTypeSha256": "a3ccaad3b5eebe5bd3509f56e842addd8e5ce9afc7d5e250dea032caa3dce29e",
       "behaviorTests": [
         {
           "workspace": "packages/pos-receipt-core",
@@ -801,10 +801,10 @@
     {
       "path": "features/receipts/remote-history-receipt-reprint-service.ts",
       "package": "pos-receipt-core",
-      "reason": "远程历史订单补打的小票状态行按净额判断：退款单（实收为负）打印 Refund，不再写死 Paid（对齐 WPF #885）",
+      "reason": "远程历史订单补打的小票状态行按净额判断：退款单（实收为负）打印 Refund，不再写死 Paid（对齐 WPF #885）；含现金的远程订单在服务端存有找零时允许重打并印 Cash Tendered / Change，没有找零仍拒绝重打",
       "baselineCanonicalRuntimeSha256": "c86fef6188b45d8fc6d6043dd13bf46e83011213dfec136930205d0a45fdb9f2",
-      "canonicalRuntimeSha256": "d298ad1fadc768cb60cf18d19fd5f2ff26f89318a9717257aa4eb2f837c65456",
-      "canonicalTypeSha256": "d2d52af11d21d91aa355a302f902db043d1fc75fa240b3dbafc40833b71d5c76",
+      "canonicalRuntimeSha256": "2db341c0b6fd5a8fbad6e122bdd871488fbbbd3046ba0665b35a010895475832",
+      "canonicalTypeSha256": "3377444d90301352f7ca775e7b20c594254fe16bc9b4e59c2e55b70e8f208f6a",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -845,10 +845,10 @@
     {
       "path": "features/remote-history/remote-history-api.ts",
       "package": "pos-api-client",
-      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有",
+      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有；详情带回可选的现金实收 / 找零，缺失或不合法一律当作没有、不影响整单读取",
       "baselineCanonicalRuntimeSha256": "975199f428f0455f252701fef775a09b61d16aa6198930ebe9925f32d767f7f8",
-      "canonicalRuntimeSha256": "20ede604999b4e78d52f75ef418d5307709d58de3faab10100f29689a5582276",
-      "canonicalTypeSha256": "c6ba2b12f1cbe39947746cf134943101649ebe30a92afb7bca5683d5e36a2717",
+      "canonicalRuntimeSha256": "a99ad6bde738fb2fed1f04ddbff64788c1566b83b173e7bb022610bcf0070a79",
+      "canonicalTypeSha256": "0f70ac6e766d9c91deb699eb7f1747d6def5a0804777680b496d6332f093e5cd",
       "behaviorTests": [
         {
           "workspace": "packages/pos-api-client",
@@ -898,6 +898,26 @@
     }
   ],
   "semanticAdaptations": [
+    {
+      "path": "core/contracts/remote-history.ts",
+      "package": "pos-domain",
+      "reason": "远程订单详情新增可选的 cashChangeCents / cashTenderedCents（收款收银机随订单上传、服务端存下的现金找零与实收）；缺省或 null 表示没有，含现金的订单没有找零仍不可重打",
+      "canonicalTypeSha256": "9edec0256abd43bb102d76bf728d6aae475e10a37cc70fd140f906d29943e079",
+      "behaviorTests": [
+        {
+          "workspace": "apps/pos-ipad",
+          "script": "test:receipts",
+          "path": "src/features/receipts/remote-history-receipt-reprint-service.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        },
+        {
+          "workspace": "apps/pos-handheld",
+          "script": "test:receipts",
+          "path": "src/features/receipts/remote-history-receipt-reprint-service.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        }
+      ]
+    },
     {
       "path": "core/contracts/repositories.ts",
       "package": "pos-domain",

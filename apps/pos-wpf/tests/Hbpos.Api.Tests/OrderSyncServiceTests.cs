@@ -187,6 +187,51 @@ public sealed class OrderSyncServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_records_cash_settlement_after_insert_and_on_already_synced_retry()
+    {
+        // 新单：订单入库之后才存现金实收 / 找零；已同步的重试：也要补存（上一次可能订单进了、找零没存上）。
+        var newRepository = new FakeOrderRepository(exists: false);
+        var insertedBeforeRecord = false;
+        var recorder = new RecordingCashSettlementRecorder(() => insertedBeforeRecord = newRepository.InsertCalled);
+        var newService = new OrderSyncService(
+            newRepository, new OrderSyncPlanner(), new FakeReservationService(), new StubStoreTimeZoneResolver(),
+            cashSettlementRecorder: recorder);
+        var retryService = new OrderSyncService(
+            new FakeOrderRepository(exists: true), new OrderSyncPlanner(), new FakeReservationService(),
+            new StubStoreTimeZoneResolver(), cashSettlementRecorder: recorder);
+        var newRequest = CreateRequest(Guid.NewGuid()) with { CashTenderedAmount = 20m, CashChangeAmount = 10m };
+        var retryRequest = CreateRequest(Guid.NewGuid()) with { CashTenderedAmount = 20m, CashChangeAmount = 10m };
+
+        var newResponse = await newService.SyncAsync(newRequest, CancellationToken.None);
+        var retryResponse = await retryService.SyncAsync(retryRequest, CancellationToken.None);
+
+        Assert.Equal("Synced", newResponse.Message);
+        Assert.True(insertedBeforeRecord);
+        Assert.Equal("AlreadySynced", retryResponse.Message);
+        Assert.Equal(
+            new[] { newRequest.OrderGuid, retryRequest.OrderGuid },
+            recorder.Requests.Select(request => request.OrderGuid).ToArray());
+    }
+
+    [Fact]
+    public async Task SyncAsync_still_reports_synced_when_cash_settlement_record_throws()
+    {
+        // 订单已提交，现金实收 / 找零只是旁路；存它出任何异常都不能让客户端把已入库订单当成失败重试。
+        var recorder = new RecordingCashSettlementRecorder(() => throw new InvalidOperationException("boom"));
+        var service = new OrderSyncService(
+            new FakeOrderRepository(exists: false), new OrderSyncPlanner(), new FakeReservationService(),
+            new StubStoreTimeZoneResolver(), cashSettlementRecorder: recorder);
+
+        var response = await service.SyncAsync(
+            CreateRequest(Guid.NewGuid()) with { CashTenderedAmount = 20m, CashChangeAmount = 10m },
+            CancellationToken.None);
+
+        Assert.True(response.Accepted);
+        Assert.False(response.AlreadySynced);
+        Assert.Equal("Synced", response.Message);
+    }
+
+    [Fact]
     public async Task SyncAsync_still_reports_synced_when_receipt_link_registration_throws()
     {
         // 订单已提交，小票令牌只是旁路；登记出任何异常都不能让客户端把已入库订单当成失败重试。
@@ -1673,6 +1718,18 @@ public sealed class OrderSyncServiceTests
         {
             Requests.Add(request);
             onVerify?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingCashSettlementRecorder(Action? onRecord = null) : IOrderCashSettlementRecorder
+    {
+        public List<OrderSyncRequest> Requests { get; } = [];
+
+        public Task TryRecordAsync(OrderSyncRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            onRecord?.Invoke();
             return Task.CompletedTask;
         }
     }

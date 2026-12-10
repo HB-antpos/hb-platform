@@ -20,7 +20,8 @@ public sealed class OrderSyncService(
     IStoreTimeZoneResolver storeTimeZoneResolver,
     ILogger<OrderSyncService>? logger = null,
     ICardTenderOrderVerifier? cardTenderVerifier = null,
-    IReceiptDeviceLinkRegistrar? receiptLinkRegistrar = null) : IOrderSyncService
+    IReceiptDeviceLinkRegistrar? receiptLinkRegistrar = null,
+    IOrderCashSettlementRecorder? cashSettlementRecorder = null) : IOrderSyncService
 {
     public async Task<OrderSyncResponse> SyncAsync(
         OrderSyncRequest request,
@@ -40,6 +41,8 @@ public sealed class OrderSyncService(
                     cancellationToken);
             // 上一次上传订单已入库、但小票令牌没登记成（或响应丢了）时，重试在这里补登记；已登记过则什么都不做。
             await RegisterReceiptLinkAsync(request, cancellationToken);
+            // 现金实收 / 找零同理：上次没存上的，重试在这里补存；已存过则什么都不做。
+            await RecordCashSettlementAsync(request, cancellationToken);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -71,6 +74,7 @@ public sealed class OrderSyncService(
                     request.OrderGuid,
                     cancellationToken);
             await RegisterReceiptLinkAsync(request, cancellationToken);
+            await RecordCashSettlementAsync(request, cancellationToken);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced-after-insert elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -111,6 +115,9 @@ public sealed class OrderSyncService(
         // 顾客在线小票令牌：同样放在订单提交之后，登记失败只记日志（见 IReceiptDeviceLinkRegistrar）。
         await RegisterReceiptLinkAsync(request, cancellationToken);
 
+        // 现金实收 / 找零：同样放在订单提交之后，存不上只记日志（见 IOrderCashSettlementRecorder）。
+        await RecordCashSettlementAsync(request, cancellationToken);
+
         Log($"service completed orderGuid={request.OrderGuid:D} status=synced elapsedMs={stopwatch.ElapsedMilliseconds}");
         return new OrderSyncResponse(
             request.OrderGuid,
@@ -135,6 +142,24 @@ public sealed class OrderSyncService(
         {
             // 登记器自己已经不抛异常；这里再兜一层，保证换了实现也不会把已入库订单变成同步失败。
             logger?.LogWarning(ex, "OrderSyncService receipt link registration failed orderGuid={OrderGuid}", request.OrderGuid);
+        }
+    }
+
+    private async Task RecordCashSettlementAsync(OrderSyncRequest request, CancellationToken cancellationToken)
+    {
+        if (cashSettlementRecorder is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await cashSettlementRecorder.TryRecordAsync(request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // 记录器自己已经不抛异常；这里再兜一层，保证换了实现也不会把已入库订单变成同步失败。
+            logger?.LogWarning(ex, "OrderSyncService cash settlement record failed orderGuid={OrderGuid}", request.OrderGuid);
         }
     }
 

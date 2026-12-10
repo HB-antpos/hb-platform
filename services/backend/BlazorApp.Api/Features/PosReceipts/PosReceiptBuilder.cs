@@ -35,7 +35,9 @@ public sealed record PosReceiptSource(
     decimal DiscountAmount,
     IReadOnlyList<PosReceiptLineSource> Lines,
     IReadOnlyList<PosReceiptPaymentSource> Payments,
-    IReadOnlyList<string> BankReceiptTexts
+    IReadOnlyList<string> BankReceiptTexts,
+    // 现金实收 / 找零：收银机上传订单时带来并已入库才有值；旧订单、非现金单为 null，小票与原来逐行一致。
+    PosOrderCashSettlement? CashSettlement = null
 );
 
 /// <summary>
@@ -43,6 +45,7 @@ public sealed record PosReceiptSource(
 /// 与收银机打印对齐的约定：
 /// - 抬头 / 标题 / 状态居中，订单信息左对齐，商品名独占一行，下一行是 货号 · 数量 · 金额 三列，有折扣补一行 Dis；
 /// - 合计的 GST = 实收 / 11 按 2 位小数「远离零」舍入，与收银机一致；
+/// - 销售单有现金付款且存有找零时，付款行之后补 Cash Tendered / Change 两行（实收证明不了时只印 Change），与收银机一致；
 /// - 单号条码与可读单号用订单 GUID 末 8 位（收银端「单号一维条码」改动同口径），订单行不再重复印完整 GUID；
 /// - 底部只保留二维码（在线小票链接）加一行说明，Print Time 取订单时间，保证同一张小票每次打开内容一致。
 /// 金额格式沿用收银机的 Money()：负数写成 "$-2.95"。
@@ -52,6 +55,9 @@ public static class PosReceiptBuilder
     public const int LineWidth = 42;
     private const int AddressLineWidth = 35;
     public const int ShortCodeLength = 8;
+
+    /// <summary>POSM PaymentDetail.PaymentMethod 的现金取值。</summary>
+    public const int CashPaymentMethod = 1;
 
     private static readonly Regex FullPanRegex = new(@"(?<!\d)(?:\d[ \t .\-]*){11,18}\d(?!\d)", RegexOptions.Compiled);
     private static readonly Regex ReferenceLineRegex = new(
@@ -169,6 +175,22 @@ public static class PosReceiptBuilder
             {
                 Text($"  {payment.CardSummary.Trim()}");
             }
+        }
+
+        // 现金实收 / 找零紧跟付款行，规则与收银机（WPF ReceiptTextFormatter.ShouldPrintCashChange）一致：
+        // 销售单 + 有金额大于 0 的现金付款 + 存有非负找零才印；刚好付清也印 Change $0.00。
+        // 实收缺失或小于找零时只印找零，不推算。
+        if (!isRefund
+            && net > 0m
+            && source.CashSettlement is { CashChangeAmount: >= 0m } cashSettlement
+            && source.Payments.Any(payment => payment.Method == CashPaymentMethod && payment.Amount > 0m))
+        {
+            if (cashSettlement.CashTenderedAmount is { } tendered && tendered >= cashSettlement.CashChangeAmount)
+            {
+                Text(FitTwoColumns("Cash Tendered", Money(tendered)));
+            }
+
+            Text(FitTwoColumns("Change", Money(cashSettlement.CashChangeAmount)));
         }
 
         // 银行回单原文只给员工端看：公开链接任何人拿到都能打开，不放卡交易回单。

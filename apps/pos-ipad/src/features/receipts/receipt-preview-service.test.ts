@@ -202,3 +202,50 @@ test("退款订单（净额为负）预览与补打状态行打印 Refund，而�
     (line) => line.kind === "text" && line.text === "*** Paid ***",
   ), false);
 });
+
+test("现金订单的预览与打印一致：付款行之后有现金实收与找零", async () => {
+  const base = order();
+  const current: LocalOrder = {
+    ...base,
+    tenders: [{
+      tenderGuid: "tender-cash",
+      method: "cash",
+      amount: base.actualAmount,
+      reference: null,
+      reservationToken: null,
+    }],
+  };
+  const preview = await new LocalHistoryReceiptPreviewService({
+    orders: {
+      getByOrderGuid: async (orderGuid) => (orderGuid === current.orderGuid ? current : null),
+    },
+    settings: {
+      getFrozenReceiptPreviewSettings: async () => ({
+        paper: "80mm",
+        locale: "en",
+        store: {
+          brandName: "Hot Bargain",
+          storeName: "Brisbane",
+          address: "1 Queen St",
+          phone: "0712345678",
+          abn: "12 345 678 901",
+          returnPolicy: "",
+        },
+      }),
+    },
+    settlements: {
+      getCompletionSettlement: async () => ({
+        cashChangeCents: 50,
+        cashTenderedCents: base.actualAmount.cents + 50,
+      }),
+    },
+  }).getPreview(current.orderGuid);
+  const lines = preview?.lines
+    .filter((line) => line.kind === "text")
+    .map((line) => line.text) ?? [];
+  const cashIndex = lines.findIndex((line) => /^Cash\s+\$/.test(line));
+
+  assert.ok(cashIndex >= 0);
+  assert.match(lines[cashIndex + 1] ?? "", /^Cash Tendered\s+\$\d+\.\d{2}$/);
+  assert.match(lines[cashIndex + 2] ?? "", /^Change\s+\$0\.50$/);
+});

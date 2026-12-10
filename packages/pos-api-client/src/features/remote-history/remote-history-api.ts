@@ -126,6 +126,7 @@ export class HbposRemoteHistoryApi implements RemoteOrderHistoryPort {
           mapPayment,
         ),
       ),
+      ...mapCashSettlement(body.cashTenderedAmount, body.cashChangeAmount),
     });
   }
 
@@ -315,6 +316,37 @@ function paymentMethod(value: unknown): "cash" | "card" | "voucher" {
 
 function invalidKind(): never {
   throw new TypeError("Remote history line kind is invalid.");
+}
+
+/**
+ * 现金实收 / 找零是订单详情的可选附带信息：旧服务端不返回，旧订单与非现金单为 null。
+ * 值不合法（非数字、负数、超过两位小数）时一律当作没有，绝不让整张订单详情因此读不出来。
+ * 实收小于找零是脏数据：只丢掉实收，找零照留。
+ */
+function mapCashSettlement(
+  tenderedAmount: unknown,
+  changeAmount: unknown,
+): Readonly<{ cashChangeCents: number | null; cashTenderedCents: number | null }> {
+  const cashChangeCents = optionalNonNegativeMoneyToCents(changeAmount);
+  const tenderedCents =
+    cashChangeCents === null ? null : optionalNonNegativeMoneyToCents(tenderedAmount);
+  return {
+    cashChangeCents,
+    cashTenderedCents:
+      tenderedCents !== null && cashChangeCents !== null && tenderedCents >= cashChangeCents
+        ? tenderedCents
+        : null,
+  };
+}
+
+function optionalNonNegativeMoneyToCents(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const cents = moneyToCents(value, "Remote history cash settlement money");
+    return cents >= 0 ? cents : null;
+  } catch {
+    return null;
+  }
 }
 
 function moneyToCents(value: unknown, label: string): number {

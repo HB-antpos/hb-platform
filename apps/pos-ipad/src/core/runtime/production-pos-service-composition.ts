@@ -1998,6 +1998,18 @@ export function createProductionPosRuntimeServices(
         voucherBalancePostSync,
         // 顾客在线小票令牌：只有「客显小票二维码」开关打开时才随订单上传（关闭时不带该字段）。
         receiptQrRuntime?.orderSyncTokens ?? null,
+        {
+          // 现金实收 / 找零：读本机收款时落库的审计，随订单上传给服务端另存，
+          // 供别的收银机重打小票和顾客在线小票打印找零。刷卡或用券收尾的混合单
+          // 若完成审计尚不可用，用已追加的现金记录兜底；两者都证明不了就不带。
+          settlementForOrder: async (orderGuid: string) => {
+            const settlements = input.database.receiptCompletionSettlements();
+            return (
+              (await settlements.getByOrderGuid(orderGuid)) ??
+              (await settlements.getAppendedMixedCashSettlement(orderGuid))
+            );
+          },
+        },
       ),
       input.payments?.bootstrap.squareDirectUploads,
     ),

@@ -58,7 +58,8 @@ test("58mm 英文销售小票按整数分币输出确定性文档与 ESC/POS 字
   assert.match(text, /^1 Queen St$/m);
   assert.match(text, /^Order: S1-100$/m);
   assert.match(text, /GST\s+\$0\.50/);
-  assert.doesNotMatch(text, /Change\s+\$0\.52/, "WPF 正式小票不打印成功页找零信息");
+  assert.match(text, /^Cash\s+\$6\.00\nChange\s+\$0\.52$/m, "现金销售在付款行之后印找零");
+  assert.doesNotMatch(text, /Cash Tendered/, "没有可证明的实收时只印找零");
   assert.match(text, /Payment:/);
   assert.equal((text.match(/Device: IPAD-1/g) ?? []).length, 2, "WPF 在订单信息和尾部各打印一次设备");
   assert.ok(document.lines.every((line) => line.kind !== "text" || displayWidth(line.text) <= 32));
@@ -236,7 +237,7 @@ test("80mm 销售小票严格使用 WPF 商品列、标题和正式打印语义"
   assert.ok(lines.includes("===== TAX INVOICE ====="));
   assert.ok(lines.includes("*** Paid ***"));
   assert.ok(lines.includes("*** REPRINT ***"));
-  assert.equal(lines.some((line) => /^Change\b|^找零/.test(line)), false);
+  assert.ok(lines.includes(`${"Change"}${"$0.52".padStart(42 - 6)}`), "补打同样印找零");
   assert.ok(lines.includes(`${"ITEM".padEnd(25)}${"QTY".padStart(5)}${"PRICE".padStart(12)}`));
   assert.ok(lines.includes(`${"930000000001".padEnd(25)}${"2".padStart(5)}${"$5.48".padStart(12)}`));
   assert.ok(lines.includes(`${"Dis"}${"-$0.50".padStart(42 - 3)}`));
@@ -439,4 +440,92 @@ test("银行卡回单只保留掩码引用，禁止 PAN、token 与 voucher 明�
   assert.match(text, /\*\*\*\*1234/);
   assert.match(text, /\*\*\*\*3210/);
   assert.doesNotMatch(text, /4111 1111|secret-token|VOUCHER: ABC123|ABCDEF123456/);
+});
+
+test("现金销售在付款行之后依次印现金实收与找零，找零为零也印", () => {
+  const withChange = buildSaleReceiptDocument({
+    ...sale,
+    paper: "80mm",
+    tenders: [{ method: "cash", amountCents: 548 }],
+    cashTenderedCents: 1_000,
+    cashChangeCents: 450,
+  });
+  const lines = withChange.lines
+    .filter((line) => line.kind === "text" || line.kind === "separator")
+    .map((line) => line.text);
+  const cashIndex = lines.indexOf(`${"Cash"}${"$5.48".padStart(42 - 4)}`);
+
+  assert.ok(cashIndex > lines.indexOf("Payment:"));
+  assert.equal(lines[cashIndex + 1], `${"Cash Tendered"}${"$10.00".padStart(42 - 13)}`);
+  assert.equal(lines[cashIndex + 2], `${"Change"}${"$4.50".padStart(42 - 6)}`);
+  assert.ok(withChange.lines.every((line) => line.kind !== "text" || displayWidth(line.text) <= 42));
+
+  const exact = receiptText(buildSaleReceiptDocument({
+    ...sale,
+    tenders: [{ method: "cash", amountCents: 548 }],
+    cashTenderedCents: 550,
+    cashChangeCents: 0,
+  }));
+  assert.match(exact, /^Cash Tendered\s+\$5\.50\nChange\s+\$0\.00$/m);
+
+  const zh = receiptText(buildSaleReceiptDocument({
+    ...sale,
+    locale: "zh-CN",
+    tenders: [{ method: "cash", amountCents: 548 }],
+    cashTenderedCents: 1_000,
+    cashChangeCents: 450,
+  }));
+  assert.match(zh, /^现金\s+\$5\.48\n现金实收\s+\$10\.00\n找零\s+\$4\.50$/m);
+});
+
+test("混合支付的现金实收与找零印在全部付款行之后", () => {
+  const text = receiptText(buildSaleReceiptDocument({
+    ...sale,
+    tenders: [
+      { method: "cash", amountCents: 100 },
+      { method: "card", amountCents: 448 },
+    ],
+    cashTenderedCents: 500,
+    cashChangeCents: 400,
+  }));
+
+  assert.match(
+    text,
+    /^Cash\s+\$1\.00\nCard\s+\$4\.48\nCash Tendered\s+\$5\.00\nChange\s+\$4\.00$/m,
+  );
+});
+
+test("找零未知、没有现金付款或退款单都不印实收与找零；实收对不上时只印找零", () => {
+  const cashTender = [{ method: "cash" as const, amountCents: 548 }];
+  for (const [name, input] of [
+    ["找零未知", { ...sale, tenders: cashTender, cashTenderedCents: 1_000, cashChangeCents: null }],
+    ["刷卡单", { ...sale, tenders: [{ method: "card" as const, amountCents: 548 }], cashTenderedCents: 1_000, cashChangeCents: 0 }],
+    [
+      "现金退款",
+      {
+        ...sale,
+        lines: [{ ...sale.lines[0]!, quantity: "-2", discountCents: 0, totalCents: -548 }],
+        subtotalCents: -548,
+        discountCents: 0,
+        totalCents: -548,
+        tenders: [{ method: "cash" as const, amountCents: -548 }],
+        cashTenderedCents: null,
+        cashChangeCents: 0,
+      },
+    ],
+  ] as const) {
+    const text = receiptText(buildSaleReceiptDocument(input));
+    assert.doesNotMatch(text, /Cash Tendered|^Change\b/m, name);
+  }
+
+  for (const cashTenderedCents of [null, -1, 100, 10.5]) {
+    const text = receiptText(buildSaleReceiptDocument({
+      ...sale,
+      tenders: cashTender,
+      cashTenderedCents,
+      cashChangeCents: 450,
+    }));
+    assert.doesNotMatch(text, /Cash Tendered/, String(cashTenderedCents));
+    assert.match(text, /^Change\s+\$4\.50$/m, String(cashTenderedCents));
+  }
 });

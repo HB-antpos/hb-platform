@@ -442,8 +442,20 @@ public sealed class OrderUploadService(
         }
     }
 
-    private static OrderSyncRequest ToRequest(LocalOrder order)
+    /// <summary>
+    /// 这张单要不要把现金实收 / 找零带给服务端：与小票打印同一条规则——
+    /// 销售单（实收金额大于 0）、有金额大于 0 的现金付款、且本机订单头确实存有非负找零。
+    /// 退款单、纯刷卡 / 代金券单、没存找零的旧订单都不带，服务端收到 null 就不存。
+    /// </summary>
+    internal static bool HasCashSettlement(LocalOrder order) =>
+        order.ActualAmount > 0m
+        && order.ChangeAmount is >= 0m
+        && order.Payments.Any(payment => payment.Method == PaymentMethodKind.Cash && payment.Amount > 0m);
+
+    internal static OrderSyncRequest ToRequest(LocalOrder order)
     {
+        // 现金实收 / 找零是本机收款时固化在订单头的值；带给服务端后，别的收银机重打、顾客在线小票才印得出找零。
+        var hasCashSettlement = HasCashSettlement(order);
         return new OrderSyncRequest(
             order.OrderGuid,
             order.StoreCode,
@@ -471,7 +483,9 @@ public sealed class OrderUploadService(
                 line.OriginalOrderGuid,
                 line.OriginalOrderDetailGuid)).ToList(),
             order.Payments.Select(ToPaymentSyncDto).ToList(),
-            order.HeldOrderSource);
+            order.HeldOrderSource,
+            CashTenderedAmount: hasCashSettlement ? order.TenderedAmount : null,
+            CashChangeAmount: hasCashSettlement ? order.ChangeAmount : null);
     }
 
     private static PaymentSyncDto ToPaymentSyncDto(LocalPayment payment)

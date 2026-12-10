@@ -66,7 +66,12 @@ public sealed record OrderSyncRequest(
     HeldOrderSourceDto? HeldOrderSource = null,
     // 顾客在线小票令牌（收银机本机派生，12 位）。可选且只在末尾追加：旧收银端不带、旧服务端忽略，互不影响。
     // 服务端只存它的哈希；登记失败不影响订单同步结果。
-    string? ReceiptShareToken = null);
+    string? ReceiptShareToken = null,
+    // 现金实收与找零（收银机本机在收款时记下的值）。可选且只在末尾追加：旧收银端不带、旧服务端忽略，互不影响。
+    // 只有「销售单 + 有现金付款 + 本机确实存有找零」才带；服务端另存一张表，供异地重打与在线小票打印找零。
+    // CashTenderedAmount 是顾客递来的现金合计（已按现金取整规则规范化），证明不了时为 null、只带找零。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record OrderLineSyncDto(
     Guid OrderLineGuid,
@@ -229,7 +234,11 @@ public sealed record OrderHistoryDetailsDto(
     decimal DiscountAmount,
     decimal ActualAmount,
     IReadOnlyList<OrderHistoryLineDto> Lines,
-    IReadOnlyList<OrderHistoryPaymentDto> Payments);
+    IReadOnlyList<OrderHistoryPaymentDto> Payments,
+    // 现金实收与找零：收银机上传订单时带来并已入库才有值；旧订单、非现金单、旧服务端均为 null。
+    // 可选且只在末尾追加，旧收银端忽略这两个字段。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record OrderHistoryLineDto(
     Guid OrderLineGuid,

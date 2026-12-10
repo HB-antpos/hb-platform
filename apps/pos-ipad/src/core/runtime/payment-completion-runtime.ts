@@ -20,6 +20,17 @@ export interface PaymentReceiptSettingsPort {
   getReceiptPrinterSettings(): Promise<ReceiptPrinterSettings>;
 }
 
+/**
+ * 混合单里已经收下的现金（实收与找零）。此时完成审计还没落库，只能读已追加的现金记录；
+ * 证明不了就返回 null，小票照常出，只是不印实收 / 找零。
+ */
+export interface PaymentReceiptCashSettlementPort {
+  getAppendedMixedCashSettlement(orderGuid: string): Promise<Readonly<{
+    cashChangeCents: number;
+    cashTenderedCents: number | null;
+  }> | null>;
+}
+
 export type PaymentCompletionSessionPort = Readonly<{
   canOpenCashDrawer(): boolean;
 }>;
@@ -84,6 +95,8 @@ implements PaymentReceiptRendererPort {
   public constructor(
     private readonly orders: Pick<OrderRepositoryPort, "getByGuid">,
     private readonly settings: PaymentReceiptSettingsPort,
+    /** 缺省时不印现金实收 / 找零（与改动前一致）。 */
+    private readonly cashSettlements?: PaymentReceiptCashSettlementPort,
   ) {}
 
   public async render(input: PaymentReceiptRenderInput): Promise<Uint8Array> {
@@ -108,6 +121,7 @@ implements PaymentReceiptRendererPort {
     if (tenderTotal !== order.actualAmount.cents) {
       throw new Error("PAYMENT_RECEIPT_TENDER_TOTAL_MISMATCH");
     }
+    const cashSettlement = await this.readPersistedCashSettlement(order, input);
 
     return documentToEscPosBytes(
       buildSaleReceiptDocument({
@@ -145,12 +159,36 @@ implements PaymentReceiptRendererPort {
           // provider reference/authorization code 不属于普通销售小票输入。
           reference: null,
         })),
-        cashChangeCents: null,
+        cashChangeCents: cashSettlement?.cashChangeCents ?? null,
+        cashTenderedCents: cashSettlement?.cashTenderedCents ?? null,
         statusText: defaultSaleStatusText(order.actualAmount.cents),
         includeMachineCodes: true,
         printedAtIso: order.soldAtIso,
       }),
     );
+  }
+
+  /**
+   * 只有「先收了部分现金、再用卡或券收尾」的销售单才需要补印现金实收 / 找零。
+   * 本次计划 tender 就是现金时，实收与找零还没落库，这里不猜；读取失败也不能挡住出票。
+   */
+  private async readPersistedCashSettlement(
+    order: LocalOrder,
+    input: PaymentReceiptRenderInput,
+  ) {
+    if (
+      !this.cashSettlements ||
+      input.method === "cash" ||
+      order.actualAmount.cents <= 0 ||
+      !order.tenders.some((tender) => tender.method === "cash")
+    ) {
+      return null;
+    }
+    try {
+      return await this.cashSettlements.getAppendedMixedCashSettlement(order.orderGuid);
+    } catch {
+      return null;
+    }
   }
 }
 

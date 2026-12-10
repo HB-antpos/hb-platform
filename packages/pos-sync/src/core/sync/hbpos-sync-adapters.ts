@@ -114,6 +114,23 @@ export type OrderReceiptShareTokenPort = Readonly<{
   tokenForOrder(orderGuid: string): Promise<string | null>;
 }>;
 
+/**
+ * 现金实收 / 找零的可选来源（由 App 组合根注入，读本机收款时持久化的审计）。
+ * 不注入 = 上传请求体里不出现 cashTenderedAmount / cashChangeAmount，行为与之前完全一致。
+ * 服务端把它另存一张表，供别的收银机重打小票和顾客在线小票打印找零。
+ */
+export type OrderCashSettlementPort = Readonly<{
+  /** 按订单 GUID 取本机能证明的现金结算；没有或证明不了返回 null（这张单不带这两个字段）。 */
+  settlementForOrder(orderGuid: string): Promise<OrderCashSettlement | null>;
+}>;
+
+export type OrderCashSettlement = Readonly<{
+  /** 找零（分），刚好付清为 0。 */
+  cashChangeCents: number;
+  /** 顾客递来的现金合计（分）；证明不了时为 null，只带找零。 */
+  cashTenderedCents: number | null;
+}>;
+
 /** 令牌格式：12 位 Crockford Base32（不含 I L O U），与服务端 PosReceiptTokenFormat 同一约定。 */
 const receiptShareTokenPattern = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 
@@ -441,6 +458,38 @@ function mapOrder(
   return request;
 }
 
+/** 只有「销售单（实收金额大于 0）且有金额大于 0 的现金付款」才可能有找零；其余订单不去读本机结算。 */
+function hasPositiveCashSale(order: LocalOrder): boolean {
+  return (
+    order.actualAmount.cents > 0 &&
+    order.tenders.some((tender) => tender.method === "cash" && tender.amount.cents > 0)
+  );
+}
+
+/**
+ * 把本机能证明的现金结算写进上传请求。找零必须是非负整数分；
+ * 实收必须是不小于找零的整数分，否则只带找零（服务端与票面都按「只印找零」处理）。
+ */
+function applyCashSettlement(
+  request: OrderSyncRequest,
+  settlement: OrderCashSettlement | null,
+): void {
+  if (!settlement) return;
+  const changeCents = settlement.cashChangeCents;
+  if (!Number.isSafeInteger(changeCents) || changeCents < 0) return;
+  const cashChangeAmount = money(changeCents);
+  if (cashChangeAmount === null) return;
+  request.cashChangeAmount = cashChangeAmount;
+  const tenderedCents = settlement.cashTenderedCents;
+  if (
+    typeof tenderedCents === "number" &&
+    Number.isSafeInteger(tenderedCents) &&
+    tenderedCents >= changeCents
+  ) {
+    request.cashTenderedAmount = money(tenderedCents);
+  }
+}
+
 export class HbposOrderSyncAdapter implements OrderSyncPort {
   public constructor(
     private readonly transport: HbposTransport,
@@ -448,6 +497,7 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
     private readonly material: HbposOrderSyncMaterialOptions | null = null,
     private readonly postAccept: OrderSyncPostAcceptPort | null = null,
     private readonly receiptShare: OrderReceiptShareTokenPort | null = null,
+    private readonly cashSettlement: OrderCashSettlementPort | null = null,
   ) {}
 
   public async sync(orderGuid: string, payloadJson: string): Promise<SyncOrderResult> {
@@ -504,6 +554,18 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
         }
       } catch {
         // 不带令牌照常上传；最坏结果只是这一张单的二维码打不开。
+      }
+    }
+    if (this.cashSettlement && hasPositiveCashSale(requestOrder)) {
+      // 现金实收 / 找零同样只是订单上传的旁路：取不到、抛错或数值不合法都只是不带这两个字段，
+      // 绝不能因此让订单上传失败、被拒绝或卡在 outbox；最坏结果只是别的收银机重打时不印找零。
+      try {
+        applyCashSettlement(
+          request,
+          await this.cashSettlement.settlementForOrder(orderGuid),
+        );
+      } catch {
+        // 不带实收 / 找零照常上传。
       }
     }
     let alreadySynced = false;

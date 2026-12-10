@@ -910,6 +910,13 @@ export function createProductionPaymentRuntime(
       renderer: new OrderRepositoryPaymentReceiptRenderer(
         input.repositories.orders,
         receiptSettings,
+        {
+          // 惰性取仓储：只在真要出混合单小票时才读，读不到由渲染器按「不印实收 / 找零」处理。
+          getAppendedMixedCashSettlement: (orderGuid) =>
+            input.database
+              .receiptCompletionSettlements()
+              .getAppendedMixedCashSettlement(orderGuid),
+        },
       ),
       createId: input.createId,
       nowIso: input.clock.nowIso,

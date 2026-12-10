@@ -192,6 +192,10 @@ public static class ServiceRegistration
         services.AddScoped<IReceiptDeviceLinkStore, SqlSugarReceiptDeviceLinkStore>();
         services.AddScoped<IReceiptDeviceLinkRegistrar, ReceiptDeviceLinkRegistrar>();
         services.AddScoped<IReceiptDeviceLinkSchemaInitializer, SqlSugarReceiptDeviceLinkSchemaInitializer>();
+        // 订单现金实收 / 找零：同为订单同步的旁路，也供订单历史详情读取（可选依赖，缺失时两边照常）。
+        services.AddScoped<IOrderCashSettlementStore, SqlSugarOrderCashSettlementStore>();
+        services.AddScoped<IOrderCashSettlementRecorder, OrderCashSettlementRecorder>();
+        services.AddScoped<IOrderCashSettlementSchemaInitializer, SqlSugarOrderCashSettlementSchemaInitializer>();
         services.AddScoped<IOrderSyncService, OrderSyncService>();
         services.AddScoped<ISharedHeldOrderPayloadProtector, SharedHeldOrderPayloadProtector>();
         services.AddScoped<ISharedHeldOrderRepository, SqlSugarSharedHeldOrderRepository>();

@@ -13374,6 +13374,16 @@
               "$ref": "#/components/schemas/OrderHistoryPaymentDto"
             },
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -13964,6 +13974,16 @@
           },
           "receiptShareToken": {
             "type": "string",
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
             "nullable": true
           }
         },
