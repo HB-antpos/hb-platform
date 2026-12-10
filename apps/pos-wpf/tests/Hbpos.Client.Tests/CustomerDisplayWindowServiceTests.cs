@@ -8,8 +8,12 @@ using Hbpos.Contracts.Catalog;
 
 namespace Hbpos.Client.Tests;
 
-public sealed class CustomerDisplayWindowServiceTests
+public sealed class CustomerDisplayWindowServiceTests : IDisposable
 {
+    // 测试结束时关掉本条测试创建的所有假客屏窗口，让编排器取消周期广告刷新循环，
+    // 不把后台循环留到测试进程退出（原因见 CustomerDisplayCloseRegistry）。
+    public void Dispose() => FakeCustomerDisplayWindowService.Created.CloseAll();
+
     private static readonly DisplayBounds TargetDisplay = new(
         IntPtr.Zero,
         MonitorLeft: 100,
@@ -474,6 +478,13 @@ public sealed class CustomerDisplayWindowServiceTests
 
     private sealed class FakeCustomerDisplayWindowService : ICustomerDisplayWindowService
     {
+        internal static readonly CustomerDisplayCloseRegistry Created = new();
+
+        public FakeCustomerDisplayWindowService()
+        {
+            Created.Register(RaiseClosed);
+        }
+
         public bool IsOpen => Mode != CustomerDisplayWindowMode.Closed;
 
         public CustomerDisplayWindowMode Mode { get; private set; }
@@ -490,11 +501,10 @@ public sealed class CustomerDisplayWindowServiceTests
             CustomerDisplayWindowMode.Fullscreen,
             CustomerDisplayWindowService.OpenedFullscreenStatusKey);
 
-        public event EventHandler? Closed
-        {
-            add { }
-            remove { }
-        }
+        // 必须是真实事件：编排器靠订阅它来取消周期广告刷新。
+        public event EventHandler? Closed;
+
+        public void RaiseClosed() => Closed?.Invoke(this, EventArgs.Empty);
 
         public void Prewarm(CustomerDisplayViewModel viewModel)
         {

@@ -7,8 +7,12 @@ using Hbpos.Contracts.Catalog;
 
 namespace Hbpos.Client.Tests;
 
-public sealed class CustomerDisplayOrchestratorTests
+public sealed class CustomerDisplayOrchestratorTests : IDisposable
 {
+    // 测试结束时关掉本条测试创建的所有假客屏窗口，让编排器取消周期广告刷新循环，
+    // 不把后台循环留到测试进程退出（原因见 CustomerDisplayCloseRegistry）。
+    public void Dispose() => FakeCustomerDisplayWindowService.Created.CloseAll();
+
     [Fact]
     public void Fullscreen_request_from_window_service_is_forwarded_to_subscribers()
     {
@@ -710,15 +714,21 @@ public sealed class CustomerDisplayOrchestratorTests
 
     private sealed class FakeCustomerDisplayWindowService : ICustomerDisplayWindowService
     {
+        internal static readonly CustomerDisplayCloseRegistry Created = new();
+
+        public FakeCustomerDisplayWindowService()
+        {
+            Created.Register(RaiseClosed);
+        }
+
         public bool IsOpen => false;
 
         public CustomerDisplayWindowMode Mode { get; set; } = CustomerDisplayWindowMode.Closed;
 
-        public event EventHandler? Closed
-        {
-            add { }
-            remove { }
-        }
+        // 必须是真实事件：编排器靠订阅它来取消周期广告刷新。
+        public event EventHandler? Closed;
+
+        public void RaiseClosed() => Closed?.Invoke(this, EventArgs.Empty);
 
         public event EventHandler? FullscreenRequested;
 
