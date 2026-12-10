@@ -174,13 +174,18 @@ public sealed class ZellerPaymentRecoveryServiceTests
         var paid = await harness.SeedAsync(
             ZellerAttemptStatus.Unknown,
             attempt => attempt with { UnknownReason = ZellerUnknownReason.ApprovedAfterCardError, TransactionUuid = Uuid });
+        // 结案前的只读查询还显示着批准（生产那一笔就是这样）：这不算 Zeller 给出了结论，采用的仍是主管的决定。
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Queried(reference));
 
         var declinedResult = await harness.Recovery.ResolveAsync(notPaid.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmNotPaid, "Zeller dashboard shows declined"));
         var paidResult = await harness.Recovery.ResolveAsync(paid.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmPaid));
 
         Assert.True(declinedResult.Succeeded, declinedResult.Error);
+        Assert.Null(declinedResult.ProviderOutcome);
         Assert.Equal(ZellerAttemptStatus.Canceled, (await harness.GetAsync(notPaid)).Status);
+        Assert.Equal(ZellerSupervisorDecision.ConfirmNotPaid, (await harness.GetAsync(notPaid)).SupervisorDecision);
         Assert.True(paidResult.Succeeded, paidResult.Error);
+        Assert.Null(paidResult.ProviderOutcome);
         Assert.Equal($"ZELLER:{paid.Reference}:{Uuid}", paidResult.OrderPaymentReference);
     }
 
@@ -449,6 +454,125 @@ public sealed class ZellerPaymentRecoveryServiceTests
         Assert.False((await harness.Recovery.ResolveAsync(approved.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmNotPaid))).Succeeded);
         Assert.False((await harness.Recovery.ResolveAsync(busy.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmPaid))).Succeeded);
         Assert.Equal(ZellerAttemptStatus.Unknown, (await harness.GetAsync(busy)).Status);
+    }
+
+    // ── 主管结案前先只读查一次（和大屏收银一致）：Zeller 给出明确的批准或拒绝就直接采用 ──
+
+    [Fact]
+    public async Task Zeller_reporting_an_approval_overrides_a_supervisor_saying_not_paid()
+    {
+        await using var harness = new Harness();
+        var unknown = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Queried(reference));
+
+        var result = await harness.Recovery.ResolveAsync(unknown.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmNotPaid, "terminal showed declined"));
+        var attempt = await harness.GetAsync(unknown);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(ZellerRecoveryStatus.Resolved, result.ProviderOutcome!.Status);
+        Assert.Equal(ZellerPaymentState.Approved, result.ProviderOutcome.Outcome!.State);
+        Assert.Equal(ZellerAttemptStatus.Approved, attempt.Status);
+        Assert.Equal(Uuid, attempt.TransactionUuid);
+        // 采用的是 Zeller 的结论：主管的决定没有落库，也没有结案日志。
+        Assert.Null(attempt.SupervisorDecision);
+        Assert.Null(attempt.SupervisorNote);
+        Assert.Null(result.Journal);
+        Assert.Equal(1, harness.Gateway.QueryCount);
+        Assert.Contains(attempt.AttemptGuid, (await harness.Recovery.ListAwaitingOrderCompletionAsync("S001", "POS-01")).Select(item => item.AttemptGuid));
+    }
+
+    [Fact]
+    public async Task Zeller_reporting_a_decline_overrides_a_supervisor_saying_paid()
+    {
+        await using var harness = new Harness();
+        var submitted = await harness.SeedAsync(ZellerAttemptStatus.Submitted);
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(
+            Queried(reference) with { Status = ZellerTransactionStatus.Declined, ResponseCode = "51" });
+        var journals = 0;
+
+        var result = await harness.Recovery.ResolveAsync(
+            submitted.AttemptGuid,
+            Supervisor(ZellerSupervisorDecision.ConfirmPaid, "customer says it went through", "264753970917"),
+            _ =>
+            {
+                journals++;
+                throw new InvalidOperationException("no journal should be built when Zeller answers");
+            });
+        var attempt = await harness.GetAsync(submitted);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(ZellerPaymentState.Declined, result.ProviderOutcome!.Outcome!.State);
+        Assert.Null(result.OrderPaymentReference);
+        Assert.Equal(ZellerAttemptStatus.Declined, attempt.Status);
+        Assert.Null(attempt.SupervisorDecision);
+        Assert.Null(attempt.SupervisorFinancialReference);
+        Assert.Equal(0, journals);
+        Assert.Empty(await harness.Recovery.ListAwaitingOrderCompletionAsync("S001", "POS-01"));
+    }
+
+    [Theory]
+    [InlineData(ZellerSupervisorDecision.ConfirmPaid, ZellerAttemptStatus.Approved)]
+    [InlineData(ZellerSupervisorDecision.ConfirmNotPaid, ZellerAttemptStatus.Canceled)]
+    public async Task Supervisor_decision_stands_when_the_query_cannot_answer(ZellerSupervisorDecision decision, ZellerAttemptStatus expected)
+    {
+        // 刷卡机离线、查询报错、查到 0 笔，都算 Zeller 没给出结论：按主管的人工结论继续。
+        await using var harness = new Harness();
+        var failed = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        var thrown = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        var empty = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        harness.Gateway.OnQuery = (reference, _) =>
+            reference == failed.Reference ? ZellerQueryResult.Failed(ZellerErrorType.NetworkFailure)
+            : reference == thrown.Reference ? throw new InvalidOperationException("sdk exploded")
+            : ZellerQueryResult.Found();
+
+        foreach (var seeded in new[] { failed, thrown, empty })
+        {
+            var result = await harness.Recovery.ResolveAsync(seeded.AttemptGuid, Supervisor(decision, "checked the terminal"));
+            var attempt = await harness.GetAsync(seeded);
+
+            Assert.True(result.Succeeded, result.Error);
+            Assert.Null(result.ProviderOutcome);
+            Assert.Equal(expected, attempt.Status);
+            Assert.Equal(decision, attempt.SupervisorDecision);
+            Assert.Equal("checked the terminal", attempt.SupervisorNote);
+        }
+
+        Assert.Equal(3, harness.Gateway.QueryCount);
+    }
+
+    [Fact]
+    public async Task Approval_evidence_found_by_the_query_blocks_confirming_not_paid()
+    {
+        // 结案前的查询查到两笔批准：不是可以直接采用的结论，但它是本机证据，「确认未付款」必须被拒。
+        await using var harness = new Harness();
+        var unknown = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(
+            Queried(reference),
+            Queried(reference) with { TransactionUuid = SecondUuid });
+
+        var result = await harness.Recovery.ResolveAsync(unknown.AttemptGuid, Supervisor(ZellerSupervisorDecision.ConfirmNotPaid));
+        var attempt = await harness.GetAsync(unknown);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("already reported this payment as approved", result.Error, StringComparison.Ordinal);
+        Assert.Equal(ZellerAttemptStatus.Unknown, attempt.Status);
+        Assert.Equal(ZellerUnknownReason.MultipleApproved, attempt.UnknownReason);
+        Assert.Null(attempt.SupervisorDecision);
+    }
+
+    [Fact]
+    public async Task Continue_waiting_does_not_query_zeller()
+    {
+        await using var harness = new Harness();
+        var unknown = await harness.SeedAsync(ZellerAttemptStatus.Unknown);
+        harness.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Queried(reference));
+
+        var result = await harness.Recovery.ResolveAsync(unknown.AttemptGuid, Supervisor(ZellerSupervisorDecision.ContinueWaiting));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Null(result.ProviderOutcome);
+        Assert.Equal(0, harness.Gateway.QueryCount);
+        Assert.Equal(ZellerAttemptStatus.Unknown, (await harness.GetAsync(unknown)).Status);
     }
 
     // ── 辅助 ──
