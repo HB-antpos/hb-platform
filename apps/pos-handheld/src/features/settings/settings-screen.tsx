@@ -2417,6 +2417,11 @@ function PeripheralsPane({
         eyebrow={t("eyebrow.receipt")}
         title={t("peripherals.printer")}
       >
+        {/* 「自动打印」是本机自动出票的总开关（刷卡 / 礼券付款、退货、日结、现金存取）；
+            不管手动重打，现金付款本来也不自动出票。只写「打印」看不出这个范围，所以在开关上方写明。 */}
+        <Text style={styles.sectionCopy} testID="settings-printer-auto-print-hint">
+          {t("peripherals.printingHint")}
+        </Text>
         <View style={styles.actionRow}>
           <ToggleButton
             disabled={printerDisabled}
