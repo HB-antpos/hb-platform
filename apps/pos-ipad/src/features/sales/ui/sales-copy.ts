@@ -146,9 +146,12 @@ export const salesEnglishCopy = {
   "summary.discount": "Discount",
   "summary.clearCart": "Clear cart",
   "summary.total": "Total",
-  "summary.cashOnly": "Offline mode · Cash only",
-  "summary.cashOnlyHint":
-    "Card and voucher payments require a live backend connection.",
+  "summary.serverUnreachable": "Server connection lost",
+  "summary.serverUnreachableHint":
+    "Cash, manual card and direct card terminals still work. Gift cards and lay-by are unavailable.",
+  "summary.noNetwork": "No network",
+  "summary.noNetworkHint":
+    "Cash and manual card only. Card terminals, gift cards and lay-by are unavailable.",
   "summary.checkoutCash": "Cash checkout",
   "summary.checkoutOnline": "Card / voucher",
   "summary.goToPayment": "Go to payment",
@@ -408,8 +411,12 @@ const salesChineseCopy = {
   "summary.discount": "折扣",
   "summary.clearCart": "清空购物车",
   "summary.total": "应收",
-  "summary.cashOnly": "离线模式 · 仅现金",
-  "summary.cashOnlyHint": "银行卡和代金券支付必须连接后端。",
+  "summary.serverUnreachable": "服务器连接已断开",
+  "summary.serverUnreachableHint":
+    "现金、手动刷卡和直连的刷卡机还能收款；购物券和分期暂时不能用。",
+  "summary.noNetwork": "没有网络",
+  "summary.noNetworkHint":
+    "只能收现金或手动刷卡；刷卡机、购物券和分期暂时不能用。",
   "summary.checkoutCash": "现金结账",
   "summary.checkoutOnline": "银行卡 / 礼券",
   "summary.goToPayment": "跳转支付",

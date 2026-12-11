@@ -201,6 +201,21 @@ export class SquareDirectGateway {
     return this.settings.enabled && this.input.device !== null;
   }
 
+  /**
+   * 我们的服务器连不上时，新的 Square 付款还能不能刷：本机开关打开、总部没关、
+   * 手里有没过期的令牌、Square 没在拒绝期。只看内存，不发请求。
+   * 任何一条不满足，这笔付款只能经服务器；服务器断开时发出去会落进「结果未知」，所以付款页据此提前禁用。
+   */
+  public canChargeWithoutServer(environment: SquareEnvironmentName | null): boolean {
+    return (
+      environment !== null &&
+      this.isEnabled() &&
+      this.settings.serverState !== "disabled" &&
+      this.nowMs() >= this.rejectedUntilMs &&
+      this.input.credentials.hasUsableCached(environment)
+    );
+  }
+
   /** 新付款首次落库前取引用号。开关没开、或这台设备的设备号不合规，返回 null，按旧格式走 POS API。 */
   public referenceForNewAttempt(attemptId: string): string | null {
     return this.settings.enabled && this.input.device

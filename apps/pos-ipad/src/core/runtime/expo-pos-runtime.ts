@@ -170,6 +170,7 @@ import {
   configuredLinklyEnvironment,
   type PosPaymentPublicExtra,
 } from "./payment-runtime-config";
+import { posLinkStateStore } from "./pos-link-state";
 import {
   PosRuntimeController,
   type PosRuntimeServices,
@@ -860,6 +861,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         squareDirect,
         extra: paymentPublicConfiguration,
         readPaymentMethods: () => paymentMethods,
+        readLinkState: posLinkStateStore.get,
         voucherProtectedTokens: database.voucherProtectedTokens(
           encryptor,
           createId,
@@ -874,6 +876,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         squareDirect,
         extra: paymentPublicConfiguration,
         readPaymentMethods: () => paymentMethods,
+        readLinkState: posLinkStateStore.get,
         // 中文注释：分期续付支持手动刷卡（独立刷卡机收款、收银员确认，对齐 WPF #1195）；
         // 是否真正可用仍由「手动刷卡」设置开关和服务端放开的通道共同决定。
         allowManualCard: true,
@@ -1349,6 +1352,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           }
         : {}),
       connectivity: network,
+      readLinkState: posLinkStateStore.get,
       cashierAuthentication,
       cashierSessionSecurity: {
         getDeviceIdentity: () => deviceSession.getDeviceIdentity(),

@@ -10,6 +10,8 @@ import {
 import { NetworkStatusBridge } from "./network-status-bridge";
 import { usePosShellStore } from "./pos-shell-store";
 
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
+
 // 设备网络层：固定返回“设备在线”（模拟 Wi-Fi 正常，后端却已停止的场景）。
 jest.mock("expo-network", () => ({
   getNetworkStateAsync: jest.fn(async () => ({
@@ -50,6 +52,7 @@ let networkStateListener:
 
 beforeEach(() => {
   usePosShellStore.getState().reset();
+  posLinkStateStore.set("checking");
   appStateListener = null;
   networkStateListener = null;
   jest.mocked(Network.getNetworkStateAsync).mockResolvedValue({
@@ -93,6 +96,58 @@ test("设备在线但后端已停止（health 非 2xx）时，收银页 connecti
     "http://192.168.31.246:5003/pos-api/api/v1/health",
     expect.objectContaining({ method: "GET" }),
   );
+});
+
+test("离线分两种：设备有网络但服务器不通是「服务器断开」，设备没网络是「没有网络」，服务器通了回到在线", async () => {
+  // 设备有网络（beforeEach 的默认值），服务器 health 失败。
+  let healthOk = false;
+  const fetchMock = jest.fn(async () => ({ ok: healthOk })) as unknown as typeof fetch;
+  (globalThis as { fetch: typeof fetch }).fetch = fetchMock;
+
+  await act(async () => {
+    await render(<NetworkStatusBridge />);
+  });
+  await waitFor(() => {
+    expect(posLinkStateStore.get()).toBe("server-unreachable");
+  });
+  expect(usePosShellStore.getState().connectivity).toBe("offline");
+
+  // 系统报告断网：服务器同样探测不到，这时是「没有网络」。
+  await act(async () => {
+    networkStateListener?.({
+      isConnected: false,
+      isInternetReachable: false,
+    } as Network.NetworkState);
+  });
+  await waitFor(() => {
+    expect(posLinkStateStore.get()).toBe("no-network");
+  });
+  expect(usePosShellStore.getState().connectivity).toBe("offline");
+
+  // 连着路由器但没有外网，服务器也不通：刷卡机的云同样连不上，仍算「没有网络」。
+  await act(async () => {
+    networkStateListener?.({
+      isConnected: true,
+      isInternetReachable: false,
+    } as Network.NetworkState);
+  });
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(posLinkStateStore.get()).toBe("no-network");
+  });
+
+  // 网络和服务器都恢复。
+  healthOk = true;
+  await act(async () => {
+    networkStateListener?.({
+      isConnected: true,
+      isInternetReachable: true,
+    } as Network.NetworkState);
+  });
+  await waitFor(() => {
+    expect(posLinkStateStore.get()).toBe("online");
+  });
+  expect(usePosShellStore.getState().connectivity).toBe("online");
 });
 
 test("后端恢复（health 2xx）后，收银页 connectivity 翻转为 online", async () => {

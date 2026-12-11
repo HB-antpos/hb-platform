@@ -35,6 +35,7 @@ import {
   LINKLY_SAFE_OPERATOR_KEYS,
   canSelectPaymentMethod,
   parseAudInput,
+  paymentLinkNotice,
   type PaymentPresenterState,
   type PaymentPresenterTender,
   type PaymentScreenPresenter,
@@ -43,6 +44,7 @@ import {
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { HidScannerRouter } from "@/core/peripherals/scanner";
+import { usePosLinkState } from "@/core/runtime/pos-link-state";
 import { INSTALLMENT_MINIMUM_TOTAL_CENTS } from "@/features/installments/installment-presenter";
 
 import { receiptQrMatrix } from "@hb/pos-receipt-core/features/local-history/receipt-qr-matrix";
@@ -355,6 +357,13 @@ export function PaymentScreen({
     void presenter.initialize();
     return () => presenter.destroy();
   }, [presenter]);
+
+  // 联网状态一变（在线 / 服务器断开 / 没有网络）就重读各付款方式的可用性：
+  // 停在付款页时断网，刷卡和购物券按钮要立刻变灰；联网恢复后要立刻放开。
+  const linkState = usePosLinkState();
+  useEffect(() => {
+    presenter.refreshProviderAvailability?.();
+  }, [presenter, linkState]);
 
   useEffect(() => {
     // 核对只适用于本次进入时的金额；切换方式、尾款或结账流程都必须重新确认。
@@ -2703,6 +2712,18 @@ function PaymentMethodsCard({
 }>) {
   usePosThemeVersion();
   const fontSize = metrics.large ? 17 : 15;
+  // 有付款方式因联网状态被挡住时，在按钮上方说明原因和该改用什么。
+  const linkNotice = paymentLinkNotice(state.providers);
+  const linkNoticeText =
+    linkNotice === null
+      ? null
+      : linkNotice.kind === "no-network"
+        ? t("method.link.noNetwork")
+        : linkNotice.blockedCardChannel === null
+          ? t("method.link.serverUnreachable")
+          : t("method.link.serverUnreachableCard", {
+              name: t(paymentMethodCopyKey(linkNotice.blockedCardChannel)),
+            });
   return (
     <View
       style={[
@@ -2731,6 +2752,32 @@ function PaymentMethodsCard({
           </View>
         ) : null}
       </View>
+      {linkNotice !== null && linkNoticeText !== null ? (
+        <View
+          accessibilityRole="alert"
+          style={[
+            styles.methodsLinkNotice,
+            linkNotice.kind === "no-network" && styles.methodsLinkNoticeDanger,
+          ]}
+          testID="payment-methods-link-notice"
+        >
+          <MaterialCommunityIcons
+            accessible={false}
+            color={linkNotice.kind === "no-network" ? posColors.red : posColors.yellowInk}
+            name={linkNotice.kind === "no-network" ? "wifi-off" : "server-network-off"}
+            size={16}
+          />
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.methodsLinkNoticeText,
+              linkNotice.kind === "no-network" && styles.methodsLinkNoticeTextDanger,
+            ]}
+          >
+            {linkNoticeText}
+          </Text>
+        </View>
+      ) : null}
       <View
         style={[styles.methodTiles, compact && styles.methodTilesCompact, { gap: metrics.gap }]}
       >
@@ -4811,6 +4858,27 @@ const styles = createPosStyles((colors) => ({
     color: colors.red,
     fontSize: 12,
     fontWeight: "800",
+  },
+  methodsLinkNotice: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: colors.yellowSoft,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  methodsLinkNoticeDanger: {
+    backgroundColor: colors.redSoft,
+  },
+  methodsLinkNoticeText: {
+    flex: 1,
+    color: colors.yellowInk,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  methodsLinkNoticeTextDanger: {
+    color: colors.red,
   },
   methodTiles: {
     flex: 1,

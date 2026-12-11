@@ -16,7 +16,10 @@ import {
   POS_TOP_BAR_STORE_MIN_WIDTH,
   POS_TOP_BAR_VERSION_MAX_WIDTH,
   PosStatusStrip,
+  networkStatusCopyKey,
 } from "./status-strip";
+
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
 
 import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
 import en from "@/i18n/locales/en.json";
@@ -55,6 +58,8 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.display": "Display",
       "status.network": "Network",
       "status.network.online": "Online",
+      "status.network.serverUnreachable": "Server down",
+      "status.network.noNetwork": "No network",
       "status.peripheral.disconnected": "Offline",
       "status.printer": "Printer",
       "status.bleScanner": "BLE scanner",
@@ -96,6 +101,8 @@ const mockTranslations: Readonly<Record<string, Readonly<Record<string, string>>
       "status.display": "客显",
       "status.network": "网络",
       "status.network.online": "在线",
+      "status.network.serverUnreachable": "服务器断开",
+      "status.network.noNetwork": "没有网络",
       "status.peripheral.disconnected": "未连接",
       "status.printer": "打印机",
       "status.bleScanner": "蓝牙枪",
@@ -146,6 +153,7 @@ afterEach(() => {
   cleanup();
   mockLanguage = "zh";
   usePosShellStore.getState().reset();
+  posLinkStateStore.set("checking");
   useCashierLoginStore.getState().clearActiveCashier();
 });
 
@@ -174,6 +182,31 @@ test("终端身份默认关闭，即使 shell 已有展示身份也不影响其�
   const screen = await render(<PosStatusStrip language="zh" />);
 
   expect(screen.queryByTestId("status-strip-terminal-identity")).toBeNull();
+});
+
+test("网络状态离线时分开显示「服务器断开」和「没有网络」，恢复后回到在线", async () => {
+  expect(networkStatusCopyKey("checking", "no-network")).toBe("status.network.checking");
+  expect(networkStatusCopyKey("online", "online")).toBe("status.network.online");
+  expect(networkStatusCopyKey("offline", "server-unreachable")).toBe("status.network.serverUnreachable");
+  expect(networkStatusCopyKey("offline", "no-network")).toBe("status.network.noNetwork");
+  // 三态还没算出来（只有界面仓库被置为离线）时沿用笼统的「离线」。
+  expect(networkStatusCopyKey("offline", "checking")).toBe("status.network.offline");
+
+  const screen = await render(<PosStatusStrip language="zh" />);
+  await act(async () => {
+    usePosShellStore.getState().setConnectivity("offline");
+    posLinkStateStore.set("server-unreachable");
+  });
+  expect(screen.getByLabelText("网络: 服务器断开")).toBeTruthy();
+  await act(async () => {
+    posLinkStateStore.set("no-network");
+  });
+  expect(screen.getByLabelText("网络: 没有网络")).toBeTruthy();
+  await act(async () => {
+    usePosShellStore.getState().setConnectivity("online");
+    posLinkStateStore.set("online");
+  });
+  expect(screen.getByLabelText("网络: 在线")).toBeTruthy();
 });
 
 test("同步状态初始显示检查中，成功读取显示真实数量，失败显示不可用", async () => {

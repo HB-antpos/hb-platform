@@ -76,6 +76,7 @@ import type { CartLine, CartSnapshot } from "@/core/contracts";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+import { usePosLinkState } from "@/core/runtime/pos-link-state";
 import type { AttendanceQrDisplaySource } from "@/features/attendance-audit/attendance-audit-runtime";
 import {
   AttendanceQrEmptyCartCard,
@@ -440,6 +441,7 @@ export function SalesScreen({
     presenter.getState,
   );
   const connectivity = usePosShellStore((current) => current.connectivity);
+  const linkState = usePosLinkState();
   const locale = localeOverride ?? resolveSalesLocale();
   const t = useCallback(
     (
@@ -2098,9 +2100,20 @@ export function SalesScreen({
               style={styles.offlineCard}
               testID="sales-offline-cash-only"
             >
-              <Text style={styles.offlineTitle}>{t("summary.cashOnly")}</Text>
+              {/* 离线分两种：服务器断开时直连的刷卡机还能用，没有网络时只剩现金和手动刷卡。 */}
+              <Text style={styles.offlineTitle}>
+                {t(
+                  linkState === "server-unreachable"
+                    ? "summary.serverUnreachable"
+                    : "summary.noNetwork",
+                )}
+              </Text>
               <Text style={styles.offlineHint}>
-                {t("summary.cashOnlyHint")}
+                {t(
+                  linkState === "server-unreachable"
+                    ? "summary.serverUnreachableHint"
+                    : "summary.noNetworkHint",
+                )}
               </Text>
             </View>
           ) : null}

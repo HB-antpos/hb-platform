@@ -19,6 +19,10 @@ import {
 import type { RestartReminderSnapshot } from "./restart-reminder";
 import { PosStatusClock, POS_TOP_BAR_CLOCK_WIDTH } from "./status-clock";
 
+import {
+  usePosLinkState,
+  type PosLinkState,
+} from "@/core/runtime/pos-link-state";
 import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
@@ -89,6 +93,20 @@ export const POS_TOP_BAR_CASHIER_NAME_MAX_WIDTH = 96;
  * 外设胶囊可再带一个连接方式图标（白色、小一号），紧跟设备图标：
  * 灰色设备图标说「是什么」，白色小图标说「怎么连的」，色点挪到它的右上角说「连没连上」。
  */
+/**
+ * 顶栏网络状态的文案：离线时再分「服务器断开」和「没有网络」，
+ * 收银员一眼能看出刷卡机还能不能用。三态还没算出来时沿用笼统的「离线」。
+ */
+export function networkStatusCopyKey(
+  connectivity: "checking" | "online" | "offline",
+  linkState: PosLinkState,
+): string {
+  if (connectivity !== "offline") return `status.network.${connectivity}`;
+  if (linkState === "server-unreachable") return "status.network.serverUnreachable";
+  if (linkState === "no-network") return "status.network.noNetwork";
+  return "status.network.offline";
+}
+
 function StatusGlyph({
   icon,
   tone,
@@ -460,6 +478,7 @@ export function PosStatusStrip({
     scanner,
     terminalPresentation,
   } = usePosShellStore();
+  const linkState = usePosLinkState();
   // 没有 BLE 服务（旧原生包）或本机不支持蓝牙时为 null，不显示图标。
   const bleIndicator = bleScanner ? describeBleScannerIndicator(bleScanner) : null;
   // 已连接且读到电量时用专用文案：中文「已连接 85%」，英文只写「85%」
@@ -568,7 +587,7 @@ export function PosStatusStrip({
         icon="wifi"
         label={t("status.network")}
         tone={connectivity === "online" ? "good" : connectivity === "offline" ? "danger" : "neutral"}
-        value={t(`status.network.${connectivity}`)}
+        value={t(networkStatusCopyKey(connectivity, linkState))}
       />
       <StatusIndicator
         icon="sync"

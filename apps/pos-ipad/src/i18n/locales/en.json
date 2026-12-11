@@ -148,6 +148,8 @@
   "status.network.checking": "Checking",
   "status.network.online": "Online",
   "status.network.offline": "Offline",
+  "status.network.serverUnreachable": "Server down",
+  "status.network.noNetwork": "No network",
   "status.sync": "Sync",
   "status.sync.checking": "Checking",
   "status.sync.pending_one": "{{count}} pending",

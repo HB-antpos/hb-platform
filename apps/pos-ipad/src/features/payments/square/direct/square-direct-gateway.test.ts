@@ -694,3 +694,32 @@ const baseAttempt: PaymentAttempt = {
   lastErrorCode: null,
   providerEnvironment: "Production",
 };
+
+test("服务器断开时还能不能刷 Square：开关打开、总部没关、手里有没过期的令牌才行；只看内存，不发请求", async () => {
+  const ready = await setup();
+  assert.equal(ready.gateway.canChargeWithoutServer("Production"), true);
+  assert.equal(ready.gateway.canChargeWithoutServer("Sandbox"), false, "没有这个环境的令牌");
+  assert.equal(ready.gateway.canChargeWithoutServer(null), false, "本机没配置 Square");
+  assert.equal(ready.square.calls.length + ready.api.calls.length, 0, "判断本身不发任何请求");
+
+  // 重启后令牌只在系统加密存储里：启动时读进内存，之后同步判断才看得到。
+  const restarted = await setup({ previous: ready });
+  assert.equal(restarted.gateway.canChargeWithoutServer("Production"), true);
+
+  // 令牌过期（本机保存 8 小时）。
+  await ready.clock.advance(8 * 60 * MINUTE);
+  assert.equal(ready.gateway.canChargeWithoutServer("Production"), false);
+
+  assert.equal(
+    (await setup({ settings: { enabled: false } })).gateway.canChargeWithoutServer("Production"),
+    false,
+    "本机开关没开",
+  );
+  assert.equal(
+    (await setup({ settings: { serverState: "disabled" } })).gateway.canChargeWithoutServer("Production"),
+    false,
+    "总部已关",
+  );
+  assert.equal((await setup({ credential: false })).gateway.canChargeWithoutServer("Production"), false, "没领到令牌");
+  assert.equal((await setup({ device: null })).gateway.canChargeWithoutServer("Production"), false, "设备号不合规");
+});

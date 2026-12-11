@@ -589,6 +589,40 @@ test("无票退货选银行卡：在写退货账本之前就被拒绝，不留�
   assert.equal(harness.ledger.actions().length, 1);
 });
 
+test("有网络但服务器断开：要退购物券的退货在授权和写账本之前就提示需要联网；改退现金照常，服务器恢复后可以退购物券", async () => {
+  let serverReachable = false;
+  const harness = createHarness({ isServerReachable: () => serverReachable });
+  const presenter = await selectedReceiptPresenter(harness);
+  assert.equal(presenter.selectMethod("voucher"), true);
+  // 查单本身也走一次授权，所以只比较「点确认」前后有没有多出授权请求。
+  const authorizationsBeforeConfirm = harness.authorizationRequests.length;
+
+  assert.equal(await presenter.confirm(), false);
+  // 回到选择页并说明原因；没有授权、没有写账本、没有碰任何退款通道，所以不会卡成「结果未知」。
+  assert.equal(presenter.getState().phase, "selecting");
+  assert.equal(presenter.getState().errorCode, "RETURN_ONLINE_REQUIRED");
+  assert.equal(harness.authorizationRequests.length, authorizationsBeforeConfirm);
+  assert.equal(harness.ledger.prepared.length, 0);
+  assert.equal(harness.ledger.actions().length, 0);
+  assert.equal(harness.onlinePrepares.length, 0);
+  assert.equal(harness.onlineSubmits.length, 0);
+
+  // 服务器恢复：同一页再点确认就能退购物券。
+  serverReachable = true;
+  assert.equal(await presenter.confirm(), true);
+  assert.deepEqual(harness.onlineSubmits.map((submit) => submit.method), ["voucher"]);
+
+  // 服务器断开时退现金不受影响。
+  serverReachable = false;
+  const cashHarness = createHarness({ isServerReachable: () => serverReachable });
+  const cashPresenter = await selectedReceiptPresenter(cashHarness);
+  assert.equal(cashPresenter.selectMethod("cash"), true);
+  assert.equal(await cashPresenter.confirm(), true);
+  assert.equal(cashHarness.ledger.actions()[0]?.status, "completed");
+  // 设备有网络时现金也走「在线退款」端口，但它只写本机、不访问服务器。
+  assert.deepEqual(cashHarness.onlineSubmits.map((submit) => submit.method), ["cash"]);
+});
+
 test("在线退款的本地 action/allocation 完成后才确认其耐久支付 attempt", async () => {
   const harness = createHarness({
     remoteCardReceipt: true,
@@ -1292,6 +1326,8 @@ type HarnessOptions = Readonly<{
   cashierPermissions?: readonly string[];
   supervisorPermissions?: readonly string[];
   online?: boolean;
+  /** 设备有网络时我们的服务器通不通；每次确认都重新读。缺省不传，等同旧行为。 */
+  isServerReachable?(): boolean;
   fulfilmentFailure?: boolean;
   onlineSubmitOutcomes?: readonly ReturnAllocationExternalOutcome[];
   onlineRecoverImpl?(
@@ -1457,6 +1493,7 @@ function createHarness(options: HarnessOptions = {}) {
         return options.online ?? true;
       },
     },
+    ...(options.isServerReachable ? { isServerReachable: options.isServerReachable } : {}),
     cashRefund: {
       async submit() {
         return { status: "completed" };
