@@ -57,7 +57,6 @@ test("离线仍可浏览本地缓存并按独立 AddToCart 权限加购", async 
   await presenter.addToCart("A");
   await presenter.download();
   await presenter.mark("A", false);
-  await presenter.reorder("A", 1);
 
   assert.deepEqual(
     presenter.getState().items.map((item) => item.productCode),
@@ -67,7 +66,36 @@ test("离线仍可浏览本地缓存并按独立 AddToCart 权限加购", async 
   assert.equal(remote.pageCalls.length, 0);
   assert.equal(remote.markCalls.length, 0);
   assert.equal(repository.saveOrderCalls.length, 0);
+  // 下载、取消标记要请求服务器：离线被拦。
   assert.equal(presenter.getState().statusCode, "online-required");
+});
+
+test("离线也能调整本机顺序（只写本机，不请求服务器）", async () => {
+  const repository = new MemorySpecialProductsRepository([
+    product("A"),
+    product("B"),
+    product("C"),
+  ]);
+  const remote = new MemorySpecialProductsRemote();
+  const presenter = createPresenter({ repository, remote, online: false });
+
+  await presenter.load();
+  await presenter.reorder("A", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+  assert.deepEqual(
+    presenter.getState().items.map((item) => item.productCode),
+    ["B", "A", "C"],
+  );
+
+  // 移到最前 = 放到当前视图第 1 位。
+  await presenter.moveToFront("C");
+  assert.deepEqual(
+    presenter.getState().items.map((item) => item.productCode),
+    ["C", "B", "A"],
+  );
+  assert.equal(repository.saveOrderCalls.length, 2);
+  assert.equal(remote.pageCalls.length, 0);
+  assert.equal(remote.markCalls.length, 0);
 });
 
 test("跨多个 opaque cursor 完整下载后仅执行一次原子替换", async () => {

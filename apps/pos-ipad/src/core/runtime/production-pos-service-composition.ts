@@ -1543,6 +1543,21 @@ export function createProductionPosRuntimeServices(
         permissions: initialSession.permissionCodes,
         // route 会马上发布真实网络状态；默认离线可避免首帧误开放管理写操作。
         initialOnline: false,
+        // 「已在购物车」标签与卡片角标：只数当前购物车里的销售行（退货行不算），同一商品多行相加。
+        cartQuantities: () => {
+          requireActiveSession();
+          const quantities = new Map<string, number>();
+          for (const line of activePricingCart.getSnapshot().lines) {
+            if (line.kind !== "sale") continue;
+            const quantity = Number(line.quantity);
+            if (!Number.isFinite(quantity) || quantity <= 0) continue;
+            quantities.set(
+              line.productCode,
+              (quantities.get(line.productCode) ?? 0) + quantity,
+            );
+          }
+          return quantities;
+        },
         repository: {
           list: async (storeCode, limit, offset) => {
             assertStore(storeCode);

@@ -459,12 +459,16 @@
     "special-products": {
       "ipad": [
         "apps/pos-ipad/src/features/special-products/special-products-runtime.ts",
+        "apps/pos-ipad/src/features/special-products/special-products-presenter.ts",
+        "apps/pos-ipad/src/features/special-products/special-product-categories-view.ts",
         "apps/pos-ipad/src/features/special-products/special-products-screen.tsx",
         "apps/pos-ipad/src/core/runtime/production-pos-service-composition.ts"
       ],
       "tests": [
         "packages/pos-api-client/src/features/special-products/hbpos-special-products-api.test.ts",
         "apps/pos-ipad/src/features/special-products/special-products-presenter.test.ts",
+        "apps/pos-ipad/src/features/special-products/special-products-categories-presenter.test.ts",
+        "apps/pos-ipad/src/features/special-products/special-products-screen.rntl.test.tsx",
         "apps/pos-ipad/src/features/special-products/special-products-route.rntl.test.tsx"
       ],
       "blockers": []
