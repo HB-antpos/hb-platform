@@ -54,7 +54,8 @@ assert.match(source, /onDismiss=\{\(\) => \{\s*setSnackbarMessage\(""\);\s*setSn
 
 // 4. api 层：重连后必须通知自动重连重新开始；打印前连接失败要有标记；写入途中失败不标记。
 assert.match(api, /export async function requestPrinterReconnect\(\)[\s\S]*?finally \{\s*usePrinterStore\.getState\(\)\.bumpRetryNonce\(\);/);
-assert.match(api, /try \{\s*await ensureConnectedPrinter\(\{ preferHotWrite: true \}\);\s*\} catch \(error\) \{[\s\S]*?connectFailedBeforeSendErrors\.add\(error\);/, "只有补连接阶段的失败才标记为「还没发出任何数据」");
+// iOS 空闲后的打印前重连（refreshIdleLabelConnection）同样发生在写入之前，和补连接放在同一个 try 里一起标记。
+assert.match(api, /try \{\s*await refreshIdleLabelConnection\(\);\s*await ensureConnectedPrinter\(\{ preferHotWrite: true \}\);\s*\} catch \(error\) \{[\s\S]*?connectFailedBeforeSendErrors\.add\(error\);/, "只有补连接阶段的失败才标记为「还没发出任何数据」");
 
 // 5. 文案：中英文都要有页面用到的键（parity 脚本只比对两边一致，这里确认键本身存在）。
 for (const language of ["zh", "en"] as const) {
