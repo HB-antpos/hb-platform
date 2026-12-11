@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, StyleSheet, Text, View } from "react-native";
 
 import {
   cameraScannerContextCopyKey,
+  type CameraScannerCopyKey,
   cameraScannerText,
   resolveCameraScannerLocale,
 } from "./camera-scanner-copy";
@@ -13,6 +14,7 @@ import {
   CAMERA_SCANNER_TARGET_BORDER,
   type CameraScannerBarcodeResult,
   CameraScannerCameraView,
+  type CameraScannerFacing,
   CameraScannerState,
   type CameraScannerPort,
   type CameraScannerTranslate,
@@ -32,7 +34,15 @@ export {
   type CameraScannerPort,
 } from "./camera-scanner-session";
 
+/**
+ * 可切换镜头的弹窗用的方向，默认前置：平板固定在支架上时前置镜头正对收银员，后置常对着墙。
+ * 切换后只在本次启动内记住，下次打开不用再切一遍；重开 App 回到前置。
+ */
+let lastSwitchableFacing: CameraScannerFacing = "front";
+
 export type CameraScannerModalProps = Readonly<{
+  /** 显示「切换镜头」、默认用前置，并在当前方向打不开时自动换另一个方向；不开启时固定用后置镜头。 */
+  allowCameraSwitch?: boolean;
   visible: boolean;
   context: ScannerCaptureContext;
   scanner: CameraScannerPort;
@@ -45,6 +55,7 @@ export type CameraScannerModalProps = Readonly<{
  * 扫描成功后立即关闭，避免原生回调抖动造成重复加购或重复授权。
  */
 export function CameraScannerModal({
+  allowCameraSwitch = false,
   context,
   onClose,
   onScan,
@@ -59,6 +70,11 @@ export function CameraScannerModal({
   const t: CameraScannerTranslate = (key) => cameraScannerText(locale, key);
   const deliveredRef = useRef(false);
   const closingRef = useRef(false);
+  const [facing, setFacing] = useState<CameraScannerFacing>(
+    allowCameraSwitch ? lastSwitchableFacing : "back",
+  );
+  const facingFallbackUsedRef = useRef(false);
+  const copyKeys = contextCopyKeys(context);
   const {
     availability,
     cameraStartedRef,
@@ -87,7 +103,25 @@ export function CameraScannerModal({
     }
     deliveredRef.current = false;
     closingRef.current = false;
+    facingFallbackUsedRef.current = false;
   }, [deactivateSession, visible]);
+
+  const switchFacing = useCallback(() => {
+    const next = facing === "back" ? "front" : "back";
+    lastSwitchableFacing = next;
+    setFacing(next);
+  }, [facing]);
+
+  const handleMountUnavailable = useCallback(() => {
+    // 有的平板只有一个方向的镜头：先自动换另一个方向试一次，两个都打不开才算相机不可用。
+    if (allowCameraSwitch && !facingFallbackUsedRef.current) {
+      facingFallbackUsedRef.current = true;
+      switchFacing();
+      return;
+    }
+    // 原生 view 启动失败时不允许回调继续被当作有效扫码。
+    markCameraUnavailable();
+  }, [allowCameraSwitch, markCameraUnavailable, switchFacing]);
 
   const handleBarcodeScanned = useCallback(
     (result: CameraScannerBarcodeResult) => {
@@ -139,17 +173,15 @@ export function CameraScannerModal({
         <View style={styles.panel}>
           <Text style={styles.eyebrow}>{t("header.eyebrow")}</Text>
           <Text style={styles.title}>{contextLabel(context, t)}</Text>
-          <Text style={styles.description}>{t("description")}</Text>
+          <Text style={styles.description}>{t(copyKeys.description)}</Text>
 
           {showCamera ? (
             <View style={styles.previewFrame}>
               <CameraScannerCameraView
                 accessibilityLabel={t("preview.label")}
+                facing={facing}
                 onBarcodeScanned={handleBarcodeScanned}
-                onMountUnavailable={() => {
-                  // 原生 view 启动失败时不允许回调继续被当作有效扫码。
-                  markCameraUnavailable();
-                }}
+                onMountUnavailable={handleMountUnavailable}
                 style={styles.preview}
               />
               {cameraScannerTargetShape(context) === "square" ? (
@@ -166,20 +198,35 @@ export function CameraScannerModal({
               availability={availability}
               permissionGranted={permissionGranted}
               permissionDenied={permissionDenied}
+              permissionDeniedBodyKey={copyKeys.permissionDenied}
               onRequestPermission={requestCameraPermission}
               stateStyle={styles.stateSpacing}
               t={t}
+              unavailableBodyKey={copyKeys.unavailable}
             />
           )}
 
-          <PosButton
-            accessibilityLabel={t("action.closeLabel")}
-            icon="close"
-            label={t("action.cancel")}
-            onPress={close}
-            sound="navigate"
-            testID="camera-scanner-close"
-          />
+          <View style={styles.actions}>
+            {allowCameraSwitch && showCamera ? (
+              <PosButton
+                icon="camera-flip-outline"
+                label={t("action.switchCamera")}
+                onPress={switchFacing}
+                sound="navigate"
+                style={styles.action}
+                testID="camera-scanner-switch-camera"
+              />
+            ) : null}
+            <PosButton
+              accessibilityLabel={t("action.closeLabel")}
+              icon="close"
+              label={t("action.cancel")}
+              onPress={close}
+              sound="navigate"
+              style={styles.action}
+              testID="camera-scanner-close"
+            />
+          </View>
         </View>
       </View>
     </Modal>
@@ -193,9 +240,31 @@ export function CameraScannerModal({
 export function cameraScannerTargetShape(
   context: ScannerCaptureContext,
 ): "square" | "strip" {
-  return context === "device-activation" || context === "emergency-qr"
+  // 员工码既可能是一维条码也可能是二维码（员工 App 里两种都能选），用正方形两种都放得下。
+  return context === "device-activation" ||
+    context === "emergency-qr" ||
+    context === "cashier-login"
     ? "square"
     : "strip";
+}
+
+/** 登录页还能用扫码枪和键盘，说明文字不能照搬商品扫码的「不会使用手动输入」「防止误入账」。 */
+function contextCopyKeys(context: ScannerCaptureContext): Readonly<{
+  description: CameraScannerCopyKey;
+  permissionDenied: CameraScannerCopyKey;
+  unavailable: CameraScannerCopyKey;
+}> {
+  return context === "cashier-login"
+    ? {
+        description: "description.cashier-login",
+        permissionDenied: "permission.denied.body.cashier-login",
+        unavailable: "unavailable.body.cashier-login",
+      }
+    : {
+        description: "description",
+        permissionDenied: "permission.denied.body",
+        unavailable: "unavailable.body",
+      };
 }
 
 function contextLabel(
@@ -206,6 +275,8 @@ function contextLabel(
 }
 
 const styles = createPosStyles((colors) => ({
+  action: { flex: 1, minWidth: 0 },
+  actions: { flexDirection: "row", gap: 12 },
   backdrop: {
     alignItems: "center",
     backgroundColor: colors.overlay,

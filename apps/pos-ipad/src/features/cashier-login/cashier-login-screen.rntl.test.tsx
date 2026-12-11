@@ -32,6 +32,11 @@ jest.mock("@expo/vector-icons", () => ({
   },
 }));
 
+// 相机扫码另有 cashier-login-camera 测试；这里不传 cameraScanner，只需避免加载原生相机模块。
+jest.mock("@/features/scanner-camera/camera-scanner-modal", () => ({
+  CameraScannerModal: () => null,
+}));
+
 jest.mock("@/ui/shell/status-strip", () => ({
   PosStatusStrip: (props: unknown) => {
     mockStatusStripProps = props;
@@ -1322,6 +1327,10 @@ test("安卓平板：键盘图标改开 App 内键盘，手输草稿经同一 co
     expect(screen.queryByTestId("cashier-login-barcode")).toBeNull();
     expect(screen.queryByTestId("cashier-login-manual-keyboard-key-system")).toBeNull();
 
+    // 默认数字键盘；要输字母先点「ABC」。
+    await fireEvent.press(
+      screen.getByTestId("cashier-login-manual-keyboard-key-letters"),
+    );
     for (const key of ["H", "I", "1"]) {
       await fireEvent.press(
         screen.getByTestId(`cashier-login-manual-keyboard-key-${key}`),

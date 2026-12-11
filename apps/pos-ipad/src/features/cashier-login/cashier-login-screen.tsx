@@ -6,7 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Image, Keyboard, Text, View, type TextInput } from "react-native";
+import {
+  Image,
+  Keyboard,
+  Platform,
+  Text,
+  View,
+  type TextInput,
+} from "react-native";
 
 import {
   CashierLoginController,
@@ -27,6 +34,10 @@ import {
   AttendanceQrLoginCard,
   useAttendanceQrState,
 } from "@/features/attendance-audit/attendance-qr-sales-panels";
+import {
+  CameraScannerModal,
+  type CameraScannerPort,
+} from "@/features/scanner-camera/camera-scanner-modal";
 import { fillCopyRecord } from "@/i18n/device-noun";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
@@ -60,6 +71,7 @@ type LoginCopy = Readonly<{
   manualEntryHint: string;
   submit: string;
   submitting: string;
+  cameraScan: string;
   offline: string;
   security: string;
   runtimeNotReady: string;
@@ -94,6 +106,7 @@ const rawCopy: Record<"en" | "zh", LoginCopy> = {
     manualEntryHint: "Scanner ready; tap the keyboard icon for manual entry.",
     submit: "Sign in to checkout",
     submitting: "Checking authorization…",
+    cameraScan: "Scan with camera",
     offline: "Offline sign-in uses this {{device}}'s encrypted cashier cache.",
     security:
       "Your authorization remains in the device keychain and is never shown here.",
@@ -131,6 +144,7 @@ const rawCopy: Record<"en" | "zh", LoginCopy> = {
     manualEntryHint: "默认使用扫码枪；手动输入请点键盘图标。",
     submit: "进入收银",
     submitting: "正在核验授权…",
+    cameraScan: "相机扫码",
     offline: "离线登录只使用本 {{device}} 加密保存的收银员缓存。",
     security: "授权票据只保存在设备钥匙串中，不会显示在此页面。",
     runtimeNotReady: "POS 终端尚未就绪，请完成设备审批或重试启动。",
@@ -173,6 +187,7 @@ const DEFAULT_VERSION_INFO: CashierLoginVersionInfo = Object.freeze({
 
 export function CashierLoginScreen({
   attendanceQr = null,
+  cameraScanner = null,
   controller,
   language = "zh",
   onLoginDiagnostic,
@@ -193,6 +208,8 @@ export function CashierLoginScreen({
    * 设备还没授权 / 终端未就绪时也不显示，避免在没有设备身份时展示考勤区。
    */
   attendanceQr?: AttendanceQrDisplaySource | null;
+  /** 扫码路由器：传了才显示「相机扫码」按钮。扫到的码走与条码框相同的 submit，不另写登录逻辑。 */
+  cameraScanner?: CameraScannerPort | null;
   controller?: CashierLoginController;
   language?: string;
   /** 扫码登录被拒、或原生与 JS 输入错位后才成功时回调脱敏诊断（不含条码内容），由路由写进中心日志。 */
@@ -254,6 +271,7 @@ export function CashierLoginScreen({
     useState(false);
   const [showSoftInputOnFocus, setShowSoftInputOnFocus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   // 安卓平板：USB / 蓝牙扫码枪被系统当作实体键盘，系统软键盘不会弹出；
   // 手输改用 App 内键盘，键盘面板直接改这份草稿（不经过系统输入法，也不碰下面非受控的原生输入框）。
   const manualKeyboard = usePosManualKeyboard();
@@ -448,42 +466,44 @@ export function CashierLoginScreen({
   const submit = async (
     trigger: CashierLoginTrigger,
     nativeText?: string,
-    manualText?: string,
+    detachedText?: string,
   ) => {
     if (submittingRef.current || blocked) {
       setError(blocked ? readinessError(runtime, text) : error);
       return;
     }
     setError(null);
-    // manualText 不为 undefined = 来自 App 内键盘的草稿：与原生输入框无关，不动原生文本 / 已提交前缀。
-    const fromManualKeyboard = manualText !== undefined;
+    // 开始提交就收起相机：相机开着时扫码枪也可能先扫到，免得同一个人再被相机交一次码。
+    setCameraOpen(false);
+    // detachedText 不为 undefined = 来自 App 内键盘的草稿或相机：与原生输入框无关，不动原生文本 / 已提交前缀。
+    const fromDetachedInput = detachedText !== undefined;
     // 回车以 onSubmitEditing 带回的原生全文为准；按钮 / 停顿自动提交没有事件，用最近一次原生回传文本。
-    const fullNativeText = fromManualKeyboard
+    const fullNativeText = fromDetachedInput
       ? ""
       : (nativeText ?? nativeTextRef.current);
-    if (!fromManualKeyboard) nativeTextRef.current = fullNativeText;
-    const pendingText = fromManualKeyboard
-      ? manualText
+    if (!fromDetachedInput) nativeTextRef.current = fullNativeText;
+    const pendingText = fromDetachedInput
+      ? detachedText
       : pendingTextOf(fullNativeText);
-    // 扫码枪一码连读两遍时只取第一遍；应用内键盘是逐键手输，不做处理。
-    const submittedBarcode = fromManualKeyboard
+    // 扫码枪一码连读两遍时只取第一遍；应用内键盘是逐键手输、相机一次只交一个整码，不做处理。
+    const submittedBarcode = fromDetachedInput
       ? pendingText
       : collapseRepeatedCashierScan(pendingText);
     const trace = inputTraceRef.current;
     const inputTrace = {
       nativeTextLength: fullNativeText.length,
-      staleNativePrefixLength: fromManualKeyboard
+      staleNativePrefixLength: fromDetachedInput
         ? 0
         : fullNativeText.length - pendingText.length,
       repeatedReadLength: pendingText.length - submittedBarcode.length,
-      jsMirrorMatched: fromManualKeyboard || barcode === pendingText,
+      jsMirrorMatched: fromDetachedInput || barcode === pendingText,
       inputDurationMs: trace.changes > 0 ? Math.max(0, Date.now() - trace.firstAt) : 0,
       maxCharacterGapMs: trace.maxGapMs,
       changeEvents: trace.changes,
     };
     // 先同步记为已提交：同一次回车重复到达时第二次取到空串；再尽力清空原生输入框，
     // 被原生丢弃也无妨，下一枪按差量只取新增部分，不会和这次拼接。
-    if (!fromManualKeyboard) consumedTextRef.current = fullNativeText;
+    if (!fromDetachedInput) consumedTextRef.current = fullNativeText;
     inputTraceRef.current = { firstAt: 0, lastAt: 0, maxGapMs: 0, changes: 0 };
     if (fullNativeText) barcodeRef.current?.clear();
     setBarcode("");
@@ -546,6 +566,21 @@ export function CashierLoginScreen({
       undefined,
       manualKeyboard.visible ? manualDraft : undefined,
     );
+  };
+
+  const openCameraScanner = (): void => {
+    // 只在系统软键盘开着时收键盘（免得盖住取景框）；扫码模式下不动焦点，
+    // 关掉相机后条码框仍拿着焦点，扫码枪下一枪直接进框。
+    if (showSoftInputOnFocus) Keyboard.dismiss();
+    setError(null);
+    setCameraOpen(true);
+  };
+
+  const closeCameraScanner = (): void => {
+    setCameraOpen(false);
+    // 扫到码时弹窗先交码再关闭，此时登录已在提交：失败由 submit 负责拉回焦点，成功会离开本页。
+    // 其余情况（取消、相机打不开）复用同一套焦点恢复，保证扫码枪下一枪有人接。
+    if (!submittingRef.current) setRestoreScannerFocusAfterFailure(true);
   };
 
   const inputLocked = submitting || blocked;
@@ -686,6 +721,13 @@ export function CashierLoginScreen({
                       // 蓝牙扫码枪不带回车时按扫码节奏自动提交（等效回车，对齐手持）；手动输入间隔大，不触发。
                       // 不启用 mediumSpeedHidSubmit：iPad 蓝牙 HID 连发很快，且软键盘手输不应被慢速判定误提交。
                       autoSubmitOnScanIdle
+                      // 员工码是纯数字：iPad 软键盘默认停在数字层（仍可切到字母）。
+                      // 安卓不能设：数字键盘会让系统过滤掉字母，扫码枪扫紧急登录码会丢字；安卓手输走下面的 App 内键盘。
+                      keyboardType={
+                        Platform.OS === "ios"
+                          ? "numbers-and-punctuation"
+                          : "default"
+                      }
                       autoCorrect={false}
                       // 核验期间不能设成不可编辑：安卓会把焦点交给顶栏按钮且拉不回来，
                       // 登录被拒后扫码再也进不了框（2026-12-09 0256）。核验中进来的字在 handleBarcodeChange 里作废。
@@ -790,16 +832,33 @@ export function CashierLoginScreen({
               ) : null}
             </View>
 
-            <PosButton
-              disabled={blocked}
-              icon="login"
-              label={submitting ? text.submitting : text.submit}
-              loading={submitting}
-              onPress={submitFromButton}
-              size="primary"
-              testID="cashier-login-submit"
-              tone="primary"
-            />
+            <View style={styles.primaryActions}>
+              <PosButton
+                disabled={blocked}
+                icon="login"
+                label={submitting ? text.submitting : text.submit}
+                loading={submitting}
+                onPress={submitFromButton}
+                size="primary"
+                style={styles.submitButton}
+                testID="cashier-login-submit"
+                tone="primary"
+              />
+              {cameraScanner ? (
+                // 与主按钮同一行、等高：不占表单高度，字号小一档，不和主操作抢。
+                <PosButton
+                  disabled={inputLocked}
+                  icon="camera-outline"
+                  label={text.cameraScan}
+                  onPress={openCameraScanner}
+                  size="large"
+                  sound="navigate"
+                  style={styles.cameraButton}
+                  testID="cashier-login-camera-scan"
+                  tone="secondary"
+                />
+              ) : null}
+            </View>
             {onOpenNetworkCheck || onOpenBleScanner || onOpenRemoteAssist || onBackToEntry ? (
               // 次要入口横排一行、等分宽度，与上面的条码框和主按钮同宽；原先各自居中竖排成一根窄柱子。
               <View style={styles.secondaryActions}>
@@ -879,6 +938,7 @@ export function CashierLoginScreen({
           </PosKeyboardAwareScrollView>
           {manualKeyboard.visible ? (
             <PosManualKeyboardDock
+              defaultLayout="number"
               disabled={inputLocked}
               locale={locale}
               onClose={manualKeyboard.close}
@@ -892,6 +952,17 @@ export function CashierLoginScreen({
           ) : null}
         </View>
       </View>
+      {cameraOpen && cameraScanner ? (
+        // 打开时才挂载：每次都重新读取相机权限，去系统设置里允许后回来再点就能用。
+        <CameraScannerModal
+          allowCameraSwitch
+          context="cashier-login"
+          onClose={closeCameraScanner}
+          onScan={(value) => void submit("camera", undefined, value)}
+          scanner={cameraScanner}
+          visible
+        />
+      ) : null}
     </PosScreenFrame>
   );
 }
@@ -1146,6 +1217,9 @@ const styles = createPosStyles((colors) => ({
     fontWeight: "700",
     lineHeight: 21,
   },
+  primaryActions: { flexDirection: "row", gap: 12 },
+  submitButton: { flex: 1.8, minWidth: 0 },
+  cameraButton: { flex: 1, minWidth: 0 },
   secondaryActions: {
     flexDirection: "row",
     gap: 12,

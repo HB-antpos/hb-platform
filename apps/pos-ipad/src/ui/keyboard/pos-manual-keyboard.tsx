@@ -3,11 +3,16 @@ import { useCallback, useState } from "react";
 import { Platform, View } from "react-native";
 
 import {
+  SalesNumberKeypad,
+  type SalesNumberKey,
+} from "@/features/sales/ui/sales-number-keypad";
+import {
   applySalesSearchKey,
   SalesSearchKeyboard,
   type SalesSearchKey,
   type SalesSearchKeyboardLabels,
 } from "@/features/sales/ui/sales-search-keyboard";
+import { PosButton } from "@/ui/controls/pos-button";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
@@ -38,7 +43,10 @@ export function applyManualKeyboardKey(
   return applySalesSearchKey(value, key);
 }
 
-const LABELS: Record<"zh" | "en", SalesSearchKeyboardLabels> = {
+type ManualKeyboardLabels = SalesSearchKeyboardLabels &
+  Readonly<{ letters: string; numbers: string }>;
+
+const LABELS: Record<"zh" | "en", ManualKeyboardLabels> = {
   en: {
     title: "On-screen keyboard",
     backspace: "Delete",
@@ -47,6 +55,8 @@ const LABELS: Record<"zh" | "en", SalesSearchKeyboardLabels> = {
     search: "OK",
     close: "Hide",
     system: "System keyboard",
+    letters: "Switch to letters",
+    numbers: "Switch to numbers",
   },
   zh: {
     title: "应用内键盘",
@@ -56,6 +66,8 @@ const LABELS: Record<"zh" | "en", SalesSearchKeyboardLabels> = {
     search: "确定",
     close: "收起",
     system: "系统键盘",
+    letters: "切换到字母键盘",
+    numbers: "切换到数字键盘",
   },
 };
 
@@ -127,7 +139,19 @@ export function PosManualKeyboardToggle({
   );
 }
 
+/** full：字母数字全键盘；number：大号数字键盘，可用「ABC」「123」互相切换。 */
+export type PosManualKeyboardLayout = "full" | "number";
+
+/** 整数数字键盘上的键换成全键盘的同一套按键，页面只需处理一种输入。 */
+function toManualKeyboardKey(key: SalesNumberKey): ManualKeyboardEditKey {
+  return key === "clear" || key === "backspace"
+    ? { kind: key }
+    : { kind: "char", char: key };
+}
+
 export type PosManualKeyboardDockProps = Readonly<{
+  /** 每次打开时先显示哪种布局；默认 full，且不显示切换键（原有页面不变）。 */
+  defaultLayout?: PosManualKeyboardLayout;
   disabled?: boolean;
   /**
    * 放在带内边距的全屏遮罩（弹窗背景）里时用：面板左右和底部向外抵消这么多内边距，贴满屏幕底部。
@@ -150,6 +174,7 @@ export type PosManualKeyboardDockProps = Readonly<{
  * 不会盖住输入框；也不抢第一响应者，扫码枪照常可用。
  */
 export function PosManualKeyboardDock({
+  defaultLayout = "full",
   disabled = false,
   bleed = 0,
   locale,
@@ -162,6 +187,8 @@ export function PosManualKeyboardDock({
   usePosThemeVersion();
   const base = LABELS[locale];
   const labels = submitLabel ? { ...base, search: submitLabel } : base;
+  const [layout, setLayout] = useState(defaultLayout);
+  const submit = onSubmit ?? onClose;
   return (
     <View
       style={[
@@ -176,33 +203,103 @@ export function PosManualKeyboardDock({
       ]}
       testID={`${testID}-dock`}
     >
-      <SalesSearchKeyboard
-        disabled={disabled}
-        labels={labels}
-        onKeyPress={(key) => {
-          switch (key.kind) {
-            case "search":
-              if (onSubmit) onSubmit();
-              else onClose();
-              return;
-            case "close":
-              onClose();
-              return;
-            case "system":
-              // showSystemKey=false，正常到不了这里；防御性忽略。
-              return;
-            default:
-              onEditKey(key);
-          }
-        }}
-        showSystemKey={false}
-        testIDPrefix={testID}
-      />
+      {layout === "number" ? (
+        <View accessibilityLabel={labels.title} style={styles.numberLayout}>
+          <View style={styles.numberKeys}>
+            <SalesNumberKeypad
+              disabled={disabled}
+              labels={{
+                backspace: labels.backspace,
+                clear: labels.clear,
+                // 整数键盘不显示小数与快捷尾数键，这三项用不到。
+                decimal: "",
+                quick50: "",
+                quick99: "",
+              }}
+              mode="integer"
+              onKeyPress={(key) => onEditKey(toManualKeyboardKey(key))}
+              testIDPrefix={testID}
+            />
+          </View>
+          <View style={styles.numberSide}>
+            <PosButton
+              accessibilityLabel={labels.letters}
+              disabled={disabled}
+              label="ABC"
+              onPress={() => setLayout("full")}
+              size="medium"
+              sound="navigate"
+              style={styles.sideKey}
+              testID={`${testID}-key-letters`}
+              tone="quiet"
+            />
+            <PosButton
+              disabled={disabled}
+              label={labels.close}
+              onPress={onClose}
+              size="medium"
+              sound="navigate"
+              style={styles.sideKey}
+              testID={`${testID}-key-close`}
+              tone="quiet"
+            />
+            <PosButton
+              disabled={disabled}
+              label={labels.search}
+              onPress={submit}
+              size="medium"
+              style={styles.sideSubmitKey}
+              testID={`${testID}-key-search`}
+              tone="primary"
+            />
+          </View>
+        </View>
+      ) : (
+        <SalesSearchKeyboard
+          disabled={disabled}
+          labels={labels}
+          {...(defaultLayout === "number"
+            ? { numbersKeyLabel: labels.numbers }
+            : {})}
+          onKeyPress={(key) => {
+            switch (key.kind) {
+              case "search":
+                submit();
+                return;
+              case "close":
+                onClose();
+                return;
+              case "numbers":
+                setLayout("number");
+                return;
+              case "system":
+                // showSystemKey=false，正常到不了这里；防御性忽略。
+                return;
+              default:
+                onEditKey(key);
+            }
+          }}
+          showSystemKey={false}
+          testIDPrefix={testID}
+        />
+      )}
     </View>
   );
 }
 
 const styles = createPosStyles((colors) => ({
+  // 限宽居中：整行铺满时数字键太宽，连按时手指要横跨半个屏幕。
+  numberLayout: {
+    alignSelf: "center",
+    flexDirection: "row",
+    gap: 8,
+    maxWidth: 680,
+    width: "100%",
+  },
+  numberKeys: { flex: 3, minWidth: 0 },
+  numberSide: { flex: 1, gap: 8, minWidth: 0 },
+  sideKey: { flex: 1 },
+  sideSubmitKey: { flex: 2 },
   toggle: {
     alignItems: "center",
     justifyContent: "center",

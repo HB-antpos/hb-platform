@@ -57,6 +57,8 @@ export default function LoginRoute() {
   // 蓝牙扫码枪面板：原生包不带 BLE 服务（旧包）时没有入口。
   const bleScanner = runtime.services?.scanner?.ble ?? null;
   const [bleScannerOpen, setBleScannerOpen] = useState(false);
+  // 登录屏的相机扫码用同一个扫码路由器：疑似设备开通码在路由器里就被拦下，不会当员工条码提交。
+  const cameraScanner = runtime.services?.scanner?.router ?? null;
   const hidRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const clearHidRestoreTimer = useCallback(() => {
@@ -133,10 +135,10 @@ export default function LoginRoute() {
     },
     path: "/login",
   });
-  // 隐藏输入收到的 BLE 码交给上面的订阅处理，避免同一个码触发两次登录。
+  // 隐藏输入收到的 BLE 码交给上面的订阅处理、相机码由登录屏自己提交，避免同一个码触发两次登录。
   const handleHidScan = useCallback(
     (value: string, source?: RoutedScanEvent["source"]) => {
-      if (source === "ble") return;
+      if (source === "ble" || source === "camera") return;
       return signInFromScanner(value, "hid-capture");
     },
     [signInFromScanner],
@@ -250,6 +252,7 @@ export default function LoginRoute() {
       />
       <CashierLoginScreen
         attendanceQr={attendanceQr}
+        cameraScanner={cameraScanner}
         language={i18n.resolvedLanguage ?? i18n.language}
         onBackToEntry={() => router.dismissTo("/" as Href)}
         onLoginDiagnostic={recordLoginDiagnostic}
