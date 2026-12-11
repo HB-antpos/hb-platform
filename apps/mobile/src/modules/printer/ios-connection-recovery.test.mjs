@@ -50,6 +50,8 @@ function buildHarness(source) {
     ["  private func finishPendingPrint()"],
     ["  private func failPendingWrite(", { optional: true }],
     ["  private func failPendingPrint("],
+    // 打印失败现场诊断；没有这个方法的旧源码跳过。
+    ["  private func pendingWriteDiagnostics()", { optional: true }],
     ["  private func disconnectInternal("],
     ["  private func emitStatusChanged()"],
     ["  private func encodeCommand("],
@@ -123,6 +125,9 @@ test("iOS 原生写失败会退役旧会话并隔离迟到 ACK", { skip: skipRea
     assert.match(run.stdout, /PASS fast mode honors local send buffer/);
     assert.match(run.stdout, /PASS reliable mode keeps legacy with-response writes/);
     assert.match(run.stdout, /PASS without-response-only characteristic still streams/);
+    assert.match(run.stdout, /PASS timeout reports stall waiting for ack/);
+    assert.match(run.stdout, /PASS timeout reports stall waiting for ready callback/);
+    assert.match(run.stdout, /PASS disconnect while printing reports write progress/);
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }

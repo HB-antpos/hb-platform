@@ -24,6 +24,7 @@ import {
 } from "@/modules/printer/native";
 import {
   describeLinkError,
+  describePrintWriteFailure,
   recordPrinterLink,
   recordPrinterNativeStatus,
   recordPrinterPrintSuccess,
@@ -177,6 +178,8 @@ async function runLabelPrint(print: () => Promise<boolean>) {
       if (typeof error === "object" && error !== null) connectFailedBeforeSendErrors.add(error);
       throw error;
     }
+    // 从开始下发到失败的耗时：原生层的写入看门狗是 15–120 秒，耗时贴着它就说明是整张卡死而不是立刻报错。
+    const printStartedAtMs = Date.now();
     try {
       const printed = await print();
       if (printed) {
@@ -189,7 +192,14 @@ async function runLabelPrint(print: () => Promise<boolean>) {
       if (isPrinterConnectionError(error)) {
         const { code, message } = describeLinkError(error);
         // 打印写入时才发现连接已断：蓝牙链路诊断里的一次“断线”。
-        recordPrinterLink("link.lost", { source: "print", code, message });
+        // 带诊断的新 iOS 原生包会随错误带回写入现场（卡在等应答还是等发送缓冲、已发多少字节）。
+        recordPrinterLink("link.lost", {
+          source: "print",
+          code,
+          message,
+          printElapsedMs: Date.now() - printStartedAtMs,
+          ...describePrintWriteFailure(error),
+        });
         // 兼容旧原生包：写失败后主动丢弃仍被标记为 connected 的 socket。
         // 数据可能已部分发送，只恢复连接状态，不重放本次标签。
         labelConnectionInvalidated = true;

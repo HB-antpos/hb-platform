@@ -30,11 +30,21 @@ struct CBCharacteristicProperties: OptionSet {
   static let writeWithoutResponse = CBCharacteristicProperties(rawValue: 1 << 1)
 }
 
+final class CBUUID {
+  let uuidString: String
+
+  init(string: String) {
+    uuidString = string
+  }
+}
+
 final class CBCharacteristic {
   let properties: CBCharacteristicProperties
+  let uuid: CBUUID
 
-  init(properties: CBCharacteristicProperties) {
+  init(properties: CBCharacteristicProperties, uuid: String = "FFF2") {
     self.properties = properties
+    self.uuid = CBUUID(string: uuid)
   }
 }
 
@@ -106,6 +116,17 @@ final class HarnessModule {
   private var awaitingWriteResponse = false
   private var pendingWriteStartedAt: Date?
   private var pendingWritePerfSummary = ""
+  private struct PendingWriteProgress {
+    var totalBytes = 0
+    var totalChunks = 0
+    var sentBytes = 0
+    var sentChunks = 0
+    var acks = 0
+    var readyCallbacks = 0
+    var lastProgressAt = Date()
+  }
+
+  private var pendingWriteProgress = PendingWriteProgress()
   private var printTimeoutWorkItem: DispatchWorkItem?
   private var hasStatusListeners = false
   private var writeMode = "fast"
@@ -264,6 +285,97 @@ extension HarnessModule {
     try expect(centralManager.cancelledPeripherals.isEmpty, "内容编码失败不得请求断开")
   }
 
+  /// 取 reject 第三个参数（NSError）的 userInfo：生产代码把打印失败现场放在这里交给 JS。
+  private func details(of error: Error?) -> [String: Any] {
+    (error as NSError?)?.userInfo ?? [:]
+  }
+
+  func verifyTimeoutReportsStallWaitingForAck() throws {
+    let peripheralUnderTest = CBPeripheral()
+    let characteristic = CBCharacteristic(properties: [.write, .writeWithoutResponse], uuid: "AE01")
+    attach(peripheralUnderTest, characteristic: characteristic)
+    // 每包 20 字节、每 40 字节一个栅栏：100 字节 = 5 包，发到第 2 包（栅栏）后等应答。
+    writeAckIntervalBytes = 40
+    var rejects: [(String?, String?, Error?)] = []
+    writePrinterCommand(
+      String(repeating: "K", count: 100),
+      encoding: "UTF-8",
+      resolver: { _ in },
+      rejecter: { code, message, error in rejects.append((code, message, error)) }
+    )
+    try expect(peripheralUnderTest.writes.count == 2, "应停在第一个栅栏上等应答")
+
+    printTimeoutWorkItem?.perform()
+    pumpMainQueue(until: { !rejects.isEmpty })
+    try expect(rejects.first?.0 == "PRINT_TIMEOUT", "超时仍报 PRINT_TIMEOUT")
+    try expect(rejects.first?.1 == "Bluetooth printer write timed out.", "超时文案不变，界面提示不受诊断影响")
+    let info = details(of: rejects.first?.2)
+    try expect(info["waiting"] as? String == "ack", "栅栏应答没回来应记为 waiting=ack，实际 \(String(describing: info["waiting"]))")
+    try expect(info["sentBytes"] as? Int == 40 && info["totalBytes"] as? Int == 100, "应带已发 / 总字节数")
+    try expect(info["sentChunks"] as? Int == 2 && info["totalChunks"] as? Int == 5, "应带已发 / 总包数")
+    try expect(info["acks"] as? Int == 0, "一个应答都没收到")
+    try expect(info["mode"] as? String == "fast", "应带写入模式")
+    try expect(info["canSend"] as? Bool == true, "应带当时的 canSendWriteWithoutResponse")
+    try expect(info["linkConnected"] as? Bool == true, "超时那一刻连接还在")
+    try expect(info["charUuid"] as? String == "AE01", "应带实际写入的特征值")
+    try expect(info["stalledMs"] is Int && info["elapsedMs"] is Int, "应带卡住时长与总耗时")
+  }
+
+  func verifyTimeoutReportsStallWaitingForReady() throws {
+    let peripheralUnderTest = CBPeripheral()
+    let characteristic = CBCharacteristic(properties: [.write, .writeWithoutResponse])
+    attach(peripheralUnderTest, characteristic: characteristic)
+    writeAckIntervalBytes = 2048
+    var rejects: [(String?, String?, Error?)] = []
+    writePrinterCommand(
+      String(repeating: "L", count: 100),
+      encoding: "UTF-8",
+      resolver: { _ in },
+      rejecter: { code, message, error in rejects.append((code, message, error)) }
+    )
+    try expect(peripheralUnderTest.writes.count == 5, "缓冲没满时 5 包一次发完，停在末包应答上")
+    peripheral(peripheralUnderTest, didWriteValueFor: characteristic, error: nil)
+
+    // 第二张：发出 0 包就卡在本机发送缓冲上，之后 peripheralIsReady 一直不来。
+    peripheralUnderTest.canSendWriteWithoutResponse = false
+    var secondRejects: [(String?, String?, Error?)] = []
+    writePrinterCommand(
+      String(repeating: "M", count: 100),
+      encoding: "UTF-8",
+      resolver: { _ in },
+      rejecter: { code, message, error in secondRejects.append((code, message, error)) }
+    )
+    try expect(peripheralUnderTest.writes.count == 5, "缓冲满时不得写入无应答包")
+    printTimeoutWorkItem?.perform()
+    pumpMainQueue(until: { !secondRejects.isEmpty })
+    try expect(rejects.isEmpty, "第一张已成功，不应被第二张的超时连带")
+    let info = details(of: secondRejects.first?.2)
+    try expect(info["waiting"] as? String == "ready", "等 peripheralIsReady 卡住应记为 waiting=ready，实际 \(String(describing: info["waiting"]))")
+    try expect(info["sentBytes"] as? Int == 0 && info["sentChunks"] as? Int == 0, "一包都没发出去")
+    try expect(info["canSend"] as? Bool == false, "canSendWriteWithoutResponse 当时为 false")
+    try expect(info["readyCallbacks"] as? Int == 0, "进度按每次打印清零，不带上一张的计数")
+  }
+
+  func verifyDisconnectWhilePrintingReportsProgress() throws {
+    let peripheralUnderTest = CBPeripheral()
+    let characteristic = CBCharacteristic(properties: .write)
+    attach(peripheralUnderTest, characteristic: characteristic)
+    var rejects: [(String?, String?, Error?)] = []
+    writePrinterCommand(
+      String(repeating: "N", count: 45),
+      encoding: "UTF-8",
+      resolver: { _ in },
+      rejecter: { code, message, error in rejects.append((code, message, error)) }
+    )
+    peripheral(peripheralUnderTest, didWriteValueFor: characteristic, error: nil)
+    disconnectInternal()
+    pumpMainQueue(until: { !rejects.isEmpty })
+    try expect(rejects.first?.0 == "PRINT_ERROR", "打印中主动断开仍报 PRINT_ERROR")
+    let info = details(of: rejects.first?.2)
+    try expect(info["acks"] as? Int == 1 && info["sentChunks"] as? Int == 2, "断开时也带上已发包数与应答数")
+    try expect(info["waiting"] as? String == "ack", "第二包的应答还没回来")
+  }
+
   private func writeTypes(_ peripheral: CBPeripheral) -> [CBCharacteristicWriteType] {
     peripheral.writes.map { $0.2 }
   }
@@ -392,6 +504,12 @@ do {
   print("PASS reliable mode keeps legacy with-response writes")
   try HarnessModule().verifyWithoutResponseOnlyCharacteristicStillStreams()
   print("PASS without-response-only characteristic still streams")
+  try HarnessModule().verifyTimeoutReportsStallWaitingForAck()
+  print("PASS timeout reports stall waiting for ack")
+  try HarnessModule().verifyTimeoutReportsStallWaitingForReady()
+  print("PASS timeout reports stall waiting for ready callback")
+  try HarnessModule().verifyDisconnectWhilePrintingReportsProgress()
+  print("PASS disconnect while printing reports write progress")
 } catch {
   fputs("FAIL \(error)\n", stderr)
   exit(1)
