@@ -3,8 +3,13 @@ import { render } from "@testing-library/react-native";
 
 import RootLayout from "../../../app/_layout";
 
-jest.mock("expo-keep-awake", () => ({
-  useKeepAwake: jest.fn(),
+// 常亮守卫有自己的测试（screen-awake-guard.rntl.test.tsx）；这里只验证根布局挂了它。
+const mockScreenAwakeGuard = jest.fn();
+jest.mock("@/ui/shell/screen-awake-guard", () => ({
+  ScreenAwakeGuard: ({ children }: { children: React.ReactNode }) => {
+    mockScreenAwakeGuard();
+    return children;
+  },
 }));
 
 jest.mock("expo-splash-screen", () => ({
@@ -59,9 +64,6 @@ jest.mock("@/features/ordering/ordering-idle-guard", () => ({
   OrderingIdleGuard: () => null,
 }));
 
-const mockedKeepAwake = jest.requireMock<{ useKeepAwake: jest.Mock }>(
-  "expo-keep-awake",
-);
 const mockedSplashScreen = jest.requireMock<{ hideAsync: jest.Mock }>(
   "expo-splash-screen",
 );
@@ -69,6 +71,7 @@ const mockedSplashScreen = jest.requireMock<{ hideAsync: jest.Mock }>(
 beforeEach(() => {
   mockRemoteAssistModule = null;
   mockStackProps.mockClear();
+  mockScreenAwakeGuard.mockClear();
 });
 
 test("启动遮罩关闭失败也不阻断根路由与常亮能力", async () => {
@@ -76,7 +79,7 @@ test("启动遮罩关闭失败也不阻断根路由与常亮能力", async () =>
 
   const screen = await render(<RootLayout />);
 
-  expect(mockedKeepAwake.useKeepAwake).toHaveBeenCalledTimes(1);
+  expect(mockScreenAwakeGuard).toHaveBeenCalledTimes(1);
   expect(screen.getByTestId("root-stack")).toBeTruthy();
 });
 
