@@ -6,6 +6,9 @@
  * 为什么不逐次上报：自动重连每 5 秒一次，一台关机的打印机一晚上就是上万次失败；
  * 这里按失败次数里程碑（3/10/30/100/300）和恢复各出一条，一次故障最多约 6 条日志。
  *
+ * 例外：打印写入途中失败（超时、写错误）每次单独出一条（phase = print_failed）。这类故障之后往往一次就重连上，
+ * 按上面的规则不会留下任何日志，而它恰恰是「打出半张 / 下一张花掉」的源头，必须看得见。
+ *
  * 本模块不依赖 react-native / 网络 / 存储，api.ts 可直接引用；未安装记录器时所有打点都是空操作，
  * 且记录器内部任何异常都不会外溢，绝不能影响连接与打印本身。
  */
@@ -55,6 +58,8 @@ export const FAILURE_MILESTONES: readonly number[] = [3, 10, 30, 100, 300];
 export const RECOVERED_MIN_FAILURES = 2;
 export const RECOVERED_MIN_DURATION_MS = 60_000;
 export const LINK_TEXT_MAX = 160;
+/** 打印写入失败日志的最小间隔：连点打印、打印机一直不通时不刷屏。 */
+export const PRINT_FAILURE_LOG_MIN_INTERVAL_MS = 10_000;
 export const MAX_ERROR_KINDS = 8;
 /** 与后端单次上限（20 条）对齐；本机暂存超过时丢弃最旧的。 */
 export const MAX_PENDING_LINK_LOGS = 20;
@@ -203,6 +208,43 @@ export function describeLinkError(error: unknown): { code: string | null; messag
   return { code: null, message: String(error) };
 }
 
+/** 原生层随打印失败带回的写入现场（NSError.userInfo）里，允许进入日志的键及其类型。 */
+const NATIVE_WRITE_DETAIL_KEYS: Readonly<Record<string, "string" | "number" | "boolean">> = {
+  waiting: "string",
+  mode: "string",
+  totalBytes: "number",
+  sentBytes: "number",
+  totalChunks: "number",
+  sentChunks: "number",
+  acks: "number",
+  readyCallbacks: "number",
+  stalledMs: "number",
+  elapsedMs: "number",
+  canSend: "boolean",
+  linkConnected: "boolean",
+  charUuid: "string",
+  charProps: "number",
+};
+
+/**
+ * 取出原生层随打印失败带回的写入现场，统一加 write 前缀（waiting → writeWaiting）。
+ * 只有带诊断的新 iOS 原生包才有；旧包、安卓、字段类型不对的一律忽略，返回空对象。
+ * writeWaiting：ack = 有应答写入没等到应答；ready = 本机发送缓冲满后没等到 peripheralIsReady；none = 其他。
+ */
+export function describePrintWriteFailure(error: unknown): PrinterLinkFields {
+  const fields: PrinterLinkFields = {};
+  if (!error || typeof error !== "object") return fields;
+  const userInfo = (error as { userInfo?: unknown }).userInfo;
+  if (!userInfo || typeof userInfo !== "object") return fields;
+  for (const [key, type] of Object.entries(NATIVE_WRITE_DETAIL_KEYS)) {
+    const value = (userInfo as Record<string, unknown>)[key];
+    if (typeof value !== type) continue;
+    if (type === "number" && !Number.isFinite(value)) continue;
+    fields[`write${key[0].toUpperCase()}${key.slice(1)}`] = value as Scalar;
+  }
+  return fields;
+}
+
 function readString(value: Scalar | undefined) {
   return typeof value === "string" ? value : null;
 }
@@ -223,6 +265,8 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
   let lastAppState: { state: string; atMs: number } | null = null;
   // 最近一次冷启动信息（距上次连接 / 上次活跃多久）。
   let lastAppStart: Record<string, Scalar> | null = null;
+  // 最近一次打印写入失败日志的时间，用于限频。
+  let lastPrintFailureLogAtMs: number | null = null;
 
   function buildEvents(current: Episode) {
     const bySeq = new Map<number, PrinterLinkEvent>();
@@ -234,18 +278,26 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
     return fitLinkEventsToBudget(events);
   }
 
-  function snapshot(current: Episode, phase: "failing" | "recovered", nowMs: number) {
+  function snapshot(
+    current: Episode,
+    phase: "failing" | "recovered" | "print_failed",
+    nowMs: number,
+    printFailure?: Record<string, Scalar>,
+  ) {
     const context = deps.context();
     const fitted = buildEvents(current);
     const durationMs = nowMs - current.startedAtMs;
     const seconds = Math.round(durationMs / 1000);
-    const warning = phase === "failing" || current.failures >= 3;
+    const warning = phase !== "recovered" || current.failures >= 3;
+    const message = phase === "print_failed"
+      ? `标签打印写入失败（${printFailure?.code ?? "未知错误"}）`
+      : phase === "failing"
+        ? `标签打印机蓝牙重连连续失败 ${current.failures} 次（已持续 ${seconds} 秒）`
+        : `标签打印机蓝牙断线后恢复：重连失败 ${current.failures} 次，历时 ${seconds} 秒`;
     const item: PrinterLinkLogItem = {
       clientEventId: deps.newId(),
       level: warning ? "Warning" : "Information",
-      message: phase === "failing"
-        ? `标签打印机蓝牙重连连续失败 ${current.failures} 次（已持续 ${seconds} 秒）`
-        : `标签打印机蓝牙断线后恢复：重连失败 ${current.failures} 次，历时 ${seconds} 秒`,
+      message,
       timestampUtc: new Date(nowMs).toISOString(),
       environment: context.environment,
       sourceType: "Mobile",
@@ -271,6 +323,7 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
         // 最近一次断线时的会话摘要与冷启动信息：判断「运行中断线」还是「重启后冷连」、是不是空闲休眠。
         ...(lastSessionEnd ? { session: lastSessionEnd } : {}),
         ...(lastAppStart ? { appStart: lastAppStart } : {}),
+        ...(printFailure ? { printFailure } : {}),
         ...(fitted.dropped > 0 ? { eventsTrimmed: fitted.dropped } : {}),
         events: fitted.events,
       },
@@ -280,6 +333,11 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
 
   function openEpisode(event: PrinterLinkEvent) {
     if (episode) return episode;
+    episode = createEpisode(event);
+    return episode;
+  }
+
+  function createEpisode(event: PrinterLinkEvent): Episode {
     // 环形缓冲此时已含本事件。有「上一次连接成功」就带上自那之后的全部事件（最多 LINK_CONTEXT_MAX 条，
     // 超过时优先保留断线类事件），否则（如冷启动）只带最近几条。
     let lastOk = -1;
@@ -293,7 +351,7 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
     const head = lastOk >= 0
       ? pickLinkContext(ring.slice(lastOk), LINK_CONTEXT_MAX + 1)
       : ring.slice(-(LINK_CONTEXT_BEFORE + 1));
-    episode = {
+    return {
       id: deps.newId(),
       startedAtMs: event.atMs,
       failures: 0,
@@ -304,7 +362,35 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
       address: null,
       transport: null,
     };
-    return episode;
+  }
+
+  /**
+   * 打印写入途中失败：不管随后重连是否顺利，立即单独报一条。
+   * 之前只有重连连续失败 / 很久才恢复才上报，超时后一次就重连上的故障在中心日志里完全看不到。
+   */
+  function reportPrintFailure(event: PrinterLinkEvent) {
+    const sinceLast = lastPrintFailureLogAtMs === null ? null : event.atMs - lastPrintFailureLogAtMs;
+    if (sinceLast !== null && sinceLast >= 0 && sinceLast < PRINT_FAILURE_LOG_MIN_INTERVAL_MS) return;
+    lastPrintFailureLogAtMs = event.atMs;
+    // 用户暂停自动重连期间没有在追踪的故障：临时建一份只用于这条日志的上下文，不改变「暂停期间断线不算故障」的规则。
+    const current = episode ?? createEpisode(event);
+    if (!current.address) {
+      // 打印失败事件本身不带打印机地址，从最近一次连接成功里补上。
+      for (let index = ring.length - 1; index >= 0; index -= 1) {
+        const candidate = ring[index];
+        if (candidate.kind === "connect.ok" && candidate.fields.role !== "receipt") {
+          trackAddress(current, candidate.fields);
+          break;
+        }
+      }
+    }
+    const printFailure: Record<string, Scalar> = {};
+    for (const [key, value] of Object.entries(event.fields)) {
+      if (key === "code" || key === "message" || key === "printElapsedMs" || key.startsWith("write")) {
+        printFailure[key] = value;
+      }
+    }
+    snapshot(current, "print_failed", event.atMs, printFailure);
   }
 
   function trackAddress(current: Episode, fields: Record<string, Scalar>) {
@@ -442,6 +528,8 @@ export function createPrinterLinkRecorder(deps: PrinterLinkRecorderDeps): Printe
       const opening = !episode && (kind === "connect.fail" || (kind === "link.lost" && !autoPaused));
       if (opening) openEpisode(event);
       else if (episode && episode.head.length < episode.headLimit) episode.head.push(event);
+
+      if (kind === "link.lost" && readString(event.fields.source) === "print") reportPrintFailure(event);
 
       if (kind === "connect.fail") {
         onConnectFail(event);
