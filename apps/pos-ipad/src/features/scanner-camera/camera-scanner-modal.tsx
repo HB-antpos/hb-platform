@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, StyleSheet, Text, View } from "react-native";
 
@@ -14,7 +14,6 @@ import {
   CAMERA_SCANNER_TARGET_BORDER,
   type CameraScannerBarcodeResult,
   CameraScannerCameraView,
-  type CameraScannerFacing,
   CameraScannerState,
   type CameraScannerPort,
   type CameraScannerTranslate,
@@ -34,15 +33,7 @@ export {
   type CameraScannerPort,
 } from "./camera-scanner-session";
 
-/**
- * 可切换镜头的弹窗用的方向，默认前置：平板固定在支架上时前置镜头正对收银员，后置常对着墙。
- * 切换后只在本次启动内记住，下次打开不用再切一遍；重开 App 回到前置。
- */
-let lastSwitchableFacing: CameraScannerFacing = "front";
-
 export type CameraScannerModalProps = Readonly<{
-  /** 显示「切换镜头」、默认用前置，并在当前方向打不开时自动换另一个方向；不开启时固定用后置镜头。 */
-  allowCameraSwitch?: boolean;
   visible: boolean;
   context: ScannerCaptureContext;
   scanner: CameraScannerPort;
@@ -55,7 +46,6 @@ export type CameraScannerModalProps = Readonly<{
  * 扫描成功后立即关闭，避免原生回调抖动造成重复加购或重复授权。
  */
 export function CameraScannerModal({
-  allowCameraSwitch = false,
   context,
   onClose,
   onScan,
@@ -70,20 +60,18 @@ export function CameraScannerModal({
   const t: CameraScannerTranslate = (key) => cameraScannerText(locale, key);
   const deliveredRef = useRef(false);
   const closingRef = useRef(false);
-  const [facing, setFacing] = useState<CameraScannerFacing>(
-    allowCameraSwitch ? lastSwitchableFacing : "back",
-  );
-  const facingFallbackUsedRef = useRef(false);
   const copyKeys = contextCopyKeys(context);
   const {
     availability,
     cameraStartedRef,
     deactivateSession,
-    markCameraUnavailable,
+    facing,
+    handleMountUnavailable,
     permissionDenied,
     permissionGranted,
     requestCameraPermission,
     showCamera,
+    switchFacing,
   } = useCameraScannerSession({
     scanner,
     visible,
@@ -103,25 +91,7 @@ export function CameraScannerModal({
     }
     deliveredRef.current = false;
     closingRef.current = false;
-    facingFallbackUsedRef.current = false;
   }, [deactivateSession, visible]);
-
-  const switchFacing = useCallback(() => {
-    const next = facing === "back" ? "front" : "back";
-    lastSwitchableFacing = next;
-    setFacing(next);
-  }, [facing]);
-
-  const handleMountUnavailable = useCallback(() => {
-    // 有的平板只有一个方向的镜头：先自动换另一个方向试一次，两个都打不开才算相机不可用。
-    if (allowCameraSwitch && !facingFallbackUsedRef.current) {
-      facingFallbackUsedRef.current = true;
-      switchFacing();
-      return;
-    }
-    // 原生 view 启动失败时不允许回调继续被当作有效扫码。
-    markCameraUnavailable();
-  }, [allowCameraSwitch, markCameraUnavailable, switchFacing]);
 
   const handleBarcodeScanned = useCallback(
     (result: CameraScannerBarcodeResult) => {
@@ -207,7 +177,7 @@ export function CameraScannerModal({
           )}
 
           <View style={styles.actions}>
-            {allowCameraSwitch && showCamera ? (
+            {showCamera ? (
               <PosButton
                 icon="camera-flip-outline"
                 label={t("action.switchCamera")}
