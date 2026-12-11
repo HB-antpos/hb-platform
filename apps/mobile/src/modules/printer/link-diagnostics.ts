@@ -26,7 +26,9 @@ export type PrinterLinkEventKind =
   /** App 进程启动（冷启动）：带「距上次连接 / 上次活跃多久」，区分「运行中断线」与「重启后冷连」。 */
   | "app.start"
   /** 安卓原生层缓冲的蓝牙事件（ACL / 配对 / GATT 状态码 / 连接尝试现场），具体类型在字段 ev 里。 */
-  | "native.diag";
+  | "native.diag"
+  /** 写入超时后的下一次打印前，先发了一段填充冲掉打印机里的半张标签（字段 bytes = 填充字节数）。 */
+  | "print.flush";
 
 type Scalar = string | number | boolean | null;
 export type PrinterLinkFields = Record<string, Scalar | undefined>;
