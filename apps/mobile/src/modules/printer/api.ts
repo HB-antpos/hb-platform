@@ -74,6 +74,22 @@ const connectFailedBeforeSendErrors = new WeakSet<object>();
 // 原生蓝牙状态上一次的指纹：只在变化时才取走原生事件，避免每 5 秒轮询都调一次原生。
 let lastNativeDrainKey: string | null = null;
 
+// —— iOS：空闲后先重连再打 ——
+// 现象（2026-12-11 中心日志两条样本）：同一条连接上连着打没事，停一分钟以上再打，整张写入卡到超时，
+// 而 iOS 这边一直显示「已连接」。超时后重连只要不到 1 秒，新连接又能正常打。
+// 做法：标签连接空闲超过阈值时，打印前先断开重连，换一条新连接再写。
+// 只对出过写入超时的手机启用（本机记一次，之后一直生效），没出过问题的手机行为完全不变。
+/** 成功阶段的打印间隔最长十几秒，两次失败前分别空闲约 64 秒和 121 秒，阈值取两者之间。 */
+const IDLE_RECONNECT_THRESHOLD_MS = 30_000;
+/** 断开后原生层要等系统的断开回调才允许再连同一台打印机（实测不到 100 毫秒），先等一下再连。 */
+const IDLE_RECONNECT_SETTLE_MS = 200;
+/** 仍撞上「上一个连接还在断开中」时的重试次数（含第一次）。 */
+const IDLE_RECONNECT_MAX_ATTEMPTS = 3;
+// 标签连接最近一次有数据往来的时刻：连接成功或标签打印成功。null = 本次进程里还没有过。
+let labelLinkLastActiveAtMs: number | null = null;
+// 这台手机是否出过标签打印写入超时。null = 还没从本地存储读过。
+let idleReconnectArmed: boolean | null = null;
+
 /** 已成功发出的标签总数（单调递增）。 */
 export function getPrintedLabelCount() {
   return labelsPrinted;
@@ -142,6 +158,8 @@ async function connectPrinterLogged(
     const connected = await connectPrinter(printer.address, printer.transport);
     // 耗时在连接结束的那一刻取，不能把随后取走原生事件的时间算进去。
     const elapsedMs = Date.now() - startedAtMs;
+    // 标签连接刚建立：空闲计时从这里开始。
+    if (connected && role === "label") labelLinkLastActiveAtMs = Date.now();
     await recordNativeLinkEvents();
     recordPrinterLink(connected ? "connect.ok" : "connect.fail", {
       role,
@@ -169,9 +187,76 @@ async function connectPrinterLogged(
   }
 }
 
+async function isIdleReconnectArmed() {
+  if (idleReconnectArmed === null) {
+    try {
+      idleReconnectArmed = (await PrinterStorage.getIdleReconnectArmedAtMs()) !== null;
+    } catch {
+      // 读不到就当没出过，保持原有行为。
+      idleReconnectArmed = false;
+    }
+  }
+  return idleReconnectArmed;
+}
+
+/** 这台 iPhone 出了一次标签打印写入超时：记下来，之后空闲后的打印都先重连。 */
+function armIdleReconnect() {
+  if (Platform.OS !== "ios" || idleReconnectArmed === true) return;
+  idleReconnectArmed = true;
+  try {
+    void PrinterStorage.setIdleReconnectArmedAtMs(Date.now()).catch(() => undefined);
+  } catch {
+    // 存不下只影响下次启动后是否还记得，本次进程内已生效。
+  }
+}
+
+function isPreviousConnectionStillDisconnecting(error: unknown) {
+  const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : null;
+  return typeof message === "string" && /still disconnecting/i.test(message);
+}
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+}
+
+/**
+ * iOS：标签连接空闲超过阈值时，打印前先断开重连（原因见文件顶部说明）。
+ * 只处理界面认为「连着」的热连接；已断开、已暂停、已作废的连接仍走原有的补连流程。
+ * 重连失败会照常抛出：此时数据一个字节都没发，调用方可以安全地重新连接后重试。
+ */
+async function refreshIdleLabelConnection() {
+  if (Platform.OS !== "ios" || isIosReviewSessionActive()) return;
+  const store = usePrinterStore.getState();
+  if (labelConnectionInvalidated || store.autoReconnectPaused || !store.hydrated ||
+      store.status !== "connected" || !store.savedPrinter?.address) {
+    return;
+  }
+  // 本次进程里没记录过连接时刻（例如连接是原生层留下的）也按空闲处理。
+  if (labelLinkLastActiveAtMs !== null && Date.now() - labelLinkLastActiveAtMs < IDLE_RECONNECT_THRESHOLD_MS) return;
+  if (!(await isIdleReconnectArmed())) return;
+
+  // 作废旧连接：即使断开调用失败，后面的补连也会走完整流程，不会把旧连接当热连接直接写。
+  labelConnectionInvalidated = true;
+  try {
+    await disconnectPrinter();
+  } catch {
+    // 断开失败不拦打印，交给下面的连接去处理。
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    await wait(IDLE_RECONNECT_SETTLE_MS);
+    try {
+      await ensureConnectedPrinter({ idleRefresh: true });
+      return;
+    } catch (error) {
+      if (attempt >= IDLE_RECONNECT_MAX_ATTEMPTS || !isPreviousConnectionStillDisconnecting(error)) throw error;
+    }
+  }
+}
+
 async function runLabelPrint(print: () => Promise<boolean>) {
   return runPrinterOperation(async () => {
     try {
+      await refreshIdleLabelConnection();
       await ensureConnectedPrinter({ preferHotWrite: true });
     } catch (error) {
       // 补连接失败：还没有任何数据发出，标记出来供界面提供「重新连接并重试」。
@@ -184,6 +269,7 @@ async function runLabelPrint(print: () => Promise<boolean>) {
       const printed = await print();
       if (printed) {
         labelsPrinted += 1;
+        labelLinkLastActiveAtMs = Date.now();
         // 累计本次连接会话内的打印次数与最近打印时间（诊断用：判断是不是空闲一段时间后断线）。
         recordPrinterPrintSuccess();
       }
@@ -200,6 +286,8 @@ async function runLabelPrint(print: () => Promise<boolean>) {
           printElapsedMs: Date.now() - printStartedAtMs,
           ...describePrintWriteFailure(error),
         });
+        // 写入超时：这台手机之后空闲后的打印都先重连（仅 iOS）。
+        if (code === "PRINT_TIMEOUT") armIdleReconnect();
         // 兼容旧原生包：写失败后主动丢弃仍被标记为 connected 的 socket。
         // 数据可能已部分发送，只恢复连接状态，不重放本次标签。
         labelConnectionInvalidated = true;
@@ -309,20 +397,28 @@ function normalizeWarehouseLocationLabelPayload(
   };
 }
 
-async function ensureConnectedPrinter(options?: { status?: "connecting" | "reconnecting"; force?: boolean; preferHotWrite?: boolean }) {
+async function ensureConnectedPrinter(options?: {
+  status?: "connecting" | "reconnecting";
+  force?: boolean;
+  preferHotWrite?: boolean;
+  /** 打印前因连接空闲而主动重连：只影响诊断里记的连接发起方。 */
+  idleRefresh?: boolean;
+}) {
   if (isIosReviewSessionActive()) {
     // 审核模式只展示打印成功结果，不能读取蓝牙状态或连接真实设备。
     return;
   }
   const store = usePrinterStore.getState();
   // 连接发起方：打印前补连 / 自动重连 / 启动或恢复自动连接 / 设置页手动重连。
-  const trigger: PrinterLinkTrigger = options?.preferHotWrite
-    ? "print"
-    : options?.status === "reconnecting"
-      ? "auto"
-      : options?.force
-        ? "start"
-        : "manual";
+  const trigger: PrinterLinkTrigger = options?.idleRefresh
+    ? "idle-refresh"
+    : options?.preferHotWrite
+      ? "print"
+      : options?.status === "reconnecting"
+        ? "auto"
+        : options?.force
+          ? "start"
+          : "manual";
   if (store.autoReconnectPaused) {
     recordPrinterLink("connect.skip", { role: "label", trigger, reason: "auto-reconnect-paused" });
     store.setStatus("paused");
