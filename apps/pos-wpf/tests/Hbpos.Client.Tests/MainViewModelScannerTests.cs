@@ -962,6 +962,35 @@ public sealed class MainViewModelScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task Connectivity_refresh_records_server_down_and_no_network_separately()
+    {
+        // 响应队列为空：服务器一直连不上；具体是哪一种离线由 OfflineLinkState 决定。
+        var connectivity = new FakeConnectivityApiClient { OfflineLinkState = PosLinkState.NoNetwork };
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            connectivityApiClient: connectivity);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+
+        Assert.False(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.False(viewModel.Session.IsOnline);
+        Assert.False(viewModel.Session.IsNetworkAvailable);
+        Assert.Equal(PosLinkState.NoNetwork, viewModel.Session.LinkState);
+
+        // 设备网络恢复、我们的服务器仍连不上：付款页据此放开直连的刷卡机。
+        connectivity.OfflineLinkState = PosLinkState.ServerUnreachable;
+        Assert.False(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.False(viewModel.Session.IsOnline);
+        Assert.True(viewModel.Session.IsNetworkAvailable);
+        Assert.Equal(PosLinkState.ServerUnreachable, viewModel.Session.LinkState);
+
+        var onlineResponse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        onlineResponse.SetResult(true);
+        connectivity.PendingResponse = onlineResponse;
+        Assert.True(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.Equal(PosLinkState.Online, viewModel.Session.LinkState);
+    }
+
+    [Fact]
     public async Task Online_background_refresh_ticks_the_receipt_profile_sync()
     {
         var sync = new TickRecordingReceiptProfileSyncService();
@@ -9666,6 +9695,12 @@ public sealed class MainViewModelScannerTests : IDisposable
         public TaskCompletionSource? CheckOnlineStarted { get; set; }
 
         public TaskCompletionSource<bool>? PendingResponse { get; set; }
+
+        /// <summary>服务器连不上时报哪一种离线；默认与接口默认实现一致（有网络、服务器断开）。</summary>
+        public PosLinkState OfflineLinkState { get; set; } = PosLinkState.ServerUnreachable;
+
+        public async Task<PosLinkState> CheckLinkStateAsync(CancellationToken cancellationToken = default) =>
+            await CheckOnlineAsync(cancellationToken) ? PosLinkState.Online : OfflineLinkState;
 
         public Task<bool> CheckOnlineAsync(CancellationToken cancellationToken = default)
         {

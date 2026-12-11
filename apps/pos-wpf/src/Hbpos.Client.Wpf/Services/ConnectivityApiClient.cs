@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Hbpos.Client.Wpf.Models;
 using Hbpos.Contracts.Common;
 using Hbpos.Contracts.Health;
 
@@ -9,9 +10,17 @@ namespace Hbpos.Client.Wpf.Services;
 public interface IConnectivityApiClient
 {
     Task<bool> CheckOnlineAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 联网三态。默认实现只知道服务器通不通：连不上时按「有网络、服务器断开」算，
+    /// 不会凭空说「没有网络」，旧实现与测试替身无需改动。
+    /// </summary>
+    async Task<PosLinkState> CheckLinkStateAsync(CancellationToken cancellationToken = default) =>
+        await CheckOnlineAsync(cancellationToken) ? PosLinkState.Online : PosLinkState.ServerUnreachable;
 }
 
-public sealed class ConnectivityApiClient(HttpClient httpClient) : IConnectivityApiClient
+public sealed class ConnectivityApiClient(HttpClient httpClient, IDeviceNetworkStatus? deviceNetwork = null)
+    : IConnectivityApiClient
 {
     private const string HealthPath = "api/v1/health";
 
@@ -63,6 +72,24 @@ public sealed class ConnectivityApiClient(HttpClient httpClient) : IConnectivity
             ConnectivityLogState.RecordOffline(reason, statusCode, ex);
             return false;
         }
+    }
+
+    public async Task<PosLinkState> CheckLinkStateAsync(CancellationToken cancellationToken = default)
+    {
+        if (await CheckOnlineAsync(cancellationToken))
+        {
+            return PosLinkState.Online;
+        }
+
+        // 服务器连不上时才测设备网络：在线时不多发任何探测。
+        if (deviceNetwork is null)
+        {
+            return PosLinkState.ServerUnreachable;
+        }
+
+        return await deviceNetwork.HasNetworkAsync(cancellationToken)
+            ? PosLinkState.ServerUnreachable
+            : PosLinkState.NoNetwork;
     }
 }
 

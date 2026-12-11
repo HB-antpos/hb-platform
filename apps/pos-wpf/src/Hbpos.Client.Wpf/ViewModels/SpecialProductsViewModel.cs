@@ -527,7 +527,7 @@ public sealed partial class SpecialProductsViewModel : ObservableObject, IScanne
 
     public string NoSearchResultsText => T("specialProducts.search.empty");
 
-    public string OnlineStateText => T(Session.IsOnline ? "pos.status.online" : "pos.status.offline");
+    public string OnlineStateText => T(Session.LinkState.ToStatusTextKey());
 
     public bool HasSearchResults => SearchResults.Count > 0;
 

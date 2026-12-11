@@ -463,7 +463,8 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
 
     public string ReregisterDeviceText => T("pos.terminal.actions.reregisterDevice");
 
-    public string OnlineText => T(Session.IsOnline ? "pos.status.online" : "pos.status.offline");
+    // 离线分两种显示：服务器断开（直连刷卡机还能用）/ 没有网络（只剩现金和手动刷卡）。
+    public string OnlineText => T(Session.LinkState.ToStatusTextKey());
 
     public string PendingSyncText => Format("pos.status.pendingSync", Session.PendingSyncCount);
 

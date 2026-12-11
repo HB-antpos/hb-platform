@@ -374,7 +374,8 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
 
     public async Task RefreshLinklyCloudTerminalsAsync()
     {
-        if (!IsIntegratedCardPaymentVisible || !_paymentMethodSettingsReady ||
+        // 这里按「设置里用的是集成刷卡」判断，不看联网状态：断网时也要读配置，才知道这条刷卡通道该不该禁用。
+        if (!IsIntegratedCardConfigured || !_paymentMethodSettingsReady ||
             _cardTerminalSetupService is null || IsLinklyCloudTerminalRefreshing)
         {
             return;
@@ -390,6 +391,8 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
             // 用不联网的版本，免得每次进付款页都多等一次到新加坡的往返（约 0.9 秒）才放行刷卡。
             var configuration = await _cardTerminalSetupService.LoadConfigurationWithoutTokenStatusAsync();
             CardProviderBadgeText = GetCardProviderBadgeText(configuration.Processor);
+            // 这条刷卡通道靠什么才能刷（局域网 / 外网 / 我们的服务器），联网状态不允许时提前禁用。
+            await RefreshCardLinkDependencyAsync(configuration);
             _zellerUnmatchedRefundEnabled =
                 configuration.Processor == CardProcessorKind.Zeller && configuration.ZellerAllowUnmatchedRefund;
             if (configuration.Processor == CardProcessorKind.Square)
@@ -953,12 +956,14 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
         }
 
         PendingSyncCount = value.PendingSyncCount;
-        NotifyPaymentCommandStates();
+        // 联网状态随会话下发：服务器断开 / 没有网络时按规则禁用付款方式并更新提示。
+        OnSessionLinkStateMayHaveChanged();
     }
 
     partial void OnPaymentModeChanged(PaymentEntryMode value)
     {
         RaiseLocalizedProperties();
+        RaisePaymentLinkProperties();
         OnPropertyChanged(nameof(IsRefundMode));
         OnPropertyChanged(nameof(IsZeroSettlementMode));
         OnPropertyChanged(nameof(IsPaymentMode));
@@ -4498,6 +4503,7 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
         nameof(NoTendersText),
         nameof(CashMethodText),
         nameof(CardMethodText),
+        nameof(PaymentLinkNoticeText),
         nameof(VoucherMethodText),
         nameof(InstallmentMethodText),
         nameof(InstallmentCustomerNameDisplay),
