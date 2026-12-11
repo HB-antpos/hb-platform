@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import { AppState, StyleSheet } from "react-native";
 
 import {
   loadPowerStateSource,
@@ -17,6 +17,7 @@ import {
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
+import { PosPanResponderView } from "@/ui/controls/pos-pan-responder-view";
 
 /** 没接电源时，多久没人操作就不再强制常亮（之后由平板系统自己的屏幕超时熄屏）。 */
 export const UNPLUGGED_SCREEN_IDLE_TIMEOUT_MS = 30 * 60_000;
@@ -60,6 +61,9 @@ export type ScreenAwakeGuardProps = PropsWithChildren<
  * 3. 放开之后只要有人真在操作，系统自己的计时会不断重置，屏幕不会在使用中熄掉；
  *    这里漏记某种操作（挂在本组件外层的主管授权弹窗、外接键盘打字）的后果只是晚一点恢复常亮。
  * 4. 触摸很频繁，所以只改时间戳、靠定时器判断到点，不在每次触摸时重新渲染。
+ * 5. 这里只「旁观」触摸、从不接管：在触摸开始的捕获阶段记一下时间并返回 false，
+ *    按钮、滚动、左滑等照常由各自的控件处理（触摸音也仍由它们负责）。
+ *    用 PosPanResponderView 承载，是因为业务组件不允许直接在 View 上绑定触摸事件（触控审计）。
  */
 export function ScreenAwakeGuard({
   children,
@@ -122,10 +126,20 @@ export function ScreenAwakeGuard({
     };
   }, [keepAwake]);
 
+  const touchObserver = useMemo(
+    () => ({
+      onStartShouldSetResponderCapture: () => {
+        markActivity();
+        return false;
+      },
+    }),
+    [markActivity],
+  );
+
   return (
-    <View style={styles.fill} onTouchStart={markActivity}>
+    <PosPanResponderView panHandlers={touchObserver} style={styles.fill}>
       {children}
-    </View>
+    </PosPanResponderView>
   );
 }
 

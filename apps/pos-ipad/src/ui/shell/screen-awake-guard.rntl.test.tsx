@@ -177,7 +177,7 @@ test("没接电源：满 30 分钟没人操作才放开常亮，之后碰一下�
   expect(mockActivate).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    fireEvent(screen.getByTestId("content"), "touchStart");
+    fireEvent(screen.getByTestId("content"), "startShouldSetResponderCapture");
   });
   expect(mockActivate).toHaveBeenCalledTimes(2);
 });
@@ -189,7 +189,7 @@ test("没接电源：触摸和扫码都重新计时", async () => {
   // 第 29 分钟碰了一下屏幕：原本第 30 分钟到点，现在顺延到第 59 分钟。
   clock = START + 29 * 60_000;
   await act(async () => {
-    fireEvent(screen.getByTestId("content"), "touchStart");
+    fireEvent(screen.getByTestId("content"), "startShouldSetResponderCapture");
   });
   await advanceTo(58 * 60_000);
   expect(mockDeactivate).not.toHaveBeenCalled();
