@@ -343,6 +343,66 @@ describe("SpecialProductsScreen", () => {
     await screen.unmount();
   });
 
+  it("仅 View 权限但接了主管授权：管理入口和加购都能点，进入整理先请主管扫码", async () => {
+    const presenter = new ScreenPresenter({
+      items: [product("A"), product("B")],
+      online: true,
+      permissions: [SPECIAL_PRODUCTS_VIEW_PERMISSION],
+      supervisorAvailable: true,
+    });
+    const screen = await render(
+      <SpecialProductsScreen presenter={presenter} />,
+    );
+
+    // 卡片可点：加购交给 presenter，由它去请主管扫码。
+    const cardA = screen.getByTestId("special-product-card-A");
+    expect(cardA.props.accessibilityState).toEqual({ disabled: false });
+    await fireEvent.press(cardA);
+    expect(presenter.addToCartCalls).toEqual(["A"]);
+
+    // 下载、添加商品、整理三个入口都在。
+    expect(screen.getByTestId("special-products-download")).toBeTruthy();
+    expect(screen.getByTestId("special-products-add-product")).toBeTruthy();
+
+    // 主管取消：不进入整理。
+    presenter.organizeGranted = false;
+    await fireEvent.press(screen.getByTestId("special-products-organize"));
+    await waitFor(() => expect(presenter.organizeRequests).toBe(1));
+    expect(screen.queryByTestId("special-products-remove-A")).toBeNull();
+
+    // 主管通过：进入整理，卡片上的管理按钮出现，点了交给 presenter。
+    presenter.organizeGranted = true;
+    await fireEvent.press(screen.getByTestId("special-products-organize"));
+    await waitFor(() =>
+      expect(screen.getByTestId("special-products-remove-A")).toBeTruthy(),
+    );
+    expect(presenter.organizeRequests).toBe(2);
+    await fireEvent.press(screen.getByTestId("special-products-move-front-B"));
+    expect(presenter.moveToFrontCalls).toEqual(["B"]);
+
+    // 退出整理不需要再扫码。
+    await fireEvent.press(screen.getByTestId("special-products-organize"));
+    expect(screen.queryByTestId("special-products-remove-A")).toBeNull();
+    expect(presenter.organizeRequests).toBe(2);
+    await screen.unmount();
+  });
+
+  it("自己有管理权限时进入整理不请主管", async () => {
+    const presenter = new ScreenPresenter({
+      items: [product("A")],
+      online: true,
+      supervisorAvailable: true,
+    });
+    const screen = await render(
+      <SpecialProductsScreen presenter={presenter} />,
+    );
+
+    await fireEvent.press(screen.getByTestId("special-products-organize"));
+    expect(screen.getByTestId("special-products-remove-A")).toBeTruthy();
+    expect(presenter.organizeRequests).toBe(0);
+    await screen.unmount();
+  });
+
   it("卡片显示商品图片，无图或加载失败时回落文字占位", async () => {
     const withImage: SpecialProductItem = {
       ...product("IMG"),
@@ -1342,6 +1402,9 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
   public readonly searchTexts: string[] = [];
   public readonly moveToFrontCalls: string[] = [];
   public readonly inCartOnlyCalls: boolean[] = [];
+  public organizeRequests = 0;
+  /** requestOrganize 的结果：模拟主管扫码通过（true）或取消（false）。 */
+  public organizeGranted = true;
   private requestedSelection = "all";
   private requestedInCartOnly = false;
   public downloadCalls = 0;
@@ -1373,6 +1436,7 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
       permissions: readonly string[];
       selectedCategoryId: string;
       statusCode: SpecialProductsState["statusCode"];
+      supervisorAvailable: boolean;
     }> = {},
   ) {
     this.requestedSelection = options.selectedCategoryId ?? "all";
@@ -1400,6 +1464,7 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
       searchQuery: "",
       selectedCategoryId: "all",
       statusCode: options.statusCode ?? null,
+      supervisorAvailable: options.supervisorAvailable ?? false,
       visibleItems: [],
     };
     this.derive();
@@ -1507,6 +1572,11 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
 
   public async moveTo(productCode: string, toIndex: number): Promise<void> {
     this.moveToCalls.push({ productCode, toIndex });
+  }
+
+  public async requestOrganize(): Promise<boolean> {
+    this.organizeRequests += 1;
+    return this.organizeGranted;
   }
 
   private patch(patch: Partial<SpecialProductsState>): void {

@@ -4812,6 +4812,102 @@ test("特殊商品分类：组合根把分类拉取与落库绑定到当前收�
   presenter.destroy();
 });
 
+test("特殊商品：没有权限的收银员加购 / 管理时请主管扫码，取消不执行，通过才执行", async () => {
+  const specialItem = (productCode: string, sortOrder: number): SpecialProductItem => ({
+    storeCode: "S001",
+    productCode,
+    referenceCode: null,
+    itemNumber: `ITEM-${productCode}`,
+    displayName: `Special ${productCode}`,
+    barcode: `93000000${productCode}`,
+    lookupCode: `93000000${productCode}`,
+    retailPriceCents: 300,
+    priceSource: 0,
+    quantityFactor: 1,
+    productImage: null,
+    discountRate: null,
+    sortOrder,
+  });
+  const services = createTestComposition(
+    databaseFor([], {
+      specialProductItems: [specialItem("A1", 0), specialItem("B2", 1)],
+    }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.SpecialProducts.View"],
+      supervisorPermissions: [
+        "Permissions.PosTerminal.SpecialProducts.AddToCart",
+        "Permissions.PosTerminal.SpecialProducts.Manage",
+      ],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal(services.operationAuthorization.status, "available");
+  if (services.operationAuthorization.status !== "available") return;
+  const authorization = services.operationAuthorization;
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  const presenter = services.specialProducts.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.getState().access.canManage, false);
+  assert.equal(presenter.getState().supervisorAvailable, true);
+
+  // 管理操作：弹主管扫码，动作名与 WPF 一致；收银员取消则不执行、不提示。
+  const cancelled = presenter.moveToFront("B2");
+  await tick();
+  const awaitingMove = authorization.getState();
+  assert.equal(awaitingMove.kind, "awaiting-supervisor");
+  if (awaitingMove.kind !== "awaiting-supervisor") return;
+  assert.equal(awaitingMove.screen, "special-products");
+  assert.equal(awaitingMove.action, "move-front");
+  assert.equal(
+    awaitingMove.permissionCode,
+    "Permissions.PosTerminal.SpecialProducts.Manage",
+  );
+  authorization.cancel(awaitingMove.actionId);
+  await cancelled;
+  assert.equal(presenter.getState().statusCode, null);
+  assert.equal(presenter.getState().busy, false);
+
+  // 再来一次，主管扫码通过：执行。
+  const moved = presenter.moveToFront("B2");
+  await tick();
+  const moveScan = await authorization.submitSupervisorBarcode("supervisor-barcode");
+  assert.equal(moveScan.consumed && moveScan.outcome, "authorized");
+  await moved;
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+
+  // 加购：没有加购权限也能点，主管通过后才进购物车。
+  const added = presenter.addToCart("A1");
+  await tick();
+  const awaitingAdd = authorization.getState();
+  assert.equal(awaitingAdd.kind, "awaiting-supervisor");
+  if (awaitingAdd.kind !== "awaiting-supervisor") return;
+  assert.equal(awaitingAdd.action, "add-to-cart");
+  assert.equal(
+    awaitingAdd.permissionCode,
+    "Permissions.PosTerminal.SpecialProducts.AddToCart",
+  );
+  const addScan = await authorization.submitSupervisorBarcode("supervisor-barcode");
+  assert.equal(addScan.consumed && addScan.outcome, "authorized");
+  await added;
+  assert.equal(presenter.getState().statusCode, "added-to-cart");
+  presenter.destroy();
+
+  // 主管放行只管那一次：新进页面再点，仍然要扫码。
+  const again = services.specialProducts.createPresenter();
+  await again.load();
+  const second = again.addToCart("B2");
+  await tick();
+  const awaitingSecond = authorization.getState();
+  assert.equal(awaitingSecond.kind, "awaiting-supervisor");
+  if (awaitingSecond.kind !== "awaiting-supervisor") return;
+  authorization.cancel(awaitingSecond.actionId);
+  await second;
+  assert.equal(again.getState().statusCode, null);
+  again.destroy();
+});
+
 test("生产更新门禁阻止空车开始普通或特殊商品交易，但不截断已有购物车", async () => {
   let canStartNewTransaction = false;
   const specialItem: SpecialProductItem = {

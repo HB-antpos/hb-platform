@@ -18,6 +18,13 @@ export type OperationAuthorizationCopyKey =
   | "cashIn"
   | "cashOut"
   | "cashMovementVoid"
+  | "specialProductsAddToCart"
+  | "specialProductsDownload"
+  | "specialProductsAdd"
+  | "specialProductsRemove"
+  | "specialProductsReorder"
+  | "specialProductsMoveToCategory"
+  | "specialProductsOrganize"
   | "inputLabel"
   | "inputHint"
   | "keyboard"
@@ -50,6 +57,13 @@ const COPY: Readonly<
     cashIn: "Put cash into the drawer (cash in)",
     cashOut: "Take cash out of the drawer (cash out)",
     cashMovementVoid: "Void a cash in / cash out record",
+    specialProductsAddToCart: "Add a special product to the cart",
+    specialProductsDownload: "Download special product updates",
+    specialProductsAdd: "Add a special product",
+    specialProductsRemove: "Remove a special product",
+    specialProductsReorder: "Reorder special products",
+    specialProductsMoveToCategory: "Move a special product to another category",
+    specialProductsOrganize: "Organize special products",
     inputLabel: "Supervisor barcode",
     inputHint: "Scan supervisor barcode",
     keyboard: "Keyboard",
@@ -84,6 +98,13 @@ const COPY: Readonly<
     cashIn: "向钱箱存入现金",
     cashOut: "从钱箱取出现金",
     cashMovementVoid: "冲正现金存入 / 取出记录",
+    specialProductsAddToCart: "把特殊商品加入购物车",
+    specialProductsDownload: "下载特殊商品更新",
+    specialProductsAdd: "添加特殊商品",
+    specialProductsRemove: "取消特殊商品标记",
+    specialProductsReorder: "调整特殊商品顺序",
+    specialProductsMoveToCategory: "把特殊商品移到其他分类",
+    specialProductsOrganize: "整理特殊商品",
     inputLabel: "主管条码",
     inputHint: "扫描主管条码",
     keyboard: "键盘",
@@ -116,7 +137,32 @@ export function operationAuthorizationText(
 
 export function operationAuthorizationActionCopyKey(
   action: string,
+  screen?: string,
 ): OperationAuthorizationCopyKey | null {
+  // 特殊商品页沿用 WPF 的动作名（add / remove / download …），这些词太通用，要带上页面一起认。
+  if (screen === "special-products") {
+    switch (action) {
+      case "add-to-cart":
+        return "specialProductsAddToCart";
+      case "download":
+        return "specialProductsDownload";
+      case "add":
+        return "specialProductsAdd";
+      case "remove":
+        return "specialProductsRemove";
+      case "move":
+      case "move-up":
+      case "move-down":
+      case "move-front":
+        return "specialProductsReorder";
+      case "move-to-category":
+        return "specialProductsMoveToCategory";
+      case "enter-edit-mode":
+        return "specialProductsOrganize";
+      default:
+        return null;
+    }
+  }
   switch (action) {
     case "payment-recovery-paid":
       return "paymentRecoveryPaid";

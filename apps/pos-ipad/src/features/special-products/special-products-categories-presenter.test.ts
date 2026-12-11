@@ -19,7 +19,10 @@ import {
 } from "@hb/pos-domain/features/special-products/special-products-authorization";
 import { HbposApiError } from "@hb/pos-api-client/transport";
 
-import { SpecialProductsPresenter } from "./special-products-presenter";
+import {
+  SpecialProductsPresenter,
+  type SpecialProductsAuthorizationPort,
+} from "./special-products-presenter";
 
 import type {
   SpecialProductDownloadPage,
@@ -809,6 +812,201 @@ test("读购物车失败按空购物车处理，不影响商品列表", async ()
   );
 });
 
+const VIEW_ONLY = [SPECIAL_PRODUCTS_VIEW_PERMISSION] as const;
+
+function supervisedFixture(
+  options: Readonly<{ online?: boolean; permissions?: readonly string[] }> = {},
+) {
+  const supervisor = new FakeSupervisor();
+  const harness = createHarness({
+    authorization: supervisor,
+    items: ["A", "B", "C", "D", "E"].map((code) => product(code)),
+    online: options.online ?? true,
+    permissions: options.permissions ?? VIEW_ONLY,
+    snapshot: snapshot({
+      assignments: [
+        { categoryId: "C1", productCode: "A", sortOrder: 1 },
+        { categoryId: "C1", productCode: "C", sortOrder: 0 },
+        { categoryId: "C2", productCode: "B", sortOrder: 0 },
+      ],
+    }),
+  });
+  return { ...harness, supervisor };
+}
+
+test("主管授权：没有管理权限且没接主管授权时，管理操作直接提示需要权限", async () => {
+  const harness = createHarness({
+    items: [product("A"), product("B")],
+    permissions: VIEW_ONLY,
+    snapshot: snapshot({ assignments: [], categories: [] }),
+  });
+  await harness.presenter.load();
+
+  assert.equal(harness.presenter.getState().supervisorAvailable, false);
+  await harness.presenter.moveToFront("B");
+  assert.equal(harness.presenter.getState().statusCode, "permission-required");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+  assert.equal(await harness.presenter.requestOrganize(), false);
+});
+
+test("主管授权：没有管理权限时每个管理操作都请主管扫码，通过后才执行，动作名与 WPF 一致", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+  assert.equal(presenter.getState().supervisorAvailable, true);
+
+  await presenter.moveToFront("C"); // 「全部」视图：本机排序
+  assert.deepEqual(harness.repository.saveOrderCalls, [["C", "A", "B", "D", "E"]]);
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+
+  await presenter.reorder("C", 1);
+  await presenter.reorder("C", -1);
+  await presenter.moveTo("E", 0);
+  await presenter.assignToCategory("D", "C2");
+  await presenter.mark("E", false);
+  await presenter.download();
+
+  assert.deepEqual(supervisor.requests, [
+    { action: "move-front", permission: "manage" },
+    { action: "move-down", permission: "manage" },
+    { action: "move-up", permission: "manage" },
+    { action: "move", permission: "manage" },
+    { action: "move-to-category", permission: "manage" },
+    { action: "remove", permission: "manage" },
+    { action: "download", permission: "manage" },
+  ]);
+  assert.deepEqual(harness.categoriesRemote.assignCalls, [
+    { categoryId: "C2", productCode: "D", storeCode: "S1" },
+  ]);
+});
+
+test("主管授权：收银员取消扫码时不执行、不提示，之后还能再发起", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "cancelled";
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+  assert.equal(presenter.getState().statusCode, null);
+  assert.equal(presenter.getState().busy, false);
+
+  supervisor.outcome = "authorized";
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.equal(supervisor.requests.length, 2);
+});
+
+test("主管授权：没法发起授权（例如另一个授权还在等）时提示需要权限，不执行", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "denied";
+  await presenter.mark("A", false);
+  assert.equal(presenter.getState().statusCode, "permission-required");
+  assert.equal(presenter.getState().busy, false);
+});
+
+test("主管授权：自己有管理权限时不请主管", async () => {
+  const harness = supervisedFixture({ permissions: ALL_PERMISSIONS });
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  await presenter.moveToFront("C");
+  assert.equal(await presenter.requestOrganize(), true);
+  await presenter.addToCart("A");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.deepEqual(harness.addToCartCalls, ["A"]);
+  assert.deepEqual(supervisor.requests, []);
+});
+
+test("主管授权：离线时要联网的操作不让主管白扫；等扫码期间掉线也不再执行", async () => {
+  const harness = supervisedFixture({ online: false });
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  await presenter.mark("A", false);
+  assert.equal(presenter.getState().statusCode, "online-required");
+  assert.deepEqual(supervisor.requests, []);
+
+  // 本机排序离线可用：照常请主管。
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.equal(supervisor.requests.length, 1);
+
+  // 在线发起、主管扫码前掉线：不再请求服务器。
+  presenter.setOnline(true);
+  const scan = deferred<void>();
+  supervisor.gate = scan.promise;
+  const pending = presenter.assignToCategory("D", "C2");
+  presenter.setOnline(false);
+  scan.resolve();
+  await pending;
+  assert.equal(presenter.getState().statusCode, "online-required");
+  assert.equal(harness.categoriesRemote.assignCalls.length, 0);
+});
+
+test("主管授权：等扫码时连点同一类操作只发起一次授权", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  const scan = deferred<void>();
+  supervisor.gate = scan.promise;
+  const first = presenter.moveToFront("C");
+  const second = presenter.moveToFront("D");
+  assert.equal(await presenter.requestOrganize(), false);
+  scan.resolve();
+  await Promise.all([first, second]);
+
+  assert.equal(supervisor.requests.length, 1);
+  assert.deepEqual(harness.repository.saveOrderCalls, [["C", "A", "B", "D", "E"]]);
+});
+
+test("主管授权：进入整理要主管扫码，通过才进；取消不提示", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  assert.equal(await presenter.requestOrganize(), true);
+  supervisor.outcome = "cancelled";
+  assert.equal(await presenter.requestOrganize(), false);
+  assert.equal(presenter.getState().statusCode, null);
+  assert.deepEqual(supervisor.requests, [
+    { action: "enter-edit-mode", permission: "manage" },
+    { action: "enter-edit-mode", permission: "manage" },
+  ]);
+});
+
+test("主管授权：没有加购权限时点商品请主管扫码；取消后解锁可再点", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "cancelled";
+  await presenter.addToCart("A");
+  assert.deepEqual(harness.addToCartCalls, []);
+  assert.equal(presenter.getState().statusCode, null);
+
+  supervisor.outcome = "authorized";
+  await presenter.addToCart("A");
+  assert.deepEqual(harness.addToCartCalls, ["A"]);
+  assert.equal(presenter.getState().statusCode, "added-to-cart");
+  assert.deepEqual(supervisor.requests, [
+    { action: "add-to-cart", permission: "add-to-cart" },
+    { action: "add-to-cart", permission: "add-to-cart" },
+  ]);
+});
+
 test("下载更新时一并拉取分类；分类拉取失败不让商品下载失败", async () => {
   const harness = createHarness({
     items: [product("OLD")],
@@ -889,6 +1087,7 @@ function createHarness(
   options: Readonly<{
     items: readonly SpecialProductItem[];
     snapshot: SpecialProductCategorySnapshot;
+    authorization?: SpecialProductsAuthorizationPort;
     cartQuantities?: () => ReadonlyMap<string, number>;
     localSnapshot?: SpecialProductCategoryLocalSnapshot;
     online?: boolean;
@@ -903,10 +1102,15 @@ function createHarness(
     options.localSnapshot ?? { assignments: [], categories: [] },
     options.selected ?? null,
   );
+  const addToCartCalls: string[] = [];
   const presenter = new SpecialProductsPresenter({
     addToCart: {
-      add: async (item) => ({ kind: "added", lineId: item.productCode }),
+      add: async (item) => {
+        addToCartCalls.push(item.productCode);
+        return { kind: "added", lineId: item.productCode };
+      },
     },
+    ...(options.authorization ? { authorization: options.authorization } : {}),
     ...(options.cartQuantities
       ? { cartQuantities: options.cartQuantities }
       : {}),
@@ -918,6 +1122,7 @@ function createHarness(
     storeCode: "S1",
   });
   return {
+    addToCartCalls,
     categoriesRemote,
     categoriesRepository,
     itemsRemote,
@@ -930,6 +1135,24 @@ function createHarness(
       }
     },
   };
+}
+
+/** 假的主管扫码：记录每次申请；outcome 决定主管通过 / 收银员取消 / 没法发起；gate 模拟等扫码。 */
+class FakeSupervisor implements SpecialProductsAuthorizationPort {
+  public readonly requests: { action: string; permission: string }[] = [];
+  public outcome: "authorized" | "cancelled" | "denied" = "authorized";
+  public gate: Promise<void> | null = null;
+
+  public async authorizeAndRun(
+    request: Readonly<{ action: string; permission: string }>,
+    operation: () => Promise<void>,
+  ): Promise<"authorized" | "cancelled" | "denied"> {
+    this.requests.push({ action: request.action, permission: request.permission });
+    if (this.gate) await this.gate;
+    if (this.outcome !== "authorized") return this.outcome;
+    await operation();
+    return "authorized";
+  }
 }
 
 class MemoryCategoriesRemote implements SpecialProductCategoriesRemotePort {

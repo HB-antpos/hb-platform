@@ -76,6 +76,37 @@ export type SpecialProductsStatusCode =
   | "reorder-failed"
   | "search-failed";
 
+/** 送进主管授权弹窗与审计的动作名（与 WPF 特殊商品页的 action 字符串一致）。 */
+export type SpecialProductsAuthorizedAction =
+  | "add"
+  | "add-to-cart"
+  | "download"
+  | "enter-edit-mode"
+  | "move"
+  | "move-down"
+  | "move-front"
+  | "move-to-category"
+  | "move-up"
+  | "remove";
+
+/**
+ * 主管扫码授权（可选）：当前收银员自己没有权限时，请有权限的主管扫码后再执行。
+ * 收银员自己有权限时 presenter 不会调用它，行为与没有这个端口时完全一样。
+ */
+export type SpecialProductsAuthorizationPort = Readonly<{
+  /**
+   * 弹出主管扫码；通过后执行 operation 并返回 "authorized"。
+   * "cancelled" = 收银员取消或会话结束；"denied" = 没法发起授权（例如另一个授权还在等扫码）。
+   */
+  authorizeAndRun(
+    request: Readonly<{
+      action: SpecialProductsAuthorizedAction;
+      permission: "add-to-cart" | "manage";
+    }>,
+    operation: () => Promise<void>,
+  ): Promise<"authorized" | "cancelled" | "denied">;
+}>;
+
 export type SpecialProductsState = Readonly<{
   access: SpecialProductsAccess;
   /** 本机保存的分类归属快照（原样）；没有分类时为空数组，页面不显示分类栏。 */
@@ -102,12 +133,16 @@ export type SpecialProductsState = Readonly<{
   /** 实际生效的选中项：'all' | 'uncategorized' | 分类 id（已处理各种回退）。 */
   selectedCategoryId: SpecialProductCategorySelection;
   statusCode: SpecialProductsStatusCode | null;
+  /** 是否接了主管扫码授权：为 true 时没有权限的收银员也能发起加购 / 管理操作，执行前请主管扫码。 */
+  supervisorAvailable: boolean;
   /** 页面网格要显示的商品（「已在购物车」与搜索优先，其次按选中分类）；都没有且没有分类时等于 items。 */
   visibleItems: readonly SpecialProductItem[];
 }>;
 
 export type SpecialProductsPresenterOptions = Readonly<{
   addToCart: SpecialProductsCartPort;
+  /** 主管扫码授权（可选）；不提供或为 null 时没有权限就直接拒绝（原行为）。 */
+  authorization?: SpecialProductsAuthorizationPort | null;
   /**
    * 读当前购物车里各商品（销售行）的数量（可选）：不提供时没有「已在购物车」标签和卡片角标。
    * 加购成功后路由会回到收银台、本页实例销毁，所以只在进页面 / 刷新时读，不需要订阅购物车。
@@ -164,6 +199,8 @@ export class SpecialProductsPresenter {
   private categoryGeneration = 0;
   private categoriesSynced = false;
   private categoryRefreshInFlight = false;
+  // 「进入整理」的主管授权是否还在等扫码：防止连点发起第二个授权请求。
+  private organizeRequestInFlight = false;
 
   public constructor(options: SpecialProductsPresenterOptions) {
     this.options = options;
@@ -186,6 +223,7 @@ export class SpecialProductsPresenter {
       searchQuery: "",
       selectedCategoryId: SPECIAL_PRODUCT_CATEGORY_ALL,
       statusCode: null,
+      supervisorAvailable: Boolean(options.authorization),
       visibleItems: [],
     };
   }
@@ -317,7 +355,8 @@ export class SpecialProductsPresenter {
   public async searchCandidates(): Promise<void> {
     if (this.destroyed) return;
     const query = this.state.searchQuery.trim();
-    if (!this.state.access.canManage) {
+    // 查候选只读本机；真正「添加」时才需要权限或主管授权。
+    if (!this.canRequest("manage")) {
       this.patch({ statusCode: "permission-required" });
       if (query.length > 0) {
         this.publishFeedback({ kind: "query-error" });
@@ -358,7 +397,7 @@ export class SpecialProductsPresenter {
 
   public async addToCart(productCode: string): Promise<void> {
     if (this.destroyed || this.cartAddLocked) return;
-    if (!this.state.access.canAddToCart) {
+    if (!this.canRequest("add-to-cart")) {
       this.patch({ statusCode: "permission-required" });
       this.publishFeedback({ kind: "failed-blocked" });
       return;
@@ -373,23 +412,100 @@ export class SpecialProductsPresenter {
     }
 
     this.cartAddLocked = true;
-    try {
-      const disposition = await this.options.addToCart.add(item);
+    const add = async (): Promise<void> => {
       if (this.destroyed) return;
-      // 成功后保持锁定：路由层收到 added / incremented 会返回收银台，本页实例随之销毁。
-      this.patch({ statusCode: "added-to-cart" });
-      this.publishFeedback(disposition);
-    } catch {
-      this.cartAddLocked = false;
-      if (!this.destroyed) {
-        this.patch({ statusCode: "add-to-cart-failed" });
-        this.publishFeedback({ kind: "failed-blocked" });
+      try {
+        const disposition = await this.options.addToCart.add(item);
+        if (this.destroyed) return;
+        // 成功后保持锁定：路由层收到 added / incremented 会返回收银台，本页实例随之销毁。
+        this.patch({ statusCode: "added-to-cart" });
+        this.publishFeedback(disposition);
+      } catch {
+        this.cartAddLocked = false;
+        if (!this.destroyed) {
+          this.patch({ statusCode: "add-to-cart-failed" });
+          this.publishFeedback({ kind: "failed-blocked" });
+        }
+      }
+    };
+    if (this.state.access.canAddToCart) {
+      await add();
+      return;
+    }
+    // 没有加购权限：请主管扫码，通过后才加购；取消或没通过都解锁，允许再点。
+    const outcome = await this.runWithSupervisor("add-to-cart", "add-to-cart", add);
+    if (outcome === "authorized") return;
+    this.cartAddLocked = false;
+    if (outcome === "denied" && !this.destroyed) {
+      this.publishFeedback({ kind: "failed-blocked" });
+    }
+  }
+
+  /**
+   * 进入「整理」前调用（与 WPF 的 enter-edit-mode 一致）：自己有管理权限直接放行；
+   * 没有就请主管扫码，返回 true 才进入。整理里的每个操作仍会各自再授权一次。
+   */
+  public async requestOrganize(): Promise<boolean> {
+    if (this.destroyed) return false;
+    if (this.state.access.canManage) return true;
+    if (!this.canRequest("manage")) {
+      this.patch({ statusCode: "permission-required" });
+      return false;
+    }
+    if (this.organizeRequestInFlight || this.managementInFlight) return false;
+    this.organizeRequestInFlight = true;
+    try {
+      const outcome = await this.runWithSupervisor(
+        "manage",
+        "enter-edit-mode",
+        async () => undefined,
+      );
+      return outcome === "authorized" && !this.destroyed;
+    } finally {
+      this.organizeRequestInFlight = false;
+    }
+  }
+
+  /** 自己有这个权限，或者接了主管扫码授权（可以请主管放行）。 */
+  private canRequest(permission: "add-to-cart" | "manage"): boolean {
+    const own =
+      permission === "manage"
+        ? this.state.access.canManage
+        : this.state.access.canAddToCart;
+    return own || this.state.supervisorAvailable;
+  }
+
+  /**
+   * 请主管扫码后执行 operation。主管取消不提示（收银员自己点的取消）；
+   * 没法发起授权或授权过程出错按「需要权限」提示。
+   */
+  private async runWithSupervisor(
+    permission: "add-to-cart" | "manage",
+    action: SpecialProductsAuthorizedAction,
+    operation: () => Promise<void>,
+  ): Promise<"authorized" | "cancelled" | "denied"> {
+    const authorization = this.options.authorization;
+    let outcome: "authorized" | "cancelled" | "denied" = "denied";
+    if (authorization) {
+      try {
+        outcome = await authorization.authorizeAndRun(
+          { action, permission },
+          operation,
+        );
+      } catch {
+        // 等扫码期间会话失效（锁屏 / 换人）等：按没通过处理，不执行操作。
+        outcome = "denied";
       }
     }
+    if (outcome === "denied" && !this.destroyed) {
+      this.patch({ statusCode: "permission-required" });
+    }
+    return outcome;
   }
 
   public download(): Promise<void> {
     return this.runManagement(
+      "download",
       "download-complete",
       "download-failed",
       async () => {
@@ -413,7 +529,7 @@ export class SpecialProductsPresenter {
     productCode: string,
     categoryId: string | null,
   ): Promise<void> {
-    return this.runManagement("assign-complete", "assign-failed", async () => {
+    return this.runManagement("move-to-category", "assign-complete", "assign-failed", async () => {
       const categories = this.options.categories;
       if (!categories) throw new Error("Special product categories are unavailable.");
       const normalizedProductCode = requiredText(productCode, "productCode");
@@ -470,7 +586,7 @@ export class SpecialProductsPresenter {
     productCode: string,
     isSpecialProduct: boolean,
   ): Promise<void> {
-    return this.runManagement("mark-complete", "mark-failed", async () => {
+    return this.runManagement(isSpecialProduct ? "add" : "remove", "mark-complete", "mark-failed", async () => {
       const normalizedProductCode = requiredText(productCode, "productCode");
       const source = isSpecialProduct
         ? this.state.candidates
@@ -505,7 +621,7 @@ export class SpecialProductsPresenter {
   }
 
   public reorder(productCode: string, delta: -1 | 1): Promise<void> {
-    return this.reorderInView((productCodes) => {
+    return this.reorderInView(delta === -1 ? "move-up" : "move-down", (productCodes) => {
       const normalizedProductCode = requiredText(productCode, "productCode");
       const currentIndex = productCodes.indexOf(normalizedProductCode);
       const nextIndex = currentIndex + delta;
@@ -528,7 +644,15 @@ export class SpecialProductsPresenter {
 
   /** 拖拽排序：把商品移到任意目标索引（与 reorder 共用持久化与门禁）。 */
   public moveTo(productCode: string, toIndex: number): Promise<void> {
-    return this.reorderInView((productCodes) => {
+    return this.moveInView("move", productCode, toIndex);
+  }
+
+  private moveInView(
+    action: SpecialProductsAuthorizedAction,
+    productCode: string,
+    toIndex: number,
+  ): Promise<void> {
+    return this.reorderInView(action, (productCodes) => {
       const normalizedProductCode = requiredText(productCode, "productCode");
       const currentIndex = productCodes.indexOf(normalizedProductCode);
       const normalizedToIndex = Math.trunc(toIndex);
@@ -550,11 +674,11 @@ export class SpecialProductsPresenter {
 
   /** 移到最前（与 WPF「移到最前」一致）：把商品放到当前视图的第 1 位，规则与拖动相同。 */
   public moveToFront(productCode: string): Promise<void> {
-    return this.moveTo(productCode, 0);
+    return this.moveInView("move-front", productCode, 0);
   }
 
   /**
-   * 在当前视图（页面实际显示的列表）内执行一次重排并持久化（canManage 门禁在 runManagement）：
+   * 在当前视图（页面实际显示的列表）内执行一次重排并持久化（权限 / 主管授权门禁在 runManagement）：
    * - 选中真实分类：走服务器 order 接口（需在线）。发出去的是「服务器快照里该分类的完整顺序」
    *   挪动后的新排列——本机列表缺个别商品（还没下载到）时也不会少发，避免被服务器判顺序冲突；
    *   成功用返回的快照覆盖本机；409 顺序冲突 → 刷新快照并提示 order-conflict；
@@ -563,10 +687,12 @@ export class SpecialProductsPresenter {
    * - 搜索词非空或只看「已在购物车」时视图只是子集合，重排没有明确含义，一律拒绝（页面上也已禁用）。
    */
   private reorderInView(
+    action: SpecialProductsAuthorizedAction,
     move: (productCodes: string[]) => string[],
   ): Promise<void> {
     const categoryOrder = this.isCategoryOrderView();
     return this.runManagement(
+      action,
       categoryOrder ? "category-order-complete" : "reorder-complete",
       "reorder-failed",
       async () => {
@@ -650,6 +776,8 @@ export class SpecialProductsPresenter {
   }
 
   private runManagement(
+    // 没有管理权限时送进主管授权弹窗与审计的动作名。
+    action: SpecialProductsAuthorizedAction,
     successCode: SpecialProductsStatusCode,
     failureCode: SpecialProductsStatusCode,
     operation: () => Promise<void>,
@@ -657,43 +785,61 @@ export class SpecialProductsPresenter {
     requiresOnline = true,
   ): Promise<void> {
     if (this.destroyed) return Promise.resolve();
-    if (!this.state.access.canManage) {
+    if (!this.canRequest("manage")) {
       this.patch({ statusCode: "permission-required" });
       return Promise.resolve();
     }
+    // 先看在线再请主管：做不了的操作不让主管白扫一次。
     if (requiresOnline && !this.state.online) {
       this.patch({ statusCode: "online-required" });
       return Promise.resolve();
     }
     if (this.managementInFlight) return this.managementInFlight;
 
-    const generation = ++this.loadGeneration;
-    this.patch({ busy: true, statusCode: null });
-    const running = (async () => {
-      try {
-        await operation();
-        if (!this.isCurrentLoad(generation)) return;
-        const items = await this.listAll();
-        if (!this.isCurrentLoad(generation)) return;
-        this.patch({
-          busy: false,
-          items,
-          kind: "ready",
-          statusCode: successCode,
-        });
-      } catch (error) {
-        if (!this.isCurrentLoad(generation)) return;
-        this.patch({
-          busy: false,
-          kind: this.state.items.length > 0 ? "ready" : "failed",
-          // 操作可以指定更具体的失败状态（例如分类内顺序冲突）。
-          statusCode:
-            error instanceof SpecialProductsStatusError
-              ? error.statusCode
-              : failureCode,
-        });
-      }
-    })().finally(() => {
+    const execute = (): Promise<void> => {
+      const generation = ++this.loadGeneration;
+      this.patch({ busy: true, statusCode: null });
+      return (async () => {
+        try {
+          await operation();
+          if (!this.isCurrentLoad(generation)) return;
+          const items = await this.listAll();
+          if (!this.isCurrentLoad(generation)) return;
+          this.patch({
+            busy: false,
+            items,
+            kind: "ready",
+            statusCode: successCode,
+          });
+        } catch (error) {
+          if (!this.isCurrentLoad(generation)) return;
+          this.patch({
+            busy: false,
+            kind: this.state.items.length > 0 ? "ready" : "failed",
+            // 操作可以指定更具体的失败状态（例如分类内顺序冲突）。
+            statusCode:
+              error instanceof SpecialProductsStatusError
+                ? error.statusCode
+                : failureCode,
+          });
+        }
+      })();
+    };
+    const running = (
+      this.state.access.canManage
+        ? // 自己有权限：直接执行（与接主管授权之前完全一样）。
+          execute()
+        : // 没有权限：请主管扫码，通过后才执行；一次扫码只管这一次操作（与 WPF 一致）。
+          this.runWithSupervisor("manage", action, async () => {
+            if (this.destroyed) return;
+            // 等扫码期间可能掉线：要请求服务器的操作这时不再执行。
+            if (requiresOnline && !this.state.online) {
+              this.patch({ statusCode: "online-required" });
+              return;
+            }
+            await execute();
+          }).then(() => undefined)
+    ).finally(() => {
       if (this.managementInFlight === running) {
         this.managementInFlight = null;
       }
