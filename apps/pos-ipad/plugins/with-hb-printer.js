@@ -11,8 +11,6 @@ const USB_DEVICE_ATTACHED_ACTION =
 const USB_PRINTER_DEVICE_FILTER = "@xml/hb_usb_printer_device_filter";
 const USB_HOST_FEATURE = "android.hardware.usb.host";
 
-// 与 app.config.ts 及 react-native-ble-plx 插件的蓝牙用途说明保持同一句（打印机、钱箱与 BLE 扫码枪共用）。
-const BLUETOOTH_USAGE = "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。";
 // 与手持端同一套安卓蓝牙权限矩阵：Android 11 及以下走旧蓝牙 + 定位，Android 12+ 走 SCAN/CONNECT。
 const ANDROID_PERMISSION_MATRIX = [
   {
@@ -84,10 +82,10 @@ function applyUsbPrinterAttach(androidManifest) {
  * 以及安卓 USB 小票机插入时的主 Activity 过滤（见 applyUsbPrinterAttach）。
  * 后台 BLE 默认关闭，避免收银前台应用在没有明确产品需求时常驻扫描；
  * Android 不声明后台定位或前台服务。
+ * iOS 蓝牙用途说明不在这里写：文案要分中英文，统一由 app.config.ts 提供，插件再写会覆盖它。
  */
 function withHbPrinter(config, { backgroundBle = false } = {}) {
   config = withInfoPlist(config, (nextConfig) => {
-    nextConfig.modResults.NSBluetoothAlwaysUsageDescription = BLUETOOTH_USAGE;
     if (backgroundBle) {
       const modes = new Set(nextConfig.modResults.UIBackgroundModes ?? []);
       modes.add("bluetooth-central");
