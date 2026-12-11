@@ -73,7 +73,7 @@ describe("PosEntryScreen", () => {
     await render(<PosEntryScreen language="zh" onCashier={jest.fn()} onOrdering={jest.fn()} registered />);
     expect(screen.getByText("选择要做的事")).toBeTruthy();
     expect(screen.getByText("收银员登录")).toBeTruthy();
-    expect(screen.getByText("员工账号登录")).toBeTruthy();
+    expect(screen.getByText("订货账号登录")).toBeTruthy();
     expect(screen.queryByTestId("pos-entry-ordering-signed-in")).toBeNull();
   });
 
@@ -90,7 +90,7 @@ describe("PosEntryScreen", () => {
     expect(screen.getByTestId("pos-entry-ordering-signed-in")).toBeTruthy();
     expect(screen.getByText("Sean Pan 已登录")).toBeTruthy();
     expect(screen.getByText("继续订货")).toBeTruthy();
-    expect(screen.queryByText("员工账号登录")).toBeNull();
+    expect(screen.queryByText("订货账号登录")).toBeNull();
     // 收银卡片不受影响。
     expect(screen.getByText("收银员登录")).toBeTruthy();
   });
