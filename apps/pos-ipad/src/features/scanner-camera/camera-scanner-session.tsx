@@ -51,6 +51,12 @@ export type CameraScannerPort = Pick<
 
 export type CameraScannerFacing = "back" | "front";
 
+/**
+ * 所有相机扫码共用的镜头方向，默认前置：平板固定在支架上时前置镜头正对收银员，后置常对着墙。
+ * 切换后只在本次启动内记住，换页面再打开也不用重切；重开 App 回到前置。
+ */
+let lastFacing: CameraScannerFacing = "front";
+
 export type NativeAvailability = "checking" | "ready" | "unavailable";
 
 export type CameraScannerBarcodeResult = BarcodeScanningResult;
@@ -84,6 +90,8 @@ export function useCameraScannerSession({
   const cameraSessionTokenRef = useRef<symbol | null>(null);
   const permissionRequestTokenRef = useRef<symbol | null>(null);
   const sessionGenerationRef = useRef(0);
+  const [facing, setFacing] = useState<CameraScannerFacing>(lastFacing);
+  const facingFallbackUsedRef = useRef(false);
 
   const stopCamera = useCallback(() => {
     const token = cameraSessionTokenRef.current;
@@ -110,8 +118,35 @@ export function useCameraScannerSession({
     if (!visible) {
       setAvailability("checking");
       deactivateSession();
+      return;
     }
+    // 设置页、注册页的弹窗一直挂载着，每次打开都要重新取别的页面最后切到的方向。
+    setFacing(lastFacing);
+    facingFallbackUsedRef.current = false;
   }, [deactivateSession, visible]);
+
+  const changeFacing = useCallback(() => {
+    const next = facing === "back" ? "front" : "back";
+    lastFacing = next;
+    setFacing(next);
+  }, [facing]);
+
+  const switchFacing = useCallback(() => {
+    // 手动切到打不开的方向时，仍允许自动退回能用的那个，不能让相机就此停掉。
+    facingFallbackUsedRef.current = false;
+    changeFacing();
+  }, [changeFacing]);
+
+  const handleMountUnavailable = useCallback(() => {
+    // 有的平板只有一个方向的镜头：先自动换另一个方向试一次，两个都打不开才算相机不可用。
+    if (!facingFallbackUsedRef.current) {
+      facingFallbackUsedRef.current = true;
+      changeFacing();
+      return;
+    }
+    // 原生 view 启动失败时不允许回调继续被当作有效扫码。
+    markCameraUnavailable();
+  }, [changeFacing, markCameraUnavailable]);
 
   useEffect(() => {
     if (!visible || !permission?.granted) {
@@ -232,27 +267,28 @@ export function useCameraScannerSession({
     cameraStarted,
     cameraStartedRef,
     deactivateSession,
-    markCameraUnavailable,
+    facing,
+    handleMountUnavailable,
     permissionDenied: permission?.status === "denied",
     permissionGranted: Boolean(permission?.granted),
     requestCameraPermission,
     showCamera: Boolean(
       visible && permission?.granted && availability === "ready" && cameraStarted,
     ),
+    switchFacing,
   } as const;
 }
 
 export function CameraScannerCameraView({
   accessibilityLabel,
-  facing = "back",
+  facing,
   onBarcodeScanned,
   onMountUnavailable,
   style,
   testID = "camera-scanner-preview",
 }: Readonly<{
   accessibilityLabel: string;
-  /** 用哪个镜头，默认后置。 */
-  facing?: CameraScannerFacing;
+  facing: CameraScannerFacing;
   onBarcodeScanned(result: BarcodeScanningResult): void;
   onMountUnavailable(): void;
   style: StyleProp<ViewStyle>;

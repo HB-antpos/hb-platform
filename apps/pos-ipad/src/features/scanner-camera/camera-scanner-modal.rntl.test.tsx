@@ -126,9 +126,9 @@ test("设备注册码是二维码，取景框为正方形；商品扫码仍是�
   );
   expect(await product.findByTestId("camera-scanner-target")).toBeTruthy();
   expect(product.queryByTestId("camera-scanner-target-square")).toBeNull();
-  // 没开 allowCameraSwitch 的页面：固定后置镜头，没有切换键。
-  expect(product.getByTestId("camera-scanner-preview").props.facing).toBe("back");
-  expect(product.queryByTestId("camera-scanner-switch-camera")).toBeNull();
+  // 所有页面一样：默认前置，可切换前后。
+  expect(product.getByTestId("camera-scanner-preview").props.facing).toBe("front");
+  expect(product.getByTestId("camera-scanner-switch-camera")).toBeTruthy();
   await product.unmount();
 });
 

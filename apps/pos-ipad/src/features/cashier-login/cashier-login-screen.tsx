@@ -955,7 +955,6 @@ export function CashierLoginScreen({
       {cameraOpen && cameraScanner ? (
         // 打开时才挂载：每次都重新读取相机权限，去系统设置里允许后回来再点就能用。
         <CameraScannerModal
-          allowCameraSwitch
           context="cashier-login"
           onClose={closeCameraScanner}
           onScan={(value) => void submit("camera", undefined, value)}
