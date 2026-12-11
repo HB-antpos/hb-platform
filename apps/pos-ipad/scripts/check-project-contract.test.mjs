@@ -178,7 +178,7 @@ assert.equal(
   "最终 Android 配置不得申请录音权限。",
 );
 
-// BLE 扫码枪接入后仍只在前台用蓝牙：不得出现后台蓝牙模式；三处写入的蓝牙用途说明必须是同一句。
+// BLE 扫码枪接入后仍只在前台用蓝牙：不得出现后台蓝牙模式。
 assert.equal(
   backgroundModes.includes("bluetooth-central"),
   false,
@@ -189,9 +189,41 @@ assert.equal(
   false,
   "最终 iOS 配置不得启用蓝牙外设后台模式。",
 );
-assert.equal(
-  finalInfoPlist.NSBluetoothAlwaysUsageDescription,
-  "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
+// 系统权限弹窗要和 App 界面同一种语言：Info.plist 默认英文，中文系统由 locales 覆盖。
+// 写死中文曾被 App Store 以 Guideline 4 拒审；这里看的是所有插件写完之后的最终值，新增权限也会被检查到。
+const permissionPrompts = Object.fromEntries(
+  Object.entries(finalInfoPlist).filter(([key]) => key.endsWith("UsageDescription")),
+);
+for (const key of [
+  "NSBluetoothAlwaysUsageDescription",
+  "NSCameraUsageDescription",
+  "NSLocalNetworkUsageDescription",
+  "NSFaceIDUsageDescription",
+]) {
+  assert.ok(permissionPrompts[key], `最终 iOS 配置缺少 ${key}。`);
+}
+for (const [key, value] of Object.entries(permissionPrompts)) {
+  assert.doesNotMatch(value, /\p{Script=Han}/u, `${key} 默认说明必须是英文。`);
+}
+assert.deepEqual(
+  introspectedConfig.locales?.en?.ios,
+  permissionPrompts,
+  "英文本地化必须与 Info.plist 默认说明完全一致。",
+);
+for (const locale of ["zh-Hans", "zh-Hant"]) {
+  const localized = introspectedConfig.locales?.[locale]?.ios ?? {};
+  assert.deepEqual(
+    Object.keys(localized).sort(),
+    Object.keys(permissionPrompts).sort(),
+    `${locale} 必须覆盖每一条权限说明。`,
+  );
+  for (const [key, value] of Object.entries(localized)) {
+    assert.match(value, /\p{Script=Han}/u, `${locale} 的 ${key} 必须是中文。`);
+  }
+}
+assert.match(
+  permissionPrompts.NSBluetoothAlwaysUsageDescription,
+  /receipt printer.*cash drawer.*barcode scanner/u,
   "蓝牙用途说明必须覆盖小票打印机、钱箱和蓝牙扫码枪。",
 );
 

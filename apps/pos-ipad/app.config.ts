@@ -25,6 +25,25 @@ const appTransportSecurity = {
     },
   },
 };
+// 系统权限弹窗的用途说明。App 界面只在系统语言为中文时显示中文，其余一律英文（见 src/i18n/index.ts），
+// 弹窗必须跟着同一规则走：Info.plist 默认英文，中文系统由下面的 locales 覆盖。
+// App Store 曾因弹窗写死中文、界面却是英文而拒审（Guideline 4）。两份的键必须一致。
+const iosPermissionPromptsEn = {
+  NSBluetoothAlwaysUsageDescription:
+    "HB POS uses Bluetooth to connect to the store's receipt printer, cash drawer and barcode scanner.",
+  NSCameraUsageDescription:
+    "HB POS uses the camera to scan barcodes and QR codes, such as product barcodes and staff sign-in codes.",
+  NSLocalNetworkUsageDescription:
+    "HB POS connects to supported payment terminals on the store's local network.",
+  NSFaceIDUsageDescription:
+    "HB POS uses Face ID to unlock credentials saved on this iPad.",
+};
+const iosPermissionPromptsZh: typeof iosPermissionPromptsEn = {
+  NSBluetoothAlwaysUsageDescription: "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
+  NSCameraUsageDescription: "HB POS 使用相机扫描条码和二维码，例如商品条码和员工登录码。",
+  NSLocalNetworkUsageDescription: "HB POS 需要访问门店局域网中受支持的支付终端。",
+  NSFaceIDUsageDescription: "HB POS 使用 Face ID 解锁保存在这台 iPad 上的凭据。",
+};
 // Expo 配置在独立 Node 上下文中加载，无法直接解析应用源码的 TS 模块。
 const defaultHbposApiBaseUrl = "https://hotbargain.vip/pos-api";
 const localHbposApiBaseUrl = "http://192.168.31.246:5003";
@@ -208,6 +227,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   scheme: "hbpos-ipad",
   // 同一个大屏收银 App 同时出 iPad 与安卓平板；安卓平板的客显（外接 HDMI / USB-C 屏）用 Presentation 承载第二个 React surface。
   platforms: ["ios", "android"],
+  // 只放进 ios 分支，安卓不生成这些字符串。iOS 不会把繁体系统匹配到简体目录，而 App 对所有中文系统都显示中文，
+  // 所以繁体目录也要列出、共用同一份文案；英文目录显式声明，避免只剩中文目录时其它语言的系统选错。
+  locales: {
+    en: { ios: iosPermissionPromptsEn },
+    "zh-Hans": { ios: iosPermissionPromptsZh },
+    "zh-Hant": { ios: iosPermissionPromptsZh },
+  },
   orientation: "landscape",
   userInterfaceStyle: "light",
   newArchEnabled: true,
@@ -228,10 +254,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     infoPlist: {
       UISupportedInterfaceOrientations: supportedInterfaceOrientations,
       "UISupportedInterfaceOrientations~ipad": iPadMultitaskingInterfaceOrientations,
-      // 与 plugins/with-hb-printer.js、react-native-ble-plx 插件三处保持同一句，后写的插件会覆盖前者。
-      NSBluetoothAlwaysUsageDescription: "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
-      NSCameraUsageDescription: "HB POS 使用相机作为条码扫描备用方式。",
-      NSLocalNetworkUsageDescription: "HB POS 需要访问受支持的门店支付终端。",
+      // 相机、Face ID、蓝牙插件会再写一遍同名键并覆盖这里，所以下面各插件也引用同一份文案。
+      ...iosPermissionPromptsEn,
       NSAppTransportSecurity: appTransportSecurity,
     },
   },
@@ -268,7 +292,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     [
       "expo-camera",
       {
-        cameraPermission: "允许 HB POS 使用相机扫描商品条码。",
+        cameraPermission: iosPermissionPromptsEn.NSCameraUsageDescription,
         // 相机仅用于扫码，禁用所有麦克风与录音权限。
         microphonePermission: false,
         recordAudioAndroid: false,
@@ -278,7 +302,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-secure-store",
       {
         configureAndroidBackup: false,
-        faceIDPermission: "允许 HB POS 使用 Face ID 解锁安全凭据。",
+        faceIDPermission: iosPermissionPromptsEn.NSFaceIDUsageDescription,
       },
     ],
     [
@@ -320,7 +344,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         modes: [],
         // Android 12+ 扫描声明不用于定位，免去定位权限弹窗；Android 11 及以下仍按系统要求申请定位。
         neverForLocation: true,
-        bluetoothAlwaysPermission: "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
+        bluetoothAlwaysPermission:
+          iosPermissionPromptsEn.NSBluetoothAlwaysUsageDescription,
       },
     ],
   ],
