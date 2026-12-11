@@ -13,13 +13,14 @@ import type { ApplicationLogDraft } from "@/core/logging/application-log";
  * 只记长度、字符类别、与上一次提交的「前缀 / 包含」关系这类结构信息。
  */
 
-/** 本次登录由什么触发。enter=扫码枪 / 键盘回车；scan-idle=扫码节奏停顿自动提交；hid-capture / ble=路由层隐藏输入或蓝牙。 */
+/** 本次登录由什么触发。enter=扫码枪 / 键盘回车；scan-idle=扫码节奏停顿自动提交；hid-capture / ble=路由层隐藏输入或蓝牙；camera=平板相机。 */
 export type CashierLoginTrigger =
   | "enter"
   | "scan-idle"
   | "button"
   | "hid-capture"
-  | "ble";
+  | "ble"
+  | "camera";
 
 /** 本次提交与上一次提交的关系，只描述结构，不含内容。 */
 export type CashierLoginRelation =

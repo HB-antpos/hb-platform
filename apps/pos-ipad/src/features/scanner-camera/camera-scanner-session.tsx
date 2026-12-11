@@ -49,6 +49,8 @@ export type CameraScannerPort = Pick<
   "acceptCameraText" | "startCamera" | "stopCamera"
 >;
 
+export type CameraScannerFacing = "back" | "front";
+
 export type NativeAvailability = "checking" | "ready" | "unavailable";
 
 export type CameraScannerBarcodeResult = BarcodeScanningResult;
@@ -242,12 +244,15 @@ export function useCameraScannerSession({
 
 export function CameraScannerCameraView({
   accessibilityLabel,
+  facing = "back",
   onBarcodeScanned,
   onMountUnavailable,
   style,
   testID = "camera-scanner-preview",
 }: Readonly<{
   accessibilityLabel: string;
+  /** 用哪个镜头，默认后置。 */
+  facing?: CameraScannerFacing;
   onBarcodeScanned(result: BarcodeScanningResult): void;
   onMountUnavailable(): void;
   style: StyleProp<ViewStyle>;
@@ -261,7 +266,7 @@ export function CameraScannerCameraView({
       barcodeScannerSettings={{
         barcodeTypes: CAMERA_SCANNER_BARCODE_TYPES,
       }}
-      facing="back"
+      facing={facing}
       onBarcodeScanned={onBarcodeScanned}
       onMountError={onMountUnavailable}
       style={style}
@@ -275,13 +280,18 @@ export function CameraScannerState({
   onRequestPermission,
   permissionDenied,
   permissionGranted,
+  permissionDeniedBodyKey = "permission.denied.body",
   stateStyle,
   t,
+  unavailableBodyKey = "unavailable.body",
 }: Readonly<{
   availability: NativeAvailability;
   permissionDenied: boolean;
   permissionGranted: boolean;
   onRequestPermission(): void;
+  /** 「被拒」「打不开」的说明按场景替换，例如登录页要告诉收银员还能用扫码枪或键盘。 */
+  permissionDeniedBodyKey?: CameraScannerCopyKey;
+  unavailableBodyKey?: CameraScannerCopyKey;
   stateStyle?: StyleProp<ViewStyle>;
   t: CameraScannerTranslate;
 }>) {
@@ -294,7 +304,7 @@ export function CameraScannerState({
         testID="camera-scanner-permission-denied"
       >
         <Text style={styles.stateTitle}>{t("permission.denied.title")}</Text>
-        <Text style={styles.stateCopy}>{t("permission.denied.body")}</Text>
+        <Text style={styles.stateCopy}>{t(permissionDeniedBodyKey)}</Text>
       </View>
     );
   }
@@ -307,7 +317,7 @@ export function CameraScannerState({
         testID="camera-scanner-unavailable"
       >
         <Text style={styles.stateTitle}>{t("unavailable.title")}</Text>
-        <Text style={styles.stateCopy}>{t("unavailable.body")}</Text>
+        <Text style={styles.stateCopy}>{t(unavailableBodyKey)}</Text>
       </View>
     );
   }

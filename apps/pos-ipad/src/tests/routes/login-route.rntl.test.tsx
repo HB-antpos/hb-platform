@@ -488,6 +488,14 @@ test("隐藏输入收到的 BLE 码不重复处理（交给 BLE 订阅），键�
   });
   expect(mockLogin).not.toHaveBeenCalled();
 
+  // 相机码由登录屏自己提交：隐藏捕获在订阅时（如 App 内键盘开着）也不能再登录一次。
+  await act(async () => {
+    await mockRouteCaptureProps.onScan("EMP-0002", "camera");
+  });
+  expect(mockLogin).not.toHaveBeenCalled();
+  // 登录屏拿到的就是同一个扫码路由器。
+  expect(mockScreenProps.cameraScanner).toEqual({ id: "scanner-router" });
+
   await act(async () => {
     await mockRouteCaptureProps.onScan("EMP-0002", "hid");
   });

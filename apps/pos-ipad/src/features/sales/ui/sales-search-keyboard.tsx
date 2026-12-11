@@ -11,7 +11,8 @@ export type SalesSearchKeyAction =
   | "clear"
   | "search"
   | "close"
-  | "system";
+  | "system"
+  | "numbers";
 
 export type SalesSearchKey =
   | Readonly<{ kind: "char"; char: string }>
@@ -36,6 +37,8 @@ export type SalesSearchKeyboardProps = Readonly<{
    * 安卓平板插着 USB 扫码枪时系统不会弹软键盘，这个键点了没反应，其它页面复用时应隐藏。
    */
   showSystemKey?: boolean;
+  /** 传了才在左下角显示「123」键（切回数字键盘）；默认不显示。值为读屏文案。 */
+  numbersKeyLabel?: string;
   /** 根 testID 与按键 testID 前缀，默认沿用收银页的 "sales-search-keyboard"。 */
   testIDPrefix?: string;
 }>;
@@ -91,6 +94,7 @@ export function applySalesSearchKey(
 export function SalesSearchKeyboard({
   disabled = false,
   labels,
+  numbersKeyLabel,
   onKeyPress,
   showSystemKey = true,
   testIDPrefix = "sales-search-keyboard",
@@ -130,6 +134,18 @@ export function SalesSearchKeyboard({
         </View>
       ))}
       <View style={styles.row}>
+        {numbersKeyLabel ? (
+          <SearchKey
+            accessibilityLabel={numbersKeyLabel}
+            disabled={disabled}
+            flex={1.5}
+            label="123"
+            onPress={() => onKeyPress({ kind: "numbers" })}
+            sound="navigate"
+            testID={`${testIDPrefix}-key-numbers`}
+            tone="quiet"
+          />
+        ) : null}
         {showSystemKey ? (
           <SearchKey
             accessibilityLabel={labels.system}
@@ -145,7 +161,7 @@ export function SalesSearchKeyboard({
         <SearchKey
           accessibilityLabel={labels.space}
           disabled={disabled}
-          flex={showSystemKey ? 4.5 : 6.5}
+          flex={(showSystemKey ? 4.5 : 6.5) - (numbersKeyLabel ? 1.5 : 0)}
           label={labels.space}
           onPress={() => onKeyPress({ kind: "space" })}
           sound="key"
