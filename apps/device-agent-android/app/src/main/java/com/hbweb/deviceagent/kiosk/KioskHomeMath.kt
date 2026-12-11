@@ -1,5 +1,6 @@
 package com.hbweb.deviceagent.kiosk
 
+import com.hbweb.deviceagent.core.KioskState
 import java.time.Instant
 import java.time.ZoneId
 
@@ -7,6 +8,15 @@ import java.time.ZoneId
 object KioskHomeMath {
   /** 一列最多同时露出几块入口。 */
   const val MAX_VISIBLE_TILES = 4
+
+  /**
+   * 桌面页上没人碰时要不要自动进收银：策略开着、收银装好、正锁着，而且接着电源。
+   * 没接电源时停在桌面页，要收银就点「开始收银」。
+   * [pluggedIn] 看的是接没接电源，不是「正在充电」：收银台上的平板充满后就不算在充电了，照样要自动进。
+   * 系统没给出来（null）时照旧自动进，不能因为读不到电源让收银台停在桌面页。
+   */
+  fun autoLaunches(policyOn: Boolean, cashierInstalled: Boolean, state: KioskState, pluggedIn: Boolean?): Boolean =
+    policyOn && cashierInstalled && state == KioskState.LOCKED && pluggedIn != false
 
   /** 自动进收银还剩几秒。向上取整：剩 0.2 秒也显示 1 秒，到点才显示 0。 */
   fun secondsLeft(nowMs: Long, dueAtMs: Long): Int =
