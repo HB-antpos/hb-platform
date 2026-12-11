@@ -5,6 +5,7 @@ import {
   buildAppStartFields,
   createPrinterLinkRecorder,
   describeLinkError,
+  describePrintWriteFailure,
   EMPTY_LINK_LAST_SEEN,
   fitLinkEventsToBudget,
   installPrinterLinkRecorder,
@@ -19,6 +20,7 @@ import {
   parseLinkLastSeen,
   parsePendingLinkLogs,
   pickLinkContext,
+  PRINT_FAILURE_LOG_MIN_INTERVAL_MS,
   recordPrinterLink,
   recordPrinterNativeStatus,
   recordPrinterPrintSuccess,
@@ -93,12 +95,151 @@ test("断线后恢复：失败不足 2 次且很快恢复不上报，失败 2 �
   assert.equal(twice.emitted[0].properties.failures, 2);
 
   const slow = setup();
-  slow.recorder.record("link.lost", { source: "print", code: "PRINT_ERROR" });
+  slow.recorder.record("link.lost", { source: "native" });
   slow.advance(61_000);
   slow.recorder.record("connect.ok", { role: "label", address: "AA:BB", elapsedMs: 700 });
   assert.equal(slow.emitted.length, 1, "断线超过 60 秒才恢复，即使没有失败也要留痕");
   assert.equal(slow.emitted[0].properties.failures, 0);
   assert.equal(slow.emitted[0].properties.durationMs, 61_000);
+});
+
+test("打印写入失败立即单独上报一条，即使随后一次就重连上；带耗时、原生写入现场与会话摘要", () => {
+  const { emitted, recorder, advance } = setup();
+  recorder.record("app.state", { state: "active" });
+  recorder.record("connect.ok", { role: "label", address: "AA:BB", transport: "ble", elapsedMs: 600 });
+  advance(40_000);
+  recorder.recordPrintSuccess();
+  advance(5_000);
+  recorder.record("link.lost", {
+    source: "print",
+    code: "PRINT_TIMEOUT",
+    message: "Bluetooth printer write timed out.",
+    printElapsedMs: 25_012,
+    writeWaiting: "ready",
+    writeSentBytes: 1820,
+    writeTotalBytes: 15_234,
+    writeCanSend: false,
+  });
+  assert.equal(emitted.length, 1, "打印失败当场出一条，不等重连结果");
+  const item = emitted[0];
+  assert.equal(item.level, "Warning");
+  assert.equal(item.category, "printer.link");
+  assert.equal(item.message, "标签打印写入失败（PRINT_TIMEOUT）");
+  assert.equal(item.properties.phase, "print_failed");
+  assert.equal(item.properties.address, "AA:BB", "地址从最近一次连接成功里补上");
+  assert.equal(item.properties.transport, "ble");
+  assert.deepEqual(item.properties.printFailure, {
+    code: "PRINT_TIMEOUT",
+    message: "Bluetooth printer write timed out.",
+    printElapsedMs: 25_012,
+    writeWaiting: "ready",
+    writeSentBytes: 1820,
+    writeTotalBytes: 15_234,
+    writeCanSend: false,
+  });
+  const session = item.properties.session as Record<string, unknown>;
+  assert.equal(session.endReason, "print_failed");
+  assert.equal(session.printsInSession, 1);
+  assert.equal(session.idleSincePrintMs, 5_000);
+  assert.equal(session.connectedForMs, 45_000);
+  assert.equal(session.appState, "active");
+  // 快照照旧附带环形缓冲里最近的事件，所以连接前的前后台切换也在里面。
+  assert.deepEqual(eventsOf(item).map((event) => event.kind), ["app.state", "connect.ok", "link.lost"]);
+
+  // 一次就重连上：原有规则不再追加「恢复」日志，总数仍是 1。
+  advance(2_000);
+  recorder.record("connect.ok", { role: "label", address: "AA:BB", elapsedMs: 700 });
+  assert.equal(emitted.length, 1);
+
+  // 重连失败照旧走里程碑规则，与打印失败日志互不影响。
+  advance(60_000);
+  recorder.record("link.lost", { source: "print", code: "PRINT_ERROR", message: "write failed" });
+  assert.equal(emitted.length, 2);
+  for (let attempt = 0; attempt < 3; attempt += 1) fail(recorder);
+  assert.deepEqual(emitted.map((log) => log.properties.phase), ["print_failed", "print_failed", "failing"]);
+  assert.equal(emitted[1].properties.episodeId, emitted[2].properties.episodeId, "同一次故障共用 episodeId，便于串起来看");
+});
+
+test("打印写入失败日志限频；暂停自动重连期间也上报，但不因此开启故障追踪", () => {
+  const { emitted, recorder, advance } = setup();
+  recorder.record("connect.ok", { role: "label", address: "AA:BB" });
+  recorder.record("link.lost", { source: "print", code: "PRINT_ERROR" });
+  advance(PRINT_FAILURE_LOG_MIN_INTERVAL_MS - 1);
+  recorder.record("link.lost", { source: "print", code: "PRINT_ERROR" });
+  assert.equal(emitted.length, 1, "间隔内的重复失败不再出日志");
+  advance(1);
+  recorder.record("link.lost", { source: "print", code: "PRINT_TIMEOUT" });
+  assert.equal(emitted.length, 2, "过了间隔再失败照常上报");
+
+  const paused = setup();
+  paused.recorder.record("connect.ok", { role: "label", address: "CC:DD" });
+  paused.recorder.record("auto.reconnect", { paused: true });
+  paused.recorder.record("link.lost", { source: "print", code: "PRINT_TIMEOUT" });
+  assert.equal(paused.emitted.length, 1, "暂停期间的打印失败同样要看得见");
+  assert.equal(paused.emitted[0].properties.phase, "print_failed");
+  assert.equal(paused.emitted[0].properties.address, "CC:DD");
+  // 暂停期间不开故障：之后的连接失败从 0 计数，恢复时不会多出一条莫名其妙的「恢复」日志。
+  paused.recorder.record("auto.reconnect", { paused: false });
+  fail(paused.recorder);
+  paused.recorder.record("connect.ok", { role: "label", address: "CC:DD" });
+  assert.equal(paused.emitted.length, 1);
+
+  // 小票机的失败不算标签打印机的打印失败。
+  const receipt = setup();
+  receipt.recorder.record("link.lost", { source: "print", role: "receipt", code: "PRINT_ERROR" });
+  assert.equal(receipt.emitted.length, 0);
+});
+
+test("describePrintWriteFailure：只取白名单里类型正确的原生写入现场，其余一律忽略", () => {
+  const error = Object.assign(new Error("Bluetooth printer write timed out."), {
+    code: "PRINT_TIMEOUT",
+    userInfo: {
+      waiting: "ack",
+      mode: "fast",
+      totalBytes: 15_234,
+      sentBytes: 2002,
+      totalChunks: 84,
+      sentChunks: 11,
+      acks: 0,
+      readyCallbacks: 3,
+      stalledMs: 24_950,
+      elapsedMs: 25_001,
+      canSend: true,
+      linkConnected: true,
+      charUuid: "FFF2",
+      charProps: 12,
+      // 以下都不该进日志：类型不对、不在白名单、非有限数。
+      sentBytesText: "2002",
+      nativeStackIOS: ["frame"],
+      unknownKey: 1,
+    },
+  });
+  assert.deepEqual(describePrintWriteFailure(error), {
+    writeWaiting: "ack",
+    writeMode: "fast",
+    writeTotalBytes: 15_234,
+    writeSentBytes: 2002,
+    writeTotalChunks: 84,
+    writeSentChunks: 11,
+    writeAcks: 0,
+    writeReadyCallbacks: 3,
+    writeStalledMs: 24_950,
+    writeElapsedMs: 25_001,
+    writeCanSend: true,
+    writeLinkConnected: true,
+    writeCharUuid: "FFF2",
+    writeCharProps: 12,
+  });
+  assert.deepEqual(
+    describePrintWriteFailure({ userInfo: { waiting: 1, totalBytes: Number.NaN, canSend: "yes" } }),
+    {},
+    "类型不对的值丢弃",
+  );
+  // 旧原生包、安卓、非对象：没有 userInfo，返回空对象。
+  assert.deepEqual(describePrintWriteFailure(Object.assign(new Error("x"), { code: "PRINT_TIMEOUT" })), {});
+  assert.deepEqual(describePrintWriteFailure({ userInfo: null }), {});
+  assert.deepEqual(describePrintWriteFailure("PRINT_TIMEOUT"), {});
+  assert.deepEqual(describePrintWriteFailure(null), {});
 });
 
 test("恢复后故障清零，下一次断线重新计数并可再次上报", () => {

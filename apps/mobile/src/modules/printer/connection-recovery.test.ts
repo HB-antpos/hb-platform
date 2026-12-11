@@ -472,8 +472,12 @@ async function run() {
       await assert.rejects(api.printProductLabelPayload(payload), /turned off/);
       await assert.rejects(api.connectSavedPrinter(), /turned off/);
       await assert.rejects(api.connectSavedPrinter(), /turned off/);
-      assert.equal(emitted.length, 1);
-      const events = emitted[0].properties.events as LoggedEvent[];
+      // 打印写入失败当场先出一条（print_failed），随后重连连续失败 3 次再出一条（failing）。
+      assert.deepEqual(emitted.map((item) => item.properties.phase), ["print_failed", "failing"]);
+      const printFailure = emitted[0].properties.printFailure as Record<string, unknown>;
+      assert.equal(printFailure.message, "write failed: EPIPE (Broken pipe)");
+      assert.equal(typeof printFailure.printElapsedMs, "number", "带上从开始下发到失败的耗时");
+      const events = emitted[1].properties.events as LoggedEvent[];
       assert.ok(events.some((event) => event.kind === "link.lost" && event.source === "print"), "必须带上断线来源");
       assert.deepEqual(
         events.filter((event) => event.kind === "connect.fail").map((event) => [event.trigger, event.code]),

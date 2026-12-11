@@ -18,6 +18,21 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     let type: CBCharacteristicWriteType
   }
 
+  /// 一次打印的写入进度快照。打印失败（尤其 PRINT_TIMEOUT）时随错误交给 JS，
+  /// 用来分清是「有应答写入没等到应答」还是「本机发送缓冲满后没等到 peripheralIsReady」。
+  private struct PendingWriteProgress {
+    var totalBytes = 0
+    var totalChunks = 0
+    var sentBytes = 0
+    var sentChunks = 0
+    /// 已收到的有应答写入（栅栏）应答数。
+    var acks = 0
+    /// 本次打印期间 peripheralIsReady 的回调次数。
+    var readyCallbacks = 0
+    /// 最近一次有进展（发出一包或收到应答）的时间。
+    var lastProgressAt = Date()
+  }
+
   private struct PrinterBitmap {
     let width: Int
     let height: Int
@@ -62,6 +77,8 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
   private var awaitingWriteResponse = false
   private var pendingWriteStartedAt: Date?
   private var pendingWritePerfSummary = ""
+  /// 本次打印的写入进度：只用于失败时的诊断上报与性能日志，不参与任何写入决策。
+  private var pendingWriteProgress = PendingWriteProgress()
   private var printTimeoutWorkItem: DispatchWorkItem?
   private var hasStatusListeners = false
   /// BLE 写入策略（JS 可在连接前经 configureWrite 下发，便于 OTA 回退）：
@@ -592,6 +609,8 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       return
     }
     awaitingWriteResponse = false
+    pendingWriteProgress.acks += 1
+    pendingWriteProgress.lastProgressAt = Date()
 
     flushPendingWrites()
   }
@@ -600,6 +619,7 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     guard peripheral === connectedPeripheral else {
       return
     }
+    pendingWriteProgress.readyCallbacks += 1
     flushPendingWrites()
   }
 
@@ -643,6 +663,9 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       awaitingWriteResponse = false
       let ackCount = pendingWriteChunks.filter { $0.type == .withResponse }.count
       pendingWriteStartedAt = Date()
+      pendingWriteProgress = PendingWriteProgress()
+      pendingWriteProgress.totalBytes = data.count
+      pendingWriteProgress.totalChunks = pendingWriteChunks.count
       pendingWritePerfSummary = "mode=\(writeMode) bytes=\(data.count) chunks=\(pendingWriteChunks.count) acks=\(ackCount) chunkBytes=\(pendingWriteChunks.first?.data.count ?? 0)"
       printResolve = resolve
       printReject = reject
@@ -793,6 +816,9 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
 
       pendingWriteChunks.removeFirst()
       peripheral.writeValue(chunk.data, for: characteristic, type: chunk.type)
+      pendingWriteProgress.sentBytes += chunk.data.count
+      pendingWriteProgress.sentChunks += 1
+      pendingWriteProgress.lastProgressAt = Date()
       if chunk.type == .withResponse {
         awaitingWriteResponse = true
         return
@@ -835,6 +861,9 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
 
     let reject = printReject
+    // 必须在清状态之前取：清完就看不出当时卡在哪一步了。
+    let details = pendingWriteDiagnostics()
+    NSLog("HbPrinterPerf ios writeFailed code=%@ %@", code, details.description)
     printTimeoutWorkItem?.cancel()
     printTimeoutWorkItem = nil
     printResolve = nil
@@ -843,7 +872,49 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     pendingWriteCharacteristic = nil
     awaitingWriteResponse = false
     pendingWriteStartedAt = nil
-    self.reject(reject, code, message)
+    self.reject(reject, code, message, details: details)
+  }
+
+  /// 打印失败现场（只读当前状态，不改任何东西）。waiting 的含义：
+  /// - ack：有应答写入已发出，一直没等到 didWriteValueFor（打印机没回应答）；
+  /// - ready：下一包是无应答写入，但 canSendWriteWithoutResponse 为 false，一直没等到 peripheralIsReady；
+  /// - none：两者都不是（例如发送途中连接断开）。
+  private func pendingWriteDiagnostics() -> [String: Any] {
+    let progress = pendingWriteProgress
+    let now = Date()
+    let canSend = connectedPeripheral?.canSendWriteWithoutResponse
+    let waiting: String
+    if awaitingWriteResponse {
+      waiting = "ack"
+    } else if let next = pendingWriteChunks.first, next.type == .withoutResponse, canSend == false {
+      waiting = "ready"
+    } else {
+      waiting = "none"
+    }
+    var details: [String: Any] = [
+      "waiting": waiting,
+      "mode": writeMode,
+      "totalBytes": progress.totalBytes,
+      "sentBytes": progress.sentBytes,
+      "totalChunks": progress.totalChunks,
+      "sentChunks": progress.sentChunks,
+      "acks": progress.acks,
+      "readyCallbacks": progress.readyCallbacks,
+      "stalledMs": Int(now.timeIntervalSince(progress.lastProgressAt) * 1000),
+      "linkConnected": connectedPeripheral?.state == .connected,
+    ]
+    if let startedAt = pendingWriteStartedAt {
+      details["elapsedMs"] = Int(now.timeIntervalSince(startedAt) * 1000)
+    }
+    if let canSend {
+      details["canSend"] = canSend
+    }
+    if let characteristic = pendingWriteCharacteristic {
+      // 连接时取的是「第一个可写特征值」，不同型号 / 不同次连接可能不是同一个，记下来便于对比。
+      details["charUuid"] = characteristic.uuid.uuidString
+      details["charProps"] = Int(characteristic.properties.rawValue)
+    }
+    return details
   }
 
   private func disconnectInternal(
@@ -1854,9 +1925,16 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
   }
 
-  private func reject(_ reject: RCTPromiseRejectBlock?, _ code: String, _ message: String) {
+  private func reject(
+    _ reject: RCTPromiseRejectBlock?,
+    _ code: String,
+    _ message: String,
+    details: [String: Any]? = nil
+  ) {
+    // details 走 NSError.userInfo：RN 会把它放到 JS 错误对象的 userInfo 上；message 仍用显式传入的文案，界面提示不变。
+    let error: Error? = details.map { NSError(domain: "HbPrinter", code: 0, userInfo: $0) }
     DispatchQueue.main.async {
-      reject?(code, message, nil)
+      reject?(code, message, error)
     }
   }
 }
