@@ -37,6 +37,8 @@ async function run() {
   let drainError: Error | null = null;
   let drainCalls = 0;
   let reviewMode = false;
+  // 这台手机是否出过标签打印写入超时（iOS「空闲后先重连再打」的开关）。
+  let idleArmedAtMs: number | null = null;
   const platform = { OS: "android" };
   const receipt = { name: "Receipt", address: "receipt" };
 
@@ -90,6 +92,8 @@ async function run() {
       clearPrinter: async () => { saved = null; },
       getReceiptPrinter: async () => receiptSaved,
       setReceiptPrinter: async (printer: SavedPrinter) => { receiptSaved = printer; },
+      getIdleReconnectArmedAtMs: async () => idleArmedAtMs,
+      setIdleReconnectArmedAtMs: async (value: number) => { idleArmedAtMs = value; },
     },
   });
   mockModule("../ios-review/session", { isIosReviewSessionActive: () => reviewMode });
@@ -679,6 +683,52 @@ async function run() {
       assert.equal(typeof session.idleSincePrintMs, "number");
     } finally {
       installPrinterLinkRecorder(null);
+    }
+  });
+
+  // 以下两条必须排在文件最后、按此顺序执行：第二条会把「出过超时」记进 api.ts 的进程内缓存。
+  test("iOS 没出过写入超时的手机：空闲再久也直接写入，行为不变", async () => {
+    platform.OS = "ios";
+    const realNow = Date.now;
+    Date.now = () => realNow() + 10 * 60_000;
+    try {
+      await api.printProductLabelPayload(payload);
+      assert.deepEqual(events, ["print:label"]);
+      assert.equal(idleArmedAtMs, null);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("iOS 出一次写入超时就记到本机：之后空闲满 30 秒的打印先重连；安卓超时不记", async () => {
+    const timeout = () => Object.assign(new Error("Bluetooth printer write timed out."), { code: "PRINT_TIMEOUT" });
+    // 安卓的超时不启用。
+    writeError = timeout();
+    await assert.rejects(api.printProductLabelPayload(payload), /timed out/);
+    assert.equal(idleArmedAtMs, null);
+
+    platform.OS = "ios";
+    usePrinterStore.setState({ status: "connected" });
+    nativeStatus = { ...nativeStatus, connected: true, address: "label" };
+    await assert.rejects(api.printProductLabelPayload(payload), /timed out/);
+    assert.equal(typeof idleArmedAtMs, "number", "出过超时要落到本地存储，重启 App 后仍生效");
+
+    // 超时后的第一张：走原有的补连接；紧接着再打一张：直接写入。
+    writeError = null;
+    events = [];
+    await api.printProductLabelPayload(payload);
+    await api.printProductLabelPayload(payload);
+    assert.deepEqual(events, ["connect:label", "print:label", "print:label"]);
+
+    // 空闲超过 30 秒：先断开重连再写入。
+    events = [];
+    const realNow = Date.now;
+    Date.now = () => realNow() + 31_000;
+    try {
+      await api.printProductLabelPayload(payload);
+      assert.deepEqual(events, ["disconnect", "connect:label", "print:label"]);
+    } finally {
+      Date.now = realNow;
     }
   });
 }

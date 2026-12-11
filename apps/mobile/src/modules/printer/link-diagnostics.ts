@@ -65,7 +65,8 @@ export const MAX_ERROR_KINDS = 8;
 export const MAX_PENDING_LINK_LOGS = 20;
 export const LINK_DIAGNOSTICS_STORAGE_KEY = "hb.printer.linkDiagnostics.v1";
 
-export type PrinterLinkTrigger = "auto" | "start" | "manual" | "print" | "select" | "receipt-test";
+/** idle-refresh：打印前发现连接已空闲一段时间，主动断开重连（见 api.ts 的 refreshIdleLabelConnection）。 */
+export type PrinterLinkTrigger = "auto" | "start" | "manual" | "print" | "select" | "receipt-test" | "idle-refresh";
 
 export interface PrinterLinkLogItem {
   /** 入队时固定，服务端按它幂等去重，补传重试不会写两条。 */
