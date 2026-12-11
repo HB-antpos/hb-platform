@@ -1,4 +1,3 @@
-import { useKeepAwake } from "expo-keep-awake";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 
@@ -8,6 +7,7 @@ import { PosNavigationBridge } from "@/features/navigation/pos-navigation-bridge
 import { OrderingIdleGuard } from "@/features/ordering/ordering-idle-guard";
 import { ZellerAppBoundary } from "@/features/zeller-terminal/zeller-app-boundary";
 import { ScannerRouteProvider } from "@/ui/scanner/scanner-route-bridge";
+import { ScreenAwakeGuard } from "@/ui/shell/screen-awake-guard";
 import {
   SystemTaskbarProvider,
   useSystemTaskbarHidden,
@@ -20,25 +20,26 @@ void SplashScreen.hideAsync().catch(() => undefined);
 
 export default function RootLayout() {
   usePosThemeVersion();
-  // POS 在前台运行时保持屏幕常亮，避免闲置触发 iPadOS 自动锁屏。
-  useKeepAwake();
 
   return (
     <AppProviders>
-      {/* 设备管家管理的安卓平板：藏起底部系统任务栏，同时让页面下边距保持不变。 */}
-      <SystemTaskbarProvider>
-        <ScannerRouteProvider>
-          {/* 全 App 唯一的 Zeller SDK 挂载点：默认不加载，设置里用到或运行时需要时才加载。 */}
-          <ZellerAppBoundary>
-            {/* 侧栏 / 面板导航桥：收银页 push，其他页 replace。 */}
-            <PosNavigationBridge>
-              <RootStack />
-              {/* 订货账号离开订货页后接着算闲置时间，到点自动退出（不跳转页面）。 */}
-              <OrderingIdleGuard />
-            </PosNavigationBridge>
-          </ZellerAppBoundary>
-        </ScannerRouteProvider>
-      </SystemTaskbarProvider>
+      {/* POS 在前台时保持屏幕常亮；没接电源且 30 分钟没人操作时放开，让屏幕熄灭省电。 */}
+      <ScreenAwakeGuard>
+        {/* 设备管家管理的安卓平板：藏起底部系统任务栏，同时让页面下边距保持不变。 */}
+        <SystemTaskbarProvider>
+          <ScannerRouteProvider>
+            {/* 全 App 唯一的 Zeller SDK 挂载点：默认不加载，设置里用到或运行时需要时才加载。 */}
+            <ZellerAppBoundary>
+              {/* 侧栏 / 面板导航桥：收银页 push，其他页 replace。 */}
+              <PosNavigationBridge>
+                <RootStack />
+                {/* 订货账号离开订货页后接着算闲置时间，到点自动退出（不跳转页面）。 */}
+                <OrderingIdleGuard />
+              </PosNavigationBridge>
+            </ZellerAppBoundary>
+          </ScannerRouteProvider>
+        </SystemTaskbarProvider>
+      </ScreenAwakeGuard>
     </AppProviders>
   );
 }
