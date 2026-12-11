@@ -713,12 +713,13 @@ async function run() {
     await assert.rejects(api.printProductLabelPayload(payload), /timed out/);
     assert.equal(typeof idleArmedAtMs, "number", "出过超时要落到本地存储，重启 App 后仍生效");
 
-    // 超时后的第一张：走原有的补连接；紧接着再打一张：直接写入。
+    // 超时后的第一张：走原有的补连接，并先发一段填充冲掉打印机里的半张标签
+    //（这里的桩把填充也记成一次写入，所以第一张有两次）；紧接着再打一张：直接写入。
     writeError = null;
     events = [];
     await api.printProductLabelPayload(payload);
     await api.printProductLabelPayload(payload);
-    assert.deepEqual(events, ["connect:label", "print:label", "print:label"]);
+    assert.deepEqual(events, ["connect:label", "print:label", "print:label", "print:label"]);
 
     // 空闲超过 30 秒：先断开重连再写入。
     events = [];

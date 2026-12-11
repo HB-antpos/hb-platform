@@ -90,6 +90,27 @@ let labelLinkLastActiveAtMs: number | null = null;
 // 这台手机是否出过标签打印写入超时。null = 还没从本地存储读过。
 let idleReconnectArmed: boolean | null = null;
 
+// —— iOS：写入超时后，下一张之前先把打印机里的半张标签冲掉 ——
+// 现象：超时后的下一张，商品名称印成黑条，其余内容正常。
+// 推断（没有在打印机上验证过）：超时那张停在某块位图数据的中间，打印机断开重连后并不丢弃这半条指令，
+// 还在等剩下的位图数据，于是把下一张开头的内容当成数据吞掉。
+// 做法：超时后的下一次打印，先单独发一段填充，再发正常标签——
+//   1. 先发一行标签开头：打印机若其实是空闲的（比如中途被关机重开），后面的填充落在一张不会打印的标签里，
+//      不会被当成普通文字印出来；
+//   2. 再发一串十六进制 0（位图里是白点），长度不少于上一张的总字节数，足够把没收完的位图数满；
+//      多出来的部分是打印机不认识的指令行，会被忽略；
+//   3. 随后正常标签自己的开头行重新开一张，之前残留的内容不再出纸。
+// 只在 iOS、且出过写入超时之后的那一次打印才发，平时的打印完全不变。
+/** 填充行：64 个十六进制 0 加换行。分成短行，避免一整行过长撑爆打印机的行缓冲。 */
+const STALE_LABEL_FLUSH_LINE = `${"0".repeat(64)}\r\n`;
+/** 旧原生包不带回上一张的字节数时的填充长度：一张商品价签约 17–19KB，取 32KB 留足余量。 */
+const STALE_LABEL_FLUSH_DEFAULT_BYTES = 32 * 1024;
+const STALE_LABEL_FLUSH_MAX_BYTES = 64 * 1024;
+/** 填充前的标签开头行。高度取商品价签的常用值：个别固件若不认第二个开头行，下一张仍按正常页高出纸。 */
+const STALE_LABEL_FLUSH_HEADER = "! 0 200 200 320 1\r\n";
+// 待冲刷的残留：哪台打印机、填充多少字节。null = 没有。只记在内存里，App 重启后不再补发。
+let staleLabelFlush: { address: string | null; bytes: number } | null = null;
+
 /** 已成功发出的标签总数（单调递增）。 */
 export function getPrintedLabelCount() {
   return labelsPrinted;
@@ -210,6 +231,37 @@ function armIdleReconnect() {
   }
 }
 
+/** 这台 iPhone 的标签写入超时了：打印机里可能留着半张标签，记下来，下一次打印前先冲掉。 */
+function markStaleLabelData(error: unknown) {
+  if (Platform.OS !== "ios") return;
+  const { writeTotalBytes, writeSentBytes } = describePrintWriteFailure(error);
+  // 带诊断的新原生包明确说一个字节都没发出去：打印机里没有残留，不用冲。
+  if (writeSentBytes === 0) return;
+  const total = typeof writeTotalBytes === "number" && writeTotalBytes > 0 ? writeTotalBytes : STALE_LABEL_FLUSH_DEFAULT_BYTES;
+  staleLabelFlush = {
+    address: usePrinterStore.getState().savedPrinter?.address ?? null,
+    bytes: Math.min(STALE_LABEL_FLUSH_MAX_BYTES, Math.max(staleLabelFlush?.bytes ?? 0, total)),
+  };
+}
+
+function buildStaleLabelFlushCommand(bytes: number) {
+  return STALE_LABEL_FLUSH_HEADER + STALE_LABEL_FLUSH_LINE.repeat(Math.ceil(bytes / 64));
+}
+
+/** 上一张写入超时后的第一次打印：先发填充把打印机里的半张标签冲掉。发送失败时保留标记，下次再冲。 */
+async function flushStaleLabelData() {
+  const pending = staleLabelFlush;
+  if (!pending) return;
+  // 中途换了打印机：残留在原来那台上，对新打印机没有意义。
+  if (pending.address !== (usePrinterStore.getState().savedPrinter?.address ?? null)) {
+    staleLabelFlush = null;
+    return;
+  }
+  recordPrinterLink("print.flush", { bytes: pending.bytes });
+  await printRawCommand(buildStaleLabelFlushCommand(pending.bytes));
+  staleLabelFlush = null;
+}
+
 function isPreviousConnectionStillDisconnecting(error: unknown) {
   const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : null;
   return typeof message === "string" && /still disconnecting/i.test(message);
@@ -266,6 +318,7 @@ async function runLabelPrint(print: () => Promise<boolean>) {
     // 从开始下发到失败的耗时：原生层的写入看门狗是 15–120 秒，耗时贴着它就说明是整张卡死而不是立刻报错。
     const printStartedAtMs = Date.now();
     try {
+      await flushStaleLabelData();
       const printed = await print();
       if (printed) {
         labelsPrinted += 1;
@@ -287,7 +340,11 @@ async function runLabelPrint(print: () => Promise<boolean>) {
           ...describePrintWriteFailure(error),
         });
         // 写入超时：这台手机之后空闲后的打印都先重连（仅 iOS）。
-        if (code === "PRINT_TIMEOUT") armIdleReconnect();
+        if (code === "PRINT_TIMEOUT") {
+          armIdleReconnect();
+          // 这张可能只发了一半：下一次打印前先把打印机里的残留冲掉（仅 iOS）。
+          markStaleLabelData(error);
+        }
         // 兼容旧原生包：写失败后主动丢弃仍被标记为 connected 的 socket。
         // 数据可能已部分发送，只恢复连接状态，不重放本次标签。
         labelConnectionInvalidated = true;
