@@ -29,6 +29,7 @@ import type {
   PaymentProvider,
 } from "@/core/contracts";
 import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
 import {
   INSTALLMENTS_ADD_REPAYMENT_PERMISSION,
   INSTALLMENTS_CANCEL_PERMISSION,
@@ -368,6 +369,92 @@ test.each(["square", "linkly-cloud"] as const)(
     await screen.unmount();
   },
 );
+
+test("付款方式因联网状态不可用时：按钮置灰，按钮上方说明原因；联网状态一变就重读可用性", async () => {
+  // 完全没有网络：刷卡和购物券置灰，手动刷卡兜底放出，现金照常。
+  const offline = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      { provider: "zeller", available: false, blocker: "NETWORK_UNAVAILABLE" },
+      { provider: "voucher", available: false, blocker: "NETWORK_UNAVAILABLE" },
+      providerAvailability("manual-card"),
+    ],
+  });
+  const refresh = jest.fn();
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={{ ...offline.presenter, refreshProviderAvailability: refresh }}
+      showStatusStrip={false}
+    />,
+  );
+  expect(screen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "没有网络：只能收现金或手动刷卡。",
+  );
+  expect(disabledOf(screen, "payment-method-card")).toBe(true);
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+  expect(disabledOf(screen, "payment-method-cash")).toBe(false);
+  expect(disabledOf(screen, "payment-method-manual-card")).toBe(false);
+  // 进页面读一次；之后联网状态每变一次再读一次。
+  const initialCalls = refresh.mock.calls.length;
+  expect(initialCalls).toBeGreaterThanOrEqual(1);
+  await act(async () => {
+    posLinkStateStore.set("no-network");
+  });
+  expect(refresh.mock.calls.length).toBe(initialCalls + 1);
+  await act(async () => {
+    posLinkStateStore.set("checking");
+  });
+  await screen.unmount();
+
+  // 有网络但服务器断开、刷卡走 Zeller：只有购物券受影响，刷卡照常。
+  const serverDown = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      providerAvailability("zeller"),
+      { provider: "voucher", available: false, blocker: "SERVER_UNREACHABLE" },
+    ],
+  });
+  const zellerScreen = await render(
+    <PaymentScreen locale="zh" presenter={serverDown.presenter} showStatusStrip={false} />,
+  );
+  expect(zellerScreen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "服务器断开：购物券暂时不能用。",
+  );
+  expect(disabledOf(zellerScreen, "payment-method-card")).toBe(false);
+  expect(disabledOf(zellerScreen, "payment-method-voucher")).toBe(true);
+  await zellerScreen.unmount();
+
+  // 有网络但服务器断开、刷卡经我们的服务器：点名这条刷卡通道。
+  const linklyDown = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      { provider: "linkly-cloud", available: false, blocker: "SERVER_UNREACHABLE" },
+      { provider: "voucher", available: false, blocker: "SERVER_UNREACHABLE" },
+      providerAvailability("manual-card"),
+    ],
+  });
+  const linklyScreen = await render(
+    <PaymentScreen locale="en" presenter={linklyDown.presenter} showStatusStrip={false} />,
+  );
+  expect(linklyScreen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "Server down: Linkly and gift cards unavailable. Use cash or manual card.",
+  );
+  await linklyScreen.unmount();
+
+  // 设置里关掉的方式不是联网问题，不显示提示。
+  const configured = createUiPresenter({
+    providers: [
+      providerAvailability("square"),
+      { provider: "voucher", available: false, blocker: "VOUCHER_CONFIGURATION_DISABLED" },
+    ],
+  });
+  const plain = await render(
+    <PaymentScreen locale="zh" presenter={configured.presenter} showStatusStrip={false} />,
+  );
+  expect(plain.queryByTestId("payment-methods-link-notice")).toBeNull();
+  await plain.unmount();
+});
 
 test("现金无权限时现金方块与快捷纸币置灰，已启用购物券仍可使用，没有卡通道时信用卡置灰且无角标", async () => {
   const { presenter } = createUiPresenter({

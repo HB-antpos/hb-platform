@@ -7,6 +7,7 @@ import {
   LINKLY_SAFE_OPERATOR_KEYS,
   PaymentPresenter,
   parseAudInput,
+  paymentLinkNotice,
   isQuickCashSufficient,
   nextQuickCashAmountText,
 } from "./payment-presenter";
@@ -1294,6 +1295,100 @@ test("Zeller 在普通销售、分期首付和分期续付里都可选；发起�
   assert.equal(runtime.startCalls.length, 1);
   assert.equal((runtime.startCalls[0] as { provider?: string } | undefined)?.provider, "zeller");
   presenter.destroy();
+});
+
+test("联网状态变化后重读可用性：断网时刷卡和购物券变灰、手动刷卡兜底放出，恢复后放开；没变化不通知界面", async () => {
+  const runtime = new FakePaymentRuntime();
+  let providers: readonly PaymentProviderAvailability[] = [
+    availability("zeller"),
+    availability("voucher"),
+    { provider: "manual-card", available: false, blocker: "MANUAL_CARD_CONFIGURATION_DISABLED" },
+  ];
+  runtime.listProviderAvailability = () => providers;
+  const presenter = createPresenter(runtime);
+  await presenter.initialize();
+  let notified = 0;
+  presenter.subscribe(() => {
+    notified += 1;
+  });
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "zeller"), true);
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "voucher"), true);
+  assert.equal(paymentLinkNotice(presenter.getState().providers), null);
+
+  presenter.refreshProviderAvailability();
+  assert.equal(notified, 0, "可用性没变不重画");
+
+  // 完全没有网络。
+  providers = [
+    { provider: "zeller", available: false, blocker: "NETWORK_UNAVAILABLE" },
+    { provider: "voucher", available: false, blocker: "NETWORK_UNAVAILABLE" },
+    availability("manual-card"),
+  ];
+  presenter.refreshProviderAvailability();
+  assert.equal(notified, 1);
+  const offline = presenter.getState();
+  assert.equal(canSelectPaymentMethod(offline, "zeller"), false);
+  assert.equal(canSelectPaymentMethod(offline, "voucher"), false);
+  assert.equal(canSelectPaymentMethod(offline, "manual-card"), true);
+  assert.equal(canSelectPaymentMethod(offline, "cash"), true);
+  assert.deepEqual(paymentLinkNotice(offline.providers), { kind: "no-network" });
+  assert.equal(presenter.selectMethod("voucher"), false);
+
+  // 联网恢复。
+  providers = [availability("zeller"), availability("voucher"), availability("manual-card")];
+  presenter.refreshProviderAvailability();
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "zeller"), true);
+  assert.equal(paymentLinkNotice(presenter.getState().providers), null);
+  presenter.destroy();
+});
+
+test("付款方式区的联网提示：只有被联网状态挡住的方式才提示，并指出是哪条刷卡通道", () => {
+  const blocked = (
+    provider: PaymentProvider,
+    blocker: PaymentProviderAvailability["blocker"],
+  ): PaymentProviderAvailability => ({ provider, available: false, blocker });
+
+  // 服务器断开、刷卡用的是 Zeller：只有购物券受影响。
+  assert.deepEqual(
+    paymentLinkNotice([availability("zeller"), blocked("voucher", "SERVER_UNREACHABLE")]),
+    { kind: "server-unreachable", blockedCardChannel: null },
+  );
+  // 服务器断开、刷卡经我们的服务器（Linkly / 没开直连的 Square）：点名这条通道。
+  assert.deepEqual(
+    paymentLinkNotice([
+      blocked("voucher", "SERVER_UNREACHABLE"),
+      blocked("linkly-cloud", "SERVER_UNREACHABLE"),
+      availability("manual-card"),
+    ]),
+    { kind: "server-unreachable", blockedCardChannel: "linkly-cloud" },
+  );
+  assert.deepEqual(
+    paymentLinkNotice([blocked("square", "SERVER_UNREACHABLE")]),
+    { kind: "server-unreachable", blockedCardChannel: "square" },
+  );
+  // 设置里关掉的、没选中的方式不算联网问题，不提示。
+  assert.equal(
+    paymentLinkNotice([
+      availability("zeller"),
+      blocked("voucher", "VOUCHER_CONFIGURATION_DISABLED"),
+      blocked("square", "PAYMENT_PROVIDER_UNKNOWN"),
+    ]),
+    null,
+  );
+  for (const locale of ["en", "zh"] as const) {
+    for (const key of [
+      "method.link.noNetwork",
+      "method.link.serverUnreachable",
+      "error.SERVER_UNREACHABLE",
+      "error.NETWORK_UNAVAILABLE",
+    ] as const) {
+      assert.notEqual(paymentText(locale, key), key);
+    }
+    assert.match(
+      paymentText(locale, "method.link.serverUnreachableCard", { name: "Linkly" }),
+      /Linkly/,
+    );
+  }
 });
 
 test("手动刷卡不能绕过普通销售限制或 unknown 恢复锁", async () => {

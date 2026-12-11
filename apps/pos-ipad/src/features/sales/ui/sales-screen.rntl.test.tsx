@@ -34,6 +34,7 @@ import { SalesScreen } from "./sales-screen";
 
 import { createAud, type CartLine, type CartSnapshot } from "@/core/contracts";
 import type { AttendanceQrState } from "@/features/attendance-audit/attendance-qr-controller";
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { posColors } from "@/ui/theme";
 
@@ -1025,6 +1026,50 @@ describe("SalesScreen", () => {
     });
     englishPresenter.destroy();
     await englishScreen.unmount();
+  });
+
+  it("离线提示分两种：服务器断开时说明直连刷卡机还能用，没有网络时说明只能收现金或手动刷卡", async () => {
+    usePosShellStore.getState().setConnectivity("offline");
+    posLinkStateStore.set("server-unreachable");
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    try {
+      const card = screen.getByTestId("sales-offline-cash-only");
+      expect(within(card).getByText("服务器连接已断开")).toBeTruthy();
+      expect(
+        within(card).getByText(
+          "现金、手动刷卡和直连的刷卡机还能收款；购物券和分期暂时不能用。",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        posLinkStateStore.set("no-network");
+      });
+      const offlineCard = screen.getByTestId("sales-offline-cash-only");
+      expect(within(offlineCard).getByText("没有网络")).toBeTruthy();
+      expect(
+        within(offlineCard).getByText(
+          "只能收现金或手动刷卡；刷卡机、购物券和分期暂时不能用。",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        usePosShellStore.getState().setConnectivity("online");
+        posLinkStateStore.set("online");
+      });
+      expect(screen.queryByTestId("sales-offline-cash-only")).toBeNull();
+    } finally {
+      salesPresenter.destroy();
+      await screen.unmount();
+      // 卸载后再还原，避免在页面还挂着时触发一次没包 act 的重画。
+      posLinkStateStore.set("checking");
+    }
   });
 
   it("空购物车禁用结账，并为操作按钮保留至少 44pt 触控目标", async () => {

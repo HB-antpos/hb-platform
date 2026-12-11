@@ -148,6 +148,8 @@
   "status.network.checking": "检测中",
   "status.network.online": "在线",
   "status.network.offline": "离线",
+  "status.network.serverUnreachable": "服务器断开",
+  "status.network.noNetwork": "没有网络",
   "status.sync": "补传",
   "status.sync.checking": "检查中",
   "status.sync.pending_one": "{{count}} 笔待处理",

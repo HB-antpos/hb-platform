@@ -204,6 +204,8 @@ export interface PaymentScreenPresenter {
   selectLinklyTerminal?(terminalId: string): Promise<boolean>;
   setAmountText(value: string): void;
   setManualCardConfirmed?(confirmed: boolean): void;
+  /** 联网状态变化后重读各付款方式的可用性；不实现的 presenter 保持进入页面时的结论。 */
+  refreshProviderAvailability?(): void;
   setVoucherCode(value: string): void;
   dismissError(): void;
   submitSelected(): Promise<boolean>;
@@ -709,6 +711,18 @@ export class PaymentPresenter {
     const accepted = confirmed && this.state.selectedMethod === "manual-card" &&
       canSelectPaymentMethod(this.state, "manual-card");
     this.patch({ manualCardConfirmed: accepted, fieldIssue: null });
+  }
+
+  /**
+   * 联网状态变了（在线 / 服务器断开 / 没有网络）之后重读可用性：
+   * 可用性只在进入付款页时读过一次，不重读的话断网后按钮还亮着、联网恢复后按钮还灰着。
+   * 只换可用性表，不动已选方式和输入：真正发起付款时运行时会再检查一次。
+   */
+  public refreshProviderAvailability(): void {
+    if (this.destroyed) return;
+    const providers = safeProviderAvailability(this.dependencies.runtime);
+    if (sameProviderAvailability(providers, this.state.providers)) return;
+    this.patch({ providers });
   }
 
   public setVoucherCode(value: string): void {
@@ -1623,6 +1637,54 @@ function isMethodSelectableFromSnapshot(
     providerAvailable(providers, method) &&
     !activeMethods.includes(tenderMethodForProvider(method))
   );
+}
+
+function sameProviderAvailability(
+  left: readonly PaymentProviderAvailability[],
+  right: readonly PaymentProviderAvailability[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((entry, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        other.provider === entry.provider &&
+        other.available === entry.available &&
+        other.blocker === entry.blocker
+      );
+    })
+  );
+}
+
+/** 付款方式区上方的联网提示：告诉收银员哪些方式因联网状态暂时不能用、该改用什么。 */
+export type PaymentLinkNotice =
+  | Readonly<{ kind: "no-network" }>
+  | Readonly<{
+      kind: "server-unreachable";
+      /** 因服务器断开而不能刷的刷卡通道（Linkly、没开直连的 Square）；Zeller 和直连的 Square 不受影响时为 null。 */
+      blockedCardChannel: PaymentProvider | null;
+    }>;
+
+/**
+ * 从可用性表里读出联网提示。只有真的有方式被联网状态挡住才提示：
+ * 比如门店没开购物券、刷卡用的是 Zeller，服务器断开时什么都没少，就不打扰收银员。
+ */
+export function paymentLinkNotice(
+  providers: readonly PaymentProviderAvailability[],
+): PaymentLinkNotice | null {
+  if (providers.some((entry) => entry.blocker === "NETWORK_UNAVAILABLE")) {
+    return Object.freeze({ kind: "no-network" });
+  }
+  const blocked = providers.filter(
+    (entry) => entry.blocker === "SERVER_UNREACHABLE",
+  );
+  if (blocked.length === 0) return null;
+  return Object.freeze({
+    kind: "server-unreachable",
+    blockedCardChannel:
+      blocked.find((entry) => entry.provider !== "voucher")?.provider ?? null,
+  });
 }
 
 function providerAvailable(

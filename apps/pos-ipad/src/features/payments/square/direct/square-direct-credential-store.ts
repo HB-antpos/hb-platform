@@ -65,6 +65,16 @@ export class SquareDirectCredentialStore {
     return stored;
   }
 
+  /**
+   * 不读系统存储，只看本进程里已经读出来的令牌此刻还能不能用。
+   * 启动时会把还有效的令牌读进来，重新领到的也会放进来；给「服务器断开时 Square 还能不能刷」这种同步判断用。
+   */
+  public hasUsableCached(environment: SquareEnvironmentName): boolean {
+    if (this.removed.has(environment)) return false;
+    const cached = this.cached.get(environment);
+    return cached !== undefined && this.isUsable(cached);
+  }
+
   /** 保存新领到的令牌。返回 false 表示没存成，本机视为没有令牌。 */
   public async save(
     environment: SquareEnvironmentName,

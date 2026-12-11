@@ -5,7 +5,11 @@ import type { SquareDirectGateway } from "../../features/payments/square/direct"
 import type { VoucherProtectedTokenPort } from "../../features/payments/voucher";
 import type { HbposTransport } from "../api";
 
-import { createPaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
+import {
+  createPaymentProviderRuntimeBootstrap,
+  MANUAL_CARD_FALLBACK_GRACE_MS,
+} from "./payment-provider-runtime-bootstrap";
+import type { PosLinkState } from "./pos-link-state";
 
 const transport = {} as HbposTransport;
 const voucherTokens = {} as VoucherProtectedTokenPort;
@@ -362,4 +366,150 @@ test("开启手动刷卡后 Zeller 与其他刷卡机一样让位；没选中 Ze
   });
   assert.equal(requested, 0);
   assert.equal(square.providers.getAvailability("zeller").available, false);
+});
+
+test("有网络但服务器断开：Zeller 照常，购物券禁用并写明原因；没有网络：Zeller 也禁用，放出手动刷卡兜底", async () => {
+  let link: PosLinkState = "online";
+  const bootstrap = await createPaymentProviderRuntimeBootstrap({
+    transport,
+    voucherProtectedTokens: voucherTokens,
+    paymentMethods: { useManualCard: false, giftCardEnabled: true },
+    extra: { provider: "zeller" },
+    zellerTerminals: { current: () => null, request: () => undefined },
+    readLinkState: () => link,
+  });
+  const read = () => ({
+    zeller: bootstrap.providers.getAvailability("zeller"),
+    voucher: bootstrap.providers.getAvailability("voucher"),
+    manual: bootstrap.providers.getAvailability("manual-card"),
+  });
+
+  assert.equal(read().zeller.available, true);
+  assert.equal(read().voucher.available, true);
+  assert.equal(read().manual.available, false, "在线时设置没开手动刷卡就没有");
+
+  link = "server-unreachable";
+  assert.equal(read().zeller.available, true, "Zeller 不经我们的服务器");
+  assert.deepEqual(read().voucher, { provider: "voucher", available: false, blocker: "SERVER_UNREACHABLE" });
+  assert.equal(read().manual.available, false, "刷卡机还能用，不需要兜底");
+
+  link = "no-network";
+  assert.deepEqual(read().zeller, { provider: "zeller", available: false, blocker: "NETWORK_UNAVAILABLE" });
+  assert.deepEqual(read().voucher, { provider: "voucher", available: false, blocker: "NETWORK_UNAVAILABLE" });
+  assert.deepEqual(read().manual, { provider: "manual-card", available: true, blocker: null });
+  // 列表与单项结论一致：付款页按钮读的是列表。
+  assert.deepEqual(
+    bootstrap.providers.listAvailableProviders(),
+    ["manual-card"],
+  );
+  // 退款路由不看联网状态：Zeller 原付款仍按「本机选的是 Zeller」处理。
+  assert.equal(bootstrap.providers.getSelectionAvailability?.("zeller").available, true);
+  // 旧付款的恢复不受影响。
+  assert.equal(bootstrap.providers.get("zeller").provider, "zeller");
+
+  link = "checking";
+  assert.equal(read().zeller.available, true, "检查中不禁用");
+  assert.equal(read().voucher.available, true);
+});
+
+test("服务器断开时 Square 只有直连就绪才可用；没开直连就禁用并放出手动刷卡", async () => {
+  let link: PosLinkState = "server-unreachable";
+  let directReady = true;
+  const asked: (string | null)[] = [];
+  const squareDirect = {
+    isEnabled: () => true,
+    wrap: (value: HbposTransport) => value,
+    canChargeWithoutServer: (environment: string | null) => {
+      asked.push(environment);
+      return directReady;
+    },
+  } as unknown as SquareDirectGateway;
+  const bootstrap = await createPaymentProviderRuntimeBootstrap({
+    transport,
+    voucherProtectedTokens: voucherTokens,
+    paymentMethods: { useManualCard: false, giftCardEnabled: false },
+    extra: { provider: "square", square: { environment: "Sandbox", deviceId: "SQ", locationId: "LOC" } },
+    squareDirect,
+    readLinkState: () => link,
+  });
+
+  assert.equal(bootstrap.providers.getAvailability("square").available, true);
+  assert.deepEqual(asked, ["Sandbox"], "按本机配置的 Square 环境查令牌");
+  assert.equal(bootstrap.providers.getAvailability("manual-card").available, false);
+
+  directReady = false;
+  assert.deepEqual(bootstrap.providers.getAvailability("square"), {
+    provider: "square", available: false, blocker: "SERVER_UNREACHABLE",
+  });
+  assert.equal(bootstrap.providers.getAvailability("manual-card").available, true);
+
+  // 没有网络时直连也刷不了。
+  directReady = true;
+  link = "no-network";
+  assert.deepEqual(bootstrap.providers.getAvailability("square"), {
+    provider: "square", available: false, blocker: "NETWORK_UNAVAILABLE",
+  });
+
+  // 没装直连：服务器断开时 Square 一律不可用。
+  link = "server-unreachable";
+  const plain = await createPaymentProviderRuntimeBootstrap({
+    transport,
+    voucherProtectedTokens: voucherTokens,
+    extra: { provider: "square", square: { environment: "Sandbox", deviceId: "SQ", locationId: "LOC" } },
+    readLinkState: () => link,
+  });
+  assert.equal(plain.providers.getAvailability("square").blocker, "SERVER_UNREACHABLE");
+});
+
+test("Linkly 经我们的服务器：两种离线都禁用", async () => {
+  let link: PosLinkState = "server-unreachable";
+  const bootstrap = await createPaymentProviderRuntimeBootstrap({
+    transport,
+    voucherProtectedTokens: voucherTokens,
+    extra: { provider: "linkly", linkly: { environment: "Sandbox" } },
+    readLinkState: () => link,
+  });
+  assert.equal(bootstrap.providers.getAvailability("linkly-cloud").blocker, "SERVER_UNREACHABLE");
+  assert.equal(bootstrap.providers.getAvailability("manual-card").available, true);
+  link = "no-network";
+  assert.equal(bootstrap.providers.getAvailability("linkly-cloud").blocker, "NETWORK_UNAVAILABLE");
+});
+
+test("手动刷卡兜底：联网恢复后再保留 10 分钟；不允许手动刷卡的收款线和没选刷卡机的门店不兜底", async () => {
+  let link: PosLinkState = "no-network";
+  let nowMs = 1_000_000;
+  const create = (overrides: Partial<Parameters<typeof createPaymentProviderRuntimeBootstrap>[0]> = {}) =>
+    createPaymentProviderRuntimeBootstrap({
+      transport,
+      voucherProtectedTokens: voucherTokens,
+      paymentMethods: { useManualCard: false, giftCardEnabled: false },
+      extra: { provider: "zeller" },
+      zellerTerminals: { current: () => null, request: () => undefined },
+      readLinkState: () => link,
+      nowMs: () => nowMs,
+      ...overrides,
+    });
+  const bootstrap = await create();
+  assert.equal(bootstrap.providers.getAvailability("manual-card").available, true);
+
+  // 收银员正在独立刷卡机上收款，这时网络恢复：回来确认时手动刷卡必须还在。
+  link = "online";
+  nowMs += MANUAL_CARD_FALLBACK_GRACE_MS - 1;
+  assert.equal(bootstrap.providers.getAvailability("manual-card").available, true);
+  assert.equal(bootstrap.providers.getAvailability("zeller").available, true);
+  nowMs += 1;
+  assert.deepEqual(bootstrap.providers.getAvailability("manual-card"), {
+    provider: "manual-card", available: false, blocker: "MANUAL_CARD_CONFIGURATION_DISABLED",
+  });
+
+  // 一直在线、从没兜底过：不会凭空放出手动刷卡。
+  const alwaysOnline = await create();
+  assert.equal(alwaysOnline.providers.getAvailability("manual-card").available, false);
+
+  link = "no-network";
+  const notAllowed = await create({ allowManualCard: false });
+  assert.equal(notAllowed.providers.getAvailability("manual-card").available, false);
+  // 没选任何刷卡机：本来就没有刷卡，不因为断网多出手动刷卡。
+  const noCard = await create({ extra: {} });
+  assert.equal(noCard.providers.getAvailability("manual-card").available, false);
 });

@@ -156,6 +156,11 @@ export type ProductionReturnRuntimeDependencies = Readonly<{
   /** POS API 断线时能不能直接退回 Square 原卡；缺省时断线只能代替退款。 */
   squareOfflineRefund?: SquareOfflineRefundPort | undefined;
   /**
+   * 我们的服务器此刻连不连得上；缺省按连得上处理。
+   * 设备有网络但服务器断开时，退款代金券签发不了，要在写退货账本之前拦下。
+   */
+  isServerReachable?: (() => boolean) | undefined;
+  /**
    * 退货各端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）；缺省时静默，
    * 不影响退货流程。
    */
@@ -534,6 +539,7 @@ function createPresenterForLease(
       assertActive,
       createId: () => runtimeId(input),
       collector,
+      isServerReachable: input.isServerReachable,
     },
   );
   if (context.recovery) {
@@ -557,6 +563,7 @@ type AuthorizedWorkflowDependencies = Readonly<{
   assertActive(): void;
   createId(): string;
   collector: PresenterReturnMaterialCollector;
+  isServerReachable?: (() => boolean) | undefined;
 }>;
 
 /**
@@ -635,8 +642,29 @@ class AuthorizedReturnWorkflow extends ReturnWorkflow {
     return snapshot;
   }
 
+  /**
+   * 设备有网络、但连不上我们的服务器时，退款代金券签发不了。
+   * 共享工作流只看设备网络，会把这种状态当成在线：退货账本先写成「已提交」，签发失败后整笔卡成「结果未知」。
+   * 所以在授权和写账本之前先看一眼退款计划，要退代金券就直接提示需要联网。
+   * 退现金、退回原卡不受影响（Zeller、Square 直连的原卡退不经我们的服务器）。
+   */
+  private async assertVoucherRefundReachable(): Promise<void> {
+    if (this.dependencies.isServerReachable?.() !== false) return;
+    let needsVoucher: boolean;
+    try {
+      needsVoucher = (await this.previewPlan()).allocations.some(
+        (allocation) => allocation.method === "voucher",
+      );
+    } catch {
+      // 计划本身不成立（额度不足等）：交给后面的正常确认流程报原来的错误，这里不抢先改判。
+      return;
+    }
+    if (needsVoucher) throw new ReturnFeatureError("RETURN_ONLINE_REQUIRED");
+  }
+
   private async authorizeAndConfirm(): Promise<ReturnExecutionOutcome> {
     this.dependencies.assertActive();
+    await this.assertVoucherRefundReachable();
     const snapshot = this.getSnapshot();
     const selectedReceiptLine =
       snapshot.caseKind === "receipt" &&

@@ -268,6 +268,7 @@ import {
   type TrustedCashierSession,
 } from "./current-cashier-session";
 import type { PaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
+import { isPosServerReachable, type PosLinkState } from "./pos-link-state";
 import {
   createProductionAttendanceAuditRuntime,
   type ProductionAttendanceAuditRuntimeDependencies,
@@ -757,6 +758,11 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
     | undefined;
   businessTimeZone?: string | undefined;
   connectivity: PaymentConnectivityPort;
+  /**
+   * 当前联网状态（在线 / 服务器断开 / 没有网络）；缺省按在线处理。
+   * connectivity 只回答「设备有没有网络」，经我们服务器的功能（分期、退款代金券）还要看这个。
+   */
+  readLinkState?: (() => PosLinkState) | undefined;
   cashierAuthentication: Pick<CashierAuthenticationService, "login">;
   cashierSessionSecurity: CashierSessionSecurityConfiguration;
   /** 未获得远端或可信缓存策略时保持 unchecked，必须 fail-closed。 */
@@ -2366,7 +2372,13 @@ export function createProductionPosRuntimeServices(
           currentCashier,
           terminal: input.auditMetadata,
           activeCart: activePricingCart,
-          connectivity: input.connectivity,
+          // 分期全程经我们的服务器：设备有网络但服务器断开时也按离线处理，
+          // 收银员直接看到「需要联网」，而不是请求发出去再失败。
+          connectivity: {
+            isOnline: async () =>
+              (await input.connectivity.isOnline()) &&
+              isPosServerReachable(input.readLinkState?.() ?? "online"),
+          },
           api: new HbposInstallmentsApi(
             input.transport,
             input.auditMetadata.storeCode,
@@ -4145,10 +4157,19 @@ function createAvailableReturnRuntime(input: Readonly<{
     reportTakeover: input.input.reportTakeover,
     // 中文注释：Zeller 原付款默认退回原卡，前提是本机此刻选的刷卡通道就是 Zeller（每次查单时现读）。
     // 选的是别家通道、改用手动刷卡，或这个构建不开放 Zeller 时，Zeller 原付款只能现金 / 代金券代替退款。
-    zellerOriginalRefundAvailable: () =>
-      input.input.payments?.bootstrap.providers.getAvailability("zeller")
-        .available === true,
+    // 这里不看联网状态（getSelectionAvailability）：原卡退的路由不随「服务器断开 / 没有网络」改变。
+    zellerOriginalRefundAvailable: () => {
+      const providers = input.input.payments?.bootstrap.providers;
+      return (
+        (
+          providers?.getSelectionAvailability?.("zeller") ??
+          providers?.getAvailability("zeller")
+        )?.available === true
+      );
+    },
     squareOfflineRefund: input.input.payments?.bootstrap.squareOfflineRefund,
+    isServerReachable: () =>
+      isPosServerReachable(input.input.readLinkState?.() ?? "online"),
     fulfilment: {
       materializeAction: (actionId) =>
         fulfilment.materializeAction(actionId),

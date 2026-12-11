@@ -75,7 +75,10 @@ export type PaymentProviderConfigurationBlocker =
   | "VOUCHER_CONFIGURATION_LOAD_FAILED"
   | "MANUAL_CARD_CONFIGURATION_DISABLED"
   | "MANUAL_CARD_CONFIGURATION_LOAD_FAILED"
-  | "PAYMENT_PROVIDER_UNKNOWN";
+  | "PAYMENT_PROVIDER_UNKNOWN"
+  // 配置没问题，只是此刻的联网状态用不了：连不上我们的服务器 / 设备没有网络。
+  | "SERVER_UNREACHABLE"
+  | "NETWORK_UNAVAILABLE";
 
 export type PaymentProviderAvailability = Readonly<{
   provider: PaymentProvider;
