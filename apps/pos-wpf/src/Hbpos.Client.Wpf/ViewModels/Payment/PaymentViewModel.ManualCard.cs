@@ -70,6 +70,8 @@ public partial class PaymentViewModel
     private void OpenManualCard()
     {
         if (!CanOpenManualCard()) return;
+        // 设置里没开手动刷卡却能点到这里，说明是刷卡机因联网状态刷不了才放出来的兜底入口。
+        _manualCardOpenedAsLinkFallback = IsIntegratedCardConfigured;
         if (IsInstallmentRepaymentMode)
         {
             _ = OpenManualCardRepaymentAsync();
@@ -373,6 +375,8 @@ public partial class PaymentViewModel
     {
         OnPropertyChanged(nameof(IsPaymentInteractionEnabled));
         OnPropertyChanged(nameof(IsManualCardBackgroundEnabled));
+        // 兜底放出的手动刷卡入口在窗口关掉后才可能换回刷卡按钮。
+        RaisePaymentLinkProperties();
         NotifyPaymentCommandStates();
     }
 
@@ -381,6 +385,7 @@ public partial class PaymentViewModel
     partial void OnIsManualCardSavePendingChanged(bool value)
     {
         OnPropertyChanged(nameof(IsManualCardBackgroundEnabled));
+        RaisePaymentLinkProperties();
         RetryManualCardSaveCommand.NotifyCanExecuteChanged();
     }
 }

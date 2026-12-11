@@ -1237,7 +1237,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         "unreachable" => _localization.T("shell.cashierLogin.connection.unreachable.title"),
         "online" => _localization.T("Online"),
-        _ => _localization.T("Offline")
+        _ => _localization.T(Session.LinkState.ToStatusTextKey())
     };
 
     public string LoginConnectionDetailText => _localization.T(LoginConnectionState switch
@@ -2458,7 +2458,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RefreshLocalizedShell(bool resetStatus = false)
     {
-        OnlineStateText = _localization.T(Session.IsOnline ? "Online" : "Offline");
+        // 离线分两种显示：服务器断开 / 没有网络。
+        OnlineStateText = _localization.T(Session.IsOnline ? "Online" : Session.LinkState.ToStatusTextKey());
         _syncOrchestrator?.RefreshLocalizedText();
         TerminalInfo = string.Format(_localization.CurrentCulture, _localization.T("shell.footer.terminalInfo"), Session.DeviceCode);
         StoreInfo = string.Format(_localization.CurrentCulture, _localization.T("shell.top.storeInfo"), Session.StoreName, Session.StoreCode);
@@ -2728,8 +2729,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var refreshCancellation = linkedCancellation.Token;
         try
         {
-            var isOnline = await _connectivityApiClient.CheckOnlineAsync(refreshCancellation);
-            if (!TryApplyConnectivityState(isOnline))
+            // 联网三态：服务器连不上时再分「有网络」和「没有网络」，付款页据此决定哪些付款方式能用。
+            var linkState = await _connectivityApiClient.CheckLinkStateAsync(refreshCancellation);
+            var isOnline = linkState == PosLinkState.Online;
+            if (!TryApplyConnectivityState(isOnline, linkState != PosLinkState.NoNetwork))
             {
                 return Session.IsOnline;
             }
@@ -2795,7 +2798,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool TryApplyConnectivityState(bool isOnline)
+    /// <param name="isNetworkAvailable">设备有没有网络；null 表示这次没测到（探测本身出错），沿用上一次的结论。</param>
+    private bool TryApplyConnectivityState(bool isOnline, bool? isNetworkAvailable = null)
     {
         lock (_connectivityRefreshSync)
         {
@@ -2804,9 +2808,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            if (Session.IsOnline != isOnline)
+            // 服务器连得上就一定有网络；连不上时才采用设备网络的探测结果。
+            var networkAvailable = isOnline || (isNetworkAvailable ?? Session.IsNetworkAvailable);
+            if (Session.IsOnline != isOnline || Session.IsNetworkAvailable != networkAvailable)
             {
-                Session = Session with { IsOnline = isOnline };
+                Session = Session with { IsOnline = isOnline, IsNetworkAvailable = networkAvailable };
             }
         }
 

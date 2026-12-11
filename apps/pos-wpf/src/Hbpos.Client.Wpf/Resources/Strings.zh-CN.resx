@@ -5553,4 +5553,12 @@
   <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 张图</value></data>
   <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} 张图</value></data>
   <data name="screenMessage.strip.view" xml:space="preserve"><value>查看</value></data>
+  <data name="pos.status.serverUnreachable" xml:space="preserve"><value>服务器断开</value></data>
+  <data name="pos.status.noNetwork" xml:space="preserve"><value>没有网络</value></data>
+  <data name="payment.link.notice.noNetwork" xml:space="preserve"><value>没有网络：只能收现金或手动刷卡。</value></data>
+  <data name="payment.link.notice.noNetworkCardKept" xml:space="preserve"><value>没有网络：代金券和分期暂时不能用。</value></data>
+  <data name="payment.link.notice.serverUnreachable" xml:space="preserve"><value>服务器断开：代金券和分期暂时不能用，现金和刷卡照常。</value></data>
+  <data name="payment.link.notice.serverUnreachableCard" xml:space="preserve"><value>服务器断开：{0}、代金券和分期暂时不能用，请收现金或手动刷卡。</value></data>
+  <data name="payment.link.status.noNetwork" xml:space="preserve"><value>没有网络，这种付款方式暂时不能用，请改用其他付款方式。</value></data>
+  <data name="payment.link.status.serverUnreachable" xml:space="preserve"><value>服务器连接已断开，这种付款方式暂时不能用，请改用其他付款方式。</value></data>
 </root>

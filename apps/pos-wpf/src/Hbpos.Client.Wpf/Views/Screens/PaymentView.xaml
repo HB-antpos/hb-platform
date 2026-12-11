@@ -1199,6 +1199,21 @@
                                    Margin="2,5,2,0" />
                     </StackPanel>
                 </Border>
+                <!-- 联网提示：服务器断开 / 没有网络时说明哪些付款方式暂时不能用、该改用什么；在线时不占位置。 -->
+                <Border AutomationProperties.AutomationId="PaymentLinkNotice"
+                        Background="{DynamicResource PosWarningSoftBrush}"
+                        BorderBrush="{DynamicResource PosWarningBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,6"
+                        Margin="0,0,0,8"
+                        Visibility="{Binding IsPaymentLinkNoticeVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Text="{Binding PaymentLinkNoticeText}"
+                               Foreground="{DynamicResource PosWarningTextBrush}"
+                               FontSize="13"
+                               FontWeight="Bold"
+                               TextWrapping="Wrap" />
+                </Border>
                 <!-- 信用卡和手动刷卡共用一个位置；关闭代金券时自动收起整行。 -->
                 <Grid AutomationProperties.AutomationId="PaymentMethodTiles">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>

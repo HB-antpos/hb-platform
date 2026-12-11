@@ -2317,4 +2317,12 @@ Logged with reference {1}</value></data>
   <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 image</value></data>
   <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} images</value></data>
   <data name="screenMessage.strip.view" xml:space="preserve"><value>View</value></data>
+  <data name="pos.status.serverUnreachable" xml:space="preserve"><value>Server down</value></data>
+  <data name="pos.status.noNetwork" xml:space="preserve"><value>No network</value></data>
+  <data name="payment.link.notice.noNetwork" xml:space="preserve"><value>No network: cash or manual card only.</value></data>
+  <data name="payment.link.notice.noNetworkCardKept" xml:space="preserve"><value>No network: vouchers and Lay-by are unavailable.</value></data>
+  <data name="payment.link.notice.serverUnreachable" xml:space="preserve"><value>Server down: vouchers and Lay-by are unavailable. Cash and card still work.</value></data>
+  <data name="payment.link.notice.serverUnreachableCard" xml:space="preserve"><value>Server down: {0}, vouchers and Lay-by are unavailable. Use cash or manual card.</value></data>
+  <data name="payment.link.status.noNetwork" xml:space="preserve"><value>No network. This payment method is unavailable for now. Use another payment method.</value></data>
+  <data name="payment.link.status.serverUnreachable" xml:space="preserve"><value>Server connection lost. This payment method is unavailable for now. Use another payment method.</value></data>
 </root>

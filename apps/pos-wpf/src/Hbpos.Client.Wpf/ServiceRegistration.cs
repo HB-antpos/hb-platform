@@ -78,6 +78,8 @@ public static class ServiceRegistration
         services.AddSingleton<ApiServerSettingsViewModel>();
         // 网络检测与一键修复：检测只读；修复经确认、备份、可还原（见 NetworkFixService）。
         services.AddSingleton<INetworkProbe, SystemNetworkProbe>();
+        // 服务器探测失败后用它区分「服务器断开」和「没有网络」（ConnectivityApiClient 的可选依赖）。
+        services.AddSingleton<IDeviceNetworkStatus>(sp => new DeviceNetworkStatus(sp.GetRequiredService<INetworkProbe>()));
         services.AddSingleton<INetworkDiagnosticsService, NetworkDiagnosticsService>();
         services.AddSingleton<IDnsConfigurator, PowerShellDnsConfigurator>();
         services.AddSingleton<IProxyAutoDetectStore, RegistryProxyAutoDetectStore>();
