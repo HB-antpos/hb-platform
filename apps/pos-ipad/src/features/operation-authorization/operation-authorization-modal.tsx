@@ -101,7 +101,7 @@ export function OperationAuthorizationModal({
   const verifying = awaiting && (state.verifying || submitting);
   const actionId = awaiting ? state.actionId : null;
   const actionCopyKey = awaiting
-    ? operationAuthorizationActionCopyKey(state.action)
+    ? operationAuthorizationActionCopyKey(state.action, state.screen)
     : null;
   let actionLabel = "";
   if (awaiting) actionLabel = actionCopyKey ? t(actionCopyKey) : state.action;

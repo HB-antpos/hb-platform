@@ -164,6 +164,7 @@ export type SpecialProductsScreenPresenter = Pick<
   | "moveTo"
   | "moveToFront"
   | "reorder"
+  | "requestOrganize"
   | "searchCandidates"
   | "selectCategory"
   | "setInCartOnly"
@@ -174,7 +175,8 @@ export type SpecialProductsScreenPresenter = Pick<
 
 /**
  * 特殊商品页：整张卡片就是加购按钮，本地列表离线也能浏览和加购。
- * 管理操作（下载、添加、排序、取消标记）只在有 Manage 权限时出现；要请求服务器的
+ * 管理操作（下载、添加、排序、取消标记）在有 Manage 权限、或接了主管扫码授权时出现
+ * （没权限的收银员每次操作前请主管扫码，与 WPF 一致）；要请求服务器的
  * （下载、添加、取消标记、移到分类、分类内排序）需要在线，「全部 / 未分类」的本机排序离线也能用。
  * 排序与取消标记收在「整理」模式里，日常状态下卡片上没有小按钮，避免误触。
  */
@@ -216,9 +218,13 @@ export function SpecialProductsScreen({
 
   // 要请求服务器的管理写操作的锁定条件：离线或正在处理上一个写操作。
   const managementLocked = !state.online || state.busy;
-  // 整理模式只对有管理权限的收银员生效；权限消失时自动失效，
+  // 自己有权限，或者可以请主管扫码放行：管理入口 / 加购才出现。
+  const manageAvailable = state.access.canManage || state.supervisorAvailable;
+  const addToCartAvailable =
+    state.access.canAddToCart || state.supervisorAvailable;
+  // 整理模式只在管理入口可用时生效；权限消失时自动失效，
   // 卡片不会停在「点了不加购」的状态。
-  const organizeActive = organizing && state.access.canManage;
+  const organizeActive = organizing && manageAvailable;
   const loading = state.kind === "loading";
   // 有分类（Categories 非空）才显示分类栏；搜索框不看有没有分类，一直都在（与 WPF 一致）。
   const hasCategories = state.categories.length > 0;
@@ -295,7 +301,7 @@ export function SpecialProductsScreen({
                 testID="special-products-refresh-local"
                 tone="quiet"
               />
-              {state.access.canManage ? (
+              {manageAvailable ? (
                 <>
                   <PosButton
                     disabled={managementLocked}
@@ -330,9 +336,23 @@ export function SpecialProductsScreen({
                       organizeActive ? t("organize.done") : t("organize.start")
                     }
                     onPress={() => {
-                      // 「已在购物车」视图不能排序，进入整理时先关掉它，直接看到当前分类。
-                      if (!organizeActive) presenter.setInCartOnly(false);
-                      setOrganizing(!organizeActive);
+                      if (organizeActive) {
+                        setOrganizing(false);
+                        return;
+                      }
+                      const enter = () => {
+                        // 「已在购物车」视图不能排序，进入整理时先关掉它，直接看到当前分类。
+                        presenter.setInCartOnly(false);
+                        setOrganizing(true);
+                      };
+                      if (state.access.canManage) {
+                        enter();
+                        return;
+                      }
+                      // 没有管理权限：先请主管扫码，通过才进入整理（与 WPF 一致）。
+                      void presenter.requestOrganize().then((granted) => {
+                        if (granted) enter();
+                      });
                     }}
                     size="medium"
                     testID="special-products-organize"
@@ -358,7 +378,7 @@ export function SpecialProductsScreen({
             counts={state.categoryCounts}
             onSelect={(selection) => presenter.selectCategory(selection)}
             selectedCategoryId={state.selectedCategoryId}
-            showMaintainHint={state.access.canManage}
+            showMaintainHint={manageAvailable}
             t={t}
           />
         ) : null}
@@ -450,7 +470,7 @@ export function SpecialProductsScreen({
                   testID="special-products-loading"
                 />
               ) : null}
-              {state.access.canAddToCart && visibleItems.length > 0 ? (
+              {addToCartAvailable && visibleItems.length > 0 ? (
                 <Text numberOfLines={1} style={styles.sectionHint}>
                   {t("catalog.tapHint")}
                 </Text>
@@ -501,7 +521,7 @@ export function SpecialProductsScreen({
               numColumns={columns}
               renderItem={({ item, index }) => (
                 <SpecialProductCard
-                  canAddToCart={state.access.canAddToCart}
+                  canAddToCart={addToCartAvailable}
                   // 长按拖动排序只在整理状态下启用，日常状态长按不会抬起卡片。
                   canDrag={organizeActive && !reorderLocked && canReorder}
                   canMoveToCategory={hasCategories}
@@ -576,7 +596,7 @@ export function SpecialProductsScreen({
         </View>
       </View>
 
-      {state.access.canManage ? (
+      {manageAvailable ? (
         <SpecialProductsAddModal
           busy={state.busy}
           candidates={state.candidates}
@@ -595,7 +615,7 @@ export function SpecialProductsScreen({
           visible={addModalVisible}
         />
       ) : null}
-      {state.access.canManage && moveTarget ? (
+      {manageAvailable && moveTarget ? (
         <SpecialProductCategoryMoveSheet
           categories={state.categories}
           currentCategoryId={moveTargetCategoryId}

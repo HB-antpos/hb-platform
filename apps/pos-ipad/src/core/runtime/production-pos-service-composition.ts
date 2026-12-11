@@ -194,7 +194,10 @@ import {
 } from "../../features/shared-held-orders/shared-held-order-publication-worker";
 import { HbposSpecialProductCategoriesApi } from "@hb/pos-api-client/features/special-products/hbpos-special-product-categories-api";
 import { HbposSpecialProductsApi } from "@hb/pos-api-client/features/special-products/hbpos-special-products-api";
-import { SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION } from "@hb/pos-domain/features/special-products/special-products-authorization";
+import {
+  SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
+  SPECIAL_PRODUCTS_MANAGE_PERMISSION,
+} from "@hb/pos-domain/features/special-products/special-products-authorization";
 import { SpecialProductsPresenter } from "../../features/special-products/special-products-presenter";
 import type { SpecialProductsRuntimeFactory } from "../../features/special-products/special-products-runtime";
 import type { LocalSyncHistoryPort } from "@hb/pos-sync/features/sync-history/sync-history-domain";
@@ -1538,11 +1541,48 @@ export function createProductionPosRuntimeServices(
         }
         return session;
       };
+      // 主管为「加购」扫码放行的那一次操作执行期间为 true：下面 addToCart 的权限复核只在这时认主管。
+      let supervisorAddToCartActive = false;
       return new SpecialProductsPresenter({
         storeCode: initialSession.storeCode,
         permissions: initialSession.permissionCodes,
         // route 会马上发布真实网络状态；默认离线可避免首帧误开放管理写操作。
         initialOnline: false,
+        // 没有权限时请主管扫码（与 WPF 一致）；没配主管授权的环境保持「没权限直接拒绝」。
+        authorization: operationAuthorization
+          ? {
+              authorizeAndRun: async (request, operation) => {
+                requireActiveSession();
+                const result = await operationAuthorization.authorizeAndRun(
+                  {
+                    actionId: input.createId(),
+                    permissionCode:
+                      request.permission === "manage"
+                        ? SPECIAL_PRODUCTS_MANAGE_PERMISSION
+                        : SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
+                    screen: "special-products",
+                    action: request.action,
+                  },
+                  async () => {
+                    // 等主管扫码期间锁屏 / 换人：会话已变，不再执行。
+                    requireActiveSession();
+                    const addToCart = request.permission === "add-to-cart";
+                    if (addToCart) supervisorAddToCartActive = true;
+                    try {
+                      await operation();
+                    } finally {
+                      if (addToCart) supervisorAddToCartActive = false;
+                    }
+                  },
+                );
+                if (result.authorized) return "authorized";
+                return result.reason === "CANCELLED" ||
+                  result.reason === "REVOKED"
+                  ? "cancelled"
+                  : "denied";
+              },
+            }
+          : null,
         // 「已在购物车」标签与卡片角标：只数当前购物车里的销售行（退货行不算），同一商品多行相加。
         cartQuantities: () => {
           requireActiveSession();
@@ -1700,7 +1740,9 @@ export function createProductionPosRuntimeServices(
         addToCart: {
           add: async (item) => {
             const session = assertStore(item.storeCode);
+            // 自己有加购权限，或者这一次是主管刚扫码放行的；两者都不是就拒绝。
             if (
+              !supervisorAddToCartActive &&
               !session.permissionCodes.includes(
                 SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
               )
