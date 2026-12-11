@@ -1,11 +1,34 @@
 package com.hbweb.deviceagent.kiosk
 
+import com.hbweb.deviceagent.core.KioskState
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KioskHomeMathTest {
+  @Test
+  fun `接着电源才自动进收银_没接就停在桌面页`() {
+    assertTrue(KioskHomeMath.autoLaunches(policyOn = true, cashierInstalled = true, state = KioskState.LOCKED, pluggedIn = true))
+    assertFalse(KioskHomeMath.autoLaunches(policyOn = true, cashierInstalled = true, state = KioskState.LOCKED, pluggedIn = false))
+  }
+
+  @Test
+  fun `读不到电源状态时照旧自动进收银`() {
+    assertTrue(KioskHomeMath.autoLaunches(policyOn = true, cashierInstalled = true, state = KioskState.LOCKED, pluggedIn = null))
+  }
+
+  @Test
+  fun `接着电源也要策略开着_收银装好_正锁着`() {
+    assertFalse(KioskHomeMath.autoLaunches(policyOn = false, cashierInstalled = true, state = KioskState.LOCKED, pluggedIn = true))
+    assertFalse(KioskHomeMath.autoLaunches(policyOn = true, cashierInstalled = false, state = KioskState.LOCKED, pluggedIn = true))
+    for (state in KioskState.entries.filter { it != KioskState.LOCKED }) {
+      assertFalse("$state", KioskHomeMath.autoLaunches(policyOn = true, cashierInstalled = true, state = state, pluggedIn = true))
+    }
+  }
+
   @Test
   fun `倒计时秒数向上取整_到点才显示0`() {
     assertEquals(10, KioskHomeMath.secondsLeft(0, 10_000))

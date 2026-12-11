@@ -3,13 +3,17 @@ package com.hbweb.deviceagent.kiosk
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +22,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.DateFormat
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -54,6 +59,7 @@ import kotlin.math.max
  *
  * 版式（12-07 定的设计图 A「收银同款」）：藏青顶栏（门店、时钟、状态），橙色「开始收银」大块带自动进入倒计时，
  * 旁边一列其余入口；没有网络、维护中时在上面横一条说明要做什么；最下面「检查这台平板」和要按住 2 秒的「总部解锁」。
+ * 没接电源时不自动进收银，停在这一页（见 KioskHomeMath.autoLaunches）。
  */
 class KioskHomeActivity : Activity() {
   private lateinit var store: AgentStore
@@ -79,6 +85,17 @@ class KioskHomeActivity : Activity() {
   /** 自动进收银的起点和到点时刻（SystemClock.uptimeMillis，与 Handler 同一个时钟）；0 表示没在倒计时。 */
   private var autoLaunchStartAt = 0L
   private var autoLaunchDueAt = 0L
+  /** 接没接电源；系统没给出来为 null。只在页面停在前台时跟着系统更新。 */
+  private var pluggedIn: Boolean? = null
+  /** 停在桌面页时插上或拔掉电源：插上从 60 秒开始倒计时，拔掉马上停。电量、温度变了也会收到，不理会。 */
+  private val powerReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      val now = readPlugged(intent)
+      if (now == pluggedIn) return
+      pluggedIn = now
+      scheduleAutoLaunch(IDLE_MS)
+    }
+  }
   private var cashierInstalled = false
   private var lastTilesHeight = 0
 
@@ -121,6 +138,7 @@ class KioskHomeActivity : Activity() {
     controller.onHomeResumed(this)
     controller.refreshMaintenance()
     render()
+    watchPower()
     scheduleAutoLaunch(if (firstResume) FIRST_IDLE_MS else IDLE_MS)
     firstResume = false
   }
@@ -128,6 +146,7 @@ class KioskHomeActivity : Activity() {
   override fun onPause() {
     handler.removeCallbacks(autoLaunch)
     handler.removeCallbacks(countdownTick)
+    unwatchPower()
     super.onPause()
   }
 
@@ -164,7 +183,7 @@ class KioskHomeActivity : Activity() {
     autoLaunchDueAt = 0
     val home = controller.homeEntries()
     // 只在桌面页上自动回收银：店员停在浏览器、设置里时不抢前台（管家不从后台拉界面）。
-    if (home.autoLaunchCashier && home.cashier && home.state == KioskState.LOCKED) {
+    if (KioskHomeMath.autoLaunches(home.autoLaunchCashier, home.cashier, home.state, pluggedIn)) {
       val now = SystemClock.uptimeMillis()
       autoLaunchStartAt = now
       autoLaunchDueAt = now + delayMs
@@ -180,6 +199,31 @@ class KioskHomeActivity : Activity() {
     autoLaunchDueAt = 0
     renderCountdown()
   }
+
+  /**
+   * 开始盯电源。电池广播是粘性的，注册时就把当前状态交回来，所以排倒计时之前已经知道接没接电源。
+   * 不用「接上 / 断开电源」那两条广播：它们不带当前状态，收到时粘性广播可能还是旧的。
+   */
+  private fun watchPower() {
+    pluggedIn = try {
+      registerReceiver(powerReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::readPlugged)
+    } catch (error: RuntimeException) {
+      // 桌面页不能因为读不到电源而起不来：当作不知道，照旧自动进收银。
+      Log.w(TAG, "桌面页读不到电源状态", error)
+      null
+    }
+  }
+
+  private fun unwatchPower() {
+    try {
+      unregisterReceiver(powerReceiver)
+    } catch (error: IllegalArgumentException) {
+      // 没注册上。
+    }
+  }
+
+  private fun readPlugged(intent: Intent): Boolean? =
+    if (intent.hasExtra(BatteryManager.EXTRA_PLUGGED)) intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 else null
 
   // ---------------------------------------------------------------- 刷新内容
 
@@ -588,7 +632,8 @@ class KioskHomeActivity : Activity() {
   }
 
   private companion object {
-    /** 桌面页上没人碰多久自动回收银。 */
+    const val TAG = "DeviceAgent"
+    /** 桌面页上没人碰多久自动回收银（接着电源时）。 */
     const val IDLE_MS = 60_000L
     /** 开机后桌面页第一次出现时，留一点时间给店员点别的入口。 */
     const val FIRST_IDLE_MS = 10_000L
