@@ -49,7 +49,7 @@ describe("SpecialProductsScreen", () => {
     mockPlayTouchSound.mockClear();
   });
 
-  it("离线显示本地列表并允许加购，但所有管理写操作禁用且触控至少 44pt", async () => {
+  it("离线显示本地列表并允许加购，要联网的管理操作禁用，但能进入整理做本机排序，触控至少 44pt", async () => {
     const presenter = new ScreenPresenter({
       items: [product("A"), product("B")],
       online: false,
@@ -59,7 +59,7 @@ describe("SpecialProductsScreen", () => {
       <SpecialProductsScreen onBack={onBack} presenter={presenter} />,
     );
 
-    // 卡片整卡即可加购（触屏目标），离线时管理写操作仍禁用
+    // 卡片整卡即可加购（触屏目标），离线时要请求服务器的管理写操作仍禁用
     const cardA = screen.getByTestId("special-product-card-A");
     expect(cardA).toBeTruthy();
     expect(screen.getByTestId("special-products-offline-note")).toBeTruthy();
@@ -74,13 +74,9 @@ describe("SpecialProductsScreen", () => {
     expect(cardA.props.accessibilityState).toEqual({ disabled: false });
     expect(download.props.accessibilityState).toEqual({ disabled: true });
     expect(addProduct.props.accessibilityState).toEqual({ disabled: true });
-    // 「整理」与其他管理操作同条件：离线时禁用，点了也进不去
-    expect(organize.props.accessibilityState).toEqual({ disabled: true });
-    await fireEvent.press(organize);
-    expect(
-      screen.queryByTestId("special-products-organize-banner"),
-    ).toBeNull();
-    // 日常状态下卡片底部没有 ↑ / ↓ / 取消标记（整理中掉线的禁用态见下一条用例）
+    // 「整理」离线也能进：本机排序不需要在线（与 WPF 一致）
+    expect(organize.props.accessibilityState).toEqual({ disabled: false });
+    // 日常状态下卡片底部没有 ↑ / ↓ / 取消标记
     expect(screen.queryByTestId("special-products-remove-A")).toBeNull();
     expect(screen.queryByTestId("special-products-move-down-A")).toBeNull();
     // 每行 5 个卡片：卡片宽度按 5 列计算（19.2% × 5 + 4 个 10pt 间距）
@@ -106,6 +102,30 @@ describe("SpecialProductsScreen", () => {
     await fireEvent.press(download);
     expect(presenter.downloadCalls).toBe(0);
 
+    // 离线进入整理：↑ ↓ / 移到最前可用（只写本机），取消标记仍禁用
+    await fireEvent.press(organize);
+    expect(
+      screen.getByTestId("special-products-organize-banner"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("special-products-move-down-A").props
+        .accessibilityState,
+    ).toEqual({ disabled: false });
+    expect(
+      screen.getByTestId("special-products-move-front-B").props
+        .accessibilityState,
+    ).toEqual({ disabled: false });
+    expect(
+      screen.getByTestId("special-products-remove-A").props.accessibilityState,
+    ).toEqual({ disabled: true });
+    await fireEvent.press(screen.getByTestId("special-products-move-down-A"));
+    await fireEvent.press(screen.getByTestId("special-products-move-front-B"));
+    await fireEvent.press(screen.getByTestId("special-products-remove-A"));
+    expect(presenter.reorderCalls).toEqual([{ productCode: "A", delta: 1 }]);
+    expect(presenter.moveToFrontCalls).toEqual(["B"]);
+    expect(presenter.markCalls).toEqual([]);
+    await fireEvent.press(screen.getByTestId("special-products-organize"));
+
     const back = screen.getByTestId("special-products-back");
     expect(StyleSheet.flatten(back.props.style).minHeight).toBeGreaterThanOrEqual(
       SPECIAL_PRODUCTS_MIN_TOUCH_TARGET,
@@ -115,7 +135,7 @@ describe("SpecialProductsScreen", () => {
     await screen.unmount();
   });
 
-  it("整理中掉线：↑ / ↓ / 取消标记禁用且至少 44pt，卡片不加购，但仍可退出整理", async () => {
+  it("整理中掉线：取消标记禁用、↑ ↓ 仍可用（本机排序），按钮至少 44pt，卡片不加购，仍可退出整理", async () => {
     const presenter = new ScreenPresenter({
       items: [product("A"), product("B")],
       online: true,
@@ -138,15 +158,16 @@ describe("SpecialProductsScreen", () => {
       );
     }
     expect(remove.props.accessibilityState).toEqual({ disabled: true });
-    expect(moveDown.props.accessibilityState).toEqual({ disabled: true });
+    // 没有分类 = 「全部」视图：排序只写本机，掉线后照样能排
+    expect(moveDown.props.accessibilityState).toEqual({ disabled: false });
     await fireEvent.press(remove);
     await fireEvent.press(moveDown);
     expect(presenter.markCalls).toEqual([]);
-    expect(presenter.reorderCalls).toEqual([]);
+    expect(presenter.reorderCalls).toEqual([{ productCode: "A", delta: 1 }]);
 
-    // 仍在整理状态：卡片既不能拖也不加购
+    // 仍在整理状态：卡片只承接长按拖动，点一下不加购
     const cardA = screen.getByTestId("special-product-card-A");
-    expect(cardA.props.accessibilityState).toEqual({ disabled: true });
+    expect(cardA.props.accessibilityState).toEqual({ disabled: false });
     await fireEvent.press(cardA);
     expect(presenter.addToCartCalls).toEqual([]);
 
@@ -671,7 +692,7 @@ describe("SpecialProductsScreen", () => {
       { categoryId: "C2", productCode: "C", sortOrder: 0 },
     ];
 
-    it("没有任何分类时不显示分类栏与搜索框，网格仍是 5 列，整理里没有「移到分类」", async () => {
+    it("没有任何分类时不显示分类栏，搜索框照常显示，网格仍是 5 列，整理里没有「移到分类」", async () => {
       const presenter = new ScreenPresenter({
         items: [product("A"), product("B")],
         online: true,
@@ -681,7 +702,15 @@ describe("SpecialProductsScreen", () => {
       );
 
       expect(screen.queryByTestId("special-products-category-rail")).toBeNull();
-      expect(screen.queryByTestId("special-products-filter-input")).toBeNull();
+      // 搜索框不看有没有分类（与 WPF 的筛选框一致）
+      expect(screen.getByTestId("special-products-filter-input")).toBeTruthy();
+      await fireEvent.changeText(
+        screen.getByTestId("special-products-filter-input"),
+        "item-B",
+      );
+      expect(screen.queryByTestId("special-product-card-A")).toBeNull();
+      expect(screen.getByTestId("special-product-card-B")).toBeTruthy();
+      await fireEvent.press(screen.getByTestId("special-products-filter-clear"));
       expect(
         StyleSheet.flatten(
           screen.getByTestId("special-product-card-A-shell").props.style,
@@ -1150,6 +1179,156 @@ describe("SpecialProductsScreen", () => {
       expect(presenter.moveToCalls).toEqual([{ productCode: "A", toIndex: 4 }]);
       await screen.unmount();
     });
+
+    it("整理模式：卡片显示「第 N 位 · 分类」，移到最前调用 presenter，首位禁用", async () => {
+      const presenter = new ScreenPresenter({
+        assignments,
+        categories,
+        items: ["A", "B", "C", "D"].map((code) => product(code)),
+        online: true,
+      });
+      const screen = await render(
+        <SpecialProductsScreen presenter={presenter} />,
+      );
+      await fireEvent.press(screen.getByTestId("special-products-organize"));
+
+      expect(
+        screen.getByTestId("special-product-card-placement-A").props.children,
+      ).toBe("第 1 位 · Balloons");
+      expect(
+        screen.getByTestId("special-product-card-placement-C").props.children,
+      ).toBe("第 3 位 · Cards");
+      expect(
+        screen.getByTestId("special-product-card-placement-D").props.children,
+      ).toBe("第 4 位 · 未分类");
+
+      // 搜索结果里的序号没有意义：只显示分类名
+      await fireEvent.changeText(
+        screen.getByTestId("special-products-filter-input"),
+        "item-C",
+      );
+      expect(
+        screen.getByTestId("special-product-card-placement-C").props.children,
+      ).toBe("Cards");
+      await fireEvent.press(screen.getByTestId("special-products-filter-clear"));
+
+      const frontA = screen.getByTestId("special-products-move-front-A");
+      const frontC = screen.getByTestId("special-products-move-front-C");
+      expect(frontA.props.accessibilityState).toEqual({ disabled: true });
+      expect(frontC.props.accessibilityState).toEqual({ disabled: false });
+      expect(frontC.props.accessibilityLabel).toBe("移到最前");
+      expect(
+        StyleSheet.flatten(frontC.props.style).minHeight,
+      ).toBeGreaterThanOrEqual(SPECIAL_PRODUCTS_MIN_TOUCH_TARGET);
+      await fireEvent.press(frontC);
+      expect(presenter.moveToFrontCalls).toEqual(["C"]);
+      await screen.unmount();
+    });
+
+    it("选中真实分类时离线不能排序（顺序由服务器统一），回到全部又可以", async () => {
+      const presenter = new ScreenPresenter({
+        assignments,
+        categories,
+        items: ["A", "B", "C", "D"].map((code) => product(code)),
+        online: false,
+        selectedCategoryId: "C1",
+      });
+      const screen = await render(
+        <SpecialProductsScreen presenter={presenter} />,
+      );
+      await fireEvent.press(screen.getByTestId("special-products-organize"));
+
+      expect(
+        screen.getByTestId("special-products-move-down-A").props
+          .accessibilityState,
+      ).toEqual({ disabled: true });
+      expect(
+        screen.getByTestId("special-products-move-front-B").props
+          .accessibilityState,
+      ).toEqual({ disabled: true });
+      expect(
+        screen.getByTestId("special-product-card-A").props.accessibilityState,
+      ).toEqual({ disabled: true });
+
+      await fireEvent.press(screen.getByTestId("special-products-category-all"));
+      expect(
+        screen.getByTestId("special-products-move-down-A").props
+          .accessibilityState,
+      ).toEqual({ disabled: false });
+      await screen.unmount();
+    });
+
+    it("已在购物车：卡片显示数量角标，标签跨分类筛选，选分类或进入整理即关闭", async () => {
+      const presenter = new ScreenPresenter({
+        assignments,
+        cartQuantities: new Map([
+          ["B", 2],
+          ["D", 1.5],
+        ]),
+        categories,
+        items: ["A", "B", "C", "D"].map((code) => product(code)),
+        online: true,
+      });
+      const screen = await render(
+        <SpecialProductsScreen presenter={presenter} />,
+      );
+
+      expect(screen.queryByTestId("special-product-card-cart-A")).toBeNull();
+      expect(
+        screen.getByTestId("special-product-card-cart-B").props
+          .accessibilityLabel,
+      ).toBe("购物车里 2 件");
+      expect(screen.getByText("×2")).toBeTruthy();
+      expect(screen.getByText("×1.5")).toBeTruthy();
+
+      const chip = screen.getByTestId("special-products-filter-in-cart");
+      expect(chip.props.accessibilityLabel).toBe("已在购物车 2");
+      expect(chip.props.accessibilityState).toMatchObject({ selected: false });
+      expect(
+        StyleSheet.flatten(chip.props.style).minHeight,
+      ).toBeGreaterThanOrEqual(SPECIAL_PRODUCTS_MIN_TOUCH_TARGET);
+      await fireEvent.press(chip);
+      expect(presenter.inCartOnlyCalls).toEqual([true]);
+      // 跨分类：B 在 Balloons、D 未分类，都留下；其余隐藏
+      expect(screen.queryByTestId("special-product-card-A")).toBeNull();
+      expect(screen.getByTestId("special-product-card-B")).toBeTruthy();
+      expect(screen.getByTestId("special-product-card-D")).toBeTruthy();
+      expect(
+        screen.getByTestId("special-products-filter-in-cart").props
+          .accessibilityState,
+      ).toMatchObject({ selected: true });
+
+      // 选分类 = 回到按分类浏览
+      await fireEvent.press(screen.getByTestId("special-products-category-C2"));
+      expect(screen.getByTestId("special-product-card-C")).toBeTruthy();
+      expect(screen.queryByTestId("special-product-card-B")).toBeNull();
+
+      // 进入整理：先关掉筛选，标签也收起（该视图不能排序）
+      await fireEvent.press(
+        screen.getByTestId("special-products-filter-in-cart"),
+      );
+      await fireEvent.press(screen.getByTestId("special-products-organize"));
+      expect(presenter.inCartOnlyCalls).toEqual([true, true, false]);
+      expect(
+        screen.queryByTestId("special-products-filter-in-cart"),
+      ).toBeNull();
+      await screen.unmount();
+    });
+
+    it("购物车里没有特殊商品时不显示「已在购物车」标签和角标", async () => {
+      const presenter = new ScreenPresenter({
+        items: [product("A")],
+        online: true,
+      });
+      const screen = await render(
+        <SpecialProductsScreen presenter={presenter} />,
+      );
+      expect(
+        screen.queryByTestId("special-products-filter-in-cart"),
+      ).toBeNull();
+      expect(screen.queryByTestId("special-product-card-cart-A")).toBeNull();
+      await screen.unmount();
+    });
   });
 });
 
@@ -1161,7 +1340,10 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
   }[] = [];
   public readonly selectCalls: string[] = [];
   public readonly searchTexts: string[] = [];
+  public readonly moveToFrontCalls: string[] = [];
+  public readonly inCartOnlyCalls: boolean[] = [];
   private requestedSelection = "all";
+  private requestedInCartOnly = false;
   public downloadCalls = 0;
   public readonly markCalls: {
     productCode: string;
@@ -1184,6 +1366,7 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
     options: Partial<{
       assignments: readonly SpecialProductCategoryAssignment[];
       candidates: readonly SpecialProductItem[];
+      cartQuantities: ReadonlyMap<string, number>;
       categories: readonly SpecialProductCategory[];
       items: readonly SpecialProductItem[];
       online: boolean;
@@ -1204,8 +1387,11 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
       assignments: options.assignments ?? [],
       busy: false,
       candidates: options.candidates ?? [],
+      cartQuantities: options.cartQuantities ?? new Map(),
       categories: options.categories ?? [],
       categoryCounts: { all: 0, byCategory: {}, uncategorized: 0 },
+      inCartCount: 0,
+      inCartOnly: false,
       items: options.items ?? [],
       kind: "ready",
       online: options.online ?? false,
@@ -1223,7 +1409,9 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
   private derive(): void {
     const view = deriveSpecialProductsCategoryView({
       assignments: this.state.assignments,
+      cartQuantities: this.state.cartQuantities,
       categories: this.state.categories,
+      inCartOnly: this.requestedInCartOnly,
       items: this.state.items,
       search: this.state.search,
       selection: this.requestedSelection,
@@ -1231,6 +1419,8 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
     this.state = {
       ...this.state,
       categoryCounts: view.counts,
+      inCartCount: view.inCartCount,
+      inCartOnly: view.inCartOnly,
       selectedCategoryId: view.selectedCategoryId,
       visibleItems: view.visibleItems,
     };
@@ -1239,9 +1429,21 @@ class ScreenPresenter implements SpecialProductsScreenPresenter {
   public selectCategory(selection: string): void {
     this.selectCalls.push(selection);
     this.requestedSelection = selection;
+    this.requestedInCartOnly = false;
     this.state = { ...this.state, search: "" };
     this.derive();
     for (const listener of this.listeners) listener();
+  }
+
+  public setInCartOnly(inCartOnly: boolean): void {
+    this.inCartOnlyCalls.push(inCartOnly);
+    this.requestedInCartOnly = inCartOnly;
+    this.derive();
+    for (const listener of this.listeners) listener();
+  }
+
+  public async moveToFront(productCode: string): Promise<void> {
+    this.moveToFrontCalls.push(productCode);
   }
 
   public setSearch(search: string): void {

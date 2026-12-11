@@ -18,10 +18,18 @@ export type SpecialProductCategoryCounts = Readonly<{
 export type SpecialProductsCategoryView = Readonly<{
   /** 实际生效的选中项（已处理「分类被删除 / 未分类为空 / 没有分类」的回退）。 */
   selectedCategoryId: SpecialProductCategorySelection;
-  /** 页面网格要显示的商品：先看搜索，没有搜索词时按选中分类。 */
+  /** 页面网格要显示的商品：先看「已在购物车」与搜索，都没有时按选中分类。 */
   visibleItems: readonly SpecialProductItem[];
   counts: SpecialProductCategoryCounts;
+  /** 特殊商品里当前已在购物车的种数（「已在购物车」标签上的数字）。 */
+  inCartCount: number;
+  /** 实际生效的「只看已在购物车」：购物车里没有任何特殊商品时自动失效。 */
+  inCartOnly: boolean;
 }>;
+
+/** 空购物车：没有接入购物车读取时的默认值。 */
+export const EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES: ReadonlyMap<string, number> =
+  new Map();
 
 export const EMPTY_SPECIAL_PRODUCT_CATEGORY_COUNTS: SpecialProductCategoryCounts =
   Object.freeze({ all: 0, uncategorized: 0, byCategory: Object.freeze({}) });
@@ -32,7 +40,9 @@ export const EMPTY_SPECIAL_PRODUCT_CATEGORY_COUNTS: SpecialProductCategoryCounts
  * 规则（与产品约定一致）：
  * - 归属只在「商品当前仍是本机特殊商品」时才算（取消标记不删归属行，重新标记回到原分类）；
  * - 没有任何分类 → 一切与分类功能上线前完全一致：选中项恒为全部、列表 = 本机顺序；
+ * - 「只看已在购物车」开启 → 在「全部」特殊商品里取已在购物车的（跨分类，与 WPF 一致）；
  * - 搜索词非空 → 始终在「全部」特殊商品里过滤，不受当前分类限制，顺序沿用本机顺序；
+ *   与「只看已在购物车」同时开启时两者取交集；
  * - 选中真实分类 → 该分类的商品，按服务器分类内顺序（sortOrder，再按商品编码稳定排序）；
  * - 选中「全部」「未分类」 → 本机顺序（不提供服务器排序）。
  */
@@ -43,9 +53,20 @@ export function deriveSpecialProductsCategoryView(
     assignments: readonly SpecialProductCategoryAssignment[];
     selection: SpecialProductCategorySelection;
     search: string;
+    /** 购物车里各商品（销售行）的数量；不传 = 空购物车。 */
+    cartQuantities?: ReadonlyMap<string, number>;
+    /** 用户是否点开了「已在购物车」标签。 */
+    inCartOnly?: boolean;
   }>,
 ): SpecialProductsCategoryView {
   const { items, categories, assignments, search } = input;
+  const cartQuantities =
+    input.cartQuantities ?? EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES;
+  const isInCart = (item: SpecialProductItem) =>
+    (cartQuantities.get(item.productCode) ?? 0) > 0;
+  const inCartCount = items.filter(isInCart).length;
+  // 购物车里已经没有特殊商品时标签会隐藏，筛选也跟着失效，避免停在一张空列表上。
+  const inCartOnly = input.inCartOnly === true && inCartCount > 0;
   const categoryIds = new Set(categories.map((category) => category.categoryId));
   const itemCodes = new Set(items.map((item) => item.productCode));
 
@@ -83,13 +104,19 @@ export function deriveSpecialProductsCategoryView(
   }
 
   const tokens = searchTokens(search);
-  if (tokens.length > 0) {
+  if (inCartOnly || tokens.length > 0) {
     return Object.freeze({
       selectedCategoryId,
       visibleItems: Object.freeze(
-        items.filter((item) => matchesSearch(item, tokens)),
+        items.filter(
+          (item) =>
+            (!inCartOnly || isInCart(item)) &&
+            (tokens.length === 0 || matchesSearch(item, tokens)),
+        ),
       ),
       counts,
+      inCartCount,
+      inCartOnly,
     });
   }
 
@@ -117,7 +144,44 @@ export function deriveSpecialProductsCategoryView(
     visibleItems:
       visibleItems === items ? items : Object.freeze([...visibleItems]),
     counts,
+    inCartCount,
+    inCartOnly,
   });
+}
+
+/**
+ * 某个分类在服务器快照里的完整顺序（sortOrder，再按商品编码稳定排序）。
+ * 快照里的归属已经是服务器「当前仍是特殊商品」的全集，可能比本机列表多（本机还没下载到的商品）；
+ * 分类内排序必须在这份完整顺序上挪动，发给服务器的才是它要求的「全部商品的一个排列」。
+ */
+export function specialProductCategoryServerOrder(
+  assignments: readonly SpecialProductCategoryAssignment[],
+  categoryId: string,
+): string[] {
+  return assignments
+    .filter((assignment) => assignment.categoryId === categoryId)
+    .sort(
+      (left, right) =>
+        left.sortOrder - right.sortOrder ||
+        left.productCode.localeCompare(right.productCode),
+    )
+    .map((assignment) => assignment.productCode);
+}
+
+/** 商品编码 → 所在分类；只算指向现存分类的归属。整理模式的卡片用它显示「在哪个分类」。 */
+export function mapSpecialProductCategoryByProduct(
+  categories: readonly SpecialProductCategory[],
+  assignments: readonly SpecialProductCategoryAssignment[],
+): ReadonlyMap<string, SpecialProductCategory> {
+  const byId = new Map(
+    categories.map((category) => [category.categoryId, category]),
+  );
+  const result = new Map<string, SpecialProductCategory>();
+  for (const assignment of assignments) {
+    const category = byId.get(assignment.categoryId);
+    if (category) result.set(assignment.productCode, category);
+  }
+  return result;
 }
 
 /** 搜索词按空白拆成多个关键词，要求全部命中（不区分大小写）。 */

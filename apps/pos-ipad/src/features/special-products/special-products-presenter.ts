@@ -21,7 +21,9 @@ import {
 import {
   applySubsetOrder,
   deriveSpecialProductsCategoryView,
+  EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES,
   EMPTY_SPECIAL_PRODUCT_CATEGORY_COUNTS,
+  specialProductCategoryServerOrder,
   type SpecialProductCategoryCounts,
 } from "./special-product-categories-view";
 
@@ -37,6 +39,12 @@ import type { CartAddDisposition } from "@/features/sales/domain";
 export interface SpecialProductsCartPort {
   add(item: SpecialProductItem): Promise<CartAddDisposition>;
 }
+
+/**
+ * 服务端说「这个商品已经不是特殊商品」（别的收银机 / 手机刚取消了标记）。
+ * 与分类被删除一样，说明本机快照已过期，要立刻刷新（WPF 的 StaleCategoryErrorCodes 同口径）。
+ */
+const SPECIAL_PRODUCT_NOT_SPECIAL_CODE = "SPECIAL_PRODUCT_NOT_SPECIAL";
 
 export type SpecialProductsFeedbackEvent = Readonly<{
   kind:
@@ -74,9 +82,15 @@ export type SpecialProductsState = Readonly<{
   assignments: readonly SpecialProductCategoryAssignment[];
   busy: boolean;
   candidates: readonly SpecialProductItem[];
+  /** 购物车里各商品（销售行）的数量，进页面 / 刷新时读一次；卡片角标与「已在购物车」标签都用它。 */
+  cartQuantities: ReadonlyMap<string, number>;
   /** 分类栏各行的数量（只数本机仍是特殊商品的）。 */
   categoryCounts: SpecialProductCategoryCounts;
   categories: readonly SpecialProductCategory[];
+  /** 特殊商品里当前已在购物车的种数；0 时页面不显示「已在购物车」标签。 */
+  inCartCount: number;
+  /** 是否只看已在购物车的特殊商品（跨分类）；购物车里没有特殊商品时自动为 false。 */
+  inCartOnly: boolean;
   /** 本机全部特殊商品（本机顺序）；搜索、加购、取消标记都基于它。 */
   items: readonly SpecialProductItem[];
   kind: "idle" | "loading" | "ready" | "unauthorized" | "failed";
@@ -88,12 +102,17 @@ export type SpecialProductsState = Readonly<{
   /** 实际生效的选中项：'all' | 'uncategorized' | 分类 id（已处理各种回退）。 */
   selectedCategoryId: SpecialProductCategorySelection;
   statusCode: SpecialProductsStatusCode | null;
-  /** 页面网格要显示的商品（搜索优先，其次按选中分类）；没有分类时等于 items。 */
+  /** 页面网格要显示的商品（「已在购物车」与搜索优先，其次按选中分类）；都没有且没有分类时等于 items。 */
   visibleItems: readonly SpecialProductItem[];
 }>;
 
 export type SpecialProductsPresenterOptions = Readonly<{
   addToCart: SpecialProductsCartPort;
+  /**
+   * 读当前购物车里各商品（销售行）的数量（可选）：不提供时没有「已在购物车」标签和卡片角标。
+   * 加购成功后路由会回到收银台、本页实例销毁，所以只在进页面 / 刷新时读，不需要订阅购物车。
+   */
+  cartQuantities?: () => ReadonlyMap<string, number>;
   /**
    * 分店级特殊商品分类（可选）：不提供时一切行为与分类功能上线前完全一致。
    * 独立于 remote / repository 两个既有端口，手持 POS 共用的端口因此保持不变。
@@ -135,6 +154,8 @@ export class SpecialProductsPresenter {
   // 用户请求的选中项（持久化到本机）；对外暴露的 state.selectedCategoryId 是它经回退后的生效值。
   private requestedSelection: SpecialProductCategorySelection =
     SPECIAL_PRODUCT_CATEGORY_ALL;
+  // 用户是否点开了「已在购物车」标签；对外的 state.inCartOnly 是它经回退后的生效值。
+  private requestedInCartOnly = false;
   // 本机记住的选中项只在首次 load 读取一次；用户在读取完成前已手动选择则以用户为准。
   private selectionRestored = false;
   private selectionTouched = false;
@@ -152,8 +173,11 @@ export class SpecialProductsPresenter {
       assignments: [],
       busy: false,
       candidates: [],
+      cartQuantities: EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES,
       categories: [],
       categoryCounts: EMPTY_SPECIAL_PRODUCT_CATEGORY_COUNTS,
+      inCartCount: 0,
+      inCartOnly: false,
       items: [],
       kind: "idle",
       online: options.initialOnline,
@@ -209,8 +233,18 @@ export class SpecialProductsPresenter {
   }
 
   /**
+   * 「已在购物车」标签：开启后在全部特殊商品里只看已在购物车的（跨分类，与 WPF 一致），
+   * 再点一次或选中任一分类即关闭。纯本地、离线可用。
+   */
+  public setInCartOnly(inCartOnly: boolean): void {
+    if (this.destroyed) return;
+    this.requestedInCartOnly = inCartOnly;
+    this.patch({ statusCode: null }, true);
+  }
+
+  /**
    * 选中分类栏的一行（'all' | 'uncategorized' | 分类 id）：记在本机（按分店），下次进入还原。
-   * 选择分类意味着要浏览该分类，所以同时清空搜索词；不存在的分类 id 忽略。
+   * 选择分类意味着要浏览该分类，所以同时清空搜索词和「已在购物车」筛选；不存在的分类 id 忽略。
    */
   public selectCategory(selection: SpecialProductCategorySelection): void {
     if (this.destroyed || !this.options.categories) return;
@@ -223,6 +257,7 @@ export class SpecialProductsPresenter {
     if (!valid) return;
     this.selectionTouched = true;
     this.requestedSelection = selection;
+    this.requestedInCartOnly = false;
     this.persistSelection(selection);
     this.patch({ search: "", statusCode: null }, true);
   }
@@ -260,6 +295,7 @@ export class SpecialProductsPresenter {
       if (!this.isCurrentLoad(generation)) return;
       this.patch(
         {
+          cartQuantities: this.readCartQuantities(),
           items,
           kind: "ready",
           statusCode: null,
@@ -421,13 +457,8 @@ export class SpecialProductsPresenter {
           await this.refreshCategories().catch(() => undefined);
           throw new SpecialProductsStatusError("assign-conflict");
         }
-        // 分类刚被删除：本机列表已陈旧，先刷新快照再按失败提示。
-        if (
-          hasSpecialProductCategoryErrorCode(
-            error,
-            SPECIAL_PRODUCT_CATEGORY_NOT_FOUND_CODE,
-          )
-        ) {
+        // 分类刚被删除 / 商品刚被取消特殊标记：本机快照已陈旧，先刷新再按失败提示。
+        if (isStaleCategoryTargetError(error)) {
           await this.refreshCategories().catch(() => undefined);
         }
         throw error;
@@ -463,6 +494,13 @@ export class SpecialProductsPresenter {
         isSpecialProduct,
         items,
       );
+      // 服务器快照里的归属只含「当前仍是特殊商品」的：标记 / 取消标记后归属跟着变
+      // （取消 → 从分类里消失；重新标记 → 回到原分类）。这里顺手拉一次，
+      // 否则本机留着旧归属，下一次分类内排序发出去的排列会多一个或少一个商品，被判顺序冲突。
+      // 拉取失败不让已成功的标记变成失败，下次进页面 / 恢复在线会再拉。
+      if (this.options.categories && !this.destroyed) {
+        await this.refreshCategories().catch(() => undefined);
+      }
     });
   }
 
@@ -510,13 +548,19 @@ export class SpecialProductsPresenter {
     });
   }
 
+  /** 移到最前（与 WPF「移到最前」一致）：把商品放到当前视图的第 1 位，规则与拖动相同。 */
+  public moveToFront(productCode: string): Promise<void> {
+    return this.moveTo(productCode, 0);
+  }
+
   /**
-   * 在当前视图（页面实际显示的列表）内执行一次重排并持久化（canManage/online 门禁在 runManagement）：
-   * - 选中真实分类：走服务器 order 接口，productCodes 为该分类当前全部商品的新排列，
+   * 在当前视图（页面实际显示的列表）内执行一次重排并持久化（canManage 门禁在 runManagement）：
+   * - 选中真实分类：走服务器 order 接口（需在线）。发出去的是「服务器快照里该分类的完整顺序」
+   *   挪动后的新排列——本机列表缺个别商品（还没下载到）时也不会少发，避免被服务器判顺序冲突；
    *   成功用返回的快照覆盖本机；409 顺序冲突 → 刷新快照并提示 order-conflict；
-   * - 「全部」「未分类」：沿用本机排序（saveOrder）。「全部」视图 = 完整列表，行为与分类上线前一致；
-   *   「未分类」只重排它自己的商品，其余商品相对位置不变；
-   * - 搜索词非空时视图只是子集合，重排没有明确含义，一律拒绝（页面上 ↑ ↓ / 拖动也已禁用）。
+   * - 「全部」「未分类」：沿用本机排序（saveOrder），只写本机，离线也能用（与 WPF 一致）。
+   *   「全部」视图 = 完整列表，行为与分类上线前一致；「未分类」只重排它自己的商品，其余相对位置不变；
+   * - 搜索词非空或只看「已在购物车」时视图只是子集合，重排没有明确含义，一律拒绝（页面上也已禁用）。
    */
   private reorderInView(
     move: (productCodes: string[]) => string[],
@@ -526,16 +570,21 @@ export class SpecialProductsPresenter {
       categoryOrder ? "category-order-complete" : "reorder-complete",
       "reorder-failed",
       async () => {
-        if (this.state.search.trim().length > 0) {
-          throw new Error("Special product reorder is unavailable while searching.");
+        if (this.state.search.trim().length > 0 || this.state.inCartOnly) {
+          throw new Error("Special product reorder is unavailable while filtering.");
         }
         const viewCodes = this.state.visibleItems.map((item) => item.productCode);
         const reordered = move(viewCodes);
         if (categoryOrder) {
           const categoryId = this.state.selectedCategoryId;
+          // 页面上看得见的商品依次填回它们在服务器完整顺序里占的位置，看不见的不动。
+          const serverOrder = specialProductCategoryServerOrder(
+            this.state.assignments,
+            categoryId,
+          );
           const normalizedOrder = normalizeSpecialProductOrder(
-            reordered,
-            new Set(viewCodes),
+            applySubsetOrder(serverOrder, reordered),
+            new Set(serverOrder),
           );
           if (this.destroyed) return;
           await this.saveCategoryOrder(categoryId, normalizedOrder);
@@ -552,6 +601,8 @@ export class SpecialProductsPresenter {
           normalizedOrder,
         );
       },
+      // 只有分类内顺序要请求服务器；本机排序不要求在线。
+      categoryOrder,
     );
   }
 
@@ -590,6 +641,10 @@ export class SpecialProductsPresenter {
         await this.refreshCategories().catch(() => undefined);
         throw new SpecialProductsStatusError("order-conflict");
       }
+      // 分类刚被删除 / 商品刚被取消特殊标记：同样先刷新快照，再按排序失败提示。
+      if (isStaleCategoryTargetError(error)) {
+        await this.refreshCategories().catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -598,13 +653,15 @@ export class SpecialProductsPresenter {
     successCode: SpecialProductsStatusCode,
     failureCode: SpecialProductsStatusCode,
     operation: () => Promise<void>,
+    // 要请求服务器的写操作（下载、标记、移到分类、分类内排序）必须在线；只写本机的排序传 false。
+    requiresOnline = true,
   ): Promise<void> {
     if (this.destroyed) return Promise.resolve();
     if (!this.state.access.canManage) {
       this.patch({ statusCode: "permission-required" });
       return Promise.resolve();
     }
-    if (!this.state.online) {
+    if (requiresOnline && !this.state.online) {
       this.patch({ statusCode: "online-required" });
       return Promise.resolve();
     }
@@ -732,6 +789,23 @@ export class SpecialProductsPresenter {
       }
     }
     throw new Error("Special product local page limit exceeded.");
+  }
+
+  /** 读购物车数量：只保留数量为正的有限数；读取失败按空购物车处理，不影响商品列表。 */
+  private readCartQuantities(): ReadonlyMap<string, number> {
+    const read = this.options.cartQuantities;
+    if (!read) return EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES;
+    try {
+      const quantities = new Map<string, number>();
+      for (const [productCode, quantity] of read()) {
+        if (Number.isFinite(quantity) && quantity > 0) {
+          quantities.set(productCode, quantity);
+        }
+      }
+      return quantities;
+    } catch {
+      return EMPTY_SPECIAL_PRODUCT_CART_QUANTITIES;
+    }
   }
 
   private isCurrentLoad(generation: number): boolean {
@@ -872,8 +946,8 @@ export class SpecialProductsPresenter {
   }
 
   /**
-   * 合并状态并通知订阅者。items / categories / assignments / search 任一变化（或 rederive）时
-   * 重新派生分类视图（生效的选中项、网格列表、分类栏数量）。
+   * 合并状态并通知订阅者。items / categories / assignments / search / cartQuantities 任一变化
+   * （或 rederive）时重新派生分类视图（生效的选中项、网格列表、分类栏数量、已在购物车）。
    */
   private patch(
     patch: Partial<SpecialProductsState>,
@@ -886,7 +960,8 @@ export class SpecialProductsPresenter {
       "items" in patch ||
       "categories" in patch ||
       "assignments" in patch ||
-      "search" in patch
+      "search" in patch ||
+      "cartQuantities" in patch
     ) {
       const view = deriveSpecialProductsCategoryView({
         items: next.items,
@@ -894,10 +969,14 @@ export class SpecialProductsPresenter {
         assignments: next.assignments,
         selection: this.requestedSelection,
         search: next.search,
+        cartQuantities: next.cartQuantities,
+        inCartOnly: this.requestedInCartOnly,
       });
       next = {
         ...next,
         categoryCounts: view.counts,
+        inCartCount: view.inCartCount,
+        inCartOnly: view.inCartOnly,
         selectedCategoryId: view.selectedCategoryId,
         visibleItems: view.visibleItems,
       };
@@ -930,6 +1009,17 @@ class SpecialProductsStatusError extends Error {
     super(statusCode);
     this.name = "SpecialProductsStatusError";
   }
+}
+
+/** 分类被删除 / 商品已不是特殊商品：本机快照过期，需要刷新。 */
+function isStaleCategoryTargetError(error: unknown): boolean {
+  return (
+    hasSpecialProductCategoryErrorCode(
+      error,
+      SPECIAL_PRODUCT_CATEGORY_NOT_FOUND_CODE,
+    ) ||
+    hasSpecialProductCategoryErrorCode(error, SPECIAL_PRODUCT_NOT_SPECIAL_CODE)
+  );
 }
 
 function freezeStoreItems(
