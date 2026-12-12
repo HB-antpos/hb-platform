@@ -112,6 +112,7 @@
     "saved": "Product information saved.",
     "saveFailed": "Save failed.",
     "finishCurrentAction": "Saving or printing is in progress. Please wait before leaving.",
+    "printWaitForSave": "Saving the price. Print again once it is saved.",
     "emptyStorePrice": "There is no store price record for this product.",
     "emptyPrompt": "Enter a barcode, item no. or product code to start.",
     "cameraTip": "Align the barcode with the centre of the frame.",
