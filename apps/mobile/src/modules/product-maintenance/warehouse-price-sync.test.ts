@@ -796,9 +796,14 @@ async function runManualPrintRegression() {
   };
   const discountCalls: unknown[][] = [];
   const messages: string[] = [];
+  const manualDetail = { ...withDiscount, multiCodes: [{ barcode: "MULTI-1", id: "multi-id" }] };
+  // 这里只测没有未保存改价时的出纸口径，打印前取详情原样返回当前详情；
+  // 「有未保存改价先保存、保存失败不打印」见 product-query-print-after-save.test.ts。
+  const noDraft = (detail: unknown) => async () => detail;
   const common = {
     useCallback: (callback: unknown) => callback,
-    detail: { ...withDiscount, multiCodes: [{ barcode: "MULTI-1", id: "multi-id" }] },
+    detail: manualDetail,
+    resolveSavedDetailForPrint: noDraft(manualDetail),
     setSnackbarMessage: (message: string) => messages.push(message),
     t: (key: string) => key,
     setPrintingAction: () => undefined,
@@ -844,10 +849,12 @@ async function runManualPrintRegression() {
   assert.equal(codeCalls[0][3], true, "多码子项手动打印带 withDiscountLabel");
 
   // 套码子项手动打印：套装条码 + 套装价 + 主档门店折扣（套装行没有折扣字段），与多码行同口径补打折扣标签。
+  const setDetail = { ...withDiscount, setCodes: [{ setCodeId: "set-id", setBarcode: "SET-1", setRetailPrice: 10 }] };
   const handleSet = compileCallback<(id: string) => Promise<void>>(
     handlePrintSetCodeProductStatement, "handlePrintSetCodeProduct", {
       ...common,
-      detail: { ...withDiscount, setCodes: [{ setCodeId: "set-id", setBarcode: "SET-1", setRetailPrice: 10 }] },
+      detail: setDetail,
+      resolveSavedDetailForPrint: noDraft(setDetail),
     });
   await handleSet("set-id");
   assert.equal(sendOptions[2].options?.withDiscountLabel, true, "套码子项手动打印补打折扣标签");
@@ -863,6 +870,7 @@ async function runManualPrintRegression() {
     const run = compileCallback<(kind: string) => Promise<void>>(handlePrintStatement, "handlePrint", {
       ...common,
       detail,
+      resolveSavedDetailForPrint: noDraft(detail),
       sendProductLabel: real.sendProductLabel,
     });
     await run("product");
