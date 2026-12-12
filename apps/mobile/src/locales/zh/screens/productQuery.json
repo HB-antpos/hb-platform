@@ -112,6 +112,7 @@
     "saved": "商品信息已保存",
     "saveFailed": "保存失败",
     "finishCurrentAction": "正在保存或打印，请完成后再离开页面。",
+    "printWaitForSave": "正在保存价格，保存完成后再打印。",
     "emptyStorePrice": "当前分店没有商品价格记录",
     "emptyPrompt": "输入条码、货号或商品编码开始查询",
     "cameraTip": "将条码对准取景框中心",

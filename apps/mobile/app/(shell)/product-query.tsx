@@ -4489,6 +4489,34 @@ function ProductQueryContent() {
     setDetail(cloneDetail(initialDetail));
   }, [initialDetail]);
 
+  /**
+   * 手动打印前取「用来打印的详情」，保证价签上的价格就是系统里已保存的价格：
+   * - 门店价没有未保存的修改：直接用当前详情；
+   * - 有未保存的修改（改了零售价、折扣等还没点保存）：先走与「保存」相同的流程，
+   *   保存成功后用服务端回读的详情打印；保存失败（persistStorePrice 已提示原因）返回 null，调用方不打印。
+   * 改价输入框会直接改写本地 detail，以前打印读的就是这份草稿：改价后不保存就打，价签和收银价对不上。
+   * 保存期间把忙碌态记在按下的打印键上，其它打印键随之禁用，不会重复触发保存。
+   */
+  const resolveSavedDetailForPrint = useCallback(
+    async (action: PrintAction): Promise<ProductDetail | null> => {
+      if (!detail || !isStorePriceDirty(detail, initialDetail)) {
+        return detail;
+      }
+      if (saving) {
+        // 底部「保存」正在提交：不并发再写一次，让店员等保存完成后再打。
+        setSnackbarMessage(t("messages.printWaitForSave"));
+        return null;
+      }
+      setPrintingAction(action);
+      try {
+        return await saveStorePriceDraft();
+      } finally {
+        setPrintingAction(null);
+      }
+    },
+    [detail, initialDetail, saveStorePriceDraft, saving, t],
+  );
+
   const handlePrintSetCodeProduct = useCallback(
     async (setCodeId: string) => {
       if (!detail) {
@@ -4511,17 +4539,23 @@ function ProductQueryContent() {
         return;
       }
 
-      await sendProductLabel(detail, {
+      // 套装价在弹窗确认时已直接保存；折扣跟主档门店价，主档有未保存的修改时先保存，保存失败不打印。
+      const printDetail = await resolveSavedDetailForPrint(`set:${setCodeId}`);
+      if (!printDetail) {
+        return;
+      }
+
+      await sendProductLabel(printDetail, {
         barcode: target.setBarcode.trim(),
         retailPrice: target.setRetailPrice,
         // 套装子码的折扣跟主档门店价（套装行没有折扣字段），与多码行同口径：有折扣就补打折扣标签。
-        discountRate: detail.storePrice?.discountRate ?? 0,
+        discountRate: printDetail.storePrice?.discountRate ?? 0,
         action: `set:${setCodeId}`,
         printType: smallLabel ? "small" : null,
         withDiscountLabel: true,
       });
     },
-    [detail, sendProductLabel, smallLabel, t],
+    [detail, resolveSavedDetailForPrint, sendProductLabel, smallLabel, t],
   );
 
   const handlePrintMultiCodeProduct = useCallback(
@@ -4538,21 +4572,27 @@ function ProductQueryContent() {
         return;
       }
 
+      // 多码价跟随主档：主档有未保存的修改时先保存，保存失败不打印。
+      const printDetail = await resolveSavedDetailForPrint(`multi:${itemId}`);
+      if (!printDetail) {
+        return;
+      }
+
       // 多码与主条码同一商品：多码条码 + 主档门店价 + 主档折扣。
       await sendCodeLabel(
-        detail,
+        printDetail,
         {
           kind: "multi",
           codeId: itemId,
           barcode: target.barcode.trim(),
-          ...resolveMultiCodeLabelPrice(detail),
+          ...resolveMultiCodeLabelPrice(printDetail),
         },
         smallLabel ? "small" : null,
         // 多码是主档同一商品的普通标签，折扣口径与主条码一致：有折扣就补打折扣标签。
         true,
       );
     },
-    [detail, sendCodeLabel, smallLabel, t],
+    [detail, resolveSavedDetailForPrint, sendCodeLabel, smallLabel, t],
   );
 
   const handlePrint = useCallback(
@@ -4561,7 +4601,9 @@ function ProductQueryContent() {
       // 保存并打印需要用刚保存回读的详情，不能读闭包里尚未刷新的 detail。
       targetDetail?: ProductDetail | null,
     ) => {
-      const source = targetDetail ?? detail;
+      // 价签只打系统里已保存的价格：「保存并打印」传入保存后回读的详情；
+      // 价格页签的打印键不传，有未保存的改价时先保存，保存失败就不打印。
+      const source = targetDetail ?? (await resolveSavedDetailForPrint(kind));
       if (!source) {
         return;
       }
@@ -4640,9 +4682,9 @@ function ProductQueryContent() {
     },
     [
       activePrintFocus,
-      detail,
       printQuantity,
       quantitySingleUse,
+      resolveSavedDetailForPrint,
       sendCodeLabel,
       sendProductLabel,
       showPrintFailure,
