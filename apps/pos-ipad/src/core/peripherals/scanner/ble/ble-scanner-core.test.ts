@@ -8,13 +8,13 @@ import {
   classifyBleScanValue,
   decodeBase64,
   decodeScanBytes,
-  firstOfMergedBarcodes,
   guessBarcodeSymbology,
   matchBleScannerProfile,
   normalizeBleUuid,
   parseBatteryLevel,
   parseSavedBleScanner,
   scanValueTail,
+  splitMergedBarcodes,
 } from "./ble-scanner-core";
 
 /* 用手动计时器驱动拼帧器，保证测试不依赖真实时间。 */
@@ -242,13 +242,16 @@ assert.equal(scanValueTail("VD028"), "VD028");
   const a = "9300000000019";
   const b = "4006381333931";
   const houseCode = "9528503822012";
-  assert.equal(firstOfMergedBarcodes(a), a, "单个码原样返回");
-  assert.equal(firstOfMergedBarcodes(a + b), a);
-  assert.equal(firstOfMergedBarcodes(b + a + a + b), b, "取最先读到的，不管后面读了几遍");
-  assert.equal(firstOfMergedBarcodes(a + a), a);
-  assert.equal(firstOfMergedBarcodes(houseCode + a), houseCode, "店内码校验位不符也要拆");
-  assert.equal(firstOfMergedBarcodes(a + houseCode), a);
-  assert.equal(firstOfMergedBarcodes(houseCode + houseCode), houseCode);
+  const first = (value: string) => splitMergedBarcodes(value)[0];
+  assert.equal(first(a), a, "单个码原样返回");
+  assert.equal(first(a + b), a);
+  assert.equal(first(b + a + a + b), b, "取最先读到的，不管后面读了几遍");
+  assert.equal(first(a + a), a);
+  assert.equal(first(houseCode + a), houseCode, "店内码校验位不符也要拆");
+  assert.equal(first(a + houseCode), a);
+  assert.equal(first(houseCode + houseCode), houseCode);
+
+  assert.deepEqual(splitMergedBarcodes(b + a + a + houseCode), [b, a, a, houseCode], "按读到的顺序逐段返回");
 
   const notMerged = [
     `${a}4006381333932`, // 第二段校验位不符，也不是店内码
@@ -257,7 +260,9 @@ assert.equal(scanValueTail("VD028"), "VD028");
     `${a}ABCDEFGHIJKLM`,
     "036000291452036000291452", // UPC-A 粘连不处理
   ];
-  for (const value of notMerged) assert.equal(firstOfMergedBarcodes(value), value, `不该拆 ${value}`);
+  for (const value of notMerged) {
+    assert.deepEqual(splitMergedBarcodes(value), [value], `不该拆 ${value}`);
+  };
 }
 
 // 17. 桌面扫描平台实测形态：52 位分 3 包到达、只有末尾一个 CR —— 只出第一个码，原始数据仍是整条。
@@ -273,6 +278,7 @@ assert.equal(scanValueTail("VD028"), "VD028");
     h.frames.map((frame) => [frame.value, frame.packetCount, frame.durationMs, frame.terminator]),
     [["9300000000019", 3, 60, "CR"]],
   );
+  assert.deepEqual(h.frames[0]?.droppedCodes, ["4006381333931"], "丢掉的其它码去重后带出，供重复过滤判断还在视野里");
   assert.equal(h.frames[0]?.rawHex.split(" ").length, 53, "原始字节保留整条，测试页能看出是粘连");
   // 下一个正常的码不受影响。
   h.push("9300000000026\r");
@@ -280,6 +286,11 @@ assert.equal(scanValueTail("VD028"), "VD028");
     h.frames.map((frame) => frame.value),
     ["9300000000019", "9300000000026"],
   );
+  assert.equal("droppedCodes" in h.frames[1]!, false, "没粘连就不带这个字段");
+  // 同一个码自己粘自己：没有别的码在视野里。
+  h.push("93000000000199300000000019\r");
+  assert.equal(h.frames[2]?.value, "9300000000019");
+  assert.equal("droppedCodes" in h.frames[2]!, false);
 }
 
 console.log("ble-scanner-core: ok");

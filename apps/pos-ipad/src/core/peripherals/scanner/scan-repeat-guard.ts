@@ -9,11 +9,19 @@
  * 3. 每个码各自计时：换了别的码一律放行，不影响连续扫不同商品；但中间夹着别的码也不清掉前一个码的计时。
  *    桌面扫描平台的视野里有两个条码时会来回读（A、B、A、B…），只和上一次比就永远判不出重复，
  *    会一直加件（2026-12-13 实测 T27HDWB）。WPF 目前仍只和上一次比，这一条是本端特有的。
+ * 4. 轮流重读另用更长的窗口：视野里有几个码时，感应扫码平台隔 1～3 秒才轮回同一个码，比第 2 条的窗口（最多 1000ms）长。
+ *    特征是两次读到同一个码之间夹着别的码，只有这种情况才按 SCAN_ALTERNATING_REREAD_WINDOW_MS 判重复；
+ *    同一个码连着读（连扫两件同款、漏了补扫）仍按设置的窗口，不会少加。
+ *    代价：3 秒内真的按 A、B、A 扫三件时第三件不加，要补扫一次（用户 2026-12-13 定）。这种扫法很少：
+ *    Windows 收银 12-11、12-12 六家店 14,271 次扫码加购里只有 15 次（0.1%），而 3 秒内连着扫同款有 1,414 次。
+ *    不分接法：门店大多是感应扫码，同一台平台可能接蓝牙，也可能接 USB / 键盘模式。
  */
 
 export const SCAN_REPEAT_WINDOW_DEFAULT_MS = 600;
 export const SCAN_REPEAT_WINDOW_MIN_MS = 100;
 export const SCAN_REPEAT_WINDOW_MAX_MS = 1000;
+/** 扫码枪轮流重读几个码时的重复窗口，不随设置页调整。 */
+export const SCAN_ALTERNATING_REREAD_WINDOW_MS = 3000;
 /** 设置页每点一次 −/+ 的步长。 */
 export const SCAN_REPEAT_WINDOW_STEP_MS = 100;
 
@@ -64,6 +72,8 @@ type ScanRepeatEntry = Readonly<{
   source: string;
   at: number;
   suppressedInRun: number;
+  /** 上次读到这个码之后（含同一条粘连数据里），又读到过别的码。 */
+  othersReadSince: boolean;
 }>;
 
 export class ScanRepeatGuard {
@@ -74,21 +84,32 @@ export class ScanRepeatGuard {
     private readonly windowMs: () => number = () => SCAN_REPEAT_WINDOW_DEFAULT_MS,
   ) {}
 
-  check(value: string, source: string, at: number): ScanRepeatDecision {
-    const windowMs = normalizeScanRepeatWindowMs(this.windowMs());
+  /** droppedCodes：同一条粘连数据里被丢掉的其它码，说明它们还在视野里，但不算扫到。 */
+  check(
+    value: string,
+    source: string,
+    at: number,
+    droppedCodes: readonly string[] = [],
+  ): ScanRepeatDecision {
+    const baseWindowMs = normalizeScanRepeatWindowMs(this.windowMs());
+    const keepMs = Math.max(baseWindowMs, SCAN_ALTERNATING_REREAD_WINDOW_MS);
     // 时钟回拨（gap 为负）也按过期清掉，即按新扫码放行：
     // 宁可多加一件让收银员看到，也不能悄悄吞掉一次真实扫码。
     for (const [code, entry] of this.recent) {
       const gapMs = at - entry.at;
-      if (gapMs < 0 || gapMs > windowMs) this.recent.delete(code);
+      if (gapMs < 0 || gapMs > keepMs) this.recent.delete(code);
     }
-    const last = this.recent.get(value);
+    const previous = this.recent.get(value);
+    const windowMs = previous?.othersReadSince ? keepMs : baseWindowMs;
+    const last = previous && at - previous.at <= windowMs ? previous : undefined;
+    this.noteOthersRead(value, at, droppedCodes);
     // 关键逻辑：被丢弃的这次也刷新基准时间。扫码枪一直对着条码时每次间隔都在窗口内，
     // 整串连读只放行第一次；只有两次读到同一个码之间真正停顿超过窗口，才算一次新的扫码。
     this.recent.set(value, {
       source,
       at,
       suppressedInRun: last ? last.suppressedInRun + 1 : 0,
+      othersReadSince: droppedCodes.length > 0,
     });
     if (!last) return { accepted: true };
     return {
@@ -98,6 +119,21 @@ export class ScanRepeatGuard {
       firstInRun: last.suppressedInRun === 0,
       previousSource: last.source,
     };
+  }
+
+  /**
+   * 读到 value 时，把其它码标成「之后夹过别的码」；其中在 droppedCodes 里露过面的再刷新时间。
+   * 只处理登记过的码：没加过的码不能因为在粘连数据里露过面就登记，否则单独读到它时会被当成重复而漏加。
+   */
+  private noteOthersRead(value: string, at: number, droppedCodes: readonly string[]): void {
+    for (const [code, entry] of this.recent) {
+      if (code === value) continue;
+      this.recent.set(code, {
+        ...entry,
+        at: droppedCodes.includes(code) ? at : entry.at,
+        othersReadSince: true,
+      });
+    }
   }
 
   reset(): void {

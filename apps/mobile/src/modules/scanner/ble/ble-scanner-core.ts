@@ -196,6 +196,8 @@ export type BleScanFrame = Readonly<{
   value: string;
   /** 本帧原始字节（含第一个结束符），测试页展开排查用；粘连数据只取第一个码时，这里仍是整条。 */
   rawHex: string;
+  /** 粘连数据里被丢掉的其它码（去重，不含 value）；没有就不带。只说明它们也在视野里，不能当成扫到了。 */
+  droppedCodes?: readonly string[];
   packetCount: number;
   /** 首包到结束的耗时。 */
   durationMs: number;
@@ -231,7 +233,7 @@ export const BLE_FRAME_MAX_LENGTH = 256;
  * 2. 没见过结束符的设备靠空闲超时（默认 120ms）结束。
  * 3. 一旦见过结束符，就只认结束符；残码 500ms 后清掉，避免低速传输把一个码切成两段。
  * 4. 超过最大长度整码丢弃，直到下一个结束符。
- * 5. 多个 13 位码粘成一条时只取第一个（见 firstOfMergedBarcodes）。
+ * 5. 多个 13 位码粘成一条时只取第一个（见 splitMergedBarcodes）。
  */
 export class BleScanFrameAssembler {
   private readonly onFrame: BleScanFrameAssemblerOptions["onFrame"];
@@ -345,11 +347,15 @@ export class BleScanFrameAssembler {
   private finish(terminator: BleScanTerminator, receivedAt: number): void {
     const overflowed = this.overflowed;
     const value = overflowed ? "" : decodeScanBytes(this.bytes).trim();
+    const codes = splitMergedBarcodes(value);
+    const first = codes[0] ?? value;
+    const droppedCodes = [...new Set(codes)].filter((code) => code !== first);
     const frame: BleScanFrame | null =
       !overflowed && value && value.length <= this.maxLength
         ? Object.freeze({
-            value: firstOfMergedBarcodes(value),
+            value: first,
             rawHex: bytesToHex(this.raw),
+            ...(droppedCodes.length > 0 ? { droppedCodes: Object.freeze(droppedCodes) } : {}),
             packetCount: Math.max(1, this.packetCount),
             durationMs: Math.max(0, receivedAt - (this.firstPacketAt ?? receivedAt)),
             terminator,
@@ -410,28 +416,30 @@ const MERGED_CODE_LENGTH = 13;
 const HOUSE_CODE_PREFIX = "952";
 
 /**
- * 多个 13 位码粘成一条时只取第一个；不是粘连数据时原样返回。
+ * 多个 13 位码粘成一条时按读到的顺序拆开；不是粘连数据时原样返回一段。
  *
  * 2026-12-13 实测桌面扫描平台 T27HDWB：两个条码同时在视野里时，它会轮流反复读，并把读到的码
  * 直接拼成一条发出（26 / 39 / 52 位），中间没有结束符，只有末尾一个 CR，整串当然查不到商品。
- * 一次只算扫了一件，其余的丢掉（用户 2026-12-13 定）。
+ * 一条只算扫了第一件，其余的丢掉（用户 2026-12-13 定，由 BleScanFrameAssembler 执行）。
  *
  * 只在「全是数字、长度是 13 的倍数、每一段都像 13 位码」时才算粘连：校验位正确，或以店内码前缀开头。
  * 后面的段不用也要检查，否则正常的 26 位长码会被截掉一半。
  */
-export function firstOfMergedBarcodes(value: string): string {
+export function splitMergedBarcodes(value: string): readonly string[] {
   if (
     value.length <= MERGED_CODE_LENGTH ||
     value.length % MERGED_CODE_LENGTH !== 0 ||
     !/^\d+$/.test(value)
   ) {
-    return value;
+    return [value];
   }
+  const codes: string[] = [];
   for (let start = 0; start < value.length; start += MERGED_CODE_LENGTH) {
     const code = value.slice(start, start + MERGED_CODE_LENGTH);
-    if (!code.startsWith(HOUSE_CODE_PREFIX) && !hasValidGtinCheckDigit(code)) return value;
+    if (!code.startsWith(HOUSE_CODE_PREFIX) && !hasValidGtinCheckDigit(code)) return [value];
+    codes.push(code);
   }
-  return value.slice(0, MERGED_CODE_LENGTH);
+  return codes;
 }
 
 function hasValidGtinCheckDigit(value: string): boolean {

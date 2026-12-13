@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   normalizeScanRepeatWindowMs,
   parseScanRepeatWindowMs,
+  SCAN_ALTERNATING_REREAD_WINDOW_MS,
   SCAN_REPEAT_WINDOW_DEFAULT_MS,
   ScanRepeatGuard,
   ScanRepeatLogThrottle,
@@ -71,9 +72,60 @@ test("两个码来回读（A、B、A、B…）：各只放行一次，移开超�
   }
   assert.deepEqual(accepted, ["A", "B"]);
   assert.deepEqual(firstInRun, ["A", "B"], "每个码的连读各报一次");
-  // A 最后一次在 1500ms、B 在 1750ms：A 停够了就放行，不受 B 影响。
-  assert.equal(guard.check("A", "ble", 2101).accepted, true);
-  assert.equal(guard.check("B", "ble", 2102).accepted, false);
+  // A 最后一次在 1500ms、B 在 1750ms：各按自己的上一次算，停够 3 秒就放行，不受对方影响。
+  assert.equal(guard.check("A", "ble", 4501).accepted, true);
+  assert.equal(guard.check("B", "ble", 4502).accepted, false);
+});
+
+test("轮流重读：中间夹过别的码时按 3 秒判重复，没夹过的仍按设置窗口", () => {
+  const guard = new ScanRepeatGuard();
+  assert.equal(guard.check("A", "ble", 0).accepted, true);
+  assert.equal(guard.check("B", "ble", 1200).accepted, true);
+  assert.deepEqual(guard.check("A", "ble", 2400), {
+    accepted: false,
+    gapMs: 2400,
+    windowMs: SCAN_ALTERNATING_REREAD_WINDOW_MS,
+    firstInRun: true,
+    previousSource: "ble",
+  });
+  // 关键：真的是 A、B、A 三件时，第三件被吞后马上补扫一次，中间没夹别的码，能加上。
+  assert.equal(guard.check("A", "ble", 3100).accepted, true, "补扫要能加上");
+
+  // 先扫别的、再连扫两件同款：两件之间没夹别的码，第二件不能吞。
+  guard.reset();
+  assert.equal(guard.check("B", "ble", 10_000).accepted, true);
+  assert.equal(guard.check("A", "ble", 11_000).accepted, true);
+  assert.equal(guard.check("A", "ble", 11_700).accepted, true);
+
+  // 边界：正好 3 秒仍算重复，超过就是新的一次。
+  guard.reset();
+  guard.check("A", "ble", 20_000);
+  guard.check("B", "ble", 20_100);
+  assert.equal(guard.check("A", "ble", 23_000).accepted, false);
+  guard.check("B", "ble", 23_050);
+  assert.equal(guard.check("A", "ble", 26_001).accepted, true);
+});
+
+test("粘连数据里丢掉的码：刷新已加过的码，没加过的不登记", () => {
+  const guard = new ScanRepeatGuard();
+  assert.equal(guard.check("B", "ble", 0).accepted, true);
+  assert.equal(guard.check("A", "ble", 1000, ["B", "C"]).accepted, true);
+  // A 的同一条里就夹着别的码：下一次单独读到 A 仍按轮流重读处理。
+  assert.equal(guard.check("A", "ble", 2500).accepted, false);
+  // B 单独读到已隔 3.9 秒，但 1 秒时在粘连数据里露过面，距那次只有 2.9 秒：没离开过视野。
+  const decision = guard.check("B", "ble", 3900);
+  assert.equal(decision.accepted, false);
+  assert.equal(!decision.accepted && decision.gapMs, 2900);
+  // C 只在粘连数据里被丢掉过、从没加进去：单独读到时必须放行，否则这件就漏了。
+  assert.equal(guard.check("C", "ble", 3950).accepted, true);
+});
+
+test("USB / 键盘模式同样按轮流重读处理：同一台感应扫码平台可能接蓝牙，也可能接 USB", () => {
+  const guard = new ScanRepeatGuard();
+  assert.equal(guard.check("A", "hid", 0).accepted, true);
+  assert.equal(guard.check("B", "hid", 1200).accepted, true);
+  assert.equal(guard.check("A", "hid", 2400).accepted, false);
+  assert.equal(guard.check("A", "hid", 3100).accepted, true, "补扫照样能加上");
 });
 
 test("窗口每次读取，设置页调整后立即生效；时钟回拨按新扫码放行", () => {

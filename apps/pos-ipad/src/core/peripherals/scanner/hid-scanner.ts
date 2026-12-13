@@ -7,7 +7,7 @@ import type {
 
 import { foregroundActivityPacer } from "../../performance/foreground-activity-pacer";
 
-import { CrossSourceScanDeduper } from "./ble/ble-scanner-core";
+import { CrossSourceScanDeduper, splitMergedBarcodes } from "./ble/ble-scanner-core";
 import { ScanRepeatGuard } from "./scan-repeat-guard";
 import type {
   RoutedScanEvent,
@@ -267,8 +267,13 @@ export class HidScannerRouter implements ScannerPort {
    * 只有栈顶是某个页面 / 弹窗 acquireContext 拿到的租约时才投递；
    * 栈顶是没人占用的默认 product（付款页、普通表单等）时返回 false，由调用方轻提示后丢弃。
    * HBDEV1- 开通码隔离、device-activation 静默与 HID / 相机共用 emit。
+   * droppedCodes 是同一条粘连数据里被丢掉的其它码：只给重复过滤判断「还在视野里」，绝不投递。
    */
-  acceptBleText(value: string, receivedAt = this.now()): boolean {
+  acceptBleText(
+    value: string,
+    receivedAt = this.now(),
+    droppedCodes: readonly string[] = [],
+  ): boolean {
     const top = this.contextStack.at(-1);
     if (!top || top.leaseId === null) {
       return false;
@@ -292,7 +297,7 @@ export class HidScannerRouter implements ScannerPort {
       top.barcodeSink(normalized);
       return true;
     }
-    return this.emit(normalized, "ble", receivedAt);
+    return this.emit(normalized, "ble", receivedAt, droppedCodes);
   }
 
   subscribe(listener: (event: ScanEvent) => void): () => void {
@@ -347,7 +352,10 @@ export class HidScannerRouter implements ScannerPort {
     if (!value) {
       return false;
     }
-    return this.emit(value, source, receivedAt);
+    // 感应扫码平台接 USB / 键盘模式时同样会把几个码粘成一条，规则与蓝牙拼帧一致：只取第一个，
+    // 其余的只交给重复过滤。粘连数据才会拆成多段，普通条码原样只有一段。
+    const [first = value, ...rest] = splitMergedBarcodes(value);
+    return this.emit(first, source, receivedAt, rest.filter((code) => code !== first));
   }
 
   private resetIfStale(receivedAt: number): void {
@@ -360,7 +368,12 @@ export class HidScannerRouter implements ScannerPort {
     this.lastInputAt = null;
   }
 
-  private emit(value: string, source: ScanSource, receivedAt: number): boolean {
+  private emit(
+    value: string,
+    source: ScanSource,
+    receivedAt: number,
+    droppedCodes: readonly string[] = [],
+  ): boolean {
     const context = this.currentContext();
     if (context === "device-activation") {
       // 开通码只交给相机弹窗的直接回调或当前输入框，禁止进入任何共享扫码订阅。
@@ -374,7 +387,7 @@ export class HidScannerRouter implements ScannerPort {
       // 关键逻辑：扫码枪同码连读过滤。窗口内又读到同一个码按重复丢弃，并视为已处理（返回 true），
       // 隐藏输入框照常清空；相机不在此列（相机取景框自己有同码冷却，见 camera-scanner-inline）。
       // 扫码测试不过滤：测试面板要把枪的真实读码（包括连读）如实显示出来。
-      const decision = this.repeatGuard.check(value, source, receivedAt);
+      const decision = this.repeatGuard.check(value, source, receivedAt, droppedCodes);
       if (!decision.accepted) {
         if (decision.firstInRun) {
           this.onRepeatSuppressed?.({
