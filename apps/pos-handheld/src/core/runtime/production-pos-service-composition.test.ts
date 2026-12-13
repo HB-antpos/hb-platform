@@ -4823,6 +4823,88 @@ test("日结只使用可信收银员作用域，先耐久归档再通过同一�
   presenter.destroy();
 });
 
+test("日结保存打印与补打不看「自动打印」开关：关着也照常出票", async () => {
+  const printed: string[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyClose,
+      receiptSettingsRepository: receiptProfileRepository({
+        ...BASE_RECEIPT_SETTINGS,
+        printEnabled: false,
+      }),
+    }),
+    {
+      cashierPermissions: GUID_PERMISSIONS,
+      onPrint: (jobId) => printed.push(jobId),
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+
+  await presenter.saveAndPrint();
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+
+  await presenter.reprintSelected();
+  assert.equal(presenter.getState().statusCode, "reprint-printed");
+  assert.equal(printed.length, 4);
+  presenter.destroy();
+});
+
+test("日结打印失败区分原因：没选打印机不碰硬件，连不上时保留原始错误", async () => {
+  const connects: string[] = [];
+  const printed: string[] = [];
+  const run = async (
+    settings: ReceiptPrinterSettings,
+    connectError?: Error,
+  ): Promise<string | null> => {
+    const services = createTestComposition(
+      databaseFor([], {
+        dailyClose: new MemoryDailyCloseRepository(),
+        receiptSettingsRepository: receiptProfileRepository(settings),
+      }),
+      {
+        cashierPermissions: GUID_PERMISSIONS,
+        onPrint: (jobId) => printed.push(jobId),
+        onConnect(peripheralId) {
+          connects.push(peripheralId);
+          if (connectError) throw connectError;
+        },
+      },
+    );
+    await services.initialize();
+    await services.cashierSession.signIn("cashier");
+    connects.length = 0;
+    const presenter = services.dailyClose.createPresenter();
+    await presenter.load();
+    assert.equal(presenter.setCount(100, 10), true);
+    await presenter.saveAndPrint();
+    const { statusCode } = presenter.getState();
+    presenter.destroy();
+    return statusCode;
+  };
+
+  assert.equal(
+    await run({ ...BASE_RECEIPT_SETTINGS, peripheralId: null }),
+    "saved-printer-not-selected",
+  );
+  assert.deepEqual(connects, []);
+
+  assert.equal(
+    await run(
+      BASE_RECEIPT_SETTINGS,
+      Object.assign(new Error("timed out"), { code: "PRINTER_CONNECT_TIMEOUT" }),
+    ),
+    "saved-printer-connect-failed",
+  );
+  assert.deepEqual(connects, ["printer-1"]);
+  assert.deepEqual(printed, []);
+});
+
 /** 轮询等待后台唤醒的上传把日结推进到目标状态；超时说明保存后没有唤醒上传。 */
 async function waitForDailyCloseState(
   uploads: MemoryDailyCloseUploadRepository,
@@ -5462,6 +5544,8 @@ function createTestComposition(
     throwOnScopeInvalidation?: boolean;
     transport?: HbposTransport;
     onPrint?(jobId: string, bytes: Uint8Array): void;
+    /** 连接打印机时调用；抛错即模拟连不上。 */
+    onConnect?(peripheralId: string): void;
     waitForPrint?(): Promise<void>;
     onDrawerOpen?(actionId: string): void;
     /** 打印 / 开钱箱的硬件结果（缺省成功），用于验证「已落库但硬件失败」。 */
@@ -5512,7 +5596,9 @@ function createTestComposition(
       : {}),
     catalogPageDigest: nodeCatalogPageDigest,
     createPrinter: () => ({
-      async connect() {},
+      async connect(peripheralId) {
+        options.onConnect?.(peripheralId);
+      },
       async print(jobId, bytes) {
         options.onPrint?.(jobId, bytes);
         await options.waitForPrint?.();

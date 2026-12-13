@@ -483,6 +483,43 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
       mockLanguage = "en";
     }
   });
+
+  it("$0 保存确认框：写明已有几份归档；返回不保存，确认才保存", async () => {
+    const presenter = new ScreenPresenter();
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+    expect(screen.queryByTestId("daily-close-zero-count-modal")).toBeNull();
+
+    await act(async () => presenter.requestZeroCountConfirm());
+    expect(screen.getByTestId("daily-close-zero-count-modal")).toBeTruthy();
+    expect(screen.getByText(/already has saved archives: 1\./)).toBeTruthy();
+    for (const testID of [
+      "daily-close-zero-count-cancel",
+      "daily-close-zero-count-confirm",
+    ]) {
+      expect(
+        StyleSheet.flatten(screen.getByTestId(testID).props.style).minHeight,
+      ).toBeGreaterThanOrEqual(DAILY_CLOSE_MIN_TOUCH_TARGET);
+    }
+
+    await fireEvent.press(screen.getByTestId("daily-close-zero-count-cancel"));
+    expect(screen.queryByTestId("daily-close-zero-count-modal")).toBeNull();
+    expect(presenter.confirmZeroCountCalls).toBe(0);
+
+    await act(async () => presenter.requestZeroCountConfirm());
+    await fireEvent.press(screen.getByTestId("daily-close-zero-count-confirm"));
+    expect(presenter.confirmZeroCountCalls).toBe(1);
+    await screen.unmount();
+  });
+
+  it("没选打印机时提示写明原因和下一步，不再只说打印失败", async () => {
+    const presenter = new ScreenPresenter();
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+    await act(async () => presenter.showStatus("saved-printer-not-selected"));
+    expect(
+      screen.getByText(/no receipt printer is selected\. Choose one in Settings/),
+    ).toBeTruthy();
+    await screen.unmount();
+  });
 });
 
 /** 遍历渲染树，统计 TextInput 宿主节点（系统输入框）的数量。 */
@@ -608,6 +645,23 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
   }
   public async saveAndPrint() {
     this.saveCalls += 1;
+  }
+  public confirmZeroCountCalls = 0;
+  public async confirmZeroCountSave() {
+    this.confirmZeroCountCalls += 1;
+    this.patch({ zeroCountConfirmOpen: false });
+  }
+  public cancelZeroCountSave() {
+    this.patch({ zeroCountConfirmOpen: false });
+  }
+
+  /** 模拟展示器要求先确认 $0 保存。 */
+  public requestZeroCountConfirm() {
+    this.patch({ zeroCountConfirmOpen: true });
+  }
+
+  public showStatus(statusCode: DailyCloseState["statusCode"]) {
+    this.patch({ statusCode });
   }
   public showCount() {
     this.patch({ activePane: "count" });
