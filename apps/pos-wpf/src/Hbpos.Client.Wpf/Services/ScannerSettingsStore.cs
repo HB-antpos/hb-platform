@@ -3,7 +3,8 @@ using System.Globalization;
 namespace Hbpos.Client.Wpf.Services;
 
 /// <summary>
-/// 扫码枪的设备级本地设置：目前只有「重复读码过滤窗口」——Raw Input 通道里同一条码在这段时间内的第二次读码按重复丢弃。
+/// 扫码枪的设备级本地设置：目前只有「重复读码过滤窗口」——Raw Input 通道里同一条码在这段时间内的第二次读码按重复丢弃；
+/// 只有键盘兜底通道的机器也跟随它，但不超过 400ms（见 <see cref="ScannerInputDuplicateGuard"/>）。
 /// 存在本机 SQLite 的 AppSettings 键值表，不涉及表结构变更；读取走内存缓存，扫码热路径不碰数据库。
 /// </summary>
 public interface IScannerSettingsStore

@@ -5140,7 +5140,8 @@ public sealed class TransactionHistoryViewModelTests
         bool IScannerInputDeduplicator.TryAcceptScanDelivery(
             string barcode,
             string source,
-            DateTimeOffset timestamp) => _duplicateGuard.TryAccept(barcode, source, timestamp);
+            DateTimeOffset timestamp,
+            DateTimeOffset? handledAt) => _duplicateGuard.TryAccept(barcode, source, timestamp, handledAt);
 
         public void SetActivePage(string? pageId)
         {
