@@ -211,10 +211,140 @@ public sealed class KeyboardScannerFallbackBufferTests
     {
         var now = DateTimeOffset.UtcNow;
 
-        // 没有 Raw 通道的机器（如 POS_1013_0239）：键盘兜底连续扫同一商品必须逐次放行。
-        var keyboardOnly = new ScannerInputDuplicateGuard();
-        Assert.True(keyboardOnly.TryAccept("ABC123", "keyboard-fallback", now));
-        Assert.True(keyboardOnly.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(300)));
+        // 没有 Raw 通道的机器（如 POS_1013_0239）：店员连扫同一商品最快约 500ms 一次，必须逐次放行，
+        // 哪怕设置页的过滤窗口（默认 600ms，最大 1000ms）比这更长，否则会少收钱。
+        foreach (var windowMs in new[] { 600, 1000 })
+        {
+            var keyboardOnly = new ScannerInputDuplicateGuard(() => TimeSpan.FromMilliseconds(windowMs));
+            Assert.True(keyboardOnly.TryAccept("ABC123", "keyboard-fallback", now));
+            Assert.True(keyboardOnly.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(500)));
+            Assert.True(keyboardOnly.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(1000)));
+        }
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(220)]
+    [InlineData(400)]
+    public void DuplicateGuard_drops_keyboard_only_repeat_read(int repeatLagMs)
+    {
+        // 回归：POS_1003_1308 只有键盘通道，扫码枪隔 100～400ms 重读同一条码，扫一次加购两次。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now));
+        // 不同条码紧接着扫不受影响。
+        Assert.True(guard.TryAccept("XYZ789", "keyboard-fallback", now.AddMilliseconds(5000)));
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(5100)));
+        Assert.False(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(5100 + repeatLagMs)));
+    }
+
+    [Fact]
+    public void DuplicateGuard_collapses_a_keyboard_only_burst_into_one_scan()
+    {
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now));
+        Assert.False(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(250)));
+        Assert.False(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(500)));
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(1000)));
+    }
+
+    [Fact]
+    public void DuplicateGuard_keyboard_only_window_follows_a_smaller_setting()
+    {
+        // 设置页调得比上限更小时跟着变小，门店仍能放宽过滤。
+        var guard = new ScannerInputDuplicateGuard(() => TimeSpan.FromMilliseconds(200));
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now));
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(300)));
+        Assert.False(guard.TryAccept("ABC123", "keyboard-fallback", now.AddMilliseconds(450)));
+    }
+
+    // ---------- WM_INPUT 消息时间落后于系统计时（POS_1028_2322，12-12～12-14） ----------
+
+    [Theory]
+    [InlineData(1141, 411)]
+    [InlineData(1141, 1400)]
+    [InlineData(2600, 394)]
+    [InlineData(30_000, 400)]
+    public void DuplicateGuard_pairs_keyboard_copy_when_raw_message_clock_runs_behind(int clockLagMs, int keyboardLagMs)
+    {
+        // 两份拷贝实际只差几百毫秒，但 Raw 的事件时间落后一秒多，只比事件时间会超过 1.5 秒而加购两次。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        var keyboardAt = now.AddMilliseconds(keyboardLagMs);
+
+        Assert.True(guard.TryAccept("9347864019849", "raw", now.AddMilliseconds(-clockLagMs), now));
+        Assert.False(guard.TryAccept("9347864019849", "keyboard-fallback", keyboardAt, keyboardAt));
+        // 额度仍然只抵消一次，紧接着的键盘提交按真实扫码处理。
+        Assert.True(guard.TryAccept("9347864019849", "keyboard-fallback", keyboardAt.AddMilliseconds(10), keyboardAt.AddMilliseconds(10)));
+    }
+
+    [Fact]
+    public void DuplicateGuard_keeps_real_rescans_when_raw_message_clock_runs_behind()
+    {
+        // 落后量在同一通道内相减即抵消：隔 1 秒的真实重扫不能因为落后 1.1 秒被当成连读吞掉。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        const int clockLagMs = 1141;
+
+        for (var index = 0; index < 4; index++)
+        {
+            var rawAt = now.AddMilliseconds(index * 1000);
+            var keyboardAt = rawAt.AddMilliseconds(400);
+            Assert.True(guard.TryAccept("ABC123", "raw", rawAt.AddMilliseconds(-clockLagMs), rawAt));
+            Assert.False(guard.TryAccept("ABC123", "keyboard-fallback", keyboardAt, keyboardAt));
+        }
+    }
+
+    [Fact]
+    public void DuplicateGuard_clock_lag_does_not_extend_the_pairing_allowance()
+    {
+        // 额度从处理时刻起仍只保留 1.5 秒，落后的消息时间不会让它更久，之后的键盘提交按真实扫码处理。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        var keyboardAt = now.AddMilliseconds(1600);
+
+        Assert.True(guard.TryAccept("ABC123", "raw", now.AddMilliseconds(-1141), now));
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", keyboardAt, keyboardAt));
+    }
+
+    [Fact]
+    public void DuplicateGuard_drops_lagging_raw_copy_that_arrives_after_the_keyboard_scan()
+    {
+        // 键盘那份先到时走 200ms 的跨来源窗口，同样不能被落后的消息时间拉开。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        var rawAt = now.AddMilliseconds(20);
+
+        Assert.True(guard.TryAccept("ABC123", "keyboard-fallback", now, now));
+        Assert.False(guard.TryAccept("ABC123", "raw", rawAt.AddMilliseconds(-1141), rawAt));
+    }
+
+    [Fact]
+    public void DuplicateGuard_drops_keyboard_tail_when_raw_message_clock_runs_behind()
+    {
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        var keyboardAt = now.AddMilliseconds(530);
+
+        Assert.True(guard.TryAccept("9525810220077", "raw", now.AddMilliseconds(-1141), now));
+        Assert.False(guard.TryAccept("5810220077", "keyboard-fallback", keyboardAt, keyboardAt));
+    }
+
+    [Fact]
+    public void DuplicateGuard_keeps_tail_shaped_raw_scan_when_raw_message_clock_runs_behind()
+    {
+        // 同一通道的截尾判断也按事件时间相减：隔 2 秒扫到的短条码是另一件商品，不能因落后被丢弃。
+        var guard = new ScannerInputDuplicateGuard();
+        var now = DateTimeOffset.UtcNow;
+        var nextAt = now.AddMilliseconds(2000);
+
+        Assert.True(guard.TryAccept("9525810220077", "raw", now.AddMilliseconds(-1141), now));
+        Assert.True(guard.TryAccept("5810220077", "raw", nextAt.AddMilliseconds(-1141), nextAt));
     }
 
     [Theory]
@@ -301,10 +431,11 @@ public sealed class KeyboardScannerFallbackBufferTests
         // 卡顿超过配对额度的 1.5 秒时，键盘拷贝按事件时间仍与 Raw 配对，同一次扫码不会加购两次。
         var guard = new ScannerInputDuplicateGuard();
         var now = DateTimeOffset.UtcNow;
-        var keyboardEventTime = ScannerInputTiming.ResolveEventTime(5_000, 7_000, now.AddMilliseconds(2020));
+        var keyboardHandledAt = now.AddMilliseconds(2020);
+        var keyboardEventTime = ScannerInputTiming.ResolveEventTime(5_000, 7_000, keyboardHandledAt);
 
-        Assert.True(guard.TryAccept("9525810220077", "raw", now));
-        Assert.False(guard.TryAccept("9525810220077", "keyboard-fallback", keyboardEventTime));
+        Assert.True(guard.TryAccept("9525810220077", "raw", now, now));
+        Assert.False(guard.TryAccept("9525810220077", "keyboard-fallback", keyboardEventTime, keyboardHandledAt));
     }
 
     [Fact]
@@ -332,8 +463,10 @@ public sealed class KeyboardScannerFallbackBufferTests
 
         Assert.True(guard.TryAccept("9525810220077", "keyboard-fallback", now));
         Assert.False(guard.TryAccept("5810220077", "keyboard-fallback", now.AddMilliseconds(250)));
-        // 没有 Raw 通道就不登记配对额度，紧接着的真实重扫必须放行。
-        Assert.True(guard.TryAccept("9525810220077", "keyboard-fallback", now.AddMilliseconds(300)));
+        // 枪还对着条码：截断的读码照样顺延连读窗口，后面的完整读码仍算同一串连读。
+        Assert.False(guard.TryAccept("9525810220077", "keyboard-fallback", now.AddMilliseconds(600)));
+        // 没有 Raw 通道就不登记配对额度，窗口外的真实重扫必须放行。
+        Assert.True(guard.TryAccept("9525810220077", "keyboard-fallback", now.AddMilliseconds(1100)));
     }
 
     [Fact]

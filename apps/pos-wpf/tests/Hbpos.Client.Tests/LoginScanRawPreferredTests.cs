@@ -87,6 +87,25 @@ public sealed class LoginScanRawPreferredTests
         Assert.False(accepted);
     }
 
+    [Theory]
+    [InlineData(1313)]
+    [InlineData(5000)]
+    public void New_login_box_submission_is_suppressed_when_wm_input_clock_runs_behind(int clockLagMs)
+    {
+        // 回归：12-13 POS_1028_2322 登录时 WM_INPUT 消息时间落后 1313ms，按事件时间布防会错过 1 秒窗口；
+        // 给数字带 Shift 的扫码枪在框里是符号串，后面的内容比对也拦不住，会用符号串再登录一次。
+        var (service, delivered, _) = CreateLoginService(textInputFocused: true);
+
+        service.DispatchResultForDiagnostics(EnterScan(FakeBarcode, T0.AddMilliseconds(-clockLagMs)) with { HandledAt = T0 });
+        var boxAccepted = Deduplicator(service).TryAcceptScanDelivery(
+            ToUsShiftedText(FakeBarcode),
+            LoginBoxSource,
+            T0.AddMilliseconds(5));
+
+        Assert.Equal([FakeBarcode], delivered);
+        Assert.False(boxAccepted);
+    }
+
     [Fact]
     public void New_login_box_suppression_is_consumed_by_the_first_submission_only()
     {

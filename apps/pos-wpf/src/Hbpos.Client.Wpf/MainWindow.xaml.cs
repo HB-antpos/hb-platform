@@ -875,7 +875,7 @@ public partial class MainWindow : Window, IDisplayMovableWindow
 
         var absorbedGapMs = _keyboardInputLag.TakeAbsorbedGapMs();
         if (_rawScannerService is IScannerInputDeduplicator deduplicator &&
-            !deduplicator.TryAcceptScanDelivery(result, ScannerInputDuplicateGuard.KeyboardFallbackSource, timestamp))
+            !deduplicator.TryAcceptScanDelivery(result, ScannerInputDuplicateGuard.KeyboardFallbackSource, timestamp, handledAt))
         {
             // 同一把 HID 扫码枪可能同时产生 Raw Input 与普通键盘事件，只允许其中一路提交。
             e.Handled = true;
