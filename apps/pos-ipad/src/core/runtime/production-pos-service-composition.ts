@@ -53,7 +53,11 @@ import {
   type PosReceiptQrRuntimeService,
 } from "../../features/receipt-share/receipt-qr-runtime";
 import type { PosCashMovementRuntimeService } from "../../features/cash-movement/cash-movement-runtime";
-import { DailyClosePresenter } from "../../features/daily-close/daily-close-presenter";
+import {
+  DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
+  DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE,
+  DailyClosePresenter,
+} from "../../features/daily-close/daily-close-presenter";
 import type { DailyCloseRuntimeFactory } from "../../features/daily-close/daily-close-runtime";
 import {
   FulfilmentService,
@@ -3431,11 +3435,15 @@ export function createProductionPosRuntimeServices(
               );
               const currentSettings =
                 dailyCloseReceiptSettings ?? receipt;
-              if (
-                !currentSettings.printEnabled ||
-                !currentSettings.peripheralId
-              ) {
-                throw new Error("DAILY_CLOSE_PRINTER_UNAVAILABLE");
+              // 故意不看「自动打印」（printEnabled）：那个开关管的是付款、现金存取后要不要自动出票，
+              // 日结是店员自己点「保存并打印」或「补打」，点了就要出纸。
+              // 2026-12-13 Kotara：开关被关掉后，保存和补打都直接报失败，店员看不出原因。
+              const printerId = currentSettings.peripheralId;
+              if (!printerId) {
+                throw Object.assign(
+                  new Error(DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE),
+                  { code: DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE },
+                );
               }
               // 有存入 / 取出时回单要打印按原因的明细：存档只存合计，明细按存档自己的营业日窗口重新汇总；
               // 读取失败只丢明细（回单只打合计），不影响日结回单本身。
@@ -3473,7 +3481,11 @@ export function createProductionPosRuntimeServices(
                 // 手持端的同一段组合代码没有传这个开关，出纸内容不变。
                 archiveBarcode: true,
               };
-              await printer.connect(currentSettings.peripheralId);
+              try {
+                await printer.connect(printerId);
+              } catch (error) {
+                throw dailyClosePrinterConnectError(error);
+              }
               const result = await printer.print(
                 `daily-close:${job.archive.closeId}:${input.createId()}`,
                 dailyCloseReceiptToEscPosBytes(
@@ -4743,6 +4755,21 @@ function requiredCashierSessionText(value: unknown, label: string): string {
     throw new Error(`${label} is required in the authenticated cashier session.`);
   }
   return normalized;
+}
+
+/** 连不上打印机：换成日结页认得的错误码，原始错误码和说明留在 message 里供中心日志排查。 */
+function dailyClosePrinterConnectError(error: unknown): Error {
+  const nativeCode =
+    typeof error === "object" && error !== null && "code" in error
+      ? String(error.code)
+      : "UNKNOWN";
+  const detail = error instanceof Error ? error.message : String(error);
+  return Object.assign(
+    new Error(
+      `${DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE} [${nativeCode}] ${detail}`,
+    ),
+    { code: DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE },
+  );
 }
 
 /**

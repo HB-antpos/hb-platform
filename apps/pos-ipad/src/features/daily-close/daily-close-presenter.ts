@@ -37,10 +37,14 @@ export type DailyCloseStatusCode =
   | "reprint-cash-slip-failed"
   | "reprint-failed"
   | "reprint-printed"
+  | "reprint-printer-connect-failed"
+  | "reprint-printer-not-selected"
   | "save-failed"
   | "saved-cash-slip-failed"
   | "saved-print-failed"
   | "saved-printed"
+  | "saved-printer-connect-failed"
+  | "saved-printer-not-selected"
   | "select-archive-required";
 
 export type DailyCloseState = Readonly<{
@@ -60,6 +64,8 @@ export type DailyCloseState = Readonly<{
   statusCode: DailyCloseStatusCode | null;
   summary: DailyCloseSummary | null;
   varianceCents: number;
+  /** 当天已有归档、点钞又全是 0：等店员确认是否真要再存一份 $0（见 performSaveAndPrint）。 */
+  zeroCountConfirmOpen?: boolean;
 }>;
 
 export type DailyClosePrintJob = Readonly<{
@@ -299,13 +305,20 @@ export class DailyClosePresenter {
   }
 
   public saveAndPrint(): Promise<void> {
-    if (this.destroyed) return Promise.resolve();
-    if (this.actionInFlight) return this.actionInFlight;
-    const operation = this.performSaveAndPrint().finally(() => {
-      if (this.actionInFlight === operation) this.actionInFlight = null;
-    });
-    this.actionInFlight = operation;
-    return operation;
+    return this.startSaveAndPrint(false);
+  }
+
+  /** 店员在确认框里选择「仍按 $0 保存」。确认框没打开时不做任何事，不能拿它绕过检查。 */
+  public confirmZeroCountSave(): Promise<void> {
+    if (!this.state.zeroCountConfirmOpen) return Promise.resolve();
+    this.patch({ zeroCountConfirmOpen: false });
+    return this.startSaveAndPrint(true);
+  }
+
+  public cancelZeroCountSave(): void {
+    if (this.state.zeroCountConfirmOpen) {
+      this.patch({ zeroCountConfirmOpen: false });
+    }
   }
 
   public showCount(): void {
@@ -336,13 +349,34 @@ export class DailyClosePresenter {
     return operation;
   }
 
-  private async performSaveAndPrint(): Promise<void> {
+  private startSaveAndPrint(zeroCountConfirmed: boolean): Promise<void> {
+    if (this.destroyed) return Promise.resolve();
+    if (this.actionInFlight) return this.actionInFlight;
+    const operation = this.performSaveAndPrint(zeroCountConfirmed).finally(() => {
+      if (this.actionInFlight === operation) this.actionInFlight = null;
+    });
+    this.actionInFlight = operation;
+    return operation;
+  }
+
+  private async performSaveAndPrint(zeroCountConfirmed: boolean): Promise<void> {
     if (!this.access.canSave) {
       this.patch({ statusCode: "permission-required" });
       return;
     }
     if (!this.state.summary || this.state.kind !== "ready") {
       this.patch({ statusCode: "load-failed" });
+      return;
+    }
+    // 保存成功后点钞会清零。打印失败时店员常以为没存上又点一次保存，于是多出一份实点 $0 的归档，
+    // 而现金管理默认取当天最新一份，应存现金就少算了（2026-12-13 Kotara）。
+    // 当天第一份允许是 $0；已有归档时先问清楚，想要纸质小票应该去补打。
+    if (
+      !zeroCountConfirmed &&
+      this.state.countedCashCents === 0 &&
+      this.state.archives.length > 0
+    ) {
+      this.patch({ zeroCountConfirmOpen: true });
       return;
     }
     this.patch({ busy: true, statusCode: null });
@@ -407,7 +441,7 @@ export class DailyClosePresenter {
       reportSwallowedError({
         area: "daily-close",
         action: "print-after-save",
-        errorCode: isCashSlipFailure(error) ? "saved-cash-slip-failed" : "saved-print-failed",
+        errorCode: printFailureStatus("saved", error),
         error,
         context: { closeId: archive.closeId },
       });
@@ -418,9 +452,7 @@ export class DailyClosePresenter {
       if (!this.destroyed) {
         this.patch({
           busy: false,
-          statusCode: isCashSlipFailure(error)
-            ? "saved-cash-slip-failed"
-            : "saved-print-failed",
+          statusCode: printFailureStatus("saved", error),
         });
       }
     }
@@ -453,7 +485,7 @@ export class DailyClosePresenter {
       reportSwallowedError({
         area: "daily-close",
         action: "reprint",
-        errorCode: isCashSlipFailure(error) ? "reprint-cash-slip-failed" : "reprint-failed",
+        errorCode: printFailureStatus("reprint", error),
         error,
         context: { closeId: archive.closeId },
       });
@@ -461,9 +493,7 @@ export class DailyClosePresenter {
       if (!this.destroyed) {
         this.patch({
           busy: false,
-          statusCode: isCashSlipFailure(error)
-            ? "reprint-cash-slip-failed"
-            : "reprint-failed",
+          statusCode: printFailureStatus("reprint", error),
         });
       }
     }
@@ -619,10 +649,31 @@ function normalizeHistoryLimit(value: number): number {
 export const DAILY_CLOSE_CASH_SLIP_FAILED_CODE =
   "DAILY_CLOSE_CASH_SLIP_NOT_CONFIRMED";
 
-function isCashSlipFailure(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { code?: unknown }).code === DAILY_CLOSE_CASH_SLIP_FAILED_CODE
-  );
+/** 设置里没有选过小票打印机（打印层以此错误码区分）。 */
+export const DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE =
+  "DAILY_CLOSE_PRINTER_NOT_SELECTED";
+
+/** 选了打印机但连不上，什么都还没打（打印层以此错误码区分）。 */
+export const DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE =
+  "DAILY_CLOSE_PRINTER_CONNECT_FAILED";
+
+/** 打印失败显示哪条提示：认得出的原因单独说明，其余用笼统提示，不猜。 */
+function printFailureStatus(
+  action: "saved" | "reprint",
+  error: unknown,
+): DailyCloseStatusCode {
+  const code =
+    typeof error === "object" && error !== null
+      ? (error as { code?: unknown }).code
+      : undefined;
+  switch (code) {
+    case DAILY_CLOSE_CASH_SLIP_FAILED_CODE:
+      return `${action}-cash-slip-failed`;
+    case DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE:
+      return `${action}-printer-not-selected`;
+    case DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE:
+      return `${action}-printer-connect-failed`;
+    default:
+      return action === "saved" ? "saved-print-failed" : "reprint-failed";
+  }
 }

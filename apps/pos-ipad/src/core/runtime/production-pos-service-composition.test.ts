@@ -116,6 +116,8 @@ import type {
   SqlRunResult,
   SqlValue,
 } from "@hb/pos-db/core/db/types";
+import type { ApplicationLogDraft } from "../logging/application-log";
+import { installSwallowedErrorSink } from "../logging/swallowed-error-log";
 import type { ReceiptProfileSyncLogEvent } from "@hb/pos-sync/features/receipt-profile/receipt-profile-sync-controller";
 import type { SqliteInstallmentSnapshotRepository } from "../db/sqlite-installment-snapshot-repository";
 import type {
@@ -6437,6 +6439,98 @@ test("日结单与现金单在 closeId 是 GUID 时 Archive 行改印 8 位短�
   presenter.destroy();
 });
 
+test("日结保存打印与补打不看「自动打印」开关：关着也照常出票", async () => {
+  const printed: string[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyClose,
+      receiptSettingsRepository: receiptProfileRepository({
+        ...BASE_RECEIPT_SETTINGS,
+        printEnabled: false,
+      }),
+    }),
+    {
+      cashierPermissions: GUID_PERMISSIONS,
+      onPrint: (jobId) => printed.push(jobId),
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+
+  await presenter.saveAndPrint();
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+
+  await presenter.reprintSelected();
+  assert.equal(presenter.getState().statusCode, "reprint-printed");
+  assert.equal(printed.length, 4);
+  presenter.destroy();
+});
+
+test("日结打印失败区分原因：没选打印机不碰硬件，连不上时保留原始错误", async () => {
+  const connects: string[] = [];
+  const printed: string[] = [];
+  const run = async (
+    settings: ReceiptPrinterSettings,
+    connectError?: Error,
+  ): Promise<string | null> => {
+    const services = createTestComposition(
+      databaseFor([], {
+        dailyClose: new MemoryDailyCloseRepository(),
+        receiptSettingsRepository: receiptProfileRepository(settings),
+      }),
+      {
+        cashierPermissions: GUID_PERMISSIONS,
+        onPrint: (jobId) => printed.push(jobId),
+        onConnect(peripheralId) {
+          connects.push(peripheralId);
+          if (connectError) throw connectError;
+        },
+      },
+    );
+    await services.initialize();
+    await services.cashierSession.signIn("cashier");
+    connects.length = 0;
+    const presenter = services.dailyClose.createPresenter();
+    await presenter.load();
+    assert.equal(presenter.setCount(100, 10), true);
+    await presenter.saveAndPrint();
+    const { statusCode } = presenter.getState();
+    presenter.destroy();
+    return statusCode;
+  };
+
+  assert.equal(
+    await run({ ...BASE_RECEIPT_SETTINGS, peripheralId: null }),
+    "saved-printer-not-selected",
+  );
+  assert.deepEqual(connects, []);
+
+  // 中心日志里要能看到原始错误码，才分得清超时、被占用还是蓝牙没开。
+  const logged: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => logged.push(draft));
+  try {
+    assert.equal(
+      await run(
+        BASE_RECEIPT_SETTINGS,
+        Object.assign(new Error("timed out"), { code: "PRINTER_CONNECT_TIMEOUT" }),
+      ),
+      "saved-printer-connect-failed",
+    );
+  } finally {
+    uninstall();
+  }
+  const failure = logged.find((draft) => draft.category === "daily-close.diagnostic");
+  assert.equal(failure?.properties?.errorCode, "saved-printer-connect-failed");
+  assert.match((failure?.error as Error).message, /PRINTER_CONNECT_TIMEOUT/);
+  assert.deepEqual(connects, ["printer-1"]);
+  assert.deepEqual(printed, []);
+});
+
 /** 轮询等待后台唤醒的上传把日结推进到目标状态；超时说明保存后没有唤醒上传。 */
 async function waitForDailyCloseState(
   uploads: MemoryDailyCloseUploadRepository,
@@ -7131,6 +7225,8 @@ function createTestComposition(
     customerDisplayProductImages?: ProductImageCompositionOptions;
     transport?: HbposTransport;
     onPrint?(jobId: string, bytes: Uint8Array): void;
+    /** 连接打印机时调用；抛错即模拟连不上。 */
+    onConnect?(peripheralId: string): void;
     waitForPrint?(): Promise<void>;
     onDrawerOpen?(actionId: string): void;
     installmentBootstrap?: PaymentProviderRuntimeBootstrap;
@@ -7202,7 +7298,9 @@ function createTestComposition(
       : {}),
     catalogPageDigest: nodeCatalogPageDigest,
     createPrinter: () => ({
-      async connect() {},
+      async connect(peripheralId) {
+        options.onConnect?.(peripheralId);
+      },
       async print(jobId, bytes) {
         options.onPrint?.(jobId, bytes);
         await options.waitForPrint?.();
