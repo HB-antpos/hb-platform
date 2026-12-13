@@ -100,11 +100,71 @@ test("桌面扫描平台视野里有两个条码、来回读时，每件只加�
     harness.events.map((event) => event.value),
     ["9300000000019", "4006381333931"],
   );
-  // 拿走再放回（停顿超过窗口）：算真的又扫了一件。
-  harness.advance(601);
+  // 两件都拿走，停够 3 秒再放回：算真的又扫了一件。
+  harness.advance(3001);
   harness.router.acceptBleText("9300000000019");
   assert.equal(harness.events.length, 3);
   release();
+});
+
+test("回归：2026-12-13 在 1042 用 T27HDWB 实测的一段，三件商品留在视野里只各加一次", () => {
+  const bag = "9527927400085";
+  const nails = "9527941000070";
+  const toy = "9527902202161";
+  // 先后顺序、秒数取自测试面板；面板只精确到秒，毫秒是补的。
+  // 面板没留粘连数据的完整内容：4 包以上（至少 60 字节）的按三个码都在里面算，其余不带。
+  const reads: readonly (readonly [at: number, value: string, dropped?: readonly string[]])[] = [
+    [55_200, bag],
+    [56_100, nails, [bag, toy]],
+    [56_500, bag],
+    [57_000, toy],
+    [58_600, bag, [nails, toy]],
+    [59_250, bag],
+    [59_400, toy],
+    [59_900, nails, [bag, toy]],
+    [60_500, bag],
+    [61_400, toy],
+  ];
+  const harness = createRouter();
+  const release = harness.router.acquireContext("product");
+  for (const [at, value, dropped] of reads) {
+    assert.equal(harness.router.acceptBleText(value, at, dropped), true);
+  }
+  assert.deepEqual(
+    harness.events.map((event) => event.value),
+    [bag, nails, toy],
+  );
+  release();
+});
+
+test("USB / 键盘模式：粘连的码只取第一个，轮流重读不重复加件", () => {
+  const harness = createRouter();
+  harness.router.setContext("product");
+  const a = "9300000000019";
+  const b = "9527902202161"; // 店内码，校验位不符也要能拆
+  const c = "4006381333931";
+  // 安卓原生拦截：整码一次交来。
+  assert.equal(harness.router.submitTextInput(`${a}${b}${a}`).emitted, true);
+  harness.advance(1200);
+  harness.router.submitTextInput(b);
+  harness.advance(1200);
+  harness.router.submitTextInput(a);
+  // iPad 隐藏输入框：逐段进来、回车结尾。
+  harness.advance(1200);
+  harness.router.acceptHidText(`${b}${a}`);
+  harness.router.acceptHidText(`${c}\r`);
+  harness.advance(1200);
+  harness.router.acceptHidText(`${a}\r`);
+  assert.deepEqual(
+    harness.events.map((event) => event.value),
+    [a, b],
+  );
+  // c 只在粘连数据里被丢掉过：单独读到时照常加。
+  harness.router.acceptHidText(`${c}\r`);
+  assert.equal(harness.events.at(-1)?.value, c);
+  // 不是粘连的长码原样交出。
+  harness.router.submitTextInput("93000000000194006381333932");
+  assert.equal(harness.events.at(-1)?.value, "93000000000194006381333932");
 });
 
 test("相机不经过连读过滤；扫码测试面板如实显示每一次读码", () => {

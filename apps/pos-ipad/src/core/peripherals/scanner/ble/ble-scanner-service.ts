@@ -188,7 +188,11 @@ export class BleScannerService {
   private handleScan(scan: BleScannerScan): void {
     let delivered = false;
     if (scan.kind === "barcode") {
-      delivered = this.router.acceptBleText(scan.frame.value, scan.frame.receivedAt);
+      delivered = this.router.acceptBleText(
+        scan.frame.value,
+        scan.frame.receivedAt,
+        scan.frame.droppedCodes,
+      );
       // 开通码被路由拦截时同样返回 false，但它不是「页面不收」，不提示。
       if (!delivered && !isDeviceActivationScanValue(scan.frame.value)) {
         // 没有页面在收（付款中、设置页普通表单等）：丢弃并轻提示一次，不缓存。

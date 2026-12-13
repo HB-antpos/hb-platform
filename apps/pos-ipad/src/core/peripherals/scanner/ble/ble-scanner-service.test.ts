@@ -73,13 +73,19 @@ class FakeController implements BleScannerControllerPort {
   async reconnect(): Promise<void> {}
   async setAlias(): Promise<void> {}
 
-  emit(value: string, kind: BleScanKind, receivedAt: number): void {
+  emit(
+    value: string,
+    kind: BleScanKind,
+    receivedAt: number,
+    droppedCodes?: readonly string[],
+  ): void {
     const scan: BleScannerScan = {
       kind,
       characteristicUuid: "00002AA1-0000-1000-8000-00805F9B34FB",
       frame: {
         value,
         rawHex: "",
+        ...(droppedCodes ? { droppedCodes } : {}),
         packetCount: 1,
         durationMs: 0,
         terminator: "CR",
@@ -141,6 +147,18 @@ controller.emit("9313559558795", "barcode", now);
 assert.deepEqual(routed, ["product:ble:9313559558795"]);
 assert.equal(testScans.at(-1)?.delivered, true);
 assert.equal(undelivered.length, 1);
+
+// 2b) 粘连数据里丢掉的码要带给重复过滤：它绝不投递，但说明那件商品还在视野里，单独再读到时不重复加。
+now += 10_000;
+controller.emit("9300000000019", "barcode", now);
+now += 2_000;
+controller.emit("4006381333931", "barcode", now, ["9300000000019"]);
+now += 2_000;
+controller.emit("9300000000019", "barcode", now);
+assert.deepEqual(routed.splice(1), [
+  "product:ble:9300000000019",
+  "product:ble:4006381333931",
+]);
 
 // 3) 设置码与设备回复只给测试面板，绝不进路由，也不算「未接收」。
 now += 1_000;

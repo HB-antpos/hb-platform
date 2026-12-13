@@ -440,7 +440,7 @@ export const settingsEnglishCopy = {
   "peripherals.captureOneScan": "Capture one scan",
   "peripherals.scanRepeatWindow": "Scanner repeat-read filter",
   "peripherals.scanRepeatWindowHint":
-    "If the scanner reads the same code again within this time, it is added only once. Raise it if items get added twice; lower it if a quick second scan of the same item is missed.",
+    "If the scanner reads the same code again within this time, it is added only once. Raise it if items get added twice; lower it if a quick second scan of the same item is missed. When the scanner reads back and forth between several codes, this is always 3 seconds.",
   "peripherals.scanRepeatWindowValue": "{{ms}} ms",
   "peripherals.scanRepeatWindowDefault": "Default {{ms}} ms",
   "peripherals.scanRepeatWindowDecrease": "Shorten filter time",
@@ -1358,7 +1358,7 @@ export const settingsChineseCopy = {
   "peripherals.captureOneScan": "等待一次扫码",
   "peripherals.scanRepeatWindow": "扫码枪重复读码过滤",
   "peripherals.scanRepeatWindowHint":
-    "扫码枪在这段时间内又读到同一个码，只加一次。同一件商品被加了两次就调长；连扫两件同款时第二件没加上就调短。",
+    "扫码枪在这段时间内又读到同一个码，只加一次。同一件商品被加了两次就调长；连扫两件同款时第二件没加上就调短。扫码枪在几个码之间来回读时，固定按 3 秒算。",
   "peripherals.scanRepeatWindowValue": "{{ms}} 毫秒",
   "peripherals.scanRepeatWindowDefault": "默认 {{ms}} 毫秒",
   "peripherals.scanRepeatWindowDecrease": "缩短过滤时间",
