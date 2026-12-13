@@ -14,6 +14,7 @@ import {
   parseBatteryLevel,
   parseSavedBleScanner,
   scanValueTail,
+  splitMergedEan13,
 } from "./ble-scanner-core";
 
 /* 用手动计时器驱动拼帧器，保证测试不依赖真实时间。 */
@@ -234,6 +235,47 @@ assert.equal(scanValueTail("VD028"), "VD028");
   assert.equal(parseSavedBleScanner({ ...good, alias: "x".repeat(200) }), null);
   assert.equal(parseSavedBleScanner({ ...good, profileId: "unknown" })?.profileId, null);
   assert.equal(parseSavedBleScanner("{not json"), null);
+}
+
+// 16. 粘连的 EAN-13：只有每一段校验位都对才拆；同一条里重复的码只留一次。
+{
+  const a = "9300000000019";
+  const b = "4006381333931";
+  assert.deepEqual(splitMergedEan13(a), [a], "单个码原样返回");
+  assert.deepEqual(splitMergedEan13(a + b), [a, b]);
+  assert.deepEqual(splitMergedEan13(a + b + a + a), [a, b], "来回读到的重复码不能多加件");
+  assert.deepEqual(splitMergedEan13(a + a), [a]);
+
+  const houseCode = "9528503822012";
+  assert.deepEqual(splitMergedEan13(a + houseCode), [a + houseCode], "有一段校验位不符就整串不拆");
+  assert.deepEqual(splitMergedEan13(`${a}${b}1`), [`${a}${b}1`], "长度不是 13 的倍数");
+  const letters = `${a}ABCDEFGHIJKLM`;
+  assert.deepEqual(splitMergedEan13(letters), [letters], "含字母不拆");
+  assert.deepEqual(splitMergedEan13("036000291452036000291452"), ["036000291452036000291452"], "UPC-A 不拆");
+}
+
+// 17. 桌面扫描平台实测形态：52 位分 3 包到达、只有末尾一个 CR —— 拆成两个码，各带整条原始数据。
+{
+  const h = createHarness();
+  const merged = "9300000000019" + "4006381333931" + "9300000000019" + "9300000000019";
+  h.push(merged.slice(0, 20));
+  h.advance(30);
+  h.push(merged.slice(20, 40));
+  h.advance(30);
+  h.push(`${merged.slice(40)}\r`);
+  assert.deepEqual(
+    h.frames.map((frame) => [frame.value, frame.packetCount, frame.durationMs, frame.terminator]),
+    [
+      ["9300000000019", 3, 60, "CR"],
+      ["4006381333931", 3, 60, "CR"],
+    ],
+  );
+  assert.equal(h.frames[0]?.rawHex, h.frames[1]?.rawHex);
+  assert.equal(h.frames[0]?.rawHex.split(" ").length, 53, "原始字节保留整条，测试页能看出是粘连");
+  // 拆完后下一个正常的码不受影响。
+  h.push("9300000000026\r");
+  assert.equal(h.frames.at(-1)?.value, "9300000000026");
+  assert.equal(h.frames.length, 3);
 }
 
 console.log("ble-scanner-core: ok");
