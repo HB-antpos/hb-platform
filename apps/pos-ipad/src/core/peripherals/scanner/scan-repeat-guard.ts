@@ -1,12 +1,14 @@
 /**
- * 扫码枪「同码连读」过滤，对齐 WPF 的 ScannerInputDuplicateGuard（Raw 通道重复窗口）。
+ * 扫码枪「同码连读」过滤，窗口对齐 WPF 的 ScannerInputDuplicateGuard（Raw 通道重复窗口）。
  *
  * 中文注释：
  * 1. 扫码枪对着条码多停一会儿、或开着连续 / 感应模式时，会把同一个码连着读好几次，
  *    每次都带回车收尾，到 App 这里就是好几次完整扫码，购物车被连加好几件。
  * 2. WPF 生产日志（10-17～10-24）里同商品连续加购的间隔在 100～500ms 有一个重复读码小峰（峰值约 250ms），
  *    500ms 之后才是人工重扫；所以默认窗口 600ms，门店可在设置页 100～1000ms 内调。
- * 3. 只比「同一个码」：窗口内换了别的码一律放行，不影响连续扫不同商品。
+ * 3. 每个码各自计时：换了别的码一律放行，不影响连续扫不同商品；但中间夹着别的码也不清掉前一个码的计时。
+ *    桌面扫描平台的视野里有两个条码时会来回读（A、B、A、B…），只和上一次比就永远判不出重复，
+ *    会一直加件（2026-12-13 实测 T27HDWB）。WPF 目前仍只和上一次比，这一条是本端特有的。
  */
 
 export const SCAN_REPEAT_WINDOW_DEFAULT_MS = 600;
@@ -58,13 +60,15 @@ export type ScanRepeatDecision =
       previousSource: string;
     }>;
 
+type ScanRepeatEntry = Readonly<{
+  source: string;
+  at: number;
+  suppressedInRun: number;
+}>;
+
 export class ScanRepeatGuard {
-  private last: {
-    value: string;
-    source: string;
-    at: number;
-    suppressedInRun: number;
-  } | null = null;
+  /** 窗口内读到过的码 → 最近一次读码；过期的在每次检查时清掉，不会越积越多。 */
+  private readonly recent = new Map<string, ScanRepeatEntry>();
 
   constructor(
     private readonly windowMs: () => number = () => SCAN_REPEAT_WINDOW_DEFAULT_MS,
@@ -72,34 +76,32 @@ export class ScanRepeatGuard {
 
   check(value: string, source: string, at: number): ScanRepeatDecision {
     const windowMs = normalizeScanRepeatWindowMs(this.windowMs());
-    const last = this.last;
-    // 时钟回拨（gap 为负）按新扫码放行：宁可多加一件让收银员看到，也不能悄悄吞掉一次真实扫码。
-    if (last && last.value === value) {
-      const gapMs = at - last.at;
-      if (gapMs >= 0 && gapMs <= windowMs) {
-        // 关键逻辑：被丢弃的这次也刷新基准时间。扫码枪一直对着条码时每次间隔都在窗口内，
-        // 整串连读只放行第一次；只有两次读码之间真正停顿超过窗口，才算一次新的扫码。
-        this.last = {
-          value,
-          source,
-          at,
-          suppressedInRun: last.suppressedInRun + 1,
-        };
-        return {
-          accepted: false,
-          gapMs,
-          windowMs,
-          firstInRun: last.suppressedInRun === 0,
-          previousSource: last.source,
-        };
-      }
+    // 时钟回拨（gap 为负）也按过期清掉，即按新扫码放行：
+    // 宁可多加一件让收银员看到，也不能悄悄吞掉一次真实扫码。
+    for (const [code, entry] of this.recent) {
+      const gapMs = at - entry.at;
+      if (gapMs < 0 || gapMs > windowMs) this.recent.delete(code);
     }
-    this.last = { value, source, at, suppressedInRun: 0 };
-    return { accepted: true };
+    const last = this.recent.get(value);
+    // 关键逻辑：被丢弃的这次也刷新基准时间。扫码枪一直对着条码时每次间隔都在窗口内，
+    // 整串连读只放行第一次；只有两次读到同一个码之间真正停顿超过窗口，才算一次新的扫码。
+    this.recent.set(value, {
+      source,
+      at,
+      suppressedInRun: last ? last.suppressedInRun + 1 : 0,
+    });
+    if (!last) return { accepted: true };
+    return {
+      accepted: false,
+      gapMs: at - last.at,
+      windowMs,
+      firstInRun: last.suppressedInRun === 0,
+      previousSource: last.source,
+    };
   }
 
   reset(): void {
-    this.last = null;
+    this.recent.clear();
   }
 }
 

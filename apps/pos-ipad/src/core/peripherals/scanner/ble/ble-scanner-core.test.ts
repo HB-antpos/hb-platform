@@ -8,6 +8,7 @@ import {
   classifyBleScanValue,
   decodeBase64,
   decodeScanBytes,
+  firstOfMergedBarcodes,
   guessBarcodeSymbology,
   matchBleScannerProfile,
   normalizeBleUuid,
@@ -234,6 +235,51 @@ assert.equal(scanValueTail("VD028"), "VD028");
   assert.equal(parseSavedBleScanner({ ...good, alias: "x".repeat(200) }), null);
   assert.equal(parseSavedBleScanner({ ...good, profileId: "unknown" })?.profileId, null);
   assert.equal(parseSavedBleScanner("{not json"), null);
+}
+
+// 16. 粘连的 13 位码只取第一个；每一段都要像 13 位码（校验位正确，或 952 店内码）才算粘连。
+{
+  const a = "9300000000019";
+  const b = "4006381333931";
+  const houseCode = "9528503822012";
+  assert.equal(firstOfMergedBarcodes(a), a, "单个码原样返回");
+  assert.equal(firstOfMergedBarcodes(a + b), a);
+  assert.equal(firstOfMergedBarcodes(b + a + a + b), b, "取最先读到的，不管后面读了几遍");
+  assert.equal(firstOfMergedBarcodes(a + a), a);
+  assert.equal(firstOfMergedBarcodes(houseCode + a), houseCode, "店内码校验位不符也要拆");
+  assert.equal(firstOfMergedBarcodes(a + houseCode), a);
+  assert.equal(firstOfMergedBarcodes(houseCode + houseCode), houseCode);
+
+  const notMerged = [
+    `${a}4006381333932`, // 第二段校验位不符，也不是店内码
+    `4006381333932${a}`,
+    `${a}${b}1`, // 长度不是 13 的倍数
+    `${a}ABCDEFGHIJKLM`,
+    "036000291452036000291452", // UPC-A 粘连不处理
+  ];
+  for (const value of notMerged) assert.equal(firstOfMergedBarcodes(value), value, `不该拆 ${value}`);
+}
+
+// 17. 桌面扫描平台实测形态：52 位分 3 包到达、只有末尾一个 CR —— 只出第一个码，原始数据仍是整条。
+{
+  const h = createHarness();
+  const merged = "9300000000019" + "4006381333931" + "9300000000019" + "9300000000019";
+  h.push(merged.slice(0, 20));
+  h.advance(30);
+  h.push(merged.slice(20, 40));
+  h.advance(30);
+  h.push(`${merged.slice(40)}\r`);
+  assert.deepEqual(
+    h.frames.map((frame) => [frame.value, frame.packetCount, frame.durationMs, frame.terminator]),
+    [["9300000000019", 3, 60, "CR"]],
+  );
+  assert.equal(h.frames[0]?.rawHex.split(" ").length, 53, "原始字节保留整条，测试页能看出是粘连");
+  // 下一个正常的码不受影响。
+  h.push("9300000000026\r");
+  assert.deepEqual(
+    h.frames.map((frame) => frame.value),
+    ["9300000000019", "9300000000026"],
+  );
 }
 
 console.log("ble-scanner-core: ok");

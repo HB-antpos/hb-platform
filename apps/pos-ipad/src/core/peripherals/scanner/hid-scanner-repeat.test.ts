@@ -89,6 +89,24 @@ test("BLE 扫码枪同样过滤；键盘与 BLE 模式同开超出跨来源 300m
   release();
 });
 
+test("桌面扫描平台视野里有两个条码、来回读时，每件只加一次", () => {
+  const harness = createRouter();
+  const release = harness.router.acquireContext("product");
+  for (const value of ["9300000000019", "4006381333931", "9300000000019", "4006381333931"]) {
+    assert.equal(harness.router.acceptBleText(value), true);
+    harness.advance(250);
+  }
+  assert.deepEqual(
+    harness.events.map((event) => event.value),
+    ["9300000000019", "4006381333931"],
+  );
+  // 拿走再放回（停顿超过窗口）：算真的又扫了一件。
+  harness.advance(601);
+  harness.router.acceptBleText("9300000000019");
+  assert.equal(harness.events.length, 3);
+  release();
+});
+
 test("相机不经过连读过滤；扫码测试面板如实显示每一次读码", () => {
   const harness = createRouter();
   harness.router.setContext("product");

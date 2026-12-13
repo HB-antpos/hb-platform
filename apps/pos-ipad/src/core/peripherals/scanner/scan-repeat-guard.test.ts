@@ -52,9 +52,28 @@ test("换了别的码一律放行；窗口边界含 600ms 本身", () => {
   const guard = new ScanRepeatGuard();
   assert.equal(guard.check("A", "hid", 0).accepted, true);
   assert.equal(guard.check("B", "hid", 10).accepted, true);
-  assert.equal(guard.check("A", "hid", 20).accepted, true, "只和上一次比，A-B-A 不算连读");
-  assert.equal(guard.check("A", "hid", 620).accepted, false, "间隔正好 600ms 仍按连读丢弃");
-  assert.equal(guard.check("A", "hid", 1221).accepted, true);
+  assert.equal(guard.check("C", "hid", 20).accepted, true);
+  assert.equal(guard.check("C", "hid", 620).accepted, false, "间隔正好 600ms 仍按连读丢弃");
+  assert.equal(guard.check("C", "hid", 1221).accepted, true);
+});
+
+test("两个码来回读（A、B、A、B…）：各只放行一次，移开超过窗口后再扫照常放行", () => {
+  const guard = new ScanRepeatGuard();
+  const accepted: string[] = [];
+  const firstInRun: string[] = [];
+  for (let index = 0; index < 8; index += 1) {
+    const value = index % 2 === 0 ? "A" : "B";
+    const decision = guard.check(value, "ble", index * 250);
+    if (decision.accepted) accepted.push(value);
+    // 同一个码相隔 500ms：间隔按各自上一次算，不是按上一个码算。
+    else assert.equal(decision.gapMs, 500);
+    if (!decision.accepted && decision.firstInRun) firstInRun.push(value);
+  }
+  assert.deepEqual(accepted, ["A", "B"]);
+  assert.deepEqual(firstInRun, ["A", "B"], "每个码的连读各报一次");
+  // A 最后一次在 1500ms、B 在 1750ms：A 停够了就放行，不受 B 影响。
+  assert.equal(guard.check("A", "ble", 2101).accepted, true);
+  assert.equal(guard.check("B", "ble", 2102).accepted, false);
 });
 
 test("窗口每次读取，设置页调整后立即生效；时钟回拨按新扫码放行", () => {
