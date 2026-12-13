@@ -176,6 +176,7 @@ import {
   type PosRuntimeServices,
 } from "./pos-runtime";
 import { PreloginServerConnectionControl } from "./prelogin-server-connection-control";
+import { PrinterAutoReconnect } from "./printer-auto-reconnect";
 import {
   createProductionPosRuntimeServices,
   type PosCashierSessionRuntimeService,
@@ -257,7 +258,7 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
       repeatWindow?: ScanRepeatWindowSetting;
     }>;
     /**
-     * 小票打印机连接状态，只供顶栏显示：只观察不加载原生模块，等打印、设置页等真正用到打印机后才开始推送。
+     * 小票打印机连接状态，只供顶栏显示：只观察不加载原生模块，等自动重连、打印、设置页等真正用到打印机后才开始推送。
      * 可选字段，避免旧测试桩全部要补。
      */
     printerStatus?: PrinterStatusObserver;
@@ -1052,7 +1053,12 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         },
       },
     });
-    const printer = createLazyExpoPrinterAdapter();
+    // 蓝牙小票打印机自动重连包在惰性适配器外面；所有使用方都拿包好的这一个，后台重连才能与打印、开钱箱排队。
+    const printerReconnect = new PrinterAutoReconnect({
+      printer: createLazyExpoPrinterAdapter(),
+      record: (draft) => applicationLog?.record(draft),
+    });
+    const printer = printerReconnect.printer;
     // 扫码枪同码连读过滤窗口：先按默认 600ms 生效，运行时就绪后再读本机保存的值。
     const scanRepeatWindow = new ScanRepeatWindowSetting(
       database.scanRepeatWindowSettings(),
@@ -1645,6 +1651,17 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const stopPausingBle = pauseBleWhileSerial(bleScanner, sppScanner);
     bleScanner?.start();
     sppScanner?.start();
+    // 已保存的蓝牙打印机：启动、回到前台、断开后自动连回；没保存打印机时不加载蓝牙模块（iPad 加载即弹授权框）。
+    printerReconnect.start({
+      loadPrinterId: async () => (await services.receiptSettings.get()).peripheralId,
+      subscribeSettingsSaved: services.receiptSettings.subscribe,
+      subscribeAppActive: (listener) => {
+        const subscription = AppState.addEventListener("change", (state) =>
+          listener(state === "active"),
+        );
+        return () => subscription.remove();
+      },
+    });
     // 安卓平板：记输入设备 / USB 插拔与扫码按键的放行、丢弃次数，排查「付款后扫码枪失效须插拔」。
     // iPad 与旧安卓原生包没有对应原生能力，什么都不记。
     const stopInputDeviceLog = startInputDeviceLogging({
@@ -1793,6 +1810,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             () => stopPausingBle(),
             () => bleScanner?.dispose(),
             () => sppScanner?.dispose(),
+            () => printerReconnect.dispose(),
             // 在日志器关闭前取走最后一段按键计数并拆掉插拔监听。
             () => stopInputDeviceLog(),
             // 日志器关闭前拆掉被吞异常的诊断出口，之后的上报静默丢弃。

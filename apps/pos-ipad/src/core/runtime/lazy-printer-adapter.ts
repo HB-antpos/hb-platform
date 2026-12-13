@@ -22,7 +22,11 @@ export type PrinterStatusObserver = Readonly<{
 }>;
 
 export type LazyRuntimePrinterAdapter = RuntimePrinterAdapter &
-  PrinterStatusObserver;
+  PrinterStatusObserver &
+  Readonly<{
+    /** 可指定连接超时；不传则用原生适配器的默认值。 */
+    connect(peripheralId: string, timeoutMs?: number): Promise<void>;
+  }>;
 
 export type HbPrinterModuleLoader = (moduleName: "HbPrinter") => unknown;
 
@@ -77,7 +81,8 @@ export function createLazyHbPrinterAdapter(
       await beforeScan?.();
       return resolveAdapter().scan(timeoutMs);
     },
-    connect: (peripheralId) => resolveAdapter().connect(peripheralId),
+    connect: (peripheralId, timeoutMs?: number) =>
+      resolveAdapter().connect(peripheralId, timeoutMs),
     disconnect: () => resolveAdapter().disconnect(),
     print: (operationId, bytes) => resolveAdapter().print(operationId, bytes),
     open: (operationId) => resolveAdapter().open(operationId),

@@ -79,3 +79,19 @@ test("remote assist is attached to the services the app actually reads", () => {
     .find((keys) => keys.includes("deviceSession"));
   assert.ok(returned?.includes("remoteAssist"), "返回的运行时服务里没有 remoteAssist");
 });
+
+test("every printer consumer shares the auto-reconnecting adapter", () => {
+  // 有使用方绕过它直接拿原始适配器时，后台重连会和打印、开钱箱撞在一起（原生层只许一次连接）。
+  const raw = find(core, ts.isCallExpression).filter(
+    (node) => node.expression.getText(runtime) === "createLazyExpoPrinterAdapter",
+  );
+  assert.equal(raw.length, 1);
+  const owner = raw[0]!.parent.parent.parent;
+  assert.ok(
+    ts.isNewExpression(owner) && owner.expression.getText(runtime) === "PrinterAutoReconnect",
+    "原始打印适配器只能交给 PrinterAutoReconnect",
+  );
+  const calls = find(core, ts.isCallExpression).map((node) => node.expression.getText(runtime));
+  assert.ok(calls.includes("printerReconnect.start"), "没有启动打印机自动重连");
+  assert.ok(calls.includes("printerReconnect.dispose"), "关闭运行时没有停掉打印机自动重连");
+});
