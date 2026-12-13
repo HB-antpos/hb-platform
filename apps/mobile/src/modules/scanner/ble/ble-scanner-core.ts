@@ -194,7 +194,7 @@ export type BleScanTerminator = "CR" | "LF" | "TAB" | "idle";
 
 export type BleScanFrame = Readonly<{
   value: string;
-  /** 本帧原始字节（含第一个结束符），测试页展开排查用；从粘连数据拆出的码都带整条原始字节。 */
+  /** 本帧原始字节（含第一个结束符），测试页展开排查用；粘连数据只取第一个码时，这里仍是整条。 */
   rawHex: string;
   packetCount: number;
   /** 首包到结束的耗时。 */
@@ -231,7 +231,7 @@ export const BLE_FRAME_MAX_LENGTH = 256;
  * 2. 没见过结束符的设备靠空闲超时（默认 120ms）结束。
  * 3. 一旦见过结束符，就只认结束符；残码 500ms 后清掉，避免低速传输把一个码切成两段。
  * 4. 超过最大长度整码丢弃，直到下一个结束符。
- * 5. 多个 EAN-13 粘成一条时拆开，每个码各发一帧（见 splitMergedEan13）。
+ * 5. 多个 13 位码粘成一条时只取第一个（见 firstOfMergedBarcodes）。
  */
 export class BleScanFrameAssembler {
   private readonly onFrame: BleScanFrameAssemblerOptions["onFrame"];
@@ -345,23 +345,20 @@ export class BleScanFrameAssembler {
   private finish(terminator: BleScanTerminator, receivedAt: number): void {
     const overflowed = this.overflowed;
     const value = overflowed ? "" : decodeScanBytes(this.bytes).trim();
-    const frames: readonly BleScanFrame[] =
+    const frame: BleScanFrame | null =
       !overflowed && value && value.length <= this.maxLength
-        ? splitMergedEan13(value).map((code) =>
-            Object.freeze({
-              value: code,
-              rawHex: bytesToHex(this.raw),
-              packetCount: Math.max(1, this.packetCount),
-              durationMs: Math.max(0, receivedAt - (this.firstPacketAt ?? receivedAt)),
-              terminator,
-              receivedAt,
-            }),
-          )
-        : [];
+        ? Object.freeze({
+            value: firstOfMergedBarcodes(value),
+            rawHex: bytesToHex(this.raw),
+            packetCount: Math.max(1, this.packetCount),
+            durationMs: Math.max(0, receivedAt - (this.firstPacketAt ?? receivedAt)),
+            terminator,
+            receivedAt,
+          })
+        : null;
     if (!overflowed && value.length > this.maxLength) this.onDiagnostic?.("max-length");
-    // 先清状态再回调：回调里可能 reset / dispose 本拼帧器。
     this.clearPartial();
-    frames.forEach((frame) => this.onFrame(frame));
+    if (frame) this.onFrame(frame);
   }
 
   private clearPartial(): void {
@@ -408,29 +405,33 @@ export function guessBarcodeSymbology(value: string): BarcodeSymbologyGuess {
   return "other";
 }
 
-const EAN13_LENGTH = 13;
+const MERGED_CODE_LENGTH = 13;
+/** 自编店内码的前缀（9525 / 9527 / 9528 / 9529…）。多数没按 EAN-13 算校验位，只能靠前缀认。 */
+const HOUSE_CODE_PREFIX = "952";
 
 /**
- * 拆开粘在一起的 EAN-13；不是粘连数据时原样返回一个元素。
+ * 多个 13 位码粘成一条时只取第一个；不是粘连数据时原样返回。
  *
  * 2026-12-13 实测桌面扫描平台 T27HDWB：两个条码同时在视野里时，它会轮流反复读，并把读到的码
  * 直接拼成一条发出（26 / 39 / 52 位），中间没有结束符，只有末尾一个 CR，整串当然查不到商品。
+ * 一次只算扫了一件，其余的丢掉（用户 2026-12-13 定）。
  *
- * 只在「全是数字、长度是 13 的倍数、每一段的校验位都对」时才拆，宁可漏拆也不把正常的长码切碎。
- * 因此校验位不符的店内 13 位码粘在一起时不会拆，仍按整串上报。
- * 同一条里重复的码只留第一次：那是平台来回读同一件商品，拆成多次会多加件。
+ * 只在「全是数字、长度是 13 的倍数、每一段都像 13 位码」时才算粘连：校验位正确，或以店内码前缀开头。
+ * 后面的段不用也要检查，否则正常的 26 位长码会被截掉一半。
  */
-export function splitMergedEan13(value: string): readonly string[] {
-  if (value.length <= EAN13_LENGTH || value.length % EAN13_LENGTH !== 0 || !/^\d+$/.test(value)) {
-    return [value];
+export function firstOfMergedBarcodes(value: string): string {
+  if (
+    value.length <= MERGED_CODE_LENGTH ||
+    value.length % MERGED_CODE_LENGTH !== 0 ||
+    !/^\d+$/.test(value)
+  ) {
+    return value;
   }
-  const codes = new Set<string>();
-  for (let start = 0; start < value.length; start += EAN13_LENGTH) {
-    const code = value.slice(start, start + EAN13_LENGTH);
-    if (!hasValidGtinCheckDigit(code)) return [value];
-    codes.add(code);
+  for (let start = 0; start < value.length; start += MERGED_CODE_LENGTH) {
+    const code = value.slice(start, start + MERGED_CODE_LENGTH);
+    if (!code.startsWith(HOUSE_CODE_PREFIX) && !hasValidGtinCheckDigit(code)) return value;
   }
-  return [...codes];
+  return value.slice(0, MERGED_CODE_LENGTH);
 }
 
 function hasValidGtinCheckDigit(value: string): boolean {
