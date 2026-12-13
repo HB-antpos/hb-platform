@@ -16,6 +16,11 @@ export const ATTENDANCE_QR_REFRESH_LEAD_MS = 5_000;
 export const ATTENDANCE_QR_TICK_INTERVAL_MS = 1_000;
 /** 刷新基础节拍：每 15 秒唤醒一次，是否真正刷新由 isRefreshDue 按状态自适应决定（健康 5 分钟、异常 15 秒）。 */
 export const ATTENDANCE_QR_REFRESH_INTERVAL_MS = 15_000;
+/**
+ * Android 已登记密钥不能重复登记，只能换新密钥来重新校时；换新会让服务端立即作废旧密钥
+ * （正在扫旧码的人要重扫），所以健康时每天最多换一次。
+ */
+export const ATTENDANCE_QR_RECALIBRATION_INTERVAL_MS = 24 * 60 * 60_000;
 
 export type AttendanceDeviceContext = Readonly<{
   authorizationMarker: string;
@@ -321,17 +326,28 @@ export class AttendanceQrController {
         return;
       }
 
+      const registered = this.provisioning;
       let identity =
-        this.provisioning?.identity ??
-        (await this.createIdentity(context));
-      if (!this.provisioning) transientIdentity = identity;
+        registered?.identity ?? (await this.createIdentity(context));
+      if (!registered) transientIdentity = identity;
+      let replacedKeyHandle: string | null = null;
       let registration: RegisteredAttendanceSigningKey;
       try {
         registration = await this.register(identity);
       } catch (error) {
-        if (!isKidConflict(error)) throw error;
-        await this.clearPersistedIdentity(identity);
-        transientIdentity = null;
+        if (registered && isRegistrationMaterialConsumed(error)) {
+          if (!this.needsRecalibration(registered)) {
+            this.markRegisteredOnline();
+            return;
+          }
+          // 旧密钥留到新密钥登记并落库之后再销毁：登记失败时旧码仍可继续用。
+          replacedKeyHandle = identity.keyHandle;
+        } else if (isKidConflict(error)) {
+          await this.clearPersistedIdentity(identity);
+          transientIdentity = null;
+        } else {
+          throw error;
+        }
         identity = await this.createIdentity(context);
         transientIdentity = identity;
         registration = await this.register(identity);
@@ -365,6 +381,7 @@ export class AttendanceQrController {
         statusCode: "online-verified",
       });
       await this.tick();
+      if (replacedKeyHandle) await this.safeDestroyKey(replacedKeyHandle);
     } catch (error) {
       // 中文注释：签名身份建立失败只显示「设置失败」；按动作限频上报异常类型，不带密钥句柄与二维码内容。
       reportAttendanceQrFailure("setup-signing-identity", error);
@@ -511,6 +528,26 @@ export class AttendanceQrController {
           keyMaterialBase64Url,
           kid: identity.kid,
         }),
+    );
+  }
+
+  /** 时钟回拨已锁存，或距上次校时满一天，才值得为重新校时换新密钥。 */
+  private needsRecalibration(registered: AttendanceQrProvisioning): boolean {
+    if (this.state.requiresOnlineResync) return true;
+    const nowMs = this.safeClockNow();
+    return (
+      nowMs !== null &&
+      nowMs - registered.trustedTime.localEpochMs >=
+        ATTENDANCE_QR_RECALIBRATION_INTERVAL_MS
+    );
+  }
+
+  /** 密钥早已登记、这次无需校时：只更新在线标记，不动正在显示的二维码。 */
+  private markRegisteredOnline(): void {
+    this.patch(
+      this.state.kind === "ready"
+        ? { online: true, statusCode: "online-verified" }
+        : { online: true },
     );
   }
 
@@ -760,6 +797,19 @@ function remainingSeconds(expiresAt: number, now: number): number {
       15,
       Math.ceil((expiresAt - now) / ATTENDANCE_QR_TICK_INTERVAL_MS),
     ),
+  );
+}
+
+/**
+ * Android Keystore 的登记明文只允许读一次，再读抛 ATTENDANCE_KEY_NOT_FOUND；iOS 可反复读，不会走到这里。
+ * 调用前 hasA256Key 已确认密钥还在，所以对已登记身份来说，这个码只表示「明文已读过」，不是密钥丢失。
+ */
+function isRegistrationMaterialConsumed(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ATTENDANCE_KEY_NOT_FOUND"
   );
 }
 
