@@ -116,7 +116,24 @@ namespace BlazorApp.Api.Services.Background
                 .ToListAsync();
         }
 
+        /// <summary>
+        /// 心跳只供后台展示和失联接管使用，写不进不代表调度被关闭，所以失败只记警告。
+        /// 多个定时器会在同一秒写同一行：报更新冲突时另一个已经把心跳写新了，不能因此跳过每日全量刷新。
+        /// 数据库真的不可用时，随后读取控制记录仍会抛错，由调用方跳过执行。
+        /// </summary>
         private async Task TouchCurrentInstanceAsync()
+        {
+            try
+            {
+                await WriteCurrentInstanceHeartbeatAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "定时任务实例心跳写入失败，继续按控制记录判断: {InstanceId}", ResolveInstanceId());
+            }
+        }
+
+        private async Task WriteCurrentInstanceHeartbeatAsync()
         {
             var instanceId = ResolveInstanceId();
             var now = DateTime.UtcNow;
