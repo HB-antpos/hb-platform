@@ -186,6 +186,21 @@ assertEqual(resolveDetailVariant({ identityAllowed: true, isDeviceMode: false, i
   );
 }
 
+// ───────────── 临时权限：要有 Users.GrantTemporaryAccess，其余前提与发送通知相同 ─────────────
+
+{
+  const granter = actor("manager", [U.GrantTemporaryAccess]);
+  assertEqual(permissionsFor({ actor: granter }).canGrantTemporaryAccess, true, "有授予权限的店长对本店店员可授临时权限");
+  assertEqual(permissionsFor({ actor: actor("manager") }).canGrantTemporaryAccess, false, "没有授予权限不出现入口");
+  assertEqual(permissionsFor({ actor: granter, target: target({ userGuid: "MGR-1" }) }).canGrantTemporaryAccess, false, "不能授给自己");
+  assertEqual(permissionsFor({ actor: granter, target: target({ roleNames: ["StoreManager"] }) }).canGrantTemporaryAccess, false, "不能授给受保护角色");
+  assertEqual(permissionsFor({ actor: granter, target: target({ active: false }) }).canGrantTemporaryAccess, false, "已停用账号不出现入口");
+  assertEqual(permissionsFor({ actor: granter, scope: scope({ isDeviceMode: true }) }).canGrantTemporaryAccess, false, "设备模式没有账号身份");
+  assertEqual(permissionsFor({ actor: granter, scope: scope({ accountSession: false }) }).canGrantTemporaryAccess, false, "iOS 审核没有这组接口");
+  assertEqual(permissionsFor({ actor: granter, scope: scope({ storeManageable: false }) }).canGrantTemporaryAccess, false, "不是自己管理的分店");
+  assertEqual(permissionsFor({ variant: "admin", actor: actor("admin") }).canGrantTemporaryAccess, true, "管理员版可授");
+}
+
 // ───────────── 没权限的操作直接不显示（不是灰着） ─────────────
 
 {

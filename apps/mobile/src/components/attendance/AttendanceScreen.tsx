@@ -147,6 +147,7 @@ import { playAttendancePunchSuccessSound } from "@/modules/scanner/scan-sound";
 import { useCameraScan } from "@/modules/scanner/use-camera-scan";
 import type { Store } from "@/modules/shop/types";
 import { useStores } from "@/modules/shop/use-stores";
+import { refreshTemporaryAccessAfterPunch } from "@/modules/temporary-access/refresh";
 import {
   getPosEnabledStores,
   resolveScopedStoreCode,
@@ -1389,7 +1390,11 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
               })
             : t("messages.qrPunchSuccess", { punchType: punchTypeLabel }));
         },
-        refresh: () => timing.measure("refresh", invalidateEmployeeData),
+        refresh: () => {
+          // 打卡决定临时权限能不能用：上班后临时页面出现，下班后收回。自己容错，不拖慢打卡后的刷新。
+          void refreshTemporaryAccessAfterPunch();
+          return timing.measure("refresh", invalidateEmployeeData);
+        },
         onRefreshError: () => console.warn("[attendance] saved punch refresh failed"),
         // 班中后台定位已取消：上班不再启动任何后台任务；下班时兜底停掉旧版本可能留下的任务。
         // 服务端成功后必须跑完，不受 UI 会话失效影响；失败不影响已保存的打卡，也无需员工处理。
