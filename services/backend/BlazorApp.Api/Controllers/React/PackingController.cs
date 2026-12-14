@@ -91,6 +91,19 @@ public sealed class PackingController(
     public Task<IActionResult> ScanIntoCarton(string cartonGuid, [FromBody] PackingScanRequestDto request) =>
         RunAsync(nameof(ScanIntoCarton), op => packingService.ScanIntoCartonAsync(op, cartonGuid.Trim(), request ?? new PackingScanRequestDto()));
 
+    /// <summary>
+    /// 只查不装：认出扫到的商品，带回它在这只箱里已有多少件。一码多品同样返回 409 CODE_AMBIGUOUS 和候选商品，
+    /// 界面选定后带 productCode 重新查。
+    /// </summary>
+    [HttpGet("cartons/{cartonGuid}/lookup")]
+    public Task<IActionResult> LookupForCarton(string cartonGuid, [FromQuery] string? code, [FromQuery] string? productCode) =>
+        RunAsync(nameof(LookupForCarton), op => packingService.LookupForCartonAsync(op, cartonGuid.Trim(), code, productCode));
+
+    /// <summary>清空箱内全部商品；箱号、去向、备注保留，箱仍在装箱中。本来就是空箱时什么都不改。</summary>
+    [HttpDelete("cartons/{cartonGuid}/items")]
+    public Task<IActionResult> ClearCartonItems(string cartonGuid) =>
+        RunAsync(nameof(ClearCartonItems), op => packingService.ClearCartonItemsAsync(op, cartonGuid.Trim()));
+
     /// <summary>直接设置某商品在箱里的总数量；0 表示移除。</summary>
     [HttpPut("cartons/{cartonGuid}/items/{productCode}")]
     public Task<IActionResult> SetCartonItemQuantity(string cartonGuid, string productCode, [FromBody] PackingSetQuantityRequestDto request) =>
@@ -101,6 +114,11 @@ public sealed class PackingController(
     public Task<IActionResult> UpdateCartonHeader(string cartonGuid, [FromBody] PackingCartonHeaderRequestDto request) =>
         RunAsync(nameof(UpdateCartonHeader), op =>
             packingService.UpdateCartonHeaderAsync(op, cartonGuid.Trim(), request ?? new PackingCartonHeaderRequestDto()));
+
+    /// <summary>只改箱备注（封箱后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("cartons/{cartonGuid}/remark")]
+    public Task<IActionResult> SetCartonRemark(string cartonGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetCartonRemark), op => packingService.SetCartonRemarkAsync(op, cartonGuid.Trim(), request?.Remark));
 
     [HttpPost("cartons/{cartonGuid}/seal")]
     public Task<IActionResult> SealCarton(string cartonGuid, [FromBody] PackingSealRequestDto? request) =>
@@ -163,6 +181,11 @@ public sealed class PackingController(
     public Task<IActionResult> UpdatePalletHeader(string palletGuid, [FromBody] PackingPalletHeaderRequestDto request) =>
         RunAsync(nameof(UpdatePalletHeader), op =>
             packingService.UpdatePalletHeaderAsync(op, palletGuid.Trim(), request ?? new PackingPalletHeaderRequestDto()));
+
+    /// <summary>只改托盘备注（封托后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("pallets/{palletGuid}/remark")]
+    public Task<IActionResult> SetPalletRemark(string palletGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetPalletRemark), op => packingService.SetPalletRemarkAsync(op, palletGuid.Trim(), request?.Remark));
 
     [HttpPost("pallets/{palletGuid}/seal")]
     public Task<IActionResult> SealPallet(string palletGuid, [FromBody] PackingSealRequestDto? request) =>

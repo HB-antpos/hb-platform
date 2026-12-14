@@ -44,6 +44,7 @@ import {
   emptyDestinationForm,
   formatLocalTime,
   isUnusedBlank,
+  normalizeRemark,
   palletDisplayState,
   sameCode,
   toDestinationRequest,
@@ -65,6 +66,7 @@ import {
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { OwnerBar } from "../components/OwnerBar";
+import { UnitMeta } from "../components/UnitMeta";
 import { destinationText } from "../components/destination-text";
 import { Chip, ChipRow, PACK_COLORS, ScanBar, Segmented, Tag, UnitRow, packStyles, type Tone } from "../components/pack-ui";
 
@@ -217,23 +219,27 @@ export function PackingHomeScreen() {
     setSheetError("");
     try {
       if (creating === "carton") {
-        const carton = await createCarton({ ownerCode: owner.code, ...toDestinationRequest(value) });
+        const carton = await createCarton({
+          ownerCode: owner.code,
+          ...toDestinationRequest(value),
+          remark: normalizeRemark(value.remark),
+        });
         setCreating(null);
         router.push(routes.carton(carton.cartonGuid));
       } else {
-        const pallet = await createPallet({ ownerCode: owner.code, ...toDestinationRequest(value) });
+        const remark = normalizeRemark(value.remark);
+        const pallet = await createPallet({ ownerCode: owner.code, ...toDestinationRequest(value), remark });
         setCreating(null);
         router.push(routes.pallet(pallet.palletGuid));
         const consignmentNo = value.consignmentNo.trim();
-        const remark = value.remark.trim();
-        if (consignmentNo || remark) {
-          // 新建接口没有运单号 / 备注字段：托盘建好后再补写表头；失败不影响已建好的托盘，只提示去托盘页补填。
+        if (consignmentNo) {
+          // 新建接口没有运单号字段：托盘建好后再补写表头（整体覆盖，备注要一起带上）；失败不影响已建好的托盘，只提示去托盘页补填。
           try {
             await updatePalletHeader(pallet.palletGuid, {
               ...toDestinationRequest(value),
-              consignmentNo: consignmentNo || null,
+              consignmentNo,
               weightKg: null,
-              remark: remark || null,
+              remark,
             });
           } catch {
             setSnackbar(t("home.palletHeaderNotSaved"));
@@ -661,6 +667,7 @@ export function PackingHomeScreen() {
       <DestinationSheet
         visible={creating !== null}
         kind={creating === "pallet" ? "pallet" : "carton"}
+        withRemark
         ownerCode={owner.code}
         title={creating === "pallet" ? t("home.newPalletTitle") : t("home.newCartonTitle")}
         confirmLabel={creating === "pallet" ? t("home.startPallet") : t("home.startCarton")}
@@ -804,6 +811,7 @@ function CartonCard({
             subtitle={subtitle}
             right={<Tag tone={tone} label={label} />}
           />
+          <UnitMeta unit={carton} />
         </View>
       </Pressable>
     </View>
@@ -847,7 +855,7 @@ function PalletCard({
           ? t("cartonList.atLocation", { location: pallet.locationCode })
           : destinationText(pallet.destination, t, pallet.ownerCode);
   return (
-    <View style={packStyles.cardList}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${pallet.palletNo} ${label}`} onPress={onPress} style={packStyles.cardList}>
       <UnitRow
         icon="layers-triple-outline"
         tone={PALLET_TONE[state]}
@@ -855,10 +863,9 @@ function PalletCard({
         monoTitle
         subtitle={`${t("counts.cartonPieces", { cartons: pallet.cartonCount, pieces: pallet.pieceCount })} · ${where}`}
         right={<Tag tone={PALLET_TONE[state]} label={label} />}
-        onPress={onPress}
-        accessibilityLabel={`${pallet.palletNo} ${label}`}
       />
-    </View>
+      <UnitMeta unit={pallet} />
+    </Pressable>
   );
 }
 

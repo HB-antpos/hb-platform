@@ -404,6 +404,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyChatPermissionAsync(CancellationToken cancellationToken);
 
+    Task ApplyPackUpdatedByAsync(CancellationToken cancellationToken);
+
+    Task VerifyPackUpdatedByAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2579,6 +2583,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             ChatPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPackUpdatedByAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PackUpdatedBySchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两张表的列签名通过后协调器才登记账本。
+        await VerifyPackUpdatedByAsync(cancellationToken);
+    }
+
+    public async Task VerifyPackUpdatedByAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PackUpdatedBySchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

@@ -6396,6 +6396,72 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 箱和托盘加最新修改人_可重复执行_旧数据只按时间完全相等补人_对不上留空_识别缺列和漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, PackingSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.ApplySql);
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql));
+        Assert.Equal(53221, missing.Number);
+
+        // c-new 没改过；c-item 最后一次是扫商品；c-event 最后一次是封箱；c-ship 随整托发出；c-unknown 查不出是谁。
+        await ExecuteNonQueryAsync(main, """
+            DECLARE @created datetime2 = '2026-12-01T01:00:00.1234567', @updated datetime2 = '2026-12-02T02:00:00.7654321';
+            INSERT dbo.PackCarton
+                (CartonGUID, CartonNo, Status, OwnerCode, OriginCode, OriginName, DestinationType, CreatedAtUtc, CreatedByUserGuid, CreatedByName, UpdatedAtUtc, DispatchedAtUtc, DispatchedByName)
+            VALUES
+                (N'c-new', N'BX2612010001', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @created, NULL, NULL),
+                (N'c-item', N'BX2612010002', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL),
+                (N'c-event', N'BX2612010003', 2, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL),
+                (N'c-ship', N'BX2612010004', 3, N'1013', N'1013', N'Sunnybank', 2, @created, N'u-1', N'Lily', @updated, @updated, N'Dan'),
+                (N'c-unknown', N'BX2612010005', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL);
+            INSERT dbo.PackCartonItem (CartonGUID, ProductCode, Quantity, UpdatedAtUtc, UpdatedByName)
+            VALUES (N'c-item', N'P-1', 1, @created, N'Lily'), (N'c-item', N'P-2', 1, @updated, N'Tom'), (N'c-unknown', N'P-1', 1, @created, N'Lily');
+            INSERT dbo.PackPallet
+                (PalletGUID, PalletNo, Status, OwnerCode, OriginCode, OriginName, DestinationType, CreatedAtUtc, CreatedByUserGuid, CreatedByName, UpdatedAtUtc)
+            VALUES
+                (N'p-new', N'PL261201001', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @created),
+                (N'p-event', N'PL261201002', 2, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated);
+            INSERT dbo.PackEvent (EventGUID, TargetType, TargetGUID, [Action], Detail, OperatorUserGuid, OperatorName, CreatedAtUtc)
+            VALUES
+                (N'e-1', 1, N'c-new', 1, NULL, N'u-1', N'Lily', @created),
+                (N'e-2', 1, N'c-event', 4, NULL, N'u-2', N'Tom', @updated),
+                (N'e-3', 2, N'p-event', 4, NULL, N'u-3', N'Morgan', @updated);
+            """);
+
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-item' AND UpdatedByName = N'Tom'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-event' AND UpdatedByName = N'Tom'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-ship' AND UpdatedByName = N'Dan'"));
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID IN (N'c-new', N'c-unknown') AND UpdatedByName IS NULL"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackPallet WHERE PalletGUID = N'p-event' AND UpdatedByName = N'Morgan'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackPallet WHERE PalletGUID = N'p-new' AND UpdatedByName IS NULL"));
+        // 更新时间没被碰过。
+        Assert.Equal(4, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE UpdatedAtUtc = '2026-12-02T02:00:00.7654321'"));
+
+        // 重跑不覆盖已有的修改人。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.PackCarton SET UpdatedByName = N'Keep' WHERE CartonGUID = N'c-item';");
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-item' AND UpdatedByName = N'Keep'"));
+        // 更早的两个打包迁移的校验不受新增列影响。
+        await ExecuteNonQueryAsync(main, PackingSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.VerifySql);
+
+        // 列长漂移、缺列都识别得出；重跑迁移补回缺列。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PackPallet ALTER COLUMN UpdatedByName nvarchar(50) NULL;");
+        var drift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql));
+        Assert.Equal(53221, drift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PackPallet DROP COLUMN UpdatedByName;");
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task MYOB工资单本地快照两张表_新表_可重复执行_公司加工资单键唯一_识别缺表列漂移和缺索引()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

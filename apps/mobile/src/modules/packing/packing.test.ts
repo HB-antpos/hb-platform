@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   normalizeCartonDetail,
   normalizeCartonList,
+  normalizeCartonLookup,
   normalizeDestinations,
   normalizeIncoming,
   normalizeLocate,
@@ -14,6 +15,7 @@ import {
   readPackingError,
 } from "./api-normalization";
 import {
+  adjustScanSession,
   allCartonsChecked,
   buildCartonLabelPayload,
   buildPalletLabelPayload,
@@ -29,11 +31,15 @@ import {
   findCartonItemByCode,
   findPalletCartonByCode,
   formatLabelTime,
+  formatStamp,
   groupLocateRows,
   groupLocateSections,
   inTransitCartons,
   isShippableDestination,
+  lastModification,
   looksLikePackCode,
+  nextScanSession,
+  normalizeRemark,
   orderCartonItems,
   orderProgress,
   packTopUp,
@@ -45,9 +51,11 @@ import {
   parseWeightInput,
   receiveBlockKind,
   receiveOwnerCode,
+  reconcileScanSession,
   resolveActiveOwner,
   resolveScanQuantity,
   savedOwnerCode,
+  scanSessionTotal,
   sharedOrderNo,
   splitDestinations,
   splitPackNumber,
@@ -105,6 +113,12 @@ assert.equal(carton.items[1].orderQuantity, null, "订货单外商品没有配�
 assert.equal(carton.items[1].packedInOtherCartons, 0);
 assert.equal(carton.items[1].middlePackageQuantity, null);
 assert.throws(() => normalizeCartonDetail({ cartonNo: "BX1" }), /Invalid warehouse packing response/, "缺关键字段时拒绝");
+// 备注与最近修改人：旧后端不返回，按「没有」处理；列表和详情都带。
+assert.equal(carton.remark, null);
+assert.equal(carton.updatedByName, null);
+const noted = normalizeCartonList({ items: [{ ...cartonPayload, remark: "易碎，上面别压重物", updatedByName: "Ben Lee" }] }).items[0];
+assert.equal(noted.remark, "易碎，上面别压重物");
+assert.equal(noted.updatedByName, "Ben Lee");
 // 去向整段省略时按「未指定」处理
 const noDestination = normalizeCartonDetail({ ...cartonPayload, destination: undefined });
 assert.equal(noDestination.destination.destinationType, 0);
@@ -298,7 +312,7 @@ assert.deepEqual(splitPackNumber("BX2611130042"), { prefix: "BX261113", tail: "0
 assert.deepEqual(splitPackNumber("PL261113007"), { prefix: "PL261113", tail: "007" });
 assert.deepEqual(splitPackNumber("BX1"), { prefix: "", tail: "BX1" });
 
-// ---- 三种计数方式 ----
+// ---- 计数方式 ----
 const mug = carton.items[0];
 const paper = carton.items[1];
 assert.equal(findCartonItemByCode(carton.items, "9345678123457"), mug, "按条码找到箱内商品");
@@ -310,14 +324,96 @@ assert.equal(resolveScanQuantity("each", mug), 1, "每扫 +1");
 assert.equal(resolveScanQuantity("pack", mug), 12, "按中包：箱里已有且有中包数时加一个中包");
 assert.equal(resolveScanQuantity("pack", paper), 1, "没有中包数时加 1");
 assert.equal(resolveScanQuantity("pack", null), 1, "商品第一次进箱先加 1");
-assert.equal(resolveScanQuantity("ask", mug, 30), 30, "扫后输数量用输入值");
-assert.equal(resolveScanQuantity("ask", null, 0), 1);
-assert.equal(resolveScanQuantity("ask", null, 999999), 100000, "不超过后端单品上限");
 assert.equal(packTopUp({ ...mug, quantity: 1 }, 1), 12, "第一次进箱补到整中包");
 assert.equal(packTopUp({ ...mug, quantity: 25 }, 1), 36, "已有数量上再补 11 件");
 assert.equal(packTopUp(mug, 12), null, "已经按中包加过就不再补");
 assert.equal(packTopUp(paper, 1), null, "没有中包数不补");
 assert.equal(packTopUp(null, 1), null);
+
+// ---- 已有商品：原有数量、累加 / 覆盖 ----
+// 箱里原有 12 件，按中包扫入 6 件。
+const firstScan = nextScanSession(null, { productCode: "P1", added: 6, totalAfter: 18 });
+assert.deepEqual(firstScan, { productCode: "P1", original: 12, added: 6, mode: "add" }, "原有数量 = 服务端总数 − 本次");
+assert.equal(scanSessionTotal(firstScan, "add"), 18);
+assert.equal(scanSessionTotal(firstScan, "replace"), 6, "覆盖只算本次");
+assert.equal(nextScanSession(null, { productCode: "P9", added: 1, totalAfter: 1 }).original, 0, "新商品没有原有数量，不显示累加 / 覆盖");
+// 接着扫同一个商品：本次累计，原有数量不变。
+const secondScan = nextScanSession(firstScan, { productCode: "P1", added: 6, totalAfter: 24 });
+assert.deepEqual(secondScan, { productCode: "P1", original: 12, added: 12, mode: "add" });
+// 已经切到覆盖（总数 6）再扫一枪：沿用覆盖，切回累加仍能算出正确总数。
+const replacedScan = nextScanSession({ ...firstScan, mode: "replace" }, { productCode: "P1", added: 6, totalAfter: 12 });
+assert.deepEqual(replacedScan, { productCode: "P1", original: 12, added: 12, mode: "replace" });
+assert.equal(scanSessionTotal(replacedScan, "add"), 24);
+// 扫别的商品就重新开始。
+assert.deepEqual(nextScanSession(secondScan, { productCode: "P2", added: 1, totalAfter: 13 }), {
+  productCode: "P2",
+  original: 12,
+  added: 1,
+  mode: "add",
+});
+// 别的设备同时加了 4 件：以服务端总数为准，从这一枪重新算。
+assert.deepEqual(nextScanSession(firstScan, { productCode: "P1", added: 6, totalAfter: 28 }), {
+  productCode: "P1",
+  original: 22,
+  added: 6,
+  mode: "add",
+});
+
+// 加减键改总数：差额算在本次上；减到本次不足 1 件就收起。
+assert.equal(adjustScanSession(firstScan, "P1", 17)?.added, 5);
+assert.equal(adjustScanSession({ ...firstScan, mode: "replace" }, "P1", 7)?.added, 7);
+assert.equal(adjustScanSession(firstScan, "P1", 12), null, "减回原有数量，本次为 0");
+assert.equal(adjustScanSession(firstScan, "P1", 0), null, "删除后没有本次");
+assert.equal(adjustScanSession(firstScan, "P2", 5), null, "改的是别的商品");
+assert.equal(adjustScanSession(null, "P1", 5), null);
+
+// 箱的数据刷新后核对。
+const bag: PackCartonItem = { ...mug, quantity: 18 };
+assert.equal(reconcileScanSession(firstScan, [bag]), firstScan, "数量对得上，保留");
+assert.equal(reconcileScanSession(firstScan, [{ ...bag, quantity: 20 }]), null, "别处改过数量，作废");
+assert.equal(reconcileScanSession(firstScan, []), null, "商品已不在箱里");
+assert.equal(reconcileScanSession(null, [bag]), null);
+
+// 关掉自动添加时的「只查不装」。
+const lookup = normalizeCartonLookup({
+  success: true,
+  data: { cartonGuid: "c-1", product: { productCode: "P1", itemNumber: "HB23817" }, middlePackageQuantity: 6, quantityInCarton: 12 },
+});
+assert.equal(lookup.quantityInCarton, 12);
+assert.equal(lookup.product.barcode, null);
+assert.equal(resolveScanQuantity("pack", lookup), 6, "本次数量默认一个中包");
+assert.equal(resolveScanQuantity("each", lookup), 1);
+assert.equal(
+  normalizeCartonLookup({ cartonGuid: "c-1", product: { productCode: "P3" } }).quantityInCarton,
+  0,
+  "箱里没有时按 0 件",
+);
+assert.throws(() => normalizeCartonLookup({ cartonGuid: "c-1" }), /Invalid warehouse packing response/);
+
+// ---- 创建人 / 最近修改人、备注 ----
+const pad2 = (value: number) => String(value).padStart(2, "0");
+const stampDate = new Date("2026-12-14T22:12:00Z");
+assert.equal(
+  formatStamp("2026-12-14T22:12:00"),
+  `${pad2(stampDate.getMonth() + 1)}-${pad2(stampDate.getDate())} ${pad2(stampDate.getHours())}:${pad2(stampDate.getMinutes())}`,
+  "不带 Z 也按 UTC 换成本机时间，始终带月日",
+);
+assert.equal(formatStamp(null), "");
+assert.equal(formatStamp("不是时间"), "");
+const created = { createdAtUtc: "2026-12-14T22:12:00", updatedAtUtc: "2026-12-14T22:12:00", updatedByName: null };
+assert.equal(lastModification(created), null, "建好后没改过，不显示修改");
+assert.equal(lastModification({ ...created, updatedAtUtc: "2026-12-14T22:12:00Z" }), null, "只差一个 Z 不算改过");
+assert.deepEqual(lastModification({ ...created, updatedAtUtc: "2026-12-14T23:46:00", updatedByName: "Ben Lee" }), {
+  name: "Ben Lee",
+  at: "2026-12-14T23:46:00",
+});
+assert.deepEqual(
+  lastModification({ ...created, updatedAtUtc: "2026-12-14T23:46:00" }),
+  { name: null, at: "2026-12-14T23:46:00" },
+  "旧数据查不到是谁改的，时间仍然显示",
+);
+assert.equal(normalizeRemark("  易碎 \n"), "易碎");
+assert.equal(normalizeRemark("   "), null, "清空后保存就是删掉备注");
 
 assert.equal(parseQuantityInput("24"), 24);
 assert.equal(parseQuantityInput(""), null);

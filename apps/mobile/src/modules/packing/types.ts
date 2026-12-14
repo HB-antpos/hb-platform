@@ -12,8 +12,10 @@ export const WAREHOUSE_OWNER_CODE = "WAREHOUSE";
 
 export type CartonFilter = "all" | "packing" | "blank" | "stored" | "outgoing";
 export type PalletFilter = "all" | "building" | "stored" | "outgoing";
-/** 装箱计数方式：每扫 +1、按中包、扫后输数量。 */
-export type ScanCountMode = "each" | "pack" | "ask";
+/** 装箱计数方式：每扫 +1、按中包。要先看数量再装入，用「自动添加」开关。 */
+export type ScanCountMode = "each" | "pack";
+/** 扫到箱里已有的商品：累加到原有数量上，或用本次数量覆盖原有数量。 */
+export type ExistingItemMode = "add" | "replace";
 
 /** 账号能操作的一个所属地点：一家分店，或总仓。 */
 export interface PackOwner {
@@ -71,6 +73,9 @@ export interface PackCartonSummary {
   receivedByName: string | null;
   receivedAtUtc: string | null;
   updatedAtUtc: string;
+  /** 最近一次改动的人；建好后没改过为 null。加这个字段以前的改动查不到人，也是 null。 */
+  updatedByName: string | null;
+  remark: string | null;
   // ---- 批量箱标（预打印空箱标）；旧后端没有这些字段，归一化时补成 isBlank=false、labelPrintCount=0 ----
   /** 预先批量创建、预先打印标签的箱；状态仍是装箱中（status=1）。 */
   isBlank: boolean;
@@ -108,8 +113,15 @@ export interface PackProductCandidate {
   productImage: string | null;
 }
 
+/** 只查不装：关掉「自动添加」时，扫到商品先看箱里已有几件。 */
+export interface PackCartonLookup {
+  cartonGuid: string;
+  product: PackProductCandidate;
+  middlePackageQuantity: number | null;
+  quantityInCarton: number;
+}
+
 export interface PackCartonDetail extends PackCartonSummary {
-  remark: string | null;
   items: PackCartonItem[];
   changedProductCode: string | null;
 }
@@ -154,10 +166,11 @@ export interface PackPalletSummary {
   receivedByName: string | null;
   receivedAtUtc: string | null;
   updatedAtUtc: string;
+  updatedByName: string | null;
+  remark: string | null;
 }
 
 export interface PackPalletDetail extends PackPalletSummary {
-  remark: string | null;
   cartons: PackCartonSummary[];
   /** 签收整托数量对不上（COUNT_MISMATCH）时带回托盘上实际还在路上的箱数。 */
   actualInTransitCartonCount: number | null;
@@ -277,7 +290,7 @@ export interface PackLocateResult {
   rows: PackLocateRow[];
 }
 
-/** 去向弹层的取值；箱和托盘共用，托盘才有运单号与备注。 */
+/** 去向弹层的取值；箱和托盘共用，运单号只有托盘有，备注只在新建时一起填。 */
 export interface DestinationFormValue {
   destinationType: number;
   code: string | null;
