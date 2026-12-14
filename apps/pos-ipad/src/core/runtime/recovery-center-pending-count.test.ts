@@ -54,3 +54,25 @@ test("恢复中心角标：每次调用都重新读取来源（处理后再读�
   returnsOpen = 0;
   assert.equal(await summary.countPending(), 0);
 });
+
+test("恢复中心角标：迟到的批准计入待办；后台复核查到时能通知正停在销售页的角标", async () => {
+  const listeners = new Set<() => void>();
+  const summary = createRecoveryCenterSummary({
+    returns: async () => [{}],
+    lateApprovals: async () => [{}, {}],
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  assert.equal(await summary.countPending(), 3);
+  let notified = 0;
+  const unsubscribe = summary.subscribe!(() => {
+    notified += 1;
+  });
+  listeners.forEach((listener) => listener());
+  unsubscribe();
+  listeners.forEach((listener) => listener());
+  assert.equal(notified, 1);
+  assert.equal(createRecoveryCenterSummary({}).subscribe, undefined);
+});

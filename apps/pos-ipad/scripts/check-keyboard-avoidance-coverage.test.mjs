@@ -23,6 +23,7 @@ const keyboardAwareHosts = new Set([
   "src/features/local-history/local-history-screen.tsx",
   "src/features/operation-authorization/operation-authorization-modal.tsx",
   "src/features/ordering/ordering-login-screen.tsx",
+  "src/features/payment-recovery/late-approvals-panel.tsx",
   "src/features/payment-recovery/payment-recovery-screen.tsx",
   "src/features/payments/ui/payment-screen.tsx",
   "src/features/remote-history/remote-history-screen.tsx",

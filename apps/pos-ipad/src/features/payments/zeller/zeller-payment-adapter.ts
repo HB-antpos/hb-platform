@@ -29,6 +29,7 @@ import type {
   ZellerTransaction,
 } from "@hb/pos-payments-core/features/payments/zeller/zeller-terminal-models";
 
+import { zellerSdkGateOf, type ZellerSdkGate } from "./zeller-sdk-gate";
 import type { ZellerTerminalSource } from "./zeller-terminal-registry";
 
 import type { ZellerProbeOperation } from "@/features/zeller-probe/zeller-probe-runner";
@@ -52,24 +53,6 @@ export const ZELLER_DISPUTED_APPROVAL_CODE = "ZELLER_UNKNOWN_APPROVED_AFTER_CARD
 
 /** Zeller 单笔扣款最低 100 分（1.00 澳元），与 WPF 的 ZellerMinimumPurchaseCents 一致。 */
 export const ZELLER_MINIMUM_PURCHASE_CENTS = 100;
-
-/**
- * 「SDK 是否正忙」的闸门，按终端来源共享。
- *
- * 中文注释：销售和分期各有一套通道注册表，也就各有一个适配器实例，但刷卡机和 SDK 只有一份。
- * 闸门如果每个实例各记各的，一边在扣款时另一边还会去查询，SDK 并发时会串结果。
- */
-type ZellerSdkGate = { calls: number };
-const sdkGates = new WeakMap<ZellerTerminalSource, ZellerSdkGate>();
-
-function sdkGateOf(terminals: ZellerTerminalSource): ZellerSdkGate {
-  let gate = sdkGates.get(terminals);
-  if (gate === undefined) {
-    gate = { calls: 0 };
-    sdkGates.set(terminals, gate);
-  }
-  return gate;
-}
 
 /** 一笔还在本进程内存里的 Zeller 扣款或退款调用。进程重启后不存在，只能按 reference 查询。 */
 type InFlightCall = {
@@ -119,14 +102,14 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
   private readonly terminals: ZellerTerminalSource;
   private readonly nowMs: () => number;
   private readonly inFlight = new Map<string, InFlightCall>();
-  /** 正在占用 SDK 的调用数（扣款、退款或查询）。大于 0 时不再向 SDK 发任何请求；同一终端来源的实例共用。 */
+  /** SDK 闸门：有调用占用时不再向 SDK 发任何请求；同一终端来源的实例共用。 */
   private readonly gate: ZellerSdkGate;
   /** 最近一次 recover 是否真的从 Zeller 拿到了可信的答复（供 queryExistingPayment 报告）。 */
   private lastRecoverVerified = false;
 
   public constructor(options: ZellerPaymentAdapterOptions) {
     this.terminals = options.terminals;
-    this.gate = sdkGateOf(options.terminals);
+    this.gate = zellerSdkGateOf(options.terminals);
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
@@ -226,6 +209,8 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
       this.terminals.request?.();
       return { kind: "blocked", code: "ZELLER_NOT_SUBMITTED_TERMINAL_UNAVAILABLE" };
     }
+    // 后台的迟到批准复核正在查询时先等它让出来（有时限），不能因此把这一笔判成刷卡机忙。
+    while (this.gate.lateRecheck !== null) await this.gate.lateRecheck;
     if (this.gate.calls > 0) return { kind: "blocked", code: "ZELLER_NOT_SUBMITTED_TERMINAL_BUSY" };
 
     // 中文注释：发请求之前先确认这台 iPad 还配着对（不弹窗、不涉及金额）。
@@ -381,6 +366,7 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
       this.terminals.request?.();
       return this.hold(attempt, record, "ZELLER_TERMINAL_UNAVAILABLE");
     }
+    while (this.gate.lateRecheck !== null) await this.gate.lateRecheck;
     if (this.gate.calls > 0) return this.hold(attempt, record, "ZELLER_TERMINAL_BUSY");
 
     let query: ZellerQueryResult;

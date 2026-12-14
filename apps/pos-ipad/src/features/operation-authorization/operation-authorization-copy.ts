@@ -13,6 +13,7 @@ export type OperationAuthorizationCopyKey =
   | "paymentRecoveryUnpaid"
   | "paymentRecoveryUncertain"
   | "paymentRecoverySquareRefundOtherwise"
+  | "paymentRecoveryZellerLateApproval"
   | "paymentTenderVoidUnreleased"
   | "returnResolveUnknownRefund"
   | "cashIn"
@@ -52,6 +53,7 @@ const COPY: Readonly<
     paymentRecoveryUnpaid: "Manually confirm no card payment",
     paymentRecoveryUncertain: "Keep card payment awaiting verification",
     paymentRecoverySquareRefundOtherwise: "Confirm rejected Square refund was refunded another way",
+    paymentRecoveryZellerLateApproval: "Confirm late Zeller result was checked and dealt with",
     paymentTenderVoidUnreleased: "Void blocked gift card tender",
     returnResolveUnknownRefund: "Resolve an unknown card refund",
     cashIn: "Put cash into the drawer (cash in)",
@@ -93,6 +95,7 @@ const COPY: Readonly<
     paymentRecoveryUnpaid: "人工确认刷卡未扣款",
     paymentRecoveryUncertain: "保留刷卡待核实状态",
     paymentRecoverySquareRefundOtherwise: "确认被拒的 Square 退款已用其他方式退给顾客",
+    paymentRecoveryZellerLateApproval: "确认迟到的 Zeller 刷卡结果已核对处理",
     paymentTenderVoidUnreleased: "作废已阻断的购物券付款",
     returnResolveUnknownRefund: "主管结案：退款结果未知",
     cashIn: "向钱箱存入现金",
@@ -172,6 +175,8 @@ export function operationAuthorizationActionCopyKey(
       return "paymentRecoveryUncertain";
     case "payment-recovery-square-refund-otherwise":
       return "paymentRecoverySquareRefundOtherwise";
+    case "payment-recovery-zeller-late-approval":
+      return "paymentRecoveryZellerLateApproval";
     case "payment-tender-void-unreleased":
       return "paymentTenderVoidUnreleased";
     case "resolve-unknown-refund":

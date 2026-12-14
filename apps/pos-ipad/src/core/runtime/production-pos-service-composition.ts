@@ -98,6 +98,7 @@ import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/pay
 import { settleSquareDirectBeforeUpload } from "../../features/payments/square/direct";
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
 import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
+import { ZELLER_LATE_RECHECK_POLL_INTERVAL_MS } from "../../features/payments/zeller/zeller-late-recheck";
 import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
 import type { InstallmentParkReporter } from "../logging/installment-park-log";
 import type { TakeoverReporter } from "../logging/takeover-log";
@@ -2217,7 +2218,12 @@ export function createProductionPosRuntimeServices(
     new VoucherHbposApi(input.transport),
     input.auditMetadata.storeCode,
   );
+  // 后台复核查到迟到的批准时，通知停在销售页的恢复中心角标重新读取。
+  const zellerLateApprovalListeners = new Set<() => void>();
   const paymentRuntime = createProductionPaymentRuntime({
+    onZellerLateApproval: () => {
+      for (const listener of [...zellerLateApprovalListeners]) listener();
+    },
     lookupVoucherBalance,
     database: input.database,
     repositories,
@@ -2298,6 +2304,13 @@ export function createProductionPosRuntimeServices(
     : null;
   // Node 测试环境下不让这个后台定时器拖住进程退出；RN 的定时器没有 unref。
   (refundSettlementTimer as { unref?: () => void } | null)?.unref?.();
+  // Zeller 按没付款收尾约 60 秒后再只读查一次（对齐 WPF）；没查成的记在登记表上，之后自然重试。
+  const zellerLateRecheckTimer = paymentRuntime.zellerLateRechecks
+    ? setInterval(() => {
+        void paymentRuntime.zellerLateRechecks?.checkDue().catch(() => undefined);
+      }, ZELLER_LATE_RECHECK_POLL_INTERVAL_MS)
+    : null;
+  (zellerLateRecheckTimer as { unref?: () => void } | null)?.unref?.();
   const installmentConfiguration = input.installments;
   const installmentActionStore = installmentConfiguration
     ? input.database.installmentActions(input.encryptor)
@@ -2474,7 +2487,7 @@ export function createProductionPosRuntimeServices(
         status: "unavailable",
         reason: "SUPERVISOR_AUTHENTICATION_MISSING",
       };
-  // 恢复中心未结数量汇总：三路来源都是既有的只读入口，读取失败由角标侧吞掉（不显示），不影响销售。
+  // 恢复中心未结数量汇总：各路来源都是只读入口，读取失败由角标侧吞掉（不显示），不影响销售。
   // 分期工厂在 unavailable 时没有 createPresenter 等方法，按「不支持」处理。
   const installmentsForSummary =
     "createPresenter" in installments ? installments : null;
@@ -2491,6 +2504,15 @@ export function createProductionPosRuntimeServices(
       : undefined,
     // 用独立的只读探针而不是 returns 服务：退货运行时不可用（缺主管授权）时，本机遗留的未结退货仍要计数。
     returns: () => returnRecoveryProbe.listUnfinishedForRecoveryCenter(),
+    lateApprovals: payments.recoveryCenter
+      ? () => payments.recoveryCenter!.listLateApprovals()
+      : undefined,
+    subscribe: (listener) => {
+      zellerLateApprovalListeners.add(listener);
+      return () => {
+        zellerLateApprovalListeners.delete(listener);
+      };
+    },
   });
   const settings: PosSettingsRuntimeService = input.settings
     ? createProductionSettingsComposition({
@@ -3064,6 +3086,7 @@ export function createProductionPosRuntimeServices(
         cashMovementEnabledListeners.clear();
         receiptQrRuntime?.dispose();
         if (refundSettlementTimer !== null) clearInterval(refundSettlementTimer);
+        if (zellerLateRecheckTimer !== null) clearInterval(zellerLateRecheckTimer);
         // 停止商品缩略图的排队与完成回调，退出后不再触发客显刷新。
         customerDisplayProductImageResolver?.dispose();
         // 广告在登录页就可能已启动（没有收银员），关闭 runtime 时必须停掉定时器，也不再允许晚到的启动。

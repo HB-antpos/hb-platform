@@ -1897,6 +1897,44 @@ test("恢复中心角标：销售页就绪后读取未结合计并传给销售�
   await screen.unmount();
 });
 
+test("恢复中心角标：停在销售页时后台查到迟到的批准，角标跟着更新；离开页面后取消订阅", async () => {
+  const countPending = jest.fn<() => Promise<number>>().mockResolvedValue(0);
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  (mockRuntime.services as { recoveryCenterSummary?: unknown }).recoveryCenterSummary = { countPending, subscribe };
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  const cleanups: unknown[] = [];
+  await act(async () => {
+    for (const effect of mockSalesRouteFocusEffects) cleanups.push(effect());
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(listeners.size).toBeGreaterThan(0);
+  });
+
+  countPending.mockResolvedValue(1);
+  await act(async () => {
+    for (const listener of [...listeners]) listener();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(mockSalesScreenProps.recoveryPendingCount).toBe(1);
+  });
+
+  await act(async () => {
+    for (const cleanup of cleanups) if (typeof cleanup === "function") cleanup();
+    await Promise.resolve();
+  });
+  expect(listeners.size).toBe(0);
+  await screen.unmount();
+});
+
 test("恢复中心角标：读取失败时不显示角标、不抛错、销售页照常可用", async () => {
   const countPending = jest
     .fn<() => Promise<number>>()

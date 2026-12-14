@@ -24,6 +24,7 @@ import {
   normalizeVerificationNote,
   type ManualVerificationDraft,
 } from "./payment-recovery-presenter";
+import { LateApprovalsPanel, type LateApprovalsService } from "./late-approvals-panel";
 import {
   ParkedInstallmentsPanel,
   type ParkedInstallmentsPanelProps,
@@ -75,6 +76,8 @@ export type PaymentRecoveryScreenProps = Readonly<{
   parkedInstallments?: Pick<ParkedInstallmentsPanelProps, "service" | "onRecovered">;
   /** 「退货」分组：本机未结退货；点「处理退货」深链到退货页（恢复 / 结案仍在退货页完成）。缺省时不显示该分组。 */
   unfinishedReturns?: Pick<UnfinishedReturnsPanelProps, "service" | "onOpen">;
+  /** 「迟到的刷卡结果」分组：本机按没付款收尾、之后 Zeller 查到批准的刷卡；缺省时不显示该分组。 */
+  lateApprovals?: LateApprovalsService;
 }>;
 
 export function PaymentRecoveryScreen({
@@ -82,6 +85,7 @@ export function PaymentRecoveryScreen({
   onBack,
   parkedInstallments,
   unfinishedReturns,
+  lateApprovals,
 }: PaymentRecoveryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(service.subscribe, service.getState, service.getState);
@@ -192,6 +196,9 @@ export function PaymentRecoveryScreen({
               tone="quiet"
             />
           </PosKeyboardAwareScrollView>
+          {lateApprovals ? (
+            <LateApprovalsPanel disabled={busy} locale={locale} service={lateApprovals} />
+          ) : null}
           <RefundSettlementPanel
             action={state.action}
             locale={locale}

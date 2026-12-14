@@ -122,6 +122,7 @@ import {
   type SensitivePayloadEncryptor,
 } from "./sqlite-repositories";
 import { SqliteReturnApiAttemptStore } from "./sqlite-return-api-attempt-store";
+import { SqliteZellerLateRecheckStore } from "./sqlite-zeller-late-recheck-store";
 import { SqliteReturnCapacityVault } from "./sqlite-return-capacity-vault";
 import {
   SqliteReturnExecutionLedger,
@@ -351,6 +352,13 @@ export class PosDatabase implements DatabasePort {
     encryptor: Pick<SensitivePayloadEncryptor, "decrypt">,
   ): SqliteSquareRefundSettlementStore {
     return new SqliteSquareRefundSettlementStore(this.connection, encryptor, this.nowIso);
+  }
+
+  /** Zeller 迟到批准复核登记表（M65）：登记由触发器完成，这里只查到期、记结果和主管结案。 */
+  public zellerLateRechecks(
+    scope: Readonly<{ storeCode: string; deviceCode: string }>,
+  ): SqliteZellerLateRecheckStore {
+    return new SqliteZellerLateRecheckStore(this.connection, scope, this.nowIso);
   }
 
   /** 主管结案后待补发的 Linkly 会话确认队列；队列行与人工结论同事务写入。 */
