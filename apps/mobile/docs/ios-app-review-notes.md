@@ -23,13 +23,14 @@ No external hardware is required:
 - Label and receipt printing show the existing preview flow and report a simulated success.
 - Attendance uses a fixed demonstration location in Brisbane.
 - Image uploads retain a local preview and do not upload the selected file.
-- Advertisement videos recorded inside the app are silent and limited to 30 seconds. The app does not request microphone permission. Reviewers can also select an existing photo or video from the media library; an existing video may contain audio.
+- Advertisement videos recorded inside the app are silent and limited to 30 seconds. Recording them never uses the microphone. Reviewers can also select an existing photo or video from the media library; an existing video may contain audio.
 - Report and data exports create local sample files.
 
 Permission use is limited to the feature the reviewer opens:
 
-- Camera: barcode scanning, inventory/leave/employee photos, and silent advertisement video recording.
+- Camera: barcode scanning, inventory/leave/employee photos, group chat photos, and silent advertisement video recording.
 - Photo Library: employee profile media, business attachments, and advertisement photos or videos.
+- Microphone: voice messages in employee group chat, recorded only while the user holds the talk button and up to one minute each. The app never records in the background. Group chat needs the production chat service, so it is not part of the offline demo.
 - Precise location (only while the app is in use): attendance verification when an employee scans the store QR code to clock in or out, and a login audit record when an employee signs in. A standard username/password sign-in reads location only if access was already granted and never prompts for it. The app never requests background location or "Always" location access.
 
 The persistent banner **App Review Demo / Local sample data / Resets on restart or sign-out** identifies the demo session throughout the app.

@@ -4,6 +4,10 @@ export const CHAT_ROUTE_NAME = "chat";
 export const CHAT_ROUTES = {
   list: "/chat",
   room: "/chat/room",
+  create: "/chat/new",
+  info: "/chat/info",
+  members: "/chat/members",
+  addMembers: "/chat/add-members",
 } as const;
 
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -15,9 +19,16 @@ export function normalizeConversationId(value: string | string[] | undefined): s
   return CONVERSATION_ID_PATTERN.test(normalized) ? normalized : null;
 }
 
-export function buildChatRoomHref(conversationId: string): string {
-  return `${CHAT_ROUTES.room}?id=${encodeURIComponent(conversationId)}`;
-}
+/** 和服务端 ConversationService 的上限一致。 */
+export const MAX_NAME_LENGTH = 50;
+export const MAX_NOTICE_LENGTH = 2000;
+
+const withId = (route: string) => (conversationId: string) => `${route}?id=${encodeURIComponent(conversationId)}`;
+
+export const buildChatRoomHref = withId(CHAT_ROUTES.room);
+export const buildChatInfoHref = withId(CHAT_ROUTES.info);
+export const buildChatMembersHref = withId(CHAT_ROUTES.members);
+export const buildChatAddMembersHref = withId(CHAT_ROUTES.addMembers);
 
 /**
  * 键里带账号编号：退出登录和换账号会清空全部缓存，但正在路上的请求可能在清空之后才回来，
@@ -26,8 +37,14 @@ export function buildChatRoomHref(conversationId: string): string {
 export const chatKeys = {
   all: (userGuid: string) => ["chat", userGuid] as const,
   conversations: (userGuid: string) => ["chat", userGuid, "conversations"] as const,
-  search: (userGuid: string, keyword: string) => ["chat", userGuid, "search", keyword] as const,
+  search: (userGuid: string, keyword: string, includeOthers: boolean) => ["chat", userGuid, "search", keyword, includeOthers] as const,
   detail: (userGuid: string, conversationId: string) => ["chat", userGuid, "detail", conversationId] as const,
   messages: (userGuid: string, conversationId: string) => ["chat", userGuid, "messages", conversationId] as const,
+  me: (userGuid: string) => ["chat", userGuid, "me"] as const,
+  /** conversationId 为空是建群时选人。 */
+  directory: (userGuid: string, conversationId: string | null) => ["chat", userGuid, "directory", conversationId] as const,
+  stores: (userGuid: string) => ["chat", userGuid, "stores"] as const,
+  /** 不放在 all 下面：重新连上时会把 all 全部重取，图片换了新地址就会整屏重新加载一遍。 */
+  attachment: (userGuid: string, attachmentId: string) => ["chatAttachment", userGuid, attachmentId] as const,
   outbox: (userGuid: string, conversationId: string) => ["chat", userGuid, "outbox", conversationId] as const,
 };

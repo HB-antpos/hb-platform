@@ -92,7 +92,7 @@ export function describeRecalled(t: ChatTranslate, message: ChatMessage, myGuid:
   );
 }
 
-/** 消息正文；图片、语音和卡片在这个版本里先显示成标签，正式样式在后面的版本做。 */
+/** 消息正文。图片、语音另有气泡，这里给读屏和复制用；商品、订货单卡片的正式样式在后面的版本做。 */
 export const describeBody = (t: ChatTranslate, message: ChatMessage) =>
   message.kind === "text" ? message.body ?? "" : describeContent(t, message.kind, payloadText(message, "name"));
 

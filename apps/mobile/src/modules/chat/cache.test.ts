@@ -7,8 +7,8 @@ import { ChatError } from "./errors";
 import type { RoomMessages } from "./messages";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
-import { BEN, ME, ROOM_ID, conversationOf, messageOf } from "./test-data";
-import type { ChatMessage, ConversationSummary, PendingMessage, SendTextRequest } from "./types";
+import { BEN, ME, ROOM_ID, conversationOf, messageOf, pendingOf } from "./test-data";
+import type { AttachmentFile, ChatMessage, ConversationDetail, ConversationSummary, PendingMessage, SendMessageRequest } from "./types";
 
 const listKey = chatKeys.conversations(ME.userGuid);
 const roomKey = chatKeys.messages(ME.userGuid, ROOM_ID);
@@ -113,24 +113,28 @@ test("退出登录清空缓存以后，迟到的事件不会把数据写回去",
   assert.equal(run.client.getQueryData(roomKey), undefined);
 });
 
+/** 只发文字，用不到上传。 */
+const noFiles = { upload: async () => assert.fail("不该上传"), releaseFile: () => assert.fail("没有文件") };
+
 test("发送：先显示发送中，成功后换成正式消息；引用和 @ 一起带上", async () => {
   const run = setup();
-  const requests: SendTextRequest[] = [];
+  const requests: SendMessageRequest[] = [];
   const sender = createChatSender({
     api: {
-      sendText: async (_id, request) => {
+      send: async (_id, request) => {
         requests.push(request);
         assert.equal(run.pending()[0].status, "sending");
         return messageOf(4, { sender: ME, clientMessageId: request.clientMessageId });
       },
     },
     cache: run.cache,
+    ...noFiles,
     createId: () => "c1",
     now: () => new Date("2026-12-14T01:00:30Z"),
   });
   const replyTo = { seq: 2, kind: "text" as const, sender: BEN, text: "第 2 条", recalled: false };
   await sender.send(ROOM_ID, { body: "@Ben 好的", replyTo, mentions: [BEN] });
-  assert.deepEqual(requests, [{ clientMessageId: "c1", body: "@Ben 好的", replyToSeq: 2, mentions: [BEN.userGuid] }]);
+  assert.deepEqual(requests, [{ clientMessageId: "c1", kind: "text", body: "@Ben 好的", attachmentId: null, replyToSeq: 2, mentions: [BEN.userGuid] }]);
   assert.deepEqual(run.pending(), []);
   assert.deepEqual(run.seqs(), [1, 2, 3, 4]);
   assert.equal(run.conversation().lastReadSeq, 4);
@@ -150,7 +154,7 @@ test("发送：按顺序一条一条发；失败的留着，重发时编号不�
   let next = 0;
   const sender = createChatSender({
     api: {
-      sendText: async (_id, request) => {
+      send: async (_id, request) => {
         order.push(`开始 ${request.clientMessageId}`);
         await new Promise((resolve) => setTimeout(resolve, 5));
         order.push(`结束 ${request.clientMessageId}`);
@@ -158,6 +162,7 @@ test("发送：按顺序一条一条发；失败的留着，重发时编号不�
       },
     },
     cache: run.cache,
+    ...noFiles,
     createId: () => `c${(next += 1)}`,
     now: () => new Date("2026-12-14T01:00:30Z"),
   });
@@ -173,8 +178,61 @@ test("发送：按顺序一条一条发；失败的留着，重发时编号不�
   assert.deepEqual(run.pending(), []);
   assert.deepEqual(run.seqs(), [1, 2, 3, 4, 5]);
 
-  run.cache.setPending(ROOM_ID, () => [{ ...draft("三"), clientMessageId: "c9", createdAt: "", status: "failed", errorCode: null }]);
+  run.cache.setPending(ROOM_ID, () => [pendingOf("c9", { status: "failed" })]);
   sender.discard(ROOM_ID, run.pending()[0]);
   assert.deepEqual(run.pending(), []);
+  run.done();
+});
+
+test("发图片：先传文件再发消息；传好了没发成的，重发不再传；服务端不认这个文件时重新传", async () => {
+  const run = setup();
+  const photo: AttachmentFile = { kind: "image", uri: "file:///cache/a.jpg", width: 800, height: 600, durationMs: null };
+  const steps: string[] = [];
+  const failures: (ChatError | null)[] = [new ChatError("CHAT_NETWORK"), new ChatError("CHAT_INVALID_REQUEST", 400), null];
+  let uploads = 0;
+  const sender = createChatSender({
+    api: {
+      send: async (_id, request) => {
+        steps.push(`发 ${request.kind} ${request.attachmentId} ${request.body}`);
+        const failure = failures.shift();
+        if (failure) throw failure;
+        return messageOf(4, { kind: "image", body: null, sender: ME, clientMessageId: request.clientMessageId });
+      },
+    },
+    cache: run.cache,
+    upload: async (_id, file) => {
+      steps.push(`传 ${file.uri}`);
+      return `f${(uploads += 1)}`;
+    },
+    releaseFile: (file, attachmentId) => steps.push(`放开 ${file.uri} ${attachmentId}`),
+    createId: () => "c1",
+    now: () => new Date("2026-12-14T01:00:30Z"),
+  });
+  await sender.sendFile(ROOM_ID, photo);
+  assert.deepEqual(run.pending().map((item) => [item.status, item.attachmentId]), [["failed", "f1"]]);
+  await sender.retry(ROOM_ID, run.pending()[0]);
+  assert.deepEqual(run.pending().map((item) => [item.status, item.attachmentId]), [["failed", null]]);
+  await sender.retry(ROOM_ID, run.pending()[0]);
+  assert.deepEqual(steps, [
+    "传 file:///cache/a.jpg",
+    "发 image f1 null",
+    "发 image f1 null",
+    "传 file:///cache/a.jpg",
+    "发 image f2 null",
+    "放开 file:///cache/a.jpg f2",
+  ]);
+  assert.deepEqual(run.pending(), []);
+  assert.deepEqual(run.seqs(), [1, 2, 3, 4]);
+  run.done();
+});
+
+test("免打扰、置顶、退群：列表马上跟着变", () => {
+  const run = setup();
+  run.client.setQueryData(detailKey, { conversation: conversationOf() });
+  run.cache.patchConversation(ROOM_ID, { pinned: true });
+  assert.equal(run.conversation().pinned, true);
+  assert.equal(run.client.getQueryData<ConversationDetail>(detailKey)?.conversation.pinned, true);
+  run.cache.removeConversation(ROOM_ID);
+  assert.deepEqual(run.client.getQueryData(listKey), []);
   run.done();
 });

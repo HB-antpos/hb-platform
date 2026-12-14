@@ -3,6 +3,8 @@ import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 
 /** 没收到群聊服务的回答：断网、超时、线路故障。 */
 export const CHAT_NETWORK_ERROR = "CHAT_NETWORK";
+/** 图片或语音没传上去，消息也就没有发。 */
+export const UPLOAD_FAILED = "CHAT_UPLOAD_FAILED";
 /** 请求发出后登录的账号变了，结果作废。 */
 export const ACCOUNT_SESSION_CHANGED = "ACCOUNT_SESSION_CHANGED";
 
@@ -42,11 +44,29 @@ const ERROR_KEYS: Record<string, string> = {
   CHAT_SEND_NOT_ALLOWED: "errors.sendNotAllowed",
   CHAT_RECALL_EXPIRED: "errors.recallExpired",
   CHAT_TOO_MANY_REQUESTS: "errors.tooManyRequests",
+  CHAT_INVALID_REQUEST: "errors.invalidRequest",
+  CHAT_STORE_GROUP_EXISTS: "errors.storeGroupExists",
+  CHAT_STORAGE_UNAVAILABLE: "errors.storageUnavailable",
+  CHAT_ATTACHMENT_GONE: "errors.attachmentGone",
+  CHAT_ATTACHMENT_NOT_FOUND: "errors.uploadFailed",
+  [UPLOAD_FAILED]: "errors.uploadFailed",
 };
 
 export const chatErrorKeyOfCode = (code: string | null): string => (code && ERROR_KEYS[code]) || "errors.generic";
 
 export const chatErrorKey = (error: unknown): string => chatErrorKeyOfCode(error instanceof ChatError ? error.code : null);
+
+/** 文件已经撤回或过期，再试也没用。 */
+export const isAttachmentGone = (error: unknown) =>
+  error instanceof ChatError && (error.code === "CHAT_ATTACHMENT_GONE" || error.code === "CHAT_ATTACHMENT_NOT_FOUND");
+
+/** 服务端明确拒绝了，再发一模一样的也没用；断网和服务器出错不算。 */
+export const isRejected = (error: unknown) =>
+  error instanceof ChatError && error.status !== null && error.status < 500 && error.status !== 429;
+
+/** 建群请求发出去了但没等到回答：可能已经建成，不能让人直接再点一次。 */
+export const isUnanswered = (error: unknown) =>
+  error instanceof ChatError && (error.code === CHAT_NETWORK_ERROR || error.code === "CHAT_UNAVAILABLE");
 
 /** 群不存在、已解散，或者自己已经不在群里。 */
 export const isConversationGone = (error: unknown) =>

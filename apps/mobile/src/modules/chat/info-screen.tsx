@@ -1,0 +1,337 @@
+// 群聊信息：成员、公告、免打扰、置顶、全员禁言、退群和解散。能看到哪些由服务端给的权限决定。
+import { useState, type ReactNode } from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Button } from "react-native-paper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BusinessSheet } from "@/components/ui/BusinessSheet";
+import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { chatApi } from "./client";
+import { sortMembers } from "./directory";
+import { isConversationGone } from "./errors";
+import { useChatCache, useMyGuid } from "./hooks";
+import { ConversationPage, useAction } from "./manage-page";
+import { isSameUser } from "./messages";
+import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
+import type { ConversationDetail, MyConversationSettings } from "./types";
+import { ConversationAvatar, PersonAvatar } from "./ui";
+
+/** 首页只露几个人，其余点进去看。 */
+const SHOWN_MEMBERS = 5;
+
+export function ChatInfoScreen() {
+  const { t } = useAppTranslation("chat");
+  return <ConversationPage title={t("info.title")}>{(detail) => <GroupInfo detail={detail} />}</ConversationPage>;
+}
+
+function GroupInfo({ detail: { conversation, members, notice, permissions } }: { detail: ConversationDetail }) {
+  const { t } = useAppTranslation(["chat", "common"]);
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const cache = useChatCache();
+  const myGuid = useMyGuid();
+  const { busy, run, toast } = useAction();
+  const [editing, setEditing] = useState<"name" | "notice" | null>(null);
+
+  const { id, kind, isMember } = conversation;
+  const isAnnouncement = kind === "announcement";
+  // 只有总部能解散群，也只有总部能改群名，服务端用的是同一个条件。
+  const canRename = permissions.canDissolve;
+  const managers = members.filter((member) => member.isManager).map((member) => member.displayName);
+
+  /** 免打扰和置顶先改界面，没成功再改回去。 */
+  const changeMine = (change: MyConversationSettings, before: MyConversationSettings) =>
+    void run(async () => {
+      cache.patchConversation(id, change);
+      try {
+        await chatApi.updateMySettings(id, change);
+      } catch (error) {
+        cache.patchConversation(id, before);
+        throw error;
+      }
+    });
+
+  /** 退群、解散：群已经没了也算成功，回到列表。 */
+  const quit = (action: () => Promise<void>) =>
+    void run(async () => {
+      await action().catch((error: unknown) => {
+        if (!isConversationGone(error)) throw error;
+      });
+      cache.removeConversation(id);
+      router.dismissTo(CHAT_ROUTES.list as Href);
+    });
+
+  const confirm = (title: string, hint: string, label: string, action: () => Promise<void>) =>
+    Alert.alert(title, hint, [
+      { text: t("common:actions.cancel"), style: "cancel" },
+      { text: label, style: "destructive", onPress: () => quit(action) },
+    ]);
+
+  return (
+    <>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, HB_SPACING.lg) }]}>
+        <View style={[styles.card, styles.summary]}>
+          <ConversationAvatar conversation={conversation} />
+          <View style={styles.grow}>
+            <Text style={styles.name} numberOfLines={2}>{conversation.name}</Text>
+            <Text style={styles.hint}>{`${t(`room.kinds.${kind}`)} · ${t("room.memberCount", { count: conversation.memberCount })}`}</Text>
+          </View>
+          {canRename ? (
+            <Pressable accessibilityRole="button" hitSlop={10} disabled={busy} onPress={() => setEditing("name")}>
+              <Text style={styles.link}>{t("info.rename")}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {members.length > 0 ? (
+          <View style={styles.card}>
+            {permissions.canAddMembers ? <Text style={[styles.hint, styles.cardHint]}>{t("info.memberHint")}</Text> : null}
+            <View style={styles.people}>
+              {sortMembers(members).slice(0, SHOWN_MEMBERS).map((member) => (
+                <View key={member.userGuid} style={styles.person}>
+                  <PersonAvatar userGuid={member.userGuid} name={member.displayName} mine={isSameUser(member.userGuid, myGuid)} size={44} />
+                  <Text style={styles.personName} numberOfLines={1}>{member.displayName}</Text>
+                </View>
+              ))}
+              {permissions.canAddMembers ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("addMembers.title")}
+                  onPress={() => router.push(buildChatAddMembersHref(id) as Href)}
+                  style={({ pressed }) => [styles.person, pressed && styles.pressed]}
+                >
+                  <View style={styles.add}>
+                    <MaterialCommunityIcons name="plus" size={22} color={HB_COLORS.action} />
+                  </View>
+                  <Text style={[styles.personName, styles.link]} numberOfLines={1}>{t("addMembers.shortTitle")}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Row label={t("info.allMembers", { count: conversation.memberCount })} onPress={() => router.push(buildChatMembersHref(id) as Href)} />
+            {managers.length > 0 ? <Row label={t("info.managers")} value={managers.join(t("listSeparator"))} /> : null}
+          </View>
+        ) : null}
+
+        <View style={styles.card}>
+          <Row
+            first
+            label={t("room.notice")}
+            value={notice ? notice.replace(/\s+/g, " ") : t("info.noNotice")}
+            onPress={permissions.canManage || notice ? () => setEditing("notice") : undefined}
+          />
+        </View>
+
+        {isMember || (permissions.canManage && !isAnnouncement) ? (
+          <View style={styles.card}>
+            {isMember ? (
+              <>
+                <Row first label={t("info.mute")} hint={t("info.muteHint")}>
+                  <Switch
+                    accessibilityLabel={t("info.mute")}
+                    value={conversation.notifyMuted}
+                    disabled={busy}
+                    onValueChange={(notifyMuted) => changeMine({ notifyMuted }, { notifyMuted: conversation.notifyMuted })}
+                  />
+                </Row>
+                <Row label={t("info.pin")}>
+                  <Switch
+                    accessibilityLabel={t("info.pin")}
+                    value={conversation.pinned}
+                    disabled={busy}
+                    onValueChange={(pinned) => changeMine({ pinned }, { pinned: conversation.pinned })}
+                  />
+                </Row>
+              </>
+            ) : null}
+            {permissions.canManage && !isAnnouncement ? (
+              <Row first={!isMember} label={t("info.muteAll")} hint={t("info.muteAllHint")}>
+                <Switch
+                  accessibilityLabel={t("info.muteAll")}
+                  value={conversation.mutedAll}
+                  disabled={busy}
+                  onValueChange={(mutedAll) => void run(async () => cache.setDetail(await chatApi.updateConversation(id, { mutedAll })))}
+                />
+              </Row>
+            ) : null}
+          </View>
+        ) : null}
+
+        {permissions.canLeave ? (
+          <DangerButton
+            label={t("info.leave")}
+            disabled={busy}
+            onPress={() => confirm(t("info.leaveTitle"), t("info.leaveHint"), t("info.leave"), () => chatApi.leave(id))}
+          />
+        ) : null}
+        {permissions.canDissolve ? (
+          <DangerButton
+            label={t("info.dissolve")}
+            disabled={busy}
+            onPress={() => confirm(t("info.dissolveTitle"), t("info.dissolveHint"), t("info.dissolve"), () => chatApi.dissolve(id))}
+          />
+        ) : null}
+      </ScrollView>
+
+      {editing === "name" ? (
+        <TextSheet
+          title={t("info.rename")}
+          initial={conversation.name}
+          maxLength={MAX_NAME_LENGTH}
+          required
+          onDismiss={() => setEditing(null)}
+          onSave={(name) => void run(async () => cache.setDetail(await chatApi.updateConversation(id, { name })))}
+        />
+      ) : null}
+      {editing === "notice" ? (
+        permissions.canManage ? (
+          <TextSheet
+            title={t("room.notice")}
+            hint={t("info.noticeHint")}
+            initial={notice ?? ""}
+            maxLength={MAX_NOTICE_LENGTH}
+            multiline
+            onDismiss={() => setEditing(null)}
+            onSave={(text) => void run(async () => cache.setDetail(await chatApi.updateConversation(id, { notice: text })))}
+          />
+        ) : (
+          <BusinessSheet visible title={t("room.notice")} onDismiss={() => setEditing(null)}>
+            <Text selectable style={styles.noticeFull}>{notice}</Text>
+          </BusinessSheet>
+        )
+      ) : null}
+      {toast}
+    </>
+  );
+}
+
+function Row({ label, value, hint, first = false, onPress, children }: {
+  label: string;
+  value?: string;
+  hint?: string;
+  first?: boolean;
+  onPress?: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <Pressable
+      accessible={Boolean(onPress)}
+      accessibilityRole={onPress ? "button" : undefined}
+      disabled={!onPress}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, !first && styles.rowDivider, pressed && styles.pressed]}
+    >
+      <View style={value ? undefined : styles.grow}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      </View>
+      {value ? <Text style={styles.rowValue} numberOfLines={1}>{value}</Text> : null}
+      {children}
+      {onPress ? <MaterialCommunityIcons name="chevron-right" size={22} color={HB_COLORS.textSecondary} /> : null}
+    </Pressable>
+  );
+}
+
+function DangerButton({ label, disabled, onPress }: { label: string; disabled: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, styles.danger, (pressed || disabled) && styles.pressed]}
+    >
+      <Text style={styles.dangerText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function TextSheet({ title, hint, initial, maxLength, multiline = false, required = false, onSave, onDismiss }: {
+  title: string;
+  hint?: string;
+  initial: string;
+  maxLength: number;
+  multiline?: boolean;
+  required?: boolean;
+  onSave: (text: string) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useAppTranslation("common");
+  const [text, setText] = useState(initial);
+  const value = text.trim();
+  return (
+    <BusinessSheet
+      visible
+      title={title}
+      subtitle={hint}
+      onDismiss={onDismiss}
+      keepBelowStatusBar
+      footer={
+        <Button
+          mode="contained"
+          disabled={value === initial.trim() || (required && !value)}
+          onPress={() => {
+            onDismiss();
+            onSave(value);
+          }}
+        >
+          {t("actions.save")}
+        </Button>
+      }
+    >
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        accessibilityLabel={title}
+        autoFocus
+        multiline={multiline}
+        maxLength={maxLength}
+        style={[styles.input, multiline && styles.inputMultiline]}
+      />
+    </BusinessSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { gap: HB_SPACING.sm, padding: HB_SPACING.md },
+  grow: { flex: 1, minWidth: 0 },
+  card: { borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white },
+  summary: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, padding: HB_SPACING.md },
+  name: { fontSize: 18, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
+  hint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
+  cardHint: { paddingHorizontal: HB_SPACING.md, paddingTop: HB_SPACING.sm },
+  link: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.action },
+  people: { flexDirection: "row", paddingHorizontal: HB_SPACING.xs, paddingVertical: HB_SPACING.sm },
+  person: { width: `${100 / (SHOWN_MEMBERS + 1)}%`, alignItems: "center", gap: 4, paddingHorizontal: 2 },
+  personName: { maxWidth: "100%", fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  add: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: HB_RADIUS.control,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: HB_COLORS.action,
+  },
+  row: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, minHeight: 52, paddingHorizontal: HB_SPACING.md, paddingVertical: 8 },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outline },
+  rowLabel: { fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },
+  rowValue: { flex: 1, minWidth: 0, textAlign: "right", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  noticeFull: { fontSize: 16, lineHeight: 24, color: HB_COLORS.textPrimary },
+  danger: { minHeight: 50, alignItems: "center", justifyContent: "center" },
+  dangerText: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: HB_COLORS.danger },
+  input: {
+    minHeight: 46,
+    paddingHorizontal: HB_SPACING.sm,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    borderRadius: HB_RADIUS.control,
+    fontSize: 16,
+    lineHeight: 22,
+    color: HB_COLORS.textPrimary,
+  },
+  inputMultiline: { minHeight: 140, maxHeight: 260, textAlignVertical: "top" },
+  pressed: { opacity: 0.6 },
+});

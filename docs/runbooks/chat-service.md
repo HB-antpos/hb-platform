@@ -1,6 +1,7 @@
 # 员工 App 群聊服务运维手册
 
-> 状态：代码在写，**还没有部署过**，群聊机器也还没开。下面的步骤只在本机用 Docker 走通过（2026-12-14）。
+> 状态：**还没有部署过**。下面的步骤只在本机用 Docker 走通过（2026-12-14）。
+> 群聊机器 `HB-Chat` 12-14 已买好（腾讯云新加坡轻量应用服务器，2 核 4 GB，Ubuntu 24.04）。已做：只能用密钥登录、Docker 和 Compose、COS 桶和两个子账号、`/srv/hb-chat/` 下的 `.env` 和 `backup.env`。没做：群聊端口规则、`.env` 其余五项、部署、备份的定时任务。
 > 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲（LiveKit、苹果推送）写好后再补进来。
 
 ## 1. 组成
@@ -26,20 +27,25 @@
 | `/srv/hb-chat/backup_chat_db.py`、`backup.env` | 备份脚本和 COS 密钥（600） |
 | `/srv/hb-chat/backups/` | 本机备份，权限 700 |
 
-`.env` 的字段见 `services/backend/BlazorApp.Chat/env.example`。图片和语音要用的 COS 桶见第 5 节；四项都不填也能启动，只是不能收发图片和语音，填一半会拒绝启动。数据库的两个密码只在第一次建库时生效，以后改 `.env` 不会改库里的密码。
+`.env` 的字段见 `services/backend/BlazorApp.Chat/env.example`。图片和语音要用的 COS 桶见第 5 节；四项都不填也能启动，只是不能收发图片和语音，填一半会拒绝启动。
+
+**机器上的 `.env` 已经存在，里面的 COS 密钥没有别的副本，不能用 `env.example` 覆盖。** 部署时在原文件里补其余五项：`HBCHAT_BIND_ADDRESS`、`HBCHAT_DB_PASSWORD`、`HBCHAT_DB_SUPERUSER_PASSWORD`、`HBCHAT_MAIN_API_BASE_URL`、`HBCHAT_MAIN_API_TOKEN`。`backup.env` 也一样，已填好。
+
+数据库的两个密码只在第一次建库时生效，以后改 `.env` 不会改库里的密码。
 
 ## 3. 防火墙
 
 - 5005 只允许主服务器的内网地址，PostgreSQL 不开放，SSH 只允许固定来源。
 - 在云控制台的防火墙里配。**Docker 映射的端口会绕过 ufw**，所以 compose 里必须绑内网地址，`HBCHAT_BIND_ADDRESS` 不能填 `0.0.0.0`。
-- 主服务器的 5002 要允许群聊机器的内网地址。
+- 主服务器的 5002 要允许群聊机器的内网地址（12-14 实测已通）。主服务器到群聊机器 5005 这个方向还没测，加好规则后要测。
+- SSH 只对管理员的固定地址和主服务器内网开放。管理员换了网络会连不上，要先在云控制台改规则。
 
 ## 4. 第一次部署
 
 前提：主后台已经部署了群聊内部接口并跑过迁移。
 
 1. 在主后台网页「服务令牌」里创建一个，用途选「群聊服务」，把令牌直接写进群聊机器的 `.env`。
-2. 在群聊机器上建目录并放好源码、`.env`：
+2. 在群聊机器上确认目录权限，放好源码，在原来的 `.env` 里补齐其余几项（见第 2 节，不要覆盖）：
 
 ```bash
 sudo install -d -m 755 /srv/hb-chat
@@ -75,10 +81,12 @@ sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml 
 
 ## 5. 图片和语音的 COS 桶
 
+桶和子账号 12-14 已按下面的要求建好，和数据库备份共用一个桶；还没实测过预签名上传。
+
 - 新加坡地域的**私有桶**，只给群聊用。**不要开版本控制**：开了以后「删除」只是盖一层，撤回和过期的文件其实还在。
 - 子账号密钥只授这个桶 `chat/` 前缀的 `PutObject`、`GetObject`、`HeadObject`、`DeleteObject`，和备份用的那个密钥分开。
 - 过期文件由群聊服务自己删（图片和语音 90 天），不用给 `chat/` 配生命周期规则。
-- 填好 `.env` 的 `HBCHAT_COS_*` 四项后重新 `up -d chat`，启动日志里不应再有「没有配置对象存储」。
+- `.env` 的 `HBCHAT_COS_*` 四项已填好，以后改动要重新 `up -d chat`。启动日志里不应再有「没有配置对象存储」。
 
 ## 6. 升级和回滚
 
@@ -107,6 +115,8 @@ sudo docker tag hb-chat:local "hb-chat:rollback-$(date +%Y%m%d%H%M%S)"
 
 `scripts/ops/chat/backup_chat_db.py`（只用 Python 标准库，3.10 以上）：导出 → 核对 → 传 COS 私有桶的 `db-backups/` → 删掉本机 7 天前的。COS 上保留 30 天，用桶的生命周期规则配，前缀 `db-backups/`。
 
+桶的 30 天规则和 `backup.env` 12-14 已配好，备份脚本还没在机器上跑过，定时任务也没装。
+
 `/srv/hb-chat/backup.env`（权限 600），子账号密钥只授这个前缀的 `PutObject`：
 
 ```text
@@ -116,7 +126,7 @@ HBCHAT_BACKUP_COS_SECRET_ID=
 HBCHAT_BACKUP_COS_SECRET_KEY=
 ```
 
-`/etc/cron.d/hb-chat-backup`（17:30 UTC = 门店时间凌晨，先用 `timedatectl` 确认机器是 UTC）：
+`/etc/cron.d/hb-chat-backup`。cron 按机器时区算，机器时区是 UTC（先用 `timedatectl` 确认）。17:30 UTC 是悉尼夏令时凌晨 4:30、冬令时 3:30：
 
 ```text
 30 17 * * * root python3 /srv/hb-chat/backup_chat_db.py >> /var/log/hb-chat-backup.log 2>&1

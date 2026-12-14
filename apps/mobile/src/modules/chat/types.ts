@@ -70,11 +70,57 @@ export interface ConversationSummary {
 export interface ConversationMember extends ChatPerson {
   /** 能管这个群的人，显示「店长」标记用。 */
   isManager: boolean;
+  /** 门店群里已经不属于这家店的人。 */
+  notInStore: boolean;
+  /** 我能不能把他移出去。 */
+  canRemove: boolean;
 }
 
 export interface ConversationPermissions {
   canSend: boolean;
   canManage: boolean;
+  canAddMembers: boolean;
+  canLeave: boolean;
+  canDissolve: boolean;
+}
+
+export interface ChatMe extends ChatPerson {
+  /** 总部。只有总部能建群、改群名、解散群。 */
+  isAdmin: boolean;
+}
+
+/** 建群、拉人时能选的人。总部看得到全部，店长只看得到自己分店的。 */
+export interface DirectoryUser extends ChatPerson {
+  storeCodes: string[];
+  isManager: boolean;
+  inConversation: boolean;
+}
+
+export interface DirectoryStore {
+  storeCode: string;
+  storeName: string;
+  /** 已经建了门店群，不能再建。 */
+  hasStoreGroup: boolean;
+}
+
+export interface CreateConversationRequest {
+  kind: "store" | "group";
+  storeCode: string | null;
+  name: string;
+  memberGuids: string[];
+}
+
+/** 不传的项不改；群公告传空字符串表示清空。 */
+export interface UpdateConversationRequest {
+  name?: string;
+  notice?: string;
+  mutedAll?: boolean;
+}
+
+/** 我在这个群里的设置，不传的项不改。 */
+export interface MyConversationSettings {
+  notifyMuted?: boolean;
+  pinned?: boolean;
 }
 
 export interface ConversationDetail {
@@ -89,18 +135,50 @@ export interface MarkReadResult {
   lastReadSeq: number;
 }
 
-export interface SendTextRequest {
+export interface SendMessageRequest {
   /** 重试时不变，服务端靠它认出是同一条。 */
   clientMessageId: string;
-  body: string;
+  kind: "text" | AttachmentKind;
+  body: string | null;
+  attachmentId: string | null;
   replyToSeq: number | null;
   mentions: string[];
+}
+
+export type AttachmentKind = "image" | "voice";
+
+/** 手机上压缩好的照片，或刚录好的语音。 */
+export interface AttachmentFile {
+  kind: AttachmentKind;
+  uri: string;
+  /** 只有图片有。 */
+  width: number | null;
+  height: number | null;
+  /** 只有语音有。 */
+  durationMs: number | null;
+}
+
+export interface PresignRequest extends Omit<AttachmentFile, "uri"> {
+  conversationId: string;
+  contentType: string;
+  /** 必须和真正上传的大小一致，差一个字节都会被拒绝。 */
+  sizeBytes: number;
+}
+
+export interface UploadTicket {
+  attachmentId: string;
+  uploadUrl: string;
+  contentType: string;
 }
 
 /** 还没发成功的消息，只在内存里。 */
 export interface PendingMessage {
   clientMessageId: string;
+  /** 图片和语音没有文字。 */
   body: string;
+  attachment: AttachmentFile | null;
+  /** 文件已经传上去了；重发时不用再传一遍。 */
+  attachmentId: string | null;
   replyTo: ChatReply | null;
   mentions: ChatPerson[];
   createdAt: string;

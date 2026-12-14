@@ -3,6 +3,7 @@ import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -13,27 +14,32 @@ import {
   type FlatListInstance,
   type TextInputInstance,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Snackbar } from "react-native-paper";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
+import { pickPhotos } from "./attachment-files";
 import { ChatComposer } from "./composer";
 import { describeBody, describeRoomTime } from "./display";
+import type { AttachmentInfo } from "./attachments";
 import { chatErrorKey, chatErrorKeyOfCode, isConversationGone } from "./errors";
-import { useChatAccess, useChatRoom, useConversations, useMarkRoomRead, useMyGuid } from "./hooks";
+import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
+import { useChatAccess, useChatRoom, useConversations, useLoadAttachmentUrl, useMarkRoomRead, useMyGuid } from "./hooks";
+import { useGoBack } from "./manage-page";
 import { activeMentions, findMentionTrigger, insertMention } from "./mentions";
 import { MentionSheet } from "./mention-sheet";
 import { RoomRowView, type RoomRowContext } from "./message-row";
 import { isSameUser, lastSeqOf } from "./messages";
 import { buildRoomRows } from "./room-rows";
-import { CHAT_ROUTES, normalizeConversationId } from "./routes";
-import type { ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
-import { CHAT_COLORS, ConnectionBar } from "./ui";
+import { buildChatInfoHref, normalizeConversationId } from "./routes";
+import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
+import { CHAT_COLORS, ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
+import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
 
 /** 自己的消息 2 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
 const RECALL_WINDOW_MS = 2 * 60_000;
@@ -43,38 +49,36 @@ const AWAY_FROM_BOTTOM = 160;
 type Sheet =
   | { type: "message"; message: ChatMessage }
   | { type: "pending"; pending: PendingMessage }
-  /** at：输入框里 @ 的位置。 */
-  | { type: "mention"; at: number }
-  | { type: "notice"; text: string };
+  /** at：输入框里 @ 的位置；从「+」面板点进来的没有，加在最后。 */
+  | { type: "mention"; at: number | null }
+  | { type: "notice"; text: string }
+  | { type: "image"; uri: string; message: ChatMessage };
 
 export function ChatRoomScreen() {
-  const router = useRouter();
   const { t } = useAppTranslation("chat");
   const params = useLocalSearchParams<{ id?: string }>();
   const conversationId = normalizeConversationId(params.id);
   const myGuid = useMyGuid();
   const allowed = useChatAccess();
-  const goBack = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace(CHAT_ROUTES.list);
-  }, [router]);
+  const goBack = useGoBack();
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+    <ChatPage>
       {allowed && conversationId ? (
         // 换群或换账号时整页重来，不留上一个群的草稿和滚动位置。
         <ChatRoom key={`${myGuid}:${conversationId}`} conversationId={conversationId} onBack={goBack} />
       ) : (
         <>
-          <RoomHeader title={t("title")} onBack={goBack} />
+          <ChatHeader title={t("title")} onBack={goBack} />
           <EmptyState title={allowed ? t("room.gone") : t("notAllowed")} />
         </>
       )}
-    </SafeAreaView>
+    </ChatPage>
   );
 }
 
 function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: () => void }) {
+  const router = useRouter();
   const { t } = useAppTranslation(["chat", "common"]);
   const myGuid = useMyGuid();
   const myName = useAuthStore((state) => state.user?.fullName || state.user?.username) ?? "";
@@ -93,6 +97,8 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const [toast, setToast] = useState("");
   const closeSheet = () => setSheet(null);
 
+  const toggleVoice = useVoiceToggle(myGuid, (error) => setToast(t(chatErrorKey(error))));
+
   const members = detail.data?.members;
   const context = useMemo<RoomRowContext>(
     () => ({
@@ -108,8 +114,10 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         setText((current) => insertMention(current, null, person));
         inputRef.current?.focus();
       },
+      onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
+      onToggleVoice: toggleVoice,
     }),
-    [conversation?.kind, members, myGuid, myName, t],
+    [conversation?.kind, members, myGuid, myName, t, toggleVoice],
   );
 
   // 倒序列表：第一行在最下面。
@@ -118,6 +126,15 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     [messages.data, myGuid, pending],
   );
   const { awayFromBottom, hasNew, onScroll, scrollToBottom } = useNewMessageHint(messages.data?.items, myGuid, listRef);
+
+  const sendFile = (file: AttachmentFile) => {
+    void sender.sendFile(conversationId, file);
+    scrollToBottom(false);
+  };
+  const pick = async (source: "camera" | "library") => {
+    const problem = await pickPhotos(source, sendFile);
+    if (problem) setToast(t(problem));
+  };
 
   const changeText = (next: string) => {
     const at = members?.length ? findMentionTrigger(text, next) : null;
@@ -138,7 +155,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   if (isConversationGone(detail.error)) {
     return (
       <>
-        <RoomHeader title={conversation?.name ?? t("title")} onBack={onBack} />
+        <ChatHeader title={conversation?.name ?? t("title")} onBack={onBack} />
         <EmptyState title={t("room.gone")} description={t("room.goneHint")} actionLabel={t("common:actions.back")} onAction={onBack} />
       </>
     );
@@ -183,10 +200,15 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
 
   return (
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <RoomHeader
+      <ChatHeader
         title={conversation?.name ?? t("title")}
         subtitle={conversation ? `${t("room.memberCount", { count: conversation.memberCount })} · ${t(`room.kinds.${conversation.kind}`)}` : undefined}
         onBack={onBack}
+        right={
+          conversation ? (
+            <HeaderButton icon="dots-horizontal" label={t("info.title")} onPress={() => router.push(buildChatInfoHref(conversationId) as Href)} />
+          ) : null
+        }
       />
       {detail.data?.notice ? (
         <NoticeBar text={detail.data.notice} onPress={(notice) => setSheet({ type: "notice", text: notice })} />
@@ -210,6 +232,11 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         onChangeText={changeText}
         onCancelReply={() => setReply(null)}
         onSend={send}
+        canMention={Boolean(members?.length)}
+        onMention={() => setSheet({ type: "mention", at: null })}
+        onPickPhotos={(source) => void pick(source)}
+        onVoice={sendFile}
+        onVoiceProblem={(problem) => setToast(t(problem))}
       />
 
       {sheet?.type === "mention" ? (
@@ -244,6 +271,14 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           subtitle={describeRoomTime(t, sheet.message.createdAt, new Date())}
           onDismiss={closeSheet}
           actions={messageActions(sheet.message)}
+        />
+      ) : null}
+      {sheet?.type === "image" ? (
+        <ImagePreviewModal
+          uri={sheet.uri}
+          title={sheet.message.sender?.displayName ?? t("unknownPerson")}
+          subtitle={describeRoomTime(t, sheet.message.createdAt, new Date())}
+          onClose={closeSheet}
         />
       ) : null}
       <Snackbar visible={Boolean(toast)} duration={2500} onDismiss={() => setToast("")}>{toast}</Snackbar>
@@ -292,6 +327,39 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   }
 }
 
+/** 点一下播放，再点一下停。离开聊天页、切到后台都停掉。 */
+function useVoiceToggle(myGuid: string, onError: (error: unknown) => void) {
+  const loadUrl = useLoadAttachmentUrl();
+  const reportError = useRef(onError);
+  useEffect(() => {
+    reportError.current = onError;
+  });
+  useEffect(() => {
+    void loadHeardVoices(myGuid);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") stopVoice();
+    });
+    return () => {
+      subscription.remove();
+      stopVoice();
+    };
+  }, [myGuid]);
+
+  return useCallback(
+    (message: ChatMessage, attachment: AttachmentInfo) => {
+      if (useVoicePlayer.getState().messageId === message.id) {
+        stopVoice();
+        return;
+      }
+      playVoice(message.id, attachment.durationMs, () => loadUrl(attachment.attachmentId)).then(
+        () => markVoiceHeard(myGuid, message.id),
+        (error: unknown) => reportError.current(error),
+      );
+    },
+    [loadUrl, myGuid],
+  );
+}
+
 function describeBlocked(t: (key: string) => string, detail: ConversationDetail | undefined): string | null {
   // 群信息还没回来时先让人打字，不能发的由服务端拦。
   if (!detail || detail.permissions.canSend) return null;
@@ -325,21 +393,6 @@ function useNewMessageHint(
       setAway(event.nativeEvent.contentOffset.y > AWAY_FROM_BOTTOM),
     scrollToBottom: (animated: boolean) => listRef.current?.scrollToOffset({ offset: 0, animated }),
   };
-}
-
-function RoomHeader({ title, subtitle, onBack }: { title: string; subtitle?: string; onBack: () => void }) {
-  const { t } = useAppTranslation("common");
-  return (
-    <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t("actions.back")} hitSlop={8} onPress={onBack} style={styles.back}>
-        <MaterialCommunityIcons name="chevron-left" size={30} color={HB_COLORS.textPrimary} />
-      </Pressable>
-      <View style={styles.heading}>
-        <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{title}</Text>
-        {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
-      </View>
-    </View>
-  );
 }
 
 function NoticeBar({ text, onPress }: { text: string; onPress: (text: string) => void }) {
@@ -391,13 +444,7 @@ function ActionSheet({ title, subtitle, actions, onDismiss }: {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: HB_COLORS.background },
   fill: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingRight: HB_SPACING.md },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  heading: { flex: 1, minWidth: 0 },
-  title: { fontSize: 17, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
-  subtitle: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
   notice: {
     flexDirection: "row",
     alignItems: "center",

@@ -3,6 +3,8 @@ import { memo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import { ImageBubble, LocalImage, VoiceBubble } from "./attachment-bubbles";
+import { readAttachment, type AttachmentInfo } from "./attachments";
 import { describeBody, describeRecalled, describeReply, describeRoomTime, describeSystemMessage, type ChatTranslate } from "./display";
 import { splitMentions } from "./mentions";
 import type { RoomRow } from "./room-rows";
@@ -21,6 +23,8 @@ export interface RoomRowContext {
   onMessagePress: (message: ChatMessage) => void;
   onMentionPerson: (person: ChatPerson) => void;
   onPendingPress: (pending: PendingMessage) => void;
+  onOpenImage: (uri: string, message: ChatMessage) => void;
+  onToggleVoice: (message: ChatMessage, attachment: AttachmentInfo) => void;
 }
 
 interface RoomRowProps {
@@ -65,7 +69,13 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
               onPress={() => context.onPendingPress(pending)}
               style={styles.shrink}
             >
-              <Bubble mine first={showSender} body={pending.body} mentions={pending.mentions} reply={pending.replyTo} context={context} />
+              {pending.attachment?.kind === "image" ? (
+                <LocalImage uri={pending.attachment.uri} width={pending.attachment.width ?? 0} height={pending.attachment.height ?? 0} />
+              ) : pending.attachment ? (
+                <VoiceBubble t={t} mine messageId={null} durationMs={pending.attachment.durationMs ?? 0} />
+              ) : (
+                <Bubble mine first={showSender} body={pending.body} mentions={pending.mentions} reply={pending.replyTo} context={context} />
+              )}
             </Pressable>
           </View>
         </Side>
@@ -77,6 +87,7 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
       const name = sender?.displayName || t("unknownPerson");
       const readCount = message.readCount ?? 0;
       // 公告群的已读不实时广播，刚发出去时的 0 不可信，等有人数了再显示。
+      const attachment = message.kind === "image" || message.kind === "voice" ? readAttachment(message.payload) : null;
       const showRead = showReadCount && message.readCount !== null && !(context.isAnnouncement && readCount === 0);
       return (
         <Side
@@ -101,21 +112,40 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
               ) : null}
             </View>
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            onLongPress={() => context.onMessagePress(message)}
-            delayLongPress={350}
-            style={({ pressed }) => [styles.shrink, pressed && styles.pressed]}
-          >
-            <Bubble
-              mine={mine}
-              first={showSender}
-              body={describeBody(t, message)}
-              mentions={message.mentions}
-              reply={message.replyTo}
-              context={context}
+          {attachment && message.kind === "image" ? (
+            <ImageBubble
+              t={t}
+              attachment={attachment}
+              label={t("senderAndText", { name: mine ? t("me") : name, text: describeBody(t, message) })}
+              onOpen={(uri) => context.onOpenImage(uri, message)}
+              onLongPress={() => context.onMessagePress(message)}
             />
-          </Pressable>
+          ) : attachment ? (
+            <VoiceBubble
+              t={t}
+              messageId={message.id}
+              mine={mine}
+              durationMs={attachment.durationMs}
+              onPress={() => context.onToggleVoice(message, attachment)}
+              onLongPress={() => context.onMessagePress(message)}
+            />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              onLongPress={() => context.onMessagePress(message)}
+              delayLongPress={350}
+              style={({ pressed }) => [styles.shrink, pressed && styles.pressed]}
+            >
+              <Bubble
+                mine={mine}
+                first={showSender}
+                body={describeBody(t, message)}
+                mentions={message.mentions}
+                reply={message.replyTo}
+                context={context}
+              />
+            </Pressable>
+          )}
           {showRead ? (
             <Text style={styles.read}>{readCount > 0 ? t("room.readBy", { count: readCount }) : t("room.unread")}</Text>
           ) : null}

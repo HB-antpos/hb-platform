@@ -30,6 +30,10 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/pos-messages/detail.tsx", // 收银屏消息：详情与回执
   "app/(shell)/chat/index.tsx", // 群聊：列表
   "app/(shell)/chat/room.tsx", // 群聊：聊天页
+  "app/(shell)/chat/new.tsx", // 群聊：新建群聊
+  "app/(shell)/chat/info.tsx", // 群聊：群聊信息
+  "app/(shell)/chat/members.tsx", // 群聊：全部成员
+  "app/(shell)/chat/add-members.tsx", // 群聊：拉人
   "app/(shell)/daily-closes/index.tsx",
   "app/(shell)/daily-closes/detail.tsx",
   "app/(shell)/face-hub.tsx",
@@ -116,8 +120,8 @@ async function assertFileExists(relativePath: string) {
 async function run() {
   assert.equal(
     EXISTING_REAL_PAGE_FILES.length,
-    60,
-    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room 两页）"
+    64,
+    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页）"
   );
   await Promise.all(EXISTING_REAL_PAGE_FILES.map(assertFileExists));
   await assertFileExists("app/(shell)/workbench.tsx");
@@ -132,7 +136,7 @@ async function run() {
 
   assert.equal(
     EXISTING_REAL_PAGE_FILES.filter((path) => path.startsWith("app/(shell)/")).length,
-    58,
+    62,
     "除认证和隐私政策外，所有真实业务页面（含详情）都必须位于 Shell Stack"
   );
   await assert.rejects(

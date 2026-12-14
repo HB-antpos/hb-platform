@@ -46,6 +46,8 @@ export const conversationOf = (change: Partial<ConversationSummary> = {}): Conve
 export const pendingOf = (clientMessageId: string, change: Partial<PendingMessage> = {}): PendingMessage => ({
   clientMessageId,
   body: "在路上",
+  attachment: null,
+  attachmentId: null,
   replyTo: null,
   mentions: [],
   createdAt: "2026-12-14T01:00:30Z",

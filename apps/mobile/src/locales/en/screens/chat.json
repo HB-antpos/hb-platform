@@ -19,7 +19,8 @@
     },
     "tags": {
       "announcement": "Notice",
-      "store": "Store"
+      "store": "Store",
+      "notMember": "Not joined"
     },
     "mentioned": "[@You]",
     "muted": "Muted",
@@ -55,7 +56,11 @@
     "cancelReply": "Cancel reply",
     "mutedAll": "Everyone is muted. Managers and head office can still post",
     "announcementOnly": "Only head office can post here",
-    "notMember": "You're not in this group. View only"
+    "notMember": "You're not in this group. View only",
+    "plus": "More",
+    "closePlus": "Close",
+    "voice": "Voice message",
+    "keyboard": "Keyboard"
   },
   "mention": {
     "title": "Mention someone",
@@ -119,6 +124,104 @@
     "sendNotAllowed": "You can't post right now",
     "recallExpired": "Messages can only be recalled within 2 minutes",
     "tooManyRequests": "You're sending too fast. Wait a few seconds",
-    "generic": "That didn't work. Please try again"
+    "generic": "That didn't work. Please try again",
+    "invalidRequest": "Something isn't valid. Check and try again",
+    "storeGroupExists": "This store already has a group",
+    "storageUnavailable": "Photos and voice are unavailable right now. Try again soon",
+    "attachmentGone": "This file was recalled or has expired",
+    "uploadFailed": "Upload failed. Please try again"
+  },
+  "plus": {
+    "library": "Photos",
+    "camera": "Camera",
+    "mention": "Mention"
+  },
+  "photo": {
+    "cameraPermission": "Camera access is off. Turn it on in Settings",
+    "libraryPermission": "Photo access is off. Turn it on in Settings",
+    "failed": "Some photos couldn't be processed. Please choose them again"
+  },
+  "attachment": {
+    "expired": "Expired",
+    "reload": "Tap to reload"
+  },
+  "voice": {
+    "hold": "Hold to talk",
+    "holdHint": "Double tap to start, double tap again to send",
+    "releaseToSend": "Release to send",
+    "releaseToCancel": "Release to cancel",
+    "slideToCancel": "Slide up to cancel",
+    "remaining": "{{count}}s left",
+    "permissionDenied": "Microphone access is off. Turn it on in Settings",
+    "permissionGranted": "Microphone is on. Hold the button again to talk",
+    "tooShort": "Too short",
+    "failed": "Recording didn't work. Please try again",
+    "play": "Play voice message {{duration}}",
+    "stop": "Stop voice message {{duration}}",
+    "unheard": "Not played"
+  },
+  "create": {
+    "title": "New group",
+    "adminOnly": "Only admins can create groups",
+    "store": "Store",
+    "chooseStore": "Choose a store",
+    "hasGroup": "Already has a group",
+    "loadingStores": "Loading…",
+    "noStores": "No stores available",
+    "name": "Group name",
+    "namePlaceholder": "Enter a group name",
+    "storeGroupName": "{{store}} store group",
+    "submit": "Create group ({{count}})",
+    "unknownTitle": "Not sure if it was created",
+    "unknownHint": "The connection dropped and the group may already exist. Check the list before creating it again.",
+    "checkList": "Check the list",
+    "stay": "Stay here"
+  },
+  "picker": {
+    "selected": "{{count}} selected",
+    "unselect": "Unselect {{name}}",
+    "search": "Search names",
+    "allStores": "All stores",
+    "storeCount": "{{store}} · {{count}} people",
+    "selectStore": "Select all",
+    "clearStore": "Clear all",
+    "alreadyIn": "In group",
+    "loadFailed": "Couldn't load staff",
+    "empty": "No one to choose",
+    "emptyHint": "Only staff with group chat access appear here."
+  },
+  "addMembers": {
+    "title": "Add people",
+    "shortTitle": "Add",
+    "submit": "Add to group ({{count}})"
+  },
+  "members": {
+    "title": "Members",
+    "notInStore": "Left store",
+    "remove": "Remove",
+    "removeName": "Remove {{name}}",
+    "removeTitle": "Remove {{name}} from the group?",
+    "removeHint": "They will no longer see this group."
+  },
+  "info": {
+    "title": "Group info",
+    "loadFailed": "Couldn't load group info",
+    "rename": "Rename",
+    "memberHint": "Managers and above can add or remove people. Staff who moved stores are marked, not removed.",
+    "allMembers": "See all {{count}} members",
+    "managers": "Group managers",
+    "noNotice": "None",
+    "noticeHint": "Everyone is notified when you save. Clear the text to take the notice down.",
+    "mute": "Mute notifications",
+    "muteHint": "You're still notified when someone @mentions you",
+    "pin": "Pin chat",
+    "muteAll": "Mute everyone",
+    "muteAllHint": "Only managers and head office can post",
+    "leave": "Leave group",
+    "leaveTitle": "Leave this group?",
+    "leaveHint": "You won't see it again unless someone adds you back.",
+    "dissolve": "Close group",
+    "dissolveTitle": "Close this group?",
+    "dissolveHint": "No one will see this group any more. This can't be undone."
   }
 }

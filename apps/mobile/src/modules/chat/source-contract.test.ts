@@ -1,6 +1,6 @@
 // 群聊模块的契约：和群聊服务的路径、事件、错误码、权限码一致；不落盘不写日志；文案齐全；菜单和页签登记一致。
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,9 +11,10 @@ import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
 import { getVisibleTabRouteNames, SUPPORTED_APP_MENU_ROUTE_NAMES } from "../navigation/default-route";
 import { buildPrimaryNavigation } from "../navigation/primary-navigation";
 import { CHAT_USE_PERMISSION, canUseChat, filterChatRoutes, isChatPackageVersion } from "./access";
+import { ATTACHMENT_CONTENT_TYPES } from "./attachments";
 import { chatErrorKeyOfCode } from "./errors";
 import { CHAT_EVENTS } from "./realtime";
-import { buildChatRoomHref, CHAT_ROUTE_NAME, chatKeys, normalizeConversationId } from "./routes";
+import { buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import { MAX_BODY_LENGTH } from "./sender";
 import { ROOM_ID } from "./test-data";
 
@@ -35,7 +36,9 @@ const flatten = (value: object, prefix = ""): [string, string][] =>
 
 test("消息内容和令牌不落盘、不进日志", () => {
   for (const { name, code } of sources) {
-    for (const term of ["console.", "reportApplicationLog", "AsyncStorage", "SecureStore", "SecureStorage.set", "FileSystem"]) {
+    // 唯一落盘的是「哪些语音听过了」，只有消息编号，没有内容。
+    const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
+    for (const term of name === "heard-voices.ts" ? banned.slice(0, -1) : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }
@@ -52,6 +55,17 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'conversation.MapPost("/messages"',
     'conversation.MapPost("/read"',
     'v1.MapPost("/messages/{id:guid}/recall"',
+    'v1.MapGet("/directory/users"',
+    'v1.MapGet("/directory/stores"',
+    'v1.MapPost("/conversations"',
+    'conversation.MapPatch(""',
+    'conversation.MapDelete(""',
+    'conversation.MapPost("/members"',
+    'conversation.MapDelete("/members/{userGuid}"',
+    'conversation.MapPost("/leave"',
+    'conversation.MapPatch("/me"',
+    'v1.MapPost("/attachments/presign"',
+    'v1.MapGet("/attachments/{id:guid}/url"',
   ]) {
     assert.ok(endpoints.includes(route), `群聊服务缺少 ${route}`);
   }
@@ -72,6 +86,8 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   assert.ok(backend("BlazorApp.Shared/Constants/Permissions.cs").includes(`"${CHAT_USE_PERMISSION}"`));
   assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，room-screen.tsx 和文案要一起改");
   assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");
+  assert.ok(serverFiles.includes(`MaxNameLength = ${MAX_NAME_LENGTH}`) && serverFiles.includes(`MaxNoticeLength = ${MAX_NOTICE_LENGTH}`));
+  for (const contentType of Object.values(ATTACHMENT_CONTENT_TYPES)) assert.ok(serverFiles.includes(`"${contentType}"`), contentType);
 });
 
 test("页面不硬编码中文", () => {
@@ -96,7 +112,7 @@ test("文案：中英文键一致，占位符一致，用到的都有，没有�
   const unused = [...keys].filter((key) => !literal.includes(key) && !dynamic.some((prefix) => key.startsWith(prefix)));
   assert.deepEqual(unused, [], "没有用到的文案");
   const called = [...allCode.matchAll(/\bt\(\s*"([a-zA-Z.]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(called.filter((key) => !keys.has(key) && key !== "actions.back"), [], "没有翻译的文案");
+  assert.deepEqual(called.filter((key) => !keys.has(key) && !["actions.back", "actions.save"].includes(key)), [], "没有翻译的文案");
   for (const code of ["CHAT_NETWORK", "CHAT_UNAVAILABLE", "CHAT_RECALL_EXPIRED", "不认识的"]) assert.ok(keys.has(chatErrorKeyOfCode(code)));
 });
 
@@ -138,6 +154,9 @@ test("菜单、底部页签、设备模式、审核模式的登记", () => {
   const tabs = buildPrimaryNavigation({ activeRouteName: "chat", visibleRouteNames: ["attendance-personal", "chat", "reports"] });
   assert.deepEqual(tabs.map((tab) => tab.key), ["workbench", "attendance", "chat", "reports", "me"]);
   assert.equal(tabs.find((tab) => tab.active)?.key, "chat");
+  for (const path of Object.values(CHAT_ROUTES)) {
+    assert.ok(existsSync(join(mobileRoot, "app/(shell)", path === CHAT_ROUTES.list ? "chat/index.tsx" : `${path}.tsx`)), `${path} 没有页面文件`);
+  }
   const layout = read(join(mobileRoot, "app/(shell)/_layout.tsx"));
   assert.ok(layout.includes("filterChatRoutes(") && layout.includes("useChatSession("), "外壳要筛掉不能用的群聊，并保持连接");
 });

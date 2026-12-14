@@ -16,7 +16,7 @@
 ## 二进制验证
 
 - [ ] 从干净源码执行 fresh CNG prebuild；不使用仓库忽略的旧 `ios/` 快照作为证据。
-- [ ] 生成的 `Info.plist` 没有麦克风权限，且相机、照片库和定位文案与实际功能一致。
+- [ ] 生成的 `Info.plist` 有麦克风说明（群聊语音消息），且相机、照片库、麦克风和定位文案与实际功能一致。
 - [ ] 生成的 `Info.plist` 没有 `NSLocationAlwaysAndWhenInUseUsageDescription` / `NSLocationAlwaysUsageDescription`，`UIBackgroundModes` 不含 `location`（`npm run test:ios-app-config` 已覆盖，fresh prebuild 后仍需肉眼复核）。
 - [ ] 生成的 `PrivacyInfo.xcprivacy` 包含第一方数据收集声明和 Required Reason API 声明。
 - [ ] 真机确认现场广告视频没有音轨；相册中的既有视频可保留音轨并正常上传。
