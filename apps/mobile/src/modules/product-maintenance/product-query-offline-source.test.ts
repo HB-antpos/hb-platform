@@ -108,24 +108,25 @@ assert.match(
   "只有确实缺快照才改写成「尚未下载离线数据」",
 );
 
-// 只读门禁：四个编辑卡片与底部保存栏。
-assert.match(source, /<StorePriceStrategyCard[\s\S]*?readOnly=\{offlineMode\}/, "分店价卡片必须传 readOnly");
-assert.match(source, /<StoreClearancePriceCard[\s\S]*?readOnly=\{offlineMode\}/, "清货价卡片必须传 readOnly");
-assert.match(source, /<SetCodeCompactSection[\s\S]*?readOnly=\{offlineMode\}/, "套码列表必须传 readOnly");
-assert.match(source, /<MultiCodeCompactList[\s\S]*?readOnly=\{offlineMode\}/, "多码列表必须传 readOnly");
-assert.match(source, /visible=\{dirtyCount > 0 && !scannerInputBlocked && !offlineMode\}/, "离线时不得出现未保存底栏");
+// 只读门禁：四个编辑卡片与底部保存栏。editingLocked = 离线 或 店长临时授权的只读账号。
+assert.match(source, /const editingLocked = offlineMode \|\| viewOnly;/, "离线时必须锁定编辑");
+assert.match(source, /<StorePriceStrategyCard[\s\S]*?readOnly=\{editingLocked\}/, "分店价卡片必须传 readOnly");
+assert.match(source, /<StoreClearancePriceCard[\s\S]*?readOnly=\{editingLocked\}/, "清货价卡片必须传 readOnly");
+assert.match(source, /<SetCodeCompactSection[\s\S]*?readOnly=\{editingLocked\}/, "套码列表必须传 readOnly");
+assert.match(source, /<MultiCodeCompactList[\s\S]*?readOnly=\{editingLocked\}/, "多码列表必须传 readOnly");
+assert.match(source, /visible=\{dirtyCount > 0 && !scannerInputBlocked && !editingLocked\}/, "离线时不得出现未保存底栏");
 // 创建商品有两个入口：搜索面板上的按钮与查无结果时的横条，离线态都必须关掉。
 assert.match(
   source,
-  /onCreateProduct=\{[\s\S]{0,160}?access\.canCreateStoreProducts && detail && !offlineMode/,
+  /onCreateProduct=\{[\s\S]{0,160}?access\.canCreateStoreProducts && detail && !editingLocked/,
   "离线时搜索面板不得给出创建商品入口",
 );
 assert.match(
   source,
-  /\{access\.canCreateStoreProducts && !detail && !offlineMode \? \(/,
+  /\{access\.canCreateStoreProducts && !detail && !editingLocked \? \(/,
   "离线时查无结果横条不得显示创建商品",
 );
-assert.match(source, /onPressProductType=\{\s*offlineMode \? undefined : handleOpenProductTypeDialog\s*\}/, "离线时商品类型徽标必须只读");
+assert.match(source, /onPressProductType=\{\s*editingLocked \? undefined : handleOpenProductTypeDialog\s*\}/, "离线时商品类型徽标必须只读");
 assert.match(
   source,
   /const handleOpenProductTypeDialog = useCallback\(\(\) => \{\s*setProductTypeDialogVisible\(true\);\s*\}, \[\]\);/,

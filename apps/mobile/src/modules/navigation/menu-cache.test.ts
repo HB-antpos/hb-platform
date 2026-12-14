@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNavigationMenuScopeKey, resolveCachedNavigationMenu } from "./menu-cache";
+import { buildNavigationMenuScopeKey, resolveCachedNavigationMenu, withoutTemporaryMenuItems } from "./menu-cache";
 
 const items = [
   { routeName: "product-query", titleKey: "tabs.productQuery", icon: "barcode", permission: null, order: 1 },
@@ -23,4 +23,12 @@ test("缓存只在 scopeKey 匹配且非空时命中", () => {
   assert.equal(resolveCachedNavigationMenu(cached, null), null);
   assert.equal(resolveCachedNavigationMenu({ ...cached, items: [] }, "device:hw-1"), null);
   assert.equal(resolveCachedNavigationMenu(null, "device:hw-1"), null);
+});
+
+test("临时页面不写进缓存：下班或闭店后断网重启不能再出现", () => {
+  const temporary = { ...items[0], temporary: true };
+  const attendance = { ...items[0], routeName: "attendance" };
+  assert.deepEqual(withoutTemporaryMenuItems([temporary, attendance]), [attendance]);
+  assert.deepEqual(withoutTemporaryMenuItems([temporary]), []);
+  assert.equal(withoutTemporaryMenuItems(items), items);
 });

@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { StoreChip } from "@/components/ui/StoreChip";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
 import { useAppNavigationAccess } from "@/modules/navigation/access-context";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
 import {
   getSavedPrinter,
   printDiscountLabelPayload,
@@ -35,6 +36,7 @@ import type { ProductDetail } from "@/modules/product-maintenance/types";
 import { getAssignedStoresForSession } from "@/modules/shop/store-scope";
 import type { Store } from "@/modules/shop/types";
 import { useStores } from "@/modules/shop/use-stores";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
@@ -102,15 +104,28 @@ export function PriceUpdatesScreen() {
   const { t, language } = useAppTranslation(["priceUpdates", "common"]);
   const access = useAuthStore((state) => state.access);
   const {
-    stores,
-    selectedStore,
-    selectedStoreCode,
+    stores: assignedStores,
+    selectedStore: globalSelectedStore,
     selectStore,
     isDeviceMode,
     deviceBoundStore,
     isHydratingSelection,
     isLoading: storesLoading,
   } = useStores();
+  // 店员靠临时权限进来时，只能处理店长授权的那家店（后端也只放行这些店），分店条和选择器一并收窄。
+  const temporary = useIsTemporaryRoute("price-updates");
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary,
+        stores: assignedStores,
+        selectedStore: globalSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "price-updates",
+      }),
+    [assignedStores, globalSelectedStore, temporary, temporaryAccess]
+  );
   const printerStatus = usePrinterStore((state) => state.status);
   const savedPrinter = usePrinterStore((state) => state.savedPrinter);
   const printerPaused = usePrinterStore((state) => state.autoReconnectPaused);
@@ -145,7 +160,7 @@ export function PriceUpdatesScreen() {
   const busyRef = useRef(false);
   const [now, setNow] = useState(() => new Date());
 
-  const storeCode = selectedStoreCode;
+  const storeCode = selectedStore?.storeCode ?? null;
   const sessionStores = useMemo(
     () => getAssignedStoresForSession({ stores, isDeviceMode, deviceBoundStore }),
     [deviceBoundStore, isDeviceMode, stores]
@@ -154,7 +169,7 @@ export function PriceUpdatesScreen() {
   // 设备会话没有账号权限码，仅能处理绑定分店；最终范围由后端校验。
   const canOperate =
     sessionStores.some((store) => store.storeCode === storeCode) &&
-    (isDeviceMode || access.hasPermission(PERMISSIONS.StoreProducts.PriceUpdates));
+    (isDeviceMode || temporary || access.hasPermission(PERMISSIONS.StoreProducts.PriceUpdates));
   // 撤销未完成任务：账号会话 + Warehouse.CancelPriceUpdateTasks（旧后端阶段认 Warehouse.ManageProducts），与后端 cancel 接口一致。
   // 撤销按商品覆盖所有分店、不按分店裁剪，所以不要求该分店在自己的可操作范围内，和 Web 一致。
   const canCancel =
