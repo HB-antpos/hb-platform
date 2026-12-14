@@ -19,6 +19,7 @@ import {
   reopenPallet,
   sealPallet,
   setPalletLocation,
+  setPalletRemark,
   updatePalletHeader,
   voidPallet,
 } from "../api";
@@ -51,6 +52,7 @@ import {
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { LocationPickerSheet } from "../components/LocationPickerSheet";
+import { RemarkSheet } from "../components/RemarkSheet";
 import { SealSheet } from "../components/SealSheet";
 import { destinationText } from "../components/destination-text";
 import { PalletReadOnlyView } from "./PalletReadOnlyView";
@@ -94,7 +96,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
   const [pending, setPending] = useState(0);
   const [blocked, setBlocked] = useState<BlockedScan | null>(null);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"destination" | "seal" | "location" | null>(null);
+  const [sheet, setSheet] = useState<"destination" | "seal" | "location" | "remark" | null>(null);
   const returnToSealRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [sheetError, setSheetError] = useState("");
@@ -216,13 +218,13 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
   const saveDestination = (value: DestinationFormValue) =>
     runSaving(async () => {
       if (!pallet) return;
-      // 托盘头整体覆盖：重量带回现值。
+      // 托盘头整体覆盖：重量、备注带回现值（备注在这个弹层里不显示，单独改）。
       apply(
         await updatePalletHeader(pallet.palletGuid, {
           ...toDestinationRequest(value),
           consignmentNo: value.consignmentNo.trim() || null,
           weightKg: pallet.weightKg,
-          remark: value.remark.trim() || null,
+          remark: pallet.remark,
         }),
       );
       closeDestination();
@@ -431,7 +433,6 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                   [
                     t("fields.destination"),
                     pallet.consignmentNo ? t("pallet.consignment", { no: pallet.consignmentNo }) : null,
-                    pallet.remark,
                   ]
                     .filter(Boolean)
                     .join(" · ")
@@ -441,6 +442,16 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                     {t("pallet.change")}
                   </Button>
                 }
+              />
+              <KeyValueRow
+                multiline
+                label={t("remark.label")}
+                value={pallet.remark}
+                placeholder={t("remark.add")}
+                onPress={() => {
+                  setSheetError("");
+                  setSheet("remark");
+                }}
               />
             </View>
 
@@ -528,6 +539,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                     ]
                       .filter(Boolean)
                       .join(" · ")}
+                    note={carton.remark ? t("remark.inline", { text: carton.remark }) : null}
                     onPress={() => router.push(routes.carton(carton.cartonGuid))}
                     right={
                       <>
@@ -617,14 +629,28 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
             ownerCode={pallet.ownerCode}
             title={t("destination.palletTitle")}
             confirmLabel={t("actions.confirm")}
-            initial={destinationFormOf(pallet.destination, {
-              consignmentNo: pallet.consignmentNo ?? "",
-              remark: pallet.remark ?? "",
-            })}
+            initial={destinationFormOf(pallet.destination, { consignmentNo: pallet.consignmentNo ?? "" })}
             saving={saving}
             errorMessage={sheetError}
             onDismiss={closeDestination}
             onConfirm={(value) => void saveDestination(value)}
+          />
+          <RemarkSheet
+            visible={sheet === "remark"}
+            title={t("remark.palletTitle")}
+            subtitle={pallet.palletNo}
+            hint={t("remark.palletHint")}
+            initial={pallet.remark}
+            saving={saving}
+            errorMessage={sheetError}
+            onDismiss={() => setSheet(null)}
+            onSave={(remark) =>
+              void runSaving(async () => {
+                apply(await setPalletRemark(pallet.palletGuid, remark));
+                setSheet(null);
+                setSnackbar(remark ? t("remark.saved") : t("remark.removed"));
+              })
+            }
           />
           <SealSheet
             visible={sheet === "seal"}
