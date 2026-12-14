@@ -213,3 +213,19 @@ test("恢复中心退货：旧运行时 / 退货不可用时不传退货分组",
   await waitFor(() => expect(unavailable.getByTestId("recovery-screen")).toBeTruthy());
   expect(mockScreenProps.unfinishedReturns).toBeUndefined();
 });
+
+// 恢复中心「迟到的刷卡结果」分组：读取和主管结案都走付款运行时的恢复中心服务。
+test("迟到的批准：把恢复中心服务的读取和结案交给页面，重新渲染时引用不变", async () => {
+  const listLateApprovals = jest.fn(async () => []);
+  const acknowledgeLateApproval = jest.fn(async (_input: { attemptId: string; note: string }) => undefined);
+  Object.assign(mockRuntime.services.payments.recoveryCenter, { listLateApprovals, acknowledgeLateApproval });
+  const screen = await render(<PaymentRecoveryRoute />);
+  await waitFor(() => expect(screen.getByTestId("recovery-screen")).toBeTruthy());
+  const first = mockScreenProps.lateApprovals;
+  await first.list();
+  await first.acknowledge({ attemptId: "attempt-1", note: "refunded" });
+  expect(listLateApprovals).toHaveBeenCalledTimes(1);
+  expect(acknowledgeLateApproval).toHaveBeenCalledWith({ attemptId: "attempt-1", note: "refunded" });
+  await screen.rerender(<PaymentRecoveryRoute />);
+  expect(mockScreenProps.lateApprovals).toBe(first);
+});

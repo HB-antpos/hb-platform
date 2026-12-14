@@ -7876,6 +7876,90 @@ BEGIN
 END;
 `;
 
+/**
+ * M65：Zeller 迟到批准复核登记表。
+ *
+ * Zeller 的一笔扣款或退款按「没付款」收尾（attempt 落成 Cancelled）时，钱可能还没入账，断网时尤其明显。
+ * 这里在收尾的同一个事务里登记一行，约 60 秒后由后台只读再查一次（对齐 WPF 的 LateRecheckDueAt）：
+ * - waiting：等待复核；cleared：查过了，确实没有；flagged：查到批准或需要核对，进恢复中心；
+ * - acknowledged：主管核对处理完，附处理说明。
+ * 原 attempt 和订单一律不动：attempt 已是终态、草稿可能已关闭，改回「结果未知」会拦住正在收的下一单。
+ *
+ * 登记用触发器而不是代码：状态落库和登记要么都成功要么都没有，崩溃在两者之间也不会漏查。
+ * OLD.state <> 'Created' 排除从没发给刷卡机的；Zeller 适配器只有「没付款」会落成 Cancelled，没发出和被拒都是 Declined。
+ * 付款和分期的 attempt 在两张表里，所以不建外键，用 source_kind 区分来源。
+ */
+const M65 = `
+CREATE TABLE zeller_late_rechecks (
+  attempt_id TEXT PRIMARY KEY,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('order', 'installment')),
+  source_guid TEXT NOT NULL,
+  store_code TEXT NOT NULL,
+  device_code TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('purchase', 'refund')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'cleared', 'flagged', 'acknowledged')),
+  closed_at_iso TEXT NOT NULL,
+  failed_checks INTEGER NOT NULL DEFAULT 0 CHECK (failed_checks >= 0),
+  next_check_at_iso TEXT NULL,
+  last_checked_at_iso TEXT NULL,
+  last_error_code TEXT NULL,
+  flag_reason TEXT NULL,
+  resolution_note TEXT NULL,
+  resolution_actor_json TEXT NULL,
+  resolved_at_iso TEXT NULL,
+  CHECK (status NOT IN ('flagged', 'acknowledged') OR flag_reason IS NOT NULL),
+  CHECK ((status = 'acknowledged') = (resolution_note IS NOT NULL AND resolution_actor_json IS NOT NULL AND resolved_at_iso IS NOT NULL)),
+  CHECK (resolution_note IS NULL OR (TRIM(resolution_note) <> '' AND LENGTH(resolution_note) <= 1000))
+);
+CREATE INDEX ix_zeller_late_rechecks_scope_status
+  ON zeller_late_rechecks (store_code, device_code, status, closed_at_iso);
+
+CREATE TRIGGER trg_zeller_late_recheck_register_payment
+AFTER UPDATE OF state ON payment_attempts
+FOR EACH ROW
+WHEN NEW.provider = 'zeller' AND NEW.state = 'Cancelled' AND OLD.state NOT IN ('Created', 'Cancelled')
+BEGIN
+  INSERT OR IGNORE INTO zeller_late_rechecks (
+    attempt_id, source_kind, source_guid, store_code, device_code, operation, amount_cents, status, closed_at_iso
+  )
+  SELECT NEW.attempt_id, 'order', NEW.order_guid, o.store_code, o.device_code, NEW.operation,
+    ABS(NEW.amount_cents), 'waiting', NEW.updated_at_iso
+  FROM local_orders o
+  WHERE o.order_guid = NEW.order_guid;
+END;
+
+CREATE TRIGGER trg_zeller_late_recheck_register_installment
+AFTER UPDATE OF state ON installment_provider_attempts
+FOR EACH ROW
+WHEN NEW.provider = 'zeller' AND NEW.state = 'Cancelled' AND OLD.state NOT IN ('Created', 'Cancelled')
+BEGIN
+  INSERT OR IGNORE INTO zeller_late_rechecks (
+    attempt_id, source_kind, source_guid, store_code, device_code, operation, amount_cents, status, closed_at_iso
+  )
+  SELECT NEW.attempt_id, 'installment', a.installment_guid, a.store_code, a.device_code, NEW.operation,
+    ABS(NEW.amount_cents), 'waiting', NEW.updated_at_iso
+  FROM installment_actions a
+  WHERE a.action_id = NEW.action_id;
+END;
+
+-- 登记行只能按状态机推进，身份与金额不可改，且不可删除。
+CREATE TRIGGER trg_zeller_late_rechecks_guard
+BEFORE UPDATE ON zeller_late_rechecks
+FOR EACH ROW WHEN NEW.attempt_id <> OLD.attempt_id OR NEW.source_kind <> OLD.source_kind
+  OR NEW.source_guid <> OLD.source_guid OR NEW.store_code <> OLD.store_code
+  OR NEW.device_code <> OLD.device_code OR NEW.operation <> OLD.operation
+  OR NEW.amount_cents <> OLD.amount_cents OR NEW.closed_at_iso <> OLD.closed_at_iso
+  OR (OLD.status <> NEW.status AND NOT (
+    (OLD.status = 'waiting' AND NEW.status IN ('cleared', 'flagged'))
+    OR (OLD.status = 'flagged' AND NEW.status = 'acknowledged')
+  ))
+BEGIN SELECT RAISE(ABORT, 'ZELLER_LATE_RECHECK_INVALID_TRANSITION'); END;
+CREATE TRIGGER trg_zeller_late_rechecks_no_delete
+BEFORE DELETE ON zeller_late_rechecks
+BEGIN SELECT RAISE(ABORT, 'ZELLER_LATE_RECHECK_IMMUTABLE'); END;
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -7940,6 +8024,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 62, name: "M62_installment_action_parking", sql: M62 },
   { version: 63, name: "M63_payment_request_reference", sql: M63 },
   { version: 64, name: "M64_installment_receipt_auto_print_jobs", sql: M64 },
+  { version: 65, name: "M65_zeller_late_rechecks", sql: M65 },
 ];
 
 export async function applyMigrations(

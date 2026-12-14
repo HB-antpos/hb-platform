@@ -54,6 +54,7 @@ import type {
   VoucherTenderReversalRecoveryStorePort,
   VoucherTenderReversalStorePort,
 } from "@/core/db/sqlite-voucher-tender-reversal-store";
+import type { ZellerLateApprovalRecord } from "@/core/db/sqlite-zeller-late-recheck-store";
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { instrumentPaymentPresenter } from "@/core/performance/payment-performance";
 import type { HbposAuditMetadata } from "@hb/pos-sync/core/sync/hbpos-sync-adapters";
@@ -117,6 +118,11 @@ import {
   type PaymentCheckoutEntryContext,
 } from "@/features/payments/ui/payment-presenter";
 import type { VoucherBalanceLookup } from "@/features/payments/voucher/voucher-shortfall";
+import { ZellerLateRecheckRunner } from "@/features/payments/zeller/zeller-late-recheck";
+import {
+  zellerTerminalRegistry,
+  type ZellerTerminalSource,
+} from "@/features/payments/zeller/zeller-terminal-registry";
 import type {
   DurableOnlineReturnRefundPort,
 } from "@hb/pos-domain/features/returns/adapters/durable-return-execution-orchestrator";
@@ -178,7 +184,8 @@ export type PaymentRecoveryAuthorizationAction =
   | "payment-recovery-paid"
   | "payment-recovery-unpaid"
   | "payment-recovery-uncertain"
-  | "payment-recovery-square-refund-otherwise";
+  | "payment-recovery-square-refund-otherwise"
+  | "payment-recovery-zeller-late-approval";
 
 export type PaymentRecoveryAuthorization = Readonly<{
   authorizationId: string;
@@ -198,6 +205,10 @@ export type ProductionPaymentRecoveryCenterService = Readonly<{
   checkRefundSettlements(): Promise<void>;
   /** 被 Square 拒绝的退款：主管授权确认已改用其他方式退给顾客。 */
   acknowledgeRefundSettlementFailure(input: Readonly<{ attemptId: string; note: string }>): Promise<void>;
+  /** 本机按没付款收尾、之后 Zeller 却查到批准（或需要核对）的刷卡，只含还没处理的。 */
+  listLateApprovals(): Promise<readonly ZellerLateApprovalRecord[]>;
+  /** 主管授权确认已对照 Zeller 后台处理；只记处理说明，不改付款记录和订单。 */
+  acknowledgeLateApproval(input: Readonly<{ attemptId: string; note: string }>): Promise<void>;
 }>;
 
 export type ProductionPaymentRuntime = Readonly<{
@@ -216,6 +227,8 @@ export type ProductionPaymentRuntime = Readonly<{
   supervisorAcknowledgements: Readonly<{ drain(): Promise<unknown> }> | null;
   /** Square 退款结算的后台检查入口，仅供组合根定时调用；Square 未配置时为 null。 */
   refundSettlements: Readonly<{ checkSettling(): Promise<unknown> }> | null;
+  /** Zeller 迟到批准复核的后台入口，仅供组合根定时调用；没有付款通道时为 null。 */
+  zellerLateRechecks: Readonly<{ checkDue(): Promise<void> }> | null;
   initializeRecovery(): Promise<void>;
 }>;
 
@@ -250,6 +263,10 @@ export type ProductionPaymentRuntimeDependencies = Readonly<{
   /** 付款协调器把被改报成错误码的原始异常交给中心日志；缺省时静默，不影响付款结果。 */
   reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
   drainFulfilment(): Promise<unknown>;
+  /** Zeller 终端来源；缺省用界面层登记的进程内登记处，必须与收款适配器是同一个。测试可注入。 */
+  zellerTerminals?: ZellerTerminalSource | undefined;
+  /** 后台复核查到迟到的批准并落库后调用，供销售页刷新恢复中心角标。 */
+  onZellerLateApproval?: (() => void) | undefined;
   /** 人工支付结论必须在回调内完成；UI checkbox 永远不能作为主管身份。 */
   authorizeRecovery?<T>(
     request: Readonly<{
@@ -279,6 +296,9 @@ export function createProductionPaymentRuntime(
   // 只提供部分仓储的组合（如窄测试替身）没有结算工厂时降级为“无结算记录”，不影响支付主流程。
   const refundSettlementStore = typeof input.database.squareRefundSettlements === "function"
     ? input.database.squareRefundSettlements(input.encryptor)
+    : null;
+  const zellerLateRecheckStore = typeof input.database.zellerLateRechecks === "function"
+    ? input.database.zellerLateRechecks(terminalScope)
     : null;
   // Square provider 可用时才由 bootstrap 段赋值；恢复中心列表不依赖它。
   let checkRefundSettlementsNow: (() => Promise<unknown>) | null = null;
@@ -543,6 +563,34 @@ export function createProductionPaymentRuntime(
         });
       });
     },
+    async listLateApprovals() {
+      requireScopedCurrentCashier(input);
+      return zellerLateRecheckStore ? zellerLateRecheckStore.listFlagged() : [];
+    },
+    async acknowledgeLateApproval(command) {
+      const commandSnapshot = Object.freeze({ ...command });
+      requireScopedCurrentCashier(input);
+      const store = zellerLateRecheckStore;
+      const current = (await store?.listFlagged())
+        ?.find((record) => record.attemptId === commandSnapshot.attemptId);
+      if (!store || !current) throw new Error("PAYMENT_RECOVERY_RECORD_NOT_FOUND");
+      const authorize = input.authorizeRecovery;
+      if (!authorize) throw new Error("PAYMENT_RECOVERY_SUPERVISOR_REQUIRED");
+      // 主管必须在回调内授权；这里只记处理说明，退款和补单都由店员按 Zeller 后台的结果另行处理。
+      await authorize({
+        action: "payment-recovery-zeller-late-approval",
+        screen: "payment-recovery",
+        orderGuid: current.sourceGuid,
+        attemptId: current.attemptId,
+      }, async (authorization) => {
+        requireScopedCurrentCashier(input);
+        await store.acknowledge({
+          attemptId: current.attemptId,
+          note: commandSnapshot.note,
+          actor: authorization.authorizingActor,
+        });
+      });
+    },
     async recoverOriginalPayment(recordId) {
       if (!recoverParkedPayment) throw new Error("PAYMENT_RECOVERY_PROVIDER_UNAVAILABLE");
       return recoverParkedPayment(recordId);
@@ -682,6 +730,7 @@ export function createProductionPaymentRuntime(
       acknowledgements: null,
       supervisorAcknowledgements: null,
       refundSettlements: null,
+      zellerLateRechecks: null,
       service: {
         status: "unavailable",
         recoveryCenter,
@@ -758,6 +807,29 @@ export function createProductionPaymentRuntime(
   if (refundSettlementTracker) {
     checkRefundSettlementsNow = () => refundSettlementTracker.checkSettling(terminalScope);
   }
+  // 迟到批准复核与收款适配器共用同一个终端来源，也就共用同一个 SDK 闸门，两边不会同时占用 SDK。
+  const zellerLateRechecks = zellerLateRecheckStore
+    ? new ZellerLateRecheckRunner({
+        store: zellerLateRecheckStore,
+        terminals: input.zellerTerminals ?? zellerTerminalRegistry,
+        onFlagged: (candidate, reason) => {
+          // 写中心日志，总部不用等门店报就能看到；单号可由 attemptId 推出，不带任何卡资料。
+          reportSwallowedError({
+            area: "payment",
+            action: "zeller-late-recheck",
+            errorCode: "ZELLER_LATE_APPROVAL_FOUND",
+            error: new Error(`ZELLER_LATE_APPROVAL_FOUND:${reason}`),
+            level: "Error",
+            context: {
+              attemptId: candidate.attemptId,
+              operation: candidate.operation,
+              amountCents: candidate.amountCents,
+            },
+          });
+          input.onZellerLateApproval?.();
+        },
+      })
+    : null;
   const createQueryOnlyAttempts = (onQueryCompleted?: (result: PaymentStatusQueryResult) => void) => new PaymentAttemptService({
     ledger: input.repositories.payments,
     actionBindings: input.database.paymentActionBindings(),
@@ -1241,6 +1313,7 @@ export function createProductionPaymentRuntime(
           },
         })
       : null,
+    zellerLateRechecks,
     recoveryProbe,
     initializeRecovery: async () => {
       await cartLease.initializeRecovery();

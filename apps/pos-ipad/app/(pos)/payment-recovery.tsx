@@ -45,6 +45,19 @@ export default function PaymentRecoveryRoute() {
     const list = returnsService.listUnfinishedForRecoveryCenter;
     return list ? { list: () => list() } : null;
   }, [returnsService]);
+  // 「迟到的刷卡结果」分组：按恢复中心服务实例记忆，保证引用稳定（面板按它重新读取）。
+  const recoveryOperations = runtime.services?.payments.recoveryCenter;
+  const lateApprovalsService = useMemo(
+    () =>
+      recoveryOperations
+        ? {
+            list: () => recoveryOperations.listLateApprovals(),
+            acknowledge: (input: Readonly<{ attemptId: string; note: string }>) =>
+              recoveryOperations.acknowledgeLateApproval(input),
+          }
+        : null,
+    [recoveryOperations],
+  );
   const applicationLog = runtime.services?.applicationLog ?? null;
   // 诊断旁路：恢复中心打不开或把人送走时记下原因；日志失败绝不影响页面。
   const recordCenterDiagnostic = useCallback(
@@ -138,6 +151,7 @@ export default function PaymentRecoveryRoute() {
     {...(unfinishedReturnsService
       ? { unfinishedReturns: { service: unfinishedReturnsService, onOpen: () => push("/returns" as Href) } }
       : {})}
+    {...(lateApprovalsService ? { lateApprovals: lateApprovalsService } : {})}
     service={adapter}
     onBack={async () => {
       // 只有耐久保存并释放原购物车成功后才离开；失败时保留当前页供核对。

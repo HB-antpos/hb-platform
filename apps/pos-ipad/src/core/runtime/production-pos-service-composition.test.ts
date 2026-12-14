@@ -3071,6 +3071,41 @@ test("恢复中心角标：组合根提供只读未结汇总，干净终端为 0
   );
 });
 
+test("恢复中心角标：迟到的 Zeller 批准计入未结数量，但不算付款阻断（不拦下一单）", async () => {
+  const scopes: unknown[] = [];
+  const database = Object.assign(databaseFor([]), {
+    zellerLateRechecks: (scope: unknown) => {
+      scopes.push(scope);
+      return {
+        listDue: async () => [],
+        recordObservation: async () => true,
+        acknowledge: async () => undefined,
+        listFlagged: async () => [{
+          attemptId: "attempt-late",
+          sourceKind: "order",
+          sourceGuid: "order-late",
+          operation: "purchase",
+          amountCents: 299,
+          closedAtIso: "2026-12-14T00:57:00.000Z",
+          reason: "LateApproval",
+          reference: null,
+        }],
+      };
+    },
+  }) as unknown as PosDatabase;
+  const services = createTestComposition(database, {
+    cashierPermissions: ["Permissions.PosTerminal.Payment.View"],
+    paymentBootstrap: emptyPaymentBootstrap(),
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  assert.deepEqual(scopes, [{ storeCode: "S001", deviceCode: "IPAD-1" }], "只管本店本机的刷卡");
+  assert.equal(await services.recoveryCenterSummary!.countPending(), 1);
+  if (services.payments.status !== "available") assert.fail("payment runtime should be available");
+  assert.equal(await services.payments.hasRecoveryRequired(), false);
+});
+
 test("生产更新安全快照把可信门店作用域内的退货恢复标记为阻断", async () => {
   const services = createTestComposition(
     databaseFor([], { returnRecoveryRequired: true }),
