@@ -47,6 +47,7 @@ export function CartonSealedView({
   onApply,
   onReload,
   onEditDestination,
+  onEditRemark,
   onMessage,
 }: {
   carton: PackCartonDetail;
@@ -57,6 +58,7 @@ export function CartonSealedView({
   onApply: (carton: PackCartonDetail) => void;
   onReload: () => void;
   onEditDestination: () => void;
+  onEditRemark: () => void;
   onMessage: (message: string) => void;
 }) {
   const { t, language } = useAppTranslation("packing");
@@ -296,6 +298,13 @@ export function CartonSealedView({
                     setSheet("location");
                   }
             }
+          />
+          <KeyValueRow
+            multiline
+            label={t("remark.label")}
+            value={carton.remark}
+            placeholder={t("remark.add")}
+            onPress={onEditRemark}
           />
           {carton.orderNo ? <KeyValueRow label={t("fields.order")} value={carton.orderNo} /> : null}
           <KeyValueRow label={t("fields.sealedBy")} value={[carton.sealedByName, sealedAt].filter(Boolean).join(" · ") || "—"} />

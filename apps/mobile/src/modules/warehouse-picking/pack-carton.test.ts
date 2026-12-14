@@ -50,6 +50,7 @@ function detail(overrides: Partial<PackCartonDetail> = {}): PackCartonDetail {
     receivedByName: null,
     receivedAtUtc: null,
     updatedAtUtc: "2026-11-14T00:00:00Z",
+    updatedByName: null,
     isBlank: false,
     batchGuid: null,
     batchSeq: null,
