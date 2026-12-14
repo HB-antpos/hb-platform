@@ -40,6 +40,7 @@ import { AccountSwitchHost } from "@/modules/account-switch";
 import { canViewContainerNewProducts } from "@/modules/container-new-products/access";
 import { containerNewProductsQueryKey, getContainerNewProducts } from "@/modules/container-new-products/api";
 import { countNewProductKinds } from "@/modules/container-new-products/summary";
+import { useTemporaryAccessSync } from "@/modules/temporary-access/use-temporary-access-sync";
 import { useCartStore } from "@/store/cart-store";
 import { canAccessVersionManagement, filterVersionManagementRoutes } from "@/modules/navigation/version-management-access";
 import { resolveIdentityAdminRouteNames } from "@/modules/navigation/identity-admin-access";
@@ -559,6 +560,15 @@ export default function ShellLayout() {
     () => subscribeLegacyLogReviewed(() => void queryClient.invalidateQueries({ queryKey: legacyLogBadgeQueryKey(userGuid) })),
     [queryClient, userGuid],
   );
+  // 店员上班期间的临时权限：打卡 / 回前台 / 403 / 定时核对，页面失效时提示原因并退回工作台。
+  // 放在下面的路由纠偏之前：子页（如打包明细）不在纠偏范围内，由它退出。
+  useTemporaryAccessSync({
+    appActive,
+    pathname,
+    menuItems: navigationItems,
+    menuReady: navigationReady && !navigationLoading,
+    isReviewSession: isIosReviewSession || iosReviewOfflineGuardActive,
+  });
   const shouldWaitForNavigation =
     (hasUserSession || isDeviceMode) && (!navigationReady || navigationLoading);
   const preferredDefaultRoute = resolvePreferredDefaultTabRoute({

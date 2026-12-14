@@ -102,3 +102,16 @@ assertEqual(
   false,
   "workbench is a local shell and must not be accepted as a backend business menu item"
 );
+
+// 临时页面：只在后端明确标 true 时带标记，普通菜单项的形状不变。
+const temporaryMenu = normalizeAppNavigationMenu([
+  { routeName: "product-query", titleKey: "tabs.productQuery", icon: "barcode", permission: "StoreProducts.View", order: 1, temporary: true },
+  { RouteName: "packing", TitleKey: "tabs.packing", Icon: "package", Permission: "StorePacking.Use", Order: 2, Temporary: true },
+  { routeName: "attendance", titleKey: "tabs.attendance", icon: "calendar-clock", permission: null, order: 3, temporary: false },
+]);
+assertEqual(
+  JSON.stringify(temporaryMenu.map((item) => [item.routeName, item.temporary])),
+  JSON.stringify([["product-query", true], ["packing", true], ["attendance", undefined]]),
+  "temporary flag is kept only when the backend sets it",
+);
+assertEqual("temporary" in temporaryMenu[2], false, "permanent menu items keep their original shape");

@@ -103,6 +103,11 @@ export interface DetailPermissions {
    * 这里只决定入口显示；能不能发由服务端预检逐人判断（店长只能发给本店店员）。
    */
   canSendNotice: boolean;
+  /**
+   * 「临时权限」（员工上班期间可用的功能）：要有 Users.GrantTemporaryAccess，目标是启用中的他人账号且不受保护。
+   * 能授哪些功能、分店范围由服务端裁决，这里只决定入口显示。
+   */
+  canGrantTemporaryAccess: boolean;
   access: UserAccessEligibility;
 }
 
@@ -180,6 +185,15 @@ export function resolveDetailPermissions(input: DetailPermissionInput): DetailPe
     && target.active
     && (variant === "store" ? scope.storeManageable : adminScopeOk);
 
+  // 与「发送通知」同一组前提：设备模式没有账号身份，iOS 审核没有这组接口。
+  const canGrantTemporaryAccess = actor.hasPermission(PERMISSIONS.Users.GrantTemporaryAccess)
+    && scope.accountSession
+    && !scope.isDeviceMode
+    && !isSelf
+    && !isProtectedTarget
+    && target.active
+    && (variant === "store" ? scope.storeManageable : adminScopeOk);
+
   const canPrintBarcode = !isSelf && canManageStaffBarcode({
     authenticated: scope.authenticated,
     deviceOnly: scope.isDeviceMode,
@@ -212,6 +226,7 @@ export function resolveDetailPermissions(input: DetailPermissionInput): DetailPe
     canOpenProfile,
     canEditProfile,
     canSendNotice,
+    canGrantTemporaryAccess,
     access,
   };
 }

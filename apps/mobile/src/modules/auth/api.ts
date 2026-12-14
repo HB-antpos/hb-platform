@@ -5,6 +5,7 @@ import type {
   CurrentUser,
   UserStoreDto,
 } from "@/modules/auth/types";
+import { normalizeTemporaryAccessItems } from "@/modules/temporary-access/normalize";
 
 function normalizeUserStores(payload: unknown): UserStoreDto[] {
   if (!Array.isArray(payload)) {
@@ -121,6 +122,7 @@ export function normalizeCurrentUser(payload: unknown): CurrentUser {
     mustChangePassword: data.mustChangePassword === true || data.MustChangePassword === true,
     hasAllStoreScope: optionalBoolean(data.hasAllStoreScope ?? data.HasAllStoreScope),
     hasWarehouseWideScope: optionalBoolean(data.hasWarehouseWideScope ?? data.HasWarehouseWideScope),
+    temporaryAccess: normalizeTemporaryAccessItems(data.temporaryAccess ?? data.TemporaryAccess),
   };
 }
 

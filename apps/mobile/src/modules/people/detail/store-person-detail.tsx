@@ -27,6 +27,7 @@ import { usePrinterStore } from "@/modules/printer/state";
 import { StaffNoticeActivationCard } from "@/modules/staff-notices/activation-card";
 import { shouldOfferActivationCard } from "@/modules/staff-notices/logic";
 import { StaffNoticeSendSheet } from "@/modules/staff-notices/send-sheet";
+import { TemporaryAccessEntry } from "@/modules/temporary-access/manage-sheet";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { resolveLocaleTag } from "@/shared/i18n/types";
@@ -577,6 +578,9 @@ export function StorePersonDetail({
         ) : null}
         {canNavigateAccess && permissions.access.permissionsMode !== "hidden" ? (
           <KvRow label={t("peopleDetail:rows.direct")} value={<Text style={detailStyles.rowValueText}>{directValue}</Text>} onPress={() => openAccess("permissions")} />
+        ) : null}
+        {permissions.canGrantTemporaryAccess ? (
+          <TemporaryAccessEntry userGuid={userGuid} staffName={personName} stores={[{ storeCode, storeName: storeTitle }]} />
         ) : null}
       </InfoCard>
 

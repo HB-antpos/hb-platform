@@ -18,6 +18,7 @@ import {
 import { extractApiErrorMessage } from "@/shared/api/error-message";
 import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 import { preserveApiClientError } from "@/shared/api/client-error";
+import { emitApiForbidden } from "@/shared/api/forbidden-events";
 import { isLogCenterIngestUrl } from "@/shared/logging/log-center";
 import { reportApplicationLog } from "@/shared/logging/log-center-runtime";
 import {
@@ -648,6 +649,10 @@ apiClient.interceptors.response.use(
         releaseRefreshSettled = null;
         release?.();
       }
+    }
+    if (error.response?.status === 403) {
+      // 可能是临时权限刚被收回（下班 / 闭店）：通知外壳重新核对。错误照常交给页面处理。
+      emitApiForbidden();
     }
     reportApiErrorLog(error, original, {
       responseStatus: error.response?.status,
