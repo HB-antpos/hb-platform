@@ -126,10 +126,10 @@ HBCHAT_BACKUP_COS_SECRET_ID=
 HBCHAT_BACKUP_COS_SECRET_KEY=
 ```
 
-`/etc/cron.d/hb-chat-backup`。要在 17:30 UTC（门店时间凌晨）跑，但 cron 按机器时区算，**这台机器现在是 Asia/Shanghai，所以写 01:30**。先用 `timedatectl` 确认，如果已改成 UTC 就写 `30 17`：
+`/etc/cron.d/hb-chat-backup`。cron 按机器时区算，机器时区是 UTC（先用 `timedatectl` 确认）。17:30 UTC 是悉尼夏令时凌晨 4:30、冬令时 3:30：
 
 ```text
-30 1 * * * root python3 /srv/hb-chat/backup_chat_db.py >> /var/log/hb-chat-backup.log 2>&1
+30 17 * * * root python3 /srv/hb-chat/backup_chat_db.py >> /var/log/hb-chat-backup.log 2>&1
 ```
 
 **备份失败现在没有自动提醒**，只写在日志里。上线后每周看一次：
