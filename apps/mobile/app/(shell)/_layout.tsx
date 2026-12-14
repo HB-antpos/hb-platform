@@ -49,6 +49,7 @@ import { useCartStore } from "@/store/cart-store";
 import { canAccessVersionManagement, filterVersionManagementRoutes } from "@/modules/navigation/version-management-access";
 import { resolveIdentityAdminRouteNames } from "@/modules/navigation/identity-admin-access";
 import { isNetworkUnavailableError } from "@/shared/network/network-error";
+import { WideContentFrame } from "@/shared/layout/WideContentFrame";
 
 export const unstable_settings = {
   anchor: "workbench",
@@ -710,7 +711,8 @@ export default function ShellLayout() {
       }}
     >
       <View style={{ flex: 1 }}>
-        <View style={{ flex: 1 }}>
+        {/* iPad 上把全部业务页面居中成一条内容栏（不铺满整屏）；其余设备就是一个撑满的容器，布局不变。 */}
+        <WideContentFrame>
           <Stack
             screenOptions={{
               headerShown: false,
@@ -719,7 +721,7 @@ export default function ShellLayout() {
           />
           {/* 语言悬浮按钮（设置页开启，默认关闭）：盖在页面上、底部导航栏之上；按住 2 秒打开快速跳转。 */}
           <FloatingLanguageButton pathname={pathname} currentRouteName={currentRouteName} />
-        </View>
+        </WideContentFrame>
         {shouldHidePrimaryTabBar(pathname) ? null : <PrimaryTabBar activeRouteName={currentRouteName} />}
         {/* 每小时提醒：放在导航上下文里，随时读到最新的待办与超期数。iOS 审核态不提醒。 */}
         <PriceReminderHost

@@ -19,6 +19,7 @@ import {
 } from "@/modules/auth/password-change";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { withWideContentFrame } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 
@@ -29,7 +30,7 @@ const EMPTY_FORM: PasswordChangeForm = { currentPassword: "", newPassword: "", c
  * forced：店长新建账号或重置密码后，壳层把员工重定向到这里，改完才能进入 App，只能改密或退出登录。
  * voluntary：员工从设置页主动进入，可以返回。
  */
-export default function ChangePasswordScreen() {
+function ChangePasswordScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const mode: PasswordChangeMode = params.mode === "voluntary" ? "voluntary" : "forced";
@@ -194,6 +195,9 @@ export default function ChangePasswordScreen() {
     </SafeAreaView>
   );
 }
+
+// iPad 上整页收进居中的内容栏（与壳层内页面同宽）；其余设备原样导出。
+export default withWideContentFrame(ChangePasswordScreen);
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: HB_COLORS.background },

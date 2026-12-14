@@ -1,0 +1,52 @@
+diff --git a/node_modules/react-native-paper/src/components/Modal.tsx b/node_modules/react-native-paper/src/components/Modal.tsx
+index 45bfcf6..20cd106 100644
+--- a/node_modules/react-native-paper/src/components/Modal.tsx
++++ b/node_modules/react-native-paper/src/components/Modal.tsx
+@@ -2,9 +2,11 @@ import * as React from 'react';
+ import {
+   Animated,
+   Easing,
++  Platform,
+   StyleProp,
+   StyleSheet,
+   Pressable,
++  useWindowDimensions,
+   View,
+   ViewStyle,
+ } from 'react-native';
+@@ -116,6 +118,14 @@ function Modal({
+   const onDismissCallback = useLatestCallback(onDismiss);
+   const { scale } = theme.animation;
+   const { top, bottom } = useSafeAreaInsets();
++  // HB patch (wide-content): on a natively running iPad the modal content is laid
++  // out inside the same centered 680pt column as the pages, while the backdrop
++  // still covers the whole window. No-op on iPhone, Android and iPhone-compat iPad.
++  const { width: hbWindowWidth } = useWindowDimensions();
++  const hbWideContentInset =
++    Platform.OS === 'ios' && Platform.isPad
++      ? Math.max(0, (hbWindowWidth - HB_WIDE_CONTENT_MAX_WIDTH) / 2)
++      : 0;
+   const opacity = useAnimatedValue(visible ? 1 : 0);
+   const [visibleInternal, setVisibleInternal] = React.useState(visible);
+ 
+@@ -211,6 +221,9 @@ function Modal({
+         style={[
+           styles.wrapper,
+           { marginTop: top, marginBottom: bottom },
++          hbWideContentInset > 0
++            ? { left: hbWideContentInset, right: hbWideContentInset }
++            : null,
+           style,
+         ]}
+         pointerEvents="box-none"
+@@ -231,6 +244,10 @@ function Modal({
+ 
+ export default Modal;
+ 
++// HB patch (wide-content): keep in sync with WIDE_CONTENT_MAX_WIDTH in
++// apps/mobile/src/shared/layout/wide-content.ts (guarded by a test).
++const HB_WIDE_CONTENT_MAX_WIDTH = 680;
++
+ const styles = StyleSheet.create({
+   backdrop: {
+     flex: 1,

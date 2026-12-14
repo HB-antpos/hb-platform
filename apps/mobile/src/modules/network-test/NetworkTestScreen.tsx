@@ -7,6 +7,7 @@ import * as Clipboard from "expo-clipboard";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { withWideContentFrame } from "@/shared/layout/WideContentFrame";
 import { useAuthStore } from "@/store/auth-store";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { buildNetworkReport, describeClientIp, describeSampleError, formatSydneyDateTime, type NetworkTestTranslate } from "./report";
@@ -270,7 +271,7 @@ function ContextRow({ label, value, tag }: { label: string; value: string; tag?:
  * 网络测试页：放在登录守卫之外（app/network-test.tsx），未登录也能打开。
  * 进入即自动开始测试；测完给一句话结论，可复制 / 分享纯文本报告。
  */
-export function NetworkTestScreen() {
+function NetworkTestScreenContent() {
   const { t: translate } = useAppTranslation(["networkTest", "login"]);
   const t: NetworkTestTranslate = useCallback((key, params) => translate(key, params), [translate]);
   const router = useRouter();
@@ -530,6 +531,9 @@ export function NetworkTestScreen() {
     </SafeAreaView>
   );
 }
+
+// iPad 上整页收进居中的内容栏（与壳层内页面同宽）；其余设备原样导出。
+export const NetworkTestScreen = withWideContentFrame(NetworkTestScreenContent);
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: HB_COLORS.background },

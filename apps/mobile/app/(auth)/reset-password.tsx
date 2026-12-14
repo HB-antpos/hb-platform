@@ -19,6 +19,7 @@ import {
 import { isIosReviewSessionActive } from "@/modules/ios-review/session";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { withWideContentFrame } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 
@@ -30,7 +31,7 @@ const RESEND_SECONDS = 60;
  * 2) 输入验证码 + 新密码 → 设置成功后回登录页用新密码登录。
  * 店长新建员工或重置密码后，员工收到的邀请验证码也在这里使用。
  */
-export default function ResetPasswordScreen() {
+function ResetPasswordScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ email?: string }>();
   const { t, language } = useAppTranslation(["login", "common"]);
@@ -258,6 +259,9 @@ export default function ResetPasswordScreen() {
     </SafeAreaView>
   );
 }
+
+// iPad 上整页收进居中的内容栏（与壳层内页面同宽）；其余设备原样导出。
+export default withWideContentFrame(ResetPasswordScreen);
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: HB_COLORS.background },

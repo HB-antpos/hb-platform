@@ -3,7 +3,6 @@ import {
   Alert,
   ScrollView,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +25,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { i18n } from "@/shared/i18n/i18n";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { useContentWidth } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { downloadMinorDocument } from "./api";
@@ -73,7 +73,8 @@ export function MinorEmploymentReviewScreen() {
   const [returnFields, setReturnFields] = useState<MinorReturnField[]>([]);
   const [comment, setComment] = useState("");
   const [message, setMessage] = useState("");
-  const wide = useWindowDimensions().width >= 760;
+  // 左右分栏按页面内容栏宽度判断：iPad 上内容栏只有 680，放不下「340 队列 + 详情」，走上下切换。
+  const wide = useContentWidth() >= 760;
   const listKey = ["minorEmployment", "hr", actor, status, page] as const;
   const list = useQuery({
     queryKey: listKey,
