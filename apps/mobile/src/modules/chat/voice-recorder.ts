@@ -84,6 +84,8 @@ export function createVoiceRecorder(deps: VoiceRecorderDeps) {
   async function finish(send: boolean) {
     if (phase === "starting") {
       abandoned = send ? "release" : "cancel";
+      // 手指离开就收掉浮层，不等麦克风：系统迟迟不回话时，浮层会一直挂在屏幕上。
+      deps.onChange(IDLE);
       return;
     }
     if (phase !== "recording") return;

@@ -9,6 +9,8 @@ export interface RoomMessages {
   items: ChatMessage[];
   /** 前面还有没加载的。 */
   hasOlder: boolean;
+  /** 每个人的「已读」事件已经算到哪条（键是小写的用户编号）。同一事件收到两遍时靠它不多算。 */
+  countedReads?: Readonly<Record<string, number>>;
 }
 
 export type FetchMessagePage = (query: { beforeSeq?: number; afterSeq?: number; limit: number }) => Promise<MessagePage>;
@@ -53,7 +55,7 @@ export function appendMessage(room: RoomMessages, message: ChatMessage): RoomMes
 }
 
 export function prependOlder(room: RoomMessages, page: MessagePage): RoomMessages {
-  return { items: mergeItems(page.items, room.items), hasOlder: page.hasMore };
+  return { ...room, items: mergeItems(page.items, room.items), hasOlder: page.hasMore };
 }
 
 /** 请求期间列表可能又变了（来了新消息、往前翻了一页），把两边合起来；接不上时以刚取到的为准。 */
@@ -62,8 +64,9 @@ export function combineRooms(latest: RoomMessages | undefined, fetched: RoomMess
   if (!fetched.items.length) return latest;
   const touching =
     firstSeq(fetched.items) <= lastSeqOf(latest.items) + 1 && firstSeq(latest.items) <= lastSeqOf(fetched.items) + 1;
-  if (!touching) return fetched;
+  if (!touching) return { ...fetched, countedReads: latest.countedReads };
   return {
+    ...latest,
     items: mergeItems(latest.items, fetched.items),
     hasOlder: firstSeq(latest.items) < firstSeq(fetched.items) ? latest.hasOlder : fetched.hasOlder,
   };
@@ -105,10 +108,15 @@ export function applyRecall(room: RoomMessages, event: Omit<MessageRecalledEvent
 
 /** 别人读到了新位置。只有自己发的消息带已读人数，别人的不用管。 */
 export function applyOthersRead(room: RoomMessages, event: ReadEvent): RoomMessages {
+  const reader = event.userGuid.toLowerCase();
+  // 外壳叠了两层时会有两条实时连接，同一个事件处理两遍：算过的那一段跳过。
+  const fromSeq = Math.max(event.fromSeq, room.countedReads?.[reader] ?? 0);
+  if (event.toSeq <= fromSeq) return room;
   return {
     ...room,
+    countedReads: { ...room.countedReads, [reader]: event.toSeq },
     items: room.items.map((message) =>
-      message.readCount !== null && message.seq > event.fromSeq && message.seq <= event.toSeq
+      message.readCount !== null && message.seq > fromSeq && message.seq <= event.toSeq
         ? { ...message, readCount: message.readCount + 1 }
         : message,
     ),

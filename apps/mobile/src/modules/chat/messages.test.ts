@@ -101,6 +101,20 @@ test("别人已读：只加到自己发的、落在这一段里的消息", () =>
   assert.deepEqual(room.items.map((message) => message.readCount), [1, 1, null, 0]);
 });
 
+test("别人已读：同一事件收到两遍只算一次，换个人或读到更后面照常加", () => {
+  const counts = (room: RoomMessages) => room.items.map((message) => message.readCount);
+  const start: RoomMessages = { items: [messageOf(1, { readCount: 0 }), messageOf(2, { readCount: 0 })], hasOlder: true };
+  const mia = { conversationId: "", userGuid: "AA", fromSeq: 0, toSeq: 1 };
+  const once = applyOthersRead(start, mia);
+  assert.deepEqual(counts(applyOthersRead(once, { ...mia, userGuid: "aa" })), [1, 0]);
+  assert.deepEqual(counts(applyOthersRead(once, { ...mia, userGuid: "bb" })), [2, 0]);
+  assert.deepEqual(counts(applyOthersRead(once, { ...mia, toSeq: 2 })), [1, 1]);
+  // 重新同步、往前翻页以后也要记得。
+  const synced = combineRooms(once, { items: once.items, hasOlder: true });
+  const older = prependOlder(synced, { items: [], hasMore: false });
+  assert.deepEqual(counts(applyOthersRead(older, mia)), [1, 0]);
+});
+
 test("实时事件比发送接口先到时，不同时显示两条", () => {
   const pending = [pendingOf("c1"), pendingOf("c2")];
   assert.deepEqual(visiblePending(pending, [messageOf(1, { clientMessageId: "c1" })]).map((item) => item.clientMessageId), ["c2"]);

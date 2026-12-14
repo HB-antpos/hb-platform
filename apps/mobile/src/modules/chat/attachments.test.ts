@@ -124,6 +124,7 @@ test("手指比麦克风快：还没准备好就松开，准备完马上收掉�
     const pressing = run.recorder.press();
     await Promise.resolve();
     await run.recorder[action]();
+    assert.equal(run.events.at(-1), "空闲", "松手就收掉浮层，不等麦克风");
     run.clock.ready();
     await pressing;
     assert.deepEqual(run.events.filter((event) => event.startsWith("发")), []);
