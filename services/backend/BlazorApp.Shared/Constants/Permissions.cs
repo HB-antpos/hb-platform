@@ -398,6 +398,21 @@ namespace BlazorApp.Shared.Constants
         }
 
         /// <summary>
+        /// 员工 App 群聊与对讲（迁移 20261214.001 入库，不授予任何角色）。群和消息在独立的群聊服务里，
+        /// 主后台只负责授权：前四个码随人员目录同步过去，Intercom 在查「是否在班」时一起返回，收回后一两分钟内就能关掉对讲。
+        /// </summary>
+        public static class Chat
+        {
+            public const string Use = "Chat.Use";
+            public const string ManageMembers = "Chat.ManageMembers";
+            public const string ManageStoreGroup = "Chat.ManageStoreGroup";
+            public const string Admin = "Chat.Admin";
+
+            /// <summary>使用本店对讲，还要同时有 <see cref="Use"/>。单独一个码，对讲出问题时可以只关对讲、不影响群聊。</summary>
+            public const string Intercom = "Chat.Intercom";
+        }
+
+        /// <summary>
         /// 分店现金管理：店长把现金存银行、记现金支出，管理员与财务查看统计并对账。
         /// 新码不写入角色模板，上线后由管理员在角色管理里显式授予。
         /// </summary>

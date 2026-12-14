@@ -1,0 +1,201 @@
+using System.Net;
+using System.Text.Json;
+using BlazorApp.Chat.Tests.Infrastructure;
+
+namespace BlazorApp.Chat.Tests;
+
+public sealed class ConversationTests
+{
+    [Fact]
+    public async Task 只有总部能建群_一家店一个门店群_解散后可以重建()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var request = new { kind = "store", storeCode = "1001", name = " Kotara 门店群 ", memberGuids = new[] { "mia", "liam", "mia" } };
+        await scenario.As("mia").FailAsync(HttpMethod.Post, "conversations", request, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+
+        var created = await scenario.As("hq").PostAsync("conversations", request);
+        var conversation = created.GetProperty("conversation");
+        Assert.Equal("Kotara 门店群", conversation.GetProperty("name").GetString());
+        Assert.Equal(2, conversation.GetProperty("memberCount").GetInt64());
+        // 建的人没选自己，就不在群里。
+        Assert.False(conversation.GetProperty("isMember").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, conversation.GetProperty("lastMessage").ValueKind);
+
+        await scenario.As("hq").FailAsync(
+            HttpMethod.Post, "conversations", request, HttpStatusCode.Conflict, ChatErrorCodes.StoreGroupExists);
+
+        var id = conversation.GetProperty("id").GetString();
+        await scenario.As("mia").FailAsync(HttpMethod.Delete, $"conversations/{id}", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await scenario.As("hq").DeleteAsync($"conversations/{id}");
+        await scenario.As("mia").FailAsync(
+            HttpMethod.Get, $"conversations/{id}", null, HttpStatusCode.NotFound, ChatErrorCodes.ConversationNotFound);
+        await scenario.As("hq").PostAsync("conversations", request);
+        Assert.Equal(
+            "conversation_created,conversation_dissolved,conversation_created",
+            await scenario.Database.ScalarAsync<string>("SELECT string_agg(action, ',' ORDER BY id) FROM audit_log"));
+    }
+
+    [Fact]
+    public async Task 两个人同时建同一家店的群_只成功一个()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            try
+            {
+                await scenario.CreateStoreGroupAsync("mia");
+                return true;
+            }
+            catch (Xunit.Sdk.XunitException)
+            {
+                return false;
+            }
+        }));
+        Assert.Single(results, succeeded => succeeded);
+    }
+
+    [Theory]
+    [InlineData("""{"kind":"store","storeCode":"9999","name":"x","memberGuids":["mia"]}""")]
+    [InlineData("""{"kind":"store","name":"x","memberGuids":["mia"]}""")]
+    [InlineData("""{"kind":"announcement","name":"x","memberGuids":["mia"]}""")]
+    [InlineData("""{"kind":"group","name":"  ","memberGuids":["mia"]}""")]
+    [InlineData("""{"kind":"group","name":"x","memberGuids":[]}""")]
+    [InlineData("""{"kind":"group","name":"x","memberGuids":["mia","nobody"]}""")]
+    [InlineData("""{"kind":"group","name":"a\u0000b","memberGuids":["mia"]}""")]
+    [InlineData("""{"kind":"group","name":"x","memberGuids":"mia"}""")]
+    [InlineData("""not json""")]
+    public async Task 建群参数不对_400_什么都没建(string body)
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        await scenario.As("hq").FailAsync(HttpMethod.Post, "conversations", body, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+        Assert.Equal(1L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM conversation"));
+    }
+
+    [Fact]
+    public async Task 店长拉人_只能拉自己分店的_而且自己要在群里()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var path = $"conversations/{group}/members";
+
+        var detail = await scenario.As("mia").PostAsync(path, new { userGuids = new[] { "ava", "liam" } });
+        Assert.Equal(3, detail.GetProperty("members").GetArrayLength());
+        // 已经在群里的 Liam 不算新拉的。
+        var system = (await scenario.As("liam").GetAsync($"conversations/{group}")).GetProperty("conversation").GetProperty("lastMessage");
+        Assert.Equal("members_added", system.GetProperty("payload").GetProperty("event").GetString());
+        Assert.Equal("Mia", system.GetProperty("payload").GetProperty("actor").GetProperty("displayName").GetString());
+        Assert.Equal("Ava", Assert.Single(system.GetProperty("payload").GetProperty("targets").EnumerateArray()).GetProperty("displayName").GetString());
+
+        await scenario.As("mia").FailAsync(
+            HttpMethod.Post, path, new { userGuids = new[] { "zoe" } }, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await scenario.As("liam").FailAsync(
+            HttpMethod.Post, path, new { userGuids = new[] { "ava" } }, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await scenario.As("noah").FailAsync(
+            HttpMethod.Post, path, new { userGuids = new[] { "zoe" } }, HttpStatusCode.NotFound, ChatErrorCodes.ConversationNotFound);
+        // 总部不在群里也能拉任何人。
+        await scenario.As("hq").PostAsync(path, new { userGuids = new[] { "zoe", "hq" } });
+        Assert.Equal(5L, await scenario.Database.ScalarAsync<long>(
+            $"SELECT count(*) FROM conversation_member WHERE conversation_id = '{group}' AND left_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task 移人和退群()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var storeGroup = await scenario.CreateStoreGroupAsync("mia", "liam", "ava", "zoe", "hq");
+        var mia = scenario.As("mia");
+
+        // 门店群：本店店长能移走别家店来的人，不能移走总部和自己；店员谁也移不了。
+        await mia.DeleteAsync($"conversations/{storeGroup}/members/zoe");
+        await scenario.As("zoe").FailAsync(
+            HttpMethod.Get, $"conversations/{storeGroup}/messages", null, HttpStatusCode.NotFound, ChatErrorCodes.ConversationNotFound);
+        foreach (var target in new[] { "hq", "mia", "nobody" })
+        {
+            await mia.FailAsync(
+                HttpMethod.Delete, $"conversations/{storeGroup}/members/{target}", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        }
+
+        await scenario.As("liam").FailAsync(
+            HttpMethod.Delete, $"conversations/{storeGroup}/members/ava", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await scenario.As("liam").FailAsync(
+            HttpMethod.Post, $"conversations/{storeGroup}/leave", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+
+        // 重复移同一个人也算成功，但不会多一条系统消息。
+        var before = await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message");
+        await mia.DeleteAsync($"conversations/{storeGroup}/members/zoe");
+        Assert.Equal(before, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message"));
+
+        // 普通群：店长只能移自己分店的人；谁都可以自己退。
+        var group = await scenario.CreateGroupAsync("mia", "noah", "liam", "zoe");
+        await mia.FailAsync(
+            HttpMethod.Delete, $"conversations/{group}/members/zoe", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await mia.DeleteAsync($"conversations/{group}/members/liam");
+        await scenario.As("noah").PostAsync($"conversations/{group}/leave");
+        var detail = await mia.GetAsync($"conversations/{group}");
+        Assert.Equal(["Mia", "Zoe"], detail.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("displayName").GetString()));
+        Assert.Equal(
+            "member_left",
+            detail.GetProperty("conversation").GetProperty("lastMessage").GetProperty("payload").GetProperty("event").GetString());
+
+        // 再拉回来，前面的消息不算未读，只有「拉进群」这一条。
+        await mia.PostAsync($"conversations/{group}/members", new { userGuids = new[] { "liam" } });
+        Assert.Equal(1, Find(await scenario.As("liam").GetAsync("conversations"), group).GetProperty("unreadCount").GetInt64());
+    }
+
+    [Fact]
+    public async Task 公告群_只有总部能发_不能退出解散拉人_普通员工看不到名单()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var id = await scenario.Database.ScalarAsync<Guid>("SELECT id FROM conversation WHERE kind = 'announcement'");
+        var message = new { clientMessageId = "a", kind = "text", body = "x" };
+
+        await scenario.As("hq").SayAsync(id.ToString(), "圣诞季营业时间");
+        foreach (var (method, path, body, code) in new (HttpMethod, string, object?, string)[]
+                 {
+                     (HttpMethod.Post, "messages", message, ChatErrorCodes.SendNotAllowed),
+                     (HttpMethod.Post, "leave", null, ChatErrorCodes.Forbidden),
+                     (HttpMethod.Post, "members", new { userGuids = new[] { "liam" } }, ChatErrorCodes.Forbidden),
+                     (HttpMethod.Delete, "members/liam", null, ChatErrorCodes.Forbidden),
+                 })
+        {
+            await scenario.As("mia").FailAsync(method, $"conversations/{id}/{path}", body, HttpStatusCode.Forbidden, code);
+        }
+
+        await scenario.As("hq").FailAsync(HttpMethod.Delete, $"conversations/{id}", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        Assert.Equal(0, (await scenario.As("mia").GetAsync($"conversations/{id}")).GetProperty("members").GetArrayLength());
+        Assert.Equal(6, (await scenario.As("hq").GetAsync($"conversations/{id}")).GetProperty("members").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task 列表_置顶在前_按最后消息排_可以按群名和成员搜_免打扰不进汇总()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam", "zoe");
+        var storeGroup = await scenario.CreateStoreGroupAsync("mia", "liam");
+        await scenario.As("mia").SayAsync(group, "@Liam 看一下", new[] { "liam" });
+        await scenario.As("mia").SayAsync(storeGroup, "早");
+        var liam = scenario.As("liam");
+
+        var list = (await liam.GetAsync("conversations")).EnumerateArray().ToList();
+        // 本店门店群和公告默认置顶。
+        Assert.Equal(["store", "announcement", "group"], list.Select(item => item.GetProperty("kind").GetString()));
+        Assert.Equal(["Liam", "Mia", "Zoe"], list[2].GetProperty("avatarNames").EnumerateArray().Select(name => name.GetString()));
+        Assert.Equal(2, list[2].GetProperty("firstUnreadMentionSeq").GetInt64());
+        Assert.Equal(group, Assert.Single((await liam.GetAsync("conversations?keyword=zoe")).EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(storeGroup, Assert.Single((await liam.GetAsync("conversations?keyword=kotara")).EnumerateArray()).GetProperty("id").GetString());
+
+        Assert.Equal((4, 1), Summary(await liam.GetAsync("unread-summary")));
+        await liam.PatchAsync($"conversations/{group}/me", new { notifyMuted = true });
+        Assert.Equal((2, 1), Summary(await liam.GetAsync("unread-summary")));
+        await liam.PatchAsync($"conversations/{group}/me", new { pinned = true });
+        var updated = Find(await liam.GetAsync("conversations"), group);
+        Assert.True(updated.GetProperty("pinned").GetBoolean());
+        Assert.True(updated.GetProperty("notifyMuted").GetBoolean());
+
+        static (long, long) Summary(JsonElement json) =>
+            (json.GetProperty("unreadCount").GetInt64(), json.GetProperty("mentionedConversationCount").GetInt64());
+    }
+
+    private static JsonElement Find(JsonElement list, string id) =>
+        list.EnumerateArray().Single(item => item.GetProperty("id").GetString() == id);
+}

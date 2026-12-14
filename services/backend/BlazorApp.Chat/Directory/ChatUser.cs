@@ -1,0 +1,28 @@
+namespace BlazorApp.Chat.Directory;
+
+/// <summary>人员目录里的一个人。权限判断都集中在这里，接口和服务不各写一套。</summary>
+public sealed record ChatUser(
+    string UserGuid,
+    string DisplayName,
+    bool IsEnabled,
+    bool CanUse,
+    bool CanManageMembers,
+    bool CanManageStoreGroup,
+    bool IsAdmin,
+    DateTimeOffset SyncedAt,
+    IReadOnlyList<string> StoreCodes,
+    IReadOnlyList<string> PrimaryStoreCodes)
+{
+    /// <summary>能不能管这个门店群（群公告、禁言、撤回别人的消息）：总部都能管，店长只管自己的主分店。</summary>
+    public bool CanManageStoreGroupOf(string? storeCode) =>
+        IsAdmin || (CanManageStoreGroup && storeCode != null && PrimaryStoreCodes.Contains(storeCode));
+}
+
+/// <summary>权限码与主后台 Permissions.Chat 一致。Chat.Intercom 不在目录里，对讲查在班时一起查。</summary>
+internal static class ChatPermissionCodes
+{
+    public const string Use = "Chat.Use";
+    public const string ManageMembers = "Chat.ManageMembers";
+    public const string ManageStoreGroup = "Chat.ManageStoreGroup";
+    public const string Admin = "Chat.Admin";
+}

@@ -1,0 +1,151 @@
+// 群聊模块的契约：和群聊服务的路径、事件、错误码、权限码一致；不落盘不写日志；文案齐全；菜单和页签登记一致。
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import en from "@/locales/en/screens/chat.json";
+import zh from "@/locales/zh/screens/chat.json";
+import { getRoleMenuDefinitions } from "../identity-admin/role-menu-catalog";
+import { IOS_REVIEW_EXCLUDED_ROUTE_NAMES } from "../ios-review/menu";
+import { getVisibleTabRouteNames, SUPPORTED_APP_MENU_ROUTE_NAMES } from "../navigation/default-route";
+import { buildPrimaryNavigation } from "../navigation/primary-navigation";
+import { CHAT_USE_PERMISSION, canUseChat, filterChatRoutes, isChatPackageVersion } from "./access";
+import { chatErrorKeyOfCode } from "./errors";
+import { CHAT_EVENTS } from "./realtime";
+import { buildChatRoomHref, CHAT_ROUTE_NAME, chatKeys, normalizeConversationId } from "./routes";
+import { MAX_BODY_LENGTH } from "./sender";
+import { ROOM_ID } from "./test-data";
+
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+const mobileRoot = resolve(moduleDir, "../../..");
+const backendRoot = resolve(mobileRoot, "../../services/backend");
+const read = (path: string) => readFileSync(path, "utf8");
+const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+const sources = readdirSync(moduleDir)
+  .filter((name) => /\.tsx?$/.test(name) && !/\.test\.ts$/.test(name) && name !== "test-data.ts")
+  .map((name) => ({ name, code: stripComments(read(join(moduleDir, name))) }));
+const allCode = sources.map((source) => source.code).join("\n");
+const backend = (path: string) => read(join(backendRoot, path));
+
+const flatten = (value: object, prefix = ""): [string, string][] =>
+  Object.entries(value).flatMap(([key, item]) =>
+    typeof item === "string" ? [[prefix + key, item] as [string, string]] : flatten(item as object, `${prefix}${key}.`),
+  );
+
+test("消息内容和令牌不落盘、不进日志", () => {
+  for (const { name, code } of sources) {
+    for (const term of ["console.", "reportApplicationLog", "AsyncStorage", "SecureStore", "SecureStorage.set", "FileSystem"]) {
+      assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
+    }
+  }
+  assert.ok(allCode.includes("configureLogging(LogLevel.None)"), "SignalR 自己的日志也要关掉");
+});
+
+test("接口路径、事件名、错误码、权限码和群聊服务一致", () => {
+  const endpoints = backend("BlazorApp.Chat/ChatEndpoints.cs");
+  for (const route of [
+    'v1.MapGet("/me"',
+    'v1.MapGet("/conversations"',
+    'conversation.MapGet(""',
+    'conversation.MapGet("/messages"',
+    'conversation.MapPost("/messages"',
+    'conversation.MapPost("/read"',
+    'v1.MapPost("/messages/{id:guid}/recall"',
+  ]) {
+    assert.ok(endpoints.includes(route), `群聊服务缺少 ${route}`);
+  }
+  const serverFiles = readdirSync(join(backendRoot, "BlazorApp.Chat"), { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".cs") && !/(^|\/)(bin|obj)\//.test(name))
+    .map((name) => backend(`BlazorApp.Chat/${name}`))
+    .join("\n");
+  for (const event of CHAT_EVENTS) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有事件 ${event}`);
+  const codes = [...stripComments(read(join(moduleDir, "errors.ts"))).matchAll(/^\s+(CHAT_[A-Z_]+):/gm)].map((match) => match[1]);
+  assert.ok(codes.length >= 8);
+  for (const code of codes) {
+    // 这一个是本机给 502 这类「不是群聊服务回答的」错误起的。
+    if (code !== "CHAT_UNAVAILABLE") assert.ok(serverFiles.includes(`"${code}"`), `群聊服务没有错误码 ${code}`);
+  }
+  const systemEvents = [...read(join(moduleDir, "display.ts")).matchAll(/^\s+([a-z_]+): "system\./gm)].map((match) => match[1]);
+  assert.equal(systemEvents.length, 9);
+  for (const event of systemEvents) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有系统消息 ${event}`);
+  assert.ok(backend("BlazorApp.Shared/Constants/Permissions.cs").includes(`"${CHAT_USE_PERMISSION}"`));
+  assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，room-screen.tsx 和文案要一起改");
+  assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");
+});
+
+test("页面不硬编码中文", () => {
+  for (const { name, code } of sources) {
+    assert.equal(/[㐀-鿿＀-￯]/.test(code.replace(/\\u3400-\\\\?u9fff/g, "")), false, `${name} 硬编码了中文`);
+  }
+});
+
+test("文案：中英文键一致，占位符一致，用到的都有，没有多余的", () => {
+  const zhEntries = flatten(zh);
+  const enEntries = new Map(flatten(en));
+  assert.deepEqual([...enEntries.keys()].sort(), zhEntries.map(([key]) => key).sort());
+  const placeholders = (text: string) => [...text.matchAll(/{{(\w+)}}/g)].map((match) => match[1]).sort();
+  for (const [key, text] of zhEntries) {
+    assert.deepEqual(placeholders(enEntries.get(key)!), placeholders(text), `${key} 的占位符不一致`);
+  }
+
+  const keys = new Set(zhEntries.map(([key]) => key));
+  const literal = [...allCode.matchAll(/"([a-zA-Z]+(?:\.[a-zA-Z0-9]+)*)"/g)].map((match) => match[1]).filter((key) => keys.has(key));
+  const dynamic = [...allCode.matchAll(/t\(`([a-zA-Z.]+)\$\{/g)].map((match) => match[1]);
+  assert.deepEqual([...new Set(dynamic)].sort(), ["kinds.", "list.filters.", "room.kinds.", "time.weekdays."]);
+  const unused = [...keys].filter((key) => !literal.includes(key) && !dynamic.some((prefix) => key.startsWith(prefix)));
+  assert.deepEqual(unused, [], "没有用到的文案");
+  const called = [...allCode.matchAll(/\bt\(\s*"([a-zA-Z.]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(called.filter((key) => !keys.has(key) && key !== "actions.back"), [], "没有翻译的文案");
+  for (const code of ["CHAT_NETWORK", "CHAT_UNAVAILABLE", "CHAT_RECALL_EXPIRED", "不认识的"]) assert.ok(keys.has(chatErrorKeyOfCode(code)));
+});
+
+test("谁能用群聊", () => {
+  const allowed = {
+    isAuthenticated: true,
+    sessionKind: "account",
+    isReviewGuard: false,
+    hasPermission: (permission: string) => permission === "Chat.Use",
+    isAvailable: true,
+  };
+  assert.equal(canUseChat(allowed), true);
+  for (const change of [
+    { isAuthenticated: false },
+    { sessionKind: "device" },
+    { sessionKind: "deviceAccount" },
+    { sessionKind: "iosReview" },
+    { isReviewGuard: true },
+    { hasPermission: () => false },
+    { isAvailable: false },
+  ]) {
+    assert.equal(canUseChat({ ...allowed, ...change }), false, JSON.stringify(change));
+  }
+  assert.equal(isChatPackageVersion("1.0.17"), true);
+  assert.equal(isChatPackageVersion("1.1.0"), true);
+  for (const version of ["1.0.16", "1.0.9", "", null, undefined]) assert.equal(isChatPackageVersion(version), false, String(version));
+  assert.deepEqual(filterChatRoutes(["home", "chat"], false), ["home"]);
+  assert.deepEqual(filterChatRoutes(["home", "chat"], true), ["home", "chat"]);
+});
+
+test("菜单、底部页签、设备模式、审核模式的登记", () => {
+  assert.ok(SUPPORTED_APP_MENU_ROUTE_NAMES.has(CHAT_ROUTE_NAME));
+  assert.ok(backend("BlazorApp.Api/Services/NavigationService.cs").includes('RouteName = "chat"'));
+  const menu = getRoleMenuDefinitions("zh").find((item) => item.platform === "mobile" && item.key === CHAT_ROUTE_NAME);
+  assert.deepEqual(menu?.permissionCodes, [CHAT_USE_PERMISSION]);
+  assert.equal(getVisibleTabRouteNames({ routeNames: ["chat"] }).includes("chat"), true);
+  assert.equal(getVisibleTabRouteNames({ routeNames: ["chat"], isDeviceMode: true }).includes("chat"), false);
+  assert.equal((IOS_REVIEW_EXCLUDED_ROUTE_NAMES as readonly string[]).includes("chat"), true);
+  const tabs = buildPrimaryNavigation({ activeRouteName: "chat", visibleRouteNames: ["attendance-personal", "chat", "reports"] });
+  assert.deepEqual(tabs.map((tab) => tab.key), ["workbench", "attendance", "chat", "reports", "me"]);
+  assert.equal(tabs.find((tab) => tab.active)?.key, "chat");
+  const layout = read(join(mobileRoot, "app/(shell)/_layout.tsx"));
+  assert.ok(layout.includes("filterChatRoutes(") && layout.includes("useChatSession("), "外壳要筛掉不能用的群聊，并保持连接");
+});
+
+test("路由参数不可信：不是 guid 的不拼进请求", () => {
+  assert.equal(normalizeConversationId(ROOM_ID.toUpperCase()), ROOM_ID);
+  assert.equal(normalizeConversationId([ROOM_ID]), ROOM_ID);
+  for (const value of [undefined, "", "../me", `${ROOM_ID}/read`]) assert.equal(normalizeConversationId(value), null);
+  assert.equal(buildChatRoomHref(ROOM_ID), `/chat/room?id=${ROOM_ID}`);
+  assert.equal(chatKeys.messages("u1", ROOM_ID)[1], "u1", "缓存键带账号编号");
+});

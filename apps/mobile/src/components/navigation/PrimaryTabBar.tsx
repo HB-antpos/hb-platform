@@ -25,7 +25,7 @@ export function PrimaryTabBar({ activeRouteName }: PrimaryTabBarProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { t } = useAppTranslation("common");
-  const { orderedVisibleRouteNames, isDeviceMode, faceHitUnreadCount, legacyLogBadgeLevel } = useAppNavigationAccess();
+  const { orderedVisibleRouteNames, isDeviceMode, faceHitUnreadCount, legacyLogBadgeLevel, chatUnreadCount } = useAppNavigationAccess();
   const fullName = useAuthStore((state) => state.user?.fullName);
   const username = useAuthStore((state) => state.user?.username);
   const items = buildPrimaryNavigation({
@@ -53,11 +53,11 @@ export function PrimaryTabBar({ activeRouteName }: PrimaryTabBarProps) {
             : baseLabel;
         const baseAccessibilityLabel = label === baseLabel ? baseLabel : `${baseLabel} ${label}`;
         // 红色数字徽标（> 0 才有，99 封顶）：无障碍标签带上真实数字，读屏不依赖视觉上的红点。
-        const badge = resolvePrimaryTabBadge(item.key, { faceHitUnreadCount });
+        const badge = resolvePrimaryTabBadge(item.key, { faceHitUnreadCount, chatUnreadCount });
         // 员工操作日志圆点（无数字）：没有数字徽标时才显示，数字优先不叠加；无障碍标签说明原因，不只靠颜色。
         const dot = resolvePrimaryTabDot(item.key, { faceHitUnreadCount, legacyLogBadgeLevel });
         const accessibilityLabel = badge
-          ? t("tabs.unreadHitsLabel", { label: baseAccessibilityLabel, count: badge.count })
+          ? t(item.key === "chat" ? "tabs.unreadMessagesLabel" : "tabs.unreadHitsLabel", { label: baseAccessibilityLabel, count: badge.count })
           : dot
             ? t(dot === "danger" ? "tabs.logDangerLabel" : "tabs.logWarningLabel", { label: baseAccessibilityLabel })
             : baseAccessibilityLabel;

@@ -155,4 +155,10 @@ public static class AppNotificationTypes
     /// 正文为英文，只带确认人、设备编号与门店，不含消息正文。Data 带 messageId、storeCode、deviceCode，App 点开跳到该条消息的详情。
     /// </summary>
     public const string PosMessageAcknowledged = "pos-message.acknowledged";
+
+    /// <summary>
+    /// 群聊新消息。由群聊服务发起，只有系统推送、不进收件箱（见 IPushOnlyNotificationPublisher）；标题是群名，正文直接显示消息内容，
+    /// 这是用户定的，所以不要把 <c>chat.</c> 加进推送敏感前缀。主库里的这份正文 7 天后删掉，见 ExpoPushSender。
+    /// </summary>
+    public const string ChatMessage = "chat.message";
 }

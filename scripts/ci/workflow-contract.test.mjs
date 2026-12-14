@@ -400,6 +400,21 @@ test('Backend dotnet lane 执行人脸接收服务测试，并用 TRX 计数拒�
   assert.match(backendCase, /assert-trx-tests\.mjs "\$results_root\/face-ingest\.trx" 'Face ingest tests'/)
 })
 
+test('Backend dotnet lane 用真 PostgreSQL 执行群聊服务测试，大版本与部署用的一致', () => {
+  const dotnetRunner = readFileSync(dotnetRunnerPath, 'utf8')
+  const backendCase = dotnetRunner.slice(dotnetRunner.indexOf('  backend)'), dotnetRunner.indexOf('  pos-api)'))
+
+  // 群聊服务同样独立于 BlazorApp.Api.Tests，靠这里防止被静默移出 CI。
+  assert.match(backendCase, /chat_project="services\/backend\/BlazorApp\.Chat\.Tests\/BlazorApp\.Chat\.Tests\.csproj"/)
+  assert.match(backendCase, /with-chat-postgres\.sh dotnet test "\$chat_project"/)
+  assert.match(backendCase, /assert-trx-tests\.mjs "\$results_root\/chat\.trx" 'Chat service tests'/)
+
+  const image = /postgres:\d+(?=\s)/
+  const compose = readFileSync(new URL('../../services/backend/BlazorApp.Chat/docker-compose.chat.yml', import.meta.url), 'utf8')
+  const launcher = readFileSync(new URL('./with-chat-postgres.sh', import.meta.url), 'utf8')
+  assert.equal(launcher.match(image)?.[0], compose.match(image)?.[0])
+})
+
 test('托管 runner 隔离 WPF 分片，并避免原生多架构与 Android 内存争抢', () => {
   const source = readFileSync(workflowPath, 'utf8')
   const windows = workflowJobBlock(source, 'windows')

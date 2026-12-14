@@ -2541,6 +2541,113 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 群聊权限码_权限表不存在也能跑_只入库一次_缺码或被软删都会被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync() => Assert.Equal(53220, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql))).Number);
+
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        await AssertVerifyFailsAsync();
+
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql);
+        var rows = await mainDb.Queryable<SysPermission>().ToListAsync();
+        Assert.Equal(
+            ["Chat.Admin", "Chat.Intercom", "Chat.ManageMembers", "Chat.ManageStoreGroup", "Chat.Use"],
+            rows.Select(row => row.Code).Order(StringComparer.Ordinal));
+        Assert.All(rows, row => Assert.Equal("群聊", row.Category));
+
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'Chat.Intercom';");
+        await AssertVerifyFailsAsync();
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var context = databases.CreateMainContext();
+        var mainDb = context.Db;
+        // 这些表不归本次迁移管，测试库里用 InitTables 现建。
+        mainDb.CodeFirst.InitTables<User, Store, UserStore, Role>();
+        mainDb.CodeFirst.InitTables<UserRole, SysRolePermission, SysUserPermission>();
+        mainDb.CodeFirst.InitTables<AttendancePunch, UserLoginRestriction>();
+        mainDb.CodeFirst.InitTables<AppNotification, AppPushDelivery>();
+        var now = new DateTimeOffset(2026, 12, 7, 2, 0, 0, TimeSpan.Zero);
+        await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
+            .ExecuteCommandAsync();
+        foreach (var id in new[] { "mia", "boss", "blocked" })
+        {
+            await mainDb.Insertable(new User { UserGUID = id, Username = id, FullName = id.ToUpperInvariant() }).ExecuteCommandAsync();
+            await mainDb.Insertable(new UserStore { UserGUID = id, StoreGUID = "g-1042", IsPrimary = id == "boss" }).ExecuteCommandAsync();
+        }
+
+        await mainDb.Insertable(new UserLoginRestriction { UserGUID = "blocked", RestrictedAtUtc = now.UtcDateTime }).ExecuteCommandAsync();
+        await mainDb.Insertable(new Role { RoleGUID = "r-1", RoleName = "StoreManager" }).ExecuteCommandAsync();
+        await mainDb.Insertable(new UserRole { UserGUID = "boss", RoleGUID = "r-1" }).ExecuteCommandAsync();
+        await mainDb.Insertable(new SysRolePermission { RoleGuid = "r-1", PermissionCode = "Chat.ManageMembers" }).ExecuteCommandAsync();
+        foreach (var code in new[] { "chat.use", "Chat.Intercom" })
+        {
+            await mainDb.Insertable(new SysUserPermission { UserGuid = "mia", PermissionCode = code }).ExecuteCommandAsync();
+        }
+
+        await mainDb.Insertable(new AttendancePunch
+        {
+            PunchGuid = "in-1",
+            UserGuid = "mia",
+            StoreCode = "1042",
+            WorkDate = new DateTime(2026, 12, 7),
+            PunchType = "ClockIn",
+            PunchTimeLocal = new DateTime(2026, 12, 7, 9, 0, 0),
+            PunchTimeUtc = new DateTime(2026, 12, 6, 22, 0, 0),
+        }).ExecuteCommandAsync();
+
+        var accounts = new BlazorApp.Api.Features.Chat.ChatAccountReader(context);
+        var clock = new PushTestClock(now.UtcDateTime);
+        var directory = await new BlazorApp.Api.Features.Chat.ChatDirectoryService(context, accounts, clock).GetDirectoryAsync(default);
+        Assert.Equal(["boss", "mia"], directory.Users.Select(user => user.UserGuid));
+        Assert.Equal(["Chat.ManageMembers"], directory.Users[0].Permissions);
+        Assert.True(Assert.Single(directory.Users[0].Stores).IsPrimary);
+        Assert.Equal(["Chat.Use"], directory.Users[1].Permissions);
+
+        // 收银库是空库、读不到订单表时按「没闭店」处理，正好一起验证。
+        var closing = new BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader(
+            databases.CreatePosmContext(),
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
+            NullLogger<BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader>.Instance);
+        var onShift = await new BlazorApp.Api.Features.Chat.ChatOnShiftService(context, accounts, closing, clock)
+            .QueryAsync(["mia", "boss", "blocked"], default);
+        Assert.Equal([true, false, false], onShift.Select(row => row.OnShift));
+        Assert.Equal(("1042", "in-1", true), (onShift[0].StoreCode, onShift[0].ClockInPunchGuid, onShift[0].HasIntercomPermission));
+        Assert.False(onShift[2].AccountEnabled);
+
+        foreach (var (id, type, days) in new[] { ("old", AppNotificationTypes.ChatMessage, -8), ("new", AppNotificationTypes.ChatMessage, -6), ("other", AppNotificationTypes.Test, -8) })
+        {
+            var createdAt = now.UtcDateTime.AddDays(days);
+            await mainDb.Insertable(new AppNotification { NotificationId = id, Type = type, Title = "t", Body = "b", CreatedAtUtc = createdAt, CreatedBy = "test" })
+                .ExecuteCommandAsync();
+            await mainDb.Insertable(new AppPushDelivery { DeliveryId = $"d-{id}", NotificationId = id, PushDeviceId = "p", UserGUID = "mia", NextAttemptAtUtc = createdAt, CreatedAtUtc = createdAt })
+                .ExecuteCommandAsync();
+        }
+
+        var sender = new BlazorApp.Api.Features.Notifications.ExpoPushSender(
+            context,
+            new PushStubHttpClientFactory(new PushStubHandler(PushStubHandler.OkTicketsFor)),
+            new PushOptionsMonitor(new BlazorApp.Api.Features.Notifications.ExpoPushOptions()),
+            clock,
+            NullLogger<BlazorApp.Api.Features.Notifications.ExpoPushSender>.Instance);
+        Assert.Equal(1, await sender.CleanupChatMessagesAsync(default));
+        Assert.Equal(["new", "other"], (await mainDb.Queryable<AppNotification>().Select(row => row.NotificationId).ToListAsync()).Order());
+        Assert.Equal(["d-new", "d-other"], (await mainDb.Queryable<AppPushDelivery>().Select(row => row.DeliveryId).ToListAsync()).Order());
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息服务_真实SQLServer_并发重复提交只落一条_列表筛选_撤回_确认后只推一次()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

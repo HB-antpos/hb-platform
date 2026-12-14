@@ -108,6 +108,8 @@ const MOBILE_MENU: MenuSource[] = ([
   // 与后端 FullAppMenu 的 pos-messages 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
   ["pos-messages", "POS Screen Messages", "收银屏消息", ["PosMessages.View"]],
   ["attendance-personal", "My attendance", "我的考勤", ["Attendance.Schedule.ViewSelf"]],
+  // 与后端 FullAppMenu 的 chat 一致：入口只认 Chat.Use（拉人、管群、对讲各有单独的权限，只决定页面里能做什么）。
+  ["chat", "Group chat", "群聊", ["Chat.Use"]],
   ["attendance-management", "Attendance management", "考勤管理", [
     "Attendance.Schedule.ViewStore", "Attendance.Schedule.EditManagedStore", "Attendance.Availability.ViewManagedStore",
     "Attendance.Punch.ViewManagedStore", "Attendance.Approval.ViewManagedStore", "Attendance.Approval.ReviewManagedStore",

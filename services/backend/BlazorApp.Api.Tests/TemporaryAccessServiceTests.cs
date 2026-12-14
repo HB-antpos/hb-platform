@@ -356,11 +356,7 @@ internal sealed class TemporaryAccessTestHost : IDisposable
     public TemporaryAccessService Service(bool enabled = true, HttpContext? httpContext = null) =>
         new(
             MainContext,
-            new StoreClosingStatusReader(
-                Context<POSMSqlSugarContext>(Posm),
-                new MemoryCache(new MemoryCacheOptions()),
-                NullLogger<StoreClosingStatusReader>.Instance
-            ),
+            ClosingReader(),
             new HttpContextAccessor { HttpContext = httpContext },
             new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
@@ -369,6 +365,13 @@ internal sealed class TemporaryAccessTestHost : IDisposable
                 })
                 .Build(),
             TimeProvider
+        );
+
+    public StoreClosingStatusReader ClosingReader() =>
+        new(
+            Context<POSMSqlSugarContext>(Posm),
+            new MemoryCache(new MemoryCacheOptions()),
+            NullLogger<StoreClosingStatusReader>.Instance
         );
 
     public async Task<string> StatusAsync() => Assert.Single(await Service().GetItemsAsync("staff")).Status;

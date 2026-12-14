@@ -544,6 +544,10 @@ export default function ServiceApiTokensPanel() {
                     'system.appDownloads.serviceTokens.purposes.pos-supplier-assistant-token-issuer.label',
                   ),
                 },
+                {
+                  value: 'chat-service',
+                  label: t('system.appDownloads.serviceTokens.purposes.chat-service.label'),
+                },
               ]}
             />
             <Typography.Text type="secondary">

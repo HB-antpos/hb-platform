@@ -92,6 +92,7 @@ internal sealed class ExpoPushBackgroundService(
             if (now >= _nextCleanupAt)
             {
                 await sender.CleanupAsync(cancellationToken);
+                await sender.CleanupChatMessagesAsync(cancellationToken);
                 _nextCleanupAt = now + CleanupInterval;
             }
 

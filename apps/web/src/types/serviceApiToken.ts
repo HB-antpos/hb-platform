@@ -5,6 +5,7 @@ export type ServiceApiTokenPurpose =
   | 'quality-ci-reporter'
   | 'deployment-acceptance-reporter'
   | 'pos-supplier-assistant-token-issuer'
+  | 'chat-service'
 
 export interface ServiceApiTokenCreateRequest {
   name: string

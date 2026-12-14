@@ -6,6 +6,10 @@
           "pos-supplier-assistant-token-issuer": {
             "label": "订货助手设备令牌签发器（POS API）",
             "description": "仅用于 POS API 为已登记的大屏收银设备（iPad / 安卓平板）换取订货助手令牌，不能读写业务数据；环境变量为 HBPOS_SUPPLIER_ASSISTANT_TOKEN。"
+          },
+          "chat-service": {
+            "label": "员工 App 群聊服务",
+            "description": "仅用于独立的群聊服务：确认员工登录令牌、读取姓名和分店、查是否在班、发群聊推送，不能读写其他业务数据；环境变量为 HBCHAT_MAIN_API_TOKEN。"
           }
         }
       }

@@ -1,5 +1,4 @@
 using BlazorApp.Api.Data;
-using BlazorApp.Api.Services.React;
 using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
@@ -164,24 +163,7 @@ internal sealed class TemporaryAccessService(
                 && punch.WorkDate < until
             )
             .ToListAsync();
-        if (punches.Count == 0)
-        {
-            return TemporaryAccessStatuses.WaitingClockIn;
-        }
-
-        // 「下一张该打下班卡」= 现在在班。直接复用考勤的算法，补卡、改卡、没排班的情况口径一致。
-        if (AttendanceReactService.ResolveUnscheduledNextPunchType(punches) != "ClockOut")
-        {
-            return TemporaryAccessStatuses.ClockedOut;
-        }
-
-        return await closingStatusReader.IsClosedAsync(
-            store.StoreCode,
-            today,
-            StoreCashClock.FindTimeZone(StoreCashClock.ResolveTimeZoneId(store))
-        )
-            ? TemporaryAccessStatuses.StoreClosed
-            : TemporaryAccessStatuses.Active;
+        return (await OnShiftRule.EvaluateAsync(punches, store, today, closingStatusReader)).Status;
     }
 
     internal static bool IsWithinDates(TemporaryAccessGrant grant, DateOnly today) =>

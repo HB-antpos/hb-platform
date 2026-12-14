@@ -54,6 +54,11 @@ assertEqual(
   '订货助手设备令牌签发器只输出 POS API 专用环境变量，不得混入中心地址或其他凭据',
 )
 assertEqual(
+  buildServiceApiTokenEnvSnippet('https://hotbargain.vip/api/', ' hbsvc_chat_token ', 'chat-service'),
+  'HBCHAT_MAIN_API_TOKEN=hbsvc_chat_token',
+  '群聊服务令牌只输出群聊服务专用环境变量，不得混入中心公网地址',
+)
+assertEqual(
   buildServiceApiTokenEnvSnippet(
     'https://hotbargain.vip/api/',
     ' hbsvc_quality_token ',

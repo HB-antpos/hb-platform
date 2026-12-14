@@ -35,6 +35,14 @@ namespace BlazorApp.Api.Services
                 // 只给 POS API 用：凭它为已登记设备换订货助手令牌，不能读写任何业务数据。
                 [ServiceApiTokenPurposes.PosSupplierAssistantTokenIssuer] =
                     [ServiceApiScopes.IssuePosDeviceSupplierAssistantTokens],
+                // 只给独立的群聊服务用：四个范围对应四类内部接口，没有任何业务写权限。
+                [ServiceApiTokenPurposes.ChatService] =
+                [
+                    ServiceApiScopes.ChatVerifyTokens,
+                    ServiceApiScopes.ChatReadDirectory,
+                    ServiceApiScopes.ChatSendPush,
+                    ServiceApiScopes.ChatReadOnShift,
+                ],
             };
         private readonly ISqlSugarClient _db;
         private readonly ILogger<ServiceApiTokenService> _logger;

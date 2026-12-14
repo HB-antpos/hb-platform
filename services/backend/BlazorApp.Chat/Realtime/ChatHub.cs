@@ -1,0 +1,49 @@
+using BlazorApp.Chat.Messages;
+using Microsoft.AspNetCore.SignalR;
+
+namespace BlazorApp.Chat.Realtime;
+
+/// <summary>
+/// 实时通道，只由服务端往 App 推，没有给 App 调用的方法：发消息、标已读都走普通接口，重试和去重只写一处。
+/// </summary>
+public sealed class ChatHub(OnlineUsers online) : Hub
+{
+    public const string PathPrefix = "/chat-api/hubs";
+
+    public override Task OnConnectedAsync()
+    {
+        online.Add(Context.UserIdentifier!);
+        return Task.CompletedTask;
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        online.Remove(Context.UserIdentifier!);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>推给 App 的事件名。事件可能丢，也可能先后颠倒：App 按消息序号排，断线重连后重新取列表和最近一页消息。</summary>
+public static class ChatEvents
+{
+    /// <summary>新消息，内容与取消息接口的一条相同。</summary>
+    public const string Message = "message";
+
+    public const string MessageRecalled = "messageRecalled";
+
+    /// <summary>有人读到了新位置。</summary>
+    public const string Read = "read";
+
+    /// <summary>群资料或成员变了，App 重新取这个群。</summary>
+    public const string ConversationChanged = "conversationChanged";
+
+    /// <summary>我已经不在这个群里，或者群解散了。</summary>
+    public const string ConversationRemoved = "conversationRemoved";
+}
+
+public sealed record ConversationEvent(Guid ConversationId);
+
+public sealed record MessageRecalledEvent(Guid ConversationId, long Seq, Guid MessageId, PersonDto RecalledBy, DateTimeOffset RecalledAt);
+
+/// <summary>自己发的、序号在 (FromSeq, ToSeq] 之间的消息，已读人数各加一。</summary>
+public sealed record ReadEvent(Guid ConversationId, string UserGuid, long FromSeq, long ToSeq);

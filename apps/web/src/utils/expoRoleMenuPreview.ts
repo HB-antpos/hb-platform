@@ -178,6 +178,7 @@ const TAB_PATHS: Record<string, string> = {
   'pos-messages': '/(shell)/pos-messages',
   'seasonal-cards': '/(shell)/seasonal-cards',
   'attendance-personal': '/(shell)/attendance-personal',
+  chat: '/(shell)/chat',
   'attendance-management': '/(shell)/attendance-management',
   'attendance-hours': '/(shell)/attendance-hours',
   payslips: '/(shell)/payslips',
@@ -235,6 +236,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'pos-messages': { zhTitle: '收银屏消息', enTitle: 'POS Screen Messages' },
   'seasonal-cards': { zhTitle: '节日贺卡', enTitle: 'Seasonal Cards' },
   'attendance-personal': { zhTitle: '考勤', enTitle: 'Attendance' },
+  chat: { zhTitle: '群聊', enTitle: 'Group chat' },
   'attendance-management': { zhTitle: '考勤管理', enTitle: 'Attendance Management' },
   'attendance-hours': { zhTitle: '工时统计', enTitle: 'Staff hours' },
   payslips: { zhTitle: '工资单', enTitle: 'Payslips' },
@@ -514,6 +516,15 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     permissionCodes: [P.Attendance.ScheduleViewSelf],
     order: 55,
     ...ROUTE_LABELS['attendance-personal'],
+  },
+  {
+    routeName: 'chat',
+    titleKey: 'tabs.chat',
+    icon: 'forum-outline',
+    // 与后端 FullAppMenu 一致：入口只认 Chat.Use。
+    permissionCodes: [P.Chat.Use],
+    order: 55,
+    ...ROUTE_LABELS.chat,
   },
   {
     routeName: 'attendance-management',

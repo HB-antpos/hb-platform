@@ -1,0 +1,343 @@
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Conversations;
+using BlazorApp.Chat.Database;
+using BlazorApp.Chat.Directory;
+using BlazorApp.Chat.Push;
+using BlazorApp.Chat.Realtime;
+using Npgsql;
+
+namespace BlazorApp.Chat.Messages;
+
+/// <summary>取消息、发消息、标已读、撤回。</summary>
+public sealed class MessageService(
+    NpgsqlDataSource dataSource, RealtimePublisher realtime, PushQueue push, AttachmentService attachments, TimeProvider timeProvider)
+    : IDisposable
+{
+    public const int MaxBodyLength = 2000;
+    public const int MaxPageSize = 100;
+
+    /// <summary>自己的消息只能在这段时间内撤回。</summary>
+    public static readonly TimeSpan RecallWindow = TimeSpan.FromMinutes(2);
+
+    // 每人每 10 秒最多 20 条。服务是单实例，计数放内存就够；没人用的计数会自动清掉。
+    private readonly PartitionedRateLimiter<string> _sendLimiter = PartitionedRateLimiter.Create<string, string>(userGuid =>
+        RateLimitPartition.GetSlidingWindowLimiter(userGuid, _ => new SlidingWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromSeconds(10),
+            SegmentsPerWindow = 5,
+        }));
+
+    public void Dispose() => _sendLimiter.Dispose();
+
+    /// <summary>
+    /// 不传序号取最近一页；<paramref name="beforeSeq"/> 往前翻；<paramref name="afterSeq"/> 补断线期间缺的；
+    /// <paramref name="keyword"/> 在群内搜文字和商品；<paramref name="kinds"/> 只看某几种消息，「照片和商品」用。后两项可以和往前翻一起用。
+    /// 总部看自己不在的群时留记录。
+    /// </summary>
+    public async Task<MessagePage> GetPageAsync(
+        ChatUser user, Guid conversationId, long? beforeSeq, long? afterSeq, int? limit, string? keyword, string[]? kinds,
+        CancellationToken cancellationToken)
+    {
+        if (beforeSeq != null && afterSeq != null)
+        {
+            throw ChatException.Invalid("beforeSeq 和 afterSeq 只能传一个");
+        }
+
+        var size = Math.Clamp(limit ?? 50, 1, MaxPageSize);
+        var text = ChatInput.Optional(keyword, 50, "搜索内容");
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: false, cancellationToken);
+        await access.RecordAdminViewAsync(connection, timeProvider.GetUtcNow(), cancellationToken);
+
+        // 多取一条，用来判断后面还有没有。
+        var messages = await MessageStore.QueryAsync(
+            connection,
+            user.UserGuid,
+            $"""
+            WHERE msg.conversation_id = $2
+              AND ($3::bigint IS NULL OR msg.seq < $3) AND ($4::bigint IS NULL OR msg.seq > $4)
+              AND ($5::text IS NULL OR msg.body ILIKE $5
+                   OR (msg.kind = 'product' AND (msg.payload ->> 'name' ILIKE $5 OR msg.payload ->> 'itemNumber' ILIKE $5)))
+              AND ($6::text[] IS NULL OR (msg.kind = ANY ($6) AND msg.recalled_at IS NULL))
+            ORDER BY msg.seq {(afterSeq == null ? "DESC" : "ASC")}
+            LIMIT {size + 1}
+            """,
+            [conversationId, beforeSeq, afterSeq, text == null ? null : DatabaseExtensions.ToLikePattern(text), kinds is { Length: > 0 } ? kinds : null],
+            cancellationToken);
+        var hasMore = messages.Count > size;
+        if (hasMore)
+        {
+            messages.RemoveAt(size);
+        }
+
+        return new MessagePage(messages.OrderBy(message => message.Seq).ToList(), hasMore);
+    }
+
+    public async Task<MessageDto> SendAsync(
+        ChatUser user, Guid conversationId, SendMessageRequest request, CancellationToken cancellationToken)
+    {
+        var clientMessageId = ChatInput.Required(request.ClientMessageId, 64, "消息编号");
+        var (body, payload) = ReadContent(request);
+        // @自己没有意义，去掉。
+        var mentions = ChatInput.UserGuids(request.Mentions, 50).Where(guid => guid != user.UserGuid).ToArray();
+        using (var lease = _sendLimiter.AttemptAcquire(user.UserGuid))
+        {
+            if (!lease.IsAcquired)
+            {
+                throw new ChatException(StatusCodes.Status429TooManyRequests, ChatErrorCodes.TooManyRequests, "发得太快了，请稍等几秒");
+            }
+        }
+
+        if (request.AttachmentId is { } uploaded)
+        {
+            await attachments.EnsureUploadedAsync(user, conversationId, request.Kind!, uploaded, cancellationToken);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
+        access.RequireMember();
+
+        // 先认重复再看能不能发：第一次已经发成功、重试时刚好开了禁言，也要回成功，不然 App 会显示没发出去。
+        if (await FindSentAsync(connection, user, clientMessageId, cancellationToken) is { } sent)
+        {
+            return sent.ConversationId == conversationId
+                ? await MessageStore.GetAsync(connection, user.UserGuid, conversationId, sent.Seq, cancellationToken)
+                : throw DuplicateClientMessage();
+        }
+
+        access.RequireCanSend();
+
+        if (request.ReplyToSeq is { } replyToSeq)
+        {
+            var canReply = await connection.QueryAsync(
+                "SELECT seq FROM message WHERE conversation_id = $1 AND seq = $2 AND kind <> 'system' AND recalled_at IS NULL",
+                [conversationId, replyToSeq], reader => reader.GetInt64(0), cancellationToken);
+            if (canReply.Count == 0)
+            {
+                throw ChatException.Invalid("引用的消息不存在或已撤回");
+            }
+        }
+
+        var seq = await MessageStore.NextSeqAsync(connection, conversationId, cancellationToken);
+        try
+        {
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body, payload, reply_to_seq, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6::text, $7::jsonb, $8::bigint, $9)
+                """,
+                [conversationId, seq, request.Kind, user.UserGuid, clientMessageId, body, payload, request.ReplyToSeq, now],
+                cancellationToken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            // 同一个编号同时发到了两个群：同群的重试在上面就认出来了。
+            throw DuplicateClientMessage();
+        }
+
+        if (request.AttachmentId is { } attachmentId)
+        {
+            // 附件要指向已经存在的消息，所以先写消息，再回填附加数据。
+            payload = await AttachmentService.AttachAsync(connection, conversationId, attachmentId, seq, cancellationToken);
+            await connection.ExecuteAsync(
+                "UPDATE message SET payload = $3::jsonb WHERE conversation_id = $1 AND seq = $2",
+                [conversationId, seq, payload], cancellationToken);
+        }
+
+        if (mentions.Length > 0)
+        {
+            // 只记还在群里的人，刚退群的悄悄略过。
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO message_mention (user_guid, conversation_id, seq)
+                SELECT user_guid, conversation_id, $2 FROM conversation_member
+                WHERE conversation_id = $1 AND left_at IS NULL AND user_guid = ANY ($3)
+                """,
+                [conversationId, seq, mentions],
+                cancellationToken);
+        }
+
+        // 能发消息就是正看着这个群，前面的都算已读。
+        var readFrom = await MarkReadAsync(connection, conversationId, user.UserGuid, seq, cancellationToken);
+        var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
+        var message = await MessageStore.GetAsync(connection, user.UserGuid, conversationId, seq, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        realtime.Publish(recipients, ChatEvents.Message, message with { ReadCount = null });
+        PublishRead(access, recipients, readFrom, seq);
+        push.Enqueue(conversationId, seq, user.UserGuid);
+        return message;
+    }
+
+    public async Task<MarkReadResult> MarkReadAsync(
+        ChatUser user, Guid conversationId, MarkReadRequest request, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: false, cancellationToken);
+        access.RequireMember();
+        // 不能读到还没有的消息，否则后面来的新消息会直接变成已读。
+        var seq = Math.Min(request.Seq, access.LastSeq);
+        var readFrom = await MarkReadAsync(connection, conversationId, user.UserGuid, seq, cancellationToken);
+        if (readFrom != null)
+        {
+            PublishRead(
+                access, await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken), readFrom, seq);
+        }
+
+        return (await connection.QuerySingleAsync(
+            """
+            SELECT m.last_read_seq, c.last_seq - m.last_read_seq
+            FROM conversation_member m JOIN conversation c ON c.id = m.conversation_id
+            WHERE m.conversation_id = $1 AND m.user_guid = $2
+            """,
+            [conversationId, user.UserGuid],
+            reader => new MarkReadResult(reader.GetInt64(0), reader.GetInt64(1)),
+            cancellationToken))!;
+    }
+
+    /// <summary>自己的 2 分钟内能撤回；能管这个群的人不限时间，也能撤回别人的。重复撤回算成功。</summary>
+    public async Task<MessageDto> RecallAsync(ChatUser user, Guid messageId, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var conversationIds = await connection.QueryAsync(
+            "SELECT conversation_id FROM message WHERE id = $1", [messageId], reader => reader.GetGuid(0), cancellationToken);
+        if (conversationIds.Count == 0)
+        {
+            throw ChatException.MessageNotFound();
+        }
+
+        var access = await ConversationAccess.LoadAsync(connection, conversationIds[0], user, lockRow: true, cancellationToken);
+        access.RequireMember();
+        var message = (await MessageStore.QueryAsync(
+            connection, user.UserGuid, "WHERE msg.id = $2", [messageId], cancellationToken)).Single();
+        if (message.RecalledAt != null)
+        {
+            return message;
+        }
+
+        if (message.Sender == null)
+        {
+            throw ChatException.Invalid("系统消息不能撤回");
+        }
+
+        var isMine = message.Sender.UserGuid == user.UserGuid;
+        if (!access.CanManage && (!isMine || now - message.CreatedAt > RecallWindow))
+        {
+            throw isMine
+                ? ChatException.Conflict(ChatErrorCodes.RecallExpired, "超过 2 分钟，不能撤回了")
+                : ChatException.Forbidden("不能撤回别人的消息");
+        }
+
+        await connection.ExecuteAsync(
+            "UPDATE message SET body = NULL, payload = NULL, recalled_by = $2, recalled_at = $3 WHERE id = $1",
+            [messageId, user.UserGuid, now],
+            cancellationToken);
+        // 撤回以后不再提示「有人 @我」。
+        await connection.ExecuteAsync(
+            "DELETE FROM message_mention WHERE conversation_id = $1 AND seq = $2",
+            [message.ConversationId, message.Seq],
+            cancellationToken);
+        if (!isMine)
+        {
+            await AuditLog.WriteAsync(
+                connection, user.UserGuid, AuditLog.MessageRecalled, message.ConversationId, [message.Sender.UserGuid],
+                new { message.Seq }, now, cancellationToken);
+        }
+
+        var recipients = await ConversationAccess.GetActiveMembersAsync(connection, message.ConversationId, cancellationToken);
+        var recalled = await MessageStore.GetAsync(connection, user.UserGuid, message.ConversationId, message.Seq, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        realtime.Publish(
+            recipients,
+            ChatEvents.MessageRecalled,
+            new MessageRecalledEvent(message.ConversationId, message.Seq, messageId, recalled.RecalledBy!, recalled.RecalledAt!.Value));
+        if (message.Kind is MessageKinds.Image or MessageKinds.Voice)
+        {
+            await attachments.DeleteFilesOfAsync(message.ConversationId, message.Seq, cancellationToken);
+        }
+
+        return recalled;
+    }
+
+    private static (string? Body, string? Payload) ReadContent(SendMessageRequest request)
+    {
+        if ((request.Kind is MessageKinds.Image or MessageKinds.Voice) != (request.AttachmentId != null))
+        {
+            throw ChatException.Invalid("消息类型不对，或者缺少内容");
+        }
+
+        switch (request.Kind)
+        {
+            case MessageKinds.Text:
+                return (ChatInput.Required(request.Body, MaxBodyLength, "消息"), null);
+            case MessageKinds.Image or MessageKinds.Voice:
+                return (null, null);
+            case MessageKinds.Product when request.Product is { } product:
+                return (null, JsonSerializer.Serialize(
+                    new ProductCard(
+                        ChatInput.Required(product.ProductCode, 100, "商品编码"),
+                        ChatInput.Required(product.ItemNumber, 100, "货号"),
+                        ChatInput.Required(product.Name, 300, "商品名称"),
+                        ChatInput.Optional(product.StoreCode, 50, "分店")),
+                    MessageStore.Json));
+            case MessageKinds.Order when request.Order is { } order:
+                return (null, JsonSerializer.Serialize(
+                    new OrderCard(
+                        ChatInput.Required(order.OrderGuid, 100, "订货单"), ChatInput.Required(order.OrderNo, 100, "订货单号")),
+                    MessageStore.Json));
+            default:
+                throw ChatException.Invalid("消息类型不对，或者缺少内容");
+        }
+    }
+
+    private static Task<SentMessage?> FindSentAsync(
+        NpgsqlConnection connection, ChatUser user, string clientMessageId, CancellationToken cancellationToken) =>
+        connection.QuerySingleAsync(
+            "SELECT conversation_id, seq FROM message WHERE sender_guid = $1 AND client_message_id = $2",
+            [user.UserGuid, clientMessageId],
+            reader => new SentMessage(reader.GetGuid(0), reader.GetInt64(1)),
+            cancellationToken);
+
+    /// <summary>已读位置只往前走，不后退。返回原来读到哪里；没有变化时返回 null。</summary>
+    private static async Task<long?> MarkReadAsync(
+        NpgsqlConnection connection, Guid conversationId, string userGuid, long seq, CancellationToken cancellationToken)
+    {
+        var previous = await connection.QueryAsync(
+            """
+            UPDATE conversation_member m SET last_read_seq = $3
+            FROM (SELECT last_read_seq FROM conversation_member
+                  WHERE conversation_id = $1 AND user_guid = $2 AND left_at IS NULL FOR UPDATE) old
+            WHERE m.conversation_id = $1 AND m.user_guid = $2 AND old.last_read_seq < $3
+            RETURNING old.last_read_seq
+            """,
+            [conversationId, userGuid, seq],
+            reader => reader.GetInt64(0),
+            cancellationToken);
+        return previous.Count == 0 ? null : previous[0];
+    }
+
+    /// <summary>公告群几百人，一条公告会引出几百次已读，互相广播没有意义，只同步给自己的其他手机。</summary>
+    private void PublishRead(ConversationAccess access, IReadOnlyList<string> recipients, long? fromSeq, long toSeq)
+    {
+        if (fromSeq is { } from)
+        {
+            realtime.Publish(
+                access.Kind == ConversationKinds.Announcement ? [access.User.UserGuid] : recipients,
+                ChatEvents.Read,
+                new ReadEvent(access.Id, access.User.UserGuid, from, toSeq));
+        }
+    }
+
+    private static ChatException DuplicateClientMessage() =>
+        ChatException.Conflict(ChatErrorCodes.DuplicateClientMessage, "这个消息编号已经用过了");
+
+    private sealed record SentMessage(Guid ConversationId, long Seq);
+}

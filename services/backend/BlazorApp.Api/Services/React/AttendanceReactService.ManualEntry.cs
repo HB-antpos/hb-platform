@@ -156,6 +156,8 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            // 补录当天的班段也会改变「此刻是否在班」。
+            _chatPunchChangeNotifier?.NotifyPunchChanged(context.UserGuid);
             return ApiResponse<AttendanceManualEntryResultDto>.OK(
                 new AttendanceManualEntryResultDto
                 {
@@ -296,6 +298,7 @@ namespace BlazorApp.Api.Services.React
                 await _db.Ado.RollbackTranAsync();
                 throw;
             }
+            _chatPunchChangeNotifier?.NotifyPunchChanged(userGuid);
             await RevokeCancelledScheduleSourceNotificationsAsync(cancelledSources);
             return ApiResponse<bool>.OK(true, "补录已撤销");
         }

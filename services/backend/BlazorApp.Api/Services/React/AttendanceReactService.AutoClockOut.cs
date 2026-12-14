@@ -179,6 +179,7 @@ namespace BlazorApp.Api.Services.React
 
             if (created > 0)
             {
+                _chatPunchChangeNotifier?.NotifyPunchChanged(userGuid);
                 _logger.LogInformation(
                     "已为员工补午夜自动下班卡 {Count} 张: UserGuid={UserGuid}",
                     created,

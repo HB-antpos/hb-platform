@@ -1211,6 +1211,40 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.TemporaryAccess.ITemporaryAccessGrantService,
     BlazorApp.Api.Features.TemporaryAccess.TemporaryAccessGrantService
 >();
+// 独立群聊服务（另一台机器、自己的 PostgreSQL）用的内部接口：确认登录令牌、人员目录、查在班、只推送。
+// 只认用途为 chat-service 的服务令牌；权限码由迁移 20261214.001 入库。
+builder.Services.AddScoped<BlazorApp.Api.Features.Chat.ChatAccountReader>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatTokenVerifier,
+    BlazorApp.Api.Features.Chat.ChatTokenVerifier
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatDirectoryService,
+    BlazorApp.Api.Features.Chat.ChatDirectoryService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatOnShiftService,
+    BlazorApp.Api.Features.Chat.ChatOnShiftService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatPushService,
+    BlazorApp.Api.Features.Chat.ChatPushService
+>();
+// 打卡变化通知：配置节 ChatService 的 BaseUrl 和 InternalKey 都配了才发，默认不发。
+// 总时限 5 秒、不跟随重定向（请求带共享密钥，不能被带到别的地址）。
+builder.Services.Configure<BlazorApp.Api.Features.Chat.ChatServiceOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Features.Chat.ChatServiceOptions.SectionName)
+);
+builder.Services.AddHttpClient(
+        BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier.HttpClientName,
+        client => client.Timeout = TimeSpan.FromSeconds(5)
+    )
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchChangeNotifier>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
 // 扫码打包（分店 + 总仓）：装箱、封箱、组托盘、去向、店间调货发出与扫码签收、商品位置查询（移动端和 Web 共用）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingAccessService,
@@ -1232,6 +1266,10 @@ builder.Services.AddScoped<
 >();
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Notifications.INotificationPublisher,
+    BlazorApp.Api.Features.Notifications.NotificationPublisher
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Notifications.IPushOnlyNotificationPublisher,
     BlazorApp.Api.Features.Notifications.NotificationPublisher
 >();
 builder.Services.AddScoped<

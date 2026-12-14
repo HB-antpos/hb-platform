@@ -338,6 +338,12 @@ namespace BlazorApp.Shared.Constants
                 // 收银屏消息两个码仅注册，不写入角色模板；入库由版本号迁移 20261209.001 幂等完成，名称 / 描述须与迁移保持一致。
                 new(Permissions.PosMessages.View, "查看收银屏消息", "POS 管理", "员工 App「收银屏消息」- 查看发给门店收银设备的消息和每台设备的回执"),
                 new(Permissions.PosMessages.Send, "发送收银屏消息", "POS 管理", "员工 App「收银屏消息」- 给门店收银设备发送、撤回消息"),
+                // 群聊五个码仅注册，不写入角色模板；入库由版本号迁移 20261214.001 幂等完成，名称 / 描述须与迁移保持一致。
+                new(Permissions.Chat.Use, "使用群聊", "群聊", "员工 App「群聊」- 查看自己所在的群，收发消息"),
+                new(Permissions.Chat.ManageMembers, "管理群聊成员", "群聊", "员工 App「群聊」- 在自己所在的群里拉人、移人；店长只能拉自己管理的分店的人"),
+                new(Permissions.Chat.ManageStoreGroup, "管理本店门店群", "群聊", "员工 App「群聊」- 管理本店的门店群：发群公告、设置全员禁言、撤回别人的消息"),
+                new(Permissions.Chat.Admin, "管理全部群聊", "群聊", "员工 App「群聊」- 建群、解散群，在公告群发言，查看和管理所有群；不能远程听门店对讲"),
+                new(Permissions.Chat.Intercom, "使用门店对讲", "群聊", "员工 App「群聊」- 打卡上班后在本店门店群里使用对讲，需同时拥有「使用群聊」"),
                 new(Permissions.Cash.OverviewView, "查看现金管理", "分店财务", "移动端「现金」- 查看分店现金池余额、按日明细、存款与现金支出记录；店长只限自己关联的分店"),
                 new(Permissions.Cash.DepositCreate, "登记存银行", "分店财务", "移动端「现金」- 登记现金存银行并上传存单、选择纳入现金池的日结、录入期初现金与盘点"),
                 new(Permissions.Cash.ExpenseCreate, "录入现金支出", "分店财务", "移动端「现金」- 录入现金工资、现金购物、T2 与其他现金支出，录入即生效"),

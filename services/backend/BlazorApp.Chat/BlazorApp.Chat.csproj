@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>BlazorApp.Chat</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BlazorApp.Chat.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 独立服务：只连自己的 PostgreSQL，手写 SQL。不引用 BlazorApp.Shared / BlazorApp.Api，也不用 SqlSugar。 -->
+    <PackageReference Include="Npgsql" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 迁移文件编进程序集，部署时不会漏带，也不能在服务器上被改。 -->
+    <EmbeddedResource Include="Database\Migrations\*.sql" LogicalName="migrations/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
