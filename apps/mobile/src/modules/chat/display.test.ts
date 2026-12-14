@@ -4,10 +4,20 @@ import test from "node:test";
 import { createInstance } from "i18next";
 import en from "@/locales/en/screens/chat.json";
 import zh from "@/locales/zh/screens/chat.json";
-import { describeLastMessage, describeListTime, describeRecalled, describeReply, describeRoomTime, describeSystemMessage, initialOf } from "./display";
+import {
+  describeLastMessage,
+  describeListTime,
+  describeRecalled,
+  describeReply,
+  describeRoomTime,
+  describeSystemMessage,
+  initialOf,
+  isAnnouncementMatch,
+  titleOf,
+} from "./display";
 import { activeMentions, findMentionTrigger, insertMention, splitMentions } from "./mentions";
 import { buildRoomRows } from "./room-rows";
-import { BEN, ME, messageOf, pendingOf } from "./test-data";
+import { BEN, conversationOf, ME, messageOf, pendingOf } from "./test-data";
 
 function translateOf(lng: "zh" | "en") {
   const i18n = createInstance();
@@ -62,6 +72,17 @@ test("列表第二行", () => {
   assert.equal(describeLastMessage(t, null, ME.userGuid), "");
   assert.equal(describeReply(t, { seq: 1, kind: "text", sender: BEN, text: "到货了", recalled: false }, ME.userGuid), "Ben：到货了");
   assert.equal(describeReply(t, { seq: 1, kind: "text", sender: BEN, text: null, recalled: true }, ME.userGuid), "原消息已撤回");
+});
+
+test("群名：公司公告群跟界面语言走，其余群名原样显示", () => {
+  const announcement = conversationOf({ kind: "announcement", name: "公司公告" });
+  assert.equal(titleOf(t, announcement), "公司公告");
+  assert.equal(titleOf(tEn, announcement), "Company notices");
+  assert.equal(titleOf(tEn, conversationOf({ name: "周末排班" })), "周末排班");
+  assert.equal(titleOf(tEn, conversationOf({ kind: "store", name: "Kotara 门店群" })), "Kotara 门店群");
+  assert.equal(isAnnouncementMatch(tEn, announcement, "NOTICE"), true, "英文界面按英文名也搜得到");
+  assert.equal(isAnnouncementMatch(tEn, announcement, "Kotara"), false);
+  assert.equal(isAnnouncementMatch(tEn, conversationOf({ name: "Company notices" }), "notice"), false, "其余群只认服务端的搜索结果");
 });
 
 test("头像首字", () => {

@@ -25,7 +25,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { pickPhotos } from "./attachment-files";
 import { ChatComposer } from "./composer";
-import { describeBody, describeRoomTime } from "./display";
+import { describeBody, describeRoomTime, titleOf } from "./display";
 import type { AttachmentInfo } from "./attachments";
 import { chatErrorKey, chatErrorKeyOfCode, isConversationGone } from "./errors";
 import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
@@ -155,7 +155,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   if (isConversationGone(detail.error)) {
     return (
       <>
-        <ChatHeader title={conversation?.name ?? t("title")} onBack={onBack} />
+        <ChatHeader title={conversation ? titleOf(t, conversation) : t("title")} onBack={onBack} />
         <EmptyState title={t("room.gone")} description={t("room.goneHint")} actionLabel={t("common:actions.back")} onAction={onBack} />
       </>
     );
@@ -201,7 +201,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   return (
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ChatHeader
-        title={conversation?.name ?? t("title")}
+        title={conversation ? titleOf(t, conversation) : t("title")}
         subtitle={conversation ? `${t("room.memberCount", { count: conversation.memberCount })} · ${t(`room.kinds.${conversation.kind}`)}` : undefined}
         onBack={onBack}
         right={
