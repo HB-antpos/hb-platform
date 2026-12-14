@@ -10,6 +10,7 @@ import {
   DESTINATION_TYPE,
   PALLET_STATUS,
   type DestinationFormValue,
+  type ExistingItemMode,
   type LocateGroupKey,
   type PackCartonDetail,
   type PackCartonItem,
@@ -26,6 +27,8 @@ import {
 
 export const MAX_PIECES_PER_ITEM = 100000;
 export const MAX_LABEL_COPIES = 5;
+/** 箱 / 托盘备注的最大字数，与后端一致。 */
+export const MAX_REMARK_LENGTH = 200;
 
 /** 箱号 BX… / 托盘号 PL…：首页扫码据此判断是不是箱 / 托盘标签。 */
 export function looksLikePackCode(code: string): "carton" | "pallet" | null {
@@ -91,19 +94,62 @@ export function middlePackOf(item: Pick<PackCartonItem, "middlePackageQuantity">
 }
 
 /**
- * 一次扫码要加的件数：
- * - each：1；
- * - pack：商品已在箱里且有中包数时加一个中包，否则先加 1（见 packTopUp）；
- * - ask：用界面输入的件数。
+ * 一次扫码提交多少件：每扫 +1 固定 1；按中包用箱内该商品的中包数，没有中包数或还不知道（第一次进箱）按 1。
  */
-export function resolveScanQuantity(mode: ScanCountMode, known: PackCartonItem | null, asked?: number | null) {
-  if (mode === "ask") {
-    return clampPieces(asked ?? 1);
+export function resolveScanQuantity(mode: ScanCountMode, known: Pick<PackCartonItem, "middlePackageQuantity"> | null) {
+  return mode === "pack" ? middlePackOf(known) ?? 1 : 1;
+}
+
+/**
+ * 「刚扫入」卡片上的这一次装入：箱里原有几件、本次扫入几件、按累加还是覆盖算。
+ * 连续扫同一个商品算同一次，扫别的商品就重新开始。
+ */
+export interface ScanSession {
+  productCode: string;
+  /** 这一次开始扫之前箱里已有的件数；0 = 新商品，不显示累加 / 覆盖。 */
+  original: number;
+  /** 本次累计扫入的件数。 */
+  added: number;
+  mode: ExistingItemMode;
+}
+
+/** 这个商品装完后在箱里的总数：累加 = 原有 + 本次，覆盖 = 本次。 */
+export function scanSessionTotal(session: Pick<ScanSession, "original" | "added">, mode: ExistingItemMode) {
+  return mode === "replace" ? session.added : session.original + session.added;
+}
+
+/**
+ * 扫入一次后更新：同一个商品接着扫就累计「本次」，并沿用已选的累加 / 覆盖。
+ * 服务端返回的总数和推算对不上（别的设备也在改这只箱）时以服务端为准，从这一枪重新算。
+ */
+export function nextScanSession(
+  previous: ScanSession | null,
+  scan: { productCode: string; added: number; totalAfter: number },
+): ScanSession {
+  if (previous && previous.productCode === scan.productCode) {
+    const merged = { ...previous, added: previous.added + scan.added };
+    if (scanSessionTotal(merged, merged.mode) === scan.totalAfter) return merged;
   }
-  if (mode === "pack") {
-    return middlePackOf(known) ?? 1;
-  }
-  return 1;
+  return {
+    productCode: scan.productCode,
+    original: Math.max(0, scan.totalAfter - scan.added),
+    added: scan.added,
+    mode: "add",
+  };
+}
+
+/** 用加减键或输入框把总数改成 total 后更新：差额算在「本次」上；本次不足 1 件就不再显示累加 / 覆盖。 */
+export function adjustScanSession(session: ScanSession | null, productCode: string, total: number): ScanSession | null {
+  if (!session || session.productCode !== productCode) return null;
+  const added = session.mode === "replace" ? total : total - session.original;
+  return added >= 1 ? { ...session, added } : null;
+}
+
+/** 箱的数据刷新后核对：总数和推算不一致，说明别处改过，原来的「原有 / 本次」作废。 */
+export function reconcileScanSession(session: ScanSession | null, items: readonly PackCartonItem[]): ScanSession | null {
+  if (!session) return null;
+  const item = items.find((entry) => entry.productCode === session.productCode);
+  return item && item.quantity === scanSessionTotal(session, session.mode) ? session : null;
 }
 
 /**
@@ -115,11 +161,6 @@ export function packTopUp(item: PackCartonItem | null | undefined, addedQuantity
   if (!item || !pack || addedQuantity !== 1) return null;
   const target = item.quantity + pack - 1;
   return target <= MAX_PIECES_PER_ITEM ? target : null;
-}
-
-export function clampPieces(value: number) {
-  if (!Number.isFinite(value)) return 1;
-  return Math.max(1, Math.min(MAX_PIECES_PER_ITEM, Math.trunc(value)));
 }
 
 export function clampCopies(value: number) {
@@ -435,12 +476,41 @@ export function formatLabelTime(date: Date) {
   return `${pad(date.getDate())} ${LABEL_MONTHS[date.getMonth()]} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** 后端的 UTC 时间可能不带 Z，统一按 UTC 解析；解析不了返回 null。 */
+function parseUtc(iso: string | null | undefined) {
+  if (!iso) return null;
+  const date = new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** 列表卡片上的创建 / 修改时间：一律带月日，隔天看也不会认错。 */
+export function formatStamp(iso: string | null | undefined) {
+  const date = parseUtc(iso);
+  if (!date) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 最近一次修改：建好后没动过（修改时间等于创建时间，也没有修改人）返回 null。
+ * name 为 null 表示改过但没记下是谁（加这个字段以前的旧数据）。
+ */
+export function lastModification(unit: Pick<PackCartonSummary, "createdAtUtc" | "updatedAtUtc" | "updatedByName">) {
+  const created = parseUtc(unit.createdAtUtc);
+  const updated = parseUtc(unit.updatedAtUtc);
+  if (!unit.updatedByName && (!updated || created?.getTime() === updated.getTime())) return null;
+  return { name: unit.updatedByName, at: unit.updatedAtUtc };
+}
+
+/** 备注输入整理：去掉首尾空白，空的按「没有备注」。 */
+export function normalizeRemark(text: string): string | null {
+  return text.trim() || null;
+}
+
 /** 界面上的本机时间：当天只显示时分，其他日期带月日。 */
 export function formatLocalTime(iso: string | null | undefined, now = new Date()) {
-  if (!iso) return "";
-  // 后端的 UTC 时间可能不带 Z，统一按 UTC 解析。
-  const date = new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`);
-  if (Number.isNaN(date.getTime())) return "";
+  const date = parseUtc(iso);
+  if (!date) return "";
   const pad = (value: number) => String(value).padStart(2, "0");
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const sameDay =

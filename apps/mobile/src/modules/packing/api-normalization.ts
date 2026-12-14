@@ -7,6 +7,7 @@ import type {
   PackCartonBatch,
   PackCartonDetail,
   PackCartonList,
+  PackCartonLookup,
   PackCartonSummary,
   PackIncoming,
   PackLabelsPrintedResult,
@@ -69,6 +70,9 @@ const cartonSummaryShape = {
   receivedByName: nullableText,
   receivedAtUtc: nullableText,
   updatedAtUtc: text,
+  // 旧后端不返回这两个字段，按「没有」处理。
+  updatedByName: nullableText,
+  remark: nullableText,
   // 批量箱标字段：旧后端没有，按「不是空箱标、没打印过」处理。
   isBlank: z.boolean().nullish().transform((value) => value ?? false),
   batchGuid: nullableText,
@@ -104,9 +108,15 @@ const cartonItemSchema = z.object({
 
 const cartonDetailSchema = z.object({
   ...cartonSummaryShape,
-  remark: nullableText,
   items: z.array(cartonItemSchema).nullish().transform((value) => value ?? []),
   changedProductCode: nullableText,
+});
+
+const cartonLookupSchema = z.object({
+  cartonGuid: text.min(1),
+  product: candidateSchema,
+  middlePackageQuantity: nullableNumber,
+  quantityInCarton: count,
 });
 
 const cartonListSchema = z.object({
@@ -144,11 +154,12 @@ const palletSummaryShape = {
   receivedByName: nullableText,
   receivedAtUtc: nullableText,
   updatedAtUtc: text,
+  updatedByName: nullableText,
+  remark: nullableText,
 };
 
 const palletDetailSchema = z.object({
   ...palletSummaryShape,
-  remark: nullableText,
   cartons: z.array(cartonSummarySchema).nullish().transform((value) => value ?? []),
   actualInTransitCartonCount: nullableNumber,
 });
@@ -352,6 +363,7 @@ function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
 
 export const normalizeCartonList = (payload: unknown): PackCartonList => parse(cartonListSchema, payload);
 export const normalizeCartonDetail = (payload: unknown): PackCartonDetail => parse(cartonDetailSchema, payload);
+export const normalizeCartonLookup = (payload: unknown): PackCartonLookup => parse(cartonLookupSchema, payload);
 export const normalizePalletList = (payload: unknown): PackPalletList => parse(palletListSchema, payload);
 export const normalizePalletDetail = (payload: unknown): PackPalletDetail => parse(palletDetailSchema, payload);
 export const normalizeResolve = (payload: unknown): PackResolveResult => parse(resolveSchema, payload);
