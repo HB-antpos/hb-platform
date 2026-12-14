@@ -14,6 +14,7 @@ import type {
   PaymentRecoveryCenterState,
   PaymentRecoveryRecord,
 } from "./payment-recovery-types";
+import { posColors } from "@/ui/theme";
 
 let mockLanguage = "en";
 jest.mock("react-i18next", () => ({
@@ -243,6 +244,37 @@ test("人工核实弹窗的选项卡片、输入、预设、勾选和提交按�
   expect(minHeightOf("payment-recovery-manual-submit")).toBe(72);
 });
 
+test("核实结果：已扣款实心绿、未扣款实心红，选中一个后另一个退成浅底，仍无法确认只描边且更窄", async () => {
+  const { service } = createService();
+  const screen = await render(<PaymentRecoveryScreen service={service} />);
+  await fireEvent.press(screen.getByTestId("payment-recovery-open-manual"));
+  const styleOf = (finding: string) =>
+    StyleSheet.flatten(screen.getByTestId(`payment-recovery-finding-${finding}`).props.style);
+  const labelColor = (label: string) => StyleSheet.flatten(screen.getByText(label).props.style).color;
+
+  // 都没选时两个结论都是实心，字色用 surface（深色主题下白字会看不清）。
+  expect(styleOf("paid").backgroundColor).toBe(posColors.green);
+  expect(styleOf("unpaid").backgroundColor).toBe(posColors.red);
+  expect(labelColor("Confirmed unpaid")).toBe(posColors.surface);
+  expect(styleOf("uncertain").backgroundColor).toBe(posColors.surface);
+  expect(Number(styleOf("uncertain").flex)).toBeLessThan(Number(styleOf("paid").flex));
+  expect(styleOf("unpaid").flex).toBe(styleOf("paid").flex);
+
+  await fireEvent.press(screen.getByTestId("payment-recovery-finding-paid"));
+  expect(styleOf("paid").backgroundColor).toBe(posColors.green);
+  expect(styleOf("unpaid").backgroundColor).toBe(posColors.redSoft);
+  expect(labelColor("Confirmed unpaid")).toBe(posColors.red);
+
+  await fireEvent.press(screen.getByTestId("payment-recovery-finding-unpaid"));
+  expect(styleOf("paid").backgroundColor).toBe(posColors.greenSoft);
+  expect(styleOf("unpaid").backgroundColor).toBe(posColors.red);
+
+  await fireEvent.press(screen.getByTestId("payment-recovery-finding-uncertain"));
+  expect(styleOf("paid").backgroundColor).toBe(posColors.greenSoft);
+  expect(styleOf("unpaid").backgroundColor).toBe(posColors.redSoft);
+  expect(styleOf("uncertain").borderColor).toBe(posColors.accent);
+});
+
 test("人工核实默认三项未选且未确认，不需要证据，选好结果并确认后即可提交（已扣款还须等额金额）", async () => {
   const { service, submissions } = createService();
   const screen = await render(<PaymentRecoveryScreen service={service} />);
@@ -403,6 +435,9 @@ test("M34：终端批准不同金额时展示实扣金额，禁用已收款，�
   await fireEvent.press(screen.getByTestId("payment-recovery-open-manual"));
 
   expect(screen.getByTestId("payment-recovery-finding-paid").props.accessibilityState.disabled).toBe(true);
+  // 不能选的「已扣款」必须是灰的，不能还是实心绿。
+  expect(StyleSheet.flatten(screen.getByTestId("payment-recovery-finding-paid").props.style).backgroundColor)
+    .toBe(posColors.disabledSurface);
   expect(screen.getByText("Register reversal required")).toBeTruthy();
   await fireEvent.press(screen.getByTestId("payment-recovery-finding-unpaid"));
   await fireEvent.changeText(screen.getByTestId("payment-recovery-manual-note"), "Terminal shows AU$15.00");

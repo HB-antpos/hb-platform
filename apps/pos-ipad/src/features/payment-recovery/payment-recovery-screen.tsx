@@ -49,7 +49,7 @@ import type {
   SquareRefundSettlementView,
 } from "./payment-recovery-types";
 
-import { PosButton } from "@/ui/controls/pos-button";
+import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
   PosKeyboardAwareTextInput,
@@ -573,7 +573,9 @@ function ManualVerificationModal({
                 return (
                   <FindingOption
                     key={finding}
+                    dimmed={draft.finding !== null && draft.finding !== finding}
                     disabled={blockedPaid}
+                    finding={finding}
                     label={reversal ? t("manual.finding.unpaidMismatch") : t(`manual.finding.${finding}`)}
                     hint={
                       blockedPaid
@@ -695,8 +697,20 @@ function ManualVerificationModal({
   );
 }
 
-function FindingOption({ disabled = false, hint, label, onPress, selected, testID }: Readonly<{
+const FINDING_ICON: Record<ManualPaymentFinding, PosIconName> = {
+  paid: "check-circle-outline",
+  unpaid: "close-circle-outline",
+  uncertain: "clock-outline",
+};
+
+/**
+ * 核实结果按钮：已扣款 = 实心绿、未扣款 = 实心红；仍无法确认是次要选项，只描边且窄一些。
+ * 选了其中一个后，另一个结论退成浅底（dimmed），保留颜色但不再实心，一眼能看出选的是哪个。
+ */
+function FindingOption({ dimmed, disabled = false, finding, hint, label, onPress, selected, testID }: Readonly<{
+  dimmed: boolean;
   disabled?: boolean;
+  finding: ManualPaymentFinding;
   hint: string;
   label: string;
   onPress(): void;
@@ -704,21 +718,40 @@ function FindingOption({ disabled = false, hint, label, onPress, selected, testI
   testID: string;
 }>) {
   usePosThemeVersion();
+  const uncertain = finding === "uncertain";
+  const toneColor = finding === "paid" ? posColors.green : posColors.red;
+  // 实心底上的字用 surface 而不是白色：深色主题的绿 / 红是浅色，白字会看不清。
+  const titleColor = disabled
+    ? posColors.disabledInk
+    : uncertain ? posColors.ink : dimmed ? toneColor : posColors.surface;
+  const hintColor = disabled
+    ? posColors.disabledInk
+    : uncertain ? posColors.mutedInk : dimmed ? posColors.ink : posColors.surface;
   return (
     <PosPressable
       accessibilityRole="radio"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.findingOption, selected && styles.findingOptionSelected, disabled && styles.findingOptionDisabled]}
+      style={[
+        styles.findingOption,
+        uncertain && styles.findingUncertain,
+        uncertain && selected && styles.findingUncertainSelected,
+        finding === "paid" && (dimmed ? styles.findingPaidDimmed : styles.findingPaid),
+        finding === "unpaid" && (dimmed ? styles.findingUnpaidDimmed : styles.findingUnpaid),
+        disabled && styles.findingOptionDisabled,
+      ]}
       testID={testID}
     >
-      <View style={[styles.radio, selected && styles.radioSelected]}>
-        {selected ? <View style={styles.radioDot} /> : null}
-      </View>
+      <MaterialCommunityIcons
+        accessible={false}
+        color={titleColor}
+        name={selected ? "check-circle" : FINDING_ICON[finding]}
+        size={uncertain ? 24 : 34}
+      />
       <View style={styles.findingCopy}>
-        <Text style={[styles.findingLabel, disabled && styles.disabledText]}>{label}</Text>
-        <Text style={[styles.findingHint, disabled && styles.disabledText]}>{hint}</Text>
+        <Text style={[styles.findingLabel, uncertain && styles.findingLabelUncertain, { color: titleColor }]}>{label}</Text>
+        <Text style={[styles.findingHint, { color: hintColor }]}>{hint}</Text>
       </View>
     </PosPressable>
   );
@@ -1091,17 +1124,20 @@ const styles = createPosStyles((colors) => ({
   modalSubtitle: { color: colors.mutedInk, fontSize: 14, lineHeight: 20, marginTop: 4 },
   modalOrder: { backgroundColor: colors.surfaceAlt, borderRadius: posRadius.medium, color: colors.ink, fontSize: 16, fontWeight: "800", marginTop: 12, overflow: "hidden", padding: 12 },
   formLabel: { color: colors.ink, fontSize: 15, fontWeight: "800", marginBottom: 8, marginTop: 16 },
+  // 三项排一行，两个结论更宽；不给「仍无法确认」另起一行，免得弹窗变高把提交按钮挤出屏幕。
   findingGrid: { flexDirection: "row", gap: 10 },
-  findingOption: { alignItems: "flex-start", backgroundColor: colors.surface, borderColor: colors.borderStrong, borderRadius: posRadius.large, borderWidth: 1.5, flex: 1, flexDirection: "row", gap: 10, minHeight: 104, padding: 14 },
-  findingOptionSelected: { backgroundColor: colors.selectedSurface, borderColor: colors.accent, borderWidth: 2 },
+  findingOption: { alignItems: "center", borderColor: colors.borderStrong, borderRadius: posRadius.large, borderWidth: 2, flex: 5, flexDirection: "row", gap: 12, minHeight: 104, padding: 14 },
+  findingPaid: { backgroundColor: colors.green, borderColor: colors.green },
+  findingPaidDimmed: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },
+  findingUnpaid: { backgroundColor: colors.red, borderColor: colors.red },
+  findingUnpaidDimmed: { backgroundColor: colors.redSoft, borderColor: colors.redBorder },
+  findingUncertain: { backgroundColor: colors.surface, flex: 4, gap: 10 },
+  findingUncertainSelected: { backgroundColor: colors.selectedSurface, borderColor: colors.accent },
   findingOptionDisabled: { backgroundColor: colors.disabledSurface, borderColor: colors.disabledBorder },
-  disabledText: { color: colors.disabledInk },
-  radio: { alignItems: "center", borderColor: colors.mutedInk, borderRadius: 12, borderWidth: 2, height: 24, justifyContent: "center", marginTop: 1, width: 24 },
-  radioSelected: { borderColor: colors.accent },
-  radioDot: { backgroundColor: colors.accent, borderRadius: 6, height: 12, width: 12 },
   findingCopy: { flex: 1, minWidth: 0 },
-  findingLabel: { color: colors.ink, fontSize: 17, fontWeight: "900" },
-  findingHint: { color: colors.mutedInk, fontSize: 13, lineHeight: 18, marginTop: 4 },
+  findingLabel: { fontSize: 21, fontWeight: "900" },
+  findingLabelUncertain: { fontSize: 17 },
+  findingHint: { fontSize: 13, lineHeight: 18, marginTop: 4 },
   formField: { marginTop: 2 },
   textInput: { backgroundColor: colors.surface, borderColor: colors.borderStrong, borderRadius: posRadius.medium, borderWidth: 1.5, color: colors.ink, fontSize: 16, minHeight: posTouch.medium, paddingHorizontal: 14, paddingVertical: 10 },
   amountInput: { fontSize: 22, fontVariant: ["tabular-nums"], fontWeight: "800", minHeight: posTouch.button },

@@ -271,17 +271,30 @@
             </Style.Triggers>
         </Style>
 
-        <!-- ===== 人工核对结果卡片：Content 是结果名称，Tag 是说明 ===== -->
+        <!-- ===== 人工核对结果按钮：Content 是结果名称，Tag 是图标名，AutomationProperties.HelpText 是说明（显示在名称下面，读屏也会念） ===== -->
+        <DataTemplate x:Key="RecoveryOutcomeTitleTemplate">
+            <DockPanel>
+                <materialDesign:PackIcon DockPanel.Dock="Left" Kind="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"
+                                         Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                <TextBlock Text="{Binding}" FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" FontWeight="Bold"
+                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+        </DataTemplate>
         <Style x:Key="RecoveryOutcomeTile" TargetType="Button" BasedOn="{StaticResource PosSecondaryButtonStyle}">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="Foreground" Value="{DynamicResource PosTextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource PosBorderStrongBrush}"/>
+            <Setter Property="ContentTemplate" Value="{StaticResource RecoveryOutcomeTitleTemplate}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="2" CornerRadius="14" Padding="14,10">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="2" CornerRadius="14" Padding="16,10">
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" FontWeight="Bold" Foreground="{TemplateBinding Foreground}" TextWrapping="Wrap"/>
-                                <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Margin="0,4,0,0" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource PosTextSecondaryBrush}" TextWrapping="Wrap"/>
+                                <ContentPresenter/>
+                                <TextBlock Text="{Binding (AutomationProperties.HelpText), RelativeSource={RelativeSource TemplatedParent}}" Margin="0,4,0,0" FontSize="13.5" FontWeight="SemiBold" Foreground="{TemplateBinding Foreground}" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -296,13 +309,24 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 第一个结果卡片：被 Square 拒绝的退款只有这一个结果，占满整行（Grid 共 5 列：3 卡片 + 2 间隔）。 -->
+        <!-- 两个结论用实心色块：触屏反光时浅底细边会看成普通文字，收银员找不到按钮。 -->
+        <Style x:Key="RecoveryNotProcessedOutcomeTile" TargetType="Button" BasedOn="{StaticResource RecoveryOutcomeTile}">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource PosDangerBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource PosDangerBrush}"/>
+        </Style>
+        <!-- 第一个结果卡片：被 Square 拒绝的退款只有这一个结果，占满整行（Grid 共 3 列：2 按钮 + 1 间隔）。 -->
         <Style x:Key="RecoveryPrimaryOutcomeTile" TargetType="Button" BasedOn="{StaticResource RecoveryOutcomeTile}">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource PosSuccessBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource PosSuccessBrush}"/>
             <Setter Property="Grid.Column" Value="0"/>
             <Setter Property="Grid.ColumnSpan" Value="1"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding ShowAlternativeOutcomes}" Value="False">
-                    <Setter Property="Grid.ColumnSpan" Value="5"/>
+                    <Setter Property="Grid.ColumnSpan" Value="3"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -825,13 +849,16 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="10"/>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="10"/>
-                                                        <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <!-- 被 Square 拒绝的退款只有一个结果，占满整行 -->
-                                                    <Button Command="{Binding OpenConfirmPaidDialogCommand}" Content="{Binding ConfirmProcessedText}" Tag="{Binding ProcessedOutcomeHintText}" Style="{StaticResource RecoveryPrimaryOutcomeTile}" MinHeight="76" Background="{DynamicResource PosSuccessSoftBrush}" BorderBrush="{DynamicResource PosSuccessBorderBrush}" Foreground="{DynamicResource PosSuccessTextBrush}"/>
-                                                    <Button Grid.Column="2" Command="{Binding OpenConfirmNotPaidDialogCommand}" Content="{Binding ConfirmNotProcessedText}" Tag="{Binding NotProcessedOutcomeHintText}" Style="{StaticResource RecoveryOutcomeTile}" MinHeight="76" Visibility="{Binding ShowAlternativeOutcomes, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                                    <Button Grid.Column="4" Command="{Binding OpenContinueWaitingDialogCommand}" Content="{loc:Loc cardRecovery.center.action.continueWaiting}" Tag="{Binding WaitingOutcomeHintText}" Style="{StaticResource RecoveryOutcomeTile}" MinHeight="76" Visibility="{Binding ShowAlternativeOutcomes, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
+                                                    <!-- 第一行：已付 / 未付两个结论；被 Square 拒绝的退款只有一个结果，占满整行 -->
+                                                    <Button Command="{Binding OpenConfirmPaidDialogCommand}" Content="{Binding ConfirmProcessedText}" Tag="CheckCircleOutline" AutomationProperties.HelpText="{Binding ProcessedOutcomeHintText}" Style="{StaticResource RecoveryPrimaryOutcomeTile}" MinHeight="88"/>
+                                                    <Button Grid.Column="2" Command="{Binding OpenConfirmNotPaidDialogCommand}" Content="{Binding ConfirmNotProcessedText}" Tag="CloseCircleOutline" AutomationProperties.HelpText="{Binding NotProcessedOutcomeHintText}" Style="{StaticResource RecoveryNotProcessedOutcomeTile}" MinHeight="88" Visibility="{Binding ShowAlternativeOutcomes, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                    <!-- 第二行：暂不下结论，描边按钮，不和上面两个抢注意力 -->
+                                                    <Button Grid.Row="1" Grid.ColumnSpan="3" Margin="0,10,0,0" Command="{Binding OpenContinueWaitingDialogCommand}" Content="{loc:Loc cardRecovery.center.action.continueWaiting}" Tag="ClockOutline" AutomationProperties.HelpText="{Binding WaitingOutcomeHintText}" Style="{StaticResource RecoveryOutcomeTile}" MinHeight="64" Visibility="{Binding ShowAlternativeOutcomes, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 </Grid>
                                                 <StackPanel Orientation="Horizontal" Margin="2,8,0,0">
                                                     <materialDesign:PackIcon Kind="ShieldCheckOutline" Width="16" Height="16" Margin="0,1,6,0" VerticalAlignment="Center" Foreground="{DynamicResource PosMutedForegroundBrush}"/>
