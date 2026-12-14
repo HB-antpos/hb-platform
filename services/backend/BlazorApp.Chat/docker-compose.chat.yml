@@ -1,0 +1,82 @@
+# 员工 App 群聊服务 + 它自己的 PostgreSQL。跑在单独的一台机器上，运维说明见 docs/runbooks/chat-service.md。
+#
+# 在群聊机器的 /srv/hb-chat/BlazorApp.Chat 下启动（.env 放上一层：升级时会对本目录做 rsync --delete）：
+#   sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml up -d --build
+#
+# 约束（改动前请先对照）：
+#   1. 禁止 down -v 和 --remove-orphans：数据库只有 chat-postgres-data 这一份，删掉就只能从前一晚的备份恢复。
+#   2. PostgreSQL 不映射端口，只有群聊服务能连。
+#   3. 群聊端口只绑内网地址。Docker 映射的端口会绕过 ufw，绑 0.0.0.0 等于直接对公网开放。
+name: hbweb_chat
+
+services:
+  chat:
+    build:
+      context: .
+    image: hb-chat:local
+    container_name: hb-chat
+    init: true
+    mem_limit: 512m
+    ports:
+      - "${HBCHAT_BIND_ADDRESS:?必须填本机内网地址}:5005:5005"
+    environment:
+      - Chat__Database__ConnectionString=Host=postgres;Database=hbchat;Username=hbchat;Password=${HBCHAT_DB_PASSWORD:?required};Maximum Pool Size=30
+      - Chat__MainApi__BaseUrl=${HBCHAT_MAIN_API_BASE_URL:?required}
+      # 在主后台网页「服务令牌」里创建，用途选「群聊服务」。
+      - Chat__MainApi__Token=${HBCHAT_MAIN_API_TOKEN:?required}
+      # 存图片和语音的 COS 私有桶。四项都不填时服务照常启动，只是不能收发图片和语音。
+      - Chat__Storage__Bucket=${HBCHAT_COS_BUCKET:-}
+      - Chat__Storage__Region=${HBCHAT_COS_REGION:-}
+      - Chat__Storage__SecretId=${HBCHAT_COS_SECRET_ID:-}
+      - Chat__Storage__SecretKey=${HBCHAT_COS_SECRET_KEY:-}
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:5005/chat-api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    # 大版本写死：跨大版本不能直接换镜像，要先导出再导入。
+    image: postgres:17
+    container_name: hb-chat-postgres
+    mem_limit: 1g
+    shm_size: 128m
+    environment:
+      # 超级用户只在容器里做初始化、备份和恢复用；群聊服务用 postgres-init 里建的普通账号 hbchat。
+      - POSTGRES_PASSWORD=${HBCHAT_DB_SUPERUSER_PASSWORD:?required}
+      - HBCHAT_DB_PASSWORD=${HBCHAT_DB_PASSWORD:?required}
+    volumes:
+      - chat-postgres-data:/var/lib/postgresql/data
+      # 只在数据卷是空的时候执行一次；以后改密码要进库里改，改 .env 不会生效。
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    # 正常停库要把内存里的数据写完，默认 10 秒可能不够。
+    stop_grace_period: 60s
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # 走 TCP：第一次启动时的临时实例只听本地 socket，这样不会被误判成就绪。
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "hbchat", "--dbname", "hbchat"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+networks:
+  # 数据库所在的网络不能出外网。
+  database:
+    internal: true
+
+volumes:
+  chat-postgres-data:

@@ -400,6 +400,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyPosScreenMessageAsync(CancellationToken cancellationToken);
 
+    Task ApplyChatPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyChatPermissionAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2554,6 +2558,27 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             PosScreenMessageSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyChatPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyChatPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyChatPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatPermissionSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

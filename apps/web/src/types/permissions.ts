@@ -118,6 +118,10 @@ export const P = {
     View: 'PosMessages.View',
     Send: 'PosMessages.Send',
   },
+  // 群聊（员工 App 底部「群聊」页签）：与后端 Permissions.Chat 一致。Web 端目前只在「手机端菜单预览」里用到。
+  Chat: {
+    Use: 'Chat.Use',
+  },
   DomesticPurchase: {
     ManageSuppliers: 'DomesticPurchase.ManageSuppliers',
     ManageProducts: 'DomesticPurchase.ManageProducts',

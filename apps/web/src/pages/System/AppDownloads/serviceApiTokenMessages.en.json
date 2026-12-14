@@ -6,6 +6,10 @@
           "pos-supplier-assistant-token-issuer": {
             "label": "Supplier assistant device token issuer (POS API)",
             "description": "Only lets the POS API exchange supplier assistant tokens for registered HB POS tablets (iPad / Android tablet); it cannot read or write business data. Environment variable: HBPOS_SUPPLIER_ASSISTANT_TOKEN."
+          },
+          "chat-service": {
+            "label": "Staff app group chat service",
+            "description": "Only for the separate group chat service: check staff sign-in tokens, read names and stores, check who is on shift and send chat push notifications. It cannot read or write other business data. Environment variable: HBCHAT_MAIN_API_TOKEN."
           }
         }
       }

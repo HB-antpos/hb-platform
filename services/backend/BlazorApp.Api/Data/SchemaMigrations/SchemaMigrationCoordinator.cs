@@ -147,6 +147,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string TemporaryAccessGrantMigrationId = "20261207.003-temporary-access-grant";
     // 收银屏消息：五张新表 + 两个权限码，要先于 POS API 与主 API 上线。
     internal const string PosScreenMessageMigrationId = "20261209.001-pos-screen-message";
+    // 群聊与对讲：只有五个权限码，不建表，不授予任何角色。
+    internal const string ChatPermissionMigrationId = "20261214.001-chat-permissions";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -643,6 +645,11 @@ internal sealed class SchemaMigrationCoordinator
             PosScreenMessageMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyPosScreenMessageAsync(cancellationToken)
+        ),
+        new(
+            ChatPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyChatPermissionAsync(cancellationToken)
         ),
     ];
 

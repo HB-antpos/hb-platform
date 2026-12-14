@@ -5,6 +5,7 @@ export type PrimaryNavigationKey =
   | "workbench"
   | "scan"
   | "attendance"
+  | "chat"
   | "reports"
   | "me";
 
@@ -14,18 +15,21 @@ export interface PrimaryNavigationItem {
     | "workbench"
     | "product-query"
     | "attendance-personal"
+    | "chat"
     | "reports"
     | "settings";
   labelKey:
     | "tabs.workbench"
     | "tabs.scan"
     | "tabs.checkIn"
+    | "tabs.chat"
     | "tabs.reports"
     | "tabs.me";
   icon:
     | "view-dashboard-outline"
     | "barcode-scan"
     | "clock-outline"
+    | "forum-outline"
     | "chart-box-outline"
     | "account-circle-outline";
   active: boolean;
@@ -103,6 +107,10 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
     return "attendance";
   }
 
+  if (routeName === "chat") {
+    return "chat";
+  }
+
   if (routeName === "reports") {
     return "reports";
   }
@@ -120,7 +128,8 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 // 订货助手整页是供应商网页，手机屏幕上把底栏的高度也留给网页。
 // 设备管家的策略编辑底部是「未保存 N 处 / 核对并保存」栏；开通新平板的填写页底部是「生成开通码」按钮。
 // 收银屏消息的三个页面底部都是固定按钮（发新消息 / 发送到 N 台设备 / 撤回消息 · 再发一次），整个栈都不显示全局底栏。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages"] as const;
+// 群聊的聊天页底部是输入栏；群聊列表仍显示全局底栏。
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages", "/chat/room"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;
@@ -142,6 +151,9 @@ export function buildPrimaryNavigation({
   }
   if (!isDeviceMode && visibleRoutes.has("attendance-personal")) {
     visiblePrimaryKeys.add("attendance");
+  }
+  if (!isDeviceMode && visibleRoutes.has("chat")) {
+    visiblePrimaryKeys.add("chat");
   }
   if (!isDeviceMode && visibleRoutes.has("reports")) {
     visiblePrimaryKeys.add("reports");
@@ -179,6 +191,16 @@ export function buildPrimaryNavigation({
       labelKey: "tabs.checkIn",
       icon: "clock-outline",
       active: activeKey === "attendance",
+    });
+  }
+
+  if (visiblePrimaryKeys.has("chat")) {
+    items.push({
+      key: "chat",
+      targetRouteName: "chat",
+      labelKey: "tabs.chat",
+      icon: "forum-outline",
+      active: activeKey === "chat",
     });
   }
 
@@ -232,12 +254,14 @@ export function resolveMeTabLabel({
 /** 徽标封顶值：超过显示「99+」（与设计稿、工作台入口角标一致）。 */
 export const PRIMARY_TAB_BADGE_MAX = 99;
 
-/** 供底部导航徽标使用的各类计数；目前只有「工作台」页签挂「黑名单命中未读数」。 */
+/** 供底部导航徽标使用的各类计数：「工作台」页签挂「黑名单命中未读数」，「群聊」页签挂未读消息数。 */
 export interface PrimaryTabBadgeCounts {
   /** 当前登录人还没看的「不受欢迎命中」通知数（只有持 FaceMatch.Unwelcome.Notify 的人才会 > 0）。 */
   faceHitUnreadCount: number;
   /** 员工操作日志圆点级别（红 = 有危险操作待核查，橙 = 有异常待核查）；没有权限或没有待核查时为 null / 缺省。 */
   legacyLogBadgeLevel?: LogBadgeLevel | null;
+  /** 群聊未读消息数，不含开了免打扰的群。 */
+  chatUnreadCount?: number;
 }
 
 /** 把计数规整成非负整数：负数、NaN、Infinity 一律按 0。 */
@@ -261,14 +285,15 @@ export interface PrimaryTabBadge {
 
 /**
  * 某个一级页签要不要挂徽标、挂什么。
- * 只有「工作台」页签挂红色数字：工作台里的「人脸比对」入口行有同一个数字，底部导航把它带到每个页面上。
+ * 「工作台」：工作台里的「人脸比对」入口行有同一个数字，底部导航把它带到每个页面上。
+ * 「群聊」：未读消息数，和群聊列表里「未读」的数字一致。
  */
 export function resolvePrimaryTabBadge(
   key: PrimaryNavigationKey,
   counts: PrimaryTabBadgeCounts,
 ): PrimaryTabBadge | null {
-  if (key !== "workbench") return null;
-  const count = normalizeBadgeCount(counts.faceHitUnreadCount);
+  if (key !== "workbench" && key !== "chat") return null;
+  const count = normalizeBadgeCount(key === "chat" ? counts.chatUnreadCount ?? 0 : counts.faceHitUnreadCount);
   const text = formatUnreadBadgeText(count);
   return text ? { count, text } : null;
 }

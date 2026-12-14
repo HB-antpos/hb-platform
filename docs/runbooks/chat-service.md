@@ -1,0 +1,175 @@
+# 员工 App 群聊服务运维手册
+
+> 状态：代码在写，**还没有部署过**，群聊机器也还没开。下面的步骤只在本机用 Docker 走通过（2026-12-14）。
+> 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲（LiveKit、苹果推送）写好后再补进来。
+
+## 1. 组成
+
+| 项目 | 值 |
+| --- | --- |
+| 源码 | `services/backend/BlazorApp.Chat`（不进 `BlazorApp.sln`，不引用主后台代码） |
+| 机器 | 单独一台，腾讯云新加坡，和主服务器走内网 |
+| compose | `docker-compose.chat.yml`，项目名固定 `hbweb_chat` |
+| 容器 | `hb-chat`（5005 端口，只绑内网地址）、`hb-chat-postgres`（不映射端口） |
+| 数据 | Docker 卷 `hbweb_chat_chat-postgres-data`，**只有这一份** |
+| 公网入口 | 主服务器 Nginx 的 `/chat-api/`，片段 `scripts/ops/nginx/hotbargain-chat-api.location.conf` |
+| 健康检查 | `GET /chat-api/health`，只看自己的数据库；主后台连不上时仍是 200 |
+
+**禁止**对这个项目执行 `docker compose down -v`、`--remove-orphans`、`docker volume prune`：会删掉全部聊天记录。
+
+## 2. 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `/srv/hb-chat/BlazorApp.Chat/` | 源码和 compose，升级时整个覆盖 |
+| `/srv/hb-chat/.env` | 密钥，权限 600。**不能放进源码目录**，升级的 `rsync --delete` 会删掉它 |
+| `/srv/hb-chat/backup_chat_db.py`、`backup.env` | 备份脚本和 COS 密钥（600） |
+| `/srv/hb-chat/backups/` | 本机备份，权限 700 |
+
+`.env` 的字段见 `services/backend/BlazorApp.Chat/env.example`。图片和语音要用的 COS 桶见第 5 节；四项都不填也能启动，只是不能收发图片和语音，填一半会拒绝启动。数据库的两个密码只在第一次建库时生效，以后改 `.env` 不会改库里的密码。
+
+## 3. 防火墙
+
+- 5005 只允许主服务器的内网地址，PostgreSQL 不开放，SSH 只允许固定来源。
+- 在云控制台的防火墙里配。**Docker 映射的端口会绕过 ufw**，所以 compose 里必须绑内网地址，`HBCHAT_BIND_ADDRESS` 不能填 `0.0.0.0`。
+- 主服务器的 5002 要允许群聊机器的内网地址。
+
+## 4. 第一次部署
+
+前提：主后台已经部署了群聊内部接口并跑过迁移。
+
+1. 在主后台网页「服务令牌」里创建一个，用途选「群聊服务」，把令牌直接写进群聊机器的 `.env`。
+2. 在群聊机器上建目录并放好源码、`.env`：
+
+```bash
+sudo install -d -m 755 /srv/hb-chat
+sudo install -d -m 700 /srv/hb-chat/backups
+```
+
+3. 从群聊机器确认能连到主后台（换成真实内网地址，期望输出 401）：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://<主服务器内网地址>:5002/api/internal/v1/chat/tokens/verify
+```
+
+4. 在 `/srv/hb-chat/BlazorApp.Chat` 里依次执行：构建、起数据库、跑迁移、起服务。
+
+```bash
+sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml build
+```
+
+```bash
+sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml up -d postgres
+```
+
+```bash
+sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml run --rm chat --schema=migrate
+```
+
+```bash
+sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml up -d chat
+```
+
+5. 按 Nginx 片段文件头的说明，在主服务器给**两个入口域名**都加上转发，并做里面的自测。
+6. 配好第 7 节的备份，手动跑一次，再做一次第 8 节的恢复演练。
+
+## 5. 图片和语音的 COS 桶
+
+- 新加坡地域的**私有桶**，只给群聊用。**不要开版本控制**：开了以后「删除」只是盖一层，撤回和过期的文件其实还在。
+- 子账号密钥只授这个桶 `chat/` 前缀的 `PutObject`、`GetObject`、`HeadObject`、`DeleteObject`，和备份用的那个密钥分开。
+- 过期文件由群聊服务自己删（图片和语音 90 天），不用给 `chat/` 配生命周期规则。
+- 填好 `.env` 的 `HBCHAT_COS_*` 四项后重新 `up -d chat`，启动日志里不应再有「没有配置对象存储」。
+
+## 6. 升级和回滚
+
+避开营业时间：在机器上构建镜像会占满 CPU。
+
+1. 先留住现在的镜像：
+
+```bash
+sudo docker tag hb-chat:local "hb-chat:rollback-$(date +%Y%m%d%H%M%S)"
+```
+
+2. 手动跑一次备份（第 7 节）。
+3. 覆盖源码目录，重复第 4 节第 4 步里的构建、迁移、`up -d chat`。迁移没有新内容时会写「没有需要执行的迁移」。
+4. 检查 `/chat-api/health`。
+
+服务启动时只检查表结构，不会自动改：
+
+| 日志里的代码 | 意思 | 怎么办 |
+| --- | --- | --- |
+| `CHAT_SCHEMA_OUTDATED` | 有迁移没执行 | 跑 `--schema=migrate` |
+| `CHAT_SCHEMA_CHANGED` | 执行过的迁移文件被改了 | 恢复原文件，改动另开新编号。不要去改库里的登记 |
+
+**回滚**：把回滚标签重新打成 `hb-chat:local`，再 `up -d --no-build chat`。表结构不跟着退，旧程序遇到更新的表结构允许启动，所以每个新迁移都必须保证上一版程序还能用：先加列，下一版再删列。
+
+## 7. 每晚备份
+
+`scripts/ops/chat/backup_chat_db.py`（只用 Python 标准库，3.10 以上）：导出 → 核对 → 传 COS 私有桶的 `db-backups/` → 删掉本机 7 天前的。COS 上保留 30 天，用桶的生命周期规则配，前缀 `db-backups/`。
+
+`/srv/hb-chat/backup.env`（权限 600），子账号密钥只授这个前缀的 `PutObject`：
+
+```text
+HBCHAT_BACKUP_COS_BUCKET=
+HBCHAT_BACKUP_COS_REGION=ap-singapore
+HBCHAT_BACKUP_COS_SECRET_ID=
+HBCHAT_BACKUP_COS_SECRET_KEY=
+```
+
+`/etc/cron.d/hb-chat-backup`（17:30 UTC = 门店时间凌晨，先用 `timedatectl` 确认机器是 UTC）：
+
+```text
+30 17 * * * root python3 /srv/hb-chat/backup_chat_db.py >> /var/log/hb-chat-backup.log 2>&1
+```
+
+**备份失败现在没有自动提醒**，只写在日志里。上线后每周看一次：
+
+```bash
+sudo tail -n 20 /var/log/hb-chat-backup.log
+```
+
+机器坏了要从前一晚的备份恢复，最多丢一天的聊天记录。
+
+## 8. 恢复演练
+
+恢复到一个临时库里核对，不动正在用的库：
+
+```bash
+sudo docker exec hb-chat-postgres createdb -U postgres -O hbchat hbchat_restore_check
+```
+
+```bash
+sudo docker exec -i hb-chat-postgres pg_restore -U postgres --exit-on-error -d hbchat_restore_check < /srv/hb-chat/backups/<备份文件名>
+```
+
+```bash
+sudo docker exec hb-chat-postgres psql -U postgres -d hbchat_restore_check -c "SELECT count(*), max(created_at) FROM message"
+```
+
+```bash
+sudo docker exec hb-chat-postgres dropdb -U postgres hbchat_restore_check
+```
+
+真要用备份替换正式库时，先停 `hb-chat`、再导一份当前的库，然后恢复到新库名，核对无误后再改名切换，旧库留到确认没问题为止。
+
+## 9. 常见情况
+
+| 现象 | 原因 | 怎么办 |
+| --- | --- | --- |
+| App 提示「暂时无法确认登录状态」，接口 503 `CHAT_AUTH_UNAVAILABLE` | 群聊服务连不上主后台，或服务令牌被撤销 | 看 `hb-chat` 日志里的原因。HTTP 401 / 403 是令牌问题；`HttpRequestException` 是网络不通。已经确认过登录的人不受影响，直到他的令牌到期 |
+| 停用的账号还能用几分钟 | 登录结论缓存 5 分钟 | 正常。要立刻生效就重启 `hb-chat` |
+| 日志反复出现「人员目录同步失败」 | 连不上主后台，或主后台返回的名单明显不对（空的、一次要停用一大半人）而被拒绝 | 聊天不受影响，沿用上一份。每 5 分钟自动重试。真的要一次停用一大半人时，先核对主后台的账号，再联系开发 |
+| 不能收发图片和语音，接口 503 `CHAT_STORAGE_UNAVAILABLE` | COS 没配，或连不上、被拒绝 | 启动日志有「没有配置对象存储」就是没配。日志里「对象存储返回 HTTP 403」是密钥或授权不对。文字聊天不受影响 |
+| 日志「清理过期文件失败」 | COS 连不上或没有删除权限 | 一小时后自动再试，没删掉的不会漏。一直失败就查子账号有没有 `DeleteObject` |
+| 有人收不到推送 | 他正连着实时通道、开了免打扰、2 分钟内推过一条、手机没有谷歌服务，或主后台推送总开关关着 | 日志「主后台拒绝了推送」是请求不被接受，要联系开发；「推送暂时发不出去」会自动再试，超过 2 分钟放弃 |
+| 健康检查 503 | 数据库连不上 | 看 `hb-chat-postgres` 的状态和日志 |
+
+日志里不写消息内容、登录令牌和密钥；排障时也不要临时加上。
+
+## 10. 本机跑测试
+
+需要 Docker。脚本会起一个临时 PostgreSQL，跑完删掉：
+
+```bash
+scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tests
+```

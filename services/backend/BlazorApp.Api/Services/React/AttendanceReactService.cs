@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.Chat;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
@@ -38,6 +39,8 @@ namespace BlazorApp.Api.Services.React
         private readonly IAuthorizationService? _authorizationService;
         // 审批推送（提交 / 结果 / 失效撤回）。可选依赖：为 null 时所有推送逻辑静默跳过，行为与未接入通知平台时完全一致。
         private readonly IAttendanceApprovalNotifier? _approvalNotifier;
+        // 打卡有变化时告诉群聊服务重新查是否在班（对讲靠它及时关）。可选依赖：为 null 或没配群聊服务时什么都不做。
+        private readonly IChatPunchChangeNotifier? _chatPunchChangeNotifier;
 
         public AttendanceReactService(
             SqlSugarContext context,
@@ -51,7 +54,8 @@ namespace BlazorApp.Api.Services.React
             AttendanceQrKeyProtector? attendanceQrKeyProtector = null,
             AttendancePunchAuthorizationProtector? punchAuthorizationProtector = null,
             IAuthorizationService? authorizationService = null,
-            IAttendanceApprovalNotifier? approvalNotifier = null
+            IAttendanceApprovalNotifier? approvalNotifier = null,
+            IChatPunchChangeNotifier? chatPunchChangeNotifier = null
         )
         {
             _db = context.Db;
@@ -68,6 +72,7 @@ namespace BlazorApp.Api.Services.React
                 ?? throw new ArgumentNullException(nameof(punchAuthorizationProtector));
             _authorizationService = authorizationService;
             _approvalNotifier = approvalNotifier;
+            _chatPunchChangeNotifier = chatPunchChangeNotifier;
         }
 
         public async Task<ApiResponse<List<AttendanceScheduleDto>>> GetSchedulesAsync(
@@ -1296,6 +1301,7 @@ namespace BlazorApp.Api.Services.React
                     request.MealDeclaration);
             }
             await _db.Ado.CommitTranAsync();
+            _chatPunchChangeNotifier?.NotifyPunchChanged(userGuid);
             if (mealClaim?.Status == AttendanceMealBreakRules.ClaimStatusPending)
             {
                 // 声明「没休息」产生了待审的用餐加工时审批：事务已提交，通知审批人；推送失败只记日志，打卡照常成功。
@@ -1759,6 +1765,11 @@ namespace BlazorApp.Api.Services.React
             if (adjustment!.Status == "Pending")
             {
                 await NotifyApprovalSubmittedAsync("PunchAdjustment", adjustment.AdjustmentGuid);
+            }
+            else
+            {
+                // 直接生效的补卡已经改了打卡记录；待审的还没改，等审批通过时再通知。
+                _chatPunchChangeNotifier?.NotifyPunchChanged(adjustment.UserGuid);
             }
 
             return ApiResponse<AttendancePunchAdjustmentDto>.OK(
@@ -3244,6 +3255,11 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            if (adjustment?.Status == "Applied")
+            {
+                _chatPunchChangeNotifier?.NotifyPunchChanged(adjustment.UserGuid);
+            }
+
             // 走到这里审批已通过 / 驳回且事务已提交（所有失败分支都已 return / throw）：
             // 通知申请人结果并撤回审批人手里的待办。系统派生类（打卡 / 加班 / 漏下班）不推；推送失败只记日志。
             await NotifyApprovalDecidedAsync(model);
@@ -4190,19 +4206,25 @@ namespace BlazorApp.Api.Services.React
         /// </summary>
         internal static string ResolveUnscheduledNextPunchType(IEnumerable<AttendancePunch> punches)
         {
+            var last = ResolveLastEffectivePunch(punches);
+            return last != null && last.PunchType.Equals("ClockIn", StringComparison.OrdinalIgnoreCase)
+                ? "ClockOut"
+                : "ClockIn";
+        }
+
+        /// <summary>最后一张有效卡：排除已被补卡替换的原卡，按真实 UTC 先后，同一时刻用 Id 兜底；没有卡时为空。</summary>
+        internal static AttendancePunch? ResolveLastEffectivePunch(IEnumerable<AttendancePunch> punches)
+        {
             var rows = punches.ToList();
             var superseded = rows
                 .Where(item => !string.IsNullOrWhiteSpace(item.SupersedesPunchGuid))
                 .Select(item => item.SupersedesPunchGuid!)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var last = rows
+            return rows
                 .Where(item => !superseded.Contains(item.PunchGuid))
                 .OrderBy(item => item.PunchTimeUtc)
                 .ThenBy(item => item.Id)
                 .LastOrDefault();
-            return last != null && last.PunchType.Equals("ClockIn", StringComparison.OrdinalIgnoreCase)
-                ? "ClockOut"
-                : "ClockIn";
         }
 
         private static int CountEffectiveStoreSegments(IEnumerable<AttendancePunch> punches)

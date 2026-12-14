@@ -1,0 +1,240 @@
+using System.Net;
+using System.Text.Json;
+using BlazorApp.Chat.Tests.Infrastructure;
+
+namespace BlazorApp.Chat.Tests;
+
+public sealed class MessageTests
+{
+    [Fact]
+    public async Task 并发发送_序号不重不漏()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam", "ava", "zoe");
+        var clients = new[] { "mia", "liam", "ava", "zoe" }.Select(scenario.As).ToList();
+
+        var sent = await Task.WhenAll(Enumerable.Range(0, 40).Select(i => clients[i % 4].SayAsync(group, $"第 {i} 条")));
+
+        // 第 1 条是建群的系统消息。
+        Assert.Equal(
+            Enumerable.Range(2, 40).Select(seq => (long)seq), sent.Select(message => message.GetProperty("seq").GetInt64()).Order());
+    }
+
+    [Fact]
+    public async Task 同一个编号重发_只存一条_返回原来的()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia", "liam");
+        var other = await scenario.CreateGroupAsync("liam");
+        var liam = scenario.As("liam");
+        var request = new { clientMessageId = "m1", kind = "text", body = "价签打好了" };
+
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 5).Select(_ => liam.PostAsync($"conversations/{group}/messages", request)));
+        Assert.Single(results.Select(message => message.GetProperty("id").GetString()).Distinct());
+        Assert.Equal(2L, await scenario.Database.ScalarAsync<long>($"SELECT last_seq FROM conversation WHERE id = '{group}'"));
+
+        // 重试时刚好开了禁言，也算发成功。
+        await scenario.Database.ExecuteAsync("UPDATE conversation SET muted_all = true WHERE kind = 'store'");
+        await liam.PostAsync($"conversations/{group}/messages", request);
+        await liam.FailAsync(
+            HttpMethod.Post, $"conversations/{group}/messages", new { clientMessageId = "m2", kind = "text", body = "x" },
+            HttpStatusCode.Forbidden, ChatErrorCodes.SendNotAllowed);
+        // 店长在禁言时照样能发。
+        await scenario.As("mia").SayAsync(group, "禁言中");
+
+        await liam.FailAsync(
+            HttpMethod.Post, $"conversations/{other}/messages", request, HttpStatusCode.Conflict, ChatErrorCodes.DuplicateClientMessage);
+    }
+
+    [Fact]
+    public async Task 不在群里的人看不到也发不了_总部不在群里也发不了()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia", "liam");
+        var id = (await scenario.As("liam").SayAsync(group, "x")).GetProperty("id").GetString();
+
+        // 总部不在群里时能看消息（留记录，见 ManagementTests），其他的一样不行。
+        await scenario.As("zoe").FailAsync(
+            HttpMethod.Get, $"conversations/{group}/messages", null, HttpStatusCode.NotFound, ChatErrorCodes.ConversationNotFound);
+        foreach (var user in new[] { "zoe", "hq" })
+        {
+            var client = scenario.As(user);
+            foreach (var (method, path, body) in new (HttpMethod, string, object?)[]
+                     {
+                         (HttpMethod.Post, $"conversations/{group}/messages", new { clientMessageId = "a", kind = "text", body = "x" }),
+                         (HttpMethod.Post, $"conversations/{group}/read", new { seq = 1 }),
+                         (HttpMethod.Patch, $"conversations/{group}/me", new { pinned = true }),
+                         (HttpMethod.Post, $"messages/{id}/recall", null),
+                     })
+            {
+                await client.FailAsync(method, path, body, HttpStatusCode.NotFound, ChatErrorCodes.ConversationNotFound);
+            }
+        }
+
+        await scenario.As("liam").FailAsync(
+            HttpMethod.Post, $"messages/{Guid.NewGuid()}/recall", null, HttpStatusCode.NotFound, ChatErrorCodes.MessageNotFound);
+    }
+
+    [Fact]
+    public async Task 未读和已读人数_发消息算读过前面的_已读位置不后退也不超前()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam", "ava");
+        var (mia, liam, ava) = (scenario.As("mia"), scenario.As("liam"), scenario.As("ava"));
+        await mia.SayAsync(group, "一");
+        await mia.SayAsync(group, "二");
+        Assert.Equal(3, await UnreadAsync(liam, group));
+        Assert.Equal(0, await UnreadAsync(mia, group));
+
+        var read = await liam.PostAsync($"conversations/{group}/read", new { seq = 2 });
+        Assert.Equal((2, 1), (read.GetProperty("lastReadSeq").GetInt64(), read.GetProperty("unreadCount").GetInt64()));
+        await liam.PostAsync($"conversations/{group}/read", new { seq = 1 });
+        Assert.Equal(1, await UnreadAsync(liam, group));
+
+        // 报一个还不存在的序号，以后的新消息仍然算未读。
+        await liam.PostAsync($"conversations/{group}/read", new { seq = 999 });
+        await ava.SayAsync(group, "三");
+        Assert.Equal(1, await UnreadAsync(liam, group));
+
+        // 后来才进群的人不算已读。
+        await scenario.As("hq").PostAsync($"conversations/{group}/members", new { userGuids = new[] { "zoe" } });
+        var items = (await mia.GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal([null, 2L, 2L, null, null], items.Select(item => item.GetProperty("readCount") is { ValueKind: JsonValueKind.Number } count ? count.GetInt64() : (long?)null));
+    }
+
+    [Fact]
+    public async Task 翻页_补缺口_群内搜索()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia");
+        var mia = scenario.As("mia");
+        foreach (var i in Enumerable.Range(2, 8))
+        {
+            await mia.SayAsync(group, $"第 {i} 条{(i % 4 == 0 ? " 100%棉" : "")}");
+        }
+
+        await mia.PostAsync($"conversations/{group}/messages", new
+        {
+            clientMessageId = "p", kind = "product",
+            product = new { productCode = "P1", itemNumber = "XM-20418", name = "圣诞彩灯 20m", storeCode = "1001", price = 12.99 },
+        });
+
+        Assert.Equal(("7,8,9,10", true), await PageAsync("?limit=4"));
+        Assert.Equal(("1,2,3", false), await PageAsync("?limit=4&beforeSeq=4"));
+        Assert.Equal(("4,5,6", true), await PageAsync("?limit=3&afterSeq=3"));
+        Assert.Equal(("", false), await PageAsync("?afterSeq=10"));
+        Assert.Equal(("4,8", false), await PageAsync("?keyword=0%25"));
+        Assert.Equal(("10", false), await PageAsync("?keyword=xm-204"));
+        await mia.FailAsync(
+            HttpMethod.Get, $"conversations/{group}/messages?beforeSeq=1&afterSeq=1", null, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+
+        // App 多传的价格不存。
+        Assert.DoesNotContain("12.99", await scenario.Database.ScalarAsync<string>("SELECT payload::text FROM message WHERE kind = 'product'"));
+
+        async Task<(string, bool)> PageAsync(string query)
+        {
+            var page = await mia.GetAsync($"conversations/{group}/messages{query}");
+            return (string.Join(',', page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("seq").GetInt64())),
+                page.GetProperty("hasMore").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task 引用和提到_撤回后内容_引用_提醒都看不到()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var (mia, liam) = (scenario.As("mia"), scenario.As("liam"));
+        // 不在群里的 zoe 和自己不会被记成提到。
+        var first = await mia.SayAsync(group, "@Liam 仓库还有 240", new[] { "liam", "zoe", "mia" });
+        Assert.Equal("liam", Assert.Single(first.GetProperty("mentions").EnumerateArray()).GetProperty("userGuid").GetString());
+        var reply = await liam.SayAsync(group, "好的", replyToSeq: 2);
+        Assert.Equal("@Liam 仓库还有 240", reply.GetProperty("replyTo").GetProperty("text").GetString());
+        Assert.Equal("Mia", reply.GetProperty("replyTo").GetProperty("sender").GetProperty("displayName").GetString());
+        await mia.SayAsync(group, "@Liam 再看一下", new[] { "liam" });
+
+        var id = first.GetProperty("id").GetString();
+        await mia.PostAsync($"messages/{id}/recall");
+        var again = await mia.PostAsync($"messages/{id}/recall");
+        Assert.Equal(JsonValueKind.Null, again.GetProperty("body").ValueKind);
+        Assert.Equal("Mia", again.GetProperty("recalledBy").GetProperty("displayName").GetString());
+        Assert.Empty(again.GetProperty("mentions").EnumerateArray());
+
+        var items = (await liam.GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().ToList();
+        Assert.True(items[2].GetProperty("replyTo").GetProperty("recalled").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, items[2].GetProperty("replyTo").GetProperty("text").ValueKind);
+        await liam.FailAsync(
+            HttpMethod.Post, $"conversations/{group}/messages", new { clientMessageId = "r", kind = "text", body = "x", replyToSeq = 2 },
+            HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+    }
+
+    [Fact]
+    public async Task 撤回权限_自己两分钟内_店长不限时间并留记录()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var storeGroup = await scenario.CreateStoreGroupAsync("mia", "liam", "ava");
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var liam = scenario.As("liam");
+        var old = (await liam.SayAsync(storeGroup, "旧消息")).GetProperty("id").GetString();
+        var inGroup = (await liam.SayAsync(group, "普通群")).GetProperty("id").GetString();
+        await scenario.Database.ExecuteAsync("UPDATE message SET created_at = created_at - interval '3 minutes'");
+
+        await liam.FailAsync(HttpMethod.Post, $"messages/{old}/recall", null, HttpStatusCode.Conflict, ChatErrorCodes.RecallExpired);
+        await scenario.As("ava").FailAsync(HttpMethod.Post, $"messages/{old}/recall", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        // 店长只管自己店的门店群，普通群里不能撤别人的。
+        await scenario.As("mia").FailAsync(HttpMethod.Post, $"messages/{inGroup}/recall", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+
+        await scenario.As("mia").PostAsync($"messages/{old}/recall");
+        Assert.Equal("mia/liam", await scenario.Database.ScalarAsync<string>(
+            "SELECT actor_guid || '/' || target_guid FROM audit_log WHERE action = 'message_recalled'"));
+        var system = await scenario.Database.ScalarAsync<Guid>("SELECT id FROM message WHERE kind = 'system' LIMIT 1");
+        await scenario.As("mia").FailAsync(
+            HttpMethod.Post, $"messages/{system}/recall", null, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+    }
+
+    [Fact]
+    public async Task 十秒内第21条被拒_别人不受影响()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var liam = scenario.As("liam");
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => liam.SayAsync(group, $"{i}")));
+
+        await liam.FailAsync(
+            HttpMethod.Post, $"conversations/{group}/messages", new { clientMessageId = "x", kind = "text", body = "x" },
+            HttpStatusCode.TooManyRequests, ChatErrorCodes.TooManyRequests);
+        await scenario.As("mia").SayAsync(group, "我可以");
+    }
+
+    [Theory]
+    [InlineData("""{"kind":"text","body":"x"}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"text","body":"   "}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"system","body":"x"}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"product"}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"order","order":{"orderNo":"1"}}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"text","body":"x","replyToSeq":99}""")]
+    [InlineData("""{"clientMessageId":"a","kind":"text","body":"x","replyToSeq":1}""")]
+    public async Task 消息内容不对_400_不占序号(string body)
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia");
+        await scenario.As("mia").FailAsync(
+            HttpMethod.Post, $"conversations/{group}/messages", body, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+        Assert.Equal(1L, await scenario.Database.ScalarAsync<long>($"SELECT last_seq FROM conversation WHERE id = '{group}'"));
+    }
+
+    [Fact]
+    public async Task 文字最长2000字()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia");
+        await scenario.As("mia").SayAsync(group, new string('字', 2000));
+        await scenario.As("mia").FailAsync(
+            HttpMethod.Post, $"conversations/{group}/messages", new { clientMessageId = "a", kind = "text", body = new string('字', 2001) },
+            HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+    }
+
+    private static async Task<long> UnreadAsync(ChatClient client, string conversationId) =>
+        (await client.GetAsync($"conversations/{conversationId}")).GetProperty("conversation").GetProperty("unreadCount").GetInt64();
+}

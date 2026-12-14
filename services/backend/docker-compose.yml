@@ -49,6 +49,10 @@ services:
       - BrowserExtension__SafariStoreUrl=${BROWSER_EXTENSION_SAFARI_STORE_URL:-https://apps.apple.com/au/app/hb-supplier-order/id6803740010}
       # WPF 更新检查密钥只从服务器 .env 注入，禁止写入仓库。
       - WpfAppUpdate__CheckApiKey=${WPF_APP_UPDATE_CHECK_API_KEY:?required}
+      # 员工 App 群聊服务：打卡变化后通知它重新查在班。地址填群聊机器的内网地址，密钥与那台机器的 HBCHAT_INTERNAL_KEY 一致。
+      # 任一为空就什么都不发，打卡不受影响，所以主后台可以先上线。
+      - ChatService__BaseUrl=${CHAT_SERVICE_BASE_URL:-}
+      - ChatService__InternalKey=${CHAT_SERVICE_INTERNAL_KEY:-}
       # MYOB 对接（阶段 0）：Client Id / Secret / 回调地址只从服务器 .env 注入，禁止写入仓库。
       # 三项任一为空时 MyobOptions.IsConfigured=false，Web 页只提示「未配置」，不影响其他功能；
       # RedirectUri 必须与 MYOB 开发者后台登记的完全一致（https://hotbargain.vip/api/myob/oauth/callback）。

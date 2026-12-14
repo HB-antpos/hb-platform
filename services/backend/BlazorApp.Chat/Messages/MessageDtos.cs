@@ -1,0 +1,60 @@
+using System.Text.Json;
+
+namespace BlazorApp.Chat.Messages;
+
+internal static class MessageKinds
+{
+    public const string Text = "text";
+    public const string Image = "image";
+    public const string Voice = "voice";
+    public const string Product = "product";
+    public const string Order = "order";
+    public const string System = "system";
+}
+
+public sealed record PersonDto(string UserGuid, string DisplayName);
+
+/// <param name="Body">文字消息的内容；撤回后为空。</param>
+/// <param name="Payload">图片、语音、商品卡片、订货单、系统消息的附加数据；撤回后为空。</param>
+/// <param name="ReadCount">多少人已读，只有自己发的消息才有。</param>
+public sealed record MessageDto(
+    Guid Id,
+    Guid ConversationId,
+    long Seq,
+    string Kind,
+    PersonDto? Sender,
+    string? ClientMessageId,
+    string? Body,
+    JsonElement? Payload,
+    ReplyDto? ReplyTo,
+    IReadOnlyList<PersonDto> Mentions,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? RecalledAt,
+    PersonDto? RecalledBy,
+    long? ReadCount);
+
+/// <summary>被引用的消息，现查现拼：原消息撤回后这里也看不到内容。</summary>
+/// <param name="Text">文字的前 100 个字，或商品名称。</param>
+public sealed record ReplyDto(long Seq, string Kind, PersonDto? Sender, string? Text, bool Recalled);
+
+/// <summary>按序号从小到大。</summary>
+public sealed record MessagePage(IReadOnlyList<MessageDto> Items, bool HasMore);
+
+public sealed record SendMessageRequest(
+    string? ClientMessageId,
+    string? Kind,
+    string? Body,
+    Guid? AttachmentId,
+    ProductCard? Product,
+    OrderCard? Order,
+    long? ReplyToSeq,
+    IReadOnlyList<string>? Mentions);
+
+/// <summary>不存价格和库存：看的人打开时用自己的身份向主后台现查。</summary>
+public sealed record ProductCard(string? ProductCode, string? ItemNumber, string? Name, string? StoreCode);
+
+public sealed record OrderCard(string? OrderGuid, string? OrderNo);
+
+public sealed record MarkReadRequest(long Seq);
+
+public sealed record MarkReadResult(long LastReadSeq, long UnreadCount);

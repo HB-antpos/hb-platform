@@ -31,6 +31,10 @@ import { fetchLogBadgeSummary } from "@/modules/legacy-employee-logs/api";
 import { legacyLogBadgeQueryKey, resolveLogBadgeLevel, shouldFetchLogBadge } from "@/modules/legacy-employee-logs/badge";
 import { LEGACY_LOG_SOURCE_ENABLED } from "@/modules/legacy-employee-logs/logic";
 import { subscribeLegacyLogReviewed } from "@/modules/legacy-employee-logs/review-events";
+import { filterChatRoutes } from "@/modules/chat/access";
+import { useChatAccess } from "@/modules/chat/hooks";
+import { CHAT_ROUTE_NAME } from "@/modules/chat/routes";
+import { useChatSession } from "@/modules/chat/session";
 import { usePushRegistration } from "@/modules/push/use-push-registration";
 import { shouldHidePrimaryTabBar } from "@/modules/navigation/primary-navigation";
 import { usePriceTaskOverview } from "@/modules/price-updates/use-price-task-overview";
@@ -416,21 +420,23 @@ export default function ShellLayout() {
     }),
     [currentUser?.permissions, currentUser?.roleNames, navigationItems, sessionKind]
   );
+  const chatAllowed = useChatAccess();
   const orderedVisibleRouteNames = useMemo(
-    () => filterVersionManagementRoutes(filterEmployeeProfileReviewRouteNames(
+    () => filterChatRoutes(filterVersionManagementRoutes(filterEmployeeProfileReviewRouteNames(
       getVisibleTabRouteNames({
         routeNames: accountRouteNames,
         isDeviceMode,
         canViewAttendanceManagement,
       }),
       employeeProfileReviewAccess.allowed
-    ), versionManagementAllowed),
+    ), versionManagementAllowed), chatAllowed),
     [
       accountRouteNames,
       canViewAttendanceManagement,
       employeeProfileReviewAccess.allowed,
       versionManagementAllowed,
       isDeviceMode,
+      chatAllowed,
     ]
   );
   const visibleRouteNames = useMemo(
@@ -539,6 +545,10 @@ export default function ShellLayout() {
     canViewLegacy: canViewLegacyLogs,
     canViewPos: canViewPosAudits,
   });
+  // 群聊：前台保持一条实时连接，底部页签的未读数才能及时更新。要先改密码的账号不连。
+  const chatUnreadCount = useChatSession(
+    navigationReady && !mustChangePassword && visibleRouteNames.has(CHAT_ROUTE_NAME)
+  );
   const queryClient = useQueryClient();
   const legacyLogBadgeQuery = useQuery({
     queryKey: legacyLogBadgeQueryKey(userGuid),
@@ -694,6 +704,7 @@ export default function ShellLayout() {
         newProductKindCount,
         faceHitUnreadCount: faceHitUnreadEnabled ? (faceHitUnreadQuery.data ?? 0) : 0,
         legacyLogBadgeLevel: legacyLogBadgeEnabled ? resolveLogBadgeLevel(legacyLogBadgeQuery.data) : null,
+        chatUnreadCount,
         isDeviceMode,
         isWarehouseStaffOnly,
       }}

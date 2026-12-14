@@ -483,6 +483,16 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                RouteName = "chat",
+                TitleKey = "tabs.chat",
+                Icon = "forum-outline",
+                // 群聊：移动端放在底部页签。旧版 App 不认识这个路由会自动忽略；装了新 JS 的旧安装包由 App 自己隐藏。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                Permission = Permissions.Chat.Use,
+                Order = 55,
+            },
+            new()
+            {
                 RouteName = "attendance-management",
                 TitleKey = "tabs.attendanceManagement",
                 Icon = "calendar-clock",

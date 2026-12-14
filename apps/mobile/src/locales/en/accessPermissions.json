@@ -36,6 +36,7 @@
     "排班考勤": "Rosters and attendance",
     "本地进货管理": "Local supplier invoices",
     "澳洲供应商": "Australian suppliers",
+    "群聊": "Group chat",
     "用户管理": "User management",
     "系统管理": "System management",
     "角色管理": "Role management",
@@ -378,6 +379,26 @@
     "PosMessages.Send": {
       "name": "Send POS screen messages",
       "description": "In the app (POS Screen Messages), send messages to store POS devices and withdraw them."
+    },
+    "Chat.Use": {
+      "name": "Use group chat",
+      "description": "In the app (Group Chat), see the groups you are in and send and read messages."
+    },
+    "Chat.ManageMembers": {
+      "name": "Manage group members",
+      "description": "In the app (Group Chat), add and remove people in groups you are in. Store managers can only add people from stores they manage."
+    },
+    "Chat.ManageStoreGroup": {
+      "name": "Manage the store group",
+      "description": "In the app (Group Chat), manage your store group: post announcements, mute everyone and withdraw other people's messages."
+    },
+    "Chat.Admin": {
+      "name": "Manage all group chats",
+      "description": "In the app (Group Chat), create and close groups, post in announcement groups, and view and manage every group. Does not allow listening to store intercom remotely."
+    },
+    "Chat.Intercom": {
+      "name": "Use store intercom",
+      "description": "In the app (Group Chat), use the intercom in your store group after clocking in. Also needs Use group chat."
     },
     "SalesOrders.View": {
       "name": "View POS orders",

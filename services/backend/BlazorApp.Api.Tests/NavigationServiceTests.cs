@@ -1142,7 +1142,8 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(54, menu.Count); // +1 收银屏消息（pos-messages）
+        Assert.Equal(55, menu.Count); // +1 收银屏消息（pos-messages） +1 群聊（chat）
+        Assert.Contains(menu, item => item.RouteName == "chat");
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
         Assert.Contains(menu, item => item.RouteName == "device-agent");
         Assert.Contains(menu, item => item.RouteName == "packing");
@@ -1187,6 +1188,20 @@ public class NavigationServiceTests
         Assert.DoesNotContain(menu, item => item.RouteName == "attendance");
         Assert.Contains(menu, item => item.RouteName == "local-supplier-invoices");
         Assert.Contains(menu, item => item.RouteName == "warehouse");
+    }
+
+    [Fact]
+    public void BuildAppMenu_ShowsChatOnlyWithChatUsePermission()
+    {
+        var chatUser = CreateUser(new Claim("permission", Permissions.Chat.Use));
+        // 只有拉人、管群或对讲权限也进不了群聊：群聊服务的每个接口都先要 Chat.Use。
+        var otherUser = CreateUser(
+            new Claim("permission", Permissions.Chat.Admin),
+            new Claim("permission", Permissions.Chat.Intercom));
+
+        var item = Assert.Single(_service.BuildAppMenu(chatUser), item => item.RouteName == "chat");
+        Assert.Equal("tabs.chat", item.TitleKey);
+        Assert.DoesNotContain(_service.BuildAppMenu(otherUser), item => item.RouteName == "chat");
     }
 
     [Fact]

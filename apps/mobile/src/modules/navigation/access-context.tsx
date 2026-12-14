@@ -28,6 +28,8 @@ export interface AppNavigationAccessValue {
    * 否则有待核查的异常 → "warning"（橙），否则 null。用于工作台入口、折叠分组头与底部「工作台」页签。
    */
   legacyLogBadgeLevel: LogBadgeLevel | null;
+  /** 群聊未读消息数（不含免打扰的群），用于底部「群聊」页签。不能用群聊时为 0。 */
+  chatUnreadCount: number;
   isDeviceMode: boolean;
   isWarehouseStaffOnly: boolean;
 }

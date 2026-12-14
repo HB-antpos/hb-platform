@@ -1,0 +1,92 @@
+using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Auth;
+using BlazorApp.Chat.Conversations;
+using BlazorApp.Chat.Directory;
+using BlazorApp.Chat.Messages;
+
+namespace BlazorApp.Chat;
+
+/// <summary><c>/chat-api/v1</c> 下的接口。全部要求账号启用并且有「使用群聊」权限。</summary>
+internal static class ChatEndpoints
+{
+    public static void Map(RouteGroupBuilder v1)
+    {
+        v1.MapGet("/me", (HttpContext http) =>
+        {
+            var user = http.GetChatUser();
+            return ChatResponse.Ok(new
+            {
+                user.UserGuid,
+                user.DisplayName,
+                user.StoreCodes,
+                user.PrimaryStoreCodes,
+                user.CanManageMembers,
+                user.CanManageStoreGroup,
+                user.IsAdmin,
+            });
+        });
+        v1.MapGet("/unread-summary", async (HttpContext http, ConversationService service, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetUnreadSummaryAsync(http.GetChatUser(), ct)));
+
+        v1.MapGet("/directory/users", async (
+            HttpContext http, DirectoryQueries directory, string? storeCode, string? keyword, Guid? conversationId, CancellationToken ct) =>
+            ChatResponse.Ok(await directory.GetUsersAsync(http.GetChatUser(), storeCode, keyword, conversationId, ct)));
+        v1.MapGet("/directory/stores", async (HttpContext http, DirectoryQueries directory, CancellationToken ct) =>
+            ChatResponse.Ok(await directory.GetStoresAsync(http.GetChatUser(), ct)));
+
+        v1.MapGet("/conversations", async (
+            HttpContext http, ConversationService service, string? keyword, bool? all, CancellationToken ct) =>
+            ChatResponse.Ok(await service.ListAsync(http.GetChatUser(), keyword, all ?? false, ct)));
+        v1.MapPost("/conversations", async (
+            HttpContext http, ConversationService service, CreateConversationRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.CreateAsync(http.GetChatUser(), request, ct)));
+
+        var conversation = v1.MapGroup("/conversations/{id:guid}");
+        conversation.MapGet("", async (HttpContext http, ConversationService service, Guid id, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetAsync(http.GetChatUser(), id, ct)));
+        conversation.MapPatch("", async (
+            HttpContext http, ConversationService service, Guid id, UpdateConversationRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.UpdateAsync(http.GetChatUser(), id, request, ct)));
+        conversation.MapDelete("", async (HttpContext http, ConversationService service, Guid id, CancellationToken ct) =>
+        {
+            await service.DissolveAsync(http.GetChatUser(), id, ct);
+            return ChatResponse.Ok<object?>(null);
+        });
+        conversation.MapPost("/members", async (
+            HttpContext http, ConversationService service, Guid id, AddMembersRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.AddMembersAsync(http.GetChatUser(), id, request, ct)));
+        conversation.MapDelete("/members/{userGuid}", async (
+            HttpContext http, ConversationService service, Guid id, string userGuid, CancellationToken ct) =>
+            ChatResponse.Ok(await service.RemoveMemberAsync(http.GetChatUser(), id, userGuid, ct)));
+        conversation.MapPost("/leave", async (HttpContext http, ConversationService service, Guid id, CancellationToken ct) =>
+        {
+            await service.LeaveAsync(http.GetChatUser(), id, ct);
+            return ChatResponse.Ok<object?>(null);
+        });
+        conversation.MapPatch("/me", async (
+            HttpContext http, ConversationService service, Guid id, UpdateMySettingsRequest request, CancellationToken ct) =>
+        {
+            await service.UpdateMySettingsAsync(http.GetChatUser(), id, request, ct);
+            return ChatResponse.Ok<object?>(null);
+        });
+
+        conversation.MapGet("/messages", async (
+            HttpContext http, MessageService service, Guid id, long? beforeSeq, long? afterSeq, int? limit, string? keyword,
+            string[]? kinds, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetPageAsync(http.GetChatUser(), id, beforeSeq, afterSeq, limit, keyword, kinds, ct)));
+        conversation.MapPost("/messages", async (
+            HttpContext http, MessageService service, Guid id, SendMessageRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.SendAsync(http.GetChatUser(), id, request, ct)));
+        conversation.MapPost("/read", async (
+            HttpContext http, MessageService service, Guid id, MarkReadRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.MarkReadAsync(http.GetChatUser(), id, request, ct)));
+        v1.MapPost("/messages/{id:guid}/recall", async (HttpContext http, MessageService service, Guid id, CancellationToken ct) =>
+            ChatResponse.Ok(await service.RecallAsync(http.GetChatUser(), id, ct)));
+
+        v1.MapPost("/attachments/presign", async (
+            HttpContext http, AttachmentService service, PresignRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.PresignAsync(http.GetChatUser(), request, ct)));
+        v1.MapGet("/attachments/{id:guid}/url", async (HttpContext http, AttachmentService service, Guid id, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetUrlAsync(http.GetChatUser(), id, ct)));
+    }
+}

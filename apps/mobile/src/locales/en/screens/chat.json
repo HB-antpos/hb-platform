@@ -1,0 +1,124 @@
+{
+  "title": "Group chat",
+  "me": "You",
+  "meInline": "you",
+  "unknownPerson": "Former staff",
+  "listSeparator": ", ",
+  "senderAndText": "{{name}}: {{text}}",
+  "notAllowed": "This account can't use group chat",
+  "connection": {
+    "offline": "Disconnected. Reconnecting…"
+  },
+  "list": {
+    "search": "Search groups or members",
+    "clearSearch": "Clear search",
+    "filters": {
+      "all": "All",
+      "unread": "Unread",
+      "mentioned": "@Me"
+    },
+    "tags": {
+      "announcement": "Notice",
+      "store": "Store"
+    },
+    "mentioned": "[@You]",
+    "muted": "Muted",
+    "unreadLabel": "{{count}} unread",
+    "empty": "No groups yet",
+    "emptyHint": "Once an admin creates your store group, your manager will add you.",
+    "emptyFilter": "No matching groups",
+    "loadFailed": "Couldn't load group chats"
+  },
+  "room": {
+    "memberCount": "{{count}} members",
+    "kinds": {
+      "store": "Store group",
+      "group": "Group",
+      "announcement": "Company notices"
+    },
+    "managerTag": "Manager",
+    "notice": "Group notice",
+    "noticeInline": "Notice: {{text}}",
+    "readBy": "Read by {{count}}",
+    "unread": "Unread",
+    "sending": "Sending",
+    "loadFailed": "Couldn't load messages",
+    "gone": "This group is no longer available",
+    "goneHint": "It was closed, or you are no longer a member.",
+    "empty": "No messages yet",
+    "newMessages": "New messages"
+  },
+  "composer": {
+    "placeholder": "Message",
+    "send": "Send",
+    "replyTo": "Replying to {{text}}",
+    "cancelReply": "Cancel reply",
+    "mutedAll": "Everyone is muted. Managers and head office can still post",
+    "announcementOnly": "Only head office can post here",
+    "notMember": "You're not in this group. View only"
+  },
+  "mention": {
+    "title": "Mention someone",
+    "search": "Search members",
+    "empty": "No members found"
+  },
+  "actions": {
+    "reply": "Reply",
+    "copy": "Copy",
+    "mention": "@{{name}}",
+    "recall": "Recall",
+    "copied": "Copied",
+    "retry": "Send again",
+    "discard": "Delete"
+  },
+  "kinds": {
+    "image": "[Photo]",
+    "voice": "[Voice]",
+    "product": "[Product]",
+    "order": "[Order]",
+    "system": "[Group update]",
+    "unsupported": "[Update the app to view this]"
+  },
+  "system": {
+    "created": "{{actor}} created the group with {{targets}}",
+    "membersAdded": "{{actor}} added {{targets}}",
+    "memberRemoved": "{{actor}} removed {{targets}}",
+    "memberLeft": "{{actor}} left the group",
+    "renamed": "{{actor}} renamed the group to “{{name}}”",
+    "mutedAllOn": "{{actor}} muted everyone",
+    "mutedAllOff": "{{actor}} unmuted everyone",
+    "noticeUpdated": "{{actor}} updated the group notice",
+    "noticeCleared": "{{actor}} cleared the group notice",
+    "unknown": "Group details changed"
+  },
+  "recalled": {
+    "own": "{{name}} recalled a message",
+    "byManager": "{{name}} recalled a message from {{sender}}",
+    "quoted": "The original message was recalled"
+  },
+  "time": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "weekdays": {
+      "0": "Sun",
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat"
+    }
+  },
+  "errors": {
+    "network": "No connection. Check your network and try again",
+    "unavailable": "Group chat is unavailable right now. Try again soon",
+    "unauthorized": "Your session has expired. Please sign in again",
+    "forbidden": "You don't have permission",
+    "conversationNotFound": "The group was closed, or you are no longer a member",
+    "messageNotFound": "This message no longer exists",
+    "sendNotAllowed": "You can't post right now",
+    "recallExpired": "Messages can only be recalled within 2 minutes",
+    "tooManyRequests": "You're sending too fast. Wait a few seconds",
+    "generic": "That didn't work. Please try again"
+  }
+}
