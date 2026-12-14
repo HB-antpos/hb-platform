@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BlazorApp.Api.Data;
 using BlazorApp.Api.Cache;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
@@ -45,13 +46,13 @@ public partial class SalesDashboardReactService
         try
         {
             var result = await read();
-            await db.Ado.CommitTranAsync();
+            await SnapshotTransaction.CommitAsync(db);
             return result;
         }
         catch
         {
             if (db.Ado.Transaction != null)
-                await db.Ado.RollbackTranAsync();
+                await SnapshotTransaction.RollbackAsync(db);
             throw;
         }
     }
