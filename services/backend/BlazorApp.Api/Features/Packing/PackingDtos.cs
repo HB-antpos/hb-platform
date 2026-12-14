@@ -149,6 +149,9 @@ public sealed class PackingCreateCartonRequestDto : PackingDestinationRequestDto
 
     /// <summary>可选关联的分店订货单（仓库按订货单装箱用）；分店一期不用。</summary>
     public string? OrderGuid { get; set; }
+
+    /// <summary>备注（选填，最多 200 字）。</summary>
+    public string? Remark { get; set; }
 }
 
 /// <summary>批量创建空箱标：去向字段同建箱（不传 = 未指定）；ClientRequestId 必填，重放不会重复建箱。</summary>
@@ -171,6 +174,15 @@ public sealed class PackingCartonGuidsRequestDto
 public sealed class PackingCreatePalletRequestDto : PackingDestinationRequestDto
 {
     public string? OwnerCode { get; set; }
+
+    /// <summary>备注（选填，最多 200 字）。</summary>
+    public string? Remark { get; set; }
+}
+
+public sealed class PackingRemarkRequestDto
+{
+    /// <summary>箱 / 托盘备注，最多 200 字；为空表示删掉备注。</summary>
+    public string? Remark { get; set; }
 }
 
 public sealed class PackingScanRequestDto
@@ -323,6 +335,11 @@ public class PackingCartonSummaryDto
     public DateTime? ReceivedAtUtc { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
 
+    /// <summary>最新修改人；建好后没人改过、或是加这一列之前改的且查不出是谁时为空。</summary>
+    public string? UpdatedByName { get; set; }
+
+    public string? Remark { get; set; }
+
     // ---- 空箱标（批量预打印）；普通箱 isBlank=false、batch* / activatedAtUtc 为空、labelPrintCount=0 ----
 
     /// <summary>未启用的空箱标：属于某批次且还没启用（没装过商品、没关联订单）。</summary>
@@ -364,8 +381,6 @@ public sealed class PackingCartonItemDto
 
 public sealed class PackingCartonDetailDto : PackingCartonSummaryDto
 {
-    public string? Remark { get; set; }
-
     /// <summary>最近改动的在前，装箱界面把刚扫入的商品置顶。</summary>
     public List<PackingCartonItemDto> Items { get; set; } = new();
 
@@ -373,6 +388,18 @@ public sealed class PackingCartonDetailDto : PackingCartonSummaryDto
     public string? ChangedProductCode { get; set; }
 
     /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 ProductCode 重新提交。</summary>
+    public List<PackingProductCandidateDto>? Candidates { get; set; }
+}
+
+/// <summary>只查不装的结果：认出的商品，以及它在这只箱里已有多少件（没装过为 0）。</summary>
+public sealed class PackingCartonLookupDto
+{
+    public string CartonGuid { get; set; } = string.Empty;
+    public PackingProductCandidateDto? Product { get; set; }
+    public int? MiddlePackageQuantity { get; set; }
+    public int QuantityInCarton { get; set; }
+
+    /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 productCode 重新查。</summary>
     public List<PackingProductCandidateDto>? Candidates { get; set; }
 }
 
@@ -500,6 +527,11 @@ public class PackingPalletSummaryDto
     public string? ReceivedByName { get; set; }
     public DateTime? ReceivedAtUtc { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
+
+    /// <summary>最新修改人；建好后没人改过、或是加这一列之前改的且查不出是谁时为空。</summary>
+    public string? UpdatedByName { get; set; }
+
+    public string? Remark { get; set; }
 }
 
 public sealed class PackingPalletProductDto
@@ -514,7 +546,6 @@ public sealed class PackingPalletProductDto
 
 public sealed class PackingPalletDetailDto : PackingPalletSummaryDto
 {
-    public string? Remark { get; set; }
     public List<PackingCartonSummaryDto> Cartons { get; set; } = new();
 
     /// <summary>按商品汇总（同一货号跨箱合计）。</summary>

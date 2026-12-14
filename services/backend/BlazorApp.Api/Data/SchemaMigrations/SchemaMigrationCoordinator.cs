@@ -149,6 +149,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PosScreenMessageMigrationId = "20261209.001-pos-screen-message";
     // 群聊与对讲：只有五个权限码，不建表，不授予任何角色。
     internal const string ChatPermissionMigrationId = "20261214.001-chat-permissions";
+    // 扫码打包的箱 / 托盘各加「最新修改人」列，要先于主 API 上线。
+    internal const string PackUpdatedByMigrationId = "20261215.001-pack-updated-by";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -650,6 +652,11 @@ internal sealed class SchemaMigrationCoordinator
             ChatPermissionMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyChatPermissionAsync(cancellationToken)
+        ),
+        new(
+            PackUpdatedByMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPackUpdatedByAsync(cancellationToken)
         ),
     ];
 

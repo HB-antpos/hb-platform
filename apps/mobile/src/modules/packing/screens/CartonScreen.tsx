@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
-import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
+import { ActivityIndicator, Button, Snackbar, Switch, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,16 +15,20 @@ import { playScanFeedbackSound, preloadScanFeedbackSounds } from "@/modules/scan
 import type { StoreOrderProductItem } from "@/modules/shop/types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import {
+  clearCartonItems,
   fetchCarton,
+  lookupForCarton,
   scanIntoCarton,
   sealCarton,
   setCartonItemQuantity,
+  setCartonRemark,
   updateCartonHeader,
   voidCarton,
 } from "../api";
 import { readPackingError } from "../api-normalization";
 import { packingErrorMessage, printErrorDetail } from "../packing-errors";
 import {
+  adjustScanSession,
   buildCartonLabelPayload,
   cartonDisplayState,
   cartonLabelPreview,
@@ -33,28 +37,46 @@ import {
   findCartonItemByCode,
   formatLocalTime,
   middlePackOf,
+  nextScanSession,
   orderCartonItems,
   orderProgress,
   packTopUp,
+  reconcileScanSession,
   resolveScanQuantity,
+  scanSessionTotal,
   toDestinationRequest,
+  type ScanSession,
 } from "../packing-logic";
-import { usePackPreferences } from "../pack-preferences";
+import { hydratePackPreferences, usePackPreferences } from "../pack-preferences";
 import { printCartonLabel } from "../pack-print";
 import { usePackRoutes } from "../use-pack-side";
 import {
   CARTON_STATUS,
   type DestinationFormValue,
+  type ExistingItemMode,
   type PackCartonDetail,
   type PackCartonItem,
+  type PackCartonLookup,
   type PackProductCandidate,
   type ScanCountMode,
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { QuantitySheet } from "../components/EntrySheets";
+import { RemarkSheet } from "../components/RemarkSheet";
+import { ScanConfirmSheet } from "../components/ScanConfirmSheet";
 import { SealSheet } from "../components/SealSheet";
 import { destinationText } from "../components/destination-text";
-import { ChipRow, PACK_COLORS, ScanBar, SectionTitle, Stepper, Tag, packStyles } from "../components/pack-ui";
+import {
+  ChipRow,
+  InlineAction,
+  PACK_COLORS,
+  ScanBar,
+  SectionTitle,
+  Segmented,
+  Stepper,
+  Tag,
+  packStyles,
+} from "../components/pack-ui";
 import { usePackScope } from "../use-pack-scope";
 import { CartonReadOnlyView } from "./CartonReadOnlyView";
 import { CartonSealedView } from "./CartonSealedView";
@@ -77,6 +99,9 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
   const [destinationVisible, setDestinationVisible] = useState(false);
   const [destinationSaving, setDestinationSaving] = useState(false);
   const [destinationError, setDestinationError] = useState("");
+  const [remarkVisible, setRemarkVisible] = useState(false);
+  const [remarkSaving, setRemarkSaving] = useState(false);
+  const [remarkError, setRemarkError] = useState("");
   // 从封箱弹层点「去向」进来时，改完要回到封箱弹层。
   const [sealVisible, setSealVisible] = useState(false);
   const returnToSealRef = useRef(false);
@@ -99,7 +124,30 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
     [cartonGuid, queryClient],
   );
 
+  useEffect(() => {
+    void hydratePackPreferences();
+  }, []);
+
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(routes.home));
+
+  const openRemark = () => {
+    setRemarkError("");
+    setRemarkVisible(true);
+  };
+  const saveRemark = async (remark: string | null) => {
+    if (!carton || remarkSaving) return;
+    setRemarkSaving(true);
+    setRemarkError("");
+    try {
+      apply(await setCartonRemark(carton.cartonGuid, remark));
+      setRemarkVisible(false);
+      setSnackbar(remark ? t("remark.saved") : t("remark.removed"));
+    } catch (error) {
+      setRemarkError(packingErrorMessage(error, t, language));
+    } finally {
+      setRemarkSaving(false);
+    }
+  };
 
   const closeDestination = () => {
     setDestinationVisible(false);
@@ -186,7 +234,7 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
         <CartonPackingView
           carton={carton}
           justActivated={justActivated}
-          focused={focused && !destinationVisible}
+          focused={focused && !destinationVisible && !remarkVisible}
           sealVisible={sealVisible}
           onSealVisibleChange={setSealVisible}
           onApply={apply}
@@ -197,13 +245,14 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
             setDestinationError("");
             setDestinationVisible(true);
           }}
+          onEditRemark={openRemark}
           onSealed={setSealNotice}
           onLeave={goBack}
         />
       ) : sealed ? (
         <CartonSealedView
           carton={carton}
-          focused={focused && !destinationVisible}
+          focused={focused && !destinationVisible && !remarkVisible}
           notice={sealNotice}
           isManager={scope.isManager}
           onApply={(next) => {
@@ -216,6 +265,7 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
             setDestinationError("");
             setDestinationVisible(true);
           }}
+          onEditRemark={openRemark}
           onMessage={setSnackbar}
         />
       ) : carton.status === CARTON_STATUS.voided ? (
@@ -238,6 +288,19 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
           onConfirm={(value) => void saveDestination(value)}
         />
       ) : null}
+      {carton && (packing || sealed) ? (
+        <RemarkSheet
+          visible={remarkVisible}
+          title={t("remark.cartonTitle")}
+          subtitle={carton.cartonNo}
+          hint={t("remark.cartonHint")}
+          initial={carton.remark}
+          saving={remarkSaving}
+          errorMessage={remarkError}
+          onDismiss={() => setRemarkVisible(false)}
+          onSave={(remark) => void saveRemark(remark)}
+        />
+      ) : null}
       <Snackbar visible={Boolean(snackbar)} onDismiss={() => setSnackbar("")} duration={3500}>
         {snackbar}
       </Snackbar>
@@ -248,13 +311,15 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
 interface AmbiguousScan {
   code: string;
   mode: ScanCountMode;
-  asked: number | null;
+  /** 选定商品后接着做什么：直接装入，还是先弹出来确认数量。 */
+  autoAdd: boolean;
   candidates: PackProductCandidate[];
 }
 
 /**
- * 装箱扫码：PDA 扫码枪 + 相机；三种计数方式；刚扫入的商品置顶高亮并可加减 / 输入数量。
- * 每次扫码即时保存到服务端，换人换设备可以接着装。
+ * 装箱扫码：PDA 扫码枪 + 相机；每扫 +1 或按中包。
+ * 「自动添加」开着时扫到就装入，刚扫入的商品置顶高亮，箱里原来就有的可以在卡片上改成累加 / 覆盖；
+ * 关着时先弹出来看已有数量，确认才写入。每次写入即时保存到服务端，换人换设备可以接着装。
  */
 function CartonPackingView({
   carton,
@@ -265,6 +330,7 @@ function CartonPackingView({
   onApply,
   onMessage,
   onEditDestination,
+  onEditRemark,
   onSealed,
   onLeave,
 }: {
@@ -277,12 +343,15 @@ function CartonPackingView({
   onApply: (carton: PackCartonDetail) => void;
   onMessage: (message: string) => void;
   onEditDestination: (fromSeal: boolean) => void;
+  onEditRemark: () => void;
   onSealed: (notice: string | null) => void;
   onLeave: () => void;
 }) {
   const { t, language } = useAppTranslation("packing");
   const mode = usePackPreferences((state) => state.scanMode);
   const setMode = usePackPreferences((state) => state.setScanMode);
+  const autoAdd = usePackPreferences((state) => state.autoAdd);
+  const setAutoAdd = usePackPreferences((state) => state.setAutoAdd);
   const smallLabel = usePackPreferences((state) => state.smallLabel);
   const toggleSmallLabel = usePackPreferences((state) => state.toggleSmallLabel);
   const [scanText, setScanText] = useState("");
@@ -291,7 +360,14 @@ function CartonPackingView({
   const [highlightCode, setHighlightCode] = useState<string | null>(carton.changedProductCode);
   const [justScanned, setJustScanned] = useState(false);
   const [pending, setPending] = useState(0);
-  const [askScan, setAskScan] = useState<{ code: string } | null>(null);
+  // 关掉「自动添加」时等待确认的商品；ref 供队列里的任务判断「上一个还没确认」。
+  const [confirming, setConfirming] = useState<{ lookup: PackCartonLookup; quantity: number } | null>(null);
+  const confirmingRef = useRef(false);
+  const [confirmSaving, setConfirmSaving] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
+  // 「箱里原有 x 件，本次扫入 y 件」；ref 供队列里的任务读到上一枪之后的最新值。
+  const [session, setSession] = useState<ScanSession | null>(null);
+  const sessionRef = useRef<ScanSession | null>(null);
   const [editItem, setEditItem] = useState<PackCartonItem | null>(null);
   const [ambiguous, setAmbiguous] = useState<AmbiguousScan | null>(null);
   const [sealing, setSealing] = useState(false);
@@ -304,6 +380,17 @@ function CartonPackingView({
   useEffect(() => {
     preloadScanFeedbackSounds();
   }, []);
+
+  const updateSession = useCallback((next: ScanSession | null) => {
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
+  // 箱的数据刷新后核对：别的设备改过这个商品的数量，「原有 / 本次」就不成立了，收起累加 / 覆盖。
+  useEffect(() => {
+    const next = reconcileScanSession(sessionRef.current, carton.items);
+    if (next !== sessionRef.current) updateSession(next);
+  }, [carton, updateSession]);
 
   const enqueue = useCallback((task: () => Promise<void>) => {
     setPending((count) => count + 1);
@@ -322,14 +409,34 @@ function CartonPackingView({
     [language, onMessage, t],
   );
 
+  /** 装入成功后统一处理：刷新箱、置顶高亮、记下「原有 / 本次」，订货单外的商品照常装入只提示。 */
+  const showScanned = useCallback(
+    (detail: PackCartonDetail, productCode: string, nextSession: ScanSession) => {
+      cartonRef.current = detail;
+      onApply(detail);
+      updateSession(nextSession);
+      setHighlightCode(productCode);
+      setJustScanned(true);
+      const changed = detail.items.find((item) => item.productCode === productCode);
+      if (detail.orderGuid && changed && changed.orderQuantity == null) {
+        playScanFeedbackSound("blocked");
+        onMessage(t("pack.outsideOrderNotice"));
+      } else {
+        playScanFeedbackSound("added");
+      }
+    },
+    [onApply, onMessage, t, updateSession],
+  );
+
   /** 提交一次扫码；productCode 有值表示一码多品时用户已选定商品。 */
   const submitScan = useCallback(
-    async (input: { code: string; productCode?: string | null; mode: ScanCountMode; asked?: number | null }) => {
+    async (input: { code: string; productCode?: string | null; mode: ScanCountMode }) => {
       const current = cartonRef.current;
       const known = input.productCode
         ? current.items.find((item) => item.productCode === input.productCode) ?? null
         : findCartonItemByCode(current.items, input.code);
-      const quantity = resolveScanQuantity(input.mode, known, input.asked);
+      const quantity = resolveScanQuantity(input.mode, known);
+      let added = quantity;
       try {
         let detail = await scanIntoCarton(current.cartonGuid, {
           code: input.productCode ? null : input.code,
@@ -341,47 +448,127 @@ function CartonPackingView({
           const changed = detail.items.find((item) => item.productCode === detail.changedProductCode);
           const target = packTopUp(changed, quantity);
           if (changed && target != null) {
+            added += target - changed.quantity;
             detail = await setCartonItemQuantity(current.cartonGuid, changed.productCode, target);
           }
         }
-        cartonRef.current = detail;
-        onApply(detail);
-        setHighlightCode(detail.changedProductCode);
-        setJustScanned(true);
         const changed = detail.items.find((item) => item.productCode === detail.changedProductCode);
-        if (detail.orderGuid && changed && changed.orderQuantity == null) {
-          // 订货单外的商品：照常装入，只提示。
-          playScanFeedbackSound("blocked");
-          onMessage(t("pack.outsideOrderNotice"));
-        } else {
-          playScanFeedbackSound("added");
+        if (!changed) {
+          cartonRef.current = detail;
+          onApply(detail);
+          return;
         }
+        showScanned(
+          detail,
+          changed.productCode,
+          nextScanSession(sessionRef.current, { productCode: changed.productCode, added, totalAfter: changed.quantity }),
+        );
       } catch (error) {
         const info = readPackingError(error);
         if (info.code === "CODE_AMBIGUOUS" && info.candidates.length > 0 && !input.productCode) {
           playScanFeedbackSound("multiple");
-          setAmbiguous({ code: input.code, mode: input.mode, asked: input.asked ?? null, candidates: info.candidates });
+          setAmbiguous({ code: input.code, mode: input.mode, autoAdd: true, candidates: info.candidates });
           return;
         }
         failScan(error);
       }
     },
-    [failScan, onApply, onMessage, t],
+    [failScan, onApply, showScanned],
   );
+
+  const closeConfirm = useCallback(() => {
+    confirmingRef.current = false;
+    setConfirming(null);
+    setConfirmError("");
+  }, []);
+
+  /** 关掉「自动添加」时：只查商品和箱里已有件数，弹出来等用户确认，不写入。 */
+  const askBeforeAdd = useCallback(
+    async (input: { code: string; productCode?: string | null; mode: ScanCountMode }) => {
+      if (confirmingRef.current) {
+        // 上一个还没确认又扫了一枪：不能把它顶掉，也不能悄悄丢掉，响一声提示。
+        playScanFeedbackSound("blocked");
+        onMessage(t("scanConfirm.finishFirst"));
+        return;
+      }
+      try {
+        const lookup = await lookupForCarton(cartonRef.current.cartonGuid, {
+          code: input.productCode ? null : input.code,
+          productCode: input.productCode ?? null,
+        });
+        playScanFeedbackSound("found");
+        confirmingRef.current = true;
+        setConfirmError("");
+        setConfirming({ lookup, quantity: resolveScanQuantity(input.mode, lookup) });
+      } catch (error) {
+        const info = readPackingError(error);
+        if (info.code === "CODE_AMBIGUOUS" && info.candidates.length > 0 && !input.productCode) {
+          playScanFeedbackSound("multiple");
+          setAmbiguous({ code: input.code, mode: input.mode, autoAdd: false, candidates: info.candidates });
+          return;
+        }
+        failScan(error);
+      }
+    },
+    [failScan, onMessage, t],
+  );
+
+  /** 确认装入：累加走扫码接口（服务端在最新数量上加），覆盖直接设总数；失败留在弹层里，可以重试。 */
+  const confirmAdd = (choice: { mode: ExistingItemMode; quantity: number }) => {
+    if (!confirming || confirmSaving) return;
+    const { lookup } = confirming;
+    const productCode = lookup.product.productCode;
+    setConfirmSaving(true);
+    setConfirmError("");
+    enqueue(async () => {
+      try {
+        const { cartonGuid } = cartonRef.current;
+        // 覆盖的是箱里已有的商品；新商品没有「覆盖」，一律按累加装入。
+        const replace = choice.mode === "replace" && lookup.quantityInCarton > 0;
+        const detail = replace
+          ? await setCartonItemQuantity(cartonGuid, productCode, choice.quantity)
+          : await scanIntoCarton(cartonGuid, { productCode, quantity: choice.quantity });
+        const totalAfter = detail.items.find((item) => item.productCode === productCode)?.quantity ?? choice.quantity;
+        closeConfirm();
+        showScanned(
+          detail,
+          productCode,
+          replace
+            ? { productCode, original: lookup.quantityInCarton, added: choice.quantity, mode: "replace" }
+            : nextScanSession(null, { productCode, added: choice.quantity, totalAfter }),
+        );
+      } catch (error) {
+        playScanFeedbackSound("error");
+        setConfirmError(packingErrorMessage(error, t, language));
+      } finally {
+        setConfirmSaving(false);
+      }
+    });
+  };
+
+  /** 卡片上切换累加 / 覆盖：只改这个商品的总数，点错可以切回来。 */
+  const switchExistingMode = (next: ExistingItemMode) =>
+    enqueue(async () => {
+      const current = sessionRef.current;
+      if (!current || current.mode === next) return;
+      try {
+        const detail = await setCartonItemQuantity(cartonRef.current.cartonGuid, current.productCode, scanSessionTotal(current, next));
+        cartonRef.current = detail;
+        onApply(detail);
+        updateSession({ ...current, mode: next });
+      } catch (error) {
+        failScan(error);
+      }
+    });
 
   const handleScan = useCallback(
     (raw: string) => {
       const code = raw.trim();
       if (!code) return;
       setScanText("");
-      if (mode === "ask") {
-        // 扫后输数量：先弹数量，再一次提交。
-        setAskScan({ code });
-        return;
-      }
-      enqueue(() => submitScan({ code, mode }));
+      enqueue(() => (autoAdd ? submitScan({ code, mode }) : askBeforeAdd({ code, mode })));
     },
-    [enqueue, mode, submitScan],
+    [askBeforeAdd, autoAdd, enqueue, mode, submitScan],
   );
 
   const setQuantity = useCallback(
@@ -391,25 +578,70 @@ function CartonPackingView({
           const detail = await setCartonItemQuantity(cartonRef.current.cartonGuid, item.productCode, quantity);
           cartonRef.current = detail;
           onApply(detail);
-          setHighlightCode(quantity > 0 ? item.productCode : null);
-          setJustScanned(false);
+          if (quantity > 0) {
+            setHighlightCode(item.productCode);
+          } else {
+            setHighlightCode((current) => (current === item.productCode ? null : current));
+            // 删的是列表里别的商品：上面「刚扫入」的卡片和它的累加 / 覆盖不受影响。
+            if (sessionRef.current && sessionRef.current.productCode !== item.productCode) return;
+          }
+          const next = adjustScanSession(sessionRef.current, item.productCode, quantity);
+          updateSession(next);
+          setJustScanned(next !== null);
         } catch (error) {
           failScan(error);
         }
       });
     },
-    [enqueue, failScan, onApply],
+    [enqueue, failScan, onApply, updateSession],
   );
+
+  /** 删除一个商品：先确认，写明商品名和件数。 */
+  const confirmRemove = (item: PackCartonItem) => {
+    const latest = cartonRef.current.items.find((entry) => entry.productCode === item.productCode) ?? item;
+    Alert.alert(
+      t("pack.removeTitle"),
+      t("pack.removeBody", { name: item.productName || item.itemNumber || item.productCode, count: latest.quantity }),
+      [
+        { text: t("actions.cancel"), style: "cancel" },
+        { text: t("pack.remove"), style: "destructive", onPress: () => setQuantity(item, 0) },
+      ],
+    );
+  };
+
+  /** 清空箱内商品：箱号和标签保留，可以接着装；和「作废这只箱」是两回事。 */
+  const confirmClear = () =>
+    Alert.alert(
+      t("pack.clearTitle"),
+      t("pack.clearBody", { sku: carton.skuCount, pieces: carton.pieceCount, cartonNo: carton.cartonNo }),
+      [
+        { text: t("actions.cancel"), style: "cancel" },
+        {
+          text: t("pack.clear"),
+          style: "destructive",
+          onPress: () =>
+            enqueue(async () => {
+              try {
+                const detail = await clearCartonItems(cartonRef.current.cartonGuid);
+                cartonRef.current = detail;
+                onApply(detail);
+                updateSession(null);
+                setHighlightCode(null);
+                setJustScanned(false);
+              } catch (error) {
+                failScan(error);
+              }
+            }),
+        },
+      ],
+    );
 
   const changeBy = (item: PackCartonItem, delta: number) => {
     // 以服务端最新数量为准：连续点击时前一次还没返回也不会少算。
     const latest = cartonRef.current.items.find((entry) => entry.productCode === item.productCode) ?? item;
     const next = latest.quantity + delta;
     if (next <= 0) {
-      Alert.alert(t("pack.removeTitle"), t("pack.removeBody", { name: item.productName || item.itemNumber || item.productCode }), [
-        { text: t("actions.cancel"), style: "cancel" },
-        { text: t("pack.remove"), style: "destructive", onPress: () => setQuantity(item, 0) },
-      ]);
+      confirmRemove(item);
       return;
     }
     setQuantity(item, next);
@@ -460,7 +692,7 @@ function CartonPackingView({
     }
   };
 
-  const sheetsOpen = sealVisible || Boolean(askScan) || Boolean(editItem) || Boolean(ambiguous) || cameraVisible;
+  const sheetsOpen = sealVisible || Boolean(confirming) || Boolean(editItem) || Boolean(ambiguous) || cameraVisible;
   const hid = useHidBarcodeScanner({ enabled: focused && !inputFocused && !sheetsOpen, onScan: handleScan });
 
   const { highlighted, rest } = orderCartonItems(carton.items, highlightCode);
@@ -471,7 +703,8 @@ function CartonPackingView({
   ]
     .filter(Boolean)
     .join(" · ");
-  const askKnown = askScan ? findCartonItemByCode(carton.items, askScan.code) : null;
+  // 按中包时胶囊上带出当前商品的中包数。
+  const highlightedPack = middlePackOf(highlighted);
 
   return (
     <>
@@ -481,18 +714,38 @@ function CartonPackingView({
           <Text style={styles.activatedText}>{t("blank.activatedNotice")}</Text>
         </View>
       ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${t("fields.destination")} ${scopeText}`}
-        onPress={() => onEditDestination(false)}
-        style={styles.scope}
-      >
-        <MaterialCommunityIcons name="map-marker-outline" size={16} color={PACK_COLORS.textSecondary} />
-        <Text numberOfLines={1} style={styles.scopeText}>
-          {scopeText}
-        </Text>
-        <MaterialCommunityIcons name="chevron-right" size={18} color={PACK_COLORS.inkMuted} />
-      </Pressable>
+      <View style={styles.scopeRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t("fields.destination")} ${scopeText}`}
+          onPress={() => onEditDestination(false)}
+          style={styles.scope}
+        >
+          <MaterialCommunityIcons name="map-marker-outline" size={16} color={PACK_COLORS.textSecondary} />
+          <Text numberOfLines={1} style={styles.scopeText}>
+            {scopeText}
+          </Text>
+          <MaterialCommunityIcons name="chevron-right" size={18} color={PACK_COLORS.inkMuted} />
+        </Pressable>
+        {carton.remark ? null : (
+          // 没有备注时入口放在去向右边，不多占一行。
+          <View style={styles.addRemark}>
+            <InlineAction icon="note-plus-outline" label={t("remark.add")} onPress={onEditRemark} />
+          </View>
+        )}
+      </View>
+      {carton.remark ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t("remark.edit")} ${carton.remark}`}
+          onPress={onEditRemark}
+          style={styles.remarkRow}
+        >
+          <MaterialCommunityIcons name="note-text-outline" size={16} color={PACK_COLORS.textSecondary} />
+          <Text style={styles.remarkText}>{carton.remark}</Text>
+          <MaterialCommunityIcons name="pencil-outline" size={18} color={PACK_COLORS.action} />
+        </Pressable>
+      ) : null}
 
       <ScrollView contentContainerStyle={packStyles.body} keyboardShouldPersistTaps="handled">
         <ScanBar
@@ -513,34 +766,50 @@ function CartonPackingView({
           }}
           busy={pending > 0}
         />
-        <ChipRow
-          label={t("pack.modeLabel")}
-          value={mode}
-          onChange={setMode}
-          options={[
-            { key: "each", label: t("pack.modeEach") },
-            {
-              key: "pack",
-              label: middlePackOf(highlighted)
-                ? t("pack.modePackWith", { count: middlePackOf(highlighted) })
-                : t("pack.modePack"),
-            },
-            { key: "ask", label: t("pack.modeAsk") },
-          ]}
-        />
+        <View style={styles.modeRow}>
+          <ChipRow
+            label={t("pack.modeLabel")}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { key: "each", label: t("pack.modeEach") },
+              { key: "pack", label: highlightedPack ? t("pack.modePackWith", { count: highlightedPack }) : t("pack.modePack") },
+            ]}
+          />
+          <Pressable accessible={false} onPress={() => setAutoAdd(!autoAdd)} style={styles.autoAdd}>
+            <Text style={styles.autoAddText}>{t("pack.autoAdd")}</Text>
+            <Switch
+              accessibilityLabel={t("pack.autoAdd")}
+              accessibilityHint={t("pack.autoAddHint")}
+              value={autoAdd}
+              onValueChange={setAutoAdd}
+            />
+          </Pressable>
+        </View>
 
         {highlighted ? (
           <HighlightCard
             item={highlighted}
             justScanned={justScanned}
+            session={session?.productCode === highlighted.productCode ? session : null}
             linked={Boolean(carton.orderGuid)}
+            onChangeMode={switchExistingMode}
+            onRemove={() => confirmRemove(highlighted)}
             onDecrease={() => changeBy(highlighted, -1)}
             onIncrease={() => changeBy(highlighted, 1)}
             onPressValue={() => setEditItem(highlighted)}
           />
         ) : null}
 
-        <SectionTitle title={t("pack.items")} right={totals} />
+        <SectionTitle
+          title={t("pack.items")}
+          right={totals}
+          action={
+            carton.items.length > 0 ? (
+              <InlineAction danger icon="delete-sweep-outline" label={t("pack.clear")} disabled={pending > 0} onPress={confirmClear} />
+            ) : null
+          }
+        />
         {carton.items.length === 0 ? (
           <EmptyState title={t("pack.emptyTitle")} description={t("pack.emptyHint")} />
         ) : rest.length > 0 ? (
@@ -554,7 +823,9 @@ function CartonPackingView({
                 onPress={() => {
                   setHighlightCode(item.productCode);
                   setJustScanned(false);
+                  updateSession(null);
                 }}
+                onRemove={() => confirmRemove(item)}
               />
             ))}
           </View>
@@ -636,20 +907,13 @@ function CartonPackingView({
         onChangeDestination={() => onEditDestination(true)}
         onConfirm={(input) => void confirmSeal(input)}
       />
-      <QuantitySheet
-        visible={Boolean(askScan)}
-        title={t("quantity.askTitle")}
-        productName={askKnown?.productName ?? askScan?.code}
-        hint={middlePackOf(askKnown) ? t("pack.packInfo", { count: middlePackOf(askKnown) }) : null}
-        initial={1}
-        allowZero={false}
-        saving={false}
-        onDismiss={() => setAskScan(null)}
-        onConfirm={(quantity) => {
-          const code = askScan?.code;
-          setAskScan(null);
-          if (code) enqueue(() => submitScan({ code, mode: "ask", asked: quantity }));
-        }}
+      <ScanConfirmSheet
+        lookup={confirming?.lookup ?? null}
+        initialQuantity={confirming?.quantity ?? 1}
+        saving={confirmSaving}
+        errorMessage={confirmError}
+        onDismiss={closeConfirm}
+        onConfirm={confirmAdd}
       />
       <QuantitySheet
         visible={Boolean(editItem)}
@@ -678,7 +942,8 @@ function CartonPackingView({
           const scan = ambiguous;
           setAmbiguous(null);
           if (scan) {
-            enqueue(() => submitScan({ code: scan.code, productCode: product.productCode, mode: scan.mode, asked: scan.asked }));
+            const input = { code: scan.code, productCode: product.productCode, mode: scan.mode };
+            enqueue(() => (scan.autoAdd ? submitScan(input) : askBeforeAdd(input)));
           }
         }}
       />
@@ -686,7 +951,11 @@ function CartonPackingView({
         visible={cameraVisible}
         title={t("pack.cameraTitle")}
         onDismiss={() => setCameraVisible(false)}
-        onBarcode={handleScan}
+        onBarcode={(barcode) => {
+          // 要弹确认层时先收起相机（连续扫也一样）：两个弹层同时开，iOS 上后一个出不来。
+          if (!autoAdd) setCameraVisible(false);
+          handleScan(barcode);
+        }}
       />
       {hid.textInputProps ? (
         <TextInput {...hid.textInputProps} style={packStyles.hiddenInput} accessible={false} importantForAccessibility="no-hide-descendants" />
@@ -713,17 +982,41 @@ function itemCodes(item: PackCartonItem) {
   return [item.itemNumber, item.barcode].filter(Boolean).join(" · ") || item.productCode;
 }
 
+/** 一句话里的数字加粗（「箱里原有 12 件，本次扫入 6 件」），中英文通用。 */
+function EmphasizedNumbers({ text }: { text: string }) {
+  return (
+    <Text style={styles.sessionText}>
+      {text.split(/(\d+)/).map((part, index) =>
+        /^\d+$/.test(part) ? (
+          <Text key={index} style={styles.sessionNumber}>
+            {part}
+          </Text>
+        ) : (
+          part
+        ),
+      )}
+    </Text>
+  );
+}
+
 function HighlightCard({
   item,
   justScanned,
+  session,
   linked,
+  onChangeMode,
+  onRemove,
   onDecrease,
   onIncrease,
   onPressValue,
 }: {
   item: PackCartonItem;
   justScanned: boolean;
+  /** 这一次扫入的「原有 / 本次」；点列表行选中的、或别处改过数量的为 null。 */
+  session: ScanSession | null;
   linked: boolean;
+  onChangeMode: (mode: ExistingItemMode) => void;
+  onRemove: () => void;
   onDecrease: () => void;
   onIncrease: () => void;
   onPressValue: () => void;
@@ -750,6 +1043,21 @@ function HighlightCard({
         </View>
         {justScanned ? <Tag tone="green" icon="check" label={t("pack.justScanned")} /> : null}
       </View>
+      {session && session.original > 0 ? (
+        // 箱里原来就有：写明之前的数量，默认累加，可以改成只算本次。
+        <View style={styles.session}>
+          <EmphasizedNumbers text={t("pack.sessionSummary", { original: session.original, added: session.added })} />
+          <Segmented
+            label={t("pack.existingLabel")}
+            value={session.mode}
+            onChange={onChangeMode}
+            options={[
+              { key: "add", label: t("pack.addTotal", { count: scanSessionTotal(session, "add") }) },
+              { key: "replace", label: t("pack.replaceTotal", { count: scanSessionTotal(session, "replace") }) },
+            ]}
+          />
+        </View>
+      ) : null}
       <Stepper
         value={item.quantity}
         onDecrease={onDecrease}
@@ -760,16 +1068,19 @@ function HighlightCard({
         valueLabel={t("quantity.valueLabel", { count: item.quantity })}
       />
       <View style={styles.highlightFoot}>
-        {packInfo ? <Text style={packStyles.muted}>{packInfo}</Text> : null}
-        {progress ? (
-          <Text style={[packStyles.muted, progress.over > 0 ? styles.warn : null]}>
-            {progress.over > 0
-              ? t("pack.orderOver", { ordered: progress.ordered, packed: progress.packed, over: progress.over })
-              : t("pack.orderProgress", { ordered: progress.ordered, packed: progress.packed, remaining: progress.remaining })}
-          </Text>
-        ) : linked ? (
-          <Text style={[packStyles.muted, styles.warn]}>{t("pack.outsideOrder")}</Text>
-        ) : null}
+        <View style={styles.highlightMid}>
+          {packInfo ? <Text style={packStyles.muted}>{packInfo}</Text> : null}
+          {progress ? (
+            <Text style={[packStyles.muted, progress.over > 0 ? styles.warn : null]}>
+              {progress.over > 0
+                ? t("pack.orderOver", { ordered: progress.ordered, packed: progress.packed, over: progress.over })
+                : t("pack.orderProgress", { ordered: progress.ordered, packed: progress.packed, remaining: progress.remaining })}
+            </Text>
+          ) : linked ? (
+            <Text style={[packStyles.muted, styles.warn]}>{t("pack.outsideOrder")}</Text>
+          ) : null}
+        </View>
+        <InlineAction danger icon="trash-can-outline" label={t("pack.remove")} onPress={onRemove} />
       </View>
     </View>
   );
@@ -780,37 +1091,51 @@ function ItemRow({
   linked,
   divider,
   onPress,
+  onRemove,
 }: {
   item: PackCartonItem;
   linked: boolean;
   divider: boolean;
   onPress: () => void;
+  onRemove: () => void;
 }) {
   const { t } = useAppTranslation("packing");
   const progress = orderProgress(item);
+  const name = item.productName || item.productCode;
+  // 删除按钮和行是并列的两个按钮，不套在一起：读屏能分别选中，点垃圾桶也不会顺带选中这一行。
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${item.productName || item.productCode} ${t("quantity.valueLabel", { count: item.quantity })}`}
-      onPress={onPress}
-      style={[styles.itemRow, divider ? styles.itemDivider : null]}
-    >
-      <ProductThumb uri={item.productImage} size={40} />
-      <View style={styles.highlightMid}>
-        <Text numberOfLines={1} style={styles.itemName}>
-          {item.productName || item.productCode}
+    <View style={[styles.itemRow, divider ? styles.itemDivider : null]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${name} ${t("quantity.valueLabel", { count: item.quantity })}`}
+        onPress={onPress}
+        style={styles.itemMain}
+      >
+        <ProductThumb uri={item.productImage} size={40} />
+        <View style={styles.highlightMid}>
+          <Text numberOfLines={1} style={styles.itemName}>
+            {name}
+          </Text>
+          <Text numberOfLines={1} style={styles.codes}>
+            {item.itemNumber || item.productCode}
+            {progress ? ` · ${t("pack.ordered", { count: progress.ordered })}` : ""}
+            {!progress && linked ? <Text style={styles.warn}>{` · ${t("pack.outsideOrder")}`}</Text> : null}
+          </Text>
+        </View>
+        <Text style={styles.itemQty}>
+          {item.quantity}
+          <Text style={styles.itemUnit}>{` ${t("counts.unitPcs")}`}</Text>
         </Text>
-        <Text numberOfLines={1} style={styles.codes}>
-          {item.itemNumber || item.productCode}
-          {progress ? ` · ${t("pack.ordered", { count: progress.ordered })}` : ""}
-          {!progress && linked ? <Text style={styles.warn}>{` · ${t("pack.outsideOrder")}`}</Text> : null}
-        </Text>
-      </View>
-      <Text style={styles.itemQty}>
-        {item.quantity}
-        <Text style={styles.itemUnit}>{` ${t("counts.unitPcs")}`}</Text>
-      </Text>
-    </Pressable>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("pack.removeLabel", { name })}
+        onPress={onRemove}
+        style={styles.itemRemove}
+      >
+        <MaterialCommunityIcons name="trash-can-outline" size={20} color={PACK_COLORS.textSecondary} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -830,25 +1155,49 @@ const styles = StyleSheet.create({
   activatedText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.success },
   preprinted: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 4 },
   preprintedText: { flex: 1, fontSize: 13, lineHeight: 19, color: PACK_COLORS.textSecondary },
-  scope: {
+  scopeRow: {
+    flexDirection: "row",
+    backgroundColor: PACK_COLORS.white,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PACK_COLORS.outlineMuted,
+  },
+  scope: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12 },
+  addRemark: {
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: PACK_COLORS.outlineMuted,
+  },
+  remarkRow: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 12,
+    paddingVertical: 10,
     backgroundColor: PACK_COLORS.white,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: PACK_COLORS.outlineMuted,
   },
+  remarkText: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
+  modeRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  autoAdd: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto" },
+  autoAddText: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
+  session: { gap: 6 },
+  sessionText: { fontSize: 13, lineHeight: 20, color: PACK_COLORS.textSecondary },
+  sessionNumber: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink, fontVariant: ["tabular-nums"] },
   scopeText: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: PACK_COLORS.textSecondary },
   highlight: { gap: 10, borderColor: PACK_COLORS.successBorder, backgroundColor: PACK_COLORS.successBg },
   highlightTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   highlightMid: { flex: 1, minWidth: 0 },
   highlightName: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },
-  highlightFoot: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 6 },
+  highlightFoot: { flexDirection: "row", alignItems: "center", gap: 12 },
   codes: { fontFamily: "monospace", fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
   warn: { color: PACK_COLORS.warning, fontWeight: "600" },
-  itemRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
+  itemRow: { flexDirection: "row", alignItems: "center" },
+  itemMain: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
+  // 右边距抵掉卡片内边距，图标和上面的「清空」「删除」对齐，按下区域仍有 44。
+  itemRemove: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: -12 },
   itemDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: PACK_COLORS.outlineMuted },
   itemName: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
   itemQty: { fontSize: 17, fontWeight: "700", color: PACK_COLORS.ink, fontVariant: ["tabular-nums"] },
