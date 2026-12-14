@@ -10,6 +10,7 @@ import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { chatApi } from "./client";
 import { sortMembers } from "./directory";
+import { titleOf } from "./display";
 import { isConversationGone } from "./errors";
 import { useChatCache, useMyGuid } from "./hooks";
 import { ConversationPage, useAction } from "./manage-page";
@@ -75,7 +76,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
         <View style={[styles.card, styles.summary]}>
           <ConversationAvatar conversation={conversation} />
           <View style={styles.grow}>
-            <Text style={styles.name} numberOfLines={2}>{conversation.name}</Text>
+            <Text style={styles.name} numberOfLines={2}>{titleOf(t, conversation)}</Text>
             <Text style={styles.hint}>{`${t(`room.kinds.${kind}`)} · ${t("room.memberCount", { count: conversation.memberCount })}`}</Text>
           </View>
           {canRename ? (

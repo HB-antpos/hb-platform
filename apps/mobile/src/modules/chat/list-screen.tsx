@@ -9,7 +9,7 @@ import { formatUnreadBadgeText } from "@/modules/navigation/primary-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { filterConversations, mentionedCount, sortConversations, totalUnread, unreadCountOf, type ConversationFilter } from "./conversations";
-import { describeLastMessage, describeListTime, type ChatTranslate } from "./display";
+import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
 import { useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
@@ -67,10 +67,12 @@ function ChatList() {
     // 搜索结果只用来决定显示哪些群；未读和最后一条消息用实时更新的那份。
     const results = keyword ? search.data ?? [] : [];
     const found = new Set(results.map((conversation) => conversation.id));
-    const mine = filterConversations(all, filter).filter((conversation) => !keyword || found.has(conversation.id));
+    const mine = filterConversations(all, filter).filter(
+      (conversation) => !keyword || found.has(conversation.id) || isAnnouncementMatch(t, conversation, keyword),
+    );
     const others = filter === "all" ? results.filter((conversation) => !conversation.isMember) : [];
     return [...sortConversations(mine), ...sortConversations(others)];
-  }, [all, filter, keyword, search.data]);
+  }, [all, filter, keyword, search.data, t]);
 
   const counts = useMemo(() => ({ all: 0, unread: totalUnread(all ?? []), mentioned: mentionedCount(all ?? []) }), [all]);
   const query = keyword ? search : conversations;
@@ -157,8 +159,9 @@ function ConversationRow({
   const mentioned = conversation.firstUnreadMentionSeq !== null;
   const time = describeListTime(t, conversation.lastActivityAt, now);
   const preview = describeLastMessage(t, conversation.lastMessage, myGuid);
+  const title = titleOf(t, conversation);
   const label = [
-    conversation.name,
+    title,
     mentioned ? t("list.mentioned") : "",
     preview,
     time,
@@ -176,7 +179,7 @@ function ConversationRow({
       <View style={styles.rowBody}>
         <View style={styles.rowLine}>
           <View style={styles.nameLine}>
-            <Text style={styles.name} numberOfLines={1}>{conversation.name}</Text>
+            <Text style={styles.name} numberOfLines={1}>{title}</Text>
             {conversation.kind === "announcement" ? <ChatTag tone="notice" label={t("list.tags.announcement")} /> : null}
             {conversation.kind === "store" ? <ChatTag tone="store" label={t("list.tags.store")} /> : null}
             {conversation.isMember ? null : <ChatTag tone="notice" label={t("list.tags.notMember")} />}

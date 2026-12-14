@@ -1,6 +1,6 @@
 // 把消息、时间变成界面上的文字。文案都走多语言，这里只挑用哪一条。
 import { isSameUser } from "./messages";
-import type { ChatMessage, ChatPerson, ChatReply, MessageKind } from "./types";
+import type { ChatMessage, ChatPerson, ChatReply, ConversationSummary, MessageKind } from "./types";
 
 export type ChatTranslate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -31,6 +31,14 @@ export function describeRoomTime(t: ChatTranslate, iso: string, now: Date): stri
   if (Number.isNaN(date.getTime())) return "";
   return `${describeDay(t, date, now) ?? t("time.today")} ${clock(date)}`;
 }
+
+/** 群名。公司公告群是服务端自动建的，名字固定是中文、也不能改，按界面语言显示；其余群名是人起的，原样显示。 */
+export const titleOf = (t: ChatTranslate, conversation: Pick<ConversationSummary, "kind" | "name">) =>
+  conversation.kind === "announcement" ? t("room.kinds.announcement") : conversation.name;
+
+/** 服务端按中文群名搜，英文界面搜不到公司公告群，由本机按看到的名字补上。 */
+export const isAnnouncementMatch = (t: ChatTranslate, conversation: Pick<ConversationSummary, "kind" | "name">, keyword: string) =>
+  conversation.kind === "announcement" && titleOf(t, conversation).toLowerCase().includes(keyword.toLowerCase());
 
 /** selfKey：「你」在句首用 me，在句中用 meInline（英文大小写不同）。 */
 const nameOf = (t: ChatTranslate, person: ChatPerson | null | undefined, myGuid: string, selfKey = "me") =>
