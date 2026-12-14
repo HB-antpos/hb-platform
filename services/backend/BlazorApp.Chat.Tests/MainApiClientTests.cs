@@ -12,7 +12,7 @@ public sealed class MainApiClientTests
         """{"success":true,"isSuccess":true,"message":"操作成功","data":{"isValid":true,"userGuid":"mia","expiresAtUtc":"2026-12-14T01:15:00Z","tokenKind":"personal-account"}}""";
 
     [Fact]
-    public async Task 确认令牌_地址和服务令牌正确_员工令牌只放在正文里()
+    public async Task 确认令牌_地址和服务令牌正确_员工令牌只放在正文里_截止时间含主后台的宽限()
     {
         HttpRequestMessage? sent = null;
         string? body = null;
@@ -26,7 +26,7 @@ public sealed class MainApiClientTests
         var result = await client.VerifyTokenAsync("a.b.c", default);
 
         Assert.Equal(
-            new MainApiTokenResult(true, "mia", new DateTimeOffset(2026, 12, 14, 1, 15, 0, TimeSpan.Zero), null), result);
+            new MainApiTokenResult(true, "mia", new DateTimeOffset(2026, 12, 14, 1, 20, 0, TimeSpan.Zero), null), result);
         Assert.Equal("http://main:5002/api/internal/v1/chat/tokens/verify", sent!.RequestUri!.ToString());
         Assert.Equal("Bearer hbsvc_test", sent.Headers.Authorization!.ToString());
         Assert.Equal("""{"accessToken":"a.b.c"}""", body);
@@ -38,7 +38,7 @@ public sealed class MainApiClientTests
         var client = Create(_ => Task.FromResult(Respond(HttpStatusCode.OK, ValidResponse.Replace("00Z", "00"))));
 
         Assert.Equal(
-            new DateTimeOffset(2026, 12, 14, 1, 15, 0, TimeSpan.Zero), (await client.VerifyTokenAsync("a.b.c", default)).ExpiresAt);
+            new DateTimeOffset(2026, 12, 14, 1, 20, 0, TimeSpan.Zero), (await client.VerifyTokenAsync("a.b.c", default)).ExpiresAt);
     }
 
     [Theory]

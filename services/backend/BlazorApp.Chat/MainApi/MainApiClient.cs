@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 namespace BlazorApp.Chat.MainApi;
 
 /// <summary>主后台对一个登录令牌的结论。无效时只有原因代码。</summary>
+/// <param name="ExpiresAt">主后台从什么时候起不再认这个令牌，已经含宽限。</param>
 public sealed record MainApiTokenResult(bool IsValid, string? UserGuid, DateTimeOffset? ExpiresAt, string? Reason);
 
 public sealed record MainApiDirectory(IReadOnlyList<MainApiStore> Stores, IReadOnlyList<MainApiUser> Users);
@@ -59,6 +60,12 @@ internal sealed class MainApiClient(HttpClient httpClient) : IMainApiClient
     /// <summary>整份目录要现算每个人的权限，比其他接口慢；只有后台任务在等它。</summary>
     private static readonly TimeSpan DirectoryTimeout = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// 主后台验令牌时的宽限（JwtBearer 默认的 ClockSkew）：到期后 5 分钟内仍然有效，App 这时也换不到新令牌。
+    /// 群聊必须用同一个截止时间；按令牌自己的到期时间算，这 5 分钟里实时通道会一连上就被断开。
+    /// </summary>
+    private static readonly TimeSpan TokenGracePeriod = TimeSpan.FromMinutes(5);
+
     /// <summary>一次可能要写几百台手机的待发记录。</summary>
     private static readonly TimeSpan PushTimeout = TimeSpan.FromSeconds(15);
 
@@ -94,7 +101,7 @@ internal sealed class MainApiClient(HttpClient httpClient) : IMainApiClient
         }
 
         return result.TokenKind == PersonalAccountKind
-            ? new MainApiTokenResult(true, result.UserGuid, ToUtc(expiresAtUtc), null)
+            ? new MainApiTokenResult(true, result.UserGuid, ToUtc(expiresAtUtc) + TokenGracePeriod, null)
             : new MainApiTokenResult(false, null, null, "unexpected-token-kind");
     }
 
