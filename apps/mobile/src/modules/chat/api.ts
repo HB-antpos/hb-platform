@@ -2,13 +2,33 @@
 import type { ChatHttp } from "./http";
 import type { FetchMessagePage } from "./messages";
 import {
+  normalizeAttachmentUrl,
   normalizeConversationDetail,
   normalizeConversationList,
+  normalizeDirectoryStores,
+  normalizeDirectoryUsers,
   normalizeMarkReadResult,
+  normalizeMe,
   normalizeMessagePage,
   normalizeSentMessage,
+  normalizeUploadTicket,
 } from "./normalize";
-import type { ChatMessage, ConversationDetail, ConversationSummary, MarkReadResult, MessagePage, SendTextRequest } from "./types";
+import type {
+  ChatMe,
+  ChatMessage,
+  ConversationDetail,
+  ConversationSummary,
+  CreateConversationRequest,
+  DirectoryStore,
+  DirectoryUser,
+  MarkReadResult,
+  MessagePage,
+  MyConversationSettings,
+  PresignRequest,
+  SendMessageRequest,
+  UpdateConversationRequest,
+  UploadTicket,
+} from "./types";
 
 export type ChatApi = ReturnType<typeof createChatApi>;
 
@@ -20,9 +40,56 @@ export function createChatApi(http: ChatHttp) {
       await http({ method: "get", path: "/me" });
     },
 
+    async me(signal?: AbortSignal): Promise<ChatMe> {
+      return normalizeMe(await http({ method: "get", path: "/me", signal }));
+    },
+
+    /** 传 conversationId 时会标出谁已经在群里。 */
+    async directoryUsers(conversationId: string | null, signal?: AbortSignal): Promise<DirectoryUser[]> {
+      const params = conversationId ? { conversationId } : undefined;
+      return normalizeDirectoryUsers(await http({ method: "get", path: "/directory/users", params, signal }));
+    },
+
+    async directoryStores(signal?: AbortSignal): Promise<DirectoryStore[]> {
+      return normalizeDirectoryStores(await http({ method: "get", path: "/directory/stores", signal }));
+    },
+
+    async createConversation(data: CreateConversationRequest): Promise<ConversationDetail> {
+      return normalizeConversationDetail(await http({ method: "post", path: "/conversations", data, once: true }));
+    },
+
+    async updateConversation(conversationId: string, data: UpdateConversationRequest): Promise<ConversationDetail> {
+      return normalizeConversationDetail(await http({ method: "patch", path: room(conversationId), data }));
+    },
+
+    async dissolve(conversationId: string): Promise<void> {
+      await http({ method: "delete", path: room(conversationId) });
+    },
+
+    async addMembers(conversationId: string, userGuids: string[]): Promise<ConversationDetail> {
+      return normalizeConversationDetail(
+        await http({ method: "post", path: `${room(conversationId)}/members`, data: { userGuids } }),
+      );
+    },
+
+    async removeMember(conversationId: string, userGuid: string): Promise<ConversationDetail> {
+      return normalizeConversationDetail(
+        await http({ method: "delete", path: `${room(conversationId)}/members/${encodeURIComponent(userGuid)}` }),
+      );
+    },
+
+    async leave(conversationId: string): Promise<void> {
+      await http({ method: "post", path: `${room(conversationId)}/leave` });
+    },
+
+    async updateMySettings(conversationId: string, data: MyConversationSettings): Promise<void> {
+      await http({ method: "patch", path: `${room(conversationId)}/me`, data });
+    },
+
     /** 我在的群。带 keyword 时按群名和成员姓名搜。 */
-    async conversations(keyword: string, signal?: AbortSignal): Promise<ConversationSummary[]> {
-      const params = keyword ? { keyword } : undefined;
+    /** all：连自己不在的群一起找，只有总部能用。 */
+    async conversations(keyword: string, signal?: AbortSignal, all = false): Promise<ConversationSummary[]> {
+      const params = { ...(keyword ? { keyword } : {}), ...(all ? { all: true } : {}) };
       return normalizeConversationList(await http({ method: "get", path: "/conversations", params, signal }));
     },
 
@@ -36,8 +103,18 @@ export function createChatApi(http: ChatHttp) {
       );
     },
 
-    async sendText(conversationId: string, request: SendTextRequest): Promise<ChatMessage> {
-      const data = { ...request, kind: "text" };
+    async presign(data: PresignRequest): Promise<UploadTicket> {
+      return normalizeUploadTicket(await http({ method: "post", path: "/attachments/presign", data }));
+    },
+
+    /** 看图、听语音的地址，1 小时内有效。 */
+    async attachmentUrl(attachmentId: string, signal?: AbortSignal): Promise<string> {
+      return normalizeAttachmentUrl(
+        await http({ method: "get", path: `/attachments/${encodeURIComponent(attachmentId)}/url`, signal }),
+      );
+    },
+
+    async send(conversationId: string, data: SendMessageRequest): Promise<ChatMessage> {
       return normalizeSentMessage(await http({ method: "post", path: `${room(conversationId)}/messages`, data }));
     },
 

@@ -1,20 +1,20 @@
 // 群聊列表：一级页，没有返回按钮。搜索由服务端查（能按成员姓名搜到群），筛选在本机算。
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatUnreadBadgeText } from "@/modules/navigation/primary-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { filterConversations, mentionedCount, sortConversations, totalUnread, unreadCountOf, type ConversationFilter } from "./conversations";
 import { describeLastMessage, describeListTime, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
-import { useChatAccess, useConversations, useConversationSearch, useMyGuid } from "./hooks";
-import { buildChatRoomHref } from "./routes";
+import { useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
+import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
 import type { ConversationSummary } from "./types";
-import { CHAT_COLORS, ChatTag, ConnectionBar, ConversationAvatar, UnreadBadge } from "./ui";
+import { CHAT_COLORS, ChatTag, Chip, ConnectionBar, ConversationAvatar, HeaderButton, SearchBox, UnreadBadge } from "./ui";
 
 const FILTERS: readonly ConversationFilter[] = ["all", "unread", "mentioned"];
 const SEARCH_DELAY_MS = 300;
@@ -24,10 +24,23 @@ export function ChatListScreen() {
   const allowed = useChatAccess();
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
-      <Text accessibilityRole="header" style={styles.title}>{t("title")}</Text>
+      <View style={styles.header}>
+        <Text accessibilityRole="header" style={styles.title}>{t("title")}</Text>
+        {allowed ? <CreateButton /> : null}
+      </View>
       {allowed ? <ChatList /> : <EmptyState title={t("notAllowed")} />}
     </SafeAreaView>
   );
+}
+
+/** 只有总部能建群。 */
+function CreateButton() {
+  const router = useRouter();
+  const { t } = useAppTranslation("chat");
+  const isAdmin = useChatMe().data?.isAdmin === true;
+  return isAdmin ? (
+    <HeaderButton icon="plus-circle-outline" size={26} label={t("create.title")} onPress={() => router.push(CHAT_ROUTES.create as Href)} />
+  ) : null;
 }
 
 function ChatList() {
@@ -39,7 +52,9 @@ function ChatList() {
   const [keyword, setKeyword] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const conversations = useConversations();
-  const search = useConversationSearch(keyword);
+  // 总部能搜到自己不在的群，不然建群时没选自己，就再也找不到那个群了。
+  const isAdmin = useChatMe().data?.isAdmin === true;
+  const search = useConversationSearch(keyword, isAdmin);
 
   useEffect(() => {
     const timer = setTimeout(() => setKeyword(input.trim()), SEARCH_DELAY_MS);
@@ -50,8 +65,11 @@ function ChatList() {
   const items = useMemo(() => {
     if (!all) return [];
     // 搜索结果只用来决定显示哪些群；未读和最后一条消息用实时更新的那份。
-    const found = keyword ? new Set(search.data?.map((conversation) => conversation.id)) : null;
-    return sortConversations(filterConversations(all, filter).filter((conversation) => !found || found.has(conversation.id)));
+    const results = keyword ? search.data ?? [] : [];
+    const found = new Set(results.map((conversation) => conversation.id));
+    const mine = filterConversations(all, filter).filter((conversation) => !keyword || found.has(conversation.id));
+    const others = filter === "all" ? results.filter((conversation) => !conversation.isMember) : [];
+    return [...sortConversations(mine), ...sortConversations(others)];
   }, [all, filter, keyword, search.data]);
 
   const counts = useMemo(() => ({ all: 0, unread: totalUnread(all ?? []), mentioned: mentionedCount(all ?? []) }), [all]);
@@ -85,41 +103,15 @@ function ChatList() {
 
   return (
     <>
-      <View style={styles.search}>
-        <MaterialCommunityIcons name="magnify" size={20} color={HB_COLORS.textSecondary} />
-        <TextInput
-          value={input}
-          onChangeText={setInput}
-          placeholder={t("list.search")}
-          placeholderTextColor={HB_COLORS.textSecondary}
-          accessibilityLabel={t("list.search")}
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={50}
-          returnKeyType="search"
-          style={styles.searchInput}
-        />
-        {input ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("list.clearSearch")} hitSlop={10} onPress={() => setInput("")}>
-            <MaterialCommunityIcons name="close-circle" size={18} color={HB_COLORS.textSecondary} />
-          </Pressable>
-        ) : null}
-      </View>
+      <SearchBox value={input} onChangeText={setInput} placeholder={t("list.search")} />
       <View style={styles.filters} accessibilityRole="tablist">
         {FILTERS.map((key) => {
           const selected = key === filter;
           const badge = formatUnreadBadgeText(counts[key]);
           return (
-            <Pressable
-              key={key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              onPress={() => setFilter(key)}
-              style={[styles.filter, selected && styles.filterSelected]}
-            >
-              <Text style={[styles.filterText, selected && styles.filterTextSelected]}>{t(`list.filters.${key}`)}</Text>
+            <Chip key={key} role="tab" label={t(`list.filters.${key}`)} selected={selected} onPress={() => setFilter(key)}>
               {badge ? <UnreadBadge text={badge} /> : null}
-            </Pressable>
+            </Chip>
           );
         })}
       </View>
@@ -187,6 +179,7 @@ function ConversationRow({
             <Text style={styles.name} numberOfLines={1}>{conversation.name}</Text>
             {conversation.kind === "announcement" ? <ChatTag tone="notice" label={t("list.tags.announcement")} /> : null}
             {conversation.kind === "store" ? <ChatTag tone="store" label={t("list.tags.store")} /> : null}
+            {conversation.isMember ? null : <ChatTag tone="notice" label={t("list.tags.notMember")} />}
           </View>
           <Text style={styles.time}>{time}</Text>
         </View>
@@ -211,20 +204,8 @@ function ConversationRow({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: HB_COLORS.background },
-  title: { paddingHorizontal: HB_SPACING.md, paddingVertical: HB_SPACING.sm, fontSize: 20, lineHeight: 28, fontWeight: "700", color: HB_COLORS.textPrimary },
-  search: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: HB_SPACING.xs,
-    minHeight: 44,
-    marginHorizontal: HB_SPACING.md,
-    paddingHorizontal: HB_SPACING.sm,
-    borderRadius: HB_RADIUS.control,
-    borderWidth: 1,
-    borderColor: HB_COLORS.outlineMuted,
-    backgroundColor: HB_COLORS.white,
-  },
-  searchInput: { flex: 1, paddingVertical: 8, fontSize: 15, color: HB_COLORS.textPrimary },
+  header: { flexDirection: "row", alignItems: "center", minHeight: 52, paddingLeft: HB_SPACING.md, paddingRight: HB_SPACING.xs },
+  title: { flex: 1, fontSize: 20, lineHeight: 28, fontWeight: "700", color: HB_COLORS.textPrimary },
   filters: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -234,20 +215,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: HB_COLORS.outline,
   },
-  filter: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 34,
-    paddingHorizontal: 14,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: HB_COLORS.outline,
-    backgroundColor: HB_COLORS.white,
-  },
-  filterSelected: { borderColor: HB_COLORS.brand, backgroundColor: "#EAF2FF" },
-  filterText: { fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
-  filterTextSelected: { color: HB_COLORS.action, fontWeight: "700" },
   list: { flex: 1, backgroundColor: HB_COLORS.white },
   emptyContent: { flexGrow: 1, justifyContent: "center" },
   loading: { padding: HB_SPACING.xl },

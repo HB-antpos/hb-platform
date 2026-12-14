@@ -5,12 +5,13 @@ import { useIsFocused } from "expo-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/auth-store";
 import { canUseChat } from "./access";
+import { releaseAttachmentFile, uploadAttachment } from "./attachment-files";
 import { isChatAvailable } from "./availability";
 import { createChatCache } from "./cache";
 import { chatApi } from "./client";
 import { useChatConnectionStore } from "./connection-store";
 import { totalUnread } from "./conversations";
-import { ChatError } from "./errors";
+import { ChatError, isAttachmentGone } from "./errors";
 import { combineRooms, lastSeqOf, MESSAGE_PAGE_SIZE, prependOlder, syncRoomMessages, type RoomMessages } from "./messages";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
@@ -75,12 +76,12 @@ export function useChatUnreadTotal(enabled: boolean): number {
 }
 
 /** 按群名和成员姓名搜，由服务端查（成员不在列表数据里）。 */
-export function useConversationSearch(keyword: string) {
+export function useConversationSearch(keyword: string, includeOthers: boolean) {
   const myGuid = useMyGuid();
   return useQuery({
-    queryKey: chatKeys.search(myGuid, keyword),
+    queryKey: chatKeys.search(myGuid, keyword, includeOthers),
     enabled: Boolean(myGuid && keyword),
-    queryFn: ({ signal }) => chatApi.conversations(keyword, signal),
+    queryFn: ({ signal }) => chatApi.conversations(keyword, signal, includeOthers),
     retry: retryUnlessAnswered,
     staleTime: 30_000,
     // 改关键字时先留着上一次的结果，列表不闪空白。
@@ -95,13 +96,7 @@ export function useChatRoom(conversationId: string) {
   const shouldPoll = useShouldPoll();
   const messagesKey = useMemo(() => chatKeys.messages(myGuid, conversationId), [myGuid, conversationId]);
 
-  const detail = useQuery({
-    queryKey: chatKeys.detail(myGuid, conversationId),
-    enabled: Boolean(myGuid),
-    queryFn: ({ signal }) => chatApi.detail(conversationId, signal),
-    retry: retryUnlessAnswered,
-    staleTime: 30_000,
-  });
+  const detail = useConversationDetail(conversationId);
 
   const messages = useQuery({
     queryKey: messagesKey,
@@ -141,7 +136,15 @@ export function useChatRoom(conversationId: string) {
   }, [conversationId, loadingOlder, messagesKey, queryClient]);
 
   const sender = useMemo(
-    () => createChatSender({ api: chatApi, cache, createId: () => Crypto.randomUUID(), now: () => new Date() }),
+    () =>
+      createChatSender({
+        api: chatApi,
+        cache,
+        upload: uploadAttachment,
+        releaseFile: releaseAttachmentFile,
+        createId: () => Crypto.randomUUID(),
+        now: () => new Date(),
+      }),
     [cache],
   );
 
@@ -154,6 +157,82 @@ export function useChatRoom(conversationId: string) {
   );
 
   return { detail, messages, pending: outbox.data, loadOlder, loadingOlder, sender, recall };
+}
+
+const ATTACHMENT_URL_STALE_MS = 50 * 60_000;
+
+/** 图片和语音的地址，1 小时有效，提前 10 分钟换新的。 */
+function attachmentUrlOptions(myGuid: string, attachmentId: string) {
+  return {
+    queryKey: chatKeys.attachment(myGuid, attachmentId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => chatApi.attachmentUrl(attachmentId, signal),
+    staleTime: ATTACHMENT_URL_STALE_MS,
+    gcTime: ATTACHMENT_URL_STALE_MS,
+    retry: (count: number, error: unknown) => !isAttachmentGone(error) && retryUnlessAnswered(count, error),
+  };
+}
+
+export function useAttachmentUrl(attachmentId: string, enabled: boolean) {
+  const myGuid = useMyGuid();
+  return useQuery({ ...attachmentUrlOptions(myGuid, attachmentId), enabled: enabled && Boolean(myGuid) });
+}
+
+/** 点播放时才要语音的地址。 */
+export function useLoadAttachmentUrl() {
+  const queryClient = useQueryClient();
+  const myGuid = useMyGuid();
+  return useCallback(
+    (attachmentId: string) => queryClient.fetchQuery(attachmentUrlOptions(myGuid, attachmentId)),
+    [myGuid, queryClient],
+  );
+}
+
+/** 我在群聊里的身份：只有总部能建群。 */
+export function useChatMe() {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.me(myGuid),
+    enabled: Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.me(signal),
+    retry: retryUnlessAnswered,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** 能选的人，一次全取回来，分店和姓名在本机筛。 */
+export function useDirectoryUsers(conversationId: string | null) {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.directory(myGuid, conversationId),
+    enabled: Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.directoryUsers(conversationId, signal),
+    retry: retryUnlessAnswered,
+    // 谁在群里随时会变，每次打开都重取。
+    staleTime: 0,
+  });
+}
+
+export function useDirectoryStores() {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.stores(myGuid),
+    enabled: Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.directoryStores(signal),
+    retry: retryUnlessAnswered,
+    staleTime: 0,
+  });
+}
+
+/** 群信息；和聊天页读同一份缓存。 */
+export function useConversationDetail(conversationId: string) {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.detail(myGuid, conversationId),
+    enabled: Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.detail(conversationId, signal),
+    retry: retryUnlessAnswered,
+    staleTime: 30_000,
+  });
 }
 
 /** 正看着这个群、App 也在前台时，把显示出来的最新一条标成已读。 */

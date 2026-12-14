@@ -19,7 +19,8 @@
     },
     "tags": {
       "announcement": "公告",
-      "store": "门店"
+      "store": "门店",
+      "notMember": "未加入"
     },
     "mentioned": "[有人@我]",
     "muted": "已开免打扰",
@@ -55,7 +56,11 @@
     "cancelReply": "取消引用",
     "mutedAll": "全员禁言中，店长和总部可以发言",
     "announcementOnly": "公司公告只有总部能发",
-    "notMember": "你不在这个群里，只能看"
+    "notMember": "你不在这个群里，只能看",
+    "plus": "更多",
+    "closePlus": "收起",
+    "voice": "语音",
+    "keyboard": "打字"
   },
   "mention": {
     "title": "@成员",
@@ -119,6 +124,104 @@
     "sendNotAllowed": "现在不能发言",
     "recallExpired": "超过 2 分钟，不能撤回了",
     "tooManyRequests": "发得太快了，请稍等几秒",
-    "generic": "操作没成功，请重试"
+    "generic": "操作没成功，请重试",
+    "invalidRequest": "内容不符合要求，请检查后重试",
+    "storeGroupExists": "这家店已经有门店群了",
+    "storageUnavailable": "图片和语音暂时用不了，请稍后再试",
+    "attachmentGone": "文件已撤回或已过期",
+    "uploadFailed": "没传上去，请重试"
+  },
+  "plus": {
+    "library": "相册",
+    "camera": "拍照",
+    "mention": "提醒成员"
+  },
+  "photo": {
+    "cameraPermission": "没有相机权限，请到手机设置里打开",
+    "libraryPermission": "没有相册权限，请到手机设置里打开",
+    "failed": "有图片没处理成功，请重新选"
+  },
+  "attachment": {
+    "expired": "已过期",
+    "reload": "点一下重新加载"
+  },
+  "voice": {
+    "hold": "按住说话",
+    "holdHint": "双击开始录音，再双击发送",
+    "releaseToSend": "松开发送",
+    "releaseToCancel": "松开取消",
+    "slideToCancel": "上滑取消",
+    "remaining": "还能说 {{count}} 秒",
+    "permissionDenied": "没有麦克风权限，请到手机设置里打开",
+    "permissionGranted": "麦克风已打开，请再按住说话",
+    "tooShort": "说话时间太短",
+    "failed": "录音没成功，请重试",
+    "play": "播放语音 {{duration}}",
+    "stop": "停止播放 {{duration}}",
+    "unheard": "没听过"
+  },
+  "create": {
+    "title": "新建群聊",
+    "adminOnly": "只有管理员能建群",
+    "store": "门店",
+    "chooseStore": "选择门店",
+    "hasGroup": "已有门店群",
+    "loadingStores": "正在加载…",
+    "noStores": "没有可选的门店",
+    "name": "群名称",
+    "namePlaceholder": "填写群名称",
+    "storeGroupName": "{{store}} 门店群",
+    "submit": "创建群聊（{{count}} 人）",
+    "unknownTitle": "不确定有没有建成",
+    "unknownHint": "网络断了，群可能已经建好。先回列表看看，没有再重新建。",
+    "checkList": "回列表看看",
+    "stay": "留在这里"
+  },
+  "picker": {
+    "selected": "已选 {{count}} 人",
+    "unselect": "取消选择 {{name}}",
+    "search": "搜索姓名",
+    "allStores": "全部分店",
+    "storeCount": "{{store}} · {{count}} 人",
+    "selectStore": "全选本店",
+    "clearStore": "取消全选",
+    "alreadyIn": "已在群里",
+    "loadFailed": "人员加载失败",
+    "empty": "没有可选的人",
+    "emptyHint": "只有开通了群聊权限的员工才能选。"
+  },
+  "addMembers": {
+    "title": "拉人",
+    "shortTitle": "拉人",
+    "submit": "拉进群（{{count}} 人）"
+  },
+  "members": {
+    "title": "群成员",
+    "notInStore": "已不在本店",
+    "remove": "移出",
+    "removeName": "把 {{name}} 移出群聊",
+    "removeTitle": "把 {{name}} 移出群聊？",
+    "removeHint": "移出后对方看不到这个群。"
+  },
+  "info": {
+    "title": "群聊信息",
+    "loadFailed": "群信息加载失败",
+    "rename": "改群名",
+    "memberHint": "店长及以上可以拉人、移人。调走的人会标出来，不会自动移出。",
+    "allMembers": "查看全部 {{count}} 人",
+    "managers": "群管理员",
+    "noNotice": "暂无",
+    "noticeHint": "保存后全群都会收到提醒；清空就是撤下公告。",
+    "mute": "消息免打扰",
+    "muteHint": "有人 @你 时仍会提醒",
+    "pin": "置顶聊天",
+    "muteAll": "全员禁言",
+    "muteAllHint": "打开后只有店长和总部能发言",
+    "leave": "退出群聊",
+    "leaveTitle": "退出这个群？",
+    "leaveHint": "退出后看不到这个群，要有人再拉你才能进来。",
+    "dissolve": "解散群聊",
+    "dissolveTitle": "解散这个群？",
+    "dissolveHint": "所有人都看不到这个群了，不能恢复。"
   }
 }

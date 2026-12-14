@@ -1,7 +1,7 @@
 // 请求流程：401 续令牌、线路不通换入口、换账号作废；以及错误怎么变成提示。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ACCOUNT_SESSION_CHANGED, ChatError, chatErrorKey, isConversationGone, type HttpFailure } from "./errors";
+import { ACCOUNT_SESSION_CHANGED, ChatError, chatErrorKey, isConversationGone, isUnanswered, type HttpFailure } from "./errors";
 import { createChatHttp, toChatBaseUrl, type ChatEntry } from "./http";
 
 class Failure extends Error {
@@ -38,7 +38,7 @@ function setup(outcomes: unknown[], { fallback = false } = {}) {
     },
     readFailure: (error) => (error instanceof Failure ? error.failure : null),
   });
-  return { sent, state, run: () => http({ method: "get", path: "/me" }) };
+  return { sent, state, run: () => http({ method: "get", path: "/me" }), runOnce: () => http({ method: "post", path: "/conversations", once: true }) };
 }
 const codeOf = (code: string) => (error: unknown) => error instanceof ChatError && error.code === code;
 
@@ -62,6 +62,14 @@ test("线路不通：换备用入口一次；没有备用或备用也不通时�
   await assert.rejects(down.run, (error) => chatErrorKey(error) === "errors.network");
   assert.equal(down.sent.length, 2);
   await assert.rejects(setup([refused(null)]).run, (error) => chatErrorKey(error) === "errors.network");
+});
+
+test("建群这类不能重复的请求：线路不通时不换入口重发，令牌过期照样续", async () => {
+  const down = setup([refused(null), ok(1)], { fallback: true });
+  await assert.rejects(down.runOnce, (error) => isUnanswered(error));
+  assert.deepEqual(down.sent, ["main:old"]);
+  assert.equal(await setup([refused(401, "CHAT_UNAUTHORIZED"), ok(2)]).runOnce(), 2);
+  assert.equal(isUnanswered(new ChatError("CHAT_STORE_GROUP_EXISTS", 409)), false);
 });
 
 test("中途换了账号：成功和失败的结果都作废", async () => {

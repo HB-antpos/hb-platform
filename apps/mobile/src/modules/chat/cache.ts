@@ -5,7 +5,7 @@ import { appendMessage, applyOthersRead, applyRecall, isSameUser, type RoomMessa
 import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, normalizeRecalledEvent } from "./normalize";
 import type { ChatEventName } from "./realtime";
 import { chatKeys } from "./routes";
-import type { ChatMessage, ConversationSummary, PendingMessage } from "./types";
+import type { ChatMessage, ConversationDetail, ConversationSummary, PendingMessage } from "./types";
 
 export type ChatCache = ReturnType<typeof createChatCache>;
 
@@ -64,6 +64,26 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       queryClient.setQueryData<PendingMessage[]>(queryKey, (current) => change(current ?? []));
     },
 
+    /** 建群、拉人、改群信息的接口直接返回最新的群信息，不用再取一次；列表由服务端发的「群有变化」事件刷新，断线时在这里补一次。 */
+    setDetail(detail: ConversationDetail) {
+      queryClient.setQueryData(chatKeys.detail(userGuid, detail.conversation.id), detail);
+      void refresh(conversationsKey);
+    },
+
+    /** 免打扰、置顶：先改界面，接口失败时再改回去。 */
+    patchConversation(conversationId: string, change: Partial<Pick<ConversationSummary, "notifyMuted" | "pinned">>) {
+      const patch = (item: ConversationSummary) => (item.id === conversationId ? { ...item, ...change } : item);
+      updateConversations((current) => current.map(patch));
+      queryClient.setQueryData<ConversationDetail>(chatKeys.detail(userGuid, conversationId), (current) =>
+        current ? { ...current, conversation: patch(current.conversation) } : undefined,
+      );
+    },
+
+    /** 自己退群、解散群，或者被移出去。 */
+    removeConversation(conversationId: string) {
+      updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
+    },
+
     /** 取回列表时和现有的合并：请求路上可能又来了新消息。 */
     mergeFetchedConversations: (fetched: ConversationSummary[]) => mergeConversations(getConversations(), fetched),
 
@@ -98,7 +118,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
         case "conversationRemoved": {
           const conversationId = normalizeConversationEvent(payload);
           if (!conversationId) return;
-          updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
+          cache.removeConversation(conversationId);
           // 正开着这个群的话，重取会得到「群不存在」，聊天页据此提示并退出。
           void refresh(chatKeys.detail(userGuid, conversationId));
         }

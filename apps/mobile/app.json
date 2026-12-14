@@ -2,12 +2,12 @@
   "expo": {
     "name": "HB",
     "slug": "hbweb-expo",
-    "version": "1.0.16",
+    "version": "1.0.17",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "hbwebexpo",
     "userInterfaceStyle": "light",
-    "runtimeVersion": "1.0.16",
+    "runtimeVersion": "1.0.17",
     "updates": {
       "url": "https://u.expo.dev/3b37541e-6191-460d-9a57-fe6691e206cf"
     },
@@ -25,6 +25,7 @@
       "appleTeamId": "3SV4A23SVW",
       "infoPlist": {
         "NSCameraUsageDescription": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
+        "NSMicrophoneUsageDescription": "Allow HB to record voice messages in group chat while you hold the talk button",
         "NSPhotoLibraryUsageDescription": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
         "NSBluetoothAlwaysUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
         "NSBluetoothPeripheralUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
@@ -162,7 +163,7 @@
       }
     },
     "android": {
-      "runtimeVersion": "1.0.16",
+      "runtimeVersion": "1.0.17",
       "package": "com.hbweb.expo",
       "versionCode": 17,
       "adaptiveIcon": {
@@ -181,7 +182,8 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.CAMERA",
         "android.permission.REQUEST_INSTALL_PACKAGES",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -200,7 +202,7 @@
         "expo-camera",
         {
           "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": false,
+          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button",
           "recordAudioAndroid": false
         }
       ],
@@ -209,7 +211,7 @@
         {
           "photosPermission": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
           "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": false
+          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button"
         }
       ],
       [
@@ -229,8 +231,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
-          "recordAudioAndroid": false,
+          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button",
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }
       ],

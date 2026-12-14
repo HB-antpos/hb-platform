@@ -4,12 +4,14 @@ import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 import { ACCOUNT_SESSION_CHANGED, ChatError, toChatError, type HttpFailure } from "./errors";
 
 export interface ChatRequest {
-  method: "get" | "post";
+  method: "get" | "post" | "patch" | "delete";
   /** 相对 /chat-api/v1 的路径。 */
   path: string;
   params?: Record<string, unknown>;
   data?: unknown;
   signal?: AbortSignal;
+  /** 重复执行会出错的请求（建群）：线路不通时不换入口重发，因为前一次可能已经成功了。 */
+  once?: boolean;
 }
 
 /** 一次登录会话。换账号以后 isCurrent 变成 false，旧账号的结果一律作废。 */
@@ -39,8 +41,8 @@ export interface ChatHttpDeps {
 export type ChatHttp = (request: ChatRequest) => Promise<unknown>;
 
 /**
- * 换入口重发对写请求也安全：发消息靠客户端编号去重，标已读和撤回重复执行结果不变。
- * 以后加不能重复执行的接口（比如建群）时，不能直接走这里的重发。
+ * 换入口重发对写请求也安全：发消息靠客户端编号去重，标已读、撤回、拉人、改群信息重复执行结果不变。
+ * 不能重复执行的要带 once。令牌被拒时服务端还没处理，续完令牌再发不受影响。
  */
 export function createChatHttp(deps: ChatHttpDeps): ChatHttp {
   return async (request) => {
@@ -62,7 +64,7 @@ export function createChatHttp(deps: ChatHttpDeps): ChatHttp {
           continue;
         }
         const fallback = entry.fallbackFor(error);
-        if (fallback && !switched) {
+        if (fallback && !switched && !request.once) {
           switched = true;
           entry = fallback;
           continue;

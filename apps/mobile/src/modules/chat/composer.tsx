@@ -1,13 +1,19 @@
-// 聊天页底部的输入栏：打字、引用、@成员。「+」、语音消息和对讲在后面的版本加。
-import { useEffect, useState, type RefObject } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+// 聊天页底部的输入栏：打字、引用、@成员、「+」面板、按住说话。
+import { useEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { describeReply } from "./display";
 import { MAX_BODY_LENGTH } from "./sender";
-import type { ChatReply } from "./types";
+import type { AttachmentFile, ChatReply } from "./types";
+import { useVoiceRecorder } from "./use-voice-recorder";
+import { VoiceOverlay } from "./voice-overlay";
+import type { VoiceProblem } from "./voice-recorder";
+
+/** 手指往上滑过这么远，松开就不发。 */
+const CANCEL_DISTANCE = 70;
 
 export function ChatComposer({
   inputRef,
@@ -15,9 +21,14 @@ export function ChatComposer({
   reply,
   myGuid,
   blockedReason,
+  canMention,
   onChangeText,
   onCancelReply,
   onSend,
+  onPickPhotos,
+  onMention,
+  onVoice,
+  onVoiceProblem,
 }: {
   inputRef: RefObject<TextInputInstance | null>;
   text: string;
@@ -25,13 +36,19 @@ export function ChatComposer({
   myGuid: string;
   /** 不能发言的原因；能发时为空。 */
   blockedReason: string | null;
+  canMention: boolean;
   onChangeText: (text: string) => void;
   onCancelReply: () => void;
   onSend: () => void;
+  onPickPhotos: (source: "camera" | "library") => void;
+  onMention: () => void;
+  onVoice: (file: AttachmentFile) => void;
+  onVoiceProblem: (problem: VoiceProblem) => void;
 }) {
   const { t } = useAppTranslation("chat");
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
+  const [mode, setMode] = useState<"text" | "plus" | "voice">("text");
   // 键盘弹起时已经盖住底部安全区，再留一次就会多出一截空白。
   const paddingBottom = keyboardVisible ? HB_SPACING.xs : Math.max(insets.bottom, HB_SPACING.xs);
 
@@ -44,9 +61,24 @@ export function ChatComposer({
   }
 
   const canSend = text.trim().length > 0;
+  const switchTo = (next: "plus" | "voice") => {
+    Keyboard.dismiss();
+    setMode(next);
+  };
+  const backToText = () => {
+    setMode("text");
+    // 等输入框出来以后再弹键盘。
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  const panel: { icon: ComponentProps<typeof MaterialCommunityIcons>["name"]; label: string; run: () => void }[] = [
+    { icon: "image-outline", label: t("plus.library"), run: () => onPickPhotos("library") },
+    { icon: "camera-outline", label: t("plus.camera"), run: () => onPickPhotos("camera") },
+    ...(canMention ? [{ icon: "at" as const, label: t("plus.mention"), run: onMention }] : []),
+  ];
+
   return (
     <View style={[styles.bar, { paddingBottom }]}>
-      {reply ? (
+      {reply && mode !== "voice" ? (
         <View style={styles.replyLine}>
           <Text style={styles.replyText} numberOfLines={1}>{t("composer.replyTo", { text: describeReply(t, reply, myGuid) })}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t("composer.cancelReply")} hitSlop={12} onPress={onCancelReply}>
@@ -55,29 +87,143 @@ export function ChatComposer({
         </View>
       ) : null}
       <View style={styles.inputLine}>
-        <TextInput
-          ref={inputRef}
-          value={text}
-          onChangeText={onChangeText}
-          placeholder={t("composer.placeholder")}
-          placeholderTextColor={HB_COLORS.textSecondary}
-          accessibilityLabel={t("composer.placeholder")}
-          multiline
-          maxLength={MAX_BODY_LENGTH}
-          style={styles.input}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("composer.send")}
-          accessibilityState={{ disabled: !canSend }}
-          disabled={!canSend}
-          onPress={onSend}
-          style={({ pressed }) => [styles.send, !canSend && styles.sendDisabled, pressed && styles.pressed]}
-        >
-          <MaterialCommunityIcons name="send" size={20} color={canSend ? HB_COLORS.white : HB_COLORS.textSecondary} />
-        </Pressable>
+        {mode === "voice" ? (
+          <>
+            <IconButton icon="keyboard-outline" label={t("composer.keyboard")} onPress={backToText} />
+            <HoldToTalk onRecorded={onVoice} onProblem={onVoiceProblem} />
+          </>
+        ) : (
+          <>
+            <IconButton
+              icon={mode === "plus" ? "close-circle-outline" : "plus-circle-outline"}
+              label={t(mode === "plus" ? "composer.closePlus" : "composer.plus")}
+              active={mode === "plus"}
+              onPress={() => (mode === "plus" ? setMode("text") : switchTo("plus"))}
+            />
+            <View style={styles.field}>
+              <TextInput
+                ref={inputRef}
+                value={text}
+                onChangeText={onChangeText}
+                onFocus={() => setMode("text")}
+                placeholder={t("composer.placeholder")}
+                placeholderTextColor={HB_COLORS.textSecondary}
+                accessibilityLabel={t("composer.placeholder")}
+                multiline
+                maxLength={MAX_BODY_LENGTH}
+                style={styles.input}
+              />
+              {canSend ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("composer.voice")}
+                  onPress={() => switchTo("voice")}
+                  style={({ pressed }) => [styles.mic, pressed && styles.pressed]}
+                >
+                  <MaterialCommunityIcons name="microphone-outline" size={22} color={HB_COLORS.textSecondary} />
+                </Pressable>
+              )}
+            </View>
+            {canSend ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("composer.send")}
+                onPress={onSend}
+                style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+              >
+                <MaterialCommunityIcons name="send" size={20} color={HB_COLORS.white} />
+              </Pressable>
+            ) : null}
+          </>
+        )}
       </View>
+      {mode === "plus" ? (
+        <View style={styles.panel}>
+          {panel.map(({ icon, label, run }) => (
+            <Pressable
+              key={label}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              onPress={() => {
+                setMode("text");
+                run();
+              }}
+              style={({ pressed }) => [styles.panelItem, pressed && styles.pressed]}
+            >
+              <View style={styles.panelIcon}>
+                <MaterialCommunityIcons name={icon} size={26} color={HB_COLORS.textPrimary} />
+              </View>
+              <Text style={styles.panelText} numberOfLines={1}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+function IconButton({ icon, label, active = false, onPress }: {
+  icon: ComponentProps<typeof MaterialCommunityIcons>["name"];
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.icon, pressed && styles.pressed]}>
+      <MaterialCommunityIcons name={icon} size={26} color={active ? HB_COLORS.action : HB_COLORS.textSecondary} />
+    </Pressable>
+  );
+}
+
+/** 按住录、松开发、上滑取消。只在切到说话时才挂上，平时不占麦克风。 */
+function HoldToTalk({ onRecorded, onProblem }: { onRecorded: (file: AttachmentFile) => void; onProblem: (problem: VoiceProblem) => void }) {
+  const { t } = useAppTranslation("chat");
+  const recorder = useVoiceRecorder(onRecorded, onProblem);
+  const [cancelling, setCancelling] = useState(false);
+  // 手势回调只创建一次，从这里拿最新的录音器。
+  const latest = useRef(recorder);
+  latest.current = recorder;
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      // 录音时手指滑到列表上，也不让列表抢走。
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        setCancelling(false);
+        void latest.current.press();
+      },
+      onPanResponderMove: (_event, { dy }) => setCancelling(dy < -CANCEL_DISTANCE),
+      onPanResponderRelease: (_event, { dy }) => {
+        setCancelling(false);
+        void (dy < -CANCEL_DISTANCE ? latest.current.cancel() : latest.current.release());
+      },
+      onPanResponderTerminate: () => {
+        setCancelling(false);
+        void latest.current.cancel();
+      },
+    }),
+  ).current;
+  const { recording, elapsedMs } = recorder;
+  return (
+    <>
+      <View
+        {...responder.panHandlers}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={t("voice.hold")}
+        accessibilityHint={t("voice.holdHint")}
+        // 读屏模式下按不住，改成点一下开始、再点一下发送。
+        accessibilityActions={[{ name: "activate" }]}
+        onAccessibilityAction={() => void (recording ? recorder.release() : recorder.press())}
+        style={[styles.hold, recording && styles.holdActive]}
+      >
+        <Text style={[styles.holdText, recording && styles.holdTextActive]}>
+          {t(!recording ? "voice.hold" : cancelling ? "voice.releaseToCancel" : "voice.releaseToSend")}
+        </Text>
+      </View>
+      {recording ? <VoiceOverlay elapsedMs={elapsedMs} cancelling={cancelling} /> : null}
+    </>
   );
 }
 
@@ -100,7 +246,7 @@ const styles = StyleSheet.create({
   bar: {
     gap: HB_SPACING.xs,
     paddingTop: HB_SPACING.xs,
-    paddingHorizontal: HB_SPACING.sm,
+    paddingHorizontal: HB_SPACING.xs,
     backgroundColor: HB_COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: HB_COLORS.outline,
@@ -116,24 +262,58 @@ const styles = StyleSheet.create({
     backgroundColor: HB_COLORS.surfaceMuted,
   },
   replyText: { flex: 1, fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
-  inputLine: { flexDirection: "row", alignItems: "flex-end", gap: HB_SPACING.xs },
-  input: {
+  inputLine: { flexDirection: "row", alignItems: "flex-end", gap: HB_SPACING.xxs },
+  icon: { width: 44, height: 42, alignItems: "center", justifyContent: "center" },
+  field: {
     flex: 1,
-    minHeight: 42,
-    maxHeight: 132,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
+    flexDirection: "row",
+    alignItems: "flex-end",
+    marginRight: HB_SPACING.xxs,
     borderWidth: 1,
     borderColor: HB_COLORS.outline,
     borderRadius: 8,
     backgroundColor: HB_COLORS.white,
+  },
+  input: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 130,
+    paddingHorizontal: 12,
+    paddingTop: 9,
+    paddingBottom: 9,
     fontSize: 16,
     lineHeight: 21,
     color: HB_COLORS.textPrimary,
     textAlignVertical: "center",
   },
+  mic: { width: 44, height: 40, alignItems: "center", justifyContent: "center" },
   send: { width: 44, height: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: HB_COLORS.action },
-  sendDisabled: { backgroundColor: HB_COLORS.surfaceMuted },
-  pressed: { opacity: 0.72 },
+  hold: {
+    flex: 1,
+    height: 42,
+    marginRight: HB_SPACING.xxs,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    backgroundColor: HB_COLORS.white,
+  },
+  holdActive: { borderColor: HB_COLORS.brand, backgroundColor: "#EAF2FF" },
+  holdText: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: HB_COLORS.textPrimary },
+  holdTextActive: { color: HB_COLORS.action },
+  panel: { flexDirection: "row", flexWrap: "wrap", paddingTop: HB_SPACING.xs, paddingBottom: HB_SPACING.sm },
+  panelItem: { width: "25%", alignItems: "center", gap: 6, paddingVertical: HB_SPACING.xs },
+  panelIcon: {
+    width: 56,
+    height: 56,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: HB_RADIUS.surface,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outlineMuted,
+    backgroundColor: HB_COLORS.white,
+  },
+  panelText: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  pressed: { opacity: 0.6 },
 });

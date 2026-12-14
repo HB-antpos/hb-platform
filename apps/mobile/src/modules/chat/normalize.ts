@@ -1,5 +1,6 @@
 // 把接口和实时事件的原始数据变成 types.ts 里的类型。关键字段（编号、序号）不对的整条丢掉，其余缺省补安全值。
 import type {
+  ChatMe,
   ChatMessage,
   ChatPerson,
   ChatReply,
@@ -7,11 +8,14 @@ import type {
   ConversationKind,
   ConversationMember,
   ConversationSummary,
+  DirectoryStore,
+  DirectoryUser,
   MarkReadResult,
   MessageKind,
   MessagePage,
   MessageRecalledEvent,
   ReadEvent,
+  UploadTicket,
 } from "./types";
 
 type Raw = Record<string, unknown>;
@@ -113,7 +117,10 @@ export function normalizeConversationList(value: unknown): ConversationSummary[]
 
 function normalizeMember(value: unknown): ConversationMember | null {
   const person = normalizePerson(value);
-  return person ? { ...person, isManager: asRaw(value)?.isManager === true } : null;
+  const raw = asRaw(value);
+  return person && raw
+    ? { ...person, isManager: raw.isManager === true, notInStore: raw.notInStore === true, canRemove: raw.canRemove === true }
+    : null;
 }
 
 export function normalizeConversationDetail(value: unknown): ConversationDetail {
@@ -125,8 +132,60 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
     conversation,
     notice: asText(raw?.notice),
     members: mapList(raw?.members, normalizeMember),
-    permissions: { canSend: permissions?.canSend === true, canManage: permissions?.canManage === true },
+    permissions: {
+      canSend: permissions?.canSend === true,
+      canManage: permissions?.canManage === true,
+      canAddMembers: permissions?.canAddMembers === true,
+      canLeave: permissions?.canLeave === true,
+      canDissolve: permissions?.canDissolve === true,
+    },
   };
+}
+
+export function normalizeMe(value: unknown): ChatMe {
+  const person = normalizePerson(value);
+  if (!person) throw new Error("CHAT_INVALID_RESPONSE");
+  return { ...person, isAdmin: asRaw(value)?.isAdmin === true };
+}
+
+export function normalizeDirectoryUsers(value: unknown): DirectoryUser[] {
+  return mapList(value, (item) => {
+    const person = normalizePerson(item);
+    const raw = asRaw(item);
+    return person && raw
+      ? {
+          ...person,
+          storeCodes: mapList(raw.storeCodes, asText),
+          isManager: raw.isManager === true,
+          inConversation: raw.inConversation === true,
+        }
+      : null;
+  });
+}
+
+export function normalizeDirectoryStores(value: unknown): DirectoryStore[] {
+  return mapList(value, (item) => {
+    const raw = asRaw(item);
+    const storeCode = asText(raw?.storeCode);
+    return raw && storeCode
+      ? { storeCode, storeName: asText(raw.storeName) ?? storeCode, hasStoreGroup: raw.hasStoreGroup === true }
+      : null;
+  });
+}
+
+export function normalizeUploadTicket(value: unknown): UploadTicket {
+  const raw = asRaw(value);
+  const attachmentId = asText(raw?.attachmentId);
+  const uploadUrl = asText(raw?.uploadUrl);
+  const contentType = asText(raw?.contentType);
+  if (!attachmentId || !uploadUrl || !contentType) throw new Error("CHAT_INVALID_RESPONSE");
+  return { attachmentId, uploadUrl, contentType };
+}
+
+export function normalizeAttachmentUrl(value: unknown): string {
+  const url = asText(asRaw(value)?.url);
+  if (!url) throw new Error("CHAT_INVALID_RESPONSE");
+  return url;
 }
 
 export function normalizeSentMessage(value: unknown): ChatMessage {
