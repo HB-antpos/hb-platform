@@ -433,6 +433,7 @@ export function ReceiveScreen({ initialCode }: { initialCode: string }) {
                   cartons: pallet.cartonCount,
                   pieces: pallet.pieceCount,
                 })}
+                note={pallet.remark ? t("remark.inline", { text: pallet.remark }) : null}
                 right={<Tag tone={blockKind ? "gray" : "orange"} label={blockKind ? t(`receive.blockedTag.${blockKind}`) : t("incoming.inTransit")} />}
                 onPress={() => router.push(palletRoute(pallet.palletGuid))}
               />
@@ -476,6 +477,7 @@ export function ReceiveScreen({ initialCode }: { initialCode: string }) {
                     title={carton.cartonNo}
                     monoTitle
                     subtitle={t("counts.skuPieces", { sku: carton.skuCount, pieces: carton.pieceCount })}
+                    note={carton.remark ? t("remark.inline", { text: carton.remark }) : null}
                     right={
                       <Tag
                         tone={isChecked || !inTransit ? "green" : "gray"}
@@ -508,6 +510,7 @@ export function ReceiveScreen({ initialCode }: { initialCode: string }) {
                   sku: looseCarton.skuCount,
                   pieces: looseCarton.pieceCount,
                 })}
+                note={looseCarton.remark ? t("remark.inline", { text: looseCarton.remark }) : null}
                 right={<Tag tone={blockKind ? "gray" : "orange"} label={blockKind ? t(`receive.blockedTag.${blockKind}`) : t("incoming.inTransit")} />}
                 onPress={() => router.push(cartonRoute(looseCarton.cartonGuid))}
               />

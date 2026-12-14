@@ -57,6 +57,7 @@ export function PalletReadOnlyView({
           <KeyValueRow first label={t("fields.origin")} value={pallet.originName || pallet.originCode} />
           <KeyValueRow label={t("fields.destination")} value={target} />
           {pallet.consignmentNo ? <KeyValueRow label={t("fields.consignmentNo")} value={pallet.consignmentNo} /> : null}
+          {pallet.remark ? <KeyValueRow multiline label={t("remark.label")} value={pallet.remark} /> : null}
           {pallet.dispatchedAtUtc ? (
             <KeyValueRow
               label={t("fields.dispatchedBy")}
@@ -87,6 +88,7 @@ export function PalletReadOnlyView({
                 title={carton.cartonNo}
                 monoTitle
                 subtitle={t("counts.skuPieces", { sku: carton.skuCount, pieces: carton.pieceCount })}
+                note={carton.remark ? t("remark.inline", { text: carton.remark }) : null}
                 right={
                   mode === "outgoing" || mode === "received" ? (
                     <Tag tone={inTransit ? "orange" : "green"} label={inTransit ? t("incoming.inTransit") : t("receive.cartonReceived")} />

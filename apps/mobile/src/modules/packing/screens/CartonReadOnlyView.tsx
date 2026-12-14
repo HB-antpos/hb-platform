@@ -68,6 +68,7 @@ export function CartonReadOnlyView({
       <View style={packStyles.cardList}>
         <KeyValueRow first label={t("fields.origin")} value={carton.originName || carton.originCode} />
         <KeyValueRow label={t("fields.destination")} value={target} />
+        {carton.remark ? <KeyValueRow multiline label={t("remark.label")} value={carton.remark} /> : null}
         {carton.palletNo && carton.palletGuid ? (
           <KeyValueRow
             label={t("fields.pallet")}

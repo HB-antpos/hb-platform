@@ -81,13 +81,22 @@ test("扫到的空箱标内容整理与关联失败分类：404 找不到 / 409 
   assert.equal(classifyAttachBlankError(null), null);
 });
 
-test("批量箱标改动的界面里用到的文案键都在 zh 文案里", async () => {
+test("打包界面里用到的文案键都在 zh 文案里", async () => {
   const files: [string, string][] = [
     ["src/modules/packing/screens/BatchCreateScreen.tsx", "packing"],
     ["src/modules/packing/screens/BatchListScreen.tsx", "packing"],
     ["src/modules/packing/screens/BatchPrintScreen.tsx", "packing"],
     ["src/modules/packing/screens/PackingHomeScreen.tsx", "packing"],
     ["src/modules/packing/screens/CartonScreen.tsx", "packing"],
+    ["src/modules/packing/screens/CartonSealedView.tsx", "packing"],
+    ["src/modules/packing/screens/CartonReadOnlyView.tsx", "packing"],
+    ["src/modules/packing/screens/PalletScreen.tsx", "packing"],
+    ["src/modules/packing/screens/PalletReadOnlyView.tsx", "packing"],
+    ["src/modules/packing/screens/ReceiveScreen.tsx", "packing"],
+    ["src/modules/packing/components/DestinationSheet.tsx", "packing"],
+    ["src/modules/packing/components/RemarkSheet.tsx", "packing"],
+    ["src/modules/packing/components/ScanConfirmSheet.tsx", "packing"],
+    ["src/modules/packing/components/UnitMeta.tsx", "packing"],
     ["src/modules/packing/components/PrinterStatusTag.tsx", "packing"],
     ["src/modules/packing/components/SealSheet.tsx", "packing"],
     ["src/modules/warehouse-picking/components/PickSealSheet.tsx", "warehousePicking"],
@@ -107,7 +116,7 @@ test("批量箱标改动的界面里用到的文案键都在 zh 文案里", asyn
 
 test("新增文案中英占位符一致，且英文标签纸 / 术语用 Carton / Label", async () => {
   for (const [namespace, groups] of [
-    ["packing", ["batch", "blank", "select", "cartonList", "errors"]],
+    ["packing", ["batch", "blank", "select", "cartonList", "errors", "pack", "scanConfirm", "remark", "meta"]],
     ["warehousePicking", ["carton"]],
   ] as const) {
     const zh = JSON.parse(await read(`src/locales/zh/screens/${namespace}.json`)) as Json;
