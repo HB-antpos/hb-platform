@@ -15,6 +15,7 @@ import {
 import { markReportHubNavigationStart } from "@/modules/reports/report-load-performance";
 import { useAuthStore } from "@/store/auth-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { wideContentColumnStyle } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS } from "@/shared/theme/tokens";
 
 interface PrimaryTabBarProps {
@@ -43,6 +44,8 @@ export function PrimaryTabBar({ activeRouteName }: PrimaryTabBarProps) {
         },
       ]}
     >
+      {/* 底栏背景仍铺满整屏；页签这一行在 iPad 上与页面内容栏同宽并居中，其余设备撑满，与原来一致。 */}
+      <View style={[styles.row, wideContentColumnStyle]}>
       {items.map((item) => {
         const targetPath = TAB_PATHS[item.targetRouteName];
         const baseLabel = t(item.labelKey);
@@ -125,16 +128,21 @@ export function PrimaryTabBar({ activeRouteName }: PrimaryTabBarProps) {
           </Pressable>
         );
       })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: HB_COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: HB_COLORS.outline,
+  },
+  row: {
+    flexDirection: "row",
+    width: "100%",
   },
   item: {
     flex: 1,

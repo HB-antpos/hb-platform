@@ -20,7 +20,7 @@
       "**/*"
     ],
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "com.hbweb.expo",
       "appleTeamId": "3SV4A23SVW",
       "infoPlist": {

@@ -4,13 +4,14 @@ import { useRouter } from "expo-router";
 import { Button, Divider, IconButton, Surface, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getMobilePrivacyPolicy } from "@/shared/legal/mobile-privacy-policy";
+import { withWideContentFrame } from "@/shared/layout/WideContentFrame";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { BUSINESS_UI } from "@/components/ui/business-ui";
 import { HB_COLORS } from "@/shared/theme/tokens";
 
 const BRAND_RED = HB_COLORS.brand;
 
-export default function PrivacyScreen() {
+function PrivacyScreen() {
   const router = useRouter();
   const { language } = useAppTranslation();
   const policy = useMemo(() => getMobilePrivacyPolicy(language), [language]);
@@ -130,6 +131,9 @@ export default function PrivacyScreen() {
     </SafeAreaView>
   );
 }
+
+// iPad 上整页收进居中的内容栏（与壳层内页面同宽）；其余设备原样导出。
+export default withWideContentFrame(PrivacyScreen);
 
 const styles = StyleSheet.create({
   container: { ...BUSINESS_UI.screen },

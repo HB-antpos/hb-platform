@@ -4,7 +4,6 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
-  useWindowDimensions,
   View,
   type TextInputInstance,
 } from "react-native";
@@ -106,6 +105,7 @@ import { usePreorderGate } from "@/modules/preorder/use-preorder-gate";
 import { useAuthStore } from "@/store/auth-store";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { useContentWidth } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS } from "@/shared/theme/tokens";
 
 const HOME_PAGE_SIZE = 18;
@@ -187,7 +187,8 @@ function AutoAddToggle({ label, value, accessibilityLabel, onToggle }: AutoAddTo
 export default function Home() {
   const isFocused = useIsFocused();
   const { t, language } = useAppTranslation(["home", "common", "supplyNotice"]);
-  const { width: windowWidth } = useWindowDimensions();
+  // iPad 上页面居中成内容栏，列数和紧凑行都按内容栏宽度判断，而不是整窗宽度；其余设备两者相等。
+  const windowWidth = useContentWidth();
   const productColumns = resolveHomeProductColumns(windowWidth);
   const router = useRouter();
   const {
