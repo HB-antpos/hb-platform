@@ -1335,7 +1335,7 @@ public sealed class PerformanceMetricService
             );
             transactionStarted = true;
             var result = await read();
-            await _db.Ado.CommitTranAsync();
+            await SnapshotTransaction.CommitAsync(_db);
             transactionStarted = false;
             return result;
         }
@@ -1343,7 +1343,7 @@ public sealed class PerformanceMetricService
         {
             if (transactionStarted && _db.Ado.Transaction != null)
             {
-                await _db.Ado.RollbackTranAsync();
+                await SnapshotTransaction.RollbackAsync(_db);
             }
             throw;
         }
