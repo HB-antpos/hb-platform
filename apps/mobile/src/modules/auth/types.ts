@@ -1,3 +1,5 @@
+import type { TemporaryAccessItem } from "@/modules/temporary-access/types";
+
 export interface LoginRequest {
   username: string;
   password: string;
@@ -66,6 +68,11 @@ export interface CurrentUser {
   hasAllStoreScope?: boolean;
   /** 仓库本职业务（订货 / 发货等）是否不限分店：管理员与仓库经理为 true（旧后端缺省时按角色回退）。 */
   hasWarehouseWideScope?: boolean;
+  /**
+   * 上班期间的临时权限。不混进 permissions：它随打卡和闭店变化，且只对指定页面、指定分店有效。
+   * 旧后端不返回时为空数组。
+   */
+  temporaryAccess?: TemporaryAccessItem[];
 }
 
 export interface AccessControl {

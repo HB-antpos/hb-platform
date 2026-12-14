@@ -35,6 +35,17 @@ test("普通账号、审核态或缺少设备会话时拒绝离线", () => {
   );
 });
 
+test("店长临时授权的只读账号不能离线：离线目录含整店进货价", () => {
+  assert.equal(
+    isOfflineProductQueryEligible({ sessionKind: "deviceAccount", hasStoredDeviceSession: true, viewOnly: true }),
+    false,
+  );
+  assert.equal(
+    isOfflineProductQueryEligible({ sessionKind: "deviceAccount", hasStoredDeviceSession: true, viewOnly: false }),
+    true,
+  );
+});
+
 test("设备会话必须同时具备 hardwareId 与 authCode", () => {
   assert.equal(hasStoredDeviceSession({ hardwareId: "hw", authCode: "code" }), true);
   assert.equal(hasStoredDeviceSession({ hardwareId: "hw", authCode: "" }), false);

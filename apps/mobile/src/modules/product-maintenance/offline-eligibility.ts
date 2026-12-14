@@ -12,6 +12,8 @@ export interface OfflineEligibilityInput {
   sessionKind: string | null | undefined;
   /** 本地是否存在完整设备会话（hardwareId + authCode）。 */
   hasStoredDeviceSession: boolean;
+  /** 靠店长临时授权进来的只读账号：离线目录含整店进货价，后端也不给下载。 */
+  viewOnly?: boolean;
 }
 
 export function isOfflineEligibleSessionKind(
@@ -21,7 +23,11 @@ export function isOfflineEligibleSessionKind(
 }
 
 export function isOfflineProductQueryEligible(input: OfflineEligibilityInput): boolean {
-  return isOfflineEligibleSessionKind(input.sessionKind) && input.hasStoredDeviceSession;
+  return (
+    isOfflineEligibleSessionKind(input.sessionKind) &&
+    input.hasStoredDeviceSession &&
+    input.viewOnly !== true
+  );
 }
 
 export function hasStoredDeviceSession(

@@ -18,6 +18,7 @@ import { StaffPasswordSetupDialog } from "@/modules/users/staff-password-setup-d
 import { StaffBarcodeDialog } from "@/modules/users/staff-barcode/StaffBarcodeDialogs";
 import { usePrinterStore } from "@/modules/printer/state";
 import { StaffNoticeSendSheet } from "@/modules/staff-notices/send-sheet";
+import { TemporaryAccessEntry } from "@/modules/temporary-access/manage-sheet";
 import type { StoreUserListItem } from "@/modules/users/types";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -638,6 +639,10 @@ export function AdminPersonDetail({
         ) : null}
         {permissions.canOpenPos ? (
           <KvRow label={t("peopleDetail:rows.pos")} value={<Text style={detailStyles.rowValueText} numberOfLines={1}>{t("peopleDetail:rows.posByStore")}</Text>} onPress={openPos} />
+        ) : null}
+        {/* 可选分店与收银权限同一口径：店长级管理者只能选自己管理的分店，其他人可选目标的全部关联分店。 */}
+        {permissions.canGrantTemporaryAccess ? (
+          <TemporaryAccessEntry userGuid={userGuid} staffName={name.primary} stores={posStores} initialStoreCode={storeCode} />
         ) : null}
       </InfoCard>
 
