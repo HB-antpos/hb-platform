@@ -66,6 +66,20 @@ internal static class ChatEndpoints
         conversation.MapDelete("/members/{userGuid}", async (
             HttpContext http, ConversationService service, Guid id, string userGuid, CancellationToken ct) =>
             ChatResponse.Ok(await service.RemoveMemberAsync(http.GetChatUser(), id, userGuid, ct)));
+        // 按人禁言：再调一次就是改时长。解除没禁言的人也算成功。
+        conversation.MapPut("/members/{userGuid}/mute", async (
+            HttpContext http, ConversationService service, Guid id, string userGuid, MuteMemberRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.MuteMemberAsync(http.GetChatUser(), id, userGuid, request, ct)));
+        conversation.MapDelete("/members/{userGuid}/mute", async (
+            HttpContext http, ConversationService service, Guid id, string userGuid, CancellationToken ct) =>
+            ChatResponse.Ok(await service.UnmuteMemberAsync(http.GetChatUser(), id, userGuid, ct)));
+        // 置顶消息：已经置顶的再置顶、没置顶的取消，都算成功。
+        conversation.MapPost("/pins", async (
+            HttpContext http, ConversationService service, Guid id, PinMessageRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.PinMessageAsync(http.GetChatUser(), id, request, ct)));
+        conversation.MapDelete("/pins/{seq:long}", async (
+            HttpContext http, ConversationService service, Guid id, long seq, CancellationToken ct) =>
+            ChatResponse.Ok(await service.UnpinMessageAsync(http.GetChatUser(), id, seq, ct)));
         conversation.MapPost("/leave", async (HttpContext http, ConversationService service, Guid id, CancellationToken ct) =>
         {
             await service.LeaveAsync(http.GetChatUser(), id, ct);

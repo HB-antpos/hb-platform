@@ -148,6 +148,25 @@ public sealed class ChatIntegrationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 目录_带角色等级_多个角色取最高_停用的角色不算_没角色是0()
+    {
+        _host.AddUser("boss", "Boss", "s-1002");
+        _host.AddUser("old", "Old", "s-1002");
+        _host.AddUser("plain", "Plain", "s-1002");
+        AddRole("r-staff", "StoreStaff", "boss");
+        AddRole("r-manager", "StoreManager", "boss");
+        AddRole("r-off", "StoreManager", "old", active: false);
+
+        var levels = (await Directory().GetDirectoryAsync(default)).Users.ToDictionary(user => user.UserGuid, user => user.Level);
+
+        // 和后台「不能改等级不低于自己的账号」是同一个数：群聊里按人禁言靠它判断谁能禁谁。
+        Assert.Equal(Permissions.RoleLevels.StoreManager, levels["boss"]);
+        Assert.Equal(0, levels["old"]);
+        Assert.Equal(0, levels["plain"]);
+        Assert.Equal(Permissions.RoleLevels.StoreManager, (await Directory().GetUserAsync("boss", default)).User!.Level);
+    }
+
+    [Fact]
     public async Task 目录_单人刷新_停用和不存在都返回未启用()
     {
         Grant("staff", Permissions.Chat.Use);

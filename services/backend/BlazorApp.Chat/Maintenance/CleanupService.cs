@@ -36,8 +36,25 @@ internal sealed class CleanupService(
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         await RunStepAsync("过期文件", () => attachments.DeleteDueFilesAsync(FileRetention, cancellationToken), cancellationToken);
+        await RunStepAsync("图片已过期的置顶", () => UnpinExpiredImagesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期消息", () => DeleteOldMessagesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期的对讲记录", () => intercom.DeleteOldRecordsAsync(cancellationToken), cancellationToken);
+    }
+
+    /// <summary>
+    /// 图片文件删掉以后，置顶栏上只剩一张打不开的图，所以置顶跟着取消。要长期挂着的规矩写进群公告，群公告不过期。
+    /// 消息本身到期被删时不用管：置顶表的外键会跟着删。
+    /// </summary>
+    private async Task<int> UnpinExpiredImagesAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteAsync(
+            """
+            DELETE FROM message_pin p USING attachment a
+            WHERE a.conversation_id = p.conversation_id AND a.message_seq = p.seq AND a.file_deleted_at IS NOT NULL
+            """,
+            [],
+            cancellationToken);
     }
 
     private async Task<int> DeleteOldMessagesAsync(CancellationToken cancellationToken)

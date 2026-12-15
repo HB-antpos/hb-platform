@@ -44,7 +44,7 @@ public sealed class AttachmentService(
         var now = timeProvider.GetUtcNow();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var access = await ConversationAccess.LoadAsync(connection, request.ConversationId, user, lockRow: false, cancellationToken);
-        access.RequireCanSend();
+        access.RequireCanSend(now);
 
         var id = Guid.NewGuid();
         var isImage = request.Kind == MessageKinds.Image;

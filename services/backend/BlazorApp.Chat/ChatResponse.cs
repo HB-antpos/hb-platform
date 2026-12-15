@@ -37,6 +37,9 @@ public static class ChatErrorCodes
 
     public const string RecallExpired = "CHAT_RECALL_EXPIRED";
 
+    /// <summary>这个群的置顶已经满了。App 提示先取消一条，并打开置顶列表。</summary>
+    public const string PinLimit = "CHAT_PIN_LIMIT";
+
     public const string AttachmentNotFound = "CHAT_ATTACHMENT_NOT_FOUND";
 
     /// <summary>文件已撤回，或超过 90 天被清掉。App 显示「已过期」，不要重试。</summary>
@@ -66,6 +69,9 @@ public static class ChatErrorCodes
     public const string IntercomNotSpeaking = "CHAT_INTERCOM_NOT_SPEAKING";
 
     public const string IntercomTalkNotFound = "CHAT_INTERCOM_TALK_NOT_FOUND";
+
+    /// <summary>被禁言时连对讲一起禁了：不能说，照样能听。</summary>
+    public const string IntercomMuted = "CHAT_INTERCOM_MUTED";
 
     public const string ServerError = "CHAT_SERVER_ERROR";
 }

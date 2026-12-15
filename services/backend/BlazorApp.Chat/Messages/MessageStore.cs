@@ -60,6 +60,7 @@ internal static class MessageStore
 
     /// <summary>写一条系统消息（谁把谁拉进了群、谁改了群名）。调用方必须已经占住会话行。</summary>
     /// <param name="name">改群名时的新名字。</param>
+    /// <param name="targetSeq">置顶时被置顶那条消息的序号，App 点这行提示可以跳过去。其他事件不带这一项。</param>
     public static async Task<MessageDto> AppendSystemAsync(
         NpgsqlConnection connection,
         Guid conversationId,
@@ -68,11 +69,14 @@ internal static class MessageStore
         IReadOnlyList<PersonDto> targets,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        string? name = null)
+        string? name = null,
+        long? targetSeq = null)
     {
         // 名字存当时的：以后改名或停用，记录仍然看得懂。
-        var payload = JsonSerializer.Serialize(
-            new { @event = eventName, actor = new PersonDto(actor.UserGuid, actor.DisplayName), targets, name }, Json);
+        var by = new PersonDto(actor.UserGuid, actor.DisplayName);
+        var payload = targetSeq is { } pinned
+            ? JsonSerializer.Serialize(new { @event = eventName, actor = by, targets, name, seq = pinned }, Json)
+            : JsonSerializer.Serialize(new { @event = eventName, actor = by, targets, name }, Json);
         var seq = await NextSeqAsync(connection, conversationId, cancellationToken);
         await connection.ExecuteAsync(
             "INSERT INTO message (conversation_id, seq, kind, payload, created_at) VALUES ($1, $2, 'system', $3::jsonb, $4)",

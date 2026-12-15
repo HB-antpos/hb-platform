@@ -36,11 +36,16 @@ public sealed record ChatDirectoryStoreDto(string StoreCode, string StoreName);
 /// <param name="IsPrimary">主分店。店长能管理的分店只认主分店，与主后台店员管理同一口径。</param>
 public sealed record ChatDirectoryUserStoreDto(string StoreCode, bool IsPrimary);
 
+/// <param name="Level">
+/// 角色等级，与主后台「不能修改等级不低于自己的账号」用的是同一个数（多个角色取最高，没有有效角色是 0）。
+/// 群聊里按人禁言只能禁等级比自己低的人。
+/// </param>
 public sealed record ChatDirectoryUserDto(
     string UserGuid,
     string DisplayName,
     IReadOnlyList<ChatDirectoryUserStoreDto> Stores,
-    IReadOnlyList<string> Permissions
+    IReadOnlyList<string> Permissions,
+    int Level
 );
 
 public sealed record ChatDirectoryDto(

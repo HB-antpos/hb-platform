@@ -90,15 +90,17 @@ public sealed class MainApiClientTests
         {
             path = request.RequestUri!.AbsolutePath;
             return Task.FromResult(Respond(HttpStatusCode.OK,
-                """{"success":true,"data":{"generatedAtUtc":"2026-12-14T01:00:00Z","stores":[{"storeCode":"1001","storeName":"Kotara"}],"users":[{"userGuid":"mia","displayName":"Mia","stores":[{"storeCode":"1001","isPrimary":true}],"permissions":["Chat.Use"]}]}}"""));
+                """{"success":true,"data":{"generatedAtUtc":"2026-12-14T01:00:00Z","stores":[{"storeCode":"1001","storeName":"Kotara"}],"users":[{"userGuid":"mia","displayName":"Mia","stores":[{"storeCode":"1001","isPrimary":true}],"permissions":["Chat.Use"],"level":70},{"userGuid":"old","displayName":"Old","stores":[],"permissions":[]}]}}"""));
         });
 
         var directory = await client.GetDirectoryAsync(default);
 
         Assert.Equal("/api/internal/v1/chat/directory", path);
         Assert.Equal(new MainApiStore("1001", "Kotara"), Assert.Single(directory.Stores));
-        var user = Assert.Single(directory.Users);
-        Assert.Equal(("mia", "Mia", "Chat.Use"), (user.UserGuid, user.DisplayName, Assert.Single(user.Permissions)));
+        var user = directory.Users[0];
+        Assert.Equal(("mia", "Mia", "Chat.Use", 70), (user.UserGuid, user.DisplayName, Assert.Single(user.Permissions), user.Level));
+        // 主后台还是旧版、没带角色等级时按 0 算：谁也禁言不了，不会放错。
+        Assert.Equal(0, directory.Users[1].Level);
         Assert.Equal(new MainApiUserStore("1001", true), Assert.Single(user.Stores));
     }
 

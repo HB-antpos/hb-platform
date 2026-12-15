@@ -16,6 +16,10 @@ internal static class AuditLog
     public const string ConversationRenamed = "conversation_renamed";
     public const string NoticeUpdated = "notice_updated";
     public const string MutedAllChanged = "muted_all_changed";
+    public const string MemberMuted = "member_muted";
+    public const string MemberUnmuted = "member_unmuted";
+    public const string MessagePinned = "message_pinned";
+    public const string MessageUnpinned = "message_unpinned";
 
     /// <summary>总部查看了自己不在的群里的消息。</summary>
     public const string AdminViewed = "admin_viewed";

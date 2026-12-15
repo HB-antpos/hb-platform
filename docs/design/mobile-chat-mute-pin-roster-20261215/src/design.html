@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 群聊：按人禁言、置顶消息、排班置顶 设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* ===== 以下到「新增」之前，原样取自 docs/design/mobile-group-chat-20261209/src/design.html，保证和群聊设计稿是同一套样式 ===== */
+  /* 颜色、间距、圆角全部取自 apps/mobile/src/shared/theme/tokens.ts，不新增品牌色 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --danger: #B42318; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB; --soft-danger: #FEF3F2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; width: 2179px; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; letter-spacing: .5px; }
+  .board-head p { font-size: 15px; color: var(--text2); }
+  .row { display: flex; gap: 48px; align-items: flex-start; }
+  .col { width: 375px; flex: none; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .hdr { height: 48px; flex: none; display: flex; align-items: center; padding-right: 4px; }
+  .hdr .ib { width: 48px; height: 48px; display: grid; place-items: center; font-size: 24px; color: var(--text); flex: none; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr .tt h2 { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr .tt span { display: block; font-size: 12px; color: var(--text2); margin-top: 1px; }
+  .hdr .txt { font-size: 15px; padding: 0 14px; color: var(--text2); }
+  .hdr .txt.on { color: var(--action); font-weight: 700; }
+  .body { flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+
+  /* 底部一级导航：与 PrimaryTabBar 一致，多一项「群聊」 */
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); position: relative; padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+  .tabbar .on i { color: var(--brand); }
+  .tabbar .num { position: absolute; top: -2px; left: 50%; margin-left: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; border: 0; }
+
+  .search { margin: 4px 16px 10px; height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 14px; flex: none; }
+  .search i { font-size: 19px; }
+  .chips { display: flex; gap: 8px; padding: 0 16px 10px; flex: none; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--outline); background: #fff; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+  .chip em { font-style: normal; min-width: 16px; height: 16px; border-radius: 8px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; }
+
+  /* 头像：圆角方块 + 姓名首字母，不放照片 */
+  .av { width: 44px; height: 44px; border-radius: 10px; flex: none; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+  .av.s { width: 36px; height: 36px; border-radius: 8px; font-size: 14px; }
+  .av i { font-size: 22px; }
+  .a1 { background: var(--soft-accent); color: var(--action); }
+  .a2 { background: var(--soft-success); color: var(--success); }
+  .a3 { background: var(--soft-warning); color: var(--warning); }
+  .a4 { background: #EEF0F3; color: var(--text2); }
+  .a5 { background: var(--action); color: #fff; }
+  .av.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; background: #E4E7EC; }
+  .av.grid u { text-decoration: none; border-radius: 4px; font-size: 9.5px; display: grid; place-items: center; }
+
+  .list { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; }
+  .conv { display: flex; gap: 12px; padding: 11px 16px; align-items: center; position: relative; }
+  .conv + .conv::before { content: ""; position: absolute; left: 72px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .conv.pin { background: #F8FAFC; }
+  .conv .mid { flex: 1; min-width: 0; }
+  .conv .l1 { display: flex; align-items: center; gap: 6px; }
+  .conv .l1 h4 { font-size: 15.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  .conv .l2 { font-size: 13px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv .l2 b { color: var(--hit); font-weight: 600; }
+  .conv .rt { flex: none; text-align: right; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 1px 0; }
+  .conv .rt time { font-size: 12px; color: var(--text2); }
+  .badge { min-width: 19px; height: 19px; border-radius: 10px; background: var(--hit); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 5px; background: #98A2B3; margin: 5px 5px 5px 0; }
+  .rt .mdi { font-size: 15px; color: #98A2B3; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; flex: none; white-space: nowrap; }
+  .t-info { background: var(--soft-accent); color: var(--action); }
+  .t-warn { background: var(--soft-warning); color: var(--warning); }
+  .t-ok { background: var(--soft-success); color: var(--success); }
+  .t-n { background: var(--muted); color: var(--text2); }
+
+  /* 聊天页 */
+  .pinbar { flex: none; margin: 0 12px 6px; padding: 8px 10px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .pinbar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pinbar i { font-size: 17px; }
+  .msgs { flex: 1; min-height: 0; overflow: hidden; padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 12px; justify-content: flex-end; }
+  .sep { align-self: center; font-size: 12px; color: var(--text2); }
+  .sys { align-self: center; font-size: 12px; color: var(--text2); background: #E9EDF2; padding: 4px 10px; border-radius: 10px; }
+  .m { display: flex; gap: 8px; align-items: flex-start; max-width: 100%; }
+  .m .w { max-width: 262px; min-width: 0; }
+  .m .who { font-size: 12px; color: var(--text2); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+  .bub { background: #fff; border: 1px solid var(--outline2); border-radius: 4px 12px 12px 12px; padding: 9px 12px; font-size: 15px; line-height: 22px; display: inline-block; }
+  .bub .at { color: var(--action); font-weight: 600; }
+  .m.me { flex-direction: row-reverse; }
+  .m.me .w { display: flex; flex-direction: column; align-items: flex-end; }
+  .m.me .bub { background: var(--action); border-color: var(--action); color: #fff; border-radius: 12px 4px 12px 12px; }
+  .read { font-size: 11.5px; color: var(--text2); margin-top: 4px; }
+  .quote { font-size: 12.5px; line-height: 18px; color: var(--text2); border-left: 3px solid var(--outline); padding-left: 8px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .photo { width: 190px; height: 112px; border-radius: 4px 12px 12px 12px; border: 1px solid var(--outline2); background: #DDE3EA; position: relative; overflow: hidden; }
+  /* 货架照片占位：三层隔板 + 色块，表示「这里是一张照片」 */
+  .photo s { position: absolute; left: 0; right: 0; height: 5px; background: #B6C0CC; }
+  .photo u { position: absolute; bottom: 0; width: 20px; border-radius: 3px 3px 0 0; }
+  .photo .lbl { position: absolute; right: 6px; bottom: 6px; font-size: 11px; color: #fff; background: rgba(16,24,40,.55); padding: 1px 6px; border-radius: 8px; }
+  .pcard { width: 250px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px 4px 12px 12px; padding: 10px; }
+  .pcard .top { display: flex; gap: 10px; }
+  .pcard .img { width: 56px; height: 56px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); display: grid; place-items: center; font-size: 28px; flex: none; }
+  .pcard h5 { font-size: 14px; font-weight: 600; line-height: 19px; }
+  .pcard .no { font-size: 12px; color: var(--text2); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .pcard .kv { display: flex; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--outline2); }
+  .pcard .kv div { flex: 1; font-size: 11.5px; color: var(--text2); }
+  .pcard .kv b { display: block; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .pcard .kv b.low { color: var(--danger); }
+  .composer { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 8px 8px 8px 6px; display: flex; align-items: center; gap: 4px; }
+  .composer > i { width: 40px; height: 40px; display: grid; place-items: center; font-size: 25px; color: var(--text2); flex: none; }
+  .composer .inp { flex: 1; min-height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline); padding: 9px 12px; font-size: 15px; line-height: 20px; color: #98A2B3; }
+  .composer .inp.filled { color: var(--text); border-color: var(--brand); }
+  .composer .inp .at { color: var(--action); font-weight: 600; }
+  .composer .inp .caret { display: inline-block; width: 2px; height: 18px; background: var(--brand); vertical-align: -3px; margin-left: 1px; }
+  .composer .inp > i { float: right; font-size: 21px; line-height: 20px; color: var(--text2); margin-right: -4px; }
+  .composer .send { width: 40px; height: 40px; border-radius: 8px; background: var(--action); color: #fff; display: grid; place-items: center; font-size: 20px; flex: none; }
+  .composer > i.act { color: var(--action); }
+  .panel { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 18px 12px 12px; display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 18px; }
+  .panel div { text-align: center; font-size: 12px; color: var(--text2); line-height: 16px; }
+  .panel i { width: 56px; height: 56px; border-radius: 12px; background: #fff; border: 1px solid var(--outline2); display: grid; place-items: center; font-size: 26px; color: var(--text); margin: 0 auto 7px; }
+  .panel .biz i { background: var(--soft-accent); border-color: #C6DCFF; color: var(--action); }
+  .panel small { display: block; font-size: 10.5px; color: #98A2B3; }
+
+  /* 新建群聊 */
+  .field { margin: 4px 16px 12px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 10px 14px; flex: none; }
+  .field label { font-size: 12px; color: var(--text2); }
+  .field div { font-size: 16px; font-weight: 600; margin-top: 3px; }
+  .field.two { display: flex; gap: 14px; }
+  .field.two .f { flex: 1; margin: 0; font-weight: 400; min-width: 0; white-space: nowrap; }
+  .field.two .f:first-child { flex: 0 0 104px; border-right: 1px solid var(--outline2); }
+  .field.two .f i { font-size: 17px; color: var(--text2); margin-left: 4px; }
+  .picked { display: flex; gap: 8px; padding: 0 16px 12px; flex: none; }
+  .picked span { height: 30px; padding: 0 6px 0 10px; border-radius: 15px; background: var(--soft-accent); color: var(--action); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .picked i { font-size: 15px; opacity: .7; }
+  .sect { font-size: 12.5px; color: var(--text2); padding: 7px 16px; background: var(--bg); display: flex; justify-content: space-between; }
+  .sect a { color: var(--action); font-weight: 600; }
+  .mem { display: flex; align-items: center; gap: 12px; padding: 9px 16px; background: #fff; position: relative; }
+  .mem + .mem::before { content: ""; position: absolute; left: 64px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .mem .nm { flex: 1; min-width: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .mem .ck { font-size: 24px; color: var(--outline); }
+  .mem .ck.on { color: var(--action); }
+  .cta { flex: none; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--outline2); }
+  .cta button { width: 100%; height: 46px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+
+  /* 群聊信息 */
+  .card { margin: 0 16px 10px; background: #fff; border-radius: 12px; border: 1px solid var(--outline2); flex: none; }
+  .ginfo { padding: 14px; display: flex; gap: 12px; align-items: center; }
+  .ginfo h4 { font-size: 17px; font-weight: 700; }
+  .ginfo p { font-size: 12.5px; color: var(--text2); margin-top: 4px; }
+  .note { margin: 0 14px 14px; padding: 8px 10px; border-radius: 8px; background: var(--soft-accent); color: var(--action); font-size: 12.5px; line-height: 18px; display: flex; gap: 8px; }
+  .note i { font-size: 16px; }
+  .ct { display: flex; justify-content: space-between; padding: 12px 14px 0; font-size: 13px; color: var(--text2); }
+  .ct a { color: var(--action); font-weight: 600; }
+  .people { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 0; padding: 12px 8px 14px; }
+  .people > div { text-align: center; font-size: 11.5px; color: var(--text2); }
+  .people .av { margin: 0 auto 5px; width: 40px; height: 40px; }
+  .people .add { border: 1px dashed var(--outline); background: #fff; color: var(--text2); }
+  .rowi { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 50px; font-size: 15px; position: relative; }
+  .rowi + .rowi::before { content: ""; position: absolute; left: 14px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .rowi span { flex: 1; min-width: 0; }
+  .rowi em { font-style: normal; font-size: 13px; color: var(--text2); max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rowi > i { font-size: 20px; color: #98A2B3; }
+  .sw { width: 46px; height: 28px; border-radius: 14px; background: #D0D5DD; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; }
+  .sw.on { background: var(--action); }
+  .sw.on::after { left: 21px; }
+  .foot { text-align: center; font-size: 12.5px; color: var(--text2); padding: 0 24px; line-height: 17px; }
+
+  /* ===== 对讲：并在门店群聊天页里，没有单独页面 ===== */
+  .sec { display: flex; align-items: baseline; gap: 14px; margin: 0 0 20px; }
+  .sec h2 { font-size: 21px; font-weight: 700; }
+  .sec p { font-size: 14px; color: var(--text2); }
+  .row + .sec { margin-top: 44px; }
+  .row + .row { margin-top: 40px; }
+
+  .wave { display: inline-flex; align-items: center; gap: 3px; height: 20px; }
+  .wave u { width: 3px; border-radius: 2px; background: currentColor; }
+  /* 打卡页（背景）与底部弹层 */
+  .hero { margin: 4px 16px 10px; border-radius: 20px; background: var(--success); color: #fff; padding: 16px; flex: none; }
+  .hero .t { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+  .hero .t b { background: rgba(255,255,255,.18); border-radius: 10px; padding: 3px 9px; font-size: 12px; }
+  .hero .c { font-size: 46px; font-weight: 800; letter-spacing: -1px; margin-top: 8px; }
+  .hero .c small { font-size: 20px; letter-spacing: 0; opacity: .85; }
+  .hero .go { height: 48px; border-radius: 24px; background: #fff; color: var(--success); font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; }
+  .mask { position: absolute; inset: 0; z-index: 5; background: rgba(16,24,40,.45); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: var(--surface); border-radius: 20px 20px 0 0; padding: 10px 20px 0; }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 14px; }
+  .sheet .okl { display: flex; align-items: center; gap: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; border-radius: 8px; padding: 9px 12px; }
+  .sheet .okl i { font-size: 18px; }
+  .sheet h3 { font-size: 21px; font-weight: 700; margin-top: 18px; }
+  .sheet ul { list-style: none; margin: 12px 0 18px; }
+  .sheet li { display: flex; gap: 10px; align-items: center; font-size: 14.5px; line-height: 21px; padding: 6px 0; }
+  .sheet li i { font-size: 21px; color: var(--action); }
+  .sheet button { width: 100%; height: 48px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+  .sheet button.sec2 { background: transparent; color: var(--text2); font-weight: 600; margin-top: 4px; }
+  .sheet .tiny { text-align: center; font-size: 12px; color: var(--text2); padding: 6px 0 12px; }
+
+  /* 锁屏示意：系统界面由系统画，这里只表达「上面有什么」 */
+  .phone.lock { background: #1D2939; color: #fff; }
+  .lock .home { background: transparent; }
+  .lock .home::after { background: #fff; }
+  .demo { align-self: center; flex: none; font-size: 12px; font-weight: 600; background: #FEF0C7; color: #7A2E0E; border-radius: 10px; padding: 4px 10px; display: flex; align-items: center; gap: 5px; }
+  .lkt { text-align: center; padding-top: 34px; }
+  .lkt span { font-size: 17px; font-weight: 600; opacity: .9; }
+  .lkt b { display: block; font-size: 84px; font-weight: 600; line-height: 92px; letter-spacing: -2px; }
+  .lkt.and { text-align: left; padding: 40px 28px 0; }
+  .lkt.and b { font-weight: 400; font-size: 76px; line-height: 84px; }
+  .ptcard { margin: 0 12px 20px; border-radius: 24px; background: #344054; padding: 16px; }
+  .ptcard .h { display: flex; gap: 12px; align-items: center; }
+  .ptcard .h .av { width: 52px; height: 52px; border-radius: 26px; font-size: 26px; }
+  .ptcard h4 { font-size: 17px; font-weight: 700; }
+  .ptcard p { font-size: 14px; color: #D0D5DD; margin-top: 3px; display: flex; align-items: center; gap: 7px; }
+  .ptcard .bt { display: flex; justify-content: space-around; margin-top: 18px; }
+  .ptcard .bt div { text-align: center; font-size: 13px; }
+  .ptcard .bt i { width: 60px; height: 60px; border-radius: 30px; display: grid; place-items: center; font-size: 28px; margin: 0 auto 6px; background: #475467; }
+  .ptcard .bt .go i { background: var(--brand); }
+  .tips { margin: 0 16px 18px; font-size: 12.5px; line-height: 19px; color: #D0D5DD; }
+  .tips div { display: flex; gap: 8px; padding: 4px 0; }
+  .tips i { font-size: 16px; color: #98A2B3; }
+  .ntf { margin: 26px 12px 0; border-radius: 20px; background: #F2F4F7; color: var(--text); padding: 14px 16px 6px; }
+  .ntf .a { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text2); }
+  .ntf .a i { font-size: 16px; color: var(--action); }
+  .ntf h4 { font-size: 16px; font-weight: 700; margin-top: 8px; }
+  .ntf p { font-size: 14px; color: var(--text2); margin-top: 3px; }
+  .ntf .ac { display: flex; gap: 30px; margin-top: 4px; }
+  .ntf .ac span { font-size: 14.5px; font-weight: 700; color: var(--action); padding: 12px 0; }
+
+  /* 群聊信息页多了一行对讲开关，行高从 50 收到 44，一屏放得下 */
+  [data-n="5"] .rowi { min-height: 44px; }
+
+  /* 聊天页顶部的对讲状态条：显示状态，右边就是总开关 */
+  .icbar { flex: none; margin: 0 12px 6px; padding: 0 8px 0 10px; height: 42px; border-radius: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .icbar > span.t { flex: 1; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .icbar > i { font-size: 19px; }
+  .icbar.me { background: var(--soft-accent); color: var(--action); }
+  .icbar.off { background: #E9EDF2; color: var(--text2); }
+  .icbar a { color: var(--action); font-weight: 700; padding: 0 4px; }
+  .icbar .sw { transform: scale(.86); transform-origin: right center; }
+  .composer .walk { width: 40px; height: 40px; border-radius: 8px; background: var(--soft-success); color: var(--success); display: grid; place-items: center; font-size: 22px; flex: none; }
+  .composer .walk.off { background: var(--muted); color: #98A2B3; }
+
+  /* 底部对讲面板：和「+」面板同一种做法，换掉输入栏，上面的聊天记录不动 */
+  .pp { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 14px 20px 10px; }
+  .pp .r { display: flex; align-items: center; justify-content: space-between; }
+  .pp .sd { width: 64px; text-align: center; font-size: 12px; color: var(--text2); }
+  .pp .sd i { width: 48px; height: 48px; border-radius: 24px; background: #fff; border: 1px solid var(--outline2); color: var(--text); display: grid; place-items: center; font-size: 23px; margin: 0 auto 6px; }
+  .pp .tip { text-align: center; font-size: 12.5px; color: var(--text2); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .halo { width: 156px; height: 156px; border-radius: 78px; display: grid; place-items: center; background: #E6EEFB; position: relative; flex: none; }
+  .halo .btn { width: 128px; height: 128px; border-radius: 64px; background: #fff; border: 1px solid #C6DCFF; color: var(--action); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; font-weight: 800; z-index: 1; }
+  .halo .btn i { font-size: 40px; line-height: 46px; }
+  /* 我在说：外圈按已用时间走一圈（12 / 30 秒 = 40%） */
+  .halo.me { background: conic-gradient(var(--brand) 0 40%, #C6DCFF 40% 100%); }
+  .halo.me::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--surface); }
+  .halo.me .btn { background: var(--action); border-color: var(--action); color: #fff; }
+  .halo.busy { background: #E9EDF2; }
+  .halo.busy .btn { background: var(--muted); border-color: var(--outline2); color: #667085; }
+  .toast { align-self: center; flex: none; background: #344054; color: #fff; font-size: 13px; line-height: 19px; padding: 8px 14px; border-radius: 10px; text-align: center; margin-bottom: 10px; }
+  /* 语音消息 */
+  .voice { display: inline-flex; align-items: center; gap: 10px; }
+  .voice > i { font-size: 24px; line-height: 22px; color: var(--action); }
+  .voice .wave { color: #98A2B3; }
+  .voice b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .vrow { display: flex; align-items: center; gap: 8px; }
+  .vrow .new { width: 8px; height: 8px; border-radius: 4px; background: var(--hit); }
+  .m.me .voice > i { color: #fff; }
+  .m.me .voice .wave { color: #C6DCFF; }
+  .rec { align-self: center; flex: none; width: 236px; background: #344054; color: #fff; border-radius: 16px; padding: 16px 16px 14px; text-align: center; margin-bottom: 14px; }
+  .rec .wave { height: 30px; gap: 4px; }
+  .rec b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .rec span.d { display: block; font-size: 12.5px; line-height: 19px; color: #D0D5DD; margin-top: 4px; }
+  .composer .hold { flex: 1; height: 40px; border-radius: 8px; background: var(--soft-accent); border: 1px solid var(--brand); color: var(--action); font-size: 15px; font-weight: 700; display: grid; place-items: center; margin-right: 4px; }
+  .push { margin: 0 12px 8px; border-radius: 18px; background: #F2F4F7; color: var(--text); padding: 11px 14px 12px; }
+  .push .a { display: flex; justify-content: space-between; font-size: 12px; color: var(--text2); }
+  .push h4 { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .push p { font-size: 14px; line-height: 20px; margin-top: 2px; }
+  .sheet .mem { background: transparent; padding: 9px 0; }
+  .sheet .mem + .mem::before { left: 48px; }
+  .sheet .mem em { font-style: normal; font-size: 13px; color: var(--text2); }
+  .sheet .mem em.on { color: var(--success); font-weight: 600; }
+  .sheet .mem.dim .av, .sheet .mem.dim .nm { opacity: .5; }
+  .sheet .sub { font-size: 13px; color: var(--text2); margin: 4px 0 8px; }
+
+  /* ===== 新增：只用现有的横条、标签、底部弹层三种部件，不加新颜色 ===== */
+  .cap h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .cap h3 .tag { font-size: 11.5px; }
+
+  /* 置顶栏：排班一行（系统维护）+ 置顶一行（店长的，多条时收成一行）。群公告并进置顶里，所以不再有单独的黄条 */
+  .pins { flex: none; margin: 0 12px 6px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); overflow: hidden; }
+  .pr { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 10px; font-size: 13px; position: relative; }
+  .pr + .pr::before { content: ""; position: absolute; left: 35px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .pr > i { font-size: 17px; flex: none; }
+  .pr > i.go { font-size: 18px; color: #98A2B3; }
+  .pr.ro > i:first-child { color: var(--action); }
+  .pr.pi > i:first-child { color: var(--warning); }
+  .pr .x { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pr .cnt { flex: none; font-size: 12px; color: var(--text2); display: flex; align-items: center; height: 24px; padding-left: 8px; border-left: 1px solid var(--outline2); white-space: nowrap; }
+  .pr .cnt i { font-size: 16px; color: #98A2B3; }
+  .pr.dim { color: var(--text2); }
+  .pr.dim > i:first-child { color: #98A2B3; }
+  .pr.ro.upd .x { color: var(--action); font-weight: 600; }
+  /* 做法 B：左边的小段表示共几条、现在第几条 */
+  .pr .seg { flex: none; width: 3px; height: 24px; display: flex; flex-direction: column; gap: 2px; }
+  .pr .seg u { flex: 1; border-radius: 2px; background: #F3DDB0; }
+  .pr .seg u.on { background: var(--warning); }
+
+  .pinmark { font-size: 11.5px; color: var(--warning); margin-top: 4px; display: flex; align-items: center; gap: 3px; }
+  .pinmark i { font-size: 13px; }
+  .m.hl .bub, .m.hl .photo { box-shadow: 0 0 0 3px #FEDF89; }
+  .m.me .bub .at { color: #fff; }
+  .m.me .quote { color: #D6E4FF; border-left-color: rgba(255,255,255,.55); }
+  .sys a { color: var(--action); font-weight: 600; margin-left: 6px; }
+  .newpill { position: absolute; right: 12px; bottom: 10px; height: 34px; padding: 0 12px 0 10px; border-radius: 17px; background: #fff; border: 1px solid var(--outline2); box-shadow: 0 4px 12px rgba(16,24,40,.12); color: var(--action); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .newpill i { font-size: 16px; }
+  .msgwrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .msgs.top { justify-content: flex-start; }
+
+  /* 被禁言的人：输入栏换成一行字，和现在「全员禁言」时是同一个位置 */
+  .composer.ban { padding: 8px 8px 8px 12px; }
+  .composer .blk { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text2); padding: 10px 0; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .composer .blk i { font-size: 17px; color: #98A2B3; }
+  .pp .ban { text-align: center; font-size: 12.5px; color: var(--text2); margin: -4px 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .pp .ban i { font-size: 15px; color: #98A2B3; }
+  .pp .sd.none { visibility: hidden; }
+
+  /* 群成员列表 */
+  .mlist { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; }
+  .mem .rt { flex: none; display: flex; align-items: center; font-size: 12.5px; color: var(--text2); white-space: nowrap; }
+  .mem .rt i { width: 36px; height: 36px; display: grid; place-items: center; font-size: 22px; color: #98A2B3; margin-right: -8px; }
+  .t-mute { background: var(--soft-danger); color: var(--danger); }
+
+  /* 底部弹层里的几种内容 */
+  .sheet .who2 { display: flex; align-items: center; gap: 12px; }
+  .sheet .who2 h3 { margin-top: 0; font-size: 19px; }
+  .sheet .who2 p { font-size: 13px; color: var(--text2); margin-top: 2px; }
+  .opts { margin: 14px 0 12px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 0 14px; }
+  .opt { display: flex; align-items: center; min-height: 48px; font-size: 15.5px; position: relative; }
+  .opt + .opt::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .opt span { flex: 1; }
+  .opt i { font-size: 23px; color: var(--outline); }
+  .opt.on i { color: var(--action); }
+  .opt.on span { font-weight: 600; }
+  .swrow { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+  .swrow > div:first-child { flex: 1; min-width: 0; }
+  .swrow b { display: block; font-size: 15.5px; font-weight: 500; }
+  .swrow p { font-size: 12.5px; line-height: 18px; color: var(--text2); margin: 1px 0 0; }
+  .sw { flex: none; width: 46px; height: 28px; border-radius: 14px; background: #D0D5DD; position: relative; }
+  .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, .2); }
+  .sheet .hint { font-size: 12.5px; line-height: 18px; color: var(--text2); display: flex; gap: 8px; margin-bottom: 14px; }
+  .sheet .hint i { font-size: 16px; color: #98A2B3; }
+  .sheet .ttl { font-size: 13px; color: var(--text2); padding: 0 0 10px; border-bottom: 1px solid var(--outline2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .act { display: flex; align-items: center; gap: 14px; min-height: 50px; font-size: 15.5px; position: relative; }
+  .act + .act::before { content: ""; position: absolute; left: 38px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .act > i { font-size: 22px; color: var(--text2); width: 24px; text-align: center; flex: none; }
+  .act span { flex: 1; }
+  .act .tag { flex: none; }
+  .act.danger, .act.danger > i { color: var(--danger); }
+  .sheet .gap { height: 12px; }
+
+  /* 置顶列表 */
+  .pl { display: flex; gap: 10px; padding: 12px 0; position: relative; align-items: flex-start; }
+  .pl + .pl::before { content: ""; position: absolute; left: 32px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .pl > i { font-size: 18px; margin-top: 1px; flex: none; width: 22px; text-align: center; color: var(--warning); }
+  .pl .c { flex: 1; min-width: 0; }
+  .pl .c p { font-size: 14.5px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pl .c span { display: block; font-size: 12px; color: var(--text2); margin-top: 3px; }
+  .pl a { flex: none; font-size: 13px; font-weight: 600; color: var(--action); padding: 1px 0 0 6px; white-space: nowrap; }
+  .pl .th { width: 44px; height: 44px; border-radius: 6px; background: #DDE3EA; flex: none; position: relative; overflow: hidden; }
+  .pl .th s { position: absolute; left: 0; right: 0; top: 20px; height: 3px; background: #B6C0CC; }
+  .pl .th u { position: absolute; bottom: 0; width: 9px; border-radius: 2px 2px 0 0; }
+
+  /* 做法 C 的确认框：App 里现在的确认都是系统样式的提示框 */
+  .mask.mid { justify-content: center; align-items: center; }
+  .alert { width: 292px; background: var(--surface); border-radius: 14px; overflow: hidden; text-align: center; }
+  .alert h4 { font-size: 17px; font-weight: 700; padding: 20px 20px 0; }
+  .alert p { font-size: 13.5px; line-height: 20px; color: var(--text2); padding: 8px 20px 18px; }
+  .alert .bt { display: flex; border-top: 1px solid var(--outline2); }
+  .alert .bt span { flex: 1; height: 46px; display: grid; place-items: center; font-size: 16px; color: var(--action); }
+  .alert .bt span + span { border-left: 1px solid var(--outline2); font-weight: 700; }
+
+  /* 排班弹层：上面一排是这一周（格子里是我自己的班），点哪天下面列那天全店的人 */
+  .rs-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .rs-h h3 { margin-top: 0; font-size: 19px; }
+  .rs-p { font-size: 12.5px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .segc { flex: none; display: flex; background: var(--muted); border-radius: 8px; padding: 2px; }
+  .segc span { height: 28px; padding: 0 10px; border-radius: 6px; font-size: 13px; color: var(--text2); display: grid; place-items: center; white-space: nowrap; }
+  .segc span.on { background: #fff; color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,.08); }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 12px 0 0; }
+  .week > div { border-radius: 8px; border: 1px solid var(--outline2); background: #fff; text-align: center; padding: 6px 0 5px; position: relative; }
+  .week small { display: block; font-size: 11px; line-height: 14px; color: var(--text2); }
+  .week b { display: block; font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums; }
+  .week em { display: block; font-style: normal; font-size: 10px; line-height: 13px; color: var(--text2); font-variant-numeric: tabular-nums; }
+  .week .off em { color: #98A2B3; }
+  .week .today { border-color: var(--brand); }
+  .week .sel { background: var(--action); border-color: var(--action); color: #fff; }
+  .week .sel small, .week .sel em { color: #D6E4FF; }
+  .week .chg::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 3px; background: var(--hit); }
+  .rs-d { font-size: 12.5px; color: var(--text2); padding: 12px 0 4px; display: flex; justify-content: space-between; }
+  .rlist { overflow: hidden; }
+  .rr { display: flex; align-items: center; gap: 10px; height: 42px; position: relative; padding: 0 8px; margin: 0 -8px; }
+  .rr + .rr::before { content: ""; position: absolute; left: 50px; right: 8px; top: 0; border-top: 1px solid var(--outline2); }
+  .rr .av.s { width: 32px; height: 32px; font-size: 13px; }
+  .rr .nm { flex: 1; min-width: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .rr time { flex: none; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+  .rr.me { background: var(--soft-accent); border-radius: 8px; }
+  .rr.me::before, .rr.me + .rr::before { display: none; }
+  .rr.me .nm, .rr.me time { font-weight: 600; }
+  .rs-more { text-align: center; font-size: 12px; color: var(--text2); padding: 6px 0 0; }
+  .sheet .cta2 { padding: 10px 0 8px; }
+
+  /* 三种做法的对比表：占三屏宽，和第 11、12 屏排在同一行 */
+  .col.cmp { width: 1221px; }
+  .cmp .box { height: 812px; background: #fff; border: 1px solid #C3CAD4; border-radius: 24px; padding: 26px 30px 24px; display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(16,24,40,.10); }
+  .cmp h2 { font-size: 23px; font-weight: 700; }
+  .cmp .lead { font-size: 14.5px; line-height: 22px; color: var(--text2); margin-top: 6px; }
+  .cmp .g { display: grid; grid-template-columns: 132px repeat(3, minmax(0, 1fr)); grid-template-rows: auto repeat(7, minmax(0, 1fr)); margin-top: 18px; border: 1px solid var(--outline2); border-radius: 14px; overflow: hidden; flex: 1; min-height: 0; }
+  .cmp .g > div { padding: 12px 16px; font-size: 14.5px; line-height: 22px; border-top: 1px solid var(--outline2); border-left: 1px solid var(--outline2); display: flex; flex-direction: column; justify-content: center; }
+  .cmp .g > div.k { border-left: 0; color: var(--text2); font-weight: 600; background: #F8FAFC; }
+  .cmp .g > div.h { border-top: 0; background: #F8FAFC; padding: 14px 16px; justify-content: flex-start; }
+  .cmp .g > div.h h4 { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; min-height: 26px; }
+  .cmp .g > div.h .pins { margin: 10px 0 0; }
+  .cmp .g > div.best { background: #F5F9FF; }
+  .cmp .g > div.h.best { background: #EAF2FF; }
+  .cmp .g b { font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+// 中英两版共用同一套画法，只换文案。
+const Z = {
+  group: "Kotara 门店群", members: "18 人 · 门店群", ic: "对讲已开 · 4 人在线", inp: "发消息",
+  mgr: "店长", hq: "总部", me: "（我）", pinned: "已置顶", today0912: "今天 09:12",
+  m1: "3 号货架彩灯快没了，能补吗？", m2: "仓库还有 240，我下午订货补上。", q2: "Liam：仓库还有 240，我下午订货补上。", m3: "好的，价签也重打一下",
+  read12: "12 人已读", mPin: "周五 18:00 全店盘点，全员要到，请假提前说。", pinLine: "Mia：周五 18:00 全店盘点，全员要到，请假提前说。",
+  sysPinned: "Mia 置顶了一条消息", cnt3: "共 3 条",
+  roMia: "今天 9 人上班 · 我 08:30–17:00", roLiam: "今天 9 人上班 · 我 09:00–17:30",
+  blocked: "你已被禁言，10:45 解除", banPanel: "你已被禁言，对讲也不能说 · 10:45 解除", tipBan: "别人说的照样听得到",
+  type: "打字", hold: "按住说话", online: "在线 4", tip: "松开结束 · 一次最多 30 秒",
+  // 成员列表
+  mTitle: "群成员", mSub: "Kotara 门店群 · 18 人", mSearch: "搜索成员", muted: "禁言中", notIn: "已不在本店",
+  u1020: "到 10:20", u1045: "到 10:45", uLift: "直到解除",
+  // 选时长
+  muteWho: "禁言 Mia", muteSub: "Kotara 门店群 · 店长", d10: "10 分钟", d60: "1 小时", d1440: "24 小时", dInf: "直到我解除",
+  muteHint: "禁言期间 Mia 不能在这个群发文字、图片、语音消息，也不能改群公告和置顶。消息照常能看。",
+  muteIc: "同时禁止对讲", muteIcSub: "不能按住说话，别人说的照样听得到",
+  muteGo: "禁言 1 小时", cancel: "取消",
+  // 排班弹层
+  rTitle: "排班", wkThis: "本周", wkNext: "下周", rSub: "12 月 14 日 – 20 日 · Mia 今天 08:10 更新", rSubUpd: "12 月 14 日 – 20 日 · Mia 今天 10:02 更新",
+  days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"], off: "休",
+  dTue: "周二 12 月 15 日 · 今天", dThu: "周四 12 月 17 日", people9: "9 人上班", people11: "11 人上班",
+  rOpen: "打开完整排班页", changed: "已改", more2: "往下滑还有 2 人",
+};
+const E = {
+  group: "Kotara Store Group", members: "18 members · Store group", ic: "Intercom on · 4 online", inp: "Message",
+  mgr: "Manager", hq: "Head office", me: " (You)", pinned: "Pinned", today0912: "Today 09:12",
+  m1: "Aisle 3 fairy lights are nearly out. Can we restock?", m2: "Warehouse has 240. I'll order this afternoon.", q2: "Liam: Warehouse has 240. I'll order this afternoon.", m3: "Thanks. Reprint the price tags too",
+  read12: "Read by 12", mPin: "Stocktake Friday 6 pm. Everyone in, tell me early if you can't.", pinLine: "Mia: Stocktake Friday 6 pm. Everyone in, tell me early if you can't.",
+  sysPinned: "Mia pinned a message", cnt3: "3 pinned",
+  roMia: "9 on today · You 08:30–17:00", roLiam: "9 on today · You 09:00–17:30",
+  blocked: "You're muted until 10:45", banPanel: "Muted, intercom too · until 10:45", tipBan: "You can still listen",
+  type: "Type", hold: "Hold to talk", online: "Online 4", tip: "Release to end · 30 s max",
+  mTitle: "Members", mSub: "Kotara Store Group · 18", mSearch: "Search members", muted: "Muted", notIn: "Not in this store",
+  u1020: "until 10:20", u1045: "until 10:45", uLift: "until lifted",
+  muteWho: "Mute Mia", muteSub: "Kotara Store Group · Manager", d10: "10 minutes", d60: "1 hour", d1440: "24 hours", dInf: "Until I unmute",
+  muteHint: "While muted, Mia can't send text, photos or voice messages in this group, or change the notice and pins. Reading still works.",
+  muteIc: "Also block intercom", muteIcSub: "Can't hold to talk. Can still listen.",
+  muteGo: "Mute for 1 hour", cancel: "Cancel",
+  rTitle: "Roster", wkThis: "This week", wkNext: "Next week", rSub: "14–20 Dec · Updated by Mia, today 08:10", rSubUpd: "14–20 Dec · Updated by Mia, today 10:02",
+  days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], off: "Off",
+  dTue: "Tue 15 Dec · Today", dThu: "Thu 17 Dec", people9: "9 working", people11: "11 working",
+  rOpen: "Open full roster", changed: "Changed", more2: "Scroll for 2 more",
+};
+
+// ---------- 小部件 ----------
+const COL = { Mia: "a2", Noah: "a3", Ava: "a1", Chloe: "a4", Liam: "a1", Jack: "a3", Ella: "a4", Lucas: "a1", Zoe: "a2", Grace: "a2", Ethan: "a4", Ruby: "a3", Leo: "a1" };
+const av = (who, mine, cls = "s") => `<div class="av ${cls} ${mine ? "a5" : COL[who] || "a4"}">${who[0]}</div>`;
+const st = (t = "9:41") => `<div class="status"><span>${t}</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>`;
+const hdr = (z) => `<div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>${z.group}</h2><span>${z.members}</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>`;
+const icbar = (z) => `<div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">${z.ic}</span><div class="sw on"></div></div>`;
+const sep = (t) => `<div class="sep">${t}</div>`;
+const sys = (t, link) => `<div class="sys">${t}${link ? `<a>${link}</a>` : ""}</div>`;
+const bub = (html) => `<div class="bub">${html}</div>`;
+const quote = (t) => `<div class="quote">${t}</div>`;
+const tag = (cls, t) => `<span class="tag ${cls}">${t}</span>`;
+const photo = (lbl) => `<div class="photo"><s style="top:32px"></s><s style="top:70px"></s><u style="left:14px;bottom:80px;height:24px;background:#8FA3B8"></u><u style="left:40px;bottom:80px;height:18px;background:#C9A227"></u><u style="left:66px;bottom:80px;height:26px;background:#8FA3B8"></u><u style="left:14px;bottom:42px;height:26px;background:#C0553F"></u><u style="left:40px;bottom:42px;height:32px;background:#8FA3B8"></u><u style="left:120px;bottom:42px;height:20px;background:#C9A227"></u><u style="left:14px;bottom:0;height:30px;background:#8FA3B8"></u><u style="left:40px;bottom:0;height:36px;background:#5D8A66"></u><u style="left:66px;bottom:0;height:24px;background:#C0553F"></u><u style="left:146px;bottom:0;height:32px;background:#8FA3B8"></u><span class="lbl">${lbl}</span></div>`;
+
+// 一条消息。me：这部手机的主人。o.read 已读人数；o.pin 带「已置顶」小标记；o.hl 跳过来以后闪一下
+const m = (z, me, who, inner, o = {}) => {
+  const mine = me === who;
+  const head = mine ? "" : `<div class="who">${who}${who === "Mia" ? tag("t-ok", z.mgr) : ""}</div>`;
+  const foot = (o.pin ? `<div class="pinmark"><i class="mdi mdi-pin"></i>${z.pinned}</div>` : "") + (mine && o.read ? `<div class="read">${o.read}</div>` : "");
+  return `<div class="m${mine ? " me" : ""}${o.hl ? " hl" : ""}">${av(who, mine)}<div class="w">${head}${inner}${foot}</div></div>`;
+};
+// 几屏共用的一段对话
+const talk = (z, me) =>
+  sep(z.today0912) + m(z, me, "Noah", bub(z.m1)) + m(z, me, "Liam", bub(z.m2), { read: z.read12 }) +
+  m(z, me, "Mia", bub(quote(z.q2) + `<span class="at">@Liam</span> ${z.m3}`));
+const pinnedMsg = (z, me, o = {}) => m(z, me, "Mia", bub(z.mPin), { pin: true, ...o });
+
+// 置顶栏的两种行
+const roRow = (text, o = {}) => `<div class="pr ro${o.dim ? " dim" : ""}${o.upd ? " upd" : ""}"><i class="mdi ${o.dim ? "mdi-calendar-blank-outline" : "mdi-calendar-clock-outline"}"></i><span class="x">${text}</span>${o.tag || ""}<i class="mdi mdi-chevron-right go"></i></div>`;
+const piRow = (text, cnt, o = {}) => `<div class="pr pi">${o.seg ? `<div class="seg">${o.seg.map((on) => `<u${on ? ' class="on"' : ""}></u>`).join("")}</div>` : `<i class="mdi ${o.icon || "mdi-pin"}"></i>`}<span class="x">${text}</span>${cnt ? `<div class="cnt">${cnt}${o.noArrow ? "" : `<i class="mdi mdi-chevron-down"></i>`}</div>` : `<i class="mdi mdi-chevron-right go"></i>`}</div>`;
+const pins = (...rows) => `<div class="pins">${rows.join("")}</div>`;
+
+const composer = (z) => `<div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp">${z.inp}<i class="mdi mdi-microphone-outline"></i></div><div class="walk"><i class="mdi mdi-radio-handheld"></i></div></div>`;
+const composerBan = (z) => `<div class="composer ban"><div class="blk"><i class="mdi mdi-message-off-outline"></i>${z.blocked}</div><div class="walk"><i class="mdi mdi-radio-handheld"></i></div></div>`;
+const talkPanel = (z) => `<div class="pp"><div class="ban"><i class="mdi mdi-message-off-outline"></i>${z.banPanel}</div><div class="r"><div class="sd none"><i></i>${z.type}</div><div class="halo busy"><div class="btn"><i class="mdi mdi-microphone-off"></i>${z.hold}</div></div><div class="sd"><i class="mdi mdi-account-group-outline"></i>${z.online}</div></div><div class="tip">${z.tipBan}</div></div>`;
+
+// 聊天页：top 是顶上的几条横条，bottom 是输入栏或对讲面板，over 是盖在上面的弹层
+const chat = (z, top, msgs, bottom, o = {}) =>
+  `<div class="phone">${st(o.clock)}${hdr(z)}<div class="body">${top}<div class="msgwrap"><div class="msgs${o.top ? " top" : ""}">${msgs}</div>${o.float || ""}</div>${bottom}</div><div class="home"></div>${o.over || ""}</div>`;
+const sheet = (inner) => `<div class="mask"><div class="sheet"><div class="grab"></div>${inner}<div class="home"></div></div></div>`;
+
+// 群成员页。miaMuted：Mia 是否已经被禁言
+const membersPhone = (z, miaMuted, over = "") => {
+  const row = (who, o = {}) =>
+    `<div class="mem">${av(who, o.me)}<div class="nm">${who}${o.me ? z.me : ""}${o.tags || ""}${o.until ? tag("t-mute", z.muted) : ""}</div><div class="rt">${o.until ? `<span>${o.until}</span>` : ""}${o.me ? "" : `<i class="mdi mdi-dots-horizontal"></i>`}</div></div>`;
+  return `<div class="phone">${st()}<div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>${z.mTitle}</h2><span>${z.mSub}</span></div><div class="ib"><i class="mdi mdi-account-plus-outline"></i></div></div>
+    <div class="body"><div class="search"><i class="mdi mdi-magnify"></i>${z.mSearch}</div><div class="mlist">
+    ${row("Grace", { me: true, tags: tag("t-info", z.hq) })}${row("Mia", { tags: tag("t-ok", z.mgr), until: miaMuted ? z.u1045 : "" })}${row("Liam")}${row("Noah", { until: z.u1020 })}${row("Ava")}${row("Chloe")}${row("Jack", { until: z.uLift })}${row("Ella", { tags: tag("t-warn", z.notIn) })}${row("Lucas")}${row("Zoe")}${row("Ethan")}
+    </div></div><div class="home"></div>${over}</div>`;
+};
+const muteSheet = (z) => sheet(
+  `<div class="who2">${av("Mia", false, "")}<div><h3>${z.muteWho}</h3><p>${z.muteSub}</p></div></div>
+   <div class="opts">${[[z.d10], [z.d60, true], [z.d1440], [z.dInf]].map(([t, on]) => `<div class="opt${on ? " on" : ""}"><span>${t}</span><i class="mdi ${on ? "mdi-radiobox-marked" : "mdi-radiobox-blank"}"></i></div>`).join("")}</div>
+   <div class="swrow"><div><b>${z.muteIc}</b><p>${z.muteIcSub}</p></div><div class="sw"></div></div>
+   <div class="hint"><i class="mdi mdi-information-outline"></i><span>${z.muteHint}</span></div>
+   <button>${z.muteGo}</button><button class="sec2">${z.cancel}</button>`);
+
+// 排班弹层。my：我这一周每天的班；sel：选中第几天（0 是周一）；chg：改过的是哪几天
+const rosterSheet = (z, o) => {
+  const cell = (d, i) => {
+    const shift = o.my[i];
+    const cls = [shift ? "" : "off", i === 1 ? "today" : "", i === o.sel ? "sel" : "", (o.chg || []).includes(i) ? "chg" : ""].filter(Boolean).join(" ");
+    return `<div class="${cls}"><small>${d}</small><b>${14 + i}</b>${shift ? `<em>${shift[0]}</em><em>${shift[1]}</em>` : `<em>${z.off}</em><em>&nbsp;</em>`}</div>`;
+  };
+  const row = ([who, time, flag]) =>
+    `<div class="rr${who === o.me ? " me" : ""}">${av(who, who === o.me)}<div class="nm">${who}${who === o.me ? z.me : ""}${who === "Mia" ? tag("t-ok", z.mgr) : ""}${flag ? tag("t-info", z.changed) : ""}</div><time>${time}</time></div>`;
+  return sheet(
+    `<div class="rs-h"><h3>${z.rTitle}</h3><div class="segc"><span class="on">${z.wkThis}</span><span>${z.wkNext}</span></div></div>
+     <div class="rs-p">${o.sub}</div>
+     <div class="week">${z.days.map(cell).join("")}</div>
+     <div class="rs-d"><span>${o.day}</span><span>${o.count}</span></div>
+     <div class="rlist">${o.rows.map(row).join("")}</div>${o.more ? `<div class="rs-more">${o.more}</div>` : ""}
+     <div class="cta2"><button>${z.rOpen}</button></div>`);
+};
+const LIAM_WEEK = [["09:00", "17:30"], ["09:00", "17:30"], null, ["12:00", "20:30"], ["09:00", "17:30"], ["10:00", "18:00"], null];
+const LIAM_WEEK_NEW = [["09:00", "17:30"], ["09:00", "17:30"], null, ["10:00", "18:30"], ["09:00", "17:30"], ["10:00", "18:00"], null];
+const TUE = [["Mia", "08:30–17:00"], ["Liam", "09:00–17:30"], ["Noah", "09:00–17:30"], ["Ava", "09:00–15:00"], ["Ella", "10:00–18:00"], ["Jack", "12:00–20:30"], ["Lucas", "12:00–20:30"], ["Chloe", "15:00–21:00"], ["Zoe", "15:00–21:00"]];
+const THU = [["Mia", "08:30–17:00"], ["Noah", "09:00–17:30"], ["Ava", "09:00–15:00"], ["Ethan", "09:00–17:30"], ["Liam", "10:00–18:30", true], ["Ella", "10:00–18:00"], ["Ruby", "10:00–18:00"], ["Jack", "12:00–21:00", true], ["Lucas", "12:00–20:30"]];
+
+// ---------- 20 屏 ----------
+const who = (t) => tag("t-n", t);
+const SCREENS = [
+  // ===== 按人禁言 =====
+  { n: 1, title: "群成员 · 入口和标记", who: "管理员的手机",
+    cap: "等级比自己低的成员右边多一个「⋯」：管理员能禁言店长，店长能禁言店员。红色的「禁言中」和到几点，只有管理员和本店店长看得到。",
+    html: membersPhone(Z, false) },
+  { n: 2, title: "选禁言多久", who: "管理员的手机",
+    cap: "四档：10 分钟、1 小时、24 小时、直到解除，到点自动恢复。要不要连对讲一起禁，由操作的人选，默认不禁。只管这一个群。",
+    html: membersPhone(Z, false, muteSheet(Z)) },
+  { n: 3, title: "被禁言的人 · 打字这边", who: "店长 Mia 的手机",
+    cap: "输入栏换成一行字，写明几点解除。消息照常能看，推送照常收。右边的对讲机按钮还在：这次禁言没勾「同时禁止对讲」，对讲照常能用。",
+    html: chat(Z, pins(piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Mia") + pinnedMsg(Z, "Mia"), composerBan(Z)) },
+  { n: 4, title: "被禁言的人 · 对讲也被禁", who: "店长 Mia 的手机",
+    cap: "禁言时勾了「同时禁止对讲」：按住说话变灰按不动，别人说的照样听得到。没勾的话按钮照常能用，上面那行字只写「你已被禁言，10:45 解除」。",
+    html: chat(Z, pins(piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Mia"), talkPanel(Z)) },
+  { n: 5, title: "解除禁言", who: "管理员的手机",
+    cap: "点已禁言的人，可以马上解除或改时长，谁禁的、几点解除都写着。每次禁言和解除都留记录；群里不发提示。总部禁的，店长解除不了。",
+    html: membersPhone(Z, true, sheet(
+      `<div class="who2">${av("Mia", false, "")}<div><h3>Mia</h3><p>禁言中 · 今天 10:45 解除 · Grace 09:45 设置</p></div></div><div class="gap"></div>
+       <div class="act"><i class="mdi mdi-message-check-outline"></i><span>解除禁言</span></div>
+       <div class="act"><i class="mdi mdi-timer-edit-outline"></i><span>改时长</span></div>
+       <div class="act danger"><i class="mdi mdi-account-remove-outline"></i><span>移出群聊</span></div><div class="gap"></div>`)) },
+
+  // ===== 置顶消息 =====
+  { n: 6, title: "长按消息", who: "店长 Mia 的手机",
+    cap: "店长及以上长按一条消息，多出「置顶」；长按别人的消息还多一个「禁言」，不用去成员列表找人。店员长按看不到这两项。",
+    html: chat(Z, icbar(Z), sep(Z.today0912) + m(Z, "Mia", "Noah", bub(Z.m1), { hl: true }) + m(Z, "Mia", "Liam", bub(Z.m2)), composer(Z), { top: true, over: sheet(
+      `<div class="ttl">Noah：3 号货架彩灯快没了，能补吗？</div>
+       <div class="act"><i class="mdi mdi-reply"></i><span>回复</span></div>
+       <div class="act"><i class="mdi mdi-at"></i><span>@Noah</span></div>
+       <div class="act"><i class="mdi mdi-content-copy"></i><span>复制</span></div>
+       <div class="act"><i class="mdi mdi-pin-outline"></i><span>置顶</span>${tag("t-info", "新增")}</div>
+       <div class="act"><i class="mdi mdi-message-off-outline"></i><span>禁言 Noah</span>${tag("t-info", "新增")}</div>
+       <div class="act danger"><i class="mdi mdi-undo-variant"></i><span>撤回</span></div><div class="gap"></div>`) }) },
+  { n: 7, title: "置顶栏 · 只有 1 条", who: "店员 Liam 的手机",
+    cap: "聊天页顶上一行，点一下跳到原消息；被置顶的消息下面带个小标记。现在的群公告黄条并进这一行，顶部不会越堆越高。",
+    html: chat(Z, pins(piRow(Z.pinLine)) + icbar(Z), talk(Z, "Liam") + pinnedMsg(Z, "Liam") + sys(Z.sysPinned), composer(Z)) },
+  { n: 8, title: "多条 · 做法 A（推荐）", who: "店员 Liam 的手机",
+    cap: "横条显示最新置顶的一条，右边写共几条。点文字跳到原消息，点「共 3 条」打开列表（下一屏）。",
+    html: chat(Z, pins(piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Liam") + pinnedMsg(Z, "Liam") + sys(Z.sysPinned), composer(Z)) },
+  { n: 9, title: "做法 A 的置顶列表", who: "店长 Mia 的手机",
+    cap: "群公告排最前，其余按置顶时间，新的在上。点一条跳到原消息。店长及以上每条后面有「取消置顶」，店员没有。最多 5 条置顶消息，满了要先取消一条。",
+    html: chat(Z, pins(piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Mia"), composer(Z), { top: true, over: sheet(
+      `<h3 style="margin-top:0;font-size:19px">置顶 · 3 条</h3><div class="sub">群公告 1 条，置顶消息 2 条（最多 5 条）</div>
+       <div class="pl"><i class="mdi mdi-bullhorn-outline"></i><div class="c"><p>12 月 15 日起延长营业到 21:00，晚班多排一人。</p><span>群公告 · Mia 12 月 10 日</span></div><a>编辑</a></div>
+       <div class="pl"><i class="mdi mdi-pin"></i><div class="c"><p>Mia：周五 18:00 全店盘点，全员要到，请假提前说。</p><span>Mia 置顶 · 今天 09:20</span></div><a>取消置顶</a></div>
+       <div class="pl"><i class="mdi mdi-pin"></i><div class="th"><s></s><u style="left:5px;height:14px;background:#8FA3B8"></u><u style="left:17px;height:18px;background:#C0553F"></u><u style="left:29px;height:12px;background:#C9A227"></u></div><div class="c"><p>Liam：圣诞区新价签这样摆</p><span>Mia 置顶 · 12 月 12 日</span></div><a>取消置顶</a></div>
+       <div class="gap"></div>`) }) },
+  { n: 10, title: "多条 · 做法 B：点一下换一条", who: "店员 Liam 的手机",
+    cap: "左边的小段表示共 3 条、现在是第 2 条。点一下横条：跳到这条原消息，同时横条换成下一条。没有列表，想一次看全不行。",
+    html: chat(Z, pins(piRow("Liam：[图片] 圣诞区新价签这样摆", "2 / 3", { seg: [0, 1, 0], noArrow: true })) + icbar(Z),
+      sep("12 月 12 日 周六 16:05") + m(Z, "Liam", "Liam", photo("照片") + `<div class="bub" style="margin-top:6px">圣诞区新价签这样摆</div>`, { pin: true, hl: true, read: "15 人已读" }) +
+      m(Z, "Liam", "Mia", bub("好，其它货架照这个来")) + m(Z, "Liam", "Ava", bub("收到")),
+      composer(Z), { float: `<div class="newpill"><i class="mdi mdi-arrow-down"></i>回到最新</div>` }) },
+  { n: 11, title: "多条 · 做法 C：只留一条", who: "店长 Mia 的手机",
+    cap: "一个群只留一条置顶。已经有一条时再置顶，先问要不要替换。最简单，店员永远只看一条；但店长没法同时挂两件事。",
+    html: chat(Z, pins(piRow(Z.pinLine)) + icbar(Z), talk(Z, "Mia") + pinnedMsg(Z, "Mia"), composer(Z), { over:
+      `<div class="mask mid"><div class="alert"><h4>替换现在的置顶？</h4><p>一个群只能置顶一条。现在置顶的是「Mia：周五 18:00 全店盘点，全员要到…」，替换后它不再置顶。</p><div class="bt"><span>取消</span><span>替换</span></div></div></div>` }) },
+  { n: 12, title: "点置顶跳回原消息", who: "店员 Liam 的手机",
+    cap: "原消息在前几天也能跳：先把它前后的消息取回来，再滚过去闪一下，右下角一键回到最新。消息被撤回或到期清理后，置顶自动取消，不会跳空。",
+    html: chat(Z, pins(piRow(Z.pinLine, Z.cnt3)) + icbar(Z),
+      sep("12 月 12 日 周六 16:05") + m(Z, "Liam", "Liam", photo("照片") + `<div class="bub" style="margin-top:6px">圣诞区新价签这样摆</div>`, { pin: true, hl: true, read: "15 人已读" }) +
+      m(Z, "Liam", "Mia", bub("好，其它货架照这个来")) + m(Z, "Liam", "Ava", bub("收到")),
+      composer(Z), { float: `<div class="newpill"><i class="mdi mdi-arrow-down"></i>回到最新</div>` }) },
+
+  // ===== 排班自动进置顶 =====
+  { n: 13, title: "排班进了置顶栏", who: "店员 Liam 的手机",
+    cap: "门店群最上面固定一行排班：今天几人上班、我几点到几点。它由系统维护，不占店长的 5 条名额，也取消不掉。发布时群里出一行灰字提示，并推送一次。",
+    html: chat(Z, pins(roRow(Z.roLiam), piRow(Z.pinLine, Z.cnt3)) + icbar(Z),
+      sep("12 月 11 日 周五 16:30") + sys("Mia 发布了排班 12/14–12/20", "查看") + talk(Z, "Liam"), composer(Z)) },
+  { n: 14, title: "点开排班", who: "店员 Liam 的手机",
+    cap: "上面一排是这一周，格子里是我自己的班；点哪天，下面列出那天全店谁几点到几点。只有姓名和时间，不显示排班备注、请假和审核。最下面进完整排班页。",
+    html: chat(Z, pins(roRow(Z.roLiam), piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Liam"), composer(Z),
+      { over: rosterSheet(Z, { me: "Liam", my: LIAM_WEEK, sel: 1, sub: Z.rSub, day: Z.dTue, count: Z.people9, rows: TUE }) }) },
+  { n: 15, title: "排班改了以后", who: "店员 Liam 的手机",
+    cap: "还是那一行，原地更新，不会多出一条。没看过的人，这一行换成「排班有更新」和改了哪几天；改到自己的班，多一个橘色标记。点开看过就恢复成今天的班。",
+    html: chat(Z, pins(roRow("排班有更新：周四、周六", { upd: true, tag: tag("t-warn", "含你的班") }), piRow(Z.pinLine, Z.cnt3)) + icbar(Z),
+      talk(Z, "Liam") + sep("今天 10:02") + sys("Mia 更新了排班 12/14–12/20", "查看"), composer(Z), { clock: "10:03" }) },
+  { n: 16, title: "点开看改了什么", who: "店员 Liam 的手机",
+    cap: "改过的那几天右上角有红点，改过的班带「已改」。这一天 11 人上班，列表往下滑；一天一屏，十几个人、七天也放得下。",
+    html: chat(Z, pins(roRow("排班有更新：周四、周六", { upd: true, tag: tag("t-warn", "含你的班") }), piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Liam"), composer(Z),
+      { clock: "10:03", over: rosterSheet(Z, { me: "Liam", my: LIAM_WEEK_NEW, sel: 3, chg: [3, 5], sub: Z.rSubUpd, day: Z.dThu, count: Z.people11, rows: THU, more: Z.more2 }) }) },
+  { n: 17, title: "这周还没发布", who: "店员 Liam 的手机",
+    cap: "每周一自动切到新的一周。店长还没发布时，这一行变灰；下周的先发布了，就写「下周排班已发布」。从没发布过排班的店没有这一行。",
+    html: chat(Z, pins(roRow("本周排班还没发布", { dim: true }), piRow(Z.pinLine, Z.cnt3)) + icbar(Z), talk(Z, "Liam"), composer(Z)) },
+
+  // ===== 英文界面 =====
+  { n: 18, title: "英文 · 聊天页", who: "店长 Mia 的手机",
+    cap: "排班一行、置顶一行、对讲状态、被禁言的输入栏，四样都在。英文比中文长，放不下的地方用省略号，不换行。",
+    html: chat(E, pins(roRow(E.roMia), piRow(E.pinLine, E.cnt3)) + icbar(E), talk(E, "Mia") + pinnedMsg(E, "Mia"), composerBan(E)) },
+  { n: 19, title: "英文 · 排班", who: "店员 Liam 的手机",
+    cap: "英文星期用三个字母，时间一律 24 小时制，和打卡卡片一致。",
+    html: chat(E, pins(roRow(E.roLiam), piRow(E.pinLine, E.cnt3)) + icbar(E), talk(E, "Liam"), composer(E),
+      { over: rosterSheet(E, { me: "Liam", my: LIAM_WEEK, sel: 1, sub: E.rSub, day: E.dTue, count: E.people9, rows: TUE }) }) },
+  { n: 20, title: "英文 · 选禁言多久", who: "管理员的手机",
+    cap: "英文说明比中文长，弹层跟着长高，不截断。",
+    html: membersPhone(E, false, muteSheet(E)) },
+];
+
+// 三种做法的对比表
+const CMP = `<div class="col cmp" data-n="cmp"><div class="box">
+  <h2>多条置顶怎么处理：三种做法</h2>
+  <p class="lead">三种做法里，排班都固定在最上面单独一行，不算在「几条置顶」里。区别只在店长置顶的那一行。</p>
+  <div class="g">
+    <div class="k h"></div>
+    <div class="h best"><h4>做法 A：最新一条 + 列表 ${tag("t-info", "推荐")}</h4>${pins(piRow("Mia：周五 18:00 全店盘点，全员要到…", "共 3 条"))}</div>
+    <div class="h"><h4>做法 B：点一下换一条</h4>${pins(piRow("Liam：[图片] 圣诞区新价签这样摆", "2 / 3", { seg: [0, 1, 0], noArrow: true }))}</div>
+    <div class="h"><h4>做法 C：只留一条</h4>${pins(piRow("Mia：周五 18:00 全店盘点，全员要到…"))}</div>
+    <div class="k">横条上显示</div><div class="best">最新置顶的那一条，右边写「共 3 条」</div><div>轮到的那一条，左边小段和「2 / 3」表示位置</div><div>唯一的一条</div>
+    <div class="k">看其它几条</div><div class="best">点「共 3 条」，弹出列表，一眼看全</div><div>一下一下点着换，每点一次聊天记录跟着跳走</div><div>没有其它</div>
+    <div class="k">一个群能挂几条</div><div class="best">最多 5 条，另加群公告</div><div>最多 5 条，另加群公告</div><div>1 条，新的替换旧的</div>
+    <div class="k">取消置顶</div><div class="best">在列表里点「取消置顶」，或长按原消息</div><div>只能长按原消息，或长按横条</div><div>长按横条，或用新的替换</div>
+    <div class="k">好处</div><div class="best">店长能同时挂「盘点通知」和「价签规则」；店员想看全，点一下就有</div><div>不用多做一个列表页</div><div>最简单，店员永远只需要看一条</div>
+    <div class="k">代价</div><div class="best">多一个列表弹层要做</div><div>「点一下」同时做了两件事（跳转、换条），不容易想到；条数一多很难找</div><div>店长想留两件事时只能二选一，或者写进群公告</div>
+    <div class="k">结论</div><div class="best"><b>推荐。</b>多条时不乱，一条时和做法 C 看起来一样</div><div>不推荐</div><div>可以作为第一版先上，以后再放开到多条</div>
+  </div></div>
+  <div class="cap"><b>比</b><div><h3>三种做法对比</h3><p>第 8、9 屏是做法 A，第 10 屏是做法 B，第 11 屏是做法 C。</p></div></div></div>`;
+
+const col = (s) => `<div class="col" data-n="${s.n}">${s.html}<div class="cap"><b>${s.n}</b><div><h3>${s.title}${who(s.who)}</h3><p>${s.cap}</p></div></div></div>`;
+const row = (from, to, extra = "") => `<div class="row">${SCREENS.filter((s) => s.n >= from && s.n <= to).map(col).join("")}${extra}</div>`;
+const sec = (h, p) => `<div class="sec"><h2>${h}</h2><p>${p}</p></div>`;
+
+document.getElementById("board").innerHTML =
+  `<div class="board-head"><h1>员工 App · 群聊：按人禁言、置顶消息、排班置顶</h1><p>375 × 812 · 沿用群聊设计稿的样式 · 20 屏 + 一张对比表 · 12-15 已拍板</p></div>` +
+  sec("按人禁言", "管理员可以把某个人禁言，包括店长；现有的「全员禁言」不变。这一组和下一组先不画排班那一行") + row(1, 5) +
+  sec("置顶消息", "店长及以上可以置顶；多条置顶有三种做法，画在一起比较") + row(6, 10) + row(11, 12, CMP) +
+  sec("排班自动进置顶", "排班发布或修改后，门店群顶上那一行原地更新，不是每次新发一条") + row(13, 17) +
+  sec("英文界面", "App 是中英双语，挑文字最多的三屏看英文放不放得下") + row(18, 20);
+
+// ?only=N 只出第 N 张单屏图（only=cmp 是对比表）；并把内容高度写进 DOM，供 --dump-dom 读取后定截图高度
+const only = new URLSearchParams(location.search).get("only");
+if (only) {
+  document.querySelector(".board-head").style.display = "none";
+  document.querySelectorAll(".sec").forEach((e) => { e.style.display = "none"; });
+  document.querySelectorAll(".col").forEach((c) => { if (c.dataset.n !== only) c.style.display = "none"; });
+  document.querySelectorAll(".row").forEach((r) => { r.style.marginTop = "0"; if (!r.querySelector(`[data-n="${only}"]`)) r.style.display = "none"; });
+  document.body.style.width = only === "cmp" ? "1333px" : "487px";
+}
+document.fonts.ready.then(() => {
+  // 检查溢出：每屏 .body / 弹层里列表多出来的高度、.msgs 第一行被挤出顶部的像素、单行文字有没有被挤掉（应该省略的除外）
+  const at = (e, v) => (v > 0 ? `${e.closest(".col")?.dataset.n}:${v}` : "");
+  const over = [...document.querySelectorAll(".phone .body, .mlist, .cmp .g")].map((e) => at(e, e.scrollHeight - e.clientHeight))
+    .concat([...document.querySelectorAll(".msgs")].map((e) => at(e, Math.round(e.getBoundingClientRect().top - e.firstElementChild.getBoundingClientRect().top))));
+  const sheets = [...document.querySelectorAll(".phone .sheet")].map((e) => Math.round(e.getBoundingClientRect().top - e.closest(".phone").getBoundingClientRect().top));
+  const wide = [...document.querySelectorAll(".composer .blk, .rs-h, .rr, .week em, .segc, .opt, .act, .mem, .who2 p, .pp .ban, .cap h3")]
+    .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.closest(".col")?.dataset.n}:${e.className}`);
+  document.body.setAttribute("data-h", document.body.offsetHeight);
+  document.body.setAttribute("data-overflow", over.filter(Boolean).join(",") || "0");
+  document.body.setAttribute("data-sheet-top", sheets.join(","));
+  document.body.setAttribute("data-wide", wide.join(","));
+});
+</script>
+</body>
+</html>

@@ -437,6 +437,19 @@ internal sealed class IntercomService(
             : request.ToUserGuid.Trim();
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        // 被禁言时勾了「同时禁止对讲」的人不能说，照样能听。没勾的只禁群里的消息，对讲不受影响。
+        var muted = await connection.QueryAsync(
+            """
+            SELECT 1 FROM conversation_member
+            WHERE conversation_id = $1 AND user_guid = $2 AND left_at IS NULL
+              AND muted_at IS NOT NULL AND muted_intercom AND (muted_until IS NULL OR muted_until > $3)
+            """,
+            [session.ConversationId, session.UserGuid, now], reader => reader.GetInt32(0), cancellationToken);
+        if (muted.Count > 0)
+        {
+            throw new ChatException(StatusCodes.Status403Forbidden, ChatErrorCodes.IntercomMuted, "你已被禁言，对讲也不能说");
+        }
+
         var others = await connection.QueryAsync(
             """
             SELECT s.user_guid, s.push_kind, s.push_token, s.push_sandbox, u.display_name

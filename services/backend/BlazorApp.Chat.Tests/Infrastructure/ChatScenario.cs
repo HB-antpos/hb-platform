@@ -10,6 +10,7 @@ namespace BlazorApp.Chat.Tests.Infrastructure;
 /// <summary>
 /// 一个跑起来的群聊服务，已经有两家店和六个人。令牌写成「账号.x.y」，假的主后台据此认人。
 /// 1001 = Kotara，1002 = Glendale。hq 是总部；mia 是 1001 店长；noah 是 1002 店长；liam、ava 是 1001 店员；zoe 是 1002 店员。
+/// 角色等级照主后台的默认值：总部 100，店长 70，店员 30。
 /// </summary>
 internal sealed class ChatScenario : IAsyncDisposable
 {
@@ -27,20 +28,20 @@ internal sealed class ChatScenario : IAsyncDisposable
     public static MainApiDirectory DefaultDirectory { get; } = new(
         [new MainApiStore("1001", "Kotara"), new MainApiStore("1002", "Glendale")],
         [
-            User("hq", "HQ", [], [.. ManagerPermissions, "Chat.Admin"]),
-            User("mia", "Mia", ["1001"], ManagerPermissions),
-            User("noah", "Noah", ["1002"], ManagerPermissions),
-            User("liam", "Liam", ["1001"], [Use]),
-            User("ava", "Ava", ["1001"], [Use]),
-            User("zoe", "Zoe", ["1002"], [Use]),
+            User("hq", "HQ", [], [.. ManagerPermissions, "Chat.Admin"], 100),
+            User("mia", "Mia", ["1001"], ManagerPermissions, 70),
+            User("noah", "Noah", ["1002"], ManagerPermissions, 70),
+            User("liam", "Liam", ["1001"], [Use], 30),
+            User("ava", "Ava", ["1001"], [Use], 30),
+            User("zoe", "Zoe", ["1002"], [Use], 30),
         ]);
 
     public ChatTestDatabase Database { get; }
 
     public ChatApp App { get; }
 
-    public static MainApiUser User(string userGuid, string name, string[] stores, string[] permissions) =>
-        new(userGuid, name, stores.Select(store => new MainApiUserStore(store, true)).ToList(), permissions);
+    public static MainApiUser User(string userGuid, string name, string[] stores, string[] permissions, int level = 0) =>
+        new(userGuid, name, stores.Select(store => new MainApiUserStore(store, true)).ToList(), permissions, level);
 
     /// <param name="setting">这次要多加的一项配置。</param>
     public static async Task<ChatScenario> StartAsync((string Key, string Value)? setting = null)
@@ -105,6 +106,8 @@ internal sealed class ChatClient(HttpClient http)
     public Task<JsonElement> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body);
 
     public Task<JsonElement> PatchAsync(string path, object body) => SendAsync(HttpMethod.Patch, path, body);
+
+    public Task<JsonElement> PutAsync(string path, object body) => SendAsync(HttpMethod.Put, path, body);
 
     public Task<JsonElement> DeleteAsync(string path) => SendAsync(HttpMethod.Delete, path, null);
 
