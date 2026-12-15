@@ -916,6 +916,7 @@ test('Mobile CI 同时执行 iOS 与 Android bundle 构建', () => {
   assert.match(mobileAndroidCase, /npx expo prebuild[^\n]*--no-clean/)
   for (const task of [
     ':hb-app-installer:testDebugUnitTest',
+    ':hb-intercom:testDebugUnitTest',
     ':app:compileDebugKotlin',
     ':app:processDebugResources',
   ]) {

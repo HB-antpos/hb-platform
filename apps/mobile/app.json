@@ -25,12 +25,16 @@
       "appleTeamId": "3SV4A23SVW",
       "infoPlist": {
         "NSCameraUsageDescription": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-        "NSMicrophoneUsageDescription": "Allow HB to record voice messages in group chat while you hold the talk button",
+        "NSMicrophoneUsageDescription": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
         "NSPhotoLibraryUsageDescription": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
         "NSBluetoothAlwaysUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
         "NSBluetoothPeripheralUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
         "NSLocationWhenInUseUsageDescription": "Used to verify sign-in and attendance punches with your current precise location",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["push-to-talk", "audio"]
+      },
+      "entitlements": {
+        "com.apple.developer.push-to-talk": true
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -183,7 +187,10 @@
         "android.permission.CAMERA",
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
       ]
     },
     "plugins": [
@@ -202,7 +209,7 @@
         "expo-camera",
         {
           "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button",
+          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
           "recordAudioAndroid": false
         }
       ],
@@ -211,7 +218,7 @@
         {
           "photosPermission": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
           "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button"
+          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button"
         }
       ],
       [
@@ -231,7 +238,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow HB to record voice messages in group chat while you hold the talk button",
+          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
           "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }

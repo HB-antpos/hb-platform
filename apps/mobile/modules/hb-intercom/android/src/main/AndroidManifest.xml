@@ -1,0 +1,30 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+  <application>
+    <!-- 放别人的声音（mediaPlayback）和自己说话时录音（microphone）才起，放完 / 说完就停。 -->
+    <service
+      android:name=".HBIntercomService"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback|microphone" />
+
+    <!-- 不写 priority（默认 0），压过 expo-notifications 自己声明的 -1，FCM 消息先到这里。 -->
+    <service
+      android:name=".HBIntercomMessagingService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+
+    <!-- 常驻通知上的「关闭对讲」。 -->
+    <receiver
+      android:name=".HBIntercomCloseReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

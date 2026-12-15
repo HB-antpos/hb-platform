@@ -30,6 +30,7 @@ case "$component" in
     bash apps/mobile/android/gradlew \
       -p apps/mobile/android \
       :hb-app-installer:testDebugUnitTest \
+      :hb-intercom:testDebugUnitTest \
       :app:compileDebugKotlin \
       :app:processDebugResources \
       -PreactNativeArchitectures=arm64-v8a \
