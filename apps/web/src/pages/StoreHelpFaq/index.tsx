@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 
 import {
   preserveMobilePrivacyDocumentMetadata,
@@ -30,7 +30,7 @@ import {
 import { useStoreHelpFaqGroups } from './useStoreHelpFaqGroups'
 import './storeHelpFaq.css'
 
-const TABS: StoreHelpFaqTab[] = ['pos', 'mobile']
+const TABS: StoreHelpFaqTab[] = ['pos', 'tablet', 'mobile']
 const COMPACT_QUERY = '(max-width: 767px)'
 // 数据未到达时用同一个空数组引用，避免 useMemo 依赖每次变化
 const NO_GROUPS: StoreHelpFaqGroup[] = []
@@ -116,6 +116,52 @@ function PosMap({ language }: { language: StoreHelpFaqLanguage }) {
   )
 }
 
+/** 大屏平板收银页：版式类名与 PosMap 共用，只换按钮名和排列。 */
+function TabletMap({ language }: { language: StoreHelpFaqLanguage }) {
+  const map = STORE_HELP_FAQ_MAPS.tablet
+  return (
+    <div className="store-faq-pos-map" aria-hidden="true">
+      <div className="store-faq-titlebar">
+        <span>{map.statusBar.label[language]}</span>
+        {map.statusBar.items[language].map((item) => <div key={item} className="store-faq-mini is-highlighted">{item}</div>)}
+      </div>
+      <div className="store-faq-zone">
+        <span className="store-faq-zone-label"><i>1</i>{map.zones[language][0]}</span>
+        <div className="store-faq-mini store-faq-mini-search">{map.search[language]}</div>
+        <div className="store-faq-cart-row" />
+        <div className="store-faq-cart-row is-selected" />
+        <div className="store-faq-cart-row is-swiped"><span>{map.remove[language]}</span></div>
+        <div className="store-faq-cart-row" />
+        <div className="store-faq-zone-spacer" />
+        <div className="store-faq-mini is-primary is-highlighted">{map.goToPayment[language]}</div>
+      </div>
+      <div className="store-faq-zone">
+        <span className="store-faq-zone-label"><i>2</i>{map.zones[language][1]}</span>
+        <div className="store-faq-keypad">{Array.from({ length: 12 }, (_, index) => <span key={index} />)}</div>
+        <div className="store-faq-grid-2">
+          {map.keypadActions[language].map((action) => <div key={action} className="store-faq-mini is-highlighted">{action}</div>)}
+        </div>
+        <div className="store-faq-grid-2">
+          <div className="store-faq-mini">{map.openItem[language]}</div>
+          <div className="store-faq-mini is-toggle is-highlighted">{map.wholeOrder[language]}</div>
+        </div>
+        <div className="store-faq-grid-5">
+          {['10%', '20%', '30%', '40%', '50%'].map((value) => <div key={value} className="store-faq-mini">{value}</div>)}
+        </div>
+      </div>
+      <div className="store-faq-zone">
+        <span className="store-faq-zone-label"><i>3</i>{map.zones[language][2]}</span>
+        <div className="store-faq-grid-2">
+          {map.tiles[language].map((tile, index) => (
+            <div key={tile} className={`store-faq-mini${(map.highlightedTiles as readonly number[]).includes(index) ? ' is-highlighted' : ''}`}>{tile}</div>
+          ))}
+        </div>
+        <div className="store-faq-mini">{map.lock[language]}</div>
+      </div>
+    </div>
+  )
+}
+
 function MobileMap({ language }: { language: StoreHelpFaqLanguage }) {
   const map = STORE_HELP_FAQ_MAPS.mobile
   return (
@@ -141,6 +187,12 @@ function MobileMap({ language }: { language: StoreHelpFaqLanguage }) {
       </ol>
     </div>
   )
+}
+
+const TAB_MAPS: Record<StoreHelpFaqTab, (props: { language: StoreHelpFaqLanguage }) => ReactElement> = {
+  pos: PosMap,
+  tablet: TabletMap,
+  mobile: MobileMap,
 }
 
 /** 问题列表加载中的占位卡片，版式与问题卡一致，避免数据到达时页面跳动。 */
@@ -258,7 +310,7 @@ export default function StoreHelpFaqPage() {
   const compact = useCompactLayout()
   const [openIds, setOpenIds] = useState<Set<string>>(() => new Set())
   const [activeId, setActiveId] = useState<string>()
-  const tabRefs = useRef<Record<StoreHelpFaqTab, HTMLButtonElement | null>>({ pos: null, mobile: null })
+  const tabRefs = useRef<Record<StoreHelpFaqTab, HTMLButtonElement | null>>({ pos: null, tablet: null, mobile: null })
   const { state: faqState, reload: reloadFaq } = useStoreHelpFaqGroups()
   const groupsByTab = faqState.status === 'ready' ? faqState.groups : undefined
   // 进入页面时 URL 里的问题锚点，数据到达后只处理这一次
@@ -271,6 +323,13 @@ export default function StoreHelpFaqPage() {
   const numbering = useMemo(() => buildStoreHelpFaqNumbering(allGroups), [allGroups])
   const groups = useMemo(() => filterStoreHelpFaqGroups(allGroups, query, language), [allGroups, language, query])
   const searching = query.trim().length > 0
+  const tabNote = { pos: copy.posNote, tablet: copy.tabletNote, mobile: copy.mobileNote }[tab]
+  const mapCopy = {
+    pos: { title: copy.posMapTitle, body: copy.posMapBody },
+    tablet: { title: copy.tabletMapTitle, body: copy.tabletMapBody },
+    mobile: { title: copy.mobileMapTitle, body: copy.mobileMapBody },
+  }[tab]
+  const TabMap = TAB_MAPS[tab]
   const firstQuestionId = allGroups[0]?.questions[0]?.id
 
   useEffect(() => {
@@ -486,18 +545,18 @@ export default function StoreHelpFaqPage() {
             <details className="store-faq-card store-faq-map" open>
               <summary>
                 <span>
-                  <strong>{tab === 'pos' ? copy.posMapTitle : copy.mobileMapTitle}</strong>
-                  <small>{tab === 'pos' ? copy.posMapBody : copy.mobileMapBody}</small>
+                  <strong>{mapCopy.title}</strong>
+                  <small>{mapCopy.body}</small>
                 </span>
                 <span className="store-faq-chevron" aria-hidden="true" />
               </summary>
-              {tab === 'pos' ? <PosMap language={language} /> : <MobileMap language={language} />}
+              <TabMap language={language} />
             </details>
           ) : null}
 
           <p className="store-faq-note">
             <span aria-hidden="true">i</span>
-            <span><RichText text={tab === 'pos' ? copy.posNote : copy.mobileNote} language={language} /></span>
+            <span><RichText text={tabNote} language={language} /></span>
           </p>
 
           {faqState.status === 'loading' ? (

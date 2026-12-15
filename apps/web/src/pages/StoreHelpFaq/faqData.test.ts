@@ -22,7 +22,7 @@ assert.ok(readFileSync('src/pages/StoreHelpFaq/faqSnapshot.json').equals(seedByt
 
 // 每次返回一份全新的接口 data 副本（any：各用例要按需改坏其中的字段）
 const cloneSnapshotPayload = () => JSON.parse(snapshotText)
-const snapshotGroups = (): StoreHelpFaqGroupsByTab => ({ pos: snapshot.tabs.pos, mobile: snapshot.tabs.mobile })
+const snapshotGroups = (): StoreHelpFaqGroupsByTab => ({ pos: snapshot.tabs.pos, tablet: snapshot.tabs.tablet, mobile: snapshot.tabs.mobile })
 
 // —— 结构校验 ——
 // 合法数据原样通过（同时说明快照本身满足接口校验规则）
@@ -56,6 +56,7 @@ expectInvalid('payload 不是对象', () => 'not-json')
 expectInvalid('payload 为 null', () => null)
 expectInvalid('缺 tabs', (payload) => { delete payload.tabs })
 expectInvalid('tabs.pos 不是数组', (payload) => { payload.tabs.pos = {} })
+expectInvalid('tabs.tablet 不是数组', (payload) => { payload.tabs.tablet = {} })
 expectInvalid('缺 tabs.mobile', (payload) => { delete payload.tabs.mobile })
 expectInvalid('问题缺 id', (payload) => { delete payload.tabs.pos[0].questions[0].id })
 expectInvalid('问题 id 为空白', (payload) => { payload.tabs.pos[0].questions[0].id = '  ' })
@@ -67,7 +68,7 @@ expectInvalid('步骤里有非字符串', (payload) => { payload.tabs.pos[0].que
 expectInvalid('tips 只给了一种语言', (payload) => { payload.tabs.pos[0].questions[0].tips = { en: [] } })
 expectInvalid('分组缺 questions', (payload) => { delete payload.tabs.pos[0].questions })
 expectInvalid('问题 id 重复', (payload) => { payload.tabs.mobile[0].questions[0].id = payload.tabs.pos[0].questions[0].id })
-expectInvalid('一道题都没有', (payload) => { payload.tabs.pos = []; payload.tabs.mobile = [] })
+expectInvalid('一道题都没有', (payload) => { payload.tabs.pos = []; payload.tabs.tablet = []; payload.tabs.mobile = [] })
 
 // 快照加载器返回的数据与快照文件一致（动态 import 能被解析）
 assert.deepEqual(await loadStoreHelpFaqSnapshot(), snapshotGroups())
@@ -80,6 +81,16 @@ const remoteGroups: StoreHelpFaqGroupsByTab = {
     questions: [{
       id: 'remote-question',
       title: { en: 'From API', zh: '来自接口' },
+      where: { en: 'Where', zh: '入口' },
+      steps: { en: ['One'], zh: ['一'] },
+    }],
+  }],
+  tablet: [{
+    id: 'remote-tablet-group',
+    title: { en: 'Remote tablet', zh: '远程平板' },
+    questions: [{
+      id: 'remote-tablet-question',
+      title: { en: 'Tablet from API', zh: '来自接口的平板题' },
       where: { en: 'Where', zh: '入口' },
       steps: { en: ['One'], zh: ['一'] },
     }],
@@ -104,6 +115,25 @@ function createSnapshotLoader() {
   assert.equal(result.source, 'api')
   assert.deepEqual(result.groups, remoteGroups)
   assert.equal(loadSnapshot.calls, 0, '接口成功时不应加载快照')
+}
+
+// 后端还没升级（没有 tabs.tablet）或库里还没写入平板题：只有平板标签用快照补，其余仍是接口内容
+for (const tabs of [{ pos: remoteGroups.pos, mobile: [] }, { pos: remoteGroups.pos, tablet: [], mobile: [] }]) {
+  const loadSnapshot = createSnapshotLoader()
+  const result = await loadStoreHelpFaqGroups({ fetcher: async () => ({ version: '7', tabs }), loadSnapshot, timeoutMs: 1000 })
+  assert.equal(result.source, 'api')
+  assert.deepEqual(result.groups, { pos: remoteGroups.pos, tablet: snapshot.tabs.tablet, mobile: [] })
+  assert.equal(loadSnapshot.calls, 1)
+}
+// 补平板题时快照也加载失败：保留接口内容，不能让整页变成加载失败
+{
+  const result = await loadStoreHelpFaqGroups({
+    fetcher: async () => ({ version: '7', tabs: { pos: remoteGroups.pos, mobile: [] } }),
+    loadSnapshot: async () => { throw new Error('chunk load failed') },
+    timeoutMs: 1000,
+  })
+  assert.equal(result.source, 'api')
+  assert.deepEqual(result.groups, { pos: remoteGroups.pos, tablet: [], mobile: [] })
 }
 
 // 接口抛错：回退快照

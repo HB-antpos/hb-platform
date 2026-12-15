@@ -113,7 +113,7 @@ export function resolveStoreHelpFaqLanguage(queryValue: string | null, navigator
 }
 
 export function resolveStoreHelpFaqTab(queryValue: string | null): StoreHelpFaqTab {
-  return queryValue === 'mobile' ? 'mobile' : 'pos'
+  return queryValue === 'mobile' || queryValue === 'tablet' ? queryValue : 'pos'
 }
 
 export const STORE_HELP_FAQ_ANCHOR_PREFIX = 'faq-'

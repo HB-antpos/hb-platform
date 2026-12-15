@@ -170,7 +170,7 @@
   color: var(--faq-ink);
 }
 
-/* 标签图标：纯 CSS 画的显示器 / 手机，避免为两个图标引入依赖 */
+/* 标签图标：纯 CSS 画的显示器 / 平板 / 手机，避免为几个图标引入依赖 */
 .store-faq-tab-icon {
   position: relative;
   display: inline-grid;
@@ -197,6 +197,12 @@
   height: 10px;
   border-radius: 2px;
   box-shadow: 0 4px 0 -2.4px currentColor;
+}
+
+.store-faq-tab-icon-tablet::before {
+  width: 15px;
+  height: 11px;
+  border-radius: 2.5px;
 }
 
 .store-faq-tab-icon-mobile::before {
@@ -1202,6 +1208,31 @@
   text-underline-offset: 2px;
 }
 
+/* —— 平板竖屏：目录还在左侧，正文变窄；三个标签不折行，长按钮名允许换行，避免把页面撑宽 —— */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .store-faq-tab {
+    padding-inline: 10px;
+    white-space: nowrap;
+  }
+
+  .store-faq-tab-icon {
+    display: none;
+  }
+
+  .store-faq-search {
+    flex: 0 1 300px;
+    min-width: 0;
+  }
+
+  .store-faq-control {
+    white-space: normal;
+  }
+
+  .store-faq-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* —— 手机宽度：目录与速览隐藏，问题改为折叠列表 —— */
 @media (max-width: 767px) {
   .store-faq-page {
@@ -1253,7 +1284,8 @@
 
   .store-faq-tabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* 按文字宽度分列：三个标签名长短不一，等分时「Windows 收银端」会在窄屏折行 */
+    grid-template-columns: repeat(3, auto);
     padding: 3px;
     border-radius: 10px;
     background: #e9edf2;
@@ -1356,6 +1388,18 @@
 
   .store-faq-related {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 窄手机放不下三个标签的题数，只留名称 */
+@media (max-width: 430px) {
+  .store-faq-tab {
+    padding-inline: 2px;
+    white-space: nowrap;
+  }
+
+  .store-faq-tab-count {
+    display: none;
   }
 }
 
