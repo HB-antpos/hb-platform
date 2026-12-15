@@ -991,7 +991,7 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(AttendanceReactService.MaxSegmentLimit, updated.Data.ManagerSegmentLimit);
             Assert.False(updated.Data.AutoClockOutAtMidnight);
 
-            var legacy = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto { LateGraceMinutes = 10 });
+            var legacy = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto { LateGraceMinutes = 5 });
             Assert.True(legacy.Success, legacy.Message);
             Assert.Equal(3, legacy.Data!.EmployeeSegmentLimit);
             Assert.False(legacy.Data.AutoClockOutAtMidnight);
@@ -1019,7 +1019,7 @@ namespace BlazorApp.Api.Tests
                 Assert.Equal(30, (await admin.GetSettingsAsync()).Data!.OvertimeThresholdMinutes);
             }
 
-            var legacy = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto { LateGraceMinutes = 10 });
+            var legacy = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto { LateGraceMinutes = 5 });
             Assert.True(legacy.Success, legacy.Message);
             Assert.Equal(30, legacy.Data!.OvertimeThresholdMinutes);
         }

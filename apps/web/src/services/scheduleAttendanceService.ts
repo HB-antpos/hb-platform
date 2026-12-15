@@ -14,6 +14,10 @@ import type {
   AttendanceScheduleDto,
   AttendanceSettingsDto,
   AttendanceStoreHolidayDto,
+  AttendanceTimingRuleScopeDto,
+  AttendanceTimingRulesDto,
+  AttendanceTimingRuleTarget,
+  AttendanceTimingRuleValues,
   BatchUpsertAttendanceHolidayPayload,
   BatchUpsertAttendanceHolidayResult,
   ReviewAttendanceApprovalPayload,
@@ -386,6 +390,38 @@ export function normalizeAttendanceSettings(value: unknown): AttendanceSettingsD
   }
 }
 
+function normalizeTimingRuleValues(value: unknown): AttendanceTimingRuleValues {
+  const source = asRecord(value)
+  const read = (key: keyof AttendanceTimingRuleValues) => (typeof source[key] === 'number' ? source[key] : null)
+  return {
+    lateGraceMinutes: read('lateGraceMinutes'),
+    earlyLeaveGraceMinutes: read('earlyLeaveGraceMinutes'),
+    earlyArrivalTagMinutes: read('earlyArrivalTagMinutes'),
+    lateLeaveTagMinutes: read('lateLeaveTagMinutes'),
+  }
+}
+
+/** 后端日期带 T00:00:00，统一截成 YYYY-MM-DD，前端按字符串比较先后。 */
+export function normalizeAttendanceTimingRules(value: unknown): AttendanceTimingRulesDto {
+  const source = value as AttendanceTimingRulesDto
+  const normalizeScope = (scope: AttendanceTimingRuleScopeDto): AttendanceTimingRuleScopeDto => ({
+    ...scope,
+    current: normalizeTimingRuleValues(scope.current),
+    overrides: normalizeTimingRuleValues(scope.overrides),
+    versions: scope.versions.map((item) => ({
+      ...item,
+      ...normalizeTimingRuleValues(item),
+      effectiveDate: item.effectiveDate.slice(0, 10),
+    })),
+  })
+  return {
+    ...source,
+    earliestEffectiveDate: source.earliestEffectiveDate.slice(0, 10),
+    company: normalizeScope(source.company),
+    stores: source.stores.map(normalizeScope),
+  }
+}
+
 export function normalizeAttendancePagedResult<T>(
   payload: ApiResponse<PagedResult<T>> | PagedResult<T> | T[] | unknown,
   normalizeItem?: (value: unknown) => T,
@@ -596,6 +632,24 @@ export async function getAttendanceSettings(): Promise<AttendanceSettingsDto> {
 export async function updateAttendanceSettings(payload: SaveAttendanceSettingsPayload): Promise<AttendanceSettingsDto> {
   const response = await request.put<ApiResponse<AttendanceSettingsDto>>(`${API_BASE}/settings`, payload)
   return normalizeAttendanceSettings(unwrapAttendanceApiData(response))
+}
+
+export async function getAttendanceTimingRules(): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.get<unknown>(`${API_BASE}/settings/timing-rules`)))
+}
+
+export async function saveAttendanceTimingRule(
+  payload: AttendanceTimingRuleTarget & AttendanceTimingRuleValues,
+): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.put<unknown>(`${API_BASE}/settings/timing-rules`, payload)))
+}
+
+export async function restoreAttendanceTimingDefault(payload: AttendanceTimingRuleTarget): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.post<unknown>(`${API_BASE}/settings/timing-rules/restore-default`, payload)))
+}
+
+export async function cancelAttendanceTimingRule(ruleGuid: string): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.delete<unknown>(`${API_BASE}/settings/timing-rules/${encodeURIComponent(ruleGuid)}`)))
 }
 
 export async function getMyAttendancePunchAdjustments(

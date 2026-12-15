@@ -238,6 +238,8 @@ namespace BlazorApp.Api.Services.React
                 .GroupBy(item => item.ScheduleGuid, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(schedules);
+            // 跨生效日的工资周期里，每个排班按自己那天的规则算。
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var timeZones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var storeCode in schedules.Select(item => item.StoreCode).Distinct(StringComparer.OrdinalIgnoreCase))
             {
@@ -258,8 +260,7 @@ namespace BlazorApp.Api.Services.React
                     punches,
                     segmentLimitMap.GetValueOrDefault(schedule.UserGuid, ResolveEmployeeSegmentLimit(settings)),
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
                     settings.OvertimeThresholdMinutes);
                 var segments = session.Segments
                     .Where(item => item.ClockIn != null && item.ClockOut != null)

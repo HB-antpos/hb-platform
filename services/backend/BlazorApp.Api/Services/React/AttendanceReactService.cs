@@ -457,11 +457,13 @@ namespace BlazorApp.Api.Services.React
                 if (model.Status == "Active")
                 {
                     // 排班晚建 / 晚发布：把该员工当天此前未挂排班的打卡挂回来，再统一对账派生审批。
+                    var settings = await GetOrCreateSettingsModelAsync();
                     var adoptedScheduleGuids = await AdoptUnscheduledPunchesAsync(
                         model.StoreCode,
                         model.UserGuid,
                         model.WorkDate,
-                        await GetOrCreateSettingsModelAsync());
+                        settings,
+                        await LoadTimingRuleBookAsync(settings));
                     await ReconcileDerivedApprovalsForScheduleAsync(model.ScheduleGuid);
                     foreach (var adoptedScheduleGuid in adoptedScheduleGuids.Where(item =>
                                  !string.Equals(item, model.ScheduleGuid, StringComparison.OrdinalIgnoreCase)))
@@ -1066,6 +1068,9 @@ namespace BlazorApp.Api.Services.React
             // 放在事务外，后续事务内的 GetOrCreateSettingsModelAsync（分段上限、排班匹配等）只会读到已存在的行，
             // 唯一冲突的重读也不会牵连打卡事务。设置是低频改动，提前到锁外读取可以接受。
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
+            // 按打卡的分店和门店当地日期取规则，不看员工所属分店。
+            var rules = timingBook.Resolve(storeCode, workDate);
             var observedPunchCount = await _db.Queryable<AttendancePunch>().CountAsync(item =>
                 !item.IsDeleted
                 && item.UserGuid == userGuid
@@ -1099,14 +1104,16 @@ namespace BlazorApp.Api.Services.React
                 storeCode,
                 userGuid,
                 workDate,
-                settings);
+                settings,
+                timingBook);
             var schedule = await FindScheduleForPunchAsync(
                 storeCode,
                 userGuid,
                 workDate,
                 punchLocal.TimeOfDay,
                 scheduleSegmentLimit,
-                settings);
+                settings,
+                rules);
             var sameDayUserPunches = await _db.Queryable<AttendancePunch>()
                 .Where(item =>
                     !item.IsDeleted
@@ -1148,8 +1155,7 @@ namespace BlazorApp.Api.Services.React
                     todayPunches,
                     segmentLimit,
                     punchLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    rules,
                     settings.OvertimeThresholdMinutes);
                 if (!existingSession.HasOpenSegment
                     && existingSession.Segments.Count >= segmentLimit)
@@ -1172,7 +1178,7 @@ namespace BlazorApp.Api.Services.React
                 isFinalClockOut = punchType == "ClockOut"
                     && (existingSession.Segments.Count >= segmentLimit
                         || punchLocal.TimeOfDay >= schedule.EndTime.Subtract(
-                            TimeSpan.FromMinutes(settings.EarlyLeaveGraceMinutes)));
+                            TimeSpan.FromMinutes(rules.EarlyLeaveGraceMinutes)));
             }
             // 客户端按今日状态带上期望的打卡类型；与服务端判定不一致说明手机上的状态已过期（例如另一台设备刚打过卡），
             // 直接拒绝，避免员工以为在上班却记成了下班。旧客户端不带该字段，按原逻辑。
@@ -1199,7 +1205,7 @@ namespace BlazorApp.Api.Services.React
                 schedule,
                 punchType,
                 punchLocal.TimeOfDay,
-                settings,
+                rules,
                 isFirstClockIn,
                 isFinalClockOut);
             if (status == "NoSchedule" && !settings.AllowNoSchedulePunch)
@@ -1272,8 +1278,7 @@ namespace BlazorApp.Api.Services.React
                     todayPunches.Append(punch),
                     segmentLimit,
                     punchLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    rules,
                     settings.OvertimeThresholdMinutes);
                 // 打卡恢复漏下班、覆盖早退边界等状态时，派生审批必须在本次员工锁内同步撤销或更新。
                 await ReconcileOvertimeApprovalAsync(schedule, updatedSession);
@@ -1297,6 +1302,7 @@ namespace BlazorApp.Api.Services.React
                     segmentLimit,
                     punchLocal,
                     settings,
+                    rules,
                     isFinalClockOut,
                     request.MealDeclaration);
             }
@@ -1322,8 +1328,7 @@ namespace BlazorApp.Api.Services.React
                     todayPunches.Append(punch),
                     segmentLimit,
                     punchLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    rules,
                     settings.OvertimeThresholdMinutes);
                 var segment = updatedSession.Segments.FirstOrDefault(item =>
                     item.ClockIn?.PunchGuid == punch.PunchGuid
@@ -2701,7 +2706,7 @@ namespace BlazorApp.Api.Services.React
         public async Task<ApiResponse<AttendanceSettingsDto>> GetSettingsAsync()
         {
             var settings = await GetOrCreateSettingsModelAsync();
-            return ApiResponse<AttendanceSettingsDto>.OK(ToDto(settings));
+            return ApiResponse<AttendanceSettingsDto>.OK(await ToSettingsDtoAsync(settings));
         }
 
         public async Task<ApiResponse<AttendanceSettingsDto>> UpdateSettingsAsync(
@@ -2714,8 +2719,16 @@ namespace BlazorApp.Api.Services.React
             }
 
             var settings = await GetOrCreateSettingsModelAsync();
-            settings.LateGraceMinutes = Math.Max(0, request.LateGraceMinutes);
-            settings.EarlyLeaveGraceMinutes = Math.Max(0, request.EarlyLeaveGraceMinutes);
+            // 迟到 / 早退宽限已改为按生效日管理。这里不能再改设置表里的值：它是第一版规则生效前的基准，改了会连历史一起变。
+            // 旧页面会原样带回当前值，照常保存其他设置；值不同则明确拒绝，避免管理员以为已经改了。
+            var currentRules = (await LoadTimingRuleBookAsync(settings)).ResolveCompany(GetTimingRuleToday());
+            if ((request.LateGraceMinutes ?? currentRules.LateGraceMinutes) != currentRules.LateGraceMinutes
+                || (request.EarlyLeaveGraceMinutes ?? currentRules.EarlyLeaveGraceMinutes) != currentRules.EarlyLeaveGraceMinutes)
+            {
+                return ApiResponse<AttendanceSettingsDto>.Error(
+                    "迟到 / 早退宽限已改到「迟到早退规则」里按生效日设置，请刷新页面后再改",
+                    "TIMING_RULES_MOVED");
+            }
             settings.AllowNoSchedulePunch = request.AllowNoSchedulePunch;
             settings.RequireApprovalForLate = request.RequireApprovalForLate;
             settings.RequireApprovalForEarlyLeave = request.RequireApprovalForEarlyLeave;
@@ -2803,7 +2816,7 @@ namespace BlazorApp.Api.Services.React
             settings.UpdatedAt = DateTime.UtcNow;
             settings.UpdatedBy = _currentUserService.GetCurrentUsername();
             await _db.Updateable(settings).ExecuteCommandAsync();
-            return ApiResponse<AttendanceSettingsDto>.OK(ToDto(settings), "考勤设置已更新");
+            return ApiResponse<AttendanceSettingsDto>.OK(await ToSettingsDtoAsync(settings), "考勤设置已更新");
         }
 
         private async Task<ApiResponse<AttendanceApprovalDto>> ReviewApprovalAsync(
@@ -2914,7 +2927,8 @@ namespace BlazorApp.Api.Services.React
                             sourcePunch.StoreCode,
                             sourcePunch.UserGuid,
                             sourcePunch.WorkDate,
-                            settings);
+                            settings,
+                            await LoadTimingRuleBookAsync(settings));
                         if (adoptedScheduleGuids.Count > 0)
                         {
                             foreach (var adoptedScheduleGuid in adoptedScheduleGuids)
@@ -3581,6 +3595,7 @@ namespace BlazorApp.Api.Services.React
                 .Where(item => !item.IsDeleted && item.ScheduleGuid == schedule.ScheduleGuid)
                 .ToListAsync();
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var segmentLimit = await ResolveSegmentLimitAsync(schedule.UserGuid, schedule.StoreCode);
             var timeZone = await ResolveStoreTimeZoneAsync(schedule.StoreCode, null);
             return AttendanceWorkSessionCalculator.Calculate(
@@ -3588,8 +3603,7 @@ namespace BlazorApp.Api.Services.React
                 punches,
                 segmentLimit,
                 ConvertUtcToStoreLocal(_timeProvider.GetUtcNow().UtcDateTime, timeZone),
-                settings.EarlyLeaveGraceMinutes,
-                settings.LateGraceMinutes,
+                timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
                 settings.OvertimeThresholdMinutes);
         }
 
@@ -3880,21 +3894,21 @@ namespace BlazorApp.Api.Services.React
             }
 
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
+            var rules = timingBook.Resolve(schedule.StoreCode, schedule.WorkDate);
             var existingSession = AttendanceWorkSessionCalculator.Calculate(
                 schedule,
                 punches,
                 segmentLimit,
                 nowLocal,
-                settings.EarlyLeaveGraceMinutes,
-                settings.LateGraceMinutes,
+                rules,
                 settings.OvertimeThresholdMinutes);
             var proposedSession = AttendanceWorkSessionCalculator.Calculate(
                 schedule,
                 proposedPunches,
                 segmentLimit,
                 nowLocal,
-                settings.EarlyLeaveGraceMinutes,
-                settings.LateGraceMinutes,
+                rules,
                 settings.OvertimeThresholdMinutes);
             return PunchAdjustmentContext.OK(
                 schedule,
@@ -3915,6 +3929,7 @@ namespace BlazorApp.Api.Services.React
                         adjacentBusinessDayPunches,
                         segmentLimit,
                         settings,
+                        rules,
                         wouldAutoApprove),
                 });
         }
@@ -4262,6 +4277,7 @@ namespace BlazorApp.Api.Services.React
             IEnumerable<AttendancePunch> adjacentBusinessDayPunches,
             int segmentLimit,
             AttendanceSettings settings,
+            AttendanceTimingRules rules,
             bool wouldAutoApprove)
         {
             var values = new List<string>
@@ -4275,8 +4291,8 @@ namespace BlazorApp.Api.Services.React
                 schedule.EndTime.Ticks.ToString(),
                 schedule.Status,
                 segmentLimit.ToString(),
-                settings.LateGraceMinutes.ToString(),
-                settings.EarlyLeaveGraceMinutes.ToString(),
+                rules.LateGraceMinutes.ToString(),
+                rules.EarlyLeaveGraceMinutes.ToString(),
                 settings.AllowNoSchedulePunch ? "1" : "0",
                 settings.RequireApprovalForLate ? "1" : "0",
                 settings.RequireApprovalForEarlyLeave ? "1" : "0",
@@ -4437,7 +4453,8 @@ namespace BlazorApp.Api.Services.React
             DateTime workDate,
             TimeSpan localTime,
             int segmentLimit,
-            AttendanceSettings settings
+            AttendanceSettings settings,
+            AttendanceTimingRules rules
         )
         {
             var rows = await _db.Queryable<AttendanceSchedule>()
@@ -4462,14 +4479,14 @@ namespace BlazorApp.Api.Services.React
                     && scheduleGuids.Contains(item.ScheduleGuid))
                 .ToListAsync();
             // 选择规则与「未排班打卡挂回」的重放共用同一个纯函数，保证两处口径永远一致。
-            return SelectScheduleForPunch(rows, punches, workDate, localTime, segmentLimit, settings);
+            return SelectScheduleForPunch(rows, punches, workDate, localTime, segmentLimit, settings, rules);
         }
 
         private static string ResolveSegmentPunchStatus(
             AttendanceSchedule? schedule,
             string punchType,
             TimeSpan localTime,
-            AttendanceSettings settings,
+            AttendanceTimingRules rules,
             bool isFirstClockIn,
             bool isFinalClockOut)
         {
@@ -4484,11 +4501,11 @@ namespace BlazorApp.Api.Services.React
                     return "Normal";
                 }
                 if (localTime > schedule.StartTime.Add(
-                        TimeSpan.FromMinutes(settings.LateGraceMinutes)))
+                        TimeSpan.FromMinutes(rules.LateGraceMinutes)))
                 {
                     return "Late";
                 }
-                return schedule.StartTime - localTime >= TimeSpan.FromMinutes(15)
+                return schedule.StartTime - localTime >= TimeSpan.FromMinutes(rules.EarlyArrivalTagMinutes)
                     ? "Early"
                     : "Normal";
             }
@@ -4497,11 +4514,11 @@ namespace BlazorApp.Api.Services.React
                 return "Break";
             }
             if (localTime < schedule.EndTime.Subtract(
-                    TimeSpan.FromMinutes(settings.EarlyLeaveGraceMinutes)))
+                    TimeSpan.FromMinutes(rules.EarlyLeaveGraceMinutes)))
             {
                 return "EarlyLeave";
             }
-            return localTime - schedule.EndTime >= TimeSpan.FromMinutes(15)
+            return localTime - schedule.EndTime >= TimeSpan.FromMinutes(rules.LateLeaveTagMinutes)
                 ? "LateLeave"
                 : "Normal";
         }
@@ -4895,11 +4912,13 @@ namespace BlazorApp.Api.Services.React
                     if (activeSchedules.Count > 0)
                     {
                         var settings = await GetOrCreateSettingsModelAsync();
+                        var timingBook = await LoadTimingRuleBookAsync(settings);
                         // 对账前先把未挂排班的打卡挂回（排班晚建 / 晚发布留下的，含修复上线前的历史数据）。
                         // 挂回可能落在同一天的其他已发布排班上，这些排班也要并入本轮对账。
                         var adoptedScheduleGuids = await AdoptUnscheduledPunchesForSchedulesAsync(
                             activeSchedules,
-                            settings);
+                            settings,
+                            timingBook);
                         var extraScheduleGuids = adoptedScheduleGuids
                             .Where(item => !activeScheduleGuids.Contains(item))
                             .ToList();
@@ -4929,8 +4948,7 @@ namespace BlazorApp.Api.Services.React
                                     schedule.UserGuid,
                                     ResolveEmployeeSegmentLimit(settings)),
                                 nowLocal,
-                                settings.EarlyLeaveGraceMinutes,
-                                settings.LateGraceMinutes,
+                                timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
                                 settings.OvertimeThresholdMinutes);
                             await ReconcileOvertimeApprovalAsync(schedule, session);
                             await ReconcileFinalPunchApprovalsAsync(schedule, session, settings);
@@ -5015,6 +5033,7 @@ namespace BlazorApp.Api.Services.React
                 .Where(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid))
                 .ToListAsync();
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var dtoMap = scheduleDtos.ToDictionary(item => item.ScheduleGuid, StringComparer.OrdinalIgnoreCase);
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(schedules);
             var storeCodes = schedules.Select(item => item.StoreCode).Distinct().ToList();
@@ -5072,8 +5091,7 @@ namespace BlazorApp.Api.Services.React
                     punches,
                     segmentLimit,
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
                     settings.OvertimeThresholdMinutes);
                 dto.ScheduleState = session.ScheduleState;
                 dto.SegmentLimit = session.SegmentLimit;
@@ -6270,10 +6288,13 @@ namespace BlazorApp.Api.Services.React
             ScheduleGuids = ParseJsonStringList(item.ScheduleGuids),
         };
 
-        private static AttendanceSettingsDto ToDto(AttendanceSettings item) => new()
+        private async Task<AttendanceSettingsDto> ToSettingsDtoAsync(AttendanceSettings settings) =>
+            ToDto(settings, (await LoadTimingRuleBookAsync(settings)).ResolveCompany(GetTimingRuleToday()));
+
+        private static AttendanceSettingsDto ToDto(AttendanceSettings item, AttendanceTimingRules companyRules) => new()
         {
-            LateGraceMinutes = item.LateGraceMinutes,
-            EarlyLeaveGraceMinutes = item.EarlyLeaveGraceMinutes,
+            LateGraceMinutes = companyRules.LateGraceMinutes,
+            EarlyLeaveGraceMinutes = companyRules.EarlyLeaveGraceMinutes,
             AllowNoSchedulePunch = item.AllowNoSchedulePunch,
             RequireApprovalForLate = item.RequireApprovalForLate,
             RequireApprovalForEarlyLeave = item.RequireApprovalForEarlyLeave,

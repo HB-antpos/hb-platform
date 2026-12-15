@@ -124,6 +124,7 @@ import {
 import type { LocalPunchAdjustmentPreview } from './attendanceRecordLogic'
 import AttendanceLocationTrajectoryMap from './AttendanceLocationTrajectoryMap'
 import AttendancePayrollSettingsFields from './AttendancePayrollSettingsFields'
+import AttendanceTimingRulesPanel from './AttendanceTimingRulesPanel'
 import BatchScheduleModal from './BatchScheduleModal'
 import type { BatchModalDay, BatchModalInitial, BatchModalUser } from './BatchScheduleModal'
 import DeletedSchedulesDrawer from './DeletedSchedulesDrawer'
@@ -420,14 +421,15 @@ export default function ScheduleAttendancePage() {
   // 页签 → 所需权限：没有权限的页签直接不渲染（而不是点进去才被接口 403）。
   // 每一项都与该页签数据接口的后端授权一一对应：
   //   records / punches → Attendance.Punch.ViewManagedStore；availability → Attendance.Availability.ViewManagedStore；
-  //   holidays → Attendance.Holiday.ViewStore；settings → Attendance.Settings.Edit（读写同一个码）。
+  //   holidays → Attendance.Holiday.ViewStore；settings → 迟到早退规则店长可看（Attendance.Schedule.ViewStore），
+  //   其余设置仍要 Attendance.Settings.Edit（读写同一个码），没有该码时页签里只显示规则。
   // 未列出的页签（周排班）只要能进本页即可显示。
   const scheduleTabPermissions: Partial<Record<TabKey, boolean>> = {
     records: access.canViewAttendancePunches,
     availability: access.canViewAttendanceAvailability,
     punches: access.canViewAttendancePunches,
     holidays: access.canViewAttendanceHoliday,
-    settings: access.canEditAttendanceSettings,
+    settings: access.canEditAttendanceSettings || canViewSchedulePart,
   }
   // 当前停留的页签是否仍有权限：权限变化（重新登录 / 换账号）后要回落，同时挡住对已隐藏页签的数据请求。
   const isActiveTabPermitted = scheduleTabPermissions[activeTab] ?? true
@@ -897,8 +899,8 @@ export default function ScheduleAttendancePage() {
     if (activeTab === 'availability') void loadAvailability(page)
     if (activeTab === 'punches') void loadPunches(page)
     if (activeTab === 'holidays') void loadHolidays(page)
-    if (activeTab === 'settings') void loadSettings()
-  }, [access.canViewAttendancePunches, activeTab, isActiveTabPermitted, loadAvailability, loadHolidays, loadPunches, loadRecords, loadScheduleHolidays, loadSchedules, loadSettings, loadStoreUsers, loadWeekAvailability, loadWeekPunches])
+    if (activeTab === 'settings' && access.canEditAttendanceSettings) void loadSettings()
+  }, [access.canEditAttendanceSettings, access.canViewAttendancePunches, activeTab, isActiveTabPermitted, loadAvailability, loadHolidays, loadPunches, loadRecords, loadScheduleHolidays, loadSchedules, loadSettings, loadStoreUsers, loadWeekAvailability, loadWeekPunches])
 
   useEffect(() => {
     if (visibleStoreCodes !== null) {
@@ -3095,54 +3097,53 @@ export default function ScheduleAttendancePage() {
       key: 'settings',
       label: t('posAdmin.scheduleAttendance.tabs.settings'),
       children: (
-        <Form form={settingsForm} layout="vertical" disabled={!access.canEditAttendanceSettings || settingsLoading} style={{ maxWidth: 720 }}>
-          <Form.Item name="lateGraceMinutes" label={t('posAdmin.scheduleAttendance.fields.lateGraceMinutes')} rules={[{ required: true }]}>
-            <InputNumber min={0} max={120} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="earlyLeaveGraceMinutes" label={t('posAdmin.scheduleAttendance.fields.earlyLeaveGraceMinutes')} rules={[{ required: true }]}>
-            <InputNumber min={0} max={120} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="allowNoSchedulePunch" label={t('posAdmin.scheduleAttendance.fields.allowNoSchedulePunch')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForLate" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForLate')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForEarlyLeave" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForEarlyLeave')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForNoSchedule" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForNoSchedule')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          {settings?.overtimeMinimumMinutes !== undefined ? (
-            <Form.Item
-              name="overtimeMinimumMinutes"
-              label={t('posAdmin.scheduleAttendance.fields.overtimeMinimumMinutes', '最小候选加班分钟')}
-              rules={[{ required: true }]}
-            >
-              <InputNumber min={0} max={240} step={15} style={{ width: '100%' }} />
-            </Form.Item>
-          ) : null}
-          {settings?.requireOvertimeApproval !== undefined ? (
-            <Form.Item name="requireOvertimeApproval" label={t('posAdmin.scheduleAttendance.fields.requireOvertimeApproval', '候选加班需要审批')} valuePropName="checked">
+        <>
+          <AttendanceTimingRulesPanel storeOptions={storeOptions} />
+          {access.canEditAttendanceSettings ? (
+          <Form form={settingsForm} layout="vertical" disabled={!access.canEditAttendanceSettings || settingsLoading} style={{ maxWidth: 720 }}>
+            <Form.Item name="allowNoSchedulePunch" label={t('posAdmin.scheduleAttendance.fields.allowNoSchedulePunch')} valuePropName="checked">
               <Switch />
             </Form.Item>
-          ) : null}
-          {settings?.allowManagerDirectOwnAdjustment !== undefined ? (
-            <Form.Item name="allowManagerDirectOwnAdjustment" label={t('posAdmin.scheduleAttendance.fields.allowManagerDirectOwnAdjustment', '店长本人在管理分店可直接补卡')} valuePropName="checked">
+            <Form.Item name="requireApprovalForLate" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForLate')} valuePropName="checked">
               <Switch />
             </Form.Item>
-          ) : null}
-          {/* 规格第 1 节新增参数（卡 B）：后端返回才显示，旧后端不受影响 */}
-          {settings?.defaultPeriodWeeks !== undefined ? <AttendancePayrollSettingsFields /> : null}
-          <Space>
-            <Button icon={<ReloadOutlined />} loading={settingsLoading} onClick={() => void loadSettings()}>{t('common.refresh')}</Button>
-            {access.canEditAttendanceSettings ? (
-              <Button type="primary" icon={<SaveOutlined />} loading={settingsLoading} onClick={() => void saveSettings()}>{t('common.save')}</Button>
+            <Form.Item name="requireApprovalForEarlyLeave" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForEarlyLeave')} valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="requireApprovalForNoSchedule" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForNoSchedule')} valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            {settings?.overtimeMinimumMinutes !== undefined ? (
+              <Form.Item
+                name="overtimeMinimumMinutes"
+                label={t('posAdmin.scheduleAttendance.fields.overtimeMinimumMinutes', '最小候选加班分钟')}
+                rules={[{ required: true }]}
+              >
+                <InputNumber min={0} max={240} step={15} style={{ width: '100%' }} />
+              </Form.Item>
             ) : null}
-            {settings?.updatedAt ? <Typography.Text type="secondary">{t('posAdmin.scheduleAttendance.fields.updatedAt')}: {formatDateTime(settings.updatedAt)}</Typography.Text> : null}
-          </Space>
-        </Form>
+            {settings?.requireOvertimeApproval !== undefined ? (
+              <Form.Item name="requireOvertimeApproval" label={t('posAdmin.scheduleAttendance.fields.requireOvertimeApproval', '候选加班需要审批')} valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            ) : null}
+            {settings?.allowManagerDirectOwnAdjustment !== undefined ? (
+              <Form.Item name="allowManagerDirectOwnAdjustment" label={t('posAdmin.scheduleAttendance.fields.allowManagerDirectOwnAdjustment', '店长本人在管理分店可直接补卡')} valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            ) : null}
+            {/* 规格第 1 节新增参数（卡 B）：后端返回才显示，旧后端不受影响 */}
+            {settings?.defaultPeriodWeeks !== undefined ? <AttendancePayrollSettingsFields /> : null}
+            <Space>
+              <Button icon={<ReloadOutlined />} loading={settingsLoading} onClick={() => void loadSettings()}>{t('common.refresh')}</Button>
+              {access.canEditAttendanceSettings ? (
+                <Button type="primary" icon={<SaveOutlined />} loading={settingsLoading} onClick={() => void saveSettings()}>{t('common.save')}</Button>
+              ) : null}
+              {settings?.updatedAt ? <Typography.Text type="secondary">{t('posAdmin.scheduleAttendance.fields.updatedAt')}: {formatDateTime(settings.updatedAt)}</Typography.Text> : null}
+            </Space>
+          </Form>
+          ) : null}
+        </>
       ),
     },
   ]

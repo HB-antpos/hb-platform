@@ -76,6 +76,8 @@ namespace BlazorApp.Api.Tests
                 typeof(AttendanceStoreHoliday),
                 typeof(AttendanceLeaveRequest),
                 typeof(AttendanceSettings),
+                // 生产由迁移 20261215.002 创建；测试库用 CodeFirst 建同样的表。
+                typeof(AttendanceTimingRule),
                 typeof(EmployeeProfile),
                 typeof(EmployeeMinorCompliance),
                 typeof(AttendancePosQrKey)
@@ -137,6 +139,9 @@ namespace BlazorApp.Api.Tests
                 + "ON AttendancePunchAdjustment(OriginalPunchGuid) "
                 + "WHERE OriginalPunchGuid IS NOT NULL AND IsDeleted = 0 "
                 + "AND Status IN ('Pending', 'Applied')");
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceTimingRule_Scope_EffectiveDate "
+                + "ON AttendanceTimingRule(StoreCode, EffectiveDate) WHERE IsDeleted = 0");
             SeedAttendanceSigningKeyAsync().GetAwaiter().GetResult();
         }
 
@@ -710,13 +715,13 @@ namespace BlazorApp.Api.Tests
 
             var updated = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto
             {
-                LateGraceMinutes = 12,
+                NoShowGraceMinutes = 45,
             });
 
             Assert.True(updated.Success, updated.Message);
             var row = Assert.Single(await _db.Queryable<AttendanceSettings>().ToListAsync());
             Assert.True(row.Id > 0);
-            Assert.Equal(12, row.LateGraceMinutes);
+            Assert.Equal(45, row.NoShowGraceMinutes);
         }
 
         // 并发首建的“输家”路径：另一个请求在本请求查完没有、准备插入之前先插入了一行。

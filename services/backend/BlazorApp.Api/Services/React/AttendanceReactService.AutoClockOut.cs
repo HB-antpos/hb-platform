@@ -50,6 +50,7 @@ namespace BlazorApp.Api.Services.React
                     && scheduleGuids.Contains(item.ScheduleGuid))
                 .ToListAsync();
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(schedules);
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var timeZoneCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var candidates = new List<(AttendanceSchedule Schedule, string TimeZone)>();
             foreach (var schedule in schedules)
@@ -69,8 +70,7 @@ namespace BlazorApp.Api.Services.React
                     punches,
                     segmentLimitMap.GetValueOrDefault(schedule.UserGuid, ResolveEmployeeSegmentLimit(settings)),
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
                     settings.OvertimeThresholdMinutes);
                 if (session.HasOpenSegment)
                 {

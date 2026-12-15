@@ -759,8 +759,10 @@ namespace BlazorApp.Shared.DTOs
 
     public class UpdateAttendanceSettingsDto
     {
-        public int LateGraceMinutes { get; set; } = 5;
-        public int EarlyLeaveGraceMinutes { get; set; } = 5;
+        /// <summary>全公司当前的迟到宽限，只读回显；修改走 settings/timing-rules。null＝不带。</summary>
+        public int? LateGraceMinutes { get; set; }
+        /// <summary>全公司当前的早退宽限，只读回显；修改走 settings/timing-rules。null＝不带。</summary>
+        public int? EarlyLeaveGraceMinutes { get; set; }
         public bool AllowNoSchedulePunch { get; set; } = true;
         public bool RequireApprovalForLate { get; set; } = true;
         public bool RequireApprovalForEarlyLeave { get; set; } = true;
@@ -792,4 +794,60 @@ namespace BlazorApp.Shared.DTOs
     }
 
     public class AttendanceSettingsDto : UpdateAttendanceSettingsDto { }
+
+    /// <summary>四项考勤时间规则；null＝该项跟随全公司默认（只对分店有意义）。</summary>
+    public class AttendanceTimingRuleValuesDto
+    {
+        public int? LateGraceMinutes { get; set; }
+        public int? EarlyLeaveGraceMinutes { get; set; }
+        public int? EarlyArrivalTagMinutes { get; set; }
+        public int? LateLeaveTagMinutes { get; set; }
+    }
+
+    public class SaveAttendanceTimingRuleDto : AttendanceTimingRuleValuesDto
+    {
+        /// <summary>空＝全公司默认（四项必填）；否则为分店代码。</summary>
+        public string? StoreCode { get; set; }
+        /// <summary>从哪一天的排班起生效，最早明天。</summary>
+        public DateTime? EffectiveDate { get; set; }
+    }
+
+    public class RestoreAttendanceTimingRuleDto
+    {
+        public string? StoreCode { get; set; }
+        public DateTime? EffectiveDate { get; set; }
+    }
+
+    public class AttendanceTimingRuleVersionDto : AttendanceTimingRuleValuesDto
+    {
+        public string RuleGuid { get; set; } = string.Empty;
+        public DateTime EffectiveDate { get; set; }
+        /// <summary>Scheduled 待生效 / Current 当前 / Past 已过去。</summary>
+        public string State { get; set; } = string.Empty;
+        public string? CreatedBy { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class AttendanceTimingRuleScopeDto
+    {
+        /// <summary>空串＝全公司默认。</summary>
+        public string StoreCode { get; set; } = string.Empty;
+        public string? StoreName { get; set; }
+        /// <summary>今天实际使用的四项值（已合并全公司默认，不会为 null）。</summary>
+        public AttendanceTimingRuleValuesDto Current { get; set; } = new();
+        /// <summary>今天这家店单独设的项；没单独设的为 null。全公司默认与 Current 相同。</summary>
+        public AttendanceTimingRuleValuesDto Overrides { get; set; } = new();
+        /// <summary>全部有效版本，生效日从新到旧。</summary>
+        public List<AttendanceTimingRuleVersionDto> Versions { get; set; } = new();
+    }
+
+    public class AttendanceTimingRulesDto
+    {
+        public bool CanEdit { get; set; }
+        /// <summary>新规则最早可选的生效日。</summary>
+        public DateTime EarliestEffectiveDate { get; set; }
+        public AttendanceTimingRuleScopeDto Company { get; set; } = new();
+        /// <summary>设过单独规则（含待生效、已恢复默认）的分店，只含当前账号管得到的。</summary>
+        public List<AttendanceTimingRuleScopeDto> Stores { get; set; } = new();
+    }
 }
