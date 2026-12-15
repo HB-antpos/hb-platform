@@ -33,9 +33,10 @@ assert.equal(
   "production iOS 构建必须固定使用 Xcode 27.2 镜像"
 );
 assert.equal("key" in (config.extra?.logCenter ?? {}), false, "客户端 extra.logCenter 不得包含 key 字段");
-// 麦克风只给群聊语音消息用。iOS 上没有这条说明就申请麦克风，系统会直接结束 App。
+// 麦克风给群聊语音消息和门店对讲用。iOS 上没有这条说明就申请麦克风，系统会直接结束 App。
 const microphoneUsage = config.ios?.infoPlist?.NSMicrophoneUsageDescription ?? "";
 assert.match(microphoneUsage, /voice messages/i, "麦克风文案应写明用于语音消息");
+assert.match(microphoneUsage, /intercom/i, "麦克风文案应写明用于对讲");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /barcode|scan/i, "相机文案应覆盖扫码");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /silent advertisement videos/i, "相机文案应覆盖静音广告录像");
 assert.match(config.ios?.infoPlist?.NSPhotoLibraryUsageDescription ?? "", /advertisement photos or videos/i, "照片库文案应覆盖广告媒体");
@@ -161,16 +162,39 @@ assert.equal(blePlxOptions.isBackgroundEnabled, false, "ble-plx 不得开启后�
 assert.deepEqual(blePlxOptions.modes, [], "ble-plx 不得声明蓝牙后台模式");
 assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /printers/i, "蓝牙文案必须覆盖打印机");
 assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /barcode scanners/i, "蓝牙文案必须覆盖扫码枪");
-// expo-audio 58 默认开启后台播放并写入 UIBackgroundModes: audio；本 App 只在前台播放提示音，
-// 声明后台音频却没有对应功能会被审核拒绝（2.5.4），所以必须保持关闭。
+// expo-audio 的后台播放保持关闭：语音消息和提示音只在前台放，它那套播放控制服务用不上。
 assert.equal(pluginMap.get("expo-audio")?.enableBackgroundPlayback, false, "expo-audio 必须关闭后台播放");
-for (const mode of ["bluetooth-central", "bluetooth-peripheral", "audio"]) {
+for (const mode of ["bluetooth-central", "bluetooth-peripheral"]) {
   assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), false, `最终 Info.plist 不得包含后台模式 ${mode}`);
 }
+// ===== 门店对讲（系统 PushToTalk 框架）=====
+// 后台模式要 push-to-talk 和 audio 两项都在：真机验证过，只有前一项时锁屏收到推送也出不了声。
+// 这两项只给对讲用；审核说明（docs/ios-app-review-notes.md）里写了对应功能，去掉对讲时要一起去掉。
+for (const mode of ["push-to-talk", "audio"]) {
+  assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), true, `最终 Info.plist 必须包含后台模式 ${mode}（门店对讲）`);
+}
+assert.equal(
+  introspected.ios?.entitlements?.["com.apple.developer.push-to-talk"],
+  true,
+  "最终 entitlements 必须带 Push to Talk 能力（没有它加入对讲频道会直接失败）"
+);
+assert.ok(
+  introspected.ios?.entitlements?.["aps-environment"],
+  "最终 entitlements 必须带 aps-environment（对讲靠推送叫醒）"
+);
 
 const finalAndroidPermissions = introspected.android?.permissions ?? [];
 assert.ok(finalAndroidPermissions.length > 0, "introspect 结果缺少 android.permissions，无法核对最终权限");
 assert.ok(finalAndroidPermissions.includes("android.permission.RECORD_AUDIO"), "最终 Android 权限必须包含录音");
+// 对讲：放别人的声音用 mediaPlayback 前台服务，自己说话用 microphone 前台服务。
+for (const permission of [
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+]) {
+  assert.ok(finalAndroidPermissions.includes(permission), `最终 Android 权限必须包含 ${permission}（门店对讲）`);
+  assert.ok(androidManifest.includes(`<uses-permission android:name="${permission}"/>`), `Android 原生工程的 Manifest 必须声明 ${permission}（门店对讲）`);
+}
 for (const permission of [
   "android.permission.ACCESS_BACKGROUND_LOCATION",
   "android.permission.FOREGROUND_SERVICE_LOCATION",

@@ -14,7 +14,7 @@
 >
 > 同日逐条看完待定事项后又定：「**管理员，手动建群，店长以及其上 可以拉人**」；推送显示消息内容；第一版就做语音消息；入口放到底部页签；门店日结后没打下班卡的人，对讲一起关闭。前一句我理解为：**所有群（包括门店群）都由管理员手动建，系统不再自动建群、自动拉人**。
 >
-> 12-15 补充：锁屏对讲在真机上试过了（iPhone 15 Pro Max、三星 Galaxy Tab S10+），结论写在「对讲」一节开头。用户说「根据测试结果 返回给主会话 开始代码完成」。**对讲的服务端已写（群聊服务），App 原生层和界面还没写**。写的时候改了三处，都在「对讲」一节标了 12-15：声音改由群聊服务自己转发（原来的方案二，没有验证 LiveKit）；安卓锁屏改用谷歌推送叫醒；锁屏时原生层用单独的对讲令牌。
+> 12-15 补充：锁屏对讲在真机上试过了（iPhone 15 Pro Max、三星 Galaxy Tab S10+），结论写在「对讲」一节开头。用户说「根据测试结果 返回给主会话 开始代码完成」。**对讲的服务端已写（群聊服务），App 原生层也已写（见「App 要改的」），界面还没写**。写的时候改了三处，都在「对讲」一节标了 12-15：声音改由群聊服务自己转发（原来的方案二，没有验证 LiveKit）；安卓锁屏改用谷歌推送叫醒；锁屏时原生层用单独的对讲令牌。
 >
 > 设计图：`docs/design/mobile-group-chat-20261209/`（1 张总览 + 17 张单屏：1–5 是群聊，6–15 是在门店群里对讲，16–17 是语音消息和推送；HTML 源在 `src/`，重截用 `src/shot.sh`）。
 >
@@ -621,7 +621,25 @@ App 里的开关只管显示，能不能听、能不能说由服务端决定。
 | `apps/mobile/scripts/check-push-app-config.test.mjs:33、67` | 断言没有录音权限 | 同上 |
 | `apps/mobile/docs/ios-app-review-notes.md:26` | 写着「App 不请求麦克风权限」 | 改写；广告录像仍然是无声的 |
 
-- `expo-audio` 的麦克风开关由语音消息用到，但权限说明仍统一由对讲插件写入，避免两处互相覆盖。
+- `expo-audio` 的麦克风开关由语音消息用到，但权限说明仍统一由对讲插件写入，避免两处互相覆盖。**12-15 改**：没有另写配置插件。后台模式和 Push to Talk 能力直接写在 `app.json`（`ios.infoPlist.UIBackgroundModes`、`ios.entitlements`），麦克风说明四处（`infoPlist` 和三个插件）写同一句，由 `check-ios-app-config.mjs` 核对最终产物；安卓的服务和权限写在模块自己的清单里，构建时合并。
+
+**12-15 原生层已写（`apps/mobile/modules/hb-intercom`，模块名 `HBIntercom`，旧包里没有，JS 拿到的是 `null`）**
+
+| JS 调用 | 做什么 |
+|---|---|
+| `start({ apiBaseUrl, sessionToken, sessionId, conversationId, channelName, userGuid, labels })` | 服务端 `intercom/open` 成功后调。记下对讲令牌；苹果加入系统对讲频道，安卓挂常驻通知；把推送令牌报给 `rt/push-token` |
+| `stop()` | 只清本机、退出频道。服务端的 `intercom/close` 由 JS 自己调 |
+| `getStatus()` | 原生层认为对讲开没开着 |
+| `handleTalk({ talkId, conversationId, speakerGuid, speakerName })` | App 开着时实时连接比推送先到，JS 收到 `intercomTalk` 就转过来；和推送按 `talkId` 去重 |
+| `beginTalk()` / `endTalk()` | 按住 / 松手。先向 `rt/talk/start` 抢话语权，抢到才录 |
+
+事件：`onTalk`（开始放别人的声音，或自己抢到了）、`onTalkEnded`、`onTalkRejected`（带服务端错误码，或原生层自己的 `CHAT_INTERCOM_NATIVE_BLOCKED` / `CHAT_INTERCOM_NATIVE_FAILED`）、`onSessionEnded`（在锁屏界面 / 通知上关了、令牌作废、收到关闭推送）。
+
+- 两端的声音格式一样：AAC-LC、16 kHz、单声道、24 kbps，每帧带 7 字节 ADTS 头，4 帧（约 256 毫秒）传一段。
+- 取声音先用长响应；一个字节都没拿到就断了才改成分次取。
+- 苹果：频道编号直接用群的编号；频道管理器在 App 启动时就建（不等 JS）；令牌放钥匙串（第一次解锁后可读）。用户在系统界面点「离开」时原生层调 `rt/leave`。
+- 安卓：推送接收服务继承 expo-notifications 的那个，对讲以外的消息原样交回；前台服务只在放声音 / 录音时才起；常驻通知是普通通知，按钮是「说话 / 说完 / 关闭对讲」（通知按钮不能按住，所以是点一下开始、再点一下结束）。通知上的字由 JS 按当前语言传进来。
+- 本机做过的：两端编译通过，帧格式单元测试，配置检查。**没做过的：真机上真实语音收发、锁屏下的整条路、安卓从通知按钮说话、和 expo-audio 语音消息同时用时音频会不会互相影响。**
 - 广告录像保持静音，`advertisement-video-capture.test.ts:201` 那条测试不动。
 - 旧安装包没有麦克风说明，也没有这个原生模块。**群聊入口按安装包版本判断，低于 1.0.17 的不显示**，避免以后的热更新发到旧包上崩掉；对讲入口另外判断原生模块在不在。
 - 打卡成功后的提示接在现有的 `completeAttendancePostSave` 之后，打卡结果先显示，对讲提示失败不影响打卡。
