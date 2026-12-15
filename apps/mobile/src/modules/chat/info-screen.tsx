@@ -259,7 +259,8 @@ function DangerButton({ label, disabled, onPress }: { label: string; disabled: b
   );
 }
 
-function TextSheet({ title, hint, initial, maxLength, multiline = false, required = false, onSave, onDismiss }: {
+/** 改群名、改群公告用的输入弹层。聊天页置顶列表里的「编辑」也用它，改群公告只有这一处写法。 */
+export function TextSheet({ title, hint, initial, maxLength, multiline = false, required = false, onSave, onDismiss }: {
   title: string;
   hint?: string;
   initial: string;

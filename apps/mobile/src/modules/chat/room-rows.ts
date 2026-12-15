@@ -70,3 +70,8 @@ export function buildRoomRows(
   }
   return rows;
 }
+
+/** 某条消息排在第几行（跳到置顶的消息用）；这一段里没有返回 -1。「发送中」的还没有序号，不算。 */
+export function findRowIndex(rows: readonly RoomRow[], seq: number): number {
+  return rows.findIndex((row) => row.type !== "time" && row.type !== "pending" && row.message.seq === seq);
+}

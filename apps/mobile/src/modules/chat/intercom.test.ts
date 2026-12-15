@@ -319,7 +319,7 @@ test("文案：每个关闭原因、每个错误码都有中英文", () => {
   for (const code of ["CHAT_INTERCOM_BUSY", "CHAT_INTERCOM_NOT_AVAILABLE", "CHAT_INTERCOM_SESSION_ENDED", "CHAT_INTERCOM_UNCONFIRMED", "CHAT_TOO_MANY_REQUESTS"]) {
     assert.ok(serverCodes.includes(`"${code}"`), `群聊服务没有错误码 ${code}`);
   }
-  for (const code of ["CHAT_INTERCOM_BUSY", "CHAT_TOO_MANY_REQUESTS", "CHAT_INTERCOM_NATIVE_BLOCKED", "CHAT_INTERCOM_NATIVE_FAILED", "CHAT_INTERCOM_NOT_AVAILABLE", "CHAT_INTERCOM_SESSION_ENDED", "不认识的"]) {
+  for (const code of ["CHAT_INTERCOM_BUSY", "CHAT_INTERCOM_MUTED", "CHAT_TOO_MANY_REQUESTS", "CHAT_INTERCOM_NATIVE_BLOCKED", "CHAT_INTERCOM_NATIVE_FAILED", "CHAT_INTERCOM_NOT_AVAILABLE", "CHAT_INTERCOM_SESSION_ENDED", "不认识的"]) {
     assert.ok(has(talkRejectKey(code)), `说话被拒 ${code} 没有文案`);
   }
   assert.equal(talkRejectKey("CHAT_INTERCOM_BUSY"), "intercom.errors.busy");

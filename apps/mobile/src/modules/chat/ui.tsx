@@ -13,6 +13,7 @@ import type { ConversationSummary } from "./types";
 const BADGE_RED = "#D92D20";
 const NOTICE_BACKGROUND = "#FFFAEB";
 const STORE_BACKGROUND = "#EAF2FF";
+const MUTED_BACKGROUND = "#FEF3F2";
 
 /** 聊天页和群信息这几个二级页的外框。底部安全区由各页自己留。 */
 export function ChatPage({ children }: { children: ReactNode }) {
@@ -164,7 +165,8 @@ export function ConversationAvatar({ conversation }: { conversation: Conversatio
   );
 }
 
-export function ChatTag({ label, tone }: { label: string; tone: "notice" | "store" | "manager" }) {
+/** muted：红色，「禁言中」。 */
+export function ChatTag({ label, tone }: { label: string; tone: "notice" | "store" | "manager" | "muted" }) {
   return (
     <View style={[styles.tag, tagTones[tone]]}>
       <Text style={[styles.tagText, { color: tagColors[tone] }]} numberOfLines={1}>{label}</Text>
@@ -193,14 +195,15 @@ export function ConnectionBar() {
   );
 }
 
-const tagColors = { notice: HB_COLORS.warning, store: HB_COLORS.action, manager: HB_COLORS.success } as const;
+const tagColors = { notice: HB_COLORS.warning, store: HB_COLORS.action, manager: HB_COLORS.success, muted: HB_COLORS.danger } as const;
 const tagTones = {
   notice: { backgroundColor: NOTICE_BACKGROUND },
   store: { backgroundColor: STORE_BACKGROUND },
   manager: { backgroundColor: "#ECFDF3" },
+  muted: { backgroundColor: MUTED_BACKGROUND },
 } as const;
 
-export const CHAT_COLORS = { noticeBackground: NOTICE_BACKGROUND, unread: BADGE_RED } as const;
+export const CHAT_COLORS = { noticeBackground: NOTICE_BACKGROUND, mutedBackground: MUTED_BACKGROUND, unread: BADGE_RED } as const;
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: HB_COLORS.background },

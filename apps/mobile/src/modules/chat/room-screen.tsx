@@ -1,4 +1,4 @@
-// 聊天页：文字、引用、@成员、已读人数、撤回。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
+// 聊天页：文字、引用、@成员、已读人数、撤回、置顶、按人禁言。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,15 +22,17 @@ import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { pickPhotos } from "./attachment-files";
+import { chatApi } from "./client";
 import { ChatComposer } from "./composer";
 import { describeBody, describeRoomTime, titleOf } from "./display";
 import type { AttachmentInfo } from "./attachments";
-import { chatErrorKey, chatErrorKeyOfCode, isConversationGone } from "./errors";
+import { chatErrorKey, chatErrorKeyOfCode, isConversationGone, isPinLimit } from "./errors";
 import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
-import { useChatAccess, useChatRoom, useConversations, useLoadAttachmentUrl, useMarkRoomRead, useMyGuid } from "./hooks";
+import { useChatAccess, useChatCache, useChatRoom, useConversations, useLoadAttachmentUrl, useMarkRoomRead, useMyGuid } from "./hooks";
+import { TextSheet } from "./info-screen";
 import { setIntercomPanel, showIntercomToast } from "./intercom-runtime";
 import { useIntercomStore } from "./intercom-store";
 import { IntercomBar, IntercomPanel } from "./intercom-views";
@@ -39,17 +41,24 @@ import { activeMentions, findMentionTrigger, insertMention } from "./mentions";
 import { MentionSheet } from "./mention-sheet";
 import { RoomRowView, type RoomRowContext } from "./message-row";
 import { isSameUser, lastSeqOf } from "./messages";
-import { buildRoomRows } from "./room-rows";
-import { buildChatInfoHref, normalizeConversationId } from "./routes";
+import { describeMyMute, listMessageActions, muteRefreshDelay, type MessageAction } from "./mute";
+import { MemberActionsSheet } from "./mute-views";
+import { PinBarView, PinListSheet } from "./pin-views";
+import { describePinBar, isPinFull } from "./pins";
+import { buildRoomRows, type RoomRow } from "./room-rows";
+import { buildChatInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
-import { CHAT_COLORS, ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
+import { ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
+import { useMessageJump } from "./use-message-jump";
 import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
 
-/** 自己的消息 2 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
-const RECALL_WINDOW_MS = 2 * 60_000;
 /** 离底部超过这么远，算在看前面的消息。 */
 const AWAY_FROM_BOTTOM = 160;
+/** 停在底部时跟着新消息滚；往上看时下面来了新消息不跳动。 */
+const FOLLOW_LATEST = { minIndexForVisible: 0, autoscrollToTopThreshold: AWAY_FROM_BOTTOM } as const;
+/** 在看以前的一段（从置顶跳过去的）：往下接更新的消息时画面不动，也不自动滚到底。 */
+const HOLD_POSITION = { minIndexForVisible: 0 } as const;
 
 type Sheet =
   | { type: "message"; message: ChatMessage }
@@ -57,6 +66,11 @@ type Sheet =
   /** at：输入框里 @ 的位置；从「+」面板点进来的没有，加在最后。 */
   | { type: "mention"; at: number | null }
   | { type: "notice"; text: string }
+  /** 置顶列表。warning：最上面要提醒的一句话（满了、没取消成）。 */
+  | { type: "pins"; warning: string | null }
+  | { type: "editNotice" }
+  /** 长按消息点了「禁言 某某」。只记编号，人从最新的成员列表里找。 */
+  | { type: "mute"; userGuid: string }
   | { type: "image"; uri: string; message: ChatMessage };
 
 export function ChatRoomScreen() {
@@ -88,6 +102,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const myGuid = useMyGuid();
   const myName = useAuthStore((state) => state.user?.fullName || state.user?.username) ?? "";
   const { detail, messages, pending, loadOlder, loadingOlder, sender, recall } = useChatRoom(conversationId);
+  const cache = useChatCache();
   useMarkRoomRead(conversationId, messages.data?.items);
   // 从列表点进来时群名已经有了，不用等群信息取回来。
   const listed = useConversations().data?.find((item) => item.id === conversationId);
@@ -114,8 +129,11 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     setToast(t(intercomToast.key, intercomToast.params));
     showIntercomToast(null);
   }, [intercomToast, t]);
-  const blockedReason = describeBlocked(t, detail.data);
-  // 全员禁言只禁文字：对讲开着时底部直接是按住说话，没有「打字」。
+  // 自己被按人禁言：输入栏换成一行字，到点自己恢复。别的不能发言的原因照旧。
+  const myMute = detail.data?.myMute ?? null;
+  useMuteExpiry(myMute?.until, Math.max(detail.dataUpdatedAt, detail.errorUpdatedAt), detail.refetch);
+  const blockedReason = myMute ? describeMyMute(t, myMute, new Date(), "composer") : describeBlocked(t, detail.data);
+  // 全员禁言、按人禁言都只禁文字：对讲开着时底部直接是按住说话，没有「打字」。
   const showIntercomPanel = intercom.openHere && (intercomPanel || Boolean(blockedReason));
   const switchToIntercom = () => {
     Keyboard.dismiss();
@@ -127,6 +145,15 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   };
 
   const members = detail.data?.members;
+
+  // 跳到置顶的消息。rowsRef 是现在显示出来的行，下面每次重画后写进去。
+  const rowsRef = useRef<readonly RoomRow[]>([]);
+  const jump = useMessageJump({ conversationId, listRef, rowsRef, onProblem: (error) => setToast(t(chatErrorKey(error))) });
+  const { jumpTo } = jump;
+  const pinBar = describePinBar(t, detail.data, myGuid);
+  const pins = detail.data?.pins;
+  const pinnedSeqs = useMemo(() => new Set(pins?.map((pin) => pin.message.seq)), [pins]);
+
   const context = useMemo<RoomRowContext>(
     () => ({
       t,
@@ -143,20 +170,25 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       },
       onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
       onToggleVoice: toggleVoice,
+      onJumpTo: (seq) => void jumpTo(seq),
     }),
-    [conversation?.kind, members, myGuid, myName, t, toggleVoice],
+    [conversation?.kind, jumpTo, members, myGuid, myName, t, toggleVoice],
   );
 
-  // 倒序列表：第一行在最下面。
+  // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
+  const past = jump.past;
   const rows = useMemo(
-    () => buildRoomRows(messages.data?.items ?? [], pending ?? [], myGuid).reverse(),
-    [messages.data, myGuid, pending],
+    () => buildRoomRows((past ?? messages.data)?.items ?? [], past ? [] : pending ?? [], myGuid).reverse(),
+    [messages.data, myGuid, past, pending],
   );
-  const { awayFromBottom, hasNew, onScroll, scrollToBottom } = useNewMessageHint(messages.data?.items, myGuid, listRef);
+  useEffect(() => {
+    rowsRef.current = rows;
+  });
+  const { awayFromBottom, hasNew, onScroll } = useNewMessageHint(messages.data?.items, myGuid, Boolean(past), jump.epoch);
 
   const sendFile = (file: AttachmentFile) => {
     void sender.sendFile(conversationId, file);
-    scrollToBottom(false);
+    jump.backToLatest(false);
   };
   const pick = async (source: "camera" | "library") => {
     const problem = await pickPhotos(source, sendFile);
@@ -176,7 +208,44 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     setText("");
     setReply(null);
     setPicked([]);
-    scrollToBottom(false);
+    jump.backToLatest(false);
+  };
+
+  // ---- 置顶
+  const [pinBusy, setPinBusy] = useState(false);
+  const openPins = (warning: string | null = null) => setSheet({ type: "pins", warning });
+  const pinLimitText = () => t("pins.limit", { limit: detail.data?.pinLimit ?? 0 });
+  /** 置顶、取消置顶成功都拿到最新的群信息。 */
+  const changePin = async (action: () => Promise<ConversationDetail>) => {
+    if (pinBusy) return;
+    setPinBusy(true);
+    try {
+      const next = await action();
+      cache.setDetail(next);
+      const empty = next.pins.length === 0 && !next.notice;
+      // 置顶列表还开着：清掉上面的提醒；最后一条也取消了、没东西可看，就收起来。
+      setSheet((current) => (current?.type !== "pins" ? current : empty ? null : { type: "pins", warning: null }));
+    } catch (error) {
+      // 满了：打开列表，让人先取消一条。
+      if (isPinLimit(error)) return openPins(pinLimitText());
+      const problem = t(chatErrorKey(error));
+      // 置顶列表开着时页面上的提示会被弹层挡住，所以列表里也写一遍。
+      setToast(problem);
+      setSheet((current) => (current?.type === "pins" ? { type: "pins", warning: problem } : current));
+    } finally {
+      setPinBusy(false);
+    }
+  };
+  const pin = (message: ChatMessage) => {
+    // 本机先看一眼满没满，省一次请求；没满的照常发，最终由服务端判断。
+    if (detail.data && isPinFull(detail.data)) return openPins(pinLimitText());
+    void changePin(() => chatApi.pinMessage(conversationId, message.seq));
+  };
+  // 长按消息点了「禁言 某某」：人从最新的成员列表里找，被移出去了就不弹。
+  const muting = sheet?.type === "mute" ? members?.find((member) => isSameUser(member.userGuid, sheet.userGuid)) : undefined;
+  const openPinned = (seq: number) => {
+    closeSheet();
+    void jumpTo(seq);
   };
 
   if (isConversationGone(detail.error)) {
@@ -189,6 +258,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   }
 
   const renderList = () => {
+    if (past) return renderRows();
     if (messages.isLoading) return <ActivityIndicator style={styles.placeholder} color={HB_COLORS.action} />;
     if (messages.isError && !messages.data) {
       return (
@@ -203,27 +273,51 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       );
     }
     if (rows.length === 0) return <View style={styles.placeholder}><EmptyState title={t("room.empty")} /></View>;
-    return (
-      <FlatList
-        ref={listRef}
-        inverted
-        data={rows}
-        keyExtractor={(row) => row.key}
-        renderItem={({ item }) => <RoomRowView row={item} context={context} />}
-        style={styles.fill}
-        contentContainerStyle={styles.listContent}
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-        onScroll={onScroll}
-        scrollEventThrottle={64}
-        // 往上看历史时，下面来了新消息不跳动；停在底部时跟着滚。
-        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: AWAY_FROM_BOTTOM }}
-        onEndReached={() => void loadOlder()}
-        onEndReachedThreshold={0.6}
-        ListFooterComponent={loadingOlder ? <ActivityIndicator style={styles.older} color={HB_COLORS.action} /> : undefined}
-      />
-    );
+    return renderRows();
   };
+
+  const renderRows = () => (
+    <FlatList
+      // 开窗口、点「回到最新」时重新挂一次：滚动位置清零，第一行（最下面）就是要看的那条。
+      key={jump.epoch}
+      ref={listRef}
+      inverted
+      data={rows}
+      keyExtractor={(row) => row.key}
+      renderItem={({ item }) => (
+        <RoomRowView
+          row={item}
+          context={context}
+          pinned={item.type === "message" && pinnedSeqs.has(item.message.seq)}
+          highlighted={item.type !== "time" && item.type !== "pending" && item.message.seq === jump.highlightSeq}
+        />
+      )}
+      style={styles.fill}
+      contentContainerStyle={styles.listContent}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+      onScroll={(event) => {
+        onScroll(event);
+        jump.onScrolled(event.nativeEvent.contentOffset.y > AWAY_FROM_BOTTOM);
+      }}
+      onScrollBeginDrag={jump.onDragged}
+      scrollEventThrottle={64}
+      maintainVisibleContentPosition={past ? HOLD_POSITION : FOLLOW_LATEST}
+      onEndReached={() => void (past ? jump.loadOlder() : loadOlder())}
+      onEndReachedThreshold={0.6}
+      // 倒序列表的「开头」在最下面：在看以前的一段时，滑到最下面往后接更新的消息。
+      onStartReached={past ? () => void jump.loadNewer() : undefined}
+      onStartReachedThreshold={0.6}
+      // 要滚去的那一行还没画过、量不出位置时会走这里（不接的话列表会直接报错）。
+      onScrollToIndexFailed={jump.onScrollFailed}
+      ListFooterComponent={
+        (past ? jump.loadingOlder : loadingOlder) ? <ActivityIndicator style={styles.older} color={HB_COLORS.action} /> : undefined
+      }
+    />
+  );
+
+  // 右下角的小按钮：在看以前的一段、或者跳上去以后离开了底部，给「回到最新」；这期间来了新消息就写「有新消息」。
+  const showLatestButton = Boolean(past) || (awayFromBottom && (hasNew || jump.jumped));
 
   return (
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -237,17 +331,17 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           ) : null
         }
       />
-      {detail.data?.notice ? (
-        <NoticeBar text={detail.data.notice} onPress={(notice) => setSheet({ type: "notice", text: notice })} />
+      {pinBar ? (
+        <PinBarView bar={pinBar} onOpen={() => (pinBar.kind === "pin" ? void jumpTo(pinBar.seq) : openPins())} onList={() => openPins()} />
       ) : null}
       <IntercomBar intercom={intercom} managerGuids={context.managerGuids} onMessage={(key) => setToast(t(key))} />
       <ConnectionBar />
       <View style={styles.fill}>
         {renderList()}
-        {awayFromBottom && hasNew ? (
-          <Pressable accessibilityRole="button" onPress={() => scrollToBottom(true)} style={styles.newMessages}>
+        {showLatestButton ? (
+          <Pressable accessibilityRole="button" onPress={() => jump.backToLatest(true)} style={styles.newMessages}>
             <MaterialCommunityIcons name="arrow-down" size={16} color={HB_COLORS.action} />
-            <Text style={styles.newMessagesText}>{t("room.newMessages")}</Text>
+            <Text style={styles.newMessagesText}>{t(hasNew ? "room.newMessages" : "room.backToLatest")}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -256,6 +350,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           intercom={intercom}
           canType={!blockedReason}
           managerGuids={context.managerGuids}
+          mute={myMute ? { text: describeMyMute(t, myMute, new Date(), "intercom"), blocked: myMute.intercom } : null}
           onType={() => setIntercomPanel(false)}
         />
       ) : (
@@ -265,6 +360,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           reply={reply}
           myGuid={myGuid}
           blockedReason={blockedReason}
+          blockedByMute={Boolean(myMute)}
           onChangeText={changeText}
           onCancelReply={() => setReply(null)}
           onSend={send}
@@ -292,6 +388,39 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         <BusinessSheet visible title={t("room.notice")} onDismiss={closeSheet}>
           <Text selectable style={styles.noticeFull}>{sheet.text}</Text>
         </BusinessSheet>
+      ) : null}
+      {sheet?.type === "pins" && detail.data ? (
+        <PinListSheet
+          detail={detail.data}
+          myGuid={myGuid}
+          warning={sheet.warning}
+          busy={pinBusy}
+          onOpen={openPinned}
+          onUnpin={(seq) => void changePin(() => chatApi.unpinMessage(conversationId, seq))}
+          onReadNotice={() => setSheet({ type: "notice", text: detail.data?.notice ?? "" })}
+          onEditNotice={() => setSheet({ type: "editNotice" })}
+          onDismiss={closeSheet}
+        />
+      ) : null}
+      {sheet?.type === "editNotice" ? (
+        // 和群聊信息页改群公告是同一个弹层、同一个接口。
+        <TextSheet
+          title={t("room.notice")}
+          hint={t("info.noticeHint")}
+          initial={detail.data?.notice ?? ""}
+          maxLength={MAX_NOTICE_LENGTH}
+          multiline
+          onDismiss={closeSheet}
+          onSave={(notice) =>
+            void chatApi
+              .updateConversation(conversationId, { notice })
+              .then(cache.setDetail)
+              .catch((error: unknown) => setToast(t(chatErrorKey(error))))
+          }
+        />
+      ) : null}
+      {muting && conversation ? (
+        <MemberActionsSheet conversation={conversation} member={muting} startAt="duration" onChanged={cache.setDetail} onDismiss={closeSheet} />
       ) : null}
       {sheet?.type === "pending" ? (
         <ActionSheet
@@ -323,12 +452,12 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     </KeyboardAvoidingView>
   );
 
+  /** 长按消息的菜单。有哪几项、按什么顺序在 mute.ts 的 listMessageActions 里定，这里只配图标和做什么。 */
   function messageActions(message: ChatMessage): SheetAction[] {
-    const actions: SheetAction[] = [];
     const author = message.sender;
-    const mine = isSameUser(author?.userGuid, myGuid);
-    if (detail.data?.permissions.canSend) {
-      actions.push({
+    const name = author?.displayName ?? t("unknownPerson");
+    const build: Record<MessageAction, () => SheetAction> = {
+      reply: () => ({
         icon: "reply",
         label: t("actions.reply"),
         run: () => {
@@ -336,32 +465,41 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           setReply({ seq: message.seq, kind: message.kind, sender: author, text: content, recalled: false });
           inputRef.current?.focus();
         },
-      });
-      if (author && !mine) {
-        actions.push({
-          icon: "at",
-          label: t("actions.mention", { name: author.displayName }),
-          run: () => context.onMentionPerson(author),
-        });
-      }
-    }
-    if (message.kind === "text") {
-      actions.push({
+      }),
+      mention: () => ({
+        icon: "at",
+        label: t("actions.mention", { name }),
+        run: () => {
+          if (author) context.onMentionPerson(author);
+        },
+      }),
+      copy: () => ({
         icon: "content-copy",
         label: t("actions.copy"),
         run: () => void Clipboard.setStringAsync(describeBody(t, message)).then(() => setToast(t("actions.copied"))),
-      });
-    }
-    const inWindow = Date.now() - Date.parse(message.createdAt) < RECALL_WINDOW_MS;
-    if (detail.data?.permissions.canManage || (mine && inWindow)) {
-      actions.push({
+      }),
+      pin: () => ({ icon: "pin-outline", label: t("pins.pin"), run: () => pin(message) }),
+      unpin: () => ({
+        icon: "pin-off-outline",
+        label: t("pins.unpin"),
+        run: () => void changePin(() => chatApi.unpinMessage(conversationId, message.seq)),
+      }),
+      mute: () => ({
+        icon: "message-off-outline",
+        label: t("mute.actionName", { name }),
+        // 直接进选时长那一步。
+        run: () => {
+          if (author) setSheet({ type: "mute", userGuid: author.userGuid });
+        },
+      }),
+      recall: () => ({
         icon: "undo",
         label: t("actions.recall"),
         danger: true,
         run: () => void recall(message).catch((error: unknown) => setToast(t(chatErrorKey(error)))),
-      });
-    }
-    return actions;
+      }),
+    };
+    return listMessageActions(message, detail.data, myGuid, new Date()).map((action) => build[action]());
   }
 }
 
@@ -405,14 +543,16 @@ function describeBlocked(t: (key: string) => string, detail: ConversationDetail 
   return t(detail.conversation.kind === "announcement" ? "composer.announcementOnly" : "composer.mutedAll");
 }
 
-/** 正在看前面的消息时来了新消息，给个提示，点一下回到底部。 */
-function useNewMessageHint(
-  items: readonly ChatMessage[] | undefined,
-  myGuid: string,
-  listRef: React.RefObject<FlatListInstance | null>,
-) {
+/**
+ * 正在看前面的消息时来了新消息，给个提示，点一下回到底部。
+ * detached：在看以前的一段（从置顶跳过去的），那一段不会跟着来新消息，所以不管滚到哪都算没在看最新的。
+ * listKey：列表每重新挂一次就变，滚动位置回到了最下面。
+ */
+function useNewMessageHint(items: readonly ChatMessage[] | undefined, myGuid: string, detached: boolean, listKey: number) {
   const [awayFromBottom, setAway] = useState(false);
   const [hasNew, setHasNew] = useState(false);
+  useEffect(() => setAway(false), [listKey]);
+  const looking = awayFromBottom || detached;
   const latest = items?.[items.length - 1];
   const latestSeq = items ? lastSeqOf(items) : 0;
   const seenSeq = useRef(0);
@@ -420,33 +560,34 @@ function useNewMessageHint(
   const fromOthers = latest?.kind !== "punch" && !isSameUser(latest?.sender?.userGuid, myGuid);
 
   useEffect(() => {
-    if (awayFromBottom && seenSeq.current > 0 && latestSeq > seenSeq.current && fromOthers) setHasNew(true);
-    if (!awayFromBottom) setHasNew(false);
+    if (looking && seenSeq.current > 0 && latestSeq > seenSeq.current && fromOthers) setHasNew(true);
+    if (!looking) setHasNew(false);
     seenSeq.current = latestSeq;
-  }, [awayFromBottom, fromOthers, latestSeq]);
+  }, [fromOthers, latestSeq, looking]);
 
   return {
     awayFromBottom,
     hasNew,
     onScroll: (event: { nativeEvent: { contentOffset: { y: number } } }) =>
       setAway(event.nativeEvent.contentOffset.y > AWAY_FROM_BOTTOM),
-    scrollToBottom: (animated: boolean) => listRef.current?.scrollToOffset({ offset: 0, animated }),
   };
 }
 
-function NoticeBar({ text, onPress }: { text: string; onPress: (text: string) => void }) {
-  const { t } = useAppTranslation("chat");
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => onPress(text)}
-      style={({ pressed }) => [styles.notice, pressed && styles.pressed]}
-    >
-      <MaterialCommunityIcons name="bullhorn-outline" size={18} color={HB_COLORS.warning} />
-      <Text style={styles.noticeText} numberOfLines={1}>{t("room.noticeInline", { text: text.replace(/\s+/g, " ") })}</Text>
-      <MaterialCommunityIcons name="chevron-right" size={18} color={HB_COLORS.warning} />
-    </Pressable>
-  );
+/**
+ * 自己的禁言到点不会有通知：到点（稍晚 1 秒）重取群信息，输入栏和对讲自己恢复。
+ * checkedAt 是上一次取群信息的时间：取回来还是禁言中（手机的钟比服务端快）或者没取成时，据此再定一次。
+ */
+function useMuteExpiry(until: string | null | undefined, checkedAt: number, refetch: () => unknown) {
+  const latest = useRef(refetch);
+  useEffect(() => {
+    latest.current = refetch;
+  });
+  useEffect(() => {
+    const delay = muteRefreshDelay(until, Date.now());
+    if (delay === null) return;
+    const timer = setTimeout(() => void latest.current(), delay);
+    return () => clearTimeout(timer);
+  }, [checkedAt, until]);
 }
 
 interface SheetAction {
@@ -484,18 +625,6 @@ function ActionSheet({ title, subtitle, actions, onDismiss }: {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  notice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: HB_SPACING.xs,
-    minHeight: 40,
-    marginHorizontal: HB_SPACING.sm,
-    marginBottom: 6,
-    paddingHorizontal: 10,
-    borderRadius: HB_RADIUS.control,
-    backgroundColor: CHAT_COLORS.noticeBackground,
-  },
-  noticeText: { flex: 1, fontSize: 14, lineHeight: 20, color: HB_COLORS.warning },
   noticeFull: { fontSize: 16, lineHeight: 24, color: HB_COLORS.textPrimary },
   listContent: { paddingVertical: HB_SPACING.sm },
   older: { paddingVertical: HB_SPACING.md },

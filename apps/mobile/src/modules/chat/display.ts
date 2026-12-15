@@ -33,6 +33,22 @@ export function describeRoomTime(t: ChatTranslate, iso: string, now: Date): stri
   return `${describeDay(t, date, now) ?? t("time.today")} ${clock(date)}`;
 }
 
+/**
+ * 还没到的时间（禁言几点解除）：当天只写几点，第二天写「明天 10:45」，再远的带日期。
+ * 已经过了的按聊天页的写法带上哪天，免得把昨天的点数当成今天的。
+ */
+export function describeFutureTime(t: ChatTranslate, iso: string, now: Date): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const dayStart = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const days = Math.round((dayStart(date) - dayStart(now)) / 86_400_000);
+  if (days === 0) return clock(date);
+  if (days < 0) return describeRoomTime(t, iso, now);
+  if (days === 1) return `${t("time.tomorrow")} ${clock(date)}`;
+  const monthDay = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  return `${date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`} ${clock(date)}`;
+}
+
 /** 群名。公司公告群是服务端自动建的，名字固定是中文、也不能改，按界面语言显示；其余群名是人起的，原样显示。 */
 export const titleOf = (t: ChatTranslate, conversation: Pick<ConversationSummary, "kind" | "name">) =>
   conversation.kind === "announcement" ? t("room.kinds.announcement") : conversation.name;
@@ -73,7 +89,15 @@ const SYSTEM_EVENT_KEYS: Record<string, string> = {
   muted_all_off: "system.mutedAllOff",
   notice_updated: "system.noticeUpdated",
   notice_cleared: "system.noticeCleared",
+  message_pinned: "system.messagePinned",
 };
+
+/** 「某某置顶了一条消息」这行提示指的是哪条消息；不是这种提示、或者没带序号时返回 null。 */
+export function pinnedSeqOf(message: ChatMessage): number | null {
+  if (message.kind !== "system" || payloadText(message, "event") !== "message_pinned") return null;
+  const seq = message.payload?.seq;
+  return typeof seq === "number" && Number.isInteger(seq) && seq > 0 ? seq : null;
+}
 
 /** 「Mia 把 Ava 拉进了群聊」。名字用当时记下的，改名或停用后仍然看得懂。 */
 export function describeSystemMessage(t: ChatTranslate, message: ChatMessage, myGuid: string): string {

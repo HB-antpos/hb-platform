@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { applyMyRead, applyNewMessage, applyRecallToList, mergeConversations } from "./conversations";
 import { appendMessage, applyOthersRead, applyRecall, isSameUser, type RoomMessages } from "./messages";
 import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, normalizeRecalledEvent } from "./normalize";
+import { removePin } from "./pins";
 import type { ChatEventName } from "./realtime";
 import { chatKeys } from "./routes";
 import type { ChatMessage, ConversationDetail, ConversationSummary, PendingMessage } from "./types";
@@ -14,10 +15,12 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
   const getConversations = () => queryClient.getQueryData<ConversationSummary[]>(conversationsKey);
   const updateConversations = (change: (current: ConversationSummary[]) => ConversationSummary[]) =>
     queryClient.setQueryData<ConversationSummary[]>(conversationsKey, (current) => (current ? change(current) : undefined));
-  const updateRoom = (conversationId: string, change: (current: RoomMessages) => RoomMessages) =>
-    queryClient.setQueryData<RoomMessages>(chatKeys.messages(userGuid, conversationId), (current) =>
-      current ? change(current) : undefined,
-    );
+  /** 撤回、已读要改两份：连到最新的那份，和跳到以前的消息时另开的那一段（没开着就什么也不做）。 */
+  const updateRoom = (conversationId: string, change: <T extends RoomMessages>(current: T) => T) => {
+    for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.history(userGuid, conversationId)]) {
+      queryClient.setQueryData<RoomMessages>(queryKey, (current) => (current ? change(current) : undefined));
+    }
+  };
   const refresh = (queryKey: readonly unknown[]) => queryClient.invalidateQueries({ queryKey });
 
   const cache = {
@@ -47,6 +50,10 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
     /** 撤回接口返回的是完整的消息，直接替换；引用过它的消息也一起改。 */
     markRecalled(event: { conversationId: string; seq: number; recalledAt: string; recalledBy: ChatMessage["recalledBy"] }) {
       updateRoom(event.conversationId, (room) => applyRecall(room, event));
+      // 撤回的是置顶消息：服务端会同时取消置顶，本机先从置顶里去掉，不等「群有变化」那次重取。
+      queryClient.setQueryData<ConversationDetail>(chatKeys.detail(userGuid, event.conversationId), (current) =>
+        current ? removePin(current, event.seq) : undefined,
+      );
       const mentioned = cache.getConversation(event.conversationId)?.firstUnreadMentionSeq === event.seq;
       updateConversations((current) => applyRecallToList(current, event));
       // 撤回的正好是 @我 的那条：后面还有没有别的 @我，只有服务端知道。

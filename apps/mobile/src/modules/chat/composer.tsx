@@ -21,6 +21,7 @@ export function ChatComposer({
   reply,
   myGuid,
   blockedReason,
+  blockedByMute = false,
   canMention,
   intercom,
   onChangeText,
@@ -37,6 +38,8 @@ export function ChatComposer({
   myGuid: string;
   /** 不能发言的原因；能发时为空。 */
   blockedReason: string | null;
+  /** 不能发言是因为自己被禁言了：那行字前面带一个禁言的图标。 */
+  blockedByMute?: boolean;
   canMention: boolean;
   /** 这个群现在能用对讲时才有。active：对讲在这台手机上开着。点一下切到按住说话，没开着就先开。 */
   intercom?: { active: boolean; onPress: () => void } | null;
@@ -58,9 +61,12 @@ export function ChatComposer({
   if (blockedReason) {
     return (
       <View style={[styles.bar, { paddingBottom }]}>
-        {/* 全员禁言只禁文字，不禁对讲。 */}
+        {/* 全员禁言只禁文字，不禁对讲；按人禁言默认也不禁，禁了的话切过去按不动（见 IntercomPanel）。 */}
         <View style={styles.blockedLine}>
-          <Text style={styles.blocked}>{blockedReason}</Text>
+          <View style={styles.blockedReason}>
+            {blockedByMute ? <MaterialCommunityIcons name="message-off-outline" size={18} color={HB_COLORS.textSecondary} /> : null}
+            <Text style={styles.blocked}>{blockedReason}</Text>
+          </View>
           {intercom ? <IntercomButton {...intercom} /> : null}
         </View>
       </View>
@@ -275,7 +281,8 @@ const styles = StyleSheet.create({
     borderTopColor: HB_COLORS.outline,
   },
   blockedLine: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xxs },
-  blocked: { flex: 1, paddingVertical: 11, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  blockedReason: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  blocked: { flexShrink: 1, paddingVertical: 11, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
   intercom: { width: 44, height: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: HB_COLORS.surfaceMuted },
   intercomActive: { backgroundColor: "#ECFDF3" },
   replyLine: {

@@ -54,7 +54,7 @@ export function appendMessage(room: RoomMessages, message: ChatMessage): RoomMes
   return { ...room, items: mergeItems(room.items, [message]) };
 }
 
-export function prependOlder(room: RoomMessages, page: MessagePage): RoomMessages {
+export function prependOlder<T extends RoomMessages>(room: T, page: MessagePage): T {
   return { ...room, items: mergeItems(page.items, room.items), hasOlder: page.hasMore };
 }
 
@@ -91,8 +91,54 @@ export async function syncRoomMessages(fetchPage: FetchMessagePage, current: Roo
   return { items: page.items, hasOlder: page.hasMore };
 }
 
+// ---- 跳到以前的消息（点置顶）。
+// 目标离最新的可能隔着几千条，不能把中间的全取回来接到上面那份列表上，所以另开一段「窗口」单独显示：
+// 窗口也是连续的一段，但不一定连到最新，往后还有没有靠 hasNewer。上面那份「连到最新」的列表原样不动，
+// 发消息、补缺、已读照旧，点「回到最新」就换回去。
+
+export interface RoomWindow extends RoomMessages {
+  /** 后面还有没加载的（更新的消息）。 */
+  hasNewer: boolean;
+}
+
+const hasSeq = (items: readonly ChatMessage[], seq: number) =>
+  items.length > 0 && seq >= firstSeq(items) && seq <= lastSeqOf(items);
+
+/**
+ * 已经加载过的一段里有目标：截到目标为止当窗口，不用再取。
+ * 倒序列表的第一行在最下面，所以窗口一打开，目标就在最下面那一行，不用再算滚到哪里。
+ */
+export function openWindowFromLoaded(loaded: RoomMessages | null | undefined, seq: number): RoomWindow | null {
+  if (!loaded || !hasSeq(loaded.items, seq)) return null;
+  return { items: loaded.items.filter((message) => message.seq <= seq), hasOlder: loaded.hasOlder, hasNewer: true };
+}
+
+/**
+ * 用「目标及更早的一页」开窗口（beforeSeq 传目标序号 + 1）。
+ * 最后一条不是目标：消息已经不在了，或者是临时进群之前的、看不到，返回 null。
+ */
+export function openWindowFromPage(page: MessagePage, seq: number): RoomWindow | null {
+  if (lastSeqOf(page.items) !== seq) return null;
+  return { items: page.items, hasOlder: page.hasMore, hasNewer: true };
+}
+
+/** 窗口往后接一页（afterSeq 取回来的）。 */
+export function appendNewer(current: RoomWindow, page: MessagePage): RoomWindow {
+  return { ...current, items: mergeItems(current.items, page.items), hasNewer: page.hasMore };
+}
+
+/**
+ * 窗口往后要接的那一页，如果「连到最新」的那份里正好有，就直接拿，不走网络。
+ * 接不上（中间还隔着没加载的）返回 null，由调用方去取。
+ */
+export function takeNewerFromLive(live: RoomMessages | null | undefined, afterSeq: number, limit: number): MessagePage | null {
+  if (!live || !live.items.length || firstSeq(live.items) > afterSeq + 1) return null;
+  const newer = live.items.filter((message) => message.seq > afterSeq);
+  return { items: newer.slice(0, limit), hasMore: newer.length > limit };
+}
+
 /** 原消息清空内容；引用过它的消息也不再显示原文。 */
-export function applyRecall(room: RoomMessages, event: Omit<MessageRecalledEvent, "conversationId">): RoomMessages {
+export function applyRecall<T extends RoomMessages>(room: T, event: Omit<MessageRecalledEvent, "conversationId">): T {
   return {
     ...room,
     items: room.items.map((message) => {
@@ -107,7 +153,7 @@ export function applyRecall(room: RoomMessages, event: Omit<MessageRecalledEvent
 }
 
 /** 别人读到了新位置。只有自己发的消息带已读人数，别人的不用管。 */
-export function applyOthersRead(room: RoomMessages, event: ReadEvent): RoomMessages {
+export function applyOthersRead<T extends RoomMessages>(room: T, event: ReadEvent): T {
   const reader = event.userGuid.toLowerCase();
   // 外壳叠了两层时会有两条实时连接，同一个事件处理两遍：算过的那一段跳过。
   const fromSeq = Math.max(event.fromSeq, room.countedReads?.[reader] ?? 0);
