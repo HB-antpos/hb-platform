@@ -420,8 +420,6 @@ export interface AttendanceSettingsDto {
 
 export type SaveAttendanceSettingsPayload = Pick<
   AttendanceSettingsDto,
-  | 'lateGraceMinutes'
-  | 'earlyLeaveGraceMinutes'
   | 'allowNoSchedulePunch'
   | 'requireApprovalForLate'
   | 'requireApprovalForEarlyLeave'
@@ -448,5 +446,46 @@ export type SaveAttendanceSettingsPayload = Pick<
   | 'noShowApprovalEnabled'
   | 'noShowGraceMinutes'
 >>
+
+/** 四项考勤时间规则；null = 跟随全公司默认。 */
+export interface AttendanceTimingRuleValues {
+  lateGraceMinutes: number | null
+  earlyLeaveGraceMinutes: number | null
+  earlyArrivalTagMinutes: number | null
+  lateLeaveTagMinutes: number | null
+}
+
+export interface AttendanceTimingRuleVersionDto extends AttendanceTimingRuleValues {
+  ruleGuid: string
+  /** YYYY-MM-DD */
+  effectiveDate: string
+  state: 'Scheduled' | 'Current' | 'Past'
+  createdBy?: string
+  createdAt: string
+}
+
+export interface AttendanceTimingRuleScopeDto {
+  /** 空串 = 全公司默认 */
+  storeCode: string
+  storeName?: string
+  /** 今天实际使用的值（已合并默认） */
+  current: AttendanceTimingRuleValues
+  overrides: AttendanceTimingRuleValues
+  versions: AttendanceTimingRuleVersionDto[]
+}
+
+export interface AttendanceTimingRulesDto {
+  canEdit: boolean
+  /** YYYY-MM-DD，最早可选的生效日 */
+  earliestEffectiveDate: string
+  company: AttendanceTimingRuleScopeDto
+  stores: AttendanceTimingRuleScopeDto[]
+}
+
+export interface AttendanceTimingRuleTarget {
+  /** 空串 = 全公司默认 */
+  storeCode: string
+  effectiveDate: string
+}
 
 export type AttendancePagedResult<T> = PagedResult<T>

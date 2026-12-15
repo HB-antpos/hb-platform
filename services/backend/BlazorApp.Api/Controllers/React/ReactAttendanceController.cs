@@ -360,6 +360,26 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> UpdateSettings([FromBody] UpdateAttendanceSettingsDto request) =>
             Ok(await _service.UpdateSettingsAsync(request));
 
+        // 迟到 / 早退 / 早到 / 晚走规则：看得到排班的店长可以查看（服务层只返回自己管理的分店），修改由服务层限定 Admin。
+        [HttpGet("settings/timing-rules")]
+        [Authorize(Policy = Permissions.Attendance.Schedule.ViewStore)]
+        public async Task<IActionResult> GetTimingRules() => Ok(await _service.GetTimingRulesAsync());
+
+        [HttpPut("settings/timing-rules")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> SaveTimingRule([FromBody] SaveAttendanceTimingRuleDto request) =>
+            Ok(await _service.SaveTimingRuleAsync(request));
+
+        [HttpPost("settings/timing-rules/restore-default")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> RestoreTimingRuleDefault([FromBody] RestoreAttendanceTimingRuleDto request) =>
+            Ok(await _service.RestoreTimingRuleDefaultAsync(request));
+
+        [HttpDelete("settings/timing-rules/{ruleGuid}")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> CancelScheduledTimingRule(string ruleGuid) =>
+            Ok(await _service.CancelScheduledTimingRuleAsync(ruleGuid));
+
         // ---- 工时统计与工资（规格第 2 节）；工资三项权限默认谁都没有，Edit / Unlock 不隐含 View ----
 
         [HttpGet("payroll/hours")]

@@ -6462,6 +6462,58 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 考勤时间规则新表_可重复执行_同店同日只有一版有效_公司默认四项必填_实体读写一致_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53230, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql);
+        }
+        Assert.Equal(0, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceTimingRule"));
+
+        // 用真实实体写读一次：列名、类型、软删过滤都要对得上。
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var effectiveDate = new DateTime(2026, 12, 20);
+        BlazorApp.Shared.Models.AttendanceTimingRule Rule(string store) => new()
+        {
+            StoreCode = store,
+            EffectiveDate = effectiveDate,
+            LateGraceMinutes = 8,
+            UpdatedAt = null,
+        };
+        await db.Insertable(Rule("1013")).ExecuteCommandAsync();
+        var saved = await db.Queryable<BlazorApp.Shared.Models.AttendanceTimingRule>()
+            .Where(item => !item.IsDeleted && item.EffectiveDate == effectiveDate)
+            .SingleAsync();
+        Assert.Equal(8, saved.LateGraceMinutes);
+        Assert.Null(saved.EarlyLeaveGraceMinutes);
+
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() =>
+            db.Insertable(Rule("1013")).ExecuteCommandAsync())).Number);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.AttendanceTimingRule SET IsDeleted = 1;");
+        await db.Insertable(Rule("1013")).ExecuteCommandAsync();
+        // 公司默认缺项 → CHECK 约束 547。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() =>
+            db.Insertable(Rule(string.Empty)).ExecuteCommandAsync())).Number);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceTimingRule_Scope_EffectiveDate ON dbo.AttendanceTimingRule;");
+        Assert.Equal(53231, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task MYOB工资单本地快照两张表_新表_可重复执行_公司加工资单键唯一_识别缺表列漂移和缺索引()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

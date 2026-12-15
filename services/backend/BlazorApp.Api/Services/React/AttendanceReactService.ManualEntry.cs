@@ -505,8 +505,14 @@ namespace BlazorApp.Api.Services.React
 
             // 工时预览：与工时统计同一套引擎（会话计算 + 计薪），预览与保存后的结果一致。
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var session = AttendanceWorkSessionCalculator.Calculate(
-                schedule, punches, segmentLimit, nowLocal, settings.EarlyLeaveGraceMinutes, settings.LateGraceMinutes);
+                schedule,
+                punches,
+                segmentLimit,
+                nowLocal,
+                timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
+                AttendanceWorkSessionCalculator.DefaultOvertimeThresholdMinutes);
             var payrollSegments = session.Segments
                 .Where(item => item.ClockIn != null && item.ClockOut != null)
                 .Select(item => new PayrollSegment(item.ClockIn!.PunchTimeLocal, item.ClockOut!.PunchTimeLocal))

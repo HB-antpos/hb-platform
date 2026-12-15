@@ -151,6 +151,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string ChatPermissionMigrationId = "20261214.001-chat-permissions";
     // 扫码打包的箱 / 托盘各加「最新修改人」列，要先于主 API 上线。
     internal const string PackUpdatedByMigrationId = "20261215.001-pack-updated-by";
+    // 考勤时间规则（分店覆盖 + 生效日）新表，要先于主 API 上线。
+    internal const string AttendanceTimingRuleMigrationId = "20261215.002-attendance-timing-rules";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -657,6 +659,11 @@ internal sealed class SchemaMigrationCoordinator
             PackUpdatedByMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyPackUpdatedByAsync(cancellationToken)
+        ),
+        new(
+            AttendanceTimingRuleMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceTimingRuleAsync(cancellationToken)
         ),
     ];
 

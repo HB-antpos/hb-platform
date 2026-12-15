@@ -23,7 +23,8 @@ namespace BlazorApp.Api.Services.React
             DateTime workDate,
             TimeSpan localTime,
             int segmentLimit,
-            AttendanceSettings settings)
+            AttendanceSettings settings,
+            AttendanceTimingRules rules)
         {
             if (activeSchedules.Count == 0)
             {
@@ -39,8 +40,7 @@ namespace BlazorApp.Api.Services.React
                     schedulePunches,
                     segmentLimit,
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    rules,
                     settings.OvertimeThresholdMinutes),
             }).ToList();
 
@@ -75,7 +75,8 @@ namespace BlazorApp.Api.Services.React
         /// </summary>
         private async Task<List<string>> AdoptUnscheduledPunchesForSchedulesAsync(
             IReadOnlyCollection<AttendanceSchedule> activeSchedules,
-            AttendanceSettings settings)
+            AttendanceSettings settings,
+            AttendanceTimingRuleBook timingBook)
         {
             var adoptedScheduleGuids = new List<string>();
             if (activeSchedules.Count == 0)
@@ -115,7 +116,8 @@ namespace BlazorApp.Api.Services.React
                     sample.StoreCode,
                     sample.UserGuid,
                     sample.WorkDate,
-                    settings));
+                    settings,
+                    timingBook));
             }
             return adoptedScheduleGuids
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -183,7 +185,8 @@ namespace BlazorApp.Api.Services.React
             string storeCode,
             string userGuid,
             DateTime workDate,
-            AttendanceSettings settings)
+            AttendanceSettings settings,
+            AttendanceTimingRuleBook timingBook)
         {
             var adoptedScheduleGuids = new List<string>();
             var dayStart = workDate.Date;
@@ -246,6 +249,8 @@ namespace BlazorApp.Api.Services.React
                 .ToListAsync();
             var segmentLimit = await ResolveSegmentLimitAsync(userGuid, storeCode);
             var now = _timeProvider.GetUtcNow().UtcDateTime;
+            // 本方法只处理一家店的一天，规则取一次即可；与当时扫码用的是同一份。
+            var rules = timingBook.Resolve(storeCode, dayStart);
 
             foreach (var orphan in orphans)
             {
@@ -261,7 +266,8 @@ namespace BlazorApp.Api.Services.React
                     dayStart,
                     localTime,
                     segmentLimit,
-                    settings);
+                    settings,
+                    rules);
                 if (schedule == null)
                 {
                     continue;
@@ -279,8 +285,7 @@ namespace BlazorApp.Api.Services.React
                     asOf,
                     segmentLimit,
                     orphan.PunchTimeLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes,
+                    rules,
                     settings.OvertimeThresholdMinutes);
                 if (!session.HasOpenSegment
                     && (session.Segments.Count >= segmentLimit || session.ScheduleState == "Completed"))
@@ -297,14 +302,14 @@ namespace BlazorApp.Api.Services.React
                 var isFinalClockOut = replayedType == "ClockOut"
                     && (session.Segments.Count >= segmentLimit
                         || localTime >= schedule.EndTime.Subtract(
-                            TimeSpan.FromMinutes(settings.EarlyLeaveGraceMinutes)));
+                            TimeSpan.FromMinutes(rules.EarlyLeaveGraceMinutes)));
                 // 只改写仍是「未排班」的状态；已被店长审过（Approved / Rejected）的保留审核结论。
                 var status = string.Equals(orphan.Status, "NoSchedule", StringComparison.OrdinalIgnoreCase)
                     ? ResolveSegmentPunchStatus(
                         schedule,
                         replayedType,
                         localTime,
-                        settings,
+                        rules,
                         isFirstClockIn,
                         isFinalClockOut)
                     : orphan.Status;

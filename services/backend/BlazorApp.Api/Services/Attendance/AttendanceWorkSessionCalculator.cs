@@ -15,8 +15,30 @@ public static class AttendanceWorkSessionCalculator
         DateTime nowLocal,
         int earlyLeaveGraceMinutes,
         int lateGraceMinutes = 5,
-        int overtimeThresholdMinutes = DefaultOvertimeThresholdMinutes)
+        int overtimeThresholdMinutes = DefaultOvertimeThresholdMinutes) =>
+        Calculate(
+            schedule,
+            sourcePunches,
+            segmentLimit,
+            nowLocal,
+            new AttendanceTimingRules(
+                lateGraceMinutes,
+                earlyLeaveGraceMinutes,
+                AttendanceTimingRules.DefaultTagMinutes,
+                AttendanceTimingRules.DefaultTagMinutes),
+            overtimeThresholdMinutes);
+
+    /// <summary>业务代码一律用这个重载：rules 须由 AttendanceTimingRuleBook 按该排班的分店和工作日期解析。</summary>
+    public static AttendanceWorkSessionDto Calculate(
+        AttendanceSchedule schedule,
+        IEnumerable<AttendancePunch> sourcePunches,
+        int segmentLimit,
+        DateTime nowLocal,
+        AttendanceTimingRules rules,
+        int overtimeThresholdMinutes)
     {
+        var earlyLeaveGraceMinutes = rules.EarlyLeaveGraceMinutes;
+        var lateGraceMinutes = rules.LateGraceMinutes;
         var punches = sourcePunches
             .Where(item => !item.IsDeleted && item.ScheduleGuid == schedule.ScheduleGuid)
             // 打卡先后和实际工时必须遵循同一条 UTC 时间线；夏令时回拨会让本地墙钟倒退。
@@ -106,7 +128,7 @@ public static class AttendanceWorkSessionCalculator
             finalClockOutDto.Status = finalClockOutDto.PunchTimeLocal
                     < scheduledEnd.Subtract(TimeSpan.FromMinutes(earlyLeaveGraceMinutes))
                 ? "EarlyLeave"
-                : finalClockOutDto.PunchTimeLocal - scheduledEnd >= TimeSpan.FromMinutes(15)
+                : finalClockOutDto.PunchTimeLocal - scheduledEnd >= TimeSpan.FromMinutes(rules.LateLeaveTagMinutes)
                     ? "LateLeave"
                     : "Normal";
         }
@@ -121,7 +143,7 @@ public static class AttendanceWorkSessionCalculator
             firstClockInDto.Status = firstClockInDto.PunchTimeLocal
                     > scheduledStart.AddMinutes(lateGraceMinutes)
                 ? "Late"
-                : scheduledStart - firstClockInDto.PunchTimeLocal >= TimeSpan.FromMinutes(15)
+                : scheduledStart - firstClockInDto.PunchTimeLocal >= TimeSpan.FromMinutes(rules.EarlyArrivalTagMinutes)
                     ? "Early"
                     : "Normal";
         }
