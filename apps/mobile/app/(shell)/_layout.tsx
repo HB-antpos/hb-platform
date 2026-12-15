@@ -33,6 +33,7 @@ import { LEGACY_LOG_SOURCE_ENABLED } from "@/modules/legacy-employee-logs/logic"
 import { subscribeLegacyLogReviewed } from "@/modules/legacy-employee-logs/review-events";
 import { filterChatRoutes } from "@/modules/chat/access";
 import { useChatAccess } from "@/modules/chat/hooks";
+import { IntercomPrompt } from "@/modules/chat/intercom-views";
 import { CHAT_ROUTE_NAME } from "@/modules/chat/routes";
 import { useChatSession } from "@/modules/chat/session";
 import { usePushRegistration } from "@/modules/push/use-push-registration";
@@ -729,6 +730,8 @@ export default function ShellLayout() {
           isAdmin={isAdmin}
           isDeviceMode={isDeviceMode}
         />
+        {/* 对讲：打完上班卡弹一次「开启对讲」，在哪个页面都能弹。没有对讲的包、没有群聊权限时什么都不画。 */}
+        <IntercomPrompt />
         {/* 多账号：账号切换器 / 重新登录面板 / 切换中遮罩；放在最后盖住底部导航栏，切换期间挡住所有操作。 */}
         <AccountSwitchHost />
       </View>

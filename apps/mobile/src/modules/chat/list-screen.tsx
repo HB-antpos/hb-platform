@@ -12,9 +12,12 @@ import { filterConversations, mentionedCount, sortConversations, totalUnread, un
 import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
 import { useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
+import { isSameId } from "./intercom";
+import { IntercomTag } from "./intercom-views";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
 import type { ConversationSummary } from "./types";
 import { CHAT_COLORS, ChatTag, Chip, ConnectionBar, ConversationAvatar, HeaderButton, SearchBox, UnreadBadge } from "./ui";
+import { useIntercomState } from "./use-intercom";
 
 const FILTERS: readonly ConversationFilter[] = ["all", "unread", "mentioned"];
 const SEARCH_DELAY_MS = 300;
@@ -52,6 +55,7 @@ function ChatList() {
   const [keyword, setKeyword] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const conversations = useConversations();
+  const intercom = useIntercomState();
   // 总部能搜到自己不在的群，不然建群时没选自己，就再也找不到那个群了。
   const isAdmin = useChatMe().data?.isAdmin === true;
   const search = useConversationSearch(keyword, isAdmin);
@@ -133,6 +137,8 @@ function ChatList() {
             myGuid={myGuid}
             now={now}
             t={t}
+            // 上班时，本店门店群后面显示有几个人开着对讲。
+            intercomCount={intercom?.available && isSameId(intercom.conversationId, item.id) ? intercom.onlineCount : 0}
             onPress={() => router.push(buildChatRoomHref(item.id) as Href)}
           />
         )}
@@ -146,12 +152,14 @@ function ConversationRow({
   myGuid,
   now,
   t,
+  intercomCount,
   onPress,
 }: {
   conversation: ConversationSummary;
   myGuid: string;
   now: Date;
   t: ChatTranslate;
+  intercomCount: number;
   onPress: () => void;
 }) {
   const unread = unreadCountOf(conversation);
@@ -162,6 +170,7 @@ function ConversationRow({
   const title = titleOf(t, conversation);
   const label = [
     title,
+    intercomCount > 0 ? t("intercom.tag", { count: intercomCount }) : "",
     mentioned ? t("list.mentioned") : "",
     preview,
     time,
@@ -182,6 +191,7 @@ function ConversationRow({
             <Text style={styles.name} numberOfLines={1}>{title}</Text>
             {conversation.kind === "announcement" ? <ChatTag tone="notice" label={t("list.tags.announcement")} /> : null}
             {conversation.kind === "store" ? <ChatTag tone="store" label={t("list.tags.store")} /> : null}
+            {intercomCount > 0 ? <IntercomTag count={intercomCount} /> : null}
             {conversation.isMember ? null : <ChatTag tone="notice" label={t("list.tags.notMember")} />}
           </View>
           <Text style={styles.time}>{time}</Text>

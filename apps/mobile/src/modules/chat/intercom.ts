@@ -1,0 +1,288 @@
+// 对讲的类型、数据整理和纯判断。不引用 React Native，方便单测。
+// 接口和事件对应 services/backend/BlazorApp.Chat/Intercom/IntercomDtos.cs。
+import { isSameUser } from "./messages";
+import type { ChatPerson, ConversationKind } from "./types";
+
+/** 正在进行的一次说话。字段和原生层 handleTalk 要的一样。 */
+export interface IntercomTalk {
+  talkId: string;
+  conversationId: string;
+  speakerGuid: string;
+  speakerName: string;
+}
+
+export interface IntercomState {
+  /** 在班、有权限、这家店有门店群。为 false 时看 reason，其余各项为空。 */
+  available: boolean;
+  reason: string | null;
+  storeName: string;
+  conversationId: string | null;
+  /** 这个账号现在开着对讲，可能在另一台手机上（看 deviceId）。 */
+  isOpen: boolean;
+  sessionId: string | null;
+  deviceId: string | null;
+  /** 这张上班卡还没问过，弹一次「开启对讲」。 */
+  shouldPrompt: boolean;
+  onlineCount: number;
+  talk: IntercomTalk | null;
+}
+
+export interface IntercomOpened {
+  state: IntercomState;
+  /** 对讲令牌，只返回这一次，直接交给原生层，不落到 JS 的任何存储里。 */
+  sessionToken: string;
+}
+
+export interface IntercomMember extends ChatPerson {
+  /** false = 在班但没开对讲。 */
+  intercomOn: boolean;
+  isSpeaking: boolean;
+}
+
+export interface IntercomChangedEvent {
+  sessionId: string | null;
+  reason: string | null;
+}
+
+export interface IntercomPresenceEvent {
+  conversationId: string;
+  onlineCount: number;
+}
+
+/** 界面上「谁正在说」。sinceMs 用本机收到的时刻，不用服务端时间：两边的钟可能差几秒。 */
+export interface IntercomLiveTalk extends IntercomTalk {
+  mine: boolean;
+  sinceMs: number;
+}
+
+/** 一次最多说这么久，和服务端 TalkFloor 的上限一致；到点由服务端收回。 */
+export const INTERCOM_MAX_TALK_MS = 30_000;
+/** 剩这么久时提醒一次。 */
+export const INTERCOM_WARN_REMAINING_MS = 5_000;
+
+type Raw = Record<string, unknown>;
+
+const asRaw = (value: unknown): Raw | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Raw) : null;
+const asText = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+
+/** 编号是 GUID，大小写可能不一样。 */
+export const isSameId = (left: string | null | undefined, right: string | null | undefined): boolean =>
+  Boolean(left) && Boolean(right) && left!.toLowerCase() === right!.toLowerCase();
+
+const UNAVAILABLE: IntercomState = {
+  available: false,
+  reason: null,
+  storeName: "",
+  conversationId: null,
+  isOpen: false,
+  sessionId: null,
+  deviceId: null,
+  shouldPrompt: false,
+  onlineCount: 0,
+  talk: null,
+};
+
+export function normalizeIntercomTalk(value: unknown): IntercomTalk | null {
+  const raw = asRaw(value);
+  const speaker = asRaw(raw?.speaker);
+  const talkId = asText(raw?.talkId);
+  const conversationId = asText(raw?.conversationId);
+  const speakerGuid = asText(speaker?.userGuid);
+  if (!talkId || !conversationId || !speakerGuid) return null;
+  return { talkId, conversationId, speakerGuid, speakerName: asText(speaker?.displayName) ?? "" };
+}
+
+export function normalizeIntercomState(value: unknown): IntercomState {
+  const raw = asRaw(value);
+  const conversationId = asText(raw?.conversationId);
+  if (raw?.available !== true || !conversationId) return { ...UNAVAILABLE, reason: asText(raw?.reason) };
+  const sessionId = asText(raw.sessionId);
+  const isOpen = raw.isOpen === true && sessionId !== null;
+  const onlineCount = typeof raw.onlineCount === "number" && Number.isFinite(raw.onlineCount) ? raw.onlineCount : 0;
+  return {
+    available: true,
+    reason: null,
+    storeName: asText(raw.storeName) ?? "",
+    conversationId,
+    isOpen,
+    sessionId: isOpen ? sessionId : null,
+    deviceId: isOpen ? asText(raw.deviceId) : null,
+    shouldPrompt: raw.shouldPrompt === true,
+    onlineCount: Math.max(0, Math.trunc(onlineCount)),
+    talk: normalizeIntercomTalk(raw.talk),
+  };
+}
+
+/** 没有令牌或没有会话编号的回答不能用：原生层起不来。 */
+export function normalizeIntercomOpened(value: unknown): IntercomOpened | null {
+  const raw = asRaw(value);
+  const sessionToken = asText(raw?.sessionToken);
+  const state = normalizeIntercomState(raw?.state);
+  return sessionToken && state.isOpen ? { state, sessionToken } : null;
+}
+
+export function normalizeIntercomMembers(value: unknown): IntercomMember[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const raw = asRaw(item);
+    const userGuid = asText(raw?.userGuid);
+    if (!userGuid) return [];
+    return [{
+      userGuid,
+      displayName: asText(raw?.displayName) ?? "",
+      intercomOn: raw?.intercomOn === true,
+      isSpeaking: raw?.isSpeaking === true,
+    }];
+  });
+}
+
+export function normalizeIntercomChanged(value: unknown): IntercomChangedEvent {
+  const raw = asRaw(value);
+  return { sessionId: asText(raw?.sessionId), reason: asText(raw?.reason) };
+}
+
+export function normalizeIntercomPresence(value: unknown): IntercomPresenceEvent | null {
+  const raw = asRaw(value);
+  const conversationId = asText(raw?.conversationId);
+  const onlineCount = raw?.onlineCount;
+  if (!conversationId || typeof onlineCount !== "number" || !Number.isFinite(onlineCount)) return null;
+  return { conversationId, onlineCount: Math.max(0, Math.trunc(onlineCount)) };
+}
+
+export const normalizeIntercomTalkEnded = (value: unknown): string | null => asText(asRaw(value)?.talkId);
+
+export const applyIntercomPresence = (state: IntercomState, event: IntercomPresenceEvent): IntercomState =>
+  state.available && isSameId(state.conversationId, event.conversationId) ? { ...state, onlineCount: event.onlineCount } : state;
+
+/** 员工自己关掉以后的样子：同一张上班卡不再弹提示。在线人数等服务端的事件来改。 */
+export const closedIntercomState = (state: IntercomState): IntercomState => ({
+  ...state,
+  isOpen: false,
+  sessionId: null,
+  deviceId: null,
+  shouldPrompt: false,
+  talk: null,
+});
+
+export const toLiveTalk = (talk: IntercomTalk, myGuid: string, nowMs: number): IntercomLiveTalk => ({
+  ...talk,
+  mine: isSameUser(talk.speakerGuid, myGuid),
+  sinceMs: nowMs,
+});
+
+/** 对讲在这台手机上开着：服务端说开着，而且记的是这台手机。 */
+export const isIntercomOpenHere = (state: IntercomState | undefined, deviceId: string | null): boolean =>
+  Boolean(state?.available && state.isOpen && isSameId(state.deviceId, deviceId));
+
+// ---- 原生层和服务端要不要对一下
+
+export type NativeSyncPlan = "none" | "adopt" | "reopen" | "stop";
+
+/**
+ * 服务端的状态和本机对不上时怎么办。
+ * adopt：App 重开后 JS 忘了，但原生层还留着这一次（令牌在钥匙串 / 本机存储里），接着用。
+ * reopen：服务端记着这台手机开着，原生层却没有这一次（被系统清掉了），按「仍然开着」重开一次。
+ * stop：服务端已经关了，或者改在另一台手机上开了，本机要停。
+ */
+export function planNativeSync({ state, deviceId, localSessionId, nativeSessionId }: {
+  state: IntercomState;
+  deviceId: string | null;
+  localSessionId: string | null;
+  nativeSessionId: string | null;
+}): NativeSyncPlan {
+  if (!isIntercomOpenHere(state, deviceId)) return localSessionId || nativeSessionId ? "stop" : "none";
+  if (isSameId(state.sessionId, localSessionId)) return "none";
+  return isSameId(state.sessionId, nativeSessionId) ? "adopt" : "reopen";
+}
+
+// ---- 聊天页顶部的状态条
+
+export type IntercomBarModel =
+  | { kind: "hidden" }
+  /** 没打上班卡：写「打卡上班后可用」，没有开关。 */
+  | { kind: "offDuty" }
+  /** 门店已经日结。 */
+  | { kind: "storeClosed" }
+  | { kind: "off"; onlineCount: number; elsewhere: boolean; reason: string | null }
+  | { kind: "on"; onlineCount: number }
+  | { kind: "talking"; talk: IntercomLiveTalk };
+
+export function describeIntercomBar({ state, conversation, deviceId, talk, closedReason }: {
+  state: IntercomState | undefined;
+  conversation: { id: string; kind: ConversationKind; isMember: boolean } | undefined;
+  deviceId: string | null;
+  talk: IntercomLiveTalk | null;
+  /** 本机这一次是被什么关掉的；自己关的为空。 */
+  closedReason: string | null;
+}): IntercomBarModel {
+  if (!state || !conversation || conversation.kind !== "store" || !conversation.isMember) return { kind: "hidden" };
+  if (!state.available) {
+    if (state.reason === "waitingClockIn" || state.reason === "clockedOut") return { kind: "offDuty" };
+    return state.reason === "storeClosed" ? { kind: "storeClosed" } : { kind: "hidden" };
+  }
+  // 只有今天上班的这家店的门店群有对讲；自己还在的别家门店群不显示。
+  if (!isSameId(state.conversationId, conversation.id)) return { kind: "hidden" };
+  if (!isIntercomOpenHere(state, deviceId)) {
+    return { kind: "off", onlineCount: state.onlineCount, elsewhere: state.isOpen, reason: state.isOpen ? null : closedReason };
+  }
+  return talk && isSameId(talk.conversationId, conversation.id)
+    ? { kind: "talking", talk }
+    : { kind: "on", onlineCount: state.onlineCount };
+}
+
+// ---- 底部按住说话的按钮
+
+export type IntercomTalkPhase = "idle" | "connecting" | "mine" | "other";
+
+export function describeTalkPhase(talk: IntercomLiveTalk | null, pressing: boolean): IntercomTalkPhase {
+  if (talk) return talk.mine ? "mine" : "other";
+  return pressing ? "connecting" : "idle";
+}
+
+/** 0:05 这样的时间。 */
+export function formatTalkClock(elapsedMs: number): string {
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** 还能说几秒，向上取整：剩 0.3 秒时显示 1 而不是 0。 */
+export const remainingTalkSeconds = (elapsedMs: number): number =>
+  Math.max(0, Math.ceil((INTERCOM_MAX_TALK_MS - elapsedMs) / 1000));
+
+// ---- 文案键
+
+const CLOSE_REASON_KEYS: Record<string, string> = {
+  replaced: "intercom.closed.replaced",
+  shiftChanged: "intercom.closed.shiftChanged",
+  groupUnavailable: "intercom.closed.groupUnavailable",
+  unverified: "intercom.closed.unverified",
+  clockedOut: "intercom.closed.clockedOut",
+  waitingClockIn: "intercom.closed.clockedOut",
+  storeClosed: "intercom.closed.storeClosed",
+  accountDisabled: "intercom.closed.noAccess",
+  noPermission: "intercom.closed.noAccess",
+  noStoreGroup: "intercom.closed.groupUnavailable",
+};
+
+/** 自己关的（user）、本机清的（local）、令牌作废（sessionEnded）不用另外说明。 */
+export const closeReasonKey = (reason: string | null): string | null => (reason && CLOSE_REASON_KEYS[reason]) || null;
+
+const TALK_REJECT_KEYS: Record<string, string> = {
+  CHAT_INTERCOM_BUSY: "intercom.errors.busy",
+  CHAT_TOO_MANY_REQUESTS: "errors.tooManyRequests",
+  CHAT_INTERCOM_NATIVE_BLOCKED: "voice.permissionDenied",
+  CHAT_INTERCOM_NATIVE_FAILED: "errors.network",
+  CHAT_INTERCOM_NOT_AVAILABLE: "intercom.errors.notAvailable",
+  CHAT_INTERCOM_SESSION_ENDED: "intercom.errors.notAvailable",
+};
+
+export const talkRejectKey = (errorCode: string): string => TALK_REJECT_KEYS[errorCode] ?? "intercom.errors.talkFailed";
+
+const OPEN_ERROR_KEYS: Record<string, string> = {
+  CHAT_INTERCOM_NOT_AVAILABLE: "intercom.errors.notAvailable",
+  CHAT_INTERCOM_UNCONFIRMED: "intercom.errors.unconfirmed",
+};
+
+/** 开 / 关对讲接口的错误；不认识的交给群聊通用的错误提示。 */
+export const intercomErrorKey = (code: string | null, fallback: string): string => (code && OPEN_ERROR_KEYS[code]) || fallback;

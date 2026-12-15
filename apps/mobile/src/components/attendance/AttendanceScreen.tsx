@@ -147,6 +147,7 @@ import { playAttendancePunchSuccessSound } from "@/modules/scanner/scan-sound";
 import { useCameraScan } from "@/modules/scanner/use-camera-scan";
 import type { Store } from "@/modules/shop/types";
 import { useStores } from "@/modules/shop/use-stores";
+import { refreshIntercomAfterPunch } from "@/modules/chat/intercom-refresh";
 import { refreshTemporaryAccessAfterPunch } from "@/modules/temporary-access/refresh";
 import {
   getPosEnabledStores,
@@ -1391,6 +1392,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
             : t("messages.qrPunchSuccess", { punchType: punchTypeLabel }));
         },
         refresh: () => {
+          refreshIntercomAfterPunch(queryClient);
           // 打卡决定临时权限能不能用：上班后临时页面出现，下班后收回。自己容错，不拖慢打卡后的刷新。
           void refreshTemporaryAccessAfterPunch();
           return timing.measure("refresh", invalidateEmployeeData);

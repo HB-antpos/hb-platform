@@ -36,9 +36,9 @@ const flatten = (value: object, prefix = ""): [string, string][] =>
 
 test("消息内容和令牌不落盘、不进日志", () => {
   for (const { name, code } of sources) {
-    // 唯一落盘的是「哪些语音听过了」，只有消息编号，没有内容。
+    // 落盘的只有「哪些语音听过了」（消息编号）和对讲的本机设置（手机编号、底部停在哪），没有内容和令牌。
     const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
-    for (const term of name === "heard-voices.ts" ? banned.slice(0, -1) : banned) {
+    for (const term of ["heard-voices.ts", "intercom-prefs.ts"].includes(name) ? banned.slice(0, -1) : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }

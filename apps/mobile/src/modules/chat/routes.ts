@@ -44,6 +44,9 @@ export const chatKeys = {
   /** conversationId 为空是建群时选人。 */
   directory: (userGuid: string, conversationId: string | null) => ["chat", userGuid, "directory", conversationId] as const,
   stores: (userGuid: string) => ["chat", userGuid, "stores"] as const,
+  /** 对讲状态放在 all 下面：重新连上时跟着一起重取。 */
+  intercom: (userGuid: string) => ["chat", userGuid, "intercom"] as const,
+  intercomMembers: (userGuid: string) => ["chat", userGuid, "intercomMembers"] as const,
   /** 不放在 all 下面：重新连上时会把 all 全部重取，图片换了新地址就会整屏重新加载一遍。 */
   attachment: (userGuid: string, attachmentId: string) => ["chatAttachment", userGuid, attachmentId] as const,
   outbox: (userGuid: string, conversationId: string) => ["chat", userGuid, "outbox", conversationId] as const,

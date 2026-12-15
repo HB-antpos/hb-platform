@@ -223,5 +223,88 @@
     "dissolve": "解散群聊",
     "dissolveTitle": "解散这个群？",
     "dissolveHint": "所有人都看不到这个群了，不能恢复。"
+  },
+  "intercom": {
+    "channel": "{{store}} 对讲",
+    "tag": "对讲 {{count}} 人",
+    "bar": {
+      "switch": "对讲",
+      "on": "对讲已开 · {{count}} 人在线",
+      "off": "对讲已关 · {{count}} 人在线",
+      "offDuty": "对讲 · 打卡上班后可用",
+      "storeClosed": "对讲 · 门店已日结",
+      "elsewhere": "对讲在另一台手机上开着",
+      "mineTalking": "我在说 {{elapsed}} / {{limit}}",
+      "otherTalking": "{{name}} 正在说 {{elapsed}}"
+    },
+    "closed": {
+      "byUser": "对讲已关闭，这次上班不再弹提示",
+      "replaced": "对讲已在另一台手机上开启",
+      "shiftChanged": "上班卡有变化，对讲已关闭",
+      "clockedOut": "已打下班卡，对讲已关闭",
+      "storeClosed": "门店已日结，对讲已关闭",
+      "groupUnavailable": "门店群用不了，对讲已关闭",
+      "unverified": "暂时确认不了是否在班，对讲已关闭",
+      "noAccess": "账号没有对讲权限，对讲已关闭"
+    },
+    "panel": {
+      "type": "打字",
+      "online": "在线 {{count}}",
+      "switchTo": "切到对讲",
+      "turnOn": "开启对讲",
+      "hold": "按住说话",
+      "holdHint": "松开结束 · 一次最多 30 秒",
+      "connecting": "正在接通",
+      "connectingHint": "接通后再说",
+      "release": "松开结束",
+      "remaining": "还剩 {{seconds}} 秒",
+      "remainingListeners": "还剩 {{seconds}} 秒 · {{count}} 人在听",
+      "wait": "请稍等",
+      "waitHint": "{{name}} 说完再按",
+      "waitHintUnknown": "对方说完再按",
+      "accessibilityHint": "双击开始说话，再双击结束"
+    },
+    "members": {
+      "loading": "对讲在线",
+      "title": "对讲在线 {{count}} 人",
+      "subtitle": "今天在 {{store}} 打卡上班的同事",
+      "me": "{{name}}（我）",
+      "online": "在线",
+      "speaking": "正在说",
+      "off": "没开对讲",
+      "empty": "现在没有人在班",
+      "speaker": "没接耳机时外放，接上耳机走耳机"
+    },
+    "prompt": {
+      "banner": "已打卡上班 · {{store}}",
+      "title": "开启 {{store}} 对讲？",
+      "pointTalk": "在门店群里按住说话，同事马上听到",
+      "pointLocked": "锁屏也能听和说",
+      "pointAutoOff": "打下班卡自动关闭，上班时也能随时关",
+      "open": "开启对讲",
+      "skip": "这次不开",
+      "footnote": "第一次开启时，手机会询问麦克风权限"
+    },
+    "info": {
+      "label": "对讲",
+      "hint": "按住说话，本店在班的同事马上听到"
+    },
+    "notification": {
+      "channel": "对讲",
+      "status": "对讲已开启",
+      "speaking": "{name} 正在说",
+      "talking": "正在说话",
+      "talk": "说话",
+      "finish": "说完",
+      "close": "关闭对讲"
+    },
+    "errors": {
+      "busy": "有人正在说，说完再按",
+      "busyNamed": "{{name}} 正在说，说完再按",
+      "notAvailable": "现在用不了对讲，请刷新后再试",
+      "unconfirmed": "暂时确认不了是否在班，请稍后再试",
+      "startFailed": "对讲没开起来，请再试一次",
+      "talkFailed": "没说成，请再按一次"
+    }
   }
 }

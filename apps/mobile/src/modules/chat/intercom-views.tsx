@@ -1,0 +1,549 @@
+// 对讲的界面：聊天页顶部的状态条、底部的按住说话、谁在线、打卡后的提示、列表里的「对讲 N 人」。
+// 颜色、圆角沿用群聊现有的写法，不另做一套。
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Button } from "react-native-paper";
+import Svg, { Circle } from "react-native-svg";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BusinessSheet } from "@/components/ui/BusinessSheet";
+import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { chatErrorKey } from "./errors";
+import { useMyGuid } from "./hooks";
+import {
+  INTERCOM_MAX_TALK_MS,
+  INTERCOM_WARN_REMAINING_MS,
+  closeReasonKey,
+  describeTalkPhase,
+  formatTalkClock,
+  remainingTalkSeconds,
+  type IntercomMember,
+  type IntercomTalkPhase,
+} from "./intercom";
+import { beginIntercomTalk, endIntercomTalk, warnTalkEnding } from "./intercom-runtime";
+import { useIntercomStore } from "./intercom-store";
+import { isSameUser } from "./messages";
+import { buildChatRoomHref } from "./routes";
+import { ChatTag, PersonAvatar } from "./ui";
+import { useIntercomActions, useIntercomMembers, useIntercomState, useTalkElapsed, type RoomIntercom } from "./use-intercom";
+
+type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
+
+const ON_BACKGROUND = "#ECFDF3";
+const MINE_BACKGROUND = "#EAF2FF";
+const RING_TRACK = "#C9DDFB";
+
+// ---- 聊天页顶部的状态条
+
+/** onMessage 收文案键：error 是没开成 / 没关成，info 是「已关闭，这次上班不再弹提示」。 */
+type IntercomMessageHandler = (key: string, kind: "error" | "info") => void;
+
+/** 对讲开关，聊天页顶部和群聊信息里是同一个。点一下立即开 / 关，不用再确认。 */
+export function IntercomSwitch({ intercom, onMessage }: { intercom: RoomIntercom; onMessage: IntercomMessageHandler }) {
+  const { t } = useAppTranslation("chat");
+  const busy = useIntercomStore((state) => state.busy);
+  const { open, close } = useIntercomActions();
+  const toggle = async (next: boolean) => {
+    if (next) {
+      const result = await open();
+      if (!result.ok && result.errorKey) onMessage(result.errorKey, "error");
+      return;
+    }
+    const errorKey = await close();
+    onMessage(errorKey ?? "intercom.closed.byUser", errorKey ? "error" : "info");
+  };
+  return (
+    <Switch
+      accessibilityLabel={t("intercom.bar.switch")}
+      value={intercom.openHere}
+      disabled={busy}
+      onValueChange={(next) => void toggle(next)}
+    />
+  );
+}
+
+/** 开着、关着、谁在说，右边是开关。 */
+export function IntercomBar({ intercom, onMessage }: { intercom: RoomIntercom; onMessage: IntercomMessageHandler }) {
+  const { t } = useAppTranslation("chat");
+  const { bar } = intercom;
+  const elapsedMs = useTalkElapsed(bar.kind === "talking" ? bar.talk : null);
+  if (bar.kind === "hidden") return null;
+
+  const tone = bar.kind === "talking" && bar.talk.mine ? "mine" : bar.kind === "on" || bar.kind === "talking" ? "on" : "off";
+  const color = tone === "mine" ? HB_COLORS.action : tone === "on" ? HB_COLORS.success : HB_COLORS.textSecondary;
+  const text = (() => {
+    switch (bar.kind) {
+      case "offDuty":
+        return t("intercom.bar.offDuty");
+      case "storeClosed":
+        return t("intercom.bar.storeClosed");
+      case "off": {
+        if (bar.elsewhere) return t("intercom.bar.elsewhere");
+        const reason = closeReasonKey(bar.reason);
+        return reason ? t(reason) : t("intercom.bar.off", { count: bar.onlineCount });
+      }
+      case "on":
+        return t("intercom.bar.on", { count: bar.onlineCount });
+      case "talking":
+        return bar.talk.mine
+          ? t("intercom.bar.mineTalking", { elapsed: formatTalkClock(elapsedMs), limit: formatTalkClock(INTERCOM_MAX_TALK_MS) })
+          : t("intercom.bar.otherTalking", { name: bar.talk.speakerName || t("unknownPerson"), elapsed: formatTalkClock(elapsedMs) });
+    }
+  })();
+
+  return (
+    <View style={[styles.bar, tone === "mine" ? styles.barMine : tone === "on" ? styles.barOn : styles.barOff]}>
+      <MaterialCommunityIcons name={bar.kind === "talking" ? "waveform" : "radio-handheld"} size={18} color={color} />
+      {/* 读秒每 250 毫秒变一次，不让读屏跟着念。 */}
+      <Text
+        style={[styles.barText, { color }]}
+        numberOfLines={2}
+        accessibilityLiveRegion={bar.kind === "talking" ? "none" : "polite"}
+      >
+        {text}
+      </Text>
+      {intercom.usable ? <IntercomSwitch intercom={intercom} onMessage={onMessage} /> : null}
+    </View>
+  );
+}
+
+// ---- 聊天页底部：按住说话
+
+const RING_SIZE = 148;
+const RING_STROKE = 6;
+const BUTTON_SIZE = 120;
+
+/**
+ * 底部的对讲面板。左边回到打字，右边看谁在线。
+ * canType：全员禁言时只禁文字不禁对讲，这时没有「打字」。
+ */
+export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
+  intercom: RoomIntercom;
+  canType: boolean;
+  managerGuids: ReadonlySet<string>;
+  onType: () => void;
+}) {
+  const { t } = useAppTranslation("chat");
+  const insets = useSafeAreaInsets();
+  const talk = useIntercomStore((state) => state.talk);
+  const pressing = useIntercomStore((state) => state.pressing);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const elapsedMs = useTalkElapsed(talk);
+  const phase = describeTalkPhase(talk, pressing);
+  const onlineCount = intercom.state?.onlineCount ?? 0;
+  const remaining = remainingTalkSeconds(elapsedMs);
+
+  // 剩 5 秒时提醒一次。
+  const warnedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!talk?.mine || warnedFor.current === talk.talkId) return;
+    if (INTERCOM_MAX_TALK_MS - elapsedMs <= INTERCOM_WARN_REMAINING_MS) {
+      warnedFor.current = talk.talkId;
+      warnTalkEnding();
+    }
+  }, [elapsedMs, talk]);
+
+  // 离开聊天页时手指可能还按着：收不到松手，要自己结束。
+  useEffect(() => endIntercomTalk, []);
+
+  const hint = (() => {
+    switch (phase) {
+      case "mine":
+        // 在线人数里有自己。
+        return onlineCount > 1
+          ? t("intercom.panel.remainingListeners", { seconds: remaining, count: onlineCount - 1 })
+          : t("intercom.panel.remaining", { seconds: remaining });
+      case "other":
+        return talk?.speakerName ? t("intercom.panel.waitHint", { name: talk.speakerName }) : t("intercom.panel.waitHintUnknown");
+      case "connecting":
+        return t("intercom.panel.connectingHint");
+      case "idle":
+        return t("intercom.panel.holdHint");
+    }
+  })();
+
+  return (
+    <View style={[styles.panel, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
+      <View style={styles.panelRow}>
+        {canType ? (
+          <SideButton icon="keyboard-outline" label={t("intercom.panel.type")} onPress={onType} />
+        ) : (
+          <View style={styles.side} />
+        )}
+        <TalkButton phase={phase} progress={phase === "mine" ? Math.min(1, elapsedMs / INTERCOM_MAX_TALK_MS) : 0} />
+        <SideButton
+          icon="account-group-outline"
+          label={t("intercom.panel.online", { count: onlineCount })}
+          onPress={() => setMembersOpen(true)}
+        />
+      </View>
+      <Text style={styles.panelHint} numberOfLines={1} accessibilityLiveRegion={phase === "mine" ? "none" : "polite"}>{hint}</Text>
+      {membersOpen ? (
+        <IntercomMembersSheet
+          storeName={intercom.state?.storeName ?? ""}
+          managerGuids={managerGuids}
+          onDismiss={() => setMembersOpen(false)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const PHASE_LABELS: Record<IntercomTalkPhase, string> = {
+  idle: "intercom.panel.hold",
+  connecting: "intercom.panel.connecting",
+  mine: "intercom.panel.release",
+  other: "intercom.panel.wait",
+};
+
+function TalkButton({ phase, progress }: { phase: IntercomTalkPhase; progress: number }) {
+  const { t } = useAppTranslation("chat");
+  const pressing = useIntercomStore((state) => state.pressing);
+  // 手势回调只创建一次，按下和松手都直接问 store 现在的状态。
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      // 说话时手指滑到聊天记录上，也不让列表抢走。
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: beginIntercomTalk,
+      onPanResponderRelease: endIntercomTalk,
+      onPanResponderTerminate: endIntercomTalk,
+    }),
+  ).current;
+
+  const waiting = phase === "other";
+  const active = phase === "mine";
+  const radius = (RING_SIZE - RING_STROKE) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const color = active ? HB_COLORS.white : waiting ? HB_COLORS.textSecondary : HB_COLORS.action;
+
+  return (
+    <View
+      {...responder.panHandlers}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={t(PHASE_LABELS[phase])}
+      accessibilityHint={waiting ? undefined : t("intercom.panel.accessibilityHint")}
+      accessibilityState={{ disabled: waiting, busy: phase === "connecting" }}
+      // 读屏模式下按不住，改成点一下开始、再点一下结束。
+      accessibilityActions={[{ name: "activate" }]}
+      onAccessibilityAction={() => (pressing ? endIntercomTalk() : beginIntercomTalk())}
+      style={styles.ring}
+    >
+      <Svg width={RING_SIZE} height={RING_SIZE} style={StyleSheet.absoluteFill}>
+        <Circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={RING_STROKE}
+          stroke={waiting ? HB_COLORS.outlineMuted : active ? RING_TRACK : MINE_BACKGROUND}
+        />
+        {active ? (
+          // 外圈走时间：从 12 点方向顺时针走满是 30 秒。
+          <Circle
+            cx={RING_SIZE / 2}
+            cy={RING_SIZE / 2}
+            r={radius}
+            fill="none"
+            strokeWidth={RING_STROKE}
+            stroke={HB_COLORS.action}
+            strokeLinecap="round"
+            strokeDasharray={`${circumference * progress} ${circumference}`}
+            rotation={-90}
+            origin={`${RING_SIZE / 2}, ${RING_SIZE / 2}`}
+          />
+        ) : null}
+      </Svg>
+      <View style={[styles.talk, active && styles.talkActive, waiting && styles.talkWaiting, phase === "connecting" && styles.talkConnecting]}>
+        {phase === "connecting" ? (
+          <ActivityIndicator color={HB_COLORS.action} />
+        ) : (
+          <MaterialCommunityIcons name={waiting ? "microphone-off" : "microphone"} size={30} color={color} />
+        )}
+        <Text style={[styles.talkText, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{t(PHASE_LABELS[phase])}</Text>
+      </View>
+    </View>
+  );
+}
+
+function SideButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={8}
+      onPress={onPress}
+      style={({ pressed }) => [styles.side, pressed && styles.pressed]}
+    >
+      <View style={styles.sideCircle}>
+        <MaterialCommunityIcons name={icon} size={22} color={HB_COLORS.textPrimary} />
+      </View>
+      <Text style={styles.sideText} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// ---- 谁在线
+
+/** 今天在这家店打卡上班的人，没开对讲的也列。 */
+function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
+  storeName: string;
+  managerGuids: ReadonlySet<string>;
+  onDismiss: () => void;
+}) {
+  const { t } = useAppTranslation("chat");
+  const myGuid = useMyGuid();
+  const members = useIntercomMembers(true);
+  const list = members.data ?? [];
+  const online = list.filter((member) => member.intercomOn).length;
+
+  return (
+    <BusinessSheet
+      visible
+      title={members.data ? t("intercom.members.title", { count: online }) : t("intercom.members.loading")}
+      subtitle={t("intercom.members.subtitle", { store: storeName })}
+      onDismiss={onDismiss}
+    >
+      {members.data ? (
+        list.length ? (
+          list.map((member, index) => (
+            <MemberRow
+              key={member.userGuid}
+              member={member}
+              first={index === 0}
+              mine={isSameUser(member.userGuid, myGuid)}
+              manager={managerGuids.has(member.userGuid.toLowerCase())}
+            />
+          ))
+        ) : (
+          <Text style={styles.sheetNote}>{t("intercom.members.empty")}</Text>
+        )
+      ) : members.isError ? (
+        <Text style={styles.sheetNote}>{t(chatErrorKey(members.error))}</Text>
+      ) : (
+        <ActivityIndicator style={styles.sheetLoading} color={HB_COLORS.action} />
+      )}
+      <View style={styles.speakerNote}>
+        <MaterialCommunityIcons name="volume-high" size={16} color={HB_COLORS.textSecondary} />
+        <Text style={styles.speakerNoteText}>{t("intercom.members.speaker")}</Text>
+      </View>
+    </BusinessSheet>
+  );
+}
+
+function MemberRow({ member, first, mine, manager }: { member: IntercomMember; first: boolean; mine: boolean; manager: boolean }) {
+  const { t } = useAppTranslation("chat");
+  const name = member.displayName || t("unknownPerson");
+  const status = t(
+    member.isSpeaking ? "intercom.members.speaking" : member.intercomOn ? "intercom.members.online" : "intercom.members.off",
+  );
+  return (
+    <View style={[styles.member, !first && styles.memberDivider]} accessible accessibilityLabel={`${name}, ${status}`}>
+      <View style={member.intercomOn ? undefined : styles.dim}>
+        <PersonAvatar userGuid={member.userGuid} name={name} mine={mine} size={40} />
+      </View>
+      <View style={styles.memberName}>
+        <Text style={[styles.memberNameText, !member.intercomOn && styles.memberOff]} numberOfLines={1}>
+          {mine ? t("intercom.members.me", { name }) : name}
+        </Text>
+        {manager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
+      </View>
+      <Text style={[styles.memberStatus, !member.intercomOn && styles.memberStatusOff]}>{status}</Text>
+    </View>
+  );
+}
+
+// ---- 打卡后的提示
+
+const PROMPT_POINTS: { icon: IconName; key: string }[] = [
+  { icon: "microphone", key: "intercom.prompt.pointTalk" },
+  { icon: "lock-outline", key: "intercom.prompt.pointLocked" },
+  { icon: "clock-outline", key: "intercom.prompt.pointAutoOff" },
+];
+
+/**
+ * 打完上班卡弹一次「开启对讲」。挂在外壳里：打卡页、任何页面上都能弹出来。
+ * 要不要弹由服务端按「这个人 + 这张上班卡」决定（shouldPrompt），换手机、重装都不会多弹。
+ */
+export function IntercomPrompt() {
+  const router = useRouter();
+  const state = useIntercomState();
+  const busy = useIntercomStore((store) => store.busy);
+  const { open, close } = useIntercomActions();
+  const [errorKey, setErrorKey] = useState<string | null>(null);
+  // 点了「这次不开」先收起来，不等服务端回答。
+  const [dismissed, setDismissed] = useState(false);
+  const shouldPrompt = Boolean(state?.available && state.shouldPrompt && !state.isOpen);
+
+  useEffect(() => {
+    // 服务端记下选择以后复位，下一张上班卡才能再弹。
+    if (!shouldPrompt) {
+      setDismissed(false);
+      setErrorKey(null);
+    }
+  }, [shouldPrompt]);
+
+  if (!state || !shouldPrompt || dismissed) return null;
+
+  const accept = async () => {
+    setErrorKey(null);
+    const result = await open();
+    if (!result.ok) {
+      if (result.errorKey) setErrorKey(result.errorKey);
+      return;
+    }
+    // 直接进本店门店群，底部停在按住说话。
+    if (result.state.conversationId) router.push(buildChatRoomHref(result.state.conversationId) as Href);
+  };
+  const skip = () => {
+    setDismissed(true);
+    void close();
+  };
+
+  return <IntercomPromptSheet storeName={state.storeName} busy={busy} errorKey={errorKey} onAccept={() => void accept()} onSkip={skip} />;
+}
+
+/** 提示的样子。划掉和点「这次不开」一样，都保持关闭。 */
+function IntercomPromptSheet({ storeName, busy, errorKey, onAccept, onSkip }: {
+  storeName: string;
+  busy: boolean;
+  errorKey: string | null;
+  onAccept: () => void;
+  onSkip: () => void;
+}) {
+  const { t } = useAppTranslation("chat");
+  return (
+    <BusinessSheet visible title={t("intercom.prompt.title", { store: storeName })} onDismiss={onSkip} dismissable={!busy}>
+      <View style={styles.promptBanner}>
+        <MaterialCommunityIcons name="check-circle" size={18} color={HB_COLORS.success} />
+        <Text style={styles.promptBannerText} numberOfLines={1}>{t("intercom.prompt.banner", { store: storeName })}</Text>
+      </View>
+      {PROMPT_POINTS.map(({ icon, key }) => (
+        <View key={key} style={styles.promptPoint}>
+          <MaterialCommunityIcons name={icon} size={20} color={HB_COLORS.action} />
+          <Text style={styles.promptPointText}>{t(key)}</Text>
+        </View>
+      ))}
+      {errorKey ? <Text style={styles.promptError} accessibilityRole="alert">{t(errorKey)}</Text> : null}
+      <Button mode="contained" loading={busy} disabled={busy} onPress={onAccept} contentStyle={styles.promptButton}>
+        {t("intercom.prompt.open")}
+      </Button>
+      <Button mode="text" disabled={busy} onPress={onSkip} contentStyle={styles.promptButton}>
+        {t("intercom.prompt.skip")}
+      </Button>
+      <Text style={styles.promptFootnote}>{t("intercom.prompt.footnote")}</Text>
+    </BusinessSheet>
+  );
+}
+
+// ---- 群聊列表
+
+/** 本店门店群名字后面的「对讲 N 人」。 */
+export function IntercomTag({ count }: { count: number }) {
+  const { t } = useAppTranslation("chat");
+  return (
+    <View style={styles.tag}>
+      <MaterialCommunityIcons name="radio-handheld" size={12} color={HB_COLORS.success} />
+      <Text style={styles.tagText} numberOfLines={1}>{t("intercom.tag", { count })}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: HB_SPACING.xs,
+    minHeight: 44,
+    marginHorizontal: HB_SPACING.sm,
+    marginBottom: 6,
+    paddingHorizontal: 10,
+    borderRadius: HB_RADIUS.control,
+  },
+  barOn: { backgroundColor: ON_BACKGROUND },
+  barMine: { backgroundColor: MINE_BACKGROUND },
+  barOff: { backgroundColor: HB_COLORS.surfaceMuted },
+  barText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  panel: {
+    alignItems: "center",
+    gap: HB_SPACING.xs,
+    paddingTop: HB_SPACING.sm,
+    paddingHorizontal: HB_SPACING.md,
+    backgroundColor: HB_COLORS.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: HB_COLORS.outline,
+  },
+  panelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", alignSelf: "stretch", maxWidth: 420 },
+  panelHint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
+  ring: { width: RING_SIZE, height: RING_SIZE, alignItems: "center", justifyContent: "center" },
+  talk: {
+    width: BUTTON_SIZE,
+    height: BUTTON_SIZE,
+    borderRadius: BUTTON_SIZE / 2,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    borderWidth: 1,
+    borderColor: RING_TRACK,
+    backgroundColor: HB_COLORS.white,
+  },
+  talkActive: { borderColor: HB_COLORS.action, backgroundColor: HB_COLORS.action },
+  talkWaiting: { borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.surfaceMuted },
+  talkConnecting: { backgroundColor: MINE_BACKGROUND },
+  talkText: { fontSize: 16, lineHeight: 22, fontWeight: "700" },
+  side: { width: 72, alignItems: "center", gap: 6 },
+  sideCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    backgroundColor: HB_COLORS.white,
+  },
+  sideText: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
+  pressed: { opacity: 0.6 },
+  member: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, minHeight: 56 },
+  memberDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outlineMuted },
+  memberName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
+  memberNameText: { flexShrink: 1, fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },
+  memberOff: { color: HB_COLORS.textSecondary },
+  memberStatus: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.success },
+  memberStatusOff: { fontWeight: "400", color: HB_COLORS.textSecondary },
+  dim: { opacity: 0.45 },
+  sheetNote: { paddingVertical: HB_SPACING.md, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  sheetLoading: { paddingVertical: HB_SPACING.md },
+  speakerNote: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingTop: HB_SPACING.xs },
+  speakerNoteText: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
+  promptBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: HB_SPACING.xs,
+    minHeight: 40,
+    paddingHorizontal: 10,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: ON_BACKGROUND,
+  },
+  promptBannerText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.success },
+  promptPoint: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, minHeight: 28 },
+  promptPointText: { flex: 1, fontSize: 15, lineHeight: 22, color: HB_COLORS.textPrimary },
+  promptError: { fontSize: 14, lineHeight: 20, color: HB_COLORS.danger },
+  promptButton: { minHeight: 46 },
+  promptFootnote: { textAlign: "center", fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  tag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    flexShrink: 0,
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    backgroundColor: ON_BACKGROUND,
+  },
+  tagText: { fontSize: 11, lineHeight: 16, fontWeight: "600", color: HB_COLORS.success },
+});

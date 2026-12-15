@@ -22,7 +22,7 @@ const LIST_POLL_MS = 30_000;
 const ROOM_POLL_MS = 5_000;
 
 /** 服务端已经明确回答的错误（没权限、群不存在）不用再试。 */
-const retryUnlessAnswered = (count: number, error: unknown) =>
+export const retryUnlessAnswered = (count: number, error: unknown) =>
   count < 1 && !(error instanceof ChatError && error.status !== null && error.status < 500);
 
 export function useChatAccess(): boolean {
@@ -41,7 +41,7 @@ export function useChatCache() {
   return useMemo(() => createChatCache(queryClient, myGuid), [queryClient, myGuid]);
 }
 
-const useShouldPoll = () => useChatConnectionStore((state) => state.foreground && state.connection === "offline");
+export const useShouldPoll = () => useChatConnectionStore((state) => state.foreground && state.connection === "offline");
 
 /** 几个页面同时用这份列表；靠实时事件更新，所以短时间内再打开不重取。 */
 function useConversationsOptions() {

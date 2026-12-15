@@ -4,7 +4,18 @@
 // 令牌 15 分钟到期时服务端会断开连接，重连必须重新取令牌和入口。
 
 /** 服务端推的事件名，对应 BlazorApp.Chat 的 ChatEvents。 */
-export const CHAT_EVENTS = ["message", "messageRecalled", "read", "conversationChanged", "conversationRemoved"] as const;
+export const CHAT_EVENTS = [
+  "message",
+  "messageRecalled",
+  "read",
+  "conversationChanged",
+  "conversationRemoved",
+  // 对讲的四个事件由 use-intercom.ts 处理，不进群聊缓存。
+  "intercomChanged",
+  "intercomPresence",
+  "intercomTalk",
+  "intercomTalkEnded",
+] as const;
 export type ChatEventName = (typeof CHAT_EVENTS)[number];
 
 export interface ChatConnection {

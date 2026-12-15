@@ -21,6 +21,7 @@ import {
   type LoginTraceRecorder,
 } from "@/modules/auth/login-diagnostics-runtime";
 import { stopAttendanceLocationTracking } from "@/modules/attendance/location-tracking-control";
+import { runIntercomLogoutHook } from "@/modules/chat/intercom-logout-hook";
 import { runPushLogoutHook } from "@/modules/push/push-logout-hook";
 import {
   loginApi,
@@ -367,6 +368,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // 与服务端登出并行：登出只撤销刷新令牌，访问令牌仍有效，两者互不依赖，所以不会拖慢退出；
     // 但必须等它结束后再清会话——清会话会删除访问令牌，之后就发不出带身份的 DELETE 了。
     const pushUnregistered = runPushLogoutHook();
+    // 对讲同理：开着的话先让服务端关掉、原生层退出频道（最长 3 秒、永不抛错），
+    // 不然退出登录以后这台手机还在听上一个账号的门店对讲。
+    const intercomClosed = runIntercomLogoutHook();
     try {
       const rt = await SecureStorage.getRefreshToken();
       if (rt) {
@@ -374,6 +378,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     } finally {
       await pushUnregistered;
+      await intercomClosed;
       await get().clearLocalSession();
     }
   },
