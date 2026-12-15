@@ -47,6 +47,9 @@ public sealed class SchemaConstraintTests : IAsyncLifetime
     [InlineData("INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body) VALUES ('" + Group + "', 1, 'text', 'ava', 'a-1', '同一个序号')", "message_pkey")]
     [InlineData("INSERT INTO message (conversation_id, seq, kind, client_message_id, body) VALUES ('" + Group + "', 2, 'text', 'x', '没有发送人')", "ck_message_sender")]
     [InlineData("INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body, reply_to_seq) VALUES ('" + Group + "', 3, 'text', 'mia', 'm-3', '引用不存在的', 2)", "fk_message_reply")]
+    [InlineData("INSERT INTO message (conversation_id, seq, kind, payload) VALUES ('" + Group + "', 2, 'punch', '{}')", "ck_message_source_key")]
+    [InlineData("INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body, source_key) VALUES ('" + Group + "', 2, 'text', 'mia', 'm-2', 'x', 'k')", "ck_message_source_key")]
+    [InlineData("INSERT INTO message (conversation_id, seq, kind, payload, source_key) SELECT '" + Group + "', n, 'punch', '{}', 'k' FROM generate_series(2, 3) n", "ux_message_source_key")]
     [InlineData("UPDATE message SET recalled_at = now() WHERE seq = 1", "ck_message_recalled")]
     public async Task 不合规的数据写不进去(string sql, string constraint) => await AssertRejectedAsync(sql, constraint);
 

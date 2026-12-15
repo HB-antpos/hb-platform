@@ -138,6 +138,23 @@ test("群列表：改群名的人自己没有未读，别人有", () => {
   assert.equal(unreadCountOf(applyNewMessage([conversationOf({ lastReadSeq: 3 })], renamed, ME.userGuid)![0]), 3, "前面还有没读的，不能跳过");
 });
 
+test("群列表：打卡卡片换掉最后一条，但不算未读；读完归零，没读完先按多的算", () => {
+  const punch = (seq: number) => messageOf(seq, { kind: "punch", sender: null, body: null });
+  const one = applyNewMessage([conversationOf()], punch(6), ME.userGuid)!;
+  assert.deepEqual([one[0].lastSeq, one[0].lastMessage?.seq, unreadCountOf(one[0])], [6, 6, 0]);
+  const renamed = messageOf(7, { kind: "system", sender: null, payload: { event: "renamed", actor: ME } });
+  assert.equal(unreadCountOf(applyNewMessage(one, renamed, ME.userGuid)![0]), 0, "前面只有打卡卡片没看，自己改群名仍不算未读");
+
+  const mixed = applyNewMessage(applyNewMessage(one, messageOf(7), ME.userGuid)!, punch(8), ME.userGuid)!;
+  assert.equal(unreadCountOf(mixed[0]), 1);
+  assert.equal(unreadCountOf(applyMyRead(mixed, mixed[0].id, 6)[0]), 1);
+  assert.equal(unreadCountOf(applyMyRead(mixed, mixed[0].id, 8)[0]), 0);
+  assert.equal(unreadCountOf(mergeConversations(mixed, [conversationOf({ lastSeq: 8, unreadCount: 1 })])[0]), 1);
+  assert.equal(
+    unreadCountOf(mergeConversations(applyMyRead(mixed, mixed[0].id, 8), [conversationOf({ lastSeq: 8, unreadCount: 1 })])[0]), 0,
+    "取列表期间读完了，不被旧结果变回未读");
+});
+
 test("@我：留着第一条，读过去才消失", () => {
   const first = applyNewMessage([conversationOf()], messageOf(6, { mentions: [ME] }), ME.userGuid)!;
   const second = applyNewMessage(first, messageOf(7, { mentions: [ME] }), ME.userGuid)!;

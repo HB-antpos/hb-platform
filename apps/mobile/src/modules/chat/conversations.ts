@@ -4,8 +4,11 @@ import type { ChatMessage, ConversationSummary, MessageRecalledEvent } from "./t
 
 export type ConversationFilter = "all" | "unread" | "mentioned";
 
-export const unreadCountOf = (conversation: ConversationSummary) =>
-  conversation.isMember ? Math.max(0, conversation.lastSeq - conversation.lastReadSeq) : 0;
+export const unreadCountOf = (conversation: ConversationSummary) => (conversation.isMember ? conversation.unreadCount : 0);
+
+/** 读到 lastReadSeq 以后最多还剩几条未读。没读完时分不清剩下的有几张打卡卡片，先按多的算，下次取列表时以服务端为准。 */
+const unreadAfter = (conversation: ConversationSummary, lastReadSeq: number) =>
+  Math.max(0, Math.min(conversation.unreadCount, conversation.lastSeq - lastReadSeq));
 
 const byActivity = (left: ConversationSummary, right: ConversationSummary) =>
   Number(right.pinned) - Number(left.pinned) || Date.parse(right.lastActivityAt) - Date.parse(left.lastActivityAt) || 0;
@@ -37,14 +40,18 @@ function update(
 
 /** 读到了某一条。位置只往前走；@我 的那条读过了就去掉提示。 */
 export function applyMyRead(conversations: readonly ConversationSummary[], conversationId: string, seq: number): ConversationSummary[] {
-  return update(conversations, conversationId, (conversation) => ({
-    ...conversation,
-    lastReadSeq: Math.max(conversation.lastReadSeq, Math.min(seq, conversation.lastSeq)),
-    firstUnreadMentionSeq:
-      conversation.firstUnreadMentionSeq !== null && conversation.firstUnreadMentionSeq <= seq
-        ? null
-        : conversation.firstUnreadMentionSeq,
-  }));
+  return update(conversations, conversationId, (conversation) => {
+    const lastReadSeq = Math.max(conversation.lastReadSeq, Math.min(seq, conversation.lastSeq));
+    return {
+      ...conversation,
+      lastReadSeq,
+      unreadCount: unreadAfter(conversation, lastReadSeq),
+      firstUnreadMentionSeq:
+        conversation.firstUnreadMentionSeq !== null && conversation.firstUnreadMentionSeq <= seq
+          ? null
+          : conversation.firstUnreadMentionSeq,
+    };
+  });
 }
 
 /** 来了一条新消息。列表里没有这个群时返回 null，由调用方重新取列表。 */
@@ -57,16 +64,19 @@ export function applyNewMessage(
   if (!conversation) return null;
   if (message.seq <= conversation.lastSeq) return [...conversations];
 
+  // 断线漏了几条时，漏的先都算未读，重连后取到的列表以服务端为准。
+  const arrived = message.seq - conversation.lastSeq;
   // 发消息的人前面的都算已读；改群名这类系统消息，只有操作的人本来就没有未读时才算他读过。和服务端同一规则。
   const actor = (message.payload?.actor as { userGuid?: string } | undefined)?.userGuid;
   const readByMe =
     isSameUser(message.sender?.userGuid, myGuid)
-    || (message.kind === "system" && isSameUser(actor, myGuid) && conversation.lastReadSeq === message.seq - 1);
+    || (message.kind === "system" && isSameUser(actor, myGuid) && conversation.unreadCount === 0 && arrived === 1);
   const mentionsMe = message.mentions.some((person) => isSameUser(person.userGuid, myGuid));
   return update(conversations, conversation.id, (current) => ({
     ...current,
     lastSeq: message.seq,
     lastReadSeq: readByMe ? message.seq : current.lastReadSeq,
+    unreadCount: readByMe ? 0 : current.unreadCount + arrived - (message.kind === "punch" ? 1 : 0),
     firstUnreadMentionSeq: readByMe ? null : current.firstUnreadMentionSeq ?? (mentionsMe ? message.seq : null),
     lastActivityAt: message.createdAt,
     lastMessage: message,
@@ -113,6 +123,7 @@ export function mergeConversations(
       lastMessage: newer.lastMessage,
       lastActivityAt: newer.lastActivityAt,
       lastReadSeq,
+      unreadCount: unreadAfter(newer, lastReadSeq),
       firstUnreadMentionSeq: mention !== null && mention <= lastReadSeq ? null : mention,
     };
   });

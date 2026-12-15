@@ -5,7 +5,7 @@ using BlazorApp.Shared.Models;
 namespace BlazorApp.Api.Services.React
 {
     /// <summary>
-    /// 迟到 / 早退 / 早到 / 晚走四项规则：全公司默认 + 个别分店单独覆盖，按生效日管理。
+    /// 迟到 / 早退 / 早到 / 晚走 / 严重迟到五项规则：全公司默认 + 个别分店单独覆盖，按生效日管理。
     /// 考勤结果每次查看都会按规则重算，所以生效日最早只能是明天——今天及以前的判定永远不会被改动。
     /// 加班候选门槛、审核开关、段数上限等仍是全公司统一设置，不在这里。
     /// </summary>
@@ -45,11 +45,12 @@ namespace BlazorApp.Api.Services.React
                 request.EarlyLeaveGraceMinutes,
                 request.EarlyArrivalTagMinutes,
                 request.LateLeaveTagMinutes,
+                request.SevereLateMinutes,
             };
             var isCompany = storeCode == AttendanceTimingRule.CompanyScope;
             if (isCompany && values.Any(item => item == null))
             {
-                return TimingRuleError("全公司默认的四项都要填写", "TIMING_RULE_REQUIRED");
+                return TimingRuleError("全公司默认的五项都要填写", "TIMING_RULE_REQUIRED");
             }
             if (!isCompany && values.All(item => item == null))
             {
@@ -58,6 +59,11 @@ namespace BlazorApp.Api.Services.React
             if (new[] { request.LateGraceMinutes, request.EarlyLeaveGraceMinutes }.Any(item => item is < 0 or > MaxTimingRuleMinutes))
             {
                 return TimingRuleError($"迟到 / 早退宽限须为 0–{MaxTimingRuleMinutes} 分钟的整数", "INVALID_TIMING_RULE");
+            }
+            // 最小 1 分钟：准点上班不能算严重迟到。
+            if (request.SevereLateMinutes is < 1 or > MaxTimingRuleMinutes)
+            {
+                return TimingRuleError($"严重迟到须为 1–{MaxTimingRuleMinutes} 分钟的整数", "INVALID_TIMING_RULE");
             }
             // 标签阈值不能是 0：否则准点打卡也会显示「早到」「晚走」。
             if (new[] { request.EarlyArrivalTagMinutes, request.LateLeaveTagMinutes }.Any(item => item is < 1 or > MaxTimingRuleMinutes))
@@ -75,6 +81,7 @@ namespace BlazorApp.Api.Services.React
                     EarlyLeaveGraceMinutes = request.EarlyLeaveGraceMinutes,
                     EarlyArrivalTagMinutes = request.EarlyArrivalTagMinutes,
                     LateLeaveTagMinutes = request.LateLeaveTagMinutes,
+                    SevereLateMinutes = request.SevereLateMinutes,
                 },
                 "考勤规则已保存");
         }
@@ -97,7 +104,7 @@ namespace BlazorApp.Api.Services.React
                 return TimingRuleError("该分店没有单独设置过规则", "TIMING_RULE_NOT_FOUND");
             }
 
-            // 恢复默认 = 从生效日起写一版「四项都跟随默认」，并撤掉排在它后面的待生效版本；以前的版本不动，历史照旧。
+            // 恢复默认 = 从生效日起写一版「五项都跟随默认」，并撤掉排在它后面的待生效版本；以前的版本不动，历史照旧。
             return await WriteTimingRuleVersionAsync(
                 storeCode,
                 effectiveDate,
@@ -200,13 +207,14 @@ namespace BlazorApp.Api.Services.React
             }
 
             _logger.LogInformation(
-                "考勤时间规则已修改: StoreCode={StoreCode}, EffectiveDate={EffectiveDate}, Late={Late}, EarlyLeave={EarlyLeave}, EarlyTag={EarlyTag}, LateLeaveTag={LateLeaveTag}, By={By}",
+                "考勤时间规则已修改: StoreCode={StoreCode}, EffectiveDate={EffectiveDate}, Late={Late}, EarlyLeave={EarlyLeave}, EarlyTag={EarlyTag}, LateLeaveTag={LateLeaveTag}, SevereLate={SevereLate}, By={By}",
                 storeCode.Length == 0 ? "(company)" : storeCode,
                 effectiveDate.ToString("yyyy-MM-dd"),
                 version.LateGraceMinutes,
                 version.EarlyLeaveGraceMinutes,
                 version.EarlyArrivalTagMinutes,
                 version.LateLeaveTagMinutes,
+                version.SevereLateMinutes,
                 username);
             return ApiResponse<AttendanceTimingRulesDto>.OK(await BuildTimingRulesDtoAsync(Array.Empty<string>()), message);
         }
@@ -251,6 +259,7 @@ namespace BlazorApp.Api.Services.React
                 EarlyLeaveGraceMinutes = rules.EarlyLeaveGraceMinutes,
                 EarlyArrivalTagMinutes = rules.EarlyArrivalTagMinutes,
                 LateLeaveTagMinutes = rules.LateLeaveTagMinutes,
+                SevereLateMinutes = rules.SevereLateMinutes,
             };
             var active = book.FindVersion(storeCode, today);
             return new AttendanceTimingRuleScopeDto
@@ -266,6 +275,7 @@ namespace BlazorApp.Api.Services.React
                         EarlyLeaveGraceMinutes = active?.EarlyLeaveGraceMinutes,
                         EarlyArrivalTagMinutes = active?.EarlyArrivalTagMinutes,
                         LateLeaveTagMinutes = active?.LateLeaveTagMinutes,
+                        SevereLateMinutes = active?.SevereLateMinutes,
                     },
                 Versions = book.GetVersions(storeCode)
                     .Select(item => new AttendanceTimingRuleVersionDto
@@ -277,6 +287,7 @@ namespace BlazorApp.Api.Services.React
                         EarlyLeaveGraceMinutes = item.EarlyLeaveGraceMinutes,
                         EarlyArrivalTagMinutes = item.EarlyArrivalTagMinutes,
                         LateLeaveTagMinutes = item.LateLeaveTagMinutes,
+                        SevereLateMinutes = item.SevereLateMinutes,
                         CreatedBy = item.CreatedBy,
                         CreatedAt = item.CreatedAt,
                     })
@@ -288,7 +299,8 @@ namespace BlazorApp.Api.Services.React
             item.LateGraceMinutes.HasValue
             || item.EarlyLeaveGraceMinutes.HasValue
             || item.EarlyArrivalTagMinutes.HasValue
-            || item.LateLeaveTagMinutes.HasValue;
+            || item.LateLeaveTagMinutes.HasValue
+            || item.SevereLateMinutes.HasValue;
 
         private static ApiResponse<AttendanceTimingRulesDto> TimingRuleAdminRequired() =>
             TimingRuleError("只有 Admin 可以修改考勤规则", "ADMIN_REQUIRED");

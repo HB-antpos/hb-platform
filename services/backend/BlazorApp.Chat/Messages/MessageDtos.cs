@@ -10,12 +10,15 @@ internal static class MessageKinds
     public const string Product = "product";
     public const string Order = "order";
     public const string System = "system";
+
+    /// <summary>打卡卡片，见 <see cref="PunchCardService"/>。</summary>
+    public const string Punch = "punch";
 }
 
 public sealed record PersonDto(string UserGuid, string DisplayName);
 
 /// <param name="Body">文字消息的内容；撤回后为空。</param>
-/// <param name="Payload">图片、语音、商品卡片、订货单、系统消息的附加数据；撤回后为空。</param>
+/// <param name="Payload">图片、语音、商品卡片、订货单、系统消息、打卡卡片的附加数据；撤回后为空。</param>
 /// <param name="ReadCount">多少人已读，只有自己发的消息才有。</param>
 public sealed record MessageDto(
     Guid Id,

@@ -447,12 +447,14 @@ export type SaveAttendanceSettingsPayload = Pick<
   | 'noShowGraceMinutes'
 >>
 
-/** 四项考勤时间规则；null = 跟随全公司默认。 */
+/** 五项考勤时间规则；null = 跟随全公司默认。 */
 export interface AttendanceTimingRuleValues {
   lateGraceMinutes: number | null
   earlyLeaveGraceMinutes: number | null
   earlyArrivalTagMinutes: number | null
   lateLeaveTagMinutes: number | null
+  /** 晚到满多少分钟算严重迟到 */
+  severeLateMinutes: number | null
 }
 
 export interface AttendanceTimingRuleVersionDto extends AttendanceTimingRuleValues {

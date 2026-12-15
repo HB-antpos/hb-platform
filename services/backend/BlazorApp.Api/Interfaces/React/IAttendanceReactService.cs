@@ -19,6 +19,8 @@ namespace BlazorApp.Api.Interfaces.React
         Task<int> RunMidnightAutoClockOutAsync(CancellationToken cancellationToken = default);
         /// <summary>整班未打卡（缺勤）待审的后台检测；返回本轮进入对账的排班数。</summary>
         Task<int> RunNoShowDetectionAsync(CancellationToken cancellationToken = default);
+        /// <summary>后台每分钟调用：到点还没打上班卡的，往门店群发「未打卡」卡片；返回本轮发了几张（含重报）。</summary>
+        Task<int> SendNotClockedInCardsAsync(CancellationToken cancellationToken = default);
         Task<ApiResponse<AttendanceTodayDto>> GetMyTodayAsync(DateTime? workDate = null, string? storeCode = null);
         Task<ApiResponse<List<AttendanceScheduleDto>>> GetMyWeekAsync(DateTime? weekStartDate, string? storeCode = null);
         Task<ApiResponse<AttendanceStoreWeekDto>> GetMyStoreWeekAsync(DateTime? weekStartDate, string? storeCode = null);

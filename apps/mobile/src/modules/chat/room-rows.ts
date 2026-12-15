@@ -1,4 +1,5 @@
-// 聊天页一行一行怎么排：隔久了插时间，同一个人连着发的只在第一条显示头像和名字，已读人数只挂在连续几条的最后一条。
+// 聊天页一行一行怎么排：隔久了插时间，同一个人连着发的只在第一条显示头像和名字，已读人数只挂在连续几条的最后一条，
+// 连着的打卡卡片排成一组。
 import { isSameUser, visiblePending } from "./messages";
 import type { ChatMessage, PendingMessage } from "./types";
 
@@ -6,6 +7,8 @@ export type RoomRow =
   | { type: "time"; key: string; at: string }
   /** 系统消息和已撤回的消息，居中一行灰字。 */
   | { type: "notice"; key: string; message: ChatMessage }
+  /** joined：上一行也是打卡卡片。 */
+  | { type: "punch"; key: string; message: ChatMessage; joined: boolean }
   | { type: "message"; key: string; message: ChatMessage; mine: boolean; showSender: boolean; showReadCount: boolean }
   | { type: "pending"; key: string; pending: PendingMessage; showSender: boolean };
 
@@ -34,6 +37,16 @@ export function buildRoomRows(
   for (const message of messages) {
     // 自己发的用客户端编号做键：从「发送中」变成正式消息时还是同一行，不会闪。
     const key = message.clientMessageId ?? message.id;
+    if (message.kind === "punch") {
+      // 卡片上自己带着时间，连着的中间不再插；隔天的要插，不然分不清是哪天打的。
+      const at = Date.parse(message.createdAt);
+      const joined = rows[rows.length - 1]?.type === "punch" && new Date(at).toDateString() === new Date(previousAt).toDateString();
+      if (joined) previousAt = at;
+      else pushTime(key, message.createdAt);
+      rows.push({ type: "punch", key, message, joined });
+      previousSender = null;
+      continue;
+    }
     pushTime(key, message.createdAt);
     if (message.kind === "system" || message.recalledAt) {
       rows.push({ type: "notice", key, message });

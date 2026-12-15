@@ -2,15 +2,19 @@ using BlazorApp.Shared.Models;
 
 namespace BlazorApp.Api.Services.Attendance;
 
-/// <summary>某家店某一天实际使用的四项考勤时间规则（分钟）。与加班候选门槛无关，后者仍全公司统一。</summary>
+/// <summary>某家店某一天实际使用的五项考勤时间规则（分钟）。与加班候选门槛无关，后者仍全公司统一。</summary>
 public sealed record AttendanceTimingRules(
     int LateGraceMinutes,
     int EarlyLeaveGraceMinutes,
     int EarlyArrivalTagMinutes,
-    int LateLeaveTagMinutes)
+    int LateLeaveTagMinutes,
+    int SevereLateMinutes = AttendanceTimingRules.DefaultSevereLateMinutes)
 {
     /// <summary>早到 / 晚走标签在可配置之前写死的分钟数。</summary>
     public const int DefaultTagMinutes = 15;
+
+    /// <summary>没设过「严重迟到」时的分钟数。</summary>
+    public const int DefaultSevereLateMinutes = 15;
 }
 
 /// <summary>
@@ -22,7 +26,7 @@ public sealed class AttendanceTimingRuleBook
     private readonly AttendanceTimingRules _baseline;
     private readonly Dictionary<string, List<AttendanceTimingRule>> _versionsByScope;
 
-    /// <param name="settings">第一版全公司规则生效之前的基准：沿用设置表原有的迟到 / 早退值，早到 / 晚走为 15。</param>
+    /// <param name="settings">第一版全公司规则生效之前的基准：沿用设置表原有的迟到 / 早退值，早到 / 晚走 / 严重迟到为 15。</param>
     /// <param name="versions">全部规则版本；已软删的会被忽略。</param>
     public AttendanceTimingRuleBook(AttendanceSettings settings, IEnumerable<AttendanceTimingRule> versions)
     {
@@ -70,5 +74,6 @@ public sealed class AttendanceTimingRuleBook
         version.LateGraceMinutes ?? fallback.LateGraceMinutes,
         version.EarlyLeaveGraceMinutes ?? fallback.EarlyLeaveGraceMinutes,
         version.EarlyArrivalTagMinutes ?? fallback.EarlyArrivalTagMinutes,
-        version.LateLeaveTagMinutes ?? fallback.LateLeaveTagMinutes);
+        version.LateLeaveTagMinutes ?? fallback.LateLeaveTagMinutes,
+        version.SevereLateMinutes ?? fallback.SevereLateMinutes);
 }

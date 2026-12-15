@@ -1,4 +1,4 @@
-// 聊天页的一行：时间、系统消息、气泡。只管显示，点按交给页面。
+// 聊天页的一行：时间、系统消息、打卡卡片、气泡。只管显示，点按交给页面。
 import { memo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -7,6 +7,8 @@ import { ImageBubble, LocalImage, VoiceBubble } from "./attachment-bubbles";
 import { readAttachment, type AttachmentInfo } from "./attachments";
 import { describeBody, describeRecalled, describeReply, describeRoomTime, describeSystemMessage, type ChatTranslate } from "./display";
 import { splitMentions } from "./mentions";
+import { describePunchCard } from "./punch";
+import { PunchCardView } from "./punch-card";
 import type { RoomRow } from "./room-rows";
 import type { ChatMessage, ChatPerson, ChatReply, PendingMessage } from "./types";
 import { ChatTag, PersonAvatar } from "./ui";
@@ -51,6 +53,10 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
           {row.message.kind === "system" ? describeSystemMessage(t, row.message, myGuid) : describeRecalled(t, row.message, myGuid)}
         </Text>
       );
+    case "punch": {
+      const card = describePunchCard(t, row.message);
+      return card ? <PunchCardView card={card} joined={row.joined} /> : <Text style={styles.center}>{t("kinds.unsupported")}</Text>;
+    }
     case "pending": {
       const { pending, showSender } = row;
       const failed = pending.status === "failed";

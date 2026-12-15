@@ -1,5 +1,6 @@
 // 把消息、时间变成界面上的文字。文案都走多语言，这里只挑用哪一条。
 import { isSameUser } from "./messages";
+import { describePunchLine } from "./punch";
 import type { ChatMessage, ChatPerson, ChatReply, ConversationSummary, MessageKind } from "./types";
 
 export type ChatTranslate = (key: string, options?: Record<string, unknown>) => string;
@@ -108,6 +109,7 @@ export const describeBody = (t: ChatTranslate, message: ChatMessage) =>
 export function describeLastMessage(t: ChatTranslate, message: ChatMessage | null, myGuid: string): string {
   if (!message) return "";
   if (message.kind === "system") return describeSystemMessage(t, message, myGuid);
+  if (message.kind === "punch") return describePunchLine(t, message);
   if (message.recalledAt) return describeRecalled(t, message, myGuid);
   return t("senderAndText", {
     name: nameOf(t, message.sender, myGuid),
