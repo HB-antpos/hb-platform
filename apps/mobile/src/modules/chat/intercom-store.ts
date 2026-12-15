@@ -1,7 +1,7 @@
 // 对讲里只有本机知道的东西：谁正在说、手指有没有按着、本机这一次的编号。
 // 服务端的状态（在不在班、开没开、几人在线）在 react-query 缓存里，见 use-intercom.ts。
 import { create } from "zustand";
-import type { IntercomLiveTalk } from "./intercom";
+import type { IntercomLiveTalk, IntercomTarget } from "./intercom";
 
 export interface IntercomToast {
   key: string;
@@ -16,6 +16,8 @@ interface IntercomStore {
   /** 本机正开着的这一次；没开着为空。 */
   localSessionId: string | null;
   talk: IntercomLiveTalk | null;
+  /** 按住说话时只对谁说；为空是对全店说。 */
+  target: IntercomTarget | null;
   /** 刚结束的那一句：实时事件先说「结束了」，原生层才报「开始放」时不再亮起来。 */
   lastEndedTalkId: string | null;
   /** 手指正按着说话按钮（还没抢到，或者正在说）。 */
@@ -35,6 +37,7 @@ export const useIntercomStore = create<IntercomStore>(() => ({
   deviceId: null,
   localSessionId: null,
   talk: null,
+  target: null,
   lastEndedTalkId: null,
   pressing: false,
   busy: false,

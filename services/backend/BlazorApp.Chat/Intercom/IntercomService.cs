@@ -325,8 +325,12 @@ internal sealed class IntercomService(
         await EndAsync(connection, [session.Id], IntercomEndReasons.ByUser, notifyDevice: false);
     }
 
-    /// <summary>抢话。有人在说时报 409，消息里写明是谁。</summary>
-    public async Task<IntercomTalkDto> StartTalkAsync(IntercomSession session, CancellationToken cancellationToken)
+    /// <summary>
+    /// 抢话，可以点名只对一个人说。有人在说时报 409，消息里写明是谁。
+    /// 点名时仍然占着全店的频道；说话本身只告诉被点名的人，其他人收不到通知也取不到声音。
+    /// </summary>
+    public async Task<IntercomTalkDto> StartTalkAsync(
+        IntercomSession session, StartTalkRequest? request, CancellationToken cancellationToken)
     {
         using (var lease = _talkLimiter.AttemptAcquire(session.Id))
         {
@@ -336,23 +340,39 @@ internal sealed class IntercomService(
             }
         }
 
+        var now = timeProvider.GetUtcNow();
+        var targetGuid = string.IsNullOrWhiteSpace(request?.ToUserGuid)
+            ? request?.ToEveryone == true ? null : floor.ReplyTo(session.StoreCode, session.UserGuid, now)
+            : request.ToUserGuid.Trim();
+
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var others = await connection.QueryAsync(
             """
-            SELECT user_guid, push_kind, push_token, push_sandbox FROM intercom_session
-            WHERE store_code = $1 AND ended_at IS NULL AND id <> $2
+            SELECT s.user_guid, s.push_kind, s.push_token, s.push_sandbox, u.display_name
+            FROM intercom_session s JOIN chat_user u ON u.user_guid = s.user_guid
+            WHERE s.store_code = $1 AND s.ended_at IS NULL AND s.id <> $2
             """,
             [session.StoreCode, session.Id],
             reader => new
             {
                 UserGuid = reader.GetString(0),
+                DisplayName = reader.GetString(4),
                 Target = reader.IsDBNull(1) ? null : new IntercomPushTarget(reader.GetString(1), reader.GetString(2), reader.GetBoolean(3)),
             },
             cancellationToken);
 
+        PersonDto? recipient = null;
+        if (targetGuid != null)
+        {
+            others = others.Where(other => string.Equals(other.UserGuid, targetGuid, StringComparison.OrdinalIgnoreCase)).ToList();
+            // 找不到人时不能退成对全店说：要私下说的话会被所有人听到。
+            recipient = others.Count > 0
+                ? new PersonDto(others[0].UserGuid, others[0].DisplayName)
+                : throw new ChatException(StatusCodes.Status409Conflict, ChatErrorCodes.IntercomTargetOffline, "对方没开对讲");
+        }
+
         var (talk, mine, isNew) = floor.TryStart(
-            session.StoreCode, session.ConversationId, session.Id, session.UserGuid, session.DisplayName, others.Count,
-            timeProvider.GetUtcNow());
+            session.StoreCode, session.ConversationId, session.Id, session.UserGuid, session.DisplayName, recipient, others.Count, now);
         if (!mine)
         {
             throw new ChatException(StatusCodes.Status409Conflict, ChatErrorCodes.IntercomBusy, $"{talk.DisplayName} 正在说话");
@@ -365,7 +385,7 @@ internal sealed class IntercomService(
             realtime.Publish([session.UserGuid, .. others.Select(other => other.UserGuid)], ChatEvents.IntercomTalk, dto);
             wake.TalkStarted(
                 others.Where(other => other.Target != null).Select(other => other.Target!).ToList(),
-                new IntercomTalkPush(talk.Id, talk.ConversationId, talk.UserGuid, talk.DisplayName, talk.EndsAt));
+                new IntercomTalkPush(talk.Id, talk.ConversationId, talk.UserGuid, talk.DisplayName, recipient != null, talk.EndsAt));
         }
 
         return dto;
@@ -394,9 +414,9 @@ internal sealed class IntercomService(
         }
     }
 
-    /// <summary>要听的那一次说话。只能听自己这家店的；说完超过十几秒就没有了。</summary>
+    /// <summary>要听的那一次说话。只能听自己这家店的，点名说给别人的听不到；说完超过十几秒就没有了。</summary>
     public Talk RequireTalk(IntercomSession session, Guid talkId) =>
-        floor.Find(talkId) is { } talk && talk.StoreCode == session.StoreCode
+        floor.Find(talkId) is { } talk && talk.StoreCode == session.StoreCode && talk.IsVisibleTo(session.UserGuid)
             ? talk
             : throw new ChatException(StatusCodes.Status404NotFound, ChatErrorCodes.IntercomTalkNotFound, "这次说话已经结束");
 
@@ -408,7 +428,7 @@ internal sealed class IntercomService(
         floor.ReadOnceAsync(talk, fromSeq, session.Id, ListenOnceWait, cancellationToken);
 
     public IntercomCurrent GetCurrent(IntercomSession session) =>
-        new(floor.Speaking(session.StoreCode) is { } talk ? ToDto(talk) : null);
+        new(VisibleTalk(session.StoreCode, session.UserGuid));
 
     // ------------------------------------------------------------------ 后台：自动关闭
 
@@ -862,7 +882,7 @@ internal sealed class IntercomService(
         }
     }
 
-    /// <summary>说完以后：记一条「谁说了几秒」，告诉同店开着对讲的人。记录写失败不影响对讲。</summary>
+    /// <summary>说完以后：记一条「谁说了几秒」，告诉能听到的人。记录写失败不影响对讲。</summary>
     private async Task FinishTalksAsync(IReadOnlyList<Talk> talks)
     {
         if (talks.Count == 0)
@@ -877,7 +897,9 @@ internal sealed class IntercomService(
         {
             var durationMs = (int)Math.Max(0, (talk.EndedAt!.Value - talk.StartedAt).TotalMilliseconds);
             realtime.Publish(
-                await GetOpenUsersAsync(connection, talk.StoreCode, cancellationToken),
+                talk.Recipient == null
+                    ? await GetOpenUsersAsync(connection, talk.StoreCode, cancellationToken)
+                    : [talk.UserGuid, talk.Recipient.UserGuid],
                 ChatEvents.IntercomTalkEnded,
                 new IntercomTalkEndedEvent(talk.ConversationId, talk.Id, talk.EndReason!, durationMs));
             try
@@ -926,10 +948,14 @@ internal sealed class IntercomService(
             session?.DeviceId,
             shouldPrompt,
             (await GetOpenUsersAsync(connection, shift.StoreCode!, cancellationToken)).Count,
-            floor.Speaking(shift.StoreCode!) is { } talk ? ToDto(talk) : null);
+            session == null ? null : VisibleTalk(shift.StoreCode!, session.UserGuid));
+
+    /// <summary>这家店正在进行的说话，只给能听到它的人看。</summary>
+    private IntercomTalkDto? VisibleTalk(string storeCode, string userGuid) =>
+        floor.Speaking(storeCode) is { } talk && talk.IsVisibleTo(userGuid) ? ToDto(talk) : null;
 
     private static IntercomTalkDto ToDto(Talk talk) =>
-        new(talk.Id, talk.ConversationId, new PersonDto(talk.UserGuid, talk.DisplayName), talk.StartedAt, talk.EndsAt,
+        new(talk.Id, talk.ConversationId, new PersonDto(talk.UserGuid, talk.DisplayName), talk.Recipient, talk.StartedAt, talk.EndsAt,
             TalkFloor.MaxChunkBytes);
 
     private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));

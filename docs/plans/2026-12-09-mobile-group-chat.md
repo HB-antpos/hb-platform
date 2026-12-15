@@ -591,7 +591,7 @@ App 里的开关只管显示，能不能听、能不能说由服务端决定。
 | `GET intercom/rt/current` | 原生层问现在有没有人在说 |
 | `PUT intercom/rt/push-token` | 登记苹果对讲推送令牌或谷歌推送令牌 |
 | `POST intercom/rt/leave` | 锁屏上点「离开」、通知上点「关闭对讲」 |
-| `POST intercom/rt/talk/start`、`POST intercom/rt/talk/{编号}/stop` | 抢话、让出 |
+| `POST intercom/rt/talk/start`、`POST intercom/rt/talk/{编号}/stop` | 抢话、让出。抢话可以带 `{ "toUserGuid": "…" }`（只对这个人说）或 `{ "toEveryone": true }`（对全店说）；什么都不带是锁屏 / 通知上的按钮，见「按人点名」 |
 | `POST`、`GET intercom/rt/talk/{编号}/audio` | 传声音、取声音 |
 | `POST /internal/on-shift-changed` | 主后台通知「这个人打卡有变化」。只收主服务器内网来的，另带共享密钥，Nginx 不对外转发；密钥没配或不对一律 404 |
 
@@ -630,8 +630,8 @@ App 里的开关只管显示，能不能听、能不能说由服务端决定。
 | `start({ apiBaseUrl, sessionToken, sessionId, conversationId, channelName, userGuid, labels })` | 服务端 `intercom/open` 成功后调。记下对讲令牌；苹果加入系统对讲频道，安卓挂常驻通知；把推送令牌报给 `rt/push-token` |
 | `stop()` | 只清本机、退出频道。服务端的 `intercom/close` 由 JS 自己调 |
 | `getStatus()` | 原生层认为对讲开没开着 |
-| `handleTalk({ talkId, conversationId, speakerGuid, speakerName })` | App 开着时实时连接比推送先到，JS 收到 `intercomTalk` 就转过来；和推送按 `talkId` 去重 |
-| `beginTalk()` / `endTalk()` | 按住 / 松手。先向 `rt/talk/start` 抢话语权，抢到才录 |
+| `handleTalk({ talkId, conversationId, speakerGuid, speakerName, directed })` | App 开着时实时连接比推送先到，JS 收到 `intercomTalk` 就转过来；和推送按 `talkId` 去重 |
+| `beginTalk(target)` / `endTalk()` | 按住 / 松手。先向 `rt/talk/start` 抢话语权，抢到才录 |
 
 事件：`onTalk`（开始放别人的声音，或自己抢到了）、`onTalkEnded`、`onTalkRejected`（带服务端错误码，或原生层自己的 `CHAT_INTERCOM_NATIVE_BLOCKED` / `CHAT_INTERCOM_NATIVE_FAILED`）、`onSessionEnded`（在锁屏界面 / 通知上关了、令牌作废、收到关闭推送）。
 
@@ -657,9 +657,22 @@ App 里的开关只管显示，能不能听、能不能说由服务端决定。
 - 打卡成功后的提示接在现有的 `completeAttendancePostSave` 之后，打卡结果先显示，对讲提示失败不影响打卡。
 - **苹果审核**：App 新增麦克风和后台对讲，审核员会要求演示，而现在的审核账号看不到群聊。送审前要准备两台手机的演示视频和可用的审核路径。
 
+### 按人点名（12-15 补）
+
+用户问「对讲可以指定 接收方吗？」，看过评估后定「按照建议写」。
+
+- 一次只能点**一个人**。不做多选、不做按岗位分组。点名时仍然占着本店唯一的频道，别人要等，也是最多 30 秒。
+- **怎么点**：对讲面板点「在线」，再点一个开着对讲的同事，面板上方出现「只对 Amy 说」，按住说话只有对方听到；点「改对全店说」切回来。离开对讲面板自动恢复全店，免得忘了。
+- **别人看到什么**：同店其他人收不到通知和推送，也取不到声音（`rt/current`、`intercom/state`、取声音接口都由服务端按人过滤）。在线名单里仍会看到「正在说」，这时按住说话会提示要等。
+- **对方看到什么**：锁屏和通知上写「Ben（只对你）」，App 里写「Ben 只对你说」。
+- **回话**：听完点名后 30 秒内，App 面板自动停在「只回给 Ben」；锁屏上的「对话」、安卓通知上的「说话」选不了人，也由服务端判断成只回给 Ben。过了 30 秒恢复全店。只有听点名的一方适用：自己在 App 里选了人再锁屏，锁屏上的按钮仍然是对全店说。
+- **对方没开对讲**：报 `CHAT_INTERCOM_TARGET_OFFLINE`，提示「Amy 没开对讲，没有说出去」，不会改成对全店说。
+- 没有新表：`intercom_talk_log` 不记点名给谁，点名时在听人数记 1。「谁刚点名过谁」只在内存里，服务重启就忘，恢复成对全店说。
+- 原生层要一起更新：`beginTalk(target)` 多一个参数，推送多一个 `directed`。
+
 ### 对讲第一版不做
 
-录音和回放、两家店之间对讲、一对一呼叫、店长强插、Windows 收银和大屏收银上的对讲、蓝牙耳机按键说话。
+录音和回放、两家店之间对讲、一对一呼叫（点名说话已做，见上）、店长强插、Windows 收银和大屏收银上的对讲、蓝牙耳机按键说话。
 
 ### 资料来源
 

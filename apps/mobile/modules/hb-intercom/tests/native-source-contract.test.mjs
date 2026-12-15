@@ -65,6 +65,16 @@ test("native calls only the intercom realtime endpoints with the intercom token"
   for (const source of [ktApi, ktModule, swiftSupport, swiftModule]) assert.doesNotMatch(source, /Bearer/);
 });
 
+test("a lock-screen talk never names a target, an in-app talk always does", () => {
+  // 锁屏 / 通知上选不了人：请求里不写说给谁，由服务端决定，不能误播给全店。
+  assert.match(swiftEngine, /if source == \.developerRequest \{\s*target = self\.talkTarget\.map \{ \["toUserGuid": \$0\] \} \?\? \["toEveryone": true\]/);
+  assert.match(ktService, /getBooleanExtra\(EXTRA_FROM_APP, false\) != true\) return body/);
+  assert.match(ktService, /serviceAction\(1, ACTION_TALK_START/);
+  // 点名时两端都要在锁屏 / 通知上注明
+  assert.match(swiftEngine, /pushPayload\["directed"\] as\? String == "true"/);
+  assert.match(ktPush, /data\["directed"\] == "true"/);
+});
+
 test("push tokens are reported with the kinds the chat service accepts", () => {
   assert.match(ktPush, /put\("kind", "fcm"\)/);
   assert.match(swiftEngine, /"kind": "apns-ptt"/);

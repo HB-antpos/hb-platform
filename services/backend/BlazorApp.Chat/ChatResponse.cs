@@ -59,6 +59,9 @@ public static class ChatErrorCodes
     /// <summary>有人正在说话，消息里写明是谁。</summary>
     public const string IntercomBusy = "CHAT_INTERCOM_BUSY";
 
+    /// <summary>点名要找的人没开对讲（或者已经下班）。不会改成对全店说。</summary>
+    public const string IntercomTargetOffline = "CHAT_INTERCOM_TARGET_OFFLINE";
+
     /// <summary>这次说话已经结束（松手、说满 30 秒或被关），手机停止录音。</summary>
     public const string IntercomNotSpeaking = "CHAT_INTERCOM_NOT_SPEAKING";
 

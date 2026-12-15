@@ -7,7 +7,7 @@ struct HBIntercomStartOptions: Record {
   @Field var conversationId: String = ""
   @Field var channelName: String = ""
   @Field var userGuid: String = ""
-  // 安卓常驻通知上的字；iOS 的锁屏界面是系统画的，用不到。
+  // 安卓常驻通知上的字；iOS 的锁屏界面是系统画的，只用得到 directed。
   @Field var labels: [String: String] = [:]
 }
 
@@ -16,6 +16,7 @@ struct HBIntercomTalkNotice: Record {
   @Field var conversationId: String = ""
   @Field var speakerGuid: String = ""
   @Field var speakerName: String = ""
+  @Field var directed: Bool = false
 }
 
 /// JS 这边的入口。对讲开没开、谁能说话都由群聊服务定，这里只管这台手机的频道和声音。
@@ -48,7 +49,8 @@ public class HBIntercomModule: Module {
         sessionId: options.sessionId,
         conversationId: options.conversationId,
         channelName: options.channelName,
-        userGuid: options.userGuid
+        userGuid: options.userGuid,
+        directedLabel: options.labels["directed"] ?? ""
       )
       HBIntercomEngine.shared.start(session) { error in
         if let error {
@@ -72,13 +74,15 @@ public class HBIntercomModule: Module {
     AsyncFunction("handleTalk") { (talk: HBIntercomTalkNotice) in
       HBIntercomEngine.shared.handleTalk(
         talkId: talk.talkId, conversationId: talk.conversationId,
-        speakerGuid: talk.speakerGuid, speakerName: talk.speakerName, fromPush: false
+        speakerGuid: talk.speakerGuid, speakerName: talk.speakerName,
+        directed: talk.directed, fromPush: false
       )
     }
 
     // 调用前 JS 要先拿到麦克风权限。结果从 onTalk / onTalkRejected 事件回来。
-    AsyncFunction("beginTalk") {
-      HBIntercomEngine.shared.beginTalk()
+    // target 是说给谁听，nil 是全店。
+    AsyncFunction("beginTalk") { (target: String?) in
+      HBIntercomEngine.shared.beginTalk(to: target)
     }
 
     AsyncFunction("endTalk") {

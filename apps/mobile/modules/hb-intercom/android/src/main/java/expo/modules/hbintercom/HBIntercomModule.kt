@@ -21,6 +21,7 @@ internal class TalkNoticeRecord : Record {
   @Field var conversationId: String = ""
   @Field var speakerGuid: String = ""
   @Field var speakerName: String = ""
+  @Field var directed: Boolean = false
 }
 
 /** JS 这边的入口。对讲开没开、谁能说话都由群聊服务定，这里只管这台手机的声音和通知。 */
@@ -77,14 +78,16 @@ class HBIntercomModule : Module() {
     // App 开着时实时连接比推送先到：JS 收到「有人开始说话」就转过来，和推送按 talkId 去重。
     AsyncFunction("handleTalk") { talk: TalkNoticeRecord ->
       HBIntercomPush.handleTalk(
-        context, talk.talkId, talk.conversationId, talk.speakerGuid, talk.speakerName, endsAtMs = null,
+        context, talk.talkId, talk.conversationId, talk.speakerGuid, talk.speakerName, talk.directed,
+        endsAtMs = null,
       )
     }
 
     // 调用前 JS 要先拿到录音权限。结果从 onTalk / onTalkRejected 事件回来。
-    AsyncFunction("beginTalk") {
+    // target 是说给谁听，null 是全店。
+    AsyncFunction("beginTalk") { target: String? ->
       if (HBIntercomStore.load(context) == null) throw IllegalStateException("Intercom is not started")
-      HBIntercomService.beginTalk(context)
+      HBIntercomService.beginTalk(context, target)
     }
 
     AsyncFunction("endTalk") {

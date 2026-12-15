@@ -12,9 +12,11 @@ export type HBIntercomStartOptions = Readonly<{
   userGuid: string;
   /**
    * 安卓常驻通知上的字，按当前语言传（原生层没有 App 的翻译表）。
-   * iOS 的锁屏界面是系统画的，用不到。
+   * iOS 的锁屏界面是系统画的，只用得到 directed。
    */
   labels?: Readonly<{
+    /** 有人点名只对我说时显示的名字，例如「{name}（只对你）」。两端都用。 */
+    directed?: string;
     /** 通知类别的名字，例如「对讲」。 */
     channel?: string;
     /** 平时的标题，例如「对讲已开启」。 */
@@ -23,6 +25,8 @@ export type HBIntercomStartOptions = Readonly<{
     speaking?: string;
     /** 自己正在说话时的标题。 */
     talking?: string;
+    /** 自己正在只对某个人说时的标题，{name} 会换成对方的名字。 */
+    talkingTo?: string;
     /** 按钮：开始说话。 */
     talk?: string;
     /** 按钮：说完了。 */
@@ -46,7 +50,12 @@ export type HBIntercomTalkNotice = Readonly<{
   conversationId: string;
   speakerGuid: string;
   speakerName: string;
+  /** 点名只对我说。 */
+  directed: boolean;
 }>;
+
+/** 按住说话时说给谁听：某个人的账号编号；null 是全店。 */
+export type HBIntercomTalkTarget = string | null;
 
 export type HBIntercomTalkEvent = Readonly<{
   talkId: string;
@@ -54,13 +63,17 @@ export type HBIntercomTalkEvent = Readonly<{
   speakerName: string;
   /** true = 自己抢到了话语权，正在录音上传；false = 正在放别人的声音。 */
   mine: boolean;
+  /** 点名说的：自己说时是只对某个人说，听时是只对我说。 */
+  directed: boolean;
+  /** 自己点名说时对方的名字，其它情况是空字符串。 */
+  recipientName: string;
 }>;
 
 export type HBIntercomTalkEndedEvent = Readonly<{ talkId: string; mine: boolean }>;
 
 export type HBIntercomTalkRejectedEvent = Readonly<{
   /**
-   * 服务端的错误码（CHAT_INTERCOM_BUSY、CHAT_TOO_MANY_REQUESTS ...），或原生层自己的：
+   * 服务端的错误码（CHAT_INTERCOM_BUSY、CHAT_INTERCOM_TARGET_OFFLINE、CHAT_TOO_MANY_REQUESTS ...），或原生层自己的：
    * CHAT_INTERCOM_NATIVE_BLOCKED（没有麦克风权限 / 系统不让录）、CHAT_INTERCOM_NATIVE_FAILED（网络不通等）。
    */
   errorCode: string;

@@ -67,6 +67,14 @@ struct HBIntercomSession {
   var conversationId: String
   var channelName: String
   var userGuid: String
+  /// 有人点名只对我说时，锁屏上显示的名字，{name} 换成说话人。按 App 当时的语言存下来。
+  var directedLabel: String
+
+  func displayName(_ speakerName: String, directed: Bool) -> String {
+    if speakerName.isEmpty { return channelName }
+    return directed && directedLabel.contains("{name}")
+      ? directedLabel.replacingOccurrences(of: "{name}", with: speakerName) : speakerName
+  }
 
   /// 频道编号直接用群的编号：同一个门店群重开对讲还是同一个频道，不用先退再进。
   var channelUUID: UUID {
@@ -98,7 +106,8 @@ enum HBIntercomStore {
       sessionId: defaults.string(forKey: prefix + "sessionId") ?? "",
       conversationId: defaults.string(forKey: prefix + "conversationId") ?? "",
       channelName: defaults.string(forKey: prefix + "channelName") ?? "",
-      userGuid: defaults.string(forKey: prefix + "userGuid") ?? ""
+      userGuid: defaults.string(forKey: prefix + "userGuid") ?? "",
+      directedLabel: defaults.string(forKey: prefix + "directedLabel") ?? ""
     )
   }
 
@@ -113,11 +122,12 @@ enum HBIntercomStore {
     defaults.set(session.conversationId, forKey: prefix + "conversationId")
     defaults.set(session.channelName, forKey: prefix + "channelName")
     defaults.set(session.userGuid, forKey: prefix + "userGuid")
+    defaults.set(session.directedLabel, forKey: prefix + "directedLabel")
   }
 
   static func clear() {
     SecItemDelete(keychainQuery as CFDictionary)
-    for key in ["apiBaseUrl", "sessionId", "conversationId", "channelName", "userGuid"] {
+    for key in ["apiBaseUrl", "sessionId", "conversationId", "channelName", "userGuid", "directedLabel"] {
       defaults.removeObject(forKey: prefix + key)
     }
   }

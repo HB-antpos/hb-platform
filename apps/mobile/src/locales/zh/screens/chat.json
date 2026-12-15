@@ -235,7 +235,9 @@
       "storeClosed": "对讲 · 门店已日结",
       "elsewhere": "对讲在另一台手机上开着",
       "mineTalking": "我在说 {{elapsed}} / {{limit}}",
-      "otherTalking": "{{name}} 正在说 {{elapsed}}"
+      "otherTalking": "{{name}} 正在说 {{elapsed}}",
+      "mineTalkingTo": "我只对 {{name}} 说 {{elapsed}} / {{limit}}",
+      "otherTalkingToMe": "{{name}} 只对你说 {{elapsed}}"
     },
     "closed": {
       "byUser": "对讲已关闭，这次上班不再弹提示",
@@ -259,6 +261,10 @@
       "release": "松开结束",
       "remaining": "还剩 {{seconds}} 秒",
       "remainingListeners": "还剩 {{seconds}} 秒 · {{count}} 人在听",
+      "remainingTo": "还剩 {{seconds}} 秒 · 只有 {{name}} 在听",
+      "target": "只对 {{name}} 说",
+      "targetReply": "只回给 {{name}}",
+      "toEveryone": "改对全店说",
       "wait": "请稍等",
       "waitHint": "{{name}} 说完再按",
       "waitHintUnknown": "对方说完再按",
@@ -272,6 +278,8 @@
       "online": "在线",
       "speaking": "正在说",
       "off": "没开对讲",
+      "pickHint": "点一个在线的同事，只对这个人说",
+      "pickAction": "只对 {{name}} 说",
       "empty": "现在没有人在班",
       "speaker": "没接耳机时外放，接上耳机走耳机"
     },
@@ -294,6 +302,8 @@
       "status": "对讲已开启",
       "speaking": "{name} 正在说",
       "talking": "正在说话",
+      "directed": "{name}（只对你）",
+      "talkingTo": "只对 {name} 说",
       "talk": "说话",
       "finish": "说完",
       "close": "关闭对讲"
@@ -301,6 +311,8 @@
     "errors": {
       "busy": "有人正在说，说完再按",
       "busyNamed": "{{name}} 正在说，说完再按",
+      "targetOffline": "对方没开对讲，没有说出去",
+      "targetOfflineNamed": "{{name}} 没开对讲，没有说出去",
       "notAvailable": "现在用不了对讲，请刷新后再试",
       "unconfirmed": "暂时确认不了是否在班，请稍后再试",
       "startFailed": "对讲没开起来，请再试一次",

@@ -9,6 +9,18 @@ export interface IntercomTalk {
   conversationId: string;
   speakerGuid: string;
   speakerName: string;
+  /** 点名说的：自己说时只对某个人，听时只对我。别人之间的点名服务端不会告诉这台手机。 */
+  directed: boolean;
+  /** 点名说给谁的名字；对全店说时为空。 */
+  recipientName: string;
+}
+
+/** 按住说话时只对谁说。没有就是对全店说。 */
+export interface IntercomTarget {
+  userGuid: string;
+  displayName: string;
+  /** true = 对方刚点名对我说过，自动停在「只回给他」，过 30 秒恢复全店；false = 自己在名单里选的。 */
+  reply: boolean;
 }
 
 export interface IntercomState {
@@ -57,6 +69,8 @@ export interface IntercomLiveTalk extends IntercomTalk {
 
 /** 一次最多说这么久，和服务端 TalkFloor 的上限一致；到点由服务端收回。 */
 export const INTERCOM_MAX_TALK_MS = 30_000;
+/** 被点名以后这么久之内默认只回给对方，和服务端 TalkFloor.ReplyWindow 一致（锁屏上的按钮由服务端判断）。 */
+export const INTERCOM_REPLY_MS = 30_000;
 /** 剩这么久时提醒一次。 */
 export const INTERCOM_WARN_REMAINING_MS = 5_000;
 
@@ -90,7 +104,15 @@ export function normalizeIntercomTalk(value: unknown): IntercomTalk | null {
   const conversationId = asText(raw?.conversationId);
   const speakerGuid = asText(speaker?.userGuid);
   if (!talkId || !conversationId || !speakerGuid) return null;
-  return { talkId, conversationId, speakerGuid, speakerName: asText(speaker?.displayName) ?? "" };
+  const recipient = asRaw(raw?.recipient);
+  return {
+    talkId,
+    conversationId,
+    speakerGuid,
+    speakerName: asText(speaker?.displayName) ?? "",
+    directed: recipient !== null,
+    recipientName: asText(recipient?.displayName) ?? "",
+  };
 }
 
 export function normalizeIntercomState(value: unknown): IntercomState {
@@ -170,6 +192,12 @@ export const toLiveTalk = (talk: IntercomTalk, myGuid: string, nowMs: number): I
   mine: isSameUser(talk.speakerGuid, myGuid),
   sinceMs: nowMs,
 });
+
+/** 一句话结束后说话对象停在谁身上：别人点名对我说的，默认只回给他；自己在名单里选了人的不动。 */
+export const targetAfterTalk = (talk: IntercomLiveTalk, current: IntercomTarget | null): IntercomTarget | null =>
+  talk.directed && !talk.mine && (!current || current.reply)
+    ? { userGuid: talk.speakerGuid, displayName: talk.speakerName, reply: true }
+    : current;
 
 /** 对讲在这台手机上开着：服务端说开着，而且记的是这台手机。 */
 export const isIntercomOpenHere = (state: IntercomState | undefined, deviceId: string | null): boolean =>
@@ -270,6 +298,7 @@ export const closeReasonKey = (reason: string | null): string | null => (reason 
 
 const TALK_REJECT_KEYS: Record<string, string> = {
   CHAT_INTERCOM_BUSY: "intercom.errors.busy",
+  CHAT_INTERCOM_TARGET_OFFLINE: "intercom.errors.targetOffline",
   CHAT_TOO_MANY_REQUESTS: "errors.tooManyRequests",
   CHAT_INTERCOM_NATIVE_BLOCKED: "voice.permissionDenied",
   CHAT_INTERCOM_NATIVE_FAILED: "errors.network",

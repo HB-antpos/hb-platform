@@ -9,6 +9,7 @@ import type { ChatTranslate } from "./display";
 import { ChatError, chatErrorKey } from "./errors";
 import {
   INTERCOM_MAX_TALK_MS,
+  INTERCOM_REPLY_MS,
   applyIntercomPresence,
   closedIntercomState,
   intercomErrorKey,
@@ -20,9 +21,11 @@ import {
   normalizeIntercomTalkEnded,
   planNativeSync,
   talkRejectKey,
+  targetAfterTalk,
   toLiveTalk,
   type IntercomState,
   type IntercomTalk,
+  type IntercomTarget,
 } from "./intercom";
 import { registerIntercomLogoutHook } from "./intercom-logout-hook";
 import { loadIntercomDeviceId, loadIntercomPanel, saveIntercomPanel } from "./intercom-prefs";
@@ -101,6 +104,23 @@ async function hasMicrophone(ask: boolean): Promise<boolean> {
 
 const errorKeyOf = (error: unknown) => intercomErrorKey(error instanceof ChatError ? error.code : null, chatErrorKey(error));
 
+// ---- 说给谁听
+
+let replyTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** 只对这个人说；null 是对全店说。自动停在「只回给他」的，过 30 秒恢复全店。 */
+export function setIntercomTarget(target: IntercomTarget | null) {
+  clearTimeout(replyTimer);
+  store.setState({ target });
+  if (target?.reply) replyTimer = setTimeout(() => store.setState({ target: null }), INTERCOM_REPLY_MS);
+}
+
+/** 离开对讲面板：手指可能还按着，收不到松手，要自己结束；自己选的人也不留到下次，免得忘了还在只对一个人说。 */
+export function leaveIntercomPanel() {
+  endIntercomTalk();
+  if (store.getState().target?.reply === false) setIntercomTarget(null);
+}
+
 // ---- 谁正在说
 
 let talkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,9 +138,13 @@ function showTalk(talk: IntercomTalk, myGuid: string) {
 }
 
 function hideTalk(talkId: string) {
-  const { talk, pressing } = store.getState();
+  const { talk, pressing, target } = store.getState();
   const current = isSameId(talk?.talkId, talkId);
   if (current) clearTimeout(talkTimer);
+  if (talk && current) {
+    const next = targetAfterTalk(talk, target);
+    if (next !== target) setIntercomTarget(next);
+  }
   store.setState({
     lastEndedTalkId: talkId,
     ...(current ? { talk: null, pressing: talk?.mine ? false : pressing } : {}),
@@ -129,6 +153,7 @@ function hideTalk(talkId: string) {
 
 const clearLocal = (closedReason: string | null) => {
   clearTimeout(talkTimer);
+  setIntercomTarget(null);
   store.setState({ localSessionId: null, talk: null, pressing: false, closedReason });
 };
 
@@ -162,6 +187,8 @@ export async function openIntercom(ctx: IntercomContext, { ask }: { ask: boolean
           status: ctx.t("intercom.notification.status"),
           speaking: ctx.t("intercom.notification.speaking"),
           talking: ctx.t("intercom.notification.talking"),
+          directed: ctx.t("intercom.notification.directed"),
+          talkingTo: ctx.t("intercom.notification.talkingTo"),
           talk: ctx.t("intercom.notification.talk"),
           finish: ctx.t("intercom.notification.finish"),
           close: ctx.t("intercom.notification.close"),
@@ -216,11 +243,11 @@ export async function closeIntercom(ctx: IntercomContext): Promise<string | null
 
 export function beginIntercomTalk() {
   const native = HBIntercom;
-  const { localSessionId, pressing, talk } = store.getState();
+  const { localSessionId, pressing, talk, target } = store.getState();
   if (!native || !localSessionId || pressing || talk) return;
   store.setState({ pressing: true });
   // 抢没抢到从原生事件回来（onTalk / onTalkRejected）。
-  native.beginTalk().catch(() => {
+  native.beginTalk(target?.userGuid ?? null).catch(() => {
     store.setState({ pressing: false });
     showIntercomToast({ key: "intercom.errors.talkFailed" });
   });
@@ -318,11 +345,13 @@ export function attachIntercomNative(getContext: () => IntercomContext): () => v
     native.addListener("onTalkRejected", (event) => {
       store.setState({ pressing: false });
       void vibrate("refused");
-      const speaker = store.getState().talk;
+      const { talk: speaker, target } = store.getState();
       showIntercomToast(
         event.errorCode === "CHAT_INTERCOM_BUSY" && speaker && !speaker.mine && speaker.speakerName
           ? { key: "intercom.errors.busyNamed", params: { name: speaker.speakerName } }
-          : { key: talkRejectKey(event.errorCode) },
+          : event.errorCode === "CHAT_INTERCOM_TARGET_OFFLINE" && target?.displayName
+            ? { key: "intercom.errors.targetOfflineNamed", params: { name: target.displayName } }
+            : { key: talkRejectKey(event.errorCode) },
       );
       // 可能是没收到「有人开始说话」：重取一次，把正在说的人显示出来。
       refreshState(getContext());

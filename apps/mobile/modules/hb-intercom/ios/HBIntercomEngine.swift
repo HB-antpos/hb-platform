@@ -20,6 +20,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
     let talkId: String
     let speakerGuid: String
     let speakerName: String
+    let directed: Bool
   }
 
   private let queue = DispatchQueue(label: "hb.intercom.engine")
@@ -42,6 +43,8 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
   private var transmitting = false
   /// App 里的按钮现在是不是还按着。松手可能比系统的「开始说话」回调先到，靠它知道该不该马上停。
   private var talkRequested = false
+  /// App 里这一次按住是说给谁听，nil 是全店。
+  private var talkTarget: String?
   private var transmitRun = 0
   private var outgoingTalkId: String?
   private var recorder: HBIntercomRecorder?
@@ -195,12 +198,12 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
   /// 有人开始说话。推送和 JS（实时连接）两条路都会来，同一句只认第一次。
   /// 返回值：这一句是不是要放（推送那条路要据此决定报不报发言人）。
   @discardableResult
-  private func accept(talkId: String, conversationId: String, speakerGuid: String, speakerName: String) -> Bool {
+  private func accept(talkId: String, conversationId: String, speakerGuid: String, speakerName: String, directed: Bool) -> Bool {
     guard let session, session.conversationId.caseInsensitiveCompare(conversationId) == .orderedSame,
       session.userGuid.caseInsensitiveCompare(speakerGuid) != .orderedSame,
       !transmitting, playingTalkId == nil, claim(talkId)
     else { return false }
-    let talk = Talk(talkId: talkId, speakerGuid: speakerGuid, speakerName: speakerName)
+    let talk = Talk(talkId: talkId, speakerGuid: speakerGuid, speakerName: speakerName, directed: directed)
     configureAudio()
     incoming = talk
     // 系统迟迟不激活音频（真机见过）：4 秒后放弃这一句并清掉发言人，否则「对话」按钮一直是灰的。
@@ -213,13 +216,15 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
     return true
   }
 
-  func handleTalk(talkId: String, conversationId: String, speakerGuid: String, speakerName: String, fromPush: Bool) {
+  func handleTalk(talkId: String, conversationId: String, speakerGuid: String, speakerName: String, directed: Bool, fromPush: Bool) {
     queue.async {
       guard let manager = self.manager, self.joined, let session = self.session,
-        self.accept(talkId: talkId, conversationId: conversationId, speakerGuid: speakerGuid, speakerName: speakerName)
+        self.accept(
+          talkId: talkId, conversationId: conversationId, speakerGuid: speakerGuid, speakerName: speakerName, directed: directed
+        )
       else { return }
       // App 在前台时可以自己报发言人，系统随后激活音频（didActivate），和推送那条路汇到一处。
-      let participant = PTParticipant(name: speakerName.isEmpty ? session.channelName : speakerName, image: nil)
+      let participant = PTParticipant(name: session.displayName(speakerName, directed: directed), image: nil)
       manager.setActiveRemoteParticipant(participant, channelUUID: session.channelUUID) { error in
         guard error != nil else { return }
         self.queue.async {
@@ -246,7 +251,10 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
         self.resumeCurrent()
       }
     }
-    emit?("onTalk", ["talkId": talkId, "speakerGuid": talk.speakerGuid, "speakerName": talk.speakerName, "mine": false])
+    emit?("onTalk", [
+      "talkId": talkId, "speakerGuid": talk.speakerGuid, "speakerName": talk.speakerName, "mine": false,
+      "directed": talk.directed, "recipientName": "",
+    ])
     let receiver = HBIntercomReceiver(
       api: HBIntercomApi(session), talkId: talkId,
       onData: { [weak self] data in
@@ -293,7 +301,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
       self?.handleTalk(
         talkId: talkId, conversationId: talk["conversationId"] as? String ?? "",
         speakerGuid: speaker?["userGuid"] as? String ?? "", speakerName: speaker?["displayName"] as? String ?? "",
-        fromPush: false
+        directed: talk["recipient"] is [String: Any], fromPush: false
       )
     }
   }
@@ -307,7 +315,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
   // ───────── 说 ─────────
 
   /// App 里按住说话。锁屏上的「对话」按钮不经过这里，直接到 didBeginTransmittingFrom。
-  func beginTalk() {
+  func beginTalk(to target: String?) {
     queue.async {
       guard let manager = self.manager, let session = self.session, self.joined else {
         self.emit?("onTalkRejected", ["errorCode": "CHAT_INTERCOM_NOT_AVAILABLE", "message": ""])
@@ -319,6 +327,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
       }
       self.configureAudio()
       self.talkRequested = true
+      self.talkTarget = target
       manager.requestBeginTransmitting(channelUUID: session.channelUUID)
     }
   }
@@ -457,6 +466,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
         }
       }
       let speakerName = pushPayload["speakerName"] as? String ?? ""
+      let directed = pushPayload["directed"] as? String == "true"
       var accepted = false
       if kind == "talk" {
         let endsAt = (pushPayload["endsAt"] as? String).flatMap(Double.init) ?? .greatestFiniteMagnitude
@@ -464,7 +474,8 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
           talkId: pushPayload["talkId"] as? String ?? "",
           conversationId: pushPayload["conversationId"] as? String ?? "",
           speakerGuid: pushPayload["speakerGuid"] as? String ?? "",
-          speakerName: speakerName
+          speakerName: speakerName,
+          directed: directed
         )
       }
       if !accepted && self.incoming == nil && self.playingTalkId == nil {
@@ -474,7 +485,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
         }
       }
       return .activeRemoteParticipant(
-        PTParticipant(name: speakerName.isEmpty ? session.channelName : speakerName, image: nil)
+        PTParticipant(name: session.displayName(speakerName, directed: directed), image: nil)
       )
     }
   }
@@ -522,9 +533,16 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
       let run = self.transmitRun
       let api = HBIntercomApi(session)
       // 先向服务端抢话语权；有人在说会被拒（409，消息里带对方名字）。
-      api.send("POST", "talk/start") { result in
+      // App 里按的写明说给谁；锁屏上的「对话」选不了人，什么都不写，由服务端决定（刚被点名过就只回给对方）。
+      var target: [String: Any] = [:]
+      if source == .developerRequest {
+        target = self.talkTarget.map { ["toUserGuid": $0] } ?? ["toEveryone": true]
+      }
+      api.send("POST", "talk/start", json: target) { result in
         self.queue.async {
-          let talkId = (try? result.get())?["talkId"] as? String ?? ""
+          let started = (try? result.get()) ?? nil
+          let talkId = started?["talkId"] as? String ?? ""
+          let recipient = started?["recipient"] as? [String: Any]
           guard self.transmitRun == run, self.transmitting else {
             // 等结果的时候已经松手了：抢到了也马上还回去。
             if !talkId.isEmpty { api.send("POST", "talk/\(talkId)/stop") { _ in } }
@@ -543,7 +561,10 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
           }
           _ = self.claim(talkId) // 自己这句的推送 / 实时通知不要再放一遍
           self.outgoingTalkId = talkId
-          self.emit?("onTalk", ["talkId": talkId, "speakerGuid": session.userGuid, "speakerName": "", "mine": true])
+          self.emit?("onTalk", [
+            "talkId": talkId, "speakerGuid": session.userGuid, "speakerName": "", "mine": true,
+            "directed": recipient != nil, "recipientName": recipient?["displayName"] as? String ?? "",
+          ])
           self.startRecordingIfReady()
         }
       }

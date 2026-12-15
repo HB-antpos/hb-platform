@@ -30,6 +30,7 @@ import {
   planNativeSync,
   remainingTalkSeconds,
   talkRejectKey,
+  targetAfterTalk,
   toLiveTalk,
   type IntercomState,
 } from "./intercom";
@@ -106,7 +107,11 @@ test("正在说话的人、开启的回答、在线名单、事件", () => {
     conversationId: ROOM_ID,
     speakerGuid: BEN.userGuid,
     speakerName: "Ben",
+    directed: false,
+    recipientName: "",
   });
+  const toMe = normalizeIntercomTalk({ ...rawTalk, recipient: { userGuid: "me", displayName: "Amy" } });
+  assert.deepEqual([toMe?.directed, toMe?.recipientName], [true, "Amy"]);
   assert.equal(normalizeIntercomTalk({ ...rawTalk, speaker: null }), null);
   assert.equal(normalizeIntercomTalk({ ...rawTalk, talkId: "" }), null);
   assert.equal(stateOf({ talk: rawTalk }).talk?.speakerName, "Ben");
@@ -340,4 +345,17 @@ test("接线：外壳挂提示，打卡后重取，退出登录先关对讲，�
   // 关不成就什么都不动：先让服务端关，再停本机。
   const close = runtime.slice(runtime.indexOf("export async function closeIntercom"), runtime.indexOf("// ---- 按住说话"));
   assert.ok(close.indexOf("chatApi.closeIntercom()") < close.indexOf("HBIntercom?.stop()"));
+});
+
+test("被点名以后默认只回给对方，自己选了人的不动", () => {
+  const talk = { talkId: TALK, conversationId: ROOM_ID, speakerGuid: BEN.userGuid, speakerName: "Ben", recipientName: "Amy", sinceMs: 0 };
+  const reply = { userGuid: BEN.userGuid, displayName: "Ben", reply: true };
+  const picked = { userGuid: "chloe", displayName: "Chloe", reply: false };
+  assert.deepEqual(targetAfterTalk({ ...talk, directed: true, mine: false }, null), reply);
+  assert.deepEqual(targetAfterTalk({ ...talk, directed: true, mine: false }, { ...picked, reply: true }), reply, "最近点名我的人优先");
+  assert.equal(targetAfterTalk({ ...talk, directed: true, mine: false }, picked), picked);
+  // 对全店说的、自己说的都不改说话对象。
+  assert.equal(targetAfterTalk({ ...talk, directed: false, mine: false }, null), null);
+  assert.equal(targetAfterTalk({ ...talk, directed: true, mine: true }, null), null);
+  assert.equal(talkRejectKey("CHAT_INTERCOM_TARGET_OFFLINE"), "intercom.errors.targetOffline");
 });

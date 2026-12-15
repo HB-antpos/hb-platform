@@ -1,11 +1,12 @@
 using System.Runtime.CompilerServices;
+using BlazorApp.Chat.Messages;
 
 namespace BlazorApp.Chat.Intercom;
 
 /// <summary>一次说话。声音只在内存里，说完留十几秒给晚到的手机，然后丢掉；不落盘。</summary>
 internal sealed class Talk(
     Guid id, string storeCode, Guid conversationId, Guid sessionId, string userGuid, string displayName,
-    int audience, DateTimeOffset startedAt)
+    PersonDto? recipient, int audience, DateTimeOffset startedAt)
 {
     private readonly List<byte[]> _chunks = [];
     private readonly HashSet<Guid> _listeners = [];
@@ -23,7 +24,10 @@ internal sealed class Talk(
 
     public string DisplayName { get; } = displayName;
 
-    /// <summary>开始说话时，这家店还有多少人开着对讲。</summary>
+    /// <summary>点名只对谁说；对全店说时为空。</summary>
+    public PersonDto? Recipient { get; } = recipient;
+
+    /// <summary>开始说话时，有多少人该听到：对全店说是店里其他开着对讲的人数，点名时是 1。</summary>
     public int Audience { get; } = audience;
 
     public DateTimeOffset StartedAt { get; } = startedAt;
@@ -40,9 +44,15 @@ internal sealed class Talk(
 
     public int ChunkCount => _chunks.Count;
 
+    /// <summary>这个人能不能知道、能不能听这次说话。点名时只有说的人和被点名的人可以。</summary>
+    public bool IsVisibleTo(string userGuid) =>
+        Recipient == null || SameUser(userGuid, UserGuid) || SameUser(userGuid, Recipient.UserGuid);
+
     public int HeardCount => _listeners.Count;
 
     // 以下几个方法都要在 TalkFloor 的锁里调用。
+
+    private static bool SameUser(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     public void Append(byte[] chunk, DateTimeOffset now)
     {
@@ -103,6 +113,9 @@ internal sealed class TalkFloor
     /// <summary>说完以后声音再留这么久，给晚到的手机取完。</summary>
     public static readonly TimeSpan KeepAfterEnd = TimeSpan.FromSeconds(15);
 
+    /// <summary>有人点名对我说完以后这么久之内，锁屏上按「对话」只回给他，之后恢复对全店说。</summary>
+    public static readonly TimeSpan ReplyWindow = TimeSpan.FromSeconds(30);
+
     /// <summary>一小段的上限。正常每段几百毫秒、一两 KB。</summary>
     public const int MaxChunkBytes = 32 * 1024;
 
@@ -113,22 +126,26 @@ internal sealed class TalkFloor
     private readonly Dictionary<Guid, Talk> _talks = [];
     private readonly Dictionary<string, Talk> _speaking = new(StringComparer.Ordinal);
 
+    // 「店 + 被点名的人」最近一次被谁点名、什么时候说完。说话本身十几秒就丢了，这里要单独记。
+    private readonly Dictionary<(string StoreCode, string UserGuid), (string SpeakerGuid, DateTimeOffset EndedAt)> _replies = [];
+
     /// <summary>
     /// 没人在说就开始新的一次（<c>IsNew</c>）。有人在说时返回正在说的那一次：<c>Mine</c> 为 false 表示被别人占着；
     /// 为 true 表示是这台手机自己重发了「开始」（没收到上一次的回复），还是原来那一次。
+    /// 同一台手机换了说话对象不算重发：沿用原来那一次的话，点名的话会被原来的人听到。
     /// </summary>
     public (Talk Talk, bool Mine, bool IsNew) TryStart(
-        string storeCode, Guid conversationId, Guid sessionId, string userGuid, string displayName, int audience,
-        DateTimeOffset now)
+        string storeCode, Guid conversationId, Guid sessionId, string userGuid, string displayName,
+        PersonDto? recipient, int audience, DateTimeOffset now)
     {
         lock (_gate)
         {
             if (_speaking.TryGetValue(storeCode, out var current))
             {
-                return (current, current.SessionId == sessionId, false);
+                return (current, current.SessionId == sessionId && current.Recipient?.UserGuid == recipient?.UserGuid, false);
             }
 
-            var talk = new Talk(Guid.NewGuid(), storeCode, conversationId, sessionId, userGuid, displayName, audience, now);
+            var talk = new Talk(Guid.NewGuid(), storeCode, conversationId, sessionId, userGuid, displayName, recipient, audience, now);
             _talks[talk.Id] = talk;
             _speaking[storeCode] = talk;
             return (talk, true, true);
@@ -215,6 +232,11 @@ internal sealed class TalkFloor
                 _talks.Remove(talk.Id);
             }
 
+            foreach (var (key, _) in _replies.Where(reply => now - reply.Value.EndedAt >= ReplyWindow).ToList())
+            {
+                _replies.Remove(key);
+            }
+
             return (ended, dropped);
         }
     }
@@ -224,6 +246,17 @@ internal sealed class TalkFloor
         lock (_gate)
         {
             return _speaking.GetValueOrDefault(storeCode);
+        }
+    }
+
+    /// <summary>没选人就按了「对话」时该回给谁：30 秒内点名对他说过话的人。没有就是 null，对全店说。</summary>
+    public string? ReplyTo(string storeCode, string userGuid, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            return _replies.TryGetValue((storeCode, userGuid.ToLowerInvariant()), out var reply) && now - reply.EndedAt < ReplyWindow
+                ? reply.SpeakerGuid
+                : null;
         }
     }
 
@@ -306,6 +339,11 @@ internal sealed class TalkFloor
     {
         talk.End(reason, now);
         _speaking.Remove(talk.StoreCode);
+        if (talk.Recipient != null)
+        {
+            _replies[(talk.StoreCode, talk.Recipient.UserGuid.ToLowerInvariant())] = (talk.UserGuid, now);
+        }
+
         return talk;
     }
 }

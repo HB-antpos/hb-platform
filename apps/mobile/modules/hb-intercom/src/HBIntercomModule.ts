@@ -7,6 +7,7 @@ import type {
   HBIntercomStartOptions,
   HBIntercomStatus,
   HBIntercomTalkNotice,
+  HBIntercomTalkTarget,
 } from "./HBIntercom.types";
 
 export type * from "./HBIntercom.types";
@@ -23,8 +24,11 @@ export type HBIntercomNativeModule = {
   getStatus(): Promise<HBIntercomStatus>;
   /** App 开着时实时连接比推送先到，收到「有人开始说话」就转过来；和推送按 talkId 去重。 */
   handleTalk(talk: HBIntercomTalkNotice): Promise<void>;
-  /** 按住说话。调用前要先拿到麦克风权限；抢没抢到从 onTalk / onTalkRejected 事件回来。 */
-  beginTalk(): Promise<void>;
+  /**
+   * 按住说话，说给 target 听（null 是全店）。调用前要先拿到麦克风权限；抢没抢到从 onTalk / onTalkRejected 事件回来。
+   * 锁屏和通知上的按钮不经过这里，那里选不了人，由服务端决定是回给刚点名的人还是对全店说。
+   */
+  beginTalk(target: HBIntercomTalkTarget): Promise<void>;
   /** 松手。 */
   endTalk(): Promise<void>;
 };
