@@ -96,6 +96,21 @@ test("群信息变了重取；被移出群时从列表去掉，并让打开着�
   run.done();
 });
 
+test("排班变了：只重取这个群的排班，别的不动", () => {
+  const run = setup();
+  const rosterKey = chatKeys.roster(ME.userGuid, ROOM_ID);
+  const otherKey = chatKeys.roster(ME.userGuid, "22222222-2222-2222-2222-222222222222");
+  run.client.setQueryData(rosterKey, { today: "2026-12-17", weeks: [] });
+  run.client.setQueryData(otherKey, { today: "2026-12-17", weeks: [] });
+  run.cache.handleEvent("rosterChanged", { conversationId: ROOM_ID });
+  assert.equal(run.isStale(rosterKey), true);
+  assert.equal(run.isStale(otherKey) || run.isStale(detailKey) || run.isStale(listKey), false);
+  // 看不懂的不处理。
+  run.cache.handleEvent("rosterChanged", null);
+  assert.equal(run.isStale(otherKey), false);
+  run.done();
+});
+
 test("看不懂的事件不影响已有数据", () => {
   const run = setup();
   for (const payload of [null, "x", {}, { conversationId: ROOM_ID }, { seq: 4 }]) {

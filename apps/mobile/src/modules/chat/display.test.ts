@@ -15,6 +15,7 @@ import {
   initialOf,
   isAnnouncementMatch,
   pinnedSeqOf,
+  rosterWeekOf,
   titleOf,
 } from "./display";
 import { activeMentions, findMentionTrigger, insertMention, splitMentions } from "./mentions";
@@ -61,6 +62,24 @@ test("系统消息", () => {
   assert.equal(of({ event: "member_left" }), "已离职员工 退出了群聊");
   assert.equal(of({ event: "message_pinned", actor: BEN, seq: 3 }), "Ben 置顶了一条消息");
   assert.equal(of({ event: "message_pinned", actor: ME, seq: 3 }, tEn), "You pinned a message");
+  // 排班提示带上是哪一周；英文日期是日在前。
+  assert.equal(of({ event: "roster_published", actor: BEN, weekStart: "2026-12-14" }), "Ben 发布了排班 12/14–12/20");
+  assert.equal(of({ event: "roster_updated", actor: ME, weekStart: "2026-12-28" }), "你更新了排班 12/28–1/3");
+  assert.equal(of({ event: "roster_updated", actor: BEN, weekStart: "2026-12-14" }, tEn), "Ben updated the roster 14/12–20/12");
+  assert.equal(of({ event: "roster_published", actor: BEN }), "Ben 发布了排班", "没带日期也读得通");
+});
+
+test("排班提示说的是哪一周：带了日期才给「查看」", () => {
+  const of = (payload: Record<string, unknown> | null, kind: "system" | "text" = "system") =>
+    rosterWeekOf(messageOf(9, { kind, sender: null, payload }));
+  assert.equal(of({ event: "roster_published", weekStart: "2026-12-14" }), "2026-12-14");
+  assert.equal(of({ event: "roster_updated", weekStart: "2026-12-14" }), "2026-12-14");
+  for (const weekStart of [undefined, null, 20261214, "12/14", ""]) {
+    assert.equal(of({ event: "roster_published", weekStart }), null, String(weekStart));
+  }
+  assert.equal(of({ event: "renamed", weekStart: "2026-12-14" }), null, "别的群提示不算");
+  assert.equal(of({ event: "roster_published", weekStart: "2026-12-14" }, "text"), null);
+  assert.equal(of(null), null);
 });
 
 test("「某某置顶了一条消息」指的是哪条：带了序号才能点过去", () => {

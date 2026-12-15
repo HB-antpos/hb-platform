@@ -1,6 +1,7 @@
 // 把消息、时间变成界面上的文字。文案都走多语言，这里只挑用哪一条。
 import { isSameUser } from "./messages";
 import { describePunchLine } from "./punch";
+import { describeRosterRange } from "./roster";
 import type { ChatMessage, ChatPerson, ChatReply, ConversationSummary, MessageKind } from "./types";
 
 export type ChatTranslate = (key: string, options?: Record<string, unknown>) => string;
@@ -90,6 +91,8 @@ const SYSTEM_EVENT_KEYS: Record<string, string> = {
   notice_updated: "system.noticeUpdated",
   notice_cleared: "system.noticeCleared",
   message_pinned: "system.messagePinned",
+  roster_published: "system.rosterPublished",
+  roster_updated: "system.rosterUpdated",
 };
 
 /** 「某某置顶了一条消息」这行提示指的是哪条消息；不是这种提示、或者没带序号时返回 null。 */
@@ -99,18 +102,30 @@ export function pinnedSeqOf(message: ChatMessage): number | null {
   return typeof seq === "number" && Number.isInteger(seq) && seq > 0 ? seq : null;
 }
 
+/** 「Mia 发布了排班 12/14–12/20」这行提示说的是哪一周（周一的日期）；不是排班提示、或者没带日期时返回 null。 */
+export function rosterWeekOf(message: ChatMessage): string | null {
+  if (message.kind !== "system") return null;
+  const event = payloadText(message, "event");
+  if (event !== "roster_published" && event !== "roster_updated") return null;
+  const weekStart = payloadText(message, "weekStart") ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(weekStart) ? weekStart : null;
+}
+
 /** 「Mia 把 Ava 拉进了群聊」。名字用当时记下的，改名或停用后仍然看得懂。 */
 export function describeSystemMessage(t: ChatTranslate, message: ChatMessage, myGuid: string): string {
   const key = SYSTEM_EVENT_KEYS[payloadText(message, "event") ?? ""];
   if (!key) return t("system.unknown");
   const targets = Array.isArray(message.payload?.targets) ? (message.payload.targets as ChatPerson[]) : [];
+  const rosterWeek = rosterWeekOf(message);
   return tightenSelf(
     t,
     t(key, {
       actor: nameOf(t, message.payload?.actor as ChatPerson | undefined, myGuid),
       targets: targets.map((person) => nameOf(t, person, myGuid, "meInline")).join(t("listSeparator")),
       name: payloadText(message, "name") ?? "",
-    }),
+      // 只有排班提示用得上。
+      range: rosterWeek ? describeRosterRange(t, rosterWeek) : "",
+    }).trimEnd(),
   );
 }
 

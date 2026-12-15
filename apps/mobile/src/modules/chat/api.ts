@@ -9,6 +9,7 @@ import {
   type IntercomState,
 } from "./intercom";
 import type { FetchMessagePage } from "./messages";
+import { normalizeRoster, type RosterView } from "./roster";
 import {
   normalizeAttachmentUrl,
   normalizeConversationDetail,
@@ -168,6 +169,11 @@ export function createChatApi(http: ChatHttp) {
 
     async detail(conversationId: string, signal?: AbortSignal): Promise<ConversationDetail> {
       return normalizeConversationDetail(await http({ method: "get", path: room(conversationId), signal }));
+    },
+
+    /** 门店群顶上的排班：本周和下周。还没同步过排班的店 weeks 是空的。 */
+    async roster(conversationId: string, signal?: AbortSignal): Promise<RosterView> {
+      return normalizeRoster(await http({ method: "get", path: `${room(conversationId)}/roster`, signal }));
     },
 
     async messages(conversationId: string, query: Parameters<FetchMessagePage>[0], signal?: AbortSignal): Promise<MessagePage> {

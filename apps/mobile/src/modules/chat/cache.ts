@@ -128,6 +128,12 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
           cache.removeConversation(conversationId);
           // 正开着这个群的话，重取会得到「群不存在」，聊天页据此提示并退出。
           void refresh(chatKeys.detail(userGuid, conversationId));
+          return;
+        }
+        case "rosterChanged": {
+          // 正开着这个门店群就马上重取，顶上那一行跟着变；没开着的标成过期，下次进群再取。
+          const conversationId = normalizeConversationEvent(payload);
+          if (conversationId) void refresh(chatKeys.roster(userGuid, conversationId));
         }
       }
     },

@@ -12,6 +12,7 @@ import {
   describeRoomTime,
   describeSystemMessage,
   pinnedSeqOf,
+  rosterWeekOf,
   type ChatTranslate,
 } from "./display";
 import { splitMentions } from "./mentions";
@@ -37,6 +38,8 @@ export interface RoomRowContext {
   onToggleVoice: (message: ChatMessage, attachment: AttachmentInfo) => void;
   /** 点「某某置顶了一条消息」：跳到被置顶的那条。 */
   onJumpTo: (seq: number) => void;
+  /** 点排班提示后面的「查看」。没有排班可看（不是门店群、还没同步过）时为空，提示就只是一行字。 */
+  onOpenRoster?: () => void;
 }
 
 interface RoomRowProps {
@@ -69,6 +72,15 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
     case "notice": {
       const text = row.message.kind === "system" ? describeSystemMessage(t, row.message, myGuid) : describeRecalled(t, row.message, myGuid);
       const pinnedSeq = pinnedSeqOf(row.message);
+      if (rosterWeekOf(row.message) && context.onOpenRoster) {
+        // 「Mia 发布了排班 12/14–12/20 查看」：点「查看」打开排班弹层。
+        return (
+          <Text style={styles.center}>
+            {text}{" "}
+            <Text accessibilityRole="button" onPress={context.onOpenRoster} style={styles.centerLink}>{t("roster.view")}</Text>
+          </Text>
+        );
+      }
       // 「某某置顶了一条消息」点一下跳到那条；别的提示不能点。
       return pinnedSeq === null ? (
         <Text style={styles.center}>{text}</Text>
@@ -237,6 +249,7 @@ function Bubble({
 }
 
 const styles = StyleSheet.create({
+  centerLink: { color: HB_COLORS.action, fontWeight: "600" },
   center: {
     alignSelf: "center",
     textAlign: "center",
