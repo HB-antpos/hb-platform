@@ -61,20 +61,21 @@ public sealed class HelpFaqTests : IDisposable
     // ===================== 种子导入 =====================
 
     [Fact]
-    public void 嵌入资源种子_解析出11组45问且字段完整()
+    public void 嵌入资源种子_分组与问答数量正确且字段完整()
     {
         var plan = HelpFaqSeedImporter.Parse(HelpFaqSeedImporter.ReadEmbeddedSeedJson(), Now);
 
-        Assert.Equal(11, plan.Groups.Count);
+        Assert.Equal(18, plan.Groups.Count);
         Assert.Equal(6, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Pos));
+        Assert.Equal(7, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Tablet));
         Assert.Equal(5, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Mobile));
-        Assert.Equal(48, plan.Questions.Count);
+        Assert.Equal(78, plan.Questions.Count);
 
         var groupGuids = plan.Groups.Select(g => g.GroupGUID).ToHashSet();
-        Assert.Equal(11, groupGuids.Count);
-        Assert.Equal(48, plan.Questions.Select(q => q.QuestionGUID).Distinct().Count());
+        Assert.Equal(18, groupGuids.Count);
+        Assert.Equal(78, plan.Questions.Select(q => q.QuestionGUID).Distinct().Count());
         // Code 即锚点：全局唯一。
-        Assert.Equal(48, plan.Questions.Select(q => q.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(78, plan.Questions.Select(q => q.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         foreach (var group in plan.Groups)
         {
@@ -314,14 +315,16 @@ public sealed class HelpFaqTests : IDisposable
     }
 
     [Fact]
-    public async Task 公开服务_只认pos与mobile两个Tab_未知Tab被忽略()
+    public async Task 公开服务_各Tab输出到自己的列表_未知Tab被忽略()
     {
         var pos = AddGroup(HelpFaqTabs.Pos, "p", "收银", "POS", 0);
+        var tablet = AddGroup(HelpFaqTabs.Tablet, "t", "平板", "Tablet", 0);
         var mobile = AddGroup(HelpFaqTabs.Mobile, "m", "移动", "Mobile", 0);
         var alien = AddGroup("web", "w", "网页", "Web", 0);
-        await InsertGroupsAsync(pos, mobile, alien);
+        await InsertGroupsAsync(pos, tablet, mobile, alien);
         await InsertQuestionsAsync(
             AddQuestion(pos, "qp", HelpFaqStatuses.Published, 0),
+            AddQuestion(tablet, "qt", HelpFaqStatuses.Published, 0),
             AddQuestion(mobile, "qm", HelpFaqStatuses.Published, 0),
             AddQuestion(alien, "qw", HelpFaqStatuses.Published, 0)
         );
@@ -329,6 +332,7 @@ public sealed class HelpFaqTests : IDisposable
         var snapshot = await CreateService().GetPublishedAsync();
 
         Assert.Equal("qp", Assert.Single(Assert.Single(snapshot.Data.Tabs.Pos).Questions).Id);
+        Assert.Equal("qt", Assert.Single(Assert.Single(snapshot.Data.Tabs.Tablet).Questions).Id);
         Assert.Equal("qm", Assert.Single(Assert.Single(snapshot.Data.Tabs.Mobile).Questions).Id);
         Assert.DoesNotContain("qw", JsonSerializer.Serialize(snapshot.Data, ProductionJsonOptions), StringComparison.Ordinal);
     }

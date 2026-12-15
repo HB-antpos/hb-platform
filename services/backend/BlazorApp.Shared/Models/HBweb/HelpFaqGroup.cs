@@ -13,7 +13,7 @@ namespace BlazorApp.Shared.Models
         [SugarColumn(IsPrimaryKey = true, IsNullable = false, Length = 50)]
         public string GroupGUID { get; set; } = UuidHelper.GenerateUuid7();
 
-        /// <summary>所属标签页：pos（收银端）/ mobile（移动端），见 <see cref="HelpFaqTabs"/>。</summary>
+        /// <summary>所属标签页：pos（Windows 收银端）/ tablet（大屏平板）/ mobile（移动端），见 <see cref="HelpFaqTabs"/>。</summary>
         [SugarColumn(IsNullable = false, Length = 16)]
         public string Tab { get; set; } = HelpFaqTabs.Pos;
 
@@ -34,9 +34,10 @@ namespace BlazorApp.Shared.Models
     public static class HelpFaqTabs
     {
         public const string Pos = "pos";
+        public const string Tablet = "tablet";
         public const string Mobile = "mobile";
 
-        /// <summary>公开接口只认这两个 Tab，且按此顺序输出。</summary>
-        public static readonly string[] All = [Pos, Mobile];
+        /// <summary>公开接口只认这几个 Tab，且按此顺序输出。</summary>
+        public static readonly string[] All = [Pos, Tablet, Mobile];
     }
 }

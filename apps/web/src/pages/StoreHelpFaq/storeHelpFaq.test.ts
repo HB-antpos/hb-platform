@@ -89,8 +89,9 @@ for (const tab of tabs) {
   }
 }
 const countQuestions = (tab: StoreHelpFaqTab) => STORE_HELP_FAQ_GROUPS[tab].reduce((total, group) => total + group.questions.length, 0)
-// 快照当前的题数（防止快照被误截断）；刷新快照后同步更新这两个数字
-assert.equal(countQuestions('pos'), 28)
+// 快照当前的题数（防止快照被误截断）；刷新快照后同步更新这几个数字
+assert.equal(countQuestions('pos'), 29)
+assert.equal(countQuestions('tablet'), 29)
 assert.equal(countQuestions('mobile'), 20)
 
 // 编号跨分组连续，过滤后保持原编号
@@ -99,15 +100,22 @@ assert.equal(posNumbering.get('remove'), 1)
 assert.equal(posNumbering.get('hold-recall'), 4)
 assert.equal(posNumbering.get('voucher'), 7)
 assert.equal(posNumbering.get('card-failure'), 8)
-assert.equal(posNumbering.get('pos-daily-close'), 13)
-assert.equal(posNumbering.get('return-scan'), 19)
-assert.equal(posNumbering.get('scanner-double-scan'), 20)
-assert.equal(posNumbering.get('anz-terminal-unresponsive'), 22)
-assert.equal(posNumbering.get('advertisement-manage'), 24)
-assert.equal(posNumbering.get('advertisement-not-playing'), 25)
-assert.equal(posNumbering.get('app-update'), 26)
-assert.equal(posNumbering.get('remote-assist'), 27)
-assert.equal(posNumbering.get('pda-product-sync'), 28)
+// zeller-card-failure 追加在 pay 分组末尾（第 13 题），其后各题编号随之 +1
+assert.equal(posNumbering.get('zeller-card-failure'), 13)
+assert.equal(posNumbering.get('pos-daily-close'), 14)
+assert.equal(posNumbering.get('return-scan'), 20)
+assert.equal(posNumbering.get('scanner-double-scan'), 21)
+assert.equal(posNumbering.get('anz-terminal-unresponsive'), 23)
+assert.equal(posNumbering.get('advertisement-manage'), 25)
+assert.equal(posNumbering.get('advertisement-not-playing'), 26)
+assert.equal(posNumbering.get('app-update'), 27)
+assert.equal(posNumbering.get('remote-assist'), 28)
+assert.equal(posNumbering.get('pda-product-sync'), 29)
+const tabletNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.tablet)
+assert.equal(tabletNumbering.get('tablet-remove'), 1)
+assert.equal(tabletNumbering.get('tablet-zeller-card-failure'), 12)
+assert.equal(tabletNumbering.get('tablet-daily-close'), 16)
+assert.equal(tabletNumbering.get('tablet-pda-product-sync'), 29)
 const mobileNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.mobile)
 // roster-manage 追加在 people 分组末尾（第 4 题），其后各题编号随之 +1
 assert.equal(mobileNumbering.get('roster-manage'), 4)
@@ -171,6 +179,22 @@ const scannerHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '扫码�
 assert.ok(scannerHits.includes('scanner-double-scan'))
 const scannerEnHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, 'scanner sensitivity', 'en').flatMap((group) => group.questions.map((question) => question.id))
 assert.ok(scannerEnHits.includes('scanner-double-scan'))
+// Zeller 刷卡异常：收银端和平板各有一条，中英关键词都能搜到
+for (const [tab, questionId] of [['pos', 'zeller-card-failure'], ['tablet', 'tablet-zeller-card-failure']] as const) {
+  for (const [query, language] of [['zeller 未知', 'zh'], ['zeller unknown', 'en']] as const) {
+    const zellerHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS[tab], query, language).flatMap((group) => group.questions.map((question) => question.id))
+    assert.ok(zellerHits.includes(questionId), `${tab} 搜「${query}」应命中 ${questionId}`)
+  }
+}
+// 正文里「见『某某问题？』」的引用必须对得上真实标题，改标题时不会留下找不到的指引
+const faqQuestions = tabs.flatMap((tab) => STORE_HELP_FAQ_GROUPS[tab].flatMap((group) => group.questions))
+for (const [language, reference] of [['zh', /「([^「」]*？)」/g], ['en', /“([^“”]*\?)”/g]] as const) {
+  const titles = new Set(faqQuestions.map((question) => question.title[language]))
+  for (const question of STORE_HELP_FAQ_GROUPS.tablet.flatMap((group) => group.questions)) {
+    const text = [...question.steps[language], ...(question.tips?.[language] ?? [])].join('\n')
+    for (const match of text.matchAll(reference)) assert.ok(titles.has(match[1]), `${question.id} 引用的问题不存在：${match[1]}`)
+  }
+}
 assert.deepEqual(filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, 'zzz-no-match', 'en'), [])
 assert.equal(filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, '   ', 'en'), STORE_HELP_FAQ_GROUPS.mobile)
 
@@ -179,6 +203,7 @@ assert.equal(resolveStoreHelpFaqLanguage('en', 'zh-CN'), 'en')
 assert.equal(resolveStoreHelpFaqLanguage(null, 'zh-CN'), 'zh')
 assert.equal(resolveStoreHelpFaqLanguage('fr', 'en-AU'), 'en')
 assert.equal(resolveStoreHelpFaqTab('mobile'), 'mobile')
+assert.equal(resolveStoreHelpFaqTab('tablet'), 'tablet')
 assert.equal(resolveStoreHelpFaqTab('other'), 'pos')
 
 // 锚点：分享链接能定位到问题所在标签
@@ -190,6 +215,7 @@ assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'revenue-rep
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'product-report'), 'mobile')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'lay-by-continue'), 'pos')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'pos-daily-close'), 'pos')
+assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'tablet-offline-payment'), 'tablet')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'missing'), undefined)
 
 // iPad 版说明与公开联系方式：本页是 App Store 里 HB POS（iPad）的「技术支持网址」，审核方必须看得到可用邮箱
