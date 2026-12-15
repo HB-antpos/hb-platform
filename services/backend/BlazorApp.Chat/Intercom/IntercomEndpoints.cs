@@ -34,8 +34,10 @@ internal static class IntercomEndpoints
             await service.CloseAsync(http.GetChatUser(), ct);
             return ChatResponse.Ok<object?>(null);
         });
-        intercom.MapGet("/members", async (HttpContext http, IntercomService service, CancellationToken ct) =>
-            ChatResponse.Ok(await service.GetMembersAsync(http.GetChatUser(), ct)));
+        // conversationId：看哪个门店群的。不带就是在班的那家店（或者手动开着的那家）。
+        intercom.MapGet("/members", async (
+            HttpContext http, IntercomService service, Guid? conversationId, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetMembersAsync(http.GetChatUser(), conversationId, ct)));
     }
 
     /// <param name="rt">不走登录认证，每个接口自己认对讲令牌。</param>

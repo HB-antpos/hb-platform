@@ -18,7 +18,9 @@ import {
   describeIntercomBar,
   describeTalkPhase,
   formatTalkClock,
+  intercomBarOnlineCount,
   intercomErrorKey,
+  intercomOnlineCountOf,
   isIntercomOpenHere,
   normalizeIntercomChanged,
   normalizeIntercomMembers,
@@ -60,7 +62,9 @@ const rawOpen = {
   onlineCount: 4,
   talk: null,
 };
-const stateOf = (change: Omit<Partial<typeof rawOpen>, "talk"> & { talk?: unknown } = {}): IntercomState => normalizeIntercomState({ ...rawOpen, ...change });
+const stateOf = (
+  change: Omit<Partial<typeof rawOpen>, "talk"> & { talk?: unknown; manual?: unknown; otherGroups?: unknown } = {},
+): IntercomState => normalizeIntercomState({ ...rawOpen, ...change });
 const storeGroup = conversationOf({ kind: "store" });
 
 function translateOf(lng: "zh" | "en") {
@@ -81,6 +85,8 @@ test("状态：开着、没开、不可用", () => {
     shouldPrompt: false,
     onlineCount: 4,
     talk: null,
+    manual: false,
+    otherGroups: [],
   });
   const closed = stateOf({ isOpen: false, sessionId: null as unknown as string, deviceId: null as unknown as string, shouldPrompt: true });
   assert.equal(closed.isOpen, false);
@@ -162,11 +168,11 @@ test("状态条：只有本店门店群有，开关只在能用时出现", () =>
     kind: "hidden",
   }, "自己还在的别家门店群不显示");
 
-  // 没打卡：写「打卡上班后可用」，没有开关；群聊照常能看能发。
+  // 没打卡：写「打卡上班后可用」，没有开关；群聊照常能看能发。旧的服务端不给人数，也就不能点开看。
   for (const reason of ["waitingClockIn", "clockedOut"]) {
-    assert.deepEqual(bar(normalizeIntercomState({ available: false, reason })), { kind: "offDuty" });
+    assert.deepEqual(bar(normalizeIntercomState({ available: false, reason })), { kind: "offDuty", onlineCount: null });
   }
-  assert.deepEqual(bar(normalizeIntercomState({ available: false, reason: "storeClosed" })), { kind: "storeClosed" });
+  assert.deepEqual(bar(normalizeIntercomState({ available: false, reason: "storeClosed" })), { kind: "storeClosed", onlineCount: null });
   for (const reason of ["noPermission", "noStoreGroup", "accountDisabled", "groupUnavailable", null]) {
     assert.deepEqual(bar(normalizeIntercomState({ available: false, reason })), { kind: "hidden" }, String(reason));
   }
@@ -196,6 +202,69 @@ test("状态条：只有本店门店群有，开关只在能用时出现", () =>
   assert.equal(describeTalkPhase(null, true), "connecting");
   assert.equal(describeTalkPhase(mine, true), "mine");
   assert.equal(describeTalkPhase(theirs, true), "other", "按着的时候别人先抢到了");
+});
+
+test("管理员和店长没打卡也有开关；群里的人都能看谁开着对讲", () => {
+  const OTHER = "44444444-4444-4444-4444-444444444444";
+  const otherGroup = conversationOf({ kind: "store", id: OTHER });
+  const bar = (state: IntercomState, conversation = storeGroup, closedReason: string | null = null) =>
+    describeIntercomBar({ state, conversation, deviceId: PHONE, talk: null, closedReason });
+  // 编号大小写可能和群聊列表里的不一样。
+  const groups = (canOpen: boolean) => [{ conversationId: ROOM_ID.toUpperCase(), storeName: "Kotara", onlineCount: 2, canOpen }];
+
+  // 店长（主分店）、管理员没打卡：这个门店群照样有开关，开的时候带上群编号。
+  const manager = normalizeIntercomState({ available: false, reason: "waitingClockIn", otherGroups: groups(true) });
+  assert.deepEqual(manager.otherGroups, groups(true));
+  assert.deepEqual(bar(manager), { kind: "off", onlineCount: 2, elsewhere: false, reason: null });
+  assert.deepEqual(bar(manager, storeGroup, "manualExpired"), { kind: "off", onlineCount: 2, elsewhere: false, reason: "manualExpired" });
+  assert.deepEqual(bar(normalizeIntercomState({ available: false, reason: "storeClosed", otherGroups: groups(true) })).kind, "off", "日结以后也能手动开");
+
+  // 店员没打卡：没有开关，但看得到几个人开着，能点开看是谁。
+  const staff = normalizeIntercomState({ available: false, reason: "clockedOut", otherGroups: groups(false) });
+  assert.deepEqual(bar(staff), { kind: "offDuty", onlineCount: 2 });
+  assert.deepEqual(bar(normalizeIntercomState({ available: false, reason: "storeClosed", otherGroups: groups(false) })), {
+    kind: "storeClosed",
+    onlineCount: 2,
+  });
+  assert.deepEqual(bar(staff, otherGroup), { kind: "offDuty", onlineCount: null }, "服务端没提到的群不知道人数");
+  // 今天在别的店上班的店员：这个群只能看。
+  const elsewhere = stateOf({ conversationId: OTHER, isOpen: false, otherGroups: groups(false) });
+  assert.deepEqual(bar(elsewhere), { kind: "watch", onlineCount: 2 });
+  assert.deepEqual(bar(stateOf({ conversationId: OTHER })), { kind: "hidden" }, "旧的服务端：别家门店群照旧不显示");
+
+  // 管理员手动开着另一家店：那家显示开着，这家显示关着、可以切过来；一个账号同时只在一家店的频道里。
+  const manual = stateOf({ conversationId: OTHER, manual: true, otherGroups: groups(true) });
+  assert.equal(manual.manual, true);
+  assert.equal(stateOf({ manual: true, isOpen: false }).manual, false, "没开着就谈不上手动开着");
+  assert.deepEqual(bar(manual, otherGroup), { kind: "on", onlineCount: 4 });
+  assert.deepEqual(bar(manual), { kind: "off", onlineCount: 2, elsewhere: false, reason: null });
+  assert.deepEqual(bar(manual, storeGroup, "replaced"), bar(manual), "另一家还开着，这一家不写「被关掉」");
+
+  // 能不能点开看、点开前显示几个人。
+  assert.deepEqual(
+    [bar(manager), bar(staff), bar(elsewhere), bar(manual, otherGroup), bar(staff, otherGroup), bar(stateOf({ deviceId: "phone-b" }))]
+      .map(intercomBarOnlineCount),
+    [2, 2, 2, 4, null, null],
+  );
+  assert.equal(intercomBarOnlineCount({ kind: "hidden" }), null);
+
+  // 列表里「对讲 N 人」和实时的人数变化：其它门店群也算。
+  assert.deepEqual([intercomOnlineCountOf(manual, OTHER), intercomOnlineCountOf(manual, ROOM_ID), intercomOnlineCountOf(staff, ROOM_ID)], [4, 2, 2]);
+  assert.deepEqual([intercomOnlineCountOf(undefined, ROOM_ID), intercomOnlineCountOf(staff, OTHER)], [0, 0]);
+  const moved = applyIntercomPresence(staff, { conversationId: ROOM_ID, onlineCount: 5 });
+  assert.equal(moved.otherGroups[0].onlineCount, 5);
+  assert.equal(applyIntercomPresence(staff, { conversationId: OTHER, onlineCount: 9 }), staff);
+
+  // 不认识的内容不要。
+  assert.deepEqual(
+    normalizeIntercomState({ available: false, otherGroups: [null, { storeName: "x" }, { conversationId: OTHER, onlineCount: -1, canOpen: "yes" }] }).otherGroups,
+    [{ conversationId: OTHER, storeName: "", onlineCount: 0, canOpen: false }],
+  );
+  assert.deepEqual(normalizeIntercomState({ available: false, otherGroups: "x" }).otherGroups, []);
+
+  const t = translateOf("zh");
+  assert.equal(t("intercom.bar.offDutyOnline", { count: 2 }), "对讲 2 人在线 · 打卡上班后可用");
+  assert.equal(translateOf("en")("intercom.bar.watch", { count: 2 }), "Intercom · 2 online");
 });
 
 test("读秒", () => {
@@ -235,7 +304,7 @@ test("文案：每个关闭原因、每个错误码都有中英文", () => {
   // 服务端可能给出的原因：IntercomEndReasons 里「用不了」和「被关」两段，加上主后台的在班原因。
   const dtos = server("Intercom/IntercomDtos.cs");
   const reasons = [...dtos.split("// ---- 一次说话怎么结束的")[0].matchAll(/public const string \w+ = "(\w+)";/g)].map((match) => match[1]);
-  assert.deepEqual(reasons.sort(), ["groupUnavailable", "noPermission", "noStoreGroup", "replaced", "shiftChanged", "unverified", "user"]);
+  assert.deepEqual(reasons.sort(), ["groupUnavailable", "manualExpired", "noPermission", "noStoreGroup", "replaced", "shiftChanged", "unverified", "user"]);
   for (const reason of [...reasons, "waitingClockIn", "clockedOut", "storeClosed", "accountDisabled"]) {
     const key = closeReasonKey(reason);
     // 自己关的不用另外说明。
@@ -289,17 +358,21 @@ test("接口：开启不换入口重发，状态键带账号编号", async () =>
     return request.path === "/intercom/state" ? rawOpen : null;
   });
   assert.equal((await api.intercomState()).onlineCount, 4);
-  assert.equal((await api.openIntercom(PHONE, "ios"))?.state.sessionId, SESSION);
+  assert.equal((await api.openIntercom(PHONE, "ios", null))?.state.sessionId, SESSION);
   await api.closeIntercom();
-  assert.equal((await api.intercomMembers()).length, 1);
+  assert.equal((await api.intercomMembers(ROOM_ID)).length, 1);
+  await api.openIntercom(PHONE, "android", ROOM_ID);
   assert.deepEqual(
-    requests.map(({ method, path, data, once }) => ({ method, path, data, once })),
+    requests.map(({ method, path, params, data, once }) => ({ method, path, params, data, once })),
     [
-      { method: "get", path: "/intercom/state", data: undefined, once: undefined },
-      // 重发会再开一次，把刚拿到令牌的那一次顶掉。
-      { method: "post", path: "/intercom/open", data: { deviceId: PHONE, platform: "ios" }, once: true },
-      { method: "post", path: "/intercom/close", data: undefined, once: undefined },
-      { method: "get", path: "/intercom/members", data: undefined, once: undefined },
+      { method: "get", path: "/intercom/state", params: undefined, data: undefined, once: undefined },
+      // 重发会再开一次，把刚拿到令牌的那一次顶掉。打卡后的提示不带群编号：开在班的那家店。
+      { method: "post", path: "/intercom/open", params: undefined, data: { deviceId: PHONE, platform: "ios" }, once: true },
+      { method: "post", path: "/intercom/close", params: undefined, data: undefined, once: undefined },
+      // 看哪个门店群的：群里的人不用打卡也能看。
+      { method: "get", path: "/intercom/members", params: { conversationId: ROOM_ID }, data: undefined, once: undefined },
+      // 在门店群里点的开启带上群编号：管理员、店长没打卡时，服务端靠它知道开哪家。
+      { method: "post", path: "/intercom/open", params: undefined, data: { deviceId: PHONE, platform: "android", conversationId: ROOM_ID }, once: true },
     ],
   );
   assert.deepEqual(chatKeys.intercom("u1"), ["chat", "u1", "intercom"]);

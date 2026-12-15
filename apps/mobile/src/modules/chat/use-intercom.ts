@@ -7,7 +7,8 @@ import { useChatConnectionStore } from "./connection-store";
 import { retryUnlessAnswered, useChatAccess, useMyGuid, useShouldPoll } from "./hooks";
 import {
   describeIntercomBar,
-  isIntercomOpenHere,
+  intercomBarOnlineCount,
+  isSameId,
   type IntercomBarModel,
   type IntercomLiveTalk,
   type IntercomState,
@@ -55,12 +56,13 @@ export function useIntercomState(): IntercomState | undefined {
   return enabled ? query.data : undefined;
 }
 
-export function useIntercomMembers(enabled: boolean) {
+/** 某个门店群谁开着对讲。键以 chatKeys.intercomMembers 开头，对讲事件来了按前缀一起作废。 */
+export function useIntercomMembers(conversationId: string | null) {
   const myGuid = useMyGuid();
   return useQuery({
-    queryKey: chatKeys.intercomMembers(myGuid),
-    enabled: enabled && Boolean(myGuid),
-    queryFn: ({ signal }) => chatApi.intercomMembers(signal),
+    queryKey: [...chatKeys.intercomMembers(myGuid), (conversationId ?? "").toLowerCase()],
+    enabled: Boolean(conversationId) && Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.intercomMembers(conversationId!, signal),
     retry: retryUnlessAnswered,
     refetchInterval: MEMBERS_POLL_MS,
   });
@@ -107,8 +109,8 @@ export function useIntercomActions() {
   const context = useIntercomContext();
   return useMemo(
     () => ({
-      /** 员工自己点的开启：需要时会弹麦克风权限。 */
-      open: () => openIntercom(context, { ask: true }),
+      /** 员工自己点的开启：需要时会弹麦克风权限。在门店群里点的带上群编号，打卡后的提示不带（开在班的那家）。 */
+      open: (conversationId?: string | null) => openIntercom(context, { ask: true, conversationId: conversationId ?? null }),
       /** 关闭，或者提示里的「这次不开」。返回出错时的文案键。 */
       close: () => closeIntercom(context),
     }),
@@ -123,6 +125,14 @@ export interface RoomIntercom {
   /** 这个群现在能开对讲（状态条上有开关）。 */
   usable: boolean;
   state: IntercomState | undefined;
+  /** 这个群的编号：开启、看名单时带上。 */
+  conversationId: string | null;
+  /** 这个群是哪家店。 */
+  storeName: string;
+  /** 能点开看「谁开着对讲」时是现在的人数，不能看时为空。 */
+  viewableCount: number | null;
+  /** 开着的这一次是没打卡手动开的。 */
+  manual: boolean;
 }
 
 /** 某个群的聊天页 / 群信息页要显示的对讲状态。 */
@@ -131,11 +141,33 @@ export function useRoomIntercom(conversation: Pick<ConversationSummary, "id" | "
   const deviceId = useIntercomStore((store) => store.deviceId);
   const talk = useIntercomStore((store) => store.talk);
   const closedReason = useIntercomStore((store) => store.closedReason);
+  const closedConversationId = useIntercomStore((store) => store.closedConversationId);
   return useMemo(() => {
-    const bar = describeIntercomBar({ state, conversation, deviceId, talk, closedReason });
-    const usable = bar.kind === "off" || bar.kind === "on" || bar.kind === "talking";
-    return { bar, usable, openHere: usable && isIntercomOpenHere(state, deviceId), state };
-  }, [closedReason, conversation, deviceId, state, talk]);
+    const conversationId = conversation?.id ?? null;
+    const bar = describeIntercomBar({
+      state,
+      conversation,
+      deviceId,
+      talk,
+      // 别的门店群那一次被关的原因，不写到这个群上。
+      closedReason: closedConversationId && !isSameId(closedConversationId, conversationId) ? null : closedReason,
+    });
+    const here = Boolean(state?.available && isSameId(state.conversationId, conversationId));
+    // 开在这台手机、而且就是这个群：管理员可能正开着别的店。
+    const openHere = bar.kind === "on" || bar.kind === "talking";
+    return {
+      bar,
+      usable: openHere || bar.kind === "off",
+      openHere,
+      state,
+      conversationId,
+      storeName: here
+        ? state!.storeName
+        : state?.otherGroups.find((group) => isSameId(group.conversationId, conversationId))?.storeName ?? "",
+      viewableCount: intercomBarOnlineCount(bar),
+      manual: openHere && Boolean(state?.manual),
+    };
+  }, [closedConversationId, closedReason, conversation, deviceId, state, talk]);
 }
 
 /** 这一句已经说了多久（毫秒），每 250 毫秒走一次。没人在说时是 0。 */

@@ -23,8 +23,20 @@ export interface IntercomTarget {
   reply: boolean;
 }
 
+/** 我在的其它门店群（不是「现在这一家」）：有几个人开着对讲，我能不能在里面开。 */
+export interface IntercomGroup {
+  conversationId: string;
+  storeName: string;
+  onlineCount: number;
+  /** 管理员（自己在的门店群）和店长（主分店的门店群）不用打卡也能开；开启时带上群编号。 */
+  canOpen: boolean;
+}
+
 export interface IntercomState {
-  /** 在班、有权限、这家店有门店群。为 false 时看 reason，其余各项为空。 */
+  /**
+   * 有一家店的对讲现在归我用：在班的那家（有权限、有门店群），或者管理员 / 店长没打卡手动开着的那家。
+   * 为 false 时看 reason，除 otherGroups 外各项为空。
+   */
   available: boolean;
   reason: string | null;
   storeName: string;
@@ -37,6 +49,10 @@ export interface IntercomState {
   shouldPrompt: boolean;
   onlineCount: number;
   talk: IntercomTalk | null;
+  /** 这一家是没打卡手动开着的：不会因为下班关，开满 12 小时由服务端关。 */
+  manual: boolean;
+  /** 我在的其它门店群：能看谁开着对讲。旧的服务端没有这一项，是空的。 */
+  otherGroups: IntercomGroup[];
 }
 
 export interface IntercomOpened {
@@ -95,7 +111,27 @@ const UNAVAILABLE: IntercomState = {
   shouldPrompt: false,
   onlineCount: 0,
   talk: null,
+  manual: false,
+  otherGroups: [],
 };
+
+const asCount = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+
+function normalizeIntercomGroups(value: unknown): IntercomGroup[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const raw = asRaw(item);
+    const conversationId = asText(raw?.conversationId);
+    if (!conversationId) return [];
+    return [{
+      conversationId,
+      storeName: asText(raw?.storeName) ?? "",
+      onlineCount: asCount(raw?.onlineCount),
+      canOpen: raw?.canOpen === true,
+    }];
+  });
+}
 
 export function normalizeIntercomTalk(value: unknown): IntercomTalk | null {
   const raw = asRaw(value);
@@ -118,10 +154,10 @@ export function normalizeIntercomTalk(value: unknown): IntercomTalk | null {
 export function normalizeIntercomState(value: unknown): IntercomState {
   const raw = asRaw(value);
   const conversationId = asText(raw?.conversationId);
-  if (raw?.available !== true || !conversationId) return { ...UNAVAILABLE, reason: asText(raw?.reason) };
+  const otherGroups = normalizeIntercomGroups(raw?.otherGroups);
+  if (raw?.available !== true || !conversationId) return { ...UNAVAILABLE, reason: asText(raw?.reason), otherGroups };
   const sessionId = asText(raw.sessionId);
   const isOpen = raw.isOpen === true && sessionId !== null;
-  const onlineCount = typeof raw.onlineCount === "number" && Number.isFinite(raw.onlineCount) ? raw.onlineCount : 0;
   return {
     available: true,
     reason: null,
@@ -131,8 +167,10 @@ export function normalizeIntercomState(value: unknown): IntercomState {
     sessionId: isOpen ? sessionId : null,
     deviceId: isOpen ? asText(raw.deviceId) : null,
     shouldPrompt: raw.shouldPrompt === true,
-    onlineCount: Math.max(0, Math.trunc(onlineCount)),
+    onlineCount: asCount(raw.onlineCount),
     talk: normalizeIntercomTalk(raw.talk),
+    manual: isOpen && raw.manual === true,
+    otherGroups,
   };
 }
 
@@ -174,8 +212,24 @@ export function normalizeIntercomPresence(value: unknown): IntercomPresenceEvent
 
 export const normalizeIntercomTalkEnded = (value: unknown): string | null => asText(asRaw(value)?.talkId);
 
-export const applyIntercomPresence = (state: IntercomState, event: IntercomPresenceEvent): IntercomState =>
-  state.available && isSameId(state.conversationId, event.conversationId) ? { ...state, onlineCount: event.onlineCount } : state;
+export const applyIntercomPresence = (state: IntercomState, event: IntercomPresenceEvent): IntercomState => {
+  if (state.available && isSameId(state.conversationId, event.conversationId)) return { ...state, onlineCount: event.onlineCount };
+  // 其它门店群的人数也跟着变：没打卡的管理员、店长看的就是这个。
+  return state.otherGroups.some((group) => isSameId(group.conversationId, event.conversationId))
+    ? {
+      ...state,
+      otherGroups: state.otherGroups.map((group) =>
+        isSameId(group.conversationId, event.conversationId) ? { ...group, onlineCount: event.onlineCount } : group),
+    }
+    : state;
+};
+
+/** 这个群现在有几个人开着对讲；不是门店群、或者我看不到的，是 0。 */
+export function intercomOnlineCountOf(state: IntercomState | undefined, conversationId: string): number {
+  if (!state) return 0;
+  if (state.available && isSameId(state.conversationId, conversationId)) return state.onlineCount;
+  return state.otherGroups.find((group) => isSameId(group.conversationId, conversationId))?.onlineCount ?? 0;
+}
 
 /** 员工自己关掉以后的样子：同一张上班卡不再弹提示。在线人数等服务端的事件来改。 */
 export const closedIntercomState = (state: IntercomState): IntercomState => ({
@@ -199,7 +253,7 @@ export const targetAfterTalk = (talk: IntercomLiveTalk, current: IntercomTarget 
     ? { userGuid: talk.speakerGuid, displayName: talk.speakerName, reply: true }
     : current;
 
-/** 对讲在这台手机上开着：服务端说开着，而且记的是这台手机。 */
+/** 对讲在这台手机上开着：服务端说开着，而且记的是这台手机。开在哪个群看 state.conversationId。 */
 export const isIntercomOpenHere = (state: IntercomState | undefined, deviceId: string | null): boolean =>
   Boolean(state?.available && state.isOpen && isSameId(state.deviceId, deviceId));
 
@@ -228,10 +282,12 @@ export function planNativeSync({ state, deviceId, localSessionId, nativeSessionI
 
 export type IntercomBarModel =
   | { kind: "hidden" }
-  /** 没打上班卡：写「打卡上班后可用」，没有开关。 */
-  | { kind: "offDuty" }
+  /** 没打上班卡，也不是能手动开的人：写「打卡上班后可用」，没有开关。onlineCount 为空 = 不知道这个群几个人开着。 */
+  | { kind: "offDuty"; onlineCount: number | null }
   /** 门店已经日结。 */
-  | { kind: "storeClosed" }
+  | { kind: "storeClosed"; onlineCount: number | null }
+  /** 今天在别的店上班：这个群只能看谁开着，没有开关。 */
+  | { kind: "watch"; onlineCount: number }
   | { kind: "off"; onlineCount: number; elsewhere: boolean; reason: string | null }
   | { kind: "on"; onlineCount: number }
   | { kind: "talking"; talk: IntercomLiveTalk };
@@ -245,18 +301,41 @@ export function describeIntercomBar({ state, conversation, deviceId, talk, close
   closedReason: string | null;
 }): IntercomBarModel {
   if (!state || !conversation || conversation.kind !== "store" || !conversation.isMember) return { kind: "hidden" };
+  // 「现在这一家」：在班的那家店，或者手动开着的那家。
+  if (state.available && isSameId(state.conversationId, conversation.id)) {
+    if (!isIntercomOpenHere(state, deviceId)) {
+      return { kind: "off", onlineCount: state.onlineCount, elsewhere: state.isOpen, reason: state.isOpen ? null : closedReason };
+    }
+    return talk && isSameId(talk.conversationId, conversation.id)
+      ? { kind: "talking", talk }
+      : { kind: "on", onlineCount: state.onlineCount };
+  }
+  // 我在的其它门店群。旧的服务端不给这一项，那就和以前一样。
+  const other = state.otherGroups.find((group) => isSameId(group.conversationId, conversation.id));
+  // 管理员、店长：没打卡也有开关。
+  if (other?.canOpen) return { kind: "off", onlineCount: other.onlineCount, elsewhere: false, reason: state.isOpen ? null : closedReason };
+  const onlineCount = other ? other.onlineCount : null;
   if (!state.available) {
-    if (state.reason === "waitingClockIn" || state.reason === "clockedOut") return { kind: "offDuty" };
-    return state.reason === "storeClosed" ? { kind: "storeClosed" } : { kind: "hidden" };
+    if (state.reason === "waitingClockIn" || state.reason === "clockedOut") return { kind: "offDuty", onlineCount };
+    if (state.reason === "storeClosed") return { kind: "storeClosed", onlineCount };
   }
-  // 只有今天上班的这家店的门店群有对讲；自己还在的别家门店群不显示。
-  if (!isSameId(state.conversationId, conversation.id)) return { kind: "hidden" };
-  if (!isIntercomOpenHere(state, deviceId)) {
-    return { kind: "off", onlineCount: state.onlineCount, elsewhere: state.isOpen, reason: state.isOpen ? null : closedReason };
+  return other ? { kind: "watch", onlineCount: other.onlineCount } : { kind: "hidden" };
+}
+
+/** 状态条能不能点开看「谁开着对讲」，以及点开前就知道的人数。正在说话时不让点（读秒在跳）。 */
+export function intercomBarOnlineCount(bar: IntercomBarModel): number | null {
+  switch (bar.kind) {
+    case "offDuty":
+    case "storeClosed":
+      return bar.onlineCount;
+    case "watch":
+    case "on":
+      return bar.onlineCount;
+    case "off":
+      return bar.elsewhere ? null : bar.onlineCount;
+    default:
+      return null;
   }
-  return talk && isSameId(talk.conversationId, conversation.id)
-    ? { kind: "talking", talk }
-    : { kind: "on", onlineCount: state.onlineCount };
 }
 
 // ---- 底部按住说话的按钮
@@ -291,6 +370,7 @@ const CLOSE_REASON_KEYS: Record<string, string> = {
   accountDisabled: "intercom.closed.noAccess",
   noPermission: "intercom.closed.noAccess",
   noStoreGroup: "intercom.closed.groupUnavailable",
+  manualExpired: "intercom.closed.manualExpired",
 };
 
 /** 自己关的（user）、本机清的（local）、令牌作废（sessionEnded）不用另外说明。 */
