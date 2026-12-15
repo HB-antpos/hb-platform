@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   AppState,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -30,6 +31,9 @@ import type { AttachmentInfo } from "./attachments";
 import { chatErrorKey, chatErrorKeyOfCode, isConversationGone } from "./errors";
 import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
 import { useChatAccess, useChatRoom, useConversations, useLoadAttachmentUrl, useMarkRoomRead, useMyGuid } from "./hooks";
+import { setIntercomPanel, showIntercomToast } from "./intercom-runtime";
+import { useIntercomStore } from "./intercom-store";
+import { IntercomBar, IntercomPanel } from "./intercom-views";
 import { useGoBack } from "./manage-page";
 import { activeMentions, findMentionTrigger, insertMention } from "./mentions";
 import { MentionSheet } from "./mention-sheet";
@@ -39,6 +43,7 @@ import { buildRoomRows } from "./room-rows";
 import { buildChatInfoHref, normalizeConversationId } from "./routes";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
 import { CHAT_COLORS, ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
+import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
 
 /** 自己的消息 2 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
@@ -98,6 +103,28 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const closeSheet = () => setSheet(null);
 
   const toggleVoice = useVoiceToggle(myGuid, (error) => setToast(t(chatErrorKey(error))));
+
+  // 对讲：只有今天上班的这家店的门店群有。底部停在打字还是按住说话，记住上一次的选择。
+  const intercom = useRoomIntercom(conversation);
+  const intercomPanel = useIntercomStore((state) => state.panel);
+  const intercomToast = useIntercomStore((state) => state.toast);
+  const { open: openIntercom } = useIntercomActions();
+  useEffect(() => {
+    if (!intercomToast) return;
+    setToast(t(intercomToast.key, intercomToast.params));
+    showIntercomToast(null);
+  }, [intercomToast, t]);
+  const blockedReason = describeBlocked(t, detail.data);
+  // 全员禁言只禁文字：对讲开着时底部直接是按住说话，没有「打字」。
+  const showIntercomPanel = intercom.openHere && (intercomPanel || Boolean(blockedReason));
+  const switchToIntercom = () => {
+    Keyboard.dismiss();
+    if (intercom.openHere) return setIntercomPanel(true);
+    // 关着的时候点对讲机按钮：立即开，不用再确认；开成以后底部停在按住说话。
+    void openIntercom().then((result) => {
+      if (!result.ok && result.errorKey) setToast(t(result.errorKey));
+    });
+  };
 
   const members = detail.data?.members;
   const context = useMemo<RoomRowContext>(
@@ -213,6 +240,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       {detail.data?.notice ? (
         <NoticeBar text={detail.data.notice} onPress={(notice) => setSheet({ type: "notice", text: notice })} />
       ) : null}
+      <IntercomBar intercom={intercom} onMessage={(key) => setToast(t(key))} />
       <ConnectionBar />
       <View style={styles.fill}>
         {renderList()}
@@ -223,21 +251,31 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           </Pressable>
         ) : null}
       </View>
-      <ChatComposer
-        inputRef={inputRef}
-        text={text}
-        reply={reply}
-        myGuid={myGuid}
-        blockedReason={describeBlocked(t, detail.data)}
-        onChangeText={changeText}
-        onCancelReply={() => setReply(null)}
-        onSend={send}
-        canMention={Boolean(members?.length)}
-        onMention={() => setSheet({ type: "mention", at: null })}
-        onPickPhotos={(source) => void pick(source)}
-        onVoice={sendFile}
-        onVoiceProblem={(problem) => setToast(t(problem))}
-      />
+      {showIntercomPanel ? (
+        <IntercomPanel
+          intercom={intercom}
+          canType={!blockedReason}
+          managerGuids={context.managerGuids}
+          onType={() => setIntercomPanel(false)}
+        />
+      ) : (
+        <ChatComposer
+          inputRef={inputRef}
+          text={text}
+          reply={reply}
+          myGuid={myGuid}
+          blockedReason={blockedReason}
+          onChangeText={changeText}
+          onCancelReply={() => setReply(null)}
+          onSend={send}
+          canMention={Boolean(members?.length)}
+          intercom={intercom.usable ? { active: intercom.openHere, onPress: switchToIntercom } : null}
+          onMention={() => setSheet({ type: "mention", at: null })}
+          onPickPhotos={(source) => void pick(source)}
+          onVoice={sendFile}
+          onVoiceProblem={(problem) => setToast(t(problem))}
+        />
+      )}
 
       {sheet?.type === "mention" ? (
         <MentionSheet

@@ -22,6 +22,7 @@ export function ChatComposer({
   myGuid,
   blockedReason,
   canMention,
+  intercom,
   onChangeText,
   onCancelReply,
   onSend,
@@ -37,6 +38,8 @@ export function ChatComposer({
   /** 不能发言的原因；能发时为空。 */
   blockedReason: string | null;
   canMention: boolean;
+  /** 这个群现在能用对讲时才有。active：对讲在这台手机上开着。点一下切到按住说话，没开着就先开。 */
+  intercom?: { active: boolean; onPress: () => void } | null;
   onChangeText: (text: string) => void;
   onCancelReply: () => void;
   onSend: () => void;
@@ -55,7 +58,11 @@ export function ChatComposer({
   if (blockedReason) {
     return (
       <View style={[styles.bar, { paddingBottom }]}>
-        <Text style={styles.blocked}>{blockedReason}</Text>
+        {/* 全员禁言只禁文字，不禁对讲。 */}
+        <View style={styles.blockedLine}>
+          <Text style={styles.blocked}>{blockedReason}</Text>
+          {intercom ? <IntercomButton {...intercom} /> : null}
+        </View>
       </View>
     );
   }
@@ -133,6 +140,8 @@ export function ChatComposer({
               >
                 <MaterialCommunityIcons name="send" size={20} color={HB_COLORS.white} />
               </Pressable>
+            ) : intercom ? (
+              <IntercomButton {...intercom} />
             ) : null}
           </>
         )}
@@ -227,6 +236,20 @@ function HoldToTalk({ onRecorded, onProblem }: { onRecorded: (file: AttachmentFi
   );
 }
 
+function IntercomButton({ active, onPress }: { active: boolean; onPress: () => void }) {
+  const { t } = useAppTranslation("chat");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t(active ? "intercom.panel.switchTo" : "intercom.panel.turnOn")}
+      onPress={onPress}
+      style={({ pressed }) => [styles.intercom, active && styles.intercomActive, pressed && styles.pressed]}
+    >
+      <MaterialCommunityIcons name="radio-handheld" size={22} color={active ? HB_COLORS.success : HB_COLORS.textSecondary} />
+    </Pressable>
+  );
+}
+
 function useKeyboardVisible(): boolean {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -251,7 +274,10 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: HB_COLORS.outline,
   },
-  blocked: { paddingVertical: 11, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  blockedLine: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xxs },
+  blocked: { flex: 1, paddingVertical: 11, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  intercom: { width: 44, height: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: HB_COLORS.surfaceMuted },
+  intercomActive: { backgroundColor: "#ECFDF3" },
   replyLine: {
     flexDirection: "row",
     alignItems: "center",

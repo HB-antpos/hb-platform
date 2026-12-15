@@ -223,5 +223,88 @@
     "dissolve": "Close group",
     "dissolveTitle": "Close this group?",
     "dissolveHint": "No one will see this group any more. This can't be undone."
+  },
+  "intercom": {
+    "channel": "{{store}} intercom",
+    "tag": "Intercom {{count}}",
+    "bar": {
+      "switch": "Intercom",
+      "on": "Intercom on · {{count}} online",
+      "off": "Intercom off · {{count}} online",
+      "offDuty": "Intercom · clock in to use",
+      "storeClosed": "Intercom · store closed",
+      "elsewhere": "Intercom is on another phone",
+      "mineTalking": "You're talking {{elapsed}} / {{limit}}",
+      "otherTalking": "{{name}} is talking {{elapsed}}"
+    },
+    "closed": {
+      "byUser": "Intercom off. You won't be asked again this shift",
+      "replaced": "Intercom moved to another phone",
+      "shiftChanged": "Shift changed, intercom off",
+      "clockedOut": "Clocked out, intercom off",
+      "storeClosed": "Store closed, intercom off",
+      "groupUnavailable": "Store group unavailable, intercom off",
+      "unverified": "Shift not confirmed, intercom off",
+      "noAccess": "No intercom access, intercom off"
+    },
+    "panel": {
+      "type": "Type",
+      "online": "Online {{count}}",
+      "switchTo": "Switch to intercom",
+      "turnOn": "Turn on intercom",
+      "hold": "Hold to talk",
+      "holdHint": "Release to finish · up to 30 seconds",
+      "connecting": "Connecting",
+      "connectingHint": "Talk once connected",
+      "release": "Release",
+      "remaining": "{{seconds}}s left",
+      "remainingListeners": "{{seconds}}s left · {{count}} listening",
+      "wait": "Please wait",
+      "waitHint": "Wait for {{name}} to finish",
+      "waitHintUnknown": "Wait for them to finish",
+      "accessibilityHint": "Double tap to start talking, double tap again to finish"
+    },
+    "members": {
+      "loading": "Intercom",
+      "title": "{{count}} on intercom",
+      "subtitle": "Clocked in at {{store}} today",
+      "me": "{{name}} (me)",
+      "online": "Online",
+      "speaking": "Talking",
+      "off": "Intercom off",
+      "empty": "Nobody is on shift right now",
+      "speaker": "Plays on speaker unless headphones are connected"
+    },
+    "prompt": {
+      "banner": "Clocked in · {{store}}",
+      "title": "Turn on {{store}} intercom?",
+      "pointTalk": "Hold to talk in the store group and your team hears you right away",
+      "pointLocked": "Works with the screen locked",
+      "pointAutoOff": "Turns off when you clock out. You can turn it off any time",
+      "open": "Turn on intercom",
+      "skip": "Not this time",
+      "footnote": "Your phone will ask for microphone access the first time"
+    },
+    "info": {
+      "label": "Intercom",
+      "hint": "Hold to talk and everyone on shift at this store hears you"
+    },
+    "notification": {
+      "channel": "Intercom",
+      "status": "Intercom is on",
+      "speaking": "{name} is talking",
+      "talking": "You're talking",
+      "talk": "Talk",
+      "finish": "Finish",
+      "close": "Turn off intercom"
+    },
+    "errors": {
+      "busy": "Someone is talking. Wait until they finish",
+      "busyNamed": "{{name}} is talking. Wait until they finish",
+      "notAvailable": "Intercom isn't available right now. Refresh and try again",
+      "unconfirmed": "Couldn't confirm you're on shift. Try again shortly",
+      "startFailed": "Couldn't turn on intercom. Try again",
+      "talkFailed": "That didn't go through. Hold again"
+    }
   }
 }

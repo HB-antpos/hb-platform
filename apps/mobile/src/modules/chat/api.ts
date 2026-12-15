@@ -1,5 +1,13 @@
 // 群聊接口。路径对应 services/backend/BlazorApp.Chat/ChatEndpoints.cs。
 import type { ChatHttp } from "./http";
+import {
+  normalizeIntercomMembers,
+  normalizeIntercomOpened,
+  normalizeIntercomState,
+  type IntercomMember,
+  type IntercomOpened,
+  type IntercomState,
+} from "./intercom";
 import type { FetchMessagePage } from "./messages";
 import {
   normalizeAttachmentUrl,
@@ -42,6 +50,30 @@ export function createChatApi(http: ChatHttp) {
 
     async me(signal?: AbortSignal): Promise<ChatMe> {
       return normalizeMe(await http({ method: "get", path: "/me", signal }));
+    },
+
+    // ---- 对讲。路径对应 BlazorApp.Chat/Intercom/IntercomEndpoints.cs 的 MapApp。
+
+    /** 我现在能不能用对讲、在哪家店、开着还是关着。 */
+    async intercomState(signal?: AbortSignal): Promise<IntercomState> {
+      return normalizeIntercomState(await http({ method: "get", path: "/intercom/state", signal }));
+    },
+
+    /** 开对讲。once：重发会再开一次，把刚拿到令牌的那一次顶掉。回答不完整时返回 null。 */
+    async openIntercom(deviceId: string, platform: "ios" | "android"): Promise<IntercomOpened | null> {
+      return normalizeIntercomOpened(
+        await http({ method: "post", path: "/intercom/open", data: { deviceId, platform }, once: true }),
+      );
+    },
+
+    /** 自己关，或者提示里点「这次不开」。同一张上班卡不再弹提示。 */
+    async closeIntercom(signal?: AbortSignal): Promise<void> {
+      await http({ method: "post", path: "/intercom/close", signal });
+    },
+
+    /** 今天在这家店上班的人：开着对讲的，和在班但没开的。 */
+    async intercomMembers(signal?: AbortSignal): Promise<IntercomMember[]> {
+      return normalizeIntercomMembers(await http({ method: "get", path: "/intercom/members", signal }));
     },
 
     /** 传 conversationId 时会标出谁已经在群里。 */

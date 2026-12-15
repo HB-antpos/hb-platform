@@ -13,11 +13,13 @@ import { sortMembers } from "./directory";
 import { titleOf } from "./display";
 import { isConversationGone } from "./errors";
 import { useChatCache, useMyGuid } from "./hooks";
+import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
 import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
 import type { ConversationDetail, MyConversationSettings } from "./types";
 import { ConversationAvatar, PersonAvatar } from "./ui";
+import { useRoomIntercom } from "./use-intercom";
 
 /** 首页只露几个人，其余点进去看。 */
 const SHOWN_MEMBERS = 5;
@@ -35,6 +37,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
   const myGuid = useMyGuid();
   const { busy, run, toast } = useAction();
   const [editing, setEditing] = useState<"name" | "notice" | null>(null);
+  const intercom = useRoomIntercom(conversation);
 
   const { id, kind, isMember } = conversation;
   const isAnnouncement = kind === "announcement";
@@ -123,6 +126,15 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
             onPress={permissions.canManage || notice ? () => setEditing("notice") : undefined}
           />
         </View>
+
+        {intercom.usable ? (
+          <View style={styles.card}>
+            <Row first label={t("intercom.info.label")} hint={t("intercom.info.hint")}>
+              {/* 和聊天页顶部是同一个开关；这里只在没开成 / 没关成时提示。 */}
+              <IntercomSwitch intercom={intercom} onMessage={(key, kind) => kind === "error" && Alert.alert(t(key))} />
+            </Row>
+          </View>
+        ) : null}
 
         {isMember || (permissions.canManage && !isAnnouncement) ? (
           <View style={styles.card}>
