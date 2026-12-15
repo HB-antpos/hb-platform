@@ -81,10 +81,60 @@ internal sealed class PushWorker(
         }
     }
 
+    /// <summary>
+    /// 排班的推送：正文现成，不跟着某条消息走，所以不看读没读过，也不占「2 分钟一条」的名额。
+    /// 正在用 App 的人不推：群顶上那一行已经变了。
+    /// </summary>
+    private async Task PushCustomAsync(
+        NpgsqlConnection connection, PushJob job, CustomPush custom, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var title = await connection.QuerySingleAsync(
+            "SELECT name FROM conversation WHERE id = $1 AND dissolved_at IS NULL",
+            [job.ConversationId], reader => reader.GetString(0), cancellationToken);
+        if (title == null)
+        {
+            return;
+        }
+
+        var targets = (await connection.QueryAsync(
+                """
+                SELECT m.user_guid
+                FROM conversation_member m
+                JOIN chat_user u ON u.user_guid = m.user_guid AND u.is_enabled AND u.can_use
+                WHERE m.conversation_id = $1 AND m.left_at IS NULL AND m.user_guid <> $2
+                  AND ($3::text[] IS NULL OR m.user_guid = ANY ($3)) AND ($4 OR NOT m.notify_muted)
+                ORDER BY m.user_guid
+                """,
+                [job.ConversationId, job.ActorGuid, custom.OnlyUsers?.ToArray(), custom.IgnoreMuted],
+                reader => reader.GetString(0),
+                cancellationToken))
+            .Where(userGuid => !job.Pushed.Contains(userGuid) && !online.Contains(userGuid))
+            .ToList();
+        foreach (var chunk in targets.Chunk(MaxUsersPerCall))
+        {
+            await mainApi.SendPushAsync(
+                new MainApiPush(
+                    chunk,
+                    title,
+                    custom.Body,
+                    new Dictionary<string, string> { ["conversationId"] = job.ConversationId.ToString() },
+                    $"{custom.Key}:{chunk[0]}",
+                    (now + DeliverWithin).UtcDateTime),
+                cancellationToken);
+            job.Pushed.UnionWith(chunk);
+        }
+    }
+
     private async Task PushAsync(PushJob job, CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        if (job.Custom is { } custom)
+        {
+            await PushCustomAsync(connection, job, custom, now, cancellationToken);
+            return;
+        }
+
         var source = await connection.QuerySingleAsync(
             """
             SELECT c.name, c.kind, c.notice, msg.kind, msg.body, msg.payload::text, sender.display_name

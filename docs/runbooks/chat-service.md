@@ -220,3 +220,41 @@ scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tes
 | 重启群聊服务 | 正在说的那一句会断，对讲本身不会关 | 手机下次请求照常，令牌还有效。发版避开营业时间 |
 
 查「为什么没听到」：`intercom_talk_log` 记了谁、哪家店、几点、说了多久、当时几个人开着、几个人真的来取过声音，保留 30 天。里面没有声音。
+
+## 12. 按人禁言、置顶消息、门店群顶上的排班
+
+方案和接口约定：`docs/plans/2026-12-15-chat-mute-pin-roster.md`。
+
+### 部署时要多做的
+
+1. **跑迁移**：`0004_member_mute_and_pins`（成员表加禁言的几列、人员表加角色等级、新表 `message_pin`）和 `0005_store_roster`（新表 `store_roster`）。都只加表、加列；上一版程序不读这些，回滚镜像不用动库。
+2. **顺序**：主后台先上（人员目录多带一个角色等级，群聊服务靠它判断「不能禁言等级不低于自己的人」；旧群聊服务不认识这个字段也没事），再跑迁移、换群聊服务。反过来的话，新群聊服务拿到的等级全是 0，店长谁都禁言不了，但别的不受影响。
+3. **排班的开关在主后台**，默认关。主服务器 `master-Vite/.env`：
+
+   | 变量 | 意思 |
+   | --- | --- |
+   | `CHAT_SERVICE_ROSTER_PIN_ENABLED` | `true` 才把已发布的排班同步到门店群 |
+   | `CHAT_SERVICE_ROSTER_PIN_STORE_CODES` | 只同步这几家店，分店代码用逗号隔开；留空 = 所有分店 |
+
+   改完要重建主后台容器才生效。地址和密钥用的还是 `CHAT_SERVICE_BASE_URL`、`CHAT_SERVICE_INTERNAL_KEY`。
+4. 员工 App 也要更新到带这几项的版本。旧版 App 不认识置顶和排班的灰字提示，会显示成「群信息有变化」，收发消息不受影响。
+
+### 怎么确认
+
+| 看什么 | 期望 |
+| --- | --- |
+| 在主服务器上不带密钥调 `http://<群聊机器内网地址>:5005/internal/roster-pin` | 404 |
+| 开关打开约 1 分钟后，群聊库 `SELECT store_code, week_start, published, version, synced_at FROM store_roster ORDER BY synced_at DESC LIMIT 10;` | 有用过排班的分店的本周、下周，`synced_at` 每 30 分钟刷新一次 |
+| 店长在网页上改一格已发布的班 | 约 1 分钟后门店群顶上那一行变了；被改到的人收到一条推送 |
+
+### 常见情况
+
+| 现象 | 原因 | 怎么办 |
+| --- | --- | --- |
+| 门店群顶上没有排班那一行 | 这家店没开（开关或名单）、这周和下周都没有已发布的排班、或者超过 3 小时没对上账 | 查 `store_roster` 里这家店的 `synced_at`。很久没动：看主后台日志有没有「排班没发到群聊服务」「排班对账失败」，再查两边密钥和 `CHAT_SERVICE_BASE_URL` |
+| 排班改了，群里过了一会儿才变 | 正常：改完要等 1 分钟没有新改动才发（店长一格一格保存，免得群里刷屏）；请假批准、周一换周靠每 30 分钟的对账，最多晚 30 分钟 | 不用处理 |
+| 群里的排班和考勤页不一样 | 群里只有已发布的班，已批准请假的那天不显示 | 以考勤页为准；确实不一样就等一轮对账，还不对再查日志 |
+| 想马上停掉排班同步 | | 把 `CHAT_SERVICE_ROSTER_PIN_ENABLED` 改回 `false` 重建主后台；群里那一行最多 3 小时后自己消失。要立刻消失：群聊库 `UPDATE store_roster SET synced_at = now() - interval '1 day' WHERE store_code = '<分店代码>';`（先确认连的是群聊库、分店代码对，这条不删数据，下次对账会恢复） |
+| 想解除某个人的禁言但找不到操作的人 | | 总部的人（有 `Chat.Admin`，并且角色等级比被禁言的人高）在 App 群成员页里可以解除；店长解除不了总部禁的 |
+
+禁言、解除禁言、置顶、取消置顶都记在 `audit_log`（`member_muted`、`member_unmuted`、`message_pinned`、`message_unpinned`），保留时间同其他记录。

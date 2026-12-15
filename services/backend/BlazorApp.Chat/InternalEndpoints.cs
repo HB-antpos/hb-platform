@@ -3,12 +3,13 @@ using System.Text;
 using System.Text.Json;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.Messages;
+using BlazorApp.Chat.Roster;
 using Microsoft.Extensions.Options;
 
 namespace BlazorApp.Chat;
 
 /// <summary>
-/// 主后台在打卡事务提交后调用的接口，在 <c>/internal</c> 下，不经过 Nginx 对外转发。
+/// 主后台在打卡、改排班的事务提交后调用的接口，在 <c>/internal</c> 下，不经过 Nginx 对外转发。
 /// 密钥没配或不对一律 404，不透露有这些接口。
 /// </summary>
 internal static class InternalEndpoints
@@ -37,6 +38,17 @@ internal static class InternalEndpoints
             async (request, services, ct) =>
             {
                 await services.GetRequiredService<PunchCardService>().PostAsync(request, ct);
+                return Results.Ok();
+            });
+
+        // 一家店一周的排班（整周内容）。有人改了排班时发，另外每 30 分钟全部重发一遍对账。
+        MapPost<RosterPinRequest>(
+            app,
+            "/internal/roster-pin",
+            request => request.IsValid,
+            async (request, services, ct) =>
+            {
+                await services.GetRequiredService<RosterService>().ApplyAsync(request, ct);
                 return Results.Ok();
             });
     }

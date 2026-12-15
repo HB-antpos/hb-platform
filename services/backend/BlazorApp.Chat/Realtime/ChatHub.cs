@@ -40,6 +40,9 @@ public static class ChatEvents
     /// <summary>我已经不在这个群里，或者群解散了。</summary>
     public const string ConversationRemoved = "conversationRemoved";
 
+    /// <summary>门店群顶上的排班变了，App 重新取这个群的排班。</summary>
+    public const string RosterChanged = "rosterChanged";
+
     /// <summary>我的对讲状态变了（被关、打卡有变化、在另一台手机上开了），App 重新取对讲状态。</summary>
     public const string IntercomChanged = "intercomChanged";
 

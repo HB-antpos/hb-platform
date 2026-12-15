@@ -61,7 +61,7 @@ internal static class MessageStore
     /// <summary>写一条系统消息（谁把谁拉进了群、谁改了群名）。调用方必须已经占住会话行。</summary>
     /// <param name="name">改群名时的新名字。</param>
     /// <param name="targetSeq">置顶时被置顶那条消息的序号，App 点这行提示可以跳过去。其他事件不带这一项。</param>
-    public static async Task<MessageDto> AppendSystemAsync(
+    public static Task<MessageDto> AppendSystemAsync(
         NpgsqlConnection connection,
         Guid conversationId,
         string eventName,
@@ -70,13 +70,39 @@ internal static class MessageStore
         DateTimeOffset now,
         CancellationToken cancellationToken,
         string? name = null,
-        long? targetSeq = null)
-    {
+        long? targetSeq = null) =>
         // 名字存当时的：以后改名或停用，记录仍然看得懂。
-        var by = new PersonDto(actor.UserGuid, actor.DisplayName);
-        var payload = targetSeq is { } pinned
-            ? JsonSerializer.Serialize(new { @event = eventName, actor = by, targets, name, seq = pinned }, Json)
-            : JsonSerializer.Serialize(new { @event = eventName, actor = by, targets, name }, Json);
+        AppendSystemAsync(
+            connection, conversationId, eventName, new PersonDto(actor.UserGuid, actor.DisplayName), targets, now, cancellationToken,
+            name, targetSeq);
+
+    /// <summary>同上。操作的人只有编号和名字：排班是在主后台改的，改的人不一定能用群聊。</summary>
+    /// <param name="weekStart">排班提示说的是哪一周（周一）。其他事件不带这一项。</param>
+    public static async Task<MessageDto> AppendSystemAsync(
+        NpgsqlConnection connection,
+        Guid conversationId,
+        string eventName,
+        PersonDto actor,
+        IReadOnlyList<PersonDto> targets,
+        DateTimeOffset now,
+        CancellationToken cancellationToken,
+        string? name = null,
+        long? targetSeq = null,
+        DateOnly? weekStart = null)
+    {
+        // 每种事件自己多带的那一项，没有就不写，原有事件的内容形状不变。
+        var content = JsonSerializer.SerializeToNode(new { @event = eventName, actor, targets, name }, Json)!.AsObject();
+        if (targetSeq is { } pinned)
+        {
+            content["seq"] = pinned;
+        }
+
+        if (weekStart is { } week)
+        {
+            content["weekStart"] = week.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var payload = content.ToJsonString();
         var seq = await NextSeqAsync(connection, conversationId, cancellationToken);
         await connection.ExecuteAsync(
             "INSERT INTO message (conversation_id, seq, kind, payload, created_at) VALUES ($1, $2, 'system', $3::jsonb, $4)",

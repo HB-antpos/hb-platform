@@ -150,6 +150,7 @@ namespace BlazorApp.Api.Services.React
 
             var result = ToDto(model);
             await PopulateScheduleDisplayFieldsAsync(new List<AttendanceScheduleDto> { result });
+            await NotifyChatRosterChangedAsync(model.StoreCode, model.WorkDate);
             return ApiResponse<AttendanceScheduleDto>.OK(
                 result,
                 model.Status == "Active" ? "排班已恢复" : "排班已恢复为草稿，发布后员工可见");
