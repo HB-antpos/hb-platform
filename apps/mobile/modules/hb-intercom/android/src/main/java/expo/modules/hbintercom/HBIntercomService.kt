@@ -19,6 +19,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
+import org.json.JSONObject
 
 /**
  * 只在真正放声音或录音的那一小段时间里是前台服务，放完 / 说完就退回普通的常驻通知。
@@ -29,11 +30,13 @@ class HBIntercomService : Service() {
     @Volatile var cancelled = false
     val queue = LinkedBlockingQueue<ByteArray>()
     val recorder = HBIntercomRecorder { queue.put(it) }
+    /** 点名说时对方的名字，抢到以后才知道；通知上要写明只对谁说。 */
+    @Volatile var recipientName = ""
   }
 
   private val lock = Any()
   private var playing = false
-  private var playingSpeaker = ""
+  private var playingState = State.Listening("", false)
   private var talk: TalkRun? = null
   @Volatile private var destroyed = false
   @Volatile private var playConnection: HttpURLConnection? = null
@@ -44,14 +47,17 @@ class HBIntercomService : Service() {
     val action = intent?.action
     val session = HBIntercomStore.load(this)
     val speakerName = intent?.getStringExtra(EXTRA_SPEAKER_NAME).orEmpty()
+    val directed = intent?.getBooleanExtra(EXTRA_DIRECTED, false) == true
     // 通知和前台类型按「现在实际在干什么」来定，不能被后到的指令盖掉：自己正在说话时，
     // 上一句迟到的推送如果把类型换成 mediaPlayback，安卓 14 以上录音会被静音，通知上也没了「说完」按钮。
-    val (talkingNow, playingNow, speakerNow) = synchronized(lock) { Triple(talk != null, playing, playingSpeaker) }
+    val (talkNow, listeningNow) = synchronized(lock) { talk to (if (playing) playingState else null) }
+    val talkingNow = talkNow != null
+    val playingNow = listeningNow != null
     val wantsMicrophone = if (talkingNow) action != ACTION_TALK_STOP else action == ACTION_TALK_START && !playingNow
     val state = when {
-      wantsMicrophone -> State.Talking
-      playingNow -> State.Listening(speakerNow)
-      action == ACTION_PLAY -> State.Listening(speakerName)
+      wantsMicrophone -> State.Talking(talkNow?.recipientName.orEmpty())
+      listeningNow != null -> listeningNow
+      action == ACTION_PLAY -> State.Listening(speakerName, directed)
       else -> State.Idle
     }
     val entered = enterForeground(buildNotification(this, session, state), wantsMicrophone)
@@ -66,10 +72,15 @@ class HBIntercomService : Service() {
           intent?.getStringExtra(EXTRA_TALK_ID).orEmpty(),
           intent?.getStringExtra(EXTRA_SPEAKER_GUID).orEmpty(),
           speakerName,
+          directed,
         )
         // 没有录音权限（通知上的「说话」不经过 JS 的权限检查）：告诉界面被拒，不录。
         ACTION_TALK_START ->
-          if (wantsMicrophone && !entered) rejected("CHAT_INTERCOM_NATIVE_BLOCKED", "") else startTalking(session)
+          if (wantsMicrophone && !entered) {
+            rejected("CHAT_INTERCOM_NATIVE_BLOCKED", "")
+          } else {
+            startTalking(session, talkTarget(intent))
+          }
         ACTION_TALK_STOP -> stopTalking()
       }
     }
@@ -112,21 +123,24 @@ class HBIntercomService : Service() {
 
   // ───────── 听 ─────────
 
-  private fun startPlaying(session: IntercomSession, talkId: String, speakerGuid: String, speakerName: String) {
+  private fun startPlaying(
+    session: IntercomSession, talkId: String, speakerGuid: String, speakerName: String, directed: Boolean,
+  ) {
+    val state = State.Listening(speakerName, directed)
     synchronized(lock) {
       if (destroyed || talkId.isEmpty() || playing || talk != null || !HBIntercomRuntime.claimTalk(talkId)) return
       playing = true
-      playingSpeaker = speakerName
+      playingState = state
     }
     // 接着放下一句时服务已经在前台了，只要把通知上的名字换掉。
-    runCatching {
-      getSystemService(NotificationManager::class.java)
-        .notify(NOTIFICATION_ID, buildNotification(this, session, State.Listening(speakerName)))
-    }
+    updateNotification(session, state)
     thread(name = "hb-intercom-play") {
       HBIntercomRuntime.emit(
         "onTalk",
-        mapOf("talkId" to talkId, "speakerGuid" to speakerGuid, "speakerName" to speakerName, "mine" to false),
+        mapOf(
+          "talkId" to talkId, "speakerGuid" to speakerGuid, "speakerName" to speakerName, "mine" to false,
+          "directed" to directed, "recipientName" to "",
+        ),
       )
       try {
         val player = HBIntercomPlayer(this)
@@ -159,7 +173,17 @@ class HBIntercomService : Service() {
     val speaker = current.optJSONObject("speaker")
     val speakerGuid = speaker?.optString("userGuid").orEmpty()
     if (speakerGuid.equals(session.userGuid, ignoreCase = true)) return
-    startPlaying(session, current.optString("talkId"), speakerGuid, speaker?.optString("displayName").orEmpty())
+    startPlaying(
+      session, current.optString("talkId"), speakerGuid, speaker?.optString("displayName").orEmpty(),
+      directed = current.optJSONObject("recipient") != null,
+    )
+  }
+
+  private fun updateNotification(session: IntercomSession, state: State) {
+    runCatching {
+      getSystemService(NotificationManager::class.java)
+        .notify(NOTIFICATION_ID, buildNotification(this, session, state))
+    }
   }
 
   /** 先用长响应取；一个字节都没拿到就断了，说明中间有东西把长响应攒着不放，改成分次取。 */
@@ -202,7 +226,15 @@ class HBIntercomService : Service() {
 
   // ───────── 说 ─────────
 
-  private fun startTalking(session: IntercomSession) {
+  /** App 里按的写明说给谁；通知上的「说话」选不了人，什么都不写，由服务端决定（刚被点名过就只回给对方）。 */
+  private fun talkTarget(intent: Intent?): JSONObject {
+    val body = JSONObject()
+    if (intent?.getBooleanExtra(EXTRA_FROM_APP, false) != true) return body
+    val target = intent.getStringExtra(EXTRA_TO_USER)
+    return if (target.isNullOrEmpty()) body.put("toEveryone", true) else body.put("toUserGuid", target)
+  }
+
+  private fun startTalking(session: IntercomSession, target: JSONObject) {
     val run = TalkRun()
     synchronized(lock) {
       if (talk != null) return
@@ -218,12 +250,19 @@ class HBIntercomService : Service() {
       var talkId = ""
       try {
         // 先向服务端抢话语权；有人在说会被拒（409，消息里带对方名字）。
-        talkId = api.json("POST", "talk/start")?.optString("talkId").orEmpty()
+        val started = api.json("POST", "talk/start", target)
+        talkId = started?.optString("talkId").orEmpty()
         if (talkId.isEmpty()) throw IOException("talk/start returned no talkId")
         HBIntercomRuntime.claimTalk(talkId) // 自己这句的推送 / 实时通知不要再放一遍
+        val recipient = started?.optJSONObject("recipient")
+        run.recipientName = recipient?.optString("displayName").orEmpty()
+        if (run.recipientName.isNotEmpty() && !destroyed) updateNotification(session, State.Talking(run.recipientName))
         HBIntercomRuntime.emit(
           "onTalk",
-          mapOf("talkId" to talkId, "speakerGuid" to session.userGuid, "speakerName" to "", "mine" to true),
+          mapOf(
+            "talkId" to talkId, "speakerGuid" to session.userGuid, "speakerName" to "", "mine" to true,
+            "directed" to (recipient != null), "recipientName" to run.recipientName,
+          ),
         )
         // 上传单独一个线程：网络慢的时候不能卡住录音，否则录音缓冲会溢出丢声音。
         var failure: Exception? = null
@@ -313,8 +352,8 @@ class HBIntercomService : Service() {
 
   internal sealed class State {
     object Idle : State()
-    object Talking : State()
-    class Listening(val speakerName: String) : State()
+    class Talking(val recipientName: String) : State()
+    class Listening(val speakerName: String, val directed: Boolean) : State()
   }
 
   companion object {
@@ -324,6 +363,9 @@ class HBIntercomService : Service() {
     private const val EXTRA_TALK_ID = "talkId"
     private const val EXTRA_SPEAKER_GUID = "speakerGuid"
     private const val EXTRA_SPEAKER_NAME = "speakerName"
+    private const val EXTRA_DIRECTED = "directed"
+    private const val EXTRA_FROM_APP = "fromApp"
+    private const val EXTRA_TO_USER = "toUserGuid"
     private const val CHANNEL_ID = "hb_intercom"
     private const val NOTIFICATION_ID = 0x4842_0001
     private const val MAX_TALK_MS = 30_000L
@@ -336,15 +378,19 @@ class HBIntercomService : Service() {
     private fun intent(context: Context, action: String) =
       Intent(context, HBIntercomService::class.java).setAction(action)
 
-    internal fun play(context: Context, talkId: String, speakerGuid: String, speakerName: String) = start(
+    internal fun play(context: Context, talkId: String, speakerGuid: String, speakerName: String, directed: Boolean) = start(
       context,
       intent(context, ACTION_PLAY)
         .putExtra(EXTRA_TALK_ID, talkId)
         .putExtra(EXTRA_SPEAKER_GUID, speakerGuid)
-        .putExtra(EXTRA_SPEAKER_NAME, speakerName),
+        .putExtra(EXTRA_SPEAKER_NAME, speakerName)
+        .putExtra(EXTRA_DIRECTED, directed),
     )
 
-    internal fun beginTalk(context: Context) = start(context, intent(context, ACTION_TALK_START))
+    internal fun beginTalk(context: Context, target: String?) = start(
+      context,
+      intent(context, ACTION_TALK_START).putExtra(EXTRA_FROM_APP, true).putExtra(EXTRA_TO_USER, target),
+    )
 
     internal fun endTalk(context: Context) = start(context, intent(context, ACTION_TALK_STOP))
 
@@ -395,11 +441,22 @@ class HBIntercomService : Service() {
         },
       )
       when (state) {
-        is State.Listening -> builder.setContentTitle(
-          session.label("speaking", "{name} is talking").replace("{name}", state.speakerName),
-        )
-        State.Talking -> {
-          builder.setContentTitle(session.label("talking", "You are talking"))
+        is State.Listening -> {
+          val name = if (state.directed) {
+            session.label("directed", "{name} (only to you)").replace("{name}", state.speakerName)
+          } else {
+            state.speakerName
+          }
+          builder.setContentTitle(session.label("speaking", "{name} is talking").replace("{name}", name))
+        }
+        is State.Talking -> {
+          builder.setContentTitle(
+            if (state.recipientName.isEmpty()) {
+              session.label("talking", "You are talking")
+            } else {
+              session.label("talkingTo", "Talking only to {name}").replace("{name}", state.recipientName)
+            },
+          )
           serviceAction(2, ACTION_TALK_STOP, session.label("finish", "Done"))
         }
         State.Idle -> {

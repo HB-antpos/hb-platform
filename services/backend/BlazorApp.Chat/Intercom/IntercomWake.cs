@@ -14,7 +14,8 @@ public static class IntercomPushKinds
 }
 
 /// <summary>推送里带的内容：够原生层显示「谁在说」并去取声音，不带任何聊天内容。</summary>
-public sealed record IntercomTalkPush(Guid TalkId, Guid ConversationId, string SpeakerGuid, string SpeakerName, DateTimeOffset EndsAt);
+/// <param name="Directed">点名只对收到推送的这个人说，锁屏上的名字后面要注明。</param>
+public sealed record IntercomTalkPush(Guid TalkId, Guid ConversationId, string SpeakerGuid, string SpeakerName, bool Directed, DateTimeOffset EndsAt);
 
 /// <summary>
 /// 锁屏或在后台的手机没有实时通道，靠推送叫醒：有人开始说话时叫它来取声音，对讲被关时叫它退出频道。
@@ -40,6 +41,7 @@ internal sealed class IntercomWake(ApnsPttClient apns, FcmClient fcm, ILogger<In
             ["conversationId"] = talk.ConversationId.ToString(),
             ["speakerGuid"] = talk.SpeakerGuid,
             ["speakerName"] = talk.SpeakerName,
+            ["directed"] = talk.Directed ? "true" : "false",
             ["endsAt"] = talk.EndsAt.ToUnixTimeMilliseconds().ToString(),
         };
         foreach (var target in targets)

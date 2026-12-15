@@ -61,8 +61,9 @@ internal static class IntercomEndpoints
             return ChatResponse.Ok<object?>(null);
         });
 
-        rt.MapPost("/talk/start", async (HttpContext http, IntercomService service, CancellationToken ct) =>
-            ChatResponse.Ok(await service.StartTalkAsync(await SessionAsync(http, service, ct), ct)));
+        rt.MapPost("/talk/start", async (
+            HttpContext http, IntercomService service, StartTalkRequest? request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.StartTalkAsync(await SessionAsync(http, service, ct), request, ct)));
         rt.MapPost("/talk/{talkId:guid}/stop", async (HttpContext http, IntercomService service, Guid talkId, CancellationToken ct) =>
         {
             await service.StopTalkAsync(await SessionAsync(http, service, ct), talkId);

@@ -18,13 +18,14 @@ internal object HBIntercomPush {
     conversationId: String,
     speakerGuid: String,
     speakerName: String,
+    directed: Boolean,
     endsAtMs: Long?,
   ) {
     val session = HBIntercomStore.load(context) ?: return
     if (talkId.isEmpty() || !conversationId.equals(session.conversationId, ignoreCase = true)) return
     if (speakerGuid.equals(session.userGuid, ignoreCase = true)) return
     if (endsAtMs != null && endsAtMs < System.currentTimeMillis()) return
-    HBIntercomService.play(context, talkId, speakerGuid, speakerName)
+    HBIntercomService.play(context, talkId, speakerGuid, speakerName, directed)
   }
 
   /** 这一次对讲结束了：清掉本机记的东西、撤常驻通知、停掉正在放 / 录的。 */
@@ -88,6 +89,7 @@ class HBIntercomMessagingService : ExpoFirebaseMessagingService() {
           conversationId = data["conversationId"].orEmpty(),
           speakerGuid = data["speakerGuid"].orEmpty(),
           speakerName = data["speakerName"].orEmpty(),
+          directed = data["directed"] == "true",
           endsAtMs = data["endsAt"]?.toLongOrNull(),
         )
       }

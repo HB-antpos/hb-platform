@@ -21,8 +21,9 @@ import {
   remainingTalkSeconds,
   type IntercomMember,
   type IntercomTalkPhase,
+  type IntercomTarget,
 } from "./intercom";
-import { beginIntercomTalk, endIntercomTalk, warnTalkEnding } from "./intercom-runtime";
+import { beginIntercomTalk, endIntercomTalk, leaveIntercomPanel, setIntercomTarget, warnTalkEnding } from "./intercom-runtime";
 import { useIntercomStore } from "./intercom-store";
 import { isSameUser } from "./messages";
 import { buildChatRoomHref } from "./routes";
@@ -87,9 +88,16 @@ export function IntercomBar({ intercom, onMessage }: { intercom: RoomIntercom; o
       case "on":
         return t("intercom.bar.on", { count: bar.onlineCount });
       case "talking":
-        return bar.talk.mine
-          ? t("intercom.bar.mineTalking", { elapsed: formatTalkClock(elapsedMs), limit: formatTalkClock(INTERCOM_MAX_TALK_MS) })
-          : t("intercom.bar.otherTalking", { name: bar.talk.speakerName || t("unknownPerson"), elapsed: formatTalkClock(elapsedMs) });
+        if (bar.talk.mine) {
+          const clock = { elapsed: formatTalkClock(elapsedMs), limit: formatTalkClock(INTERCOM_MAX_TALK_MS) };
+          return bar.talk.directed
+            ? t("intercom.bar.mineTalkingTo", { ...clock, name: bar.talk.recipientName || t("unknownPerson") })
+            : t("intercom.bar.mineTalking", clock);
+        }
+        return t(bar.talk.directed ? "intercom.bar.otherTalkingToMe" : "intercom.bar.otherTalking", {
+          name: bar.talk.speakerName || t("unknownPerson"),
+          elapsed: formatTalkClock(elapsedMs),
+        });
     }
   })();
 
@@ -129,6 +137,7 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
   const insets = useSafeAreaInsets();
   const talk = useIntercomStore((state) => state.talk);
   const pressing = useIntercomStore((state) => state.pressing);
+  const target = useIntercomStore((state) => state.target);
   const [membersOpen, setMembersOpen] = useState(false);
   const elapsedMs = useTalkElapsed(talk);
   const phase = describeTalkPhase(talk, pressing);
@@ -145,12 +154,14 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
     }
   }, [elapsedMs, talk]);
 
-  // 离开聊天页时手指可能还按着：收不到松手，要自己结束。
-  useEffect(() => endIntercomTalk, []);
+  useEffect(() => leaveIntercomPanel, []);
 
   const hint = (() => {
     switch (phase) {
       case "mine":
+        if (talk?.directed) {
+          return t("intercom.panel.remainingTo", { seconds: remaining, name: talk.recipientName || t("unknownPerson") });
+        }
         // 在线人数里有自己。
         return onlineCount > 1
           ? t("intercom.panel.remainingListeners", { seconds: remaining, count: onlineCount - 1 })
@@ -166,6 +177,7 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
 
   return (
     <View style={[styles.panel, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
+      {target ? <TargetRow target={target} locked={pressing || Boolean(talk)} /> : null}
       <View style={styles.panelRow}>
         {canType ? (
           <SideButton icon="keyboard-outline" label={t("intercom.panel.type")} onPress={onType} />
@@ -184,9 +196,38 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
         <IntercomMembersSheet
           storeName={intercom.state?.storeName ?? ""}
           managerGuids={managerGuids}
+          target={target}
+          onPick={(member) => {
+            setIntercomTarget({ userGuid: member.userGuid, displayName: member.displayName, reply: false });
+            setMembersOpen(false);
+          }}
           onDismiss={() => setMembersOpen(false)}
         />
       ) : null}
+    </View>
+  );
+}
+
+/** 正停在只对一个人说。右边点一下回到全店；正在说或正在听时不能换。 */
+function TargetRow({ target, locked }: { target: IntercomTarget; locked: boolean }) {
+  const { t } = useAppTranslation("chat");
+  const name = target.displayName || t("unknownPerson");
+  return (
+    <View style={styles.target}>
+      <MaterialCommunityIcons name={target.reply ? "reply" : "account-voice"} size={18} color={HB_COLORS.action} />
+      <Text style={styles.targetText} numberOfLines={1} accessibilityLiveRegion="polite">
+        {t(target.reply ? "intercom.panel.targetReply" : "intercom.panel.target", { name })}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: locked }}
+        disabled={locked}
+        hitSlop={12}
+        onPress={() => setIntercomTarget(null)}
+        style={({ pressed }) => [styles.targetReset, locked && styles.dim, pressed && styles.pressed]}
+      >
+        <Text style={styles.targetResetText}>{t("intercom.panel.toEveryone")}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -289,10 +330,12 @@ function SideButton({ icon, label, onPress }: { icon: IconName; label: string; o
 
 // ---- 谁在线
 
-/** 今天在这家店打卡上班的人，没开对讲的也列。 */
-function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
+/** 今天在这家店打卡上班的人，没开对讲的也列。点一个开着对讲的同事，就只对他说。 */
+function IntercomMembersSheet({ storeName, managerGuids, target, onPick, onDismiss }: {
   storeName: string;
   managerGuids: ReadonlySet<string>;
+  target: IntercomTarget | null;
+  onPick: (member: IntercomMember) => void;
   onDismiss: () => void;
 }) {
   const { t } = useAppTranslation("chat");
@@ -300,6 +343,7 @@ function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
   const members = useIntercomMembers(true);
   const list = members.data ?? [];
   const online = list.filter((member) => member.intercomOn).length;
+  const canPick = (member: IntercomMember) => member.intercomOn && !isSameUser(member.userGuid, myGuid);
 
   return (
     <BusinessSheet
@@ -308,6 +352,7 @@ function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
       subtitle={t("intercom.members.subtitle", { store: storeName })}
       onDismiss={onDismiss}
     >
+      {list.some(canPick) ? <Text style={styles.pickHint}>{t("intercom.members.pickHint")}</Text> : null}
       {members.data ? (
         list.length ? (
           list.map((member, index) => (
@@ -317,6 +362,8 @@ function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
               first={index === 0}
               mine={isSameUser(member.userGuid, myGuid)}
               manager={managerGuids.has(member.userGuid.toLowerCase())}
+              picked={isSameUser(member.userGuid, target?.userGuid ?? "")}
+              onPick={canPick(member) ? () => onPick(member) : undefined}
             />
           ))
         ) : (
@@ -335,14 +382,30 @@ function IntercomMembersSheet({ storeName, managerGuids, onDismiss }: {
   );
 }
 
-function MemberRow({ member, first, mine, manager }: { member: IntercomMember; first: boolean; mine: boolean; manager: boolean }) {
+function MemberRow({ member, first, mine, manager, picked, onPick }: {
+  member: IntercomMember;
+  first: boolean;
+  mine: boolean;
+  manager: boolean;
+  picked: boolean;
+  /** 为空表示不能点：自己，或者没开对讲。 */
+  onPick: (() => void) | undefined;
+}) {
   const { t } = useAppTranslation("chat");
   const name = member.displayName || t("unknownPerson");
   const status = t(
     member.isSpeaking ? "intercom.members.speaking" : member.intercomOn ? "intercom.members.online" : "intercom.members.off",
   );
   return (
-    <View style={[styles.member, !first && styles.memberDivider]} accessible accessibilityLabel={`${name}, ${status}`}>
+    <Pressable
+      accessibilityRole={onPick ? "button" : undefined}
+      accessibilityLabel={`${name}, ${status}`}
+      accessibilityHint={onPick ? t("intercom.members.pickAction", { name }) : undefined}
+      accessibilityState={onPick ? { selected: picked } : undefined}
+      disabled={!onPick}
+      onPress={onPick}
+      style={({ pressed }) => [styles.member, !first && styles.memberDivider, pressed && styles.pressed]}
+    >
       <View style={member.intercomOn ? undefined : styles.dim}>
         <PersonAvatar userGuid={member.userGuid} name={name} mine={mine} size={40} />
       </View>
@@ -353,7 +416,10 @@ function MemberRow({ member, first, mine, manager }: { member: IntercomMember; f
         {manager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
       </View>
       <Text style={[styles.memberStatus, !member.intercomOn && styles.memberStatusOff]}>{status}</Text>
-    </View>
+      {onPick ? (
+        <MaterialCommunityIcons name={picked ? "check-circle" : "microphone-outline"} size={20} color={HB_COLORS.action} />
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -479,6 +545,19 @@ const styles = StyleSheet.create({
   },
   panelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", alignSelf: "stretch", maxWidth: 420 },
   panelHint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
+  target: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "stretch",
+    gap: HB_SPACING.xs,
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: MINE_BACKGROUND,
+  },
+  targetText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.action },
+  targetReset: { minHeight: 32, justifyContent: "center" },
+  targetResetText: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.textPrimary },
   ring: { width: RING_SIZE, height: RING_SIZE, alignItems: "center", justifyContent: "center" },
   talk: {
     width: BUTTON_SIZE,
@@ -516,6 +595,7 @@ const styles = StyleSheet.create({
   memberStatus: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.success },
   memberStatusOff: { fontWeight: "400", color: HB_COLORS.textSecondary },
   dim: { opacity: 0.45 },
+  pickHint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   sheetNote: { paddingVertical: HB_SPACING.md, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
   sheetLoading: { paddingVertical: HB_SPACING.md },
   speakerNote: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingTop: HB_SPACING.xs },

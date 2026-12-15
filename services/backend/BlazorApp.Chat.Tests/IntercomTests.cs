@@ -4,6 +4,7 @@ using System.Text.Json;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
 using BlazorApp.Chat.Maintenance;
+using BlazorApp.Chat.Messages;
 using BlazorApp.Chat.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -264,6 +265,86 @@ public sealed class IntercomTests
             """));
         Assert.Equal(JsonValueKind.Null, (await liam.SendAsync(HttpMethod.Get, "current")).GetProperty("talk").ValueKind);
         await liam.StartTalkAsync();
+    }
+
+    [Fact]
+    public async Task 点名只有那个人知道也只有他听得到_没选人时30秒内只回给对方()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        await scenario.CreateStoreGroupAsync("mia", "liam", "ava");
+        foreach (var user in new[] { "mia", "liam", "ava" })
+        {
+            scenario.App.MainApi.ClockIn(user, "1001");
+        }
+
+        var mia = await scenario.OpenIntercomAsync("mia");
+        var liam = await scenario.OpenIntercomAsync("liam");
+        var ava = await scenario.OpenIntercomAsync("ava", platform: "android");
+        await liam.SendAsync(HttpMethod.Put, "push-token", new { kind = "apns-ptt", token = ApnsToken });
+        await ava.SendAsync(HttpMethod.Put, "push-token", new { kind = "fcm", token = FcmToken });
+        await using var liamHears = await ChatListener.ConnectAsync(scenario, "liam");
+        await using var avaHears = await ChatListener.ConnectAsync(scenario, "ava");
+
+        // 账号编号大小写不一样也认得出。
+        var talk = await mia.SendAsync(HttpMethod.Post, "talk/start", new { toUserGuid = "LIAM" });
+        var talkId = talk.GetProperty("talkId").GetString()!;
+        Assert.Equal("Liam", talk.GetProperty("recipient").GetProperty("displayName").GetString());
+        Assert.Equal("liam", (await liamHears.NextAsync("intercomTalk")).GetProperty("recipient").GetProperty("userGuid").GetString());
+
+        // 只叫醒被点名的那台手机，并注明是只对他说。
+        var push = Assert.Single(scenario.App.Wake.Talks);
+        Assert.Equal((new IntercomPushTarget("apns-ptt", ApnsToken, false), true), (push.Target, push.Talk.Directed));
+
+        // 别的同事：查不到、拿着编号也取不到声音；想说话时仍然要等。
+        await mia.AudioAsync(talkId, 0, 1, 2);
+        Assert.Equal(JsonValueKind.Null, (await ava.SendAsync(HttpMethod.Get, "current")).GetProperty("talk").ValueKind);
+        Assert.Equal(JsonValueKind.Null, (await scenario.As("ava").GetAsync("intercom/state")).GetProperty("talk").ValueKind);
+        await ava.FailAsync(HttpMethod.Get, $"talk/{talkId}/audio", null, HttpStatusCode.NotFound, "CHAT_INTERCOM_TALK_NOT_FOUND");
+        await ava.FailAsync(HttpMethod.Post, "talk/start", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_BUSY");
+        Assert.Equal(talkId, (await liam.SendAsync(HttpMethod.Get, "current")).GetProperty("talk").GetProperty("talkId").GetString());
+
+        // 还没说完就换成对全店说：不能沿用点名的那一次。
+        await mia.FailAsync(HttpMethod.Post, "talk/start", new { toEveryone = true }, HttpStatusCode.Conflict, "CHAT_INTERCOM_BUSY");
+        await mia.SendAsync(HttpMethod.Post, $"talk/{talkId}/stop");
+        Assert.Equal([1, 2], await liam.ListenAsync(talkId));
+        Assert.Equal(talkId, (await liamHears.NextAsync("intercomTalkEnded")).GetProperty("talkId").GetString());
+
+        // Liam 在锁屏上按「对话」（请求里没有说给谁）：只回给 Mia。
+        var reply = await liam.SendAsync(HttpMethod.Post, "talk/start");
+        Assert.Equal("mia", reply.GetProperty("recipient").GetProperty("userGuid").GetString());
+        await liam.SendAsync(HttpMethod.Post, $"talk/{reply.GetProperty("talkId").GetString()}/stop");
+
+        // 在 App 里明确选了全店，就对全店说。前面点名的两次 Ava 一次都没收到，她收到的第一次就是这次。
+        var everyone = await liam.SendAsync(HttpMethod.Post, "talk/start", new { toEveryone = true });
+        Assert.Equal(JsonValueKind.Null, everyone.GetProperty("recipient").ValueKind);
+        Assert.Equal(
+            everyone.GetProperty("talkId").GetString(), (await avaHears.NextAsync("intercomTalk")).GetProperty("talkId").GetString());
+        await liam.SendAsync(HttpMethod.Post, $"talk/{everyone.GetProperty("talkId").GetString()}/stop");
+
+        // 对方关了对讲：报错，不会退成对全店说。点自己也一样。
+        await scenario.As("mia").PostAsync("intercom/close");
+        await liam.FailAsync(HttpMethod.Post, "talk/start", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_TARGET_OFFLINE");
+        await liam.FailAsync(
+            HttpMethod.Post, "talk/start", new { toUserGuid = "liam" }, HttpStatusCode.Conflict, "CHAT_INTERCOM_TARGET_OFFLINE");
+        Assert.Equal(1, await scenario.Database.ScalarAsync<long>(
+            $"SELECT count(*) FROM intercom_talk_log WHERE id = '{talkId}' AND listener_count = 1"));
+    }
+
+    [Fact]
+    public void 点名说完超过30秒_没选人就恢复对全店说()
+    {
+        var floor = new TalkFloor();
+        var now = DateTimeOffset.UtcNow;
+        var mia = Guid.NewGuid();
+        var (talk, _, _) = floor.TryStart("1001", Guid.NewGuid(), mia, "mia", "Mia", new PersonDto("liam", "Liam"), 1, now);
+        Assert.Null(floor.ReplyTo("1001", "liam", now));
+        // 从说完的时候算起，不是从开始说。
+        floor.Stop(talk.Id, mia, now.AddSeconds(20));
+
+        Assert.Equal("mia", floor.ReplyTo("1001", "liam", now.AddSeconds(49)));
+        Assert.Null(floor.ReplyTo("1001", "liam", now.AddSeconds(50)));
+        Assert.Null(floor.ReplyTo("1001", "mia", now.AddSeconds(21)));
+        Assert.Null(floor.ReplyTo("1002", "liam", now.AddSeconds(21)));
     }
 
     [Fact]

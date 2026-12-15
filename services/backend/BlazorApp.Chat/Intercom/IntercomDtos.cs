@@ -61,9 +61,19 @@ public sealed record IntercomState(
     int OnlineCount,
     IntercomTalkDto? Talk);
 
+/// <param name="Recipient">点名只对谁说；对全店说时为空。</param>
 /// <param name="MaxChunkBytes">说话时每一小段声音的上限。</param>
 public sealed record IntercomTalkDto(
-    Guid TalkId, Guid ConversationId, PersonDto Speaker, DateTimeOffset StartedAt, DateTimeOffset EndsAt, int MaxChunkBytes);
+    Guid TalkId, Guid ConversationId, PersonDto Speaker, PersonDto? Recipient, DateTimeOffset StartedAt, DateTimeOffset EndsAt,
+    int MaxChunkBytes);
+
+/// <summary>
+/// 按住说话时说给谁听。两项都没给（苹果锁屏上的「对话」、安卓通知上的「说话」，那里选不了人）时由服务端定：
+/// 刚有人点名对我说过，就只回给他，否则对全店说。
+/// </summary>
+/// <param name="ToUserGuid">只对这个人说。</param>
+/// <param name="ToEveryone">明确对全店说，不按「刚点名过我的人」回。</param>
+public sealed record StartTalkRequest(string? ToUserGuid, bool? ToEveryone);
 
 /// <param name="DeviceId">App 给这台手机生成的固定编号，用来认出「在另一台手机上开着」。</param>
 /// <param name="Platform">ios 或 android。</param>

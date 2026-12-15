@@ -235,7 +235,9 @@
       "storeClosed": "Intercom · store closed",
       "elsewhere": "Intercom is on another phone",
       "mineTalking": "You're talking {{elapsed}} / {{limit}}",
-      "otherTalking": "{{name}} is talking {{elapsed}}"
+      "otherTalking": "{{name}} is talking {{elapsed}}",
+      "mineTalkingTo": "Only to {{name}} {{elapsed}} / {{limit}}",
+      "otherTalkingToMe": "{{name}} is talking only to you {{elapsed}}"
     },
     "closed": {
       "byUser": "Intercom off. You won't be asked again this shift",
@@ -259,6 +261,10 @@
       "release": "Release",
       "remaining": "{{seconds}}s left",
       "remainingListeners": "{{seconds}}s left · {{count}} listening",
+      "remainingTo": "{{seconds}}s left · only {{name}} can hear",
+      "target": "Only to {{name}}",
+      "targetReply": "Reply only to {{name}}",
+      "toEveryone": "Talk to everyone",
       "wait": "Please wait",
       "waitHint": "Wait for {{name}} to finish",
       "waitHintUnknown": "Wait for them to finish",
@@ -272,6 +278,8 @@
       "online": "Online",
       "speaking": "Talking",
       "off": "Intercom off",
+      "pickHint": "Tap someone online to talk only to them",
+      "pickAction": "Talk only to {{name}}",
       "empty": "Nobody is on shift right now",
       "speaker": "Plays on speaker unless headphones are connected"
     },
@@ -294,6 +302,8 @@
       "status": "Intercom is on",
       "speaking": "{name} is talking",
       "talking": "You're talking",
+      "directed": "{name} (only to you)",
+      "talkingTo": "Talking only to {name}",
       "talk": "Talk",
       "finish": "Finish",
       "close": "Turn off intercom"
@@ -301,6 +311,8 @@
     "errors": {
       "busy": "Someone is talking. Wait until they finish",
       "busyNamed": "{{name}} is talking. Wait until they finish",
+      "targetOffline": "Their intercom is off. Nothing was sent",
+      "targetOfflineNamed": "{{name}}'s intercom is off. Nothing was sent",
       "notAvailable": "Intercom isn't available right now. Refresh and try again",
       "unconfirmed": "Couldn't confirm you're on shift. Try again shortly",
       "startFailed": "Couldn't turn on intercom. Try again",
