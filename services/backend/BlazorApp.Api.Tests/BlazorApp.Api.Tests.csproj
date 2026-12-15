@@ -110,6 +110,7 @@
     <Compile Include="SetChildPurchasePriceAllocatorTests.cs" />
     <Compile Include="SetChildPurchasePriceServiceTests.cs" />
     <Compile Include="StoreMultiCodeUpsertForActiveStoresTests.cs" />
+    <Compile Include="StoreMultiCodeRetailPriceFollowerTests.cs" />
     <Compile Include="SetChildPurchasePriceSqlServerIntegrationTests.cs" />
     <Compile Include="SetChildPurchasePriceMutationLockTests.cs" />
     <Compile Include="ReactProductIntegrityControllerTests.cs" />

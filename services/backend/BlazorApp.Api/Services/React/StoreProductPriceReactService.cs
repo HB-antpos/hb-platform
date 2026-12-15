@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -765,6 +766,17 @@ namespace BlazorApp.Api.Services.React
 
                     var affectedRows = await query.ExecuteCommandAsync();
 
+                    if (dto.StoreRetailPriceValue.HasValue)
+                    {
+                        // 本店主价变了，同商品的一品多码要一起变，否则扫多码仍按旧价卖。
+                        await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                            db,
+                            dto.ProductCodes,
+                            new[] { dto.StoreCode },
+                            updatedBy
+                        );
+                    }
+
                     if (dto.PurchasePrice.HasValue)
                     {
                         var writeback = await new SetChildPurchasePriceService(db)
@@ -1074,6 +1086,22 @@ namespace BlazorApp.Api.Services.React
                             .ToList();
                     }
 
+                    // 「只补空值」模式只有原来没价的分店会被写入，多码也只跟随这些分店，不顺带改其它店。
+                    var onlyFillEmptyRetail = dto.Mode == SyncModeConstants.OnlyUpdateNull;
+                    var retailTargets = dto.SyncRetailPrice
+                        ? await db.Queryable<StoreRetailPrice>()
+                            .Where(x =>
+                                x.StoreCode != null
+                                && dto.TargetStoreCodes.Contains(x.StoreCode)
+                                && x.ProductCode != null
+                                && dto.ProductCodes.Contains(x.ProductCode)
+                                && x.IsDeleted == false
+                            )
+                            .WhereIF(onlyFillEmptyRetail, x => x.StoreRetailPriceValue == null)
+                            .Select(x => new { x.StoreCode, x.ProductCode })
+                            .ToListAsync()
+                        : null;
+
                     var affectedRows = await updateable
                         .Where(x =>
                             x.StoreCode != null
@@ -1083,6 +1111,14 @@ namespace BlazorApp.Api.Services.React
                             && x.IsDeleted == false
                         )
                         .ExecuteCommandAsync();
+                    if (retailTargets != null)
+                    {
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            retailTargets.Select(x => (x.StoreCode, x.ProductCode)),
+                            updatedBy
+                        );
+                    }
 
                     if (
                         _priceTaskService != null
@@ -2058,6 +2094,8 @@ namespace BlazorApp.Api.Services.React
                 .GroupBy(x => x.ProductCode!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
             var count = 0;
+            // 目标分店主价真正被写入的商品；不复制多码时也要让已有的一品多码跟上。
+            var retailWrittenProductCodes = new List<string?>();
 
             foreach (var source in sources.Where(x => !string.IsNullOrWhiteSpace(x.ProductCode)))
             {
@@ -2077,13 +2115,14 @@ namespace BlazorApp.Api.Services.React
                         IsActive = true, IsDeleted = false, CreatedAt = DateTime.UtcNow,
                         CreatedBy = updatedBy, UpdatedAt = DateTime.UtcNow, UpdatedBy = updatedBy,
                     }).ExecuteCommandAsync();
+                    if (dto.SyncRetailPrice) retailWrittenProductCodes.Add(source.ProductCode);
                     count++;
                     continue;
                 }
 
                 var update = db.Updateable<StoreRetailPrice>().Where(x => x.UUID == target.UUID && !x.IsDeleted);
                 var changed = false;
-                if (dto.SyncRetailPrice && source.StoreRetailPriceValue.HasValue && (dto.Mode == "Overwrite" || !target.StoreRetailPriceValue.HasValue)) { update = update.SetColumns(x => x.StoreRetailPriceValue == source.StoreRetailPriceValue); changed = true; }
+                if (dto.SyncRetailPrice && source.StoreRetailPriceValue.HasValue && (dto.Mode == "Overwrite" || !target.StoreRetailPriceValue.HasValue)) { update = update.SetColumns(x => x.StoreRetailPriceValue == source.StoreRetailPriceValue); changed = true; retailWrittenProductCodes.Add(source.ProductCode); }
                 if (dto.SyncDiscountRate && source.DiscountRate.HasValue && (dto.Mode == "Overwrite" || !target.DiscountRate.HasValue)) { update = update.SetColumns(x => x.DiscountRate == source.DiscountRate); changed = true; }
                 if (dto.SyncIsAutoPricing && (dto.Mode == "Overwrite" || !target.IsAutoPricing)) { update = update.SetColumns(x => x.IsAutoPricing == source.IsAutoPricing); changed = true; }
                 if (dto.SyncIsSpecialProduct && (dto.Mode == "Overwrite" || !target.IsSpecialProduct)) { update = update.SetColumns(x => x.IsSpecialProduct == source.IsSpecialProduct); changed = true; }
@@ -2094,6 +2133,12 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                db,
+                retailWrittenProductCodes,
+                new[] { targetStoreCode },
+                updatedBy
+            );
             return count;
         }
 
@@ -2340,6 +2385,8 @@ namespace BlazorApp.Api.Services.React
                 .Select(x => new { x.ProductCode, x.SetProductCode, x.SetType, x.IsActive, x.IsDeleted })
                 .ToListAsync();
             var count = 0;
+            // 本批新建或改写了售价的多码；源分店的多码价不能直接照搬，要跟随目标分店自己的主价。
+            var retailWrittenRows = new List<StoreMultiCodeProduct>();
 
             foreach (var source in sources.Where(x => !string.IsNullOrWhiteSpace(x.ProductCode)))
             {
@@ -2360,13 +2407,14 @@ namespace BlazorApp.Api.Services.React
                         IsActive = true, IsDeleted = false, CreatedAt = DateTime.UtcNow, CreatedBy = updatedBy,
                         UpdatedAt = DateTime.UtcNow, UpdatedBy = updatedBy,
                     }).ExecuteCommandAsync();
+                    retailWrittenRows.Add(source);
                     count++;
                     continue;
                 }
 
                 var update = db.Updateable<StoreMultiCodeProduct>().Where(x => x.UUID == target.UUID && !x.IsDeleted);
                 var changed = false;
-                if (dto.SyncMultiCodeRetailPrice && source.MultiCodeRetailPrice.HasValue && (dto.Mode == "Overwrite" || !target.MultiCodeRetailPrice.HasValue)) { update = update.SetColumns(x => x.MultiCodeRetailPrice == source.MultiCodeRetailPrice); changed = true; }
+                if (dto.SyncMultiCodeRetailPrice && source.MultiCodeRetailPrice.HasValue && (dto.Mode == "Overwrite" || !target.MultiCodeRetailPrice.HasValue)) { update = update.SetColumns(x => x.MultiCodeRetailPrice == source.MultiCodeRetailPrice); changed = true; retailWrittenRows.Add(source); }
                 if (dto.SyncDiscountRate && source.DiscountRate.HasValue && (dto.Mode == "Overwrite" || !target.DiscountRate.HasValue)) { update = update.SetColumns(x => x.DiscountRate == source.DiscountRate); changed = true; }
                 if (dto.SyncIsAutoPricing && (dto.Mode == "Overwrite" || !target.IsAutoPricing)) { update = update.SetColumns(x => x.IsAutoPricing == source.IsAutoPricing); changed = true; }
                 if (dto.SyncIsSpecialProduct && (dto.Mode == "Overwrite" || !target.IsSpecialProduct)) { update = update.SetColumns(x => x.IsSpecialProduct == source.IsSpecialProduct); changed = true; }
@@ -2377,6 +2425,12 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                db,
+                retailWrittenRows.Select(x => ((string?)targetStoreCode, x.ProductCode)),
+                updatedBy,
+                retailWrittenRows.Select(x => x.MultiCodeProductCode)
+            );
             return count;
         }
 

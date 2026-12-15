@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -901,14 +902,24 @@ namespace BlazorApp.Api.Services.React
             var existingByStore = existingPrices
                 .Where(x => !string.IsNullOrWhiteSpace(x.StoreCode))
                 .ToDictionary(x => x.StoreCode!, x => x);
+            var retailPrice = ResolveRetailPrice(detail);
+            // 只收集零售价真的变了的分店，一品多码随后跟随这些分店的新主价。
+            var retailChangedStoreCodes = new List<string>();
 
             foreach (var storeCode in storeCodes)
             {
+                if (
+                    !existingByStore.TryGetValue(storeCode, out var current)
+                    || current.StoreRetailPriceValue != retailPrice
+                )
+                {
+                    retailChangedStoreCodes.Add(storeCode);
+                }
                 if (existingByStore.TryGetValue(storeCode, out var existing))
                 {
                     existing.SupplierCode = product.LocalSupplierCode ?? detail.SupplierCode;
                     existing.PurchasePrice = detail.PurchasePrice;
-                    existing.StoreRetailPriceValue = ResolveRetailPrice(detail);
+                    existing.StoreRetailPriceValue = retailPrice;
                     existing.DiscountRate = detail.DiscountRate;
                     existing.IsAutoPricing = detail.AutoPricing ?? existing.IsAutoPricing;
                     existing.IsSpecialProduct = detail.IsSpecialProduct ?? existing.IsSpecialProduct;
@@ -938,6 +949,13 @@ namespace BlazorApp.Api.Services.React
                     UpdatedBy = updatedBy,
                 }).ExecuteCommandAsync();
             }
+
+            await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                db,
+                new[] { productCode },
+                retailChangedStoreCodes,
+                updatedBy
+            );
         }
 
         private async Task SyncHqProductAsync(

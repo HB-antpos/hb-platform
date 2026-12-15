@@ -579,6 +579,10 @@ namespace BlazorApp.Api.Services.React
                         break;
                     }
 
+                    var storeParentRetailPrice = matchingStorePrices?
+                        .SingleOrDefault()
+                        ?.StoreRetailPriceValue;
+
                     // 两个来源字段各自允许 50 字符，但目标组合业务键只有 50；先拒绝，避免 SQL Server 截断异常回滚整批保存。
                     var oversizedChildCode = missingCodes.FirstOrDefault(childCode =>
                         storeCode.Length + childCode.Length > MaxStoreMultiCodeProductCodeLength
@@ -628,7 +632,13 @@ namespace BlazorApp.Api.Services.React
                                 StoreMultiCodeProductCode = storeCode + childCode,
                                 MultiBarcode = setRow.SetBarcode,
                                 PurchasePrice = null,
-                                MultiCodeRetailPrice = setRow.SetRetailPrice,
+                                // 一品多码跟随本店主价；套装子项（含主商品是套装却被误标为多码的）仍用总部单独定价。
+                                MultiCodeRetailPrice =
+                                    setRow.SetType == 2
+                                    && product.ProductType != 1
+                                    && storeParentRetailPrice > 0m
+                                        ? storeParentRetailPrice
+                                        : setRow.SetRetailPrice,
                                 DiscountRate = 0m,
                                 IsAutoPricing = false,
                                 IsSpecialProduct = product.IsSpecialProduct,

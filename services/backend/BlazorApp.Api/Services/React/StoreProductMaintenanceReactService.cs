@@ -5,6 +5,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Api.Utils;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
@@ -2259,6 +2260,17 @@ namespace BlazorApp.Api.Services.React
                     {
                         throw new StoreProductMaintenanceBusinessException("分店多码记录在事务内已变化");
                     }
+
+                    // 有一品多码关系的条码不单独定价，保存后改回本店主价；没有关系的历史多码保留提交价。
+                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                        _db,
+                        new (string? StoreCode, string? ProductCode)[]
+                        {
+                            (expectedStoreCode, expectedProductCode),
+                        },
+                        updatedBy,
+                        new[] { expectedMultiCodeProductCode }
+                    );
 
                     // 普通多码更新也必须验证同一门店商品组，任何无法重算都会由当前事务整体回滚。
                     var writeback = await new SetChildPurchasePriceService(_db)

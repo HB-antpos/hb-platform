@@ -21,6 +21,7 @@ using Microsoft.Extensions.Logging;
 using SqlSugar;
 using SetChildPurchasePriceMutationLock = BlazorApp.Api.Services.ProductCosts.ProductCostMutationLock;
 using SetChildPurchasePriceService = BlazorApp.Api.Services.ProductCosts.ProductCostRecalculationService;
+using StoreMultiCodeRetailPriceFollower = BlazorApp.Api.Services.ProductCosts.StoreMultiCodeRetailPriceFollower;
 
 namespace BlazorApp.Api.Features.ProductWarehouse;
 
@@ -565,6 +566,17 @@ internal sealed class ProductWarehouseUpdateSlice
                 }
             }
 
+            if (policy.SyncStoreRetailPrices)
+            {
+                // 上面把带关系的子码（含一品多码）排除在主价联动之外，这里补上一品多码；套装子项仍保留自身定价。
+                await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                    _context.Db,
+                    new[] { productCode },
+                    storeCodes: null,
+                    effectiveUpdatedBy
+                );
+            }
+
             // 套装子项成本是派生值：忽略客户端提交的套装进货价，按最新主成本和全部子项零售价重算。
             var recalculation = await new SetChildPurchasePriceService(
                 _context.Db
@@ -612,7 +624,7 @@ internal sealed class ProductWarehouseUpdateSlice
     /// DomesticPrice 同步 WP 与有效 DP；
     /// ImportPrice 同步 WP、有效 DP、Product.PurchasePrice 与全部启用未删除分店的有效进货价（缺失补建）；
     /// OEMPrice 同步 WP、有效 DP、Product.RetailPrice 与全部启用未删除分店的零售价（缺失补建）。
-    /// 不联动套装/多码/批量，不复活软删价格，另一列价格不动。
+    /// 分店零售价变化时一品多码跟随本店主价；不联动套装子项零售价与批量，不复活软删价格，另一列价格不动。
     /// </summary>
     public Task<WarehouseProductPatchResultDto?> PatchAsync(
         string productCode,

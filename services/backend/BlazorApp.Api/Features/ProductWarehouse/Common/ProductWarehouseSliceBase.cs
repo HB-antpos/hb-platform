@@ -10,6 +10,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -423,6 +424,15 @@ internal abstract class ProductWarehouseSliceBase
         {
             await _context.Db.Insertable(insertPrices).ExecuteCommandAsync();
         }
+
+        // 分店主价变了，同商品的一品多码要一起变，否则收银扫多码仍按旧价卖；
+        // 只改进货价时，仅新补建主价的分店需要对齐。
+        await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+            _context.Db,
+            new[] { product.ProductCode },
+            retailPrice.HasValue ? activeStoreCodes : insertPrices.Select(price => price.StoreCode),
+            updatedBy
+        );
 
         // 只有「直接改了分店零售价、又不生成价格任务」才需要在改价当下同步 HQ：
         // 生成任务时 HQ 随分店店员执行任务（换标签 / 改价）再同步，未执行的分店 HQ 保持不变。

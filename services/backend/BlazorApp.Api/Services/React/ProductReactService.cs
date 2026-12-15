@@ -9,6 +9,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.LocalSupplierCategories;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Api.Services.Products;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
@@ -1925,7 +1926,28 @@ namespace BlazorApp.Api.Services.React
             if (changes.IsActive.HasValue)
                 update = update.SetColumns(record => record.IsActive == changes.IsActive.Value);
 
-            await update.ExecuteCommandAsync();
+            if (!changes.StoreRetailPriceValue.HasValue)
+            {
+                await update.ExecuteCommandAsync();
+                return;
+            }
+
+            // 主价和一品多码必须同时生效，避免中途失败后扫主码、扫多码出现两个价。
+            var transaction = await _db.Ado.UseTranAsync(async () =>
+            {
+                await update.ExecuteCommandAsync();
+                await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                    _db,
+                    new[] { productCode },
+                    new[] { storeCode },
+                    updatedBy
+                );
+            });
+            if (!transaction.IsSuccess)
+            {
+                throw transaction.ErrorException
+                    ?? new InvalidOperationException("更新分店零售价事务失败");
+            }
         }
 
         private static string BuildBatchUpdateStoreRecordsMessage(BatchOperationReactResult result)

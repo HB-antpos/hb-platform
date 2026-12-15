@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Api.Utils;
 using BlazorApp.Shared.DTOs;
@@ -1440,6 +1441,13 @@ namespace BlazorApp.Api.Services
                             })
                             .ToList();
                         plan.AddedCount = await storeDb.Insertable(newRows).ExecuteCommandAsync();
+                        // 补建行先带总部价；一品多码要改成本店主价，已有行不动。
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            storeDb,
+                            newRows.Select(row => (row.StoreCode, row.ProductCode)),
+                            "IntegrityFix",
+                            newRows.Select(row => row.MultiCodeProductCode)
+                        );
                     }
 
                     var recalculation = await new SetChildPurchasePriceService(storeDb)

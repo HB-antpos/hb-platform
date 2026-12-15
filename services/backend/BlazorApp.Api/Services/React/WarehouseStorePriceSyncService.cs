@@ -1,5 +1,6 @@
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -596,6 +597,8 @@ public sealed class WarehouseStorePriceSyncService : IWarehouseStorePriceSyncSer
             );
         var updates = new List<StoreRetailPrice>();
         var inserts = new List<StoreRetailPrice>();
+        // 这个入口支持全部商品，只让零售价真的变了的分店带上一品多码，避免大范围改动没确认过的历史价。
+        var retailChangedRows = new List<StoreRetailPrice>();
 
         foreach (var warehouseProduct in warehouseProducts)
         {
@@ -620,6 +623,10 @@ public sealed class WarehouseStorePriceSyncService : IWarehouseStorePriceSyncSer
                         existing.StoreRetailPriceValue,
                         existing.DiscountRate
                     ));
+                    if (existing.StoreRetailPriceValue != warehouseProduct.OEMPrice)
+                    {
+                        retailChangedRows.Add(existing);
+                    }
                     existing.PurchasePrice = warehouseProduct.ImportPrice;
                     existing.StoreRetailPriceValue = warehouseProduct.OEMPrice;
                     existing.DiscountRate = 0m;
@@ -678,6 +685,12 @@ public sealed class WarehouseStorePriceSyncService : IWarehouseStorePriceSyncSer
                 .PageSize(WriteBatchSize)
                 .ExecuteCommandAsync();
         }
+
+        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+            db,
+            retailChangedRows.Concat(inserts).Select(row => (row.StoreCode, row.ProductCode)),
+            updatedBy
+        );
 
         return new LocalWriteCounts(inserts.Count, updates.Count);
     }
