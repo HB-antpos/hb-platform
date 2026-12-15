@@ -375,9 +375,13 @@ public sealed class ConversationService(
                    EXISTS (SELECT 1 FROM chat_user_store s WHERE s.user_guid = u.user_guid AND s.store_code = $5::text), $6
             FROM chat_user u WHERE u.user_guid = ANY ($2)
             ON CONFLICT (conversation_id, user_guid) DO UPDATE
-                SET left_at = NULL, joined_via = excluded.joined_via, added_by = excluded.added_by,
-                    last_read_seq = excluded.last_read_seq, joined_at = excluded.joined_at
-                WHERE conversation_member.left_at IS NOT NULL
+                SET left_at = NULL, joined_via = excluded.joined_via, added_by = excluded.added_by, visible_after_seq = 0,
+                    -- 打卡临时进群的人被正式拉进来：已读位置和进群时间照旧，只是从此看得到全部消息、第二天不再退出。
+                    last_read_seq = CASE WHEN conversation_member.left_at IS NULL
+                                         THEN conversation_member.last_read_seq ELSE excluded.last_read_seq END,
+                    joined_at = CASE WHEN conversation_member.left_at IS NULL
+                                     THEN conversation_member.joined_at ELSE excluded.joined_at END
+                WHERE conversation_member.left_at IS NOT NULL OR conversation_member.joined_via = 'shift'
             RETURNING user_guid
             """,
             [access.Id, userGuids, access.User.UserGuid, access.LastSeq, access.StoreCode, now],
@@ -499,7 +503,13 @@ public sealed class ConversationService(
         var lastMessages = (await MessageStore.QueryAsync(
                 connection,
                 user.UserGuid,
-                "JOIN conversation c ON c.id = msg.conversation_id AND c.last_seq = msg.seq WHERE msg.conversation_id = ANY ($2)",
+                """
+                JOIN conversation c ON c.id = msg.conversation_id AND c.last_seq = msg.seq
+                -- 打卡当天临时进群的人，列表里也不露出进群之前的最后一条。
+                JOIN conversation_member me ON me.conversation_id = c.id AND me.user_guid = $1 AND me.left_at IS NULL
+                                           AND msg.seq > me.visible_after_seq
+                WHERE msg.conversation_id = ANY ($2)
+                """,
                 [rows.Where(row => row.IsMember).Select(row => row.Id).ToArray()],
                 cancellationToken))
             .ToDictionary(message => message.ConversationId);

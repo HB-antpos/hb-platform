@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
 
 namespace BlazorApp.Chat.Tests.Infrastructure;
@@ -47,6 +48,29 @@ internal sealed class FakeMainApi : IMainApiClient
         return OnVerify(accessToken);
     }
 
+    /// <summary>谁在班。没写的人是「今天还没打卡」，有群聊和对讲权限。</summary>
+    public ConcurrentDictionary<string, MainApiOnShift> Shifts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>在班查询连不上。</summary>
+    public bool OnShiftDown { get; set; }
+
+    public Task<IReadOnlyDictionary<string, MainApiOnShift>> QueryOnShiftAsync(
+        IReadOnlyCollection<string> userGuids, CancellationToken cancellationToken) =>
+        OnShiftDown
+            ? throw new MainApiUnavailableException("测试：连不上")
+            : Task.FromResult<IReadOnlyDictionary<string, MainApiOnShift>>(userGuids.ToDictionary(
+                userGuid => userGuid,
+                userGuid => Shifts.GetValueOrDefault(userGuid) ?? new MainApiOnShift(userGuid, true, true, false, null, null, "waitingClockIn"),
+                StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>在这家店打了上班卡。</summary>
+    public void ClockIn(string userGuid, string storeCode, string punchGuid = "punch-1") =>
+        Shifts[userGuid] = new MainApiOnShift(userGuid, true, true, true, storeCode, punchGuid, null, DateTime.UtcNow);
+
+    /// <summary>不在班了：clockedOut 下班、storeClosed 日结、waitingClockIn 到了第二天。</summary>
+    public void OffShift(string userGuid, string reason = "clockedOut", bool enabled = true, bool permitted = true) =>
+        Shifts[userGuid] = new MainApiOnShift(userGuid, enabled, permitted, false, null, null, reason);
+
     public void Accept(string userGuid, DateTimeOffset expiresAt) =>
         OnVerify = _ => Task.FromResult(new MainApiTokenResult(true, userGuid, expiresAt, null));
 
@@ -87,5 +111,29 @@ internal sealed class FakeObjectStore : IChatObjectStore
         {
             throw new ObjectStoreException("测试：连不上");
         }
+    }
+}
+
+/// <summary>假的叫醒推送：只记下发给了谁。</summary>
+internal sealed class FakeIntercomWake : IIntercomWake
+{
+    public ConcurrentQueue<(IntercomPushTarget Target, IntercomTalkPush Talk)> Talks { get; } = new();
+
+    public ConcurrentQueue<(IntercomPushTarget Target, string Reason)> Closed { get; } = new();
+
+    public ConcurrentQueue<Guid> ClosedSessionIds { get; } = new();
+
+    public void TalkStarted(IReadOnlyList<IntercomPushTarget> targets, IntercomTalkPush talk)
+    {
+        foreach (var target in targets)
+        {
+            Talks.Enqueue((target, talk));
+        }
+    }
+
+    public void SessionClosed(IntercomPushTarget target, Guid sessionId, string reason)
+    {
+        Closed.Enqueue((target, reason));
+        ClosedSessionIds.Enqueue(sessionId);
     }
 }

@@ -62,10 +62,16 @@ public sealed class MessageService(
               AND ($5::text IS NULL OR msg.body ILIKE $5
                    OR (msg.kind = 'product' AND (msg.payload ->> 'name' ILIKE $5 OR msg.payload ->> 'itemNumber' ILIKE $5)))
               AND ($6::text[] IS NULL OR (msg.kind = ANY ($6) AND msg.recalled_at IS NULL))
+              AND msg.seq > $7
             ORDER BY msg.seq {(afterSeq == null ? "DESC" : "ASC")}
             LIMIT {size + 1}
             """,
-            [conversationId, beforeSeq, afterSeq, text == null ? null : DatabaseExtensions.ToLikePattern(text), kinds is { Length: > 0 } ? kinds : null],
+            [
+                conversationId, beforeSeq, afterSeq, text == null ? null : DatabaseExtensions.ToLikePattern(text),
+                kinds is { Length: > 0 } ? kinds : null,
+                // 打卡当天临时进群的人看不到进群之前的消息。
+                access.VisibleAfterSeq,
+            ],
             cancellationToken);
         var hasMore = messages.Count > size;
         if (hasMore)
@@ -114,9 +120,13 @@ public sealed class MessageService(
 
         if (request.ReplyToSeq is { } replyToSeq)
         {
+            // 打卡临时进群的人不能引用进群之前的消息：回复里会带上那条的开头，等于看到了。
             var canReply = await connection.QueryAsync(
-                "SELECT seq FROM message WHERE conversation_id = $1 AND seq = $2 AND kind <> 'system' AND recalled_at IS NULL",
-                [conversationId, replyToSeq], reader => reader.GetInt64(0), cancellationToken);
+                """
+                SELECT seq FROM message
+                WHERE conversation_id = $1 AND seq = $2 AND seq > $3 AND kind <> 'system' AND recalled_at IS NULL
+                """,
+                [conversationId, replyToSeq, access.VisibleAfterSeq], reader => reader.GetInt64(0), cancellationToken);
             if (canReply.Count == 0)
             {
                 throw ChatException.Invalid("引用的消息不存在或已撤回");

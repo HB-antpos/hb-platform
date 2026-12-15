@@ -19,6 +19,22 @@ public sealed record MainApiUser(
 /// <param name="IsPrimary">主分店。店长管理的分店只认主分店，与主后台同一口径。</param>
 public sealed record MainApiUserStore(string StoreCode, bool IsPrimary);
 
+/// <summary>
+/// 一个账号此刻的在班情况。不在班时分店和上班卡为空，<paramref name="Reason"/> 是主后台给的原因代码。
+/// </summary>
+/// <param name="HasIntercomPermission">同时有「使用群聊」和「使用对讲」。</param>
+/// <param name="ClockInPunchGuid">当前这段上班的上班卡编号；「一张上班卡只提示一次」靠它。</param>
+/// <param name="ClockedInAtUtc">这张上班卡的打卡时间。用来判断「是不是这段上班期间被移出群的」。</param>
+public sealed record MainApiOnShift(
+    string UserGuid,
+    bool AccountEnabled,
+    bool HasIntercomPermission,
+    bool OnShift,
+    string? StoreCode,
+    string? ClockInPunchGuid,
+    string? Reason,
+    DateTime? ClockedInAtUtc = null);
+
 /// <summary>主后台连不上、超时、报错，或不认我们的服务令牌。调用方按「暂时不知道」处理，不能当成否定答案。</summary>
 public sealed class MainApiUnavailableException(string message, Exception? inner = null) : Exception(message, inner)
 {
@@ -47,6 +63,10 @@ public interface IMainApiClient
 
     /// <summary>请主后台发一条系统推送，不进通知收件箱。主后台的推送总开关关着时也算成功，只是没有手机会响。</summary>
     Task SendPushAsync(MainApiPush push, CancellationToken cancellationToken);
+
+    /// <summary>查一批账号此刻是否在班、在哪家店。每个传入的账号都有一条结果，按账号编号取（不分大小写）。</summary>
+    Task<IReadOnlyDictionary<string, MainApiOnShift>> QueryOnShiftAsync(
+        IReadOnlyCollection<string> userGuids, CancellationToken cancellationToken);
 }
 
 /// <summary>调主后台的内部接口（InternalChatController），只带服务令牌。返回格式改动时两边要一起改。</summary>
@@ -65,6 +85,8 @@ internal sealed class MainApiClient(HttpClient httpClient) : IMainApiClient
     /// 群聊必须用同一个截止时间；按令牌自己的到期时间算，这 5 分钟里实时通道会一连上就被断开。
     /// </summary>
     private static readonly TimeSpan TokenGracePeriod = TimeSpan.FromMinutes(5);
+
+    private const int OnShiftBatchSize = 200;
 
     /// <summary>一次可能要写几百台手机的待发记录。</summary>
     private static readonly TimeSpan PushTimeout = TimeSpan.FromSeconds(15);
@@ -137,6 +159,37 @@ internal sealed class MainApiClient(HttpClient httpClient) : IMainApiClient
             () => new HttpRequestMessage(HttpMethod.Post, "api/internal/v1/chat/push") { Content = JsonContent.Create(push, options: Json) },
             PushTimeout,
             cancellationToken);
+
+    public async Task<IReadOnlyDictionary<string, MainApiOnShift>> QueryOnShiftAsync(
+        IReadOnlyCollection<string> userGuids, CancellationToken cancellationToken)
+    {
+        var results = new Dictionary<string, MainApiOnShift>(StringComparer.OrdinalIgnoreCase);
+        // 主后台一次最多查 200 个。
+        foreach (var batch in userGuids.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(OnShiftBatchSize))
+        {
+            var rows = await SendAsync<List<MainApiOnShift>>(
+                () => new HttpRequestMessage(HttpMethod.Post, "api/internal/v1/chat/on-shift/query")
+                {
+                    Content = JsonContent.Create(new { userGuids = batch }, options: Json),
+                },
+                RequestTimeout,
+                cancellationToken);
+            // 少了谁、或者说在班却没给分店和上班卡，都当成接口出错：不能因此把人关掉，也不能让人进错频道。
+            if (rows.Count != batch.Length
+                || rows.Any(row => string.IsNullOrWhiteSpace(row.UserGuid)
+                    || (row.OnShift && (string.IsNullOrWhiteSpace(row.StoreCode) || string.IsNullOrWhiteSpace(row.ClockInPunchGuid)))))
+            {
+                throw new MainApiUnavailableException("主后台返回的在班结果不完整。");
+            }
+
+            foreach (var row in rows)
+            {
+                results[row.UserGuid] = row;
+            }
+        }
+
+        return results;
+    }
 
     private static bool IsComplete(MainApiUser user) =>
         !string.IsNullOrWhiteSpace(user.UserGuid) && user is { DisplayName: not null, Stores: not null, Permissions: not null };

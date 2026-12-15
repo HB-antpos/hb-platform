@@ -16,10 +16,10 @@ internal sealed class ChatScenario : IAsyncDisposable
     private const string Use = "Chat.Use";
     private static readonly string[] ManagerPermissions = [Use, "Chat.ManageMembers", "Chat.ManageStoreGroup"];
 
-    private ChatScenario(ChatTestDatabase database)
+    private ChatScenario(ChatTestDatabase database, (string Key, string Value)? setting)
     {
         Database = database;
-        App = new ChatApp(database.ConnectionString);
+        App = new ChatApp(database.ConnectionString, setting);
         App.MainApi.OnVerify = token =>
             Task.FromResult(new MainApiTokenResult(true, token.Split('.')[0], DateTimeOffset.UtcNow.AddMinutes(15), null));
     }
@@ -42,9 +42,10 @@ internal sealed class ChatScenario : IAsyncDisposable
     public static MainApiUser User(string userGuid, string name, string[] stores, string[] permissions) =>
         new(userGuid, name, stores.Select(store => new MainApiUserStore(store, true)).ToList(), permissions);
 
-    public static async Task<ChatScenario> StartAsync()
+    /// <param name="setting">这次要多加的一项配置。</param>
+    public static async Task<ChatScenario> StartAsync((string Key, string Value)? setting = null)
     {
-        var scenario = new ChatScenario(await ChatTestDatabase.CreateAsync());
+        var scenario = new ChatScenario(await ChatTestDatabase.CreateAsync(), setting);
         await scenario.SyncAsync(DefaultDirectory);
         return scenario;
     }
@@ -60,9 +61,18 @@ internal sealed class ChatScenario : IAsyncDisposable
     }
 
     /// <summary>总部建一个 Kotara 门店群，返回编号。</summary>
-    public async Task<string> CreateStoreGroupAsync(params string[] members) =>
-        (await As("hq").PostAsync("conversations", new { kind = "store", storeCode = "1001", name = "Kotara 门店群", memberGuids = members }))
+    public Task<string> CreateStoreGroupAsync(params string[] members) => CreateStoreGroupOfAsync("1001", "Kotara 门店群", members);
+
+    public async Task<string> CreateStoreGroupOfAsync(string storeCode, string name, params string[] members) =>
+        (await As("hq").PostAsync("conversations", new { kind = "store", storeCode, name, memberGuids = members }))
         .GetProperty("conversation").GetProperty("id").GetString()!;
+
+    /// <summary>开启对讲，返回这台手机的原生层（带对讲令牌）。</summary>
+    public async Task<IntercomDevice> OpenIntercomAsync(string userGuid, string deviceId = "phone", string platform = "ios")
+    {
+        var opened = await As(userGuid).PostAsync("intercom/open", new { deviceId, platform });
+        return new IntercomDevice(App.CreateClient(), opened.GetProperty("sessionToken").GetString()!, opened.GetProperty("state"));
+    }
 
     public async Task<string> CreateGroupAsync(params string[] members) =>
         (await As("hq").PostAsync("conversations", new { kind = "group", name = "圣诞陈列小组", memberGuids = members }))
@@ -131,5 +141,77 @@ internal sealed class ChatClient(HttpClient http)
 
         using var response = await http.SendAsync(request);
         return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>());
+    }
+}
+
+/// <summary>手机的原生层：带着对讲令牌调 <c>intercom/rt</c> 下的接口。</summary>
+internal sealed class IntercomDevice(HttpClient http, string sessionToken, JsonElement openedState)
+{
+    public string SessionToken => sessionToken;
+
+    /// <summary>开启时返回的状态。</summary>
+    public JsonElement OpenedState => openedState;
+
+    public async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body = null)
+    {
+        var (status, json) = await SendRawAsync(method, path, body);
+        Assert.True(status == HttpStatusCode.OK, $"{method} {path} 返回 {status}：{json}");
+        return json.GetProperty("data");
+    }
+
+    public async Task FailAsync(HttpMethod method, string path, object? body, HttpStatusCode status, string errorCode)
+    {
+        var (actual, json) = await SendRawAsync(method, path, body);
+        Assert.True(actual == status, $"{method} {path} 期望 {status}，实际 {actual}：{json}");
+        Assert.Equal(errorCode, json.GetProperty("errorCode").GetString());
+    }
+
+    /// <summary>按住说话。返回这次说话的编号。</summary>
+    public async Task<string> StartTalkAsync() =>
+        (await SendAsync(HttpMethod.Post, "talk/start")).GetProperty("talkId").GetString()!;
+
+    /// <summary>传一小段声音，返回服务端等着收的下一段序号。</summary>
+    public async Task<int> AudioAsync(string talkId, int seq, params byte[] chunk) =>
+        (await SendAsync(HttpMethod.Post, $"talk/{talkId}/audio?seq={seq}", chunk)).GetProperty("nextSeq").GetInt32();
+
+    /// <summary>从第 <paramref name="from"/> 段听到说完。</summary>
+    public async Task<byte[]> ListenAsync(string talkId, int from = 0)
+    {
+        using var request = Create(HttpMethod.Get, $"talk/{talkId}/audio?from={from}", null);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    /// <summary>分次取：返回这次拿到的声音、下一段的序号、是否说完。</summary>
+    public async Task<(byte[] Audio, int NextSeq, bool Ended)> PollAsync(string talkId, int from)
+    {
+        using var request = Create(HttpMethod.Get, $"talk/{talkId}/audio?from={from}&poll=true", null);
+        using var response = await http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (
+            await response.Content.ReadAsByteArrayAsync(),
+            int.Parse(response.Headers.GetValues("X-Intercom-Next-Seq").Single()),
+            bool.Parse(response.Headers.GetValues("X-Intercom-Ended").Single()));
+    }
+
+    private async Task<(HttpStatusCode Status, JsonElement Json)> SendRawAsync(HttpMethod method, string path, object? body)
+    {
+        using var request = Create(method, path, body);
+        using var response = await http.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>());
+    }
+
+    private HttpRequestMessage Create(HttpMethod method, string path, object? body)
+    {
+        var request = new HttpRequestMessage(method, $"/chat-api/v1/intercom/rt/{path}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Intercom", sessionToken);
+        request.Content = body switch
+        {
+            null => null,
+            byte[] bytes => new ByteArrayContent(bytes),
+            _ => JsonContent.Create(body),
+        };
+        return request;
     }
 }
