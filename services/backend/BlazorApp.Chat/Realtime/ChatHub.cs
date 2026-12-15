@@ -39,6 +39,17 @@ public static class ChatEvents
 
     /// <summary>我已经不在这个群里，或者群解散了。</summary>
     public const string ConversationRemoved = "conversationRemoved";
+
+    /// <summary>我的对讲状态变了（被关、打卡有变化、在另一台手机上开了），App 重新取对讲状态。</summary>
+    public const string IntercomChanged = "intercomChanged";
+
+    /// <summary>门店群里开着对讲的人数变了。</summary>
+    public const string IntercomPresence = "intercomPresence";
+
+    /// <summary>本店有人开始说话，只发给开着对讲的人。内容与抢话接口的返回相同。</summary>
+    public const string IntercomTalk = "intercomTalk";
+
+    public const string IntercomTalkEnded = "intercomTalkEnded";
 }
 
 public sealed record ConversationEvent(Guid ConversationId);

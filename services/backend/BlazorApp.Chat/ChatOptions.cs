@@ -14,6 +14,8 @@ public sealed class ChatOptions
 
     public StorageOptions Storage { get; set; } = new();
 
+    public IntercomOptions Intercom { get; set; } = new();
+
     public sealed class DatabaseOptions
     {
         public string? ConnectionString { get; set; }
@@ -40,6 +42,42 @@ public sealed class ChatOptions
         public string? SecretKey { get; set; }
 
         public bool IsConfigured => !string.IsNullOrEmpty(Bucket);
+    }
+
+    /// <summary>对讲。三组都可以不填：对讲照样能用，只是打卡变化要等每分钟的重查、锁屏的手机叫不醒。</summary>
+    public sealed class IntercomOptions
+    {
+        /// <summary>主后台通知「打卡有变化」时带的共享密钥，和主后台的 ChatService:InternalKey 是同一个值。</summary>
+        public string? InternalKey { get; set; }
+
+        public ApnsOptions Apns { get; set; } = new();
+
+        public FcmOptions Fcm { get; set; } = new();
+    }
+
+    /// <summary>苹果推送密钥（.p8），叫醒锁屏的苹果手机用。四项要么都填，要么都不填。</summary>
+    public sealed class ApnsOptions
+    {
+        public string? KeyId { get; set; }
+
+        public string? TeamId { get; set; }
+
+        /// <summary>App 的包名，例如 com.hbweb.expo。</summary>
+        public string? BundleId { get; set; }
+
+        /// <summary>.p8 文件的内容，整份做 base64 后的一行。</summary>
+        public string? PrivateKey { get; set; }
+
+        public bool IsConfigured => !string.IsNullOrEmpty(KeyId);
+    }
+
+    /// <summary>谷歌 Firebase 的服务账号，叫醒锁屏的安卓手机用。</summary>
+    public sealed class FcmOptions
+    {
+        /// <summary>服务账号 JSON 文件的内容，整份做 base64 后的一行。</summary>
+        public string? ServiceAccount { get; set; }
+
+        public bool IsConfigured => !string.IsNullOrEmpty(ServiceAccount);
     }
 }
 
@@ -79,6 +117,28 @@ internal sealed partial class ChatOptionsValidator : IValidateOptions<ChatOption
             errors.Add("Chat:Storage 的 Bucket（名称-数字）、Region、SecretId、SecretKey 要么四项都填对，要么都不填。");
         }
 
+        var intercom = options.Intercom;
+        if (!string.IsNullOrEmpty(intercom.InternalKey) && intercom.InternalKey.Trim().Length < 32)
+        {
+            errors.Add("Chat:Intercom:InternalKey 至少 32 个字符，或者不填。");
+        }
+
+        var apns = intercom.Apns;
+        string?[] apnsValues = [apns.KeyId, apns.TeamId, apns.BundleId, apns.PrivateKey];
+        if (apnsValues.Any(value => !string.IsNullOrEmpty(value))
+            && (!AppleIdPattern().IsMatch(apns.KeyId ?? "")
+                || !AppleIdPattern().IsMatch(apns.TeamId ?? "")
+                || !BundleIdPattern().IsMatch(apns.BundleId ?? "")
+                || !Intercom.IntercomSecrets.IsApnsKey(apns.PrivateKey)))
+        {
+            errors.Add("Chat:Intercom:Apns 的 KeyId、TeamId、BundleId、PrivateKey（.p8 整份 base64）要么四项都填对，要么都不填。");
+        }
+
+        if (intercom.Fcm.IsConfigured && Intercom.IntercomSecrets.ParseFcmAccount(intercom.Fcm.ServiceAccount) == null)
+        {
+            errors.Add("Chat:Intercom:Fcm:ServiceAccount 必须是服务账号 JSON 文件整份 base64，或者不填。");
+        }
+
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 
@@ -90,4 +150,10 @@ internal sealed partial class ChatOptionsValidator : IValidateOptions<ChatOption
 
     [GeneratedRegex(@"\A[A-Za-z0-9_-]+\z")]
     private static partial Regex SecretPattern();
+
+    [GeneratedRegex(@"\A[A-Z0-9]{10}\z")]
+    private static partial Regex AppleIdPattern();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z")]
+    private static partial Regex BundleIdPattern();
 }

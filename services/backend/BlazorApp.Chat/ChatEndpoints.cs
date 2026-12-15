@@ -2,6 +2,7 @@ using BlazorApp.Chat.Attachments;
 using BlazorApp.Chat.Auth;
 using BlazorApp.Chat.Conversations;
 using BlazorApp.Chat.Directory;
+using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.Messages;
 
 namespace BlazorApp.Chat;
@@ -95,5 +96,7 @@ internal static class ChatEndpoints
             ChatResponse.Ok(await service.PresignAsync(http.GetChatUser(), request, ct)));
         v1.MapGet("/attachments/{id:guid}/url", async (HttpContext http, AttachmentService service, Guid id, CancellationToken ct) =>
             ChatResponse.Ok(await service.GetUrlAsync(http.GetChatUser(), id, ct)));
+
+        IntercomEndpoints.MapApp(v1);
     }
 }

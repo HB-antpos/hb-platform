@@ -1,4 +1,5 @@
 using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -14,6 +15,8 @@ internal sealed class ChatApp(string connectionString, (string Key, string Value
     public FakeMainApi MainApi { get; } = new();
 
     public FakeObjectStore ObjectStore { get; } = new();
+
+    public FakeIntercomWake Wake { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -31,6 +34,8 @@ internal sealed class ChatApp(string connectionString, (string Key, string Value
             services.AddSingleton<IMainApiClient>(MainApi);
             services.RemoveAll<IChatObjectStore>();
             services.AddSingleton<IChatObjectStore>(ObjectStore);
+            services.RemoveAll<IIntercomWake>();
+            services.AddSingleton<IIntercomWake>(Wake);
         });
     }
 }

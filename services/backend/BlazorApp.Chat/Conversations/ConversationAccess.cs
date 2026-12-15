@@ -12,8 +12,9 @@ internal static class ConversationKinds
 }
 
 /// <summary>某个人对某个群能做什么。群类型、权限和分店的规则都集中在这里。</summary>
+/// <param name="VisibleAfterSeq">打卡当天临时进群的人只看得到这个序号之后的消息；其他人是 0。</param>
 internal sealed record ConversationAccess(
-    ChatUser User, Guid Id, string Kind, string? StoreCode, bool MutedAll, long LastSeq, bool IsMember)
+    ChatUser User, Guid Id, string Kind, string? StoreCode, bool MutedAll, long LastSeq, bool IsMember, long VisibleAfterSeq = 0)
 {
     /// <summary>发群公告、禁言、撤回别人的消息。普通群和公告群只有总部能管。</summary>
     public bool CanManage => User.CanManageStoreGroupOf(StoreCode);
@@ -47,7 +48,9 @@ internal sealed record ConversationAccess(
             $"""
             SELECT c.kind, c.store_code, c.muted_all, c.last_seq,
                    EXISTS (SELECT 1 FROM conversation_member m
-                           WHERE m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL)
+                           WHERE m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL),
+                   coalesce((SELECT m.visible_after_seq FROM conversation_member m
+                             WHERE m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL), 0)
             FROM conversation c
             WHERE c.id = $1 AND c.dissolved_at IS NULL
             {(lockRow ? "FOR NO KEY UPDATE OF c" : "")}
@@ -55,7 +58,7 @@ internal sealed record ConversationAccess(
             [conversationId, user.UserGuid],
             reader => new ConversationAccess(
                 user, conversationId, reader.GetString(0), reader.GetNullableString(1), reader.GetBoolean(2),
-                reader.GetInt64(3), reader.GetBoolean(4)),
+                reader.GetInt64(3), reader.GetBoolean(4), reader.GetInt64(5)),
             cancellationToken);
         return access != null && (access.IsMember || user.IsAdmin) ? access : throw ChatException.ConversationNotFound();
     }

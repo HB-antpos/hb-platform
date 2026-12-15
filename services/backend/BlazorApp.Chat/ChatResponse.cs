@@ -47,5 +47,22 @@ public static class ChatErrorCodes
 
     public const string TooManyRequests = "CHAT_TOO_MANY_REQUESTS";
 
+    /// <summary>不在班、没权限或这家店没有门店群。App 重新取对讲状态，按里面的原因显示。</summary>
+    public const string IntercomNotAvailable = "CHAT_INTERCOM_NOT_AVAILABLE";
+
+    /// <summary>暂时没法确认是否在班（主后台连不上）。App 稍后重试，不能当成不在班。</summary>
+    public const string IntercomUnconfirmed = "CHAT_INTERCOM_UNCONFIRMED";
+
+    /// <summary>对讲令牌已经作废：对讲被关了。原生层退出频道。</summary>
+    public const string IntercomSessionEnded = "CHAT_INTERCOM_SESSION_ENDED";
+
+    /// <summary>有人正在说话，消息里写明是谁。</summary>
+    public const string IntercomBusy = "CHAT_INTERCOM_BUSY";
+
+    /// <summary>这次说话已经结束（松手、说满 30 秒或被关），手机停止录音。</summary>
+    public const string IntercomNotSpeaking = "CHAT_INTERCOM_NOT_SPEAKING";
+
+    public const string IntercomTalkNotFound = "CHAT_INTERCOM_TALK_NOT_FOUND";
+
     public const string ServerError = "CHAT_SERVER_ERROR";
 }

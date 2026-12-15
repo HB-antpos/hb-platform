@@ -2,7 +2,7 @@
 
 > 状态：**还没有部署过**。下面的步骤只在本机用 Docker 走通过（2026-12-14）。
 > 群聊机器 `HB-Chat` 12-14 已买好（腾讯云新加坡轻量应用服务器，2 核 4 GB，Ubuntu 24.04）。已做：只能用密钥登录、Docker 和 Compose、COS 桶和两个子账号、`/srv/hb-chat/` 下的 `.env` 和 `backup.env`。没做：群聊端口规则、`.env` 其余五项、部署、备份的定时任务。
-> 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲（LiveKit、苹果推送）写好后再补进来。
+> 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲的服务端见第 11 节，**还没有部署过，也没有和真手机联调过**。
 
 ## 1. 组成
 
@@ -184,3 +184,38 @@ sudo docker exec hb-chat-postgres dropdb -U postgres hbchat_restore_check
 ```bash
 scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tests
 ```
+
+## 11. 对讲
+
+服务端 12-15 写好，测试只在本机跑过。App 那一半（原生层和界面）还没写，所以现在部署上去也没有人能用；先部署不会影响群聊。
+
+### 部署时要多做的
+
+1. **跑迁移**：有一个新迁移 `0002_intercom`，只加表、加列、放宽一个约束。上一版程序不读这些，回滚镜像不用动库。
+2. **共享密钥**：用 `openssl rand -hex 32` 生成一个，分别写进群聊机器 `.env` 的 `HBCHAT_INTERNAL_KEY` 和主服务器 `master-Vite/.env` 的 `CHAT_SERVICE_INTERNAL_KEY`；主服务器同时把 `CHAT_SERVICE_BASE_URL` 填成 `http://<群聊机器内网地址>:5005`。主后台改完要重建容器才生效。两项没配齐时主后台什么都不发，群聊服务靠每分钟重查兜底。
+3. **苹果推送**：`HBCHAT_APNS_*` 四项。密钥要有 APNs 权限，`com.hbweb.expo` 的 App ID 要先开 Push to Talk 能力。
+4. **安卓推送**：`HBCHAT_FCM_SERVICE_ACCOUNT`，Firebase 项目里新建一个只有「发送消息」权限的服务账号。
+5. 群聊机器要能出外网连 `api.push.apple.com`、`api.sandbox.push.apple.com`、`oauth2.googleapis.com`、`fcm.googleapis.com` 的 443。
+6. 主服务器 Nginx 不用改（见片段文件头第 5 条）。
+
+密钥和服务账号只放在群聊机器的 `.env`，不进仓库、不发到聊天里。
+
+### 怎么确认
+
+| 看什么 | 期望 |
+| --- | --- |
+| 启动日志 | 没有「对讲的叫醒推送没配齐」「没有配置 Chat:Intercom:InternalKey」 |
+| 在主服务器上不带密钥调 `http://<群聊机器内网地址>:5005/internal/on-shift-changed` | 404 |
+| `curl -sS -o /dev/null -w '%{http_code}\n' https://<入口域名>/chat-api/v1/intercom/rt/current` | 401 |
+
+### 常见情况
+
+| 现象 | 原因 | 怎么办 |
+| --- | --- | --- |
+| App 提示暂时无法确认在不在班，接口 503 `CHAT_INTERCOM_UNCONFIRMED` | 群聊服务连不上主后台 | 同「暂时无法确认登录状态」。已经开着的对讲先照旧，10 分钟还没恢复就全部关掉，日志有「主后台连不上，没法确认谁还在班」 |
+| 打了下班卡，对讲过了一分钟才关 | 主后台的打卡通知没到 | 看主后台日志有没有通知失败；两边密钥是不是同一个值、`CHAT_SERVICE_BASE_URL` 对不对 |
+| 锁屏的手机听不到，App 开着的听得到 | 叫醒推送没发出去 | 日志「对讲推送没发出去」。苹果回 403 多半是密钥或包名不对，410 是手机那边令牌换了（重新开一次对讲）；安卓没有谷歌服务的手机收不到 |
+| 声音一顿一顿，或者说完才一下子全放出来 | 中间有一层把长响应攒着 | 取声音的接口另有分次取的用法（`poll=true`），App 原生层遇到这种线路改用它。要是所有人都这样，查入口有没有加缓冲 |
+| 重启群聊服务 | 正在说的那一句会断，对讲本身不会关 | 手机下次请求照常，令牌还有效。发版避开营业时间 |
+
+查「为什么没听到」：`intercom_talk_log` 记了谁、哪家店、几点、说了多久、当时几个人开着、几个人真的来取过声音，保留 30 天。里面没有声音。

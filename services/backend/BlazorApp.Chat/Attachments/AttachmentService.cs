@@ -77,6 +77,12 @@ public sealed class AttachmentService(
         }
 
         var access = await ConversationAccess.LoadAsync(connection, row.ConversationId, user, lockRow: false, cancellationToken);
+        // 打卡临时进群的人看不到进群之前的消息，那些消息里的图片和语音也一样。
+        if (row.MessageSeq is { } seq && seq <= access.VisibleAfterSeq)
+        {
+            throw NotFound();
+        }
+
         if (row.IsGone)
         {
             throw new ChatException(StatusCodes.Status410Gone, ChatErrorCodes.AttachmentGone, "文件已撤回或已过期");

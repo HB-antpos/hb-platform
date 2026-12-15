@@ -29,6 +29,14 @@ services:
       - Chat__Storage__Region=${HBCHAT_COS_REGION:-}
       - Chat__Storage__SecretId=${HBCHAT_COS_SECRET_ID:-}
       - Chat__Storage__SecretKey=${HBCHAT_COS_SECRET_KEY:-}
+      # 对讲。都不填时服务照常启动：没有共享密钥就收不到主后台的打卡通知（靠每分钟重查兜底），
+      # 没有推送配置的那种手机锁屏后叫不醒。填一半或填错会拒绝启动。
+      - Chat__Intercom__InternalKey=${HBCHAT_INTERNAL_KEY:-}
+      - Chat__Intercom__Apns__KeyId=${HBCHAT_APNS_KEY_ID:-}
+      - Chat__Intercom__Apns__TeamId=${HBCHAT_APNS_TEAM_ID:-}
+      - Chat__Intercom__Apns__BundleId=${HBCHAT_APNS_BUNDLE_ID:-}
+      - Chat__Intercom__Apns__PrivateKey=${HBCHAT_APNS_PRIVATE_KEY:-}
+      - Chat__Intercom__Fcm__ServiceAccount=${HBCHAT_FCM_SERVICE_ACCOUNT:-}
     networks: [default, database]
     depends_on:
       postgres:
