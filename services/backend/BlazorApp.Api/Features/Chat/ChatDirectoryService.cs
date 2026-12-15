@@ -12,7 +12,7 @@ public interface IChatDirectoryService
 }
 
 /// <summary>
-/// 群聊服务用的人员目录：能用 App 的账号、姓名、所属分店和四个群聊权限，以及启用的分店。
+/// 群聊服务用的人员目录：能用 App 的账号、姓名、所属分店、四个群聊权限和角色等级，以及启用的分店。
 /// 只给姓名，不给手机、邮箱等其他个人信息。目录只用来判断能不能用、选人时按分店筛，不决定谁在哪个群。
 /// </summary>
 internal sealed class ChatDirectoryService(
@@ -82,6 +82,7 @@ internal sealed class ChatDirectoryService(
 
         var storesByUser = storeRows.ToLookup(row => row.UserGuid, StringComparer.OrdinalIgnoreCase);
         var permissions = await accounts.GetPermissionsAsync(ids, DirectoryPermissions, cancellationToken);
+        var levels = await accounts.GetLevelsAsync(ids);
         return users
             .OrderBy(user => user.UserGUID, StringComparer.Ordinal)
             .Select(user => new ChatDirectoryUserDto(
@@ -93,7 +94,8 @@ internal sealed class ChatDirectoryService(
                     .Select(group => new ChatDirectoryUserStoreDto(group.Key, group.Any(row => row.IsPrimary)))
                     .OrderBy(store => store.StoreCode, StringComparer.Ordinal)
                     .ToList(),
-                permissions.GetValueOrDefault(user.UserGUID) ?? []
+                permissions.GetValueOrDefault(user.UserGUID) ?? [],
+                levels.GetValueOrDefault(user.UserGUID)
             ))
             .ToList();
     }

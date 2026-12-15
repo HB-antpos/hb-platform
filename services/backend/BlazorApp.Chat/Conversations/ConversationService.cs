@@ -15,6 +15,9 @@ public sealed class ConversationService(
     public const int MaxMembers = 500;
     public const int MaxNoticeLength = 2000;
 
+    /// <summary>一个群最多置顶几条。</summary>
+    public const int MaxPins = 5;
+
     /// <param name="all">总部列出全公司的群，包括自己不在的；那些群不带最后一条消息。</param>
     public async Task<IReadOnlyList<ConversationSummary>> ListAsync(
         ChatUser user, string? keyword, bool all, CancellationToken cancellationToken)
@@ -59,7 +62,7 @@ public sealed class ConversationService(
     public async Task<ConversationDetail> GetAsync(ChatUser user, Guid conversationId, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        return await GetDetailAsync(connection, user, conversationId, cancellationToken);
+        return await GetDetailAsync(connection, user, conversationId, timeProvider.GetUtcNow(), cancellationToken);
     }
 
     /// <summary>建门店群或普通群，只有总部能建。建的人不会自动进群，要进就把自己也选上。</summary>
@@ -116,7 +119,7 @@ public sealed class ConversationService(
         await AuditLog.WriteAsync(
             connection, user.UserGuid, AuditLog.ConversationCreated, access.Id, [null], new { name, storeCode }, now, cancellationToken);
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, access.Id, cancellationToken);
-        var detail = await GetDetailAsync(connection, user, access.Id, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, access.Id, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(access.Id));
@@ -146,6 +149,12 @@ public sealed class ConversationService(
         if (access.Kind == ConversationKinds.Announcement && (name != null || request.MutedAll != null))
         {
             throw ChatException.Invalid("公司公告群不能改名和禁言");
+        }
+
+        // 被禁言的人不能改群公告，不然可以把话写在公告里。全员禁言的开关、改群名不算「说话」，照常。
+        if (request.Notice != null && access.IsMuted(now))
+        {
+            throw ChatException.Forbidden("你已被禁言，不能改群公告");
         }
 
         var messages = new List<MessageDto>();
@@ -188,7 +197,7 @@ public sealed class ConversationService(
         }
 
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
-        var detail = await GetDetailAsync(connection, user, conversationId, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         messages.ForEach(message => PublishChanged(recipients, message));
@@ -256,7 +265,7 @@ public sealed class ConversationService(
         }
 
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
-        var detail = await GetDetailAsync(connection, user, conversationId, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         PublishChanged(recipients, message);
@@ -286,7 +295,7 @@ public sealed class ConversationService(
         }
 
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
-        var detail = await GetDetailAsync(connection, user, conversationId, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         if (message != null)
@@ -318,6 +327,198 @@ public sealed class ConversationService(
 
         PublishChanged(recipients, message);
         realtime.Publish([user.UserGuid], ChatEvents.ConversationRemoved, new ConversationEvent(conversationId));
+    }
+
+    /// <summary>
+    /// 按人禁言，只管这一个群。已经禁言的再调一次就是改时长。群里不发提示：只通知被禁言的人和能管这个群的人。
+    /// </summary>
+    public async Task<ConversationDetail> MuteMemberAsync(
+        ChatUser user, Guid conversationId, string targetGuid, MuteMemberRequest request, CancellationToken cancellationToken)
+    {
+        TimeSpan? duration = request.Duration switch
+        {
+            "10m" => TimeSpan.FromMinutes(10),
+            "1h" => TimeSpan.FromHours(1),
+            "24h" => TimeSpan.FromHours(24),
+            "forever" => null,
+            _ => throw ChatException.Invalid("禁言时长不对"),
+        };
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
+        var target = await FindMemberAsync(connection, conversationId, targetGuid, cancellationToken);
+        if (target == null || !access.CanMute(target.UserGuid, target.IsAdmin, target.RoleLevel))
+        {
+            throw ChatException.Forbidden("你不能禁言这个人");
+        }
+
+        if (target.IsMuted(now) && !access.CanLiftMute(target.UserGuid, target.IsAdmin, target.RoleLevel, target.MutedByAdmin))
+        {
+            throw ChatException.Forbidden("这是总部设的禁言，只有总部能改");
+        }
+
+        DateTimeOffset? until = duration is { } length ? now + length : null;
+        // 对讲只在门店群里有。
+        var intercom = request.Intercom == true && access.Kind == ConversationKinds.Store;
+        await connection.ExecuteAsync(
+            """
+            UPDATE conversation_member
+            SET muted_at = $3, muted_until = $4::timestamptz, muted_by = $5, muted_by_admin = $6, muted_intercom = $7
+            WHERE conversation_id = $1 AND user_guid = $2 AND left_at IS NULL
+            """,
+            [conversationId, target.UserGuid, now, until, user.UserGuid, user.IsAdmin, intercom],
+            cancellationToken);
+        await AuditLog.WriteAsync(
+            connection, user.UserGuid, AuditLog.MemberMuted, conversationId, [target.UserGuid],
+            new { duration = request.Duration, until, intercom }, now, cancellationToken);
+        var recipients = await GetMuteWatchersAsync(connection, access, target.UserGuid, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(conversationId));
+        return detail;
+    }
+
+    /// <summary>解除禁言。本来就没被禁言（或者已经到期）也算成功，不留记录。</summary>
+    public async Task<ConversationDetail> UnmuteMemberAsync(
+        ChatUser user, Guid conversationId, string targetGuid, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
+        var target = await FindMemberAsync(connection, conversationId, targetGuid, cancellationToken);
+        if (target == null || !access.CanMute(target.UserGuid, target.IsAdmin, target.RoleLevel))
+        {
+            throw ChatException.Forbidden("你不能解除这个人的禁言");
+        }
+
+        var wasMuted = target.IsMuted(now);
+        if (wasMuted && !access.CanLiftMute(target.UserGuid, target.IsAdmin, target.RoleLevel, target.MutedByAdmin))
+        {
+            throw ChatException.Forbidden("这是总部设的禁言，只有总部能解除");
+        }
+
+        await connection.ExecuteAsync(
+            """
+            UPDATE conversation_member
+            SET muted_at = NULL, muted_until = NULL, muted_by = NULL, muted_by_admin = false, muted_intercom = false
+            WHERE conversation_id = $1 AND user_guid = $2 AND muted_at IS NOT NULL
+            """,
+            [conversationId, target.UserGuid],
+            cancellationToken);
+        if (wasMuted)
+        {
+            await AuditLog.WriteAsync(
+                connection, user.UserGuid, AuditLog.MemberUnmuted, conversationId, [target.UserGuid], null, now, cancellationToken);
+        }
+
+        var recipients = await GetMuteWatchersAsync(connection, access, target.UserGuid, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        if (wasMuted)
+        {
+            realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(conversationId));
+        }
+
+        return detail;
+    }
+
+    /// <summary>
+    /// 置顶一条消息。群里出一行提示，不推送。满了不自动挤掉旧的：悄悄少一条容易让人以为出了问题。
+    /// 已经置顶的再置顶算成功，不重复出提示。
+    /// </summary>
+    public async Task<ConversationDetail> PinMessageAsync(
+        ChatUser user, Guid conversationId, PinMessageRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Seq is not { } seq)
+        {
+            throw ChatException.Invalid("缺少要置顶的消息");
+        }
+
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
+        RequireCanPin(access, now);
+
+        // 语音在横条上看不出内容，不能置顶；群提示、打卡卡片、撤回了的也不行。临时进群的人置顶不了进群之前的消息。
+        var kinds = await connection.QueryAsync(
+            "SELECT kind FROM message WHERE conversation_id = $1 AND seq = $2 AND seq > $3 AND recalled_at IS NULL",
+            [conversationId, seq, access.VisibleAfterSeq], reader => reader.GetString(0), cancellationToken);
+        if (kinds.Count == 0)
+        {
+            throw ChatException.Invalid("这条消息不存在或已撤回");
+        }
+
+        if (kinds[0] is not (MessageKinds.Text or MessageKinds.Image or MessageKinds.Product or MessageKinds.Order))
+        {
+            throw ChatException.Invalid(kinds[0] == MessageKinds.Voice ? "语音消息不能置顶" : "这条消息不能置顶");
+        }
+
+        MessageDto? message = null;
+        var pinned = await connection.ExecuteAsync(
+            """
+            INSERT INTO message_pin (conversation_id, seq, pinned_by, pinned_at) VALUES ($1, $2, $3, $4)
+            ON CONFLICT (conversation_id, seq) DO NOTHING
+            """,
+            [conversationId, seq, user.UserGuid, now],
+            cancellationToken) > 0;
+        if (pinned)
+        {
+            // 会话行已经占住，同一个群的置顶依次处理，数出来的条数不会被别人插队。
+            var total = (await connection.QueryAsync(
+                "SELECT count(*) FROM message_pin WHERE conversation_id = $1",
+                [conversationId], reader => reader.GetInt64(0), cancellationToken)).Single();
+            if (total > MaxPins)
+            {
+                throw ChatException.Conflict(ChatErrorCodes.PinLimit, $"最多置顶 {MaxPins} 条，先取消一条");
+            }
+
+            message = await MessageStore.AppendSystemAsync(
+                connection, conversationId, "message_pinned", user, [], now, cancellationToken, targetSeq: seq);
+            await AuditLog.WriteAsync(
+                connection, user.UserGuid, AuditLog.MessagePinned, conversationId, [null], new { seq }, now, cancellationToken);
+        }
+
+        var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        PublishChanged(recipients, message);
+        return detail;
+    }
+
+    /// <summary>取消置顶，不管当初是谁置顶的。群里不出提示。本来就没置顶也算成功。</summary>
+    public async Task<ConversationDetail> UnpinMessageAsync(
+        ChatUser user, Guid conversationId, long seq, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
+        RequireCanPin(access, now);
+
+        var unpinned = await connection.ExecuteAsync(
+            "DELETE FROM message_pin WHERE conversation_id = $1 AND seq = $2", [conversationId, seq], cancellationToken) > 0;
+        if (unpinned)
+        {
+            await AuditLog.WriteAsync(
+                connection, user.UserGuid, AuditLog.MessageUnpinned, conversationId, [null], new { seq }, now, cancellationToken);
+        }
+
+        var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
+        var detail = await GetDetailAsync(connection, user, conversationId, now, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        if (unpinned)
+        {
+            realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(conversationId));
+        }
+
+        return detail;
     }
 
     /// <summary>我在这个群里的免打扰和置顶。</summary>
@@ -400,6 +601,48 @@ public sealed class ConversationService(
             .ToList();
     }
 
+    private static void RequireCanPin(ConversationAccess access, DateTimeOffset now)
+    {
+        if (!access.CanPin(now))
+        {
+            throw ChatException.Forbidden(access.CanManage ? "你已被禁言，不能置顶" : "你不能在这个群置顶");
+        }
+    }
+
+    /// <summary>还在群里的某个人，带上判断能不能禁言他要用的几样东西。不在群里返回 null。</summary>
+    private static Task<MuteTarget?> FindMemberAsync(
+        NpgsqlConnection connection, Guid conversationId, string userGuid, CancellationToken cancellationToken) =>
+        connection.QuerySingleAsync(
+            """
+            SELECT u.user_guid, u.is_admin, u.role_level, m.muted_at IS NOT NULL, m.muted_until, m.muted_by_admin
+            FROM conversation_member m JOIN chat_user u ON u.user_guid = m.user_guid
+            WHERE m.conversation_id = $1 AND m.user_guid = $2 AND m.left_at IS NULL
+            """,
+            [conversationId, userGuid],
+            reader => new MuteTarget(
+                reader.GetString(0), reader.GetBoolean(1), reader.GetInt32(2),
+                reader.GetBoolean(3) ? new MemberMuteState(reader.GetNullable<DateTimeOffset>(4), false) : null, reader.GetBoolean(5)),
+            cancellationToken);
+
+    /// <summary>
+    /// 谁被禁言只有本人和能管这个群的人知道，所以实时通知也只发给他们（外加操作的人自己的其他手机）：
+    /// 别的成员连「群信息变了」都收不到。
+    /// </summary>
+    private static Task<List<string>> GetMuteWatchersAsync(
+        NpgsqlConnection connection, ConversationAccess access, string targetGuid, CancellationToken cancellationToken) =>
+        connection.QueryAsync(
+            """
+            SELECT m.user_guid FROM conversation_member m JOIN chat_user u ON u.user_guid = m.user_guid
+            WHERE m.conversation_id = $1 AND m.left_at IS NULL AND u.is_enabled AND u.can_use
+              AND (m.user_guid = $2 OR m.user_guid = $3 OR u.is_admin
+                   OR ($4::text IS NOT NULL AND u.can_manage_store_group AND EXISTS (
+                       SELECT 1 FROM chat_user_store s
+                       WHERE s.user_guid = u.user_guid AND s.store_code = $4 AND s.is_primary)))
+            """,
+            [access.Id, targetGuid, access.User.UserGuid, access.StoreCode],
+            reader => reader.GetString(0),
+            cancellationToken);
+
     /// <summary>本来就不在群里时返回 null，不再写系统消息。</summary>
     private static async Task<MessageDto?> LeaveAsync(
         NpgsqlConnection connection,
@@ -416,8 +659,9 @@ public sealed class ConversationService(
             : await MessageStore.AppendSystemAsync(
                 connection, access.Id, eventName, access.User, [new PersonDto(target.UserGuid, target.DisplayName)], now, cancellationToken);
 
+    /// <param name="now">判断禁言有没有到期用。</param>
     private static async Task<ConversationDetail> GetDetailAsync(
-        NpgsqlConnection connection, ChatUser user, Guid conversationId, CancellationToken cancellationToken)
+        NpgsqlConnection connection, ChatUser user, Guid conversationId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: false, cancellationToken);
         var summary = (await QuerySummariesAsync(connection, user, "WHERE c.id = $2", [conversationId], cancellationToken)).Single();
@@ -432,9 +676,11 @@ public sealed class ConversationService(
             ? []
             : await connection.QueryAsync(
                 """
-                SELECT u.user_guid, u.display_name, u.is_admin, u.can_manage_store_group, u.can_manage_members, stores.codes, stores.primary_codes
+                SELECT u.user_guid, u.display_name, u.is_admin, u.can_manage_store_group, u.can_manage_members, stores.codes, stores.primary_codes,
+                       u.role_level, m.muted_at, m.muted_until, m.muted_intercom, m.muted_by_admin, m.muted_by, mb.display_name
                 FROM conversation_member m
                 JOIN chat_user u ON u.user_guid = m.user_guid
+                LEFT JOIN chat_user mb ON mb.user_guid = m.muted_by
                 CROSS JOIN LATERAL (
                     SELECT coalesce(array_agg(s.store_code), '{}') AS codes,
                            coalesce(array_agg(s.store_code) FILTER (WHERE s.is_primary), '{}') AS primary_codes
@@ -451,21 +697,80 @@ public sealed class ConversationService(
                     var isManager = access.StoreCode != null
                         ? reader.GetBoolean(3) && reader.GetFieldValue<string[]>(6).Contains(access.StoreCode)
                         : reader.GetBoolean(4);
+                    var roleLevel = reader.GetInt32(7);
+                    var mutedAt = reader.GetNullable<DateTimeOffset>(8);
+                    var mutedUntil = reader.GetNullable<DateTimeOffset>(9);
+                    // 谁被禁言只给能管这个群的人看；过了时间的不算。
+                    var mute = access.CanManage && mutedAt is { } at && (mutedUntil == null || mutedUntil > now)
+                        ? new MemberMute(
+                            mutedUntil,
+                            reader.GetBoolean(10),
+                            new PersonDto(reader.GetString(12), reader.GetString(13)),
+                            at,
+                            access.CanLiftMute(userGuid, isAdmin, roleLevel, reader.GetBoolean(11)))
+                        : null;
                     return new ConversationMember(
                         userGuid,
                         reader.GetString(1),
                         isManager,
                         NotInStore: access.StoreCode != null && !isAdmin && !stores.Contains(access.StoreCode),
-                        access.CanRemove(userGuid, isAdmin, stores));
+                        access.CanRemove(userGuid, isAdmin, stores),
+                        access.CanMute(userGuid, isAdmin, roleLevel),
+                        mute);
                 },
                 cancellationToken);
+
+        var pins = await GetPinsAsync(connection, access, cancellationToken);
+        if (pins.Count > 0)
+        {
+            // 置顶里有消息内容：总部看自己不在的群，和翻消息一样留一条记录。
+            await access.RecordAdminViewAsync(connection, now, cancellationToken);
+        }
 
         return new ConversationDetail(
             summary,
             notice.Text,
             notice.UpdatedAt,
             members,
-            new ConversationPermissions(access.CanSend, access.CanManage, access.CanAddMembers, access.CanLeave, access.CanDissolve));
+            new ConversationPermissions(
+                access.CanSend(now), access.CanManage, access.CanAddMembers, access.CanLeave, access.CanDissolve, access.CanPin(now)),
+            access.IsMuted(now) ? new MyMute(access.Mute!.Until, access.Mute.Intercom) : null,
+            pins,
+            MaxPins);
+    }
+
+    /// <summary>置顶的消息，新置顶的在前。打卡当天临时进群的人看不到进群之前的那些。</summary>
+    private static async Task<IReadOnlyList<PinnedMessage>> GetPinsAsync(
+        NpgsqlConnection connection, ConversationAccess access, CancellationToken cancellationToken)
+    {
+        var pins = await connection.QueryAsync(
+            """
+            SELECT p.seq, p.pinned_by, pu.display_name, p.pinned_at
+            FROM message_pin p JOIN chat_user pu ON pu.user_guid = p.pinned_by
+            WHERE p.conversation_id = $1 AND p.seq > $2
+            ORDER BY p.pinned_at DESC, p.seq DESC
+            """,
+            [access.Id, access.VisibleAfterSeq],
+            reader => new
+            {
+                Seq = reader.GetInt64(0),
+                By = new PersonDto(reader.GetString(1), reader.GetString(2)),
+                At = reader.GetFieldValue<DateTimeOffset>(3),
+            },
+            cancellationToken);
+        if (pins.Count == 0)
+        {
+            return [];
+        }
+
+        var messages = (await MessageStore.QueryAsync(
+                connection,
+                access.User.UserGuid,
+                "WHERE msg.conversation_id = $2 AND msg.seq = ANY ($3)",
+                [access.Id, pins.Select(pin => pin.Seq).ToArray()],
+                cancellationToken))
+            .ToDictionary(message => message.Seq);
+        return pins.Select(pin => new PinnedMessage(messages[pin.Seq], pin.By, pin.At)).ToList();
     }
 
     /// <param name="where">只能写死在代码里，值用 $2 起的参数传；$1 是看的人。</param>
@@ -538,4 +843,10 @@ public sealed class ConversationService(
             cancellationToken);
 
     private sealed record Person(string UserGuid, string DisplayName, bool IsActive, bool IsAdmin, string[] StoreCodes);
+
+    /// <param name="Mute">现有的禁言记录，可能已经过期。</param>
+    private sealed record MuteTarget(string UserGuid, bool IsAdmin, int RoleLevel, MemberMuteState? Mute, bool MutedByAdmin)
+    {
+        public bool IsMuted(DateTimeOffset now) => Mute?.IsActive(now) == true;
+    }
 }

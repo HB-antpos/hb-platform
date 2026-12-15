@@ -116,7 +116,7 @@ public sealed class MessageService(
                 : throw DuplicateClientMessage();
         }
 
-        access.RequireCanSend();
+        access.RequireCanSend(now);
 
         if (request.ReplyToSeq is { } replyToSeq)
         {
@@ -254,6 +254,11 @@ public sealed class MessageService(
             "DELETE FROM message_mention WHERE conversation_id = $1 AND seq = $2",
             [message.ConversationId, message.Seq],
             cancellationToken);
+        // 撤回的内容不能还挂在顶上：置顶在同一个事务里取消。
+        var unpinned = await connection.ExecuteAsync(
+            "DELETE FROM message_pin WHERE conversation_id = $1 AND seq = $2",
+            [message.ConversationId, message.Seq],
+            cancellationToken) > 0;
         if (!isMine)
         {
             await AuditLog.WriteAsync(
@@ -269,6 +274,12 @@ public sealed class MessageService(
             recipients,
             ChatEvents.MessageRecalled,
             new MessageRecalledEvent(message.ConversationId, message.Seq, messageId, recalled.RecalledBy!, recalled.RecalledAt!.Value));
+        if (unpinned)
+        {
+            // 置顶栏在群资料里，让大家重取一次。
+            realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(message.ConversationId));
+        }
+
         if (message.Kind is MessageKinds.Image or MessageKinds.Voice)
         {
             await attachments.DeleteFilesOfAsync(message.ConversationId, message.Seq, cancellationToken);

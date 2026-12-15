@@ -11,16 +11,45 @@ internal static class ConversationKinds
     public const string Announcement = "announcement";
 }
 
+/// <summary>这个人在这个群里被禁言的情况。到没到期要拿当前时间比，见 <see cref="ConversationAccess.IsMuted"/>。</summary>
+/// <param name="Until">禁到什么时候；空 = 直到有人解除。</param>
+/// <param name="Intercom">对讲也不能说。</param>
+internal sealed record MemberMuteState(DateTimeOffset? Until, bool Intercom)
+{
+    public bool IsActive(DateTimeOffset now) => Until == null || Until > now;
+}
+
 /// <summary>某个人对某个群能做什么。群类型、权限和分店的规则都集中在这里。</summary>
 /// <param name="VisibleAfterSeq">打卡当天临时进群的人只看得到这个序号之后的消息；其他人是 0。</param>
+/// <param name="Mute">这个人自己被按人禁言的记录，可能已经过期；没被禁过是空。</param>
 internal sealed record ConversationAccess(
-    ChatUser User, Guid Id, string Kind, string? StoreCode, bool MutedAll, long LastSeq, bool IsMember, long VisibleAfterSeq = 0)
+    ChatUser User, Guid Id, string Kind, string? StoreCode, bool MutedAll, long LastSeq, bool IsMember, long VisibleAfterSeq = 0,
+    MemberMuteState? Mute = null)
 {
     /// <summary>发群公告、禁言、撤回别人的消息。普通群和公告群只有总部能管。</summary>
     public bool CanManage => User.CanManageStoreGroupOf(StoreCode);
 
-    /// <summary>全员禁言时管理的人照样能发。</summary>
-    public bool CanSend => IsMember && (CanManage || (Kind != ConversationKinds.Announcement && !MutedAll));
+    /// <summary>自己现在是不是被按人禁言。到点自动恢复：只比时间，不用谁去清。</summary>
+    public bool IsMuted(DateTimeOffset now) => Mute?.IsActive(now) == true;
+
+    /// <summary>按人禁言最优先：被禁言的店长在全员禁言时也发不了。没被禁言时，全员禁言拦不住管理的人。</summary>
+    public bool CanSend(DateTimeOffset now) =>
+        IsMember && !IsMuted(now) && (CanManage || (Kind != ConversationKinds.Announcement && !MutedAll));
+
+    /// <summary>置顶和取消置顶：能管这个群的人。被禁言期间不行，不然可以把话挂到顶上。</summary>
+    public bool CanPin(DateTimeOffset now) => CanManage && !IsMuted(now);
+
+    /// <summary>
+    /// 能不能禁言这个人：能管这个群，并且自己的角色等级比对方高（同级也不行，和主后台改账号的规则一致）。
+    /// 店长不能禁言总部的人，不管等级数字怎么配。公告群只有总部能发，不做按人禁言。
+    /// </summary>
+    public bool CanMute(string targetGuid, bool targetIsAdmin, int targetRoleLevel) =>
+        Kind != ConversationKinds.Announcement && CanManage && targetGuid != User.UserGuid
+        && User.RoleLevel > targetRoleLevel && (User.IsAdmin || !targetIsAdmin);
+
+    /// <summary>解除禁言、改时长：先得能禁言他；总部禁的只有总部能动。</summary>
+    public bool CanLiftMute(string targetGuid, bool targetIsAdmin, int targetRoleLevel, bool mutedByAdmin) =>
+        CanMute(targetGuid, targetIsAdmin, targetRoleLevel) && (User.IsAdmin || !mutedByAdmin);
 
     public bool CanAddMembers => Kind != ConversationKinds.Announcement && (User.IsAdmin || (IsMember && User.CanManageMembers));
 
@@ -46,19 +75,18 @@ internal sealed record ConversationAccess(
     {
         var access = await connection.QuerySingleAsync(
             $"""
-            SELECT c.kind, c.store_code, c.muted_all, c.last_seq,
-                   EXISTS (SELECT 1 FROM conversation_member m
-                           WHERE m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL),
-                   coalesce((SELECT m.visible_after_seq FROM conversation_member m
-                             WHERE m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL), 0)
+            SELECT c.kind, c.store_code, c.muted_all, c.last_seq, m.user_guid IS NOT NULL, coalesce(m.visible_after_seq, 0),
+                   m.muted_at IS NOT NULL, m.muted_until, coalesce(m.muted_intercom, false)
             FROM conversation c
+            LEFT JOIN conversation_member m ON m.conversation_id = c.id AND m.user_guid = $2 AND m.left_at IS NULL
             WHERE c.id = $1 AND c.dissolved_at IS NULL
             {(lockRow ? "FOR NO KEY UPDATE OF c" : "")}
             """,
             [conversationId, user.UserGuid],
             reader => new ConversationAccess(
                 user, conversationId, reader.GetString(0), reader.GetNullableString(1), reader.GetBoolean(2),
-                reader.GetInt64(3), reader.GetBoolean(4), reader.GetInt64(5)),
+                reader.GetInt64(3), reader.GetBoolean(4), reader.GetInt64(5),
+                reader.GetBoolean(6) ? new MemberMuteState(reader.GetNullable<DateTimeOffset>(7), reader.GetBoolean(8)) : null),
             cancellationToken);
         return access != null && (access.IsMember || user.IsAdmin) ? access : throw ChatException.ConversationNotFound();
     }
@@ -79,15 +107,16 @@ internal sealed record ConversationAccess(
                 [now, User.UserGuid, AuditLog.AdminViewed, Id, now - TimeSpan.FromMinutes(10)],
                 cancellationToken);
 
-    public void RequireCanSend()
+    public void RequireCanSend(DateTimeOffset now)
     {
         RequireMember();
-        if (!CanSend)
+        if (!CanSend(now))
         {
+            // 错误码不分是哪一种禁言：旧版 App 只认这一个，新版 App 收到后重取群资料就知道原因。
             throw new ChatException(
                 StatusCodes.Status403Forbidden,
                 ChatErrorCodes.SendNotAllowed,
-                Kind == ConversationKinds.Announcement ? "公司公告群只有总部能发" : "现在是全员禁言");
+                IsMuted(now) ? "你已被禁言" : Kind == ConversationKinds.Announcement ? "公司公告群只有总部能发" : "现在是全员禁言");
         }
     }
 

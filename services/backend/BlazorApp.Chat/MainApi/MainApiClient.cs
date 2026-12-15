@@ -13,8 +13,9 @@ public sealed record MainApiDirectory(IReadOnlyList<MainApiStore> Stores, IReadO
 
 public sealed record MainApiStore(string StoreCode, string StoreName);
 
+/// <param name="Level">角色等级。主后台还是旧版、没带这一项时是 0。</param>
 public sealed record MainApiUser(
-    string UserGuid, string DisplayName, IReadOnlyList<MainApiUserStore> Stores, IReadOnlyList<string> Permissions);
+    string UserGuid, string DisplayName, IReadOnlyList<MainApiUserStore> Stores, IReadOnlyList<string> Permissions, int Level = 0);
 
 /// <param name="IsPrimary">主分店。店长管理的分店只认主分店，与主后台同一口径。</param>
 public sealed record MainApiUserStore(string StoreCode, bool IsPrimary);

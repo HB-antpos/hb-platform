@@ -1,4 +1,5 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Services;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.Models;
 using SqlSugar;
@@ -130,6 +131,24 @@ internal sealed class ChatAccountReader(SqlSugarContext context)
 
             set.UnionWith(codes);
         }
+    }
+
+    /// <summary>
+    /// 这批人各自的角色等级。算法直接用账号管理那一套（<see cref="UserAccessMutationSecurity.GetUserLevelsAsync"/>），
+    /// 群聊里「谁能禁言谁」和后台「谁能改谁的账号」才不会各说各的。没有有效角色的人不在结果里，按 0 算。
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, int>> GetLevelsAsync(IReadOnlyCollection<string> userGuids)
+    {
+        var levels = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in userGuids.Chunk(ChunkSize))
+        {
+            foreach (var (userGuid, level) in await UserAccessMutationSecurity.GetUserLevelsAsync(context.Db, chunk))
+            {
+                levels[userGuid] = level;
+            }
+        }
+
+        return levels;
     }
 
     private sealed class GrantRow
