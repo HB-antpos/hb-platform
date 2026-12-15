@@ -11,9 +11,12 @@ import type {
   DirectoryStore,
   DirectoryUser,
   MarkReadResult,
+  MemberMute,
   MessageKind,
   MessagePage,
   MessageRecalledEvent,
+  MyMute,
+  PinnedMessage,
   ReadEvent,
   UploadTicket,
 } from "./types";
@@ -116,11 +119,43 @@ export function normalizeConversationList(value: unknown): ConversationSummary[]
   return mapList(value, normalizeConversation);
 }
 
+/** 服务端没说最多置顶几条时按这个数，和方案定的一致。 */
+const DEFAULT_PIN_LIMIT = 5;
+
+// ---- 按人禁言、置顶消息。
+// App 的热更新可能比服务端先到手机：旧版服务端不带这些字段，一律当作「没有这个功能」，界面上不露出入口，也不报错。
+
+function normalizeMyMute(value: unknown): MyMute | null {
+  const raw = asRaw(value);
+  return raw ? { until: asText(raw.until), intercom: raw.intercom === true } : null;
+}
+
+function normalizeMemberMute(value: unknown): MemberMute | null {
+  const mute = normalizeMyMute(value);
+  const raw = asRaw(value);
+  return mute && raw ? { ...mute, by: normalizePerson(raw.by), at: asText(raw.at), canLift: raw.canLift === true } : null;
+}
+
+function normalizePin(value: unknown): PinnedMessage | null {
+  const raw = asRaw(value);
+  const message = normalizeMessage(raw?.message);
+  // 撤回的消息服务端会同时取消置顶；万一还带着，也不显示。
+  if (!raw || !message || message.recalledAt) return null;
+  return { message, pinnedBy: normalizePerson(raw.pinnedBy), pinnedAt: asText(raw.pinnedAt) ?? "" };
+}
+
 function normalizeMember(value: unknown): ConversationMember | null {
   const person = normalizePerson(value);
   const raw = asRaw(value);
   return person && raw
-    ? { ...person, isManager: raw.isManager === true, notInStore: raw.notInStore === true, canRemove: raw.canRemove === true }
+    ? {
+        ...person,
+        isManager: raw.isManager === true,
+        notInStore: raw.notInStore === true,
+        canRemove: raw.canRemove === true,
+        canMute: raw.canMute === true,
+        mute: normalizeMemberMute(raw.mute),
+      }
     : null;
 }
 
@@ -129,6 +164,7 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
   const conversation = normalizeConversation(raw?.conversation);
   if (!conversation) throw new Error("CHAT_INVALID_RESPONSE");
   const permissions = asRaw(raw?.permissions);
+  const pinLimit = asCount(raw?.pinLimit);
   return {
     conversation,
     notice: asText(raw?.notice),
@@ -139,7 +175,11 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
       canAddMembers: permissions?.canAddMembers === true,
       canLeave: permissions?.canLeave === true,
       canDissolve: permissions?.canDissolve === true,
+      canPin: permissions?.canPin === true,
     },
+    myMute: normalizeMyMute(raw?.myMute),
+    pins: mapList(raw?.pins, normalizePin),
+    pinLimit: pinLimit !== null && pinLimit > 0 ? Math.trunc(pinLimit) : DEFAULT_PIN_LIMIT,
   };
 }
 

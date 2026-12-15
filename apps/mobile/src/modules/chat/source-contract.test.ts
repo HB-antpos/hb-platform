@@ -13,10 +13,12 @@ import { buildPrimaryNavigation } from "../navigation/primary-navigation";
 import { CHAT_USE_PERMISSION, canUseChat, filterChatRoutes, isChatPackageVersion } from "./access";
 import { ATTACHMENT_CONTENT_TYPES } from "./attachments";
 import { chatErrorKeyOfCode } from "./errors";
+import { MUTE_DURATIONS } from "./mute";
+import { normalizeConversationDetail } from "./normalize";
 import { CHAT_EVENTS } from "./realtime";
 import { buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import { MAX_BODY_LENGTH } from "./sender";
-import { ROOM_ID } from "./test-data";
+import { conversationOf, ROOM_ID } from "./test-data";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = resolve(moduleDir, "../../..");
@@ -62,6 +64,10 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'conversation.MapDelete(""',
     'conversation.MapPost("/members"',
     'conversation.MapDelete("/members/{userGuid}"',
+    'conversation.MapPut("/members/{userGuid}/mute"',
+    'conversation.MapDelete("/members/{userGuid}/mute"',
+    'conversation.MapPost("/pins"',
+    'conversation.MapDelete("/pins/{seq:long}"',
     'conversation.MapPost("/leave"',
     'conversation.MapPatch("/me"',
     'v1.MapPost("/attachments/presign"',
@@ -80,8 +86,17 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     // 这一个是本机给 502 这类「不是群聊服务回答的」错误起的。
     if (code !== "CHAT_UNAVAILABLE") assert.ok(serverFiles.includes(`"${code}"`), `群聊服务没有错误码 ${code}`);
   }
+  // 这两个不在通用的错误文案表里：置顶满了由聊天页自己提示，对讲被禁言走「说话被拒」那张表。
+  for (const code of ["CHAT_PIN_LIMIT", "CHAT_INTERCOM_MUTED"]) {
+    assert.ok(allCode.includes(`"${code}"`) || allCode.includes(`${code}:`), `App 不认识错误码 ${code}`);
+    assert.ok(serverFiles.includes(`"${code}"`), `群聊服务没有错误码 ${code}`);
+  }
+  // 禁言时长的四档写法、最多置顶几条（旧版服务端不带 pinLimit 时本机用的默认值）。
+  for (const { value } of MUTE_DURATIONS) assert.ok(serverFiles.includes(`"${value}" =>`), `群聊服务不认禁言时长 ${value}`);
+  assert.equal(normalizeConversationDetail({ conversation: conversationOf() }).pinLimit, 5);
+  assert.match(serverFiles, /MaxPins = 5;/, "置顶上限变了，normalize.ts 的默认值要一起改");
   const systemEvents = [...read(join(moduleDir, "display.ts")).matchAll(/^\s+([a-z_]+): "system\./gm)].map((match) => match[1]);
-  assert.equal(systemEvents.length, 9);
+  assert.equal(systemEvents.length, 10);
   for (const event of systemEvents) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有系统消息 ${event}`);
   // 打卡卡片的种类和颜色：主后台发的、群聊服务收的、这里认的要是同一套。
   const sent = [...backend("BlazorApp.Api/Features/Chat/ChatPunchCardSender.cs").matchAll(/public const string \w+ = "([a-z_]+)";/g)].map((match) => match[1]);
@@ -93,7 +108,7 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     assert.ok(punch.includes(`case "${value}":`) || punch.includes(`${value}: "`), `App 不认识打卡卡片 ${value}`);
   }
   assert.ok(backend("BlazorApp.Shared/Constants/Permissions.cs").includes(`"${CHAT_USE_PERMISSION}"`));
-  assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，room-screen.tsx 和文案要一起改");
+  assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，mute.ts 的 RECALL_WINDOW_MS 和文案要一起改");
   assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");
   assert.ok(serverFiles.includes(`MaxNameLength = ${MAX_NAME_LENGTH}`) && serverFiles.includes(`MaxNoticeLength = ${MAX_NOTICE_LENGTH}`));
   for (const contentType of Object.values(ATTACHMENT_CONTENT_TYPES)) assert.ok(serverFiles.includes(`"${contentType}"`), contentType);

@@ -4,16 +4,17 @@ import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createChatCache } from "./cache";
 import { ChatError } from "./errors";
-import type { RoomMessages } from "./messages";
+import type { RoomMessages, RoomWindow } from "./messages";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
-import { BEN, ME, ROOM_ID, conversationOf, messageOf, pendingOf } from "./test-data";
+import { BEN, ME, ROOM_ID, conversationOf, detailOf, messageOf, pendingOf, pinOf } from "./test-data";
 import type { AttachmentFile, ChatMessage, ConversationDetail, ConversationSummary, PendingMessage, SendMessageRequest } from "./types";
 
 const listKey = chatKeys.conversations(ME.userGuid);
 const roomKey = chatKeys.messages(ME.userGuid, ROOM_ID);
 const detailKey = chatKeys.detail(ME.userGuid, ROOM_ID);
 const outboxKey = chatKeys.outbox(ME.userGuid, ROOM_ID);
+const historyKey = chatKeys.history(ME.userGuid, ROOM_ID);
 
 function setup({ lastSeq = 3 } = {}) {
   const client = new QueryClient();
@@ -22,7 +23,7 @@ function setup({ lastSeq = 3 } = {}) {
     items: Array.from({ length: lastSeq }, (_, index) => messageOf(index + 1)),
     hasOlder: false,
   });
-  client.setQueryData(detailKey, "群信息");
+  client.setQueryData(detailKey, detailOf());
   const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated === true;
   return {
     client,
@@ -234,5 +235,42 @@ test("免打扰、置顶、退群：列表马上跟着变", () => {
   assert.equal(run.client.getQueryData<ConversationDetail>(detailKey)?.conversation.pinned, true);
   run.cache.removeConversation(ROOM_ID);
   assert.deepEqual(run.client.getQueryData(listKey), []);
+  run.done();
+});
+
+test("撤回的是置顶消息：本机马上从置顶里去掉，不等重取群信息", () => {
+  const run = setup();
+  const pins = () => run.client.getQueryData<ConversationDetail>(detailKey)!.pins.map((pin) => pin.message.seq);
+  run.client.setQueryData(detailKey, detailOf({ pins: [pinOf(3), pinOf(2)] }));
+  const before = run.client.getQueryData(detailKey);
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 1, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  assert.equal(run.client.getQueryData(detailKey), before, "撤回的不是置顶消息：群信息原样不动");
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 2, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  assert.deepEqual(pins(), [3]);
+  // 自己撤回走的是接口，也一样。
+  run.cache.markRecalled({ conversationId: ROOM_ID, seq: 3, recalledAt: "2026-12-14T01:02:00Z", recalledBy: null });
+  assert.deepEqual(pins(), []);
+  run.done();
+});
+
+test("正在看以前的一段时：撤回、已读也改到那一段；新消息只进连到最新的那份", () => {
+  const run = setup({ lastSeq: 5 });
+  const opened = () => run.client.getQueryData<RoomWindow>(historyKey)!;
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 1, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  assert.equal(run.client.getQueryData(historyKey), undefined, "没在看以前的消息：不凭空多出一份");
+
+  run.client.setQueryData<RoomWindow>(historyKey, { items: [messageOf(2), messageOf(3, { sender: ME, readCount: 0 })], hasOlder: true, hasNewer: true });
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 2, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  run.cache.handleEvent("read", { conversationId: ROOM_ID, userGuid: BEN.userGuid, fromSeq: 0, toSeq: 3 });
+  assert.deepEqual([opened().items[0].body, opened().items[1].readCount, opened().hasNewer], [null, 1, true]);
+  assert.equal(run.items()[1].body, null, "连到最新的那份照常改");
+
+  run.cache.handleEvent("message", messageOf(6));
+  assert.deepEqual(opened().items.map((message) => message.seq), [2, 3]);
+  assert.deepEqual(run.seqs(), [1, 2, 3, 4, 5, 6]);
+  // 回到最新时聊天页把这一段清掉（setQueryData 成 null），之后的事件不会再把它写回来。
+  run.client.setQueryData<RoomWindow | null>(historyKey, null);
+  run.cache.handleEvent("read", { conversationId: ROOM_ID, userGuid: BEN.userGuid, fromSeq: 3, toSeq: 6 });
+  assert.equal(run.client.getQueryData(historyKey), null);
   run.done();
 });

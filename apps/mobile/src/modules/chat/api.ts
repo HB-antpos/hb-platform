@@ -31,6 +31,7 @@ import type {
   DirectoryUser,
   MarkReadResult,
   MessagePage,
+  MuteMemberRequest,
   MyConversationSettings,
   PresignRequest,
   SendMessageRequest,
@@ -121,6 +122,32 @@ export function createChatApi(http: ChatHttp) {
     async removeMember(conversationId: string, userGuid: string): Promise<ConversationDetail> {
       return normalizeConversationDetail(
         await http({ method: "delete", path: `${room(conversationId)}/members/${encodeURIComponent(userGuid)}` }),
+      );
+    },
+
+    // ---- 按人禁言、置顶消息。成功都返回最新的群聊详情，直接写进缓存就行。
+
+    /** 禁言一个人，或者给已经禁言的人改时长（再发一次就是改）。 */
+    async muteMember(conversationId: string, userGuid: string, data: MuteMemberRequest): Promise<ConversationDetail> {
+      return normalizeConversationDetail(
+        await http({ method: "put", path: `${room(conversationId)}/members/${encodeURIComponent(userGuid)}/mute`, data }),
+      );
+    },
+
+    async unmuteMember(conversationId: string, userGuid: string): Promise<ConversationDetail> {
+      return normalizeConversationDetail(
+        await http({ method: "delete", path: `${room(conversationId)}/members/${encodeURIComponent(userGuid)}/mute` }),
+      );
+    },
+
+    /** 按消息在群里的序号置顶。满了服务端回 CHAT_PIN_LIMIT。 */
+    async pinMessage(conversationId: string, seq: number): Promise<ConversationDetail> {
+      return normalizeConversationDetail(await http({ method: "post", path: `${room(conversationId)}/pins`, data: { seq } }));
+    },
+
+    async unpinMessage(conversationId: string, seq: number): Promise<ConversationDetail> {
+      return normalizeConversationDetail(
+        await http({ method: "delete", path: `${room(conversationId)}/pins/${encodeURIComponent(String(seq))}` }),
       );
     },
 

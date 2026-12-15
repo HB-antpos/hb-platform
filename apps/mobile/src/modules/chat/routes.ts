@@ -50,4 +50,6 @@ export const chatKeys = {
   /** 不放在 all 下面：重新连上时会把 all 全部重取，图片换了新地址就会整屏重新加载一遍。 */
   attachment: (userGuid: string, attachmentId: string) => ["chatAttachment", userGuid, attachmentId] as const,
   outbox: (userGuid: string, conversationId: string) => ["chat", userGuid, "outbox", conversationId] as const,
+  /** 跳到以前的消息时另开的那一段，只在本机内存里；撤回和已读事件会一并改它。 */
+  history: (userGuid: string, conversationId: string) => ["chat", userGuid, "history", conversationId] as const,
 };

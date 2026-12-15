@@ -69,6 +69,31 @@ export interface ConversationSummary {
   lastMessage: ChatMessage | null;
 }
 
+/** 禁言多久。forever = 直到有人解除。 */
+export type MuteDuration = "10m" | "1h" | "24h" | "forever";
+
+export interface MuteMemberRequest {
+  duration: MuteDuration;
+  /** 对讲也不让说；只对门店群有意义。 */
+  intercom: boolean;
+}
+
+/** 我自己在这个群里被禁言的情况。 */
+export interface MyMute {
+  /** 几点解除；为空是直到有人解除。 */
+  until: string | null;
+  /** 对讲也不能说（别人说的照样听得到）。 */
+  intercom: boolean;
+}
+
+/** 某个成员被禁言的情况。只有能管这个群的人拿得到。 */
+export interface MemberMute extends MyMute {
+  by: ChatPerson | null;
+  at: string | null;
+  /** 我能不能解除、改时长。总部禁的，店长不能动。 */
+  canLift: boolean;
+}
+
 export interface ConversationMember extends ChatPerson {
   /** 能管这个群的人，显示「店长」标记用。 */
   isManager: boolean;
@@ -76,6 +101,10 @@ export interface ConversationMember extends ChatPerson {
   notInStore: boolean;
   /** 我能不能把他移出去。 */
   canRemove: boolean;
+  /** 我能不能禁言他。旧版服务端不带这一项，按不能算。 */
+  canMute: boolean;
+  /** 没被禁言、或者我无权看时为空。 */
+  mute: MemberMute | null;
 }
 
 export interface ConversationPermissions {
@@ -84,6 +113,15 @@ export interface ConversationPermissions {
   canAddMembers: boolean;
   canLeave: boolean;
   canDissolve: boolean;
+  /** 能不能置顶、取消置顶消息。 */
+  canPin: boolean;
+}
+
+/** 一条置顶的消息。 */
+export interface PinnedMessage {
+  message: ChatMessage;
+  pinnedBy: ChatPerson | null;
+  pinnedAt: string;
 }
 
 export interface ChatMe extends ChatPerson {
@@ -131,6 +169,12 @@ export interface ConversationDetail {
   /** 公司公告群只给总部看成员，其他人拿到的是空列表。 */
   members: ConversationMember[];
   permissions: ConversationPermissions;
+  /** 我被禁言时才有。 */
+  myMute: MyMute | null;
+  /** 置顶的消息，新置顶的在前。 */
+  pins: PinnedMessage[];
+  /** 最多能置顶几条。 */
+  pinLimit: number;
 }
 
 export interface MarkReadResult {

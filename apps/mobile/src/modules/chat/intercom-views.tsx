@@ -27,7 +27,7 @@ import { beginIntercomTalk, endIntercomTalk, leaveIntercomPanel, setIntercomTarg
 import { useIntercomStore } from "./intercom-store";
 import { isSameUser } from "./messages";
 import { buildChatRoomHref } from "./routes";
-import { ChatTag, PersonAvatar } from "./ui";
+import { CHAT_COLORS, ChatTag, PersonAvatar } from "./ui";
 import { useIntercomActions, useIntercomMembers, useIntercomState, useTalkElapsed, type RoomIntercom } from "./use-intercom";
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
@@ -163,11 +163,13 @@ const BUTTON_SIZE = 120;
 /**
  * 底部的对讲面板。左边回到打字，右边看谁在线。
  * canType：全员禁言时只禁文字不禁对讲，这时没有「打字」。
+ * mute：自己被按人禁言时，上面多一行说明；blocked 是连对讲也禁了，按住说话变灰按不动（听不受影响）。
  */
-export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
+export function IntercomPanel({ intercom, canType, managerGuids, mute = null, onType }: {
   intercom: RoomIntercom;
   canType: boolean;
   managerGuids: ReadonlySet<string>;
+  mute?: { text: string; blocked: boolean } | null;
   onType: () => void;
 }) {
   const { t } = useAppTranslation("chat");
@@ -180,6 +182,7 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
   const phase = describeTalkPhase(talk, pressing);
   const onlineCount = intercom.state?.onlineCount ?? 0;
   const remaining = remainingTalkSeconds(elapsedMs);
+  const blocked = Boolean(mute?.blocked);
 
   // 剩 5 秒时提醒一次。
   const warnedFor = useRef<string | null>(null);
@@ -194,6 +197,8 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
   useEffect(() => leaveIntercomPanel, []);
 
   const hint = (() => {
+    // 别人正在说时仍然写谁在说：被禁言的人照样听得到。
+    if (blocked && phase !== "other") return t("mute.canListen");
     switch (phase) {
       case "mine":
         if (talk?.directed) {
@@ -214,14 +219,21 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
 
   return (
     <View style={[styles.panel, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
-      {target ? <TargetRow target={target} locked={pressing || Boolean(talk)} /> : null}
+      {mute ? (
+        <View style={styles.muted}>
+          <MaterialCommunityIcons name="message-off-outline" size={18} color={HB_COLORS.danger} />
+          <Text style={styles.mutedText} numberOfLines={2} accessibilityLiveRegion="polite">{mute.text}</Text>
+        </View>
+      ) : null}
+      {/* 说不了的时候也不留「只对某某说」那一行。 */}
+      {target && !blocked ? <TargetRow target={target} locked={pressing || Boolean(talk)} /> : null}
       <View style={styles.panelRow}>
         {canType ? (
           <SideButton icon="keyboard-outline" label={t("intercom.panel.type")} onPress={onType} />
         ) : (
           <View style={styles.side} />
         )}
-        <TalkButton phase={phase} progress={phase === "mine" ? Math.min(1, elapsedMs / INTERCOM_MAX_TALK_MS) : 0} />
+        <TalkButton phase={phase} blocked={blocked} progress={phase === "mine" ? Math.min(1, elapsedMs / INTERCOM_MAX_TALK_MS) : 0} />
         <SideButton
           icon="account-group-outline"
           label={t("intercom.panel.online", { count: onlineCount })}
@@ -235,7 +247,8 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
           storeName={intercom.storeName}
           managerGuids={managerGuids}
           target={target}
-          onPick={(member) => {
+          // 被禁了对讲：名单照样能看，但不能选「只对谁说」。
+          onPick={blocked ? undefined : (member) => {
             setIntercomTarget({ userGuid: member.userGuid, displayName: member.displayName, reply: false });
             setMembersOpen(false);
           }}
@@ -277,9 +290,13 @@ const PHASE_LABELS: Record<IntercomTalkPhase, string> = {
   other: "intercom.panel.wait",
 };
 
-function TalkButton({ phase, progress }: { phase: IntercomTalkPhase; progress: number }) {
+/** blocked：被禁言并且连对讲也禁了。按钮变灰、不接手势；正按着的时候被禁，马上松开。 */
+function TalkButton({ phase, progress, blocked }: { phase: IntercomTalkPhase; progress: number; blocked: boolean }) {
   const { t } = useAppTranslation("chat");
   const pressing = useIntercomStore((state) => state.pressing);
+  useEffect(() => {
+    if (blocked) endIntercomTalk();
+  }, [blocked]);
   // 手势回调只创建一次，按下和松手都直接问 store 现在的状态。
   const responder = useRef(
     PanResponder.create({
@@ -293,23 +310,24 @@ function TalkButton({ phase, progress }: { phase: IntercomTalkPhase; progress: n
     }),
   ).current;
 
-  const waiting = phase === "other";
-  const active = phase === "mine";
+  const waiting = phase === "other" || blocked;
+  const active = phase === "mine" && !blocked;
+  const connecting = phase === "connecting" && !blocked;
   const radius = (RING_SIZE - RING_STROKE) / 2;
   const circumference = 2 * Math.PI * radius;
   const color = active ? HB_COLORS.white : waiting ? HB_COLORS.textSecondary : HB_COLORS.action;
 
   return (
     <View
-      {...responder.panHandlers}
+      {...(blocked ? {} : responder.panHandlers)}
       accessible
       accessibilityRole="button"
-      accessibilityLabel={t(PHASE_LABELS[phase])}
+      accessibilityLabel={t(blocked ? "intercom.panel.hold" : PHASE_LABELS[phase])}
       accessibilityHint={waiting ? undefined : t("intercom.panel.accessibilityHint")}
-      accessibilityState={{ disabled: waiting, busy: phase === "connecting" }}
+      accessibilityState={{ disabled: waiting, busy: phase === "connecting" && !blocked }}
       // 读屏模式下按不住，改成点一下开始、再点一下结束。
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={() => (pressing ? endIntercomTalk() : beginIntercomTalk())}
+      accessibilityActions={blocked ? [] : [{ name: "activate" }]}
+      onAccessibilityAction={() => (blocked ? undefined : pressing ? endIntercomTalk() : beginIntercomTalk())}
       style={styles.ring}
     >
       <Svg width={RING_SIZE} height={RING_SIZE} style={StyleSheet.absoluteFill}>
@@ -337,13 +355,15 @@ function TalkButton({ phase, progress }: { phase: IntercomTalkPhase; progress: n
           />
         ) : null}
       </Svg>
-      <View style={[styles.talk, active && styles.talkActive, waiting && styles.talkWaiting, phase === "connecting" && styles.talkConnecting]}>
-        {phase === "connecting" ? (
+      <View style={[styles.talk, active && styles.talkActive, waiting && styles.talkWaiting, connecting && styles.talkConnecting]}>
+        {connecting ? (
           <ActivityIndicator color={HB_COLORS.action} />
         ) : (
           <MaterialCommunityIcons name={waiting ? "microphone-off" : "microphone"} size={30} color={color} />
         )}
-        <Text style={[styles.talkText, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{t(PHASE_LABELS[phase])}</Text>
+        <Text style={[styles.talkText, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+          {t(blocked ? "intercom.panel.hold" : PHASE_LABELS[phase])}
+        </Text>
       </View>
     </View>
   );
@@ -591,6 +611,17 @@ const styles = StyleSheet.create({
   },
   panelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", alignSelf: "stretch", maxWidth: 420 },
   panelHint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
+  muted: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "stretch",
+    gap: HB_SPACING.xs,
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: CHAT_COLORS.mutedBackground,
+  },
+  mutedText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.danger },
   target: {
     flexDirection: "row",
     alignItems: "center",

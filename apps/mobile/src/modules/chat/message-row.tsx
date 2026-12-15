@@ -5,13 +5,21 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { ImageBubble, LocalImage, VoiceBubble } from "./attachment-bubbles";
 import { readAttachment, type AttachmentInfo } from "./attachments";
-import { describeBody, describeRecalled, describeReply, describeRoomTime, describeSystemMessage, type ChatTranslate } from "./display";
+import {
+  describeBody,
+  describeRecalled,
+  describeReply,
+  describeRoomTime,
+  describeSystemMessage,
+  pinnedSeqOf,
+  type ChatTranslate,
+} from "./display";
 import { splitMentions } from "./mentions";
 import { describePunchCard } from "./punch";
 import { PunchCardView } from "./punch-card";
 import type { RoomRow } from "./room-rows";
 import type { ChatMessage, ChatPerson, ChatReply, PendingMessage } from "./types";
-import { ChatTag, PersonAvatar } from "./ui";
+import { CHAT_COLORS, ChatTag, PersonAvatar } from "./ui";
 
 const AVATAR_SIZE = 36;
 
@@ -27,32 +35,49 @@ export interface RoomRowContext {
   onPendingPress: (pending: PendingMessage) => void;
   onOpenImage: (uri: string, message: ChatMessage) => void;
   onToggleVoice: (message: ChatMessage, attachment: AttachmentInfo) => void;
+  /** 点「某某置顶了一条消息」：跳到被置顶的那条。 */
+  onJumpTo: (seq: number) => void;
 }
 
 interface RoomRowProps {
   row: RoomRow;
   context: RoomRowContext;
+  /** 这条消息现在置顶着，气泡下面带「已置顶」。 */
+  pinned?: boolean;
+  /** 刚从置顶跳过来，整行亮一下。 */
+  highlighted?: boolean;
 }
 
 /** 每来一条消息，行数据都会整个重算；逐项比较，内容没变的行就不重画。 */
 function isSameRow(previous: RoomRowProps, next: RoomRowProps): boolean {
-  if (previous.context !== next.context) return false;
+  if (previous.context !== next.context || previous.pinned !== next.pinned || previous.highlighted !== next.highlighted) return false;
   const before = previous.row as unknown as Record<string, unknown>;
   const after = next.row as unknown as Record<string, unknown>;
   return Object.keys(after).every((field) => before[field] === after[field]) && before.type === after.type;
 }
 
-export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowProps) {
+export const RoomRowView = memo(function RoomRowView({ row, context, pinned = false, highlighted = false }: RoomRowProps) {
+  // 外面这一层一直在：亮起来、暗下去时里面的图片和语音不用重新挂一遍。
+  return <View style={highlighted ? styles.highlight : undefined}>{renderRow(row, context, pinned)}</View>;
+}, isSameRow);
+
+function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
   const { t, myGuid, myName } = context;
   switch (row.type) {
     case "time":
       return <Text style={styles.center}>{describeRoomTime(t, row.at, new Date())}</Text>;
-    case "notice":
-      return (
-        <Text style={styles.center}>
-          {row.message.kind === "system" ? describeSystemMessage(t, row.message, myGuid) : describeRecalled(t, row.message, myGuid)}
+    case "notice": {
+      const text = row.message.kind === "system" ? describeSystemMessage(t, row.message, myGuid) : describeRecalled(t, row.message, myGuid);
+      const pinnedSeq = pinnedSeqOf(row.message);
+      // 「某某置顶了一条消息」点一下跳到那条；别的提示不能点。
+      return pinnedSeq === null ? (
+        <Text style={styles.center}>{text}</Text>
+      ) : (
+        <Text accessibilityRole="button" accessibilityHint={t("pins.open")} onPress={() => context.onJumpTo(pinnedSeq)} style={styles.center}>
+          {text}
         </Text>
       );
+    }
     case "punch": {
       const card = describePunchCard(t, row.message);
       return card ? <PunchCardView card={card} joined={row.joined} /> : <Text style={styles.center}>{t("kinds.unsupported")}</Text>;
@@ -152,6 +177,12 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
               />
             </Pressable>
           )}
+          {pinned ? (
+            <View style={styles.pinned}>
+              <MaterialCommunityIcons name="pin" size={12} color={HB_COLORS.warning} />
+              <Text style={styles.pinnedText}>{t("pins.pinned")}</Text>
+            </View>
+          ) : null}
           {showRead ? (
             <Text style={styles.read}>{readCount > 0 ? t("room.readBy", { count: readCount }) : t("room.unread")}</Text>
           ) : null}
@@ -159,7 +190,7 @@ export const RoomRowView = memo(function RoomRowView({ row, context }: RoomRowPr
       );
     }
   }
-}, isSameRow);
+}
 
 function Side({ mine, showSender, avatar, children }: { mine: boolean; showSender: boolean; avatar: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -240,4 +271,7 @@ const styles = StyleSheet.create({
   replyText: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   replyTextMine: { color: "rgba(255,255,255,0.88)" },
   read: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  pinned: { flexDirection: "row", alignItems: "center", gap: 2 },
+  pinnedText: { fontSize: 12, lineHeight: 16, color: HB_COLORS.warning },
+  highlight: { backgroundColor: CHAT_COLORS.noticeBackground },
 });
