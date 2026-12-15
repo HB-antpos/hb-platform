@@ -235,6 +235,21 @@ export function useConversationDetail(conversationId: string) {
   });
 }
 
+/**
+ * 门店群顶上的排班，只有门店群有。排班有变化时服务端发 rosterChanged，缓存据此重取（cache.ts）。
+ * 旧版群聊服务没有这个接口：取不到就当没有排班，聊天页不显示那一行，也不提示。
+ */
+export function useRoster(conversationId: string, enabled: boolean) {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.roster(myGuid, conversationId),
+    enabled: enabled && Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.roster(conversationId, signal),
+    retry: retryUnlessAnswered,
+    staleTime: 5 * 60_000,
+  });
+}
+
 /** 正看着这个群、App 也在前台时，把显示出来的最新一条标成已读。 */
 export function useMarkRoomRead(conversationId: string, messages: readonly ChatMessage[] | undefined) {
   const focused = useIsFocused();

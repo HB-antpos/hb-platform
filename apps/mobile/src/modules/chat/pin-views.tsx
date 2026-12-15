@@ -15,12 +15,18 @@ import { CHAT_COLORS, ChatTag } from "./ui";
 /**
  * 聊天页顶上的那一条。左边点一下：是置顶消息就跳过去，是群公告就打开列表；
  * 合计不止一条时右边写「共 N 条」，点它看全部。
+ * joined：上面还有排班那一行，两行摞在同一张卡片里（卡片由聊天页画），这里只留一条分隔线。
  */
-export function PinBarView({ bar, onOpen, onList }: { bar: PinBar; onOpen: () => void; onList: () => void }) {
+export function PinBarView({ bar, joined = false, onOpen, onList }: {
+  bar: PinBar;
+  joined?: boolean;
+  onOpen: () => void;
+  onList: () => void;
+}) {
   const { t } = useAppTranslation("chat");
   const many = bar.total > 1;
   return (
-    <View style={styles.bar}>
+    <View style={joined ? styles.barJoined : styles.bar}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={bar.text}
@@ -163,6 +169,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: HB_COLORS.outlineMuted,
     backgroundColor: HB_COLORS.white,
+  },
+  barJoined: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 40,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: HB_COLORS.outline,
   },
   barMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, minHeight: 40, paddingHorizontal: 10 },
   barText: { flex: 1, fontSize: 14, lineHeight: 20, color: HB_COLORS.textPrimary },

@@ -38,9 +38,10 @@ const flatten = (value: object, prefix = ""): [string, string][] =>
 
 test("消息内容和令牌不落盘、不进日志", () => {
   for (const { name, code } of sources) {
-    // 落盘的只有「哪些语音听过了」（消息编号）和对讲的本机设置（手机编号、底部停在哪），没有内容和令牌。
+    // 落盘的只有「哪些语音听过了」（消息编号）、对讲的本机设置（手机编号、底部停在哪）
+    // 和「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班），没有内容和令牌。
     const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
-    for (const term of ["heard-voices.ts", "intercom-prefs.ts"].includes(name) ? banned.slice(0, -1) : banned) {
+    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts"].includes(name) ? banned.slice(0, -1) : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }
@@ -54,6 +55,7 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'v1.MapGet("/conversations"',
     'conversation.MapGet(""',
     'conversation.MapGet("/messages"',
+    'conversation.MapGet("/roster"',
     'conversation.MapPost("/messages"',
     'conversation.MapPost("/read"',
     'v1.MapPost("/messages/{id:guid}/recall"',
@@ -96,7 +98,7 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   assert.equal(normalizeConversationDetail({ conversation: conversationOf() }).pinLimit, 5);
   assert.match(serverFiles, /MaxPins = 5;/, "置顶上限变了，normalize.ts 的默认值要一起改");
   const systemEvents = [...read(join(moduleDir, "display.ts")).matchAll(/^\s+([a-z_]+): "system\./gm)].map((match) => match[1]);
-  assert.equal(systemEvents.length, 10);
+  assert.equal(systemEvents.length, 12);
   for (const event of systemEvents) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有系统消息 ${event}`);
   // 打卡卡片的种类和颜色：主后台发的、群聊服务收的、这里认的要是同一套。
   const sent = [...backend("BlazorApp.Api/Features/Chat/ChatPunchCardSender.cs").matchAll(/public const string \w+ = "([a-z_]+)";/g)].map((match) => match[1]);

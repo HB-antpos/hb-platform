@@ -97,7 +97,9 @@
     "noticeUpdated": "{{actor}} updated the group notice",
     "noticeCleared": "{{actor}} cleared the group notice",
     "unknown": "Group details changed",
-    "messagePinned": "{{actor}} pinned a message"
+    "messagePinned": "{{actor}} pinned a message",
+    "rosterPublished": "{{actor}} published the roster {{range}}",
+    "rosterUpdated": "{{actor}} updated the roster {{range}}"
   },
   "punch": {
     "clockIn": "Clock in",
@@ -107,6 +109,36 @@
     "onMeal": "On meal break",
     "mealFrom": "Started {{time}}",
     "mealEnded": "Break ended"
+  },
+  "roster": {
+    "line": {
+      "today": "{{count}} on today",
+      "myShift": "You {{range}}",
+      "myDayOff": "You're off",
+      "thisPublished": "This week's roster is out",
+      "nextPublished": "Next week's roster is out",
+      "updated": "Updated: {{days}}",
+      "nextUpdated": "Next week updated: {{days}}",
+      "unpublished": "This week's roster isn't out yet",
+      "mine": "Your shift"
+    },
+    "sheet": {
+      "title": "Roster",
+      "thisWeek": "This week",
+      "nextWeek": "Next week",
+      "updatedBy": "Updated by {{name}} · {{time}}",
+      "updatedAt": "Updated · {{time}}",
+      "off": "Off",
+      "working": "{{count}} working",
+      "me": "{{name}} (me)",
+      "changed": "Changed",
+      "nextUnpublished": "Next week's roster isn't out yet",
+      "nobody": "No one is rostered this day",
+      "open": "Open full roster"
+    },
+    "date": "{{day}}/{{month}}",
+    "shortDate": "{{day}}/{{month}}",
+    "view": "View"
   },
   "recalled": {
     "own": "{{name}} recalled a message",

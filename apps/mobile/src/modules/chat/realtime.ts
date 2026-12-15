@@ -10,6 +10,8 @@ export const CHAT_EVENTS = [
   "read",
   "conversationChanged",
   "conversationRemoved",
+  // 门店的排班变了（发布、改班、删班）。只带群编号，内容要重取。
+  "rosterChanged",
   // 对讲的四个事件由 use-intercom.ts 处理，不进群聊缓存。
   "intercomChanged",
   "intercomPresence",

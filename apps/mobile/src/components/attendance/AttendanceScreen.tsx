@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   ActivityIndicator,
   Button,
@@ -264,13 +264,16 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const [activeMainTab, setActiveMainTab] = useState<AttendanceMainTab>(
     mode === "management" ? "management" : "personal",
   );
+  // 从群聊门店群顶上的排班点「打开完整排班页」过来（?view=roster）：直接停在排班上，
+  // 店员是「我的排班 → 整店排班」，店长是排班管理。别处进来不带这个参数，和原来一样。
+  const openRoster = useLocalSearchParams<{ view?: string }>().view === "roster";
   const [activePersonalTab, setActivePersonalTab] =
-    useState<PersonalAttendanceTab>("punchRecords");
+    useState<PersonalAttendanceTab>(openRoster ? "availabilityWeek" : "punchRecords");
   // 「我的排班」页签里：我的班次 / 整店排班（只读，看同事的已发布班次）。
-  const [myScheduleScope, setMyScheduleScope] = useState<MyScheduleScope>("mine");
+  const [myScheduleScope, setMyScheduleScope] = useState<MyScheduleScope>(openRoster ? "store" : "mine");
   const [activeManagementTab, setActiveManagementTab] =
     useState<AttendanceManagementTab>(() =>
-      access.canViewAttendancePunchRecords ? "punches" : "schedule");
+      !openRoster && access.canViewAttendancePunchRecords ? "punches" : "schedule");
   // 审核「已处理」页签第一次打开后才拉取，避免每次进审核多一个请求。
   const [processedApprovalsRequested, setProcessedApprovalsRequested] = useState(false);
   const [leaveRegisterVisible, setLeaveRegisterVisible] = useState(false);

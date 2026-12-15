@@ -97,7 +97,9 @@
     "noticeUpdated": "{{actor}} 更新了群公告",
     "noticeCleared": "{{actor}} 清空了群公告",
     "unknown": "群信息有变化",
-    "messagePinned": "{{actor}} 置顶了一条消息"
+    "messagePinned": "{{actor}} 置顶了一条消息",
+    "rosterPublished": "{{actor}} 发布了排班 {{range}}",
+    "rosterUpdated": "{{actor}} 更新了排班 {{range}}"
   },
   "punch": {
     "clockIn": "上班",
@@ -107,6 +109,36 @@
     "onMeal": "用餐中",
     "mealFrom": "{{time}} 开始",
     "mealEnded": "用餐结束"
+  },
+  "roster": {
+    "line": {
+      "today": "今天 {{count}} 人上班",
+      "myShift": "我 {{range}}",
+      "myDayOff": "我今天休息",
+      "thisPublished": "本周排班已发布",
+      "nextPublished": "下周排班已发布",
+      "updated": "排班有更新：{{days}}",
+      "nextUpdated": "下周排班有更新：{{days}}",
+      "unpublished": "本周排班还没发布",
+      "mine": "含你的班"
+    },
+    "sheet": {
+      "title": "排班",
+      "thisWeek": "本周",
+      "nextWeek": "下周",
+      "updatedBy": "{{name}} {{time}} 更新",
+      "updatedAt": "{{time}} 更新",
+      "off": "休",
+      "working": "{{count}} 人上班",
+      "me": "{{name}}（我）",
+      "changed": "已改",
+      "nextUnpublished": "下周排班还没发布",
+      "nobody": "这一天没有人上班",
+      "open": "打开完整排班页"
+    },
+    "date": "{{month}} 月 {{day}} 日",
+    "shortDate": "{{month}}/{{day}}",
+    "view": "查看"
   },
   "recalled": {
     "own": "{{name}} 撤回了一条消息",

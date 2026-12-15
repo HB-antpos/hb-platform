@@ -1,4 +1,4 @@
-// 聊天页：文字、引用、@成员、已读人数、撤回、置顶、按人禁言。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
+// 聊天页：文字、引用、@成员、已读人数、撤回、置顶、按人禁言，门店群顶上还有排班那一行。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,7 +22,7 @@ import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { pickPhotos } from "./attachment-files";
 import { chatApi } from "./client";
@@ -31,7 +31,16 @@ import { describeBody, describeRoomTime, titleOf } from "./display";
 import type { AttachmentInfo } from "./attachments";
 import { chatErrorKey, chatErrorKeyOfCode, isConversationGone, isPinLimit } from "./errors";
 import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
-import { useChatAccess, useChatCache, useChatRoom, useConversations, useLoadAttachmentUrl, useMarkRoomRead, useMyGuid } from "./hooks";
+import {
+  useChatAccess,
+  useChatCache,
+  useChatRoom,
+  useConversations,
+  useLoadAttachmentUrl,
+  useMarkRoomRead,
+  useMyGuid,
+  useRoster,
+} from "./hooks";
 import { TextSheet } from "./info-screen";
 import { setIntercomPanel, showIntercomToast } from "./intercom-runtime";
 import { useIntercomStore } from "./intercom-store";
@@ -44,8 +53,11 @@ import { isSameUser, lastSeqOf } from "./messages";
 import { describeMyMute, listMessageActions, muteRefreshDelay, type MessageAction } from "./mute";
 import { MemberActionsSheet } from "./mute-views";
 import { PinBarView, PinListSheet } from "./pin-views";
-import { describePinBar, isPinFull } from "./pins";
+import { describePinBar, isPinFull, type PinBar } from "./pins";
 import { buildRoomRows, type RoomRow } from "./room-rows";
+import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./roster";
+import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
+import { RosterRow, RosterSheet } from "./roster-views";
 import { buildChatInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
 import { ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
@@ -71,6 +83,8 @@ type Sheet =
   | { type: "editNotice" }
   /** 长按消息点了「禁言 某某」。只记编号，人从最新的成员列表里找。 */
   | { type: "mute"; userGuid: string }
+  /** 排班弹层。changes 是点开那一刻没看过的变化：点开就算看过了，红点和「已改」留到关掉为止。 */
+  | { type: "roster"; changes: readonly RosterChange[] }
   | { type: "image"; uri: string; message: ChatMessage };
 
 export function ChatRoomScreen() {
@@ -154,6 +168,42 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const pins = detail.data?.pins;
   const pinnedSeqs = useMemo(() => new Set(pins?.map((pin) => pin.message.seq)), [pins]);
 
+  // ---- 排班（只有门店群有）。顶上那一行写今天谁上班；和本机记下的「上次看到的样子」比，有没看过的变化就加粗提示。
+  const roster = useRoster(conversationId, conversation?.kind === "store").data;
+  const hasRoster = Boolean(roster?.weeks.length);
+  const rosterSeen = useRosterSeen(myGuid, conversationId);
+  useEffect(() => {
+    if (hasRoster) void loadRosterSeen(myGuid, conversationId);
+  }, [conversationId, hasRoster, myGuid]);
+  const rosterChanges = useMemo(
+    () => (roster && rosterSeen ? unseenChanges(roster, rosterSeen, myGuid) : []),
+    [myGuid, roster, rosterSeen],
+  );
+  const rosterLine = roster ? describeRosterLine(t, roster, rosterChanges, myGuid) : null;
+  const canOpenAttendance = useAuthStore(
+    (state) => state.access.canViewAttendanceManagement || state.access.canViewAttendancePersonal,
+  );
+  const openRoster = () => {
+    if (!roster) return;
+    setSheet({ type: "roster", changes: rosterChanges });
+    // 上次的记录读出来以后才记「看过了」，免得把还没比过的变化直接盖掉。
+    if (rosterSeen) markRosterSeen(myGuid, conversationId, seenOf(roster, myGuid));
+  };
+  // 灰字提示后面的「查看」也走它。放进 ref：排班一变就换函数的话，每一行消息都要跟着重画。
+  const openRosterRef = useRef(openRoster);
+  useEffect(() => {
+    openRosterRef.current = openRoster;
+  });
+  /** 完整的排班页：能管考勤的去考勤管理，其余去我的考勤，都直接停在排班上。 */
+  const openFullRoster = () => {
+    closeSheet();
+    const management = useAuthStore.getState().access.canViewAttendanceManagement;
+    router.push({
+      pathname: management ? "/(shell)/attendance-management" : "/(shell)/attendance-personal",
+      params: { view: "roster" },
+    } as Href);
+  };
+
   const context = useMemo<RoomRowContext>(
     () => ({
       t,
@@ -171,8 +221,9 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
       onToggleVoice: toggleVoice,
       onJumpTo: (seq) => void jumpTo(seq),
+      onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
     }),
-    [conversation?.kind, jumpTo, members, myGuid, myName, t, toggleVoice],
+    [conversation?.kind, hasRoster, jumpTo, members, myGuid, myName, t, toggleVoice],
   );
 
   // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
@@ -331,8 +382,14 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           ) : null
         }
       />
-      {pinBar ? (
-        <PinBarView bar={pinBar} onOpen={() => (pinBar.kind === "pin" ? void jumpTo(pinBar.seq) : openPins())} onList={() => openPins()} />
+      {rosterLine ? (
+        // 排班和置顶摞在同一张卡片里，排班在上：它由系统维护，不占置顶的名额，也取消不掉。
+        <View style={styles.topCard}>
+          <RosterRow line={rosterLine} onPress={openRoster} />
+          {pinBar ? renderPinBar(pinBar, true) : null}
+        </View>
+      ) : pinBar ? (
+        renderPinBar(pinBar, false)
       ) : null}
       <IntercomBar intercom={intercom} managerGuids={context.managerGuids} onMessage={(key) => setToast(t(key))} />
       <ConnectionBar />
@@ -388,6 +445,15 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         <BusinessSheet visible title={t("room.notice")} onDismiss={closeSheet}>
           <Text selectable style={styles.noticeFull}>{sheet.text}</Text>
         </BusinessSheet>
+      ) : null}
+      {sheet?.type === "roster" && roster ? (
+        <RosterSheet
+          view={roster}
+          changes={sheet.changes}
+          myGuid={myGuid}
+          onDismiss={closeSheet}
+          onOpenFull={canOpenAttendance ? openFullRoster : undefined}
+        />
       ) : null}
       {sheet?.type === "pins" && detail.data ? (
         <PinListSheet
@@ -451,6 +517,17 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       <Snackbar visible={Boolean(toast)} duration={2500} onDismiss={() => setToast("")}>{toast}</Snackbar>
     </KeyboardAvoidingView>
   );
+
+  function renderPinBar(bar: PinBar, joined: boolean) {
+    return (
+      <PinBarView
+        bar={bar}
+        joined={joined}
+        onOpen={() => (bar.kind === "pin" ? void jumpTo(bar.seq) : openPins())}
+        onList={() => openPins()}
+      />
+    );
+  }
 
   /** 长按消息的菜单。有哪几项、按什么顺序在 mute.ts 的 listMessageActions 里定，这里只配图标和做什么。 */
   function messageActions(message: ChatMessage): SheetAction[] {
@@ -625,6 +702,15 @@ function ActionSheet({ title, subtitle, actions, onDismiss }: {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  topCard: {
+    marginHorizontal: HB_SPACING.sm,
+    marginBottom: 6,
+    borderRadius: HB_RADIUS.control,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outlineMuted,
+    backgroundColor: HB_COLORS.white,
+    overflow: "hidden",
+  },
   noticeFull: { fontSize: 16, lineHeight: 24, color: HB_COLORS.textPrimary },
   listContent: { paddingVertical: HB_SPACING.sm },
   older: { paddingVertical: HB_SPACING.md },
