@@ -1245,6 +1245,13 @@ builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchChangeNotifi
     sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
 builder.Services.AddHostedService(sp =>
     sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
+// 打卡卡片：地址和密钥同上，另外要把 ChatService:PunchCardsEnabled 打开才发，默认不发。
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatPunchCardSender>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchCardSender>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchCardSender>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchCardSender>());
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.AttendanceNotClockedInWorker>();
 // 扫码打包（分店 + 总仓）：装箱、封箱、组托盘、去向、店间调货发出与扫码签收、商品位置查询（移动端和 Web 共用）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingAccessService,

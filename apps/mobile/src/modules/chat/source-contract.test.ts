@@ -83,6 +83,15 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   const systemEvents = [...read(join(moduleDir, "display.ts")).matchAll(/^\s+([a-z_]+): "system\./gm)].map((match) => match[1]);
   assert.equal(systemEvents.length, 9);
   for (const event of systemEvents) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有系统消息 ${event}`);
+  // 打卡卡片的种类和颜色：主后台发的、群聊服务收的、这里认的要是同一套。
+  const sent = [...backend("BlazorApp.Api/Features/Chat/ChatPunchCardSender.cs").matchAll(/public const string \w+ = "([a-z_]+)";/g)].map((match) => match[1]);
+  assert.equal(sent.length, 9);
+  const punch = read(join(moduleDir, "punch.ts"));
+  const received = backend("BlazorApp.Chat/Messages/PunchCardService.cs");
+  for (const value of sent) {
+    assert.ok(received.includes(`"${value}"`), `群聊服务不收打卡卡片 ${value}`);
+    assert.ok(punch.includes(`case "${value}":`) || punch.includes(`${value}: "`), `App 不认识打卡卡片 ${value}`);
+  }
   assert.ok(backend("BlazorApp.Shared/Constants/Permissions.cs").includes(`"${CHAT_USE_PERMISSION}"`));
   assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，room-screen.tsx 和文案要一起改");
   assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");

@@ -44,7 +44,7 @@ interface EditorState {
   values: AttendanceTimingRuleValues
 }
 
-/** 迟到 / 早退 / 早到 / 晚走规则：全公司默认 + 分店单独设置，按生效日管理。能否修改以后端返回的 canEdit 为准。 */
+/** 迟到 / 严重迟到 / 早退 / 早到 / 晚走规则：全公司默认 + 分店单独设置，按生效日管理。能否修改以后端返回的 canEdit 为准。 */
 export default function AttendanceTimingRulesPanel({ storeOptions }: Props) {
   const { t } = useTranslation()
   const [rules, setRules] = useState<AttendanceTimingRulesDto | null>(null)
@@ -197,7 +197,7 @@ export default function AttendanceTimingRulesPanel({ storeOptions }: Props) {
         pagination={false}
         columns={columns}
         dataSource={rules ? [rules.company, ...rules.stores] : []}
-        scroll={{ x: 1150 }}
+        scroll={{ x: 1270 }}
         expandable={{ expandedRowRender: renderHistory, rowExpandable: (scope) => scope.versions.length > 0 }}
       />
 

@@ -16,6 +16,7 @@ import {
   titleOf,
 } from "./display";
 import { activeMentions, findMentionTrigger, insertMention, splitMentions } from "./mentions";
+import { describePunchCard } from "./punch";
 import { buildRoomRows } from "./room-rows";
 import { BEN, conversationOf, ME, messageOf, pendingOf } from "./test-data";
 
@@ -27,6 +28,9 @@ function translateOf(lng: "zh" | "en") {
 const t = translateOf("zh");
 const tEn = translateOf("en");
 const CARA = { userGuid: "c", displayName: "Cara" };
+const punchOf = (seq: number, payload: Record<string, unknown>, createdAt?: string) =>
+  messageOf(seq, { kind: "punch", sender: null, body: null, payload: { person: BEN, ...payload }, ...(createdAt ? { createdAt } : {}) });
+const ROSTER = { rosterStart: "09:00", rosterEnd: "17:30" };
 /** 按手机所在时区写，换时区跑也一样。 */
 const local = (year: number, month: number, day: number, hour = 9, minute = 5) => new Date(year, month - 1, day, hour, minute);
 
@@ -74,6 +78,41 @@ test("列表第二行", () => {
   assert.equal(describeReply(t, { seq: 1, kind: "text", sender: BEN, text: null, recalled: true }, ME.userGuid), "原消息已撤回");
 });
 
+test("打卡卡片：只有谁、打卡时间、排班时间；颜色照主后台给的；看不懂的不显示", () => {
+  const card = (payload: Record<string, unknown>, translate = t) => describePunchCard(translate, punchOf(1, payload));
+  assert.deepEqual(card({ event: "clock_in", tone: "late", time: "09:08", ...ROSTER }), {
+    name: "Ben", action: "上班", detail: "排班 09:00–17:30", value: "09:08", isTime: true, tone: "late",
+  });
+  assert.deepEqual(card({ event: "clock_out", tone: "neutral", time: "12:40", rosterStart: null, rosterEnd: null }), {
+    name: "Ben", action: "下班", detail: null, value: "12:40", isTime: true, tone: "neutral",
+  });
+  assert.deepEqual(card({ event: "not_clocked_in", ...ROSTER }), {
+    name: "Ben", action: null, detail: "排班 09:00–17:30", value: "未打卡", isTime: false, tone: "missing",
+  });
+  assert.deepEqual(card({ event: "meal_started", time: "12:31" }), {
+    name: "Ben", action: null, detail: "12:31 开始", value: "用餐中", isTime: false, tone: "meal",
+  });
+  assert.deepEqual(card({ event: "meal_ended", time: "12:31", endTime: "13:02" }), {
+    name: "Ben", action: null, detail: "12:31–13:02", value: "用餐结束", isTime: false, tone: "neutral",
+  });
+  assert.equal(card({ event: "clock_in", tone: "very_late", time: "09:40", ...ROSTER }, tEn)?.detail, "Roster 09:00–17:30");
+  assert.equal(card({ event: "以后新加的", time: "09:00" }), null);
+  assert.equal(card({ event: "clock_in", tone: "以后新加的", time: "09:00" }), null);
+  assert.equal(card({ event: "clock_in", tone: "late", time: "09:08", person: null })?.name, "已离职员工");
+});
+
+test("列表第二行：打卡卡片不写「你」，人人看到一样", () => {
+  const line = (payload: Record<string, unknown>, translate = t) =>
+    describeLastMessage(translate, punchOf(1, { person: ME, ...payload }), ME.userGuid);
+  const out = { event: "clock_out", tone: "on_time", time: "17:52" };
+  assert.equal(line(out), "[打卡] Amy 下班 17:52");
+  assert.equal(line(out, tEn), "[Punch] Amy clock out 17:52");
+  assert.equal(line({ event: "not_clocked_in", ...ROSTER }), "[打卡] Amy 未打卡");
+  assert.equal(line({ event: "not_clocked_in", ...ROSTER }, tEn), "[Punch] Amy not clocked in");
+  assert.equal(line({ event: "meal_started", time: "12:31" }, tEn), "[Punch] Amy on meal break");
+  assert.equal(line({ event: "以后新加的" }), "[打卡]");
+});
+
 test("群名：公司公告群跟界面语言走，其余群名原样显示", () => {
   const announcement = conversationOf({ kind: "announcement", name: "公司公告" });
   assert.equal(titleOf(t, announcement), "公司公告");
@@ -111,6 +150,28 @@ test("行的排列：隔 5 分钟插时间；撤回和系统消息居中，后�
     ME.userGuid,
   );
   assert.deepEqual(rows.map((row) => row.type), ["time", "message", "notice", "message", "time", "message"]);
+  assert.deepEqual(rows.flatMap((row) => (row.type === "message" ? [row.showSender] : [])), [true, true, true]);
+});
+
+test("行的排列：连着的打卡卡片排成一组，中间不插时间，隔天才插；后面的消息重新显示头像", () => {
+  const at = (day: number, hour: number, minute: number) => local(2026, 12, day, hour, minute).toISOString();
+  const rows = buildRoomRows(
+    [
+      messageOf(1, { createdAt: at(13, 17, 50) }),
+      punchOf(2, {}, at(13, 17, 52)),
+      punchOf(3, {}, at(13, 18, 30)),
+      punchOf(4, {}, at(14, 8, 55)),
+      punchOf(5, {}, at(14, 9, 8)),
+      messageOf(6, { createdAt: at(14, 9, 10) }),
+      messageOf(7, { createdAt: at(14, 9, 20) }),
+    ],
+    [],
+    ME.userGuid,
+  );
+  assert.deepEqual(
+    rows.map((row) => (row.type === "punch" ? `punch${row.joined ? "+" : ""}` : row.type)),
+    ["time", "message", "punch", "punch+", "time", "punch", "punch+", "message", "time", "message"],
+  );
   assert.deepEqual(rows.flatMap((row) => (row.type === "message" ? [row.showSender] : [])), [true, true, true]);
 });
 

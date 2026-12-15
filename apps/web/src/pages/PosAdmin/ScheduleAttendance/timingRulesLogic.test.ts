@@ -6,23 +6,26 @@ import { canRestoreTimingDefault, getLaterScheduledDates, getScheduledVersions, 
 import zh from './scheduleAttendanceMessages.zh.json'
 import en from './scheduleAttendanceMessages.en.json'
 
-const none: AttendanceTimingRuleValues = { lateGraceMinutes: null, earlyLeaveGraceMinutes: null, earlyArrivalTagMinutes: null, lateLeaveTagMinutes: null }
+const none: AttendanceTimingRuleValues = { lateGraceMinutes: null, earlyLeaveGraceMinutes: null, earlyArrivalTagMinutes: null, lateLeaveTagMinutes: null, severeLateMinutes: null }
 const version = (effectiveDate: string, state: AttendanceTimingRuleVersionDto['state'], values: Partial<AttendanceTimingRuleValues> = {}): AttendanceTimingRuleVersionDto => ({
   ruleGuid: effectiveDate, effectiveDate, state, createdAt: '2026-12-15T00:00:00Z', ...none, ...values,
 })
 const scope = (versions: AttendanceTimingRuleVersionDto[], overrides: Partial<AttendanceTimingRuleValues> = {}): AttendanceTimingRuleScopeDto => ({
   storeCode: '1013',
-  current: { lateGraceMinutes: 5, earlyLeaveGraceMinutes: 5, earlyArrivalTagMinutes: 15, lateLeaveTagMinutes: 15 },
+  current: { lateGraceMinutes: 5, earlyLeaveGraceMinutes: 5, earlyArrivalTagMinutes: 15, lateLeaveTagMinutes: 15, severeLateMinutes: 15 },
   overrides: { ...none, ...overrides },
   versions,
 })
 
 // ---------- 编辑初值 ----------
-assert.deepEqual(getTimingRuleDraft(undefined, '2026-12-16'), { effectiveDate: '2026-12-16', values: none }, '新分店：四项都跟随默认')
+assert.deepEqual(getTimingRuleDraft(undefined, '2026-12-16'), { effectiveDate: '2026-12-16', values: none }, '新分店：五项都跟随默认')
 const active = scope([version('2026-12-01', 'Current', { lateGraceMinutes: 10 })], { lateGraceMinutes: 10 })
 assert.deepEqual(getTimingRuleDraft(active, '2026-12-16'), { effectiveDate: '2026-12-16', values: { ...none, lateGraceMinutes: 10 } }, '已生效：取当前值，从最早可选日改起')
 const planned = scope([version('2027-01-05', 'Scheduled', { lateGraceMinutes: 0 }), version('2026-12-20', 'Scheduled', { lateGraceMinutes: 20 })])
 assert.deepEqual(getTimingRuleDraft(planned, '2026-12-16'), { effectiveDate: '2027-01-05', values: { ...none, lateGraceMinutes: 0 } }, '有待生效：改最后那一版，0 分钟不能当成没设')
+const company = { ...scope([version('2026-12-20', 'Scheduled', { lateGraceMinutes: 8, earlyLeaveGraceMinutes: 5, earlyArrivalTagMinutes: 15, lateLeaveTagMinutes: 15 })]), storeCode: '' }
+assert.equal(getTimingRuleDraft(company, '2026-12-16').values.severeLateMinutes, 15, '全公司旧版本没有严重迟到：用生效中的值补上，不能留空存不了')
+assert.equal(getTimingRuleDraft(company, '2026-12-16').values.lateGraceMinutes, 8)
 
 // ---------- 待生效提醒 ----------
 assert.deepEqual(getScheduledVersions(planned).map((item) => item.effectiveDate), ['2026-12-20', '2027-01-05'], '按生效日从早到晚')

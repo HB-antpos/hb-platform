@@ -41,6 +41,8 @@ namespace BlazorApp.Api.Services.React
         private readonly IAttendanceApprovalNotifier? _approvalNotifier;
         // 打卡有变化时告诉群聊服务重新查是否在班（对讲靠它及时关）。可选依赖：为 null 或没配群聊服务时什么都不做。
         private readonly IChatPunchChangeNotifier? _chatPunchChangeNotifier;
+        // 打卡后往门店群发卡片。可选依赖：为 null 或开关没开时什么都不做。
+        private readonly IChatPunchCardSender? _chatPunchCardSender;
 
         public AttendanceReactService(
             SqlSugarContext context,
@@ -55,7 +57,8 @@ namespace BlazorApp.Api.Services.React
             AttendancePunchAuthorizationProtector? punchAuthorizationProtector = null,
             IAuthorizationService? authorizationService = null,
             IAttendanceApprovalNotifier? approvalNotifier = null,
-            IChatPunchChangeNotifier? chatPunchChangeNotifier = null
+            IChatPunchChangeNotifier? chatPunchChangeNotifier = null,
+            IChatPunchCardSender? chatPunchCardSender = null
         )
         {
             _db = context.Db;
@@ -73,6 +76,7 @@ namespace BlazorApp.Api.Services.React
             _authorizationService = authorizationService;
             _approvalNotifier = approvalNotifier;
             _chatPunchChangeNotifier = chatPunchChangeNotifier;
+            _chatPunchCardSender = chatPunchCardSender;
         }
 
         public async Task<ApiResponse<List<AttendanceScheduleDto>>> GetSchedulesAsync(
@@ -1308,6 +1312,7 @@ namespace BlazorApp.Api.Services.React
             }
             await _db.Ado.CommitTranAsync();
             _chatPunchChangeNotifier?.NotifyPunchChanged(userGuid);
+            SendPunchCard(punch, schedule, employee, rules, isFirstClockIn);
             if (mealClaim?.Status == AttendanceMealBreakRules.ClaimStatusPending)
             {
                 // 声明「没休息」产生了待审的用餐加工时审批：事务已提交，通知审批人；推送失败只记日志，打卡照常成功。

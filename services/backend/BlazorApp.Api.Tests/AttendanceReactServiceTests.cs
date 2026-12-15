@@ -5487,7 +5487,8 @@ namespace BlazorApp.Api.Tests
                 new StubAuthorizationService(_deniedPermissions),
                 // 默认 null：老用例不接通知平台；审批推送用例通过 UseApprovalNotifications 注入。
                 _approvalNotifier,
-                _chatPunchChangeNotifier
+                _chatPunchChangeNotifier,
+                _chatPunchCardSender
             );
         }
 

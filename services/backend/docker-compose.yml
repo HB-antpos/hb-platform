@@ -53,6 +53,8 @@ services:
       # 任一为空就什么都不发，打卡不受影响，所以主后台可以先上线。
       - ChatService__BaseUrl=${CHAT_SERVICE_BASE_URL:-}
       - ChatService__InternalKey=${CHAT_SERVICE_INTERNAL_KEY:-}
+      # 打卡后往门店群发卡片，默认不发。群聊服务和员工 App 都更新以后再改成 true：旧版 App 会把卡片显示成「请更新 App」。
+      - ChatService__PunchCardsEnabled=${CHAT_SERVICE_PUNCH_CARDS_ENABLED:-false}
       # MYOB 对接（阶段 0）：Client Id / Secret / 回调地址只从服务器 .env 注入，禁止写入仓库。
       # 三项任一为空时 MyobOptions.IsConfigured=false，Web 页只提示「未配置」，不影响其他功能；
       # RedirectUri 必须与 MYOB 开发者后台登记的完全一致（https://hotbargain.vip/api/myob/oauth/callback）。

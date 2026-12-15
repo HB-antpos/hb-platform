@@ -33,6 +33,8 @@ export const conversationOf = (change: Partial<ConversationSummary> = {}): Conve
   isMember: true,
   lastSeq: 5,
   lastReadSeq: 5,
+  // 默认没有打卡卡片，未读就是两个序号的差。
+  unreadCount: (change.lastSeq ?? 5) - (change.lastReadSeq ?? 5),
   firstUnreadMentionSeq: null,
   notifyMuted: false,
   pinned: false,

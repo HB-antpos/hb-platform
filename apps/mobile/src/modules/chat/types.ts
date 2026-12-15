@@ -4,7 +4,7 @@
 export type ConversationKind = "store" | "group" | "announcement";
 
 /** unsupported：以后新加的消息类型，这个版本的 App 还不认识，提示去更新。 */
-export type MessageKind = "text" | "image" | "voice" | "product" | "order" | "system" | "unsupported";
+export type MessageKind = "text" | "image" | "voice" | "product" | "order" | "system" | "punch" | "unsupported";
 
 export interface ChatPerson {
   userGuid: string;
@@ -56,6 +56,8 @@ export interface ConversationSummary {
   isMember: boolean;
   lastSeq: number;
   lastReadSeq: number;
+  /** 打卡卡片也占序号，但不算未读，所以不能用上面两个相减。 */
+  unreadCount: number;
   /** 第一条还没读的 @我；没有时为空。 */
   firstUnreadMentionSeq: number | null;
   notifyMuted: boolean;

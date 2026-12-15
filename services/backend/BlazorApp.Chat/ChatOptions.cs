@@ -47,7 +47,7 @@ public sealed class ChatOptions
     /// <summary>对讲。三组都可以不填：对讲照样能用，只是打卡变化要等每分钟的重查、锁屏的手机叫不醒。</summary>
     public sealed class IntercomOptions
     {
-        /// <summary>主后台通知「打卡有变化」时带的共享密钥，和主后台的 ChatService:InternalKey 是同一个值。</summary>
+        /// <summary>主后台通知「打卡有变化」、发打卡卡片时带的共享密钥，和主后台的 ChatService:InternalKey 是同一个值。</summary>
         public string? InternalKey { get; set; }
 
         public ApnsOptions Apns { get; set; } = new();

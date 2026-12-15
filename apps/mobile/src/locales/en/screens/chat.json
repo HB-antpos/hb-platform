@@ -82,6 +82,7 @@
     "product": "[Product]",
     "order": "[Order]",
     "system": "[Group update]",
+    "punch": "[Punch]",
     "unsupported": "[Update the app to view this]"
   },
   "system": {
@@ -95,6 +96,15 @@
     "noticeUpdated": "{{actor}} updated the group notice",
     "noticeCleared": "{{actor}} cleared the group notice",
     "unknown": "Group details changed"
+  },
+  "punch": {
+    "clockIn": "Clock in",
+    "clockOut": "Clock out",
+    "roster": "Roster {{start}}–{{end}}",
+    "notClockedIn": "Not clocked in",
+    "onMeal": "On meal break",
+    "mealFrom": "Started {{time}}",
+    "mealEnded": "Break ended"
   },
   "recalled": {
     "own": "{{name}} recalled a message",

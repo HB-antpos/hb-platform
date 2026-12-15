@@ -43,8 +43,8 @@ public sealed class ConversationService(
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return (await connection.QuerySingleAsync(
-            """
-            SELECT coalesce(sum(c.last_seq - m.last_read_seq) FILTER (WHERE NOT m.notify_muted), 0)::bigint,
+            $"""
+            SELECT coalesce(sum({MessageStore.UnreadCount}) FILTER (WHERE NOT m.notify_muted), 0)::bigint,
                    count(*) FILTER (WHERE EXISTS (
                        SELECT 1 FROM message_mention mm
                        WHERE mm.user_guid = m.user_guid AND mm.conversation_id = c.id AND mm.seq > m.last_read_seq))
@@ -485,7 +485,8 @@ public sealed class ConversationService(
                        WHERE o.conversation_id = c.id AND o.left_at IS NULL
                        ORDER BY o.joined_at, o.user_guid LIMIT 4) ELSE '{"{}"}' END,
                    coalesce((SELECT latest.created_at FROM message latest
-                             WHERE latest.conversation_id = c.id AND latest.seq = c.last_seq), c.created_at)
+                             WHERE latest.conversation_id = c.id AND latest.seq = c.last_seq), c.created_at),
+                   coalesce({MessageStore.UnreadCount}, 0)
             FROM conversation c
             LEFT JOIN conversation_member m ON m.conversation_id = c.id AND m.user_guid = $1 AND m.left_at IS NULL
             LEFT JOIN chat_store st ON st.store_code = c.store_code
@@ -495,7 +496,7 @@ public sealed class ConversationService(
             reader => new ConversationSummary(
                 reader.GetGuid(0), reader.GetString(1), reader.GetNullableString(2), reader.GetNullableString(3), reader.GetString(4),
                 reader.GetBoolean(5), reader.GetBoolean(6), reader.GetInt64(7), reader.GetInt64(8),
-                reader.GetInt64(7) - reader.GetInt64(8), reader.GetNullable<long>(9), reader.GetBoolean(10), reader.GetBoolean(11),
+                reader.GetInt64(15), reader.GetNullable<long>(9), reader.GetBoolean(10), reader.GetBoolean(11),
                 reader.GetInt64(12), reader.GetFieldValue<string[]>(13), reader.GetFieldValue<DateTimeOffset>(14), null),
             cancellationToken);
 

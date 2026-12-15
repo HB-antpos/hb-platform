@@ -10,6 +10,17 @@ internal static class MessageStore
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// 这个人在这个群里有几条未读。查询里会话要叫 c、成员要叫 m。
+    /// 打卡卡片也占序号（App 靠序号连不连得上判断有没有漏消息），但一天几十张，不能算未读，所以扣掉。
+    /// </summary>
+    public const string UnreadCount =
+        """
+        (c.last_seq - m.last_read_seq - (
+            SELECT count(*) FROM message punch
+            WHERE punch.conversation_id = c.id AND punch.seq > m.last_read_seq AND punch.kind = 'punch'))
+        """;
+
     /// <param name="where">只能写死在代码里，值用 $2 起的参数传；$1 是看的人。</param>
     public static async Task<List<MessageDto>> QueryAsync(
         NpgsqlConnection connection, string viewerGuid, string where, object?[] args, CancellationToken cancellationToken) =>
@@ -67,11 +78,13 @@ internal static class MessageStore
             "INSERT INTO message (conversation_id, seq, kind, payload, created_at) VALUES ($1, $2, 'system', $3::jsonb, $4)",
             [conversationId, seq, payload, now],
             cancellationToken);
-        // 操作的人自己不算未读；他前面本来就有没读的，就不动，免得把那些也标成已读。
+        // 操作的人自己不算未读；他前面本来就有没读的，就不动，免得把那些也标成已读。打卡卡片不算没读的。
         await connection.ExecuteAsync(
             """
-            UPDATE conversation_member SET last_read_seq = $3
-            WHERE conversation_id = $1 AND user_guid = $2 AND last_read_seq = $3 - 1
+            UPDATE conversation_member m SET last_read_seq = $3
+            WHERE m.conversation_id = $1 AND m.user_guid = $2 AND NOT EXISTS (
+                SELECT 1 FROM message earlier
+                WHERE earlier.conversation_id = $1 AND earlier.seq > m.last_read_seq AND earlier.seq < $3 AND earlier.kind <> 'punch')
             """,
             [conversationId, actor.UserGuid, seq],
             cancellationToken);
