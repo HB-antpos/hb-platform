@@ -14,11 +14,18 @@ namespace BlazorApp.Chat.Intercom;
 
 /// <summary>一次开着的对讲。原生层带着对讲令牌来时，认出的就是它。</summary>
 internal sealed record IntercomSession(
-    Guid Id, string UserGuid, string DisplayName, string StoreCode, Guid ConversationId, string ClockInPunchGuid, string DeviceId);
+    Guid Id, string UserGuid, string DisplayName, string StoreCode, Guid ConversationId, string ClockInPunchGuid, string DeviceId)
+{
+    /// <summary>管理员或店长没打卡手动开的。它不跟着上班卡关，见 <see cref="IntercomService.ManualPunch"/>。</summary>
+    public bool IsManual => ClockInPunchGuid == IntercomService.ManualPunch;
+}
 
 /// <summary>
 /// 对讲的规则都在这里：打卡上班后才能用，进哪家店的频道由上班卡决定；员工随时自己关、自己开；
 /// 下班、日结、换店、停用、收回权限时由服务端关掉。App 里的开关只管显示，能不能听、能不能说以这里为准。
+/// 例外：管理员和店长不用打卡，在自己管的门店群里可以手动开（管理员是自己在的所有门店群，店长是主分店的门店群）。
+/// 手动开的那一次不跟上班卡走：不再管这家店、被移出群、收回权限、开满 12 小时才关；
+/// 之后在同一家店打了上班卡，就改记到那张卡上，和店员一样下班自动关。
 /// </summary>
 internal sealed class IntercomService(
     NpgsqlDataSource dataSource,
@@ -31,6 +38,14 @@ internal sealed class IntercomService(
 {
     /// <summary>主后台连不上时沿用上次的在班结论，最多这么久，之后全部关闭。</summary>
     public static readonly TimeSpan UnverifiedLimit = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// 没打卡手动开的那一次，上班卡一栏记这个值：那一栏不能为空，真的上班卡编号是 GUID，不会撞上。
+    /// </summary>
+    internal const string ManualPunch = "manual";
+
+    /// <summary>手动开的最多开这么久：没有下班、日结来关它，忘了关不能一直开着。</summary>
+    public static readonly TimeSpan ManualLimit = TimeSpan.FromHours(12);
 
     /// <summary>说话记录和结束的会话保留这么久，用来查「为什么没听到」。</summary>
     public static readonly TimeSpan LogRetention = TimeSpan.FromDays(30);
@@ -71,50 +86,74 @@ internal sealed class IntercomService(
         {
             // 主后台暂时连不上：开着的先照旧，由每分钟的重查决定什么时候关；没开着的只能请他稍后再试。
             var open = await FindActiveSessionAsync(connection, user.UserGuid, cancellationToken) ?? throw Unconfirmed();
-            var storeName = await connection.QuerySingleAsync(
-                "SELECT store_name FROM chat_store WHERE store_code = $1", [open.StoreCode], reader => reader.GetString(0),
-                cancellationToken);
             return await BuildStateAsync(
-                connection, new Shift(true, null, open.StoreCode, storeName, open.ConversationId, open.ClockInPunchGuid, null), open,
-                shouldPrompt: false, cancellationToken);
+                connection, await ShiftOfAsync(connection, open, cancellationToken), open, shouldPrompt: false, [], cancellationToken);
         }
 
         var shift = await ResolveShiftAsync(connection, status, cancellationToken);
         var session = await FindActiveSessionAsync(connection, user.UserGuid, cancellationToken);
-        if (session != null && CloseReasonFor(session, shift) is { } reason)
+        if (session != null)
         {
-            await EndAsync(connection, [session.Id], reason, notifyDevice: true);
-            session = null;
+            (session, var reason) = await CheckSessionAsync(connection, session, status, shift, cancellationToken);
+            if (reason != null)
+            {
+                await EndAsync(connection, [session.Id], reason, notifyDevice: true);
+                session = null;
+            }
         }
 
-        if (!shift.Available)
+        // 在班的那家店：不在门店群里就临时进群；这张上班卡期间被移出群的不拉回，这家店的对讲他用不了。
+        var shiftUsable = shift.Available;
+        if (shift.Available)
         {
-            return new IntercomState(false, shift.Reason, null, null, null, false, null, null, false, 0, null);
-        }
-
-        var membership = await EnsureShiftMemberAsync(connection, user.UserGuid, shift, cancellationToken);
-        if (membership == Membership.Removed)
-        {
-            if (session != null)
+            var membership = await EnsureShiftMemberAsync(connection, user.UserGuid, shift, cancellationToken);
+            shiftUsable = membership != Membership.Removed;
+            if (!shiftUsable && session is { IsManual: false })
             {
                 await EndAsync(connection, [session.Id], IntercomEndReasons.GroupUnavailable, notifyDevice: true);
+                session = null;
             }
 
-            return new IntercomState(false, IntercomEndReasons.GroupUnavailable, null, null, null, false, null, null, false, 0, null);
+            if (membership == Membership.Joined)
+            {
+                realtime.Publish([user.UserGuid], ChatEvents.ConversationChanged, new ConversationEvent(shift.ConversationId!.Value));
+            }
         }
 
-        if (membership == Membership.Joined)
+        // 我在的其它门店群：能看谁开着对讲；管理员和店长还能不打卡手动开。没有对讲权限的人没有。
+        var permitted = status is { AccountEnabled: true, HasIntercomPermission: true };
+        if (session is { IsManual: true })
         {
-            realtime.Publish([user.UserGuid], ChatEvents.ConversationChanged, new ConversationEvent(shift.ConversationId!.Value));
+            // 手动开着别的店：「现在这一家」是开着的那家，在班的那家排到其它群里，照样能开。
+            var others = await GetOtherGroupsAsync(connection, user.UserGuid, session.ConversationId, cancellationToken);
+            return await BuildStateAsync(
+                connection, await ShiftOfAsync(connection, session, cancellationToken), session, shouldPrompt: false,
+                [.. others.Select(group => shiftUsable && group.ConversationId == shift.ConversationId
+                    ? group with { CanOpen = true }
+                    : group)],
+                cancellationToken);
+        }
+
+        if (!shiftUsable)
+        {
+            return new IntercomState(
+                false, shift.Available ? IntercomEndReasons.GroupUnavailable : shift.Reason, null, null, null, false, null, null, false,
+                0, null, false,
+                permitted ? await GetOtherGroupsAsync(connection, user.UserGuid, null, cancellationToken) : []);
         }
 
         var asked = (await connection.QueryAsync(
             "SELECT 1 FROM intercom_choice WHERE user_guid = $1 AND clock_in_punch_guid = $2",
             [user.UserGuid, shift.ClockInPunchGuid], reader => reader.GetInt32(0), cancellationToken)).Count > 0;
-        return await BuildStateAsync(connection, shift, session, shouldPrompt: !asked, cancellationToken);
+        return await BuildStateAsync(
+            connection, shift, session, shouldPrompt: !asked,
+            await GetOtherGroupsAsync(connection, user.UserGuid, shift.ConversationId, cancellationToken), cancellationToken);
     }
 
-    /// <summary>开启对讲。同一个账号在别的手机上开着的那一次会被顶掉。</summary>
+    /// <summary>
+    /// 开启对讲。同一个账号在别的手机上开着的那一次会被顶掉，在别的店开着的那一次也是：一个账号同时只在一家店的频道里。
+    /// 带了群编号而且不是在班的那家店，就是管理员 / 店长手动开：不看打卡，看他管不管这家店、在不在群里。
+    /// </summary>
     public async Task<IntercomOpened> OpenAsync(ChatUser user, OpenIntercomRequest request, CancellationToken cancellationToken)
     {
         var deviceId = ChatInput.Required(request.DeviceId, 100, "设备编号");
@@ -132,9 +171,23 @@ internal sealed class IntercomService(
         // 和整份目录同步、拉人移人排队：不能把刚停用的人放进群和频道。
         await DirectoryStore.LockAsync(connection, cancellationToken);
         var shift = await ResolveShiftAsync(connection, status, cancellationToken);
-        var membership = shift.Available
-            ? await EnsureShiftMemberAsync(connection, user.UserGuid, shift, cancellationToken)
-            : Membership.Removed;
+        var byHand = request.ConversationId is { } wanted && !(shift.Available && shift.ConversationId == wanted);
+        Membership membership;
+        if (byHand)
+        {
+            var manual = status is { AccountEnabled: true, HasIntercomPermission: true }
+                ? await ResolveManualAsync(connection, user.UserGuid, request.ConversationId!.Value, cancellationToken)
+                : null;
+            shift = manual ?? shift;
+            membership = manual == null ? Membership.Removed : Membership.Member;
+        }
+        else
+        {
+            membership = shift.Available
+                ? await EnsureShiftMemberAsync(connection, user.UserGuid, shift, cancellationToken)
+                : Membership.Removed;
+        }
+
         if (membership == Membership.Removed)
         {
             throw new ChatException(
@@ -142,7 +195,12 @@ internal sealed class IntercomService(
         }
 
         var joined = membership == Membership.Joined;
-        await SaveChoiceAsync(connection, user.UserGuid, shift.ClockInPunchGuid!, isOpen: true, now, cancellationToken);
+        if (!byHand)
+        {
+            // 手动开的没有上班卡可记。
+            await SaveChoiceAsync(connection, user.UserGuid, shift.ClockInPunchGuid!, isOpen: true, now, cancellationToken);
+        }
+
         var replaced = await MarkEndedAsync(
             connection, "user_guid = $1", [user.UserGuid], IntercomEndReasons.Replaced, now, cancellationToken);
         var sessionId = (await connection.QueryAsync(
@@ -175,7 +233,11 @@ internal sealed class IntercomService(
         var session = new IntercomSession(
             sessionId, user.UserGuid, user.DisplayName, shift.StoreCode!, shift.ConversationId.Value, shift.ClockInPunchGuid!, deviceId);
         return new IntercomOpened(
-            await BuildStateAsync(connection, shift, session, shouldPrompt: false, CancellationToken.None), token);
+            await BuildStateAsync(
+                connection, shift, session, shouldPrompt: false,
+                await GetOtherGroupsAsync(connection, user.UserGuid, shift.ConversationId, CancellationToken.None),
+                CancellationToken.None),
+            token);
     }
 
     /// <summary>
@@ -190,12 +252,15 @@ internal sealed class IntercomService(
             session = await FindActiveSessionAsync(lookup, user.UserGuid, cancellationToken);
         }
 
-        var punchGuid = session?.ClockInPunchGuid;
+        var punchGuid = session is { IsManual: false } ? session.ClockInPunchGuid : null;
         if (punchGuid == null)
         {
-            // 「这次不开」：要问主后台是哪张上班卡。问的时候不占数据库连接。
-            var status = await QueryOnShiftAsync(user.UserGuid, cancellationToken);
-            punchGuid = status.OnShift ? status.ClockInPunchGuid : null;
+            // 「这次不开」，或者关的是没打卡手动开的那一次：问主后台现在是哪张上班卡，记下「这张卡不用再提示」。
+            // 问的时候不占数据库连接。没有开着的必须问到（不然这次点击什么都没记下）；有开着的问不到也照样关。
+            var status = session == null
+                ? await QueryOnShiftAsync(user.UserGuid, cancellationToken)
+                : await TryQueryOnShiftAsync(user.UserGuid, cancellationToken);
+            punchGuid = status is { OnShift: true } ? status.ClockInPunchGuid : null;
         }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -212,8 +277,13 @@ internal sealed class IntercomService(
         realtime.Publish([user.UserGuid], ChatEvents.IntercomChanged, new IntercomChangedEvent(null, null));
     }
 
-    /// <summary>今天在这家店上班的人：开着对讲的，和在班但没开的。主后台连不上时只列得出开着的。</summary>
-    public async Task<IReadOnlyList<IntercomMember>> GetMembersAsync(ChatUser user, CancellationToken cancellationToken)
+    /// <summary>
+    /// 这家店谁开着对讲，再加上今天在这家店上班但没开的人。主后台连不上时只列得出开着的。
+    /// 门店群里有对讲权限的人都能看，不用打卡，也不用自己开着。
+    /// </summary>
+    /// <param name="conversationId">看哪个门店群的。不带就是在班的那家店；没在班但手动开着的，看开着的那家。</param>
+    public async Task<IReadOnlyList<IntercomMember>> GetMembersAsync(
+        ChatUser user, Guid? conversationId, CancellationToken cancellationToken)
     {
         var status = await QueryOnShiftAsync(user.UserGuid, cancellationToken);
         Shift shift;
@@ -222,6 +292,20 @@ internal sealed class IntercomService(
         await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
         {
             shift = await ResolveShiftAsync(connection, status, cancellationToken);
+            conversationId ??= await FindActiveSessionAsync(connection, user.UserGuid, cancellationToken) is { IsManual: true } open
+                ? open.ConversationId
+                : null;
+            if (conversationId is { } wanted && !(shift.Available && shift.ConversationId == wanted))
+            {
+                // 不是在班的那家店：只看这是不是门店群，在不在群里由下面统一查。
+                var group = status is { AccountEnabled: true, HasIntercomPermission: true }
+                    ? await StoreGroupOfAsync(connection, wanted, cancellationToken)
+                    : null;
+                shift = group == null
+                    ? throw new ChatException(StatusCodes.Status409Conflict, ChatErrorCodes.IntercomNotAvailable, "现在不能使用对讲")
+                    : new Shift(true, null, group.StoreCode, group.StoreName, wanted, ManualPunch, null);
+            }
+
             if (!shift.Available || !await IsMemberAsync(connection, shift.ConversationId!.Value, user.UserGuid, cancellationToken))
             {
                 throw new ChatException(StatusCodes.Status409Conflict, ChatErrorCodes.IntercomNotAvailable, "现在不能使用对讲");
@@ -319,8 +403,15 @@ internal sealed class IntercomService(
     public async Task LeaveAsync(IntercomSession session, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await SaveChoiceAsync(
-            connection, session.UserGuid, session.ClockInPunchGuid, isOpen: false, timeProvider.GetUtcNow(), cancellationToken);
+        // 手里这份可能是缓存的：手动开的那一次后来改记到上班卡上了，以库里的为准。还是手动的就没有上班卡可记。
+        var punchGuid = await connection.QuerySingleAsync(
+            "SELECT clock_in_punch_guid FROM intercom_session WHERE id = $1", [session.Id], reader => reader.GetString(0),
+            cancellationToken);
+        if (punchGuid != null && punchGuid != ManualPunch)
+        {
+            await SaveChoiceAsync(connection, session.UserGuid, punchGuid, isOpen: false, timeProvider.GetUtcNow(), cancellationToken);
+        }
+
         // 是这台手机自己发起的，不用再推送回去叫它退出。
         await EndAsync(connection, [session.Id], IntercomEndReasons.ByUser, notifyDevice: false);
     }
@@ -457,7 +548,7 @@ internal sealed class IntercomService(
 
     /// <summary>
     /// 把所有开着对讲的人重新查一遍，后台每分钟一次。日结、当天结束、账号停用、收回权限都靠这一层；
-    /// 主后台连不上时沿用上次结果，超过 10 分钟没确认过的全部关闭。
+    /// 手动开的到点（12 小时）也在这里关。主后台连不上时沿用上次结果，超过 10 分钟没确认过的全部关闭。
     /// </summary>
     public async Task RecheckAllAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -472,7 +563,8 @@ internal sealed class IntercomService(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var sessions = await connection.QueryAsync(
             """
-            SELECT s.id, s.user_guid, s.store_code, s.conversation_id, s.clock_in_punch_guid, s.device_id, s.verified_at
+            SELECT s.id, s.user_guid, s.store_code, s.conversation_id, s.clock_in_punch_guid, s.device_id, s.verified_at,
+                   s.started_at
             FROM intercom_session s WHERE s.ended_at IS NULL
             """,
             [],
@@ -482,6 +574,7 @@ internal sealed class IntercomService(
                     reader.GetGuid(0), reader.GetString(1), "", reader.GetString(2), reader.GetGuid(3), reader.GetString(4),
                     reader.GetString(5)),
                 VerifiedAt = reader.GetFieldValue<DateTimeOffset>(6),
+                StartedAt = reader.GetFieldValue<DateTimeOffset>(7),
             },
             cancellationToken);
         if (sessions.Count == 0)
@@ -496,11 +589,14 @@ internal sealed class IntercomService(
             var closing = new Dictionary<string, List<Guid>>(StringComparer.Ordinal);
             foreach (var row in sessions)
             {
-                var shift = await ResolveShiftAsync(connection, statuses[row.Session.UserGuid], cancellationToken);
-                var reason = CloseReasonFor(row.Session, shift)
-                    ?? (await IsMemberAsync(connection, row.Session.ConversationId, row.Session.UserGuid, cancellationToken)
-                        ? null
-                        : IntercomEndReasons.GroupUnavailable);
+                var status = statuses[row.Session.UserGuid];
+                var shift = await ResolveShiftAsync(connection, status, cancellationToken);
+                var reason = row.Session.IsManual && now - row.StartedAt >= ManualLimit
+                    ? IntercomEndReasons.ManualExpired
+                    : (await CheckSessionAsync(connection, row.Session, status, shift, cancellationToken)).Reason
+                      ?? (await IsMemberAsync(connection, row.Session.ConversationId, row.Session.UserGuid, cancellationToken)
+                          ? null
+                          : IntercomEndReasons.GroupUnavailable);
                 if (reason == null)
                 {
                     verified.Add(row.Session.Id);
@@ -556,12 +652,21 @@ internal sealed class IntercomService(
         userGuid = known;
         var shift = await ResolveShiftAsync(connection, status, cancellationToken);
         var session = await FindActiveSessionAsync(connection, userGuid, cancellationToken);
+        string? reason = null;
+        if (session != null)
+        {
+            // 手动开着的人刚在这家店打了上班卡，这里会把这一次改记到那张卡上。
+            (session, reason) = await CheckSessionAsync(connection, session, status, shift, cancellationToken);
+        }
+
         var membership = shift.Available
             ? await EnsureShiftMemberAsync(connection, userGuid, shift, cancellationToken)
             : Membership.Member;
-        var reason = session == null
-            ? null
-            : CloseReasonFor(session, shift) ?? (membership == Membership.Removed ? IntercomEndReasons.GroupUnavailable : null);
+        if (session is { IsManual: false } && membership == Membership.Removed)
+        {
+            reason ??= IntercomEndReasons.GroupUnavailable;
+        }
+
         if (reason != null)
         {
             await EndAsync(connection, [session!.Id], reason, notifyDevice: true);
@@ -649,6 +754,8 @@ internal sealed class IntercomService(
     private sealed record Shift(
         bool Available, string? Reason, string? StoreCode, string? StoreName, Guid? ConversationId, string? ClockInPunchGuid,
         DateTimeOffset? ClockedInAt);
+
+    private sealed record StoreGroup(string StoreCode, string StoreName);
 
     private sealed record EndedSession(
         Guid Id, string UserGuid, string StoreCode, Guid ConversationId, string DeviceId, IntercomPushTarget? Target);
@@ -742,6 +849,125 @@ internal sealed class IntercomService(
                 : shift.ConversationId != session.ConversationId
                     ? IntercomEndReasons.GroupUnavailable
                     : null;
+
+    /// <summary>
+    /// 开着的这一次还该不该开着。返回关闭原因，没问题时为空。
+    /// 打卡开的按上班卡判断（在不在群由调用的地方另查）；手动开的按「还管不管这家店、还在不在群里」判断，
+    /// 这时如果他已经在同一家店打了上班卡，就把这一次改记到那张卡上，返回改过的会话。
+    /// </summary>
+    private async Task<(IntercomSession Session, string? Reason)> CheckSessionAsync(
+        NpgsqlConnection connection, IntercomSession session, MainApiOnShift status, Shift shift,
+        CancellationToken cancellationToken)
+    {
+        if (!session.IsManual)
+        {
+            return (session, CloseReasonFor(session, shift));
+        }
+
+        if (!status.AccountEnabled)
+        {
+            return (session, "accountDisabled");
+        }
+
+        if (!status.HasIntercomPermission)
+        {
+            return (session, IntercomEndReasons.NoPermission);
+        }
+
+        if (shift.Available && shift.ConversationId == session.ConversationId)
+        {
+            await connection.ExecuteAsync(
+                "UPDATE intercom_session SET clock_in_punch_guid = $2 WHERE id = $1 AND ended_at IS NULL",
+                [session.Id, shift.ClockInPunchGuid], cancellationToken);
+            // 这张卡不用再弹「开启对讲」：已经开着了。
+            await SaveChoiceAsync(
+                connection, session.UserGuid, shift.ClockInPunchGuid!, isOpen: true, timeProvider.GetUtcNow(), cancellationToken);
+            return (session with { ClockInPunchGuid = shift.ClockInPunchGuid! }, null);
+        }
+
+        // 群解散、被移出群，或者不再管这家店（不是店长了、主分店换了）。
+        return await ResolveManualAsync(connection, session.UserGuid, session.ConversationId, cancellationToken) != null
+            ? (session, null)
+            : (session, await IsMemberAsync(connection, session.ConversationId, session.UserGuid, cancellationToken)
+                        && await StoreGroupOfAsync(connection, session.ConversationId, cancellationToken) != null
+                ? IntercomEndReasons.NoPermission
+                : IntercomEndReasons.GroupUnavailable);
+    }
+
+    /// <summary>
+    /// 这个人能不能不打卡在这个门店群里手动开对讲：群还在、他在群里、他管这家店。能就返回这家店，不能返回 null。
+    /// 有没有对讲权限由主后台告诉我们，调用的地方先查。
+    /// </summary>
+    private static async Task<Shift?> ResolveManualAsync(
+        NpgsqlConnection connection, string userGuid, Guid conversationId, CancellationToken cancellationToken) =>
+        await StoreGroupOfAsync(connection, conversationId, cancellationToken) is { } group
+        && await IsMemberAsync(connection, conversationId, userGuid, cancellationToken)
+        && await CanManageStoreAsync(connection, userGuid, group.StoreCode, cancellationToken)
+            ? new Shift(true, null, group.StoreCode, group.StoreName, conversationId, ManualPunch, null)
+            : null;
+
+    private static Task<StoreGroup?> StoreGroupOfAsync(
+        NpgsqlConnection connection, Guid conversationId, CancellationToken cancellationToken) =>
+        connection.QuerySingleAsync(
+            """
+            SELECT c.store_code, coalesce(st.store_name, c.name)
+            FROM conversation c LEFT JOIN chat_store st ON st.store_code = c.store_code
+            WHERE c.id = $1 AND c.kind = 'store' AND c.store_code IS NOT NULL AND c.dissolved_at IS NULL
+            """,
+            [conversationId], reader => new StoreGroup(reader.GetString(0), reader.GetString(1)), cancellationToken);
+
+    /// <summary>
+    /// 管这家店门店群的人：总部，或者主分店是这家店的店长。和 <see cref="ChatUser.CanManageStoreGroupOf"/> 是同一条规则，
+    /// 这里直接查库里的目录：每分钟重查时手上没有登录的那个人，目录刚同步过的变化也要马上算数。
+    /// </summary>
+    private static async Task<bool> CanManageStoreAsync(
+        NpgsqlConnection connection, string userGuid, string storeCode, CancellationToken cancellationToken) =>
+        (await connection.QueryAsync(
+            $"""
+            SELECT 1 FROM chat_user u
+            WHERE u.user_guid = $1 AND u.is_enabled AND u.can_use AND {ManagesStoreSql("$2")}
+            """,
+            [userGuid, storeCode], reader => reader.GetInt32(0), cancellationToken)).Count > 0;
+
+    /// <param name="storeCode">只能写死在代码里：一个参数占位或一个列名。</param>
+    private static string ManagesStoreSql(string storeCode) =>
+        $"""
+        (u.is_admin OR (u.can_manage_store_group AND EXISTS (
+            SELECT 1 FROM chat_user_store us
+            WHERE us.user_guid = u.user_guid AND us.store_code = {storeCode} AND us.is_primary)))
+        """;
+
+    /// <summary>这个人在的门店群：每家店现在几个人开着对讲、他能不能不打卡手动开。</summary>
+    /// <param name="except">不列这一个（已经是「现在这一家」的）。</param>
+    private static Task<List<IntercomGroup>> GetOtherGroupsAsync(
+        NpgsqlConnection connection, string userGuid, Guid? except, CancellationToken cancellationToken) =>
+        connection.QueryAsync(
+            $"""
+            SELECT c.id, coalesce(st.store_name, c.name),
+                   (SELECT count(DISTINCT s.user_guid) FROM intercom_session s
+                    WHERE s.store_code = c.store_code AND s.ended_at IS NULL)::int,
+                   {ManagesStoreSql("c.store_code")}
+            FROM conversation c
+            JOIN conversation_member m ON m.conversation_id = c.id AND m.user_guid = $1 AND m.left_at IS NULL
+            JOIN chat_user u ON u.user_guid = m.user_guid AND u.is_enabled AND u.can_use
+            LEFT JOIN chat_store st ON st.store_code = c.store_code
+            WHERE c.kind = 'store' AND c.store_code IS NOT NULL AND c.dissolved_at IS NULL
+              AND ($2::uuid IS NULL OR c.id <> $2)
+            ORDER BY c.id
+            """,
+            [userGuid, except],
+            reader => new IntercomGroup(reader.GetGuid(0), reader.GetString(1), reader.GetInt32(2), reader.GetBoolean(3)),
+            cancellationToken);
+
+    /// <summary>开着的这一次所在的店，拼状态用。</summary>
+    private static async Task<Shift> ShiftOfAsync(
+        NpgsqlConnection connection, IntercomSession session, CancellationToken cancellationToken) =>
+        new(
+            true, null, session.StoreCode,
+            await connection.QuerySingleAsync(
+                "SELECT store_name FROM chat_store WHERE store_code = $1", [session.StoreCode], reader => reader.GetString(0),
+                cancellationToken),
+            session.ConversationId, session.ClockInPunchGuid, null);
 
     private static async Task<bool> IsMemberAsync(
         NpgsqlConnection connection, Guid conversationId, string userGuid, CancellationToken cancellationToken) =>
@@ -936,7 +1162,8 @@ internal sealed class IntercomService(
             new IntercomPresenceEvent(conversationId, (await GetOpenUsersAsync(connection, storeCode, cancellationToken)).Count));
 
     private async Task<IntercomState> BuildStateAsync(
-        NpgsqlConnection connection, Shift shift, IntercomSession? session, bool shouldPrompt, CancellationToken cancellationToken) =>
+        NpgsqlConnection connection, Shift shift, IntercomSession? session, bool shouldPrompt,
+        IReadOnlyList<IntercomGroup> otherGroups, CancellationToken cancellationToken) =>
         new(
             true,
             null,
@@ -948,7 +1175,9 @@ internal sealed class IntercomService(
             session?.DeviceId,
             shouldPrompt,
             (await GetOpenUsersAsync(connection, shift.StoreCode!, cancellationToken)).Count,
-            session == null ? null : VisibleTalk(shift.StoreCode!, session.UserGuid));
+            session == null ? null : VisibleTalk(shift.StoreCode!, session.UserGuid),
+            session is { IsManual: true },
+            otherGroups);
 
     /// <summary>这家店正在进行的说话，只给能听到它的人看。</summary>
     private IntercomTalkDto? VisibleTalk(string storeCode, string userGuid) =>

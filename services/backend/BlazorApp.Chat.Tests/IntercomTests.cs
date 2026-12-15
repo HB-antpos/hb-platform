@@ -589,7 +589,7 @@ public sealed class IntercomTests
     public async Task 谁在线_在班的都列出来_没开对讲的也列_不在班的不列()
     {
         await using var scenario = await ChatScenario.StartAsync();
-        await scenario.CreateStoreGroupAsync("mia", "liam", "ava", "hq");
+        var group = await scenario.CreateStoreGroupAsync("mia", "liam", "ava", "hq");
         scenario.App.MainApi.ClockIn("mia", "1001");
         scenario.App.MainApi.ClockIn("liam", "1001");
         // 总部的人在群里，但今天在别的店上班。
@@ -604,7 +604,205 @@ public sealed class IntercomTests
             .ToList();
         Assert.Equal([("Mia", true, true), ("Liam", false, false)], members);
 
-        await scenario.As("ava").FailAsync(HttpMethod.Get, "intercom/members", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+        // 没打卡的人不带群编号问不出来（不知道问哪家店）；带上自己在的门店群就能看，不用打卡，也不用自己开着。
+        var ava = scenario.As("ava");
+        await ava.FailAsync(HttpMethod.Get, "intercom/members", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+        Assert.Equal(["Mia:True", "Liam:False"], await MembersAsync(ava, group));
+        var state = await ava.GetAsync("intercom/state");
+        Assert.Equal((false, "waitingClockIn"), Availability(state));
+        Assert.Equal([(group, "Kotara", 1, false)], OtherGroups(state));
+        // 在别的店上班的人（总部在 1002 打的卡）也能看这个群的。
+        Assert.Equal(["Mia:True", "Liam:False"], await MembersAsync(scenario.As("hq"), group));
+
+        // 不在这个群里的、没有对讲权限的、不是门店群的都不行。
+        await scenario.As("zoe").FailAsync(
+            HttpMethod.Get, $"intercom/members?conversationId={group}", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+        scenario.App.MainApi.OffShift("ava", "waitingClockIn", permitted: false);
+        await ava.FailAsync(
+            HttpMethod.Get, $"intercom/members?conversationId={group}", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+        Assert.Empty(OtherGroups(await ava.GetAsync("intercom/state")));
+        var plain = await scenario.CreateGroupAsync("liam");
+        await scenario.As("liam").FailAsync(
+            HttpMethod.Get, $"intercom/members?conversationId={plain}", null, HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+    }
+
+    [Fact]
+    public async Task 管理员和店长不打卡也能手动开_店员不行_店长只能开主分店()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var kotara = await scenario.CreateStoreGroupAsync("mia", "liam", "hq", "noah");
+        var glendale = await scenario.CreateStoreGroupOfAsync("1002", "Glendale 门店群", "noah", "zoe");
+        scenario.App.MainApi.ClockIn("liam", "1001");
+        await scenario.OpenIntercomAsync("liam");
+        await using var listener = await ChatListener.ConnectAsync(scenario, "mia");
+
+        // 店长没打卡：状态还是「没打卡」，不弹提示，但主分店的门店群能开。
+        var mia = scenario.As("mia");
+        var state = await mia.GetAsync("intercom/state");
+        Assert.Equal((false, "waitingClockIn"), Availability(state));
+        Assert.Equal([(kotara, "Kotara", 1, true)], OtherGroups(state));
+        // 不带群编号 = 开在班的那家店，没打卡就开不了。
+        await mia.FailAsync(
+            HttpMethod.Post, "intercom/open", new { deviceId = "phone", platform = "ios" }, HttpStatusCode.Conflict,
+            "CHAT_INTERCOM_NOT_AVAILABLE");
+
+        var device = await OpenInAsync(scenario, "mia", kotara);
+        Assert.Equal((true, 2, false), OpenCountPrompt(device.OpenedState));
+        Assert.True(device.OpenedState.GetProperty("manual").GetBoolean());
+        Assert.Equal(("1001", "Kotara", kotara), (
+            device.OpenedState.GetProperty("storeCode").GetString(), device.OpenedState.GetProperty("storeName").GetString(),
+            device.OpenedState.GetProperty("conversationId").GetString()));
+        Assert.Equal("manual", await scenario.Database.ScalarAsync<string>(
+            "SELECT clock_in_punch_guid FROM intercom_session WHERE user_guid = 'mia' AND ended_at IS NULL"));
+        Assert.Equal(0, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM intercom_choice WHERE user_guid = 'mia'"));
+        Assert.Equal(2, (await listener.NextAsync("intercomPresence")).GetProperty("onlineCount").GetInt32());
+
+        // 手动开的和打卡开的在同一个频道里：互相听得到，名单里也都有。
+        var talkId = await device.StartTalkAsync();
+        await device.AudioAsync(talkId, 0, 1, 2, 3);
+        await device.SendAsync(HttpMethod.Post, $"talk/{talkId}/stop");
+        Assert.Equal(["Liam:True", "Mia:True"], await MembersAsync(scenario.As("liam"), null));
+        Assert.Equal(["Liam:True", "Mia:True"], await MembersAsync(mia, null));
+
+        // 自己关：没有上班卡可记，关了以后还能再开。
+        await mia.PostAsync("intercom/close");
+        Assert.Equal("user", await scenario.Database.ScalarAsync<string>("SELECT end_reason FROM intercom_session WHERE user_guid = 'mia'"));
+        Assert.Equal(0, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM intercom_choice WHERE user_guid = 'mia'"));
+        Assert.Equal([(kotara, "Kotara", 1, true)], OtherGroups(await mia.GetAsync("intercom/state")));
+
+        // 店员没打卡：看得到几个人开着，但开不了。
+        var ava = scenario.As("ava");
+        await scenario.As("hq").PostAsync($"conversations/{kotara}/members", new { userGuids = new[] { "ava" } });
+        Assert.Equal([(kotara, "Kotara", 1, false)], OtherGroups(await ava.GetAsync("intercom/state")));
+        await ava.FailAsync(
+            HttpMethod.Post, "intercom/open", new { deviceId = "phone", platform = "ios", conversationId = kotara },
+            HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+
+        // 别的店的店长在这个群里也只能看：店长只管自己的主分店。
+        Assert.Equal(
+            [(kotara, "Kotara", 1, false), (glendale, "Glendale", 0, true)],
+            OtherGroups(await scenario.As("noah").GetAsync("intercom/state")).OrderByDescending(group => group.Store).ToList());
+        await scenario.As("noah").FailAsync(
+            HttpMethod.Post, "intercom/open", new { deviceId = "phone", platform = "ios", conversationId = kotara },
+            HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+
+        // 管理员：自己在的门店群都能开，不在群里的要先进群；一个账号同时只在一家店，开另一家时前一家自动关。
+        await scenario.As("hq").FailAsync(
+            HttpMethod.Post, "intercom/open", new { deviceId = "phone", platform = "ios", conversationId = glendale },
+            HttpStatusCode.Conflict, "CHAT_INTERCOM_NOT_AVAILABLE");
+        await scenario.As("hq").PostAsync($"conversations/{glendale}/members", new { userGuids = new[] { "hq" } });
+        var hqKotara = await OpenInAsync(scenario, "hq", kotara);
+        var hqGlendale = await OpenInAsync(scenario, "hq", glendale);
+        await hqKotara.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+        Assert.Equal(("1002", 1), (
+            hqGlendale.OpenedState.GetProperty("storeCode").GetString(), hqGlendale.OpenedState.GetProperty("onlineCount").GetInt32()));
+        Assert.Equal([(kotara, "Kotara", 1, true)], OtherGroups(await scenario.As("hq").GetAsync("intercom/state")));
+
+        // 没有对讲权限的店长、普通群、不存在的群都开不了。
+        scenario.App.MainApi.OffShift("mia", "waitingClockIn", permitted: false);
+        Assert.Empty(OtherGroups(await mia.GetAsync("intercom/state")));
+        var plain = await scenario.CreateGroupAsync("mia");
+        foreach (var (user, conversationId) in new[] { ("mia", kotara), ("noah", plain), ("hq", Guid.NewGuid().ToString()) })
+        {
+            await scenario.As(user).FailAsync(
+                HttpMethod.Post, "intercom/open", new { deviceId = "phone", platform = "ios", conversationId }, HttpStatusCode.Conflict,
+                "CHAT_INTERCOM_NOT_AVAILABLE");
+        }
+    }
+
+    [Fact]
+    public async Task 手动开的不跟上班卡关_打了卡改记到那张卡_满12小时_不再管这家店_被移出群才关()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var kotara = await scenario.CreateStoreGroupAsync("mia", "liam", "hq");
+        var glendale = await scenario.CreateStoreGroupOfAsync("1002", "Glendale 门店群", "noah", "hq", "mia");
+        var intercom = scenario.App.Services.GetRequiredService<IntercomService>();
+        var now = DateTimeOffset.UtcNow;
+        var mia = scenario.As("mia");
+
+        // 没打卡、主后台说「已下班」「已日结」都不关手动开的。
+        var device = await OpenInAsync(scenario, "mia", kotara);
+        foreach (var reason in new[] { "waitingClockIn", "clockedOut", "storeClosed" })
+        {
+            scenario.App.MainApi.OffShift("mia", reason);
+            await intercom.RecheckAllAsync(now, CancellationToken.None);
+            Assert.True(await intercom.RecheckUserAsync("mia", CancellationToken.None));
+        }
+
+        await device.SendAsync(HttpMethod.Get, "current");
+        Assert.Equal((true, 1, false), OpenCountPrompt(await mia.GetAsync("intercom/state")));
+
+        // 在这家店打了上班卡：这一次改记到那张卡上，不弹「开启对讲」，对讲令牌照旧能用；之后和店员一样，下班自动关。
+        scenario.App.MainApi.ClockIn("mia", "1001", "punch-9");
+        Assert.True(await intercom.RecheckUserAsync("mia", CancellationToken.None));
+        var state = await mia.GetAsync("intercom/state");
+        Assert.Equal((true, 1, false), OpenCountPrompt(state));
+        Assert.False(state.GetProperty("manual").GetBoolean());
+        Assert.Equal("punch-9", await scenario.Database.ScalarAsync<string>(
+            "SELECT clock_in_punch_guid FROM intercom_session WHERE user_guid = 'mia' AND ended_at IS NULL"));
+        await device.SendAsync(HttpMethod.Get, "current");
+        scenario.App.MainApi.OffShift("mia", "clockedOut");
+        Assert.True(await intercom.RecheckUserAsync("mia", CancellationToken.None));
+        await device.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+        Assert.Equal("clockedOut", await scenario.Database.ScalarAsync<string>(
+            "SELECT end_reason FROM intercom_session WHERE user_guid = 'mia'"));
+
+        // 下班以后还能再手动开。开满 12 小时自动关，差一分钟不关。
+        device = await OpenInAsync(scenario, "mia", kotara);
+        await device.SendAsync(HttpMethod.Put, "push-token", new { kind = "fcm", token = FcmToken });
+        await intercom.RecheckAllAsync(now.Add(IntercomService.ManualLimit).AddMinutes(-1), CancellationToken.None);
+        await device.SendAsync(HttpMethod.Get, "current");
+        await intercom.RecheckAllAsync(now.Add(IntercomService.ManualLimit).AddMinutes(1), CancellationToken.None);
+        await device.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+        Assert.Equal((new IntercomPushTarget("fcm", FcmToken, false), "manualExpired"), Assert.Single(scenario.App.Wake.Closed));
+
+        // 管理员手动开着 Glendale，又在 Kotara 打了卡：开着的不动（没人替他换店），在班的那家排在「还能开的」里，带上群编号就切过去。
+        var hq = await OpenInAsync(scenario, "hq", glendale);
+        scenario.App.MainApi.ClockIn("hq", "1001");
+        Assert.True(await intercom.RecheckUserAsync("hq", CancellationToken.None));
+        state = await scenario.As("hq").GetAsync("intercom/state");
+        Assert.Equal((glendale, true, false), (
+            state.GetProperty("conversationId").GetString(), state.GetProperty("manual").GetBoolean(),
+            state.GetProperty("shouldPrompt").GetBoolean()));
+        Assert.Equal([(kotara, "Kotara", 0, true)], OtherGroups(state));
+        var switched = await OpenInAsync(scenario, "hq", kotara);
+        await hq.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+        Assert.False(switched.OpenedState.GetProperty("manual").GetBoolean());
+        scenario.App.MainApi.OffShift("hq", "clockedOut");
+        await intercom.RecheckAllAsync(now, CancellationToken.None);
+        await switched.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+
+        // 收回对讲权限、被移出群、不再是这家店的店长：都会关，原因各不相同。
+        var again = await OpenInAsync(scenario, "mia", kotara);
+        scenario.App.MainApi.OffShift("mia", "waitingClockIn", permitted: false);
+        await intercom.RecheckAllAsync(now, CancellationToken.None);
+        await again.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+
+        scenario.App.MainApi.OffShift("mia", "waitingClockIn");
+        hq = await OpenInAsync(scenario, "hq", kotara);
+        again = await OpenInAsync(scenario, "mia", kotara);
+        await scenario.As("hq").DeleteAsync($"conversations/{kotara}/members/mia");
+        await intercom.RecheckAllAsync(now, CancellationToken.None);
+        await again.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+        await hq.SendAsync(HttpMethod.Get, "current");
+
+        // Noah 在 Glendale 手动开着；目录同步后他的主分店换成了 Kotara，Glendale 那一次要关。
+        var noah = await OpenInAsync(scenario, "noah", glendale);
+        await scenario.SyncAsync(ChatScenario.DefaultDirectory with
+        {
+            Users = [.. ChatScenario.DefaultDirectory.Users.Select(user => user.UserGuid == "noah"
+                ? ChatScenario.User("noah", "Noah", ["1001"], ["Chat.Use", "Chat.ManageMembers", "Chat.ManageStoreGroup"])
+                : user)],
+        });
+        Assert.Equal((false, "waitingClockIn"), Availability(await scenario.As("noah").GetAsync("intercom/state")));
+        await noah.FailAsync(HttpMethod.Get, "current", null, HttpStatusCode.Unauthorized, "CHAT_INTERCOM_SESSION_ENDED");
+
+        Assert.Equal(
+            ["mia:groupUnavailable", "mia:manualExpired", "mia:noPermission", "noah:noPermission"],
+            await ReasonsAsync(
+                scenario,
+                "SELECT DISTINCT user_guid || ':' || end_reason FROM intercom_session "
+                + "WHERE end_reason IN ('groupUnavailable', 'manualExpired', 'noPermission') ORDER BY 1"));
     }
 
     [Fact]
@@ -642,6 +840,27 @@ public sealed class IntercomTests
 
     private static (bool IsOpen, int OnlineCount, bool ShouldPrompt) OpenCountPrompt(JsonElement state) =>
         (state.GetProperty("isOpen").GetBoolean(), state.GetProperty("onlineCount").GetInt32(), state.GetProperty("shouldPrompt").GetBoolean());
+
+    /// <summary>在某个门店群里点开启（带群编号）：管理员、店长没打卡时走这条。</summary>
+    private static async Task<IntercomDevice> OpenInAsync(ChatScenario scenario, string userGuid, string conversationId)
+    {
+        var opened = await scenario.As(userGuid).PostAsync("intercom/open", new { deviceId = "phone", platform = "ios", conversationId });
+        return new IntercomDevice(scenario.App.CreateClient(), opened.GetProperty("sessionToken").GetString()!, opened.GetProperty("state"));
+    }
+
+    private static List<(string Id, string Store, int Online, bool CanOpen)> OtherGroups(JsonElement state) =>
+        state.GetProperty("otherGroups").EnumerateArray()
+            .Select(group => (
+                group.GetProperty("conversationId").GetString()!, group.GetProperty("storeName").GetString()!,
+                group.GetProperty("onlineCount").GetInt32(), group.GetProperty("canOpen").GetBoolean()))
+            .ToList();
+
+    /// <summary>「谁开着对讲」的名单，写成「名字:开没开」。</summary>
+    private static async Task<List<string>> MembersAsync(ChatClient client, string? conversationId) =>
+        (await client.GetAsync(conversationId == null ? "intercom/members" : $"intercom/members?conversationId={conversationId}"))
+        .EnumerateArray()
+        .Select(member => $"{member.GetProperty("displayName").GetString()}:{member.GetProperty("intercomOn").GetBoolean()}")
+        .ToList();
 
     private static async Task<List<string>> ReasonsAsync(ChatScenario scenario, string sql)
     {

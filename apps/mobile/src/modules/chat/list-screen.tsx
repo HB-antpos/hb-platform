@@ -12,7 +12,7 @@ import { filterConversations, mentionedCount, sortConversations, totalUnread, un
 import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
 import { useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
-import { isSameId } from "./intercom";
+import { intercomOnlineCountOf } from "./intercom";
 import { IntercomTag } from "./intercom-views";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
 import type { ConversationSummary } from "./types";
@@ -137,8 +137,8 @@ function ChatList() {
             myGuid={myGuid}
             now={now}
             t={t}
-            // 上班时，本店门店群后面显示有几个人开着对讲。
-            intercomCount={intercom?.available && isSameId(intercom.conversationId, item.id) ? intercom.onlineCount : 0}
+            // 门店群后面显示有几个人开着对讲：在班的那家店，和自己在的其它门店群。
+            intercomCount={intercomOnlineCountOf(intercom, item.id)}
             onPress={() => router.push(buildChatRoomHref(item.id) as Href)}
           />
         )}

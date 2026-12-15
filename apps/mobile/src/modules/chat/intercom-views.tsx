@@ -48,12 +48,14 @@ export function IntercomSwitch({ intercom, onMessage }: { intercom: RoomIntercom
   const { open, close } = useIntercomActions();
   const toggle = async (next: boolean) => {
     if (next) {
-      const result = await open();
+      const result = await open(intercom.conversationId);
       if (!result.ok && result.errorKey) onMessage(result.errorKey, "error");
       return;
     }
+    // 没打卡手动开的没有「这次上班」，只说已关闭。
+    const closedKey = intercom.manual ? "intercom.closed.manual" : "intercom.closed.byUser";
     const errorKey = await close();
-    onMessage(errorKey ?? "intercom.closed.byUser", errorKey ? "error" : "info");
+    onMessage(errorKey ?? closedKey, errorKey ? "error" : "info");
   };
   return (
     <Switch
@@ -65,11 +67,24 @@ export function IntercomSwitch({ intercom, onMessage }: { intercom: RoomIntercom
   );
 }
 
-/** 开着、关着、谁在说，右边是开关。 */
-export function IntercomBar({ intercom, onMessage }: { intercom: RoomIntercom; onMessage: IntercomMessageHandler }) {
+/**
+ * 开着、关着、谁在说，右边是开关。点左边的字看谁开着对讲：群里有对讲权限的人都能看，不用打卡，也不用自己开着。
+ * 没打卡的管理员、店长也有开关（手动开）；其他人没打卡时只有「打卡上班后可用」。
+ */
+export function IntercomBar({ intercom, managerGuids, onMessage }: {
+  intercom: RoomIntercom;
+  managerGuids: ReadonlySet<string>;
+  onMessage: IntercomMessageHandler;
+}) {
   const { t } = useAppTranslation("chat");
   const { bar } = intercom;
   const elapsedMs = useTalkElapsed(bar.kind === "talking" ? bar.talk : null);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const canView = intercom.viewableCount !== null && Boolean(intercom.conversationId);
+  // 正看着名单时状态变了（开始说话、群不能看了）就收起来。
+  useEffect(() => {
+    if (!canView) setMembersOpen(false);
+  }, [canView]);
   if (bar.kind === "hidden") return null;
 
   const tone = bar.kind === "talking" && bar.talk.mine ? "mine" : bar.kind === "on" || bar.kind === "talking" ? "on" : "off";
@@ -77,9 +92,11 @@ export function IntercomBar({ intercom, onMessage }: { intercom: RoomIntercom; o
   const text = (() => {
     switch (bar.kind) {
       case "offDuty":
-        return t("intercom.bar.offDuty");
+        return bar.onlineCount ? t("intercom.bar.offDutyOnline", { count: bar.onlineCount }) : t("intercom.bar.offDuty");
       case "storeClosed":
-        return t("intercom.bar.storeClosed");
+        return bar.onlineCount ? t("intercom.bar.storeClosedOnline", { count: bar.onlineCount }) : t("intercom.bar.storeClosed");
+      case "watch":
+        return t("intercom.bar.watch", { count: bar.onlineCount });
       case "off": {
         if (bar.elsewhere) return t("intercom.bar.elsewhere");
         const reason = closeReasonKey(bar.reason);
@@ -103,16 +120,36 @@ export function IntercomBar({ intercom, onMessage }: { intercom: RoomIntercom; o
 
   return (
     <View style={[styles.bar, tone === "mine" ? styles.barMine : tone === "on" ? styles.barOn : styles.barOff]}>
-      <MaterialCommunityIcons name={bar.kind === "talking" ? "waveform" : "radio-handheld"} size={18} color={color} />
-      {/* 读秒每 250 毫秒变一次，不让读屏跟着念。 */}
-      <Text
-        style={[styles.barText, { color }]}
-        numberOfLines={2}
-        accessibilityLiveRegion={bar.kind === "talking" ? "none" : "polite"}
+      <Pressable
+        accessibilityRole={canView ? "button" : undefined}
+        accessibilityHint={canView ? t("intercom.bar.viewMembers") : undefined}
+        disabled={!canView}
+        onPress={() => setMembersOpen(true)}
+        style={({ pressed }) => [styles.barMain, pressed && styles.pressed]}
       >
-        {text}
-      </Text>
+        <MaterialCommunityIcons name={bar.kind === "talking" ? "waveform" : "radio-handheld"} size={18} color={color} />
+        {/* 读秒每 250 毫秒变一次，不让读屏跟着念。 */}
+        <Text
+          style={[styles.barText, { color }]}
+          numberOfLines={2}
+          accessibilityLiveRegion={bar.kind === "talking" ? "none" : "polite"}
+        >
+          {text}
+        </Text>
+        {canView ? <MaterialCommunityIcons name="chevron-right" size={18} color={color} /> : null}
+      </Pressable>
       {intercom.usable ? <IntercomSwitch intercom={intercom} onMessage={onMessage} /> : null}
+      {membersOpen && canView ? (
+        <IntercomMembersSheet
+          conversationId={intercom.conversationId!}
+          storeName={intercom.storeName}
+          managerGuids={managerGuids}
+          target={null}
+          // 从状态条点开只是看，不在这里选「只对谁说」：那个在按住说话旁边的名单里选。
+          onPick={undefined}
+          onDismiss={() => setMembersOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -192,9 +229,10 @@ export function IntercomPanel({ intercom, canType, managerGuids, onType }: {
         />
       </View>
       <Text style={styles.panelHint} numberOfLines={1} accessibilityLiveRegion={phase === "mine" ? "none" : "polite"}>{hint}</Text>
-      {membersOpen ? (
+      {membersOpen && intercom.conversationId ? (
         <IntercomMembersSheet
-          storeName={intercom.state?.storeName ?? ""}
+          conversationId={intercom.conversationId}
+          storeName={intercom.storeName}
           managerGuids={managerGuids}
           target={target}
           onPick={(member) => {
@@ -330,20 +368,24 @@ function SideButton({ icon, label, onPress }: { icon: IconName; label: string; o
 
 // ---- 谁在线
 
-/** 今天在这家店打卡上班的人，没开对讲的也列。点一个开着对讲的同事，就只对他说。 */
-function IntercomMembersSheet({ storeName, managerGuids, target, onPick, onDismiss }: {
+/**
+ * 这家店谁开着对讲（包括没打卡手动开的管理员、店长），今天在班但没开的也列。
+ * onPick 有值时（自己开着对讲），点一个开着对讲的同事就只对他说；为空时只是看。
+ */
+function IntercomMembersSheet({ conversationId, storeName, managerGuids, target, onPick, onDismiss }: {
+  conversationId: string;
   storeName: string;
   managerGuids: ReadonlySet<string>;
   target: IntercomTarget | null;
-  onPick: (member: IntercomMember) => void;
+  onPick: ((member: IntercomMember) => void) | undefined;
   onDismiss: () => void;
 }) {
   const { t } = useAppTranslation("chat");
   const myGuid = useMyGuid();
-  const members = useIntercomMembers(true);
+  const members = useIntercomMembers(conversationId);
   const list = members.data ?? [];
   const online = list.filter((member) => member.intercomOn).length;
-  const canPick = (member: IntercomMember) => member.intercomOn && !isSameUser(member.userGuid, myGuid);
+  const canPick = (member: IntercomMember) => Boolean(onPick) && member.intercomOn && !isSameUser(member.userGuid, myGuid);
 
   return (
     <BusinessSheet
@@ -363,7 +405,7 @@ function IntercomMembersSheet({ storeName, managerGuids, target, onPick, onDismi
               mine={isSameUser(member.userGuid, myGuid)}
               manager={managerGuids.has(member.userGuid.toLowerCase())}
               picked={isSameUser(member.userGuid, target?.userGuid ?? "")}
-              onPick={canPick(member) ? () => onPick(member) : undefined}
+              onPick={onPick && canPick(member) ? () => onPick(member) : undefined}
             />
           ))
         ) : (
@@ -374,10 +416,12 @@ function IntercomMembersSheet({ storeName, managerGuids, target, onPick, onDismi
       ) : (
         <ActivityIndicator style={styles.sheetLoading} color={HB_COLORS.action} />
       )}
-      <View style={styles.speakerNote}>
-        <MaterialCommunityIcons name="volume-high" size={16} color={HB_COLORS.textSecondary} />
-        <Text style={styles.speakerNoteText}>{t("intercom.members.speaker")}</Text>
-      </View>
+      {onPick ? (
+        <View style={styles.speakerNote}>
+          <MaterialCommunityIcons name="volume-high" size={16} color={HB_COLORS.textSecondary} />
+          <Text style={styles.speakerNoteText}>{t("intercom.members.speaker")}</Text>
+        </View>
+      ) : null}
     </BusinessSheet>
   );
 }
@@ -533,6 +577,8 @@ const styles = StyleSheet.create({
   barOn: { backgroundColor: ON_BACKGROUND },
   barMine: { backgroundColor: MINE_BACKGROUND },
   barOff: { backgroundColor: HB_COLORS.surfaceMuted },
+  // 字和图标是一个可点的区域，高度撑满状态条（44）才好点。
+  barMain: { flex: 1, flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: HB_SPACING.xs },
   barText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", fontVariant: ["tabular-nums"] },
   panel: {
     alignItems: "center",

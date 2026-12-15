@@ -232,7 +232,11 @@
       "on": "Intercom on · {{count}} online",
       "off": "Intercom off · {{count}} online",
       "offDuty": "Intercom · clock in to use",
+      "offDutyOnline": "Intercom {{count}} online · clock in to use",
       "storeClosed": "Intercom · store closed",
+      "storeClosedOnline": "Intercom {{count}} online · store closed",
+      "watch": "Intercom · {{count}} online",
+      "viewMembers": "See who has intercom on",
       "elsewhere": "Intercom is on another phone",
       "mineTalking": "You're talking {{elapsed}} / {{limit}}",
       "otherTalking": "{{name}} is talking {{elapsed}}",
@@ -247,7 +251,9 @@
       "storeClosed": "Store closed, intercom off",
       "groupUnavailable": "Store group unavailable, intercom off",
       "unverified": "Shift not confirmed, intercom off",
-      "noAccess": "No intercom access, intercom off"
+      "noAccess": "No intercom access, intercom off",
+      "manual": "Intercom off",
+      "manualExpired": "Intercom was on for 12 hours and turned off"
     },
     "panel": {
       "type": "Type",
@@ -273,14 +279,14 @@
     "members": {
       "loading": "Intercom",
       "title": "{{count}} on intercom",
-      "subtitle": "Clocked in at {{store}} today",
+      "subtitle": "{{store}} · on intercom or on shift today",
       "me": "{{name}} (me)",
       "online": "Online",
       "speaking": "Talking",
       "off": "Intercom off",
       "pickHint": "Tap someone online to talk only to them",
       "pickAction": "Talk only to {{name}}",
-      "empty": "Nobody is on shift right now",
+      "empty": "Nobody has intercom on or is on shift right now",
       "speaker": "Plays on speaker unless headphones are connected"
     },
     "prompt": {

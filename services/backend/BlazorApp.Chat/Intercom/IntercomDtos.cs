@@ -30,6 +30,9 @@ public static class IntercomEndReasons
     /// <summary>主后台连续 10 分钟连不上，没法确认还在不在班。</summary>
     public const string Unverified = "unverified";
 
+    /// <summary>没打卡手动开的，开满 12 小时自动关。还要用就再开一次。</summary>
+    public const string ManualExpired = "manualExpired";
+
     // ---- 一次说话怎么结束的
 
     public const string TalkReleased = "released";
@@ -44,10 +47,18 @@ public static class IntercomEndReasons
     public const string TalkSessionClosed = "sessionClosed";
 }
 
-/// <param name="Available">在班、有权限、这家店有门店群。为 false 时看 <paramref name="Reason"/>，其余各项为空。</param>
+/// <param name="Available">
+/// 有一家店的对讲现在归我用：在班的那家（有权限、有门店群），或者管理员 / 店长没打卡手动开着的那家。
+/// 为 false 时看 <paramref name="Reason"/>，除 <paramref name="OtherGroups"/> 外各项为空。
+/// </param>
 /// <param name="IsOpen">这个账号现在开着对讲（可能在另一台手机上，看 <paramref name="DeviceId"/>）。</param>
 /// <param name="ShouldPrompt">这张上班卡还没问过，App 弹一次「开启对讲」。</param>
 /// <param name="OnlineCount">这家店现在开着对讲的人数。</param>
+/// <param name="Manual">这一家是没打卡手动开着的：不会因为下班关，开满 12 小时自动关。</param>
+/// <param name="OtherGroups">
+/// 除了上面这一家，我在的其它门店群：谁都能看里面有几个人开着对讲、是谁（没有对讲权限的人是空的）。
+/// 能不能在里面开看 <see cref="IntercomGroup.CanOpen"/>。
+/// </param>
 public sealed record IntercomState(
     bool Available,
     string? Reason,
@@ -59,7 +70,16 @@ public sealed record IntercomState(
     string? DeviceId,
     bool ShouldPrompt,
     int OnlineCount,
-    IntercomTalkDto? Talk);
+    IntercomTalkDto? Talk,
+    bool Manual,
+    IReadOnlyList<IntercomGroup> OtherGroups);
+
+/// <param name="OnlineCount">这家店现在开着对讲的人数。</param>
+/// <param name="CanOpen">
+/// 我能在这个群里开对讲：管理员（自己在的所有门店群）和店长（主分店的门店群）不用打卡就能开；
+/// 另外，手动开着别的店时，在班的那家店也算。开启时把群编号带上。
+/// </param>
+public sealed record IntercomGroup(Guid ConversationId, string StoreName, int OnlineCount, bool CanOpen);
 
 /// <param name="Recipient">点名只对谁说；对全店说时为空。</param>
 /// <param name="MaxChunkBytes">说话时每一小段声音的上限。</param>
@@ -77,7 +97,10 @@ public sealed record StartTalkRequest(string? ToUserGuid, bool? ToEveryone);
 
 /// <param name="DeviceId">App 给这台手机生成的固定编号，用来认出「在另一台手机上开着」。</param>
 /// <param name="Platform">ios 或 android。</param>
-public sealed record OpenIntercomRequest(string? DeviceId, string? Platform);
+/// <param name="ConversationId">
+/// 在哪个门店群里点的开启。不带就是开在班的那家店。管理员和店长带上自己管的门店群，没打卡也能开。
+/// </param>
+public sealed record OpenIntercomRequest(string? DeviceId, string? Platform, Guid? ConversationId = null);
 
 /// <param name="SessionToken">对讲令牌，只返回这一次。手机原生层用它收听和说话，登录令牌过期了也能用；对讲一关就作废。</param>
 public sealed record IntercomOpened(IntercomState State, string SessionToken);

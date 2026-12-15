@@ -232,7 +232,11 @@
       "on": "对讲已开 · {{count}} 人在线",
       "off": "对讲已关 · {{count}} 人在线",
       "offDuty": "对讲 · 打卡上班后可用",
+      "offDutyOnline": "对讲 {{count}} 人在线 · 打卡上班后可用",
       "storeClosed": "对讲 · 门店已日结",
+      "storeClosedOnline": "对讲 {{count}} 人在线 · 门店已日结",
+      "watch": "对讲 · {{count}} 人在线",
+      "viewMembers": "查看谁开着对讲",
       "elsewhere": "对讲在另一台手机上开着",
       "mineTalking": "我在说 {{elapsed}} / {{limit}}",
       "otherTalking": "{{name}} 正在说 {{elapsed}}",
@@ -247,7 +251,9 @@
       "storeClosed": "门店已日结，对讲已关闭",
       "groupUnavailable": "门店群用不了，对讲已关闭",
       "unverified": "暂时确认不了是否在班，对讲已关闭",
-      "noAccess": "账号没有对讲权限，对讲已关闭"
+      "noAccess": "账号没有对讲权限，对讲已关闭",
+      "manual": "对讲已关闭",
+      "manualExpired": "对讲已开满 12 小时，已自动关闭"
     },
     "panel": {
       "type": "打字",
@@ -273,14 +279,14 @@
     "members": {
       "loading": "对讲在线",
       "title": "对讲在线 {{count}} 人",
-      "subtitle": "今天在 {{store}} 打卡上班的同事",
+      "subtitle": "{{store}} · 开着对讲的和今天在班的同事",
       "me": "{{name}}（我）",
       "online": "在线",
       "speaking": "正在说",
       "off": "没开对讲",
       "pickHint": "点一个在线的同事，只对这个人说",
       "pickAction": "只对 {{name}} 说",
-      "empty": "现在没有人在班",
+      "empty": "现在没有人开着对讲，也没有人在班",
       "speaker": "没接耳机时外放，接上耳机走耳机"
     },
     "prompt": {

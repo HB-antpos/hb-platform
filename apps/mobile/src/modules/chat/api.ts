@@ -59,10 +59,22 @@ export function createChatApi(http: ChatHttp) {
       return normalizeIntercomState(await http({ method: "get", path: "/intercom/state", signal }));
     },
 
-    /** 开对讲。once：重发会再开一次，把刚拿到令牌的那一次顶掉。回答不完整时返回 null。 */
-    async openIntercom(deviceId: string, platform: "ios" | "android"): Promise<IntercomOpened | null> {
+    /**
+     * 开对讲。once：重发会再开一次，把刚拿到令牌的那一次顶掉。回答不完整时返回 null。
+     * conversationId：在哪个门店群里点的；不带就是在班的那家店。管理员、店长没打卡手动开要带。
+     */
+    async openIntercom(
+      deviceId: string,
+      platform: "ios" | "android",
+      conversationId: string | null,
+    ): Promise<IntercomOpened | null> {
       return normalizeIntercomOpened(
-        await http({ method: "post", path: "/intercom/open", data: { deviceId, platform }, once: true }),
+        await http({
+          method: "post",
+          path: "/intercom/open",
+          data: conversationId ? { deviceId, platform, conversationId } : { deviceId, platform },
+          once: true,
+        }),
       );
     },
 
@@ -71,9 +83,11 @@ export function createChatApi(http: ChatHttp) {
       await http({ method: "post", path: "/intercom/close", signal });
     },
 
-    /** 今天在这家店上班的人：开着对讲的，和在班但没开的。 */
-    async intercomMembers(signal?: AbortSignal): Promise<IntercomMember[]> {
-      return normalizeIntercomMembers(await http({ method: "get", path: "/intercom/members", signal }));
+    /** 这个门店群谁开着对讲，再加上今天在这家店上班但没开的。群里有对讲权限的人都能看，不用打卡。 */
+    async intercomMembers(conversationId: string, signal?: AbortSignal): Promise<IntercomMember[]> {
+      return normalizeIntercomMembers(
+        await http({ method: "get", path: "/intercom/members", params: { conversationId }, signal }),
+      );
     },
 
     /** 传 conversationId 时会标出谁已经在群里。 */

@@ -121,7 +121,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     Keyboard.dismiss();
     if (intercom.openHere) return setIntercomPanel(true);
     // 关着的时候点对讲机按钮：立即开，不用再确认；开成以后底部停在按住说话。
-    void openIntercom().then((result) => {
+    void openIntercom(intercom.conversationId).then((result) => {
       if (!result.ok && result.errorKey) setToast(t(result.errorKey));
     });
   };
@@ -240,7 +240,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       {detail.data?.notice ? (
         <NoticeBar text={detail.data.notice} onPress={(notice) => setSheet({ type: "notice", text: notice })} />
       ) : null}
-      <IntercomBar intercom={intercom} onMessage={(key) => setToast(t(key))} />
+      <IntercomBar intercom={intercom} managerGuids={context.managerGuids} onMessage={(key) => setToast(t(key))} />
       <ConnectionBar />
       <View style={styles.fill}>
         {renderList()}

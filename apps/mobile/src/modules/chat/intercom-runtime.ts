@@ -154,7 +154,16 @@ function hideTalk(talkId: string) {
 const clearLocal = (closedReason: string | null) => {
   clearTimeout(talkTimer);
   setIntercomTarget(null);
-  store.setState({ localSessionId: null, talk: null, pressing: false, closedReason });
+  const { localConversationId, closedConversationId } = store.getState();
+  store.setState({
+    localSessionId: null,
+    localConversationId: null,
+    talk: null,
+    pressing: false,
+    closedReason,
+    // 原生层的「已结束」可能在本机清过以后才到，这时沿用上一次记的群。
+    closedConversationId: closedReason ? localConversationId ?? closedConversationId : null,
+  });
 };
 
 // ---- 开 / 关
@@ -162,15 +171,20 @@ const clearLocal = (closedReason: string | null) => {
 /**
  * 开对讲：先要到麦克风权限，再让服务端开，最后把令牌交给原生层。
  * ask 为 false 是自动重开（见 syncIntercomNative），这时不弹权限框。
+ * conversationId：在哪个门店群里开；为空是在班的那家店。管理员、店长没打卡手动开，靠它告诉服务端开哪家。
+ * 本机正开着别的店时不用先关：服务端把旧的那次顶掉，原生层自己先退出旧频道再进新的。
  */
-export async function openIntercom(ctx: IntercomContext, { ask }: { ask: boolean }): Promise<IntercomOpenResult> {
+export async function openIntercom(
+  ctx: IntercomContext,
+  { ask, conversationId = null }: { ask: boolean; conversationId?: string | null },
+): Promise<IntercomOpenResult> {
   const native = HBIntercom;
   if (!native || store.getState().busy) return { ok: false, errorKey: null };
   store.setState({ busy: true });
   try {
     const deviceId = await prepareIntercom();
     if (!(await hasMicrophone(ask))) return { ok: false, errorKey: "voice.permissionDenied" };
-    const opened = await chatApi.openIntercom(deviceId, Platform.OS === "ios" ? "ios" : "android");
+    const opened = await chatApi.openIntercom(deviceId, Platform.OS === "ios" ? "ios" : "android", conversationId);
     if (!opened) return { ok: false, errorKey: "intercom.errors.startFailed" };
     const { state, sessionToken } = opened;
     try {
@@ -204,7 +218,12 @@ export async function openIntercom(ctx: IntercomContext, { ask }: { ask: boolean
     // 之前发出去还没回来的查询是开之前的状态，回来了也不能用。
     await ctx.queryClient.cancelQueries({ queryKey: stateKey(ctx) });
     ctx.queryClient.setQueryData(stateKey(ctx), state);
-    store.setState({ localSessionId: state.sessionId, closedReason: null });
+    store.setState({
+      localSessionId: state.sessionId,
+      localConversationId: state.conversationId,
+      closedReason: null,
+      closedConversationId: null,
+    });
     if (state.talk) showTalk(state.talk, ctx.myGuid);
     // 刚点完「开启对讲」时停在对讲。
     setIntercomPanel(true);
@@ -274,7 +293,12 @@ export async function syncIntercomNative(ctx: IntercomContext, state: IntercomSt
   if (!status || latest.busy || ctx.queryClient.getQueryData(stateKey(ctx)) !== state) return;
   switch (planNativeSync({ state, deviceId, localSessionId: latest.localSessionId, nativeSessionId: status.sessionId })) {
     case "adopt":
-      store.setState({ localSessionId: state.sessionId, closedReason: null });
+      store.setState({
+        localSessionId: state.sessionId,
+        localConversationId: state.conversationId,
+        closedReason: null,
+        closedConversationId: null,
+      });
       break;
     case "stop":
       await native.stop().catch(() => undefined);
@@ -285,7 +309,8 @@ export async function syncIntercomNative(ctx: IntercomContext, state: IntercomSt
       // 只试一次，开不起来就停在「关着」，等员工自己点。
       if (isSameId(reopenTriedFor, state.sessionId)) return;
       reopenTriedFor = state.sessionId;
-      await openIntercom(ctx, { ask: false });
+      // 带上群编号：手动开的那一次没有上班卡，服务端要靠它知道重开哪家。
+      await openIntercom(ctx, { ask: false, conversationId: state.conversationId });
       return;
     case "none":
       break;
