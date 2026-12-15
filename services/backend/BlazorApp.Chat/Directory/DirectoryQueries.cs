@@ -61,7 +61,7 @@ public sealed class DirectoryQueries(NpgsqlDataSource dataSource)
             cancellationToken);
     }
 
-    private static void RequireManager(ChatUser user)
+    public static void RequireManager(ChatUser user)
     {
         if (!user.IsAdmin && !user.CanManageMembers)
         {
