@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.MainApi;
@@ -130,6 +131,80 @@ public sealed class DirectoryTests
         mainApi.OnDirectory = () => Task.FromResult(ChatScenario.DefaultDirectory);
         Assert.True(await sync.SyncAsync(CancellationToken.None));
         Assert.Equal(6L, await database.ScalarAsync<long>("SELECT count(*) FROM chat_user"));
+    }
+
+    [Fact]
+    public async Task 选人页补同步_半分钟内只问一次_失败下次再问_主后台慢就先用现有名单()
+    {
+        await using var database = await ChatTestDatabase.CreateAsync();
+        var time = new ManualTimeProvider(Start);
+        var asked = 0;
+        var mainApi = new FakeMainApi();
+        using var sync = new DirectorySyncService(
+            mainApi, new DirectoryStore(database.DataSource), time, NullLogger<DirectorySyncService>.Instance);
+
+        // 连不上：沿用旧名单，也不记时间，紧接着再打开还会问。
+        mainApi.OnDirectory = () =>
+        {
+            asked++;
+            throw new MainApiUnavailableException("测试：连不上");
+        };
+        await sync.RefreshIfStaleAsync(CancellationToken.None);
+        mainApi.OnDirectory = () =>
+        {
+            asked++;
+            return Task.FromResult(ChatScenario.DefaultDirectory);
+        };
+        await sync.RefreshIfStaleAsync(CancellationToken.None);
+        await sync.RefreshIfStaleAsync(CancellationToken.None);
+        Assert.Equal(2, asked);
+        Assert.Equal(6L, await database.ScalarAsync<long>("SELECT count(*) FROM chat_user WHERE can_use"));
+
+        // 半分钟后再打开：主后台迟迟不回，最多等 OnDemandWait，先用现有名单；回了以后照样写进去。
+        time.Now = Start + DirectorySyncService.OnDemandFreshFor + TimeSpan.FromSeconds(1);
+        var slow = new TaskCompletionSource<MainApiDirectory>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mainApi.OnDirectory = () =>
+        {
+            asked++;
+            return slow.Task;
+        };
+        var watch = Stopwatch.StartNew();
+        await sync.RefreshIfStaleAsync(CancellationToken.None);
+        Assert.InRange(watch.Elapsed, DirectorySyncService.OnDemandWait - TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30));
+        Assert.Equal(3, asked);
+
+        var directory = ChatScenario.DefaultDirectory;
+        slow.SetResult(directory with { Users = [.. directory.Users, ChatScenario.User("emma", "Emma", ["1001"], ["Chat.Use"])] });
+        for (var i = 0; i < 100 && await database.ScalarAsync<long>("SELECT count(*) FROM chat_user WHERE user_guid = 'emma'") == 0; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(7L, await database.ScalarAsync<long>("SELECT count(*) FROM chat_user WHERE can_use"));
+        await sync.RefreshIfStaleAsync(CancellationToken.None);
+        Assert.Equal(3, asked);
+    }
+
+    [Fact]
+    public async Task 打开选人页先补同步_后台刚授权的人马上选得到_店员打开不触发()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var hq = scenario.As("hq");
+        var asked = 0;
+        var directory = ChatScenario.DefaultDirectory;
+        scenario.App.MainApi.OnDirectory = () =>
+        {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult(directory with { Users = [.. directory.Users, ChatScenario.User("emma", "Emma", ["1001"], ["Chat.Use"])] });
+        };
+
+        await scenario.As("liam").FailAsync(HttpMethod.Get, "directory/users", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        Assert.Equal(0, asked);
+
+        var users = (await hq.GetAsync("directory/users")).EnumerateArray().Select(user => user.GetProperty("displayName").GetString());
+        Assert.Contains("Emma", users);
+        await hq.GetAsync("directory/users");
+        Assert.Equal(1, asked);
     }
 
     [Fact]

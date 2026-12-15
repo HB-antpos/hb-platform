@@ -29,8 +29,15 @@ internal static class ChatEndpoints
             ChatResponse.Ok(await service.GetUnreadSummaryAsync(http.GetChatUser(), ct)));
 
         v1.MapGet("/directory/users", async (
-            HttpContext http, DirectoryQueries directory, string? storeCode, string? keyword, Guid? conversationId, CancellationToken ct) =>
-            ChatResponse.Ok(await directory.GetUsersAsync(http.GetChatUser(), storeCode, keyword, conversationId, ct)));
+            HttpContext http, DirectoryQueries directory, DirectorySyncService sync,
+            string? storeCode, string? keyword, Guid? conversationId, CancellationToken ct) =>
+        {
+            var user = http.GetChatUser();
+            // App 每次打开选人页都会来取一次：名单旧了先找主后台同步，后台刚授权的人马上选得到。
+            DirectoryQueries.RequireManager(user);
+            await sync.RefreshIfStaleAsync(ct);
+            return ChatResponse.Ok(await directory.GetUsersAsync(user, storeCode, keyword, conversationId, ct));
+        });
         v1.MapGet("/directory/stores", async (HttpContext http, DirectoryQueries directory, CancellationToken ct) =>
             ChatResponse.Ok(await directory.GetStoresAsync(http.GetChatUser(), ct)));
 
