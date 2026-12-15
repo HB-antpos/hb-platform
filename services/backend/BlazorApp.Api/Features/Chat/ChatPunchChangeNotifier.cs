@@ -20,6 +20,15 @@ public sealed class ChatServiceOptions
     /// </summary>
     public bool PunchCardsEnabled { get; set; }
 
+    /// <summary>
+    /// 把已发布的排班同步到门店群顶上那一行。默认关：要等群聊服务和员工 App 都更新了再开。
+    /// 关掉以后不用别的操作：群聊服务 3 小时收不到对账，那一行自己就不显示了。
+    /// </summary>
+    public bool RosterPinEnabled { get; set; }
+
+    /// <summary>只给这几家店同步排班，分店代码用逗号隔开；留空 = 所有分店。先开一家店试的时候用。</summary>
+    public string? RosterPinStoreCodes { get; set; }
+
     internal bool IsConfigured => !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(InternalKey);
 }
 

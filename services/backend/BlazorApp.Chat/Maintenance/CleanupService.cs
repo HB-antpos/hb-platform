@@ -1,14 +1,15 @@
 using BlazorApp.Chat.Attachments;
 using BlazorApp.Chat.Database;
 using BlazorApp.Chat.Intercom;
+using BlazorApp.Chat.Roster;
 using Npgsql;
 
 namespace BlazorApp.Chat.Maintenance;
 
 /// <summary>每小时清理一次：文字保留 12 个月，图片和语音保留 90 天。管理操作记录不清。</summary>
 internal sealed class CleanupService(
-    AttachmentService attachments, IntercomService intercom, NpgsqlDataSource dataSource, TimeProvider timeProvider,
-    ILogger<CleanupService> logger)
+    AttachmentService attachments, IntercomService intercom, RosterService roster, NpgsqlDataSource dataSource,
+    TimeProvider timeProvider, ILogger<CleanupService> logger)
     : BackgroundService
 {
     public static readonly TimeSpan FileRetention = TimeSpan.FromDays(90);
@@ -39,6 +40,7 @@ internal sealed class CleanupService(
         await RunStepAsync("图片已过期的置顶", () => UnpinExpiredImagesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期消息", () => DeleteOldMessagesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期的对讲记录", () => intercom.DeleteOldRecordsAsync(cancellationToken), cancellationToken);
+        await RunStepAsync("过去的排班", () => roster.DeleteOldAsync(cancellationToken), cancellationToken);
     }
 
     /// <summary>

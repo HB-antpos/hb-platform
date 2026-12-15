@@ -4,6 +4,7 @@ using BlazorApp.Chat.Conversations;
 using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.Messages;
+using BlazorApp.Chat.Roster;
 
 namespace BlazorApp.Chat;
 
@@ -66,6 +67,9 @@ internal static class ChatEndpoints
         conversation.MapDelete("/members/{userGuid}", async (
             HttpContext http, ConversationService service, Guid id, string userGuid, CancellationToken ct) =>
             ChatResponse.Ok(await service.RemoveMemberAsync(http.GetChatUser(), id, userGuid, ct)));
+        // 门店群顶上的排班那一行。不是门店群、没有可显示的排班时 weeks 是空的。
+        conversation.MapGet("/roster", async (HttpContext http, RosterService service, Guid id, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetAsync(http.GetChatUser(), id, ct)));
         // 按人禁言：再调一次就是改时长。解除没禁言的人也算成功。
         conversation.MapPut("/members/{userGuid}/mute", async (
             HttpContext http, ConversationService service, Guid id, string userGuid, MuteMemberRequest request, CancellationToken ct) =>

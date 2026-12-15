@@ -43,6 +43,8 @@ namespace BlazorApp.Api.Services.React
         private readonly IChatPunchChangeNotifier? _chatPunchChangeNotifier;
         // 打卡后往门店群发卡片。可选依赖：为 null 或开关没开时什么都不做。
         private readonly IChatPunchCardSender? _chatPunchCardSender;
+        // 已发布的排班变了以后同步到门店群顶上那一行。可选依赖：为 null 或开关没开时什么都不做。
+        private readonly IChatRosterPinSender? _chatRosterPinSender;
 
         public AttendanceReactService(
             SqlSugarContext context,
@@ -58,7 +60,8 @@ namespace BlazorApp.Api.Services.React
             IAuthorizationService? authorizationService = null,
             IAttendanceApprovalNotifier? approvalNotifier = null,
             IChatPunchChangeNotifier? chatPunchChangeNotifier = null,
-            IChatPunchCardSender? chatPunchCardSender = null
+            IChatPunchCardSender? chatPunchCardSender = null,
+            IChatRosterPinSender? chatRosterPinSender = null
         )
         {
             _db = context.Db;
@@ -77,6 +80,7 @@ namespace BlazorApp.Api.Services.React
             _approvalNotifier = approvalNotifier;
             _chatPunchChangeNotifier = chatPunchChangeNotifier;
             _chatPunchCardSender = chatPunchCardSender;
+            _chatRosterPinSender = chatRosterPinSender;
         }
 
         public async Task<ApiResponse<List<AttendanceScheduleDto>>> GetSchedulesAsync(
@@ -370,6 +374,8 @@ namespace BlazorApp.Api.Services.React
                 return ApiResponse<AttendanceScheduleDto>.Error("排班不存在", "NOT_FOUND");
             }
 
+            // 改之前是哪天：把班挪到别的周时，两周在群聊里的排班都要同步。
+            var previousWorkDate = model.WorkDate;
             var storeAccess = await ResolveManagedStoreAccessAsync(model.StoreCode);
             if (!storeAccess.Success)
             {
@@ -494,6 +500,7 @@ namespace BlazorApp.Api.Services.React
             result.MinorCompliance = await EvaluateMinorEmploymentAsync(model.UserGuid, model);
             if (result.MinorCompliance != null)
                 await RecordMinorEmploymentEvaluationAsync(model.UserGuid, model.StoreCode, model.ScheduleGuid, "schedule_updated", result.MinorCompliance);
+            await NotifyChatRosterChangedAsync(model.StoreCode, previousWorkDate, model.WorkDate);
             return ApiResponse<AttendanceScheduleDto>.OK(result, "排班已更新");
         }
 
@@ -547,6 +554,7 @@ namespace BlazorApp.Api.Services.React
                     await RecordMinorEmploymentEvaluationAsync(schedule.UserGuid, schedule.StoreCode, schedule.ScheduleGuid, "schedule_published", evaluation);
                 }
             }
+            await NotifyChatRosterChangedAsync(storeCode, weekStart);
             return ApiResponse<int>.OK(affected, findings.Count == 0
                 ? "排班已发布"
                 : $"排班已发布；保留 {findings.Count} 条未成年用工提醒");
@@ -619,6 +627,7 @@ namespace BlazorApp.Api.Services.React
             }
             // 走到这里事务已提交；撤回推送在事务之外，失败只记日志。
             await RevokeCancelledScheduleSourceNotificationsAsync(cancelledSources);
+            await NotifyChatRosterChangedAsync(model.StoreCode, model.WorkDate);
             return ApiResponse<bool>.OK(true, "排班已取消");
         }
 

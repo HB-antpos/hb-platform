@@ -1,3 +1,4 @@
+using BlazorApp.Api.Features.Chat;
 using BlazorApp.Shared.DTOs;
 
 namespace BlazorApp.Api.Interfaces.React
@@ -21,6 +22,10 @@ namespace BlazorApp.Api.Interfaces.React
         Task<int> RunNoShowDetectionAsync(CancellationToken cancellationToken = default);
         /// <summary>后台每分钟调用：到点还没打上班卡的，往门店群发「未打卡」卡片；返回本轮发了几张（含重报）。</summary>
         Task<int> SendNotClockedInCardsAsync(CancellationToken cancellationToken = default);
+        /// <summary>群聊门店群顶上的排班：这家店这一周现在已发布的全部班（已批准请假盖住的不在里面）。</summary>
+        Task<ChatRosterWeek> BuildChatRosterWeekAsync(string storeCode, DateTime weekStart, CancellationToken cancellationToken = default);
+        /// <summary>排班定时对账要发哪些：近 8 周用过排班的分店，各自的本周和下周（按门店当地日期）。</summary>
+        Task<IReadOnlyList<(string StoreCode, DateTime WeekStart)>> ListChatRosterWeeksAsync(CancellationToken cancellationToken = default);
         Task<ApiResponse<AttendanceTodayDto>> GetMyTodayAsync(DateTime? workDate = null, string? storeCode = null);
         Task<ApiResponse<List<AttendanceScheduleDto>>> GetMyWeekAsync(DateTime? weekStartDate, string? storeCode = null);
         Task<ApiResponse<AttendanceStoreWeekDto>> GetMyStoreWeekAsync(DateTime? weekStartDate, string? storeCode = null);

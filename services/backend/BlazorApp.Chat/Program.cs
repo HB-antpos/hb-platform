@@ -10,6 +10,7 @@ using BlazorApp.Chat.Maintenance;
 using BlazorApp.Chat.Messages;
 using BlazorApp.Chat.Push;
 using BlazorApp.Chat.Realtime;
+using BlazorApp.Chat.Roster;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -104,6 +105,7 @@ builder.Services.AddHostedService(services => services.GetRequiredService<Cleanu
 builder.Services.AddSingleton<ConversationService>();
 builder.Services.AddSingleton<MessageService>();
 builder.Services.AddSingleton<PunchCardService>();
+builder.Services.AddSingleton<RosterService>();
 builder.Services.AddSingleton<TalkFloor>();
 builder.Services.AddSingleton<IIntercomWake, IntercomWake>();
 builder.Services.AddSingleton<IntercomService>();

@@ -1252,6 +1252,12 @@ builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchCardSender>(
 builder.Services.AddHostedService(sp =>
     sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchCardSender>());
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.AttendanceNotClockedInWorker>();
+// 排班同步到门店群顶上那一行：地址和密钥同上，另外要把 ChatService:RosterPinEnabled 打开才发，默认不发。
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatRosterPinSender>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatRosterPinSender>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatRosterPinSender>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatRosterPinSender>());
 // 扫码打包（分店 + 总仓）：装箱、封箱、组托盘、去向、店间调货发出与扫码签收、商品位置查询（移动端和 Web 共用）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingAccessService,
