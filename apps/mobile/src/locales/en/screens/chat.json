@@ -47,7 +47,8 @@
     "gone": "This group is no longer available",
     "goneHint": "It was closed, or you are no longer a member.",
     "empty": "No messages yet",
-    "newMessages": "New messages"
+    "newMessages": "New messages",
+    "backToLatest": "Back to latest"
   },
   "composer": {
     "placeholder": "Message",
@@ -95,7 +96,8 @@
     "mutedAllOff": "{{actor}} unmuted everyone",
     "noticeUpdated": "{{actor}} updated the group notice",
     "noticeCleared": "{{actor}} cleared the group notice",
-    "unknown": "Group details changed"
+    "unknown": "Group details changed",
+    "messagePinned": "{{actor}} pinned a message"
   },
   "punch": {
     "clockIn": "Clock in",
@@ -122,7 +124,8 @@
       "4": "Thu",
       "5": "Fri",
       "6": "Sat"
-    }
+    },
+    "tomorrow": "tomorrow"
   },
   "errors": {
     "network": "No connection. Check your network and try again",
@@ -209,9 +212,51 @@
     "title": "Members",
     "notInStore": "Left store",
     "remove": "Remove",
-    "removeName": "Remove {{name}}",
     "removeTitle": "Remove {{name}} from the group?",
-    "removeHint": "They will no longer see this group."
+    "removeHint": "They will no longer see this group.",
+    "more": "More actions for {{name}}",
+    "removeFromGroup": "Remove from group"
+  },
+  "mute": {
+    "tag": "Muted",
+    "until": "until {{time}}",
+    "untilLifted": "until lifted",
+    "action": "Mute",
+    "actionName": "Mute {{name}}",
+    "unmute": "Unmute",
+    "change": "Change duration",
+    "status": "Muted · until {{time}}",
+    "statusForever": "Muted · until lifted",
+    "setBy": "set by {{name}} · {{time}}",
+    "durations": {
+      "m10": "10 minutes",
+      "h1": "1 hour",
+      "h24": "24 hours",
+      "forever": "Until I unmute"
+    },
+    "confirm": "Mute for {{duration}}",
+    "confirmForever": "Mute until I unmute",
+    "hint": "While muted, {{name}} can't send text, photos or voice messages in this group, or change the notice and pins. Reading still works.",
+    "intercom": "Also block intercom",
+    "intercomHint": "Can't hold to talk. Can still listen.",
+    "mine": "You're muted",
+    "mineUntil": "You're muted until {{time}}",
+    "mineIntercom": "Muted, intercom too",
+    "mineIntercomUntil": "Muted, intercom too · until {{time}}",
+    "canListen": "You can still listen"
+  },
+  "pins": {
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "pinned": "Pinned",
+    "count": "{{count}} pinned",
+    "title": "Pinned · {{count}}",
+    "summary": "Pinned messages: {{count}} (up to {{limit}})",
+    "summaryWithNotice": "1 group notice, pinned messages: {{count}} (up to {{limit}})",
+    "pinnedBy": "Pinned by {{name}} · {{time}}",
+    "edit": "Edit",
+    "open": "Go to this message",
+    "limit": "Up to {{limit}} pins. Unpin one first."
   },
   "info": {
     "title": "Group info",

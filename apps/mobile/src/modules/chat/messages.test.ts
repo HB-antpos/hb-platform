@@ -14,14 +14,19 @@ import {
 } from "./conversations";
 import {
   appendMessage,
+  appendNewer,
   applyOthersRead,
   applyRecall,
   combineRooms,
+  openWindowFromLoaded,
+  openWindowFromPage,
   prependOlder,
   syncRoomMessages,
+  takeNewerFromLive,
   visiblePending,
   type FetchMessagePage,
   type RoomMessages,
+  type RoomWindow,
 } from "./messages";
 import { BEN, ME, conversationOf, messageOf, pendingOf } from "./test-data";
 
@@ -30,6 +35,7 @@ const roomOf = (from: number, to: number, hasOlder = false): RoomMessages => ({
   hasOlder,
 });
 const seqs = (room: RoomMessages | null) => room?.items.map((message) => message.seq);
+const lastOf = (room: RoomMessages | null) => room?.items[room.items.length - 1]?.seq;
 const RECALL = { seq: 2, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN };
 
 /** 假的服务端：一共 total 条，按接口规则分页。 */
@@ -205,4 +211,58 @@ test("取列表期间来了新消息：不被旧结果盖掉；已经不在的�
   assert.deepEqual([merged[0].lastSeq, merged[0].lastReadSeq, merged[0].name, merged[0].lastMessage?.seq], [8, 8, "新名字", 8]);
   const readDuringFetch = mergeConversations([conversationOf({ lastSeq: 7, lastReadSeq: 7 })], fetched);
   assert.equal(readDuringFetch[0].firstUnreadMentionSeq, null, "已经读过的 @我 不再冒出来");
+});
+
+test("跳到以前的消息：已经加载的一段里有，就截到那条为止，不用再取", () => {
+  const opened = openWindowFromLoaded(roomOf(10, 20, true), 15);
+  // 倒序列表第一行在最下面：截到目标为止，目标就是最下面那一行。
+  assert.deepEqual(seqs(opened), [10, 11, 12, 13, 14, 15]);
+  assert.deepEqual([opened?.hasOlder, opened?.hasNewer], [true, true]);
+  assert.equal(openWindowFromLoaded(roomOf(10, 20, true), 9), null, "比已加载的还早");
+  assert.equal(openWindowFromLoaded(roomOf(10, 20), 21), null);
+  assert.equal(openWindowFromLoaded(undefined, 5), null);
+  assert.equal(openWindowFromLoaded({ items: [], hasOlder: false }, 5), null);
+});
+
+test("跳到以前的消息：没加载过的另取一页；取回来最后一条不是它，就是看不到了", async () => {
+  const server = serverOf(130);
+  const page = await server.fetchPage({ beforeSeq: 31, limit: 20 });
+  const opened = openWindowFromPage(page, 30);
+  assert.deepEqual([opened?.items[0].seq, lastOf(opened), opened?.hasOlder, opened?.hasNewer], [11, 30, true, true]);
+  assert.equal(openWindowFromPage(page, 31), null, "消息已经不在了，或者是进群之前的");
+  assert.equal(openWindowFromPage({ items: [], hasMore: false }, 31), null);
+  assert.equal(openWindowFromPage(await server.fetchPage({ beforeSeq: 6, limit: 20 }), 5)?.hasOlder, false, "前面没有了");
+});
+
+test("窗口往后接：连到最新的那份里有就直接拿，隔着没加载的才去取；接到头就没有更新的了", async () => {
+  const server = serverOf(130);
+  const live = roomOf(81, 130, true);
+  let opened: RoomWindow = openWindowFromPage(await server.fetchPage({ beforeSeq: 31, limit: 20 }), 30)!;
+
+  assert.equal(takeNewerFromLive(live, 30, 50), null, "中间还隔着 31 到 80");
+  opened = appendNewer(opened, await server.fetchPage({ afterSeq: 30, limit: 50 }));
+  assert.deepEqual([opened.items[0].seq, lastOf(opened), opened.hasNewer], [11, 80, true]);
+
+  // 正好接得上：一页一页从本机拿。
+  const first = takeNewerFromLive(live, 80, 20)!;
+  assert.deepEqual([first.items[0].seq, first.items.length, first.hasMore], [81, 20, true]);
+  opened = appendNewer(opened, takeNewerFromLive(live, 80, 50)!);
+  assert.deepEqual([lastOf(opened), opened.hasNewer, opened.items.length], [130, false, 120]);
+  // 已经到最新：什么都没有，聊天页据此换回连到最新的那份。
+  assert.deepEqual(takeNewerFromLive(live, 130, 50), { items: [], hasMore: false });
+  // 窗口和连到最新的那份有重叠：只拿后面的，不重复。
+  assert.deepEqual(takeNewerFromLive(live, 100, 50)?.items.map((message) => message.seq)[0], 101);
+  assert.equal(appendNewer(opened, { items: roomOf(125, 130).items, hasMore: false }).items.length, 120);
+  assert.equal(takeNewerFromLive(undefined, 5, 50), null);
+  assert.equal(takeNewerFromLive({ items: [], hasOlder: false }, 5, 50), null);
+});
+
+test("窗口里往上翻、撤回、已读：照常改，「后面还有」不丢", () => {
+  const opened: RoomWindow = { items: [messageOf(2), messageOf(3, { sender: ME, readCount: 0 })], hasOlder: true, hasNewer: true };
+  const older = prependOlder(opened, { items: [messageOf(1)], hasMore: false });
+  assert.deepEqual([seqs(older), older.hasOlder, older.hasNewer], [[1, 2, 3], false, true]);
+  const recalled = applyRecall(opened, RECALL);
+  assert.deepEqual([recalled.items[0].body, recalled.hasNewer], [null, true]);
+  const read = applyOthersRead(opened, { conversationId: "c", userGuid: BEN.userGuid, fromSeq: 0, toSeq: 3 });
+  assert.deepEqual([read.items[1].readCount, read.hasNewer], [1, true]);
 });

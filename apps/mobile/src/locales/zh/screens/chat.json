@@ -47,7 +47,8 @@
     "gone": "看不到这个群了",
     "goneHint": "群已解散，或者你已经不在群里。",
     "empty": "还没有消息",
-    "newMessages": "有新消息"
+    "newMessages": "有新消息",
+    "backToLatest": "回到最新"
   },
   "composer": {
     "placeholder": "发消息",
@@ -95,7 +96,8 @@
     "mutedAllOff": "{{actor}} 关闭了全员禁言",
     "noticeUpdated": "{{actor}} 更新了群公告",
     "noticeCleared": "{{actor}} 清空了群公告",
-    "unknown": "群信息有变化"
+    "unknown": "群信息有变化",
+    "messagePinned": "{{actor}} 置顶了一条消息"
   },
   "punch": {
     "clockIn": "上班",
@@ -122,7 +124,8 @@
       "4": "周四",
       "5": "周五",
       "6": "周六"
-    }
+    },
+    "tomorrow": "明天"
   },
   "errors": {
     "network": "网络不通，请检查后重试",
@@ -209,9 +212,51 @@
     "title": "群成员",
     "notInStore": "已不在本店",
     "remove": "移出",
-    "removeName": "把 {{name}} 移出群聊",
     "removeTitle": "把 {{name}} 移出群聊？",
-    "removeHint": "移出后对方看不到这个群。"
+    "removeHint": "移出后对方看不到这个群。",
+    "more": "{{name}} 的更多操作",
+    "removeFromGroup": "移出群聊"
+  },
+  "mute": {
+    "tag": "禁言中",
+    "until": "到 {{time}}",
+    "untilLifted": "直到解除",
+    "action": "禁言",
+    "actionName": "禁言 {{name}}",
+    "unmute": "解除禁言",
+    "change": "改时长",
+    "status": "禁言中 · {{time}} 解除",
+    "statusForever": "禁言中 · 直到解除",
+    "setBy": "{{name}} {{time}} 设置",
+    "durations": {
+      "m10": "10 分钟",
+      "h1": "1 小时",
+      "h24": "24 小时",
+      "forever": "直到我解除"
+    },
+    "confirm": "禁言 {{duration}}",
+    "confirmForever": "禁言，直到我解除",
+    "hint": "禁言期间 {{name}} 不能在这个群发文字、图片、语音消息，也不能改群公告和置顶。消息照常能看。",
+    "intercom": "同时禁止对讲",
+    "intercomHint": "不能按住说话，别人说的照样听得到",
+    "mine": "你已被禁言",
+    "mineUntil": "你已被禁言，{{time}} 解除",
+    "mineIntercom": "你已被禁言，对讲也不能说",
+    "mineIntercomUntil": "你已被禁言，对讲也不能说 · {{time}} 解除",
+    "canListen": "别人说的照样听得到"
+  },
+  "pins": {
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "pinned": "已置顶",
+    "count": "共 {{count}} 条",
+    "title": "置顶 · {{count}} 条",
+    "summary": "置顶消息 {{count}} 条（最多 {{limit}} 条）",
+    "summaryWithNotice": "群公告 1 条，置顶消息 {{count}} 条（最多 {{limit}} 条）",
+    "pinnedBy": "{{name}} 置顶 · {{time}}",
+    "edit": "编辑",
+    "open": "跳到这条消息",
+    "limit": "最多置顶 {{limit}} 条，先取消一条"
   },
   "info": {
     "title": "群聊信息",

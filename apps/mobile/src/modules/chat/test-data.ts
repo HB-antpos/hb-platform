@@ -1,5 +1,13 @@
 // 测试用的消息和群，只给本目录的 *.test.ts 用。
-import type { ChatMessage, ChatPerson, ConversationSummary, PendingMessage } from "./types";
+import type {
+  ChatMessage,
+  ChatPerson,
+  ConversationDetail,
+  ConversationMember,
+  ConversationSummary,
+  PendingMessage,
+  PinnedMessage,
+} from "./types";
 
 export const ME: ChatPerson = { userGuid: "AAAA-1", displayName: "Amy" };
 export const BEN: ChatPerson = { userGuid: "bbbb-2", displayName: "Ben" };
@@ -55,5 +63,34 @@ export const pendingOf = (clientMessageId: string, change: Partial<PendingMessag
   createdAt: "2026-12-14T01:00:30Z",
   status: "sending",
   errorCode: null,
+  ...change,
+});
+
+export const memberOf = (person: ChatPerson, change: Partial<ConversationMember> = {}): ConversationMember => ({
+  ...person,
+  isManager: false,
+  notInStore: false,
+  canRemove: false,
+  canMute: false,
+  mute: null,
+  ...change,
+});
+
+/** 置顶的一条消息，默认是 Amy 置顶的。 */
+export const pinOf = (seq: number, change: Partial<ChatMessage> = {}): PinnedMessage => ({
+  message: messageOf(seq, change),
+  pinnedBy: ME,
+  pinnedAt: "2026-12-14T01:05:00Z",
+});
+
+/** 群信息，默认是普通成员看到的：能发言，不能管群，没有置顶和禁言。 */
+export const detailOf = (change: Partial<ConversationDetail> = {}): ConversationDetail => ({
+  conversation: conversationOf(),
+  notice: null,
+  members: [memberOf(ME), memberOf(BEN)],
+  permissions: { canSend: true, canManage: false, canAddMembers: false, canLeave: true, canDissolve: false, canPin: false },
+  myMute: null,
+  pins: [],
+  pinLimit: 5,
   ...change,
 });

@@ -4,7 +4,7 @@ import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 import { ACCOUNT_SESSION_CHANGED, ChatError, toChatError, type HttpFailure } from "./errors";
 
 export interface ChatRequest {
-  method: "get" | "post" | "patch" | "delete";
+  method: "get" | "post" | "put" | "patch" | "delete";
   /** 相对 /chat-api/v1 的路径。 */
   path: string;
   params?: Record<string, unknown>;
@@ -41,7 +41,7 @@ export interface ChatHttpDeps {
 export type ChatHttp = (request: ChatRequest) => Promise<unknown>;
 
 /**
- * 换入口重发对写请求也安全：发消息靠客户端编号去重，标已读、撤回、拉人、改群信息重复执行结果不变。
+ * 换入口重发对写请求也安全：发消息靠客户端编号去重，标已读、撤回、拉人、改群信息、禁言、置顶重复执行结果不变。
  * 不能重复执行的要带 once。令牌被拒时服务端还没处理，续完令牌再发不受影响。
  */
 export function createChatHttp(deps: ChatHttpDeps): ChatHttp {

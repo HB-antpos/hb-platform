@@ -35,7 +35,7 @@ test("建群默认把自己选上，编号大小写不同也认得", () => {
 });
 
 test("成员排序：店长、调走的、其他人", () => {
-  const member = (displayName: string, change = {}) => ({ userGuid: displayName, displayName, isManager: false, notInStore: false, canRemove: false, ...change });
+  const member = (displayName: string, change = {}) => ({ userGuid: displayName, displayName, isManager: false, notInStore: false, canRemove: false, canMute: false, mute: null, ...change });
   const sorted = sortMembers([member("Zoe"), member("Bob"), member("Max", { notInStore: true }), member("Mia", { isManager: true })]);
   assert.deepEqual(sorted.map((item) => item.displayName), ["Mia", "Max", "Bob", "Zoe"]);
 });
@@ -47,7 +47,7 @@ test("解析：没给的权限一律当没有", () => {
     members: [{ ...BEN, isManager: true, notInStore: true, canRemove: true }, { ...ME }],
     permissions: { canSend: true, canAddMembers: true },
   });
-  assert.deepEqual(detail.permissions, { canSend: true, canManage: false, canAddMembers: true, canLeave: false, canDissolve: false });
+  assert.deepEqual(detail.permissions, { canSend: true, canManage: false, canAddMembers: true, canLeave: false, canDissolve: false, canPin: false });
   assert.deepEqual(detail.members.map(({ notInStore, canRemove }) => [notInStore, canRemove]), [[true, true], [false, false]]);
   assert.equal(normalizeMe({ ...ME }).isAdmin, false);
   assert.deepEqual(normalizeDirectoryUsers([{ ...BEN, storeCodes: ["1028", 3], isManager: true, inConversation: true }, { displayName: "没有编号" }]), [

@@ -1,7 +1,8 @@
-// 全部成员：店长及以上可以移人。调走的人会标出来，不会自动移出。
+// 全部成员：店长及以上可以移人、禁言。调走的人会标出来，不会自动移出。
 import { useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
@@ -10,6 +11,8 @@ import { sortMembers } from "./directory";
 import { useChatCache, useMyGuid } from "./hooks";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
+import { describeMuteUntil, isMuteActive, listMemberActions } from "./mute";
+import { MemberActionsSheet } from "./mute-views";
 import { buildChatAddMembersHref } from "./routes";
 import type { ConversationDetail, ConversationMember } from "./types";
 import { ChatTag, HeaderButton, PersonAvatar, SearchBox } from "./ui";
@@ -41,6 +44,10 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
   const cache = useChatCache();
   const { busy, run, toast } = useAction();
   const [keyword, setKeyword] = useState("");
+  // 点了哪个人的「⋯」。只记编号，每次重画都从最新的成员列表里找，禁言状态变了弹层跟着变。
+  const [openGuid, setOpenGuid] = useState<string | null>(null);
+  const opened = openGuid ? members.find((member) => isSameUser(member.userGuid, openGuid)) : undefined;
+  const now = new Date();
   const shown = useMemo(() => {
     const text = keyword.trim().toLowerCase();
     return sortMembers(members).filter((member) => member.displayName.toLowerCase().includes(text));
@@ -68,28 +75,52 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ListEmptyComponent={<EmptyState title={t("mention.empty")} />}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <PersonAvatar userGuid={item.userGuid} name={item.displayName} mine={isSameUser(item.userGuid, myGuid)} />
-            <View style={styles.nameLine}>
-              <Text style={styles.name} numberOfLines={1}>{item.displayName}</Text>
-              {item.isManager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
-              {item.notInStore ? <ChatTag tone="notice" label={t("members.notInStore")} /> : null}
+        renderItem={({ item }) => {
+          // 只有能管这个群的人拿得到别人的禁言情况；到点了的不再显示。
+          const mute = item.mute && isMuteActive(item.mute, now) ? item.mute : null;
+          return (
+            <View style={styles.row}>
+              <PersonAvatar userGuid={item.userGuid} name={item.displayName} mine={isSameUser(item.userGuid, myGuid)} />
+              <View style={styles.body}>
+                <View style={styles.nameLine}>
+                  <Text style={styles.name} numberOfLines={1}>{item.displayName}</Text>
+                  {item.isManager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
+                  {item.notInStore ? <ChatTag tone="notice" label={t("members.notInStore")} /> : null}
+                </View>
+                {mute ? (
+                  <View style={styles.nameLine}>
+                    <ChatTag tone="muted" label={t("mute.tag")} />
+                    <Text style={styles.until} numberOfLines={1}>{describeMuteUntil(t, mute, now)}</Text>
+                  </View>
+                ) : null}
+              </View>
+              {listMemberActions(item, now).length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("members.more", { name: item.displayName })}
+                  disabled={busy}
+                  onPress={() => setOpenGuid(item.userGuid)}
+                  style={({ pressed }) => [styles.more, (pressed || busy) && styles.pressed]}
+                >
+                  <MaterialCommunityIcons name="dots-horizontal" size={24} color={HB_COLORS.textSecondary} />
+                </Pressable>
+              ) : null}
             </View>
-            {item.canRemove ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("members.removeName", { name: item.displayName })}
-                disabled={busy}
-                onPress={() => confirmRemove(item)}
-                style={({ pressed }) => [styles.remove, (pressed || busy) && styles.pressed]}
-              >
-                <Text style={styles.removeText}>{t("members.remove")}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        )}
+          );
+        }}
       />
+      {opened ? (
+        <MemberActionsSheet
+          // 换一个人就整个重来，不留上一个人选的时长。
+          key={opened.userGuid}
+          conversation={conversation}
+          member={opened}
+          startAt="menu"
+          onChanged={cache.setDetail}
+          onRemove={confirmRemove}
+          onDismiss={() => setOpenGuid(null)}
+        />
+      ) : null}
       {toast}
     </>
   );
@@ -107,9 +138,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: HB_COLORS.outline,
   },
-  nameLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
+  body: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 6 },
+  nameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
   name: { flexShrink: 1, fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },
-  remove: { minHeight: 44, justifyContent: "center", paddingHorizontal: HB_SPACING.md },
-  removeText: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.danger },
+  until: { flexShrink: 1, fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
+  more: { width: 56, minHeight: 44, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.6 },
 });

@@ -5,6 +5,7 @@ import { createInstance } from "i18next";
 import en from "@/locales/en/screens/chat.json";
 import zh from "@/locales/zh/screens/chat.json";
 import {
+  describeFutureTime,
   describeLastMessage,
   describeListTime,
   describeRecalled,
@@ -13,11 +14,12 @@ import {
   describeSystemMessage,
   initialOf,
   isAnnouncementMatch,
+  pinnedSeqOf,
   titleOf,
 } from "./display";
 import { activeMentions, findMentionTrigger, insertMention, splitMentions } from "./mentions";
 import { describePunchCard } from "./punch";
-import { buildRoomRows } from "./room-rows";
+import { buildRoomRows, findRowIndex } from "./room-rows";
 import { BEN, conversationOf, ME, messageOf, pendingOf } from "./test-data";
 
 function translateOf(lng: "zh" | "en") {
@@ -57,6 +59,33 @@ test("系统消息", () => {
   assert.equal(of({ event: "renamed", actor: BEN, name: "圣诞排班" }), "Ben 把群名改成了「圣诞排班」");
   assert.equal(of({ event: "以后新加的" }), "群信息有变化");
   assert.equal(of({ event: "member_left" }), "已离职员工 退出了群聊");
+  assert.equal(of({ event: "message_pinned", actor: BEN, seq: 3 }), "Ben 置顶了一条消息");
+  assert.equal(of({ event: "message_pinned", actor: ME, seq: 3 }, tEn), "You pinned a message");
+});
+
+test("「某某置顶了一条消息」指的是哪条：带了序号才能点过去", () => {
+  const of = (payload: Record<string, unknown> | null, kind: "system" | "text" = "system") =>
+    pinnedSeqOf(messageOf(9, { kind, sender: null, payload }));
+  assert.equal(of({ event: "message_pinned", actor: BEN, seq: 3 }), 3);
+  for (const seq of [undefined, null, "3", 0, -1, 1.5]) assert.equal(of({ event: "message_pinned", seq }), null, String(seq));
+  assert.equal(of({ event: "renamed", seq: 3 }), null, "别的群提示不能点");
+  assert.equal(of({ event: "message_pinned", seq: 3 }, "text"), null);
+  assert.equal(of(null), null);
+});
+
+test("还没到的时间：当天只写几点，明天、更远的带上哪天", () => {
+  const now = local(2026, 12, 15, 9, 45);
+  const at = (date: Date, translate = t) => describeFutureTime(translate, date.toISOString(), now);
+  assert.equal(at(local(2026, 12, 15, 10, 45)), "10:45");
+  assert.equal(at(local(2026, 12, 15, 23, 59)), "23:59");
+  assert.equal(at(local(2026, 12, 16, 0, 5)), "明天 00:05");
+  assert.equal(at(local(2026, 12, 16, 9, 45), tEn), "tomorrow 09:45");
+  assert.equal(at(local(2026, 12, 17, 9, 45)), "12-17 09:45");
+  assert.equal(at(local(2027, 1, 1, 0, 0)), "2027-01-01 00:00");
+  // 已经过了的（手机的钟快了）：带上哪天，不把昨天的点数当成今天的。
+  assert.equal(at(local(2026, 12, 15, 9, 0)), "09:00");
+  assert.equal(at(local(2026, 12, 14, 23, 30)), "昨天 23:30");
+  assert.equal(describeFutureTime(t, "乱写的", now), "");
 });
 
 test("撤回：自己撤回和店长撤回分开写", () => {
@@ -209,4 +238,18 @@ test("@：插入名字、发出时只带还留着的人、正文里高亮", () =
     { text: "。", mention: false },
   ]);
   assert.deepEqual(splitMentions("@所有人", []), [{ text: "@所有人", mention: false }]);
+});
+
+test("跳到某条消息：找它排在第几行，时间行和发送中的不算", () => {
+  const later = "2026-12-14T01:10:00Z";
+  const rows = buildRoomRows(
+    [messageOf(1), messageOf(2, { recalledAt: later }), messageOf(3, { kind: "system", sender: null }), messageOf(4, { createdAt: later })],
+    [pendingOf("p1")],
+    ME.userGuid,
+  ).reverse();
+  // 倒序：第一行在最下面，是发送中的那条。
+  assert.deepEqual(rows.map((row) => row.type), ["pending", "message", "time", "notice", "notice", "message", "time"]);
+  assert.deepEqual([1, 2, 3, 4].map((seq) => findRowIndex(rows, seq)), [5, 4, 3, 1]);
+  assert.equal(findRowIndex(rows, 5), -1, "这一段里没有");
+  assert.equal(findRowIndex([], 1), -1);
 });
