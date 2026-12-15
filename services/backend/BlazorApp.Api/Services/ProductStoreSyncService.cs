@@ -1,5 +1,6 @@
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared;
 using BlazorApp.Shared.DTOs;
@@ -671,6 +672,8 @@ namespace BlazorApp.Api.Services
                     .Select(row => row.Product.ProductCode!)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+                // 本次新建或改写了零售价的多码子码：主价落库后要改回跟随本店主价。
+                var retailWrittenMultiCodeRows = new List<StoreMultiCodeProduct>();
                 if (productSetCodes.Count > 0)
                 {
                     var productCodesNeedMultiCodeSync = productSetCodes
@@ -723,6 +726,7 @@ namespace BlazorApp.Api.Services
                                 CreatedAt = DateTime.Now,
                             };
                             newMultiCodeRecords.Add(newRecord);
+                            retailWrittenMultiCodeRows.Add(newRecord);
                         }
                         else
                         {
@@ -734,7 +738,10 @@ namespace BlazorApp.Api.Services
                                 skippedParentCodes.Contains(productSetCode.ProductCode ?? string.Empty)
                             );
                             if (writeRetail)
+                            {
                                 existingRecord.MultiCodeRetailPrice = productSetCode.SetRetailPrice;
+                                retailWrittenMultiCodeRows.Add(existingRecord);
+                            }
 
                             existingRecord.MultiBarcode = productSetCode.SetBarcode;
                             existingRecord.UpdatedBy = actor;
@@ -872,6 +879,23 @@ namespace BlazorApp.Api.Services
                     result.StoreRetailPriceUpdatedCount = updateRetailPriceRecords.Count;
                     result.UpdatedCount += updateRetailPriceRecords.Count;
                 }
+
+                // 上面多码写的是总部价；分店主价已全部落库，一品多码统一改成本店主价（套装子项不动）。
+                // 通知改价模式下分店主价没变，新补的多码同样按分店现价卖，不会提前用上总部新价。
+                await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                    independentDb,
+                    retailWrittenMultiCodeRows.Select(x => (x.StoreCode, x.ProductCode)),
+                    actor,
+                    retailWrittenMultiCodeRows.Select(x => x.MultiCodeProductCode)
+                );
+                await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                    independentDb,
+                    plannedRows
+                        .Where(row => row.Plan.WriteRetail && !row.Plan.SkippedSpecial)
+                        .Select(row => row.Product.ProductCode),
+                    new[] { storeCode },
+                    actor
+                );
 
                 if (productSetCodes.Any(x => x.SetType == 1 || x.SetType == 2))
                 {

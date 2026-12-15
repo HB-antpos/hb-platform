@@ -7,6 +7,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Repositories.Interfaces;
 using BlazorApp.Api.Services.Performance;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -707,6 +708,13 @@ namespace BlazorApp.Api.Services.React
                         throw new InvalidOperationException("商品在等待业务锁期间已失效");
                     }
                     await db.Insertable(entity).ExecuteCommandAsync();
+                    // 新建了本店主价，已有的一品多码要按它卖。
+                    await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                        db,
+                        new[] { entity.ProductCode },
+                        new[] { entity.StoreCode },
+                        createdBy
+                    );
                     var writeback = await new SetChildPurchasePriceService(db).RecalculateStoresLockedAsync(
                         lockScope,
                         new[] { entity.ProductCode },
@@ -797,6 +805,16 @@ namespace BlazorApp.Api.Services.React
                         .SetColumns(x => x.UpdatedAt == DateTime.UtcNow)
                         .SetColumns(x => x.UpdatedBy == updatedBy)
                         .ExecuteCommandAsync();
+                    if (dto.StoreRetailPriceValue.HasValue)
+                    {
+                        // 本店主价变了，同一商品的一品多码要一起变，否则扫多码仍按旧价卖。
+                        await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                            db,
+                            new[] { expectedProductCode },
+                            new[] { expectedStoreCode },
+                            updatedBy
+                        );
+                    }
 
                     var writeback = await new SetChildPurchasePriceService(db).RecalculateStoresLockedAsync(
                         lockScope,
@@ -1056,6 +1074,8 @@ namespace BlazorApp.Api.Services.React
                         );
                     }
 
+                    // 只有本次写了零售价（或新建了主价）的分店商品，才带着一品多码一起改。
+                    var retailWrittenRows = new List<StoreRetailPrice>();
                     foreach (var it in items)
                     {
                         try
@@ -1099,6 +1119,7 @@ namespace BlazorApp.Api.Services.React
                                     IsDeleted = false,
                                 };
                                 insertList.Add(entity);
+                                retailWrittenRows.Add(entity);
                                 _logger.LogDebug(
                                     $"准备插入: StoreCode={entity.StoreCode}, ProductCode={entity.ProductCode}, SupplierCode={entity.SupplierCode}"
                                 );
@@ -1121,6 +1142,8 @@ namespace BlazorApp.Api.Services.React
                                 entity.UpdatedAt = now;
                                 entity.UpdatedBy = updatedBy;
                                 updateList.Add(entity);
+                                if (it.StoreRetailPriceValue.HasValue)
+                                    retailWrittenRows.Add(entity);
                                 _logger.LogDebug(
                                     $"准备更新: UUID={entity.UUID}, StoreCode={entity.StoreCode}, ProductCode={entity.ProductCode}, SupplierCode={entity.SupplierCode}"
                                 );
@@ -1157,6 +1180,11 @@ namespace BlazorApp.Api.Services.React
                             .ExecuteCommandAsync();
                         _logger.LogInformation($"更新完成: {updated} 条");
                     }
+                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                        db,
+                        retailWrittenRows.Select(x => (x.StoreCode, x.ProductCode)),
+                        updatedBy
+                    );
                     var affectedRows = insertList
                         .Concat(updateList)
                         .Where(x =>

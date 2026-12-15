@@ -30,6 +30,8 @@ internal static class WarehouseProductSingleCreationEntityMapper
             ProductName = request.ChineseName,
             EnglishName = request.EnglishName,
             PurchasePrice = request.ImportPrice,
+            // 主档必须记下套装 / 多码类型：后续改价要靠它区分「套装子项单独定价」和「多码跟随主价」。
+            ProductType = (int)request.ProductType,
             ProductImage = imageUrl,
             IsAutoPricing = false,
             IsActive = true,

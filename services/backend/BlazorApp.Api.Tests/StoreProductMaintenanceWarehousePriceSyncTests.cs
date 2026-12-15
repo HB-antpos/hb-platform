@@ -2160,7 +2160,8 @@ public sealed class StoreProductMaintenanceWarehousePriceSyncTests : IDisposable
         var persisted = await _db.Queryable<StoreMultiCodeProduct>()
             .SingleAsync(x => x.UUID == MultiCodeRowUuid(productCode, "A"));
         Assert.Equal(7m, persisted.PurchasePrice);
-        Assert.Equal(19m, persisted.MultiCodeRetailPrice);
+        // 停用的一品多码同样跟随本店主价，日后重新启用不会带着另一个价。
+        Assert.Equal(50m, persisted.MultiCodeRetailPrice);
     }
 
     [Fact]

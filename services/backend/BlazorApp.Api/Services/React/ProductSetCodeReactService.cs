@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -649,6 +650,16 @@ namespace BlazorApp.Api.Services.React
                                 affectedStoreGroups.Add((multiCode.StoreCode!, row.ProductCode!));
                             }
                         }
+                        // 套装子项按提交价写入分店；一品多码不单独定价，改回跟随各分店主价。
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            affectedStoreGroups.Select(x =>
+                                ((string?)x.StoreCode, (string?)x.ProductCode)
+                            ),
+                            updatedBy,
+                            list.Where(x => priceUpdates[x.SetCodeId].StoreCodes.Count > 0)
+                                .Select(x => x.SetProductCode)
+                        );
                         _logger.LogInformation($"同步更新分店一品多码价格: {updatedMultiCodeCount} 条");
                     }
 
@@ -1195,9 +1206,9 @@ namespace BlazorApp.Api.Services.React
                             SetItemNumber = setItemNumber,
                             SetBarcode = barcode,
                             SetPurchasePrice = null,
-                            SetRetailPrice = item.SetRetailPrice,
+                            SetRetailPrice = ResolveNewSetRetailPrice(product, item.SetRetailPrice),
                             SetQuantity = 1,
-                            SetType = 2,
+                            SetType = ResolveNewSetType(product),
                             IsActive = item.IsActive ?? true,
                             CreatedAt = now,
                             UpdatedAt = now,
@@ -1244,6 +1255,13 @@ namespace BlazorApp.Api.Services.React
                     if (multiCodeList.Count > 0)
                     {
                         await db.Insertable(multiCodeList).ExecuteCommandAsync();
+                        // 上面写入的是总部价；一品多码要改成各分店自己的主价，只动本次新增的条码。
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            multiCodeList.Select(row => (row.StoreCode, row.ProductCode)),
+                            updatedBy,
+                            newRows.Select(row => row.SetProductCode)
+                        );
                     }
 
                     var purchasePriceService = new SetChildPurchasePriceService(db);
@@ -1429,9 +1447,9 @@ namespace BlazorApp.Api.Services.React
                             SetItemNumber = setItemNumber,
                             SetBarcode = barcode,
                             SetPurchasePrice = null,
-                            SetRetailPrice = item.SetRetailPrice,
+                            SetRetailPrice = ResolveNewSetRetailPrice(product, item.SetRetailPrice),
                             SetQuantity = 1,
-                            SetType = 2,
+                            SetType = ResolveNewSetType(product),
                             IsActive = item.IsActive ?? true,
                             CreatedAt = now,
                             UpdatedAt = now,
@@ -1480,6 +1498,13 @@ namespace BlazorApp.Api.Services.React
                     if (multiCodeList.Count > 0)
                     {
                         await db.Insertable(multiCodeList).ExecuteCommandAsync();
+                        // 上面写入的是总部价；一品多码要改成各分店自己的主价，只动本次新增的条码。
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            multiCodeList.Select(row => (row.StoreCode, row.ProductCode)),
+                            updatedBy,
+                            newRows.Select(row => row.SetProductCode)
+                        );
                     }
 
                     var purchasePriceService = new SetChildPurchasePriceService(db);
@@ -1691,6 +1716,27 @@ namespace BlazorApp.Api.Services.React
                     "BATCH_DELETE_SYNC_ERROR"
                 );
             }
+        }
+
+        /// <summary>
+        /// 新增条码的类型由主商品决定：套装商品的子项单独定价（1），其余都是一品多码（2）。
+        /// 过去一律写成 2，会把礼品盒里的小件误标成多码，跟随主价时就会被改成整套价。
+        /// </summary>
+        private static int ResolveNewSetType(Product product) => product.ProductType == 1 ? 1 : 2;
+
+        private static decimal? ResolveNewSetRetailPrice(Product product, decimal? requestedPrice)
+        {
+            if (requestedPrice > 0m)
+            {
+                return requestedPrice;
+            }
+            if (ResolveNewSetType(product) == 1)
+            {
+                throw new InvalidOperationException("套装零售价必须大于 0");
+            }
+
+            // 一品多码没填价格时沿用主商品总部价，避免分店缺行时按 0 元售卖。
+            return product.RetailPrice;
         }
 
         private static List<string> GetAffectedSetProductCodes(

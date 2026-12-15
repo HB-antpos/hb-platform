@@ -2366,6 +2366,8 @@ namespace BlazorApp.Api.Tests
             );
 
             Assert.True(result.Success, result.Message);
+            // 主档要记下「套装」，否则后续改价分不清子项是单独定价还是跟随主价。
+            Assert.Equal(1, (await _db.Queryable<Product>().SingleAsync(x => x.ProductCode == productCode)).ProductType);
             var setRows = await _db.Queryable<ProductSetCode>()
                 .Where(x => x.ProductCode == productCode)
                 .OrderBy(x => x.SetRetailPrice)
@@ -2379,6 +2381,81 @@ namespace BlazorApp.Api.Tests
                 .ToListAsync();
             Assert.Equal(new decimal?[] { 10m, 10m }, storeRows.Select(x => x.PurchasePrice));
             Assert.Equal(new decimal?[] { 20m, 30m }, storeRows.Select(x => x.MultiCodeRetailPrice));
+        }
+
+        [Theory]
+        [InlineData("patch")]
+        [InlineData("full")]
+        [InlineData("full-keep-store-price")]
+        public async Task 仓库改零售价时一品多码跟随分店主价而套装子项不动(string entry)
+        {
+            const string multiCode = "P-FOLLOW-MULTI";
+            const string setCode = "P-FOLLOW-SET";
+            await SeedStoreAsync("S01", isActive: true, isDeleted: false);
+            foreach (var (productCode, type) in new[] { (multiCode, 2), (setCode, 1) })
+            {
+                await SeedPriceSyncProductAsync(productCode, 1m, 3.5m, 1m, 3.5m);
+                await _db.Updateable<Product>()
+                    .SetColumns(x => x.ProductType == type)
+                    .Where(x => x.ProductCode == productCode)
+                    .ExecuteCommandAsync();
+                await SeedStoreRetailPriceAsync("S01", productCode, purchasePrice: 1m, retailPrice: 3.5m);
+                await _db.Insertable(new ProductSetCode
+                {
+                    SetCodeId = $"SET-{productCode}",
+                    ProductCode = productCode,
+                    SetProductCode = $"CHILD-{productCode}",
+                    SetRetailPrice = 2m,
+                    SetQuantity = 1,
+                    SetType = type,
+                    IsActive = true,
+                    IsDeleted = false,
+                }).ExecuteCommandAsync();
+                await _db.Insertable(new StoreMultiCodeProduct
+                {
+                    UUID = $"MC-{productCode}",
+                    StoreCode = "S01",
+                    ProductCode = productCode,
+                    MultiCodeProductCode = $"CHILD-{productCode}",
+                    PurchasePrice = 1m,
+                    MultiCodeRetailPrice = 2m,
+                    IsActive = true,
+                    IsDeleted = false,
+                }).ExecuteCommandAsync();
+
+                if (entry == "patch")
+                {
+                    var result = await CreateService().PatchAsync(
+                        productCode,
+                        new WarehouseProductPatchDto { OEMPrice = 4.2m },
+                        "仓库员"
+                    );
+                    Assert.True(result!.Success, result.Message);
+                }
+                else
+                {
+                    var result = await CreateService().FullUpdateAsync(
+                        productCode,
+                        new WarehouseProductFullUpdateDto
+                        {
+                            IsActive = true,
+                            ProductType = type,
+                            OEMPrice = 4.2m,
+                            SyncStoreRetailPrices = entry == "full",
+                        },
+                        "仓库员"
+                    );
+                    Assert.True(result.Success, result.Message);
+                }
+            }
+
+            var rows = await _db.Queryable<StoreMultiCodeProduct>().ToListAsync();
+            // 不勾选「同步分店零售价」时分店主价没变，多码也保持原样。
+            Assert.Equal(
+                entry == "full-keep-store-price" ? 2m : 4.2m,
+                rows.Single(x => x.ProductCode == multiCode).MultiCodeRetailPrice
+            );
+            Assert.Equal(2m, rows.Single(x => x.ProductCode == setCode).MultiCodeRetailPrice);
         }
 
         [Fact]
