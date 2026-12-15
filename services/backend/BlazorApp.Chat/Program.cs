@@ -103,6 +103,7 @@ builder.Services.AddSingleton<CleanupService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<CleanupService>());
 builder.Services.AddSingleton<ConversationService>();
 builder.Services.AddSingleton<MessageService>();
+builder.Services.AddSingleton<PunchCardService>();
 builder.Services.AddSingleton<TalkFloor>();
 builder.Services.AddSingleton<IIntercomWake, IntercomWake>();
 builder.Services.AddSingleton<IntercomService>();
@@ -133,7 +134,7 @@ if (!chatOptions.Intercom.Apns.IsConfigured || !chatOptions.Intercom.Fcm.IsConfi
 
 if (string.IsNullOrWhiteSpace(chatOptions.Intercom.InternalKey))
 {
-    app.Logger.LogWarning("没有配置 Chat:Intercom:InternalKey：收不到主后台的打卡变化通知，下班后最多晚一分钟才关对讲");
+    app.Logger.LogWarning("没有配置 Chat:Intercom:InternalKey：收不到主后台的打卡变化通知，下班后最多晚一分钟才关对讲；门店群里也没有打卡卡片");
 }
 
 // 没预料到的异常一律 500，细节只进日志。
@@ -149,7 +150,7 @@ var activeUser = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Add
 ChatEndpoints.Map(root.MapGroup("/v1").RequireAuthorization(activeUser));
 // 手机原生层带的是对讲令牌，不是登录令牌：这一组不走登录认证，每个接口自己认。
 IntercomEndpoints.MapDevice(root.MapGroup("/v1/intercom/rt").AllowAnonymous());
-IntercomEndpoints.MapInternal(app);
+InternalEndpoints.Map(app);
 // 登录令牌到期时由服务端断开，App 用新令牌重连：停用的账号不能靠一条长连接一直挂着。
 app.MapHub<ChatHub>($"{ChatHub.PathPrefix}/chat", options => options.CloseOnAuthenticationExpiration = true)
     .RequireAuthorization(activeUser);

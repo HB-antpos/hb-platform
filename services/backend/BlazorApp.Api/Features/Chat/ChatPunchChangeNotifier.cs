@@ -15,6 +15,11 @@ public sealed class ChatServiceOptions
     /// <summary>主后台调群聊服务时带的共享密钥，放在请求头 X-Chat-Internal-Key。</summary>
     public string? InternalKey { get; set; }
 
+    /// <summary>
+    /// 打卡后往门店群发卡片。默认关：旧版员工 App 不认识这种消息，会显示成「请更新 App」，要等 App 更新发出去以后再打开。
+    /// </summary>
+    public bool PunchCardsEnabled { get; set; }
+
     internal bool IsConfigured => !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(InternalKey);
 }
 

@@ -104,9 +104,17 @@ export function Chip({ label, selected, role = "button", onPress, children }: {
   );
 }
 
-/** 一个人的方形头像：名字首字，同一个人颜色固定；自己是蓝底白字。 */
-export function PersonAvatar({ userGuid, name, mine = false, size = 36 }: { userGuid: string; name: string; mine?: boolean; size?: number }) {
-  const tone = getEntityTone(userGuid, "store");
+const MUTED_TONE = { backgroundColor: "#EEF0F3", textColor: HB_COLORS.textSecondary };
+
+/** 一个人的方形头像：名字首字，同一个人颜色固定；自己是蓝底白字；muted 是灰色，用在颜色另有含义的打卡卡片上。 */
+export function PersonAvatar({ userGuid, name, mine = false, muted = false, size = 36 }: {
+  userGuid: string;
+  name: string;
+  mine?: boolean;
+  muted?: boolean;
+  size?: number;
+}) {
+  const tone = muted ? MUTED_TONE : getEntityTone(userGuid, "store");
   return (
     <View
       style={[styles.avatar, { width: size, height: size, backgroundColor: mine ? HB_COLORS.action : tone.backgroundColor }]}

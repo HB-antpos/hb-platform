@@ -4,9 +4,10 @@ import type {
   AttendanceTimingRuleVersionDto,
 } from '../../../types/scheduleAttendance'
 
-/** 四项规则，顺序即页面显示顺序。标签阈值最小 1：设成 0 会让准点打卡也显示「早到 / 晚走」。 */
+/** 五项规则，顺序即页面显示顺序。两个标签和严重迟到最小 1：设成 0 的话，准点打卡也会显示「早到 / 晚走」、算成严重迟到。 */
 export const TIMING_RULE_FIELDS = [
   { key: 'lateGraceMinutes', min: 0 },
+  { key: 'severeLateMinutes', min: 1 },
   { key: 'earlyLeaveGraceMinutes', min: 0 },
   { key: 'earlyArrivalTagMinutes', min: 1 },
   { key: 'lateLeaveTagMinutes', min: 1 },
@@ -31,6 +32,7 @@ export const getScheduledVersions = (scope: AttendanceTimingRuleScopeDto) =>
 /**
  * 打开编辑框时的初值：以最新安排的一版为准（可能还没生效）。
  * 已有待生效版本时带上它的生效日，直接保存就是改那一版；否则默认最早可选日期。
+ * 全公司默认五项都要有值：以前存的版本没有「严重迟到」，用现在实际生效的值补上。
  */
 export function getTimingRuleDraft(
   scope: AttendanceTimingRuleScopeDto | undefined,
@@ -40,7 +42,10 @@ export function getTimingRuleDraft(
   const source = latest ?? scope?.overrides
   return {
     effectiveDate: latest?.effectiveDate ?? earliestEffectiveDate,
-    values: Object.fromEntries(TIMING_RULE_FIELDS.map(({ key }) => [key, source?.[key] ?? null])) as unknown as AttendanceTimingRuleValues,
+    values: Object.fromEntries(TIMING_RULE_FIELDS.map(({ key }) => [
+      key,
+      source?.[key] ?? (scope?.storeCode === '' ? scope.current[key] : null),
+    ])) as unknown as AttendanceTimingRuleValues,
   }
 }
 

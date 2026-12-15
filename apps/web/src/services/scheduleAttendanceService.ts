@@ -398,6 +398,7 @@ function normalizeTimingRuleValues(value: unknown): AttendanceTimingRuleValues {
     earlyLeaveGraceMinutes: read('earlyLeaveGraceMinutes'),
     earlyArrivalTagMinutes: read('earlyArrivalTagMinutes'),
     lateLeaveTagMinutes: read('lateLeaveTagMinutes'),
+    severeLateMinutes: read('severeLateMinutes'),
   }
 }
 

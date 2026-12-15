@@ -795,18 +795,20 @@ namespace BlazorApp.Shared.DTOs
 
     public class AttendanceSettingsDto : UpdateAttendanceSettingsDto { }
 
-    /// <summary>四项考勤时间规则；null＝该项跟随全公司默认（只对分店有意义）。</summary>
+    /// <summary>五项考勤时间规则；null＝该项跟随全公司默认（只对分店有意义）。</summary>
     public class AttendanceTimingRuleValuesDto
     {
         public int? LateGraceMinutes { get; set; }
         public int? EarlyLeaveGraceMinutes { get; set; }
         public int? EarlyArrivalTagMinutes { get; set; }
         public int? LateLeaveTagMinutes { get; set; }
+        /// <summary>晚到满多少分钟算严重迟到。</summary>
+        public int? SevereLateMinutes { get; set; }
     }
 
     public class SaveAttendanceTimingRuleDto : AttendanceTimingRuleValuesDto
     {
-        /// <summary>空＝全公司默认（四项必填）；否则为分店代码。</summary>
+        /// <summary>空＝全公司默认（五项必填）；否则为分店代码。</summary>
         public string? StoreCode { get; set; }
         /// <summary>从哪一天的排班起生效，最早明天。</summary>
         public DateTime? EffectiveDate { get; set; }
@@ -833,7 +835,7 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>空串＝全公司默认。</summary>
         public string StoreCode { get; set; } = string.Empty;
         public string? StoreName { get; set; }
-        /// <summary>今天实际使用的四项值（已合并全公司默认，不会为 null）。</summary>
+        /// <summary>今天实际使用的五项值（已合并全公司默认，不会为 null）。</summary>
         public AttendanceTimingRuleValuesDto Current { get; set; } = new();
         /// <summary>今天这家店单独设的项；没单独设的为 null。全公司默认与 Current 相同。</summary>
         public AttendanceTimingRuleValuesDto Overrides { get; set; } = new();

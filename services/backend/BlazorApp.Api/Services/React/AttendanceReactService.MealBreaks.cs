@@ -40,6 +40,7 @@ namespace BlazorApp.Api.Services.React
             await using var processLock = await AttendanceDailyMutationLock.AcquireProcessAsync(resource);
             await _db.Ado.BeginTranAsync();
             MealScheduleContext? meal;
+            AttendanceMealBreak? started = null;
             try
             {
                 await AttendanceDailyMutationLock.AcquireDatabaseAsync(_db, resource);
@@ -71,7 +72,7 @@ namespace BlazorApp.Api.Services.React
 
                 if (!alreadyOpen)
                 {
-                    await _db.Insertable(new AttendanceMealBreak
+                    started = new AttendanceMealBreak
                     {
                         BreakGuid = Guid.NewGuid().ToString(),
                         UserGuid = context.UserGuid,
@@ -80,7 +81,8 @@ namespace BlazorApp.Api.Services.React
                         ScheduleGuid = meal.Schedule.ScheduleGuid,
                         StartUtc = context.ServerNow,
                         CreatedAtUtc = context.ServerNow,
-                    }).ExecuteCommandAsync();
+                    };
+                    await _db.Insertable(started).ExecuteCommandAsync();
                 }
 
                 await _db.Ado.CommitTranAsync();
@@ -99,6 +101,11 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            // 重复点「开始休息」没有新记录，不再发。
+            if (started != null)
+            {
+                await SendMealCardAsync(started);
+            }
             return ApiResponse<AttendanceMealStateDto>.OK(
                 await BuildMealStateAsync(context.UserGuid, meal, context.ServerNow),
                 "已开始休息");
@@ -147,6 +154,11 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            // 昨天忘记结束、今天才点的不发：「12:31–09:05」没有意义。
+            if (openBreak.WorkDate.Date == context.WorkDate)
+            {
+                await SendMealCardAsync(openBreak);
+            }
             var meal = await LoadMealScheduleContextAsync(
                 context.UserGuid,
                 context.StoreCode,

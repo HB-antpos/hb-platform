@@ -16,7 +16,7 @@ namespace BlazorApp.Api.Tests
 
         private AttendanceReactService TimingAdmin() => CreateService("admin-user", "admin", "Admin");
 
-        private Task InsertTimingRuleAsync(string storeCode, DateTime from, int? late = null, int? earlyLeave = null, int? earlyTag = null, int? lateTag = null) =>
+        private Task InsertTimingRuleAsync(string storeCode, DateTime from, int? late = null, int? earlyLeave = null, int? earlyTag = null, int? lateTag = null, int? severe = null) =>
             _db.Insertable(new AttendanceTimingRule
             {
                 StoreCode = storeCode,
@@ -25,6 +25,7 @@ namespace BlazorApp.Api.Tests
                 EarlyLeaveGraceMinutes = earlyLeave,
                 EarlyArrivalTagMinutes = earlyTag,
                 LateLeaveTagMinutes = lateTag,
+                SevereLateMinutes = severe,
             }).ExecuteCommandAsync();
 
         /// <summary>一天一个排班加上下班卡，从考勤记录接口读回重算后的两个状态。</summary>
@@ -192,6 +193,26 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
+        public async Task 严重迟到_分店单独设置_没设的跟随默认_加列之前的公司行按15分钟_按生效日换()
+        {
+            await SeedStoreScopeAsync();
+            SetStoreLocalNow(TimingToday.AddHours(12));
+            // 加列之前存的公司行：前四项有值、这一项为空。
+            await InsertTimingRuleAsync("", TimingToday.AddDays(-3), 6, 5, 15, 15);
+            var admin = TimingAdmin();
+
+            var saved = await admin.SaveTimingRuleAsync(new() { StoreCode = "BRI", EffectiveDate = TimingToday.AddDays(1), SevereLateMinutes = 30 });
+
+            Assert.True(saved.Success, saved.Message);
+            Assert.Equal(15, saved.Data!.Company.Current.SevereLateMinutes);
+            Assert.Equal(30, Assert.Single(Assert.Single(saved.Data.Stores).Versions).SevereLateMinutes);
+            var book = new AttendanceTimingRuleBook(new AttendanceSettings(), await _db.Queryable<AttendanceTimingRule>().ToListAsync());
+            Assert.Equal(15, book.Resolve("BRI", TimingToday).SevereLateMinutes);
+            Assert.Equal((6, 30), (book.Resolve("BRI", TimingToday.AddDays(1)).LateGraceMinutes, book.Resolve("BRI", TimingToday.AddDays(1)).SevereLateMinutes));
+            Assert.Equal(15, book.Resolve("OTHER", TimingToday.AddDays(1)).SevereLateMinutes);
+        }
+
+        [Fact]
         public async Task 规则接口_改全公司默认只从生效日起算_设置表基准值不动()
         {
             await SeedStoreScopeAsync();
@@ -201,6 +222,7 @@ namespace BlazorApp.Api.Tests
             var saved = await admin.SaveTimingRuleAsync(new SaveAttendanceTimingRuleDto
             {
                 EffectiveDate = TimingToday.AddDays(1), LateGraceMinutes = 0, EarlyLeaveGraceMinutes = 5, EarlyArrivalTagMinutes = 15, LateLeaveTagMinutes = 15,
+                SevereLateMinutes = 15,
             });
 
             Assert.True(saved.Success, saved.Message);
@@ -234,6 +256,7 @@ namespace BlazorApp.Api.Tests
                 await manager.SaveTimingRuleAsync(new SaveAttendanceTimingRuleDto
                 {
                     EffectiveDate = date, LateGraceMinutes = 30, EarlyLeaveGraceMinutes = 30, EarlyArrivalTagMinutes = 30, LateLeaveTagMinutes = 30,
+                    SevereLateMinutes = 30,
                 }),
                 await manager.RestoreTimingRuleDefaultAsync(new RestoreAttendanceTimingRuleDto { StoreCode = "BRI", EffectiveDate = date }),
                 await manager.CancelScheduledTimingRuleAsync(before[0].RuleGuid),
@@ -266,6 +289,13 @@ namespace BlazorApp.Api.Tests
             await ExpectAsync("INVALID_TIMING_RULE", new() { StoreCode = "BRI", EffectiveDate = tomorrow, LateGraceMinutes = 121 });
             await ExpectAsync("INVALID_TIMING_RULE", new() { StoreCode = "BRI", EffectiveDate = tomorrow, EarlyLeaveGraceMinutes = -1 });
             await ExpectAsync("INVALID_TIMING_RULE", new() { StoreCode = "BRI", EffectiveDate = tomorrow, EarlyArrivalTagMinutes = 0 });
+            await ExpectAsync("INVALID_TIMING_RULE", new() { StoreCode = "BRI", EffectiveDate = tomorrow, SevereLateMinutes = 0 });
+            await ExpectAsync("INVALID_TIMING_RULE", new() { StoreCode = "BRI", EffectiveDate = tomorrow, SevereLateMinutes = 121 });
+            // 加「严重迟到」之前的页面只会带四项：全公司默认缺这一项不给存，免得悄悄变成空。
+            await ExpectAsync("TIMING_RULE_REQUIRED", new()
+            {
+                EffectiveDate = tomorrow, LateGraceMinutes = 5, EarlyLeaveGraceMinutes = 5, EarlyArrivalTagMinutes = 15, LateLeaveTagMinutes = 15,
+            });
             await ExpectAsync("TIMING_RULE_REQUIRED", new() { StoreCode = "BRI", EffectiveDate = tomorrow });
             await ExpectAsync("TIMING_RULE_REQUIRED", new() { EffectiveDate = tomorrow, LateGraceMinutes = 1 });
             await ExpectAsync("STORE_NOT_FOUND", new() { StoreCode = "NOPE", EffectiveDate = tomorrow, LateGraceMinutes = 1 });

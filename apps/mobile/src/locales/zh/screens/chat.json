@@ -82,6 +82,7 @@
     "product": "[商品]",
     "order": "[订货单]",
     "system": "[群通知]",
+    "punch": "[打卡]",
     "unsupported": "[这个版本看不了，请更新 App]"
   },
   "system": {
@@ -95,6 +96,15 @@
     "noticeUpdated": "{{actor}} 更新了群公告",
     "noticeCleared": "{{actor}} 清空了群公告",
     "unknown": "群信息有变化"
+  },
+  "punch": {
+    "clockIn": "上班",
+    "clockOut": "下班",
+    "roster": "排班 {{start}}–{{end}}",
+    "notClockedIn": "未打卡",
+    "onMeal": "用餐中",
+    "mealFrom": "{{time}} 开始",
+    "mealEnded": "用餐结束"
   },
   "recalled": {
     "own": "{{name}} 撤回了一条消息",

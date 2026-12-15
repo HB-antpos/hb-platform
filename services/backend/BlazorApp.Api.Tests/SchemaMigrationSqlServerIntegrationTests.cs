@@ -6473,6 +6473,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
             await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.ApplySql);
             await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql);
         }
+        // 「严重迟到」是后加的列：没加之前要报错，加完可重复执行；下面的实体读写要用到它。
+        Assert.Equal(53232, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.VerifySql);
+        }
         Assert.Equal(0, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceTimingRule"));
 
         // 用真实实体写读一次：列名、类型、软删过滤都要对得上。
@@ -6489,13 +6497,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
             StoreCode = store,
             EffectiveDate = effectiveDate,
             LateGraceMinutes = 8,
+            SevereLateMinutes = 25,
             UpdatedAt = null,
         };
         await db.Insertable(Rule("1013")).ExecuteCommandAsync();
         var saved = await db.Queryable<BlazorApp.Shared.Models.AttendanceTimingRule>()
             .Where(item => !item.IsDeleted && item.EffectiveDate == effectiveDate)
             .SingleAsync();
-        Assert.Equal(8, saved.LateGraceMinutes);
+        Assert.Equal((8, 25), (saved.LateGraceMinutes, saved.SevereLateMinutes));
         Assert.Null(saved.EarlyLeaveGraceMinutes);
 
         Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() =>

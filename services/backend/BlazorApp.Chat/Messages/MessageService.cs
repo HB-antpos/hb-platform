@@ -124,7 +124,7 @@ public sealed class MessageService(
             var canReply = await connection.QueryAsync(
                 """
                 SELECT seq FROM message
-                WHERE conversation_id = $1 AND seq = $2 AND seq > $3 AND kind <> 'system' AND recalled_at IS NULL
+                WHERE conversation_id = $1 AND seq = $2 AND seq > $3 AND kind NOT IN ('system', 'punch') AND recalled_at IS NULL
                 """,
                 [conversationId, replyToSeq, access.VisibleAfterSeq], reader => reader.GetInt64(0), cancellationToken);
             if (canReply.Count == 0)
@@ -200,8 +200,8 @@ public sealed class MessageService(
         }
 
         return (await connection.QuerySingleAsync(
-            """
-            SELECT m.last_read_seq, c.last_seq - m.last_read_seq
+            $"""
+            SELECT m.last_read_seq, {MessageStore.UnreadCount}
             FROM conversation_member m JOIN conversation c ON c.id = m.conversation_id
             WHERE m.conversation_id = $1 AND m.user_guid = $2
             """,
@@ -234,7 +234,7 @@ public sealed class MessageService(
 
         if (message.Sender == null)
         {
-            throw ChatException.Invalid("系统消息不能撤回");
+            throw ChatException.Invalid("这条消息不能撤回");
         }
 
         var isMine = message.Sender.UserGuid == user.UserGuid;

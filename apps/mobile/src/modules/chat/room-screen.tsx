@@ -416,7 +416,8 @@ function useNewMessageHint(
   const latest = items?.[items.length - 1];
   const latestSeq = items ? lastSeqOf(items) : 0;
   const seenSeq = useRef(0);
-  const fromOthers = !isSameUser(latest?.sender?.userGuid, myGuid);
+  // 打卡卡片不算未读，来了也不提示有新消息。
+  const fromOthers = latest?.kind !== "punch" && !isSameUser(latest?.sender?.userGuid, myGuid);
 
   useEffect(() => {
     if (awayFromBottom && seenSeq.current > 0 && latestSeq > seenSeq.current && fromOthers) setHasNew(true);

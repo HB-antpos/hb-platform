@@ -1,22 +1,16 @@
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using BlazorApp.Chat.Auth;
-using Microsoft.Extensions.Options;
 
 namespace BlazorApp.Chat.Intercom;
 
 /// <summary>
-/// 对讲的三组接口：
+/// 对讲的两组接口：
 /// App 界面用的（带登录令牌）在 <c>/chat-api/v1/intercom</c>；
-/// 手机原生层用的（带对讲令牌）在 <c>/chat-api/v1/intercom/rt</c>，锁屏时 JS 没在跑、登录令牌也早过期了，收听和说话都走这一组；
-/// 主后台通知打卡变化的在 <c>/internal</c>，不经过 Nginx 对外转发。
+/// 手机原生层用的（带对讲令牌）在 <c>/chat-api/v1/intercom/rt</c>，锁屏时 JS 没在跑、登录令牌也早过期了，收听和说话都走这一组。
+/// 主后台通知打卡变化的在 <see cref="InternalEndpoints"/>。
 /// </summary>
 internal static class IntercomEndpoints
 {
-    public const string InternalKeyHeader = "X-Chat-Internal-Key";
-
     /// <summary>分次取声音时，下一次该从第几段取。</summary>
     public const string NextSeqHeader = "X-Intercom-Next-Seq";
 
@@ -114,41 +108,6 @@ internal static class IntercomEndpoints
         });
     }
 
-    /// <summary>主后台在打卡事务提交后调用，只传账号编号。密钥没配或不对一律 404，不透露有这个接口。</summary>
-    public static void MapInternal(IEndpointRouteBuilder app) =>
-        app.MapPost("/internal/on-shift-changed", async (
-            HttpContext http, IntercomService service, IOptions<ChatOptions> options, CancellationToken ct) =>
-        {
-            var expected = options.Value.Intercom.InternalKey?.Trim();
-            if (string.IsNullOrEmpty(expected)
-                || !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(http.Request.Headers[InternalKeyHeader].ToString())))
-            {
-                return Results.NotFound();
-            }
-
-            // 正文在核对完密钥以后才读：交给框架绑定的话，没带密钥但正文不对的请求会先得到 400，等于承认有这个接口。
-            OnShiftChangedRequest? request;
-            try
-            {
-                request = await http.Request.ReadFromJsonAsync<OnShiftChangedRequest>(ct);
-            }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
-            {
-                return Results.BadRequest();
-            }
-
-            if (string.IsNullOrWhiteSpace(request?.UserGuid) || request.UserGuid.Length > 100)
-            {
-                return Results.BadRequest();
-            }
-
-            // 主后台这时连不上就回 503；它不重试，由每分钟的重查兜住。
-            return await service.RecheckUserAsync(request.UserGuid.Trim(), ct)
-                ? Results.Ok()
-                : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }).AllowAnonymous();
-
     private static Task<IntercomSession> SessionAsync(HttpContext http, IntercomService service, CancellationToken ct) =>
         service.RequireSessionAsync(
             AuthenticationHeaderValue.TryParse(http.Request.Headers.Authorization, out var header)
@@ -172,6 +131,4 @@ internal static class IntercomEndpoints
             ? buffer[..length]
             : throw ChatException.Invalid($"一段声音要在 1 到 {TalkFloor.MaxChunkBytes} 字节之间");
     }
-
-    internal sealed record OnShiftChangedRequest(string? UserGuid);
 }
