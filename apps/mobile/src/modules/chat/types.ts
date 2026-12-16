@@ -172,6 +172,8 @@ export interface ChatMe extends ChatPerson {
   canCall: boolean;
   /** 一通电话最多几个人（连自己）。 */
   callMaxParticipants: number;
+  /** 能不能用中英翻译。旧版服务端不带，按不能算。 */
+  canTranslate: boolean;
 }
 
 /** 建群、拉人时能选的人。总部看得到全部，店长只看得到自己分店的。 */

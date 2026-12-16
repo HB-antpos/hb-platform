@@ -19,6 +19,8 @@ import { splitMentions } from "./mentions";
 import { describePunchCard } from "./punch";
 import { PunchCardView } from "./punch-card";
 import type { RoomRow } from "./room-rows";
+import { TranslationNote } from "./translate-views";
+import type { MessageTranslation } from "./translation";
 import type { ChatMessage, ChatPerson, ChatReply, PendingMessage } from "./types";
 import { CHAT_COLORS, ChatTag, PersonAvatar } from "./ui";
 
@@ -44,6 +46,9 @@ export interface RoomRowContext {
   onJumpTo: (seq: number) => void;
   /** 点排班提示后面的「查看」。没有排班可看（不是门店群、还没同步过）时为空，提示就只是一行字。 */
   onOpenRoster?: () => void;
+  /** 译文下面的「收起」和「重试」。 */
+  onHideTranslation: (message: ChatMessage) => void;
+  onRetryTranslation: (message: ChatMessage) => void;
 }
 
 interface RoomRowProps {
@@ -53,22 +58,25 @@ interface RoomRowProps {
   pinned?: boolean;
   /** 刚从置顶跳过来，整行亮一下。 */
   highlighted?: boolean;
+  /** 点过翻译：译文放在气泡里原文的下面。 */
+  translation?: MessageTranslation;
 }
 
 /** 每来一条消息，行数据都会整个重算；逐项比较，内容没变的行就不重画。 */
 function isSameRow(previous: RoomRowProps, next: RoomRowProps): boolean {
   if (previous.context !== next.context || previous.pinned !== next.pinned || previous.highlighted !== next.highlighted) return false;
+  if (previous.translation !== next.translation) return false;
   const before = previous.row as unknown as Record<string, unknown>;
   const after = next.row as unknown as Record<string, unknown>;
   return Object.keys(after).every((field) => before[field] === after[field]) && before.type === after.type;
 }
 
-export const RoomRowView = memo(function RoomRowView({ row, context, pinned = false, highlighted = false }: RoomRowProps) {
+export const RoomRowView = memo(function RoomRowView({ row, context, pinned = false, highlighted = false, translation }: RoomRowProps) {
   // 外面这一层一直在：亮起来、暗下去时里面的图片和语音不用重新挂一遍。
-  return <View style={highlighted ? styles.highlight : undefined}>{renderRow(row, context, pinned)}</View>;
+  return <View style={highlighted ? styles.highlight : undefined}>{renderRow(row, context, pinned, translation)}</View>;
 }, isSameRow);
 
-function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
+function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, translation: MessageTranslation | undefined) {
   const { t, myGuid, myName } = context;
   switch (row.type) {
     case "time":
@@ -135,6 +143,7 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
       const readCount = message.readCount ?? 0;
       // 公告群的已读不实时广播，刚发出去时的 0 不可信，等有人数了再显示。
       const attachment = message.kind === "image" || message.kind === "voice" ? readAttachment(message.payload) : null;
+      const shownTranslation = translation && !translation.hidden ? translation : null;
       const showRead = showReadCount && message.readCount !== null && !(context.isAnnouncement && readCount === 0);
       return (
         <Side
@@ -196,10 +205,19 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
                 body={describeBody(t, message)}
                 mentions={message.mentions}
                 reply={message.replyTo}
+                translated={shownTranslation?.status === "done" ? shownTranslation.text : undefined}
                 context={context}
               />
             </Pressable>
           )}
+          {shownTranslation ? (
+            <TranslationNote
+              t={t}
+              entry={shownTranslation}
+              onHide={() => context.onHideTranslation(message)}
+              onRetry={() => context.onRetryTranslation(message)}
+            />
+          ) : null}
           {pinned ? (
             <View style={styles.pinned}>
               <MaterialCommunityIcons name="pin" size={12} color={HB_COLORS.warning} />
@@ -232,6 +250,7 @@ function Bubble({
   body,
   mentions,
   reply,
+  translated,
   context: { t, myGuid },
 }: {
   mine: boolean;
@@ -239,6 +258,8 @@ function Bubble({
   body: string;
   mentions: ChatPerson[];
   reply: ChatReply | null;
+  /** 译文。 */
+  translated?: string;
   context: RoomRowContext;
 }) {
   return (
@@ -248,16 +269,28 @@ function Bubble({
           <Text style={[styles.replyText, mine && styles.replyTextMine]} numberOfLines={1}>{describeReply(t, reply, myGuid)}</Text>
         </View>
       ) : null}
-      <Text style={[styles.body, mine && styles.bodyMine]}>
-        {splitMentions(body, mentions).map((segment, index) =>
-          segment.mention ? (
-            <Text key={index} style={mine ? styles.mentionMine : styles.mention}>{segment.text}</Text>
-          ) : (
-            segment.text
-          ),
-        )}
-      </Text>
+      <BodyText mine={mine} text={body} mentions={mentions} />
+      {translated ? (
+        <View style={[styles.translated, mine && styles.translatedMine]}>
+          <BodyText mine={mine} text={translated} mentions={mentions} />
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+/** 原文和译文一个样子：译文里的 @名字 没有翻，照样是蓝色。 */
+function BodyText({ mine, text, mentions }: { mine: boolean; text: string; mentions: ChatPerson[] }) {
+  return (
+    <Text style={[styles.body, mine && styles.bodyMine]}>
+      {splitMentions(text, mentions).map((segment, index) =>
+        segment.mention ? (
+          <Text key={index} style={mine ? styles.mentionMine : styles.mention}>{segment.text}</Text>
+        ) : (
+          segment.text
+        ),
+      )}
+    </Text>
   );
 }
 
@@ -292,6 +325,8 @@ const styles = StyleSheet.create({
   bodyMine: { color: HB_COLORS.white },
   mention: { color: HB_COLORS.action, fontWeight: "600" },
   mentionMine: { color: HB_COLORS.white, fontWeight: "700" },
+  translated: { paddingTop: 7, borderTopWidth: 1, borderTopColor: HB_COLORS.outlineMuted },
+  translatedMine: { borderTopColor: "rgba(255,255,255,0.32)" },
   reply: { paddingLeft: HB_SPACING.xs, borderLeftWidth: 3, borderLeftColor: HB_COLORS.outline },
   replyMine: { borderLeftColor: "rgba(255,255,255,0.55)" },
   replyText: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },

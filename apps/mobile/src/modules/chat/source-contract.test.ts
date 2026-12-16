@@ -19,6 +19,7 @@ import { CHAT_EVENTS } from "./realtime";
 import { buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import { MAX_BODY_LENGTH } from "./sender";
 import { conversationOf, ROOM_ID } from "./test-data";
+import { MAX_TRANSLATE_LENGTH } from "./translation";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = resolve(moduleDir, "../../..");
@@ -39,9 +40,10 @@ const flatten = (value: object, prefix = ""): [string, string][] =>
 test("消息内容和令牌不落盘、不进日志", () => {
   for (const { name, code } of sources) {
     // 落盘的只有「哪些语音听过了」（消息编号）、对讲的本机设置（手机编号、底部停在哪）
-    // 「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班）和「上次打开通话记录的时间」，没有内容和令牌。
+    // 「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班）、「上次打开通话记录的时间」
+    // 和翻译的设置（哪几个聊天开着、说明看过没有），没有内容和令牌。译文也是内容，只能在内存里。
     const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
-    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts", "call-seen.ts"].includes(name) ? banned.slice(0, -1) : banned) {
+    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts", "call-seen.ts", "translate-prefs.ts"].includes(name) ? banned.slice(0, -1) : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }
@@ -78,6 +80,9 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'v1.MapPost("/direct"',
     'conversation.MapDelete("/my-messages"',
     'conversation.MapPut("/receiving"',
+    'conversation.MapPost("/messages/{seq:long}/translation"',
+    'conversation.MapPost("/notice/translation"',
+    'conversation.MapPost("/draft-translation"',
   ]) {
     assert.ok(endpoints.includes(route), `群聊服务缺少 ${route}`);
   }
@@ -124,6 +129,8 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   for (const text of [zh.errors.recallExpired, en.errors.recallExpired]) assert.equal(Number(text.match(/\d+/)?.[0]), recallMinutes, text);
   assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");
   assert.ok(serverFiles.includes(`MaxNameLength = ${MAX_NAME_LENGTH}`) && serverFiles.includes(`MaxNoticeLength = ${MAX_NOTICE_LENGTH}`));
+  // 开着翻译时中文最多打几个字：两边不一致的话，App 放行的字服务端会拒绝。
+  assert.ok(serverFiles.includes(`MaxDraftLength = ${MAX_TRANSLATE_LENGTH}`), "翻译的字数上限要和服务端一致");
   for (const contentType of Object.values(ATTACHMENT_CONTENT_TYPES)) assert.ok(serverFiles.includes(`"${contentType}"`), contentType);
 });
 

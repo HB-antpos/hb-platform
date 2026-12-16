@@ -6,6 +6,7 @@ import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, norma
 import { removePin } from "./pins";
 import type { ChatEventName } from "./realtime";
 import { chatKeys } from "./routes";
+import type { MessageTranslation, RoomTranslations } from "./translation";
 import type { ChatMessage, ConversationDetail, ConversationSummary, PendingMessage } from "./types";
 
 export type ChatCache = ReturnType<typeof createChatCache>;
@@ -50,6 +51,8 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
     /** 撤回接口返回的是完整的消息，直接替换；引用过它的消息也一起改。 */
     markRecalled(event: { conversationId: string; seq: number; recalledAt: string; recalledBy: ChatMessage["recalledBy"] }) {
       updateRoom(event.conversationId, (room) => applyRecall(room, event));
+      // 撤回了，译文也不能留着；正在翻的那次回来以后认不上，也就不会再写进来。
+      cache.setTranslation(event.conversationId, event.seq, null);
       // 撤回的是置顶消息：服务端会同时取消置顶，本机先从置顶里去掉，不等「群有变化」那次重取。
       queryClient.setQueryData<ConversationDetail>(chatKeys.detail(userGuid, event.conversationId), (current) =>
         current ? removePin(current, event.seq) : undefined,
@@ -69,6 +72,21 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       // 默认离开页面 5 分钟后缓存就被回收；没发出去的消息要一直留着，直到重发、删除或退出登录。
       queryClient.setQueryDefaults(queryKey, { gcTime: Infinity });
       queryClient.setQueryData<PendingMessage[]>(queryKey, (current) => change(current ?? []));
+    },
+
+    getTranslation: (conversationId: string, seq: number): MessageTranslation | undefined =>
+      queryClient.getQueryData<RoomTranslations>(chatKeys.translations(userGuid, conversationId))?.[seq],
+
+    /** 译文只放在这里，不写进手机存储。传空就是去掉。 */
+    setTranslation(conversationId: string, seq: number, next: MessageTranslation | null) {
+      const queryKey = chatKeys.translations(userGuid, conversationId);
+      if (!next && !cache.getTranslation(conversationId, seq)) return;
+      // 同「没发出去的消息」：离开聊天页再回来，翻过的还在。
+      queryClient.setQueryDefaults(queryKey, { gcTime: Infinity });
+      queryClient.setQueryData<RoomTranslations>(queryKey, (current) => {
+        const { [seq]: _replaced, ...others } = current ?? {};
+        return next ? { ...others, [seq]: next } : others;
+      });
     },
 
     /** 建群、拉人、改群信息的接口直接返回最新的群信息，不用再取一次；列表由服务端发的「群有变化」事件刷新，断线时在这里补一次。 */
@@ -97,6 +115,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
         void queryClient.resetQueries({ queryKey });
       }
       cache.setPending(conversationId, () => []);
+      queryClient.setQueryData<RoomTranslations>(chatKeys.translations(userGuid, conversationId), (current) => (current ? {} : undefined));
     },
 
     /** 取回列表时和现有的合并：请求路上可能又来了新消息。 */

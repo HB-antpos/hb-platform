@@ -12,6 +12,7 @@ using BlazorApp.Chat.Messages;
 using BlazorApp.Chat.Push;
 using BlazorApp.Chat.Realtime;
 using BlazorApp.Chat.Roster;
+using BlazorApp.Chat.Translation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -94,6 +95,13 @@ builder.Services.AddHttpClient<FcmClient>(client => client.Timeout = TimeSpan.Fr
         AllowAutoRedirect = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     });
+// 翻译：Claude 官方接口。每次最多等多久由 TranslationService 管，这里只是兜底。
+builder.Services.AddHttpClient<ITranslator, ClaudeTranslator>(client => client.Timeout = TimeSpan.FromSeconds(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
 builder.Services.AddSingleton<ChatTokenValidator>();
 
 builder.Services.AddAuthentication(ChatAuthenticationHandler.SchemeName)
@@ -117,6 +125,10 @@ builder.Services.AddSingleton<CleanupService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<CleanupService>());
 builder.Services.AddSingleton<ConversationService>();
 builder.Services.AddSingleton<DirectService>();
+builder.Services.AddSingleton(services =>
+    TranslationGlossary.Load(services.GetRequiredService<IOptions<ChatOptions>>().Value.Translate.GlossaryPath));
+builder.Services.AddSingleton<TranslationCache>();
+builder.Services.AddSingleton<TranslationService>();
 builder.Services.AddSingleton<MessageService>();
 builder.Services.AddSingleton<PunchCardService>();
 builder.Services.AddSingleton<RosterService>();
@@ -165,6 +177,18 @@ if (!chatOptions.Call.IsEnabled)
 var direct = chatOptions.Direct;
 app.Logger.LogInformation(
     "私聊：{State}", !direct.Enabled ? "总开关关着" : string.IsNullOrWhiteSpace(direct.StoreCodes) ? "所有店都开" : $"只开 {direct.StoreCodes}");
+
+var translate = chatOptions.Translate;
+app.Logger.LogInformation(
+    "翻译：{State}",
+    !translate.Enabled ? "总开关关着"
+    : !translate.IsConfigured ? "总开关开着，但没有填密钥，用不了"
+    : string.IsNullOrWhiteSpace(translate.StoreCodes) ? $"所有店都开，模型 {translate.Model}"
+    : $"只开 {translate.StoreCodes}，模型 {translate.Model}");
+foreach (var warning in app.Services.GetRequiredService<TranslationGlossary>().Warnings)
+{
+    app.Logger.LogWarning("{Warning}", warning);
+}
 
 // 没预料到的异常一律 500，细节只进日志。
 app.UseExceptionHandler(handler => handler.Run(context =>

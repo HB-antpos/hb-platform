@@ -235,6 +235,7 @@ export function normalizeMe(value: unknown): ChatMe {
     canDirect: raw?.canDirect === true,
     canCall: raw?.canCall === true,
     callMaxParticipants: asCount(raw?.callMaxParticipants) ?? 2,
+    canTranslate: raw?.canTranslate === true,
   };
 }
 
@@ -276,6 +277,12 @@ export function normalizeAttachmentUrl(value: unknown): string {
   const url = asText(asRaw(value)?.url);
   if (!url) throw new Error("CHAT_INVALID_RESPONSE");
   return url;
+}
+
+export function normalizeTranslation(value: unknown): string {
+  const text = asText(asRaw(value)?.text);
+  if (!text) throw new Error("CHAT_INVALID_RESPONSE");
+  return text;
 }
 
 export function normalizeSentMessage(value: unknown): ChatMessage {

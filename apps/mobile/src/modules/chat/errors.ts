@@ -49,6 +49,9 @@ const ERROR_KEYS: Record<string, string> = {
   CHAT_STORAGE_UNAVAILABLE: "errors.storageUnavailable",
   CHAT_ATTACHMENT_GONE: "errors.attachmentGone",
   CHAT_ATTACHMENT_NOT_FOUND: "errors.uploadFailed",
+  CHAT_TRANSLATE_FAILED: "translate.failed",
+  CHAT_TRANSLATE_LIMIT: "translate.limit",
+  CHAT_TRANSLATE_NOT_ALLOWED: "translate.notAllowed",
   [UPLOAD_FAILED]: "errors.uploadFailed",
 };
 
@@ -70,6 +73,20 @@ export const isUnanswered = (error: unknown) =>
 
 /** 置顶满了。提示里要带上最多几条，所以不走通用的错误文案，由聊天页自己提示并打开置顶列表。 */
 export const isPinLimit = (error: unknown) => error instanceof ChatError && error.code === "CHAT_PIN_LIMIT";
+
+/** 写在译文那一行的原因。翻得太快另有一句：通用的那句说的是「发得太快」。其余（断网、超时、外部服务出错）都只说没翻译成。 */
+export function translateErrorKey(error: unknown): string {
+  const code = error instanceof ChatError ? error.code : null;
+  if (code === "CHAT_TOO_MANY_REQUESTS") return "translate.tooFast";
+  return code === "CHAT_TRANSLATE_LIMIT" ? "translate.limit" : "translate.failed";
+}
+
+/** 翻译没开放，或者刚被关掉：入口要收起来。 */
+export const isTranslateClosed = (error: unknown) => error instanceof ChatError && error.code === "CHAT_TRANSLATE_NOT_ALLOWED";
+
+/** 要翻的那条已经撤回，或者自己已经看不到这个聊天。 */
+export const isTranslateSourceGone = (error: unknown) =>
+  error instanceof ChatError && (error.code === "CHAT_MESSAGE_NOT_FOUND" || error.code === "CHAT_CONVERSATION_NOT_FOUND");
 
 /** 没有权限做这件事。 */
 export const isForbidden = (error: unknown) => error instanceof ChatError && error.code === "CHAT_FORBIDDEN";

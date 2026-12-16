@@ -6,13 +6,15 @@ using BlazorApp.Chat.Database;
 using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.Push;
 using BlazorApp.Chat.Realtime;
+using BlazorApp.Chat.Translation;
 using Npgsql;
 
 namespace BlazorApp.Chat.Messages;
 
 /// <summary>取消息、发消息、标已读、撤回。</summary>
 public sealed class MessageService(
-    NpgsqlDataSource dataSource, RealtimePublisher realtime, PushQueue push, AttachmentService attachments, TimeProvider timeProvider)
+    NpgsqlDataSource dataSource, RealtimePublisher realtime, PushQueue push, AttachmentService attachments,
+    TranslationCache translations, TimeProvider timeProvider)
     : IDisposable
 {
     public const int MaxBodyLength = 2000;
@@ -281,6 +283,8 @@ public sealed class MessageService(
         var recalled = await MessageStore.GetAsync(connection, user.UserGuid, message.ConversationId, message.Seq, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        // 内存里的译文跟着原文一起清掉。要在提交之后：提交前别人还取得到原文，又会翻出一份。
+        translations.Forget(message.ConversationId, message.Seq);
         realtime.Publish(
             recipients,
             ChatEvents.MessageRecalled,

@@ -610,5 +610,40 @@
       "deleteHint": "This only deletes your side. {{name}} still has theirs. The chat will come back if they message you again.",
       "kept": "Text kept 12 months, photos and voice 90 days"
     }
+  },
+  "translate": {
+    "toZh": "Translate to Chinese",
+    "toEn": "Translate to English",
+    "copyOriginal": "Copy original",
+    "copyTranslation": "Copy translation",
+    "hideTranslation": "Hide translation",
+    "translating": "Translating",
+    "machine": "Machine translation",
+    "hide": "Hide",
+    "failed": "Couldn't translate",
+    "retry": "Retry",
+    "limit": "No translations left today",
+    "tooFast": "Too fast. Wait a few seconds",
+    "notAllowed": "Translation isn't available yet",
+    "turnOn": "Turn on translation. Type Chinese, send English",
+    "turnOff": "Turn off translation",
+    "placeholder": "Type in Chinese",
+    "draftLabel": "English to send",
+    "waiting": "Translates when you pause",
+    "ready": "English to send. Tap to edit",
+    "edited": "English to send. Edited by you",
+    "stale": "Chinese changed",
+    "again": "Translate again",
+    "sendChinese": "Send Chinese",
+    "english": "Already in English. Sends as is",
+    "tooLong": "Too long. Send it in parts",
+    "intro": {
+      "title": "Translation uses an outside service",
+      "what": "When you translate a message, or type with translation on, that text is sent to Claude, an outside AI service. It may keep the text for up to 30 days. Only that text is sent, not who wrote it or the rest of the chat.",
+      "avoid": "Please don't translate ID documents, bank details or medical information.",
+      "agree": "OK, translate",
+      "decline": "Don't translate"
+    },
+    "directHint": "If either of you translates a message, that message is sent to an outside AI service, which may keep it for up to 30 days."
   }
 }

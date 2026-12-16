@@ -63,6 +63,8 @@ export const chatKeys = {
   outbox: (userGuid: string, conversationId: string) => ["chat", userGuid, "outbox", conversationId] as const,
   /** 门店群顶上的排班。放在 all 下面：重新连上时跟着一起重取。 */
   roster: (userGuid: string, conversationId: string) => ["chat", userGuid, "roster", conversationId] as const,
+  /** 点过翻译的消息，按消息编号放；只在本机内存里，退出登录跟着全部缓存一起清掉。 */
+  translations: (userGuid: string, conversationId: string) => ["chat", userGuid, "translations", conversationId] as const,
   /** 跳到以前的消息时另开的那一段，只在本机内存里；撤回和已读事件会一并改它。 */
   history: (userGuid: string, conversationId: string) => ["chat", userGuid, "history", conversationId] as const,
 };

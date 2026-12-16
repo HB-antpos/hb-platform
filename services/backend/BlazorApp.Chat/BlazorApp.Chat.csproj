@@ -14,11 +14,14 @@
   <ItemGroup>
     <!-- 独立服务：只连自己的 PostgreSQL，手写 SQL。不引用 BlazorApp.Shared / BlazorApp.Api，也不用 SqlSugar。 -->
     <PackageReference Include="Npgsql" Version="10.0.2" />
+    <!-- 聊天翻译用的 Claude 官方接口，和主后台看图翻译同一个版本。 -->
+    <PackageReference Include="Anthropic" Version="12.58.0" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 迁移文件编进程序集，部署时不会漏带，也不能在服务器上被改。 -->
     <EmbeddedResource Include="Database\Migrations\*.sql" LogicalName="migrations/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Translation\glossary.txt" LogicalName="translation/glossary.txt" />
   </ItemGroup>
 
 </Project>

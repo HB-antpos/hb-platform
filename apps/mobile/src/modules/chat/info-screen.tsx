@@ -17,6 +17,7 @@ import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
 import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
+import { NoticeSheet } from "./translate-views";
 import type { ConversationDetail, ConversationSummary, MyConversationSettings } from "./types";
 import { ConversationAvatar, PersonAvatar } from "./ui";
 import { useRoomIntercom } from "./use-intercom";
@@ -178,9 +179,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
             onSave={(text) => void run(async () => cache.setDetail(await chatApi.updateConversation(id, { notice: text })))}
           />
         ) : (
-          <BusinessSheet visible title={t("room.notice")} onDismiss={() => setEditing(null)}>
-            <Text selectable style={styles.noticeFull}>{notice}</Text>
-          </BusinessSheet>
+          <NoticeSheet conversationId={id} text={notice ?? ""} onDismiss={() => setEditing(null)} />
         )
       ) : null}
       {toast}
@@ -339,7 +338,6 @@ const styles = StyleSheet.create({
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outline },
   rowLabel: { fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },
   rowValue: { flex: 1, minWidth: 0, textAlign: "right", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
-  noticeFull: { fontSize: 16, lineHeight: 24, color: HB_COLORS.textPrimary },
   danger: { minHeight: 50, alignItems: "center", justifyContent: "center" },
   dangerText: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: HB_COLORS.danger },
   input: {
