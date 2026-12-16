@@ -148,7 +148,7 @@ internal sealed partial class MailTranslationService : IMailTranslationService
         if (!_options.Enabled) return (null, Fail<T>("邮件功能未开启", MailErrorCodes.Disabled));
         var account = await MailService.FindAccessibleAsync(_db, actor, accountId, ct);
         if (account is null) return (null, Fail<T>("邮箱不存在", MailErrorCodes.NotFound));
-        return _options.Translation.IsEnabledFor(account.Address)
+        return _options.Translation.IsEnabledFor(actor, account.Address)
             ? (account, null)
             : (null, Fail<T>("翻译还没有开放", MailErrorCodes.TranslateNotAllowed));
     }

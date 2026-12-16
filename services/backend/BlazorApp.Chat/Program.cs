@@ -183,6 +183,7 @@ app.Logger.LogInformation(
     "翻译：{State}",
     !translate.Enabled ? "总开关关着"
     : !translate.IsConfigured ? "总开关开着，但没有填密钥，用不了"
+    : translate.AdminOnly ? $"只给管理员用，模型 {translate.Model}"
     : string.IsNullOrWhiteSpace(translate.StoreCodes) ? $"所有店都开，模型 {translate.Model}"
     : $"只开 {translate.StoreCodes}，模型 {translate.Model}");
 foreach (var warning in app.Services.GetRequiredService<TranslationGlossary>().Warnings)

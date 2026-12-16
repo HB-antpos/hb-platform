@@ -11,7 +11,7 @@ namespace BlazorApp.Chat.Tests;
 public sealed class TranslationTests
 {
     private static readonly (string, string)[] Enabled =
-        [("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey)];
+        [("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey), ("Chat:Translate:AdminOnly", "false")];
 
     private static Task<ChatScenario> StartAsync(params (string, string)[] more) => ChatScenario.StartAsync([.. Enabled, .. more]);
 
@@ -41,6 +41,32 @@ public sealed class TranslationTests
         Assert.True(await CanTranslateAsync(pilot, "zoe"));
         Assert.Contains("翻译：只开 1002, 1099，模型 claude-sonnet-5-5", pilot.App.Logs.Text);
         Assert.DoesNotContain(FakeClaude.ApiKey, pilot.App.Logs.Text);
+    }
+
+    [Fact]
+    public async Task 不配就只给管理员用_店长和单独授了群聊管理权限的人都不行()
+    {
+        await using var scenario = await ChatScenario.StartAsync(
+            ("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey),
+            // 只给管理员时不看分店：总部的人没挂分店，也要能用。
+            ("Chat:Translate:StoreCodes", "1001"));
+        var chatAdmin = ChatScenario.User("wei", "Wei", ["1001"], ["Chat.Use", "Chat.Admin"], 80);
+        await scenario.SyncAsync(ChatScenario.DefaultDirectory with { Users = [.. ChatScenario.DefaultDirectory.Users, chatAdmin] });
+        var group = await scenario.CreateStoreGroupAsync("hq", "mia", "liam", "wei");
+
+        Assert.True(await CanTranslateAsync(scenario, "hq"));
+        await scenario.As("hq").PostAsync($"conversations/{group}/draft-translation", Draft("收到"));
+        Assert.Single(scenario.App.Claude.Requests);
+        foreach (var other in new[] { "mia", "liam", "wei" })
+        {
+            Assert.False(await CanTranslateAsync(scenario, other));
+            await scenario.As(other).FailAsync(
+                HttpMethod.Post, $"conversations/{group}/draft-translation", Draft("收到"),
+                HttpStatusCode.Forbidden, ChatErrorCodes.TranslateNotAllowed);
+        }
+
+        Assert.Single(scenario.App.Claude.Requests);
+        Assert.Contains("翻译：只给管理员用，模型 claude-sonnet-5-5", scenario.App.Logs.Text);
     }
 
     // ------------------------------------------------------------------ 看别人的消息

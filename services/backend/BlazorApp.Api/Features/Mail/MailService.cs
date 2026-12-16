@@ -174,7 +174,7 @@ public sealed class MailService : IMailService
             : await _db.Queryable<MailAccountPreference>().Where(p => ids.Contains(p.AccountId) && p.UserGuid == actor.UserGuid).ToListAsync(ct);
         return ApiResponse<List<MailAccountDto>>.OK(accounts
             .OrderBy(a => a.Kind == MailKinds.Personal ? 0 : 1).ThenBy(a => a.StoreCode, StringComparer.OrdinalIgnoreCase)
-            .Select(a => ToDto(a, prefs.FirstOrDefault(p => p.AccountId == a.Id))).ToList());
+            .Select(a => ToDto(actor, a, prefs.FirstOrDefault(p => p.AccountId == a.Id))).ToList());
     }
 
     public async Task<ApiResponse<MailAccountDto>> ConnectPersonalAsync(MailActor actor, ConnectMailAccountRequest? request, CancellationToken ct)
@@ -219,7 +219,7 @@ public sealed class MailService : IMailService
         if (existing is null) await _db.Insertable(account).ExecuteCommandAsync(ct);
         else await _db.Updateable(account).ExecuteCommandAsync(ct);
         var pref = await _db.Queryable<MailAccountPreference>().FirstAsync(p => p.AccountId == account.Id && p.UserGuid == actor.UserGuid, ct);
-        return ApiResponse<MailAccountDto>.OK(ToDto(account, pref));
+        return ApiResponse<MailAccountDto>.OK(ToDto(actor, account, pref));
     }
 
     public async Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, CancellationToken ct)
@@ -249,7 +249,7 @@ public sealed class MailService : IMailService
         pref.UpdatedAtUtc = UtcNow;
         if (isNew) await _db.Insertable(pref).ExecuteCommandAsync(ct);
         else await _db.Updateable(pref).ExecuteCommandAsync(ct);
-        return ApiResponse<MailAccountDto>.OK(ToDto(account, pref));
+        return ApiResponse<MailAccountDto>.OK(ToDto(actor, account, pref));
     }
 
     // ───────────────────────── 读信 ─────────────────────────
@@ -550,9 +550,9 @@ public sealed class MailService : IMailService
 
     private static MailSendResultDto ToResult(MailSendJob job) => new(job.Id, job.Status, job.SentCopySaved);
 
-    private MailAccountDto ToDto(MailAccount a, MailAccountPreference? pref) => new(
+    private MailAccountDto ToDto(MailActor actor, MailAccount a, MailAccountPreference? pref) => new(
         a.Id, a.Kind, a.StoreCode, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,
-        pref?.PushEnabled ?? true, pref?.Signature, _options.Translation.IsEnabledFor(a.Address));
+        pref?.PushEnabled ?? true, pref?.Signature, _options.Translation.IsEnabledFor(actor, a.Address));
 
     private static StoreMailAccountAdminDto ToAdminDto(MailAccount a) => new(
         a.Id, a.StoreCode ?? string.Empty, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,

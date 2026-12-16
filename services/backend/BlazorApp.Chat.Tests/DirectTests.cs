@@ -140,7 +140,7 @@ public sealed class DirectTests
     {
         // 翻译也开着：不然那三个接口先回「没开放」，测不到局外人能不能拿翻译去看私聊。
         await using var scenario = await ChatScenario.StartAsync(
-            Enabled, ("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey));
+            Enabled, ("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey), ("Chat:Translate:AdminOnly", "false"));
         var direct = await OpenAsync(scenario, "liam", "ava");
         var message = await scenario.As("liam").SayAsync(direct, "只有我们两个");
         var picture = await scenario.UploadAsync("liam", direct);

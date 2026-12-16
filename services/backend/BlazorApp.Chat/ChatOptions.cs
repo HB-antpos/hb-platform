@@ -142,7 +142,10 @@ public sealed class ChatOptions
     {
         public bool Enabled { get; set; }
 
-        /// <summary>先在几家店试用时填分店代码，逗号分隔；不填 = 所有店。</summary>
+        /// <summary>只给管理员用。默认就是，漏配也不会放开；改成 false 才按 <see cref="StoreCodes"/> 开给其他人。</summary>
+        public bool AdminOnly { get; set; } = true;
+
+        /// <summary>先在几家店试用时填分店代码，逗号分隔；不填 = 所有店。只给管理员用时不看这一项，总部的人多半不挂分店。</summary>
         public string? StoreCodes { get; set; }
 
         public string? ApiKey { get; set; }
@@ -160,8 +163,10 @@ public sealed class ChatOptions
 
         public bool IsEnabledFor(ChatUser user)
         {
+            if (!Enabled || !IsConfigured) return false;
+            if (AdminOnly) return user.IsSuperAdmin;
             var codes = ParseStoreCodes(StoreCodes);
-            return Enabled && IsConfigured && (codes.Length == 0 || user.StoreCodes.Any(codes.Contains));
+            return codes.Length == 0 || user.StoreCodes.Any(codes.Contains);
         }
     }
 

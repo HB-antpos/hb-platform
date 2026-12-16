@@ -214,9 +214,10 @@ services:
       - Translation__DeepSeek__ApiKey=${DEEPSEEK_API_KEY}
       # 看图生成英文商品名（Claude）。未配置时各页面「看图生成英文名」自动退回上面的文字翻译。
       - ProductVision__Anthropic__ApiKey=${PRODUCT_VISION_ANTHROPIC_API_KEY:-}
-      # 员工 App 邮件中英翻译（docs/runbooks/mail-translate.md）。默认关着；名单填邮箱地址，逗号分隔，不填谁都不开。
+      # 员工 App 邮件中英翻译（docs/runbooks/mail-translate.md）。默认关着，开了也只给管理员用；名单填邮箱地址，逗号分隔，填 * 是全部，不填谁都不开。
       # 密钥和群聊服务的 HBCHAT_TRANSLATE_API_KEY 是同一个，只写在服务器 .env。
       - Mail__Translation__Enabled=${MAIL_TRANSLATE_ENABLED:-false}
+      - Mail__Translation__AdminOnly=${MAIL_TRANSLATE_ADMIN_ONLY:-true}
       - Mail__Translation__Addresses=${MAIL_TRANSLATE_ADDRESSES:-}
       - Mail__Translation__ApiKey=${MAIL_TRANSLATE_API_KEY:-}
       - Mail__Translation__Model=${MAIL_TRANSLATE_MODEL:-claude-sonnet-5-5}

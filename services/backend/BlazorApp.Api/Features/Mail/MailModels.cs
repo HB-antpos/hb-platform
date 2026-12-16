@@ -229,6 +229,8 @@ public sealed record MailSendJobDto(
 
 public sealed record MailSendResultDto(string JobId, string Status, bool SentCopySaved);
 
+/// <param name="IsAdmin">分店不受限。仓库经理在旧口径下也算，所以不能拿它当「是不是管理员」。</param>
+/// <param name="IsSuperAdmin">主后台的管理员角色，仓库经理不算。翻译只给管理员用时看它。</param>
 public sealed record MailActor(
     string UserGuid,
     string UserName,
@@ -236,7 +238,8 @@ public sealed record MailActor(
     bool IsAdmin,
     IReadOnlyCollection<string> StoreCodes,
     bool CanUseStore,
-    bool CanUsePersonal)
+    bool CanUsePersonal,
+    bool IsSuperAdmin = false)
 {
     public bool CanAccessStore(string storeCode) =>
         IsAdmin || StoreCodes.Contains(storeCode, StringComparer.OrdinalIgnoreCase);
