@@ -7,7 +7,7 @@ namespace BlazorApp.Shared.Models;
 // 列宽必须与 MailAccountSchema 一致（迁移的 VerifySql 会校验）。
 
 /// <summary>
-/// 接入的邮箱。Kind = store：分店邮箱（StoreCode 必填，一家店一条）；Kind = personal：员工自己的工作邮箱（OwnerUserGuid 必填，一人一条）。
+/// 接入的邮箱。Kind = store：分店邮箱（StoreCode 必填，一家店一条）；Kind = personal：员工自己的工作邮箱（OwnerUserGuid 必填，一人可以有多条）。
 /// 密码用 DataProtection（独立 purpose）加密后存 EncryptedPassword，接口永远不返回。
 /// Status：active 正常；disabled 管理员停用；auth_failed 登录被邮件服务器拒绝（停止重试，等人重新填密码）。
 /// </summary>

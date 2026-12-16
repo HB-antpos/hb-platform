@@ -53,6 +53,12 @@ assert.equal(displayMailSender({ name: " ", address: "a@x.com" }, "?"), "a@x.com
 assert.equal(displayMailSender(null, "?"), "?");
 assert.equal(describeMailAccount({ kind: "personal", storeCode: null, address: "a@x.com" }, "我的邮箱"), "我的邮箱");
 assert.equal(describeMailAccount({ kind: "store", storeCode: "1042", address: "a@x.com" }, "我的邮箱"), "1042");
+// 只有一个个人邮箱叫「我的邮箱」；有几个时按地址区分，@ 前面也一样就用完整地址。
+const mailbox = (kind: "personal" | "store", address: string, storeCode: string | null = null) => ({ kind, address, storeCode });
+const namesOf = (accounts: ReturnType<typeof mailbox>[]) => accounts.map((item) => describeMailAccount(item, "我的邮箱", accounts));
+assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("store", "s1042@x.com", "1042")]), ["我的邮箱", "1042"]);
+assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("personal", "accounts@x.com")]), ["amy", "accounts"]);
+assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("personal", "Amy@y.com"), mailbox("personal", "it@x.com")]), ["amy@x.com", "Amy@y.com", "it"]);
 assert.deepEqual(sortMailFolders([{ key: "trash", name: "", total: 0, unread: 0 }, { key: "inbox", name: "", total: 0, unread: 0 }]).map((f) => f.key), ["inbox", "trash"]);
 assert.equal(base64ByteLength("QUJD"), 3);
 assert.equal(base64ByteLength("QUI="), 2);

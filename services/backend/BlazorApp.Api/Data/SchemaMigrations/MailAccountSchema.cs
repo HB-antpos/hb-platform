@@ -3,7 +3,7 @@ namespace BlazorApp.Api.Data.SchemaMigrations;
 /// <summary>
 /// 员工 App 邮件（迁移 20261216.002-mail-accounts）：
 /// - MailAccount：接入的邮箱。Kind = store 是分店邮箱（StoreCode 必填，一家店一个），Kind = personal 是员工自己的工作邮箱
-///   （OwnerUserGuid 必填，一个人一个）；同一个邮箱地址只能接入一次。密码用 DataProtection 加密后存 EncryptedPassword。
+///   （OwnerUserGuid 必填；本迁移限一个人一个，20261217.001 放开成多个）；同一个邮箱地址只能接入一次。密码用 DataProtection 加密后存 EncryptedPassword。
 /// - MailAccountPreference：每人每个邮箱的推送开关和签名。
 /// - MailSendJob：每封从 App 发出的信一行（谁、从哪个邮箱、发给谁、主题、结果）；不存正文和附件。
 ///   (AccountId, ClientRequestId) 唯一，网络重试同一次发送不会发两遍。

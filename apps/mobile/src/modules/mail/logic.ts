@@ -145,9 +145,19 @@ export function formatMailTime(dateUtc: string | null, now: Date = new Date()): 
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** 账号切换条上的名字：个人邮箱叫「我的邮箱」，分店邮箱用分店代码。 */
-export function describeMailAccount(account: Pick<MailAccount, "kind" | "storeCode" | "address">, mineLabel: string): string {
-  return account.kind === "personal" ? mineLabel : account.storeCode || account.address;
+type MailAccountName = Pick<MailAccount, "kind" | "storeCode" | "address">;
+
+/**
+ * 账号切换条上的名字：分店邮箱用分店代码；个人邮箱只有一个时叫「我的邮箱」，
+ * 有几个时用地址 @ 前面的部分区分，前面部分也一样就显示完整地址。
+ */
+export function describeMailAccount(account: MailAccountName, mineLabel: string, all: readonly MailAccountName[] = []): string {
+  if (account.kind !== "personal") return account.storeCode || account.address;
+  const others = all.filter((item) => item.kind === "personal" && item.address !== account.address);
+  if (others.length === 0) return mineLabel;
+  const nameOf = (address: string) => address.split("@")[0].toLowerCase();
+  const clash = others.some((item) => nameOf(item.address) === nameOf(account.address));
+  return clash ? account.address : account.address.split("@")[0];
 }
 
 /** 文件夹标签：名称 + 未读数（收件箱以外的文件夹不显示未读数，免得「已发送」里出现奇怪的数字）。 */

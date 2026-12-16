@@ -1,9 +1,10 @@
-// 邮件 · 收件箱：顶部切换邮箱（我的邮箱 / 各分店邮箱），文件夹页签，搜索，信件列表，底部「写邮件」。
+// 邮件 · 收件箱：顶部切换邮箱（自己的几个工作邮箱 / 各分店邮箱），文件夹页签，搜索，信件列表，底部「写邮件」。
 // - 没有可用邮箱：有个人邮箱权限的引导「接入我的工作邮箱」；只有分店权限的提示联系总部。
+// - 有个人邮箱权限的，切换条末尾一直有「添加邮箱」，可以接多个；选中自己的邮箱时地址旁边有「移除」。
 // - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
 // - 回到本页（读完信、发完信）会重读列表和文件夹未读数，也可以下拉刷新。
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon, Text } from "react-native-paper";
@@ -11,7 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ActionButton, DeviceAgentBanner, DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, UnderlineTabs, deviceAgentStyles } from "@/modules/device-agent/ui";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
-import { connectPersonalMailbox } from "./api";
+import { connectPersonalMailbox, disconnectPersonalMailbox } from "./api";
 import { isMailAuthFailed, resolveMailErrorMessage } from "./errors";
 import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
 import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, sortMailFolders } from "./logic";
@@ -34,8 +35,10 @@ export function MailListScreen() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
-  // 选中的邮箱：默认第一个（个人邮箱排在前面）；切走的邮箱被删掉后回到第一个。
+  // 选中的邮箱：默认第一个（个人邮箱排在前面）；选中的邮箱被移除后回到第一个。
   const account: MailAccount | undefined = accounts.find((item) => item.id === selectedId) ?? accounts[0];
   const usable = account?.status === "active";
   const foldersQuery = useMailFolders(account?.id ?? "", usable);
@@ -66,6 +69,42 @@ export function MailListScreen() {
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const selectAccount = (id: string) => {
+    setSelectedId(id);
+    setFolder("inbox");
+    setAdding(false);
+  };
+  // 接入成功：先等邮箱列表读到新邮箱，再切过去，免得中间闪回第一个邮箱。
+  const handleConnected = async (connected: MailAccount) => {
+    await queryClient.invalidateQueries({ queryKey: mailKeys.accounts() });
+    selectAccount(connected.id);
+    void queryClient.invalidateQueries({ queryKey: mailKeys.lists(connected.id) });
+    void queryClient.invalidateQueries({ queryKey: mailKeys.folders(connected.id) });
+  };
+  const confirmRemove = (target: MailAccount) => {
+    Alert.alert(t("accounts.removeTitle"), t("accounts.removeMessage", { address: target.address }), [
+      { text: t("common:actions.cancel"), style: "cancel" },
+      {
+        text: t("accounts.remove"),
+        style: "destructive",
+        onPress: async () => {
+          setRemoving(true);
+          try {
+            await disconnectPersonalMailbox(target.id);
+            await queryClient.invalidateQueries({ queryKey: mailKeys.accounts() });
+            selectAccount("");
+            // 移除后不在手机里留这个邮箱的信件缓存（各类键的第三段都是邮箱 id）。
+            queryClient.removeQueries({ queryKey: mailKeys.all, predicate: (query) => query.queryKey[2] === target.id });
+          } catch (error) {
+            Alert.alert(t("accounts.removeFailed"), resolveMailErrorMessage(error, { t, language, fallbackKey: "mail:accounts.removeFailed" }));
+          } finally {
+            setRemoving(false);
+          }
+        },
+      },
+    ]);
   };
 
   const items = useMemo(() => {
@@ -119,7 +158,7 @@ export function MailListScreen() {
           <ReconnectCard
             title={t("connect.title")}
             hint={t("connect.hint")}
-            onConnected={() => void queryClient.invalidateQueries({ queryKey: mailKeys.accounts() })}
+            onConnected={handleConnected}
           />
         ) : (
           <DeviceAgentMessage text={t("states.noMailbox")} />
@@ -137,30 +176,54 @@ export function MailListScreen() {
   return (
     <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
       {header}
-      {accounts.length > 1 || accounts[0]?.kind === "personal" ? (
+      {accounts.length > 1 || access.canUsePersonal ? (
         <View style={styles.accountBar}>
           {accounts.map((item) => {
-            const active = item.id === account?.id;
+            const active = !adding && item.id === account?.id;
             return (
               <Pressable
                 key={item.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                onPress={() => { setSelectedId(item.id); setFolder("inbox"); }}
+                onPress={() => selectAccount(item.id)}
                 style={[styles.accountChip, active && styles.accountChipActive]}
               >
-                <Text style={[styles.accountChipText, active && styles.accountChipTextActive]} numberOfLines={1}>
-                  {describeMailAccount(item, t("mine"))}
+                <Text style={[styles.accountChipText, active && styles.accountChipTextActive]} numberOfLines={1} ellipsizeMode="middle">
+                  {describeMailAccount(item, t("mine"), accounts)}
                 </Text>
               </Pressable>
             );
           })}
+          {access.canUsePersonal ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: adding }}
+              onPress={() => setAdding(true)}
+              style={[styles.accountChip, styles.addChip, adding && styles.accountChipActive]}
+            >
+              <Icon source="plus" size={16} color={adding ? HB_COLORS.white : HB_COLORS.action} />
+              <Text style={[styles.accountChipText, styles.addChipText, adding && styles.accountChipTextActive]} numberOfLines={1}>
+                {t("accounts.add")}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
-      {account ? <Text style={styles.addressLine} numberOfLines={1}>{account.address}</Text> : null}
+      {account && !adding ? (
+        <View style={styles.addressRow}>
+          <Text style={styles.addressLine} numberOfLines={1}>{account.address}</Text>
+          {account.kind === "personal" ? (
+            <Pressable accessibilityRole="button" disabled={removing} hitSlop={12} onPress={() => confirmRemove(account)}>
+              <Text style={[styles.removeText, removing && styles.removeTextBusy]}>{t("accounts.remove")}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
-      {account && !usable ? (
-        <AccountProblem account={account} onConnected={() => void queryClient.invalidateQueries({ queryKey: mailKeys.all })} />
+      {adding ? (
+        <ReconnectCard title={t("accounts.addTitle")} hint={t("connect.hint")} onConnected={handleConnected} onCancel={() => setAdding(false)} />
+      ) : account && !usable ? (
+        <AccountProblem key={account.id} account={account} onConnected={handleConnected} />
       ) : (
         <>
           <UnderlineTabs tabs={folderTabs} value={folder} onChange={setFolder} />
@@ -236,13 +299,13 @@ export function MailListScreen() {
 }
 
 /** 邮箱不能用的几种情况：停用 / 登录失败（个人邮箱可就地重新输入密码）。 */
-function AccountProblem({ account, onConnected }: { account: MailAccount; onConnected: () => void }) {
+function AccountProblem({ account, onConnected }: { account: MailAccount; onConnected: (account: MailAccount) => Promise<void> }) {
   const { t } = useAppTranslation("mail");
   if (account.status === "disabled") {
     return <DeviceAgentMessage text={t("states.disabled")} />;
   }
   if (account.kind === "personal") {
-    return <ReconnectCard title={t("reconnect.title")} hint={t("reconnect.hint")} defaultAddress={account.address} onConnected={onConnected} />;
+    return <ReconnectCard title={t("reconnect.title")} hint={t("reconnect.hint")} lockedAddress={account.address} onConnected={onConnected} />;
   }
   return (
     <View style={styles.problemBox}>
@@ -251,10 +314,19 @@ function AccountProblem({ account, onConnected }: { account: MailAccount; onConn
   );
 }
 
-/** 接入 / 重新输入个人邮箱密码：密码只由本人输入，保存前后端会先试登录。 */
-function ReconnectCard({ title, hint, defaultAddress = "", onConnected }: { title: string; hint: string; defaultAddress?: string; onConnected: () => void }) {
-  const { t, language } = useAppTranslation("mail");
-  const [address, setAddress] = useState(defaultAddress);
+/**
+ * 接入 / 重新输入个人邮箱密码：密码只由本人输入，保存前后端会先试登录。
+ * 重新输入密码时地址锁住（lockedAddress）：改了地址就成了另外接一个，登录失败的那个还留着。
+ */
+function ReconnectCard({ title, hint, lockedAddress, onConnected, onCancel }: {
+  title: string;
+  hint: string;
+  lockedAddress?: string;
+  onConnected: (account: MailAccount) => Promise<void>;
+  onCancel?: () => void;
+}) {
+  const { t, language } = useAppTranslation(["mail", "common"]);
+  const [address, setAddress] = useState(lockedAddress ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -267,9 +339,9 @@ function ReconnectCard({ title, hint, defaultAddress = "", onConnected }: { titl
     setBusy(true);
     setError(null);
     try {
-      await connectPersonalMailbox(address.trim(), password);
+      const connected = await connectPersonalMailbox(address.trim(), password);
       setPassword("");
-      onConnected();
+      await onConnected(connected);
     } catch (err) {
       setError(isMailAuthFailed(err) ? t("connect.wrongPassword") : resolveMailErrorMessage(err, { t, language, fallbackKey: "mail:connect.failed" }));
     } finally {
@@ -286,7 +358,8 @@ function ReconnectCard({ title, hint, defaultAddress = "", onConnected }: { titl
         onChangeText={setAddress}
         placeholder="name@hotbargain.com.au"
         placeholderTextColor={HB_COLORS.textSecondary}
-        style={styles.field}
+        style={[styles.field, lockedAddress ? styles.fieldLocked : null]}
+        editable={!lockedAddress}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="email-address"
@@ -305,6 +378,7 @@ function ReconnectCard({ title, hint, defaultAddress = "", onConnected }: { titl
       />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <ActionButton label={t("connect.submit")} variant="primary" loading={busy} onPress={() => void submit()} />
+      {onCancel ? <ActionButton label={t("common:actions.cancel")} disabled={busy} onPress={onCancel} /> : null}
     </View>
   );
 }
@@ -315,7 +389,12 @@ const styles = StyleSheet.create({
   accountChipActive: { backgroundColor: HB_COLORS.action, borderColor: HB_COLORS.action },
   accountChipText: { fontSize: 13, color: HB_COLORS.textPrimary },
   accountChipTextActive: { color: HB_COLORS.white, fontWeight: "600" },
-  addressLine: { fontSize: 12, color: HB_COLORS.textSecondary, paddingHorizontal: HB_SPACING.sm, paddingTop: 4 },
+  addChip: { flexDirection: "row", alignItems: "center", gap: 4, borderStyle: "dashed", borderColor: HB_COLORS.action },
+  addChipText: { color: HB_COLORS.action },
+  addressRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: HB_SPACING.sm, paddingHorizontal: HB_SPACING.sm, paddingVertical: 6 },
+  addressLine: { flexShrink: 1, fontSize: 12, color: HB_COLORS.textSecondary },
+  removeText: { fontSize: 12, fontWeight: "600", color: HB_COLORS.danger },
+  removeTextBusy: { opacity: 0.5 },
   searchRow: { flexDirection: "row", alignItems: "center", gap: 6, marginHorizontal: HB_SPACING.sm, marginVertical: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
   searchInput: { flex: 1, height: 38, fontSize: 14, color: HB_COLORS.textPrimary },
   listContent: { paddingBottom: 96 },
@@ -337,5 +416,6 @@ const styles = StyleSheet.create({
   connectTitle: { fontSize: 16, fontWeight: "700", color: HB_COLORS.textPrimary },
   connectHint: { fontSize: 13, color: HB_COLORS.textSecondary },
   field: { height: 44, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, fontSize: 15, color: HB_COLORS.textPrimary, backgroundColor: HB_COLORS.background },
+  fieldLocked: { color: HB_COLORS.textSecondary },
   error: { color: HB_COLORS.danger, fontSize: 13 },
 });

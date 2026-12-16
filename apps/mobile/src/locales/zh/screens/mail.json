@@ -28,6 +28,14 @@
     "authFailedStore": "分店邮箱登录失败",
     "authFailedStoreHint": "邮箱密码可能被改过，请联系总部在网页后台「分店邮箱」里重新输入密码。"
   },
+  "accounts": {
+    "add": "添加邮箱",
+    "addTitle": "添加工作邮箱",
+    "remove": "移除",
+    "removeTitle": "移除这个邮箱？",
+    "removeMessage": "{{address}} 会从 App 里移除，邮件不会被删除。以后还能重新添加。",
+    "removeFailed": "移除失败，请稍后再试"
+  },
   "connect": {
     "title": "接入我的工作邮箱",
     "hint": "输入公司给你的工作邮箱和密码，之后就能在 App 里收发邮件。密码加密保存，只有你自己看得到邮件。",
