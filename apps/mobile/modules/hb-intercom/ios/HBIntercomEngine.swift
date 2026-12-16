@@ -31,6 +31,8 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
   private var ownLeaves = 0
   private var pushToken: Data?
   private var audioActive = false
+  /// 正在打电话：声音归电话用，别人的对讲不放，也不能说。挂断后照旧。
+  private var callActive = false
   private var handledTalks = [String]()
 
   // 听
@@ -201,7 +203,7 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
   private func accept(talkId: String, conversationId: String, speakerGuid: String, speakerName: String, directed: Bool) -> Bool {
     guard let session, session.conversationId.caseInsensitiveCompare(conversationId) == .orderedSame,
       session.userGuid.caseInsensitiveCompare(speakerGuid) != .orderedSame,
-      !transmitting, playingTalkId == nil, claim(talkId)
+      !callActive, !transmitting, playingTalkId == nil, claim(talkId)
     else { return false }
     let talk = Talk(talkId: talkId, speakerGuid: speakerGuid, speakerName: speakerName, directed: directed)
     configureAudio()
@@ -231,6 +233,18 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
           if self.incoming?.talkId == talkId { self.incoming = nil }
         }
       }
+    }
+  }
+
+  /// 电话接通时让出声音：正在放、正在说的马上停。
+  func setCallActive(_ active: Bool) {
+    queue.async {
+      if self.callActive == active { return }
+      self.callActive = active
+      guard active else { return }
+      self.incoming = nil
+      self.stopPlaying(notifySystem: true)
+      self.endTalkLocally()
     }
   }
 
@@ -319,6 +333,10 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
     queue.async {
       guard let manager = self.manager, let session = self.session, self.joined else {
         self.emit?("onTalkRejected", ["errorCode": "CHAT_INTERCOM_NOT_AVAILABLE", "message": ""])
+        return
+      }
+      guard !self.callActive else {
+        self.emit?("onTalkRejected", ["errorCode": "CHAT_INTERCOM_IN_CALL", "message": ""])
         return
       }
       guard HBIntercomEngine.microphoneGranted else {
@@ -524,6 +542,11 @@ final class HBIntercomEngine: NSObject, PTChannelManagerDelegate, PTChannelResto
       // App 里按的、但回调到的时候已经松手了（轻点一下）：不抢话，马上还给系统。
       // 锁屏上的「对话」按钮不走这个判断，它的松手由系统自己管。
       if source == .developerRequest && !self.talkRequested {
+        channelManager.stopTransmitting(channelUUID: channelUUID)
+        return
+      }
+      // 正在打电话：锁屏上的「对话」按钮不经过 beginTalk 的判断，在这里拦。
+      if self.callActive {
         channelManager.stopTransmitting(channelUUID: channelUUID)
         return
       }

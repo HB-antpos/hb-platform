@@ -1,4 +1,15 @@
 // 群聊接口。路径对应 services/backend/BlazorApp.Chat/ChatEndpoints.cs。
+import {
+  normalizeCallInvite,
+  normalizeCallJoined,
+  normalizeCallPeople,
+  normalizeCallRecords,
+  type CallInvitation,
+  type CallKind,
+  type CallPerson,
+  type CallRecordPage,
+  type JoinedCall,
+} from "./call";
 import type { ChatHttp } from "./http";
 import {
   normalizeIntercomMembers,
@@ -41,6 +52,16 @@ import type {
 } from "./types";
 
 export type ChatApi = ReturnType<typeof createChatApi>;
+
+/** 登记「这台手机能接电话」。没有谷歌服务的 PDA 不带推送令牌，带自己生成的等来电令牌。 */
+export interface RegisterCallDeviceRequest {
+  deviceId: string;
+  platform: "ios" | "android";
+  pushKind: string | null;
+  pushToken: string | null;
+  sandbox: boolean;
+  waitToken: string | null;
+}
 
 export function createChatApi(http: ChatHttp) {
   const room = (conversationId: string) => `/conversations/${encodeURIComponent(conversationId)}`;
@@ -90,6 +111,50 @@ export function createChatApi(http: ChatHttp) {
       return normalizeIntercomMembers(
         await http({ method: "get", path: "/intercom/members", params: { conversationId }, signal }),
       );
+    },
+
+    // ---- 视频 / 语音通话。路径对应 BlazorApp.Chat/Calls/CallEndpoints.cs。通话里用的几个接口凭通话令牌，在 client.ts。
+
+    /** 这个群里每个人能不能打。自己不在里面。 */
+    async callPeople(conversationId: string, signal?: AbortSignal): Promise<CallPerson[]> {
+      return normalizeCallPeople(await http({ method: "get", path: "/calls/people", params: { conversationId }, signal }));
+    },
+
+    /** 打给这几个人。once：重发会再打一通。回答不完整时返回 null。 */
+    async startCall(conversationId: string, kind: CallKind, userGuids: string[], deviceId: string): Promise<JoinedCall | null> {
+      return normalizeCallJoined(
+        await http({ method: "post", path: "/calls", data: { conversationId, kind, userGuids, deviceId }, once: true }),
+      );
+    },
+
+    /** 还没结束的通话，中途进去。 */
+    async joinCall(callId: string, deviceId: string): Promise<JoinedCall | null> {
+      return normalizeCallJoined(
+        await http({ method: "post", path: `/calls/${encodeURIComponent(callId)}/join`, data: { deviceId }, once: true }),
+      );
+    },
+
+    /** 现在有没有正在响我的电话。推送丢了时，打开 App 靠它响。 */
+    async activeCall(signal?: AbortSignal): Promise<CallInvitation | null> {
+      return normalizeCallInvite(await http({ method: "get", path: "/calls/active", signal }));
+    },
+
+    async callRecords(missed: boolean, before: string | null, signal?: AbortSignal): Promise<CallRecordPage> {
+      const params = { ...(missed ? { missed: true } : {}), ...(before ? { before } : {}) };
+      return normalizeCallRecords(await http({ method: "get", path: "/calls", params, signal }));
+    },
+
+    async registerCallDevice(data: RegisterCallDeviceRequest): Promise<void> {
+      await http({ method: "put", path: "/calls/device", data });
+    },
+
+    async removeCallDevice(deviceId: string, signal?: AbortSignal): Promise<void> {
+      await http({ method: "delete", path: `/calls/device/${encodeURIComponent(deviceId)}`, signal });
+    },
+
+    /** 10 秒后让这台手机响一次。 */
+    async testRing(deviceId: string): Promise<void> {
+      await http({ method: "post", path: "/calls/test-ring", data: { deviceId } });
     },
 
     /** 传 conversationId 时会标出谁已经在群里。 */

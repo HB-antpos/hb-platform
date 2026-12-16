@@ -5,6 +5,19 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <!-- 通话：来电响铃和接通后的前台服务；安卓 14 起 phoneCall 类型还要 MANAGE_OWN_CALLS。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- 没有谷歌服务的 PDA 在后台等来电。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
   <application>
     <!-- 放别人的声音（mediaPlayback）和自己说话时录音（microphone）才起，放完 / 说完就停。 -->
@@ -26,5 +39,46 @@
     <receiver
       android:name=".HBIntercomCloseReceiver"
       android:exported="false" />
+
+    <!-- 整屏来电。单独一个任务、不进最近任务，锁屏上也能显示。 -->
+    <activity
+      android:name=".HBCallActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:launchMode="singleInstance"
+      android:screenOrientation="portrait"
+      android:showWhenLocked="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Material.NoActionBar"
+      android:turnScreenOn="true" />
+
+    <!-- 响铃和通话时才起，挂断就停。 -->
+    <service
+      android:name=".HBCallService"
+      android:exported="false"
+      android:foregroundServiceType="phoneCall|microphone|camera" />
+
+    <!-- 只在没有谷歌服务的 PDA 上起。 -->
+    <service
+      android:name=".HBCallWaitService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Keeps a connection open to receive staff calls on devices without Google services" />
+    </service>
+
+    <receiver
+      android:name=".HBCallHangUpReceiver"
+      android:exported="false" />
+
+    <receiver
+      android:name=".HBCallBootReceiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>

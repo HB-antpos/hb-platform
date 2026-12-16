@@ -8,7 +8,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { getEntityTone } from "@/shared/utils/entity-color";
 import { useChatConnectionStore } from "./connection-store";
 import { initialOf } from "./display";
-import type { ConversationSummary } from "./types";
+import type { ChatPerson, ConversationSummary } from "./types";
 
 const BADGE_RED = "#D92D20";
 const NOTICE_BACKGROUND = "#FFFAEB";
@@ -20,16 +20,22 @@ export function ChatPage({ children }: { children: ReactNode }) {
   return <SafeAreaView style={styles.page} edges={["top", "left", "right"]}>{children}</SafeAreaView>;
 }
 
-export function ChatHeader({ title, subtitle, onBack, right }: {
+export function ChatHeader({ title, subtitle, onBack, closes = false, right }: {
   title: string;
   subtitle?: string;
   onBack: () => void;
+  /** 选完就走的页面，左上角是 ✕ 不是返回箭头。 */
+  closes?: boolean;
   right?: ReactNode;
 }) {
   const { t } = useAppTranslation("common");
   return (
     <View style={styles.header}>
-      <HeaderButton icon="chevron-left" label={t("actions.back")} size={30} onPress={onBack} />
+      {closes ? (
+        <HeaderButton icon="close" label={t("actions.close")} onPress={onBack} />
+      ) : (
+        <HeaderButton icon="chevron-left" label={t("actions.back")} size={30} onPress={onBack} />
+      )}
       <View style={styles.heading}>
         <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{title}</Text>
         {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
@@ -116,15 +122,41 @@ export function PersonAvatar({ userGuid, name, mine = false, muted = false, size
   size?: number;
 }) {
   const tone = muted ? MUTED_TONE : getEntityTone(userGuid, "store");
+  // 通话页上的大头像，字和圆角跟着放大。
+  const large = size > 44;
   return (
     <View
-      style={[styles.avatar, { width: size, height: size, backgroundColor: mine ? HB_COLORS.action : tone.backgroundColor }]}
+      style={[
+        styles.avatar,
+        { width: size, height: size, backgroundColor: mine ? HB_COLORS.action : tone.backgroundColor },
+        large && { borderRadius: Math.round(size * 0.23) },
+      ]}
       accessible={false}
       importantForAccessibility="no-hide-descendants"
     >
-      <Text allowFontScaling={false} style={[styles.initial, { color: mine ? HB_COLORS.white : tone.textColor }]}>
+      <Text
+        allowFontScaling={false}
+        style={[styles.initial, { color: mine ? HB_COLORS.white : tone.textColor }, large && { fontSize: Math.round(size * 0.4) }]}
+      >
         {initialOf(name)}
       </Text>
+    </View>
+  );
+}
+
+/** 几个人一起通话的头像：一个人就是他自己，多个人用首字拼四格。 */
+export function PeopleAvatar({ people }: { people: readonly ChatPerson[] }) {
+  if (people.length === 1) return <PersonAvatar userGuid={people[0].userGuid} name={people[0].displayName} size={44} />;
+  return (
+    <View style={[styles.avatar, styles.groupAvatar, styles.mosaic]} accessible={false} importantForAccessibility="no-hide-descendants">
+      {people.slice(0, 4).map((person) => {
+        const tone = getEntityTone(person.userGuid, "store");
+        return (
+          <View key={person.userGuid} style={[styles.tile, { backgroundColor: tone.backgroundColor }]}>
+            <Text allowFontScaling={false} style={[styles.tileText, { color: tone.textColor }]}>{initialOf(person.displayName)}</Text>
+          </View>
+        );
+      })}
     </View>
   );
 }

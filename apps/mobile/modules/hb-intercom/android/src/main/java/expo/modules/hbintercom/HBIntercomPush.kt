@@ -25,6 +25,8 @@ internal object HBIntercomPush {
     if (talkId.isEmpty() || !conversationId.equals(session.conversationId, ignoreCase = true)) return
     if (speakerGuid.equals(session.userGuid, ignoreCase = true)) return
     if (endsAtMs != null && endsAtMs < System.currentTimeMillis()) return
+    // 正在打电话：声音归电话用，对讲不放，挂断后照旧。
+    if (HBCallCenter.inCall) return
     HBIntercomService.play(context, talkId, speakerGuid, speakerName, directed)
   }
 
@@ -74,12 +76,19 @@ internal object HBIntercomPush {
 }
 
 /**
- * FCM 消息先到这里：带 hbIntercom 的是对讲（只带 data，不显示通知），
+ * FCM 消息先到这里：带 hbIntercom 的是对讲、带 hbCall 的是来电（都只带 data，不显示通知），
  * 其它的原样交回 expo-notifications，原有的通知一点不变。
  */
 class HBIntercomMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     val data = remoteMessage.data
+    if (data["hbCall"] != null) {
+      // 来电和「试响一次」。以后新加的类型旧包不认识，不理。
+      if (data["hbCall"] == "incoming" || data["hbCall"] == "test") {
+        runCatching { HBCallCenter.ring(applicationContext, CallInvite.fromPush(data)) }
+      }
+      return
+    }
     when (data["hbIntercom"]) {
       null -> super.onMessageReceived(remoteMessage)
       "talk" -> runCatching {
@@ -103,6 +112,8 @@ class HBIntercomMessagingService : ExpoFirebaseMessagingService() {
   override fun onNewToken(token: String) {
     super.onNewToken(token)
     HBIntercomPush.registerToken(applicationContext, token)
+    // 来电用的也是这个令牌。登记要登录令牌，只有 JS 有；App 没开着时等下次打开再登记。
+    runCatching { HBCallCenter.sink?.invoke("onDeviceChanged", emptyMap()) }
   }
 }
 

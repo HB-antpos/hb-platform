@@ -31,5 +31,7 @@ dependencies {
   }
   // 版本跟 expo-notifications 用的保持一致，免得一个 App 里带两个版本。
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
+  // 判断这台设备有没有谷歌服务；firebase-messaging 本来就带着它。
+  implementation 'com.google.android.gms:play-services-base:18.5.0'
   testImplementation 'junit:junit:4.13.2'
 }

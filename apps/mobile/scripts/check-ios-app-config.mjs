@@ -37,7 +37,9 @@ assert.equal("key" in (config.extra?.logCenter ?? {}), false, "客户端 extra.l
 const microphoneUsage = config.ios?.infoPlist?.NSMicrophoneUsageDescription ?? "";
 assert.match(microphoneUsage, /voice messages/i, "麦克风文案应写明用于语音消息");
 assert.match(microphoneUsage, /intercom/i, "麦克风文案应写明用于对讲");
+assert.match(microphoneUsage, /voice and video calls/i, "麦克风文案应写明用于通话");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /barcode|scan/i, "相机文案应覆盖扫码");
+assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /video calls/i, "相机文案应写明用于视频通话");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /silent advertisement videos/i, "相机文案应覆盖静音广告录像");
 assert.match(config.ios?.infoPlist?.NSPhotoLibraryUsageDescription ?? "", /advertisement photos or videos/i, "照片库文案应覆盖广告媒体");
 assert.equal(
@@ -173,6 +175,8 @@ for (const mode of ["bluetooth-central", "bluetooth-peripheral"]) {
 for (const mode of ["push-to-talk", "audio"]) {
   assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), true, `最终 Info.plist 必须包含后台模式 ${mode}（门店对讲）`);
 }
+// 视频 / 语音通话的来电：没有 voip 后台模式，锁屏时收不到来电推送。
+assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes("voip"), true, "最终 Info.plist 必须包含后台模式 voip（来电）");
 assert.equal(
   introspected.ios?.entitlements?.["com.apple.developer.push-to-talk"],
   true,
@@ -194,6 +198,20 @@ for (const permission of [
 ]) {
   assert.ok(finalAndroidPermissions.includes(permission), `最终 Android 权限必须包含 ${permission}（门店对讲）`);
   assert.ok(androidManifest.includes(`<uses-permission android:name="${permission}"/>`), `Android 原生工程的 Manifest 必须声明 ${permission}（门店对讲）`);
+}
+// 通话：锁屏全屏来电、通话中的前台服务；没有谷歌推送的 PDA 靠一条常驻连接等来电，重启后要自己恢复。
+for (const permission of [
+  "android.permission.USE_FULL_SCREEN_INTENT",
+  "android.permission.MANAGE_OWN_CALLS",
+  "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+  "android.permission.FOREGROUND_SERVICE_CAMERA",
+  "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+  "android.permission.RECEIVE_BOOT_COMPLETED",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+  "android.permission.WAKE_LOCK",
+]) {
+  assert.ok(finalAndroidPermissions.includes(permission), `最终 Android 权限必须包含 ${permission}（通话）`);
+  assert.ok(androidManifest.includes(`<uses-permission android:name="${permission}"/>`), `Android 原生工程的 Manifest 必须声明 ${permission}（通话）`);
 }
 for (const permission of [
   "android.permission.ACCESS_BACKGROUND_LOCATION",

@@ -379,6 +379,9 @@ export const closeReasonKey = (reason: string | null): string | null => (reason 
 const TALK_REJECT_KEYS: Record<string, string> = {
   CHAT_INTERCOM_BUSY: "intercom.errors.busy",
   CHAT_INTERCOM_TARGET_OFFLINE: "intercom.errors.targetOffline",
+  CHAT_INTERCOM_TARGET_IN_CALL: "intercom.errors.targetInCall",
+  // 自己正在打电话时在锁屏、通知栏上按了对讲。
+  CHAT_INTERCOM_IN_CALL: "call.intercomPaused",
   // 被禁言并且连对讲也禁了：按住说话本来就按不动，这里管的是锁屏、通知栏上按的那一下。
   CHAT_INTERCOM_MUTED: "mute.mineIntercom",
   CHAT_TOO_MANY_REQUESTS: "errors.tooManyRequests",

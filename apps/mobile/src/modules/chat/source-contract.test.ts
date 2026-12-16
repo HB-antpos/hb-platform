@@ -39,9 +39,9 @@ const flatten = (value: object, prefix = ""): [string, string][] =>
 test("消息内容和令牌不落盘、不进日志", () => {
   for (const { name, code } of sources) {
     // 落盘的只有「哪些语音听过了」（消息编号）、对讲的本机设置（手机编号、底部停在哪）
-    // 和「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班），没有内容和令牌。
+    // 「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班）和「上次打开通话记录的时间」，没有内容和令牌。
     const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
-    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts"].includes(name) ? banned.slice(0, -1) : banned) {
+    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts", "call-seen.ts"].includes(name) ? banned.slice(0, -1) : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }
@@ -134,11 +134,11 @@ test("文案：中英文键一致，占位符一致，用到的都有，没有�
   const keys = new Set(zhEntries.map(([key]) => key));
   const literal = [...allCode.matchAll(/"([a-zA-Z]+(?:\.[a-zA-Z0-9]+)*)"/g)].map((match) => match[1]).filter((key) => keys.has(key));
   const dynamic = [...allCode.matchAll(/t\(`([a-zA-Z.]+)\$\{/g)].map((match) => match[1]);
-  assert.deepEqual([...new Set(dynamic)].sort(), ["kinds.", "list.filters.", "room.kinds.", "time.weekdays."]);
+  assert.deepEqual([...new Set(dynamic)].sort(), ["call.check.", "call.native.", "call.records.", "kinds.", "list.filters.", "room.kinds.", "time.weekdays."]);
   const unused = [...keys].filter((key) => !literal.includes(key) && !dynamic.some((prefix) => key.startsWith(prefix)));
   assert.deepEqual(unused, [], "没有用到的文案");
   const called = [...allCode.matchAll(/\bt\(\s*"([a-zA-Z.]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(called.filter((key) => !keys.has(key) && !["actions.back", "actions.save"].includes(key)), [], "没有翻译的文案");
+  assert.deepEqual(called.filter((key) => !keys.has(key) && !["actions.back", "actions.close", "actions.save"].includes(key)), [], "没有翻译的文案");
   for (const code of ["CHAT_NETWORK", "CHAT_UNAVAILABLE", "CHAT_RECALL_EXPIRED", "不认识的"]) assert.ok(keys.has(chatErrorKeyOfCode(code)));
 });
 

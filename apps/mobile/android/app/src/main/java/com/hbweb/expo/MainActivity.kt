@@ -9,6 +9,7 @@ import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnable
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 import expo.modules.ReactActivityDelegateWrapper
+import expo.modules.hbintercom.HBCallWindow
 import expo.modules.splashscreen.SplashScreenManager
 
 class MainActivity : ReactActivity() {
@@ -17,6 +18,8 @@ class MainActivity : ReactActivity() {
     // 注册 Expo SplashScreen，确保原生启动页由 JS 侧的隐藏时机控制。
     SplashScreenManager.registerOnActivity(this)
     super.onCreate(null)
+    // 通话时锁着屏也要能显示通话页，由通话模块在接通和挂断时开关。
+    HBCallWindow.attach(this)
   }
 
   /**

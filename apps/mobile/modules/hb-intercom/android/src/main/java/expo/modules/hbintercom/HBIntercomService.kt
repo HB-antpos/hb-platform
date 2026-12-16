@@ -51,6 +51,13 @@ class HBIntercomService : Service() {
     // 通知和前台类型按「现在实际在干什么」来定，不能被后到的指令盖掉：自己正在说话时，
     // 上一句迟到的推送如果把类型换成 mediaPlayback，安卓 14 以上录音会被静音，通知上也没了「说完」按钮。
     val (talkNow, listeningNow) = synchronized(lock) { talk to (if (playing) playingState else null) }
+    // 正在打电话：麦克风归电话用，不能按对讲说话。正说着的「说完」照样要处理。
+    if (action == ACTION_TALK_START && talkNow == null && HBCallCenter.inCall) {
+      rejected("CHAT_INTERCOM_IN_CALL", "")
+      enterForeground(buildNotification(this, session, listeningNow ?: State.Idle), false)
+      finishIfIdle()
+      return START_NOT_STICKY
+    }
     val talkingNow = talkNow != null
     val playingNow = listeningNow != null
     val wantsMicrophone = if (talkingNow) action != ACTION_TALK_STOP else action == ACTION_TALK_START && !playingNow
@@ -391,6 +398,12 @@ class HBIntercomService : Service() {
       context,
       intent(context, ACTION_TALK_START).putExtra(EXTRA_FROM_APP, true).putExtra(EXTRA_TO_USER, target),
     )
+
+    /** 电话接通了：正在放、正在说的马上停，把声音让出来。 */
+    internal fun yieldToCall(context: Context) {
+      context.stopService(Intent(context, HBIntercomService::class.java))
+      HBIntercomStore.load(context)?.let { showStatus(context, it) }
+    }
 
     internal fun endTalk(context: Context) = start(context, intent(context, ACTION_TALK_STOP))
 

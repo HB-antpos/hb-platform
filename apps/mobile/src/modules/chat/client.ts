@@ -13,8 +13,10 @@ import { buildApiBaseUrl, getStoredApiHost } from "@/shared/api/config";
 import { apiTransportSelector, ensureApiTransportHydrated } from "@/shared/api/transport";
 import { classifyTransportFailure } from "@/shared/api/transport-failover";
 import { SecureStorage } from "@/shared/storage/secure";
+import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 import { createChatApi } from "./api";
-import { ACCOUNT_SESSION_CHANGED, ChatError } from "./errors";
+import { normalizeCall, type CallInfo } from "./call";
+import { ACCOUNT_SESSION_CHANGED, ChatError, toChatError } from "./errors";
 import { createChatHttp, toChatBaseUrl, type ChatEntry, type ChatSession } from "./http";
 
 const chatAxios = axios.create({ timeout: 20_000 });
@@ -92,3 +94,32 @@ export const chatApi = createChatApi(
         : null,
   }),
 );
+
+/**
+ * 通话里用的接口：凭这一通的令牌，不看登录。锁着屏接起来时登录令牌早就过期了，也没有界面可以续。
+ * 不换备用入口重发：通话页每隔几秒会再问一次。
+ */
+async function sendWithTicket(ticket: string, method: "get" | "post", path: string, data?: unknown): Promise<unknown> {
+  const entry = await resolveChatEntry(method === "get");
+  try {
+    const response = await chatAxios.request({
+      method,
+      url: `${entry.baseUrl}/v1/calls/rt/${path}`,
+      data,
+      headers: { Authorization: `Call ${ticket}` },
+    });
+    return unwrapApiEnvelope(response.data);
+  } catch (error) {
+    if (!isAxiosError(error) || isCancel(error)) throw error;
+    throw toChatError({ status: error.response?.status ?? null, data: error.response?.data });
+  }
+}
+
+export const callTicketApi = {
+  current: async (ticket: string): Promise<CallInfo | null> => normalizeCall(await sendWithTicket(ticket, "get", "current")),
+  invite: async (ticket: string, userGuids: string[]): Promise<CallInfo | null> =>
+    normalizeCall(await sendWithTicket(ticket, "post", "invite", { userGuids })),
+  leave: async (ticket: string): Promise<void> => {
+    await sendWithTicket(ticket, "post", "leave");
+  },
+};

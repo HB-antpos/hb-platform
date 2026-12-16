@@ -17,6 +17,8 @@
 //   （都是「查找设备」页签）。拍照、丢失都属于监控类信息，即使将来推送 data 里多带了 deviceId 也不在这里跳；
 // - pos-message.acknowledged（收银设备上有人确认了你发的收银屏消息）→ 这条消息的详情（每台设备的回执）：
 //   不在后端推送敏感前缀里，推送 data 带 messageId；messageId 先按 guid 校验，缺失或不合法 → 通知收件箱；
+// - chat.message（群聊）→ data 带 missedCallId 的是未接来电，去通话记录：电话还在就能从那里加入，结束了能回拨；
+//   其余是群里的新消息，data 带合法 conversationId → 那个群；都没有 → 通知收件箱；
 // - 其它类型（approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
 // 没有任何页签权限则显示既有的「无权限」提示；设备管家、收银屏消息页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
@@ -28,6 +30,7 @@ import {
   DEVICE_AGENT_NOTIFICATION_TYPE_BATTERY_DAILY,
   normalizeDeviceAgentDeviceId,
 } from "../device-agent/routes";
+import { buildChatRoomHref, CHAT_ROUTES, normalizeConversationId } from "../chat/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
 import { buildPosMessageDetailHref, normalizePosMessageId, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
 
@@ -37,12 +40,17 @@ export const PUSH_TYPE_FACE_UNWELCOME_EXPIRING = "face.unwelcome-expiring";
 /** 后端 AppNotificationTypes 里设备管家类通知的前缀（ExpoPushOptions.DefaultSensitiveTypePrefixes 之一）。 */
 export const PUSH_TYPE_DEVICE_AGENT_PREFIX = "device-agent.";
 
+/** 后端 AppNotificationTypes.ChatMessage：群聊新消息、未接来电都是这一类。 */
+export const PUSH_TYPE_CHAT_MESSAGE = "chat.message";
+
 export type PushTarget =
   | { kind: "face-hub"; params: FaceHubParams }
   /** 设备管家的页面路径（含搜索参数），由 device-agent/routes.ts 拼好。 */
   | { kind: "device-agent"; href: string }
   /** 收银屏消息的页面路径（含搜索参数），由 pos-messages/routes.ts 拼好。 */
   | { kind: "pos-messages"; href: string }
+  /** 群聊的页面路径（含搜索参数），由 chat/routes.ts 拼好。 */
+  | { kind: "chat"; href: string }
   | { kind: "notifications" };
 
 const INBOX: PushTarget = { kind: "notifications" };
@@ -70,6 +78,16 @@ function readPushMessageId(data: unknown): string | null {
   return normalizePosMessageId((data as Record<string, unknown>).messageId);
 }
 
+/** 未接来电去通话记录，新消息进那个群。没有群聊权限时由页面自己显示「没有权限」。 */
+function resolveChatTarget(data: unknown): PushTarget {
+  if (typeof data !== "object" || data === null) return INBOX;
+  const { missedCallId, conversationId } = data as Record<string, unknown>;
+  const asId = (value: unknown) => (typeof value === "string" ? normalizeConversationId(value) : null);
+  if (asId(missedCallId)) return { kind: "chat", href: CHAT_ROUTES.calls };
+  const id = asId(conversationId);
+  return id ? { kind: "chat", href: buildChatRoomHref(id) } : INBOX;
+}
+
 /**
  * @param type 推送 data.type（敏感类型的推送 data 只有 notificationId 与 type 两个字段）
  * @param data 推送 data；电池告警读其中的 deviceId、收银屏消息确认读其中的 messageId（非敏感类型才会带上），其余类型只靠 type 决定去向
@@ -92,6 +110,7 @@ export function resolvePushTarget(type: unknown, data?: unknown): PushTarget {
     const messageId = readPushMessageId(data);
     return messageId ? { kind: "pos-messages", href: buildPosMessageDetailHref(messageId) } : INBOX;
   }
+  if (normalized === PUSH_TYPE_CHAT_MESSAGE) return resolveChatTarget(data);
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_HIT) return { kind: "face-hub", params: FACE_HIT_PUSH_PARAMS };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_EXPIRING) return { kind: "face-hub", params: { tab: "list", sub: "entries" } };
   if (normalized.startsWith("face.")) return { kind: "face-hub", params: {} };

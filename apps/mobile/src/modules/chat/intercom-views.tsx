@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { useCallStore } from "./call-store";
 import { chatErrorKey } from "./errors";
 import { useMyGuid } from "./hooks";
 import {
@@ -85,7 +86,17 @@ export function IntercomBar({ intercom, managerGuids, onMessage }: {
   useEffect(() => {
     if (!canView) setMembersOpen(false);
   }, [canView]);
+  const inCall = useCallStore((state) => state.live !== null && state.live.stage !== "over");
   if (bar.kind === "hidden") return null;
+  // 打电话时对讲听不到也说不了，挂断后自己恢复，开关先收起来。
+  if (inCall && intercom.openHere) {
+    return (
+      <View style={[styles.bar, styles.barOff]}>
+        <MaterialCommunityIcons name="radio-handheld" size={18} color={HB_COLORS.textSecondary} />
+        <Text style={[styles.barText, { color: HB_COLORS.textSecondary }]} numberOfLines={2}>{t("call.intercomPaused")}</Text>
+      </View>
+    );
+  }
 
   const tone = bar.kind === "talking" && bar.talk.mine ? "mine" : bar.kind === "on" || bar.kind === "talking" ? "on" : "off";
   const color = tone === "mine" ? HB_COLORS.action : tone === "on" ? HB_COLORS.success : HB_COLORS.textSecondary;

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { deleteCacheFile } from "./attachment-files";
 import { MAX_VOICE_MS } from "./attachments";
+import { isInCall } from "./call-store";
 import type { AttachmentFile } from "./types";
 import { enterRecordingMode, restoreAudioMode, VOICE_RECORDING_OPTIONS } from "./voice-audio";
 import { stopVoice } from "./voice-player";
@@ -65,5 +66,10 @@ export function useVoiceRecorder(onRecorded: (file: AttachmentFile) => void, onP
     };
   }, [recorder]);
 
-  return { ...state, press: recorder.press, release: recorder.release, cancel: recorder.cancel };
+  // 通话时麦克风归通话用。
+  const press = async () => {
+    if (isInCall()) callbacks.current.onProblem("call.errors.duringCall");
+    else await recorder.press();
+  };
+  return { ...state, press, release: recorder.release, cancel: recorder.cancel };
 }

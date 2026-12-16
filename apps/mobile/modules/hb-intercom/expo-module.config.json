@@ -1,10 +1,10 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["HBIntercomModule"],
+    "modules": ["HBIntercomModule", "HBCallModule"],
     "appDelegateSubscribers": ["HBIntercomAppDelegateSubscriber"]
   },
   "android": {
-    "modules": ["expo.modules.hbintercom.HBIntercomModule"]
+    "modules": ["expo.modules.hbintercom.HBIntercomModule", "expo.modules.hbintercom.HBCallModule"]
   }
 }

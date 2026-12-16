@@ -8,6 +8,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { formatUnreadBadgeText } from "@/modules/navigation/primary-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import { unseenMissed } from "./call";
+import { loadCallsSeen, useCallsSeen } from "./call-seen";
 import { filterConversations, mentionedCount, sortConversations, totalUnread, unreadCountOf, type ConversationFilter } from "./conversations";
 import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
@@ -17,6 +19,7 @@ import { IntercomTag } from "./intercom-views";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
 import type { ConversationSummary } from "./types";
 import { CHAT_COLORS, ChatTag, Chip, ConnectionBar, ConversationAvatar, HeaderButton, SearchBox, UnreadBadge } from "./ui";
+import { useCallRecords, useCanCall } from "./use-call";
 import { useIntercomState } from "./use-intercom";
 
 const FILTERS: readonly ConversationFilter[] = ["all", "unread", "mentioned"];
@@ -29,6 +32,7 @@ export function ChatListScreen() {
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>{t("title")}</Text>
+        {allowed ? <CallsButton /> : null}
         {allowed ? <CreateButton /> : null}
       </View>
       {allowed ? <ChatList /> : <EmptyState title={t("notAllowed")} />}
@@ -44,6 +48,32 @@ function CreateButton() {
   return isAdmin ? (
     <HeaderButton icon="plus-circle-outline" size={26} label={t("create.title")} onPress={() => router.push(CHAT_ROUTES.create as Href)} />
   ) : null;
+}
+
+/** 通话记录。有没看过的未接时，图标右上角带数字。 */
+function CallsButton() {
+  const router = useRouter();
+  const { t } = useAppTranslation("chat");
+  const myGuid = useMyGuid();
+  const canCall = useCanCall();
+  const seen = useCallsSeen(myGuid);
+  const missed = useCallRecords(true, canCall).data?.pages[0]?.items;
+  useEffect(() => {
+    if (canCall) void loadCallsSeen(myGuid);
+  }, [canCall, myGuid]);
+  if (!canCall) return null;
+  const count = seen === null ? 0 : unseenMissed(missed ?? [], seen);
+  const badge = formatUnreadBadgeText(count);
+  return (
+    <View>
+      <HeaderButton
+        icon="phone-log-outline"
+        label={count > 0 ? t("call.records.titleWithMissed", { count }) : t("call.records.title")}
+        onPress={() => router.push(CHAT_ROUTES.calls as Href)}
+      />
+      {badge ? <View style={styles.callsBadge} pointerEvents="none"><UnreadBadge text={badge} /></View> : null}
+    </View>
+  );
 }
 
 function ChatList() {
@@ -219,6 +249,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: HB_COLORS.background },
   header: { flexDirection: "row", alignItems: "center", minHeight: 52, paddingLeft: HB_SPACING.md, paddingRight: HB_SPACING.xs },
   title: { flex: 1, fontSize: 20, lineHeight: 28, fontWeight: "700", color: HB_COLORS.textPrimary },
+  callsBadge: { position: "absolute", top: 2, right: 0 },
   filters: {
     flexDirection: "row",
     flexWrap: "wrap",

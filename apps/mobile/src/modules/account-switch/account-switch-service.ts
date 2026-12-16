@@ -5,6 +5,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { SecureStorage } from "@/shared/storage/secure";
 import { useCartStore } from "@/store/cart-store";
 import { useAppNavigationStore } from "@/modules/navigation/store";
+import { runCallLogoutHook } from "@/modules/chat/call-logout-hook";
 import { runPushLogoutHook } from "@/modules/push/push-logout-hook";
 import { readActiveShiftContext } from "@/modules/attendance/location-tracking-control";
 import { collectOptionalLoginDeviceLocation } from "@/modules/attendance/required-location";
@@ -80,9 +81,10 @@ function buildDeps(): SwitchDeps<CurrentUser> {
     },
     settleTokenRefresh: waitForTokenRefreshIdle,
     revokeSession: rawLogout,
-    notifyLeaving: () => {
+    notifyLeaving: async () => {
       setStage(1);
-      return runPushLogoutHook();
+      // 来电也一样：不注销的话，换了账号这台手机还会响上一个账号的电话。两个钩子都不抛错、最长 3 秒。
+      await Promise.all([runPushLogoutHook(), runCallLogoutHook()]);
     },
     activate: (session) => useAuthStore.getState().activateAccountSession(session),
     fullLogout: () => useAuthStore.getState().logout(),

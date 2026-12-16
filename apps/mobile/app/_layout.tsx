@@ -43,6 +43,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { NetworkRecoveryProvider } from "@/shared/network";
 import { IosReviewBanner } from "@/modules/ios-review/IosReviewBanner";
 import { hbLightTheme } from "@/shared/theme/theme";
+import { CallHost } from "@/modules/chat/call-host";
 import "@/modules/attendance/location-tracking";
 import { useForegroundShiftLocationSample } from "@/modules/attendance/use-foreground-shift-location";
 import { useLegacyLocationTrackingCleanup } from "@/modules/attendance/use-legacy-location-cleanup";
@@ -312,6 +313,8 @@ export default function RootLayout() {
               </IosNativeUpdateBoundary>
             </NetworkRecoveryProvider>
           </PaperProvider>
+          {/* 通话页盖在所有页面、更新拦截页上面；没登录时（锁屏接听、App 刚启动）也要能显示。 */}
+          <CallHost />
         </I18nextProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

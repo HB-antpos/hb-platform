@@ -5,6 +5,7 @@ import { useChatConnectionStore } from "./connection-store";
 import { useChatCache, useChatUnreadTotal } from "./hooks";
 import { createChatRealtime } from "./realtime";
 import { connectChatRealtime } from "./realtime-connect";
+import { useCallSession } from "./use-call";
 import { useIntercomRuntime } from "./use-intercom";
 
 /** 返回底部页签要显示的未读数。enabled 为 false 时不连接、不请求。 */
@@ -14,6 +15,7 @@ export function useChatSession(enabled: boolean): number {
   const foreground = useChatConnectionStore((state) => state.foreground);
   // 对讲跟着群聊一起常驻：它的状态变化（被关、有人说话）也从这条实时连接来。
   const handleIntercomEvent = useIntercomRuntime(enabled);
+  const handleCallEvent = useCallSession(enabled);
 
   useEffect(() => {
     const update = (state: string | null | undefined) => useChatConnectionStore.setState({ foreground: state !== "background" });
@@ -27,7 +29,7 @@ export function useChatSession(enabled: boolean): number {
       createChatRealtime({
         connect: connectChatRealtime,
         onEvent: (name, payload) => {
-          if (!handleIntercomEvent(name, payload)) cache.handleEvent(name, payload);
+          if (!handleIntercomEvent(name, payload) && !handleCallEvent(name, payload)) cache.handleEvent(name, payload);
         },
         onStateChange: (connection) => {
           useChatConnectionStore.setState({ connection });
@@ -40,7 +42,7 @@ export function useChatSession(enabled: boolean): number {
         },
         now: () => Date.now(),
       }),
-    [cache, handleIntercomEvent],
+    [cache, handleCallEvent, handleIntercomEvent],
   );
 
   // 切到后台要主动断开：系统把 App 挂起后，服务端约 30 秒才发现它断了，这段时间会当它在线，不发推送。

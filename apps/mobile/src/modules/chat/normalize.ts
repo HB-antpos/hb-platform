@@ -186,7 +186,13 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
 export function normalizeMe(value: unknown): ChatMe {
   const person = normalizePerson(value);
   if (!person) throw new Error("CHAT_INVALID_RESPONSE");
-  return { ...person, isAdmin: asRaw(value)?.isAdmin === true };
+  const raw = asRaw(value);
+  return {
+    ...person,
+    isAdmin: raw?.isAdmin === true,
+    canCall: raw?.canCall === true,
+    callMaxParticipants: asCount(raw?.callMaxParticipants) ?? 2,
+  };
 }
 
 export function normalizeDirectoryUsers(value: unknown): DirectoryUser[] {

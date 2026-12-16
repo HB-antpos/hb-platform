@@ -376,7 +376,9 @@ export function attachIntercomNative(getContext: () => IntercomContext): () => v
           ? { key: "intercom.errors.busyNamed", params: { name: speaker.speakerName } }
           : event.errorCode === "CHAT_INTERCOM_TARGET_OFFLINE" && target?.displayName
             ? { key: "intercom.errors.targetOfflineNamed", params: { name: target.displayName } }
-            : { key: talkRejectKey(event.errorCode) },
+            : event.errorCode === "CHAT_INTERCOM_TARGET_IN_CALL" && target?.displayName
+              ? { key: "intercom.errors.targetInCallNamed", params: { name: target.displayName } }
+              : { key: talkRejectKey(event.errorCode) },
       );
       // 可能是没收到「有人开始说话」：重取一次，把正在说的人显示出来。
       refreshState(getContext());
