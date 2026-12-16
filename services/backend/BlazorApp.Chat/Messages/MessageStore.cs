@@ -44,7 +44,11 @@ internal static class MessageStore
             FROM message msg
             LEFT JOIN chat_user sender ON sender.user_guid = msg.sender_guid
             LEFT JOIN chat_user recaller ON recaller.user_guid = msg.recalled_by
+            LEFT JOIN conversation_member viewer ON viewer.conversation_id = msg.conversation_id AND viewer.user_guid = $1
+                                                AND viewer.left_at IS NULL
+            -- 看的人看不到的那条（私聊里自己删掉的、打卡临时进群之前的），引用里也不带出原文。
             LEFT JOIN message reply ON reply.conversation_id = msg.conversation_id AND reply.seq = msg.reply_to_seq
+                                   AND reply.seq > coalesce(viewer.visible_after_seq, 0)
             LEFT JOIN chat_user reply_sender ON reply_sender.user_guid = reply.sender_guid
             {where}
             """,

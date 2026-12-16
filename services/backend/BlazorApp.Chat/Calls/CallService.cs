@@ -14,7 +14,7 @@ namespace BlazorApp.Chat.Calls;
 
 /// <summary>
 /// 通话的规则都在这里：谁能打给谁、响多久、谁在哪通电话里、什么时候算结束。声音和画面走 LiveKit，不经过这里。
-/// 双方都要有通话权限、在同一个门店群或普通群里。禁言不影响通话，不看在不在班（用户已定）。群里不留记录。
+/// 双方都要有通话权限、在同一个门店群或普通群里，或者两个人有私聊。禁言不影响通话，不看在不在班（用户已定）。群里和私聊里都不留记录。
 /// 改通话状态的操作排队执行（<see cref="LockAsync"/>）：同时接、同时挂、同时加人时，人数和结束条件不会算错。
 /// </summary>
 internal sealed class CallService(
@@ -308,7 +308,8 @@ internal sealed class CallService(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var rows = await connection.QueryAsync(
             """
-            SELECT c.id, c.conversation_id, conv.name, c.kind, c.started_by, me.state, c.end_reason, c.started_at, c.ended_at,
+            SELECT c.id, c.conversation_id, CASE WHEN conv.kind = 'direct' THEN '' ELSE conv.name END, c.kind, c.started_by, me.state,
+                   c.end_reason, c.started_at, c.ended_at,
                    greatest(me.joined_at, c.answered_at), me.left_at, others.guids, others.names, others.active,
                    c.ended_at IS NULL AND me.state NOT IN ('ringing', 'joined')
                        AND conv.dissolved_at IS NULL
@@ -713,7 +714,7 @@ internal sealed class CallService(
 
     private sealed record CallRow(
         Guid Id, Guid ConversationId, string ConversationName, string Kind, string StartedBy, DateTimeOffset StartedAt,
-        DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt, string? EndReason, List<LegRow> Legs)
+        DateTimeOffset? AnsweredAt, DateTimeOffset? EndedAt, string? EndReason, bool IsDirect, List<LegRow> Legs)
     {
         public int ActiveCount => Legs.Count(row => row.IsActive);
 
@@ -951,7 +952,7 @@ internal sealed class CallService(
             call.ConversationId, mine.InvitedBy ?? call.StartedBy,
             call.EndedAt == null
                 ? $"{caller} 叫你{(others.Count > 0 ? $"和 {string.Join("、", others.Take(3))}{(others.Count > 3 ? " 等人" : "")} " : "")}一起通话。还没结束，点开可以加入。"
-                : $"{caller} · {call.ConversationName}",
+                : call.IsDirect ? caller : $"{caller} · {call.ConversationName}",
             [userGuid],
             ignoreMuted: true,
             $"call:{call.Id:N}:{userGuid}",
@@ -987,7 +988,8 @@ internal sealed class CallService(
     private CallDto ToDto(CallRow call) => new(
         call.Id, call.ConversationId, call.ConversationName, call.Kind, new PersonDto(call.StartedBy, call.NameOf(call.StartedBy)),
         call.StartedAt, call.AnsweredAt, call.StartedAt + MaxDuration, call.Legs.Max(row => row.RingUntil), call.EndedAt, call.EndReason,
-        MaxParticipants,
+        // 私聊里只有两个人，加不了别人；App 看到上限是 2 就不显示「加人」。
+        call.IsDirect ? 2 : MaxParticipants,
         call.Legs.Select(row => new CallParticipant(
             row.UserGuid, row.DisplayName, row.State,
             row.InvitedBy == null ? null : new PersonDto(row.InvitedBy, call.NameOf(row.InvitedBy)))).ToList(),
@@ -1010,8 +1012,9 @@ internal sealed class CallService(
     {
         var rows = await connection.QueryAsync(
             $"""
-            SELECT c.id, c.conversation_id, conv.name, c.kind, c.started_by, c.started_at, c.answered_at, c.ended_at, c.end_reason,
-                   p.user_guid, u.display_name, p.state, p.invited_by, p.ring_until, p.device_id, p.last_seen_at
+            SELECT c.id, c.conversation_id, CASE WHEN conv.kind = 'direct' THEN '' ELSE conv.name END, c.kind, c.started_by, c.started_at,
+                   c.answered_at, c.ended_at, c.end_reason,
+                   p.user_guid, u.display_name, p.state, p.invited_by, p.ring_until, p.device_id, p.last_seen_at, conv.kind = 'direct'
             FROM call c
             JOIN conversation conv ON conv.id = c.conversation_id
             JOIN call_participant p ON p.call_id = c.id
@@ -1025,7 +1028,7 @@ internal sealed class CallService(
                 Call = new CallRow(
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
                     reader.GetFieldValue<DateTimeOffset>(5), reader.GetNullable<DateTimeOffset>(6), reader.GetNullable<DateTimeOffset>(7),
-                    reader.GetNullableString(8), []),
+                    reader.GetNullableString(8), reader.GetBoolean(16), []),
                 Leg = new LegRow(
                     reader.GetString(9), reader.GetString(10), reader.GetString(11), reader.GetNullableString(12),
                     reader.GetNullable<DateTimeOffset>(13), reader.GetNullableString(14), reader.GetNullable<DateTimeOffset>(15)),
@@ -1112,6 +1115,12 @@ internal sealed class CallService(
         if (access.Kind == ConversationKinds.Announcement)
         {
             throw ChatException.Forbidden("公司公告群里不能打电话");
+        }
+
+        // 私聊里发不了消息的人也打不了电话：对方停用、没开通群聊、有一边关掉了接收。
+        if (access.Direct?.Block is { } block)
+        {
+            throw ChatException.Forbidden(DirectState.Describe(block));
         }
     }
 

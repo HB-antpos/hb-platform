@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace BlazorApp.Chat.Tests.Infrastructure;
 
 /// <summary>整个服务，主后台换成假的。</summary>
-internal sealed class ChatApp(string connectionString, (string Key, string Value)? overrideSetting = null)
+internal sealed class ChatApp(string connectionString, params (string Key, string Value)[] overrideSettings)
     : WebApplicationFactory<Program>
 {
     public FakeMainApi MainApi { get; } = new();
@@ -31,9 +31,9 @@ internal sealed class ChatApp(string connectionString, (string Key, string Value
         builder.UseSetting("Chat:Call:LiveKitUrl", "wss://rtc.invalid");
         builder.UseSetting("Chat:Call:ApiKey", "hb-test");
         builder.UseSetting("Chat:Call:ApiSecret", "0123456789abcdef0123456789abcdef-call");
-        if (overrideSetting is { } setting)
+        foreach (var (key, value) in overrideSettings)
         {
-            builder.UseSetting(setting.Key, setting.Value);
+            builder.UseSetting(key, value);
         }
 
         builder.ConfigureServices(services =>

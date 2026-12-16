@@ -18,7 +18,8 @@ public sealed class ConversationService(
     /// <summary>一个群最多置顶几条。</summary>
     public const int MaxPins = 5;
 
-    /// <param name="all">总部列出全公司的群，包括自己不在的；那些群不带最后一条消息。</param>
+    /// <summary>私聊和群混在一起按时间排。没说过话的、自己刚删掉的私聊不列：最后一条的序号要大于自己看得到的起点。</summary>
+    /// <param name="all">总部列出全公司的群，包括自己不在的；那些群不带最后一条消息。别人的私聊不在里面，搜姓名也搜不出来。</param>
     public async Task<IReadOnlyList<ConversationSummary>> ListAsync(
         ChatUser user, string? keyword, bool all, CancellationToken cancellationToken)
     {
@@ -33,12 +34,16 @@ public sealed class ConversationService(
             connection,
             user,
             """
-            WHERE ($3 OR m.user_guid IS NOT NULL) AND c.dissolved_at IS NULL
-              AND ($2::text IS NULL OR c.name ILIKE $2 OR (c.kind <> 'announcement' AND EXISTS (
+            WHERE c.dissolved_at IS NULL
+              AND CASE WHEN c.kind = 'direct' THEN $4 AND m.user_guid IS NOT NULL AND c.last_seq > m.visible_after_seq
+                       ELSE $3 OR m.user_guid IS NOT NULL END
+              -- 私聊只按对方的名字搜：它的 name 列是占位的，按自己的名字搜会把所有私聊都搜出来。
+              AND ($2::text IS NULL OR (c.kind <> 'direct' AND c.name ILIKE $2) OR (c.kind <> 'announcement' AND EXISTS (
                   SELECT 1 FROM conversation_member o JOIN chat_user ou ON ou.user_guid = o.user_guid
-                  WHERE o.conversation_id = c.id AND o.left_at IS NULL AND ou.display_name ILIKE $2)))
+                  WHERE o.conversation_id = c.id AND o.left_at IS NULL AND ou.display_name ILIKE $2
+                    AND (c.kind <> 'direct' OR o.user_guid <> $1))))
             """,
-            [text == null ? null : DatabaseExtensions.ToLikePattern(text), all],
+            [text == null ? null : DatabaseExtensions.ToLikePattern(text), all, user.DirectScope != null],
             cancellationToken);
     }
 
@@ -52,9 +57,9 @@ public sealed class ConversationService(
                        SELECT 1 FROM message_mention mm
                        WHERE mm.user_guid = m.user_guid AND mm.conversation_id = c.id AND mm.seq > m.last_read_seq))
             FROM conversation_member m JOIN conversation c ON c.id = m.conversation_id
-            WHERE m.user_guid = $1 AND m.left_at IS NULL AND c.dissolved_at IS NULL
+            WHERE m.user_guid = $1 AND m.left_at IS NULL AND c.dissolved_at IS NULL AND ($2 OR c.kind <> 'direct')
             """,
-            [user.UserGuid],
+            [user.UserGuid, user.DirectScope != null],
             reader => new UnreadSummary(reader.GetInt64(0), reader.GetInt64(1)),
             cancellationToken))!;
     }
@@ -217,7 +222,10 @@ public sealed class ConversationService(
         var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
         if (!access.CanDissolve)
         {
-            throw ChatException.Forbidden(user.IsAdmin ? "公司公告群不能解散" : "只有管理员能解散群");
+            throw ChatException.Forbidden(
+                access.Direct != null ? "私聊不能解散，可以删除自己这边的聊天"
+                : user.IsAdmin ? "公司公告群不能解散"
+                : "只有管理员能解散群");
         }
 
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
@@ -248,8 +256,12 @@ public sealed class ConversationService(
         var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: true, cancellationToken);
         if (!access.CanAddMembers)
         {
-            throw ChatException.Forbidden(
-                access.Kind == ConversationKinds.Announcement ? "公司公告群不用拉人" : "只有店长及以上能拉人");
+            throw ChatException.Forbidden(access.Kind switch
+            {
+                ConversationKinds.Announcement => "公司公告群不用拉人",
+                ConversationKinds.Direct => "私聊不能加人，要多人聊请总部建群",
+                _ => "只有店长及以上能拉人",
+            });
         }
 
         // 已经在群里的人直接略过：两个店长同时拉同一个人，后一个也算成功。
@@ -317,7 +329,12 @@ public sealed class ConversationService(
         access.RequireMember();
         if (!access.CanLeave)
         {
-            throw ChatException.Forbidden(access.Kind == ConversationKinds.Store ? "门店群不能自己退出" : "公司公告群不能退出");
+            throw ChatException.Forbidden(access.Kind switch
+            {
+                ConversationKinds.Store => "门店群不能自己退出",
+                ConversationKinds.Direct => "私聊不能退出，可以删除自己这边的聊天",
+                _ => "公司公告群不能退出",
+            });
         }
 
         var message = await LeaveAsync(
@@ -736,7 +753,8 @@ public sealed class ConversationService(
                 access.CanSend(now), access.CanManage, access.CanAddMembers, access.CanLeave, access.CanDissolve, access.CanPin(now)),
             access.IsMuted(now) ? new MyMute(access.Mute!.Until, access.Mute.Intercom) : null,
             pins,
-            MaxPins);
+            MaxPins,
+            access.Direct is { } direct ? new DirectInfo(direct.Block, !direct.RefusedByMe, !direct.PeerIsManager) : null);
     }
 
     /// <summary>置顶的消息，新置顶的在前。打卡当天临时进群的人看不到进群之前的那些。</summary>
@@ -779,7 +797,7 @@ public sealed class ConversationService(
     {
         var rows = await connection.QueryAsync(
             $"""
-            SELECT c.id, c.kind, c.store_code, st.store_name, c.name, c.muted_all, m.user_guid IS NOT NULL,
+            SELECT c.id, c.kind, c.store_code, st.store_name, coalesce(peer.display_name, c.name), c.muted_all, m.user_guid IS NOT NULL,
                    c.last_seq, coalesce(m.last_read_seq, c.last_seq),
                    (SELECT min(mm.seq) FROM message_mention mm
                     WHERE mm.user_guid = m.user_guid AND mm.conversation_id = c.id AND mm.seq > m.last_read_seq),
@@ -791,10 +809,14 @@ public sealed class ConversationService(
                        ORDER BY o.joined_at, o.user_guid LIMIT 4) ELSE '{"{}"}' END,
                    coalesce((SELECT latest.created_at FROM message latest
                              WHERE latest.conversation_id = c.id AND latest.seq = c.last_seq), c.created_at),
-                   coalesce({MessageStore.UnreadCount}, 0)
+                   coalesce({MessageStore.UnreadCount}, 0),
+                   peer.user_guid, peer.is_admin, peer.can_manage_members, peer_stores.codes, peer_stores.names
             FROM conversation c
             LEFT JOIN conversation_member m ON m.conversation_id = c.id AND m.user_guid = $1 AND m.left_at IS NULL
             LEFT JOIN chat_store st ON st.store_code = c.store_code
+            -- 私聊的对方，其他会话没有。
+            LEFT JOIN chat_user peer ON peer.user_guid = CASE c.direct_user_a WHEN $1 THEN c.direct_user_b ELSE c.direct_user_a END
+            {DirectPeople.StoresOf("peer", "peer_stores")}
             {where}
             """,
             [user.UserGuid, .. args],
@@ -802,7 +824,12 @@ public sealed class ConversationService(
                 reader.GetGuid(0), reader.GetString(1), reader.GetNullableString(2), reader.GetNullableString(3), reader.GetString(4),
                 reader.GetBoolean(5), reader.GetBoolean(6), reader.GetInt64(7), reader.GetInt64(8),
                 reader.GetInt64(15), reader.GetNullable<long>(9), reader.GetBoolean(10), reader.GetBoolean(11),
-                reader.GetInt64(12), reader.GetFieldValue<string[]>(13), reader.GetFieldValue<DateTimeOffset>(14), null),
+                reader.GetInt64(12), reader.GetFieldValue<string[]>(13), reader.GetFieldValue<DateTimeOffset>(14), null,
+                reader.IsDBNull(16)
+                    ? null
+                    : new DirectPeer(
+                        reader.GetString(16), reader.GetString(4), reader.GetBoolean(17), reader.GetBoolean(17) || reader.GetBoolean(18),
+                        DirectPeople.ReadStores(reader, 19))),
             cancellationToken);
 
         // 最后一条消息现查，不另存摘要：撤回以后这里也立刻看不到内容。总部看自己不在的群时不带消息内容。

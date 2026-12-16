@@ -171,13 +171,15 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
     private static async Task ApplyMembershipAsync(
         NpgsqlConnection connection, string? userGuid, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        // 账号停用：移出所有群。只是收回「使用群聊」：退出公告群，其他群的位置留着，恢复权限后接着用。
+        // 账号停用：移出所有群。私聊不动：对方还要看得到以前的内容，账号再启用时也能接着聊，停用期间由发消息那一步拦住。
+        // 只是收回「使用群聊」：退出公告群，其他群的位置留着，恢复权限后接着用。
         await connection.ExecuteAsync(
             """
             UPDATE conversation_member m SET left_at = $2
             FROM chat_user u, conversation c
             WHERE u.user_guid = m.user_guid AND c.id = m.conversation_id AND m.left_at IS NULL
               AND ($1::text IS NULL OR m.user_guid = $1)
+              AND c.kind <> 'direct'
               AND (NOT u.is_enabled OR (c.kind = 'announcement' AND NOT u.can_use))
             """,
             [userGuid, now],

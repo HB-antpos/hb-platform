@@ -24,6 +24,9 @@ internal static class AuditLog
     /// <summary>总部查看了自己不在的群里的消息。</summary>
     public const string AdminViewed = "admin_viewed";
 
+    /// <summary>有人在服务器上调取了两个人的私聊。</summary>
+    public const string DirectExported = "direct_exported";
+
     public static Task WriteAsync(
         NpgsqlConnection connection,
         string actorGuid,

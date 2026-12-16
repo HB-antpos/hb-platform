@@ -23,7 +23,8 @@ public sealed class DirectoryQueries(NpgsqlDataSource dataSource)
         return await connection.QueryAsync(
             """
             SELECT u.user_guid, u.display_name, stores.codes, u.is_admin OR u.can_manage_members,
-                   EXISTS (SELECT 1 FROM conversation_member m
+                   -- 私聊除外：拿一个私聊的编号来问，不能告诉他里面是哪两个人。
+                   EXISTS (SELECT 1 FROM conversation_member m JOIN conversation c ON c.id = m.conversation_id AND c.kind <> 'direct'
                            WHERE m.conversation_id = $4::uuid AND m.user_guid = u.user_guid AND m.left_at IS NULL)
             FROM chat_user u
             CROSS JOIN LATERAL (SELECT ARRAY(SELECT s.store_code FROM chat_user_store s

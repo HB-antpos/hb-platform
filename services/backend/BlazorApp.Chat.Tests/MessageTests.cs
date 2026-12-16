@@ -170,6 +170,24 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task 看不到进群以前消息的人_别人引用那条时也看不到原文()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam", "ava");
+        await scenario.As("mia").SayAsync(group, "他来之前说的");
+        // 对讲里临时进群的人就是这样：只看得到某个序号以后的。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE conversation_member SET visible_after_seq = 2 WHERE conversation_id = '{group}' AND user_guid = 'liam'");
+        await scenario.As("mia").SayAsync(group, "就是这条", replyToSeq: 2);
+
+        async Task<JsonElement> ReplyAsync(string userGuid) =>
+            (await scenario.As(userGuid).GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().Last()
+            .GetProperty("replyTo");
+        Assert.Equal(JsonValueKind.Null, (await ReplyAsync("liam")).ValueKind);
+        Assert.Equal("他来之前说的", (await ReplyAsync("ava")).GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task 撤回权限_自己三十分钟内_店长不限时间并留记录()
     {
         await using var scenario = await ChatScenario.StartAsync();
