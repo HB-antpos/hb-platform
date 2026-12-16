@@ -5376,7 +5376,7 @@ function registerReportRoutes(
   register(
     transport,
     ["GET"],
-    "/react/v1/product-movement-report/store-options",
+    "/react/v1/mobile-reports/store-options",
     () => ({
       data: IOS_REVIEW_STORES.map((store) => ({
         storeCode: store.storeCode,
@@ -5627,18 +5627,14 @@ function registerReportRoutes(
     ["GET"],
     /^\/react\/v1\/dashboard\/(?:china-supplier-store-sales|supplier-store-sales)$/i,
     ({ query }) => {
-      const supplierCode =
-        query.get("supplierCodes")?.split(",")[0]?.trim() ||
-        reportSupplierFixtures[0]!.supplierCode;
-      const supplierIndex = Math.max(
-        0,
-        reportSupplierFixtures.findIndex(
-          (supplier) => supplier.supplierCode === supplierCode,
-        ),
-      );
-      const supplier =
-        reportSupplierFixtures[supplierIndex] ?? reportSupplierFixtures[0]!;
-      const items = IOS_REVIEW_STORES.map((store, index) => {
+      // 供应商可多选：与真实接口一致，按「供应商 × 分店」逐行返回；没传或都不认识时退回第一家。
+      const supplierCodes = new Set(getQueryValues(query, "supplierCodes"));
+      const matchedIndexes = reportSupplierFixtures
+        .map((_, index) => index)
+        .filter((index) => supplierCodes.has(reportSupplierFixtures[index]!.supplierCode));
+      const supplierIndexes = matchedIndexes.length > 0 ? matchedIndexes : [0];
+      const items = supplierIndexes.flatMap((supplierIndex) => IOS_REVIEW_STORES.map((store, index) => {
+        const supplier = reportSupplierFixtures[supplierIndex]!;
         const scale = 1 + supplierIndex * 0.04;
         const totalAmount = roundReportAmount((720 + index * 120) * scale);
         const compareTotalAmount = roundReportAmount((650 + index * 100) * scale);
@@ -5676,7 +5672,7 @@ function registerReportRoutes(
             compareTotalAmount / compareOrderCount,
           ),
         };
-      });
+      }));
       return {
         data: {
           ...freshReportMetadata(),
