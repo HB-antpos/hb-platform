@@ -400,6 +400,10 @@
       "name": "Use store intercom",
       "description": "In the app (Group Chat), use the intercom in your store group after clocking in. Also needs Use group chat."
     },
+    "Chat.Call": {
+      "name": "Video and voice calls",
+      "description": "In the app (Group Chat), make video and voice calls to people in the same group, and receive theirs. Both people need this permission. Also needs Use group chat."
+    },
     "SalesOrders.View": {
       "name": "View POS orders",
       "description": "In the app, view POS orders, lines and invoices by store, date and order type."

@@ -344,6 +344,8 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.Chat.ManageStoreGroup, "管理本店门店群", "群聊", "员工 App「群聊」- 管理本店的门店群：发群公告、设置全员禁言、撤回别人的消息"),
                 new(Permissions.Chat.Admin, "管理全部群聊", "群聊", "员工 App「群聊」- 建群、解散群，在公告群发言，查看和管理所有群；不能远程听门店对讲"),
                 new(Permissions.Chat.Intercom, "使用门店对讲", "群聊", "员工 App「群聊」- 打卡上班后在本店门店群里使用对讲，需同时拥有「使用群聊」"),
+                // 通话的码由版本号迁移 20261216.001 入库。
+                new(Permissions.Chat.Call, "视频和语音通话", "群聊", "员工 App「群聊」- 和同一个群里的人打视频、语音电话，也能接到别人打来的；双方都要有，需同时拥有「使用群聊」"),
                 new(Permissions.Cash.OverviewView, "查看现金管理", "分店财务", "移动端「现金」- 查看分店现金池余额、按日明细、存款与现金支出记录；店长只限自己关联的分店"),
                 new(Permissions.Cash.DepositCreate, "登记存银行", "分店财务", "移动端「现金」- 登记现金存银行并上传存单、选择纳入现金池的日结、录入期初现金与盘点"),
                 new(Permissions.Cash.ExpenseCreate, "录入现金支出", "分店财务", "移动端「现金」- 录入现金工资、现金购物、T2 与其他现金支出，录入即生效"),

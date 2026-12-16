@@ -119,7 +119,7 @@ public sealed class ChatIntegrationServiceTests : IDisposable
     // ------------------------------------------------------------------ 人员目录
 
     [Fact]
-    public async Task 目录_只含能用App的账号和启用的分店_带主分店标记和四个群聊权限()
+    public async Task 目录_只含能用App的账号和启用的分店_带主分店标记和群聊权限()
     {
         _host.AddUser("boss", "  Boss Name ", "s-1002");
         _host.AddUser("gone", "Gone", "s-1002");
@@ -132,6 +132,7 @@ public sealed class ChatIntegrationServiceTests : IDisposable
         Grant("staff", Permissions.Chat.Use);
         Grant("staff", Permissions.Chat.Intercom);
         Grant("boss", Permissions.Chat.ManageMembers);
+        Grant("boss", Permissions.Chat.Call);
 
         var directory = await Directory().GetDirectoryAsync(default);
 
@@ -139,7 +140,7 @@ public sealed class ChatIntegrationServiceTests : IDisposable
         Assert.Equal(["1002", "1003"], directory.Stores.Select(store => store.StoreCode));
         Assert.Equal(["boss", "staff"], directory.Users.Select(user => user.UserGuid));
         Assert.Equal("Boss Name", directory.Users[0].DisplayName);
-        Assert.Equal([Permissions.Chat.ManageMembers], directory.Users[0].Permissions);
+        Assert.Equal([Permissions.Chat.Call, Permissions.Chat.ManageMembers], directory.Users[0].Permissions.Order());
         Assert.Equal(
             [new ChatDirectoryUserStoreDto("1002", false), new ChatDirectoryUserStoreDto("1003", true)],
             directory.Users[1].Stores);
