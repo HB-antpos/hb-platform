@@ -987,12 +987,13 @@ export function buildProductReportProductParams(
 export async function fetchSupplierBranchBreakdown(
   kind: SupplierReportKind,
   query: ProductReportDateQuery,
-  supplierCode: string,
+  supplierCodes: readonly string[],
   options: ProductReportPollingOptions = {},
 ) {
   const apiClient = await getApiClient();
   const params = buildBaseParams(query);
-  params.append("supplierCodes", supplierCode);
+  // 传多个供应商时，接口按「分店 × 供应商」逐行返回，由调用方按分店合并。
+  supplierCodes.forEach((supplierCode) => params.append("supplierCodes", supplierCode));
   const endpoint =
     kind === "china"
       ? "/react/v1/dashboard/china-supplier-store-sales"

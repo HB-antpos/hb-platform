@@ -337,6 +337,7 @@ async function run() {
         growthNewLabel: "新增",
         costPendingLabel: "成本待补全",
         costNoActivityLabel: "无交易活动",
+        isLinked: false,
         onClose: () => sheetEvents.push("close"),
         onLinkFilter: (code: string) => sheetEvents.push(`link:${code}`),
       }),
@@ -415,13 +416,18 @@ async function run() {
         growthNewLabel: "新增",
         costPendingLabel: "成本待补全",
         costNoActivityLabel: "无交易活动",
+        isLinked: true,
         onClose: () => undefined,
-        onLinkFilter: () => undefined,
+        onLinkFilter: (code: string) => sheetEvents.push(`unlink:${code}`),
       }),
     );
     const codeOnlyTexts = texts();
     assert.equal(codeOnlyTexts.filter((text) => text.includes("HB196")).length, 1, "名称缺失时弹窗只在标题显示一次供应商代码");
     assert.ok(codeOnlyTexts.includes("2026-10-01 ~ 2026-10-21 · 全部分店"), "副标题只剩日期范围与分店范围，开头没有多余分隔符");
+    // 该供应商已在页面筛选里：同一个按钮改为取消筛选。
+    assert.ok(!codeOnlyTexts.includes(lookup("productReport.sheet.linkOnly")));
+    await act(() => all("Pressable").find((node) => textOf(node) === lookup("productReport.sheet.unlink"))!.props.onPress());
+    assert.equal(sheetEvents.at(-1), "unlink:HB196", "再点一次移出筛选");
   } finally {
     await act(() => root.render(React.createElement(React.Fragment)));
   }

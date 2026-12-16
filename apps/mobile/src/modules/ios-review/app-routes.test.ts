@@ -2360,6 +2360,13 @@ async function run() {
     "Rejected",
   );
 
+  const reportStoreOptions = await request("GET", "/react/v1/mobile-reports/store-options");
+  assert.equal(
+    reportStoreOptions.length,
+    IOS_REVIEW_STORES.length,
+    "营业额与商品报告都先取移动报表的分店选项，审核 mock 缺这条时两份报告都打不开",
+  );
+
   const supplierBranchPayload = await request("GET", "/react/v1/dashboard/supplier-store-sales");
   assert.equal(
     normalizeSupplierBranchReportSnapshot(supplierBranchPayload).isComplete,
@@ -2389,6 +2396,15 @@ async function run() {
     true,
     "供应商分店下钻必须提供当前期与同期成本、毛利原始字段",
   );
+  const multiSupplierBranchRows = normalizeSupplierBranchRows(
+    await request("GET", "/react/v1/dashboard/china-supplier-store-sales?supplierCodes=REV-SUP-002&supplierCodes=REV-SUP-001"),
+  );
+  assert.deepEqual(
+    [...new Set(multiSupplierBranchRows.map((row) => row.supplierCode))],
+    ["REV-SUP-001", "REV-SUP-002"],
+    "供应商多选时分店分解必须返回每一家所选供应商",
+  );
+  assert.equal(multiSupplierBranchRows.length, IOS_REVIEW_STORES.length * 2);
   assert.equal(supplierBranchRows[0]?.supplierCode, "REV-SUP-001");
   assert.equal(supplierBranchRows[0]?.revenue, 720);
   assert.equal(supplierBranchRows[0]?.totalQuantity, 24);
