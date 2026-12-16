@@ -42,6 +42,11 @@ assert.equal(buildQuotedBody(source, "new", "-- Sig"), "\n\n-- Sig");
 assert.equal(buildQuotedBody(source, "new", null), "");
 assert.ok(buildQuotedBody(source, "reply", null).endsWith("wrote:\n> l1\n> l2"));
 assert.ok(buildQuotedBody(source, "forward", "-- Sig").includes("---------- Forwarded message ----------"));
+// 引用行写当地时间，不写 UTC：收件人和门店多半在同一个城市。
+const localTime = { ...source, dateUtc: new Date(2026, 11, 16, 9, 32).toISOString() };
+assert.ok(buildQuotedBody(localTime, "reply", null).startsWith("\n\nOn Wed, 16 Dec 2026 at 9:32 am, Amy wrote:\n"));
+assert.ok(buildQuotedBody(localTime, "forward", null).includes("\nDate: Wed, 16 Dec 2026 at 9:32 am\n"));
+assert.ok(buildQuotedBody({ ...source, dateUtc: null }, "reply", null).startsWith("\n\nAmy wrote:\n"));
 
 // 展示辅助。
 assert.equal(displayMailSender({ name: " ", address: "a@x.com" }, "?"), "a@x.com");

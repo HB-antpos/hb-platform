@@ -38,4 +38,5 @@ export const mailKeys = {
   lists: (accountId: string) => ["mail", "list", accountId] as const,
   list: (accountId: string, folder: string, search: string) => ["mail", "list", accountId, folder, search] as const,
   detail: (accountId: string, folder: string, uid: string) => ["mail", "detail", accountId, folder, uid] as const,
+  translation: (accountId: string, folder: string, uid: string) => ["mail", "translation", accountId, folder, uid] as const,
 };

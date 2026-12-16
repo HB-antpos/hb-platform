@@ -20,7 +20,7 @@ namespace BlazorApp.Api.Tests;
 /// 邮件中英翻译：谁能翻、发给 Claude 什么、英文信怎么拼、数字对不上怎么办、日志里没有邮件内容。
 /// 假的 Claude 接口换在最底层，请求照样由官方 SDK 序列化，不连外网。邮件内容全是编的。
 /// </summary>
-public sealed class MailTranslationServiceTests : IDisposable
+public sealed partial class MailTranslationServiceTests : IDisposable
 {
     private const string ApiKey = "sk-ant-test-0123456789";
     private const string StoreAddress = "kotara@example.com";

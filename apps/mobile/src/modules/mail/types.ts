@@ -11,6 +11,8 @@ export interface MailAccount {
   lastFailureReason: string | null;
   pushEnabled: boolean;
   signature: string | null;
+  /** 这个邮箱能不能用中英翻译。没开放时读信、写信页都没有翻译。 */
+  canTranslate: boolean;
 }
 
 export interface MailFolder {

@@ -73,6 +73,21 @@ export function buildReplyRecipients(
   };
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * 引用行里的时间，如「Wed, 16 Dec 2026 at 9:32 am」。按手机所在的时区写：收件人多半在同一个城市，
+ * 写 UTC 会差十个小时，连日期都可能不对。星期和月份自己拼，不随手机语言变成中文。
+ */
+export function formatQuoteTime(dateUtc: string | null): string {
+  const date = new Date(dateUtc ?? "");
+  if (Number.isNaN(date.getTime())) return "";
+  const hour = date.getHours();
+  const time = `${hour % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")} ${hour < 12 ? "am" : "pm"}`;
+  return `${WEEKDAYS[date.getDay()]}, ${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()} at ${time}`;
+}
+
 /** 引用原文：回复每行前加 "> "；转发保留原文并附上原信头部。signature 放在引用之前。 */
 export function buildQuotedBody(
   detail: Pick<MailDetail, "from" | "to" | "dateUtc" | "subject" | "text">,
@@ -81,12 +96,11 @@ export function buildQuotedBody(
 ): string {
   const head = signature ? `\n\n${signature.trim()}` : "";
   if (mode === "new") return head;
-  const when = detail.dateUtc ? new Date(detail.dateUtc).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "";
-  const sender = formatMailAddress(detail.from);
+  const when = formatQuoteTime(detail.dateUtc);
   if (mode === "forward") {
     const lines = [
       "---------- Forwarded message ----------",
-      `From: ${sender}`,
+      `From: ${formatMailAddress(detail.from)}`,
       `Date: ${when}`,
       `Subject: ${detail.subject}`,
       `To: ${detail.to.map(formatMailAddress).join(", ")}`,
@@ -96,7 +110,9 @@ export function buildQuotedBody(
     return `${head}\n\n${lines.join("\n")}`;
   }
   const quoted = detail.text.split("\n").map((line) => `> ${line}`).join("\n");
-  return `${head}\n\nOn ${when}, ${sender} wrote:\n${quoted}`;
+  const sender = displayMailSender(detail.from, "");
+  const line = [when && `On ${when}`, sender].filter(Boolean).join(", ");
+  return `${head}\n\n${line} wrote:\n${quoted}`;
 }
 
 export function sumAttachmentBytes(attachments: readonly { sizeBytes: number }[]): number {
