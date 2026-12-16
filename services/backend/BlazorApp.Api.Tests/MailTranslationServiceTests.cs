@@ -1,16 +1,23 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using BlazorApp.Api.Controllers.React;
 using BlazorApp.Api.Features.Mail;
+using BlazorApp.Api.Interfaces;
+using BlazorApp.Api.Services;
 using BlazorApp.Chat.Translation;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Moq;
 using SqlSugar;
 using Xunit;
 
@@ -34,7 +41,7 @@ public sealed partial class MailTranslationServiceTests : IDisposable
     private readonly LogCollector _logs = new();
     private readonly MailOptions _options = new()
     {
-        Translation = new() { Enabled = true, ApiKey = ApiKey, Addresses = StoreAddress },
+        Translation = new() { Enabled = true, ApiKey = ApiKey, Addresses = StoreAddress, AdminOnly = false },
     };
     private TranslationLimits _limits = new(1000, TimeProvider.System);
 
@@ -89,6 +96,61 @@ public sealed partial class MailTranslationServiceTests : IDisposable
         }
 
         Assert.False(new MailOptions().Translation.Enabled);
+    }
+
+    [Fact]
+    public async Task 不配就只给管理员用_邮箱不在名单里管理员也不行()
+    {
+        _options.Translation.AdminOnly = new MailOptions().Translation.AdminOnly;
+        var boss = Mia with { IsAdmin = true, IsSuperAdmin = true };
+        // 旧口径下的仓库经理：分店不受限，但不是管理员。
+        var warehouse = Mia with { IsAdmin = true };
+        var accounts = new MailService(
+            _db, new NoGateway(), new NoProtector(), Options.Create(_options), TimeProvider.System);
+
+        Assert.True((await ViewAsync("store", actor: boss)).Success);
+        Assert.Equal(MailErrorCodes.TranslateNotAllowed, (await ViewAsync("mine", actor: boss)).ErrorCode);
+        Assert.Contains((await accounts.ListMyAccountsAsync(boss, default)).Data!, a => a is { Id: "store", CanTranslate: true });
+        foreach (var other in new[] { Mia, warehouse })
+        {
+            Assert.Equal(MailErrorCodes.TranslateNotAllowed, (await ViewAsync("store", actor: other)).ErrorCode);
+            Assert.DoesNotContain((await accounts.ListMyAccountsAsync(other, default)).Data!, a => a.CanTranslate);
+        }
+    }
+
+    [Theory]
+    [InlineData("Admin", true)]
+    [InlineData("管理员", true)]
+    [InlineData("WarehouseManager", false)]
+    [InlineData("StoreManager", false)]
+    public async Task 接口按角色认管理员_分店不受限的仓库经理不算(string role, bool expected)
+    {
+        MailActor? seen = null;
+        var mail = new Mock<IMailService>();
+        mail.Setup(service => service.ListMyAccountsAsync(It.IsAny<MailActor>(), It.IsAny<CancellationToken>()))
+            .Callback((MailActor actor, CancellationToken _) => seen = actor)
+            .ReturnsAsync(ApiResponse<List<MailAccountDto>>.OK([]));
+        var scope = new Mock<ICurrentUserManageableStoreScopeService>();
+        scope.Setup(service => service.GetScopeAsync())
+            .ReturnsAsync(new CurrentUserManageableStoreScope { IsAllowed = true, IsAdmin = true });
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(service => service.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object?>(), It.IsAny<string>()))
+            .ReturnsAsync(AuthorizationResult.Success());
+        var controller = new MailController(
+            mail.Object, Mock.Of<IMailTranslationService>(), Mock.Of<ICurrentUserService>(), scope.Object, authorization.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test")),
+                },
+            },
+        };
+
+        await controller.ListAccounts(default);
+        Assert.Equal((true, expected), (seen!.IsAdmin, seen.IsSuperAdmin));
     }
 
     [Fact]

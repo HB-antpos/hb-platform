@@ -20,6 +20,12 @@ public sealed record ChatUser(
     /// <summary>私聊对他开放时才有；空 = 现在不能用私聊。由 <see cref="Auth.ActiveChatUserHandler"/> 按配置补上，目录里没有这一项。</summary>
     public DirectScope? DirectScope { get; init; }
 
+    /// <summary>
+    /// 主后台的管理员角色。<see cref="IsAdmin"/> 只看 Chat.Admin 这个权限码，后台可以单独授给别人，所以还要看等级：
+    /// 主后台里管理员角色至少是 100，其他内置角色最高 80。
+    /// </summary>
+    public bool IsSuperAdmin => IsAdmin && RoleLevel >= 100;
+
     /// <summary>店长及以上。私聊里能找任何人，别人也不能关掉接收他的消息。</summary>
     public bool IsManager => IsAdmin || CanManageMembers;
 

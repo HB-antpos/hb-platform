@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using BlazorApp.Api.Features.Mail;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Services;
@@ -167,7 +168,8 @@ public sealed class MailController : ControllerBase
             scope.IsAllowed && scope.IsAdmin,
             scope.IsAllowed ? scope.StoreCodes : Array.Empty<string>(),
             canStore,
-            canPersonal);
+            canPersonal,
+            User.Claims.Any(claim => claim.Type == ClaimTypes.Role && Permissions.IsSuperAdminRole(claim.Value)));
     }
 
     private IActionResult ToActionResult<T>(ApiResponse<T> result) =>

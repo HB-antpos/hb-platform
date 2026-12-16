@@ -47,8 +47,9 @@ services:
       # 私聊。默认关；分店代码不填就是所有店。
       - Chat__Direct__Enabled=${HBCHAT_DIRECT_ENABLED:-false}
       - Chat__Direct__StoreCodes=${HBCHAT_DIRECT_STORE_CODES:-}
-      # 中英翻译，用 Claude 官方接口。默认关；没填密钥也等于关着。分店代码不填就是所有店。
+      # 中英翻译，用 Claude 官方接口。默认关；没填密钥也等于关着。默认只给管理员；放开以后分店代码不填就是所有店。
       - Chat__Translate__Enabled=${HBCHAT_TRANSLATE_ENABLED:-false}
+      - Chat__Translate__AdminOnly=${HBCHAT_TRANSLATE_ADMIN_ONLY:-true}
       - Chat__Translate__StoreCodes=${HBCHAT_TRANSLATE_STORE_CODES:-}
       - Chat__Translate__ApiKey=${HBCHAT_TRANSLATE_API_KEY:-}
       - Chat__Translate__Model=${HBCHAT_TRANSLATE_MODEL:-claude-sonnet-5-5}

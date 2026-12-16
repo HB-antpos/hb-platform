@@ -34,6 +34,9 @@ public sealed class MailOptions
     {
         public bool Enabled { get; set; }
 
+        /// <summary>只给管理员用。默认就是，漏配也不会放开；改成 false 才开给其他有邮件权限的人。名单照样要填。</summary>
+        public bool AdminOnly { get; set; } = true;
+
         /// <summary>开给哪些邮箱：填邮箱地址，逗号分隔；填 * 是所有接入的邮箱。不填就谁都不开，免得漏填时全部打开。</summary>
         public string? Addresses { get; set; }
 
@@ -46,8 +49,9 @@ public sealed class MailOptions
         /// <summary>全公司一天最多翻多少次，到了就停，第二天恢复。</summary>
         public int DailyLimit { get; set; } = 10_000;
 
-        public bool IsEnabledFor(string address) =>
+        public bool IsEnabledFor(MailActor actor, string address) =>
             Enabled && !string.IsNullOrWhiteSpace(ApiKey)
+            && (!AdminOnly || actor.IsSuperAdmin)
             && (Addresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Any(item => item == "*" || string.Equals(item, address, StringComparison.OrdinalIgnoreCase));
     }
