@@ -13,7 +13,7 @@ import { buildPrimaryNavigation } from "../navigation/primary-navigation";
 import { CHAT_USE_PERMISSION, canUseChat, filterChatRoutes, isChatPackageVersion } from "./access";
 import { ATTACHMENT_CONTENT_TYPES } from "./attachments";
 import { chatErrorKeyOfCode } from "./errors";
-import { MUTE_DURATIONS } from "./mute";
+import { MUTE_DURATIONS, RECALL_WINDOW_MS } from "./mute";
 import { normalizeConversationDetail } from "./normalize";
 import { CHAT_EVENTS } from "./realtime";
 import { buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
@@ -110,7 +110,10 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     assert.ok(punch.includes(`case "${value}":`) || punch.includes(`${value}: "`), `App 不认识打卡卡片 ${value}`);
   }
   assert.ok(backend("BlazorApp.Shared/Constants/Permissions.cs").includes(`"${CHAT_USE_PERMISSION}"`));
-  assert.match(serverFiles, /RecallWindow = TimeSpan\.FromMinutes\(2\)/, "撤回时限变了，mute.ts 的 RECALL_WINDOW_MS 和文案要一起改");
+  // 撤回时限：服务端、长按菜单、中英文提示里的分钟数要是同一个。
+  const recallMinutes = Number(serverFiles.match(/RecallWindow = TimeSpan\.FromMinutes\((\d+)\);/)?.[1]);
+  assert.equal(RECALL_WINDOW_MS, recallMinutes * 60_000, "撤回时限和服务端不一致");
+  for (const text of [zh.errors.recallExpired, en.errors.recallExpired]) assert.equal(Number(text.match(/\d+/)?.[0]), recallMinutes, text);
   assert.ok(serverFiles.includes(String(MAX_BODY_LENGTH)), "正文长度上限要和服务端一致");
   assert.ok(serverFiles.includes(`MaxNameLength = ${MAX_NAME_LENGTH}`) && serverFiles.includes(`MaxNoticeLength = ${MAX_NOTICE_LENGTH}`));
   for (const contentType of Object.values(ATTACHMENT_CONTENT_TYPES)) assert.ok(serverFiles.includes(`"${contentType}"`), contentType);

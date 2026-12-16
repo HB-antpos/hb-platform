@@ -170,16 +170,23 @@ public sealed class MessageTests
     }
 
     [Fact]
-    public async Task 撤回权限_自己两分钟内_店长不限时间并留记录()
+    public async Task 撤回权限_自己三十分钟内_店长不限时间并留记录()
     {
         await using var scenario = await ChatScenario.StartAsync();
         var storeGroup = await scenario.CreateStoreGroupAsync("mia", "liam", "ava");
         var group = await scenario.CreateGroupAsync("mia", "liam");
         var liam = scenario.As("liam");
+        var recent = (await liam.SayAsync(storeGroup, "还没到时限")).GetProperty("id").GetString();
         var old = (await liam.SayAsync(storeGroup, "旧消息")).GetProperty("id").GetString();
         var inGroup = (await liam.SayAsync(group, "普通群")).GetProperty("id").GetString();
-        await scenario.Database.ExecuteAsync("UPDATE message SET created_at = created_at - interval '3 minutes'");
+        // 都从发出的时间往前挪：加上跑测试用掉的一点时间，挪 30 分钟的刚好过时限；没到的那条留半分钟，免得机器慢时误报。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE message SET created_at = created_at - CASE WHEN id = '{recent}' THEN interval '29 minutes 30 seconds' ELSE interval '30 minutes' END");
 
+        // 自己撤回自己的不进管理操作记录，下面查记录时只有店长那一条。
+        var recalled = await liam.PostAsync($"messages/{recent}/recall");
+        Assert.Equal(JsonValueKind.Null, recalled.GetProperty("body").ValueKind);
+        Assert.Equal("Liam", recalled.GetProperty("recalledBy").GetProperty("displayName").GetString());
         await liam.FailAsync(HttpMethod.Post, $"messages/{old}/recall", null, HttpStatusCode.Conflict, ChatErrorCodes.RecallExpired);
         await scenario.As("ava").FailAsync(HttpMethod.Post, $"messages/{old}/recall", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
         // 店长只管自己店的门店群，普通群里不能撤别人的。

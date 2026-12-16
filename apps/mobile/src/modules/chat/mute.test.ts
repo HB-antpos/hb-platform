@@ -127,7 +127,10 @@ test("长按消息：能置顶的多一项置顶，已置顶的是取消置顶�
   const member = detailOf();
   assert.deepEqual(actions(old(1), member), ["reply", "mention", "copy"]);
   assert.deepEqual(actions(recent(2, { sender: ME }), member), ["reply", "copy", "recall"]);
-  assert.deepEqual(actions(old(2, { sender: ME }), member), ["reply", "copy"], "过了 2 分钟不能撤回");
+  // 自己的消息 30 分钟内能撤回，到点就没有了。
+  const sentAgo = (ms: number) => old(2, { sender: ME, createdAt: new Date(NOW.getTime() - ms).toISOString() });
+  assert.deepEqual(actions(sentAgo(30 * 60_000 - 1), member), ["reply", "copy", "recall"], "差一点到 30 分钟");
+  assert.deepEqual(actions(sentAgo(30 * 60_000), member), ["reply", "copy"], "到了 30 分钟");
   assert.deepEqual(actions(old(3, { kind: "image", body: null }), member), ["reply", "mention"]);
   assert.deepEqual(actions(old(1), undefined), ["copy"], "群信息还没取回来");
 

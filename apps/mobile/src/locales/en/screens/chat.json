@@ -167,7 +167,7 @@
     "conversationNotFound": "The group was closed, or you are no longer a member",
     "messageNotFound": "This message no longer exists",
     "sendNotAllowed": "You can't post right now",
-    "recallExpired": "Messages can only be recalled within 2 minutes",
+    "recallExpired": "Messages can only be recalled within 30 minutes",
     "tooManyRequests": "You're sending too fast. Wait a few seconds",
     "generic": "That didn't work. Please try again",
     "invalidRequest": "Something isn't valid. Check and try again",
