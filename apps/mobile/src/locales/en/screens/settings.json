@@ -497,6 +497,8 @@
     "dataRights": "Data rights",
     "dataRightsExpand": "Show data rights details",
     "dataRightsCollapse": "Hide data rights details",
-    "networkTestSummary": "Test internet, server and download speed, with a copyable report"
+    "networkTestSummary": "Test internet, server and download speed, with a copyable report",
+    "callCheck": "Incoming call check",
+    "callCheckSummary": "Look here if your locked phone doesn't ring"
   }
 }

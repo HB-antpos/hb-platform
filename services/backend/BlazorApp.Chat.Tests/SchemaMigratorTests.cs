@@ -23,7 +23,7 @@ public sealed class SchemaMigratorTests
         Assert.Equal(all[^1], await migrator.CheckAsync());
 
         Assert.Equal(
-            "attachment,audit_log,chat_store,chat_user,chat_user_store,conversation,conversation_member,intercom_choice,intercom_session,intercom_talk_log,message,message_mention,message_pin,push_throttle,schema_migration,store_roster",
+            "attachment,audit_log,call,call_device,call_participant,chat_store,chat_user,chat_user_store,conversation,conversation_member,intercom_choice,intercom_session,intercom_talk_log,message,message_mention,message_pin,push_throttle,schema_migration,store_roster",
             await database.ScalarAsync<string>(
                 "SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'"));
     }

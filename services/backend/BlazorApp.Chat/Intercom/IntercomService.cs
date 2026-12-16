@@ -452,7 +452,8 @@ internal sealed class IntercomService(
 
         var others = await connection.QueryAsync(
             """
-            SELECT s.user_guid, s.push_kind, s.push_token, s.push_sandbox, u.display_name
+            SELECT s.user_guid, s.push_kind, s.push_token, s.push_sandbox, u.display_name,
+                   EXISTS (SELECT 1 FROM call_participant p WHERE p.user_guid = s.user_guid AND p.state = 'joined')
             FROM intercom_session s JOIN chat_user u ON u.user_guid = s.user_guid
             WHERE s.store_code = $1 AND s.ended_at IS NULL AND s.id <> $2
             """,
@@ -462,6 +463,7 @@ internal sealed class IntercomService(
                 UserGuid = reader.GetString(0),
                 DisplayName = reader.GetString(4),
                 Target = reader.IsDBNull(1) ? null : new IntercomPushTarget(reader.GetString(1), reader.GetString(2), reader.GetBoolean(3)),
+                InCall = reader.GetBoolean(5),
             },
             cancellationToken);
 
@@ -473,7 +475,16 @@ internal sealed class IntercomService(
             recipient = others.Count > 0
                 ? new PersonDto(others[0].UserGuid, others[0].DisplayName)
                 : throw new ChatException(StatusCodes.Status409Conflict, ChatErrorCodes.IntercomTargetOffline, "对方没开对讲");
+            if (others[0].InCall)
+            {
+                // 要告诉说话的人，不然他以为对方听到了。
+                throw new ChatException(
+                    StatusCodes.Status409Conflict, ChatErrorCodes.IntercomTargetInCall, $"{others[0].DisplayName} 正在通话，听不到对讲");
+            }
         }
+
+        // 正在视频或语音通话的人听不到对讲：不叫醒他，免得抢走通话的声音。
+        others = others.Where(other => !other.InCall).ToList();
 
         var (talk, mine, isNew) = floor.TryStart(
             session.StoreCode, session.ConversationId, session.Id, session.UserGuid, session.DisplayName, recipient, others.Count, now);

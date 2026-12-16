@@ -2,12 +2,12 @@
   "expo": {
     "name": "HB",
     "slug": "hbweb-expo",
-    "version": "1.0.17",
+    "version": "1.0.18",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "hbwebexpo",
     "userInterfaceStyle": "light",
-    "runtimeVersion": "1.0.17",
+    "runtimeVersion": "1.0.18",
     "updates": {
       "url": "https://u.expo.dev/3b37541e-6191-460d-9a57-fe6691e206cf"
     },
@@ -24,14 +24,14 @@
       "bundleIdentifier": "com.hbweb.expo",
       "appleTeamId": "3SV4A23SVW",
       "infoPlist": {
-        "NSCameraUsageDescription": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-        "NSMicrophoneUsageDescription": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
+        "NSCameraUsageDescription": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, record silent advertisement videos, and show you to colleagues on video calls",
+        "NSMicrophoneUsageDescription": "Allow HB to record voice messages, talk on the store intercom while you hold the talk button, and talk to colleagues on voice and video calls",
         "NSPhotoLibraryUsageDescription": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
         "NSBluetoothAlwaysUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
         "NSBluetoothPeripheralUsageDescription": "Used to scan and connect Bluetooth receipt printers, label printers and barcode scanners",
         "NSLocationWhenInUseUsageDescription": "Used to verify sign-in and attendance punches with your current precise location",
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["push-to-talk", "audio"]
+        "UIBackgroundModes": ["push-to-talk", "audio", "voip"]
       },
       "entitlements": {
         "com.apple.developer.push-to-talk": true
@@ -167,9 +167,9 @@
       }
     },
     "android": {
-      "runtimeVersion": "1.0.17",
+      "runtimeVersion": "1.0.18",
       "package": "com.hbweb.expo",
-      "versionCode": 17,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#E53935",
@@ -190,7 +190,15 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
+        "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+        "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+        "android.permission.MANAGE_OWN_CALLS",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        "android.permission.WAKE_LOCK"
       ]
     },
     "plugins": [
@@ -208,8 +216,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
+          "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, record silent advertisement videos, and show you to colleagues on video calls",
+          "microphonePermission": "Allow HB to record voice messages, talk on the store intercom while you hold the talk button, and talk to colleagues on voice and video calls",
           "recordAudioAndroid": false
         }
       ],
@@ -217,8 +225,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Allow HB to select employee profile media, business attachments, and advertisement photos or videos",
-          "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, and record silent advertisement videos",
-          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button"
+          "cameraPermission": "Allow HB to scan barcodes, take photos for inventory, leave requests and employee profiles, record silent advertisement videos, and show you to colleagues on video calls",
+          "microphonePermission": "Allow HB to record voice messages, talk on the store intercom while you hold the talk button, and talk to colleagues on voice and video calls"
         }
       ],
       [
@@ -238,11 +246,12 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow HB to record voice messages and talk on the store intercom while you hold the talk button",
+          "microphonePermission": "Allow HB to record voice messages, talk on the store intercom while you hold the talk button, and talk to colleagues on voice and video calls",
           "recordAudioAndroid": true,
           "enableBackgroundPlayback": false
         }
       ],
+      "@livekit/react-native-expo-plugin",
       "expo-localization",
       [
         "expo-screen-orientation",

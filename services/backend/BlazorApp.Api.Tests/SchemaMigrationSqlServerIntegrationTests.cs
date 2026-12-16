@@ -2569,6 +2569,31 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 群聊通话权限码_权限表不存在也能跑_只入库一次_缺码或被软删都会被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync() => Assert.Equal(53222, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql))).Number);
+
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        await AssertVerifyFailsAsync();
+
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql);
+        var row = Assert.Single(await mainDb.Queryable<SysPermission>().ToListAsync());
+        Assert.Equal(("Chat.Call", "群聊"), (row.Code, row.Category));
+
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'Chat.Call';");
+        await AssertVerifyFailsAsync();
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

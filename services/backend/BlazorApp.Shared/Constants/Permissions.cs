@@ -399,7 +399,7 @@ namespace BlazorApp.Shared.Constants
 
         /// <summary>
         /// 员工 App 群聊与对讲（迁移 20261214.001 入库，不授予任何角色）。群和消息在独立的群聊服务里，
-        /// 主后台只负责授权：前四个码随人员目录同步过去，Intercom 在查「是否在班」时一起返回，收回后一两分钟内就能关掉对讲。
+        /// 主后台只负责授权：除 Intercom 外的码随人员目录同步过去，Intercom 在查「是否在班」时一起返回，收回后一两分钟内就能关掉对讲。
         /// </summary>
         public static class Chat
         {
@@ -410,6 +410,12 @@ namespace BlazorApp.Shared.Constants
 
             /// <summary>使用本店对讲，还要同时有 <see cref="Use"/>。单独一个码，对讲出问题时可以只关对讲、不影响群聊。</summary>
             public const string Intercom = "Chat.Intercom";
+
+            /// <summary>
+            /// 和群里的人视频、语音通话，打和接都要有，还要同时有 <see cref="Use"/>（迁移 20261216.001 入库）。
+            /// 单独一个码，通话出问题时可以只关通话、不影响群聊和对讲。
+            /// </summary>
+            public const string Call = "Chat.Call";
         }
 
         /// <summary>

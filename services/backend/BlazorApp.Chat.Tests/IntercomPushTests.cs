@@ -54,6 +54,24 @@ public sealed class IntercomPushTests
     }
 
     [Fact]
+    public async Task 苹果_来电推送_类型和主题不同_响到什么时候就留到什么时候()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var time = new Infrastructure.ManualTimeProvider(DateTimeOffset.UtcNow);
+        var handler = new Recorder(_ => new HttpResponseMessage(HttpStatusCode.OK));
+
+        Assert.True(await Apns(handler, time, key).SendVoipAsync(
+            DeviceToken, sandbox: false, new Dictionary<string, string> { ["hbCall"] = "incoming" }, time.Now.AddSeconds(45),
+            CancellationToken.None));
+
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal(("com.hbweb.expo.voip", "voip", "10"), (
+            sent.Headers["apns-topic"], sent.Headers["apns-push-type"], sent.Headers["apns-priority"]));
+        Assert.Equal(time.Now.AddSeconds(45).ToUnixTimeSeconds().ToString(), sent.Headers["apns-expiration"]);
+        Assert.Equal("incoming", sent.Body.GetProperty("hbCall").GetString());
+    }
+
+    [Fact]
     public async Task 苹果_被拒或没配置都算没发出去_不抛异常()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

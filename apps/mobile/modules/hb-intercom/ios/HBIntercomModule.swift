@@ -91,7 +91,7 @@ public class HBIntercomModule: Module {
   }
 }
 
-/// 对讲频道管理器必须在 App 启动那一刻就建好：锁屏时系统把 App 从后台拉起来处理推送，
+/// 对讲频道管理器和来电推送都必须在 App 启动那一刻就登记好：锁屏时系统把 App 从后台拉起来处理推送，
 /// 这时候可能没有界面、JS 也没跑，等模块被 JS 加载就来不及了。
 public class HBIntercomAppDelegateSubscriber: ExpoAppDelegateSubscriber {
   public func application(
@@ -99,6 +99,7 @@ public class HBIntercomAppDelegateSubscriber: ExpoAppDelegateSubscriber {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     HBIntercomEngine.shared.setup()
+    HBCallCenter.shared.setup()
     return true
   }
 }

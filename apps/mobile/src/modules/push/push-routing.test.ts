@@ -225,4 +225,16 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
   assert.ok(detail.href.startsWith(`${POS_MESSAGES_ROUTES.detail}?`));
 }
 
+// 群聊：未接来电去通话记录，新消息进那个群；编号不合法时落收件箱，不拼进路径。
+{
+  const conversationId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const missedCallId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  assert.deepEqual(resolvePushTarget("chat.message", { conversationId, missedCallId }), { kind: "chat", href: "/chat/calls" });
+  assert.deepEqual(resolvePushTarget("chat.message", { conversationId }), { kind: "chat", href: `/chat/room?id=${conversationId}` });
+  assert.deepEqual(resolvePushTarget("chat.message", { conversationId, missedCallId: "x" }), { kind: "chat", href: `/chat/room?id=${conversationId}` });
+  for (const bad of [undefined, null, "x", {}, { conversationId: 42 }, { conversationId: [conversationId] }, { conversationId: "../settings" }]) {
+    assert.deepEqual(resolvePushTarget("chat.message", bad), INBOX, `data=${JSON.stringify(bad)} 落到收件箱`);
+  }
+}
+
 console.log("push-routing.test.ts: ok");

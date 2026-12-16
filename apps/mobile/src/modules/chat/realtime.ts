@@ -17,6 +17,9 @@ export const CHAT_EVENTS = [
   "intercomPresence",
   "intercomTalk",
   "intercomTalkEnded",
+  // 有人打来、通话里的人有变化，由 call-runtime.ts 处理。
+  "callIncoming",
+  "callChanged",
 ] as const;
 export type ChatEventName = (typeof CHAT_EVENTS)[number];
 

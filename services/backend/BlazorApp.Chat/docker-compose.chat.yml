@@ -37,6 +37,13 @@ services:
       - Chat__Intercom__Apns__BundleId=${HBCHAT_APNS_BUNDLE_ID:-}
       - Chat__Intercom__Apns__PrivateKey=${HBCHAT_APNS_PRIVATE_KEY:-}
       - Chat__Intercom__Fcm__ServiceAccount=${HBCHAT_FCM_SERVICE_ACCOUNT:-}
+      # 视频和语音通话。地址、密钥名、密钥都不填就没有通话，别的不受影响；填一半或填错会拒绝启动。
+      # 叫醒锁屏手机用的是上面对讲那两组推送。
+      - Chat__Call__LiveKitUrl=${HBCHAT_CALL_LIVEKIT_URL:-}
+      - Chat__Call__ApiKey=${HBCHAT_CALL_API_KEY:-}
+      - Chat__Call__ApiSecret=${HBCHAT_CALL_API_SECRET:-}
+      - Chat__Call__Enabled=${HBCHAT_CALL_ENABLED:-true}
+      - Chat__Call__MaxParticipants=${HBCHAT_CALL_MAX_PARTICIPANTS:-6}
     networks: [default, database]
     depends_on:
       postgres:

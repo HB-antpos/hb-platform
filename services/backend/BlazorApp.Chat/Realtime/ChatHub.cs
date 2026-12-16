@@ -53,6 +53,12 @@ public static class ChatEvents
     public const string IntercomTalk = "intercomTalk";
 
     public const string IntercomTalkEnded = "intercomTalkEnded";
+
+    /// <summary>有人打给我。内容是通话和只管这一通的令牌。锁屏时另走推送，App 按通话编号去重。</summary>
+    public const string CallIncoming = "callIncoming";
+
+    /// <summary>我参加或被叫过的通话有变化：有人接了、走了、拒接、整通结束。内容是这通电话现在的样子。</summary>
+    public const string CallChanged = "callChanged";
 }
 
 public sealed record ConversationEvent(Guid ConversationId);

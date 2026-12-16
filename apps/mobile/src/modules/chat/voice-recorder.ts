@@ -4,7 +4,7 @@ import { MAX_VOICE_MS, MIN_VOICE_MS } from "./attachments";
 
 const TICK_MS = 200;
 
-export type VoiceProblem = "voice.permissionDenied" | "voice.permissionGranted" | "voice.tooShort" | "voice.failed";
+export type VoiceProblem = "voice.permissionDenied" | "voice.permissionGranted" | "voice.tooShort" | "voice.failed" | "call.errors.duringCall";
 
 export interface VoiceRecorderState {
   /** 准备麦克风也算在录，界面上马上有反应。 */

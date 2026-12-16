@@ -1,5 +1,6 @@
 using BlazorApp.Chat.Attachments;
 using BlazorApp.Chat.Auth;
+using BlazorApp.Chat.Calls;
 using BlazorApp.Chat.Conversations;
 using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.Intercom;
@@ -13,7 +14,7 @@ internal static class ChatEndpoints
 {
     public static void Map(RouteGroupBuilder v1)
     {
-        v1.MapGet("/me", (HttpContext http) =>
+        v1.MapGet("/me", (HttpContext http, CallService calls) =>
         {
             var user = http.GetChatUser();
             return ChatResponse.Ok(new
@@ -25,6 +26,9 @@ internal static class ChatEndpoints
                 user.CanManageMembers,
                 user.CanManageStoreGroup,
                 user.IsAdmin,
+                // 没配置或者关了总开关时也是 false，App 里就没有通话按钮。
+                CanCall = calls.CanCall(user),
+                CallMaxParticipants = calls.MaxParticipants,
             });
         });
         v1.MapGet("/unread-summary", async (HttpContext http, ConversationService service, CancellationToken ct) =>
@@ -116,5 +120,6 @@ internal static class ChatEndpoints
             ChatResponse.Ok(await service.GetUrlAsync(http.GetChatUser(), id, ct)));
 
         IntercomEndpoints.MapApp(v1);
+        CallEndpoints.MapApp(v1);
     }
 }

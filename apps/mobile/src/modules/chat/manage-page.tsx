@@ -22,8 +22,10 @@ export function useGoBack() {
 }
 
 /** 带群编号的页面：先确认能用群聊、群还在，再画内容。换群或换账号时整页重来。 */
-export function ConversationPage({ title, right, children }: {
+export function ConversationPage({ title, subtitle, closes, right, children }: {
   title: string;
+  subtitle?: (detail: ConversationDetail) => string;
+  closes?: boolean;
   right?: (detail: ConversationDetail) => ReactNode;
   children: (detail: ConversationDetail) => ReactNode;
 }) {
@@ -32,7 +34,9 @@ export function ConversationPage({ title, right, children }: {
   const myGuid = useMyGuid();
   const conversationId = normalizeConversationId(useLocalSearchParams<{ id?: string }>().id);
   return allowed && conversationId ? (
-    <LoadedPage key={`${myGuid}:${conversationId}`} conversationId={conversationId} title={title} right={right}>{children}</LoadedPage>
+    <LoadedPage key={`${myGuid}:${conversationId}`} conversationId={conversationId} title={title} subtitle={subtitle} closes={closes} right={right}>
+      {children}
+    </LoadedPage>
   ) : (
     <PlainPage title={title}>
       <EmptyState title={allowed ? t("room.gone") : t("notAllowed")} />
@@ -40,7 +44,7 @@ export function ConversationPage({ title, right, children }: {
   );
 }
 
-function LoadedPage({ conversationId, title, right, children }: Parameters<typeof ConversationPage>[0] & { conversationId: string }) {
+function LoadedPage({ conversationId, title, subtitle, closes, right, children }: Parameters<typeof ConversationPage>[0] & { conversationId: string }) {
   const { t } = useAppTranslation(["chat", "common"]);
   const { data, error, refetch } = useConversationDetail(conversationId);
   if (isConversationGone(error)) {
@@ -51,7 +55,7 @@ function LoadedPage({ conversationId, title, right, children }: Parameters<typeo
     );
   }
   return (
-    <PlainPage title={title} right={data && right?.(data)}>
+    <PlainPage title={title} subtitle={data && subtitle?.(data)} closes={closes} right={data && right?.(data)}>
       {data ? (
         children(data)
       ) : error ? (
@@ -66,11 +70,17 @@ function LoadedPage({ conversationId, title, right, children }: Parameters<typeo
   );
 }
 
-export function PlainPage({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+export function PlainPage({ title, subtitle, closes, right, children }: {
+  title: string;
+  subtitle?: string;
+  closes?: boolean;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <ChatPage>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ChatHeader title={title} onBack={useGoBack()} right={right} />
+        <ChatHeader title={title} subtitle={subtitle} closes={closes} onBack={useGoBack()} right={right} />
         {children}
       </KeyboardAvoidingView>
     </ChatPage>

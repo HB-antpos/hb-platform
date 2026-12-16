@@ -1,4 +1,5 @@
 using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Calls;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
 using Microsoft.AspNetCore.Hosting;
@@ -18,11 +19,18 @@ internal sealed class ChatApp(string connectionString, (string Key, string Value
 
     public FakeIntercomWake Wake { get; } = new();
 
+    public FakeCallMedia CallMedia { get; } = new();
+
+    public FakeCallWake CallWake { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("Chat:Database:ConnectionString", connectionString);
         builder.UseSetting("Chat:MainApi:BaseUrl", "http://main.invalid:5002");
         builder.UseSetting("Chat:MainApi:Token", "hbsvc_test");
+        builder.UseSetting("Chat:Call:LiveKitUrl", "wss://rtc.invalid");
+        builder.UseSetting("Chat:Call:ApiKey", "hb-test");
+        builder.UseSetting("Chat:Call:ApiSecret", "0123456789abcdef0123456789abcdef-call");
         if (overrideSetting is { } setting)
         {
             builder.UseSetting(setting.Key, setting.Value);
@@ -36,6 +44,10 @@ internal sealed class ChatApp(string connectionString, (string Key, string Value
             services.AddSingleton<IChatObjectStore>(ObjectStore);
             services.RemoveAll<IIntercomWake>();
             services.AddSingleton<IIntercomWake>(Wake);
+            services.RemoveAll<ICallMedia>();
+            services.AddSingleton<ICallMedia>(CallMedia);
+            services.RemoveAll<ICallWake>();
+            services.AddSingleton<ICallWake>(CallWake);
         });
     }
 }

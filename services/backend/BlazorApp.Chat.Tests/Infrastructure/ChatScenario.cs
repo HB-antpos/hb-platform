@@ -10,12 +10,13 @@ namespace BlazorApp.Chat.Tests.Infrastructure;
 /// <summary>
 /// 一个跑起来的群聊服务，已经有两家店和六个人。令牌写成「账号.x.y」，假的主后台据此认人。
 /// 1001 = Kotara，1002 = Glendale。hq 是总部；mia 是 1001 店长；noah 是 1002 店长；liam、ava 是 1001 店员；zoe 是 1002 店员。
-/// 角色等级照主后台的默认值：总部 100，店长 70，店员 30。
+/// 角色等级照主后台的默认值：总部 100，店长 70，店员 30。除了 zoe 都有通话权限。
 /// </summary>
 internal sealed class ChatScenario : IAsyncDisposable
 {
     private const string Use = "Chat.Use";
-    private static readonly string[] ManagerPermissions = [Use, "Chat.ManageMembers", "Chat.ManageStoreGroup"];
+    private const string Call = "Chat.Call";
+    private static readonly string[] ManagerPermissions = [Use, Call, "Chat.ManageMembers", "Chat.ManageStoreGroup"];
 
     private ChatScenario(ChatTestDatabase database, (string Key, string Value)? setting)
     {
@@ -31,8 +32,8 @@ internal sealed class ChatScenario : IAsyncDisposable
             User("hq", "HQ", [], [.. ManagerPermissions, "Chat.Admin"], 100),
             User("mia", "Mia", ["1001"], ManagerPermissions, 70),
             User("noah", "Noah", ["1002"], ManagerPermissions, 70),
-            User("liam", "Liam", ["1001"], [Use], 30),
-            User("ava", "Ava", ["1001"], [Use], 30),
+            User("liam", "Liam", ["1001"], [Use, Call], 30),
+            User("ava", "Ava", ["1001"], [Use, Call], 30),
             User("zoe", "Zoe", ["1002"], [Use], 30),
         ]);
 
@@ -73,6 +74,26 @@ internal sealed class ChatScenario : IAsyncDisposable
     {
         var opened = await As(userGuid).PostAsync("intercom/open", new { deviceId, platform });
         return new IntercomDevice(App.CreateClient(), opened.GetProperty("sessionToken").GetString()!, opened.GetProperty("state"));
+    }
+
+    /// <summary>登记一台能响的手机，像新版 App 登录后那样。</summary>
+    public async Task RegisterPhoneAsync(params string[] userGuids)
+    {
+        foreach (var userGuid in userGuids)
+        {
+            await As(userGuid).PutAsync("calls/device", new
+            {
+                deviceId = $"{userGuid}-phone", platform = "android", pushKind = "fcm", pushToken = $"fcm-token-0123456789-{userGuid}",
+            });
+        }
+    }
+
+    /// <summary>锁屏时的原生层：带着通话令牌（或等来电令牌）调 <c>calls/rt</c> 下的接口。</summary>
+    public ChatClient OnCall(string token, string scheme = "Call")
+    {
+        var http = App.CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(scheme, token);
+        return new ChatClient(http);
     }
 
     public async Task<string> CreateGroupAsync(params string[] members) =>

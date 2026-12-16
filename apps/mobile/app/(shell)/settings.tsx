@@ -121,6 +121,8 @@ import { useOfflineCatalogStore } from "@/modules/product-maintenance/offline-ca
 import { useStores } from "@/modules/shop/use-stores";
 import { useIsTemporaryRoute } from "@/modules/navigation/store";
 import { NETWORK_TEST_ROUTE, useNetworkTestAvailable } from "@/modules/network-test";
+import { CHAT_ROUTES } from "@/modules/chat/routes";
+import { useCanCall } from "@/modules/chat/use-call";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 
 function resolveDeviceStatusText(
@@ -423,6 +425,7 @@ function PrinterDeviceList({
 export default function Settings() {
   const router = useRouter();
   const networkTestAvailable = useNetworkTestAvailable();
+  const canCall = useCanCall();
   // 「更多设置」是同一个设置路由的另一种视图（?view=more）：这样诊断、服务器设置等弹层的状态与处理函数都留在本组件里，
   // 手势返回 / 安卓返回键也自然回到设置首页。
   const { view: viewParam } = useLocalSearchParams<{ view?: string | string[] }>();
@@ -1301,6 +1304,18 @@ export default function Settings() {
                 onPress={() => router.push(NETWORK_TEST_ROUTE as Parameters<typeof router.push>[0])}
                 accessibilityLabel={t("networkTest:entry")}
                 testID="settings-network-test"
+              />
+            ) : null}
+            {/* 来电检查：锁屏收不到视频 / 语音来电时看这里；没有通话权限、安装包不带通话时不显示。 */}
+            {canCall ? (
+              <SettingsRow
+                divider
+                icon="phone-ring-outline"
+                title={t("more.callCheck")}
+                subtitle={t("more.callCheckSummary")}
+                onPress={() => router.push(CHAT_ROUTES.callCheck as Parameters<typeof router.push>[0])}
+                accessibilityLabel={t("more.callCheck")}
+                testID="settings-call-check"
               />
             ) : null}
           </SectionBlock>

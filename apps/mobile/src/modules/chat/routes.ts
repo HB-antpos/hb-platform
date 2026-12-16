@@ -8,6 +8,9 @@ export const CHAT_ROUTES = {
   info: "/chat/info",
   members: "/chat/members",
   addMembers: "/chat/add-members",
+  callPeople: "/chat/call-people",
+  calls: "/chat/calls",
+  callCheck: "/chat/call-check",
 } as const;
 
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -29,6 +32,7 @@ export const buildChatRoomHref = withId(CHAT_ROUTES.room);
 export const buildChatInfoHref = withId(CHAT_ROUTES.info);
 export const buildChatMembersHref = withId(CHAT_ROUTES.members);
 export const buildChatAddMembersHref = withId(CHAT_ROUTES.addMembers);
+export const buildChatCallPeopleHref = withId(CHAT_ROUTES.callPeople);
 
 /**
  * 键里带账号编号：退出登录和换账号会清空全部缓存，但正在路上的请求可能在清空之后才回来，
@@ -47,6 +51,9 @@ export const chatKeys = {
   /** 对讲状态放在 all 下面：重新连上时跟着一起重取。 */
   intercom: (userGuid: string) => ["chat", userGuid, "intercom"] as const,
   intercomMembers: (userGuid: string) => ["chat", userGuid, "intercomMembers"] as const,
+  /** 这个群里每个人能不能打。放在 all 下面：重新连上时跟着一起重取。 */
+  callPeople: (userGuid: string, conversationId: string) => ["chat", userGuid, "callPeople", conversationId] as const,
+  callRecords: (userGuid: string) => ["chat", userGuid, "callRecords"] as const,
   /** 不放在 all 下面：重新连上时会把 all 全部重取，图片换了新地址就会整屏重新加载一遍。 */
   attachment: (userGuid: string, attachmentId: string) => ["chatAttachment", userGuid, attachmentId] as const,
   outbox: (userGuid: string, conversationId: string) => ["chat", userGuid, "outbox", conversationId] as const,

@@ -82,8 +82,8 @@ internal sealed class PushWorker(
     }
 
     /// <summary>
-    /// 排班的推送：正文现成，不跟着某条消息走，所以不看读没读过，也不占「2 分钟一条」的名额。
-    /// 正在用 App 的人不推：群顶上那一行已经变了。
+    /// 排班和未接来电的推送：正文现成，不跟着某条消息走，所以不看读没读过，也不占「2 分钟一条」的名额。
+    /// 正在用 App 的人不推：群顶上那一行已经变了，来电界面他也看得到。
     /// </summary>
     private async Task PushCustomAsync(
         NpgsqlConnection connection, PushJob job, CustomPush custom, DateTimeOffset now, CancellationToken cancellationToken)
@@ -110,14 +110,18 @@ internal sealed class PushWorker(
                 cancellationToken))
             .Where(userGuid => !job.Pushed.Contains(userGuid) && !online.Contains(userGuid))
             .ToList();
+        var data = new Dictionary<string, string>(custom.Data ?? new Dictionary<string, string>())
+        {
+            ["conversationId"] = job.ConversationId.ToString(),
+        };
         foreach (var chunk in targets.Chunk(MaxUsersPerCall))
         {
             await mainApi.SendPushAsync(
                 new MainApiPush(
                     chunk,
-                    title,
+                    custom.Title ?? title,
                     custom.Body,
-                    new Dictionary<string, string> { ["conversationId"] = job.ConversationId.ToString() },
+                    data,
                     $"{custom.Key}:{chunk[0]}",
                     (now + DeliverWithin).UtcDateTime),
                 cancellationToken);

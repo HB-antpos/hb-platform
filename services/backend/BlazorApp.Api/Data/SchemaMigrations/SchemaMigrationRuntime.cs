@@ -416,6 +416,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAttendanceSevereLateAsync(CancellationToken cancellationToken);
 
+    Task ApplyChatCallPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyChatCallPermissionAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2657,6 +2661,27 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceSevereLateSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyChatCallPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatCallPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyChatCallPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyChatCallPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatCallPermissionSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

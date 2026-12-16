@@ -25,6 +25,8 @@ import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
 import { pickPhotos } from "./attachment-files";
+import { CallPersonSheet } from "./call-person-sheet";
+import { isInCall, useCallStore } from "./call-store";
 import { chatApi } from "./client";
 import { ChatComposer } from "./composer";
 import { describeBody, describeRoomTime, titleOf } from "./display";
@@ -61,6 +63,7 @@ import { RosterRow, RosterSheet } from "./roster-views";
 import { buildChatInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
 import { ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
+import { useCanCall } from "./use-call";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { useMessageJump } from "./use-message-jump";
 import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
@@ -83,6 +86,8 @@ type Sheet =
   | { type: "editNotice" }
   /** 长按消息点了「禁言 某某」。只记编号，人从最新的成员列表里找。 */
   | { type: "mute"; userGuid: string }
+  /** 点了别人的头像：视频通话 / 语音通话 / @他。 */
+  | { type: "person"; person: ChatPerson }
   /** 排班弹层。changes 是点开那一刻没看过的变化：点开就算看过了，红点和「已改」留到关掉为止。 */
   | { type: "roster"; changes: readonly RosterChange[] }
   | { type: "image"; uri: string; message: ChatMessage };
@@ -131,7 +136,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const [toast, setToast] = useState("");
   const closeSheet = () => setSheet(null);
 
-  const toggleVoice = useVoiceToggle(myGuid, (error) => setToast(t(chatErrorKey(error))));
+  const toggleVoice = useVoiceToggle(myGuid, (error) => setToast(t(isInCall() ? "call.errors.duringCall" : chatErrorKey(error))));
 
   // 对讲：只有今天上班的这家店的门店群有。底部停在打字还是按住说话，记住上一次的选择。
   const intercom = useRoomIntercom(conversation);
@@ -148,7 +153,9 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   useMuteExpiry(myMute?.until, Math.max(detail.dataUpdatedAt, detail.errorUpdatedAt), detail.refetch);
   const blockedReason = myMute ? describeMyMute(t, myMute, new Date(), "composer") : describeBlocked(t, detail.data);
   // 全员禁言、按人禁言都只禁文字：对讲开着时底部直接是按住说话，没有「打字」。
-  const showIntercomPanel = intercom.openHere && (intercomPanel || Boolean(blockedReason));
+  // 正在通话时对讲暂停，底部回到打字。
+  const inCall = useCallStore((state) => state.live !== null && state.live.stage !== "over");
+  const showIntercomPanel = intercom.openHere && !inCall && (intercomPanel || Boolean(blockedReason));
   const switchToIntercom = () => {
     Keyboard.dismiss();
     if (intercom.openHere) return setIntercomPanel(true);
@@ -204,6 +211,9 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     } as Href);
   };
 
+  // 公司公告群不能打电话；没有通话权限的人点头像和以前一样没有反应。
+  const canCallHere = useCanCall() && conversation !== undefined && conversation.kind !== "announcement" && conversation.isMember;
+
   const context = useMemo<RoomRowContext>(
     () => ({
       t,
@@ -218,12 +228,13 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         setText((current) => insertMention(current, null, person));
         inputRef.current?.focus();
       },
+      onPersonPress: canCallHere ? (person) => setSheet({ type: "person", person }) : undefined,
       onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
       onToggleVoice: toggleVoice,
       onJumpTo: (seq) => void jumpTo(seq),
       onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
     }),
-    [conversation?.kind, hasRoster, jumpTo, members, myGuid, myName, t, toggleVoice],
+    [canCallHere, conversation?.kind, hasRoster, jumpTo, members, myGuid, myName, t, toggleVoice],
   );
 
   // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
@@ -422,7 +433,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           onCancelReply={() => setReply(null)}
           onSend={send}
           canMention={Boolean(members?.length)}
-          intercom={intercom.usable ? { active: intercom.openHere, onPress: switchToIntercom } : null}
+          intercom={intercom.usable && !inCall ? { active: intercom.openHere, onPress: switchToIntercom } : null}
           onMention={() => setSheet({ type: "mention", at: null })}
           onPickPhotos={(source) => void pick(source)}
           onVoice={sendFile}
@@ -487,6 +498,13 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       ) : null}
       {muting && conversation ? (
         <MemberActionsSheet conversation={conversation} member={muting} startAt="duration" onChanged={cache.setDetail} onDismiss={closeSheet} />
+      ) : null}
+      {sheet?.type === "person" && conversation ? (
+        <CallPersonSheet
+          plan={{ conversationId, conversationName: titleOf(t, conversation), people: [sheet.person] }}
+          onMention={() => context.onMentionPerson(sheet.person)}
+          onDismiss={closeSheet}
+        />
       ) : null}
       {sheet?.type === "pending" ? (
         <ActionSheet
@@ -602,6 +620,11 @@ function useVoiceToggle(myGuid: string, onError: (error: unknown) => void) {
     (message: ChatMessage, attachment: AttachmentInfo) => {
       if (useVoicePlayer.getState().messageId === message.id) {
         stopVoice();
+        return;
+      }
+      // 通话时放语音会抢走通话的声音。
+      if (isInCall()) {
+        reportError.current(null);
         return;
       }
       playVoice(message.id, attachment.durationMs, () => loadUrl(attachment.attachmentId)).then(

@@ -1,6 +1,7 @@
 using BlazorApp.Chat;
 using BlazorApp.Chat.Attachments;
 using BlazorApp.Chat.Auth;
+using BlazorApp.Chat.Calls;
 using BlazorApp.Chat.Conversations;
 using BlazorApp.Chat.Database;
 using BlazorApp.Chat.Directory;
@@ -64,7 +65,14 @@ builder.Services.AddHttpClient<IChatObjectStore, CosObjectStore>(client => clien
         AllowAutoRedirect = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     });
-// 叫醒锁屏手机的对讲推送直连苹果和谷歌，不经过主后台。
+// 自建 LiveKit 的管理接口：建房间、查谁在、请人出去。
+builder.Services.AddHttpClient<ICallMedia, LiveKitClient>(client => client.Timeout = TimeSpan.FromSeconds(5))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
+// 叫醒锁屏手机的对讲推送和来电推送直连苹果和谷歌，不经过主后台。
 builder.Services.AddHttpClient<ApnsPttClient>(client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
@@ -110,6 +118,10 @@ builder.Services.AddSingleton<TalkFloor>();
 builder.Services.AddSingleton<IIntercomWake, IntercomWake>();
 builder.Services.AddSingleton<IntercomService>();
 builder.Services.AddHostedService<IntercomMonitor>();
+builder.Services.AddSingleton<CallWaiters>();
+builder.Services.AddSingleton<ICallWake, CallWake>();
+builder.Services.AddSingleton<CallService>();
+builder.Services.AddHostedService<CallMonitor>();
 // App 只收不发，上行只有握手和心跳，把单条上限压到最小。
 builder.Services.AddSignalR(options => options.MaximumReceiveMessageSize = 4 * 1024);
 // 请求格式不对时也走下面统一的错误格式，而不是只回一个空的 400。
@@ -129,7 +141,7 @@ if (!chatOptions.Storage.IsConfigured)
 if (!chatOptions.Intercom.Apns.IsConfigured || !chatOptions.Intercom.Fcm.IsConfigured)
 {
     app.Logger.LogWarning(
-        "对讲的叫醒推送没配齐（苹果 {Apns}，安卓 {Fcm}）：没配的那种手机锁屏后听不到对讲",
+        "叫醒推送没配齐（苹果 {Apns}，安卓 {Fcm}）：没配的那种手机锁屏后听不到对讲，也不会响铃",
         chatOptions.Intercom.Apns.IsConfigured ? "已配" : "没配",
         chatOptions.Intercom.Fcm.IsConfigured ? "已配" : "没配");
 }
@@ -137,6 +149,11 @@ if (!chatOptions.Intercom.Apns.IsConfigured || !chatOptions.Intercom.Fcm.IsConfi
 if (string.IsNullOrWhiteSpace(chatOptions.Intercom.InternalKey))
 {
     app.Logger.LogWarning("没有配置 Chat:Intercom:InternalKey：收不到主后台的打卡变化通知，下班后最多晚一分钟才关对讲；门店群里也没有打卡卡片");
+}
+
+if (!chatOptions.Call.IsEnabled)
+{
+    app.Logger.LogWarning("视频和语音通话不可用：{Reason}", chatOptions.Call.IsConfigured ? "总开关关着" : "没有配置 Chat:Call");
 }
 
 // 没预料到的异常一律 500，细节只进日志。
@@ -152,6 +169,7 @@ var activeUser = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Add
 ChatEndpoints.Map(root.MapGroup("/v1").RequireAuthorization(activeUser));
 // 手机原生层带的是对讲令牌，不是登录令牌：这一组不走登录认证，每个接口自己认。
 IntercomEndpoints.MapDevice(root.MapGroup("/v1/intercom/rt").AllowAnonymous());
+CallEndpoints.MapDevice(root.MapGroup("/v1/calls/rt").AllowAnonymous());
 InternalEndpoints.Map(app);
 // 登录令牌到期时由服务端断开，App 用新令牌重连：停用的账号不能靠一条长连接一直挂着。
 app.MapHub<ChatHub>($"{ChatHub.PathPrefix}/chat", options => options.CloseOnAuthenticationExpiration = true)

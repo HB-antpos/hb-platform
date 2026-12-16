@@ -155,6 +155,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceTimingRuleMigrationId = "20261215.002-attendance-timing-rules";
     // 考勤时间规则加「严重迟到」列，要先于主 API 上线。
     internal const string AttendanceSevereLateMigrationId = "20261215.003-attendance-severe-late";
+    // 群聊里的视频和语音通话：只有一个权限码，不建表，不授予任何角色。
+    internal const string ChatCallPermissionMigrationId = "20261216.001-chat-call-permission";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -671,6 +673,11 @@ internal sealed class SchemaMigrationCoordinator
             AttendanceSevereLateMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAttendanceSevereLateAsync(cancellationToken)
+        ),
+        new(
+            ChatCallPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyChatCallPermissionAsync(cancellationToken)
         ),
     ];
 

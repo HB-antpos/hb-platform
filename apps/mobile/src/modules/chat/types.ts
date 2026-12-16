@@ -127,6 +127,10 @@ export interface PinnedMessage {
 export interface ChatMe extends ChatPerson {
   /** 总部。只有总部能建群、改群名、解散群。 */
   isAdmin: boolean;
+  /** 能不能打视频 / 语音通话。旧版服务端不带，按不能算。 */
+  canCall: boolean;
+  /** 一通电话最多几个人（连自己）。 */
+  callMaxParticipants: number;
 }
 
 /** 建群、拉人时能选的人。总部看得到全部，店长只看得到自己分店的。 */

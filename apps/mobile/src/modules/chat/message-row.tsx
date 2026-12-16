@@ -33,6 +33,8 @@ export interface RoomRowContext {
   isAnnouncement: boolean;
   onMessagePress: (message: ChatMessage) => void;
   onMentionPerson: (person: ChatPerson) => void;
+  /** 点别人的头像：弹出打电话的卡片。没有通话权限时为空，点了没有反应。 */
+  onPersonPress?: (person: ChatPerson) => void;
   onPendingPress: (pending: PendingMessage) => void;
   onOpenImage: (uri: string, message: ChatMessage) => void;
   onToggleVoice: (message: ChatMessage, attachment: AttachmentInfo) => void;
@@ -141,7 +143,13 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
               <PersonAvatar mine={mine} userGuid={sender?.userGuid ?? ""} name={mine ? myName : name} size={AVATAR_SIZE} />
             ) : (
               // 长按头像 @他，和常见聊天软件一致；同样的操作也在长按消息的菜单里。
-              <Pressable accessible={false} onLongPress={() => context.onMentionPerson(sender)}>
+              <Pressable
+                accessible={Boolean(context.onPersonPress)}
+                accessibilityRole="button"
+                accessibilityLabel={t("call.actions.openCard", { name })}
+                onPress={() => context.onPersonPress?.(sender)}
+                onLongPress={() => context.onMentionPerson(sender)}
+              >
                 <PersonAvatar userGuid={sender.userGuid} name={name} size={AVATAR_SIZE} />
               </Pressable>
             )

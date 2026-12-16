@@ -18,6 +18,7 @@ public sealed class SchemaConstraintTests : IAsyncLifetime
             SELECT guid, guid, true, true, false, false, false, now() FROM unnest(ARRAY['mia', 'ava']) AS guid;
             INSERT INTO conversation (id, kind, name) VALUES ('{Group}', 'group', '理货小组');
             INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body) VALUES ('{Group}', 1, 'text', 'mia', 'm-1', '价签打好了');
+            INSERT INTO call (conversation_id, kind, started_by, started_at) SELECT '{Group}', 'video', 'mia', now() FROM generate_series(1, 2);
             """);
     }
 
@@ -51,6 +52,11 @@ public sealed class SchemaConstraintTests : IAsyncLifetime
     [InlineData("INSERT INTO message (conversation_id, seq, kind, sender_guid, client_message_id, body, source_key) VALUES ('" + Group + "', 2, 'text', 'mia', 'm-2', 'x', 'k')", "ck_message_source_key")]
     [InlineData("INSERT INTO message (conversation_id, seq, kind, payload, source_key) SELECT '" + Group + "', n, 'punch', '{}', 'k' FROM generate_series(2, 3) n", "ux_message_source_key")]
     [InlineData("UPDATE message SET recalled_at = now() WHERE seq = 1", "ck_message_recalled")]
+    [InlineData("INSERT INTO call_participant (call_id, user_guid, state, invited_at, ring_until) SELECT id, 'ava', 'ringing', now(), now() FROM call", "ux_call_participant_active")]
+    [InlineData("INSERT INTO call_participant (call_id, user_guid, state, invited_at) SELECT id, 'mia', 'ringing', now() FROM call LIMIT 1", "ck_call_participant_ringing")]
+    [InlineData("INSERT INTO call_participant (call_id, user_guid, state, invited_at) SELECT id, 'mia', 'joined', now() FROM call LIMIT 1", "ck_call_participant_joined")]
+    [InlineData("UPDATE call SET ended_at = now()", "ck_call_end")]
+    [InlineData("INSERT INTO call_device (device_id, user_guid, platform, push_kind, updated_at) VALUES ('d', 'mia', 'ios', 'apns-voip', now())", "ck_call_device_push")]
     public async Task 不合规的数据写不进去(string sql, string constraint) => await AssertRejectedAsync(sql, constraint);
 
     [Fact]

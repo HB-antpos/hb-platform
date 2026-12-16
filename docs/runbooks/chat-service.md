@@ -258,3 +258,44 @@ scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tes
 | 想解除某个人的禁言但找不到操作的人 | | 总部的人（有 `Chat.Admin`，并且角色等级比被禁言的人高）在 App 群成员页里可以解除；店长解除不了总部禁的 |
 
 禁言、解除禁言、置顶、取消置顶都记在 `audit_log`（`member_muted`、`member_unmuted`、`message_pinned`、`message_unpinned`），保留时间同其他记录。
+
+## 13. 视频和语音通话
+
+方案和接口约定：`docs/plans/2026-12-16-chat-video-call.md`。声音和画面由悉尼的 LiveKit 转发，部署见 `scripts/ops/livekit/README.md`；群聊服务管谁能打、响铃、接听、记录和进房令牌。
+
+> 状态：服务端 12-16 写好，**还没有部署过，也没有用真手机测过**。
+
+### 部署时要多做的
+
+1. **顺序**：主后台先上并跑迁移 `20261216.001-chat-call-permission`（新权限码 `Chat.Call`，不自动授给任何角色）→ 悉尼装 LiveKit → 群聊服务跑迁移 `0006_calls`、填 `.env`、重建。迁移只加表、加列，上一版程序不读，回滚镜像不用动库。
+2. **`.env`**：`HBCHAT_CALL_LIVEKIT_URL=wss://rtc.hotbargain.vip`，`HBCHAT_CALL_API_KEY`、`HBCHAT_CALL_API_SECRET` 和悉尼 `/srv/hb-livekit/.env` 的那一组相同。三项要么都填，要么都不填。
+3. **推送用的是对讲那两组**（`HBCHAT_APNS_*`、`HBCHAT_FCM_SERVICE_ACCOUNT`），不用另外加。苹果来电推送的主题是 `com.hbweb.expo.voip`，同一个 `.p8` 密钥就能发。
+4. 群聊机器要能连到 `https://rtc.hotbargain.vip`，它的公网出口地址要在悉尼 Nginx 里放行。
+5. 主服务器 Nginx 不用改（见片段文件头第 6 条）。
+6. 员工 App 要装新的安装包（1.0.18 起）。旧版 App 没有通话按钮，别人打给他会看到「对方的 App 需要更新」。
+
+### 怎么确认
+
+| 看什么 | 期望 |
+| --- | --- |
+| 启动日志 | 没有「视频和语音通话不可用」「叫醒推送没配齐」 |
+| `curl -sS -o /dev/null -w '%{http_code}\n' https://<入口域名>/chat-api/v1/calls/rt/current` | 401 |
+| 授权后的账号调 `GET /chat-api/v1/me` | `canCall` 是 `true` |
+| App「我的」→「来电检查」→「试响一次」，点完马上锁屏 | 10 秒后响 |
+
+### 常见情况
+
+| 现象 | 原因 | 怎么办 |
+| --- | --- | --- |
+| App 里没有通话按钮 | 没授 `Chat.Call`、App 太旧、总开关关着，或 LiveKit 没配 | 按这个顺序查。后台刚授权的最多晚一小时，打开一次选人页会马上补 |
+| 打给某人提示「对方的 App 需要更新」 | 他没装新版，或者装了但没登录过，或者 60 天没打开 | 查 `call_device` 里有没有他。让他打开一次 App |
+| 锁屏不响 | 看日志「来电推送没发出去」「来电推送出错」 | 没有这两条：手机那边的事，让他做「来电检查」。有：苹果多半是密钥或包名，安卓看 Firebase |
+| PDA（没有谷歌服务）锁屏不响 | 靠一条一直挂着的连接，省电限制会把它断掉 | 「来电检查」里打开「不受省电限制」；通知栏要有「HB · 通话　可以接听来电」 |
+| 打电话提示用不了，日志「通话服务器用不了，这通电话没打出去」 | 连不上 LiveKit | 见 LiveKit 手册第 4 节 |
+| 通话自己断了 | 满 60 分钟、断线 30 秒没连回来、被移出群、权限被收回 | `SELECT state, joined_at, left_at FROM call_participant WHERE call_id = '…'` |
+| 日志反复「问不到谁还在通话里」 | 连不上 LiveKit 的管理接口 | 正在打的不会因此断；但有人掉线后别人看不到他离开 |
+| 重启群聊服务 | 正在打的不断，断线重连也照常 | 重启那几秒打出去的电话会失败，让他再打一次 |
+
+**马上停掉通话**：`.env` 改 `HBCHAT_CALL_ENABLED=false`，重建 `hb-chat`。正在打的不会断，App 里的按钮下次打开时消失。
+
+记录在 `call` 和 `call_participant`，保留 30 天：谁打给谁、几点、接没接、多久。没有声音和画面。

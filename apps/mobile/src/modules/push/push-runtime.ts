@@ -122,6 +122,8 @@ function navigateToPushTarget(target: PushTarget): void {
   else if (target.kind === "device-agent") router.push(target.href as Href);
   // 收银屏消息（有人确认）：路径由 pos-messages/routes.ts 拼好；没有查看权限时同样由目标页自己显示「没有权限」。
   else if (target.kind === "pos-messages") router.push(target.href as Href);
+  // 群聊（未接来电、新消息）：路径由 chat/routes.ts 拼好。
+  else if (target.kind === "chat") router.push(target.href as Href);
   else router.push("/(shell)/notifications");
 }
 

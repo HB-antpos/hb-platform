@@ -125,6 +125,7 @@ namespace BlazorApp.Shared.Constants
             "CashRegisterUsers.MobileManage",
             "CashRegisterUsers.MobilePrint",
             "Chat.Admin",
+            "Chat.Call",
             "Chat.Intercom",
             "Chat.ManageMembers",
             "Chat.ManageStoreGroup",

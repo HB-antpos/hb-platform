@@ -21,6 +21,7 @@ import {
   type LoginTraceRecorder,
 } from "@/modules/auth/login-diagnostics-runtime";
 import { stopAttendanceLocationTracking } from "@/modules/attendance/location-tracking-control";
+import { runCallLogoutHook } from "@/modules/chat/call-logout-hook";
 import { runIntercomLogoutHook } from "@/modules/chat/intercom-logout-hook";
 import { runPushLogoutHook } from "@/modules/push/push-logout-hook";
 import {
@@ -371,6 +372,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // 对讲同理：开着的话先让服务端关掉、原生层退出频道（最长 3 秒、永不抛错），
     // 不然退出登录以后这台手机还在听上一个账号的门店对讲。
     const intercomClosed = runIntercomLogoutHook();
+    // 通话也一样：正在打的挂掉，这台手机以后不再响上一个账号的来电。
+    const callsClosed = runCallLogoutHook();
     try {
       const rt = await SecureStorage.getRefreshToken();
       if (rt) {
@@ -379,6 +382,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } finally {
       await pushUnregistered;
       await intercomClosed;
+      await callsClosed;
       await get().clearLocalSession();
     }
   },

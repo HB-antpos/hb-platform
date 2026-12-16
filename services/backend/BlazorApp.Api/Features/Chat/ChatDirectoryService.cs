@@ -28,6 +28,7 @@ internal sealed class ChatDirectoryService(
         Permissions.Chat.ManageMembers,
         Permissions.Chat.ManageStoreGroup,
         Permissions.Chat.Admin,
+        Permissions.Chat.Call,
     ];
 
     public async Task<ChatDirectoryDto> GetDirectoryAsync(CancellationToken cancellationToken)

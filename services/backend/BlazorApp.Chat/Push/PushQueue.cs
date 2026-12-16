@@ -18,7 +18,11 @@ internal sealed record PushJob(Guid ConversationId, long Seq, string ActorGuid, 
 /// <param name="OnlyUsers">只推给这几个人（还得在群里）；空 = 群里所有人。</param>
 /// <param name="IgnoreMuted">开了免打扰的人也推。</param>
 /// <param name="Key">去重用：同一件事重复排队，主后台只发一次。</param>
-internal sealed record CustomPush(string Body, IReadOnlyList<string>? OnlyUsers, bool IgnoreMuted, string Key);
+/// <param name="Title">空 = 用群名。</param>
+/// <param name="Data">除群编号以外，点开推送时 App 还要知道的。</param>
+internal sealed record CustomPush(
+    string Body, IReadOnlyList<string>? OnlyUsers, bool IgnoreMuted, string Key, string? Title = null,
+    IReadOnlyDictionary<string, string>? Data = null);
 
 /// <summary>发消息的请求只负责排队，不等推送。放内存：重启时丢掉没推的，消息本身不丢。</summary>
 public sealed class PushQueue(TimeProvider timeProvider)
@@ -34,9 +38,10 @@ public sealed class PushQueue(TimeProvider timeProvider)
 
     /// <summary>排队一条正文现成的推送。不推给 <paramref name="actorGuid"/> 自己。</summary>
     internal void EnqueueCustom(
-        Guid conversationId, string actorGuid, string body, IReadOnlyList<string>? onlyUsers, bool ignoreMuted, string key) =>
+        Guid conversationId, string actorGuid, string body, IReadOnlyList<string>? onlyUsers, bool ignoreMuted, string key,
+        string? title = null, IReadOnlyDictionary<string, string>? data = null) =>
         _jobs.Writer.TryWrite(new PushJob(conversationId, 0, actorGuid, false, timeProvider.GetUtcNow())
         {
-            Custom = new CustomPush(body, onlyUsers, ignoreMuted, key),
+            Custom = new CustomPush(body, onlyUsers, ignoreMuted, key, title, data),
         });
 }

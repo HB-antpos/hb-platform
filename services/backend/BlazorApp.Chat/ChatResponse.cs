@@ -73,5 +73,34 @@ public static class ChatErrorCodes
     /// <summary>被禁言时连对讲一起禁了：不能说，照样能听。</summary>
     public const string IntercomMuted = "CHAT_INTERCOM_MUTED";
 
+    /// <summary>点名要找的人正在通话，听不到对讲。</summary>
+    public const string IntercomTargetInCall = "CHAT_INTERCOM_TARGET_IN_CALL";
+
+    /// <summary>通话没配置、总开关关着，或者转发声音画面的服务器连不上。</summary>
+    public const string CallUnavailable = "CHAT_CALL_UNAVAILABLE";
+
+    /// <summary>通话已经结束，或者通话令牌不对。手机停止响铃、退出通话页。</summary>
+    public const string CallEnded = "CHAT_CALL_ENDED";
+
+    /// <summary>同一个账号已经在另一台手机上接了。</summary>
+    public const string CallAnsweredElsewhere = "CHAT_CALL_ANSWERED_ELSEWHERE";
+
+    /// <summary>自己正在另一台手机上通话，或者有人正在打给自己。</summary>
+    public const string CallAlreadyInCall = "CHAT_CALL_ALREADY_IN_CALL";
+
+    public const string CallFull = "CHAT_CALL_FULL";
+
+    /// <summary>对方正在通话。他会收到一条未接。</summary>
+    public const string CallTargetBusy = "CHAT_CALL_TARGET_BUSY";
+
+    /// <summary>对方的 App 太旧，响不了。</summary>
+    public const string CallTargetOutdated = "CHAT_CALL_TARGET_OUTDATED";
+
+    /// <summary>对方没有通话权限。</summary>
+    public const string CallTargetNotAllowed = "CHAT_CALL_TARGET_NOT_ALLOWED";
+
+    /// <summary>等来电令牌作废：退出登录、停用或收回了权限。PDA 停掉常驻服务。</summary>
+    public const string CallWaitRejected = "CHAT_CALL_WAIT_REJECTED";
+
     public const string ServerError = "CHAT_SERVER_ERROR";
 }
