@@ -2594,6 +2594,62 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 邮件迁移_三张表约束与索引真实生效_可重复执行_权限码补齐_结构漂移被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> VerifyErrorAsync() => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql))).Number;
+        async Task<int> InsertErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+
+        Assert.Equal(53240, await VerifyErrorAsync());
+
+        // 权限表不存在时迁移也能跑（权限码部分跳过），再补建权限表后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        Assert.Equal(53245, await VerifyErrorAsync());
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        var rows = await mainDb.Queryable<SysPermission>().ToListAsync();
+        Assert.Equal(["Mail.Manage", "Mail.PersonalUse", "Mail.StoreUse"], rows.Select(r => r.Code).Order(StringComparer.Ordinal));
+        Assert.All(rows, row => Assert.Equal("邮件", row.Category));
+
+        const string columns = "[Id],[Kind],[StoreCode],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]";
+        string Insert(string id, string kind, string? store, string? owner, string address, string status = "active") =>
+            $"INSERT INTO dbo.MailAccount ({columns}) VALUES (N'{id}',N'{kind}',{(store is null ? "NULL" : $"N'{store}'")}," +
+            $"{(owner is null ? "NULL" : $"N'{owner}'")},N'{address}',N'enc',N'{status}',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+        await ExecuteNonQueryAsync(main, Insert("a1", "store", "S001", null, "s001@x.com"));
+        await ExecuteNonQueryAsync(main, Insert("a2", "personal", null, "u1", "amy@x.com"));
+        // 唯一：同一家店 / 同一个人 / 同一个地址（不区分大小写）都只能一条；kind 与归属字段必须对得上；状态只能是三值之一。
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a3", "store", "S001", null, "other@x.com")));
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a4", "personal", null, "u1", "other@x.com")));
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a5", "store", "S002", null, "S001@X.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a6", "store", null, "u2", "n1@x.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a7", "personal", "S009", null, "n2@x.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a8", "store", "S003", null, "n3@x.com", "weird")));
+
+        string Job(string id, string request) =>
+            "INSERT INTO dbo.MailSendJob ([Id],[AccountId],[ClientRequestId],[SenderUserGuid],[SenderName],[ToAddresses],[Subject]," +
+            "[AttachmentCount],[Status],[SentCopySaved],[CreatedAtUtc]) " +
+            $"VALUES (N'{id}',N'a1',N'{request}',N'u1',N'Amy',N'b@x.com',N'Hi',0,N'sending',0,SYSUTCDATETIME());";
+        await ExecuteNonQueryAsync(main, Job("j1", "req-1"));
+        Assert.Equal(2601, await InsertErrorAsync(Job("j2", "req-1"))); // 发送幂等由数据库兜底
+        await ExecuteNonQueryAsync(main, Job("j3", "req-2"));
+
+        // 结构漂移：丢掉发送幂等索引 / 少一列，门禁都要拦住。
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_MailSendJob_Request ON dbo.MailSendJob;");
+        Assert.Equal(53244, await VerifyErrorAsync());
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.MailAccountPreference DROP COLUMN [Signature];");
+        Assert.Equal(53241, await VerifyErrorAsync());
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

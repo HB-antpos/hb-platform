@@ -37,6 +37,7 @@
     "本地进货管理": "Local supplier invoices",
     "澳洲供应商": "Australian suppliers",
     "群聊": "Group chat",
+    "邮件": "Mail",
     "用户管理": "User management",
     "系统管理": "System management",
     "角色管理": "Role management",
@@ -379,6 +380,18 @@
     "PosMessages.Send": {
       "name": "Send POS screen messages",
       "description": "In the app (POS Screen Messages), send messages to store POS devices and withdraw them."
+    },
+    "Mail.StoreUse": {
+      "name": "Use store mailbox",
+      "description": "Staff app Mail - read, reply and send from the mailbox of a store you manage (store managers: primary store only)"
+    },
+    "Mail.PersonalUse": {
+      "name": "Use personal work mailbox",
+      "description": "Staff app Mail - connect and use your own company mailbox; only you can see it"
+    },
+    "Mail.Manage": {
+      "name": "Manage store mailboxes",
+      "description": "Web admin Store Mailboxes - connect or disable store mailboxes and view the send log; cannot see mail content or personal mailboxes"
     },
     "Chat.Use": {
       "name": "Use group chat",

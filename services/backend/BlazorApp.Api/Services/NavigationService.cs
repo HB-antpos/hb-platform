@@ -107,6 +107,8 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/system/face-recognition", TitleKey = "menu.groupFaceRecognition", Icon = "VideoCameraOutlined", AnyPermissions = new List<string> { Permissions.FaceCapture.Cameras.Manage, Permissions.FaceMatch.Manage, Permissions.FaceMatch.Settings.Manage, Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review, Permissions.FaceMatch.Unwelcome.Hits.View, Permissions.FaceMatch.Unwelcome.Notify } },
                     // 收银端设置下发：全局 / 门店 / 设备三层开关；与手机端「收银端设置」同一套权限。
                     new() { Path = "/system/pos-settings", TitleKey = "menu.posSettings", Icon = "ControlOutlined", AnyPermissions = new List<string> { Permissions.PosSettings.View, Permissions.PosSettings.Manage } },
+                    // 分店邮箱：接入 / 停用分店邮箱、看发信记录；只认 Mail.Manage，看不到任何邮件正文。
+                    new() { Path = "/system/store-mailboxes", TitleKey = "menu.storeMailboxes", Icon = "MailOutlined", Permission = Permissions.Mail.Manage },
                     // 版本发布中心：App 原生 / OTA 与 WPF 安装包合并为一页，旧 /system/wpf-versions 由 Web 重定向到其 WPF 终端。
                     new() { Path = "/system/app-downloads", TitleKey = "menu.appDownloads", Icon = "QrcodeOutlined", Permission = Permissions.System.ViewAppDownloads },
                 },
@@ -471,6 +473,17 @@ namespace BlazorApp.Api.Services
                 // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
                 // Order 与下一项同为 55：排序是稳定的，按源码顺序紧跟在 pos-settings 后面。
                 Permission = Permissions.PosMessages.View,
+                Order = 55,
+            },
+            new()
+            {
+                RouteName = "mail",
+                TitleKey = "tabs.mail",
+                Icon = "email-outline",
+                // 邮件：分店邮箱（Mail.StoreUse）或个人工作邮箱（Mail.PersonalUse）任一即可进入；进去后各邮箱按各自权限再筛。
+                // 设备会话没有用户账号（发信要记是谁发的），不在 DeviceBaseRouteNames 里。
+                // Order 与前后项同为 55：排序是稳定的，按源码顺序紧跟在 pos-messages 后面。
+                AnyPermissions = new[] { Permissions.Mail.StoreUse, Permissions.Mail.PersonalUse },
                 Order = 55,
             },
             new()
@@ -1072,6 +1085,8 @@ namespace BlazorApp.Api.Services
                 Permissions.System.ManageSettings,
                 Permissions.System.ViewAppDownloads,
                 Permissions.System.ManageAppDownloads,
+                // 分店邮箱管理：只有 Mail.Manage 的账号也要能拿到后台菜单。
+                Permissions.Mail.Manage,
                 Permissions.PosTerminal.Audit.View,
                 Permissions.LegacyEmployeeLogs.View,
                 Permissions.DailyCloseRecords.View,

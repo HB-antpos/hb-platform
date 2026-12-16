@@ -1,0 +1,151 @@
+// 邮件的纯逻辑：收件人解析、回复 / 转发的预填、列表展示文案。不依赖 React Native，Node 下可直接测试。
+import type { MailAddress, MailAccount, MailComposeMode, MailDetail, MailFolder } from "./types";
+
+/** 单封信所有附件合计上限（字节）。与后端 MailOptions.MaxAttachmentBytes 默认值一致（20 MB）。 */
+export const MAIL_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+export const MAIL_MAX_RECIPIENTS = 30;
+export const MAIL_SUBJECT_MAX = 500;
+export const MAIL_PAGE_SIZE = 20;
+
+const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+
+export function isValidMailAddress(value: string): boolean {
+  return value.length <= 254 && EMAIL_PATTERN.test(value);
+}
+
+/** 把输入框里的一串收件人拆开（逗号 / 分号 / 空白 / 换行），去重转小写；分成合法和不合法两组。 */
+export function parseRecipients(input: string): { valid: string[]; invalid: string[] } {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of input.split(/[\s,;]+/)) {
+    const token = raw.trim();
+    if (!token) continue;
+    if (isValidMailAddress(token)) {
+      const lower = token.toLowerCase();
+      if (!valid.includes(lower)) valid.push(lower);
+    } else if (!invalid.includes(token)) {
+      invalid.push(token);
+    }
+  }
+  return { valid, invalid };
+}
+
+export function formatMailAddress(address: MailAddress | null | undefined): string {
+  if (!address) return "";
+  return address.name ? `${address.name} <${address.address}>` : address.address;
+}
+
+/** 列表里显示的发件人：有名字用名字，否则用地址。 */
+export function displayMailSender(address: MailAddress | null | undefined, fallback: string): string {
+  return address?.name?.trim() || address?.address || fallback;
+}
+
+/** 回复 / 转发的主题：已经带前缀就不再叠加（Re: Re:）。 */
+export function buildMailSubject(subject: string, mode: MailComposeMode): string {
+  const base = subject.trim();
+  if (mode === "new") return base;
+  const prefix = mode === "forward" ? "Fwd: " : "Re: ";
+  const pattern = mode === "forward" ? /^(fwd?|fw)\s*:/i : /^re\s*:/i;
+  return pattern.test(base) ? base : `${prefix}${base}`;
+}
+
+/** 回复 = 发件人；回复全部 = 发件人 + 其他收件人 + 抄送，去掉自己。转发不预填收件人。 */
+export function buildReplyRecipients(
+  detail: Pick<MailDetail, "from" | "to" | "cc">,
+  ownAddress: string,
+  mode: MailComposeMode,
+): { to: string[]; cc: string[] } {
+  if (mode === "new" || mode === "forward") return { to: [], cc: [] };
+  const own = ownAddress.trim().toLowerCase();
+  const unique = (items: (string | null | undefined)[]) => {
+    const result: string[] = [];
+    for (const item of items) {
+      const lower = item?.trim().toLowerCase();
+      if (lower && lower !== own && !result.includes(lower)) result.push(lower);
+    }
+    return result;
+  };
+  const to = unique([detail.from?.address]);
+  if (mode === "reply") return { to, cc: [] };
+  return {
+    to: unique([detail.from?.address, ...detail.to.map((item) => item.address)]),
+    cc: unique(detail.cc.map((item) => item.address)).filter((item) => !to.includes(item)),
+  };
+}
+
+/** 引用原文：回复每行前加 "> "；转发保留原文并附上原信头部。signature 放在引用之前。 */
+export function buildQuotedBody(
+  detail: Pick<MailDetail, "from" | "to" | "dateUtc" | "subject" | "text">,
+  mode: MailComposeMode,
+  signature: string | null,
+): string {
+  const head = signature ? `\n\n${signature.trim()}` : "";
+  if (mode === "new") return head;
+  const when = detail.dateUtc ? new Date(detail.dateUtc).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "";
+  const sender = formatMailAddress(detail.from);
+  if (mode === "forward") {
+    const lines = [
+      "---------- Forwarded message ----------",
+      `From: ${sender}`,
+      `Date: ${when}`,
+      `Subject: ${detail.subject}`,
+      `To: ${detail.to.map(formatMailAddress).join(", ")}`,
+      "",
+      detail.text,
+    ];
+    return `${head}\n\n${lines.join("\n")}`;
+  }
+  const quoted = detail.text.split("\n").map((line) => `> ${line}`).join("\n");
+  return `${head}\n\nOn ${when}, ${sender} wrote:\n${quoted}`;
+}
+
+export function sumAttachmentBytes(attachments: readonly { sizeBytes: number }[]): number {
+  return attachments.reduce((sum, item) => sum + item.sizeBytes, 0);
+}
+
+/** base64 字符串对应的原始字节数。 */
+export function base64ByteLength(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * 列表时间：今天显示时分，今年显示月日，更早显示年月日。now 可注入，便于测试。
+ * 按本机时区显示（员工在哪个时区就按哪个时区看）。
+ */
+export function formatMailTime(dateUtc: string | null, now: Date = new Date()): string {
+  if (!dateUtc) return "";
+  const date = new Date(dateUtc);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  if (date.toDateString() === now.toDateString()) return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (date.getFullYear() === now.getFullYear()) return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 账号切换条上的名字：个人邮箱叫「我的邮箱」，分店邮箱用分店代码。 */
+export function describeMailAccount(account: Pick<MailAccount, "kind" | "storeCode" | "address">, mineLabel: string): string {
+  return account.kind === "personal" ? mineLabel : account.storeCode || account.address;
+}
+
+/** 文件夹标签：名称 + 未读数（收件箱以外的文件夹不显示未读数，免得「已发送」里出现奇怪的数字）。 */
+export function describeMailFolder(folder: MailFolder): string {
+  return folder.key === "inbox" && folder.unread > 0 ? `${folder.name} ${folder.unread}` : folder.name;
+}
+
+/** 固定的文件夹顺序；服务器没有的文件夹（后端不返回）自然不出现。 */
+const FOLDER_ORDER = ["inbox", "sent", "drafts", "archive", "junk", "trash"];
+export function sortMailFolders(folders: readonly MailFolder[]): MailFolder[] {
+  return [...folders].sort((a, b) => FOLDER_ORDER.indexOf(a.key) - FOLDER_ORDER.indexOf(b.key));
+}
+
+/** 写信页是否「动过」：动过就在离开前确认一次。 */
+export function isMailDraftDirty(draft: { to: string; cc: string; subject: string; body: string; attachmentCount: number }, baselineBody: string): boolean {
+  return Boolean(draft.to.trim() || draft.cc.trim() || draft.subject.trim() || draft.attachmentCount > 0 || draft.body !== baselineBody);
+}

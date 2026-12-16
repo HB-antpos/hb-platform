@@ -1,0 +1,96 @@
+{
+  "title": "邮件",
+  "mine": "我的邮箱",
+  "unknownSender": "（未知发件人）",
+  "noSubject": "（无主题）",
+  "actions": {
+    "retry": "重试",
+    "compose": "写邮件"
+  },
+  "folders": {
+    "inbox": "收件箱",
+    "sent": "已发送",
+    "drafts": "草稿",
+    "trash": "已删除",
+    "junk": "垃圾邮件",
+    "archive": "归档"
+  },
+  "search": {
+    "placeholder": "搜索主题、发件人、收件人"
+  },
+  "states": {
+    "noPermission": "没有使用邮件的权限",
+    "noMailbox": "还没有可用的邮箱，请联系总部接入分店邮箱",
+    "loadFailed": "加载邮件失败，请稍后再试",
+    "emptyFolder": "这个文件夹里没有邮件",
+    "noResults": "没有找到匹配的邮件",
+    "disabled": "这个邮箱已被总部停用",
+    "authFailedStore": "分店邮箱登录失败",
+    "authFailedStoreHint": "邮箱密码可能被改过，请联系总部在网页后台「分店邮箱」里重新输入密码。"
+  },
+  "connect": {
+    "title": "接入我的工作邮箱",
+    "hint": "输入公司给你的工作邮箱和密码，之后就能在 App 里收发邮件。密码加密保存，只有你自己看得到邮件。",
+    "password": "邮箱密码",
+    "submit": "验证并接入",
+    "required": "请填写邮箱地址和密码",
+    "wrongPassword": "邮箱地址或密码不对",
+    "failed": "接入失败，请稍后再试"
+  },
+  "reconnect": {
+    "title": "邮箱登录失败",
+    "hint": "邮箱密码可能被改过，请重新输入密码。"
+  },
+  "read": {
+    "title": "邮件",
+    "to": "收件人",
+    "cc": "抄送",
+    "emptyBody": "（这封邮件没有正文）",
+    "attachments": "附件（{{count}}）",
+    "open": "打开",
+    "downloading": "下载中…",
+    "attachmentFailed": "附件打开失败",
+    "reply": "回复",
+    "replyAll": "回复全部",
+    "forward": "转发",
+    "trash": "删除",
+    "trashTitle": "删除这封邮件？",
+    "trashMessage": "邮件会移到「已删除」文件夹，不会永久删除。",
+    "trashFailed": "删除失败"
+  },
+  "compose": {
+    "title": {
+      "new": "写邮件",
+      "reply": "回复",
+      "replyAll": "回复全部",
+      "forward": "转发"
+    },
+    "from": "发件人",
+    "to": "收件人",
+    "cc": "抄送",
+    "addCc": "加抄送",
+    "subject": "主题",
+    "bodyPlaceholder": "写点什么…",
+    "attachments": "附件",
+    "addPhoto": "从相册添加图片",
+    "attachmentHint": "已用 {{used}} / 最多 {{max}}",
+    "removeAttachment": "移除附件",
+    "tooLargeTitle": "附件太大",
+    "tooLarge": "附件合计不能超过 {{max}}",
+    "pickFailed": "选择图片失败",
+    "send": "发送",
+    "noRecipient": "请填写收件人",
+    "invalidRecipients": "这些收件人邮箱格式不对：{{list}}",
+    "tooManyRecipients": "收件人最多 {{max}} 个",
+    "subjectTooLong": "主题最多 {{max}} 个字符",
+    "empty": "主题和正文不能都是空的",
+    "authFailed": "邮箱登录失败，请回到收件箱重新输入密码",
+    "sendFailed": "发送失败，请稍后再试",
+    "sentTitle": "已发送",
+    "sentMessage": "邮件已发出。",
+    "leaveTitle": "放弃这封邮件？",
+    "leaveContent": "离开后已写的内容不会保存。",
+    "leaveStay": "继续写",
+    "leaveConfirm": "放弃"
+  }
+}

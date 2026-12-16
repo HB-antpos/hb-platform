@@ -107,6 +107,8 @@ const MOBILE_MENU: MenuSource[] = ([
   ["pos-settings", "POS Settings", "收银端设置", ["PosSettings.View"]],
   // 与后端 FullAppMenu 的 pos-messages 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
   ["pos-messages", "POS Screen Messages", "收银屏消息", ["PosMessages.View"]],
+  // 与后端 FullAppMenu 的 mail 一致：分店邮箱或个人工作邮箱任一权限即可进入（任一即可，所以两个码都列）。
+  ["mail", "Mail", "邮件", ["Mail.StoreUse", "Mail.PersonalUse"]],
   ["attendance-personal", "My attendance", "我的考勤", ["Attendance.Schedule.ViewSelf"]],
   // 与后端 FullAppMenu 的 chat 一致：入口只认 Chat.Use（拉人、管群、对讲各有单独的权限，只决定页面里能做什么）。
   ["chat", "Group chat", "群聊", ["Chat.Use"]],

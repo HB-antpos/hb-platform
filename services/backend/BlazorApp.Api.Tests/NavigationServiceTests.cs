@@ -1142,7 +1142,7 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(55, menu.Count); // +1 收银屏消息（pos-messages） +1 群聊（chat）
+        Assert.Equal(56, menu.Count); // +1 收银屏消息（pos-messages） +1 群聊（chat） +1 邮件（mail）
         Assert.Contains(menu, item => item.RouteName == "chat");
         Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
         Assert.Contains(menu, item => item.RouteName == "device-agent");
@@ -1202,6 +1202,39 @@ public class NavigationServiceTests
         var item = Assert.Single(_service.BuildAppMenu(chatUser), item => item.RouteName == "chat");
         Assert.Equal("tabs.chat", item.TitleKey);
         Assert.DoesNotContain(_service.BuildAppMenu(otherUser), item => item.RouteName == "chat");
+    }
+
+    [Fact]
+    public void BuildAppMenu_ShowsMailWithStoreOrPersonalPermissionButNotManageAlone()
+    {
+        var storeUser = CreateUser(new Claim("permission", Permissions.Mail.StoreUse));
+        var personalUser = CreateUser(new Claim("permission", Permissions.Mail.PersonalUse));
+        // Mail.Manage 只管网页后台里的邮箱账号，手机里没有对应页面：只有它进不了「邮件」。
+        var manageOnlyUser = CreateUser(new Claim("permission", Permissions.Mail.Manage));
+
+        foreach (var user in new[] { storeUser, personalUser })
+        {
+            var item = Assert.Single(_service.BuildAppMenu(user), item => item.RouteName == "mail");
+            Assert.Equal("tabs.mail", item.TitleKey);
+        }
+
+        Assert.DoesNotContain(_service.BuildAppMenu(manageOnlyUser), item => item.RouteName == "mail");
+        // 设备会话没有用户账号，发信要记是谁发的：设备菜单里没有邮件。
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("pos"), item => item.RouteName == "mail");
+    }
+
+    [Fact]
+    public void BuildMenu_ShowsStoreMailboxesOnlyWithMailManagePermission()
+    {
+        var manager = CreateUser(new Claim("permission", Permissions.Mail.Manage));
+        var storeUseOnly = CreateUser(new Claim("permission", Permissions.Mail.StoreUse));
+
+        var managerSystem = Assert.Single(_service.BuildMenu(manager), item => item.Path == "/system");
+        var child = Assert.Single(managerSystem.Children!, item => item.Path == "/system/store-mailboxes");
+        Assert.Equal("menu.storeMailboxes", child.TitleKey);
+        Assert.DoesNotContain(
+            _service.BuildMenu(storeUseOnly).SelectMany(item => item.Children ?? []),
+            item => item.Path == "/system/store-mailboxes");
     }
 
     [Fact]

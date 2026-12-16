@@ -133,6 +133,7 @@ assertArrayEqual(
     'store-cash',
     'pos-settings',
     'pos-messages',
+    'mail',
     'attendance-personal',
     'chat',
     'attendance-management',

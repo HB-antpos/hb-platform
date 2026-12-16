@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { resolveMailAccess } from "./access";
+import { normalizeMailDetail, normalizeMailPage } from "./api";
+import {
+  base64ByteLength,
+  buildMailSubject,
+  buildQuotedBody,
+  buildReplyRecipients,
+  describeMailAccount,
+  displayMailSender,
+  formatMailTime,
+  isMailDraftDirty,
+  parseRecipients,
+  sortMailFolders,
+} from "./logic";
+import { buildMailComposeHref, buildMailReadHref, firstParam } from "./routes";
+
+// 收件人解析：逗号 / 分号 / 空白混用，去重、转小写，非法的单独列出。
+assert.deepEqual(parseRecipients("A@x.com, b@y.com;a@X.com  bad,c@"), { valid: ["a@x.com", "b@y.com"], invalid: ["bad", "c@"] });
+assert.deepEqual(parseRecipients("  "), { valid: [], invalid: [] });
+
+// 主题前缀不叠加。
+assert.equal(buildMailSubject("Hello", "reply"), "Re: Hello");
+assert.equal(buildMailSubject("RE: Hello", "replyAll"), "RE: Hello");
+assert.equal(buildMailSubject("Hello", "forward"), "Fwd: Hello");
+assert.equal(buildMailSubject("Fw: Hello", "forward"), "Fw: Hello");
+assert.equal(buildMailSubject("Hello", "new"), "Hello");
+
+// 回复：只回发件人；回复全部：加上其他收件人与抄送，去掉自己，且抄送里不重复出现 to 里的人。
+const detail = {
+  from: { name: "Amy", address: "Amy@x.com" },
+  to: [{ name: null, address: "me@hb.com" }, { name: null, address: "bob@x.com" }],
+  cc: [{ name: null, address: "amy@x.com" }, { name: null, address: "cc@x.com" }],
+};
+assert.deepEqual(buildReplyRecipients(detail, "ME@hb.com", "reply"), { to: ["amy@x.com"], cc: [] });
+assert.deepEqual(buildReplyRecipients(detail, "me@hb.com", "replyAll"), { to: ["amy@x.com", "bob@x.com"], cc: ["cc@x.com"] });
+assert.deepEqual(buildReplyRecipients(detail, "me@hb.com", "forward"), { to: [], cc: [] });
+
+// 引用原文与签名。
+const source = { from: { name: "Amy", address: "amy@x.com" }, to: [], dateUtc: "2026-12-16T01:02:00Z", subject: "S", text: "l1\nl2" };
+assert.equal(buildQuotedBody(source, "new", "-- Sig"), "\n\n-- Sig");
+assert.equal(buildQuotedBody(source, "new", null), "");
+assert.ok(buildQuotedBody(source, "reply", null).endsWith("wrote:\n> l1\n> l2"));
+assert.ok(buildQuotedBody(source, "forward", "-- Sig").includes("---------- Forwarded message ----------"));
+
+// 展示辅助。
+assert.equal(displayMailSender({ name: " ", address: "a@x.com" }, "?"), "a@x.com");
+assert.equal(displayMailSender(null, "?"), "?");
+assert.equal(describeMailAccount({ kind: "personal", storeCode: null, address: "a@x.com" }, "我的邮箱"), "我的邮箱");
+assert.equal(describeMailAccount({ kind: "store", storeCode: "1042", address: "a@x.com" }, "我的邮箱"), "1042");
+assert.deepEqual(sortMailFolders([{ key: "trash", name: "", total: 0, unread: 0 }, { key: "inbox", name: "", total: 0, unread: 0 }]).map((f) => f.key), ["inbox", "trash"]);
+assert.equal(base64ByteLength("QUJD"), 3);
+assert.equal(base64ByteLength("QUI="), 2);
+assert.equal(base64ByteLength("QQ=="), 1);
+
+// 时间：今天时分、今年月日、往年年月日（本地时区，用本地构造的时间避免时区漂移）。
+const now = new Date(2026, 11, 16, 12, 0, 0);
+assert.equal(formatMailTime(new Date(2026, 11, 16, 9, 5).toISOString(), now), "09:05");
+assert.equal(formatMailTime(new Date(2026, 5, 3, 9, 5).toISOString(), now), "06-03");
+assert.equal(formatMailTime(new Date(2025, 5, 3, 9, 5).toISOString(), now), "2025-06-03");
+assert.equal(formatMailTime(null, now), "");
+
+// 写信页「动过」判断：只有签名（等于基线）不算动过。
+assert.equal(isMailDraftDirty({ to: "", cc: "", subject: "", body: "\n\n-- Sig", attachmentCount: 0 }, "\n\n-- Sig"), false);
+assert.equal(isMailDraftDirty({ to: "", cc: "", subject: "", body: "x", attachmentCount: 0 }, ""), true);
+assert.equal(isMailDraftDirty({ to: "", cc: "", subject: "", body: "", attachmentCount: 1 }, ""), true);
+
+// 权限：审核离线会话不展示；两种权限任一即可进入。
+const has = (granted: string[]) => (code: string) => granted.includes(code);
+assert.deepEqual(resolveMailAccess(true, has(["Mail.StoreUse"]), false), { canView: true, canUseStore: true, canUsePersonal: false });
+assert.deepEqual(resolveMailAccess(true, has(["Mail.PersonalUse"]), false), { canView: true, canUseStore: false, canUsePersonal: true });
+assert.equal(resolveMailAccess(true, has(["Mail.StoreUse"]), true).canView, false);
+assert.equal(resolveMailAccess(false, has(["Mail.StoreUse"]), false).canView, false);
+assert.equal(resolveMailAccess(true, has([]), false).canView, false);
+
+// 路由拼装与参数取值。
+assert.equal(buildMailReadHref("a b", "inbox", "7"), "/mail/read?accountId=a%20b&folder=inbox&uid=7");
+assert.equal(buildMailComposeHref("a", "reply", { folder: "inbox", uid: "7" }), "/mail/compose?accountId=a&mode=reply&folder=inbox&uid=7");
+assert.equal(buildMailComposeHref("a", "new"), "/mail/compose?accountId=a&mode=new");
+assert.equal(firstParam(["x", "y"]), "x");
+assert.equal(firstParam(undefined), "");
+
+// 接口规范化：缺字段不崩。
+assert.deepEqual(normalizeMailPage(null), { items: [], total: 0, hasMore: false });
+assert.equal(normalizeMailPage({ items: [{ uid: "1", subject: "s", isRead: true }, {}], total: 2, hasMore: true }).items.length, 1);
+const normalized = normalizeMailDetail({ uid: "1", from: { address: "a@x.com" }, attachments: [{ index: 0, fileName: "f.pdf", sizeBytes: 5 }] });
+assert.equal(normalized.attachments[0].contentType, "application/octet-stream");
+assert.equal(normalized.to.length, 0);
+
+console.log("mail logic tests passed");

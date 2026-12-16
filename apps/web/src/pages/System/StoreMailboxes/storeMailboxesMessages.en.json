@@ -1,0 +1,60 @@
+{
+  "storeMailboxes": {
+    "title": "Store Mailboxes",
+    "subtitle": "Connect each store's company mailbox so managers can use it from Mail in the staff app.",
+    "privacyNote": "This page only shows connection status and the send log. It never shows mail content or staff members' personal work mailboxes. Passwords are write-only.",
+    "refresh": "Refresh",
+    "loadFailed": "Failed to load store mailboxes",
+    "saved": "Saved. Mailbox login verified.",
+    "saveFailed": "Save failed",
+    "actionFailed": "Action failed",
+    "notConnected": "Not connected",
+    "connect": "Connect",
+    "replace": "Replace",
+    "enable": "Enable",
+    "disable": "Disable",
+    "enableConfirm": "Enable this store mailbox again?",
+    "disableConfirm": "Managers will no longer be able to use this mailbox in the app. No mail is deleted. Disable it?",
+    "editorTitle": "Connect store mailbox - {{store}}",
+    "save": "Verify and save",
+    "cancel": "Cancel",
+    "fields": {
+      "address": "Email address",
+      "password": "Mailbox password",
+      "passwordHint": "We sign in to the mail server to verify it before saving. It is stored encrypted and never shown again."
+    },
+    "validation": {
+      "storeRequired": "Select a store",
+      "addressInvalid": "Invalid email address",
+      "passwordRequired": "Enter the mailbox password"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled",
+      "auth_failed": "Sign-in failed (re-enter password)"
+    },
+    "columns": {
+      "store": "Store",
+      "address": "Mailbox",
+      "status": "Status",
+      "lastSuccess": "Last success",
+      "actions": "Actions"
+    },
+    "jobs": {
+      "title": "Recent send log (last 50)",
+      "time": "Time",
+      "from": "From mailbox",
+      "sender": "Sent by",
+      "to": "To",
+      "subject": "Subject",
+      "attachments": "Files",
+      "result": "Result",
+      "status": {
+        "sending": "Sending",
+        "sent": "Sent",
+        "failed": "Failed",
+        "bounced": "Bounced"
+      }
+    }
+  }
+}

@@ -159,6 +159,7 @@ function createEmptyAccess(): AccessControl {
     canManageScheduledTasks: false,
     canViewAppDownloads: false,
     canManageAppDownloads: false,
+    canManageStoreMailboxes: false,
     canViewDeviceRegistration: false,
     canManageDeviceRegistration: false,
     canManageMobileDeviceActivationCodes: false,
@@ -496,6 +497,8 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 管理权限隐含页面可见性，避免只有发布权限时前端路由仍被错误隐藏。
   const canViewAppDownloads =
     isAdmin || canManageAppDownloads || hasPermission(P.System.ViewAppDownloads)
+  // 分店邮箱（网页后台）：只管接入状态和发信记录，看不到邮件内容。
+  const canManageStoreMailboxes = isAdmin || hasPermission(P.Mail.Manage)
   const canManageDeviceRegistration = isAdmin || hasPermission(P.DeviceRegistration.Manage)
   const canManageMobileDeviceActivationCodes =
     isAdmin || hasPermission(P.DeviceRegistration.MobileActivationCodesManage)
@@ -524,6 +527,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
       canEditLocalPurchase,
       canManageSystemSettings,
       canViewAppDownloads,
+      canManageStoreMailboxes,
       canViewPerformanceBaseline,
       canViewOperationAudits,
       canViewDeviceRegistration,
@@ -663,6 +667,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canManageSystemSettings,
     canViewAppDownloads,
     canManageAppDownloads,
+    canManageStoreMailboxes,
     canViewDeviceRegistration,
     canManageDeviceRegistration,
     canManageMobileDeviceActivationCodes,

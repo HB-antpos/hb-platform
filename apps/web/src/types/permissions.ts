@@ -122,6 +122,12 @@ export const P = {
   Chat: {
     Use: 'Chat.Use',
   },
+  // 邮件：与后端 Permissions.Mail 一致。Manage 用于网页后台「分店邮箱」，StoreUse / PersonalUse 用于手机端菜单预览。
+  Mail: {
+    StoreUse: 'Mail.StoreUse',
+    PersonalUse: 'Mail.PersonalUse',
+    Manage: 'Mail.Manage',
+  },
   DomesticPurchase: {
     ManageSuppliers: 'DomesticPurchase.ManageSuppliers',
     ManageProducts: 'DomesticPurchase.ManageProducts',
