@@ -1,9 +1,10 @@
 import { MailOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Space, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { MeasuredTable } from '../../../components/MeasuredTable'
 import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import {
@@ -189,10 +190,10 @@ export default function StoreMailboxesPage() {
         style={{ marginBottom: 16 }}
         message={t('storeMailboxes.privacyNote')}
       />
-      <Table rowKey="storeCode" size="middle" loading={loading} columns={columns} dataSource={rows} pagination={false} />
+      <MeasuredTable metricId="system.store-mailboxes.table-1" rowKey="storeCode" size="middle" loading={loading} columns={columns} dataSource={rows} pagination={false} />
 
       <Typography.Title level={5} style={{ margin: '24px 0 12px' }}>{t('storeMailboxes.jobs.title')}</Typography.Title>
-      <Table rowKey="id" size="small" loading={loading} columns={jobColumns} dataSource={jobs} pagination={false} />
+      <MeasuredTable metricId="system.store-mailboxes.table-2" rowKey="id" size="small" loading={loading} columns={jobColumns} dataSource={jobs} pagination={false} />
 
       <Modal
         open={editingStore !== null}

@@ -194,7 +194,7 @@ export function MailListScreen() {
               onEndReachedThreshold={0.4}
               onEndReached={() => { if (listQuery.hasNextPage && !listQuery.isFetchingNextPage) void listQuery.fetchNextPage(); }}
               ListEmptyComponent={<Text style={styles.empty}>{search ? t("states.noResults") : t("states.emptyFolder")}</Text>}
-              ListFooterComponent={listQuery.isFetchingNextPage ? <ActivityIndicator color={HB_COLORS.action} style={styles.footer} /> : null}
+              ListFooterComponent={listQuery.isFetchingNextPage ? <ActivityIndicator color={HB_COLORS.action} style={styles.footer} /> : undefined}
               renderItem={({ item }) => (
                 <Pressable
                   accessibilityRole="button"
