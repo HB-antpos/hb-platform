@@ -48,6 +48,11 @@ public sealed class ClaudeTranslatorTests
     [InlineData("3 号货架 100ml 的 $12.50 到 3pm", "3 号货架 100ml 的 $12.50 到 3pm")]
     [InlineData("发到 a.b@c.com.au 就行", "发到 [[1]] 就行")]
     [InlineData("本来就写着 [[1]] 和 HB168", "本来就写着 [[1]] 和 [[2]]")]
+    [InlineData("打 0412 345 678 或 (02) 9876 5432，+61 412 345 678", "打 [[1]] 或 [[2]]，[[3]]")]
+    [InlineData("客服 1300 123 456，供应商 138 1234 5678", "客服 [[1]]，供应商 [[2]]")]
+    [InlineData("BSB 062-000 Account No: 1234 5678", "BSB [[1]] Account No: [[2]]")]
+    [InlineData("bsb: 062 000，账号 12 3456 78，卡 4111 1111 1111 1111", "bsb: [[1]]，账号 [[2]]，卡 [[3]]")]
+    [InlineData("2026-12-16 上午 10 点，12 箱 24 个，$1,250.00", "2026-12-16 上午 10 点，12 箱 24 个，$1,250.00")]
     public void 名字_网址_邮箱_货号换成代号_还能换回来(string text, string masked)
     {
         var source = ProtectedText.Create(text, ["Mary", "Mary Ann", " "]);
@@ -66,6 +71,19 @@ public sealed class ClaudeTranslatorTests
         Assert.Null(source.Restore("[[1]] have a look"));
         Assert.Null(source.Restore("[[1]] [[2]] [[3]]"));
         Assert.Null(source.Restore("[[1]] [[2]] [[99999999999999]]"));
+    }
+
+    [Fact]
+    public void 分几栏译的_代号在哪一栏都算_少的说出是哪个_参考文字里的直接盖掉()
+    {
+        var source = ProtectedText.Create("HB168 和 XD0001513", []);
+
+        Assert.Equal(["HB168", "看 XD0001513"], source.Restore(["[[1]]", "看 [[2]]"], out var missing)!);
+        Assert.Empty(missing);
+        Assert.Equal(["", "只有 HB168"], source.Restore(["", "只有 [[1]]"], out missing)!);
+        Assert.Equal(["XD0001513"], missing);
+        Assert.Null(source.Restore(["[[1]]", "[[3]]"], out _));
+        Assert.Equal("call [...] about [...]", ProtectedText.Redact("call 0412 345 678 about HB168"));
     }
 
     [Fact]

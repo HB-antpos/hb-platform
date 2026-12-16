@@ -363,13 +363,13 @@ public sealed class TranslationTests
         using var limits = new TranslationLimits(1000, time);
         for (var i = 0; i < TranslationLimits.DailyPerUser; i++)
         {
-            limits.RequireDaily("liam");
+            Assert.True(limits.TryDaily("liam"));
         }
 
-        Assert.Equal(ChatErrorCodes.TranslateLimit, Assert.Throws<ChatException>(() => limits.RequireDaily("liam")).ErrorCode);
-        limits.RequireDaily("mia");
+        Assert.False(limits.TryDaily("liam"));
+        Assert.True(limits.TryDaily("mia"));
         time.Now = DateTimeOffset.Parse("2026-12-16T14:00:00Z");
-        limits.RequireDaily("liam");
+        Assert.True(limits.TryDaily("liam"));
     }
 
     private static object Draft(string text, params string[] mentionNames) => new { text, target = "en", mentionNames };

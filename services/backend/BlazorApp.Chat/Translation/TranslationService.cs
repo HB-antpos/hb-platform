@@ -44,7 +44,7 @@ internal sealed class TranslationService(
         ChatUser user, Guid conversationId, long seq, TranslateRequest request, CancellationToken cancellationToken)
     {
         var target = RequireAllowed(user, request.Target);
-        _limits.RequireView(user.UserGuid);
+        RequireNotTooFast(_limits.TryView(user.UserGuid));
 
         using var ticket = cache.Begin(conversationId, seq);
         MessageDto message;
@@ -85,7 +85,7 @@ internal sealed class TranslationService(
         ChatUser user, Guid conversationId, TranslateRequest request, CancellationToken cancellationToken)
     {
         var target = RequireAllowed(user, request.Target);
-        _limits.RequireView(user.UserGuid);
+        RequireNotTooFast(_limits.TryView(user.UserGuid));
 
         using var ticket = cache.Begin(conversationId, TranslationCache.NoticeSeq);
         Notice notice;
@@ -117,7 +117,7 @@ internal sealed class TranslationService(
         var target = RequireAllowed(user, request.Target);
         var text = ChatInput.Required(request.Text, MaxDraftLength, "要翻译的文字");
         var names = (request.MentionNames ?? []).Take(50).Select(name => ChatInput.Required(name, 100, "名字")).ToList();
-        _limits.RequireDraft(user.UserGuid);
+        RequireNotTooFast(_limits.TryDraft(user.UserGuid));
 
         await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
         {
@@ -133,6 +133,14 @@ internal sealed class TranslationService(
             ? TranslationTargets.Require(target)
             : throw new ChatException(StatusCodes.Status403Forbidden, ChatErrorCodes.TranslateNotAllowed, "翻译还没有开放");
 
+    private static void RequireNotTooFast(bool allowed)
+    {
+        if (!allowed)
+        {
+            throw new ChatException(StatusCodes.Status429TooManyRequests, ChatErrorCodes.TooManyRequests, "翻译得太快了，请稍等几秒");
+        }
+    }
+
     /// <summary>最多问两次：很快就报错的、或者译文里少了 @名字和货号的，再来一次。两次加起来也不超过时限。</summary>
     private async Task<string> TranslateAsync(
         ChatUser user, string what, string text, IEnumerable<string> mentionNames, string target, TimeSpan timeout,
@@ -145,7 +153,12 @@ internal sealed class TranslationService(
             return text;
         }
 
-        _limits.RequireDaily(user.UserGuid);
+        if (!_limits.TryDaily(user.UserGuid))
+        {
+            throw new ChatException(
+                StatusCodes.Status429TooManyRequests, ChatErrorCodes.TranslateLimit, "今天的翻译次数用完了，明天再试");
+        }
+
         var stopwatch = Stopwatch.StartNew();
         var outcome = "已取消";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

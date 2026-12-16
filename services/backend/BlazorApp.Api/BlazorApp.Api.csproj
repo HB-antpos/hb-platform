@@ -42,4 +42,14 @@
     <!-- 使用帮助 FAQ 首次种子（迁移 20261025.001-help-faq 在表为空时灌入）；LogicalName 固定，读取处用 GetManifestResourceStream -->
     <EmbeddedResource Include="Data/SeedData/help-faq-seed.json" LogicalName="BlazorApp.Api.Data.SeedData.help-faq-seed.json" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- 邮件翻译和群聊翻译共用的几个文件，只有群聊服务里那一份。两个服务分开打包、互相引用不到，所以把源码编进来；
+         BlazorApp.Api/Dockerfile 也要拷这个目录，漏了会在打包时直接报错。 -->
+    <Compile Include="..\BlazorApp.Chat\Translation\ClaudeApi.cs" Link="Features\Mail\Translation\ClaudeApi.cs" />
+    <Compile Include="..\BlazorApp.Chat\Translation\ProtectedText.cs" Link="Features\Mail\Translation\ProtectedText.cs" />
+    <Compile Include="..\BlazorApp.Chat\Translation\TranslationGlossary.cs" Link="Features\Mail\Translation\TranslationGlossary.cs" />
+    <Compile Include="..\BlazorApp.Chat\Translation\TranslationLimits.cs" Link="Features\Mail\Translation\TranslationLimits.cs" />
+    <EmbeddedResource Include="..\BlazorApp.Chat\Translation\glossary.txt" LogicalName="translation/glossary.txt" />
+  </ItemGroup>
 </Project>

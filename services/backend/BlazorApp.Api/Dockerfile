@@ -22,6 +22,8 @@ RUN dotnet restore "BlazorApp.Api/BlazorApp.Api.csproj" --verbosity minimal
 # 复制所有源代码文件
 COPY BlazorApp.Api/ ./BlazorApp.Api/
 COPY BlazorApp.Shared/ ./BlazorApp.Shared/
+# 邮件翻译和群聊翻译共用的几个源码文件（见 BlazorApp.Api.csproj）
+COPY BlazorApp.Chat/Translation/ ./BlazorApp.Chat/Translation/
 
 # 构建应用程序（Release模式，优化性能）
 # 先尝试 --no-restore，失败则自动回退到完整 restore

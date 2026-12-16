@@ -146,6 +146,7 @@
     <Compile Include="PosMessageAckNotifierTests.cs" />
     <Compile Include="PosMessageServiceTests.cs" />
     <Compile Include="MailServiceTests.cs" />
+    <Compile Include="MailTranslationServiceTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceSqlServerTests.cs" />

@@ -50,6 +50,19 @@ internal sealed class TranslationGlossary
         return glossary;
     }
 
+    /// <summary>把词表接在对 Claude 的要求后面。</summary>
+    public string AppendTo(string rules)
+    {
+        var prompt = new StringBuilder(rules)
+            .Append("\n\nStore terms. Use these whenever the term comes up, adjusted to fit the grammar of the sentence:\n\n");
+        foreach (var (chinese, english) in _terms)
+        {
+            prompt.Append("- ").Append(chinese).Append(" = ").Append(english).Append('\n');
+        }
+
+        return prompt.ToString();
+    }
+
     private void Add(IReadOnlyList<string> lines)
     {
         for (var index = 0; index < lines.Count; index++)

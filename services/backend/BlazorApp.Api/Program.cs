@@ -1678,6 +1678,18 @@ builder.Services.Configure<BlazorApp.Api.Features.Mail.MailOptions>(builder.Conf
 builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailPasswordProtector, BlazorApp.Api.Features.Mail.MailPasswordProtector>();
 builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailGateway, BlazorApp.Api.Features.Mail.MailKitGateway>();
 builder.Services.AddScoped<BlazorApp.Api.Features.Mail.IMailService, BlazorApp.Api.Features.Mail.MailService>();
+// 邮件中英翻译（Claude 官方接口，配置节 Mail:Translation，默认关着）。每次最多等多久由服务自己管，这里的超时只是兜底；
+// 次数放内存里，全进程共用一份。
+builder.Services.AddSingleton(services => new BlazorApp.Chat.Translation.TranslationLimits(
+    services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BlazorApp.Api.Features.Mail.MailOptions>>().Value.Translation.DailyLimit,
+    services.GetRequiredService<TimeProvider>()));
+builder.Services.AddHttpClient<BlazorApp.Api.Features.Mail.IMailTranslationService, BlazorApp.Api.Features.Mail.MailTranslationService>(
+        client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
 // 收银端小额支出 → 后台现金支出（类别 Purchase），每 2 分钟增量同步。
 builder.Services.AddHostedService<BlazorApp.Api.Services.StoreCash.PosPaidOutExpenseSyncBackgroundService>();
 builder.Services.AddScoped<ISalesDashboardCacheWarmer, SalesDashboardCacheWarmer>();
