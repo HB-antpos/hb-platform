@@ -587,7 +587,6 @@
     "noMatch": "No one found",
     "notOpen": "Direct messages aren't available yet",
     "goneHint": "Direct messages are turned off right now. Your history is kept.",
-    "privacy": "Normally no one else can see this chat, including head office. The company can retrieve messages to handle a complaint. Every retrieval is logged.",
     "disabledTag": "Account disabled",
     "resume": "Resume",
     "sections": {
