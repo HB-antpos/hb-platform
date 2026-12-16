@@ -33,6 +33,35 @@ public sealed class ClaudeProductVisionClient : IProductVisionClient
         - Use Australian English spelling (colour, grey).
         """;
 
+    // 拆开单卖的套装：每个子条码都用同一个名字、收单件价。名字里出现件数或 Set，顾客会以为付的是整套的价。
+    private const string SinglePieceSystemPrompt =
+        """
+        You write short English product names for a discount variety store in Australia.
+        The name is printed on shelf labels and receipts, so it must be short and plain.
+
+        The photo shows several pieces that arrive together, but the store splits them up and sells
+        every piece on its own. Each piece has its own barcode and price, and every piece prints this
+        same name. A customer who buys one piece must not think the price covers all of them, so the
+        name has to describe one piece.
+
+        Look at the product photo and name what one piece is, plus the attributes all the pieces share
+        (material, colour, pattern, features such as a lid or handles).
+
+        - Write the item in the singular, for example Woven Storage Basket, not Woven Storage Baskets.
+        - Leave out how many pieces there are and anything that says they belong together, such as
+          Set, Pack, Piece, Pair, Nesting or Assorted Sizes. This also applies when the Chinese
+          reference name states a count.
+        - Leave out size, because the pieces come in different sizes.
+        - Leave out notes such as Each or Sold Separately.
+        - When the pieces are different kinds of item, use a name that is true for every piece.
+        - Use 2 to 8 words and stay within {MAX_LENGTH} characters.
+        - Use Title Case with no trailing punctuation and no quotation marks.
+        - Leave out brand names unless the brand is clearly printed on the product.
+        - Leave out marketing words such as premium, amazing, best or high quality.
+        - When the photo and the reference name disagree, trust the photo for what the item is.
+        - Use Australian English spelling (colour, grey).
+        """;
+
     private static readonly IReadOnlyDictionary<string, JsonElement> OutputSchema =
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
             """
@@ -85,6 +114,7 @@ public sealed class ClaudeProductVisionClient : IProductVisionClient
         ProductImagePayload image,
         string? chineseName,
         int maxLength,
+        bool namesSinglePiece,
         CancellationToken cancellationToken
     )
     {
@@ -111,7 +141,8 @@ public sealed class ClaudeProductVisionClient : IProductVisionClient
                 Effort = Effort.Low,
                 Format = new BetaJsonOutputFormat { Schema = OutputSchema },
             },
-            System = SystemPrompt.Replace("{MAX_LENGTH}", maxLength.ToString()),
+            System = (namesSinglePiece ? SinglePieceSystemPrompt : SystemPrompt)
+                .Replace("{MAX_LENGTH}", maxLength.ToString()),
             Messages =
             [
                 new BetaMessageParam

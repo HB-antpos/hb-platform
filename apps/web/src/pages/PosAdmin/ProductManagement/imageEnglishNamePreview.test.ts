@@ -31,12 +31,12 @@ const rows = [
 assertDeepEqual(
   buildPosProductImageDescriptionItems(rows),
   [
-    { key: 'k1', imageUrl: 'https://img.example.com/p1.jpg', chineseName: '陶瓷杯' },
-    { key: 'k2', chineseName: 'Storage Box' },
-    { key: 'k5', imageUrl: 'https://img.example.com/p5.jpg', chineseName: '塑料盒' },
-    { key: 'k6', imageUrl: 'https://img.example.com/p6.jpg', chineseName: '收纳篮' },
+    { key: 'k1', imageUrl: 'https://img.example.com/p1.jpg', chineseName: '陶瓷杯', productCode: 'P1' },
+    { key: 'k2', chineseName: 'Storage Box', productCode: 'P2' },
+    { key: 'k5', imageUrl: 'https://img.example.com/p5.jpg', chineseName: '塑料盒', productCode: 'P5' },
+    { key: 'k6', imageUrl: 'https://img.example.com/p6.jpg', chineseName: '收纳篮', productCode: 'P6' },
   ],
-  '没有商品编码、既没图也没名称的行不发请求；图片地址去掉空白',
+  '没有商品编码、既没图也没名称的行不发请求；图片地址去掉空白；带上商品编码供后端判断套装',
 )
 
 const summary: ProductImageDescriptionSummary = {

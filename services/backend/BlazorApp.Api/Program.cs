@@ -1006,6 +1006,11 @@ builder.Services.AddSingleton<
     BlazorApp.Api.Features.ProductDescriptions.IProductVisionClient,
     BlazorApp.Api.Features.ProductDescriptions.ClaudeProductVisionClient
 >();
+// 查哪些商品是拆开单卖的套装（英文名只写单件）。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.ProductDescriptions.ISeparatelySoldSetLookup,
+    BlazorApp.Api.Features.ProductDescriptions.SeparatelySoldSetLookup
+>();
 builder.Services.AddScoped<
     BlazorApp.Api.Features.ProductDescriptions.IProductImageDescriptionService,
     BlazorApp.Api.Features.ProductDescriptions.ProductImageDescriptionService

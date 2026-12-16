@@ -2115,6 +2115,7 @@ export function buildContainerDetailImageDescriptionItems(rows: ContainerDetail[
       key: row.hguid,
       imageUrl: getContainerDetailImageUrl(row),
       chineseName: getContainerDetailTranslationSource(row)?.trim() || undefined,
+      productCode: getContainerDetailProductCode(row),
     }))
     .filter((item) => Boolean(item.imageUrl || item.chineseName))
 }
