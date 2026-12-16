@@ -3,6 +3,7 @@
 import { describeFutureTime, describeRoomTime, type ChatTranslate } from "./display";
 import { isSameUser } from "./messages";
 import { canPinMessage, isPinned } from "./pins";
+import type { TranslationTarget } from "./translation";
 import type { ChatMessage, ConversationDetail, ConversationMember, MemberMute, MuteDuration, MyMute } from "./types";
 
 /** 四档时长，顺序就是弹层里从上到下的顺序。 */
@@ -89,7 +90,18 @@ export function listMemberActions(member: ConversationMember, now: Date): Member
   return actions;
 }
 
-export type MessageAction = "reply" | "mention" | "copy" | "pin" | "unpin" | "mute" | "recall";
+export type MessageAction =
+  | "reply"
+  | "mention"
+  | "copy"
+  | "translateToZh"
+  | "translateToEn"
+  | "copyTranslation"
+  | "hideTranslation"
+  | "pin"
+  | "unpin"
+  | "mute"
+  | "recall";
 
 /** 自己的消息 30 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
 export const RECALL_WINDOW_MS = 30 * 60_000;
@@ -98,6 +110,7 @@ export const RECALL_WINDOW_MS = 30 * 60_000;
  * 长按一条消息出来的菜单，顺序就是显示的顺序。群信息还没取回来时只给不需要权限的（复制）。
  * - 置顶 / 取消置顶：能置顶的人，文字、图片、商品、订货单；语音、群提示、打卡卡片不给。
  * - 禁言某某：成员列表里这个人能被我禁言、现在也没在禁言中。
+ * - 翻译：translation 是这条能翻成哪种；shown 是译文正显示着，换成复制译文和收起。没开放翻译时不传。
  * - 私聊里没有 @；置顶、禁言、撤回对方的消息，服务端都不给权限，自然不出现。
  */
 export function listMessageActions(
@@ -105,6 +118,7 @@ export function listMessageActions(
   detail: Pick<ConversationDetail, "conversation" | "permissions" | "members" | "pins"> | undefined,
   myGuid: string,
   now: Date,
+  translation: TranslationTarget | "shown" | null = null,
 ): MessageAction[] {
   const actions: MessageAction[] = [];
   const author = message.sender;
@@ -114,6 +128,8 @@ export function listMessageActions(
     if (author && !mine && detail.conversation.kind !== "direct") actions.push("mention");
   }
   if (message.kind === "text") actions.push("copy");
+  if (translation === "shown") actions.push("copyTranslation", "hideTranslation");
+  else if (translation) actions.push(translation === "zh" ? "translateToZh" : "translateToEn");
   if (detail?.permissions.canPin && canPinMessage(message)) actions.push(isPinned(detail.pins, message.seq) ? "unpin" : "pin");
   const member = author && !mine ? detail?.members.find((item) => isSameUser(item.userGuid, author.userGuid)) : undefined;
   if (member?.canMute && !isMuteActive(member.mute, now)) actions.push("mute");

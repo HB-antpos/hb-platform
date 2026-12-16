@@ -14,6 +14,7 @@ import { ConversationPage, useAction } from "./manage-page";
 import { CHAT_ROUTES } from "./routes";
 import type { ConversationDetail } from "./types";
 import { ChatTag, ConversationAvatar } from "./ui";
+import { useCanTranslate } from "./use-translate";
 
 export function DirectInfoScreen() {
   const { t } = useAppTranslation("chat");
@@ -29,6 +30,7 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
   const { id, peer } = conversation;
   const name = titleOf(t, conversation);
   const stores = peer ? describeStores(t, peer) : "";
+  const canTranslate = useCanTranslate();
 
   const confirmDelete = () =>
     Alert.alert(t("direct.info.deleteTitle", { name }), t("direct.info.deleteHint", { name }), [
@@ -80,6 +82,7 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
           <View style={styles.grow}>
             <Text style={styles.privacyTitle}>{t("direct.info.whoCanSee")}</Text>
             <Text style={styles.hint}>{t("direct.info.whoCanSeeHint")}</Text>
+            {canTranslate ? <Text style={[styles.hint, styles.translateHint]}>{t("translate.directHint")}</Text> : null}
           </View>
         </View>
 
@@ -101,5 +104,6 @@ const styles = StyleSheet.create({
   hint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   privacy: { flexDirection: "row", alignItems: "flex-start", gap: HB_SPACING.sm, padding: HB_SPACING.md },
   privacyTitle: { fontSize: 15, lineHeight: 20, fontWeight: "600", color: HB_COLORS.textPrimary },
+  translateHint: { marginTop: 6 },
   kept: { textAlign: "center" },
 });

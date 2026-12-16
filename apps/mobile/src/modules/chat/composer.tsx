@@ -1,4 +1,4 @@
-// 聊天页底部的输入栏：打字、引用、@成员、「+」面板、按住说话。
+// 聊天页底部的输入栏：打字、引用、@成员、「+」面板、按住说话，开着翻译时下面多一格英文。
 import { useEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { Keyboard, PanResponder, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -7,6 +7,8 @@ import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { describeReply } from "./display";
 import { MAX_BODY_LENGTH } from "./sender";
+import { DraftTranslation, TranslateSwitch } from "./translate-views";
+import type { DraftView } from "./translation";
 import type { AttachmentFile, ChatReply } from "./types";
 import { useVoiceRecorder } from "./use-voice-recorder";
 import { VoiceOverlay } from "./voice-overlay";
@@ -14,6 +16,19 @@ import type { VoiceProblem } from "./voice-recorder";
 
 /** 手指往上滑过这么远，松开就不发。 */
 const CANCEL_DISTANCE = 70;
+
+/** 中英翻译。view 是下面那一格显示什么；canSend：现在发得出去（没翻完时发送键是灰的）。 */
+export interface ComposerTranslate {
+  on: boolean;
+  view: DraftView;
+  canSend: boolean;
+  /** 小屏：上下两格各只给两行，多了在格子里滚。 */
+  compact: boolean;
+  onToggle: () => void;
+  onChangeEnglish: (english: string) => void;
+  onAgain: () => void;
+  onSendChinese: () => void;
+}
 
 export function ChatComposer({
   inputRef,
@@ -25,6 +40,7 @@ export function ChatComposer({
   blockedAction,
   canMention,
   intercom,
+  translate,
   onChangeText,
   onCancelReply,
   onSend,
@@ -46,6 +62,8 @@ export function ChatComposer({
   canMention: boolean;
   /** 这个群现在能用对讲时才有。active：对讲在这台手机上开着。点一下切到按住说话，没开着就先开。 */
   intercom?: { active: boolean; onPress: () => void } | null;
+  /** 没开放翻译时为空，输入框和原来一样。 */
+  translate?: ComposerTranslate | null;
   onChangeText: (text: string) => void;
   onCancelReply: () => void;
   onSend: () => void;
@@ -81,7 +99,10 @@ export function ChatComposer({
     );
   }
 
-  const canSend = text.trim().length > 0;
+  const hasText = text.trim().length > 0;
+  const canSend = hasText && (!translate?.on || translate.canSend);
+  const split = translate?.on === true && translate.view.type !== "none";
+  const cellHeight = translate?.compact ? CELL_HEIGHT_SMALL : CELL_HEIGHT;
   const switchTo = (next: "plus" | "voice") => {
     Keyboard.dismiss();
     setMode(next);
@@ -121,36 +142,50 @@ export function ChatComposer({
               active={mode === "plus"}
               onPress={() => (mode === "plus" ? setMode("text") : switchTo("plus"))}
             />
-            <View style={styles.field}>
-              <TextInput
-                ref={inputRef}
-                value={text}
-                onChangeText={onChangeText}
-                onFocus={() => setMode("text")}
-                placeholder={t("composer.placeholder")}
-                placeholderTextColor={HB_COLORS.textSecondary}
-                accessibilityLabel={t("composer.placeholder")}
-                multiline
-                maxLength={MAX_BODY_LENGTH}
-                style={styles.input}
-              />
-              {canSend ? null : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t("composer.voice")}
-                  onPress={() => switchTo("voice")}
-                  style={({ pressed }) => [styles.mic, pressed && styles.pressed]}
-                >
-                  <MaterialCommunityIcons name="microphone-outline" size={22} color={HB_COLORS.textSecondary} />
-                </Pressable>
-              )}
+            <View style={[styles.field, translate?.on && styles.fieldOn]}>
+              <View style={styles.fieldLine}>
+                <TextInput
+                  ref={inputRef}
+                  value={text}
+                  onChangeText={onChangeText}
+                  onFocus={() => setMode("text")}
+                  placeholder={t(translate?.on ? "translate.placeholder" : "composer.placeholder")}
+                  placeholderTextColor={HB_COLORS.textSecondary}
+                  accessibilityLabel={t("composer.placeholder")}
+                  multiline
+                  maxLength={MAX_BODY_LENGTH}
+                  style={[styles.input, split && { maxHeight: cellHeight + INPUT_PADDING * 2 }]}
+                />
+                {translate ? <TranslateSwitch on={translate.on} onPress={translate.onToggle} /> : null}
+                {hasText ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("composer.voice")}
+                    onPress={() => switchTo("voice")}
+                    style={({ pressed }) => [styles.mic, pressed && styles.pressed]}
+                  >
+                    <MaterialCommunityIcons name="microphone-outline" size={22} color={HB_COLORS.textSecondary} />
+                  </Pressable>
+                )}
+              </View>
+              {split ? (
+                <DraftTranslation
+                  view={translate.view}
+                  maxHeight={cellHeight}
+                  onChangeEnglish={translate.onChangeEnglish}
+                  onAgain={translate.onAgain}
+                  onSendChinese={translate.onSendChinese}
+                />
+              ) : null}
             </View>
-            {canSend ? (
+            {hasText ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t("composer.send")}
+                accessibilityState={{ disabled: !canSend }}
+                disabled={!canSend}
                 onPress={onSend}
-                style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.send, !canSend && styles.sendWaiting, pressed && styles.pressed]}
               >
                 <MaterialCommunityIcons name="send" size={20} color={HB_COLORS.white} />
               </Pressable>
@@ -264,7 +299,7 @@ function IntercomButton({ active, onPress }: { active: boolean; onPress: () => v
   );
 }
 
-function useKeyboardVisible(): boolean {
+export function useKeyboardVisible(): boolean {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     // 安卓没有 will 事件。
@@ -278,6 +313,12 @@ function useKeyboardVisible(): boolean {
   }, []);
   return visible;
 }
+
+const LINE_HEIGHT = 21;
+const INPUT_PADDING = 9;
+/** 分成上下两格时每格最多四行，小屏两行。 */
+const CELL_HEIGHT = LINE_HEIGHT * 4;
+const CELL_HEIGHT_SMALL = LINE_HEIGHT * 2;
 
 const styles = StyleSheet.create({
   bar: {
@@ -309,28 +350,29 @@ const styles = StyleSheet.create({
   icon: { width: 44, height: 42, alignItems: "center", justifyContent: "center" },
   field: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "flex-end",
     marginRight: HB_SPACING.xxs,
     borderWidth: 1,
     borderColor: HB_COLORS.outline,
     borderRadius: 8,
     backgroundColor: HB_COLORS.white,
   },
+  fieldOn: { borderColor: HB_COLORS.brand },
+  fieldLine: { flexDirection: "row", alignItems: "flex-end" },
   input: {
     flex: 1,
     minHeight: 40,
     maxHeight: 130,
     paddingHorizontal: 12,
-    paddingTop: 9,
-    paddingBottom: 9,
+    paddingTop: INPUT_PADDING,
+    paddingBottom: INPUT_PADDING,
     fontSize: 16,
-    lineHeight: 21,
+    lineHeight: LINE_HEIGHT,
     color: HB_COLORS.textPrimary,
     textAlignVertical: "center",
   },
   mic: { width: 44, height: 40, alignItems: "center", justifyContent: "center" },
   send: { width: 44, height: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: HB_COLORS.action },
+  sendWaiting: { backgroundColor: HB_COLORS.outline },
   hold: {
     flex: 1,
     height: 42,

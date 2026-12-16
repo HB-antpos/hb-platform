@@ -610,5 +610,40 @@
       "deleteHint": "只删你这边的，{{name}} 那边还在。对方再发消息时，这个聊天会重新出现。",
       "kept": "文字保留 12 个月，图片和语音保留 90 天"
     }
+  },
+  "translate": {
+    "toZh": "翻译成中文",
+    "toEn": "翻译成英文",
+    "copyOriginal": "复制原文",
+    "copyTranslation": "复制译文",
+    "hideTranslation": "收起译文",
+    "translating": "翻译中",
+    "machine": "机器翻译",
+    "hide": "收起",
+    "failed": "没翻译成",
+    "retry": "重试",
+    "limit": "今天的翻译次数用完了",
+    "tooFast": "翻得太快了，请稍等",
+    "notAllowed": "翻译还没有开放",
+    "turnOn": "打开翻译，打中文发英文",
+    "turnOff": "关掉翻译",
+    "placeholder": "打中文，发英文",
+    "draftLabel": "要发出去的英文",
+    "waiting": "停下来就接着翻",
+    "ready": "发出去的英文，点一下能改",
+    "edited": "发出去的英文，你改过了",
+    "stale": "中文改过了，英文还是旧的",
+    "again": "重新翻译",
+    "sendChinese": "直接发中文",
+    "english": "已经是英文，直接发",
+    "tooLong": "太长了，分几条发",
+    "intro": {
+      "title": "翻译会用到外部服务",
+      "what": "你点翻译的那一条，或者开着翻译时打的字，会发给外部的 AI 服务 Claude 翻译，对方最多保留 30 天。只发这一段文字，不发是谁写的，也不发别的聊天记录。",
+      "avoid": "身份证件、银行账号、看病的事，请不要翻译。",
+      "agree": "知道了，继续翻译",
+      "decline": "不翻译"
+    },
+    "directHint": "你们谁点了翻译，那一条会发给外部的 AI 服务翻译，对方最多留 30 天。"
   }
 }

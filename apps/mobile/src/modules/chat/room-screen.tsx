@@ -11,6 +11,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type FlatListInstance,
   type TextInputInstance,
@@ -28,7 +29,7 @@ import { pickPhotos } from "./attachment-files";
 import { CallPersonSheet } from "./call-person-sheet";
 import { isInCall, useCallStore } from "./call-store";
 import { chatApi } from "./client";
-import { ChatComposer } from "./composer";
+import { ChatComposer, useKeyboardVisible } from "./composer";
 import { canFindAnyone, describeDirectBlock, describeStores, isDirect as isDirectKind } from "./direct";
 import { DirectIntro } from "./direct-intro";
 import { describeBody, describeRoomTime, titleOf } from "./display";
@@ -65,11 +66,15 @@ import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./
 import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
 import { RosterRow, RosterSheet } from "./roster-views";
 import { buildChatInfoHref, buildDirectInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
+import { setTranslateOn, useTranslatePrefs } from "./translate-prefs";
+import { NoticeSheet, useTranslateIntro } from "./translate-views";
+import { translationMenuOf, type TranslationTarget } from "./translation";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
 import { ChatHeader, ChatPage, ChatTag, ConnectionBar, HeaderButton } from "./ui";
 import { useCanCall } from "./use-call";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { useMessageJump } from "./use-message-jump";
+import { useCanTranslate, useDraftTranslation, useRoomTranslations } from "./use-translate";
 import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
 
 /** 离底部超过这么远，算在看前面的消息。 */
@@ -78,12 +83,14 @@ const AWAY_FROM_BOTTOM = 160;
 const FOLLOW_LATEST = { minIndexForVisible: 0, autoscrollToTopThreshold: AWAY_FROM_BOTTOM } as const;
 /** 在看以前的一段（从置顶跳过去的）：往下接更新的消息时画面不动，也不自动滚到底。 */
 const HOLD_POSITION = { minIndexForVisible: 0 } as const;
+/** 屏幕比这矮算小屏：开着翻译打字时，上下两格各只给两行，还要收起排班和置顶。 */
+const SMALL_SCREEN_HEIGHT = 700;
 
 type Sheet =
   | { type: "message"; message: ChatMessage }
   | { type: "pending"; pending: PendingMessage }
-  /** at：输入框里 @ 的位置；从「+」面板点进来的没有，加在最后。 */
-  | { type: "mention"; at: number | null }
+  /** at：输入框里 @ 的位置；从「+」面板点进来的没有，加在最后。inEnglish：在下面那一格英文里打的 @。 */
+  | { type: "mention"; at: number | null; inEnglish?: boolean }
   | { type: "notice"; text: string }
   /** 置顶列表。warning：最上面要提醒的一句话（满了、没取消成）。 */
   | { type: "pins"; warning: string | null }
@@ -180,6 +187,27 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
 
   const members = detail.data?.members;
 
+  // ---- 中英翻译。没开放时菜单、输入框和群公告里都没有。第一次用先说明文字会发到外面去。
+  const canTranslate = useCanTranslate();
+  const { ask: askToTranslate, sheet: translateIntro } = useTranslateIntro();
+  const { entries: translations, translator } = useRoomTranslations(conversationId, (error) => setToast(t(chatErrorKey(error))));
+  const translatePrefs = useTranslatePrefs(myGuid);
+  const translating = canTranslate && !blockedReason && translatePrefs.on.includes(conversationId);
+  const draft = useDraftTranslation({
+    conversationId,
+    on: translating,
+    text,
+    mentionNames: activeMentions(text, picked).map((person) => person.displayName),
+  });
+  const smallScreen = useWindowDimensions().height < SMALL_SCREEN_HEIGHT;
+  const keyboardVisible = useKeyboardVisible();
+  /** 小屏弹着键盘、输入框又分成两格时，消息只剩一两行：先让出排班和置顶，收起键盘就回来。 */
+  const hidesTopCard = smallScreen && keyboardVisible && translating && draft.view.type !== "none";
+  const translateMessage = useCallback(
+    (message: ChatMessage, target: TranslationTarget) => void translator.translate(conversationId, message.seq, message.body ?? "", target),
+    [conversationId, translator],
+  );
+
   // 跳到置顶的消息。rowsRef 是现在显示出来的行，下面每次重画后写进去。
   const rowsRef = useRef<readonly RoomRow[]>([]);
   const jump = useMessageJump({ conversationId, listRef, rowsRef, onProblem: (error) => setToast(t(chatErrorKey(error))) });
@@ -252,8 +280,28 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       onToggleVoice: toggleVoice,
       onJumpTo: (seq) => void jumpTo(seq),
       onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
+      onHideTranslation: (message) => translator.hide(conversationId, message.seq),
+      onRetryTranslation: (message) => {
+        const failed = cache.getTranslation(conversationId, message.seq);
+        if (failed) translateMessage(message, failed.target);
+      },
     }),
-    [conversation?.kind, hasRoster, isDirect, jumpTo, members, myGuid, myName, opensPerson, t, toggleVoice],
+    [
+      cache,
+      conversation?.kind,
+      conversationId,
+      hasRoster,
+      isDirect,
+      jumpTo,
+      members,
+      myGuid,
+      myName,
+      opensPerson,
+      t,
+      toggleVoice,
+      translateMessage,
+      translator,
+    ],
   );
 
   // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
@@ -283,9 +331,16 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     setText(next);
     if (at !== null) setSheet({ type: "mention", at });
   };
+  /** 直接改下面那一格的英文，里面也能 @ 人。 */
+  const changeEnglish = (next: string) => {
+    const previous = "english" in draft.view ? draft.view.english : "";
+    const at = canMention ? findMentionTrigger(previous, next) : null;
+    draft.edit(next);
+    if (at !== null) setSheet({ type: "mention", at, inEnglish: true });
+  };
 
-  const send = () => {
-    const body = text.trim();
+  /** 开着翻译时发出去的是下面那一格的英文；没翻成时可以选「直接发中文」。 */
+  const send = (body: string | null = translating ? draft.outgoing : text.trim()) => {
     if (!body) return;
     void sender.send(conversationId, { body, replyTo: reply, mentions: activeMentions(body, picked) });
     setText("");
@@ -375,6 +430,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           context={context}
           pinned={item.type === "message" && pinnedSeqs.has(item.message.seq)}
           highlighted={item.type !== "time" && item.type !== "pending" && item.message.seq === jump.highlightSeq}
+          translation={item.type === "message" ? translations[item.message.seq] : undefined}
         />
       )}
       style={styles.fill}
@@ -434,7 +490,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           ) : null
         }
       />
-      {rosterLine ? (
+      {hidesTopCard ? null : rosterLine ? (
         // 排班和置顶摞在同一张卡片里，排班在上：它由系统维护，不占置顶的名额，也取消不掉。
         <View style={styles.topCard}>
           <RosterRow line={rosterLine} onPress={openRoster} />
@@ -473,7 +529,24 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           blockedAction={directBlock === "refusedByMe" ? { label: t("direct.resume"), onPress: resumeReceiving } : null}
           onChangeText={changeText}
           onCancelReply={() => setReply(null)}
-          onSend={send}
+          onSend={() => send()}
+          translate={
+            canTranslate
+              ? {
+                  on: translating,
+                  view: draft.view,
+                  canSend: draft.outgoing !== null,
+                  compact: smallScreen,
+                  onToggle: () =>
+                    translating
+                      ? setTranslateOn(myGuid, conversationId, false)
+                      : askToTranslate(() => setTranslateOn(myGuid, conversationId, true)),
+                  onChangeEnglish: changeEnglish,
+                  onAgain: draft.again,
+                  onSendChinese: () => send(text.trim()),
+                }
+              : null
+          }
           canMention={canMention}
           intercom={intercom.usable && !inCall ? { active: intercom.openHere, onPress: switchToIntercom } : null}
           onMention={() => setSheet({ type: "mention", at: null })}
@@ -489,16 +562,16 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           onDismiss={closeSheet}
           onPick={(member) => {
             setPicked((current) => [...current, member]);
-            setText((current) => insertMention(current, sheet.at, member));
+            if (sheet.inEnglish && "english" in draft.view) draft.edit(insertMention(draft.view.english, sheet.at, member));
+            else setText((current) => insertMention(current, sheet.at, member));
             closeSheet();
           }}
         />
       ) : null}
       {sheet?.type === "notice" ? (
-        <BusinessSheet visible title={t("room.notice")} onDismiss={closeSheet}>
-          <Text selectable style={styles.noticeFull}>{sheet.text}</Text>
-        </BusinessSheet>
+        <NoticeSheet conversationId={conversationId} text={sheet.text} onDismiss={closeSheet} />
       ) : null}
+      {translateIntro}
       {sheet?.type === "roster" && roster ? (
         <RosterSheet
           view={roster}
@@ -597,6 +670,8 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   function messageActions(message: ChatMessage): SheetAction[] {
     const author = message.sender;
     const name = author?.displayName ?? t("unknownPerson");
+    const translation = canTranslate ? translationMenuOf(message, translations[message.seq]) : null;
+    const copyText = (content: string) => void Clipboard.setStringAsync(content).then(() => setToast(t("actions.copied")));
     const build: Record<MessageAction, () => SheetAction> = {
       reply: () => ({
         icon: "reply",
@@ -616,8 +691,28 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       }),
       copy: () => ({
         icon: "content-copy",
-        label: t("actions.copy"),
-        run: () => void Clipboard.setStringAsync(describeBody(t, message)).then(() => setToast(t("actions.copied"))),
+        label: t(translation === "shown" ? "translate.copyOriginal" : "actions.copy"),
+        run: () => copyText(describeBody(t, message)),
+      }),
+      translateToZh: () => ({
+        icon: "translate",
+        label: t("translate.toZh"),
+        run: () => askToTranslate(() => translateMessage(message, "zh")),
+      }),
+      translateToEn: () => ({
+        icon: "translate",
+        label: t("translate.toEn"),
+        run: () => askToTranslate(() => translateMessage(message, "en")),
+      }),
+      copyTranslation: () => ({
+        icon: "content-copy",
+        label: t("translate.copyTranslation"),
+        run: () => copyText(translations[message.seq]?.text ?? ""),
+      }),
+      hideTranslation: () => ({
+        icon: "translate-off",
+        label: t("translate.hideTranslation"),
+        run: () => translator.hide(conversationId, message.seq),
       }),
       pin: () => ({ icon: "pin-outline", label: t("pins.pin"), run: () => pin(message) }),
       unpin: () => ({
@@ -640,7 +735,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         run: () => void recall(message).catch((error: unknown) => setToast(t(chatErrorKey(error)))),
       }),
     };
-    return listMessageActions(message, detail.data, myGuid, new Date()).map((action) => build[action]());
+    return listMessageActions(message, detail.data, myGuid, new Date(), translation).map((action) => build[action]());
   }
 }
 
@@ -781,7 +876,6 @@ const styles = StyleSheet.create({
     backgroundColor: HB_COLORS.white,
     overflow: "hidden",
   },
-  noticeFull: { fontSize: 16, lineHeight: 24, color: HB_COLORS.textPrimary },
   listContent: { paddingVertical: HB_SPACING.sm },
   older: { paddingVertical: HB_SPACING.md },
   placeholder: { flex: 1, justifyContent: "center" },

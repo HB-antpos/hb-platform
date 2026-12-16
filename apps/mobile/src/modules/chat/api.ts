@@ -21,6 +21,7 @@ import {
 } from "./intercom";
 import type { FetchMessagePage } from "./messages";
 import { normalizeRoster, type RosterView } from "./roster";
+import type { TranslationTarget } from "./translation";
 import {
   normalizeAttachmentUrl,
   normalizeConversationDetail,
@@ -32,6 +33,7 @@ import {
   normalizeMe,
   normalizeMessagePage,
   normalizeSentMessage,
+  normalizeTranslation,
   normalizeUploadTicket,
 } from "./normalize";
 import type {
@@ -284,6 +286,26 @@ export function createChatApi(http: ChatHttp) {
 
     async send(conversationId: string, data: SendMessageRequest): Promise<ChatMessage> {
       return normalizeSentMessage(await http({ method: "post", path: `${room(conversationId)}/messages`, data }));
+    },
+
+    // ---- 中英翻译。看消息和公告只说是哪一条，原文由服务端自己取。
+
+    async translateMessage(conversationId: string, seq: number, target: TranslationTarget): Promise<string> {
+      const path = `${room(conversationId)}/messages/${encodeURIComponent(String(seq))}/translation`;
+      return normalizeTranslation(await http({ method: "post", path, data: { target } }));
+    },
+
+    async translateNotice(conversationId: string, target: TranslationTarget): Promise<string> {
+      return normalizeTranslation(await http({ method: "post", path: `${room(conversationId)}/notice/translation`, data: { target } }));
+    },
+
+    /** 还没发出去的字。mentionNames：@ 了哪些人，名字不翻，也不发给外部服务。 */
+    async translateDraft(
+      conversationId: string,
+      data: { text: string; target: TranslationTarget; mentionNames: readonly string[] },
+      signal: AbortSignal,
+    ): Promise<string> {
+      return normalizeTranslation(await http({ method: "post", path: `${room(conversationId)}/draft-translation`, data, signal }));
     },
 
     async markRead(conversationId: string, seq: number): Promise<MarkReadResult> {
