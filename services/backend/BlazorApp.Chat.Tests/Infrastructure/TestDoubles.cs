@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using BlazorApp.Chat.Attachments;
+using BlazorApp.Chat.Calls;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
 
@@ -136,4 +137,74 @@ internal sealed class FakeIntercomWake : IIntercomWake
         Closed.Enqueue((target, reason));
         ClosedSessionIds.Enqueue(sessionId);
     }
+}
+
+/// <summary>假的 LiveKit：记住开了哪些房间、谁连着、请出过谁。</summary>
+internal sealed class FakeCallMedia : ICallMedia
+{
+    public ConcurrentDictionary<Guid, int> Rooms { get; } = new();
+
+    /// <summary>每个房间里现在连着谁。没写就是没人连着。</summary>
+    public ConcurrentDictionary<Guid, string[]> Connected { get; } = new();
+
+    public ConcurrentQueue<(Guid CallId, string UserGuid)> Removed { get; } = new();
+
+    public bool IsDown { get; set; }
+
+    public string Url => "wss://rtc.invalid";
+
+    public string CreateJoinToken(Guid callId, string userGuid, string displayName) => $"join:{callId}:{userGuid}:{displayName}";
+
+    public Task CreateRoomAsync(Guid callId, int maxParticipants, CancellationToken cancellationToken)
+    {
+        ThrowIfDown();
+        Rooms[callId] = maxParticipants;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<string>> GetConnectedAsync(Guid callId, CancellationToken cancellationToken)
+    {
+        ThrowIfDown();
+        return Task.FromResult<IReadOnlyList<string>>(Connected.GetValueOrDefault(callId) ?? []);
+    }
+
+    public Task RemoveAsync(Guid callId, string userGuid, CancellationToken cancellationToken)
+    {
+        ThrowIfDown();
+        Removed.Enqueue((callId, userGuid));
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteRoomAsync(Guid callId, CancellationToken cancellationToken)
+    {
+        ThrowIfDown();
+        Rooms.TryRemove(callId, out _);
+        return Task.CompletedTask;
+    }
+
+    private void ThrowIfDown()
+    {
+        if (IsDown)
+        {
+            throw new CallMediaException("测试：连不上");
+        }
+    }
+}
+
+/// <summary>假的来电推送：只记下发给了谁。</summary>
+internal sealed class FakeCallWake : ICallWake
+{
+    public ConcurrentQueue<(CallPushTarget Target, CallPush Call)> Rings { get; } = new();
+
+    public ConcurrentQueue<CallPushTarget> Tests { get; } = new();
+
+    public void Ring(IReadOnlyList<CallPushTarget> targets, CallPush call)
+    {
+        foreach (var target in targets)
+        {
+            Rings.Enqueue((target, call));
+        }
+    }
+
+    public void Test(CallPushTarget target) => Tests.Enqueue(target);
 }

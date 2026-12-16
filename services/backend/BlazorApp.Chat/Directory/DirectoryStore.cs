@@ -27,7 +27,7 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
                    u.is_admin, u.synced_at,
                    ARRAY(SELECT store_code FROM chat_user_store s WHERE s.user_guid = u.user_guid ORDER BY store_code),
                    ARRAY(SELECT store_code FROM chat_user_store s WHERE s.user_guid = u.user_guid AND s.is_primary ORDER BY store_code),
-                   u.role_level
+                   u.role_level, u.can_call
             FROM chat_user u
             WHERE u.user_guid = $1
             """,
@@ -35,7 +35,7 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
             reader => new ChatUser(
                 reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4),
                 reader.GetBoolean(5), reader.GetBoolean(6), reader.GetFieldValue<DateTimeOffset>(7),
-                reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetInt32(10)),
+                reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetInt32(10), reader.GetBoolean(11)),
             cancellationToken);
     }
 
@@ -80,7 +80,7 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
             """
             UPDATE chat_user
             SET is_enabled = false, can_use = false, can_manage_members = false, can_manage_store_group = false,
-                is_admin = false, synced_at = $2
+                is_admin = false, can_call = false, synced_at = $2
             WHERE NOT user_guid = ANY ($1)
             """,
             [userGuids, now],
@@ -114,7 +114,7 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
                 """
                 UPDATE chat_user
                 SET is_enabled = false, can_use = false, can_manage_members = false, can_manage_store_group = false,
-                    is_admin = false, synced_at = $2
+                    is_admin = false, can_call = false, synced_at = $2
                 WHERE user_guid = $1
                 """,
                 [userGuid, now],
@@ -133,19 +133,21 @@ public sealed class DirectoryStore(NpgsqlDataSource dataSource)
         await connection.ExecuteAsync(
             """
             INSERT INTO chat_user (
-                user_guid, display_name, is_enabled, can_use, can_manage_members, can_manage_store_group, is_admin, role_level, synced_at)
-            SELECT guid, name, true, can_use, manage_members, manage_store_group, admin, level, $8
-            FROM unnest($1::text[], $2::text[], $3::boolean[], $4::boolean[], $5::boolean[], $6::boolean[], $7::integer[])
-                AS t (guid, name, can_use, manage_members, manage_store_group, admin, level)
+                user_guid, display_name, is_enabled, can_use, can_manage_members, can_manage_store_group, is_admin, role_level, can_call,
+                synced_at)
+            SELECT guid, name, true, can_use, manage_members, manage_store_group, admin, level, can_call, $9
+            FROM unnest($1::text[], $2::text[], $3::boolean[], $4::boolean[], $5::boolean[], $6::boolean[], $7::integer[], $8::boolean[])
+                AS t (guid, name, can_use, manage_members, manage_store_group, admin, level, can_call)
             ON CONFLICT (user_guid) DO UPDATE SET
                 display_name = excluded.display_name, is_enabled = true, can_use = excluded.can_use,
                 can_manage_members = excluded.can_manage_members, can_manage_store_group = excluded.can_manage_store_group,
-                is_admin = excluded.is_admin, role_level = excluded.role_level, synced_at = excluded.synced_at
+                is_admin = excluded.is_admin, role_level = excluded.role_level, can_call = excluded.can_call,
+                synced_at = excluded.synced_at
             """,
             [
                 userGuids, users.Select(user => user.DisplayName).ToArray(), Has(ChatPermissionCodes.Use),
                 Has(ChatPermissionCodes.ManageMembers), Has(ChatPermissionCodes.ManageStoreGroup), Has(ChatPermissionCodes.Admin),
-                users.Select(user => user.Level).ToArray(), now,
+                users.Select(user => user.Level).ToArray(), Has(ChatPermissionCodes.Call), now,
             ],
             cancellationToken);
 

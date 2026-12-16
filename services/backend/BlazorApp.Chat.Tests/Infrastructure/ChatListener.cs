@@ -13,6 +13,7 @@ internal sealed class ChatListener : IAsyncDisposable
     [
         "message", "messageRecalled", "read", "conversationChanged", "conversationRemoved",
         "intercomChanged", "intercomPresence", "intercomTalk", "intercomTalkEnded", "rosterChanged",
+        "callIncoming", "callChanged",
     ];
     private readonly HubConnection _connection;
     private readonly Channel<(string Name, JsonElement Payload)> _events = Channel.CreateUnbounded<(string, JsonElement)>();

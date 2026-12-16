@@ -68,7 +68,7 @@ internal sealed record FcmAccount(string ProjectId, string ClientEmail, string P
 }
 
 /// <summary>
-/// 直连苹果发对讲推送。Expo 的推送接口没有 pushtotalk 类型，也用不了加入频道后拿到的临时令牌，所以不经过主后台。
+/// 直连苹果发对讲推送和来电推送。Expo 的推送接口没有这两种类型，也用不了它们各自的令牌，所以不经过主后台。
 /// 没配置密钥时什么都不发：苹果手机锁屏后叫不醒，App 开着时不受影响。
 /// </summary>
 internal sealed class ApnsPttClient(HttpClient http, IOptions<ChatOptions> options, TimeProvider timeProvider, ILogger<ApnsPttClient> logger)
@@ -81,9 +81,24 @@ internal sealed class ApnsPttClient(HttpClient http, IOptions<ChatOptions> optio
     private string? _jwt;
     private DateTimeOffset _jwtIssuedAt;
 
-    public async Task<bool> SendAsync(
+    /// <summary>对讲推送。0 = 现在送不到就丢掉：「有人在说话」过时了没有意义；「对讲已关」晚到也要送。</summary>
+    public Task<bool> SendAsync(
         string deviceToken, bool sandbox, IReadOnlyDictionary<string, string> data, TimeSpan timeToLive,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        PostAsync(
+            deviceToken, sandbox, "voip-ptt", "pushtotalk", data,
+            timeToLive <= TalkFloor.MaxDuration ? null : timeProvider.GetUtcNow() + timeToLive, cancellationToken);
+
+    /// <summary>来电推送。和对讲用同一个密钥，只是类型、主题和手机上的令牌不同。</summary>
+    /// <param name="until">响到什么时候；手机在这之前连上网还会响。</param>
+    public Task<bool> SendVoipAsync(
+        string deviceToken, bool sandbox, IReadOnlyDictionary<string, string> data, DateTimeOffset until,
+        CancellationToken cancellationToken) =>
+        PostAsync(deviceToken, sandbox, "voip", "voip", data, until, cancellationToken);
+
+    private async Task<bool> PostAsync(
+        string deviceToken, bool sandbox, string topicSuffix, string pushType, IReadOnlyDictionary<string, string> data,
+        DateTimeOffset? expiresAt, CancellationToken cancellationToken)
     {
         if (!_options.IsConfigured)
         {
@@ -106,20 +121,18 @@ internal sealed class ApnsPttClient(HttpClient http, IOptions<ChatOptions> optio
             Content = JsonContent.Create(payload),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("bearer", GetJwt(now));
-        request.Headers.TryAddWithoutValidation("apns-topic", $"{_options.BundleId}.voip-ptt");
-        request.Headers.TryAddWithoutValidation("apns-push-type", "pushtotalk");
+        request.Headers.TryAddWithoutValidation("apns-topic", $"{_options.BundleId}.{topicSuffix}");
+        request.Headers.TryAddWithoutValidation("apns-push-type", pushType);
         request.Headers.TryAddWithoutValidation("apns-priority", "10");
-        // 0 = 现在送不到就丢掉。「有人在说话」过时了没有意义；「对讲已关」晚到也要送。
-        request.Headers.TryAddWithoutValidation(
-            "apns-expiration",
-            timeToLive <= TalkFloor.MaxDuration ? "0" : (now + timeToLive).ToUnixTimeSeconds().ToString());
+        request.Headers.TryAddWithoutValidation("apns-expiration", expiresAt?.ToUnixTimeSeconds().ToString() ?? "0");
 
         using var response = await http.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             // 苹果的原因是固定的英文代码（BadDeviceToken、Unregistered…），不含令牌。
             logger.LogWarning(
-                "苹果没收下对讲推送：HTTP {Status} {Reason}",
+                "苹果没收下 {Type} 推送：HTTP {Status} {Reason}",
+                pushType,
                 (int)response.StatusCode,
                 await ReadReasonAsync(response, cancellationToken));
         }
@@ -161,7 +174,7 @@ internal sealed class ApnsPttClient(HttpClient http, IOptions<ChatOptions> optio
 }
 
 /// <summary>
-/// 直连谷歌发 FCM 数据消息：高优先级、不带通知栏内容，由 App 的原生层收到后起前台服务放声音。
+/// 直连谷歌发 FCM 数据消息：高优先级、不带通知栏内容，由 App 的原生层收到后放对讲的声音，或者响铃。
 /// 没配置服务账号时什么都不发。没有谷歌服务的手持机本来就收不到。
 /// </summary>
 internal sealed class FcmClient(HttpClient http, IOptions<ChatOptions> options, TimeProvider timeProvider, ILogger<FcmClient> logger)
@@ -202,7 +215,7 @@ internal sealed class FcmClient(HttpClient http, IOptions<ChatOptions> options, 
         using var response = await http.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            logger.LogWarning("谷歌没收下对讲推送：HTTP {Status}", (int)response.StatusCode);
+            logger.LogWarning("谷歌没收下推送：HTTP {Status}", (int)response.StatusCode);
         }
 
         return response.IsSuccessStatusCode;

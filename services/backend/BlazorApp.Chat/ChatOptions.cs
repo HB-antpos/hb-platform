@@ -16,6 +16,8 @@ public sealed class ChatOptions
 
     public IntercomOptions Intercom { get; set; } = new();
 
+    public CallOptions Call { get; set; } = new();
+
     public sealed class DatabaseOptions
     {
         public string? ConnectionString { get; set; }
@@ -79,6 +81,30 @@ public sealed class ChatOptions
 
         public bool IsConfigured => !string.IsNullOrEmpty(ServiceAccount);
     }
+
+    /// <summary>
+    /// 视频和语音通话。地址、密钥名、密钥三项要么都填，要么都不填；不填就是没有通话，群聊和对讲不受影响。
+    /// 叫醒锁屏手机的推送用的是对讲那两组（<see cref="IntercomOptions"/>）。
+    /// </summary>
+    public sealed class CallOptions
+    {
+        /// <summary>总开关。关掉后 App 里的通话按钮都消失，正在打的不会断。</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>自建 LiveKit 的地址，例如 wss://rtc.example.com。App 直接连它，群聊服务也从这里调它的管理接口。</summary>
+        public string? LiveKitUrl { get; set; }
+
+        public string? ApiKey { get; set; }
+
+        public string? ApiSecret { get; set; }
+
+        /// <summary>一通电话最多几个人，含打电话的人。</summary>
+        public int MaxParticipants { get; set; } = 6;
+
+        public bool IsConfigured => !string.IsNullOrEmpty(LiveKitUrl);
+
+        public bool IsEnabled => Enabled && IsConfigured;
+    }
 }
 
 /// <summary>启动时就检查，缺配置直接起不来，不拖到第一个员工请求才报错。错误信息只写缺哪一项，不带值。</summary>
@@ -137,6 +163,23 @@ internal sealed partial class ChatOptionsValidator : IValidateOptions<ChatOption
         if (intercom.Fcm.IsConfigured && Intercom.IntercomSecrets.ParseFcmAccount(intercom.Fcm.ServiceAccount) == null)
         {
             errors.Add("Chat:Intercom:Fcm:ServiceAccount 必须是服务账号 JSON 文件整份 base64，或者不填。");
+        }
+
+        var call = options.Call;
+        string?[] callValues = [call.LiveKitUrl, call.ApiKey, call.ApiSecret];
+        if (callValues.Any(value => !string.IsNullOrEmpty(value))
+            && (!Uri.TryCreate(call.LiveKitUrl, UriKind.Absolute, out var liveKit)
+                || liveKit.Scheme is not ("ws" or "wss")
+                || liveKit.AbsolutePath != "/" || !string.IsNullOrEmpty(liveKit.Query) || !string.IsNullOrEmpty(liveKit.UserInfo)
+                || !SecretPattern().IsMatch(call.ApiKey ?? "")
+                || call.ApiSecret is not { Length: >= 32 } || !SecretPattern().IsMatch(call.ApiSecret)))
+        {
+            errors.Add("Chat:Call 的 LiveKitUrl（wss:// 开头，不带路径）、ApiKey、ApiSecret（至少 32 个字符）要么三项都填对，要么都不填。");
+        }
+
+        if (call.MaxParticipants is < 2 or > 12)
+        {
+            errors.Add("Chat:Call:MaxParticipants 要在 2 到 12 之间。");
         }
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);

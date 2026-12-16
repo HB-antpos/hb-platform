@@ -2,6 +2,7 @@ namespace BlazorApp.Chat.Directory;
 
 /// <summary>人员目录里的一个人。权限判断都集中在这里，接口和服务不各写一套。</summary>
 /// <param name="RoleLevel">主后台角色管理里的等级，多个角色取最高。禁言只能禁等级比自己低的人；主后台没给时是 0。</param>
+/// <param name="CanCall">能视频、语音通话，打和接都要有。</param>
 public sealed record ChatUser(
     string UserGuid,
     string DisplayName,
@@ -13,7 +14,8 @@ public sealed record ChatUser(
     DateTimeOffset SyncedAt,
     IReadOnlyList<string> StoreCodes,
     IReadOnlyList<string> PrimaryStoreCodes,
-    int RoleLevel = 0)
+    int RoleLevel = 0,
+    bool CanCall = false)
 {
     /// <summary>能不能管这个门店群（群公告、禁言、撤回别人的消息）：总部都能管，店长只管自己的主分店。</summary>
     public bool CanManageStoreGroupOf(string? storeCode) =>
@@ -27,4 +29,5 @@ internal static class ChatPermissionCodes
     public const string ManageMembers = "Chat.ManageMembers";
     public const string ManageStoreGroup = "Chat.ManageStoreGroup";
     public const string Admin = "Chat.Admin";
+    public const string Call = "Chat.Call";
 }
