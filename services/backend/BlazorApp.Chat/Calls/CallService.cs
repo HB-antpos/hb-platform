@@ -928,7 +928,8 @@ internal sealed class CallService(
             waiters.Wake(userGuid);
 
             var mine = call.Legs.Single(row => row.UserGuid == userGuid);
-            var others = call.Legs.Where(row => row.UserGuid != userGuid && row.UserGuid != mine.InvitedBy).ToList();
+            // 只写现在还在的人，和后面的总人数对得上；没打通、已经走了的不算。
+            var others = call.Legs.Where(row => row.IsActive && row.UserGuid != userGuid && row.UserGuid != mine.InvitedBy).ToList();
             wake.Ring(
                 devices.Where(device => device.UserGuid == userGuid && device.Push != null).Select(device => device.Push!).ToList(),
                 new CallPush(
