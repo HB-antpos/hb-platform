@@ -81,6 +81,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/ops/face-models -p "test_*.py"
       - name: 验证群聊库备份脚本（上传签名、保留规则、失败时不删旧备份）
         run: python3 -B -m unittest discover -s scripts/ops/chat -p "test_*.py"
+      - name: 验证通话转发服务的部署配置（端口只绑本机、资源上限、Nginx 只露两组地址）
+        run: python3 -B -m unittest discover -s scripts/ops/livekit -p "test_*.py"
       - name: 生成按路径执行矩阵
         id: plan
         shell: bash
