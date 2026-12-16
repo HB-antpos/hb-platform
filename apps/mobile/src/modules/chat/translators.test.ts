@@ -6,7 +6,7 @@ import { createChatCache } from "./cache";
 import { ChatError } from "./errors";
 import { ME, ROOM_ID } from "./test-data";
 import { describeDraft, NOTICE_SEQ, outgoingOf, PINYIN_DELAY_MS, TRANSLATE_DELAY_MS } from "./translation";
-import { createDraftTranslator, createMessageTranslator, DRAFT_TIMEOUT_MS } from "./translators";
+import { CHAT_DRAFT_RULES, createDraftTranslator, createMessageTranslator, DRAFT_TIMEOUT_MS } from "./translators";
 
 const flush = async () => {
   for (let index = 0; index < 5; index += 1) await Promise.resolve();
@@ -22,7 +22,7 @@ function setupDraft(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const held = heldCalls<[string, readonly string[], AbortSignal]>();
   const problems: unknown[] = [];
-  const translator = createDraftTranslator({ translate: held.call, onProblem: (error) => problems.push(error) });
+  const translator = createDraftTranslator({ rules: CHAT_DRAFT_RULES, translate: held.call, onProblem: (error) => problems.push(error) });
   return {
     translator,
     problems,
@@ -146,6 +146,22 @@ test("英文、表情、太长的不去翻；关掉开关或删空以后什么�
   run.calls[0].resolve("Tomorrow");
   await flush();
   assert.deepEqual(run.view(), { type: "none" });
+});
+
+test("已经是空的还接着关：不再通知，不然聊天页每画一次就关一次，会一直重画到崩掉", (t) => {
+  const run = setupDraft(t);
+  let redraws = 0;
+  run.translator.subscribe(() => (redraws += 1));
+  run.translator.reset();
+  assert.equal(redraws, 0);
+  for (const clear of [run.translator.reset, () => run.type("")]) {
+    run.type("明天");
+    clear();
+    redraws = 0;
+    run.translator.reset();
+    run.translator.reset();
+    assert.equal(redraws, 0);
+  }
 });
 
 // ------------------------------------------------------------------ 看别人的消息

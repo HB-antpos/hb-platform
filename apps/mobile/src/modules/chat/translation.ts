@@ -1,4 +1,5 @@
 // 中英翻译里不碰界面和网络的部分：认是中文还是英文、等多久再翻、输入框下面那一格该显示什么。
+// 邮件写信（mail/translation.ts）也用这里的规则，只是等多久、最多多少字、翻出来的东西不一样。
 import { MAX_BODY_LENGTH } from "./sender";
 import type { ChatMessage } from "./types";
 
@@ -73,12 +74,13 @@ export function translationMenuOf(message: ChatMessage, entry: MessageTranslatio
 
 // ------------------------------------------------------------------ 翻译自己正在打的字
 
-export interface DraftState {
+/** English：翻出来的东西。聊天是一段英文，邮件是一封完整的信。 */
+export interface DraftState<English = string> {
   /** 上面那一格打的字，去掉了头尾空白。 */
   text: string;
   mentionNames: readonly string[];
   /** 下面那一格的英文，和它是按哪段中文翻出来的。 */
-  english: string;
+  english: English;
   source: string;
   /** 自己改过英文：之后再改中文，不自动盖掉。 */
   edited: boolean;
@@ -88,48 +90,54 @@ export interface DraftState {
   errorKey: string | null;
 }
 
-export const EMPTY_DRAFT: DraftState = {
+export const emptyDraft = <English>(english: English): DraftState<English> => ({
   text: "",
   mentionNames: [],
-  english: "",
+  english,
   source: "",
   edited: false,
   settled: false,
   requesting: false,
   errorKey: null,
-};
+});
+
+export const EMPTY_DRAFT: DraftState = emptyDraft("");
 
 /** 打的是什么：没字可翻（表情、货号）、全是英文、要翻的中文、太长的中文。有一个汉字就算要翻。 */
-export function draftKindOf(text: string, mentionNames: readonly string[]): "plain" | "english" | "chinese" | "tooLong" {
+export function draftKindOf(
+  text: string,
+  mentionNames: readonly string[],
+  maxLength = MAX_TRANSLATE_LENGTH,
+): "plain" | "english" | "chinese" | "tooLong" {
   const { han, words } = countWords(text, mentionNames);
   if (han === 0) return words === 0 ? "plain" : "english";
-  return text.length > MAX_TRANSLATE_LENGTH ? "tooLong" : "chinese";
+  return text.length > maxLength ? "tooLong" : "chinese";
 }
 
 /** 输入框下面那一格显示什么。none：不显示，照平时的样子发。 */
-export type DraftView =
+export type DraftView<English = string> =
   | { type: "none" }
   /** 还没翻完。english 是上一次的英文，灰着。 */
-  | { type: "waiting"; english: string; requesting: boolean }
-  | { type: "ready"; english: string; edited: boolean }
+  | { type: "waiting"; english: English; requesting: boolean }
+  | { type: "ready"; english: English; edited: boolean }
   /** 改过英文以后又改了中文。errorKey：点了「重新翻译」但没翻成。 */
-  | { type: "stale"; english: string; errorKey: string | null }
+  | { type: "stale"; english: English; errorKey: string | null }
   | { type: "failed"; errorKey: string }
   | { type: "english" }
   | { type: "tooLong" };
 
-export function describeDraft(state: DraftState): DraftView {
+export function describeDraft<English>(state: DraftState<English>, maxLength = MAX_TRANSLATE_LENGTH): DraftView<English> {
   const { text, english, source, edited, settled, requesting, errorKey } = state;
   if (!text) return { type: "none" };
-  const waiting: DraftView = { type: "waiting", english, requesting };
-  switch (draftKindOf(text, state.mentionNames)) {
+  const waiting: DraftView<English> = { type: "waiting", english, requesting };
+  switch (draftKindOf(text, state.mentionNames, maxLength)) {
     case "plain":
       return { type: "none" };
     case "tooLong":
       return { type: "tooLong" };
     case "english":
       // 一个汉字都没有，也可能是拼音刚打了个头：停下来才说「已经是英文」，免得一打字就闪。
-      return settled ? { type: "english" } : english ? waiting : { type: "none" };
+      return settled ? { type: "english" } : source ? waiting : { type: "none" };
     case "chinese":
       if (requesting) return waiting;
       if (edited) return source === text && !errorKey ? { type: "ready", english, edited } : { type: "stale", english, errorKey };
@@ -162,11 +170,11 @@ export function outgoingOf(state: DraftState): string | null {
  * 这次改完字以后等多久再翻。手机不告诉 App「拼音正在选字」，只能看光标前面：
  * 刚打完的是小写字母就多等一会儿，选成汉字以后按平时的来。
  */
-export function translateDelay(previous: string, next: string): number {
+export function translateDelay(previous: string, next: string, delay = TRANSLATE_DELAY_MS): number {
   const shorter = Math.min(previous.length, next.length);
   let same = 0;
   while (same < shorter && previous[previous.length - 1 - same] === next[next.length - 1 - same]) same += 1;
-  return /[a-z]['\s]*$/.test(next.slice(0, next.length - same)) ? PINYIN_DELAY_MS : TRANSLATE_DELAY_MS;
+  return /[a-z]['\s]*$/.test(next.slice(0, next.length - same)) ? PINYIN_DELAY_MS : delay;
 }
 
 // ------------------------------------------------------------------ 本机记的设置

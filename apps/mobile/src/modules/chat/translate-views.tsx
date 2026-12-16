@@ -10,7 +10,7 @@ import type { ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
 import { useMyGuid } from "./hooks";
 import { MAX_BODY_LENGTH } from "./sender";
-import { loadTranslatePrefs, markTranslateIntroduced, useTranslatePrefs } from "./translate-prefs";
+import { loadTranslatePrefs, markTranslateIntroduced, useTranslatePrefs, type TranslateScope } from "./translate-prefs";
 import { guessTarget, isTooLongToSend, NOTICE_SEQ, type DraftView, type MessageTranslation } from "./translation";
 import { useCanTranslate, useRoomTranslations } from "./use-translate";
 
@@ -88,13 +88,16 @@ export function NoticeSheet({ conversationId, text, onDismiss }: { conversationI
 
 // ------------------------------------------------------------------ 第一次用的说明
 
-/** 第一次用先说明文字会发到外面去，点了「知道了」才真的去翻。每个账号在每台手机上只出现一次。 */
-export function useTranslateIntro(): { ask: (run: () => void) => void; sheet: ReactNode } {
-  const { t } = useAppTranslation("chat");
+/**
+ * 第一次用先说明文字会发到外面去，点了「知道了」才真的去翻。每个账号在每台手机上只出现一次。
+ * 邮件里常有客户和供应商的资料，说明的内容不一样，所以和聊天分开说一次。
+ */
+export function useTranslateIntro(scope: TranslateScope = "chat"): { ask: (run: () => void) => void; sheet: ReactNode } {
+  const { t } = useAppTranslation(scope);
   const myGuid = useMyGuid();
-  const { introduced } = useTranslatePrefs(myGuid);
+  const { introduced } = useTranslatePrefs(myGuid, scope);
   const [waiting, setWaiting] = useState<{ run: () => void } | null>(null);
-  useEffect(() => void loadTranslatePrefs(myGuid), [myGuid]);
+  useEffect(() => void loadTranslatePrefs(myGuid, scope), [myGuid, scope]);
   const close = () => setWaiting(null);
   return {
     ask: (run) => (introduced ? run() : setWaiting({ run })),
@@ -109,7 +112,7 @@ export function useTranslateIntro(): { ask: (run: () => void) => void; sheet: Re
               mode="contained"
               contentStyle={styles.introButton}
               onPress={() => {
-                markTranslateIntroduced(myGuid);
+                markTranslateIntroduced(myGuid, scope);
                 close();
                 waiting.run();
               }}

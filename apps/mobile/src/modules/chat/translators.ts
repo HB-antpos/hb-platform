@@ -4,8 +4,10 @@ import type { ChatCache } from "./cache";
 import { isTranslateClosed, isTranslateSourceGone, translateErrorKey } from "./errors";
 import {
   draftKindOf,
-  EMPTY_DRAFT,
+  emptyDraft,
+  MAX_TRANSLATE_LENGTH,
   NOTICE_SEQ,
+  TRANSLATE_DELAY_MS,
   translateDelay,
   type DraftState,
   type MessageTranslation,
@@ -67,24 +69,43 @@ export function createMessageTranslator({ api, cache, onProblem }: {
   };
 }
 
-export type DraftTranslator = ReturnType<typeof createDraftTranslator>;
+/** 聊天和邮件不一样的几个数。 */
+export interface DraftRules<English> {
+  /** 还没翻出来时，英文那一格是什么。 */
+  empty: English;
+  maxLength: number;
+  delayMs: number;
+  timeoutMs: number;
+  errorKeyOf: (error: unknown) => string;
+}
+
+export const CHAT_DRAFT_RULES: DraftRules<string> = {
+  empty: "",
+  maxLength: MAX_TRANSLATE_LENGTH,
+  delayMs: TRANSLATE_DELAY_MS,
+  timeoutMs: DRAFT_TIMEOUT_MS,
+  errorKeyOf: translateErrorKey,
+};
 
 /**
  * 边打边翻。停下来就翻；又接着打，上一次就作废：取消请求，晚到的结果也不要。
  * 自己改过英文以后不自动重翻，等人点「重新翻译」。
  */
-export function createDraftTranslator({ translate, onProblem }: {
-  translate: (text: string, mentionNames: readonly string[], signal: AbortSignal) => Promise<string>;
+export function createDraftTranslator<English>({ rules, translate, onProblem }: {
+  rules: DraftRules<English>;
+  translate: (text: string, mentionNames: readonly string[], signal: AbortSignal) => Promise<English>;
   onProblem: (error: unknown) => void;
 }) {
-  let state = EMPTY_DRAFT;
+  const blank = emptyDraft(rules.empty);
+  let state = blank;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let request: AbortController | null = null;
   const listeners = new Set<() => void>();
-  const change = (next: Partial<DraftState>) => {
-    state = { ...state, ...next };
+  const show = (next: DraftState<English>) => {
+    state = next;
     for (const listener of listeners) listener();
   };
+  const change = (next: Partial<DraftState<English>>) => show({ ...state, ...next });
   /** 正在等的和正在翻的都停下。 */
   const stop = () => {
     clearTimeout(timer);
@@ -101,10 +122,10 @@ export function createDraftTranslator({ translate, onProblem }: {
     const fail = (error: unknown) => {
       if (request !== current) return;
       stop();
-      change({ requesting: false, errorKey: translateErrorKey(error) });
+      change({ requesting: false, errorKey: rules.errorKeyOf(error) });
       onProblem(error);
     };
-    timer = setTimeout(() => fail(null), DRAFT_TIMEOUT_MS);
+    timer = setTimeout(() => fail(null), rules.timeoutMs);
     change({ settled: true, requesting: true, errorKey: null });
     try {
       const english = await translate(text, mentionNames, current.signal);
@@ -128,26 +149,26 @@ export function createDraftTranslator({ translate, onProblem }: {
       const text = raw.trim();
       if (text === state.text) return;
       stop();
-      if (!text) return change(EMPTY_DRAFT);
-      const delay = translateDelay(state.text, text);
+      if (!text) return show(blank);
+      const delay = translateDelay(state.text, text, rules.delayMs);
       change({ text, mentionNames, settled: false, requesting: false, errorKey: null });
       timer = setTimeout(() => {
-        const needed = draftKindOf(text, mentionNames) === "chinese" && state.source !== text && !state.edited;
+        const needed = draftKindOf(text, mentionNames, rules.maxLength) === "chinese" && state.source !== text && !state.edited;
         if (needed) void ask();
         else change({ settled: true });
       }, delay);
     },
 
     /** 自己改了英文。 */
-    edit: (english: string) => change({ english, edited: true, errorKey: null }),
+    edit: (english: English) => change({ english, edited: true, errorKey: null }),
 
     /** 「重试」和「重新翻译」。没翻成时，自己改的那版英文还留着。 */
     again: () => void ask(),
 
-    /** 关掉开关、离开聊天页。 */
+    /** 关掉开关、离开页面。页面每次重画都会调，已经是空的就不能再通知，不然会一直重画下去。 */
     reset() {
       stop();
-      if (state !== EMPTY_DRAFT) change(EMPTY_DRAFT);
+      if (state !== blank) show(blank);
     },
   };
 }

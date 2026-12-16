@@ -6,7 +6,7 @@ import { isTranslateClosed } from "./errors";
 import { useChatCache, useChatMe, useMyGuid } from "./hooks";
 import { chatKeys } from "./routes";
 import { describeDraft, outgoingOf, type RoomTranslations } from "./translation";
-import { createDraftTranslator, createMessageTranslator } from "./translators";
+import { CHAT_DRAFT_RULES, createDraftTranslator, createMessageTranslator } from "./translators";
 
 /** 能不能用翻译。没开放时长按菜单、输入框和群公告里都没有翻译。 */
 export const useCanTranslate = (): boolean => useChatMe().data?.canTranslate === true;
@@ -57,6 +57,7 @@ export function useDraftTranslation({ conversationId, on, text, mentionNames }: 
   const translator = useMemo(
     () =>
       createDraftTranslator({
+        rules: CHAT_DRAFT_RULES,
         translate: (draft, names, signal) => chatApi.translateDraft(conversationId, { text: draft, target: "en", mentionNames: names }, signal),
         onProblem: report,
       }),
