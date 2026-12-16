@@ -102,5 +102,14 @@ public static class ChatErrorCodes
     /// <summary>等来电令牌作废：退出登录、停用或收回了权限。PDA 停掉常驻服务。</summary>
     public const string CallWaitRejected = "CHAT_CALL_WAIT_REJECTED";
 
+    /// <summary>翻译没开放：总开关关着，或者他的店不在试用名单里。App 重取身份，收起翻译入口。</summary>
+    public const string TranslateNotAllowed = "CHAT_TRANSLATE_NOT_ALLOWED";
+
+    /// <summary>这一次没翻成：超时、Claude 连不上或拒绝了。可以重试。</summary>
+    public const string TranslateFailed = "CHAT_TRANSLATE_FAILED";
+
+    /// <summary>自己或全公司今天的翻译次数用完了，明天恢复。</summary>
+    public const string TranslateLimit = "CHAT_TRANSLATE_LIMIT";
+
     public const string ServerError = "CHAT_SERVER_ERROR";
 }

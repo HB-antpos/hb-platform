@@ -6,6 +6,7 @@ using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.Messages;
 using BlazorApp.Chat.Roster;
+using BlazorApp.Chat.Translation;
 
 namespace BlazorApp.Chat;
 
@@ -14,7 +15,7 @@ internal static class ChatEndpoints
 {
     public static void Map(RouteGroupBuilder v1)
     {
-        v1.MapGet("/me", (HttpContext http, CallService calls) =>
+        v1.MapGet("/me", (HttpContext http, CallService calls, TranslationService translation) =>
         {
             var user = http.GetChatUser();
             return ChatResponse.Ok(new
@@ -31,6 +32,8 @@ internal static class ChatEndpoints
                 CallMaxParticipants = calls.MaxParticipants,
                 // 没开放私聊时是 false，App 里就没有「发消息」和「发起私聊」。
                 CanDirect = user.DirectScope != null,
+                // 没开放翻译时是 false，App 里就没有翻译菜单和输入框里的翻译开关。
+                CanTranslate = translation.CanTranslate(user),
             });
         });
         v1.MapGet("/unread-summary", async (HttpContext http, ConversationService service, CancellationToken ct) =>
@@ -133,6 +136,18 @@ internal static class ChatEndpoints
         conversation.MapPost("/read", async (
             HttpContext http, MessageService service, Guid id, MarkReadRequest request, CancellationToken ct) =>
             ChatResponse.Ok(await service.MarkReadAsync(http.GetChatUser(), id, request, ct)));
+
+        // 中英翻译。前两个只传哪一条，原文由服务端自己取；最后一个翻的是还没发出去的字。
+        conversation.MapPost("/messages/{seq:long}/translation", async (
+            HttpContext http, TranslationService service, Guid id, long seq, TranslateRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.TranslateMessageAsync(http.GetChatUser(), id, seq, request, ct)));
+        conversation.MapPost("/notice/translation", async (
+            HttpContext http, TranslationService service, Guid id, TranslateRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.TranslateNoticeAsync(http.GetChatUser(), id, request, ct)));
+        conversation.MapPost("/draft-translation", async (
+            HttpContext http, TranslationService service, Guid id, TranslateDraftRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.TranslateDraftAsync(http.GetChatUser(), id, request, ct)));
+
         v1.MapPost("/messages/{id:guid}/recall", async (HttpContext http, MessageService service, Guid id, CancellationToken ct) =>
             ChatResponse.Ok(await service.RecallAsync(http.GetChatUser(), id, ct)));
 

@@ -2,10 +2,12 @@ using BlazorApp.Chat.Attachments;
 using BlazorApp.Chat.Calls;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.MainApi;
+using BlazorApp.Chat.Translation;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace BlazorApp.Chat.Tests.Infrastructure;
 
@@ -22,6 +24,10 @@ internal sealed class ChatApp(string connectionString, params (string Key, strin
     public FakeCallMedia CallMedia { get; } = new();
 
     public FakeCallWake CallWake { get; } = new();
+
+    public FakeClaude Claude { get; } = new();
+
+    public LogCollector Logs { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -48,6 +54,8 @@ internal sealed class ChatApp(string connectionString, params (string Key, strin
             services.AddSingleton<ICallMedia>(CallMedia);
             services.RemoveAll<ICallWake>();
             services.AddSingleton<ICallWake>(CallWake);
+            services.AddHttpClient(nameof(ITranslator)).ConfigurePrimaryHttpMessageHandler(() => Claude);
+            services.AddSingleton<ILoggerProvider>(Logs);
         });
     }
 }

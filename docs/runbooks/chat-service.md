@@ -26,6 +26,7 @@
 | `/srv/hb-chat/.env` | 密钥，权限 600。**不能放进源码目录**，升级的 `rsync --delete` 会删掉它 |
 | `/srv/hb-chat/backup_chat_db.py`、`backup.env` | 备份脚本和 COS 密钥（600） |
 | `/srv/hb-chat/backups/` | 本机备份，权限 700 |
+| `/srv/hb-chat/config/` | 服务器上补充的翻译词表 `translate-glossary.txt`，可以没有（第 15 节） |
 
 `.env` 的字段见 `services/backend/BlazorApp.Chat/env.example`。图片和语音要用的 COS 桶见第 5 节；四项都不填也能启动，只是不能收发图片和语音，填一半会拒绝启动。
 
@@ -359,3 +360,64 @@ SELECT occurred_at, actor_guid, target_guid, detail FROM audit_log WHERE action 
 | 想单独停掉某个人的私聊 | 没有这个开关 | 只能收回「使用群聊」，群和私聊一起停 |
 
 **马上停掉私聊**：`.env` 改 `HBCHAT_DIRECT_ENABLED=false`，重新 `up -d chat`。列表里消失、打不开，记录都留着，再打开就恢复。
+
+## 15. 聊天翻译
+
+方案：`docs/plans/2026-12-16-chat-translate.md`。长按一条消息翻成中文或英文；打中文时实时出英文，看过再发。群聊服务直接调 Claude 官方接口，主后台不参与。不加表，不跑迁移。
+
+> 状态：**还没有部署过**，也没有调用过真的 Claude 接口。律师确认怎么告知员工之前，只开测试店 1042。
+
+### 部署时要多做的
+
+1. 在现有的 Claude 账号里**单独建一个密钥**，设好每月上限。不和主后台的看图翻译共用：费用分开看，出事也能单独停。
+2. 用这个密钥试翻 50 句编的门店对话，决定用 Haiku 还是 Sonnet。在自己的电脑上跑，密钥输入时不显示，也不存下来：
+
+```bash
+scripts/ops/chat/translate-trial.sh
+```
+
+3. 在群聊机器上确认能连到 Claude（期望输出 401；连不上就看云防火墙的出口规则）：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://api.anthropic.com/v1/models
+```
+
+4. 建词表目录，然后**先关着部署**，重建 `hb-chat`：
+
+```bash
+sudo install -d -m 755 /srv/hb-chat/config
+```
+
+5. App 发了热更新以后，`.env` 改成下面这样，重新 `up -d chat`。
+
+   | 变量 | 意思 |
+   | --- | --- |
+   | `HBCHAT_TRANSLATE_ENABLED=true` | 总开关 |
+   | `HBCHAT_TRANSLATE_STORE_CODES=1042` | 只开给这几家店的人，分店代码用逗号隔开。留空 = 所有店 |
+   | `HBCHAT_TRANSLATE_API_KEY` | 第 1 步建的密钥。由管密钥的人直接写进文件；没填也等于关着，填错格式会拒绝启动 |
+   | `HBCHAT_TRANSLATE_MODEL` | 不填是 `claude-haiku-5-5`；可以换成 `claude-sonnet-5-5`，贵约 20 倍 |
+   | `HBCHAT_TRANSLATE_DAILY_LIMIT` | 全公司一天最多翻多少次，不填是 15000。每人每天 300 次写在程序里 |
+
+### 加词、改词
+
+在 `/srv/hb-chat/config/translate-glossary.txt` 里一行写一个「中文=英文」，`#` 开头的是说明。和自带的重复时以这份为准。改完重启 `chat` 才生效。哪一行写错了，启动日志会说第几行，那一行跳过，别的照用。自带的词在 `services/backend/BlazorApp.Chat/Translation/glossary.txt`。
+
+### 怎么确认
+
+| 看什么 | 期望 |
+| --- | --- |
+| 启动日志 | 写明翻译开没开、开给哪些店、用哪个模型；不会出现密钥 |
+| 1042 的账号调 `GET /chat-api/v1/me` | `canTranslate` 是 `true`；别的店的账号是 `false` |
+| 1042 的账号在 App 里翻一条，再看日志 | 有一行「翻译消息：谁，几个字，翻成什么，多少毫秒，成功」，**没有原文和译文** |
+
+### 常见情况
+
+| 现象 | 原因 | 怎么办 |
+| --- | --- | --- |
+| App 里没有翻译 | 总开关关着、没填密钥、他的店不在试用名单里，或 App 太旧 | 看启动日志，再看他的分店 |
+| 都显示「没翻译成」 | 看日志那一行最后写的原因 | `HTTP 401` 是密钥不对或被删了；`HTTP 429` 是对方限流或每月上限到了；`连不上 Claude` 看出口规则；`超时` 是对方太慢 |
+| 「今天的翻译次数用完了」 | 一个人翻了 300 次，或者全公司到了每天的上限 | 第二天恢复；重启 `chat` 也会清零，所以真正兜底的是 Claude 后台的每月上限 |
+| 某个词总是翻错 | 词表里没有 | 加进上面那份词表 |
+| 重新打开 App 译文没了 | 译文不存数据库，也不存手机 | 再点一次；同一条 24 小时内翻过的不再花钱 |
+
+**马上停掉翻译**：`.env` 改 `HBCHAT_TRANSLATE_ENABLED=false`，重新 `up -d chat`。菜单和开关消失，聊天不受影响。怀疑密钥泄漏时，同时在 Claude 后台删掉它。

@@ -21,6 +21,8 @@ public sealed class ChatOptions
 
     public DirectOptions Direct { get; set; } = new();
 
+    public TranslateOptions Translate { get; set; } = new();
+
     public sealed class DatabaseOptions
     {
         public string? ConnectionString { get; set; }
@@ -125,12 +127,46 @@ public sealed class ChatOptions
                 return null;
             }
 
-            var codes = (StoreCodes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var codes = ParseStoreCodes(StoreCodes);
             return codes.Length == 0
                 ? new DirectScope(null)
                 : user.StoreCodes.Any(codes.Contains) ? new DirectScope(codes) : null;
         }
     }
+
+    /// <summary>
+    /// 中英翻译，用 Claude 官方接口。默认关着；没填密钥时也等于关着，群聊不受影响。
+    /// 密钥单独建一个，不和主后台的看图翻译共用：费用分开看，也能单独停。
+    /// </summary>
+    public sealed class TranslateOptions
+    {
+        public bool Enabled { get; set; }
+
+        /// <summary>先在几家店试用时填分店代码，逗号分隔；不填 = 所有店。</summary>
+        public string? StoreCodes { get; set; }
+
+        public string? ApiKey { get; set; }
+
+        /// <summary>嫌翻得不好时可以换成 claude-sonnet-5-5（贵约 20 倍）。</summary>
+        public string Model { get; set; } = "claude-haiku-5-5";
+
+        /// <summary>全公司一天最多翻多少次，到了就停，第二天恢复。</summary>
+        public int DailyLimit { get; set; } = 15_000;
+
+        /// <summary>服务器上补充的词表（中文=英文，一行一个）；不填或文件不存在就只用自带的。</summary>
+        public string? GlossaryPath { get; set; }
+
+        public bool IsConfigured => !string.IsNullOrEmpty(ApiKey);
+
+        public bool IsEnabledFor(ChatUser user)
+        {
+            var codes = ParseStoreCodes(StoreCodes);
+            return Enabled && IsConfigured && (codes.Length == 0 || user.StoreCodes.Any(codes.Contains));
+        }
+    }
+
+    private static string[] ParseStoreCodes(string? value) =>
+        (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }
 
 /// <summary>启动时就检查，缺配置直接起不来，不拖到第一个员工请求才报错。错误信息只写缺哪一项，不带值。</summary>
@@ -208,6 +244,17 @@ internal sealed partial class ChatOptionsValidator : IValidateOptions<ChatOption
             errors.Add("Chat:Call:MaxParticipants 要在 2 到 12 之间。");
         }
 
+        var translate = options.Translate;
+        if (translate.IsConfigured && !ClaudeKeyPattern().IsMatch(translate.ApiKey!))
+        {
+            errors.Add("Chat:Translate:ApiKey 必须是 Claude 接口密钥（sk-ant- 开头），或者不填。");
+        }
+
+        if (!ClaudeModelPattern().IsMatch(translate.Model) || translate.DailyLimit < 0)
+        {
+            errors.Add("Chat:Translate 的 Model 要写 Claude 模型名（claude- 开头），DailyLimit 不能是负数。");
+        }
+
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 
@@ -219,6 +266,12 @@ internal sealed partial class ChatOptionsValidator : IValidateOptions<ChatOption
 
     [GeneratedRegex(@"\A[A-Za-z0-9_-]+\z")]
     private static partial Regex SecretPattern();
+
+    [GeneratedRegex(@"\Ask-ant-[A-Za-z0-9_-]+\z")]
+    private static partial Regex ClaudeKeyPattern();
+
+    [GeneratedRegex(@"\Aclaude-[a-z0-9-]+\z")]
+    private static partial Regex ClaudeModelPattern();
 
     [GeneratedRegex(@"\A[A-Z0-9]{10}\z")]
     private static partial Regex AppleIdPattern();

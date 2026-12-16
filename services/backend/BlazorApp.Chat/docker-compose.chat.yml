@@ -47,6 +47,16 @@ services:
       # 私聊。默认关；分店代码不填就是所有店。
       - Chat__Direct__Enabled=${HBCHAT_DIRECT_ENABLED:-false}
       - Chat__Direct__StoreCodes=${HBCHAT_DIRECT_STORE_CODES:-}
+      # 中英翻译，用 Claude 官方接口。默认关；没填密钥也等于关着。分店代码不填就是所有店。
+      - Chat__Translate__Enabled=${HBCHAT_TRANSLATE_ENABLED:-false}
+      - Chat__Translate__StoreCodes=${HBCHAT_TRANSLATE_STORE_CODES:-}
+      - Chat__Translate__ApiKey=${HBCHAT_TRANSLATE_API_KEY:-}
+      - Chat__Translate__Model=${HBCHAT_TRANSLATE_MODEL:-claude-haiku-5-5}
+      - Chat__Translate__DailyLimit=${HBCHAT_TRANSLATE_DAILY_LIMIT:-15000}
+      - Chat__Translate__GlossaryPath=/config/translate-glossary.txt
+    volumes:
+      # 服务器上补充的翻译词表放这里，没有也能启动。挂目录不挂文件：文件不存在时 Docker 会建一个同名目录。
+      - ../config:/config:ro
     networks: [default, database]
     depends_on:
       postgres:

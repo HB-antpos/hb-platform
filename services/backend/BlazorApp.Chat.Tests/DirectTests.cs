@@ -138,7 +138,9 @@ public sealed class DirectTests
     [Fact]
     public async Task 总部和第三个人调任何一个会话接口都报不存在()
     {
-        await using var scenario = await StartAsync();
+        // 翻译也开着：不然那三个接口先回「没开放」，测不到局外人能不能拿翻译去看私聊。
+        await using var scenario = await ChatScenario.StartAsync(
+            Enabled, ("Chat:Translate:Enabled", "true"), ("Chat:Translate:ApiKey", FakeClaude.ApiKey));
         var direct = await OpenAsync(scenario, "liam", "ava");
         var message = await scenario.As("liam").SayAsync(direct, "只有我们两个");
         var picture = await scenario.UploadAsync("liam", direct);
@@ -166,6 +168,9 @@ public sealed class DirectTests
             (HttpMethod.Get, "/messages", null),
             (HttpMethod.Post, "/messages", new { clientMessageId = "x", kind = "text", body = "x" }),
             (HttpMethod.Post, "/read", new { seq = 1 }),
+            (HttpMethod.Post, "/messages/{seq:long}/translation", new { target = "en" }),
+            (HttpMethod.Post, "/notice/translation", new { target = "en" }),
+            (HttpMethod.Post, "/draft-translation", new { text = "你好", target = "en" }),
         ];
         // 以后新加会话接口时，这里会提醒把它也补进上面的清单。
         const string prefix = "/chat-api/v1/conversations/{id:guid}";
@@ -197,6 +202,7 @@ public sealed class DirectTests
                 HttpStatusCode.NotFound, "CHAT_CONVERSATION_NOT_FOUND");
         }
 
+        Assert.Empty(scenario.App.Claude.Requests);
         await scenario.As("hq").FailAsync(
             HttpMethod.Get, $"calls/people?conversationId={direct}", null, HttpStatusCode.NotFound, "CHAT_CONVERSATION_NOT_FOUND");
         // 拿私聊的编号去选人接口问「谁在里面」，也问不出来。
