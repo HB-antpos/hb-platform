@@ -1,8 +1,7 @@
 # 员工 App 群聊服务运维手册
 
-> 状态：**还没有部署过**。下面的步骤只在本机用 Docker 走通过（2026-12-14）。
-> 群聊机器 `HB-Chat` 12-14 已买好（腾讯云新加坡轻量应用服务器，2 核 4 GB，Ubuntu 24.04）。已做：只能用密钥登录、Docker 和 Compose、COS 桶和两个子账号、`/srv/hb-chat/` 下的 `.env` 和 `backup.env`。没做：群聊端口规则、`.env` 其余五项、部署、备份的定时任务。
-> 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲的服务端见第 11 节，**还没有部署过，也没有和真手机联调过**。
+> 状态：12-14 起在生产上跑，机器是 `HB-Chat`（腾讯云新加坡轻量应用服务器，2 核 4 GB，Ubuntu 24.04）。各项功能开给谁，看各节开头的状态。
+> 方案见 `docs/plans/2026-12-09-mobile-group-chat.md`。对讲的服务端见第 11 节，**还没有和真手机联调过**。
 
 ## 1. 组成
 
@@ -264,7 +263,7 @@ scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tes
 
 方案和接口约定：`docs/plans/2026-12-16-chat-video-call.md`。声音和画面由悉尼的 LiveKit 转发，部署见 `scripts/ops/livekit/README.md`；群聊服务管谁能打、响铃、接听、记录和进房令牌。
 
-> 状态：服务端 12-16 写好，**还没有部署过，也没有用真手机测过**。
+> 状态：12-16 已部署，悉尼的 LiveKit 也装好了，**还没有用真手机测过**。
 
 ### 部署时要多做的
 
@@ -365,7 +364,7 @@ SELECT occurred_at, actor_guid, target_guid, detail FROM audit_log WHERE action 
 
 方案：`docs/plans/2026-12-16-chat-translate.md`。长按一条消息翻成中文或英文；打中文时实时出英文，看过再发。群聊服务直接调 Claude 官方接口，主后台不参与。不加表，不跑迁移。
 
-> 状态：**还没有部署过**，也没有调用过真的 Claude 接口。律师确认怎么告知员工之前，只给管理员用（程序默认就是）。
+> 状态：12-17 已部署并打开，**只给管理员用**，App 要 1.0.18 以上。真手机还没试过。律师确认怎么告知员工之前，不开给其他人。
 
 ### 部署时要多做的
 
